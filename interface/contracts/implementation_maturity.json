@@ -42,6 +42,54 @@
       "maturity": "PARTIAL",
       "sources": ["core/personalities/compat/windows"],
       "evidence": "The personality is a compatibility placeholder without a production implementation."
+    },
+    {
+      "id": "smp.secondary_boot.arm64",
+      "maturity": "PARTIAL",
+      "sources": ["core/arch/arm/arm64/boot_psci.c", "core/arch/arm/arm64/boot/boot.S"],
+      "evidence": "PSCI CPU_ON succeeds, but each secondary CPU takes a prefetch abort when it enables the MMU. arm64_desktop_smp_headless reports 1 of 4 CPUs online."
+    },
+    {
+      "id": "smp.secondary_boot.riscv64",
+      "maturity": "UNSUPPORTED",
+      "sources": ["core/arch/riscv/riscv64/boot_sbi.c"],
+      "evidence": "hal_boot_start_cpu returns -1; SBI HSM start is not wired. riscv64_desktop_smp_headless reports 1 of 4 CPUs online."
+    },
+    {
+      "id": "smp.secondary_boot.x86_64",
+      "maturity": "UNSUPPORTED",
+      "sources": ["core/arch/x86/x86_64/boot_ap.c"],
+      "evidence": "hal_boot_start_cpu returns -1; INIT/SIPI is not implemented. x86_64_desktop_smp_headless reports 1 of 4 CPUs online."
+    },
+    {
+      "id": "smp.ipi",
+      "maturity": "PARTIAL",
+      "sources": ["core/arch/arm/arm64/hal_cpu.c", "core/arch/x86/x86_64/hal_cpu.c", "core/arch/riscv/riscv64/hal_cpu.c", "core/kernel/src/sched/sched_core.c"],
+      "evidence": "hal_send_ipi_payload is an empty function on ARM64. The scheduler passes it a bit mask where a CPU number is expected. No cross-core delivery has been observed."
+    },
+    {
+      "id": "urpc.bootstrap_channel",
+      "maturity": "PARTIAL",
+      "sources": ["core/kernel/src/urpc/urpc_bootstrap.c", "core/kernel/src/urpc/urpc_channel.c"],
+      "evidence": "Send writes tx_ring and receive reads rx_ring, which nothing fills, so no message arrives. No production code binds a channel, so capability delegation and revocation never address a remote core."
+    },
+    {
+      "id": "urpc.mk_fabric",
+      "maturity": "PARTIAL",
+      "sources": ["core/kernel/src/ipc/fabric/mk_fabric.c"],
+      "evidence": "Rings, lanes and dispatch pass host tests. No production code calls bh_mk_drain_local on a receiving core."
+    },
+    {
+      "id": "mm.tlb_shootdown",
+      "maturity": "PARTIAL",
+      "sources": ["core/kernel/src/mm/tlb/tlb_shootdown.c"],
+      "evidence": "Request tracking and deadlines pass host tests with a mock transport. Production links the weak transport_for_core returning NULL, so MMU_FULL builds return K_ERR_UNSUPPORTED for remote targets."
+    },
+    {
+      "id": "sched.per_core",
+      "maturity": "PARTIAL",
+      "sources": ["core/kernel/src/sched"],
+      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. Remote commands and migration pass host tests only."
     }
   ]
 }

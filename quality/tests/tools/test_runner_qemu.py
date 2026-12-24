@@ -59,6 +59,29 @@ def test_kernel_entry_does_not_hide_bootstrap_failure(tmp_path, monkeypatch, mod
     assert evidence["runtime_result"] == "FAIL"
     assert "BOOT_FAIL:" in evidence["forbidden_markers"]
 
+
+@pytest.mark.parametrize("mask, code, online", [
+    ("000000000000000F", 0, 4),
+    ("0000000000000001", 1, 1),
+    (None, 1, None),
+])
+def test_smp_target_passes_only_when_guest_reports_every_cpu(tmp_path, monkeypatch, mask, code, online):
+    manifest = tmp_path / "run-manifest.json"
+    manifest.write_text(json.dumps({
+        "target_name": "unlisted_smp", "arch": "arm64",
+        "run_config": {"smp": 4, "required_online_cpus": 4},
+    }))
+    guest = tmp_path / "guest.py"
+    mask_line = f'print("SMP_ONLINE_MASK:    {mask}", flush=True)\n' if mask else ""
+    guest.write_text(mask_line + 'print("BOOT: kernel_main reached", flush=True)\n')
+    monkeypatch.setattr(runner_qemu, "__file__", str(tmp_path / "tools/run/runner_qemu.py"))
+    monkeypatch.setattr(runner_qemu, "build_qemu_command", lambda *args: [sys.executable, str(guest)])
+    assert runner_qemu.run_qemu(manifest, mode_override="smoke") == code
+    evidence = json.loads((tmp_path / "build/evidence/unlisted_smp_evidence.json").read_text())
+    assert evidence["requested_cpu_count"] == 4
+    assert evidence["online_cpu_count"] == online
+
+
 @pytest.mark.parametrize(
     "arch, expected_exec",
     [

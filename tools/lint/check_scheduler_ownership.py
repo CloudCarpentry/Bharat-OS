@@ -97,8 +97,8 @@ def check_file(path: Path) -> list[str]:
 
 def main() -> int:
     if not SCHED_DIR.exists():
-        print(f"Directory {SCHED_DIR} does not exist. Skipping.")
-        return 0
+        print(f"ERROR: {SCHED_DIR} not found. Run from the repository root; nothing was checked.")
+        return 1
 
     all_violations = []
     for file in SCHED_DIR.glob("**/*.[ch]"):

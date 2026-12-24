@@ -31,6 +31,21 @@ description: Apply to per-core ownership, scheduler migration, TLB shootdown, di
    - Teardown requires an explicit lifecycle state (e.g. `BH_OBJ_STATE_DYING`).
    - New mutations must be rejected immediately upon entering the dying state.
 
+10. **One Transport**:
+   - New cross-core traffic uses the mk fabric (`bh_mk_send()` and `bh_mk_drain_local()` in `core/kernel/src/ipc/fabric/`). The scheduler command rings stay owner-local to the scheduler.
+   - Do not add users of `urpc_bootstrap_send()`, `g_mm_mailboxes` or `transport_for_core()`. They are being retired.
+   - Check `urpc.*` in `interface/contracts/implementation_maturity.json` before relying on any of them.
+
+## Prove That a Message Arrives
+
+A protocol is implemented only when all of these hold. Check each one in the source, because every one of them has been missing before:
+
+- Something in production code calls the receive or drain function on the target CPU. A definition with no caller is not a receiver.
+- The sender writes the queue that the receiver reads. Test this by linking the real send and the real receive in one host test. A test that replaces either with a mock does not cover it.
+- No weak default or empty architecture function stands in for the transport or the IPI at link time.
+- The channel state the sender checks is set somewhere outside tests. If the target mask is empty because no channel is bound, the operation has notified nobody and must not report success.
+- With four CPUs online, the target CPU does the work and its reply changes state on the sender.
+
 ## Implementation Checklist
 
 - [ ] Wire structures defined with `uint32_t`, `uint64_t`, explicit padding, and static assertions.
@@ -39,4 +54,5 @@ description: Apply to per-core ownership, scheduler migration, TLB shootdown, di
 - [ ] Locks released before entering wait loop, reacquired and revalidated on return.
 - [ ] Retries filtered by missing core bitmask.
 - [ ] Rollback logic verified on injected remote failure or timeout.
+- [ ] `verify.py --smp-smoke` run, with the online CPU count reported.
 - [ ] SMP stress tests implemented covering concurrent transactions, timeouts, and queue saturation.

@@ -874,6 +874,11 @@ bootstrap does not invent APs from the board policy's maximum. A known AP that
 fails to come online still causes strict RT boot failure. This does not implement
 x86 INIT/SIPI or qualify x86 multi-CPU boot.
 
+`python3 tools/agents/verify.py --smp-smoke` boots the x86_64, ARM64 and RISC-V 64
+`*_desktop_smp_headless` targets with four CPUs. The runner reads `SMP_ONLINE_MASK` from
+the guest log and fails the target when the count differs from `required_online_cpus`.
+The canonical matrix (`run_qemu_matrix.py`) uses one CPU.
+
 Early metadata allocations preserve the full span of every reserved boot module,
 including reservations between the allocation endpoints and those reached after
 alignment. Overflow fails the allocation. The STATIC root uses the canonical

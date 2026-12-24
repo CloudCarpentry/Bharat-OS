@@ -4,6 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* A test returns this when its preconditions are absent (for example, too few
+ * online CPUs). The runner counts it as skipped, never as passed. */
+#define BH_BOOT_SELFTEST_SKIPPED 77
+
 typedef enum {
     BOOT_TEST_STAGE_EARLY = 0,
     BOOT_TEST_STAGE_MEMORY,

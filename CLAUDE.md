@@ -13,6 +13,7 @@ Claude automatically discovers project skills in `.claude/skills/` (mirrored fro
 | Master Task Routing | `.claude/skills/bharat-os-task-router/SKILL.md` |
 | Kernel, HAL & Drivers | `.claude/skills/bharat-os-kernel-architecture/SKILL.md` |
 | Scheduler, TLB, Cross-Core | `.claude/skills/bharat-os-distributed-kernel/SKILL.md` |
+| Secondary CPUs, IPIs, Online Mask | `.claude/skills/bharat-os-smp-bringup/SKILL.md` |
 | VM, PMM, MMU, MPU, DMA | `.claude/skills/bharat-os-memory-model/SKILL.md` |
 | Capabilities & Security | `.claude/skills/bharat-os-capability-security/SKILL.md` |
 | Services & Supervisors | `.claude/skills/bharat-os-service-runtime/SKILL.md` |
