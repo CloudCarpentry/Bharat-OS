@@ -36,7 +36,7 @@ class TestCheckPlacement(unittest.TestCase):
         # Replace the REPO_ROOT definition
         content = content.replace(
             'REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))',
-            f'REPO_ROOT = "{self.temp_dir}"'
+            f'REPO_ROOT = {self.temp_dir!r}'
         )
 
         with open(self.test_linter, "w") as f:
@@ -111,11 +111,17 @@ class TestCheckPlacement(unittest.TestCase):
         returncode, stdout = self.run_linter()
         self.assertEqual(returncode, 0)
 
+    def write_unreadable_file(self, directory):
+        # Bytes that are not UTF-8 cannot be read as source on any platform.
+        # Mode 000 does not stop root, and Windows restricts symlinks.
+        path = os.path.join(directory, "unreadable.c")
+        with open(path, "wb") as f:
+            f.write(b"int x = 0; /* \xff\xfe */\n")
+        return path
+
     def test_unreadable_file_eligible(self):
-        # An unreadable file in an eligible directory should cause a failure.
-        # A dangling symlink fails to open for every user; mode 000 does not stop root.
-        unreadable_path = os.path.join(self.kernel_dir, "unreadable.c")
-        os.symlink(os.path.join(self.kernel_dir, "missing-target.c"), unreadable_path)
+        # An unreadable file in an eligible directory should cause a failure
+        unreadable_path = self.write_unreadable_file(self.kernel_dir)
 
         returncode, stdout = self.run_linter()
         self.assertEqual(returncode, 1)
@@ -124,8 +130,7 @@ class TestCheckPlacement(unittest.TestCase):
 
     def test_unreadable_file_excluded(self):
         # An unreadable file in an excluded directory (e.g. tools) should be skipped
-        unreadable_path = os.path.join(self.tools_dir, "unreadable.c")
-        os.symlink(os.path.join(self.tools_dir, "missing-target.c"), unreadable_path)
+        self.write_unreadable_file(self.tools_dir)
 
         returncode, stdout = self.run_linter()
         self.assertEqual(returncode, 0)

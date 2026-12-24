@@ -11,6 +11,7 @@
 #include "mm/physmap.h"
 #include "slab.h"
 #include "spinlock.h"
+#include <bharat/uapi/capability/rights.h>
 
 /* --- Mock Implementations --- */
 
@@ -311,12 +312,34 @@ static void test_hmem_stale_handle_rejection(void) {
     printf("PASS: test_hmem_stale_handle_rejection\n");
 }
 
+static void test_hmem_cap_rights_are_exact(void) {
+    printf("[TEST] HMEM capability rights grant only what was asked... ");
+    assert(bh_hmem_rights_to_cap_rights(0) == CAP_RIGHT_NONE);
+    assert(bh_hmem_rights_to_cap_rights(BH_HMEM_RIGHT_READ) == CAP_RIGHT_READ);
+    assert(bh_hmem_rights_to_cap_rights(BH_HMEM_RIGHT_WRITE) == CAP_RIGHT_WRITE);
+    assert(bh_hmem_rights_to_cap_rights(BH_HMEM_RIGHT_MAP_CPU) == CAP_RIGHT_HMEM_MAP_CPU);
+    assert(bh_hmem_rights_to_cap_rights(BH_HMEM_RIGHT_MAP_DEVICE) == CAP_RIGHT_HMEM_MAP_DEVICE);
+    assert(bh_hmem_rights_to_cap_rights(BH_HMEM_RIGHT_SHARE) == CAP_RIGHT_HMEM_SHARE);
+    assert(bh_hmem_rights_to_cap_rights(BH_HMEM_RIGHT_QUERY) == CAP_RIGHT_HMEM_QUERY);
+
+    /* The syscall gate still demands the generic DESTROY bit */
+    assert(bh_hmem_rights_to_cap_rights(BH_HMEM_RIGHT_DESTROY) ==
+           (CAP_RIGHT_HMEM_DESTROY | BH_CAP_RIGHT_DESTROY));
+
+    /* Even full HMEM rights carry none of these generic rights */
+    assert((bh_hmem_rights_to_cap_rights(BH_HMEM_RIGHT_ALL) &
+            (CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_DMA_MAP |
+             CAP_RIGHT_SCHEDULE | CAP_RIGHT_DELEGATE | CAP_RIGHT_DEVICE_DMA)) == 0U);
+    printf("PASS\n");
+}
+
 int main(void) {
     printf("--- Running HMEM Lifecycle & Security Tests ---\n");
     test_hmem_create_invalid_args();
     test_hmem_lifecycle_basic();
     test_hmem_zero_on_free();
     test_hmem_stale_handle_rejection();
+    test_hmem_cap_rights_are_exact();
     printf("=== All HMEM Lifecycle Tests PASSED ===\n");
     return 0;
 }

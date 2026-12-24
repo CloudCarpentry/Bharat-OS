@@ -1,6 +1,7 @@
 import unittest
 import subprocess
 import os
+import sys
 import tempfile
 
 class TestArchMaturityGate(unittest.TestCase):
@@ -14,7 +15,7 @@ class TestArchMaturityGate(unittest.TestCase):
 
         try:
             result = subprocess.run(
-                ["python3", self.script_path, temp_path],
+                [sys.executable, self.script_path, temp_path],
                 capture_output=True,
                 text=True
             )

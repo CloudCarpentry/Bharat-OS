@@ -13,6 +13,7 @@ from tools.test.qemu_gui_smoke import (
     IncrementalLogReader,
     PpmImage,
     QmpClient,
+    choose_qmp_address,
     make_qemu_command,
     read_ppm,
     stop_qemu,
@@ -137,9 +138,12 @@ class PpmTests(unittest.TestCase):
 class QmpClientTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.sock_path = Path(self.temp_dir.name) / "qmp.sock"
+        self.sock_path = self.make_address()
         self.server_thread = None
         self.server_socket = None
+
+    def make_address(self):
+        return choose_qmp_address(Path(self.temp_dir.name))
 
     def tearDown(self):
         if self.server_socket:
@@ -149,8 +153,12 @@ class QmpClientTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def _run_server(self, handler):
-        self.server_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.server_socket.bind(str(self.sock_path))
+        if isinstance(self.sock_path, tuple):
+            self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.server_socket.bind(self.sock_path)
+        else:
+            self.server_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.server_socket.bind(str(self.sock_path))
         self.server_socket.listen(1)
         self.server_socket.settimeout(2.0)
 
@@ -268,6 +276,16 @@ class QmpClientTests(unittest.TestCase):
         # If QmpClient cleans up correctly, the socket should be closed
         self.assertTrue(created_socket.fileno() == -1)
 
+
+class QmpClientTcpTests(QmpClientTests):
+    """The same protocol tests over the loopback TCP address used on Windows."""
+
+    def make_address(self):
+        address = choose_qmp_address(Path(self.temp_dir.name), use_unix=False)
+        self.assertEqual(address[0], "127.0.0.1")
+        return address
+
+
 class HarnessTests(unittest.TestCase):
     @mock.patch("tools.test.qemu_gui_smoke.build_qemu_command")
     def test_command_keeps_display_device_and_adds_private_channels(self, build_command):
@@ -284,6 +302,9 @@ class HarnessTests(unittest.TestCase):
         self.assertNotIn("-nographic", command)
         self.assertIn("file:serial.log", command)
         self.assertIn("unix:qmp.sock,server=on,wait=off", command)
+
+        command = make_qemu_command({}, Path("serial.log"), ("127.0.0.1", 4444))
+        self.assertIn("tcp:127.0.0.1:4444,server=on,wait=off", command)
 
     def test_marker_timeout_is_bounded(self):
         process = mock.Mock()
@@ -329,6 +350,14 @@ class HarnessTests(unittest.TestCase):
         qmp.execute.side_effect = GuiSmokeError("closed")
         self.assertTrue(stop_qemu(process, qmp))
         process.terminate.assert_called_once()
+
+    def test_lost_quit_reply_is_a_clean_stop_when_qemu_exits(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        qmp = mock.Mock()
+        qmp.execute.side_effect = ConnectionResetError()
+        self.assertFalse(stop_qemu(process, qmp))
+        process.terminate.assert_not_called()
 
 
 class IncrementalLogReaderTests(unittest.TestCase):

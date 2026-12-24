@@ -1,29 +1,28 @@
-import sys
 import subprocess
-import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
 
-def run_test(name, log_content, expected_exit):
-    print(f"Running test: {name}...", end=" ")
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
-    with open("temp_log.txt", "w") as f:
-        f.write(log_content)
 
-    cmd = [
-        "python3", "tools/testing/check_boot_log.py",
-        "--target", "x86_64_desktop_headless",
-        "--log", "temp_log.txt",
-        "--strict",
-        "--contract", "quality/contracts/boot/headless_boot_contract.yaml"
-    ]
+def check_log(log_content):
+    with tempfile.TemporaryDirectory() as directory:
+        log_path = Path(directory) / "boot.log"
+        log_path.write_text(log_content, encoding="utf-8")
+        return subprocess.run(
+            [
+                sys.executable, str(REPO_ROOT / "tools/testing/check_boot_log.py"),
+                "--target", "x86_64_desktop_headless",
+                "--log", str(log_path),
+                "--strict",
+                "--contract", str(REPO_ROOT / "quality/contracts/boot/headless_boot_contract.yaml"),
+            ],
+            capture_output=True,
+            text=True,
+        )
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode == expected_exit:
-        print(f"PASS (Exit {result.returncode})")
-        return True
-    else:
-        print(f"FAIL (Expected {expected_exit}, got {result.returncode})")
-        print(result.stdout)
-        return False
 
 base_log = """
 BOOT_HANDOFF: NORMALIZED
@@ -122,13 +121,14 @@ BOOT_RUNTIME: STABLE
 """
 tests.append(("Crashed unrecovered", crashed_unrecovered_log, 1))
 
-all_passed = True
-for name, log, expected in tests:
-    if not run_test(name, log, expected):
-        all_passed = False
 
-if os.path.exists("temp_log.txt"):
-    os.remove("temp_log.txt")
+class StructuredEventTests(unittest.TestCase):
+    def test_boot_event_sequences(self):
+        for name, log, expected in tests:
+            with self.subTest(name):
+                result = check_log(log)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
-if not all_passed:
-    sys.exit(1)
+
+if __name__ == "__main__":
+    unittest.main()

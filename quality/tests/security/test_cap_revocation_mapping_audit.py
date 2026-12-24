@@ -21,7 +21,8 @@ class MappingCompletionGap(AssertionError):
 def audit_binary(tmp_path_factory):
     subprocess.run(["cmake", "--preset", "x86_64-dev"], cwd=ROOT, check=True,
                    capture_output=True, text=True)
-    output = tmp_path_factory.mktemp("cap-p0-004") / "audit"
+    output = tmp_path_factory.mktemp("cap-p0-004") / (
+        "audit.exe" if os.name == "nt" else "audit")
     includes = ["build/x86_64-dev/generated/include", "core/kernel/include",
                 "core/hal/include", "core/lib/include", "core/lib/cap/include",
                 "core/personalities/runtime/include", "core/boot/include",

@@ -254,6 +254,12 @@ int main(void) {
   req.backing_offset = 0ULL;
   backing.type = CAP_TYPE_ENDPOINT;
   assert(invoke(BH_VM_OP_MAP, &req) == K_ERR_CAP_WRONG_TYPE);
+  assert(active_pin_count == 0U);
+
+  /* An HMEM object_ref is a kernel pointer: never map it as physical memory */
+  backing.type = CAP_TYPE_HMEM;
+  assert(invoke(BH_VM_OP_MAP, &req) == K_ERR_CAP_WRONG_TYPE);
+  assert(!mock_region_in_use && !mock_pd_mapped);
   backing.type = CAP_TYPE_MEMORY;
   assert(active_pin_count == 0U);
 

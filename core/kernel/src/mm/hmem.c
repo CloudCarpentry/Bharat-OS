@@ -4,6 +4,7 @@
 #include "mm/physmap.h"
 #include "slab.h"
 #include "spinlock.h"
+#include <bharat/uapi/capability/rights.h>
 
 #define HMEM_MAX_CORES 16U
 #define HMEM_SLOTS_PER_CORE 32U
@@ -25,6 +26,22 @@ static bool power_of_two(uint64_t value) {
 static inline bharat_hmem_handle_t make_handle(uint32_t core, uint32_t slot, uint32_t generation) {
   uint32_t encoded_slot = ((core & 0xFFU) << 16) | ((slot + 1U) & 0xFFFFU);
   return ((uint64_t)generation << 32) | (uint64_t)encoded_slot;
+}
+
+cap_rights_mask_t bh_hmem_rights_to_cap_rights(uint64_t rights) {
+  cap_rights_mask_t r = CAP_RIGHT_NONE;
+  if (rights & BH_HMEM_RIGHT_READ) r |= CAP_RIGHT_READ;
+  if (rights & BH_HMEM_RIGHT_WRITE) r |= CAP_RIGHT_WRITE;
+  if (rights & BH_HMEM_RIGHT_MAP_CPU) r |= CAP_RIGHT_HMEM_MAP_CPU;
+  if (rights & BH_HMEM_RIGHT_MAP_DEVICE) r |= CAP_RIGHT_HMEM_MAP_DEVICE;
+  if (rights & BH_HMEM_RIGHT_SHARE) r |= CAP_RIGHT_HMEM_SHARE;
+  if (rights & BH_HMEM_RIGHT_QUERY) r |= CAP_RIGHT_HMEM_QUERY;
+  if (rights & BH_HMEM_RIGHT_DESTROY) {
+    /* The locked ABI manifest makes the syscall gate demand
+     * BH_CAP_RIGHT_DESTROY, which is the kernel's MEMORY_SHARE bit. */
+    r |= CAP_RIGHT_HMEM_DESTROY | BH_CAP_RIGHT_DESTROY;
+  }
+  return r;
 }
 
 kstatus_t bh_hmem_lookup(bharat_hmem_handle_t handle, bh_hmem_t **out) {

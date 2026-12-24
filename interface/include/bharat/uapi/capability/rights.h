@@ -22,7 +22,14 @@
 #define BH_CAP_RIGHT_CONTROL              (1ULL << 10)
 #define BH_CAP_RIGHT_QUERY                (1ULL << 20)
 
-/* Semantic rights aligned with the kernel capability rights bits */
+/*
+ * Semantic rights: same names and bits as CAP_RIGHT_BIT_* in the kernel's
+ * capability.h. cap_policy.c asserts every pair at build time.
+ *
+ * CREATE, DESTROY, MAP, UNMAP, SEND, RECEIVE and CONTROL above have no kernel
+ * counterpart, and their bits mean something else there (SEND is DELEGATE).
+ * Do not use them for kernel objects.
+ */
 #define BH_CAP_RIGHT_ENDPOINT_SEND        (1ULL << 0)
 #define BH_CAP_RIGHT_ENDPOINT_RECEIVE     (1ULL << 1)
 #define BH_CAP_RIGHT_MEMORY_MAP           (1ULL << 2)
@@ -33,8 +40,13 @@
 #define BH_CAP_RIGHT_PROCESS_MANAGE       (1ULL << 36)
 #define BH_CAP_RIGHT_RESOURCE_ALLOC       (1ULL << 37)
 
-#endif /* BHARAT_UAPI_CAPABILITY_RIGHTS_H */
+#define BH_CAP_RIGHT_HMEM_CREATE          (1ULL << 38)
+#define BH_CAP_RIGHT_HMEM_MAP_CPU         (1ULL << 39)
+#define BH_CAP_RIGHT_HMEM_MAP_DEVICE      (1ULL << 40)
+#define BH_CAP_RIGHT_HMEM_PIN             (1ULL << 41)
+#define BH_CAP_RIGHT_HMEM_SHARE           (1ULL << 42)
+#define BH_CAP_RIGHT_HMEM_MIGRATE         (1ULL << 43)
+#define BH_CAP_RIGHT_HMEM_QUERY           (1ULL << 44)
+#define BH_CAP_RIGHT_HMEM_DESTROY         (1ULL << 45)
 
-#define BH_CAP_RIGHT_HMEM_MAP_CPU    (1ULL << 38)
-#define BH_CAP_RIGHT_HMEM_MAP_DEVICE (1ULL << 39)
-#define BH_CAP_RIGHT_HMEM_SHARE      (1ULL << 40)
+#endif /* BHARAT_UAPI_CAPABILITY_RIGHTS_H */
