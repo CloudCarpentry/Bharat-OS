@@ -1,5 +1,6 @@
 import unittest
 import os
+import shutil
 import sys
 import tempfile
 import subprocess
@@ -11,6 +12,18 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from tools.bidl.parser import parse_bidl, BidlParseError, SkipDialectError
 from tools.bidl.bidlc import gen_types, gen_dispatch
+
+EXE_SUFFIX = ".exe" if os.name == "nt" else ""
+
+
+def host_cc():
+    """The host C compiler: $CC, else the first of clang, gcc and cc on PATH."""
+    candidates = [os.environ.get("CC"), "clang", "gcc", "cc"]
+    for name in candidates:
+        if name and shutil.which(name):
+            return name
+    raise RuntimeError("no host C compiler found: set CC or install clang or gcc")
+
 
 class TestBidlTooling(unittest.TestCase):
 
@@ -162,10 +175,10 @@ class TestBidlTooling(unittest.TestCase):
             f.write("}\n")
 
         # Compile! We just need standard CC.
-        subprocess.run(["gcc", "-I", self.out_dir,
+        subprocess.run([host_cc(), "-I", self.out_dir,
                         os.path.join(self.out_dir, "service1_dispatch.c"),
                         os.path.join(self.out_dir, "service2_dispatch.c"),
-                        main_c, "-o", os.path.join(self.out_dir, "test_bin")],
+                        main_c, "-o", os.path.join(self.out_dir, "test_bin" + EXE_SUFFIX)],
                        check=True)
 
     def test_deterministic_generation(self):
@@ -217,11 +230,11 @@ class TestBidlTooling(unittest.TestCase):
             f.write("    return 0;\n")
             f.write("}\n")
 
-        subprocess.run(["gcc", "-I", self.out_dir,
+        subprocess.run([host_cc(), "-I", self.out_dir,
                         os.path.join(self.out_dir, "test_dispatch.c"),
-                        main_c, "-o", os.path.join(self.out_dir, "test_bin2")],
+                        main_c, "-o", os.path.join(self.out_dir, "test_bin2" + EXE_SUFFIX)],
                        check=True)
-        subprocess.run([os.path.join(self.out_dir, "test_bin2")], check=True)
+        subprocess.run([os.path.join(self.out_dir, "test_bin2" + EXE_SUFFIX)], check=True)
 
     def test_metadata_parsing(self):
         content = """

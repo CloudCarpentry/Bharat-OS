@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -18,10 +19,11 @@ class ImplementationMaturityGateTests(unittest.TestCase):
                 "evidence": "test fixture",
             }],
         }
-        with tempfile.NamedTemporaryFile("w", suffix=".json") as stream:
-            json.dump(manifest, stream)
-            stream.flush()
-            command = ["python3", str(self.checker), "--manifest", stream.name,
+        # Windows cannot reopen a NamedTemporaryFile that is still open.
+        with tempfile.TemporaryDirectory() as directory:
+            manifest_path = Path(directory) / "manifest.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            command = [sys.executable, str(self.checker), "--manifest", str(manifest_path),
                        "--profile", profile]
             for maturity_name in allow:
                 command.extend(["--allow", maturity_name])

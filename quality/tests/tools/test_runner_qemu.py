@@ -11,7 +11,8 @@ from runner_qemu import build_qemu_command  # noqa: E402
 import runner_qemu  # noqa: E402
 
 
-def test_headless_override_keeps_gui_targets_display_capable():
+def test_headless_override_keeps_gui_targets_display_capable(monkeypatch):
+    monkeypatch.setattr("sys.platform", "linux")
     manifest = {
         "arch": "x86_64",
         "run_config": {"nographic": False},
@@ -24,7 +25,8 @@ def test_headless_override_keeps_gui_targets_display_capable():
     assert command.count("virtio-gpu-pci") == 1
 
 
-def test_native_headless_target_does_not_gain_display_device():
+def test_native_headless_target_does_not_gain_display_device(monkeypatch):
+    monkeypatch.setattr("sys.platform", "linux")
     manifest = {
         "arch": "x86_64",
         "run_config": {"nographic": True},
@@ -213,7 +215,9 @@ def test_build_qemu_command_riscv32_bios(monkeypatch):
     }
     cmd = build_qemu_command(manifest)
     assert "-bios" in cmd
-    assert cmd[cmd.index("-bios") + 1] == "/usr/lib/riscv32-linux-gnu/opensbi/generic/fw_dynamic.bin"
+    assert cmd[cmd.index("-bios") + 1] == str(
+        Path("/usr/lib/riscv32-linux-gnu/opensbi/generic/fw_dynamic.bin")
+    )
 
 
 def test_build_qemu_command_preserves_arch_boot_args():

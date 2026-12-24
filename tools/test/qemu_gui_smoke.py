@@ -186,7 +186,28 @@ def validate_frame_change(
     return ratio
 
 
-def make_qemu_command(manifest: dict, serial_log: Path, qmp_socket: Path) -> list[str]:
+# A Unix socket path, or a loopback (host, port) where Python has no AF_UNIX.
+QmpAddress = Path | tuple[str, int]
+
+
+def choose_qmp_address(
+    artifact_dir: Path, use_unix: bool = hasattr(socket, "AF_UNIX")
+) -> QmpAddress:
+    """Prefer a private Unix socket; Windows Python only offers loopback TCP."""
+    if use_unix:
+        return artifact_dir / "qmp.sock"
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()
+
+
+def qmp_argument(address: QmpAddress) -> str:
+    if isinstance(address, tuple):
+        return f"tcp:{address[0]}:{address[1]},server=on,wait=off"
+    return f"unix:{address},server=on,wait=off"
+
+
+def make_qemu_command(manifest: dict, serial_log: Path, qmp_address: QmpAddress) -> list[str]:
     """Construct a windowless QEMU command while retaining the emulated display."""
     base = build_qemu_command(manifest, display_override="headless")
     command: list[str] = []
@@ -208,22 +229,27 @@ def make_qemu_command(manifest: dict, serial_log: Path, qmp_socket: Path) -> lis
             "-serial",
             f"file:{serial_log}",
             "-qmp",
-            f"unix:{qmp_socket},server=on,wait=off",
+            qmp_argument(qmp_address),
         ]
     )
     return command
 
 
 class QmpClient:
-    def __init__(self, path: Path, deadline: float):
-        self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    def __init__(self, address: QmpAddress, deadline: float):
+        if isinstance(address, tuple):
+            family, target = socket.AF_INET, address
+        else:
+            family, target = socket.AF_UNIX, str(address)
         while True:
+            self._socket = socket.socket(family, socket.SOCK_STREAM)
+            self._socket.settimeout(max(0.1, deadline - time.monotonic()))
             try:
-                self._socket.connect(str(path))
+                self._socket.connect(target)
                 break
-            except (FileNotFoundError, ConnectionRefusedError):
+            except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
+                self._socket.close()
                 if time.monotonic() >= deadline:
-                    self._socket.close()
                     raise GuiSmokeError("timed out connecting to QMP")
                 time.sleep(0.05)
         remaining = max(0.1, deadline - time.monotonic())
@@ -345,7 +371,9 @@ def stop_qemu(process: subprocess.Popen, qmp: QmpClient | None) -> bool:
         try:
             qmp.execute("quit")
         except (GuiSmokeError, OSError):
-            forced = True
+            # QEMU can exit before its reply arrives, which resets a TCP
+            # connection. The wait below decides whether it had to be forced.
+            pass
     try:
         process.wait(timeout=3)
     except subprocess.TimeoutExpired:
@@ -393,11 +421,14 @@ def run_smoke(args: argparse.Namespace) -> None:
     qemu_log = artifact_dir / "qemu.log"
     screenshot = artifact_dir / "before-input.ppm"
     after_screenshot = artifact_dir / "after-input.ppm"
-    qmp_socket = artifact_dir / "qmp.sock"
-    for path in (serial_log, qemu_log, screenshot, after_screenshot, qmp_socket):
+    qmp_address = choose_qmp_address(artifact_dir)
+    stale_files = [serial_log, qemu_log, screenshot, after_screenshot]
+    if isinstance(qmp_address, Path):
+        stale_files.append(qmp_address)
+    for path in stale_files:
         path.unlink(missing_ok=True)
 
-    command = make_qemu_command(manifest, serial_log, qmp_socket)
+    command = make_qemu_command(manifest, serial_log, qmp_address)
     print(f"[gui-smoke] target: {target_path}")
     print(f"[gui-smoke] qemu: {' '.join(command)}", flush=True)
     deadline = time.monotonic() + args.timeout
@@ -413,7 +444,7 @@ def run_smoke(args: argparse.Namespace) -> None:
                 stdout=diagnostics,
                 stderr=subprocess.STDOUT,
             )
-            qmp = QmpClient(qmp_socket, deadline)
+            qmp = QmpClient(qmp_address, deadline)
             width, height = wait_for_markers(serial_log, process, deadline)
             qmp.execute("screendump", {"filename": str(screenshot), "format": "ppm"})
             image = read_ppm(screenshot)
@@ -468,7 +499,8 @@ def run_smoke(args: argparse.Namespace) -> None:
             forced = stop_qemu(process, qmp)
         if qmp is not None:
             qmp.close()
-        qmp_socket.unlink(missing_ok=True)
+        if isinstance(qmp_address, Path):
+            qmp_address.unlink(missing_ok=True)
         if forced:
             print(
                 "[gui-smoke] warning: QEMU required forced termination", file=sys.stderr
