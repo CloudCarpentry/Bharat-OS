@@ -131,6 +131,10 @@ int services_init_main(void) {
 
   if (result == INIT_RUNTIME_QUIESCENT || result == INIT_RUNTIME_RETAINED || policy->quiesce_after_handoff) {
     bharat_runtime_log("services/init: Entering quiescent mode.\n");
+    /* Returning from a sleep proves that the scheduler tick runs and that a
+     * sleeping thread resumes with its own context. */
+    bharat_syscall(BH_SYS_SCHED_SLEEP, 100, 0, 0, 0, 0, 0);
+    bharat_runtime_log("USER_INIT: SLEEP_WAKE_OK\n");
     /* Remain the bootstrap authority until a supervisor accepts handoff. */
     while (1) {
       bharat_syscall(BH_SYS_SCHED_SLEEP, 1000, 0, 0, 0, 0, 0);

@@ -227,76 +227,6 @@ void hal_tlb_flush(unsigned long long vaddr) {
                    : "memory");
 }
 
-// --- GICv2 / GICv3 Definitions (QEMU virt usually uses GICv2/v3, we'll assume
-// a basic GICv2 for simplicity here or a GICv3 in legacy mode) --- Note: Real
-// implementations detect GIC version from device tree, but QEMU virt often
-// defaults to GICv2 unless specified.
-#define GICD_BASE 0x08000000UL // Distributor
-#define GICC_BASE 0x08010000UL // CPU Interface
-
-#define GICD_CTLR (GICD_BASE + 0x000)
-#define GICD_ISENABLER(n) (GICD_BASE + 0x100 + ((n) * 4))
-#define GICD_IPRIORITYR(n) (GICD_BASE + 0x400 + ((n) * 4))
-#define GICD_ITARGETSR(n) (GICD_BASE + 0x800 + ((n) * 4))
-
-#define GICC_CTLR (GICC_BASE + 0x000)
-#define GICC_PMR (GICC_BASE + 0x004)
-#define GICC_IAR (GICC_BASE + 0x00C)
-#define GICC_EOIR (GICC_BASE + 0x010)
-
-int hal_interrupt_controller_init(void) {
-  // Initialize GIC Distributor
-  volatile uint32_t *gicd_ctlr = (volatile uint32_t *)GICD_CTLR;
-  *gicd_ctlr = 0; // Disable distributor
-
-  // In a real system, we'd configure all interrupts to a default priority and
-  // route them to CPU 0 For now, just enable the distributor
-  *gicd_ctlr = 1; // Enable Group 0
-
-  // Initialize GIC CPU Interface
-  volatile uint32_t *gicc_pmr = (volatile uint32_t *)GICC_PMR;
-  *gicc_pmr = 0xF0; // Accept all interrupts (priority mask)
-
-  volatile uint32_t *gicc_ctlr = (volatile uint32_t *)GICC_CTLR;
-  *gicc_ctlr = 1; // Enable CPU interface
-
-  return 0;
-}
-
-uint32_t hal_interrupt_acknowledge(void) {
-  volatile uint32_t *gicc_iar = (volatile uint32_t *)GICC_IAR;
-  return *gicc_iar & 0x3FFU; // Return INTID (bits 0-9)
-}
-
-void hal_interrupt_end_of_interrupt(uint32_t irq) {
-  volatile uint32_t *gicc_eoir = (volatile uint32_t *)GICC_EOIR;
-  *gicc_eoir = irq;
-}
-
-int hal_interrupt_route(uint32_t irq, uint32_t target_core) {
-  if (irq >= 1020)
-    return -1; // Max valid INTID in GICv2
-
-  // Set priority to 0xA0
-  volatile uint8_t *gicd_ipriorityr =
-      (volatile uint8_t *)GICD_IPRIORITYR(irq / 4);
-  gicd_ipriorityr[irq % 4] = 0xA0;
-
-  // Set target core (for SPIs, IRQ 32+)
-  if (irq >= 32) {
-    volatile uint8_t *gicd_itargetsr =
-        (volatile uint8_t *)GICD_ITARGETSR(irq / 4);
-    gicd_itargetsr[irq % 4] = (1 << target_core);
-  }
-
-  // Enable interrupt
-  volatile uint32_t *gicd_isenabler =
-      (volatile uint32_t *)GICD_ISENABLER(irq / 32);
-  *gicd_isenabler = (1 << (irq % 32));
-
-  return 0;
-}
-
 static uint64_t g_timer_interval;
 
 int hal_timer_source_init(uint32_t tick_hz) {
@@ -317,13 +247,13 @@ int hal_timer_source_init(uint32_t tick_hz) {
   // Enable timer and unmask interrupt
   // cntp_ctl_el0: bit 0 = ENABLE, bit 1 = IMASK (0 means unmasked)
   uint64_t ctl = 1;
-  __asm__ volatile("msr cntp_ctl_el0, %0" : : "r"(ctl));
+  __asm__ volatile("msr cntp_ctl_el0, %0\n\tisb" : : "r"(ctl));
 
-  // The generic timer usually routes to a specific PPI, e.g., 30 for Physical
-  // Timer
-  hal_interrupt_route(30, 0);
+  return hal_interrupt_route((uint32_t)hal_irq_timer_vector(), 0);
+}
 
-  return 0;
+int hal_timer_tick_start(uint32_t tick_hz) {
+  return hal_timer_source_init(tick_hz);
 }
 
 void hal_timer_isr(void) {

@@ -432,6 +432,8 @@ typedef struct sched_rq {
     list_head_t sleeping_list;
     list_head_t blocked_list;
     uint64_t total_ticks;
+    uint32_t deferred_ticks; /* ticks that interrupted kernel code */
+    bool irq_from_kernel;    /* origin of the interrupt being handled */
     uint64_t context_switches;
     uint32_t throttled;
     bool sched_isolated;
@@ -634,6 +636,7 @@ bh_thread_t *sched_pick_next_ready_l0(uint32_t core_id);
 // Context Switching
 void bh_thread_yield(void);
 void sched_on_timer_tick(void);
+void sched_note_irq_origin(bool from_kernel);
 bh_thread_t* sched_current_thread(void);
 uint64_t sched_get_ticks(void);
 void sched_set_policy(sched_policy_t policy);

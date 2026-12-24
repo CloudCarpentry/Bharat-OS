@@ -14,11 +14,26 @@
 // GICv2 CPU interface
 #define GICC_CTLR        0x0000
 #define GICC_PMR         0x0004
+#define GICC_IAR         0x000C
+#define GICC_EOIR        0x0010
 #define GICC_PMR_ALLOW   0xF0U
+
+#define GICD_IPRIORITYR  0x0400
+#define GICD_ITARGETSR   0x0800
+#define GICD_CTLR_GRP1   (1U << 1)
+#define GICD_CTLR_ARE    (1U << 4)
+#define GICR_FRAME_SIZE  0x20000ULL // RD_base and SGI_base frames of one CPU
+#define GICR_SGI_BASE    0x10000ULL
+#define GICR_IPRIORITYR  0x0400
+#define GIC_IRQ_PRIORITY 0xA0U
+#define GIC_INTID_SPECIAL 1020U     // 1020-1023 are special; never EOI them
 
 // ICC System Registers mapped via generic sysreg macros
 #define read_icc_iar1_el1(val)  __asm__ volatile("mrs %0, S3_0_C12_C12_0" : "=r"(val))
 #define write_icc_eoir1_el1(val) __asm__ volatile("msr S3_0_C12_C12_1, %0" : : "r"(val))
+#define write_icc_sre_el1(val)  __asm__ volatile("msr S3_0_C12_C12_5, %0\n\tisb" : : "r"(val))
+#define write_icc_pmr_el1(val)  __asm__ volatile("msr S3_0_C4_C6_0, %0" : : "r"(val))
+#define write_icc_igrpen1_el1(val) __asm__ volatile("msr S3_0_C12_C12_7, %0\n\tisb" : : "r"(val))
 #define write_icc_sgi1r_el1(val) __asm__ volatile("msr S3_0_C12_C11_5, %0" : : "r"(val))
 
 static void* g_gicd_base = NULL;
@@ -99,10 +114,16 @@ void hal_irq_init_boot(void) {
 
     // Disable Distributor before config
     gicd_write(GICD_CTLR, 0);
-    // Route interrupts to non-secure Group 1
-    gicd_write(GICD_IGROUPR0, 0xFFFFFFFF);
-    // Enable Group 1 interrupts
-    gicd_write(GICD_CTLR, 2);
+    if (g_gicc_base) {
+        // GICv2: keep the reset group and enable its forwarding. The CPU
+        // interface enables the same group; a mismatch delivers nothing.
+        gicd_write(GICD_CTLR, 1U);
+    } else {
+        // GICv3: affinity routing with Group 1, the group ICC_IAR1_EL1 serves
+        gicd_write(GICD_CTLR, GICD_CTLR_ARE);
+        gicd_write(GICD_CTLR, GICD_CTLR_ARE | GICD_CTLR_GRP1);
+    }
+    hal_irq_init_cpu_local(hal_cpu_get_id());
 
     hal_serial_write("BHARAT_IRQ:ROOT_DOMAIN=READY arch=arm64\n");
 }
@@ -110,17 +131,16 @@ void hal_irq_init_boot(void) {
 void hal_irq_init_cpu_local(uint32_t cpu_id) {
     if (g_gicc_base) {
         // GICv2 has no redistributor. Each CPU enables its own banked interface,
-        // with the values hal_interrupt_controller_init() uses on the boot CPU.
         *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_PMR) = GICC_PMR_ALLOW;
         *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_CTLR) = 1U;
         return;
     }
 
     // Calculate the per-CPU GICR base (128 KB frame size per CPU in GICv3)
-    void *cpu_gicr = (void *)((uintptr_t)g_gicr_base + (uint64_t)cpu_id * 0x20000ULL);
+    void *cpu_gicr = (void *)((uintptr_t)g_gicr_base + (uint64_t)cpu_id * GICR_FRAME_SIZE);
 
     volatile uint32_t *waker_ptr = (volatile uint32_t *)((uintptr_t)cpu_gicr + GICR_WAKER);
-    volatile uint32_t *groupr_ptr = (volatile uint32_t *)((uintptr_t)cpu_gicr + GICR_IGROUPR0);
+    volatile uint32_t *groupr_ptr = (volatile uint32_t *)((uintptr_t)cpu_gicr + GICR_SGI_BASE + GICR_IGROUPR0);
 
     // Wake up the redistributor
     uint32_t waker = *waker_ptr;
@@ -132,6 +152,39 @@ void hal_irq_init_cpu_local(uint32_t cpu_id) {
 
     // Group 1 routing for SGIs/PPIs
     *groupr_ptr = 0xFFFFFFFF;
+
+    // CPU interface: system registers, accept all priorities, enable Group 1
+    write_icc_sre_el1(7ULL);
+    write_icc_pmr_el1((uint64_t)GICC_PMR_ALLOW);
+    write_icc_igrpen1_el1(1ULL);
+}
+
+uint32_t hal_interrupt_acknowledge(void) {
+    if (g_gicc_base) {
+        return *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_IAR) & 0x3FFU;
+    }
+    uint64_t intid;
+    read_icc_iar1_el1(intid);
+    __asm__ volatile("dsb sy");
+    return (uint32_t)(intid & 0xFFFFFFU);
+}
+
+int hal_interrupt_route(uint32_t irq, uint32_t target_core) {
+    if (irq >= GIC_INTID_SPECIAL) return -1;
+
+    if (irq < 32 && !g_gicc_base) {
+        uintptr_t sgi_base = (uintptr_t)g_gicr_base +
+                             (uint64_t)hal_cpu_get_id() * GICR_FRAME_SIZE + GICR_SGI_BASE;
+        *(volatile uint8_t *)(sgi_base + GICR_IPRIORITYR + irq) = GIC_IRQ_PRIORITY;
+    } else {
+        *(volatile uint8_t *)((uintptr_t)g_gicd_base + GICD_IPRIORITYR + irq) = GIC_IRQ_PRIORITY;
+        if (irq >= 32) {
+            if (!g_gicc_base) return -1; // GICv3 SPI routing (GICD_IROUTER) is not implemented
+            *(volatile uint8_t *)((uintptr_t)g_gicd_base + GICD_ITARGETSR + irq) =
+                (uint8_t)(1U << target_core);
+        }
+    }
+    return hal_irq_enable(irq);
 }
 
 void hal_ipi_init_cpu_local(uint32_t cpu_id) {
@@ -177,5 +230,11 @@ int hal_ipi_send(uint32_t cpu_id, uint32_t reason_vector) {
 }
 
 void hal_irq_eoi(uint32_t vector) {
+    if (vector >= GIC_INTID_SPECIAL) return;
+    if (g_gicc_base) {
+        *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_EOIR) = vector;
+        return;
+    }
     write_icc_eoir1_el1((uint64_t)vector);
+    __asm__ volatile("isb");
 }

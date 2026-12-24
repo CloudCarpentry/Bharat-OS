@@ -21,6 +21,13 @@ arch_context_switch:
 
     str x30,      [x0, #BH_CTX_PC_OFF]
 
+    // Callee-saved FP registers go on the outgoing stack, below the saved SP.
+    // Keep CTX_FP_FRAME_SIZE in context_switch.c equal to this frame.
+    stp d8, d9,   [sp, #-64]!
+    stp d10, d11, [sp, #16]
+    stp d12, d13, [sp, #32]
+    stp d14, d15, [sp, #48]
+
     mov x9, sp
     str x9,       [x0, #BH_CTX_SP_OFF]
 
@@ -38,11 +45,17 @@ arch_context_switch:
 
     ldr x9,       [x1, #BH_CTX_SP_OFF]
     mov sp, x9
+    ldp d10, d11, [sp, #16]
+    ldp d12, d13, [sp, #32]
+    ldp d14, d15, [sp, #48]
+    ldp d8, d9,   [sp], #64
 
     ldr x30,      [x1, #BH_CTX_PC_OFF]
 
-    ldr x9,       [x1, #BH_CTX_REG12_OFF]
-    msr daif, x9
+    // Leave interrupts masked here. A tick taken before every register below is
+    // loaded would save this thread again and overwrite the context being read.
+    // arch_post_switch unmasks for a new thread; a resumed thread then restores
+    // its own mask in sched_switch_to().
 
     ldp x19, x20, [x1, #BH_CTX_REG0_OFF]
     ldp x21, x22, [x1, #BH_CTX_REG2_OFF]

@@ -491,6 +491,14 @@ static void runtime_enter_normal(const boot_info_t *boot) {
     KPRINT("  [BOOT] Spawning first system service (sysmgr)...\n");
     kernel_start_init_service();
 
+    /* Start the tick only now: this boot context runs as the idle thread, so an
+     * earlier tick would preempt it and the rest of boot would never run. */
+    if (hal_timer_tick_start(bharat_boot_active_policy()->timer_tick_hz) == 0) {
+        KPRINT("  [TMR] Scheduler tick started\n");
+    } else {
+        KPRINT("  [TMR] No scheduler tick; scheduling is cooperative\n");
+    }
+
     // Force first reschedule to start sysmgr immediately
     bh_thread_yield();
 

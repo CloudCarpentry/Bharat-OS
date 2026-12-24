@@ -92,7 +92,8 @@ void sched_sleep(uint64_t millis) {
   current->wake_deadline_ms = rq->total_ticks + millis;
   current->state = THREAD_STATE_SLEEPING;
   sched_sleep_enqueue(slot, core);
-  rq->current_thread = NULL;
+  /* As in sched_block(): stay current until sched_switch_to() saves the context,
+   * or the thread wakes with stale registers. */
   sched_reschedule();
 }
 

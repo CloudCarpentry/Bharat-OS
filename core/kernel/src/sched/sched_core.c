@@ -375,13 +375,24 @@ static kstatus_t sched_handle_reap(uint32_t current_cpu, sched_rq_t *rq, const s
     return K_OK;
 }
 
+static void sched_account_tick(uint32_t core);
+
+void sched_note_irq_origin(bool from_kernel) {
+  sched_local_rq()->irq_from_kernel = from_kernel;
+}
+
 void sched_reschedule(void) {
   uint32_t core = sched_current_core_or_panic();
+  hal_irq_state_t irq_state = hal_irq_save_disable(); // Fast path local lockless
+
+  while (g_cpu_locals[core].runqueue.deferred_ticks != 0U) {
+    g_cpu_locals[core].runqueue.deferred_ticks--;
+    sched_account_tick(core);
+  }
+
   sched_remote_cmd_poll_timeouts();
   sched_reap_terminated_threads();
   sched_process_pending_ai_suggestions();
-
-  hal_irq_state_t irq_state = hal_irq_save_disable(); // Fast path local lockless
 
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
 
@@ -488,9 +499,8 @@ void sched_reschedule(void) {
 
 
 
-void sched_on_timer_tick(void) {
-  sched_remote_cmd_poll_timeouts();
-  uint32_t core = sched_current_core_or_panic();
+/* Advance time by one tick and wake threads whose deadline has passed. */
+static void sched_account_tick(uint32_t core) {
   g_cpu_locals[core].runqueue.total_ticks++;
 
   sched_publish_load(&g_cpu_locals[core].runqueue);
@@ -525,6 +535,23 @@ void sched_on_timer_tick(void) {
     }
   }
 
+}
+
+void sched_on_timer_tick(void) {
+  uint32_t core = sched_current_core_or_panic();
+  sched_rq_t *local_rq = &g_cpu_locals[core].runqueue;
+
+  /* Kernel code may hold any spinlock, so a tick that interrupts it must neither
+   * take locks nor switch threads. It is replayed at the next reschedule. The
+   * idle thread holds nothing and has to be preemptible. */
+  if (local_rq->irq_from_kernel && local_rq->current_thread &&
+      local_rq->current_thread != local_rq->idle_thread) {
+    local_rq->deferred_ticks++;
+    return;
+  }
+
+  sched_remote_cmd_poll_timeouts();
+  sched_account_tick(core);
   sched_process_pending_ai_suggestions();
   sched_reap_terminated_threads();
 
@@ -559,7 +586,6 @@ void sched_on_timer_tick(void) {
               current->wake_deadline_ms = current->absolute_deadline_ms - current->rt_attr.deadline_ms;
               current->state = THREAD_STATE_SLEEPING;
               sched_sleep_enqueue(slot, core);
-              rq->current_thread = NULL;
           }
           sched_reschedule();
           return;

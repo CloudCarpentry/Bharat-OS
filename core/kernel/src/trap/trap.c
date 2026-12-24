@@ -132,6 +132,10 @@ int trap_dispatch(trap_frame_t *frame, const trap_info_t *info) {
   case TRAP_CLASS_TIMER:
   case TRAP_CLASS_IPI: {
     void hal_timer_isr(void);
+    extern void sched_note_irq_origin(bool from_kernel) __attribute__((weak));
+    if (sched_note_irq_origin) {
+      sched_note_irq_origin(info->origin == TRAP_ORIGIN_KERNEL);
+    }
     hal_interrupt_handle_trap_irq(info->arch_code, hal_timer_isr,
                                   trap_device_irq_dispatch, NULL);
 

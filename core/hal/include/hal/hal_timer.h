@@ -30,6 +30,10 @@ void hal_timer_program_oneshot_ns(uint64_t ns_from_now);
 // Trigger timer tick processing
 void hal_timer_tick(void);
 
+/* Start the periodic scheduler tick on the calling CPU. Returns nonzero when the
+ * architecture does not provide one; scheduling is then cooperative only. */
+int hal_timer_tick_start(uint32_t tick_hz);
+
 bool hal_timer_is_per_cpu(void);
 
 // Timer Capabilities
