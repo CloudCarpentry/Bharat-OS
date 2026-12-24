@@ -12,7 +12,7 @@ struct bh_thread;
 typedef struct bh_thread bh_thread_t;
 struct bh_process;
 typedef struct bh_process bh_process_t;
-typedef uintptr_t phys_addr_t;
+typedef uint64_t phys_addr_t;
 
 #define BH_CAP_SLOT_MASK        0xFFFFU
 #define BH_CAP_GEN_SHIFT        16U
