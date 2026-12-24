@@ -49,7 +49,7 @@ nirmaan.bat doctor
 Run these 4 verification steps to ensure environment readiness, headless targets, layer contracts, and host unit tests all pass:
 
 ### 1) Environment Doctor Check
-Verifies compiler toolchains, emulators (`qemu-system-*`), and SDK components:
+Probes compilers, emulators, Python modules, RV32 firmware and all five cross-compile targets, and exits non-zero if any probe fails. To install what is missing, run `tools/environment/setup.sh` (Linux, WSL2, macOS) or `.\tools\environment\setup.ps1` (Windows). Details: [ENV_PREP.md](docs/dev/build/ENV_PREP.md).
 
 ```powershell
 # Windows PowerShell
@@ -165,7 +165,7 @@ python tools/agents/verify.py --all
 Bharat-OS includes a unified embedded board support framework (`platform/boards/`) with memory manifests, templated linker script generation, compile-time stack overflow assertions, and automated link-time MMIO collision detection:
 
 ```powershell
-# 1. Qualify all embedded board memory manifests (10-point qualification suite)
+# 1. Qualify all embedded board memory manifests (add --elf to check a linked image too)
 .\nirmaan.ps1 verify --all-boards
 # Or using the direct tool:
 python tools/board/validate.py --all
@@ -314,6 +314,8 @@ Examples:
 
 ### Toolchain Requirements
 
+`tools/environment/toolchains.yaml` is authoritative for tools, versions and package names; the lists below are a summary.
+
 - **CMake**: 3.20 or newer is required to support the modern preset architecture.
 - **Compiler**: LLVM/Clang + LLD is required. Minimum supported version is 14.
 - **QEMU**: Version 7.0 or newer is required to ensure consistent emulator behavior.
@@ -358,9 +360,10 @@ Install:
 - (optional) `gdb-multiarch`
 
 The RV32 runner expects QEMU's standard
-`opensbi-riscv32-generic-fw_dynamic.bin` firmware. Some distributions package
-only the RV64 image; install the upstream OpenSBI ILP32 generic firmware into
-QEMU's firmware search directory before running the RV32 smoke targets.
+`opensbi-riscv32-generic-fw_dynamic.bin` firmware. Debian and Ubuntu package
+only the RV64 image with QEMU; their `opensbi` package supplies the RV32 one, and
+the runner uses it. Elsewhere, install the upstream OpenSBI ILP32 generic
+firmware into QEMU's firmware search directory.
 
 ```bash
 sudo apt update

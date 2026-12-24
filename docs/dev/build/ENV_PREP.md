@@ -2,7 +2,7 @@
 title: Environment Preparation for Build + Test + Run
 status: Draft
 owner: Documentation Working Group
-last_updated: 2026-04-25
+last_updated: 2026-12-24
 tags:
   - docs
   - dev
@@ -12,63 +12,42 @@ see_also:
 ---
 # Environment Preparation for Build + Test + Run
 
-This guide is for the current Bharat-OS build system (`tools/build.py` + wrappers).
+`tools/environment/toolchains.yaml` lists every host tool, its minimum version, what needs it and its package name on each platform. The scripts below read that file, so this page does not repeat it.
 
-## Required tools
+## Set up
 
-| Tool | Minimum | Why |
-|---|---:|---|
-| Python | 3.x | Build CLI + tooling |
-| CMake | 3.20+ | Presets + configure/build/test |
-| Ninja | latest | Build backend |
-| Clang/LLVM + LLD | 16+ preferred | Cross-compilation and link |
-| QEMU | latest | Emulator runtime for `run`/`all` |
-| GDB | optional | Debug bring-up |
-| OpenOCD | optional | Flash workflows |
+| Host | Command |
+|---|---|
+| Linux or WSL2 (Debian/Ubuntu) | `tools/environment/setup.sh` |
+| macOS (Homebrew) | `tools/environment/setup.sh` |
+| Native Windows (winget) | `.\tools\environment\setup.ps1` |
+| Cloud agent (Codex, Claude Code, Jules) | `tools/environment/setup.sh` as the environment's setup script |
 
-## Linux / WSL (Debian/Ubuntu)
+Useful options: `--dry-run` prints the install commands, `--profile NAME` installs one profile, and `--with-renode` adds Renode. On Windows the equivalents are `-DryRun` and `-Profiles build,qemu`; Renode is installed separately.
 
-```bash
-sudo apt update
-sudo apt install -y \
-  python3 cmake ninja-build \
-  clang lld llvm \
-  qemu-system-x86 qemu-system-arm qemu-system-misc \
-  gdb gdb-multiarch openocd
-```
-
-## Windows (PowerShell)
-
-```powershell
-winget install -e --id Python.Python.3.11
-winget install -e --id Kitware.CMake
-winget install -e --id Ninja-build.Ninja
-winget install -e --id LLVM.LLVM
-winget install -e --id SoftwareFreedomConservancy.QEMU
-```
-
-## macOS (Homebrew)
+## Check
 
 ```bash
-brew install python cmake ninja llvm qemu gdb openocd
+./nirmaan doctor          # build, qemu, test and abi profiles
+./nirmaan doctor --all    # adds renode, lint and debug
+./nirmaan doctor --json   # machine-readable, for evidence
 ```
 
-If LLVM is not default:
+The doctor runs each tool, compares versions, links a small program for all five architectures and looks for the RV32 OpenSBI firmware. It exits non-zero unless every probe passes, and prints a fix for each failure.
 
-```bash
-export PATH="$(brew --prefix llvm)/bin:$PATH"
-```
+## Windows 11 with WSL2
 
-## Quick health checks
+Use WSL2 for the Linux toolchain, headless QEMU and host tests. Use native Windows for QEMU windows, Renode and Windows build validation. Keep a separate checkout for each: CMake caches absolute paths, and builds under `/mnt/c` are slow.
 
-```bash
-python3 --version
-cmake --version
-ninja --version
-clang --version
-ld.lld --version
-cmake --list-presets
-```
+## What has been verified
+
+| Path | Evidence, 2026-12-24 |
+|---|---|
+| `setup.sh` on Ubuntu 24.04 | Fresh minimal install (no Python): doctor went from BLOCKED to PASS, then the x86_64, ARM64 and RISC-V 64 canonical targets booted |
+| Clang 14.0.6, 16.0.6, 18.1.3 | `x86_64_desktop_headless` built and booted with each |
+| `setup.ps1` | Dry run under PowerShell 7.7 on Linux. NOT RUN on Windows |
+| `setup.sh` on macOS | NOT RUN |
+| `setup.sh --with-renode` download | NOT RUN. The runner was tested with Renode 1.16.1 installed another way |
 
 ## Next documents
 

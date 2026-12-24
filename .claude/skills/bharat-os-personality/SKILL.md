@@ -32,6 +32,6 @@ Bharat-OS supports ecosystem personalities (Linux, Android, POSIX) to allow runn
 ## Verification Checklist
 
 - [ ] Ensure no personality includes or definitions leak into `core/kernel/` (run `python3 tools/lint/check_layer_references.py`).
-- [ ] Run focused personality unit tests (e.g. `quality/tests/personality/`).
+- [ ] Run focused personality unit tests (e.g. `quality/tests/core/personality/`, `quality/tests/host/compat/`).
 - [ ] Verify that foreign syscall numbers are translated in the personality layer and not registered in `native_syscalls.json`.
 - [ ] Test error conversion: ensure foreign errno values (e.g. `EINVAL`, `EFAULT`, `EPERM`) map deterministically to native `BH_STATUS_*` codes and vice-versa.

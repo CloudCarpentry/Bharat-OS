@@ -60,23 +60,26 @@ Do NOT load or scan the entire repository context. Use `tools/agents/context_pac
 
 | Task Subsystems / Keywords | Canonical Skill | Trigger & Scope |
 |---|---|---|
-| **Any non-trivial task entry** | [`bharat-os-task-router`](file:///.agents/skills/bharat-os-task-router/SKILL.md) | Task classification, context packing, and minimal skill selection |
-| **Kernel mechanisms, HAL, drivers** | [`bharat-os-kernel-architecture`](file:///.agents/skills/bharat-os-kernel-architecture/SKILL.md) | Layer placement, mechanism-vs-policy, ownership |
-| **Scheduler, cross-core, TLB, uRPC** | [`bharat-os-distributed-kernel`](file:///.agents/skills/bharat-os-distributed-kernel/SKILL.md) | Core-local state, monotonic deadlines, wire structs, replay |
-| **VM, PMM, MMU, MPU, PMP, DMA** | [`bharat-os-memory-model`](file:///.agents/skills/bharat-os-memory-model/SKILL.md) | Tri-model memory, pcache magazines, no recursive memops |
-| **Capabilities, CSpace, security** | [`bharat-os-capability-security`](file:///.agents/skills/bharat-os-capability-security/SKILL.md) | Rights/type/generation checks, revocation, usercopy phase |
-| **Services, init, vm/process managers** | [`bharat-os-service-runtime`](file:///.agents/skills/bharat-os-service-runtime/SKILL.md) | Production authority adapters, real endpoints, runtime markers |
-| **Display, GUI, touch, input stream** | [`bharat-os-gui-experience`](file:///.agents/skills/bharat-os-gui-experience/SKILL.md) | ADR-035 display tiers, ADR-034 input streams, visual smoke tests |
-| **Host unit/integration testing** | [`bharat-os-host-testing`](file:///.agents/skills/bharat-os-host-testing/SKILL.md) | Fast CTest test suites, mock HAL, synthetic core concurrency |
-| **CMake, profiles, target switches** | [`bharat-os-kernel-config`](file:///.agents/skills/bharat-os-kernel-config/SKILL.md) | Template authority (`bharat_config.h.in`), deterministic builds |
-| **Syscalls, UAPI, native ABI** | [`bharat-os-syscall-abi`](file:///.agents/skills/bharat-os-syscall-abi/SKILL.md) | ABI manifest & lock, `syscall_abi.py --check` |
-| **Linux, Android, POSIX shims** | [`bharat-os-personality`](file:///.agents/skills/bharat-os-personality/SKILL.md) | Compatibility shims strictly isolated from kernel core |
-| **Verification, gates, smoke test** | [`bharat-os-validation`](file:///.agents/skills/bharat-os-validation/SKILL.md) | Five-target QEMU matrix, `verify.py`, evidence reporting |
-| **Status, roadmap, gap analysis** | [`bharat-os-runtime-truth`](file:///.agents/skills/bharat-os-runtime-truth/SKILL.md) | `implementation_maturity.json` machine-readable ground truth |
-| **Architecture docs, ADRs, contracts**| [`bharat-os-architecture-docs`](file:///.agents/skills/bharat-os-architecture-docs/SKILL.md) | ADR lifecycle, documentation hierarchy, CONTRACTS.md sync |
-| **PR review, architectural audit** | [`bharat-os-review`](file:///.agents/skills/bharat-os-review/SKILL.md) | Pre-merge security, boundary, and diff-hygiene audit |
-| **Board BSPs, manifests, linkers, MCUs** | [`bharat-os-embedded-bsp`](file:///.agents/skills/bharat-os-embedded-bsp/SKILL.md) | Board memory manifests, templated linkers, MMIO collision validation |
-| **Nirmaan CLI, builds, tests, demos** | [`bharat-os-nirmaan`](file:///.agents/skills/bharat-os-nirmaan/SKILL.md) | Recommended developer CLI for builds, smoke tests, interactive runs, demos |
+| **Any non-trivial task entry** | [`bharat-os-task-router`](.agents/skills/bharat-os-task-router/SKILL.md) | Task classification, context packing, and minimal skill selection |
+| **Kernel mechanisms, HAL, drivers** | [`bharat-os-kernel-architecture`](.agents/skills/bharat-os-kernel-architecture/SKILL.md) | Layer placement, mechanism-vs-policy, ownership |
+| **Scheduler, cross-core, TLB, uRPC** | [`bharat-os-distributed-kernel`](.agents/skills/bharat-os-distributed-kernel/SKILL.md) | Core-local state, monotonic deadlines, wire structs, replay |
+| **VM, PMM, MMU, MPU, PMP, DMA** | [`bharat-os-memory-model`](.agents/skills/bharat-os-memory-model/SKILL.md) | Tri-model memory, pcache magazines, no recursive memops |
+| **Capabilities, CSpace, security** | [`bharat-os-capability-security`](.agents/skills/bharat-os-capability-security/SKILL.md) | Rights/type/generation checks, revocation, usercopy phase |
+| **Services, init, vm/process managers** | [`bharat-os-service-runtime`](.agents/skills/bharat-os-service-runtime/SKILL.md) | Production authority adapters, real endpoints, runtime markers |
+| **Display, GUI, touch, input stream** | [`bharat-os-gui-experience`](.agents/skills/bharat-os-gui-experience/SKILL.md) | ADR-035 display tiers, ADR-034 input streams, visual smoke tests |
+| **Host unit/integration testing** | [`bharat-os-host-testing`](.agents/skills/bharat-os-host-testing/SKILL.md) | Fast CTest test suites, mock HAL, synthetic core concurrency |
+| **CMake, profiles, target switches** | [`bharat-os-kernel-config`](.agents/skills/bharat-os-kernel-config/SKILL.md) | Template authority (`bharat_config.h.in`), deterministic builds |
+| **Syscalls, UAPI, native ABI** | [`bharat-os-syscall-abi`](.agents/skills/bharat-os-syscall-abi/SKILL.md) | ABI manifest & lock, `syscall_abi.py --check` |
+| **Linux, Android, POSIX shims** | [`bharat-os-personality`](.agents/skills/bharat-os-personality/SKILL.md) | Compatibility shims strictly isolated from kernel core |
+| **Verification, gates, smoke test** | [`bharat-os-validation`](.agents/skills/bharat-os-validation/SKILL.md) | Five-target QEMU matrix, `verify.py`, evidence reporting |
+| **Status, roadmap, gap analysis** | [`bharat-os-runtime-truth`](.agents/skills/bharat-os-runtime-truth/SKILL.md) | `implementation_maturity.json` machine-readable ground truth |
+| **Architecture docs, ADRs, contracts**| [`bharat-os-architecture-docs`](.agents/skills/bharat-os-architecture-docs/SKILL.md) | ADR lifecycle, documentation hierarchy, CONTRACTS.md sync |
+| **PR review, architectural audit** | [`bharat-os-review`](.agents/skills/bharat-os-review/SKILL.md) | Pre-merge security, boundary, and diff-hygiene audit |
+| **Board BSPs, manifests, linkers, MCUs** | [`bharat-os-embedded-bsp`](.agents/skills/bharat-os-embedded-bsp/SKILL.md) | Board memory manifests, templated linkers, MMIO collision validation |
+| **Nirmaan CLI, builds, tests, demos** | [`bharat-os-nirmaan`](.agents/skills/bharat-os-nirmaan/SKILL.md) | Recommended developer CLI for builds, smoke tests, interactive runs, demos |
+| **Toolchains, setup, BLOCKED hosts** | [`bharat-os-environment-setup`](.agents/skills/bharat-os-environment-setup/SKILL.md) | `nirmaan doctor`, `toolchains.yaml`, Linux/WSL/macOS/Windows/cloud setup |
+| **QEMU targets, boot failures** | [`bharat-os-qemu`](.agents/skills/bharat-os-qemu/SKILL.md) | Target choice, boot contract markers, evidence JSON, boot debugging |
+| **Renode, MCU and ECU simulation** | [`bharat-os-renode`](.agents/skills/bharat-os-renode/SKILL.md) | Renode runner, platform mapping, ELF-versus-board checks |
 
 ### Quick Context Pack Command
 ```bash
@@ -106,7 +109,7 @@ Agents are strongly encouraged to use `nirmaan` (`./nirmaan`, `.\nirmaan.ps1`, `
 ```bash
 # 0. High-Productivity Agent & Developer Workflow (Recommended)
 .\nirmaan.ps1 doctor                          # Environment doctor check
-.\nirmaan.ps1 verify --all-boards             # Embedded board memory qualification
+.\nirmaan.ps1 verify --all-boards             # Embedded board manifest validation
 .\nirmaan.ps1 test board                      # Embedded board unit & qualification tests
 .\nirmaan.ps1 build desktop-x86_64 --smoke    # Smoke build & test execution
 .\nirmaan.ps1 build stm32f4-renode            # Renode embedded target build

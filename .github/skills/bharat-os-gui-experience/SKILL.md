@@ -63,7 +63,7 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
 
 3. **Expected Visual Runtime Markers**:
    Under QEMU, visual boot must emit:
-   - `DISPLAY_CONTROLLER_BOUND` (Hardware display device mapped)
    - `SPLASH_VISIBLE` (Boot display daemon has drawn initial frame)
-   - `INPUTMGR_READY` (Input queue initialized and listening)
-   - `GUI_INTERACTIVE` (Main event loop processing input events)
+   - `BHARAT_GUI_DEMO:DISPLAY=REAL`, `BHARAT_GUI_DEMO:RENDER=PASS` and `BHARAT_GUI_DEMO:COMPLETE` on targets that require them in `quality/contracts/boot/headless_boot_contract.yaml`
+
+   No marker currently proves that `inputmgr` is ready or that the GUI accepts input. Report interactivity as `NOT RUN` unless you tested it.

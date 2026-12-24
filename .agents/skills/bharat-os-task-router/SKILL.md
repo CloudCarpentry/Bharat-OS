@@ -63,6 +63,12 @@ Load only the skills matching the classified area:
 - PR review / architectural audit -> `bharat-os-review`
 - Board BSPs / memory manifests / linkers -> `bharat-os-embedded-bsp`
 - Nirmaan CLI / builds / smoke / runs / demos -> `bharat-os-nirmaan`
+- Missing or outdated tools / host setup / BLOCKED gates -> `bharat-os-environment-setup`
+- QEMU target choice / boot markers / boot debugging -> `bharat-os-qemu`
+- Renode / MCU and ECU simulation -> `bharat-os-renode`
+- Display / GUI / input stream -> `bharat-os-gui-experience`
+- Host unit tests / mocks / CTest -> `bharat-os-host-testing`
+- ADRs / contracts / architecture docs -> `bharat-os-architecture-docs`
 
 ### Step 6: Produce Execution Manifest
 Before writing code, produce a concise manifest:

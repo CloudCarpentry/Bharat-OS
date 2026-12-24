@@ -144,6 +144,50 @@ def check_context_map() -> List[str]:
     return errors
 
 
+def check_context_map_evidence() -> List[str]:
+    """Reject focused tests and runtime markers that do not exist in the tree."""
+    if not yaml or not CONTEXT_MAP_PATH.exists():
+        return []
+    data = yaml.safe_load(CONTEXT_MAP_PATH.read_text(encoding="utf-8")) or {}
+
+    pytest_modules = {p.stem for d in ("quality", "tools") for p in (REPO_ROOT / d).rglob("test_*.py")}
+    cmake_words = set()
+    for directory in ("quality", "core", "tools"):
+        for path in (REPO_ROOT / directory).rglob("CMakeLists.txt"):
+            cmake_words.update(re.findall(r"\w+", path.read_text(encoding="utf-8", errors="replace")))
+
+    emitted = []
+    for directory in ("core", "experience", "platform", "quality/contracts"):
+        for path in (REPO_ROOT / directory).rglob("*"):
+            if path.suffix in (".c", ".h", ".S", ".yaml") and path.is_file():
+                emitted.append(path.read_text(encoding="utf-8", errors="replace"))
+    corpus = "\n".join(emitted)
+
+    errors = []
+    for area, info in data.items():
+        for test in info.get("tests", []):
+            ctest_name = test[len("host_test_"):] if test.startswith("host_test_") else test
+            if test not in pytest_modules and test not in cmake_words \
+                    and not {ctest_name, f"test_{ctest_name}"} & cmake_words:
+                errors.append(f"context_map area '{area}' names non-existent test '{test}'")
+        for marker in info.get("runtime_markers", []):
+            if marker not in corpus:
+                errors.append(f"context_map area '{area}' names marker '{marker}' that no source emits")
+    return errors
+
+
+def check_skill_routing() -> List[str]:
+    """Every canonical skill must be reachable from the constitution and the task router."""
+    router = SKILLS_DIR / "bharat-os-task-router" / "SKILL.md"
+    errors = []
+    for index in (REPO_ROOT / "AGENTS.md", router):
+        text = index.read_text(encoding="utf-8")
+        for skill in sorted(p.name for p in SKILLS_DIR.iterdir() if p.is_dir()):
+            if skill not in text and skill != index.parent.name:
+                errors.append(f"skill '{skill}' is not routed from {index.relative_to(REPO_ROOT)}")
+    return errors
+
+
 def main():
     print("[Check] Validating Bharat-OS agent configuration and skills...")
     all_errors = []
@@ -169,14 +213,14 @@ def main():
         print("[PASS] No stale target references detected.")
 
     # 3. Context map consistency
-    context_errors = check_context_map()
+    context_errors = check_context_map() + check_context_map_evidence() + check_skill_routing()
     if context_errors:
-        print("[FAIL] context_map.yaml errors:")
+        print("[FAIL] context_map.yaml and routing errors:")
         for err in context_errors:
             print(f"  - {err}")
         all_errors.extend(context_errors)
     else:
-        print("[PASS] context_map.yaml validated successfully.")
+        print("[PASS] context_map.yaml paths, tests, markers and skill routing are valid.")
 
     # 4. Check sync
     from tools.agents.sync_skills import TARGET_DIRS, compare_directories

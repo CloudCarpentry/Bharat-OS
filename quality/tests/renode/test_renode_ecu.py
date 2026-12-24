@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import sys
 import pytest
 from pathlib import Path
@@ -14,54 +16,57 @@ from tools.runners.runner_renode import (
 )
 
 
-def test_ecu_fan_evidence_schema(tmp_path, monkeypatch):
-    """Verify that Renode runner generates canonical evidence JSON conforming to spec."""
-    renode_bin = find_renode_executable()
-    if not renode_bin:
-        pytest.skip("Renode binary not available on host.")
+FAKE_RENODE = '''#!{python}
+"""Behaves like the Renode monitor: serves the UART socket, quits on stdin EOF."""
+import os, re, socket, sys, threading, time
 
-    evidence_dir = REPO_ROOT / "build" / "evidence"
-    evidence_dir.mkdir(parents=True, exist_ok=True)
+def quit_on_eof():
+    sys.stdin.read()
+    os._exit(0)
 
-    # Validate evidence structure against schema expectations
-    sample_evidence = {
-        "target_name": "arm64_renode_ecu_fan",
-        "runner": "renode",
-        "renode_binary": str(renode_bin),
-        "runtime_result": "PASS",
-        "failure_reason": None,
-        "required_markers": [
-            "BOOT: kernel_main reached",
-            "[ECU_FAN] INIT: Cooling fan controller online",
-            "[ECU_FAN] STATE=HOT",
-            "[ECU_FAN] STATE=COOLING",
-            "[ECU_FAN] SENSOR_FAILURE",
-            "[ECU_FAN] STATE=SAFE_STATE",
-            "[ECU_FAN] SCENARIO_COMPLETE: PASS",
-        ],
-        "observed_required_markers": [
-            "BOOT: kernel_main reached",
-            "[ECU_FAN] INIT: Cooling fan controller online",
-            "[ECU_FAN] STATE=HOT",
-            "[ECU_FAN] STATE=COOLING",
-            "[ECU_FAN] SENSOR_FAILURE",
-            "[ECU_FAN] STATE=SAFE_STATE",
-            "[ECU_FAN] SCENARIO_COMPLETE: PASS",
-        ],
-        "forbidden_markers": [
-            "KERNEL PANIC",
-            "EXCEPTION",
-            "BOOT_FAIL:",
-            "ASSERTION FAILED",
-            "gpioPortC: Attempted Byte write isn't supported",
-        ],
-        "duration_seconds": 3.42,
-        "timestamp": "2026-10-15T11:00:00Z",
-    }
+threading.Thread(target=quit_on_eof, daemon=True).start()
+script = open(sys.argv[-1]).read()
+port = int(re.search(r"CreateServerSocketTerminal (\\d+)", script).group(1))
+time.sleep(0.5)
+server = socket.create_server(("127.0.0.1", port))
+conn, _ = server.accept()
+conn.sendall({uart!r}.encode())
+time.sleep(30)
+'''
 
-    assert sample_evidence["runtime_result"] == "PASS"
-    assert len(sample_evidence["required_markers"]) == len(sample_evidence["observed_required_markers"])
-    assert not any(f in sample_evidence["observed_required_markers"] for f in sample_evidence["forbidden_markers"])
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX executable script")
+@pytest.mark.parametrize("uart, expected", [
+    ("BOOT: kernel_main reached\n", "PASS"),
+    ("BOOT: kernel_main reac\nKERNEL PANIC\n", "FAIL"),
+])
+def test_unattended_run_records_what_the_guest_printed(tmp_path, uart, expected):
+    """With stdin at EOF, as in CI, the runner must keep Renode alive and judge its UART."""
+    fake = tmp_path / "renode"
+    fake.write_text(FAKE_RENODE.format(python=sys.executable, uart=uart))
+    fake.chmod(0o755)
+    elf = tmp_path / "kernel.elf"
+    elf.write_bytes(b"ELF")
+    name = f"runner_selftest_{expected.lower()}"
+    manifest = tmp_path / "run-manifest.json"
+    manifest.write_text(json.dumps({
+        "target_name": name,
+        "runner_type": "renode",
+        "run_config": {"machine": "cortex-a53-gicv2", "serial": ["uart0"]},
+        "artifacts": {"boot_artifact": str(elf)},
+    }))
+
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "tools/runners/runner_renode.py"), str(manifest)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+        env={**os.environ, "RENODE_PATH": str(fake)},
+    )
+
+    evidence_file = REPO_ROOT / "build" / "evidence" / f"{name}_evidence.json"
+    evidence = json.loads(evidence_file.read_text())
+    evidence_file.unlink()
+    assert evidence["runtime_result"] == expected, result.stdout
+    assert result.returncode == (0 if expected == "PASS" else 1)
 
 
 def test_renode_port_allocation():

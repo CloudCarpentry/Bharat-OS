@@ -55,8 +55,8 @@ def find_maturity_for_area(area_key: str, area_info: Dict[str, Any], maturity_da
                 if src in area_src or area_src in src:
                     return impl
     return {
-        "maturity": "VERIFIED_OR_CORE",
-        "evidence": "Active core subsystem without separate partial maturity flag."
+        "maturity": "UNDECLARED",
+        "evidence": "No entry in interface/contracts/implementation_maturity.json. Establish maturity from source and tests."
     }
 
 
@@ -100,6 +100,12 @@ def generate_compact_context(area_key: str, area_info: Dict[str, Any], maturity_
     lines.append("focused_tests:")
     for test in area_info.get("tests", []):
         lines.append(f"  - {test}")
+    if not area_info.get("tests"):
+        lines.append("  - none registered; add one with your change")
+    if area_info.get("commands"):
+        lines.append("")
+        lines.append("focused_commands:")
+        lines.extend(f"  - {command}" for command in area_info["commands"])
 
     lines.append("")
     lines.append("runtime_markers:")

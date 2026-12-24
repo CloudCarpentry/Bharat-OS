@@ -406,6 +406,9 @@ def run_renode(
     try:
         proc = subprocess.Popen(
             renode_cmd,
+            # The Renode monitor quits on stdin EOF, which is what CI and agent
+            # shells provide. Hold a pipe open for the lifetime of the run.
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

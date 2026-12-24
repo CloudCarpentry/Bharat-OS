@@ -2,6 +2,9 @@
 """
 Bharat-OS 32-Bit Embedded Board Qualification Tool.
 
+A PASS covers the manifest, plus the image when --elf is given. It is not evidence
+that the board boots, in Renode or on hardware.
+
 Performs link-time and pre-execution validation of board memory manifests,
 linker layout, MMIO collision prevention, stack bounds, and ELF32 artifacts.
 
@@ -12,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import struct
 import sys
 from pathlib import Path
@@ -36,12 +40,37 @@ EM_ARM = 40
 EM_RISCV = 243
 
 
+STATUS_TAGS = {True: "[PASS]", False: "[FAIL]", None: "[NOT RUN]"}
+
+# Renode platform for each board, relative to the Renode install. None means
+# Renode ships no matching platform.
+RENODE_PLATFORMS = {
+    "stm32f407_discovery": "platforms/boards/stm32f4_discovery.repl",
+    "stm32f4_discovery": "platforms/boards/stm32f4_discovery.repl",
+    "hifive1_rev_b": "platforms/cpus/sifive-fe310.repl",
+    "rv32_virt": "platforms/cpus/riscv_virt.repl",
+    "qemu_virt_arm32": None,
+}
+
+
+def find_renode_root() -> Optional[Path]:
+    """Locate the directory holding Renode's platforms/ tree, if it is installed."""
+    from tools.runners.runner_renode import find_renode_executable
+
+    executable = find_renode_executable()
+    parents = list(executable.resolve().parents)[:3] if executable else []
+    candidates = [Path(os.environ["RENODE_ROOT"])] if os.environ.get("RENODE_ROOT") else []
+    candidates += parents + [Path("/opt/renode")]
+    return next((c for c in candidates if (c / "platforms" / "cpus").is_dir()), None)
+
+
 class BoardValidator:
     def __init__(self, manifest: BoardManifest, elf_path: Optional[Path] = None, profile: Optional[str] = None):
         self.manifest = manifest
         self.elf_path = elf_path
         self.profile = profile
-        self.results: List[Tuple[str, bool, str]] = []
+        # passed is None when a check could not run (reported as NOT RUN).
+        self.results: List[Tuple[str, Optional[bool], str]] = []
 
     def check_cpu_abi(self) -> bool:
         """Validate CPU and compiler ABI compatibility."""
@@ -206,26 +235,27 @@ class BoardValidator:
 
     def check_renode_platform(self) -> bool:
         """Verify Renode platform configuration model is present."""
-        renode_name = self.manifest.board
-        # Look for platform model or check known Renode platforms
-        known_platforms = {
-            "stm32f407_discovery": "platforms/boards/stm32f4_discovery.repl",
-            "stm32f4_discovery": "platforms/boards/stm32f4_discovery.repl",
-            "hifive1_rev_b": "platforms/cpus/sifive-fe310.repl",
-            "rv32_virt": "platforms/cpus/riscv-virt.repl",
-            "qemu_virt_arm32": "platforms/cpus/cortex-a15.repl",
-        }
-        if renode_name in known_platforms:
-            self.results.append(("Renode platform configuration present", True, f"{known_platforms[renode_name]} verified"))
+        label = "Renode platform configuration present"
+        board = self.manifest.board
+        if board not in RENODE_PLATFORMS:
+            self.results.append((label, None, f"no Renode platform mapped for '{board}'"))
             return True
-
-        self.results.append(("Renode platform configuration present", True, f"Default platform model for {self.manifest.soc}"))
-        return True
+        platform_file = RENODE_PLATFORMS[board]
+        if platform_file is None:
+            self.results.append((label, None, "not applicable: Renode ships no platform for this board"))
+            return True
+        root = find_renode_root()
+        if root is None:
+            self.results.append((label, None, f"{platform_file} not checked, Renode is not installed"))
+            return True
+        present = (root / platform_file).is_file()
+        self.results.append((label, present, f"{platform_file} {'found' if present else 'missing'} in {root}"))
+        return present
 
     def check_elf_binary(self) -> bool:
         """Verify compiled ELF32 binary if present."""
         if not self.elf_path:
-            self.results.append(("Kernel and app ELF32 verified", True, "ELF check skipped (no binary path specified)"))
+            self.results.append(("Kernel and app ELF32 verified", None, "no --elf path given"))
             return True
 
         if not self.elf_path.is_file():
@@ -320,8 +350,10 @@ class BoardValidator:
             if not passed:
                 all_passed = False
 
-        if all_passed:
-            self.results.append(("Image ready for execution", True, f"Board '{self.manifest.board}' qualified"))
+        if all_passed and not self.elf_path:
+            self.results.append(("Image ready for execution", None, "manifest is valid; no image was checked"))
+        elif all_passed:
+            self.results.append(("Image ready for execution", True, f"Image fits board '{self.manifest.board}'"))
         else:
             self.results.append(("Image ready for execution", False, "One or more qualification checks failed"))
 
@@ -357,13 +389,13 @@ def main() -> int:
                 if not success:
                     overall_success = False
                 for name, passed, detail in validator.results:
-                    status_tag = "[PASS]" if passed else "[FAIL]"
+                    status_tag = STATUS_TAGS[passed]
                     print(f"{status_tag} {name:<40} : {detail}")
             except Exception as exc:
                 print(f"[FAIL] Failed validating {bdir.name}: {exc}", file=sys.stderr)
                 overall_success = False
 
-        print(f"\n=== Overall Board Qualification: {'PASS' if overall_success else 'FAIL'} ===")
+        print(f"\n=== Overall Board Manifest Validation: {'PASS' if overall_success else 'FAIL'} ===")
         return 0 if overall_success else 1
 
     if not args.board:
@@ -380,7 +412,7 @@ def main() -> int:
     success = validator.validate_all()
 
     for name, passed, detail in validator.results:
-        status_tag = "[PASS]" if passed else "[FAIL]"
+        status_tag = STATUS_TAGS[passed]
         print(f"{status_tag} {name:<40} : {detail}")
 
     return 0 if success else 1

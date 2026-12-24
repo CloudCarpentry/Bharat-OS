@@ -20,6 +20,11 @@ Copilot discovers project skills in `.github/skills/` (automatically synced from
 - **Validation**: `.github/skills/bharat-os-validation/SKILL.md` (5-target QEMU matrix)
 - **Runtime Truth**: `.github/skills/bharat-os-runtime-truth/SKILL.md` (Machine-readable status in `implementation_maturity.json`)
 - **Architecture Docs**: `.github/skills/bharat-os-architecture-docs/SKILL.md` (ADR lifecycle, CONTRACTS.md sync)
+- **Embedded BSP**: `.github/skills/bharat-os-embedded-bsp/SKILL.md` (Board manifests, linkers, MMIO checks)
+- **Nirmaan CLI**: `.github/skills/bharat-os-nirmaan/SKILL.md` (Builds, smoke tests, runs)
+- **Environment Setup**: `.github/skills/bharat-os-environment-setup/SKILL.md` (`nirmaan doctor`, `toolchains.yaml`)
+- **QEMU**: `.github/skills/bharat-os-qemu/SKILL.md` (Target choice, boot markers, debugging)
+- **Renode**: `.github/skills/bharat-os-renode/SKILL.md` (MCU and ECU simulation)
 - **Review**: `.github/skills/bharat-os-review/SKILL.md` (Pre-merge checklist)
 
 ## Fast Subsystem Context Pack

@@ -67,9 +67,10 @@ This skill governs the declaration, qualification, and linker generation for emb
    ```
 
 3. **Qualify the Board**:
-   Run the 10-check board qualification suite:
+   Validate the manifest, then the linked image. Without `--elf` the image checks are `NOT RUN` and the board is not qualified:
    ```bash
-   python tools/board/validate.py --board <board_name> --check all
+   python tools/board/validate.py --board <board_name>
+   python tools/board/validate.py --board <board_name> --elf build/<preset>/kernel/kernel.elf
    ```
 
 4. **Verify Tests**:
@@ -83,7 +84,8 @@ This skill governs the declaration, qualification, and linker generation for emb
 
 Before completing any board or linker task:
 - [ ] Manifest conforms to `tools/schemas/board.schema.yaml`.
-- [ ] `tools/board/validate.py --board <board_name> --check all` reports all checks `[PASS]`.
+- [ ] `tools/board/validate.py --board <board_name> --elf <kernel.elf>` exits 0, and any `[NOT RUN]` line is explained in the report.
+- [ ] The target boots in its simulator (`bharat-os-renode` or `bharat-os-qemu`). Physical-board status is reported separately.
 - [ ] No MMIO overlap exists between executable/writable memory and hardware peripherals.
 - [ ] Link-time stack assertion is present in generated script.
 - [ ] `quality/tests/board/` passes cleanly.
