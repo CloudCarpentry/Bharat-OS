@@ -433,6 +433,7 @@ typedef struct sched_rq {
     list_head_t blocked_list;
     uint64_t total_ticks;
     uint32_t deferred_ticks; /* ticks that interrupted kernel code */
+    bool tick_running;
     bool irq_from_kernel;    /* origin of the interrupt being handled */
     uint64_t context_switches;
     uint32_t throttled;
@@ -637,6 +638,10 @@ bh_thread_t *sched_pick_next_ready_l0(uint32_t core_id);
 void bh_thread_yield(void);
 void sched_on_timer_tick(void);
 void sched_note_irq_origin(bool from_kernel);
+
+/* Start the tick on the calling CPU, which runs as its idle thread, and let its
+ * runqueue run. Returns nonzero when the architecture has no tick. */
+int sched_start_local(uint32_t tick_hz);
 bh_thread_t* sched_current_thread(void);
 uint64_t sched_get_ticks(void);
 void sched_set_policy(sched_policy_t policy);

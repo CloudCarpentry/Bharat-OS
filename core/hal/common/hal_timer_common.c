@@ -9,7 +9,9 @@ static uint32_t g_tick_hz;
 
 void hal_timer_tick(void) {
     (void)g_tick_hz;
-    g_ticks++;
+    if (hal_cpu_get_id() == 0U) { /* one CPU owns the global tick count */
+        g_ticks++;
+    }
     sched_on_timer_tick();
 }
 

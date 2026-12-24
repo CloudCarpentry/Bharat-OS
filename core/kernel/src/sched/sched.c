@@ -68,6 +68,7 @@ bh_thread_t *sched_edf_pick_next(sched_rq_t *rq);
 void sched_validate_rq(sched_rq_t *rq);
 
 #include "hal/hal_discovery.h"
+#include "hal/hal_timer.h"
 
 static uint32_t sched_configured_core_count(void) {
 #if defined(TESTING)
@@ -161,7 +162,12 @@ static void sched_monitor_task(void) {
         // BSP monitor might do system-wide coordination
       }
     }
-    bh_thread_yield();
+    if (g_cpu_locals[core_id].runqueue.tick_running) {
+      sched_smp_check_run(core_id);
+      sched_sleep(1000U);
+    } else {
+      bh_thread_yield(); /* nothing would end a sleep */
+    }
   }
 }
 
@@ -187,6 +193,7 @@ void sched_reset_core_runqueues(void) {
     g_cpu_locals[core].runqueue.total_ticks = 0U;
     rq->deferred_ticks = 0U;
     rq->irq_from_kernel = false;
+    rq->tick_running = false;
     rq->context_switches = 0U;
     rq->runnable_count = 0U;
     rq->throttled = 0U;
@@ -422,6 +429,15 @@ int sched_system_enable(void) {
    */
   g_sched_runtime_protected = 1U;
   return 0;
+}
+
+int sched_start_local(uint32_t tick_hz) {
+  sched_rq_t *rq = sched_local_rq();
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  int rc = hal_timer_tick_start(tick_hz);
+  rq->tick_running = (rc == 0);
+  hal_irq_restore(irq_state);
+  return rc;
 }
 
 bh_process_t *process_create(const char *name) {

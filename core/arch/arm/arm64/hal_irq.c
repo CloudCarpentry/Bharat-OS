@@ -2,6 +2,7 @@
 #include "hal/hal_irq.h"
 #include "hal/hal.h"
 #include "hal/hal_boot.h"
+#include "hal/hal_ipi.h"
 #include "hal/hal_discovery.h"
 #include "device/irq_domain.h"
 
@@ -20,6 +21,9 @@
 
 #define GICD_IPRIORITYR  0x0400
 #define GICD_ITARGETSR   0x0800
+#define GICD_SGIR        0x0F00
+#define GICR_ISENABLER0  0x0100
+#define GIC_SGI_COUNT    16U
 #define GICD_CTLR_GRP1   (1U << 1)
 #define GICD_CTLR_ARE    (1U << 4)
 #define GICR_FRAME_SIZE  0x20000ULL // RD_base and SGI_base frames of one CPU
@@ -42,6 +46,9 @@ static void* g_gicc_base = NULL; // GICv2 CPU interface; NULL on GICv3
 static void* g_its_base = NULL;
 
 static irq_domain_t* g_gicv3_root_domain = NULL;
+
+// GICv2 needs the sender's CPU number back at end of interrupt for an SGI
+static uint32_t g_gicc_active_iar[BHARAT_MAX_CPUS];
 
 static inline void gicd_write(uint32_t offset, uint32_t value) {
     *(volatile uint32_t*)((uint64_t)g_gicd_base + offset) = value;
@@ -130,7 +137,7 @@ void hal_irq_init_boot(void) {
 
 void hal_irq_init_cpu_local(uint32_t cpu_id) {
     if (g_gicc_base) {
-        // GICv2 has no redistributor. Each CPU enables its own banked interface,
+        // GICv2 has no redistributor. Each CPU enables its own banked interface.
         *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_PMR) = GICC_PMR_ALLOW;
         *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_CTLR) = 1U;
         return;
@@ -152,6 +159,8 @@ void hal_irq_init_cpu_local(uint32_t cpu_id) {
 
     // Group 1 routing for SGIs/PPIs
     *groupr_ptr = 0xFFFFFFFF;
+    *(volatile uint32_t *)((uintptr_t)cpu_gicr + GICR_SGI_BASE + GICR_ISENABLER0) =
+        (1U << GIC_SGI_COUNT) - 1U;
 
     // CPU interface: system registers, accept all priorities, enable Group 1
     write_icc_sre_el1(7ULL);
@@ -161,7 +170,12 @@ void hal_irq_init_cpu_local(uint32_t cpu_id) {
 
 uint32_t hal_interrupt_acknowledge(void) {
     if (g_gicc_base) {
-        return *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_IAR) & 0x3FFU;
+        uint32_t iar = *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_IAR);
+        uint32_t cpu_id = hal_cpu_get_id();
+        if (cpu_id < BHARAT_MAX_CPUS) {
+            g_gicc_active_iar[cpu_id] = iar;
+        }
+        return iar & 0x3FFU;
     }
     uint64_t intid;
     read_icc_iar1_el1(intid);
@@ -219,19 +233,38 @@ int hal_irq_disable(uint32_t vector) {
     return 0;
 }
 
-int hal_ipi_send(uint32_t cpu_id, uint32_t reason_vector) {
-    uint64_t aff1 = (cpu_id >> 8) & 0xFF;
-    uint64_t aff0 = cpu_id & 0x0F;
-    uint64_t sgi_val = (aff1 << 16) | reason_vector << 24 | (1 << aff0);
-    write_icc_sgi1r_el1(sgi_val);
-    __asm__ volatile("isb; dsb sy");
+/* The SGI number is the hal_ipi_reason_t value. */
+void hal_ipi_send(uint32_t target_cpu, hal_ipi_reason_t reason) {
+    if (target_cpu >= BHARAT_MAX_CPUS || (uint32_t)reason >= GIC_SGI_COUNT) return;
 
-    return 0;
+    // Everything written before the interrupt must be visible to its handler
+    __asm__ volatile("dsb ish");
+    if (g_gicc_base) {
+        if (target_cpu < 8U) { // GICv2 supports eight CPUs
+            gicd_write(GICD_SGIR, (1U << (16U + target_cpu)) | (uint32_t)reason);
+        }
+        return;
+    }
+    // Aff0 only: hal_cpu_get_id() uses the same field as the logical CPU number
+    if (target_cpu < 16U) {
+        write_icc_sgi1r_el1(((uint64_t)reason << 24) | (1ULL << target_cpu));
+        __asm__ volatile("isb");
+    }
+}
+
+bool hal_irq_is_ipi(uint32_t hwirq, hal_ipi_reason_t *reason) {
+    if (hwirq >= GIC_SGI_COUNT) return false;
+    *reason = (hal_ipi_reason_t)hwirq;
+    return true;
 }
 
 void hal_irq_eoi(uint32_t vector) {
     if (vector >= GIC_INTID_SPECIAL) return;
     if (g_gicc_base) {
+        uint32_t cpu_id = hal_cpu_get_id();
+        if (vector < GIC_SGI_COUNT && cpu_id < BHARAT_MAX_CPUS) {
+            vector = g_gicc_active_iar[cpu_id];
+        }
         *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_EOIR) = vector;
         return;
     }

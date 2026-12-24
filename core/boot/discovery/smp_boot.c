@@ -86,6 +86,17 @@ uint32_t bh_smp_get_online_core_count(void) {
     return count == 0 ? 1 : count; // fallback to 1 if none online (e.g. non-SMP)
 }
 
+static atomic_uint g_smp_schedulers_released;
+
+void bh_smp_release_secondary_cpus(void) {
+    atomic_store_explicit(&g_smp_schedulers_released, 1U, memory_order_release);
+    for (uint32_t cpu_id = 1; cpu_id < BHARAT_MAX_CPUS; ++cpu_id) {
+        if (bh_smp_get_cpu_state(cpu_id) == BH_CPU_BOOT_ONLINE) {
+            hal_ipi_send(cpu_id, HAL_IPI_RESCHEDULE);
+        }
+    }
+}
+
 int bh_smp_boot_primary_init(void) {
     for (uint32_t i = 0; i < BHARAT_MAX_CPUS; i++) {
         atomic_init(&g_cpu_boot_records[i].state, BH_CPU_BOOT_OFFLINE);
@@ -421,9 +432,19 @@ void bh_secondary_cpu_entry(uint64_t context_phys) {
     // Step 10: Atomic publication of ONLINE
     bh_smp_set_cpu_state(core_id, BH_CPU_BOOT_ONLINE);
 
-    // Step 11: Enter idle / scheduler loop
+    // Step 11: Wait for the boot CPU to finish single-CPU initialization. Interrupts
+    // stay masked: a pending one still ends the halt, so the release is not missed.
+    while (atomic_load_explicit(&g_smp_schedulers_released, memory_order_acquire) == 0U) {
+        hal_cpu_halt();
+    }
+
+    // Step 12: This context is the CPU's idle thread from here on
+    if (sched_start_local(bharat_boot_active_policy()->timer_tick_hz) != 0) {
+        KPRINT("  [SMP] No scheduler tick on a secondary CPU\n");
+    }
     secondary_entry_arch_late();
     hal_cpu_enable_interrupts();
+    sched_reschedule();
 
 halt_loop:
     while (1) {

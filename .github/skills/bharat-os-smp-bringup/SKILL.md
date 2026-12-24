@@ -15,7 +15,7 @@ Read the `smp.*` and `urpc.*` entries in `interface/contracts/implementation_mat
 ./nirmaan build --target-yaml delivery/targets/qemu/<arch>_desktop_smp_headless.yaml --smoke
 ```
 
-The result that counts is `SMP_ONLINE_MASK` in the guest log. Each CPU sets its own bit, by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from that line; `requested_cpu_count` is only what QEMU was given.
+Three masks in the guest log count. `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
 
 ## Where the code is
 
@@ -26,6 +26,7 @@ The result that counts is `SMP_ONLINE_MASK` in the guest log. Each CPU sets its 
 | ARM64: PSCI `CPU_ON` | `core/arch/arm/arm64/boot_psci.c`, trampoline in `boot/boot.S` |
 | RISC-V 64: SBI HSM `hart_start` | `core/arch/riscv/riscv64/boot_sbi.c`, trampoline in `boot/boot.S` |
 | x86_64: INIT/SIPI | `core/arch/x86/x86_64/boot_ap.c` |
+| Scheduler and interrupt masks | `core/kernel/src/sched/sched_smp_check.c` |
 | IPIs | `hal_ipi_send()` and `hal_send_ipi_payload()` in each architecture |
 
 ## Order of work
@@ -59,6 +60,8 @@ On RISC-V 64, check `Boot HART ID` in the OpenSBI banner first. The kernel boots
 - Signal end of interrupt before calling a timer handler: it may switch threads and return much later.
 - Keep interrupts masked from the first context load until every register is loaded, and across the exception return sequence.
 - A thread that sleeps or blocks stays `current_thread` until `sched_switch_to()` has saved it.
+- Secondary CPUs wait for `bh_smp_release_secondary_cpus()` before scheduling, so single-CPU boot code never runs beside them.
+- `hal_send_ipi_payload()` takes a CPU number, not a mask. Submit the command first, then send the interrupt.
 - Start the tick only after boot no longer depends on the boot context, because that context runs as the idle thread.
 - Kernel code is not preemptible. A tick that interrupts it only counts itself (`deferred_ticks`) and is replayed at the next reschedule, because the interrupted code may hold a spinlock. Do not take locks or switch threads from an interrupt that came from kernel code.
 - A boot that reaches its last marker can still panic or lock up later. For interrupt or context changes, also run the guest for at least 30 seconds with `-d int` and check that interrupts keep arriving until the end.

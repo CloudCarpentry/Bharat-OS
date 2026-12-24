@@ -1,6 +1,7 @@
 #include "sched/sched.h"
 #include "sched_internal.h"
 #include "sched_completion_protocol.h"
+#include "hal/hal_ipi.h"
 #include "panic.h"
 
 void arch_post_switch(void) {
@@ -256,6 +257,21 @@ static kstatus_t sched_handle_remote_wake(uint32_t current_cpu, sched_rq_t *rq, 
     return K_OK;
 }
 
+/* First placement of a thread on this CPU. Moving a thread that already belongs to
+ * a CPU has to go through the migration protocol instead. */
+static kstatus_t sched_handle_remote_enqueue(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
+    bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
+    int32_t rc = -1;
+    if (thread && thread->sched_generation == env->expected_thread_generation &&
+        !sched_find_entity_by_thread(thread)) {
+        rc = sched_enqueue(thread, current_cpu);
+    }
+    uint16_t outcome = (rc == 0) ? SCHED_COMPLETION_ACK : SCHED_COMPLETION_NACK;
+    sched_remote_respond(env, (uint8_t)outcome, rc);
+    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, outcome, rc);
+    return K_OK;
+}
+
 static kstatus_t sched_handle_set_priority(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
     bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
@@ -428,6 +444,8 @@ void sched_reschedule(void) {
               sched_handle_migrate_activate(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_QUERY_STATE) {
               sched_handle_query_state(core, rq, &envelope);
+          } else if (envelope.type == SCHED_REMOTE_ENQUEUE) {
+              sched_handle_remote_enqueue(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_WAKE) {
               sched_handle_remote_wake(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_SET_PRIORITY) {
@@ -505,7 +523,9 @@ static void sched_account_tick(uint32_t core) {
 
   sched_publish_load(&g_cpu_locals[core].runqueue);
 
-  ipc_async_check_timeouts(g_cpu_locals[core].runqueue.total_ticks);
+  if (core == 0U) { /* the timeout heap is global and is owned by the boot CPU */
+    ipc_async_check_timeouts(g_cpu_locals[core].runqueue.total_ticks);
+  }
 
   list_head_t *sleep_head = &g_cpu_locals[core].runqueue.sleeping_list;
   list_head_t *curr = sleep_head->next;
@@ -537,15 +557,29 @@ static void sched_account_tick(uint32_t core) {
 
 }
 
+/* Kernel code may hold any spinlock, so an interrupt that arrives in it must neither
+ * take locks nor switch threads. The idle thread holds nothing and has to be
+ * preemptible. */
+static bool sched_interrupted_kernel(const sched_rq_t *rq) {
+  return rq->irq_from_kernel && rq->current_thread &&
+         rq->current_thread != rq->idle_thread;
+}
+
+void sched_handle_ipi(hal_ipi_reason_t reason) {
+  if (reason == HAL_IPI_NOP) {
+    sched_smp_check_ping();
+  } else if (reason == HAL_IPI_RESCHEDULE && !sched_interrupted_kernel(sched_local_rq())) {
+    /* Otherwise the interrupted thread drains the command ring when it yields */
+    sched_reschedule();
+  }
+}
+
 void sched_on_timer_tick(void) {
   uint32_t core = sched_current_core_or_panic();
   sched_rq_t *local_rq = &g_cpu_locals[core].runqueue;
 
-  /* Kernel code may hold any spinlock, so a tick that interrupts it must neither
-   * take locks nor switch threads. It is replayed at the next reschedule. The
-   * idle thread holds nothing and has to be preemptible. */
-  if (local_rq->irq_from_kernel && local_rq->current_thread &&
-      local_rq->current_thread != local_rq->idle_thread) {
+  /* Replayed at the next reschedule */
+  if (sched_interrupted_kernel(local_rq)) {
     local_rq->deferred_ticks++;
     return;
   }
@@ -762,7 +796,7 @@ kstatus_t sched_remote_submit(uint32_t target_cpu, const sched_remote_cmd_t *cmd
       } else if (cmd->type == SCHED_REMOTE_MIGRATE || cmd->type == SCHED_REMOTE_MIGRATE_PREPARE) {
           msg = MK_MSG_THREAD_DEQUEUE_REQ;
       }
-      hal_send_ipi_payload(1U << target_cpu, msg);
+      hal_send_ipi_payload(target_cpu, msg);
   } else {
       __atomic_fetch_add(&target_rq->remote.ipi_coalesced, 1, __ATOMIC_RELAXED);
   }

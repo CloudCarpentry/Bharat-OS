@@ -493,8 +493,9 @@ static void runtime_enter_normal(const boot_info_t *boot) {
 
     /* Start the tick only now: this boot context runs as the idle thread, so an
      * earlier tick would preempt it and the rest of boot would never run. */
-    if (hal_timer_tick_start(bharat_boot_active_policy()->timer_tick_hz) == 0) {
+    if (sched_start_local(bharat_boot_active_policy()->timer_tick_hz) == 0) {
         KPRINT("  [TMR] Scheduler tick started\n");
+        bh_smp_release_secondary_cpus();
     } else {
         KPRINT("  [TMR] No scheduler tick; scheduling is cooperative\n");
     }

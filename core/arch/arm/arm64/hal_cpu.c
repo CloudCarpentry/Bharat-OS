@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "trap.h"
 #include "hal/hal_internal.h"
+#include "hal/hal_ipi.h"
 
 // ARM AArch64 Specific HAL Implementation
 
@@ -202,9 +203,9 @@ void hal_irq_restore(hal_irq_state_t state) {
 }
 
 void hal_send_ipi_payload(uint32_t target_core, uint64_t payload) {
-  (void)target_core;
+  // An SGI carries no data; the receiver drains its scheduler command ring
   (void)payload;
-  // Explicit unsupported/no-op stub
+  hal_ipi_send(target_core, HAL_IPI_RESCHEDULE);
 }
 
 // --- Trap / Interrupt Handling ---

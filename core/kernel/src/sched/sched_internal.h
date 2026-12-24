@@ -127,6 +127,8 @@ void sched_register_mutex_owner(void *mutex, bh_thread_t *owner);
 void sched_unregister_mutex_owner(void *mutex, bh_thread_t *owner);
 bh_thread_t *sched_find_thread_by_id(uint64_t tid);
 void sched_balance_once(void);
+void sched_smp_check_ping(void);
+void sched_smp_check_run(uint32_t core);
 void sched_detach_thread_from_queues(thread_slot_t *slot);
 bool sched_is_core_admissible(bh_thread_t *t, int cpu_id);
 bh_thread_t *sched_validate_picked_candidate(bh_thread_t *candidate,
