@@ -103,7 +103,7 @@ message(STATUS "Generating Syscall ABI headers...")
 execute_process(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/abi/syscall_abi.py"
             "--generate"
-            "--output-inc" "${CMAKE_BINARY_DIR}/generated/kernel/syscall/native_syscall_table.inc"
+            "--output-inc" "${CMAKE_BINARY_DIR}/generated/personalities/native/native_syscall_table.inc"
             "--output-def" "${CMAKE_BINARY_DIR}/generated/include/bharat/uapi/syscall/generated/table.def"
             "--output-numbers" "${CMAKE_BINARY_DIR}/generated/include/bharat/uapi/syscall/generated/numbers.h"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"

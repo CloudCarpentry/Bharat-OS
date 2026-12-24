@@ -1,6 +1,5 @@
 #include "hal/hal_mpu.h"
 #include "hal/hal_pt.h"
-#include "kernel/status.h"
 #include "console/console_core.h"
 #include "pmp/hal_pmp_rv32.h"
 #include <stdint.h>

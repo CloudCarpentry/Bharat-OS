@@ -42,7 +42,7 @@ The structure is sound: skills, context map, sync and the Nirmaan CLI all exist 
 | D2 | The STM32F4 image links at `0x40010000`, inside APB2 peripheral space. `core/kernel/CMakeLists.txt` always uses `linker_arm32.ld`, and nothing calls `tools/board/linker_generator.py` during a build. The October 2026 board review lists this as resolved | `validate.py --board stm32f407_discovery --elf <kernel.elf>` fails on the entry point |
 | D3 | 24 host tests do not build (missing include paths, incomplete types). `host_test_ipc_wire` aborts, and because the preset sets `stopOnFailure`, a normal run stops there | `ctest` in `build/host-test` without the preset |
 | D4 | `test_check_layer_references`, `test_check_placement`, `test_check_boot_log` (2) and `test_packager` fail. `test_check_placement` tests an unreadable file, so running as root may explain that one | `pytest tools quality` |
-| D5 | 12 new layer violations in `core/arch`, `core/boot`, `core/kernel`, `core/lib` and `core/personalities` | `check_layer_references.py --strict` with the baseline |
+| D5 (fixed after the audit) | 12 new layer violations in `core/arch`, `core/boot`, `core/kernel`, `core/lib` and `core/personalities` | `check_layer_references.py --strict` now exits 0 |
 | D6 | ARM64 and RISC-V 64 print `vm_manager: FAILED error=0xffffffff` and still pass, because the boot contract neither requires `VM_MANAGER_READY` nor forbids the failure | Smoke logs |
 | D7 | `arm32_micro.yaml` does not resolve: `app_payload` is unsupported on runtime `FULL` | `nirmaan verify --target` |
 | D8 | `riscv64_hmem_demo` is documented and mapped, but has no target file | `nirmaan build riscv64_hmem_demo` |
@@ -54,7 +54,7 @@ The structure is sound: skills, context map, sync and the Nirmaan CLI all exist 
 | F1 | The Renode runner inherited stdin. At EOF, as in CI and agent shells, Renode quit before connecting | Holds a pipe open; covered by a regression test |
 | F2 | `nirmaan doctor` printed "Ready." and exited 0 with nothing installed | Runs every tool, checks versions, exits non-zero |
 | F3 | `verify.py` reported "PASSED cleanly" when target gates were BLOCKED or timed out | Exit 0 pass, 1 fail, 2 blocked |
-| F4 | `verify.py` ran the layer check in a mode that lists violations and exits 0 | Runs the Gate 1 command, so it fails until D5 is resolved |
+| F4 | `verify.py` ran the layer check in a mode that lists violations and exits 0 | Runs the Gate 1 command |
 | F5 | Board validation printed `[PASS]` for a skipped ELF check, "verified" for Renode files it never looked for, and "Image ready" with no image | Reports `NOT RUN`, and looks for the files. Two of the mapped paths do not exist in Renode 1.16.1 |
 | F6 | The real-board and Unicorn runners printed "successful (stub)" and exited 0 | Exit 2, BLOCKED |
 | F7 | A test for ECU evidence compared a hardcoded PASS with itself | Runs the runner against a fake Renode, for a pass and a failure |
