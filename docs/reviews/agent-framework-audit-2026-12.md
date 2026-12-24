@@ -38,7 +38,7 @@ The structure is sound: skills, context map, sync and the Nirmaan CLI all exist 
 
 | ID | Defect | Evidence |
 |---|---|---|
-| D1 | All 32-bit kernels fail to compile. `capability.h:15` defines `phys_addr_t` as `uintptr_t`, `mm.h:16` as `uint64_t` | Changing the first to `uint64_t` in a scratch copy made ARM32 and RISC-V 32 pass all 17 markers |
+| D1 (fixed after the audit) | All 32-bit kernels failed to compile. `capability.h:15` defined `phys_addr_t` as `uintptr_t`, `mm.h:16` as `uint64_t` | `capability.h` now uses `uint64_t`; ARM32 and RISC-V 32 pass all 17 markers |
 | D2 | The STM32F4 image links at `0x40010000`, inside APB2 peripheral space. `core/kernel/CMakeLists.txt` always uses `linker_arm32.ld`, and nothing calls `tools/board/linker_generator.py` during a build. The October 2026 board review lists this as resolved | `validate.py --board stm32f407_discovery --elf <kernel.elf>` fails on the entry point |
 | D3 | 24 host tests do not build (missing include paths, incomplete types). `host_test_ipc_wire` aborts, and because the preset sets `stopOnFailure`, a normal run stops there | `ctest` in `build/host-test` without the preset |
 | D4 | `test_check_layer_references`, `test_check_placement`, `test_check_boot_log` (2) and `test_packager` fail. `test_check_placement` tests an unreadable file, so running as root may explain that one | `pytest tools quality` |
@@ -79,7 +79,7 @@ Of the other proposed skills, these overlap today and should start as sections o
 
 ## Suggested order for what follows
 
-1. D1, then D3 and D5, so that the gates can pass and mean something.
+1. D3 and D5, so that the gates can pass and mean something.
 2. D6 and D2, which are cases of a green result over a real failure.
 3. Find out why the GitHub Actions gates have no runs.
 4. AI-FW-02, scoped `AGENTS.md` files and rules, checked against the linters that already enforce them.
