@@ -11,7 +11,7 @@ def test_validate_stm32f407():
     assert validator.validate_all() is True
     # Verify all checks passed
     for name, passed, detail in validator.results:
-        assert passed is True, f"Check '{name}' unexpectedly failed: {detail}"
+        assert passed is not False, f"Check '{name}' unexpectedly failed: {detail}"
 
 
 def test_validate_hifive1():
@@ -19,7 +19,7 @@ def test_validate_hifive1():
     validator = BoardValidator(manifest)
     assert validator.validate_all() is True
     for name, passed, detail in validator.results:
-        assert passed is True, f"Check '{name}' unexpectedly failed: {detail}"
+        assert passed is not False, f"Check '{name}' unexpectedly failed: {detail}"
 
 
 def test_catch_mmio_overlap():

@@ -2,7 +2,7 @@
 title: AI Agent & Skill Documentation Kit
 status: Active
 owner: Documentation Working Group
-last_updated: 2026-10-14
+last_updated: 2026-12-24
 tags:
   - docs
   - ai-agents
@@ -35,7 +35,7 @@ Validate agent configurations and skill frontmatter anytime with:
 python3 tools/agents/check_agent_config.py
 ```
 
-## Standardized Canonical Skills (15)
+## Standardized Canonical Skills (20)
 
 1. `bharat-os-task-router`: Classifies task, queries `context_map.yaml`, selects minimal skills.
 2. `bharat-os-kernel-architecture`: Kernel mechanisms vs service policy, layer placement.
@@ -52,6 +52,11 @@ python3 tools/agents/check_agent_config.py
 13. `bharat-os-runtime-truth`: `implementation_maturity.json` machine-readable status.
 14. `bharat-os-architecture-docs`: ADR lifecycle, documentation hierarchy, CONTRACTS.md sync.
 15. `bharat-os-review`: Pre-merge architectural hygiene and security checklist.
+16. `bharat-os-embedded-bsp`: Board manifests, linker templates, MMIO exclusion.
+17. `bharat-os-nirmaan`: Developer CLI for builds, runs, tests and demos.
+18. `bharat-os-environment-setup`: Host tools, versions and setup on every platform.
+19. `bharat-os-qemu`: QEMU target choice, boot contract, evidence and boot debugging.
+20. `bharat-os-renode`: Microcontroller and ECU simulation.
 
 ## Verification & Qualification Suite
 
@@ -86,18 +91,6 @@ python3 tools/agents/context_pack.py --area <area-name> --format compact
 .agents/
 ├── agents.md               # Antigravity team roles mapped to skills
 ├── skills/                 # CANONICAL SKILL DEFINITIONS (Single Source of Truth)
-│   ├── bharat-os-task-router/
-│   ├── bharat-os-kernel-architecture/
-│   ├── bharat-os-distributed-kernel/
-│   ├── bharat-os-memory-model/
-│   ├── bharat-os-capability-security/
-│   ├── bharat-os-service-runtime/
-│   ├── bharat-os-kernel-config/
-│   ├── bharat-os-syscall-abi/
-│   ├── bharat-os-personality/
-│   ├── bharat-os-validation/
-│   ├── bharat-os-runtime-truth/
-│   └── bharat-os-review/
 └── workflows/              # Reusable agent workflows
 
 tools/agents/

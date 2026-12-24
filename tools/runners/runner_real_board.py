@@ -23,4 +23,5 @@ def run(manifest):
     """
 
     print(f"[Real Board Runner] Deployment Plan:\n{plan}")
-    print("[Real Board Runner] Deployment successful (stub).")
+    print("[Real Board Runner] BLOCKED: execution is not implemented; nothing was run.")
+    sys.exit(2)

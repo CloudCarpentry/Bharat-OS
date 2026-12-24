@@ -2,3 +2,5 @@
 
 $env:PYTHONPATH = $PSScriptRoot
 python "$PSScriptRoot\tools\nirmaan\cli.py" @args
+
+exit $LASTEXITCODE

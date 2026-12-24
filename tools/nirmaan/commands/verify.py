@@ -24,14 +24,22 @@ def run(args):
             validate_cmd.extend(["--profile", parsed_args.profile])
         return subprocess.run(validate_cmd).returncode
 
-    if parsed_args.target:
-        print(f"Verifying target {parsed_args.target}...")
-        # Check if target is a renode or board target
-        if "stm32f4" in parsed_args.target:
-            validate_cmd = [sys.executable, str(repo_root / "tools" / "board" / "validate.py"), "--board", "stm32f407_discovery"]
-            return subprocess.run(validate_cmd).returncode
-        print("Target composition structure verified.")
-        return 0
+    return verify_target(parsed_args.target, repo_root)
 
+
+def verify_target(target_path, repo_root):
+    """Resolve and validate a target the way tools/build.py does before a build."""
+    from tools.build.target_resolver import resolve_yaml_target
+    from tools.build.validators import validate_resolved_target
+
+    print(f"Verifying target {target_path}...")
+    try:
+        target = resolve_yaml_target(Path(target_path))
+        validate_resolved_target(target, repo_root)
+    except SystemExit as exc:  # the validators print the reason and exit
+        return exc.code or 1
+    except Exception as exc:
+        print(f"[FAIL] {exc}")
+        return 1
+    print(f"[PASS] {target.name}: composition is valid. Nothing was built or run.")
     return 0
-

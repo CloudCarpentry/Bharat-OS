@@ -1,5 +1,7 @@
 # Bharat-OS Subsystem Context Map
 # Authoritative machine-readable mapping for agents to query compact context packs.
+# tests: CTest names or pytest module names. runtime_markers: strings the source emits.
+# check_agent_config.py fails when either does not exist.
 
 vm-manager:
   name: "Virtual Memory Manager Service"
@@ -16,11 +18,10 @@ vm-manager:
     - bharat-os-memory-model
     - bharat-os-capability-security
   tests:
-    - test_vm_manager
-    - test_vm_authority_integration
+    - host_test_vm_manager
+    - host_test_vm_authority_integration
+    - host_test_vm_handle_lifecycle
   runtime_markers:
-    - VM_MANAGER_BOUND
-    - VM_MANAGER_AUTHORITY_READY
     - VM_MANAGER_READY
   protection_models:
     - MMU_FULL
@@ -41,9 +42,11 @@ process-manager:
     - bharat-os-service-runtime
     - bharat-os-capability-security
   tests:
-    - test_process_manager
+    - host_test_process_manager
+    - host_test_pm_contract_v1
+    - host_test_pm_spawn_transaction
+    - host_test_pm_wait_reap
   runtime_markers:
-    - PROCESS_MANAGER_BOUND
     - PROCESS_MANAGER_READY
   protection_models:
     - MMU_FULL
@@ -64,9 +67,11 @@ servicemgr:
     - bharat-os-service-runtime
     - bharat-os-capability-security
   tests:
-    - test_servicemgr
+    - host_test_servicemgr
+    - host_test_servicemgr_lifecycle
+    - host_test_servicemgr_harden
   runtime_markers:
-    - SERVICEMGR_READY
+    - BOOT_CLASS_CORE_READY
   protection_models:
     - MMU_FULL
     - MMU_LITE
@@ -87,10 +92,11 @@ scheduler:
     - bharat-os-kernel-architecture
     - bharat-os-distributed-kernel
   tests:
-    - test_sched_smp
-    - test_sched_migration
+    - host_test_sched_selection
+    - host_test_sched_diag
+    - host_test_sched_deadline_protocol
   runtime_markers:
-    - KERNEL_SCHED_ONLINE
+    - SCHED_GLOBAL_READY
   protection_models:
     - ALL
 
@@ -109,10 +115,12 @@ tlb:
     - bharat-os-distributed-kernel
     - bharat-os-memory-model
   tests:
-    - test_tlb_shootdown
-    - test_tlb_stress
-  runtime_markers:
-    - TLB_PROTOCOL_ONLINE
+    - host_test_tlb_shootdown
+    - host_test_tlb_shootdown_contract
+    - host_test_tlb_pending
+    - host_test_tlb_transport
+    - host_test_tlb_stress
+  runtime_markers: []
   protection_models:
     - MMU_FULL
 
@@ -131,10 +139,8 @@ pmm:
     - bharat-os-kernel-architecture
     - bharat-os-memory-model
   tests:
-    - test_pmm_pcache
-    - test_pmm_remote_free
-  runtime_markers:
-    - PMM_READY
+    - host_test_pmm_pcache
+  runtime_markers: []
   protection_models:
     - ALL
 
@@ -153,10 +159,10 @@ capability:
     - bharat-os-capability-security
     - bharat-os-kernel-architecture
   tests:
-    - test_caps_revocation
-    - test_caps_cspace
-  runtime_markers:
-    - CAPS_ONLINE
+    - host_test_capability_ownership
+    - host_test_cap_format
+    - host_test_cap_generation_production
+  runtime_markers: []
   protection_models:
     - ALL
 
@@ -178,12 +184,16 @@ gui-experience:
     - bharat-os-service-runtime
     - bharat-os-capability-security
   tests:
-    - test_ui_surface_buffer_stress
+    - host_test_framebuffer
+    - host_test_boot_display_bridge
+    - host_test_tiny_ui_stack
+    - host_test_input_layout
+    - test_qemu_gui_smoke
   runtime_markers:
-    - DISPLAY_CONTROLLER_BOUND
     - SPLASH_VISIBLE
-    - INPUTMGR_READY
-    - GUI_INTERACTIVE
+    - "BHARAT_GUI_DEMO:DISPLAY=REAL"
+    - "BHARAT_GUI_DEMO:RENDER=PASS"
+    - "BHARAT_GUI_DEMO:COMPLETE"
   protection_models:
     - MMU_FULL
     - MMU_LITE
@@ -203,11 +213,10 @@ host-testing:
     - bharat-os-host-testing
     - bharat-os-validation
   tests:
-    - test_tlb_shootdown
-    - test_pmm_pcache
-    - test_capability_ownership
-  runtime_markers:
-    - CTEST_PASS
+    - host_test_tlb_shootdown
+    - host_test_pmm_pcache
+    - host_test_capability_ownership
+  runtime_markers: []
   protection_models:
     - ALL
 
@@ -227,9 +236,11 @@ architecture-docs:
     - bharat-os-architecture-docs
     - bharat-os-runtime-truth
   tests:
-    - check_agent_config.py
-  runtime_markers:
-    - DOCS_SYNCHRONIZED
+    - test_check_front_matter
+    - test_check_doc_paths
+  commands:
+    - python3 tools/agents/check_agent_config.py
+  runtime_markers: []
   protection_models:
     - ALL
 
@@ -247,9 +258,9 @@ netmgr:
     - bharat-os-service-runtime
     - bharat-os-capability-security
   tests:
-    - test_netmgr
-  runtime_markers:
-    - NETMGR_READY
+    - host_test_netmgr_address_table
+    - host_test_netmgr_interface_table
+  runtime_markers: []
   protection_models:
     - MMU_FULL
     - MMU_LITE
@@ -267,10 +278,8 @@ devmgr:
   skills:
     - bharat-os-service-runtime
     - bharat-os-capability-security
-  tests:
-    - test_devmgr
-  runtime_markers:
-    - DEVMGR_READY
+  tests: []
+  runtime_markers: []
   protection_models:
     - ALL
 
@@ -288,9 +297,9 @@ linux-compat:
     - bharat-os-personality
     - bharat-os-syscall-abi
   tests:
-    - test_linux_compat
-  runtime_markers:
-    - LINUX_PERSONALITY_READY
+    - host_test_linux_syscalls
+    - host_test_linux_ecosystem_phase4
+  runtime_markers: []
   protection_models:
     - MMU_FULL
 
@@ -308,9 +317,10 @@ android-compat:
     - bharat-os-personality
     - bharat-os-syscall-abi
   tests:
-    - test_android_binder
-  runtime_markers:
-    - ANDROID_PERSONALITY_READY
+    - host_test_android_binder
+    - host_test_android_security
+    - host_test_android_process
+  runtime_markers: []
   protection_models:
     - MMU_FULL
 
@@ -328,10 +338,13 @@ arm32-mmu-lite:
   skills:
     - bharat-os-memory-model
     - bharat-os-kernel-architecture
+    - bharat-os-qemu
   tests:
-    - test_arm32_mmu_lite
+    - test_mmu_lite_build
+  commands:
+    - python3 tools/run_qemu_matrix.py --headless --smoke --arch arm32
   runtime_markers:
-    - ARM32_MMU_LITE_ACTIVE
+    - "BOOT_RUNTIME: STABLE"
   protection_models:
     - MMU_LITE
     - MPU
@@ -350,10 +363,13 @@ riscv32-mmu-lite:
   skills:
     - bharat-os-memory-model
     - bharat-os-kernel-architecture
+    - bharat-os-qemu
   tests:
-    - test_riscv32_mmu_lite
+    - test_mmu_lite_build
+  commands:
+    - python3 tools/run_qemu_matrix.py --headless --smoke --arch riscv32
   runtime_markers:
-    - RV32_MMU_LITE_ACTIVE
+    - "BOOT_RUNTIME: STABLE"
   protection_models:
     - MMU_LITE
     - MPU
@@ -371,10 +387,12 @@ automotive-profile:
   skills:
     - bharat-os-kernel-architecture
     - bharat-os-validation
-  tests:
-    - verify.py --profile-smoke automotive
+    - bharat-os-qemu
+  tests: []
+  commands:
+    - python3 tools/agents/verify.py --profile-smoke automotive
   runtime_markers:
-    - AUTOMOTIVE_ECU_ONLINE
+    - "BOOT_RUNTIME: STABLE"
   protection_models:
     - MMU_FULL
 
@@ -393,10 +411,13 @@ drone-edge-profile:
   skills:
     - bharat-os-memory-model
     - bharat-os-validation
-  tests:
-    - verify.py --profile-smoke drone
+    - bharat-os-qemu
+  tests: []
+  commands:
+    - python3 tools/agents/verify.py --profile-smoke drone
+    - python3 tools/agents/verify.py --profile-smoke rtos
   runtime_markers:
-    - RTOS_CORE_ONLINE
+    - "RT_RUNTIME: STABLE"
   protection_models:
     - MPU
     - MMU_LITE
@@ -417,13 +438,17 @@ embedded-bsp:
     - bharat-os-embedded-bsp
     - bharat-os-kernel-config
     - bharat-os-memory-model
+    - bharat-os-renode
   tests:
     - test_board_manifest
     - test_linker_generator
     - test_board_validate
+    - test_runner_renode
+    - test_renode_ecu
+  commands:
+    - ./nirmaan verify --all-boards
   runtime_markers:
-    - BOARD_MANIFEST_LOADED
-    - BOARD_QUALIFICATION_PASS
+    - "BOOT: kernel_main reached"
   protection_models:
     - MPU
     - MMU_LITE
@@ -443,13 +468,57 @@ nirmaan-tooling:
     - bharat-os-kernel-config
     - bharat-os-validation
   tests:
-    - nirmaan doctor
-    - nirmaan targets
-    - nirmaan verify --all-boards
-    - nirmaan test board
-  runtime_markers:
-    - READY
+    - test_demo
+    - test_verify_target
+  commands:
+    - ./nirmaan doctor
+  runtime_markers: []
   protection_models:
     - ALL
 
+environment:
+  name: "Development Environment & Toolchains"
+  layer: tooling
+  policy: false
+  sources:
+    - tools/environment/
+  contracts:
+    - tools/environment/toolchains.yaml
+  architecture:
+    - BUILD.md
+  skills:
+    - bharat-os-environment-setup
+  tests:
+    - test_doctor
+  commands:
+    - ./nirmaan doctor
+  runtime_markers: []
+  protection_models:
+    - ALL
 
+emulation:
+  name: "QEMU & Renode Runners"
+  layer: tooling
+  policy: false
+  sources:
+    - tools/run/
+    - tools/runners/
+    - tools/run_qemu_matrix.py
+    - delivery/targets/
+  contracts:
+    - quality/contracts/boot/headless_boot_contract.yaml
+  architecture:
+    - docs/testing/run-matrix.md
+  skills:
+    - bharat-os-qemu
+    - bharat-os-renode
+  tests:
+    - test_runner_qemu
+    - test_runner_renode
+    - test_renode_ecu
+    - test_boot_contract
+  runtime_markers:
+    - "BOOT: kernel_main reached"
+    - "BOOT_RUNTIME: STABLE"
+  protection_models:
+    - ALL

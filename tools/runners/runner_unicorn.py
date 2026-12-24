@@ -28,4 +28,5 @@ def run(manifest):
     """
 
     print(f"[Unicorn Runner] Harness Plan:\n{plan}")
-    print("[Unicorn Runner] Harness execution successful (stub).")
+    print("[Unicorn Runner] BLOCKED: execution is not implemented; nothing was run.")
+    sys.exit(2)

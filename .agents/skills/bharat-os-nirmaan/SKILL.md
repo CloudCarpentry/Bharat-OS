@@ -29,7 +29,7 @@ Nirmaan provides platform-native entrypoints that all forward to `tools/nirmaan/
 
 ### Environment & Diagnostics
 ```bash
-# Check development environment (Clang, LLD, QEMU matrix, CMake, Ninja, SDK)
+# Probe tools, versions, RV32 firmware and all five cross-compile targets (non-zero exit if any fail)
 nirmaan doctor
 
 # List available shortcut targets and their architectural profiles
@@ -80,7 +80,7 @@ nirmaan test controller-arm32
 
 # Embedded board qualification & unit tests
 nirmaan test board
-# Qualify all 4 embedded board manifests (MMIO collision, flash/SRAM fit, stack room)
+# Validate all 4 embedded board manifests (MMIO collision, flash/SRAM fit, stack room)
 nirmaan verify --all-boards
 # Qualify a specific board
 nirmaan verify --board stm32f407_discovery
@@ -115,8 +115,6 @@ Nirmaan maps high-level target names to their concrete target YAML configuration
 | `desktop-riscv64` | `riscv64` | Desktop | `MMU_FULL` | GUI / Headless | `build/riscv64-desktop-debug/` |
 | `controller-arm32` | `arm32` | Controller | `MMU_LITE` / `MPU`| Headless | `build/arm32-mmu-lite-debug/` |
 | `stm32f4-renode` | `arm32` | IoT / MCU | `MPU_ONLY` | Headless (Renode)| `build/arm32-iot-debug/` |
-| `drone-arm64` | `arm64` | Robotics | `MMU_FULL` | Headless | `build/arm64-robotics-debug/` |
-| `robot-riscv64` | `riscv64` | Robotics | `MMU_FULL` | GUI | `build/riscv64-robotics-debug/` |
 
 ---
 

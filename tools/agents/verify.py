@@ -86,6 +86,18 @@ def run_command(cmd: List[str], description: str, timeout_sec: int = 300) -> Tup
         return "ERROR", f"Unexpected execution error: {e}", -1
 
 
+def overall_verdict(statuses: List[str]) -> Tuple[str, int]:
+    """Only executed, successful gates count as a pass; SKIPPED gates are not applicable."""
+    executed = [s for s in statuses if s != "SKIPPED"]
+    if any(s not in ("PASS", "BLOCKED") for s in executed):
+        return "Verification FAILED.", 1
+    if "BLOCKED" in executed:
+        return "Verification BLOCKED: at least one gate could not run, so this is not a pass.", 2
+    if not executed:
+        return "Verification BLOCKED: no gate was executed.", 2
+    return "Verification PASSED: every applicable gate was executed and passed.", 0
+
+
 def check_abi_modified(changed_files: List[str]) -> bool:
     for f in changed_files:
         fn = f.replace("\\", "/").lower()
@@ -143,33 +155,30 @@ def main():
         args.linters_only = True
 
     results: List[Dict[str, str]] = []
-    has_failure = False
 
     # 1. Static Linters
     if args.linters_only or args.all or args.changed_files:
         status, out, code = run_command([sys.executable, "tools/agents/check_agent_config.py"], "Agent Config & Skills Linter")
         results.append({"Gate": "Agent Config", "Status": status, "Detail": "check_agent_config.py"})
         if code != 0:
-            has_failure = True
             print(out)
 
-        status, out, code = run_command([sys.executable, "tools/lint/check_layer_references.py"], "Layer References Linter")
-        results.append({"Gate": "Layer References", "Status": status, "Detail": "check_layer_references.py"})
+        status, out, code = run_command([sys.executable, "tools/lint/check_layer_references.py", "--strict",
+                                          "--baseline", "tools/lint/baselines/layer_references.allowlist"],
+                                         "Layer References Linter (same command as Gate 1)")
+        results.append({"Gate": "Layer References", "Status": status, "Detail": "check_layer_references.py --strict"})
         if code != 0:
-            has_failure = True
             print(out)
 
         status, out, code = run_command([sys.executable, "tools/lint/check_display_tiers.py"], "ADR-035 Display Tier Validator")
         results.append({"Gate": "Display Tiers", "Status": status, "Detail": "check_display_tiers.py"})
         if code != 0:
-            has_failure = True
             print(out)
 
         if args.all or check_abi_modified(args.changed_files):
             status, out, code = run_command([sys.executable, "tools/abi/syscall_abi.py", "--check"], "Syscall ABI Lock Check")
             results.append({"Gate": "Syscall ABI", "Status": status, "Detail": "syscall_abi.py --check"})
             if code != 0:
-                has_failure = True
                 print(out)
         else:
             results.append({"Gate": "Syscall ABI", "Status": "SKIPPED", "Detail": "No ABI changes in task"})
@@ -178,7 +187,6 @@ def main():
             status, out, code = run_command([sys.executable, "tools/lint/check_no_recursive_memops.py"], "No-Recursive Memops Check")
             results.append({"Gate": "No-Recursive Memops", "Status": status, "Detail": "check_no_recursive_memops.py"})
             if code != 0:
-                has_failure = True
                 print(out)
 
     # 2. Host Test Suites
@@ -186,7 +194,6 @@ def main():
         status, out, code = run_command(["ctest", "--preset", "host-test", "--output-on-failure"], "Host Test Suite (CTest)")
         results.append({"Gate": "Host Tests", "Status": status, "Detail": "ctest --preset host-test"})
         if code != 0:
-            has_failure = True
             print(out)
 
     # 3. Canonical 5-Arch Headless Matrix
@@ -197,7 +204,6 @@ def main():
         status, out, code = run_command(matrix_cmd, "5-Architecture Canonical Headless Matrix")
         results.append({"Gate": "5-Arch Headless Matrix", "Status": status, "Detail": "run_qemu_matrix.py --all-arch"})
         if code != 0:
-            has_failure = True
             print(out)
 
     # 4. GUI Smoke Tests
@@ -206,8 +212,7 @@ def main():
         for name, yaml_rel, emulator in GUI_TARGETS:
             status, out, code = execute_target_smoke(name, yaml_rel, emulator, args.build_only)
             results.append({"Gate": f"GUI: {name}", "Status": status, "Detail": yaml_rel})
-            if status == "FAIL":
-                has_failure = True
+            if status != "PASS":
                 print(out)
 
     # 5. Profile-Specific Smoke Gate (Desktop, Mobile, Automotive, RTOS, Drone/Edge)
@@ -218,8 +223,7 @@ def main():
             for name, yaml_rel, emulator in PROFILE_TARGETS[prof]:
                 status, out, code = execute_target_smoke(name, yaml_rel, emulator, args.build_only)
                 results.append({"Gate": f"Profile [{prof}]: {name}", "Status": status, "Detail": yaml_rel})
-                if status == "FAIL":
-                    has_failure = True
+                if status != "PASS":
                     print(out)
 
     # Print Summary Report Table
@@ -232,11 +236,9 @@ def main():
         print(f"{res['Gate']:<35} | {res['Status']:<10} | {res['Detail']:<25}")
     print("=" * 75)
 
-    if has_failure:
-        print("\n[VERDICT] Verification FAILED or BLOCKED.")
-        sys.exit(1)
-    else:
-        print("\n[VERDICT] Verification PASSED cleanly.")
+    verdict, exit_code = overall_verdict([res["Status"] for res in results])
+    print(f"\n[VERDICT] {verdict}")
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":

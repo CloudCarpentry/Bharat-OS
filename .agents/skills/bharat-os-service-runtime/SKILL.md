@@ -59,6 +59,6 @@ In Bharat-OS's microkernel architecture, policy is strictly relegated to userlan
 A service is only considered runtime-verified when its startup emits its canonical console marker under QEMU:
 - `PROCESS_MANAGER_READY`
 - `VM_MANAGER_READY`
-- `SERVICEMGR_READY`
-- `DEVMGR_READY`
-- `NETMGR_READY`
+- `NAMESVC_READY`
+
+`servicemgr`, `devmgr` and `netmgr` do not emit a readiness marker yet. Add one with the change that makes them runtime-verified, and until then report their runtime state as `NOT RUN`.

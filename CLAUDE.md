@@ -24,6 +24,11 @@ Claude automatically discovers project skills in `.claude/skills/` (mirrored fro
 | Verification & Matrix | `.claude/skills/bharat-os-validation/SKILL.md` |
 | Machine-Readable Status | `.claude/skills/bharat-os-runtime-truth/SKILL.md` |
 | Architecture Docs & ADRs | `.claude/skills/bharat-os-architecture-docs/SKILL.md` |
+| Boards, Linkers & MCUs | `.claude/skills/bharat-os-embedded-bsp/SKILL.md` |
+| Nirmaan CLI | `.claude/skills/bharat-os-nirmaan/SKILL.md` |
+| Environment & Toolchains | `.claude/skills/bharat-os-environment-setup/SKILL.md` |
+| QEMU Targets & Boot Debugging | `.claude/skills/bharat-os-qemu/SKILL.md` |
+| Renode Simulation | `.claude/skills/bharat-os-renode/SKILL.md` |
 | PR & Code Review | `.claude/skills/bharat-os-review/SKILL.md` |
 
 ## Fast Context Pack
@@ -37,6 +42,9 @@ python3 tools/agents/context_pack.py --area <area-name> --format compact
 
 Before completing any task or PR:
 ```bash
+# Check that the environment can run the gates
+./nirmaan doctor
+
 # Run automated agent verifier (linters, ABI, changed-file gates)
 python3 tools/agents/verify.py --changed-files <changed_files>
 

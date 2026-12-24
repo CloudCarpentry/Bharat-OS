@@ -1,0 +1,210 @@
+# Single source of truth for host tools: what is needed, why, and how to get it.
+# Read by doctor.py (and through it setup.sh, setup.ps1 and `nirmaan doctor`).
+# Add an entry only when a build, runner or test in this repository uses the tool.
+schema_version: 1
+
+profiles:
+  build: Configure, cross-compile and package any target
+  qemu: Boot the five canonical targets under QEMU
+  test: Host CTest suites and the Python tool tests
+  abi: Syscall and struct-layout ABI checks
+  renode: Embedded and ECU targets under delivery/targets/renode/
+  lint: clang-tidy build (BHARAT_ENABLE_CLANG_TIDY)
+  debug: Source-level debugging and board flashing
+
+default_profiles: [build, qemu, test, abi]
+
+# kind: command       -> any one of `commands` on PATH satisfies the entry
+# kind: python_module -> importable by the interpreter running doctor.py
+# hosts (optional)    -> only checked on these hosts
+# kind: qemu_firmware -> any of `paths`, or `file` in QEMU's own data directories
+tools:
+  - id: python
+    kind: python
+    min_version: "3.9"
+    profiles: [build, qemu, test, abi, renode]
+    needed_by: tools/build.py and all repository tooling
+    packages: {apt: [python3, python3-pip], brew: [python], winget: [Python.Python.3.12]}
+
+  - id: git
+    kind: command
+    commands: [git]
+    profiles: [build]
+    needed_by: evidence records (git_sha) and migration guards
+    packages: {apt: [git], brew: [git], winget: [Git.Git]}
+
+  - id: cmake
+    kind: command
+    commands: [cmake]
+    min_version: "3.20"
+    profiles: [build, test]
+    needed_by: CMakePresets.json (cmakeMinimumRequired)
+    packages: {apt: [cmake], brew: [cmake], winget: [Kitware.CMake]}
+
+  - id: ninja
+    kind: command
+    commands: [ninja]
+    profiles: [build, test]
+    needed_by: generator of every preset in CMakePresets.json
+    packages: {apt: [ninja-build], brew: [ninja], winget: [Ninja-build.Ninja]}
+
+  # 14 is the oldest version checked: x86_64_desktop_headless builds and boots
+  # with Clang 14.0.6, 16.0.6 and 18.1.3.
+  - id: clang
+    kind: command
+    commands: [clang]
+    min_version: "14.0"
+    profiles: [build, test]
+    needed_by: delivery/cmake/toolchains/*.cmake
+    packages: {apt: [clang], brew: [llvm], winget: [LLVM.LLVM]}
+
+  # Clang hands the x86_64 link to gcc on Linux; host tests need its libc headers.
+  - id: gcc
+    kind: command
+    commands: [gcc]
+    hosts: [linux, wsl]
+    profiles: [build, test]
+    needed_by: x86_64 kernel link and host tests
+    packages: {apt: [build-essential]}
+
+  - id: lld
+    kind: command
+    commands: [ld.lld]
+    min_version: "14.0"
+    profiles: [build]
+    needed_by: delivery/cmake/toolchains/*.cmake
+    packages: {apt: [lld], brew: [llvm, lld], winget: [LLVM.LLVM]}
+
+  - id: llvm-objcopy
+    kind: command
+    commands: [llvm-objcopy, llvm-objcopy-20, llvm-objcopy-19]
+    profiles: [build]
+    needed_by: tools/build/legacy_adapter.py (raw kernel images)
+    packages: {apt: [llvm], brew: [llvm], winget: [LLVM.LLVM]}
+
+  - id: pyyaml
+    kind: python_module
+    module: yaml
+    pip: pyyaml
+    profiles: [build, qemu, test]
+    needed_by: target YAML resolution and boot contracts
+    packages: {apt: [python3-yaml]}
+
+  - id: jsonschema
+    kind: python_module
+    module: jsonschema
+    pip: jsonschema
+    profiles: [build, test]
+    needed_by: tools/build/target_resolver.py, tools/board/manifest.py
+    packages: {apt: [python3-jsonschema]}
+
+  - id: jinja2
+    kind: python_module
+    module: jinja2
+    pip: jinja2
+    profiles: [build, test]
+    needed_by: tools/board/linker_generator.py
+    packages: {apt: [python3-jinja2]}
+
+  - id: pytest
+    kind: python_module
+    module: pytest
+    pip: pytest
+    profiles: [test]
+    needed_by: nirmaan test board, quality/tests/tools
+    packages: {apt: [python3-pytest]}
+
+  - id: pycparser
+    kind: python_module
+    module: pycparser
+    pip: pycparser
+    profiles: [abi]
+    needed_by: tools/abi/check_struct_layouts.py
+    packages: {apt: [python3-pycparser]}
+
+  - id: qemu-x86_64
+    kind: command
+    commands: [qemu-system-x86_64]
+    min_version: "7.0"
+    profiles: [qemu]
+    needed_by: x86_64_desktop_headless
+    packages: {apt: [qemu-system-x86], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
+
+  - id: qemu-arm64
+    kind: command
+    commands: [qemu-system-aarch64]
+    min_version: "7.0"
+    profiles: [qemu]
+    needed_by: arm64_desktop_headless
+    packages: {apt: [qemu-system-arm], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
+
+  - id: qemu-arm32
+    kind: command
+    commands: [qemu-system-arm]
+    min_version: "7.0"
+    profiles: [qemu]
+    needed_by: arm32_mmu_lite_headless
+    packages: {apt: [qemu-system-arm], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
+
+  - id: qemu-riscv64
+    kind: command
+    commands: [qemu-system-riscv64]
+    min_version: "7.0"
+    profiles: [qemu]
+    needed_by: riscv64_desktop_headless
+    packages: {apt: [qemu-system-misc], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
+
+  - id: qemu-riscv32
+    kind: command
+    commands: [qemu-system-riscv32]
+    min_version: "7.0"
+    profiles: [qemu]
+    needed_by: riscv32_mmu_lite_headless
+    packages: {apt: [qemu-system-misc], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
+
+  # Debian/Ubuntu QEMU ships only the RV64 image. Without this file
+  # qemu-system-riscv32 exits before the kernel runs.
+  - id: opensbi-riscv32
+    kind: qemu_firmware
+    emulator: qemu-system-riscv32
+    file: opensbi-riscv32-generic-fw_dynamic.bin
+    paths: [/usr/lib/riscv32-linux-gnu/opensbi/generic/fw_dynamic.bin]
+    profiles: [qemu]
+    needed_by: riscv32_mmu_lite_headless (tools/run/runner_qemu.py)
+    packages: {apt: [opensbi], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
+
+  - id: renode
+    kind: renode
+    profiles: [renode]
+    needed_by: tools/runners/runner_renode.py
+    packages: {}
+    hint: "setup.sh --with-renode, or install from https://github.com/renode/renode and set RENODE_PATH"
+
+  - id: clang-tidy
+    kind: command
+    commands: [clang-tidy]
+    profiles: [lint]
+    needed_by: CMakeLists.txt (BHARAT_ENABLE_CLANG_TIDY), Gate 1
+    packages: {apt: [clang-tidy], brew: [llvm], winget: [LLVM.LLVM]}
+
+  - id: gdb
+    kind: command
+    commands: [gdb-multiarch, gdb]
+    profiles: [debug]
+    needed_by: QEMU gdb_remote debug sessions
+    packages: {apt: [gdb-multiarch], brew: [gdb]}
+
+  - id: openocd
+    kind: command
+    commands: [openocd]
+    profiles: [debug]
+    needed_by: tools/flash
+    packages: {apt: [openocd], brew: [openocd]}
+
+# Compiled and linked by doctor.py, because a clang on PATH may lack a backend.
+cross_targets:
+  x86_64: {triple: x86_64-unknown-none-elf}
+  arm64: {triple: aarch64-none-elf}
+  arm32: {triple: arm-none-eabi, flags: [-march=armv7-a, -mfloat-abi=soft]}
+  riscv64: {triple: riscv64-unknown-none-elf}
+  riscv32: {triple: riscv32-unknown-none-elf, flags: [-march=rv32g, -mabi=ilp32d]}

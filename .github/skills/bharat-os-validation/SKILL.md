@@ -9,6 +9,7 @@ description: Apply before completing any Bharat-OS code, configuration, build, a
 
 1. **Empirical Evidence Only**: A command or test gate is `PASS` ONLY if it was executed and returned the expected output evidence.
 2. **Missing Dependencies are BLOCKED**: If an emulator, toolchain, cross-compiler, YAML target, or test harness is missing or unavailable, mark the gate as `BLOCKED: <reason>`. **Never report a missing or skipped test as PASS.**
+   `verify.py` exits 0 only when every applicable gate ran and passed, 1 on a failure, and 2 when a gate was BLOCKED.
 3. **No Target Substitution**: Never silently substitute another target for one of the mandatory canonical targets.
 
 ## Mandatory Five-Target Architecture Matrix
@@ -34,7 +35,7 @@ python3 tools/agents/verify.py --changed-files <file1> <file2>
 ### Step 2: Layer & Architecture Linters
 Verify layer boundaries and dependency graph:
 ```bash
-python3 tools/lint/check_layer_references.py
+python3 tools/lint/check_layer_references.py --strict --baseline tools/lint/baselines/layer_references.allowlist
 python3 tools/lint/check_cmake_dependencies.py
 ```
 
