@@ -1,5 +1,4 @@
 #include "boot/bh_boot_context.h"
-#include <string.h>
 
 // This is a stub for parsing and verifying the boot manifest
 // In a real implementation, this would parse a YAML or JSON manifest

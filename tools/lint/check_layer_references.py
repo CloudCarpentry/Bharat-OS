@@ -134,6 +134,14 @@ def include_target_layer(
                 and (repo_root / "core" / "kernel" / "include" / include_target).exists()
             ):
                 return "kernel"
+            # core/kernel/include/tests/* is the kernel's own self-test API, not
+            # quality/tests. Other layers that include it are still reported.
+            if (
+                layer == "tests"
+                and source_layer == "kernel"
+                and (repo_root / "core" / "kernel" / "include" / include_target).exists()
+            ):
+                return "kernel"
             return layer
     return None
 

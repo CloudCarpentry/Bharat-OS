@@ -538,7 +538,7 @@ def main():
     actions.add_argument("--generate", action="store_true", help="generate build-tree outputs")
     actions.add_argument("--check", action="store_true", help="validate the manifest, lock, and reproducible generated-output hashes")
     actions.add_argument("--update-lock", action="store_true", help="intentionally replace the compatibility lock and generated-output hashes")
-    parser.add_argument("--output-inc", default="build/generated/kernel/syscall/native_syscall_table.inc")
+    parser.add_argument("--output-inc", default="build/generated/personalities/native/native_syscall_table.inc")
     parser.add_argument("--output-def", default="build/generated/include/bharat/uapi/syscall/generated/table.def")
     parser.add_argument("--output-numbers", default="build/generated/include/bharat/uapi/syscall/generated/numbers.h")
 

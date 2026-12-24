@@ -135,6 +135,28 @@ class RelativeIncludeResolutionTests(unittest.TestCase):
             self.assertEqual(layer, "kernel")
 
 
+class KernelSelfTestHeaderTests(unittest.TestCase):
+    def layer_for(self, source_layer: str, source: str, header_exists: bool) -> str | None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            if header_exists:
+                header = root / "core/kernel/include/tests/ktest.h"
+                header.parent.mkdir(parents=True)
+                header.write_text("", encoding="utf-8")
+            return LINTER.include_target_layer(
+                root, root / source, source_layer, "tests/ktest.h", True
+            )
+
+    def test_kernel_may_use_its_own_self_test_header(self) -> None:
+        self.assertEqual(self.layer_for("kernel", "core/kernel/src/a.c", True), "kernel")
+
+    def test_kernel_may_not_use_quality_tests(self) -> None:
+        self.assertEqual(self.layer_for("kernel", "core/kernel/src/a.c", False), "tests")
+
+    def test_user_code_may_not_use_the_kernel_self_test_header(self) -> None:
+        self.assertEqual(self.layer_for("user", "experience/user/a.c", True), "tests")
+
+
 class CommandLineBaselineTests(unittest.TestCase):
     def test_checked_in_baseline_is_applied_by_default(self) -> None:
         result = subprocess.run(

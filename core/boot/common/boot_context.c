@@ -1,5 +1,4 @@
 #include "boot/bh_boot_context.h"
-#include <string.h>
 
 void bh_boot_context_init(struct bh_boot_context *ctx) {
     if (!ctx) return;

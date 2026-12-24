@@ -40,7 +40,7 @@ extern bh_operation_result_t bh_sys_hmem_sync_for_cpu(bh_syscall_ctx_t *ctx);
 extern bh_operation_result_t bh_sys_hmem_sync_for_device(bh_syscall_ctx_t *ctx);
 
 static const bh_syscall_meta_t native_syscall_table[] = {
-#include <kernel/syscall/native_syscall_table.inc>
+#include <personalities/native/native_syscall_table.inc>
 };
 
 const bh_personality_syscall_table_t native_personality = {

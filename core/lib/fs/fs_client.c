@@ -1,6 +1,5 @@
 #include "fs_client.h"
 #include "fs_client_ops.h"
-#include "../../kernel/src/lib/base/status.h" // For ENOSYS or define it
 
 #define ENOSYS 38 // Using standard POSIX ENOSYS if not defined.
 // Note: We might need to include errno.h if available, but for now returning -38
