@@ -9,6 +9,7 @@
 #include "../../../../include/bharat/cpu_local.h"
 #include "../../../../include/mm/mm_aspace_switch.h"
 #include "../../../../include/mm/prot_domain.h"
+#include "lib/base/string.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -47,6 +48,8 @@ int vm_space_create(vm_space_t **out, mem_profile_t profile, vm_timing_class_t t
     vm_space_t *space = (vm_space_t *)kmalloc(sizeof(vm_space_t));
     if (!space) return -1;
 
+    /* kmalloc() memory is recycled: a stale mutation_kind would report BUSY. */
+    memset(space, 0, sizeof(*space));
     spinlock_init(&space->lock);
     space->space_id = next_space_id++;
     space->generation = 1;

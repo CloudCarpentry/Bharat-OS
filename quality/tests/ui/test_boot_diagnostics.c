@@ -18,7 +18,7 @@ uint64_t hal_timer_read_ns(void) {
     return 12345678ULL;
 }
 
-void boot_gui_update_progress(uint8_t percent, const char *label) {
+void boot_gui_update_progress(uint32_t percent, const char *label) {
     (void)percent;
     (void)label;
 }

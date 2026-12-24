@@ -1,5 +1,4 @@
 #include "../../../../include/mm.h"
-#include "../../../../include/capability.h"
 #include "../../../../include/mm/aspace.h"
 #include "../../../../include/mm/vm_object.h"
 #include "../../../../include/mm/pmm.h"
@@ -36,6 +35,21 @@ typedef struct {
     uint32_t page_flags;
     int error_code;
 } fault_ctx_t;
+
+/*
+ * A fault on a page that is already mapped is a protection violation, not a
+ * demand fault. Without copy-on-write support it must not be "repaired": the
+ * object would supply a fresh page and drop the contents of the mapped one.
+ */
+static bool fault_page_is_mapped(const address_space_t *aspace, virt_addr_t fault_addr) {
+    if (!active_hal_pt->query_page) {
+        return false;
+    }
+    virt_addr_t page = fault_addr & ~(virt_addr_t)(PAGE_SIZE - 1U);
+    phys_addr_t paddr = 0;
+    uint32_t flags = 0;
+    return active_hal_pt->query_page(aspace->root_pt, page, &paddr, &flags) == 0;
+}
 
 vm_fault_result_t vm_handle_fault(const vm_fault_event_t *event) {
     if (!event || !event->aspace || !active_hal_pt) {
@@ -77,11 +91,18 @@ vm_fault_result_t vm_handle_fault(const vm_fault_event_t *event) {
                 break;
 
             case FAULT_STATE_CHECK_PERM:
-                if ((ctx.fault_flags & VM_FAULT_WRITE) && !(ctx.region->prot & CAP_RIGHT_WRITE)) {
+                /* region->prot holds VM_PROT_* bits; it is too narrow for CAP_RIGHT_WRITE. */
+                if ((ctx.fault_flags & VM_FAULT_READ) && !(ctx.region->prot & VM_PROT_READ)) {
+                    ctx.error_code = -2; // Read permission fault
+                    state = FAULT_STATE_ERROR;
+                } else if ((ctx.fault_flags & VM_FAULT_WRITE) && !(ctx.region->prot & VM_PROT_WRITE)) {
                     ctx.error_code = -2; // Permission fault
                     state = FAULT_STATE_ERROR;
-                } else if ((ctx.fault_flags & VM_FAULT_EXEC) && !(ctx.region->prot & CAP_RIGHT_EXECUTE)) {
+                } else if ((ctx.fault_flags & VM_FAULT_EXEC) && !(ctx.region->prot & VM_PROT_EXEC)) {
                     ctx.error_code = -2; // Execute permission fault
+                    state = FAULT_STATE_ERROR;
+                } else if (fault_page_is_mapped(ctx.aspace, ctx.fault_addr)) {
+                    ctx.error_code = -2; // Protection fault on a present page
                     state = FAULT_STATE_ERROR;
                 } else {
                     state = FAULT_STATE_OBJECT_RESOLVE;

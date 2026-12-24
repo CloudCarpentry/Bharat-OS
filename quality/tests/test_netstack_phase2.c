@@ -17,6 +17,10 @@
 // Expose internal mocked function
 extern void virtio_net_mock_rx(const void *buffer, size_t length);
 
+// The adapter scans PCI for a NIC. No bus exists on the host, so report none.
+int pci_enumerate(void) { return 0; }
+struct pci_device *pci_get_device_list(void) { return NULL; }
+
 int rx_callback_called = 0;
 uint16_t last_rx_len = 0;
 uint8_t last_rx_data[128];

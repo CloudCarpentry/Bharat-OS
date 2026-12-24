@@ -27,6 +27,16 @@ void init_accelmgr(void);
 // Admin-authorized reset
 int admin_reset_device(uint64_t device_handle, uint64_t admin_cap_handle);
 
+#if defined(BHARAT_HOST_TEST)
+/* Host tests bind a virtual device here. Production builds have no such hook:
+ * jobs fail closed until a capability-mediated driver endpoint exists.
+ * Cleared by init_accelmgr(). */
+typedef int (*accelmgr_dispatch_fn_t)(uint32_t capabilities,
+                                      const bharat_device_accelmgr_v2_SubmitJobReq_t *req,
+                                      uint64_t input_cap, uint64_t output_cap);
+void accelmgr_set_dispatch_for_tests(accelmgr_dispatch_fn_t fn);
+#endif
+
 // Telemetry injection APIs for testing
 void inject_telemetry_sw_count(uint64_t val);
 void inject_telemetry_cpu_fallback(uint64_t val);

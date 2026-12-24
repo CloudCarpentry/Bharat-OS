@@ -112,39 +112,24 @@ class TestCheckPlacement(unittest.TestCase):
         self.assertEqual(returncode, 0)
 
     def test_unreadable_file_eligible(self):
-        # An unreadable file in an eligible directory should cause a failure
+        # An unreadable file in an eligible directory should cause a failure.
+        # A dangling symlink fails to open for every user; mode 000 does not stop root.
         unreadable_path = os.path.join(self.kernel_dir, "unreadable.c")
-        with open(unreadable_path, "w") as f:
-            f.write("int x = 0;\n")
+        os.symlink(os.path.join(self.kernel_dir, "missing-target.c"), unreadable_path)
 
-        # Make the file unreadable
-        os.chmod(unreadable_path, 0o000)
-
-        try:
-            returncode, stdout = self.run_linter()
-            self.assertEqual(returncode, 1)
-            self.assertIn("Cannot read file", stdout)
-            self.assertIn(unreadable_path, stdout)
-        finally:
-            # Restore permissions so tearDown can delete the file
-            os.chmod(unreadable_path, 0o644)
+        returncode, stdout = self.run_linter()
+        self.assertEqual(returncode, 1)
+        self.assertIn("Cannot read file", stdout)
+        self.assertIn(unreadable_path, stdout)
 
     def test_unreadable_file_excluded(self):
         # An unreadable file in an excluded directory (e.g. tools) should be skipped
         unreadable_path = os.path.join(self.tools_dir, "unreadable.c")
-        with open(unreadable_path, "w") as f:
-            f.write("int x = 0;\n")
+        os.symlink(os.path.join(self.tools_dir, "missing-target.c"), unreadable_path)
 
-        # Make the file unreadable
-        os.chmod(unreadable_path, 0o000)
-
-        try:
-            returncode, stdout = self.run_linter()
-            self.assertEqual(returncode, 0)
-            self.assertNotIn("Cannot read file", stdout)
-        finally:
-            # Restore permissions so tearDown can delete the file
-            os.chmod(unreadable_path, 0o644)
+        returncode, stdout = self.run_linter()
+        self.assertEqual(returncode, 0)
+        self.assertNotIn("Cannot read file", stdout)
 
 if __name__ == "__main__":
     unittest.main()

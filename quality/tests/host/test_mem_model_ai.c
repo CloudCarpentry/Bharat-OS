@@ -3,12 +3,13 @@
 #include <stdbool.h>
 #include "bharat/mem_class.h"
 #include "mm/mem_model.h"
+#include "mm/mem_validator.h"
 #include "kernel/status.h"
 
 /* Mock the memory model behavior for testing admission logic */
 static mem_model_t mock_model = MEM_MODEL_MMU_FULL;
 
-mem_model_t mem_model_get_current(void) {
+mem_model_t mm_get_validated_model(void) {
     return mock_model;
 }
 

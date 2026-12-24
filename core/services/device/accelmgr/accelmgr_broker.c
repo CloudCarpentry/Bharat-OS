@@ -46,6 +46,14 @@ static struct {
 
 static bool g_safe_mode_enabled = false;
 
+#if defined(BHARAT_HOST_TEST)
+static accelmgr_dispatch_fn_t g_test_dispatch = NULL;
+
+void accelmgr_set_dispatch_for_tests(accelmgr_dispatch_fn_t fn) {
+    g_test_dispatch = fn;
+}
+#endif
+
 // Internal allocator
 static uint64_t alloc_object(bh_accel_object_type_t type, uint64_t owner_pid) {
     for (uint32_t i = 1; i < MAX_BROKER_OBJECTS; i++) {
@@ -105,6 +113,9 @@ void init_accelmgr(void) {
     memset(g_object_generation_counters, 0, sizeof(g_object_generation_counters));
     memset(&g_telemetry, 0, sizeof(g_telemetry));
     g_safe_mode_enabled = false;
+#if defined(BHARAT_HOST_TEST)
+    g_test_dispatch = NULL;
+#endif
 
     // Discovered devices setup
     g_npu_handle = alloc_object(BH_ACCEL_OBJECT_DEVICE, 0);
@@ -435,6 +446,13 @@ int handle_SubmitJob(const bharat_device_accelmgr_v2_SubmitJobReq_t *req, bharat
             /* Driver access is capability-mediated IPC; no driver endpoint is
              * bound in this bootstrap service yet, so fail closed. */
             exec_status = -19;
+#if defined(BHARAT_HOST_TEST)
+            if (g_test_dispatch) {
+                exec_status = g_test_dispatch(dev_obj->u.device.capabilities, req,
+                                              in_buf->u.buffer.memory_cap_handle,
+                                              out_buf->u.buffer.memory_cap_handle);
+            }
+#endif
         } else {
             exec_status = -3; // Unknown capabilities
         }

@@ -22,10 +22,10 @@ uint64_t hal_timer_read_ns(void) {
 }
 
 /* Mock GUI update */
-static uint8_t g_last_percent = 0;
+static uint32_t g_last_percent = 0;
 static char g_last_label[128] = {0};
 
-void boot_gui_update_progress(uint8_t percent, const char *label) {
+void boot_gui_update_progress(uint32_t percent, const char *label) {
     g_last_percent = percent;
     if (label) {
         strncpy(g_last_label, label, sizeof(g_last_label) - 1);

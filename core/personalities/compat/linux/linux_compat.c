@@ -6,6 +6,7 @@ void linux_vfs_init(void);
 #include "linux_timerfd.h"
 #include "linux_epoll.h"
 #include "linux_procfs.h"
+#include "linux_personality.h"
 
 #include <stddef.h>
 

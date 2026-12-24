@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "ipc/mk_proto.h"
+#include "mk_fabric_internal.h"
 #include "fake_hal.h"
 
 enum {

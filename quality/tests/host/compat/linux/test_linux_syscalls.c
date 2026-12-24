@@ -6,6 +6,8 @@
 #include "linux_compat.h"
 #include "linux_errno.h"
 #include "linux_futex.h"
+#include "mm/aspace.h"
+#include "sched/sched.h"
 
 // Mock for bh_translation_event_record
 void bh_translation_event_record(int event) {
@@ -38,6 +40,7 @@ void sched_sleep(uint64_t ms) { (void)ms; }
 void sched_wakeup(bh_thread_t *th) { (void)th; }
 void sched_block(void) {}
 void bh_thread_yield(void) {}
+void arch_cpu_relax(void) {}
 bh_operation_result_t bh_sys_read(bh_syscall_ctx_t *ctx) { (void)ctx; return bh_op_result_value(-38); }
 bh_operation_result_t bh_sys_write(bh_syscall_ctx_t *ctx) { return bh_op_result_value((long)ctx->regs.arg[2]); }
 bh_operation_result_t bh_sys_thread_exit(bh_syscall_ctx_t *ctx) { (void)ctx; return bh_op_result_value(0); }

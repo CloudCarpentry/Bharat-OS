@@ -48,7 +48,10 @@ int main(void) {
     assert(hal_hw_caps_publish_cpu() == K_ERR_BAD_STATE);
     assert(hal_hw_caps_publish_raw(&raw) == K_OK);
     assert(hal_hw_caps_state() == HAL_CAPS_RAW_DISCOVERED);
-    assert(bh_kernel_primitive_registry_init(hal_get_internal_hw_caps()) == K_ERR_IN_PROGRESS);
+    /* The snapshot is withheld until frozen, and an unfrozen one is refused. */
+    assert(hal_get_internal_hw_caps() == NULL);
+    assert(bh_kernel_primitive_registry_init(NULL) == K_ERR_INVALID_ARG);
+    assert(bh_kernel_primitive_registry_init(&raw) == K_ERR_IN_PROGRESS);
     assert(hal_hw_caps_publish_cpu() == K_OK);
     assert(hal_hw_caps_state() == HAL_CAPS_CPU_FINALIZED);
     g_discovery.topology.cpu_count = 48U;

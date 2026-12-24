@@ -15,12 +15,21 @@ extern capability_table_t *sched_current_cap_table(void);
 
 static bh_edu_dma_device_t g_primary_edu_dev = {0};
 
+#if defined(BHARAT_HOST_TEST)
+/* Host tests model the device, which must react to each register write. */
+void bh_edu_host_test_write32(volatile uint8_t *mmio, uint32_t offset, uint32_t val);
+#endif
+
 static inline uint32_t edu_read32(const bh_edu_dma_device_t *dev, uint32_t offset) {
     return *(volatile uint32_t *)(dev->mmio_virt + offset);
 }
 
 static inline void edu_write32(const bh_edu_dma_device_t *dev, uint32_t offset, uint32_t val) {
+#if defined(BHARAT_HOST_TEST)
+    bh_edu_host_test_write32(dev->mmio_virt, offset, val);
+#else
     *(volatile uint32_t *)(dev->mmio_virt + offset) = val;
+#endif
 }
 
 static inline uint64_t edu_read64(const bh_edu_dma_device_t *dev, uint32_t offset) {
@@ -30,8 +39,8 @@ static inline uint64_t edu_read64(const bh_edu_dma_device_t *dev, uint32_t offse
 }
 
 static inline void edu_write64(const bh_edu_dma_device_t *dev, uint32_t offset, uint64_t val) {
-    *(volatile uint32_t *)(dev->mmio_virt + offset) = (uint32_t)(val & 0xFFFFFFFFU);
-    *(volatile uint32_t *)(dev->mmio_virt + offset + 4) = (uint32_t)(val >> 32);
+    edu_write32(dev, offset, (uint32_t)(val & 0xFFFFFFFFU));
+    edu_write32(dev, offset + 4U, (uint32_t)(val >> 32));
 }
 
 kstatus_t bh_edu_dma_verify_liveness(bh_edu_dma_device_t *dev) {

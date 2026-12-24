@@ -2,6 +2,7 @@
 #include <assert.h>
 #include "time/ktime.h"
 #include "hal/hal_timer.h"
+#include <bharat/cpu_local.h>
 
 // Mock HAL state
 static uint64_t mock_timer_counter = 0;
@@ -27,6 +28,8 @@ void hal_timer_program_oneshot(uint64_t ns) {
         mock_programmed_oneshot = ticks;
     }
 }
+
+void arch_cpu_local_set(cpu_local_t *cl) { (void)cl; }
 
 // Ignore panic in tests
 void kernel_panic(const char *msg) {

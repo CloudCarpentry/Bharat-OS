@@ -4,6 +4,7 @@ set(FABRIC_TEST_INCLUDES
     ${CMAKE_SOURCE_DIR}/core/kernel/include
     ${CMAKE_SOURCE_DIR}/interface/include
     ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric
     ${CMAKE_SOURCE_DIR}/quality/tests/host/ipc/fabric
 )
 

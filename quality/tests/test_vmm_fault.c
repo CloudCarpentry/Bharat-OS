@@ -1,35 +1,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <assert.h>
+#include <string.h>
 #include "../../kernel/include/mm/aspace.h"
 #include "../../kernel/include/mm/vm_object.h"
 #include "../../kernel/include/mm/fault.h"
 #include "../../kernel/include/hal/hal_pt.h"
 #include "../../kernel/include/mm/tlb.h"
-#include "../../kernel/include/hal/mmu_ops.h"
 #include "../../kernel/include/hal/hal_tlb.h"
-#include "hal/hal_memops.h"
-#include "../../kernel/include/capability.h"
+#include "../../kernel/include/mm/vm_mapping.h"
+#include "../../kernel/include/arch/arch_caps.h"
+#include "../../kernel/include/debug/mm_invariants.h"
+#include "../../kernel/include/mm/numa_policy.h"
+#include "../../kernel/include/mm/prot_domain.h"
+#include "sched/sched.h"
 
-__attribute__((weak)) int kcache_create(const char *name, size_t obj_size, size_t align) {
-    (void)name; (void)obj_size; (void)align;
-    return 1;
-}
-
-__attribute__((weak)) void *kcache_alloc(int cache_id) {
-    (void)cache_id;
-    return malloc(256);
-}
-
-__attribute__((weak)) void kcache_free(int cache_id, void *obj) {
-    (void)cache_id;
-    free(obj);
-}
-
-__attribute__((weak)) int prot_domain_create(prot_domain_t **out) { *out = (prot_domain_t *)malloc(256); return 0; }
-__attribute__((weak)) void prot_domain_init(void) {}
-__attribute__((weak)) phys_addr_t vmm_get_kernel_root(void) { return 0; }
-__attribute__((weak)) int mm_zero_phys_range(phys_addr_t start, size_t len) { (void)start; (void)len; return 0; }
+// --- Fakes for everything below the fault engine and address-space layer ---
 
 static uint8_t g_fake_page[4096];
 
@@ -39,44 +25,42 @@ static phys_addr_t fake_alloc_page(int node) {
 }
 
 static void fake_zero_page(phys_addr_t paddr, size_t size) {
-    // Utilize proper Tier-0 memops primitive that prevents infinite memset recursion
-    hal_memset_raw((void *)(uintptr_t)paddr, 0, size);
+    memset((void *)(uintptr_t)paddr, 0, size);
 }
 
-__attribute__((weak)) uint16_t numa_get_current_node(void) { return 0; }
-__attribute__((weak)) bh_thread_t *sched_current_thread(void) { return NULL; }
-__attribute__((weak)) int sched_ai_apply_suggestion(const ai_suggestion_t* suggestion) { return 0; }
-__attribute__((weak)) void hal_mm_get_zone_limits(void) {}
-__attribute__((weak)) void *hal_get_system_discovery(void) { return NULL; }
-__attribute__((weak)) void pt_cache_init(void) {}
-__attribute__((weak)) size_t string_length(const char* s) { size_t l=0; while(s[l]) l++; return l; }
-__attribute__((weak)) void console_write_raw(const char* s, size_t len) { (void)s; (void)len; }
-__attribute__((weak)) int mm_vmm_map_page(address_space_t *as, virt_addr_t vaddr, phys_addr_t paddr, uint32_t flags) { (void)as; (void)vaddr; (void)paddr; (void)flags; return -1; }
-__attribute__((weak)) int mm_vmm_unmap_page(address_space_t *as, virt_addr_t vaddr) { (void)as; (void)vaddr; return -1; }
-__attribute__((weak)) int tlb_pending_alloc(void) { return -1; }
-__attribute__((weak)) void tlb_reqid_encode(void) {}
-__attribute__((weak)) void tlb_pending_get_stats(void) {}
-__attribute__((weak)) void bharat_monitor_v1_call_tlb_invalidate(void) {}
-__attribute__((weak)) int tlb_pending_is_complete(void) { return 1; }
-__attribute__((weak)) void tlb_pending_free(void) {}
-__attribute__((weak)) const hal_tlb_caps_t *hal_tlb_caps(void) { return NULL; }
-__attribute__((weak)) hal_tlb_ops_t *active_hal_tlb = NULL;
-__attribute__((weak)) void *g_tlb_cpu_state = NULL;
-__attribute__((weak)) void bharat_msg_header_decode(void) {}
-__attribute__((weak)) void bharat_msg_header_encode(void) {}
-__attribute__((weak)) void tlb_pending_ack(void) {}
-__attribute__((weak)) void tlb_reqid_decode(void) {}
+hal_pt_ops_t *active_hal_pt;
+hal_tlb_ops_t *active_hal_tlb;
+struct mm_debug_stats mm_stats;
 
-__attribute__((weak)) int tlb_invalidate_all(address_space_t *aspace, virt_addr_t addr, size_t len, uint32_t flags) {
-    (void)aspace;
-    (void)addr;
-    (void)len;
-    (void)flags;
-    return 0;
+void *kmalloc(size_t size) { return malloc(size); }
+void kfree(void *ptr) { free(ptr); }
+void console_log(console_log_level_t level, const char *fmt, ...) { (void)level; (void)fmt; }
+void arch_cpu_relax(void) {}
+arch_caps_t arch_get_caps(void) { return (arch_caps_t){0}; }
+bh_thread_t *sched_current_thread(void) { return NULL; }
+phys_addr_t vmm_get_kernel_root(void) { return 0x1000; }
+
+int prot_domain_create(prot_domain_t **out) {
+    *out = calloc(1, sizeof(**out));
+    return *out ? K_OK : K_ERR_NO_MEMORY;
+}
+void prot_domain_destroy(prot_domain_t *domain) { free(domain); }
+int prot_domain_unmap_region(prot_domain_t *domain, uintptr_t vaddr, size_t size) {
+    (void)domain; (void)vaddr; (void)size;
+    return K_OK;
+}
+int prot_domain_protect_region(prot_domain_t *domain, uintptr_t vaddr, size_t size, uint32_t flags) {
+    (void)domain; (void)vaddr; (void)size; (void)flags;
+    return K_OK;
 }
 
-char _pstore_start[1];
-char _pstore_end[1];
+/* The test installs fake_alloc_page(), so the real allocator is never reached. */
+phys_addr_t mm_alloc_page_policy_at(const numa_affinity_t *policy, uintptr_t addr) {
+    (void)policy; (void)addr;
+    abort();
+}
+void mm_free_page(phys_addr_t page) { (void)page; abort(); }
+void *physmap_phys_to_virt(phys_addr_t paddr) { (void)paddr; abort(); }
 
 #define TEST(name) void name()
 #define ASSERT_EQ(a, b) assert((a) == (b))
@@ -106,12 +90,23 @@ static int mock_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t pad
     return map_page_result;
 }
 
+static bool g_page_present = false;
+
+static int mock_query_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t *paddr, uint32_t *flags) {
+    (void)root_pt;
+    (void)vaddr;
+    (void)paddr;
+    (void)flags;
+    return g_page_present ? 0 : -2;
+}
+
 static hal_tlb_ops_t mock_tlb_ops = {0};
 
 void hal_pt_init(void) {
     mock_pt_ops.create_address_space = mock_create_address_space;
     mock_pt_ops.destroy_address_space = mock_destroy_address_space;
     mock_pt_ops.map_page = mock_map_page;
+    mock_pt_ops.query_page = mock_query_page;
     active_hal_pt = &mock_pt_ops;
 
     // We also mock active_hal_tlb since tlb_shootdown.c relies on it!
@@ -119,10 +114,7 @@ void hal_pt_init(void) {
 }
 
 static int mock_tlb_invalidate_all_called = 0;
-// We actually need to intercept tlb_invalidate_all which is defined in tlb_shootdown.c.
-// But tlb_shootdown.c relies on tlb_invalidate_local/tlb_invalidate_remote.
-// Let's rely on tlb_invalidate_local instead.
-int tlb_invalidate_local(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
+int tlb_invalidate_all(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
     (void)as;
     (void)va;
     (void)len;
@@ -165,7 +157,7 @@ TEST(fault_permission_denied) {
     ASSERT_NOT_NULL(as);
 
     vm_object_t *obj = vm_object_create_anon(0x1000, 0);
-    aspace_region_attach(as, 0x1000, 0x1000, CAP_RIGHT_READ, 0, VM_INHERIT_NONE, obj, 0, NULL);
+    aspace_region_attach(as, 0x1000, 0x1000, VM_PROT_READ, 0, VM_INHERIT_NONE, obj, 0, NULL);
 
     vm_fault_event_t event = {
         .aspace = as,
@@ -184,6 +176,56 @@ TEST(fault_permission_denied) {
     printf("Passed fault_permission_denied\n");
 }
 
+TEST(fault_read_denied_without_read_permission) {
+    printf("Running fault_read_denied_without_read_permission...\n");
+    address_space_t *as = NULL;
+    ASSERT_EQ(0, aspace_create(&as, 0));
+
+    vm_object_t *obj = vm_object_create_anon(0x1000, 0);
+    aspace_region_attach(as, 0x1000, 0x1000, 0, 0, VM_INHERIT_NONE, obj, 0, NULL);
+
+    vm_fault_event_t event = {
+        .aspace = as,
+        .fault_addr = 0x1000,
+        .access = VM_FAULT_READ,
+        .arch_code = 0
+    };
+
+    map_page_called = 0;
+    ASSERT_EQ(vm_handle_fault(&event), VM_FAULT_KILL);
+    ASSERT_EQ(map_page_called, 0);
+
+    aspace_destroy(as);
+    vm_object_release(obj);
+    printf("Passed fault_read_denied_without_read_permission\n");
+}
+
+TEST(fault_on_present_page_is_not_remapped) {
+    printf("Running fault_on_present_page_is_not_remapped...\n");
+    address_space_t *as = NULL;
+    ASSERT_EQ(0, aspace_create(&as, 0));
+
+    vm_object_t *obj = vm_object_create_anon(0x1000, 0);
+    aspace_region_attach(as, 0x1000, 0x1000, VM_PROT_READ | VM_PROT_WRITE, 0, VM_INHERIT_NONE, obj, 0, NULL);
+
+    vm_fault_event_t event = {
+        .aspace = as,
+        .fault_addr = 0x1000,
+        .access = VM_FAULT_WRITE,
+        .arch_code = 0
+    };
+
+    map_page_called = 0;
+    g_page_present = true;
+    ASSERT_EQ(vm_handle_fault(&event), VM_FAULT_KILL);
+    ASSERT_EQ(map_page_called, 0);
+    g_page_present = false;
+
+    aspace_destroy(as);
+    vm_object_release(obj);
+    printf("Passed fault_on_present_page_is_not_remapped\n");
+}
+
 TEST(fault_object_resolution_failure) {
     printf("Running fault_object_resolution_failure...\n");
     address_space_t *as = NULL;
@@ -192,7 +234,7 @@ TEST(fault_object_resolution_failure) {
 
     vm_object_t *obj = vm_object_create_anon(0x1000, 0);
     obj->ops = NULL; // Break the object ops to trigger resolution failure
-    aspace_region_attach(as, 0x1000, 0x1000, CAP_RIGHT_READ, 0, VM_INHERIT_NONE, obj, 0, NULL);
+    aspace_region_attach(as, 0x1000, 0x1000, VM_PROT_READ, 0, VM_INHERIT_NONE, obj, 0, NULL);
 
     vm_fault_event_t event = {
         .aspace = as,
@@ -215,7 +257,7 @@ TEST(fault_success_path) {
     ASSERT_NOT_NULL(as);
 
     vm_object_t *obj = vm_object_create_anon(0x1000, 0);
-    aspace_region_attach(as, 0x1000, 0x1000, CAP_RIGHT_READ | CAP_RIGHT_WRITE, 0, VM_INHERIT_NONE, obj, 0, NULL);
+    aspace_region_attach(as, 0x1000, 0x1000, VM_PROT_READ | VM_PROT_WRITE, 0, VM_INHERIT_NONE, obj, 0, NULL);
 
     vm_fault_event_t event = {
         .aspace = as,
@@ -245,7 +287,7 @@ TEST(fault_backend_repair_failure) {
     ASSERT_NOT_NULL(as);
 
     vm_object_t *obj = vm_object_create_anon(0x1000, 0);
-    aspace_region_attach(as, 0x1000, 0x1000, CAP_RIGHT_READ, 0, VM_INHERIT_NONE, obj, 0, NULL);
+    aspace_region_attach(as, 0x1000, 0x1000, VM_PROT_READ, 0, VM_INHERIT_NONE, obj, 0, NULL);
 
     vm_fault_event_t event = {
         .aspace = as,
@@ -269,14 +311,14 @@ TEST(fault_backend_repair_failure) {
 
 int main() {
     hal_pt_init();
-    extern void prot_domain_init(void);
-    prot_domain_init();
 
     vm_object_test_set_allocators(fake_alloc_page, fake_zero_page);
 
     fault_invalid_event();
     fault_no_region_lookup();
     fault_permission_denied();
+    fault_read_denied_without_read_permission();
+    fault_on_present_page_is_not_remapped();
     fault_object_resolution_failure();
     fault_success_path();
     fault_backend_repair_failure();

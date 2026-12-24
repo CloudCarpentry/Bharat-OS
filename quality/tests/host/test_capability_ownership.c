@@ -597,7 +597,7 @@ void test_cap_deep_delegation_chain(void) {
     capability_table_t *table = &g_mock_cap_tables[0];
     uint32_t root_cap;
     assert(cap_table_grant(table, CAP_TYPE_MEMORY, 0x1000,
-                                                  CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_READ |
+                                                  CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP |
                                                           CAP_RIGHT_DELEGATE,
                                                   &root_cap) == 0);
 
@@ -614,7 +614,7 @@ void test_cap_deep_delegation_chain(void) {
         capability_table_t *next_table = (current_table == table) ? table2 : table;
         g_current_cpu_id = current_table->owner_core;
         assert(cap_table_delegate(current_table, next_table, current_cap,
-                                                            CAP_RIGHT_READ | CAP_RIGHT_DELEGATE,
+                                                            CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DELEGATE,
                                                             &next_cap) == 0);
         current_cap = next_cap;
         current_table = next_table;
@@ -642,14 +642,14 @@ void test_cap_wide_delegation_tree(void) {
     capability_table_t *table = &g_mock_cap_tables[0];
     uint32_t root_cap;
     assert(cap_table_grant(table, CAP_TYPE_MEMORY, 0x1000,
-                                                  CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_READ |
+                                                  CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP |
                                                           CAP_RIGHT_DELEGATE,
                                                   &root_cap) == 0);
 
     // Delegate from root to 50 children
     uint32_t children[50];
     for (int i = 0; i < 50; i++) {
-        assert(cap_table_delegate(table, table, root_cap, CAP_RIGHT_READ,
+        assert(cap_table_delegate(table, table, root_cap, CAP_RIGHT_MEMORY_MAP,
                                                             &children[i]) == 0);
     }
 

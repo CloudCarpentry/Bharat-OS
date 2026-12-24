@@ -39,6 +39,46 @@ static bharat_cap_status_t mock_cap_validate(
     return BHARAT_CAP_INVALID;
 }
 
+extern bharat_accel_device_t *get_virt_accel_mock_device(void);
+
+// Host stand-in for the driver endpoint: runs the job on the virtual NPU or GPU.
+// The buffer capability handles in this test are host addresses.
+static int dispatch_to_virtual_device(uint32_t capabilities,
+                                      const bharat_device_accelmgr_v2_SubmitJobReq_t *req,
+                                      uint64_t input_cap, uint64_t output_cap) {
+    void *input = (void *)(uintptr_t)(input_cap + req->input_offset);
+    void *output = (void *)(uintptr_t)(output_cap + req->output_offset);
+
+    if (capabilities & BHARAT_ACCEL_CAP_NPU) {
+        virt_accel_job_t job = {
+            .opcode = req->opcode,
+            .input = input,
+            .input_elements = req->element_count,
+            .output = output,
+            .output_elements = req->output_length / sizeof(float),
+        };
+        bharat_accel_device_t *npu = get_virt_accel_mock_device();
+        return npu->ops->submit_npu_job(npu, &job);
+    }
+
+    virt_gpu_job_t job = {
+        .opcode = req->opcode,
+        .input = input,
+        .input_elements = req->element_count,
+        .output = output,
+        .output_elements = req->output_length / sizeof(float),
+    };
+    bharat_accel_device_t *gpu = get_virt_gpu_mock_device();
+    return gpu->ops->submit_gpu_job(gpu, &job);
+}
+
+static uint32_t fence_state(uint64_t fence_handle, uint32_t *out_error) {
+    broker_object_t *fence = lookup_object(fence_handle, BH_ACCEL_OBJECT_FENCE, NULL);
+    assert(fence != NULL);
+    if (out_error) *out_error = fence->u.fence.error_code;
+    return fence->u.fence.state;
+}
+
 static void test_accel_broker_e2e_pipeline(void) {
     init_accelmgr();
     bharat_cap_set_validate_backend_for_tests(mock_cap_validate);
@@ -123,16 +163,22 @@ static void test_accel_broker_e2e_pipeline(void) {
     };
     bharat_device_accelmgr_v2_SubmitJobResp_t sub_resp = {0};
 
-    // Simulate input buffer setup and perform real computation
-    // NPU: ReLU
-    for (int i = 0; i < 5; i++) {
-        intermediate_data[i] = input_data[i] > 0.0f ? input_data[i] : 0.0f;
-    }
-
-    // Call SubmitJob (invokes driver to record submission and verify capability)
+    // With no driver endpoint bound the job must fail closed and touch nothing
+    uint32_t fence_error = 0;
     virt_accel_reset_submit_count();
     handle_SubmitJob(&sub_req, &sub_resp, app_cap, app_pid);
     assert(sub_resp.status == 0);
+    assert(fence_state(sub_resp.fence_handle, &fence_error) == 2); // failed
+    assert((int32_t)fence_error == -19);
+    assert(virt_accel_get_submit_count() == 0);
+    assert(intermediate_data[0] == 99.0f);
+
+    accelmgr_set_dispatch_for_tests(dispatch_to_virtual_device);
+
+    // The virtual NPU performs the ReLU
+    handle_SubmitJob(&sub_req, &sub_resp, app_cap, app_pid);
+    assert(sub_resp.status == 0);
+    assert(fence_state(sub_resp.fence_handle, NULL) == 1); // signaled
     assert(virt_accel_get_submit_count() == 1);
 
     // Verify NPU Math Output: [0, 0, 0, 3, 127]
@@ -148,13 +194,10 @@ static void test_accel_broker_e2e_pipeline(void) {
     sub_req.output_buffer_handle = output_buf;
     sub_req.opcode = VIRT_ACCEL_OP_GPU_ADD_ONE_F32;
 
-    for (int i = 0; i < 5; i++) {
-        final_output_data[i] = intermediate_data[i] + 1.0f;
-    }
-
     virt_gpu_reset_submit_count();
     handle_SubmitJob(&sub_req, &sub_resp, app_cap, app_pid);
     assert(sub_resp.status == 0);
+    assert(fence_state(sub_resp.fence_handle, NULL) == 1);
     assert(virt_gpu_get_submit_count() == 1);
 
     // Verify GPU Math Output: [1, 1, 1, 4, 128]
@@ -184,6 +227,8 @@ static void test_accel_broker_e2e_pipeline(void) {
     handle_SubmitJob(&sub_req, &sub_resp, app_cap, app_pid);
 
     // Truthfulness verification: must return failure since virtual NPU failed!
+    assert(sub_resp.status == 0);
+    assert(fence_state(sub_resp.fence_handle, NULL) == 2);
     printf("BHARAT_HET_P1_002:HARDWARE_ATTEMPT=FAILED\n");
 
     // Device state query shows NPU is QUARANTINED
@@ -193,35 +238,30 @@ static void test_accel_broker_e2e_pipeline(void) {
     printf("BHARAT_HET_P1_002:NPU=QUARANTINED\n");
 
     // Runtime / Client library captures failure and executes explicit CPU fallback
-    float fallback_intermediate[5];
     for (int i = 0; i < 5; i++) {
-        fallback_intermediate[i] = input_data[i] > 0.0f ? input_data[i] : 0.0f;
+        intermediate_data[i] = input_data[i] > 0.0f ? input_data[i] : 0.0f;
     }
     inject_telemetry_sw_count(1);
     inject_telemetry_cpu_fallback(1);
     printf("BHARAT_HET_P1_002:FALLBACK=CPU\n");
 
     // Continue with the Virtual GPU stage (GPU is still ONLINE)
-    float fallback_final[5];
+    memset(final_output_data, 0, sizeof(final_output_data));
     sub_req.queue_handle = gpu_queue_handle;
     sub_req.input_buffer_handle = inter_buf;
     sub_req.output_buffer_handle = output_buf;
     sub_req.opcode = VIRT_ACCEL_OP_GPU_ADD_ONE_F32;
-
-    for (int i = 0; i < 5; i++) {
-        fallback_final[i] = fallback_intermediate[i] + 1.0f;
-    }
 
     virt_gpu_reset_submit_count();
     handle_SubmitJob(&sub_req, &sub_resp, app_cap, app_pid);
     assert(sub_resp.status == 0);
     assert(virt_gpu_get_submit_count() == 1);
 
-    assert(fallback_final[0] == 1.0f);
-    assert(fallback_final[1] == 1.0f);
-    assert(fallback_final[2] == 1.0f);
-    assert(fallback_final[3] == 4.0f);
-    assert(fallback_final[4] == 128.0f);
+    assert(final_output_data[0] == 1.0f);
+    assert(final_output_data[1] == 1.0f);
+    assert(final_output_data[2] == 1.0f);
+    assert(final_output_data[3] == 4.0f);
+    assert(final_output_data[4] == 128.0f);
 
     printf("BHARAT_HET_P1_002:GPU_STAGE=COMPLETED\n");
     printf("BHARAT_HET_P1_002:OUTPUT_VALID=1\n");

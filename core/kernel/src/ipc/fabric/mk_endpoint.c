@@ -1,4 +1,5 @@
 #include "ipc/mk_proto.h"
+#include "mk_fabric_internal.h"
 #include <hal/hal.h>
 
 kstatus_t bh_mk_endpoint_bind(

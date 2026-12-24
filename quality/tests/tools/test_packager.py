@@ -13,6 +13,7 @@ from tools.build.models import (
     ResolvedTarget,
     UserspaceConfig,
 )
+from tools.build.target_resolver import resolve_yaml_target
 from tools.package.packager import FDT_MAGIC, _compact_qemu_dtb, _find_required_root_binary, execute_package
 
 
@@ -99,9 +100,30 @@ def test_execute_package_fails_closed_without_required_service_payload(tmp_path:
     assert not (plan.packaged_dir / "init_module.bin").exists()
 
 
+def _use_shipped_service_graph(plan: PackagePlan) -> None:
+    """Attach the service graph that the resolver builds for a shipped target."""
+    repo_root = Path(__file__).resolve().parents[3]
+    target_yaml = repo_root / "delivery" / "targets" / "qemu" / "x86_64_hmem_demo.yaml"
+    graph = resolve_yaml_target(target_yaml).source_metadata["resolved_service_graph"]
+    plan.target.source_metadata["resolved_service_graph"] = graph
+
+
+def test_packager_rejects_missing_required_bootstrap_service(tmp_path: Path) -> None:
+    plan = _minimal_package_plan(tmp_path)
+    _use_shipped_service_graph(plan)
+    init_bin = plan.build_outputs.build_dir / "core" / "services" / "core" / "init" / "init"
+    init_bin.parent.mkdir(parents=True)
+    init_bin.write_bytes(b"ELF_INIT_DATA")
+
+    with pytest.raises(RuntimeError, match="Required bootstrap executable '(namesvc|process_manager)' is missing"):
+        execute_package(plan, tmp_path)
+
+    assert not (plan.packaged_dir / "init_module.bin").exists()
+
+
 def test_packager_delivers_bootstrap_modules_for_core_bootstrap_target(tmp_path: Path) -> None:
     plan = _minimal_package_plan(tmp_path)
-    plan.target.build.cmake_defs["BHARAT_INIT_CORE_BOOTSTRAP_ONLY"] = "ON"
+    _use_shipped_service_graph(plan)
     build_dir = plan.build_outputs.build_dir
     build_dir.mkdir(parents=True)
 
