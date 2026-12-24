@@ -211,7 +211,9 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
             cap_unpin(table, pinned_slot);
             return status;
         }
-        if (backing_entry.type != CAP_TYPE_MEMORY && backing_entry.type != CAP_TYPE_HMEM) {
+        /* Only CAP_TYPE_MEMORY stores a physical base in object_ref. For HMEM it is
+         * a kernel pointer, which must never be mapped into user space. */
+        if (backing_entry.type != CAP_TYPE_MEMORY) {
             cap_unpin(table, backing_pinned_slot);
             cap_unpin(table, pinned_slot);
             return K_ERR_CAP_WRONG_TYPE;

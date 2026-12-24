@@ -1,6 +1,7 @@
 #ifndef BHARAT_MM_HMEM_H
 #define BHARAT_MM_HMEM_H
 
+#include "capability.h"
 #include "hal/hal_hmem.h"
 #include "kernel/status.h"
 #include "mm/pmm.h"
@@ -59,6 +60,13 @@ typedef struct bh_hmem {
   spinlock_t lock;
   bh_hmem_device_mapping_t mappings[BH_HMEM_MAX_DEVICE_MAPPINGS];
 } bh_hmem_t;
+
+/*
+ * Rights for a CAP_TYPE_HMEM capability created with BH_HMEM_RIGHT_* `rights`.
+ * Requests with no enforced operation yet (create, derive, pin, migrate) grant
+ * nothing.
+ */
+cap_rights_mask_t bh_hmem_rights_to_cap_rights(uint64_t rights);
 
 /* Kernel-internal lifecycle and mapping functions */
 kstatus_t bh_hmem_create(const bharat_hmem_desc_v1_t *desc, uint64_t rights,

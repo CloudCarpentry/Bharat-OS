@@ -11,7 +11,6 @@
 #include "hal/hal.h"
 #include "bharat/cpu_local.h"
 #include <bharat/uapi/syscall_args.h>
-#include <bharat/uapi/capability/rights.h>
 #include <bharat/uapi/time/time.h>
 #include "time/ktime.h"
 
@@ -525,18 +524,6 @@ bh_operation_result_t bh_sys_get_subsystem_caps(bh_syscall_ctx_t *ctx) {
 #include <mm/vm_mapping.h>
 #include "lib/base/string.h"
 
-static inline cap_rights_mask_t hmem_rights_to_cap_rights(uint64_t hmem_rights) {
-    cap_rights_mask_t r = 0;
-    if (hmem_rights & BH_HMEM_RIGHT_READ) r |= (CAP_RIGHT_READ | BH_CAP_RIGHT_READ);
-    if (hmem_rights & BH_HMEM_RIGHT_WRITE) r |= (CAP_RIGHT_WRITE | BH_CAP_RIGHT_WRITE);
-    if (hmem_rights & BH_HMEM_RIGHT_MAP_CPU) r |= (CAP_RIGHT_HMEM_MAP_CPU | CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP | BH_CAP_RIGHT_MAP | BH_CAP_RIGHT_UNMAP);
-    if (hmem_rights & BH_HMEM_RIGHT_MAP_DEVICE) r |= (CAP_RIGHT_HMEM_MAP_DEVICE | CAP_RIGHT_DEVICE_DMA);
-    if (hmem_rights & BH_HMEM_RIGHT_SHARE) r |= (CAP_RIGHT_HMEM_SHARE | CAP_RIGHT_MEMORY_SHARE);
-    if (hmem_rights & BH_HMEM_RIGHT_QUERY) r |= (CAP_RIGHT_QUERY | CAP_RIGHT_HMEM_QUERY | BH_CAP_RIGHT_QUERY);
-    if (hmem_rights & BH_HMEM_RIGHT_DESTROY) r |= (CAP_RIGHT_HMEM_DESTROY | BH_CAP_RIGHT_DESTROY);
-    return r;
-}
-
 static inline kstatus_t bh_syscall_cap_lookup_hmem(bh_syscall_ctx_t *ctx,
                                                    uintptr_t cap_id,
                                                    uint64_t required_rights,
@@ -624,7 +611,7 @@ bh_operation_result_t bh_sys_hmem_create(bh_syscall_ctx_t *ctx) {
         return bh_op_result_kstatus(K_ERR_DENIED);
     }
 
-    cap_rights_mask_t cap_rights = hmem_rights_to_cap_rights(args.rights);
+    cap_rights_mask_t cap_rights = bh_hmem_rights_to_cap_rights(args.rights);
     uint32_t cap_id = 0;
     int grant_res = cap_table_grant(table, CAP_TYPE_HMEM, (uint64_t)(uintptr_t)object, cap_rights, &cap_id);
     if (grant_res != 0) {
@@ -648,7 +635,7 @@ bh_operation_result_t bh_sys_hmem_destroy(bh_syscall_ctx_t *ctx) {
     if (cap_id == 0) return bh_op_result_kstatus(K_ERR_INVALID_ARG);
 
     bh_hmem_t *object = NULL;
-    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, cap_id, CAP_RIGHT_HMEM_DESTROY | BH_CAP_RIGHT_DESTROY, &object);
+    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, cap_id, CAP_RIGHT_HMEM_DESTROY, &object);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
     capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
@@ -669,7 +656,7 @@ bh_operation_result_t bh_sys_hmem_query(bh_syscall_ctx_t *ctx) {
     }
 
     bh_hmem_t *object = NULL;
-    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, (uint32_t)args.hmem_cap, CAP_RIGHT_QUERY | BH_CAP_RIGHT_QUERY, &object);
+    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, (uint32_t)args.hmem_cap, CAP_RIGHT_HMEM_QUERY, &object);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
     memset(&args.out_info, 0, sizeof(args.out_info));
@@ -705,12 +692,12 @@ bh_operation_result_t bh_sys_hmem_map_cpu(bh_syscall_ctx_t *ctx) {
         return bh_op_result_kstatus(K_ERR_DENIED);
     }
 
-    cap_rights_mask_t req_rights = CAP_RIGHT_HMEM_MAP_CPU | BH_CAP_RIGHT_MAP;
+    cap_rights_mask_t req_rights = CAP_RIGHT_HMEM_MAP_CPU;
     if (args.access & BH_HMEM_ACCESS_READ) {
-        req_rights |= (CAP_RIGHT_READ | BH_CAP_RIGHT_READ);
+        req_rights |= CAP_RIGHT_READ;
     }
     if (args.access & BH_HMEM_ACCESS_WRITE) {
-        req_rights |= (CAP_RIGHT_WRITE | BH_CAP_RIGHT_WRITE);
+        req_rights |= CAP_RIGHT_WRITE;
     }
 
     bh_hmem_t *object = NULL;
@@ -801,7 +788,7 @@ bh_operation_result_t bh_sys_hmem_unmap_cpu(bh_syscall_ctx_t *ctx) {
     }
 
     bh_hmem_t *object = NULL;
-    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, (uint32_t)args.hmem_cap, CAP_RIGHT_HMEM_MAP_CPU | BH_CAP_RIGHT_UNMAP, &object);
+    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, (uint32_t)args.hmem_cap, CAP_RIGHT_HMEM_MAP_CPU, &object);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
     spin_lock(&object->lock);
@@ -839,7 +826,7 @@ bh_operation_result_t bh_sys_hmem_sync_for_cpu(bh_syscall_ctx_t *ctx) {
     }
 
     bh_hmem_t *object = NULL;
-    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, (uint32_t)args.hmem_cap, CAP_RIGHT_READ | BH_CAP_RIGHT_READ, &object);
+    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, (uint32_t)args.hmem_cap, CAP_RIGHT_READ, &object);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
     if (args.length == 0U || args.offset > object->size || args.length > object->size - args.offset) {
@@ -866,7 +853,7 @@ bh_operation_result_t bh_sys_hmem_sync_for_device(bh_syscall_ctx_t *ctx) {
     }
 
     bh_hmem_t *object = NULL;
-    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, (uint32_t)args.hmem_cap, CAP_RIGHT_WRITE | BH_CAP_RIGHT_WRITE, &object);
+    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, (uint32_t)args.hmem_cap, CAP_RIGHT_WRITE, &object);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
     if (args.length == 0U || args.offset > object->size || args.length > object->size - args.offset) {
