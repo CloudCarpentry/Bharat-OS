@@ -132,7 +132,8 @@ int mm_cpu_prepare(uint32_t cpu_id) {
 int mm_cpu_online(uint32_t cpu_id) {
     /* CPU-local MM readiness uses the BSP-published kernel_space authority. */
     hal_pt_init();
-    hal_tlb_init();
+    /* Do not call hal_tlb_init(): it resets the TLB records of every CPU, and
+     * the boot CPU already ran it before any secondary CPU was started. */
     return mm_cpu_prepare(cpu_id);
 }
 

@@ -5,6 +5,8 @@
 #include <numa.h>
 #include <mm/physmap.h>
 #include "hal/hal_memops.h"
+#include "hal/hal_discovery.h"
+#include "hal/hal_boot.h"
 #include <stdbool.h>
 
 // Direct-Map Subsystem Configuration
@@ -845,6 +847,52 @@ static phys_addr_t arm64_mpa_get_root(void) {
 
     __asm__ volatile("mrs %0, ttbr0_el1" : "=r"(ttbr));
     return ttbr & ~(0xFFFULL);
+}
+
+uint64_t arm64_activate_kernel_root(void) {
+    phys_addr_t active = arm64_mpa_get_root();
+    if (active != 0U) {
+        return active;
+    }
+
+    extern phys_addr_t vmm_get_kernel_root(void);
+    phys_addr_t root = vmm_get_kernel_root();
+    if (root == 0U) {
+        return 0U;
+    }
+
+    pt_t *pgd = (pt_t *)physmap_phys_to_virt(root);
+    if (!pgd || (pgd->entries[0] & ARM64_PT_VALID) == 0U) {
+        return 0U;
+    }
+    pt_t *pud = (pt_t *)physmap_phys_to_virt(pgd->entries[0] & ARM64_PAGE_MASK);
+
+    /* The bootstrap root identity-maps 0-4 GiB. PCI configuration space can sit
+     * higher and is reached by physical address while the MMU is off, so map
+     * its 1 GiB blocks as device memory before that stops working. */
+    const system_discovery_t *disc = hal_get_system_discovery();
+    for (uint32_t i = 0; disc && i < disc->pci_host_count; ++i) {
+        uint64_t base = disc->pci_hosts[i].ecam_base;
+        uint64_t size = disc->pci_hosts[i].ecam_size;
+        if (base == 0U || size == 0U) {
+            continue;
+        }
+        uint64_t last = base + size - 1U;
+        if (last < base || (last >> 39) != 0U) {
+            return 0U; /* outside the single PUD table that covers PGD entry 0 */
+        }
+        for (uint64_t idx = base >> 30; idx <= (last >> 30); ++idx) {
+            if ((pud->entries[idx] & ARM64_PT_VALID) == 0U) {
+                pud->entries[idx] = (idx << 30) | ARM64_PT_VALID | ARM64_PT_BLOCK | ARM64_PT_AF |
+                                    ARM64_PT_AP_RW_EL1 | ARM64_PT_PXN | ARM64_PT_UXN |
+                                    ARM64_PT_ATTR_IDX(MAIR_IDX_DEVICE) | ARM64_PT_OUTER_SHARE;
+            }
+        }
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+
+    arm64_mpa_set_root(root);
+    return root;
 }
 
 mem_protect_ops_t arm64_mem_protect_ops = {

@@ -81,6 +81,12 @@ uint32_t bh_smp_get_online_core_count(void);
 // The canonical C secondary entry point for all architectures
 void bh_secondary_cpu_entry(uint64_t context_phys) __attribute__((noreturn));
 
+#if defined(__aarch64__)
+// Turns the boot CPU's MMU on with the kernel root if it is still off.
+// Returns the active kernel root, or 0 if none is usable.
+uint64_t arm64_activate_kernel_root(void);
+#endif
+
 // Architecture specific entry point for secondary cores
 void secondary_entry_arch_early(void);
 // Architecture specific late init for secondary cores

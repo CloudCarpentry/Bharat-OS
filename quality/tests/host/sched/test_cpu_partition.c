@@ -45,6 +45,25 @@ void test_cpu_partition_single_core(void) {
     assert(config.cpu_partitions[0].allowed_sched_classes & BHARAT_SCHED_CLASS_FAIR);
 }
 
+/* Every general-purpose CPU must accept ordinary priority threads, which are
+ * classified as FIFO_RT, no matter how many CPUs are discovered. */
+void test_cpu_partition_general_purpose_accepts_priority_threads(void) {
+    printf("Running test_cpu_partition_general_purpose_accepts_priority_threads...\n");
+    for (uint32_t cpus = 1; cpus <= 8; cpus++) {
+        bharat_execution_config_t config;
+        memset(&config, 0, sizeof(config));
+        config.active_cpu_count = cpus;
+        config.execution_mode = BHARAT_EXEC_MODE_GENERAL_PURPOSE;
+
+        assert(cpu_partition_init(&config) == K_OK);
+        for (uint32_t i = 0; i < cpus; i++) {
+            assert(config.cpu_partitions[i].allowed_sched_classes & BHARAT_SCHED_CLASS_SYSTEM);
+            assert(config.cpu_partitions[i].allowed_sched_classes & BHARAT_SCHED_CLASS_FIFO_RT);
+            assert(config.cpu_partitions[i].allowed_sched_classes & BHARAT_SCHED_CLASS_FAIR);
+        }
+    }
+}
+
 void test_cpu_partition_dual_core_mixed(void) {
     printf("Running test_cpu_partition_dual_core_mixed...\n");
     bharat_execution_config_t config;
@@ -155,6 +174,7 @@ void test_class_allowance(void) {
 int main(void) {
     test_cpu_partition_bounds();
     test_cpu_partition_single_core();
+    test_cpu_partition_general_purpose_accepts_priority_threads();
     test_cpu_partition_dual_core_mixed();
     test_cpu_partition_quad_core_mixed();
     test_cpu_partition_eight_core_mixed();

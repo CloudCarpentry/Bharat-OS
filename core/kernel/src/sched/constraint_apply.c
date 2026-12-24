@@ -72,6 +72,22 @@ bh_thread_t *sched_validate_picked_candidate(bh_thread_t *candidate,
     return candidate;
 }
 
+/*
+ * A yield with nothing else ready keeps the runnable caller. Going idle would
+ * leave it queued until some later interrupt reschedules this CPU.
+ */
+bh_thread_t *sched_prefer_running_over_idle(bh_thread_t *current,
+                                            bh_thread_t *next,
+                                            bh_thread_t *idle,
+                                            uint32_t core_id)
+{
+    if (next != idle || !current || current == idle ||
+        current->state != THREAD_STATE_RUNNING) {
+        return next;
+    }
+    return sched_validate_picked_candidate(current, idle, core_id);
+}
+
 void sched_account_context_switch(sched_rq_t *rq, bh_thread_t *next)
 {
     if (!rq || !next) {

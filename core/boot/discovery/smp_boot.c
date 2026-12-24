@@ -214,6 +214,21 @@ int bh_smp_start_secondary_cpus(uint32_t requested_cpus) {
 
     KPRINT("  [SMP] Starting secondary CPUs...\n");
 
+#if defined(__aarch64__)
+    /* The boot CPU can still be running with its MMU off here, so TTBR is not a
+     * usable root. Activate the prepared kernel root on the boot CPU first: the
+     * secondary CPUs then share its translation regime and memory attributes. */
+    phys_addr_t kernel_root = arm64_activate_kernel_root();
+    if (kernel_root == 0U) {
+        KPRINT("  [SMP] Error: no kernel translation root; secondary CPUs not started\n");
+        return -1;
+    }
+    uint64_t bsp_tcr, bsp_mair, bsp_sctlr;
+    __asm__ volatile("mrs %0, tcr_el1" : "=r"(bsp_tcr));
+    __asm__ volatile("mrs %0, mair_el1" : "=r"(bsp_mair));
+    __asm__ volatile("mrs %0, sctlr_el1" : "=r"(bsp_sctlr));
+#endif
+
     // Clean structures to point of coherency and setup context for secondary cores
     for (uint32_t cpu_id = 1; cpu_id < requested_cpus; cpu_id++) {
         bh_smp_set_cpu_state(cpu_id, BH_CPU_BOOT_STARTING);
@@ -227,23 +242,15 @@ int bh_smp_start_secondary_cpus(uint32_t requested_cpus) {
         uint64_t stack_top_phys = (uintptr_t)&g_per_core_stacks[cpu_id][16384];
         ctx->stack_top_phys = stack_top_phys;
 
-        // Get translation root
-        extern mem_protect_ops_t arm64_mem_protect_ops;
-        ctx->kernel_root_phys = arm64_mem_protect_ops.cpu_ops.get_root();
+        // The trampoline installs kernel_root_phys in both TTBRs; the kernel
+        // executes from the identity mapping it contains.
+        ctx->kernel_root_phys = kernel_root;
+        ctx->ttbr0_root_phys = kernel_root;
 
-        // Safe TTBR0 root is 0
-        ctx->ttbr0_root_phys = 0;
-
-        // TCR_EL1: T0SZ=16, T1SZ=16 (48-bit VA), TG0=0 (4KB), TG1=2 (4KB), IPS=2 (40-bit PA)
-        ctx->tcr_el1 = (16ULL << 0) | (16ULL << 16) | (3ULL << 12) | (3ULL << 28) |
-                       (1ULL << 10) | (1ULL << 26) | (1ULL << 8) | (1ULL << 24) |
-                       (0ULL << 14) | (2ULL << 30) | (2ULL << 32);
-
-        // MAIR_EL1: Attr0=Normal, Attr1=Device-nGnRE, Attr2=Device-nGnRnE
-        ctx->mair_el1 = (0xFFLL << 0) | (0x04LL << 8) | (0x00LL << 16);
-
-        // SCTLR_EL1: Enable MMU (bit 0), Instruction Cache (bit 12), Data Cache (bit 2)
-        ctx->sctlr_el1 = (1ULL << 0) | (1ULL << 12) | (1ULL << 2);
+        // Same translation control, attributes and cache state as the boot CPU
+        ctx->tcr_el1 = bsp_tcr;
+        ctx->mair_el1 = bsp_mair;
+        ctx->sctlr_el1 = bsp_sctlr;
 
         // VBAR_EL1
         uint64_t vbar_val;

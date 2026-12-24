@@ -481,6 +481,7 @@ void sched_reschedule(void) {
   }
 
   bh_thread_t *next = sched_pick_next_ready(core);
+  next = sched_prefer_running_over_idle(rq->current_thread, next, rq->idle_thread, core);
   sched_publish_load(rq);
   sched_switch_to(next, core, irq_state);
 }

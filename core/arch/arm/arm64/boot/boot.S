@@ -217,11 +217,14 @@ _secondary_trampoline:
     ldr x4, [x19, #24]        /* kernel_root_phys */
     msr ttbr1_el1, x4
 
-    /* 8. Install safe identity translation root to TTBR0_EL1 so low-half PC doesn't fault */
-    msr ttbr0_el1, x4
+    /* 8. Install the identity-mapped root in TTBR0_EL1: PC, SP and context are low-half addresses */
+    ldr x5, [x19, #32]        /* ttbr0_root_phys */
+    msr ttbr0_el1, x5
 
-    /* 9. Barriers */
-    dsb sy
+    /* 9. Drop stale local translations before enabling the MMU */
+    isb
+    tlbi vmalle1
+    dsb nsh
     isb
 
     /* 10. Enable MMU and caches through SCTLR_EL1 */
