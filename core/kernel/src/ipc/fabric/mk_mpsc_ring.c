@@ -1,4 +1,5 @@
 #include "ipc/mk_proto.h"
+#include "mk_fabric_internal.h"
 #include <stdbool.h>
 
 #define BH_MK_MPSC_MAX_CAPACITY (1U << 31)

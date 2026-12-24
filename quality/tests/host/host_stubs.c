@@ -13,6 +13,10 @@ __attribute__((weak)) uint32_t hal_cpu_get_id(void) {
 __attribute__((weak)) void hal_cpu_disable_interrupts(void) {}
 __attribute__((weak)) void hal_cpu_enable_interrupts(void) {}
 
+__attribute__((weak)) hal_irq_state_t hal_irq_save_disable(void) { return 0; }
+__attribute__((weak)) void hal_irq_restore(hal_irq_state_t state) { (void)state; }
+__attribute__((weak)) void arch_cpu_relax(void) {}
+
 __attribute__((weak)) void hal_send_ipi_payload(uint32_t target_core, uint64_t payload) {
     (void)target_core;
     (void)payload;

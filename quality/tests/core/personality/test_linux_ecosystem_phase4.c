@@ -14,6 +14,8 @@
 #include "linux_epoll.h"
 #include "linux_procfs.h"
 #include "linux_personality.h"
+#include "mm/aspace.h"
+#include "sched/sched.h"
 #include "linux_syscall_numbers_x86_64.h"
 
 // Mock kernel structures
@@ -27,6 +29,8 @@ uint64_t bh_ktime_now(void) { return g_mock_time_ns; }
 void sched_sleep(uint64_t ms) { (void)ms; }
 void sched_wakeup(bh_thread_t *th) { (void)th; }
 void bh_thread_yield(void) {}
+void sched_block(void) {}
+void arch_cpu_relax(void) {}
 
 long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info) { (void)frame; (void)info; return 0; }
 kstatus_t vm_map_region(address_space_t *as, const vm_map_request_t *req, uintptr_t *out) { (void)as; (void)req; if (out) *out = 0x7FFF0000; return K_OK; }

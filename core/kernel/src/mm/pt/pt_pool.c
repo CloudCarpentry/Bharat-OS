@@ -1,8 +1,8 @@
-#include "../../include/mm.h"
-#include "../../include/spinlock.h"
-#include "../../include/slab.h"
-#include "../../include/mm/pt_cache.h"
-#include "../../include/mm/physmap.h"
+#include "mm.h"
+#include "spinlock.h"
+#include "slab.h"
+#include "mm/pt_cache.h"
+#include "mm/physmap.h"
 
 // Dedicated page-table page pool/cache.
 // We maintain a direct pool of pre-allocated physical pages to avoid

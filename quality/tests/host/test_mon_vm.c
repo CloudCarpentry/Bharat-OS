@@ -50,20 +50,7 @@ void mm_switch_active_aspace(uint32_t core_id, address_space_t *prev, address_sp
     // Stub
 }
 
-void spin_lock(spinlock_t *lock) {
-    // Mock stub
-    (void)lock;
-}
-
-void spin_unlock(spinlock_t *lock) {
-    // Mock stub
-    (void)lock;
-}
-
-void spin_lock_init(spinlock_t *lock) {
-    // Mock stub
-    (void)lock;
-}
+void arch_cpu_relax(void) {}
 
 // Global variable representing simulated lost ACKs or NACKs
 static uint32_t g_inject_failure_core = 0xFFFFFFFF;
@@ -204,8 +191,9 @@ int prot_domain_protect_region(prot_domain_t* domain, uintptr_t vaddr, size_t si
     return mock_pd_protect(domain, vaddr, size, flags);
 }
 
-void prot_domain_activate(prot_domain_t* domain) {
-    // Stub
+int prot_domain_activate(prot_domain_t* domain) {
+    (void)domain;
+    return K_OK;
 }
 
 // --- VM Object Mock implementation ---
@@ -344,8 +332,11 @@ kstatus_t vmm_send_tlb_invalidate_ex(address_space_t *aspace, uint64_t va, uint6
     return 0; // Success
 }
 
+/* Fill with a pattern so that a constructor relying on zeroed memory fails. */
 void* kmalloc(size_t size) {
-    return malloc(size);
+    void *ptr = malloc(size);
+    if (ptr) memset(ptr, 0xA5, size);
+    return ptr;
 }
 
 void kfree(void* ptr) {
@@ -670,9 +661,9 @@ void test_competing_mutations_return_busy(void) {
     vm_space_create(&space, MEM_PROFILE_MMU_BASIC, VM_TIMING_BEST_EFFORT);
 
     // Simulate active in-flight mutation by setting mutation flag
-    spinlock_acquire(&space->lock);
+    spin_lock(&space->lock);
     space->mutation_kind = VM_MUTATION_MAP;
-    spinlock_release(&space->lock);
+    spin_unlock(&space->lock);
 
     vm_map_req_t req = {
         .va = 0x1000,
@@ -686,9 +677,9 @@ void test_competing_mutations_return_busy(void) {
     int map_res = vm_map(space, &req);
     assert(map_res == MON_VM_STATUS_BUSY);
 
-    spinlock_acquire(&space->lock);
+    spin_lock(&space->lock);
     space->mutation_kind = VM_MUTATION_NONE;
-    spinlock_release(&space->lock);
+    spin_unlock(&space->lock);
 
     vm_space_destroy(space);
     printf("  -> PASSED\n");
@@ -734,18 +725,18 @@ void test_destroy_attempted_during_map_returns_busy(void) {
     vm_space_create(&space, MEM_PROFILE_MMU_BASIC, VM_TIMING_BEST_EFFORT);
 
     // Simulate an in-flight MAP mutation active under lock
-    spinlock_acquire(&space->lock);
+    spin_lock(&space->lock);
     space->mutation_kind = VM_MUTATION_MAP;
-    spinlock_release(&space->lock);
+    spin_unlock(&space->lock);
 
     // Distributed destroy attempted concurrently must fail with K_ERR_BUSY (MON_VM_STATUS_BUSY)
     int destroy_res = vm_space_destroy_distributed(space);
     assert(destroy_res == MON_VM_STATUS_BUSY);
 
     // Clean up
-    spinlock_acquire(&space->lock);
+    spin_lock(&space->lock);
     space->mutation_kind = VM_MUTATION_NONE;
-    spinlock_release(&space->lock);
+    spin_unlock(&space->lock);
 
     vm_space_destroy(space);
     printf("  -> PASSED\n");
@@ -759,16 +750,16 @@ void test_destroy_attempted_during_unmap_returns_busy(void) {
     vm_space_create(&space, MEM_PROFILE_MMU_BASIC, VM_TIMING_BEST_EFFORT);
 
     // Simulate active in-flight UNMAP mutation
-    spinlock_acquire(&space->lock);
+    spin_lock(&space->lock);
     space->mutation_kind = VM_MUTATION_UNMAP;
-    spinlock_release(&space->lock);
+    spin_unlock(&space->lock);
 
     int destroy_res = vm_space_destroy_distributed(space);
     assert(destroy_res == MON_VM_STATUS_BUSY);
 
-    spinlock_acquire(&space->lock);
+    spin_lock(&space->lock);
     space->mutation_kind = VM_MUTATION_NONE;
-    spinlock_release(&space->lock);
+    spin_unlock(&space->lock);
 
     vm_space_destroy(space);
     printf("  -> PASSED\n");
@@ -782,9 +773,9 @@ void test_mutation_attempted_after_dying_is_rejected(void) {
     vm_space_create(&space, MEM_PROFILE_MMU_BASIC, VM_TIMING_BEST_EFFORT);
 
     // Publish DYING transition
-    spinlock_acquire(&space->lock);
+    spin_lock(&space->lock);
     space->aspace->state = ASPACE_STATE_DYING;
-    spinlock_release(&space->lock);
+    spin_unlock(&space->lock);
 
     vm_map_req_t req = {
         .va = 0x1000,
@@ -819,9 +810,9 @@ void test_independent_spaces_can_mutate_concurrently(void) {
     vm_space_create(&space2, MEM_PROFILE_MMU_BASIC, VM_TIMING_BEST_EFFORT);
 
     // Simulate mutation active on Space 1
-    spinlock_acquire(&space1->lock);
+    spin_lock(&space1->lock);
     space1->mutation_kind = VM_MUTATION_MAP;
-    spinlock_release(&space1->lock);
+    spin_unlock(&space1->lock);
 
     vm_map_req_t req = {
         .va = 0x1000,
@@ -836,9 +827,9 @@ void test_independent_spaces_can_mutate_concurrently(void) {
     int map_res = vm_map(space2, &req);
     assert(map_res == 0);
 
-    spinlock_acquire(&space1->lock);
+    spin_lock(&space1->lock);
     space1->mutation_kind = VM_MUTATION_NONE;
-    spinlock_release(&space1->lock);
+    spin_unlock(&space1->lock);
 
     vm_space_destroy(space1);
     vm_space_destroy(space2);

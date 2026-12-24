@@ -168,6 +168,11 @@ static hal_pt_ops_t g_mock = {
 hal_pt_ops_t x86_hal_pt_ops;
 hal_tlb_ops_t x86_hal_tlb_ops;
 
+/* Architecture backends register themselves through this hook. */
+void arch_hal_pt_init(void) {
+    hal_pt_register_ops(&x86_hal_pt_ops, &x86_hal_tlb_ops);
+}
+
 int main(void) {
     x86_hal_pt_ops = g_mock;
     x86_hal_tlb_ops.caps = &g_tlb_caps;

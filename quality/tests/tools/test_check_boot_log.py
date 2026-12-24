@@ -11,6 +11,14 @@ sys.path.insert(0, str(repo_root / "tools" / "testing"))
 
 from check_boot_log import BootLogParser
 
+# Strict mode only accepts a stable boot that carries structured service events.
+READY_SERVICE_EVENTS = [
+    "BOOT_EVT v=1 session=1 seq=1 service=namesvc incarnation=1 event=SPAWNED",
+    "BOOT_EVT v=1 session=1 seq=2 service=namesvc incarnation=1 event=BOUND",
+    "BOOT_EVT v=1 session=1 seq=3 service=namesvc incarnation=1 event=READY",
+]
+
+
 class TestBootLogParser(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -108,13 +116,24 @@ class TestBootLogParser(unittest.TestCase):
             }
         }
         parser = BootLogParser(dummy_contract, "test_target", strict=True)
-        results = parser.parse([
+        results = parser.parse(READY_SERVICE_EVENTS + [
             "BOOT: success",
             "A critical PANIC error occurred!"
         ])
         # Should be in forbidden_found, not suspicious_found
         self.assertEqual(len(results["forbidden_found"]), 1)
+        self.assertEqual(results["forbidden_found"][0]["line"], "A critical PANIC error occurred!")
         self.assertEqual(len(results["suspicious_found"]), 0)
+
+    def test_strict_rejects_stable_boot_without_service_events(self):
+        """A log that reaches every marker but has no BOOT_EVT lines must not pass."""
+        dummy_contract = {
+            "targets": {"test_target": {"required": ["BOOT: success"], "forbidden": [], "allowed_skip": []}}
+        }
+        parser = BootLogParser(dummy_contract, "test_target", strict=True)
+        results = parser.parse(["BOOT: success"])
+        self.assertEqual(len(results["forbidden_found"]), 1)
+        self.assertFalse(any(results["required"].values()))
 
     def test_multiple_suspicious_patterns(self):
         """Test that lines matching multiple suspicious patterns are caught correctly."""
@@ -140,7 +159,7 @@ class TestBootLogParser(unittest.TestCase):
         """Verify that parsed results are identical using a variety of inputs."""
         # This will verify that any optimizations we make preserve 100% exact outcome.
         parser = BootLogParser(self.contract, "x86_64_desktop_headless", strict=True)
-        sample_log = [
+        clean_log = READY_SERVICE_EVENTS + [
             "BOOT_HANDOFF: NORMALIZED",
             "BOOT_HANDOFF: VALIDATED",
             "BOOT_MEMORY: MODULES_RESERVED",
@@ -150,15 +169,28 @@ class TestBootLogParser(unittest.TestCase):
             "INIT_THREAD: SCHEDULED",
             "USER_INIT: ENTERED",
             "USER_INIT: STARTUP_ABI_OK",
+            "NAMESVC_USER_ENTRY",
+            "NAMESVC_MAIN_ENTER",
+            "NAMESVC_READY",
+            "PROCESS_MANAGER_LAUNCH",
+            "PROCESS_MANAGER_READY",
+            "BOOT_CLASS_CORE_READY",
             "USER_INIT: SERVICE_GRAPH_COMPLETE",
             "BOOT_RUNTIME: STABLE",
             "SKIP: Something else",
-            "page fault in user space",
             "Some clean line",
-            "triple fault detected",
         ]
-        results = parser.parse(sample_log)
+        results = parser.parse(clean_log)
         self.assertTrue(all(results["required"].values()))
+        self.assertEqual(results["forbidden_found"], [])
+        self.assertEqual(results["suspicious_found"], [])
+
+        results = parser.parse(clean_log + [
+            "page fault in user space",
+            "triple fault detected",
+        ])
+        # One forbidden line blanks every required marker, so the boot cannot pass.
+        self.assertFalse(any(results["required"].values()))
         self.assertEqual(len(results["forbidden_found"]), 1)
         self.assertEqual(sorted(results["suspicious_found"]), sorted(["page fault in user space"]))
 

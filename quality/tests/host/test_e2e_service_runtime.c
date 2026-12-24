@@ -11,6 +11,12 @@
 
 void bharat_runtime_log(const char *msg) { (void)msg; }
 int bharat_sched_yield(void) { return 0; }
+// The handlers are called directly, so nothing may reach the kernel.
+long bh_syscall(long n, long a1, long a2, long a3, long a4, long a5, long a6) {
+    (void)n; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6;
+    assert(!"unexpected syscall in host test");
+    return -1;
+}
 
 static uint64_t g_test_now_ns = 1000ULL * BH_NS_PER_MS;
 static uint32_t g_next_pid = 100U;

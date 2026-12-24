@@ -35,6 +35,11 @@ hal_tlb_ops_t x86_hal_tlb_ops = {
     .caps = &g_tlb_caps,
 };
 
+/* Architecture backends register themselves through this hook. */
+void arch_hal_pt_init(void) {
+    hal_pt_register_ops(&x86_hal_pt_ops, &x86_hal_tlb_ops);
+}
+
 int main(void) {
     hal_pt_init();
 

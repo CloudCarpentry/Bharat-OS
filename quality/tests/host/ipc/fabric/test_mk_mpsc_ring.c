@@ -2,12 +2,8 @@
 #include <stdio.h>
 #include <stdint.h>
 #include "ipc/mk_proto.h"
+#include "mk_fabric_internal.h"
 #include "fake_hal.h"
-
-// Functions to compile in
-kstatus_t bh_mk_mpsc_ring_init(bh_mk_mpsc_ring_t *ring, bh_mk_ring_slot_t *slots, uint32_t capacity);
-kstatus_t bh_mk_mpsc_ring_enqueue(bh_mk_mpsc_ring_t *ring, const bh_mk_wire_message_t *msg);
-kstatus_t bh_mk_mpsc_ring_dequeue(bh_mk_mpsc_ring_t *ring, bh_mk_wire_message_t *out_msg);
 
 int main(void) {
     printf("Running test_mk_mpsc_ring...\n");

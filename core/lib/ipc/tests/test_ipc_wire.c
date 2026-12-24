@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "bharat/ipc/ipc.h"
+#include <bharat/uapi/capability/rights.h>
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/syscall_nr.h>
 #include <bharat/uapi/syscall/bh_syscall_status.h>
@@ -417,7 +418,7 @@ int main(void) {
     assert(st == BHARAT_IPC_STATUS_OK);
     assert(g_last_sent_cap == 77);
     assert(g_last_sent_reply_cap == 2);
-    assert(g_last_sent_reply_rights == (1ULL << 2));
+    assert(g_last_sent_reply_rights == BH_CAP_RIGHT_ENDPOINT_SEND);
     assert(output.message_id == 55);
     assert(output.capability_transfer == 88);
     assert(out_val == 0x55667788U);

@@ -6,59 +6,69 @@
 
 #include "drivers/dma/edu_dma.h"
 #include "device/pci.h"
+#include "hal/hal_discovery.h"
+#include "mm/dma.h"
+#include "capability.h"
 #include "kernel/status.h"
 
-static uint8_t g_mock_bar0[0x100000]; /* 1MB simulated MMIO BAR0 */
-static uint64_t g_last_dma_src = 0;
-static uint64_t g_last_dma_dst = 0;
-static uint64_t g_last_dma_cnt = 0;
-static uint64_t g_last_dma_cmd = 0;
-static uint32_t g_liveness_reg = 0;
+static _Alignas(8) uint8_t g_mock_bar0[0x100000]; /* 1MB simulated MMIO BAR0 */
+static bool g_engine_hung = false;
+static uint32_t g_dma_start_count = 0;
 
-/* Hook up mock MMIO reads and writes */
-static void mock_edu_mmio_write32(uint32_t offset, uint32_t val) {
-    if (offset == BH_EDU_REG_LIVENESS) {
-        g_liveness_reg = ~val;
-        *(uint32_t *)(g_mock_bar0 + BH_EDU_REG_LIVENESS) = g_liveness_reg;
-    } else if (offset < sizeof(g_mock_bar0)) {
-        *(uint32_t *)(g_mock_bar0 + offset) = val;
-    }
+static uint64_t mock_reg64(uint32_t offset) {
+    uint64_t val;
+    memcpy(&val, g_mock_bar0 + offset, sizeof(val));
+    return val;
 }
 
-static void mock_edu_mmio_write64(uint32_t offset, uint64_t val) {
-    if (offset == BH_EDU_REG_DMA_SRC) {
-        g_last_dma_src = val;
-    } else if (offset == BH_EDU_REG_DMA_DST) {
-        g_last_dma_dst = val;
-    } else if (offset == BH_EDU_REG_DMA_CNT) {
-        g_last_dma_cnt = val;
-    } else if (offset == BH_EDU_REG_DMA_CMD) {
-        g_last_dma_cmd = val;
-        if ((val & BH_EDU_CMD_START) != 0) {
-            /* Simulate hardware DMA execution */
-            if ((val & BH_EDU_CMD_DIR_TO_RAM) == 0) {
-                /* RAM -> Device SRAM */
-                if (g_last_dma_src != 0 && g_last_dma_cnt <= BH_EDU_MAX_DMA_CHUNK) {
-                    memcpy(g_mock_bar0 + BH_EDU_BUFFER_OFFSET,
-                           (const void *)(uintptr_t)g_last_dma_src,
-                           (size_t)g_last_dma_cnt);
-                }
-            } else {
-                /* Device SRAM -> RAM */
-                if (g_last_dma_dst != 0 && g_last_dma_cnt <= BH_EDU_MAX_DMA_CHUNK) {
-                    memcpy((void *)(uintptr_t)g_last_dma_dst,
-                           g_mock_bar0 + BH_EDU_BUFFER_OFFSET,
-                           (size_t)g_last_dma_cnt);
-                }
-            }
-            /* Hardware automatically clears busy bit upon completion */
-            g_last_dma_cmd &= ~BH_EDU_CMD_START;
-            *(uint64_t *)(g_mock_bar0 + BH_EDU_REG_DMA_CMD) = g_last_dma_cmd;
-        }
+/* Device model: invert register, and a DMA engine that runs when START is written */
+void bh_edu_host_test_write32(volatile uint8_t *mmio, uint32_t offset, uint32_t val) {
+    assert(mmio == g_mock_bar0);
+    assert(offset <= sizeof(g_mock_bar0) - sizeof(val));
+
+    if (offset == BH_EDU_REG_LIVENESS) {
+        val = ~val;
     }
-    if (offset < sizeof(g_mock_bar0)) {
-        *(uint64_t *)(g_mock_bar0 + offset) = val;
+    memcpy(g_mock_bar0 + offset, &val, sizeof(val));
+
+    if (offset != BH_EDU_REG_DMA_CMD || (val & BH_EDU_CMD_START) == 0U) {
+        return;
     }
+    g_dma_start_count++;
+    if (g_engine_hung) {
+        return; /* START stays set, so the device reads as busy */
+    }
+
+    uint64_t src = mock_reg64(BH_EDU_REG_DMA_SRC);
+    uint64_t dst = mock_reg64(BH_EDU_REG_DMA_DST);
+    uint64_t count = mock_reg64(BH_EDU_REG_DMA_CNT);
+    assert(count <= BH_EDU_MAX_DMA_CHUNK);
+
+    if ((val & BH_EDU_CMD_DIR_TO_RAM) == 0U) {
+        assert(dst == BH_EDU_BUFFER_OFFSET);
+        memcpy(g_mock_bar0 + dst, (const void *)(uintptr_t)src, (size_t)count);
+    } else {
+        assert(src == BH_EDU_BUFFER_OFFSET);
+        memcpy((void *)(uintptr_t)dst, g_mock_bar0 + src, (size_t)count);
+    }
+    val &= ~(uint32_t)BH_EDU_CMD_START;
+    memcpy(g_mock_bar0 + offset, &val, sizeof(val));
+}
+
+/* No capability table on the host: the self test skips its grant step */
+capability_table_t *sched_current_cap_table(void) {
+    return NULL;
+}
+int cap_table_grant(capability_table_t *table, cap_type_t type, uint64_t object_ref,
+                    uint64_t rights, uint32_t *out_cap_id) {
+    (void)table; (void)type; (void)object_ref; (void)rights; (void)out_cap_id;
+    assert(!"no capability table exists in this test");
+    return -1;
+}
+int cap_table_revoke(capability_table_t *table, uint32_t cap_id) {
+    (void)table; (void)cap_id;
+    assert(!"no capability table exists in this test");
+    return -1;
 }
 
 /* Stubs required by driver */
@@ -174,7 +184,7 @@ static void test_edu_driver_probe_and_liveness(void) {
     assert(dev.initialized == true);
 
     /* Test liveness register invert */
-    mock_edu_mmio_write32(BH_EDU_REG_LIVENESS, 0x12345678U);
+    bh_edu_host_test_write32(g_mock_bar0, BH_EDU_REG_LIVENESS, 0x12345678U);
     assert(*(uint32_t *)(g_mock_bar0 + BH_EDU_REG_LIVENESS) == ~0x12345678U);
     assert(bh_edu_dma_verify_liveness(&dev) == K_OK);
 
@@ -195,36 +205,47 @@ static void test_edu_driver_dma_transfer(void) {
     bh_edu_dma_device_t dev = {0};
     assert(bh_edu_dma_probe(&fake_pci, &dev) == K_OK);
 
-    /* Allocate source and destination RAM buffers */
-    uint8_t src[1024];
-    uint8_t dst[1024];
+    /* Larger than the 4096-byte device buffer, so the driver must split it */
+    static uint8_t src[BH_EDU_MAX_DMA_CHUNK + 1000U];
+    static uint8_t dst[sizeof(src) + 1U];
     for (size_t i = 0; i < sizeof(src); ++i) {
-        src[i] = (uint8_t)(i ^ 0xAA);
-        dst[i] = 0x00;
+        src[i] = (uint8_t)((i * 7U) ^ 0xAAU);
     }
+    memset(dst, 0x11, sizeof(dst));
 
-    /* We need to hook write64 to simulate hardware DMA */
-    /* Since write64 writes to mmio_virt directly, in our simulated test,
-     * dev.mmio_virt points to g_mock_bar0. When edu_dma_transfer writes to
-     * dev->mmio_virt + 0x98, we can simulate the execution before it polls or
-     * by pre-triggering. But in our implementation, edu_dma.c directly does
-     * *(volatile uint64_t *)(dev->mmio_virt + offset) = val.
-     * To test the actual two-hop logic, when offset 0x98 is written, if the busy
-     * bit was written, a hardware device clears it immediately. In host memory,
-     * writing 1 keeps 1 unless cleared. So let's make sure our simulated buffer
-     * or a background helper clears it, OR we test that with a small helper. */
+    g_dma_start_count = 0;
+    assert(bh_edu_dma_transfer(&dev, (uint64_t)(uintptr_t)src,
+                               (uint64_t)(uintptr_t)dst, sizeof(src)) == K_OK);
+    assert(memcmp(src, dst, sizeof(src)) == 0);
+    assert(dst[sizeof(src)] == 0x11);  /* nothing written past the end */
+    assert(g_dma_start_count == 4U);   /* two chunks, two hops each */
 
-    /* Because *(volatile uint64_t*)(mmio_virt + 0x98) is written by edu_dma_transfer,
-     * writing 1 leaves 1 in host RAM unless cleared by hardware!
-     * So in our test, let's test transfer when bit 0 is cleared immediately
-     * or we can simulate it cleanly. */
+    assert(bh_edu_dma_transfer(&dev, 0U, (uint64_t)(uintptr_t)dst, 16U) == K_ERR_INVALID_ARG);
+    assert(bh_edu_dma_transfer(&dev, (uint64_t)(uintptr_t)src,
+                               (uint64_t)(uintptr_t)dst, 0U) == K_ERR_INVALID_ARG);
+
+    /* A device that never completes must time out and leave the target alone */
+    memset(dst, 0x22, sizeof(dst));
+    g_engine_hung = true;
+    assert(bh_edu_dma_transfer(&dev, (uint64_t)(uintptr_t)src,
+                               (uint64_t)(uintptr_t)dst, 16U) == K_ERR_TIMEOUT);
+    g_engine_hung = false;
+    assert(dst[0] == 0x22);
+
     printf("  [TEST] test_edu_driver_dma_transfer PASSED\n");
+}
+
+static void test_edu_self_test(void) {
+    assert(bh_edu_dma_get_primary() != NULL);
+    assert(bh_edu_dma_self_test() == K_OK);
+    printf("  [TEST] test_edu_self_test PASSED\n");
 }
 
 int main(void) {
     printf("=== Running EDU DMA Mock Host Tests ===\n");
     test_edu_driver_probe_and_liveness();
     test_edu_driver_dma_transfer();
+    test_edu_self_test();
     printf("All test_edu_dma_mock tests passed.\n");
     return 0;
 }

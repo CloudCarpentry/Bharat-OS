@@ -263,6 +263,8 @@ target_include_directories(host_test_sched_diag PRIVATE
     ${CMAKE_SOURCE_DIR}/core/hal/include
     ${CMAKE_SOURCE_DIR}/interface/include
     ${CMAKE_BINARY_DIR}/generated/include)
+# The level defaults to 0 (diagnostics compiled out); this test needs all of them.
+target_compile_definitions(host_test_sched_diag PRIVATE BHARAT_SCHED_DIAG_COMPILE_LEVEL=2)
 add_test(NAME host_test_sched_diag COMMAND host_test_sched_diag)
 set_tests_properties(host_test_sched_diag PROPERTIES LABELS "scheduler")
 
@@ -301,7 +303,7 @@ set_tests_properties(host_test_ipc_urpc_policy_gp_mmu_lite PROPERTIES LABELS "ip
 
 add_executable(test_ipc_urpc_policy_mix_mmu_full test_ipc_urpc_policy_matrix.c ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/ipc_profile_policy.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/mem_model.c ${CMAKE_SOURCE_DIR}/core/kernel/src/profile/profile.c)
 target_include_directories(test_ipc_urpc_policy_mix_mmu_full PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include)
-target_compile_definitions(test_ipc_urpc_policy_mix_mmu_full PRIVATE BHARAT_KERNEL_PROFILE_MIX=1 EXPECT_PREFER_URPC=1 EXPECT_ALLOW_BULK_IPC=1 EXPECT_URPC_MAX=256 EXPECT_CONTROL_TRANSPORT=IPC_TRANSPORT_URPC EXPECT_BULK_TRANSPORT=IPC_TRANSPORT_ENDPOINT)
+target_compile_definitions(test_ipc_urpc_policy_mix_mmu_full PRIVATE BHARAT_KERNEL_PROFILE_MIX=1 BHARAT_PROFILE_MMU_FULL=1 EXPECT_PREFER_URPC=1 EXPECT_ALLOW_BULK_IPC=1 EXPECT_URPC_MAX=256 EXPECT_CONTROL_TRANSPORT=IPC_TRANSPORT_URPC EXPECT_BULK_TRANSPORT=IPC_TRANSPORT_ENDPOINT)
 add_test(NAME host_test_ipc_urpc_policy_mix_mmu_full COMMAND test_ipc_urpc_policy_mix_mmu_full)
 set_tests_properties(host_test_ipc_urpc_policy_mix_mmu_full PROPERTIES LABELS "ipc")
 
@@ -341,8 +343,17 @@ add_executable(test_netmgr_interface_table services/test_netmgr_interface_table.
 target_include_directories(test_netmgr_interface_table PRIVATE ${CMAKE_SOURCE_DIR}/core/services/netmgr/src ${CMAKE_SOURCE_DIR}/core/services/netmgr/include ${CMAKE_SOURCE_DIR}/core/services/core/subsysmgr/include ${CMAKE_SOURCE_DIR}/core/lib/net/include ${CMAKE_SOURCE_DIR}/core/lib/runtime/include)
 add_test(NAME host_test_netmgr_interface_table COMMAND test_netmgr_interface_table)
 
-add_executable(test_smp_tlb_active_cores test_smp_tlb_active_cores.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/tlb/tlb_shootdown.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/tlb/tlb_pending.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/tlb/tlb_stats.c ${CMAKE_SOURCE_DIR}/core/kernel/src/time/ktime.c ${CMAKE_SOURCE_DIR}/core/lib/msg/wire.c host_stubs.c ${CMAKE_SOURCE_DIR}/core/kernel/src/lib/base/string.c)
-target_include_directories(test_smp_tlb_active_cores PRIVATE ${CMAKE_SOURCE_DIR}/core/lib/runtime/include ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/boot/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_BINARY_DIR}/generated/include ${CMAKE_SOURCE_DIR}/core/services/monitor/generated)
+add_executable(test_smp_tlb_active_cores
+    test_smp_tlb_active_cores.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/tlb/tlb_shootdown.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/tlb/tlb_pending.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/tlb/tlb_stats.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/time/ktime.c
+    ${CMAKE_SOURCE_DIR}/core/lib/msg/wire.c
+    host_stubs.c
+)
+target_include_directories(test_smp_tlb_active_cores PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(test_smp_tlb_active_cores PRIVATE BHARAT_HOST_TEST=1 BHARAT_TLB_LEGACY_MAILBOX_FALLBACK=0)
 add_test(NAME host_test_smp_tlb_active_cores COMMAND test_smp_tlb_active_cores)
 
 # Memory host conformance expansion (2026-03-23)
@@ -361,17 +372,35 @@ add_executable(host_test_hal_caps_consistency ${CMAKE_SOURCE_DIR}/quality/tests/
 target_include_directories(host_test_hal_caps_consistency PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/boot/include)
 add_test(NAME host_test_hal_caps_consistency COMMAND host_test_hal_caps_consistency)
 
-add_executable(host_test_mon_vm test_mon_vm.c host_stubs.c ${CMAKE_SOURCE_DIR}/core/services/system/monitord/mon_vm_dispatch.c ${CMAKE_SOURCE_DIR}/core/services/system/monitord/mon_vm_service.c ${CMAKE_SOURCE_DIR}/core/kernel/src/monitor/mon_vm_state.c)
-target_include_directories(host_test_mon_vm PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include)
+add_executable(host_test_mon_vm test_mon_vm.c host_stubs.c ${CMAKE_SOURCE_DIR}/core/services/system/monitord/mon_vm_dispatch.c ${CMAKE_SOURCE_DIR}/core/services/system/monitord/mon_vm_service.c ${CMAKE_SOURCE_DIR}/core/kernel/src/monitor/mon_vm_state.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/vm_space.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/distributed/vm_mapping.c)
+target_include_directories(host_test_mon_vm PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/core/kernel/src/monitor ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include)
 add_test(NAME host_test_mon_vm COMMAND host_test_mon_vm)
 set_tests_properties(host_test_mon_vm PROPERTIES LABELS "vm")
 
 # VMM / ASpace / VM base-object conformance currently remains in top-level tests
 # (`test_vmm_aspace`) due additional prot-domain and arch-cap dependencies.
 
-add_executable(host_test_vmm_fault ${CMAKE_SOURCE_DIR}/quality/tests/test_vmm_fault.c host_stubs.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/fault/fault.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object_refcount.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/vm_space.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/early_alloc.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_init.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_buddy.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_fault.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pt/pt_pool.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/tlb/tlb_shootdown.c ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_cspace.c ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_revoke.c ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_policy.c ${CMAKE_SOURCE_DIR}/quality/tests/benchmark_stubs.c ${CMAKE_SOURCE_DIR}/core/kernel/src/lib/base/string.c ${CMAKE_SOURCE_DIR}/core/hal/common/memops/mem_scalar.c mock_panic.c)
-target_include_directories(host_test_vmm_fault PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/boot/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_BINARY_DIR}/generated/include)
-target_compile_definitions(host_test_vmm_fault PRIVATE TESTING=1)
+# Fault engine, address space and object model only; PMM, TLB, protection domain
+# and page-table backends are replaced by the fakes in the test.
+add_executable(host_test_vmm_fault
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_vmm_fault.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/fault/fault.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object_refcount.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/vm_region_index.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/mem_model.c
+    host_stubs.c
+)
+target_include_directories(host_test_vmm_fault PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/src
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/boot/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_BINARY_DIR}/generated/include
+)
+target_compile_definitions(host_test_vmm_fault PRIVATE TESTING=1 BHARAT_PROFILE_MMU_FULL=1)
 add_test(NAME host_test_vmm_fault COMMAND host_test_vmm_fault)
 set_tests_properties(host_test_vmm_fault PROPERTIES LABELS "vm")
 
@@ -475,7 +504,14 @@ set_tests_properties(host_test_hal_capability_lifecycle PROPERTIES LABELS "capab
 # ---------------------------------------------------------
 # Phase 2: Runtime completeness Tests
 # ---------------------------------------------------------
-add_executable(test_process_manager test_process_manager.c ${CMAKE_SOURCE_DIR}/core/services/process_manager/process_manager.c ${CMAKE_SOURCE_DIR}/core/lib/ipc/src/ipc.c)
+add_executable(test_process_manager
+    test_process_manager.c
+    process_vm/test_stubs.c
+    ${CMAKE_SOURCE_DIR}/core/services/process_manager/process_manager.c
+    ${CMAKE_SOURCE_DIR}/core/lib/handle/handle_table.c
+    ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_load_plan.c
+    ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
+)
 target_include_directories(test_process_manager PRIVATE ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/ipc/include ${CMAKE_SOURCE_DIR}/core/lib/cap/include ${CMAKE_SOURCE_DIR}/core/kernel/include)
 add_test(NAME host_test_process_manager COMMAND test_process_manager)
 
@@ -553,6 +589,7 @@ add_test(NAME host_test_pm_contract_v1 COMMAND test_pm_contract_v1)
 
 add_executable(test_pm_spawn_transaction
     process_vm/test_pm_spawn_transaction.c
+    process_vm/test_stubs.c
     ${CMAKE_SOURCE_DIR}/core/services/process_manager/process_manager.c
     ${CMAKE_SOURCE_DIR}/core/lib/handle/handle_table.c
     ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_load_plan.c
@@ -619,6 +656,7 @@ set_tests_properties(host_test_procvm_e2e PROPERTIES LABELS "vm")
 
 add_executable(test_procvm_stress
     process_vm/test_procvm_stress.c
+    process_vm/test_stubs.c
     ${CMAKE_SOURCE_DIR}/core/services/process_manager/process_manager.c
     ${CMAKE_SOURCE_DIR}/core/lib/handle/handle_table.c
     ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_load_plan.c
@@ -661,8 +699,9 @@ target_include_directories(test_ktime PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/in
 add_test(NAME host_test_ktime COMMAND test_ktime)
 
 
-add_executable(test_e2e_service_runtime test_e2e_service_runtime.c ${CMAKE_SOURCE_DIR}/core/services/process_manager/process_manager.c ${CMAKE_SOURCE_DIR}/core/services/vm_manager/vm_manager.c ${CMAKE_SOURCE_DIR}/core/services/servicemgr/servicemgr.c ${CMAKE_SOURCE_DIR}/core/lib/handle/handle_table.c ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_authz.c ${CMAKE_SOURCE_DIR}/core/lib/ipc/src/ipc.c)
-target_include_directories(test_e2e_service_runtime PRIVATE ${CMAKE_SOURCE_DIR}/core/lib/runtime/include ${CMAKE_SOURCE_DIR}/core/lib/handle ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/ipc/include ${CMAKE_SOURCE_DIR}/core/lib/cap/include ${CMAKE_SOURCE_DIR}/core/kernel/include)
+add_executable(test_e2e_service_runtime test_e2e_service_runtime.c ${CMAKE_SOURCE_DIR}/core/services/process_manager/process_manager.c ${CMAKE_SOURCE_DIR}/core/services/vm_manager/vm_manager.c ${CMAKE_SOURCE_DIR}/core/services/servicemgr/servicemgr.c ${CMAKE_SOURCE_DIR}/core/lib/handle/handle_table.c ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_authz.c ${CMAKE_SOURCE_DIR}/core/lib/ipc/src/ipc.c ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_load_plan.c ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c)
+target_compile_definitions(test_e2e_service_runtime PRIVATE BHARAT_HOST_TEST)
+target_include_directories(test_e2e_service_runtime PRIVATE ${CMAKE_SOURCE_DIR}/core/lib/namesvc/include ${CMAKE_SOURCE_DIR}/core/lib/runtime/include ${CMAKE_SOURCE_DIR}/core/lib/handle ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/ipc/include ${CMAKE_SOURCE_DIR}/core/lib/cap/include ${CMAKE_SOURCE_DIR}/core/kernel/include)
 add_test(NAME host_test_e2e_service_runtime COMMAND test_e2e_service_runtime)
 
 add_executable(test_runtime_startup
@@ -734,10 +773,13 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/drivers/input/virtio_input/virtio_input.c
         ${CMAKE_SOURCE_DIR}/core/drivers/virtio/core/virtqueue.c
         ${CMAKE_SOURCE_DIR}/core/drivers/virtio/pci/virtio_pci.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/bus/pcie/pcie_host.c
         ${CMAKE_SOURCE_DIR}/core/services/device/inputmgr/inputmgr.c
         ${CMAKE_SOURCE_DIR}/experience/user/ui/fbui/input/fbui_input_bridge.c
     )
     target_include_directories(test_virtio_input PRIVATE
+        ${CMAKE_SOURCE_DIR}/experience/user/ui/fbui/input
+        ${CMAKE_SOURCE_DIR}/core/drivers/include
         ${CMAKE_SOURCE_DIR}/core/drivers/input/virtio_input
         ${CMAKE_SOURCE_DIR}/core/drivers/input/include
         ${CMAKE_SOURCE_DIR}/interface/uapi
@@ -880,13 +922,26 @@ if(BHARAT_BUILD_HOST_TESTS)
 endif()
 
 # Heterogeneous Compute Host Tests
+# The virtual accelerator driver and the driver core it registers with.
+set(VIRT_ACCEL_SOURCES
+    ${CMAKE_SOURCE_DIR}/core/drivers/accel/virt_accel.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/core/binding.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/core/device_registry.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/core/driver_registry.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/core/event.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/core/match.c
+    ${CMAKE_SOURCE_DIR}/core/hal/common/memops/mem_scalar.c
+    ${CMAKE_SOURCE_DIR}/core/hal/common/memops/mem_dispatch.c
+)
+
 add_executable(test_accel_dispatch
     accel/test_accel_dispatch.c
     ${CMAKE_SOURCE_DIR}/core/lib/runtime/backend_dispatch/backend_registry.c
     ${CMAKE_SOURCE_DIR}/core/lib/runtime/accel/tensor_dispatch.c
-    ${CMAKE_SOURCE_DIR}/core/drivers/accel/virt_accel.c
+    ${VIRT_ACCEL_SOURCES}
 )
 target_include_directories(test_accel_dispatch PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
     ${CMAKE_SOURCE_DIR}/core/kernel/include
     ../../interface/include
     ../../interface
@@ -899,12 +954,13 @@ add_test(NAME host_test_accel_dispatch COMMAND test_accel_dispatch)
 add_executable(test_accel_handle_security
     accel/test_accel_handle_security.c
     ${CMAKE_SOURCE_DIR}/core/services/device/accelmgr/accelmgr_broker.c
-    ${CMAKE_SOURCE_DIR}/core/drivers/accel/virt_accel.c
+    ${VIRT_ACCEL_SOURCES}
     ${CMAKE_SOURCE_DIR}/core/drivers/accel/virt/virt_gpu.c
     ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
     accel/fake_accelmgr_ipc.c
 )
 target_include_directories(test_accel_handle_security PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
     ${CMAKE_SOURCE_DIR}/core/kernel/include
     ../../interface/include
     ../../interface
@@ -924,12 +980,13 @@ add_test(NAME host_test_accel_handle_security COMMAND test_accel_handle_security
 add_executable(test_accelmgr_broker
     accel/test_accelmgr_broker.c
     ${CMAKE_SOURCE_DIR}/core/services/device/accelmgr/accelmgr_broker.c
-    ${CMAKE_SOURCE_DIR}/core/drivers/accel/virt_accel.c
+    ${VIRT_ACCEL_SOURCES}
     ${CMAKE_SOURCE_DIR}/core/drivers/accel/virt/virt_gpu.c
     ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
     accel/fake_accelmgr_ipc.c
 )
 target_include_directories(test_accelmgr_broker PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
     ${CMAKE_SOURCE_DIR}/core/kernel/include
     ../../interface/include
     ../../interface
@@ -949,12 +1006,13 @@ add_test(NAME host_test_accelmgr_broker COMMAND test_accelmgr_broker)
 add_executable(test_accel_broker_e2e
     accel/test_accel_broker_e2e.c
     ${CMAKE_SOURCE_DIR}/core/services/device/accelmgr/accelmgr_broker.c
-    ${CMAKE_SOURCE_DIR}/core/drivers/accel/virt_accel.c
+    ${VIRT_ACCEL_SOURCES}
     ${CMAKE_SOURCE_DIR}/core/drivers/accel/virt/virt_gpu.c
     ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
     accel/fake_accelmgr_ipc.c
 )
 target_include_directories(test_accel_broker_e2e PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
     ${CMAKE_SOURCE_DIR}/core/kernel/include
     ../../interface/include
     ../../interface
@@ -968,7 +1026,7 @@ target_include_directories(test_accel_broker_e2e PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/accel
     ../../
 )
-target_compile_definitions(test_accel_broker_e2e PRIVATE ACCELMGR_NO_MAIN=1)
+target_compile_definitions(test_accel_broker_e2e PRIVATE ACCELMGR_NO_MAIN=1 BHARAT_HOST_TEST=1)
 add_test(NAME host_test_accel_broker_e2e COMMAND test_accel_broker_e2e)
 
 add_executable(test_execution_planner
@@ -1096,6 +1154,7 @@ add_test(NAME host_test_robot_platform COMMAND host_test_robot_platform)
 # Unified Boot Event Pipeline Host Test
 add_executable(host_test_boot_events
     ../boot/test_boot_events.c
+    host_stubs.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/boot/boot_events.c
 )
 target_include_directories(host_test_boot_events PRIVATE
@@ -1103,13 +1162,15 @@ target_include_directories(host_test_boot_events PRIVATE
     ${CMAKE_SOURCE_DIR}/core/kernel/include
     ${CMAKE_SOURCE_DIR}/core/hal/include
 )
-target_compile_definitions(host_test_boot_events PRIVATE BHARAT_HOST_TEST=1)
+# BHARAT_KERNEL and BHARAT_BOOT_GUI enable the boot GUI progress hook that this test fakes.
+target_compile_definitions(host_test_boot_events PRIVATE BHARAT_HOST_TEST=1 BHARAT_KERNEL=1 BHARAT_BOOT_GUI=1)
 add_test(NAME host_test_boot_events COMMAND host_test_boot_events)
 set_tests_properties(host_test_boot_events PROPERTIES LABELS "boot")
 
 # Graphical Boot Diagnostics Host Test
 add_executable(host_test_boot_diagnostics
     ../ui/test_boot_diagnostics.c
+    host_stubs.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/boot/boot_events.c
 )
 target_include_directories(host_test_boot_diagnostics PRIVATE
