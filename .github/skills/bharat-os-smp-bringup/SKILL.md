@@ -1,0 +1,54 @@
+---
+name: bharat-os-smp-bringup
+description: Apply when working on secondary CPU startup (PSCI, SBI HSM, INIT/SIPI), AP trampolines, per-CPU initialization, the online CPU mask, inter-processor interrupts, or when a four-CPU boot fails.
+---
+
+# Bharat-OS SMP Bring-Up Skill
+
+This skill covers getting a second CPU running and interruptible. Protocols between running CPUs belong to `bharat-os-distributed-kernel`.
+
+## Check the current state first
+
+Read the `smp.*` and `urpc.*` entries in `interface/contracts/implementation_maturity.json`, then boot four CPUs:
+
+```bash
+./nirmaan build --target-yaml delivery/targets/qemu/<arch>_desktop_smp_headless.yaml --smoke
+```
+
+The result that counts is `SMP_ONLINE_MASK` in the guest log. Each CPU sets its own bit, by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from that line; `requested_cpu_count` is only what QEMU was given.
+
+## Where the code is
+
+| Step | Location |
+|---|---|
+| Launch, wait, masks, common C entry | `core/boot/discovery/smp_boot.c` |
+| CPU count used for the launch | `hal_cpu_topology_query()` in `core/hal/common/discovery.c`, filled from firmware tables |
+| ARM64: PSCI `CPU_ON` | `core/arch/arm/arm64/boot_psci.c`, trampoline in `boot/boot.S` |
+| RISC-V 64: SBI HSM `hart_start` | `core/arch/riscv/riscv64/boot_sbi.c`, trampoline in `boot/boot.S` |
+| x86_64: INIT/SIPI | `core/arch/x86/x86_64/boot_ap.c` |
+| IPIs | `hal_ipi_send()` and `hal_send_ipi_payload()` in each architecture |
+
+## Order of work
+
+1. **Topology**: firmware discovery reports the real CPU count. A count of one means no launch is attempted and nothing fails loudly.
+2. **Launch**: the firmware call returns success and the trampoline's first instruction executes.
+3. **Translation**: the trampoline's own address, stack, boot context and vectors stay mapped at the instant the MMU turns on, with the same translation control and attributes as the boot CPU.
+4. **Per-CPU state**: CPU-local pointer, vectors, interrupt controller interface, timer, MM, uRPC, scheduler, then ONLINE last.
+5. **IPIs**: the boot CPU sends one, the target runs its handler, and the target replies. Only then build protocols on top.
+
+## Diagnose a CPU that does not come online
+
+The `State:` number printed for a failed CPU is `bh_cpu_boot_state_t` in `hal/hal_boot.h`; it names the last step reached. State 1 (STARTING) means the C entry was probably never reached. Take the QEMU command from the log and trace exceptions per CPU:
+
+```bash
+<command after "[Run] Executing:"> -d int -D /tmp/int.log   # stop it after a few seconds; the log grows fast
+grep -A5 'on CPU 1' /tmp/int.log | head -20
+```
+
+The first exception on the CPU gives the faulting address and syndrome. Repeated faults at the vector base mean the vectors are not mapped either.
+
+## Prohibited
+
+- Marking a CPU ONLINE from another CPU, or before its scheduler and interrupts are ready.
+- Lowering `required_online_cpus`, or removing the online mask from the SMP boot contract, to get a pass.
+- Waiting on a spin count. AP waits use the monotonic timer with a deadline.

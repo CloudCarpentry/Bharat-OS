@@ -3,7 +3,7 @@
 import pytest
 
 from tools.agents import check_agent_config, context_pack
-from tools.agents.verify import overall_verdict
+from tools.agents.verify import check_cross_core_modified, overall_verdict
 
 
 @pytest.mark.parametrize("statuses, code", [
@@ -18,6 +18,12 @@ from tools.agents.verify import overall_verdict
 ])
 def test_only_executed_gates_can_pass(statuses, code):
     assert overall_verdict(statuses)[1] == code
+
+
+def test_cross_core_paths_require_the_smp_gate():
+    assert check_cross_core_modified(["core/kernel/src/sched/sched_core.c"])
+    assert check_cross_core_modified(["core\\arch\\arm\\arm64\\boot_psci.c"])
+    assert not check_cross_core_modified(["core/services/netmgr/main.c", "docs/README.md"])
 
 
 def test_linter_rejects_invented_tests_and_markers(tmp_path, monkeypatch):

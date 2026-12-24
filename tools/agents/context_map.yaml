@@ -100,6 +100,31 @@ scheduler:
   protection_models:
     - ALL
 
+smp:
+  name: "Secondary CPU Boot & IPIs"
+  layer: arch
+  policy: false
+  sources:
+    - core/boot/discovery/smp_boot.c
+    - core/arch/arm/arm64/boot_psci.c
+    - core/arch/riscv/riscv64/boot_sbi.c
+    - core/arch/x86/x86_64/boot_ap.c
+    - core/kernel/src/urpc/
+    - core/kernel/src/ipc/fabric/
+  contracts:
+    - quality/contracts/boot/headless_boot_contract.yaml
+  architecture:
+    - docs/architecture/CONTRACTS.md
+  skills:
+    - bharat-os-smp-bringup
+    - bharat-os-distributed-kernel
+  tests:
+    - test_runner_qemu
+  runtime_markers:
+    - SMP_ONLINE_MASK
+  protection_models:
+    - MMU_FULL
+
 tlb:
   name: "Kernel Distributed TLB Shootdown"
   layer: kernel

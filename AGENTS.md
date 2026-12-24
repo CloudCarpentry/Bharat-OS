@@ -51,6 +51,7 @@ The following actions are strictly prohibited in all contributions:
 8. **No Committing Generated Files**: Never commit generated build artifacts or configuration headers (`bharat_config.h`, generated syscall tables). Modify `core/kernel/include/bharat_config.h.in` for configuration changes.
 9. **No Third-Party Alterations**: Never touch `ext/` or `external/` unless the task explicitly commands a reviewed update.
 10. **No Falsified Evidence**: Never report unexecuted, missing, or skipped tests as PASS. If a dependency, toolchain, or emulator is unavailable, mark as BLOCKED.
+11. **No Success Without the Work**: Code must not print a PASS marker or return success for work it did not do. A test whose precondition is absent reports skipped (`BH_BOOT_SELFTEST_SKIPPED`), and an unimplemented hardware or transport function returns an error, never a silent no-op.
 
 ---
 
@@ -63,6 +64,7 @@ Do NOT load or scan the entire repository context. Use `tools/agents/context_pac
 | **Any non-trivial task entry** | [`bharat-os-task-router`](.agents/skills/bharat-os-task-router/SKILL.md) | Task classification, context packing, and minimal skill selection |
 | **Kernel mechanisms, HAL, drivers** | [`bharat-os-kernel-architecture`](.agents/skills/bharat-os-kernel-architecture/SKILL.md) | Layer placement, mechanism-vs-policy, ownership |
 | **Scheduler, cross-core, TLB, uRPC** | [`bharat-os-distributed-kernel`](.agents/skills/bharat-os-distributed-kernel/SKILL.md) | Core-local state, monotonic deadlines, wire structs, replay |
+| **Secondary CPU startup, per-CPU init, IPIs** | [`bharat-os-smp-bringup`](.agents/skills/bharat-os-smp-bringup/SKILL.md) | AP launch, online mask, IPI contract, four-CPU targets |
 | **VM, PMM, MMU, MPU, PMP, DMA** | [`bharat-os-memory-model`](.agents/skills/bharat-os-memory-model/SKILL.md) | Tri-model memory, pcache magazines, no recursive memops |
 | **Capabilities, CSpace, security** | [`bharat-os-capability-security`](.agents/skills/bharat-os-capability-security/SKILL.md) | Rights/type/generation checks, revocation, usercopy phase |
 | **Services, init, vm/process managers** | [`bharat-os-service-runtime`](.agents/skills/bharat-os-service-runtime/SKILL.md) | Production authority adapters, real endpoints, runtime markers |
@@ -102,6 +104,9 @@ All agents must verify changes against the five canonical hardware targets:
 | **RISC-V 64** | `delivery/targets/qemu/riscv64_desktop_headless.yaml` | MMU_FULL |
 | **ARM32** | `delivery/targets/qemu/arm32_mmu_lite_headless.yaml` | MMU_LITE |
 | **RISC-V 32** | `delivery/targets/qemu/riscv32_mmu_lite_headless.yaml` | MMU_LITE |
+
+### Four-CPU Gate for Cross-Core Changes
+The five targets above run **one CPU**, so they cannot show that cross-core code works. A change to the scheduler, IPC/uRPC, TLB, capabilities, IOMMU invalidation, CPU boot or `core/arch/` must also run `python3 tools/agents/verify.py --smp-smoke --changed-files <files>`, which boots `<arch>_desktop_smp_headless` with four CPUs on x86_64, ARM64 and RISC-V 64. Report the online CPU count from the evidence JSON. An architecture whose secondary CPUs do not start yet is recorded as FAIL with a link to its `smp.*` entry in `implementation_maturity.json`, never as PASS.
 
 ### Required Verification Commands
 Agents are strongly encouraged to use `nirmaan` (`./nirmaan`, `.\nirmaan.ps1`, `nirmaan.bat`, or `python tools/nirmaan/cli.py`) for all building, testing, and target verification:

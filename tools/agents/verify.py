@@ -55,6 +55,20 @@ PROFILE_TARGETS = {
     ],
 }
 
+SMP_TARGETS = [
+    ("x86_64 Desktop SMP", "delivery/targets/qemu/x86_64_desktop_smp_headless.yaml", "qemu-system-x86_64"),
+    ("ARM64 Desktop SMP", "delivery/targets/qemu/arm64_desktop_smp_headless.yaml", "qemu-system-aarch64"),
+    ("RISC-V 64 Desktop SMP", "delivery/targets/qemu/riscv64_desktop_smp_headless.yaml", "qemu-system-riscv64"),
+]
+
+# Paths whose code runs on, or talks to, a second CPU.
+CROSS_CORE_PATHS = (
+    "core/kernel/src/sched/", "core/kernel/src/ipc/", "core/kernel/src/urpc/", "core/kernel/src/monitor/",
+    "core/kernel/src/mm/tlb/", "core/kernel/src/mm/vm/distributed/", "core/kernel/src/mm/iommu/",
+    "core/kernel/src/cap/", "core/kernel/src/multicore.c", "core/kernel/src/cpu_local.c",
+    "core/boot/discovery/", "core/arch/",
+)
+
 GUI_TARGETS = [
     ("x86_64 Desktop GUI", "delivery/targets/qemu/x86_64_desktop_gui.yaml", "qemu-system-x86_64"),
     ("ARM64 Desktop GUI", "delivery/targets/qemu/arm64_desktop_gui.yaml", "qemu-system-aarch64"),
@@ -114,6 +128,10 @@ def check_memory_modified(changed_files: List[str]) -> bool:
     return False
 
 
+def check_cross_core_modified(changed_files: List[str]) -> bool:
+    return any(p in f.replace("\\", "/") for f in changed_files for p in CROSS_CORE_PATHS)
+
+
 def check_display_modified(changed_files: List[str]) -> bool:
     for f in changed_files:
         fn = f.replace("\\", "/").lower()
@@ -143,6 +161,7 @@ def main():
     parser.add_argument("--changed-files", nargs="*", default=[], help="Files modified in task")
     parser.add_argument("--linters-only", action="store_true", help="Run only static linters and contract checks")
     parser.add_argument("--matrix-only", action="store_true", help="Run only the 5-target canonical QEMU matrix")
+    parser.add_argument("--smp-smoke", action="store_true", help="Boot the three 64-bit SMP targets with four CPUs")
     parser.add_argument("--gui-smoke", action="store_true", help="Run GUI smoke tests across desktop and mobile profiles")
     parser.add_argument("--profile-smoke", choices=["desktop", "mobile", "automotive", "rtos", "edge", "drone", "all"],
                         help="Run qualification smoke tests for specific device profile")
@@ -151,7 +170,7 @@ def main():
     parser.add_argument("--all", action="store_true", help="Run full qualification (linters, ABI, headless matrix, GUI smoke)")
 
     args = parser.parse_args()
-    if not (args.linters_only or args.matrix_only or args.gui_smoke or args.profile_smoke or args.host_tests or args.all or args.changed_files):
+    if not (args.linters_only or args.matrix_only or args.smp_smoke or args.gui_smoke or args.profile_smoke or args.host_tests or args.all or args.changed_files):
         args.linters_only = True
 
     results: List[Dict[str, str]] = []
@@ -172,6 +191,11 @@ def main():
 
         status, out, code = run_command([sys.executable, "tools/lint/check_display_tiers.py"], "ADR-035 Display Tier Validator")
         results.append({"Gate": "Display Tiers", "Status": status, "Detail": "check_display_tiers.py"})
+        if code != 0:
+            print(out)
+
+        status, out, code = run_command([sys.executable, "tools/lint/check_scheduler_ownership.py"], "Scheduler Ownership Linter")
+        results.append({"Gate": "Scheduler Ownership", "Status": status, "Detail": "check_scheduler_ownership.py"})
         if code != 0:
             print(out)
 
@@ -205,6 +229,17 @@ def main():
         results.append({"Gate": "5-Arch Headless Matrix", "Status": status, "Detail": "run_qemu_matrix.py --all-arch"})
         if code != 0:
             print(out)
+
+    # Four-CPU boot. One-CPU targets cannot show that cross-core code works.
+    if args.smp_smoke or args.all:
+        for name, yaml_rel, emulator in SMP_TARGETS:
+            status, out, code = execute_target_smoke(name, yaml_rel, emulator, args.build_only)
+            results.append({"Gate": f"SMP: {name}", "Status": status, "Detail": yaml_rel})
+            if status != "PASS":
+                print(out)
+    elif check_cross_core_modified(args.changed_files):
+        results.append({"Gate": "SMP Boot", "Status": "BLOCKED",
+                        "Detail": "cross-core paths changed: rerun with --smp-smoke"})
 
     # 4. GUI Smoke Tests
     if args.gui_smoke or args.all:

@@ -302,6 +302,7 @@ targets:
   x86_64_desktop_smp_headless:
     description: "x86_64 SMP MMU-Full headless boot"
     required:
+      - "SMP_ONLINE_MASK:    000000000000000F"
       - "BOOT_HANDOFF: NORMALIZED"
       - "BOOT_HANDOFF: VALIDATED"
       - "BOOT_MEMORY: MODULES_RESERVED"
@@ -319,6 +320,7 @@ targets:
   arm64_desktop_smp_headless:
     description: "ARM64 SMP MMU-Full headless boot"
     required:
+      - "SMP_ONLINE_MASK:    000000000000000F"
       - "BOOT_HANDOFF: NORMALIZED"
       - "BOOT_HANDOFF: VALIDATED"
       - "BOOT_MEMORY: MODULES_RESERVED"
@@ -336,6 +338,7 @@ targets:
   riscv64_desktop_smp_headless:
     description: "RISC-V 64 SMP MMU-Full headless boot"
     required:
+      - "SMP_ONLINE_MASK:    000000000000000F"
       - "BOOT_HANDOFF: NORMALIZED"
       - "BOOT_HANDOFF: VALIDATED"
       - "BOOT_MEMORY: MODULES_RESERVED"

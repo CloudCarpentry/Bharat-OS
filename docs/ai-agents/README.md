@@ -35,7 +35,7 @@ Validate agent configurations and skill frontmatter anytime with:
 python3 tools/agents/check_agent_config.py
 ```
 
-## Standardized Canonical Skills (20)
+## Standardized Canonical Skills (21)
 
 1. `bharat-os-task-router`: Classifies task, queries `context_map.yaml`, selects minimal skills.
 2. `bharat-os-kernel-architecture`: Kernel mechanisms vs service policy, layer placement.
@@ -57,6 +57,7 @@ python3 tools/agents/check_agent_config.py
 18. `bharat-os-environment-setup`: Host tools, versions and setup on every platform.
 19. `bharat-os-qemu`: QEMU target choice, boot contract, evidence and boot debugging.
 20. `bharat-os-renode`: Microcontroller and ECU simulation.
+21. `bharat-os-smp-bringup`: Secondary CPU startup, per-CPU init, online mask, IPIs.
 
 ## Verification & Qualification Suite
 

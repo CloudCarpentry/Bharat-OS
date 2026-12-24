@@ -208,6 +208,7 @@ int bh_smp_start_secondary_cpus(uint32_t requested_cpus) {
     g_system_core_count = requested_cpus;
 
     if (requested_cpus <= 1) {
+        smp_print_masks(1U);
         return 0;
     }
 

@@ -157,9 +157,18 @@ bool boot_selftest_run_stage(boot_test_stage_t stage,
         KPRINT(t->name);
         KPRINT("\n");
 
-        if (report) report->total_run++;
-
         int result = t->run();
+
+        if (result == BH_BOOT_SELFTEST_SKIPPED) {
+            KPRINT("  [SELFTEST] Skipped ");
+            KPRINT(t->name);
+            KPRINT(" (precondition not met)\n");
+            if (report) report->total_skipped++;
+            t++;
+            continue;
+        }
+
+        if (report) report->total_run++;
 
         if (result == 0) {
             if (report) report->total_passed++;

@@ -32,7 +32,7 @@ python3 tools/agents/context_pack.py --area <area-name> --format compact
 # Or query by changed files
 python3 tools/agents/context_pack.py --changed-files <f1> <f2> --format compact
 ```
-Inspect `interface/contracts/implementation_maturity.json` to verify current maturity (PLANNED, SCAFFOLD, PARTIAL, IMPLEMENTED, HARDENED).
+Inspect `interface/contracts/implementation_maturity.json` to verify current maturity (REAL, PARTIAL, TEST_ONLY, STUB, UNSUPPORTED).
 
 ### Step 3: Determine Memory Protection Model
 Identify the memory protection backends affected by the change:
@@ -52,6 +52,7 @@ Identify the concurrency model:
 Load only the skills matching the classified area:
 - Scheduler / IPC / Cross-core / uRPC -> `bharat-os-distributed-kernel`
 - Kernel mechanisms / HAL / Driver placement -> `bharat-os-kernel-architecture`
+- Secondary CPU startup / per-CPU init / IPIs -> `bharat-os-smp-bringup`
 - Memory / VM / PMM / MMU / MPU / DMA -> `bharat-os-memory-model`
 - Capabilities / CSpace / Auth / Security -> `bharat-os-capability-security`
 - Services / init / supervision / event loop -> `bharat-os-service-runtime`
@@ -75,7 +76,7 @@ Before writing code, produce a concise manifest:
 ```yaml
 area: <subsystem_name>
 layer: <kernel|service|arch|hal|...>
-maturity: <PLANNED|SCAFFOLD|PARTIAL|IMPLEMENTED|HARDENED>
+maturity: <REAL|PARTIAL|TEST_ONLY|STUB|UNSUPPORTED>
 skills:
   - <relevant-skill-1>
   - <relevant-skill-2>

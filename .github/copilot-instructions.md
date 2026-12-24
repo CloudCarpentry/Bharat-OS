@@ -9,6 +9,7 @@ Copilot discovers project skills in `.github/skills/` (automatically synced from
 - **Master Task Router**: `.github/skills/bharat-os-task-router/SKILL.md` (Always start here)
 - **Kernel Architecture**: `.github/skills/bharat-os-kernel-architecture/SKILL.md` (Layer placement, mechanisms vs. policy)
 - **Distributed Kernel**: `.github/skills/bharat-os-distributed-kernel/SKILL.md` (Scheduler, cross-core, wire structs, monotonic deadlines)
+- **SMP Bring-Up**: `.github/skills/bharat-os-smp-bringup/SKILL.md` (Secondary CPU startup, online mask, IPIs)
 - **Memory Model**: `.github/skills/bharat-os-memory-model/SKILL.md` (MMU_FULL, MMU_LITE, MPU/PMP, pcache, no recursive memops)
 - **Capability Security**: `.github/skills/bharat-os-capability-security/SKILL.md` (Validation, usercopy boundary, revocation)
 - **Service Runtime**: `.github/skills/bharat-os-service-runtime/SKILL.md` (Production authority adapters, real endpoints)

@@ -3,11 +3,15 @@ import os
 import subprocess
 import sys
 import platform
+import re
 import time
 import threading
 import queue
 from pathlib import Path
 from shutil import which
+
+# Printed by smp_print_masks() in core/boot/discovery/smp_boot.c.
+ONLINE_MASK_RE = re.compile(r"SMP_ONLINE_MASK:\s*([0-9A-Fa-f]{16})")
 
 
 def check_command(cmd_name: str) -> bool:
@@ -133,6 +137,16 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
 
     return cmd
 
+def online_cpus_from_log(log_lines):
+    """Return the CPU count the guest reported online, or None if it reported nothing."""
+    online = None
+    for line in log_lines:
+        match = ONLINE_MASK_RE.search(line)
+        if match:
+            online = bin(int(match.group(1), 16)).count("1")
+    return online
+
+
 def run_qemu(manifest_path: Path, mode_override: str = None, display_override: str = None) -> int:
     manifest = load_run_manifest(manifest_path)
     target_name = manifest.get("target_name")
@@ -237,6 +251,11 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
                         failure_reason = f"Forbidden marker '{forbidden}' found in log: {line.strip()}"
                         break
 
+                required_cpus = run_config.get("required_online_cpus")
+                line_cpus = online_cpus_from_log([line])
+                if required_cpus and line_cpus is not None and line_cpus != required_cpus:
+                    failure_observed = True  # the reason is composed from the full log below
+
                 if failure_observed:
                     break
 
@@ -249,14 +268,14 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
                     if run_mode == "smoke":
                         break
             except queue.Empty:
-                pass
+                # Sleep only when idle: sleeping per line caps the reader at 10 lines/s
+                # and turns a verbose but healthy boot into a timeout.
+                time.sleep(0.05)
 
             if run_mode == "smoke" and (time.time() - start_time > TIMEOUT_SEC):
                 failure_observed = True
                 failure_reason = f"Timeout ({TIMEOUT_SEC}s) reached before all required markers were observed."
                 break
-
-            time.sleep(0.1)
 
         if run_mode == "interactive" and not failure_observed:
             while proc.poll() is None:
@@ -341,11 +360,20 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
             check_result = subprocess.run(check_cmd, capture_output=True, text=True)
             if check_result.returncode != 0:
                 failure_observed = True
-                failure_reason = "Structured boot log validation failed: " + check_result.stdout.strip().split("\n")[-1]
+                if failure_reason is None:
+                    failure_reason = "Structured boot log validation failed: " + check_result.stdout.strip().split("\n")[-1]
                 print(f"[Run] Warning: Structured validation failed:\n{check_result.stdout}")
     except Exception as e:
         print(f"[Run] Warning: Failed to write boot.log: {e}")
 
+
+    online_cpus = online_cpus_from_log(log_lines)
+    required_cpus = run_config.get("required_online_cpus")
+    if required_cpus and online_cpus != required_cpus:
+        failure_observed = True
+        observed = "no online mask" if online_cpus is None else f"{online_cpus} online"
+        cpu_reason = f"Target requires {required_cpus} online CPUs; guest reported {observed}."
+        failure_reason = f"{failure_reason} {cpu_reason}" if failure_reason else cpu_reason
 
     git_sha = "unknown"
     try:
@@ -373,7 +401,7 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
         "qemu_executable": runner,
         "qemu_version": qemu_version,
         "requested_cpu_count": run_config.get("smp", 1),
-        "online_cpu_count": run_config.get("required_online", run_config.get("smp", 1)),
+        "online_cpu_count": online_cpus,
         "build_result": "PASS",
         "package_result": "PASS",
         "runtime_result": "PASS" if contract_satisfied and not failure_observed else "FAIL",

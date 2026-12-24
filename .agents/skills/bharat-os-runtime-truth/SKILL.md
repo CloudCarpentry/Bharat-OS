@@ -20,11 +20,13 @@ The repository's authoritative, machine-readable inventory of implementation sta
 `interface/contracts/implementation_maturity.json`
 
 Allowed maturity states:
-- `PLANNED`: Architectural specification exists, code not yet written.
-- `SCAFFOLD`: Types or stub functions present, but no production event loop or authority adapter.
-- `PARTIAL`: Real logic implemented, but authority backend, fault handling, or E2E integration incomplete.
-- `IMPLEMENTED`: Production authority adapter wired, functional tests pass, QEMU boots to ready marker.
-- `HARDENED`: Fuzzing, race/concurrency tests, stress suites, and full 5-target matrix pass cleanly.
+- `REAL`: Production path wired, tests pass, and the behaviour was observed at runtime.
+- `PARTIAL`: Real logic exists, but a backend, failure path or end-to-end proof is missing. The evidence says which.
+- `TEST_ONLY`: Works only with test adapters or mocks.
+- `STUB`: Placeholder that does no real work.
+- `UNSUPPORTED`: Not implemented; callers get an explicit error.
+
+These are the values `tools/check_implementation_maturity.py` accepts.
 
 ## Truth Audit Procedure
 
