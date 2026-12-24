@@ -47,6 +47,12 @@ grep -A5 'on CPU 1' /tmp/int.log | head -20
 
 The first exception on the CPU gives the faulting address and syndrome. Repeated faults at the vector base mean the vectors are not mapped either.
 
+## Diagnose a boot that stalls only with more CPUs
+
+A second discovered CPU changes behavior on the boot CPU too, even before any other CPU runs: CPU partitions, admissible scheduling classes and runqueue setup all depend on the count. Boot with `-smp 1` and `-smp 4` and compare the last lines of each log, then look at what each CPU is executing. If all of them halt, find the runnable thread that was not picked.
+
+On RISC-V 64, check `Boot HART ID` in the OpenSBI banner first. The kernel boots only on hart 0, and OpenSBI may choose another.
+
 ## Prohibited
 
 - Marking a CPU ONLINE from another CPU, or before its scheduler and interrupts are ready.

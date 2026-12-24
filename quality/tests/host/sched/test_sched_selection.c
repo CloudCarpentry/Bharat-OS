@@ -149,6 +149,32 @@ static void test_idle_remains_selectable_without_candidate(void)
     assert(sched_validate_picked_candidate(NULL, &idle, 0U) == &idle);
 }
 
+static void test_yield_keeps_only_runnable_thread(void)
+{
+    bh_thread_t current;
+    bh_thread_t other;
+    bh_thread_t idle;
+    init_candidate(&current, 0U);
+    init_candidate(&other, 0U);
+    init_candidate(&idle, 0U);
+    idle.flags = BH_THREAD_FLAG_IDLE;
+    current.state = THREAD_STATE_RUNNING;
+    g_partition_allows = true;
+
+    /* Nothing else is ready: stay on the caller instead of going idle. */
+    assert(sched_prefer_running_over_idle(&current, &idle, &idle, 0U) == &current);
+    /* Another ready thread still wins. */
+    assert(sched_prefer_running_over_idle(&current, &other, &idle, 0U) == &other);
+    /* A blocked, foreign or inadmissible caller must not keep the CPU. */
+    current.state = THREAD_STATE_BLOCKED;
+    assert(sched_prefer_running_over_idle(&current, &idle, &idle, 0U) == &idle);
+    current.state = THREAD_STATE_RUNNING;
+    assert(sched_prefer_running_over_idle(&current, &idle, &idle, 1U) == &idle);
+    g_partition_allows = false;
+    assert(sched_prefer_running_over_idle(&current, &idle, &idle, 0U) == &idle);
+    assert(sched_prefer_running_over_idle(NULL, &idle, &idle, 0U) == &idle);
+}
+
 int main(void)
 {
     test_inadmissible_task_is_never_selected();
@@ -160,6 +186,7 @@ int main(void)
     test_context_switch_is_counted_once();
     test_invalid_context_switch_is_not_counted();
     test_idle_remains_selectable_without_candidate();
+    test_yield_keeps_only_runnable_thread();
     puts("All scheduler selection host tests passed.");
     return 0;
 }

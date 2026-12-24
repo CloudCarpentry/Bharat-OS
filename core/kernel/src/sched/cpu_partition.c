@@ -3,6 +3,15 @@
 #include <profile/execution_mode.h>
 #include <stddef.h>
 
+/*
+ * General-purpose CPUs have no isolated RT partition, so every one of them
+ * accepts priority-scheduled threads below the SYSTEM range, which
+ * sched_class_mask_from_thread() reports as FIFO_RT. Without that class no such
+ * thread could run on any CPU as soon as a second CPU was discovered.
+ */
+#define BHARAT_GP_SCHED_CLASSES \
+    (BHARAT_SCHED_CLASS_SYSTEM | BHARAT_SCHED_CLASS_FIFO_RT | BHARAT_SCHED_CLASS_FAIR)
+
 /**
  * @brief Initialize CPU partitioning based on execution config.
  *
@@ -73,14 +82,14 @@ kstatus_t cpu_partition_init(bharat_execution_config_t *config) {
             // General Purpose
             for (int i = 0; i < 2; i++) {
                 config->cpu_partitions[i].role = BHARAT_CPU_PARTITION_SYSTEM;
-                config->cpu_partitions[i].allowed_sched_classes = BHARAT_SCHED_CLASS_SYSTEM | BHARAT_SCHED_CLASS_FAIR;
+                config->cpu_partitions[i].allowed_sched_classes = BHARAT_GP_SCHED_CLASSES;
             }
         }
     } else if (config->active_cpu_count == 3) {
         if (config->execution_mode == BHARAT_EXEC_MODE_GENERAL_PURPOSE) {
             for (int i = 0; i < 3; i++) {
                 config->cpu_partitions[i].role = BHARAT_CPU_PARTITION_SYSTEM;
-                config->cpu_partitions[i].allowed_sched_classes = BHARAT_SCHED_CLASS_SYSTEM | BHARAT_SCHED_CLASS_FAIR;
+                config->cpu_partitions[i].allowed_sched_classes = BHARAT_GP_SCHED_CLASSES;
             }
         } else if (config->execution_mode == BHARAT_EXEC_MODE_REALTIME) {
             config->cpu_partitions[0].role = BHARAT_CPU_PARTITION_SYSTEM;
@@ -120,7 +129,7 @@ kstatus_t cpu_partition_init(bharat_execution_config_t *config) {
         } else if (config->execution_mode == BHARAT_EXEC_MODE_GENERAL_PURPOSE) {
             for (uint32_t i = 0; i < config->active_cpu_count; i++) {
                 config->cpu_partitions[i].role = BHARAT_CPU_PARTITION_SYSTEM;
-                config->cpu_partitions[i].allowed_sched_classes = BHARAT_SCHED_CLASS_SYSTEM | BHARAT_SCHED_CLASS_FAIR;
+                config->cpu_partitions[i].allowed_sched_classes = BHARAT_GP_SCHED_CLASSES;
             }
         } else if (config->execution_mode == BHARAT_EXEC_MODE_REALTIME) {
             config->cpu_partitions[0].role = BHARAT_CPU_PARTITION_SYSTEM;

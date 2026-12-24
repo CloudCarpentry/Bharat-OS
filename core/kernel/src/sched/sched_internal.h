@@ -132,6 +132,10 @@ bool sched_is_core_admissible(bh_thread_t *t, int cpu_id);
 bh_thread_t *sched_validate_picked_candidate(bh_thread_t *candidate,
                                              bh_thread_t *idle,
                                              uint32_t core_id);
+bh_thread_t *sched_prefer_running_over_idle(bh_thread_t *current,
+                                            bh_thread_t *next,
+                                            bh_thread_t *idle,
+                                            uint32_t core_id);
 void sched_account_context_switch(sched_rq_t *rq, bh_thread_t *next);
 void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_state);
 void sched_update_telemetry(bh_thread_t *thread);

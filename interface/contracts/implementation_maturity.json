@@ -47,13 +47,13 @@
       "id": "smp.secondary_boot.arm64",
       "maturity": "PARTIAL",
       "sources": ["core/arch/arm/arm64/boot_psci.c", "core/arch/arm/arm64/boot/boot.S"],
-      "evidence": "PSCI CPU_ON succeeds, but each secondary CPU takes a prefetch abort when it enables the MMU. arm64_desktop_smp_headless reports 1 of 4 CPUs online."
+      "evidence": "arm64_desktop_smp_headless passes with 4 of 4 CPUs online (mask F). Secondary CPUs publish ONLINE and then halt: they do not run a scheduler loop and receive no interrupts yet."
     },
     {
       "id": "smp.secondary_boot.riscv64",
       "maturity": "UNSUPPORTED",
       "sources": ["core/arch/riscv/riscv64/boot_sbi.c"],
-      "evidence": "hal_boot_start_cpu returns -1; SBI HSM start is not wired. riscv64_desktop_smp_headless reports 1 of 4 CPUs online."
+      "evidence": "hal_boot_start_cpu returns -1; SBI HSM start is not wired. riscv64_desktop_smp_headless reports 1 of 4 CPUs online. OpenSBI may choose any hart as the boot hart, but boot.S parks every hart except 0, so some four-CPU boots print nothing after the OpenSBI banner."
     },
     {
       "id": "smp.secondary_boot.x86_64",
@@ -89,7 +89,7 @@
       "id": "sched.per_core",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/sched"],
-      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. Remote commands and migration pass host tests only."
+      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. On ARM64 QEMU no timer interrupt is taken, so scheduling there is cooperative only. Remote commands and migration pass host tests only."
     }
   ]
 }

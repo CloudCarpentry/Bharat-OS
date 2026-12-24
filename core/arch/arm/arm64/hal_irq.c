@@ -11,6 +11,11 @@
 #define GICR_WAKER       0x0014
 #define GICR_IGROUPR0    0x0080
 
+// GICv2 CPU interface
+#define GICC_CTLR        0x0000
+#define GICC_PMR         0x0004
+#define GICC_PMR_ALLOW   0xF0U
+
 // ICC System Registers mapped via generic sysreg macros
 #define read_icc_iar1_el1(val)  __asm__ volatile("mrs %0, S3_0_C12_C12_0" : "=r"(val))
 #define write_icc_eoir1_el1(val) __asm__ volatile("msr S3_0_C12_C12_1, %0" : : "r"(val))
@@ -18,6 +23,7 @@
 
 static void* g_gicd_base = NULL;
 static void* g_gicr_base = NULL;
+static void* g_gicc_base = NULL; // GICv2 CPU interface; NULL on GICv3
 static void* g_its_base = NULL;
 
 static irq_domain_t* g_gicv3_root_domain = NULL;
@@ -76,6 +82,9 @@ void hal_irq_init_boot(void) {
             if (disc->irq_ctrls[i].type == IRQ_CTRL_GICV3) {
                 g_gicd_base = (void*)(uintptr_t)disc->irq_ctrls[i].base;
                 g_gicr_base = (void*)(uintptr_t)disc->irq_ctrls[i].aux_base;
+            } else if (disc->irq_ctrls[i].type == IRQ_CTRL_GICV2) {
+                g_gicd_base = (void*)(uintptr_t)disc->irq_ctrls[i].base;
+                g_gicc_base = (void*)(uintptr_t)disc->irq_ctrls[i].aux_base;
             } else if (disc->irq_ctrls[i].type == IRQ_CTRL_GIC_ITS) {
                 g_its_base = (void*)(uintptr_t)disc->irq_ctrls[i].base;
                 // Emit ITS unsupported markers & fallbacks to console
@@ -99,6 +108,14 @@ void hal_irq_init_boot(void) {
 }
 
 void hal_irq_init_cpu_local(uint32_t cpu_id) {
+    if (g_gicc_base) {
+        // GICv2 has no redistributor. Each CPU enables its own banked interface,
+        // with the values hal_interrupt_controller_init() uses on the boot CPU.
+        *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_PMR) = GICC_PMR_ALLOW;
+        *(volatile uint32_t *)((uintptr_t)g_gicc_base + GICC_CTLR) = 1U;
+        return;
+    }
+
     // Calculate the per-CPU GICR base (128 KB frame size per CPU in GICv3)
     void *cpu_gicr = (void *)((uintptr_t)g_gicr_base + (uint64_t)cpu_id * 0x20000ULL);
 
@@ -123,7 +140,7 @@ void hal_ipi_init_cpu_local(uint32_t cpu_id) {
 
 int hal_irq_enable(uint32_t vector) {
     if (vector >= 1024) return -1;
-    if (vector >= 32) {
+    if (vector >= 32 || g_gicc_base) { // GICv2 banks SGI/PPI enables per CPU in the distributor
         uint32_t offset = 0x0100 + (vector / 32) * 4;
         gicd_write(offset, 1U << (vector % 32));
     } else {
@@ -137,7 +154,7 @@ int hal_irq_enable(uint32_t vector) {
 
 int hal_irq_disable(uint32_t vector) {
     if (vector >= 1024) return -1;
-    if (vector >= 32) {
+    if (vector >= 32 || g_gicc_base) {
         uint32_t offset = 0x0180 + (vector / 32) * 4;
         gicd_write(offset, 1U << (vector % 32));
     } else {

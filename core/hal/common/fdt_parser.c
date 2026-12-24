@@ -338,6 +338,7 @@ typedef struct {
     int is_cpu;
     int is_plic;
     int is_gic;
+    int is_gicv3;
     int is_fb;
     int is_pci;
     int is_psci;
@@ -451,7 +452,8 @@ int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
           discovery->topology.cpus[cid].is_bsp = (cid == 0);
           discovery->topology.cpu_count++;
         } else if (s->is_gic && discovery->irq_ctrl_count < BHARAT_MAX_IRQ_CONTROLLERS) {
-          discovery->irq_ctrls[discovery->irq_ctrl_count].type = IRQ_CTRL_GICV3;
+          discovery->irq_ctrls[discovery->irq_ctrl_count].type =
+              s->is_gicv3 ? IRQ_CTRL_GICV3 : IRQ_CTRL_GICV2;
           discovery->irq_ctrls[discovery->irq_ctrl_count].base = base;
           discovery->irq_ctrls[discovery->irq_ctrl_count].size = size;
           // Redistributor check
@@ -619,6 +621,9 @@ int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
           if (str_eq(comp + c_len, "arm,gic-v3") || str_eq(comp + c_len, "arm,cortex-a15-gic") ||
               str_eq(comp + c_len, "arm,gic-400") || str_eq(comp + c_len, "arm,gic-v2")) {
             stack[depth].is_gic = 1;
+            if (str_eq(comp + c_len, "arm,gic-v3")) {
+              stack[depth].is_gicv3 = 1;
+            }
           } else if (str_eq(comp + c_len, "riscv,plic0")) {
             stack[depth].is_plic = 1;
           } else if (str_eq(comp + c_len, "simple-framebuffer")) {
