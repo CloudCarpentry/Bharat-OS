@@ -48,6 +48,15 @@ static bool wait_for_mask(const uint32_t *mask, uint32_t expected) {
   return false;
 }
 
+/* The probes visit every CPU, also the ones a real-time partition reserves. */
+static bh_thread_t *create_probe(void (*entry)(void)) {
+  bh_thread_t *thread = thread_create_detached(NULL, entry);
+  if (thread) {
+    thread->flags |= BH_THREAD_FLAG_KERNEL_PERCPU;
+  }
+  return thread;
+}
+
 static void exit_probe(void) {
   __atomic_fetch_add(&g_exit_runs[sched_current_core_or_panic()], 1U, __ATOMIC_RELAXED);
 }
@@ -62,8 +71,7 @@ static void sleep_probe(void) {
 /* Creates a thread, runs it on target and waits until this CPU has freed it. The
  * thread either returns or is terminated from here, most often while asleep. */
 static bool run_exit_probe(uint32_t target, bool terminate) {
-  bh_thread_t *thread =
-      thread_create_detached(NULL, terminate ? sleep_probe : exit_probe);
+  bh_thread_t *thread = create_probe(terminate ? sleep_probe : exit_probe);
   if (!thread) {
     return false;
   }
@@ -110,6 +118,7 @@ static void walk_one_lap(void) {
     volatile uint64_t on_stack = tid ^ target;
     if (sched_set_affinity(tid, 1U << target) != 0) {
       __atomic_fetch_add(&g_move_errors, 1U, __ATOMIC_RELAXED);
+      sched_sleep(1U); /* the caller may loop for ever */
       return;
     }
     if ((i & 1U) != 0U) {
@@ -150,15 +159,16 @@ static bool wait_until_freed(uint64_t tid) {
 
 /* All CPUs run this at once, so threads cross each other in every direction. */
 static void check_move(uint32_t core) {
-  bh_thread_t *thread = thread_create(NULL, move_probe);
-  if (!thread || !wait_until_freed(thread->thread_id) ||
+  bh_thread_t *thread = create_probe(move_probe);
+  if (!thread || sched_enqueue(thread, core) != 0 ||
+      !wait_until_freed(thread->thread_id) ||
       __atomic_load_n(&g_move_laps[core], __ATOMIC_ACQUIRE) != SMP_CHECK_MOVE_LAPS) {
     return;
   }
   /* Terminate threads at different points of a move. */
   for (uint32_t i = 0; i < SMP_CHECK_MOVE_KILLS; ++i) {
-    thread = thread_create(NULL, endless_move_probe);
-    if (!thread) {
+    thread = create_probe(endless_move_probe);
+    if (!thread || sched_enqueue(thread, core) != 0) {
       return;
     }
     uint64_t tid = thread->thread_id;

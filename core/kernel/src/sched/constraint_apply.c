@@ -37,10 +37,12 @@ bool sched_is_core_admissible(bh_thread_t *t, int cpu_id)
     }
 
     // Harden: verify class placement against CPU partition rules
-    bharat_sched_class_mask_t class_mask =
-        sched_class_mask_from_thread(t, (uint32_t)cpu_id);
-    if (!cpu_partition_allows_class(cpu_id, class_mask)) {
-        return false;
+    if ((t->flags & BH_THREAD_FLAG_KERNEL_PERCPU) == 0) {
+        bharat_sched_class_mask_t class_mask =
+            sched_class_mask_from_thread(t, (uint32_t)cpu_id);
+        if (!cpu_partition_allows_class(cpu_id, class_mask)) {
+            return false;
+        }
     }
 
     uint32_t cpu_bit = 1U << (uint32_t)cpu_id;

@@ -182,6 +182,28 @@ targets:
     forbidden: *common_forbidden
     timeout_seconds: 45
 
+  arm64_rtos_mmu_lite_smp_headless:
+    description: "ARM64 four-CPU RT MMU-Lite boot with the per-core checks"
+    required:
+      - "BOOT_HANDOFF: NORMALIZED"
+      - "BOOT_HANDOFF: VALIDATED"
+      - "BOOT_MEMORY: MODULES_RESERVED"
+      - "INIT_MODULE: services/init FOUND"
+      - "INIT_ELF: VALIDATED"
+      - "INIT_ASPACE: READY"
+      - "INIT_THREAD: SCHEDULED"
+      - "RT_SUPERVISOR: ENTERED"
+      - "RT_RUNTIME: STABLE"
+      - "SMP_ONLINE_MASK:    000000000000000F"
+      - "SMP_SCHED_MASK: 0000000F"
+      - "SMP_IPI_MASK: 0000000F"
+      - "SMP_EXIT_MASK: 0000000F"
+      - "SMP_MOVE_MASK: 0000000F"
+      - "SMP_TLB_MASK: 0000000F"
+      - "SMP_CAP_MASK: 0000000F"
+    forbidden: *common_forbidden
+    timeout_seconds: 45
+
   riscv64_desktop_headless:
     description: "RISC-V 64 MMU-Full headless boot"
     required:

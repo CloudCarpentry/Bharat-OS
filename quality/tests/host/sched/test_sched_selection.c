@@ -73,6 +73,23 @@ static void test_partition_mismatch_fails_closed(void)
     assert(sched_validate_picked_candidate(&candidate, &idle, 0U) == &idle);
 }
 
+/* A real-time boot CPU admits only SYSTEM threads, but the kernel's own thread for
+ * that CPU has to run there. Its affinity still holds it to its CPU. */
+static void test_kernel_percpu_thread_ignores_partition_only(void)
+{
+    bh_thread_t candidate;
+    init_candidate(&candidate, 1U);
+    g_partition_allows = false;
+    assert(sched_is_core_admissible(&candidate, 1) == false);
+    candidate.flags |= BH_THREAD_FLAG_KERNEL_PERCPU;
+    candidate.affinity_mask = 1U << 1U;
+    candidate.constraints.cpu_mask = 0xFFFFFFFFU;
+    assert(sched_is_core_admissible(&candidate, 1) == true);
+    assert(sched_is_core_admissible(&candidate, 0) == false);
+    candidate.constraints.cpu_mask = 1U;
+    assert(sched_is_core_admissible(&candidate, 1) == false);
+}
+
 static void test_policy_is_selected_per_core(void)
 {
     bh_thread_t candidate;
@@ -180,6 +197,7 @@ int main(void)
     test_inadmissible_task_is_never_selected();
     test_affinity_mismatch_fails_closed();
     test_partition_mismatch_fails_closed();
+    test_kernel_percpu_thread_ignores_partition_only();
     test_policy_is_selected_per_core();
     test_owner_mismatch_fails_closed();
     test_out_of_range_core_fails_closed();

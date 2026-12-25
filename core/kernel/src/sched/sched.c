@@ -330,10 +330,12 @@ static bh_thread_t *sched_create_bootstrap_thread(bh_process_t *parent,
 
   if (kind == SCHED_BOOTSTRAP_IDLE) {
     slot->thread.flags |= BH_THREAD_FLAG_IDLE;
+  } else {
+    slot->thread.flags |= BH_THREAD_FLAG_KERNEL_PERCPU;
   }
 
-  if (enqueue != 0U) {
-    (void)sched_enqueue(&slot->thread, core);
+  if (enqueue != 0U && sched_enqueue(&slot->thread, core) != 0) {
+    return NULL;
   }
   return &slot->thread;
 }
@@ -572,8 +574,10 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
 
 bh_thread_t *thread_create(bh_process_t *parent, void (*entry_point)(void)) {
   bh_thread_t *thread = thread_create_detached(parent, entry_point);
-  if (thread && entry_point != (void (*)(void))sched_idle_task) {
-    (void)sched_enqueue(thread, thread->bound_core_id);
+  if (thread && entry_point != (void (*)(void))sched_idle_task &&
+      sched_enqueue(thread, thread->bound_core_id) != 0) {
+    (void)thread_destroy(thread); /* it could never run */
+    return NULL;
   }
   return thread;
 }
