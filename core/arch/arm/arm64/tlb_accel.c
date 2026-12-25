@@ -25,7 +25,7 @@ bool arch_tlb_flush_asid(uint16_t asid) {
 
 bool arch_tlb_flush_addr_asid(uintptr_t vaddr, uint16_t asid) {
     // Invalidate TLB entry matching VA and ASID across inner shareable domain
-    uint64_t val = ((uint64_t)asid << 48) | ((vaddr >> 12) & 0x0000FFFFFFFFFFFFULL);
+    uint64_t val = ((uint64_t)asid << 48) | ((vaddr >> 12) & 0x00000FFFFFFFFFFFULL);
     asm volatile(
         "tlbi vae1is, %0\n"
         "dsb ish\n"

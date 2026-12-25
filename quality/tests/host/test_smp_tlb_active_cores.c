@@ -70,6 +70,7 @@ void hal_ipi_send(uint32_t target_core, uint32_t vector) {
     g_ipi_count++;
 }
 
+const hal_tlb_caps_t *hal_tlb_caps(void) { return NULL; } /* messages only */
 void hal_tlb_invalidate_local_page(virt_addr_t va) { (void)va; }
 void hal_tlb_invalidate_local_range(virt_addr_t start, size_t len) { (void)start; (void)len; }
 void hal_tlb_invalidate_local_aspace(uint64_t aspace_id) { (void)aspace_id; }

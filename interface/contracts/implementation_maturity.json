@@ -83,7 +83,7 @@
       "id": "mm.tlb_shootdown",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/mm/tlb/tlb_shootdown.c"],
-      "evidence": "Request tracking and deadlines pass host tests with a mock transport. Production links the weak transport_for_core returning NULL, so MMU_FULL builds return K_ERR_UNSUPPORTED for remote targets."
+      "evidence": "ARM64 invalidates on every CPU with the hardware broadcast; the four-CPU boot check behind SMP_TLB_MASK covers kernel mappings, not user ones. Other architectures have only the message path: it passes host tests with a mock transport, but production links the weak transport_for_core returning NULL, so remote targets return K_ERR_UNSUPPORTED."
     },
     {
       "id": "sched.per_core",

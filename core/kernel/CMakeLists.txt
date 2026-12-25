@@ -391,6 +391,7 @@ if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE)
         src/mm/tlb/tlb.c
         src/mm/tlb/tlb_flush.c
         src/mm/tlb/tlb_shootdown.c
+        src/mm/tlb/tlb_smp_check.c
         src/mm/tlb/tlb_pending.c
         src/mm/tlb/tlb_stats.c
         src/mm/tlb/tlb_asid.c

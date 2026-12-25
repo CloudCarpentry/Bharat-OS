@@ -9,6 +9,7 @@
 #include "../../../include/mm/physmap.h"
 #include "sched/sched.h"
 #include "../../../include/slab.h"
+#include "mm/tlb.h"
 
 static numa_node_descriptor_t g_nodes[NUMA_MAX_NODES];
 static uint32_t g_active_nodes;
@@ -283,11 +284,11 @@ int numa_migrate_page(uint64_t vaddr, memory_node_id_t target_node, void* addres
         return -3;
     }
 
-    // 5. Free old page
+    // 5. The old page may be reused only once no CPU can still reach it
+    if (tlb_invalidate_all(as, vaddr, PAGE_SIZE, TLB_INV_PAGE) != 0) {
+        return -4;
+    }
     mm_free_page(old_phys);
-
-    // 6. TLB shootdown
-    tlb_shootdown(as, vaddr);
     set_mapped_page_node((uintptr_t)as, vaddr, target_node);
 
     return 0;

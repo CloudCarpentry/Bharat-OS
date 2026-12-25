@@ -798,14 +798,22 @@ bh_operation_result_t bh_sys_hmem_unmap_cpu(bh_syscall_ctx_t *ctx) {
     uintptr_t va = object->mapped_user_va;
     size_t aligned_len = (size_t)((object->size + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U));
 
+    /* Claim the unmap, but keep the object counted as mapped so that its memory
+     * cannot be freed. The lock must not be held while other CPUs are waited for. */
+    object->mapped_user_va = 0;
+    object->mapped_aspace = NULL;
+    spin_unlock(&object->lock);
+
     if (aspace && aspace->prot_domain) {
         prot_domain_unmap_region(aspace->prot_domain, va, aligned_len);
         aspace_region_detach(aspace, va);
-        tlb_invalidate_all(aspace, va, aligned_len, TLB_INV_PAGE);
+        if (tlb_invalidate_all(aspace, va, aligned_len, TLB_INV_RANGE) != 0) {
+            /* A CPU may still reach the memory, so it stays allocated. */
+            return bh_op_result_kstatus(K_ERR_TIMEOUT);
+        }
     }
 
-    object->mapped_user_va = 0;
-    object->mapped_aspace = NULL;
+    spin_lock(&object->lock);
     object->cpu_map_count = 0;
     object->content_generation++;
     spin_unlock(&object->lock);

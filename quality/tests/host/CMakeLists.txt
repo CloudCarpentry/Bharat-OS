@@ -63,6 +63,16 @@ target_compile_definitions(test_tlb_shootdown PRIVATE BHARAT_HOST_TEST=1 BHARAT_
 add_test(NAME host_test_tlb_shootdown COMMAND test_tlb_shootdown)
 set_tests_properties(host_test_tlb_shootdown PROPERTIES LABELS "tlb;mm")
 
+add_executable(test_aspace_switch
+    test_aspace_switch.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace_switch.c
+)
+target_include_directories(test_aspace_switch PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(test_aspace_switch PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_aspace_switch PRIVATE -UNDEBUG)
+add_test(NAME host_test_aspace_switch COMMAND test_aspace_switch)
+set_tests_properties(host_test_aspace_switch PROPERTIES LABELS "tlb;mm")
+
 add_executable(test_tlb_shootdown_contract
     test_tlb_shootdown_contract.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/tlb/tlb_shootdown.c
