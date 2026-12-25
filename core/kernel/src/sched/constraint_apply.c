@@ -82,7 +82,8 @@ bh_thread_t *sched_prefer_running_over_idle(bh_thread_t *current,
                                             uint32_t core_id)
 {
     if (next != idle || !current || current == idle ||
-        current->state != THREAD_STATE_RUNNING) {
+        current->state != THREAD_STATE_RUNNING ||
+        current->migration_state != SCHED_MIG_NONE) { /* it has to stop to move */
         return next;
     }
     return sched_validate_picked_candidate(current, idle, core_id);

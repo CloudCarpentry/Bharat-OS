@@ -61,33 +61,19 @@ int sched_adjust_priority_local(bh_thread_t *thread, uint32_t new_priority) {
   }
 
   uint32_t current_core = sched_current_core_or_panic();
-  sched_rq_t *rq = sched_local_rq();
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  sched_entity_t *entity = sched_find_entity_by_thread(thread);
+  bool queued = entity && entity->is_on_runqueue != 0U;
 
-  thread_slot_t *slot = sched_find_thread_slot_by_tid(thread->thread_id);
-
-  if (slot && slot->is_on_runqueue != 0U) {
-    hal_irq_state_t irq_state = hal_irq_save_disable();
-
-    if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
-      sched_cfs_dequeue(rq, thread);
-    } else {
-      list_del(&slot->run_node);
-      list_init(&slot->run_node);
-      sched_ready_bitmap_clear_if_empty(rq, thread->priority);
-    }
-
-    slot->is_on_runqueue = 0U;
-    if (rq->runnable_count > 0U) {
-      rq->runnable_count--;
-    }
-
-    hal_irq_restore(irq_state);
-  }
-
+  sched_rq_remove(thread); /* the queue depends on the priority */
   thread->priority = new_priority;
-  if (thread->state == THREAD_STATE_READY) {
+  if (entity) {
+    entity->priority = new_priority;
+  }
+  if (queued) {
     (void)sched_enqueue(thread, current_core);
   }
+  hal_irq_restore(irq_state);
   return 0;
 }
 

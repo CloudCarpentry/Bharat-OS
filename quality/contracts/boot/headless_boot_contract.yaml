@@ -337,6 +337,7 @@ targets:
       - "SMP_SCHED_MASK: 0000000F"
       - "SMP_IPI_MASK: 0000000F"
       - "SMP_EXIT_MASK: 0000000F"
+      - "SMP_MOVE_MASK: 0000000F"
     forbidden: *common_forbidden
     timeout_seconds: 45
 

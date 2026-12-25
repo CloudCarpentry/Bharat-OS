@@ -1,411 +1,300 @@
-#include <stdint.h>
-#include <stdbool.h>
+/*
+ * Thread movement (ADR-016) through the real scheduler sources. One host thread
+ * plays three CPUs in turn: context switches return at once, and commands travel
+ * through the real rings and completion cells.
+ */
 #include <assert.h>
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
 
-/* Minimal definitions to avoid including complex headers that cause segfaults in host test */
+#include "sched_internal.h"
+#include "sched/cpu_partition.h"
+#include "sched/sched_test_support.h"
+#include "personality/personality_hooks.h"
+#include "time/ktime.h"
 
-#define MAX_CPUS 32U
-#define MAX_PRIORITY_LEVELS 32
-#define K_OK 0
-#define K_ERR_BAD_STATE -2
-#define K_ERR_IN_PROGRESS -19
-
-typedef int32_t kstatus_t;
-
-typedef enum {
-    THREAD_STATE_READY,
-    THREAD_STATE_RUNNING,
-    THREAD_STATE_BLOCKED,
-    THREAD_STATE_SLEEPING,
-    THREAD_STATE_TERMINATED,
-    THREAD_STATE_DEG_PENDING,
-    THREAD_STATE_REMOTE_HANDOFF_PENDING,
-    THREAD_STATE_QUARANTINED
-} thread_state_t;
-
-typedef enum {
-    THREAD_OWNER_NONE,
-    THREAD_OWNER_RUNQUEUE,
-    THREAD_OWNER_RUNNING,
-    THREAD_OWNER_BLOCKED,
-    THREAD_OWNER_REMOTE_PENDING,
-    THREAD_OWNER_QUARANTINED,
-} thread_sched_owner_state_t;
-
-typedef enum {
-    SCHED_REMOTE_CMD_EMPTY = 0,
-    SCHED_REMOTE_CMD_PENDING,
-    SCHED_REMOTE_CMD_ACKED,
-    SCHED_REMOTE_CMD_FAILED,
-    SCHED_REMOTE_CMD_TIMEOUT
-} sched_remote_cmd_state_t;
-
-typedef enum {
-    SCHED_MIGRATION_NONE = 0,
-    SCHED_MIGRATION_DEQUEUE_REQUESTED,
-    SCHED_MIGRATION_DEQUEUED,
-    SCHED_MIGRATION_ENQUEUE_REQUESTED,
-    SCHED_MIGRATION_COMMITTED,
-    SCHED_MIGRATION_ROLLBACK_REQUESTED,
-    SCHED_MIGRATION_FAILED
-} sched_migration_state_t;
-
-typedef enum {
-    SCHED_REMOTE_WAKE,
-    SCHED_REMOTE_MIGRATE,
-    SCHED_REMOTE_BLOCK,
-    SCHED_REMOTE_YIELD,
-    SCHED_REMOTE_ENQUEUE,
-    SCHED_REMOTE_DEQUEUE,
-    SCHED_REMOTE_HANDOFF,
-    SCHED_REMOTE_SET_AFFINITY,
-    SCHED_REMOTE_QUARANTINE
-} sched_remote_cmd_type_t;
-
-typedef struct list_head {
-    struct list_head *next, *prev;
-} list_head_t;
-
-static inline void list_init(list_head_t *ptr) {
-    ptr->next = ptr;
-    ptr->prev = ptr;
-}
-
-static inline void list_add_tail(list_head_t *new_node, list_head_t *head) {
-    list_head_t *prev = head->prev;
-    new_node->next = head;
-    new_node->prev = prev;
-    prev->next = new_node;
-    head->prev = new_node;
-}
-
-static inline void list_del(list_head_t *entry) {
-    entry->next->prev = entry->prev;
-    entry->prev->next = entry->next;
-}
-
-static inline int list_empty(const list_head_t *head) {
-    return head->next == head;
-}
-
-typedef struct sched_remote_cmd {
-    uint64_t cmd_id;
-    sched_remote_cmd_type_t type;
-    sched_remote_cmd_state_t state;
-    uint32_t source_cpu;
-    uint32_t target_cpu;
-    uint64_t thread_id;
-    uint64_t expected_thread_generation;
-    uint32_t flags;
-    uint32_t priority;
-    list_head_t list;
-} sched_remote_cmd_t;
-
-typedef enum {
-    THREAD_FAULT_NONE = 0,
-    THREAD_FAULT_SEGV,
-    THREAD_FAULT_STACK_OVERFLOW,
-    THREAD_FAULT_MIGRATION_ROLLBACK_FAILED,
-} thread_fault_t;
-
-typedef struct bh_thread {
-    uint64_t thread_id;
-    uint32_t home_core_id;
-    thread_state_t state;
-    uint32_t priority;
-    uint32_t bound_core_id;
-    uint32_t affinity_mask;
-    thread_fault_t pending_fault;
-    uint32_t owner_cpu;
-    uint64_t sched_generation;
-    thread_sched_owner_state_t owner_state;
-    uint32_t migration_target_cpu;
-    sched_migration_state_t migration_state;
-} bh_thread_t;
-
-typedef struct sched_rq {
-    list_head_t pending_inbox;
-    uint8_t resched_pending;
-} sched_rq_t;
-
-typedef struct cpu_local {
-    sched_rq_t runqueue;
-} cpu_local_t;
+#define CPUS 3U
 
 cpu_local_t g_cpu_locals[MAX_CPUS];
+static uint32_t g_cpu;
+static bh_ktime_t g_now;
 
-typedef struct thread_slot {
-    uint8_t in_use;
-    bh_thread_t thread;
-    uint8_t is_on_runqueue;
-    sched_remote_cmd_t remote_cmd;
-} thread_slot_t;
-
-/* Global state for mocks */
-uint32_t g_active_core_count = 4;
-thread_slot_t g_slots[128];
-bh_thread_t* g_threads[128];
-static uint32_t mock_cpu_id = 0;
-
-/* Mocks */
-uint32_t hal_cpu_get_id(void) { return mock_cpu_id; }
-void hal_cpu_disable_interrupts(void) {}
+uint32_t hal_cpu_get_id(void) { return g_cpu; }
+hal_irq_state_t hal_irq_save_disable(void) { return 0; }
+void hal_irq_restore(hal_irq_state_t state) { (void)state; }
 void hal_cpu_enable_interrupts(void) {}
-void hal_send_ipi_payload(uint32_t mask, uint64_t payload) {}
-void spin_lock(void* lock) {}
-void spin_unlock(void* lock) {}
+void hal_cpu_halt(void) {}
+void hal_send_ipi_payload(uint32_t cpu, uint64_t payload) { (void)cpu; (void)payload; }
+int hal_timer_tick_start(uint32_t hz) { (void)hz; return 0; }
+void arch_cpu_relax(void) {}
+void kernel_panic(const char *msg) {
+  fprintf(stderr, "panic: %s\n", msg);
+  abort();
+}
+bh_ktime_t bh_ktime_now(void) { return g_now; }
+bh_kdeadline_t bh_deadline_after_ns(uint64_t ns) { return g_now + ns; }
 
-thread_slot_t *sched_find_thread_slot_by_tid_local(void *rq, uint64_t tid) {
-    for (int i = 0; i < 128; i++) {
-        if (g_slots[i].in_use && g_slots[i].thread.thread_id == tid) return &g_slots[i];
+void *kmalloc(size_t size) { return calloc(1, size); }
+void kfree(void *ptr) { free(ptr); }
+void arch_context_switch(cpu_context_t *prev, cpu_context_t *next) { (void)prev; (void)next; }
+void arch_prepare_initial_context(cpu_context_t *ctx, void (*entry)(void), uint64_t top) {
+  (void)entry; (void)top;
+  memset(ctx, 0, sizeof(*ctx));
+}
+void arch_prepare_initial_context_arg(cpu_context_t *ctx, void (*entry)(void *), void *arg, uint64_t top) {
+  (void)entry; (void)arg; (void)top;
+  memset(ctx, 0, sizeof(*ctx));
+}
+int arch_ext_state_thread_init(struct bh_thread *t) { (void)t; return 0; }
+void arch_ext_state_thread_destroy(struct bh_thread *t) { (void)t; }
+void arch_ext_state_save(struct bh_thread *t) { (void)t; }
+void arch_ext_state_restore(struct bh_thread *t) { (void)t; }
+
+static address_space_t g_aspace;
+address_space_t *mm_create_address_space(void) { return &g_aspace; }
+int aspace_destroy(address_space_t *as) { (void)as; return 0; }
+void mm_switch_active_aspace(uint32_t cpu, address_space_t *prev, address_space_t *next) {
+  (void)cpu; (void)prev; (void)next;
+}
+void vm_debug_validate_active_tracking(void) {}
+void vmm_process_local_urpc_messages(uint32_t cpu) { (void)cpu; }
+int cap_table_init_for_process(bh_process_t *p) { (void)p; return 0; }
+void cap_table_destroy(capability_table_t *t) { (void)t; }
+int cap_table_revoke(capability_table_t *t, uint32_t id) { (void)t; (void)id; return 0; }
+const personality_ops_t *personality_get_current_ops(void) { return NULL; }
+void ipc_async_check_timeouts(uint64_t now) { (void)now; }
+void sched_process_pending_ai_suggestions(void) {}
+void deg_block_member(struct bh_thread *t, uint32_t reason) { (void)t; (void)reason; }
+bool cpu_partition_allows_class(uint32_t cpu, bharat_sched_class_mask_t mask) { (void)cpu; (void)mask; return true; }
+uint64_t hal_timer_monotonic_ticks(void) { return g_now / BH_KTIME_NS_PER_MS; }
+void sched_smp_check_ping(void) {}
+void sched_smp_check_run(uint32_t cpu) { (void)cpu; }
+void bh_sched_diag_init(void) {}
+int mk_get_channel(uint32_t from, uint32_t to, mk_channel_t *ch) { (void)from; (void)to; (void)ch; return -1; }
+int mk_send_message(mk_channel_t *ch, uint32_t type, void *data, uint32_t size) {
+  (void)ch; (void)type; (void)data; (void)size;
+  return -1;
+}
+
+static void entry(void) {}
+
+static sched_rq_t *rq_of(uint32_t cpu) { return &g_cpu_locals[cpu].runqueue; }
+
+static void tick(uint32_t cpu) {
+  g_cpu = cpu;
+  sched_on_timer_tick();
+  sched_reschedule();
+}
+
+static void run_all(uint32_t rounds) {
+  for (uint32_t i = 0; i < rounds; ++i) {
+    g_now += BH_KTIME_NS_PER_MS;
+    for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+      tick(cpu);
     }
-    return NULL;
+  }
 }
 
-bh_thread_t *sched_find_thread_by_id(uint64_t tid) {
-    for (int i = 0; i < 128; i++) {
-        if (g_threads[i] && g_threads[i]->thread_id == tid) return g_threads[i];
+static uint32_t entities_of(uint64_t tid) {
+  uint32_t count = 0;
+  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+    for (size_t i = 0; i < SCHED_MAX_LOCAL_ENTITIES; ++i) {
+      count += rq_of(cpu)->entities[i].in_use && rq_of(cpu)->entities[i].entity.tid == tid;
     }
-    return NULL;
+  }
+  return count;
 }
 
-bool sched_is_core_admissible(bh_thread_t *t, int cpu_id) {
-    if (cpu_id == 3) return false;
-    return true;
+static void reset(void) {
+  g_cpu = 0U;
+  sched_test_reset();
+  assert(sched_global_init(CPUS) == 0);
+  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+    g_cpu = cpu;
+    assert(sched_start_local(1000U) == 0);
+  }
+  g_cpu = 0U;
 }
 
-#define offsetof(TYPE, MEMBER) ((size_t) &((TYPE *)0)->MEMBER)
-
-int sched_quarantine_thread(bh_thread_t *thread, uint32_t reason) {
-  if (!thread) return -1;
-  thread->state = THREAD_STATE_QUARANTINED;
-  thread->owner_state = THREAD_OWNER_QUARANTINED;
-  thread->pending_fault = (thread_fault_t)reason;
-  return 0;
+static bh_thread_t *ready_thread(void) {
+  bh_thread_t *t = thread_create(NULL, entry);
+  assert(t && t->owner_cpu == g_cpu);
+  memset(t->cpu_context, 0x5A, 16);
+  return t;
 }
 
-/* Logic cloned from production with minor mock adjustments */
-
-int test_sched_migrate_task(bh_thread_t *thread, uint32_t new_node) {
-  if (thread->state == THREAD_STATE_QUARANTINED || thread->owner_state == THREAD_OWNER_QUARANTINED) {
-    return K_ERR_BAD_STATE;
-  }
-
-  if (thread->migration_state != SCHED_MIGRATION_NONE) {
-      return K_ERR_IN_PROGRESS;
-  }
-
-  thread_slot_t *slot = sched_find_thread_slot_by_tid_local(NULL, thread->thread_id);
-  if (!slot) return -1;
-
-  if (slot->remote_cmd.state == SCHED_REMOTE_CMD_PENDING) {
-      return K_ERR_IN_PROGRESS;
-  }
-
-  uint32_t current_core = hal_cpu_get_id();
-  uint32_t bound_core = thread->bound_core_id;
-
-  if (bound_core == new_node) return 0;
-
-  thread->migration_target_cpu = new_node;
-
-  if (bound_core == current_core) {
-      slot->is_on_runqueue = 0U;
-      thread->migration_state = SCHED_MIGRATION_DEQUEUED;
-      thread->owner_state = THREAD_OWNER_REMOTE_PENDING;
-
-      sched_rq_t *target_rq = &g_cpu_locals[new_node].runqueue;
-      sched_remote_cmd_t *cmd = &slot->remote_cmd;
-      cmd->type = SCHED_REMOTE_ENQUEUE;
-      cmd->state = SCHED_REMOTE_CMD_PENDING;
-      cmd->source_cpu = current_core;
-      cmd->target_cpu = new_node;
-      cmd->thread_id = thread->thread_id;
-      list_add_tail(&cmd->list, &target_rq->pending_inbox);
-
-      thread->migration_state = SCHED_MIGRATION_ENQUEUE_REQUESTED;
-      return K_ERR_IN_PROGRESS;
-  } else {
-      sched_rq_t *old_owner_rq = &g_cpu_locals[bound_core].runqueue;
-      sched_remote_cmd_t *cmd = &slot->remote_cmd;
-      cmd->type = SCHED_REMOTE_MIGRATE;
-      cmd->state = SCHED_REMOTE_CMD_PENDING;
-      cmd->source_cpu = current_core;
-      cmd->target_cpu = bound_core;
-      cmd->thread_id = thread->thread_id;
-      list_add_tail(&cmd->list, &old_owner_rq->pending_inbox);
-      thread->migration_state = SCHED_MIGRATION_DEQUEUE_REQUESTED;
-      return K_ERR_IN_PROGRESS;
-  }
+static void assert_settled_on(bh_thread_t *t, uint32_t cpu) {
+  assert(t->owner_cpu == cpu && t->bound_core_id == cpu);
+  assert(t->migration_state == SCHED_MIG_NONE);
+  assert(entities_of(t->thread_id) == 1U);
+  sched_entity_t *entity = sched_find_entity_by_tid_local(rq_of(cpu), t->thread_id);
+  assert(entity && t->cpu_context == &entity->context);
+  assert(((unsigned char *)&entity->context)[0] == 0x5A);
+  assert(entity->is_on_runqueue || rq_of(cpu)->current_thread == t);
 }
 
-void test_mock_reschedule(void) {
-    uint32_t core = hal_cpu_get_id();
-    sched_rq_t *rq = &g_cpu_locals[core].runqueue;
+static void test_moves_between_all_cpus(void) {
+  reset();
+  bh_thread_t *t = ready_thread();
+  /* The home CPU is the source, then neither side, then the target. */
+  const uint32_t path[] = {1U, 2U, 0U, 2U, 1U, 0U};
+  for (size_t i = 0; i < sizeof(path) / sizeof(path[0]); ++i) {
+    g_cpu = t->owner_cpu;
+    assert(sched_set_affinity(t->thread_id, 1U << path[i]) == 0);
+    run_all(10U);
+    assert_settled_on(t, path[i]);
+  }
+  /* Asked from a CPU that does not own the thread */
+  g_cpu = 2U;
+  assert(sched_set_affinity(t->thread_id, 1U << 1U) == 0);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+}
 
-    while (!list_empty(&rq->pending_inbox)) {
-        list_head_t *curr = rq->pending_inbox.next;
-        sched_remote_cmd_t *cmd = (sched_remote_cmd_t *)(void *)((char *)curr - offsetof(sched_remote_cmd_t, list));
-        list_del(&cmd->list);
-        list_init(&cmd->list);
+static void test_refused_move(void) {
+  reset();
+  bh_thread_t *t = ready_thread();
+  uint32_t head = rq_of(1U)->free_entity_head;
+  rq_of(1U)->free_entity_head = UINT32_MAX;
 
-        bh_thread_t* thread = sched_find_thread_by_id(cmd->thread_id);
-        if (!thread) continue;
+  assert(sched_migrate_tid(t->thread_id, 1U) == K_ERR_IN_PROGRESS);
+  run_all(10U);
+  assert_settled_on(t, 0U);
 
-        if (cmd->type == SCHED_REMOTE_MIGRATE) {
-            thread->owner_state = THREAD_OWNER_REMOTE_PENDING;
-            thread->migration_state = SCHED_MIGRATION_DEQUEUED;
-            uint32_t target_cpu = thread->migration_target_cpu;
-            sched_rq_t *target_rq = &g_cpu_locals[target_cpu].runqueue;
-            cmd->type = SCHED_REMOTE_ENQUEUE;
-            cmd->source_cpu = core;
-            cmd->target_cpu = target_cpu;
-            cmd->state = SCHED_REMOTE_CMD_PENDING;
-            list_add_tail(&cmd->list, &target_rq->pending_inbox);
-            thread->migration_state = SCHED_MIGRATION_ENQUEUE_REQUESTED;
-        } else if (cmd->type == SCHED_REMOTE_ENQUEUE) {
-            if (thread->owner_state == THREAD_OWNER_REMOTE_PENDING) {
-                if (!sched_is_core_admissible(thread, core)) {
-                    cmd->state = SCHED_REMOTE_CMD_FAILED;
-                    uint32_t old_owner = cmd->source_cpu;
-                    sched_rq_t *old_rq = &g_cpu_locals[old_owner].runqueue;
-                    cmd->type = SCHED_REMOTE_ENQUEUE;
-                    cmd->target_cpu = old_owner;
-                    cmd->source_cpu = core;
-                    cmd->state = SCHED_REMOTE_CMD_PENDING;
-                    list_add_tail(&cmd->list, &old_rq->pending_inbox);
-                    thread->migration_state = SCHED_MIGRATION_ROLLBACK_REQUESTED;
-                } else {
-                    thread->owner_state = THREAD_OWNER_NONE;
-                    thread->owner_cpu = core;
-                    thread->bound_core_id = core;
-                    thread->migration_state = SCHED_MIGRATION_COMMITTED;
-                    cmd->state = SCHED_REMOTE_CMD_ACKED;
-                }
-            } else if (thread->migration_state == SCHED_MIGRATION_ROLLBACK_REQUESTED) {
-                thread->owner_state = THREAD_OWNER_NONE;
-                thread->owner_cpu = core;
-                thread->bound_core_id = core;
-                thread->migration_state = SCHED_MIGRATION_NONE;
-                cmd->state = SCHED_REMOTE_CMD_ACKED;
-            } else if (thread->owner_state == THREAD_OWNER_REMOTE_PENDING &&
-                       thread->migration_state == SCHED_MIGRATION_ROLLBACK_REQUESTED) {
-                // Rollback failed
-                sched_quarantine_thread(thread, THREAD_FAULT_MIGRATION_ROLLBACK_FAILED);
-                thread->migration_state = SCHED_MIGRATION_FAILED;
-                cmd->state = SCHED_REMOTE_CMD_FAILED;
-            }
-        } else if (cmd->type == SCHED_REMOTE_WAKE) {
-            thread->state = THREAD_STATE_READY;
-        }
+  /* Affinity is binding: with no room on CPU 1 the thread waits, but not lost. */
+  g_cpu = 0U;
+  assert(sched_set_affinity(t->thread_id, 1U << 1U) == 0);
+  run_all(10U);
+  assert(t->owner_cpu == 0U && rq_of(0U)->current_thread != t);
+  rq_of(1U)->free_entity_head = head;
+  run_all(10U);
+  assert_settled_on(t, 1U);
+}
 
-        if (thread->migration_state == SCHED_MIGRATION_COMMITTED) {
-            thread->migration_state = SCHED_MIGRATION_NONE;
-        }
+static void test_command_pool_runs_dry(void) {
+  reset();
+  bh_thread_t *t = ready_thread();
+  sched_rq_t *rq = rq_of(0U);
+  assert(sched_set_affinity(t->thread_id, 1U << 1U) == 0);
+  tick(1U); /* reservation is made */
 
-        if (thread->state == THREAD_STATE_QUARANTINED || thread->owner_state == THREAD_OWNER_QUARANTINED) {
-            if (thread->migration_state == SCHED_MIGRATION_ROLLBACK_REQUESTED) {
-                thread->migration_state = SCHED_MIGRATION_FAILED;
-                thread->pending_fault = THREAD_FAULT_MIGRATION_ROLLBACK_FAILED;
-            }
-        }
+  uint32_t saved[SCHED_CMD_BITMAP_WORDS];
+  for (size_t i = 0; i < SCHED_CMD_BITMAP_WORDS; ++i) {
+    saved[i] = rq->outbound_alloc_bitmap[i];
+    rq->outbound_alloc_bitmap[i] = UINT32_MAX;
+  }
+  run_all(5U);
+  assert(t->owner_cpu == 0U && rq->current_thread != t);
+  for (size_t i = 0; i < SCHED_CMD_BITMAP_WORDS; ++i) {
+    rq->outbound_alloc_bitmap[i] = saved[i];
+  }
+  run_all(10U);
+  assert_settled_on(t, 1U);
+}
+
+static void test_slow_target(void) {
+  reset();
+  bh_thread_t *t = ready_thread();
+  assert(sched_set_affinity(t->thread_id, 1U << 1U) == 0);
+  for (uint32_t i = 0; i < 5U; ++i) {
+    g_now += BH_KTIME_NS_PER_SEC; /* far beyond the command deadline */
+    tick(0U);
+  }
+  assert(entities_of(t->thread_id) == 1U && t->owner_cpu == 0U);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+}
+
+/* Terminate after each possible number of protocol passes. */
+static void test_terminate_during_move(void) {
+  for (uint32_t home = 0; home < CPUS; ++home) {
+    for (uint32_t passes = 0; passes < 24U; ++passes) {
+      reset();
+      g_cpu = home;
+      bh_thread_t *t = ready_thread();
+      uint64_t tid = t->thread_id;
+      if (home == 2U) { /* so that home, source and target all differ */
+        assert(sched_set_affinity(tid, 1U << 0U) == 0);
+        run_all(10U);
+      }
+      g_cpu = t->owner_cpu;
+      assert(sched_set_affinity(tid, 1U << ((t->owner_cpu + 1U) % CPUS)) == 0);
+      for (uint32_t i = 0; i < passes; ++i) {
+        tick(i % CPUS);
+      }
+      g_cpu = passes % CPUS;
+      assert(sched_terminate_tid(tid) == K_OK);
+      run_all(20U);
+      assert(!sched_thread_exists(tid));
+      assert(entities_of(tid) == 0U);
     }
+  }
 }
 
-/* Test Cases */
-
-void setup_thread(int id, uint32_t home_core, uint32_t bound_core, thread_state_t state) {
-    memset(&g_slots[id], 0, sizeof(thread_slot_t));
-    g_slots[id].in_use = 1;
-    g_slots[id].thread.thread_id = id + 100;
-    g_slots[id].thread.home_core_id = home_core;
-    g_slots[id].thread.bound_core_id = bound_core;
-    g_slots[id].thread.state = state;
-    g_slots[id].is_on_runqueue = 1;
-    list_init(&g_slots[id].remote_cmd.list);
-    g_threads[id] = &g_slots[id].thread;
+static void test_user_thread_stays(void) {
+  reset();
+  bh_process_t *process = process_create("user");
+  bh_thread_t *t = thread_create(process, entry);
+  uint32_t mask = t->affinity_mask;
+  assert(sched_migrate_tid(t->thread_id, 1U) == K_ERR_UNSUPPORTED);
+  assert(sched_set_affinity(t->thread_id, 1U << 1U) != 0);
+  assert(t->affinity_mask == mask);
+  run_all(10U);
+  assert(t->owner_cpu == 0U);
 }
 
-void test_pending_blocks_second_migration(void) {
-    printf("test_pending_blocks_second_migration...\n");
-    setup_thread(0, 0, 0, THREAD_STATE_READY);
-    bh_thread_t *t = &g_slots[0].thread;
-    mock_cpu_id = 0;
-    int ret = test_sched_migrate_task(t, 1);
-    assert(ret == K_ERR_IN_PROGRESS);
-    assert(t->migration_state == SCHED_MIGRATION_ENQUEUE_REQUESTED);
-    ret = test_sched_migrate_task(t, 2);
-    assert(ret == K_ERR_IN_PROGRESS);
-    printf("PASS\n");
+static void test_balancing(uint32_t busy) {
+  reset();
+  bh_thread_t *threads[6];
+  g_cpu = busy;
+  for (size_t i = 0; i < 6U; ++i) {
+    threads[i] = ready_thread();
+  }
+  run_all(200U);
+  uint32_t per_cpu[CPUS] = {0};
+  for (size_t i = 0; i < 6U; ++i) {
+    assert_settled_on(threads[i], threads[i]->owner_cpu);
+    per_cpu[threads[i]->owner_cpu]++;
+  }
+  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+    assert(per_cpu[cpu] >= 1U);
+  }
 }
 
-void test_remote_old_owner_no_immediate_change(void) {
-    printf("test_remote_old_owner_no_immediate_change...\n");
-    setup_thread(1, 1, 1, THREAD_STATE_READY);
-    bh_thread_t *t = &g_slots[1].thread;
-    mock_cpu_id = 0;
-    int ret = test_sched_migrate_task(t, 2);
-    assert(ret == K_ERR_IN_PROGRESS);
-    assert(t->bound_core_id == 1);
-    assert(t->migration_state == SCHED_MIGRATION_DEQUEUE_REQUESTED);
-    printf("PASS\n");
-}
+static void test_priority_and_wake_follow_the_owner(void) {
+  reset();
+  bh_thread_t *t = ready_thread();
+  assert(sched_set_affinity(t->thread_id, 1U << 1U) == 0);
+  run_all(10U);
 
-void test_target_enqueue_success_commits(void) {
-    printf("test_target_enqueue_success_commits...\n");
-    setup_thread(3, 0, 0, THREAD_STATE_READY);
-    bh_thread_t *t = &g_slots[3].thread;
-    mock_cpu_id = 0;
-    test_sched_migrate_task(t, 1);
-    mock_cpu_id = 1;
-    test_mock_reschedule();
-    assert(t->bound_core_id == 1);
-    assert(t->owner_cpu == 1);
-    assert(t->migration_state == SCHED_MIGRATION_NONE);
-    printf("PASS\n");
-}
+  g_cpu = 0U;
+  assert(sched_set_priority(t->thread_id, 7U) == 0);
+  run_all(2U);
+  sched_entity_t *entity = sched_find_entity_by_tid_local(rq_of(1U), t->thread_id);
+  assert(t->priority == 7U && entity->priority == 7U);
+  assert_settled_on(t, 1U);
 
-void test_target_enqueue_failure_rollbacks(void) {
-    printf("test_target_enqueue_failure_rollbacks...\n");
-    setup_thread(4, 0, 0, THREAD_STATE_READY);
-    bh_thread_t *t = &g_slots[4].thread;
-    mock_cpu_id = 0;
-    test_sched_migrate_task(t, 3);
-    mock_cpu_id = 3;
-    test_mock_reschedule();
-    assert(t->migration_state == SCHED_MIGRATION_ROLLBACK_REQUESTED);
-    mock_cpu_id = 0;
-    test_mock_reschedule();
-    assert(t->migration_state == SCHED_MIGRATION_NONE);
-    assert(t->bound_core_id == 0);
-    printf("PASS\n");
-}
-
-void test_blocked_thread_no_wakeup_on_migration(void) {
-    printf("test_blocked_thread_no_wakeup_on_migration...\n");
-    setup_thread(5, 0, 0, THREAD_STATE_BLOCKED);
-    bh_thread_t *t = &g_slots[5].thread;
-    mock_cpu_id = 0;
-    test_sched_migrate_task(t, 1);
-    mock_cpu_id = 1;
-    test_mock_reschedule();
-    assert(t->bound_core_id == 1);
-    assert(t->state == THREAD_STATE_BLOCKED);
-    printf("PASS\n");
+  g_cpu = 1U;
+  assert(rq_of(1U)->current_thread == t);
+  sched_sleep(1000000U);
+  assert(rq_of(1U)->current_thread != t && t->state == THREAD_STATE_SLEEPING);
+  g_cpu = 0U;
+  assert(sched_wake_tid(t->thread_id) == 0);
+  run_all(2U);
+  assert_settled_on(t, 1U);
 }
 
 int main(void) {
-    for (int i = 0; i < 32; i++) {
-        list_init(&g_cpu_locals[i].runqueue.pending_inbox);
-    }
-    test_pending_blocks_second_migration();
-    test_remote_old_owner_no_immediate_change();
-    test_target_enqueue_success_commits();
-    test_target_enqueue_failure_rollbacks();
-    test_blocked_thread_no_wakeup_on_migration();
-    printf("ALL TESTS PASSED\n");
-    return 0;
+  test_moves_between_all_cpus();
+  test_refused_move();
+  test_command_pool_runs_dry();
+  test_slow_target();
+  test_terminate_during_move();
+  test_user_thread_stays();
+  test_balancing(0U);
+  test_balancing(2U);
+  test_priority_and_wake_follow_the_owner();
+  printf("test_sched_migration passed\n");
+  return 0;
 }

@@ -13,15 +13,6 @@ static void sched_remote_respond(const sched_remote_cmd_envelope_t *env, uint8_t
     sched_remote_respond_cell(env->handle.origin_cpu, env->handle.slot, env->handle.generation, kind, result);
 }
 
-static inline sched_entity_t *sched_find_entity_by_tid_local(sched_rq_t *rq, uint64_t tid) {
-  for (size_t i = 0; i < SCHED_MAX_LOCAL_ENTITIES; ++i) {
-    if (rq->entities[i].in_use && rq->entities[i].entity.tid == tid) {
-      return &rq->entities[i].entity;
-    }
-  }
-  return NULL;
-}
-
 static kstatus_t sched_validate_remote_envelope(uint32_t current_cpu, const sched_remote_cmd_envelope_t *env) {
     if (env->target_cpu != current_cpu)
         return K_ERR_INVALID_ARG;
@@ -42,7 +33,8 @@ static kstatus_t sched_handle_migrate_reserve(uint32_t current_cpu, sched_rq_t *
     spin_lock(&rq->lock);
     entity = sched_find_entity_by_tid_local(rq, env->thread_id);
     if (entity) {
-        if (entity->migration_epoch == env->migration_epoch) {
+        if (entity->migration_epoch == env->migration_epoch &&
+            entity->migration_state == SCHED_MIG_TARGET_RESERVED) {
             spin_unlock(&rq->lock);
             ptrdiff_t diff = (sched_entity_slot_t *)((char *)entity - offsetof(sched_entity_slot_t, entity)) - rq->entities;
             sched_owner_locator_t loc = {
@@ -118,77 +110,47 @@ static kstatus_t sched_handle_migrate_stage(uint32_t current_cpu, sched_rq_t *rq
     return K_OK;
 }
 
+/* Runs on the thread's home CPU, which decides who owns it. flags is the new owner. */
 static kstatus_t sched_handle_migrate_commit_identity(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
-    (void)rq;
+    (void)current_cpu;
     bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
-    if (!thread) {
-        sched_remote_respond(env, SCHED_COMPLETION_NACK, -1);
-        return K_OK;
-    }
-
-    if (thread->migration_epoch < env->migration_epoch) {
-        thread->owner_cpu = env->target_cpu;
-        thread->owner_locator.cpu = (uint16_t)env->target_cpu;
-        thread->owner_locator.slot = env->target_entity_slot;
-        thread->owner_locator.entity_generation = env->target_entity_generation;
-        thread->owner_locator.migration_epoch = env->migration_epoch;
-        thread->migration_epoch = env->migration_epoch;
-
-        sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
-        sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
-        return K_OK;
-    } else if (thread->migration_epoch == env->migration_epoch && thread->owner_cpu == env->target_cpu) {
-        sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
-        sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
-        return K_OK;
-    } else {
-        sched_remote_respond(env, SCHED_COMPLETION_NACK, -2); // Conflict
-        sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_NACK, -2);
-        return K_OK;
-    }
+    kstatus_t status = sched_commit_owner(thread, env->source_cpu, env->flags,
+                                          env->target_entity_slot,
+                                          env->target_entity_generation,
+                                          env->migration_epoch);
+    uint8_t outcome = (status == K_OK) ? SCHED_COMPLETION_ACK : SCHED_COMPLETION_NACK;
+    sched_remote_respond(env, outcome, status);
+    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, outcome, status);
+    return K_OK;
 }
 
 static kstatus_t sched_handle_migrate_activate(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
-    spin_lock(&rq->lock);
+    (void)current_cpu;
     sched_entity_t *entity = sched_find_entity_by_tid_local(rq, env->thread_id);
-    if (entity) {
-        if (entity->migration_state == SCHED_MIG_TARGET_RESERVED) {
-            entity->migration_state = SCHED_MIG_NONE;
-            entity->runnable = true;
+    bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
+    bool ok = entity && thread && entity->migration_epoch == env->migration_epoch &&
+              entity->migration_state == SCHED_MIG_TARGET_PREPARED;
 
-            bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
-            if (thread) {
-                sched_invariant_on_enqueue(thread, current_cpu);
-                if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
-                    sched_cfs_enqueue(rq, thread);
-                } else if (rq->policy == SCHED_POLICY_EDF) {
-                    sched_edf_enqueue(rq, thread);
-                } else {
-                    list_add(&entity->run_node, &rq->ready_queue[entity->priority]);
-                    sched_ready_bitmap_set(rq, entity->priority);
-                }
-                entity->is_on_runqueue = 1;
-                rq->runnable_count++;
-            }
-        }
-        spin_unlock(&rq->lock);
-        sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
-        sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
-        return K_OK;
-    } else {
-        for (size_t i = 0; i < SCHED_MAX_LOCAL_ENTITIES; ++i) {
-            if (rq->entities[i].in_use && rq->entities[i].entity.tid == env->thread_id && rq->entities[i].entity.runnable) {
-                spin_unlock(&rq->lock);
-                sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
-                sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
-                return K_OK;
-            }
-        }
-        spin_unlock(&rq->lock);
-        sched_remote_respond(env, SCHED_COMPLETION_NACK, -3);
-        sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_NACK, -3);
-        return K_OK;
+    uint8_t outcome = ok ? SCHED_COMPLETION_ACK : SCHED_COMPLETION_NACK;
+    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, outcome, ok ? 0 : -3);
+    if (ok) {
+        sched_activate_migrated(thread, entity);
     }
+    sched_remote_respond(env, outcome, ok ? 0 : -3);
+    return K_OK;
+}
+
+/* The source gave up before the commit, so the reservation is returned. */
+static kstatus_t sched_handle_migrate_rollback(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
+    sched_entity_t *entity = sched_find_entity_by_tid_local(rq, env->thread_id);
+    if (entity && entity->migration_epoch == env->migration_epoch &&
+        (entity->migration_state == SCHED_MIG_TARGET_RESERVED ||
+         entity->migration_state == SCHED_MIG_TARGET_PREPARED)) {
+        sched_free_entity(current_cpu, entity);
+    }
+    sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
+    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
+    return K_OK;
 }
 
 static kstatus_t sched_handle_query_state(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
@@ -209,52 +171,18 @@ static kstatus_t sched_handle_query_state(uint32_t current_cpu, sched_rq_t *rq, 
     return K_OK;
 }
 
-static kstatus_t sched_handle_remote_wake(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
-    bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
-    if (!thread) {
-        sched_remote_respond(env, SCHED_COMPLETION_NACK, -1);
-        return K_OK;
-    }
-
-    spin_lock(&rq->lock);
-    sched_entity_t *entity = sched_find_entity_by_thread(thread);
-    if (!entity) {
-        spin_unlock(&rq->lock);
-        sched_remote_respond(env, SCHED_COMPLETION_NACK, -4);
-        return K_OK;
-    }
-
-    if (env->priority <= SCHED_MAX_PRIORITY && env->priority > entity->priority) {
-        entity->priority = env->priority;
-    }
-
-    if (entity->state == THREAD_STATE_SLEEPING || entity->state == THREAD_STATE_BLOCKED) {
-        entity->state = THREAD_STATE_READY;
-        entity->runnable = true;
-
-        thread_slot_t *slot = sched_find_thread_slot_by_tid(thread->thread_id);
-        if (slot) {
-            if (slot->is_sleeping) sched_sleep_dequeue(slot);
-            if (slot->is_blocked) sched_block_dequeue(slot);
-        }
-
-        sched_invariant_on_enqueue(thread, current_cpu);
-        if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
-            sched_cfs_enqueue(rq, thread);
-        } else if (rq->policy == SCHED_POLICY_EDF) {
-            sched_edf_enqueue(rq, thread);
-        } else {
-            list_add(&entity->run_node, &rq->ready_queue[entity->priority]);
-            sched_ready_bitmap_set(rq, entity->priority);
-        }
-        entity->is_on_runqueue = 1;
-        rq->runnable_count++;
-    }
-
-    spin_unlock(&rq->lock);
-    sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
-    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
+/* The owner may have changed while a command was on its way. The public calls act
+ * here if this CPU owns the thread and otherwise send the command on to the owner. */
+static kstatus_t sched_finish_thread_cmd(sched_rq_t *rq, const sched_remote_cmd_envelope_t *env, int32_t rc) {
+    uint8_t outcome = (rc >= 0) ? SCHED_COMPLETION_ACK : SCHED_COMPLETION_NACK;
+    sched_remote_respond(env, outcome, rc);
+    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, outcome, rc);
     return K_OK;
+}
+
+static kstatus_t sched_handle_remote_wake(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
+    (void)current_cpu;
+    return sched_finish_thread_cmd(rq, env, sched_wake_tid_with_priority(env->thread_id, env->priority));
 }
 
 /* First placement of a thread on this CPU. Moving a thread that already belongs to
@@ -274,106 +202,39 @@ static kstatus_t sched_handle_remote_enqueue(uint32_t current_cpu, sched_rq_t *r
 
 static kstatus_t sched_handle_set_priority(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
-    bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
-    if (!thread) {
-        sched_remote_respond(env, SCHED_COMPLETION_NACK, -1);
-        return K_OK;
-    }
-
-    spin_lock(&rq->lock);
-    sched_entity_t *entity = sched_find_entity_by_thread(thread);
-    if (entity) {
-        if (entity->is_on_runqueue != 0U) {
-            sched_invariant_on_dequeue(thread);
-            if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
-                sched_cfs_dequeue(rq, thread);
-            } else if (rq->policy == SCHED_POLICY_EDF) {
-                sched_edf_dequeue(rq, thread);
-            } else {
-                list_del(&entity->run_node);
-                list_init(&entity->run_node);
-                sched_ready_bitmap_clear_if_empty(rq, entity->priority);
-            }
-            entity->is_on_runqueue = 0U;
-            if (rq->runnable_count > 0U) {
-                rq->runnable_count--;
-            }
-        }
-        entity->priority = env->priority;
-        if (entity->state == THREAD_STATE_READY) {
-            sched_invariant_on_enqueue(thread, current_cpu);
-            if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
-                sched_cfs_enqueue(rq, thread);
-            } else if (rq->policy == SCHED_POLICY_EDF) {
-                sched_edf_enqueue(rq, thread);
-            } else {
-                list_add(&entity->run_node, &rq->ready_queue[entity->priority]);
-                sched_ready_bitmap_set(rq, entity->priority);
-            }
-            entity->is_on_runqueue = 1U;
-            rq->runnable_count++;
-        }
-    }
-    spin_unlock(&rq->lock);
-    sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
-    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
-    return K_OK;
+    return sched_finish_thread_cmd(rq, env, sched_set_priority(env->thread_id, env->priority));
 }
 
 static kstatus_t sched_handle_set_affinity(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
-    bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
-    if (thread) {
-        spin_lock(&rq->lock);
-        sched_entity_t *entity = sched_find_entity_by_thread(thread);
-        if (entity) {
-            entity->affinity_mask = env->flags;
-        }
-        spin_unlock(&rq->lock);
-    }
-    sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
-    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
-    return K_OK;
+    return sched_finish_thread_cmd(rq, env, sched_set_affinity(env->thread_id, env->flags));
 }
 
 static kstatus_t sched_handle_set_constraints(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
-    bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
-    if (thread) {
-        spin_lock(&rq->lock);
-        sched_entity_t *entity = sched_find_entity_by_thread(thread);
-        if (entity) {
-            entity->constraints = env->constraints;
-        }
-        spin_unlock(&rq->lock);
-    }
-    sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
-    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
-    return K_OK;
+    return sched_finish_thread_cmd(rq, env, sched_set_constraints(env->thread_id, &env->constraints));
 }
 
 static kstatus_t sched_handle_quarantine(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
-    (void)rq;
-    bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
-    if (thread) {
-        sched_quarantine_thread(thread, env->flags);
-    }
-    sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
-    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
-    return K_OK;
+    return sched_finish_thread_cmd(rq, env, sched_quarantine_tid(env->thread_id, env->flags));
 }
 
 static kstatus_t sched_handle_terminate(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
-    (void)rq;
-    bh_thread_t *thread = sched_find_thread_by_id(env->thread_id);
-    if (thread) {
-        sched_mark_thread_terminated(thread);
-    }
-    sched_remote_respond(env, SCHED_COMPLETION_ACK, 0);
-    sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, 0);
-    return K_OK;
+    return sched_finish_thread_cmd(rq, env, sched_terminate_tid(env->thread_id));
+}
+
+/* flags is the CPU the thread should move to. */
+static kstatus_t sched_handle_migrate_prepare(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
+    (void)current_cpu;
+    int rc = sched_migrate_tid(env->thread_id, env->flags);
+    return sched_finish_thread_cmd(rq, env, (rc == K_ERR_IN_PROGRESS) ? 0 : rc);
+}
+
+/* flags is the CPU that has room. */
+static kstatus_t sched_handle_steal_req(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
+    return sched_finish_thread_cmd(rq, env, sched_push_one_thread(current_cpu, env->flags));
 }
 
 static kstatus_t sched_handle_reap(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
@@ -460,36 +321,12 @@ void sched_reschedule(void) {
               sched_handle_terminate(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_REAP) {
               sched_handle_reap(core, rq, &envelope);
+          } else if (envelope.type == SCHED_REMOTE_MIGRATE_ROLLBACK) {
+              sched_handle_migrate_rollback(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_MIGRATE_PREPARE) {
-              bh_thread_t *thread = sched_find_thread_by_id(envelope.thread_id);
-              if (thread) {
-                  sched_migrate_task(thread, envelope.target_cpu);
-              }
-              sched_remote_respond(&envelope, SCHED_COMPLETION_ACK, 0);
-              sched_log_txn(rq, envelope.handle, envelope.thread_id, envelope.migration_epoch, envelope.type, SCHED_COMPLETION_ACK, 0);
+              sched_handle_migrate_prepare(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_STEAL_REQ) {
-              spin_lock(&rq->lock);
-              bh_thread_t *victim = sched_find_steal_candidate(core, envelope.target_cpu);
-              if (victim) {
-                  sched_entity_t *v_entity = sched_find_entity_by_thread(victim);
-                  if (v_entity && v_entity->is_on_runqueue != 0U) {
-                      sched_invariant_on_dequeue(victim);
-                      if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
-                          sched_cfs_dequeue(rq, victim);
-                      } else if (rq->policy == SCHED_POLICY_EDF) {
-                          sched_edf_dequeue(rq, victim);
-                      } else {
-                          list_del(&v_entity->run_node);
-                          list_init(&v_entity->run_node);
-                          sched_ready_bitmap_clear_if_empty(rq, victim->priority);
-                      }
-                      v_entity->is_on_runqueue = 0U;
-                      rq->runnable_count--;
-                  }
-              }
-              spin_unlock(&rq->lock);
-              sched_remote_respond(&envelope, SCHED_COMPLETION_ACK, 0);
-              sched_log_txn(rq, envelope.handle, envelope.thread_id, envelope.migration_epoch, envelope.type, SCHED_COMPLETION_ACK, 0);
+              sched_handle_steal_req(core, rq, &envelope);
           } else {
               sched_remote_respond(&envelope, SCHED_COMPLETION_ACK, 0);
               sched_log_txn(rq, envelope.handle, envelope.thread_id, envelope.migration_epoch, envelope.type, SCHED_COMPLETION_ACK, 0);
@@ -822,24 +659,6 @@ bool sched_read_isolated_snapshot(uint32_t cpu) {
   return __atomic_load_n(&rq->sched_isolated, __ATOMIC_ACQUIRE);
 }
 
-kstatus_t sched_migration_transition(bh_thread_t *thread, sched_migration_state_t expected, sched_migration_state_t next) {
-  if (!thread) return K_ERR_INVALID_ARG;
-  uint32_t state = __atomic_load_n(&thread->migration_state, __ATOMIC_ACQUIRE);
-  if (state != (uint32_t)expected) {
-#if !defined(NDEBUG)
-    kernel_panic("sched_migration_transition failed");
-#else
-    // Production safety fallback: reject transition, quarantine if ambiguous
-    if (expected == SCHED_MIGRATION_ROLLBACK_SENT || next == SCHED_MIGRATION_FAILED) {
-        sched_quarantine_thread(thread, THREAD_FAULT_MIGRATION_ROLLBACK_FAILED);
-    }
-    return K_ERR_BAD_STATE;
-#endif
-  }
-  __atomic_store_n(&thread->migration_state, (uint32_t)next, __ATOMIC_RELEASE);
-  return K_OK;
-}
-
 void sched_remote_cmd_poll_timeouts(void) {
   uint32_t core = sched_current_core_or_panic();
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
@@ -854,197 +673,12 @@ void sched_remote_cmd_poll_timeouts(void) {
     uint32_t state = __atomic_load_n(&cmd->state, __ATOMIC_ACQUIRE);
 
     if (state == SCHED_REMOTE_CMD_ACKED || state == SCHED_REMOTE_CMD_FAILED || state == SCHED_REMOTE_CMD_TIMEOUT) {
-      bh_thread_t *thread = sched_find_thread_by_id(cmd->thread_id);
-      if (thread) {
-        if (thread->sched_generation == cmd->expected_thread_generation &&
-            thread->migration_epoch == cmd->migration_epoch) {
-
-          sched_entity_t *entity = sched_find_entity_by_thread(thread);
-
-          if (cmd->type == SCHED_REMOTE_MIGRATE_RESERVE) {
-            if (state == SCHED_REMOTE_CMD_ACKED) {
-              cmd->target_entity_slot = (uint16_t)cmd->result;
-              cmd->target_entity_generation = 1;
-
-              if (entity) {
-                entity->migration_state = SCHED_MIG_SOURCE_FROZEN;
-                entity->runnable = false;
-                if (entity->run_node.next && entity->run_node.next != &entity->run_node) {
-                  list_del(&entity->run_node);
-                  list_init(&entity->run_node);
-                }
-              }
-              sched_migration_transition(thread, SCHED_MIG_RESERVE_SENT, SCHED_MIG_SOURCE_FROZEN);
-
-              sched_remote_cmd_t *stage_cmd = sched_allocate_outbound_cmd();
-              if (stage_cmd) {
-                stage_cmd->type = SCHED_REMOTE_MIGRATE_STAGE;
-                stage_cmd->source_cpu = core;
-                stage_cmd->target_cpu = thread->migration_target_cpu;
-                stage_cmd->thread_id = thread->thread_id;
-                stage_cmd->expected_thread_generation = thread->sched_generation;
-                stage_cmd->migration_epoch = thread->migration_epoch;
-                stage_cmd->target_entity_slot = cmd->target_entity_slot;
-                stage_cmd->target_entity_generation = cmd->target_entity_generation;
-                if (entity) {
-                  stage_cmd->vruntime = entity->vruntime;
-                  stage_cmd->absolute_deadline = entity->absolute_deadline;
-                  stage_cmd->rt_attr = entity->rt_attr;
-                  stage_cmd->context = entity->context;
-                }
-                stage_cmd->state = SCHED_REMOTE_CMD_PENDING;
-
-                sched_migration_transition(thread, SCHED_MIG_SOURCE_FROZEN, SCHED_MIG_TARGET_PREPARED);
-                if (entity) entity->migration_state = SCHED_MIG_TARGET_PREPARED;
-
-                kstatus_t status = sched_remote_submit(thread->migration_target_cpu, stage_cmd);
-                if (status != K_OK) {
-                  sched_remote_cmd_release(stage_cmd);
-                  if (entity) {
-                    entity->migration_state = SCHED_MIG_NONE;
-                    entity->runnable = true;
-                    sched_enqueue(thread, core);
-                  }
-                  sched_migration_transition(thread, SCHED_MIG_TARGET_PREPARED, SCHED_MIG_FAILED);
-                }
-              } else {
-                if (entity) {
-                  entity->migration_state = SCHED_MIG_NONE;
-                  entity->runnable = true;
-                  sched_enqueue(thread, core);
-                }
-                sched_migration_transition(thread, SCHED_MIG_SOURCE_FROZEN, SCHED_MIG_FAILED);
-              }
-            } else {
-              if (entity) entity->migration_state = SCHED_MIG_NONE;
-              sched_migration_transition(thread, SCHED_MIG_RESERVE_SENT, SCHED_MIG_NONE);
-            }
-          }
-
-          else if (cmd->type == SCHED_REMOTE_MIGRATE_STAGE) {
-            if (state == SCHED_REMOTE_CMD_ACKED) {
-              sched_remote_cmd_t *commit_cmd = sched_allocate_outbound_cmd();
-              if (commit_cmd) {
-                commit_cmd->type = SCHED_REMOTE_MIGRATE_COMMIT_IDENTITY;
-                commit_cmd->source_cpu = core;
-                commit_cmd->target_cpu = thread->migration_target_cpu;
-                commit_cmd->thread_id = thread->thread_id;
-                commit_cmd->expected_thread_generation = thread->sched_generation;
-                commit_cmd->migration_epoch = thread->migration_epoch;
-                commit_cmd->target_entity_slot = cmd->target_entity_slot;
-                commit_cmd->target_entity_generation = cmd->target_entity_generation;
-                commit_cmd->state = SCHED_REMOTE_CMD_PENDING;
-
-                sched_migration_transition(thread, SCHED_MIG_TARGET_PREPARED, SCHED_MIG_OWNER_COMMIT_SENT);
-                if (entity) entity->migration_state = SCHED_MIG_OWNER_COMMIT_SENT;
-
-                kstatus_t status = sched_remote_submit(bh_tid_identity_home_cpu(thread->thread_id), commit_cmd);
-                if (status != K_OK) {
-                  sched_remote_cmd_release(commit_cmd);
-                  if (entity) {
-                    entity->migration_state = SCHED_MIG_NONE;
-                    entity->runnable = true;
-                    sched_enqueue(thread, core);
-                  }
-                  sched_migration_transition(thread, SCHED_MIG_OWNER_COMMIT_SENT, SCHED_MIG_FAILED);
-                }
-              } else {
-                if (entity) {
-                  entity->migration_state = SCHED_MIG_NONE;
-                  entity->runnable = true;
-                  sched_enqueue(thread, core);
-                }
-                sched_migration_transition(thread, SCHED_MIG_TARGET_PREPARED, SCHED_MIG_FAILED);
-              }
-            } else {
-              if (entity) {
-                entity->migration_state = SCHED_MIG_NONE;
-                entity->runnable = true;
-                sched_enqueue(thread, core);
-              }
-              sched_migration_transition(thread, SCHED_MIG_TARGET_PREPARED, SCHED_MIG_NONE);
-            }
-          }
-
-          else if (cmd->type == SCHED_REMOTE_MIGRATE_COMMIT_IDENTITY) {
-            if (state == SCHED_REMOTE_CMD_ACKED) {
-              sched_remote_cmd_t *activate_cmd = sched_allocate_outbound_cmd();
-              if (activate_cmd) {
-                activate_cmd->type = SCHED_REMOTE_MIGRATE_ACTIVATE;
-                activate_cmd->source_cpu = core;
-                activate_cmd->target_cpu = thread->migration_target_cpu;
-                activate_cmd->thread_id = thread->thread_id;
-                activate_cmd->expected_thread_generation = thread->sched_generation;
-                activate_cmd->migration_epoch = thread->migration_epoch;
-                activate_cmd->state = SCHED_REMOTE_CMD_PENDING;
-
-                sched_migration_transition(thread, SCHED_MIG_OWNER_COMMIT_SENT, SCHED_MIG_ACTIVATE_SENT);
-                if (entity) entity->migration_state = SCHED_MIG_ACTIVATE_SENT;
-
-                kstatus_t status = sched_remote_submit(thread->migration_target_cpu, activate_cmd);
-                if (status != K_OK) {
-                  sched_remote_cmd_release(activate_cmd);
-                  sched_quarantine_thread(thread, THREAD_FAULT_MIGRATION_ROLLBACK_FAILED);
-                  sched_migration_transition(thread, SCHED_MIG_ACTIVATE_SENT, SCHED_MIG_FAILED);
-                }
-              } else {
-                sched_quarantine_thread(thread, THREAD_FAULT_MIGRATION_ROLLBACK_FAILED);
-                sched_migration_transition(thread, SCHED_MIG_OWNER_COMMIT_SENT, SCHED_MIG_FAILED);
-              }
-            } else {
-              if (entity) {
-                entity->migration_state = SCHED_MIG_NONE;
-                entity->runnable = true;
-                sched_enqueue(thread, core);
-              }
-              sched_migration_transition(thread, SCHED_MIG_OWNER_COMMIT_SENT, SCHED_MIG_NONE);
-            }
-          }
-
-          else if (cmd->type == SCHED_REMOTE_MIGRATE_ACTIVATE) {
-            if (state == SCHED_REMOTE_CMD_ACKED) {
-              if (entity) {
-                sched_free_entity(core, entity);
-              }
-              sched_migration_transition(thread, SCHED_MIG_ACTIVATE_SENT, SCHED_MIG_NONE);
-            } else {
-              sched_remote_cmd_t *query_cmd = sched_allocate_outbound_cmd();
-              if (query_cmd) {
-                query_cmd->type = SCHED_REMOTE_QUERY_STATE;
-                query_cmd->source_cpu = core;
-                query_cmd->target_cpu = thread->migration_target_cpu;
-                query_cmd->thread_id = thread->thread_id;
-                query_cmd->expected_thread_generation = thread->sched_generation;
-                query_cmd->migration_epoch = thread->migration_epoch;
-                query_cmd->state = SCHED_REMOTE_CMD_PENDING;
-
-                sched_migration_transition(thread, SCHED_MIG_ACTIVATE_SENT, SCHED_MIG_RECONCILING);
-                sched_remote_submit(thread->migration_target_cpu, query_cmd);
-              } else {
-                sched_quarantine_thread(thread, THREAD_FAULT_MIGRATION_ROLLBACK_FAILED);
-                sched_migration_transition(thread, SCHED_MIG_ACTIVATE_SENT, SCHED_MIG_FAILED);
-              }
-            }
-          }
-
-          else if (cmd->type == SCHED_REMOTE_QUERY_STATE) {
-            if (state == SCHED_REMOTE_CMD_ACKED && cmd->result == 1) {
-              if (entity) {
-                sched_free_entity(core, entity);
-              }
-              sched_migration_transition(thread, SCHED_MIG_RECONCILING, SCHED_MIG_NONE);
-            } else {
-              sched_quarantine_thread(thread, THREAD_FAULT_MIGRATION_ROLLBACK_FAILED);
-              sched_migration_transition(thread, SCHED_MIG_RECONCILING, SCHED_MIG_FAILED);
-            }
-          }
-        }
+      if (sched_migration_advance(rq, cmd, state)) {
+        sched_remote_cmd_release(cmd);
       }
-      sched_remote_cmd_release(cmd);
     }
   }
 }
-
 kstatus_t sched_cmd_ring_init(sched_cmd_ring_t *q, sched_cmd_slot_t *slots, uint32_t capacity) {
     if (!q || !slots || capacity < 2 || capacity >= (1U << 31) ||
         (capacity & (capacity - 1U)) != 0U) {

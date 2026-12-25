@@ -20,7 +20,7 @@ The runtime behavior and SMP capability differ based on the target architecture 
 | Arch    | Board           | Runner                | SMP Supported | Notes                                      |
 | ------- | --------------- | --------------------- | ------------- | ------------------------------------------ |
 | x86_64  | qemu-virt       | `qemu-system-x86_64`  | ❌           | INIT/SIPI not implemented; one CPU runs.   |
-| arm64   | virt            | `qemu-system-aarch64` | ⚠️           | Four CPUs run kernel threads; no migration.|
+| arm64   | virt            | `qemu-system-aarch64` | ⚠️           | Four CPUs; user threads on boot CPU only.  |
 | riscv64 | virt            | `qemu-system-riscv64` | ❌           | SBI HSM start not wired; one CPU runs.     |
 | arm32   | virt            | `qemu-system-arm`     | ❌           | Secondary CPU start not implemented.       |
 | arm32   | avh-corstone310 | `VHT_Corstone_SSE-310`| ❌           | Cortex-M single-core board. No SMP support.|

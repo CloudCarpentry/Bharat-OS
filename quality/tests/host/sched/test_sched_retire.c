@@ -61,6 +61,8 @@ sched_entity_t *sched_find_entity_by_thread(const bh_thread_t *t) {
   return (slot->in_use && slot->entity.tid == t->thread_id) ? &slot->entity : NULL;
 }
 
+bool sched_entity_is_moving(const sched_entity_t *entity) { (void)entity; return false; }
+
 sched_remote_cmd_t *sched_allocate_outbound_cmd(void) { return g_cmd_available ? &g_cmd : NULL; }
 void sched_remote_cmd_release(sched_remote_cmd_t *cmd) { (void)cmd; }
 kstatus_t sched_remote_submit(uint32_t target, const sched_remote_cmd_t *cmd) {

@@ -97,6 +97,12 @@ int sched_mark_thread_terminated(bh_thread_t *thread) {
   if (!thread) {
     return -1;
   }
+  /* Checked before the owner, which the home CPU changes in the middle of a move. */
+  if (sched_entity_is_moving(sched_find_entity_by_tid_local(sched_local_rq(), thread->thread_id))) {
+    /* The target CPU ends it on arrival. */
+    __atomic_store_n(&thread->terminate_pending, true, __ATOMIC_RELEASE);
+    return 0;
+  }
   uint32_t current_core = sched_current_core_or_panic();
   if (__atomic_load_n(&thread->owner_cpu, __ATOMIC_ACQUIRE) != current_core) {
       kernel_panic("sched_mark_thread_terminated: executing on non-owner CPU");
