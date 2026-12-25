@@ -318,6 +318,11 @@ int cap_table_grant(capability_table_t* table,
                     cap_rights_mask_t rights,
                     uint32_t* out_cap_id);
 
+/* The same with a scope, which for CAP_TYPE_MEMORY is the length in bytes. */
+int cap_table_grant_scoped(capability_table_t *table, cap_type_t type, uint64_t object_ref,
+                           uint32_t scope_id, cap_rights_mask_t rights,
+                           uint32_t *out_cap_id);
+
 /*@
   requires table != \null;
   requires \valid_read(table);

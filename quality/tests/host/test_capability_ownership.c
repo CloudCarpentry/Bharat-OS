@@ -14,6 +14,11 @@
 #include "../../kernel/include/hal/hal_timer.h"
 #include "../../kernel/include/ipc/mk_proto.h"
 #include "../../kernel/include/time/ktime.h"
+#include "../../kernel/include/mm.h"
+#include "../../kernel/include/mm/memory_object.h"
+#include "../../kernel/include/mm/pmm.h"
+#include "../../kernel/include/syscall/usercopy.h"
+#include <bharat/uapi/system/memory.h>
 #include "../../lib/cap/include/bharat/cap/cap_authz.h"
 #include "../../lib/cap/include/bharat/cap/cap_validate.h"
 
@@ -620,6 +625,109 @@ static void test_destroy_keeps_descendants_revocable(void) {
     assert(in_use(0) == 0 && in_use(1) == 0);
 }
 
+// One block of physical memory. Everything else has no page structure.
+#define OBJECT_BASE 0x80000U
+static page_t g_object_page;
+static uint32_t g_object_order;
+static uint32_t g_object_frees;
+static bool g_copyout_fails;
+
+page_t *phys_to_page(phys_addr_t physical) {
+    return physical == OBJECT_BASE ? &g_object_page : NULL;
+}
+
+int pmm_alloc_pages_ex(uint32_t order, pmm_zone_t zone, alloc_class_t cls, uint32_t flags,
+                       pmm_block_t *out) {
+    (void)zone;
+    (void)cls;
+    assert((flags & PMM_ALLOC_ZERO) != 0U);
+    assert(g_object_page.ref_count.value == 0U);
+    g_object_order = order;
+    g_object_page.ref_count.value = 1U;
+    out->phys_addr = OBJECT_BASE;
+    return 0;
+}
+
+int pmm_ref_get(uint64_t physical) {
+    assert(physical == OBJECT_BASE && g_object_page.ref_count.value != 0U);
+    g_object_page.ref_count.value++;
+    return 0;
+}
+
+void mm_free_page(phys_addr_t physical) {
+    assert(physical == OBJECT_BASE && g_object_page.ref_count.value != 0U);
+    if (--g_object_page.ref_count.value == 0U) {
+        g_object_page.flags = 0U;
+        g_object_frees++;
+    }
+}
+
+bh_status_t bh_copy_from_user(void *dst, const void *src, size_t size) {
+    memcpy(dst, src, size);
+    return BH_OK;
+}
+
+bh_status_t bh_copy_to_user(void *dst, const void *src, size_t size) {
+    if (g_copyout_fails) return BH_ERR_FAULT;
+    memcpy(dst, src, size);
+    return BH_OK;
+}
+
+static kstatus_t create_memory(uint64_t length, uint32_t *cap) {
+    bh_memory_request_t request = {.version = BH_MEMORY_ABI_VERSION,
+                                   .struct_size = sizeof(request), .length = length};
+    bh_memory_result_t result = {0};
+    kstatus_t status = bh_memory_object_create(&g_mock_cap_tables[g_current_cpu_id],
+                                               (uintptr_t)&request, (uintptr_t)&result);
+    *cap = result.memory_cap;
+    return status;
+}
+
+// Memory of a program is freed with the last capability to it, wherever that is
+static void test_memory_lives_as_long_as_its_capabilities(void) {
+    printf("Running lifetime of program memory...\n");
+    setup_host_test_environment();
+    g_object_frees = 0;
+    uint32_t cap = 0;
+
+    assert(create_memory(0U, &cap) == K_ERR_INVALID_ARG);
+    assert(create_memory(PAGE_SIZE + 1U, &cap) == K_ERR_ALIGNMENT);
+    assert(create_memory(BH_MEMORY_MAX_LENGTH + PAGE_SIZE, &cap) == K_ERR_INVALID_ARG);
+    g_copyout_fails = true;
+    assert(create_memory(PAGE_SIZE, &cap) == K_ERR_FAULT);
+    g_copyout_fails = false;
+    assert(g_object_frees == 1U && in_use(0) == 0);
+
+    assert(create_memory(3U * PAGE_SIZE, &cap) == K_OK);
+    assert(g_object_order == 2U && g_object_page.ref_count.value == 1U);
+    capability_entry_t entry;
+    assert(cap_table_lookup(&g_mock_cap_tables[0], cap, CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP,
+                            &entry) == 0);
+    assert(entry.scope_id == 3U * PAGE_SIZE); // not the whole block
+    uint32_t on1 = share(0, 1, cap);
+    assert(g_object_page.ref_count.value == 2U);
+    assert(revoke_on(1, on1) == 0);
+    assert(g_object_page.ref_count.value == 1U);
+    (void)share(0, 1, cap);
+    assert(revoke_on(0, cap) == 0);
+    assert(g_object_frees == 2U && in_use(1) == 0);
+
+    // The program that made it may end first
+    g_current_cpu_id = 0;
+    capability_table_t *program = cap_table_create();
+    bh_memory_request_t request = {.version = BH_MEMORY_ABI_VERSION,
+                                   .struct_size = sizeof(request), .length = PAGE_SIZE};
+    bh_memory_result_t made = {0};
+    assert(program != NULL);
+    assert(bh_memory_object_create(program, (uintptr_t)&request, (uintptr_t)&made) == K_OK);
+    assert(cap_table_delegate(program, &g_mock_cap_tables[0], made.memory_cap,
+                              CAP_RIGHT_MEMORY_MAP, &cap) == 0);
+    cap_table_destroy(program);
+    assert(g_object_frees == 2U && g_object_page.ref_count.value == 1U);
+    assert(revoke_on(0, cap) == 0);
+    assert(g_object_frees == 3U);
+}
+
 // 4. Source commit failure & Transactional Rollback Guarantee
 void test_level5_rollback_guarantee(void) {
     printf("Running Test Level 5.4: Transactional Rollback Guarantee...\n");
@@ -738,6 +846,7 @@ int main(void) {
     test_pinned_copy_is_not_reused();
     test_cross_core_refusals();
     test_destroy_keeps_descendants_revocable();
+    test_memory_lives_as_long_as_its_capabilities();
     test_cap_deep_delegation_chain();
     test_cap_wide_delegation_tree();
 

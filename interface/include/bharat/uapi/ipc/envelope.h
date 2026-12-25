@@ -29,6 +29,10 @@ enum {
     BH_IPC_ENVELOPE_F_DELIVERY_GENERATION   = (1ULL << 9),
 };
 
+/* Values of authority_object_type that a service may ask for */
+#define BH_IPC_AUTHORITY_TYPE_ENDPOINT 1U
+#define BH_IPC_AUTHORITY_TYPE_MEMORY 2U
+
 typedef struct bh_ipc_receive_envelope_v1 {
     uint32_t version;                  /* offset 0 */
     uint32_t struct_size;              /* offset 4 */

@@ -1,5 +1,6 @@
 #include "cap_policy.h"
 #include <bharat/uapi/capability/rights.h>
+#include <bharat/uapi/ipc/envelope.h>
 
 /* The public and kernel headers name the same bits: a mismatch grants or
  * demands a different right than the caller asked for. */
@@ -31,6 +32,9 @@ ASSERT_UAPI_RIGHT(HMEM_QUERY);
 ASSERT_UAPI_RIGHT(HMEM_DESTROY);
 
 #undef ASSERT_UAPI_RIGHT
+
+_Static_assert(BH_IPC_AUTHORITY_TYPE_ENDPOINT == CAP_TYPE_ENDPOINT, "public endpoint type");
+_Static_assert(BH_IPC_AUTHORITY_TYPE_MEMORY == CAP_TYPE_MEMORY, "public memory type");
 
 static const cap_rights_mask_t k_cap_valid_rights_endpoint = (CAP_RIGHT_ENDPOINT_SEND | CAP_RIGHT_ENDPOINT_RECEIVE | CAP_RIGHT_DELEGATE);
 static const cap_rights_mask_t k_cap_valid_rights_memory = (CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_MEMORY_SHARE | CAP_RIGHT_DELEGATE);

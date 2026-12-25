@@ -159,7 +159,7 @@ static void cap_node_free(const bh_cap_locator_t *node) {
     bh_id_allocator_free(&table->id_allocator, node->slot);
     spin_unlock(&table->lock);
 
-    cap_endpoint_ref_release(type, object_ref, rights);
+    cap_object_ref_release(type, object_ref, rights);
 }
 
 kstatus_t cap_tree_free(const bh_cap_locator_t *root) {

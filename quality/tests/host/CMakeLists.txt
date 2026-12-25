@@ -189,6 +189,8 @@ add_executable(test_capability_ownership
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_revoke.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/memory_object.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_mpsc_ring.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_endpoint.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_transaction.c

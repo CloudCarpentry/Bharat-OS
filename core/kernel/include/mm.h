@@ -64,6 +64,7 @@ typedef struct {
 #define PAGE_FLAG_RESERVED (1 << 0)
 #define PAGE_FLAG_KERNEL (1 << 1)
 #define PAGE_FLAG_USER (1 << 2)
+#define PAGE_FLAG_MEMORY_OBJECT (1U << 31) /* freed by mm/memory_object.h */
 
 // Initialize physical memory allocator natively using normalized boot_info
 struct boot_info;

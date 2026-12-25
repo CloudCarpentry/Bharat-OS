@@ -1,6 +1,14 @@
 #include "cap_internal.h"
 #include "capability/cap_access.h"
 
+void __attribute__((weak)) bh_memory_object_acquire(uint64_t physical_base) {
+    (void)physical_base;
+}
+
+void __attribute__((weak)) bh_memory_object_release(uint64_t physical_base) {
+    (void)physical_base;
+}
+
 int __attribute__((weak)) ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref) {
     (void)endpoint_obj_ref;
     return 0;
@@ -230,7 +238,7 @@ void cap_table_destroy(capability_table_t* table) {
     for (size_t i = 0U; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
         capability_entry_t *e = &table->entries[i];
         if (e->in_use != 0U && e->state == CAP_STATE_LIVE) {
-            cap_endpoint_ref_release(e->type, e->object_ref, e->rights);
+            cap_object_ref_release(e->type, e->object_ref, e->rights);
             e->state = CAP_STATE_FREE;
             e->in_use = 0U;
         }
@@ -246,6 +254,12 @@ int cap_table_grant(capability_table_t* table,
                     uint64_t object_ref,
                     uint64_t rights,
                     uint32_t* out_cap_id) {
+    return cap_table_grant_scoped(table, type, object_ref, 0U, rights, out_cap_id);
+}
+
+int cap_table_grant_scoped(capability_table_t *table, cap_type_t type, uint64_t object_ref,
+                           uint32_t scope_id, cap_rights_mask_t rights,
+                           uint32_t *out_cap_id) {
     if (!BHARAT_PTR_NON_NULL(table) || type == CAP_TYPE_NONE) {
         return -1;
     }
@@ -269,7 +283,7 @@ int cap_table_grant(capability_table_t* table,
             e->object_ref = object_ref;
             e->flags = 0U;
             e->active_pins = 0U;
-            e->scope_id = 0U;
+            e->scope_id = scope_id;
             e->parent = cap_locator_null();
             e->first_child = cap_locator_null();
             e->next_sibling = cap_locator_null();
@@ -293,7 +307,7 @@ int cap_table_grant(capability_table_t* table,
     spin_unlock(&table->lock);
 
     if (ret == 0) {
-        cap_endpoint_ref_acquire(type, object_ref, rights);
+        cap_object_ref_acquire(type, object_ref, rights);
         if (out_cap_id) {
             *out_cap_id = found_id;
         }
@@ -450,7 +464,7 @@ static int cap_table_delegate_local(capability_table_t* src,
     cap_unlock_two_tables(src, dst);
 
     if (ret == 0) {
-        cap_endpoint_ref_acquire(acquired_type, acquired_obj_ref, delegated_rights);
+        cap_object_ref_acquire(acquired_type, acquired_obj_ref, delegated_rights);
     }
 
     return ret;

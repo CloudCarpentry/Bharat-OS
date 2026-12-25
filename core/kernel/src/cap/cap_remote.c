@@ -242,7 +242,7 @@ static kstatus_t cap_install_here(const cap_remote_request_t *request,
                                  (uint32_t)entry->revocation_epoch);
     spin_unlock(&table->lock);
 
-    cap_endpoint_ref_acquire(type, request->object_ref, request->rights);
+    cap_object_ref_acquire(type, request->object_ref, request->rights);
     return K_OK;
 }
 

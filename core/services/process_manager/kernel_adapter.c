@@ -1,5 +1,6 @@
 #include "process_manager.h"
 #include <bharat/runtime/runtime.h>
+#include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <bharat/uapi/syscall_args.h>
 
@@ -55,6 +56,12 @@ static bharat_status_t native_image(void *ctx, bh_pm_kernel_process_t *proc,
 
 static bharat_status_t native_start(void *ctx, bh_pm_kernel_process_t *proc) {
     (void)ctx;
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    if (startup && startup->bootstrap.namesvc_endpoint != 0) {
+        int status = invoke(proc->cap, BH_PROCESS_OP_BIND_NAMESVC,
+            (const void *)(uintptr_t)startup->bootstrap.namesvc_endpoint, NULL);
+        if (status != BHARAT_IPC_STATUS_OK) return status;
+    }
     return invoke(proc->cap, BH_PROCESS_OP_START,
                   (const void *)(uintptr_t)proc->event_send_cap,
                   (void *)(uintptr_t)proc->service_id);

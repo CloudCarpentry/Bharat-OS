@@ -101,6 +101,8 @@ int ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_acquire_recv_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_release_send_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_release_recv_cap(uint64_t endpoint_obj_ref);
+/* K_OK while a receive capability to it exists, on whichever CPU. */
+kstatus_t ipc_endpoint_probe(uint64_t endpoint_obj_ref);
 int ipc_endpoint_owner_close(capability_table_t *table, uint32_t cap_id);
 int ipc_endpoint_cancel_waiter(uint64_t endpoint_obj_ref, bh_thread_t *thread, int cancel_reason);
 void ipc_endpoint_cancel_all_for_thread(bh_thread_t *thread, int cancel_reason);

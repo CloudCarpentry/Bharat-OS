@@ -16,6 +16,9 @@
  * keep it. A program may place itself within the CPUs and the priority that its launcher
  * gave it. */
 #define BH_PROCESS_OP_PLACE 9U
+/* Before START: gives the program arg0, an endpoint capability of the caller, as the
+ * bootstrap.namesvc_endpoint of its startup information. */
+#define BH_PROCESS_OP_BIND_NAMESVC 10U
 /* LAUNCH gives the first. Where CPUs are partitioned, system programs run on the first
  * CPU, tasks on the real-time CPUs, and background work also on best-effort CPUs. */
 #define BH_PROCESS_PRIORITY_SYSTEM 24U

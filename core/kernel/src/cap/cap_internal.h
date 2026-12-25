@@ -67,13 +67,16 @@ kstatus_t cap_remote_revoke(const bh_cap_locator_t *root);
 bool cap_remote_cpu_ready(uint32_t core);
 bool cap_type_can_cross_cores(cap_type_t type);
 
-/* Weak hooks for endpoint capability reference tracking when linked with IPC */
+/* Weak hooks for objects that live as long as a capability to them does */
+void bh_memory_object_acquire(uint64_t physical_base);
+void bh_memory_object_release(uint64_t physical_base);
 int ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_acquire_recv_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_release_send_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_release_recv_cap(uint64_t endpoint_obj_ref);
 
-static inline void cap_endpoint_ref_acquire(cap_type_t type, uint64_t object_ref, cap_rights_mask_t rights) {
+static inline void cap_object_ref_acquire(cap_type_t type, uint64_t object_ref, cap_rights_mask_t rights) {
+    if (type == CAP_TYPE_MEMORY) bh_memory_object_acquire(object_ref);
     if (type != CAP_TYPE_ENDPOINT) return;
     if ((rights & CAP_RIGHT_ENDPOINT_SEND) != 0U) {
         (void)ipc_endpoint_acquire_send_cap(object_ref);
@@ -83,7 +86,8 @@ static inline void cap_endpoint_ref_acquire(cap_type_t type, uint64_t object_ref
     }
 }
 
-static inline void cap_endpoint_ref_release(cap_type_t type, uint64_t object_ref, cap_rights_mask_t rights) {
+static inline void cap_object_ref_release(cap_type_t type, uint64_t object_ref, cap_rights_mask_t rights) {
+    if (type == CAP_TYPE_MEMORY) bh_memory_object_release(object_ref);
     if (type != CAP_TYPE_ENDPOINT) return;
     if ((rights & CAP_RIGHT_ENDPOINT_SEND) != 0U) {
         (void)ipc_endpoint_release_send_cap(object_ref);

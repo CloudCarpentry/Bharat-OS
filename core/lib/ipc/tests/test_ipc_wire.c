@@ -440,6 +440,25 @@ int main(void) {
     assert(((const bharat_ipc_msg_header_t *)g_last_sent.bytes)->flags == 0U);
     assert(bharat_ipc_send_ex(1, &hdr, &req_val, 0) == BHARAT_IPC_STATUS_ERR_UNSUPPORTED);
 
+    // A call can give away another kind of capability, with exactly the rights asked for
+    clear_state();
+    hdr = mk_hdr(55, 4);
+    hdr.capability_transfer = 77;
+    queue_rx(wire_buf, sizeof(reply_hdr) + sizeof(rep_val));
+    st = bharat_ipc_call_cap_ex(1, &hdr, &req_val, BH_CAP_RIGHT_MEMORY_MAP, &output, &out_val,
+                                sizeof(out_val), 50);
+    assert(st == BHARAT_IPC_STATUS_OK && g_last_sent_cap == 77);
+    assert(g_last_sent_cap_rights == BH_CAP_RIGHT_MEMORY_MAP);
+
+    // A sender cannot fill the receiver's table with capabilities on malformed messages
+    clear_state();
+    bh_ipc_receive_envelope_v1_t refused = {0};
+    queue_rx(wire_buf, 4);
+    g_pending_cap = 88;
+    st = bharat_ipc_recv_envelope_ex(1, &output, &out_val, sizeof(out_val), 0, &refused);
+    assert(st == BHARAT_IPC_STATUS_ERR_DECODE);
+    assert(g_close_count == 1 && refused.authority_cap == 0U);
+
     printf("All IPC wire format tests passed!\n");
     return 0;
 }

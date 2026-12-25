@@ -43,8 +43,9 @@ typedef struct {
 
     bharat_status_t (*space_destroy)(void *ctx, bh_vm_kernel_space_ref_t space_ref);
 
+    /* memory_cap names the memory to map. The mapping ends when it is revoked. */
     bharat_status_t (*map)(void *ctx, bh_vm_kernel_space_ref_t space_ref,
-                   const bh_vm_map_request_v1_t *req);
+                   const bh_vm_map_request_v1_t *req, uint32_t memory_cap);
 
     bharat_status_t (*unmap)(void *ctx, bh_vm_kernel_space_ref_t space_ref,
                      uint64_t vaddr, uint64_t length);
@@ -55,6 +56,11 @@ typedef struct {
 
     bharat_status_t (*query)(void *ctx, bh_vm_kernel_space_ref_t space_ref,
                      uint64_t vaddr, bh_vm_kernel_query_result_t *out_res);
+
+    /* Whether the client that sent this endpoint capability still exists. */
+    bool (*lease_alive)(void *ctx, uint32_t lease_cap);
+
+    void (*release_cap)(void *ctx, uint32_t cap);
 } bh_vm_authority_ops_t;
 
 // v1 Region Service Record
@@ -68,6 +74,7 @@ typedef struct {
     uint64_t protection;
     uint64_t memory_type;
     uint32_t state; // bh_vm_region_state_v1_t
+    uint32_t memory_cap; // kept as long as the region
     bool in_use;
 } bh_vm_region_v1_t;
 
@@ -77,14 +84,28 @@ typedef struct {
     uint64_t kernel_space_id;
     uint32_t memory_profile;
     uint32_t timing_class;
+    uint64_t owner_process; // kernel-attested identity of the client that created it
+    uint32_t lease_cap;     // SEND capability to an endpoint of that client
     bool in_use;
 } bh_vm_space_v1_t;
 
 // Global interfaces
 void vm_manager_init(void);
+/* Every space holds two kernel capabilities and every region one. The kernel gives a
+ * process 64, of which some serve the service itself. */
+#define BH_VM_MAX_HELD_CAPS 48U
+#define BH_VM_MAX_HELD_CAPS_PER_CLIENT 16U
+
 void vm_manager_loop(bharat_ipc_endpoint_t endpoint);
-/* Consumes one legacy unauthenticated request; never authorizes or replies. */
+/* Receives one request, serves it for the process that the kernel says sent it, and
+ * replies. Returns the status of the request, or of the receive if there was none.
+ *
+ * A client can use only the spaces that it created. CREATE needs a SEND capability to
+ * an endpoint of the client: when that endpoint closes, at the latest when the client
+ * ends, its spaces are ended. MAP needs the capability to the memory. */
 bharat_status_t bh_vm_manager_poll_once(bharat_ipc_endpoint_t endpoint);
+/* Ends the spaces of clients that are gone. */
+void bh_vm_manager_sweep(void);
 bharat_status_t vm_manager_handle_map(const vm_req_map_t *req, vm_resp_map_t *resp);
 bharat_status_t vm_manager_handle_unmap(const vm_req_unmap_t *req, vm_resp_unmap_t *resp);
 bharat_status_t vm_manager_handle_protect(const vm_req_protect_t *req, vm_resp_protect_t *resp);
@@ -106,6 +127,7 @@ int bh_vm_get_active_regions_count(void);
 bharat_status_t bh_vm_handle_create_space_v1(const bh_vm_create_space_request_v1_t *req, bh_vm_create_space_response_v1_t *resp);
 bharat_status_t bh_vm_handle_destroy_space_v1(const bh_vm_destroy_space_request_v1_t *req, bh_vm_destroy_space_response_v1_t *resp);
 bharat_status_t bh_vm_handle_map_v1(const bh_vm_map_request_v1_t *req, bh_vm_map_response_v1_t *resp);
+bharat_status_t bh_vm_handle_map_with_cap_v1(const bh_vm_map_request_v1_t *req, bh_vm_map_response_v1_t *resp, uint32_t memory_cap);
 bharat_status_t bh_vm_handle_unmap_v1(const bh_vm_unmap_request_v1_t *req, bh_vm_unmap_response_v1_t *resp);
 bharat_status_t bh_vm_handle_protect_v1(const bh_vm_protect_request_v1_t *req, bh_vm_protect_response_v1_t *resp);
 bharat_status_t bh_vm_handle_query_v1(const bh_vm_query_request_v1_t *req, bh_vm_query_response_v1_t *resp);

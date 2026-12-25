@@ -13,11 +13,14 @@
 #include "mm/prot_domain.h"
 #include "mm/vm_mapping.h"
 #include "mm/vm_cap_dispatch.h"
+#include "mm/memory_object.h"
 #include <bharat/uapi/system/vmm.h>
+#include <bharat/uapi/system/memory.h>
 #include "lib/base/string.h"
 #include "slab.h"
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
+#include <bharat/uapi/syscall_args.h>
 
 extern boot_info_t *g_boot_info;
 extern void generic_user_init_trampoline(void *arg);
@@ -41,6 +44,16 @@ static kstatus_t grant_endpoint(capability_table_t *source, uint32_t source_cap,
         return K_ERR_CAP_DENIED;
     return cap_table_delegate(source, target, source_cap, rights, out) == 0
         ? K_OK : K_ERR_NO_RESOURCES;
+}
+
+/* The startup information in the memory of a program that has not started. */
+static bharat_user_startup_t *startup_of(const bh_process_t *child) {
+    uintptr_t physical = 0;
+    uint32_t prot = 0;
+    if (prot_domain_query_region(child->addr_space->prot_domain,
+                                 child->main_thread->first_user_entry.arg0,
+                                 &physical, &prot) != K_OK) return NULL;
+    return physmap_phys_to_virt(physical);
 }
 
 /* For a program whose main thread has not started. */
@@ -86,14 +99,24 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
             return ipc_endpoint_cancel_waiter(dispatch_cap.object_ref, target, IPC_ERR_CANCELLED) == IPC_OK
                 ? K_OK : K_ERR_NOT_FOUND;
         }
+        if (opcode == BH_ENDPOINT_OP_PROBE) return ipc_endpoint_probe(dispatch_cap.object_ref);
         return K_ERR_UNSUPPORTED;
+    }
+    if (dispatch_cap.type == CAP_TYPE_MEMORY) {
+        if (opcode != BH_CAP_OP_CLOSE) return K_ERR_UNSUPPORTED;
+        return cap_table_revoke(parent_table, (uint32_t)cap_id) == 0 ? K_OK : K_ERR_BAD_STATE;
+    }
+    if (dispatch_cap.type == CAP_TYPE_PROCESS && opcode == BH_MEMORY_OP_CREATE) {
+        if (dispatch_cap.object_ref != (uint64_t)(uintptr_t)parent) return K_ERR_CAP_OWNERSHIP;
+        if ((dispatch_cap.rights & CAP_RIGHT_RESOURCE_ALLOC) == 0U) return K_ERR_CAP_DENIED;
+        return bh_memory_object_create(parent_table, arg0, arg1);
     }
     if (dispatch_cap.type == CAP_TYPE_VM_SPACE ||
         (dispatch_cap.type == CAP_TYPE_PROCESS && opcode == BH_VM_OP_CREATE))
         return vm_space_cap_invoke(cap_id, opcode, arg0, arg1);
     if (dispatch_cap.type == CAP_TYPE_PROCESS &&
         ((opcode >= BH_PROCESS_OP_START && opcode <= BH_PROCESS_OP_TERMINATE) ||
-         opcode == BH_PROCESS_OP_PLACE)) {
+         opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {
         bh_process_object_t object;
         kstatus_t status = cap_lookup_process(parent_table, cap_id, CAP_RIGHT_PROCESS_MANAGE, &object);
         if (status != K_OK) return status;
@@ -123,9 +146,25 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
                 .process_cap = cap_id};
             return bh_status_to_kstatus(bh_copy_to_user((void *)arg1, &result, sizeof(result)));
         }
-        if (opcode == BH_PROCESS_OP_START) {
+        if (opcode == BH_PROCESS_OP_START || opcode == BH_PROCESS_OP_BIND_NAMESVC) {
             if (!child->main_thread || child->main_thread->owner_state != THREAD_OWNER_NONE)
                 return K_ERR_BAD_STATE;
+        }
+        if (opcode == BH_PROCESS_OP_BIND_NAMESVC) {
+            uint32_t namesvc_send = 0;
+            if (arg0 > UINT32_MAX) return K_ERR_CAP_INVALID;
+            status = grant_endpoint(parent_table, (uint32_t)arg0, CAP_RIGHT_ENDPOINT_SEND,
+                child->security_sandbox_ctx, CAP_RIGHT_ENDPOINT_SEND, &namesvc_send);
+            if (status != K_OK) return status;
+            bharat_user_startup_t *startup = startup_of(child);
+            if (!startup) {
+                (void)cap_table_revoke(child->security_sandbox_ctx, namesvc_send);
+                return K_ERR_VM_UNMAPPED;
+            }
+            startup->bootstrap.namesvc_endpoint = namesvc_send;
+            return K_OK;
+        }
+        if (opcode == BH_PROCESS_OP_START) {
             if (arg0 != 0) {
                 /* Without this endpoint nobody would hear from the child, so do not
                  * start it. */
@@ -133,15 +172,10 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
                 status = grant_endpoint(parent_table, (uint32_t)arg0, CAP_RIGHT_ENDPOINT_SEND,
                     child->security_sandbox_ctx, CAP_RIGHT_ENDPOINT_SEND, &child_cap);
                 if (status != K_OK) return status;
-                uintptr_t startup_phys = 0;
-                uint32_t prot = 0;
-                status = prot_domain_query_region(child->addr_space->prot_domain,
-                    child->main_thread->first_user_entry.arg0, &startup_phys, &prot);
-                bharat_user_startup_t *startup =
-                    status == K_OK ? physmap_phys_to_virt(startup_phys) : NULL;
+                bharat_user_startup_t *startup = startup_of(child);
                 if (!startup) {
                     (void)cap_table_revoke(child->security_sandbox_ctx, child_cap);
-                    return status != K_OK ? status : K_ERR_VM_UNMAPPED;
+                    return K_ERR_VM_UNMAPPED;
                 }
                 startup->bootstrap.system_control_endpoint = child_cap;
                 if (arg1 != 0) startup->bootstrap.flags = (uint32_t)arg1;
@@ -381,7 +415,9 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         uint32_t namesvc_send = 0;
         status = grant_endpoint(parent_table, req.namesvc_cap,
             CAP_RIGHT_ENDPOINT_SEND | CAP_RIGHT_DELEGATE, child_table,
-            CAP_RIGHT_ENDPOINT_SEND, &namesvc_send);
+            /* A program that launches others passes it on to them */
+            req.delegate_launch ? CAP_RIGHT_ENDPOINT_SEND | CAP_RIGHT_DELEGATE
+                                : CAP_RIGHT_ENDPOINT_SEND, &namesvc_send);
         if (status != K_OK) goto fail;
         startup->bootstrap.namesvc_endpoint = namesvc_send;
     } else {

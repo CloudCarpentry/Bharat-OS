@@ -179,6 +179,16 @@ int ipc_endpoint_acquire_recv_cap(uint64_t endpoint_obj_ref) {
     return IPC_OK;
 }
 
+kstatus_t ipc_endpoint_probe(uint64_t endpoint_obj_ref) {
+    ipc_endpoint_t *ep = endpoint_by_ref(endpoint_obj_ref);
+    if (!ep) return K_ERR_NOT_FOUND;
+    spin_lock(&ep->lock);
+    bool open = ep->in_use != 0U && ep->state == IPC_ENDPOINT_STATE_READY &&
+                ep->recv_cap_refs != 0U;
+    spin_unlock(&ep->lock);
+    return open ? K_OK : K_ERR_NOT_FOUND;
+}
+
 int ipc_endpoint_release_send_cap(uint64_t endpoint_obj_ref) {
     ipc_endpoint_t *ep = endpoint_by_ref(endpoint_obj_ref);
     if (!ep) return IPC_ERR_INVALID;
