@@ -461,6 +461,45 @@ static void test_revoke_leaves_relatives_alone(void) {
     assert(!usable(0, child) && usable(0, parent) && usable(0, uncle) && usable(0, root));
 }
 
+// A revoke asks other cores only if something of the subtree left this one. The entry
+// that did may be anywhere in it, and the share may have timed out.
+static void test_revoke_finds_the_one_share_that_left(void) {
+    printf("Running revoke of trees with one share...\n");
+    enum { TREE = 7 };
+    static const uint32_t parent_of[TREE] = {0, 0, 0, 1, 1, 2, 5};
+    for (uint32_t sharer = 0; sharer <= TREE; ++sharer) {
+        for (uint32_t lost = 0; lost < 2; ++lost) {
+            setup_host_test_environment();
+            uint32_t caps[TREE] = {grant_on(1, 0x1000)};
+            uint32_t other = grant_on(1, 0x2000);
+            uint32_t other_on2 = share(1, 2, other);
+            for (uint32_t i = 1; i < TREE; ++i) {
+                caps[i] = share(1, 1, caps[parent_of[i]]);
+            }
+            uint32_t copy = 0;
+            if (sharer < TREE && lost != 0U) {
+                g_core_stopped[2] = true;
+                assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2],
+                                          caps[sharer], SHARE_RIGHTS, &copy) == K_ERR_TIMEOUT);
+            } else if (sharer < TREE) {
+                copy = share(1, 2, caps[sharer]);
+            }
+
+            // Only a core that may hold a copy has to answer
+            g_core_stopped[2] = true;
+            int expected = sharer < TREE ? K_ERR_TIMEOUT : 0;
+            assert(revoke_on(1, caps[0]) == expected);
+            for (uint32_t i = 0; i < TREE; ++i) {
+                assert(!usable(1, caps[i]));
+            }
+            g_core_stopped[2] = false;
+            assert(expected == 0 || revoke_on(1, caps[0]) == 0);
+            assert(in_use(1) == 1 && in_use(2) == 1);
+            assert(usable(1, other) && usable(2, other_on2));
+        }
+    }
+}
+
 static void test_revoke_without_an_answer(void) {
     printf("Running revoke while a core does not answer...\n");
     setup_host_test_environment();
@@ -1042,7 +1081,8 @@ int main(void) {
     test_revoke_without_an_answer();
     test_share_answered_too_late();
     test_late_share_is_discarded_after_losses();
-    test_discard_spares_fetched_copies();
+    test_discard_spares_fetched_copies(); // needs request numbers that are close together
+    test_revoke_finds_the_one_share_that_left();
     test_unconfirmed_shares_are_limited();
     test_revoke_reaches_the_cpus_that_answer();
     test_receiver_fetches_capability();

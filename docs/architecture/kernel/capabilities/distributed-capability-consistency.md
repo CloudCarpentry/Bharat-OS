@@ -89,6 +89,8 @@ Links between parent, child and sibling entries never leave a CPU. A child on an
 2. The owner sends `MARK` to each CPU in `remote_child_cores`. That CPU marks everything derived from the named entry, and replies with the entries that were shared onwards. The owner follows those too, depth first.
 3. Only after every CPU has answered does the owner send `FREE`, children before parents, and free its own entries. Before an entry is freed, the CPU that owns it ends the access that was set up through it (section 6).
 
+A revoke asks nobody if no entry below the revoked one was ever shared with another CPU. A share is recorded in `remote_child_cores` before it is sent and stays recorded if it times out, so this never skips a CPU that may hold a copy.
+
 A CPU that waits keeps serving requests, so two CPUs may revoke at the same time, including parts of the same tree. All requests may be repeated.
 
 A CSpace that is destroyed revokes its entries that other CPUs hold children of. Its remaining children are handed to the parent of the destroyed entry, so revoking an ancestor still reaches them.
