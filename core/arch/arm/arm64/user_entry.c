@@ -68,6 +68,7 @@ void arch_enter_user(const arch_user_entry_t *entry) {
     uint64_t spsr = 0x0;
 
     __asm__ volatile (
+        "msr daifset, #0xf\n\t" /* no nested IRQ may overwrite ELR/SPSR */
         "msr elr_el1, %1\n\t"
         "msr sp_el0, %2\n\t"
         "msr spsr_el1, %3\n\t"

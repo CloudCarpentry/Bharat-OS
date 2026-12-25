@@ -13,6 +13,11 @@ void hal_timer_tick(void) {
     sched_on_timer_tick();
 }
 
+__attribute__((weak)) int hal_timer_tick_start(uint32_t tick_hz) {
+    (void)tick_hz;
+    return -1;
+}
+
 uint64_t hal_timer_monotonic_ticks(void) {
     return g_ticks;
 }

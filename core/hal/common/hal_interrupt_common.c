@@ -129,8 +129,10 @@ void hal_interrupt_handle_trap_irq(uint64_t hw_cause,
 
     // Timer vector is often handled outside generic routing, check raw hwirq first
     if (hwirq == hal_irq_timer_vector() && timer_handler) {
-        timer_handler();
+        /* The handler may switch threads and not return here for a long time,
+         * so complete the interrupt first or no further one is delivered. */
         hal_irq_eoi(hwirq);
+        timer_handler();
         return;
     }
 

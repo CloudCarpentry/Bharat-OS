@@ -53,6 +53,16 @@ A second discovered CPU changes behavior on the boot CPU too, even before any ot
 
 On RISC-V 64, check `Boot HART ID` in the OpenSBI banner first. The kernel boots only on hart 0, and OpenSBI may choose another.
 
+## Interrupts and context switches
+
+- Enable the same interrupt group in the distributor and in the CPU interface. A mismatch delivers nothing and reports nothing.
+- Signal end of interrupt before calling a timer handler: it may switch threads and return much later.
+- Keep interrupts masked from the first context load until every register is loaded, and across the exception return sequence.
+- A thread that sleeps or blocks stays `current_thread` until `sched_switch_to()` has saved it.
+- Start the tick only after boot no longer depends on the boot context, because that context runs as the idle thread.
+- Kernel code is not preemptible. A tick that interrupts it only counts itself (`deferred_ticks`) and is replayed at the next reschedule, because the interrupted code may hold a spinlock. Do not take locks or switch threads from an interrupt that came from kernel code.
+- A boot that reaches its last marker can still panic or lock up later. For interrupt or context changes, also run the guest for at least 30 seconds with `-d int` and check that interrupts keep arriving until the end.
+
 ## Prohibited
 
 - Marking a CPU ONLINE from another CPU, or before its scheduler and interrupts are ready.

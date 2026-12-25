@@ -65,7 +65,9 @@ void sched_balance_once(void) {
       cmd->target_cpu = idlest;
       cmd->state = SCHED_REMOTE_CMD_PENDING;
 
-      sched_remote_submit(busiest, cmd);
+      if (sched_remote_submit(busiest, cmd) != K_OK) {
+          sched_remote_cmd_release(cmd);
+      }
   }
 }
 

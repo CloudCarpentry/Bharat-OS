@@ -185,6 +185,8 @@ void sched_reset_core_runqueues(void) {
     rq->current_thread = NULL;
     rq->idle_thread = NULL;
     g_cpu_locals[core].runqueue.total_ticks = 0U;
+    rq->deferred_ticks = 0U;
+    rq->irq_from_kernel = false;
     rq->context_switches = 0U;
     rq->runnable_count = 0U;
     rq->throttled = 0U;
