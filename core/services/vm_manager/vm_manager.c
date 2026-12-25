@@ -3,6 +3,7 @@
 #include <bharat/cap/cap_validate.h>
 #include <bharat/cap/cap_authz.h>
 #include <bharat/uapi/ipc/status.h>
+#include <bharat/uapi/system/vmm.h>
 
 // Handle library
 #include <handle_table.h>
@@ -30,6 +31,7 @@ static void *local_memset(void *s, int c, size_t n) {
 
 /* How long the spaces of a client that ended may stay, in scheduler ticks. */
 #define VM_SWEEP_INTERVAL_TICKS 1000U
+#define VM_SWEEP_INTERVAL_REQUESTS 32U
 
 static region_entry_t region_table[MAX_REGIONS];
 static uint32_t next_region_id = 1;
@@ -85,8 +87,8 @@ static bharat_status_t default_query(void *ctx, bh_vm_kernel_space_ref_t ref, ui
     return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
 }
 
-static bool default_lease_alive(void *ctx, uint32_t lease_cap) {
-    (void)ctx; (void)lease_cap;
+static bool default_client_alive(void *ctx, uint32_t process_cap, uint64_t process_object_id) {
+    (void)ctx; (void)process_cap; (void)process_object_id;
     return false;
 }
 
@@ -102,7 +104,7 @@ static const bh_vm_authority_ops_t g_default_authority_ops = {
     .unmap = default_unmap,
     .protect = default_protect,
     .query = default_query,
-    .lease_alive = default_lease_alive,
+    .client_alive = default_client_alive,
     .release_cap = default_release_cap
 };
 
@@ -118,7 +120,7 @@ bharat_status_t bh_vm_set_authority_ops(const bh_vm_authority_ops_t *ops) {
     }
     if (!ops->space_create || !ops->space_destroy || !ops->map ||
         !ops->unmap || !ops->protect || !ops->query ||
-        !ops->lease_alive || !ops->release_cap) {
+        !ops->client_alive || !ops->release_cap) {
         g_authority_ops = g_default_authority_ops;
         g_authority_ops_installed = false;
         return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
@@ -393,6 +395,18 @@ static void forget_region(bh_vm_region_v1_t *region) {
     local_memset(region, 0, sizeof(*region));
 }
 
+static bh_vm_kernel_space_ref_t kernel_space(const bh_vm_space_v1_t *space) {
+    return (bh_vm_kernel_space_ref_t){.space_id = space->kernel_space_id,
+                                      .is_process = space->attached};
+}
+
+static bh_vm_space_v1_t *free_space_record(void) {
+    for (int i = 0; i < MAX_SPACES; i++) {
+        if (!g_vm_spaces[i].in_use) return &g_vm_spaces[i];
+    }
+    return NULL;
+}
+
 static bool valid_v1_request(uint32_t abi_version, uint32_t struct_size, size_t expected) {
     return abi_version == BH_VM_INTERFACE_VERSION_V1 && struct_size == expected;
 }
@@ -416,20 +430,13 @@ bharat_status_t bh_vm_handle_create_space_v1(const bh_vm_create_space_request_v1
     }
 
     // Allocate Space Record
-    bh_vm_space_v1_t *space = NULL;
-    for (int i = 0; i < MAX_SPACES; i++) {
-        if (!g_vm_spaces[i].in_use) {
-            space = &g_vm_spaces[i];
-            break;
-        }
-    }
-
+    bh_vm_space_v1_t *space = free_space_record();
     if (!space) {
         resp->status = BHARAT_IPC_STATUS_ERR_LENGTH;
         return BHARAT_IPC_STATUS_ERR_LENGTH;
     }
 
-    bh_vm_kernel_space_ref_t k_ref;
+    bh_vm_kernel_space_ref_t k_ref = {0};
     int k_res = g_authority_ops.space_create(g_authority_ops.ctx, req, &k_ref);
     if (k_res != 0) {
         resp->status = k_res;
@@ -457,6 +464,31 @@ bharat_status_t bh_vm_handle_create_space_v1(const bh_vm_create_space_request_v1
     return BHARAT_IPC_STATUS_OK;
 }
 
+bharat_status_t bh_vm_handle_attach_space_v1(const bh_vm_attach_space_request_v1_t *req, bh_vm_create_space_response_v1_t *resp, uint32_t process_cap) {
+    if (!req || !resp) return BHARAT_IPC_STATUS_ERR_INVALID;
+    *resp = (bh_vm_create_space_response_v1_t){.abi_version = BH_VM_INTERFACE_VERSION_V1,
+        .struct_size = sizeof(*resp), .status = BHARAT_IPC_STATUS_ERR_INVALID};
+    if (!valid_v1_request(req->abi_version, req->struct_size, sizeof(*req)) || process_cap == 0U)
+        return resp->status;
+
+    bh_vm_space_v1_t *space = free_space_record();
+    bh_handle_t handle = 0;
+    if (!space ||
+        bh_user_handle_alloc(&g_vm_space_handle_table, space, BHARAT_CAP_OBJ_VM_SPACE,
+                             BHARAT_CAP_RIGHT_WRITE | BHARAT_CAP_RIGHT_READ,
+                             &handle) != BH_HANDLE_TABLE_SUCCESS) {
+        resp->status = BHARAT_IPC_STATUS_ERR_LENGTH;
+        return resp->status;
+    }
+    /* Programs run in a space with address translation, or could not attach it. */
+    *space = (bh_vm_space_v1_t){.public_handle = handle, .kernel_space_id = process_cap,
+        .memory_profile = BH_VM_PROFILE_MMU, .process_cap = process_cap,
+        .attached = true, .in_use = true};
+    resp->vm_space_handle = handle;
+    resp->status = BHARAT_IPC_STATUS_OK;
+    return resp->status;
+}
+
 bharat_status_t bh_vm_handle_destroy_space_v1(const bh_vm_destroy_space_request_v1_t *req, bh_vm_destroy_space_response_v1_t *resp) {
     if (!req || !resp) {
         return BHARAT_IPC_STATUS_ERR_INVALID;
@@ -481,7 +513,7 @@ bharat_status_t bh_vm_handle_destroy_space_v1(const bh_vm_destroy_space_request_
     // Unmap all region mapping records associated with this VM space first
     for (int i = 0; i < MAX_REGIONS; i++) {
         if (g_vm_regions[i].in_use && g_vm_regions[i].parent_space == req->vm_space_handle) {
-            bh_vm_kernel_space_ref_t k_space = { .space_id = space->kernel_space_id };
+            bh_vm_kernel_space_ref_t k_space = kernel_space(space);
             int32_t status = g_authority_ops.unmap(g_authority_ops.ctx, k_space, g_vm_regions[i].vaddr, g_vm_regions[i].length);
             if (status != BHARAT_IPC_STATUS_OK) {
                 resp->status = status;
@@ -491,14 +523,15 @@ bharat_status_t bh_vm_handle_destroy_space_v1(const bh_vm_destroy_space_request_
         }
     }
 
-    bh_vm_kernel_space_ref_t k_space = { .space_id = space->kernel_space_id };
-    int32_t status = g_authority_ops.space_destroy(g_authority_ops.ctx, k_space);
-    if (status != BHARAT_IPC_STATUS_OK) {
-        resp->status = status;
-        return status;
+    if (!space->attached) {
+        int32_t status = g_authority_ops.space_destroy(g_authority_ops.ctx, kernel_space(space));
+        if (status != BHARAT_IPC_STATUS_OK) {
+            resp->status = status;
+            return status;
+        }
     }
 
-    release_cap(space->lease_cap);
+    release_cap(space->process_cap);
     bh_user_handle_revoke(&g_vm_space_handle_table, req->vm_space_handle);
     local_memset(space, 0, sizeof(bh_vm_space_v1_t));
 
@@ -599,7 +632,7 @@ bharat_status_t bh_vm_handle_map_with_cap_v1(const bh_vm_map_request_v1_t *req, 
     }
 
     // Call canonical authority MAP
-    bh_vm_kernel_space_ref_t k_space = { .space_id = space->kernel_space_id };
+    bh_vm_kernel_space_ref_t k_space = kernel_space(space);
     int k_res = g_authority_ops.map(g_authority_ops.ctx, k_space, req, memory_cap);
     if (k_res != 0) {
         resp->status = k_res;
@@ -666,7 +699,7 @@ bharat_status_t bh_vm_handle_unmap_v1(const bh_vm_unmap_request_v1_t *req, bh_vm
     }
 
     // Call canonical authority UNMAP
-    bh_vm_kernel_space_ref_t k_space = { .space_id = space->kernel_space_id };
+    bh_vm_kernel_space_ref_t k_space = kernel_space(space);
     int k_res = g_authority_ops.unmap(g_authority_ops.ctx, k_space, region->vaddr, region->length);
     if (k_res != 0) {
         resp->status = k_res;
@@ -719,7 +752,7 @@ bharat_status_t bh_vm_handle_protect_v1(const bh_vm_protect_request_v1_t *req, b
     }
 
     // Call canonical authority protect
-    bh_vm_kernel_space_ref_t k_space = { .space_id = space->kernel_space_id };
+    bh_vm_kernel_space_ref_t k_space = kernel_space(space);
     int k_res = g_authority_ops.protect(g_authority_ops.ctx, k_space, region->vaddr, region->length, req->new_protection, region->memory_type);
     if (k_res != 0) {
         resp->status = k_res;
@@ -766,7 +799,7 @@ bharat_status_t bh_vm_handle_query_v1(const bh_vm_query_request_v1_t *req, bh_vm
         return BHARAT_IPC_STATUS_ERR_INVALID;
     }
 
-    bh_vm_kernel_space_ref_t k_space = { .space_id = space->kernel_space_id };
+    bh_vm_kernel_space_ref_t k_space = kernel_space(space);
     bh_vm_kernel_query_result_t result;
     local_memset(&result, 0, sizeof(result));
     int32_t status = g_authority_ops.query(g_authority_ops.ctx, k_space,
@@ -793,6 +826,7 @@ bharat_status_t bh_vm_handle_query_v1(const bh_vm_query_request_v1_t *req, bh_vm
 typedef union {
     uint64_t alignment;
     bh_vm_create_space_request_v1_t create;
+    bh_vm_attach_space_request_v1_t attach;
     bh_vm_destroy_space_request_v1_t destroy;
     bh_vm_map_request_v1_t map;
     bh_vm_unmap_request_v1_t unmap;
@@ -810,7 +844,7 @@ typedef union {
     bh_vm_query_response_v1_t query;
 } vm_response_t;
 
-/* Every request but CREATE starts like this */
+/* Every request but CREATE and ATTACH starts like this */
 typedef struct {
     uint32_t abi_version;
     uint32_t struct_size;
@@ -828,8 +862,9 @@ _Static_assert(offsetof(bh_vm_protect_request_v1_t, vm_space_handle) ==
 _Static_assert(offsetof(bh_vm_query_request_v1_t, vm_space_handle) ==
                    offsetof(vm_request_prefix_t, vm_space_handle), "query prefix");
 
-static bool lease_alive(const bh_vm_space_v1_t *space) {
-    return g_authority_ops.lease_alive(g_authority_ops.ctx, space->lease_cap);
+static bool client_alive(const bh_vm_space_v1_t *space) {
+    return g_authority_ops.client_alive(g_authority_ops.ctx, space->process_cap,
+                                        space->owner_process);
 }
 
 static void end_space(const bh_vm_space_v1_t *space) {
@@ -843,7 +878,7 @@ static void end_space(const bh_vm_space_v1_t *space) {
 
 void bh_vm_manager_sweep(void) {
     for (int i = 0; i < MAX_SPACES; i++) {
-        if (g_vm_spaces[i].in_use && !lease_alive(&g_vm_spaces[i])) end_space(&g_vm_spaces[i]);
+        if (g_vm_spaces[i].in_use && !client_alive(&g_vm_spaces[i])) end_space(&g_vm_spaces[i]);
     }
 }
 
@@ -852,7 +887,7 @@ static bool has_room_for(uint64_t client, uint32_t new_caps) {
     uint32_t of_client = 0U;
     for (int i = 0; i < MAX_SPACES; i++) {
         if (!g_vm_spaces[i].in_use) continue;
-        uint32_t held = 2U;
+        uint32_t held = g_vm_spaces[i].attached ? 1U : 2U;
         for (int j = 0; j < MAX_REGIONS; j++) {
             if (g_vm_regions[j].in_use &&
                 g_vm_regions[j].parent_space == g_vm_spaces[i].public_handle) held++;
@@ -870,7 +905,7 @@ static bool owns_space(uint64_t client, bh_vm_space_handle_t handle) {
     if (bh_user_handle_lookup(&g_vm_space_handle_table, handle, BHARAT_CAP_OBJ_VM_SPACE,
                               (void **)&space, NULL) != BH_HANDLE_TABLE_SUCCESS ||
         space->owner_process != client) return false;
-    if (lease_alive(space)) return true;
+    if (client_alive(space)) return true;
     end_space(space);
     return false;
 }
@@ -878,6 +913,7 @@ static bool owns_space(uint64_t client, bh_vm_space_handle_t handle) {
 static size_t request_size(uint32_t opcode) {
     switch (opcode) {
     case BH_VM_OP_CREATE_SPACE_V1: return sizeof(bh_vm_create_space_request_v1_t);
+    case BH_VM_OP_ATTACH_SPACE_V1: return sizeof(bh_vm_attach_space_request_v1_t);
     case BH_VM_OP_DESTROY_SPACE_V1: return sizeof(bh_vm_destroy_space_request_v1_t);
     case BH_VM_OP_MAP_V1: return sizeof(bh_vm_map_request_v1_t);
     case BH_VM_OP_UNMAP_V1: return sizeof(bh_vm_unmap_request_v1_t);
@@ -907,23 +943,30 @@ static bharat_status_t check_request(const bharat_ipc_msg_header_t *header,
     return BHARAT_IPC_STATUS_OK;
 }
 
-static bharat_status_t create_for_client(const vm_request_t *req, vm_response_t *resp,
-                                         const bh_ipc_receive_envelope_v1_t *env,
-                                         bool *keep_cap) {
+/* Makes a record for a new space of the client, or for the one that it runs in. */
+static bharat_status_t open_for_client(uint32_t opcode, const vm_request_t *req,
+                                       vm_response_t *resp,
+                                       const bh_ipc_receive_envelope_v1_t *env,
+                                       bool *keep_cap) {
+    const bool attach = opcode == BH_VM_OP_ATTACH_SPACE_V1;
     if (env->authority_cap == 0U ||
-        env->authority_object_type != BH_IPC_AUTHORITY_TYPE_ENDPOINT ||
-        !g_authority_ops.lease_alive(g_authority_ops.ctx, env->authority_cap))
+        env->authority_object_type != BH_IPC_AUTHORITY_TYPE_PROCESS ||
+        !g_authority_ops.client_alive(g_authority_ops.ctx, env->authority_cap,
+                                      env->sender_process_object_id))
         return BHARAT_IPC_STATUS_ERR_PERM;
     bh_vm_manager_sweep();
-    if (!has_room_for(env->sender_process_object_id, 2U)) return BHARAT_STATUS_ERR_NO_MEMORY;
+    if (!has_room_for(env->sender_process_object_id, attach ? 1U : 2U))
+        return BHARAT_STATUS_ERR_NO_MEMORY;
 
-    bharat_status_t status = bh_vm_handle_create_space_v1(&req->create, &resp->create);
+    bharat_status_t status =
+        attach ? bh_vm_handle_attach_space_v1(&req->attach, &resp->create, env->authority_cap)
+               : bh_vm_handle_create_space_v1(&req->create, &resp->create);
     if (status != BHARAT_IPC_STATUS_OK) return status;
     bh_vm_space_v1_t *space = NULL;
     (void)bh_user_handle_lookup(&g_vm_space_handle_table, resp->create.vm_space_handle,
                                 BHARAT_CAP_OBJ_VM_SPACE, (void **)&space, NULL);
     space->owner_process = env->sender_process_object_id;
-    space->lease_cap = env->authority_cap;
+    space->process_cap = env->authority_cap;
     *keep_cap = true;
     return BHARAT_IPC_STATUS_OK;
 }
@@ -932,8 +975,8 @@ static bharat_status_t serve_request(const bharat_ipc_msg_header_t *header,
                                      const vm_request_t *req, vm_response_t *resp,
                                      const bh_ipc_receive_envelope_v1_t *env,
                                      bool *keep_cap) {
-    if (header->opcode == BH_VM_OP_CREATE_SPACE_V1)
-        return create_for_client(req, resp, env, keep_cap);
+    if (header->opcode == BH_VM_OP_CREATE_SPACE_V1 || header->opcode == BH_VM_OP_ATTACH_SPACE_V1)
+        return open_for_client(header->opcode, req, resp, env, keep_cap);
 
     const uint64_t client = env->sender_process_object_id;
     if (!owns_space(client, ((const vm_request_prefix_t *)req)->vm_space_handle))
@@ -962,7 +1005,8 @@ static bharat_status_t serve_request(const bharat_ipc_msg_header_t *header,
 
 static uint32_t response_size(uint32_t opcode) {
     switch (opcode) {
-    case BH_VM_OP_CREATE_SPACE_V1: return sizeof(bh_vm_create_space_response_v1_t);
+    case BH_VM_OP_CREATE_SPACE_V1:
+    case BH_VM_OP_ATTACH_SPACE_V1: return sizeof(bh_vm_create_space_response_v1_t);
     case BH_VM_OP_DESTROY_SPACE_V1: return sizeof(bh_vm_destroy_space_response_v1_t);
     case BH_VM_OP_MAP_V1: return sizeof(bh_vm_map_response_v1_t);
     case BH_VM_OP_UNMAP_V1: return sizeof(bh_vm_unmap_response_v1_t);
@@ -983,6 +1027,13 @@ bharat_status_t bh_vm_manager_poll_once(bharat_ipc_endpoint_t endpoint) {
     if (status != BHARAT_IPC_STATUS_OK) {
         bh_vm_manager_sweep();
         return status;
+    }
+
+    /* Steady requests must not keep the resources of dead clients alive. */
+    static uint32_t since_sweep;
+    if (++since_sweep >= VM_SWEEP_INTERVAL_REQUESTS) {
+        since_sweep = 0U;
+        bh_vm_manager_sweep();
     }
 
     vm_response_t resp = {0};

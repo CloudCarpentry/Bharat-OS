@@ -126,6 +126,19 @@ kstatus_t cap_access_end(const void *object, uint64_t address, uint64_t length) 
     return result;
 }
 
+kstatus_t cap_access_find(const void *object, uint64_t address, cap_access_end_fn end,
+                          const capability_table_t *table, uint32_t *out_cap_id) {
+    for (const cap_access_record_t *r = g_cap_access[hal_cpu_get_id()]; r != NULL; r = r->next) {
+        if (r->access.end == end && cap_access_overlaps(&r->access, object, address, 1U) &&
+            r->capability.cspace_id == table->cspace_id) {
+            *out_cap_id = (uint32_t)(r->capability.slot + 1U) |
+                          (r->capability.generation << BH_CAP_GEN_SHIFT);
+            return K_OK;
+        }
+    }
+    return K_ERR_NOT_FOUND;
+}
+
 kstatus_t cap_access_end_object(const void *object) {
     kstatus_t status = cap_access_end(object, 0U, UINT64_MAX);
     return status == K_ERR_NOT_FOUND ? K_OK : status;

@@ -532,6 +532,20 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         if ((dispatch_cap.rights & CAP_RIGHT_RESOURCE_ALLOC) == 0U) return K_ERR_CAP_DENIED;
         return bh_memory_object_create(parent_table, arg0, arg1);
     }
+    if (dispatch_cap.type == CAP_TYPE_PROCESS) {
+        if (opcode >= BH_VM_OP_PROCESS_MAP && opcode <= BH_VM_OP_PROCESS_QUERY)
+            return vm_process_space_invoke(&dispatch_cap, opcode, arg0, arg1);
+        /* The process exists as long as the capability, and its identity never changes. */
+        if (opcode == BH_ENDPOINT_OP_PROBE) return K_OK;
+        if (opcode == BH_PROCESS_OP_IS) {
+            const bh_process_t *named = (const bh_process_t *)(uintptr_t)dispatch_cap.object_ref;
+            return named && (uint32_t)named->object_id == arg0 &&
+                   (uint32_t)(named->object_id >> 32) == arg1 ? K_OK : K_ERR_CAP_OWNERSHIP;
+        }
+        /* On the caller's own process this number is BH_VM_OP_CREATE. */
+        if (opcode == BH_CAP_OP_CLOSE && dispatch_cap.object_ref != (uint64_t)(uintptr_t)parent)
+            return close_capability(parent_table, (uint32_t)cap_id);
+    }
     if (dispatch_cap.type == CAP_TYPE_VM_SPACE ||
         (dispatch_cap.type == CAP_TYPE_PROCESS && opcode == BH_VM_OP_CREATE))
         return vm_space_cap_invoke(cap_id, opcode, arg0, arg1);

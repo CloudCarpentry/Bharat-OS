@@ -1,7 +1,12 @@
 #include "init_vm_check.h"
 #include <stdbool.h>
 #include <bharat/runtime/runtime.h>
+#include <bharat/uapi/init/bootstrap.h>
+#include <bharat/uapi/syscall/bh_syscall.h>
+#include <bharat/uapi/syscall_args.h>
+#include <bharat/uapi/system/memory.h>
 #include <bharat/vm/client.h>
+#include <ipc_user.h>
 
 /* Inside the user range of every build with address translation */
 #define CHECK_ADDRESS 0x60000000ULL
@@ -33,7 +38,7 @@ static const char *check_space(const bh_vm_client_t *client) {
                             BH_VM_PROT_READ, memory, &other) != 0);
     EXPECT("MAP_AN_ENDPOINT",
            bh_vm_region_map(client, space, CHECK_ADDRESS + CHECK_LENGTH, 0x1000U,
-                            BH_VM_PROT_READ, client->lease_send, &other) != 0);
+                            BH_VM_PROT_READ, (uint32_t)client->service, &other) != 0);
     EXPECT("PROTECT", bh_vm_region_protect(client, space, region, BH_VM_PROT_READ) == 0 &&
                           bh_vm_region_query(client, space, region, &found) == 0 &&
                           found.protection == BH_VM_PROT_READ);
@@ -50,16 +55,97 @@ static const char *check_space(const bh_vm_client_t *client) {
     return NULL;
 }
 
-/* More spaces than the service grants to one client, unless it ends them with the lease */
-static const char *check_lease(void) {
-    for (uint32_t round = 0; round < CHECK_ROUNDS; ++round) {
-        bh_vm_client_t client;
-        bh_vm_space_handle_t space = 0;
-        EXPECT("LEASE_OPEN", bh_vm_client_open(&client) == 0);
-        EXPECT("LEASE_CREATE", bh_vm_space_create(&client, BH_VM_PROFILE_MMU, &space) == 0);
-        bh_vm_client_close(&client);
+/* Whether the kernel accepts address as a buffer to write a result to */
+static bool kernel_writes_to(uint64_t address) {
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    const bh_memory_request_t request = {.version = BH_MEMORY_ABI_VERSION,
+        .struct_size = sizeof(request), .length = 0x1000U};
+    bharat_sys_cap_invoke_args_t args = {
+        .cap_id = (uint32_t)startup->bootstrap.self_process_cap, .opcode = BH_MEMORY_OP_CREATE,
+        .arg0 = (uintptr_t)&request, .arg1 = (uintptr_t)address};
+    if (bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0) != 0)
+        return false;
+    const volatile bh_memory_result_t *result = (volatile bh_memory_result_t *)args.arg1;
+    return bh_memory_close(result->memory_cap) == 0;
+}
+
+/* The program lends its own address space, and uses the memory that is mapped into it. */
+static const char *check_own_space(const bh_vm_client_t *client) {
+    static volatile uint32_t in_image = 1U;
+    bh_vm_space_handle_t space = 0;
+    bh_vm_region_handle_t region = 0;
+    bh_vm_region_handle_t other = 0;
+    uint32_t memory = 0;
+    bh_vm_query_response_v1_t found = {0};
+    const uint64_t rw = BH_VM_PROT_READ | BH_VM_PROT_WRITE;
+    volatile uint32_t *words = (volatile uint32_t *)(uintptr_t)CHECK_ADDRESS;
+    const uint32_t count = (uint32_t)(CHECK_LENGTH / sizeof(uint32_t));
+
+    EXPECT("OWN_MEMORY", bh_memory_create(CHECK_LENGTH, &memory) == 0);
+    EXPECT("OWN_ATTACH", bh_vm_space_attach_own(client, &space) == 0);
+    EXPECT("OWN_MAP", bh_vm_region_map(client, space, CHECK_ADDRESS, CHECK_LENGTH, rw, memory,
+                                       &region) == 0);
+    for (uint32_t i = 0; i < count; ++i) {
+        EXPECT("OWN_ZEROED", words[i] == 0U);
+        words[i] = i ^ 0xA5A50000U;
     }
+    EXPECT("OWN_SYSCALL", kernel_writes_to(CHECK_ADDRESS + 0x2000U));
+
+    /* The image is not the service's to replace or to change */
+    const uint64_t image_page = (uint64_t)(uintptr_t)&in_image & ~0xFFFULL;
+    EXPECT("OWN_IMAGE", bh_vm_region_map(client, space, image_page, 0x1000U, rw, memory,
+                                         &other) != 0 && in_image == 1U);
+
+    EXPECT("OWN_PROTECT", bh_vm_region_protect(client, space, region, BH_VM_PROT_READ) == 0 &&
+                              bh_vm_region_query(client, space, region, &found) == 0 &&
+                              found.protection == BH_VM_PROT_READ);
+    for (uint32_t i = 0; i < 0x2000U / sizeof(uint32_t); ++i) EXPECT("OWN_KEPT", words[i] == (i ^ 0xA5A50000U));
+    EXPECT("OWN_READ_ONLY", !kernel_writes_to(CHECK_ADDRESS));
+    EXPECT("OWN_UNMAP", bh_vm_region_unmap(client, space, region) == 0 &&
+                            bh_vm_region_query(client, space, region, &found) != 0);
+
+    /* The same memory again: its contents belong to the capability, not to the mapping */
+    EXPECT("OWN_MAP_AGAIN", bh_vm_region_map(client, space, CHECK_ADDRESS, CHECK_LENGTH, rw,
+                                             memory, &region) == 0 &&
+                                words[1] == (1U ^ 0xA5A50000U));
+    EXPECT("OWN_MEMORY_CLOSE", bh_memory_close(memory) == 0 &&
+                                   bh_vm_region_query(client, space, region, &found) != 0 &&
+                                   !kernel_writes_to(CHECK_ADDRESS));
+
+    /* Giving the space back ends what is still mapped, and nothing else */
+    EXPECT("OWN_LAST", bh_memory_create(CHECK_LENGTH, &memory) == 0 &&
+                           bh_vm_region_map(client, space, CHECK_ADDRESS + CHECK_LENGTH,
+                                            CHECK_LENGTH, rw, memory, &region) == 0);
+    EXPECT("OWN_DESTROY", bh_vm_space_destroy(client, space) == 0 &&
+                              bh_vm_space_destroy(client, space) != 0 &&
+                              !kernel_writes_to(CHECK_ADDRESS + CHECK_LENGTH) &&
+                              in_image == 1U);
+    EXPECT("OWN_CLOSE", bh_memory_close(memory) == 0);
     return NULL;
+}
+
+/* The service stops at its limit for one client, and serves it again below that. */
+static const char *check_limit(const bh_vm_client_t *client) {
+    bh_vm_space_handle_t spaces[CHECK_ROUNDS];
+    uint32_t count = 0;
+    while (count < CHECK_ROUNDS &&
+           bh_vm_space_create(client, BH_VM_PROFILE_MMU, &spaces[count]) == 0) ++count;
+    EXPECT("LIMIT", count > 0U && count < CHECK_ROUNDS);
+    while (count > 0U) EXPECT("LIMIT_DESTROY",
+                              bh_vm_space_destroy(client, spaces[--count]) == 0);
+    EXPECT("LIMIT_CREATE", bh_vm_space_create(client, BH_VM_PROFILE_MMU, &spaces[0]) == 0 &&
+                               bh_vm_space_destroy(client, spaces[0]) == 0);
+    return NULL;
+}
+
+static void report(const char *failed, const char *passed) {
+    if (!failed) {
+        bharat_runtime_log(passed);
+        return;
+    }
+    bharat_runtime_log("USER_INIT: VM_CLIENT_FAILED ");
+    bharat_runtime_log(failed);
+    bharat_runtime_log("\n");
 }
 
 void init_check_vm_manager(void) {
@@ -69,13 +155,12 @@ void init_check_vm_manager(void) {
     for (uint32_t round = 0; round < CHECK_ROUNDS && !failed; ++round) {
         failed = check_space(&client);
     }
-    bh_vm_client_close(&client);
-    if (!failed) failed = check_lease();
-    if (!failed) {
-        bharat_runtime_log("USER_INIT: VM_CLIENT_OK\n");
-        return;
+    const char *own_failed = failed;
+    for (uint32_t round = 0; round < CHECK_ROUNDS && !own_failed; ++round) {
+        own_failed = check_own_space(&client);
     }
-    bharat_runtime_log("USER_INIT: VM_CLIENT_FAILED ");
-    bharat_runtime_log(failed);
-    bharat_runtime_log("\n");
+    if (!failed) failed = check_limit(&client);
+    bh_vm_client_close(&client);
+    report(failed, "USER_INIT: VM_CLIENT_OK\n");
+    if (!failed) report(own_failed, "USER_INIT: OWN_SPACE_OK\n");
 }

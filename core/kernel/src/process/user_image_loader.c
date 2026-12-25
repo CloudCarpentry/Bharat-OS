@@ -460,7 +460,7 @@ kstatus_t bh_user_image_load(
     startup->bootstrap.available_kernel_mask = (1ULL << 0);
     startup->bootstrap.online_core_mask = (1ULL << bh_smp_get_online_core_count()) - 1U;
     uint32_t root_self_cap = 0;
-    if (process->security_sandbox_ctx && cap_table_grant(process->security_sandbox_ctx, CAP_TYPE_PROCESS, (uint64_t)(uintptr_t)process, CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_RESOURCE_ALLOC | CAP_RIGHT_DELEGATE, &root_self_cap) != 0) {
+    if (process->security_sandbox_ctx && cap_table_grant(process->security_sandbox_ctx, CAP_TYPE_PROCESS, (uint64_t)(uintptr_t)process, CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_RESOURCE_ALLOC | CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_QUERY | CAP_RIGHT_DELEGATE, &root_self_cap) != 0) {
         status = K_ERR_NO_RESOURCES; loader_print_fail("STARTUP_READY", status); goto fail;
     }
     startup->bootstrap.self_process_cap = root_self_cap;

@@ -39,29 +39,41 @@ bharat_status_t bh_vm_client_open(bh_vm_client_t *client) {
         client->service = 0U;
         return BHARAT_IPC_STATUS_ERR_NOT_FOUND;
     }
-    if (ipc_endpoint_create(&client->lease_send, &client->lease_receive) != 0) {
-        bh_vm_client_close(client);
-        return BHARAT_STATUS_ERR_NO_MEMORY;
-    }
     return BHARAT_IPC_STATUS_OK;
 }
 
 void bh_vm_client_close(bh_vm_client_t *client) {
     if (!client) return;
-    (void)ipc_endpoint_close(client->lease_receive);
-    (void)ipc_endpoint_close(client->lease_send);
     (void)ipc_endpoint_close((uint32_t)client->service);
     *client = (bh_vm_client_t){0};
 }
 
 bharat_status_t bh_vm_space_create(const bh_vm_client_t *client, uint32_t profile,
                                    bh_vm_space_handle_t *out_space) {
-    if (!client || !out_space) return BHARAT_IPC_STATUS_ERR_INVALID;
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    if (!client || !out_space || !startup) return BHARAT_IPC_STATUS_ERR_INVALID;
     const bh_vm_create_space_request_v1_t request = {.abi_version = BH_VM_INTERFACE_VERSION_V1,
         .struct_size = sizeof(request), .memory_profile = profile};
     bh_vm_create_space_response_v1_t response = {0};
     bharat_status_t status = call(client, BH_VM_OP_CREATE_SPACE_V1, &request, sizeof(request),
-                                  client->lease_send, BH_CAP_RIGHT_ENDPOINT_SEND,
+                                  (uint32_t)startup->bootstrap.self_process_cap,
+                                  BH_CAP_RIGHT_QUERY,
+                                  &response, sizeof(response));
+    if (status == BHARAT_IPC_STATUS_OK) *out_space = response.vm_space_handle;
+    return status;
+}
+
+bharat_status_t bh_vm_space_attach_own(const bh_vm_client_t *client,
+                                       bh_vm_space_handle_t *out_space) {
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    if (!client || !out_space || !startup) return BHARAT_IPC_STATUS_ERR_INVALID;
+    const bh_vm_attach_space_request_v1_t request = {.abi_version = BH_VM_INTERFACE_VERSION_V1,
+        .struct_size = sizeof(request)};
+    bh_vm_create_space_response_v1_t response = {0};
+    bharat_status_t status = call(client, BH_VM_OP_ATTACH_SPACE_V1, &request, sizeof(request),
+                                  (uint32_t)startup->bootstrap.self_process_cap,
+                                  BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_MEMORY_UNMAP |
+                                      BH_CAP_RIGHT_QUERY,
                                   &response, sizeof(response));
     if (status == BHARAT_IPC_STATUS_OK) *out_space = response.vm_space_handle;
     return status;
@@ -84,7 +96,7 @@ bharat_status_t bh_vm_region_map(const bh_vm_client_t *client, bh_vm_space_handl
         .size = length, .protection = protection};
     bh_vm_map_response_v1_t response = {0};
     bharat_status_t status = call(client, BH_VM_OP_MAP_V1, &request, sizeof(request),
-                                  memory_cap, BH_CAP_RIGHT_MEMORY_MAP,
+                                  memory_cap, BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE,
                                   &response, sizeof(response));
     if (status == BHARAT_IPC_STATUS_OK) *out_region = response.region_handle;
     return status;

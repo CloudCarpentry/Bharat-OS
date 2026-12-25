@@ -21,6 +21,21 @@
 #define BH_VM_OP_PROTECT 5U
 #define BH_VM_OP_QUERY 6U
 
+/* The same requests on a process capability: they change the address space that the
+ * process runs in. A program may use its own process capability, or send it to a service
+ * with only these rights:
+ *   MAP      MEMORY_MAP; backing_cap needs MEMORY_MAP and DELEGATE
+ *   UNMAP    MEMORY_UNMAP
+ *   PROTECT  MEMORY_MAP
+ *   QUERY    QUERY
+ * UNMAP, PROTECT and QUERY find only what MAP made, never the program's image or stack.
+ * MAP uses one capability slot of the process. The mapping ends when backing_cap, or a
+ * capability it came from, is closed. */
+#define BH_VM_OP_PROCESS_MAP 17U
+#define BH_VM_OP_PROCESS_UNMAP 18U
+#define BH_VM_OP_PROCESS_PROTECT 19U
+#define BH_VM_OP_PROCESS_QUERY 20U
+
 /* bh_vm_request_t.profile for CREATE. It must fit the memory model of the kernel. */
 #define BH_VM_PROFILE_MPU 0U
 #define BH_VM_PROFILE_MMU 1U

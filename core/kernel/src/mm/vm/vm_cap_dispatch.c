@@ -1,4 +1,5 @@
 #include "mm/vm_cap_dispatch.h"
+#include "vm_cap_internal.h"
 #include "capability.h"
 #include "capability/cap_access.h"
 #include "sched/sched.h"
@@ -85,7 +86,7 @@ int __attribute__((weak)) prot_domain_query_region(prot_domain_t *domain,
 /* Removes a region that BH_VM_OP_MAP made, on request or because the memory
  * capability behind it is revoked. The region stays reserved until no CPU can use
  * the old translation. */
-static kstatus_t vm_end_mapped_region(cap_access_t *access) {
+kstatus_t vm_end_mapped_region(cap_access_t *access) {
     address_space_t *aspace = access->object;
     uintptr_t base = (uintptr_t)access->address;
     size_t length = (size_t)access->length;
@@ -96,6 +97,29 @@ static kstatus_t vm_end_mapped_region(cap_access_t *access) {
     }
     if (tlb_invalidate_all(aspace, base, length, TLB_INV_RANGE) != 0) return K_ERR_TIMEOUT;
     (void)aspace_region_detach(aspace, base);
+    return K_OK;
+}
+
+kstatus_t vm_request_check(const bh_vm_request_t *req, bool has_range) {
+    if (req->version != BH_VM_ABI_VERSION || req->struct_size != sizeof(*req) ||
+        req->reserved || req->profile > 3 || req->timing_class > 3 ||
+        (req->protection & ~(BH_VM_PROT_READ | BH_VM_PROT_WRITE | BH_VM_PROT_EXEC))) {
+        return K_ERR_INVALID_ARG;
+    }
+    if ((req->protection & (BH_VM_PROT_WRITE | BH_VM_PROT_EXEC)) ==
+        (BH_VM_PROT_WRITE | BH_VM_PROT_EXEC)) {
+        return K_ERR_VM_PROT;
+    }
+    if (req->address > UINTPTR_MAX || req->length > (uint64_t)(size_t)-1 ||
+        req->length > UINTPTR_MAX - req->address ||
+        req->length > UINT64_MAX - req->backing_offset) {
+        return K_ERR_OVERFLOW;
+    }
+    if (!has_range) return K_OK;
+    if (!req->length) return K_ERR_INVALID_ARG;
+    if ((req->address | req->length | req->backing_offset) & (PAGE_SIZE - 1U)) {
+        return K_ERR_ALIGNMENT;
+    }
     return K_OK;
 }
 
@@ -114,6 +138,116 @@ static uint64_t vm_prot_to_uapi_prot(uint32_t vm_prot) {
     if (vm_prot & VM_PROT_WRITE) uapi_prot |= BH_VM_PROT_WRITE;
     if (vm_prot & VM_PROT_EXEC) uapi_prot |= BH_VM_PROT_EXEC;
     return uapi_prot;
+}
+
+static kstatus_t vm_space_usable(const address_space_t *aspace) {
+    if (aspace->state == ASPACE_STATE_DYING || aspace->state == ASPACE_STATE_DESTROYED ||
+        aspace->state == ASPACE_STATE_POISONED) {
+        return K_ERR_BAD_STATE;
+    }
+    return aspace->prot_domain ? K_OK : K_ERR_UNSUPPORTED;
+}
+
+kstatus_t vm_request_check_space(const bh_vm_request_t *req, const address_space_t *aspace) {
+    kstatus_t status = vm_space_usable(aspace);
+    if (status != K_OK) return status;
+    if (req->address < aspace->user_base ||
+        (aspace->user_limit != 0U && req->address + req->length > aspace->user_limit + 1ULL)) {
+        return K_ERR_INVALID_ARG;
+    }
+    return K_OK;
+}
+
+/* cap is pinned */
+static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned_slot,
+                                      const capability_entry_t *memory,
+                                      address_space_t *aspace, const bh_vm_request_t *req) {
+    /* Only CAP_TYPE_MEMORY stores a physical base in object_ref. For HMEM it is
+     * a kernel pointer, which must never be mapped into user space. */
+    if (memory->type != CAP_TYPE_MEMORY) return K_ERR_CAP_WRONG_TYPE;
+    if (memory->object_ref == 0U) return K_ERR_CAP_INVALID;
+
+    uint64_t size = PAGE_SIZE;
+    if (memory->scope_id != 0U) {
+        size = memory->scope_id;
+    } else if (memory->flags != 0U) {
+        size = memory->flags;
+    }
+    if (req->backing_offset > size || req->length > size - req->backing_offset) {
+        return K_ERR_OVERFLOW;
+    }
+
+    const uintptr_t base = (uintptr_t)req->address;
+    const size_t length = (size_t)req->length;
+    const uint32_t vm_prot = uapi_prot_to_vm_prot(req->protection);
+    vm_region_t *region = NULL;
+    int reserved = aspace_region_reserve(aspace, base, length, vm_prot, VM_MAP_FIXED,
+                                         VM_INHERIT_NONE, &region);
+    if (reserved != K_OK) return (kstatus_t)reserved;
+
+    cap_access_t access = {.end = vm_end_mapped_region, .object = aspace,
+                           .address = req->address, .length = req->length};
+    kstatus_t status = cap_access_begin(table, pinned_slot, &access);
+    if (status == K_OK) {
+        status = (kstatus_t)prot_domain_map_region(
+            aspace->prot_domain, base, (uintptr_t)(memory->object_ref + req->backing_offset),
+            length, vm_prot);
+        if (status != K_OK) cap_access_cancel(aspace, req->address, req->length);
+    }
+    if (status != K_OK) (void)aspace_region_detach(aspace, base);
+    return status;
+}
+
+kstatus_t vm_map_memory(capability_table_t *table, uint32_t cap, address_space_t *aspace,
+                        const bh_vm_request_t *req) {
+    if (!bh_cap_is_valid_encoding(cap)) return K_ERR_CAP_INVALID;
+    cap_validation_request_t validation = {
+        .cap_id = cap,
+        .expected_object_type = CAP_TYPE_NONE,
+        .required_rights = CAP_RIGHT_MEMORY_MAP,
+        .requester_pid = table->owner_pid,
+        .expected_generation = bh_cap_generation(cap)
+    };
+    capability_entry_t memory;
+    uint32_t pinned_slot = 0U;
+    kstatus_t status = cap_validate_and_pin(table, &validation, &memory, &pinned_slot);
+    if (status != K_OK) return status;
+    status = vm_map_pinned_memory(table, pinned_slot, &memory, aspace, req);
+    cap_unpin(table, pinned_slot);
+    return status;
+}
+
+vm_region_t *vm_exact_region(address_space_t *aspace, const bh_vm_request_t *req) {
+    vm_region_t *region = aspace_lookup_region(aspace, (uintptr_t)req->address);
+    return region && region->base == (uintptr_t)req->address &&
+           region->length == (size_t)req->length ? region : NULL;
+}
+
+kstatus_t vm_protect_mapped_region(address_space_t *aspace, const bh_vm_request_t *req) {
+    vm_region_t *region = vm_exact_region(aspace, req);
+    if (!region) return K_ERR_VM_UNMAPPED;
+    const uint32_t vm_prot = uapi_prot_to_vm_prot(req->protection);
+    int status = prot_domain_protect_region(aspace->prot_domain, region->base,
+                                            region->length, vm_prot);
+    if (status != K_OK) return (kstatus_t)status;
+    region->prot = vm_prot;
+    /* A right that was taken away must not live on in a TLB. */
+    return tlb_invalidate_all(aspace, region->base, region->length, TLB_INV_RANGE) == 0
+               ? K_OK : K_ERR_TIMEOUT;
+}
+
+kstatus_t vm_query_region(address_space_t *aspace, const bh_vm_request_t *req,
+                          bh_vm_result_t *out) {
+    vm_region_t *region = aspace_lookup_region(aspace, (uintptr_t)req->address);
+    if (!region) return K_ERR_VM_UNMAPPED;
+    uintptr_t physical = 0U;
+    uint32_t vm_prot = 0U;
+    int status = prot_domain_query_region(aspace->prot_domain, (uintptr_t)req->address,
+                                          &physical, &vm_prot);
+    if (status != K_OK) return (kstatus_t)status;
+    *out = (bh_vm_result_t){.address = region->base, .length = region->length,
+                            .protection = vm_prot_to_uapi_prot(region->prot)};
+    return K_OK;
 }
 
 static kstatus_t vm_copy_result(uintptr_t destination, bh_vm_result_t *result) {
@@ -208,32 +342,11 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
         cap_unpin(table, pinned_slot);
         return bh_status_to_kstatus(copy);
     }
-    if (req.version != BH_VM_ABI_VERSION || req.struct_size != sizeof(req) ||
-        req.reserved || req.profile > 3 || req.timing_class > 3 ||
-        (req.protection & ~(BH_VM_PROT_READ | BH_VM_PROT_WRITE | BH_VM_PROT_EXEC))) {
+    status = vm_request_check(&req, opcode == BH_VM_OP_MAP || opcode == BH_VM_OP_UNMAP ||
+                                        opcode == BH_VM_OP_PROTECT);
+    if (status != K_OK) {
         cap_unpin(table, pinned_slot);
-        return K_ERR_INVALID_ARG;
-    }
-    if ((req.protection & (BH_VM_PROT_WRITE | BH_VM_PROT_EXEC)) ==
-        (BH_VM_PROT_WRITE | BH_VM_PROT_EXEC)) {
-        cap_unpin(table, pinned_slot);
-        return K_ERR_VM_PROT;
-    }
-    if (req.address > UINTPTR_MAX || req.length > (uint64_t)(size_t)-1 ||
-        req.length > UINTPTR_MAX - req.address ||
-        req.length > UINT64_MAX - req.backing_offset) {
-        cap_unpin(table, pinned_slot);
-        return K_ERR_OVERFLOW;
-    }
-    if (opcode == BH_VM_OP_MAP || opcode == BH_VM_OP_UNMAP || opcode == BH_VM_OP_PROTECT) {
-        if (!req.length) {
-            cap_unpin(table, pinned_slot);
-            return K_ERR_INVALID_ARG;
-        }
-        if ((req.address | req.length | req.backing_offset) & (PAGE_SIZE - 1U)) {
-            cap_unpin(table, pinned_slot);
-            return K_ERR_ALIGNMENT;
-        }
+        return status;
     }
 
 #if defined(BHARAT_PROFILE_MPU_ONLY) || defined(PROFILE_MPU_ONLY)
@@ -254,119 +367,25 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
         cap_unpin(table, pinned_slot);
         return K_ERR_CAP_OWNERSHIP;
     }
-    if (aspace->state == ASPACE_STATE_DYING ||
-        aspace->state == ASPACE_STATE_DESTROYED ||
-        aspace->state == ASPACE_STATE_POISONED) {
-        cap_unpin(table, pinned_slot);
-        return K_ERR_BAD_STATE;
-    }
-    if (!aspace->prot_domain) {
-        cap_unpin(table, pinned_slot);
-        return K_ERR_UNSUPPORTED;
-    }
     if (opcode == BH_VM_OP_DESTROY) {
+        status = vm_space_usable(aspace);
         cap_unpin(table, pinned_slot);
-        return vm_space_destroy_for(table, (uint32_t)cap_id, aspace);
+        return status == K_OK ? vm_space_destroy_for(table, (uint32_t)cap_id, aspace) : status;
     }
-    if (req.address < aspace->user_base ||
-        (aspace->user_limit != 0U && req.address + req.length > aspace->user_limit + 1ULL)) {
+    status = vm_request_check_space(&req, aspace);
+    if (status != K_OK) {
         cap_unpin(table, pinned_slot);
-        return K_ERR_INVALID_ARG;
+        return status;
     }
 
     if (opcode == BH_VM_OP_MAP) {
-        if (!bh_cap_is_valid_encoding(req.backing_cap)) {
-            cap_unpin(table, pinned_slot);
-            return K_ERR_CAP_INVALID;
-        }
-        cap_rights_mask_t backing_rights = CAP_RIGHT_MEMORY_MAP;
-        cap_validation_request_t backing_val = {
-            .cap_id = req.backing_cap,
-            .expected_object_type = CAP_TYPE_NONE,
-            .required_rights = backing_rights,
-            .requester_pid = caller->process_id,
-            .expected_generation = bh_cap_generation(req.backing_cap)
-        };
-        capability_entry_t backing_entry;
-        uint32_t backing_pinned_slot = 0U;
-        status = cap_validate_and_pin(table, &backing_val, &backing_entry, &backing_pinned_slot);
-        if (status != K_OK) {
-            cap_unpin(table, pinned_slot);
-            return status;
-        }
-        /* Only CAP_TYPE_MEMORY stores a physical base in object_ref. For HMEM it is
-         * a kernel pointer, which must never be mapped into user space. */
-        if (backing_entry.type != CAP_TYPE_MEMORY) {
-            cap_unpin(table, backing_pinned_slot);
-            cap_unpin(table, pinned_slot);
-            return K_ERR_CAP_WRONG_TYPE;
-        }
-        if (backing_entry.object_ref == 0U) {
-            cap_unpin(table, backing_pinned_slot);
-            cap_unpin(table, pinned_slot);
-            return K_ERR_CAP_INVALID;
-        }
-
-        uintptr_t phys_base = (uintptr_t)backing_entry.object_ref;
-        uint64_t backing_size = 0U;
-        if (backing_entry.scope_id != 0U) {
-            backing_size = (uint64_t)backing_entry.scope_id;
-        } else if (backing_entry.flags != 0U) {
-            backing_size = (uint64_t)backing_entry.flags;
-        } else {
-            backing_size = PAGE_SIZE;
-        }
-
-        /* Enforce real backing extent: [backing_offset, backing_offset + length) must fit. */
-        if (req.backing_offset > backing_size ||
-            req.length > backing_size - req.backing_offset) {
-            cap_unpin(table, backing_pinned_slot);
-            cap_unpin(table, pinned_slot);
-            return K_ERR_OVERFLOW;
-        }
-
-        uint32_t vm_prot = uapi_prot_to_vm_prot(req.protection);
-        vm_region_t *region = NULL;
-        int r_st = aspace_region_reserve(aspace, (uintptr_t)req.address, (size_t)req.length,
-                                         vm_prot, VM_MAP_FIXED, VM_INHERIT_NONE, &region);
-        if (r_st != K_OK) {
-            cap_unpin(table, backing_pinned_slot);
-            cap_unpin(table, pinned_slot);
-            return (kstatus_t)r_st;
-        }
-
-        cap_access_t access = {.end = vm_end_mapped_region, .object = aspace,
-                               .address = req.address, .length = req.length};
-        status = cap_access_begin(table, backing_pinned_slot, &access);
-        if (status != K_OK) {
-            (void)aspace_region_detach(aspace, (uintptr_t)req.address);
-            cap_unpin(table, backing_pinned_slot);
-            cap_unpin(table, pinned_slot);
-            return status;
-        }
-
-        int m_st = prot_domain_map_region(aspace->prot_domain,
-                                          (uintptr_t)req.address,
-                                          (uintptr_t)(phys_base + req.backing_offset),
-                                          (size_t)req.length,
-                                          vm_prot);
-        if (m_st != K_OK) {
-            cap_access_cancel(aspace, req.address, req.length);
-            (void)aspace_region_detach(aspace, (uintptr_t)req.address);
-            cap_unpin(table, backing_pinned_slot);
-            cap_unpin(table, pinned_slot);
-            return (kstatus_t)m_st;
-        }
-
-        cap_unpin(table, backing_pinned_slot);
+        status = vm_map_memory(table, req.backing_cap, aspace, &req);
         cap_unpin(table, pinned_slot);
-        return K_OK;
+        return status;
     }
 
     if (opcode == BH_VM_OP_UNMAP) {
-        vm_region_t *region = aspace_lookup_region(aspace, (uintptr_t)req.address);
-        if (!region || region->base != (uintptr_t)req.address ||
-            region->length != (size_t)req.length) {
+        if (!vm_exact_region(aspace, &req)) {
             cap_unpin(table, pinned_slot);
             return K_ERR_VM_UNMAPPED;
         }
@@ -382,45 +401,16 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
     }
 
     if (opcode == BH_VM_OP_PROTECT) {
-        vm_region_t *region = aspace_lookup_region(aspace, (uintptr_t)req.address);
-        if (!region || region->base != (uintptr_t)req.address ||
-            region->length != (size_t)req.length) {
-            cap_unpin(table, pinned_slot);
-            return K_ERR_VM_UNMAPPED;
-        }
-        uint32_t vm_prot = uapi_prot_to_vm_prot(req.protection);
-        int p_st = prot_domain_protect_region(aspace->prot_domain,
-                                              (uintptr_t)req.address,
-                                              (size_t)req.length,
-                                              vm_prot);
-        if (p_st != K_OK) {
-            cap_unpin(table, pinned_slot);
-            return (kstatus_t)p_st;
-        }
-        region->prot = vm_prot;
-        /* A right that was taken away must not live on in a TLB. */
-        int flushed = tlb_invalidate_all(aspace, (uintptr_t)req.address, (size_t)req.length,
-                                         TLB_INV_RANGE);
+        status = vm_protect_mapped_region(aspace, &req);
         cap_unpin(table, pinned_slot);
-        return flushed == 0 ? K_OK : K_ERR_TIMEOUT;
+        return status;
     }
 
     if (opcode == BH_VM_OP_QUERY) {
-        vm_region_t *region = aspace_lookup_region(aspace, (uintptr_t)req.address);
-        if (!region) {
-            cap_unpin(table, pinned_slot);
-            return K_ERR_VM_UNMAPPED;
-        }
-        uintptr_t paddr = 0U;
-        uint32_t pd_prot = 0U;
-        int q_st = prot_domain_query_region(aspace->prot_domain,
-                                            (uintptr_t)req.address,
-                                            &paddr,
-                                            &pd_prot);
+        bh_vm_result_t result = {0};
+        status = vm_query_region(aspace, &req, &result);
         cap_unpin(table, pinned_slot);
-        if (q_st != K_OK || result_address == 0U) return (kstatus_t)q_st;
-        bh_vm_result_t result = {.address = region->base, .length = region->length,
-                                 .protection = vm_prot_to_uapi_prot(region->prot)};
+        if (status != K_OK || result_address == 0U) return status;
         return vm_copy_result(result_address, &result);
     }
 

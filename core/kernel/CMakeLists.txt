@@ -422,6 +422,7 @@ if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ON
 
     add_library(bharat_mm_vmm OBJECT
         src/mm/vm/vm_cap_dispatch.c
+        src/mm/vm/vm_process_space.c
         src/mm/vm/vm_memory_cap.c
         src/mm/vm/memory_object.c
         src/mm/vmm.c
@@ -436,6 +437,7 @@ if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ON
 else()
     add_library(bharat_mm_vmm OBJECT
         src/mm/vm/vm_cap_dispatch.c
+        src/mm/vm/vm_process_space.c
         src/mm/vm/vm_memory_cap.c
         src/mm/vm/memory_object.c
         src/mm/vmm_stub.c

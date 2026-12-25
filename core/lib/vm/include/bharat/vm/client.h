@@ -8,11 +8,9 @@
 
 /* Address spaces that vm_manager keeps for this program. Every call returns a
  * bharat_status_t, 0 for success. Only the program that created a space can use it.
- * Its spaces end with bh_vm_client_close(), at the latest when the program ends. */
+ * The spaces end with bh_vm_space_destroy(), at the latest when the program ends. */
 typedef struct {
     bharat_ipc_endpoint_t service;
-    uint32_t lease_send;    /* vm_manager keeps a copy of this endpoint, and ends the */
-    uint32_t lease_receive; /* spaces when nobody can receive from it any more */
 } bh_vm_client_t;
 
 /* timeout_ticks for every request, in scheduler ticks */
@@ -24,6 +22,11 @@ void bh_vm_client_close(bh_vm_client_t *client);
 /* profile: BH_VM_PROFILE_* */
 bharat_status_t bh_vm_space_create(const bh_vm_client_t *client, uint32_t profile,
                                    bh_vm_space_handle_t *out_space);
+/* Lends vm_manager the address space that this program runs in, only to change mappings
+ * that it makes there itself. Regions mapped into it are memory of this program. They end
+ * with bh_vm_space_destroy(), which leaves the program's other memory alone. */
+bharat_status_t bh_vm_space_attach_own(const bh_vm_client_t *client,
+                                       bh_vm_space_handle_t *out_space);
 bharat_status_t bh_vm_space_destroy(const bh_vm_client_t *client, bh_vm_space_handle_t space);
 
 /* memory_cap needs MEMORY_MAP and DELEGATE rights. protection: BH_VM_PROT_*.

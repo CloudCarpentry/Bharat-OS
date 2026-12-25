@@ -179,6 +179,7 @@ class TestBootLogParser(unittest.TestCase):
             "USER_INIT: SERVICE_GRAPH_COMPLETE",
             "BOOT_RUNTIME: STABLE",
             "USER_INIT: VM_CLIENT_OK",
+            "USER_INIT: OWN_SPACE_OK",
             "SKIP: Something else",
             "Some clean line",
         ]
