@@ -279,6 +279,17 @@ static void test_priority_and_wake_follow_the_owner(void) {
 
   g_cpu = 1U;
   assert(rq_of(1U)->current_thread == t);
+
+  /* A tick that arrived in the system call ends the sleep before it began. The thread
+   * keeps the CPU and must be RUNNING, or its next preemption would not queue it. */
+  rq_of(1U)->deferred_ticks = 2U;
+  sched_sleep(1U);
+  assert(rq_of(1U)->current_thread == t && t->state == THREAD_STATE_RUNNING);
+  run_all(20U);
+  assert_settled_on(t, 1U);
+
+  g_cpu = 1U;
+  assert(rq_of(1U)->current_thread == t);
   sched_sleep(1000000U);
   assert(rq_of(1U)->current_thread != t && t->state == THREAD_STATE_SLEEPING);
   g_cpu = 0U;

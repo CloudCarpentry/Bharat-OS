@@ -468,6 +468,7 @@ bh_process_t *process_create(const char *name) {
   slot->process.process_id = atomic64_fetch_and_add_ptr(&g_next_process_id, 1);
   slot->process.addr_space = mm_create_address_space();
   slot->process.main_thread = NULL;
+  slot->process.launch_event_cap = 0U;
   slot->process.security_sandbox_ctx = NULL;
   slot->process.personality_data = NULL;
   slot->process.brk_start = 0;
@@ -692,6 +693,9 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
 
   bh_thread_t *current = g_cpu_locals[core_id].runqueue.current_thread;
   if (current == next) {
+    /* It went to sleep or blocked and was woken before it left the CPU, so it is
+     * READY and off the queue. Left so, the next preemption would lose it. */
+    next->state = THREAD_STATE_RUNNING;
     hal_irq_restore(irq_state);
     return;
   }

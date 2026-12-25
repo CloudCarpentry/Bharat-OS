@@ -53,11 +53,13 @@ static bool wait_for_mask(const uint32_t *mask, uint32_t expected) {
   return false;
 }
 
-/* The probes visit every CPU, also the ones a real-time partition reserves. */
-static bh_thread_t *create_probe(void (*entry)(void)) {
+/* The probes visit every CPU, also the ones a real-time partition reserves. They count
+ * what happens per CPU, so an idle CPU must not steal one before it starts. */
+static bh_thread_t *create_probe(void (*entry)(void), uint32_t cpu) {
   bh_thread_t *thread = thread_create_detached(NULL, entry);
   if (thread) {
     thread->flags |= BH_THREAD_FLAG_KERNEL_PERCPU;
+    thread->affinity_mask = 1U << cpu;
   }
   return thread;
 }
@@ -73,10 +75,21 @@ static void sleep_probe(void) {
   }
 }
 
+/* Allows for user programs, which come first and may keep a CPU busy for a while. */
+static bool wait_until_freed(uint64_t tid) {
+  for (uint32_t i = 0; i < SMP_CHECK_MAX_POLLS * SMP_CHECK_POLL_TICKS; ++i) {
+    if (!sched_thread_exists(tid)) {
+      return true;
+    }
+    sched_sleep(1U);
+  }
+  return false;
+}
+
 /* Creates a thread, runs it on target and waits until this CPU has freed it. The
  * thread either returns or is terminated from here, most often while asleep. */
 static bool run_exit_probe(uint32_t target, bool terminate) {
-  bh_thread_t *thread = create_probe(terminate ? sleep_probe : exit_probe);
+  bh_thread_t *thread = create_probe(terminate ? sleep_probe : exit_probe, target);
   if (!thread) {
     return false;
   }
@@ -90,13 +103,7 @@ static bool run_exit_probe(uint32_t target, bool terminate) {
       return false;
     }
   }
-  for (uint32_t i = 0; i < SMP_CHECK_MAX_POLLS; ++i) {
-    if (!sched_thread_exists(tid)) {
-      return true;
-    }
-    sched_sleep(1U);
-  }
-  return false;
+  return wait_until_freed(tid);
 }
 
 /* All CPUs run this at once, so creation, exit and freeing also overlap. */
@@ -152,19 +159,9 @@ static void endless_move_probe(void) {
   }
 }
 
-static bool wait_until_freed(uint64_t tid) {
-  for (uint32_t i = 0; i < SMP_CHECK_MAX_POLLS * SMP_CHECK_POLL_TICKS; ++i) {
-    if (!sched_thread_exists(tid)) {
-      return true;
-    }
-    sched_sleep(1U);
-  }
-  return false;
-}
-
 /* All CPUs run this at once, so threads cross each other in every direction. */
 static void check_move(uint32_t core) {
-  bh_thread_t *thread = create_probe(move_probe);
+  bh_thread_t *thread = create_probe(move_probe, core);
   if (!thread || sched_enqueue(thread, core) != 0 ||
       !wait_until_freed(thread->thread_id) ||
       __atomic_load_n(&g_move_laps[core], __ATOMIC_ACQUIRE) != SMP_CHECK_MOVE_LAPS) {
@@ -172,7 +169,7 @@ static void check_move(uint32_t core) {
   }
   /* Terminate threads at different points of a move. */
   for (uint32_t i = 0; i < SMP_CHECK_MOVE_KILLS; ++i) {
-    thread = create_probe(endless_move_probe);
+    thread = create_probe(endless_move_probe, core);
     if (!thread || sched_enqueue(thread, core) != 0) {
       return;
     }
