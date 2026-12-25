@@ -2,7 +2,7 @@
 
 import pytest
 
-from tools.agents import check_agent_config, context_pack
+from tools.agents import check_agent_config, context_pack, verify
 from tools.agents.verify import check_cross_core_modified, overall_verdict
 
 
@@ -18,6 +18,16 @@ from tools.agents.verify import check_cross_core_modified, overall_verdict
 ])
 def test_only_executed_gates_can_pass(statuses, code):
     assert overall_verdict(statuses)[1] == code
+
+
+def test_host_tests_are_blocked_on_native_windows(monkeypatch, capsys):
+    monkeypatch.setattr(verify, "run_command", lambda *args, **kwargs: ("PASS", "", 0))
+    monkeypatch.setattr("sys.platform", "win32")
+    monkeypatch.setattr("sys.argv", ["verify.py", "--host-tests"])
+    with pytest.raises(SystemExit) as stopped:
+        verify.main()
+    assert stopped.value.code == 2
+    assert "run in WSL2" in capsys.readouterr().out
 
 
 def test_cross_core_paths_require_the_smp_gate():

@@ -124,9 +124,12 @@ python tools/lint/check_cmake_dependencies.py --no-baseline
 ```
 
 ### 4) Host Unit Tests
-Configures and runs unit test suites on the host platform:
+Configures and runs unit test suites on Linux or WSL2. They need POSIX threads and
+an ELF toolchain, so on native Windows the configure step stops with a message, and
+`verify.py --host-tests` reports BLOCKED. On a Windows machine, run them from a
+checkout inside the WSL2 filesystem:
 
-```powershell
+```bash
 # Configure host tests preset
 cmake --preset host-test
 
@@ -137,7 +140,7 @@ cmake --build --preset host-test
 ctest --preset host-test --output-on-failure
 
 # Or run via automated agent verifier:
-python tools/agents/verify.py --host-tests
+python3 tools/agents/verify.py --host-tests
 ```
 
 ### 5) Multi-Architecture GUI & Device Profile Smoke Gates

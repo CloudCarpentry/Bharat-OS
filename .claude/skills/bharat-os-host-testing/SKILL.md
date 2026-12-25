@@ -37,6 +37,8 @@ Compiling with `-DBHARAT_HOST_TEST=1` replaces freestanding hardware dependencie
 
 ## How to Execute Host Tests
 
+Run them on Linux or WSL2. They do not build on native Windows, where `verify.py --host-tests` reports BLOCKED; that is not a pass.
+
 1. **Via Automated Agent Verifier**:
    ```bash
    python3 tools/agents/verify.py --host-tests

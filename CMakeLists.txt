@@ -343,6 +343,11 @@ endif()
 
 option(BHARAT_ENABLE_CLANG_TIDY "Enable clang-tidy static analysis for C targets" OFF)
 option(BHARAT_BUILD_HOST_TESTS "Build host-side unit tests" OFF)
+if(BHARAT_BUILD_HOST_TESTS AND CMAKE_HOST_WIN32)
+    message(FATAL_ERROR
+        "Host tests need POSIX threads and an ELF toolchain, so they do not build "
+        "on native Windows. Run them in WSL2; see 'Host Unit Tests' in BUILD.md.")
+endif()
 option(BHARAT_HOST_TESTS_TLB_ONLY "Build only focused TLB shootdown host tests" OFF)
 
 set(BHARAT_SCHED_DIAG_COMPILE_LEVEL "0" CACHE STRING

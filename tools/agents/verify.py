@@ -215,8 +215,13 @@ def main():
 
     # 2. Host Test Suites
     if args.host_tests or args.all:
-        status, out, code = run_command(["ctest", "--preset", "host-test", "--output-on-failure"], "Host Test Suite (CTest)")
-        results.append({"Gate": "Host Tests", "Status": status, "Detail": "ctest --preset host-test"})
+        detail = "ctest --preset host-test"
+        if sys.platform == "win32":
+            status, out, code = "BLOCKED", "", 0
+            detail = "not supported on native Windows; run in WSL2"
+        else:
+            status, out, code = run_command(["ctest", "--preset", "host-test", "--output-on-failure"], "Host Test Suite (CTest)")
+        results.append({"Gate": "Host Tests", "Status": status, "Detail": detail})
         if code != 0:
             print(out)
 
