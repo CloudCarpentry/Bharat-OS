@@ -255,6 +255,24 @@ target_compile_definitions(host_test_sched_selection PRIVATE TESTING=1)
 add_test(NAME host_test_sched_selection COMMAND host_test_sched_selection)
 set_tests_properties(host_test_sched_selection PROPERTIES LABELS "scheduler")
 
+add_executable(host_test_sched_retire
+    sched/test_sched_retire.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c)
+target_include_directories(host_test_sched_retire PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched
+    ${CMAKE_SOURCE_DIR}/core/hal/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/boot/include
+    ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+    ${CMAKE_BINARY_DIR}/generated/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_BINARY_DIR}/generated/include)
+target_compile_definitions(host_test_sched_retire PRIVATE TESTING=1)
+add_test(NAME host_test_sched_retire COMMAND host_test_sched_retire)
+set_tests_properties(host_test_sched_retire PROPERTIES LABELS "scheduler")
+
 add_executable(host_test_sched_diag
     sched/test_sched_diag.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_diag.c)

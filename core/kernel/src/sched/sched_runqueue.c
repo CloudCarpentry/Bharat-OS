@@ -8,6 +8,10 @@ int sched_enqueue(bh_thread_t *thread, uint32_t core_id) {
     return -1;
   }
 
+  if (thread->state == THREAD_STATE_TERMINATED) {
+    return -1;
+  }
+
   if (!sched_is_core_admissible(thread, core_id)) {
     return -1; // SCHED_REJECT
   }
@@ -34,8 +38,16 @@ int sched_enqueue(bh_thread_t *thread, uint32_t core_id) {
       cmd->priority = thread->priority;
       cmd->state = SCHED_REMOTE_CMD_PENDING;
 
+      /* A thread that never ran belongs to the target from here on, so a later
+       * termination follows this command through the same ring. */
+      uint32_t previous_owner = thread->owner_cpu;
+      if (!sched_find_entity_by_thread(thread)) {
+          __atomic_store_n(&thread->owner_cpu, core_id, __ATOMIC_RELEASE);
+      }
+
       kstatus_t status = sched_remote_submit(core_id, cmd);
       if (status != K_OK) {
+          __atomic_store_n(&thread->owner_cpu, previous_owner, __ATOMIC_RELEASE);
           sched_remote_cmd_release(cmd);
           return status;
       }
@@ -158,11 +170,11 @@ int sched_pick_priority_from_bitmap(const sched_rq_t *rq, int highest) {
   return __builtin_ctz(rq->ready_bitmap);
 }
 
-static void sched_dequeue_task_l0(bh_thread_t *thread, uint32_t core_id) {
+/* Takes a thread off this CPU's ready queue, if it is on it. */
+void sched_rq_remove(bh_thread_t *thread) {
   if (!thread) {
     return;
   }
-  (void)core_id;
   sched_rq_t *rq = sched_local_rq();
   sched_entity_t *entity = sched_find_entity_by_thread(thread);
   if (entity && entity->is_on_runqueue != 0U) {
@@ -181,6 +193,11 @@ static void sched_dequeue_task_l0(bh_thread_t *thread, uint32_t core_id) {
       rq->runnable_count--;
     }
   }
+}
+
+static void sched_dequeue_task_l0(bh_thread_t *thread, uint32_t core_id) {
+  (void)core_id;
+  sched_rq_remove(thread);
 }
 
 void sched_enqueue_task_l0(bh_thread_t *thread, uint32_t core_id) {

@@ -4,6 +4,7 @@
 #include "../../include/mm.h"
 #include "../../include/numa.h"
 #include "../../include/mm/physmap.h"
+#include "spinlock.h"
 #include <stddef.h>
 #include "lib/base/string.h"
 
@@ -22,6 +23,8 @@ typedef struct slob_block {
 static slob_block_t slob_arena = { .units = 0, .next = NULL };
 static slob_block_t *slob_free_list = &slob_arena;
 static int slob_initialized = 0;
+/* The free list is shared by all CPUs. */
+static spinlock_t g_slob_lock;
 
 static void slob_add_page(phys_addr_t paddr) {
     void *vptr = physmap_phys_to_virt(paddr);
@@ -57,6 +60,8 @@ void* kmalloc(size_t size) {
     }
 
     int num_units = (size + SLOB_UNIT - 1) / SLOB_UNIT + 1; // +1 for the header
+    hal_irq_state_t irq_state;
+    spin_lock_irqsave(&g_slob_lock, &irq_state);
     slob_block_t *prev = slob_free_list;
     slob_block_t *curr = prev->next;
 
@@ -71,17 +76,21 @@ void* kmalloc(size_t size) {
                 prev->next = split;
                 curr->units = num_units;
             }
+            spin_unlock_irqrestore(&g_slob_lock, irq_state);
             return (void *)(curr + 1); // Return space after the header
         }
         prev = curr;
         curr = curr->next;
     }
+    spin_unlock_irqrestore(&g_slob_lock, irq_state);
 
     // Allocate a new page if no suitable block found
     phys_addr_t paddr = mm_alloc_page(NUMA_NODE_ANY);
     if (!paddr) return NULL;
 
+    spin_lock_irqsave(&g_slob_lock, &irq_state);
     slob_add_page(paddr);
+    spin_unlock_irqrestore(&g_slob_lock, irq_state);
     return kmalloc(size); // Retry allocation
 }
 
@@ -112,8 +121,11 @@ void kfree(void* ptr) {
     slob_block_t *b = (slob_block_t *)ptr - 1;
 
     // Insert into free list (LIFO style for simplicity)
+    hal_irq_state_t irq_state;
+    spin_lock_irqsave(&g_slob_lock, &irq_state);
     b->next = slob_free_list->next;
     slob_free_list->next = b;
+    spin_unlock_irqrestore(&g_slob_lock, irq_state);
     // Note: A real SLOB implementation would do coalescing here.
 }
 

@@ -63,7 +63,7 @@ void sched_block(void) {
     }
 
     if (current->ipc_deadline_ticks > 0) {
-      thread_slot_t *slot = sched_find_thread_slot_by_tid_local(rq, current->thread_id);
+      thread_slot_t *slot = sched_find_thread_slot_by_tid(current->thread_id);
       if (slot) {
         sched_block_enqueue(slot, core);
       }
@@ -84,7 +84,8 @@ void sched_sleep(uint64_t millis) {
     return;
   }
 
-  thread_slot_t *slot = sched_find_thread_slot_by_tid_local(rq, current->thread_id);
+  /* The slot belongs to the CPU that created the thread, maybe not this one. */
+  thread_slot_t *slot = sched_find_thread_slot_by_tid(current->thread_id);
   if (!slot) {
     return;
   }

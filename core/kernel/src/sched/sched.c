@@ -105,38 +105,22 @@ int sched_mark_thread_terminated(bh_thread_t *thread) {
   if (!slot) {
     return -1;
   }
+  if (slot->is_bootstrap != 0U) {
+    return -1;
+  }
   if (thread->state == THREAD_STATE_TERMINATED) {
-    if (thread->home_core_id == current_core) {
-      return sched_enqueue_reap(slot);
-    }
     return 0;
   }
 
+  hal_irq_state_t irq_state = hal_irq_save_disable();
   thread->state = THREAD_STATE_TERMINATED;
-  __atomic_store_n(&thread->owner_state, THREAD_OWNER_NONE, __ATOMIC_RELEASE);
-
+  /* This CPU is still on the running thread's stack; sched_switch_to() retires it. */
+  sched_detach_thread_from_queues(slot);
   if (thread != sched_current_thread()) {
-    sched_detach_thread_from_queues(slot);
+    sched_retire_thread(slot);
+    sched_flush_retired_threads();
   }
-
-  if (thread->home_core_id == current_core) {
-    return sched_enqueue_reap(slot);
-  } else {
-    sched_remote_cmd_t *cmd = sched_allocate_outbound_cmd();
-    if (cmd) {
-      cmd->type = SCHED_REMOTE_REAP;
-      cmd->source_cpu = current_core;
-      cmd->target_cpu = thread->home_core_id;
-      cmd->thread_id = thread->thread_id;
-      cmd->expected_thread_generation = thread->sched_generation;
-      cmd->state = SCHED_REMOTE_CMD_PENDING;
-      kstatus_t status = sched_remote_submit(thread->home_core_id, cmd);
-      if (status != K_OK) {
-        sched_remote_cmd_release(cmd);
-        return status;
-      }
-    }
-  }
+  hal_irq_restore(irq_state);
   return 0;
 }
 
@@ -174,9 +158,7 @@ static void sched_monitor_task(void) {
 void sched_thread_exit_trampoline(void) {
   bh_thread_t *current = sched_current_thread();
   if (current) {
-    uint32_t core = sched_current_core_or_panic();
     (void)sched_mark_thread_terminated(current);
-    g_cpu_locals[core].runqueue.current_thread = NULL;
     sched_reschedule();
   }
   while (1) {
@@ -206,6 +188,7 @@ void sched_reset_core_runqueues(void) {
     spin_lock_init(&rq->lock);
     list_init(&rq->sleeping_list);
     list_init(&rq->blocked_list);
+    list_init(&rq->retired_list);
 
     sched_cmd_ring_init(&rq->remote.cmd_ring, rq->remote.cmd_slots, SCHED_REMOTE_CMD_CAPACITY);
     sched_completion_ring_init(&rq->remote.completion_ring, rq->remote.completion_slots, SCHED_REMOTE_CMD_CAPACITY);
@@ -507,6 +490,7 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
   slot->thread.process_id = parent ? parent->process_id : 0U;
   slot->thread.process = parent;
   slot->thread.home_core_id = current_core;
+  slot->thread.owner_cpu = current_core;
   slot->thread.generation = slot->generation;
   slot->thread.sched_generation = slot->generation;
   slot->thread.personality = BH_PERSONALITY_NATIVE;
@@ -700,6 +684,13 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
         curr_entity->is_on_runqueue = 1U;
         rq->runnable_count++;
         sched_validate_rq(rq);
+    }
+  }
+
+  if (current && current->state == THREAD_STATE_TERMINATED) {
+    thread_slot_t *slot = sched_find_thread_slot_by_tid(current->thread_id);
+    if (slot && slot->is_bootstrap == 0U) {
+      sched_retire_thread(slot);
     }
   }
 
