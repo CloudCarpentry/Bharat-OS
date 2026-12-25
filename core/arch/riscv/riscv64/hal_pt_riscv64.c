@@ -595,6 +595,7 @@ static void riscv64_mpa_set_root(phys_addr_t root) {
     uint64_t satp = (8ULL << 60) | (root >> 12);
     __asm__ volatile("csrw satp, %0" :: "r"(satp) : "memory");
     __asm__ volatile("sfence.vma zero, zero" ::: "memory");
+    __asm__ volatile(".word 0x0000100f" ::: "memory"); /* fence.i, see hal_cpu_publish_code() */
 }
 
 static void riscv64_mpa_flush_tlb_local(virt_addr_t vaddr, uint16_t asid) {

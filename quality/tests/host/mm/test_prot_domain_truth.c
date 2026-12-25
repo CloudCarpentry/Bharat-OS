@@ -393,9 +393,18 @@ void test_mpu_changes_reach_hardware_at_once(void) {
     assert(prot_domain_unmap_region(a, 0x3000, 0x1000) == K_ERR_BUSY);
     assert(prot_domain_protect_region(a, 0x3000, 0x1000, 3) == K_ERR_BUSY);
     assert(prot_domain_map_region(a, 0x7000, 0x7000, 0x1000, 1) == K_ERR_BUSY);
+    /* and leaving a domain that is not loaded here changes nothing */
+    assert(prot_domain_deactivate(a) == K_OK);
+    test_cpu = 0;
+    assert(hw_rights(0x3000) == 1);
+
+    /* Once the CPU has left the domain, any other one may change it */
+    assert(prot_domain_deactivate(a) == K_OK);
+    assert(hw_rights(0x3000) == -1);
+    test_cpu = 1;
+    assert(prot_domain_unmap_region(a, 0x3000, 0x1000) == K_OK);
     test_cpu = 0;
     prot_domain_destroy(a);
-    assert(hw_rights(0x3000) == -1);
 }
 
 void test_mpu_failed_activation_leaves_nothing_open(void) {

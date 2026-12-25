@@ -283,3 +283,14 @@ void hal_core_wait_event(void) {
 void hal_core_poll_event(void) {
   // Polling check logic can be added here
 }
+
+void hal_cpu_publish_code(const void *start, size_t size) {
+  uint64_t ctr;
+  __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+  uintptr_t line = (uintptr_t)4U << ((ctr >> 16) & 0xFU);
+  uintptr_t end = (uintptr_t)start + size;
+  for (uintptr_t addr = (uintptr_t)start & ~(line - 1U); addr < end; addr += line) {
+    __asm__ volatile("dc cvau, %0" :: "r"(addr) : "memory");
+  }
+  __asm__ volatile("dsb ish\n ic ialluis\n dsb ish\n isb" ::: "memory");
+}

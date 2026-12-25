@@ -654,3 +654,8 @@ int ai_sched_arch_sample_pmc(uint32_t thread_id, ai_pmc_sample_t *out_sample) {
 
   return 0;
 }
+
+void hal_cpu_publish_code(const void *start, size_t size) {
+  (void)start;
+  (void)size; /* the hardware keeps instruction caches coherent */
+}

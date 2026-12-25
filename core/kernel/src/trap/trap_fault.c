@@ -1,6 +1,7 @@
 #include "trap_api.h"
 #include "sched/sched.h"
 #include "panic.h"
+#include "bharat/console.h"
 #include "fault_diag.h"
 #include "exception_table.h"
 
@@ -33,11 +34,18 @@ kstatus_t trap_handle_fault(trap_frame_t *frame, const trap_info_t *info) {
     }
 
     if (t && t->process && t->process->personality_ops &&
-        t->process->personality_ops->handle_user_fault) {
-        return t->process->personality_ops->handle_user_fault(t, frame, info);
+        t->process->personality_ops->handle_user_fault &&
+        t->process->personality_ops->handle_user_fault(t, frame, info) == 0) {
+        return K_OK;
     }
 
+    /* Nobody handled it. Returning to the program would only repeat the fault. */
+
     if (t) {
+        console_log(CONSOLE_LEVEL_WARN,
+                    "USER_EXCEPTION: program stopped, pid=%u code=%p ip=%p address=%p\n",
+                    (uint32_t)t->process_id, (void *)(uintptr_t)info->arch_code,
+                    (void *)(uintptr_t)info->ip, (void *)(uintptr_t)info->fault_addr);
         thread_raise_fault(t, THREAD_FAULT_SEGV);
     } else {
         bh_thread_yield();

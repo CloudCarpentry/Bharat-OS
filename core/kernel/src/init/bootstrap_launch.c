@@ -136,7 +136,11 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         /* Scheduler-owned deferred teardown must finish before process_destroy
          * can succeed; its live-thread check provides bounded retry behavior. */
         if (child->main_thread) return K_ERR_BAD_STATE;
-        return process_destroy(child);
+        uint32_t launch_event_cap = child->launch_event_cap;
+        status = process_destroy(child);
+        if (status == K_OK && launch_event_cap != 0U)
+            (void)cap_table_revoke(parent_table, launch_event_cap);
+        return status;
     }
     capability_entry_t authority;
     if (cap_table_lookup(parent_table, (uint32_t)cap_id, CAP_TYPE_BOOTSTRAP,
@@ -374,7 +378,8 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         child_table, CAP_RIGHT_ENDPOINT_SEND, &child_event_send);
     if (status != K_OK) goto fail;
     /* Keep the parent root alive: revoking it would revoke the child's derived
-     * sender. It stays private to the retaining lifecycle authority's CSpace. */
+     * sender. It stays private to the retaining lifecycle authority's CSpace until
+     * that authority reaps the child. */
     startup->bootstrap.system_control_endpoint = child_event_send;
     startup->bootstrap.flags = req.service_id;
     if (cap_table_delegate(child_table, parent_table, loaded.self_process_cap,
@@ -394,7 +399,10 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
     copy = bh_copy_to_user((void *)arg1, &result, sizeof(result));
     if (copy != BH_OK) { status = bh_status_to_kstatus(copy); goto fail; }
     status = sched_enqueue(thread, hal_cpu_get_id());
-    if (status == K_OK) return K_OK;
+    if (status == K_OK) {
+        child->launch_event_cap = event_send;
+        return K_OK;
+    }
 fail:
     if (thread) (void)thread_destroy(thread);
     if (result.process_cap) cap_table_revoke(parent_table, result.process_cap);

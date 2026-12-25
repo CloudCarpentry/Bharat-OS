@@ -17,6 +17,7 @@ extern "C" {
 
 #define VM_REGION_FLAG_STACK (1 << 0)
 #define VM_REGION_FLAG_COW   (1 << 1)
+#define VM_REGION_FLAG_OWNS_PAGES (1 << 2) /* its pages are freed with the address space */
 
 typedef enum {
     ASPACE_STATE_CREATED = 0,
@@ -88,6 +89,7 @@ typedef struct vm_address_space {
 
     uint64_t user_base;      // Min user VA
     uint64_t user_limit;     // Max user VA
+    uint32_t window_granules; // Size of its block of the MPU user window, 0 if none
 
     uint32_t flags;
     aspace_state_t state;

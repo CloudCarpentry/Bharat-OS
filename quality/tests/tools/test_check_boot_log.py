@@ -174,6 +174,7 @@ class TestBootLogParser(unittest.TestCase):
             "NAMESVC_READY",
             "PROCESS_MANAGER_LAUNCH",
             "PROCESS_MANAGER_READY",
+            "VM_MANAGER_READY",
             "BOOT_CLASS_CORE_READY",
             "USER_INIT: SERVICE_GRAPH_COMPLETE",
             "BOOT_RUNTIME: STABLE",

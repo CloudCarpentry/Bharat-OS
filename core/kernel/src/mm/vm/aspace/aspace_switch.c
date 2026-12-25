@@ -48,6 +48,9 @@ void mm_switch_active_aspace(uint32_t core_id, address_space_t *prev_as, address
         /* A kernel thread can run while prev_as is destroyed and its tables are
          * freed, so it must not keep running on them. */
         active_mem_protect->cpu_ops.set_root(vmm_get_kernel_root());
+    } else if (!next_as && prev_as->prot_domain &&
+               prot_domain_deactivate(prev_as->prot_domain) != K_OK) {
+        kernel_panic("mm_switch_active_aspace: cannot close the previous program's regions");
     }
 
     if (prev_as) {

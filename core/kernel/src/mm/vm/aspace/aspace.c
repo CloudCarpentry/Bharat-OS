@@ -11,6 +11,7 @@
 #include "../../../../include/debug/mm_invariants.h"
 #include "../../../../include/kernel/status.h"
 #include "../../../../include/mm/vm_mapping.h"
+#include "../../../../include/mm/mpu_user_window.h"
 #include "../../../../include/capability/cap_access.h"
 #include "vm_region_index.h"
 #include "hal/hal_boot.h"
@@ -149,6 +150,7 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
     as->regions_tree_root = NULL;
     as->regions = NULL;
     as->region_count = 0;
+    as->window_granules = 0;
     as->flags = flags;
     as->owner = NULL;
     as->timing_class = 0; // default VM_TIMING_BEST_EFFORT
@@ -160,7 +162,7 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
         // Compact 32-bit layout
         as->user_base = BHARAT_USER_IMAGE_BASE;
 #if BHARAT_MPU_USER_SIZE > 0
-        as->user_limit = (uint64_t)BHARAT_USER_IMAGE_BASE + BHARAT_MPU_USER_SIZE - 1ULL;
+        as->user_limit = as->user_base - 1ULL; /* empty until a program claims a block */
 #else
         as->user_limit = 0x7FFFFFFF;
 #endif
@@ -170,8 +172,22 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
     return K_OK;
 }
 
+/* No CPU uses the tables any more and a CPU that leaves them flushes its TLB, so the
+ * pages may be reused at once. */
+static void aspace_free_owned_pages(address_space_t *aspace, const vm_region_t *region) {
+    for (size_t off = 0; off < region->length; off += PAGE_SIZE) {
+        uintptr_t page = 0;
+        uint32_t prot = 0;
+        if (prot_domain_query_region(aspace->prot_domain, region->base + off, &page, &prot) ==
+                K_OK && page != 0U) {
+            pmm_free_page((void *)page);
+        }
+    }
+}
+
 int aspace_destroy(address_space_t *aspace) {
     if (!aspace) return K_ERR_INVALID_ARG;
+    if (aspace_get_active_mask(aspace) != 0U) return K_ERR_BUSY;
 
     /* Capabilities must not keep a record of a mapping in a freed address space */
     kstatus_t ended = cap_access_end_object(aspace);
@@ -192,6 +208,9 @@ int aspace_destroy(address_space_t *aspace) {
             }
             vm_object_release(curr->object);
         }
+        if ((curr->region_flags & VM_REGION_FLAG_OWNS_PAGES) != 0U) {
+            aspace_free_owned_pages(aspace, curr);
+        }
 
         kfree(curr);
         curr = next;
@@ -210,6 +229,7 @@ int aspace_destroy(address_space_t *aspace) {
         prot_domain_destroy(aspace->prot_domain);
         aspace->prot_domain = NULL;
     }
+    mpu_user_window_release(aspace);
 
     aspace->state = ASPACE_STATE_DESTROYED;
     spin_unlock(&aspace->lock);

@@ -337,6 +337,15 @@ static int mpu_activate(prot_domain_t* domain) {
     return ret;
 }
 
+static int mpu_deactivate(prot_domain_t* domain) {
+    if (!mpu_loaded_here(domain)) return K_OK;
+    int ret = mpu_disable_all();
+    if (ret == K_OK) {
+        __atomic_store_n(&g_mpu_loaded[hal_cpu_get_id()], NULL, __ATOMIC_RELEASE);
+    }
+    return ret;
+}
+
 static int mpu_map_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t paddr, size_t size, uint32_t flags) {
     if (!domain || !domain->backend_state) return K_ERR_BAD_STATE;
     if (!active_hal_mpu || !active_hal_mpu->program_region) return K_ERR_UNSUPPORTED;
@@ -474,6 +483,7 @@ static prot_domain_ops_t mpu_backend_ops = {
     .create = mpu_create,
     .destroy = mpu_destroy,
     .activate = mpu_activate,
+    .deactivate = mpu_deactivate,
     .map_region = mpu_map_region,
     .unmap_region = mpu_unmap_region,
     .protect_region = mpu_protect_region,
@@ -539,6 +549,11 @@ int prot_domain_activate(prot_domain_t* domain) {
         return K_ERR_UNSUPPORTED;
     }
     return domain->ops->activate(domain);
+}
+
+int prot_domain_deactivate(prot_domain_t* domain) {
+    if (!domain || !domain->ops) return K_ERR_INVALID_ARG;
+    return domain->ops->deactivate ? domain->ops->deactivate(domain) : K_OK;
 }
 
 int prot_domain_map_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t paddr, size_t size, uint32_t flags) {

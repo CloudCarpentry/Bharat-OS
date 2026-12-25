@@ -581,6 +581,7 @@ struct bh_process {
     uint64_t process_id;
     address_space_t* addr_space;
     bh_thread_t* main_thread;
+    uint32_t launch_event_cap; /* launcher's send handle that the process's own is derived from */
 
     // Ownership and lookup metadata
     uint32_t home_core_id;

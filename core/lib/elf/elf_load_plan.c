@@ -120,6 +120,7 @@ int bh_elf_generate_load_plan_for_machine(const uint8_t *bytes, size_t size, uin
     }
 
     out_plan->entry_point = summary.entry_point;
+    out_plan->position_independent = ehdr->e_type == ET_DYN ? 1U : 0U;
     out_plan->segment_count = (uint32_t)seg_count;
     out_plan->stack_size = 64 * 1024;
     out_plan->guard_size = 4 * 1024;

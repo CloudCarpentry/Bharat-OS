@@ -42,7 +42,7 @@ def resolve_service_graph(target, repo_root: Path):
         if target_services and svc_name in target_services:
             state = target_services[svc_name].get("state", state)
         elif not target_services:
-            if svc_name in ["namesvc", "process_manager"]:
+            if svc_name in ["namesvc", "process_manager", "rt_task"]:
                 state = "required"
             elif svc_name == "vm_manager" and device_profile in VM_MANAGER_PROFILES:
                 state = "required"

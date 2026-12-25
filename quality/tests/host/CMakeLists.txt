@@ -73,6 +73,16 @@ target_compile_options(test_aspace_switch PRIVATE -UNDEBUG)
 add_test(NAME host_test_aspace_switch COMMAND test_aspace_switch)
 set_tests_properties(host_test_aspace_switch PROPERTIES LABELS "tlb;mm")
 
+add_executable(test_user_range
+    mm/test_user_range.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/user_range.c
+)
+target_include_directories(test_user_range PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(test_user_range PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_user_range PRIVATE -UNDEBUG)
+add_test(NAME host_test_user_range COMMAND test_user_range)
+set_tests_properties(host_test_user_range PROPERTIES LABELS "mm;security")
+
 add_executable(test_tlb_shootdown_contract
     test_tlb_shootdown_contract.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/tlb/tlb_shootdown.c
@@ -1312,6 +1322,33 @@ target_include_directories(host_test_prot_domain_truth PRIVATE
 target_compile_definitions(host_test_prot_domain_truth PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_prot_domain_truth COMMAND host_test_prot_domain_truth)
 set_tests_properties(host_test_prot_domain_truth PROPERTIES LABELS "mm;protection")
+
+add_executable(host_test_mpu_user_window mm/test_mpu_user_window.c)
+target_include_directories(host_test_mpu_user_window PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_BINARY_DIR}/generated/include
+)
+target_compile_definitions(host_test_mpu_user_window PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_mpu_user_window COMMAND host_test_mpu_user_window)
+set_tests_properties(host_test_mpu_user_window PROPERTIES LABELS "mm;protection")
+
+add_executable(host_test_trap_fault
+    syscall/test_trap_fault.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/trap_fault.c
+)
+target_include_directories(host_test_trap_fault PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/hal/include
+    ${CMAKE_SOURCE_DIR}/core/arch/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_BINARY_DIR}/generated/include
+)
+target_compile_definitions(host_test_trap_fault PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_trap_fault COMMAND host_test_trap_fault)
+set_tests_properties(host_test_trap_fault PROPERTIES LABELS "trap")
 
 
 

@@ -7,6 +7,7 @@
 #include "mm/vm_space.h"
 #include "mm/pt_cache.h"
 #include "mm/tlb.h"
+#include "mm/user_range.h"
 #include "mm/tlb_smp_check.h"
 
 /* Global fallback structures for non-VM / flat memory builds */
@@ -170,6 +171,13 @@ int aspace_region_detach(address_space_t *aspace, uintptr_t base) {
     (void)aspace;
     (void)base;
     return K_OK;
+}
+
+/* Without address spaces only the shape of the range can be checked. */
+kstatus_t mm_user_range_validate_current(uintptr_t ptr, size_t len, uint32_t access) {
+    (void)access;
+    if (len == 0U) return K_OK;
+    return (ptr >= 0x1000U && len - 1U <= UINTPTR_MAX - ptr) ? K_OK : K_ERR_FAULT;
 }
 
 void aspace_mark_poisoned(address_space_t *aspace) {

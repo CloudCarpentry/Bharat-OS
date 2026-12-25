@@ -20,6 +20,7 @@ typedef struct prot_domain_ops {
     int (*create)(prot_domain_t** out_domain);
     void (*destroy)(prot_domain_t* domain);
     int (*activate)(prot_domain_t* domain);
+    int (*deactivate)(prot_domain_t* domain); /* NULL if the CPU cannot keep a domain loaded */
     int (*map_region)(prot_domain_t* domain, uintptr_t vaddr, uintptr_t paddr, size_t size, uint32_t flags);
     int (*unmap_region)(prot_domain_t* domain, uintptr_t vaddr, size_t size);
     int (*protect_region)(prot_domain_t* domain, uintptr_t vaddr, size_t size, uint32_t flags);
@@ -39,6 +40,8 @@ void prot_domain_init(void);
 int prot_domain_create(prot_domain_t** out_domain);
 void prot_domain_destroy(prot_domain_t* domain);
 int prot_domain_activate(prot_domain_t* domain);
+/* This CPU stops using the domain, which another CPU may then change or destroy. */
+int prot_domain_deactivate(prot_domain_t* domain);
 int prot_domain_map_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t paddr, size_t size, uint32_t flags);
 int prot_domain_unmap_region(prot_domain_t* domain, uintptr_t vaddr, size_t size);
 int prot_domain_protect_region(prot_domain_t* domain, uintptr_t vaddr, size_t size, uint32_t flags);

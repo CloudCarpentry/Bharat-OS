@@ -59,6 +59,7 @@ typedef struct {
     uint64_t stack_size;
     uint64_t guard_size;
     uint64_t startup_page_size;
+    uint32_t position_independent; /* 1: may be loaded at any page-aligned offset */
 } bh_user_image_plan_v1_t;
 
 int bh_elf_generate_load_plan_for_machine(const uint8_t *bytes, size_t size, uint64_t user_base, uint64_t user_limit, bh_elf_machine_t expected_machine, bh_user_image_plan_v1_t *out_plan);

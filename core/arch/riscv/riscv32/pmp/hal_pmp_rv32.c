@@ -115,6 +115,9 @@ static int rv32_pmp_program_region(uint32_t region_id, phys_addr_t base, size_t 
     write_pmpcfg(cfg_idx, cfg_val & ~(0xFFu << shift));
     write_pmpaddr(region_id, addr_val);
     write_pmpcfg(cfg_idx, cfg_val);
+    if (pmp_flags & RV32_PMP_X) {
+        __asm__ volatile(".word 0x0000100f" ::: "memory"); /* fence.i, see hal_cpu_publish_code() */
+    }
 
     return (read_pmpcfg(cfg_idx) == cfg_val) ? K_OK : K_ERR_UNSUPPORTED;
 }
