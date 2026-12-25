@@ -1,4 +1,5 @@
 add_library(k_cap OBJECT
+    cap_access.c
     cap_cspace.c
     cap_dispatch.c
     cap_remote.c

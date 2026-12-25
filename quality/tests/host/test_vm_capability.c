@@ -1,14 +1,17 @@
 #include "cap_policy.h"
 #include "capability.h"
+#include "capability/cap_access.h"
 #include "sched/sched.h"
 #include "mm/aspace.h"
 #include "mm/prot_domain.h"
+#include "mm/tlb.h"
 #include "mm/vm_cap_dispatch.h"
 #include "mm/vm_mapping.h"
 #include "syscall/usercopy.h"
 #include <assert.h>
 #include <bharat/uapi/system/vmm.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bh_process_t process;
@@ -34,6 +37,20 @@ static bool mock_pd_fail_map;
 
 bh_process_t *sched_current_process(void) { return &process; }
 uint32_t hal_cpu_get_id(void) { return 0; }
+void arch_cpu_relax(void) {}
+void *kmalloc(size_t size) { return malloc(size); }
+void kfree(void *memory) { free(memory); }
+
+static bool mock_flush_fails;
+int tlb_invalidate_all(address_space_t *aspace, uintptr_t va, size_t length,
+                       tlb_inv_kind_t kind) {
+  (void)kind;
+  assert(aspace == &mock_aspace);
+  /* After the translation is gone, before the range can be reused */
+  assert(!mock_pd_mapped && mock_region_in_use);
+  assert(va == mock_region.base && length == mock_region.length);
+  return mock_flush_fails ? -1 : 0;
+}
 
 kstatus_t cap_validate_ex(capability_table_t *cspace,
                           const cap_validation_request_t *req,
@@ -60,6 +77,7 @@ kstatus_t cap_validate_and_pin(capability_table_t *cspace,
   if (st == K_OK) {
     active_pin_count++;
     *out_pinned_slot = (req->cap_id == 0x20002U) ? 2U : 1U;
+    cspace->entries[*out_pinned_slot].active_pins++;
   }
   return st;
 }
@@ -69,6 +87,7 @@ void cap_unpin(capability_table_t *cspace, uint32_t pinned_slot) {
   assert(pinned_slot == 1U || pinned_slot == 2U);
   assert(active_pin_count > 0U);
   active_pin_count--;
+  cspace->entries[pinned_slot].active_pins--;
 }
 
 int aspace_region_reserve(address_space_t *aspace, uintptr_t base,
@@ -238,6 +257,13 @@ int main(void) {
   backing.object_ref = 0x80000000ULL;
   backing.scope_id = 8192U; /* 2 pages backing extent */
 
+  table.cspace_id = 1U;
+  table.entries[2].in_use = 1U;
+  table.entries[2].state = CAP_STATE_LIVE;
+  table.entries[2].generation = 2U;
+  const bh_cap_locator_t backing_locator = {
+      .cspace_id = 1U, .owner_core = 0U, .slot = 2U, .generation = 2U};
+
   req.address = 0x10000ULL;
   req.length = 4096ULL;
   req.backing_offset = 0ULL;
@@ -299,6 +325,28 @@ int main(void) {
   /* QUERY after UNMAP returns K_ERR_VM_UNMAPPED */
   assert(invoke(BH_VM_OP_QUERY, &req) == K_ERR_VM_UNMAPPED);
   assert(active_pin_count == 0U);
+
+  /* A revoke that has started stops MAP before anything is reserved for good */
+  table.entries[2].state = CAP_STATE_REVOKING;
+  assert(invoke(BH_VM_OP_MAP, &req) == K_ERR_CAP_REVOKED);
+  assert(!mock_region_in_use && !mock_pd_mapped && active_pin_count == 0U);
+  table.entries[2].state = CAP_STATE_LIVE;
+
+  /* Revoking the backing capability removes the mapping. The range stays reserved
+   * until every CPU has confirmed the flush. */
+  assert(invoke(BH_VM_OP_MAP, &req) == K_OK);
+  mock_flush_fails = true;
+  assert(cap_access_end_capability(&backing_locator) == K_ERR_TIMEOUT);
+  assert(!mock_pd_mapped && mock_region_in_use);
+  mock_flush_fails = false;
+  assert(cap_access_end_capability(&backing_locator) == K_OK);
+  assert(!mock_pd_mapped && !mock_region_in_use);
+
+  /* A region that no capability backs can still be unmapped */
+  mock_region_in_use = true;
+  mock_pd_mapped = true;
+  assert(invoke(BH_VM_OP_UNMAP, &req) == K_OK);
+  assert(!mock_region_in_use && !mock_pd_mapped);
 
   puts("VM capability fail-closed and lifecycle contract passed");
   return 0;

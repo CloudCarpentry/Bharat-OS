@@ -40,6 +40,7 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
    - Modifying an address space requires holding that aspace's lock.
    - Never hold an address space lock during cross-core operations (e.g. TLB shootdown). Release or stage the invalidation mask before waiting.
    - Order an unmap as: clear the entry, invalidate on every CPU, then free the page or table. If the invalidation fails, keep the memory. See `docs/architecture/memory/tlb-shootdown-contract.md`.
+   - A mapping made through a capability must be recorded with `cap_access_begin()` before it is made, so that revoking the capability removes it. Its `end` function returns an error instead of success if the unmap or the invalidation fails, and may be called again.
 
 ## Verification Checklist
 

@@ -1,4 +1,5 @@
 #include "cap_internal.h"
+#include "capability/cap_access.h"
 
 int __attribute__((weak)) ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref) {
     (void)endpoint_obj_ref;
@@ -195,6 +196,10 @@ void cap_table_destroy(capability_table_t* table) {
         if (e->in_use != 0U && e->remote_child_cores != 0U &&
             cap_table_revoke(table, e->id | (e->generation << BH_CAP_GEN_SHIFT)) != 0) {
             return; /* Stay registered, so that revoking an ancestor still works */
+        }
+        bh_cap_locator_t node = cap_locator_make(table, i, e->generation, 0U);
+        if (e->in_use != 0U && cap_access_end_capability(&node) != K_OK) {
+            return; /* Its mappings are still in use, so they must stay findable */
         }
     }
     for (uint32_t i = 0U; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {

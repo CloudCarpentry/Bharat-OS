@@ -73,6 +73,8 @@ kstatus_t bh_dma_grant_activate(
 /**
  * Revoke a DMA grant.
  * Stops future access, unmaps, and flushes/invalidates as needed.
+ * If the unmap fails its error is returned and the grant stays BH_DMA_GRANT_REVOKING;
+ * the device may still have access. The call may be repeated.
  */
 kstatus_t bh_dma_grant_revoke(
     bh_dma_grant_id_t grant,

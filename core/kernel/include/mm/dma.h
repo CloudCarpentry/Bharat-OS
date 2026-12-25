@@ -58,6 +58,7 @@ typedef struct dma_buffer {
     dma_direction_t active_dir;
     bool mapped_to_device;
     bool owned_by_device;
+    bool mapped_by_capability; /* revoking that capability unmaps the buffer */
 
     struct dma_buffer *next;
 
