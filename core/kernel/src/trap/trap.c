@@ -117,10 +117,23 @@ kstatus_t trap_init(void) {
 }
 
 
+static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info);
+
 int trap_dispatch(trap_frame_t *frame, const trap_info_t *info) {
   if (!frame || !info) {
     return (int)TRAP_ERR_INVAL;
   }
+  if (info->origin != TRAP_ORIGIN_USER || info->trap_class == TRAP_CLASS_INTERRUPT ||
+      info->trap_class == TRAP_CLASS_TIMER || info->trap_class == TRAP_CLASS_IPI) {
+    return trap_dispatch_class(frame, info);
+  }
+  sched_begin_kernel_work();
+  int rc = trap_dispatch_class(frame, info);
+  sched_end_kernel_work();
+  return rc;
+}
+
+static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
 
   extern void vmm_process_local_urpc_messages(uint32_t core_id);
   vmm_process_local_urpc_messages(hal_cpu_get_id());

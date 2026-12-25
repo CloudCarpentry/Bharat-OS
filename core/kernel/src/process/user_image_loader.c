@@ -11,6 +11,7 @@
 #include "lib/base/string.h"
 #include "console/console_core.h"
 #include "hal/hal.h"
+#include "hal/hal_boot.h"
 #include "capability.h"
 #include "ipc_endpoint.h"
 #include "bharat_config.h"
@@ -457,7 +458,7 @@ kstatus_t bh_user_image_load(
     startup->bootstrap.kernel_instance_id = 0;
     startup->bootstrap.home_core_id = hal_cpu_get_id();
     startup->bootstrap.available_kernel_mask = (1ULL << 0);
-    startup->bootstrap.online_core_mask = (1ULL << hal_cpu_get_id());
+    startup->bootstrap.online_core_mask = (1ULL << bh_smp_get_online_core_count()) - 1U;
     uint32_t root_self_cap = 0;
     if (process->security_sandbox_ctx && cap_table_grant(process->security_sandbox_ctx, CAP_TYPE_PROCESS, (uint64_t)(uintptr_t)process, CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_RESOURCE_ALLOC | CAP_RIGHT_DELEGATE, &root_self_cap) != 0) {
         status = K_ERR_NO_RESOURCES; loader_print_fail("STARTUP_READY", status); goto fail;

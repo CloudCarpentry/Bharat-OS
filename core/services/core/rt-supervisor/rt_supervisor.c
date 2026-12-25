@@ -15,6 +15,7 @@
 #define RESTARTS 80U
 #define REPORT_TICKS 500U
 #define END_POLLS 100U
+#define VISIT_TICKS 50U
 
 typedef struct {
     uint32_t process_cap;
@@ -110,7 +111,25 @@ static bool rt_intruder_is_stopped(void) {
     return false;
 }
 
-static void rt_run_programs(void) {
+/* One program computes on each CPU in turn and is ended while it is away from home. */
+static bool rt_visit_all_cpus(uint64_t online, uint32_t home) {
+    rt_program_t program;
+    uint32_t type = 0;
+    if (!rt_start(BH_RT_TASK_ROLE_COMPUTE, BH_BOOTSTRAP_EVENT_READY, &program)) return false;
+    bharat_syscall(SYSCALL_SCHED_SLEEP, VISIT_TICKS, 0, 0, 0, 0, 0);
+    for (uint32_t cpu = 0; cpu < 32U; ++cpu) {
+        if ((online & (1ULL << cpu)) == 0U || cpu == home) continue;
+        if (rt_invoke(program.process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1U << cpu),
+                      (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0) {
+            return false;
+        }
+        bharat_syscall(SYSCALL_SCHED_SLEEP, VISIT_TICKS, 0, 0, 0, 0, 0);
+        if (rt_report(&program, 0, &type)) return false;
+    }
+    return rt_end(&program);
+}
+
+static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     rt_program_t workers[WORKERS];
     uint32_t type = 0;
     for (uint32_t i = 0; i < WORKERS; ++i) {
@@ -138,6 +157,13 @@ static void rt_run_programs(void) {
         }
     }
     rt_log("RT_PROGRAMS: RESTARTED\n");
+
+    if ((boot->online_core_mask & (boot->online_core_mask - 1U)) != 0U) {
+        if (!rt_visit_all_cpus(boot->online_core_mask, boot->home_core_id)) {
+            rt_fail("RT_SUPERVISOR_ERROR: program did not run on every CPU\n", 8);
+        }
+        rt_log("RT_PROGRAMS: ON_ALL_CPUS\n");
+    }
 }
 
 void _start(const bharat_user_startup_t *startup) {
@@ -163,7 +189,7 @@ void _start(const bharat_user_startup_t *startup) {
     }
 
     g_bootstrap_cap = (uint32_t)startup->bootstrap.bootstrap_cap;
-    rt_run_programs();
+    rt_run_programs(&startup->bootstrap);
 
     rt_log("RT_RUNTIME: STABLE\n");
 

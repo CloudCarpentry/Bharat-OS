@@ -1,4 +1,5 @@
 #include "../../../../include/mm/mm_aspace_switch.h"
+#include "hal/hal.h"
 #include "../../../../include/bharat/cpu_local.h"
 #include "../../../../include/kernel.h"
 #include "../../../../include/panic.h"
@@ -59,13 +60,10 @@ void mm_switch_active_aspace(uint32_t core_id, address_space_t *prev_as, address
 }
 
 void vm_debug_validate_active_tracking(void) {
-    for (uint32_t i = 0; i < MAX_CPUS; i++) {
-        address_space_t *as = g_cpu_locals[i].current_as;
-        if (as) {
-            uint64_t mask = aspace_get_active_mask(as);
-            if (!(mask & (1ULL << i))) {
-                kernel_panic("vm_debug_validate_active_tracking: active_mask out of sync\n");
-            }
-        }
+    /* Only this CPU's entry: another CPU may be in the middle of a switch. */
+    uint32_t cpu = hal_cpu_get_id();
+    address_space_t *as = g_cpu_locals[cpu].current_as;
+    if (as && !(aspace_get_active_mask(as) & (1ULL << cpu))) {
+        kernel_panic("vm_debug_validate_active_tracking: active_mask out of sync\n");
     }
 }

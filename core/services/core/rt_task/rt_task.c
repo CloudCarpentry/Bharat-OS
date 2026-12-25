@@ -1,6 +1,7 @@
 #include <bharat/uapi/bootstrap/rt_task.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/init/bootstrap.h>
+#include <compute_check.h>
 #include <ipc_user.h>
 
 #include <stdbool.h>
@@ -67,6 +68,15 @@ void _start(const bharat_user_startup_t *startup) {
     const uint32_t pattern = (uint32_t)(uintptr_t)__ehdr_start;
     for (uint32_t i = 0; i < SCRATCH_WORDS; ++i) g_scratch[i] = pattern;
     report(BH_BOOTSTRAP_EVENT_READY, 0);
+
+    if (g_role == BH_RT_TASK_ROLE_COMPUTE) {
+        const uint64_t expected = bh_compute_checksum();
+        for (uint32_t i = 1;; ++i) {
+            if (bh_compute_checksum() != expected || !scratch_holds(pattern)) stop(7);
+            /* A system call from a CPU that is not the program's home */
+            if (i % 16U == 0U) (void)bh_syscall(SYSCALL_SCHED_YIELD, 0, 0, 0, 0, 0, 0);
+        }
+    }
 
     for (;;) {
         (void)bh_syscall(SYSCALL_SCHED_SLEEP, 10, 0, 0, 0, 0, 0);

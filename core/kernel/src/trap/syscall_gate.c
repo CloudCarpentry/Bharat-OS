@@ -44,7 +44,9 @@ kstatus_t bh_syscall_entry_dispatch(trap_frame_t *frame, bh_syscall_return_conte
         .interrupt_enabled = arch_trap_status_interrupt_enabled(frame),
     };
 
+    sched_begin_kernel_work();
     long result = bh_syscall_gate(frame, &info);
+    sched_end_kernel_work();
 
     ret->result = result;
 

@@ -7,5 +7,7 @@
 #define BH_RT_TASK_ROLE_WORKER 1U
 /* Reads memory outside its own block. The kernel must end it. */
 #define BH_RT_TASK_ROLE_INTRUDER 2U
+/* Computes without a pause and fails when a result is wrong. */
+#define BH_RT_TASK_ROLE_COMPUTE 3U
 
 #endif

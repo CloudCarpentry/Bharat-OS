@@ -17,6 +17,7 @@
 enum { CPU = 1, KERNEL_ROOT = 0x1000, ROOT_A = 0x2000, ROOT_B = 0x3000 };
 
 cpu_local_t g_cpu_locals[MAX_CPUS];
+uint32_t hal_cpu_get_id(void) { return CPU; }
 tlb_cpu_state_t g_tlb_cpu_state[MAX_CPUS];
 
 static address_space_t g_a, g_b;

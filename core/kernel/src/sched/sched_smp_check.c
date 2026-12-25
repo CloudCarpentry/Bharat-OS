@@ -43,6 +43,8 @@ void sched_smp_check_ping(void) {
   }
 }
 
+static void print_mask(const char *name, uint32_t mask);
+
 static bool wait_for_mask(const uint32_t *mask, uint32_t expected) {
   for (uint32_t i = 0; i < SMP_CHECK_MAX_POLLS; ++i) {
     if ((__atomic_load_n(mask, __ATOMIC_ACQUIRE) & expected) == expected) {
@@ -199,6 +201,23 @@ static void check_cap(uint32_t core, uint32_t online) {
   }
 }
 
+/* Every CPU was interrupted while it ran a program. Init or rt-supervisor visits all. */
+static void check_user(uint32_t online) {
+  uint32_t mask = 0;
+  for (uint32_t i = 0; i < SMP_CHECK_MAX_POLLS * SMP_CHECK_POLL_TICKS; ++i) {
+    for (uint32_t cpu = 0; cpu < online; ++cpu) {
+      if (__atomic_load_n(&g_cpu_locals[cpu].runqueue.user_ticks, __ATOMIC_RELAXED) != 0U) {
+        mask |= 1U << cpu;
+      }
+    }
+    if (mask == (uint32_t)((1ULL << online) - 1U)) {
+      break;
+    }
+    sched_sleep(1U);
+  }
+  print_mask("SMP_USER_MASK: ", mask);
+}
+
 static void print_mask(const char *name, uint32_t mask) {
   static const char hex[] = "0123456789ABCDEF";
   char line[48];
@@ -259,4 +278,6 @@ void sched_smp_check_run(uint32_t core) {
   check_cap(core, online);
   (void)wait_for_mask(&g_cap_mask, expected);
   print_mask("SMP_CAP_MASK: ", __atomic_load_n(&g_cap_mask, __ATOMIC_ACQUIRE));
+
+  check_user(online);
 }

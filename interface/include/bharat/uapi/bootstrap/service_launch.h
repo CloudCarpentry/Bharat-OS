@@ -12,6 +12,15 @@
 #define BH_PROCESS_OP_REAP 6U
 #define BH_PROCESS_OP_TERMINATE 7U
 #define BH_BOOTSTRAP_OP_GET_MODULE 8U
+/* Restricts a program to the CPUs in the mask arg0. arg1 is its new priority, or 0 to
+ * keep it. A program may place itself within the CPUs and the priority that its launcher
+ * gave it. */
+#define BH_PROCESS_OP_PLACE 9U
+/* LAUNCH gives the first. Where CPUs are partitioned, system programs run on the first
+ * CPU, tasks on the real-time CPUs, and background work also on best-effort CPUs. */
+#define BH_PROCESS_PRIORITY_SYSTEM 24U
+#define BH_PROCESS_PRIORITY_TASK 10U
+#define BH_PROCESS_PRIORITY_BACKGROUND 4U
 #define BH_BOOTSTRAP_IMAGE_MAX (1024U * 1024U)
 #define BH_BOOTSTRAP_SERVICE_ABI 1U
 #define BH_BOOTSTRAP_EVENT_BOUND 1U

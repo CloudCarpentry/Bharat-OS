@@ -43,6 +43,15 @@ static kstatus_t grant_endpoint(capability_table_t *source, uint32_t source_cap,
         ? K_OK : K_ERR_NO_RESOURCES;
 }
 
+/* For a program whose main thread has not started. */
+static void set_initial_placement(bh_process_t *child, uint32_t priority, uint32_t cpu_limit) {
+    child->main_thread->priority = priority;
+    child->main_thread->base_priority = priority;
+    child->priority_limit = priority;
+    child->cpu_limit = cpu_limit;
+    if (cpu_limit != 0U) child->main_thread->affinity_mask = cpu_limit;
+}
+
 /* All objects are owned by the calling core. No kernel service graph or READY
  * state is maintained: readiness travels on child-specific userspace IPC. */
 int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg1) {
@@ -83,13 +92,29 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         (dispatch_cap.type == CAP_TYPE_PROCESS && opcode == BH_VM_OP_CREATE))
         return vm_space_cap_invoke(cap_id, opcode, arg0, arg1);
     if (dispatch_cap.type == CAP_TYPE_PROCESS &&
-        opcode >= BH_PROCESS_OP_START && opcode <= BH_PROCESS_OP_TERMINATE) {
+        ((opcode >= BH_PROCESS_OP_START && opcode <= BH_PROCESS_OP_TERMINATE) ||
+         opcode == BH_PROCESS_OP_PLACE)) {
         bh_process_object_t object;
         kstatus_t status = cap_lookup_process(parent_table, cap_id, CAP_RIGHT_PROCESS_MANAGE, &object);
         if (status != K_OK) return status;
         bh_process_t *child = object.process;
         if (!child || !child->security_sandbox_ctx) return K_ERR_CAP_STALE;
-        if (child == parent || child->owner_core_id != hal_cpu_get_id()) return K_ERR_CAP_OWNERSHIP;
+        if (child->owner_core_id != hal_cpu_get_id()) return K_ERR_CAP_OWNERSHIP;
+        if (opcode == BH_PROCESS_OP_PLACE) {
+            if (child == parent && arg1 > parent->priority_limit) return K_ERR_CAP_DENIED;
+            if (!child->main_thread) return K_ERR_BAD_STATE;
+            if (arg0 > UINT32_MAX || arg1 > UINT32_MAX) return K_ERR_INVALID_ARG;
+            /* Nobody may leave the CPUs that its own launcher chose. */
+            if (parent->cpu_limit != 0U && ((uint32_t)arg0 & ~parent->cpu_limit) != 0U)
+                return K_ERR_CAP_DENIED;
+            status = sched_place_thread(child->main_thread, (uint32_t)arg0, (uint32_t)arg1);
+            if (status == K_OK && child != parent) {
+                child->cpu_limit = (uint32_t)arg0;
+                if (arg1 != 0U) child->priority_limit = (uint32_t)arg1;
+            }
+            return status;
+        }
+        if (child == parent) return K_ERR_CAP_OWNERSHIP;
         if (opcode == BH_PROCESS_OP_QUERY) {
             if (!child->main_thread) return K_ERR_BAD_STATE;
             bh_process_image_result_t result = {.process_id = child->process_id,
@@ -277,7 +302,7 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
             status = K_ERR_NO_RESOURCES;
         if (status == K_OK) {
             child->main_thread = thread;
-            thread->priority = req.priority;
+            set_initial_placement(child, req.priority, parent->cpu_limit);
 
             uintptr_t startup_phys = 0;
             uint32_t prot = 0;
@@ -395,7 +420,7 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
     thread = thread_create_detached_arg(child, generic_user_init_trampoline, &entry);
     if (!thread) { status = K_ERR_NO_RESOURCES; goto fail; }
     child->main_thread = thread;
-    thread->priority = 24;
+    set_initial_placement(child, BH_PROCESS_PRIORITY_SYSTEM, parent->cpu_limit);
     copy = bh_copy_to_user((void *)arg1, &result, sizeof(result));
     if (copy != BH_OK) { status = bh_status_to_kstatus(copy); goto fail; }
     status = sched_enqueue(thread, hal_cpu_get_id());
