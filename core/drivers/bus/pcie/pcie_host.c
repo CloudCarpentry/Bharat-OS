@@ -26,6 +26,9 @@ static volatile void* pci_ecam_addr(uint8_t bus, uint8_t slot, uint8_t func, uin
                 + (((uint64_t)slot) << 15)
                 + (((uint64_t)func) << 12)
                 + offset;
+            if (phys_addr > UINTPTR_MAX) {
+                return NULL; /* above what a 32-bit kernel can address */
+            }
             return physmap_phys_to_virt(phys_addr);
         }
     }

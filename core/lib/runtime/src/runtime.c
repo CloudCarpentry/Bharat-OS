@@ -212,7 +212,26 @@ uint64_t __umoddi3(uint64_t n, uint64_t d) {
     }
     return r;
 }
-uint64_t __aeabi_uldivmod(uint64_t n, uint64_t d) { return __udivdi3(n, d); }
+#if defined(__arm__)
+/* The compiler takes the remainder from r2:r3, which a C function cannot return. */
+__attribute__((naked)) void __aeabi_uldivmod(void) {
+    __asm__(
+        "push {r0-r3, lr}\n"
+        "sub sp, sp, #4\n"
+        "bl __udivdi3\n"
+        "ldr r2, [sp, #12]\n"          /* divisor */
+        "ldr r3, [sp, #16]\n"
+        "umull r12, lr, r0, r2\n"
+        "mla lr, r0, r3, lr\n"
+        "mla lr, r1, r2, lr\n"
+        "ldr r2, [sp, #4]\n"           /* dividend */
+        "ldr r3, [sp, #8]\n"
+        "subs r2, r2, r12\n"
+        "sbc r3, r3, lr\n"
+        "add sp, sp, #20\n"
+        "pop {pc}\n");
+}
+#endif
 
 // 64-bit atomic fetch-and-add for 32-bit.
 // WARNING: This implementation is NOT multicore safe. 
