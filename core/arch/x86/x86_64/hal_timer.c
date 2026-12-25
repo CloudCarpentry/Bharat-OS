@@ -1,3 +1,4 @@
+#include "smp.h"
 #include "hal/hal_timer.h"
 #include "hal/hal_boot.h"
 
@@ -6,13 +7,27 @@
 #define LAPIC_TIMER_CURR_CNT_OFFSET 0x390
 #define LAPIC_TIMER_LVT_OFFSET 0x320
 
-extern uint32_t* g_lapic_base; // from apic.c
+/* The legacy interval timer runs at a fixed, known rate. Its channel 2 can be
+ * watched without an interrupt. */
+#define PIT_HZ 1193182U
+#define PIT_CHANNEL2 0x42
+#define PIT_COMMAND 0x43
+#define PIT_GATE 0x61
+#define CALIBRATION_PIT_TICKS 11932U /* 10 ms */
+#define CALIBRATION_MAX_POLLS 10000000U
+
+extern uint32_t* g_lapic_base; // from hal_irq.c
 
 static uint64_t g_tsc_freq = 0;
+static uint64_t g_apic_timer_hz = 0; /* after the divider; 0 when not measured */
 static bool g_has_invariant_tsc = false;
 
 static inline void lapic_write(uint32_t offset, uint32_t value) {
     *(volatile uint32_t*)((uint64_t)g_lapic_base + offset) = value;
+}
+
+static inline uint32_t lapic_read(uint32_t offset) {
+    return *(volatile uint32_t*)((uint64_t)g_lapic_base + offset);
 }
 
 static inline uint64_t rdtsc(void) {
@@ -26,6 +41,43 @@ static inline void x86_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uin
         : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx)
         : "a"(leaf), "c"(subleaf)
     );
+}
+
+static inline void x86_outb(uint16_t port, uint8_t value) {
+    __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static inline uint8_t x86_inb(uint16_t port) {
+    uint8_t value;
+    __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+/* Measures the time stamp counter and the APIC timer against the interval timer. */
+static bool calibrate(uint64_t *tsc_hz, uint64_t *apic_hz) {
+    lapic_write(LAPIC_TIMER_DIV_OFFSET, 0x03);           /* divide by 16 */
+    lapic_write(LAPIC_TIMER_LVT_OFFSET, 32 | 0x10000);   /* masked */
+    x86_outb(PIT_GATE, (uint8_t)((x86_inb(PIT_GATE) & ~0x02U) | 0x01U)); /* speaker off */
+    x86_outb(PIT_COMMAND, 0xB0); /* channel 2, both bytes, output rises at zero */
+    x86_outb(PIT_CHANNEL2, CALIBRATION_PIT_TICKS & 0xFFU);
+    x86_outb(PIT_CHANNEL2, CALIBRATION_PIT_TICKS >> 8);
+
+    lapic_write(LAPIC_TIMER_INIT_CNT_OFFSET, UINT32_MAX);
+    uint64_t tsc = rdtsc();
+    uint32_t polls = 0U;
+    while ((x86_inb(PIT_GATE) & 0x20U) == 0U && polls < CALIBRATION_MAX_POLLS) {
+        ++polls;
+    }
+    tsc = rdtsc() - tsc;
+    uint32_t apic = UINT32_MAX - lapic_read(LAPIC_TIMER_CURR_CNT_OFFSET);
+    lapic_write(LAPIC_TIMER_INIT_CNT_OFFSET, 0U);
+
+    if (polls == 0U || polls == CALIBRATION_MAX_POLLS) {
+        return false; /* there is no such timer */
+    }
+    *tsc_hz = tsc * PIT_HZ / CALIBRATION_PIT_TICKS;
+    *apic_hz = (uint64_t)apic * PIT_HZ / CALIBRATION_PIT_TICKS;
+    return true;
 }
 
 void hal_timer_init(void) {
@@ -47,19 +99,19 @@ void hal_timer_init(void) {
         }
     }
 
-    // Try CPUID 0x16 (base frequency in MHz)
-    if (g_tsc_freq == 0 && eax >= 0x16) {
-        x86_cpuid(0x16, 0, &eax, &ebx, &ecx, &edx);
-        if (eax != 0) {
-            g_tsc_freq = (uint64_t)eax * 1000000ULL;
-        }
+    uint64_t measured_tsc = 0U;
+    if (!calibrate(&measured_tsc, &g_apic_timer_hz)) {
+        g_apic_timer_hz = 0U; /* no rate, no tick */
     }
-
-    // Nominal fallback for virtualized / QEMU targets without CPUID 0x15/0x16
     if (g_tsc_freq == 0) {
-        g_tsc_freq = 1000000000ULL; /* 1 GHz nominal */
-        g_has_invariant_tsc = true;
+        g_tsc_freq = measured_tsc != 0U ? measured_tsc : 1000000000ULL; /* 1 GHz nominal */
+        g_has_invariant_tsc = true; /* QEMU does not set the flag */
     }
+}
+
+static uint32_t ns_to_apic_count(uint64_t ns) {
+    uint64_t count = g_apic_timer_hz * (ns / 1000U) / 1000000U;
+    return count == 0U ? 1U : (count > UINT32_MAX ? UINT32_MAX : (uint32_t)count);
 }
 
 void hal_timer_init_cpu_local(uint32_t cpu_id) {
@@ -70,15 +122,34 @@ void hal_timer_init_cpu_local(uint32_t cpu_id) {
 }
 
 void hal_timer_program_periodic(uint64_t ns) {
-    uint32_t ticks = ns / 1000; // rough approximation for timer freq
     lapic_write(LAPIC_TIMER_LVT_OFFSET, 32 | 0x20000); // Periodic mode
-    lapic_write(LAPIC_TIMER_INIT_CNT_OFFSET, ticks);
+    lapic_write(LAPIC_TIMER_INIT_CNT_OFFSET, ns_to_apic_count(ns));
 }
 
 void hal_timer_program_oneshot(uint64_t ns) {
-    uint32_t ticks = ns / 1000; // rough approximation for timer freq
     lapic_write(LAPIC_TIMER_LVT_OFFSET, 32); // One-shot mode
-    lapic_write(LAPIC_TIMER_INIT_CNT_OFFSET, ticks);
+    lapic_write(LAPIC_TIMER_INIT_CNT_OFFSET, ns_to_apic_count(ns));
+}
+
+int hal_timer_tick_start(uint32_t tick_hz) {
+    if (tick_hz == 0U || g_apic_timer_hz == 0U) {
+        return -1;
+    }
+    lapic_write(LAPIC_TIMER_DIV_OFFSET, 0x03);
+    hal_timer_program_periodic(1000000000ULL / tick_hz);
+    return 0;
+}
+
+int hal_timer_source_init(uint32_t tick_hz) {
+    return hal_timer_tick_start(tick_hz);
+}
+
+void x86_delay_us(uint32_t us) {
+    uint64_t start = rdtsc();
+    uint64_t ticks = g_tsc_freq / 1000000U * us;
+    while (rdtsc() - start < ticks) {
+        __asm__ volatile("pause");
+    }
 }
 
 uint64_t hal_timer_read_counter(void) {
@@ -103,7 +174,7 @@ uint64_t hal_timer_monotonic_ticks_arch(void) {
 void hal_timer_arch_get_caps(hal_timer_caps_t *caps) {
     caps->has_counter = true;
     caps->has_monotonic_ns = (g_tsc_freq > 0) && g_has_invariant_tsc;
-    caps->has_precise_oneshot = false; // Degraded: LAPIC frequency is uncalibrated.
+    caps->has_precise_oneshot = false; // Rounded to the APIC timer rate.
     caps->has_native_absolute_deadline = false;
     caps->is_per_cpu = true;
 }

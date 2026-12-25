@@ -25,7 +25,7 @@ Seven masks in the guest log count. `SMP_ONLINE_MASK`: the CPU started. `SMP_SCH
 | CPU count used for the launch | `hal_cpu_topology_query()` in `core/hal/common/discovery.c`, filled from firmware tables |
 | ARM64: PSCI `CPU_ON` | `core/arch/arm/arm64/boot_psci.c`, trampoline in `boot/boot.S` |
 | RISC-V 64: SBI HSM `hart_start` | `core/arch/riscv/riscv64/boot_sbi.c`, trampoline in `boot/boot.S` |
-| x86_64: INIT/SIPI | `core/arch/x86/x86_64/boot_ap.c` |
+| x86_64: INIT/SIPI | `core/arch/x86/x86_64/smp.c` |
 | Scheduler and interrupt masks | `core/kernel/src/sched/sched_smp_check.c` |
 | IPIs | `hal_ipi_send()` and `hal_send_ipi_payload()` in each architecture |
 

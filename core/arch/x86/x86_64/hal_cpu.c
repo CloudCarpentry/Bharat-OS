@@ -1,3 +1,6 @@
+#include "smp.h"
+#include "arch/cpu_relax.h"
+#include "bharat/cpu_local.h"
 #include "hal/hal_timer.h"
 #include "sched/ai_sched.h"
 #include "hal/hal.h"
@@ -64,7 +67,13 @@ inline uint64_t x86_rdpmc(uint32_t counter) {
 }
 
 void hal_cpu_halt(void) {
-  // Inject x86 assembly for HLT instruction
+  /* Unlike on other architectures, HLT with interrupts off never wakes up. */
+  uint64_t flags;
+  __asm__ volatile("pushfq; popq %0" : "=r"(flags));
+  if ((flags & (1UL << 9)) == 0U) {
+    arch_cpu_relax();
+    return;
+  }
   __asm__ volatile("hlt");
 }
 
@@ -327,27 +336,21 @@ void isr31(void);
 void isr32(void);
 void isr128(void);
 
-static void default_isr(void) { __asm__ volatile("iretq"); }
+void isr200(void);
+void isr201(void);
+void isr202(void);
+void isr203(void);
+void isr204(void);
+void isr205(void);
+void isr_ignore(void);
 
 void hal_timer_isr(void) {
-  // Ack APIC EOI
-  volatile uint32_t *apic_eoi = (volatile uint32_t *)0xFEE000B0;
-  *apic_eoi = 0;
-
-  // Call generic timer tick
   hal_timer_tick();
 }
 
 // --- APIC Definitions ---
 #define APIC_BASE 0xFEE00000
 #define APIC_SIVR 0xFEE000F0
-#define APIC_ICR_LOW 0xFEE00300
-#define APIC_ICR_HIGH 0xFEE00310
-#define APIC_LVT_TIMER 0xFEE00320
-#define APIC_TMRDIV 0xFEE003E0
-#define APIC_TMRINITCNT 0xFEE00380
-#define APIC_TMRCURRCNT 0xFEE00390
-#define APIC_EOI 0xFEE000B0
 
 // --- IOAPIC Definitions ---
 #define IOAPIC_BASE 0xFEC00000
@@ -377,35 +380,83 @@ static inline void ioapic_write(uint8_t offset, uint32_t val) {
 
 #define X86_GDT_TSS_SELECTOR (X86_GDT_TSS_INDEX << 3)
 
-static uint64_t g_gdt[8];
-static struct {
-  uint16_t limit;
-  uint64_t base;
-} __attribute__((packed)) g_gdtr;
-
-static void gdt_set_descriptor(int index, uint64_t base, uint32_t limit,
-                               uint8_t access, uint8_t gran);
-static void gdt_set_descriptor(int index, uint64_t base, uint32_t limit,
+/* One table for each CPU, because the TSS descriptor differs. */
+static uint64_t g_gdt[MAX_SUPPORTED_CORES][8];
+static void gdt_set_descriptor(uint64_t *gdt, int index, uint64_t base, uint32_t limit,
                                uint8_t access, uint8_t gran) {
   if (index < 0 || index >= 8)
     return;
-  g_gdt[index] =
+  gdt[index] =
       (limit & 0xFFFFULL) | ((base & 0xFFFFFFULL) << 16) |
       ((uint64_t)access << 40) | (((uint64_t)limit & 0xF0000ULL) << 32) |
       (((uint64_t)gran & 0xFULL) << 52) | ((base & 0xFF000000ULL) << 32);
 }
 
-static void gdt_set_system_descriptor(int index, uint64_t base, uint32_t limit,
+static void gdt_set_system_descriptor(uint64_t *gdt, int index, uint64_t base, uint32_t limit,
                                       uint8_t access) {
   if (index < 0 || index >= 7)
     return; // Takes 2 slots (16 bytes)
-  g_gdt[index] = (limit & 0xFFFFULL) | ((base & 0xFFFFFFULL) << 16) |
+  gdt[index] = (limit & 0xFFFFULL) | ((base & 0xFFFFFFULL) << 16) |
                  ((uint64_t)access << 40) |
                  (((uint64_t)limit & 0xF0000ULL) << 32) |
                  ((base & 0xFF000000ULL) << 32);
-  g_gdt[index + 1] = (base >> 32);
+  gdt[index + 1] = (base >> 32);
 }
 
+
+static void gdt_and_tss_init(uint32_t cpu_id) {
+  uint64_t *gdt = g_gdt[cpu_id];
+  gdt[0] = 0;
+  gdt_set_descriptor(gdt, X86_GDT_KERNEL_CODE_INDEX, 0, 0xFFFFFU,
+                     X86_GDT_ACCESS_KERNEL_CODE,
+                     X86_GDT_GRANULARITY_CODE64);
+  gdt_set_descriptor(gdt, X86_GDT_KERNEL_DATA_INDEX, 0, 0xFFFFFU,
+                     X86_GDT_ACCESS_KERNEL_DATA, X86_GDT_GRANULARITY_DATA);
+  gdt_set_descriptor(gdt, X86_GDT_USER_DATA_INDEX, 0, 0xFFFFFU,
+                     X86_GDT_ACCESS_USER_DATA, X86_GDT_GRANULARITY_DATA);
+  gdt_set_descriptor(gdt, X86_GDT_USER_CODE_INDEX, 0, 0xFFFFFU,
+                     X86_GDT_ACCESS_USER_CODE, X86_GDT_GRANULARITY_CODE64);
+
+  tss_entry_t *tss = &g_tss[cpu_id];
+  tss->rsp0 = (uint64_t)g_per_core_stacks[cpu_id] + 16384;
+  tss->ist1 = (uint64_t)g_emergency_stacks[cpu_id] + 4096;
+  tss->iopb_offset = sizeof(tss_entry_t);
+  gdt_set_system_descriptor(gdt, X86_GDT_TSS_INDEX, (uint64_t)tss,
+                            sizeof(tss_entry_t) - 1,
+                            X86_GDT_ACCESS_TSS_AVAILABLE);
+
+  struct idtr gdtr = {.limit = sizeof(g_gdt[0]) - 1, .base = (uint64_t)gdt};
+  __asm__ volatile("lgdt %0" : : "m"(gdtr));
+  __asm__ volatile("ltr %w0" : : "r"(X86_GDT_TSS_SELECTOR));
+}
+
+/* context_switch.S calls this with interrupts off: an interrupt from user mode
+ * must save its state on the stack of the thread it interrupts, or a second one
+ * after a thread switch would overwrite it. */
+void x86_set_interrupt_stack(void) {
+  const cpu_local_t *local = this_cpu();
+  g_tss[local->cpu_id].rsp0 = local->kernel_stack;
+}
+
+static void control_registers_init(void) {
+  uint64_t cr0, cr4;
+  __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+  cr0 &= ~(1ULL << 2);
+  cr0 |= (1ULL << 1);
+  __asm__ volatile("mov %0, %%cr0" : : "r"(cr0));
+
+  __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+  cr4 |= (1ULL << 9);
+  cr4 |= (1ULL << 10);
+  __asm__ volatile("mov %0, %%cr4" : : "r"(cr4));
+}
+
+void x86_cpu_tables_init(uint32_t cpu_id) {
+  gdt_and_tss_init(cpu_id);
+  control_registers_init();
+  hal_cpu_pmc_init();
+  __asm__ volatile("lidt %0" : : "m"(idtr));
+}
 
 void hal_init(void) {
   hal_serial_init();
@@ -416,44 +467,10 @@ void hal_init(void) {
   // Mask legacy PIC to avoid conflicts with exceptions (especially INT 8/Double Fault)
   hal_interrupt_controller_init();
 
-  uint32_t core_id = hal_cpu_get_id();
-  if (core_id >= MAX_SUPPORTED_CORES)
-    core_id = 0; // Safeguard
-
-  g_gdt[0] = 0;
-  gdt_set_descriptor(X86_GDT_KERNEL_CODE_INDEX, 0, 0xFFFFFU,
-                     X86_GDT_ACCESS_KERNEL_CODE,
-                     X86_GDT_GRANULARITY_CODE64);
-  gdt_set_descriptor(X86_GDT_KERNEL_DATA_INDEX, 0, 0xFFFFFU,
-                     X86_GDT_ACCESS_KERNEL_DATA, X86_GDT_GRANULARITY_DATA);
-  gdt_set_descriptor(X86_GDT_USER_DATA_INDEX, 0, 0xFFFFFU,
-                     X86_GDT_ACCESS_USER_DATA, X86_GDT_GRANULARITY_DATA);
-  gdt_set_descriptor(X86_GDT_USER_CODE_INDEX, 0, 0xFFFFFU,
-                     X86_GDT_ACCESS_USER_CODE, X86_GDT_GRANULARITY_CODE64);
-
-  tss_entry_t *tss = &g_tss[core_id];
-  tss->rsp0 = (uint64_t)g_per_core_stacks[core_id] + 16384;
-  tss->ist1 = (uint64_t)g_emergency_stacks[core_id] + 4096;
-  tss->iopb_offset = sizeof(tss_entry_t);
-
-  uint64_t tss_base = (uint64_t)tss;
-  gdt_set_system_descriptor(X86_GDT_TSS_INDEX, tss_base,
-                            sizeof(tss_entry_t) - 1,
-                            X86_GDT_ACCESS_TSS_AVAILABLE);
-
-  g_gdtr.base = (uint64_t)&g_gdt[0];
-  g_gdtr.limit = sizeof(g_gdt) - 1;
-
-  console_write_raw("H1\n", 3);
-  __asm__ volatile("lgdt %0" : : "m"(g_gdtr));
-
-  console_write_raw("H2\n", 3);
-  __asm__ volatile("ltr %w0" : : "r"(X86_GDT_TSS_SELECTOR));
-
   console_write_raw("H3\n", 3);
 
   for (int i = 0; i < 256; i++) {
-    idt_set_descriptor(i, default_isr, 0x8E);
+    idt_set_descriptor(i, isr_ignore, 0x8E);
   }
 
   idt_set_descriptor(0, isr0, 0x8E);
@@ -473,7 +490,8 @@ void hal_init(void) {
   idt_set_descriptor(12, isr12, 0x8E);
   idt_set_descriptor(13, isr13, 0x8E);
   idt_set_descriptor(14, isr14, 0x8E);
-  idt[14].ist = 1;  // Use IST1 for page faults (critical exception needs safe stack)
+  /* A page fault stays on the thread's own stack, because its handler may switch
+   * threads. One on a bad stack becomes a double fault, which has a safe stack. */
   idt_set_descriptor(15, isr15, 0x8E);
   idt_set_descriptor(16, isr16, 0x8E);
   idt_set_descriptor(17, isr17, 0x8E);
@@ -495,45 +513,24 @@ void hal_init(void) {
 
   console_write_raw("H4\n", 3);
 
-  uint64_t cr0, cr4;
-  __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
-  cr0 &= ~(1ULL << 2);
-  cr0 |= (1ULL << 1);
-  __asm__ volatile("mov %0, %%cr0" : : "r"(cr0));
-
-  __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
-  cr4 |= (1ULL << 9);
-  cr4 |= (1ULL << 10);
-  __asm__ volatile("mov %0, %%cr4" : : "r"(cr4));
-
-  console_write_raw("H5\n", 3);
-  hal_cpu_pmc_init();
-
   idt_set_descriptor(128, isr128, 0xEE);
+
+  void (*const ipi_entry[X86_IPI_VECTOR_COUNT])(void) = {isr200, isr201, isr202,
+                                                         isr203, isr204, isr205};
+  for (uint32_t i = 0; i < X86_IPI_VECTOR_COUNT; i++) {
+    idt_set_descriptor((uint8_t)(X86_IPI_VECTOR_BASE + i), ipi_entry[i], 0x8E);
+  }
 
   idtr.base = (uint64_t)&idt[0];
   idtr.limit = (uint16_t)sizeof(struct idt_entry) * 256 - 1;
 
   console_write_raw("H6\n", 3);
-  __asm__ volatile("lidt %0" : : "m"(idtr));
+  x86_cpu_tables_init(0U);
   console_write_raw("H7\n", 3);
 }
 
 void hal_tlb_flush(unsigned long long vaddr) {
   __asm__ volatile("invlpg (%0)" ::"r"(vaddr) : "memory");
-}
-
-void hal_send_ipi_payload(uint32_t target_core, uint64_t payload) {
-  (void)payload; // We can't actually send payload via bare IPI without URPC,
-                 // just send IPI
-
-  volatile uint32_t *apic_icr_high = (volatile uint32_t *)APIC_ICR_HIGH;
-  volatile uint32_t *apic_icr_low = (volatile uint32_t *)APIC_ICR_LOW;
-
-  // Send fixed IPI (vector 250) to target core
-  *apic_icr_high = (target_core << 24);
-  *apic_icr_low =
-      0x00004000 | 250; // Fixed delivery, assert, edge trigger, vector 250
 }
 
 int hal_interrupt_controller_init(void) {
@@ -579,33 +576,17 @@ void hal_interrupt_end_of_interrupt(uint32_t irq) {
   // APIC EOI is usually handled in the ISR directly.
 }
 
-int hal_timer_source_init(uint32_t tick_hz) {
-  if (tick_hz == 0)
-    return -1;
-
-  // Set APIC timer divider to 16
-  volatile uint32_t *apic_tmrdiv = (volatile uint32_t *)APIC_TMRDIV;
-  *apic_tmrdiv = 0x03;
-
-  // Assume APIC bus frequency is around 1GHz for simplicity in bare-metal stub
-  // and divide by tick_hz. A real implementation would calibrate via PIT.
-  uint32_t initial_count = 1000000000 / 16 / tick_hz;
-
-  // Configure timer in periodic mode, vector 32
-  volatile uint32_t *apic_lvt_timer = (volatile uint32_t *)APIC_LVT_TIMER;
-  *apic_lvt_timer = 32 | 0x20000; // Vector 32, Periodic mode (bit 17)
-
-  // Set initial count
-  volatile uint32_t *apic_tmrinitcnt = (volatile uint32_t *)APIC_TMRINITCNT;
-  *apic_tmrinitcnt = initial_count;
-
-  return 0;
+uint32_t hal_cpu_get_id(void) {
+  uint32_t cpu_id;
+  __asm__ volatile("movl %%gs:%c1, %0"
+                   : "=r"(cpu_id)
+                   : "i"(X86_CPU_LOCAL_ID_OFFSET));
+  return cpu_id;
 }
 
-uint32_t hal_cpu_get_id(void) {
-  // Return Local APIC ID (using CPUID for simplicity here)
-  uint32_t ebx;
-  __asm__ volatile("cpuid" : "=b"(ebx) : "a"(1) : "ecx", "edx");
+uint32_t x86_apic_id(void) {
+  uint32_t eax = 1U, ebx, ecx, edx;
+  __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
   return ebx >> 24;
 }
 

@@ -108,7 +108,7 @@ smp:
     - core/boot/discovery/smp_boot.c
     - core/arch/arm/arm64/boot_psci.c
     - core/arch/riscv/riscv64/boot_sbi.c
-    - core/arch/x86/x86_64/boot_ap.c
+    - core/arch/x86/x86_64/smp.c
     - core/kernel/src/urpc/
     - core/kernel/src/ipc/fabric/
   contracts:

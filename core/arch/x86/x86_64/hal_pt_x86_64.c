@@ -1,3 +1,4 @@
+#include "smp.h"
 #include <hal/hal_mpa.h>
 #include <hal/hal_pt.h>
 #include <hal/hal_pt_walk.h>
@@ -150,6 +151,27 @@ static phys_addr_t x86_pt_create_address_space(phys_addr_t kernel_root_table) {
     }
 
     return root;
+}
+
+/* Every root copies the kernel's top-level entries, so they must never change: give
+ * each its next-level table now. */
+static int x86_pt_prepare_kernel_root(phys_addr_t root_pt) {
+    pt_t *root = (pt_t *)x86_phys_to_virt(root_pt);
+    for (int i = 256; i < 512; i++) {
+        if (root->entries[i] & X86_PT_PRESENT) {
+            continue;
+        }
+        phys_addr_t table = pt_cache_alloc();
+        if (!table) {
+            return -1;
+        }
+        pt_t *entries = (pt_t *)x86_phys_to_virt(table);
+        for (int j = 0; j < 512; j++) {
+            entries->entries[j] = 0;
+        }
+        root->entries[i] = table | X86_PT_PRESENT | X86_PT_RW;
+    }
+    return 0;
 }
 
 static void x86_pt_destroy_recursive(phys_addr_t table, int level) {
@@ -588,6 +610,7 @@ hal_pt_ops_t x86_hal_pt_ops = {
     .caps                  = &x86_pt_caps,
     .create_address_space  = x86_pt_create_address_space,
     .destroy_address_space = x86_pt_destroy_address_space,
+    .prepare_kernel_root   = x86_pt_prepare_kernel_root,
     .map_page              = x86_pt_map_page,
     .unmap_page            = x86_pt_unmap_page,
     .protect_page          = x86_pt_protect_page,
@@ -645,15 +668,18 @@ static void x86_tlb_flush_all_remote(uint16_t target_core, uint16_t asid) {
 }
 
 static void x86_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
-    (void)asid; (void)vaddr;
+    (void)asid;
+    x86_tlb_flush_all_cpus(vaddr, PAGE_SIZE);
 }
 
 static void x86_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len) {
-    (void)asid; (void)start; (void)len;
+    (void)asid;
+    x86_tlb_flush_all_cpus(start, len);
 }
 
 static void x86_tlb_flush_all_broadcast(uint16_t asid) {
     (void)asid;
+    x86_tlb_flush_all_cpus(0U, UINT64_MAX);
 }
 
 static hal_tlb_caps_t x86_tlb_caps = {
@@ -662,7 +688,7 @@ static hal_tlb_caps_t x86_tlb_caps = {
     .supports_aspace_flush = true,
     .supports_all_flush = true,
     .supports_remote_targeted_flush = false,
-    .supports_broadcast_flush = false,
+    .supports_broadcast_flush = true, /* with interrupts, see smp.c */
     .supports_asid_selective_flush = false,
     .supports_lazy_generation_model = false,
 };

@@ -58,7 +58,7 @@
     {
       "id": "smp.secondary_boot.x86_64",
       "maturity": "UNSUPPORTED",
-      "sources": ["core/arch/x86/x86_64/boot_ap.c"],
+      "sources": ["core/arch/x86/x86_64/smp.c"],
       "evidence": "hal_boot_start_cpu returns -1; INIT/SIPI is not implemented. x86_64_desktop_smp_headless reports 1 of 4 CPUs online."
     },
     {

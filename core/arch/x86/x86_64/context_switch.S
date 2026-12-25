@@ -57,7 +57,10 @@ arch_context_switch:
     movq BH_CTX_PC_OFF(%rsi), %rax
     pushq %rax
 
+    /* Interrupts stay off until arch_post_switch: before that the registers still
+     * belong to the previous thread. */
     movq BH_CTX_REG6_OFF(%rsi), %rax
+    andq $~0x200, %rax
     pushq %rax
     popfq
 
@@ -90,6 +93,7 @@ arch_context_switch:
     pushq %rbx
     movq %rsp, %rbx
     andq $-16, %rsp
+    call x86_set_interrupt_stack
     call arch_post_switch
     movq %rbx, %rsp
     popq %rbx
@@ -99,6 +103,13 @@ arch_context_switch:
     jmp *%rax
 
 
+
+/* A thread's entry function returns here with the stack 16-byte aligned; the call
+ * gives the C function the alignment it expects. */
+.global x86_64_thread_returned
+x86_64_thread_returned:
+    call sched_thread_exit_trampoline
+    ud2
 
 .global x86_64_thread_entry_stub
 .type x86_64_thread_entry_stub, @function

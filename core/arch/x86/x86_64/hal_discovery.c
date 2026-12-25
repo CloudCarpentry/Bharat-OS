@@ -1,3 +1,4 @@
+#include "smp.h"
 #include "hal/hal_discovery.h"
 #include "hal/hal.h"
 #include "boot/boot_info.h"
@@ -9,6 +10,8 @@ void hal_arch_discovery_init(const boot_info_t *boot) {
     if (!boot) return;
 
     system_discovery_t *discovery = hal_get_system_discovery();
+
+    x86_discover_cpus();
 
     // x86_64 discovery currently relies on normalized boot info memory map
     discovery->topology.mem_region_count = 0;

@@ -65,6 +65,19 @@ ISR_NOERRCODE 31
 # Default Timer Handler (Vector 32)
 ISR_NOERRCODE 32
 
+# Interrupts from other CPUs, one vector for each reason (smp.h)
+ISR_NOERRCODE 200
+ISR_NOERRCODE 201
+ISR_NOERRCODE 202
+ISR_NOERRCODE 203
+ISR_NOERRCODE 204
+ISR_NOERRCODE 205
+
+# Vectors nobody uses, and the APIC's spurious one, which takes no end of interrupt
+.global isr_ignore
+isr_ignore:
+    iretq
+
 # Syscall (Vector 128 = 0x80)
 ISR_NOERRCODE 128
 
@@ -154,8 +167,16 @@ trap_common:
     movq %cr2, %rax
     movq %rax, BH_X86_TF_FAULT_ADDR_OFF(%rsp) # cr2
 
+    # The kernel's own code uses the vector registers too. The frame is 16-byte
+    # aligned here, as FXSAVE needs.
     movq %rsp, %rdi
+    subq $512, %rsp
+    fxsave64 (%rsp)
+    cld
     call trap_handle
+    cli                         # no interrupt between the two GS bases
+    fxrstor64 (%rsp)
+    addq $512, %rsp
 
     # Reload pc in case it changed
     movq BH_TF_PC_OFF(%rsp), %rax
