@@ -30,13 +30,9 @@ static const arch_ext_state_desc_t g_desc = {
     .size = sizeof(arch_ext_state_t),
     .align = 16,
     .flags = ARCH_EXT_FP_SIMD,
-    .eager = false,
-    .lazy_allowed = true,
+    .eager = true,
+    .lazy_allowed = false,
 };
-
-/* The thread whose registers this CPU holds; each CPU uses only its own entry. */
-static struct bh_thread *g_fp_owners[MAX_CPUS];
-#define g_fp_owner (g_fp_owners[hal_cpu_get_id()])
 
 extern void riscv_fp_state_save(arch_ext_state_t *st);
 extern void riscv_fp_state_restore(const arch_ext_state_t *st);
@@ -79,85 +75,41 @@ int arch_ext_state_thread_init(struct bh_thread *t) {
 void arch_ext_state_thread_destroy(struct bh_thread *t) {
     if (!t || !t->cpu_context) return;
     cpu_context_t *ctx = (cpu_context_t *)t->cpu_context;
-    if (g_fp_owner == t) {
-        riscv_set_fs(RISCV_SSTATUS_FS_OFF);
-        g_fp_owner = NULL;
-    }
     kfree(ctx->ext);
     ctx->ext = NULL;
 }
 
-void arch_ext_state_context_switch_out(void *prev_ctx_void) {
-    cpu_context_t *ctx = (cpu_context_t *)prev_ctx_void;
-    if (!ctx || !ctx->ext) return;
+/* arch_context_switch() saves nothing more: the scheduler calls save and restore. */
+void arch_ext_state_context_switch_out(void *prev_ctx) { (void)prev_ctx; }
+void arch_ext_state_context_switch_in(void *next_ctx) { (void)next_ctx; }
 
-    if (g_fp_owner == sched_current_thread()) {
-        arch_ext_state_t *st = ctx->ext;
-        riscv_set_fs(RISCV_SSTATUS_FS_DIRTY);
-        riscv_fp_state_save(st);
-        st->state_flags |= ARCH_EXT_STATE_VALID;
-        st->state_flags &= ~ARCH_EXT_STATE_LOADED;
-        g_fp_owner = NULL;
-        riscv_set_fs(RISCV_SSTATUS_FS_OFF);
-    }
-}
-
-void arch_ext_state_context_switch_in(void *next_ctx_void) {
-    (void)next_ctx_void;
-    riscv_set_fs(RISCV_SSTATUS_FS_OFF);
-}
-
+/* Programs have the unit on from the start, so nothing traps on first use. */
 bool arch_ext_state_handle_fault(struct bh_thread *t) {
-    if (!t || !t->cpu_context) return false;
-    cpu_context_t *ctx = (cpu_context_t *)t->cpu_context;
-    arch_ext_state_t *st = ctx->ext;
-    if (!st) return false;
+    (void)t;
+    return false;
+}
 
-    if (g_fp_owner && g_fp_owner != t) {
-        cpu_context_t *owner_ctx = (cpu_context_t *)g_fp_owner->cpu_context;
-        arch_ext_state_t *owner_st = owner_ctx ? owner_ctx->ext : NULL;
-        if (owner_st) {
-            riscv_set_fs(RISCV_SSTATUS_FS_DIRTY);
-            riscv_fp_state_save(owner_st);
-            owner_st->state_flags |= ARCH_EXT_STATE_VALID;
-            owner_st->state_flags &= ~ARCH_EXT_STATE_LOADED;
-        }
-    }
-
-    if (st->state_flags & ARCH_EXT_STATE_VALID) {
-        riscv_set_fs(RISCV_SSTATUS_FS_DIRTY);
-        riscv_fp_state_restore(st);
-        riscv_set_fs(RISCV_SSTATUS_FS_CLEAN);
-    } else {
-        riscv_set_fs(RISCV_SSTATUS_FS_INIT);
-        __asm__ volatile("csrwi fcsr, 0" ::: "memory");
-        st->state_flags |= ARCH_EXT_STATE_VALID;
-    }
-
-    st->state_flags |= ARCH_EXT_STATE_LOADED;
-    g_fp_owner = t;
-    return true;
+/* Only programs use these registers. In the kernel the unit is off, and a program's
+ * registers stay in it across a trap that does not switch threads. */
+static arch_ext_state_t *program_state(struct bh_thread *t) {
+    if (!t || !t->cpu_context || !t->first_user_entry_valid) return NULL;
+    return ((cpu_context_t *)t->cpu_context)->ext;
 }
 
 void arch_ext_state_save(struct bh_thread *t) {
-    if (!t || !t->cpu_context) return;
-    cpu_context_t *ctx = (cpu_context_t *)t->cpu_context;
-    arch_ext_state_t *st = ctx->ext;
+    arch_ext_state_t *st = program_state(t);
     if (!st) return;
-
-    if (g_fp_owner == t) {
-        riscv_set_fs(RISCV_SSTATUS_FS_DIRTY);
-        riscv_fp_state_save(st);
-        st->state_flags |= ARCH_EXT_STATE_VALID;
-        st->state_flags &= ~ARCH_EXT_STATE_LOADED;
-        g_fp_owner = NULL;
-        riscv_set_fs(RISCV_SSTATUS_FS_OFF);
-    }
+    riscv_set_fs(RISCV_SSTATUS_FS_DIRTY);
+    riscv_fp_state_save(st);
+    riscv_set_fs(RISCV_SSTATUS_FS_OFF);
 }
 
 void arch_ext_state_restore(struct bh_thread *t) {
-    (void)t;
-    // Eager restore is not used for lazy FP
+    const arch_ext_state_t *st = program_state(t);
+    if (!st) return;
+    riscv_set_fs(RISCV_SSTATUS_FS_DIRTY);
+    riscv_fp_state_restore(st);
+    riscv_set_fs(RISCV_SSTATUS_FS_OFF);
 }
 
 void arch_kernel_fpu_begin(void) {

@@ -2,12 +2,15 @@
 #include "kernel/status.h"
 #include "mm/prot_domain.h"
 #include "panic.h"
+#include "arch/arch_ext_state.h"
+#include "sched/sched.h"
 #include "bharat/cpu_local.h"
 
 
 #define SSTATUS_SPP (1ULL << 8)
 #define SSTATUS_SPIE (1ULL << 5)
 #define SSTATUS_SUM (1ULL << 18)
+#define SSTATUS_FS_CLEAN (2ULL << 13)
 
 kstatus_t arch_user_entry_prepare(
     arch_user_entry_t *out,
@@ -42,6 +45,10 @@ void arch_enter_user(const arch_user_entry_t *entry) {
     // Clear SPP (User mode), set SPIE (interrupts enabled in user mode), clear SUM
     sstatus &= ~(SSTATUS_SPP | SSTATUS_SUM);
     sstatus |= SSTATUS_SPIE;
+
+    /* Floating point is on, and its registers hold nothing from another program */
+    arch_ext_state_restore(sched_current_thread());
+    sstatus |= SSTATUS_FS_CLEAN;
 
     extern uint32_t hal_cpu_get_id(void);
     uint32_t core = hal_cpu_get_id();
