@@ -177,6 +177,12 @@ add_executable(test_capability_ownership
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_cspace.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_revoke.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_mpsc_ring.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_endpoint.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_transaction.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_replay.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_fabric.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_policy.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_id_allocator.c
     ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
@@ -1333,6 +1339,12 @@ add_executable(test_ipc_transfer_lifetime
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_cspace.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_revoke.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_mpsc_ring.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_endpoint.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_transaction.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_replay.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_fabric.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_policy.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_id_allocator.c
     ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c

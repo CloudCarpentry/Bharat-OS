@@ -25,7 +25,7 @@ kstatus_t bh_mk_fabric_init(uint32_t discovered_core_count) {
     }
     g_fabric_core_count = discovered_core_count;
 
-    for (uint32_t i = 0; i < BHARAT_MAX_CPUS; i++) {
+    for (uint32_t i = 0; i < discovered_core_count; i++) {
         bh_mk_core_fabric_t *f = &g_core_fabrics[i];
         __builtin_memset(f, 0, sizeof(bh_mk_core_fabric_t));
 
@@ -351,7 +351,10 @@ kstatus_t bh_mk_drain_local(uint32_t budget) {
         return K_ERR_BAD_STATE;
     }
 
-    atomic_exchange_explicit(&g_pending_lanes[core_id], 0, memory_order_acq_rel);
+    if (atomic_load_explicit(&g_pending_lanes[core_id], memory_order_acquire) == 0U) {
+        return K_OK;
+    }
+    uint32_t lanes = atomic_exchange_explicit(&g_pending_lanes[core_id], 0, memory_order_acq_rel);
 
     uint32_t processed = 0;
     bh_mk_wire_message_t msg;
@@ -412,5 +415,10 @@ kstatus_t bh_mk_drain_local(uint32_t budget) {
         }
     }
 
+    if (processed >= budget) {
+        /* More may be queued. Senders ring only when no lane is marked, so the
+         * marks also tell the next drain on this core to look. */
+        atomic_fetch_or_explicit(&g_pending_lanes[core_id], lanes, memory_order_acq_rel);
+    }
     return K_OK;
 }

@@ -106,7 +106,7 @@ Command identity is verified via `(origin_cpu, slot, generation)` and additional
 *   A completion cell cannot lose an answer, so after a timeout the source keeps the slot and waits. It does not send `QUERY_STATE`. A target CPU that stops for good is not handled.
 *   The source freezes a thread only when it is ready and not running. A sleeping thread moves after it wakes.
 *   A thread terminated between FREEZE and ACTIVATE is ended by the target on arrival.
-*   Threads that belong to a user address space are refused until capability revocation works between CPUs. TLB invalidation reaches every ARM64 CPU, but has been tested only with kernel mappings.
+*   Threads that belong to a user address space are refused, because only the CPU that owns their CSpace may share or revoke its capabilities, and that ownership does not move with a thread. TLB invalidation reaches every ARM64 CPU, but has been tested only with kernel mappings.
 
 ## Consequences
 

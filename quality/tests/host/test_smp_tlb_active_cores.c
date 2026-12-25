@@ -79,10 +79,6 @@ int tlb_invalidate_local(vm_aspace_t *aspace, uintptr_t va, size_t len, tlb_inv_
     return 0;
 }
 int urpc_bootstrap_recv(uint32_t core, uint64_t *msg) { (void)core; (void)msg; return -1; }
-void cap_handle_delegate_req(uint64_t payload, uint32_t source) { (void)payload; (void)source; }
-void cap_handle_delegate_ack(uint64_t payload) { (void)payload; }
-void cap_handle_revoke_req(uint64_t payload, uint32_t source) { (void)payload; (void)source; }
-void cap_handle_revoke_ack(uint64_t payload) { (void)payload; }
 
 /* Every core is reachable, so only the shootdown code can filter the targets. */
 bharat_transport_t *transport_for_core(int core) {

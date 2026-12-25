@@ -1,4 +1,5 @@
 #include "bharat_config.h"
+#include "capability.h"
 #include "hal/hal_ipi.h"
 #include "hal/hal_boot.h"
 #include "hal/hal_irq.h"
@@ -441,6 +442,8 @@ void bh_secondary_cpu_entry(uint64_t context_phys) {
     // Step 12: This context is the CPU's idle thread from here on
     if (sched_start_local(bharat_boot_active_policy()->timer_tick_hz) != 0) {
         KPRINT("  [SMP] No scheduler tick on a secondary CPU\n");
+    } else if (cap_remote_cpu_online() != K_OK) {
+        KPRINT("  [SMP] A secondary CPU cannot share capabilities\n");
     }
     secondary_entry_arch_late();
     hal_cpu_enable_interrupts();

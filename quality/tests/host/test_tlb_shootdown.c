@@ -139,10 +139,6 @@ void hal_ipi_send(uint32_t target_core, uint32_t ipi) {
     }
 }
 
-void cap_handle_delegate_req(uint64_t p, uint32_t s) { (void)p; (void)s; }
-void cap_handle_delegate_ack(uint64_t p) { (void)p; }
-void cap_handle_revoke_req(uint64_t p, uint32_t s) { (void)p; (void)s; }
-void cap_handle_revoke_ack(uint64_t p) { (void)p; }
 kstatus_t urpc_bootstrap_recv(uint32_t c, uint64_t *m) { (void)c; (void)m; return -1; }
 
 // Ensure mailboxes are defined

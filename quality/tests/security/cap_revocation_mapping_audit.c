@@ -15,47 +15,39 @@
 #include "hal/hal_mpa.h"
 #include "hal/hal_dma.h"
 #include "hal/iommu.h"
+#include "ipc/mk_proto.h"
 #include "time/ktime.h"
 #include "../../../core/kernel/src/cap/cap_internal.h"
 
 static capability_table_t tables[2];
 static uint32_t cpu;
-static unsigned revoke_acks, cpu_unmaps, flushes, dma_unmaps, iommu_unmaps;
+static unsigned cpu_unmaps, flushes, dma_unmaps, iommu_unmaps;
 static bool cpu_mapping, device_mapping;
 static int injected_unmap_error;
 bool g_pmm_initialized = true;
 
 uint32_t hal_cpu_get_id(void) { return cpu; }
-void arch_cpu_relax(void) {}
+uint64_t hal_timer_monotonic_ticks(void) { return 0; }
+hal_irq_state_t hal_irq_save_disable(void) { return 0; }
+void hal_irq_restore(hal_irq_state_t state) { (void)state; }
+int mk_dispatch_legacy_adapter(const bh_mk_wire_message_t *message) { (void)message; return K_OK; }
+/* The waiting CPU lets the other one run. Deterministic, not a concurrent SMP test. */
+void arch_cpu_relax(void) {
+    uint32_t waiting = cpu;
+    assert(tables[0].lock.locked.value == 0);
+    assert(tables[1].lock.locked.value == 0);
+    cpu = 1U - waiting;
+    assert(bh_mk_drain_local(8) == K_OK);
+    cpu = waiting;
+}
+/* Answers that other CPUs sent to CPU 0 */
+static unsigned answers(void) { return (unsigned)bh_mk_get_core_fabric(0)->diagnostics.rx_messages; }
 void kernel_panic(const char *message) { fprintf(stderr, "%s\n", message); abort(); }
 void console_log(int level, const char *format, ...) { (void)level; (void)format; }
 bh_kdeadline_t bh_deadline_after_ns(uint64_t ns) { return ns; }
 bool bh_deadline_expired(bh_kdeadline_t deadline) { (void)deadline; return false; }
 capability_table_t *sched_current_cap_table(void) { return &tables[cpu]; }
 bh_process_t *sched_current_process(void) { return NULL; }
-
-urpc_channel_state_t urpc_channel_get_state(uint32_t core) {
-    return core < 2 ? URPC_CHANNEL_BOUND : URPC_CHANNEL_CLOSED;
-}
-int urpc_bootstrap_send(uint32_t destination, uint64_t message) {
-    /* Deterministic owner dispatch, not a concurrent/SMP transport test. */
-    assert(tables[0].lock.locked.value == 0);
-    assert(tables[1].lock.locked.value == 0);
-    urpc_msg_type_t type;
-    uint64_t payload;
-    urpc_unpack_msg(message, &type, &payload);
-    uint32_t source = cpu;
-    cpu = destination;
-    if (type == URPC_CAP_REVOKE) cap_handle_revoke_req(payload, source);
-    else if (type == URPC_CAP_REVOKE_ACK) {
-        revoke_acks++;
-        cap_handle_revoke_ack(payload);
-    } else if (type == URPC_CAP_DELEGATE_REQ) cap_handle_delegate_req(payload, source);
-    else if (type == URPC_CAP_DELEGATE_ACK) cap_handle_delegate_ack(payload);
-    else abort();
-    cpu = source;
-    return 0;
-}
 
 static void init_tables(void) {
     for (unsigned i = 0; i < 2; i++) {
@@ -67,6 +59,9 @@ static void init_tables(void) {
                                    BHARAT_ARRAY_SIZE(tables[i].entries)) == K_OK);
         g_cap_cspace_registry[i][0].table = &tables[i];
     }
+    assert(bh_mk_fabric_init(2) == K_OK);
+    for (cpu = 0; cpu < 2; cpu++) assert(cap_remote_cpu_online() == K_OK);
+    cpu = 0;
 }
 
 static int map_page(phys_addr_t root, virt_addr_t va, phys_addr_t pa, uint32_t flags) {
@@ -166,8 +161,9 @@ static int remote_stale(void) {
     cpu = 1;
     assert(cap_lookup_memory(&tables[1], child, CAP_RIGHT_MEMORY_MAP, &memory) == K_OK);
     cpu = 0;
+    unsigned before = answers();
     assert(cap_table_revoke(&tables[0], parent) == 0);
-    assert(revoke_acks == 1);
+    assert(answers() > before);
     cpu = 1;
     assert(cap_lookup_memory(&tables[1], child, CAP_RIGHT_MEMORY_MAP, &memory) != K_OK);
     puts("PASS: immediate remote child denied after owner ACK");
@@ -188,7 +184,7 @@ static int cpu_lifetime(bool in_flight) {
     assert(cap_lookup_memory(&tables[0], handle, CAP_RIGHT_MEMORY_MAP, &memory) != K_OK);
     bool unsafe = cpu_mapping;
     printf("CPU mapping=%d unmaps=%u flushes_during_revoke=%u acks=%u\n",
-           cpu_mapping, cpu_unmaps, flushes - before - (in_flight ? 1 : 0), revoke_acks);
+           cpu_mapping, cpu_unmaps, flushes - before - (in_flight ? 1 : 0), answers());
     /* Positive control: explicit VMM unmap reaches the same fake backend. */
     assert(mm_vmm_unmap_page(&space, 0x10000) == 0);
     assert(!cpu_mapping && cpu_unmaps == 1);
@@ -209,7 +205,7 @@ static int dma_lifetime(void) {
     assert(dma_buffer_unmap_device(handle, &buffer, DMA_MAP_TO_DEVICE) == -100);
     bool unsafe = device_mapping && buffer.mapped_to_device;
     printf("DMA mapping=%d owned=%d unmaps=%u iommu_unmaps=%u acks=%u\n",
-           device_mapping, buffer.owned_by_device, dma_unmaps, iommu_unmaps, revoke_acks);
+           device_mapping, buffer.owned_by_device, dma_unmaps, iommu_unmaps, answers());
     /* An independently authorized owner can still perform actual teardown. */
     uint32_t cleanup = grant(CAP_TYPE_DMA_GRANT, (uint64_t)(uintptr_t)&buffer,
                             CAP_RIGHT_MEMORY_UNMAP);

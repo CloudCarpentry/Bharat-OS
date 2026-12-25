@@ -42,6 +42,20 @@ int main(void) {
     assert(st == K_OK);
     assert(f1->diagnostics.rx_errors == 1); // Logged as rx error
 
+    // 3. A drain that stops at its budget must not lose what is left, although
+    // senders ring only once
+    uint64_t handled = f1->diagnostics.rx_messages;
+    fake_hal_set_cpu_id(0);
+    for (int i = 0; i < 6; i++) {
+        st = bh_mk_send(BH_MK_ENDPOINT_LEGACY, invalid_dest, 1, 1, BH_MK_LANE_CONTROL, NULL, 0, NULL);
+        assert(st == K_OK);
+    }
+    fake_hal_set_cpu_id(1);
+    assert(bh_mk_drain_local(4) == K_OK);
+    assert(f1->diagnostics.rx_messages == handled + 4);
+    assert(bh_mk_drain_local(4) == K_OK);
+    assert(f1->diagnostics.rx_messages == handled + 6);
+
     printf("test_mk_faults PASSED\n");
     return 0;
 }

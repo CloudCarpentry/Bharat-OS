@@ -39,8 +39,8 @@ static bool sched_cpu_accepts_threads(uint32_t cpu) {
          __atomic_load_n(&g_cpu_locals[cpu].runqueue.tick_running, __ATOMIC_ACQUIRE);
 }
 
-/* User threads stay where they are until capability revocation works between
- * CPUs and user mappings are tested on several of them. */
+/* User threads stay where they are: only the CPU that created their CSpace may change
+ * it, and user mappings are not tested on several CPUs. */
 static bool sched_thread_is_movable(const bh_thread_t *thread) {
   return !thread->process || !thread->process->addr_space;
 }

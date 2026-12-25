@@ -12,6 +12,7 @@
 #include "../../kernel/include/capability.h"
 #include "../../kernel/include/hal/hal.h"
 #include "../../kernel/include/hal/hal_timer.h"
+#include "../../kernel/include/ipc/mk_proto.h"
 #include "../../kernel/include/time/ktime.h"
 #include "../../lib/cap/include/bharat/cap/cap_authz.h"
 #include "../../lib/cap/include/bharat/cap/cap_validate.h"
@@ -20,7 +21,6 @@
 #include <bharat/uapi/namesvc/contract.h>
 #include <bharat/uapi/process_manager/contract.h>
 #include <bharat/uapi/servicemgr/contract.h>
-#include <bharat/urpc.h>
 
 // VM manager opcode definitions
 #define VM_OP_MAP 1
@@ -82,39 +82,13 @@ uint64_t bh_deadline_remaining_ns(bh_kdeadline_t deadline) {
     return (now >= deadline) ? 0 : (deadline - now);
 }
 
-// uRPC mock state and buffers
-static urpc_channel_state_t g_urpc_states[MAX_CPUS];
-static uint64_t g_urpc_inbox[MAX_CPUS][64];
-static int g_urpc_head[MAX_CPUS];
-static int g_urpc_tail[MAX_CPUS];
-
-urpc_channel_state_t urpc_channel_get_state(uint32_t core) {
-    if (core >= MAX_CPUS)
-        return URPC_CHANNEL_CLOSED;
-    return g_urpc_states[core];
+int mk_dispatch_legacy_adapter(const bh_mk_wire_message_t *message) {
+    (void)message;
+    return K_OK;
 }
 
-int urpc_bootstrap_send(uint32_t target_core, uint64_t raw_msg) {
-    if (target_core >= MAX_CPUS)
-        return -1;
-    int next_tail = (g_urpc_tail[target_core] + 1) % 64;
-    if (next_tail == g_urpc_head[target_core])
-        return -1; // Full
-    g_urpc_inbox[target_core][g_urpc_tail[target_core]] = raw_msg;
-    g_urpc_tail[target_core] = next_tail;
-    return 0;
-}
-
-int urpc_bootstrap_recv(uint32_t c, uint64_t *m) {
-    if (c >= MAX_CPUS)
-        return -1;
-    if (g_urpc_head[c] == g_urpc_tail[c])
-        return -1; // Empty
-    if (m)
-        *m = g_urpc_inbox[c][g_urpc_head[c]];
-    g_urpc_head[c] = (g_urpc_head[c] + 1) % 64;
-    return 0;
-}
+// A stopped core neither handles messages nor answers.
+static bool g_core_stopped[MAX_CPUS];
 
 // Mock console logging
 void console_log(int level, const char* fmt, ...) {
@@ -122,34 +96,28 @@ void console_log(int level, const char* fmt, ...) {
     (void)fmt;
 }
 
-void vmm_process_urpc_messages(void) {
-    uint32_t current_cpu = hal_cpu_get_id();
-    uint64_t msg;
-    if (urpc_bootstrap_recv(current_cpu, &msg) == 0) {
-        urpc_msg_type_t type;
-        uint64_t payload;
-        urpc_unpack_msg(msg, &type, &payload);
-        if (type == URPC_CAP_DELEGATE_REQ || type == URPC_CAP_REVOKE) {
-            uint8_t origin_core = 0, slot = 0, op = 0;
-            uint32_t gen = 0;
-            cap_tx_unpack_req(payload, &origin_core, &slot, &gen, &op);
-            cap_handle_tx_req(payload, origin_core);
-        } else if (type == URPC_CAP_DELEGATE_ACK || type == URPC_CAP_REVOKE_ACK) {
-            cap_handle_tx_ack(payload);
-        }
-    }
+static void let_core_run(uint32_t core) {
+    uint32_t saved = g_current_cpu_id;
+    g_current_cpu_id = core;
+    assert(bh_mk_drain_local(8) == K_OK);
+    g_current_cpu_id = saved;
 }
+
+// Runs once on another core, while the current one waits for a reply
+static void (*g_while_waiting)(void);
 
 void arch_cpu_relax(void) {
     g_fake_ticks++;
-    // Let all cores process messages cooperatively in single-threaded test
-    // harness
-    uint32_t saved = g_current_cpu_id;
-    for (uint32_t i = 0; i < g_active_core_count; i++) {
-        g_current_cpu_id = i;
-        vmm_process_urpc_messages();
+    if (g_while_waiting) {
+        void (*callback)(void) = g_while_waiting;
+        g_while_waiting = NULL;
+        callback();
     }
-    g_current_cpu_id = saved;
+    for (uint32_t i = 0; i < g_active_core_count; i++) {
+        if (i != g_current_cpu_id && !g_core_stopped[i]) {
+            let_core_run(i);
+        }
+    }
 }
 
 // Setup a process structure
@@ -164,19 +132,11 @@ void setup_host_test_environment(void) {
 
     memset(g_cpu_locals, 0, sizeof(g_cpu_locals));
     memset(g_mock_cap_tables, 0, sizeof(g_mock_cap_tables));
-    memset(g_urpc_states, 0, sizeof(g_urpc_states));
-    memset(g_urpc_head, 0, sizeof(g_urpc_head));
-    memset(g_urpc_tail, 0, sizeof(g_urpc_tail));
+    memset(g_core_stopped, 0, sizeof(g_core_stopped));
+    g_while_waiting = NULL;
     memset(g_cap_cspace_registry, 0, sizeof(g_cap_cspace_registry));
-    memset(g_cap_tx_table, 0, sizeof(g_cap_tx_table));
 
     for (uint32_t i = 0; i < MAX_CPUS; i++) {
-        if (i < g_active_core_count) {
-            g_urpc_states[i] = URPC_CHANNEL_BOUND;
-        } else {
-            g_urpc_states[i] = URPC_CHANNEL_CLOSED;
-        }
-
         g_mock_processes[i].process_id = 100 + i;
         g_mock_threads[i].process = &g_mock_processes[i];
 
@@ -198,8 +158,19 @@ void setup_host_test_environment(void) {
         g_cap_cspace_registry[i][0].generation = 1;
 
         g_mock_processes[i].security_sandbox_ctx = table;
+    }
 
-        spin_lock_init(&g_cap_tx_lock[i]);
+    // The fabric stays up between tests: a core comes online only once
+    static bool fabric_started = false;
+    if (!fabric_started) {
+        fabric_started = true;
+        assert(bh_mk_fabric_init(g_active_core_count) == K_OK);
+        for (uint32_t i = 0; i < g_active_core_count; i++) {
+            assert(!cap_remote_cpu_ready(i));
+            g_current_cpu_id = i;
+            assert(cap_remote_cpu_online() == K_OK);
+        }
+        g_current_cpu_id = 0;
     }
 
     // Register canonical authority resolver for host tests
@@ -407,96 +378,246 @@ void test_level4_multicore_integration(void) {
 
 // --- Test Level 5: Security Edge Cases & Invariants ---
 
-// 1. Duplicate ACK handling (idempotency)
-void test_level5_duplicate_ack(void) {
-    printf("Running Test Level 5.1: Duplicate ACK Idempotence...\n");
-    setup_host_test_environment();
+#define SHARE_RIGHTS (CAP_RIGHT_DELEGATE | CAP_RIGHT_MEMORY_MAP)
 
-    g_current_cpu_id = 1;
-    uint8_t slot = 0;
-    bh_cap_tx_entry_t *tx = cap_tx_alloc(1, BH_CAP_TX_OP_DELEGATE, &slot);
-    assert(tx != NULL);
-    tx->target_mask = (1U << 2);
-    tx->ack_mask = 0;
-    atomic_set(&tx->state, BH_CAP_TX_PUBLISHED);
-
-    // Prepare ACK payload
-    uint64_t ack_payload = cap_tx_pack_ack(1, slot, tx->generation, 2, 0);
-
-    // First ACK
-    cap_handle_tx_ack(ack_payload);
-    assert((tx->ack_mask & (1U << 2)) != 0);
-
-    // Duplicate ACK
-    cap_handle_tx_ack(ack_payload);
-    assert(tx->ack_mask ==
-                  (1U << 2)); // Mask unchanged, no overflow or corrupted state
-
-    cap_tx_release(1, slot);
-    printf("  -> Duplicate ACK Idempotence PASSED!\n");
+static uint32_t grant_on(uint32_t core, uint64_t object) {
+    uint32_t cap = 0;
+    g_current_cpu_id = core;
+    assert(cap_table_grant(&g_mock_cap_tables[core], CAP_TYPE_MEMORY, object, SHARE_RIGHTS,
+                           &cap) == 0);
+    return cap;
 }
 
-// 2. Late / Stale ACK from previous generation rejection
-void test_level5_stale_ack_rejection(void) {
-    printf("Running Test Level 5.2: Stale ACK Rejection...\n");
-    setup_host_test_environment();
-
-    g_current_cpu_id = 1;
-    uint8_t slot = 0;
-
-    // Transaction A
-    bh_cap_tx_entry_t *tx_a = cap_tx_alloc(1, BH_CAP_TX_OP_DELEGATE, &slot);
-    assert(tx_a != NULL);
-    uint32_t gen_a = tx_a->generation;
-    atomic_set(&tx_a->state, BH_CAP_TX_COMMITTED);
-    cap_tx_release(1, slot);
-
-    // Transaction B on same slot
-    bh_cap_tx_entry_t *tx_b = cap_tx_alloc(1, BH_CAP_TX_OP_DELEGATE, &slot);
-    assert(tx_b != NULL);
-    assert(tx_b->generation != gen_a);
-    tx_b->target_mask = (1U << 2);
-    tx_b->ack_mask = 0;
-    atomic_set(&tx_b->state, BH_CAP_TX_PUBLISHED);
-
-    // Late ACK from transaction A arriving during transaction B
-    uint64_t stale_ack_payload = cap_tx_pack_ack(1, slot, gen_a, 2, 0);
-    cap_handle_tx_ack(stale_ack_payload);
-
-    // Transaction B must NOT have received this stale ACK
-    assert((tx_b->ack_mask & (1U << 2)) == 0);
-
-    // Genuine ACK for transaction B arrives
-    uint64_t valid_ack_payload = cap_tx_pack_ack(1, slot, tx_b->generation, 2, 0);
-    cap_handle_tx_ack(valid_ack_payload);
-    assert((tx_b->ack_mask & (1U << 2)) != 0);
-
-    cap_tx_release(1, slot);
-    printf("  -> Stale ACK Rejection PASSED!\n");
+static uint32_t share(uint32_t from, uint32_t to, uint32_t cap) {
+    uint32_t copy = 0;
+    g_current_cpu_id = from;
+    assert(cap_table_delegate(&g_mock_cap_tables[from], &g_mock_cap_tables[to], cap,
+                              SHARE_RIGHTS, &copy) == 0);
+    return copy;
 }
 
-// 3. Timeout and Abortion on lost ACK
-void test_level5_lost_ack_timeout(void) {
-    printf("Running Test Level 5.3: Lost ACK Timeout...\n");
+static int revoke_on(uint32_t core, uint32_t cap) {
+    g_current_cpu_id = core;
+    return cap_table_revoke(&g_mock_cap_tables[core], cap);
+}
+
+static bool usable(uint32_t core, uint32_t cap) {
+    return cap_table_lookup(&g_mock_cap_tables[core], cap, CAP_TYPE_MEMORY,
+                            CAP_RIGHT_MEMORY_MAP, NULL) == 0;
+}
+
+static uint32_t in_use(uint32_t core) {
+    uint32_t count = 0;
+    for (size_t i = 0; i < BHARAT_ARRAY_SIZE(g_mock_cap_tables[core].entries); i++) {
+        count += g_mock_cap_tables[core].entries[i].in_use != 0U;
+    }
+    return count;
+}
+
+// A revoke must reach copies that other cores passed on, here and back to the owner,
+// and must leave everything else alone.
+static void test_revoke_follows_onward_shares(void) {
+    printf("Running revoke across onward shares...\n");
     setup_host_test_environment();
 
-    capability_table_t *src = &g_mock_cap_tables[1];
-    capability_table_t *dst = &g_mock_cap_tables[2];
+    uint32_t root = grant_on(0, 0x1000);
+    uint32_t other = grant_on(1, 0x2000);
+    uint32_t on1 = share(0, 1, root);
+    uint32_t on1_local = share(1, 1, on1);
+    uint32_t on2 = share(1, 2, on1_local);
+    uint32_t on3 = share(2, 3, on2);
+    uint32_t back_on0 = share(3, 0, on3);
+    uint32_t second_on1 = share(0, 1, root);
+    uint32_t sibling = share(0, 0, root);
+    assert(usable(1, on1) && usable(2, on2) && usable(3, on3) && usable(0, back_on0) &&
+           usable(1, second_on1));
 
-    uint32_t src_cap = 0;
-    cap_table_grant(src, CAP_TYPE_MEMORY, 0x9000,
-                                    CAP_RIGHT_DELEGATE | CAP_RIGHT_MEMORY_UNMAP, &src_cap);
+    // A copy in the middle takes only what came from it
+    assert(revoke_on(1, on1_local) == 0);
+    assert(!usable(2, on2) && !usable(3, on3) && !usable(0, back_on0));
+    assert(usable(0, root) && usable(0, sibling) && usable(1, on1) && usable(1, second_on1));
+    assert(in_use(2) == 0 && in_use(3) == 0);
 
-    // Disconnect destination core's reply channel to simulate lost ACK
-    g_urpc_states[2] = URPC_CHANNEL_CLOSED;
+    assert(revoke_on(0, root) == 0);
+    assert(in_use(0) == 0 && in_use(1) == 1 && usable(1, other));
+}
 
+// The walk once left the subtree and disabled the siblings of its parent.
+static void test_revoke_leaves_relatives_alone(void) {
+    printf("Running revoke next to relatives...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(0, 0x1000);
+    uint32_t uncle = share(0, 0, root);
+    uint32_t parent = share(0, 0, root);
+    uint32_t child = share(0, 0, parent);
+    assert(revoke_on(0, child) == 0);
+    assert(!usable(0, child) && usable(0, parent) && usable(0, uncle) && usable(0, root));
+}
+
+static void test_revoke_without_an_answer(void) {
+    printf("Running revoke while a core does not answer...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    uint32_t on2 = share(1, 2, root);
+    uint32_t on3 = share(1, 3, root);
+    g_core_stopped[2] = true;
+    assert(revoke_on(1, root) == K_ERR_TIMEOUT);
+    // Not reported as done, and nothing is reused while core 2 may still use its copy
+    assert(usable(2, on2) && !usable(1, root) && in_use(1) == 1);
+
+    g_core_stopped[2] = false;
+    assert(revoke_on(1, root) == 0);
+    assert(!usable(2, on2) && !usable(3, on3));
+    assert(in_use(1) == 0 && in_use(2) == 0 && in_use(3) == 0);
+}
+
+static void test_share_answered_too_late(void) {
+    printf("Running share that is answered too late...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    uint32_t copy = 0;
+    g_core_stopped[2] = true;
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], root,
+                              SHARE_RIGHTS, &copy) == K_ERR_TIMEOUT);
+    assert(copy == 0);
+    let_core_run(2); // installs the copy that nobody waits for any more
+    assert(in_use(2) == 1);
+    let_core_run(1); // the late answer
+    let_core_run(2);
+    assert(in_use(2) == 0 && usable(1, root));
+}
+
+static uint32_t g_overlap_cap;
+
+static void revoke_copy_on_core_2(void) {
+    uint32_t saved = g_current_cpu_id;
+    assert(revoke_on(2, g_overlap_cap) == 0);
+    g_current_cpu_id = saved;
+}
+
+static void test_overlapping_revokes(void) {
+    printf("Running overlapping revokes...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    g_overlap_cap = share(1, 2, root);
+    uint32_t on3 = share(2, 3, g_overlap_cap);
+    uint32_t back_on1 = share(3, 1, on3);
+    g_while_waiting = revoke_copy_on_core_2;
+    assert(revoke_on(1, root) == 0);
+    assert(!usable(1, back_on1));
+    assert(in_use(1) == 0 && in_use(2) == 0 && in_use(3) == 0);
+}
+
+static uint32_t g_shared_root;
+
+static void revoke_source_on_core_2(void) {
+    uint32_t saved = g_current_cpu_id;
+    assert(revoke_on(2, g_shared_root) == 0);
+    g_current_cpu_id = saved;
+}
+
+// Core 1 passes on a copy while core 2 revokes the original
+static void test_revoke_during_share(void) {
+    printf("Running revoke during a share...\n");
+    setup_host_test_environment();
+
+    g_shared_root = grant_on(2, 0x1000);
+    uint32_t on1 = share(2, 1, g_shared_root);
+    uint32_t copy = 0;
     g_current_cpu_id = 1;
-    uint32_t delegated_cap = 0;
-    int ret = cap_table_delegate(src, dst, src_cap, CAP_RIGHT_MEMORY_UNMAP,
-                                                              &delegated_cap);
-    assert(ret == -6); // Failed closed before send or timed out
+    g_while_waiting = revoke_source_on_core_2;
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[3], on1,
+                              SHARE_RIGHTS, &copy) != 0);
+    assert(copy == 0);
+    assert(in_use(1) == 0 && in_use(2) == 0 && in_use(3) == 0);
+}
 
-    printf("  -> Lost ACK Timeout PASSED!\n");
+static void test_pinned_copy_is_not_reused(void) {
+    printf("Running revoke of a pinned copy...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    uint32_t on2 = share(1, 2, root);
+    cap_validation_request_t request = {.cap_id = on2, .expected_object_type = CAP_TYPE_MEMORY,
+                                        .required_rights = CAP_RIGHT_MEMORY_MAP};
+    uint32_t pin;
+    assert(cap_validate_and_pin(&g_mock_cap_tables[2], &request, NULL, &pin) == K_OK);
+    assert(revoke_on(1, root) == K_ERR_TIMEOUT);
+    assert(!usable(2, on2) && in_use(2) == 1);
+    cap_unpin(&g_mock_cap_tables[2], pin);
+    assert(revoke_on(1, root) == 0);
+    assert(in_use(1) == 0 && in_use(2) == 0);
+}
+
+static void test_cross_core_refusals(void) {
+    printf("Running refused shares...\n");
+    setup_host_test_environment();
+
+    uint32_t copy = 0;
+    uint32_t root = grant_on(1, 0x1000);
+    g_current_cpu_id = 2;
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], root, SHARE_RIGHTS,
+                              &copy) == K_ERR_CAP_OWNERSHIP);
+    assert(cap_table_revoke(&g_mock_cap_tables[1], root) == K_ERR_CAP_OWNERSHIP);
+    g_current_cpu_id = 1;
+    // Core 5 never came online
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[5], root, SHARE_RIGHTS,
+                              &copy) != 0);
+    // The object reference of a process is an address
+    uint32_t process = 0;
+    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_PROCESS, 1,
+                           CAP_RIGHT_DELEGATE | CAP_RIGHT_PROCESS_MANAGE, &process) == 0);
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], process,
+                              CAP_RIGHT_PROCESS_MANAGE, &copy) != 0);
+    assert(copy == 0 && in_use(2) == 0 && usable(1, root));
+
+    // A chain of shares has a longest length, and a revoke follows all of it
+    uint32_t cap = root;
+    for (uint32_t i = 0; i < BH_CAP_MAX_REMOTE_DEPTH; i++) {
+        cap = share(1U + (i & 1U), 2U - (i & 1U), cap);
+    }
+    g_current_cpu_id = 1;
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], cap, SHARE_RIGHTS,
+                              &copy) != 0);
+    assert(revoke_on(1, root) == 0);
+    assert(in_use(1) == 1 && in_use(2) == 0);
+}
+
+// Tearing down a CSpace in the middle must not hide what was derived through it
+static void test_destroy_keeps_descendants_revocable(void) {
+    printf("Running CSpace teardown between shares...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(0, 0x1000);
+    g_current_cpu_id = 1;
+    capability_table_t *middle = cap_table_create();
+    assert(middle != NULL);
+    uint32_t in_middle = 0;
+    uint32_t grandchild = 0;
+    g_current_cpu_id = 0;
+    assert(cap_table_delegate(&g_mock_cap_tables[0], middle, root, SHARE_RIGHTS, &in_middle) == 0);
+    g_current_cpu_id = 1;
+    assert(cap_table_delegate(middle, &g_mock_cap_tables[1], in_middle, SHARE_RIGHTS,
+                              &grandchild) == 0);
+    cap_table_destroy(middle);
+    assert(usable(1, grandchild));
+
+    capability_table_t *sharer = cap_table_create();
+    assert(sharer != NULL);
+    uint32_t shared = 0;
+    uint32_t on2 = 0;
+    assert(cap_table_delegate(&g_mock_cap_tables[1], sharer, grandchild, SHARE_RIGHTS,
+                              &shared) == 0);
+    assert(cap_table_delegate(sharer, &g_mock_cap_tables[2], shared, SHARE_RIGHTS, &on2) == 0);
+    cap_table_destroy(sharer);
+    assert(!usable(2, on2) && in_use(2) == 0 && usable(1, grandchild));
+
+    assert(revoke_on(0, root) == 0);
+    assert(in_use(0) == 0 && in_use(1) == 0);
 }
 
 // 4. Source commit failure & Transactional Rollback Guarantee
@@ -532,66 +653,6 @@ void test_level5_rollback_guarantee(void) {
     printf("  -> Transactional Rollback Guarantee PASSED!\n");
 }
 
-// 5. Revocation Epoch Mismatch Protection
-void test_level5_epoch_mismatch(void) {
-    printf("Running Test Level 5.5: Revocation Epoch Mismatch Protection...\n");
-    setup_host_test_environment();
-
-    capability_table_t *table = &g_mock_cap_tables[0];
-    uint32_t cap_id = 0;
-    cap_table_grant(table, CAP_TYPE_MEMORY, 0xB000, CAP_RIGHT_MEMORY_MAP,
-                                    &cap_id);
-
-    uint32_t slot_idx = bh_cap_index(cap_id) - 1;
-    // Set parent locator to epoch 5
-    table->entries[slot_idx].parent = (bh_cap_locator_t){
-        .cspace_id = table->cspace_id,
-        .owner_core = 1,
-        .slot = 10,
-        .generation = 1,
-        .revocation_epoch = 5,
-    };
-
-    // Prepare a revoke request from CPU 1 targeting slot 10, generation 1, with
-    // OLD epoch 3
-    uint8_t tx_slot = 0;
-    g_current_cpu_id = 1;
-    bh_cap_tx_entry_t *tx = cap_tx_alloc(1, BH_CAP_TX_OP_REVOKE, &tx_slot);
-    assert(tx != NULL);
-    tx->target = (bh_cap_locator_t){
-        .cspace_id = 0,
-        .owner_core = 1,
-        .slot = 10,
-        .generation = 1,
-        .revocation_epoch = 3, // Older epoch!
-    };
-    tx->revocation_epoch = 3;
-    atomic_set(&tx->state, BH_CAP_TX_PUBLISHED);
-
-    // Deliver revoke request to CPU 0
-    g_current_cpu_id = 0;
-    uint64_t req_payload =
-            cap_tx_pack_req(1, tx_slot, tx->generation, (uint8_t)BH_CAP_TX_OP_REVOKE);
-    cap_handle_tx_req(req_payload, 1);
-
-    // Capability on CPU 0 must NOT be revoked because request epoch (3) <
-    // capability parent epoch (5)
-    assert(table->entries[slot_idx].in_use == 1);
-    assert(table->entries[slot_idx].state == CAP_STATE_LIVE);
-
-    // Now send revoke request with matching/newer epoch 5
-    tx->revocation_epoch = 5;
-    cap_handle_tx_req(req_payload, 1);
-
-    // Now it MUST be revoked
-    assert(table->entries[slot_idx].in_use == 0 ||
-                  table->entries[slot_idx].state == CAP_STATE_FREE);
-
-    g_current_cpu_id = 1;
-    cap_tx_release(1, tx_slot);
-    printf("  -> Revocation Epoch Mismatch Protection PASSED!\n");
-}
-
 void test_cap_deep_delegation_chain(void) {
     setup_host_test_environment();
     capability_table_t *table = &g_mock_cap_tables[0];
@@ -601,10 +662,10 @@ void test_cap_deep_delegation_chain(void) {
                                                           CAP_RIGHT_DELEGATE,
                                                   &root_cap) == 0);
 
-    // Deliberately construct a deep chain of 100 capabilities (>64)
-    // We alternate between two tables to avoid running out of slots in a single
-    // 64-entry table
-    capability_table_t *table2 = &g_mock_cap_tables[1];
+    // A chain far deeper than any recursion could follow on a kernel stack, spread
+    // over two tables because one has only 64 slots
+    capability_table_t *table2 = cap_table_create();
+    assert(table2 != NULL);
 
     uint32_t current_cap = root_cap;
     capability_table_t *current_table = table;
@@ -612,27 +673,19 @@ void test_cap_deep_delegation_chain(void) {
     for (int i = 0; i < 100; i++) {
         uint32_t next_cap;
         capability_table_t *next_table = (current_table == table) ? table2 : table;
-        g_current_cpu_id = current_table->owner_core;
         assert(cap_table_delegate(current_table, next_table, current_cap,
-                                                            CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DELEGATE,
-                                                            &next_cap) == 0);
+                                  CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DELEGATE, &next_cap) == 0);
         current_cap = next_cap;
         current_table = next_table;
     }
 
-    // Revoke the root. Should successfully clean up all 100 descendants without
-    // overflowing.
-    g_current_cpu_id = 0;
     assert(cap_table_revoke(table, root_cap) == 0);
 
-    // Verify ALL entries in BOTH tables are freed to prevent partial revocation
-    // leakage
     for (int i = 0; i < 64; i++) {
-        assert(table->entries[i].in_use == 0 ||
-                      table->entries[i].state == CAP_STATE_FREE);
-        assert(table2->entries[i].in_use == 0 ||
-                      table2->entries[i].state == CAP_STATE_FREE);
+        assert(table->entries[i].in_use == 0);
+        assert(table2->entries[i].in_use == 0);
     }
+    cap_table_destroy(table2);
 
     printf("  -> Deep Delegation Chain Revocation (>64 depth) PASSED!\n");
 }
@@ -675,11 +728,16 @@ int main(void) {
     test_level2_service_authorization();
     test_level3_distributed_transactions();
     test_level4_multicore_integration();
-    test_level5_duplicate_ack();
-    test_level5_stale_ack_rejection();
-    test_level5_lost_ack_timeout();
     test_level5_rollback_guarantee();
-    test_level5_epoch_mismatch();
+    test_revoke_follows_onward_shares();
+    test_revoke_leaves_relatives_alone();
+    test_revoke_without_an_answer();
+    test_share_answered_too_late();
+    test_overlapping_revokes();
+    test_revoke_during_share();
+    test_pinned_copy_is_not_reused();
+    test_cross_core_refusals();
+    test_destroy_keeps_descendants_revocable();
     test_cap_deep_delegation_chain();
     test_cap_wide_delegation_tree();
 

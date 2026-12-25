@@ -2,7 +2,7 @@
 title: Distributed Capability Consistency
 status: Draft
 owner: Documentation Working Group
-last_updated: 2024-03-24
+last_updated: 2026-12-25
 tags:
   - architecture
   - capability
@@ -11,14 +11,14 @@ tags:
   - consistency
 see_also:
   - README.md
-version: 0.2
+version: 0.3
 ---
 # Distributed Capability Consistency
 
 ### Contract Status
-- **Spec**: ✅ Documented and versioned
-- **Implemented**: 🚧 Pending core/kernel/service behavior merge
-- **Validated**: ❌ Pending stress/fault-injection tests
+- **Implemented**: sharing and revoking between CPUs, in `core/kernel/src/cap/cap_remote.c`, for memory and endpoint capabilities.
+- **Validated**: on ARM64 by the four-CPU boot check behind `SMP_CAP_MASK`, and by `host_test_capability_ownership`. Other architectures refuse to share, because their second CPU has no scheduler tick.
+- **Not implemented**: recovery from a crashed CPU, and removal of mappings and DMA access already made through a revoked capability.
 
 
 ## 1. The Distributed Multikernel Context
@@ -70,35 +70,35 @@ This ensures that:
 
 ## 3. Delegation Protocol
 
-Cross-core capability delegation must be a two-phase commit over the uRPC protocol engine.
+Only the CPU that owns a CSpace changes it. All requests travel in the control lane of the kernel message fabric, so requests from one CPU to another arrive in the order they were sent.
 
-### Transaction States
+1. The owner of the source records the destination CPU in `remote_child_cores` of the source entry, then sends `INSTALL` with the parent's locator, the rights and the object reference.
+2. The destination allocates a slot, installs a live entry whose `parent` is that locator, and replies with the locator of the new entry.
+3. The source checks that its entry is still live. If it was revoked during the wait, delegation fails, and the revoke removes the new entry.
 
-The lifecycle of a cross-core capability grant transitions through the following states:
+If no reply arrives in 50 ms, delegation fails with `K_ERR_TIMEOUT`. A reply that arrives later is answered with `DISCARD`, which frees the entry. Its handle was never given to anyone.
 
-1.  `PROPOSED`: The origin core allocates a local tracking node and sends the capability over uRPC.
-2.  `INSTALLED_REMOTE`: The destination core allocates a CNode slot, installs the capability, and queues an ACK.
-3.  `ACKED`: The origin core receives the ACK and marks the delegation as active. The remote core can now invoke the capability.
-4.  `REVOKING`: The origin core initiates a revoke, incrementing the epoch and broadcasting invalidation messages.
-5.  `DEAD`: The remote core acknowledges the invalidation, and the origin core frees the tracking node.
+`object_ref` must not be an address, so only memory and endpoint capabilities can be shared between CPUs. One chain of shares may cross CPUs at most 16 times.
 
-## 4. Revocation Epochs
+Links between parent, child and sibling entries never leave a CPU. A child on another CPU is found by its `parent` locator.
 
-To protect against cross-core race conditions (e.g., a "Revoke" message is sent, but the destination core concurrently sends an "Invoke" message based on the now-stale capability), Bharat-OS uses **Revocation Epochs**.
+## 4. Revocation Protocol
 
--   **Global/Object Monotonic Counter:** Every kernel object or capability tree maintains a `revocation_epoch` counter.
--   **Epoch Attached to Messages:** Every uRPC message invoking a capability MUST carry the sender's known `capability_epoch`.
--   **Epoch Validation:** When the origin core processes an invocation, it compares the message's `capability_epoch` with the object's current epoch.
-    -   If `msg.capability_epoch < object.epoch`: The invocation is rejected as stale (`ERR_CAP_REVOKED`).
--   **Epoch Increment:** Every `Revoke` operation on an object increments its epoch *before* sending out invalidation messages to remote cores.
+1. The owner raises the epoch of the root and marks the root and everything derived from it on this CPU as `REVOKING`. A lookup of such an entry fails.
+2. The owner sends `MARK` to each CPU in `remote_child_cores`. That CPU marks everything derived from the named entry, and replies with the entries that were shared onwards. The owner follows those too, depth first.
+3. Only after every CPU has answered does the owner send `FREE`, children before parents, and free its own entries.
+
+A CPU that waits keeps serving requests, so two CPUs may revoke at the same time, including parts of the same tree. All requests may be repeated.
+
+A CSpace that is destroyed revokes its entries that other CPUs hold children of. Its remaining children are handed to the parent of the destroyed entry, so revoking an ancestor still reaches them.
 
 ## 5. Failure Handling Semantics
 
-In a distributed environment, the uRPC layer may experience timeouts or core crashes. The capability system must gracefully handle these events.
-
 | Failure Scenario | Resolution Behavior |
 | :--- | :--- |
-| **Grant sent, no ACK received (Timeout)** | The origin core must rollback the local tracking node. The remote core, if it eventually receives the delayed message, must reject it based on the uRPC transaction state. |
-| **Revoke sent, no ACK received (Timeout)** | The origin core forces an invalidation. The epoch is already incremented, so any delayed invocations from the unresponsive core will be rejected. |
-| **Remote Core Crash (Receiver)** | The origin core, upon detecting the crash (e.g., via watchdog), invalidates all capabilities delegated to that core. |
-| **Origin Core Crash (Sender)** | The crashing core's objects are inherently destroyed. The remote cores must invalidate all foreign capabilities originating from that core unless a designated supervisor explicitly re-homes them. |
+| **A CPU does not answer a delegation** | Delegation fails with `K_ERR_TIMEOUT`. A late installation is discarded. |
+| **A CPU does not answer a revoke** | The revoke fails with `K_ERR_TIMEOUT` and the root is quarantined. No slot is reused, and the CPU may still hold a live copy. The caller revokes again. |
+| **An entry is pinned by an operation in progress** | It can no longer be looked up. The revoke waits 5 ms, then fails with `K_ERR_TIMEOUT` and may be repeated. |
+| **A CPU crashes** | Not handled. Revokes that need its answer keep failing, so the objects stay allocated. |
+
+A CPU answers when it reschedules, on its tick outside kernel code, or while it waits for a reply itself. Kernel code that runs longer than 50 ms without yielding makes other CPUs time out.

@@ -2,7 +2,11 @@
 #include "sched_internal.h"
 #include "sched_completion_protocol.h"
 #include "hal/hal_ipi.h"
+#include "ipc/mk_proto.h"
 #include "panic.h"
+
+/* Messages from other CPUs handled at one reschedule or tick */
+#define SCHED_FABRIC_DRAIN_BUDGET 16U
 
 void arch_post_switch(void) {
   uint32_t core = sched_current_core_or_panic();
@@ -270,6 +274,7 @@ void sched_reschedule(void) {
   sched_remote_cmd_poll_timeouts();
   sched_reap_terminated_threads();
   sched_process_pending_ai_suggestions();
+  (void)bh_mk_drain_local(SCHED_FABRIC_DRAIN_BUDGET);
 
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
 
@@ -405,8 +410,9 @@ static bool sched_interrupted_kernel(const sched_rq_t *rq) {
 void sched_handle_ipi(hal_ipi_reason_t reason) {
   if (reason == HAL_IPI_NOP) {
     sched_smp_check_ping();
-  } else if (reason == HAL_IPI_RESCHEDULE && !sched_interrupted_kernel(sched_local_rq())) {
-    /* Otherwise the interrupted thread drains the command ring when it yields */
+  } else if ((reason == HAL_IPI_RESCHEDULE || reason == HAL_IPI_URPC_NOTIFY) &&
+             !sched_interrupted_kernel(sched_local_rq())) {
+    /* Otherwise the interrupted thread serves both queues when it yields */
     sched_reschedule();
   }
 }
@@ -425,6 +431,8 @@ void sched_on_timer_tick(void) {
   sched_account_tick(core);
   sched_process_pending_ai_suggestions();
   sched_reap_terminated_threads();
+  /* A doorbell that rang during a system call is not repeated */
+  (void)bh_mk_drain_local(SCHED_FABRIC_DRAIN_BUDGET);
 
   if ((g_cpu_locals[core].runqueue.total_ticks % 16U) == 0U && core == 0U) {
     sched_balance_once();

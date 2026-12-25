@@ -371,16 +371,6 @@ int urpc_bootstrap_recv(int c, uint64_t *m) {
     (void)m;
     return -1;
 }
-void cap_handle_delegate_req(uint64_t p, uint32_t s) {
-    (void)p;
-    (void)s;
-}
-void cap_handle_delegate_ack(uint64_t p) { (void)p; }
-void cap_handle_revoke_req(uint64_t p, uint32_t s) {
-    (void)p;
-    (void)s;
-}
-void cap_handle_revoke_ack(uint64_t p) { (void)p; }
 
 // --- Test Setup ---
 static void setup_test(void) {

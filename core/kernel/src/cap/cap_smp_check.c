@@ -1,0 +1,179 @@
+#include "cap_internal.h"
+#include "capability/cap_smp_check.h"
+#include "sched/sched.h"
+
+/*
+ * Boot-time proof that a capability can be shared with every online CPU and that a
+ * revoke takes it away from all of them. The CPUs take turns owning the original.
+ * Each of the others shares its copy again, on its own CPU and with the next one,
+ * so the owner has to follow shares it did not make. One of them revokes its own
+ * copy at the same moment, so two revokes overlap.
+ */
+#define CAP_CHECK_ROUNDS 24U
+#define CAP_CHECK_MAX_POLLS 2000U
+#define CAP_CHECK_MAX_TRIES 20U
+#define CAP_CHECK_OBJECT 0xCA900000ULL
+#define CAP_CHECK_RIGHTS (CAP_RIGHT_DELEGATE | CAP_RIGHT_MEMORY_MAP)
+
+static capability_table_t *g_tables[MAX_CPUS];
+static uint32_t g_copy[MAX_CPUS];
+static uint32_t g_ready[MAX_CPUS];  /* this CPU's table exists */
+static uint32_t g_shared[MAX_CPUS]; /* newest round in which this CPU shared onwards */
+static uint32_t g_clean[MAX_CPUS];  /* newest round this CPU found fully revoked */
+static uint32_t g_given;            /* newest round whose copies are handed out */
+static uint32_t g_revoked;          /* newest round whose original is revoked */
+static uint32_t g_errors;
+
+static bool fail(void) {
+  __atomic_fetch_add(&g_errors, 1U, __ATOMIC_RELEASE);
+  return false;
+}
+
+static void publish(uint32_t *value, uint32_t round) {
+  __atomic_store_n(value, round, __ATOMIC_RELEASE);
+}
+
+static bool wait_for(const uint32_t *value, uint32_t round) {
+  for (uint32_t i = 0; i < CAP_CHECK_MAX_POLLS; ++i) {
+    if (__atomic_load_n(value, __ATOMIC_ACQUIRE) >= round) {
+      return true;
+    }
+    if (__atomic_load_n(&g_errors, __ATOMIC_ACQUIRE) != 0U) {
+      return false;
+    }
+    sched_sleep(1U);
+  }
+  return false;
+}
+
+static bool wait_for_all(const uint32_t *values, uint32_t online, uint32_t round,
+                         uint32_t except) {
+  for (uint32_t cpu = 0; cpu < online; ++cpu) {
+    if (cpu != except && !wait_for(&values[cpu], round)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* A CPU that stays in kernel code for long answers late, which is not an error here. */
+static bool share(capability_table_t *from, capability_table_t *to, uint32_t cap,
+                  uint32_t *out_cap) {
+  for (uint32_t i = 0; i < CAP_CHECK_MAX_TRIES; ++i) {
+    int rc = cap_table_delegate(from, to, cap, CAP_CHECK_RIGHTS, out_cap);
+    if (rc != K_ERR_TIMEOUT) {
+      return rc == 0;
+    }
+    sched_sleep(1U);
+  }
+  return false;
+}
+
+static int revoke(capability_table_t *table, uint32_t cap) {
+  int rc = K_ERR_TIMEOUT;
+  for (uint32_t i = 0; i < CAP_CHECK_MAX_TRIES && rc == K_ERR_TIMEOUT; ++i) {
+    rc = cap_table_revoke(table, cap);
+    if (rc == K_ERR_TIMEOUT) {
+      sched_sleep(1U);
+    }
+  }
+  return rc;
+}
+
+static bool usable(capability_table_t *table, uint32_t cap) {
+  return cap_table_lookup(table, cap, CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP, NULL) == 0;
+}
+
+static uint32_t entries_in_use(capability_table_t *table) {
+  uint32_t count = 0;
+  spin_lock(&table->lock);
+  for (size_t i = 0; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
+    count += table->entries[i].in_use != 0U ? 1U : 0U;
+  }
+  spin_unlock(&table->lock);
+  return count;
+}
+
+static bool hand_out(uint32_t core, uint32_t online, uint32_t round, uint32_t *out_root) {
+  if (cap_table_grant(g_tables[core], CAP_TYPE_MEMORY, CAP_CHECK_OBJECT + round,
+                      CAP_CHECK_RIGHTS, out_root) != 0) {
+    return false;
+  }
+  for (uint32_t cpu = 0; cpu < online; ++cpu) {
+    if (cpu != core && !share(g_tables[core], g_tables[cpu], *out_root, &g_copy[cpu])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool share_onwards(uint32_t core, uint32_t online, capability_table_t *second) {
+  uint32_t local;
+  uint32_t remote;
+  return usable(g_tables[core], g_copy[core]) &&
+         share(g_tables[core], second, g_copy[core], &local) && usable(second, local) &&
+         share(second, g_tables[(core + 1U) % online], local, &remote);
+}
+
+static bool run_round(uint32_t core, uint32_t online, uint32_t round,
+                      capability_table_t *second) {
+  uint32_t owner = round % online;
+  uint32_t root = 0;
+
+  if (core == owner) {
+    if (!wait_for_all(g_clean, online, round - 1U, online) ||
+        !hand_out(core, online, round, &root)) {
+      return false;
+    }
+    publish(&g_given, round);
+    if (!wait_for_all(g_shared, online, round, core) || revoke(g_tables[core], root) != 0) {
+      return false;
+    }
+    publish(&g_revoked, round);
+  } else {
+    if (!wait_for(&g_given, round) || !share_onwards(core, online, second)) {
+      return false;
+    }
+    publish(&g_shared[core], round);
+    if (core == (owner + 1U) % online) {
+      int rc = wait_for_all(g_shared, online, round, owner)
+                   ? revoke(g_tables[core], g_copy[core]) : K_ERR_TIMEOUT;
+      if (rc != 0 && rc != -2) { /* -2: the owner's revoke was first */
+        return false;
+      }
+    }
+  }
+  return wait_for(&g_revoked, round);
+}
+
+bool cap_smp_check_run(uint32_t core, uint32_t online) {
+  capability_table_t *table = cap_table_create();
+  capability_table_t *second = cap_table_create();
+  uint32_t bystander = 0;
+  if (table == NULL || second == NULL ||
+      cap_table_grant(table, CAP_TYPE_MEMORY, CAP_CHECK_OBJECT, CAP_CHECK_RIGHTS,
+                      &bystander) != 0) {
+    return fail();
+  }
+  g_tables[core] = table;
+  publish(&g_ready[core], 1U);
+  if (!wait_for_all(g_ready, online, 1U, online)) {
+    return fail();
+  }
+
+  for (uint32_t round = 1; round <= CAP_CHECK_ROUNDS; ++round) {
+    if (!run_round(core, online, round, second) || entries_in_use(table) != 1U ||
+        entries_in_use(second) != 0U || !usable(table, bystander)) {
+      return fail();
+    }
+    publish(&g_clean[core], round);
+  }
+
+  /* Nobody names this CPU's tables any more once every CPU has finished */
+  if (!wait_for_all(g_clean, online, CAP_CHECK_ROUNDS, online)) {
+    return fail();
+  }
+  cap_table_destroy(second);
+  cap_table_destroy(table);
+  return true;
+}

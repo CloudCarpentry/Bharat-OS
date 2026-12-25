@@ -12,6 +12,9 @@
 #include "hal/hal_tlb.h"
 #include "hal/hal_discovery.h"
 #include "bharat/display/display_caps.h"
+#include "capability.h"
+#include "hal/hal_ipi.h"
+#include "ipc/mk_proto.h"
 #include "ipc_async.h"
 #include "kernel.h"
 #include "console/console_core.h"
@@ -49,6 +52,11 @@
 #define KPRINT(s) console_write_raw(s, string_length(s))
 
 static bool runtime_try_boot_video(const boot_info_t *boot_in);
+
+static kstatus_t kernel_ring_doorbell(uint32_t core) {
+    hal_ipi_send(core, HAL_IPI_URPC_NOTIFY);
+    return K_OK;
+}
 static void runtime_maybe_boot_gui(bool video_mapped);
 
 static void print_hw_caps_summary(const hal_hw_caps_t *caps) {
@@ -321,6 +329,11 @@ void boot_common_platform_services(const boot_info_t *boot) {
     if (mk_init_per_core_channels(boot_policy->smp_target_cores, 32U) != 0) {
       kernel_panic("per-core urpc channel init failed");
     }
+    if (bh_mk_fabric_init(boot_policy->smp_target_cores) != K_OK) {
+      kernel_panic("message fabric init failed");
+    }
+    static const bh_mk_doorbell_ops_t doorbell = {.notify = kernel_ring_doorbell};
+    bh_mk_register_doorbell(&doorbell);
     bh_smp_publish_global_readiness();
 
     KPRINT("  [SMP] Booting secondary cores\n");
@@ -495,6 +508,9 @@ static void runtime_enter_normal(const boot_info_t *boot) {
      * earlier tick would preempt it and the rest of boot would never run. */
     if (sched_start_local(bharat_boot_active_policy()->timer_tick_hz) == 0) {
         KPRINT("  [TMR] Scheduler tick started\n");
+        if (cap_remote_cpu_online() != K_OK) {
+            KPRINT("  [CAP] The boot CPU cannot share capabilities\n");
+        }
         bh_smp_release_secondary_cpus();
     } else {
         KPRINT("  [TMR] No scheduler tick; scheduling is cooperative\n");

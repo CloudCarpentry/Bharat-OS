@@ -13,12 +13,8 @@ typedef enum {
     URPC_BIND_REQ            = 1,
     URPC_BIND_ACK            = 2,
     URPC_CLOSE               = 3,
-    URPC_CAP_REVOKE          = 4,
-    URPC_CAP_REVOKE_ACK      = 5,
     URPC_TLB_INVAL           = 6,
     URPC_TLB_INVAL_ACK       = 7,
-    URPC_CAP_DELEGATE_REQ    = 8,
-    URPC_CAP_DELEGATE_ACK    = 9,
     URPC_IOMMU_INVAL         = 10,
     URPC_IOMMU_INVAL_ACK     = 11
 } urpc_msg_type_t;

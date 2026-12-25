@@ -34,6 +34,10 @@ Every invocation of a capability must validate five dimensions:
    - Support both single capability invalidation and recursive subtree revocation.
    - Revocation must be atomic with respect to capability lookups.
    - After revocation completes, any subsequent operation using that handle must fail closed.
+   - Only the CPU that owns a CSpace shares, revokes or destroys through it; other callers get `K_ERR_CAP_OWNERSHIP`. Reach another CPU's CSpace through `cap_remote.c`, never through its table pointer.
+   - Parent, child and sibling links stay on one CPU. A share to another CPU is recorded in `remote_child_cores` before the request is sent.
+   - `K_ERR_TIMEOUT` from a revoke means a CPU may still hold the capability. Do not free or reuse the object; revoke again.
+   - Only types whose `object_ref` is not an address may be shared between CPUs (`cap_type_can_cross_cores()`).
 4. **IPC Authorization Coverage**:
    - Every IPC dispatch handler in the microkernel and services must explicitly enforce capability permissions for each sub-operation.
    - Automated linters check that every IPC dispatch route contains an explicit authorization check.

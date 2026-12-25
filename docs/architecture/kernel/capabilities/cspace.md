@@ -27,6 +27,8 @@ To ensure strict parent/child tracking across tables (e.g., during delegation), 
 - `first_child`: The first child capability delegated directly from this slot.
 - `next_sibling`: Other capabilities derived from the same parent.
 
+All three links stay on one CPU. [Distributed Capability Consistency](distributed-capability-consistency.md) describes children on other CPUs.
+
 These links form the backbone of the kernel's revocation algorithm. To avoid stale pointers, a `generation` counter is tied to every handle link, verifying validity before traversal.
 
 ```mermaid
