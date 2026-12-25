@@ -15,11 +15,16 @@
 static uint32_t g_ran_mask;  /* a thread ran, slept on the local tick and woke */
 static uint32_t g_ping_mask; /* a HAL_IPI_NOP was handled */
 static uint32_t g_exit_mask; /* threads created here exited here and next door */
+static uint32_t g_move_mask; /* threads created here moved through every CPU */
+static uint32_t g_move_laps[MAX_SUPPORTED_CORES];
+static uint32_t g_move_errors;
 static uint32_t g_exit_runs[MAX_SUPPORTED_CORES];
 
 /* Two threads per round, so this needs more slots than the 128 a CPU has and only
  * finishes if exited threads are really freed. */
 #define SMP_CHECK_EXIT_ROUNDS 70U
+#define SMP_CHECK_MOVE_LAPS 10U
+#define SMP_CHECK_MOVE_KILLS 20U
 
 void sched_smp_check_ping(void) {
   uint32_t core = sched_current_core_or_panic();
@@ -91,6 +96,78 @@ static void check_exit(uint32_t core, uint32_t online) {
   }
 }
 
+/* Moves the calling thread around all CPUs and checks where it wakes up. */
+static void walk_one_lap(void) {
+  uint64_t tid = sched_current_thread()->thread_id;
+  uint32_t online = bh_smp_get_online_core_count();
+  uint32_t start = sched_current_core_or_panic();
+  for (uint32_t i = 1; i <= online; ++i) {
+    uint32_t target = (start + i) % online;
+    volatile uint64_t on_stack = tid ^ target;
+    if (sched_set_affinity(tid, 1U << target) != 0) {
+      __atomic_fetch_add(&g_move_errors, 1U, __ATOMIC_RELAXED);
+      return;
+    }
+    if ((i & 1U) != 0U) {
+      bh_thread_yield();
+    } else {
+      sched_sleep(1U); /* moves after waking on the old CPU */
+    }
+    if (sched_current_core_or_panic() != target || on_stack != (tid ^ target) ||
+        sched_current_thread()->thread_id != tid) {
+      __atomic_fetch_add(&g_move_errors, 1U, __ATOMIC_RELAXED);
+    }
+  }
+}
+
+static void move_probe(void) {
+  uint32_t home = sched_current_core_or_panic();
+  for (uint32_t lap = 0; lap < SMP_CHECK_MOVE_LAPS; ++lap) {
+    walk_one_lap();
+    __atomic_fetch_add(&g_move_laps[home], 1U, __ATOMIC_RELEASE);
+  }
+}
+
+static void endless_move_probe(void) {
+  for (;;) {
+    walk_one_lap();
+  }
+}
+
+static bool wait_until_freed(uint64_t tid) {
+  for (uint32_t i = 0; i < SMP_CHECK_MAX_POLLS * SMP_CHECK_POLL_TICKS; ++i) {
+    if (!sched_thread_exists(tid)) {
+      return true;
+    }
+    sched_sleep(1U);
+  }
+  return false;
+}
+
+/* All CPUs run this at once, so threads cross each other in every direction. */
+static void check_move(uint32_t core) {
+  bh_thread_t *thread = thread_create(NULL, move_probe);
+  if (!thread || !wait_until_freed(thread->thread_id) ||
+      __atomic_load_n(&g_move_laps[core], __ATOMIC_ACQUIRE) != SMP_CHECK_MOVE_LAPS) {
+    return;
+  }
+  /* Terminate threads at different points of a move. */
+  for (uint32_t i = 0; i < SMP_CHECK_MOVE_KILLS; ++i) {
+    thread = thread_create(NULL, endless_move_probe);
+    if (!thread) {
+      return;
+    }
+    uint64_t tid = thread->thread_id;
+    sched_sleep(1U + i);
+    if (sched_terminate_tid(tid) != K_OK || !wait_until_freed(tid)) {
+      return;
+    }
+  }
+  if (__atomic_load_n(&g_move_errors, __ATOMIC_ACQUIRE) == 0U) {
+    __atomic_fetch_or(&g_move_mask, 1U << core, __ATOMIC_RELEASE);
+  }
+}
+
 static void print_mask(const char *name, uint32_t mask) {
   static const char hex[] = "0123456789ABCDEF";
   char line[48];
@@ -118,6 +195,7 @@ void sched_smp_check_run(uint32_t core) {
   __atomic_fetch_or(&g_ran_mask, 1U << sched_current_core_or_panic(), __ATOMIC_RELEASE);
   if (core != 0U) {
     check_exit(core, online);
+    check_move(core);
     return;
   }
 
@@ -134,4 +212,8 @@ void sched_smp_check_run(uint32_t core) {
   check_exit(core, online);
   (void)wait_for_mask(&g_exit_mask, expected);
   print_mask("SMP_EXIT_MASK: ", __atomic_load_n(&g_exit_mask, __ATOMIC_ACQUIRE));
+
+  check_move(core);
+  (void)wait_for_mask(&g_move_mask, expected);
+  print_mask("SMP_MOVE_MASK: ", __atomic_load_n(&g_move_mask, __ATOMIC_ACQUIRE));
 }

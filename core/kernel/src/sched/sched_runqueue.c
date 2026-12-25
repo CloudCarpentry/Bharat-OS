@@ -85,22 +85,12 @@ int sched_enqueue(bh_thread_t *thread, uint32_t core_id) {
     thread->cpu_context = &entity->context;
   }
 
-  if (entity->is_on_runqueue != 0U) {
-    sched_invariant_on_dequeue(thread);
-    if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
-      sched_cfs_dequeue(rq, thread);
-    } else if (rq->policy == SCHED_POLICY_EDF) {
-      sched_edf_dequeue(rq, thread);
-    } else {
-      list_del(&entity->run_node);
-      list_init(&entity->run_node);
-      sched_ready_bitmap_clear_if_empty(rq, entity->priority);
-    }
-    entity->is_on_runqueue = 0U;
-    if (rq->runnable_count > 0U) {
-      rq->runnable_count--;
-    }
+  if (sched_entity_is_moving(entity)) {
+    hal_irq_restore(irq_state);
+    return K_ERR_IN_PROGRESS;
   }
+
+  sched_rq_remove(thread);
 
   thread->bound_core_id = core_id;
   thread->state = THREAD_STATE_READY;

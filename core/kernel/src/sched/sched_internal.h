@@ -130,6 +130,13 @@ void sched_register_mutex_owner(void *mutex, bh_thread_t *owner);
 void sched_unregister_mutex_owner(void *mutex, bh_thread_t *owner);
 bh_thread_t *sched_find_thread_by_id(uint64_t tid);
 void sched_balance_once(void);
+sched_entity_t *sched_find_entity_by_tid_local(sched_rq_t *rq, uint64_t tid);
+bool sched_entity_is_moving(const sched_entity_t *entity);
+int sched_push_one_thread(uint32_t core_id, uint32_t target_cpu);
+bool sched_migration_advance(sched_rq_t *rq, sched_remote_cmd_t *cmd, uint32_t state);
+kstatus_t sched_commit_owner(bh_thread_t *thread, uint32_t old_owner, uint32_t new_owner,
+                             uint16_t slot, uint32_t entity_generation, uint32_t epoch);
+void sched_activate_migrated(bh_thread_t *thread, sched_entity_t *entity);
 void sched_smp_check_ping(void);
 void sched_smp_check_run(uint32_t core);
 void sched_detach_thread_from_queues(thread_slot_t *slot);

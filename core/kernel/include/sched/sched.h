@@ -557,6 +557,7 @@ struct bh_thread {
     uint32_t migration_target_cpu;
     sched_migration_state_t migration_state;
     uint32_t migration_epoch;
+    bool terminate_pending; /* terminated while frozen for a migration */
 };
 
 #if defined(__cplusplus)
@@ -722,7 +723,6 @@ kstatus_t sched_completion_ring_pop(sched_completion_ring_t *q, sched_remote_com
 bool sched_completion_ring_empty(const sched_completion_ring_t *q);
 kstatus_t sched_read_load_snapshot(uint32_t cpu, sched_load_snapshot_t *out);
 bool sched_read_isolated_snapshot(uint32_t cpu);
-kstatus_t sched_migration_transition(bh_thread_t *thread, sched_migration_state_t expected, sched_migration_state_t next);
 void sched_remote_cmd_poll_timeouts(void);
 
 #endif // BHARAT_SCHED_H

@@ -89,7 +89,7 @@
       "id": "sched.per_core",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/sched"],
-      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs only on ARM64, on every CPU, and preempts user threads there. First placement of a thread on another CPU works on ARM64, and threads exit or are terminated there safely (SMP_EXIT_MASK in arm64_desktop_smp_headless). Kernel code is not preemptible. Every other architecture reports no tick and schedules cooperatively. Migration does not work yet: its host tests exercise their own copy of the protocol, not the kernel sources."
+      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs only on ARM64, on every CPU, and preempts user threads there. First placement of a thread on another CPU works on ARM64, and threads exit or are terminated there safely (SMP_EXIT_MASK in arm64_desktop_smp_headless). Kernel code is not preemptible. Every other architecture reports no tick and schedules cooperatively. Kernel threads move between CPUs on ARM64 (SMP_MOVE_MASK); host_test_sched_migration covers refused moves, slow targets, termination during a move and load balancing with the kernel sources. User threads are refused, because TLB shootdown and capability revocation do not reach other CPUs."
     }
   ]
 }

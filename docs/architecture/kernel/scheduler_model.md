@@ -103,7 +103,7 @@ stateDiagram-v2
     TERMINATED --> [*]: owner/home-core reap
 ```
 
-### 3.2 Thread Migration Flow (IMPLEMENTED)
+### 3.2 Thread Migration Flow (PARTIAL)
 
 Thread migration is a critical path for load balancing in a multikernel. It is lock-free and driven by the typed command ring.
 
@@ -125,10 +125,12 @@ sequenceDiagram
     CP-->>ARQ: Completion
 ```
 
-1.  **Preparation:** Core A stops executing the thread and removes it from its runqueue.
-2.  **Handoff:** Core A enqueues a command to Core B's command ring (e.g. `SCHED_CMD_MIGRATE`).
-3.  **Acceptance:** Core B receives the IPI, drains the ring, validates the `thread_id` and generation.
-4.  **Completion:** Core B publishes an ACK/NACK completion.
+1.  **Reserve:** Core A asks Core B to reserve an entity. If B refuses, the thread stays on A.
+2.  **Freeze and stage:** Core A takes the thread off its runqueue and sends its saved context to B.
+3.  **Commit:** The thread's home core makes B the owner.
+4.  **Activate:** Core B queues the thread. Core A frees its entity when B confirms.
+
+[ADR-016](../../adr/ADR-016-owner-local-scheduler-entities.md) describes each phase. Only kernel threads can move, and only on ARM64, the one architecture that schedules on several CPUs.
 
 ---
 

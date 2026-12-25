@@ -100,6 +100,14 @@ Command identity is verified via `(origin_cpu, slot, generation)` and additional
 *   Draining of remote commands is strictly bounded by a budget (e.g., 64) per reschedule, preventing remote traffic from creating unbounded scheduler latency.
 *   Runqueue locks are acquired strictly around narrow local mutations, never held during completion publishing or remote command submissions.
 
+## Implementation Notes
+
+*   The source keeps the answer to each phase until the next phase has been sent. A full ring or an empty command pool therefore delays a move and does not fail it.
+*   A completion cell cannot lose an answer, so after a timeout the source keeps the slot and waits. It does not send `QUERY_STATE`. A target CPU that stops for good is not handled.
+*   The source freezes a thread only when it is ready and not running. A sleeping thread moves after it wakes.
+*   A thread terminated between FREEZE and ACTIVATE is ended by the target on arrival.
+*   Threads that belong to a user address space are refused until TLB shootdown and capability revocation work between CPUs.
+
 ## Consequences
 
 ### Positive
@@ -115,6 +123,8 @@ Command identity is verified via `(origin_cpu, slot, generation)` and additional
 ## Verification
 
 The new architecture is fully verified by:
+*   `host_test_sched_migration`: Moves, refusals, slow targets, termination during a move and load balancing, using the kernel sources.
+*   `SMP_MOVE_MASK` in `arm64_desktop_smp_headless`: Threads move through four CPUs at the same time.
 *   `test_sched_remote_lost_ack`: Verification of reserve/freeze/stage/commit/activate stages and deterministic lost ACK reconciliation.
 *   `test_sched_remote_ownership`: Verifies absolute owner-local scheduling confinement.
 *   `test_sched_remote_cmd` & `test_sched_remote_completion`: Verifies reliable, slot-designated completion cell delivery.
