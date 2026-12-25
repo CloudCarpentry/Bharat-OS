@@ -119,22 +119,8 @@ void sched_detach_thread_from_queues(thread_slot_t *slot) {
 
   hal_irq_state_t irq_state = hal_irq_save_disable();
 
-  if (slot->is_on_runqueue != 0U) {
-    if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
-      sched_cfs_dequeue(rq, thread);
-    } else if (rq->policy == SCHED_POLICY_EDF) {
-      sched_edf_dequeue(rq, thread);
-    } else {
-      list_del(&slot->run_node);
-      list_init(&slot->run_node);
-      sched_ready_bitmap_clear_if_empty(rq, thread->priority);
-    }
-    slot->is_on_runqueue = 0U;
-    if (rq->runnable_count > 0U) {
-      rq->runnable_count--;
-    }
-    sched_validate_rq(rq);
-  }
+  sched_rq_remove(thread);
+  sched_validate_rq(rq);
   if (slot->is_sleeping != 0U) {
     sched_sleep_dequeue(slot);
   }
@@ -178,7 +164,74 @@ int sched_enqueue_reap(thread_slot_t *slot) {
   return 0;
 }
 
+/* Gives a terminated thread back to its home CPU, which owns the slot and stack.
+ * After this the owner must not touch the thread. */
+static bool sched_return_to_home(thread_slot_t *slot) {
+  bh_thread_t *thread = &slot->thread;
+  uint32_t core = sched_current_core_or_panic();
+  uint32_t home = thread->home_core_id;
+  sched_remote_cmd_t *cmd = NULL;
+
+  if (home != core) {
+    cmd = sched_allocate_outbound_cmd();
+    if (!cmd) {
+      return false;
+    }
+  }
+
+  /* The entity is freed below, so its context goes back to the slot. */
+  sched_entity_t *entity = sched_find_entity_by_thread(thread);
+  if (entity) {
+    if (thread->cpu_context == &entity->context) {
+      slot->context = entity->context;
+      thread->cpu_context = &slot->context;
+    }
+    sched_free_entity(core, entity);
+  }
+  __atomic_store_n(&thread->owner_state, THREAD_OWNER_NONE, __ATOMIC_RELEASE);
+  __atomic_store_n(&thread->owner_cpu, home, __ATOMIC_RELEASE);
+
+  if (home == core) {
+    (void)sched_enqueue_reap(slot);
+    return true;
+  }
+
+  cmd->type = SCHED_REMOTE_REAP;
+  cmd->source_cpu = core;
+  cmd->target_cpu = home;
+  cmd->thread_id = thread->thread_id;
+  cmd->expected_thread_generation = thread->sched_generation;
+  if (sched_remote_submit(home, cmd) != K_OK) {
+    __atomic_store_n(&thread->owner_cpu, core, __ATOMIC_RELEASE);
+    sched_remote_cmd_release(cmd);
+    return false;
+  }
+  return true;
+}
+
+void sched_retire_thread(thread_slot_t *slot) {
+  list_add(&slot->wait_node, &sched_local_rq()->retired_list);
+}
+
+/* Runs on a later pass through the scheduler, when this CPU has left the stacks of
+ * the threads on the list. A thread that cannot be returned now stays queued. */
+void sched_flush_retired_threads(void) {
+  list_head_t *head = &sched_local_rq()->retired_list;
+  while (!list_empty(head)) {
+    thread_slot_t *slot =
+        (thread_slot_t *)(void *)((char *)head->prev - offsetof(thread_slot_t, wait_node));
+    list_del(&slot->wait_node);
+    list_init(&slot->wait_node);
+    if (!sched_return_to_home(slot)) {
+      sched_retire_thread(slot);
+      return;
+    }
+  }
+}
+
 void sched_reap_terminated_threads(void) {
+  sched_flush_retired_threads();
+
   uint32_t current_core = sched_current_core_or_panic();
   sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
 

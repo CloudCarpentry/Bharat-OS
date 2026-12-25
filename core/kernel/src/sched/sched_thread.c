@@ -104,6 +104,10 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
     sched_free_entity(thread->owner_cpu, entity);
   }
 
+  if (thread->process && thread->process->main_thread == thread) {
+    thread->process->main_thread = NULL;
+  }
+
   // Clean up architecture extended state
   arch_ext_state_thread_destroy(thread);
 

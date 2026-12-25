@@ -15,7 +15,7 @@ Read the `smp.*` and `urpc.*` entries in `interface/contracts/implementation_mat
 ./nirmaan build --target-yaml delivery/targets/qemu/<arch>_desktop_smp_headless.yaml --smoke
 ```
 
-Three masks in the guest log count. `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
+Four masks in the guest log count. `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. `SMP_EXIT_MASK`: threads this CPU created exited or were terminated, here and on the next CPU, and their slots were freed. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
 
 ## Where the code is
 
@@ -62,6 +62,8 @@ On RISC-V 64, check `Boot HART ID` in the OpenSBI banner first. The kernel boots
 - A thread that sleeps or blocks stays `current_thread` until `sched_switch_to()` has saved it.
 - Secondary CPUs wait for `bh_smp_release_secondary_cpus()` before scheduling, so single-CPU boot code never runs beside them.
 - `hal_send_ipi_payload()` takes a CPU number, not a mask. Submit the command first, then send the interrupt.
+- A CPU must not free a terminated thread it may still be running. `sched_switch_to()` retires it, a later scheduler pass frees the entity, and the home CPU frees the slot and stack.
+- Never clear `current_thread` to end a thread. That skips the address-space bookkeeping.
 - Start the tick only after boot no longer depends on the boot context, because that context runs as the idle thread.
 - Kernel code is not preemptible. A tick that interrupts it only counts itself (`deferred_ticks`) and is replayed at the next reschedule, because the interrupted code may hold a spinlock. Do not take locks or switch threads from an interrupt that came from kernel code.
 - A boot that reaches its last marker can still panic or lock up later. For interrupt or context changes, also run the guest for at least 30 seconds with `-d int` and check that interrupts keep arriving until the end.

@@ -465,9 +465,6 @@ bh_operation_result_t bh_sys_thread_exit(bh_syscall_ctx_t *ctx) {
     bh_thread_t *current = sched_current_thread();
     if (current) {
         (void)sched_mark_thread_terminated(current);
-        uint32_t core = hal_cpu_get_id();
-        extern cpu_local_t g_cpu_locals[];
-        g_cpu_locals[core].runqueue.current_thread = NULL;
         bh_thread_yield();
         while(1);
     }

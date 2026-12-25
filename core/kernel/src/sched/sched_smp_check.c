@@ -14,6 +14,12 @@
 
 static uint32_t g_ran_mask;  /* a thread ran, slept on the local tick and woke */
 static uint32_t g_ping_mask; /* a HAL_IPI_NOP was handled */
+static uint32_t g_exit_mask; /* threads created here exited here and next door */
+static uint32_t g_exit_runs[MAX_SUPPORTED_CORES];
+
+/* Two threads per round, so this needs more slots than the 128 a CPU has and only
+ * finishes if exited threads are really freed. */
+#define SMP_CHECK_EXIT_ROUNDS 70U
 
 void sched_smp_check_ping(void) {
   uint32_t core = sched_current_core_or_panic();
@@ -31,6 +37,58 @@ static bool wait_for_mask(const uint32_t *mask, uint32_t expected) {
     sched_sleep(SMP_CHECK_POLL_TICKS);
   }
   return false;
+}
+
+static void exit_probe(void) {
+  __atomic_fetch_add(&g_exit_runs[sched_current_core_or_panic()], 1U, __ATOMIC_RELAXED);
+}
+
+static void sleep_probe(void) {
+  exit_probe();
+  for (;;) {
+    sched_sleep(UINT32_MAX);
+  }
+}
+
+/* Creates a thread, runs it on target and waits until this CPU has freed it. The
+ * thread either returns or is terminated from here, most often while asleep. */
+static bool run_exit_probe(uint32_t target, bool terminate) {
+  bh_thread_t *thread =
+      thread_create_detached(NULL, terminate ? sleep_probe : exit_probe);
+  if (!thread) {
+    return false;
+  }
+  uint64_t tid = thread->thread_id;
+  if (sched_enqueue(thread, target) != 0) {
+    return false;
+  }
+  if (terminate) {
+    sched_sleep(2U);
+    if (sched_terminate_tid(tid) != K_OK) {
+      return false;
+    }
+  }
+  for (uint32_t i = 0; i < SMP_CHECK_MAX_POLLS; ++i) {
+    if (!sched_thread_exists(tid)) {
+      return true;
+    }
+    sched_sleep(1U);
+  }
+  return false;
+}
+
+/* All CPUs run this at once, so creation, exit and freeing also overlap. */
+static void check_exit(uint32_t core, uint32_t online) {
+  for (uint32_t i = 0; i < SMP_CHECK_EXIT_ROUNDS; ++i) {
+    bool terminate = (i % 2U) != 0U;
+    if (!run_exit_probe(core, terminate) ||
+        !run_exit_probe((core + 1U) % online, terminate)) {
+      return;
+    }
+  }
+  if (__atomic_load_n(&g_exit_runs[core], __ATOMIC_RELAXED) >= SMP_CHECK_EXIT_ROUNDS) {
+    __atomic_fetch_or(&g_exit_mask, 1U << core, __ATOMIC_RELEASE);
+  }
 }
 
 static void print_mask(const char *name, uint32_t mask) {
@@ -59,6 +117,7 @@ void sched_smp_check_run(uint32_t core) {
   sched_sleep(1U);
   __atomic_fetch_or(&g_ran_mask, 1U << sched_current_core_or_panic(), __ATOMIC_RELEASE);
   if (core != 0U) {
+    check_exit(core, online);
     return;
   }
 
@@ -71,4 +130,8 @@ void sched_smp_check_run(uint32_t core) {
   }
   (void)wait_for_mask(&g_ping_mask, expected);
   print_mask("SMP_IPI_MASK: ", __atomic_load_n(&g_ping_mask, __ATOMIC_ACQUIRE));
+
+  check_exit(core, online);
+  (void)wait_for_mask(&g_exit_mask, expected);
+  print_mask("SMP_EXIT_MASK: ", __atomic_load_n(&g_exit_mask, __ATOMIC_ACQUIRE));
 }

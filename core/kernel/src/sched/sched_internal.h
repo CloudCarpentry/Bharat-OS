@@ -104,6 +104,9 @@ static inline void sched_publish_load(sched_rq_t *rq) {
 }
 int sched_mark_thread_terminated(bh_thread_t *thread);
 int sched_enqueue_reap(thread_slot_t *slot);
+void sched_retire_thread(thread_slot_t *slot);
+void sched_flush_retired_threads(void);
+void sched_rq_remove(bh_thread_t *thread);
 void sched_reap_terminated_threads(void);
 void sched_process_pending_ai_suggestions(void);
 void sched_sleep_enqueue(thread_slot_t *slot, uint32_t core_id);

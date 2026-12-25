@@ -4,6 +4,8 @@
 #include "../../include/mm.h"
 #include "../../include/numa.h"
 #include "../../include/mm/physmap.h"
+#include "spinlock.h"
+#include <stdbool.h>
 #include <stddef.h>
 #include "lib/base/string.h"
 
@@ -12,6 +14,8 @@
 static size_t slab_sizes[NUM_SLAB_SIZES] = { 32, 64, 128, 256, 512, 1024, 2048 };
 static kcache_t slab_caches[NUM_SLAB_SIZES];
 static int slab_initialized = 0;
+/* Caches are shared by all CPUs. */
+static spinlock_t g_slab_lock;
 
 static void init_slab() {
     if (slab_initialized) return;
@@ -54,13 +58,10 @@ kcache_t* kcache_create(const char* name, size_t size) {
     return c;
 }
 
-void* kcache_alloc(kcache_t* cache) {
-    if (!cache || cache->object_size == 0) return NULL;
-    uint32_t objs_per_page = cache->objs_per_page;
-
-    // Find free object
+/* Caller holds the allocator lock. */
+static void* kcache_take_locked(kcache_t* cache) {
     for (uint32_t p = 0; p < cache->num_pages; p++) {
-        for (uint32_t i = 0; i < objs_per_page; i++) {
+        for (uint32_t i = 0; i < cache->objs_per_page; i++) {
             uint32_t word = i / 32u;
             uint32_t bit = i % 32u;
             if ((cache->free_bitmap[p][word] & (1U << bit)) == 0) {
@@ -71,22 +72,51 @@ void* kcache_alloc(kcache_t* cache) {
             }
         }
     }
+    return NULL;
+}
 
-    // Allocate new page
-    if (cache->num_pages >= KCACHE_MAX_PAGES) return NULL; // simple limitation
+/* Caller holds the allocator lock. Returns false if obj is not from this cache. */
+static bool kcache_put_locked(kcache_t* cache, phys_addr_t paddr) {
+    for (uint32_t p = 0; p < cache->num_pages; p++) {
+        if (paddr >= cache->pages[p] && paddr < cache->pages[p] + PAGE_SIZE) {
+            uint32_t i = (paddr - cache->pages[p]) / cache->object_size;
+            if (i < cache->objs_per_page) {
+                cache->free_bitmap[p][i / 32u] &= ~(1U << (i % 32u));
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+void* kcache_alloc(kcache_t* cache) {
+    if (!cache || cache->object_size == 0) return NULL;
+
+    hal_irq_state_t irq_state;
+    spin_lock_irqsave(&g_slab_lock, &irq_state);
+    void *obj = kcache_take_locked(cache);
+    bool full = cache->num_pages >= KCACHE_MAX_PAGES;
+    spin_unlock_irqrestore(&g_slab_lock, irq_state);
+    if (obj || full) return obj; // simple limitation
+
+    // Not under the lock, because the page allocator takes its own locks
     phys_addr_t page = mm_alloc_page(NUMA_NODE_ANY);
     if (!page) return NULL;
 
-    uint32_t p = cache->num_pages++;
-    cache->pages[p] = page;
-
-    for (int w = 0; w < KCACHE_BITMAP_WORDS_PER_PAGE; w++) {
-        cache->free_bitmap[p][w] = 0;
+    spin_lock_irqsave(&g_slab_lock, &irq_state);
+    bool added = cache->num_pages < KCACHE_MAX_PAGES;
+    if (added) {
+        uint32_t p = cache->num_pages++;
+        cache->pages[p] = page;
+        for (int w = 0; w < KCACHE_BITMAP_WORDS_PER_PAGE; w++) {
+            cache->free_bitmap[p][w] = 0;
+        }
     }
+    obj = kcache_take_locked(cache);
+    spin_unlock_irqrestore(&g_slab_lock, irq_state);
 
-    cache->free_bitmap[p][0] = (1U << 0); // Allocate first object
-    void *vptr = physmap_phys_to_virt(page);
-    return vptr ? vptr : (void *)(uintptr_t)page;
+    if (!added) mm_free_page(page);
+    return obj;
 }
 
 void kcache_free(kcache_t* cache, void* obj) {
@@ -94,17 +124,10 @@ void kcache_free(kcache_t* cache, void* obj) {
     phys_addr_t paddr = physmap_virt_to_phys(obj);
     if (!paddr) paddr = (phys_addr_t)(uintptr_t)obj;
 
-    for (uint32_t p = 0; p < cache->num_pages; p++) {
-        if (paddr >= cache->pages[p] && paddr < cache->pages[p] + PAGE_SIZE) {
-            uint32_t i = (paddr - cache->pages[p]) / cache->object_size;
-            if (i < cache->objs_per_page) {
-                uint32_t word = i / 32u;
-                uint32_t bit = i % 32u;
-                cache->free_bitmap[p][word] &= ~(1U << bit);
-            }
-            return;
-        }
-    }
+    hal_irq_state_t irq_state;
+    spin_lock_irqsave(&g_slab_lock, &irq_state);
+    (void)kcache_put_locked(cache, paddr);
+    spin_unlock_irqrestore(&g_slab_lock, irq_state);
 }
 
 void* kmalloc(size_t size) {
@@ -146,14 +169,14 @@ void kfree(void* ptr) {
     phys_addr_t paddr = physmap_virt_to_phys(ptr);
 
     // Check if it's in slab
-    for (int i = 0; i < NUM_SLAB_SIZES; i++) {
-        for (uint32_t p = 0; p < slab_caches[i].num_pages; p++) {
-            if (paddr >= slab_caches[i].pages[p] && paddr < slab_caches[i].pages[p] + PAGE_SIZE) {
-                kcache_free(&slab_caches[i], ptr);
-                return;
-            }
-        }
+    hal_irq_state_t irq_state;
+    spin_lock_irqsave(&g_slab_lock, &irq_state);
+    bool found = false;
+    for (int i = 0; i < NUM_SLAB_SIZES && !found; i++) {
+        found = kcache_put_locked(&slab_caches[i], paddr);
     }
+    spin_unlock_irqrestore(&g_slab_lock, irq_state);
+    if (found) return;
 
     // Otherwise it's a direct page allocation
     page_t *page = phys_to_page(paddr);

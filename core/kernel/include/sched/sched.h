@@ -431,6 +431,7 @@ typedef struct sched_rq {
     uint32_t runnable_count;
     list_head_t sleeping_list;
     list_head_t blocked_list;
+    list_head_t retired_list; /* terminated threads this CPU has not handed back yet */
     uint64_t total_ticks;
     uint32_t deferred_ticks; /* ticks that interrupted kernel code */
     bool tick_running;
