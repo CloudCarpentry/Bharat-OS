@@ -20,16 +20,7 @@ static int mk_authorize_message(mk_channel_t *channel, urpc_msg_t *msg) {
     case MK_MSG_THREAD_HANDOFF_ACK:
     case MK_MSG_THREAD_HANDOFF_NACK:
     case MK_MSG_THREAD_LOOKUP_RESP:
-    {
-        mk_proto_txn_entry_t entry;
-        if (mk_proto_txn_lookup(msg->msg_id, &entry) != 0) {
-            return -1;
-        }
-        if (entry.remote_core != msg->src_core) {
-            return -1;
-        }
-        return 0;
-    }
+        return bh_mk_legacy_tx_expects(msg->msg_id, msg->src_core) ? 0 : -1;
 
     case MK_MSG_TYPE_AI_SUGGESTION:
         return 0;

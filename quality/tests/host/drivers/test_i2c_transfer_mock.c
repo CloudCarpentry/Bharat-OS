@@ -5,13 +5,15 @@
 #include <string.h>
 
 static int mock_transfer_called = 0;
-static i2c_msg_t *last_msg = NULL;
+static const i2c_msg_t *last_msgs = NULL;
+static i2c_msg_t first_msg; /* a copy, because the core keeps its message on the stack */
 static int last_num = 0;
 
 static int mock_master_xfer(i2c_controller_t *ctrl, i2c_msg_t *msgs, int num) {
     (void)ctrl;
     mock_transfer_called = 1;
-    last_msg = msgs;
+    last_msgs = msgs;
+    first_msg = msgs[0];
     last_num = num;
     return 0; // Success
 }
@@ -49,17 +51,17 @@ int main(void) {
     assert(ret == 0);
     assert(mock_transfer_called == 1);
     assert(last_num == 1);
-    assert(last_msg != NULL);
-    assert(last_msg->addr == 0x50);
-    assert(last_msg->len == sizeof(send_buf));
-    assert(last_msg->buf == (uint8_t *)send_buf);
-    assert(last_msg->flags == 0); // Send flag should be 0
+    assert(last_msgs != NULL);
+    assert(first_msg.addr == 0x50);
+    assert(first_msg.len == sizeof(send_buf));
+    assert(first_msg.buf == (uint8_t *)send_buf);
+    assert(first_msg.flags == 0); // Send flag should be 0
 
     printf("Master send successfully triggered controller xfer.\n");
 
     // Reset mock
     mock_transfer_called = 0;
-    last_msg = NULL;
+    last_msgs = NULL;
     last_num = 0;
 
     // Test successful master receive
@@ -68,17 +70,17 @@ int main(void) {
     assert(ret == 0);
     assert(mock_transfer_called == 1);
     assert(last_num == 1);
-    assert(last_msg != NULL);
-    assert(last_msg->addr == 0x50);
-    assert(last_msg->len == sizeof(recv_buf));
-    assert(last_msg->buf == (uint8_t *)recv_buf);
-    assert(last_msg->flags == I2C_M_RD); // Receive flag should be set
+    assert(last_msgs != NULL);
+    assert(first_msg.addr == 0x50);
+    assert(first_msg.len == sizeof(recv_buf));
+    assert(first_msg.buf == (uint8_t *)recv_buf);
+    assert(first_msg.flags == I2C_M_RD); // Receive flag should be set
 
     printf("Master recv successfully triggered controller xfer.\n");
 
     // Reset mock
     mock_transfer_called = 0;
-    last_msg = NULL;
+    last_msgs = NULL;
     last_num = 0;
 
     // Test direct transfer
@@ -90,7 +92,7 @@ int main(void) {
     assert(ret == 0);
     assert(mock_transfer_called == 1);
     assert(last_num == 2);
-    assert(last_msg == msgs);
+    assert(last_msgs == msgs);
     printf("Direct transfer triggered correctly.\n");
 
     // Test null controller

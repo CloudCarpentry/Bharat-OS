@@ -160,7 +160,15 @@ function(bharat_configure_userspace_library TARGET_NAME)
     endif()
 endfunction()
 
+# A sanitizer runtime needs libc, so a freestanding program cannot be linked with it.
+function(bharat_skip_with_sanitizer TARGET_NAME)
+    if(CMAKE_C_FLAGS MATCHES "-fsanitize=")
+        set_target_properties(${TARGET_NAME} PROPERTIES EXCLUDE_FROM_ALL ON)
+    endif()
+endfunction()
+
 function(bharat_configure_userspace_binary TARGET_NAME)
+    bharat_skip_with_sanitizer(${TARGET_NAME})
     # Canonical roots with their own startup ABI may supply _start directly.
     cmake_parse_arguments(USER_BINARY "NO_CRT0" "" "" ${ARGN})
     # Inject the runtime crt0 object directly into the binary

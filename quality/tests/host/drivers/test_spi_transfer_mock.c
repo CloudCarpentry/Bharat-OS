@@ -5,12 +5,16 @@
 #include <string.h>
 
 static int mock_transfer_called = 0;
-static spi_message_t *last_msg = NULL;
+static const spi_message_t *last_msg = NULL;
+static size_t last_num_transfers = 0;
+static spi_transfer_t first_transfer; /* a copy, because the core keeps its own on the stack */
 
 static int mock_transfer_one_message(spi_controller_t *ctrl, spi_message_t *msg) {
     (void)ctrl;
     mock_transfer_called = 1;
     last_msg = msg;
+    last_num_transfers = msg->num_transfers;
+    first_transfer = msg->transfers[0];
     return 0; // Success
 }
 
@@ -51,10 +55,10 @@ int main(void) {
     assert(ret == 0);
     assert(mock_transfer_called == 1);
     assert(last_msg != NULL);
-    assert(last_msg->num_transfers == 1);
-    assert(last_msg->transfers[0].tx_buf == tx_buf);
-    assert(last_msg->transfers[0].rx_buf == rx_buf);
-    assert(last_msg->transfers[0].len == sizeof(tx_buf));
+    assert(last_num_transfers == 1);
+    assert(first_transfer.tx_buf == tx_buf);
+    assert(first_transfer.rx_buf == rx_buf);
+    assert(first_transfer.len == sizeof(tx_buf));
 
     printf("SPI simple transfer successfully triggered controller xfer.\n");
 

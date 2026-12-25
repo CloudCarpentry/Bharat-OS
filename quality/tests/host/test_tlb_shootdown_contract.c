@@ -5,6 +5,7 @@
 #include <hal/hal_tlb.h>
 #include <kernel/status.h>
 #include <arch/arch_caps.h>
+#include "../../../core/kernel/src/mm/tlb/tlb_pending.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -75,14 +76,6 @@ bool tlb_pending_is_complete(uint32_t current_core, int slot) {
     return true;
 }
 void tlb_pending_free(uint32_t current_core, int slot) {}
-typedef struct {
-    uint32_t fallback_count;
-    uint32_t retries;
-    uint32_t timeouts;
-    uint32_t send_failures;
-    uint32_t partial_completions;
-    uint32_t legacy_fallback_usage;
-} tlb_pending_stats_t;
 static tlb_pending_stats_t mock_stats;
 tlb_pending_stats_t* tlb_pending_get_stats(uint32_t core_id) { return &mock_stats; }
 uint32_t tlb_reqid_encode(uint32_t c, uint32_t s, uint32_t g) { return 0; }

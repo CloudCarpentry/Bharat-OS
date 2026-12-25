@@ -32,6 +32,7 @@ description: Apply when preparing a machine or cloud container for Bharat-OS, wh
 ## Known traps
 
 - **RV32 firmware**: Debian and Ubuntu ship only the RV64 OpenSBI image with QEMU. Without the `opensbi` package, `qemu-system-riscv32` exits before the kernel starts, which looks like a boot failure.
+- **CI**: the QEMU jobs in `.github/workflows/` run on `ubuntu-26.04` and install with `setup.sh`, so a package belongs in `toolchains.yaml`, not in a workflow. Releases rename packages: write `new|old`. A headless runner has no screen, so a GUI target needs `--headless` there.
 - **Two Pythons**: apt modules serve `/usr/bin/python3` only. If `python3` is another interpreter, install modules with that interpreter's pip. The doctor prints which one it checked.
 - **Windows PATH**: the LLVM and QEMU installers do not add themselves to PATH. `setup.ps1` does so for its own session only.
 - **WSL2**: keep the checkout in the Linux filesystem, not under `/mnt/c`, and use a separate `build/` from native Windows. CMake caches absolute paths.

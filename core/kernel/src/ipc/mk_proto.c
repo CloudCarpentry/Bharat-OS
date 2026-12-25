@@ -30,22 +30,34 @@ int mk_proto_txn_begin(uint64_t txn_id, uint32_t remote_core, uint32_t msg_type,
     return 0;
 }
 
-kstatus_t bh_mk_legacy_tx_complete_by_id(uint64_t legacy_txn_id, kstatus_t result) {
-    uint32_t core_id = hal_cpu_get_id();
-    bh_mk_core_fabric_t *f = bh_mk_get_core_fabric(core_id);
-    if (!f) return K_ERR_NOT_FOUND;
+static bh_mk_tx_entry_t *mk_legacy_tx_find(uint64_t legacy_txn_id) {
+    bh_mk_core_fabric_t *f = bh_mk_get_core_fabric(hal_cpu_get_id());
+    if (!f) return NULL;
 
     for (uint32_t i = 0; i < BH_MK_TX_TABLE_SIZE; i++) {
         bh_mk_tx_entry_t *entry = &f->txns.entries[i];
         if (atomic_load_explicit(&entry->in_use, memory_order_relaxed) && entry->legacy_txn_id == legacy_txn_id) {
-            bh_mk_tx_handle_t handle = { .slot = i, .generation = entry->generation };
-            bh_mk_tx_complete(handle, entry->dst_core, entry->dst_endpoint, result);
-            kstatus_t dummy;
-            bh_mk_tx_reap(handle, &dummy);
-            return K_OK;
+            return entry;
         }
     }
-    return K_ERR_NOT_FOUND;
+    return NULL;
+}
+
+bool bh_mk_legacy_tx_expects(uint64_t legacy_txn_id, uint32_t core) {
+    const bh_mk_tx_entry_t *entry = mk_legacy_tx_find(legacy_txn_id);
+    return entry != NULL && entry->dst_core == core;
+}
+
+kstatus_t bh_mk_legacy_tx_complete_by_id(uint64_t legacy_txn_id, kstatus_t result) {
+    bh_mk_tx_entry_t *entry = mk_legacy_tx_find(legacy_txn_id);
+    if (!entry) return K_ERR_NOT_FOUND;
+
+    bh_mk_core_fabric_t *f = bh_mk_get_core_fabric(hal_cpu_get_id());
+    bh_mk_tx_handle_t handle = { .slot = (uint32_t)(entry - f->txns.entries), .generation = entry->generation };
+    bh_mk_tx_complete(handle, entry->dst_core, entry->dst_endpoint, result);
+    kstatus_t dummy;
+    bh_mk_tx_reap(handle, &dummy);
+    return K_OK;
 }
 
 int mk_proto_txn_complete(uint64_t txn_id, int result) {
@@ -71,36 +83,6 @@ int mk_proto_txn_poll_timeouts(uint64_t now_ticks) {
         }
     }
     return timed_out_count;
-}
-
-int mk_proto_txn_lookup(uint64_t txn_id, mk_proto_txn_entry_t *out_entry) {
-    if (!out_entry) return -1;
-
-    uint32_t core_id = hal_cpu_get_id();
-    bh_mk_core_fabric_t *f = bh_mk_get_core_fabric(core_id);
-    if (!f) return -1;
-
-    for (uint32_t i = 0; i < BH_MK_TX_TABLE_SIZE; i++) {
-        bh_mk_tx_entry_t *entry = &f->txns.entries[i];
-        if (atomic_load_explicit(&entry->in_use, memory_order_relaxed) && entry->legacy_txn_id == txn_id) {
-            out_entry->txn_id = txn_id;
-            out_entry->remote_core = entry->dst_core;
-            out_entry->msg_type = entry->opcode;
-            if (entry->state == BH_MK_TXN_ACKED) {
-                out_entry->state = MK_TXN_STATE_ACKED;
-            } else if (entry->state == BH_MK_TXN_TIMED_OUT) {
-                out_entry->state = MK_TXN_STATE_TIMED_OUT;
-            } else {
-                out_entry->state = MK_TXN_STATE_SENT;
-            }
-            out_entry->deadline_ticks = entry->deadline_ticks;
-            out_entry->retry_count = 0;
-            out_entry->completion_status = entry->result == K_OK ? 0 : -1;
-            out_entry->in_use = 1;
-            return 0;
-        }
-    }
-    return -1;
 }
 
 int mk_proto_send_tracked(mk_channel_t *channel, uint32_t msg_type,
