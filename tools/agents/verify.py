@@ -40,7 +40,6 @@ PROFILE_TARGETS = {
     ],
     "rtos": [
         ("ARM32 RTOS MPU Headless", "delivery/targets/qemu/arm32_rtos_mpu_headless.yaml", "qemu-system-arm"),
-        ("Cortex-R52 RTOS MPU Headless", "delivery/targets/qemu/arm32_r52_rtos_mpu_headless.yaml", "qemu-system-arm"),
         ("RISC-V 32 RTOS MPU Headless", "delivery/targets/qemu/riscv32_rtos_mpu_headless.yaml", "qemu-system-riscv32"),
     ],
     "drone": [
@@ -67,7 +66,7 @@ SMP_TARGETS = [
     ("RISC-V 64 MMU-Lite", "delivery/targets/qemu/riscv64_rtos_mmu_lite_smp_headless.yaml", "qemu-system-riscv64"),
     ("RISC-V 32 MMU-Lite", "delivery/targets/qemu/riscv32_mmu_lite_smp_headless.yaml", "qemu-system-riscv32"),
     ("ARM32 MMU-Lite", "delivery/targets/qemu/arm32_mmu_lite_smp_headless.yaml", "qemu-system-arm"),
-    ("Cortex-R52 MPU", "delivery/targets/qemu/arm32_r52_rtos_mpu_smp_headless.yaml", "qemu-system-arm"),
+    ("ARM32 MPU", "delivery/targets/qemu/arm32_rtos_mpu_smp_headless.yaml", "qemu-system-arm"),
     ("RISC-V 32 MPU", "delivery/targets/qemu/riscv32_rtos_mpu_smp_headless.yaml", "qemu-system-riscv32"),
 ]
 

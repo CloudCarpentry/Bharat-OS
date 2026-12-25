@@ -87,7 +87,7 @@ def test_runtime_model_is_orthogonal_to_architecture(tmp_path: Path, arch, model
 
 
 @pytest.mark.parametrize("target", [
-    "arm32_rtos_mpu_headless", "arm32_r52_rtos_mpu_headless", "riscv32_rtos_mpu_headless",
+    "arm32_rtos_mpu_headless", "riscv32_rtos_mpu_headless",
     "arm64_rtos_mmu_lite_headless", "riscv64_rtos_mmu_lite_headless",
     "x86_64_rtos_mmu_lite_headless",
 ])

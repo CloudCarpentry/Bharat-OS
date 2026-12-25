@@ -106,7 +106,7 @@ All agents must verify changes against the five canonical hardware targets:
 | **RISC-V 32** | `delivery/targets/qemu/riscv32_mmu_lite_headless.yaml` | MMU_LITE |
 
 ### Four-CPU Gate for Cross-Core Changes
-The five targets above run **one CPU**, so they cannot show that cross-core code works. A change to the scheduler, IPC/uRPC, TLB, capabilities, IOMMU invalidation, CPU boot or `core/arch/` must also run `python3 tools/agents/verify.py --smp-smoke --changed-files <files>`, which boots four CPUs with MMU and MMU-Lite on x86_64, ARM64 and RISC-V 64, with MMU-Lite and MPU on RISC-V 32, and with MMU-Lite on ARM32. Report the online CPU count from the evidence JSON. The ARM32 MPU build does not boot, because its QEMU board has no MPU; report it as not covered, with a link to `mm.mpu_protection` in `implementation_maturity.json`, never as PASS.
+The five targets above run **one CPU**, so they cannot show that cross-core code works. A change to the scheduler, IPC/uRPC, TLB, capabilities, IOMMU invalidation, CPU boot or `core/arch/` must also run `python3 tools/agents/verify.py --smp-smoke --changed-files <files>`, which boots four CPUs with MMU and MMU-Lite on x86_64, ARM64 and RISC-V 64, with MMU-Lite and MPU on RISC-V 32, with MMU-Lite on ARM32, and two CPUs with an MPU on ARM32 (Cortex-R52, which needs QEMU 9.0 or later). Report the online CPU count from the evidence JSON. If the emulator is too old for the Cortex-R52 board, the check reports BLOCKED; report that target as not covered, never as PASS.
 
 ### Required Verification Commands
 Agents are strongly encouraged to use `nirmaan` (`./nirmaan`, `.\nirmaan.ps1`, `nirmaan.bat`, or `python tools/nirmaan/cli.py`) for all building, testing, and target verification:

@@ -336,11 +336,11 @@
       }
     },
     {
-      "name": "arm32-r52-qemu-mpu-headless",
+      "name": "arm32-qemu-mpu-headless",
       "displayName": "Cross ARM32 Cortex-R52 MPU (Release)",
       "description": "Cross-compile the Cortex-R52 MPU profile for the MPS3 AN536 board",
       "inherits": "arm32-qemu-mmu-lite-headless",
-      "binaryDir": "${sourceDir}/build/arm32-r52-qemu-mpu-headless",
+      "binaryDir": "${sourceDir}/build/arm32-qemu-mpu-headless",
       "cacheVariables": {
         "BHARAT_DEVICE_PROFILE": "RTOS",
         "BHARAT_TARGET_BOARD": "mps3-an536",
@@ -1184,8 +1184,8 @@
       "configurePreset": "arm32-edge"
     },
     {
-      "name": "arm32-r52-qemu-mpu-headless",
-      "configurePreset": "arm32-r52-qemu-mpu-headless"
+      "name": "arm32-qemu-mpu-headless",
+      "configurePreset": "arm32-qemu-mpu-headless"
     },
     {
       "name": "arm32-qemu-mmu-lite-headless",

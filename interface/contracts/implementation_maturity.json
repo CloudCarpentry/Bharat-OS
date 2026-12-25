@@ -71,13 +71,13 @@
       "id": "smp.secondary_boot.arm32",
       "maturity": "PARTIAL",
       "sources": ["core/arch/arm/arm32/boot_psci.c", "core/arch/arm/arm32/cpu_start.S", "core/arch/arm/arm32/hal_irq.c", "core/arch/arm/arm32/mpu/boot_mailbox.c"],
-      "evidence": "QEMU only: arm32_mmu_lite_smp_headless boots four CPUs through PSCI and passes the scheduling, interrupt, exit, move, TLB and capability checks. Needs a GICv2 and one CPU cluster. arm32_r52_rtos_mpu_smp_headless starts the second Cortex-R52 core through a mailbox and passes every per-core check on 2 of 2 CPUs; the real AN536 board cannot run two cores, because its shared memory has no exclusive access."
+      "evidence": "QEMU only: arm32_mmu_lite_smp_headless boots four CPUs through PSCI and passes the scheduling, interrupt, exit, move, TLB and capability checks. Needs a GICv2 and one CPU cluster. arm32_rtos_mpu_smp_headless starts the second Cortex-R52 core through a mailbox and passes every per-core check on 2 of 2 CPUs; the real AN536 board cannot run two cores, because its shared memory has no exclusive access."
     },
     {
       "id": "mm.mpu_protection",
       "maturity": "PARTIAL",
       "sources": ["core/hal/common/hal_pt_mpu.c", "core/arch/riscv/riscv32", "core/arch/arm/arm32/mpu/hal_mpu_pmsav8r.c"],
-      "evidence": "RISC-V 32 enforces user access with the PMP and the Cortex-R52 with its MPU; the boot test mpu_enforcement proves refusal, and several programs run apart from each other. QEMU only. arm32_rtos_mpu_headless fails, because its QEMU board has no MPU and the kernel refuses to boot without one."
+      "evidence": "RISC-V 32 enforces user access with the PMP and the Cortex-R52 with its MPU; the boot test mpu_enforcement proves refusal, and several programs run apart from each other. QEMU only."
     },
     {
       "id": "smp.ipi",

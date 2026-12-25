@@ -54,7 +54,7 @@ Milestones require the **Three-Part Truth Standard** defined in [`bharat-os-runt
 | **`BH-NET-P1-005`** | P1 | `netmgr` | Replace remaining polling scaffolding with genuinely event-driven receive dispatch. | PLANNED |
 | **`BH-LINUX-P1-006`** | P1 | Personalities | Linux compatibility test suite verifying epoll, eventfd, timerfd, futex, and pipe shims. | PLANNED |
 | **`BH-ANDROID-P1-007`** | P1 | Personalities | Android personality & Binder IPC end-to-end verification. | PLANNED |
-| **`BH-EDGE32-P1-008`** | P1 | Arch (32-bit) | ARM32 MPU and RISC-V 32 PMP fault isolation, privilege boundary, and negative test matrix. RISC-V 32 enforces protection with the PMP and a boot test proves it. ARM32 does the same on the Cortex-R52 (`arm32_r52_rtos_mpu_headless`). Not run on real hardware. | **IN PROGRESS** |
+| **`BH-EDGE32-P1-008`** | P1 | Arch (32-bit) | ARM32 MPU and RISC-V 32 PMP fault isolation, privilege boundary, and negative test matrix. RISC-V 32 enforces protection with the PMP and a boot test proves it. ARM32 does the same on the Cortex-R52 (`arm32_rtos_mpu_headless`). Not run on real hardware. | **IN PROGRESS** |
 | **`BH-GUI-P1-009`** | P1 | UI / Experience | ADR-035 display tier conformance (Tier 0 Headless to Tier 3 Composited Desktop) and input stream validation across Desktop, Mobile, and Automotive profiles. | PLANNED |
 
 ---

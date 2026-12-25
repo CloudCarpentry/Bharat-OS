@@ -429,7 +429,6 @@ drone-edge-profile:
   policy: false
   sources:
     - delivery/targets/qemu/arm32_rtos_mpu_headless.yaml
-    - delivery/targets/qemu/arm32_r52_rtos_mpu_headless.yaml
     - delivery/targets/qemu/riscv32_rtos_mpu_headless.yaml
     - delivery/targets/qemu/arm32_edge_headless.yaml
   contracts:

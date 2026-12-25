@@ -621,13 +621,12 @@ All commands verified with `[Run] PASS` on QEMU. Build + package + run in one sh
 | arm32        | Edge MMU-Lite | MMU-Lite     | `arm32_mmu_lite_headless.yaml`        |
 | riscv32      | Edge MMU-Lite | MMU-Lite     | `riscv32_mmu_lite_headless.yaml`      |
 | arm32        | RTOS MPU      | MPU-Only     | `arm32_rtos_mpu_headless.yaml`        |
-| arm32        | RTOS MPU, Cortex-R52 | MPU-Only | `arm32_r52_rtos_mpu_headless.yaml` |
 | riscv32      | RTOS MPU      | MPU-Only     | `riscv32_rtos_mpu_headless.yaml`      |
 | arm64        | RTOS MMU-Lite | MMU-Lite     | `arm64_rtos_mmu_lite_headless.yaml`   |
 | riscv64      | RTOS MMU-Lite | MMU-Lite     | `riscv64_rtos_mmu_lite_headless.yaml` |
 | x86_64       | RTOS MMU-Lite | MMU-Lite     | `x86_64_rtos_mmu_lite_headless.yaml`  |
 
-The Cortex-R52 targets (`arm32_r52_rtos_mpu_headless` and `arm32_r52_rtos_mpu_smp_headless`) emulate the Arm MPS3 board with the AN536 image, which needs QEMU 9.0 or later. On the real board only the one-core build can work: that board has no exclusive access (LDREX/STREX) to memory that both cores share, and every lock in the kernel needs it. Neither build has run on real hardware yet. `arm32_rtos_mpu_headless` does not pass, because its emulated board has no MPU.
+The ARM32 MPU targets (`arm32_rtos_mpu_headless` and `arm32_rtos_mpu_smp_headless`) emulate a Cortex-R52 on the Arm MPS3 board with the AN536 image, which needs QEMU 9.0 or later. On the real board only the one-core build can work: that board has no exclusive access (LDREX/STREX) to memory that both cores share, and every lock in the kernel needs it. Neither build has run on real hardware yet.
 
 ```powershell
 # PowerShell (Windows)
