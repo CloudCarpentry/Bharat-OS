@@ -52,7 +52,7 @@ int hal_mem_get_caps(hal_mem_caps_t *caps) {
     caps->supports_hugepages = false;
     caps->supports_dirty_accessed = false;
     caps->supports_iommu = false;
-    caps->supports_tlb_shootdown = false;
+    caps->supports_tlb_shootdown = true;
     caps->supports_range_invalidate = false;
     caps->supports_dma_mapping = false;
     caps->supports_guard_pages = false;
@@ -114,7 +114,7 @@ static const hal_arch_capabilities_t g_arm32_caps = {
     .max_supported_cores = 1
 #else
     .memory_model = BH_MEMORY_MODEL_MMU_LITE,
-    .has_smp = false,
+    .has_smp = true,
     .has_irq_controller = true,
     .has_monotonic_timer = true,
     .has_cycle_counter = true,
@@ -122,7 +122,7 @@ static const hal_arch_capabilities_t g_arm32_caps = {
     .has_iommu = false,
     .has_cache_ops = true,
     .has_tlb_ops = true,
-    .max_supported_cores = 1
+    .max_supported_cores = 8
 #endif
 };
 

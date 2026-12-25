@@ -1,5 +1,7 @@
 #include "hal/hal_timer.h"
 #include "hal/hal_discovery.h"
+#include "hal/hal.h"
+#include "hal/hal_irq.h"
 
 static inline uint64_t arm32_read_cntpct(void) {
   uint32_t lo, hi;
@@ -57,6 +59,31 @@ void hal_timer_program_oneshot(uint64_t ns) {
     }
     arm32_write_cntp_tval((uint32_t)ticks);
   }
+}
+
+/* Reload value of the scheduler tick; the same on every CPU. */
+static uint32_t g_tick_interval;
+
+int hal_timer_source_init(uint32_t tick_hz) {
+  if (tick_hz == 0U) {
+    return -1;
+  }
+  g_tick_interval = (uint32_t)(hal_timer_read_freq() / tick_hz);
+  arm32_write_cntp_tval(g_tick_interval);
+  arm32_write_cntp_ctl(1U);
+  __asm__ volatile("isb");
+  return hal_interrupt_route((uint32_t)hal_irq_timer_vector(), hal_cpu_get_id());
+}
+
+int hal_timer_tick_start(uint32_t tick_hz) {
+  return hal_timer_source_init(tick_hz);
+}
+
+void hal_timer_isr(void) {
+  /* A new countdown also withdraws the interrupt. */
+  arm32_write_cntp_tval(g_tick_interval);
+  __asm__ volatile("isb");
+  hal_timer_tick();
 }
 
 uint64_t hal_timer_read_counter(void) { return arm32_read_cntpct(); }
