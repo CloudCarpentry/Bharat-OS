@@ -13,7 +13,7 @@ see_also:
 ---
 # SMP Performance Baseline
 
-What kernel operations cost on one CPU and between CPUs, and what follows from that. The system call model stays as it is until local revokes and thread moves are faster and measured again.
+What kernel operations cost on one CPU and between CPUs, and what follows from that. The system call model is unchanged so far.
 
 ## What These Numbers Are
 
@@ -73,6 +73,16 @@ The table above is kept as it was measured first. Later measurements were made t
 
 A revoke with copies on other CPUs still searches.
 
+**The answers to the steps of a thread move interrupt the CPU that waits for them** (`sched_ring_mover()`), and a move that has to wait until the thread left its CPU goes on right after that switch:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
+|---|---:|---:|---:|---:|---:|
+| Move a thread to another CPU and back | 5,006 to 517 | 5,436 to 761 | 5,476 to 807 | 5,688 to 695 | 11,428 to 530 |
+| System call that does nothing, away | 3,931 to 619 | 4,028 to 895 | 4,134 to 923 | - | - |
+| IPC round trip, service on the home CPU, program away (includes the faster revoke) | 18,992 to 3,171 | 20,367 to 4,821 | 22,639 to 4,932 | - | - |
+
+A system call away from home still costs 160 to 215 times one at home. What is left is the work of two moves, not waiting for ticks.
+
 ## What Is Expensive, and Why
 
 This section explains the baseline.
@@ -93,10 +103,10 @@ The trials are not part of the kernel. They ran two boots each, one change at a 
 | Operation | Recommendation | Order |
 |---|---|---|
 | Revoke of a capability that never left the CPU | **Local fast path**: walk only the entries below it. | Done |
-| Steps of a thread move | Keep the protocol and send an interrupt with the answer | 1 |
+| Steps of a thread move | Keep the protocol and send an interrupt with the answer | Done |
 | Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 2 |
-| System calls that use nothing of the program's home, such as reading the clock and yielding | Candidates to run on the current CPU. Decide after the moves are faster and measured again. | Later |
-| System calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if moves are still too slow then. | Later |
+| System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU. Even fast moves cost far more than such a call, so this is the next step. Each call needs a check that it touches nothing its home owns. | 1 |
+| System calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |
 | Share, fetch and TLB flush between CPUs | Keep owner-directed messages | None |
 | Capability lookup, share on the same CPU, yield | Already local | None |
 
