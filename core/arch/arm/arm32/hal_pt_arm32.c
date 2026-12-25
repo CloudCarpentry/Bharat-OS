@@ -22,6 +22,7 @@
 #define ARM32_PT_L2_C  (1U << 3) // Cacheable
 #define ARM32_PT_L2_AP0 (1U << 4) // Access Permission bit 0
 #define ARM32_PT_L2_AP1 (1U << 5) // Access Permission bit 1
+#define ARM32_PT_L2_TEX0 (1U << 6) // With C and B: write-back, write-allocate
 #define ARM32_PT_L2_AP2 (1U << 9) // Access Permission bit 2
 #define ARM32_PT_L2_S   (1U << 10) // Shared
 #define ARM32_PT_L2_nG  (1U << 11) // Not Global
@@ -35,7 +36,18 @@
 
 #define ARM32_PT_L1_SECT_B   (1U << 2)
 #define ARM32_PT_L1_SECT_C   (1U << 3)
+#define ARM32_PT_L1_SECT_XN  (1U << 4)
 #define ARM32_PT_L1_SECT_AP0 (1U << 10)
+#define ARM32_PT_L1_SECT_TEX0 (1U << 12)
+#define ARM32_PT_L1_SECT_S   (1U << 16)
+
+/* Page table walks use the same memory attributes as the kernel's own accesses:
+ * inner shareable, write-back, write-allocate. */
+#define ARM32_TTBR_WALK_ATTRS ((1U << 6) | (1U << 5) | (1U << 3) | (1U << 1))
+
+/* Every root copies the kernel's entries from here up. */
+#define ARM32_KERNEL_L1_START 2048U
+#define ARM32_L2_TABLE_SIZE   1024U
 
 typedef uint32_t pte_raw_t;
 
@@ -51,13 +63,9 @@ static virt_addr_t align_down(virt_addr_t value) {
     return value & ARM32_PAGE_MASK;
 }
 
-static bool table_empty(pt_l2_t* table) {
-    for (size_t i = 0; i < 256; i++) {
-        if ((table->entries[i] & 0x3) != ARM32_PT_L2_TYPE_FAULT) {
-            return false;
-        }
-    }
-    return true;
+/* The table walker of every CPU must see a changed entry before what follows. */
+static void sync_tables(void) {
+    __asm__ volatile("dsb ishst\n\tisb" ::: "memory");
 }
 
 static bool arm32_l2_is_small_page(pte_raw_t entry) {
@@ -76,11 +84,11 @@ static uint32_t flags_to_arm32(uint32_t flags) {
     // AP[1:0] (bits 5:4) = 01 (Privileged access only), 11 (User & Privileged)
     uint32_t pte_flags = ARM32_PT_L2_TYPE_SMALL;
 
-    // Default Cacheable/Bufferable (Write-Back)
-    pte_flags |= ARM32_PT_L2_C | ARM32_PT_L2_B;
+    // Write-back and shareable: other CPUs and exclusive accesses rely on it
+    pte_flags |= ARM32_PT_L2_TEX0 | ARM32_PT_L2_C | ARM32_PT_L2_B | ARM32_PT_L2_S;
 
     if (flags & HAL_PT_FLAG_DEVICE) {
-        pte_flags &= ~(ARM32_PT_L2_C | ARM32_PT_L2_B); // Strictly ordered
+        pte_flags &= ~(ARM32_PT_L2_TEX0 | ARM32_PT_L2_C | ARM32_PT_L2_B); // Strictly ordered
     }
 
     if (flags & HAL_PT_FLAG_USER) {
@@ -174,7 +182,7 @@ static phys_addr_t arm32_create_address_space(phys_addr_t kernel_root_table) {
     if (kernel_root_table != 0U) {
         pt_l1_t* kernel_l1 = (pt_l1_t*)(uintptr_t)kernel_root_table;
         // Typically higher half is kernel, copy 0x80000000 -> 0xFFFFFFFF (entries 2048->4095)
-        for(int i = 2048; i < 4096; i++) {
+        for (uint32_t i = ARM32_KERNEL_L1_START; i < 4096U; i++) {
             l1_table->entries[i] = kernel_l1->entries[i];
         }
     }
@@ -188,18 +196,46 @@ static phys_addr_t arm32_create_address_space(phys_addr_t kernel_root_table) {
     const uint32_t section_flags = ARM32_PT_L1_TYPE_SECT |
                                    ARM32_PT_L1_SECT_B |
                                    ARM32_PT_L1_SECT_C |
+                                   ARM32_PT_L1_SECT_TEX0 |
+                                   ARM32_PT_L1_SECT_S |
                                    ARM32_PT_L1_SECT_AP0;
     for (uint32_t base = ARM32_BOOT_MMIO_START; base < ARM32_BOOT_MMIO_END;
          base += ARM32_SECTION_SIZE) {
         l1_table->entries[base >> 20] = base | ARM32_PT_L1_TYPE_SECT |
+                                        ARM32_PT_L1_SECT_XN |
                                         ARM32_PT_L1_SECT_AP0;
     }
     for (uint32_t base = ARM32_BOOT_RAM_START; base < ARM32_BOOT_RAM_END;
          base += ARM32_SECTION_SIZE) {
         l1_table->entries[base >> 20] = base | section_flags;
     }
+    sync_tables();
 
     return root;
+}
+
+/* The copies of the kernel's top-level entries must never go stale: give each one its
+ * second-level table now and keep it for good. */
+static int arm32_prepare_kernel_root(phys_addr_t root_pt) {
+    pt_l1_t *l1 = (pt_l1_t *)(uintptr_t)root_pt;
+    phys_addr_t table = 0U;
+    for (uint32_t i = ARM32_KERNEL_L1_START; i < 4096U; i++) {
+        uint32_t offset = (i * ARM32_L2_TABLE_SIZE) % PAGE_SIZE; /* four tables fit in a page */
+        if (offset == 0U) {
+            table = mm_alloc_page(NUMA_NODE_ANY);
+            if (table == 0U) {
+                return -1;
+            }
+            for (uint32_t j = 0; j < PAGE_SIZE / sizeof(pte_raw_t); j++) {
+                ((pte_raw_t *)(uintptr_t)table)[j] = 0U;
+            }
+        }
+        if ((l1->entries[i] & 0x3U) == ARM32_PT_L1_TYPE_FAULT) {
+            l1->entries[i] = (uint32_t)(table + offset) | ARM32_PT_L1_TYPE_PAGE;
+        }
+    }
+    sync_tables();
+    return 0;
 }
 
 static void arm32_destroy_address_space(phys_addr_t root_pt) {
@@ -242,6 +278,7 @@ static int arm32_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t pa
 
             if (sect_flags & ARM32_PT_L1_SECT_B) base_l2_flags |= ARM32_PT_L2_B;
             if (sect_flags & ARM32_PT_L1_SECT_C) base_l2_flags |= ARM32_PT_L2_C;
+            if (sect_flags & ARM32_PT_L1_SECT_TEX0) base_l2_flags |= ARM32_PT_L2_TEX0;
 
             // Section AP bits -> Small Page AP bits
             // Section AP[0] is bit 10, AP[1] is bit 11, AP[2] is bit 15
@@ -273,6 +310,7 @@ static int arm32_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t pa
             for(int i=0; i<256; i++) l2_ptr->entries[i] = 0;
         }
 
+        sync_tables(); /* the new table is complete before a walk can reach it */
         l1_table->entries[l1_idx] = (new_l2 & 0xFFFFFC00) | ARM32_PT_L1_TYPE_PAGE;
     }
 
@@ -280,6 +318,7 @@ static int arm32_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t pa
 
     uint32_t pte_flags = flags_to_arm32(flags);
     l2_table->entries[l2_idx] = (aligned_paddr & 0xFFFFF000) | pte_flags;
+    sync_tables();
 
     return 0;
 }
@@ -314,12 +353,10 @@ static int arm32_unmap_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t 
         *unmapped_paddr = l2_table->entries[l2_idx] & 0xFFFFF000;
     }
 
+    /* An empty table stays until its address space goes: another CPU can still hold a
+     * pointer to it in its walk cache. */
     l2_table->entries[l2_idx] = 0;
-
-    if (table_empty(l2_table)) {
-        mm_free_page(l1_table->entries[l1_idx] & 0xFFFFFC00);
-        l1_table->entries[l1_idx] = 0;
-    }
+    sync_tables();
 
     return 0;
 }
@@ -351,6 +388,7 @@ static int arm32_protect_page(phys_addr_t root_pt, virt_addr_t vaddr, uint32_t n
     uint32_t pte_flags = flags_to_arm32(new_flags);
 
     l2_table->entries[l2_idx] = paddr | pte_flags;
+    sync_tables();
 
     return 0;
 }
@@ -435,6 +473,7 @@ hal_pt_ops_t arm32_hal_pt_ops = {
     .backend_type          = TRANSLATE_BACKEND_MMU,
     .caps                  = &arm32_pt_caps,
     .create_address_space  = arm32_create_address_space,
+    .prepare_kernel_root   = arm32_prepare_kernel_root,
     .destroy_address_space = arm32_destroy_address_space,
     .map_page              = arm32_map_page,
     .unmap_page            = arm32_unmap_page,
@@ -450,22 +489,37 @@ void arch_hal_pt_init(void) {
     hal_pt_register_ops(&arm32_hal_pt_ops, &arm32_hal_tlb_ops);
 }
 
-static void arm32_tlb_flush_page_local(virt_addr_t vaddr) {
-    asm volatile("mcr p15, 0, %0, c8, c7, 1" : : "r" (vaddr));
-    asm volatile("dsb");
-    asm volatile("isb");
+/* The hardware carries these to every CPU that shares the memory. */
+static void arm32_tlbi_page(virt_addr_t vaddr) {
+    __asm__ volatile("dsb ishst\n\t"
+                     "mcr p15, 0, %0, c8, c3, 3\n\t" /* TLBIMVAAIS */
+                     "mcr p15, 0, %0, c7, c1, 6\n\t" /* BPIALLIS */
+                     "dsb ish\n\tisb"
+                     :: "r"(align_down(vaddr)) : "memory");
 }
 
-static void arm32_tlb_flush_all_local(void) {
-    asm volatile("mcr p15, 0, %0, c8, c7, 0" : : "r" (0));
-    asm volatile("dsb");
-    asm volatile("isb");
+static void arm32_tlbi_all(void) {
+    __asm__ volatile("dsb ishst\n\t"
+                     "mcr p15, 0, %0, c8, c3, 0\n\t" /* TLBIALLIS */
+                     "mcr p15, 0, %0, c7, c1, 6\n\t"
+                     "dsb ish\n\tisb"
+                     :: "r"(0) : "memory");
 }
 
+/* No address space has an ASID of its own, so one cannot be selected. */
 static void arm32_tlb_flush_asid_local(uint16_t asid) {
-    asm volatile("mcr p15, 0, %0, c8, c7, 2" : : "r" (asid));
-    asm volatile("dsb");
-    asm volatile("isb");
+    (void)asid;
+    arm32_tlbi_all();
+}
+
+static void arm32_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
+    (void)asid;
+    arm32_tlbi_page(vaddr);
+}
+
+static void arm32_tlb_flush_all_broadcast(uint16_t asid) {
+    (void)asid;
+    arm32_tlbi_all();
 }
 
 static const hal_tlb_caps_t arm32_tlb_caps = {
@@ -474,23 +528,23 @@ static const hal_tlb_caps_t arm32_tlb_caps = {
     .supports_aspace_flush = true,
     .supports_all_flush = true,
     .supports_remote_targeted_flush = false,
-    .supports_broadcast_flush = false,
+    .supports_broadcast_flush = true,
     .supports_asid_selective_flush = true,
     .supports_lazy_generation_model = false,
 };
 
 hal_tlb_ops_t arm32_hal_tlb_ops = {
     .caps                 = &arm32_tlb_caps,
-    .flush_page_local      = arm32_tlb_flush_page_local,
+    .flush_page_local      = arm32_tlbi_page,
     .flush_range_local     = NULL,
-    .flush_all_local       = arm32_tlb_flush_all_local,
+    .flush_all_local       = arm32_tlbi_all,
     .flush_asid_local      = arm32_tlb_flush_asid_local,
     .flush_page_remote     = NULL,
     .flush_range_remote    = NULL,
     .flush_all_remote      = NULL,
-    .flush_page_broadcast  = NULL,
+    .flush_page_broadcast  = arm32_tlb_flush_page_broadcast,
     .flush_range_broadcast = NULL,
-    .flush_all_broadcast   = NULL,
+    .flush_all_broadcast   = arm32_tlb_flush_all_broadcast,
 };
 
 // Override symbol to avoid redefinition if built alongside others
@@ -516,8 +570,13 @@ static int arm32_mpa_map_page(phys_addr_t root, virt_addr_t vaddr,
     return arm32_map_page(root, vaddr, paddr, hal_flags);
 }
 
+/* MMU, data cache, branch prediction and instruction cache */
+#define ARM32_SCTLR_ON    ((1U << 0) | (1U << 2) | (1U << 11) | (1U << 12))
+/* TEX remap and the simplified access model would give the entries another meaning */
+#define ARM32_SCTLR_REMAP ((1U << 28) | (1U << 29))
+
 static void arm32_mpa_set_root(phys_addr_t root) {
-    uint32_t ttbr0 = (uint32_t)root;
+    uint32_t ttbr0 = (uint32_t)root | ARM32_TTBR_WALK_ATTRS;
     uint32_t ttbcr = 0U;
     uint32_t dacr = 1U; /* Domain 0 client: enforce AP permissions. */
     uint32_t sctlr;
@@ -527,15 +586,26 @@ static void arm32_mpa_set_root(phys_addr_t root) {
         "mcr p15, 0, %1, c2, c0, 2\n"
         "mcr p15, 0, %0, c2, c0, 0\n"
         "mcr p15, 0, %2, c3, c0, 0\n"
-        "mcr p15, 0, %3, c8, c7, 0\n"
+        "isb\n"
+        "mcr p15, 0, %0, c8, c7, 0\n" /* TLBIALL */
+        "mcr p15, 0, %0, c7, c5, 6\n" /* BPIALL */
+        "dsb\n"
         "isb\n"
         "mrc p15, 0, %3, c1, c0, 0\n"
-        "orr %3, %3, #1\n"
-        "mcr p15, 0, %3, c1, c0, 0\n"
-        "isb\n"
         : "+r"(ttbr0), "+r"(ttbcr), "+r"(dacr), "=&r"(sctlr)
         :
         : "memory");
+
+    if ((sctlr & ARM32_SCTLR_ON) != ARM32_SCTLR_ON) {
+        sctlr = (sctlr & ~ARM32_SCTLR_REMAP) | ARM32_SCTLR_ON;
+        __asm__ volatile(
+            "mcr p15, 0, %0, c7, c5, 0\n" /* ICIALLU */
+            "dsb\n"
+            "isb\n"
+            "mcr p15, 0, %0, c1, c0, 0\n"
+            "isb\n"
+            :: "r"(sctlr) : "memory");
+    }
 }
 
 static phys_addr_t arm32_mpa_get_root(void) {
@@ -549,7 +619,7 @@ static phys_addr_t arm32_mpa_get_root(void) {
 
 static void arm32_mpa_flush_tlb_local(virt_addr_t vaddr, uint16_t asid) {
     (void)asid;
-    arm32_tlb_flush_page_local(vaddr);
+    arm32_tlbi_page(vaddr);
 }
 
 static mem_protect_ops_t arm32_mem_protect_ops = {

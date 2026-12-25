@@ -69,9 +69,9 @@
     },
     {
       "id": "smp.secondary_boot.arm32",
-      "maturity": "UNSUPPORTED",
-      "sources": ["core/arch/arm/arm32/boot_stub.c"],
-      "evidence": "hal_boot_start_cpu returns -1, and there is no scheduler tick. arm32_mmu_lite_headless passes on one CPU."
+      "maturity": "PARTIAL",
+      "sources": ["core/arch/arm/arm32/boot_psci.c", "core/arch/arm/arm32/cpu_start.S", "core/arch/arm/arm32/hal_irq.c"],
+      "evidence": "QEMU only: arm32_mmu_lite_smp_headless boots four CPUs through PSCI and passes the scheduling, interrupt, exit, move, TLB and capability checks. Needs a GICv2 and one CPU cluster."
     },
     {
       "id": "mm.mpu_protection",
@@ -83,7 +83,7 @@
       "id": "smp.ipi",
       "maturity": "PARTIAL",
       "sources": ["core/arch/arm/arm64/hal_irq.c", "core/arch/x86/x86_64/smp.c", "core/arch/riscv/common/hart_smp.c", "core/kernel/src/sched/sched_core.c"],
-      "evidence": "ARM64 (GICv2 and GICv3), x86_64 (local APIC) and RISC-V 32 and 64 deliver interrupts between CPUs in both directions (SMP_IPI_MASK in the *_smp_headless targets). QEMU only."
+      "evidence": "ARM64 (GICv2 and GICv3), ARM32 (GICv2), x86_64 (local APIC) and RISC-V 32 and 64 deliver interrupts between CPUs in both directions (SMP_IPI_MASK in the *_smp_headless targets). QEMU only."
     },
     {
       "id": "urpc.bootstrap_channel",
@@ -95,13 +95,13 @@
       "id": "urpc.mk_fabric",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/ipc/fabric/mk_fabric.c"],
-      "evidence": "Rings, lanes and dispatch pass host tests. On ARM64, x86_64 and RISC-V every CPU drains it at reschedule and on its tick, with an interrupt as the doorbell. Capability requests are the only production traffic. Error replies complete a fabric transaction as if it had succeeded, so callers must carry the status in the payload."
+      "evidence": "Rings, lanes and dispatch pass host tests. On every architecture each CPU drains it at reschedule and on its tick, with an interrupt as the doorbell. Capability requests are the only production traffic. Error replies complete a fabric transaction as if it had succeeded, so callers must carry the status in the payload."
     },
     {
       "id": "cap.cross_core_revocation",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/cap/cap_remote.c", "core/kernel/src/cap/cap_revoke.c", "core/kernel/src/cap/cap_access.c"],
-      "evidence": "On ARM64, x86_64 and RISC-V memory and endpoint capabilities are shared with other CPUs, and a revoke reaches every copy, including copies passed on (SMP_CAP_MASK in the *_smp_headless targets; host_test_capability_ownership covers late answers, overlapping revokes and pinned copies). No user path shares across CPUs yet. A revoke also removes memory, HMEM CPU and DMA buffer mappings made through the capability: the boot check covers kernel mappings on four CPUs, and quality/tests/security/test_cap_revocation_mapping_audit.py covers the rest with fake hardware. No test revokes a mapping that a user process is using, and no real IOMMU was involved."
+      "evidence": "On every architecture memory and endpoint capabilities are shared with other CPUs, and a revoke reaches every copy, including copies passed on (SMP_CAP_MASK in the *_smp_headless targets; host_test_capability_ownership covers late answers, overlapping revokes and pinned copies). No user path shares across CPUs yet. A revoke also removes memory, HMEM CPU and DMA buffer mappings made through the capability: the boot check covers kernel mappings on four CPUs, and quality/tests/security/test_cap_revocation_mapping_audit.py covers the rest with fake hardware. No test revokes a mapping that a user process is using, and no real IOMMU was involved."
     },
     {
       "id": "mm.tlb_shootdown",
@@ -113,7 +113,7 @@
       "id": "sched.per_core",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/sched"],
-      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs on every CPU of ARM64, x86_64 and RISC-V, and preempts user threads. Threads can be placed on another CPU, and exit or are terminated there safely (SMP_EXIT_MASK in the *_smp_headless targets). Kernel code is not preemptible. ARM32 reports no tick and schedules cooperatively. Kernel threads move between CPUs (SMP_MOVE_MASK); host_test_sched_migration covers refused moves, slow targets, termination during a move and load balancing with the kernel sources. User threads are refused, because their CSpace stays with the CPU that created it and user mappings are not tested on several CPUs."
+      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs on every CPU of every architecture, and preempts user threads. Threads can be placed on another CPU, and exit or are terminated there safely (SMP_EXIT_MASK in the *_smp_headless targets). Kernel code is not preemptible. Kernel threads move between CPUs (SMP_MOVE_MASK); host_test_sched_migration covers refused moves, slow targets, termination during a move and load balancing with the kernel sources. User threads are refused, because their CSpace stays with the CPU that created it and user mappings are not tested on several CPUs."
     }
   ]
 }

@@ -22,10 +22,12 @@ This document defines the contract for TLB shootdowns in Bharat-OS. The shootdow
 - If an invalidation fails, keep the memory allocated and return the error.
 - Do not hold a lock while waiting for another CPU.
 
-## Hardware broadcast (ARM64)
+## Hardware broadcast (ARM64, ARM32)
 A backend that sets `supports_broadcast_flush` never sends a message. `vmm_send_tlb_invalidate_ex()` calls its broadcast operations, and they return only when every CPU has finished. This also covers kernel mappings, which belong to no `active_mask`.
 
 On ARM64 the page table code itself uses `dsb ishst`, `tlbi vaae1is`, `dsb ish`, `isb`. So `unmap_page`, `protect_page` and a `map_page` that replaces an entry leave no stale translation on any CPU. Changing a valid entry goes through an invalid one in between, except when a block is split into an identical table, because the kernel may be running from that block. TTBR0 carries no ASID, so invalidating one address space invalidates all.
+
+ARM32 uses `TLBIMVAAIS` and `TLBIALLIS` the same way, but from the TLB operations, not from the page table code. An empty second-level table is kept until its address space goes, because another CPU can still hold a pointer to it.
 
 The four-CPU boot check behind `SMP_TLB_MASK` replaces kernel pages from every CPU in turn and fails if any CPU still reads an old one. It does not cover user addresses, and QEMU does not model table walk caches, so the order in which emptied tables are freed rests on review.
 

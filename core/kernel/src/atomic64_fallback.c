@@ -7,13 +7,18 @@
  * operations on 32-bit SMP targets.  Static zero initialization is valid for
  * spinlock_t and makes the lock usable before secondary CPUs start. */
 static spinlock_t g_atomic64_lock = { .locked = { .value = 0 } };
+static hal_irq_state_t g_atomic64_irq_state; /* belongs to the CPU that holds the lock */
 
+/* Interrupt handlers use 64-bit atomics too: one that found the lock held by the code
+ * it interrupted would wait for ever. */
 void arch_atomic64_lock(void) {
-    spin_lock(&g_atomic64_lock);
+    hal_irq_state_t state;
+    spin_lock_irqsave(&g_atomic64_lock, &state);
+    g_atomic64_irq_state = state;
 }
 
 void arch_atomic64_unlock(void) {
-    spin_unlock(&g_atomic64_lock);
+    spin_unlock_irqrestore(&g_atomic64_lock, g_atomic64_irq_state);
 }
 
 uint64_t __atomic_fetch_add_8(volatile void *ptr, uint64_t val, int memorder) {

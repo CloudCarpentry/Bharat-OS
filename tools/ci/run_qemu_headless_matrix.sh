@@ -24,6 +24,7 @@ TARGETS=(
   "delivery/targets/qemu/riscv64_desktop_smp_headless.yaml|required"
   "delivery/targets/qemu/x86_64_rtos_mmu_lite_smp_headless.yaml|required"
   "delivery/targets/qemu/riscv64_rtos_mmu_lite_smp_headless.yaml|required"
+  "delivery/targets/qemu/arm32_mmu_lite_smp_headless.yaml|required"
   "delivery/targets/qemu/riscv32_mmu_lite_smp_headless.yaml|required"
   "delivery/targets/qemu/riscv32_rtos_mpu_smp_headless.yaml|required"
 )

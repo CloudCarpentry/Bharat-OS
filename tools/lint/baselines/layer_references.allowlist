@@ -13,7 +13,6 @@ layer-reference|core/arch/common/syscall_unsupported.c|2|arch|kernel|kernel/stat
 layer-reference|core/arch/arc/arc32/hal_discovery.c|2|arch|kernel|kernel/status.h
 layer-reference|core/arch/arc/arc32/hal_irq.c|2|arch|kernel|kernel/status.h
 layer-reference|core/arch/arc/arc32/hal_timer.c|2|arch|kernel|kernel/status.h
-layer-reference|core/arch/arm/arm32/hal_irq.c|4|arch|kernel|kernel/status.h
 layer-reference|core/arch/rx/rx32/hal_discovery.c|2|arch|kernel|kernel/status.h
 layer-reference|core/arch/rx/rx32/hal_irq.c|2|arch|kernel|kernel/status.h
 layer-reference|core/arch/rx/rx32/hal_timer.c|2|arch|kernel|kernel/status.h

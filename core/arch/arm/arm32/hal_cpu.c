@@ -1,7 +1,7 @@
 #include "hal/hal.h"
 #include "hal/hal_irq.h"
-#include "device/irq_domain.h"
 #include "secure_boot.h"
+#include "trap_api.h"
 #include <stdint.h>
 #include "hal/hal_internal.h"
 
@@ -19,9 +19,16 @@ bool hal_cpu_is_syscall(const void *trap_frame) {
     return false;
 }
 
+/* The vector offset that trap_entry.S records as the cause */
+enum { ARM32_UNDEFINED = 4U, ARM32_PREFETCH_ABORT = 12U, ARM32_DATA_ABORT = 16U };
+
+static bool is_sync_cause(const trap_frame_t *frame, uint32_t cause) {
+    return frame && frame->type == TRAP_TYPE_SYNC && frame->cause == cause;
+}
+
 bool hal_cpu_is_page_fault(const void *trap_frame) {
-    (void)trap_frame;
-    return false;
+    return is_sync_cause(trap_frame, ARM32_PREFETCH_ABORT) ||
+           is_sync_cause(trap_frame, ARM32_DATA_ABORT);
 }
 
 bool hal_cpu_is_access_fault(const void *trap_frame) {
@@ -35,8 +42,7 @@ bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
 }
 
 bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
-    (void)trap_frame;
-    return false;
+    return is_sync_cause(trap_frame, ARM32_UNDEFINED);
 }
 
 uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {
@@ -45,41 +51,38 @@ uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {
 }
 
 uint64_t hal_irq_timer_vector(void) {
-    return 30U; // Generic ARM timer vector
+    return 30U; // Physical timer of the ARM generic timer, a per-CPU interrupt
 }
 
+/* Valid until the next abort on this CPU, so trap entry reads it first. */
 uint64_t hal_cpu_get_fault_address(const void *trap_frame) {
-    (void)trap_frame;
-    return 0;
+    uint32_t address = 0U;
+    if (is_sync_cause(trap_frame, ARM32_DATA_ABORT)) {
+        __asm__ volatile("mrc p15, 0, %0, c6, c0, 0" : "=r"(address)); /* DFAR */
+    } else if (is_sync_cause(trap_frame, ARM32_PREFETCH_ABORT)) {
+        __asm__ volatile("mrc p15, 0, %0, c6, c0, 2" : "=r"(address)); /* IFAR */
+    }
+    return address;
 }
 
 void hal_init(void) {
     hal_cpu_init();
     arch_discover_hw_caps();
 }
-void hal_send_ipi_payload(uint32_t cpu, uint64_t payload) { (void)cpu; (void)payload; }
 
-static irq_domain_t* g_arm32_root_domain = NULL;
-
-void hal_irq_init_boot(void) {
-    hal_irq_generic_init_boot();
-
-    // Create root domain for ARM32
-    g_arm32_root_domain = irq_domain_create("arm32-root", 0, 256, NULL);
-    if (g_arm32_root_domain) {
-        for (uint32_t i = 0; i < 256; i++) { // Bounded by HAL_MAX_IRQS (256)
-            irq_domain_map(g_arm32_root_domain, i, i);
-        }
-        irq_domain_set_default(g_arm32_root_domain);
-    }
+void hal_cpu_halt(void) {
+    /* An interrupt ends the wait even while it is masked. */
+    __asm__ volatile("dsb\n\twfi" ::: "memory");
 }
 
-uint32_t hal_interrupt_acknowledge(void) { return 0; }
+void hal_cpu_enable_interrupts(void) {
+    __asm__ volatile("cpsie if" ::: "memory");
+}
 
-void hal_cpu_halt(void) { while(1); }
-void hal_interrupt_end_of_interrupt(uint32_t irq) { (void)irq; }
-void hal_cpu_enable_interrupts(void) {}
-void hal_cpu_disable_interrupts(void) {}
+void hal_cpu_disable_interrupts(void) {
+    __asm__ volatile("cpsid if" ::: "memory");
+}
+
 hal_irq_state_t hal_irq_save_disable(void) {
     hal_irq_state_t state;
     __asm__ volatile("mrs %0, cpsr\n\tcpsid if" : "=r"(state) :: "memory");
@@ -88,11 +91,15 @@ hal_irq_state_t hal_irq_save_disable(void) {
 void hal_irq_restore(hal_irq_state_t state) {
     __asm__ volatile("msr cpsr_c, %0" :: "r"(state) : "memory");
 }
-void hal_ipi_send(uint32_t target_cpu, uint32_t vector) { (void)target_cpu; (void)vector; }
-uint32_t hal_cpu_get_id(void) { return 0; }
+
+uint32_t hal_cpu_get_id(void) {
+    uint32_t mpidr;
+    __asm__ volatile("mrc p15, 0, %0, c0, c0, 5" : "=r"(mpidr));
+    return mpidr & 0xFFU;
+}
+
 void hal_core_poll_event(void) {}
 void hal_cpu_dump_trap_frame(const void *trap_frame) { (void)trap_frame; }
-void hal_timer_isr(void) {}
 void hal_cpu_dump_state(void) {}
 int hal_secure_boot_arch_check(const bharat_boot_policy_t *policy) {
     if (!policy) {
@@ -101,10 +108,6 @@ int hal_secure_boot_arch_check(const bharat_boot_policy_t *policy) {
     return 0;
 }
 
-void hal_core_notify(uint32_t target_core, uint64_t payload_or_reason) { (void)target_core; (void)payload_or_reason; }
-uint32_t hal_get_cpu_id(void) { return 0; }
 void *__aeabi_read_tp(void) {
-
-
     return 0;
 }

@@ -9,11 +9,11 @@ arch_caps_t arch_get_caps(void) {
     mem_model_t model = get_memory_model();
     if (model == MEM_MODEL_MMU || model == MEM_MODEL_MMU_LITE || model == MEM_MODEL_MMU_FULL) {
         arch_caps_set(&caps, ARCH_CAP_MMU_LITE);
+        arch_caps_set(&caps, ARCH_CAP_SMP);
     } else {
         arch_caps_set(&caps, ARCH_CAP_MPU_ONLY);
     }
 
-    // Most constrained arm32 don't have SMP, ASID, Global TLB, etc.
     arch_caps_set(&caps, ARCH_CAP_CACHE_MAINTENANCE);
     arch_caps_set(&caps, ARCH_CAP_DEVICE_MEMORY_ATTRS);
 
