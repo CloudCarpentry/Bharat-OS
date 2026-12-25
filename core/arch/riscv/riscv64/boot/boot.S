@@ -55,5 +55,5 @@ boot_hart_taken:
 .section .bss, "aw", @nobits
 .align 16
 stack_bottom:
-    .skip 16384 /* 16 KiB stack */
+    .skip 32768 /* 32 KiB: starting up uses 14.2 KiB of it */
 stack_top:

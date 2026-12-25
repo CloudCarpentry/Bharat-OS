@@ -214,6 +214,8 @@ void sched_reset_core_runqueues(void) {
     g_cpu_locals[core].runqueue.total_ticks = 0U;
     rq->deferred_ticks = 0U;
     rq->irq_from_kernel = false;
+    rq->idle_in_irq = false;
+    rq->idle_irq_pending = false;
     rq->tick_running = false;
     rq->served = 0U;
     memset(rq->watched, 0, sizeof(rq->watched));

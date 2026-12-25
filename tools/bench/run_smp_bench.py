@@ -31,6 +31,7 @@ SCOPE = "QEMU software paths, same-run comparison only, not hardware performance
 LINE = re.compile(r"SMP_BENCH: ((?:kernel|program_on_cpu\d)\.[\w.]+) (\d+) (\d+) (\d+)\s*$")
 FAILURES = ("SMP_BENCH: NOT_MEASURED", "SMP_BENCH: INCOMPLETE", "VM_CLIENT_FAILED",
             "does not answer", "PANIC")
+FAILURE_DRAIN_SECONDS = 3
 
 
 def parse_output(output: str) -> dict:
@@ -96,7 +97,10 @@ def boot(command: list, programs: int, timeout: int, log: Path) -> dict:
         for line in process.stdout:
             lines.append(line)
             if any(mark in line for mark in FAILURES):
-                break
+                # Keep what the guest still says about it
+                watchdog.cancel()
+                watchdog = threading.Timer(FAILURE_DRAIN_SECONDS, process.kill)
+                watchdog.start()
             if "SMP_BENCH: COMPLETE" in line or "USER_INIT: BENCHMARK_OK" in line:
                 output = "".join(lines)
                 done = ("SMP_BENCH: COMPLETE" in output

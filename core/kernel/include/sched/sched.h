@@ -446,6 +446,8 @@ typedef struct sched_rq {
     } watched[32]; /* one per CPU, written by the watching CPU */
     uint32_t user_ticks; /* ticks that interrupted a program on this CPU */
     bool irq_from_kernel;    /* origin of the interrupt being handled */
+    bool idle_in_irq;        /* the idle thread is inside an interrupt, perhaps switched out */
+    bool idle_irq_pending;   /* another CPU rang meanwhile */
     uint64_t context_switches;
     uint32_t throttled;
     bool sched_isolated;
