@@ -82,8 +82,8 @@
     {
       "id": "cap.cross_core_revocation",
       "maturity": "PARTIAL",
-      "sources": ["core/kernel/src/cap/cap_remote.c", "core/kernel/src/cap/cap_revoke.c"],
-      "evidence": "On ARM64 memory and endpoint capabilities are shared with other CPUs, and a revoke reaches every copy, including copies passed on (SMP_CAP_MASK in arm64_desktop_smp_headless; host_test_capability_ownership covers late answers, overlapping revokes and pinned copies). No user path shares across CPUs yet. Other architectures have no tick on a second CPU, so sharing is refused there. A revoke does not remove mappings or DMA access already made through the capability."
+      "sources": ["core/kernel/src/cap/cap_remote.c", "core/kernel/src/cap/cap_revoke.c", "core/kernel/src/cap/cap_access.c"],
+      "evidence": "On ARM64 memory and endpoint capabilities are shared with other CPUs, and a revoke reaches every copy, including copies passed on (SMP_CAP_MASK in arm64_desktop_smp_headless; host_test_capability_ownership covers late answers, overlapping revokes and pinned copies). No user path shares across CPUs yet. Other architectures have no tick on a second CPU, so sharing is refused there. A revoke also removes memory, HMEM CPU and DMA buffer mappings made through the capability: the boot check covers kernel mappings on four CPUs, and quality/tests/security/test_cap_revocation_mapping_audit.py covers the rest with fake hardware. No test revokes a mapping that a user process is using, and no real IOMMU was involved."
     },
     {
       "id": "mm.tlb_shootdown",

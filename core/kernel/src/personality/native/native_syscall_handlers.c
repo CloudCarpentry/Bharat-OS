@@ -4,10 +4,12 @@
 #include "kernel/status.h"
 #include "sched/sched.h"
 #include "capability.h"
+#include "capability/cap_access.h"
 #include "capability/cap_lookup.h"
 #include "syscall/syscall_capability.h"
 #include "ipc_endpoint.h"
 #include "mm.h"
+#include "mm/vm_memory_cap.h"
 #include "hal/hal.h"
 #include "bharat/cpu_local.h"
 #include <bharat/uapi/syscall_args.h>
@@ -99,11 +101,9 @@ bh_operation_result_t bh_sys_vmm_map_page(bh_syscall_ctx_t *ctx) {
     st = bh_user_range_validate((const void *)args.vaddr, PAGE_SIZE, BH_USER_ACCESS_READ);
     if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
 
-    bh_memory_object_t mem;
-    kstatus_t kst = bh_syscall_cap_lookup_memory(ctx, args.cap_id, CAP_RIGHT_MEMORY_MAP, &mem);
-    if (kst != K_OK) return bh_op_result_kstatus(kst);
-
-    return bh_op_result_kstatus((kstatus_t)vmm_map_page((virt_addr_t)args.vaddr, (phys_addr_t)mem.base, args.flags));
+    if (!ctx->process) return bh_op_result_kstatus(K_ERR_DENIED);
+    return bh_op_result_kstatus(vm_memory_cap_map_page(ctx->process->security_sandbox_ctx, args.cap_id,
+                                                       &kernel_space, (virt_addr_t)args.vaddr, args.flags));
 }
 
 bh_operation_result_t bh_sys_vmm_unmap_page(bh_syscall_ctx_t *ctx) {
@@ -114,11 +114,9 @@ bh_operation_result_t bh_sys_vmm_unmap_page(bh_syscall_ctx_t *ctx) {
     st = bh_user_range_validate((const void *)args.vaddr, PAGE_SIZE, BH_USER_ACCESS_READ);
     if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
 
-    bh_memory_object_t mem;
-    kstatus_t kst = bh_syscall_cap_lookup_memory(ctx, args.cap_id, CAP_RIGHT_MEMORY_UNMAP, &mem);
-    if (kst != K_OK) return bh_op_result_kstatus(kst);
-
-    return bh_op_result_kstatus((kstatus_t)vmm_unmap_page((virt_addr_t)args.vaddr));
+    if (!ctx->process) return bh_op_result_kstatus(K_ERR_DENIED);
+    return bh_op_result_kstatus(vm_memory_cap_unmap_page(ctx->process->security_sandbox_ctx, args.cap_id,
+                                                         &kernel_space, (virt_addr_t)args.vaddr));
 }
 
 int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg1);
@@ -671,6 +669,109 @@ bh_operation_result_t bh_sys_hmem_query(bh_syscall_ctx_t *ctx) {
     return bh_op_result_kstatus(bh_status_to_kstatus(st));
 }
 
+static size_t hmem_mapped_length(const bh_hmem_t *object) {
+    return (size_t)((object->size + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U));
+}
+
+/* Removes the CPU mapping, on request or because its capability is revoked. The
+ * object counts as mapped, so that its memory cannot be freed, until no CPU can use
+ * the old translation. */
+static kstatus_t hmem_end_cpu_mapping(cap_access_t *access) {
+    address_space_t *aspace = access->object;
+    bh_hmem_t *object = access->context;
+    uintptr_t va = (uintptr_t)access->address;
+    size_t length = (size_t)access->length;
+
+    if (!access->unmapped) {
+        int status = prot_domain_unmap_region(aspace->prot_domain, va, length);
+        if (status != K_OK) return (kstatus_t)status;
+        access->unmapped = true;
+    }
+    if (tlb_invalidate_all(aspace, va, length, TLB_INV_RANGE) != 0) return K_ERR_TIMEOUT;
+    (void)aspace_region_detach(aspace, va);
+
+    spin_lock(&object->lock);
+    object->mapped_user_va = 0;
+    object->mapped_aspace = NULL;
+    object->cpu_map_count = 0;
+    object->content_generation++;
+    spin_unlock(&object->lock);
+    return K_OK;
+}
+
+static kstatus_t hmem_map_cpu(capability_table_t *table, uint32_t pinned_slot,
+                              address_space_t *aspace, bh_hmem_t *object, uint32_t access,
+                              uintptr_t *out_va) {
+    spin_lock(&object->lock);
+    if (object->cpu_map_count != 0U) {
+        spin_unlock(&object->lock);
+        return K_ERR_BUSY;
+    }
+
+    if (!aspace || !aspace->prot_domain) {
+        spin_unlock(&object->lock);
+        return K_ERR_BAD_STATE;
+    }
+
+    size_t aligned_len = hmem_mapped_length(object);
+    uintptr_t cand_va = 0x40000000ULL;
+    if (cand_va < aspace->user_base) cand_va = aspace->user_base;
+
+    spin_lock(&aspace->lock);
+    vm_region_t *r = aspace->regions;
+    while (r != NULL) {
+        if (cand_va + aligned_len <= r->base) {
+            break;
+        }
+        if (cand_va < r->base + r->length) {
+            cand_va = (r->base + r->length + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
+        }
+        r = r->next;
+    }
+    if (aspace->user_limit != 0 && cand_va + aligned_len > aspace->user_limit) {
+        spin_unlock(&aspace->lock);
+        spin_unlock(&object->lock);
+        return K_ERR_NO_MEMORY;
+    }
+    spin_unlock(&aspace->lock);
+
+    uint32_t prot_flags = VM_PROT_USER;
+    if (access & BH_HMEM_ACCESS_READ) prot_flags |= VM_PROT_READ;
+    if (access & BH_HMEM_ACCESS_WRITE) prot_flags |= VM_PROT_WRITE;
+    if (access & BH_HMEM_ACCESS_EXECUTE) prot_flags |= VM_PROT_EXEC;
+
+    cap_access_t mapping = {.end = hmem_end_cpu_mapping, .object = aspace, .context = object,
+                            .address = cand_va, .length = aligned_len};
+    kstatus_t begin = cap_access_begin(table, pinned_slot, &mapping);
+    if (begin != K_OK) {
+        spin_unlock(&object->lock);
+        return begin;
+    }
+
+    int map_ret = prot_domain_map_region(aspace->prot_domain, cand_va, object->pmm_block.phys_addr, aligned_len, prot_flags);
+    if (map_ret != 0) {
+        cap_access_cancel(aspace, cand_va, aligned_len);
+        spin_unlock(&object->lock);
+        return K_ERR_NO_MEMORY;
+    }
+
+    vm_region_t *out_region = NULL;
+    int attach_ret = aspace_region_attach(aspace, cand_va, aligned_len, prot_flags, 0, VM_INHERIT_COPY_META, object->vm_obj, 0, &out_region);
+    if (attach_ret != 0) {
+        cap_access_cancel(aspace, cand_va, aligned_len);
+        prot_domain_unmap_region(aspace->prot_domain, cand_va, aligned_len);
+        spin_unlock(&object->lock);
+        return (kstatus_t)attach_ret;
+    }
+
+    object->mapped_user_va = cand_va;
+    object->mapped_aspace = aspace;
+    object->cpu_map_count = 1U;
+    spin_unlock(&object->lock);
+    *out_va = cand_va;
+    return K_OK;
+}
+
 bh_operation_result_t bh_sys_hmem_map_cpu(bh_syscall_ctx_t *ctx) {
     bh_hmem_map_cpu_args_t args;
     bh_status_t st = bh_copy_from_user(&args, (const void *)ctx->regs.arg[0], sizeof(args));
@@ -697,82 +798,34 @@ bh_operation_result_t bh_sys_hmem_map_cpu(bh_syscall_ctx_t *ctx) {
         req_rights |= CAP_RIGHT_WRITE;
     }
 
-    bh_hmem_t *object = NULL;
-    kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, (uint32_t)args.hmem_cap, req_rights, &object);
+    capability_table_t *table = ctx->process ? ctx->process->security_sandbox_ctx : NULL;
+    if (!table) return bh_op_result_kstatus(K_ERR_DENIED);
+    cap_validation_request_t req = {
+        .cap_id = (uint32_t)args.hmem_cap,
+        .expected_object_type = CAP_TYPE_HMEM,
+        .required_rights = req_rights,
+        .requester_pid = ctx->process->process_id,
+        .expected_generation = bh_cap_generation((uint32_t)args.hmem_cap)
+    };
+    if (!bh_cap_is_valid_encoding(req.cap_id)) return bh_op_result_kstatus(K_ERR_CAP_INVALID);
+    capability_entry_t entry;
+    uint32_t pinned_slot;
+    kstatus_t kst = cap_validate_and_pin(table, &req, &entry, &pinned_slot);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
-    spin_lock(&object->lock);
-    if (object->cpu_map_count != 0U) {
-        spin_unlock(&object->lock);
-        return bh_op_result_kstatus(K_ERR_BUSY);
-    }
+    bh_hmem_t *object = (bh_hmem_t *)(uintptr_t)entry.object_ref;
+    address_space_t *aspace = ctx->process->addr_space;
+    uintptr_t va = 0;
+    kst = hmem_map_cpu(table, pinned_slot, aspace, object, (uint32_t)args.access, &va);
+    cap_unpin(table, pinned_slot);
+    if (kst != K_OK) return bh_op_result_kstatus(kst);
 
-    address_space_t *aspace = ctx->process ? ctx->process->addr_space : NULL;
-    if (!aspace || !aspace->prot_domain) {
-        spin_unlock(&object->lock);
-        return bh_op_result_kstatus(K_ERR_BAD_STATE);
-    }
-
-    size_t aligned_len = (size_t)((object->size + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U));
-    uintptr_t cand_va = 0x40000000ULL;
-    if (cand_va < aspace->user_base) cand_va = aspace->user_base;
-
-    spin_lock(&aspace->lock);
-    vm_region_t *r = aspace->regions;
-    while (r != NULL) {
-        if (cand_va + aligned_len <= r->base) {
-            break;
-        }
-        if (cand_va < r->base + r->length) {
-            cand_va = (r->base + r->length + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
-        }
-        r = r->next;
-    }
-    if (aspace->user_limit != 0 && cand_va + aligned_len > aspace->user_limit) {
-        spin_unlock(&aspace->lock);
-        spin_unlock(&object->lock);
-        return bh_op_result_kstatus(K_ERR_NO_MEMORY);
-    }
-    spin_unlock(&aspace->lock);
-
-    uint32_t prot_flags = VM_PROT_USER;
-    if (args.access & BH_HMEM_ACCESS_READ) prot_flags |= VM_PROT_READ;
-    if (args.access & BH_HMEM_ACCESS_WRITE) prot_flags |= VM_PROT_WRITE;
-    if (args.access & BH_HMEM_ACCESS_EXECUTE) prot_flags |= VM_PROT_EXEC;
-
-    int map_ret = prot_domain_map_region(aspace->prot_domain, cand_va, object->pmm_block.phys_addr, aligned_len, prot_flags);
-    if (map_ret != 0) {
-        spin_unlock(&object->lock);
-        return bh_op_result_kstatus(K_ERR_NO_MEMORY);
-    }
-
-    vm_region_t *out_region = NULL;
-    int attach_ret = aspace_region_attach(aspace, cand_va, aligned_len, prot_flags, 0, VM_INHERIT_COPY_META, object->vm_obj, 0, &out_region);
-    if (attach_ret != 0) {
-        prot_domain_unmap_region(aspace->prot_domain, cand_va, aligned_len);
-        spin_unlock(&object->lock);
-        return bh_op_result_kstatus((kstatus_t)attach_ret);
-    }
-
-    object->mapped_user_va = cand_va;
-    object->mapped_aspace = aspace;
-    object->cpu_map_count = 1U;
-    spin_unlock(&object->lock);
-
-    args.out_addr = (uint64_t)cand_va;
+    args.out_addr = (uint64_t)va;
     st = bh_copy_to_user((void *)ctx->regs.arg[0], &args, sizeof(args));
     if (st != BH_OK) {
-        spin_lock(&object->lock);
-        aspace_region_detach(aspace, cand_va);
-        prot_domain_unmap_region(aspace->prot_domain, cand_va, aligned_len);
-        object->mapped_user_va = 0;
-        object->mapped_aspace = NULL;
-        object->cpu_map_count = 0;
-        spin_unlock(&object->lock);
-        return bh_op_result_kstatus(bh_status_to_kstatus(st));
+        (void)cap_access_end(aspace, va, hmem_mapped_length(object));
     }
-
-    return bh_op_result_kstatus(K_OK);
+    return bh_op_result_kstatus(bh_status_to_kstatus(st));
 }
 
 bh_operation_result_t bh_sys_hmem_unmap_cpu(bh_syscall_ctx_t *ctx) {
@@ -788,37 +841,11 @@ bh_operation_result_t bh_sys_hmem_unmap_cpu(bh_syscall_ctx_t *ctx) {
     kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, (uint32_t)args.hmem_cap, CAP_RIGHT_HMEM_MAP_CPU, &object);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
-    spin_lock(&object->lock);
-    if (object->cpu_map_count == 0U || object->mapped_user_va == 0) {
-        spin_unlock(&object->lock);
+    if (object->cpu_map_count == 0U || object->mapped_aspace == NULL) {
         return bh_op_result_kstatus(K_ERR_BAD_STATE);
     }
-
-    address_space_t *aspace = object->mapped_aspace;
-    uintptr_t va = object->mapped_user_va;
-    size_t aligned_len = (size_t)((object->size + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U));
-
-    /* Claim the unmap, but keep the object counted as mapped so that its memory
-     * cannot be freed. The lock must not be held while other CPUs are waited for. */
-    object->mapped_user_va = 0;
-    object->mapped_aspace = NULL;
-    spin_unlock(&object->lock);
-
-    if (aspace && aspace->prot_domain) {
-        prot_domain_unmap_region(aspace->prot_domain, va, aligned_len);
-        aspace_region_detach(aspace, va);
-        if (tlb_invalidate_all(aspace, va, aligned_len, TLB_INV_RANGE) != 0) {
-            /* A CPU may still reach the memory, so it stays allocated. */
-            return bh_op_result_kstatus(K_ERR_TIMEOUT);
-        }
-    }
-
-    spin_lock(&object->lock);
-    object->cpu_map_count = 0;
-    object->content_generation++;
-    spin_unlock(&object->lock);
-
-    return bh_op_result_kstatus(K_OK);
+    return bh_op_result_kstatus(cap_access_end(object->mapped_aspace, object->mapped_user_va,
+                                               hmem_mapped_length(object)));
 }
 
 bh_operation_result_t bh_sys_hmem_sync_for_cpu(bh_syscall_ctx_t *ctx) {

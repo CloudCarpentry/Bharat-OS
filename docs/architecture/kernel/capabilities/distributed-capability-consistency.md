@@ -11,14 +11,15 @@ tags:
   - consistency
 see_also:
   - README.md
-version: 0.3
+version: 0.4
 ---
 # Distributed Capability Consistency
 
 ### Contract Status
 - **Implemented**: sharing and revoking between CPUs, in `core/kernel/src/cap/cap_remote.c`, for memory and endpoint capabilities.
 - **Validated**: on ARM64 by the four-CPU boot check behind `SMP_CAP_MASK`, and by `host_test_capability_ownership`. Other architectures refuse to share, because their second CPU has no scheduler tick.
-- **Not implemented**: recovery from a crashed CPU, and removal of mappings and DMA access already made through a revoked capability.
+- **Mappings**: a revoke also removes the memory mappings and DMA mappings made through the capability, on every architecture. See section 6 for what is covered.
+- **Not implemented**: recovery from a crashed CPU.
 
 
 ## 1. The Distributed Multikernel Context
@@ -86,7 +87,7 @@ Links between parent, child and sibling entries never leave a CPU. A child on an
 
 1. The owner raises the epoch of the root and marks the root and everything derived from it on this CPU as `REVOKING`. A lookup of such an entry fails.
 2. The owner sends `MARK` to each CPU in `remote_child_cores`. That CPU marks everything derived from the named entry, and replies with the entries that were shared onwards. The owner follows those too, depth first.
-3. Only after every CPU has answered does the owner send `FREE`, children before parents, and free its own entries.
+3. Only after every CPU has answered does the owner send `FREE`, children before parents, and free its own entries. Before an entry is freed, the CPU that owns it ends the access that was set up through it (section 6).
 
 A CPU that waits keeps serving requests, so two CPUs may revoke at the same time, including parts of the same tree. All requests may be repeated.
 
@@ -99,6 +100,31 @@ A CSpace that is destroyed revokes its entries that other CPUs hold children of.
 | **A CPU does not answer a delegation** | Delegation fails with `K_ERR_TIMEOUT`. A late installation is discarded. |
 | **A CPU does not answer a revoke** | The revoke fails with `K_ERR_TIMEOUT` and the root is quarantined. No slot is reused, and the CPU may still hold a live copy. The caller revokes again. |
 | **An entry is pinned by an operation in progress** | It can no longer be looked up. The revoke waits 5 ms, then fails with `K_ERR_TIMEOUT` and may be repeated. |
+| **A mapping cannot be removed, or a CPU does not confirm the TLB invalidation** | The revoke fails and the root is quarantined. The mapping stays on record, and the next attempt continues with it. |
 | **A CPU crashes** | Not handled. Revokes that need its answer keep failing, so the objects stay allocated. |
 
 A CPU answers when it reschedules, on its tick outside kernel code, or while it waits for a reply itself. Kernel code that runs longer than 50 ms without yielding makes other CPUs time out.
+
+## 6. Access That Is Already Set Up
+
+A page mapping or a DMA mapping works without looking at the capability again. The kernel therefore records it with the capability it was made through (`core/kernel/include/capability/cap_access.h`), and a revoke reports success only after that access has ended.
+
+1. The code that maps pins the capability with `cap_validate_and_pin()`.
+2. It calls `cap_access_begin()` **before** it maps. This fails with `K_ERR_CAP_REVOKED` if a revoke has started.
+3. It maps, calls `cap_access_cancel()` if that fails, and unpins the capability.
+4. A revoke waits for the pin, then calls the `end` function of each record. That function removes the mapping, invalidates the translation on every CPU, and only then lets the address range or memory be reused.
+
+An explicit unmap goes through `cap_access_end()`, so the record and the mapping always disappear together. An address space ends the access recorded for it before it is destroyed, and so does a CSpace.
+
+| Capability | Access that a revoke ends |
+| :--- | :--- |
+| `CAP_TYPE_MEMORY` | Pages mapped with the page mapping system call, regions mapped with `BH_VM_OP_MAP` |
+| `CAP_TYPE_HMEM` | The CPU mapping |
+| `CAP_TYPE_DMA_GRANT` | The device mapping of the DMA buffer |
+
+Limits:
+
+- Without an IOMMU no software can stop a device that keeps using a physical address. The revoke ends the kernel's DMA mapping. The driver must stop the device before it unpins the buffer.
+- Revoking a `CAP_TYPE_DMA_DOMAIN` or `CAP_TYPE_VM_SPACE` capability removes the right to change mappings, not the mappings in the domain or address space.
+- `bh_dma_grant_*` is a separate object without a capability. `bh_dma_grant_revoke()` returns the error of a failed unmap and stays in `BH_DMA_GRANT_REVOKING`.
+- HMEM device mappings are made with a kernel handle, not a capability, and are not recorded.

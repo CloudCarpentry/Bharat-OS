@@ -57,7 +57,7 @@ These reviews track open architectural investigations or hardening tasks activel
 
 | Review Document | Priority | Current Status & Target |
 |---|---|---|
-| [`CAP-P0-004-revocation-mapping-lifetime.md`](CAP-P0-004-revocation-mapping-lifetime.md) | **P0** | **Investigation complete; integration in progress.** Addresses capability revocation synchronization with active CPU page-table unmapping and device DMA unmapping. |
+| [`CAP-P0-004-revocation-mapping-lifetime.md`](CAP-P0-004-revocation-mapping-lifetime.md) | **P0** | **Fixed for memory, HMEM CPU and DMA buffer mappings; remaining limits listed in the report.** Addresses capability revocation synchronization with active CPU page-table unmapping and device DMA unmapping. |
 | [`automotive_build_hygiene_followups.md`](automotive_build_hygiene_followups.md) | **P1** | **Follow-up items.** Standardizing freestanding string headers and eliminating hardcoded personality tables from `syscall_gate.c`. |
 | [`context-switching-hw-optimization-review.md`](context-switching-hw-optimization-review.md) | **P1** | **Partially aligned.** Priority bitmap bit-scan helpers implemented; hardware-telemetry informed slice shaping remains under development. |
 

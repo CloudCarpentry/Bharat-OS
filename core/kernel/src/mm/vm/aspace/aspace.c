@@ -10,6 +10,7 @@
 #include "../../../../include/debug/mm_invariants.h"
 #include "../../../../include/kernel/status.h"
 #include "../../../../include/mm/vm_mapping.h"
+#include "../../../../include/capability/cap_access.h"
 #include "vm_region_index.h"
 #include "hal/hal_boot.h"
 #include "bharat_config.h"
@@ -165,6 +166,10 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
 
 int aspace_destroy(address_space_t *aspace) {
     if (!aspace) return K_ERR_INVALID_ARG;
+
+    /* Capabilities must not keep a record of a mapping in a freed address space */
+    kstatus_t ended = cap_access_end_object(aspace);
+    if (ended != K_OK) return ended;
 
     spin_lock(&aspace->lock);
     aspace->state = ASPACE_STATE_DYING;
@@ -863,6 +868,10 @@ kstatus_t vm_unmap_region(address_space_t *aspace, uintptr_t address, size_t len
     address = address & ~(PAGE_SIZE - 1);
     end_addr = (end_addr + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     length = end_addr - address;
+
+    /* Mappings made through a capability go as a whole or not at all */
+    kstatus_t ended = cap_access_end(aspace, address, length);
+    if (ended != K_OK && ended != K_ERR_NOT_FOUND) return ended;
 
     spin_lock(&aspace->lock);
 

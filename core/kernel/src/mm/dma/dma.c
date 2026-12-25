@@ -3,6 +3,7 @@
 #include "mm/dma.h"
 #include "mm.h"
 #include "capability.h"
+#include "capability/cap_access.h"
 #include "sched/sched.h"
 #include "mm/physmap.h"
 #include "numa.h"
@@ -182,6 +183,7 @@ int dma_buffer_alloc(size_t size, uint32_t flags, dma_buffer_t **out) {
     buf->active_dir = DMA_MAP_TO_DEVICE;
     buf->mapped_to_device = false;
     buf->owned_by_device = false;
+    buf->mapped_by_capability = false;
     buf->next = NULL;
 
     // Zero memory if requested
@@ -319,38 +321,14 @@ void dma_sync_for_cpu(dma_buffer_t *buffer, dma_direction_t dir) {
     }
 }
 
-int dma_buffer_map_device(uint64_t device_id, dma_buffer_t *buffer, dma_direction_t dir) {
-    (void)device_id;
-    if (!buffer) return -1;
-
-    // Capability check: Ensure the current process has the right to map this DMA buffer.
-    // In a capability-based system, the device_id would be a capability handle (CAP_TYPE_DMA_GRANT).
-    // For now, we simulate this by checking the current capability table if we have one.
-    capability_table_t *ct = sched_current_cap_table();
-    if (ct) {
-        // We use device_id as the capability handle to lookup
-        capability_entry_t entry;
-        int ret = cap_table_lookup(ct, (uint32_t)device_id, CAP_TYPE_DMA_GRANT, CAP_RIGHT_DMA_MAP, &entry);
-        if (ret != 0) {
-            return -100; // Unauthorized
-        }
-        // Ensure the grant refers to the same object (buffer)
-        if (entry.object_ref != (uint64_t)buffer) {
-            return -101; // Mismatch
-        }
-    } else {
-        // Preserve explicitly authorized kernel-driver path.
-        // Userspace processes with a security sandbox context are required to use capability lookup.
-        bh_process_t *curr_p = sched_current_process();
-        if (curr_p != NULL && curr_p->security_sandbox_ctx != NULL) {
-            return -100; // Unauthorized userspace caller
-        }
-    }
-
+static int dma_buffer_can_map(const dma_buffer_t *buffer, dma_direction_t dir) {
     if (buffer->pin_count == 0) return -2;
     if (!dma_direction_valid(dir)) return -3;
     if (buffer->mapped_to_device) return -4;
+    return 0;
+}
 
+static int dma_buffer_setup(dma_buffer_t *buffer, dma_direction_t dir) {
     hal_dma_buffer_t hbuf;
     hbuf.cpu_addr = buffer->cpu_addr;
     hbuf.phys_addr = buffer->phys_addr;
@@ -386,6 +364,94 @@ int dma_buffer_map_device(uint64_t device_id, dma_buffer_t *buffer, dma_directio
     return 0;
 }
 
+/* Ends the device's access. The buffer counts as mapped until that has succeeded. */
+static int dma_buffer_teardown(dma_buffer_t *buffer) {
+    dma_direction_t dir = buffer->active_dir;
+    dma_sync_for_cpu(buffer, dir);
+
+    hal_dma_buffer_t hbuf;
+    hbuf.cpu_addr = buffer->cpu_addr;
+    hbuf.phys_addr = buffer->phys_addr;
+    hbuf.dma_addr = buffer->iova;
+    hbuf.size = buffer->size;
+    hbuf.dir = dma_to_hal_direction(dir);
+    hbuf.flags = buffer->flags;
+    hbuf.backend_priv = NULL;
+    hal_dma_unmap_buffer(&hbuf);
+
+    if (buffer->domain && buffer->iova != 0) {
+        hal_iommu_domain_t *hw_dom = (hal_iommu_domain_t *)buffer->domain->iommu_hw_state;
+        if (!hw_dom) return -4;
+        int unmap_ret = hal_iommu_unmap(hw_dom, buffer->iova, buffer->size);
+        if (unmap_ret != 0) return unmap_ret;
+    }
+
+    buffer->mapped_to_device = false;
+    buffer->owned_by_device = false;
+    buffer->mapped_by_capability = false;
+    return 0;
+}
+
+static kstatus_t dma_buffer_end_access(cap_access_t *access) {
+    return (kstatus_t)dma_buffer_teardown(access->object);
+}
+
+/* Maps with the grant that authorizes it, so that revoking the grant unmaps again. */
+static int dma_buffer_map_with_grant(capability_table_t *ct, uint32_t cap_id,
+                                     dma_buffer_t *buffer, dma_direction_t dir) {
+    cap_validation_request_t request = {
+        .cap_id = cap_id,
+        .expected_object_type = CAP_TYPE_DMA_GRANT,
+        .required_rights = CAP_RIGHT_DMA_MAP,
+        .requester_pid = ct->owner_pid,
+        .expected_generation = bh_cap_generation(cap_id),
+    };
+    capability_entry_t entry;
+    uint32_t slot;
+    if (cap_validate_and_pin(ct, &request, &entry, &slot) != K_OK) {
+        return -100; // Unauthorized
+    }
+
+    int ret = -101; // The grant is for another buffer
+    if (entry.object_ref == (uint64_t)(uintptr_t)buffer) {
+        ret = dma_buffer_can_map(buffer, dir);
+    }
+    if (ret == 0) {
+        cap_access_t access = {.end = dma_buffer_end_access, .object = buffer,
+                               .length = buffer->size};
+        ret = cap_access_begin(ct, slot, &access);
+    }
+    if (ret == 0) {
+        ret = dma_buffer_setup(buffer, dir);
+        if (ret == 0) {
+            buffer->mapped_by_capability = true;
+        } else {
+            cap_access_cancel(buffer, 0U, buffer->size);
+        }
+    }
+    cap_unpin(ct, slot);
+    return ret;
+}
+
+int dma_buffer_map_device(uint64_t device_id, dma_buffer_t *buffer, dma_direction_t dir) {
+    if (!buffer) return -1;
+
+    // device_id is a capability handle (CAP_TYPE_DMA_GRANT) for callers that have a CSpace.
+    capability_table_t *ct = sched_current_cap_table();
+    if (ct) {
+        return dma_buffer_map_with_grant(ct, (uint32_t)device_id, buffer, dir);
+    }
+
+    // Preserve explicitly authorized kernel-driver path.
+    // Userspace processes with a security sandbox context are required to use capability lookup.
+    bh_process_t *curr_p = sched_current_process();
+    if (curr_p != NULL && curr_p->security_sandbox_ctx != NULL) {
+        return -100; // Unauthorized userspace caller
+    }
+    int ret = dma_buffer_can_map(buffer, dir);
+    return ret != 0 ? ret : dma_buffer_setup(buffer, dir);
+}
+
 int dma_buffer_unmap_device(uint64_t device_id, dma_buffer_t *buffer, dma_direction_t dir) {
     (void)device_id;
     if (!buffer) return -1;
@@ -410,26 +476,9 @@ int dma_buffer_unmap_device(uint64_t device_id, dma_buffer_t *buffer, dma_direct
     if (!buffer->mapped_to_device) return -2;
     if (dir != buffer->active_dir) return -3;
 
-    dma_sync_for_cpu(buffer, dir);
-
-    hal_dma_buffer_t hbuf;
-    hbuf.cpu_addr = buffer->cpu_addr;
-    hbuf.phys_addr = buffer->phys_addr;
-    hbuf.dma_addr = buffer->iova;
-    hbuf.size = buffer->size;
-    hbuf.dir = dma_to_hal_direction(dir);
-    hbuf.flags = buffer->flags;
-    hbuf.backend_priv = NULL;
-    hal_dma_unmap_buffer(&hbuf);
-
-    if (buffer->domain && buffer->iova != 0) {
-        hal_iommu_domain_t *hw_dom = (hal_iommu_domain_t *)buffer->domain->iommu_hw_state;
-        if (!hw_dom) return -4;
-        int unmap_ret = hal_iommu_unmap(hw_dom, buffer->iova, buffer->size);
-        if (unmap_ret != 0) return unmap_ret;
+    if (buffer->mapped_by_capability) {
+        /* K_ERR_NOT_FOUND on a CPU other than the one that mapped it */
+        return cap_access_end(buffer, 0U, buffer->size);
     }
-
-    buffer->mapped_to_device = false;
-    buffer->owned_by_device = false;
-    return 0;
+    return dma_buffer_teardown(buffer);
 }

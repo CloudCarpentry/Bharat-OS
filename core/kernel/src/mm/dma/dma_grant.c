@@ -98,11 +98,17 @@ kstatus_t bh_dma_grant_revoke(
     }
 
     dma_grant_internal_t *g = &g_dma_grants[grant];
+    if (g->state == BH_DMA_GRANT_REVOKED) return K_OK;
+    bool mapped = g->state == BH_DMA_GRANT_MAPPED || g->state == BH_DMA_GRANT_ACTIVE ||
+                  g->state == BH_DMA_GRANT_REVOKING;
     g->state = BH_DMA_GRANT_REVOKING;
 
-    if (iommu_available()) {
+    if (mapped && iommu_available()) {
         bh_iommu_domain_t *domain = NULL;
-        (void)iommu_unmap(domain, g->args.iova, g->args.length);
+        kstatus_t ret = iommu_unmap(domain, g->args.iova, g->args.length);
+        if (ret != K_OK) {
+            return ret; /* The device may still reach the memory: stays REVOKING */
+        }
     }
 
     g->state = BH_DMA_GRANT_REVOKED;

@@ -49,7 +49,7 @@ kstatus_t process_destroy(bh_process_t *process) {
   }
 
   if (slot->process.addr_space) {
-    (void)aspace_destroy(slot->process.addr_space);
+    if (aspace_destroy(slot->process.addr_space) != K_OK) return K_ERR_BAD_STATE;
     slot->process.addr_space = NULL;
   }
 

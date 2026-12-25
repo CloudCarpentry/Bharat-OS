@@ -1,5 +1,8 @@
 #include "cap_internal.h"
 #include "capability/cap_smp_check.h"
+#include "hal/hal_pt.h"
+#include "mm/physmap.h"
+#include "mm/vm_memory_cap.h"
 #include "sched/sched.h"
 
 /*
@@ -8,14 +11,17 @@
  * Each of the others shares its copy again, on its own CPU and with the next one,
  * so the owner has to follow shares it did not make. One of them revokes its own
  * copy at the same moment, so two revokes overlap.
+ * Every CPU also maps the page it was given. The mappings must work until the revoke
+ * and be gone from the kernel page table after it.
  */
 #define CAP_CHECK_ROUNDS 24U
 #define CAP_CHECK_MAX_POLLS 2000U
 #define CAP_CHECK_MAX_TRIES 20U
-#define CAP_CHECK_OBJECT 0xCA900000ULL
+#define CAP_CHECK_TAG 0xCA900000U
 #define CAP_CHECK_RIGHTS (CAP_RIGHT_DELEGATE | CAP_RIGHT_MEMORY_MAP)
 
 static capability_table_t *g_tables[MAX_CPUS];
+static phys_addr_t g_page[MAX_CPUS]; /* what this CPU gives away when it is the owner */
 static uint32_t g_copy[MAX_CPUS];
 static uint32_t g_ready[MAX_CPUS];  /* this CPU's table exists */
 static uint32_t g_shared[MAX_CPUS]; /* newest round in which this CPU shared onwards */
@@ -84,6 +90,44 @@ static bool usable(capability_table_t *table, uint32_t cap) {
   return cap_table_lookup(table, cap, CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP, NULL) == 0;
 }
 
+#if UINTPTR_MAX > UINT32_MAX
+/* Next to the pages of tlb_smp_check.c, where nothing else is mapped */
+#define CAP_CHECK_VA(cpu) (g_kernel_virt_offset + 0x1000200000ULL + (cpu) * PAGE_SIZE)
+extern const virt_addr_t g_kernel_virt_offset;
+
+static bool map_copy(uint32_t core, uint32_t cap, uint32_t owner) {
+  return vm_memory_cap_map_page(g_tables[core], cap, &kernel_space, CAP_CHECK_VA(core),
+                                PAGE_FLAG_KERNEL) == K_OK &&
+         *(const volatile uint32_t *)CAP_CHECK_VA(core) == CAP_CHECK_TAG + owner;
+}
+
+static bool all_unmapped(uint32_t online) {
+  for (uint32_t cpu = 0; cpu < online; ++cpu) {
+    phys_addr_t page;
+    size_t size;
+    uint32_t flags;
+    if (hal_pt_query_mapping(kernel_space.root_pt, CAP_CHECK_VA(cpu), &page, &size,
+                             &flags) == 0) {
+      return false;
+    }
+  }
+  return true;
+}
+#else
+/* No free address range is known for 32-bit layouts: checks the capabilities only */
+static bool map_copy(uint32_t core, uint32_t cap, uint32_t owner) {
+  (void)core;
+  (void)cap;
+  (void)owner;
+  return true;
+}
+
+static bool all_unmapped(uint32_t online) {
+  (void)online;
+  return true;
+}
+#endif
+
 static uint32_t entries_in_use(capability_table_t *table) {
   uint32_t count = 0;
   spin_lock(&table->lock);
@@ -94,9 +138,12 @@ static uint32_t entries_in_use(capability_table_t *table) {
   return count;
 }
 
-static bool hand_out(uint32_t core, uint32_t online, uint32_t round, uint32_t *out_root) {
-  if (cap_table_grant(g_tables[core], CAP_TYPE_MEMORY, CAP_CHECK_OBJECT + round,
-                      CAP_CHECK_RIGHTS, out_root) != 0) {
+/* The owner maps first, on its own: that creates the page table which the others then
+ * fill at the same time. */
+static bool hand_out(uint32_t core, uint32_t online, uint32_t *out_root) {
+  if (cap_table_grant(g_tables[core], CAP_TYPE_MEMORY, g_page[core], CAP_CHECK_RIGHTS,
+                      out_root) != 0 ||
+      !map_copy(core, *out_root, core)) {
     return false;
   }
   for (uint32_t cpu = 0; cpu < online; ++cpu) {
@@ -107,10 +154,11 @@ static bool hand_out(uint32_t core, uint32_t online, uint32_t round, uint32_t *o
   return true;
 }
 
-static bool share_onwards(uint32_t core, uint32_t online, capability_table_t *second) {
+static bool share_onwards(uint32_t core, uint32_t online, uint32_t owner,
+                          capability_table_t *second) {
   uint32_t local;
   uint32_t remote;
-  return usable(g_tables[core], g_copy[core]) &&
+  return usable(g_tables[core], g_copy[core]) && map_copy(core, g_copy[core], owner) &&
          share(g_tables[core], second, g_copy[core], &local) && usable(second, local) &&
          share(second, g_tables[(core + 1U) % online], local, &remote);
 }
@@ -122,16 +170,17 @@ static bool run_round(uint32_t core, uint32_t online, uint32_t round,
 
   if (core == owner) {
     if (!wait_for_all(g_clean, online, round - 1U, online) ||
-        !hand_out(core, online, round, &root)) {
+        !hand_out(core, online, &root)) {
       return false;
     }
     publish(&g_given, round);
-    if (!wait_for_all(g_shared, online, round, core) || revoke(g_tables[core], root) != 0) {
+    if (!wait_for_all(g_shared, online, round, core) || revoke(g_tables[core], root) != 0 ||
+        !all_unmapped(online)) {
       return false;
     }
     publish(&g_revoked, round);
   } else {
-    if (!wait_for(&g_given, round) || !share_onwards(core, online, second)) {
+    if (!wait_for(&g_given, round) || !share_onwards(core, online, owner, second)) {
       return false;
     }
     publish(&g_shared[core], round);
@@ -150,11 +199,13 @@ bool cap_smp_check_run(uint32_t core, uint32_t online) {
   capability_table_t *table = cap_table_create();
   capability_table_t *second = cap_table_create();
   uint32_t bystander = 0;
-  if (table == NULL || second == NULL ||
-      cap_table_grant(table, CAP_TYPE_MEMORY, CAP_CHECK_OBJECT, CAP_CHECK_RIGHTS,
+  g_page[core] = mm_alloc_page(NUMA_NODE_ANY);
+  if (table == NULL || second == NULL || g_page[core] == 0U ||
+      cap_table_grant(table, CAP_TYPE_MEMORY, g_page[core], CAP_CHECK_RIGHTS,
                       &bystander) != 0) {
     return fail();
   }
+  *(volatile uint32_t *)physmap_phys_to_virt(g_page[core]) = CAP_CHECK_TAG + core;
   g_tables[core] = table;
   publish(&g_ready[core], 1U);
   if (!wait_for_all(g_ready, online, 1U, online)) {
@@ -175,5 +226,6 @@ bool cap_smp_check_run(uint32_t core, uint32_t online) {
   }
   cap_table_destroy(second);
   cap_table_destroy(table);
+  mm_free_page(g_page[core]);
   return true;
 }

@@ -1,11 +1,13 @@
 #include "mm/vm_cap_dispatch.h"
 #include "capability.h"
+#include "capability/cap_access.h"
 #include "sched/sched.h"
 #include "hal/hal.h"
 #include "syscall/usercopy.h"
 #include "trap/syscall_status.h"
 #include "mm/aspace.h"
 #include "mm/prot_domain.h"
+#include "mm/tlb.h"
 #include "mm/vm_mapping.h"
 #include <bharat/uapi/system/vmm.h>
 
@@ -79,6 +81,23 @@ int __attribute__((weak)) prot_domain_query_region(prot_domain_t *domain,
     return K_ERR_UNSUPPORTED;
 }
 #endif
+
+/* Removes a region that BH_VM_OP_MAP made, on request or because the memory
+ * capability behind it is revoked. The region stays reserved until no CPU can use
+ * the old translation. */
+static kstatus_t vm_end_mapped_region(cap_access_t *access) {
+    address_space_t *aspace = access->object;
+    uintptr_t base = (uintptr_t)access->address;
+    size_t length = (size_t)access->length;
+    if (!access->unmapped) {
+        int status = prot_domain_unmap_region(aspace->prot_domain, base, length);
+        if (status != K_OK) return (kstatus_t)status;
+        access->unmapped = true;
+    }
+    if (tlb_invalidate_all(aspace, base, length, TLB_INV_RANGE) != 0) return K_ERR_TIMEOUT;
+    (void)aspace_region_detach(aspace, base);
+    return K_OK;
+}
 
 static uint32_t uapi_prot_to_vm_prot(uint64_t uapi_prot) {
     uint32_t vm_prot = VM_PROT_USER;
@@ -252,12 +271,23 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
             return (kstatus_t)r_st;
         }
 
+        cap_access_t access = {.end = vm_end_mapped_region, .object = aspace,
+                               .address = req.address, .length = req.length};
+        status = cap_access_begin(table, backing_pinned_slot, &access);
+        if (status != K_OK) {
+            (void)aspace_region_detach(aspace, (uintptr_t)req.address);
+            cap_unpin(table, backing_pinned_slot);
+            cap_unpin(table, pinned_slot);
+            return status;
+        }
+
         int m_st = prot_domain_map_region(aspace->prot_domain,
                                           (uintptr_t)req.address,
                                           (uintptr_t)(phys_base + req.backing_offset),
                                           (size_t)req.length,
                                           vm_prot);
         if (m_st != K_OK) {
+            cap_access_cancel(aspace, req.address, req.length);
             (void)aspace_region_detach(aspace, (uintptr_t)req.address);
             cap_unpin(table, backing_pinned_slot);
             cap_unpin(table, pinned_slot);
@@ -276,16 +306,15 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
             cap_unpin(table, pinned_slot);
             return K_ERR_VM_UNMAPPED;
         }
-        int u_st = prot_domain_unmap_region(aspace->prot_domain,
-                                            (uintptr_t)req.address,
-                                            (size_t)req.length);
-        if (u_st != K_OK) {
-            cap_unpin(table, pinned_slot);
-            return (kstatus_t)u_st;
+        status = cap_access_end(aspace, req.address, req.length);
+        if (status == K_ERR_NOT_FOUND) {
+            /* Not made by BH_VM_OP_MAP, for example a part of the program image */
+            cap_access_t access = {.object = aspace, .address = req.address,
+                                   .length = req.length};
+            status = vm_end_mapped_region(&access);
         }
-        int d_st = aspace_region_detach(aspace, (uintptr_t)req.address);
         cap_unpin(table, pinned_slot);
-        return (kstatus_t)d_st;
+        return status;
     }
 
     if (opcode == BH_VM_OP_PROTECT) {

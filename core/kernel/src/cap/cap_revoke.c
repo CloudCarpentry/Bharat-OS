@@ -1,4 +1,5 @@
 #include "cap_internal.h"
+#include "capability/cap_access.h"
 #include "time/ktime.h"
 
 #define BH_CAP_PIN_DRAIN_NS (5 * BH_KTIME_NS_PER_MS)
@@ -9,11 +10,6 @@ typedef struct {
     bh_cap_locator_t next_sibling;
     uint32_t active_pins;
 } cap_node_t;
-
-bool cap_locator_same(const bh_cap_locator_t *a, const bh_cap_locator_t *b) {
-    return a->cspace_id == b->cspace_id && a->owner_core == b->owner_core &&
-           a->slot == b->slot && a->generation == b->generation;
-}
 
 /* Locks the table and returns the entry, or NULL if the locator is stale. */
 static capability_entry_t *cap_node_lock(const bh_cap_locator_t *node,
@@ -177,6 +173,10 @@ kstatus_t cap_tree_free(const bh_cap_locator_t *root) {
         if (node.active_pins != 0U) {
             return K_ERR_BUSY;
         }
+        kstatus_t status = cap_access_end_capability(&current);
+        if (status != K_OK) {
+            return status;
+        }
         if (cap_locator_same(&current, root)) {
             cap_tree_unlink(root);
             cap_node_free(root);
@@ -239,7 +239,8 @@ int cap_table_revoke(capability_table_t *table, uint32_t cap_id) {
         status = cap_free_when_unpinned(&root);
     }
     if (status != K_OK) {
-        /* Nothing may be reused while a CPU has not answered or an entry is pinned */
+        /* Nothing may be reused while a CPU has not answered, an entry is pinned, or
+         * memory can still be reached through it */
         (void)cap_node_set_state(&root, CAP_STATE_QUARANTINED);
         return (status == K_ERR_BUSY) ? K_ERR_TIMEOUT : status;
     }

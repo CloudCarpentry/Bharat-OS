@@ -177,6 +177,7 @@ add_executable(test_capability_ownership
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_cspace.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_revoke.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_mpsc_ring.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_endpoint.c
@@ -230,6 +231,7 @@ add_test(NAME host_test_servicemgr COMMAND test_servicemgr)
 
 add_executable(test_vm_capability test_vm_capability.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/vm_cap_dispatch.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_policy.c)
 target_include_directories(test_vm_capability PRIVATE
     ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
@@ -454,6 +456,7 @@ add_executable(host_test_vmm_fault
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object_refcount.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/vm_region_index.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/mem_model.c
     host_stubs.c
@@ -1339,6 +1342,7 @@ add_executable(test_ipc_transfer_lifetime
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_cspace.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_revoke.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_mpsc_ring.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_endpoint.c

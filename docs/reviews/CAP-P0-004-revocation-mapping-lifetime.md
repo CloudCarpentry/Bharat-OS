@@ -1,6 +1,9 @@
 # CAP-P0-004: capability revocation and mapping lifetime audit
 
-Status: investigation complete; integration defects remain open. Priority: P0.
+Status: fixed, with the limits below. Priority: P0.
+
+> **Resolution (2026-12-25).** A revoke now ends the access that was set up through the capability before it reports success. Each mapping is recorded with its capability in `core/kernel/src/cap/cap_access.c`; the contract and its limits are in section 6 of [Distributed Capability Consistency](../architecture/kernel/capabilities/distributed-capability-consistency.md). The four expected failures described below are now passing tests, with further cases for retries, derived capabilities on another CPU, and teardown. On ARM64 the four-CPU boot check behind `SMP_CAP_MASK` maps real pages through shared capabilities and finds them unmapped after the revoke. Not covered: `CAP_TYPE_DMA_DOMAIN`, HMEM device mappings, and stopping a device on hardware without an IOMMU. The rest of this report describes the code as it was before the fix.
+
 Base: `developer`, `0de9c1e32217c5b30af26d5ae3f7a9a08d06497c`.
 The initial trace and tests used `9465b301`; a final remote fetch found TCP commit #1064, which was fast-forwarded before final validation. It does not change the audited capability, VM or DMA paths. The integrated capability revocation invariant/sorting change `63efdee7` (#1056) is in this base's history.
 Scope: new tests and this audit only. No changes to capability revoke, TLB, DMA, VM, HAL or service production code. No production implementation work was assigned.

@@ -48,11 +48,11 @@ extern bool g_cap_bootstrap_cspaces_used[MAX_CPUS];
 /* Every parent/child/sibling list links entries of one owner core only. A child on
  * another CPU records its parent, and the parent's entry records that CPU in
  * remote_child_cores. The cap_tree_* calls therefore run on the owner core. */
-bool cap_locator_same(const bh_cap_locator_t *a, const bh_cap_locator_t *b);
 /* Stops new lookups of root and of everything derived from it on this CPU. */
 void cap_tree_mark_revoking(const bh_cap_locator_t *root);
-/* Frees that subtree, children first. K_ERR_BUSY if an entry is still pinned; the
- * call may be repeated. */
+/* Ends the memory and device access that was set up through that subtree and frees it,
+ * children first. K_ERR_BUSY if an entry is still pinned. On any failure the entries
+ * that remain are kept, and the call may be repeated. */
 kstatus_t cap_tree_free(const bh_cap_locator_t *root);
 /* Takes an entry out of its parent's list of children. */
 void cap_tree_unlink(const bh_cap_locator_t *node);
@@ -101,6 +101,11 @@ static inline bh_cap_locator_t cap_locator_null(void) {
         .generation = 0U,
         .revocation_epoch = 0U,
     };
+}
+
+static inline bool cap_locator_same(const bh_cap_locator_t *a, const bh_cap_locator_t *b) {
+    return a->cspace_id == b->cspace_id && a->owner_core == b->owner_core &&
+           a->slot == b->slot && a->generation == b->generation;
 }
 
 static inline bool cap_locator_is_null(const bh_cap_locator_t *locator) {
