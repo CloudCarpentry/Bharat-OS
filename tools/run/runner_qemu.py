@@ -59,12 +59,16 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
     if smp > 1:
         cmd.extend(['-smp', str(smp)])
 
+    # QEMU's -kernel follows a boot protocol, such as stopping the other CPUs. A target
+    # that starts like the hardware names its own loader devices in extra_args instead.
+    raw_start = arch == "arm32" and boot_contract.get("protocol") == "elf_direct"
+
     boot_artifact = artifacts.get("boot_artifact", "")
-    if boot_artifact:
+    if boot_artifact and not raw_start:
         cmd.extend(['-kernel', boot_artifact])
 
     init_artifact = artifacts.get("init_module", "")
-    if init_artifact:
+    if init_artifact and not raw_start:
         if arch == "x86_64":
             module_name = artifacts.get("root_module_name", "")
             cmd.extend(["-initrd", f"{init_artifact} {module_name}".rstrip()])
@@ -132,6 +136,9 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
         for arg in extra_args:
             if arg == "-machine" or arg.startswith("-machine="):
                 continue
+            if raw_start:
+                arg = arg.replace("{boot_artifact}", str(boot_artifact))
+                arg = arg.replace("{init_module}", str(init_artifact))
             filtered_extra.append(arg)
         cmd.extend(filtered_extra)
 

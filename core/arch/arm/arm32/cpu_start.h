@@ -9,4 +9,7 @@
 #define BH_AP_DACR      16
 #define BH_AP_SCTLR     20
 
+/* log2 of the size of one bh_arm32_mailbox_t, which starts with the first two fields */
+#define BH_AP_MAILBOX_SHIFT 6
+
 #endif

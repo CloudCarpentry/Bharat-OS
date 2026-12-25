@@ -1,5 +1,6 @@
 #include "hal/hal_discovery.h"
 #include "hal/fdt_parser.h"
+#include "hal/hal_board.h"
 #include "boot/boot_info.h"
 
 void hal_arch_discovery_init(const boot_info_t *boot) {
@@ -9,6 +10,10 @@ void hal_arch_discovery_init(const boot_info_t *boot) {
 
     if (boot->firmware.fdt_ptr) {
         fdt_parse_discovery(boot->firmware.fdt_ptr, discovery);
+    }
+
+    if (board_describe_hardware) {
+        board_describe_hardware(discovery);
     }
 
     // Fallback if no regions were found

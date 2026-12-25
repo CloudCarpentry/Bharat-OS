@@ -73,8 +73,10 @@ void _start(const bharat_user_startup_t *startup) {
         const uint64_t expected = bh_compute_checksum();
         for (uint32_t i = 1;; ++i) {
             if (bh_compute_checksum() != expected || !scratch_holds(pattern)) stop(7);
-            /* A system call from a CPU that is not the program's home */
-            if (i % 16U == 0U) (void)bh_syscall(SYSCALL_SCHED_YIELD, 0, 0, 0, 0, 0, 0);
+            /* Shows progress, with a system call from a CPU that is not the program's home.
+             * Computes for longer than a timer tick in between: a tick often resumes the
+             * program, and none would interrupt it if it always finished before the next. */
+            if (i % 64U == 0U) report(BH_BOOTSTRAP_EVENT_READY, 0);
         }
     }
 

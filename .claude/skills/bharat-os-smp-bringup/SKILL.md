@@ -9,7 +9,7 @@ This skill covers getting a second CPU running and interruptible. Protocols betw
 
 ## Check the current state first
 
-Read the `smp.*` and `urpc.*` entries in `interface/contracts/implementation_maturity.json`, then boot four CPUs:
+Read the `smp.*` and `urpc.*` entries in `interface/contracts/implementation_maturity.json`, then boot several CPUs:
 
 ```bash
 ./nirmaan build --target-yaml delivery/targets/qemu/<target>_smp_headless.yaml --smoke   # one pair
@@ -22,7 +22,7 @@ python3 tools/agents/verify.py --smp-smoke                                      
 | ARM64 | `arm64_desktop` | `arm64_rtos_mmu_lite` | no hardware |
 | RISC-V 64 | `riscv64_desktop` | `riscv64_rtos_mmu_lite` | not built |
 | RISC-V 32 | not built | `riscv32_mmu_lite` | `riscv32_rtos_mpu` |
-| ARM32 | not built | `arm32_mmu_lite` | does not boot: the board has no MPU |
+| ARM32 | not built | `arm32_mmu_lite` | `arm32_r52_rtos_mpu` (two Cortex-R52 cores, emulation only) |
 
 Eight masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. `SMP_EXIT_MASK`: threads this CPU created exited or were terminated, here and on the next CPU, and their slots were freed. `SMP_MOVE_MASK`: threads this CPU created moved through every CPU, and others were terminated during a move. `SMP_TLB_MASK`: this CPU never read a kernel page that another CPU had replaced. `SMP_CAP_MASK`: capabilities were shared with this CPU and passed on, and none outlived a revoke on another CPU. `SMP_USER_MASK`: this CPU was interrupted while it ran a program. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
 
@@ -34,6 +34,7 @@ Eight masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ON
 | CPU count used for the launch | `hal_cpu_topology_query()` in `core/hal/common/discovery.c`, filled from firmware tables |
 | ARM64: PSCI `CPU_ON` | `core/arch/arm/arm64/boot_psci.c`, trampoline in `boot/boot.S` |
 | ARM32: PSCI `CPU_ON`, GICv2 | `core/arch/arm/arm32/boot_psci.c`, `cpu_start.S`, `hal_irq.c` |
+| Cortex-R52: mailbox without firmware, GICv3 | `core/arch/arm/arm32/mpu/boot_mailbox.c`, `boot/boot.S`, `hal_irq_gicv3.c` |
 | RISC-V 32 and 64: SBI HSM `hart_start`, or the kernel's own mailbox in the machine-mode MPU build | `core/arch/riscv/common/hart_smp.c`, `hart_entry.S` |
 | x86_64: ACPI tables, INIT/SIPI, IPIs, TLB flush | `core/arch/x86/x86_64/smp.c`, `ap_trampoline.S` |
 | Scheduler and interrupt masks | `core/kernel/src/sched/sched_smp_check.c` |
@@ -70,6 +71,7 @@ On RISC-V, `Boot HART ID` in the OpenSBI banner differs from boot to boot. The b
 - Signal end of interrupt before calling a timer handler: it may switch threads and return much later.
 - Keep interrupts masked from the first context load until every register is loaded, and across the exception return sequence.
 - A thread that sleeps or blocks stays `current_thread` until `sched_switch_to()` has saved it.
+- Two cores that share memory need working exclusive accesses between them. The real AN536 board does not have these, so its kernel must be built and run for one core; success in QEMU says nothing about this.
 - Secondary CPUs wait for `bh_smp_release_secondary_cpus()` before scheduling, so single-CPU boot code never runs beside them.
 - `hal_send_ipi_payload()` takes a CPU number, not a mask. Submit the command first, then send the interrupt.
 - A CPU must not free a terminated thread it may still be running. `sched_switch_to()` retires it, a later scheduler pass frees the entity, and the home CPU frees the slot and stack.

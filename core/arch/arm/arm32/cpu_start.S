@@ -3,6 +3,7 @@
 .syntax unified
 .section .text
 
+#ifndef BHARAT_ARM32_PMSAV8R
 /* The first instructions of a secondary CPU. The firmware starts it in supervisor
  * mode with translation and caches off, and with r0 = its boot context. */
 .global _secondary_trampoline
@@ -39,6 +40,7 @@ _secondary_trampoline:
 1:
     wfi
     b 1b
+#endif
 
 /* The L1 data cache holds arbitrary lines after reset. Uses r0-r4, r12; no stack. */
 .global arm32_invalidate_l1_dcache

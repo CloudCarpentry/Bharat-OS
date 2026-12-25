@@ -12,6 +12,7 @@ Supports:
 """
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,7 @@ PROFILE_TARGETS = {
     ],
     "rtos": [
         ("ARM32 RTOS MPU Headless", "delivery/targets/qemu/arm32_rtos_mpu_headless.yaml", "qemu-system-arm"),
+        ("Cortex-R52 RTOS MPU Headless", "delivery/targets/qemu/arm32_r52_rtos_mpu_headless.yaml", "qemu-system-arm"),
         ("RISC-V 32 RTOS MPU Headless", "delivery/targets/qemu/riscv32_rtos_mpu_headless.yaml", "qemu-system-riscv32"),
     ],
     "drone": [
@@ -65,6 +67,7 @@ SMP_TARGETS = [
     ("RISC-V 64 MMU-Lite", "delivery/targets/qemu/riscv64_rtos_mmu_lite_smp_headless.yaml", "qemu-system-riscv64"),
     ("RISC-V 32 MMU-Lite", "delivery/targets/qemu/riscv32_mmu_lite_smp_headless.yaml", "qemu-system-riscv32"),
     ("ARM32 MMU-Lite", "delivery/targets/qemu/arm32_mmu_lite_smp_headless.yaml", "qemu-system-arm"),
+    ("Cortex-R52 MPU", "delivery/targets/qemu/arm32_r52_rtos_mpu_smp_headless.yaml", "qemu-system-arm"),
     ("RISC-V 32 MPU", "delivery/targets/qemu/riscv32_rtos_mpu_smp_headless.yaml", "qemu-system-riscv32"),
 ]
 
@@ -147,6 +150,15 @@ def check_display_modified(changed_files: List[str]) -> bool:
     return False
 
 
+def emulator_has_machine(emulator: str, yaml_path: Path) -> bool:
+    """Older QEMU releases do not have every board, such as mps3-an536 before 9.0."""
+    machine = re.search(r"^  machine: *([^\s,]+)", yaml_path.read_text(encoding="utf-8"), re.MULTILINE)
+    if not machine:
+        return True
+    listing = subprocess.run([emulator, "-machine", "help"], capture_output=True, text=True).stdout
+    return any(line.split(" ")[0] == machine.group(1) for line in listing.splitlines())
+
+
 def execute_target_smoke(name: str, yaml_rel: str, emulator: str, build_only: bool) -> Tuple[str, str, int]:
     yaml_path = REPO_ROOT / yaml_rel
     if not yaml_path.exists():
@@ -154,6 +166,8 @@ def execute_target_smoke(name: str, yaml_rel: str, emulator: str, build_only: bo
 
     if not build_only and not shutil.which(emulator):
         return "BLOCKED", f"Emulator {emulator} not installed on host PATH", -1
+    if not build_only and not emulator_has_machine(emulator, yaml_path):
+        return "BLOCKED", f"{emulator} is too old for the board of {yaml_rel}", -1
 
     action = "build" if build_only else "all"
     cmd = [sys.executable, "tools/build.py", action, "--target-yaml", str(yaml_path)]
@@ -168,7 +182,7 @@ def main():
     parser.add_argument("--changed-files", nargs="*", default=[], help="Files modified in task")
     parser.add_argument("--linters-only", action="store_true", help="Run only static linters and contract checks")
     parser.add_argument("--matrix-only", action="store_true", help="Run only the 5-target canonical QEMU matrix")
-    parser.add_argument("--smp-smoke", action="store_true", help="Boot every architecture and memory model that supports it with four CPUs")
+    parser.add_argument("--smp-smoke", action="store_true", help="Boot every architecture and memory model that supports it with several CPUs")
     parser.add_argument("--gui-smoke", action="store_true", help="Run GUI smoke tests across desktop and mobile profiles")
     parser.add_argument("--profile-smoke", choices=["desktop", "mobile", "automotive", "rtos", "edge", "drone", "all"],
                         help="Run qualification smoke tests for specific device profile")

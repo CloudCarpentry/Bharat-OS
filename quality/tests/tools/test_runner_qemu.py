@@ -39,6 +39,20 @@ def test_native_headless_target_does_not_gain_display_device(monkeypatch):
     assert "virtio-gpu-pci" not in command
 
 
+def test_elf_direct_target_starts_like_the_hardware():
+    command = build_qemu_command({
+        "arch": "arm32",
+        "run_config": {"extra_args": ["-device", "loader,file={boot_artifact},cpu-num=0",
+                                      "-device", "loader,file={init_module},addr=0x28000000"]},
+        "artifacts": {"boot_artifact": "/b/kernel.elf", "init_module": "/b/init.bin"},
+        "boot_contract": {"protocol": "elf_direct"},
+    })
+
+    assert "-kernel" not in command and "-initrd" not in command
+    assert "loader,file=/b/kernel.elf,cpu-num=0" in command
+    assert "loader,file=/b/init.bin,addr=0x28000000" in command
+
+
 @pytest.mark.parametrize("mode", ["smoke", "interactive"])
 def test_kernel_entry_does_not_hide_bootstrap_failure(tmp_path, monkeypatch, mode):
     manifest = tmp_path / "run-manifest.json"

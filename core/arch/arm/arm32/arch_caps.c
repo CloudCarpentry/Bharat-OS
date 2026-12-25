@@ -12,6 +12,9 @@ arch_caps_t arch_get_caps(void) {
         arch_caps_set(&caps, ARCH_CAP_SMP);
     } else {
         arch_caps_set(&caps, ARCH_CAP_MPU_ONLY);
+#if defined(BHARAT_ARM32_PMSAV8R)
+        arch_caps_set(&caps, ARCH_CAP_SMP);
+#endif
     }
 
     arch_caps_set(&caps, ARCH_CAP_CACHE_MAINTENANCE);

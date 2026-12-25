@@ -1,0 +1,79 @@
+name: arm32_r52_rtos_mpu_smp_headless
+kind: qemu_target
+
+arch: arm32
+board: mps3-an536
+device_profile: rtos
+personality_profile: native
+execution_profile: rt
+
+userspace:
+  runtime_model: static
+
+build:
+  cmake_preset: arm32-r52-qemu-mpu-headless
+  cmake_defs:
+    BHARAT_ARCH_FAMILY: ARM32
+    BHARAT_DEVICE_PROFILE: RTOS
+    BHARAT_PERSONALITY_PROFILE: NATIVE
+    BHARAT_TARGET_BOARD: mps3-an536
+    BHARAT_MAX_CORES: 2
+    BHARAT_BOOT_GUI: OFF
+    BHARAT_PROFILE_MMU_FULL: OFF
+    BHARAT_PROFILE_MMU_LITE: OFF
+    BHARAT_PROFILE_MPU_ONLY: ON
+    BHARAT_ENABLE_MMU: OFF
+    BHARAT_ENABLE_MPU: ON
+    BHARAT_ENABLE_ADVANCED_VM: OFF
+    BHARAT_ENABLE_IOMMU: OFF
+    BHARAT_ENABLE_DMA_MAP: OFF
+    BHARAT_ENABLE_COW: OFF
+    BHARAT_ENABLE_DEMAND_PAGING: OFF
+    BHARAT_ENABLE_SHARED_MEMORY: OFF
+    BHARAT_ENABLE_NUMA: OFF
+    BHARAT_ENABLE_MEMORY_STATS: OFF
+
+kernel:
+  canonical_artifacts:
+    elf: kernel/kernel.elf
+    map: kernel/kernel.map
+
+boot:
+  protocol: elf_direct
+  artifact_format: elf
+
+package:
+  transforms: []
+
+run:
+  backend: qemu
+  machine: mps3-an536
+  cpu: cortex-r52
+  memory: 256M
+  smp: 2
+  required_online_cpus: 2
+  ap_boot_timeout_ms: 5000
+  nographic: true
+  serial:
+    - stdio
+  boot_artifact: kernel/kernel.elf
+  # There is no firmware: every core starts at the first instruction of the kernel, and
+  # the programs are already in memory. The first two UARTs belong to one core each.
+  extra_args:
+    - "-device"
+    - "loader,file={boot_artifact},cpu-num=0"
+    - "-device"
+    - "loader,addr=0x20010000,cpu-num=1"
+    - "-device"
+    - "loader,file={init_module},addr=0x28000000,force-raw=on"
+    - "-serial"
+    - "null"
+    - "-serial"
+    - "null"
+    - "-serial"
+    - "mon:stdio"
+
+debug:
+  backend: gdb_remote
+  stop_on_entry: false
+  gdb_port: 1234

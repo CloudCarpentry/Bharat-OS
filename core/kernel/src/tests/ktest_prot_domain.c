@@ -6,6 +6,7 @@
 
 #include "../../include/hal/hal_mpu.h"
 #include "../../include/mm.h"
+#include "bharat_config.h"
 #include "../../include/trap/usercopy.h"
 
 static int mock_program_region(uint32_t region_id, phys_addr_t base, size_t size, uint32_t flags) {
@@ -72,11 +73,14 @@ static bool test_mpu_exhaustion(void) {
     int pd_err = prot_domain_create(&domain);
     KTEST_ASSERT(pd_err == K_OK && domain != NULL, "Domain create failed");
 
+    /* A domain holds at most 16, and the hardware may have fewer. */
+    uint32_t hardware_regions = active_hal_mpu->get_caps()->max_regions;
+    int expected = hardware_regions < 16U ? (int)hardware_regions : 16;
     int i = 0;
     while(1) {
         int ret = prot_domain_map_region(domain, i * 4096, i * 4096, 4096, 0);
         if (ret < 0) {
-            KTEST_ASSERT(i == 16, "MPU should exhaust after exactly 16 regions for the demo backend");
+            KTEST_ASSERT(i == expected, "MPU should exhaust exactly at its number of regions");
             break;
         }
         i++;
@@ -339,20 +343,20 @@ static bool test_mpu_hardware_enforces(void) {
     }
     KTEST_ASSERT(active_hal_mpu != NULL, "This CPU has no usable memory protection unit");
 
-    void *page = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_ZERO);
-    void *other = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_ZERO);
+    /* The end of the memory for programs, which no program uses this early. Regions
+     * cannot open the kernel's own pages on every MPU. */
+    const uintptr_t page = (uintptr_t)BHARAT_USER_IMAGE_BASE + BHARAT_MPU_USER_SIZE - 2U * PAGE_SIZE;
+    const uintptr_t other = page + PAGE_SIZE;
     prot_domain_t *first = NULL;
     prot_domain_t *second = NULL;
-    bool ok = page && other && prot_domain_create(&first) == K_OK &&
+    bool ok = prot_domain_create(&first) == K_OK &&
               prot_domain_create(&second) == K_OK &&
-              check_mpu_enforcement(first, second, (uintptr_t)page, (uintptr_t)other);
+              check_mpu_enforcement(first, second, page, other);
     if (second) prot_domain_destroy(second);
     if (first) prot_domain_destroy(first);
     if (ok) {
-        KTEST_ASSERT(!user_can_read((uintptr_t)other), "A destroyed domain left a region open");
+        KTEST_ASSERT(!user_can_read(other), "A destroyed domain left a region open");
     }
-    if (page) pmm_free_page(page);
-    if (other) pmm_free_page(other);
     return ok;
 }
 

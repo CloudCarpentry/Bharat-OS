@@ -427,6 +427,54 @@ targets:
     forbidden: *common_forbidden
     timeout_seconds: 45
 
+  arm32_r52_rtos_mpu_headless:
+    description: "Cortex-R52 RT MPU-only headless boot"
+    required:
+      - "BOOT_HANDOFF: NORMALIZED"
+      - "BOOT_HANDOFF: VALIDATED"
+      - "BOOT_PROFILE: RT"
+      - "BOOT_MEMORY_MODEL: MPU"
+      - "RT_IMAGE: VALIDATED"
+      - "RT_REGIONS: INSTALLED"
+      - "RT_TIMER: ACTIVE"
+      - "RT_IRQ: ACTIVE"
+      - "RT_SCHEDULER: ACTIVE"
+      - "RT_SUPERVISOR: ENTERED"
+      - "RT_PROGRAMS: RUNNING"
+      - "RT_PROGRAMS: ISOLATED"
+      - "RT_PROGRAMS: RESTARTED"
+      - "RT_RUNTIME: STABLE"
+    forbidden: *common_forbidden
+    timeout_seconds: 45
+
+  arm32_r52_rtos_mpu_smp_headless:
+    description: "Cortex-R52 two-CPU RT MPU boot with the per-core checks"
+    required:
+      - "BOOT_HANDOFF: NORMALIZED"
+      - "BOOT_HANDOFF: VALIDATED"
+      - "BOOT_PROFILE: RT"
+      - "BOOT_MEMORY_MODEL: MPU"
+      - "RT_IMAGE: VALIDATED"
+      - "RT_REGIONS: INSTALLED"
+      - "RT_TIMER: ACTIVE"
+      - "RT_IRQ: ACTIVE"
+      - "RT_SCHEDULER: ACTIVE"
+      - "RT_SUPERVISOR: ENTERED"
+      - "RT_PROGRAMS: RUNNING"
+      - "RT_PROGRAMS: ISOLATED"
+      - "RT_PROGRAMS: RESTARTED"
+      - "RT_PROGRAMS: ON_ALL_CPUS"
+      - "RT_RUNTIME: STABLE"
+      - "SMP_ONLINE_MASK:    0000000000000003"
+      - "SMP_SCHED_MASK: 00000003"
+      - "SMP_IPI_MASK: 00000003"
+      - "SMP_EXIT_MASK: 00000003"
+      - "SMP_MOVE_MASK: 00000003"
+      - "SMP_CAP_MASK: 00000003"
+      - "SMP_USER_MASK: 00000003"
+    forbidden: *common_forbidden
+    timeout_seconds: 45
+
   arm32_mmu_lite_smp_headless:
     description: "ARM32 four-CPU MMU-Lite boot with the per-core checks"
     required:

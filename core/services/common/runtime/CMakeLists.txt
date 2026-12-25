@@ -20,6 +20,7 @@ target_link_libraries(bharat_service_runtime
     bharat_libnamesvc
     bharat_freestanding
 )
+bharat_configure_userspace_library(bharat_service_runtime)
 
 if(BHARAT_BUILD_HOST_TESTS)
     add_executable(test_health tests/test_health.c)

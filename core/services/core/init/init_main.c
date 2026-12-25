@@ -16,7 +16,10 @@ extern const bharat_user_startup_t *bharat_runtime_get_startup(void);
 
 int services_init_main(void);
 
+/* Both, because init may have to wait for a busy CPU for most of the time. Not longer:
+ * init outranks the kernel threads that check the CPU meanwhile. */
 #define VISIT_NS 50000000ULL
+#define VISIT_ROUNDS 20U
 
 static long place_self(uint32_t self_cap, uint32_t cpu_mask, uint32_t priority) {
   bharat_sys_cap_invoke_args_t args = {
@@ -41,8 +44,9 @@ static void visit_all_cpus(const bharat_user_startup_t *startup) {
           place_self(self, 1U << cpu, BH_PROCESS_PRIORITY_TASK) == 0 ||
           place_self(self, 1U << cpu, BH_PROCESS_PRIORITY_BACKGROUND) == 0) &&
          bharat_runtime_now_ns(&start) == 0;
-    while (ok && now < start + VISIT_NS) {
-      for (uint32_t i = 0; i < 16U && ok; ++i) ok = bh_compute_checksum() == expected;
+    for (uint32_t round = 0; ok && (round < VISIT_ROUNDS || now < start + VISIT_NS); ++round) {
+      /* Longer than a timer tick, or none might ever interrupt the computation */
+      for (uint32_t i = 0; i < 64U && ok; ++i) ok = bh_compute_checksum() == expected;
       ok = ok && bharat_runtime_now_ns(&now) == 0;
     }
   }

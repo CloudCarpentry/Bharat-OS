@@ -1,6 +1,65 @@
+#include "../cpu_start.h"
+
 .section .text.boot
 .global _start
 _start:
+#ifdef BHARAT_ARM32_PMSAV8R
+    /* An ARMv8-R CPU starts in hypervisor mode, without firmware or a device tree. The
+     * kernel runs in supervisor mode; give it the hardware and leave for good. */
+    cpsid aif
+    mrs r0, cpsr
+    and r0, r0, #0x1F
+    cmp r0, #0x1A                 /* hypervisor mode */
+    bne 1f
+.arch_extension virt
+    mov r0, #0
+    mcr p15, 4, r0, c1, c1, 0     /* HCR: trap nothing */
+    mcr p15, 4, r0, c1, c1, 2     /* HCPTR */
+    mcr p15, 4, r0, c1, c1, 3     /* HSTR */
+    mcr p15, 4, r0, c2, c0, 0     /* VSCTLR: supervisor mode uses an MPU */
+    mcrr p15, 4, r0, r0, c14      /* CNTVOFF */
+    mrc p15, 0, r0, c0, c0, 0
+    mcr p15, 4, r0, c0, c0, 0     /* VPIDR = MIDR */
+    mrc p15, 0, r0, c0, c0, 5
+    mcr p15, 4, r0, c0, c0, 5     /* VMPIDR = MPIDR */
+    mov r0, #3
+    mcr p15, 4, r0, c14, c1, 0    /* CNTHCTL: the physical timer */
+    mov r0, #0xF
+    mcr p15, 4, r0, c12, c9, 5    /* ICC_HSRE: the interrupt registers */
+    isb
+    ldr r0, =1f
+    msr elr_hyp, r0
+    mov r0, #0xD3                 /* supervisor mode, interrupts off */
+    msr spsr_hyp, r0
+    eret
+1:
+    mov r8, #0
+    mrc p15, 0, r1, c0, c0, 5     /* MPIDR */
+    ands r1, r1, #0xFF
+    beq arm32_boot_cpu
+
+    /* The boot CPU starts the others through their mailbox (see boot_mailbox.c). */
+.global _secondary_trampoline
+_secondary_trampoline:
+    ldr r9, =g_arm32_mailbox
+    add r9, r9, r1, lsl #BH_AP_MAILBOX_SHIFT
+2:
+    wfe
+    ldr r0, [r9, #BH_AP_STACK_TOP]
+    cmp r0, #0
+    beq 2b
+    dmb
+    ldr r1, [r9, #BH_AP_CPU_LOCAL]
+    mcr p15, 0, r1, c13, c0, 4    /* TPIDRPRW */
+    mov sp, r0
+    bl arm32_invalidate_l1_dcache
+    bl arm32_secondary_start
+3:
+    wfi
+    b 3b
+
+arm32_boot_cpu:
+#else
     /* Preserve device tree pointer passed in r2 by bootloader/QEMU */
     mov r8, r2
 
@@ -21,6 +80,7 @@ _start:
 1:
     wfine
     bne 1b
+#endif
 
     ldr sp, =stack_top
 

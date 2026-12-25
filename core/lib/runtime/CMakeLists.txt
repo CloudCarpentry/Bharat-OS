@@ -10,6 +10,7 @@ target_include_directories(bharat_crt0 PUBLIC
     ${CMAKE_SOURCE_DIR}/interface/include
 )
 target_link_libraries(bharat_crt0 PUBLIC bharat_freestanding bharat_syscall)
+bharat_configure_userspace_library(bharat_crt0)
 
 # Entry point of position-independent programs (bharat_configure_userspace_binary)
 add_library(bharat_pie_start OBJECT src/pie_start.c)

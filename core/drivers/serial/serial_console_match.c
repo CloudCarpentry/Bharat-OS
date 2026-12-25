@@ -26,6 +26,10 @@
 #include "dw_apb_uart/dw_apb_uart.h"
 #endif
 
+#if BHARAT_ENABLE_DRIVER_SERIAL_CMSDK
+#include "cmsdk_uart/cmsdk_uart.h"
+#endif
+
 
 static uart_device_t g_boot_uart_device;
 
@@ -54,6 +58,12 @@ uart_device_t *serial_driver_match_boot_console(const platform_device_profile_t 
     const char *name = desc->driver_name;
     if (!name) return NULL;
 
+#if BHARAT_ENABLE_DRIVER_SERIAL_CMSDK
+    if (str_eq(name, "cmsdk_uart")) {
+        g_boot_uart_device.ops = &uart_cmsdk_ops;
+        return &g_boot_uart_device;
+    }
+#endif
 #if BHARAT_ENABLE_DRIVER_SERIAL_NS16550
     if (str_eq(name, "ns16550")) {
         g_boot_uart_device.ops = &uart_ns16550_ops;

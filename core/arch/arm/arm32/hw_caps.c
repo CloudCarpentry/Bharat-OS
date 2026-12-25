@@ -5,8 +5,11 @@ void arch_discover_hw_caps(void) {
     hal_hw_caps_t caps = {0};
 
     // ARM32 typical capabilities
-    caps.has_mmu = true;
-    caps.has_mpu = false; // Effective target selects MMU-Lite
+#if defined(BHARAT_ARM32_PMSAV8R)
+    caps.has_mpu = true;
+#else
+    caps.has_mmu = true; // Effective target selects MMU-Lite
+#endif
     caps.has_iommu = false;
     caps.has_dma_coherent = false;
     caps.has_cache_maintenance = true;
