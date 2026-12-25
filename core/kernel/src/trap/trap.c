@@ -25,6 +25,7 @@ int sys_fault_domain_attach(uint64_t domain, uint64_t tid);
 #include "arch/arch_ext_state.h"
 #include "arch/arch_caps.h"
 #include "trap_api.h"
+#include "trap/syscall_context.h"
 
 #include <stddef.h>
 #include <stdbool.h>
@@ -127,7 +128,9 @@ int trap_dispatch(trap_frame_t *frame, const trap_info_t *info) {
       info->trap_class == TRAP_CLASS_TIMER || info->trap_class == TRAP_CLASS_IPI) {
     return trap_dispatch_class(frame, info);
   }
-  if (sched_begin_kernel_work() != K_OK) {
+  kstatus_t begun = info->trap_class == TRAP_CLASS_SYSCALL ? bh_syscall_begin_kernel_work(frame)
+                                                           : sched_begin_kernel_work();
+  if (begun != K_OK) {
     /* The fault can only be handled at home, which does not answer */
     return (int)thread_raise_fault(sched_current_thread(), THREAD_FAULT_SEGV);
   }
@@ -191,7 +194,8 @@ static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
         }
     }
 
-    if (current && current->process_id != 0) {
+    /* Only the home CPU may change the page tables; bh_copy_to_user() asked it if needed */
+    if (current && current->process_id != 0 && !sched_kernel_work_is_away()) {
       int rc = vmm_handle_cow_fault(trap_current_aspace(), info->fault_addr);
       if (rc == 0) {
           return 0;

@@ -38,7 +38,7 @@ Silence has one effect: nothing new starts to depend on that CPU. When it answer
 | Moving or queueing a thread there, visiting it | Refused with `K_ERR_DEV_OFFLINE` |
 | Load balancing | Skips the CPU |
 | Sharing, fetching or revoking a capability | Fails at once with `K_ERR_TIMEOUT` |
-| System call of a program whose home it is | Returns `BH_ERR_TRY_AGAIN`; nothing was done |
+| System call of a program whose home it is | Returns `BH_ERR_TRY_AGAIN`; nothing was done. Doing nothing, yielding, sleeping and reading the clock still work. |
 | Fault of such a program | Ends the thread, because only its home could handle the fault |
 
 ## 3. Outcomes

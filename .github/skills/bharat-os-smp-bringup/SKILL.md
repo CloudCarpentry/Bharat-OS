@@ -79,7 +79,7 @@ On RISC-V, `Boot HART ID` in the OpenSBI banner differs from boot to boot. The b
 - Secondary CPUs wait for `bh_smp_release_secondary_cpus()` before scheduling, so single-CPU boot code never runs beside them.
 - `hal_send_ipi_payload()` takes a CPU number, not a mask. Submit the command first, then send the interrupt.
 - A CPU must not free a terminated thread it may still be running. `sched_switch_to()` retires it, a later scheduler pass frees the entity, and the home CPU frees the slot and stack.
-- Move a thread only through `sched_migrate_task()` or `sched_set_affinity()`. A program's thread leaves its home CPU only while it was interrupted outside the kernel, and `sched_begin_kernel_work()` takes it home before any trap is handled. New trap or system call entry code must do the same. Do not lift that check to make a test pass.
+- Move a thread only through `sched_migrate_task()` or `sched_set_affinity()`. A program's thread leaves its home CPU only while it was interrupted outside the kernel, and `sched_begin_kernel_work()` takes it home before a trap is handled. The only exceptions are the system calls in `native_runs_on_any_cpu()`. New trap or system call entry code must do the same (`bh_syscall_begin_kernel_work()`). Do not lift that check to make a test pass.
 - After `arch_context_switch()` returns, the CPU and the previous thread may differ from before the call. Read them again.
 - Never clear `current_thread` to end a thread. That skips the address-space bookkeeping.
 - Start the tick only after boot no longer depends on the boot context, because that context runs as the idle thread.

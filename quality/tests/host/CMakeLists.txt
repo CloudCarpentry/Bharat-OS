@@ -83,6 +83,27 @@ target_compile_options(test_user_range PRIVATE -UNDEBUG)
 add_test(NAME host_test_user_range COMMAND test_user_range)
 set_tests_properties(host_test_user_range PROPERTIES LABELS "mm;security")
 
+# Both use a small part of their kernel file. The linker drops the rest with its references.
+add_executable(test_syscall_cpu
+    syscall/test_syscall_cpu.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_gate.c
+    ${CMAKE_SOURCE_DIR}/core/personalities/native/native_syscall.c
+)
+add_executable(test_time_get
+    syscall/test_time_get.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/personality/native/native_syscall_handlers.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
+)
+foreach(syscall_test test_syscall_cpu test_time_get)
+    target_include_directories(${syscall_test} PRIVATE ${TLB_HOST_INCLUDES}
+        ${CMAKE_BINARY_DIR}/generated)
+    target_compile_definitions(${syscall_test} PRIVATE BHARAT_HOST_TEST=1)
+    target_compile_options(${syscall_test} PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+    target_link_options(${syscall_test} PRIVATE -Wl,--gc-sections)
+    add_test(NAME host_${syscall_test} COMMAND ${syscall_test})
+    set_tests_properties(host_${syscall_test} PROPERTIES LABELS "syscall;sched")
+endforeach()
+
 add_executable(test_tlb_shootdown_contract
     test_tlb_shootdown_contract.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/tlb/tlb_shootdown.c

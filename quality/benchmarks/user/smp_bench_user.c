@@ -12,7 +12,7 @@
 /*
  * Benchmark builds only. Measures system calls and IPC of a program whose home CPU is the
  * one that init launched it on. "away" means that it computes on another CPU, so that
- * every system call first takes it home. Reading the clock is a system call itself, so
+ * every system call that uses something of its home first takes it there. Reading the clock is a system call itself, so
  * operations are measured in batches.
  */
 #define BATCHES 21U
@@ -23,6 +23,14 @@ static uint64_t g_samples[BATCHES];
 typedef bool (*bench_step_t)(void);
 
 static bool nop(void) { return bharat_syscall(BH_SYS_NOP, 0, 0, 0, 0, 0, 0) == 0; }
+
+static bool read_clock(void) {
+    uint64_t now = 0;
+    return bharat_runtime_now_ns(&now) == 0;
+}
+
+/* The home CPU refuses it, because there is no such capability. */
+static bool use_capability(void) { return bharat_syscall(BH_SYS_THREAD_DESTROY, 0, 0, 0, 0, 0, 0) != 0; }
 
 static bool compute(void) {
     static uint64_t first;
@@ -117,12 +125,16 @@ int32_t run_benchmark(void) {
     if (!compute_on(home)) return 20;
     if (!measure("compute.at_home", home, compute, 40U)) return 21;
     if (!measure("syscall.at_home", home, nop, 200U)) return 22;
+    if (!measure("clock.at_home", home, read_clock, 200U)) return 31;
+    if (!measure("capability_call.at_home", home, use_capability, 200U)) return 32;
     if (!measure("ipc_round_trip.at_home", home, ask, 20U)) return 23;
     if (!measure("ipc_with_capability.at_home", home, look_up, 20U)) return 24;
     if ((online & (1U << away)) != 0U) {
         if (!compute_on(away)) return 25;
         if (!measure("compute.away", home, compute, 40U)) return 26;
-        if (!measure("syscall.away", home, nop, 50U)) return 27;
+        if (!measure("syscall.away", home, nop, 200U)) return 27;
+        if (!measure("clock.away", home, read_clock, 200U)) return 33;
+        if (!measure("capability_call.away", home, use_capability, 50U)) return 34;
         if (!measure("ipc_round_trip.away", home, ask, 20U)) return 28;
         if (!compute_on(home)) return 29;
     }

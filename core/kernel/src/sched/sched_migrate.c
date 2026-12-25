@@ -323,6 +323,24 @@ kstatus_t sched_begin_kernel_work(void) {
   return sched_go_to_kernel_cpu(thread);
 }
 
+void sched_begin_kernel_work_here(void) {
+  bh_thread_t *thread = sched_current_thread();
+  if (!thread || !sched_is_program(thread)) {
+    return;
+  }
+  /* A switch in between would find it bound to the CPU of its last kernel work. */
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  thread->kernel_cpu = sched_current_core_or_panic();
+  thread->kernel_work = true;
+  hal_irq_restore(irq_state);
+}
+
+bool sched_kernel_work_is_away(void) {
+  const bh_thread_t *thread = sched_current_thread();
+  return thread && sched_is_program(thread) && thread->kernel_work && !thread->visiting &&
+         sched_current_core_or_panic() != thread->home_core_id;
+}
+
 kstatus_t sched_visit_cpu(uint32_t cpu) {
   bh_thread_t *thread = sched_current_thread();
   if (!thread || !sched_is_program(thread) || !thread->kernel_work) {
