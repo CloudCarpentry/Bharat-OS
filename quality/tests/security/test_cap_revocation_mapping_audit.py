@@ -12,6 +12,13 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 
+# The production sources call kernel functions that no scenario reaches. The ELF
+# linker drops those callers. The Windows linker resolves symbols before it drops
+# code, so it must be told to continue; a call to a missing function then crashes,
+# which run_case reports as a failure.
+UNUSED_CODE_LINK_FLAGS = (["-Wl,/opt:ref", "-Wl,/force:unresolved"] if os.name == "nt"
+                          else ["-Wl,--gc-sections"])
+
 
 class MappingCompletionGap(AssertionError):
     """Only the explicit unsafe-observation exit code is an expected failure."""
@@ -34,7 +41,7 @@ def audit_binary(tmp_path_factory):
                "core/kernel/src/mm/dma/dma.c", "core/kernel/src/mm/dma/dma_grant.c"]
     command = [os.environ.get("CC", "clang"), "-std=c11", "-g", "-O0",
                "-DBHARAT_HOST_TEST=1", "-ffunction-sections", "-fdata-sections",
-               "-Wl,--gc-sections", "-o", str(output)]
+               *UNUSED_CODE_LINK_FLAGS, "-o", str(output)]
     command += [f"-I{ROOT / path}" for path in includes]
     command += [str(ROOT / path) for path in sources]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
