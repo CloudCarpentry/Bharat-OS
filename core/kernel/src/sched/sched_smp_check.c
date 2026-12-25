@@ -3,6 +3,7 @@
 #include "hal/hal_boot.h"
 #include "hal/hal_ipi.h"
 #include "console/console_core.h"
+#include "capability/cap_smp_check.h"
 #include "mm/tlb_smp_check.h"
 
 /*
@@ -18,6 +19,7 @@ static uint32_t g_ping_mask; /* a HAL_IPI_NOP was handled */
 static uint32_t g_exit_mask; /* threads created here exited here and next door */
 static uint32_t g_move_mask; /* threads created here moved through every CPU */
 static uint32_t g_tlb_mask;  /* never used a mapping that another CPU removed */
+static uint32_t g_cap_mask;  /* shared capabilities, and none outlived a revoke */
 static uint32_t g_move_laps[MAX_SUPPORTED_CORES];
 static uint32_t g_move_errors;
 static uint32_t g_exit_runs[MAX_SUPPORTED_CORES];
@@ -176,6 +178,12 @@ static void check_tlb(uint32_t core, uint32_t online) {
   }
 }
 
+static void check_cap(uint32_t core, uint32_t online) {
+  if (cap_smp_check_run(core, online)) {
+    __atomic_fetch_or(&g_cap_mask, 1U << core, __ATOMIC_RELEASE);
+  }
+}
+
 static void print_mask(const char *name, uint32_t mask) {
   static const char hex[] = "0123456789ABCDEF";
   char line[48];
@@ -205,6 +213,7 @@ void sched_smp_check_run(uint32_t core) {
     check_exit(core, online);
     check_move(core);
     check_tlb(core, online);
+    check_cap(core, online);
     return;
   }
 
@@ -229,4 +238,8 @@ void sched_smp_check_run(uint32_t core) {
   check_tlb(core, online);
   (void)wait_for_mask(&g_tlb_mask, expected);
   print_mask("SMP_TLB_MASK: ", __atomic_load_n(&g_tlb_mask, __ATOMIC_ACQUIRE));
+
+  check_cap(core, online);
+  (void)wait_for_mask(&g_cap_mask, expected);
+  print_mask("SMP_CAP_MASK: ", __atomic_load_n(&g_cap_mask, __ATOMIC_ACQUIRE));
 }

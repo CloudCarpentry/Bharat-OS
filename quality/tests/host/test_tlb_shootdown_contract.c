@@ -62,10 +62,6 @@ arch_caps_t arch_get_caps(void) {
 
 const hal_tlb_caps_t *hal_tlb_caps(void) { return NULL; }
 int tlb_invalidate_local(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind) { return 0; }
-void cap_handle_delegate_req(uint64_t p, uint32_t s) {}
-void cap_handle_delegate_ack(uint64_t p) {}
-void cap_handle_revoke_req(uint64_t p, uint32_t s) {}
-void cap_handle_revoke_ack(uint64_t p) {}
 int urpc_bootstrap_recv(int c, uint64_t *m) { return -1; }
 
 // tlb_pending mocks

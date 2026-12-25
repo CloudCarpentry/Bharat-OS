@@ -255,6 +255,9 @@ typedef struct __attribute__((aligned(16))) capability_entry_new {
     // Distributed consistency fields
     cap_instance_id_t instance_id;
     uint64_t revocation_epoch;
+
+    uint32_t remote_child_cores; /* CPUs that may hold a direct child */
+    uint32_t remote_depth;       /* CPU boundaries between this entry and its root */
 } capability_entry_new_t;
 
 typedef enum {
@@ -433,11 +436,8 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *locator,
 
 int cap_table_revoke(capability_table_t* table, uint32_t cap_id);
 
-void cap_handle_delegate_req(uint64_t payload, uint32_t source_core);
-void cap_handle_delegate_ack(uint64_t payload);
-void cap_handle_revoke_req(uint64_t payload, uint32_t source_core);
-void cap_handle_revoke_ack(uint64_t payload);
-void cap_handle_tx_req(uint64_t payload, uint32_t source_core);
-void cap_handle_tx_ack(uint64_t payload);
+/* Lets other CPUs share capabilities with the calling CPU. Call once per CPU, after
+ * its scheduler tick has started. */
+kstatus_t cap_remote_cpu_online(void);
 
 #endif // BHARAT_CAPABILITY_H

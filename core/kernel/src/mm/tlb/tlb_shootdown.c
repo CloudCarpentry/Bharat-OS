@@ -188,10 +188,6 @@ void tlb_send_completion(uint32_t request_id, uint32_t origin_cpu, uint32_t stat
         hal_ipi_send(origin_cpu, HAL_IPI_TLB_SHOOTDOWN);
     }
 }
-extern void cap_handle_delegate_req(uint64_t payload, uint32_t source_core);
-extern void cap_handle_delegate_ack(uint64_t payload);
-extern void cap_handle_revoke_req(uint64_t payload, uint32_t source_core);
-extern void cap_handle_revoke_ack(uint64_t payload);
 
 static kstatus_t tlb_send_via_transport(uint32_t core, const bharat_monitor_v1_TlbInvalidateReq_t* req, uint64_t reqid) {
     bharat_transport_t* t = transport_for_core(core);
@@ -639,27 +635,5 @@ void vmm_process_urpc_messages(void) {
         spin_lock(&mailbox->lock);
         mailbox->valid = 0;
         spin_unlock(&mailbox->lock);
-    }
-
-    // Process capability delegations from URPC bootstrap ring
-    for (int c = 0; c < MAX_CPUS; c++) {
-        if (c == (int)current_core) continue;
-        uint64_t raw_msg;
-        int limit = 10;
-        while (limit-- > 0 && urpc_bootstrap_recv(c, &raw_msg) == K_OK) {
-            urpc_msg_type_t type;
-            uint64_t payload;
-            urpc_unpack_msg(raw_msg, &type, &payload);
-
-            if (type == URPC_CAP_DELEGATE_REQ) {
-                cap_handle_delegate_req(payload, (uint32_t)c);
-            } else if (type == URPC_CAP_DELEGATE_ACK) {
-                cap_handle_delegate_ack(payload);
-            } else if (type == URPC_CAP_REVOKE) {
-                cap_handle_revoke_req(payload, (uint32_t)c);
-            } else if (type == URPC_CAP_REVOKE_ACK) {
-                cap_handle_revoke_ack(payload);
-            }
-        }
     }
 }

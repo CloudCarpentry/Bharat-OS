@@ -6,7 +6,6 @@
 #include "cap_policy.h"
 #include <bharat/cpu_local.h>
 #include "kernel_safety.h"
-#include "bharat/urpc.h"
 #include "hal/hal.h"
 #include "hal/hal_timer.h"
 #include "lib/base/string.h"
@@ -42,104 +41,31 @@ extern bh_cap_cspace_registry_entry_t g_cap_cspace_registry[MAX_CPUS][BH_CAP_CSP
 extern capability_table_t g_cap_bootstrap_cspaces[MAX_CPUS];
 extern bool g_cap_bootstrap_cspaces_used[MAX_CPUS];
 
-#define BH_CAP_TX_PER_CORE 16U
+/* A capability may be shared onwards across at most this many CPU boundaries, which
+ * bounds the stack a revoke needs to follow it. */
+#define BH_CAP_MAX_REMOTE_DEPTH 16U
 
-typedef enum {
-    BH_CAP_TX_FREE = 0,
-    BH_CAP_TX_PREPARED = 1,
-    BH_CAP_TX_PUBLISHED = 2,
-    BH_CAP_TX_COMMITTED = 3,
-    BH_CAP_TX_ABORTED = 4,
-} bh_cap_tx_state_t;
+/* Every parent/child/sibling list links entries of one owner core only. A child on
+ * another CPU records its parent, and the parent's entry records that CPU in
+ * remote_child_cores. The cap_tree_* calls therefore run on the owner core. */
+bool cap_locator_same(const bh_cap_locator_t *a, const bh_cap_locator_t *b);
+/* Stops new lookups of root and of everything derived from it on this CPU. */
+void cap_tree_mark_revoking(const bh_cap_locator_t *root);
+/* Frees that subtree, children first. K_ERR_BUSY if an entry is still pinned; the
+ * call may be repeated. */
+kstatus_t cap_tree_free(const bh_cap_locator_t *root);
+/* Takes an entry out of its parent's list of children. */
+void cap_tree_unlink(const bh_cap_locator_t *node);
 
-typedef enum {
-    BH_CAP_TX_OP_NONE = 0,
-    BH_CAP_TX_OP_DELEGATE = 1,
-    BH_CAP_TX_OP_REVOKE = 2,
-    BH_CAP_TX_OP_ROLLBACK = 3,
-    BH_CAP_TX_OP_REVOKE_PREPARE = 4,
-    BH_CAP_TX_OP_REVOKE_COMMIT = 5,
-} bh_cap_tx_op_t;
-
-typedef struct {
-    atomic_t state;                  // bh_cap_tx_state_t
-    uint32_t generation;             // monotonically increasing per slot
-    uint32_t op;                     // bh_cap_tx_op_t
-    bh_cap_locator_t src;            // source capability locator
-    bh_cap_locator_t dst;            // destination capability locator
-    bh_cap_locator_t target;         // target locator for revoke
-    uint64_t revocation_epoch;
-    uint32_t type;                   // cap_type_t
-    cap_rights_mask_t requested_rights;
-    uint64_t object_ref;
-    uint32_t flags;
-    uint32_t owner_core;
-    cap_instance_id_t instance_id;
-    bh_cap_locator_t src_first_child;
-    uint32_t target_mask;            // bitmask of cores expected to acknowledge
-    uint32_t ack_mask;               // bitmask of cores that acknowledged
-    int32_t result;                  // transaction result / error code
-
-    // Remote allocation results populated by destination core:
-    uint32_t remote_cap_id;
-    uint32_t remote_dst_slot;
-    uint32_t remote_dst_gen;
-} bh_cap_tx_entry_t;
-
-extern bh_cap_tx_entry_t g_cap_tx_table[MAX_CPUS][BH_CAP_TX_PER_CORE];
-extern spinlock_t g_cap_tx_lock[MAX_CPUS];
-
-/*
- * Pack request/ack payloads strictly within the 56-bit uRPC payload mask
- * (bits 0..55; bits 56..63 are reserved by urpc_pack_msg for msg_type).
- *
- * Request layout (54 bits):
- *   bits 46..53 : origin_core (8 bits)
- *   bits 40..45 : slot        (6 bits)
- *   bits 8..39  : generation  (32 bits)
- *   bits 0..7   : op          (8 bits)
- *
- * Ack layout (54 bits):
- *   bits 49..53 : origin_core    (5 bits, MAX_CPUS <= 32)
- *   bits 45..48 : slot           (4 bits, BH_CAP_TX_PER_CORE == 16)
- *   bits 13..44 : generation     (32 bits)
- *   bits 8..12  : responder_core (5 bits, MAX_CPUS <= 32)
- *   bits 0..7   : status         (8 bits, signed)
- */
-static inline uint64_t cap_tx_pack_req(uint8_t origin_core, uint8_t slot, uint32_t generation, uint8_t op) {
-    return (((uint64_t)origin_core & 0xFFULL) << 46) |
-           (((uint64_t)slot & 0x3FULL) << 40) |
-           (((uint64_t)generation & 0xFFFFFFFFULL) << 8) |
-           ((uint64_t)op & 0xFFULL);
-}
-
-static inline void cap_tx_unpack_req(uint64_t payload, uint8_t *origin_core, uint8_t *slot, uint32_t *generation, uint8_t *op) {
-    if (origin_core) *origin_core = (uint8_t)((payload >> 46) & 0xFFULL);
-    if (slot)        *slot        = (uint8_t)((payload >> 40) & 0x3FULL);
-    if (generation)  *generation  = (uint32_t)((payload >> 8) & 0xFFFFFFFFULL);
-    if (op)          *op          = (uint8_t)(payload & 0xFFULL);
-}
-
-static inline uint64_t cap_tx_pack_ack(uint8_t origin_core, uint8_t slot, uint32_t generation, uint8_t responder_core, int8_t status) {
-    return (((uint64_t)origin_core & 0x1FULL) << 49) |
-           (((uint64_t)slot & 0x0FULL) << 45) |
-           (((uint64_t)generation & 0xFFFFFFFFULL) << 13) |
-           (((uint64_t)responder_core & 0x1FULL) << 8) |
-           ((uint64_t)(uint8_t)status);
-}
-
-static inline void cap_tx_unpack_ack(uint64_t payload, uint8_t *origin_core, uint8_t *slot, uint32_t *generation, uint8_t *responder_core, int8_t *status) {
-    if (origin_core)    *origin_core    = (uint8_t)((payload >> 49) & 0x1FULL);
-    if (slot)           *slot           = (uint8_t)((payload >> 45) & 0x0FULL);
-    if (generation)     *generation     = (uint32_t)((payload >> 13) & 0xFFFFFFFFULL);
-    if (responder_core) *responder_core = (uint8_t)((payload >> 8) & 0x1FULL);
-    if (status)         *status         = (int8_t)(payload & 0xFFULL);
-}
-
-bh_cap_tx_entry_t *cap_tx_alloc(uint32_t origin_core, uint32_t op, uint8_t *out_slot);
-void cap_tx_release(uint32_t origin_core, uint8_t slot);
-void cap_handle_tx_req(uint64_t payload, uint32_t source_core);
-void cap_handle_tx_ack(uint64_t payload);
+/* The other CPUs' part of a delegation or a revoke, over the kernel message fabric.
+ * The caller must own the table and hold no lock: both calls wait for replies. */
+kstatus_t cap_remote_install(const capability_entry_t *source,
+                             const bh_cap_locator_t *parent,
+                             const capability_table_t *dst,
+                             cap_rights_mask_t rights, uint32_t *out_cap_id);
+kstatus_t cap_remote_revoke(const bh_cap_locator_t *root);
+bool cap_remote_cpu_ready(uint32_t core);
+bool cap_type_can_cross_cores(cap_type_t type);
 
 /* Weak hooks for endpoint capability reference tracking when linked with IPC */
 int ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref);

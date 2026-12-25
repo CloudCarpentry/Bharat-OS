@@ -37,6 +37,12 @@ def audit_binary(tmp_path_factory):
     sources = ["quality/tests/security/cap_revocation_mapping_audit.c",
                "core/kernel/src/cap/cap_cspace.c", "core/kernel/src/cap/cap_dispatch.c",
                "core/kernel/src/cap/cap_revoke.c", "core/kernel/src/cap/cap_policy.c",
+               "core/kernel/src/cap/cap_remote.c",
+               "core/kernel/src/ipc/fabric/mk_mpsc_ring.c",
+               "core/kernel/src/ipc/fabric/mk_endpoint.c",
+               "core/kernel/src/ipc/fabric/mk_transaction.c",
+               "core/kernel/src/ipc/fabric/mk_replay.c",
+               "core/kernel/src/ipc/fabric/mk_fabric.c",
                "core/kernel/src/ds/bh_id_allocator.c", "core/kernel/src/mm/vmm.c",
                "core/kernel/src/mm/dma/dma.c", "core/kernel/src/mm/dma/dma_grant.c"]
     command = [os.environ.get("CC", "clang"), "-std=c11", "-g", "-O0",

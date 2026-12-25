@@ -7,6 +7,7 @@
 #include <string.h>
 #include "ipc_endpoint.h"
 #include "../../../core/kernel/src/cap/cap_internal.h"
+#include "ipc/mk_proto.h"
 #include "time/ktime.h"
 
 static uint32_t test_core;
@@ -80,12 +81,10 @@ bh_thread_t *sched_wait_queue_dequeue(wait_queue_t *queue) {
         }
         return NULL;
 }
-urpc_channel_state_t urpc_channel_get_state(uint32_t core) {
-        (void)core; return URPC_CHANNEL_CLOSED;
-}
-int urpc_bootstrap_send(uint32_t core, uint64_t payload) {
-        (void)core; (void)payload;
-        assert(!"owner-local transfer unexpectedly used remote delegation");
+uint64_t hal_timer_monotonic_ticks(void) { return test_ticks; }
+int mk_dispatch_legacy_adapter(const bh_mk_wire_message_t *message) {
+        (void)message;
+        assert(!"owner-local transfer unexpectedly used the message fabric");
         return -1;
 }
 bh_kdeadline_t bh_deadline_after_ns(uint64_t duration) { return test_ticks + duration; }

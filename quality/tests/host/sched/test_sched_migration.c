@@ -64,6 +64,7 @@ void cap_table_destroy(capability_table_t *t) { (void)t; }
 int cap_table_revoke(capability_table_t *t, uint32_t id) { (void)t; (void)id; return 0; }
 const personality_ops_t *personality_get_current_ops(void) { return NULL; }
 void ipc_async_check_timeouts(uint64_t now) { (void)now; }
+kstatus_t bh_mk_drain_local(uint32_t budget) { (void)budget; return K_OK; }
 void sched_process_pending_ai_suggestions(void) {}
 void deg_block_member(struct bh_thread *t, uint32_t reason) { (void)t; (void)reason; }
 bool cpu_partition_allows_class(uint32_t cpu, bharat_sched_class_mask_t mask) { (void)cpu; (void)mask; return true; }

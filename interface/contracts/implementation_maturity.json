@@ -71,13 +71,19 @@
       "id": "urpc.bootstrap_channel",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/urpc/urpc_bootstrap.c", "core/kernel/src/urpc/urpc_channel.c"],
-      "evidence": "Send writes tx_ring and receive reads rx_ring, which nothing fills, so no message arrives. No production code binds a channel, so capability delegation and revocation never address a remote core."
+      "evidence": "Send writes tx_ring and receive reads rx_ring, which nothing fills, so no message arrives. No production code binds a channel. Capabilities no longer use it; IOMMU invalidation and the VM monitor still do."
     },
     {
       "id": "urpc.mk_fabric",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/ipc/fabric/mk_fabric.c"],
-      "evidence": "Rings, lanes and dispatch pass host tests. No production code calls bh_mk_drain_local on a receiving core."
+      "evidence": "Rings, lanes and dispatch pass host tests. On ARM64 every CPU drains it at reschedule and on its tick, with an interrupt as the doorbell. Capability requests are the only production traffic. Error replies complete a fabric transaction as if it had succeeded, so callers must carry the status in the payload."
+    },
+    {
+      "id": "cap.cross_core_revocation",
+      "maturity": "PARTIAL",
+      "sources": ["core/kernel/src/cap/cap_remote.c", "core/kernel/src/cap/cap_revoke.c"],
+      "evidence": "On ARM64 memory and endpoint capabilities are shared with other CPUs, and a revoke reaches every copy, including copies passed on (SMP_CAP_MASK in arm64_desktop_smp_headless; host_test_capability_ownership covers late answers, overlapping revokes and pinned copies). No user path shares across CPUs yet. Other architectures have no tick on a second CPU, so sharing is refused there. A revoke does not remove mappings or DMA access already made through the capability."
     },
     {
       "id": "mm.tlb_shootdown",
@@ -89,7 +95,7 @@
       "id": "sched.per_core",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/sched"],
-      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs only on ARM64, on every CPU, and preempts user threads there. First placement of a thread on another CPU works on ARM64, and threads exit or are terminated there safely (SMP_EXIT_MASK in arm64_desktop_smp_headless). Kernel code is not preemptible. Every other architecture reports no tick and schedules cooperatively. Kernel threads move between CPUs on ARM64 (SMP_MOVE_MASK); host_test_sched_migration covers refused moves, slow targets, termination during a move and load balancing with the kernel sources. User threads are refused, because TLB shootdown and capability revocation do not reach other CPUs."
+      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs only on ARM64, on every CPU, and preempts user threads there. First placement of a thread on another CPU works on ARM64, and threads exit or are terminated there safely (SMP_EXIT_MASK in arm64_desktop_smp_headless). Kernel code is not preemptible. Every other architecture reports no tick and schedules cooperatively. Kernel threads move between CPUs on ARM64 (SMP_MOVE_MASK); host_test_sched_migration covers refused moves, slow targets, termination during a move and load balancing with the kernel sources. User threads are refused, because their CSpace stays with the CPU that created it and user mappings are not tested on several CPUs."
     }
   ]
 }
