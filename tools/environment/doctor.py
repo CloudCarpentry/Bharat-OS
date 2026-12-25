@@ -12,6 +12,7 @@ Exit code: 0 when every requested probe passed, 1 otherwise, 2 on usage errors.
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.util
 import json
 import platform
@@ -161,17 +162,32 @@ def selected_tools(manifest: Dict[str, Any], profiles: Iterable[str]) -> List[Di
             if wanted & set(t["profiles"]) and host in t.get("hosts", [host])]
 
 
+def package_names(tool: Dict[str, Any], manager: Optional[str]) -> List[str]:
+    return [available_name(name) for name in tool.get("packages", {}).get(manager or "", [])]
+
+
+@functools.lru_cache(maxsize=None)
+def available_name(name: str) -> str:
+    """Of "new|old", the first package this release has; the last one if none is known."""
+    *preferred, fallback = name.split("|")
+    for candidate in preferred:
+        if shutil.which("apt-cache") and subprocess.run(
+                ["apt-cache", "show", candidate], capture_output=True).returncode == 0:
+            return candidate
+    return fallback
+
+
 def packages_for(manifest: Dict[str, Any], profiles: Iterable[str], manager: str) -> List[str]:
     names: List[str] = []
     for tool in selected_tools(manifest, profiles):
         found = [tool["pip"]] if manager == "pip" and "pip" in tool else \
-            tool.get("packages", {}).get(manager, [])
+            package_names(tool, manager)
         names += [n for n in found if n not in names]
     return names
 
 
 def install_hint(tool: Dict[str, Any], manager: Optional[str]) -> str:
-    names = tool.get("packages", {}).get(manager or "", [])
+    names = package_names(tool, manager)
     if names:
         command = {"apt": "sudo apt-get install", "brew": "brew install",
                    "winget": "winget install -e --id"}[manager]

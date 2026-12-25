@@ -88,6 +88,18 @@ def test_package_lists_have_no_duplicates(manifest):
         assert names and len(names) == len(set(names))
 
 
+@pytest.mark.parametrize("known, expected", [(True, "new"), (False, "old")])
+def test_renamed_package_uses_the_name_this_release_has(monkeypatch, known, expected):
+    doctor.available_name.cache_clear()
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(doctor.subprocess, "run",
+                        lambda *args, **kwargs: subprocess.CompletedProcess(args, 0 if known else 100))
+    try:
+        assert doctor.package_names({"packages": {"apt": ["new|old", "same"]}}, "apt") == [expected, "same"]
+    finally:
+        doctor.available_name.cache_clear()
+
+
 @pytest.mark.skipif(not shutil.which("bash") or not shutil.which("apt-get"), reason="needs an apt host")
 def test_setup_dry_run_installs_exactly_the_manifest_packages(manifest):
     out = subprocess.run(["bash", str(REPO_ROOT / "tools/environment/setup.sh"), "--dry-run"],

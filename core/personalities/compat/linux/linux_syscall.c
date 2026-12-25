@@ -258,6 +258,17 @@ static bh_operation_result_t linux_sys_brk(bh_syscall_ctx_t *ctx) {
     return bh_op_result_value((long)new_brk);
 }
 
+/* Stops at the end of the string, because the next byte may not be readable. */
+static bh_status_t linux_copy_path(char *dst, const char *user_path, size_t size) {
+    for (size_t i = 0; i + 1U < size; i++) {
+        bh_status_t status = bh_copy_from_user(&dst[i], user_path + i, 1U);
+        if (status != BH_OK) return status;
+        if (dst[i] == '\0') return BH_OK;
+    }
+    dst[size - 1U] = '\0';
+    return BH_OK;
+}
+
 static bh_operation_result_t linux_do_open(bh_syscall_ctx_t *ctx, const char *pathname, int flags, int mode) {
     (void)mode;
     if (!ctx) return bh_op_result_value(-LINUX_EINVAL);
@@ -282,11 +293,10 @@ static bh_operation_result_t linux_do_open(bh_syscall_ctx_t *ctx, const char *pa
     }
 
     char path_buf[256];
-    bh_status_t s = bh_copy_from_user(path_buf, pathname, sizeof(path_buf) - 1);
+    bh_status_t s = linux_copy_path(path_buf, pathname, sizeof(path_buf));
     if (s != BH_OK) {
         return bh_op_result_value(-linux_errno_from_bh_status((kstatus_t)s));
     }
-    path_buf[sizeof(path_buf) - 1] = '\0';
 
     if (!st) return bh_op_result_value(-LINUX_EMFILE);
 
@@ -1307,9 +1317,8 @@ static bh_operation_result_t linux_sys_chdir(bh_syscall_ctx_t *ctx) {
     if (!path) return bh_op_result_value(-LINUX_EFAULT);
 
     char path_buf[256];
-    bh_status_t s = bh_copy_from_user(path_buf, path, sizeof(path_buf) - 1);
+    bh_status_t s = linux_copy_path(path_buf, path, sizeof(path_buf));
     if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
-    path_buf[sizeof(path_buf) - 1] = '\0';
 
     linux_process_state_t *st = linux_get_or_create_process_state(ctx->process);
     if (!st) return bh_op_result_value(-LINUX_ENOMEM);
@@ -1343,9 +1352,8 @@ static bh_operation_result_t linux_sys_access(bh_syscall_ctx_t *ctx) {
     if (!pathname) return bh_op_result_value(-LINUX_EFAULT);
 
     char path_buf[256];
-    bh_status_t s = bh_copy_from_user(path_buf, pathname, sizeof(path_buf) - 1);
+    bh_status_t s = linux_copy_path(path_buf, pathname, sizeof(path_buf));
     if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
-    path_buf[sizeof(path_buf) - 1] = '\0';
 
     if (strcmp(path_buf, "/") == 0 || strcmp(path_buf, "/bin") == 0 ||
         strcmp(path_buf, "/dev") == 0 || strcmp(path_buf, "/proc") == 0 ||
@@ -1429,9 +1437,8 @@ static bh_operation_result_t linux_sys_stat(bh_syscall_ctx_t *ctx) {
     if (!pathname || !statbuf) return bh_op_result_value(-LINUX_EFAULT);
 
     char path_buf[256];
-    bh_status_t s = bh_copy_from_user(path_buf, pathname, sizeof(path_buf) - 1);
+    bh_status_t s = linux_copy_path(path_buf, pathname, sizeof(path_buf));
     if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
-    path_buf[sizeof(path_buf) - 1] = '\0';
 
     struct linux_stat kst;
     if (strcmp(path_buf, "/") == 0 || strcmp(path_buf, "/bin") == 0 ||
@@ -1477,9 +1484,8 @@ static bh_operation_result_t linux_sys_readlink(bh_syscall_ctx_t *ctx) {
     if (!pathname || !buf || bufsiz == 0) return bh_op_result_value(-LINUX_EINVAL);
 
     char path_buf[256];
-    bh_status_t s = bh_copy_from_user(path_buf, pathname, sizeof(path_buf) - 1);
+    bh_status_t s = linux_copy_path(path_buf, pathname, sizeof(path_buf));
     if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
-    path_buf[sizeof(path_buf) - 1] = '\0';
 
     if (strcmp(path_buf, "/proc/self/exe") == 0) {
         const char *target = "/bin/sh";
@@ -1515,9 +1521,8 @@ static bh_operation_result_t linux_sys_execve(bh_syscall_ctx_t *ctx) {
     if (!filename) return bh_op_result_value(-LINUX_EFAULT);
 
     char path_buf[256];
-    bh_status_t s = bh_copy_from_user(path_buf, filename, sizeof(path_buf) - 1);
+    bh_status_t s = linux_copy_path(path_buf, filename, sizeof(path_buf));
     if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
-    path_buf[sizeof(path_buf) - 1] = '\0';
 
     if (strcmp(path_buf, "/bin/sh") != 0 && strcmp(path_buf, "/bin/busybox") != 0 &&
         strcmp(path_buf, "/bin/ls") != 0 && strcmp(path_buf, "/bin/echo") != 0) {

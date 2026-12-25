@@ -267,13 +267,10 @@
       "name": "host-test-valgrind",
       "displayName": "Host Environment for Valgrind",
       "description": "Build host tests configured optimally for Valgrind analysis",
-      "generator": "Ninja",
+      "inherits": "host-test",
       "binaryDir": "${sourceDir}/build/host-test-valgrind",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "BHARAT_DEVICE_PROFILE": "DATACENTER",
-        "BHARAT_TARGET_BOARD": "host",
-        "BHARAT_BUILD_HOST_TESTS": "ON",
+        "CMAKE_TEST_LAUNCHER": "valgrind;--quiet;--fair-sched=yes;--error-exitcode=99",
         "CMAKE_C_FLAGS": "-O0 -g -fno-omit-frame-pointer"
       }
     },
@@ -281,13 +278,9 @@
       "name": "host-test-asan",
       "displayName": "Host Environment with ASan/UBSan",
       "description": "Build host tests with AddressSanitizer and UndefinedBehaviorSanitizer enabled",
-      "generator": "Ninja",
+      "inherits": "host-test",
       "binaryDir": "${sourceDir}/build/host-test-asan",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "BHARAT_DEVICE_PROFILE": "DATACENTER",
-        "BHARAT_TARGET_BOARD": "host",
-        "BHARAT_BUILD_HOST_TESTS": "ON",
         "CMAKE_C_FLAGS": "-fsanitize=address,undefined -g -fno-omit-frame-pointer"
       }
     },

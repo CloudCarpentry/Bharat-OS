@@ -414,17 +414,6 @@ bh_mk_core_fabric_t *bh_mk_get_core_fabric(uint32_t core_id);
 // Legacy structures and compatibility wrappers
 // ────────────────────────────────────────────────────────
 
-typedef struct {
-    uint64_t txn_id;
-    uint32_t remote_core;
-    uint32_t msg_type;
-    mk_txn_state_t state;
-    uint64_t deadline_ticks;
-    uint32_t retry_count;
-    int completion_status;
-    uint8_t in_use;
-} mk_proto_txn_entry_t;
-
 // Conservative policy flags used by the L1 protocol layer.
 typedef enum {
     MK_PROTO_POLICY_NONE            = 0,
@@ -460,7 +449,6 @@ DEPRECATED_API int mk_proto_txn_table_init(void);
 DEPRECATED_API int mk_proto_txn_begin(uint64_t txn_id, uint32_t remote_core, uint32_t msg_type, uint64_t deadline_ticks);
 DEPRECATED_API int mk_proto_txn_complete(uint64_t txn_id, int result);
 DEPRECATED_API int mk_proto_txn_poll_timeouts(uint64_t now_ticks);
-DEPRECATED_API int mk_proto_txn_lookup(uint64_t txn_id, mk_proto_txn_entry_t *out_entry);
 
 DEPRECATED_API int mk_proto_send_tracked(mk_channel_t *channel, uint32_t msg_type,
                           void *payload, uint32_t size,

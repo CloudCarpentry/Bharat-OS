@@ -17,6 +17,7 @@ default_profiles: [build, qemu, test, abi]
 # kind: command       -> any one of `commands` on PATH satisfies the entry
 # kind: python_module -> importable by the interpreter running doctor.py
 # hosts (optional)    -> only checked on these hosts
+# apt: [new|old]      -> releases name the package differently; the first one that exists is used
 # kind: qemu_firmware -> any of `paths`, or `file` in QEMU's own data directories
 tools:
   - id: python
@@ -152,7 +153,7 @@ tools:
     min_version: "7.0"
     profiles: [qemu]
     needed_by: riscv64_desktop_headless
-    packages: {apt: [qemu-system-misc], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
+    packages: {apt: [qemu-system-riscv|qemu-system-misc], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
 
   - id: qemu-riscv32
     kind: command
@@ -160,7 +161,7 @@ tools:
     min_version: "7.0"
     profiles: [qemu]
     needed_by: riscv32_mmu_lite_headless
-    packages: {apt: [qemu-system-misc], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
+    packages: {apt: [qemu-system-riscv|qemu-system-misc], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
 
   # Debian/Ubuntu QEMU ships only the RV64 image. Without this file
   # qemu-system-riscv32 exits before the kernel runs.

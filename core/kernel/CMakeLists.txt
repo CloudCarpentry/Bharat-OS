@@ -709,6 +709,7 @@ add_executable(kernel.elf
     $<TARGET_OBJECTS:k_fs>
     $<TARGET_OBJECTS:k_monitor>
 )
+bharat_skip_with_sanitizer(kernel.elf)
 target_compile_definitions(kernel.elf PRIVATE
     BHARAT_ENABLE_FBUI=$<BOOL:${BHARAT_ENABLE_FBUI}>
 )

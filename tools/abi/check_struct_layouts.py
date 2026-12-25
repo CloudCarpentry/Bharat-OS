@@ -66,6 +66,44 @@ def preprocess(filepath):
 
     return header + '\n' + '\n'.join(lines)
 
+SCALAR_SIZES = {
+    "char": 1, "short": 2, "int": 4, "unsigned int": 4, "bool": 4, "int32_t": 4, "uint32_t": 4,
+    "int8_t": 1, "uint8_t": 1, "int16_t": 2, "uint16_t": 2, "int64_t": 8, "uint64_t": 8,
+}
+
+def type_name(typ):
+    if isinstance(typ, c_ast.TypeDecl):
+        return " ".join(typ.type.names) if isinstance(typ.type, c_ast.IdentifierType) else ""
+    if isinstance(typ, c_ast.ArrayDecl):
+        return type_name(typ.type) + f"[{typ.dim.value if hasattr(typ.dim, 'value') else '?'}]"
+    if isinstance(typ, c_ast.PtrDecl):
+        return type_name(typ.type) + "*"
+    return ""
+
+def union_fields(union, struct_name):
+    """An unnamed union keeps the ABI of its first member. The others may only
+    give new names to the same bytes, so none of them may be larger."""
+    members = [struct_fields(m.type) if isinstance(m.type, (c_ast.Struct, c_ast.Union)) and m.name is None
+               else [{"name": m.name, "type": type_name(m.type)}] for m in union.decls]
+    sizes = []
+    for fields in members:
+        unknown = [f["type"] for f in fields if f["type"] not in SCALAR_SIZES]
+        if unknown:
+            raise ValueError(f"{struct_name}: unnamed union member of type {unknown[0] or 'struct'} is not supported")
+        sizes.append(sum(SCALAR_SIZES[f["type"]] for f in fields))
+    if max(sizes) > sizes[0]:
+        raise ValueError(f"{struct_name}: a member of an unnamed union is larger than the first one")
+    return members[0]
+
+def struct_fields(struct, struct_name=""):
+    fields = []
+    for decl in struct.decls or []:
+        if decl.name is None and isinstance(decl.type, c_ast.Union):
+            fields += union_fields(decl.type, struct_name)
+        else:
+            fields.append({"name": decl.name, "type": type_name(decl.type)})
+    return fields
+
 class StructVisitor(c_ast.NodeVisitor):
     def __init__(self):
         self.structs = {}
@@ -73,30 +111,7 @@ class StructVisitor(c_ast.NodeVisitor):
     def visit_Typedef(self, node):
         if isinstance(node.type.type, c_ast.Struct):
             struct_name = node.name
-            fields = []
-            if node.type.type.decls:
-                for decl in node.type.type.decls:
-                    field_name = decl.name
-                    # Extract type string
-                    typ = decl.type
-                    type_str = ""
-
-                    if isinstance(typ, c_ast.TypeDecl):
-                        if isinstance(typ.type, c_ast.IdentifierType):
-                            type_str = " ".join(typ.type.names)
-                    elif isinstance(typ, c_ast.ArrayDecl):
-                        if isinstance(typ.type, c_ast.TypeDecl):
-                            if isinstance(typ.type.type, c_ast.IdentifierType):
-                                type_str = " ".join(typ.type.type.names)
-                        type_str += f"[{typ.dim.value if hasattr(typ.dim, 'value') else '?'}]"
-                    elif isinstance(typ, c_ast.PtrDecl):
-                        if isinstance(typ.type, c_ast.TypeDecl):
-                            if isinstance(typ.type.type, c_ast.IdentifierType):
-                                type_str = " ".join(typ.type.type.names)
-                        type_str += "*"
-
-                    fields.append({"name": field_name, "type": type_str})
-
+            fields = struct_fields(node.type.type, struct_name)
             self.structs[struct_name] = {"fields": fields}
 
 def generate_struct_manifest():

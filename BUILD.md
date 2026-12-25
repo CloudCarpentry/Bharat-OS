@@ -357,7 +357,7 @@ Install:
 - `cmake`
 - `ninja-build`
 - `clang`, `lld`, `llvm` (for `llvm-objcopy`)
-- `qemu-system-x86`, `qemu-system-arm`, `qemu-system-misc`
+- `qemu-system-x86`, `qemu-system-arm`, and for RISC-V `qemu-system-riscv` (Ubuntu 26.04) or `qemu-system-misc` (Ubuntu 24.04)
 - OpenSBI firmware for the RISC-V QEMU runners
 - (optional) `openocd` for board flashing
 - (optional) `gdb-multiarch`
@@ -369,11 +369,8 @@ the runner uses it. Elsewhere, install the upstream OpenSBI ILP32 generic
 firmware into QEMU's firmware search directory.
 
 ```bash
-sudo apt update
-sudo apt install -y \
-  python3 cmake ninja-build clang lld llvm \
-  qemu-system-x86 qemu-system-arm qemu-system-misc \
-  opensbi openocd gdb-multiarch
+tools/environment/setup.sh    # installs the names that this release uses
+sudo apt install -y openocd gdb-multiarch
 ```
 
 ### macOS host

@@ -282,6 +282,10 @@ targets:
     forbidden: *common_forbidden
     timeout_seconds: 45
 
+  arm32_edge_headless:
+    description: "ARM32 MMU-Lite headless boot, optimized edge build"
+    alias_of: arm32_mmu_lite_headless
+
   arm32_rtos_mpu_headless:
     description: "ARM32 RT MPU-only headless boot (Cortex-R52)"
     required:
@@ -324,6 +328,10 @@ targets:
       - "BOOT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
+
+  riscv32_edge_headless:
+    description: "RISC-V 32 MMU-Lite headless boot, optimized edge build"
+    alias_of: riscv32_mmu_lite_headless
 
   riscv32_rtos_mpu_headless:
     description: "RISC-V 32 RT MPU-only headless boot"

@@ -4,7 +4,7 @@
 #include "fake_hal.h"
 
 static int g_handler_called = 0;
-static const bh_mk_wire_message_t *g_received_msg = NULL;
+static bh_mk_wire_message_t g_received_msg;
 
 static kstatus_t mock_handler(
     bh_mk_endpoint_handle_t source_endpoint,
@@ -13,7 +13,7 @@ static kstatus_t mock_handler(
 {
     (void)source_endpoint; (void)ctx;
     g_handler_called++;
-    g_received_msg = message;
+    g_received_msg = *message; /* the fabric reuses its buffer */
     return K_OK;
 }
 
@@ -62,10 +62,9 @@ int main(void) {
 
     // Verify handler was called and message payload received correctly
     assert(g_handler_called == 1);
-    assert(g_received_msg != NULL);
-    assert(g_received_msg->header.message_class == 12);
-    assert(g_received_msg->header.opcode == 34);
-    assert(*(uint32_t*)g_received_msg->payload == 0xDEADBEEF);
+    assert(g_received_msg.header.message_class == 12);
+    assert(g_received_msg.header.opcode == 34);
+    assert(*(uint32_t*)g_received_msg.payload == 0xDEADBEEF);
 
     printf("test_mk_dispatch PASSED\n");
     return 0;
