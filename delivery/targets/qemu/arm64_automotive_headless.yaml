@@ -10,9 +10,11 @@ execution_profile: rt
 build:
   cmake_preset: arm64-edge
   cmake_defs:
+    BHARAT_INIT_CORE_BOOTSTRAP_ONLY: ON
     BHARAT_ARCH_FAMILY: ARM64
     BHARAT_BOOT_HW_PROFILE: rtos
     BHARAT_DEVICE_PROFILE: AUTOMOTIVE_ECU
+    BHARAT_DEFAULT_INIT_PROFILE: AUTOMOTIVE
     BHARAT_PERSONALITY_PROFILE: NATIVE
     BHARAT_ENABLE_SUBSYS_AUTOMOTIVE: ON
     BHARAT_TARGET_BOARD: virt
@@ -25,7 +27,7 @@ kernel:
 
 boot:
   protocol: linux_arm64
-  artifact_format: elf
+  artifact_format: raw_bin
   dtb:
     mode: qemu_generated
     required: true
@@ -33,7 +35,10 @@ boot:
   cmdline: "boot_mode=automotive ktest=0"
 
 package:
-  transforms: []
+  transforms:
+    - type: elf_to_bin
+      input: kernel/kernel.elf
+      output: kernel/kernel.bin
 
 run:
   backend: qemu
@@ -43,7 +48,7 @@ run:
   nographic: true
   serial:
     - stdio
-  boot_artifact: kernel/kernel.elf
+  boot_artifact: kernel/kernel.bin
   extra_args:
     - "-d"
     - "guest_errors,unimp"

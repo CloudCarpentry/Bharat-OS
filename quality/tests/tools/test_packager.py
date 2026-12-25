@@ -165,3 +165,21 @@ def test_hmem_demo_target_configuration_includes_core_bootstrap() -> None:
         "x86_64_hmem_demo must include BHARAT_INIT_CORE_BOOTSTRAP_ONLY so required bootstrap modules are packaged"
     )
 
+
+def test_full_runtime_targets_build_their_bootstrap_services() -> None:
+    """A target without this option builds no namesvc, and packaging fails on a clean build."""
+    import yaml
+    repo_root = Path(__file__).resolve().parents[3]
+    contract = yaml.safe_load((repo_root / "quality/contracts/boot/headless_boot_contract.yaml").read_text())
+
+    missing = []
+    for name in contract["targets"]:
+        path = repo_root / "delivery" / "targets" / "qemu" / f"{name}.yaml"
+        if not path.exists():
+            continue
+        target = yaml.safe_load(path.read_text())
+        if (target.get("userspace") or {}).get("runtime_model", "full") != "full":
+            continue
+        if target["build"]["cmake_defs"].get("BHARAT_INIT_CORE_BOOTSTRAP_ONLY") not in ("ON", True):
+            missing.append(name)
+    assert missing == []
