@@ -3,6 +3,10 @@ project(BharatOS_Services_VmTestClient C ASM)
 
 # Program that init ends while its address space is lent to vm_manager
 add_executable(vm_test_client main.c)
+if(BHARAT_SMP_BENCHMARK)
+    target_sources(vm_test_client PRIVATE ${CMAKE_SOURCE_DIR}/quality/benchmarks/user/smp_bench_user.c)
+    target_compile_definitions(vm_test_client PRIVATE BHARAT_SMP_BENCHMARK=1)
+endif()
 target_link_libraries(vm_test_client PRIVATE bharat_user_buildopts bharat_freestanding bharat_syscall
     runtime ipc cap bharat_libnamesvc bharat_libvm)
 bharat_configure_userspace_binary(vm_test_client)

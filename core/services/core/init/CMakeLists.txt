@@ -21,6 +21,9 @@ add_executable(init
     init_vm_check.c
 )
 target_link_libraries(init PRIVATE bharat_user_buildopts bharat_freestanding bharat_syscall)
+if(BHARAT_SMP_BENCHMARK)
+    target_compile_definitions(init PRIVATE BHARAT_SMP_BENCHMARK=1)
+endif()
 if(BHARAT_INIT_CORE_BOOTSTRAP_ONLY)
     target_compile_definitions(init PRIVATE BHARAT_INIT_CORE_BOOTSTRAP_ONLY)
 endif()

@@ -1,0 +1,62 @@
+import sys
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO))
+
+from tools.bench.run_smp_bench import TARGETS, as_table, parse_output, summarize, with_cpus
+
+
+class SmpBenchTest(unittest.TestCase):
+    def test_reads_program_and_kernel_lines(self):
+        result = parse_output("boot\nSMP_BENCH: program_on_cpu0.syscall.at_home 1 2 9\r\n"
+                              "SMP_BENCH: kernel.yield 3 4 5\nSMP_BENCH: COMPLETE\n")
+        self.assertEqual(result, {"program_on_cpu0.syscall.at_home": (1, 2, 9),
+                                  "kernel.yield": (3, 4, 5)})
+
+    def test_refuses_output_that_proves_nothing(self):
+        line = "SMP_BENCH: kernel.yield 3 4 5\n"
+        for output in ("", "SMP_BENCH: COMPLETE\n", line + line,
+                       "SMP_BENCH: kernel.yield 5 4 3\n",
+                       line + "SMP_BENCH: NOT_MEASURED kernel.cap_fetch.other_cpu\n",
+                       line + "SMP_BENCH: INCOMPLETE\n",
+                       line + "SCHED: CPU 1 does not answer\n"):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                parse_output(output)
+
+    def test_refuses_programs_that_disturb_the_kernel_part(self):
+        with self.assertRaises(ValueError):
+            parse_output("SMP_BENCH: kernel.yield 3 4 5\n"
+                         "SMP_BENCH: program_on_cpu0.syscall.away 1 2 3\n")
+
+    def test_joins_boots(self):
+        boots = [{"kernel.yield": (1, 5, 9)}, {"kernel.yield": (2, 3, 20)},
+                 {"kernel.yield": (2, 4, 6)}]
+        self.assertEqual(summarize(boots)["kernel.yield"],
+                         {"min_ns": 1, "median_ns": 4, "median_of_boots_ns": [5, 3, 4],
+                          "max_ns": 20})
+        with self.assertRaises(ValueError):
+            summarize([{"kernel.yield": (1, 2, 3)}, {"kernel.clock": (1, 2, 3)}])
+
+    def test_table_marks_what_one_cpu_cannot_do(self):
+        def result(cpus, names):
+            return {"target": "t", "cpus": cpus,
+                    "operations": summarize([{name: (1000, 2000, 3000)} for name in names])}
+        table = as_table([result(1, ["a"]), {"target": "t", "cpus": 4, "operations":
+                          summarize([{"a": (1000, 2000, 3000), "b": (1000, 2500, 3000)}])}])
+        self.assertIn("| Operation (µs) | 1 CPU | 4 CPUs |", table)
+        self.assertIn("| `b` | - | 2.5 (2.5 to 2.5) |", table)
+
+    def test_sets_the_number_of_cpus(self):
+        self.assertEqual(with_cpus(["qemu", "-smp", "4", "-m", "1G"], 1),
+                         ["qemu", "-smp", "1", "-m", "1G"])
+
+    def test_targets_exist(self):
+        for name in TARGETS:
+            text = (REPO / "delivery/targets/qemu" / f"{name}.yaml").read_text()
+            self.assertIn("BHARAT_SMP_BENCHMARK: ON", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

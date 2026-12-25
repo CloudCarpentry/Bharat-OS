@@ -146,6 +146,9 @@ void sched_smp_check_ping(void);
 void sched_smp_check_run(uint32_t core);
 bh_thread_t *sched_smp_check_create_probe(void (*entry)(void), uint32_t cpu);
 bool sched_smp_check_wait_until_freed(uint64_t tid);
+#if defined(BHARAT_SMP_BENCHMARK)
+void smp_bench_start(uint32_t core);
+#endif
 #if defined(BHARAT_SMP_FAULT_TEST)
 void sched_fault_check_start(uint32_t core);
 #endif

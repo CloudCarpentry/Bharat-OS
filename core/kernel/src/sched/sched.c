@@ -181,6 +181,9 @@ static void sched_monitor_task(void) {
 #if defined(BHARAT_SMP_FAULT_TEST)
       sched_fault_check_start(core_id);
 #endif
+#if defined(BHARAT_SMP_BENCHMARK)
+      smp_bench_start(core_id);
+#endif
       sched_finish_ended_processes();
       cap_remote_retry();
       sched_report_silence();

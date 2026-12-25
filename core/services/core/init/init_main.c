@@ -183,6 +183,9 @@ int services_init_main(void) {
       init_check_lent_space_ends(init_runtime_namesvc_cap());
     }
     visit_all_cpus(startup);
+#if defined(BHARAT_SMP_BENCHMARK)
+    if (init_runtime_vm_manager_ready()) init_run_benchmark(init_runtime_namesvc_cap());
+#endif
     /* Remain the bootstrap authority until a supervisor accepts handoff. */
     while (1) {
       bharat_syscall(BH_SYS_SCHED_SLEEP, 1000, 0, 0, 0, 0, 0);

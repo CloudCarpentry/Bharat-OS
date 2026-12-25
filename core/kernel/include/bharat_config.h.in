@@ -85,6 +85,7 @@
 #cmakedefine BHARAT_ENABLE_ALLOC_CLASSES 1
 #cmakedefine BHARAT_ENABLE_MEMORY_STATS 1
 #cmakedefine BHARAT_SMP_FAULT_TEST 1
+#cmakedefine BHARAT_SMP_BENCHMARK 1
 #cmakedefine BHARAT_ENABLE_BENCHMARKS 1
 
 /* Exactly one kernel heap backend is resolved by CMake. */

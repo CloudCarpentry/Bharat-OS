@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Build and boot the SMP benchmark targets and summarize what operations cost.
+
+QEMU without hardware virtualization translates instructions, so the numbers are not
+hardware performance. Compare operations of the same run with each other only.
+"""
+
+import argparse
+import json
+import platform
+import re
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+TARGETS = {
+    # name: whether programs measure too, one on each of the first two CPUs
+    "x86_64_desktop_smp_bench": True,
+    "arm64_desktop_smp_bench": True,
+    "riscv64_desktop_smp_bench": True,
+    "arm64_rtos_mmu_lite_smp_bench": False,
+    "riscv32_rtos_mpu_smp_bench": False,
+}
+SCOPE = "QEMU software paths, same-run comparison only, not hardware performance"
+LINE = re.compile(r"SMP_BENCH: ((?:kernel|program_on_cpu\d)\.[\w.]+) (\d+) (\d+) (\d+)\s*$")
+FAILURES = ("SMP_BENCH: NOT_MEASURED", "SMP_BENCH: INCOMPLETE", "VM_CLIENT_FAILED",
+            "does not answer", "PANIC")
+
+
+def parse_output(output: str) -> dict:
+    """Returns {operation: (min, median, max)} in nanoseconds."""
+    result = {}
+    for line in output.splitlines():
+        found = [mark for mark in FAILURES if mark in line]
+        if found:
+            raise ValueError(f"the guest reported a failure: {line.strip()}")
+        match = LINE.search(line)
+        if not match:
+            continue
+        name = match.group(1)
+        if name.startswith("program") and any(op.startswith("kernel") for op in result):
+            raise ValueError("a program measured at the same time as the kernel")
+        if name in result:
+            raise ValueError(f"{name} was reported twice")
+        values = tuple(int(match.group(i)) for i in (2, 3, 4))
+        if not values[0] <= values[1] <= values[2]:
+            raise ValueError(f"{name} is not in order: {values}")
+        result[name] = values
+    if not result:
+        raise ValueError("no measurement found")
+    return result
+
+
+def summarize(boots: list) -> dict:
+    """Joins the boots of one configuration. All must have measured the same operations."""
+    names = boots[0].keys()
+    if any(boot.keys() != names for boot in boots):
+        raise ValueError("the boots did not measure the same operations")
+    summary = {}
+    for name in names:
+        medians = [boot[name][1] for boot in boots]
+        summary[name] = {
+            "min_ns": min(boot[name][0] for boot in boots),
+            "median_ns": int(statistics.median(medians)),
+            "median_of_boots_ns": medians,
+            "max_ns": max(boot[name][2] for boot in boots),
+        }
+    return summary
+
+
+def with_cpus(command: list, cpus: int) -> list:
+    command = list(command)
+    command[command.index("-smp") + 1] = str(cpus)
+    return command
+
+
+def cpu_text(cpus: int) -> str:
+    return "1 CPU" if cpus == 1 else f"{cpus} CPUs"
+
+
+def boot(command: list, programs: int, timeout: int, log: Path) -> dict:
+    process = subprocess.Popen(command, cwd=REPO, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               errors="replace")
+    watchdog = threading.Timer(timeout, process.kill)
+    watchdog.start()
+    lines = []
+    done = False
+    try:
+        for line in process.stdout:
+            lines.append(line)
+            if any(mark in line for mark in FAILURES):
+                break
+            if "SMP_BENCH: COMPLETE" in line or "USER_INIT: BENCHMARK_OK" in line:
+                output = "".join(lines)
+                done = ("SMP_BENCH: COMPLETE" in output
+                        and output.count("USER_INIT: BENCHMARK_OK") >= programs)
+                if done:
+                    break
+    finally:
+        watchdog.cancel()
+        process.kill()
+        process.wait()
+        log.write_text("".join(lines))
+    result = parse_output("".join(lines))
+    if not done:
+        raise ValueError(f"the benchmark did not finish within {timeout} s, see {log}")
+    return result
+
+
+def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Path) -> list:
+    from tools.build.paths import get_manifest_dir
+    from tools.build.target_resolver import resolve_yaml_target
+    from tools.run.runner_qemu import build_qemu_command, load_run_manifest
+
+    target = REPO / "delivery/targets/qemu" / f"{name}.yaml"
+    for action in ("build", "package"):
+        subprocess.run([sys.executable, "tools/build.py", action, "--target-yaml", str(target)],
+                       cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+    manifest = get_manifest_dir(resolve_yaml_target(target), REPO) / "run-manifest.json"
+    command = build_qemu_command(load_run_manifest(manifest), "headless")
+    results = []
+    for cpus in cpu_counts:
+        programs = min(cpus, 2) if TARGETS[name] else 0
+        runs = []
+        for number in range(boots):
+            started = time.monotonic()
+            log = output / f"{name}-{cpus}cpu-{number}.log"
+            runs.append(boot(with_cpus(command, cpus), programs, timeout, log))
+            print(f"{name}, {cpu_text(cpus)}, boot {number + 1} of {boots}: "
+                  f"{time.monotonic() - started:.0f} s", flush=True)
+        results.append({"target": name, "cpus": cpus, "boots": boots,
+                        "operations": summarize(runs)})
+    return results
+
+
+def as_table(results: list) -> str:
+    """One table for each target: the median, and the range of the medians of the boots."""
+    text = []
+    for name in dict.fromkeys(result["target"] for result in results):
+        columns = [result for result in results if result["target"] == name]
+        operations = dict.fromkeys(op for result in columns for op in result["operations"])
+        text += [f"### {name}", "",
+                 "| Operation (µs) | " + " | ".join(cpu_text(c["cpus"]) for c in columns) + " |",
+                 "|---|" + "---:|" * len(columns)]
+        for operation in operations:
+            cells = []
+            for column in columns:
+                values = column["operations"].get(operation)
+                if values is None:
+                    cells.append("-")
+                    continue
+                medians = values["median_of_boots_ns"]
+                cells.append(f"{values['median_ns'] / 1000:.1f} "
+                             f"({min(medians) / 1000:.1f} to {max(medians) / 1000:.1f})")
+            text.append(f"| `{operation}` | " + " | ".join(cells) + " |")
+        text.append("")
+    return "\n".join(text)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", action="append", choices=sorted(TARGETS),
+                        help="may be given several times; all targets if left out")
+    parser.add_argument("--cpus", type=int, action="append",
+                        help="number of CPUs, may be given several times; 1 and 4 if left out")
+    parser.add_argument("--boots", type=int, default=3)
+    parser.add_argument("--timeout", type=int, default=180, help="seconds for each boot")
+    parser.add_argument("--output", type=Path, default=Path("build/bench-results"))
+    args = parser.parse_args()
+    if args.boots <= 0 or args.timeout <= 0:
+        parser.error("--boots and --timeout must be positive")
+    output = (REPO / args.output).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    results = []
+    try:
+        for name in args.target or TARGETS:
+            results += run_target(name, args.cpus or [1, 4], args.boots, args.timeout, output)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"SMP benchmark failed: {error}", file=sys.stderr)
+        return 1
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True,
+                            text=True, check=False).stdout.strip()
+    record = {"scope": SCOPE, "commit": commit, "host": platform.machine(), "results": results}
+    (output / "smp_bench.json").write_text(json.dumps(record, indent=2) + "\n")
+    table = as_table(results)
+    (output / "smp_bench.md").write_text(f"{SCOPE}\n\n{table}")
+    print(table)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
