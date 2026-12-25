@@ -1,6 +1,7 @@
 #include "hal/hal_irq.h"
 #include "hal/hal.h"
 #include "device/irq_domain.h"
+#include "../common/hart_smp.h"
 
 // --- PLIC Definitions (QEMU virt) ---
 #define PLIC_BASE 0x0c000000ULL
@@ -33,7 +34,7 @@ void hal_irq_init_boot(void) {
 }
 
 void hal_irq_init_cpu_local(uint32_t cpu_id) {
-    uint32_t ctx = cpu_id * 2 + 1; // S-mode context
+    uint32_t ctx = (uint32_t)riscv_cpu_to_hart(cpu_id) * 2 + 1; // S-mode context
 
     // Set context threshold to 0 (accept all interrupts)
     volatile uint32_t *threshold = (volatile uint32_t *)PLIC_THRESHOLD_CTX(ctx);
@@ -43,7 +44,7 @@ void hal_irq_init_cpu_local(uint32_t cpu_id) {
 int hal_irq_enable(uint32_t vector) {
     if (vector == 0 || vector >= 64) return -1;
     uint32_t cpu_id = hal_cpu_get_id();
-    uint32_t ctx = cpu_id * 2 + 1; // S-mode context
+    uint32_t ctx = (uint32_t)riscv_cpu_to_hart(cpu_id) * 2 + 1; // S-mode context
 
     // Set priority of the vector to 1 (or default)
     volatile uint32_t *priority_reg = (volatile uint32_t *)(PLIC_PRIORITY + vector * 4);
@@ -57,7 +58,7 @@ int hal_irq_enable(uint32_t vector) {
 int hal_irq_disable(uint32_t vector) {
     if (vector == 0 || vector >= 64) return -1;
     uint32_t cpu_id = hal_cpu_get_id();
-    uint32_t ctx = cpu_id * 2 + 1;
+    uint32_t ctx = (uint32_t)riscv_cpu_to_hart(cpu_id) * 2 + 1;
 
     volatile uint32_t *enable_reg = (volatile uint32_t *)(PLIC_ENABLE_CTX(ctx) + (vector / 32) * 4);
     *enable_reg &= ~(1U << (vector % 32));
@@ -66,14 +67,14 @@ int hal_irq_disable(uint32_t vector) {
 
 uint32_t hal_irq_claim(void) {
     uint32_t cpu_id = hal_cpu_get_id();
-    uint32_t ctx = cpu_id * 2 + 1;
+    uint32_t ctx = (uint32_t)riscv_cpu_to_hart(cpu_id) * 2 + 1;
     volatile uint32_t *claim_reg = (volatile uint32_t *)PLIC_CLAIM_CTX(ctx);
     return *claim_reg;
 }
 
 void hal_irq_eoi(uint32_t irq) {
     uint32_t cpu_id = hal_cpu_get_id();
-    uint32_t ctx = cpu_id * 2 + 1;
+    uint32_t ctx = (uint32_t)riscv_cpu_to_hart(cpu_id) * 2 + 1;
     volatile uint32_t *claim_reg = (volatile uint32_t *)PLIC_CLAIM_CTX(ctx);
     *claim_reg = irq;
 }

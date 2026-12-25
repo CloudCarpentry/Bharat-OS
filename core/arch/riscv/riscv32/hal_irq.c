@@ -1,5 +1,7 @@
 #include "hal/hal_irq.h"
 #include "device/irq_domain.h"
+#include "../common/hart_smp.h"
+#include "hal/hal.h"
 #include "../include/riscv_priv.h"
 
 // --- PLIC Definitions (QEMU virt, same base as riscv64) ---
@@ -28,7 +30,7 @@ void hal_irq_init_boot(void) {
 }
 
 void hal_irq_init_cpu_local(uint32_t cpu_id) {
-    uint32_t ctx = RV_PLIC_CONTEXT(cpu_id);
+    uint32_t ctx = RV_PLIC_CONTEXT(riscv_cpu_to_hart(cpu_id));
     volatile uint32_t *threshold = (volatile uint32_t *)PLIC_THRESHOLD_CTX(ctx);
     *threshold = 0;
 }
@@ -44,13 +46,13 @@ int hal_irq_disable(uint32_t vector) {
 }
 
 uint32_t hal_irq_claim(void) {
-    uint32_t ctx = RV_PLIC_CONTEXT(0U);
+    uint32_t ctx = RV_PLIC_CONTEXT(riscv_cpu_to_hart(hal_cpu_get_id()));
     volatile uint32_t *claim_reg = (volatile uint32_t *)PLIC_CLAIM_CTX(ctx);
     return *claim_reg;
 }
 
 void hal_irq_eoi(uint32_t irq) {
-    uint32_t ctx = RV_PLIC_CONTEXT(0U);
+    uint32_t ctx = RV_PLIC_CONTEXT(riscv_cpu_to_hart(hal_cpu_get_id()));
     volatile uint32_t *claim_reg = (volatile uint32_t *)PLIC_CLAIM_CTX(ctx);
     *claim_reg = irq;
 }
@@ -72,7 +74,7 @@ int hal_interrupt_route(uint32_t irq, uint32_t target_core) {
     if (irq == 0 || irq > 53) return -1;
     volatile uint32_t *priority = (volatile uint32_t *)(PLIC_PRIORITY + irq * 4);
     *priority = 1;
-    uint32_t ctx = RV_PLIC_CONTEXT(target_core);
+    uint32_t ctx = RV_PLIC_CONTEXT(riscv_cpu_to_hart(target_core));
     volatile uint32_t *enable = (volatile uint32_t *)PLIC_ENABLE_CTX(ctx);
     *enable |= (1UL << (irq % 32));
     return 0;

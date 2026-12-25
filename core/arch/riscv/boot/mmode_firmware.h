@@ -2,6 +2,7 @@
 #define BHARAT_RISCV_MMODE_FIRMWARE_H
 
 #include <stdint.h>
+#include "../include/riscv_priv.h"
 
 /*
  * What sbi.h offers, for a kernel that runs in machine mode with no firmware below
@@ -49,10 +50,16 @@ static inline void sbi_system_reset(uint32_t reset_type, uint32_t reset_reason) 
 
 static inline int sbi_hart_start(unsigned long hartid, unsigned long start_addr,
                                  unsigned long opaque) {
-  (void)hartid;
-  (void)start_addr;
-  (void)opaque;
-  return BH_MMODE_NOT_SUPPORTED;
+  extern volatile uint32_t g_mmode_hart_mailbox[BH_MMODE_MAX_HARTS][2];
+  if (hartid >= BH_MMODE_MAX_HARTS) {
+    return BH_MMODE_NOT_SUPPORTED;
+  }
+  g_mmode_hart_mailbox[hartid][1] = (uint32_t)opaque;
+  __asm__ volatile("fence" ::: "memory");
+  g_mmode_hart_mailbox[hartid][0] = (uint32_t)start_addr;
+  __asm__ volatile("fence" ::: "memory");
+  *BH_CLINT_MSIP(hartid) = 1U; /* riscv_hart_park() waits for this */
+  return 0;
 }
 
 #endif /* BHARAT_RISCV_MMODE_FIRMWARE_H */

@@ -211,23 +211,23 @@ if(ARCH STREQUAL "x86_64")
 elseif(ARCH STREQUAL "riscv64")
     set(BHARAT_ARCH_PRIVATE_INCLUDE_DIR ${BHARAT_ARCH_ROOT}/riscv/riscv64/include)
     set(BOOT_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv64/boot/boot.S)
-    set(ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_cpu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_discovery.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_mm.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/boot/feature_probe.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/trap_entry.S ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_pt_riscv64.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/iopmp.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_irq.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_timer.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/dma.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_secure_boot.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/cpu_relax.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/boot_sbi.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/iommu/riscv_iommu/riscv_iommu_stub.c)
+    set(ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_cpu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_discovery.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_mm.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/boot/feature_probe.c ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_smp.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_pt_riscv64.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/iopmp.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_irq.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_timer.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/dma.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_secure_boot.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/cpu_relax.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/boot_sbi.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/iommu/riscv_iommu/riscv_iommu_stub.c)
     set(ARCH_HAL_EXTRA ${BHARAT_ARCH_ROOT}/riscv/riscv64/shakti_bsp.c)
     # VirtIO GPU display driver: only for qemu-virt + GUI enabled
     if(BHARAT_BOOT_GUI AND "${BHARAT_RISCV_SOC_PROFILE}" STREQUAL "qemu-virt")
         #list(APPEND ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/virtio_gpu.c)
         add_compile_definitions(BHARAT_VIRTIO_GPU=1)
     endif()
-    set(ARCH_CONTEXT_SWITCH ${BHARAT_ARCH_ROOT}/riscv/riscv64/user_entry.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/context_switch.c ${BHARAT_ARCH_ROOT}/riscv/common/context_switch.S)
+    set(ARCH_CONTEXT_SWITCH ${BHARAT_ARCH_ROOT}/riscv/riscv64/user_entry.c ${BHARAT_ARCH_ROOT}/riscv/common/context_init.c ${BHARAT_ARCH_ROOT}/riscv/common/context_switch.S)
     set(ARCH_CPU_CAPS_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv64/cpu_caps.c)
     set(ARCH_EXT_STATE_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv64/ext_state.c)
     list(APPEND ARCH_TLB_ACCEL_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv64/tlb_accel.c)
 elseif(ARCH STREQUAL "riscv32")
     set(BHARAT_ARCH_PRIVATE_INCLUDE_DIR ${BHARAT_ARCH_ROOT}/riscv/riscv32/include)
     set(BOOT_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot/boot.S)
-    set(ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_cpu.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/trap_entry.S ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_pt_riscv32.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/pmp/hal_pmp_rv32.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_HAL_ROOT}/common/hal_secure_boot_unsupported.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/cpu_relax.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot_stub.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_discovery.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_mm.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_irq.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_timer.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot/entry.c)
+    set(ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_cpu.c ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_smp.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_pt_riscv32.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/pmp/hal_pmp_rv32.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_HAL_ROOT}/common/hal_secure_boot_unsupported.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/cpu_relax.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot_stub.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_discovery.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_mm.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_irq.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_timer.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot/entry.c)
     set(ARCH_HAL_EXTRA ${BHARAT_ARCH_ROOT}/riscv/riscv32/shakti_bsp_stub.c)
-    set(ARCH_CONTEXT_SWITCH ${BHARAT_ARCH_ROOT}/riscv/riscv32/user_entry.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/context_switch.c ${BHARAT_ARCH_ROOT}/riscv/common/context_switch.S)
+    set(ARCH_CONTEXT_SWITCH ${BHARAT_ARCH_ROOT}/riscv/riscv32/user_entry.c ${BHARAT_ARCH_ROOT}/riscv/common/context_init.c ${BHARAT_ARCH_ROOT}/riscv/common/context_switch.S)
     set(ARCH_CPU_CAPS_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv32/cpu_caps.c)
     set(ARCH_EXT_STATE_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv32/ext_state.c
     ${BHARAT_ARCH_ROOT}/riscv/riscv32/compiler_rt.c)
@@ -648,8 +648,7 @@ add_custom_target(check_trap_frame_abi
             ${BHARAT_ARCH_ROOT}/x86/x86_64/trap_entry.S
             ${BHARAT_ARCH_ROOT}/arm/arm64/trap_entry.S
             ${BHARAT_ARCH_ROOT}/arm/arm32/trap_entry.S
-            ${BHARAT_ARCH_ROOT}/riscv/riscv64/trap_entry.S
-            ${BHARAT_ARCH_ROOT}/riscv/riscv32/trap_entry.S
+            ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S
     DEPENDS generate_asm_offsets
             ${CMAKE_SOURCE_DIR}/tools/abi/test_trap_frame_abi.py
     COMMENT "Checking five-architecture trap frame ABI"

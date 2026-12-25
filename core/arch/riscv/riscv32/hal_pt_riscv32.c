@@ -1,3 +1,4 @@
+#include "../common/hart_smp.h"
 #include <hal/hal_pt.h>
 #include <hal/hal_pt_walk.h>
 #include <hal/hal_tlb.h>
@@ -133,6 +134,34 @@ static phys_addr_t riscv32_create_address_space(phys_addr_t kernel_root_table) {
     return root;
 }
 
+/* Every root copies the kernel's top-level entries, so they must never change: give
+ * each its next-level table now and keep it for good (see riscv32_unmap_page). */
+static int riscv32_prepare_kernel_root(phys_addr_t root_pt) {
+    pt_t *root = (pt_t *)(uintptr_t)root_pt;
+    for (int i = 512; i < 1024; i++) {
+        if (root->entries[i] & RISCV32_PT_V) {
+            continue;
+        }
+        phys_addr_t table = mm_alloc_page(NUMA_NODE_ANY);
+        if (table == 0U) {
+            return -1;
+        }
+        pt_t *entries = (pt_t *)(uintptr_t)table;
+        for (int j = 0; j < 1024; j++) {
+            entries->entries[j] = 0;
+        }
+        root->entries[i] = (uint32_t)((table >> 12) << 10) | RISCV32_PT_V;
+    }
+    return 0;
+}
+
+/* The table belongs to the kernel root, which only lent it. */
+static bool riscv32_is_shared_table(int index, uint32_t entry) {
+    extern phys_addr_t vmm_get_kernel_root(void);
+    const pt_t *kernel = (const pt_t *)(uintptr_t)vmm_get_kernel_root();
+    return index >= 512 && kernel && kernel->entries[index] == entry;
+}
+
 static void riscv32_pt_destroy_recursive(phys_addr_t table, int level) {
     if (!table) return;
 
@@ -140,9 +169,8 @@ static void riscv32_pt_destroy_recursive(phys_addr_t table, int level) {
         pt_t* pt = (pt_t*)(uintptr_t)table;
         for (int i = 0; i < 1024; i++) {
             if (pt->entries[i] & RISCV32_PT_V) {
-                if ((pt->entries[i] & (RISCV32_PT_R | RISCV32_PT_W | RISCV32_PT_X)) == 0) {
-                    // It's a table pointer. Since bootstrap maps are all Megapages,
-                    // any L0 table here must have been locally allocated via splitting.
+                if ((pt->entries[i] & (RISCV32_PT_R | RISCV32_PT_W | RISCV32_PT_X)) == 0 &&
+                    !riscv32_is_shared_table(i, pt->entries[i])) {
                     riscv32_pt_destroy_recursive((pt->entries[i] >> 10) << 12, level - 1);
                 }
             }
@@ -236,7 +264,7 @@ static int riscv32_unmap_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_
 
     l0_table->entries[vpn0] = 0;
 
-    if (table_empty(l0_table)) {
+    if (vpn1 < 512U && table_empty(l0_table)) {
         mm_free_page((l1_table->entries[vpn1] >> 10) << 12);
         l1_table->entries[vpn1] = 0;
     }
@@ -333,6 +361,7 @@ hal_pt_ops_t riscv32_hal_pt_ops = {
     .caps                  = &riscv32_pt_caps,
     .create_address_space  = riscv32_create_address_space,
     .destroy_address_space = riscv32_destroy_address_space,
+    .prepare_kernel_root   = riscv32_prepare_kernel_root,
     .map_page              = riscv32_map_page,
     .unmap_page            = riscv32_unmap_page,
     .protect_page          = riscv32_protect_page,
@@ -372,7 +401,11 @@ static const hal_tlb_caps_t riscv32_tlb_caps = {
     .supports_aspace_flush = true,
     .supports_all_flush = true,
     .supports_remote_targeted_flush = false,
+#if defined(BHARAT_RISCV_PRIV_MODE_M)
     .supports_broadcast_flush = false,
+#else
+    .supports_broadcast_flush = true, /* done by the firmware */
+#endif
     .supports_asid_selective_flush = true,
     .supports_lazy_generation_model = false,
 };
@@ -386,9 +419,11 @@ hal_tlb_ops_t riscv32_hal_tlb_ops = {
     .flush_page_remote     = NULL,
     .flush_range_remote    = NULL,
     .flush_all_remote      = NULL,
-    .flush_page_broadcast  = NULL,
-    .flush_range_broadcast = NULL,
-    .flush_all_broadcast   = NULL,
+#if !defined(BHARAT_RISCV_PRIV_MODE_M)
+    .flush_page_broadcast  = riscv_tlb_flush_page_broadcast,
+    .flush_range_broadcast = riscv_tlb_flush_range_broadcast,
+    .flush_all_broadcast   = riscv_tlb_flush_all_broadcast,
+#endif
 };
 
 // Override symbol to avoid redefinition if built alongside others

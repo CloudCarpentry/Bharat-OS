@@ -250,6 +250,18 @@ static int x86_pt_walk(phys_addr_t root_pt, virt_addr_t vaddr, bool create, uint
     phys_addr_t pd_pa = pdp->entries[pdp_idx] & X86_PAGE_MASK;
     pt_t* pd = (pt_t*)x86_phys_to_virt(pd_pa);
 
+    if (create && (alloc_flags & HAL_PT_FLAG_LARGE_2M)) {
+        // The caller writes the 2MB entry itself, so do not hang a 4K table below it
+        uint64_t entry = pd->entries[pd_idx];
+        out_result->present = (entry & X86_PT_PRESENT) != 0;
+        out_result->level = 2;
+        out_result->is_large = (entry & X86_PT_HUGE) != 0;
+        out_result->entry_pa = pd_pa + pd_idx * sizeof(pte_raw_t);
+        out_result->entry_va = &pd->entries[pd_idx];
+        out_result->raw_value = entry;
+        return 0;
+    }
+
     if ((pd->entries[pd_idx] & X86_PT_PRESENT) == 0) {
         if (!create) {
             out_result->present = false;
@@ -266,7 +278,7 @@ static int x86_pt_walk(phys_addr_t root_pt, virt_addr_t vaddr, bool create, uint
         pd->entries[pd_idx] |= X86_PT_USER;
     } else if (pd->entries[pd_idx] & X86_PT_HUGE) {
         // 2MB huge page
-        if (create && !(alloc_flags & HAL_PT_FLAG_LARGE_2M)) {
+        if (create) {
             // Split it if we need a 4K mapping here
             phys_addr_t huge_base = pte_to_pa(pd->entries[pd_idx], 21);
             phys_addr_t new_pt = pt_cache_alloc();

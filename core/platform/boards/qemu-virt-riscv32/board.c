@@ -8,13 +8,13 @@
  *   - ZSWAP disabled: the slab allocator backing kcache_create is not
  *     available in the early MMU_LITE memory model.
  *   - AI governor disabled: no vector FPU calibration available on RV32.
- *   - 2 SMP cores: matches QEMU virt default hart count for RV32.
+ *   - Up to 4 CPUs: firmware discovery lowers this to what the machine has.
  */
 static const bharat_boot_policy_t g_qemu_riscv32_policy = {
     .security_level    = BHARAT_BOOT_SECURITY_ENFORCED,
     .perf_mode         = BHARAT_BOOT_PERF_FAST,
     .timer_tick_hz     = 500U,
-    .smp_target_cores  = 2U,
+    .smp_target_cores  = 4U,
     .enable_zswap      = 0U,  /* MMU_LITE / EDGE: slab not available at boot */
     .enable_ai_governor = 0U,
 };

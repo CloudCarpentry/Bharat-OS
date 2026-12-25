@@ -225,6 +225,7 @@ int bh_smp_start_secondary_cpus(uint32_t requested_cpus) {
     }
 
     KPRINT("  [SMP] Starting secondary CPUs...\n");
+    hal_ipi_init_cpu_local(0U); /* the others call it on their way up */
 
 #if defined(__aarch64__)
     /* The boot CPU can still be running with its MMU off here, so TTBR is not a

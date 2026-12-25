@@ -61,6 +61,7 @@ arch_context_switch:
     LREG ra, BH_CTX_PC_OFF(a1)
 
     LREG t0, BH_CTX_REG12_OFF(a1)
+    andi t0, t0, ~RV_STATUS_IE  /* until every register is loaded */
     csrw RV_STATUS, t0
 
     LREG s0,  BH_CTX_REG0_OFF(a1)
@@ -86,6 +87,9 @@ arch_context_switch:
     LREG a0, 0*REGBYTES(sp)
     addi sp, sp, (4*REGBYTES)
 
+    LREG t0, BH_CTX_REG12_OFF(a1)
+    andi t0, t0, RV_STATUS_IE
+    csrs RV_STATUS, t0
     ret
 
 .global riscv_thread_entry_stub

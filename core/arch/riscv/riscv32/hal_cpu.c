@@ -43,16 +43,6 @@ void hal_riscv_set_boot_info(uint64_t hart_id, uint64_t fdt_ptr) {
 uint64_t hal_riscv_boot_hart_id(void) { return g_boot_hart_id; }
 uint64_t hal_riscv_boot_fdt_ptr(void) { return g_boot_fdt_ptr; }
 
-static void hal_riscv_send_ipi_payload(const unsigned long *hart_mask,
-                                uint64_t payload) {
-  sbi_send_ipi_payload(hart_mask, payload);
-}
-
-void hal_send_ipi_payload(uint32_t target_core, uint64_t payload) {
-  unsigned long hart_mask = (1UL << target_core);
-  hal_riscv_send_ipi_payload(&hart_mask, payload);
-}
-
 void hal_cpu_halt(void) {
   __asm__ volatile("wfi");
 }
@@ -167,10 +157,6 @@ void hal_init(void) {
 void hal_tlb_flush(unsigned long long vaddr) {
   uintptr_t va = (uintptr_t)vaddr;
   __asm__ volatile("sfence.vma %0, x0" ::"r"(va) : "memory");
-}
-
-uint32_t hal_cpu_get_id(void) {
-  return (uint32_t)g_boot_hart_id;
 }
 
 #define SCHED_MAX_THREADS 64U

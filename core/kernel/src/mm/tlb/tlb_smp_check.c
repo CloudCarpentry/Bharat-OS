@@ -11,14 +11,17 @@
  * CPUs take turns replacing a few pages at one address while all of them hold
  * the old translation. A CPU that still reads the old page has a stale TLB.
  */
-#if UINTPTR_MAX > UINT32_MAX
 
 #define TLB_CHECK_PAGES 4U
 #define TLB_CHECK_ROUNDS 24U
 #define TLB_CHECK_MAX_POLLS 2000U
 #define TLB_CHECK_LEN ((size_t)TLB_CHECK_PAGES * PAGE_SIZE)
-/* 64 GiB above the start of the kernel half, where nothing else is mapped. */
+/* In the kernel half, where nothing else is mapped. */
+#if UINTPTR_MAX > UINT32_MAX
 #define TLB_CHECK_VA (g_kernel_virt_offset + 0x1000000000ULL)
+#else
+#define TLB_CHECK_VA 0xE0000000ULL
+#endif
 
 extern address_space_t kernel_space;
 extern const virt_addr_t g_kernel_virt_offset;
@@ -135,13 +138,3 @@ bool tlb_smp_check_run(uint32_t core, uint32_t online) {
   }
   return true;
 }
-
-#else
-
-bool tlb_smp_check_run(uint32_t core, uint32_t online) {
-  (void)core;
-  (void)online;
-  return false; /* not implemented for 32-bit address layouts, so not proven */
-}
-
-#endif

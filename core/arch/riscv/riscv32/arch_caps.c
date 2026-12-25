@@ -9,9 +9,9 @@ arch_caps_t arch_get_caps(void) {
 #if defined(BHARAT_PROFILE_MPU_ONLY)
     arch_caps_set(&caps, ARCH_CAP_MPU_ONLY); /* physical memory protection */
 #else
-    /* QEMU virt uses the Sv32 MMU-Lite backend and is UP-first. */
     arch_caps_set(&caps, ARCH_CAP_MMU_LITE);
 #endif
+    arch_caps_set(&caps, ARCH_CAP_SMP);
     arch_caps_set(&caps, ARCH_CAP_CACHE_MAINTENANCE);
     arch_caps_set(&caps, ARCH_CAP_DEVICE_MEMORY_ATTRS);
 

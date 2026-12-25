@@ -1,5 +1,4 @@
 #include "hal/hal_timer.h"
-#include "hal/hal_ipi.h"
 #include "hal/hal_discovery.h"
 #include "../include/riscv_priv.h"
 #include "../../arch/riscv/boot/sbi.h"
@@ -45,11 +44,9 @@ int hal_timer_source_init(uint32_t tick_hz) {
     return 0;
 }
 
-#if defined(BHARAT_RISCV_PRIV_MODE_M)
 int hal_timer_tick_start(uint32_t tick_hz) {
     return hal_timer_source_init(tick_hz);
 }
-#endif
 
 void hal_timer_program_periodic(uint64_t ns) {
     uint64_t ticks = (hal_timer_read_freq() * ns) / 1000000000ULL;
@@ -87,25 +84,6 @@ uint64_t hal_timer_monotonic_ticks_arch(void) {
 
 bool hal_timer_is_per_cpu(void) {
     return true;
-}
-
-// --- IPI (Software Interrupts via SBI) ---
-
-void hal_ipi_init_cpu_local(uint32_t cpu_id) {
-    (void)cpu_id;
-    __asm__ volatile("csrs " RV_IE ", %0" : : "r"(1U << RV_IRQ_SOFT));
-}
-
-void hal_ipi_send(uint32_t target_cpu, hal_ipi_reason_t reason) {
-    (void)reason;
-    unsigned long hart_mask = (1UL << target_cpu);
-    sbi_send_ipi(hart_mask, 0);
-}
-
-void hal_ipi_broadcast(uint64_t mask, hal_ipi_reason_t reason) {
-    (void)reason;
-    unsigned long hart_mask = (unsigned long)mask;
-    sbi_send_ipi(hart_mask, 0);
 }
 
 void hal_timer_arch_get_caps(hal_timer_caps_t *caps) {

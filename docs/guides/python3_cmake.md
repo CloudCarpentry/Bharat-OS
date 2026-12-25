@@ -39,8 +39,7 @@ add_custom_target(check_trap_frame_abi
             ${BHARAT_ARCH_ROOT}/x86/x86_64/trap_entry.S
             ${BHARAT_ARCH_ROOT}/arm/arm64/trap_entry.S
             ${BHARAT_ARCH_ROOT}/arm/arm32/trap_entry.S
-            ${BHARAT_ARCH_ROOT}/riscv/riscv64/trap_entry.S
-            ${BHARAT_ARCH_ROOT}/riscv/riscv32/trap_entry.S
+            ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S
     DEPENDS generate_asm_offsets
     COMMENT "Checking five‑architecture trap frame ABI"
 )

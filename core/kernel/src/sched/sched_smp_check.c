@@ -12,6 +12,11 @@
  * interrupt handler, so a CPU that is merely ONLINE never appears in a mask.
  */
 #define SMP_CHECK_POLL_TICKS 20U
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+#define SMP_CHECK_HAS_TLB 0 /* protected, not translated: nothing can be stale */
+#else
+#define SMP_CHECK_HAS_TLB 1
+#endif
 #define SMP_CHECK_MAX_POLLS 100U
 
 static uint32_t g_ran_mask;  /* a thread ran, slept on the local tick and woke */
@@ -183,6 +188,9 @@ static void check_move(uint32_t core) {
 }
 
 static void check_tlb(uint32_t core, uint32_t online) {
+  if (!SMP_CHECK_HAS_TLB) {
+    return;
+  }
   if (tlb_smp_check_run(core, online)) {
     __atomic_fetch_or(&g_tlb_mask, 1U << core, __ATOMIC_RELEASE);
   }
@@ -246,8 +254,10 @@ void sched_smp_check_run(uint32_t core) {
   print_mask("SMP_MOVE_MASK: ", __atomic_load_n(&g_move_mask, __ATOMIC_ACQUIRE));
 
   check_tlb(core, online);
-  (void)wait_for_mask(&g_tlb_mask, expected);
-  print_mask("SMP_TLB_MASK: ", __atomic_load_n(&g_tlb_mask, __ATOMIC_ACQUIRE));
+  if (SMP_CHECK_HAS_TLB) {
+    (void)wait_for_mask(&g_tlb_mask, expected);
+    print_mask("SMP_TLB_MASK: ", __atomic_load_n(&g_tlb_mask, __ATOMIC_ACQUIRE));
+  }
 
   check_cap(core, online);
   (void)wait_for_mask(&g_cap_mask, expected);

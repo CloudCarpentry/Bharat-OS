@@ -27,6 +27,7 @@
 #define RV_IRQ_SOFT 3
 #define RV_IRQ_TIMER 7
 #define RV_PLIC_CONTEXT(hart) ((hart) * 2)
+#define BH_MMODE_MAX_HARTS 8
 #else
 #define RV_STATUS BH_RV_CSR(sstatus)
 #define RV_IE BH_RV_CSR(sie)

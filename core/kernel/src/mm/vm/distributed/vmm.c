@@ -105,7 +105,7 @@ static void ensure_kernel_space_ready(void) {
         }
         kfree(created);
         kernel_root_pt = kernel_space.root_pt;
-        kernel_space_ready = 1;
+        kernel_space_ready = (hal_pt_prepare_kernel_root(kernel_root_pt) == 0) ? 1 : 0;
     }
 
     kernel_space_init_in_progress = 0;

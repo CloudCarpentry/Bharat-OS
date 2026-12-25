@@ -39,9 +39,6 @@ void kernel_main(uint32_t hart_id, uint32_t fdt_ptr) {
 
     static boot_info_t boot;
     boot_info_init(&boot);
-    boot.boot_cpu_id = hart_id;
-    boot.arch = BOOT_ARCH_RISCV32;
-
     hal_riscv_set_boot_info(hart_id, (uint64_t)fdt_ptr);
 
     // Now init UART driver for subsequent output
@@ -51,6 +48,10 @@ void kernel_main(uint32_t hart_id, uint32_t fdt_ptr) {
         extern void riscv_fdt_parse_common(boot_info_t *boot, const void *fdt_ptr);
         riscv_fdt_parse_common(&boot, (const void*)fdt_ptr);
     }
+
+    /* The parser starts from an empty record, so these come last. */
+    boot.boot_cpu_id = hart_id;
+    boot.arch = BOOT_ARCH_RISCV32;
 
     kernel_main_common(&boot);
 }

@@ -6,6 +6,7 @@
 
 #include "../../arch/riscv/boot/sbi.h"
 #include "trap.h"
+#include "../common/hart_smp.h"
 #include "hal/hal_internal.h"
 
 // RISC-V Specific HAL Implementation (RV64 / Shakti)
@@ -46,18 +47,6 @@ void hal_riscv_set_boot_info(uint64_t hart_id, uint64_t fdt_ptr) {
 uint64_t hal_riscv_boot_hart_id(void) { return g_boot_hart_id; }
 
 uint64_t hal_riscv_boot_fdt_ptr(void) { return g_boot_fdt_ptr; }
-
-static void hal_riscv_send_ipi_payload(const unsigned long *hart_mask,
-                                uint64_t payload) {
-  sbi_send_ipi_payload(hart_mask, payload);
-}
-
-void hal_send_ipi_payload(uint32_t target_core, uint64_t payload) {
-  // This is a real SBI-backed implementation, not a placeholder.
-  // Ensure the target_core ID maps 1:1 with the hartid used by SBI.
-  unsigned long hart_mask = (1UL << target_core);
-  hal_riscv_send_ipi_payload(&hart_mask, payload);
-}
 
 void hal_cpu_halt(void) {
   // Wait for interrupt instruction
@@ -302,8 +291,7 @@ void hal_tlb_flush(unsigned long long vaddr) {
 #define PLIC_THRESHOLD_CTX(ctx) (PLIC_THRESHOLD + (ctx) * 0x1000)
 
 int hal_interrupt_controller_init(void) {
-  // For simplicity, we initialize PLIC for Hart 0, Supervisor Mode (Context 1)
-  uint32_t ctx = 1; // Hart 0, Supervisor
+  uint32_t ctx = (uint32_t)riscv_cpu_to_hart(0U) * 2 + 1;
 
   // Set context threshold to 0 (accept all interrupts)
   volatile uint32_t *threshold = (volatile uint32_t *)PLIC_THRESHOLD_CTX(ctx);
@@ -330,7 +318,7 @@ int hal_interrupt_route(uint32_t irq, uint32_t target_core) {
 
   // Enable interrupt for the target core's supervisor context
   // Target core * 2 + 1 (assuming S-mode)
-  uint32_t ctx = target_core * 2 + 1;
+  uint32_t ctx = (uint32_t)riscv_cpu_to_hart(target_core) * 2 + 1;
   volatile uint32_t *enable = (volatile uint32_t *)PLIC_ENABLE_CTX(ctx);
 
   // Enable bit for this irq
@@ -346,9 +334,11 @@ int hal_timer_source_init(uint32_t tick_hz) {
     return -1;
   }
 
-  // Assuming a timebase frequency of 10MHz (e.g. QEMU Virt and Shakti default)
-  uint64_t timebase_freq = 10000000ULL;
-  g_timer_interval = timebase_freq / (uint64_t)tick_hz;
+  uint64_t interval = hal_timer_read_freq() / (uint64_t)tick_hz;
+  if (interval == 0U) {
+    return -1;
+  }
+  g_timer_interval = interval; // every CPU stores the same value
 
   uint64_t current_time;
   __asm__ volatile("csrr %0, time" : "=r"(current_time));
@@ -364,6 +354,10 @@ int hal_timer_source_init(uint32_t tick_hz) {
   return 0;
 }
 
+int hal_timer_tick_start(uint32_t tick_hz) {
+  return hal_timer_source_init(tick_hz);
+}
+
 void hal_timer_isr(void) {
   uint64_t current_time;
   __asm__ volatile("csrr %0, time" : "=r"(current_time));
@@ -372,13 +366,6 @@ void hal_timer_isr(void) {
   sbi_set_timer(current_time + g_timer_interval);
 
   hal_timer_tick();
-}
-
-uint32_t hal_cpu_get_id(void) {
-  // Read mhartid (assuming machine mode or standard supervisor mode access via
-  // OpenSBI/SBI) Here we'll just return the boot hart id for simplicity.
-  // Ideally we read sscratch or use sbi.
-  return (uint32_t)g_boot_hart_id;
 }
 
 #define SCHED_MAX_THREADS 64U
