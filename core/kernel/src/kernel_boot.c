@@ -620,27 +620,10 @@ static void runtime_enter_benchmark(const boot_info_t *boot) {
     }
 }
 
-#ifdef BHARAT_ENABLE_SUBSYS_AUTOMOTIVE
-extern void autos_task_demo_run(void);
-#endif
-
+/* An automotive system is made of user programs, like every other one. */
 static void runtime_enter_automotive(const boot_info_t *boot) {
-    (void)boot;
     KPRINT("  [BOOT] Automotive mode active.\n");
-
-    boot_selftest_report_t report;
-    boot_selftest_run_stage(BOOT_TEST_STAGE_RUNTIME, &report);
-    KPRINT("  [BOOT] Automotive mode initialization complete\n");
-
-#ifdef BHARAT_ENABLE_SUBSYS_AUTOMOTIVE
-    autos_task_demo_run();
-#else
-    KPRINT("  [BOOT] Automotive subsystem disabled in this build.\n");
-#endif
-
-    while (1) {
-        hal_cpu_halt();
-    }
+    runtime_enter_normal(boot);
 }
 
 static void runtime_enter_legacy_bringup(const boot_info_t *boot) {

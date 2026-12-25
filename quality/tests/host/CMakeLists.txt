@@ -596,6 +596,10 @@ add_executable(test_process_manager
 target_include_directories(test_process_manager PRIVATE ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/ipc/include ${CMAKE_SOURCE_DIR}/core/lib/cap/include ${CMAKE_SOURCE_DIR}/core/kernel/include)
 add_test(NAME host_test_process_manager COMMAND test_process_manager)
 
+add_executable(test_console_format console/test_console_format.c ${CMAKE_SOURCE_DIR}/core/kernel/src/console/console_format.c)
+target_include_directories(test_console_format PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/src)
+add_test(NAME host_test_console_format COMMAND test_console_format)
+
 # Denial-path coverage uses real service dispatch; transport is an adversarial fixture.
 add_executable(test_vm_ipc_boundary
     test_vm_ipc_boundary.c

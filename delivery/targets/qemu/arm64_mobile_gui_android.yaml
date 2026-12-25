@@ -10,6 +10,7 @@ execution_profile: mix
 build:
   cmake_preset: arm64-mobile-android-release
   cmake_defs:
+    BHARAT_INIT_CORE_BOOTSTRAP_ONLY: ON
     BHARAT_ARCH_FAMILY: ARM64
     BHARAT_DEVICE_PROFILE: MOBILE
     BHARAT_PERSONALITY_PROFILE: ANDROID
