@@ -1,14 +1,29 @@
 #include "init_manifest.h"
 #include <errno.h>
+#include <stdbool.h>
 #include <stddef.h>
 
 
+#include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/process_manager/contract.h>
 #include <bharat/uapi/process_manager/contract_v1.h>
 #include <bharat/ipc/ipc.h>
 #include <bharat/namesvc/client.h>
 #include <bharat/runtime/runtime.h>
 #include <ipc_user.h>
+
+/* The CPU after init's own, so that not all system calls and IPC are made on one CPU. */
+static uint32_t process_manager_cpu(const bharat_user_startup_t *startup) {
+    if (!startup) return 0U;
+    const uint32_t own = (uint32_t)startup->bootstrap.home_core_id;
+    for (uint32_t i = 1; i < 32U; ++i) {
+        const uint32_t cpu = (own + i) % 32U;
+        if ((startup->bootstrap.online_core_mask & (1ULL << cpu)) != 0U) {
+            return BH_BOOTSTRAP_ON_CPU(cpu);
+        }
+    }
+    return 0U;
+}
 
 static int spawn_service(void *ctx) {
     init_service_runtime_t *sr = (init_service_runtime_t *)ctx;
@@ -19,10 +34,16 @@ static int spawn_service(void *ctx) {
     bharat_runtime_log("\n");
 
     if (sr->desc->id == INIT_SVC_NAMESVC || sr->desc->id == INIT_SVC_PROCESS_MANAGER) {
-        const char *name = sr->desc->id == INIT_SVC_NAMESVC
-            ? "services/namesvc" : "services/process_manager";
-        return bharat_bootstrap_launch(name, sr->desc->id, sr->namesvc_cap,
-                                      sr->desc->id == INIT_SVC_PROCESS_MANAGER, &sr->launch);
+        const bool is_namesvc = sr->desc->id == INIT_SVC_NAMESVC;
+        const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+        int status = bharat_bootstrap_launch(
+            is_namesvc ? "services/namesvc" : "services/process_manager", sr->desc->id,
+            sr->namesvc_cap, !is_namesvc, is_namesvc ? 0U : process_manager_cpu(startup),
+            &sr->launch);
+        if (status == 0 && startup && sr->launch.home_cpu != startup->bootstrap.home_core_id) {
+            bharat_runtime_log("USER_INIT: PROGRAM_ON_ANOTHER_CPU\n");
+        }
+        return status;
     }
 
     bharat_service_id_t pm_svc_id = 0;

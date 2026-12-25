@@ -39,7 +39,18 @@ void test_process_lifecycle(void) {
     printf("test_process_manager passed\n");
 }
 
+static void test_home_cpu_takes_turns(void) {
+    assert(bh_pm_choose_home_cpu(UINT32_MAX, 0xFU, 0U) == 1U);
+    assert(bh_pm_choose_home_cpu(UINT32_MAX, 0xFU, 3U) == 0U);
+    assert(bh_pm_choose_home_cpu(0U, 0xFU, 1U) == 2U); /* no preference */
+    assert(bh_pm_choose_home_cpu(0x9U, 0xFU, 0U) == 3U);
+    assert(bh_pm_choose_home_cpu(0x4U, 0xFU, 2U) == 2U);
+    assert(bh_pm_choose_home_cpu(UINT32_MAX, 0x1U, 0U) == 0U);
+    assert(bh_pm_choose_home_cpu(0x10U, 0xFU, 0U) == UINT32_MAX); /* not online */
+}
+
 int main(void) {
     test_process_lifecycle();
+    test_home_cpu_takes_turns();
     return 0;
 }

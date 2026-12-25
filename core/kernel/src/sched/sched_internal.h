@@ -103,6 +103,8 @@ static inline void sched_publish_load(sched_rq_t *rq) {
   __atomic_store_n(&rq->load_snapshot.load_seq, seq + 2, __ATOMIC_RELEASE);
 }
 int sched_mark_thread_terminated(bh_thread_t *thread);
+/* Ends the calling thread. */
+void sched_thread_exit_trampoline(void);
 int sched_enqueue_reap(thread_slot_t *slot);
 void sched_retire_thread(thread_slot_t *slot);
 void sched_flush_retired_threads(void);

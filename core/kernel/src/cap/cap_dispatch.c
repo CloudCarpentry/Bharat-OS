@@ -197,6 +197,9 @@ kstatus_t cap_lookup_process(const capability_table_t *table, uint32_t cap_id, c
     kstatus_t st = cap_validate_ex((capability_table_t *)table, &req, &e);
     if (st != K_OK) return st;
 
+    /* Only the CPU that owns the process may use it */
+    if (e.owner_core != hal_cpu_get_id()) return K_ERR_CAP_OWNERSHIP;
+
     out->process = (struct bh_process *)e.object_ref;
     if (out->process) { out->pid = out->process->process_id; } else { out->pid = 0; }
     return K_OK;

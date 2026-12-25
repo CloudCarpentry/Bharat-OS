@@ -391,8 +391,8 @@ static void sched_account_tick(uint32_t core) {
       slot->thread.ipc_wakeup_reason = -3; // IPC_ERR_WOULD_BLOCK or TIMEOUT
       slot->thread.ipc_deadline_ticks = 0;
 
-      // Unlink it from wait queues handled by endpoint access so we can awaken it
-      slot->thread.next_waiter = NULL;
+      /* It stays linked in its wait queue, which another CPU may be walking, and
+       * unlinks itself under the queue's lock when it runs. */
       sched_wake_tid(slot->thread.thread_id);
     }
   }

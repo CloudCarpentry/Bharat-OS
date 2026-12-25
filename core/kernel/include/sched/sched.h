@@ -562,7 +562,9 @@ struct bh_thread {
     sched_migration_state_t migration_state;
     uint32_t migration_epoch;
     bool terminate_pending; /* terminated while frozen for a migration */
-    bool kernel_work;       /* a program's thread is in the kernel, so it stays at home */
+    bool kernel_work;       /* a program's thread is in the kernel, so it stays on kernel_cpu */
+    uint32_t kernel_cpu;    /* its home, except during sched_visit_cpu() */
+    bool visiting;          /* since then it ends only when its kernel work is complete */
 };
 
 #if defined(__cplusplus)
@@ -622,6 +624,8 @@ int sched_system_enable(void);
 // Create process and main thread
 bh_process_t* process_create(const char* name);
 kstatus_t process_destroy(bh_process_t* process);
+/* True if this CPU owns the process at that address and it still has that id. */
+bool process_is_here(const bh_process_t *process, uint64_t process_id);
 bh_thread_t* thread_create(bh_process_t* parent, void (*entry_point)(void));
 bh_thread_t* thread_create_detached(bh_process_t* parent, void (*entry_point)(void));
 bh_thread_t *thread_create_detached_arg(bh_process_t *parent, void (*entry_point)(void *), const arch_user_entry_t *arg_data);
@@ -656,6 +660,12 @@ void sched_note_irq_origin(bool from_kernel);
  */
 void sched_begin_kernel_work(void);
 void sched_end_kernel_work(void);
+/* Moves the calling program's thread to cpu, in the middle of its kernel work, to use
+ * what that CPU owns. Meanwhile it must not touch what its home owns, such as its own
+ * CSpace, nor hold a lock across the call. It ends the visit by visiting its home. A
+ * thread that is terminated meanwhile first completes its kernel work, so that nothing
+ * is left half done on another CPU. */
+kstatus_t sched_visit_cpu(uint32_t cpu);
 
 /* Restricts a program's thread to the CPUs in mask; a priority of 0 keeps the present
  * one. Call it on the thread's home CPU. */

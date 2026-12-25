@@ -4,14 +4,14 @@
     {
       "id": "process_manager.authority_backend",
       "maturity": "PARTIAL",
-      "sources": ["core/services/process_manager/process_manager.c"],
-      "evidence": "The default kernel authority operations return ERR_UNSUPPORTED without publishing synthetic identifiers; complete test adapters may be registered during startup. A production kernel adapter is not installed yet."
+      "sources": ["core/services/process_manager/process_manager.c", "core/services/process_manager/kernel_adapter.c"],
+      "evidence": "kernel_adapter.c starts, stops and reaps programs through capabilities, on any online CPU that the request allows. In QEMU it starts vm_manager. The other services of the init manifest are not started by the qualification targets."
     },
     {
       "id": "vm_manager.authority_backend",
       "maturity": "PARTIAL",
       "sources": ["core/services/vm_manager/vm_manager.c", "core/services/vm_manager/kernel_adapter.c"],
-      "evidence": "The service starts with an adapter that creates, changes, queries and ends kernel address spaces through capabilities. It still refuses every client request, because the V1 message format does not authenticate the sender, and a V1 map request cannot carry a memory capability."
+      "evidence": "The service serves authenticated clients: they create, map, protect, query and end kernel address spaces, and pass the memory as a capability. USER_INIT: VM_CLIENT_OK in the desktop QEMU targets shows it, with one CPU and with four. A space cannot be given to a process yet."
     },
     {
       "id": "filesystem.service",

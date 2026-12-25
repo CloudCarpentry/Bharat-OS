@@ -151,7 +151,7 @@ def check_display_modified(changed_files: List[str]) -> bool:
 
 def emulator_has_machine(emulator: str, yaml_path: Path) -> bool:
     """Older QEMU releases do not have every board, such as mps3-an536 before 9.0."""
-    machine = re.search(r"^  machine: *([^\s,]+)", yaml_path.read_text(encoding="utf-8"), re.MULTILINE)
+    machine = re.search(r"^  machine: *[\"']?([^\s,\"']+)", yaml_path.read_text(encoding="utf-8"), re.MULTILINE)
     if not machine:
         return True
     listing = subprocess.run([emulator, "-machine", "help"], capture_output=True, text=True).stdout

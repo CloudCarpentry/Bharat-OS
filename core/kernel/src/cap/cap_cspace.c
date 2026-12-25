@@ -470,6 +470,35 @@ static int cap_table_delegate_local(capability_table_t* src,
     return ret;
 }
 
+kstatus_t cap_share_with_core(capability_table_t *src, uint32_t cap_id, cap_rights_mask_t rights,
+                              uint32_t core, capability_entry_t *out_source,
+                              bh_cap_locator_t *out_parent) {
+    uint32_t slot = bh_cap_index(cap_id) - 1U;
+    if (slot >= BHARAT_ARRAY_SIZE(src->entries)) {
+        return K_ERR_CAP_INVALID;
+    }
+
+    spin_lock(&src->lock);
+    capability_entry_t *entry = &src->entries[slot];
+    if (entry->in_use == 0U || entry->state != CAP_STATE_LIVE ||
+        !bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id)) ||
+        (entry->rights & CAP_RIGHT_DELEGATE) == 0U ||
+        (entry->rights & rights) != rights || rights == CAP_RIGHT_NONE ||
+        !cap_rights_valid(entry->type, rights) || !cap_type_can_cross_cores(entry->type) ||
+        entry->remote_depth >= BH_CAP_MAX_REMOTE_DEPTH) {
+        spin_unlock(&src->lock);
+        return K_ERR_CAP_DENIED;
+    }
+    /* Recorded before the entry leaves, so a revoke that starts now also asks that
+     * CPU. Its question is queued behind the entry. */
+    entry->remote_child_cores |= 1U << core;
+    *out_source = *entry;
+    *out_parent = cap_locator_make(src, slot, entry->generation,
+                                   (uint32_t)entry->revocation_epoch);
+    spin_unlock(&src->lock);
+    return K_OK;
+}
+
 static int cap_table_delegate_remote(capability_table_t* src,
                                      capability_table_t* dst,
                                      uint32_t cap_id,
@@ -479,41 +508,23 @@ static int cap_table_delegate_remote(capability_table_t* src,
         return -6;
     }
 
-    uint32_t slot = bh_cap_index(cap_id) - 1U;
-    if (slot >= BHARAT_ARRAY_SIZE(src->entries)) {
-        return -5;
+    capability_entry_t source;
+    bh_cap_locator_t parent;
+    kstatus_t status = cap_share_with_core(src, cap_id, delegated_rights, dst->owner_core,
+                                           &source, &parent);
+    if (status != K_OK) {
+        return status;
     }
-
-    spin_lock(&src->lock);
-    capability_entry_t *entry = &src->entries[slot];
-    if (entry->in_use == 0U || entry->state != CAP_STATE_LIVE ||
-        !bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id)) ||
-        (entry->rights & CAP_RIGHT_DELEGATE) == 0U ||
-        (entry->rights & delegated_rights) != delegated_rights ||
-        delegated_rights == CAP_RIGHT_NONE ||
-        !cap_rights_valid(entry->type, delegated_rights) ||
-        !cap_type_can_cross_cores(entry->type) ||
-        entry->remote_depth >= BH_CAP_MAX_REMOTE_DEPTH) {
-        spin_unlock(&src->lock);
-        return -5;
-    }
-    /* Recorded before the request leaves, so a revoke that starts now also asks
-     * that CPU. Its question is queued behind this request. */
-    entry->remote_child_cores |= 1U << dst->owner_core;
-    capability_entry_t source = *entry;
-    bh_cap_locator_t parent = cap_locator_make(src, slot, entry->generation,
-                                               (uint32_t)entry->revocation_epoch);
-    spin_unlock(&src->lock);
 
     uint32_t new_cap_id = 0U;
-    kstatus_t status = cap_remote_install(&source, &parent, dst, delegated_rights,
-                                          &new_cap_id);
+    status = cap_remote_install(&source, &parent, dst, delegated_rights, &new_cap_id);
     if (status != K_OK) {
         return status;
     }
 
     /* The source may have been revoked during the wait; that revoke also takes the child. */
     spin_lock(&src->lock);
+    const capability_entry_t *entry = &src->entries[parent.slot];
     bool still_live = entry->in_use != 0U && entry->state == CAP_STATE_LIVE &&
                       entry->generation == parent.generation;
     spin_unlock(&src->lock);
@@ -601,9 +612,11 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *locator,
     }
     *out_cap_id = 0U;
     uint32_t core = hal_cpu_get_id();
-    if (core >= MAX_CPUS || locator->owner_core != core ||
-        destination->owner_core != core) {
-        return K_ERR_IPC_CROSS_CORE;
+    if (core >= MAX_CPUS || destination->owner_core != core) {
+        return K_ERR_CAP_OWNERSHIP;
+    }
+    if (locator->owner_core != core) {
+        return cap_remote_fetch(locator, destination, rights, out_cap_id);
     }
     hal_irq_state_t irq_state;
     spin_lock_irqsave(&g_cap_registry_lifetime_lock[core], &irq_state);

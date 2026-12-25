@@ -495,6 +495,87 @@ static void test_share_answered_too_late(void) {
     assert(in_use(2) == 0 && usable(1, root));
 }
 
+// How the receiver of a message takes a capability of a sender on another CPU
+static kstatus_t fetch(uint32_t core, const bh_cap_locator_t *offer, cap_rights_mask_t rights,
+                       uint32_t *out) {
+    g_current_cpu_id = core;
+    return bh_cap_transfer_install(offer, &g_mock_cap_tables[core], rights, out);
+}
+
+static void test_receiver_fetches_capability(void) {
+    printf("Running capability fetched by the receiver...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    bh_cap_locator_t offer;
+    uint32_t copy = 0;
+    g_current_cpu_id = 1;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[1], root, SHARE_RIGHTS, &offer) == K_OK);
+    // Not into the CSpace of another CPU, and no right that the sender does not have
+    assert(bh_cap_transfer_install(&offer, &g_mock_cap_tables[2], SHARE_RIGHTS, &copy) ==
+           K_ERR_CAP_OWNERSHIP);
+    assert(fetch(2, &offer, SHARE_RIGHTS | CAP_RIGHT_MEMORY_SHARE, &copy) == K_ERR_CAP_DENIED);
+    assert(copy == 0 && in_use(2) == 0);
+
+    assert(fetch(2, &offer, SHARE_RIGHTS, &copy) == K_OK);
+    assert(usable(2, copy) && in_use(2) == 1);
+    uint32_t onward = share(2, 3, copy);
+    assert(revoke_on(1, root) == 0);
+    assert(in_use(1) == 0 && in_use(2) == 0 && in_use(3) == 0);
+    assert(!usable(2, copy) && !usable(3, onward));
+
+    // The sender revoked it, and even reused the slot, before the message was received
+    (void)grant_on(1, 0x2000);
+    assert(fetch(2, &offer, SHARE_RIGHTS, &copy) != K_OK);
+    assert(in_use(2) == 0);
+}
+
+static void test_fetch_answered_too_late(void) {
+    printf("Running fetch that is answered too late...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    bh_cap_locator_t offer;
+    uint32_t copy = 0;
+    g_current_cpu_id = 1;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[1], root, SHARE_RIGHTS, &offer) == K_OK);
+    g_core_stopped[1] = true;
+    assert(fetch(2, &offer, SHARE_RIGHTS, &copy) == K_ERR_TIMEOUT);
+    g_core_stopped[1] = false;
+    let_core_run(1); // answers now
+    let_core_run(2);
+    assert(copy == 0 && in_use(2) == 0);
+
+    assert(fetch(2, &offer, SHARE_RIGHTS, &copy) == K_OK && in_use(2) == 1);
+    assert(revoke_on(1, root) == 0 && in_use(2) == 0);
+}
+
+// A launcher may hold a program of another CPU, but only that CPU may act on it
+static void test_process_is_used_by_its_owner_only(void) {
+    printf("Running process capability on another CPU...\n");
+    setup_host_test_environment();
+
+    uint32_t root = 0;
+    uint32_t copy = 0;
+    bh_process_object_t object;
+    g_current_cpu_id = 1;
+    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_PROCESS,
+                           (uint64_t)(uintptr_t)&g_mock_processes[1],
+                           CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_DELEGATE, &root) == 0);
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], root,
+                              CAP_RIGHT_PROCESS_MANAGE, &copy) == 0);
+    assert(cap_lookup_process(&g_mock_cap_tables[1], root, CAP_RIGHT_PROCESS_MANAGE, &object) == K_OK);
+    assert(object.process == &g_mock_processes[1]);
+    g_current_cpu_id = 2;
+    assert(cap_lookup_process(&g_mock_cap_tables[2], copy, CAP_RIGHT_PROCESS_MANAGE, &object) ==
+           K_ERR_CAP_OWNERSHIP);
+    capability_entry_t entry;
+    assert(cap_table_lookup(&g_mock_cap_tables[2], copy, CAP_TYPE_PROCESS,
+                            CAP_RIGHT_PROCESS_MANAGE, &entry) == 0);
+    assert(entry.owner_core == 1);
+    assert(revoke_on(1, root) == 0 && in_use(2) == 0);
+}
+
 static uint32_t g_overlap_cap;
 
 static void revoke_copy_on_core_2(void) {
@@ -572,12 +653,12 @@ static void test_cross_core_refusals(void) {
     // Core 5 never came online
     assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[5], root, SHARE_RIGHTS,
                               &copy) != 0);
-    // The object reference of a process is an address
-    uint32_t process = 0;
-    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_PROCESS, 1,
-                           CAP_RIGHT_DELEGATE | CAP_RIGHT_PROCESS_MANAGE, &process) == 0);
-    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], process,
-                              CAP_RIGHT_PROCESS_MANAGE, &copy) != 0);
+    // The object reference of a thread is an address, and its users do not check the CPU
+    uint32_t thread = 0;
+    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_THREAD, 1,
+                           CAP_RIGHT_DELEGATE | CAP_RIGHT_SCHEDULE, &thread) == 0);
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], thread,
+                              CAP_RIGHT_SCHEDULE, &copy) != 0);
     assert(copy == 0 && in_use(2) == 0 && usable(1, root));
 
     // A chain of shares has a longest length, and a revoke follows all of it
@@ -841,6 +922,9 @@ int main(void) {
     test_revoke_leaves_relatives_alone();
     test_revoke_without_an_answer();
     test_share_answered_too_late();
+    test_receiver_fetches_capability();
+    test_fetch_answered_too_late();
+    test_process_is_used_by_its_owner_only();
     test_overlapping_revokes();
     test_revoke_during_share();
     test_pinned_copy_is_not_reused();

@@ -55,7 +55,8 @@ static long rt_invoke(uint32_t cap, uint32_t opcode, const void *arg0, void *arg
     return bh_syscall(SYSCALL_CAPABILITY_INVOKE, (long)(uintptr_t)&args, 0, 0, 0, 0, 0);
 }
 
-static bool rt_launch(uint32_t role, rt_program_t *out) {
+/* on_cpu is BH_BOOTSTRAP_ON_CPU(), or 0 for the supervisor's own CPU. */
+static bool rt_launch(uint32_t role, uint32_t on_cpu, rt_program_t *out) {
     static const char module[] = BH_RT_TASK_MODULE;
     bh_bootstrap_launch_request_t request = {
         .version = BH_BOOTSTRAP_SERVICE_ABI,
@@ -63,7 +64,7 @@ static bool rt_launch(uint32_t role, rt_program_t *out) {
     };
     bh_bootstrap_launch_result_t result = {0};
     for (size_t i = 0; i < sizeof(module); ++i) request.module_name[i] = module[i];
-    if (rt_invoke(g_bootstrap_cap, BH_BOOTSTRAP_OP_LAUNCH, &request, &result) != 0) return false;
+    if (rt_invoke(g_bootstrap_cap, BH_BOOTSTRAP_OP_LAUNCH | on_cpu, &request, &result) != 0) return false;
     *out = (rt_program_t){.process_cap = result.process_cap,
                           .event_cap = result.event_receive_cap,
                           .send_cap = result.service_send_cap};
@@ -84,16 +85,17 @@ static bool rt_report(const rt_program_t *program, uint64_t ticks, uint32_t *out
 
 static bool rt_start(uint32_t role, uint32_t expected, rt_program_t *out) {
     uint32_t type = 0;
-    return rt_launch(role, out) && rt_report(out, REPORT_TICKS, &type) && type == expected;
+    return rt_launch(role, 0U, out) && rt_report(out, REPORT_TICKS, &type) && type == expected;
 }
 
 /* Ends the program and gives back its memory and the supervisor's handles to it. */
 static bool rt_end(const rt_program_t *program) {
-    if (rt_invoke(program->process_cap, BH_PROCESS_OP_TERMINATE, NULL, NULL) != 0) return false;
+    /* Closed first: what a program on another CPU shared ends with the program */
+    if (ipc_endpoint_close(program->send_cap) != 0 ||
+        rt_invoke(program->process_cap, BH_PROCESS_OP_TERMINATE, NULL, NULL) != 0) return false;
     for (uint32_t i = 0; i < END_POLLS; ++i) {
         if (rt_invoke(program->process_cap, BH_PROCESS_OP_REAP, NULL, NULL) == 0) {
-            return ipc_endpoint_close(program->event_cap) == 0 &&
-                   ipc_endpoint_close(program->send_cap) == 0;
+            return ipc_endpoint_close(program->event_cap) == 0;
         }
         bharat_syscall(SYSCALL_SCHED_SLEEP, 1, 0, 0, 0, 0, 0);
     }
@@ -142,6 +144,24 @@ static bool rt_visit_all_cpus(uint64_t online, uint32_t home) {
     return rt_end(&program);
 }
 
+/* Runs a program on each other CPU that is also its home, so that its system calls and
+ * its messages to the supervisor are made there. */
+static bool rt_live_on_all_cpus(uint64_t online, uint32_t home) {
+    for (uint32_t cpu = 0; cpu < 32U; ++cpu) {
+        if ((online & (1ULL << cpu)) == 0U || cpu == home) continue;
+        rt_program_t program;
+        bh_process_image_result_t info = {0};
+        if (!rt_launch(BH_RT_TASK_ROLE_COMPUTE, BH_BOOTSTRAP_ON_CPU(cpu), &program) ||
+            rt_invoke(program.process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1U << cpu),
+                      (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0 ||
+            rt_invoke(program.process_cap, BH_PROCESS_OP_QUERY, NULL, &info) != 0 ||
+            info.home_cpu != cpu || !rt_progress(&program) || !rt_end(&program)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     rt_program_t workers[WORKERS];
     uint32_t type = 0;
@@ -176,6 +196,10 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
             rt_fail("RT_SUPERVISOR_ERROR: program did not run on every CPU\n", 8);
         }
         rt_log("RT_PROGRAMS: ON_ALL_CPUS\n");
+        if (!rt_live_on_all_cpus(boot->online_core_mask, boot->home_core_id)) {
+            rt_fail("RT_SUPERVISOR_ERROR: program did not live on every CPU\n", 9);
+        }
+        rt_log("RT_PROGRAMS: AT_HOME_ON_ALL_CPUS\n");
     }
 }
 

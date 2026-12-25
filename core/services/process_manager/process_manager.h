@@ -29,6 +29,7 @@ typedef struct {
     size_t image_size;
     uint32_t event_send_cap;
     uint32_t service_id;
+    uint32_t affinity_mask; /* CPUs that may be the program's home; 0 is any */
 } bh_pm_kernel_create_req_t;
 
 typedef struct {
@@ -116,6 +117,8 @@ bharat_status_t process_manager_authorize(uint32_t opcode, const void *req, bhar
 /* Installs one complete adapter. NULL restores fail-closed and returns unsupported. */
 bharat_status_t bh_pm_set_kernel_ops(const bh_pm_kernel_ops_t *ops);
 bool bh_pm_kernel_ops_installed(void);
+/* Takes the allowed online CPUs in turn, starting after last. UINT32_MAX if none is allowed. */
+uint32_t bh_pm_choose_home_cpu(uint32_t affinity_mask, uint32_t online_mask, uint32_t last);
 bharat_status_t bh_pm_install_native_kernel_ops(void);
 void bh_pm_set_failure_injection(int fail_stage); // 0 = none, 1-5 represent spawn phases
 bharat_status_t bh_pm_register_executable(uint64_t handle, const uint8_t *bytes, size_t size);

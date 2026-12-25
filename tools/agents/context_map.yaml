@@ -23,6 +23,7 @@ vm-manager:
     - host_test_vm_handle_lifecycle
   runtime_markers:
     - VM_MANAGER_READY
+    - "USER_INIT: VM_CLIENT_OK"
   protection_models:
     - MMU_FULL
     - MMU_LITE

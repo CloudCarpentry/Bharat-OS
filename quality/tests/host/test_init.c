@@ -20,11 +20,12 @@ int bharat_runtime_now_ns(uint64_t *out) { *out = 0; return 0; }
 int bharat_bootstrap_poll(uint32_t cap, bh_bootstrap_service_event_t *event) {
     (void)cap; (void)event; return -1;
 }
+const struct bharat_user_startup *bharat_runtime_get_startup(void) { return NULL; }
 static unsigned bootstrap_calls;
 int bharat_bootstrap_stop(uint32_t cap) { (void)cap; return -ENOSYS; }
 int bharat_bootstrap_launch(const char *name, uint32_t id, uint32_t discovery,
-    uint32_t delegate, bh_bootstrap_launch_result_t *out) {
-    (void)name; (void)id; (void)discovery; (void)delegate; (void)out;
+    uint32_t delegate, uint32_t on_cpu, bh_bootstrap_launch_result_t *out) {
+    (void)on_cpu; (void)name; (void)id; (void)discovery; (void)delegate; (void)out;
     ++bootstrap_calls;
     return -ENOSYS;
 }

@@ -20,8 +20,20 @@ static bharat_status_t native_create(void *ctx, const bh_pm_kernel_create_req_t 
         .image_size = req->image_size};
     for (size_t i = 0; i < sizeof(request.name) - 1; ++i) request.name[i] = req->name[i];
     bh_process_image_result_t result = {0};
-    int status = invoke(bharat_runtime_get_bootstrap_cap(), BH_BOOTSTRAP_OP_CREATE_IMAGE, &request, &result);
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    if (!startup) return BHARAT_IPC_STATUS_ERR_INTERNAL;
+    static uint32_t last_cpu = UINT32_MAX;
+    if (last_cpu == UINT32_MAX) last_cpu = (uint32_t)startup->bootstrap.home_core_id;
+    const uint32_t cpu = bh_pm_choose_home_cpu(
+        req->affinity_mask, (uint32_t)startup->bootstrap.online_core_mask, last_cpu);
+    if (cpu == UINT32_MAX) return BHARAT_IPC_STATUS_ERR_INVALID;
+    int status = invoke(bharat_runtime_get_bootstrap_cap(),
+                        BH_BOOTSTRAP_OP_CREATE_IMAGE | BH_BOOTSTRAP_ON_CPU(cpu), &request, &result);
     if (status == 0) {
+        last_cpu = cpu;
+        if (result.home_cpu != startup->bootstrap.home_core_id) {
+            bharat_runtime_log("PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU\n");
+        }
         out->pid = result.process_id;
         out->cap = result.process_cap;
         out->event_send_cap = req->event_send_cap;

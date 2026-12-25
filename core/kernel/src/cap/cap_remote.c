@@ -12,9 +12,13 @@
  * the order they were sent, all in the control lane. The CPU waiting for a reply
  * keeps serving requests, so two CPUs may revoke at the same time. Handlers never
  * wait. Every request may be repeated.
+ *
+ * A capability in a message to another CPU is fetched by the receiver. The answer to
+ * FETCH is installed as it arrives, so a MARK sent after it finds the new entry.
  */
 #define CAP_REMOTE_CLASS 0x0043U
 #define CAP_REMOTE_REPLY_NS (50 * BH_KTIME_NS_PER_MS)
+#define CAP_REMOTE_FETCH_TRIES 4U
 #define CAP_REMOTE_PIN_DRAIN_NS (5 * BH_KTIME_NS_PER_MS)
 #define CAP_REMOTE_DRAIN_BUDGET 8U
 #define CAP_REMOTE_CURSOR_END UINT32_MAX
@@ -25,6 +29,8 @@ typedef enum {
     CAP_REMOTE_OP_FREE = 3,    /* free what is derived from node */
     CAP_REMOTE_OP_DISCARD = 4, /* node is an entry whose sharer gave up; no reply */
     CAP_REMOTE_OP_REPLY = 5,
+    CAP_REMOTE_OP_FETCH = 6,   /* node is an entry the sender wants a child of */
+    CAP_REMOTE_OP_FETCHED = 7, /* answers FETCH: like INSTALL, but without a reply */
 } cap_remote_op_t;
 
 typedef struct {
@@ -78,8 +84,9 @@ typedef struct {
 static cap_remote_cpu_t g_cap_remote[MAX_CPUS];
 
 bool cap_type_can_cross_cores(cap_type_t type) {
-    /* For other types object_ref is an address of an object that one CPU owns */
-    return type == CAP_TYPE_MEMORY || type == CAP_TYPE_ENDPOINT;
+    /* For other types object_ref is an address of an object that one CPU owns. That is
+     * so for a process as well, but its operations run on its owner. */
+    return type == CAP_TYPE_MEMORY || type == CAP_TYPE_ENDPOINT || type == CAP_TYPE_PROCESS;
 }
 
 bool cap_remote_cpu_ready(uint32_t core) {
@@ -246,6 +253,28 @@ static kstatus_t cap_install_here(const cap_remote_request_t *request,
     return K_OK;
 }
 
+static uint32_t cap_id_of(const bh_cap_locator_t *node) {
+    return (uint32_t)(node->slot + 1U) | (node->generation << BH_CAP_GEN_SHIFT);
+}
+
+static cap_remote_request_t cap_describe_child(const capability_entry_t *source,
+                                               const bh_cap_locator_t *parent,
+                                               uint32_t dst_cspace_id, cap_rights_mask_t rights) {
+    return (cap_remote_request_t){
+        .node = *parent,
+        .rights = rights,
+        .object_ref = source->object_ref,
+        .object_id = source->instance_id.object_id,
+        .dst_cspace_id = dst_cspace_id,
+        .type = (uint32_t)source->type,
+        .flags = source->flags,
+        .scope_id = source->scope_id,
+        .object_core = source->owner_core,
+        .origin_core = source->instance_id.origin_core,
+        .remote_depth = source->remote_depth + 1U,
+    };
+}
+
 static void cap_discard_here(const bh_cap_locator_t *node) {
     cap_tree_mark_revoking(node);
     (void)cap_tree_free(node);
@@ -280,6 +309,41 @@ static void cap_remote_take_reply(uint32_t src_core, const cap_remote_reply_t *r
     }
 }
 
+/* The owner of the wanted entry answers with it, or with the reason why not. */
+static kstatus_t cap_answer_fetch(uint32_t requester, const cap_remote_request_t *request) {
+    bh_cap_locator_t parent = cap_locator_null();
+    capability_entry_t source;
+    capability_table_t *table = cap_locator_resolve_table(&request->node);
+    kstatus_t status =
+        table == NULL ? K_ERR_CAP_STALE
+                      : cap_share_with_core(table, cap_id_of(&request->node), request->rights,
+                                            requester, &source, &parent);
+    if (status == K_OK && !cap_locator_same(&parent, &request->node)) {
+        status = K_ERR_CAP_STALE;
+    }
+    if (status == K_OK) {
+        cap_remote_request_t child =
+            cap_describe_child(&source, &parent, request->dst_cspace_id, request->rights);
+        child.request = request->request;
+        return cap_remote_send(requester, CAP_REMOTE_OP_FETCHED, &child, sizeof(child));
+    }
+    cap_remote_reply_t reply = {
+        .request = request->request, .op = CAP_REMOTE_OP_FETCH, .status = (int32_t)status};
+    return cap_remote_send(requester, CAP_REMOTE_OP_REPLY, &reply, sizeof(reply));
+}
+
+/* Too late if this CPU stopped waiting: then nobody would own the entry. */
+static void cap_take_fetched(uint32_t src_core, const cap_remote_request_t *child) {
+    cap_remote_cpu_t *cpu = &g_cap_remote[hal_cpu_get_id()];
+    if (cpu->waiting_for == 0U || child->request != cpu->waiting_for ||
+        src_core != cpu->waiting_core) {
+        return;
+    }
+    cpu->reply = (cap_remote_reply_t){.request = child->request, .op = CAP_REMOTE_OP_FETCHED};
+    cpu->reply.status = cap_install_here(child, &cpu->reply.node);
+    cpu->answered = true;
+}
+
 static kstatus_t cap_remote_receive(bh_mk_endpoint_handle_t source,
                                     const bh_mk_wire_message_t *message, void *ctx) {
     (void)ctx;
@@ -310,11 +374,19 @@ static kstatus_t cap_remote_receive(bh_mk_endpoint_handle_t source,
         cap_discard_here(&request.node);
         return K_OK;
     }
+    if ((op == CAP_REMOTE_OP_INSTALL || op == CAP_REMOTE_OP_FETCHED) &&
+        request.node.owner_core != src_core) {
+        return K_ERR_DENIED; /* only the owner of a capability may share it */
+    }
+    if (op == CAP_REMOTE_OP_FETCH) {
+        return cap_answer_fetch(src_core, &request);
+    }
+    if (op == CAP_REMOTE_OP_FETCHED) {
+        cap_take_fetched(src_core, &request);
+        return K_OK;
+    }
     if (op != CAP_REMOTE_OP_INSTALL && op != CAP_REMOTE_OP_MARK && op != CAP_REMOTE_OP_FREE) {
         return K_ERR_UNSUPPORTED;
-    }
-    if (op == CAP_REMOTE_OP_INSTALL && request.node.owner_core != src_core) {
-        return K_ERR_DENIED; /* only the owner of a capability may share it */
     }
 
     cap_remote_reply_t reply = {0};
@@ -388,24 +460,33 @@ static kstatus_t cap_remote_call(uint32_t core, cap_remote_op_t op,
 kstatus_t cap_remote_install(const capability_entry_t *source, const bh_cap_locator_t *parent,
                              const capability_table_t *dst, cap_rights_mask_t rights,
                              uint32_t *out_cap_id) {
-    cap_remote_request_t request = {
-        .node = *parent,
-        .rights = rights,
-        .object_ref = source->object_ref,
-        .object_id = source->instance_id.object_id,
-        .dst_cspace_id = dst->cspace_id,
-        .type = (uint32_t)source->type,
-        .flags = source->flags,
-        .scope_id = source->scope_id,
-        .object_core = source->owner_core,
-        .origin_core = source->instance_id.origin_core,
-        .remote_depth = source->remote_depth + 1U,
-    };
+    cap_remote_request_t request = cap_describe_child(source, parent, dst->cspace_id, rights);
     cap_remote_reply_t reply;
     kstatus_t status = cap_remote_call(dst->owner_core, CAP_REMOTE_OP_INSTALL, &request, &reply);
     if (status == K_OK) {
-        *out_cap_id = (uint32_t)(reply.node.slot + 1U) |
-                      (reply.node.generation << BH_CAP_GEN_SHIFT);
+        *out_cap_id = cap_id_of(&reply.node);
+    }
+    return status;
+}
+
+kstatus_t cap_remote_fetch(const bh_cap_locator_t *source, const capability_table_t *dst,
+                           cap_rights_mask_t rights, uint32_t *out_cap_id) {
+    if (!cap_remote_cpu_ready(source->owner_core)) {
+        return K_ERR_DEV_OFFLINE;
+    }
+    cap_remote_request_t request = {
+        .node = *source,
+        .rights = rights,
+        .dst_cspace_id = dst->cspace_id,
+    };
+    cap_remote_reply_t reply;
+    kstatus_t status = K_ERR_TIMEOUT;
+    /* The message is lost if this fails, so give a CPU that is in long kernel work time */
+    for (uint32_t i = 0; i < CAP_REMOTE_FETCH_TRIES && status == K_ERR_TIMEOUT; ++i) {
+        status = cap_remote_call(source->owner_core, CAP_REMOTE_OP_FETCH, &request, &reply);
+    }
+    if (status == K_OK) {
+        *out_cap_id = cap_id_of(&reply.node);
     }
     return status;
 }

@@ -64,7 +64,7 @@ int bharat_bootstrap_stop(uint32_t process_cap) {
 
 int bharat_bootstrap_launch(const char *name, uint32_t service_id,
                            uint32_t namesvc_cap, uint32_t delegate_launch,
-                           bh_bootstrap_launch_result_t *out) {
+                           uint32_t on_cpu, bh_bootstrap_launch_result_t *out) {
     bh_bootstrap_launch_request_t req = {.version = BH_BOOTSTRAP_SERVICE_ABI,
         .service_id = service_id, .namesvc_cap = namesvc_cap, .delegate_launch = delegate_launch};
     if (!name || !out) return -1;
@@ -72,7 +72,7 @@ int bharat_bootstrap_launch(const char *name, uint32_t service_id,
     for (i = 0; i < sizeof(req.module_name) - 1 && name[i]; ++i) req.module_name[i] = name[i];
     if (name[i]) return -1;
     bharat_sys_cap_invoke_args_t args = {.cap_id = g_bootstrap_cap,
-        .opcode = BH_BOOTSTRAP_OP_LAUNCH, .arg0 = (uintptr_t)&req, .arg1 = (uintptr_t)out};
+        .opcode = BH_BOOTSTRAP_OP_LAUNCH | on_cpu, .arg0 = (uintptr_t)&req, .arg1 = (uintptr_t)out};
     return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0);
 }
 

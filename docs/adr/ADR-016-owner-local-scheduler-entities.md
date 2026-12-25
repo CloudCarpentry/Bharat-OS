@@ -107,7 +107,11 @@ Command identity is verified via `(origin_cpu, slot, generation)` and additional
 *   The source freezes a thread only when it is ready and not running. A sleeping thread moves after it wakes.
 *   A thread terminated between FREEZE and ACTIVATE is ended by the target on arrival.
 *   A program's thread may run on any CPU, but only the CPU that created its CSpace may use or change it. Every trap from the program therefore first moves the thread home (`sched_begin_kernel_work()`), and the return lets it go where its placement allows (`sched_end_kernel_work()`). Only a thread that an interrupt stopped in the program can be moved away. If it enters the kernel while a move is being reserved, the move is cancelled.
-*   This makes a system call from another CPU cost two moves. Work that calls the kernel often belongs on its home CPU. All programs are still created on the boot CPU, so their kernel work and IPC run there.
+*   This makes a system call cost two moves when the program computes away from its home. A program that calls the kernel often should compute at home.
+*   The launcher chooses the home with `BH_BOOTSTRAP_ON_CPU(cpu)` in the opcode of `LAUNCH` or `CREATE_IMAGE`, and gets it back as `home_cpu`. The kernel refuses a CPU outside the launcher's own limit. Which CPU to take is policy: init puts `process_manager` on the CPU after its own, and `process_manager` takes the CPUs that a request allows in turn.
+*   The kernel creates and manages such a program with the launcher's own thread. `sched_visit_cpu()` takes it to the CPU that will own, or owns, the program, and back. It uses user memory and the launcher's CSpace only at home. No second lifecycle protocol is needed, and each object is still changed by its owner only.
+*   A thread that is terminated during a visit first completes its kernel work, so no half-made program stays behind.
+*   A priority may change while a thread is asleep or on its way to another CPU. `sched_enqueue()` and `sched_switch_to()` therefore set the entity's priority to the thread's before queueing it. Dequeueing finds the queue by the entity's priority, and an empty queue with its ready bit set stops the CPU from picking anything.
 *   `BH_PROCESS_OP_PLACE` restricts a program to a set of CPUs and sets its priority. A program may place itself, but only within the CPUs and the priority its launcher gave it, and its children inherit the CPU limit.
 
 ## Consequences
@@ -128,6 +132,7 @@ The new architecture is fully verified by:
 *   `host_test_sched_migration`: Moves, refusals, slow targets, termination during a move and load balancing, using the kernel sources.
 *   `SMP_MOVE_MASK` in every four-CPU target: Threads move through four CPUs at the same time.
 *   `SMP_USER_MASK` in every four-CPU target: Each CPU was interrupted while it ran a program. `USER_INIT: ALL_CPUS_OK` or `RT_PROGRAMS: ON_ALL_CPUS` shows that the program kept its registers and memory, and in the second case that it was ended away from home.
+*   `USER_INIT: PROGRAM_ON_ANOTHER_CPU`, `PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU` and `RT_PROGRAMS: AT_HOME_ON_ALL_CPUS`: Programs were created on other CPUs, and made their system calls and IPC there. The first covers MMU-Lite, the second MMU, the third MPU and the static MMU-Lite runtime.
 *   `test_sched_remote_lost_ack`: Verification of reserve/freeze/stage/commit/activate stages and deterministic lost ACK reconciliation.
 *   `test_sched_remote_ownership`: Verifies absolute owner-local scheduling confinement.
 *   `test_sched_remote_cmd` & `test_sched_remote_completion`: Verifies reliable, slot-designated completion cell delivery.

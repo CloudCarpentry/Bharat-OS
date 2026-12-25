@@ -201,10 +201,11 @@ static void check_cap(uint32_t core, uint32_t online) {
   }
 }
 
-/* Every CPU was interrupted while it ran a program. Init or rt-supervisor visits all. */
+/* Every CPU was interrupted while it ran a program. Init or rt-supervisor visits all,
+ * one after the other and after its other checks, so this takes longest. */
 static void check_user(uint32_t online) {
   uint32_t mask = 0;
-  for (uint32_t i = 0; i < SMP_CHECK_MAX_POLLS * SMP_CHECK_POLL_TICKS; ++i) {
+  for (uint32_t i = 0; i < 5U * SMP_CHECK_MAX_POLLS * SMP_CHECK_POLL_TICKS; ++i) {
     for (uint32_t cpu = 0; cpu < online; ++cpu) {
       if (__atomic_load_n(&g_cpu_locals[cpu].runqueue.user_ticks, __ATOMIC_RELAXED) != 0U) {
         mask |= 1U << cpu;

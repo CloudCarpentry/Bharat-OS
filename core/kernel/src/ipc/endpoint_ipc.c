@@ -90,6 +90,33 @@ static ipc_endpoint_t* endpoint_by_ref(uint64_t ref) {
     return ep;
 }
 
+/* Call with ep->lock held: the slot may have been reused since the reference was read. */
+static bool endpoint_is(const ipc_endpoint_t *ep, uint64_t ref) {
+    uint32_t gen = 0U;
+    endpoint_unpack_ref(ref, NULL, NULL, &gen);
+    return ep->in_use != 0U && ep->generation == gen;
+}
+
+/* Returns the endpoint with its lock held, or NULL. */
+static ipc_endpoint_t *endpoint_lock_ref(uint64_t ref) {
+    ipc_endpoint_t *ep = endpoint_by_ref(ref);
+    if (!ep) return NULL;
+    spin_lock(&ep->lock);
+    if (!endpoint_is(ep, ref)) {
+        spin_unlock(&ep->lock);
+        return NULL;
+    }
+    return ep;
+}
+
+/* Call with the endpoint's lock held, then unlock and call sched_block(). The thread
+ * counts as blocked from here on: a sender on another CPU may take it off the queue
+ * before sched_block() runs, and its wakeup waits until then. */
+static void ipc_wait_queue_add(wait_queue_t *queue, bh_thread_t *thread) {
+    thread->state = THREAD_STATE_BLOCKED;
+    sched_wait_queue_enqueue(queue, thread);
+}
+
 static bool ipc_wait_queue_remove(wait_queue_t *queue, bh_thread_t *target) {
     if (!queue || !target || !queue->head) {
         return false;
@@ -154,9 +181,8 @@ static void ipc_endpoint_try_reclaim_locked(ipc_endpoint_t *ep) {
 }
 
 int ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref) {
-    ipc_endpoint_t *ep = endpoint_by_ref(endpoint_obj_ref);
+    ipc_endpoint_t *ep = endpoint_lock_ref(endpoint_obj_ref);
     if (!ep) return IPC_ERR_INVALID;
-    spin_lock(&ep->lock);
     if (ep->in_use == 0U || ep->state != IPC_ENDPOINT_STATE_READY) {
         spin_unlock(&ep->lock);
         return IPC_ERR_CLOSED;
@@ -167,9 +193,8 @@ int ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref) {
 }
 
 int ipc_endpoint_acquire_recv_cap(uint64_t endpoint_obj_ref) {
-    ipc_endpoint_t *ep = endpoint_by_ref(endpoint_obj_ref);
+    ipc_endpoint_t *ep = endpoint_lock_ref(endpoint_obj_ref);
     if (!ep) return IPC_ERR_INVALID;
-    spin_lock(&ep->lock);
     if (ep->in_use == 0U || ep->state != IPC_ENDPOINT_STATE_READY) {
         spin_unlock(&ep->lock);
         return IPC_ERR_CLOSED;
@@ -180,9 +205,8 @@ int ipc_endpoint_acquire_recv_cap(uint64_t endpoint_obj_ref) {
 }
 
 kstatus_t ipc_endpoint_probe(uint64_t endpoint_obj_ref) {
-    ipc_endpoint_t *ep = endpoint_by_ref(endpoint_obj_ref);
+    ipc_endpoint_t *ep = endpoint_lock_ref(endpoint_obj_ref);
     if (!ep) return K_ERR_NOT_FOUND;
-    spin_lock(&ep->lock);
     bool open = ep->in_use != 0U && ep->state == IPC_ENDPOINT_STATE_READY &&
                 ep->recv_cap_refs != 0U;
     spin_unlock(&ep->lock);
@@ -190,9 +214,8 @@ kstatus_t ipc_endpoint_probe(uint64_t endpoint_obj_ref) {
 }
 
 int ipc_endpoint_release_send_cap(uint64_t endpoint_obj_ref) {
-    ipc_endpoint_t *ep = endpoint_by_ref(endpoint_obj_ref);
+    ipc_endpoint_t *ep = endpoint_lock_ref(endpoint_obj_ref);
     if (!ep) return IPC_ERR_INVALID;
-    spin_lock(&ep->lock);
     if (ep->send_cap_refs > 0U) {
         ep->send_cap_refs--;
     }
@@ -206,11 +229,10 @@ int ipc_endpoint_release_send_cap(uint64_t endpoint_obj_ref) {
 }
 
 int ipc_endpoint_release_recv_cap(uint64_t endpoint_obj_ref) {
-    ipc_endpoint_t *ep = endpoint_by_ref(endpoint_obj_ref);
+    ipc_endpoint_t *ep = endpoint_lock_ref(endpoint_obj_ref);
     if (!ep) return IPC_ERR_INVALID;
 
     bh_thread_t *wake_list = NULL;
-    spin_lock(&ep->lock);
     if (ep->recv_cap_refs > 0U) {
         ep->recv_cap_refs--;
     }
@@ -300,11 +322,10 @@ int ipc_endpoint_owner_close(capability_table_t *table, uint32_t cap_id) {
 
 int ipc_endpoint_cancel_waiter(uint64_t endpoint_obj_ref, bh_thread_t *thread, int cancel_reason) {
     if (!thread) return IPC_ERR_INVALID;
-    ipc_endpoint_t *ep = endpoint_by_ref(endpoint_obj_ref);
+    ipc_endpoint_t *ep = endpoint_lock_ref(endpoint_obj_ref);
     if (!ep) return IPC_ERR_INVALID;
 
     bool unlinked = false;
-    spin_lock(&ep->lock);
     if (ipc_wait_queue_remove(&ep->senders, thread) ||
         ipc_wait_queue_remove(&ep->receivers, thread)) {
         if (ep->queued_msgs > 0U) {
@@ -363,6 +384,14 @@ uint32_t ipc_endpoint_active_count_for_core(uint32_t core_id) {
     return count;
 }
 
+/* Frees an endpoint that nobody has a capability to. */
+static void ipc_endpoint_abandon(ipc_endpoint_t *ep) {
+    spin_lock(&ep->lock);
+    ep->in_use = 0U;
+    ep->state = IPC_ENDPOINT_STATE_FREE;
+    spin_unlock(&ep->lock);
+}
+
 int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint32_t* out_recv_cap) {
     if (!table || !out_send_cap || !out_recv_cap) {
         return IPC_ERR_INVALID;
@@ -375,46 +404,47 @@ int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint3
 
     for (uint32_t i = 0U; i < BHARAT_IPC_ENDPOINTS_PER_CORE; ++i) {
         ipc_endpoint_t *ep = &g_endpoints[owner_core][i];
-        if (ep->in_use == 0U) {
-            ep->in_use = 1U;
-            ep->state = IPC_ENDPOINT_STATE_READY;
-            ep->generation++;
-            if (ep->generation == 0U) {
-                ep->generation = 1U;
-            }
-            ep->owner_core = owner_core;
-            ep->send_cap_refs = 0U;
-            ep->recv_cap_refs = 0U;
-            ep->active_claims = 0U;
-            ep->queued_msgs = 0U;
-            ep->dropped_msgs = 0U;
-            ep->timeouts = 0U;
-            ipc_endpoint_clear_msg_locked(ep);
-            spin_lock_init(&ep->lock);
-            sched_wait_queue_init(&ep->senders);
-            sched_wait_queue_init(&ep->receivers);
-
-            uint64_t obj_ref = endpoint_make_ref(owner_core, i, ep->generation);
-
-            if (cap_table_grant(table, CAP_TYPE_ENDPOINT, obj_ref,
-                                CAP_RIGHT_ENDPOINT_SEND | CAP_RIGHT_DELEGATE,
-                                out_send_cap) != 0) {
-                ep->in_use = 0U;
-                ep->state = IPC_ENDPOINT_STATE_FREE;
-                return IPC_ERR_NO_SPACE;
-            }
-
-            if (cap_table_grant(table, CAP_TYPE_ENDPOINT, obj_ref,
-                                CAP_RIGHT_ENDPOINT_RECEIVE | CAP_RIGHT_DELEGATE,
-                                out_recv_cap) != 0) {
-                cap_table_revoke(table, *out_send_cap);
-                ep->in_use = 0U;
-                ep->state = IPC_ENDPOINT_STATE_FREE;
-                return IPC_ERR_NO_SPACE;
-            }
-
-            return IPC_OK;
+        spin_lock(&ep->lock);
+        if (ep->in_use != 0U) {
+            spin_unlock(&ep->lock);
+            continue;
         }
+        ep->state = IPC_ENDPOINT_STATE_READY;
+        ep->generation++;
+        if (ep->generation == 0U) {
+            ep->generation = 1U;
+        }
+        ep->owner_core = owner_core;
+        ep->send_cap_refs = 0U;
+        ep->recv_cap_refs = 0U;
+        ep->active_claims = 0U;
+        ep->queued_msgs = 0U;
+        ep->dropped_msgs = 0U;
+        ep->timeouts = 0U;
+        ipc_endpoint_clear_msg_locked(ep);
+        sched_wait_queue_init(&ep->senders);
+        sched_wait_queue_init(&ep->receivers);
+        ep->in_use = 1U;
+        spin_unlock(&ep->lock);
+
+        uint64_t obj_ref = endpoint_make_ref(owner_core, i, ep->generation);
+
+        if (cap_table_grant(table, CAP_TYPE_ENDPOINT, obj_ref,
+                            CAP_RIGHT_ENDPOINT_SEND | CAP_RIGHT_DELEGATE,
+                            out_send_cap) != 0) {
+            ipc_endpoint_abandon(ep);
+            return IPC_ERR_NO_SPACE;
+        }
+
+        if (cap_table_grant(table, CAP_TYPE_ENDPOINT, obj_ref,
+                            CAP_RIGHT_ENDPOINT_RECEIVE | CAP_RIGHT_DELEGATE,
+                            out_recv_cap) != 0) {
+            cap_table_revoke(table, *out_send_cap);
+            ipc_endpoint_abandon(ep);
+            return IPC_ERR_NO_SPACE;
+        }
+
+        return IPC_OK;
     }
 
     return IPC_ERR_NO_SPACE;
@@ -502,7 +532,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
         }
         spin_lock(&ep->lock);
 
-        if (ep->state != IPC_ENDPOINT_STATE_READY) {
+        if (!endpoint_is(ep, e.object_ref) || ep->state != IPC_ENDPOINT_STATE_READY) {
             spin_unlock(&ep->lock);
             return IPC_ERR_CLOSED;
         }
@@ -532,7 +562,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
         } else {
             cur->ipc_deadline_ticks = 0;
         }
-        sched_wait_queue_enqueue(&ep->senders, cur);
+        ipc_wait_queue_add(&ep->senders, cur);
         ep->queued_msgs++;
         spin_unlock(&ep->lock);
         sched_block();
@@ -649,7 +679,7 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
         }
         spin_lock(&ep->lock);
 
-        if (ep->state != IPC_ENDPOINT_STATE_READY) {
+        if (!endpoint_is(ep, e.object_ref) || ep->state != IPC_ENDPOINT_STATE_READY) {
             spin_unlock(&ep->lock);
             return IPC_ERR_CLOSED;
         }
@@ -678,7 +708,7 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
         } else {
             cur->ipc_deadline_ticks = 0;
         }
-        sched_wait_queue_enqueue(&ep->receivers, cur);
+        ipc_wait_queue_add(&ep->receivers, cur);
         ep->queued_msgs++;
         spin_unlock(&ep->lock);
         sched_block();
@@ -820,7 +850,7 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
         }
         spin_lock(&ep->lock);
 
-        if (ep->state != IPC_ENDPOINT_STATE_READY) {
+        if (!endpoint_is(ep, e.object_ref) || ep->state != IPC_ENDPOINT_STATE_READY) {
             spin_unlock(&ep->lock);
             return IPC_ERR_CLOSED;
         }
@@ -849,7 +879,7 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
         } else {
             cur->ipc_deadline_ticks = 0;
         }
-        sched_wait_queue_enqueue(&ep->receivers, cur);
+        ipc_wait_queue_add(&ep->receivers, cur);
         ep->queued_msgs++;
         spin_unlock(&ep->lock);
         sched_block();
