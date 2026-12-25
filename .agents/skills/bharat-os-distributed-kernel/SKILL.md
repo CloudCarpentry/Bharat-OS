@@ -36,6 +36,7 @@ description: Apply to per-core ownership, scheduler migration, TLB shootdown, di
    - A receiving CPU drains the fabric when it reschedules, on its tick, and while it waits for a capability reply. Handlers must not wait, and must take no lock that a yielding thread can hold. A CPU busy in kernel code answers late, so every wait needs a deadline.
    - `core/kernel/src/cap/cap_remote.c` is the pattern to copy for a request with a reply.
    - Do not add users of `urpc_bootstrap_send()`, `g_mm_mailboxes` or `transport_for_core()`. They are being retired.
+   - A CSpace, an address space and an IPC wait belong to the CPU that created them. A program may compute on any CPU, but the kernel's work for it runs on its home CPU (ADR-016).
    - Check `urpc.*` in `interface/contracts/implementation_maturity.json` before relying on any of them.
 
 ## Prove That a Message Arrives

@@ -106,7 +106,9 @@ Command identity is verified via `(origin_cpu, slot, generation)` and additional
 *   A completion cell cannot lose an answer, so after a timeout the source keeps the slot and waits. It does not send `QUERY_STATE`. A target CPU that stops for good is not handled.
 *   The source freezes a thread only when it is ready and not running. A sleeping thread moves after it wakes.
 *   A thread terminated between FREEZE and ACTIVATE is ended by the target on arrival.
-*   Threads that belong to a user address space are refused, because only the CPU that owns their CSpace may share or revoke its capabilities, and that ownership does not move with a thread. TLB invalidation reaches every CPU, but has been tested only with kernel mappings.
+*   A program's thread may run on any CPU, but only the CPU that created its CSpace may use or change it. Every trap from the program therefore first moves the thread home (`sched_begin_kernel_work()`), and the return lets it go where its placement allows (`sched_end_kernel_work()`). Only a thread that an interrupt stopped in the program can be moved away. If it enters the kernel while a move is being reserved, the move is cancelled.
+*   This makes a system call from another CPU cost two moves. Work that calls the kernel often belongs on its home CPU. All programs are still created on the boot CPU, so their kernel work and IPC run there.
+*   `BH_PROCESS_OP_PLACE` restricts a program to a set of CPUs and sets its priority. A program may place itself, but only within the CPUs and the priority its launcher gave it, and its children inherit the CPU limit.
 
 ## Consequences
 
@@ -124,7 +126,8 @@ Command identity is verified via `(origin_cpu, slot, generation)` and additional
 
 The new architecture is fully verified by:
 *   `host_test_sched_migration`: Moves, refusals, slow targets, termination during a move and load balancing, using the kernel sources.
-*   `SMP_MOVE_MASK` in `arm64_desktop_smp_headless`: Threads move through four CPUs at the same time.
+*   `SMP_MOVE_MASK` in every four-CPU target: Threads move through four CPUs at the same time.
+*   `SMP_USER_MASK` in every four-CPU target: Each CPU was interrupted while it ran a program. `USER_INIT: ALL_CPUS_OK` or `RT_PROGRAMS: ON_ALL_CPUS` shows that the program kept its registers and memory, and in the second case that it was ended away from home.
 *   `test_sched_remote_lost_ack`: Verification of reserve/freeze/stage/commit/activate stages and deterministic lost ACK reconciliation.
 *   `test_sched_remote_ownership`: Verifies absolute owner-local scheduling confinement.
 *   `test_sched_remote_cmd` & `test_sched_remote_completion`: Verifies reliable, slot-designated completion cell delivery.

@@ -54,6 +54,12 @@ protection backend:
   `MIXED_CRITICAL`. `UNKNOWN` and values outside the execution-mode enum fail
   closed before any partition mapping is published.
 
+* A program runs on any CPU its placement allows, and does its system calls and
+  faults on the CPU that created it (ADR-016). A placement restricts the program,
+  not the kernel's work for it.
+* In a partitioned layout the priority selects the CPUs: 24 and above for system
+  threads, below that for real-time CPUs, and 7 and below also for best-effort CPUs.
+
 These are backend-neutral scheduler mechanisms. They do not depend on an ISA,
 MMU, MMU-Lite, or MPU implementation.
 
