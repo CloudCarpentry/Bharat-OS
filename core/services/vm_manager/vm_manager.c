@@ -92,8 +92,9 @@ static bool default_client_alive(void *ctx, uint32_t process_cap, uint64_t proce
     return false;
 }
 
-static void default_release_cap(void *ctx, uint32_t cap) {
+static bh_vm_release_t default_release_cap(void *ctx, uint32_t cap) {
     (void)ctx; (void)cap;
+    return BH_VM_RELEASE_DONE; /* without an adapter nothing is held */
 }
 
 static const bh_vm_authority_ops_t g_default_authority_ops = {
@@ -385,8 +386,39 @@ bharat_status_t vm_manager_handle_fault(const vm_req_fault_t *req, vm_resp_fault
     return BHARAT_IPC_STATUS_ERR_NOT_FOUND;
 }
 
+/* Capabilities whose record is gone, but which the kernel has not confirmed as released.
+ * One entry for each capability slot that a process has, so it cannot overflow. */
+#define MAX_UNRELEASED 64U
+typedef struct {
+    uint32_t cap; /* 0 for a free entry */
+    bool failed;  /* for good: only its place stays taken */
+} unreleased_cap_t;
+static unreleased_cap_t g_unreleased[MAX_UNRELEASED];
+
 static void release_cap(uint32_t cap) {
-    if (cap != 0U) g_authority_ops.release_cap(g_authority_ops.ctx, cap);
+    if (cap == 0U) return;
+    const bh_vm_release_t result = g_authority_ops.release_cap(g_authority_ops.ctx, cap);
+    if (result == BH_VM_RELEASE_DONE) return;
+    for (uint32_t i = 0; i < MAX_UNRELEASED; ++i) {
+        if (g_unreleased[i].cap != 0U) continue;
+        g_unreleased[i] = (unreleased_cap_t){.cap = cap, .failed = result == BH_VM_RELEASE_FAILED};
+        return;
+    }
+}
+
+static void release_again(void) {
+    for (uint32_t i = 0; i < MAX_UNRELEASED; ++i) {
+        const unreleased_cap_t entry = g_unreleased[i];
+        if (entry.cap == 0U || entry.failed) continue;
+        g_unreleased[i] = (unreleased_cap_t){0};
+        release_cap(entry.cap); /* finds the entry free if it has to wait again */
+    }
+}
+
+uint32_t bh_vm_get_unreleased_caps_count(void) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < MAX_UNRELEASED; ++i) count += g_unreleased[i].cap != 0U;
+    return count;
 }
 
 static void forget_region(bh_vm_region_v1_t *region) {
@@ -631,10 +663,19 @@ bharat_status_t bh_vm_handle_map_with_cap_v1(const bh_vm_map_request_v1_t *req, 
         return BHARAT_IPC_STATUS_ERR_LENGTH;
     }
 
+    /* Before the mapping, so that no mapping can be left without a record */
+    bh_handle_t h_region = 0;
+    int h_status = bh_user_handle_alloc(&g_vm_region_handle_table, region, BHARAT_CAP_OBJ_VM_SPACE, BHARAT_CAP_RIGHT_WRITE | BHARAT_CAP_RIGHT_READ, &h_region);
+    if (h_status != BH_HANDLE_TABLE_SUCCESS) {
+        resp->status = BHARAT_IPC_STATUS_ERR_LENGTH;
+        return BHARAT_IPC_STATUS_ERR_LENGTH;
+    }
+
     // Call canonical authority MAP
     bh_vm_kernel_space_ref_t k_space = kernel_space(space);
     int k_res = g_authority_ops.map(g_authority_ops.ctx, k_space, req, memory_cap);
     if (k_res != 0) {
+        bh_user_handle_revoke(&g_vm_region_handle_table, h_region);
         resp->status = k_res;
         return k_res;
     }
@@ -647,15 +688,6 @@ bharat_status_t bh_vm_handle_map_with_cap_v1(const bh_vm_map_request_v1_t *req, 
     region->protection = req->protection;
     region->memory_type = req->memory_type;
     region->state = BH_VM_REGION_STATE_MAPPED_V1;
-
-    bh_handle_t h_region = 0;
-    int h_status = bh_user_handle_alloc(&g_vm_region_handle_table, region, BHARAT_CAP_OBJ_VM_SPACE, BHARAT_CAP_RIGHT_WRITE | BHARAT_CAP_RIGHT_READ, &h_region);
-    if (h_status != BH_HANDLE_TABLE_SUCCESS) {
-        g_authority_ops.unmap(g_authority_ops.ctx, k_space, req->vaddr, req->size);
-        region->in_use = false;
-        resp->status = BHARAT_IPC_STATUS_ERR_LENGTH;
-        return BHARAT_IPC_STATUS_ERR_LENGTH;
-    }
 
     region->public_handle = h_region;
     region->memory_cap = memory_cap;
@@ -877,13 +909,14 @@ static void end_space(const bh_vm_space_v1_t *space) {
 }
 
 void bh_vm_manager_sweep(void) {
+    release_again();
     for (int i = 0; i < MAX_SPACES; i++) {
         if (g_vm_spaces[i].in_use && !client_alive(&g_vm_spaces[i])) end_space(&g_vm_spaces[i]);
     }
 }
 
 static bool has_room_for(uint64_t client, uint32_t new_caps) {
-    uint32_t total = 0U;
+    uint32_t total = bh_vm_get_unreleased_caps_count();
     uint32_t of_client = 0U;
     for (int i = 0; i < MAX_SPACES; i++) {
         if (!g_vm_spaces[i].in_use) continue;
@@ -1020,8 +1053,8 @@ bharat_status_t bh_vm_manager_poll_once(bharat_ipc_endpoint_t endpoint) {
     bh_ipc_receive_envelope_v1_t env = {0};
     vm_request_t req = {0};
     /* With nobody to look after there is no reason to wake up */
-    const uint64_t timeout = bh_vm_get_active_spaces_count() == 0 ? UINT64_MAX
-                                                                  : VM_SWEEP_INTERVAL_TICKS;
+    const bool idle = bh_vm_get_active_spaces_count() == 0 && bh_vm_get_unreleased_caps_count() == 0U;
+    const uint64_t timeout = idle ? UINT64_MAX : VM_SWEEP_INTERVAL_TICKS;
     bharat_status_t status = bharat_ipc_recv_envelope_ex(endpoint, &header, req.bytes,
                                                          sizeof(req.bytes), timeout, &env);
     if (status != BHARAT_IPC_STATUS_OK) {
@@ -1041,8 +1074,7 @@ bharat_status_t bh_vm_manager_poll_once(bharat_ipc_endpoint_t endpoint) {
     status = check_request(&header, &env);
     if (status == BHARAT_IPC_STATUS_OK)
         status = serve_request(&header, &req, &resp, &env, &keep_cap);
-    if (env.authority_cap != 0U && !keep_cap)
-        (void)bharat_ipc_endpoint_close(env.authority_cap);
+    if (!keep_cap) release_cap(env.authority_cap);
 
     if (env.reply_send_cap != 0U) {
         const bharat_ipc_msg_header_t reply = {
@@ -1055,7 +1087,7 @@ bharat_status_t bh_vm_manager_poll_once(bharat_ipc_endpoint_t endpoint) {
             .payload_size = status == BHARAT_IPC_STATUS_OK ? response_size(header.opcode) : 0U};
         /* Never wait for a client: the reply endpoint has room, or it loses the reply */
         (void)bharat_ipc_send_ex(env.reply_send_cap, &reply, &resp, 0U);
-        (void)bharat_ipc_endpoint_close(env.reply_send_cap);
+        release_cap(env.reply_send_cap);
     }
     return status;
 }

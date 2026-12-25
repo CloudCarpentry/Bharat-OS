@@ -11,6 +11,19 @@ extern "C" {
 
 #define BH_VM_INTERFACE_VERSION_V1 1U
 
+/* This interface is experimental: its maturity is PARTIAL, no release contains it, and its
+ * only clients are in this repository (core/lib/vm). Until it is declared stable, a change of
+ * meaning raises the revision instead of the interface version, and is listed here. After
+ * that it needs a new interface version. The layout of the messages is locked either way.
+ *
+ * Revision 2, incompatible with revision 1:
+ * - CREATE_SPACE_V1 needs a capability to the client's own process. It needed a SEND
+ *   capability to an endpoint; a request with one is now refused with ERR_PERM.
+ * - A space ends with DESTROY_SPACE_V1 or with the client's process. Closing an endpoint, as
+ *   bh_vm_client_close() did, no longer ends it.
+ * - ATTACH_SPACE_V1 is new. */
+#define BH_VM_CONTRACT_V1_REVISION 2U
+
 typedef enum {
     BH_VM_OP_CREATE_SPACE_V1  = 0x10,
     BH_VM_OP_DESTROY_SPACE_V1 = 0x11,

@@ -1,0 +1,68 @@
+#include <bharat/runtime/runtime.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
+#include <bharat/uapi/bootstrap/vm_test_client.h>
+#include <bharat/uapi/init/bootstrap.h>
+#include <bharat/uapi/syscall/bh_syscall.h>
+#include <bharat/uapi/syscall_args.h>
+#include <bharat/vm/client.h>
+
+/* Inside the user range of every build with address translation */
+#define FIRST_ADDRESS 0x60000000ULL
+#define LENGTH 0x4000ULL
+#define STEP 0x10000ULL
+#define REGIONS 3U
+#define RW (BH_VM_PROT_READ | BH_VM_PROT_WRITE)
+
+static volatile uint32_t *words_at(uint64_t address) {
+    return (volatile uint32_t *)(uintptr_t)address;
+}
+
+/* Returns 0, or the step that failed. */
+static int32_t run(uint32_t mode) {
+    bh_vm_client_t client;
+    bh_vm_space_handle_t space = 0;
+    bh_vm_region_handle_t region = 0;
+    uint32_t memory = 0;
+
+    if (bh_vm_client_open(&client) != 0) return 1;
+    if (bh_vm_space_attach_own(&client, &space) != 0) return 2;
+    for (uint32_t i = 0; i < REGIONS; ++i) {
+        const uint64_t address = FIRST_ADDRESS + i * STEP;
+        if (bh_memory_create(LENGTH, &memory) != 0) return 3;
+        if (bh_vm_region_map(&client, space, address, LENGTH, RW, memory, &region) != 0) return 4;
+        /* A new program must not see what an ended one left in the memory */
+        if (*words_at(address) != 0U || *words_at(address + LENGTH - 4U) != 0U) return 5;
+        *words_at(address) = 0xA5A5A5A5U;
+        *words_at(address + LENGTH - 4U) = 0xA5A5A5A5U;
+    }
+    if (mode == BH_VM_TEST_CLIENT_CRASH &&
+        bh_vm_region_protect(&client, space, region, BH_VM_PROT_READ) != 0) return 6;
+    if (bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) != 0) return 7;
+
+    const uint64_t last = FIRST_ADDRESS + (REGIONS - 1U) * STEP;
+    switch (mode) {
+    case BH_VM_TEST_CLIENT_EXIT:
+        return 0;
+    case BH_VM_TEST_CLIENT_CRASH:
+        *words_at(last) = 1U;
+        return 8; /* only reached if the write was allowed */
+    case BH_VM_TEST_CLIENT_BUSY:
+        for (;;) {
+            if (bh_vm_region_protect(&client, space, region, BH_VM_PROT_READ) != 0) return 9;
+            if (bh_vm_region_unmap(&client, space, region) != 0) return 10;
+            if (bh_vm_region_map(&client, space, last, LENGTH, RW, memory, &region) != 0)
+                return 11;
+        }
+    default:
+        for (;;) bharat_syscall(BH_SYS_SCHED_SLEEP, 1000, 0, 0, 0, 0, 0);
+    }
+}
+
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    const int32_t step = startup ? run((uint32_t)startup->bootstrap.flags) : 12;
+    if (step != 0) (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_FAILED, step);
+    return step;
+}

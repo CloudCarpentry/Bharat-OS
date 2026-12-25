@@ -68,6 +68,11 @@ int arch_ext_state_thread_init(bh_thread_t *t) {
     for (size_t i = 0; i < d->size; i++) {
         ptr[i] = 0;
     }
+    /* What FNINIT and a reset leave: every floating point exception masked */
+    ptr[0] = 0x7FU; /* FCW 0x037F */
+    ptr[1] = 0x03U;
+    ptr[24] = 0x80U; /* MXCSR 0x1F80 */
+    ptr[25] = 0x1FU;
 
     ((cpu_context_t*)t->cpu_context)->ext = (arch_ext_state_t *)mem;
     return 0;

@@ -23,6 +23,7 @@ bh_status_t kstatus_to_bh_status(kstatus_t st) {
         case K_ERR_CAP_INVALID:       return BH_ERR_BAD_CAPABILITY;
         case K_ERR_CAP_WRONG_TYPE:    return BH_ERR_WRONG_TYPE;
         case K_ERR_CAP_DENIED:        return BH_ERR_INSUFFICIENT_RIGHTS;
+        case K_ERR_CAP_REVOKED:
         case K_ERR_CAP_STALE:         return BH_ERR_STALE_CAPABILITY;
 
         /* IPC */

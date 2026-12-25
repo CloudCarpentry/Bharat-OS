@@ -22,6 +22,9 @@ In Bharat-OS's microkernel architecture, policy is strictly relegated to userlan
    - Merely providing mock test adapters or returning `BH_STATUS_ERR_UNSUPPORTED` in production runtime violates the architecture.
    - Authorize a client by the authenticated receive envelope, never by a field of the message. `vm_manager` is the example: only the creator of a space may use it, and the client passes a capability to its own process.
    - Tie what a service keeps for a client to the client's process, not to an endpoint that the client names: somebody else may own that endpoint. `BH_PROCESS_OP_IS` confirms that a process capability names the sender in the envelope, and fails once that process has ended. Check it with requests too, not only when the service is idle.
+   - Never ignore the result of closing a capability that a client sent. `BH_ERR_TIMEOUT` means that another CPU may still hold a copy: keep it, count it, and close it again later, as `release_cap()` in `vm_manager.c` does.
+   - A service that keeps something for programs needs a check in QEMU that ends them: by exit, by a crash, and by force in the middle of a request. `core/services/core/vm_test_client` is the example.
+   - An interface that is still experimental may change its meaning only with a new revision in its contract header, with what changed. A stable one needs a new interface version.
    - The kernel creates a program's address space, and only the program itself lends it to `vm_manager` (`bh_vm_space_attach_own()`). Do not make program loading depend on `vm_manager`.
    - Services live on different CPUs. Do not assume that a client or another service shares the CPU, and do not choose a home CPU in the kernel: that is policy of init and `process_manager`.
    - A library that services link needs `bharat_configure_userspace_library()`. Without it the MPU builds, whose programs are position independent, fail to link.

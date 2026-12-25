@@ -60,7 +60,8 @@ typedef struct bharat_sys_endpoint_send_args {
  * high 32 bits of it. Tells a service that a capability in a message is to the sender. */
 #define BH_PROCESS_OP_IS 21U
 /* Gives up an endpoint or memory capability, or one to another process, together with
- * all that was derived from it */
+ * all that was derived from it. After BH_ERR_TIMEOUT a CPU has not confirmed this: the
+ * capability cannot be used any more, but still takes its slot. Close it again. */
 #define BH_CAP_OP_CLOSE BH_ENDPOINT_OP_CLOSE
 
 #define BH_IPC_RECEIVE_SELECTOR_LEGACY 0U
