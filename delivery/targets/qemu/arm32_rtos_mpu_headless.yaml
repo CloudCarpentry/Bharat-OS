@@ -2,7 +2,7 @@ name: arm32_rtos_mpu_headless
 kind: qemu_target
 
 arch: arm32
-board: qemu-virt-arm32
+board: mps3-an536
 device_profile: rtos
 personality_profile: native
 execution_profile: rt
@@ -11,12 +11,13 @@ userspace:
   runtime_model: static
 
 build:
-  cmake_preset: arm32-qemu-mmu-lite-headless
+  cmake_preset: arm32-qemu-mpu-headless
   cmake_defs:
     BHARAT_ARCH_FAMILY: ARM32
     BHARAT_DEVICE_PROFILE: RTOS
     BHARAT_PERSONALITY_PROFILE: NATIVE
-    BHARAT_TARGET_BOARD: virt
+    BHARAT_TARGET_BOARD: mps3-an536
+    BHARAT_MAX_CORES: 1  # what the real board can run
     BHARAT_BOOT_GUI: OFF
     BHARAT_PROFILE_MMU_FULL: OFF
     BHARAT_PROFILE_MMU_LITE: OFF
@@ -38,27 +39,34 @@ kernel:
     map: kernel/kernel.map
 
 boot:
-  protocol: linux_arm32
-  artifact_format: raw_bin
-  dtb:
-    mode: qemu_generated
-    required: true
+  protocol: elf_direct
+  artifact_format: elf
 
 package:
-  transforms:
-    - type: elf_to_bin
-      input: kernel/kernel.elf
-      output: kernel/kernel.bin
+  transforms: []
 
 run:
   backend: qemu
-  machine: virt
-  cpu: cortex-a15
+  machine: mps3-an536
+  cpu: cortex-r52
   memory: 256M
   nographic: true
   serial:
     - stdio
-  boot_artifact: kernel/kernel.bin
+  boot_artifact: kernel/kernel.elf
+  # There is no firmware: every core starts at the first instruction of the kernel, and
+  # the programs are already in memory. The first two UARTs belong to one core each.
+  extra_args:
+    - "-device"
+    - "loader,file={boot_artifact},cpu-num=0"
+    - "-device"
+    - "loader,file={init_module},addr=0x28000000,force-raw=on"
+    - "-serial"
+    - "null"
+    - "-serial"
+    - "null"
+    - "-serial"
+    - "mon:stdio"
 
 debug:
   backend: gdb_remote

@@ -143,7 +143,7 @@ tools:
     commands: [qemu-system-arm]
     min_version: "7.0"
     profiles: [qemu]
-    needed_by: arm32_mmu_lite_headless; the arm32_r52_* targets need 9.0
+    needed_by: arm32_mmu_lite_headless; the arm32_rtos_mpu_* targets need 9.0
     packages: {apt: [qemu-system-arm], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
 
   - id: qemu-riscv64

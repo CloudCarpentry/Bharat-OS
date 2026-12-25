@@ -1,4 +1,4 @@
-name: arm32_r52_rtos_mpu_smp_headless
+name: arm32_rtos_mpu_smp_headless
 kind: qemu_target
 
 arch: arm32
@@ -11,7 +11,7 @@ userspace:
   runtime_model: static
 
 build:
-  cmake_preset: arm32-r52-qemu-mpu-headless
+  cmake_preset: arm32-qemu-mpu-headless
   cmake_defs:
     BHARAT_ARCH_FAMILY: ARM32
     BHARAT_DEVICE_PROFILE: RTOS

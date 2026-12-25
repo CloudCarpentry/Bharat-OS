@@ -19,7 +19,7 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
    - Region-based hardware protection registers (ARM Cortex-R52 MPU, RISC-V PMP).
    - Zero-virtualization deterministic RTOS profiles without address translation.
    - Programs are position independent (`bharat_configure_userspace_binary`). Each gets its own power-of-two block from the window in `mm/mpu_user_window.h`, which its regions cover, and the block is cleared and freed when the program ends. The RISC-V 32 kernel runs in machine mode, because only machine mode can change the PMP.
-   - Runs on RISC-V 32 and on the Cortex-R52 (`arm32_r52_rtos_mpu_headless`). `arm32_rtos_mpu_headless` fails on purpose: its board has no MPU, and the kernel refuses to boot without one.
+   - Runs on RISC-V 32 and on the ARM32 Cortex-R52 (`arm32_rtos_mpu_headless`). The kernel refuses to boot on a board without an MPU, such as the `virt` board of QEMU with a Cortex-A15.
    - The Cortex-R52 differs from the PMP: the kernel is subject to the regions too, and two regions that overlap fault. The kernel therefore keeps the top two regions for its own memory, below and above the program window, and programs can only be given memory inside that window.
    - The cores of a Cortex-R52 have no coherent data caches. The kernel leaves the data cache off as soon as it finds more than one core.
 
@@ -61,6 +61,6 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
 - [ ] Verify both 32-bit and 64-bit alignment and overflow checks before arithmetic on sizes/offsets.
 - [ ] Test on MMU-Lite target: `arm32_mmu_lite_headless` and `riscv32_mmu_lite_headless`, and the `_smp_headless` target of each.
 - [ ] Test on full MMU target: `x86_64_desktop_headless`.
-- [ ] Test on the MPU targets: `riscv32_rtos_mpu_headless` and `arm32_r52_rtos_mpu_headless`.
+- [ ] Test on the MPU targets: `riscv32_rtos_mpu_headless` and `arm32_rtos_mpu_headless`.
 - [ ] For anything that several CPUs use, run `python3 tools/agents/verify.py --smp-smoke`.
 - [ ] Confirm usercopy handles illegal addresses, unmapped pages, and cross-boundary buffers without panicking the kernel.
