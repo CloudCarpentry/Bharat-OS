@@ -20,7 +20,9 @@ In Bharat-OS's microkernel architecture, policy is strictly relegated to userlan
    - A service must install a real production kernel authority adapter at startup before entering its event loop.
    - For example, `vm_manager` must install the native authority adapter that binds service operations (`create_aspace`, `map`, `unmap`, `protect`) directly to kernel VM mechanisms.
    - Merely providing mock test adapters or returning `BH_STATUS_ERR_UNSUPPORTED` in production runtime violates the architecture.
-   - Authorize a client by the authenticated receive envelope, never by a field of the message. `vm_manager` is the example: a client is known by its lease endpoint, only the creator of a space may use it, and `BH_ENDPOINT_OP_PROBE` shows when the client has ended.
+   - Authorize a client by the authenticated receive envelope, never by a field of the message. `vm_manager` is the example: only the creator of a space may use it, and the client passes a capability to its own process.
+   - Tie what a service keeps for a client to the client's process, not to an endpoint that the client names: somebody else may own that endpoint. `BH_PROCESS_OP_IS` confirms that a process capability names the sender in the envelope, and fails once that process has ended. Check it with requests too, not only when the service is idle.
+   - The kernel creates a program's address space, and only the program itself lends it to `vm_manager` (`bh_vm_space_attach_own()`). Do not make program loading depend on `vm_manager`.
    - Services live on different CPUs. Do not assume that a client or another service shares the CPU, and do not choose a home CPU in the kernel: that is policy of init and `process_manager`.
    - A library that services link needs `bharat_configure_userspace_library()`. Without it the MPU builds, whose programs are position independent, fail to link.
    - Do not define a weak copy of a library function in a service source. The linker then never takes the real one from the static library, and the service fails or spins with no error.

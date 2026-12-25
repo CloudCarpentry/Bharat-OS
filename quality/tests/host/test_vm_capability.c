@@ -37,8 +37,10 @@ static uint32_t mock_pd_flags;
 static bool mock_pd_mapped;
 static bool mock_pd_fail_map;
 
-bh_process_t *sched_current_process(void) { return &process; }
-uint32_t hal_cpu_get_id(void) { return 0; }
+static bh_process_t *current_process = &process;
+static uint32_t current_cpu;
+bh_process_t *sched_current_process(void) { return current_process; }
+uint32_t hal_cpu_get_id(void) { return current_cpu; }
 void arch_cpu_relax(void) {}
 void *kmalloc(size_t size) { return malloc(size); }
 void kfree(void *memory) { free(memory); }
@@ -229,7 +231,15 @@ int cap_table_grant(capability_table_t *cspace, cap_type_t type, uint64_t object
   return 0;
 }
 int cap_table_revoke(capability_table_t *cspace, uint32_t cap_id) {
-  assert(cspace == &table && cap_id == CREATED_CAP && active_pin_count == 0U);
+  assert(cspace == &table && active_pin_count == 0U);
+  /* The copy that a mapping hangs on. The second id is the true one of table.entries[2]. */
+  if (cap_id == 0x20002U || cap_id == 0x20003U) {
+    const bh_cap_locator_t copy = {.cspace_id = 1U, .slot = 2U, .generation = 2U};
+    if (cap_access_end_capability(&copy) != K_OK) return K_ERR_TIMEOUT;
+    memset(&backing, 0, sizeof(backing));
+    return 0;
+  }
+  assert(cap_id == CREATED_CAP);
   memset(&created_entry, 0, sizeof(created_entry));
   return 0;
 }
@@ -275,6 +285,144 @@ static void test_space_lifecycle(void) {
   assert(live_spaces == 0U);
   assert(vm_space_cap_invoke(CREATED_CAP, BH_VM_OP_DESTROY, in, 0) == K_ERR_CAP_STALE);
   assert(active_pin_count == 0U);
+}
+
+/* A service on CPU 1 changes the space of `process`, whose home is CPU 0 */
+#define SERVICE_MEMORY_CAP 0x50005U
+static bh_process_t service;
+static capability_table_t service_table;
+static cap_rights_mask_t service_memory_rights;
+static bool process_reaped;
+static bool visit_fails;
+static unsigned visits;
+
+int cap_table_lookup(const capability_table_t *cspace, uint32_t cap_id, cap_type_t type,
+                     uint64_t rights, capability_entry_t *out) {
+  (void)out;
+  assert(cspace == &service_table && current_cpu == 1U && type == CAP_TYPE_MEMORY);
+  return cap_id == SERVICE_MEMORY_CAP && (service_memory_rights & rights) == rights ? 0 : -1;
+}
+kstatus_t bh_cap_transfer_capture(capability_table_t *cspace, uint32_t cap_id,
+                                  cap_rights_mask_t rights, bh_cap_locator_t *out) {
+  assert(cspace == &service_table && current_cpu == 1U && cap_id == SERVICE_MEMORY_CAP);
+  assert(rights == CAP_RIGHT_MEMORY_MAP);
+  *out = (bh_cap_locator_t){.cspace_id = 9U, .owner_core = 1U, .slot = 4U, .generation = 5U};
+  return K_OK;
+}
+kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *source, capability_table_t *cspace,
+                                  cap_rights_mask_t rights, uint32_t *out) {
+  assert(cspace == &table && current_cpu == 0U && source->cspace_id == 9U);
+  if (grant_fails) return K_ERR_NO_RESOURCES;
+  assert(backing.type == CAP_TYPE_NONE); /* the test has room for one copy */
+  backing = (capability_entry_t){.type = CAP_TYPE_MEMORY, .rights = rights,
+                                 .object_ref = 0x80000000ULL, .scope_id = 8192U};
+  *out = 0x20002U;
+  return K_OK;
+}
+kstatus_t sched_visit_cpu(uint32_t cpu) {
+  if (visit_fails) return K_ERR_BUSY;
+  ++visits;
+  current_cpu = cpu;
+  return K_OK;
+}
+bool process_is_here(const bh_process_t *which, uint64_t id) {
+  assert(which == &process && id == process.process_id && current_cpu == 0U);
+  return !process_reaped;
+}
+
+static kstatus_t lent(capability_entry_t *cap, uint32_t opcode, bh_vm_request_t *req) {
+  kstatus_t status = vm_process_space_invoke(cap, opcode, (uintptr_t)req, 0);
+  assert(current_cpu == 1U && active_pin_count == 0U); /* always back home */
+  return status;
+}
+
+static void test_a_lent_space(void) {
+  assert(cap_transfer_rights_valid(CAP_TYPE_PROCESS, CAP_RIGHT_MEMORY_MAP |
+                                   CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_QUERY));
+  assert(!mock_region_in_use && !mock_pd_mapped);
+  service.process_id = 8;
+  service.security_sandbox_ctx = &service_table;
+  current_process = &service;
+  current_cpu = 1U;
+  process.addr_space = &mock_aspace;
+  memset(&backing, 0, sizeof(backing));
+  service_memory_rights = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DELEGATE;
+  capability_entry_t cap = {.type = CAP_TYPE_PROCESS, .object_ref = (uintptr_t)&process,
+                            .owner_core = 0U};
+  bh_vm_request_t req = {.version = BH_VM_ABI_VERSION, .struct_size = sizeof(req),
+      .address = 0x10000U, .length = 0x1000U, .protection = BH_VM_PROT_READ,
+      .backing_cap = SERVICE_MEMORY_CAP};
+  bh_vm_result_t result = {0};
+
+  /* Each operation needs its own right, and managing a process gives none of them */
+  cap.rights = CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_QUERY;
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_CAP_DENIED);
+  assert(lent(&cap, BH_VM_OP_PROCESS_PROTECT, &req) == K_ERR_CAP_DENIED);
+  cap.rights = CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_MEMORY_MAP;
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_ERR_CAP_DENIED);
+  assert(lent(&cap, BH_VM_OP_PROCESS_QUERY, &req) == K_ERR_CAP_DENIED);
+  cap.rights = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_QUERY;
+  assert(lent(&cap, BH_VM_OP_PROCESS_QUERY + 1U, &req) == K_ERR_UNSUPPORTED);
+  service_memory_rights = CAP_RIGHT_MEMORY_MAP; /* received only to be used, not passed on */
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_CAP_DENIED);
+  service_memory_rights |= CAP_RIGHT_DELEGATE;
+  req.protection = BH_VM_PROT_WRITE | BH_VM_PROT_EXEC;
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_VM_PROT);
+  req.protection = BH_VM_PROT_READ;
+  assert(visits == 0U);
+
+  visit_fails = true;
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_BUSY);
+  visit_fails = false;
+  process_reaped = true;
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_CAP_STALE);
+  process_reaped = false;
+  grant_fails = true;
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_NO_RESOURCES);
+  grant_fails = false;
+  req.address = 0x7FFFF000U; /* over the end of the user range */
+  req.length = 0x2000U;
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) != K_OK);
+  req.address = 0x10000U;
+  req.length = 0x3000U; /* more than the memory has */
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_OVERFLOW);
+  req.length = 0x1000U;
+  mock_pd_fail_map = true;
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_NO_MEMORY);
+  mock_pd_fail_map = false;
+  assert(backing.type == CAP_TYPE_NONE && !mock_region_in_use); /* no copy left behind */
+
+  /* The program's own image is there, but no capability backs it */
+  mock_region = (vm_region_t){.base = 0x10000U, .length = 0x1000U, .prot = VM_PROT_READ};
+  mock_region_in_use = mock_pd_mapped = true;
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_VM_ALREADY_MAPPED);
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_ERR_VM_UNMAPPED);
+  assert(lent(&cap, BH_VM_OP_PROCESS_PROTECT, &req) == K_ERR_VM_UNMAPPED);
+  assert(lent(&cap, BH_VM_OP_PROCESS_QUERY, &req) == K_ERR_VM_UNMAPPED);
+  assert(mock_region_in_use && mock_pd_mapped && backing.type == CAP_TYPE_NONE);
+  mock_region_in_use = mock_pd_mapped = false;
+
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_OK);
+  assert(mock_pd_mapped && backing.rights == CAP_RIGHT_MEMORY_MAP);
+  assert(vm_process_space_invoke(&cap, BH_VM_OP_PROCESS_QUERY, (uintptr_t)&req,
+                                 (uintptr_t)&result) == K_OK);
+  assert(result.address == 0x10000U && result.length == 0x1000U &&
+         result.struct_size == sizeof(result) && result.protection == BH_VM_PROT_READ);
+  req.protection = BH_VM_PROT_READ | BH_VM_PROT_WRITE;
+  assert(lent(&cap, BH_VM_OP_PROCESS_PROTECT, &req) == K_OK);
+  assert(mock_pd_flags & VM_PROT_WRITE);
+  req.length = 0x2000U;
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_ERR_VM_UNMAPPED);
+  req.length = 0x1000U;
+  mock_flush_fails = true;
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_ERR_TIMEOUT);
+  mock_flush_fails = false;
+  assert(backing.type == CAP_TYPE_MEMORY && mock_region_in_use); /* can be tried again */
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_OK);
+  assert(backing.type == CAP_TYPE_NONE && !mock_region_in_use && !mock_pd_mapped);
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_ERR_VM_UNMAPPED);
+  current_process = &process;
+  current_cpu = 0U;
 }
 
 int main(void) {
@@ -451,6 +599,7 @@ int main(void) {
   assert(!mock_region_in_use && !mock_pd_mapped);
 
   test_space_lifecycle();
+  test_a_lent_space();
 
   puts("VM capability fail-closed and lifecycle contract passed");
   return 0;

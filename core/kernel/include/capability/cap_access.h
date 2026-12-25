@@ -44,6 +44,11 @@ void cap_access_cancel(const void *object, uint64_t address, uint64_t length);
  * K_ERR_BUSY, with nothing changed, if a record is only partly inside. */
 kstatus_t cap_access_end(const void *object, uint64_t address, uint64_t length);
 
+/* Finds the access with that end function that covers address, and the capability in table
+ * that it was set up through. K_ERR_NOT_FOUND if there is none. */
+kstatus_t cap_access_find(const void *object, uint64_t address, cap_access_end_fn end,
+                          const capability_table_t *table, uint32_t *out_cap_id);
+
 /* Ends all recorded access to an object that is about to go away. */
 kstatus_t cap_access_end_object(const void *object);
 

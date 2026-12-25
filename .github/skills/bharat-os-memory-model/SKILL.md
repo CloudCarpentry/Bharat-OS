@@ -45,6 +45,7 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
    - Never hold an address space lock during cross-core operations (e.g. TLB shootdown). Release or stage the invalidation mask before waiting.
    - Order an unmap as: clear the entry, invalidate on every CPU, then free the page or table. If the invalidation fails, keep the memory. See `docs/architecture/memory/tlb-shootdown-contract.md`.
    - A mapping made through a capability must be recorded with `cap_access_begin()` before it is made, so that revoking the capability removes it. Its `end` function returns an error instead of success if the unmap or the invalidation fails, and may be called again.
+   - A mapping in a program's own space (`vm_process_space.c`) hangs on a copy of the memory capability in that program's CSpace. Then everything about it is on the CPU that owns the space, and it ends with the program. Before a space is destroyed, `cap_access_end_object()` ends what still hangs on capabilities.
 
 ## Per-CPU rules of each model
 

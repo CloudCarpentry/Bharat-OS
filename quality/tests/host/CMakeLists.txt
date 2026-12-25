@@ -243,6 +243,7 @@ add_test(NAME host_test_servicemgr COMMAND test_servicemgr)
 
 add_executable(test_vm_capability test_vm_capability.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/vm_cap_dispatch.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/vm_process_space.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_policy.c)
 target_include_directories(test_vm_capability PRIVATE

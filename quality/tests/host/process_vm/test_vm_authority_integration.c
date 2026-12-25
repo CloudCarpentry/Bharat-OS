@@ -66,7 +66,7 @@ static bharat_status_t auth_query(void *ctx, bh_vm_kernel_space_ref_t ref, uint6
     return BHARAT_STATUS_OK;
 }
 
-static bool auth_lease_alive(void *ctx, uint32_t cap) {
+static bool auth_client_alive(void *ctx, uint32_t cap, uint64_t process) {
     (void)ctx; (void)cap;
     return true;
 }
@@ -99,7 +99,7 @@ void test_vm_authority_integration_v1(void) {
         .unmap = auth_unmap,
         .protect = auth_protect,
         .query = auth_query,
-        .lease_alive = auth_lease_alive,
+        .client_alive = auth_client_alive,
         .release_cap = auth_release_cap
     };
     assert(bh_vm_set_authority_ops(&ops) == BHARAT_IPC_STATUS_OK);

@@ -52,9 +52,15 @@ typedef struct bharat_sys_endpoint_send_args {
  * CAP_TYPE_ENDPOINT */
 #define BH_ENDPOINT_OP_CLOSE 1U
 #define BH_ENDPOINT_OP_CANCEL_WAITER 2U
-/* Succeeds while somebody can still receive from the endpoint */
+/* Succeeds while somebody can still receive from the endpoint. On a process capability:
+ * while the process exists. */
 #define BH_ENDPOINT_OP_PROBE 3U
-/* Gives up an endpoint or memory capability, together with all that was derived from it */
+/* On a process capability: succeeds if it names the process with the identity that the
+ * receive envelope reports as sender_process_object_id. arg0 and arg1 are the low and the
+ * high 32 bits of it. Tells a service that a capability in a message is to the sender. */
+#define BH_PROCESS_OP_IS 21U
+/* Gives up an endpoint or memory capability, or one to another process, together with
+ * all that was derived from it */
 #define BH_CAP_OP_CLOSE BH_ENDPOINT_OP_CLOSE
 
 #define BH_IPC_RECEIVE_SELECTOR_LEGACY 0U

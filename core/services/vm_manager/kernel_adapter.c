@@ -6,7 +6,8 @@
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/system/vmm.h>
 
-/* A kernel space reference is the capability to that address space. */
+/* A kernel space reference is the capability to that address space, or to the process that
+ * runs in it. Then the operations are the BH_VM_OP_PROCESS_* ones. */
 
 static long invoke_capability(uint32_t cap, uint32_t op, const void *req, void *result) {
     bharat_sys_cap_invoke_args_t args = {.cap_id = cap, .opcode = op,
@@ -38,6 +39,14 @@ static bharat_status_t invoke(uint32_t cap, uint32_t op, bh_vm_request_t *req,
     return status_from_kernel(invoke_capability(cap, op, req, result));
 }
 
+/* The kernel answers from the capability alone, so a failure is never a temporary one. */
+static bool native_client_alive(void *ctx, uint32_t process_cap, uint64_t process_object_id) {
+    (void)ctx;
+    return invoke_capability(process_cap, BH_PROCESS_OP_IS,
+                             (void *)(uintptr_t)(uint32_t)process_object_id,
+                             (void *)(uintptr_t)(uint32_t)(process_object_id >> 32)) == BH_OK;
+}
+
 static bharat_status_t native_space_create(void *ctx, const bh_vm_create_space_request_v1_t *req,
                                            bh_vm_kernel_space_ref_t *out_ref) {
     (void)ctx;
@@ -63,16 +72,24 @@ static bharat_status_t native_map(void *ctx, bh_vm_kernel_space_ref_t ref,
     if (req->memory_type != 0U) return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
     bh_vm_request_t request = {.address = req->vaddr, .length = req->size,
         .protection = req->protection, .backing_cap = memory_cap};
-    return invoke((uint32_t)ref.space_id, BH_VM_OP_MAP, &request, NULL);
+    return invoke((uint32_t)ref.space_id, ref.is_process ? BH_VM_OP_PROCESS_MAP : BH_VM_OP_MAP,
+                  &request, NULL);
 }
 
 static bharat_status_t native_unmap(void *ctx, bh_vm_kernel_space_ref_t ref,
                                     uint64_t vaddr, uint64_t length) {
     (void)ctx;
     bh_vm_request_t request = {.address = vaddr, .length = length};
-    bharat_status_t status = invoke((uint32_t)ref.space_id, BH_VM_OP_UNMAP, &request, NULL);
-    /* The kernel ended the mapping already if the client took its memory back */
-    return status == BHARAT_IPC_STATUS_ERR_NOT_FOUND ? BHARAT_IPC_STATUS_OK : status;
+    bharat_status_t status = invoke((uint32_t)ref.space_id,
+                                    ref.is_process ? BH_VM_OP_PROCESS_UNMAP : BH_VM_OP_UNMAP,
+                                    &request, NULL);
+    /* The kernel ended the mapping already if the client took its memory back, or if the
+     * process ended */
+    if (status == BHARAT_IPC_STATUS_ERR_NOT_FOUND ||
+        (ref.is_process &&
+         invoke_capability((uint32_t)ref.space_id, BH_ENDPOINT_OP_PROBE, NULL, NULL) != BH_OK))
+        return BHARAT_IPC_STATUS_OK;
+    return status;
 }
 
 static bharat_status_t native_protect(void *ctx, bh_vm_kernel_space_ref_t ref,
@@ -81,7 +98,8 @@ static bharat_status_t native_protect(void *ctx, bh_vm_kernel_space_ref_t ref,
     (void)ctx;
     if (memory_type != 0U) return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
     bh_vm_request_t request = {.address = vaddr, .length = length, .protection = protection};
-    return invoke((uint32_t)ref.space_id, BH_VM_OP_PROTECT, &request, NULL);
+    return invoke((uint32_t)ref.space_id,
+                  ref.is_process ? BH_VM_OP_PROCESS_PROTECT : BH_VM_OP_PROTECT, &request, NULL);
 }
 
 static bharat_status_t native_query(void *ctx, bh_vm_kernel_space_ref_t ref,
@@ -90,16 +108,13 @@ static bharat_status_t native_query(void *ctx, bh_vm_kernel_space_ref_t ref,
     if (!out_res) return BHARAT_IPC_STATUS_ERR_INVALID;
     bh_vm_request_t request = {.address = vaddr, .length = 1U};
     bh_vm_result_t result = {0};
-    bharat_status_t status = invoke((uint32_t)ref.space_id, BH_VM_OP_QUERY, &request, &result);
+    bharat_status_t status = invoke((uint32_t)ref.space_id,
+                                    ref.is_process ? BH_VM_OP_PROCESS_QUERY : BH_VM_OP_QUERY,
+                                    &request, &result);
     if (status != BHARAT_IPC_STATUS_OK) return status;
     *out_res = (bh_vm_kernel_query_result_t){.state = BH_VM_REGION_STATE_MAPPED_V1,
         .vaddr = result.address, .size = result.length, .protection = result.protection};
     return BHARAT_IPC_STATUS_OK;
-}
-
-static bool native_lease_alive(void *ctx, uint32_t lease_cap) {
-    (void)ctx;
-    return invoke_capability(lease_cap, BH_ENDPOINT_OP_PROBE, NULL, NULL) == BH_OK;
 }
 
 static void native_release_cap(void *ctx, uint32_t cap) {
@@ -129,6 +144,6 @@ bharat_status_t bh_vm_install_native_kernel_ops(void) {
     const bh_vm_authority_ops_t ops = {.space_create = native_space_create,
         .space_destroy = native_space_destroy, .map = native_map, .unmap = native_unmap,
         .protect = native_protect, .query = native_query,
-        .lease_alive = native_lease_alive, .release_cap = native_release_cap};
+        .client_alive = native_client_alive, .release_cap = native_release_cap};
     return bh_vm_set_authority_ops(&ops);
 }

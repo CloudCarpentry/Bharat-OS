@@ -18,6 +18,7 @@ typedef enum {
     BH_VM_OP_UNMAP_V1         = 0x13,
     BH_VM_OP_PROTECT_V1       = 0x14,
     BH_VM_OP_QUERY_V1         = 0x15,
+    BH_VM_OP_ATTACH_SPACE_V1  = 0x16,
 } bh_vm_opcode_v1_t;
 
 typedef enum {
@@ -32,6 +33,8 @@ typedef bh_object_handle_t bh_vm_space_handle_t;
 typedef bh_object_handle_t bh_vm_region_handle_t;
 
 // CREATE_SPACE_V1
+// The message carries a process capability of the client itself, with any right (QUERY is
+// harmless). It shows the service when the client has ended, and with it the space.
 typedef struct {
     uint32_t abi_version;
     uint32_t struct_size;
@@ -45,6 +48,16 @@ typedef struct {
     int32_t status;
     bh_vm_space_handle_t vm_space_handle;
 } bh_vm_create_space_response_v1_t;
+
+// ATTACH_SPACE_V1
+// The message carries a process capability of the client with the MEMORY_MAP,
+// MEMORY_UNMAP and QUERY rights. The other operations then work on the address space
+// that the client runs in. DESTROY_SPACE_V1 ends the mappings and gives the capability
+// back; the address space itself stays. Answered with a create response.
+typedef struct {
+    uint32_t abi_version;
+    uint32_t struct_size;
+} bh_vm_attach_space_request_v1_t;
 
 // DESTROY_SPACE_V1
 typedef struct {

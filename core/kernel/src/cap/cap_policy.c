@@ -35,6 +35,7 @@ ASSERT_UAPI_RIGHT(HMEM_DESTROY);
 
 _Static_assert(BH_IPC_AUTHORITY_TYPE_ENDPOINT == CAP_TYPE_ENDPOINT, "public endpoint type");
 _Static_assert(BH_IPC_AUTHORITY_TYPE_MEMORY == CAP_TYPE_MEMORY, "public memory type");
+_Static_assert(BH_IPC_AUTHORITY_TYPE_PROCESS == CAP_TYPE_PROCESS, "public process type");
 
 static const cap_rights_mask_t k_cap_valid_rights_endpoint = (CAP_RIGHT_ENDPOINT_SEND | CAP_RIGHT_ENDPOINT_RECEIVE | CAP_RIGHT_DELEGATE);
 static const cap_rights_mask_t k_cap_valid_rights_memory = (CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_MEMORY_SHARE | CAP_RIGHT_DELEGATE);
@@ -49,7 +50,9 @@ static const cap_rights_mask_t k_cap_valid_rights_accel_telemetry = (CAP_RIGHT_R
 static const cap_rights_mask_t k_cap_valid_rights_accel_admin = (CAP_RIGHT_RESET | CAP_RIGHT_PARTITION | CAP_RIGHT_FW_LOAD | CAP_RIGHT_DELEGATE);
 static const cap_rights_mask_t k_cap_valid_rights_dma_grant = (CAP_RIGHT_DMA_MAP | CAP_RIGHT_DEVICE_DMA | CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_DELEGATE);
 static const cap_rights_mask_t k_cap_valid_rights_dma_domain = (CAP_RIGHT_DELEGATE);
-static const cap_rights_mask_t k_cap_valid_rights_process = (CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_DELEGATE | CAP_RIGHT_RESOURCE_ALLOC);
+static const cap_rights_mask_t k_cap_valid_rights_process = 
+    (CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_DELEGATE | CAP_RIGHT_RESOURCE_ALLOC |
+     CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_QUERY); /* its address space */
 static const cap_rights_mask_t k_cap_valid_rights_thread = (CAP_RIGHT_SCHEDULE | CAP_RIGHT_DELEGATE);
 static const cap_rights_mask_t k_cap_valid_rights_hmem =
     (CAP_RIGHT_HMEM_CREATE | CAP_RIGHT_HMEM_MAP_CPU |

@@ -11,7 +11,7 @@
       "id": "vm_manager.authority_backend",
       "maturity": "PARTIAL",
       "sources": ["core/services/vm_manager/vm_manager.c", "core/services/vm_manager/kernel_adapter.c"],
-      "evidence": "The service serves authenticated clients: they create, map, protect, query and end kernel address spaces, and pass the memory as a capability. USER_INIT: VM_CLIENT_OK in the desktop QEMU targets shows it, with one CPU and with four. A space cannot be given to a process yet."
+      "evidence": "The service serves authenticated clients: they create, map, protect, query and end kernel address spaces, and pass the memory as a capability. USER_INIT: VM_CLIENT_OK in the desktop QEMU targets shows it, with one CPU and with four. A program can also lend the service its own address space, and uses the memory that is mapped into it: USER_INIT: OWN_SPACE_OK."
     },
     {
       "id": "filesystem.service",

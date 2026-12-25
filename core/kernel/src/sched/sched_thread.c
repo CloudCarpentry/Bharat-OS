@@ -70,6 +70,8 @@ kstatus_t process_destroy(bh_process_t *process) {
   }
 
   if (slot->process.addr_space) {
+    /* Mappings that hang on capabilities must end while the space still exists. */
+    if (cap_access_end_object(slot->process.addr_space) != K_OK) return K_ERR_BAD_STATE;
     if (aspace_destroy(slot->process.addr_space) != K_OK) return K_ERR_BAD_STATE;
     slot->process.addr_space = NULL;
   }

@@ -25,6 +25,7 @@ typedef struct {
 // v1 authority types
 typedef struct {
     uint64_t space_id;
+    bool is_process; /* the space that a client runs in, named by its process capability */
 } bh_vm_kernel_space_ref_t;
 
 typedef struct {
@@ -57,8 +58,8 @@ typedef struct {
     bharat_status_t (*query)(void *ctx, bh_vm_kernel_space_ref_t space_ref,
                      uint64_t vaddr, bh_vm_kernel_query_result_t *out_res);
 
-    /* Whether the client that sent this endpoint capability still exists. */
-    bool (*lease_alive)(void *ctx, uint32_t lease_cap);
+    /* Whether process_cap names the process with this identity, and that still exists. */
+    bool (*client_alive)(void *ctx, uint32_t process_cap, uint64_t process_object_id);
 
     void (*release_cap)(void *ctx, uint32_t cap);
 } bh_vm_authority_ops_t;
@@ -85,14 +86,15 @@ typedef struct {
     uint32_t memory_profile;
     uint32_t timing_class;
     uint64_t owner_process; // kernel-attested identity of the client that created it
-    uint32_t lease_cap;     // SEND capability to an endpoint of that client
+    uint32_t process_cap;   // names that client; ends with it
+    bool attached;          // the space that the client runs in, used through process_cap
     bool in_use;
 } bh_vm_space_v1_t;
 
 // Global interfaces
 void vm_manager_init(void);
-/* Every space holds two kernel capabilities and every region one. The kernel gives a
- * process 64, of which some serve the service itself. */
+/* Every space holds two kernel capabilities, an attached one and every region one. The
+ * kernel gives a process 64, of which some serve the service itself. */
 #define BH_VM_MAX_HELD_CAPS 48U
 #define BH_VM_MAX_HELD_CAPS_PER_CLIENT 16U
 
@@ -100,9 +102,9 @@ void vm_manager_loop(bharat_ipc_endpoint_t endpoint);
 /* Receives one request, serves it for the process that the kernel says sent it, and
  * replies. Returns the status of the request, or of the receive if there was none.
  *
- * A client can use only the spaces that it created. CREATE needs a SEND capability to
- * an endpoint of the client: when that endpoint closes, at the latest when the client
- * ends, its spaces are ended. MAP needs the capability to the memory. */
+ * A client can use only the spaces that it created. CREATE and ATTACH need
+ * a capability to the client's own process, and the space is given up when that process
+ * ends. MAP needs the capability to the memory. */
 bharat_status_t bh_vm_manager_poll_once(bharat_ipc_endpoint_t endpoint);
 /* Ends the spaces of clients that are gone. */
 void bh_vm_manager_sweep(void);
@@ -125,6 +127,8 @@ int bh_vm_get_active_regions_count(void);
 
 // Handlers for v1
 bharat_status_t bh_vm_handle_create_space_v1(const bh_vm_create_space_request_v1_t *req, bh_vm_create_space_response_v1_t *resp);
+/* process_cap is kept if this succeeds. */
+bharat_status_t bh_vm_handle_attach_space_v1(const bh_vm_attach_space_request_v1_t *req, bh_vm_create_space_response_v1_t *resp, uint32_t process_cap);
 bharat_status_t bh_vm_handle_destroy_space_v1(const bh_vm_destroy_space_request_v1_t *req, bh_vm_destroy_space_response_v1_t *resp);
 bharat_status_t bh_vm_handle_map_v1(const bh_vm_map_request_v1_t *req, bh_vm_map_response_v1_t *resp);
 bharat_status_t bh_vm_handle_map_with_cap_v1(const bh_vm_map_request_v1_t *req, bh_vm_map_response_v1_t *resp, uint32_t memory_cap);

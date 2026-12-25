@@ -24,6 +24,7 @@ vm-manager:
   runtime_markers:
     - VM_MANAGER_READY
     - "USER_INIT: VM_CLIENT_OK"
+    - "USER_INIT: OWN_SPACE_OK"
   protection_models:
     - MMU_FULL
     - MMU_LITE

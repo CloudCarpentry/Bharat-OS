@@ -40,6 +40,7 @@ Every invocation of a capability must validate five dimensions:
    - A type may be shared between CPUs (`cap_type_can_cross_cores()`) only if its `object_ref` is not an address, or if every use checks that `owner_core` is the current CPU. A process capability is of the second kind: `cap_lookup_process()` refuses it on another CPU.
    - The receiver of a message takes a capability with `bh_cap_transfer_install()`, which asks the sender's CPU when that is another one. Shares and revokes can return `K_ERR_TIMEOUT` when a CPU is busy; repeat them.
    - What a program shared with a program on another CPU ends together with the sharer.
+   - A process capability with only `MEMORY_MAP`, `MEMORY_UNMAP` and `QUERY` lends the address space and nothing else. New rights on a process capability must be checked one by one; `PROCESS_MANAGE` does not imply them.
    - Access that outlives the check, such as a page or DMA mapping, must be recorded so that a revoke ends it: `cap_validate_and_pin()`, `cap_access_begin()`, map, `cap_unpin()`. Never map from a copied `object_ref` after a plain lookup. Unmap with `cap_access_end()`. See `core/kernel/include/capability/cap_access.h`.
 4. **IPC Authorization Coverage**:
    - Every IPC dispatch handler in the microkernel and services must explicitly enforce capability permissions for each sub-operation.
