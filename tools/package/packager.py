@@ -186,7 +186,7 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
 
     resolved_graph = plan.target.source_metadata.get("resolved_service_graph", {})
 
-    if binary_name in ("init", "init-lite"):
+    if binary_name in ("init", "init-lite", "rt-supervisor"):
         for service_name, svc_data in resolved_graph.items():
             if service_name == "_metadata":
                 continue
@@ -205,7 +205,7 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
                     bundle.extend(service_bytes)
                     print(f"[Package] Added real bootstrap executable {service_name}: {len(service_bytes)} bytes")
                 except RuntimeError as e:
-                    if svc_data["state"] == "required" and service_name in ("namesvc", "process_manager"):
+                    if svc_data["state"] == "required" and service_name in ("namesvc", "process_manager", "rt_task"):
                          raise RuntimeError(f"Required bootstrap executable '{service_name}' is missing: {e}")
                     print(f"[Package] Warning: Bootstrap executable {service_name} not found, skipping: {e}")
 

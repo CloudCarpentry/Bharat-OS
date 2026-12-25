@@ -27,6 +27,7 @@ static uint32_t g_recv_count;
 static uint32_t g_discarded_caps;
 static uint32_t g_pending_cap;
 static uint32_t g_last_sent_cap;
+static uint64_t g_last_sent_cap_rights;
 static uint32_t g_last_sent_reply_cap;
 static uint64_t g_last_sent_reply_rights;
 static uint64_t g_last_send_timeout;
@@ -98,6 +99,7 @@ long bh_syscall(long sysno, long arg1, long arg2, long arg3, long arg4, long arg
         const bharat_sys_endpoint_send_args_t *args = (void *)(uintptr_t)arg1;
         if (!args->send_cap || !args->payload_ptr || args->payload_len > 128) return BH_ERR_INVALID_ARGUMENT;
         g_last_sent_cap = args->cap_to_send;
+        g_last_sent_cap_rights = args->cap_send_rights;
         g_last_sent_reply_cap = args->reply_cap_to_send;
         g_last_sent_reply_rights = args->reply_cap_send_rights;
         return bharat_ipc_transport_send(args->send_cap, (void *)(uintptr_t)args->payload_ptr,
@@ -417,12 +419,26 @@ int main(void) {
     st = bharat_ipc_call_ex(1, &hdr, &req_val, &output, &out_val, sizeof(out_val), 50);
     assert(st == BHARAT_IPC_STATUS_OK);
     assert(g_last_sent_cap == 77);
+    assert(g_last_sent_cap_rights == BH_CAP_RIGHT_ENDPOINT_SEND);
     assert(g_last_sent_reply_cap == 2);
     assert(g_last_sent_reply_rights == BH_CAP_RIGHT_ENDPOINT_SEND);
     assert(output.message_id == 55);
     assert(output.capability_transfer == 88);
     assert(out_val == 0x55667788U);
     assert(g_create_count == 1 && g_close_count == 2);
+
+    // Only on request may the receiver pass the capability on, and the request itself
+    // stays out of the message.
+    clear_state();
+    hdr = mk_hdr(55, 4);
+    hdr.flags = BHARAT_IPC_FLAG_CAP_DELEGATE;
+    hdr.capability_transfer = 77;
+    queue_rx(wire_buf, sizeof(reply_hdr) + sizeof(rep_val));
+    st = bharat_ipc_call_ex(1, &hdr, &req_val, &output, &out_val, sizeof(out_val), 50);
+    assert(st == BHARAT_IPC_STATUS_OK);
+    assert(g_last_sent_cap_rights == (BH_CAP_RIGHT_ENDPOINT_SEND | BH_CAP_RIGHT_DELEGATE));
+    assert(((const bharat_ipc_msg_header_t *)g_last_sent.bytes)->flags == 0U);
+    assert(bharat_ipc_send_ex(1, &hdr, &req_val, 0) == BHARAT_IPC_STATUS_ERR_UNSUPPORTED);
 
     printf("All IPC wire format tests passed!\n");
     return 0;

@@ -67,8 +67,10 @@ int sched_adjust_priority_local(bh_thread_t *thread, uint32_t new_priority) {
 
   sched_rq_remove(thread); /* the queue depends on the priority */
   thread->priority = new_priority;
+  thread->base_priority = new_priority;
   if (entity) {
     entity->priority = new_priority;
+    entity->base_priority = new_priority;
   }
   if (queued) {
     (void)sched_enqueue(thread, current_core);

@@ -24,7 +24,7 @@ python3 tools/agents/verify.py --smp-smoke                                      
 | RISC-V 32 | not built | `riscv32_mmu_lite` | `riscv32_rtos_mpu` |
 | ARM32 | not built | `arm32_mmu_lite` | does not boot: the board has no MPU |
 
-Seven masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. `SMP_EXIT_MASK`: threads this CPU created exited or were terminated, here and on the next CPU, and their slots were freed. `SMP_MOVE_MASK`: threads this CPU created moved through every CPU, and others were terminated during a move. `SMP_TLB_MASK`: this CPU never read a kernel page that another CPU had replaced. `SMP_CAP_MASK`: capabilities were shared with this CPU and passed on, and none outlived a revoke on another CPU. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
+Eight masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. `SMP_EXIT_MASK`: threads this CPU created exited or were terminated, here and on the next CPU, and their slots were freed. `SMP_MOVE_MASK`: threads this CPU created moved through every CPU, and others were terminated during a move. `SMP_TLB_MASK`: this CPU never read a kernel page that another CPU had replaced. `SMP_CAP_MASK`: capabilities were shared with this CPU and passed on, and none outlived a revoke on another CPU. `SMP_USER_MASK`: this CPU was interrupted while it ran a program. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
 
 ## Where the code is
 
@@ -73,7 +73,8 @@ On RISC-V, `Boot HART ID` in the OpenSBI banner differs from boot to boot. The b
 - Secondary CPUs wait for `bh_smp_release_secondary_cpus()` before scheduling, so single-CPU boot code never runs beside them.
 - `hal_send_ipi_payload()` takes a CPU number, not a mask. Submit the command first, then send the interrupt.
 - A CPU must not free a terminated thread it may still be running. `sched_switch_to()` retires it, a later scheduler pass frees the entity, and the home CPU frees the slot and stack.
-- Move a thread only through `sched_migrate_task()` or `sched_set_affinity()`. User threads are refused until ownership of their CSpace can move with them and user mappings are tested on several CPUs. Do not lift that check to make a test pass.
+- Move a thread only through `sched_migrate_task()` or `sched_set_affinity()`. A program's thread leaves its home CPU only while it was interrupted outside the kernel, and `sched_begin_kernel_work()` takes it home before any trap is handled. New trap or system call entry code must do the same. Do not lift that check to make a test pass.
+- After `arch_context_switch()` returns, the CPU and the previous thread may differ from before the call. Read them again.
 - Never clear `current_thread` to end a thread. That skips the address-space bookkeeping.
 - Start the tick only after boot no longer depends on the boot context, because that context runs as the idle thread.
 - Traps must save every register that kernel code uses, vector registers included. The compiler uses them in ordinary kernel code on x86_64 and ARM64.

@@ -97,6 +97,8 @@ static int spawn_service(void *ctx) {
         .interface_version = BH_PM_INTERFACE_VERSION_V1,
         .opcode = BH_PM_OP_SPAWN_V1,
         .payload_size = sizeof(bh_pm_spawn_request_v1_t),
+        /* The process manager hands the endpoint to the new service */
+        .flags = BHARAT_IPC_FLAG_CAP_DELEGATE,
         .capability_transfer = event_send,
         .reply_endpoint = 0,
     };

@@ -39,9 +39,16 @@ static bool sched_cpu_accepts_threads(uint32_t cpu) {
          __atomic_load_n(&g_cpu_locals[cpu].runqueue.tick_running, __ATOMIC_ACQUIRE);
 }
 
-/* User threads stay where they are: only the CPU that created their CSpace may change
- * it, and user mappings are not tested on several CPUs. */
-static bool sched_thread_is_movable(const bh_thread_t *thread) {
+static bool sched_is_program(const bh_thread_t *thread) {
+  return thread->first_user_entry_valid != 0U;
+}
+
+/* Only the CPU that created a program's CSpace may change it, so a program's thread
+ * leaves home only while it was interrupted outside the kernel. Ask on the owner. */
+static bool sched_thread_is_movable(const bh_thread_t *thread, uint32_t target) {
+  if (sched_is_program(thread)) {
+    return !thread->kernel_work || target == thread->home_core_id;
+  }
   return !thread->process || !thread->process->addr_space;
 }
 
@@ -60,7 +67,7 @@ bh_thread_t *sched_find_steal_candidate(uint32_t core_id, uint32_t target_cpu) {
       if (t->state != THREAD_STATE_READY) continue;
       if (t->migration_state != SCHED_MIG_NONE) continue;
       if (t->owner_state == THREAD_OWNER_QUARANTINED) continue;
-      if (!sched_thread_is_movable(t)) continue;
+      if (!sched_thread_is_movable(t, target_cpu)) continue;
       if (!sched_is_core_admissible(t, (int)target_cpu)) continue;
       if (t->rt_attr.period_ms > 0 || t->rt_attr.deadline_ms > 0) continue;
 
@@ -180,7 +187,8 @@ int sched_migrate_task(bh_thread_t *thread, uint32_t new_node) {
   if (owner == new_node) {
       return 0;
   }
-  if (!sched_thread_is_movable(thread) || !sched_cpu_accepts_threads(new_node)) {
+  if (!sched_cpu_accepts_threads(new_node) ||
+      (owner == current_core && !sched_thread_is_movable(thread, new_node))) {
       return K_ERR_UNSUPPORTED;
   }
 
@@ -237,19 +245,87 @@ kstatus_t sched_commit_owner(bh_thread_t *thread, uint32_t old_owner, uint32_t n
   return K_OK;
 }
 
-/* If the affinity no longer allows this CPU, start a move to one it does allow. */
-static int sched_follow_affinity(bh_thread_t *thread) {
-  uint32_t core = sched_current_core_or_panic();
-  if ((thread->affinity_mask & (1U << core)) != 0U) {
-    return 0;
-  }
+/* A CPU that may run the thread, or UINT32_MAX. */
+static uint32_t sched_find_allowed_cpu(const bh_thread_t *thread) {
   for (uint32_t cpu = 0; cpu < g_active_core_count; ++cpu) {
-    if (sched_cpu_accepts_threads(cpu) && sched_is_core_admissible(thread, (int)cpu)) {
-      int rc = sched_migrate_task(thread, cpu);
-      return (rc == K_ERR_IN_PROGRESS) ? 0 : rc;
+    if (sched_cpu_accepts_threads(cpu) && sched_placement_allows(thread, (int)cpu)) {
+      return cpu;
     }
   }
-  return -1;
+  return UINT32_MAX;
+}
+
+/* If the thread may no longer run on this CPU, start a move to one where it may. */
+static int sched_follow_affinity(bh_thread_t *thread) {
+  uint32_t core = sched_current_core_or_panic();
+  /* A program in the kernel leaves when it returns */
+  if (sched_is_program(thread) ? sched_is_core_admissible(thread, (int)core)
+                               : (thread->affinity_mask & (1U << core)) != 0U) {
+    return 0;
+  }
+  /* From another CPU, a program in the kernel can only go home. */
+  uint32_t cpu = sched_is_program(thread) && thread->kernel_work
+                     ? thread->home_core_id
+                     : sched_find_allowed_cpu(thread);
+  if (cpu == UINT32_MAX) {
+    return -1;
+  }
+  int rc = sched_migrate_task(thread, cpu);
+  return (rc == K_ERR_IN_PROGRESS) ? 0 : rc;
+}
+
+void sched_begin_kernel_work(void) {
+  bh_thread_t *thread = sched_current_thread();
+  if (!thread || !sched_is_program(thread)) {
+    return;
+  }
+  thread->kernel_work = true;
+  while (sched_current_core_or_panic() != thread->home_core_id) {
+    /* Repeated until the move has started: a move elsewhere may have to end first. */
+    (void)sched_migrate_task(thread, thread->home_core_id);
+    sched_reschedule();
+  }
+}
+
+void sched_end_kernel_work(void) {
+  bh_thread_t *thread = sched_current_thread();
+  if (!thread || !sched_is_program(thread) || thread->state == THREAD_STATE_TERMINATED) {
+    return;
+  }
+  thread->kernel_work = false;
+  while (!sched_is_core_admissible(thread, (int)sched_current_core_or_panic())) {
+    if (sched_follow_affinity(thread) == 0) {
+      sched_reschedule();
+    } else {
+      thread->kernel_work = true; /* no CPU for it now, so wait here */
+      sched_sleep(1U);
+      thread->kernel_work = false;
+    }
+  }
+}
+
+kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priority) {
+  if (!thread || mask == 0U || priority > SCHED_MAX_PRIORITY) {
+    return K_ERR_INVALID_ARG;
+  }
+  /* The owner applies the change later, so refuse here what it could not do. */
+  bh_thread_t wanted = {
+      .first_user_entry_valid = thread->first_user_entry_valid,
+      .priority = (priority != 0U) ? priority : thread->priority,
+      .affinity_mask = mask,
+      .constraints = thread->constraints,
+  };
+  uint32_t cpu = 0;
+  while (cpu < g_active_core_count && !sched_placement_allows(&wanted, (int)cpu)) {
+    ++cpu; /* a CPU may still be starting, and the thread then waits for it */
+  }
+  if (cpu == g_active_core_count) {
+    return K_ERR_NOT_FOUND;
+  }
+  if (priority != 0U && sched_set_priority(thread->thread_id, priority) != 0) {
+    return K_ERR_NO_RESOURCES;
+  }
+  return sched_set_affinity(thread->thread_id, mask) == 0 ? K_OK : K_ERR_NO_RESOURCES;
 }
 
 /* The thread runs on this CPU from now on. */
@@ -278,6 +354,15 @@ static bool sched_migration_reserved(sched_rq_t *rq, sched_remote_cmd_t *cmd) {
       thread->state == THREAD_STATE_QUARANTINED ||
       entity->migration_epoch != cmd->migration_epoch) {
     return sched_send_step(SCHED_REMOTE_MIGRATE_ROLLBACK, cmd->target_cpu, cmd, NULL, 0U);
+  }
+  if (!sched_thread_is_movable(thread, cmd->target_cpu)) {
+    /* The program entered the kernel in the meantime. */
+    if (!sched_send_step(SCHED_REMOTE_MIGRATE_ROLLBACK, cmd->target_cpu, cmd, NULL, 0U)) {
+      return false;
+    }
+    entity->migration_state = SCHED_MIG_NONE;
+    __atomic_store_n(&thread->migration_state, SCHED_MIG_NONE, __ATOMIC_RELEASE);
+    return true;
   }
   if (thread == rq->current_thread || thread->state != THREAD_STATE_READY) {
     return false; /* still running, or asleep on this CPU's queues */

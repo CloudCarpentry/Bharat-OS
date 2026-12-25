@@ -111,3 +111,19 @@ int hal_secure_boot_arch_check(const bharat_boot_policy_t *policy) {
 void *__aeabi_read_tp(void) {
     return 0;
 }
+
+void hal_cpu_publish_code(const void *start, size_t size) {
+    uint32_t ctr;
+    __asm__ volatile("mrc p15, 0, %0, c0, c0, 1" : "=r"(ctr));
+    uintptr_t line = (uintptr_t)4U << ((ctr >> 16) & 0xFU);
+    uintptr_t end = (uintptr_t)start + size;
+    for (uintptr_t addr = (uintptr_t)start & ~(line - 1U); addr < end; addr += line) {
+        __asm__ volatile("mcr p15, 0, %0, c7, c11, 1" :: "r"(addr) : "memory"); /* DCCMVAU */
+    }
+    __asm__ volatile(
+        "dsb\n"
+        "mcr p15, 0, %0, c7, c1, 0\n" /* ICIALLUIS */
+        "dsb\n"
+        "isb\n"
+        :: "r"(0) : "memory");
+}

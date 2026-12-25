@@ -7,9 +7,11 @@
 #include "slab.h"
 #include "mm/physmap.h"
 #include "mm/vm_mapping.h"
+#include "mm/mpu_user_window.h"
 #include "lib/base/string.h"
 #include "console/console_core.h"
 #include "hal/hal.h"
+#include "hal/hal_boot.h"
 #include "capability.h"
 #include "ipc_endpoint.h"
 #include "bharat_config.h"
@@ -74,14 +76,26 @@ static bh_elf_machine_t loader_expected_machine(bool *supported) {
 
 
 #if defined(BHARAT_PROFILE_MPU_ONLY)
-/* There is one user window, so one program at a time. */
-static address_space_t *g_mpu_window_owner;
-
-static bool loader_claim_memory(address_space_t *aspace) {
-    address_space_t *none = NULL;
-    return BHARAT_MPU_USER_SIZE > 0 &&
-           __atomic_compare_exchange_n(&g_mpu_window_owner, &none, aspace, false,
-                                       __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+/* Region protection does not translate, so the program runs wherever its block is and
+ * has to be position-independent. The block stays with the address space until that is
+ * destroyed, also when the load fails. */
+static kstatus_t loader_place_image(address_space_t *aspace, bh_user_image_plan_v1_t *plan) {
+    if (!plan->position_independent) return K_ERR_UNSUPPORTED;
+    uint64_t image_end = 0;
+    for (uint32_t i = 0; i < plan->segment_count; ++i) {
+        uint64_t end = plan->segments[i].virtual_address + plan->segments[i].memory_size;
+        if (end > image_end) image_end = end;
+    }
+    image_end = (image_end + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+    /* Above the image: a guard page, the startup page, a guard page, the stack */
+    kstatus_t status = mpu_user_window_claim(
+        aspace, (size_t)image_end + 3U * PAGE_SIZE + BH_USER_STACK_DEFAULT_SIZE);
+    if (status != K_OK) return status;
+    for (uint32_t i = 0; i < plan->segment_count; ++i) {
+        plan->segments[i].virtual_address += aspace->user_base;
+    }
+    plan->entry_point += aspace->user_base;
+    return K_OK;
 }
 
 /* Backs a page range with the RAM of the same address, in as few regions as the
@@ -107,11 +121,6 @@ static kstatus_t loader_back_range(loader_txn_t *txn, uintptr_t start, size_t si
     return K_OK;
 }
 #else
-static bool loader_claim_memory(address_space_t *aspace) {
-    (void)aspace;
-    return true;
-}
-
 static kstatus_t loader_back_range(loader_txn_t *txn, uintptr_t start, size_t size, uint32_t prot) {
     for (size_t off = 0; off < size; off += PAGE_SIZE) {
         if (txn->page_count >= BH_LOADER_MAX_PAGES) return K_ERR_NO_RESOURCES;
@@ -130,6 +139,15 @@ static kstatus_t loader_back_range(loader_txn_t *txn, uintptr_t start, size_t si
 }
 #endif
 
+/* From now on the pages are freed when the address space is destroyed. */
+static void loader_keep_pages(const loader_txn_t *txn) {
+    if (txn->page_count == 0U || !txn->pages[0].page) return; /* an MPU block */
+    for (uint32_t i = 0; i < txn->region_count; ++i) {
+        vm_region_t *region = aspace_lookup_region(txn->aspace, txn->regions[i]);
+        if (region) region->region_flags |= VM_REGION_FLAG_OWNS_PAGES;
+    }
+}
+
 static void loader_txn_rollback(loader_txn_t *txn) {
     bool cleanup_failed = false;
     for (uint32_t i = txn->page_count; i > 0; --i) {
@@ -141,11 +159,6 @@ static void loader_txn_rollback(loader_txn_t *txn) {
             pmm_free_page(page->page);
         }
     }
-#if defined(BHARAT_PROFILE_MPU_ONLY)
-    if (!cleanup_failed) {
-        __atomic_store_n(&g_mpu_window_owner, NULL, __ATOMIC_RELEASE);
-    }
-#endif
     for (uint32_t i = txn->region_count; i > 0; --i) {
         if (aspace_region_detach(txn->aspace, txn->regions[i - 1]) != K_OK) {
             cleanup_failed = true;
@@ -322,7 +335,15 @@ kstatus_t bh_user_image_load(
     loader_write("\n");
 
     bh_user_image_plan_v1_t plan;
-    int plan_res = bh_elf_generate_load_plan_for_machine((const uint8_t *)image->bytes, image->size, aspace->user_base, aspace->user_limit, expected_machine, &plan);
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+    /* Offsets in the program's block, which gets its address below */
+    const uint64_t plan_base = 0;
+    const uint64_t plan_limit = BHARAT_MPU_USER_SIZE;
+#else
+    const uint64_t plan_base = aspace->user_base;
+    const uint64_t plan_limit = aspace->user_limit;
+#endif
+    int plan_res = bh_elf_generate_load_plan_for_machine((const uint8_t *)image->bytes, image->size, plan_base, plan_limit, expected_machine, &plan);
     if (plan_res != BH_ELF_PLAN_SUCCESS) {
         kstatus_t mapped = plan_res == BH_ELF_PLAN_ERR_UNSUPPORTED ? K_ERR_UNSUPPORTED : K_ERR_INVALID_ARG;
         loader_write("INIT_LOAD_FAIL: stage=ELF_PLAN status=");
@@ -336,16 +357,19 @@ kstatus_t bh_user_image_load(
     loader_write("INIT_STAGE: ELF_HEADER_VALID\n");
     loader_write("INIT_STAGE: ELF_PLAN_VALID\n");
 
+    kstatus_t status = K_OK;
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+    status = loader_place_image(aspace, &plan);
+    if (status != K_OK) {
+        loader_print_fail("USER_MEMORY", status);
+        return status;
+    }
+#endif
+
     loader_txn_t *txn = (loader_txn_t *)kmalloc(sizeof(loader_txn_t));
     if (!txn) return K_ERR_NO_MEMORY;
-    if (!loader_claim_memory(aspace)) {
-        kfree(txn);
-        loader_print_fail("USER_MEMORY", K_ERR_NO_RESOURCES);
-        return K_ERR_NO_RESOURCES;
-    }
     memset(txn, 0, sizeof(*txn));
     txn->aspace = aspace;
-    kstatus_t status = K_OK;
 
     for (uint32_t i = 0; i < plan.segment_count; ++i) {
         bh_elf_load_segment_v1_t *seg = &plan.segments[i];
@@ -388,6 +412,7 @@ kstatus_t bh_user_image_load(
                 size_t file_offset = copy_start - start_addr;
                 mem_copy((uint8_t *)kvirt + (copy_start - page_va_start), (const uint8_t *)image->bytes + seg->file_offset + file_offset, copy_len);
             }
+            if ((prot & VM_PROT_EXEC) != 0U) hal_cpu_publish_code(kvirt, PAGE_SIZE);
         }
     }
     loader_write("INIT_STAGE: SEGMENTS_MAPPED\n");
@@ -433,7 +458,7 @@ kstatus_t bh_user_image_load(
     startup->bootstrap.kernel_instance_id = 0;
     startup->bootstrap.home_core_id = hal_cpu_get_id();
     startup->bootstrap.available_kernel_mask = (1ULL << 0);
-    startup->bootstrap.online_core_mask = (1ULL << hal_cpu_get_id());
+    startup->bootstrap.online_core_mask = (1ULL << bh_smp_get_online_core_count()) - 1U;
     uint32_t root_self_cap = 0;
     if (process->security_sandbox_ctx && cap_table_grant(process->security_sandbox_ctx, CAP_TYPE_PROCESS, (uint64_t)(uintptr_t)process, CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_RESOURCE_ALLOC | CAP_RIGHT_DELEGATE, &root_self_cap) != 0) {
         status = K_ERR_NO_RESOURCES; loader_print_fail("STARTUP_READY", status); goto fail;
@@ -475,6 +500,7 @@ kstatus_t bh_user_image_load(
     out->startup_va = startup_va;
     out->aspace = aspace;
     out->self_process_cap = root_self_cap;
+    loader_keep_pages(txn);
     kfree(txn);
     return K_OK;
 

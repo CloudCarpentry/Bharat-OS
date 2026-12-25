@@ -427,6 +427,11 @@ void sched_on_timer_tick(void) {
     return;
   }
 
+  if (!local_rq->irq_from_kernel && local_rq->current_thread &&
+      local_rq->current_thread->first_user_entry_valid) {
+    __atomic_store_n(&local_rq->user_ticks, local_rq->user_ticks + 1U, __ATOMIC_RELAXED);
+  }
+
   sched_remote_cmd_poll_timeouts();
   sched_account_tick(core);
   sched_process_pending_ai_suggestions();

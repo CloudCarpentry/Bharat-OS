@@ -20,6 +20,8 @@ static capability_entry_t authority;
 static capability_entry_t backing;
 static kstatus_t validation_status;
 static bool copy_fault;
+#define CREATED_CAP 0x30003U
+static capability_entry_t created_entry;
 static uint32_t active_pin_count;
 
 /* Mock address space and protection domain for positive/negative VM lifecycle
@@ -42,12 +44,15 @@ void *kmalloc(size_t size) { return malloc(size); }
 void kfree(void *memory) { free(memory); }
 
 static bool mock_flush_fails;
+static uint32_t mock_flush_count;
 int tlb_invalidate_all(address_space_t *aspace, uintptr_t va, size_t length,
                        tlb_inv_kind_t kind) {
   (void)kind;
   assert(aspace == &mock_aspace);
-  /* After the translation is gone, before the range can be reused */
-  assert(!mock_pd_mapped && mock_region_in_use);
+  /* Unmap: after the translation is gone, before the range can be reused.
+   * Protect: after the new rights are set. */
+  assert(mock_region_in_use && (!mock_pd_mapped || mock_pd_flags == mock_region.prot));
+  ++mock_flush_count;
   assert(va == mock_region.base && length == mock_region.length);
   return mock_flush_fails ? -1 : 0;
 }
@@ -58,8 +63,11 @@ kstatus_t cap_validate_ex(capability_table_t *cspace,
   assert(cspace == &table && req->requester_pid == process.process_id);
   if (validation_status)
     return validation_status;
-  capability_entry_t *target =
-      (req->cap_id == 0x20002U) ? &backing : &authority;
+  capability_entry_t *target = (req->cap_id == 0x20002U)       ? &backing
+                               : (req->cap_id == CREATED_CAP) ? &created_entry
+                                                              : &authority;
+  if (target->type == CAP_TYPE_NONE)
+    return K_ERR_CAP_STALE;
   if (req->expected_object_type != CAP_TYPE_NONE &&
       req->expected_object_type != target->type)
     return K_ERR_CAP_WRONG_TYPE;
@@ -179,12 +187,96 @@ bh_status_t bh_copy_from_user(void *dst, const void *src, size_t len) {
   memcpy(dst, src, len);
   return BH_OK;
 }
+static bool copy_out_fault;
+bh_status_t bh_copy_to_user(void *dst, const void *src, size_t len) {
+  if (copy_out_fault || !dst)
+    return BH_ERR_FAULT;
+  memcpy(dst, src, len);
+  return BH_OK;
+}
+
+/* Spaces made by CREATE */
+static uint32_t live_spaces;
+static address_space_t created_space;
+int aspace_create(address_space_t **out, uint32_t flags) {
+  assert(flags == 0U && live_spaces == 0U);
+  memset(&created_space, 0, sizeof(created_space));
+  created_space.prot_domain = &mock_pd;
+  created_space.user_limit = 0x7FFFFFFFULL;
+  ++live_spaces;
+  *out = &created_space;
+  return K_OK;
+}
+int aspace_destroy(address_space_t *aspace) {
+  assert(aspace == &created_space && live_spaces == 1U);
+  assert(created_entry.type == CAP_TYPE_NONE); /* no capability may outlive the space */
+  --live_spaces;
+  return K_OK;
+}
+uint64_t aspace_get_active_mask(address_space_t *aspace) {
+  return aspace->active_mask;
+}
+static bool grant_fails;
+int cap_table_grant(capability_table_t *cspace, cap_type_t type, uint64_t object_ref,
+                    uint64_t rights, uint32_t *out_cap_id) {
+  assert(cspace == &table && cap_transfer_rights_valid(type, rights));
+  if (grant_fails)
+    return -2;
+  created_entry.type = type;
+  created_entry.object_ref = object_ref;
+  created_entry.rights = rights;
+  *out_cap_id = CREATED_CAP;
+  return 0;
+}
+int cap_table_revoke(capability_table_t *cspace, uint32_t cap_id) {
+  assert(cspace == &table && cap_id == CREATED_CAP && active_pin_count == 0U);
+  memset(&created_entry, 0, sizeof(created_entry));
+  return 0;
+}
 kstatus_t bh_status_to_kstatus(bh_status_t status) {
   return status == BH_OK ? K_OK : K_ERR_FAULT;
 }
 static int invoke(uint32_t opcode, bh_vm_request_t *req) {
   return vm_space_cap_invoke(0x10001, opcode, (uintptr_t)req, 0);
 }
+/* CREATE and DESTROY on a kernel with address translation */
+static void test_space_lifecycle(void) {
+  authority = (capability_entry_t){.type = CAP_TYPE_PROCESS,
+                                   .object_ref = (uintptr_t)&process,
+                                   .rights = CAP_RIGHT_RESOURCE_ALLOC};
+  bh_vm_request_t req = {.version = BH_VM_ABI_VERSION, .struct_size = sizeof(req),
+                         .profile = BH_VM_PROFILE_MMU};
+  bh_vm_result_t result = {0};
+  uintptr_t in = (uintptr_t)&req;
+  uintptr_t out = (uintptr_t)&result;
+
+  assert(vm_space_cap_invoke(0x10001, BH_VM_OP_CREATE, in, 0) == K_ERR_INVALID_ARG);
+  req.profile = BH_VM_PROFILE_MMU_DMA_ISOLATED;
+  assert(vm_space_cap_invoke(0x10001, BH_VM_OP_CREATE, in, out) == K_ERR_UNSUPPORTED);
+  req.profile = BH_VM_PROFILE_MMU;
+  grant_fails = true;
+  assert(vm_space_cap_invoke(0x10001, BH_VM_OP_CREATE, in, out) == K_ERR_NO_RESOURCES);
+  grant_fails = false;
+  copy_out_fault = true;
+  assert(vm_space_cap_invoke(0x10001, BH_VM_OP_CREATE, in, out) == K_ERR_FAULT);
+  copy_out_fault = false;
+  assert(live_spaces == 0U && created_entry.type == CAP_TYPE_NONE);
+
+  assert(vm_space_cap_invoke(0x10001, BH_VM_OP_CREATE, in, out) == K_OK);
+  assert(live_spaces == 1U && result.space_cap == CREATED_CAP);
+  assert(result.version == BH_VM_ABI_VERSION && result.struct_size == sizeof(result));
+
+  /* Only CREATE and QUERY return data */
+  assert(vm_space_cap_invoke(CREATED_CAP, BH_VM_OP_DESTROY, in, out) == K_ERR_INVALID_ARG);
+  created_space.active_mask = 1U; /* in use on a CPU */
+  assert(vm_space_cap_invoke(CREATED_CAP, BH_VM_OP_DESTROY, in, 0) == K_ERR_BUSY);
+  created_space.active_mask = 0U;
+  assert(vm_space_cap_invoke(CREATED_CAP, BH_VM_OP_DESTROY, in, 0) == K_OK);
+  assert(live_spaces == 0U);
+  assert(vm_space_cap_invoke(CREATED_CAP, BH_VM_OP_DESTROY, in, 0) == K_ERR_CAP_STALE);
+  assert(active_pin_count == 0U);
+}
+
 int main(void) {
   process.process_id = 7;
   process.security_sandbox_ctx = &table;
@@ -308,11 +400,21 @@ int main(void) {
 
   /* QUERY on mapped region succeeds */
   assert(invoke(BH_VM_OP_QUERY, &req) == K_OK);
+  bh_vm_result_t found = {0};
+  assert(vm_space_cap_invoke(0x10001, BH_VM_OP_QUERY, (uintptr_t)&req,
+                             (uintptr_t)&found) == K_OK);
+  assert(found.address == req.address && found.length == req.length &&
+         found.protection == BH_VM_PROT_READ && found.space_cap == 0U);
   assert(active_pin_count == 0U);
 
   /* PROTECT updates region and protection domain */
   req.protection = BH_VM_PROT_READ | BH_VM_PROT_WRITE;
+  uint32_t flushes = mock_flush_count;
   assert(invoke(BH_VM_OP_PROTECT, &req) == K_OK);
+  assert(mock_flush_count == flushes + 1U);
+  mock_flush_fails = true;
+  assert(invoke(BH_VM_OP_PROTECT, &req) == K_ERR_TIMEOUT);
+  mock_flush_fails = false;
   assert((mock_pd_flags & (VM_PROT_READ | VM_PROT_WRITE)) ==
          (VM_PROT_READ | VM_PROT_WRITE));
   assert(active_pin_count == 0U);
@@ -347,6 +449,8 @@ int main(void) {
   mock_pd_mapped = true;
   assert(invoke(BH_VM_OP_UNMAP, &req) == K_OK);
   assert(!mock_region_in_use && !mock_pd_mapped);
+
+  test_space_lifecycle();
 
   puts("VM capability fail-closed and lifecycle contract passed");
   return 0;

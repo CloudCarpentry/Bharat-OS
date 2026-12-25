@@ -54,6 +54,27 @@ int prot_domain_protect_region(prot_domain_t *domain, uintptr_t vaddr, size_t si
     return K_OK;
 }
 
+/* Every page is backed by the address 1 MiB above it, except the second */
+int prot_domain_query_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t *paddr,
+                             uint32_t *flags) {
+    (void)domain;
+    if (vaddr == 0x11000) return K_ERR_VM_UNMAPPED;
+    *paddr = vaddr + 0x100000;
+    *flags = 0;
+    return K_OK;
+}
+static uintptr_t g_freed[4];
+static uint32_t g_freed_count;
+void pmm_free_page(void *page) {
+    assert(g_freed_count < 4);
+    g_freed[g_freed_count++] = (uintptr_t)page;
+}
+static uint32_t g_window_releases;
+void mpu_user_window_release(address_space_t *aspace) {
+    assert(aspace->prot_domain == NULL);
+    g_window_releases++;
+}
+
 /* The test installs fake_alloc_page(), so the real allocator is never reached. */
 phys_addr_t mm_alloc_page_policy_at(const numa_affinity_t *policy, uintptr_t addr) {
     (void)policy; (void)addr;
@@ -309,6 +330,30 @@ TEST(fault_backend_repair_failure) {
     printf("Passed fault_backend_repair_failure\n");
 }
 
+TEST(aspace_destroy_gives_memory_back) {
+    printf("Running aspace_destroy_gives_memory_back...\n");
+    address_space_t *as = NULL;
+    vm_region_t *owned = NULL;
+    ASSERT_EQ(0, aspace_create(&as, 0));
+    ASSERT_EQ(0, aspace_region_reserve(as, 0x10000, 0x3000, VM_PROT_READ, 0, VM_INHERIT_NONE, &owned));
+    ASSERT_EQ(0, aspace_region_reserve(as, 0x20000, 0x1000, VM_PROT_READ, 0, VM_INHERIT_NONE, NULL));
+    owned->region_flags |= VM_REGION_FLAG_OWNS_PAGES;
+
+    /* A CPU that uses the tables could still reach the pages */
+    ASSERT_EQ(K_OK, aspace_activate_on_cpu(as, 2));
+    ASSERT_EQ(K_ERR_BUSY, aspace_destroy(as));
+    ASSERT_EQ(0U, g_freed_count);
+    ASSERT_EQ(K_OK, aspace_deactivate_on_cpu(as, 2));
+
+    g_window_releases = 0;
+    ASSERT_EQ(0, aspace_destroy(as));
+    ASSERT_EQ(2U, g_freed_count);
+    ASSERT_EQ(0x110000U, g_freed[0]);
+    ASSERT_EQ(0x112000U, g_freed[1]);
+    ASSERT_EQ(1U, g_window_releases);
+    printf("Passed aspace_destroy_gives_memory_back\n");
+}
+
 int main() {
     hal_pt_init();
 
@@ -322,6 +367,7 @@ int main() {
     fault_object_resolution_failure();
     fault_success_path();
     fault_backend_repair_failure();
+    aspace_destroy_gives_memory_back();
 
     vm_object_test_reset_allocators();
 

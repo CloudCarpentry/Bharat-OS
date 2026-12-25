@@ -17,6 +17,7 @@
 enum { CPU = 1, KERNEL_ROOT = 0x1000, ROOT_A = 0x2000, ROOT_B = 0x3000 };
 
 cpu_local_t g_cpu_locals[MAX_CPUS];
+uint32_t hal_cpu_get_id(void) { return CPU; }
 tlb_cpu_state_t g_tlb_cpu_state[MAX_CPUS];
 
 static address_space_t g_a, g_b;
@@ -41,8 +42,21 @@ static mem_protect_ops_t g_protect = {.cpu_ops = {.set_root = load_root}};
 mem_protect_ops_t *active_mem_protect = &g_protect;
 
 phys_addr_t vmm_get_kernel_root(void) { return KERNEL_ROOT; }
+static prot_domain_t *g_regions; /* the domain whose regions an MPU holds */
+static bool g_mpu;
+
 int prot_domain_activate(prot_domain_t *domain) {
-    load_root(domain == &g_domain_a ? ROOT_A : ROOT_B);
+    if (g_mpu) {
+        g_regions = domain;
+    } else {
+        load_root(domain == &g_domain_a ? ROOT_A : ROOT_B);
+    }
+    return 0;
+}
+int prot_domain_deactivate(prot_domain_t *domain) {
+    assert(g_mpu && g_regions == domain);
+    assert((g_a.active_mask & (1ULL << CPU)) != 0);
+    g_regions = NULL;
     return 0;
 }
 kstatus_t aspace_activate_on_cpu(address_space_t *aspace, uint32_t cpu) {
@@ -81,6 +95,14 @@ int main(void) {
     g_root_loads = 0;
     mm_switch_active_aspace(CPU, NULL, NULL);
     assert(g_root_loads == 0);
+
+    /* An MPU has no tables, and a kernel thread must not leave the regions open. */
+    g_mpu = true;
+    g_a.root_pt = 0;
+    mm_switch_active_aspace(CPU, NULL, &g_a);
+    assert(g_regions == &g_domain_a);
+    mm_switch_active_aspace(CPU, &g_a, NULL);
+    assert(g_regions == NULL && g_a.active_mask == 0);
 
     printf("aspace switch: ok\n");
     return 0;

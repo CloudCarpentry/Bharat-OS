@@ -17,9 +17,11 @@ static bharat_sched_class_mask_t sched_class_mask_from_thread(
             return BHARAT_SCHED_CLASS_DEADLINE_RT;
         case SCHED_POLICY_ROUND_ROBIN:
         case SCHED_POLICY_PRIORITY:
-            // This is a bit ambiguous as it could be SYSTEM or FIFO_RT
-            // But usually priority-based in Bharat-OS core is used for SYSTEM/RT
-            if (thread->priority >= 24) return BHARAT_SCHED_CLASS_SYSTEM;
+            if (thread->priority >= SCHED_PRIORITY_SYSTEM_MIN) return BHARAT_SCHED_CLASS_SYSTEM;
+            /* Background work may also fill a best-effort CPU, which takes nothing else. */
+            if (thread->priority <= SCHED_PRIORITY_BACKGROUND_MAX) {
+                return BHARAT_SCHED_CLASS_FIFO_RT | BHARAT_SCHED_CLASS_FAIR;
+            }
             return BHARAT_SCHED_CLASS_FIFO_RT;
         case SCHED_POLICY_CLOUD_FAIR:
         default:
@@ -28,6 +30,15 @@ static bharat_sched_class_mask_t sched_class_mask_from_thread(
 }
 
 bool sched_is_core_admissible(bh_thread_t *t, int cpu_id)
+{
+    /* A program's placement restricts the program, not the kernel's work for it. */
+    if (t && t->kernel_work && cpu_id == (int)t->home_core_id) {
+        return true;
+    }
+    return sched_placement_allows(t, cpu_id);
+}
+
+bool sched_placement_allows(const bh_thread_t *t, int cpu_id)
 {
     if (!t || cpu_id < 0 || cpu_id >= 32) return false;
 

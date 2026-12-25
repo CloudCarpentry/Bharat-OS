@@ -1,6 +1,13 @@
 catalog_version: 1
 
 services:
+  rt_task:
+    executable: rt_task
+    module_id: rt_task
+    boot_class: CORE
+    dependencies: []
+    supported_runtime_models: [STATIC]
+
   namesvc:
     executable: namesvc
     module_id: namesvc

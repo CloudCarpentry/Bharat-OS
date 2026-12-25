@@ -18,7 +18,7 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
 3. **`MPU/PMP`**:
    - Region-based hardware protection registers (ARM Cortex-M MPU, RISC-V PMP).
    - Zero-virtualization deterministic RTOS profiles without address translation.
-   - Programs are linked at their physical address (`BHARAT_USER_IMAGE_BASE`), and one program fits. The RISC-V 32 kernel runs in machine mode, because only machine mode can change the PMP.
+   - Programs are position independent (`bharat_configure_userspace_binary`). Each gets its own power-of-two block from the window in `mm/mpu_user_window.h`, which its regions cover, and the block is cleared and freed when the program ends. The RISC-V 32 kernel runs in machine mode, because only machine mode can change the PMP.
    - Works on RISC-V 32 only. `arm32_rtos_mpu_headless` fails on purpose: its board has no MPU, and the kernel refuses to boot without one.
 
 ## Architectural Invariants for Memory
@@ -48,7 +48,9 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
 
 - **Page tables**: every root copies the kernel's top-level entries. They are filled in once by `prepare_kernel_root` and must never be added, replaced or freed later, or other address spaces will not see the change.
 - **TLB**: remove a mapping only through `tlb_invalidate_all()` or `hal_tlb_invalidate_*`. All 64-bit architectures and RV32 MMU-Lite then flush every CPU.
-- **MPU/PMP**: the region registers belong to one CPU. Program them on the CPU that will run the thread, during the switch, and read them back or test an access to prove that they took effect. There is no TLB to flush.
+- **MPU/PMP**: the region registers belong to one CPU. Program them on the CPU that will run the thread, during the switch, and read them back or test an access to prove that they took effect. There is no TLB to flush. A switch to a kernel thread must take the regions away (`prot_domain_deactivate()`).
+- **New code in memory**: call `hal_cpu_publish_code()` after writing a program image, or another CPU may run old instructions.
+- **User pointers without page tables**: an address in a valid range can belong to another program. Usercopy must check it against the caller's own regions.
 - Boot selftests `mpu_enforcement` and `user_copy_fault` prove that hardware refuses a forbidden access and that the kernel survives it. A build that only fills in tables has not shown protection.
 
 ## Verification Checklist

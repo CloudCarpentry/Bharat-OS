@@ -43,6 +43,15 @@ static kstatus_t grant_endpoint(capability_table_t *source, uint32_t source_cap,
         ? K_OK : K_ERR_NO_RESOURCES;
 }
 
+/* For a program whose main thread has not started. */
+static void set_initial_placement(bh_process_t *child, uint32_t priority, uint32_t cpu_limit) {
+    child->main_thread->priority = priority;
+    child->main_thread->base_priority = priority;
+    child->priority_limit = priority;
+    child->cpu_limit = cpu_limit;
+    if (cpu_limit != 0U) child->main_thread->affinity_mask = cpu_limit;
+}
+
 /* All objects are owned by the calling core. No kernel service graph or READY
  * state is maintained: readiness travels on child-specific userspace IPC. */
 int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg1) {
@@ -83,13 +92,29 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         (dispatch_cap.type == CAP_TYPE_PROCESS && opcode == BH_VM_OP_CREATE))
         return vm_space_cap_invoke(cap_id, opcode, arg0, arg1);
     if (dispatch_cap.type == CAP_TYPE_PROCESS &&
-        opcode >= BH_PROCESS_OP_START && opcode <= BH_PROCESS_OP_TERMINATE) {
+        ((opcode >= BH_PROCESS_OP_START && opcode <= BH_PROCESS_OP_TERMINATE) ||
+         opcode == BH_PROCESS_OP_PLACE)) {
         bh_process_object_t object;
         kstatus_t status = cap_lookup_process(parent_table, cap_id, CAP_RIGHT_PROCESS_MANAGE, &object);
         if (status != K_OK) return status;
         bh_process_t *child = object.process;
         if (!child || !child->security_sandbox_ctx) return K_ERR_CAP_STALE;
-        if (child == parent || child->owner_core_id != hal_cpu_get_id()) return K_ERR_CAP_OWNERSHIP;
+        if (child->owner_core_id != hal_cpu_get_id()) return K_ERR_CAP_OWNERSHIP;
+        if (opcode == BH_PROCESS_OP_PLACE) {
+            if (child == parent && arg1 > parent->priority_limit) return K_ERR_CAP_DENIED;
+            if (!child->main_thread) return K_ERR_BAD_STATE;
+            if (arg0 > UINT32_MAX || arg1 > UINT32_MAX) return K_ERR_INVALID_ARG;
+            /* Nobody may leave the CPUs that its own launcher chose. */
+            if (parent->cpu_limit != 0U && ((uint32_t)arg0 & ~parent->cpu_limit) != 0U)
+                return K_ERR_CAP_DENIED;
+            status = sched_place_thread(child->main_thread, (uint32_t)arg0, (uint32_t)arg1);
+            if (status == K_OK && child != parent) {
+                child->cpu_limit = (uint32_t)arg0;
+                if (arg1 != 0U) child->priority_limit = (uint32_t)arg1;
+            }
+            return status;
+        }
+        if (child == parent) return K_ERR_CAP_OWNERSHIP;
         if (opcode == BH_PROCESS_OP_QUERY) {
             if (!child->main_thread) return K_ERR_BAD_STATE;
             bh_process_image_result_t result = {.process_id = child->process_id,
@@ -102,20 +127,24 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
             if (!child->main_thread || child->main_thread->owner_state != THREAD_OWNER_NONE)
                 return K_ERR_BAD_STATE;
             if (arg0 != 0) {
+                /* Without this endpoint nobody would hear from the child, so do not
+                 * start it. */
                 uint32_t child_cap = 0;
-                if (grant_endpoint(parent_table, (uint32_t)arg0, CAP_RIGHT_ENDPOINT_SEND,
-                    child->security_sandbox_ctx, CAP_RIGHT_ENDPOINT_SEND, &child_cap) == K_OK) {
-                    uintptr_t startup_phys = 0;
-                    uint32_t prot = 0;
-                    if (prot_domain_query_region(child->addr_space->prot_domain,
-                        child->main_thread->first_user_entry.arg0, &startup_phys, &prot) == K_OK) {
-                        bharat_user_startup_t *startup = physmap_phys_to_virt(startup_phys);
-                        if (startup) {
-                            startup->bootstrap.system_control_endpoint = child_cap;
-                            if (arg1 != 0) startup->bootstrap.flags = (uint32_t)arg1;
-                        }
-                    }
+                status = grant_endpoint(parent_table, (uint32_t)arg0, CAP_RIGHT_ENDPOINT_SEND,
+                    child->security_sandbox_ctx, CAP_RIGHT_ENDPOINT_SEND, &child_cap);
+                if (status != K_OK) return status;
+                uintptr_t startup_phys = 0;
+                uint32_t prot = 0;
+                status = prot_domain_query_region(child->addr_space->prot_domain,
+                    child->main_thread->first_user_entry.arg0, &startup_phys, &prot);
+                bharat_user_startup_t *startup =
+                    status == K_OK ? physmap_phys_to_virt(startup_phys) : NULL;
+                if (!startup) {
+                    (void)cap_table_revoke(child->security_sandbox_ctx, child_cap);
+                    return status != K_OK ? status : K_ERR_VM_UNMAPPED;
                 }
+                startup->bootstrap.system_control_endpoint = child_cap;
+                if (arg1 != 0) startup->bootstrap.flags = (uint32_t)arg1;
             }
             return sched_enqueue(child->main_thread, hal_cpu_get_id());
         }
@@ -132,7 +161,11 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         /* Scheduler-owned deferred teardown must finish before process_destroy
          * can succeed; its live-thread check provides bounded retry behavior. */
         if (child->main_thread) return K_ERR_BAD_STATE;
-        return process_destroy(child);
+        uint32_t launch_event_cap = child->launch_event_cap;
+        status = process_destroy(child);
+        if (status == K_OK && launch_event_cap != 0U)
+            (void)cap_table_revoke(parent_table, launch_event_cap);
+        return status;
     }
     capability_entry_t authority;
     if (cap_table_lookup(parent_table, (uint32_t)cap_id, CAP_TYPE_BOOTSTRAP,
@@ -269,7 +302,7 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
             status = K_ERR_NO_RESOURCES;
         if (status == K_OK) {
             child->main_thread = thread;
-            thread->priority = req.priority;
+            set_initial_placement(child, req.priority, parent->cpu_limit);
 
             uintptr_t startup_phys = 0;
             uint32_t prot = 0;
@@ -370,7 +403,8 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         child_table, CAP_RIGHT_ENDPOINT_SEND, &child_event_send);
     if (status != K_OK) goto fail;
     /* Keep the parent root alive: revoking it would revoke the child's derived
-     * sender. It stays private to the retaining lifecycle authority's CSpace. */
+     * sender. It stays private to the retaining lifecycle authority's CSpace until
+     * that authority reaps the child. */
     startup->bootstrap.system_control_endpoint = child_event_send;
     startup->bootstrap.flags = req.service_id;
     if (cap_table_delegate(child_table, parent_table, loaded.self_process_cap,
@@ -386,11 +420,14 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
     thread = thread_create_detached_arg(child, generic_user_init_trampoline, &entry);
     if (!thread) { status = K_ERR_NO_RESOURCES; goto fail; }
     child->main_thread = thread;
-    thread->priority = 24;
+    set_initial_placement(child, BH_PROCESS_PRIORITY_SYSTEM, parent->cpu_limit);
     copy = bh_copy_to_user((void *)arg1, &result, sizeof(result));
     if (copy != BH_OK) { status = bh_status_to_kstatus(copy); goto fail; }
     status = sched_enqueue(thread, hal_cpu_get_id());
-    if (status == K_OK) return K_OK;
+    if (status == K_OK) {
+        child->launch_event_cap = event_send;
+        return K_OK;
+    }
 fail:
     if (thread) (void)thread_destroy(thread);
     if (result.process_cap) cap_table_revoke(parent_table, result.process_cap);

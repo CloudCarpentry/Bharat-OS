@@ -438,6 +438,7 @@ typedef struct sched_rq {
     uint64_t total_ticks;
     uint32_t deferred_ticks; /* ticks that interrupted kernel code */
     bool tick_running;
+    uint32_t user_ticks; /* ticks that interrupted a program on this CPU */
     bool irq_from_kernel;    /* origin of the interrupt being handled */
     uint64_t context_switches;
     uint32_t throttled;
@@ -561,6 +562,7 @@ struct bh_thread {
     sched_migration_state_t migration_state;
     uint32_t migration_epoch;
     bool terminate_pending; /* terminated while frozen for a migration */
+    bool kernel_work;       /* a program's thread is in the kernel, so it stays at home */
 };
 
 #if defined(__cplusplus)
@@ -581,6 +583,9 @@ struct bh_process {
     uint64_t process_id;
     address_space_t* addr_space;
     bh_thread_t* main_thread;
+    uint32_t launch_event_cap; /* launcher's send handle that the process's own is derived from */
+    uint32_t cpu_limit; /* CPUs that its launcher left to it and its children; 0 is all */
+    uint32_t priority_limit; /* highest priority that it may choose for itself */
 
     // Ownership and lookup metadata
     uint32_t home_core_id;
@@ -643,6 +648,18 @@ bh_thread_t *sched_pick_next_ready_l0(uint32_t core_id);
 void bh_thread_yield(void);
 void sched_on_timer_tick(void);
 void sched_note_irq_origin(bool from_kernel);
+
+/*
+ * A program may run on any CPU, but its CSpace, address space and waits belong to the
+ * CPU that created it. A trap from the program therefore first takes the thread home,
+ * and the return lets it go where its placement allows. Other threads are unaffected.
+ */
+void sched_begin_kernel_work(void);
+void sched_end_kernel_work(void);
+
+/* Restricts a program's thread to the CPUs in mask; a priority of 0 keeps the present
+ * one. Call it on the thread's home CPU. */
+kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priority);
 
 /* Start the tick on the calling CPU, which runs as its idle thread, and let its
  * runqueue run. Returns nonzero when the architecture has no tick. */

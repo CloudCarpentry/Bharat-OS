@@ -861,7 +861,8 @@ headless desktop targets: real `namesvc` and `process_manager` readiness is
 required while the boot dashboard renders. This does not qualify the wider
 production service graph. RTOS targets explicitly select the STATIC runtime
 (`rt-supervisor`); their contract requires the supervisor to validate its launch
-ABI and enter userspace. The MPU targets retain their protection requirements;
+ABI, enter userspace, run several `services/rt_task` programs at once, end one that
+leaves its memory, and restart others. The MPU targets retain their protection requirements;
 a hardware/backend capability failure is a failed run.
 
 MMU-Lite builds include the real eager address-space and protection-domain

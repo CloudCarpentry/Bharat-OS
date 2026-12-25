@@ -140,7 +140,12 @@ void sched_activate_migrated(bh_thread_t *thread, sched_entity_t *entity);
 void sched_smp_check_ping(void);
 void sched_smp_check_run(uint32_t core);
 void sched_detach_thread_from_queues(thread_slot_t *slot);
+/* Ranges by which a CPU partition admits priority-scheduled threads */
+#define SCHED_PRIORITY_SYSTEM_MIN 24U
+#define SCHED_PRIORITY_BACKGROUND_MAX 7U
+
 bool sched_is_core_admissible(bh_thread_t *t, int cpu_id);
+bool sched_placement_allows(const bh_thread_t *t, int cpu_id);
 bh_thread_t *sched_validate_picked_candidate(bh_thread_t *candidate,
                                              bh_thread_t *idle,
                                              uint32_t core_id);

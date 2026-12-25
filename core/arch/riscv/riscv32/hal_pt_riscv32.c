@@ -450,6 +450,7 @@ static void riscv32_mpa_set_root(phys_addr_t root) {
     uint32_t satp = (1u << 31) | ((uint32_t)(root >> 12) & 0x003FFFFFu); // Sv32
     __asm__ volatile("csrw satp, %0" :: "r"(satp) : "memory");
     __asm__ volatile("sfence.vma zero, zero" ::: "memory");
+    __asm__ volatile(".word 0x0000100f" ::: "memory"); /* fence.i, see hal_cpu_publish_code() */
 }
 
 static void riscv32_mpa_flush_tlb_local(virt_addr_t vaddr, uint16_t asid) {

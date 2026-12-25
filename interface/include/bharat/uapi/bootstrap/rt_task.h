@@ -1,0 +1,13 @@
+#ifndef BHARAT_BOOTSTRAP_RT_TASK_H
+#define BHARAT_BOOTSTRAP_RT_TASK_H
+
+/* Agreement between rt-supervisor and the programs it starts from services/rt_task.
+ * The supervisor passes the role in the service id of the launch request. */
+#define BH_RT_TASK_MODULE "services/rt_task"
+#define BH_RT_TASK_ROLE_WORKER 1U
+/* Reads memory outside its own block. The kernel must end it. */
+#define BH_RT_TASK_ROLE_INTRUDER 2U
+/* Computes without a pause and fails when a result is wrong. */
+#define BH_RT_TASK_ROLE_COMPUTE 3U
+
+#endif

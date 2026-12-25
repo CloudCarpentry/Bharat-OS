@@ -202,10 +202,20 @@ int init_service_apply_event(init_service_runtime_t *sr, const bh_bootstrap_serv
     return -EINVAL;
 }
 
+static void report_readiness_failure(const init_service_runtime_t *sr, const char *reason) {
+    /* Only a required service can fail the boot */
+    bharat_runtime_log(sr->required_for_boot ? "BOOT_FAIL: " : "INIT: OPTIONAL_SERVICE_FAILED: ");
+    bharat_runtime_log(reason);
+    bharat_runtime_log("\n");
+}
+
+/* Returns when every service of the class is ready, skipped or failed, or when a
+ * required one failed. Optional services are waited for as well: their events would
+ * otherwise stay unread, and a service blocks until its event is taken. */
 static void converge_class(init_runtime_t *rt, init_boot_class_t cls) {
     for (;;) {
         try_launch_services(rt, cls);
-        if (any_failed_in_class(rt, cls) || all_ready_in_class(rt, cls)) {
+        if (any_failed_in_class(rt, cls)) {
             return;
         }
         bool pending = false;
@@ -216,30 +226,30 @@ static void converge_class(init_runtime_t *rt, init_boot_class_t cls) {
             if (!sr->launch.event_receive_cap) {
                 sr->state = INIT_SERVICE_STATE_FAILED;
                 sr->last_error = -ENOSYS;
-                return;
+                continue;
             }
             pending = true;
             bh_bootstrap_service_event_t event = {0};
             int err = bharat_bootstrap_poll(sr->launch.event_receive_cap, &event);
             if (err == 0) {
                 if (init_service_apply_event(sr, &event) != 0) {
-                    bharat_runtime_log("BOOT_FAIL: INVALID_SERVICE_EVENT\n");
+                    report_readiness_failure(sr, "INVALID_SERVICE_EVENT");
                     sr->state = INIT_SERVICE_STATE_FAILED;
                     sr->last_error = -EINVAL;
                 }
                 /* Reevaluate dependencies after each validated event. */
                 try_launch_services(rt, cls);
             } else if (err != BH_ERR_TRY_AGAIN) {
-                bharat_runtime_log("BOOT_FAIL: READINESS_TRANSPORT\n");
+                report_readiness_failure(sr, "READINESS_TRANSPORT");
                 sr->state = INIT_SERVICE_STATE_FAILED;
                 sr->last_error = err;
             }
             uint64_t now;
-            if (sr->state != INIT_SERVICE_STATE_READY &&
+            if (sr->state != INIT_SERVICE_STATE_READY && sr->state != INIT_SERVICE_STATE_FAILED &&
                 (bharat_runtime_now_ns(&now) != 0 || now >= sr->ready_deadline_ns)) {
                 sr->state = INIT_SERVICE_STATE_FAILED;
                 sr->last_error = BH_ERR_TIMEOUT;
-                bharat_runtime_log("BOOT_FAIL: SERVICE_READY_TIMEOUT\n");
+                report_readiness_failure(sr, "SERVICE_READY_TIMEOUT");
             }
         }
         if (!pending) return; /* unresolved dependencies cannot make progress */
@@ -344,6 +354,9 @@ int init_runtime_run(init_boot_context_t *ctx) {
         ctx->safe_mode_requested = true;
         (void)init_rollback_run(&rt.rollback, rt.services);
         goto finish;
+    }
+    if (any_service_failed_in_class(&rt, BOOT_CLASS_CORE)) {
+        rt.outcome = INIT_BOOT_OUTCOME_DEGRADED;
     }
     rt.phase = INIT_PHASE_CORE_READY;
     bharat_runtime_log("BOOT_CLASS_CORE_READY\n");

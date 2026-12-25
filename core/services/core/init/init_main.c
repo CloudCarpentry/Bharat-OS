@@ -5,7 +5,9 @@
 #include <bharat/syscalls.h>
 
 
+#include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/init/bootstrap.h>
+#include <compute_check.h>
 #include <bharat/uapi/syscall/bh_syscall_numbers.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <bharat/uapi/syscall_args.h>
@@ -13,6 +15,40 @@
 extern const bharat_user_startup_t *bharat_runtime_get_startup(void);
 
 int services_init_main(void);
+
+#define VISIT_NS 50000000ULL
+
+static long place_self(uint32_t self_cap, uint32_t cpu_mask, uint32_t priority) {
+  bharat_sys_cap_invoke_args_t args = {
+      .cap_id = self_cap, .opcode = BH_PROCESS_OP_PLACE, .arg0 = cpu_mask,
+      .arg1 = priority};
+  return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (long)&args, 0, 0, 0, 0, 0);
+}
+
+/* Computes for a while on each CPU, with system calls in between, and compares the
+ * results, which proves that a program can move with all its registers and memory. */
+static void visit_all_cpus(const bharat_user_startup_t *startup) {
+  const uint32_t online = startup ? (uint32_t)startup->bootstrap.online_core_mask : 0U;
+  if ((online & (online - 1U)) == 0U) return;
+
+  const uint32_t self = (uint32_t)startup->bootstrap.self_process_cap;
+  const uint64_t expected = bh_compute_checksum();
+  bool ok = true;
+  for (uint32_t cpu = 0; cpu < 32U && ok; ++cpu) {
+    if ((online & (1U << cpu)) == 0U) continue;
+    uint64_t start = 0, now = 0;
+    ok = (place_self(self, 1U << cpu, BH_PROCESS_PRIORITY_SYSTEM) == 0 ||
+          place_self(self, 1U << cpu, BH_PROCESS_PRIORITY_TASK) == 0 ||
+          place_self(self, 1U << cpu, BH_PROCESS_PRIORITY_BACKGROUND) == 0) &&
+         bharat_runtime_now_ns(&start) == 0;
+    while (ok && now < start + VISIT_NS) {
+      for (uint32_t i = 0; i < 16U && ok; ++i) ok = bh_compute_checksum() == expected;
+      ok = ok && bharat_runtime_now_ns(&now) == 0;
+    }
+  }
+  ok = place_self(self, online, BH_PROCESS_PRIORITY_SYSTEM) == 0 && ok;
+  bharat_runtime_log(ok ? "USER_INIT: ALL_CPUS_OK\n" : "USER_INIT: ALL_CPUS_FAILED\n");
+}
 
 int main(int argc, char **argv) {
   (void)argc;
@@ -135,6 +171,7 @@ int services_init_main(void) {
      * sleeping thread resumes with its own context. */
     bharat_syscall(BH_SYS_SCHED_SLEEP, 100, 0, 0, 0, 0, 0);
     bharat_runtime_log("USER_INIT: SLEEP_WAKE_OK\n");
+    visit_all_cpus(startup);
     /* Remain the bootstrap authority until a supervisor accepts handoff. */
     while (1) {
       bharat_syscall(BH_SYS_SCHED_SLEEP, 1000, 0, 0, 0, 0, 0);

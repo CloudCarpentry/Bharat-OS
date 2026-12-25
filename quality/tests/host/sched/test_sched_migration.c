@@ -54,6 +54,7 @@ void arch_ext_state_restore(struct bh_thread *t) { (void)t; }
 static address_space_t g_aspace;
 address_space_t *mm_create_address_space(void) { return &g_aspace; }
 int aspace_destroy(address_space_t *as) { (void)as; return 0; }
+kstatus_t cap_access_end_object(const void *object) { (void)object; return K_OK; }
 void mm_switch_active_aspace(uint32_t cpu, address_space_t *prev, address_space_t *next) {
   (void)cpu; (void)prev; (void)next;
 }
@@ -67,7 +68,10 @@ void ipc_async_check_timeouts(uint64_t now) { (void)now; }
 kstatus_t bh_mk_drain_local(uint32_t budget) { (void)budget; return K_OK; }
 void sched_process_pending_ai_suggestions(void) {}
 void deg_block_member(struct bh_thread *t, uint32_t reason) { (void)t; (void)reason; }
-bool cpu_partition_allows_class(uint32_t cpu, bharat_sched_class_mask_t mask) { (void)cpu; (void)mask; return true; }
+static uint32_t g_best_effort_cpu = UINT32_MAX;
+bool cpu_partition_allows_class(uint32_t cpu, bharat_sched_class_mask_t mask) {
+  return cpu != g_best_effort_cpu || (mask & BHARAT_SCHED_CLASS_FAIR) != 0;
+}
 uint64_t hal_timer_monotonic_ticks(void) { return g_now / BH_KTIME_NS_PER_MS; }
 void sched_smp_check_ping(void) {}
 void sched_smp_check_run(uint32_t cpu) { (void)cpu; }
@@ -233,16 +237,96 @@ static void test_terminate_during_move(void) {
   }
 }
 
-static void test_user_thread_stays(void) {
+/* A program's thread in the kernel, as thread_create_detached_arg() leaves it. */
+static bh_thread_t *program_thread(void) {
+  bh_thread_t *t = ready_thread();
+  t->first_user_entry_valid = 1U;
+  t->kernel_work = true;
+  return t;
+}
+
+static void test_program_in_kernel_stays_home(void) {
   reset();
-  bh_process_t *process = process_create("user");
-  bh_thread_t *t = thread_create(process, entry);
+  bh_thread_t *t = program_thread();
   uint32_t mask = t->affinity_mask;
   assert(sched_migrate_tid(t->thread_id, 1U) == K_ERR_UNSUPPORTED);
-  assert(sched_set_affinity(t->thread_id, 1U << 1U) != 0);
+  assert(sched_place_thread(t, 0U, 0U) == K_ERR_INVALID_ARG);
+  assert(sched_place_thread(t, 1U << 5U, 0U) == K_ERR_NOT_FOUND); /* not online */
   assert(t->affinity_mask == mask);
+
+  /* The placement is accepted now and obeyed when the kernel's work is done. */
+  assert(sched_place_thread(t, 1U << 1U, 7U) == K_OK);
+  assert(t->affinity_mask == 1U << 1U && t->priority == 7U);
   run_all(10U);
-  assert(t->owner_cpu == 0U);
+  assert_settled_on(t, 0U);
+}
+
+static void test_program_leaves_and_returns(void) {
+  reset();
+  bh_thread_t *t = program_thread();
+  assert(sched_place_thread(t, 1U << 1U, 0U) == K_OK);
+  run_all(2U);
+  g_cpu = 0U;
+  assert(sched_current_thread() == t);
+  /* Its return to user mode, which on real hardware continues on CPU 1 */
+  t->kernel_work = false;
+  assert(sched_place_thread(t, 1U << 1U, 0U) == K_OK);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+
+  /* A trap there: only the way home is open. */
+  g_cpu = 1U;
+  assert(sched_current_thread() == t);
+  t->kernel_work = true;
+  t->affinity_mask = SCHED_AFFINITY_ANY;
+  assert(sched_migrate_tid(t->thread_id, 2U) == K_ERR_UNSUPPORTED);
+  assert(sched_migrate_tid(t->thread_id, 0U) == K_ERR_IN_PROGRESS);
+  run_all(10U);
+  assert_settled_on(t, 0U);
+}
+
+/* A new placement reaches the program after it entered the kernel away from home. */
+static void test_placement_during_trap_is_kept(void) {
+  reset();
+  bh_thread_t *t = program_thread();
+  t->kernel_work = false;
+  assert(sched_place_thread(t, 1U << 1U, 0U) == K_OK);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+
+  t->kernel_work = true;
+  g_cpu = 0U;
+  assert(sched_place_thread(t, 1U << 2U, 0U) == K_OK);
+  run_all(10U);
+  assert_settled_on(t, 0U);
+  assert(t->affinity_mask == 1U << 2U);
+}
+
+/* The program enters the kernel after CPU 1 reserved a place for it. */
+static void test_program_trap_cancels_move(void) {
+  reset();
+  bh_thread_t *t = program_thread();
+  t->kernel_work = false;
+  assert(sched_migrate_tid(t->thread_id, 1U) == K_ERR_IN_PROGRESS);
+  tick(1U);
+  assert(entities_of(t->thread_id) == 2U);
+  t->kernel_work = true;
+  run_all(10U);
+  assert_settled_on(t, 0U);
+}
+
+static void test_placement_needs_a_cpu_for_the_priority(void) {
+  reset();
+  bh_thread_t *t = program_thread();
+  g_best_effort_cpu = 2U;
+  assert(sched_place_thread(t, 1U << 2U, 24U) == K_ERR_NOT_FOUND);
+  assert(sched_place_thread(t, 1U << 2U, 10U) == K_ERR_NOT_FOUND);
+  assert(sched_place_thread(t, 1U << 2U, 4U) == K_OK);
+  /* A CPU that is still starting may be chosen */
+  rq_of(1U)->tick_running = false;
+  assert(sched_place_thread(t, 1U << 1U, 0U) == K_OK);
+  rq_of(1U)->tick_running = true;
+  g_best_effort_cpu = UINT32_MAX;
 }
 
 static void test_balancing(uint32_t busy) {
@@ -278,6 +362,17 @@ static void test_priority_and_wake_follow_the_owner(void) {
 
   g_cpu = 1U;
   assert(rq_of(1U)->current_thread == t);
+
+  /* A tick that arrived in the system call ends the sleep before it began. The thread
+   * keeps the CPU and must be RUNNING, or its next preemption would not queue it. */
+  rq_of(1U)->deferred_ticks = 2U;
+  sched_sleep(1U);
+  assert(rq_of(1U)->current_thread == t && t->state == THREAD_STATE_RUNNING);
+  run_all(20U);
+  assert_settled_on(t, 1U);
+
+  g_cpu = 1U;
+  assert(rq_of(1U)->current_thread == t);
   sched_sleep(1000000U);
   assert(rq_of(1U)->current_thread != t && t->state == THREAD_STATE_SLEEPING);
   g_cpu = 0U;
@@ -292,7 +387,11 @@ int main(void) {
   test_command_pool_runs_dry();
   test_slow_target();
   test_terminate_during_move();
-  test_user_thread_stays();
+  test_program_in_kernel_stays_home();
+  test_program_leaves_and_returns();
+  test_placement_during_trap_is_kept();
+  test_program_trap_cancels_move();
+  test_placement_needs_a_cpu_for_the_priority();
   test_balancing(0U);
   test_balancing(2U);
   test_priority_and_wake_follow_the_owner();

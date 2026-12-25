@@ -151,7 +151,7 @@ target_compile_definitions(bharat_user_buildopts INTERFACE
 option(BHARAT_USERSPACE_PIE "Build user-space services as Position Independent Executables" OFF)
 
 function(bharat_configure_userspace_library TARGET_NAME)
-    if(BHARAT_USERSPACE_PIE)
+    if(BHARAT_USERSPACE_PIE OR BHARAT_PROFILE_MPU_ONLY)
         set_target_properties(${TARGET_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
         target_compile_options(${TARGET_NAME} PRIVATE -fPIC)
     else()
@@ -170,10 +170,16 @@ function(bharat_configure_userspace_binary TARGET_NAME)
         target_link_libraries(${TARGET_NAME} PRIVATE bharat_syscall)
     endif()
 
-    if(BHARAT_USERSPACE_PIE)
+    if(BHARAT_USERSPACE_PIE OR BHARAT_PROFILE_MPU_ONLY)
+        # Region protection does not translate addresses, so with an MPU the kernel
+        # chooses where each program runs. The program relocates itself at its entry.
         set_target_properties(${TARGET_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
         target_compile_options(${TARGET_NAME} PRIVATE -fPIE)
-        target_link_options(${TARGET_NAME} PRIVATE -nostdlib -pie)
+        target_sources(${TARGET_NAME} PRIVATE $<TARGET_OBJECTS:bharat_pie_start>)
+        # Without RELRO all writable data is one segment, which saves protection regions.
+        target_link_options(${TARGET_NAME} PRIVATE -nostdlib "LINKER:-pie"
+            "LINKER:--no-dynamic-linker" "LINKER:-z,norelro" "LINKER:-z,text"
+            "LINKER:--entry=bharat_pie_start")
     else()
         set_target_properties(${TARGET_NAME} PROPERTIES POSITION_INDEPENDENT_CODE OFF)
         target_compile_options(${TARGET_NAME} PRIVATE -fno-pie -fno-PIC)
@@ -182,8 +188,6 @@ function(bharat_configure_userspace_binary TARGET_NAME)
             # The low identity range contains the kernel and boot modules.
             # User ELF segments must not replace those supervisor mappings.
             target_link_options(${TARGET_NAME} PRIVATE "LINKER:--image-base=0x40000000")
-        elseif(ARCH STREQUAL "riscv32" AND BHARAT_PROFILE_MPU_ONLY)
-            target_link_options(${TARGET_NAME} PRIVATE "LINKER:--image-base=${BHARAT_USER_IMAGE_BASE}")
         endif()
     endif()
 endfunction()

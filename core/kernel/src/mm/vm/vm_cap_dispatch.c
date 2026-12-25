@@ -107,8 +107,64 @@ static uint32_t uapi_prot_to_vm_prot(uint64_t uapi_prot) {
     return vm_prot;
 }
 
+#if !defined(BHARAT_PROFILE_MPU_ONLY) && !defined(PROFILE_MPU_ONLY)
+static uint64_t vm_prot_to_uapi_prot(uint32_t vm_prot) {
+    uint64_t uapi_prot = 0U;
+    if (vm_prot & VM_PROT_READ) uapi_prot |= BH_VM_PROT_READ;
+    if (vm_prot & VM_PROT_WRITE) uapi_prot |= BH_VM_PROT_WRITE;
+    if (vm_prot & VM_PROT_EXEC) uapi_prot |= BH_VM_PROT_EXEC;
+    return uapi_prot;
+}
+
+static kstatus_t vm_copy_result(uintptr_t destination, bh_vm_result_t *result) {
+    result->version = BH_VM_ABI_VERSION;
+    result->struct_size = sizeof(*result);
+    return bh_status_to_kstatus(
+        bh_copy_to_user((void *)destination, result, sizeof(*result)));
+}
+
+/* The new space belongs to this CPU and to the holder of the capability. */
+static kstatus_t vm_space_create_for(capability_table_t *table, const bh_vm_request_t *req,
+                                     uintptr_t result_address) {
+    if (req->profile != BH_VM_PROFILE_MMU && req->profile != BH_VM_PROFILE_MMU_MULTI_CPU) {
+        return K_ERR_UNSUPPORTED;
+    }
+    if (result_address == 0U) return K_ERR_INVALID_ARG;
+
+    address_space_t *aspace = NULL;
+    int status = aspace_create(&aspace, 0U);
+    if (status != K_OK) return (kstatus_t)status;
+    aspace->timing_class = req->timing_class;
+
+    bh_vm_result_t result = {0};
+    if (cap_table_grant(table, CAP_TYPE_VM_SPACE, (uint64_t)(uintptr_t)aspace,
+                        CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP |
+                            CAP_RIGHT_VMM_MANAGE | CAP_RIGHT_QUERY,
+                        &result.space_cap) != 0) {
+        (void)aspace_destroy(aspace);
+        return K_ERR_NO_RESOURCES;
+    }
+    kstatus_t copied = vm_copy_result(result_address, &result);
+    if (copied != K_OK) {
+        (void)cap_table_revoke(table, result.space_cap);
+        (void)aspace_destroy(aspace);
+    }
+    return copied;
+}
+
+static kstatus_t vm_space_destroy_for(capability_table_t *table, uint32_t cap_id,
+                                      address_space_t *aspace) {
+    if (aspace_get_active_mask(aspace) != 0U) return K_ERR_BUSY;
+    /* Only this step can fail, and then the capability must stay usable to retry. */
+    kstatus_t status = cap_access_end_object(aspace);
+    if (status != K_OK) return status;
+    if (cap_table_revoke(table, cap_id) != 0) return K_ERR_BAD_STATE;
+    return (kstatus_t)aspace_destroy(aspace);
+}
+#endif
+
 kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
-                              uintptr_t request, uintptr_t reserved) {
+                              uintptr_t request, uintptr_t result_address) {
     bh_process_t *caller = sched_current_process();
     if (!caller || !caller->security_sandbox_ctx || cap_id > UINT32_MAX ||
         !bh_cap_is_valid_encoding((uint32_t)cap_id)) return K_ERR_CAP_INVALID;
@@ -142,7 +198,7 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
         cap_unpin(table, pinned_slot);
         return K_ERR_CAP_OWNERSHIP;
     }
-    if (reserved) {
+    if (result_address != 0U && opcode != BH_VM_OP_CREATE && opcode != BH_VM_OP_QUERY) {
         cap_unpin(table, pinned_slot);
         return K_ERR_INVALID_ARG;
     }
@@ -184,7 +240,11 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
     cap_unpin(table, pinned_slot);
     return K_ERR_UNSUPPORTED;
 #else
-    if (opcode == BH_VM_OP_CREATE || opcode == BH_VM_OP_DESTROY || entry.object_ref == 0U) {
+    if (opcode == BH_VM_OP_CREATE) {
+        cap_unpin(table, pinned_slot);
+        return vm_space_create_for(table, &req, result_address);
+    }
+    if (entry.object_ref == 0U) {
         cap_unpin(table, pinned_slot);
         return K_ERR_UNSUPPORTED;
     }
@@ -203,6 +263,10 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
     if (!aspace->prot_domain) {
         cap_unpin(table, pinned_slot);
         return K_ERR_UNSUPPORTED;
+    }
+    if (opcode == BH_VM_OP_DESTROY) {
+        cap_unpin(table, pinned_slot);
+        return vm_space_destroy_for(table, (uint32_t)cap_id, aspace);
     }
     if (req.address < aspace->user_base ||
         (aspace->user_limit != 0U && req.address + req.length > aspace->user_limit + 1ULL)) {
@@ -334,8 +398,11 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
             return (kstatus_t)p_st;
         }
         region->prot = vm_prot;
+        /* A right that was taken away must not live on in a TLB. */
+        int flushed = tlb_invalidate_all(aspace, (uintptr_t)req.address, (size_t)req.length,
+                                         TLB_INV_RANGE);
         cap_unpin(table, pinned_slot);
-        return K_OK;
+        return flushed == 0 ? K_OK : K_ERR_TIMEOUT;
     }
 
     if (opcode == BH_VM_OP_QUERY) {
@@ -351,7 +418,10 @@ kstatus_t vm_space_cap_invoke(uintptr_t cap_id, uintptr_t opcode,
                                             &paddr,
                                             &pd_prot);
         cap_unpin(table, pinned_slot);
-        return (kstatus_t)q_st;
+        if (q_st != K_OK || result_address == 0U) return (kstatus_t)q_st;
+        bh_vm_result_t result = {.address = region->base, .length = region->length,
+                                 .protection = vm_prot_to_uapi_prot(region->prot)};
+        return vm_copy_result(result_address, &result);
     }
 
     cap_unpin(table, pinned_slot);

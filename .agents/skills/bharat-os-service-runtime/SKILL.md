@@ -20,6 +20,7 @@ In Bharat-OS's microkernel architecture, policy is strictly relegated to userlan
    - A service must install a real production kernel authority adapter at startup before entering its event loop.
    - For example, `vm_manager` must install the native authority adapter that binds service operations (`create_aspace`, `map`, `unmap`, `protect`) directly to kernel VM mechanisms.
    - Merely providing mock test adapters or returning `BH_STATUS_ERR_UNSUPPORTED` in production runtime violates the architecture.
+   - Do not define a weak copy of a library function in a service source. The linker then never takes the real one from the static library, and the service fails or spins with no error.
 2. **Real Capability Endpoints (No Dummy Handles)**:
    - Services must communicate through runtime-created capability endpoints received during bootstrap.
    - Hardcoded dummy endpoints (e.g. placeholder integer handles or zeroed endpoints) are strictly prohibited.

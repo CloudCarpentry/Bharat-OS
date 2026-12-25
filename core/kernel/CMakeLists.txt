@@ -369,6 +369,7 @@ if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ON
         src/mm/vm/aspace/aspace.c
         src/mm/vm/aspace/vm_space.c
         src/mm/vm/aspace/vm_region_index.c
+        src/mm/user_range.c
     )
     target_link_libraries(bharat_mm_aspace PRIVATE bharat_kernel_includes bharat_kernel_buildopts)
     target_compile_options(bharat_mm_aspace PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffreestanding> $<$<COMPILE_LANGUAGE:C>:-fno-builtin> $<$<COMPILE_LANGUAGE:C>:-fno-pic>)
@@ -470,7 +471,7 @@ set(KERNEL_SRCS
     src/mm/mem_profile_validation.c
     src/mm/footprint.c
     src/mm/prot_domain.c
-    src/mm/user_range.c
+    src/mm/mpu_user_window.c
     src/mm/exception_table.c
     ${BHARAT_BOOT_ROOT}/common/boot_ui_select.c
     ${BHARAT_BOOT_ROOT}/discovery/smp_boot.c

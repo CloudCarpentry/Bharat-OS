@@ -1,0 +1,85 @@
+#include <bharat/uapi/bootstrap/rt_task.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
+#include <bharat/uapi/init/bootstrap.h>
+#include <compute_check.h>
+#include <ipc_user.h>
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define SCRATCH_WORDS 64U
+
+/* First byte of this program's image, and so of its memory block */
+extern const char __ehdr_start[] __attribute__((visibility("hidden")));
+
+static uint32_t g_scratch[SCRATCH_WORDS];
+static const uint32_t g_first = 0x52545431U;
+static const uint32_t g_second = 0x52545432U;
+static const uint32_t *volatile g_pointers[] = {&g_first, &g_second};
+
+static uint32_t g_role;
+static uint32_t g_event_cap;
+
+static void report(uint32_t type, int32_t status) {
+    const bh_bootstrap_service_event_t event = {
+        .version = BH_BOOTSTRAP_SERVICE_ABI,
+        .type = type,
+        .service_id = g_role,
+        .status = status,
+    };
+    (void)ipc_endpoint_send(g_event_cap, &event, sizeof(event), 0, 0, 0);
+}
+
+static __attribute__((noreturn)) void stop(int32_t status) {
+    if (status != 0) report(BH_BOOTSTRAP_EVENT_FAILED, status);
+    for (;;) {
+        (void)bh_syscall(SYSCALL_THREAD_EXIT, status, 0, 0, 0, 0, 0);
+    }
+}
+
+static bool scratch_holds(uint32_t value) {
+    for (uint32_t i = 0; i < SCRATCH_WORDS; ++i) {
+        if (((volatile uint32_t *)g_scratch)[i] != value) return false;
+    }
+    return true;
+}
+
+void _start(const bharat_user_startup_t *startup) {
+    if (!startup || startup->abi_version != 1U || startup->struct_size != sizeof(*startup)) {
+        stop(1);
+    }
+    g_role = startup->bootstrap.flags;
+    g_event_cap = (uint32_t)startup->bootstrap.system_control_endpoint;
+
+    const char *outside = __ehdr_start - sizeof(uint32_t);
+    if (g_role == BH_RT_TASK_ROLE_INTRUDER) {
+        report(BH_BOOTSTRAP_EVENT_BOUND, 0);
+        (void)*(const volatile uint32_t *)outside;
+        stop(2); /* only reached if the read was allowed */
+    }
+
+    /* The program runs at an address that the kernel chose, in cleared memory */
+    if (*g_pointers[0] != g_first || *g_pointers[1] != g_second) stop(3);
+    if (!scratch_holds(0U)) stop(4);
+    /* The kernel must not read another program's memory on this one's behalf */
+    if (bh_syscall(SYSCALL_WRITE, 1, (long)(uintptr_t)outside, 1, 0, 0, 0) >= 0) stop(5);
+
+    const uint32_t pattern = (uint32_t)(uintptr_t)__ehdr_start;
+    for (uint32_t i = 0; i < SCRATCH_WORDS; ++i) g_scratch[i] = pattern;
+    report(BH_BOOTSTRAP_EVENT_READY, 0);
+
+    if (g_role == BH_RT_TASK_ROLE_COMPUTE) {
+        const uint64_t expected = bh_compute_checksum();
+        for (uint32_t i = 1;; ++i) {
+            if (bh_compute_checksum() != expected || !scratch_holds(pattern)) stop(7);
+            /* A system call from a CPU that is not the program's home */
+            if (i % 16U == 0U) (void)bh_syscall(SYSCALL_SCHED_YIELD, 0, 0, 0, 0, 0, 0);
+        }
+    }
+
+    for (;;) {
+        (void)bh_syscall(SYSCALL_SCHED_SLEEP, 10, 0, 0, 0, 0, 0);
+        if (!scratch_holds(pattern)) stop(6);
+    }
+}

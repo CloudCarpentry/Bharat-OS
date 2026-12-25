@@ -19,15 +19,6 @@ int32_t __attribute__((weak)) bharat_service_dispatch_authorize(
     return BHARAT_IPC_STATUS_ERR_PERM;
 }
 
-int32_t __attribute__((weak)) bharat_ipc_recv(
-    bharat_ipc_endpoint_t endpoint,
-    bharat_ipc_msg_header_t *header,
-    void *payload_buf,
-    uint32_t max_size) {
-    (void)endpoint; (void)header; (void)payload_buf; (void)max_size;
-    return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
-}
-
 // Custom basic mem/string implementations to ensure freestanding compilation
 static void *local_memset(void *s, int c, size_t n) {
     unsigned char *p = (unsigned char *)s;

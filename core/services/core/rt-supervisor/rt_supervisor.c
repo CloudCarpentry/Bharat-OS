@@ -1,8 +1,29 @@
 #include <bharat/uapi/bootstrap/root_launch.h>
+#include <bharat/uapi/bootstrap/rt_task.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/syscall_nr.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
+#include <ipc_user.h>
+#include <stdbool.h>
 #include <stddef.h>
+
+/* Programs that run together with the supervisor */
+#define WORKERS 3U
+/* More than the memory for programs, a CSpace or the endpoint table could hold if ended
+ * programs kept anything. */
+#define RESTARTS 80U
+#define REPORT_TICKS 500U
+#define END_POLLS 100U
+#define VISIT_TICKS 50U
+
+typedef struct {
+    uint32_t process_cap;
+    uint32_t event_cap;
+    uint32_t send_cap;
+} rt_program_t;
+
+static uint32_t g_bootstrap_cap;
 
 static size_t rt_strlen(const char *s) {
     size_t len = 0;
@@ -14,21 +35,148 @@ static void rt_log(const char *msg) {
     bharat_syscall(SYSCALL_WRITE, 1, (uintptr_t)msg, rt_strlen(msg), 0, 0, 0);
 }
 
+static __attribute__((noreturn)) void rt_fail(const char *msg, long status) {
+    rt_log(msg);
+    bharat_syscall(SYSCALL_THREAD_EXIT, status, 0, 0, 0, 0, 0);
+    while (1) {}
+}
+
+static long rt_invoke(uint32_t cap, uint32_t opcode, const void *arg0, void *arg1) {
+    bharat_sys_cap_invoke_args_t args = {
+        .cap_id = cap,
+        .opcode = opcode,
+        .arg0 = (uintptr_t)arg0,
+        .arg1 = (uintptr_t)arg1,
+    };
+    return bh_syscall(SYSCALL_CAPABILITY_INVOKE, (long)(uintptr_t)&args, 0, 0, 0, 0, 0);
+}
+
+static bool rt_launch(uint32_t role, rt_program_t *out) {
+    static const char module[] = BH_RT_TASK_MODULE;
+    bh_bootstrap_launch_request_t request = {
+        .version = BH_BOOTSTRAP_SERVICE_ABI,
+        .service_id = role,
+    };
+    bh_bootstrap_launch_result_t result = {0};
+    for (size_t i = 0; i < sizeof(module); ++i) request.module_name[i] = module[i];
+    if (rt_invoke(g_bootstrap_cap, BH_BOOTSTRAP_OP_LAUNCH, &request, &result) != 0) return false;
+    *out = (rt_program_t){.process_cap = result.process_cap,
+                          .event_cap = result.event_receive_cap,
+                          .send_cap = result.service_send_cap};
+    return true;
+}
+
+/* False when the program does not report in time. */
+static bool rt_report(const rt_program_t *program, uint64_t ticks, uint32_t *out_type) {
+    bh_bootstrap_service_event_t event = {0};
+    uint32_t len = 0;
+    if (ipc_endpoint_receive(program->event_cap, &event, sizeof(event), &len, ticks, NULL) != 0 ||
+        len != sizeof(event) || event.version != BH_BOOTSTRAP_SERVICE_ABI) {
+        return false;
+    }
+    *out_type = event.type;
+    return true;
+}
+
+static bool rt_start(uint32_t role, uint32_t expected, rt_program_t *out) {
+    uint32_t type = 0;
+    return rt_launch(role, out) && rt_report(out, REPORT_TICKS, &type) && type == expected;
+}
+
+/* Ends the program and gives back its memory and the supervisor's handles to it. */
+static bool rt_end(const rt_program_t *program) {
+    if (rt_invoke(program->process_cap, BH_PROCESS_OP_TERMINATE, NULL, NULL) != 0) return false;
+    for (uint32_t i = 0; i < END_POLLS; ++i) {
+        if (rt_invoke(program->process_cap, BH_PROCESS_OP_REAP, NULL, NULL) == 0) {
+            return ipc_endpoint_close(program->event_cap) == 0 &&
+                   ipc_endpoint_close(program->send_cap) == 0;
+        }
+        bharat_syscall(SYSCALL_SCHED_SLEEP, 1, 0, 0, 0, 0, 0);
+    }
+    return false;
+}
+
+/* The kernel must end a program that reads outside its own memory. */
+static bool rt_intruder_is_stopped(void) {
+    rt_program_t intruder;
+    uint32_t type = 0;
+    bh_process_image_result_t info;
+    if (!rt_start(BH_RT_TASK_ROLE_INTRUDER, BH_BOOTSTRAP_EVENT_BOUND, &intruder)) return false;
+    for (uint32_t i = 0; i < END_POLLS; ++i) {
+        if (rt_invoke(intruder.process_cap, BH_PROCESS_OP_QUERY, NULL, &info) != 0) {
+            return !rt_report(&intruder, 0, &type) && rt_end(&intruder);
+        }
+        bharat_syscall(SYSCALL_SCHED_SLEEP, 1, 0, 0, 0, 0, 0);
+    }
+    return false;
+}
+
+/* One program computes on each CPU in turn and is ended while it is away from home. */
+static bool rt_visit_all_cpus(uint64_t online, uint32_t home) {
+    rt_program_t program;
+    uint32_t type = 0;
+    if (!rt_start(BH_RT_TASK_ROLE_COMPUTE, BH_BOOTSTRAP_EVENT_READY, &program)) return false;
+    bharat_syscall(SYSCALL_SCHED_SLEEP, VISIT_TICKS, 0, 0, 0, 0, 0);
+    for (uint32_t cpu = 0; cpu < 32U; ++cpu) {
+        if ((online & (1ULL << cpu)) == 0U || cpu == home) continue;
+        if (rt_invoke(program.process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1U << cpu),
+                      (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0) {
+            return false;
+        }
+        bharat_syscall(SYSCALL_SCHED_SLEEP, VISIT_TICKS, 0, 0, 0, 0, 0);
+        if (rt_report(&program, 0, &type)) return false;
+    }
+    return rt_end(&program);
+}
+
+static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
+    rt_program_t workers[WORKERS];
+    uint32_t type = 0;
+    for (uint32_t i = 0; i < WORKERS; ++i) {
+        if (!rt_start(BH_RT_TASK_ROLE_WORKER, BH_BOOTSTRAP_EVENT_READY, &workers[i])) {
+            rt_fail("RT_SUPERVISOR_ERROR: program did not start\n", 4);
+        }
+    }
+    rt_log("RT_PROGRAMS: RUNNING\n");
+
+    if (!rt_intruder_is_stopped()) {
+        rt_fail("RT_SUPERVISOR_ERROR: program left its memory\n", 5);
+    }
+    rt_log("RT_PROGRAMS: ISOLATED\n");
+
+    for (uint32_t i = 0; i < RESTARTS; ++i) {
+        rt_program_t *worker = &workers[i % WORKERS];
+        if (!rt_end(worker) ||
+            !rt_start(BH_RT_TASK_ROLE_WORKER, BH_BOOTSTRAP_EVENT_READY, worker)) {
+            rt_fail("RT_SUPERVISOR_ERROR: program did not restart\n", 6);
+        }
+    }
+    for (uint32_t i = 0; i < WORKERS; ++i) {
+        if (rt_report(&workers[i], 0, &type)) {
+            rt_fail("RT_SUPERVISOR_ERROR: program lost its data\n", 7);
+        }
+    }
+    rt_log("RT_PROGRAMS: RESTARTED\n");
+
+    if ((boot->online_core_mask & (boot->online_core_mask - 1U)) != 0U) {
+        if (!rt_visit_all_cpus(boot->online_core_mask, boot->home_core_id)) {
+            rt_fail("RT_SUPERVISOR_ERROR: program did not run on every CPU\n", 8);
+        }
+        rt_log("RT_PROGRAMS: ON_ALL_CPUS\n");
+    }
+}
+
 void _start(const bharat_user_startup_t *startup) {
     rt_log("RT_SUPERVISOR: ENTERED\n");
 
     // Perform validation of the startup contract
     if (!startup) {
-        rt_log("RT_SUPERVISOR_ERROR: Startup struct is NULL\n");
-        bharat_syscall(SYSCALL_THREAD_EXIT, 1, 0, 0, 0, 0, 0);
-        while (1) {}
+        rt_fail("RT_SUPERVISOR_ERROR: Startup struct is NULL\n", 1);
     }
 
     if (startup->abi_version != 1 || startup->struct_size != sizeof(*startup) ||
         (startup->flags & BH_USER_STARTUP_FLAG_ROOT_LAUNCH_EXTENSION) == 0) {
-        rt_log("RT_SUPERVISOR_ERROR: Invalid ABI version or struct size\n");
-        bharat_syscall(SYSCALL_THREAD_EXIT, 2, 0, 0, 0, 0, 0);
-        while (1) {}
+        rt_fail("RT_SUPERVISOR_ERROR: Invalid ABI version or struct size\n", 2);
     }
 
     const bh_root_launch_info_t *launch =
@@ -37,10 +185,11 @@ void _start(const bharat_user_startup_t *startup) {
     if (launch->version != BH_ROOT_LAUNCH_ABI_VERSION ||
         launch->size != sizeof(*launch) ||
         launch->runtime_model != BH_USERSPACE_RUNTIME_STATIC) {
-        rt_log("RT_SUPERVISOR_ERROR: Invalid root launch contract\n");
-        bharat_syscall(SYSCALL_THREAD_EXIT, 3, 0, 0, 0, 0, 0);
-        while (1) {}
+        rt_fail("RT_SUPERVISOR_ERROR: Invalid root launch contract\n", 3);
     }
+
+    g_bootstrap_cap = (uint32_t)startup->bootstrap.bootstrap_cap;
+    rt_run_programs(&startup->bootstrap);
 
     rt_log("RT_RUNTIME: STABLE\n");
 

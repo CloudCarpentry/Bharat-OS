@@ -1,5 +1,7 @@
 #include <bharat/uapi/system/intent.h>
 #include "lib/base/string.h"
+#include "capability/cap_access.h"
+#include "mm/aspace.h"
 #include "sched/sched.h"
 #include "sched_internal.h"
 
@@ -44,6 +46,15 @@ kstatus_t process_destroy(bh_process_t *process) {
           entry->object_ref == (uint64_t)(uintptr_t)&slot->process) {
         uint32_t handle = entry->id | (entry->generation << 16);
         if (cap_table_revoke(table, handle) != 0) return K_ERR_BAD_STATE;
+      }
+      if (entry->in_use && entry->type == CAP_TYPE_VM_SPACE && entry->object_ref != 0U) {
+        /* An address space that the process made and did not destroy. No other process
+         * can hold a capability to it, because the type cannot be delegated. */
+        address_space_t *space = (address_space_t *)(uintptr_t)entry->object_ref;
+        uint32_t handle = entry->id | (entry->generation << 16);
+        if (cap_access_end_object(space) != K_OK) return K_ERR_BAD_STATE;
+        if (cap_table_revoke(table, handle) != 0) return K_ERR_BAD_STATE;
+        if (aspace_destroy(space) != K_OK) return K_ERR_BAD_STATE;
       }
     }
   }

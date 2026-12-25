@@ -61,6 +61,7 @@ static void init_boot_stage(const char *stage) {
 
 #include "arch/user_entry.h"
 #include "slab.h"
+#include <bharat/uapi/bootstrap/service_launch.h>
 
 static void loader_print_hex64(uint64_t val) {
     char buf[17];
@@ -107,6 +108,7 @@ void generic_user_init_trampoline(void *arg) {
         kernel_panic("USER_ENTRY_MAGIC mismatch in generic_user_init_trampoline");
     }
 
+    sched_end_kernel_work();
     arch_enter_user(entry);
 
     init_boot_fail("USER_ENTRY_RETURNED", -1);
@@ -247,7 +249,9 @@ static int bootstrap_launch_first_service(void) {
     console_write_raw("\n", 1);
 
     proc->main_thread = thread;
-    thread->priority = 24;
+    thread->priority = BH_PROCESS_PRIORITY_SYSTEM;
+    thread->base_priority = BH_PROCESS_PRIORITY_SYSTEM;
+    proc->priority_limit = BH_PROCESS_PRIORITY_SYSTEM;
 
     int status = sched_enqueue(thread, hal_cpu_get_id());
     if (status != 0) {

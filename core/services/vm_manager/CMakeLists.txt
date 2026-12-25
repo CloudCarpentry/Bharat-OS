@@ -1,4 +1,4 @@
-add_executable(vm_manager main.c vm_manager.c)
+add_executable(vm_manager main.c vm_manager.c kernel_adapter.c)
 target_link_libraries(vm_manager PRIVATE bharat_user_buildopts bharat_freestanding bharat_libipc bharat_libcap_base bharat_libstring bharat_libruntime bharat_libhandle)
 target_include_directories(vm_manager PRIVATE ../../kernel/include ../../include ../../lib/handle)
 
