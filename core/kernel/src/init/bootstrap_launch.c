@@ -183,7 +183,7 @@ static kstatus_t process_op_here(process_op_t *op) {
             .thread_id = thread->thread_id,
             .entry_point = thread->first_user_entry.entry_pc,
             .process_cap = op->cap,
-            .home_cpu = child->owner_core_id};
+            .reserved = child->owner_core_id};
         return K_OK;
     case BH_PROCESS_OP_BIND_NAMESVC:
         if (!thread || thread->owner_state != THREAD_OWNER_NONE) return K_ERR_BAD_STATE;
@@ -293,7 +293,7 @@ static kstatus_t create_image_here(const program_spec_t *spec, capability_table_
     result->process_id = child->process_id;
     result->thread_id = child->main_thread->thread_id;
     result->entry_point = loaded.entry_point;
-    result->home_cpu = child->owner_core_id;
+    result->reserved = child->owner_core_id;
 
     bharat_user_startup_t *startup = startup_of(child);
     uint32_t event_send = 0;
@@ -399,7 +399,7 @@ static kstatus_t launch_here(launch_t *launch) {
      * revoking it would revoke the program's. */
     child->launch_event_cap = launch->event_send;
     launch->result.process_id = child->process_id;
-    launch->result.home_cpu = child->owner_core_id;
+    launch->result.reserved = child->owner_core_id;
     return share_process(child, &loaded, launch->launcher, &launch->result.process_cap);
 }
 

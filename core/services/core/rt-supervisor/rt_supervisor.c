@@ -155,7 +155,7 @@ static bool rt_live_on_all_cpus(uint64_t online, uint32_t home) {
             rt_invoke(program.process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1U << cpu),
                       (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0 ||
             rt_invoke(program.process_cap, BH_PROCESS_OP_QUERY, NULL, &info) != 0 ||
-            info.home_cpu != cpu || !rt_progress(&program) || !rt_end(&program)) {
+            bh_process_image_home_cpu(&info) != cpu || !rt_progress(&program) || !rt_end(&program)) {
             return false;
         }
     }

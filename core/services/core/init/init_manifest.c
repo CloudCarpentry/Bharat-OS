@@ -40,7 +40,7 @@ static int spawn_service(void *ctx) {
             is_namesvc ? "services/namesvc" : "services/process_manager", sr->desc->id,
             sr->namesvc_cap, !is_namesvc, is_namesvc ? 0U : process_manager_cpu(startup),
             &sr->launch);
-        if (status == 0 && startup && sr->launch.home_cpu != startup->bootstrap.home_core_id) {
+        if (status == 0 && startup && bh_bootstrap_launch_home_cpu(&sr->launch) != startup->bootstrap.home_core_id) {
             bharat_runtime_log("USER_INIT: PROGRAM_ON_ANOTHER_CPU\n");
         }
         return status;

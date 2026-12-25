@@ -31,7 +31,7 @@ static bharat_status_t native_create(void *ctx, const bh_pm_kernel_create_req_t 
                         BH_BOOTSTRAP_OP_CREATE_IMAGE | BH_BOOTSTRAP_ON_CPU(cpu), &request, &result);
     if (status == 0) {
         last_cpu = cpu;
-        if (result.home_cpu != startup->bootstrap.home_core_id) {
+        if (bh_process_image_home_cpu(&result) != startup->bootstrap.home_core_id) {
             bharat_runtime_log("PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU\n");
         }
         out->pid = result.process_id;

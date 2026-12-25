@@ -47,8 +47,12 @@ typedef struct {
     uint32_t process_cap;
     uint32_t event_receive_cap;
     uint32_t service_send_cap;
-    uint32_t home_cpu; /* where its system calls run */
+    uint32_t reserved; /* the home CPU, where its system calls run; the ABI lock keeps the name */
 } bh_bootstrap_launch_result_t;
+
+static inline uint32_t bh_bootstrap_launch_home_cpu(const bh_bootstrap_launch_result_t* result) {
+    return result->reserved;
+}
 
 typedef struct {
     uint32_t version;
@@ -70,8 +74,12 @@ typedef struct {
     uint64_t thread_id;
     uint64_t entry_point;
     uint32_t process_cap;
-    uint32_t home_cpu; /* where its system calls run */
+    uint32_t reserved; /* the home CPU, where its system calls run; the ABI lock keeps the name */
 } bh_process_image_result_t;
+
+static inline uint32_t bh_process_image_home_cpu(const bh_process_image_result_t* result) {
+    return result->reserved;
+}
 
 typedef struct {
     uint32_t version;
