@@ -3,10 +3,9 @@
 #include "mm/prot_domain.h"
 #include "panic.h"
 #include "bharat/cpu_local.h"
+#include "../include/riscv_priv.h"
 
 
-#define SSTATUS_SPP (1 << 8)
-#define SSTATUS_SPIE (1 << 5)
 #define SSTATUS_SUM (1 << 18)
 
 kstatus_t arch_user_entry_prepare(
@@ -38,56 +37,28 @@ void arch_enter_user(const arch_user_entry_t *entry) {
         kernel_panic("arch_enter_user: MPU/PMP protection activation failed");
     }
 
-#if defined(BHARAT_RISCV_PRIV_MODE_M)
-    uint32_t mstatus;
-    asm volatile("csrr %0, mstatus" : "=r"(mstatus));
-
-    // Clear MPP (User mode), set MPIE (interrupts enabled in user mode)
-    // MPP is bits 11:12
-    mstatus &= ~(3 << 11);
-    mstatus |= (1 << 7); // MPIE
+    /* An interrupt after the scratch register holds the kernel stack would look like
+     * a trap from user mode, so keep them off until the return enables them. */
+    uint32_t status;
+    asm volatile("csrrci %0, " RV_STATUS ", %1" : "=r"(status) : "K"(RV_STATUS_IE) : "memory");
+    status &= ~(uint32_t)(RV_STATUS_IE | RV_STATUS_PP_MASK | SSTATUS_SUM);
+    status |= RV_STATUS_PIE;
 
     extern uint32_t hal_cpu_get_id(void);
     uint32_t core = hal_cpu_get_id();
     uint32_t kstack = (uint32_t)g_cpu_locals[core].kernel_stack;
-    asm volatile("csrw mscratch, %0" :: "r"(kstack));
+    asm volatile("csrw " RV_SCRATCH ", %0" :: "r"(kstack));
 
     asm volatile(
-        "csrw mstatus, %0\n\t"
-        "csrw mepc, %1\n\t"
+        "csrw " RV_STATUS ", %0\n\t"
+        "csrw " RV_EPC ", %1\n\t"
         "mv sp, %2\n\t"
         "mv a0, %3\n\t"
-        "mret\n\t"
+        RV_XRET "\n\t"
         :
-        : "r"(mstatus), "r"(entry->entry_pc), "r"(entry->user_sp), "r"(entry->arg0)
-        : "memory"
+        : "r"(status), "r"(entry->entry_pc), "r"(entry->user_sp), "r"(entry->arg0)
+        : "a0", "memory"
     );
-#else
-    uint32_t sstatus;
-    asm volatile("csrr %0, sstatus" : "=r"(sstatus));
-
-    // Clear SPP (User mode), set SPIE (interrupts enabled in user mode), clear SUM
-    sstatus &= ~(SSTATUS_SPP | SSTATUS_SUM);
-    sstatus |= SSTATUS_SPIE;
-
-    extern uint32_t hal_cpu_get_id(void);
-    uint32_t core = hal_cpu_get_id();
-    uint32_t kstack = (uint32_t)g_cpu_locals[core].kernel_stack;
-    asm volatile("csrw sscratch, %0" :: "r"(kstack));
-
-
-    asm volatile(
-        "csrw sstatus, %0\n\t"
-        "csrw sepc, %1\n\t"
-        "mv sp, %2\n\t"
-        "mv a0, %3\n\t"
-        "sret\n\t"
-        :
-        : "r"(sstatus), "r"(entry->entry_pc), "r"(entry->user_sp), "r"(entry->arg0)
-        : "memory"
-    );
-#endif
 
     __builtin_unreachable();
 }
-

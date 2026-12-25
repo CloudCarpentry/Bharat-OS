@@ -182,6 +182,8 @@ function(bharat_configure_userspace_binary TARGET_NAME)
             # The low identity range contains the kernel and boot modules.
             # User ELF segments must not replace those supervisor mappings.
             target_link_options(${TARGET_NAME} PRIVATE "LINKER:--image-base=0x40000000")
+        elseif(ARCH STREQUAL "riscv32" AND BHARAT_PROFILE_MPU_ONLY)
+            target_link_options(${TARGET_NAME} PRIVATE "LINKER:--image-base=${BHARAT_USER_IMAGE_BASE}")
         endif()
     endif()
 endfunction()

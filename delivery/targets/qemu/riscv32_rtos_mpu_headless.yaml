@@ -54,6 +54,10 @@ run:
   serial:
     - stdio
   boot_artifact: kernel/kernel.elf
+  # The kernel itself runs in machine mode, so there is no firmware.
+  extra_args:
+    - "-bios"
+    - "none"
 
 debug:
   backend: gdb_remote

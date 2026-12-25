@@ -1,4 +1,5 @@
 #include "trap_offsets.inc"
+#include "../include/riscv_priv.h"
 #if __riscv_xlen == 64
 #define LREG ld
 #define SREG sd
@@ -32,7 +33,7 @@ arch_context_switch:
     SREG s10, BH_CTX_REG10_OFF(a0)
     SREG s11, BH_CTX_REG11_OFF(a0)
 
-    csrr t0, sstatus
+    csrr t0, RV_STATUS
     SREG t0, BH_CTX_REG12_OFF(a0)
 
     SREG ra, BH_CTX_PC_OFF(a0)
@@ -60,7 +61,7 @@ arch_context_switch:
     LREG ra, BH_CTX_PC_OFF(a1)
 
     LREG t0, BH_CTX_REG12_OFF(a1)
-    csrw sstatus, t0
+    csrw RV_STATUS, t0
 
     LREG s0,  BH_CTX_REG0_OFF(a1)
     LREG s1,  BH_CTX_REG1_OFF(a1)

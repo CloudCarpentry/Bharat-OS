@@ -20,6 +20,10 @@
 #define SBI_EXT_DBCN 0x4442434E // Debug Console Extension
 #define SBI_EXT_SRST 0x53525354 // System Reset Extension
 
+#if defined(BHARAT_RISCV_PRIV_MODE_M)
+#include "mmode_firmware.h"
+#else
+
 // SBI Return Structure
 typedef struct {
   long error;
@@ -107,6 +111,8 @@ static inline int sbi_hart_get_status(unsigned long hartid) {
     sbi_ret_t ret = sbi_call_simple(SBI_EXT_HSM, 2, hartid, 0, 0);
     return ret.error ? ret.error : ret.value;
 }
+
+#endif /* BHARAT_RISCV_PRIV_MODE_M */
 
 // Kernel Entry point launched by OpenSBI
 void kernel_main(uint64_t hartid, uint64_t device_tree_ptr);

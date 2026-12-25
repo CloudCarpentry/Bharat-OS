@@ -1,5 +1,6 @@
 #include "arch/context_switch.h"
 #include "arch/arch_ext_state.h"
+#include "../include/riscv_priv.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -13,7 +14,7 @@ void arch_prepare_initial_context(cpu_context_t* ctx, void (*entry)(void), uint6
     ctx->regs[1] = (uintptr_t)entry;                          // s1 = entry function
     ctx->regs[2] = (uintptr_t)sched_thread_exit_trampoline;   // s2 = return trampoline
     uint32_t sstatus_val;
-    __asm__ volatile("csrr %0, sstatus" : "=r"(sstatus_val));
+    __asm__ volatile("csrr %0, " RV_STATUS : "=r"(sstatus_val));
     ctx->regs[12] = sstatus_val;
     ctx->pc = (uintptr_t)riscv_thread_entry_stub;
     ctx->sp = (uintptr_t)stack_top;
@@ -40,7 +41,7 @@ void arch_prepare_initial_context_arg(
 
 
     uint32_t sstatus_val;
-    __asm__ volatile("csrr %0, sstatus" : "=r"(sstatus_val));
+    __asm__ volatile("csrr %0, " RV_STATUS : "=r"(sstatus_val));
     ctx->regs[12] = sstatus_val;
 
     ctx->pc = (uintptr_t)riscv_thread_entry_stub;

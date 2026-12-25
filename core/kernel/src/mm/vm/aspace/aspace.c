@@ -157,7 +157,11 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
     } else {
         // Compact 32-bit layout
         as->user_base = BHARAT_USER_IMAGE_BASE;
+#if BHARAT_MPU_USER_SIZE > 0
+        as->user_limit = (uint64_t)BHARAT_USER_IMAGE_BASE + BHARAT_MPU_USER_SIZE - 1ULL;
+#else
         as->user_limit = 0x7FFFFFFF;
+#endif
     }
 
     *out_aspace = as;

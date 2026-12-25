@@ -11,6 +11,7 @@
  * spinlock or a per-line seqlock.
  */
 
+#include "../include/riscv_priv.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -19,13 +20,13 @@
  * --------------------------------------------------------------------- */
 static inline uint32_t irq_save(void) {
     uint32_t sstatus;
-    __asm__ volatile("csrrci %0, sstatus, 2" : "=r"(sstatus));
+    __asm__ volatile("csrrci %0, " RV_STATUS ", %1" : "=r"(sstatus) : "K"(RV_STATUS_IE));
     return sstatus;
 }
 
 static inline void irq_restore(uint32_t saved) {
-    if (saved & 2U) {
-        __asm__ volatile("csrs sstatus, 2");
+    if (saved & RV_STATUS_IE) {
+        __asm__ volatile("csrsi " RV_STATUS ", %0" : : "K"(RV_STATUS_IE));
     }
 }
 

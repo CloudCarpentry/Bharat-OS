@@ -8,6 +8,8 @@
 #include "core/multikernel.h"
 #include "device.h"
 #include "hal/hal.h"
+#include "hal/hal_mm.h"
+#include "hal/hal_mpu.h"
 #include "hal/hal_pt.h"
 #include "hal/hal_tlb.h"
 #include "hal/hal_discovery.h"
@@ -152,6 +154,7 @@ void boot_common_early(const boot_info_t *boot) {
     KernelExecutionProfile exec_profile = get_kernel_execution_profile();
     if (exec_profile == PROFILE_KERNEL_RT) {
         KPRINT("  [PROFILE] Kernel Execution Profile: RT (Real-Time)\n");
+        KPRINT("BOOT_PROFILE: RT\n");
     } else if (exec_profile == PROFILE_KERNEL_MIX) {
         KPRINT("  [PROFILE] Kernel Execution Profile: MIX (Mixed RT/GP)\n");
     } else {
@@ -211,6 +214,28 @@ void boot_common_security(const boot_info_t *boot) {
     boot_events_publish(BH_BOOT_STAGE_SECURITY, 25, BHARAT_STATUS_OK, "SECURITY & CAPABILITIES");
 }
 
+static void boot_report_memory_model(void) {
+    hal_mm_backend_caps_t backend;
+    hal_mm_backend_caps(&backend);
+    switch (backend.kind) {
+    case HAL_MM_BACKEND_MMU_FULL:
+        KPRINT("BOOT_MEMORY_MODEL: MMU\n");
+        break;
+    case HAL_MM_BACKEND_MMU_LITE:
+        KPRINT("BOOT_MEMORY_MODEL: MMU_LITE\n");
+        break;
+    case HAL_MM_BACKEND_MPU_ONLY:
+        if (!active_hal_mpu) {
+            kernel_panic("this build needs a memory protection unit and the CPU has none");
+        }
+        KPRINT("BOOT_MEMORY_MODEL: MPU\n");
+        break;
+    default:
+        KPRINT("BOOT_MEMORY_MODEL: NONE\n");
+        break;
+    }
+}
+
 void boot_common_memory(const boot_info_t *boot) {
     KPRINT("  [MM]  Initializing PMM...\n");
 
@@ -235,6 +260,7 @@ void boot_common_memory(const boot_info_t *boot) {
     // The rest of the setup is handled through the hal_pt interface
     KPRINT("  [VMM] Architecture MMU mappings configured.\n");
     boot_events_publish(BH_BOOT_STAGE_MEMORY, 45, BHARAT_STATUS_OK, "VMM SUBSYSTEMS READY");
+    boot_report_memory_model();
 
     const bharat_boot_policy_t *boot_policy = bharat_boot_active_policy();
     if (boot_policy->enable_zswap != 0U) {
@@ -504,8 +530,10 @@ static void runtime_enter_normal(const boot_info_t *boot) {
     KPRINT("  [BOOT] Spawning first system service (sysmgr)...\n");
     kernel_start_init_service();
 
-    /* Start the tick only now: this boot context runs as the idle thread, so an
-     * earlier tick would preempt it and the rest of boot would never run. */
+    /* This boot context runs as the idle thread, so a tick preempts it even in the
+     * middle of a print, with the console lock held. Start the tick last and keep
+     * it out until nothing but the first switch is left to do. */
+    hal_irq_state_t irq_state = hal_irq_save_disable();
     if (sched_start_local(bharat_boot_active_policy()->timer_tick_hz) == 0) {
         KPRINT("  [TMR] Scheduler tick started\n");
         if (cap_remote_cpu_online() != K_OK) {
@@ -515,6 +543,7 @@ static void runtime_enter_normal(const boot_info_t *boot) {
     } else {
         KPRINT("  [TMR] No scheduler tick; scheduling is cooperative\n");
     }
+    hal_irq_restore(irq_state);
 
     // Force first reschedule to start sysmgr immediately
     bh_thread_yield();

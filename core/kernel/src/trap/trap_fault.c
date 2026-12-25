@@ -16,7 +16,7 @@ kstatus_t trap_handle_fault(trap_frame_t *frame, const trap_info_t *info) {
 
     if (info->origin == TRAP_ORIGIN_KERNEL) {
         // Attempt exception table recovery before panicking on kernel exceptions
-        if (trap_try_exception_fixup(frame, info->fault_addr, info->arch_code)) {
+        if (trap_try_exception_fixup(frame)) {
             return K_OK; // Recovered successfully
         }
 

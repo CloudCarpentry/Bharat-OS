@@ -1,4 +1,5 @@
 #include "trap_offsets.inc"
+#include "../include/riscv_priv.h"
 #if __riscv_xlen == 64
 #define LREG ld
 #define SREG sd
@@ -21,13 +22,13 @@
 .global trap_entry
 trap_entry:
     # 1. Atomically swap sp and sscratch
-    csrrw sp, sscratch, sp
+    csrrw sp, RV_SCRATCH, sp
 
     # 2. If sp is non-zero, we came from U-mode (sscratch held the kernel stack).
     bnez sp, .L_from_user
 
     # 3. If sp IS zero, we trapped from S-mode
-    csrrw sp, sscratch, sp
+    csrrw sp, RV_SCRATCH, sp
 
 .L_from_user:
     # sp now safely points to the kernel stack regardless of origin.
@@ -69,7 +70,7 @@ trap_entry:
     SREG x31, BH_TF_GPR30_OFF(sp)
 
     # Now fix up sp (x2)
-    csrr t0, sscratch
+    csrr t0, RV_SCRATCH
     bnez t0, .L_save_user_sp
     # Came from S-mode
     addi t0, sp, BH_RISCV_TF_STACK_SIZE
@@ -78,25 +79,26 @@ trap_entry:
     SREG t0, BH_TF_SP_OFF(sp)    # Save to frame->sp (offset 31)
 
     # Clear sscratch to zero while kernel executes in S-mode
-    csrw sscratch, zero
+    csrw RV_SCRATCH, zero
 
     # Read CSRs
-    csrr t0, sepc
-    csrr t1, sstatus
-    csrr t2, scause
+    csrr t0, RV_EPC
+    csrr t1, RV_STATUS
+    csrr t2, RV_CAUSE
 
     SREG t0, BH_TF_PC_OFF(sp)    # frame->pc
     SREG t1, BH_TF_STATUS_OFF(sp)    # frame->status (note: check struct offset)
     SREG t2, BH_TF_CAUSE_OFF(sp)    # frame->cause
-    csrr t0, stval
+    csrr t0, RV_TVAL
     SREG t0, BH_RISCV_TF_FAULT_ADDR_OFF(sp)
 
     # Determine type (IRQ if MSB of scause is 1)
     SRLI t0, t2, SHIFT_AMOUNT
     sw t0, BH_TF_TYPE_OFF(sp)    # frame->type
 
-    # Determine from_user (SPP bit in sstatus: bit 8)
-    andi t0, t1, 0x100
+    # Determine from_user (previous privilege in the status register)
+    li t0, RV_STATUS_PP_MASK
+    and t0, t0, t1
     seqz t0, t0
     sw t0, BH_TF_FROM_USER_OFF(sp)    # frame->from_user
 
@@ -116,18 +118,19 @@ trap_entry:
     # Restore state
     LREG t0, BH_TF_PC_OFF(sp)    # pc
     LREG t1, BH_TF_STATUS_OFF(sp)    # status
-    csrw sepc, t0
-    csrw sstatus, t1
+    csrw RV_EPC, t0
+    csrw RV_STATUS, t1
 
     # Check return destination
-    andi t0, t1, 0x100
+    li t0, RV_STATUS_PP_MASK
+    and t0, t0, t1
     bnez t0, .L_restore_smode
     addi t0, sp, BH_RISCV_TF_STACK_SIZE
-    csrw sscratch, t0
+    csrw RV_SCRATCH, t0
     j .L_restore_regs
 
 .L_restore_smode:
-    csrw sscratch, zero
+    csrw RV_SCRATCH, zero
 
 .L_restore_regs:
     LREG x1, BH_TF_GPR0_OFF(sp)
@@ -162,4 +165,4 @@ trap_entry:
     LREG x31, BH_TF_GPR30_OFF(sp)
 
     LREG sp, BH_TF_SP_OFF(sp)
-    sret
+    RV_XRET

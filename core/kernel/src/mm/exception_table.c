@@ -16,8 +16,7 @@ const struct bh_exception_entry *exception_table_lookup(uintptr_t pc) {
     return NULL;
 }
 
-bool trap_try_exception_fixup(trap_frame_t *tf, uintptr_t fault_addr, uint32_t fault_flags) {
-    (void)fault_addr;
+bool trap_try_exception_fixup(trap_frame_t *tf) {
     if (!tf) return false;
 
     // If trap is from userspace, it is never a kernel exception-table fixup
@@ -31,14 +30,8 @@ bool trap_try_exception_fixup(trap_frame_t *tf, uintptr_t fault_addr, uint32_t f
         return false;
     }
 
-    // Validate the exception entry matches read/write if we have fault flags (e.g. read/write fault)
-    // 1 for Write, 0 for Read/Execute
-    if (ex->type == BH_EX_UACCESS_RD && (fault_flags & 1)) {
-        return false;
-    }
-    if (ex->type == BH_EX_UACCESS_WR && !(fault_flags & 1)) {
-        return false;
-    }
+    // An entry names one instruction, so its address already says whether the access
+    // was a read or a write. The raw cause of the CPU does not say it in a common way.
 
     // Redirect the saved PC in the trap frame to the fixup handler
     tf->pc = ex_fixup_pc(ex);

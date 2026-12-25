@@ -4,6 +4,14 @@ static pmm_boot_reserved_range_t boot_reservations[MAX_PMM_BOOT_RESERVATIONS];
 static uint32_t boot_reservation_count = 0;
 
 void pmm_boot_reservations_init(const boot_info_t *boot) {
+#if BHARAT_MPU_USER_SIZE > 0
+    /* Region protection cannot translate, so the program needs this exact RAM. */
+    boot_reservations[boot_reservation_count].start = BHARAT_USER_IMAGE_BASE;
+    boot_reservations[boot_reservation_count].end = BHARAT_USER_IMAGE_BASE + BHARAT_MPU_USER_SIZE;
+    boot_reservations[boot_reservation_count].type = PMM_REGION_TYPE_RESERVED;
+    boot_reservations[boot_reservation_count].releasable = false;
+    boot_reservation_count++;
+#endif
     if (!boot) return;
 
     if (boot->kernel_phys_start < boot->kernel_phys_end) {
@@ -232,6 +240,19 @@ int mm_pmm_init(uint32_t magic, const boot_info_t *boot) {
     }
   }
 
+#if BHARAT_MPU_USER_SIZE > 0
+  bool window_is_ram = false;
+  for (uint32_t i = 0; i < map.region_count; i++) {
+    if (map.regions[i].base_addr <= BHARAT_USER_IMAGE_BASE &&
+        map.regions[i].base_addr + map.regions[i].length >=
+            (uint64_t)BHARAT_USER_IMAGE_BASE + BHARAT_MPU_USER_SIZE) {
+      window_is_ram = true;
+    }
+  }
+  if (!window_is_ram) {
+    kernel_panic("PMM: the MPU user window is not RAM on this board");
+  }
+#endif
   pmm_ingest_memory_map(&map);
   
   pt_cache_init();

@@ -1,3 +1,5 @@
+#include "trap/usercopy.h"
+#include "mm/prot_domain.h"
 #include "kernel.h"
 #include "console/console_core.h"
 #include "sched/sched.h"
@@ -112,6 +114,20 @@ void generic_user_init_trampoline(void *arg) {
 }
 
 
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+/* Loads the program's regions and tries accesses with the program's own rights. */
+static bool mpu_program_is_confined(address_space_t *aspace, const bh_user_image_result_t *image) {
+    static uint8_t kernel_byte;
+    uint8_t value = 0;
+    if (prot_domain_activate(aspace->prot_domain) != K_OK) return false;
+    return arch_copy_from_user_nofault(&value, (const void *)image->startup_va, 1) == K_OK &&
+           arch_copy_to_user_nofault((void *)(image->user_stack_top - 1U), &value, 1) == K_OK &&
+           arch_copy_to_user_nofault((void *)image->startup_va, &value, 1) != K_OK &&
+           arch_copy_to_user_nofault((void *)image->entry_point, &value, 1) != K_OK &&
+           arch_copy_from_user_nofault(&value, &kernel_byte, 1) != K_OK;
+}
+#endif
+
 static int bootstrap_launch_first_service(void) {
     if (!g_boot_info) {
         console_write_raw("  [BOOTSTRAP] No boot info found\n", 33);
@@ -196,6 +212,15 @@ static int bootstrap_launch_first_service(void) {
     }
 
     console_write_raw("[BOOTSTRAP] INIT_ELF: VALIDATED\n", 32);
+
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+    console_write_raw("RT_IMAGE: VALIDATED\n", 20);
+    if (!mpu_program_is_confined(aspace, &result)) {
+        init_boot_fail("MPU_REGIONS", K_ERR_DENIED);
+        return -1;
+    }
+    console_write_raw("RT_REGIONS: INSTALLED\n", 22);
+#endif
 
 
     // Allocate entry struct on heap (immortal for init, or freed if panic)

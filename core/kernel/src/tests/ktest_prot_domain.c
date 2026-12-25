@@ -5,6 +5,8 @@
 #include "../../include/hal/hal_pt.h"
 
 #include "../../include/hal/hal_mpu.h"
+#include "../../include/mm.h"
+#include "../../include/trap/usercopy.h"
 
 static int mock_program_region(uint32_t region_id, phys_addr_t base, size_t size, uint32_t flags) {
     (void)region_id; (void)base; (void)size; (void)flags;
@@ -166,23 +168,6 @@ static bool test_mpu_failed_activation(void) {
     return true;
 }
 
-static bool test_mpu_read_only_access_fault(void) {
-    // BLOCKED until real board bring-up.
-    // Testing actual hardware fault on read-only memory requires QEMU integration
-    // on a supported board that correctly emulates Cortex-M MPU or RV32 PMP.
-    return true;
-}
-
-static bool test_mpu_execute_never_fault(void) {
-    // BLOCKED until real board bring-up.
-    return true;
-}
-
-static bool test_mpu_stale_region_cleanup(void) {
-    // BLOCKED until real board bring-up.
-    return true;
-}
-
 static bool test_mpu_overlap(void) {
     arch_caps_t caps = arch_get_caps();
     if (!arch_caps_test(caps, ARCH_CAP_MPU_ONLY)) {
@@ -198,10 +183,10 @@ static bool test_mpu_overlap(void) {
     int pd_err = prot_domain_create(&domain);
     KTEST_ASSERT(pd_err == K_OK && domain != NULL, "Domain create failed");
 
-    int ret = prot_domain_map_region(domain, 0x1000, 0x1000, 0x2000, 0);
+    int ret = prot_domain_map_region(domain, 0x2000, 0x2000, 0x2000, 0);
     KTEST_ASSERT(ret == 0, "Map region 1 failed");
 
-    ret = prot_domain_map_region(domain, 0x2000, 0x2000, 0x1000, 0);
+    ret = prot_domain_map_region(domain, 0x3000, 0x3000, 0x1000, 0);
     KTEST_ASSERT(ret < 0, "Map overlapping region 2 should fail");
 
     prot_domain_destroy(domain);
@@ -305,6 +290,76 @@ static bool test_prot_none_fail_fast(void) {
     return true;
 }
 
+static bool user_can_read(uintptr_t va) {
+    uint32_t value;
+    return arch_copy_from_user_nofault(&value, (const void *)va, sizeof(value)) == K_OK;
+}
+
+static bool user_can_write(uintptr_t va) {
+    uint32_t value = 0;
+    return arch_copy_to_user_nofault((void *)va, &value, sizeof(value)) == K_OK;
+}
+
+static bool check_mpu_enforcement(prot_domain_t *first, prot_domain_t *second,
+                                  uintptr_t page, uintptr_t other) {
+    static uint32_t kernel_data;
+    const uint32_t ro = HAL_PT_FLAG_READ | HAL_PT_FLAG_USER;
+    const uint32_t rw = ro | HAL_PT_FLAG_WRITE;
+
+    KTEST_ASSERT(prot_domain_activate(first) == K_OK, "Activation failed");
+    KTEST_ASSERT(!user_can_read(page), "User reached memory without a region");
+    KTEST_ASSERT(!user_can_read((uintptr_t)&kernel_data), "User reached kernel data");
+
+    /* Every change below has to reach the hardware without another activation. */
+    KTEST_ASSERT(prot_domain_map_region(first, page, page, PAGE_SIZE, ro) == K_OK, "Map failed");
+    KTEST_ASSERT(user_can_read(page), "User cannot read a readable region");
+    KTEST_ASSERT(!user_can_write(page), "User wrote to a read-only region");
+    KTEST_ASSERT(prot_domain_protect_region(first, page, PAGE_SIZE, rw) == K_OK, "Protect failed");
+    KTEST_ASSERT(user_can_write(page), "User cannot write to a writable region");
+    KTEST_ASSERT(prot_domain_unmap_region(first, page, PAGE_SIZE) == K_OK, "Unmap failed");
+    KTEST_ASSERT(!user_can_read(page), "User reached a removed region");
+
+    KTEST_ASSERT(prot_domain_map_region(first, page, page, PAGE_SIZE, HAL_PT_FLAG_READ) == K_OK,
+                 "Map of a kernel-only region failed");
+    KTEST_ASSERT(!user_can_read(page), "User reached a kernel-only region");
+    KTEST_ASSERT(prot_domain_protect_region(first, page, PAGE_SIZE, rw) == K_OK, "Protect failed");
+
+    KTEST_ASSERT(prot_domain_map_region(second, other, other, PAGE_SIZE, ro) == K_OK, "Map failed");
+    KTEST_ASSERT(!user_can_read(other), "A region of an inactive domain is open");
+    KTEST_ASSERT(prot_domain_activate(second) == K_OK, "Second activation failed");
+    KTEST_ASSERT(user_can_read(other), "The active domain cannot read its region");
+    KTEST_ASSERT(!user_can_read(page), "A region of the previous domain is still open");
+    return true;
+}
+
+/* Tries accesses with the program's rights on the real protection hardware. */
+static bool test_mpu_hardware_enforces(void) {
+    if (!arch_caps_test(arch_get_caps(), ARCH_CAP_MPU_ONLY)) {
+        return true;
+    }
+    KTEST_ASSERT(active_hal_mpu != NULL, "This CPU has no usable memory protection unit");
+
+    void *page = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_ZERO);
+    void *other = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_ZERO);
+    prot_domain_t *first = NULL;
+    prot_domain_t *second = NULL;
+    bool ok = page && other && prot_domain_create(&first) == K_OK &&
+              prot_domain_create(&second) == K_OK &&
+              check_mpu_enforcement(first, second, (uintptr_t)page, (uintptr_t)other);
+    if (second) prot_domain_destroy(second);
+    if (first) prot_domain_destroy(first);
+    if (ok) {
+        KTEST_ASSERT(!user_can_read((uintptr_t)other), "A destroyed domain left a region open");
+    }
+    if (page) pmm_free_page(page);
+    if (other) pmm_free_page(other);
+    return ok;
+}
+
+static int boot_test_mpu_enforcement(void) {
+    return test_mpu_hardware_enforces() ? 0 : -1;
+}
+
 static ktest_case_t prot_domain_tests[] = {
     {"Protection Domain Create/Destroy", test_prot_domain_create_destroy},
     {"MPU Region Exhaustion", test_mpu_exhaustion},
@@ -314,13 +369,12 @@ static ktest_case_t prot_domain_tests[] = {
     {"MPU Unsupported Hardware", test_mpu_unsupported_hardware},
     {"MPU Invalid Alignment", test_mpu_invalid_alignment},
     {"MPU Failed Activation", test_mpu_failed_activation},
-    {"MPU Read-Only Access Fault", test_mpu_read_only_access_fault},
-    {"MPU Execute-Never Fault", test_mpu_execute_never_fault},
-    {"MPU Stale Region Cleanup", test_mpu_stale_region_cleanup}
+    {"MPU Hardware Enforcement", test_mpu_hardware_enforces}
 };
 
 void ktest_prot_domain_run(void) {
-    ktest_run_suite("Protection Domain Unit Tests", prot_domain_tests, 11);
+    ktest_run_suite("Protection Domain Unit Tests", prot_domain_tests,
+                    sizeof(prot_domain_tests) / sizeof(prot_domain_tests[0]));
 }
 
 static int boot_test_prot_domain(void) {
@@ -338,3 +392,6 @@ static int boot_test_prot_domain(void) {
 }
 
 REGISTER_BOOT_SELFTEST("prot_domain_basic", "memory", boot_test_prot_domain, BOOT_TEST_STAGE_MEMORY, BOOT_TEST_MANDATORY, 0, true)
+
+/* Needs the trap path, so it runs later than the test above. */
+REGISTER_BOOT_SELFTEST("mpu_enforcement", "memory", boot_test_mpu_enforcement, BOOT_TEST_STAGE_RUNTIME, BOOT_TEST_MANDATORY, 0, true)

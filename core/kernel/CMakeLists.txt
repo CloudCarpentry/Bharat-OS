@@ -300,6 +300,10 @@ elseif(BHARAT_PROFILE_MMU_LITE)
     add_compile_definitions(BHARAT_PROFILE_MMU_LITE=1)
 elseif(BHARAT_PROFILE_MPU_ONLY)
     add_compile_definitions(BHARAT_PROFILE_MPU_ONLY=1)
+    if(ARCH STREQUAL "riscv32")
+        # Only machine mode can program physical memory protection.
+        add_compile_definitions(BHARAT_RISCV_PRIV_MODE_M=1 BHARAT_KERNEL_OWNS_PMP=1)
+    endif()
 endif()
 # ── Memory Subsystem Targets ──────────────────────────────────────────────
 
@@ -357,9 +361,10 @@ add_library(bharat_mm_accel OBJECT
 target_link_libraries(bharat_mm_accel PRIVATE bharat_kernel_includes bharat_kernel_buildopts)
 target_compile_options(bharat_mm_accel PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffreestanding> $<$<COMPILE_LANGUAGE:C>:-fno-builtin> $<$<COMPILE_LANGUAGE:C>:-fno-pic>)
 
-# MMU-Lite still needs real eager mappings and protection domains for userspace.
+# MMU-Lite and MPU builds still need real address spaces and protection domains for
+# userspace. vmm_stub.c gives every process the same memory and protects nothing.
 # Optional demand paging/COW stay governed by their separate feature flags.
-if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE)
+if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ONLY)
     add_library(bharat_mm_aspace OBJECT
         src/mm/vm/aspace/aspace.c
         src/mm/vm/aspace/vm_space.c
@@ -703,7 +708,7 @@ if(BHARAT_ENABLE_KERNEL_SELFTESTS)
     target_sources(kernel.elf PRIVATE $<TARGET_OBJECTS:k_test_support>)
 endif()
 
-if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE)
+if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ONLY)
     target_sources(kernel.elf PRIVATE
         $<TARGET_OBJECTS:bharat_mm_aspace>
         $<TARGET_OBJECTS:bharat_mm_objects>
@@ -784,6 +789,9 @@ elseif(ARCH MATCHES "arm.*64" OR ARCH MATCHES "aarch64")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,aarch64elf")
 elseif(ARCH STREQUAL "riscv32")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,elf32lriscv")
+    if(BHARAT_PROFILE_MPU_ONLY)
+        target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=0x80000000")
+    endif()
 elseif(ARCH STREQUAL "arm32")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,armelf")
 endif()
