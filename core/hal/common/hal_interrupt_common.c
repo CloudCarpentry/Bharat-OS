@@ -1,4 +1,6 @@
 #include "hal/hal_irq.h"
+#include "hal/hal_ipi.h"
+#include "hal/hal.h"
 #include "irq/bh_irq.h"
 #include "device/irq_domain.h"
 #include "kernel_safety.h"
@@ -121,6 +123,14 @@ int hal_irq_set_controller(uint32_t irq, irq_controller_ops_t* ops) {
     return (status == K_OK) ? 0 : -1;
 }
 
+__attribute__((weak)) bool hal_irq_is_ipi(uint32_t hwirq, hal_ipi_reason_t *reason) {
+    (void)hwirq;
+    (void)reason;
+    return false;
+}
+
+extern void sched_handle_ipi(hal_ipi_reason_t reason) __attribute__((weak));
+
 void hal_interrupt_handle_trap_irq(uint64_t hw_cause,
                                    void (*timer_handler)(void),
                                    hal_irq_dispatch_fn_t dispatch_fn,
@@ -133,6 +143,15 @@ void hal_interrupt_handle_trap_irq(uint64_t hw_cause,
          * so complete the interrupt first or no further one is delivered. */
         hal_irq_eoi(hwirq);
         timer_handler();
+        return;
+    }
+
+    hal_ipi_reason_t reason;
+    if (hal_irq_is_ipi(hwirq, &reason)) {
+        hal_irq_eoi(hwirq);
+        if (sched_handle_ipi) {
+            sched_handle_ipi(reason);
+        }
         return;
     }
 

@@ -77,6 +77,8 @@ int bh_smp_boot_primary_init(void);
 void bh_smp_publish_global_readiness(void);
 int bh_smp_start_secondary_cpus(uint32_t requested_cpus);
 uint32_t bh_smp_get_online_core_count(void);
+/* Let online secondary CPUs start scheduling. Called once by the boot CPU. */
+void bh_smp_release_secondary_cpus(void);
 
 // The canonical C secondary entry point for all architectures
 void bh_secondary_cpu_entry(uint64_t context_phys) __attribute__((noreturn));

@@ -47,7 +47,7 @@
       "id": "smp.secondary_boot.arm64",
       "maturity": "PARTIAL",
       "sources": ["core/arch/arm/arm64/boot_psci.c", "core/arch/arm/arm64/boot/boot.S"],
-      "evidence": "arm64_desktop_smp_headless passes with 4 of 4 CPUs online (mask F). Secondary CPUs publish ONLINE and then halt: they do not run a scheduler loop and get no scheduler tick yet."
+      "evidence": "arm64_desktop_smp_headless passes with 4 of 4 CPUs online (mask F). Each secondary CPU then runs its own scheduler and tick; SMP_SCHED_MASK shows a kernel thread ran on every CPU."
     },
     {
       "id": "smp.secondary_boot.riscv64",
@@ -65,7 +65,7 @@
       "id": "smp.ipi",
       "maturity": "PARTIAL",
       "sources": ["core/arch/arm/arm64/hal_cpu.c", "core/arch/x86/x86_64/hal_cpu.c", "core/arch/riscv/riscv64/hal_cpu.c", "core/kernel/src/sched/sched_core.c"],
-      "evidence": "hal_send_ipi_payload is an empty function on ARM64. The scheduler passes it a bit mask where a CPU number is expected. No cross-core delivery has been observed."
+      "evidence": "ARM64 delivers interrupts between CPUs in both directions on GICv2 and GICv3 (SMP_IPI_MASK in arm64_desktop_smp_headless). No delivery has been observed on x86_64 or RISC-V 64, which have no second CPU online."
     },
     {
       "id": "urpc.bootstrap_channel",
@@ -89,7 +89,7 @@
       "id": "sched.per_core",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/sched"],
-      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs only on ARM64, on the boot CPU, and preempts user threads there. Kernel code is not preemptible. Every other architecture reports no tick and schedules cooperatively. Remote commands and migration pass host tests only."
+      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs only on ARM64, on every CPU, and preempts user threads there. First placement of a thread on another CPU works on ARM64. Kernel code is not preemptible. Every other architecture reports no tick and schedules cooperatively. Migration and the other remote commands pass host tests only."
     }
   ]
 }
