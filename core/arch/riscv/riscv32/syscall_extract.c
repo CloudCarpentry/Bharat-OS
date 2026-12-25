@@ -1,6 +1,6 @@
-#include "../include/riscv_priv.h"
 #include "trap/syscall_regs.h"
 #include "kernel/status.h"
+#include "../include/riscv_priv.h"
 
 /**
  * riscv32 Syscall ABI:

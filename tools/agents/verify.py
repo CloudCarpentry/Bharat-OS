@@ -55,10 +55,16 @@ PROFILE_TARGETS = {
     ],
 }
 
+# Every architecture and memory model that starts more than one CPU.
 SMP_TARGETS = [
-    ("x86_64 Desktop SMP", "delivery/targets/qemu/x86_64_desktop_smp_headless.yaml", "qemu-system-x86_64"),
-    ("ARM64 Desktop SMP", "delivery/targets/qemu/arm64_desktop_smp_headless.yaml", "qemu-system-aarch64"),
-    ("RISC-V 64 Desktop SMP", "delivery/targets/qemu/riscv64_desktop_smp_headless.yaml", "qemu-system-riscv64"),
+    ("x86_64 MMU", "delivery/targets/qemu/x86_64_desktop_smp_headless.yaml", "qemu-system-x86_64"),
+    ("ARM64 MMU", "delivery/targets/qemu/arm64_desktop_smp_headless.yaml", "qemu-system-aarch64"),
+    ("RISC-V 64 MMU", "delivery/targets/qemu/riscv64_desktop_smp_headless.yaml", "qemu-system-riscv64"),
+    ("x86_64 MMU-Lite", "delivery/targets/qemu/x86_64_rtos_mmu_lite_smp_headless.yaml", "qemu-system-x86_64"),
+    ("ARM64 MMU-Lite", "delivery/targets/qemu/arm64_rtos_mmu_lite_smp_headless.yaml", "qemu-system-aarch64"),
+    ("RISC-V 64 MMU-Lite", "delivery/targets/qemu/riscv64_rtos_mmu_lite_smp_headless.yaml", "qemu-system-riscv64"),
+    ("RISC-V 32 MMU-Lite", "delivery/targets/qemu/riscv32_mmu_lite_smp_headless.yaml", "qemu-system-riscv32"),
+    ("RISC-V 32 MPU", "delivery/targets/qemu/riscv32_rtos_mpu_smp_headless.yaml", "qemu-system-riscv32"),
 ]
 
 # Paths whose code runs on, or talks to, a second CPU.
@@ -161,7 +167,7 @@ def main():
     parser.add_argument("--changed-files", nargs="*", default=[], help="Files modified in task")
     parser.add_argument("--linters-only", action="store_true", help="Run only static linters and contract checks")
     parser.add_argument("--matrix-only", action="store_true", help="Run only the 5-target canonical QEMU matrix")
-    parser.add_argument("--smp-smoke", action="store_true", help="Boot the three 64-bit SMP targets with four CPUs")
+    parser.add_argument("--smp-smoke", action="store_true", help="Boot every architecture and memory model that supports it with four CPUs")
     parser.add_argument("--gui-smoke", action="store_true", help="Run GUI smoke tests across desktop and mobile profiles")
     parser.add_argument("--profile-smoke", choices=["desktop", "mobile", "automotive", "rtos", "edge", "drone", "all"],
                         help="Run qualification smoke tests for specific device profile")

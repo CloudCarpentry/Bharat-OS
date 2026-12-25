@@ -17,7 +17,7 @@ version: 0.4
 
 ### Contract Status
 - **Implemented**: sharing and revoking between CPUs, in `core/kernel/src/cap/cap_remote.c`, for memory and endpoint capabilities.
-- **Validated**: on ARM64 by the four-CPU boot check behind `SMP_CAP_MASK`, and by `host_test_capability_ownership`. Other architectures refuse to share, because their second CPU has no scheduler tick.
+- **Validated**: on ARM64, x86_64 and RISC-V by the four-CPU boot check behind `SMP_CAP_MASK`, and by `host_test_capability_ownership`. ARM32 has one CPU and nothing to share with.
 - **Mappings**: a revoke also removes the memory mappings and DMA mappings made through the capability, on every architecture. See section 6 for what is covered.
 - **Not implemented**: recovery from a crashed CPU.
 

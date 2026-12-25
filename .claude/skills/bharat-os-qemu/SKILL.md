@@ -15,7 +15,7 @@ Take the first row that fits the change. All paths are under `delivery/targets/q
 |---|---|
 | Generic kernel, services, IPC | The five canonical targets: `tools/run_qemu_matrix.py --headless --smoke --all-arch` |
 | One architecture | The same command with `--arch <arch>` in place of `--all-arch` |
-| Cross-core, TLB, scheduler migration | `<arch>_desktop_smp_headless.yaml` (x86_64, arm64, riscv64) |
+| Cross-core, TLB, scheduler migration | `*_smp_headless.yaml`; `python3 tools/agents/verify.py --smp-smoke` runs all of them |
 | MPU or PMP, static runtime | `arm32_rtos_mpu_headless.yaml`, `riscv32_rtos_mpu_headless.yaml` |
 | MMU-Lite on 64-bit | `<arch>_rtos_mmu_lite_headless.yaml` |
 | Display or input | `<arch>_desktop_gui.yaml`; see `bharat-os-gui-experience` |
@@ -34,6 +34,8 @@ Microcontrollers and ECU workloads run under Renode: see `bharat-os-renode`.
 - The pass criteria are the `required` and `forbidden` markers for the target in `quality/contracts/boot/headless_boot_contract.yaml`. A target without an entry falls back to the single marker `BOOT: kernel_main reached`, which proves kernel entry and nothing more.
 - The run writes `build/evidence/<target>_evidence.json` with the git SHA, QEMU version, markers and `final_classification`. The guest log is at its `log_artifact_path`.
 - Check that `git_sha` in the evidence matches the commit you are reporting on. Evidence from an earlier run stays on disk when a later build fails.
+- `BOOT_MEMORY_MODEL` names the hardware backend. 64-bit MMU-Lite builds print `MMU`: they use the MMU with the advanced memory features compiled out.
+- The RV32 MMU-Lite and MPU targets share one build directory. Never run them at the same time.
 - A successful compile is not a boot, and serial markers do not prove that a GUI is visible or accepts input.
 
 ## Diagnose a failure

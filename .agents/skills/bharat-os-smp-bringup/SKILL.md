@@ -12,10 +12,19 @@ This skill covers getting a second CPU running and interruptible. Protocols betw
 Read the `smp.*` and `urpc.*` entries in `interface/contracts/implementation_maturity.json`, then boot four CPUs:
 
 ```bash
-./nirmaan build --target-yaml delivery/targets/qemu/<arch>_desktop_smp_headless.yaml --smoke
+./nirmaan build --target-yaml delivery/targets/qemu/<target>_smp_headless.yaml --smoke   # one pair
+python3 tools/agents/verify.py --smp-smoke                                               # every pair
 ```
 
-Seven masks in the guest log count. `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. `SMP_EXIT_MASK`: threads this CPU created exited or were terminated, here and on the next CPU, and their slots were freed. `SMP_MOVE_MASK`: threads this CPU created moved through every CPU, and others were terminated during a move. `SMP_TLB_MASK`: this CPU never read a kernel page that another CPU had replaced. `SMP_CAP_MASK`: capabilities were shared with this CPU and passed on, and none outlived a revoke on another CPU. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
+| Architecture | MMU | MMU-Lite | MPU |
+|---|---|---|---|
+| x86_64 | `x86_64_desktop` | `x86_64_rtos_mmu_lite` | no hardware |
+| ARM64 | `arm64_desktop` | `arm64_rtos_mmu_lite` | no hardware |
+| RISC-V 64 | `riscv64_desktop` | `riscv64_rtos_mmu_lite` | not built |
+| RISC-V 32 | not built | `riscv32_mmu_lite` | `riscv32_rtos_mpu` |
+| ARM32 | not built | one CPU, no tick | not working |
+
+Seven masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. `SMP_EXIT_MASK`: threads this CPU created exited or were terminated, here and on the next CPU, and their slots were freed. `SMP_MOVE_MASK`: threads this CPU created moved through every CPU, and others were terminated during a move. `SMP_TLB_MASK`: this CPU never read a kernel page that another CPU had replaced. `SMP_CAP_MASK`: capabilities were shared with this CPU and passed on, and none outlived a revoke on another CPU. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
 
 ## Where the code is
 
@@ -24,8 +33,8 @@ Seven masks in the guest log count. `SMP_ONLINE_MASK`: the CPU started. `SMP_SCH
 | Launch, wait, masks, common C entry | `core/boot/discovery/smp_boot.c` |
 | CPU count used for the launch | `hal_cpu_topology_query()` in `core/hal/common/discovery.c`, filled from firmware tables |
 | ARM64: PSCI `CPU_ON` | `core/arch/arm/arm64/boot_psci.c`, trampoline in `boot/boot.S` |
-| RISC-V 64: SBI HSM `hart_start` | `core/arch/riscv/riscv64/boot_sbi.c`, trampoline in `boot/boot.S` |
-| x86_64: INIT/SIPI | `core/arch/x86/x86_64/smp.c` |
+| RISC-V 32 and 64: SBI HSM `hart_start`, or the kernel's own mailbox in the machine-mode MPU build | `core/arch/riscv/common/hart_smp.c`, `hart_entry.S` |
+| x86_64: ACPI tables, INIT/SIPI, IPIs, TLB flush | `core/arch/x86/x86_64/smp.c`, `ap_trampoline.S` |
 | Scheduler and interrupt masks | `core/kernel/src/sched/sched_smp_check.c` |
 | IPIs | `hal_ipi_send()` and `hal_send_ipi_payload()` in each architecture |
 
@@ -52,7 +61,7 @@ The first exception on the CPU gives the faulting address and syndrome. Repeated
 
 A second discovered CPU changes behavior on the boot CPU too, even before any other CPU runs: CPU partitions, admissible scheduling classes and runqueue setup all depend on the count. Boot with `-smp 1` and `-smp 4` and compare the last lines of each log, then look at what each CPU is executing. If all of them halt, find the runnable thread that was not picked.
 
-On RISC-V 64, check `Boot HART ID` in the OpenSBI banner first. The kernel boots only on hart 0, and OpenSBI may choose another.
+On RISC-V, `Boot HART ID` in the OpenSBI banner differs from boot to boot. The boot hart is always CPU 0, so a CPU number is never a hart number: use `riscv_cpu_to_hart()`. Repeat a boot several times before calling it fixed.
 
 ## Interrupts and context switches
 
@@ -66,6 +75,12 @@ On RISC-V 64, check `Boot HART ID` in the OpenSBI banner first. The kernel boots
 - Move a thread only through `sched_migrate_task()` or `sched_set_affinity()`. User threads are refused until ownership of their CSpace can move with them and user mappings are tested on several CPUs. Do not lift that check to make a test pass.
 - Never clear `current_thread` to end a thread. That skips the address-space bookkeeping.
 - Start the tick only after boot no longer depends on the boot context, because that context runs as the idle thread.
+- Traps must save every register that kernel code uses, vector registers included. The compiler uses them in ordinary kernel code on x86_64 and ARM64.
+- The number of the running CPU comes from the CPU-local pointer (`tp`, `%gs`, `TPIDR_EL1`). User mode can change the first two, so trap entry restores them and trap exit runs with interrupts off.
+- A loop that waits for another CPU must call `arch_cpu_relax()`. On x86_64 that call answers TLB flush requests; a loop without it can deadlock with the CPU that asks.
+- On x86, `hlt` with interrupts off never wakes. Use `hal_cpu_halt()`.
+- An interrupt from user mode on x86_64 must land on the stack of the interrupted thread. `x86_set_interrupt_stack()` updates it at each switch.
+- State that belongs to one CPU, such as the owner of the floating-point registers, needs one copy for each CPU.
 - Kernel code is not preemptible. A tick that interrupts it only counts itself (`deferred_ticks`) and is replayed at the next reschedule, because the interrupted code may hold a spinlock. Do not take locks or switch threads from an interrupt that came from kernel code.
 - A boot that reaches its last marker can still panic or lock up later. For interrupt or context changes, also run the guest for at least 30 seconds with `-d int` and check that interrupts keep arriving until the end.
 
