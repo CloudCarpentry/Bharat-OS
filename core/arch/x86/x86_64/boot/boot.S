@@ -114,10 +114,11 @@ pml4: .skip 4096
 pdpt: .skip 4096
 pdt:  .skip 4096 * 4  /* 2048 × 2 MiB = 4 GiB */
 
-/* 16 KiB bootstrap stack */
+/* 32 KiB bootstrap stack, later that of the first idle thread. Starting up uses 14.3 KiB
+ * of it, and the page tables lie directly below. */
 .align 16
 stack_bottom:
-    .skip 16384
+    .skip 32768
 stack_top:
 
 /* ── 32-bit protected-mode entry (GRUB / QEMU -kernel places us here) ────*/

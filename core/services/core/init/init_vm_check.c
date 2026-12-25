@@ -204,8 +204,9 @@ static const char *end_one_program(uint32_t namesvc_cap, uint32_t mode, uint32_t
                                                  BH_BOOTSTRAP_ON_CPU(cpu), &program) == 0);
     EXPECT("END_ID_REUSED", program.process_id != *last_id);
     *last_id = program.process_id;
+    const uint32_t limit = mode == BH_VM_TEST_CLIENT_BENCHMARK ? 12U * END_TICKS : END_TICKS;
     while (bharat_bootstrap_poll(program.event_receive_cap, &event) != 0) {
-        EXPECT("END_NO_REPORT", ++tick < END_TICKS);
+        EXPECT("END_NO_REPORT", ++tick < limit);
         sleep_ticks(1U);
     }
     EXPECT("END_REPORT", event.type == BH_BOOTSTRAP_EVENT_READY);
@@ -235,6 +236,19 @@ static const char *end_one_program(uint32_t namesvc_cap, uint32_t mode, uint32_t
     EXPECT("END_EVENT_CLOSE", ipc_endpoint_close(program.event_receive_cap) == 0);
     return NULL;
 }
+
+#if defined(BHARAT_SMP_BENCHMARK)
+void init_run_benchmark(uint32_t namesvc_cap) {
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    const uint64_t online = startup ? startup->bootstrap.online_core_mask : 1U;
+    uint64_t last_id = 0;
+    /* namesvc has its home on the first CPU */
+    for (uint32_t cpu = 0; cpu < 2U && ((online >> cpu) & 1U) != 0U; ++cpu) {
+        report(end_one_program(namesvc_cap, BH_VM_TEST_CLIENT_BENCHMARK, cpu, 0U, &last_id),
+               "USER_INIT: BENCHMARK_OK\n");
+    }
+}
+#endif
 
 void init_check_lent_space_ends(uint32_t namesvc_cap) {
     static const uint32_t modes[BH_VM_TEST_CLIENT_MODES] = {

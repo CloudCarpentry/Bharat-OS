@@ -403,31 +403,71 @@ static void sched_account_tick(uint32_t core) {
 
 /* Kernel code may hold any spinlock, so an interrupt that arrives in it must neither
  * take locks nor switch threads. The idle thread holds nothing and has to be
- * preemptible. */
+ * preemptible, but only once: it is switched out inside the interrupt, and a further
+ * one can arrive as soon as it is back. If each of those switched too, they would pile
+ * up on its stack. */
 static bool sched_interrupted_kernel(const sched_rq_t *rq) {
   return rq->irq_from_kernel && rq->current_thread &&
-         rq->current_thread != rq->idle_thread;
+         (rq->current_thread != rq->idle_thread || rq->idle_in_irq);
+}
+
+/* Around everything that may switch threads in an interrupt. The CPU's idle thread is
+ * the only one that comes back to where it was interrupted in the kernel. */
+static bool sched_idle_irq_begin(sched_rq_t *rq) {
+  if (!rq->irq_from_kernel || !rq->current_thread || rq->current_thread != rq->idle_thread) {
+    return false;
+  }
+  rq->idle_in_irq = true;
+  return true;
+}
+
+static void sched_idle_irq_end(sched_rq_t *rq, bool idle) {
+  if (!idle) {
+    return;
+  }
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  while (rq->idle_irq_pending || rq->deferred_ticks != 0U) {
+    rq->idle_irq_pending = false;
+    sched_reschedule();
+  }
+  rq->idle_in_irq = false;
+  hal_irq_restore(irq_state);
 }
 
 void sched_handle_ipi(hal_ipi_reason_t reason) {
   if (reason == HAL_IPI_NOP) {
     sched_smp_check_ping();
-  } else if ((reason == HAL_IPI_RESCHEDULE || reason == HAL_IPI_URPC_NOTIFY) &&
-             !sched_interrupted_kernel(sched_local_rq())) {
-    /* Otherwise the interrupted thread serves both queues when it yields */
+  } else if (reason == HAL_IPI_RESCHEDULE || reason == HAL_IPI_URPC_NOTIFY) {
+    sched_rq_t *rq = sched_local_rq();
+    if (sched_interrupted_kernel(rq)) {
+      /* The interrupted thread serves both queues when it yields */
+      rq->idle_irq_pending = rq->idle_in_irq;
+      return;
+    }
+    bool idle = sched_idle_irq_begin(rq);
     sched_reschedule();
+    sched_idle_irq_end(rq, idle);
   }
 }
 
+static void sched_serve_tick(void);
+
 void sched_on_timer_tick(void) {
-  uint32_t core = sched_current_core_or_panic();
-  sched_rq_t *local_rq = &g_cpu_locals[core].runqueue;
+  sched_rq_t *rq = sched_local_rq();
 
   /* Replayed at the next reschedule */
-  if (sched_interrupted_kernel(local_rq)) {
-    local_rq->deferred_ticks++;
+  if (sched_interrupted_kernel(rq)) {
+    rq->deferred_ticks++;
     return;
   }
+  bool idle = sched_idle_irq_begin(rq);
+  sched_serve_tick();
+  sched_idle_irq_end(rq, idle);
+}
+
+static void sched_serve_tick(void) {
+  uint32_t core = sched_current_core_or_panic();
+  sched_rq_t *local_rq = &g_cpu_locals[core].runqueue;
 
   if (!local_rq->irq_from_kernel && local_rq->current_thread &&
       local_rq->current_thread->first_user_entry_valid) {

@@ -13,12 +13,19 @@
 #define REGIONS 3U
 #define RW (BH_VM_PROT_READ | BH_VM_PROT_WRITE)
 
+#if defined(BHARAT_SMP_BENCHMARK)
+int32_t run_benchmark(void);
+#endif
+
 static volatile uint32_t *words_at(uint64_t address) {
     return (volatile uint32_t *)(uintptr_t)address;
 }
 
 /* Returns 0, or the step that failed. */
 static int32_t run(uint32_t mode) {
+#if defined(BHARAT_SMP_BENCHMARK)
+    if (mode == BH_VM_TEST_CLIENT_BENCHMARK) return run_benchmark();
+#endif
     bh_vm_client_t client;
     bh_vm_space_handle_t space = 0;
     bh_vm_region_handle_t region = 0;

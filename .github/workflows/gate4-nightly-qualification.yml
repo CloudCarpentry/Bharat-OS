@@ -92,6 +92,8 @@ jobs:
       - name: Run Performance Benchmarks
         run: |
           python3 tools/bench/run_hmem_bench.py --matrix
+          # Checks that every measurement completes. The times are not judged.
+          python3 tools/bench/run_smp_bench.py --boots 1 --timeout 300
 
   host-sanitizers-and-valgrind:
     runs-on: ubuntu-latest

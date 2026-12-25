@@ -13,4 +13,9 @@ void init_check_vm_manager(void);
  * failed. */
 void init_check_lent_space_ends(uint32_t namesvc_cap);
 
+#if defined(BHARAT_SMP_BENCHMARK)
+/* Lets a program on each of the first two CPUs measure system calls and IPC. */
+void init_run_benchmark(uint32_t namesvc_cap);
+#endif
+
 #endif /* BHARAT_INIT_VM_CHECK_H */

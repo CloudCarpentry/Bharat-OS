@@ -1,3 +1,12 @@
+# Benchmarks
+
+## Operations between CPUs
+
+`tools/bench/run_smp_bench.py` boots the `*_smp_bench` targets and measures system calls,
+IPC, thread moves, capability operations and TLB flushes, with one CPU and with four. The
+same QEMU limits as below apply. See `docs/architecture/kernel/smp-performance-baseline.md`
+for the results and what follows from them.
+
 # HMEM and Tensor benchmark suite
 
 This suite demonstrates reduced **software data movement and object-management

@@ -10,7 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "hal/hal_ipi.h"
 #include "sched_internal.h"
+
+void sched_handle_ipi(hal_ipi_reason_t reason);
 #include "sched/cpu_partition.h"
 #include "sched/sched_test_support.h"
 #include "personality/personality_hooks.h"
@@ -46,7 +49,16 @@ bh_kdeadline_t bh_deadline_after_ns(uint64_t ns) { return g_now + ns; }
 
 void *kmalloc(size_t size) { return calloc(1, size); }
 void kfree(void *ptr) { free(ptr); }
-void arch_context_switch(cpu_context_t *prev, cpu_context_t *next) { (void)prev; (void)next; }
+static void (*g_after_switch)(void); /* runs once, in the thread that was switched to */
+void arch_context_switch(cpu_context_t *prev, cpu_context_t *next) {
+  (void)prev;
+  (void)next;
+  void (*hook)(void) = g_after_switch;
+  g_after_switch = NULL;
+  if (hook) {
+    hook();
+  }
+}
 void arch_prepare_initial_context(cpu_context_t *ctx, void (*entry)(void), uint64_t top) {
   (void)entry; (void)top;
   memset(ctx, 0, sizeof(*ctx));
@@ -500,6 +512,51 @@ static void test_priority_and_wake_follow_the_owner(void) {
   assert_settled_on(t, 1U);
 }
 
+static bh_thread_t *g_woken;
+
+/* Interrupts are open again while the idle thread is still inside the first one */
+static void interrupt_idle_again(void) {
+  sched_rq_t *rq = rq_of(1U);
+  assert(rq->current_thread == rq->idle_thread);
+  assert(sched_enqueue(g_woken, 1U) == 0);
+  uint64_t switches = rq->context_switches;
+  for (uint32_t i = 0; i < 100U; ++i) {
+    sched_note_irq_origin(true);
+    sched_handle_ipi(HAL_IPI_RESCHEDULE);
+    sched_note_irq_origin(true);
+    sched_on_timer_tick();
+  }
+  assert(rq->context_switches == switches && rq->current_thread == rq->idle_thread);
+}
+
+static void sleep_and_return_to_idle(void) {
+  assert(sched_current_thread() != rq_of(1U)->idle_thread);
+  g_after_switch = interrupt_idle_again;
+  sched_sleep(1000000U);
+}
+
+/* Each switch inside a nested interrupt would stay on the idle thread's stack. */
+static void test_interrupts_do_not_pile_up_on_idle(bool by_tick) {
+  reset();
+  g_cpu = 1U;
+  bh_thread_t *first = thread_create_detached(NULL, entry);
+  g_woken = thread_create_detached(NULL, entry);
+  assert(first && g_woken && sched_enqueue(first, 1U) == 0);
+  sched_rq_t *rq = rq_of(1U);
+  assert(rq->current_thread == rq->idle_thread);
+
+  g_after_switch = sleep_and_return_to_idle;
+  sched_note_irq_origin(true);
+  if (by_tick) {
+    sched_on_timer_tick();
+  } else {
+    sched_handle_ipi(HAL_IPI_RESCHEDULE);
+  }
+  /* What arrived meanwhile is served at the end of the first interrupt */
+  assert(g_after_switch == NULL && first->state == THREAD_STATE_SLEEPING);
+  assert(rq->current_thread == g_woken && rq->deferred_ticks == 0U && !rq->idle_in_irq);
+}
+
 static void run_without(uint32_t stopped, uint32_t rounds) {
   for (uint32_t i = 0; i < rounds; ++i) {
     g_now += BH_KTIME_NS_PER_MS;
@@ -742,6 +799,8 @@ static void test_way_home_waits(void) {
 }
 
 int main(void) {
+  test_interrupts_do_not_pile_up_on_idle(false);
+  test_interrupts_do_not_pile_up_on_idle(true);
   test_silence_is_noticed_and_ends();
   test_target_stops_during_move();
   test_home_stops_during_move();

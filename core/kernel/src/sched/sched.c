@@ -181,6 +181,9 @@ static void sched_monitor_task(void) {
 #if defined(BHARAT_SMP_FAULT_TEST)
       sched_fault_check_start(core_id);
 #endif
+#if defined(BHARAT_SMP_BENCHMARK)
+      smp_bench_start(core_id);
+#endif
       sched_finish_ended_processes();
       cap_remote_retry();
       sched_report_silence();
@@ -211,6 +214,8 @@ void sched_reset_core_runqueues(void) {
     g_cpu_locals[core].runqueue.total_ticks = 0U;
     rq->deferred_ticks = 0U;
     rq->irq_from_kernel = false;
+    rq->idle_in_irq = false;
+    rq->idle_irq_pending = false;
     rq->tick_running = false;
     rq->served = 0U;
     memset(rq->watched, 0, sizeof(rq->watched));
