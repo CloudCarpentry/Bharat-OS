@@ -60,6 +60,7 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
 
 - [ ] Check memory operations with `python3 tools/lint/check_no_recursive_memops.py`.
 - [ ] Verify both 32-bit and 64-bit alignment and overflow checks before arithmetic on sizes/offsets.
+- [ ] A failed TLB flush keeps the memory and returns the error. No page is freed or reused, and no protection change is reported as done, before a repeated flush succeeds.
 - [ ] Test on MMU-Lite target: `arm32_mmu_lite_headless` and `riscv32_mmu_lite_headless`, and the `_smp_headless` target of each.
 - [ ] Test on full MMU target: `x86_64_desktop_headless`.
 - [ ] Test on the MPU targets: `riscv32_rtos_mpu_headless` and `arm32_rtos_mpu_headless`.

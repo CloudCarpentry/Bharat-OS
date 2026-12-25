@@ -3,6 +3,7 @@
 
 #include "atomic.h"
 #include "arch/cpu_relax.h"
+#include "lock_watch.h"
 #include <hal/hal_cpu.h>
 
 typedef struct {
@@ -14,7 +15,10 @@ static inline void spin_lock_init(spinlock_t* lock) {
 }
 
 static inline void spin_lock(spinlock_t* lock) {
+    uint32_t polls = 0U;
+    uint64_t since = 0U;
     while (__atomic_test_and_set(&lock->locked.value, __ATOMIC_ACQUIRE)) {
+        bh_lock_waited(&polls, &since);
         // Architecture-specific wait hint to reduce contention/power.
         arch_cpu_relax();
     }

@@ -27,6 +27,11 @@ description: Apply to per-core ownership, scheduler migration, TLB shootdown, di
 8. **Failure & Rollback**:
    - Every multi-step protocol must define compensation/rollback for partial failures.
    - If consistent rollback is impossible, poison or quarantine the object and fail closed.
+   - A timeout does not prove that the operation failed. Either keep a record and repeat the request until the other CPU confirms (`unconfirmed` in `cap_remote.c`), or make its late answer harmless (the migration epoch). Report failure to the caller only together with one of these.
+   - Take something back from another CPU only if that CPU cannot use it without a further message from you. After the commit of a thread move, wait instead.
+   - Ask `sched_cpu_is_silent()` before you start something that needs another CPU, and fail with `K_ERR_DEV_OFFLINE` or `K_ERR_TIMEOUT`. Never use it to conclude that a CPU is dead, or to free what that CPU owns or may use.
+   - Clean-up that needs another CPU must be repeatable step by step, and something must repeat it. `sched_finish_ended_processes()` and `cap_remote_retry()` run every second in each CPU's monitor thread.
+   - A request number is unique only on the CPU that made it. Store it together with that CPU.
 9. **Destruction Lifecycle**:
    - Teardown requires an explicit lifecycle state (e.g. `BH_OBJ_STATE_DYING`).
    - New mutations must be rejected immediately upon entering the dying state.
@@ -59,5 +64,7 @@ A protocol is implemented only when all of these hold. Check each one in the sou
 - [ ] Locks released before entering wait loop, reacquired and revalidated on return.
 - [ ] Retries filtered by missing core bitmask.
 - [ ] Rollback logic verified on injected remote failure or timeout.
-- [ ] `verify.py --smp-smoke` run, with the online CPU count reported.
+- [ ] New wait added to the table in `docs/architecture/kernel/cpu-failure-handling.md`, with its limit and what is kept afterwards.
+- [ ] Host test in which the other CPU stops before, and after, it served the request, and in which its answer comes late.
+- [ ] `verify.py --smp-smoke` run, including the four `*_smp_fault_headless` targets, with the online CPU count reported.
 - [ ] SMP stress tests implemented covering concurrent transactions, timeouts, and queue saturation.

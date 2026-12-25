@@ -89,7 +89,7 @@
       "id": "urpc.bootstrap_channel",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/urpc/urpc_bootstrap.c", "core/kernel/src/urpc/urpc_channel.c"],
-      "evidence": "Send writes tx_ring and receive reads rx_ring, which nothing fills, so no message arrives. No production code binds a channel. Capabilities no longer use it; IOMMU invalidation and the VM monitor still do."
+      "evidence": "Send writes tx_ring and receive reads rx_ring, which nothing fills, so no message arrives. No production code binds a channel. Capabilities and IOMMU invalidation no longer use it; the VM monitor still does."
     },
     {
       "id": "urpc.mk_fabric",
@@ -101,19 +101,19 @@
       "id": "cap.cross_core_revocation",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/cap/cap_remote.c", "core/kernel/src/cap/cap_revoke.c", "core/kernel/src/cap/cap_access.c"],
-      "evidence": "On every architecture memory and endpoint capabilities are shared with other CPUs, and a revoke reaches every copy, including copies passed on (SMP_CAP_MASK in the *_smp_headless targets; host_test_capability_ownership covers late answers, overlapping revokes and pinned copies). No user path shares across CPUs yet. A revoke also removes memory, HMEM CPU and DMA buffer mappings made through the capability: the boot check covers kernel mappings on four CPUs, and quality/tests/security/test_cap_revocation_mapping_audit.py covers the rest with fake hardware. No test revokes a mapping that a user process is using, and no real IOMMU was involved."
+      "evidence": "On every architecture memory and endpoint capabilities are shared with other CPUs, and a revoke reaches every copy, including copies passed on (SMP_CAP_MASK in the *_smp_headless targets; host_test_capability_ownership covers late answers, overlapping revokes and pinned copies). A CPU that stops during a share, a fetch or a revoke was tested in QEMU (*_smp_fault_headless): copies on the other CPUs stop working, and late copies are taken back. A revoke also removes memory, HMEM CPU and DMA buffer mappings made through the capability: the boot check covers kernel mappings on four CPUs, and quality/tests/security/test_cap_revocation_mapping_audit.py covers the rest with fake hardware. No test revokes a mapping that a user process is using, and no real IOMMU was involved."
     },
     {
       "id": "mm.tlb_shootdown",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/mm/tlb/tlb_shootdown.c"],
-      "evidence": "ARM64 invalidates on every CPU with the hardware broadcast, RISC-V with the firmware's remote fence, x86_64 with an interrupt that every CPU answers. The four-CPU boot check behind SMP_TLB_MASK covers kernel mappings, not user ones. The older message path is unused: it passes host tests with a mock transport, but production links the weak transport_for_core returning NULL, so remote targets return K_ERR_UNSUPPORTED."
+      "evidence": "ARM64 invalidates on every CPU with the hardware broadcast, RISC-V with the firmware's remote fence, x86_64 with an interrupt that every CPU answers. The four-CPU boot check behind SMP_TLB_MASK covers kernel mappings, not user ones. x86_64 returns an error if a CPU does not answer within 2 seconds, and succeeds only after that CPU has flushed (host_test_x86_tlb_request, x86_64_desktop_smp_fault_headless). The older message path is unused: it passes host tests with a mock transport, but production links the weak transport_for_core returning NULL, so remote targets return K_ERR_UNSUPPORTED."
     },
     {
       "id": "sched.per_core",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/sched"],
-      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs on every CPU of every architecture, and preempts user threads. Threads can be placed on another CPU, and exit or are terminated there safely (SMP_EXIT_MASK in the *_smp_headless targets). Kernel code is not preemptible. Kernel threads move between CPUs (SMP_MOVE_MASK); host_test_sched_migration covers refused moves, slow targets, termination during a move and load balancing with the kernel sources. User threads are refused, because their CSpace stays with the CPU that created it and user mappings are not tested on several CPUs."
+      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs on every CPU of every architecture, and preempts user threads. Threads can be placed on another CPU, and exit or are terminated there safely (SMP_EXIT_MASK in the *_smp_headless targets). Kernel code is not preemptible. Kernel threads move between CPUs (SMP_MOVE_MASK); host_test_sched_migration covers refused moves, slow targets, termination during a move and load balancing with the kernel sources. A user thread computes on any CPU and returns to its home CPU for system calls. A CPU that stops answering is noticed after 5 seconds: moves that were not committed are taken back, and clean-up that needs it is repeated (host_test_sched_migration, *_smp_fault_headless). A CPU that dies is not recovered. QEMU only."
     }
   ]
 }

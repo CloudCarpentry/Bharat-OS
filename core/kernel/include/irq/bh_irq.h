@@ -44,6 +44,8 @@ void bh_irq_init_boot(void);
 void bh_irq_init_cpu_local(uint32_t cpu_id);
 
 kstatus_t bh_irq_register(uint32_t virq, bh_irq_handler_t handler, void* ctx, uint32_t flags, const char* name, void* dev_id, bh_irq_handle_t* out_handle);
+/* K_ERR_TIMEOUT means that the handler may still run on another CPU, so ctx must stay
+ * valid. Call it again; K_ERR_NOT_FOUND or K_ERR_BAD_STATE then means that it has ended. */
 kstatus_t bh_irq_unregister(bh_irq_handle_t handle, void* dev_id);
 kstatus_t bh_irq_dispatch(uint32_t virq);
 bool bh_irq_is_registered(uint32_t virq);

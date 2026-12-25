@@ -20,9 +20,9 @@ void riscv_hart_map_init(uint64_t boot_hart);
 
 /* Flush the TLB of every running hart and wait for it. The ASID is not used: the
  * kernel's mappings are global. */
-void riscv_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr);
-void riscv_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len);
-void riscv_tlb_flush_all_broadcast(uint16_t asid);
+kstatus_t riscv_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr);
+kstatus_t riscv_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len);
+kstatus_t riscv_tlb_flush_all_broadcast(uint16_t asid);
 #endif
 
 #endif /* BHARAT_RISCV_HART_SMP_H */

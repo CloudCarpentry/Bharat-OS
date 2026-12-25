@@ -12,6 +12,7 @@ add_library(k_sched OBJECT
     sched_rt.c
     sched_gp.c
     sched_migrate.c
+    sched_cpu_watch.c
     sched_pi.c
     sched_router.c
     sched_deg.c
@@ -23,6 +24,9 @@ add_library(k_sched OBJECT
 )
 
 target_sources(k_sched PRIVATE sched_test_support.c)
+if(BHARAT_SMP_FAULT_TEST)
+    target_sources(k_sched PRIVATE sched_fault_check.c)
+endif()
 
 target_include_directories(k_sched PRIVATE ../../include ${BHARAT_GENERATED_INCLUDE_DIR} ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include ${BHARAT_BOOT_INCLUDE_DIR})
 target_link_libraries(k_sched PRIVATE bharat_freestanding bharat_kernel_buildopts)

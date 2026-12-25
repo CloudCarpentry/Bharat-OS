@@ -116,10 +116,13 @@ smp:
     - core/arch/x86/x86_64/ap_trampoline.S
     - core/kernel/src/urpc/
     - core/kernel/src/ipc/fabric/
+    - core/kernel/src/sched/sched_cpu_watch.c
+    - core/kernel/src/sched/sched_fault_check.c
   contracts:
     - quality/contracts/boot/headless_boot_contract.yaml
   architecture:
     - docs/architecture/CONTRACTS.md
+    - docs/architecture/kernel/cpu-failure-handling.md
   skills:
     - bharat-os-smp-bringup
     - bharat-os-distributed-kernel
@@ -146,6 +149,7 @@ tlb:
     - bharat-os-memory-model
   tests:
     - host_test_tlb_shootdown
+    - host_test_x86_tlb_request
     - host_test_tlb_shootdown_contract
     - host_test_tlb_pending
     - host_test_tlb_transport

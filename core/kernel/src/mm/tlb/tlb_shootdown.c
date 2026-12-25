@@ -232,6 +232,13 @@ static void tlb_handle_failure(tlb_failure_policy_t policy, uint64_t aspace_id, 
     }
 }
 
+static void tlb_give_up(vm_aspace_t *aspace, tlb_failure_policy_t policy, uint32_t reqid) {
+    tlb_handle_failure(policy, aspace->object_id, reqid);
+    if (policy == TLB_FAIL_ISOLATE_ASPACE) {
+        aspace_mark_poisoned(aspace);
+    }
+}
+
 static tlb_failure_policy_t tlb_default_failure_policy(void) {
 #if defined(BHARAT_PROFILE_RTOS) || defined(BHARAT_PROFILE_SAFETY)
     return TLB_FAIL_ISOLATE_ASPACE;
@@ -242,10 +249,11 @@ static tlb_failure_policy_t tlb_default_failure_policy(void) {
 #endif
 }
 
-/* Uses the hardware's own broadcast if it has one. That needs no message, no
+/* Uses the hardware's own broadcast if it has one. That needs no message from here, no
  * acknowledgement and no list of CPUs, so it also covers kernel mappings, which
  * every CPU uses whatever address space it runs. */
-static bool tlb_flush_by_hardware(vm_aspace_t *aspace, uint64_t va, uint64_t len, uint32_t type)
+static bool tlb_flush_by_hardware(vm_aspace_t *aspace, uint64_t va, uint64_t len, uint32_t type,
+                                  tlb_failure_policy_t failure_policy, kstatus_t *status)
 {
     const hal_tlb_caps_t *caps = hal_tlb_caps();
     if (!caps || !caps->supports_broadcast_flush || !active_hal_tlb->flush_all_broadcast) {
@@ -255,11 +263,14 @@ static bool tlb_flush_by_hardware(vm_aspace_t *aspace, uint64_t va, uint64_t len
     uint16_t asid = (uint16_t)aspace->object_id;
     (void)aspace_next_tlb_generation(aspace);
     if (type == 0 && active_hal_tlb->flush_page_broadcast) {
-        active_hal_tlb->flush_page_broadcast(asid, va);
+        *status = active_hal_tlb->flush_page_broadcast(asid, va);
     } else if (type == 1 && active_hal_tlb->flush_range_broadcast) {
-        active_hal_tlb->flush_range_broadcast(asid, va, len);
+        *status = active_hal_tlb->flush_range_broadcast(asid, va, len);
     } else {
-        active_hal_tlb->flush_all_broadcast(asid);
+        *status = active_hal_tlb->flush_all_broadcast(asid);
+    }
+    if (*status != K_OK) {
+        tlb_give_up(aspace, failure_policy, 0U);
     }
     return true;
 }
@@ -274,7 +285,8 @@ kstatus_t vmm_send_tlb_invalidate_ex(vm_aspace_t *aspace,
     if (type == 0 && len > PAGE_SIZE) {
         type = 1; /* do not leave the rest of the range behind */
     }
-    if (tlb_flush_by_hardware(aspace, va, len, type)) return K_OK;
+    kstatus_t status = K_OK;
+    if (tlb_flush_by_hardware(aspace, va, len, type, failure_policy, &status)) return status;
     if (!aspace_is_valid_for_tlb(aspace)) return K_ERR_INVALID_ARG;
 
     uint32_t current_core = hal_cpu_get_id();
@@ -311,7 +323,6 @@ kstatus_t vmm_send_tlb_invalidate_ex(vm_aspace_t *aspace,
 
     uint64_t active_target_mask = target_mask;
     uint32_t retry_count = 0;
-    kstatus_t status = K_OK;
     bh_ktime_t start_ns = bh_ktime_now();
 
     #define BHARAT_TLB_MAX_RETRIES 3
@@ -415,10 +426,7 @@ kstatus_t vmm_send_tlb_invalidate_ex(vm_aspace_t *aspace,
     }
 
     if (status != K_OK) {
-        tlb_handle_failure(failure_policy, aspace->object_id, reqid);
-        if (failure_policy == TLB_FAIL_ISOLATE_ASPACE) {
-            aspace_mark_poisoned(aspace);
-        }
+        tlb_give_up(aspace, failure_policy, reqid);
     }
 
     tlb_pending_free(current_core, slot);
@@ -503,9 +511,10 @@ kstatus_t tlb_invalidate_all_ex(vm_aspace_t *aspace, uintptr_t va, size_t len, t
         default: type = 2; break;
     }
 
-    if (tlb_flush_by_hardware(aspace, va, len, type)) return K_OK;
+    kstatus_t status = K_OK;
+    if (tlb_flush_by_hardware(aspace, va, len, type, failure_policy, &status)) return status;
 
-    kstatus_t status = vmm_send_tlb_invalidate_ex(aspace, va, len, type, failure_policy);
+    status = vmm_send_tlb_invalidate_ex(aspace, va, len, type, failure_policy);
     if (status != K_OK) return status;
 
     int local_status = tlb_invalidate_local(aspace, va, len, kind);

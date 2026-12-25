@@ -17,7 +17,7 @@ version: 0.4
 
 ### Contract Status
 - **Implemented**: sharing and revoking between CPUs, in `core/kernel/src/cap/cap_remote.c`, for memory and endpoint capabilities.
-- **Validated**: on ARM64, x86_64 and RISC-V by the four-CPU boot check behind `SMP_CAP_MASK`, and by `host_test_capability_ownership`. ARM32 has one CPU and nothing to share with.
+- **Validated**: on ARM64, x86_64 and RISC-V by the four-CPU boot check behind `SMP_CAP_MASK`, and by `host_test_capability_ownership`. The `*_smp_fault_headless` targets stop a CPU while capabilities are shared with it, fetched from it and revoked.
 - **Mappings**: a revoke also removes the memory mappings and DMA mappings made through the capability, on every architecture. See section 6 for what is covered.
 - **Not implemented**: recovery from a crashed CPU.
 
@@ -97,11 +97,11 @@ A CSpace that is destroyed revokes its entries that other CPUs hold children of.
 
 | Failure Scenario | Resolution Behavior |
 | :--- | :--- |
-| **A CPU does not answer a delegation** | Delegation fails with `K_ERR_TIMEOUT`. A late installation is discarded. |
-| **A CPU does not answer a revoke** | The revoke fails with `K_ERR_TIMEOUT` and the root is quarantined. No slot is reused, and the CPU may still hold a live copy. The caller revokes again. |
+| **A CPU does not answer a delegation** | Delegation fails with `K_ERR_TIMEOUT`. The sender notes the request and repeats `DISCARD` until the CPU confirms that no entry made by it is left. |
+| **A CPU does not answer a revoke** | The revoke fails with `K_ERR_TIMEOUT` and the root is quarantined. No slot is reused, and that CPU may still hold a live copy. Copies on all CPUs that answer stop working at once. The caller revokes again. |
 | **An entry is pinned by an operation in progress** | It can no longer be looked up. The revoke waits 5 ms, then fails with `K_ERR_TIMEOUT` and may be repeated. |
 | **A mapping cannot be removed, or a CPU does not confirm the TLB invalidation** | The revoke fails and the root is quarantined. The mapping stays on record, and the next attempt continues with it. |
-| **A CPU crashes** | Not handled. Revokes that need its answer keep failing, so the objects stay allocated. |
+| **A CPU is silent for 5 seconds** | Requests to it fail without waiting. Nothing is taken from it: revokes that need its answer keep failing, so the objects stay allocated. See [When a CPU Does Not Answer](../cpu-failure-handling.md). |
 
 A CPU answers when it reschedules, on its tick outside kernel code, or while it waits for a reply itself. Kernel code that runs longer than 50 ms without yielding makes other CPUs time out.
 

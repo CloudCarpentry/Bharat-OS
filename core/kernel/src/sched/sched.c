@@ -178,6 +178,12 @@ static void sched_monitor_task(void) {
       }
 #endif
       sched_smp_check_run(core_id);
+#if defined(BHARAT_SMP_FAULT_TEST)
+      sched_fault_check_start(core_id);
+#endif
+      sched_finish_ended_processes();
+      cap_remote_retry();
+      sched_report_silence();
       sched_sleep(1000U);
     } else {
       bh_thread_yield(); /* nothing would end a sleep */
@@ -206,6 +212,8 @@ void sched_reset_core_runqueues(void) {
     rq->deferred_ticks = 0U;
     rq->irq_from_kernel = false;
     rq->tick_running = false;
+    rq->served = 0U;
+    memset(rq->watched, 0, sizeof(rq->watched));
     rq->user_ticks = 0U;
     rq->context_switches = 0U;
     rq->runnable_count = 0U;
@@ -452,6 +460,7 @@ int sched_start_local(uint32_t tick_hz) {
   sched_rq_t *rq = sched_local_rq();
   hal_irq_state_t irq_state = hal_irq_save_disable();
   int rc = hal_timer_tick_start(tick_hz);
+  rq->tick_hz = tick_hz;
   rq->tick_running = (rc == 0);
   hal_irq_restore(irq_state);
   return rc;
@@ -468,6 +477,7 @@ bh_process_t *process_create(const char *name) {
   sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
 
   slot->in_use = 1U;
+  slot->ended = false;
   slot->process.process_id = atomic64_fetch_and_add_ptr(&g_next_process_id, 1);
   slot->process.addr_space = mm_create_address_space();
   slot->process.main_thread = NULL;

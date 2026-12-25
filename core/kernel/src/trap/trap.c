@@ -127,7 +127,10 @@ int trap_dispatch(trap_frame_t *frame, const trap_info_t *info) {
       info->trap_class == TRAP_CLASS_TIMER || info->trap_class == TRAP_CLASS_IPI) {
     return trap_dispatch_class(frame, info);
   }
-  sched_begin_kernel_work();
+  if (sched_begin_kernel_work() != K_OK) {
+    /* The fault can only be handled at home, which does not answer */
+    return (int)thread_raise_fault(sched_current_thread(), THREAD_FAULT_SEGV);
+  }
   int rc = trap_dispatch_class(frame, info);
   sched_end_kernel_work();
   return rc;

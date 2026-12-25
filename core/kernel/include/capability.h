@@ -258,6 +258,7 @@ typedef struct __attribute__((aligned(16))) capability_entry_new {
 
     uint32_t remote_child_cores; /* CPUs that may hold a direct child */
     uint32_t remote_depth;       /* CPU boundaries between this entry and its root */
+    uint32_t install_request;    /* names the request of the parent's CPU that made it, or 0 */
 } capability_entry_new_t;
 
 typedef enum {
@@ -296,7 +297,13 @@ capability_table_t* cap_table_create(void);
   ensures \result == 0 || \result == -1 || \result == -2;
 */
 int cap_table_init_for_process(bh_process_t* proc);
-void cap_table_destroy(capability_table_t* table);
+/* Any failure leaves the table as it was, or partly emptied, and it may be tried again:
+ * another CPU has not confirmed that it stopped using what came from this table. */
+kstatus_t cap_table_destroy(capability_table_t* table);
+
+/* Asks again to remove what this CPU may have shared although it was told that it failed.
+ * Called by each CPU from time to time. */
+void cap_remote_retry(void);
 
 /*@
   requires table != \null;

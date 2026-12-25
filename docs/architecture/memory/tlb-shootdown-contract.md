@@ -32,10 +32,10 @@ ARM32 uses `TLBIMVAAIS` and `TLBIALLIS` the same way, but from the TLB operation
 The four-CPU boot check behind `SMP_TLB_MASK` replaces kernel pages from every CPU in turn and fails if any CPU still reads an old one. It does not cover user addresses, and QEMU does not model table walk caches, so the order in which emptied tables are freed rests on review.
 
 ## Broadcast by firmware or interrupt (RISC-V, x86_64)
-These set `supports_broadcast_flush` too, and give the same guarantee: the operation returns when every CPU has finished.
+These set `supports_broadcast_flush` too, and give the same guarantee: the operation returns `K_OK` only when every CPU has finished. After an error the caller keeps the memory and may repeat the flush. `hal_tlb_invalidate_all()`, which follows changes of kernel mappings that cannot be undone, panics instead.
 
 - **RISC-V** calls the firmware's remote fence (SBI RFENCE) for all harts. The machine-mode MPU build has no TLB.
-- **x86_64** asks the other CPUs with an interrupt and waits (`core/arch/x86/x86_64/smp.c`). A CPU answers from the interrupt, or from `arch_cpu_relax()` while it waits for something else with interrupts off. If one does not answer within 10 seconds the kernel panics, because that CPU may still use the old mapping. A CPU joins after the boot CPU releases it and flushes everything at that moment.
+- **x86_64** asks the other CPUs with an interrupt and waits (`core/arch/x86/x86_64/tlb_request.c`). A CPU answers from the interrupt, or from `arch_cpu_relax()` while it waits for something else with interrupts off. If one does not answer within 2 seconds the flush fails, because that CPU may still use the old mapping. Later flushes fail without waiting until that CPU has flushed everything, which it does when it next answers. A CPU joins after the boot CPU releases it and flushes everything at that moment.
 
 Every root copies the kernel's top-level entries. `prepare_kernel_root` fills them in once and they never change, so a later kernel mapping reaches all address spaces.
 

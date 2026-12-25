@@ -438,6 +438,12 @@ typedef struct sched_rq {
     uint64_t total_ticks;
     uint32_t deferred_ticks; /* ticks that interrupted kernel code */
     bool tick_running;
+    uint32_t tick_hz;
+    uint32_t served; /* times this CPU served its queues; see sched_cpu_is_silent() */
+    struct {
+        uint32_t served; /* last seen value of the other CPU's counter */
+        uint64_t tick;   /* when it was seen to change */
+    } watched[32]; /* one per CPU, written by the watching CPU */
     uint32_t user_ticks; /* ticks that interrupted a program on this CPU */
     bool irq_from_kernel;    /* origin of the interrupt being handled */
     uint64_t context_switches;
@@ -623,7 +629,11 @@ int sched_system_enable(void);
 
 // Create process and main thread
 bh_process_t* process_create(const char* name);
+/* Ends a process without threads, for good once this returns K_OK. If another CPU has not
+ * confirmed yet that it stopped using something of it, the process keeps its slot and
+ * memory, and sched_finish_ended_processes() tries again. */
 kstatus_t process_destroy(bh_process_t* process);
+void sched_finish_ended_processes(void);
 /* True if this CPU owns the process at that address and it still has that id. */
 bool process_is_here(const bh_process_t *process, uint64_t process_id);
 bh_thread_t* thread_create(bh_process_t* parent, void (*entry_point)(void));
@@ -658,14 +668,21 @@ void sched_note_irq_origin(bool from_kernel);
  * CPU that created it. A trap from the program therefore first takes the thread home,
  * and the return lets it go where its placement allows. Other threads are unaffected.
  */
-void sched_begin_kernel_work(void);
+/* Fails if the home CPU does not answer. The trap must then not be served. */
+kstatus_t sched_begin_kernel_work(void);
 void sched_end_kernel_work(void);
 /* Moves the calling program's thread to cpu, in the middle of its kernel work, to use
  * what that CPU owns. Meanwhile it must not touch what its home owns, such as its own
  * CSpace, nor hold a lock across the call. It ends the visit by visiting its home. A
  * thread that is terminated meanwhile first completes its kernel work, so that nothing
- * is left half done on another CPU. */
+ * is left half done on another CPU.
+ * Fails, on the CPU where it was, if cpu does not answer. The way home does not fail:
+ * the thread sleeps until its home answers, because it can do nothing without it. */
 kstatus_t sched_visit_cpu(uint32_t cpu);
+
+/* True if cpu has not served requests from other CPUs for some seconds. Do not start
+ * anything that needs it. It may still run, so what it owns or uses must not be reused. */
+bool sched_cpu_is_silent(uint32_t cpu);
 
 /* Restricts a program's thread to the CPUs in mask; a priority of 0 keeps the present
  * one. Call it on the thread's home CPU. */

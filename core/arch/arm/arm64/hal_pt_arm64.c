@@ -779,19 +779,22 @@ static void arm64_tlb_flush_all_remote(uint16_t target_core, uint16_t asid) {
     (void)asid;
 }
 
-static void arm64_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
+static kstatus_t arm64_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
     (void)asid;
     arm64_tlbi_page(vaddr);
+    return K_OK;
 }
 
-static void arm64_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len) {
+static kstatus_t arm64_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len) {
     (void)asid;
     arm64_tlb_flush_range(start, len);
+    return K_OK;
 }
 
-static void arm64_tlb_flush_all_broadcast(uint16_t asid) {
+static kstatus_t arm64_tlb_flush_all_broadcast(uint16_t asid) {
     (void)asid;
     arm64_tlbi_all();
+    return K_OK;
 }
 
 hal_tlb_ops_t arm64_hal_tlb_ops = {

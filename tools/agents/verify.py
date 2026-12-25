@@ -68,6 +68,11 @@ SMP_TARGETS = [
     ("ARM32 MMU-Lite", "delivery/targets/qemu/arm32_mmu_lite_smp_headless.yaml", "qemu-system-arm"),
     ("ARM32 MPU", "delivery/targets/qemu/arm32_rtos_mpu_smp_headless.yaml", "qemu-system-arm"),
     ("RISC-V 32 MPU", "delivery/targets/qemu/riscv32_rtos_mpu_smp_headless.yaml", "qemu-system-riscv32"),
+    # One CPU stops on purpose
+    ("x86_64 MMU, stopped CPU", "delivery/targets/qemu/x86_64_desktop_smp_fault_headless.yaml", "qemu-system-x86_64"),
+    ("RISC-V 64 MMU, stopped CPU", "delivery/targets/qemu/riscv64_desktop_smp_fault_headless.yaml", "qemu-system-riscv64"),
+    ("ARM64 MMU-Lite, stopped CPU", "delivery/targets/qemu/arm64_rtos_mmu_lite_smp_fault_headless.yaml", "qemu-system-aarch64"),
+    ("RISC-V 32 MPU, stopped CPU", "delivery/targets/qemu/riscv32_rtos_mpu_smp_fault_headless.yaml", "qemu-system-riscv32"),
 ]
 
 # Paths whose code runs on, or talks to, a second CPU.

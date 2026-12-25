@@ -5,6 +5,8 @@
 #include "console/console_discovery.h"
 #include "console/console_policy.h"
 #include "console_format.h"
+#include "arch/cpu_relax.h"
+#include "lock_watch.h"
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -13,8 +15,11 @@ console_global_state_t g_console_state;
 static volatile uint32_t console_lock = 0;
 
 static void spin_lock(volatile uint32_t* lock) {
+    uint32_t polls = 0U;
+    uint64_t since = 0U;
     while (__atomic_test_and_set(lock, __ATOMIC_ACQUIRE)) {
-        while (__atomic_load_n(lock, __ATOMIC_RELAXED));
+        bh_lock_waited(&polls, &since);
+        arch_cpu_relax(); /* on x86 it also answers TLB requests */
     }
 }
 

@@ -24,6 +24,7 @@ Provide a rigorous, automated-first architectural and security review before any
 - [ ] Are any raw pointers, function pointers, or `long`/`size_t` fields crossing IPC/wire boundaries? (Reject if yes!)
 - [ ] Do deadlines use monotonic HAL time (`bh_ktime_now()`)?
 - [ ] **Are there any unbounded spin loops or spin-counter loops?** (e.g. `for (int i=0; i<timeout_loops; i++) arch_cpu_relax();` is strictly illegal).
+- [ ] **After a timeout, can the other CPU still do what was asked?** The change must keep a record until that is confirmed, or make the late result harmless. No memory, slot or identifier may be reused before.
 - [ ] Are locks released before waiting for remote ACKs/replies?
 - [ ] Is destruction mediated by a terminal lifecycle state (e.g. `DYING`) that rejects new operations?
 

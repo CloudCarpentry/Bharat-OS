@@ -10,3 +10,5 @@ targets:
   - delivery/targets/qemu/arm64_desktop_smp_headless.yaml
   - delivery/targets/qemu/riscv32_mmu_lite_smp_headless.yaml
   - delivery/targets/qemu/arm32_rtos_mpu_smp_headless.yaml
+  - delivery/targets/qemu/x86_64_desktop_smp_fault_headless.yaml
+  - delivery/targets/qemu/riscv32_rtos_mpu_smp_fault_headless.yaml

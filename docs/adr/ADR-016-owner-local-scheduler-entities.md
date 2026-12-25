@@ -103,7 +103,10 @@ Command identity is verified via `(origin_cpu, slot, generation)` and additional
 ## Implementation Notes
 
 *   The source keeps the answer to each phase until the next phase has been sent. A full ring or an empty command pool therefore delays a move and does not fail it.
-*   A completion cell cannot lose an answer, so after a timeout the source keeps the slot and waits. It does not send `QUERY_STATE`. A target CPU that stops for good is not handled.
+*   A completion cell cannot lose an answer, so after a timeout the source keeps the slot and waits. It does not send `QUERY_STATE`: the retained cell gives the same answer as soon as the target can give one.
+*   If the target has served nothing for 5 seconds (`sched_cpu_is_silent()`), the source gives the move up, but only before OWNER_COMMIT. It raises the epoch and takes the thread back. This is safe because the target runs nothing before ACTIVATE. The command stays, and a late answer makes the target free its reservation (ROLLBACK). The same happens if the home CPU is silent before the commit was sent.
+*   After OWNER_COMMIT the thread belongs to the target, whatever its state. The source does not commit it back, as section 8 would allow, because it cannot know whether the thread already runs. It keeps its entity and the command until the answer comes.
+*   A thread that may only run on the silent CPU, or is on its way home from a visit, waits for that CPU. See [When a CPU Does Not Answer](../architecture/kernel/cpu-failure-handling.md).
 *   The source freezes a thread only when it is ready and not running. A sleeping thread moves after it wakes.
 *   A thread terminated between FREEZE and ACTIVATE is ended by the target on arrival.
 *   A program's thread may run on any CPU, but only the CPU that created its CSpace may use or change it. Every trap from the program therefore first moves the thread home (`sched_begin_kernel_work()`), and the return lets it go where its placement allows (`sched_end_kernel_work()`). Only a thread that an interrupt stopped in the program can be moved away. If it enters the kernel while a move is being reserved, the move is cancelled.
@@ -133,6 +136,7 @@ The new architecture is fully verified by:
 *   `SMP_MOVE_MASK` in every four-CPU target: Threads move through four CPUs at the same time.
 *   `SMP_USER_MASK` in every four-CPU target: Each CPU was interrupted while it ran a program. `USER_INIT: ALL_CPUS_OK` or `RT_PROGRAMS: ON_ALL_CPUS` shows that the program kept its registers and memory, and in the second case that it was ended away from home.
 *   `USER_INIT: PROGRAM_ON_ANOTHER_CPU`, `PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU` and `RT_PROGRAMS: AT_HOME_ON_ALL_CPUS`: Programs were created on other CPUs, and made their system calls and IPC there. The first covers MMU-Lite, the second MMU, the third MPU and the static MMU-Lite runtime.
+*   `*_smp_fault_headless`: One of four CPUs stops while threads move to and from it. The others take back what had not been committed.
 *   `test_sched_remote_lost_ack`: Verification of reserve/freeze/stage/commit/activate stages and deterministic lost ACK reconciliation.
 *   `test_sched_remote_ownership`: Verifies absolute owner-local scheduling confinement.
 *   `test_sched_remote_cmd` & `test_sched_remote_completion`: Verifies reliable, slot-designated completion cell delivery.

@@ -39,9 +39,11 @@ typedef struct hal_tlb_ops {
     void (*flush_page_remote)(uint16_t target_core, uint16_t asid, virt_addr_t vaddr);
     void (*flush_range_remote)(uint16_t target_core, uint16_t asid, virt_addr_t start, size_t len);
     void (*flush_all_remote)(uint16_t target_core, uint16_t asid);
-    void (*flush_page_broadcast)(uint16_t asid, virt_addr_t vaddr);
-    void (*flush_range_broadcast)(uint16_t asid, virt_addr_t start, size_t len);
-    void (*flush_all_broadcast)(uint16_t asid);
+    /* Return K_OK only when no CPU can use the old translations any more. After an error
+     * the memory behind them must stay as it is until a repeated call succeeds. */
+    kstatus_t (*flush_page_broadcast)(uint16_t asid, virt_addr_t vaddr);
+    kstatus_t (*flush_range_broadcast)(uint16_t asid, virt_addr_t start, size_t len);
+    kstatus_t (*flush_all_broadcast)(uint16_t asid);
 } hal_tlb_ops_t;
 
 extern hal_tlb_ops_t *active_hal_tlb;

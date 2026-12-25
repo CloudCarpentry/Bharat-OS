@@ -99,27 +99,29 @@ int hal_boot_start_cpu(uint32_t cpu_id, uint64_t entry_point) {
 }
 
 #if !defined(BHARAT_RISCV_PRIV_MODE_M)
-static void flush_all_harts(uintptr_t start, uintptr_t size) {
+/* The firmware interrupts the other CPUs itself, also while their kernel has interrupts off. */
+static kstatus_t flush_all_harts(uintptr_t start, uintptr_t size) {
     atomic_thread_fence(memory_order_seq_cst); /* the page table change comes first */
     if (sbi_remote_sfence_vma_all_harts(start, size) != 0) {
-        kernel_panic("the firmware refused to flush the TLB of the other CPUs");
+        return K_ERR_TIMEOUT;
     }
     __asm__ volatile("sfence.vma" ::: "memory");
+    return K_OK;
 }
 
-void riscv_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
+kstatus_t riscv_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
     (void)asid;
-    flush_all_harts((uintptr_t)vaddr, PAGE_SIZE);
+    return flush_all_harts((uintptr_t)vaddr, PAGE_SIZE);
 }
 
-void riscv_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len) {
+kstatus_t riscv_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len) {
     (void)asid;
-    flush_all_harts((uintptr_t)start, len);
+    return flush_all_harts((uintptr_t)start, len);
 }
 
-void riscv_tlb_flush_all_broadcast(uint16_t asid) {
+kstatus_t riscv_tlb_flush_all_broadcast(uint16_t asid) {
     (void)asid;
-    flush_all_harts(0U, UINTPTR_MAX);
+    return flush_all_harts(0U, UINTPTR_MAX);
 }
 #endif
 

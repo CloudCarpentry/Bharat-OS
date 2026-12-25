@@ -17,6 +17,7 @@
 #ifndef __ASSEMBLER__
 #include <stdbool.h>
 #include <stdint.h>
+#include "hal/hal_tlb.h"
 
 /* Finds the CPUs in the firmware's ACPI tables and numbers them; the boot CPU is
  * CPU 0. Without tables only the boot CPU is known. */
@@ -28,8 +29,14 @@ void x86_cpu_tables_init(uint32_t cpu_id);
 /* Answers a TLB flush that another CPU is waiting for, if there is one. */
 void x86_tlb_serve_request(void);
 
-/* Flushes the range from the TLB of every running CPU and returns when done. */
-void x86_tlb_flush_all_cpus(uint64_t start, uint64_t len);
+/* Flushes the range from the TLB of every running CPU and returns when done, or an error
+ * if a CPU did not answer in time and may still use the old translations. */
+kstatus_t x86_tlb_flush_all_cpus(uint64_t start, uint64_t len);
+
+/* From now on this CPU answers such requests. */
+void x86_tlb_join_requests(void);
+
+void x86_tlb_flush_here(uint64_t start, uint64_t len);
 
 /* The local APIC, busy-waiting on the calibrated time stamp counter. */
 uint32_t x86_apic_id(void);

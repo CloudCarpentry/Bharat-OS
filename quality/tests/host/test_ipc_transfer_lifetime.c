@@ -45,6 +45,7 @@ void kfree(void *allocation) {
         free(allocation);
 }
 uint32_t hal_cpu_get_id(void) { return test_core; }
+bool sched_cpu_is_silent(uint32_t cpu) { (void)cpu; return false; }
 hal_irq_state_t hal_irq_save_disable(void) { return 0U; }
 void hal_irq_restore(hal_irq_state_t state) { (void)state; }
 void arch_cpu_relax(void) { ++test_ticks; }
