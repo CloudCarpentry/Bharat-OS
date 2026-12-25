@@ -224,7 +224,8 @@ void hal_init(void) {
 }
 
 void hal_tlb_flush(unsigned long long vaddr) {
-  __asm__ volatile("tlbi vae1is, %0\n\tdsb sy\n\tisb" ::"r"(vaddr >> 12)
+  __asm__ volatile("dsb ishst\n\ttlbi vaae1is, %0\n\tdsb ish\n\tisb"
+                   ::"r"((vaddr >> 12) & ((1ULL << 44) - 1U))
                    : "memory");
 }
 

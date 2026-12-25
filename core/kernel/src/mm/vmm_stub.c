@@ -7,6 +7,7 @@
 #include "mm/vm_space.h"
 #include "mm/pt_cache.h"
 #include "mm/tlb.h"
+#include "mm/tlb_smp_check.h"
 
 /* Global fallback structures for non-VM / flat memory builds */
 address_space_t kernel_space = {0};
@@ -35,6 +36,12 @@ void tlb_shootdown(vm_aspace_t *as, uint64_t vaddr) {
 }
 
 void hal_tlb_invalidate_all(void) {
+}
+
+bool tlb_smp_check_run(uint32_t core, uint32_t online) {
+    (void)core;
+    (void)online;
+    return true; /* no page translations to go stale */
 }
 
 kstatus_t vmm_send_tlb_invalidate_ex(vm_aspace_t *aspace, uintptr_t va, size_t len, tlb_inv_kind_t type, tlb_failure_policy_t policy) {

@@ -4,6 +4,9 @@
 #include "../../../../include/panic.h"
 #include "console/console_core.h"
 #include "../../../../include/mm/tlb_internal.h"
+#include "../../../../include/hal/hal_mpa.h"
+
+extern phys_addr_t vmm_get_kernel_root(void);
 
 void mm_switch_active_aspace(uint32_t core_id, address_space_t *prev_as, address_space_t *next_as) {
     if (core_id >= MAX_CPUS) return;
@@ -21,10 +24,8 @@ void mm_switch_active_aspace(uint32_t core_id, address_space_t *prev_as, address
         return;
     }
 
-    if (prev_as) {
-        aspace_deactivate_on_cpu(prev_as, core_id);
-    }
-
+    /* A CPU is in the active mask for as long as its hardware may use the tables:
+     * from before the new root is loaded until after the old one is gone. */
     if (next_as) {
         g_cpu_locals[core_id].current_as = next_as;
         g_cpu_locals[core_id].current_as_id = next_as->object_id;
@@ -42,6 +43,15 @@ void mm_switch_active_aspace(uint32_t core_id, address_space_t *prev_as, address
         if (prot_domain_activate(next_as->prot_domain) != K_OK) {
             kernel_panic("mm_switch_active_aspace: MPU/PMP protection activation failed");
         }
+    } else if (!next_as && prev_as->root_pt && active_mem_protect &&
+               active_mem_protect->cpu_ops.set_root) {
+        /* A kernel thread can run while prev_as is destroyed and its tables are
+         * freed, so it must not keep running on them. */
+        active_mem_protect->cpu_ops.set_root(vmm_get_kernel_root());
+    }
+
+    if (prev_as) {
+        aspace_deactivate_on_cpu(prev_as, core_id);
     }
 }
 

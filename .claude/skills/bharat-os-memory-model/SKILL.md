@@ -39,6 +39,7 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
 6. **Address Space Lifecycle**:
    - Modifying an address space requires holding that aspace's lock.
    - Never hold an address space lock during cross-core operations (e.g. TLB shootdown). Release or stage the invalidation mask before waiting.
+   - Order an unmap as: clear the entry, invalidate on every CPU, then free the page or table. If the invalidation fails, keep the memory. See `docs/architecture/memory/tlb-shootdown-contract.md`.
 
 ## Verification Checklist
 

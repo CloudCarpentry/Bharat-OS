@@ -246,12 +246,39 @@ static tlb_failure_policy_t tlb_default_failure_policy(void) {
 #endif
 }
 
+/* Uses the hardware's own broadcast if it has one. That needs no message, no
+ * acknowledgement and no list of CPUs, so it also covers kernel mappings, which
+ * every CPU uses whatever address space it runs. */
+static bool tlb_flush_by_hardware(vm_aspace_t *aspace, uint64_t va, uint64_t len, uint32_t type)
+{
+    const hal_tlb_caps_t *caps = hal_tlb_caps();
+    if (!caps || !caps->supports_broadcast_flush || !active_hal_tlb->flush_all_broadcast) {
+        return false;
+    }
+
+    uint16_t asid = (uint16_t)aspace->object_id;
+    (void)aspace_next_tlb_generation(aspace);
+    if (type == 0 && active_hal_tlb->flush_page_broadcast) {
+        active_hal_tlb->flush_page_broadcast(asid, va);
+    } else if (type == 1 && active_hal_tlb->flush_range_broadcast) {
+        active_hal_tlb->flush_range_broadcast(asid, va, len);
+    } else {
+        active_hal_tlb->flush_all_broadcast(asid);
+    }
+    return true;
+}
+
 kstatus_t vmm_send_tlb_invalidate_ex(vm_aspace_t *aspace,
                                 uint64_t va,
                                 uint64_t len,
                                 uint32_t type,
                                 tlb_failure_policy_t failure_policy)
 {
+    if (!aspace) return K_ERR_INVALID_ARG;
+    if (type == 0 && len > PAGE_SIZE) {
+        type = 1; /* do not leave the rest of the range behind */
+    }
+    if (tlb_flush_by_hardware(aspace, va, len, type)) return K_OK;
     if (!aspace_is_valid_for_tlb(aspace)) return K_ERR_INVALID_ARG;
 
     uint32_t current_core = hal_cpu_get_id();
@@ -469,6 +496,9 @@ int tlb_invalidate_remote(vm_aspace_t *aspace, uintptr_t va, size_t len, tlb_inv
 
 kstatus_t tlb_invalidate_all_ex(vm_aspace_t *aspace, uintptr_t va, size_t len, tlb_inv_kind_t kind, tlb_failure_policy_t failure_policy) {
     if (!aspace || !active_hal_tlb) return K_ERR_INVALID_ARG;
+    if (kind == TLB_INV_PAGE && len > PAGE_SIZE) {
+        kind = TLB_INV_RANGE; /* do not leave the rest of the range behind */
+    }
 
     uint32_t type;
     switch(kind) {
@@ -476,6 +506,8 @@ kstatus_t tlb_invalidate_all_ex(vm_aspace_t *aspace, uintptr_t va, size_t len, t
         case TLB_INV_RANGE: type = 1; break;
         default: type = 2; break;
     }
+
+    if (tlb_flush_by_hardware(aspace, va, len, type)) return K_OK;
 
     kstatus_t status = vmm_send_tlb_invalidate_ex(aspace, va, len, type, failure_policy);
     if (status != K_OK) return status;

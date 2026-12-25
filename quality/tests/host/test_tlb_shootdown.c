@@ -38,6 +38,30 @@ static void mock_flush_range_local(virt_addr_t start, size_t len) { (void)start;
 static void mock_flush_all_local(void) { g_local_all_flushes++; }
 static void mock_flush_asid_local(uint16_t asid) { (void)asid; g_local_asid_flushes++; }
 
+static hal_tlb_caps_t g_mock_caps = {
+    .supports_page_flush = 1,
+    .supports_range_flush = 1,
+    .supports_aspace_flush = 1,
+    .supports_all_flush = 1
+};
+
+static int g_broadcast_pages, g_broadcast_ranges, g_broadcast_alls;
+static virt_addr_t g_broadcast_start;
+static size_t g_broadcast_len;
+
+static void mock_flush_page_broadcast(uint16_t asid, virt_addr_t va) {
+    (void)asid;
+    g_broadcast_start = va;
+    g_broadcast_pages++;
+}
+static void mock_flush_range_broadcast(uint16_t asid, virt_addr_t va, size_t len) {
+    (void)asid;
+    g_broadcast_start = va;
+    g_broadcast_len = len;
+    g_broadcast_ranges++;
+}
+static void mock_flush_all_broadcast(uint16_t asid) { (void)asid; g_broadcast_alls++; }
+
 static uint32_t g_current_cpu_id = 0;
 
 uint32_t hal_cpu_get_id(void) {
@@ -85,13 +109,7 @@ arch_caps_t arch_get_caps(void) {
 }
 
 const hal_tlb_caps_t *hal_tlb_caps(void) {
-    static hal_tlb_caps_t c = {
-        .supports_page_flush = 1,
-        .supports_range_flush = 1,
-        .supports_aspace_flush = 1,
-        .supports_all_flush = 1
-    };
-    return &c;
+    return &g_mock_caps;
 }
 
 void console_log(int level, const char* fmt, ...) { (void)level; (void)fmt; }
@@ -225,10 +243,98 @@ void test_tlb_shootdown_range_and_aspace() {
     printf("test_tlb_shootdown_range_and_aspace PASSED\n");
 }
 
+static void use_broadcast_hardware(void) {
+    setup_test();
+    g_mock_caps.supports_broadcast_flush = 1;
+    mock_ops.flush_page_broadcast = mock_flush_page_broadcast;
+    mock_ops.flush_range_broadcast = mock_flush_range_broadcast;
+    mock_ops.flush_all_broadcast = mock_flush_all_broadcast;
+    g_broadcast_pages = g_broadcast_ranges = g_broadcast_alls = 0;
+}
+
+static void assert_no_messages(void) {
+    for (int i = 0; i < 64; i++) {
+        assert(g_mm_mailboxes[i].req_seq == 0);
+    }
+}
+
+/* Kernel mappings belong to no active mask, yet every CPU uses them. */
+void test_tlb_broadcast_needs_no_active_mask() {
+    use_broadcast_hardware();
+    address_space_t as = {0};
+    as.object_id = 4;
+
+    assert(tlb_invalidate_all(&as, 0x5000, 4096, TLB_INV_PAGE) == 0);
+    assert(g_broadcast_pages == 1 && g_broadcast_start == 0x5000);
+    assert(as.tlb_gen == 1);
+
+    assert(tlb_invalidate_all(&as, 0, 0, TLB_INV_ASPACE) == 0);
+    assert(g_broadcast_alls == 1);
+
+    hal_tlb_invalidate_all();
+    assert(g_broadcast_alls == 2);
+    printf("test_tlb_broadcast_needs_no_active_mask PASSED\n");
+}
+
+void test_tlb_broadcast_replaces_messages() {
+    use_broadcast_hardware();
+    address_space_t as = {0};
+    as.object_id = 5;
+    as.active_mask = 0xF;
+
+    assert(tlb_invalidate_all(&as, 0x6000, 8192, TLB_INV_RANGE) == 0);
+    assert(g_broadcast_ranges == 1);
+    assert(tlb_invalidate_remote(&as, 0x6000, 8192, TLB_INV_RANGE) == 0);
+    assert(g_broadcast_ranges == 2);
+    assert_no_messages();
+    printf("test_tlb_broadcast_replaces_messages PASSED\n");
+}
+
+/* A page request with a longer length must cover all of it. */
+void test_tlb_long_page_request_covers_range() {
+    use_broadcast_hardware();
+    address_space_t as = {0};
+    as.object_id = 6;
+
+    assert(tlb_invalidate_all(&as, 0x7000, 3 * 4096, TLB_INV_PAGE) == 0);
+    assert(g_broadcast_pages == 0 && g_broadcast_ranges == 1);
+    assert(g_broadcast_start == 0x7000 && g_broadcast_len == 3 * 4096);
+
+    setup_test();
+    g_mock_caps.supports_broadcast_flush = 0;
+    as.active_mask = 1ULL << 0;
+    g_cpu_locals[0].current_as_id = 6;
+    assert(tlb_invalidate_all(&as, 0x7000, 3 * 4096, TLB_INV_PAGE) == 0);
+    assert(g_local_page_flushes == 0 && g_local_range_flushes == 1);
+    printf("test_tlb_long_page_request_covers_range PASSED\n");
+}
+
+/* A CPU acknowledges after these, so they may never skip the flush. */
+void test_tlb_missing_operation_flushes_everything() {
+    setup_test();
+    g_mock_caps.supports_broadcast_flush = 0;
+    mock_ops.flush_page_local = NULL;
+    mock_ops.flush_range_local = NULL;
+    mock_ops.flush_asid_local = NULL;
+
+    hal_tlb_invalidate_local_page(0x1000);
+    hal_tlb_invalidate_local_range(0x1000, 8192);
+    hal_tlb_invalidate_local_aspace(7);
+    assert(g_local_all_flushes == 3);
+
+    hal_tlb_invalidate_all(); /* no user address space is running anywhere */
+    assert(g_local_all_flushes == 4);
+    printf("test_tlb_missing_operation_flushes_everything PASSED\n");
+}
+
 int main() {
     test_tlb_shootdown_page_local_only();
     test_tlb_shootdown_page_remote();
     test_tlb_shootdown_range_and_aspace();
+    test_tlb_broadcast_needs_no_active_mask();
+    test_tlb_broadcast_replaces_messages();
+    test_tlb_long_page_request_covers_range();
+    test_tlb_missing_operation_flushes_everything();
     printf("All TLB shootdown tests passed.\n");
     return 0;
 }

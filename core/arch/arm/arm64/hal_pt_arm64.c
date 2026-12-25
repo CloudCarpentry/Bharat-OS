@@ -79,6 +79,45 @@ static inline void arm64_pt_zero_table(void *tbl, size_t sz) {
     hal_memset(tbl, 0, sz, BH_MEMCTX_F_DEFAULT);
 }
 
+/* Above this many pages one full invalidation is cheaper than one per page. */
+#define ARM64_TLBI_MAX_PAGES 64U
+
+/*
+ * Every invalidation below reaches all CPUs: the "is" forms are broadcast by the
+ * hardware and "dsb ish" waits until each CPU has finished, so no interrupt or
+ * message is needed. The first barrier makes the table update visible to the
+ * other CPUs' table walkers before the old translation is dropped.
+ */
+static void arm64_tlbi_page(virt_addr_t vaddr) {
+    /* Bits 43:0 carry the page number. The rest are an ASID, unused by the "all
+     * ASIDs" form, and a table level hint that must be zero. */
+    uint64_t arg = (vaddr >> 12) & ((1ULL << 44) - 1U);
+    asm volatile(
+        "dsb ishst\n"
+        "tlbi vaae1is, %0\n"
+        "dsb ish\n"
+        "isb\n"
+        :: "r"(arg) : "memory"
+    );
+}
+
+static void arm64_tlbi_all(void) {
+    asm volatile(
+        "dsb ishst\n"
+        "tlbi vmalle1is\n"
+        "dsb ish\n"
+        "isb\n"
+        ::: "memory"
+    );
+}
+
+/* Other CPUs may walk the tables at any time, so a new table must be filled in
+ * before it can be reached. */
+static void arm64_pt_publish(pte_raw_t *entry, pte_raw_t value) {
+    asm volatile("dmb ishst" ::: "memory");
+    __atomic_store_n(entry, value, __ATOMIC_RELAXED);
+}
+
 static phys_addr_t arm64_pt_split_block(uint64_t block, uint64_t child_size,
                                         bool child_is_page) {
     phys_addr_t child_pa = mm_alloc_page(NUMA_NODE_ANY);
@@ -101,8 +140,10 @@ static phys_addr_t arm64_pt_split_block(uint64_t block, uint64_t child_size,
     return child_pa;
 }
 
+/* Keeps the upper bits: they select the kernel half and are part of the address
+ * that a TLB invalidation names. */
 static virt_addr_t align_down(virt_addr_t value) {
-    return value & ARM64_PAGE_MASK;
+    return value & ~(virt_addr_t)(PAGE_SIZE - 1U);
 }
 
 static bool table_empty(pt_t* table) {
@@ -304,7 +345,7 @@ static int arm64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t p
     if (root_pt == 0U || paddr == 0U) return -1;
 
     virt_addr_t aligned_vaddr = align_down(vaddr);
-    phys_addr_t aligned_paddr = (phys_addr_t)align_down((virt_addr_t)paddr);
+    phys_addr_t aligned_paddr = paddr & ARM64_PAGE_MASK;
 
     /* Canonical VA check for 48-bit address space.
      * Bits [63:48] must all be 0 (user/lower) or all be 1 (kernel/upper).
@@ -330,7 +371,7 @@ static int arm64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t p
         if (!new_pud) return -2;
         pt_t* pud_ptr = (pt_t*)physmap_phys_to_virt(new_pud);
         arm64_pt_zero_table(pud_ptr, sizeof(*pud_ptr));
-        pgd->entries[pgd_idx] = new_pud | table_flags;
+        arm64_pt_publish(&pgd->entries[pgd_idx], new_pud | table_flags);
     }
 
     pt_t* pud = (pt_t*)physmap_phys_to_virt(pgd->entries[pgd_idx] & ARM64_PAGE_MASK);
@@ -339,12 +380,15 @@ static int arm64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t p
         if (!new_pmd) return -2;
         pt_t* pmd_ptr = (pt_t*)physmap_phys_to_virt(new_pmd);
         arm64_pt_zero_table(pmd_ptr, sizeof(*pmd_ptr));
-        pud->entries[pud_idx] = new_pmd | table_flags;
+        arm64_pt_publish(&pud->entries[pud_idx], new_pmd | table_flags);
     } else if ((pud->entries[pud_idx] & ARM64_PT_TABLE) == 0U) {
         phys_addr_t new_pmd = arm64_pt_split_block(
             pud->entries[pud_idx], ARM64_PMD_BLOCK_SIZE, false);
         if (new_pmd == 0U) return -2;
-        pud->entries[pud_idx] = new_pmd | table_flags;
+        /* The kernel may be running from this block, so it cannot be unmapped
+         * first. The new table translates every address as before. */
+        arm64_pt_publish(&pud->entries[pud_idx], new_pmd | table_flags);
+        arm64_tlbi_all();
     }
 
     pt_t* pmd = (pt_t*)physmap_phys_to_virt(pud->entries[pud_idx] & ARM64_PAGE_MASK);
@@ -353,18 +397,26 @@ static int arm64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t p
         if (!new_pte) return -2;
         pt_t* pte_ptr = (pt_t*)physmap_phys_to_virt(new_pte);
         arm64_pt_zero_table(pte_ptr, sizeof(*pte_ptr));
-        pmd->entries[pmd_idx] = new_pte | table_flags;
+        arm64_pt_publish(&pmd->entries[pmd_idx], new_pte | table_flags);
     } else if ((pmd->entries[pmd_idx] & ARM64_PT_TABLE) == 0U) {
         phys_addr_t new_pte = arm64_pt_split_block(
             pmd->entries[pmd_idx], 4096U, true);
         if (new_pte == 0U) return -2;
-        pmd->entries[pmd_idx] = new_pte | table_flags;
+        arm64_pt_publish(&pmd->entries[pmd_idx], new_pte | table_flags);
+        arm64_tlbi_all();
     }
 
     pt_t* pte = (pt_t*)physmap_phys_to_virt(pmd->entries[pmd_idx] & ARM64_PAGE_MASK);
 
-    uint64_t pte_flags = flags_to_arm64(flags);
-    pte->entries[pte_idx] = aligned_paddr | pte_flags;
+    pte_raw_t new_entry = aligned_paddr | flags_to_arm64(flags);
+    pte_raw_t old_entry = pte->entries[pte_idx];
+    if ((old_entry & ARM64_PT_VALID) != 0U && old_entry != new_entry) {
+        /* Two CPUs must never hold different translations for one address. */
+        arm64_pt_publish(&pte->entries[pte_idx], 0U);
+        arm64_tlbi_page(aligned_vaddr);
+    }
+    arm64_pt_publish(&pte->entries[pte_idx], new_entry);
+    asm volatile("dsb ishst\n isb" ::: "memory");
 
     return 0;
 }
@@ -393,20 +445,28 @@ static int arm64_pt_unmap_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
         *unmapped_paddr = pte->entries[pte_idx] & ARM64_PAGE_MASK;
     }
 
-    // Break-before-make remap path requires clearing the entry, then invalidating TLB
-    pte->entries[pte_idx] = 0;
+    phys_addr_t empty_tables[3];
+    uint32_t empty_count = 0U;
 
+    arm64_pt_publish(&pte->entries[pte_idx], 0U);
     if (table_empty(pte)) {
-        mm_free_page(pmd->entries[pmd_idx] & ARM64_PAGE_MASK);
-        pmd->entries[pmd_idx] = 0;
+        empty_tables[empty_count++] = pmd->entries[pmd_idx] & ARM64_PAGE_MASK;
+        arm64_pt_publish(&pmd->entries[pmd_idx], 0U);
         if (table_empty(pmd)) {
-            mm_free_page(pud->entries[pud_idx] & ARM64_PAGE_MASK);
-            pud->entries[pud_idx] = 0;
+            empty_tables[empty_count++] = pud->entries[pud_idx] & ARM64_PAGE_MASK;
+            arm64_pt_publish(&pud->entries[pud_idx], 0U);
             if (table_empty(pud)) {
-                mm_free_page(pgd->entries[pgd_idx] & ARM64_PAGE_MASK);
-                pgd->entries[pgd_idx] = 0;
+                empty_tables[empty_count++] = pgd->entries[pgd_idx] & ARM64_PAGE_MASK;
+                arm64_pt_publish(&pgd->entries[pgd_idx], 0U);
             }
         }
+    }
+
+    /* No CPU can reach the page or the unlinked tables once this returns. Only
+     * then may the tables be freed, or the caller free the page. */
+    arm64_tlbi_page(aligned_vaddr);
+    while (empty_count > 0U) {
+        mm_free_page(empty_tables[--empty_count]);
     }
 
     return 0;
@@ -435,11 +495,10 @@ static int arm64_pt_protect_4k(phys_addr_t root_pt, virt_addr_t vaddr, uint32_t 
     uint64_t paddr = pte->entries[pte_idx] & ARM64_PAGE_MASK;
     uint64_t pte_flags = flags_to_arm64(new_flags);
 
-    // Break-before-make remap path
-    pte->entries[pte_idx] = 0;
-    if (active_hal_tlb) active_hal_tlb->flush_page_local(aligned_vaddr); // Requires local flush
-
-    pte->entries[pte_idx] = paddr | pte_flags;
+    arm64_pt_publish(&pte->entries[pte_idx], 0U);
+    arm64_tlbi_page(aligned_vaddr);
+    arm64_pt_publish(&pte->entries[pte_idx], paddr | pte_flags);
+    asm volatile("dsb ishst\n isb" ::: "memory");
 
     return 0;
 }
@@ -684,37 +743,35 @@ static const hal_tlb_caps_t arm64_tlb_caps = {
     .supports_lazy_generation_model = false,
 };
 
-static void arm64_tlb_flush_page_local(virt_addr_t vaddr) {
-    asm volatile(
-        "tlbi vale1is, %0\n"
-        "dsb ish\n"
-        "isb\n"
-        :: "r"(vaddr >> 12)
-    );
+static void arm64_tlb_flush_range(virt_addr_t start, size_t len) {
+    if (len == 0U) {
+        return;
+    }
+    if (len > ARM64_TLBI_MAX_PAGES * PAGE_SIZE) {
+        arm64_tlbi_all();
+        return;
+    }
+    virt_addr_t va = align_down(start);
+    virt_addr_t last = align_down(start + len - 1U);
+    arm64_tlbi_page(va);
+    while (va != last) {
+        va += PAGE_SIZE;
+        arm64_tlbi_page(va);
+    }
 }
 
-static void arm64_tlb_flush_all_local(void) {
-    asm volatile(
-        "tlbi vmalle1is\n"
-        "dsb ish\n"
-        "isb\n"
-    );
-}
-
+/* TTBR0 is loaded without an ASID, so every entry carries ASID 0 and one address
+ * space cannot be selected. */
 static void arm64_tlb_flush_asid_local(uint16_t asid) {
-    asm volatile(
-        "tlbi aside1is, %0\n"
-        "dsb ish\n"
-        "isb\n"
-        :: "r"((uint64_t)asid << 48)
-    );
+    (void)asid;
+    arm64_tlbi_all();
 }
 
 static void arm64_tlb_flush_page_remote(uint16_t target_core, uint16_t asid, virt_addr_t vaddr) {
     (void)target_core;
     (void)asid;
     (void)vaddr;
-    // Handled by URPC or architectural broadcast in ARM64 (usually inner shareable domain broadcast)
+    // Not used: supports_broadcast_flush selects the broadcast operations
 }
 
 static void arm64_tlb_flush_all_remote(uint16_t target_core, uint16_t asid) {
@@ -723,33 +780,30 @@ static void arm64_tlb_flush_all_remote(uint16_t target_core, uint16_t asid) {
 }
 
 static void arm64_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
-    // ASID and VA match
-    uint64_t val = ((uint64_t)asid << 48) | (vaddr >> 12);
-    asm volatile(
-        "tlbi vae1is, %0\n"
-        "dsb ish\n"
-        "isb\n"
-        :: "r"(val)
-    );
+    (void)asid;
+    arm64_tlbi_page(vaddr);
+}
+
+static void arm64_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len) {
+    (void)asid;
+    arm64_tlb_flush_range(start, len);
 }
 
 static void arm64_tlb_flush_all_broadcast(uint16_t asid) {
-    asm volatile(
-        "tlbi aside1is, %0\n"
-        "dsb ish\n"
-        "isb\n"
-        :: "r"((uint64_t)asid << 48)
-    );
+    (void)asid;
+    arm64_tlbi_all();
 }
 
 hal_tlb_ops_t arm64_hal_tlb_ops = {
     .caps                 = &arm64_tlb_caps,
-    .flush_page_local      = arm64_tlb_flush_page_local,
-    .flush_all_local       = arm64_tlb_flush_all_local,
+    .flush_page_local      = arm64_tlbi_page,
+    .flush_range_local     = arm64_tlb_flush_range,
+    .flush_all_local       = arm64_tlbi_all,
     .flush_asid_local      = arm64_tlb_flush_asid_local,
     .flush_page_remote     = arm64_tlb_flush_page_remote,
     .flush_all_remote      = arm64_tlb_flush_all_remote,
     .flush_page_broadcast  = arm64_tlb_flush_page_broadcast,
+    .flush_range_broadcast = arm64_tlb_flush_range_broadcast,
     .flush_all_broadcast   = arm64_tlb_flush_all_broadcast,
 };
 
@@ -817,13 +871,8 @@ static void arm64_mpa_set_root(phys_addr_t root) {
 }
 
 static void arm64_mpa_flush_tlb_local(virt_addr_t vaddr, uint16_t asid) {
-    (void)asid; // Minimal implementation for now
-    __asm__ volatile(
-        "tlbi vale1is, %0\n"
-        "dsb ish\n"
-        "isb\n"
-        :: "r"(vaddr >> 12)
-    );
+    (void)asid;
+    arm64_tlbi_page(vaddr);
 }
 
 static phys_addr_t arm64_mpa_get_root(void) {

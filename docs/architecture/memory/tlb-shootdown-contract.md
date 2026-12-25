@@ -2,7 +2,7 @@
 title: TLB Shootdown Contract
 status: Draft
 owner: Documentation Working Group
-last_updated: 2026-04-25
+last_updated: 2026-12-25
 tags:
   - docs
   - architecture
@@ -15,8 +15,25 @@ see_also:
 ## Overview
 This document defines the contract for TLB shootdowns in Bharat-OS. The shootdown protocol ensures that TLB invalidations are coordinated across multiple cores in a bounded and reliable manner.
 
-## Request Lifecycle
-Every remote TLB invalidation request has an explicit lifecycle:
+## Rules for every architecture
+- Remove or replace the page table entry first, invalidate second, and free the page or an emptied table last.
+- A CPU is in an address space's `active_mask` whenever its hardware may use that space's tables: the bit is set before the root is loaded and cleared after another root has replaced it. A switch to a kernel thread loads the kernel root, because the previous address space may be destroyed while that thread runs.
+- Acknowledge an invalidation only after it was done. If a backend lacks the requested operation, flush everything.
+- If an invalidation fails, keep the memory allocated and return the error.
+- Do not hold a lock while waiting for another CPU.
+
+## Hardware broadcast (ARM64)
+A backend that sets `supports_broadcast_flush` never sends a message. `vmm_send_tlb_invalidate_ex()` calls its broadcast operations, and they return only when every CPU has finished. This also covers kernel mappings, which belong to no `active_mask`.
+
+On ARM64 the page table code itself uses `dsb ishst`, `tlbi vaae1is`, `dsb ish`, `isb`. So `unmap_page`, `protect_page` and a `map_page` that replaces an entry leave no stale translation on any CPU. Changing a valid entry goes through an invalid one in between, except when a block is split into an identical table, because the kernel may be running from that block. TTBR0 carries no ASID, so invalidating one address space invalidates all.
+
+The four-CPU boot check behind `SMP_TLB_MASK` replaces kernel pages from every CPU in turn and fails if any CPU still reads an old one. It does not cover user addresses, and QEMU does not model table walk caches, so the order in which emptied tables are freed rests on review.
+
+## Messages (other architectures)
+x86_64 and RISC-V have no broadcast. Their message path has no transport in production builds, so a request for another CPU returns `K_ERR_UNSUPPORTED`. A kernel mapping is flushed only on the CPU that removes it. Both must be solved before those architectures bring a second CPU online.
+
+### Request Lifecycle
+Every remote TLB invalidation request sent as a message has an explicit lifecycle:
 1. **Allocation**: A tracking slot is allocated using `tlb_pending_alloc`.
 2. **Dispatch**: The request is sent to target CPUs via URPC or legacy mailbox fallback.
 3. **Acknowledgement**: Target CPUs execute the local flush and send an ACK.

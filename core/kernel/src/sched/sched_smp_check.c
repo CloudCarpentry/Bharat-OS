@@ -3,6 +3,7 @@
 #include "hal/hal_boot.h"
 #include "hal/hal_ipi.h"
 #include "console/console_core.h"
+#include "mm/tlb_smp_check.h"
 
 /*
  * Boot-time proof that every online CPU schedules threads and exchanges
@@ -16,6 +17,7 @@ static uint32_t g_ran_mask;  /* a thread ran, slept on the local tick and woke *
 static uint32_t g_ping_mask; /* a HAL_IPI_NOP was handled */
 static uint32_t g_exit_mask; /* threads created here exited here and next door */
 static uint32_t g_move_mask; /* threads created here moved through every CPU */
+static uint32_t g_tlb_mask;  /* never used a mapping that another CPU removed */
 static uint32_t g_move_laps[MAX_SUPPORTED_CORES];
 static uint32_t g_move_errors;
 static uint32_t g_exit_runs[MAX_SUPPORTED_CORES];
@@ -168,6 +170,12 @@ static void check_move(uint32_t core) {
   }
 }
 
+static void check_tlb(uint32_t core, uint32_t online) {
+  if (tlb_smp_check_run(core, online)) {
+    __atomic_fetch_or(&g_tlb_mask, 1U << core, __ATOMIC_RELEASE);
+  }
+}
+
 static void print_mask(const char *name, uint32_t mask) {
   static const char hex[] = "0123456789ABCDEF";
   char line[48];
@@ -196,6 +204,7 @@ void sched_smp_check_run(uint32_t core) {
   if (core != 0U) {
     check_exit(core, online);
     check_move(core);
+    check_tlb(core, online);
     return;
   }
 
@@ -216,4 +225,8 @@ void sched_smp_check_run(uint32_t core) {
   check_move(core);
   (void)wait_for_mask(&g_move_mask, expected);
   print_mask("SMP_MOVE_MASK: ", __atomic_load_n(&g_move_mask, __ATOMIC_ACQUIRE));
+
+  check_tlb(core, online);
+  (void)wait_for_mask(&g_tlb_mask, expected);
+  print_mask("SMP_TLB_MASK: ", __atomic_load_n(&g_tlb_mask, __ATOMIC_ACQUIRE));
 }
