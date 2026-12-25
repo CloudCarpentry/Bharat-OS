@@ -9,6 +9,7 @@ typedef struct {
     bh_cap_locator_t first_child;
     bh_cap_locator_t next_sibling;
     uint32_t active_pins;
+    uint32_t remote_child_cores;
 } cap_node_t;
 
 /* Locks the table and returns the entry, or NULL if the locator is stale. */
@@ -41,6 +42,7 @@ static bool cap_node_read(const bh_cap_locator_t *node, cap_node_t *out) {
     out->first_child = entry->first_child;
     out->next_sibling = entry->next_sibling;
     out->active_pins = entry->active_pins;
+    out->remote_child_cores = entry->remote_child_cores;
     spin_unlock(&table->lock);
     return true;
 }
@@ -105,6 +107,20 @@ void cap_tree_mark_revoking(const bh_cap_locator_t *root) {
     do {
         (void)cap_node_set_state(&current, CAP_STATE_REVOKING);
     } while (cap_tree_next(root, &current));
+}
+
+/* False only if every entry of root's subtree was read and none was ever shared with
+ * another CPU. A share is recorded before it is sent and stays recorded if it fails, so
+ * one that timed out counts. Call after cap_tree_mark_revoking(), which ends new ones. */
+static bool cap_tree_may_have_left_cpu(const bh_cap_locator_t *root) {
+    bh_cap_locator_t current = *root;
+    cap_node_t node;
+    do {
+        if (!cap_node_read(&current, &node) || node.remote_child_cores != 0U) {
+            return true;
+        }
+    } while (cap_tree_next(root, &current));
+    return !cap_locator_same(&current, root); /* the walk ended early */
 }
 
 void cap_tree_unlink(const bh_cap_locator_t *node) {
@@ -234,7 +250,8 @@ int cap_table_revoke(capability_table_t *table, uint32_t cap_id) {
 
     cap_tree_mark_revoking(&root);
 
-    kstatus_t status = cap_remote_revoke(&root);
+    /* Asking the other CPUs starts with a search of every CSpace of this one */
+    kstatus_t status = cap_tree_may_have_left_cpu(&root) ? cap_remote_revoke(&root) : K_OK;
     if (status == K_OK) {
         status = cap_free_when_unpinned(&root);
     }

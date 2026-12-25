@@ -13,7 +13,7 @@ see_also:
 ---
 # SMP Performance Baseline
 
-What kernel operations cost on one CPU and between CPUs, and what follows from that. The system call model stays as it is until the first two recommendations below are done and measured again.
+What kernel operations cost on one CPU and between CPUs, and what follows from that. The system call model stays as it is until local revokes and thread moves are faster and measured again.
 
 ## What These Numbers Are
 
@@ -59,7 +59,24 @@ Median of three boots in microseconds, four CPUs. Each boot takes 201 samples in
 
 The real-time images have no program that measures. The checksum is the control: "away" includes two readings of the clock per 40 rounds, which are system calls and explain the difference.
 
+## Changes Since the Baseline
+
+The table above is kept as it was measured first. Later measurements were made the same way on the same host, in microseconds, four CPUs.
+
+**A revoke no longer searches if nothing left the CPU** (`cap_tree_may_have_left_cpu()`):
+
+| Operation | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
+|---|---:|---:|---:|---:|---:|
+| Revoke, one copy on the same CPU | 60.2 to 2.5 | 94.4 to 3.1 | 571 to 3.8 | 118 to 3.3 | 126 to 5.1 |
+| IPC round trip, service on the same CPU | 497 to 188 | 807 to 328 | 2,581 to 335 | - | - |
+| IPC round trip, service on another CPU | 1,019 to 812 | 1,504 to 1,235 | 3,057 to 2,216 | - | - |
+
+A revoke with copies on other CPUs still searches.
+
 ## What Is Expensive, and Why
+
+This section explains the baseline.
+
 
 **A system call away from home costs about a thousand times one at home.** Nearly all of it is waiting, not work. A move takes several steps (ADR-016). The command that starts a step interrupts the other CPU, but the answer does not (`sched_remote_respond_cell()`), so the source finds it at its next tick. A trial that also sent an interrupt with the answer brought a system call away from 3,931 to 1,364 µs on x86_64 and from 4,134 to 1,834 µs on RISC-V 64. That is still about 400 times the cost at home.
 
@@ -75,11 +92,11 @@ The trials are not part of the kernel. They ran two boots each, one change at a 
 
 | Operation | Recommendation | Order |
 |---|---|---|
-| Revoke of a capability that never left the CPU | **Local fast path**: walk only the entries below it. The proof that nothing left must include installs that timed out and are still unconfirmed. | 1 |
-| Steps of a thread move | Keep the protocol and send an interrupt with the answer | 2 |
-| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 3 |
-| System calls that use nothing of the program's home, such as reading the clock and yielding | Candidates to run on the current CPU. Decide after 1 and 2 are measured. | Later |
-| System calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if moves are still too slow after 2. | Later |
+| Revoke of a capability that never left the CPU | **Local fast path**: walk only the entries below it. | Done |
+| Steps of a thread move | Keep the protocol and send an interrupt with the answer | 1 |
+| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 2 |
+| System calls that use nothing of the program's home, such as reading the clock and yielding | Candidates to run on the current CPU. Decide after the moves are faster and measured again. | Later |
+| System calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if moves are still too slow then. | Later |
 | Share, fetch and TLB flush between CPUs | Keep owner-directed messages | None |
 | Capability lookup, share on the same CPU, yield | Already local | None |
 
