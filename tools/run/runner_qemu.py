@@ -194,6 +194,7 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
                     target_config = targets.get(target_config["alias_of"])
 
                 if target_config:
+                    TIMEOUT_SEC = max(TIMEOUT_SEC, target_config.get("timeout_seconds", 0))
                     required_raw = target_config.get("required", [])
                     forbidden_raw = target_config.get("forbidden", [])
 

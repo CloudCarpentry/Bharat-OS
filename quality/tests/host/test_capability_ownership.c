@@ -94,6 +94,7 @@ int mk_dispatch_legacy_adapter(const bh_mk_wire_message_t *message) {
 
 // A stopped core neither handles messages nor answers.
 static bool g_core_stopped[MAX_CPUS];
+bool sched_cpu_is_silent(uint32_t cpu) { (void)cpu; return false; }
 
 // Mock console logging
 void console_log(int level, const char* fmt, ...) {
@@ -478,6 +479,12 @@ static void test_revoke_without_an_answer(void) {
     assert(in_use(1) == 0 && in_use(2) == 0 && in_use(3) == 0);
 }
 
+// The fabric drops messages that are older than a second
+static void let_core_2_run_and_lose_the_answer(void) {
+    let_core_run(2);
+    g_fake_ticks += 5000;
+}
+
 static void test_share_answered_too_late(void) {
     printf("Running share that is answered too late...\n");
     setup_host_test_environment();
@@ -488,11 +495,123 @@ static void test_share_answered_too_late(void) {
     assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], root,
                               SHARE_RIGHTS, &copy) == K_ERR_TIMEOUT);
     assert(copy == 0);
-    let_core_run(2); // installs the copy that nobody waits for any more
+    let_core_run(2); // makes the copy that nobody waits for any more, and removes it
+    let_core_run(1);
+    assert(in_use(2) == 0 && usable(1, root));
+}
+
+// Messages expire while a CPU is stopped for long. The copy must go away nevertheless.
+static void test_late_share_is_discarded_after_losses(void) {
+    printf("Running discard that is lost at first...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    uint32_t copy = 0;
+    // Core 2 stops right after it made the copy, before it gets the request to remove it
+    g_core_stopped[2] = true;
+    g_while_waiting = let_core_2_run_and_lose_the_answer;
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], root,
+                              SHARE_RIGHTS, &copy) == K_ERR_TIMEOUT);
     assert(in_use(2) == 1);
-    let_core_run(1); // the late answer
+    g_fake_ticks += 5000;
+    let_core_run(2); // the request to remove it has expired
+    assert(in_use(2) == 1);
+
+    g_current_cpu_id = 1;
+    cap_remote_retry();
     let_core_run(2);
     assert(in_use(2) == 0 && usable(1, root));
+    let_core_run(1); // confirmed, so nothing is sent any more
+    cap_remote_retry();
+    g_core_stopped[2] = false;
+    uint32_t again = share(1, 2, root);
+    assert(usable(2, again) && in_use(2) == 1);
+}
+
+// Both CPUs number their own requests. Taking back a late share must not hit a copy that
+// the other CPU fetched itself under the same number.
+static uint32_t use_one_number(uint32_t from, uint32_t to) {
+    uint32_t copy = share(from, to, grant_on(from, 0x2000));
+    return g_mock_cap_tables[to].entries[bh_cap_index(copy) - 1U].install_request;
+}
+
+static void test_discard_spares_fetched_copies(void) {
+    printf("Running discard next to a fetched copy...\n");
+    setup_host_test_environment();
+
+    uint32_t of_1 = use_one_number(1, 2);
+    uint32_t of_2 = use_one_number(2, 1);
+    while (of_1 < of_2) {
+        of_1 = use_one_number(1, 2);
+    }
+    while (of_2 < of_1) {
+        of_2 = use_one_number(2, 1);
+    }
+
+    uint32_t root = grant_on(1, 0x1000);
+    bh_cap_locator_t offer;
+    uint32_t fetched = 0;
+    g_current_cpu_id = 1;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[1], root, SHARE_RIGHTS, &offer) == K_OK);
+    g_current_cpu_id = 2;
+    assert(bh_cap_transfer_install(&offer, &g_mock_cap_tables[2], SHARE_RIGHTS, &fetched) == K_OK);
+
+    uint32_t before = in_use(2);
+    uint32_t copy = 0;
+    g_core_stopped[2] = true;
+    g_current_cpu_id = 1;
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], root,
+                              SHARE_RIGHTS, &copy) == K_ERR_TIMEOUT);
+    g_core_stopped[2] = false;
+    let_core_run(2);
+    let_core_run(1);
+    assert(in_use(2) == before && usable(2, fetched));
+}
+
+// Each share without an answer needs a note, and there is no share without one.
+static void test_unconfirmed_shares_are_limited(void) {
+    printf("Running many shares without an answer...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    uint32_t copy = 0;
+    g_core_stopped[2] = true;
+    kstatus_t status = K_ERR_TIMEOUT;
+    uint32_t tries = 0;
+    while (status == K_ERR_TIMEOUT) {
+        assert(++tries < 20);
+        g_current_cpu_id = 1;
+        status = cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], root,
+                                    SHARE_RIGHTS, &copy);
+    }
+    assert(status == K_ERR_NO_RESOURCES && copy == 0);
+    g_core_stopped[2] = false;
+    for (uint32_t i = 0; i < 40; ++i) {
+        g_current_cpu_id = 1;
+        cap_remote_retry();
+        let_core_run(2);
+        let_core_run(1);
+    }
+    assert(in_use(2) == 0);
+    assert(usable(2, share(1, 2, root)));
+}
+
+// One CPU does not answer. All the others must stop using their copies at once.
+static void test_revoke_reaches_the_cpus_that_answer(void) {
+    printf("Running revoke that reaches the other cores...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(0, 0x1000);
+    uint32_t on1 = share(0, 1, root);
+    uint32_t on2 = share(0, 2, root);
+    uint32_t on3 = share(2, 3, on2);
+    g_core_stopped[1] = true;
+    assert(revoke_on(0, root) == K_ERR_TIMEOUT);
+    assert(usable(1, on1)); // it was not told yet
+    assert(!usable(2, on2) && !usable(3, on3));
+    g_core_stopped[1] = false;
+    assert(revoke_on(0, root) == 0);
+    assert(!usable(1, on1) && in_use(0) == 0 && in_use(1) == 0 && in_use(2) == 0 && in_use(3) == 0);
 }
 
 // How the receiver of a message takes a capability of a sender on another CPU
@@ -922,6 +1041,10 @@ int main(void) {
     test_revoke_leaves_relatives_alone();
     test_revoke_without_an_answer();
     test_share_answered_too_late();
+    test_late_share_is_discarded_after_losses();
+    test_discard_spares_fetched_copies();
+    test_unconfirmed_shares_are_limited();
+    test_revoke_reaches_the_cpus_that_answer();
     test_receiver_fetches_capability();
     test_fetch_answered_too_late();
     test_process_is_used_by_its_owner_only();

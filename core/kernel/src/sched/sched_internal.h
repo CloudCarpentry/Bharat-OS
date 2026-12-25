@@ -54,6 +54,7 @@ typedef struct thread_slot {
 
 typedef struct process_slot {
   uint8_t in_use;
+  bool ended; /* only its clean-up is left */
   uint32_t next_free;
   bh_process_t process;
 } process_slot_t;
@@ -85,6 +86,8 @@ static inline uint32_t sched_current_core_or_panic(void) {
 }
 
 sched_policy_t sched_policy_for_core(uint32_t core_id);
+void sched_note_served(void);
+void sched_report_silence(void);
 bh_thread_t *sched_find_steal_candidate(uint32_t core_id, uint32_t target_cpu);
 
 sched_entity_t *sched_allocate_entity(uint32_t core);
@@ -141,6 +144,11 @@ kstatus_t sched_commit_owner(bh_thread_t *thread, uint32_t old_owner, uint32_t n
 void sched_activate_migrated(bh_thread_t *thread, sched_entity_t *entity);
 void sched_smp_check_ping(void);
 void sched_smp_check_run(uint32_t core);
+bh_thread_t *sched_smp_check_create_probe(void (*entry)(void), uint32_t cpu);
+bool sched_smp_check_wait_until_freed(uint64_t tid);
+#if defined(BHARAT_SMP_FAULT_TEST)
+void sched_fault_check_start(uint32_t core);
+#endif
 void sched_detach_thread_from_queues(thread_slot_t *slot);
 /* Ranges by which a CPU partition admits priority-scheduled threads */
 #define SCHED_PRIORITY_SYSTEM_MIN 24U

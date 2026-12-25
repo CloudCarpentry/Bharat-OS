@@ -29,6 +29,8 @@ Compiling with `-DBHARAT_HOST_TEST=1` replaces freestanding hardware dependencie
 | **PMM Remote Free** | `test_pmm_remote_free` | `quality/tests/host/test_pmm_remote_free.c` |
 | **Capabilities** | `test_capability_ownership` | `quality/tests/host/test_capability_ownership.c` |
 | **Scheduler SMP** | `test_sched` | `quality/tests/host/test_sched.c` |
+| **Thread moves, silent CPUs, process clean-up** | `host_test_sched_migration` | `quality/tests/host/sched/test_sched_migration.c` |
+| **x86_64 TLB requests without an answer** | `host_test_x86_tlb_request` | `quality/tests/host/test_x86_tlb_request.c` |
 | **Virtual Memory** | `test_vm_manager` | `quality/tests/host/test_vm_manager.c` |
 | **Process Manager** | `test_process_manager` | `quality/tests/host/test_process_manager.c` |
 | **Service Manager** | `test_servicemgr` | `quality/tests/host/test_servicemgr.c` |
@@ -74,4 +76,6 @@ When adding a host test for new or modified functionality:
    add_test(NAME host_test_mysubsys COMMAND test_mysubsys)
    set_tests_properties(host_test_mysubsys PROPERTIES LABELS "mysubsys;core")
    ```
-3. Ensure the test is deterministic: no arbitrary sleep loops, no external network or file dependencies, clean teardown of allocated mock memory.
+3. To test a CPU that fails, let the test decide when each simulated CPU runs, as `g_core_stopped` in `test_capability_ownership.c` does. Stop it before and after it serves the request, let its answer come late, and check that the test fails without the code under test.
+4. After a build, check that it succeeded before you read the CTest result: CTest runs old binaries of targets that no longer link.
+5. Ensure the test is deterministic: no arbitrary sleep loops, no external network or file dependencies, clean teardown of allocated mock memory.

@@ -2,9 +2,11 @@
 #include "hal/hal.h"
 #include "kernel_safety.h"
 #include "spinlock.h"
+#include "time/ktime.h"
 #include "device/irq_domain.h"
 
 #define BH_IRQ_MAX_DESCRIPTORS 256U
+#define BH_IRQ_HANDLER_LIMIT_NS (1ULL * BH_KTIME_NS_PER_SEC)
 
 // --- GCC Atomics Helpers ---
 #define atomic_load(ptr) __atomic_load_n(ptr, __ATOMIC_SEQ_CST)
@@ -182,11 +184,21 @@ kstatus_t bh_irq_unregister(bh_irq_handle_t handle, void* dev_id) {
 
     spin_unlock(&desc->lock);
 
+    bool waiting = atomic_load(&desc->actions[act_idx].active_refs) > 0;
+    bh_kdeadline_t deadline = waiting ? bh_deadline_after_ns(BH_IRQ_HANDLER_LIMIT_NS) : 0U;
     while (atomic_load(&desc->actions[act_idx].active_refs) > 0) {
+        if (bh_deadline_expired(deadline)) {
+            return K_ERR_TIMEOUT;
+        }
         bh_thread_yield();
     }
 
     spin_lock(&desc->lock);
+    if (atomic_load(&desc->actions[act_idx].state) != BH_IRQ_ACTION_STATE_REMOVING ||
+        desc->actions[act_idx].dev_id != dev_id) {
+        spin_unlock(&desc->lock); /* the last handler that ran has removed it */
+        return K_OK;
+    }
     desc->actions[act_idx].state = BH_IRQ_ACTION_STATE_FREE;
     desc->actions[act_idx].handler = NULL;
     desc->actions[act_idx].ctx = NULL;

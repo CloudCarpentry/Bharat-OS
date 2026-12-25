@@ -12,6 +12,7 @@ bh_status_t kstatus_to_bh_status(kstatus_t st) {
         case K_ERR_UNSUPPORTED:       return BH_ERR_NOT_SUPPORTED;
         case K_ERR_TIMEOUT:           return BH_ERR_TIMEOUT;
         case K_ERR_AGAIN:
+        case K_ERR_DEV_OFFLINE: /* a CPU does not answer; nothing was done */
         case K_ERR_RETRY:             return BH_ERR_TRY_AGAIN;
         case K_ERR_INTERRUPTED:       return BH_ERR_INTERRUPTED;
         case K_ERR_FAULT:             return BH_ERR_FAULT;

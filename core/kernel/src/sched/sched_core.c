@@ -345,6 +345,8 @@ void sched_reschedule(void) {
       sched_publish_load(rq);
   }
 
+  sched_note_served();
+
   if (g_cpu_locals[core].runqueue.throttled != 0U && g_cpu_locals[core].runqueue.idle_thread) {
     sched_publish_load(rq);
     sched_switch_to(g_cpu_locals[core].runqueue.idle_thread, core, irq_state);
@@ -438,6 +440,7 @@ void sched_on_timer_tick(void) {
   sched_reap_terminated_threads();
   /* A doorbell that rang during a system call is not repeated */
   (void)bh_mk_drain_local(SCHED_FABRIC_DRAIN_BUDGET);
+  sched_note_served();
 
   if ((g_cpu_locals[core].runqueue.total_ticks % 16U) == 0U && core == 0U) {
     sched_balance_once();
@@ -654,11 +657,17 @@ kstatus_t sched_remote_submit(uint32_t target_cpu, const sched_remote_cmd_t *cmd
   return K_OK;
 }
 
+#define SCHED_SNAPSHOT_TRIES 64U
+
 kstatus_t sched_read_load_snapshot(uint32_t cpu, sched_load_snapshot_t *out) {
   if (cpu >= g_active_core_count || !out) return K_ERR_INVALID_ARG;
   sched_rq_t *rq = &g_cpu_locals[cpu].runqueue;
   uint32_t seq;
+  uint32_t tries = 0;
   do {
+    if (tries++ == SCHED_SNAPSHOT_TRIES) {
+      return K_ERR_AGAIN; /* that CPU may have stopped in the middle of an update */
+    }
     seq = __atomic_load_n(&rq->load_snapshot.load_seq, __ATOMIC_ACQUIRE);
     out->runnable_count = __atomic_load_n(&rq->load_snapshot.runnable_count, __ATOMIC_ACQUIRE);
   } while ((seq & 1) != 0 || seq != __atomic_load_n(&rq->load_snapshot.load_seq, __ATOMIC_ACQUIRE));

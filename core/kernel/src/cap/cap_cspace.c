@@ -185,29 +185,29 @@ static void cap_entry_release_children(const bh_cap_locator_t *node,
     }
 }
 
-void cap_table_destroy(capability_table_t* table) {
-    if (!table) return;
+kstatus_t cap_table_destroy(capability_table_t* table) {
+    if (!table) return K_ERR_INVALID_ARG;
     uint32_t owner_core = table->owner_core;
     uint32_t slot = table->registry_slot;
     if (owner_core >= MAX_CPUS || slot >= BH_CAP_CSPACES_PER_CORE) {
-        return;
+        return K_ERR_INVALID_ARG;
     }
     if (owner_core != hal_cpu_get_id()) {
-        return; /* CSpace teardown is an owner-core operation. */
+        return K_ERR_CAP_OWNERSHIP; /* CSpace teardown is an owner-core operation. */
     }
     if (g_cap_cspace_registry[owner_core][slot].table != table) {
-        return;
+        return K_ERR_CAP_STALE;
     }
     for (uint32_t i = 0U; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
         capability_entry_t *e = &table->entries[i];
         /* A child on another CPU could not be found any more once its parent is gone */
         if (e->in_use != 0U && e->remote_child_cores != 0U &&
             cap_table_revoke(table, e->id | (e->generation << BH_CAP_GEN_SHIFT)) != 0) {
-            return; /* Stay registered, so that revoking an ancestor still works */
+            return K_ERR_TIMEOUT; /* Stay registered, so that revoking an ancestor still works */
         }
         bh_cap_locator_t node = cap_locator_make(table, i, e->generation, 0U);
         if (e->in_use != 0U && cap_access_end_capability(&node) != K_OK) {
-            return; /* Its mappings are still in use, so they must stay findable */
+            return K_ERR_TIMEOUT; /* Its mappings are still in use, so they must stay findable */
         }
     }
     for (uint32_t i = 0U; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
@@ -225,7 +225,7 @@ void cap_table_destroy(capability_table_t* table) {
         &g_cap_cspace_registry[owner_core][slot];
     if (registered->table != table) {
         spin_unlock_irqrestore(&g_cap_registry_lifetime_lock[owner_core], irq_state);
-        return;
+        return K_ERR_CAP_STALE;
     }
     registered->table = NULL;
     bool bootstrap_storage = registered->uses_bootstrap_storage;
@@ -247,6 +247,7 @@ void cap_table_destroy(capability_table_t* table) {
     if (!bootstrap_storage) {
         kfree(table);
     }
+    return K_OK;
 }
 
 int cap_table_grant(capability_table_t* table,

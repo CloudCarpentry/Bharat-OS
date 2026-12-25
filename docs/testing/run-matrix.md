@@ -30,6 +30,10 @@ The runtime behavior and SMP capability differ based on the target architecture 
 SMP support means that the `*_smp_headless` targets of that row pass in QEMU. In all of them programs
 can compute on any CPU and can have their home, where their system calls run, on any CPU.
 
+Four more targets stop one of the four CPUs on purpose: `x86_64_desktop_smp_fault_headless`,
+`riscv64_desktop_smp_fault_headless`, `arm64_rtos_mmu_lite_smp_fault_headless` and
+`riscv32_rtos_mpu_smp_fault_headless`. See `docs/architecture/kernel/cpu-failure-handling.md`.
+
 ## Usage
 
 The centralized runner is `tools/build.py` (which powers the wrappers `./build.sh` and `.\build.ps1`).

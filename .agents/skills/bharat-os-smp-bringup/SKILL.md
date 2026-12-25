@@ -26,6 +26,8 @@ python3 tools/agents/verify.py --smp-smoke                                      
 
 Eight masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. `SMP_EXIT_MASK`: threads this CPU created exited or were terminated, here and on the next CPU, and their slots were freed. `SMP_MOVE_MASK`: threads this CPU created moved through every CPU, and others were terminated during a move. `SMP_TLB_MASK`: this CPU never read a kernel page that another CPU had replaced. `SMP_CAP_MASK`: capabilities were shared with this CPU and passed on, and none outlived a revoke on another CPU. `SMP_USER_MASK`: this CPU was interrupted while it ran a program. `PROGRAM_ON_ANOTHER_CPU` and `RT_PROGRAMS: AT_HOME_ON_ALL_CPUS`: programs whose system calls and IPC run on other CPUs work. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
 
+`*_smp_fault_headless` targets (x86_64 and RISC-V 64 MMU, ARM64 MMU-Lite, RISC-V 32 MPU) stop the last CPU after these checks. `SMP_STOP: OTHERS_CONTINUE`: the other CPUs kept working and reported nothing as done that the stopped CPU had not confirmed. `SMP_STOP: RECOVERED`: everything was completed or taken back after it continued. `SMP_STOP: FAILED_AT_LINE n` names the line in `sched_fault_check.c`. `SCHED: CPU n does not answer` in any other target is an error to investigate.
+
 ## Where the code is
 
 | Step | Location |
@@ -36,8 +38,10 @@ Eight masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ON
 | ARM32: PSCI `CPU_ON`, GICv2 | `core/arch/arm/arm32/boot_psci.c`, `cpu_start.S`, `hal_irq.c` |
 | Cortex-R52: mailbox without firmware, GICv3 | `core/arch/arm/arm32/mpu/boot_mailbox.c`, `boot/boot.S`, `hal_irq_gicv3.c` |
 | RISC-V 32 and 64: SBI HSM `hart_start`, or the kernel's own mailbox in the machine-mode MPU build | `core/arch/riscv/common/hart_smp.c`, `hart_entry.S` |
-| x86_64: ACPI tables, INIT/SIPI, IPIs, TLB flush | `core/arch/x86/x86_64/smp.c`, `ap_trampoline.S` |
+| x86_64: ACPI tables, INIT/SIPI, IPIs, TLB flush | `core/arch/x86/x86_64/smp.c`, `tlb_request.c`, `ap_trampoline.S` |
 | Scheduler and interrupt masks | `core/kernel/src/sched/sched_smp_check.c` |
+| Noticing a CPU that does not answer | `core/kernel/src/sched/sched_cpu_watch.c` |
+| Stopping a CPU on purpose (`BHARAT_SMP_FAULT_TEST`) | `core/kernel/src/sched/sched_fault_check.c` |
 | IPIs | `hal_ipi_send()` and `hal_send_ipi_payload()` in each architecture |
 
 ## Order of work
@@ -81,7 +85,7 @@ On RISC-V, `Boot HART ID` in the OpenSBI banner differs from boot to boot. The b
 - Start the tick only after boot no longer depends on the boot context, because that context runs as the idle thread.
 - Traps must save every register that kernel code uses, vector registers included. The compiler uses them in ordinary kernel code on x86_64 and ARM64.
 - The number of the running CPU comes from the CPU-local pointer (`tp`, `%gs`, `TPIDR_EL1`). User mode can change the first two, so trap entry restores them and trap exit runs with interrupts off.
-- A loop that waits for another CPU must call `arch_cpu_relax()`. On x86_64 that call answers TLB flush requests; a loop without it can deadlock with the CPU that asks.
+- A loop that waits for another CPU must call `arch_cpu_relax()`. On x86_64 that call answers TLB flush requests; a loop without it can deadlock with the CPU that asks. A loop that waits for a lock also calls `bh_lock_waited()`, which panics after 30 seconds.
 - On x86, `hlt` with interrupts off never wakes. Use `hal_cpu_halt()`.
 - An interrupt from user mode on x86_64 must land on the stack of the interrupted thread. `x86_set_interrupt_stack()` updates it at each switch.
 - State that belongs to one CPU, such as the owner of the floating-point registers, needs one copy for each CPU.

@@ -32,8 +32,9 @@ phys_addr_t __attribute__((weak)) mm_alloc_page(uint32_t preferred_numa_node) {
 
 #include "../kernel/include/capability.h"
 
-__attribute__((weak)) void cap_table_destroy(capability_table_t* table) {
+__attribute__((weak)) kstatus_t cap_table_destroy(capability_table_t* table) {
     (void)table;
+    return K_OK;
 }
 
 void __attribute__((weak)) mm_free_page(phys_addr_t page) {

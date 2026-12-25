@@ -667,19 +667,19 @@ static void x86_tlb_flush_all_remote(uint16_t target_core, uint16_t asid) {
     (void)target_core; (void)asid;
 }
 
-static void x86_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
+static kstatus_t x86_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
     (void)asid;
-    x86_tlb_flush_all_cpus(vaddr, PAGE_SIZE);
+    return x86_tlb_flush_all_cpus(vaddr, PAGE_SIZE);
 }
 
-static void x86_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len) {
+static kstatus_t x86_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len) {
     (void)asid;
-    x86_tlb_flush_all_cpus(start, len);
+    return x86_tlb_flush_all_cpus(start, len);
 }
 
-static void x86_tlb_flush_all_broadcast(uint16_t asid) {
+static kstatus_t x86_tlb_flush_all_broadcast(uint16_t asid) {
     (void)asid;
-    x86_tlb_flush_all_cpus(0U, UINT64_MAX);
+    return x86_tlb_flush_all_cpus(0U, UINT64_MAX);
 }
 
 static hal_tlb_caps_t x86_tlb_caps = {

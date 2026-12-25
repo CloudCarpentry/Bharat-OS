@@ -309,6 +309,7 @@ add_executable(host_test_sched_migration
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_core.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_migrate.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_cpu_watch.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_wait.c
@@ -335,6 +336,20 @@ target_include_directories(host_test_sched_migration PRIVATE
 target_compile_definitions(host_test_sched_migration PRIVATE TESTING=1 BHARAT_ENABLE_KERNEL_SELFTESTS=1)
 add_test(NAME host_test_sched_migration COMMAND host_test_sched_migration)
 set_tests_properties(host_test_sched_migration PROPERTIES LABELS "scheduler")
+
+add_executable(host_test_x86_tlb_request
+    test_x86_tlb_request.c
+    ${CMAKE_SOURCE_DIR}/core/arch/x86/x86_64/tlb_request.c)
+target_include_directories(host_test_x86_tlb_request PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/arch/x86/x86_64
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/hal/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/boot/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_BINARY_DIR}/generated/include)
+add_test(NAME host_test_x86_tlb_request COMMAND host_test_x86_tlb_request)
+set_tests_properties(host_test_x86_tlb_request PROPERTIES LABELS "memory")
 
 add_executable(host_test_sched_diag
     sched/test_sched_diag.c

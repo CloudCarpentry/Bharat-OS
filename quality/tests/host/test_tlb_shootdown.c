@@ -45,22 +45,25 @@ static hal_tlb_caps_t g_mock_caps = {
     .supports_all_flush = 1
 };
 
+static kstatus_t g_broadcast_status = K_OK;
 static int g_broadcast_pages, g_broadcast_ranges, g_broadcast_alls;
 static virt_addr_t g_broadcast_start;
 static size_t g_broadcast_len;
 
-static void mock_flush_page_broadcast(uint16_t asid, virt_addr_t va) {
+static kstatus_t mock_flush_page_broadcast(uint16_t asid, virt_addr_t va) {
     (void)asid;
     g_broadcast_start = va;
     g_broadcast_pages++;
+    return g_broadcast_status;
 }
-static void mock_flush_range_broadcast(uint16_t asid, virt_addr_t va, size_t len) {
+static kstatus_t mock_flush_range_broadcast(uint16_t asid, virt_addr_t va, size_t len) {
     (void)asid;
     g_broadcast_start = va;
     g_broadcast_len = len;
     g_broadcast_ranges++;
+    return g_broadcast_status;
 }
-static void mock_flush_all_broadcast(uint16_t asid) { (void)asid; g_broadcast_alls++; }
+static kstatus_t mock_flush_all_broadcast(uint16_t asid) { (void)asid; g_broadcast_alls++; return g_broadcast_status; }
 
 static uint32_t g_current_cpu_id = 0;
 
@@ -286,6 +289,20 @@ void test_tlb_broadcast_replaces_messages() {
     printf("test_tlb_broadcast_replaces_messages PASSED\n");
 }
 
+/* The hardware or firmware could not reach every CPU. */
+void test_tlb_broadcast_failure_is_reported() {
+    use_broadcast_hardware();
+    address_space_t as = {0};
+    as.object_id = 7;
+    g_broadcast_status = K_ERR_TIMEOUT;
+    assert(tlb_invalidate_all(&as, 0x5000, 4096, TLB_INV_PAGE) != 0);
+    assert(tlb_invalidate_all(&as, 0x5000, 8192, TLB_INV_RANGE) != 0);
+    assert(tlb_invalidate_remote(&as, 0, 0, TLB_INV_ASPACE) != 0);
+    g_broadcast_status = K_OK;
+    assert(tlb_invalidate_all(&as, 0x5000, 4096, TLB_INV_PAGE) == 0);
+    printf("test_tlb_broadcast_failure_is_reported PASSED\n");
+}
+
 /* A page request with a longer length must cover all of it. */
 void test_tlb_long_page_request_covers_range() {
     use_broadcast_hardware();
@@ -329,6 +346,7 @@ int main() {
     test_tlb_shootdown_range_and_aspace();
     test_tlb_broadcast_needs_no_active_mask();
     test_tlb_broadcast_replaces_messages();
+    test_tlb_broadcast_failure_is_reported();
     test_tlb_long_page_request_covers_range();
     test_tlb_missing_operation_flushes_everything();
     printf("All TLB shootdown tests passed.\n");

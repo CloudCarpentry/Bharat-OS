@@ -3,6 +3,7 @@
  * plays three CPUs in turn: context switches return at once, and commands travel
  * through the real rings and completion cells.
  */
+#include "console/console_core.h"
 #include <assert.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -61,16 +62,32 @@ void arch_ext_state_restore(struct bh_thread *t) { (void)t; }
 
 static address_space_t g_aspace;
 address_space_t *mm_create_address_space(void) { return &g_aspace; }
-int aspace_destroy(address_space_t *as) { (void)as; return 0; }
+static uint32_t g_fail_in; /* the clean-up step that another CPU does not confirm, or 0 */
+static uint32_t g_cleanups;
+static int cleanup_step(void) {
+  if (g_fail_in != 0U && --g_fail_in == 0U) {
+    return K_ERR_TIMEOUT;
+  }
+  g_cleanups++;
+  return K_OK;
+}
+int aspace_destroy(address_space_t *as) { (void)as; return cleanup_step(); }
 kstatus_t cap_access_end_object(const void *object) { (void)object; return K_OK; }
 void mm_switch_active_aspace(uint32_t cpu, address_space_t *prev, address_space_t *next) {
   (void)cpu; (void)prev; (void)next;
 }
 void vm_debug_validate_active_tracking(void) {}
 void vmm_process_local_urpc_messages(uint32_t cpu) { (void)cpu; }
-int cap_table_init_for_process(bh_process_t *p) { (void)p; return 0; }
-void cap_table_destroy(capability_table_t *t) { (void)t; }
-int cap_table_revoke(capability_table_t *t, uint32_t id) { (void)t; (void)id; return 0; }
+static capability_table_t g_table;
+void cap_remote_retry(void) {}
+void console_log(console_log_level_t level, const char *fmt, ...) { (void)level; (void)fmt; }
+int cap_table_init_for_process(bh_process_t *p) { p->security_sandbox_ctx = &g_table; return 0; }
+kstatus_t cap_table_destroy(capability_table_t *t) { (void)t; return cleanup_step(); }
+int cap_table_revoke(capability_table_t *t, uint32_t id) {
+  int status = cleanup_step();
+  if (status == K_OK) t->entries[id - 1U].in_use = 0U;
+  return status;
+}
 const personality_ops_t *personality_get_current_ops(void) { return NULL; }
 void ipc_async_check_timeouts(uint64_t now) { (void)now; }
 kstatus_t bh_mk_drain_local(uint32_t budget) { (void)budget; return K_OK; }
@@ -483,7 +500,257 @@ static void test_priority_and_wake_follow_the_owner(void) {
   assert_settled_on(t, 1U);
 }
 
+static void run_without(uint32_t stopped, uint32_t rounds) {
+  for (uint32_t i = 0; i < rounds; ++i) {
+    g_now += BH_KTIME_NS_PER_MS;
+    for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+      if (cpu != stopped) {
+        tick(cpu);
+      }
+    }
+  }
+}
+
+/* As assert_settled_on(), while a stopped CPU may still hold a place reserved for it. */
+static void assert_taken_back(bh_thread_t *t, uint32_t cpu) {
+  assert(t->owner_cpu == cpu && t->migration_state == SCHED_MIG_NONE);
+  for (uint32_t i = 0; i < CPUS; ++i) {
+    sched_entity_t *entity = sched_find_entity_by_tid_local(rq_of(i), t->thread_id);
+    if (i == cpu) {
+      assert(entity && t->cpu_context == &entity->context);
+      assert(entity->is_on_runqueue || rq_of(i)->current_thread == t);
+      assert(((unsigned char *)&entity->context)[0] == 0x5A);
+    } else {
+      assert(!entity || (!entity->runnable && !entity->is_on_runqueue));
+      assert(rq_of(i)->current_thread != t);
+    }
+  }
+}
+
+/* Long enough for the others to notice, whose tick is 1 ms */
+#define NOTICE_ROUNDS 6000U
+
+static uint32_t commands_in_use(uint32_t cpu) {
+  uint32_t count = 0;
+  for (size_t i = 0; i < SCHED_CMD_BITMAP_WORDS; ++i) {
+    count += (uint32_t)__builtin_popcount(rq_of(cpu)->outbound_alloc_bitmap[i]);
+  }
+  return count;
+}
+
+static void test_silence_is_noticed_and_ends(void) {
+  reset();
+  run_without(1U, NOTICE_ROUNDS);
+  g_cpu = 0U;
+  assert(sched_cpu_is_silent(1U) && !sched_cpu_is_silent(2U) && !sched_cpu_is_silent(0U));
+  bh_thread_t *t = ready_thread();
+  assert(sched_migrate_tid(t->thread_id, 1U) == K_ERR_DEV_OFFLINE);
+  bh_thread_t *fresh = thread_create_detached(NULL, entry);
+  assert(fresh && sched_enqueue(fresh, 1U) == K_ERR_DEV_OFFLINE && fresh->owner_cpu == 0U);
+  assert(commands_in_use(0U) == 0U);
+
+  /* A CPU that was itself stopped must not suspect the others when it continues */
+  tick(1U);
+  assert(!sched_cpu_is_silent(0U) && !sched_cpu_is_silent(2U));
+  tick(0U);
+  assert(!sched_cpu_is_silent(1U));
+}
+
+/* The target stops after each possible number of protocol passes, with the home CPU as
+ * the source or as a third CPU, and continues later. */
+static void test_target_stops_during_move(void) {
+  uint32_t given_up = 0;
+  uint32_t held = 0;
+  for (uint32_t home = 0; home < CPUS; home += 2U) {
+    for (uint32_t passes = 0; passes < 24U; ++passes) {
+      reset();
+      g_cpu = home;
+      bh_thread_t *t = ready_thread();
+      uint64_t tid = t->thread_id;
+      if (home != 0U) {
+        assert(sched_set_affinity(tid, 1U << 0U) == 0);
+        run_all(10U);
+      }
+      g_cpu = 0U;
+      assert(sched_set_affinity(tid, SCHED_AFFINITY_ANY) == 0);
+      assert(sched_migrate_tid(tid, 1U) == K_ERR_IN_PROGRESS);
+      for (uint32_t i = 0; i < passes; ++i) {
+        tick(i % CPUS);
+      }
+      run_without(1U, NOTICE_ROUNDS);
+      if (t->owner_cpu != 1U) {
+        /* Before the commit: it runs on, and nobody else has it. */
+        given_up++;
+        assert_taken_back(t, t->owner_cpu);
+      } else {
+        /* After it: only the target may ever run it. */
+        held++;
+        for (uint32_t cpu = 0; cpu < CPUS; cpu += 2U) {
+          assert(rq_of(cpu)->current_thread != t);
+          sched_entity_t *left = sched_find_entity_by_tid_local(rq_of(cpu), tid);
+          assert(!left || (!left->runnable && !left->is_on_runqueue));
+        }
+      }
+      run_all(50U); /* late answers */
+      assert_settled_on(t, t->owner_cpu);
+      assert(commands_in_use(0U) + commands_in_use(1U) + commands_in_use(2U) == 0U);
+      g_cpu = t->owner_cpu;
+      assert(sched_set_affinity(tid, 1U << 1U) == 0); /* and CPU 1 is usable again */
+      run_all(20U);
+      assert_settled_on(t, 1U);
+    }
+  }
+  assert(given_up != 0U && held != 0U);
+}
+
+/* The home CPU decides about ownership. It stops while two others exchange the thread. */
+static void test_home_stops_during_move(void) {
+  for (uint32_t passes = 0; passes < 24U; ++passes) {
+    reset();
+    g_cpu = 2U;
+    bh_thread_t *t = ready_thread();
+    assert(sched_set_affinity(t->thread_id, 1U << 0U) == 0);
+    run_all(10U);
+    g_cpu = 0U;
+    assert(sched_set_affinity(t->thread_id, 3U) == 0);
+    assert(sched_migrate_tid(t->thread_id, 1U) == K_ERR_IN_PROGRESS);
+    for (uint32_t i = 0; i < passes; ++i) {
+      tick(i % CPUS);
+    }
+    run_without(2U, NOTICE_ROUNDS);
+    uint32_t runnable = 0;
+    for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+      sched_entity_t *entity = sched_find_entity_by_tid_local(rq_of(cpu), t->thread_id);
+      runnable += entity && (entity->is_on_runqueue || rq_of(cpu)->current_thread == t);
+    }
+    assert(runnable <= 1U);
+    run_all(50U);
+    assert_settled_on(t, t->owner_cpu);
+    assert(commands_in_use(0U) == 0U);
+  }
+}
+
+/* Each clean-up step of an ended process fails in turn. The slot must not be reused, and
+ * its address space not be forgotten, until all steps are confirmed. */
+static void test_process_cleanup_is_retried(void) {
+  for (uint32_t failing = 0; failing <= 5U; ++failing) {
+    reset();
+    memset(&g_table, 0, sizeof(g_table));
+    bh_process_t *p = process_create("ended");
+    assert(p);
+    g_table.entries[0] = (capability_entry_t){.id = 1U, .in_use = 1U, .type = CAP_TYPE_PROCESS,
+                                              .object_ref = (uint64_t)(uintptr_t)p};
+    g_table.entries[1] = (capability_entry_t){.id = 2U, .in_use = 1U, .type = CAP_TYPE_VM_SPACE,
+                                              .object_ref = (uint64_t)(uintptr_t)&g_aspace};
+    process_slot_t *slot = (process_slot_t *)(void *)((char *)p - offsetof(process_slot_t, process));
+    g_cleanups = 0U;
+    g_fail_in = failing;
+    assert(process_destroy(p) == K_OK);
+    assert(slot->in_use == (failing != 0U));
+    assert(process_destroy(p) == K_ERR_NOT_FOUND); /* it has ended for everybody */
+    sched_finish_ended_processes();
+    assert(!slot->in_use);
+    /* two revokes, two address spaces and the table, each confirmed once */
+    assert(g_cleanups == 5U);
+    sched_finish_ended_processes();
+    assert(g_cleanups == 5U);
+  }
+}
+
+static void test_affinity_waits_for_a_silent_cpu(void) {
+  reset();
+  bh_thread_t *t = ready_thread();
+  assert(sched_set_affinity(t->thread_id, 1U << 1U) == 0);
+  run_without(1U, NOTICE_ROUNDS);
+  assert(t->owner_cpu == 0U && rq_of(0U)->current_thread != t);
+  run_all(50U);
+  assert_settled_on(t, 1U);
+}
+
+static void test_terminate_a_thread_that_was_taken_back(void) {
+  for (uint32_t passes = 0; passes < 12U; ++passes) {
+    reset();
+    bh_thread_t *t = ready_thread();
+    uint64_t tid = t->thread_id;
+    assert(sched_migrate_tid(tid, 1U) == K_ERR_IN_PROGRESS);
+    for (uint32_t i = 0; i < passes; ++i) {
+      tick(i % CPUS);
+    }
+    g_cpu = 0U;
+    assert(sched_terminate_tid(tid) == K_OK);
+    run_without(1U, NOTICE_ROUNDS);
+    run_all(50U);
+    assert(!sched_thread_exists(tid) && entities_of(tid) == 0U);
+    assert(commands_in_use(0U) == 0U);
+  }
+}
+
+/* The home of a program stops while the program computes elsewhere. */
+static void test_program_without_a_home(void) {
+  reset();
+  bh_thread_t *t = program_thread();
+  t->kernel_work = false;
+  assert(sched_place_thread(t, 1U << 1U, 0U) == K_OK);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+  run_without(0U, NOTICE_ROUNDS);
+  g_cpu = 1U;
+  assert(sched_current_thread() == t);
+  assert(sched_begin_kernel_work() == K_ERR_DEV_OFFLINE);
+  sched_end_kernel_work();
+  assert_settled_on(t, 1U);
+}
+
+/* The kernel visits a CPU for a program, and that CPU stops before it arrives. */
+static void test_visit_to_a_silent_cpu_fails(void) {
+  for (uint32_t passes = 0; passes < 6U; ++passes) {
+    reset();
+    bh_thread_t *t = program_thread();
+    run_all(2U);
+    g_cpu = 0U;
+    t->visiting = true;
+    t->kernel_cpu = 1U;
+    assert(sched_migrate_tid(t->thread_id, 1U) == K_ERR_IN_PROGRESS);
+    for (uint32_t i = 0; i < passes; ++i) {
+      tick(i % CPUS);
+    }
+    run_without(1U, NOTICE_ROUNDS);
+    if (t->owner_cpu == 0U) {
+      assert(t->kernel_cpu == 0U);
+      assert_taken_back(t, 0U);
+      g_cpu = 0U;
+      assert(sched_current_thread() == t);
+      assert(sched_visit_cpu(1U) == K_ERR_DEV_OFFLINE && t->kernel_cpu == 0U);
+    }
+  }
+}
+
+/* On its way home it is never taken back, because only its home may finish the work. */
+static void test_way_home_waits(void) {
+  reset();
+  bh_thread_t *t = program_thread();
+  run_all(2U);
+  begin_visit(t, 1U);
+  g_cpu = 1U;
+  t->kernel_cpu = 0U;
+  assert(sched_migrate_tid(t->thread_id, 0U) == K_ERR_IN_PROGRESS);
+  tick(0U);
+  run_without(0U, NOTICE_ROUNDS);
+  assert(t->kernel_cpu == 0U && rq_of(1U)->current_thread != t);
+  run_all(50U);
+  assert_settled_on(t, 0U);
+}
+
 int main(void) {
+  test_silence_is_noticed_and_ends();
+  test_target_stops_during_move();
+  test_home_stops_during_move();
+  test_process_cleanup_is_retried();
+  test_affinity_waits_for_a_silent_cpu();
+  test_terminate_a_thread_that_was_taken_back();
+  test_program_without_a_home();
+  test_visit_to_a_silent_cpu_fails();
+  test_way_home_waits();
   test_moves_between_all_cpus();
   test_refused_move();
   test_command_pool_runs_dry();

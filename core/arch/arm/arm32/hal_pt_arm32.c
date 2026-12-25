@@ -512,14 +512,16 @@ static void arm32_tlb_flush_asid_local(uint16_t asid) {
     arm32_tlbi_all();
 }
 
-static void arm32_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
+static kstatus_t arm32_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
     (void)asid;
     arm32_tlbi_page(vaddr);
+    return K_OK;
 }
 
-static void arm32_tlb_flush_all_broadcast(uint16_t asid) {
+static kstatus_t arm32_tlb_flush_all_broadcast(uint16_t asid) {
     (void)asid;
     arm32_tlbi_all();
+    return K_OK;
 }
 
 static const hal_tlb_caps_t arm32_tlb_caps = {

@@ -213,6 +213,7 @@ option(BHARAT_ENABLE_SHARED_MEMORY "Enable shared memory" ON)
 option(BHARAT_ENABLE_NUMA "Enable NUMA support" OFF)
 option(BHARAT_ENABLE_ALLOC_CLASSES "Enable memory allocation classes" ON)
 option(BHARAT_ENABLE_MEMORY_STATS "Enable memory statistics" ON)
+option(BHARAT_SMP_FAULT_TEST "Stop one CPU on purpose after boot (test images only)" OFF)
 
 # Kernel heap backend is an explicit memory capability.  AUTO is only a
 # profile resolver; kernel code consumes exactly one generated selector.

@@ -1,6 +1,7 @@
 add_library(hal_x86_64_cpu OBJECT
     hal_cpu.c
     smp.c
+    tlb_request.c
     hal_discovery.c
     trap_entry.S
     user_entry.c

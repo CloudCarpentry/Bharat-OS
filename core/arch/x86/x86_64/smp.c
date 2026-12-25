@@ -24,8 +24,6 @@ _Static_assert(MAX_SUPPORTED_CORES <= 64, "a CPU mask is 64 bits");
 #define MSR_EFER 0xC0000080U
 #define EFER_LMA (1U << 10)
 #define CR4_PCIDE (1U << 17) /* can only be set once in long mode */
-#define TLB_FLUSH_PAGES_MAX 32U
-#define TLB_FLUSH_TIMEOUT_US 10000000U
 
 extern uint8_t g_per_core_stacks[MAX_SUPPORTED_CORES][16384];
 extern phys_addr_t vmm_get_kernel_root(void);
@@ -227,19 +225,9 @@ void secondary_entry_arch_early(void) {
     x86_cpu_tables_init(hal_cpu_get_id());
 }
 
-/* --- Flushing the TLB of other CPUs ---------------------------------------
- * x86 has no instruction for this, so one CPU asks the others and waits. Every
- * loop that waits for another CPU calls arch_cpu_relax(), which answers requests:
- * otherwise a CPU that waits with interrupts off for a lock held by the asking CPU
- * would never answer. */
+#define TLB_FLUSH_PAGES_MAX 32U
 
-static _Atomic uint64_t g_tlb_cpus;    /* CPUs that answer requests */
-static _Atomic uint64_t g_tlb_pending; /* CPUs that still have to flush */
-static _Atomic uint32_t g_tlb_lock;    /* protects the request below */
-static uint64_t g_tlb_start;
-static uint64_t g_tlb_len;
-
-static void tlb_flush_local(uint64_t start, uint64_t len) {
+void x86_tlb_flush_here(uint64_t start, uint64_t len) {
     if (len > (uint64_t)TLB_FLUSH_PAGES_MAX * PAGE_SIZE) {
         uint64_t cr3;
         __asm__ volatile("mov %%cr3, %0; mov %0, %%cr3" : "=r"(cr3)::"memory");
@@ -251,46 +239,9 @@ static void tlb_flush_local(uint64_t start, uint64_t len) {
     }
 }
 
-void x86_tlb_serve_request(void) {
-    /* Interrupts stay off, or the handler for the same request could answer it and
-     * a new one could take its place halfway. */
-    hal_irq_state_t irq_state = hal_irq_save_disable();
-    uint64_t self = 1ULL << hal_cpu_get_id();
-    if ((atomic_load_explicit(&g_tlb_pending, memory_order_acquire) & self) != 0U) {
-        tlb_flush_local(g_tlb_start, g_tlb_len);
-        atomic_fetch_and_explicit(&g_tlb_pending, ~self, memory_order_release);
-    }
-    hal_irq_restore(irq_state);
-}
-
-void x86_tlb_flush_all_cpus(uint64_t start, uint64_t len) {
-    hal_irq_state_t irq_state = hal_irq_save_disable();
-    while (atomic_exchange_explicit(&g_tlb_lock, 1U, memory_order_seq_cst) != 0U) {
-        arch_cpu_relax();
-    }
-    uint64_t others = atomic_load_explicit(&g_tlb_cpus, memory_order_seq_cst) &
-                      ~(1ULL << hal_cpu_get_id());
-    g_tlb_start = start;
-    g_tlb_len = len;
-    atomic_store_explicit(&g_tlb_pending, others, memory_order_seq_cst);
-    hal_ipi_broadcast(others, HAL_IPI_TLB_SHOOTDOWN);
-    tlb_flush_local(start, len);
-
-    uint64_t begin = hal_timer_read_counter();
-    uint64_t limit = hal_timer_read_freq() / 1000000U * TLB_FLUSH_TIMEOUT_US;
-    while (atomic_load_explicit(&g_tlb_pending, memory_order_acquire) != 0U) {
-        if (hal_timer_read_counter() - begin > limit) {
-            kernel_panic("a CPU did not flush its TLB; it may still use freed memory");
-        }
-        arch_cpu_relax();
-    }
-    atomic_store_explicit(&g_tlb_lock, 0U, memory_order_release);
-    hal_irq_restore(irq_state);
-}
-
 static void tlb_join(void) {
-    atomic_fetch_or_explicit(&g_tlb_cpus, 1ULL << hal_cpu_get_id(), memory_order_seq_cst);
-    tlb_flush_local(0U, UINT64_MAX); /* changes made before this CPU was asked */
+    x86_tlb_join_requests();
+    x86_tlb_flush_here(0U, UINT64_MAX); /* changes made before this CPU was asked */
 }
 
 void secondary_entry_arch_late(void) {

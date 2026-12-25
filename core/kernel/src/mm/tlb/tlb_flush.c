@@ -3,6 +3,7 @@
 #include "mm/tlb_internal.h"
 #include "hal/hal_tlb.h"
 #include "hal/hal.h"
+#include "panic.h"
 #include "bharat/cpu_local.h"
 
 int tlb_invalidate_local(vm_aspace_t *aspace, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
@@ -60,7 +61,10 @@ void hal_tlb_invalidate_aspace(address_space_t *aspace) {
 void hal_tlb_invalidate_all(void) {
     const hal_tlb_caps_t *caps = hal_tlb_caps();
     if (caps && caps->supports_broadcast_flush && active_hal_tlb->flush_all_broadcast) {
-        active_hal_tlb->flush_all_broadcast(0U);
+        /* The callers replaced kernel mappings, which every CPU uses, and cannot go back */
+        if (active_hal_tlb->flush_all_broadcast(0U) != K_OK) {
+            kernel_panic("a CPU did not flush its TLB after a kernel mapping changed");
+        }
         return;
     }
 

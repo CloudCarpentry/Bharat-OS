@@ -15,6 +15,56 @@ bool process_is_here(const bh_process_t *process, uint64_t process_id) {
   return false;
 }
 
+/* Every step may be repeated, and the slot stays in use until all are done. */
+static kstatus_t process_finish(process_slot_t *slot) {
+  /* Revoke the loader's self-process roots and every derived manager/export
+   * handle before the process slot can be reused. All mutations here belong to this
+   * core. */
+  capability_table_t *table = slot->process.security_sandbox_ctx;
+  if (table) {
+    for (size_t i = 0; i < sizeof(table->entries) / sizeof(table->entries[0]); ++i) {
+      capability_entry_t *entry = &table->entries[i];
+      uint32_t handle = entry->id | (entry->generation << 16);
+      if (entry->in_use && entry->type == CAP_TYPE_PROCESS &&
+          entry->object_ref == (uint64_t)(uintptr_t)&slot->process) {
+        if (cap_table_revoke(table, handle) != 0) return K_ERR_TIMEOUT;
+      }
+      if (entry->in_use && entry->type == CAP_TYPE_VM_SPACE) {
+        /* An address space that the process made and did not destroy. No other process
+         * can hold a capability to it, because the type cannot be delegated. */
+        address_space_t *space = (address_space_t *)(uintptr_t)entry->object_ref;
+        if (space) {
+          kstatus_t status = (kstatus_t)aspace_destroy(space);
+          if (status != K_OK) return status;
+          entry->object_ref = 0U;
+        }
+        if (cap_table_revoke(table, handle) != 0) return K_ERR_TIMEOUT;
+      }
+    }
+  }
+
+  if (slot->process.addr_space) {
+    /* Mappings that hang on capabilities end first, while the space still exists. */
+    kstatus_t status = (kstatus_t)aspace_destroy(slot->process.addr_space);
+    if (status != K_OK) return status;
+    slot->process.addr_space = NULL;
+  }
+
+  if (table) {
+    kstatus_t status = cap_table_destroy(table);
+    if (status != K_OK) return status;
+    slot->process.security_sandbox_ctx = NULL;
+  }
+
+  sched_rq_t *rq = sched_local_rq();
+  slot->in_use = 0U;
+  slot->ended = false;
+  uint32_t idx = (uint32_t)(slot - (process_slot_t*)rq->processes);
+  slot->next_free = rq->free_process_head;
+  rq->free_process_head = idx;
+  return K_OK;
+}
+
 kstatus_t process_destroy(bh_process_t *process) {
   if (!process) {
     return K_ERR_INVALID_ARG;
@@ -31,7 +81,7 @@ kstatus_t process_destroy(bh_process_t *process) {
     }
   }
 
-  if (!slot) {
+  if (!slot || slot->ended) {
     return K_ERR_NOT_FOUND;
   }
 
@@ -45,47 +95,20 @@ kstatus_t process_destroy(bh_process_t *process) {
     }
   }
 
-  /* Revoke the loader's self-process roots and every derived manager/export
-   * handle before the process slot can be reused. Revocation failure retains
-   * the stopped object and CSpace; all mutations here belong to this core. */
-  capability_table_t *table = slot->process.security_sandbox_ctx;
-  if (table) {
-    for (size_t i = 0; i < sizeof(table->entries) / sizeof(table->entries[0]); ++i) {
-      capability_entry_t *entry = &table->entries[i];
-      if (entry->in_use && entry->type == CAP_TYPE_PROCESS &&
-          entry->object_ref == (uint64_t)(uintptr_t)&slot->process) {
-        uint32_t handle = entry->id | (entry->generation << 16);
-        if (cap_table_revoke(table, handle) != 0) return K_ERR_BAD_STATE;
-      }
-      if (entry->in_use && entry->type == CAP_TYPE_VM_SPACE && entry->object_ref != 0U) {
-        /* An address space that the process made and did not destroy. No other process
-         * can hold a capability to it, because the type cannot be delegated. */
-        address_space_t *space = (address_space_t *)(uintptr_t)entry->object_ref;
-        uint32_t handle = entry->id | (entry->generation << 16);
-        if (cap_access_end_object(space) != K_OK) return K_ERR_BAD_STATE;
-        if (cap_table_revoke(table, handle) != 0) return K_ERR_BAD_STATE;
-        if (aspace_destroy(space) != K_OK) return K_ERR_BAD_STATE;
-      }
+  /* The caller may lose its own capability to the process in the first step, so it could
+   * not ask again if a later one fails. */
+  slot->ended = true;
+  (void)process_finish(slot);
+  return K_OK;
+}
+
+void sched_finish_ended_processes(void) {
+  process_slot_t *slots = (process_slot_t *)sched_local_rq()->processes;
+  for (size_t i = 0; i < SCHED_MAX_PROCESSES; ++i) {
+    if (slots[i].in_use != 0U && slots[i].ended) {
+      (void)process_finish(&slots[i]);
     }
   }
-
-  if (slot->process.addr_space) {
-    /* Mappings that hang on capabilities must end while the space still exists. */
-    if (cap_access_end_object(slot->process.addr_space) != K_OK) return K_ERR_BAD_STATE;
-    if (aspace_destroy(slot->process.addr_space) != K_OK) return K_ERR_BAD_STATE;
-    slot->process.addr_space = NULL;
-  }
-
-  if (slot->process.security_sandbox_ctx) {
-    cap_table_destroy(slot->process.security_sandbox_ctx);
-    slot->process.security_sandbox_ctx = NULL;
-  }
-
-  slot->in_use = 0U;
-  uint32_t idx = (uint32_t)(slot - (process_slot_t*)rq->processes);
-  slot->next_free = rq->free_process_head;
-  rq->free_process_head = idx;
-  return K_OK;
 }
 
 kstatus_t thread_destroy(bh_thread_t *thread) {

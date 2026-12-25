@@ -58,8 +58,9 @@ int cap_table_init_for_process(bh_process_t* proc) {
     return 0;
 }
 
-void cap_table_destroy(capability_table_t* table) {
+kstatus_t cap_table_destroy(capability_table_t* table) {
     (void)table;
+    return K_OK;
 }
 
 void arch_prepare_initial_context(cpu_context_t* ctx, void (*entry_point)(void), uint64_t stack_top) {

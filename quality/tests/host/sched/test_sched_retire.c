@@ -5,6 +5,8 @@
 
 #include "sched_internal.h"
 
+bool sched_cpu_is_silent(uint32_t cpu) { (void)cpu; return false; }
+
 cpu_local_t g_cpu_locals[MAX_CPUS];
 uint32_t g_active_core_count = 2U;
 static uint32_t g_cpu;

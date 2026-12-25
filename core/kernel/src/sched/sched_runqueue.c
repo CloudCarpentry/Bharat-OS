@@ -22,6 +22,9 @@ int sched_enqueue(bh_thread_t *thread, uint32_t core_id) {
       if (sched_read_isolated_snapshot(core_id)) {
           return K_ERR_ISOLATED;
       }
+      if (sched_cpu_is_silent(core_id)) {
+          return K_ERR_DEV_OFFLINE;
+      }
 
       sched_invariant_check_remote_enqueue_path(thread);
 
