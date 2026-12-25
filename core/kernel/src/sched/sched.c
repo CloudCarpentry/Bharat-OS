@@ -216,6 +216,7 @@ void sched_reset_core_runqueues(void) {
     rq->irq_from_kernel = false;
     rq->idle_in_irq = false;
     rq->idle_irq_pending = false;
+    rq->move_needs_switch = false;
     rq->tick_running = false;
     rq->served = 0U;
     memset(rq->watched, 0, sizeof(rq->watched));
@@ -744,6 +745,12 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
         rq->runnable_count++;
         sched_validate_rq(rq);
     }
+  }
+
+  if (rq->move_needs_switch) {
+    /* Its context is saved only by this switch, so look again right after it. */
+    rq->move_needs_switch = false;
+    hal_send_ipi_payload(core_id, MK_MSG_THREAD_ENQUEUE_REQ);
   }
 
   if (current && current->state == THREAD_STATE_TERMINATED) {

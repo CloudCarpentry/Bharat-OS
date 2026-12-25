@@ -13,8 +13,18 @@ void arch_post_switch(void) {
   hal_cpu_enable_interrupts();
 }
 
+/* The CPU that moves a thread sends the next step when it sees the answer. Without an
+ * interrupt it would look at its next tick only. Nobody waits for the other answers. */
+static void sched_ring_mover(const sched_remote_cmd_envelope_t *env) {
+    if (env->type == SCHED_REMOTE_MIGRATE_RESERVE || env->type == SCHED_REMOTE_MIGRATE_STAGE ||
+        env->type == SCHED_REMOTE_MIGRATE_COMMIT_IDENTITY) {
+        hal_send_ipi_payload(env->handle.origin_cpu, MK_MSG_THREAD_ENQUEUE_REQ);
+    }
+}
+
 static void sched_remote_respond(const sched_remote_cmd_envelope_t *env, uint8_t kind, int32_t result) {
     sched_remote_respond_cell(env->handle.origin_cpu, env->handle.slot, env->handle.generation, kind, result);
+    sched_ring_mover(env);
 }
 
 static kstatus_t sched_validate_remote_envelope(uint32_t current_cpu, const sched_remote_cmd_envelope_t *env) {
@@ -48,6 +58,7 @@ static kstatus_t sched_handle_migrate_reserve(uint32_t current_cpu, sched_rq_t *
                 .migration_epoch = entity->migration_epoch
             };
             sched_completion_publish(env->handle.origin_cpu, env->handle.slot, env->handle.generation, (uint16_t)current_cpu, SCHED_COMPLETION_ACK, (int32_t)diff, entity->migration_epoch, &loc, sizeof(loc));
+            sched_ring_mover(env);
             sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, (int32_t)diff);
             return K_OK;
         }
@@ -87,6 +98,7 @@ static kstatus_t sched_handle_migrate_reserve(uint32_t current_cpu, sched_rq_t *
         .migration_epoch = entity->migration_epoch
     };
     sched_completion_publish(env->handle.origin_cpu, env->handle.slot, env->handle.generation, (uint16_t)current_cpu, SCHED_COMPLETION_ACK, (int32_t)diff, entity->migration_epoch, &loc, sizeof(loc));
+    sched_ring_mover(env);
     sched_log_txn(rq, env->handle, env->thread_id, env->migration_epoch, env->type, SCHED_COMPLETION_ACK, (int32_t)diff);
     return K_OK;
 }
@@ -725,6 +737,7 @@ void sched_remote_cmd_poll_timeouts(void) {
   uint32_t core = sched_current_core_or_panic();
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
 
+  rq->move_needs_switch = false;
   sched_protocol_drain_completions(rq);
   sched_protocol_process_deadlines(rq, bh_ktime_now());
 
