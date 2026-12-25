@@ -431,6 +431,7 @@ static bool sched_migration_reserved(sched_rq_t *rq, sched_remote_cmd_t *cmd) {
     __atomic_store_n(&thread->migration_state, SCHED_MIG_NONE, __ATOMIC_RELEASE);
     return true;
   }
+  rq->move_needs_switch |= thread == rq->current_thread;
   if (thread == rq->current_thread || thread->state != THREAD_STATE_READY) {
     return false; /* still running, or asleep on this CPU's queues */
   }

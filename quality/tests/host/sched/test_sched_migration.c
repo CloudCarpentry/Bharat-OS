@@ -37,7 +37,8 @@ void hal_cpu_halt(void) {
     longjmp(g_halted, 1);
   }
 }
-void hal_send_ipi_payload(uint32_t cpu, uint64_t payload) { (void)cpu; (void)payload; }
+static uint32_t g_rung; /* CPUs with an interrupt that they did not take yet */
+void hal_send_ipi_payload(uint32_t cpu, uint64_t payload) { (void)payload; g_rung |= 1U << cpu; }
 int hal_timer_tick_start(uint32_t hz) { (void)hz; return 0; }
 void arch_cpu_relax(void) {}
 void kernel_panic(const char *msg) {
@@ -192,6 +193,53 @@ static void test_moves_between_all_cpus(void) {
   assert(sched_set_affinity(t->thread_id, 1U << 1U) == 0);
   run_all(10U);
   assert_settled_on(t, 1U);
+}
+
+/* Interrupts are all that happens: no tick, and no time passes. */
+static uint32_t run_on_interrupts_only(void) {
+  uint32_t taken = 0;
+  while (g_rung != 0U) {
+    g_cpu = (uint32_t)__builtin_ctz(g_rung);
+    g_rung &= ~(1U << g_cpu);
+    sched_rq_t *rq = rq_of(g_cpu);
+    sched_note_irq_origin(rq->current_thread == rq->idle_thread);
+    sched_handle_ipi(HAL_IPI_RESCHEDULE);
+    assert(++taken < 100U);
+  }
+  return taken;
+}
+
+static void test_moves_do_not_wait_for_ticks(void) {
+  /* Whether the target answers before or after the thread leaves the CPU */
+  for (uint32_t early = 0; early < 2U; ++early) {
+    reset();
+    bh_thread_t *t = ready_thread();
+    sched_reschedule();
+    assert(rq_of(0U)->current_thread == t);
+    /* The home CPU is the source, then neither side, then the target. */
+    const uint32_t path[] = {1U, 2U, 0U, 2U, 1U, 0U};
+    for (size_t i = 0; i < sizeof(path) / sizeof(path[0]); ++i) {
+      uint32_t from = t->owner_cpu;
+      g_rung = 0U;
+      g_cpu = from;
+      assert(sched_set_affinity(t->thread_id, 1U << path[i]) == 0);
+      if (early != 0U) {
+        g_cpu = path[i];
+        g_rung = 0U;
+        sched_reschedule();
+        assert(g_rung == 1U << from);
+        g_rung = 0U; /* it is in the kernel, and sees the answer when it yields */
+        g_cpu = from;
+      }
+      sched_reschedule();
+      (void)run_on_interrupts_only();
+      /* A CPU that t left frees its entity when it next looks, at the latest if t returns */
+      assert(t->owner_cpu == path[i] && rq_of(path[i])->current_thread == t);
+      assert(t->migration_state == SCHED_MIG_NONE);
+    }
+    run_all(1U);
+    assert_settled_on(t, 0U);
+  }
 }
 
 static void test_refused_move(void) {
@@ -811,6 +859,7 @@ int main(void) {
   test_visit_to_a_silent_cpu_fails();
   test_way_home_waits();
   test_moves_between_all_cpus();
+  test_moves_do_not_wait_for_ticks();
   test_refused_move();
   test_command_pool_runs_dry();
   test_slow_target();
