@@ -90,6 +90,7 @@ On RISC-V, `Boot HART ID` in the OpenSBI banner differs from boot to boot. The b
 - An interrupt from user mode on x86_64 must land on the stack of the interrupted thread. `x86_set_interrupt_stack()` updates it at each switch.
 - State that belongs to one CPU, such as the owner of the floating-point registers, needs one copy for each CPU.
 - Kernel code is not preemptible. A tick that interrupts it only counts itself (`deferred_ticks`) and is replayed at the next reschedule, because the interrupted code may hold a spinlock. Do not take locks or switch threads from an interrupt that came from kernel code.
+- The idle thread is the exception, but only for one interrupt at a time (`idle_in_irq`). An interrupt that switches threads while the idle thread is still inside an earlier one stays on its stack, and under steady traffic the stack overflows into whatever lies below it.
 - A boot that reaches its last marker can still panic or lock up later. For interrupt or context changes, also run the guest for at least 30 seconds with `-d int` and check that interrupts keep arriving until the end.
 
 ## Prohibited
