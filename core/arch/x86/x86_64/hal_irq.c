@@ -1,3 +1,5 @@
+#include "smp.h"
+#include "hal/hal.h"
 #include "hal/hal_irq.h"
 #include "hal/hal_ipi.h"
 #include "hal/hal_boot.h"
@@ -9,6 +11,7 @@
 #define LAPIC_ICR_LOW_OFFSET 0x300
 #define LAPIC_ICR_HIGH_OFFSET 0x310
 #define LAPIC_EOI_OFFSET 0x0B0
+#define LAPIC_ICR_BUSY (1U << 12)
 
 uint32_t* g_lapic_base = (uint32_t*)0xFEE00000;
 
@@ -16,7 +19,7 @@ static inline void lapic_write(uint32_t offset, uint32_t value) {
     *(volatile uint32_t*)((uint64_t)g_lapic_base + offset) = value;
 }
 
-inline uint32_t lapic_read(uint32_t offset) {
+static inline uint32_t lapic_read(uint32_t offset) {
     return *(volatile uint32_t*)((uint64_t)g_lapic_base + offset);
 }
 
@@ -182,22 +185,15 @@ void hal_irq_eoi(uint32_t irq) {
     lapic_write(LAPIC_EOI_OFFSET, 0);
 }
 
-void hal_ipi_init_cpu_local(uint32_t cpu_id) {
-    (void)cpu_id;
-}
-
-void hal_ipi_send(uint32_t target_cpu, hal_ipi_reason_t reason) {
-    uint32_t reason_vector = 200 + (uint32_t)reason;
-    lapic_write(LAPIC_ICR_HIGH_OFFSET, (target_cpu << 24));
-    lapic_write(LAPIC_ICR_LOW_OFFSET, reason_vector | 0x00004000);
-}
-
-void hal_ipi_broadcast(uint64_t mask, hal_ipi_reason_t reason) {
-    for (uint32_t i = 0; i < 64; i++) {
-        if ((mask & (1ULL << i)) != 0) {
-            hal_ipi_send(i, reason);
-        }
+void x86_apic_send(uint32_t apic_id, uint32_t command) {
+    /* The two halves of one command must not be split by another one. */
+    hal_irq_state_t irq_state = hal_irq_save_disable();
+    while ((lapic_read(LAPIC_ICR_LOW_OFFSET) & LAPIC_ICR_BUSY) != 0U) {
+        __asm__ volatile("pause");
     }
+    lapic_write(LAPIC_ICR_HIGH_OFFSET, apic_id << 24);
+    lapic_write(LAPIC_ICR_LOW_OFFSET, command);
+    hal_irq_restore(irq_state);
 }
 
 // --- x86_64 MSI Support via Controller Ops ---
@@ -279,6 +275,3 @@ void hal_x86_64_init_msi_controller(uint32_t irq) {
     hal_irq_set_controller(irq, &g_x86_64_msi_ops);
 }
 
-void _secondary_trampoline(void) {
-    // Dummy trampoline to resolve unconditional symbol reference in smp_boot.c on x86_64
-}

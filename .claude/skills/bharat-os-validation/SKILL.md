@@ -24,7 +24,7 @@ Bharat-OS formally qualifies across five canonical hardware architectures:
 | **ARM32** | `delivery/targets/qemu/arm32_mmu_lite_headless.yaml` | MMU_LITE | `qemu-system-arm` |
 | **RISC-V 32** | `delivery/targets/qemu/riscv32_mmu_lite_headless.yaml` | MMU_LITE | `qemu-system-riscv32` |
 
-These targets run one CPU. Cross-core changes also need the four-CPU gate, `python3 tools/agents/verify.py --smp-smoke`, as defined in section 4 of `AGENTS.md`.
+These targets run one CPU. Cross-core changes also need the four-CPU gate, which covers eight pairs of architecture and memory model, `python3 tools/agents/verify.py --smp-smoke`, as defined in section 4 of `AGENTS.md`.
 
 ## Validation Sequence
 

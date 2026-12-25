@@ -88,6 +88,7 @@ void arch_enter_user(const arch_user_entry_t *entry) {
 
     __asm__ volatile (
         "cli\n\t"
+        "swapgs\n\t" /* the next trap from user mode swaps it back */
         "movq %0, %%rdi\n\t"
         "movw $" X86_STRINGIFY(X86_USER_DS) ", %%ax\n\t"
         "movw %%ax, %%ds\n\t"

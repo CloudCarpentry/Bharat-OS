@@ -43,7 +43,7 @@ static void init_kernel_space_from_bootstrap_root(phys_addr_t root_pt) {
     kernel_space.user_limit = 0x00007FFFFFFFFFFFULL;
     spin_lock_init(&kernel_space.lock);
     kernel_root_pt = root_pt;
-    kernel_space_ready = (root_pt != 0U) ? 1 : 0;
+    kernel_space_ready = (root_pt != 0U && hal_pt_prepare_kernel_root(root_pt) == 0) ? 1 : 0;
 }
 
 static void ensure_kernel_space_ready(void) {

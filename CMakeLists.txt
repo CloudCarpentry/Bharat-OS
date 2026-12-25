@@ -320,8 +320,16 @@ message(STATUS "Configuring for Personality Profile: ${BHARAT_PERSONALITY_PROFIL
 message(STATUS "Architecture: ${BHARAT_ARCH_FAMILY}-${BHARAT_ARCH_BITS} (${BHARAT_ARCH_VARIANT})")
 if(BHARAT_ARCH_FAMILY STREQUAL "X86")
     set(BHARAT_USER_IMAGE_BASE 0x40000000)
+elseif(ARCH STREQUAL "riscv32" AND BHARAT_PROFILE_MPU_ONLY)
+    # Region protection does not translate addresses, so the program is linked at the
+    # RAM that the kernel keeps free for it.
+    set(BHARAT_USER_IMAGE_BASE 0x84000000)
+    set(BHARAT_MPU_USER_SIZE 0x100000)
 else()
     set(BHARAT_USER_IMAGE_BASE 0x1000)
+endif()
+if(NOT DEFINED BHARAT_MPU_USER_SIZE)
+    set(BHARAT_MPU_USER_SIZE 0)
 endif()
 
 # Normalize user-provided profile/personality selectors

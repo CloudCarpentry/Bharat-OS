@@ -83,7 +83,14 @@ x86_64_syscall_entry:
     lea X86_SYSCALL_RET_CONTEXT_SIZE(%rsp), %rdi
     /* RSI = bh_syscall_return_context_t * */
     mov %rsp, %rsi
+    /* The kernel's own code uses the vector registers; the program expects to find
+     * them unchanged. The stack is 16-byte aligned here, as FXSAVE needs. */
+    sub $512, %rsp
+    fxsave64 (%rsp)
     call bh_syscall_entry_dispatch
+    fxrstor64 (%rsp)
+    add $512, %rsp
+    cli                         /* no interrupt between the two GS bases */
 
     /* Call validation routine with return context in RDI */
     mov %rsp, %rdi

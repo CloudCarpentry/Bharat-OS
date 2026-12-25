@@ -225,6 +225,7 @@ int bh_smp_start_secondary_cpus(uint32_t requested_cpus) {
     }
 
     KPRINT("  [SMP] Starting secondary CPUs...\n");
+    hal_ipi_init_cpu_local(0U); /* the others call it on their way up */
 
 #if defined(__aarch64__)
     /* The boot CPU can still be running with its MMU off here, so TTBR is not a
@@ -434,10 +435,13 @@ void bh_secondary_cpu_entry(uint64_t context_phys) {
     bh_smp_set_cpu_state(core_id, BH_CPU_BOOT_ONLINE);
 
     // Step 11: Wait for the boot CPU to finish single-CPU initialization. Interrupts
-    // stay masked: a pending one still ends the halt, so the release is not missed.
+    // stay masked: hal_cpu_halt() returns all the same, so the release is not missed.
     while (atomic_load_explicit(&g_smp_schedulers_released, memory_order_acquire) == 0U) {
         hal_cpu_halt();
     }
+
+    // From here on this CPU takes part in what the others do, such as TLB flushes
+    secondary_entry_arch_late();
 
     // Step 12: This context is the CPU's idle thread from here on
     if (sched_start_local(bharat_boot_active_policy()->timer_tick_hz) != 0) {
@@ -445,7 +449,6 @@ void bh_secondary_cpu_entry(uint64_t context_phys) {
     } else if (cap_remote_cpu_online() != K_OK) {
         KPRINT("  [SMP] A secondary CPU cannot share capabilities\n");
     }
-    secondary_entry_arch_late();
     hal_cpu_enable_interrupts();
     sched_reschedule();
 

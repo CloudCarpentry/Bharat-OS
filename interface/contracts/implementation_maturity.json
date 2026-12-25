@@ -51,21 +51,39 @@
     },
     {
       "id": "smp.secondary_boot.riscv64",
-      "maturity": "UNSUPPORTED",
-      "sources": ["core/arch/riscv/riscv64/boot_sbi.c"],
-      "evidence": "hal_boot_start_cpu returns -1; SBI HSM start is not wired. riscv64_desktop_smp_headless reports 1 of 4 CPUs online. OpenSBI may choose any hart as the boot hart, but boot.S parks every hart except 0, so some four-CPU boots print nothing after the OpenSBI banner."
+      "maturity": "PARTIAL",
+      "sources": ["core/arch/riscv/common/hart_smp.c", "core/arch/riscv/common/hart_entry.S"],
+      "evidence": "riscv64_desktop_smp_headless (MMU) and riscv64_rtos_mmu_lite_smp_headless pass every per-core check on 4 of 4 CPUs in QEMU, whichever hart the firmware boots. Not run on real hardware."
     },
     {
       "id": "smp.secondary_boot.x86_64",
+      "maturity": "PARTIAL",
+      "sources": ["core/arch/x86/x86_64/smp.c", "core/arch/x86/x86_64/ap_trampoline.S"],
+      "evidence": "x86_64_desktop_smp_headless (MMU) and x86_64_rtos_mmu_lite_smp_headless pass every per-core check on 4 of 4 CPUs in QEMU. CPUs come from the ACPI 1.0 table and need an APIC ID below 256. Not run on real hardware."
+    },
+    {
+      "id": "smp.secondary_boot.riscv32",
+      "maturity": "PARTIAL",
+      "sources": ["core/arch/riscv/common/hart_smp.c", "core/arch/riscv/common/hart_entry.S", "core/arch/riscv/boot/mmode_firmware.h"],
+      "evidence": "riscv32_mmu_lite_smp_headless and riscv32_rtos_mpu_smp_headless pass every per-core check on 4 of 4 CPUs in QEMU. The MPU build runs in machine mode and starts harts itself. Not run on real hardware."
+    },
+    {
+      "id": "smp.secondary_boot.arm32",
       "maturity": "UNSUPPORTED",
-      "sources": ["core/arch/x86/x86_64/boot_ap.c"],
-      "evidence": "hal_boot_start_cpu returns -1; INIT/SIPI is not implemented. x86_64_desktop_smp_headless reports 1 of 4 CPUs online."
+      "sources": ["core/arch/arm/arm32/boot_stub.c"],
+      "evidence": "hal_boot_start_cpu returns -1, and there is no scheduler tick. arm32_mmu_lite_headless passes on one CPU."
+    },
+    {
+      "id": "mm.mpu_protection",
+      "maturity": "PARTIAL",
+      "sources": ["core/hal/common/hal_pt_mpu.c", "core/arch/riscv/riscv32"],
+      "evidence": "RISC-V 32 enforces user access with the PMP; the boot tests mpu_enforcement and user_copy_fault prove refusal. One user program fits and its memory is not released. ARM32: arm32_rtos_mpu_headless fails, because its QEMU board has no MPU and the kernel refuses to boot without one."
     },
     {
       "id": "smp.ipi",
       "maturity": "PARTIAL",
-      "sources": ["core/arch/arm/arm64/hal_cpu.c", "core/arch/x86/x86_64/hal_cpu.c", "core/arch/riscv/riscv64/hal_cpu.c", "core/kernel/src/sched/sched_core.c"],
-      "evidence": "ARM64 delivers interrupts between CPUs in both directions on GICv2 and GICv3 (SMP_IPI_MASK in arm64_desktop_smp_headless). No delivery has been observed on x86_64 or RISC-V 64, which have no second CPU online."
+      "sources": ["core/arch/arm/arm64/hal_irq.c", "core/arch/x86/x86_64/smp.c", "core/arch/riscv/common/hart_smp.c", "core/kernel/src/sched/sched_core.c"],
+      "evidence": "ARM64 (GICv2 and GICv3), x86_64 (local APIC) and RISC-V 32 and 64 deliver interrupts between CPUs in both directions (SMP_IPI_MASK in the *_smp_headless targets). QEMU only."
     },
     {
       "id": "urpc.bootstrap_channel",
@@ -77,25 +95,25 @@
       "id": "urpc.mk_fabric",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/ipc/fabric/mk_fabric.c"],
-      "evidence": "Rings, lanes and dispatch pass host tests. On ARM64 every CPU drains it at reschedule and on its tick, with an interrupt as the doorbell. Capability requests are the only production traffic. Error replies complete a fabric transaction as if it had succeeded, so callers must carry the status in the payload."
+      "evidence": "Rings, lanes and dispatch pass host tests. On ARM64, x86_64 and RISC-V every CPU drains it at reschedule and on its tick, with an interrupt as the doorbell. Capability requests are the only production traffic. Error replies complete a fabric transaction as if it had succeeded, so callers must carry the status in the payload."
     },
     {
       "id": "cap.cross_core_revocation",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/cap/cap_remote.c", "core/kernel/src/cap/cap_revoke.c", "core/kernel/src/cap/cap_access.c"],
-      "evidence": "On ARM64 memory and endpoint capabilities are shared with other CPUs, and a revoke reaches every copy, including copies passed on (SMP_CAP_MASK in arm64_desktop_smp_headless; host_test_capability_ownership covers late answers, overlapping revokes and pinned copies). No user path shares across CPUs yet. Other architectures have no tick on a second CPU, so sharing is refused there. A revoke also removes memory, HMEM CPU and DMA buffer mappings made through the capability: the boot check covers kernel mappings on four CPUs, and quality/tests/security/test_cap_revocation_mapping_audit.py covers the rest with fake hardware. No test revokes a mapping that a user process is using, and no real IOMMU was involved."
+      "evidence": "On ARM64, x86_64 and RISC-V memory and endpoint capabilities are shared with other CPUs, and a revoke reaches every copy, including copies passed on (SMP_CAP_MASK in the *_smp_headless targets; host_test_capability_ownership covers late answers, overlapping revokes and pinned copies). No user path shares across CPUs yet. A revoke also removes memory, HMEM CPU and DMA buffer mappings made through the capability: the boot check covers kernel mappings on four CPUs, and quality/tests/security/test_cap_revocation_mapping_audit.py covers the rest with fake hardware. No test revokes a mapping that a user process is using, and no real IOMMU was involved."
     },
     {
       "id": "mm.tlb_shootdown",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/mm/tlb/tlb_shootdown.c"],
-      "evidence": "ARM64 invalidates on every CPU with the hardware broadcast; the four-CPU boot check behind SMP_TLB_MASK covers kernel mappings, not user ones. Other architectures have only the message path: it passes host tests with a mock transport, but production links the weak transport_for_core returning NULL, so remote targets return K_ERR_UNSUPPORTED."
+      "evidence": "ARM64 invalidates on every CPU with the hardware broadcast, RISC-V with the firmware's remote fence, x86_64 with an interrupt that every CPU answers. The four-CPU boot check behind SMP_TLB_MASK covers kernel mappings, not user ones. The older message path is unused: it passes host tests with a mock transport, but production links the weak transport_for_core returning NULL, so remote targets return K_ERR_UNSUPPORTED."
     },
     {
       "id": "sched.per_core",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/sched"],
-      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs only on ARM64, on every CPU, and preempts user threads there. First placement of a thread on another CPU works on ARM64, and threads exit or are terminated there safely (SMP_EXIT_MASK in arm64_desktop_smp_headless). Kernel code is not preemptible. Every other architecture reports no tick and schedules cooperatively. Kernel threads move between CPUs on ARM64 (SMP_MOVE_MASK); host_test_sched_migration covers refused moves, slow targets, termination during a move and load balancing with the kernel sources. User threads are refused, because their CSpace stays with the CPU that created it and user mappings are not tested on several CPUs."
+      "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs on every CPU of ARM64, x86_64 and RISC-V, and preempts user threads. Threads can be placed on another CPU, and exit or are terminated there safely (SMP_EXIT_MASK in the *_smp_headless targets). Kernel code is not preemptible. ARM32 reports no tick and schedules cooperatively. Kernel threads move between CPUs (SMP_MOVE_MASK); host_test_sched_migration covers refused moves, slow targets, termination during a move and load balancing with the kernel sources. User threads are refused, because their CSpace stays with the CPU that created it and user mappings are not tested on several CPUs."
     }
   ]
 }

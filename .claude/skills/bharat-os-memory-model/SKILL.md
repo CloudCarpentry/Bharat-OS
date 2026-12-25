@@ -13,11 +13,13 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
    - Paged virtual memory with hierarchical page tables, page faults, demand paging, COW, and TLB shootdown across cores.
    - Used in desktop, server, mobile profiles (x86_64, aarch64, riscv64).
 2. **`MMU_LITE`**:
-   - Segmented/windowed protection without page tables; base/limit address isolation.
-   - Low-latency embedded and lightweight systems (arm32, riscv32 mmu_lite profiles).
+   - Page tables with a small feature set: fixed mappings, no demand paging, no COW. ARM32 short descriptors, RISC-V Sv32, or the 64-bit MMU backends with those features off.
+   - Low-latency embedded and lightweight systems (arm32, riscv32 mmu_lite and 64-bit rtos_mmu_lite profiles).
 3. **`MPU/PMP`**:
    - Region-based hardware protection registers (ARM Cortex-M MPU, RISC-V PMP).
    - Zero-virtualization deterministic RTOS profiles without address translation.
+   - Programs are linked at their physical address (`BHARAT_USER_IMAGE_BASE`), and one program fits. The RISC-V 32 kernel runs in machine mode, because only machine mode can change the PMP.
+   - Works on RISC-V 32 only. `arm32_rtos_mpu_headless` fails on purpose: its board has no MPU, and the kernel refuses to boot without one.
 
 ## Architectural Invariants for Memory
 
@@ -42,10 +44,19 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
    - Order an unmap as: clear the entry, invalidate on every CPU, then free the page or table. If the invalidation fails, keep the memory. See `docs/architecture/memory/tlb-shootdown-contract.md`.
    - A mapping made through a capability must be recorded with `cap_access_begin()` before it is made, so that revoking the capability removes it. Its `end` function returns an error instead of success if the unmap or the invalidation fails, and may be called again.
 
+## Per-CPU rules of each model
+
+- **Page tables**: every root copies the kernel's top-level entries. They are filled in once by `prepare_kernel_root` and must never be added, replaced or freed later, or other address spaces will not see the change.
+- **TLB**: remove a mapping only through `tlb_invalidate_all()` or `hal_tlb_invalidate_*`. All 64-bit architectures and RV32 MMU-Lite then flush every CPU.
+- **MPU/PMP**: the region registers belong to one CPU. Program them on the CPU that will run the thread, during the switch, and read them back or test an access to prove that they took effect. There is no TLB to flush.
+- Boot selftests `mpu_enforcement` and `user_copy_fault` prove that hardware refuses a forbidden access and that the kernel survives it. A build that only fills in tables has not shown protection.
+
 ## Verification Checklist
 
 - [ ] Check memory operations with `python3 tools/lint/check_no_recursive_memops.py`.
 - [ ] Verify both 32-bit and 64-bit alignment and overflow checks before arithmetic on sizes/offsets.
 - [ ] Test on MMU-Lite target: `arm32_mmu_lite_headless` and `riscv32_mmu_lite_headless`.
 - [ ] Test on full MMU target: `x86_64_desktop_headless`.
+- [ ] Test on the MPU target: `riscv32_rtos_mpu_headless`.
+- [ ] For anything that several CPUs use, run `python3 tools/agents/verify.py --smp-smoke`.
 - [ ] Confirm usercopy handles illegal addresses, unmapped pages, and cross-boundary buffers without panicking the kernel.

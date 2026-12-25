@@ -31,6 +31,6 @@ static inline uintptr_t ex_fixup_pc(const struct bh_exception_entry *e) {
 }
 
 const struct bh_exception_entry *exception_table_lookup(uintptr_t pc);
-bool trap_try_exception_fixup(trap_frame_t *tf, uintptr_t fault_addr, uint32_t fault_flags);
+bool trap_try_exception_fixup(trap_frame_t *tf);
 
 #endif /* BHARAT_KERNEL_EXCEPTION_TABLE_H */

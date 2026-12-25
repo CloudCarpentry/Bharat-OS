@@ -209,6 +209,9 @@ typedef bh_personality_id_t personality_type_t;
 #define MAX_PRIORITY_LEVELS (SCHED_MAX_PRIORITY + 1U)
 
 #define BH_THREAD_FLAG_IDLE (1U << 0)
+/* A thread that the kernel itself needs on its CPU whatever class of work the CPU
+ * partition admits. Affinity still applies. Never set it for a user thread. */
+#define BH_THREAD_FLAG_KERNEL_PERCPU (1U << 1)
 
 #define SCHED_CMD_BITMAP_WORDS 8
 

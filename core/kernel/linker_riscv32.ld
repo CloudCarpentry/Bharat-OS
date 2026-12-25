@@ -4,7 +4,8 @@ ENTRY(_start)
 
 SECTIONS
 {
-    . = 0x80200000;
+    /* A machine mode kernel has no firmware below it and starts at the reset target. */
+    . = DEFINED(BH_KERNEL_LOAD_BASE) ? BH_KERNEL_LOAD_BASE : 0x80200000;
 
     .text ALIGN(4096) :
     {

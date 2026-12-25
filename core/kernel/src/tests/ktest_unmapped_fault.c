@@ -4,6 +4,7 @@
 #include "../../include/mm/aspace.h"
 #include "console/console_core.h"
 #include "trap_api.h"
+#include "trap/usercopy.h"
 
 #define KPRINT(s) console_write_raw(s, string_length(s))
 
@@ -146,3 +147,42 @@ static int test_unmapped_user_fault(void) {
 // as a diagnostic/quick-only probe until x86_64 trap-frame/return handling for
 // in-kernel fault injection is fully hardened.
 REGISTER_BOOT_SELFTEST("hw_unmapped_fault", "memory", test_unmapped_user_fault, BOOT_TEST_STAGE_RUNTIME, BOOT_TEST_QUICK, 0, false)
+
+/* A bad pointer from a program has to end in an error, for reads and for writes. */
+static int test_user_copy_fault_is_an_error(void) {
+    if (!active_hal_pt || !active_hal_pt->query_page) {
+        return 0; /* without page tables, see mpu_enforcement */
+    }
+
+    phys_addr_t root = 0;
+    if (active_mem_protect && active_mem_protect->cpu_ops.get_root) {
+        root = active_mem_protect->cpu_ops.get_root() & ~(phys_addr_t)0xFFFU;
+    }
+    if (root == 0) {
+        KPRINT("  user_copy_fault: not checked, translation is still off on this CPU\n");
+        return 0;
+    }
+
+    virt_addr_t va = get_test_va();
+    phys_addr_t paddr;
+    while (active_hal_pt->query_page(root, va, &paddr, NULL) == 0) {
+        va += 0x01000000U;
+        if (va >= get_test_va() + 0x40000000U) {
+            KPRINT("FAIL: No unmapped address found\n");
+            return -1;
+        }
+    }
+
+    uint32_t value = 0;
+    if (arch_copy_from_user_nofault(&value, (const void *)(uintptr_t)va, sizeof(value)) != K_ERR_FAULT) {
+        KPRINT("FAIL: Read of an unmapped user address was not refused\n");
+        return -1;
+    }
+    if (arch_copy_to_user_nofault((void *)(uintptr_t)va, &value, sizeof(value)) != K_ERR_FAULT) {
+        KPRINT("FAIL: Write to an unmapped user address was not refused\n");
+        return -1;
+    }
+    return 0;
+}
+
+REGISTER_BOOT_SELFTEST("user_copy_fault", "memory", test_user_copy_fault_is_an_error, BOOT_TEST_STAGE_RUNTIME, BOOT_TEST_MANDATORY, 0, true)

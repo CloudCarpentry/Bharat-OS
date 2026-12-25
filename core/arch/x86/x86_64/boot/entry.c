@@ -22,6 +22,25 @@ extern void x86_64_parse_multiboot(uint32_t magic, multiboot_information_t *mb_i
 extern void hal_serial_init(void);
 extern void hal_serial_write(const char *s);
 
+#define LOW_MEMORY_END 0x100000ULL
+
+/* The first MiB holds firmware data, and the page on which other CPUs start. */
+static void keep_low_memory(boot_info_t *boot) {
+    for (uint32_t i = 0; i < boot->mem_region_count; ++i) {
+        uint64_t start = boot->mem_regions[i].phys_start;
+        uint64_t end = start + boot->mem_regions[i].size;
+        if (boot->mem_regions[i].type != BOOT_MEM_USABLE || start >= LOW_MEMORY_END) {
+            continue;
+        }
+        if (end <= LOW_MEMORY_END) {
+            boot->mem_regions[i].type = BOOT_MEM_RESERVED;
+        } else {
+            boot->mem_regions[i].phys_start = LOW_MEMORY_END;
+            boot->mem_regions[i].size = end - LOW_MEMORY_END;
+        }
+    }
+}
+
 // Architecture-specific entry point called from boot.S
 void kernel_main(uint32_t magic, multiboot_information_t *mb_info) {
     hal_serial_init();
@@ -55,6 +74,8 @@ void kernel_main(uint32_t magic, multiboot_information_t *mb_info) {
     if (boot.mem_region_count == 0) {
         kernel_panic("No memory regions detected via Multiboot");
     }
+
+    keep_low_memory(&boot);
 
     // Provide generic hints
     boot.source = BOOT_SOURCE_MULTIBOOT2;

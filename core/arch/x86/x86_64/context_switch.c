@@ -2,6 +2,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+extern void x86_64_thread_returned(void);
+
 
 void arch_prepare_initial_context(cpu_context_t* ctx, void (*entry)(void), uint64_t stack_top) {
   if (!ctx) {
@@ -17,7 +19,7 @@ void arch_prepare_initial_context(cpu_context_t* ctx, void (*entry)(void), uint6
   // Push the thread exit trampoline address onto the stack.
   // When the entry function returns, it will "ret" into the trampoline.
   uint64_t* stack_ptr = (uint64_t*)(uintptr_t)stack_top;
-  *(--stack_ptr) = (uint64_t)(uintptr_t)sched_thread_exit_trampoline;
+  *(--stack_ptr) = (uint64_t)(uintptr_t)x86_64_thread_returned;
 
   ctx->pc = (uint64_t)(uintptr_t)entry;
   ctx->sp = (uint64_t)(uintptr_t)stack_ptr;
@@ -46,7 +48,7 @@ void arch_prepare_initial_context_arg(
     uintptr_t aligned_top = stack_top & ~(uintptr_t)0xFULL;
     uint64_t *sp = (uint64_t *)aligned_top;
 
-    *(--sp) = (uint64_t)(uintptr_t)sched_thread_exit_trampoline;
+    *(--sp) = (uint64_t)(uintptr_t)x86_64_thread_returned;
     *(--sp) = (uint64_t)(uintptr_t)entry;
     *(--sp) = (uint64_t)(uintptr_t)arg0;
 

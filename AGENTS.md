@@ -106,7 +106,7 @@ All agents must verify changes against the five canonical hardware targets:
 | **RISC-V 32** | `delivery/targets/qemu/riscv32_mmu_lite_headless.yaml` | MMU_LITE |
 
 ### Four-CPU Gate for Cross-Core Changes
-The five targets above run **one CPU**, so they cannot show that cross-core code works. A change to the scheduler, IPC/uRPC, TLB, capabilities, IOMMU invalidation, CPU boot or `core/arch/` must also run `python3 tools/agents/verify.py --smp-smoke --changed-files <files>`, which boots `<arch>_desktop_smp_headless` with four CPUs on x86_64, ARM64 and RISC-V 64. Report the online CPU count from the evidence JSON. An architecture whose secondary CPUs do not start yet is recorded as FAIL with a link to its `smp.*` entry in `implementation_maturity.json`, never as PASS.
+The five targets above run **one CPU**, so they cannot show that cross-core code works. A change to the scheduler, IPC/uRPC, TLB, capabilities, IOMMU invalidation, CPU boot or `core/arch/` must also run `python3 tools/agents/verify.py --smp-smoke --changed-files <files>`, which boots four CPUs with MMU and MMU-Lite on x86_64, ARM64 and RISC-V 64, and with MMU-Lite and MPU on RISC-V 32. Report the online CPU count from the evidence JSON. ARM32 starts one CPU only; report it as not covered, with a link to `smp.secondary_boot.arm32` in `implementation_maturity.json`, never as PASS.
 
 ### Required Verification Commands
 Agents are strongly encouraged to use `nirmaan` (`./nirmaan`, `.\nirmaan.ps1`, `nirmaan.bat`, or `python tools/nirmaan/cli.py`) for all building, testing, and target verification:

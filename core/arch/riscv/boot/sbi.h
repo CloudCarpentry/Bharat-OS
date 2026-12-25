@@ -20,6 +20,10 @@
 #define SBI_EXT_DBCN 0x4442434E // Debug Console Extension
 #define SBI_EXT_SRST 0x53525354 // System Reset Extension
 
+#if defined(BHARAT_RISCV_PRIV_MODE_M)
+#include "mmode_firmware.h"
+#else
+
 // SBI Return Structure
 typedef struct {
   long error;
@@ -92,6 +96,12 @@ static inline void sbi_send_ipi_payload(const unsigned long *hart_mask,
   sbi_call_simple(SBI_EXT_IPI_PAYLOAD, 0, (long)hart_mask, (long)payload, 0);
 }
 
+// Flushes a virtual range from the TLB of every running hart, this one included.
+// Returns when all have done it. size ~0 flushes everything.
+static inline int sbi_remote_sfence_vma_all_harts(unsigned long start, unsigned long size) {
+  return (int)sbi_call(SBI_EXT_RFNC, 1, 0, -1, (long)start, (long)size, 0, 0).error;
+}
+
 // SBI HSM (Hart State Management)
 static inline int sbi_hart_start(unsigned long hartid, unsigned long start_addr, unsigned long opaque) {
     sbi_ret_t ret = sbi_call_simple(SBI_EXT_HSM, 0, hartid, start_addr, opaque);
@@ -107,6 +117,8 @@ static inline int sbi_hart_get_status(unsigned long hartid) {
     sbi_ret_t ret = sbi_call_simple(SBI_EXT_HSM, 2, hartid, 0, 0);
     return ret.error ? ret.error : ret.value;
 }
+
+#endif /* BHARAT_RISCV_PRIV_MODE_M */
 
 // Kernel Entry point launched by OpenSBI
 void kernel_main(uint64_t hartid, uint64_t device_tree_ptr);

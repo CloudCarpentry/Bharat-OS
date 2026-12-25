@@ -11,6 +11,7 @@
 #include "list.h"
 #include "panic.h"
 #include "arch/context_switch.h"
+#include "console/console_core.h"
 #include "arch/arch_ext_state.h"
 #include "arch/arch_cpu_caps.h"
 #include "slab.h"
@@ -140,9 +141,25 @@ static void sched_idle_task(void) {
   }
 }
 
+#if defined(BHARAT_KERNEL_PROFILE_RT)
+/* This thread slept, and only a timer interrupt can have woken it. */
+static void sched_report_rt_ready(void) {
+  static const char ready[] =
+      "RT_TIMER: ACTIVE\nRT_IRQ: ACTIVE\nRT_SCHEDULER: ACTIVE\n";
+  uint64_t before = sched_get_ticks();
+  sched_sleep(1U);
+  if (sched_get_ticks() > before) {
+    console_write_raw(ready, sizeof(ready) - 1U);
+  }
+}
+#endif
+
 static void sched_monitor_task(void) {
   uint32_t core_id = hal_cpu_get_id();
   uint64_t last_check = 0;
+#if defined(BHARAT_KERNEL_PROFILE_RT)
+  bool reported = false;
+#endif
   while (1) {
     uint64_t now = sched_get_ticks();
     if (now - last_check >= 1000) {
@@ -153,6 +170,12 @@ static void sched_monitor_task(void) {
       }
     }
     if (g_cpu_locals[core_id].runqueue.tick_running) {
+#if defined(BHARAT_KERNEL_PROFILE_RT)
+      if (core_id == 0U && !reported) {
+        reported = true;
+        sched_report_rt_ready();
+      }
+#endif
       sched_smp_check_run(core_id);
       sched_sleep(1000U);
     } else {
@@ -330,10 +353,12 @@ static bh_thread_t *sched_create_bootstrap_thread(bh_process_t *parent,
 
   if (kind == SCHED_BOOTSTRAP_IDLE) {
     slot->thread.flags |= BH_THREAD_FLAG_IDLE;
+  } else {
+    slot->thread.flags |= BH_THREAD_FLAG_KERNEL_PERCPU;
   }
 
-  if (enqueue != 0U) {
-    (void)sched_enqueue(&slot->thread, core);
+  if (enqueue != 0U && sched_enqueue(&slot->thread, core) != 0) {
+    return NULL;
   }
   return &slot->thread;
 }
@@ -572,8 +597,10 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
 
 bh_thread_t *thread_create(bh_process_t *parent, void (*entry_point)(void)) {
   bh_thread_t *thread = thread_create_detached(parent, entry_point);
-  if (thread && entry_point != (void (*)(void))sched_idle_task) {
-    (void)sched_enqueue(thread, thread->bound_core_id);
+  if (thread && entry_point != (void (*)(void))sched_idle_task &&
+      sched_enqueue(thread, thread->bound_core_id) != 0) {
+    (void)thread_destroy(thread); /* it could never run */
+    return NULL;
   }
   return thread;
 }

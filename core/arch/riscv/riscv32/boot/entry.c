@@ -11,11 +11,16 @@ extern void hal_serial_init(void);
 
 // Direct SBI ecall for putchar — avoids header conflicts with sbi.h's
 // kernel_main declaration. Uses legacy SBI extension 0x01 (sbi_console_putchar).
+#if defined(BHARAT_RISCV_PRIV_MODE_M)
+#include "../../boot/mmode_firmware.h"
+static void riscv32_sbi_putchar(char c) { sbi_console_putchar(c); }
+#else
 static void riscv32_sbi_putchar(char c) {
     register long a0 __asm__("a0") = (long)c;
     register long a7 __asm__("a7") = 1; // SBI_EXT_0_1_CONSOLE_PUTCHAR
     __asm__ volatile("ecall" : "+r"(a0) : "r"(a7) : "memory");
 }
+#endif
 
 static void riscv32_early_puts(const char *s) {
     while (*s) {
@@ -34,9 +39,6 @@ void kernel_main(uint32_t hart_id, uint32_t fdt_ptr) {
 
     static boot_info_t boot;
     boot_info_init(&boot);
-    boot.boot_cpu_id = hart_id;
-    boot.arch = BOOT_ARCH_RISCV32;
-
     hal_riscv_set_boot_info(hart_id, (uint64_t)fdt_ptr);
 
     // Now init UART driver for subsequent output
@@ -46,6 +48,10 @@ void kernel_main(uint32_t hart_id, uint32_t fdt_ptr) {
         extern void riscv_fdt_parse_common(boot_info_t *boot, const void *fdt_ptr);
         riscv_fdt_parse_common(&boot, (const void*)fdt_ptr);
     }
+
+    /* The parser starts from an empty record, so these come last. */
+    boot.boot_cpu_id = hart_id;
+    boot.arch = BOOT_ARCH_RISCV32;
 
     kernel_main_common(&boot);
 }

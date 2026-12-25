@@ -1,5 +1,7 @@
 #include <arch/arch_ext_state.h>
 #include "sched/sched.h"
+#include "bharat/cpu_local.h"
+#include "hal/hal.h"
 #include <slab.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -29,7 +31,9 @@ static const arch_ext_state_desc_t g_desc = {
     .lazy_allowed = true,
 };
 
-static struct bh_thread *g_fp_owner;
+/* The thread whose registers this CPU holds; each CPU uses only its own entry. */
+static struct bh_thread *g_fp_owners[MAX_CPUS];
+#define g_fp_owner (g_fp_owners[hal_cpu_get_id()])
 
 extern void arm64_fp_state_save(arch_ext_state_t *st);
 extern void arm64_fp_state_restore(const arch_ext_state_t *st);

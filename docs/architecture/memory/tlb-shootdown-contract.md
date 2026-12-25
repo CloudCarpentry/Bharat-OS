@@ -29,8 +29,18 @@ On ARM64 the page table code itself uses `dsb ishst`, `tlbi vaae1is`, `dsb ish`,
 
 The four-CPU boot check behind `SMP_TLB_MASK` replaces kernel pages from every CPU in turn and fails if any CPU still reads an old one. It does not cover user addresses, and QEMU does not model table walk caches, so the order in which emptied tables are freed rests on review.
 
-## Messages (other architectures)
-x86_64 and RISC-V have no broadcast. Their message path has no transport in production builds, so a request for another CPU returns `K_ERR_UNSUPPORTED`. A kernel mapping is flushed only on the CPU that removes it. Both must be solved before those architectures bring a second CPU online.
+## Broadcast by firmware or interrupt (RISC-V, x86_64)
+These set `supports_broadcast_flush` too, and give the same guarantee: the operation returns when every CPU has finished.
+
+- **RISC-V** calls the firmware's remote fence (SBI RFENCE) for all harts. The machine-mode MPU build has no TLB.
+- **x86_64** asks the other CPUs with an interrupt and waits (`core/arch/x86/x86_64/smp.c`). A CPU answers from the interrupt, or from `arch_cpu_relax()` while it waits for something else with interrupts off. If one does not answer within 10 seconds the kernel panics, because that CPU may still use the old mapping. A CPU joins after the boot CPU releases it and flushes everything at that moment.
+
+Every root copies the kernel's top-level entries. `prepare_kernel_root` fills them in once and they never change, so a later kernel mapping reaches all address spaces.
+
+QEMU does not show whether a newly added kernel page needs a fence on real RISC-V hardware.
+
+## Messages (architectures without a broadcast)
+The message path has no transport in production builds, so a request for another CPU returns `K_ERR_UNSUPPORTED`. No supported target uses it.
 
 ### Request Lifecycle
 Every remote TLB invalidation request sent as a message has an explicit lifecycle:

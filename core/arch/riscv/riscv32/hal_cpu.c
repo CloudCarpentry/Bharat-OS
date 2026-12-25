@@ -4,6 +4,7 @@
 #include "hal/riscv_bsp.h"
 #include "secure_boot.h"
 
+#include "../include/riscv_priv.h"
 #include "../../arch/riscv/boot/sbi.h"
 #include "trap.h"
 
@@ -42,16 +43,6 @@ void hal_riscv_set_boot_info(uint64_t hart_id, uint64_t fdt_ptr) {
 uint64_t hal_riscv_boot_hart_id(void) { return g_boot_hart_id; }
 uint64_t hal_riscv_boot_fdt_ptr(void) { return g_boot_fdt_ptr; }
 
-static void hal_riscv_send_ipi_payload(const unsigned long *hart_mask,
-                                uint64_t payload) {
-  sbi_send_ipi_payload(hart_mask, payload);
-}
-
-void hal_send_ipi_payload(uint32_t target_core, uint64_t payload) {
-  unsigned long hart_mask = (1UL << target_core);
-  hal_riscv_send_ipi_payload(&hart_mask, payload);
-}
-
 void hal_cpu_halt(void) {
   __asm__ volatile("wfi");
 }
@@ -86,7 +77,7 @@ bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
     const trap_frame_t *tf = (const trap_frame_t *)trap_frame;
     if (tf->cause == 2) {
         uint32_t sstatus;
-        __asm__ volatile("csrr %0, sstatus" : "=r"(sstatus));
+        __asm__ volatile("csrr %0, " RV_STATUS : "=r"(sstatus));
         return ((sstatus & (3U << 13)) == 0);
     }
     return false;
@@ -103,7 +94,7 @@ uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {
 }
 
 uint64_t hal_irq_timer_vector(void) {
-    return 5U;
+    return RV_IRQ_TIMER;
 }
 
 uint64_t hal_cpu_get_fault_address(const void *trap_frame) {
@@ -124,10 +115,10 @@ __attribute__((weak)) void hal_cpu_dump_trap_frame(const void *trap_frame) {
 
 void hal_cpu_dump_state(void) {
   uint32_t sepc, scause, stval, sstatus, fp, sp;
-  __asm__ volatile("csrr %0, sepc" : "=r"(sepc));
-  __asm__ volatile("csrr %0, scause" : "=r"(scause));
-  __asm__ volatile("csrr %0, stval" : "=r"(stval));
-  __asm__ volatile("csrr %0, sstatus" : "=r"(sstatus));
+  __asm__ volatile("csrr %0, " RV_EPC : "=r"(sepc));
+  __asm__ volatile("csrr %0, " RV_CAUSE : "=r"(scause));
+  __asm__ volatile("csrr %0, " RV_TVAL : "=r"(stval));
+  __asm__ volatile("csrr %0, " RV_STATUS : "=r"(sstatus));
   __asm__ volatile("mv %0, s0" : "=r"(fp));
   __asm__ volatile("mv %0, sp" : "=r"(sp));
 
@@ -137,20 +128,20 @@ void hal_cpu_dump_state(void) {
 }
 
 void hal_cpu_enable_interrupts(void) {
-  __asm__ volatile("csrsi sstatus, 2" ::: "memory");
+  __asm__ volatile("csrsi " RV_STATUS ", %0" :: "K"(RV_STATUS_IE) : "memory");
 }
 
 void hal_cpu_disable_interrupts(void) {
-  __asm__ volatile("csrci sstatus, 2" ::: "memory");
+  __asm__ volatile("csrci " RV_STATUS ", %0" :: "K"(RV_STATUS_IE) : "memory");
 }
 hal_irq_state_t hal_irq_save_disable(void) {
   hal_irq_state_t state;
-  __asm__ volatile("csrrc %0, sstatus, %1" : "=r"(state) : "r"((hal_irq_state_t)2) : "memory");
+  __asm__ volatile("csrrc %0, " RV_STATUS ", %1" : "=r"(state) : "r"((hal_irq_state_t)RV_STATUS_IE) : "memory");
   return state;
 }
 void hal_irq_restore(hal_irq_state_t state) {
-  if ((state & 2U) != 0U) __asm__ volatile("csrsi sstatus, 2" ::: "memory");
-  else __asm__ volatile("csrci sstatus, 2" ::: "memory");
+  if ((state & RV_STATUS_IE) != 0U) __asm__ volatile("csrsi " RV_STATUS ", %0" :: "K"(RV_STATUS_IE) : "memory");
+  else __asm__ volatile("csrci " RV_STATUS ", %0" :: "K"(RV_STATUS_IE) : "memory");
 }
 
 extern void trap_entry(void);
@@ -158,18 +149,14 @@ extern void arch_discover_hw_caps(void);
 
 void hal_init(void) {
   arch_discover_hw_caps();
-  __asm__ volatile("csrw stvec, %0" : : "r"((uintptr_t)trap_entry));
-  __asm__ volatile("csrw sscratch, 0");
+  __asm__ volatile("csrw " RV_TVEC ", %0" : : "r"((uintptr_t)trap_entry));
+  __asm__ volatile("csrw " RV_SCRATCH ", 0");
   hal_serial_init();
 }
 
 void hal_tlb_flush(unsigned long long vaddr) {
   uintptr_t va = (uintptr_t)vaddr;
   __asm__ volatile("sfence.vma %0, x0" ::"r"(va) : "memory");
-}
-
-uint32_t hal_cpu_get_id(void) {
-  return (uint32_t)g_boot_hart_id;
 }
 
 #define SCHED_MAX_THREADS 64U

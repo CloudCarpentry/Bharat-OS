@@ -57,8 +57,6 @@ void secondary_entry_arch_early(void) {
 }
 
 void secondary_entry_arch_late(void) {
-    // Enable local interrupts (PSTATE.I)
-    __asm__ volatile("msr daifclr, #2"); // Clear interrupt mask (enable IRQs)
 }
 
 int hal_boot_start_cpu(uint32_t cpu_id, uint64_t entry_point) {

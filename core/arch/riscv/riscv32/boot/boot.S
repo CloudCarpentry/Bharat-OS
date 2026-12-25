@@ -3,9 +3,6 @@
  * OpenSBI jumps here in Supervisor mode (S-mode) with:
  *   a0 = hart_id      (uint32_t — only 32 bits on RV32)
  *   a1 = dtb_phys_addr (uint32_t physical address)
- *
- * We park all harts except hart 0.  On QEMU virt the primary hart is
- * always hart 0, so the bnez a0 check is sufficient.
  */
 
 .section .text
@@ -15,11 +12,22 @@
 .global _start
 _start:
     /*
-     * Park all secondary harts.
-     * OpenSBI sets a0=0 for the primary hart before jumping to the payload.
-     * Any hart with a0 != 0 is a secondary — spin it in WFI.
+     * The first hart to arrive boots, whatever its number is. OpenSBI starts only
+     * one; without firmware all harts arrive here.
      */
-    bnez a0, .halt_loop
+    la t0, boot_hart_taken
+    li t1, 1
+    amoswap.w.aqrl t1, t1, (t0)
+#if defined(BHARAT_RISCV_PRIV_MODE_M)
+    beqz t1, 3f
+    tail riscv_hart_park
+3:
+#else
+    bnez t1, .halt_loop
+#endif
+
+    /* No CPU-local data yet; hal_cpu_get_id() answers 0 */
+    mv tp, zero
 
     /* Setup stack */
     la sp, stack_top
@@ -36,7 +44,7 @@ _start:
 
     /*
      * Jump to C kernel_main(hart_id, fdt_ptr).
-     * a0 = hart_id (== 0 here), a1 = dtb_phys_addr — both 32-bit.
+     * a0 = hart_id, a1 = dtb_phys_addr — both 32-bit.
      * The C signature uses uint32_t to match RV32 register width.
      */
     call kernel_main
@@ -44,6 +52,12 @@ _start:
 .halt_loop:
     wfi
     j .halt_loop
+
+/* Not in .bss, which the boot hart clears. */
+.section .data
+.align 2
+boot_hart_taken:
+    .word 0
 
 .section .bss, "aw", @nobits
 .align 16

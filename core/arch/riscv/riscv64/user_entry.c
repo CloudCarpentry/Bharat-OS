@@ -33,8 +33,11 @@ void arch_enter_user(const arch_user_entry_t *entry) {
         kernel_panic("arch_enter_user: invalid entry or aspace");
     }
 
+    /* An interrupt after sscratch holds the kernel stack would look like a trap from
+     * user mode, so keep them off until the return enables them. */
     uint64_t sstatus;
-    __asm__ volatile("csrr %0, sstatus" : "=r"(sstatus));
+    __asm__ volatile("csrrci %0, sstatus, 2" : "=r"(sstatus) :: "memory");
+    sstatus &= ~2ULL;
 
     // Clear SPP (User mode), set SPIE (interrupts enabled in user mode), clear SUM
     sstatus &= ~(SSTATUS_SPP | SSTATUS_SUM);
@@ -43,6 +46,8 @@ void arch_enter_user(const arch_user_entry_t *entry) {
     extern uint32_t hal_cpu_get_id(void);
     uint32_t core = hal_cpu_get_id();
     uint64_t kstack = g_cpu_locals[core].kernel_stack;
+    /* trap_entry.S finds the CPU-local pointer here */
+    *(uintptr_t *)(kstack - 16U) = (uintptr_t)arch_cpu_local_ptr();
     __asm__ volatile("csrw sscratch, %0" :: "r"(kstack));
 
 
@@ -54,7 +59,7 @@ void arch_enter_user(const arch_user_entry_t *entry) {
         "sret\n\t"
         :
         : "r"(sstatus), "r"(entry->entry_pc), "r"(entry->user_sp), "r"(entry->arg0)
-        : "memory"
+        : "a0", "memory"
     );
     __builtin_unreachable();
 }

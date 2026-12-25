@@ -25,6 +25,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "mm/pmm_map.h"
+#include "bharat_config.h"
 #include "mm/pt_cache.h"
 #include "mm/physmap.h"
 #include "mm/pmm_pcache.h"

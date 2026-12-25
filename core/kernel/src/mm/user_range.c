@@ -4,6 +4,7 @@
 #include "mm/aspace.h"
 #include "sched/sched.h"
 #include "arch/arch_caps.h"
+#include "bharat_config.h"
 
 static int mm_user_numeric_range_valid(uintptr_t ptr, size_t len) {
     uintptr_t USER_MIN = (uintptr_t)0x1000;
@@ -13,6 +14,11 @@ static int mm_user_numeric_range_valid(uintptr_t ptr, size_t len) {
         // High-half 64-bit userspace (e.g. Canonical x86_64 or ARM64)
         USER_MAX = (uintptr_t)0x00007FFFFFFFFFFFULL;
     }
+
+#if BHARAT_MPU_USER_SIZE > 0
+    USER_MIN = BHARAT_USER_IMAGE_BASE;
+    USER_MAX = (uintptr_t)BHARAT_USER_IMAGE_BASE + (BHARAT_MPU_USER_SIZE - 1U);
+#endif
 
     if (len == 0) return 1;
     if (ptr < USER_MIN || ptr > USER_MAX) return 0;

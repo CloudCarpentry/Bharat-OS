@@ -38,7 +38,8 @@
 
 typedef struct {
     uintptr_t va;
-    void *page;
+    void *page; /* NULL in the MPU user window, which has no allocator */
+    size_t size;
 } loader_page_t;
 
 typedef struct {
@@ -72,15 +73,79 @@ static bh_elf_machine_t loader_expected_machine(bool *supported) {
 
 
 
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+/* There is one user window, so one program at a time. */
+static address_space_t *g_mpu_window_owner;
+
+static bool loader_claim_memory(address_space_t *aspace) {
+    address_space_t *none = NULL;
+    return BHARAT_MPU_USER_SIZE > 0 &&
+           __atomic_compare_exchange_n(&g_mpu_window_owner, &none, aspace, false,
+                                       __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+
+/* Backs a page range with the RAM of the same address, in as few regions as the
+ * power-of-two sizes allow. */
+static kstatus_t loader_back_range(loader_txn_t *txn, uintptr_t start, size_t size, uint32_t prot) {
+    if (start < txn->aspace->user_base || size == 0U ||
+        size - 1U > txn->aspace->user_limit - start) {
+        return K_ERR_INVALID_ARG;
+    }
+    memset((void *)start, 0, size);
+    while (size != 0U) {
+        size_t chunk = start & (~start + 1U); /* alignment of start */
+        while (chunk == 0U || chunk > size) {
+            chunk = (chunk == 0U) ? ((size_t)1 << (sizeof(size_t) * 8U - 1U)) : chunk / 2U;
+        }
+        if (txn->page_count >= BH_LOADER_MAX_PAGES) return K_ERR_NO_RESOURCES;
+        kstatus_t status = prot_domain_map_region(txn->aspace->prot_domain, start, start, chunk, prot);
+        if (status != K_OK) return status;
+        txn->pages[txn->page_count++] = (loader_page_t){.va = start, .size = chunk};
+        start += chunk;
+        size -= chunk;
+    }
+    return K_OK;
+}
+#else
+static bool loader_claim_memory(address_space_t *aspace) {
+    (void)aspace;
+    return true;
+}
+
+static kstatus_t loader_back_range(loader_txn_t *txn, uintptr_t start, size_t size, uint32_t prot) {
+    for (size_t off = 0; off < size; off += PAGE_SIZE) {
+        if (txn->page_count >= BH_LOADER_MAX_PAGES) return K_ERR_NO_RESOURCES;
+        void *page = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_ZERO);
+        if (!page) return K_ERR_NO_MEMORY;
+        kstatus_t status = prot_domain_map_region(txn->aspace->prot_domain, start + off,
+                                                  (phys_addr_t)(uintptr_t)page, PAGE_SIZE, prot);
+        if (status != K_OK) {
+            pmm_free_page(page);
+            return status;
+        }
+        txn->pages[txn->page_count++] =
+            (loader_page_t){.va = start + off, .page = page, .size = PAGE_SIZE};
+    }
+    return K_OK;
+}
+#endif
+
 static void loader_txn_rollback(loader_txn_t *txn) {
     bool cleanup_failed = false;
     for (uint32_t i = txn->page_count; i > 0; --i) {
         loader_page_t *page = &txn->pages[i - 1];
-        if (prot_domain_unmap_region(txn->aspace->prot_domain, page->va, PAGE_SIZE) != K_OK) {
+        if (prot_domain_unmap_region(txn->aspace->prot_domain, page->va, page->size) != K_OK) {
             cleanup_failed = true;
         }
-        pmm_free_page(page->page);
+        if (page->page) {
+            pmm_free_page(page->page);
+        }
     }
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+    if (!cleanup_failed) {
+        __atomic_store_n(&g_mpu_window_owner, NULL, __ATOMIC_RELEASE);
+    }
+#endif
     for (uint32_t i = txn->region_count; i > 0; --i) {
         if (aspace_region_detach(txn->aspace, txn->regions[i - 1]) != K_OK) {
             cleanup_failed = true;
@@ -273,6 +338,11 @@ kstatus_t bh_user_image_load(
 
     loader_txn_t *txn = (loader_txn_t *)kmalloc(sizeof(loader_txn_t));
     if (!txn) return K_ERR_NO_MEMORY;
+    if (!loader_claim_memory(aspace)) {
+        kfree(txn);
+        loader_print_fail("USER_MEMORY", K_ERR_NO_RESOURCES);
+        return K_ERR_NO_RESOURCES;
+    }
     memset(txn, 0, sizeof(*txn));
     txn->aspace = aspace;
     kstatus_t status = K_OK;
@@ -297,14 +367,8 @@ kstatus_t bh_user_image_load(
         if (status != K_OK) { loader_print_fail("REGION_RESERVE", status); goto fail; }
         txn->regions[txn->region_count++] = (uintptr_t)aligned_start;
 
-        for (uint64_t off = 0; off < map_size; off += PAGE_SIZE) {
-            if (txn->page_count >= BH_LOADER_MAX_PAGES) { status = K_ERR_NO_RESOURCES; loader_print_fail("PAGE_MAP", status); goto fail; }
-            void *page_ptr = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_ZERO);
-            if (!page_ptr) { status = K_ERR_NO_MEMORY; loader_print_fail("PAGE_MAP", status); goto fail; }
-            status = prot_domain_map_region(aspace->prot_domain, aligned_start + off, (phys_addr_t)(uintptr_t)page_ptr, PAGE_SIZE, prot);
-            if (status != K_OK) { pmm_free_page(page_ptr); loader_print_fail("PAGE_MAP", status); goto fail; }
-            txn->pages[txn->page_count++] = (loader_page_t){.va = (uintptr_t)(aligned_start + off), .page = page_ptr};
-        }
+        status = loader_back_range(txn, (uintptr_t)aligned_start, (size_t)map_size, prot);
+        if (status != K_OK) { loader_print_fail("PAGE_MAP", status); goto fail; }
 
         for (uint64_t off = 0; off < map_size; off += PAGE_SIZE) {
             uintptr_t paddr = 0;
@@ -328,21 +392,19 @@ kstatus_t bh_user_image_load(
     }
     loader_write("INIT_STAGE: SEGMENTS_MAPPED\n");
 
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+    uintptr_t stack_top = (uintptr_t)(aspace->user_limit + 1ULL); /* aligned: one region */
+#else
     uintptr_t stack_top = (aspace->user_limit & ~(PAGE_SIZE - 1ULL));
+#endif
     uintptr_t stack_base = stack_top - BH_USER_STACK_DEFAULT_SIZE;
     uintptr_t guard_base = stack_base - PAGE_SIZE;
     vm_region_t *stack_region;
     status = aspace_region_reserve(aspace, stack_base, BH_USER_STACK_DEFAULT_SIZE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_USER, VM_MAP_FIXED, VM_INHERIT_NONE, &stack_region);
     if (status != K_OK) { loader_print_fail("STACK_READY", status); goto fail; }
     txn->regions[txn->region_count++] = stack_base;
-    for (uint64_t off = 0; off < BH_USER_STACK_DEFAULT_SIZE; off += PAGE_SIZE) {
-        if (txn->page_count >= BH_LOADER_MAX_PAGES) { status = K_ERR_NO_RESOURCES; loader_print_fail("STACK_READY", status); goto fail; }
-        void *page_ptr = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_ZERO);
-        if (!page_ptr) { status = K_ERR_NO_MEMORY; loader_print_fail("STACK_READY", status); goto fail; }
-        status = prot_domain_map_region(aspace->prot_domain, stack_base + off, (phys_addr_t)(uintptr_t)page_ptr, PAGE_SIZE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_USER);
-        if (status != K_OK) { pmm_free_page(page_ptr); loader_print_fail("STACK_READY", status); goto fail; }
-        txn->pages[txn->page_count++] = (loader_page_t){.va = stack_base + off, .page = page_ptr};
-    }
+    status = loader_back_range(txn, stack_base, BH_USER_STACK_DEFAULT_SIZE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_USER);
+    if (status != K_OK) { loader_print_fail("STACK_READY", status); goto fail; }
     loader_write("INIT_STAGE: STACK_READY\n");
 
     uintptr_t startup_va = guard_base - PAGE_SIZE;
@@ -350,10 +412,14 @@ kstatus_t bh_user_image_load(
     status = aspace_region_reserve(aspace, startup_va, PAGE_SIZE, VM_PROT_READ | VM_PROT_USER, VM_MAP_FIXED, VM_INHERIT_NONE, &startup_region);
     if (status != K_OK) { loader_print_fail("STARTUP_READY", status); goto fail; }
     txn->regions[txn->region_count++] = startup_va;
-    void *startup_phys = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_ZERO);
-    if (!startup_phys) { status = K_ERR_NO_MEMORY; loader_print_fail("STARTUP_READY", status); goto fail; }
-    void *startup_kvirt = physmap_phys_to_virt((phys_addr_t)(uintptr_t)startup_phys);
-    if (!startup_kvirt) { pmm_free_page(startup_phys); status = K_ERR_VM_UNMAPPED; loader_print_fail("STARTUP_READY", status); goto fail; }
+    status = loader_back_range(txn, startup_va, PAGE_SIZE, VM_PROT_READ | VM_PROT_USER);
+    if (status != K_OK) { loader_print_fail("STARTUP_READY", status); goto fail; }
+    uintptr_t startup_phys = 0;
+    uint32_t startup_prot = 0;
+    status = prot_domain_query_region(aspace->prot_domain, startup_va, &startup_phys, &startup_prot);
+    if (status != K_OK) { loader_print_fail("STARTUP_READY", status); goto fail; }
+    void *startup_kvirt = physmap_phys_to_virt((phys_addr_t)startup_phys);
+    if (!startup_kvirt) { status = K_ERR_VM_UNMAPPED; loader_print_fail("STARTUP_READY", status); goto fail; }
     bharat_user_startup_t *startup = (bharat_user_startup_t *)startup_kvirt;
     startup->abi_version = 1;
     startup->struct_size = sizeof(bharat_user_startup_t);
@@ -402,9 +468,6 @@ kstatus_t bh_user_image_load(
     root_launch->root_module_id = 0;
     root_launch->boot_session_id = startup->bootstrap.boot_session_id;
     root_launch->bundle_manifest_id = 0;
-    status = prot_domain_map_region(aspace->prot_domain, startup_va, (phys_addr_t)(uintptr_t)startup_phys, PAGE_SIZE, VM_PROT_READ | VM_PROT_USER);
-    if (status != K_OK) { pmm_free_page(startup_phys); loader_print_fail("STARTUP_READY", status); goto fail; }
-    txn->pages[txn->page_count++] = (loader_page_t){.va = startup_va, .page = startup_phys};
     loader_write("INIT_STAGE: STARTUP_READY\n");
 
     out->entry_point = plan.entry_point;

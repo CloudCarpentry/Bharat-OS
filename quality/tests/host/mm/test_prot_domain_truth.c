@@ -132,14 +132,44 @@ static int mpu_disable_calls = 0;
 static int mpu_caps_calls = 0;
 
 static int mpu_inject_ret = 0;
+static int mpu_fail_program_at = 0; /* fail the n-th call from now, 0 never */
+
+#define TEST_CPUS 2
+#define TEST_REGIONS 16
+static uint32_t test_cpu = 0;
+static struct { phys_addr_t base; size_t size; uint32_t flags; bool open; } hw[TEST_CPUS][TEST_REGIONS];
+
+uint32_t hal_cpu_get_id(void) { return test_cpu; }
+void kernel_panic(const char *message) { fprintf(stderr, "panic: %s\n", message); abort(); }
 
 static int mock_mpu_program_region(uint32_t region_id, phys_addr_t base, size_t size, uint32_t flags) {
     mpu_program_calls++;
-    return mpu_inject_ret;
+    if (mpu_fail_program_at != 0 && --mpu_fail_program_at == 0) return K_ERR_DENIED;
+    if (mpu_inject_ret != 0) return mpu_inject_ret;
+    assert(region_id < TEST_REGIONS);
+    hw[test_cpu][region_id].base = base;
+    hw[test_cpu][region_id].size = size;
+    hw[test_cpu][region_id].flags = flags;
+    hw[test_cpu][region_id].open = true;
+    return 0;
 }
 static int mock_mpu_disable_region(uint32_t region_id) {
     mpu_disable_calls++;
-    return mpu_inject_ret;
+    if (mpu_inject_ret != 0) return mpu_inject_ret;
+    assert(region_id < TEST_REGIONS);
+    hw[test_cpu][region_id].open = false;
+    return 0;
+}
+
+/* Rights that the current CPU's hardware grants at an address, or -1. */
+static int hw_rights(phys_addr_t addr) {
+    for (int i = 0; i < TEST_REGIONS; i++) {
+        if (hw[test_cpu][i].open && addr >= hw[test_cpu][i].base &&
+            addr - hw[test_cpu][i].base < hw[test_cpu][i].size) {
+            return (int)hw[test_cpu][i].flags;
+        }
+    }
+    return -1;
 }
 static const hal_mpu_caps_t mock_mpu_caps = {
     .max_regions = 16,
@@ -297,7 +327,7 @@ void test_mpu_truth(void) {
     assert(ret == K_OK);
     ret = prot_domain_activate(domain);
     assert(ret == K_OK);
-    assert(mpu_program_calls == 2); // Reprogrammed with new flags
+    assert(mpu_program_calls == 3); // By the change itself and by the activation
 
     // Test query region
     uintptr_t pa = 0;
@@ -319,6 +349,77 @@ void test_mpu_truth(void) {
     active_hal_mpu = &mock_hal_mpu_ops;
     prot_domain_destroy(domain);
     printf("test_mpu_truth passed!\n");
+}
+
+/* Changes to the domain that is loaded take effect before the call returns. */
+void test_mpu_changes_reach_hardware_at_once(void) {
+    printf("Running test_mpu_changes_reach_hardware_at_once...\n");
+    reset_counters();
+    mock_backend_kind = HAL_MM_BACKEND_MPU_ONLY;
+    hal_mpu_register_ops(&mock_hal_mpu_ops);
+    prot_domain_init();
+    prot_domain_t *a = NULL;
+    prot_domain_t *b = NULL;
+    assert(prot_domain_create(&a) == K_OK);
+    assert(prot_domain_create(&b) == K_OK);
+    assert(prot_domain_map_region(a, 0x1000, 0x1000, 0x1000, 1) == K_OK);
+    assert(prot_domain_map_region(b, 0x5000, 0x5000, 0x1000, 1) == K_OK);
+    assert(hw_rights(0x1000) == -1); /* not loaded yet */
+    assert(prot_domain_activate(a) == K_OK);
+    assert(hw_rights(0x1000) == 1);
+    assert(hw_rights(0x5000) == -1);
+
+    assert(prot_domain_protect_region(a, 0x1000, 0x1000, 3) == K_OK);
+    assert(hw_rights(0x1000) == 3);
+    assert(prot_domain_map_region(a, 0x3000, 0x3000, 0x1000, 1) == K_OK);
+    assert(hw_rights(0x3000) == 1);
+    assert(prot_domain_unmap_region(a, 0x1000, 0x1000) == K_OK);
+    assert(hw_rights(0x1000) == -1);
+    assert(hw_rights(0x3000) == 1);
+
+    /* A region that the hardware did not close stays recorded */
+    mpu_inject_ret = K_ERR_DENIED;
+    assert(prot_domain_unmap_region(a, 0x3000, 0x1000) == K_ERR_DENIED);
+    assert(prot_domain_query_region(a, 0x3000, NULL, NULL) == K_OK);
+    mpu_inject_ret = 0;
+
+    /* The unloaded domain must not touch the loaded one's regions */
+    assert(prot_domain_unmap_region(b, 0x5000, 0x1000) == K_OK);
+    prot_domain_destroy(b);
+    assert(hw_rights(0x3000) == 1);
+
+    /* This CPU cannot reach the region registers of another one */
+    test_cpu = 1;
+    assert(prot_domain_unmap_region(a, 0x3000, 0x1000) == K_ERR_BUSY);
+    assert(prot_domain_protect_region(a, 0x3000, 0x1000, 3) == K_ERR_BUSY);
+    assert(prot_domain_map_region(a, 0x7000, 0x7000, 0x1000, 1) == K_ERR_BUSY);
+    test_cpu = 0;
+    prot_domain_destroy(a);
+    assert(hw_rights(0x3000) == -1);
+}
+
+void test_mpu_failed_activation_leaves_nothing_open(void) {
+    printf("Running test_mpu_failed_activation_leaves_nothing_open...\n");
+    prot_domain_t *a = NULL;
+    assert(prot_domain_create(&a) == K_OK);
+    assert(prot_domain_map_region(a, 0x1000, 0x1000, 0x1000, 1) == K_OK);
+    assert(prot_domain_map_region(a, 0x3000, 0x3000, 0x1000, 1) == K_OK);
+    mpu_fail_program_at = 2;
+    assert(prot_domain_activate(a) == K_ERR_DENIED);
+    assert(hw_rights(0x1000) == -1);
+    assert(hw_rights(0x3000) == -1);
+    prot_domain_destroy(a);
+}
+
+void test_mpu_refuses_translation(void) {
+    printf("Running test_mpu_refuses_translation...\n");
+    prot_domain_t *a = NULL;
+    assert(prot_domain_create(&a) == K_OK);
+    assert(prot_domain_map_region(a, 0x1000, 0x2000, 0x1000, 1) == K_ERR_INVALID_ARG);
+    assert(prot_domain_map_region(a, 0x1000, 0x1000, 0, 1) == K_ERR_INVALID_ARG);
+    assert(prot_domain_map_region(a, UINTPTR_MAX - 0xFFF, UINTPTR_MAX - 0xFFF, 0x2000, 1) ==
+           K_ERR_INVALID_ARG);
+    prot_domain_destroy(a);
 }
 
 void test_dispatch_invariance(void) {
@@ -437,6 +538,9 @@ int main(void) {
     test_mmu_full_truth();
     test_mmu_lite_truth();
     test_mpu_truth();
+    test_mpu_changes_reach_hardware_at_once();
+    test_mpu_failed_activation_leaves_nothing_open();
+    test_mpu_refuses_translation();
     test_dispatch_invariance();
     test_prot_domain_fail_closed();
     printf("All backend-truth protection domain tests passed successfully!\n");

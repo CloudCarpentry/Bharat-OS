@@ -106,6 +106,11 @@ typedef struct hal_pt_ops {
     phys_addr_t (*create_address_space)(phys_addr_t kernel_root_table);
     void        (*destroy_address_space)(phys_addr_t root_pt);
 
+    // Optional. Called once for the kernel root, before any other root is made from it.
+    // Where a root holds its own copy of the kernel's top-level entries, this fills
+    // them in for good, so that a later kernel mapping appears in every root.
+    int         (*prepare_kernel_root)(phys_addr_t root_pt);
+
     // Mapping
     int         (*map_page)(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t paddr, uint32_t flags);
     int         (*unmap_page)(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t *unmapped_paddr);
@@ -129,6 +134,10 @@ void hal_pt_init(void);
 void hal_pt_register_ops(hal_pt_ops_t *ops, hal_tlb_ops_t *tlb_ops);
 
 phys_addr_t hal_pt_create_address_space(phys_addr_t kernel_root_table);
+static inline int hal_pt_prepare_kernel_root(phys_addr_t root_pt) {
+    return (active_hal_pt && active_hal_pt->prepare_kernel_root)
+               ? active_hal_pt->prepare_kernel_root(root_pt) : 0;
+}
 void hal_pt_destroy_address_space(phys_addr_t root_pt);
 
 int hal_pt_map_range(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t paddr, size_t size, uint32_t flags);

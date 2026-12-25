@@ -222,6 +222,12 @@ _start64:
     rep stosb
 .no_clear:
 
+    /* The boot CPU is CPU 0 from here on: hal_cpu_get_id() reads its CPU-local data */
+    movl $0xC0000101, %ecx      /* GS base */
+    movl $g_cpu_locals, %eax
+    xorl %edx, %edx
+    wrmsr
+
     /* Call the C kernel — pass Multiboot magic/info in rdi/rsi (SysV ABI) */
     movl %ebp, %edi
     movl %esi, %esi         /* Zero-extends to rsi */

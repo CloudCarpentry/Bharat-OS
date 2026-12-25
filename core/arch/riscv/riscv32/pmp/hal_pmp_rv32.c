@@ -9,16 +9,6 @@
 
 static hal_mpu_caps_t rv32_pmp_caps = {0};
 
-static inline void write_pmpcfg0(uint32_t val) {
-    __asm__ volatile("csrw 0x3A0, %0" :: "rK"(val) : "memory");
-}
-
-static inline uint32_t read_pmpcfg0(void) {
-    uint32_t val;
-    __asm__ volatile("csrr %0, 0x3A0" : "=r"(val) :: "memory");
-    return val;
-}
-
 static inline void write_pmpaddr(int index, uint32_t val) {
     // Only handling basic writes using macros might require a switch depending on CSRs.
     // However, PMP registers are often accessed via dynamic CSR writes (if supported by toolchain/assembler macros)
@@ -85,10 +75,17 @@ static int rv32_pmp_program_region(uint32_t region_id, phys_addr_t base, size_t 
     uint32_t cfg_idx = region_id / 4;
     uint32_t shift = (region_id % 4) * 8;
 
+    /* An unlocked entry binds user mode only, so a region that is not for the user
+     * grants nothing. Write without read is reserved by the architecture. */
     uint32_t pmp_flags = 0;
-    if (flags & HAL_PT_FLAG_READ) pmp_flags |= RV32_PMP_R;
-    if (flags & HAL_PT_FLAG_WRITE) pmp_flags |= RV32_PMP_W;
-    if (flags & HAL_PT_FLAG_EXEC) pmp_flags |= RV32_PMP_X;
+    if (flags & HAL_PT_FLAG_USER) {
+        if (flags & HAL_PT_FLAG_READ) pmp_flags |= RV32_PMP_R;
+        if (flags & HAL_PT_FLAG_WRITE) pmp_flags |= RV32_PMP_W;
+        if (flags & HAL_PT_FLAG_EXEC) pmp_flags |= RV32_PMP_X;
+    }
+    if ((pmp_flags & RV32_PMP_W) && !(pmp_flags & RV32_PMP_R)) {
+        return K_ERR_INVALID_ARG;
+    }
 
     // Determine PMP Address Mode
     uint32_t mode = RV32_PMP_A_NAPOT;
@@ -114,10 +111,12 @@ static int rv32_pmp_program_region(uint32_t region_id, phys_addr_t base, size_t 
         addr_val = (base >> 2);
     }
 
+    /* The entry stays off while its address and its rights do not match. */
+    write_pmpcfg(cfg_idx, cfg_val & ~(0xFFu << shift));
     write_pmpaddr(region_id, addr_val);
     write_pmpcfg(cfg_idx, cfg_val);
 
-    return K_OK;
+    return (read_pmpcfg(cfg_idx) == cfg_val) ? K_OK : K_ERR_UNSUPPORTED;
 }
 
 static int rv32_pmp_disable_region(uint32_t region_id) {
@@ -158,11 +157,23 @@ void rv32_pmp_register_backend(void) {
     // Target explicitly guarantees we are in bare-metal M-mode
     // and the kernel is permitted to own PMP CSRs.
 
-    // Check if PMP is actually implemented by writing and reading back
-    // (a real implementation would trap or do this carefully, but here
-    // we assume the target board wouldn't set the above macros if not present).
-
-    rv32_pmp_caps.max_regions = PMP_MAX_REGIONS;
+    /* Unimplemented entries read back as zero. */
+    uint32_t entries = 0;
+    while (entries < PMP_MAX_REGIONS) {
+        uint32_t cfg_idx = entries / 4;
+        uint32_t probe = (uint32_t)RV32_PMP_A_NAPOT << ((entries % 4) * 8);
+        write_pmpcfg(cfg_idx, probe);
+        bool implemented = read_pmpcfg(cfg_idx) == probe;
+        write_pmpcfg(cfg_idx, 0);
+        if (!implemented) {
+            break;
+        }
+        ++entries;
+    }
+    if (entries == 0) {
+        return;
+    }
+    rv32_pmp_caps.max_regions = entries;
     rv32_pmp_caps.supports_subregions = false;
     rv32_pmp_caps.requires_power_of_two_size = true;
     rv32_pmp_caps.min_region_alignment = 4;
@@ -174,3 +185,9 @@ void rv32_pmp_register_backend(void) {
     return;
 #endif
 }
+
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+void hal_mpu_init(void) {
+    rv32_pmp_register_backend();
+}
+#endif

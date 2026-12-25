@@ -1,9 +1,19 @@
 #include "hal/hal_timer.h"
-#include "hal/hal_ipi.h"
 #include "hal/hal_discovery.h"
+#include "../include/riscv_priv.h"
 #include "../../arch/riscv/boot/sbi.h"
 
 static uint32_t g_timer_timebase_freq_lo = 0;
+static uint32_t g_timer_interval; /* time counter steps per tick */
+
+static void rv32_set_deadline(uint64_t deadline) {
+#if defined(BHARAT_RISCV_PRIV_MODE_M)
+    sbi_set_timer(deadline);
+#else
+    /* RV32 passes a 64-bit argument in two registers. */
+    sbi_call_simple(SBI_EXT_TIME, 0, (long)(uint32_t)deadline, (long)(uint32_t)(deadline >> 32), 0);
+#endif
+}
 
 // hal_timer_init: called once at boot to configure timer parameters
 void hal_timer_init(void) {
@@ -15,52 +25,49 @@ void hal_timer_init(void) {
 
 void hal_timer_init_cpu_local(uint32_t cpu_id) {
     (void)cpu_id;
-    // Enable Supervisor Timer Interrupt (STIE) in sie CSR — bit 5
-    __asm__ volatile("csrs sie, %0" : : "r"(32));
+    rv32_set_deadline(UINT64_MAX); /* silent until a tick or a deadline is set */
+    __asm__ volatile("csrs " RV_IE ", %0" : : "r"(1U << RV_IRQ_TIMER));
 }
 
 // hal_timer_isr: called by trap dispatcher on timer interrupt
 void hal_timer_isr(void) {
-    uint32_t current_time;
-    __asm__ volatile("rdtime %0" : "=r"(current_time));
-    // Reprogram for next tick (10ms at 10MHz = 100000 ticks)
-    sbi_set_timer((uint64_t)current_time + (uint64_t)g_timer_timebase_freq_lo / 100UL);
+    rv32_set_deadline(hal_timer_read_counter() + g_timer_interval);
     hal_timer_tick();
 }
 
 int hal_timer_source_init(uint32_t tick_hz) {
     if (tick_hz == 0U) return -1;
-    uint32_t interval = g_timer_timebase_freq_lo / tick_hz;
-    uint32_t current_time;
-    __asm__ volatile("rdtime %0" : "=r"(current_time));
-    sbi_set_timer((uint64_t)current_time + (uint64_t)interval);
-    __asm__ volatile("csrs sie, %0" : : "r"(32));
+    g_timer_interval = (uint32_t)hal_timer_read_freq() / tick_hz;
+    if (g_timer_interval == 0U) return -1;
+    rv32_set_deadline(hal_timer_read_counter() + g_timer_interval);
+    __asm__ volatile("csrs " RV_IE ", %0" : : "r"(1U << RV_IRQ_TIMER));
     return 0;
 }
 
+int hal_timer_tick_start(uint32_t tick_hz) {
+    return hal_timer_source_init(tick_hz);
+}
+
 void hal_timer_program_periodic(uint64_t ns) {
-    uint32_t current_time;
-    __asm__ volatile("rdtime %0" : "=r"(current_time));
-    uint32_t ticks = (uint32_t)(((uint64_t)g_timer_timebase_freq_lo * ns) / 1000000000ULL);
-    sbi_set_timer((uint64_t)current_time + (uint64_t)ticks);
+    uint64_t ticks = (hal_timer_read_freq() * ns) / 1000000000ULL;
+    rv32_set_deadline(hal_timer_read_counter() + ticks);
 }
 
 void hal_timer_program_oneshot(uint64_t ns) {
-    uint32_t current_time;
-    __asm__ volatile("rdtime %0" : "=r"(current_time));
     uint64_t ticks;
     if (hal_timer_ns_to_ticks_ceil(ns, (uint64_t)g_timer_timebase_freq_lo, &ticks)) {
-        sbi_set_timer((uint64_t)current_time + ticks);
+        rv32_set_deadline(hal_timer_read_counter() + ticks);
     }
 }
 
 uint64_t hal_timer_read_counter(void) {
-    uint32_t lo, hi;
-    // Read time as two 32-bit halves (RISC-V32 has separate timeh CSR)
+    uint32_t lo, hi, again;
+    // Read time as two 32-bit halves, again if the low half wrapped in between
     do {
         __asm__ volatile("rdtimeh %0" : "=r"(hi));
         __asm__ volatile("rdtime  %0" : "=r"(lo));
-    } while (0);
+        __asm__ volatile("rdtimeh %0" : "=r"(again));
+    } while (hi != again);
     return ((uint64_t)hi << 32) | lo;
 }
 
@@ -77,26 +84,6 @@ uint64_t hal_timer_monotonic_ticks_arch(void) {
 
 bool hal_timer_is_per_cpu(void) {
     return true;
-}
-
-// --- IPI (Software Interrupts via SBI) ---
-
-void hal_ipi_init_cpu_local(uint32_t cpu_id) {
-    (void)cpu_id;
-    // Enable Supervisor Software Interrupt (SSIE) in sie — bit 1
-    __asm__ volatile("csrs sie, %0" : : "r"(2));
-}
-
-void hal_ipi_send(uint32_t target_cpu, hal_ipi_reason_t reason) {
-    (void)reason;
-    unsigned long hart_mask = (1UL << target_cpu);
-    sbi_send_ipi(hart_mask, 0);
-}
-
-void hal_ipi_broadcast(uint64_t mask, hal_ipi_reason_t reason) {
-    (void)reason;
-    unsigned long hart_mask = (unsigned long)mask;
-    sbi_send_ipi(hart_mask, 0);
 }
 
 void hal_timer_arch_get_caps(hal_timer_caps_t *caps) {

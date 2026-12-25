@@ -44,8 +44,9 @@ void _start(const bharat_user_startup_t *startup) {
 
     rt_log("RT_RUNTIME: STABLE\n");
 
-    // Keep running in unprivileged unmapped environment (yielding)
+    /* Sleep, do not yield: this thread outranks the kernel's per-core threads,
+     * so a yield loop would keep them off the boot CPU for ever. */
     while (1) {
-        bharat_syscall(SYSCALL_SCHED_YIELD, 0, 0, 0, 0, 0, 0);
+        bharat_syscall(SYSCALL_SCHED_SLEEP, 1000, 0, 0, 0, 0, 0);
     }
 }

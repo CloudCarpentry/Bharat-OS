@@ -11,11 +11,16 @@
 .global _start
 _start:
     /*
-     * Park all secondary harts.
-     * OpenSBI sets a0=0 for the primary hart before jumping to the payload.
-     * Any hart with a0 != 0 is a secondary — spin it in WFI.
+     * The first hart to arrive boots, whatever its number is. OpenSBI starts only
+     * one; without firmware all harts arrive here.
      */
-    bnez a0, .halt_loop
+    la t0, boot_hart_taken
+    li t1, 1
+    amoswap.w.aqrl t1, t1, (t0)
+    bnez t1, .halt_loop
+
+    /* No CPU-local data yet; hal_cpu_get_id() answers 0 */
+    mv tp, zero
 
     /* Setup stack */
     la sp, stack_top
@@ -32,7 +37,7 @@ _start:
 
     /*
      * Jump to C kernel_main(hart_id, fdt_ptr).
-     * a0 = hart_id (== 0 here), a1 = dtb_phys_addr — both preserved from
+     * a0 = hart_id, a1 = dtb_phys_addr — both preserved from
      * OpenSBI handoff and passed directly as the first two arguments.
      */
     call kernel_main
@@ -41,10 +46,11 @@ _start:
     wfi
     j .halt_loop
 
-.global _secondary_trampoline
-_secondary_trampoline:
-    /* SBI HSM enters with the opaque boot context in a0. */
-    tail bh_secondary_cpu_entry
+/* Not in .bss, which the boot hart clears. */
+.section .data
+.align 2
+boot_hart_taken:
+    .word 0
 
 .section .bss, "aw", @nobits
 .align 16

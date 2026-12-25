@@ -1,3 +1,4 @@
+#include "../common/hart_smp.h"
 #include <hal/hal_mpa.h>
 #include <hal/hal_pt.h>
 #include <hal/hal_tlb.h>
@@ -163,6 +164,27 @@ static phys_addr_t riscv64_pt_create_address_space(phys_addr_t kernel_root_table
     return root;
 }
 
+/* Every root copies the kernel's top-level entries, so they must never change: give
+ * each its next-level table now and keep it for good (see riscv64_pt_unmap_4k). */
+static int riscv64_pt_prepare_kernel_root(phys_addr_t root_pt) {
+    pt_t *root = (pt_t *)physmap_phys_to_virt(root_pt);
+    for (int i = 256; i < 512; i++) {
+        if (root->entries[i] & RISCV_PT_V) {
+            continue;
+        }
+        phys_addr_t table = mm_alloc_page(NUMA_NODE_ANY);
+        if (!table) {
+            return -1;
+        }
+        pt_t *entries = (pt_t *)physmap_phys_to_virt(table);
+        for (int j = 0; j < 512; j++) {
+            entries->entries[j] = 0;
+        }
+        root->entries[i] = ((table >> 12) << 10) | RISCV_PT_V;
+    }
+    return 0;
+}
+
 static void riscv64_pt_destroy_recursive(phys_addr_t table, int level) {
     if (!table) return;
 
@@ -296,7 +318,7 @@ static int riscv64_pt_unmap_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr
     if (table_empty(l0_table)) {
         mm_free_page((l1_table->entries[vpn1] >> 10) << 12);
         l1_table->entries[vpn1] = 0;
-        if (table_empty(l1_table)) {
+        if (vpn2 < 256U && table_empty(l1_table)) {
             mm_free_page((l2_table->entries[vpn2] >> 10) << 12);
             l2_table->entries[vpn2] = 0;
         }
@@ -473,6 +495,7 @@ hal_pt_ops_t riscv64_hal_pt_ops = {
     .caps                  = &riscv64_pt_caps,
     .create_address_space  = riscv64_pt_create_address_space,
     .destroy_address_space = riscv64_pt_destroy_address_space,
+    .prepare_kernel_root   = riscv64_pt_prepare_kernel_root,
     .map_page              = riscv64_pt_map_page,
     .unmap_page            = riscv64_pt_unmap_page,
     .protect_page          = riscv64_pt_protect_page,
@@ -493,7 +516,7 @@ static const hal_tlb_caps_t riscv64_tlb_caps = {
     .supports_aspace_flush = true,
     .supports_all_flush = true,
     .supports_remote_targeted_flush = false,
-    .supports_broadcast_flush = false,
+    .supports_broadcast_flush = true, /* done by the firmware */
     .supports_asid_selective_flush = true,
     .supports_lazy_generation_model = false,
 };
@@ -528,16 +551,6 @@ static void riscv64_tlb_flush_all_remote(uint16_t target_core, uint16_t asid) {
     (void)asid;
 }
 
-static void riscv64_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
-    (void)asid;
-    (void)vaddr;
-    // Not directly supported in hardware without IPIs in RISC-V generally
-}
-
-static void riscv64_tlb_flush_all_broadcast(uint16_t asid) {
-    (void)asid;
-}
-
 hal_tlb_ops_t riscv64_hal_tlb_ops = {
     .caps                 = &riscv64_tlb_caps,
     .flush_page_local      = riscv64_tlb_flush_page_local,
@@ -545,8 +558,9 @@ hal_tlb_ops_t riscv64_hal_tlb_ops = {
     .flush_asid_local      = riscv64_tlb_flush_asid_local,
     .flush_page_remote     = riscv64_tlb_flush_page_remote,
     .flush_all_remote      = riscv64_tlb_flush_all_remote,
-    .flush_page_broadcast  = riscv64_tlb_flush_page_broadcast,
-    .flush_all_broadcast   = riscv64_tlb_flush_all_broadcast,
+    .flush_page_broadcast  = riscv_tlb_flush_page_broadcast,
+    .flush_range_broadcast = riscv_tlb_flush_range_broadcast,
+    .flush_all_broadcast   = riscv_tlb_flush_all_broadcast,
 };
 
 // Implement the specific functions from mem_protect_cpu_ops
