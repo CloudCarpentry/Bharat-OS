@@ -489,6 +489,13 @@ static kstatus_t cap_remote_call(uint32_t core, cap_remote_op_t op,
     return (kstatus_t)out->status;
 }
 
+static void cap_remote_send_discard(const cap_remote_cpu_t *cpu, uint32_t note) {
+    cap_remote_request_t discard = {.request = cpu->unconfirmed[note].request,
+                                    .node = cpu->unconfirmed[note].parent};
+    (void)cap_remote_send(cpu->unconfirmed[note].core, CAP_REMOTE_OP_DISCARD, &discard,
+                          sizeof(discard));
+}
+
 kstatus_t cap_remote_install(const capability_entry_t *source, const bh_cap_locator_t *parent,
                              const capability_table_t *dst, cap_rights_mask_t rights,
                              uint32_t *out_cap_id) {
@@ -510,7 +517,7 @@ kstatus_t cap_remote_install(const capability_entry_t *source, const bh_cap_loca
         cpu->unconfirmed[note].parent = *parent;
         cpu->unconfirmed[note].request = request.request;
         cpu->unconfirmed[note].core = dst->owner_core;
-        cap_remote_retry();
+        cap_remote_send_discard(cpu, note);
     }
     return status;
 }
@@ -518,11 +525,9 @@ kstatus_t cap_remote_install(const capability_entry_t *source, const bh_cap_loca
 void cap_remote_retry(void) {
     const cap_remote_cpu_t *cpu = &g_cap_remote[hal_cpu_get_id()];
     for (uint32_t i = 0; i < CAP_REMOTE_UNCONFIRMED_MAX; ++i) {
-        if (cpu->unconfirmed[i].request != 0U) {
-            cap_remote_request_t discard = {.request = cpu->unconfirmed[i].request,
-                                            .node = cpu->unconfirmed[i].parent};
-            (void)cap_remote_send(cpu->unconfirmed[i].core, CAP_REMOTE_OP_DISCARD, &discard,
-                                  sizeof(discard));
+        /* A silent CPU takes nothing off its queue, so repeating would only fill it */
+        if (cpu->unconfirmed[i].request != 0U && !sched_cpu_is_silent(cpu->unconfirmed[i].core)) {
+            cap_remote_send_discard(cpu, i);
         }
     }
 }
