@@ -55,7 +55,7 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
 
 - [ ] Check memory operations with `python3 tools/lint/check_no_recursive_memops.py`.
 - [ ] Verify both 32-bit and 64-bit alignment and overflow checks before arithmetic on sizes/offsets.
-- [ ] Test on MMU-Lite target: `arm32_mmu_lite_headless` and `riscv32_mmu_lite_headless`.
+- [ ] Test on MMU-Lite target: `arm32_mmu_lite_headless` and `riscv32_mmu_lite_headless`, and the `_smp_headless` target of each.
 - [ ] Test on full MMU target: `x86_64_desktop_headless`.
 - [ ] Test on the MPU target: `riscv32_rtos_mpu_headless`.
 - [ ] For anything that several CPUs use, run `python3 tools/agents/verify.py --smp-smoke`.

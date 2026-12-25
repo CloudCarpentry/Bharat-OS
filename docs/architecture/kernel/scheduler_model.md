@@ -130,7 +130,7 @@ sequenceDiagram
 3.  **Commit:** The thread's home core makes B the owner.
 4.  **Activate:** Core B queues the thread. Core A frees its entity when B confirms.
 
-[ADR-016](../../adr/ADR-016-owner-local-scheduler-entities.md) describes each phase. Only kernel threads can move. This works on ARM64, x86_64 and RISC-V; ARM32 runs one CPU.
+[ADR-016](../../adr/ADR-016-owner-local-scheduler-entities.md) describes each phase. Only kernel threads can move. This works on every architecture.
 
 ---
 

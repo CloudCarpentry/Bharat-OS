@@ -22,7 +22,7 @@ python3 tools/agents/verify.py --smp-smoke                                      
 | ARM64 | `arm64_desktop` | `arm64_rtos_mmu_lite` | no hardware |
 | RISC-V 64 | `riscv64_desktop` | `riscv64_rtos_mmu_lite` | not built |
 | RISC-V 32 | not built | `riscv32_mmu_lite` | `riscv32_rtos_mpu` |
-| ARM32 | not built | one CPU, no tick | not working |
+| ARM32 | not built | `arm32_mmu_lite` | does not boot: the board has no MPU |
 
 Seven masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. `SMP_EXIT_MASK`: threads this CPU created exited or were terminated, here and on the next CPU, and their slots were freed. `SMP_MOVE_MASK`: threads this CPU created moved through every CPU, and others were terminated during a move. `SMP_TLB_MASK`: this CPU never read a kernel page that another CPU had replaced. `SMP_CAP_MASK`: capabilities were shared with this CPU and passed on, and none outlived a revoke on another CPU. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
 
@@ -33,6 +33,7 @@ Seven masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ON
 | Launch, wait, masks, common C entry | `core/boot/discovery/smp_boot.c` |
 | CPU count used for the launch | `hal_cpu_topology_query()` in `core/hal/common/discovery.c`, filled from firmware tables |
 | ARM64: PSCI `CPU_ON` | `core/arch/arm/arm64/boot_psci.c`, trampoline in `boot/boot.S` |
+| ARM32: PSCI `CPU_ON`, GICv2 | `core/arch/arm/arm32/boot_psci.c`, `cpu_start.S`, `hal_irq.c` |
 | RISC-V 32 and 64: SBI HSM `hart_start`, or the kernel's own mailbox in the machine-mode MPU build | `core/arch/riscv/common/hart_smp.c`, `hart_entry.S` |
 | x86_64: ACPI tables, INIT/SIPI, IPIs, TLB flush | `core/arch/x86/x86_64/smp.c`, `ap_trampoline.S` |
 | Scheduler and interrupt masks | `core/kernel/src/sched/sched_smp_check.c` |

@@ -109,6 +109,7 @@ smp:
     - core/arch/arm/arm64/boot_psci.c
     - core/arch/riscv/common/
     - core/arch/x86/x86_64/smp.c
+    - core/arch/arm/arm32/boot_psci.c
     - core/arch/x86/x86_64/ap_trampoline.S
     - core/kernel/src/urpc/
     - core/kernel/src/ipc/fabric/
