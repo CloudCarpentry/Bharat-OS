@@ -95,6 +95,9 @@ bharat_status_t vm_manager_authorize(uint32_t opcode, const void *req, bharat_ca
 // v1 global interfaces
 /* Installs one complete adapter. NULL restores fail-closed and returns unsupported. */
 bharat_status_t bh_vm_set_authority_ops(const bh_vm_authority_ops_t *ops);
+/* Checks that the kernel can create and end address spaces, then installs the adapter
+ * that uses it. Only in the service itself, not in host tests. */
+bharat_status_t bh_vm_install_native_kernel_ops(void);
 bool bh_vm_authority_ops_installed(void);
 int bh_vm_get_active_spaces_count(void);
 int bh_vm_get_active_regions_count(void);

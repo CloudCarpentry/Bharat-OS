@@ -14,6 +14,11 @@ const char* console_current_phase(void) {
     return "MOCK_PANIC_PHASE";
 }
 
+__attribute__((weak)) int cap_access_end_object(const void *object) {
+    (void)object;
+    return 0;
+}
+
 __attribute__((weak)) int aspace_destroy(void *aspace) {
     (void)aspace;
     return 0;

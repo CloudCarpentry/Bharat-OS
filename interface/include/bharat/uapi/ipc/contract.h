@@ -62,11 +62,14 @@ enum {
   BHARAT_IPC_FLAG_REPLY = (1u << 0),
   BHARAT_IPC_FLAG_NONBLOCK = (1u << 1),
   BHARAT_IPC_FLAG_CAP_TRANSFER = (1u << 2),
+  /* The receiver may pass the transferred capability on. For bharat_ipc_call_ex()
+   * only; without it the receiver may use the capability itself. */
+  BHARAT_IPC_FLAG_CAP_DELEGATE = (1u << 3),
 };
 
 #define BHARAT_IPC_FLAGS_ALL_V1                                                \
   (BHARAT_IPC_FLAG_REPLY | BHARAT_IPC_FLAG_NONBLOCK |                          \
-   BHARAT_IPC_FLAG_CAP_TRANSFER)
+   BHARAT_IPC_FLAG_CAP_TRANSFER | BHARAT_IPC_FLAG_CAP_DELEGATE)
 
 /* Authoritative profile-aware endpoint payload ceiling shared by kernel and
  * userland. */

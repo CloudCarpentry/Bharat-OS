@@ -54,6 +54,7 @@ void arch_ext_state_restore(struct bh_thread *t) { (void)t; }
 static address_space_t g_aspace;
 address_space_t *mm_create_address_space(void) { return &g_aspace; }
 int aspace_destroy(address_space_t *as) { (void)as; return 0; }
+kstatus_t cap_access_end_object(const void *object) { (void)object; return K_OK; }
 void mm_switch_active_aspace(uint32_t cpu, address_space_t *prev, address_space_t *next) {
   (void)cpu; (void)prev; (void)next;
 }

@@ -10,8 +10,8 @@
     {
       "id": "vm_manager.authority_backend",
       "maturity": "PARTIAL",
-      "sources": ["core/services/vm_manager/vm_manager.c"],
-      "evidence": "The default VM authority operations return ERR_UNSUPPORTED without publishing synthetic spaces or mappings; complete test adapters may be registered during startup. A production VM authority adapter is not installed yet."
+      "sources": ["core/services/vm_manager/vm_manager.c", "core/services/vm_manager/kernel_adapter.c"],
+      "evidence": "The service starts with an adapter that creates, changes, queries and ends kernel address spaces through capabilities. It still refuses every client request, because the V1 message format does not authenticate the sender, and a V1 map request cannot carry a memory capability."
     },
     {
       "id": "filesystem.service",

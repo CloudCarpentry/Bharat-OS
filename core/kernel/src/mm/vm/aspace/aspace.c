@@ -4,6 +4,7 @@
 #include "../../../../include/arch/arch_caps.h"
 #include "../../../../include/mm.h"
 #include "../../../../include/spinlock.h"
+#include "hal/hal.h"
 #include "../../../../include/numa.h"
 #include "../../../../include/slab.h"
 #include "../../../../include/mm/aspace_profile.h"
@@ -140,6 +141,7 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
     }
 
     as->object_id = atomic64_fetch_and_add_ptr(&next_as_id, 1);
+    as->owner_core_id = hal_cpu_get_id();
     spin_lock_init(&as->lock);
     as->tlb_gen = 1;
     as->active_mask = 0;

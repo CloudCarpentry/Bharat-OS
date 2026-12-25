@@ -15,6 +15,9 @@
 #define BH_KERNEL_CAP_RIGHT_ENDPOINT_SEND BH_CAP_RIGHT_ENDPOINT_SEND
 #endif
 
+/* Requests to this library. They never travel in a message. */
+#define IPC_CAP_FLAGS (BHARAT_IPC_FLAG_CAP_TRANSFER | BHARAT_IPC_FLAG_CAP_DELEGATE)
+
 typedef struct {
     bharat_ipc_msg_header_t header;
     uint8_t payload[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX - sizeof(bharat_ipc_msg_header_t)];
@@ -149,7 +152,7 @@ int32_t bharat_ipc_send_cap_ex(bharat_ipc_endpoint_t endpoint,
     msg.header = *header;
     msg.header.capability_transfer = 0U;
     msg.header.reply_endpoint = 0U;
-    msg.header.flags &= ~BHARAT_IPC_FLAG_CAP_TRANSFER;
+    msg.header.flags &= ~IPC_CAP_FLAGS;
     if (header->payload_size > 0U) {
         memcpy(msg.payload, payload, header->payload_size);
     }
@@ -197,7 +200,7 @@ int32_t bharat_ipc_send_ex(bharat_ipc_endpoint_t endpoint,
 
     /* This API has no capability-transfer argument. Serialized handles do not
      * grant authority and must not advertise a transfer or a reply channel. */
-    if ((header->flags & BHARAT_IPC_FLAG_CAP_TRANSFER) != 0U ||
+    if ((header->flags & IPC_CAP_FLAGS) != 0U ||
         header->capability_transfer != 0U || header->reply_endpoint != 0U) {
         return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
     }
@@ -245,7 +248,7 @@ int32_t bharat_ipc_recv_ex(bharat_ipc_endpoint_t endpoint,
         return BHARAT_IPC_STATUS_ERR_TRUNCATED;
     }
 
-    if ((msg.header.flags & BHARAT_IPC_FLAG_CAP_TRANSFER) != 0U) {
+    if ((msg.header.flags & IPC_CAP_FLAGS) != 0U) {
         return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
     }
 
@@ -344,13 +347,16 @@ int32_t bharat_ipc_call_ex(bharat_ipc_endpoint_t endpoint,
     req_msg.header = *req_header;
     req_msg.header.capability_transfer = 0U;
     req_msg.header.reply_endpoint = 0U;
-    req_msg.header.flags &= ~BHARAT_IPC_FLAG_CAP_TRANSFER;
+    req_msg.header.flags &= ~IPC_CAP_FLAGS;
     if (req_header->payload_size > 0U) {
         memcpy(req_msg.payload, req_payload, req_header->payload_size);
     }
 
     uint32_t auth_cap = (uint32_t)req_header->capability_transfer;
     uint64_t auth_rights = auth_cap != 0U ? BH_KERNEL_CAP_RIGHT_ENDPOINT_SEND : 0U;
+    if (auth_cap != 0U && (req_header->flags & BHARAT_IPC_FLAG_CAP_DELEGATE) != 0U) {
+        auth_rights |= BH_CAP_RIGHT_DELEGATE;
+    }
     long send_st = bharat_ipc_transport_send_caps((uint32_t)endpoint,
                                                   &req_msg,
                                                   (uint32_t)(sizeof(req_msg.header) + req_header->payload_size),

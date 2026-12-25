@@ -102,20 +102,24 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
             if (!child->main_thread || child->main_thread->owner_state != THREAD_OWNER_NONE)
                 return K_ERR_BAD_STATE;
             if (arg0 != 0) {
+                /* Without this endpoint nobody would hear from the child, so do not
+                 * start it. */
                 uint32_t child_cap = 0;
-                if (grant_endpoint(parent_table, (uint32_t)arg0, CAP_RIGHT_ENDPOINT_SEND,
-                    child->security_sandbox_ctx, CAP_RIGHT_ENDPOINT_SEND, &child_cap) == K_OK) {
-                    uintptr_t startup_phys = 0;
-                    uint32_t prot = 0;
-                    if (prot_domain_query_region(child->addr_space->prot_domain,
-                        child->main_thread->first_user_entry.arg0, &startup_phys, &prot) == K_OK) {
-                        bharat_user_startup_t *startup = physmap_phys_to_virt(startup_phys);
-                        if (startup) {
-                            startup->bootstrap.system_control_endpoint = child_cap;
-                            if (arg1 != 0) startup->bootstrap.flags = (uint32_t)arg1;
-                        }
-                    }
+                status = grant_endpoint(parent_table, (uint32_t)arg0, CAP_RIGHT_ENDPOINT_SEND,
+                    child->security_sandbox_ctx, CAP_RIGHT_ENDPOINT_SEND, &child_cap);
+                if (status != K_OK) return status;
+                uintptr_t startup_phys = 0;
+                uint32_t prot = 0;
+                status = prot_domain_query_region(child->addr_space->prot_domain,
+                    child->main_thread->first_user_entry.arg0, &startup_phys, &prot);
+                bharat_user_startup_t *startup =
+                    status == K_OK ? physmap_phys_to_virt(startup_phys) : NULL;
+                if (!startup) {
+                    (void)cap_table_revoke(child->security_sandbox_ctx, child_cap);
+                    return status != K_OK ? status : K_ERR_VM_UNMAPPED;
                 }
+                startup->bootstrap.system_control_endpoint = child_cap;
+                if (arg1 != 0) startup->bootstrap.flags = (uint32_t)arg1;
             }
             return sched_enqueue(child->main_thread, hal_cpu_get_id());
         }

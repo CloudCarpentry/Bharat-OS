@@ -3,6 +3,9 @@ import hashlib
 import json
 from pathlib import Path
 
+# Device profiles on which init starts vm_manager (core/services/core/init/init_manifest.c).
+VM_MANAGER_PROFILES = ("desktop", "mobile")
+
 def resolve_service_graph(target, repo_root: Path):
     catalog_path = repo_root / "interface/contracts/services_catalog.yaml"
     if not catalog_path.exists():
@@ -14,12 +17,14 @@ def resolve_service_graph(target, repo_root: Path):
     services = catalog.get("services", {})
 
     target_services = {}
+    device_profile = ""
     if hasattr(target, "source_metadata") and target.source_metadata:
         target_path = Path(target.source_metadata.get("source_path", ""))
         if target_path.exists():
             with open(target_path, "r") as f:
                  raw_target = yaml.safe_load(f)
                  target_services = raw_target.get("services", {})
+                 device_profile = raw_target.get("device_profile", "")
 
     runtime_model = target.userspace.runtime_model.upper()
 
@@ -38,6 +43,8 @@ def resolve_service_graph(target, repo_root: Path):
             state = target_services[svc_name].get("state", state)
         elif not target_services:
             if svc_name in ["namesvc", "process_manager"]:
+                state = "required"
+            elif svc_name == "vm_manager" and device_profile in VM_MANAGER_PROFILES:
                 state = "required"
             elif svc_name in ["vm_manager", "devmgr", "faultmgr", "servicemgr", "boot_displayd", "telemetrymgr", "storagemgr", "accelmgr", "app_payload"]:
                 state = "disabled"
