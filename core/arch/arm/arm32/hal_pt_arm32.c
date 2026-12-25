@@ -636,4 +636,9 @@ static mem_protect_ops_t arm32_mem_protect_ops = {
     .iommu_ops = {.probe = NULL},
 };
 
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+/* These registers belong to an MMU; a CPU with an MPU faults on them. */
+mem_protect_ops_t *active_mem_protect = NULL;
+#else
 mem_protect_ops_t *active_mem_protect = &arm32_mem_protect_ops;
+#endif

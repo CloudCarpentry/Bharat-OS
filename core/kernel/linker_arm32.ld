@@ -15,9 +15,9 @@ ENTRY(_start)
 SECTIONS
 {
     /* ── Load base ───────────────────────────────────────────────────────
-     * 0x40010000 = QEMU virt ARM32 RAM base + offset
+     * 0x40010000 = QEMU virt ARM32 RAM base + offset; other boards set the symbol.
      */
-    . = 0x40010000;
+    . = DEFINED(BH_KERNEL_LOAD_BASE) ? BH_KERNEL_LOAD_BASE : 0x40010000;
 
     /* ── Read-only text ──────────────────────────────────────────────── */
     .text ALIGN(4096) :

@@ -22,6 +22,7 @@ function(bharat_apply_component_policy)
     # Serial driver defaults
     bharat_component_option(BHARAT_ENABLE_DRIVER_SERIAL_NS16550 OFF "Build NS16550 serial driver")
     bharat_component_option(BHARAT_ENABLE_DRIVER_SERIAL_PL011 OFF "Build PL011 serial driver")
+    bharat_component_option(BHARAT_ENABLE_DRIVER_SERIAL_CMSDK OFF "Build Arm CMSDK UART serial driver")
     bharat_component_option(BHARAT_ENABLE_DRIVER_SERIAL_SIFIVE OFF "Build SiFive UART driver")
     bharat_component_option(BHARAT_ENABLE_DRIVER_SERIAL_CADENCE OFF "Build Cadence UART driver")
     bharat_component_option(BHARAT_ENABLE_DRIVER_SERIAL_IMX_LPUART OFF "Build NXP i.MX LPUART driver")
@@ -68,7 +69,9 @@ function(bharat_apply_component_policy)
     string(TOLOWER "${BHARAT_TARGET_BOARD}" _board)
 
     # Resolve Arch-based Default Serial Drivers
-    if(BHARAT_ARCH_FAMILY MATCHES "X86")
+    if(_board STREQUAL "mps3-an536")
+        set(BHARAT_ENABLE_DRIVER_SERIAL_CMSDK ON CACHE BOOL "Build Arm CMSDK UART serial driver" FORCE)
+    elseif(BHARAT_ARCH_FAMILY MATCHES "X86")
         set(BHARAT_ENABLE_DRIVER_SERIAL_NS16550 ON CACHE BOOL "Build NS16550 serial driver" FORCE)
     elseif(BHARAT_ARCH_FAMILY MATCHES "ARM")
         set(BHARAT_ENABLE_DRIVER_SERIAL_PL011 ON CACHE BOOL "Build PL011 serial driver" FORCE)

@@ -6,6 +6,8 @@
 #define BH_EX_UACCESS_RD 2
 #define BH_EX_UACCESS_WR 3
 
+/* ldrbt and strbt access memory with the rights of the program, not of the kernel. */
+
 kstatus_t arch_copy_from_user_nofault(void *dst, const void *src, size_t len) {
     if (len == 0) return K_OK;
 
@@ -14,7 +16,7 @@ kstatus_t arch_copy_from_user_nofault(void *dst, const void *src, size_t len) {
     for (; i < len; i++) {
         uint8_t val;
         __asm__ __volatile__(
-            "1: ldrb %0, [%2]\n"
+            "1: ldrbt %0, [%2]\n"
             "2:\n"
             ".section .fixup,\"ax\"\n"
             "3: mov %1, %3\n"
@@ -47,7 +49,7 @@ kstatus_t arch_copy_to_user_nofault(void *dst, const void *src, size_t len) {
     for (; i < len; i++) {
         uint8_t val = *((const uint8_t *)src + i);
         __asm__ __volatile__(
-            "1: strb %1, [%2]\n"
+            "1: strbt %1, [%2]\n"
             "2:\n"
             ".section .fixup,\"ax\"\n"
             "3: mov %0, %3\n"

@@ -16,7 +16,7 @@ Take the first row that fits the change. All paths are under `delivery/targets/q
 | Generic kernel, services, IPC | The five canonical targets: `tools/run_qemu_matrix.py --headless --smoke --all-arch` |
 | One architecture | The same command with `--arch <arch>` in place of `--all-arch` |
 | Cross-core, TLB, scheduler migration | `*_smp_headless.yaml`; `python3 tools/agents/verify.py --smp-smoke` runs all of them |
-| MPU or PMP, static runtime | `arm32_rtos_mpu_headless.yaml`, `riscv32_rtos_mpu_headless.yaml` |
+| MPU or PMP, static runtime | `arm32_r52_rtos_mpu_headless.yaml` (QEMU 9.0 or later), `riscv32_rtos_mpu_headless.yaml` |
 | MMU-Lite on 64-bit | `<arch>_rtos_mmu_lite_headless.yaml` |
 | Display or input | `<arch>_desktop_gui.yaml`; see `bharat-os-gui-experience` |
 
@@ -36,6 +36,7 @@ Microcontrollers and ECU workloads run under Renode: see `bharat-os-renode`.
 - Check that `git_sha` in the evidence matches the commit you are reporting on. Evidence from an earlier run stays on disk when a later build fails.
 - `BOOT_MEMORY_MODEL` names the hardware backend. 64-bit MMU-Lite builds print `MMU`: they use the MMU with the advanced memory features compiled out.
 - The RV32 MMU-Lite and MPU targets share one build directory. Never run them at the same time.
+- A target with `protocol: elf_direct` gets no `-kernel`. It names its own `loader` devices in `extra_args`, where `{boot_artifact}` and `{init_module}` stand for the built files.
 - A successful compile is not a boot, and serial markers do not prove that a GUI is visible or accepts input.
 
 ## Diagnose a failure

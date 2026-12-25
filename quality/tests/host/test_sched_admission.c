@@ -70,17 +70,16 @@ static void test_two_core_gp_maps_both_system_fair(void) {
     printf("PASS: test_two_core_gp_maps_both_system_fair\n");
 }
 
-static void test_two_core_rt_maps_cpu0_system_rt_cpu1_spare(void) {
+static void test_two_core_rt_maps_cpu0_system_rt_cpu1_rt(void) {
     setup_mock(2, BHARAT_EXEC_MODE_REALTIME);
 
     assert(sched_admission_allows_class(0, BHARAT_SCHED_CLASS_SYSTEM) == K_OK);
     assert(sched_admission_allows_class(0, BHARAT_SCHED_CLASS_FIFO_RT) == K_OK);
     assert(sched_admission_allows_class(0, BHARAT_SCHED_CLASS_FAIR) == K_ERR_DENIED);
 
-    // CPU1 is SPARE
-    assert(mock_config.cpu_partitions[1].role == BHARAT_CPU_PARTITION_SPARE);
+    assert(mock_config.cpu_partitions[1].role == BHARAT_CPU_PARTITION_REALTIME);
     assert(sched_admission_allows_class(1, BHARAT_SCHED_CLASS_SYSTEM) == K_ERR_DENIED);
-    assert(sched_admission_allows_class(1, BHARAT_SCHED_CLASS_FIFO_RT) == K_ERR_DENIED);
+    assert(sched_admission_allows_class(1, BHARAT_SCHED_CLASS_FIFO_RT) == K_OK);
     assert(sched_admission_allows_class(1, BHARAT_SCHED_CLASS_FAIR) == K_ERR_DENIED);
 
     uint32_t selected_cpu;
@@ -90,7 +89,7 @@ static void test_two_core_rt_maps_cpu0_system_rt_cpu1_spare(void) {
 
     assert(sched_admission_validate_partitions() == K_OK);
 
-    printf("PASS: test_two_core_rt_maps_cpu0_system_rt_cpu1_spare\n");
+    printf("PASS: test_two_core_rt_maps_cpu0_system_rt_cpu1_rt\n");
 }
 
 static void test_three_core_mix_has_system_rt_and_fair(void) {
@@ -177,7 +176,7 @@ static void test_string_helpers(void) {
 int main(void) {
     test_one_core_temporal_allows_system_rt_fair();
     test_two_core_gp_maps_both_system_fair();
-    test_two_core_rt_maps_cpu0_system_rt_cpu1_spare();
+    test_two_core_rt_maps_cpu0_system_rt_cpu1_rt();
     test_three_core_mix_has_system_rt_and_fair();
     test_four_core_mixed_has_system_rt_and_fair();
     test_rt_class_rejected_on_fair_only_cpu();

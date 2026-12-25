@@ -24,6 +24,10 @@ if(BHARAT_ENABLE_DRIVER_SERIAL_DW_APB)
     list(APPEND SERIAL_DRV_SRCS dw_apb_uart/dw_apb_uart.c)
 endif()
 
+if(BHARAT_ENABLE_DRIVER_SERIAL_CMSDK)
+    list(APPEND SERIAL_DRV_SRCS cmsdk_uart/cmsdk_uart.c)
+endif()
+
 list(APPEND SERIAL_DRV_SRCS serial_console_match.c)
 
 # Fallback to prevent empty target if no drivers are selected
@@ -52,6 +56,10 @@ if(BHARAT_ENABLE_DRIVER_SERIAL_IMX_LPUART)
 endif()
 if(BHARAT_ENABLE_DRIVER_SERIAL_DW_APB)
     target_compile_definitions(serial_drivers PRIVATE BHARAT_ENABLE_DRIVER_SERIAL_DW_APB=1)
+endif()
+
+if(BHARAT_ENABLE_DRIVER_SERIAL_CMSDK)
+    target_compile_definitions(serial_drivers PRIVATE BHARAT_ENABLE_DRIVER_SERIAL_CMSDK=1)
 endif()
 
 # Make serial_console_match available to kernel

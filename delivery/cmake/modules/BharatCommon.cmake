@@ -177,8 +177,10 @@ function(bharat_configure_userspace_binary TARGET_NAME)
         target_compile_options(${TARGET_NAME} PRIVATE -fPIE)
         target_sources(${TARGET_NAME} PRIVATE $<TARGET_OBJECTS:bharat_pie_start>)
         # Without RELRO all writable data is one segment, which saves protection regions.
+        # Segments a page apart keep the block small; some linkers default to 64 KiB.
         target_link_options(${TARGET_NAME} PRIVATE -nostdlib "LINKER:-pie"
             "LINKER:--no-dynamic-linker" "LINKER:-z,norelro" "LINKER:-z,text"
+            "LINKER:-z,max-page-size=4096"
             "LINKER:--entry=bharat_pie_start")
     else()
         set_target_properties(${TARGET_NAME} PROPERTIES POSITION_INDEPENDENT_CODE OFF)

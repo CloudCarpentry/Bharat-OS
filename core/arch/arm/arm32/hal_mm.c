@@ -14,7 +14,7 @@ int hal_mem_get_caps(hal_mem_caps_t *caps) {
     caps->va_bits = 32;
     caps->pa_bits = 32;
     caps->page_sizes_mask = 0;
-    caps->max_mpu_regions = 16;
+    caps->max_mpu_regions = 14;
     caps->page_table_levels = 0;
 
     caps->supports_nx = true;
@@ -69,9 +69,9 @@ void hal_mm_get_zone_limits(hal_mm_zone_limits_t *out) {
     if (!out) return;
     out->dma_low_start = 0;
     out->dma_low_end   = 0;
-    out->dma32_start   = 0x40000000UL;
+    out->dma32_start   = 0x20000000UL; /* the lowest RAM of the supported boards */
     out->dma32_end     = 0xFFFFFFFFUL;
-    out->normal_start  = 0x40000000UL;
+    out->normal_start  = 0x20000000UL;
     out->normal_end    = 0xFFFFFFFFUL;
     out->flags = 0;
 }
@@ -81,10 +81,10 @@ void hal_mm_backend_caps(hal_mm_backend_caps_t *out) {
     if (!out) return;
 #if defined(BHARAT_PROFILE_MPU_ONLY) || (defined(BHARAT_ENABLE_MPU) && !defined(BHARAT_ENABLE_MMU))
     out->kind           = HAL_MM_BACKEND_MPU_ONLY;
-    out->map_granule    = 32;
-    out->protect_granule= 32;
-    out->alloc_granule  = 32;
-    out->max_regions    = 16;
+    out->map_granule    = 64;
+    out->protect_granule= 64;
+    out->alloc_granule  = 64;
+    out->max_regions    = 14; /* the kernel keeps two of the sixteen */
     out->flags          = 1;
 #else
     out->kind           = HAL_MM_BACKEND_MMU_LITE;
@@ -103,15 +103,20 @@ static const hal_arch_capabilities_t g_arm32_caps = {
     .support_level = BH_ARCH_SUPPORT_BOOT_SUPPORTED,
 #if defined(BHARAT_PROFILE_MPU_ONLY) || (defined(BHARAT_ENABLE_MPU) && !defined(BHARAT_ENABLE_MMU))
     .memory_model = BH_MEMORY_MODEL_MPU_ONLY,
+#if defined(BHARAT_ARM32_PMSAV8R)
+    .has_smp = true,
+    .max_supported_cores = 2,
+#else
     .has_smp = false,
+    .max_supported_cores = 1,
+#endif
     .has_irq_controller = true,
     .has_monotonic_timer = true,
     .has_cycle_counter = true,
     .has_dma = false,
     .has_iommu = false,
     .has_cache_ops = false,
-    .has_tlb_ops = false,
-    .max_supported_cores = 1
+    .has_tlb_ops = false
 #else
     .memory_model = BH_MEMORY_MODEL_MMU_LITE,
     .has_smp = true,
@@ -140,7 +145,7 @@ static const hal_memory_caps_t arm32_memory_caps = {
     .supports_execute_disable = true,
     .supports_asid = false,
     .supports_range_tlb_flush = false,
-    .min_page_size = 32,
+    .min_page_size = 64,
     .max_address_bits = 32
 #else
     .supports_mmu_full = false,

@@ -70,13 +70,13 @@ kstatus_t cpu_partition_init(bharat_execution_config_t *config) {
             config->cpu_partitions[0].role = BHARAT_CPU_PARTITION_SYSTEM;
             config->cpu_partitions[0].allowed_sched_classes = BHARAT_SCHED_CLASS_SYSTEM | BHARAT_SCHED_CLASS_FIFO_RT | BHARAT_SCHED_CLASS_DEADLINE_RT;
 
-            // CPU1: BEST EFFORT (or SPARE for pure realtime)
+            // CPU1: BEST EFFORT (or RT for pure realtime)
             if (config->execution_mode == BHARAT_EXEC_MODE_MIXED_CRITICAL) {
                 config->cpu_partitions[1].role = BHARAT_CPU_PARTITION_BEST_EFFORT;
                 config->cpu_partitions[1].allowed_sched_classes = BHARAT_SCHED_CLASS_FAIR;
             } else {
-                config->cpu_partitions[1].role = BHARAT_CPU_PARTITION_SPARE;
-                config->cpu_partitions[1].allowed_sched_classes = BHARAT_SCHED_CLASS_NONE;
+                config->cpu_partitions[1].role = BHARAT_CPU_PARTITION_REALTIME;
+                config->cpu_partitions[1].allowed_sched_classes = BHARAT_SCHED_CLASS_FIFO_RT | BHARAT_SCHED_CLASS_DEADLINE_RT;
             }
         } else {
             // General Purpose

@@ -244,6 +244,18 @@ elseif(ARCH STREQUAL "arm32")
     set(BHARAT_ARCH_PRIVATE_INCLUDE_DIR ${BHARAT_ARCH_ROOT}/arm/arm32/include)
     set(BOOT_SRC ${BHARAT_ARCH_ROOT}/arm/arm32/boot/boot.S)
     set(ARCH_HAL ${BHARAT_ARCH_ROOT}/arm/arm32/hal_cpu.c ${BHARAT_ARCH_ROOT}/arm/arm32/trap_entry.S ${BHARAT_ARCH_ROOT}/arm/arm32/hal_pt_arm32.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_ARCH_ROOT}/arm/arm32/hal_discovery.c ${BHARAT_ARCH_ROOT}/arm/arm32/hal_timer.c ${BHARAT_ARCH_ROOT}/arm/arm32/hal_irq.c ${BHARAT_ARCH_ROOT}/arm/arm32/boot_psci.c ${BHARAT_ARCH_ROOT}/arm/arm32/cpu_start.S ${BHARAT_ARCH_ROOT}/arm/arm32/mpu/hal_mpu_armv7m.c ${BHARAT_ARCH_ROOT}/arm/arm32/dma.c ${BHARAT_HAL_ROOT}/common/hal_secure_boot_unsupported.c ${BHARAT_ARCH_ROOT}/arm/arm32/cpu_relax.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c)
+    if(BHARAT_ARM32_PMSAV8R)
+        # A Cortex-R CPU without firmware, with an MPU and a GICv3
+        add_compile_definitions(BHARAT_ARM32_PMSAV8R=1)
+        list(REMOVE_ITEM ARCH_HAL
+            ${BHARAT_ARCH_ROOT}/arm/arm32/hal_irq.c
+            ${BHARAT_ARCH_ROOT}/arm/arm32/boot_psci.c
+            ${BHARAT_ARCH_ROOT}/arm/arm32/mpu/hal_mpu_armv7m.c)
+        list(APPEND ARCH_HAL
+            ${BHARAT_ARCH_ROOT}/arm/arm32/hal_irq_gicv3.c
+            ${BHARAT_ARCH_ROOT}/arm/arm32/mpu/boot_mailbox.c
+            ${BHARAT_ARCH_ROOT}/arm/arm32/mpu/hal_mpu_pmsav8r.c)
+    endif()
     set(ARCH_CONTEXT_SWITCH ${BHARAT_ARCH_ROOT}/arm/arm32/user_entry.c ${BHARAT_ARCH_ROOT}/arm/arm32/context_switch.c ${BHARAT_ARCH_ROOT}/arm/arm32/context_switch.S)
     set(ARCH_CPU_CAPS_SRC ${BHARAT_ARCH_ROOT}/arm/arm32/cpu_caps.c)
     set(ARCH_EXT_STATE_SRC ${BHARAT_ARCH_ROOT}/arm/arm32/ext_state.c
@@ -506,7 +518,8 @@ set(KERNEL_SRCS
     $<$<STREQUAL:${ARCH},arm64>:${BHARAT_PLATFORM_ROOT}/boards/qemu-virt-arm64/machine_display.c>
     $<$<AND:$<STREQUAL:${ARCH},arm64>,$<NOT:$<STREQUAL:${KERNEL_PROFILE_LOWER},generic>>>:${BHARAT_PLATFORM_ROOT}/boards/bcm2711-rpi4/board.c>
     $<$<AND:$<STREQUAL:${ARCH},arm32>,$<STREQUAL:${BHARAT_BOOT_HW_PROFILE},avh-corstone310>>:${BHARAT_PLATFORM_ROOT}/boards/avh-corstone310/board.c>
-    $<$<AND:$<STREQUAL:${ARCH},arm32>,$<NOT:$<STREQUAL:${BHARAT_BOOT_HW_PROFILE},avh-corstone310>>>:${BHARAT_PLATFORM_ROOT}/boards/qemu-virt-arm32/board.c>
+    $<$<BOOL:${BHARAT_ARM32_PMSAV8R}>:${BHARAT_PLATFORM_ROOT}/boards/mps3-an536/board.c>
+    $<$<AND:$<STREQUAL:${ARCH},arm32>,$<NOT:$<BOOL:${BHARAT_ARM32_PMSAV8R}>>,$<NOT:$<STREQUAL:${BHARAT_BOOT_HW_PROFILE},avh-corstone310>>>:${BHARAT_PLATFORM_ROOT}/boards/qemu-virt-arm32/board.c>
     $<$<AND:$<STREQUAL:${ARCH},riscv64>,$<STREQUAL:${BHARAT_RISCV_SOC_PROFILE},qemu-virt>>:${BHARAT_PLATFORM_ROOT}/boards/qemu-virt-riscv64/board.c>
     $<$<STREQUAL:${ARCH},riscv64>:${BHARAT_PLATFORM_ROOT}/boards/qemu-virt-riscv64/machine_display.c>
     $<$<AND:$<STREQUAL:${ARCH},riscv64>,$<NOT:$<STREQUAL:${BHARAT_RISCV_SOC_PROFILE},qemu-virt>>>:${BHARAT_PLATFORM_ROOT}/boards/shakti-ref/board.c>
@@ -583,7 +596,7 @@ elseif(ARCH STREQUAL "arm64")
     list(APPEND KERNEL_SRCS ${BHARAT_ARCH_ROOT}/arm/arm64/platform/qemu_virt/boot/early_console.c)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND KERNEL_SRCS ${BHARAT_ARCH_ROOT}/riscv/riscv64/platform/qemu_virt/boot/early_console.c)
-elseif(ARCH STREQUAL "arm32")
+elseif(ARCH STREQUAL "arm32" AND NOT BHARAT_ARM32_PMSAV8R)
     list(APPEND KERNEL_SRCS ${BHARAT_ARCH_ROOT}/arm/arm32/platform/qemu_virt/boot/early_console.c)
 elseif(ARCH STREQUAL "riscv32")
     list(APPEND KERNEL_SRCS ${BHARAT_ARCH_ROOT}/riscv/riscv32/platform/qemu_virt/boot/early_console.c)
@@ -596,7 +609,7 @@ elseif(ARCH STREQUAL "arm64")
     list(APPEND KERNEL_SRCS ${BHARAT_PLATFORM_ROOT}/boards/qemu-virt-arm64/platform_uart.c)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND KERNEL_SRCS ${BHARAT_PLATFORM_ROOT}/boards/qemu-virt-riscv64/platform_uart.c)
-elseif(ARCH STREQUAL "arm32")
+elseif(ARCH STREQUAL "arm32" AND NOT BHARAT_ARM32_PMSAV8R)
     list(APPEND KERNEL_SRCS ${BHARAT_PLATFORM_ROOT}/boards/qemu-virt-arm32/platform_uart.c)
 elseif(ARCH STREQUAL "riscv32")
     list(APPEND KERNEL_SRCS ${BHARAT_PLATFORM_ROOT}/boards/qemu-virt-riscv32/platform_uart.c)
@@ -794,6 +807,9 @@ elseif(ARCH STREQUAL "riscv32")
     endif()
 elseif(ARCH STREQUAL "arm32")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,armelf")
+    if(BHARAT_ARM32_PMSAV8R)
+        target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=0x20010000")
+    endif()
 endif()
 # ── Linker options
 # Use LINKER: so CMake can translate options correctly when linking via the
