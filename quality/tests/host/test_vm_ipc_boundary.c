@@ -146,9 +146,12 @@ static bool k_client_alive(void *ctx, uint32_t cap, uint64_t process) {
     (void)ctx;
     return cap_open[cap] && !process_dead[cap] && cap_names[cap] == process;
 }
-static void k_release(void *ctx, uint32_t cap) {
+static bh_vm_release_t release_result;
+static bh_vm_release_t k_release(void *ctx, uint32_t cap) {
     (void)ctx;
+    if (release_result != BH_VM_RELEASE_DONE) return release_result;
     close_cap(cap);
+    return BH_VM_RELEASE_DONE;
 }
 
 /* Sends payload as `process`, with a capability of the given type (0 for none). */
@@ -326,6 +329,48 @@ static void test_a_client_cannot_use_up_the_service(void) {
     memset(process_dead, 0, sizeof(process_dead));
 }
 
+static void test_an_unconfirmed_release_is_not_forgotten(void) {
+    assert(attach(ALICE, BH_IPC_AUTHORITY_TYPE_PROCESS) == OK);
+    const uint64_t space = answer.create.vm_space_handle;
+    assert(map(ALICE, space, 0x10000U, BH_IPC_AUTHORITY_TYPE_MEMORY) == OK);
+    release_result = BH_VM_RELEASE_RETRY;
+    bh_vm_manager_sweep();
+    assert(bh_vm_get_unreleased_caps_count() == 0U); /* nothing to release yet */
+    const bh_vm_destroy_space_request_v1_t end = {PREFIX(bh_vm_destroy_space_request_v1_t),
+                                                  .vm_space_handle = space};
+    bh_vm_destroy_space_response_v1_t ended;
+    assert(bh_vm_handle_destroy_space_v1(&end, &ended) == OK); /* its mappings did end */
+    assert(bh_vm_get_unreleased_caps_count() == 2U && open_caps() == 2U);
+    bh_vm_manager_sweep();
+    assert(bh_vm_get_unreleased_caps_count() == 2U && open_caps() == 2U);
+
+    /* The service wakes up to try again, although it has no space to look after */
+    receive_status = BHARAT_IPC_STATUS_ERR_TIMEOUT;
+    release_result = BH_VM_RELEASE_DONE;
+    assert(bh_vm_manager_poll_once(1) == receive_status && receive_timeout != UINT64_MAX);
+    receive_status = 0;
+    assert(bh_vm_get_unreleased_caps_count() == 0U);
+    assert_nothing_left();
+}
+
+static void test_a_failed_release_keeps_its_place(void) {
+    assert(attach(ALICE, BH_IPC_AUTHORITY_TYPE_PROCESS) == OK);
+    const uint32_t kept = envelope.authority_cap;
+    const bh_vm_destroy_space_request_v1_t end = {PREFIX(bh_vm_destroy_space_request_v1_t),
+        .vm_space_handle = answer.create.vm_space_handle};
+    bh_vm_destroy_space_response_v1_t ended;
+    release_result = BH_VM_RELEASE_FAILED;
+    assert(bh_vm_handle_destroy_space_v1(&end, &ended) == OK);
+    release_result = BH_VM_RELEASE_DONE;
+    bh_vm_manager_sweep();
+    assert(bh_vm_get_unreleased_caps_count() == 1U && cap_open[kept]);
+    /* It counts against the limit of the service */
+    unsigned spaces = 0;
+    for (uint64_t process = 200U; attach(process, BH_IPC_AUTHORITY_TYPE_PROCESS) == OK; ++process)
+        ++spaces;
+    assert(spaces <= BH_VM_MAX_HELD_CAPS - 1U);
+}
+
 static void test_a_client_lends_its_own_space(void) {
     assert(attach(ALICE, 0U) == PERM);
     assert(attach(ALICE, BH_IPC_AUTHORITY_TYPE_ENDPOINT) == PERM);
@@ -415,6 +460,8 @@ int main(void) {
     test_a_client_cannot_use_up_the_service();
     test_a_client_lends_its_own_space();
     test_malformed_requests_change_nothing();
+    test_an_unconfirmed_release_is_not_forgotten();
+    test_a_failed_release_keeps_its_place(); /* last: it leaves that capability behind */
     puts("vm_manager serves only its own clients: OK");
     return 0;
 }

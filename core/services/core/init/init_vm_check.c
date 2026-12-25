@@ -1,6 +1,8 @@
 #include "init_vm_check.h"
 #include <stdbool.h>
 #include <bharat/runtime/runtime.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
+#include <bharat/uapi/bootstrap/vm_test_client.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <bharat/uapi/syscall_args.h>
@@ -12,6 +14,10 @@
 #define CHECK_ADDRESS 0x60000000ULL
 #define CHECK_LENGTH 0x3000ULL
 #define CHECK_ROUNDS 20U
+/* More programs than vm_manager could serve, or one CPU could hold, if any left something
+ * behind */
+#define END_ROUNDS 40U
+#define END_TICKS 5000U
 
 #define EXPECT(step, condition)                                                        \
     do {                                                                               \
@@ -163,4 +169,93 @@ void init_check_vm_manager(void) {
     bh_vm_client_close(&client);
     report(failed, "USER_INIT: VM_CLIENT_OK\n");
     if (!failed) report(own_failed, "USER_INIT: OWN_SPACE_OK\n");
+}
+
+static long invoke_process(uint32_t cap, uint32_t op, uintptr_t arg0, void *result) {
+    bharat_sys_cap_invoke_args_t args = {.cap_id = cap, .opcode = op, .arg0 = arg0,
+                                         .arg1 = (uintptr_t)result};
+    return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0);
+}
+
+static void sleep_ticks(uint32_t ticks) {
+    bharat_syscall(BH_SYS_SCHED_SLEEP, ticks, 0, 0, 0, 0, 0);
+}
+
+/* The nth CPU that runs programs, counted around */
+static uint32_t nth_cpu(uint64_t online, uint32_t n) {
+    uint32_t count = 0;
+    for (uint32_t cpu = 0; cpu < 32U; ++cpu) count += (uint32_t)((online >> cpu) & 1U);
+    n = count != 0U ? n % count : 0U;
+    for (uint32_t cpu = 0; cpu < 32U; ++cpu) {
+        if ((online & (1ULL << cpu)) != 0U && n-- == 0U) return cpu;
+    }
+    return 0U;
+}
+
+/* One program that lends its space and is ended, or ends itself, meanwhile */
+static const char *end_one_program(uint32_t namesvc_cap, uint32_t mode, uint32_t cpu,
+                                   uint32_t delay, uint64_t *last_id) {
+    bh_bootstrap_launch_result_t program = {0};
+    bh_bootstrap_service_event_t event = {0};
+    bh_process_image_result_t info = {0};
+    uint32_t tick = 0;
+
+    EXPECT("END_LAUNCH", bharat_bootstrap_launch(BH_VM_TEST_CLIENT_MODULE, mode, namesvc_cap, 0U,
+                                                 BH_BOOTSTRAP_ON_CPU(cpu), &program) == 0);
+    EXPECT("END_ID_REUSED", program.process_id != *last_id);
+    *last_id = program.process_id;
+    while (bharat_bootstrap_poll(program.event_receive_cap, &event) != 0) {
+        EXPECT("END_NO_REPORT", ++tick < END_TICKS);
+        sleep_ticks(1U);
+    }
+    EXPECT("END_REPORT", event.type == BH_BOOTSTRAP_EVENT_READY);
+
+    if (mode == BH_VM_TEST_CLIENT_EXIT || mode == BH_VM_TEST_CLIENT_CRASH) {
+        while (invoke_process(program.process_cap, BH_PROCESS_OP_QUERY, 0U, &info) == 0) {
+            EXPECT("END_BY_ITSELF", ++tick < END_TICKS);
+            sleep_ticks(1U);
+        }
+    } else if (delay != 0U) {
+        sleep_ticks(delay);
+    }
+    /* A report after READY says what went wrong */
+    EXPECT("END_FAILED_STEP", bharat_bootstrap_poll(program.event_receive_cap, &event) != 0);
+
+    EXPECT("END_CLOSE", ipc_endpoint_close(program.service_send_cap) == 0);
+    while (invoke_process(program.process_cap, BH_PROCESS_OP_TERMINATE, 0U, NULL) != 0) {
+        EXPECT("END_TERMINATE", ++tick < END_TICKS);
+        sleep_ticks(1U);
+    }
+    while (invoke_process(program.process_cap, BH_PROCESS_OP_REAP, 0U, NULL) != 0) {
+        EXPECT("END_REAP", ++tick < END_TICKS);
+        sleep_ticks(1U);
+    }
+    EXPECT("END_STALE", invoke_process(program.process_cap, BH_PROCESS_OP_QUERY, 0U, &info) != 0 &&
+                            invoke_process(program.process_cap, BH_ENDPOINT_OP_PROBE, 0U, NULL) != 0);
+    EXPECT("END_EVENT_CLOSE", ipc_endpoint_close(program.event_receive_cap) == 0);
+    return NULL;
+}
+
+void init_check_lent_space_ends(uint32_t namesvc_cap) {
+    static const uint32_t modes[BH_VM_TEST_CLIENT_MODES] = {
+        BH_VM_TEST_CLIENT_EXIT, BH_VM_TEST_CLIENT_BUSY, BH_VM_TEST_CLIENT_CRASH,
+        BH_VM_TEST_CLIENT_WAIT};
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    const uint64_t online = startup ? startup->bootstrap.online_core_mask : 0U;
+    const char *failed = online != 0U ? NULL : "END_STARTUP";
+    uint64_t last_id = 0;
+    for (uint32_t round = 0; round < END_ROUNDS && !failed; ++round) {
+        const uint32_t turn = round / BH_VM_TEST_CLIENT_MODES;
+        failed = end_one_program(namesvc_cap, modes[round % BH_VM_TEST_CLIENT_MODES],
+                                 nth_cpu(online, turn), turn, &last_id);
+    }
+    /* The service has given up what it held for them, and still works */
+    bh_vm_client_t client;
+    if (!failed && bh_vm_client_open(&client) != 0) failed = "END_OPEN";
+    if (!failed) {
+        failed = check_limit(&client);
+        if (!failed) failed = check_own_space(&client);
+        bh_vm_client_close(&client);
+    }
+    report(failed, "USER_INIT: LENT_SPACE_ENDED_OK\n");
 }

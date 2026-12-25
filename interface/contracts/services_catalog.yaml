@@ -31,6 +31,14 @@ services:
     requires:
       virtual_memory: true
 
+  # Not a service: init ends it while its address space is lent, to check the clean-up
+  vm_test_client:
+    executable: vm_test_client
+    module_id: vm_test_client
+    boot_class: CORE
+    dependencies: [vm_manager]
+    supported_runtime_models: [FULL]
+
   devmgr:
     executable: devmgr
     module_id: devmgr

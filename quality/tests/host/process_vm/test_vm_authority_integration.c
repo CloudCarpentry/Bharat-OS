@@ -71,8 +71,9 @@ static bool auth_client_alive(void *ctx, uint32_t cap, uint64_t process) {
     return true;
 }
 
-static void auth_release_cap(void *ctx, uint32_t cap) {
+static bh_vm_release_t auth_release_cap(void *ctx, uint32_t cap) {
     (void)ctx; (void)cap;
+    return BH_VM_RELEASE_DONE;
 }
 
 void test_vm_authority_integration_v1(void) {

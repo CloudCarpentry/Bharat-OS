@@ -23,6 +23,12 @@ typedef struct {
 } region_entry_t;
 
 // v1 authority types
+typedef enum {
+    BH_VM_RELEASE_DONE = 0, /* the kernel confirmed that the capability is gone */
+    BH_VM_RELEASE_RETRY,    /* a CPU has not answered: it may still be held somewhere */
+    BH_VM_RELEASE_FAILED    /* trying again does not help */
+} bh_vm_release_t;
+
 typedef struct {
     uint64_t space_id;
     bool is_process; /* the space that a client runs in, named by its process capability */
@@ -61,7 +67,7 @@ typedef struct {
     /* Whether process_cap names the process with this identity, and that still exists. */
     bool (*client_alive)(void *ctx, uint32_t process_cap, uint64_t process_object_id);
 
-    void (*release_cap)(void *ctx, uint32_t cap);
+    bh_vm_release_t (*release_cap)(void *ctx, uint32_t cap);
 } bh_vm_authority_ops_t;
 
 // v1 Region Service Record
@@ -106,8 +112,10 @@ void vm_manager_loop(bharat_ipc_endpoint_t endpoint);
  * a capability to the client's own process, and the space is given up when that process
  * ends. MAP needs the capability to the memory. */
 bharat_status_t bh_vm_manager_poll_once(bharat_ipc_endpoint_t endpoint);
-/* Ends the spaces of clients that are gone. */
+/* Ends the spaces of clients that are gone, and tries again to release capabilities. */
 void bh_vm_manager_sweep(void);
+/* Capabilities that the kernel has not confirmed as released. They count as held. */
+uint32_t bh_vm_get_unreleased_caps_count(void);
 bharat_status_t vm_manager_handle_map(const vm_req_map_t *req, vm_resp_map_t *resp);
 bharat_status_t vm_manager_handle_unmap(const vm_req_unmap_t *req, vm_resp_unmap_t *resp);
 bharat_status_t vm_manager_handle_protect(const vm_req_protect_t *req, vm_resp_protect_t *resp);

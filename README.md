@@ -253,7 +253,7 @@ We enforce strict, evidence-based governance to ensure that code, build graphs, 
 | **Capability-based security** | Partial | `core/kernel/include/capability.h` | `test_cap_*` runtime tests pass. | End-to-end IPC fail-closed validation partial. |
 | **Network Manager (`netmgr`)** | Partial | `core/services/netmgr` | Initialization logged. | Production blocking receive missing. |
 | **Process Manager (`process_mgr`)** | Implemented but runtime-unverified | `core/services/process_manager` | Bootstrap payload packaged. | Dynamic real ELF loading missing. |
-| **Virtual Memory Manager (`vm_mgr`)** | Starts in QEMU | `core/services/vm_manager` | Clients create, map, protect, query and end address spaces (`USER_INIT: VM_CLIENT_OK`), and lend the service their own address space to map memory into it (`USER_INIT: OWN_SPACE_OK`). | On-demand orchestration missing. |
+| **Virtual Memory Manager (`vm_mgr`)** | Starts in QEMU | `core/services/vm_manager` | Clients create, map, protect, query and end address spaces (`USER_INIT: VM_CLIENT_OK`), and lend the service their own address space to map memory into it (`USER_INIT: OWN_SPACE_OK`), also when they end meanwhile (`USER_INIT: LENT_SPACE_ENDED_OK`). | On-demand orchestration missing. |
 | **Accelerator Substrate & Compute Control Plane** | Partial | `core/services/device/accelmgr` | Service declared during boot. | End-to-end hardware backend pipelines missing. |
 | **Manifest-driven service initialization** | Partial | `core/services/core/init` | Discovers/reserves payloads (`namesvc`, etc.). | Subsequent daemon boot chain (e.g. `namesvc`) currently fails in some environments. |
 

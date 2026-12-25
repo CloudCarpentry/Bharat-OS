@@ -180,6 +180,7 @@ class TestBootLogParser(unittest.TestCase):
             "BOOT_RUNTIME: STABLE",
             "USER_INIT: VM_CLIENT_OK",
             "USER_INIT: OWN_SPACE_OK",
+            "USER_INIT: LENT_SPACE_ENDED_OK",
             "SKIP: Something else",
             "Some clean line",
         ]

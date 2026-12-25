@@ -1,9 +1,16 @@
 #ifndef BHARAT_INIT_VM_CHECK_H
 #define BHARAT_INIT_VM_CHECK_H
 
+#include <stdint.h>
+
 /* Uses vm_manager the way any program does, and reports USER_INIT: VM_CLIENT_OK and
  * USER_INIT: OWN_SPACE_OK (it also lends the service its own address space), or
  * the step that failed. */
 void init_check_vm_manager(void);
+
+/* Ends programs in every way while vm_manager works in their address spaces, and checks
+ * that nothing of them is left. Reports USER_INIT: LENT_SPACE_ENDED_OK or the step that
+ * failed. */
+void init_check_lent_space_ends(uint32_t namesvc_cap);
 
 #endif /* BHARAT_INIT_VM_CHECK_H */

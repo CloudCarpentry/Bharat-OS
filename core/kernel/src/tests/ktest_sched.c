@@ -1,3 +1,5 @@
+#include "boot/boot_selftest.h"
+#include "mm.h"
 #include "sched/sched.h"
 #include "tests/ktest.h"
 #include <stddef.h>
@@ -223,3 +225,27 @@ static ktest_case_t sched_tests[] = {
 };
 
 void ktest_sched_run(void) { ktest_run_suite("Scheduler Unit Tests", sched_tests, 4); }
+
+static void ended_program_entry(void *arg) { (void)arg; }
+
+/* Everything that a program's thread owned must come back when the thread is gone. */
+#define ENDED_THREADS 64U
+static int boot_test_ended_threads_leave_nothing(void) {
+    extern numa_node_t numa_nodes[];
+    bh_process_t *process = process_create("ended_threads");
+    if (!process) return -1;
+    const arch_user_entry_t entry = {0};
+    uint64_t before = 0;
+    int result = 0;
+    for (uint32_t i = 0; i <= ENDED_THREADS && result == 0; ++i) {
+        bh_thread_t *thread = thread_create_detached_arg(process, ended_program_entry, &entry);
+        if (!thread || thread_destroy(thread) != K_OK) result = -1;
+        if (i == 0U) before = numa_nodes[0].free_pages; /* the caches are filled now */
+    }
+    /* Other CPUs may allocate meanwhile, but not nearly a page for every eighth thread */
+    if (numa_nodes[0].free_pages + ENDED_THREADS / 8U <= before) result = -1;
+    if (process_destroy(process) != K_OK) result = -1;
+    return result;
+}
+
+REGISTER_BOOT_SELFTEST("ended_threads", "sched", boot_test_ended_threads_leave_nothing, BOOT_TEST_STAGE_RUNTIME, BOOT_TEST_MANDATORY, 0, true)

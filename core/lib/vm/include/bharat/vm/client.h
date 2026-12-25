@@ -17,6 +17,7 @@ typedef struct {
 #define BH_VM_CLIENT_TIMEOUT_TICKS 5000U
 
 bharat_status_t bh_vm_client_open(bh_vm_client_t *client);
+/* Closes only the connection. Spaces that were not destroyed stay until the program ends. */
 void bh_vm_client_close(bh_vm_client_t *client);
 
 /* profile: BH_VM_PROFILE_* */

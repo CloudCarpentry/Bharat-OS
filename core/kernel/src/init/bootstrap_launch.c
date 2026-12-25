@@ -54,7 +54,10 @@ static kstatus_t close_capability(capability_table_t *table, uint32_t cap) {
         if (i != 0U) sched_sleep(1U);
         status = cap_table_revoke(table, cap);
     }
-    return status == 0 ? K_OK : K_ERR_BAD_STATE;
+    if (status == 0) return K_OK;
+    /* After a timeout another CPU may still hold what was derived from it. The entry stays,
+     * unusable, and closing it again completes the work. */
+    return status == K_ERR_TIMEOUT ? K_ERR_TIMEOUT : K_ERR_BAD_STATE;
 }
 
 /* A capability of the calling program that a program on any CPU is to receive. The CPU
@@ -503,6 +506,8 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         .expected_generation = bh_cap_generation((uint32_t)cap_id)
     };
     kstatus_t dispatch_status = cap_validate_ex(parent_table, &dispatch_req, &dispatch_cap);
+    if (dispatch_status == K_ERR_CAP_REVOKED && opcode == BH_CAP_OP_CLOSE)
+        return close_capability(parent_table, (uint32_t)cap_id); /* an unfinished close */
     if (dispatch_status != K_OK) return dispatch_status;
     if (dispatch_cap.type == CAP_TYPE_ENDPOINT) {
         if (opcode == BH_ENDPOINT_OP_CLOSE) {

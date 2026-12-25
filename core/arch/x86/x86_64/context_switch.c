@@ -39,11 +39,13 @@ void arch_prepare_initial_context_arg(
         return;
     }
 
-    // memset ctx
+    /* The thread may own memory for its FPU state already. */
+    void *ext = ctx->ext;
     uint8_t *p = (uint8_t *)ctx;
     for (size_t i = 0; i < sizeof(*ctx); ++i) {
         p[i] = 0;
     }
+    ctx->ext = ext;
 
     uintptr_t aligned_top = stack_top & ~(uintptr_t)0xFULL;
     uint64_t *sp = (uint64_t *)aligned_top;

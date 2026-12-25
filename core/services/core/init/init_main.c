@@ -178,7 +178,10 @@ int services_init_main(void) {
     bharat_syscall(BH_SYS_SCHED_SLEEP, 100, 0, 0, 0, 0, 0);
     bharat_runtime_log("USER_INIT: SLEEP_WAKE_OK\n");
     namesvc_client_set_endpoint(init_runtime_namesvc_cap());
-    if (init_runtime_vm_manager_ready()) init_check_vm_manager();
+    if (init_runtime_vm_manager_ready()) {
+      init_check_vm_manager();
+      init_check_lent_space_ends(init_runtime_namesvc_cap());
+    }
     visit_all_cpus(startup);
     /* Remain the bootstrap authority until a supervisor accepts handoff. */
     while (1) {

@@ -51,6 +51,14 @@ ends itself. Each mapping uses one of the program's 64 capability slots.
 - **Memory.** The client creates memory with `BH_MEMORY_OP_CREATE` on its own process
   capability and passes the capability with the map request.
 - **Limits.** The service holds a limited number of spaces and memory capabilities per client.
+- **Clean-up that is not confirmed.** Closing a capability can time out while another CPU is
+  busy: then that CPU may still hold a copy. The service keeps such a capability on a list,
+  counts it against its limits, and closes it again later (`BH_VM_RELEASE_RETRY`). One that
+  can never be closed keeps its place (`BH_VM_RELEASE_FAILED`). A mapping or a space whose end
+  the kernel did not confirm keeps its record.
+
+The meaning of `CREATE_SPACE_V1` and of closing a client changed while the interface is
+experimental. `contract_v1.h` lists the revisions.
 
 `USER_INIT: VM_CLIENT_OK` in QEMU shows init creating, mapping, protecting, querying, unmapping
 and ending spaces as a client, also when it closes the memory first.
@@ -58,9 +66,24 @@ and ending spaces as a client, also when it closes the memory first.
 read-only, unmapped or closed mapping is refused as a system call buffer. In the
 four-CPU targets the service lives on another CPU than init.
 
+## Programs that end while their space is lent
+
+`USER_INIT: LENT_SPACE_ENDED_OK` shows init starting and ending 40 programs, in turn on every
+CPU, each with three regions mapped by the service. In turn they return from `main()`, are ended
+while the service maps, protects and unmaps for them, crash by writing to a page that they
+made read-only, and are ended while they sleep. Init checks that each reports no error, can
+be reaped, gets a new process id, and that the old process capability no longer works. Each
+program checks that its memory was cleared. The service could not serve 40 of them if it kept
+anything. Afterwards it serves init as before.
+
+The moment of the forced end varies by a few ticks. It is not aimed at one instruction, so this
+test does not prove every interleaving.
+
 ## Still missing
 
 1. **Demand paging, file mappings and memory shared between programs** through this service.
 2. **A program does not run in a space that this service created.** That is a decision, not a
    gap: see "A program's own address space".
-3. **An MPU build has no equivalent.** Its programs keep the memory they were started with.
+3. **More than 64 capabilities for a program.** Each mapping takes one. The limit should
+   depend on the device profile, not be raised for all.
+4. **An MPU build has no equivalent.** Its programs keep the memory they were started with.

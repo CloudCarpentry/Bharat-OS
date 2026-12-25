@@ -117,10 +117,20 @@ static bharat_status_t native_query(void *ctx, bh_vm_kernel_space_ref_t ref,
     return BHARAT_IPC_STATUS_OK;
 }
 
-static void native_release_cap(void *ctx, uint32_t cap) {
+static bh_vm_release_t native_release_cap(void *ctx, uint32_t cap) {
     (void)ctx;
-    /* Fails without harm if the client took the capability back first */
-    (void)invoke_capability(cap, BH_CAP_OP_CLOSE, NULL, NULL);
+    switch (invoke_capability(cap, BH_CAP_OP_CLOSE, NULL, NULL)) {
+    case BH_OK:
+    /* The client took the capability back first */
+    case BH_ERR_NOT_FOUND:
+    case BH_ERR_STALE_CAPABILITY:
+        return BH_VM_RELEASE_DONE;
+    case BH_ERR_TIMEOUT:
+    case BH_ERR_TRY_AGAIN:
+        return BH_VM_RELEASE_RETRY;
+    default:
+        return BH_VM_RELEASE_FAILED;
+    }
 }
 
 /* Two spaces must be separate objects, and an ended one must stay unusable. */
