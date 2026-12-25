@@ -4,8 +4,24 @@
 #include <bharat/cap/cap_validate.h>
 #include <bharat/uapi/ipc/status.h>
 
-int32_t bharat_ipc_send(bharat_ipc_endpoint_t endpoint, const bharat_ipc_msg_header_t *header, const void *payload) { (void)endpoint; (void)header; (void)payload; return 0; }
-int32_t bharat_ipc_recv(bharat_ipc_endpoint_t endpoint, bharat_ipc_msg_header_t *header, void *payload_buf, uint32_t max_size) { (void)endpoint; (void)header; (void)payload_buf; (void)max_size; return BHARAT_IPC_STATUS_ERR_NOT_FOUND; }
+int32_t bharat_ipc_recv_envelope_ex(bharat_ipc_endpoint_t endpoint, bharat_ipc_msg_header_t *header,
+                                    void *payload_buf, uint32_t max_size, uint64_t timeout_ticks,
+                                    bh_ipc_receive_envelope_v1_t *out_envelope) {
+    (void)endpoint; (void)header; (void)payload_buf; (void)max_size; (void)timeout_ticks;
+    (void)out_envelope;
+    return BHARAT_IPC_STATUS_ERR_NOT_FOUND;
+}
+
+int32_t bharat_ipc_send_ex(bharat_ipc_endpoint_t endpoint, const bharat_ipc_msg_header_t *header,
+                           const void *payload, uint64_t timeout_ticks) {
+    (void)endpoint; (void)header; (void)payload; (void)timeout_ticks;
+    return 0;
+}
+
+int32_t bharat_ipc_endpoint_close(bharat_ipc_endpoint_t endpoint) {
+    (void)endpoint;
+    return 0;
+}
 
 static bharat_cap_status_t fake_backend(
     bharat_cap_handle_t handle,

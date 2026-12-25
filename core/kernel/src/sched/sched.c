@@ -99,8 +99,9 @@ int sched_mark_thread_terminated(bh_thread_t *thread) {
     return -1;
   }
   /* Checked before the owner, which the home CPU changes in the middle of a move. */
-  if (sched_entity_is_moving(sched_find_entity_by_tid_local(sched_local_rq(), thread->thread_id))) {
-    /* The target CPU ends it on arrival. */
+  if (thread->visiting ||
+      sched_entity_is_moving(sched_find_entity_by_tid_local(sched_local_rq(), thread->thread_id))) {
+    /* It ends when its kernel work is complete, or on arrival at the target CPU. */
     __atomic_store_n(&thread->terminate_pending, true, __ATOMIC_RELEASE);
     return 0;
   }
@@ -328,6 +329,7 @@ static bh_thread_t *sched_create_bootstrap_thread(bh_process_t *parent,
   slot->thread.process = parent;
   slot->thread.constraints.cpu_mask = 0xFFFFFFFF; // Admissible everywhere by default
   slot->thread.home_core_id = core;
+  slot->thread.kernel_cpu = core;
   slot->thread.generation = 1U;
   slot->thread.sched_generation = 1U;
   slot->thread.personality = BH_PERSONALITY_NATIVE;
@@ -525,6 +527,7 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
   slot->thread.process_id = parent ? parent->process_id : 0U;
   slot->thread.process = parent;
   slot->thread.home_core_id = current_core;
+  slot->thread.kernel_cpu = current_core;
   slot->thread.owner_cpu = current_core;
   slot->thread.generation = slot->generation;
   slot->thread.sched_generation = slot->generation;
@@ -718,6 +721,7 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
         } else if (rq->policy == SCHED_POLICY_EDF) {
             sched_edf_enqueue(rq, current);
         } else {
+            curr_entity->priority = current->priority;
             list_add(&curr_entity->run_node, &rq->ready_queue[current->priority]);
             sched_ready_bitmap_set(rq, current->priority);
         }

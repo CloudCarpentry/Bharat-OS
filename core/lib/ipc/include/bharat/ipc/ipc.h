@@ -81,6 +81,16 @@ int32_t bharat_ipc_call_ex(bharat_ipc_endpoint_t endpoint,
                            void *rep_payload_buf,
                            uint32_t rep_max_size,
                            uint64_t timeout_ticks);
+/* The same, with the rights to give away on req_header->capability_transfer, which
+ * may then name any capability that can be shared, not only an endpoint. */
+int32_t bharat_ipc_call_cap_ex(bharat_ipc_endpoint_t endpoint,
+                               const bharat_ipc_msg_header_t *req_header,
+                               const void *req_payload,
+                               uint64_t cap_send_rights,
+                               bharat_ipc_msg_header_t *rep_header,
+                               void *rep_payload_buf,
+                               uint32_t rep_max_size,
+                               uint64_t timeout_ticks);
 
 #ifdef __cplusplus
 }

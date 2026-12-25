@@ -16,6 +16,13 @@
  * keep it. A program may place itself within the CPUs and the priority that its launcher
  * gave it. */
 #define BH_PROCESS_OP_PLACE 9U
+/* Before START: gives the program arg0, an endpoint capability of the caller, as the
+ * bootstrap.namesvc_endpoint of its startup information. */
+#define BH_PROCESS_OP_BIND_NAMESVC 10U
+/* OR this into LAUNCH or CREATE_IMAGE to create the program on that CPU instead of the
+ * caller's. The program's system calls and IPC then run there, wherever it computes. */
+#define BH_BOOTSTRAP_ON_CPU_SHIFT 16U
+#define BH_BOOTSTRAP_ON_CPU(cpu) (((uint32_t)(cpu) + 1U) << BH_BOOTSTRAP_ON_CPU_SHIFT)
 /* LAUNCH gives the first. Where CPUs are partitioned, system programs run on the first
  * CPU, tasks on the real-time CPUs, and background work also on best-effort CPUs. */
 #define BH_PROCESS_PRIORITY_SYSTEM 24U
@@ -40,8 +47,12 @@ typedef struct {
     uint32_t process_cap;
     uint32_t event_receive_cap;
     uint32_t service_send_cap;
-    uint32_t reserved;
+    uint32_t reserved; /* the home CPU, where its system calls run; the ABI lock keeps the name */
 } bh_bootstrap_launch_result_t;
+
+static inline uint32_t bh_bootstrap_launch_home_cpu(const bh_bootstrap_launch_result_t* result) {
+    return result->reserved;
+}
 
 typedef struct {
     uint32_t version;
@@ -63,8 +74,12 @@ typedef struct {
     uint64_t thread_id;
     uint64_t entry_point;
     uint32_t process_cap;
-    uint32_t reserved;
+    uint32_t reserved; /* the home CPU, where its system calls run; the ABI lock keeps the name */
 } bh_process_image_result_t;
+
+static inline uint32_t bh_process_image_home_cpu(const bh_process_image_result_t* result) {
+    return result->reserved;
+}
 
 typedef struct {
     uint32_t version;

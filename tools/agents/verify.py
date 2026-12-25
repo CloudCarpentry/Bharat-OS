@@ -124,7 +124,7 @@ def overall_verdict(statuses: List[str]) -> Tuple[str, int]:
 def check_abi_modified(changed_files: List[str]) -> bool:
     for f in changed_files:
         fn = f.replace("\\", "/").lower()
-        if "syscall" in fn or "abi" in fn or "interface/contracts/abi" in fn:
+        if "syscall" in fn or "abi" in fn or "uapi/" in fn or "interface/idl/" in fn:
             return True
     return False
 
@@ -151,7 +151,7 @@ def check_display_modified(changed_files: List[str]) -> bool:
 
 def emulator_has_machine(emulator: str, yaml_path: Path) -> bool:
     """Older QEMU releases do not have every board, such as mps3-an536 before 9.0."""
-    machine = re.search(r"^  machine: *([^\s,]+)", yaml_path.read_text(encoding="utf-8"), re.MULTILINE)
+    machine = re.search(r"^  machine: *[\"']?([^\s,\"']+)", yaml_path.read_text(encoding="utf-8"), re.MULTILINE)
     if not machine:
         return True
     listing = subprocess.run([emulator, "-machine", "help"], capture_output=True, text=True).stdout
@@ -222,6 +222,12 @@ def main():
         if args.all or check_abi_modified(args.changed_files):
             status, out, code = run_command([sys.executable, "tools/abi/syscall_abi.py", "--check"], "Syscall ABI Lock Check")
             results.append({"Gate": "Syscall ABI", "Status": status, "Detail": "syscall_abi.py --check"})
+            if code != 0:
+                print(out)
+
+            status, out, code = run_command([sys.executable, "tools/abi/generate_abi_manifests.py", "--check"],
+                                            "ABI manifests: struct layouts, IDL and SDK symbols (same command as Gate 1)")
+            results.append({"Gate": "ABI Manifests", "Status": status, "Detail": "generate_abi_manifests.py --check"})
             if code != 0:
                 print(out)
         else:

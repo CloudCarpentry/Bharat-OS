@@ -52,6 +52,10 @@ typedef struct bharat_sys_endpoint_send_args {
  * CAP_TYPE_ENDPOINT */
 #define BH_ENDPOINT_OP_CLOSE 1U
 #define BH_ENDPOINT_OP_CANCEL_WAITER 2U
+/* Succeeds while somebody can still receive from the endpoint */
+#define BH_ENDPOINT_OP_PROBE 3U
+/* Gives up an endpoint or memory capability, together with all that was derived from it */
+#define BH_CAP_OP_CLOSE BH_ENDPOINT_OP_CLOSE
 
 #define BH_IPC_RECEIVE_SELECTOR_LEGACY 0U
 #define BH_IPC_RECEIVE_SELECTOR_V1 1U

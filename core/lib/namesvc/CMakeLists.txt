@@ -18,3 +18,5 @@ target_link_libraries(bharat_libnamesvc
     ipc
     bharat_freestanding
 )
+
+bharat_configure_userspace_library(bharat_libnamesvc)

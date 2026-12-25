@@ -33,6 +33,8 @@ bool sched_entity_is_moving(const sched_entity_t *entity) {
          entity->migration_state != SCHED_MIG_RESERVE_SENT;
 }
 
+#define SCHED_CPU_START_TICKS 1000U
+
 /* A CPU without a tick never drains its commands, so nothing may be sent there. */
 static bool sched_cpu_accepts_threads(uint32_t cpu) {
   return sched_core_id_valid(cpu) &&
@@ -44,10 +46,11 @@ static bool sched_is_program(const bh_thread_t *thread) {
 }
 
 /* Only the CPU that created a program's CSpace may change it, so a program's thread
- * leaves home only while it was interrupted outside the kernel. Ask on the owner. */
+ * leaves home only while it was interrupted outside the kernel, or to visit a CPU.
+ * Ask on the owner. */
 static bool sched_thread_is_movable(const bh_thread_t *thread, uint32_t target) {
   if (sched_is_program(thread)) {
-    return !thread->kernel_work || target == thread->home_core_id;
+    return !thread->kernel_work || target == thread->kernel_cpu;
   }
   return !thread->process || !thread->process->addr_space;
 }
@@ -263,9 +266,9 @@ static int sched_follow_affinity(bh_thread_t *thread) {
                                : (thread->affinity_mask & (1U << core)) != 0U) {
     return 0;
   }
-  /* From another CPU, a program in the kernel can only go home. */
+  /* A program in the kernel can only go where its kernel work belongs. */
   uint32_t cpu = sched_is_program(thread) && thread->kernel_work
-                     ? thread->home_core_id
+                     ? thread->kernel_cpu
                      : sched_find_allowed_cpu(thread);
   if (cpu == UINT32_MAX) {
     return -1;
@@ -274,23 +277,55 @@ static int sched_follow_affinity(bh_thread_t *thread) {
   return (rc == K_ERR_IN_PROGRESS) ? 0 : rc;
 }
 
+static void sched_go_to_kernel_cpu(bh_thread_t *thread) {
+  while (sched_current_core_or_panic() != thread->kernel_cpu) {
+    /* Repeated until the move has started: a move elsewhere may have to end first. */
+    (void)sched_migrate_task(thread, thread->kernel_cpu);
+    sched_reschedule();
+  }
+}
+
 void sched_begin_kernel_work(void) {
   bh_thread_t *thread = sched_current_thread();
   if (!thread || !sched_is_program(thread)) {
     return;
   }
   thread->kernel_work = true;
-  while (sched_current_core_or_panic() != thread->home_core_id) {
-    /* Repeated until the move has started: a move elsewhere may have to end first. */
-    (void)sched_migrate_task(thread, thread->home_core_id);
-    sched_reschedule();
+  thread->kernel_cpu = thread->home_core_id;
+  sched_go_to_kernel_cpu(thread);
+}
+
+kstatus_t sched_visit_cpu(uint32_t cpu) {
+  bh_thread_t *thread = sched_current_thread();
+  if (!thread || !sched_is_program(thread) || !thread->kernel_work) {
+    return K_ERR_BAD_STATE;
   }
+  if (!sched_core_id_valid(cpu)) {
+    return K_ERR_INVALID_CPU;
+  }
+  /* The first programs are launched while the other CPUs may still be starting. */
+  for (uint32_t i = 0; !sched_cpu_accepts_threads(cpu); ++i) {
+    if (i == SCHED_CPU_START_TICKS) {
+      return K_ERR_DEV_OFFLINE;
+    }
+    sched_sleep(1U);
+  }
+  thread->visiting = true;
+  thread->kernel_cpu = cpu;
+  sched_go_to_kernel_cpu(thread);
+  return K_OK;
 }
 
 void sched_end_kernel_work(void) {
   bh_thread_t *thread = sched_current_thread();
   if (!thread || !sched_is_program(thread) || thread->state == THREAD_STATE_TERMINATED) {
     return;
+  }
+  if (thread->visiting) {
+    thread->visiting = false;
+    if (__atomic_load_n(&thread->terminate_pending, __ATOMIC_ACQUIRE)) {
+      sched_thread_exit_trampoline();
+    }
   }
   thread->kernel_work = false;
   while (!sched_is_core_admissible(thread, (int)sched_current_core_or_panic())) {
@@ -338,7 +373,7 @@ void sched_activate_migrated(bh_thread_t *thread, sched_entity_t *entity) {
   thread->bound_core_id = core;
   __atomic_store_n(&thread->migration_state, SCHED_MIG_NONE, __ATOMIC_RELEASE);
 
-  if (__atomic_load_n(&thread->terminate_pending, __ATOMIC_ACQUIRE)) {
+  if (!thread->visiting && __atomic_load_n(&thread->terminate_pending, __ATOMIC_ACQUIRE)) {
     (void)sched_mark_thread_terminated(thread);
   } else if (thread->state != THREAD_STATE_QUARANTINED && sched_enqueue(thread, core) != 0) {
     (void)sched_follow_affinity(thread); /* the affinity changed during the move */

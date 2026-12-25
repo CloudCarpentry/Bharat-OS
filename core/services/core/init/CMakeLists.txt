@@ -18,6 +18,7 @@ add_executable(init
     init_boot_context_utils.c
     init_graph.c
     init_events.c
+    init_vm_check.c
 )
 target_link_libraries(init PRIVATE bharat_user_buildopts bharat_freestanding bharat_syscall)
 if(BHARAT_INIT_CORE_BOOTSTRAP_ONLY)
@@ -25,7 +26,7 @@ if(BHARAT_INIT_CORE_BOOTSTRAP_ONLY)
 endif()
 
 # Link against the foundational Phase 1 user-space libraries
-target_link_libraries(init PUBLIC runtime ipc cap bharat_libnamesvc)
+target_link_libraries(init PUBLIC runtime ipc cap bharat_libnamesvc bharat_libvm)
 
 # Configure compiler flags based on init options
 if(BHARAT_INIT_ENABLE_HANDOFF)

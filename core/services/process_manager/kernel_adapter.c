@@ -1,5 +1,6 @@
 #include "process_manager.h"
 #include <bharat/runtime/runtime.h>
+#include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <bharat/uapi/syscall_args.h>
 
@@ -19,8 +20,20 @@ static bharat_status_t native_create(void *ctx, const bh_pm_kernel_create_req_t 
         .image_size = req->image_size};
     for (size_t i = 0; i < sizeof(request.name) - 1; ++i) request.name[i] = req->name[i];
     bh_process_image_result_t result = {0};
-    int status = invoke(bharat_runtime_get_bootstrap_cap(), BH_BOOTSTRAP_OP_CREATE_IMAGE, &request, &result);
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    if (!startup) return BHARAT_IPC_STATUS_ERR_INTERNAL;
+    static uint32_t last_cpu = UINT32_MAX;
+    if (last_cpu == UINT32_MAX) last_cpu = (uint32_t)startup->bootstrap.home_core_id;
+    const uint32_t cpu = bh_pm_choose_home_cpu(
+        req->affinity_mask, (uint32_t)startup->bootstrap.online_core_mask, last_cpu);
+    if (cpu == UINT32_MAX) return BHARAT_IPC_STATUS_ERR_INVALID;
+    int status = invoke(bharat_runtime_get_bootstrap_cap(),
+                        BH_BOOTSTRAP_OP_CREATE_IMAGE | BH_BOOTSTRAP_ON_CPU(cpu), &request, &result);
     if (status == 0) {
+        last_cpu = cpu;
+        if (bh_process_image_home_cpu(&result) != startup->bootstrap.home_core_id) {
+            bharat_runtime_log("PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU\n");
+        }
         out->pid = result.process_id;
         out->cap = result.process_cap;
         out->event_send_cap = req->event_send_cap;
@@ -55,6 +68,12 @@ static bharat_status_t native_image(void *ctx, bh_pm_kernel_process_t *proc,
 
 static bharat_status_t native_start(void *ctx, bh_pm_kernel_process_t *proc) {
     (void)ctx;
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    if (startup && startup->bootstrap.namesvc_endpoint != 0) {
+        int status = invoke(proc->cap, BH_PROCESS_OP_BIND_NAMESVC,
+            (const void *)(uintptr_t)startup->bootstrap.namesvc_endpoint, NULL);
+        if (status != BHARAT_IPC_STATUS_OK) return status;
+    }
     return invoke(proc->cap, BH_PROCESS_OP_START,
                   (const void *)(uintptr_t)proc->event_send_cap,
                   (void *)(uintptr_t)proc->service_id);

@@ -99,6 +99,9 @@ int sched_enqueue(bh_thread_t *thread, uint32_t core_id) {
 
   sched_invariant_on_enqueue(thread, core_id);
 
+  /* The thread may have got another priority while it was asleep or on its way here.
+   * sched_rq_remove() finds the queue by the entity's. */
+  entity->priority = thread->priority;
   entity->absolute_deadline = thread->absolute_deadline_ms;
   entity->rt_attr = thread->rt_attr;
 

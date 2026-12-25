@@ -423,6 +423,7 @@ if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ON
     add_library(bharat_mm_vmm OBJECT
         src/mm/vm/vm_cap_dispatch.c
         src/mm/vm/vm_memory_cap.c
+        src/mm/vm/memory_object.c
         src/mm/vmm.c
         src/mm/vm/distributed/vm_mapping.c
         ${BHARAT_HAL_ROOT}/prot/none/prot_none_backend.c
@@ -436,6 +437,7 @@ else()
     add_library(bharat_mm_vmm OBJECT
         src/mm/vm/vm_cap_dispatch.c
         src/mm/vm/vm_memory_cap.c
+        src/mm/vm/memory_object.c
         src/mm/vmm_stub.c
     )
     target_link_libraries(bharat_mm_vmm PRIVATE bharat_kernel_includes bharat_kernel_buildopts)

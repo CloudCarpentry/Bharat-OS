@@ -54,6 +54,8 @@ bh_thread_t *sched_current_thread(void) {
 }
 void sched_block(void) {
         assert(simulate_wakes);
+        /* A waker on another CPU may come before this call, and must find it so */
+        assert(sched_current_thread()->state == THREAD_STATE_BLOCKED);
         ++test_ticks;
         ++block_count;
         if (revoke_on_block_table != NULL) {
@@ -231,7 +233,7 @@ static void test_registry_slot64_and_foreign_owner(void) {
         test_core = 1U;
         capability_table_t *foreign = cap_table_create();
         assert(foreign != NULL && foreign->cspace_id != tables[63]->cspace_id);
-        assert(bh_cap_transfer_install(&locator, foreign, CAP_RIGHT_MEMORY_MAP, &received) == K_ERR_IPC_CROSS_CORE);
+        assert(bh_cap_transfer_install(&locator, foreign, CAP_RIGHT_MEMORY_MAP, &received) == K_ERR_DEV_OFFLINE);
         assert(received == 0U);
         assert(bh_cap_transfer_capture(tables[63], cap, CAP_RIGHT_MEMORY_MAP, &locator) == K_ERR_CAP_OWNERSHIP);
         cap_table_destroy(foreign);

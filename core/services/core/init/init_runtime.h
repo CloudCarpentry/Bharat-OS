@@ -15,4 +15,10 @@ int init_service_apply_event(init_service_runtime_t *sr, const bh_bootstrap_serv
 
 int init_runtime_run(init_boot_context_t *ctx);
 
+/* Whether vm_manager reported READY in init_runtime_run(). */
+bool init_runtime_vm_manager_ready(void);
+
+/* The SEND capability to namesvc that init got when it launched it, or 0. */
+uint32_t init_runtime_namesvc_cap(void);
+
 #endif // BHARAT_INIT_RUNTIME_H

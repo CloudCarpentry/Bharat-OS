@@ -1,6 +1,8 @@
 #include "init_profile.h"
 #include "init_runtime.h"
+#include "init_vm_check.h"
 #include <bharat/cap/cap.h>
+#include <bharat/namesvc/client.h>
 #include <bharat/runtime/runtime.h>
 #include <bharat/syscalls.h>
 
@@ -175,6 +177,8 @@ int services_init_main(void) {
      * sleeping thread resumes with its own context. */
     bharat_syscall(BH_SYS_SCHED_SLEEP, 100, 0, 0, 0, 0, 0);
     bharat_runtime_log("USER_INIT: SLEEP_WAKE_OK\n");
+    namesvc_client_set_endpoint(init_runtime_namesvc_cap());
+    if (init_runtime_vm_manager_ready()) init_check_vm_manager();
     visit_all_cpus(startup);
     /* Remain the bootstrap authority until a supervisor accepts handoff. */
     while (1) {

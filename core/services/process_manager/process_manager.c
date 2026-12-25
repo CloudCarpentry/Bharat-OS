@@ -352,6 +352,15 @@ bharat_status_t bh_pm_handle_register_executable_v1(
     return BHARAT_IPC_STATUS_OK;
 }
 
+uint32_t bh_pm_choose_home_cpu(uint32_t affinity_mask, uint32_t online_mask, uint32_t last) {
+    const uint32_t allowed = online_mask & (affinity_mask != 0U ? affinity_mask : UINT32_MAX);
+    for (uint32_t i = 1; i <= 32U; ++i) {
+        const uint32_t cpu = (last + i) % 32U;
+        if ((allowed & (1U << cpu)) != 0U) return cpu;
+    }
+    return UINT32_MAX;
+}
+
 bharat_status_t bh_pm_handle_spawn_with_cap_v1(const bh_pm_spawn_request_v1_t *req, bh_pm_spawn_response_v1_t *resp, uint32_t capability_transfer) {
     if (!req || !resp) {
         return BHARAT_IPC_STATUS_ERR_INVALID;
@@ -474,6 +483,7 @@ bharat_status_t bh_pm_handle_spawn_with_cap_v1(const bh_pm_spawn_request_v1_t *r
     k_req.image_size = img_size;
     k_req.event_send_cap = proc->event_send_cap;
     k_req.service_id = proc->service_id;
+    k_req.affinity_mask = proc->affinity_mask;
 
     bh_pm_kernel_process_t k_proc = {0};
     int k_res = g_kernel_ops.create_process(g_kernel_ops.ctx, &k_req, &k_proc);

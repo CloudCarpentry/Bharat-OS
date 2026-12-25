@@ -4,10 +4,23 @@
 #include "../../../../core/services/vm_manager/vm_manager.h"
 #include <bharat/uapi/ipc/status.h>
 
-int32_t bharat_ipc_recv(bharat_ipc_endpoint_t endpoint, bharat_ipc_msg_header_t *header,
-                        void *payload_buf, uint32_t max_size) {
-    (void)endpoint; (void)header; (void)payload_buf; (void)max_size;
+int32_t bharat_ipc_recv_envelope_ex(bharat_ipc_endpoint_t endpoint, bharat_ipc_msg_header_t *header,
+                                    void *payload_buf, uint32_t max_size, uint64_t timeout_ticks,
+                                    bh_ipc_receive_envelope_v1_t *out_envelope) {
+    (void)endpoint; (void)header; (void)payload_buf; (void)max_size; (void)timeout_ticks;
+    (void)out_envelope;
     return BHARAT_IPC_STATUS_ERR_NOT_FOUND;
+}
+
+int32_t bharat_ipc_send_ex(bharat_ipc_endpoint_t endpoint, const bharat_ipc_msg_header_t *header,
+                           const void *payload, uint64_t timeout_ticks) {
+    (void)endpoint; (void)header; (void)payload; (void)timeout_ticks;
+    return 0;
+}
+
+int32_t bharat_ipc_endpoint_close(bharat_ipc_endpoint_t endpoint) {
+    (void)endpoint;
+    return 0;
 }
 
 static int g_mapped_count = 0;
@@ -25,8 +38,8 @@ static bharat_status_t auth_space_destroy(void *ctx, bh_vm_kernel_space_ref_t re
     return BHARAT_STATUS_OK;
 }
 
-static bharat_status_t auth_map(void *ctx, bh_vm_kernel_space_ref_t ref, const bh_vm_map_request_v1_t *req) {
-    (void)ctx; (void)ref; (void)req;
+static bharat_status_t auth_map(void *ctx, bh_vm_kernel_space_ref_t ref, const bh_vm_map_request_v1_t *req, uint32_t memory_cap) {
+    (void)ctx; (void)ref; (void)req; (void)memory_cap;
     g_mapped_count++;
     return BHARAT_STATUS_OK;
 }
@@ -53,6 +66,15 @@ static bharat_status_t auth_query(void *ctx, bh_vm_kernel_space_ref_t ref, uint6
     return BHARAT_STATUS_OK;
 }
 
+static bool auth_lease_alive(void *ctx, uint32_t cap) {
+    (void)ctx; (void)cap;
+    return true;
+}
+
+static void auth_release_cap(void *ctx, uint32_t cap) {
+    (void)ctx; (void)cap;
+}
+
 void test_vm_authority_integration_v1(void) {
     vm_manager_init();
     assert(!bh_vm_authority_ops_installed());
@@ -76,7 +98,9 @@ void test_vm_authority_integration_v1(void) {
         .map = auth_map,
         .unmap = auth_unmap,
         .protect = auth_protect,
-        .query = auth_query
+        .query = auth_query,
+        .lease_alive = auth_lease_alive,
+        .release_cap = auth_release_cap
     };
     assert(bh_vm_set_authority_ops(&ops) == BHARAT_IPC_STATUS_OK);
     assert(bh_vm_authority_ops_installed());

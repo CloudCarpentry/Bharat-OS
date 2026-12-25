@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 #define VM_MANAGER_SERVICE_ID 0x00010002
+#define VM_MANAGER_SERVICE_NAME "bharat.vm_manager" /* in namesvc */
 
 typedef enum {
     VM_OP_MAP     = 1,

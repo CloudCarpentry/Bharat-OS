@@ -7,6 +7,7 @@ bh_status_t kstatus_to_bh_status(kstatus_t st) {
         case K_ERR_INVALID_ARG:       return BH_ERR_INVALID_ARGUMENT;
         case K_ERR_INVALID_SYSCALL:   return BH_ERR_INVALID_SYSCALL;
         case K_ERR_BAD_STATE:         return BH_ERR_BAD_STATE;
+        case K_ERR_VM_UNMAPPED:
         case K_ERR_NOT_FOUND:         return BH_ERR_NOT_FOUND;
         case K_ERR_UNSUPPORTED:       return BH_ERR_NOT_SUPPORTED;
         case K_ERR_TIMEOUT:           return BH_ERR_TIMEOUT;
@@ -29,6 +30,7 @@ bh_status_t kstatus_to_bh_status(kstatus_t st) {
         case K_ERR_IPC_QUEUE_FULL:    return BH_ERR_BUFFER_FULL;
 
         /* Resource */
+        case K_ERR_NO_RESOURCES:
         case K_ERR_PMM_EXHAUSTED:     return BH_ERR_RESOURCE_EXHAUSTED;
 
         default:                      return BH_ERR_INTERNAL;

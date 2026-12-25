@@ -2,19 +2,40 @@
 #include <bharat/runtime/runtime.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
+#include <bharat/uapi/syscall/bh_syscall_status.h>
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/system/vmm.h>
 
 /* A kernel space reference is the capability to that address space. */
 
+static long invoke_capability(uint32_t cap, uint32_t op, const void *req, void *result) {
+    bharat_sys_cap_invoke_args_t args = {.cap_id = cap, .opcode = op,
+        .arg0 = (uintptr_t)req, .arg1 = (uintptr_t)result};
+    return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0);
+}
+
+static bharat_status_t status_from_kernel(long status) {
+    switch (status) {
+    case BH_OK: return BHARAT_IPC_STATUS_OK;
+    case BH_ERR_NOT_FOUND: return BHARAT_IPC_STATUS_ERR_NOT_FOUND;
+    case BH_ERR_NOT_SUPPORTED: return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
+    case BH_ERR_INVALID_ARGUMENT:
+    case BH_ERR_OVERFLOW: return BHARAT_IPC_STATUS_ERR_INVALID;
+    case BH_ERR_NO_MEMORY:
+    case BH_ERR_RESOURCE_EXHAUSTED: return BHARAT_STATUS_ERR_NO_MEMORY;
+    case BH_ERR_BAD_CAPABILITY:
+    case BH_ERR_STALE_CAPABILITY:
+    case BH_ERR_WRONG_TYPE:
+    case BH_ERR_INSUFFICIENT_RIGHTS: return BHARAT_IPC_STATUS_ERR_PERM;
+    default: return BHARAT_IPC_STATUS_ERR_INTERNAL;
+    }
+}
+
 static bharat_status_t invoke(uint32_t cap, uint32_t op, bh_vm_request_t *req,
                               bh_vm_result_t *result) {
     req->version = BH_VM_ABI_VERSION;
     req->struct_size = sizeof(*req);
-    bharat_sys_cap_invoke_args_t args = {.cap_id = cap, .opcode = op,
-        .arg0 = (uintptr_t)req, .arg1 = (uintptr_t)result};
-    int status = bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0);
-    return status == 0 ? BHARAT_IPC_STATUS_OK : BHARAT_IPC_STATUS_ERR_INTERNAL;
+    return status_from_kernel(invoke_capability(cap, op, req, result));
 }
 
 static bharat_status_t native_space_create(void *ctx, const bh_vm_create_space_request_v1_t *req,
@@ -36,19 +57,22 @@ static bharat_status_t native_space_destroy(void *ctx, bh_vm_kernel_space_ref_t 
     return invoke((uint32_t)ref.space_id, BH_VM_OP_DESTROY, &request, NULL);
 }
 
-/* The kernel maps only memory that the caller proves it owns with a memory
- * capability, and a v1 request has no field for one. */
 static bharat_status_t native_map(void *ctx, bh_vm_kernel_space_ref_t ref,
-                                  const bh_vm_map_request_v1_t *req) {
-    (void)ctx; (void)ref; (void)req;
-    return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
+                                  const bh_vm_map_request_v1_t *req, uint32_t memory_cap) {
+    (void)ctx;
+    if (req->memory_type != 0U) return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
+    bh_vm_request_t request = {.address = req->vaddr, .length = req->size,
+        .protection = req->protection, .backing_cap = memory_cap};
+    return invoke((uint32_t)ref.space_id, BH_VM_OP_MAP, &request, NULL);
 }
 
 static bharat_status_t native_unmap(void *ctx, bh_vm_kernel_space_ref_t ref,
                                     uint64_t vaddr, uint64_t length) {
     (void)ctx;
     bh_vm_request_t request = {.address = vaddr, .length = length};
-    return invoke((uint32_t)ref.space_id, BH_VM_OP_UNMAP, &request, NULL);
+    bharat_status_t status = invoke((uint32_t)ref.space_id, BH_VM_OP_UNMAP, &request, NULL);
+    /* The kernel ended the mapping already if the client took its memory back */
+    return status == BHARAT_IPC_STATUS_ERR_NOT_FOUND ? BHARAT_IPC_STATUS_OK : status;
 }
 
 static bharat_status_t native_protect(void *ctx, bh_vm_kernel_space_ref_t ref,
@@ -73,6 +97,17 @@ static bharat_status_t native_query(void *ctx, bh_vm_kernel_space_ref_t ref,
     return BHARAT_IPC_STATUS_OK;
 }
 
+static bool native_lease_alive(void *ctx, uint32_t lease_cap) {
+    (void)ctx;
+    return invoke_capability(lease_cap, BH_ENDPOINT_OP_PROBE, NULL, NULL) == BH_OK;
+}
+
+static void native_release_cap(void *ctx, uint32_t cap) {
+    (void)ctx;
+    /* Fails without harm if the client took the capability back first */
+    (void)invoke_capability(cap, BH_CAP_OP_CLOSE, NULL, NULL);
+}
+
 /* Two spaces must be separate objects, and an ended one must stay unusable. */
 static bool kernel_spaces_work(void) {
     const bh_vm_create_space_request_v1_t req = {.memory_profile = BH_VM_PROFILE_MMU};
@@ -93,6 +128,7 @@ bharat_status_t bh_vm_install_native_kernel_ops(void) {
     if (!kernel_spaces_work()) return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
     const bh_vm_authority_ops_t ops = {.space_create = native_space_create,
         .space_destroy = native_space_destroy, .map = native_map, .unmap = native_unmap,
-        .protect = native_protect, .query = native_query};
+        .protect = native_protect, .query = native_query,
+        .lease_alive = native_lease_alive, .release_cap = native_release_cap};
     return bh_vm_set_authority_ops(&ops);
 }

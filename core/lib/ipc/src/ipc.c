@@ -264,6 +264,19 @@ int32_t bharat_ipc_recv_ex(bharat_ipc_endpoint_t endpoint,
     return BHARAT_IPC_STATUS_OK;
 }
 
+/* The caller cannot act on a message that it does not see, so it must not have to
+ * give up the capabilities that came with it either. */
+static int32_t ipc_refuse_message(bh_ipc_receive_envelope_v1_t *envelope, int32_t status) {
+    if (envelope->authority_cap != 0U) {
+        (void)bharat_ipc_transport_close_endpoint(envelope->authority_cap);
+    }
+    if (envelope->reply_send_cap != 0U) {
+        (void)bharat_ipc_transport_close_endpoint(envelope->reply_send_cap);
+    }
+    *envelope = (bh_ipc_receive_envelope_v1_t){0};
+    return status;
+}
+
 int32_t bharat_ipc_recv_envelope_ex(bharat_ipc_endpoint_t endpoint,
                                     bharat_ipc_msg_header_t *header,
                                     void *payload_buf,
@@ -283,17 +296,17 @@ int32_t bharat_ipc_recv_envelope_ex(bharat_ipc_endpoint_t endpoint,
         return ipc_status_from_kernel(st);
     }
     if (recv_len < sizeof(bharat_ipc_msg_header_t)) {
-        return BHARAT_IPC_STATUS_ERR_DECODE;
+        return ipc_refuse_message(out_envelope, BHARAT_IPC_STATUS_ERR_DECODE);
     }
     int32_t header_st = ipc_check_header(&msg.header);
     if (header_st != BHARAT_IPC_STATUS_OK) {
-        return header_st;
+        return ipc_refuse_message(out_envelope, header_st);
     }
     if ((sizeof(msg.header) + msg.header.payload_size) != recv_len) {
-        return BHARAT_IPC_STATUS_ERR_LENGTH;
+        return ipc_refuse_message(out_envelope, BHARAT_IPC_STATUS_ERR_LENGTH);
     }
     if (msg.header.payload_size > max_size) {
-        return BHARAT_IPC_STATUS_ERR_TRUNCATED;
+        return ipc_refuse_message(out_envelope, BHARAT_IPC_STATUS_ERR_TRUNCATED);
     }
 
     /* Wire integers are untrusted payload metadata. Real transferred handles
@@ -315,6 +328,25 @@ int32_t bharat_ipc_call_ex(bharat_ipc_endpoint_t endpoint,
                            void *rep_payload_buf,
                            uint32_t rep_max_size,
                            uint64_t timeout_ticks) {
+    uint64_t rights = 0U;
+    if (req_header && req_header->capability_transfer != 0U) {
+        rights = BH_KERNEL_CAP_RIGHT_ENDPOINT_SEND;
+        if ((req_header->flags & BHARAT_IPC_FLAG_CAP_DELEGATE) != 0U) {
+            rights |= BH_CAP_RIGHT_DELEGATE;
+        }
+    }
+    return bharat_ipc_call_cap_ex(endpoint, req_header, req_payload, rights, rep_header,
+                                  rep_payload_buf, rep_max_size, timeout_ticks);
+}
+
+int32_t bharat_ipc_call_cap_ex(bharat_ipc_endpoint_t endpoint,
+                               const bharat_ipc_msg_header_t *req_header,
+                               const void *req_payload,
+                               uint64_t cap_send_rights,
+                               bharat_ipc_msg_header_t *rep_header,
+                               void *rep_payload_buf,
+                               uint32_t rep_max_size,
+                               uint64_t timeout_ticks) {
     if (!req_header || !rep_header || (rep_max_size > 0U && rep_payload_buf == NULL)) {
         return BHARAT_IPC_STATUS_ERR_DECODE;
     }
@@ -353,16 +385,12 @@ int32_t bharat_ipc_call_ex(bharat_ipc_endpoint_t endpoint,
     }
 
     uint32_t auth_cap = (uint32_t)req_header->capability_transfer;
-    uint64_t auth_rights = auth_cap != 0U ? BH_KERNEL_CAP_RIGHT_ENDPOINT_SEND : 0U;
-    if (auth_cap != 0U && (req_header->flags & BHARAT_IPC_FLAG_CAP_DELEGATE) != 0U) {
-        auth_rights |= BH_CAP_RIGHT_DELEGATE;
-    }
     long send_st = bharat_ipc_transport_send_caps((uint32_t)endpoint,
                                                   &req_msg,
                                                   (uint32_t)(sizeof(req_msg.header) + req_header->payload_size),
                                                   timeout_ticks,
                                                   auth_cap,
-                                                  auth_rights,
+                                                  cap_send_rights,
                                                   reply_send_cap,
                                                   BH_KERNEL_CAP_RIGHT_ENDPOINT_SEND);
     if (send_st != 0) {

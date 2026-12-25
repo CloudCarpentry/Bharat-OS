@@ -32,7 +32,7 @@ static bharat_sched_class_mask_t sched_class_mask_from_thread(
 bool sched_is_core_admissible(bh_thread_t *t, int cpu_id)
 {
     /* A program's placement restricts the program, not the kernel's work for it. */
-    if (t && t->kernel_work && cpu_id == (int)t->home_core_id) {
+    if (t && t->kernel_work && cpu_id == (int)t->kernel_cpu) {
         return true;
     }
     return sched_placement_allows(t, cpu_id);

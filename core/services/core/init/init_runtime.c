@@ -257,6 +257,17 @@ static void converge_class(init_runtime_t *rt, init_boot_class_t cls) {
     }
 }
 
+static bool g_vm_manager_ready;
+static uint32_t g_namesvc_cap;
+
+bool init_runtime_vm_manager_ready(void) {
+    return g_vm_manager_ready;
+}
+
+uint32_t init_runtime_namesvc_cap(void) {
+    return g_namesvc_cap;
+}
+
 int init_runtime_run(init_boot_context_t *ctx) {
     static init_runtime_t rt;
     __builtin_memset(&rt, 0, sizeof(rt));
@@ -391,6 +402,9 @@ int init_runtime_run(init_boot_context_t *ctx) {
     rt.outcome = (rt.outcome == INIT_BOOT_OUTCOME_DEGRADED) ? INIT_BOOT_OUTCOME_DEGRADED : INIT_BOOT_OUTCOME_STABLE;
 
 finish:
+    g_namesvc_cap = rt.services[INIT_SVC_NAMESVC].launch.service_send_cap;
+    g_vm_manager_ready = rt.services[INIT_SVC_VM_MANAGER].state == INIT_SERVICE_STATE_READY;
+
     // Status Report
     init_status_report(rt.services, INIT_SERVICE_ID_MAX);
 

@@ -6,6 +6,7 @@
 #include <bharat/ipc/ipc.h>
 #include <bharat/cap/cap_validate.h>
 #include <bharat/uapi/services/bootstrap.h>
+#include <bharat/uapi/capability/rights.h>
 #include "src/registry.h"
 #include <bharat/uapi/init/bootstrap.h>
 #include "include/ipc_dispatch.h"
@@ -122,7 +123,7 @@ static bharat_status_t namesvc_run(void) {
                                               &rep_hdr,
                                               &res,
                                               res.u.lookup_res.endpoint,
-                                              0U);
+                                              BH_CAP_RIGHT_ENDPOINT_SEND);
                 } else {
                     (void)bharat_ipc_send(g_current_env.reply_send_cap, &rep_hdr, &res);
                 }

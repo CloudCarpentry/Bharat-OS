@@ -47,7 +47,7 @@ components:
     name: "Virtual Memory Manager (vm_mgr)"
     maturity: "scaffold"
     evidence: "core/services/vm_manager"
-    blockers: ["Authenticated client requests", "On-demand page-pool orchestration"]
+    blockers: ["Giving a space to a process", "On-demand page-pool orchestration"]
 
   accelerator_substrate:
     name: "Accelerator Capability & Dispatch Substrate"

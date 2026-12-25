@@ -5,6 +5,16 @@
 #include "sched/sched.h"
 #include "sched_internal.h"
 
+bool process_is_here(const bh_process_t *process, uint64_t process_id) {
+  const process_slot_t *slots = (const process_slot_t *)sched_local_rq()->processes;
+  for (size_t i = 0; i < SCHED_MAX_PROCESSES; ++i) {
+    if (&slots[i].process == process) {
+      return slots[i].in_use != 0U && process->process_id == process_id;
+    }
+  }
+  return false;
+}
+
 kstatus_t process_destroy(bh_process_t *process) {
   if (!process) {
     return K_ERR_INVALID_ARG;

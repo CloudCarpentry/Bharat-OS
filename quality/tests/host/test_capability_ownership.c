@@ -14,6 +14,11 @@
 #include "../../kernel/include/hal/hal_timer.h"
 #include "../../kernel/include/ipc/mk_proto.h"
 #include "../../kernel/include/time/ktime.h"
+#include "../../kernel/include/mm.h"
+#include "../../kernel/include/mm/memory_object.h"
+#include "../../kernel/include/mm/pmm.h"
+#include "../../kernel/include/syscall/usercopy.h"
+#include <bharat/uapi/system/memory.h>
 #include "../../lib/cap/include/bharat/cap/cap_authz.h"
 #include "../../lib/cap/include/bharat/cap/cap_validate.h"
 
@@ -490,6 +495,87 @@ static void test_share_answered_too_late(void) {
     assert(in_use(2) == 0 && usable(1, root));
 }
 
+// How the receiver of a message takes a capability of a sender on another CPU
+static kstatus_t fetch(uint32_t core, const bh_cap_locator_t *offer, cap_rights_mask_t rights,
+                       uint32_t *out) {
+    g_current_cpu_id = core;
+    return bh_cap_transfer_install(offer, &g_mock_cap_tables[core], rights, out);
+}
+
+static void test_receiver_fetches_capability(void) {
+    printf("Running capability fetched by the receiver...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    bh_cap_locator_t offer;
+    uint32_t copy = 0;
+    g_current_cpu_id = 1;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[1], root, SHARE_RIGHTS, &offer) == K_OK);
+    // Not into the CSpace of another CPU, and no right that the sender does not have
+    assert(bh_cap_transfer_install(&offer, &g_mock_cap_tables[2], SHARE_RIGHTS, &copy) ==
+           K_ERR_CAP_OWNERSHIP);
+    assert(fetch(2, &offer, SHARE_RIGHTS | CAP_RIGHT_MEMORY_SHARE, &copy) == K_ERR_CAP_DENIED);
+    assert(copy == 0 && in_use(2) == 0);
+
+    assert(fetch(2, &offer, SHARE_RIGHTS, &copy) == K_OK);
+    assert(usable(2, copy) && in_use(2) == 1);
+    uint32_t onward = share(2, 3, copy);
+    assert(revoke_on(1, root) == 0);
+    assert(in_use(1) == 0 && in_use(2) == 0 && in_use(3) == 0);
+    assert(!usable(2, copy) && !usable(3, onward));
+
+    // The sender revoked it, and even reused the slot, before the message was received
+    (void)grant_on(1, 0x2000);
+    assert(fetch(2, &offer, SHARE_RIGHTS, &copy) != K_OK);
+    assert(in_use(2) == 0);
+}
+
+static void test_fetch_answered_too_late(void) {
+    printf("Running fetch that is answered too late...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    bh_cap_locator_t offer;
+    uint32_t copy = 0;
+    g_current_cpu_id = 1;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[1], root, SHARE_RIGHTS, &offer) == K_OK);
+    g_core_stopped[1] = true;
+    assert(fetch(2, &offer, SHARE_RIGHTS, &copy) == K_ERR_TIMEOUT);
+    g_core_stopped[1] = false;
+    let_core_run(1); // answers now
+    let_core_run(2);
+    assert(copy == 0 && in_use(2) == 0);
+
+    assert(fetch(2, &offer, SHARE_RIGHTS, &copy) == K_OK && in_use(2) == 1);
+    assert(revoke_on(1, root) == 0 && in_use(2) == 0);
+}
+
+// A launcher may hold a program of another CPU, but only that CPU may act on it
+static void test_process_is_used_by_its_owner_only(void) {
+    printf("Running process capability on another CPU...\n");
+    setup_host_test_environment();
+
+    uint32_t root = 0;
+    uint32_t copy = 0;
+    bh_process_object_t object;
+    g_current_cpu_id = 1;
+    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_PROCESS,
+                           (uint64_t)(uintptr_t)&g_mock_processes[1],
+                           CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_DELEGATE, &root) == 0);
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], root,
+                              CAP_RIGHT_PROCESS_MANAGE, &copy) == 0);
+    assert(cap_lookup_process(&g_mock_cap_tables[1], root, CAP_RIGHT_PROCESS_MANAGE, &object) == K_OK);
+    assert(object.process == &g_mock_processes[1]);
+    g_current_cpu_id = 2;
+    assert(cap_lookup_process(&g_mock_cap_tables[2], copy, CAP_RIGHT_PROCESS_MANAGE, &object) ==
+           K_ERR_CAP_OWNERSHIP);
+    capability_entry_t entry;
+    assert(cap_table_lookup(&g_mock_cap_tables[2], copy, CAP_TYPE_PROCESS,
+                            CAP_RIGHT_PROCESS_MANAGE, &entry) == 0);
+    assert(entry.owner_core == 1);
+    assert(revoke_on(1, root) == 0 && in_use(2) == 0);
+}
+
 static uint32_t g_overlap_cap;
 
 static void revoke_copy_on_core_2(void) {
@@ -567,12 +653,12 @@ static void test_cross_core_refusals(void) {
     // Core 5 never came online
     assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[5], root, SHARE_RIGHTS,
                               &copy) != 0);
-    // The object reference of a process is an address
-    uint32_t process = 0;
-    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_PROCESS, 1,
-                           CAP_RIGHT_DELEGATE | CAP_RIGHT_PROCESS_MANAGE, &process) == 0);
-    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], process,
-                              CAP_RIGHT_PROCESS_MANAGE, &copy) != 0);
+    // The object reference of a thread is an address, and its users do not check the CPU
+    uint32_t thread = 0;
+    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_THREAD, 1,
+                           CAP_RIGHT_DELEGATE | CAP_RIGHT_SCHEDULE, &thread) == 0);
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], thread,
+                              CAP_RIGHT_SCHEDULE, &copy) != 0);
     assert(copy == 0 && in_use(2) == 0 && usable(1, root));
 
     // A chain of shares has a longest length, and a revoke follows all of it
@@ -618,6 +704,109 @@ static void test_destroy_keeps_descendants_revocable(void) {
 
     assert(revoke_on(0, root) == 0);
     assert(in_use(0) == 0 && in_use(1) == 0);
+}
+
+// One block of physical memory. Everything else has no page structure.
+#define OBJECT_BASE 0x80000U
+static page_t g_object_page;
+static uint32_t g_object_order;
+static uint32_t g_object_frees;
+static bool g_copyout_fails;
+
+page_t *phys_to_page(phys_addr_t physical) {
+    return physical == OBJECT_BASE ? &g_object_page : NULL;
+}
+
+int pmm_alloc_pages_ex(uint32_t order, pmm_zone_t zone, alloc_class_t cls, uint32_t flags,
+                       pmm_block_t *out) {
+    (void)zone;
+    (void)cls;
+    assert((flags & PMM_ALLOC_ZERO) != 0U);
+    assert(g_object_page.ref_count.value == 0U);
+    g_object_order = order;
+    g_object_page.ref_count.value = 1U;
+    out->phys_addr = OBJECT_BASE;
+    return 0;
+}
+
+int pmm_ref_get(uint64_t physical) {
+    assert(physical == OBJECT_BASE && g_object_page.ref_count.value != 0U);
+    g_object_page.ref_count.value++;
+    return 0;
+}
+
+void mm_free_page(phys_addr_t physical) {
+    assert(physical == OBJECT_BASE && g_object_page.ref_count.value != 0U);
+    if (--g_object_page.ref_count.value == 0U) {
+        g_object_page.flags = 0U;
+        g_object_frees++;
+    }
+}
+
+bh_status_t bh_copy_from_user(void *dst, const void *src, size_t size) {
+    memcpy(dst, src, size);
+    return BH_OK;
+}
+
+bh_status_t bh_copy_to_user(void *dst, const void *src, size_t size) {
+    if (g_copyout_fails) return BH_ERR_FAULT;
+    memcpy(dst, src, size);
+    return BH_OK;
+}
+
+static kstatus_t create_memory(uint64_t length, uint32_t *cap) {
+    bh_memory_request_t request = {.version = BH_MEMORY_ABI_VERSION,
+                                   .struct_size = sizeof(request), .length = length};
+    bh_memory_result_t result = {0};
+    kstatus_t status = bh_memory_object_create(&g_mock_cap_tables[g_current_cpu_id],
+                                               (uintptr_t)&request, (uintptr_t)&result);
+    *cap = result.memory_cap;
+    return status;
+}
+
+// Memory of a program is freed with the last capability to it, wherever that is
+static void test_memory_lives_as_long_as_its_capabilities(void) {
+    printf("Running lifetime of program memory...\n");
+    setup_host_test_environment();
+    g_object_frees = 0;
+    uint32_t cap = 0;
+
+    assert(create_memory(0U, &cap) == K_ERR_INVALID_ARG);
+    assert(create_memory(PAGE_SIZE + 1U, &cap) == K_ERR_ALIGNMENT);
+    assert(create_memory(BH_MEMORY_MAX_LENGTH + PAGE_SIZE, &cap) == K_ERR_INVALID_ARG);
+    g_copyout_fails = true;
+    assert(create_memory(PAGE_SIZE, &cap) == K_ERR_FAULT);
+    g_copyout_fails = false;
+    assert(g_object_frees == 1U && in_use(0) == 0);
+
+    assert(create_memory(3U * PAGE_SIZE, &cap) == K_OK);
+    assert(g_object_order == 2U && g_object_page.ref_count.value == 1U);
+    capability_entry_t entry;
+    assert(cap_table_lookup(&g_mock_cap_tables[0], cap, CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP,
+                            &entry) == 0);
+    assert(entry.scope_id == 3U * PAGE_SIZE); // not the whole block
+    uint32_t on1 = share(0, 1, cap);
+    assert(g_object_page.ref_count.value == 2U);
+    assert(revoke_on(1, on1) == 0);
+    assert(g_object_page.ref_count.value == 1U);
+    (void)share(0, 1, cap);
+    assert(revoke_on(0, cap) == 0);
+    assert(g_object_frees == 2U && in_use(1) == 0);
+
+    // The program that made it may end first
+    g_current_cpu_id = 0;
+    capability_table_t *program = cap_table_create();
+    bh_memory_request_t request = {.version = BH_MEMORY_ABI_VERSION,
+                                   .struct_size = sizeof(request), .length = PAGE_SIZE};
+    bh_memory_result_t made = {0};
+    assert(program != NULL);
+    assert(bh_memory_object_create(program, (uintptr_t)&request, (uintptr_t)&made) == K_OK);
+    assert(cap_table_delegate(program, &g_mock_cap_tables[0], made.memory_cap,
+                              CAP_RIGHT_MEMORY_MAP, &cap) == 0);
+    cap_table_destroy(program);
+    assert(g_object_frees == 2U && g_object_page.ref_count.value == 1U);
+    assert(revoke_on(0, cap) == 0);
+    assert(g_object_frees == 3U);
 }
 
 // 4. Source commit failure & Transactional Rollback Guarantee
@@ -733,11 +922,15 @@ int main(void) {
     test_revoke_leaves_relatives_alone();
     test_revoke_without_an_answer();
     test_share_answered_too_late();
+    test_receiver_fetches_capability();
+    test_fetch_answered_too_late();
+    test_process_is_used_by_its_owner_only();
     test_overlapping_revokes();
     test_revoke_during_share();
     test_pinned_copy_is_not_reused();
     test_cross_core_refusals();
     test_destroy_keeps_descendants_revocable();
+    test_memory_lives_as_long_as_its_capabilities();
     test_cap_deep_delegation_chain();
     test_cap_wide_delegation_tree();
 

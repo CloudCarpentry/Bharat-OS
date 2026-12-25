@@ -4,6 +4,7 @@
  * through the real rings and completion cells.
  */
 #include <assert.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +25,14 @@ uint32_t hal_cpu_get_id(void) { return g_cpu; }
 hal_irq_state_t hal_irq_save_disable(void) { return 0; }
 void hal_irq_restore(hal_irq_state_t state) { (void)state; }
 void hal_cpu_enable_interrupts(void) {}
-void hal_cpu_halt(void) {}
+static jmp_buf g_halted;
+static bool g_expect_halt;
+void hal_cpu_halt(void) {
+  if (g_expect_halt) {
+    g_expect_halt = false;
+    longjmp(g_halted, 1);
+  }
+}
 void hal_send_ipi_payload(uint32_t cpu, uint64_t payload) { (void)cpu; (void)payload; }
 int hal_timer_tick_start(uint32_t hz) { (void)hz; return 0; }
 void arch_cpu_relax(void) {}
@@ -315,6 +323,100 @@ static void test_program_trap_cancels_move(void) {
   assert_settled_on(t, 0U);
 }
 
+/* What sched_visit_cpu() does. It loops until the CPU changes, which needs real stacks. */
+static void begin_visit(bh_thread_t *t, uint32_t cpu) {
+  g_cpu = t->owner_cpu;
+  t->visiting = true;
+  t->kernel_cpu = cpu;
+  assert(sched_migrate_tid(t->thread_id, cpu) == K_ERR_IN_PROGRESS);
+  run_all(10U);
+  assert_settled_on(t, cpu);
+}
+
+static void test_program_visits_a_cpu(void) {
+  reset();
+  bh_thread_t *t = program_thread();
+  t->affinity_mask = 1U << 0U; /* restricts the program, not the kernel's work for it */
+  run_all(2U);
+  g_cpu = 0U;
+  assert(sched_visit_cpu(CPUS) == K_ERR_INVALID_CPU);
+  begin_visit(t, 1U);
+  g_cpu = 1U;
+  assert(sched_current_thread() == t);
+  assert(sched_migrate_tid(t->thread_id, 2U) != K_ERR_IN_PROGRESS);
+  begin_visit(t, 0U);
+
+  /* Not during a program's own time */
+  g_cpu = 0U;
+  assert(sched_current_thread() == t);
+  t->kernel_work = false;
+  assert(sched_visit_cpu(1U) == K_ERR_BAD_STATE);
+}
+
+/* A launcher that is ended while it works on another CPU must not leave half a program
+ * there. */
+static void test_visit_is_completed_before_the_end(void) {
+  reset();
+  bh_thread_t *t = program_thread();
+  uint64_t tid = t->thread_id;
+  run_all(2U);
+  begin_visit(t, 1U);
+  g_cpu = 2U;
+  assert(sched_terminate_tid(tid) == K_OK);
+  run_all(10U);
+  assert(t->terminate_pending);
+  assert_settled_on(t, 1U);
+  begin_visit(t, 0U); /* arriving does not end it either */
+
+  g_cpu = 0U;
+  assert(sched_current_thread() == t);
+  g_expect_halt = true;
+  if (setjmp(g_halted) == 0) {
+    sched_end_kernel_work();
+    assert(!"returned to a program that was terminated");
+  }
+  run_all(20U);
+  assert(!sched_thread_exists(tid) && entities_of(tid) == 0U);
+}
+
+/* The priority is changed at each step of a move. Afterwards the thread has to leave the
+ * queue it was put in, or its CPU would find an empty queue and pick nothing any more. */
+static void test_priority_change_during_move(void) {
+  for (uint32_t steps = 0; steps < 3U * 6U; ++steps) {
+    reset();
+    g_cpu = 1U;
+    bh_thread_t *other = ready_thread();
+    assert(sched_set_affinity(other->thread_id, 1U << 1U) == 0);
+    g_cpu = 0U;
+    bh_thread_t *t = ready_thread();
+    assert(sched_set_priority(t->thread_id, 24U) == 0);
+    assert(sched_set_affinity(t->thread_id, 1U << 1U) == 0);
+    for (uint32_t i = 0; i < steps; ++i) {
+      tick(i % CPUS);
+    }
+    g_cpu = 0U;
+    assert(sched_set_priority(t->thread_id, 10U) == 0);
+    run_all(20U);
+    assert_settled_on(t, 1U);
+
+    /* It gives way to the other thread, and is ended while it is queued. */
+    for (uint32_t i = 0; i < 4U && rq_of(1U)->current_thread != other; ++i) {
+      tick(1U);
+    }
+    assert(rq_of(1U)->current_thread == other);
+    g_cpu = 1U;
+    assert(sched_terminate_tid(t->thread_id) == K_OK);
+    assert(sched_set_affinity(other->thread_id, 1U << 2U) == 0);
+    run_all(20U);
+    assert_settled_on(other, 2U);
+    g_cpu = 1U;
+    other = ready_thread(); /* CPU 1 still picks what is ready */
+    assert(sched_set_affinity(other->thread_id, 1U << 1U) == 0);
+    run_all(20U);
+    assert(rq_of(1U)->current_thread == other);
+  }
+}
+
 static void test_placement_needs_a_cpu_for_the_priority(void) {
   reset();
   bh_thread_t *t = program_thread();
@@ -391,6 +493,9 @@ int main(void) {
   test_program_leaves_and_returns();
   test_placement_during_trap_is_kept();
   test_program_trap_cancels_move();
+  test_program_visits_a_cpu();
+  test_visit_is_completed_before_the_end();
+  test_priority_change_during_move();
   test_placement_needs_a_cpu_for_the_priority();
   test_balancing(0U);
   test_balancing(2U);

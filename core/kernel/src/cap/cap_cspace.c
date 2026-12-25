@@ -1,6 +1,14 @@
 #include "cap_internal.h"
 #include "capability/cap_access.h"
 
+void __attribute__((weak)) bh_memory_object_acquire(uint64_t physical_base) {
+    (void)physical_base;
+}
+
+void __attribute__((weak)) bh_memory_object_release(uint64_t physical_base) {
+    (void)physical_base;
+}
+
 int __attribute__((weak)) ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref) {
     (void)endpoint_obj_ref;
     return 0;
@@ -230,7 +238,7 @@ void cap_table_destroy(capability_table_t* table) {
     for (size_t i = 0U; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
         capability_entry_t *e = &table->entries[i];
         if (e->in_use != 0U && e->state == CAP_STATE_LIVE) {
-            cap_endpoint_ref_release(e->type, e->object_ref, e->rights);
+            cap_object_ref_release(e->type, e->object_ref, e->rights);
             e->state = CAP_STATE_FREE;
             e->in_use = 0U;
         }
@@ -246,6 +254,12 @@ int cap_table_grant(capability_table_t* table,
                     uint64_t object_ref,
                     uint64_t rights,
                     uint32_t* out_cap_id) {
+    return cap_table_grant_scoped(table, type, object_ref, 0U, rights, out_cap_id);
+}
+
+int cap_table_grant_scoped(capability_table_t *table, cap_type_t type, uint64_t object_ref,
+                           uint32_t scope_id, cap_rights_mask_t rights,
+                           uint32_t *out_cap_id) {
     if (!BHARAT_PTR_NON_NULL(table) || type == CAP_TYPE_NONE) {
         return -1;
     }
@@ -269,7 +283,7 @@ int cap_table_grant(capability_table_t* table,
             e->object_ref = object_ref;
             e->flags = 0U;
             e->active_pins = 0U;
-            e->scope_id = 0U;
+            e->scope_id = scope_id;
             e->parent = cap_locator_null();
             e->first_child = cap_locator_null();
             e->next_sibling = cap_locator_null();
@@ -293,7 +307,7 @@ int cap_table_grant(capability_table_t* table,
     spin_unlock(&table->lock);
 
     if (ret == 0) {
-        cap_endpoint_ref_acquire(type, object_ref, rights);
+        cap_object_ref_acquire(type, object_ref, rights);
         if (out_cap_id) {
             *out_cap_id = found_id;
         }
@@ -450,10 +464,39 @@ static int cap_table_delegate_local(capability_table_t* src,
     cap_unlock_two_tables(src, dst);
 
     if (ret == 0) {
-        cap_endpoint_ref_acquire(acquired_type, acquired_obj_ref, delegated_rights);
+        cap_object_ref_acquire(acquired_type, acquired_obj_ref, delegated_rights);
     }
 
     return ret;
+}
+
+kstatus_t cap_share_with_core(capability_table_t *src, uint32_t cap_id, cap_rights_mask_t rights,
+                              uint32_t core, capability_entry_t *out_source,
+                              bh_cap_locator_t *out_parent) {
+    uint32_t slot = bh_cap_index(cap_id) - 1U;
+    if (slot >= BHARAT_ARRAY_SIZE(src->entries)) {
+        return K_ERR_CAP_INVALID;
+    }
+
+    spin_lock(&src->lock);
+    capability_entry_t *entry = &src->entries[slot];
+    if (entry->in_use == 0U || entry->state != CAP_STATE_LIVE ||
+        !bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id)) ||
+        (entry->rights & CAP_RIGHT_DELEGATE) == 0U ||
+        (entry->rights & rights) != rights || rights == CAP_RIGHT_NONE ||
+        !cap_rights_valid(entry->type, rights) || !cap_type_can_cross_cores(entry->type) ||
+        entry->remote_depth >= BH_CAP_MAX_REMOTE_DEPTH) {
+        spin_unlock(&src->lock);
+        return K_ERR_CAP_DENIED;
+    }
+    /* Recorded before the entry leaves, so a revoke that starts now also asks that
+     * CPU. Its question is queued behind the entry. */
+    entry->remote_child_cores |= 1U << core;
+    *out_source = *entry;
+    *out_parent = cap_locator_make(src, slot, entry->generation,
+                                   (uint32_t)entry->revocation_epoch);
+    spin_unlock(&src->lock);
+    return K_OK;
 }
 
 static int cap_table_delegate_remote(capability_table_t* src,
@@ -465,41 +508,23 @@ static int cap_table_delegate_remote(capability_table_t* src,
         return -6;
     }
 
-    uint32_t slot = bh_cap_index(cap_id) - 1U;
-    if (slot >= BHARAT_ARRAY_SIZE(src->entries)) {
-        return -5;
+    capability_entry_t source;
+    bh_cap_locator_t parent;
+    kstatus_t status = cap_share_with_core(src, cap_id, delegated_rights, dst->owner_core,
+                                           &source, &parent);
+    if (status != K_OK) {
+        return status;
     }
-
-    spin_lock(&src->lock);
-    capability_entry_t *entry = &src->entries[slot];
-    if (entry->in_use == 0U || entry->state != CAP_STATE_LIVE ||
-        !bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id)) ||
-        (entry->rights & CAP_RIGHT_DELEGATE) == 0U ||
-        (entry->rights & delegated_rights) != delegated_rights ||
-        delegated_rights == CAP_RIGHT_NONE ||
-        !cap_rights_valid(entry->type, delegated_rights) ||
-        !cap_type_can_cross_cores(entry->type) ||
-        entry->remote_depth >= BH_CAP_MAX_REMOTE_DEPTH) {
-        spin_unlock(&src->lock);
-        return -5;
-    }
-    /* Recorded before the request leaves, so a revoke that starts now also asks
-     * that CPU. Its question is queued behind this request. */
-    entry->remote_child_cores |= 1U << dst->owner_core;
-    capability_entry_t source = *entry;
-    bh_cap_locator_t parent = cap_locator_make(src, slot, entry->generation,
-                                               (uint32_t)entry->revocation_epoch);
-    spin_unlock(&src->lock);
 
     uint32_t new_cap_id = 0U;
-    kstatus_t status = cap_remote_install(&source, &parent, dst, delegated_rights,
-                                          &new_cap_id);
+    status = cap_remote_install(&source, &parent, dst, delegated_rights, &new_cap_id);
     if (status != K_OK) {
         return status;
     }
 
     /* The source may have been revoked during the wait; that revoke also takes the child. */
     spin_lock(&src->lock);
+    const capability_entry_t *entry = &src->entries[parent.slot];
     bool still_live = entry->in_use != 0U && entry->state == CAP_STATE_LIVE &&
                       entry->generation == parent.generation;
     spin_unlock(&src->lock);
@@ -587,9 +612,11 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *locator,
     }
     *out_cap_id = 0U;
     uint32_t core = hal_cpu_get_id();
-    if (core >= MAX_CPUS || locator->owner_core != core ||
-        destination->owner_core != core) {
-        return K_ERR_IPC_CROSS_CORE;
+    if (core >= MAX_CPUS || destination->owner_core != core) {
+        return K_ERR_CAP_OWNERSHIP;
+    }
+    if (locator->owner_core != core) {
+        return cap_remote_fetch(locator, destination, rights, out_cap_id);
     }
     hal_irq_state_t irq_state;
     spin_lock_irqsave(&g_cap_registry_lifetime_lock[core], &irq_state);

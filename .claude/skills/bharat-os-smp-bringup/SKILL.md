@@ -24,7 +24,7 @@ python3 tools/agents/verify.py --smp-smoke                                      
 | RISC-V 32 | not built | `riscv32_mmu_lite` | `riscv32_rtos_mpu` |
 | ARM32 | not built | `arm32_mmu_lite` | `arm32_rtos_mpu` (two Cortex-R52 cores, emulation only) |
 
-Eight masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. `SMP_EXIT_MASK`: threads this CPU created exited or were terminated, here and on the next CPU, and their slots were freed. `SMP_MOVE_MASK`: threads this CPU created moved through every CPU, and others were terminated during a move. `SMP_TLB_MASK`: this CPU never read a kernel page that another CPU had replaced. `SMP_CAP_MASK`: capabilities were shared with this CPU and passed on, and none outlived a revoke on another CPU. `SMP_USER_MASK`: this CPU was interrupted while it ran a program. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
+Eight masks in the guest log count (an MPU build has no `SMP_TLB_MASK`). `SMP_ONLINE_MASK`: the CPU started. `SMP_SCHED_MASK`: a thread ran there, slept on that CPU's tick and woke. `SMP_IPI_MASK`: the CPU handled a cross-core interrupt. `SMP_EXIT_MASK`: threads this CPU created exited or were terminated, here and on the next CPU, and their slots were freed. `SMP_MOVE_MASK`: threads this CPU created moved through every CPU, and others were terminated during a move. `SMP_TLB_MASK`: this CPU never read a kernel page that another CPU had replaced. `SMP_CAP_MASK`: capabilities were shared with this CPU and passed on, and none outlived a revoke on another CPU. `SMP_USER_MASK`: this CPU was interrupted while it ran a program. `PROGRAM_ON_ANOTHER_CPU` and `RT_PROGRAMS: AT_HOME_ON_ALL_CPUS`: programs whose system calls and IPC run on other CPUs work. Each CPU sets only its own bit. It sets the online bit by publishing `BH_CPU_BOOT_ONLINE` from `bh_secondary_cpu_entry()`. `online_cpu_count` in the evidence JSON is read from `SMP_ONLINE_MASK`; `requested_cpu_count` is only what QEMU was given.
 
 ## Where the code is
 
@@ -61,7 +61,7 @@ The first exception on the CPU gives the faulting address and syndrome. Repeated
 
 ## Diagnose a boot that stalls only with more CPUs
 
-A second discovered CPU changes behavior on the boot CPU too, even before any other CPU runs: CPU partitions, admissible scheduling classes and runqueue setup all depend on the count. Boot with `-smp 1` and `-smp 4` and compare the last lines of each log, then look at what each CPU is executing. If all of them halt, find the runnable thread that was not picked.
+A second discovered CPU changes behavior on the boot CPU too, even before any other CPU runs: CPU partitions, admissible scheduling classes and runqueue setup all depend on the count. Boot with `-smp 1` and `-smp 4` and compare the last lines of each log, then look at what each CPU is executing. If all of them halt, find the runnable thread that was not picked, and compare `ready_bitmap` with the ready queues: a set bit over an empty queue stops all picking.
 
 On RISC-V, `Boot HART ID` in the OpenSBI banner differs from boot to boot. The boot hart is always CPU 0, so a CPU number is never a hart number: use `riscv_cpu_to_hart()`. Repeat a boot several times before calling it fixed.
 

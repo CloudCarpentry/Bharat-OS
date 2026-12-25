@@ -4,7 +4,14 @@
 #include <bharat/uapi/init/bootstrap.h>
 extern const bharat_user_startup_t *bharat_runtime_get_startup(void);
 
+static bharat_ipc_endpoint_t g_namesvc_ep;
+
+void namesvc_client_set_endpoint(bharat_ipc_endpoint_t endpoint) {
+    g_namesvc_ep = endpoint;
+}
+
 static bharat_ipc_endpoint_t get_namesvc_ep(void) {
+    if (g_namesvc_ep != 0) return g_namesvc_ep;
     const bharat_user_startup_t *startup = bharat_runtime_get_startup();
     if (startup && startup->bootstrap.namesvc_endpoint) {
         return startup->bootstrap.namesvc_endpoint;
@@ -24,6 +31,7 @@ int namesvc_register(const char *name,
         .service_id = BHARAT_SERVICE_NAMESVC,
         .opcode = BHARAT_NAMESVC_OP_REGISTER,
         .payload_size = sizeof(namesvc_ipc_req_t),
+        .flags = BHARAT_IPC_FLAG_CAP_DELEGATE,
         .capability_transfer = endpoint
     };
 
