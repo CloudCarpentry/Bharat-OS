@@ -1,13 +1,9 @@
 #include <bharat/bsys/backend.h>
-#include <standard/assert.h>
-#include <standard/stddef.h>
+#include <assert.h>
+#include <stddef.h>
 
-/* Declaration of host backend initializer */
-void bh_bsys_init_host_backend(void);
 
 int main(void) {
-    /* Set up host backend */
-    bh_bsys_init_host_backend();
 
     const bh_bsys_backend_ops_t *ops = bh_bsys_get_backend();
     assert(ops != NULL);

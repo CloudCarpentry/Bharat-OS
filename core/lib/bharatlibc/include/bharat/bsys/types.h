@@ -1,7 +1,7 @@
 #ifndef BHARATLIBC_BSYS_TYPES_H
 #define BHARATLIBC_BSYS_TYPES_H
 
-#include <standard/stdint.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {

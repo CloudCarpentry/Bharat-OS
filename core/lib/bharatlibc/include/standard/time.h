@@ -1,7 +1,7 @@
 #ifndef BHARATLIBC_TIME_H
 #define BHARATLIBC_TIME_H
 
-#include <standard/stdint.h>
+#include <stdint.h>
 
 typedef int32_t clockid_t;
 typedef int64_t time_t;

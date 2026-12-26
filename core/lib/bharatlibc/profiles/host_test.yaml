@@ -1,0 +1,12 @@
+profile: host_test
+memory_model: MMU_FULL
+execution_profile: GP
+device_profile: HOST_ENV
+personality: HOST_TEST
+features:
+  fixed_allocator: ON
+  bounded_freelist: ON
+  dynamic_allocation: ON
+  posix_io: ON
+  pthread: OFF
+  float_printf: ON

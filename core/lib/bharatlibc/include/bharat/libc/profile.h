@@ -1,7 +1,7 @@
 #ifndef BHARATLIBC_PROFILE_H
 #define BHARATLIBC_PROFILE_H
 
-#include <standard/stdint.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {

@@ -8,7 +8,8 @@ extern "C" {
 typedef void (*bh_assert_hook_t)(const char *expression, const char *file, int line);
 
 void bh_assert_set_hook(bh_assert_hook_t hook);
-void __assert_fail(const char *assertion, const char *file, unsigned int line, const char *function);
+void __assert_fail(const char *assertion, const char *file, unsigned int line,
+                   const char *function) __attribute__((noreturn));
 
 #ifdef NDEBUG
 #define assert(expr) ((void)0)

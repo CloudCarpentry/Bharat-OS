@@ -1,243 +1,152 @@
 cmake_minimum_required(VERSION 3.20)
 
-# Detect if we are building standalone or embedded inside Bharat-OS
+# The C library of native programs. Part of Bharat-OS, or on its own for tests on Linux.
 set(BHARATLIBC_IS_TOP_LEVEL OFF)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(BHARATLIBC_IS_TOP_LEVEL ON)
-endif()
-
-if(BHARATLIBC_IS_TOP_LEVEL)
-    project(BharatLibC C ASM)
-endif()
-
-# Set up module path and include helper files
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
-include(BharatOSProfileBridge)
-include(BharatLibCOptions)
-include(BharatLibCProfiles)
-include(BharatLibCToolchain)
-
-# Enable meta tests option
-option(BHARATLIBC_ENABLE_META_TESTS "Enable meta tests (header containment, boundary checks, and relocation)" ON)
-
-# ---------------------------------------------------------
-# Configuration Generation
-# ---------------------------------------------------------
-# Set up default device profile and personality info based on the chosen profile
-if(BHARATLIBC_PROFILE STREQUAL "nano_mpu")
-    set(DEFAULT_DEVICE_PROFILE "MICRO/RTOS")
-    set(DEFAULT_PERSONALITY "NATIVE")
-elseif(BHARATLIBC_PROFILE STREQUAL "embedded_mmulite")
-    set(DEFAULT_DEVICE_PROFILE "SMALL/EDGE")
-    set(DEFAULT_PERSONALITY "NATIVE")
-elseif(BHARATLIBC_PROFILE STREQUAL "rt_safe")
-    set(DEFAULT_DEVICE_PROFILE "DRONE/ROBOT/AUTOMOTIVE_ECU")
-    set(DEFAULT_PERSONALITY "RT_EMBEDDED")
-elseif(BHARATLIBC_PROFILE STREQUAL "edge_posix")
-    set(DEFAULT_DEVICE_PROFILE "EDGE/NETWORK_APPLIANCE")
-    set(DEFAULT_PERSONALITY "NATIVE")
-elseif(BHARATLIBC_PROFILE STREQUAL "hosted_desktop")
-    set(DEFAULT_DEVICE_PROFILE "DESKTOP/DATACENTER")
-    set(DEFAULT_PERSONALITY "NATIVE")
-elseif(BHARATLIBC_PROFILE STREQUAL "cloud_vm_base")
-    set(DEFAULT_DEVICE_PROFILE "CLOUD_VM_BASE")
-    set(DEFAULT_PERSONALITY "NATIVE")
-else()
-    set(DEFAULT_DEVICE_PROFILE "HOST_ENV")
-    set(DEFAULT_PERSONALITY "HOST_TEST")
-endif()
-
-# Map profile variables to config.h preprocessor values
-if(BHARATLIBC_ARCH STREQUAL "x86_64")
-    set(BH_LIBC_ARCH_X86_64 1)
-elseif(BHARATLIBC_ARCH STREQUAL "arm64")
-    set(BH_LIBC_ARCH_ARM64 1)
-elseif(BHARATLIBC_ARCH STREQUAL "riscv64")
-    set(BH_LIBC_ARCH_RISCV64 1)
-elseif(BHARATLIBC_ARCH STREQUAL "arm32")
-    set(BH_LIBC_ARCH_ARM32 1)
-elseif(BHARATLIBC_ARCH STREQUAL "riscv32")
-    set(BH_LIBC_ARCH_RISCV32 1)
-endif()
-
-if(BHARATLIBC_MEMORY_MODEL STREQUAL "MMU_FULL")
-    set(BH_LIBC_MEMORY_MMU_FULL 1)
-elseif(BHARATLIBC_MEMORY_MODEL STREQUAL "MMU_LITE")
-    set(BH_LIBC_MEMORY_MMU_LITE 1)
-elseif(BHARATLIBC_MEMORY_MODEL STREQUAL "MPU")
-    set(BH_LIBC_MEMORY_MPU 1)
-endif()
-
-if(BHARATLIBC_EXECUTION_PROFILE STREQUAL "GP")
-    set(BH_LIBC_EXECUTION_GP 1)
-elseif(BHARATLIBC_EXECUTION_PROFILE STREQUAL "RT")
-    set(BH_LIBC_EXECUTION_RT 1)
-elseif(BHARATLIBC_EXECUTION_PROFILE STREQUAL "MIX")
-    set(BH_LIBC_EXECUTION_MIX 1)
-endif()
-
-if(BHARATLIBC_PROFILE STREQUAL "nano_mpu")
-    set(BH_LIBC_PROFILE_NANO_MPU 1)
-elseif(BHARATLIBC_PROFILE STREQUAL "embedded_mmulite")
-    set(BH_LIBC_PROFILE_EMBEDDED_MMULITE 1)
-elseif(BHARATLIBC_PROFILE STREQUAL "rt_safe")
-    set(BH_LIBC_PROFILE_RT_SAFE 1)
-elseif(BHARATLIBC_PROFILE STREQUAL "edge_posix")
-    set(BH_LIBC_PROFILE_EDGE_POSIX 1)
-elseif(BHARATLIBC_PROFILE STREQUAL "hosted_desktop")
-    set(BH_LIBC_PROFILE_HOSTED_DESKTOP 1)
-elseif(BHARATLIBC_PROFILE STREQUAL "host_test")
-    set(BH_LIBC_PROFILE_HOST_TEST 1)
-endif()
-
-set(BH_LIBC_HAS_FIXED_ALLOCATOR ${BHARATLIBC_HAS_FIXED_ALLOCATOR})
-set(BH_LIBC_HAS_POSIX_IO ${BHARATLIBC_HAS_POSIX_IO})
-set(BH_LIBC_HAS_PTHREAD ${BHARATLIBC_HAS_PTHREAD})
-set(BH_LIBC_HAS_FLOAT_PRINTF ${BHARATLIBC_HAS_FLOAT_PRINTF})
-
-# Generate headers & share configuration artifacts
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/bharat/libc/config.h.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/generated/include/bharat/libc/config.h"
-)
-
-string(TIMESTAMP CURRENT_DATE_STR "%Y-%m-%d")
-
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/share/bharatlibc/profile.json"
-"{
-  \"profile\": \"${BHARATLIBC_PROFILE}\",
-  \"memory_model\": \"${BHARATLIBC_MEMORY_MODEL}\",
-  \"execution_profile\": \"${BHARATLIBC_EXECUTION_PROFILE}\",
-  \"device_profile\": \"${DEFAULT_DEVICE_PROFILE}\",
-  \"personality\": \"${DEFAULT_PERSONALITY}\"
-}\n")
-
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/share/bharatlibc/build-info.json"
-"{
-  \"version\": \"1.0.0\",
-  \"build_date\": \"${CURRENT_DATE_STR}\",
-  \"build_type\": \"${CMAKE_BUILD_TYPE}\",
-  \"target_arch\": \"${BHARATLIBC_ARCH}\"
-}\n")
-
-# ---------------------------------------------------------
-# Build Interface / Install Interface Paths
-# ---------------------------------------------------------
-set(BUILD_INCLUDES
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated/include>
-    $<INSTALL_INTERFACE:include>
-)
-
-if(BHARATLIBC_UAPI_ROOT)
-    list(APPEND BUILD_INCLUDES $<BUILD_INTERFACE:${BHARATLIBC_UAPI_ROOT}>)
+    project(BharatLibC C)
+    set(CMAKE_C_STANDARD 11)
 endif()
 
 # ---------------------------------------------------------
-# Target Definitions
+# Options
 # ---------------------------------------------------------
+set(BHARATLIBC_BACKEND HOST CACHE STRING "HOST: runs on Linux, for tests. BHARAT: for native programs.")
+set(BHARATLIBC_PROFILE host_test CACHE STRING "Name of a file in profiles/")
+set(BHARATLIBC_MEMORY_MODEL "" CACHE STRING "MMU_FULL, MMU_LITE or MPU instead of what the profile says")
+set(BHARATLIBC_ARCH "" CACHE STRING "x86_64, arm64, riscv64, arm32 or riscv32 instead of the one of the compiler")
+set(BHARATLIBC_UAPI_ROOT "" CACHE STRING "Include directories of the Bharat-OS UAPI, for the BHARAT backend")
+option(BHARATLIBC_BUILD_TESTS "Build the tests, which run on Linux" OFF)
+option(BHARATLIBC_ENABLE_META_TESTS "Also check headers, contracts and whether the library builds elsewhere" ON)
 
-# 1. bharatlibc_core
-add_library(bharatlibc_core STATIC
-    src/core/memory/memory.c
-    src/arch/memory.c
-    src/core/string/string.c
-    src/core/errno/errno.c
-    src/core/assert/assert.c
-    src/core/build_info/build_info.c
-)
-target_include_directories(bharatlibc_core PUBLIC ${BUILD_INCLUDES})
-set_target_properties(bharatlibc_core PROPERTIES EXPORT_NAME Core)
-
-# Add compiler definitions for build/profile details
-target_compile_definitions(bharatlibc_core PRIVATE
-    BH_LIBC_VERSION="1.0.0"
-    BH_LIBC_BUILD_DATE="${CURRENT_DATE_STR}"
-    BH_LIBC_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
-    BH_LIBC_TARGET_ARCH="${BHARATLIBC_ARCH}"
-    BH_LIBC_PROFILE_NAME="${BHARATLIBC_PROFILE}"
-    BH_LIBC_MEMORY_MODEL="${BHARATLIBC_MEMORY_MODEL}"
-    BH_LIBC_EXECUTION_PROFILE="${BHARATLIBC_EXECUTION_PROFILE}"
-    BH_LIBC_DEVICE_PROFILE="${DEFAULT_DEVICE_PROFILE}"
-    BH_LIBC_PERSONALITY="${DEFAULT_PERSONALITY}"
-)
-
-if(BHARATLIBC_BACKEND STREQUAL "HOST")
-    target_compile_definitions(bharatlibc_core PUBLIC BHARATLIBC_HOST_MODE=1)
+if(NOT BHARATLIBC_BACKEND MATCHES "^(HOST|BHARAT)$")
+    message(FATAL_ERROR "BHARATLIBC_BACKEND must be HOST or BHARAT, not '${BHARATLIBC_BACKEND}'")
 endif()
 
-# 2. bharatlibc_bsys
-add_library(bharatlibc_bsys STATIC
-    src/bsys/backend_dispatch.c
-    src/bsys/status_errno.c
-    src/bsys/runtime_caps.c
-    src/backends/host/host_backend.c
-    src/backends/bharat/bharat_backend.c
-)
-target_include_directories(bharatlibc_bsys PUBLIC ${BUILD_INCLUDES})
-target_link_libraries(bharatlibc_bsys PUBLIC bharatlibc_core)
-set_target_properties(bharatlibc_bsys PROPERTIES EXPORT_NAME BSys)
+# ---------------------------------------------------------
+# config.h, from the profile
+# ---------------------------------------------------------
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" version)
+string(STRIP "${version}" version)
 
-if(BHARATLIBC_BACKEND STREQUAL "HOST")
-    target_compile_definitions(bharatlibc_bsys PRIVATE BHARATLIBC_HOST_MODE=1)
+set(profile_file "${CMAKE_CURRENT_SOURCE_DIR}/profiles/${BHARATLIBC_PROFILE}.yaml")
+if(NOT EXISTS "${profile_file}")
+    message(FATAL_ERROR "BHARATLIBC_PROFILE '${BHARATLIBC_PROFILE}' has no file in profiles/")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${profile_file}")
+file(STRINGS "${profile_file}" profile_lines REGEX "^ *[a-z_]+: *[^ ]")
+foreach(line IN LISTS profile_lines)
+    string(REGEX MATCH "([a-z_]+): *(.*)$" line "${line}")
+    set(profile_${CMAKE_MATCH_1} "${CMAKE_MATCH_2}")
+endforeach()
+if(BHARATLIBC_MEMORY_MODEL)
+    set(profile_memory_model "${BHARATLIBC_MEMORY_MODEL}")
+endif()
+if(NOT profile_memory_model MATCHES "^(MMU_FULL|MMU_LITE|MPU)$")
+    message(FATAL_ERROR "Unknown memory model '${profile_memory_model}' of BharatLibC")
 endif()
 
-# 3. bharatlibc_alloc
-add_library(bharatlibc_alloc STATIC
-    src/alloc/allocator_dispatch.c
-    src/alloc/fixed_arena.c
-    src/alloc/bounded_freelist.c
-)
-target_include_directories(bharatlibc_alloc PUBLIC ${BUILD_INCLUDES})
-target_link_libraries(bharatlibc_alloc PUBLIC bharatlibc_core bharatlibc_bsys)
-set_target_properties(bharatlibc_alloc PROPERTIES EXPORT_NAME Alloc)
+set(arch "${BHARATLIBC_ARCH}")
+if(NOT arch)
+    set(arch "${CMAKE_SYSTEM_PROCESSOR}")
+    if(arch STREQUAL "aarch64")
+        set(arch arm64)
+    endif()
+endif()
 
-# 4. bharatlibc_stdio_min
-add_library(bharatlibc_stdio_min STATIC
-    src/stdio/integer_output.c
-)
-target_include_directories(bharatlibc_stdio_min PUBLIC ${BUILD_INCLUDES})
-target_link_libraries(bharatlibc_stdio_min PUBLIC bharatlibc_core bharatlibc_bsys)
-set_target_properties(bharatlibc_stdio_min PROPERTIES EXPORT_NAME StdioMin)
-
-# 5. bharatlibc_posix_phase_a: the HMEM-demo portability surface. It adapts
-# POSIX source APIs to libbsys and does not define a raw syscall namespace.
-add_library(bharatlibc_posix_phase_a STATIC src/posix/phase_a.c)
-target_include_directories(bharatlibc_posix_phase_a PUBLIC ${BUILD_INCLUDES})
-target_link_libraries(bharatlibc_posix_phase_a PUBLIC bharatlibc_bsys bharatlibc_alloc)
-set_target_properties(bharatlibc_posix_phase_a PROPERTIES EXPORT_NAME PosixPhaseA)
-
-# 6. bharatlibc_crt (freestanding CRT initialization stub)
-add_library(bharatlibc_crt STATIC src/crt/common/crt_stub.c)
-target_include_directories(bharatlibc_crt PUBLIC ${BUILD_INCLUDES})
-set_target_properties(bharatlibc_crt PROPERTIES EXPORT_NAME CRT)
-
-# Create empty crt_stub.c if not already present
-file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/src/crt/common/crt_stub.c" "/* CRT Stub initialization */\nvoid __bh_libc_crt_init(void) {}\n")
+string(TOUPPER "${arch}" arch_upper)
+string(TOUPPER "${BHARATLIBC_PROFILE}" profile_upper)
+set(BH_LIBC_ARCH_${arch_upper} 1)
+set(BH_LIBC_MEMORY_${profile_memory_model} 1)
+set(BH_LIBC_EXECUTION_${profile_execution_profile} 1)
+set(BH_LIBC_PROFILE_${profile_upper} 1)
+set(BH_LIBC_HAS_DYNAMIC_ALLOCATION ${profile_dynamic_allocation})
+set(BH_LIBC_HAS_FLOAT_PRINTF ${profile_float_printf})
+set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
+configure_file(include/bharat/libc/config.h.in "${generated}/bharat/libc/config.h")
 
 # ---------------------------------------------------------
-# Namespaced Aliases
+# Library
 # ---------------------------------------------------------
-add_library(BharatLibC::Core ALIAS bharatlibc_core)
-add_library(BharatLibC::BSys ALIAS bharatlibc_bsys)
-add_library(BharatLibC::Alloc ALIAS bharatlibc_alloc)
-add_library(BharatLibC::StdioMin ALIAS bharatlibc_stdio_min)
-add_library(BharatLibC::PosixPhaseA ALIAS bharatlibc_posix_phase_a)
-add_library(BharatLibC::CRT ALIAS bharatlibc_crt)
+function(bharatlibc_add_library name backend)
+    add_library(${name} STATIC
+        src/bsys/backend_dispatch.c
+        src/bsys/runtime_caps.c
+        src/core/assert.c
+        src/core/ctype.c
+        src/core/errno.c
+        src/core/info.c
+        src/core/memory.c
+        src/core/memory_arch.c
+        src/core/strdup.c
+        src/core/strerror.c
+        src/core/string.c
+        src/heap/fixed_arena.c
+        src/heap/heap.c
+        src/heap/malloc.c
+        src/posix/phase_a.c
+        src/stdio/format.c
+        src/stdio/stdio.c
+        src/stdlib/exit.c
+        src/stdlib/number.c
+        src/stdlib/sort.c
+    )
+    # BEFORE: these headers and not those of a system
+    target_include_directories(${name} BEFORE PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/standard>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${generated}>
+        $<INSTALL_INTERFACE:include/standard>
+        $<INSTALL_INTERFACE:include>)
+    target_compile_definitions(${name} PRIVATE
+        BH_LIBC_VERSION="${version}"
+        BH_LIBC_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+        BH_LIBC_TARGET_ARCH="${arch}"
+        BH_LIBC_PROFILE_NAME="${BHARATLIBC_PROFILE}"
+        BH_LIBC_MEMORY_MODEL="${profile_memory_model}"
+        BH_LIBC_EXECUTION_PROFILE="${profile_execution_profile}"
+        BH_LIBC_DEVICE_PROFILE="${profile_device_profile}"
+        BH_LIBC_PERSONALITY="${profile_personality}")
+    # The compiler must not turn the loop in memcpy() into a call of memcpy()
+    target_compile_options(${name} PRIVATE -Wall -Wextra -fno-builtin)
+
+    if(backend STREQUAL "HOST")
+        # A program on Linux already has a malloc() and a printf()
+        target_compile_options(${name} PUBLIC "SHELL:-include bharat/libc/host_names.h")
+        add_library(${name}_backend OBJECT src/backends/host/host_backend.c)
+        target_include_directories(${name}_backend PRIVATE include)
+        target_sources(${name} PRIVATE $<TARGET_OBJECTS:${name}_backend>)
+    else()
+        target_sources(${name} PRIVATE src/backends/bharat/bharat_backend.c)
+        target_include_directories(${name} PRIVATE ${BHARATLIBC_UAPI_ROOT})
+    endif()
+endfunction()
+
+bharatlibc_add_library(bharatlibc ${BHARATLIBC_BACKEND})
+set_target_properties(bharatlibc PROPERTIES EXPORT_NAME C)
+add_library(BharatLibC::C ALIAS bharatlibc)
 
 # ---------------------------------------------------------
-# Installation & Packaging
+# Installation
 # ---------------------------------------------------------
 if(BHARATLIBC_IS_TOP_LEVEL)
-    include(BharatLibCInstall)
+    set(package lib/cmake/BharatLibC)
+    install(TARGETS bharatlibc EXPORT BharatLibC DESTINATION lib)
+    install(DIRECTORY include/ "${generated}/" DESTINATION include FILES_MATCHING PATTERN "*.h")
+    install(EXPORT BharatLibC NAMESPACE BharatLibC:: FILE BharatLibCConfig.cmake DESTINATION ${package})
 endif()
 
 # ---------------------------------------------------------
-# Unit Testing
+# Tests
 # ---------------------------------------------------------
 if(BHARATLIBC_BUILD_TESTS)
     if(BHARATLIBC_IS_TOP_LEVEL)
         enable_testing()
+    endif()
+    if(BHARATLIBC_BACKEND STREQUAL "HOST")
+        add_library(bharatlibc_host ALIAS bharatlibc)
+    else()
+        bharatlibc_add_library(bharatlibc_host HOST)
     endif()
     add_subdirectory(tests)
 endif()

@@ -1,8 +1,11 @@
-#define _POSIX_C_SOURCE 200809L
+/* The backend on Linux, for tests. It is compiled without host_names.h, so malloc() and the
+ * others are those of the system. */
+#define _GNU_SOURCE
 #include <bharat/bsys/backend.h>
-#include <standard/stddef.h>
-
-#ifdef BHARATLIBC_HOST_MODE
+#include <limits.h>
+#include <linux/futex.h>
+#include <stddef.h>
+#include <sys/syscall.h>
 
 #include <errno.h>
 #include <stdlib.h>
@@ -90,22 +93,30 @@ static int32_t host_isatty(uint32_t handle, uint32_t *out_is_tty) {
   return 0;
 }
 
-static union {
-  uint64_t alignment;
-  uint8_t bytes[1024 * 1024];
-} host_heap; /* Process-local 1 MiB test heap. */
+/* From the system's malloc(), so that a sanitizer sees an access outside the region */
+static int32_t host_heap_grow(size_t minimum, size_t wanted, void **out_base, size_t *out_size) {
+  (void)minimum;
+  *out_base = malloc(wanted);
+  *out_size = wanted;
+  return *out_base != NULL ? 0 : -ENOMEM;
+}
 
-static int32_t host_heap_region(uintptr_t *out_base, uint32_t *out_size) {
-  if (out_base)
-    *out_base = (uintptr_t)host_heap.bytes;
-  if (out_size)
-    *out_size = sizeof(host_heap.bytes);
+static int32_t host_heap_shrink(void *base) {
+  free(base);
   return 0;
+}
+
+static void host_wait(const uint32_t *word, uint32_t expected) {
+  (void)syscall(SYS_futex, word, FUTEX_WAIT_PRIVATE, expected, NULL, NULL, 0);
+}
+
+static void host_wake(const uint32_t *word) {
+  (void)syscall(SYS_futex, word, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0);
 }
 
 static void host_process_exit(int32_t status) { exit(status); }
 
-static const bh_bsys_backend_ops_t g_host_ops = {
+const bh_bsys_backend_ops_t bh_libc_default_backend = {
     .abi_version = 1,
     .structure_size = sizeof(bh_bsys_backend_ops_t),
     .write = host_write,
@@ -113,16 +124,11 @@ static const bh_bsys_backend_ops_t g_host_ops = {
     .close = host_close,
     .clock_gettime = host_clock_gettime,
     .sleep_until = host_sleep_until,
-    .heap_region = host_heap_region,
     .process_exit = host_process_exit,
     .nanosleep = host_nanosleep,
     .process_id = host_process_id,
-    .isatty = host_isatty};
-
-void bh_bsys_init_host_backend(void) { bh_bsys_register_backend(&g_host_ops); }
-
-#else
-
-void bh_bsys_init_host_backend(void) {}
-
-#endif
+    .isatty = host_isatty,
+    .heap_grow = host_heap_grow,
+    .heap_shrink = host_heap_shrink,
+    .wait = host_wait,
+    .wake = host_wake};
