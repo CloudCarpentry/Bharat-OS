@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(BharatOS_System_DisplayBroker C)
 
-add_executable(display_broker main.c broker.c windows.c)
+add_executable(display_broker main.c broker.c windows.c keyboard.c paint.c)
 target_link_libraries(display_broker PRIVATE
     bharat_user_buildopts
     bharat_freestanding

@@ -104,6 +104,7 @@ typedef bharat_display_broker_v2_ProvideDisplayReq_t provide_t;
 typedef bharat_display_broker_v2_CreateWindowReq_t window_req_t;
 typedef bharat_display_broker_v2_DestroyWindowReq_t unwindow_t;
 typedef bharat_display_broker_v2_NextWindowEventsReq_t events_t;
+typedef bharat_display_broker_v2_SetTextInputReq_t text_t;
 typedef bharat_display_broker_v2_CreateBufferReq_t buffer_t;
 typedef bharat_display_broker_v2_PresentRegionReq_t region_t;
 typedef bharat_display_broker_v2_QueryDisplayModeReq_t mode_t_;
@@ -322,6 +323,11 @@ static void check_events(void) {
     assert(g_answer.response.events.event_count == 0U);
     assert(ASK(OTHER, NEXT_WINDOW_EVENTS, (events_t){.window_handle = window, .max_events = 9U}) ==
            BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    assert(ASK(OTHER, SET_TEXT_INPUT, (text_t){.window_handle = window, .wants_text = 2U}) ==
+           BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    assert(ASK(DESKTOP, SET_TEXT_INPUT, (text_t){.window_handle = window, .wants_text = 1U}) ==
+           BH_DISPLAY_RESULT_NOT_FOUND);
+    assert(ASK(OTHER, SET_TEXT_INPUT, (text_t){.window_handle = window, .wants_text = 1U}) == 0U);
     assert(ASK(OTHER, NEXT_WINDOW_EVENTS, (events_t){.window_handle = window}) ==
            BH_DISPLAY_RESULT_INVALID_ARGUMENT);
     assert(ASK(OTHER, NEXT_WINDOW_EVENTS, ask8) == 0U && g_answer.response.events.event_count == 8U);

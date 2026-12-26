@@ -19,6 +19,7 @@ service bharat.display_broker_v2 = 23 {
     rpc CreateWindow(CreateWindowReq) -> CreateWindowResp
     rpc DestroyWindow(DestroyWindowReq) -> DestroyWindowResp
     rpc NextWindowEvents(NextWindowEventsReq) -> NextWindowEventsResp
+    rpc SetTextInput(SetTextInputReq) -> SetTextInputResp
 }
 
 message EnumerateDisplaysReq {
@@ -301,4 +302,15 @@ message NextWindowEventsResp {
     u64 event_5;
     u64 event_6;
     u64 event_7;
+}
+
+message SetTextInputReq {
+    u64 window_handle;
+    u32 wants_text;
+    u32 reserved;
+}
+
+message SetTextInputResp {
+    u32 result;
+    u32 reserved;
 }

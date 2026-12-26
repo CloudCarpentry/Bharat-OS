@@ -312,9 +312,11 @@ target_compile_definitions(host_test_display_handoff PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_display_handoff COMMAND host_test_display_handoff)
 
 set(BHARAT_DISPLAY_BROKER_DIR ${CMAKE_SOURCE_DIR}/core/services/system/display_broker)
-add_executable(host_test_display_windows test_display_windows.c ${BHARAT_DISPLAY_BROKER_DIR}/windows.c)
+set(BHARAT_DISPLAY_WINDOWS_SOURCES ${BHARAT_DISPLAY_BROKER_DIR}/windows.c
+    ${BHARAT_DISPLAY_BROKER_DIR}/keyboard.c ${BHARAT_DISPLAY_BROKER_DIR}/paint.c)
+add_executable(host_test_display_windows test_display_windows.c ${BHARAT_DISPLAY_WINDOWS_SOURCES})
 add_executable(host_test_display_broker test_display_broker.c
-    ${BHARAT_DISPLAY_BROKER_DIR}/broker.c ${BHARAT_DISPLAY_BROKER_DIR}/windows.c)
+    ${BHARAT_DISPLAY_BROKER_DIR}/broker.c ${BHARAT_DISPLAY_WINDOWS_SOURCES})
 foreach(name host_test_display_windows host_test_display_broker)
     target_include_directories(${name} PRIVATE
         ${BHARAT_DISPLAY_BROKER_DIR}

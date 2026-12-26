@@ -2379,6 +2379,34 @@
       }
     ]
   },
+  "bharat_display_broker_v2_SetTextInputReq_t": {
+    "fields": [
+      {
+        "name": "window_handle",
+        "type": "uint64_t"
+      },
+      {
+        "name": "wants_text",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_SetTextInputResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bharat_display_broker_v2_WindowEvent_t": {
     "fields": [
       {

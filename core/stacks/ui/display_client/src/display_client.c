@@ -281,3 +281,18 @@ bh_display_result_t bh_client_window_events(const bh_client_window_t *window,
   *out_count = response.event_count;
   return BH_DISPLAY_RESULT_OK;
 }
+
+bh_display_result_t bh_client_window_set_text_input(const bh_client_window_t *window,
+                                                    bool wants_text) {
+  const bharat_display_broker_v2_SetTextInputReq_t request = {
+      .window_handle = window->handle,
+      .wants_text = wants_text ? 1U : 0U,
+  };
+  bharat_display_broker_v2_SetTextInputResp_t response = {0};
+  const bh_display_result_t result = bh_display_client_call(
+      BH_DISPLAY_BROKER_V2_OP_SET_TEXT_INPUT, &request, sizeof(request),
+      &response, sizeof(response), NULL);
+
+  return result == BH_DISPLAY_RESULT_OK ? (bh_display_result_t)response.result
+                                        : result;
+}

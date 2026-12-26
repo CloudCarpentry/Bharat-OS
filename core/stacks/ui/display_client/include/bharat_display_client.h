@@ -2,6 +2,7 @@
 #ifndef BHARAT_DISPLAY_CLIENT_H
 #define BHARAT_DISPLAY_CLIENT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "bharat/uapi/display/display_v2.h"
@@ -46,6 +47,10 @@ bh_display_result_t bh_client_present_region(const bh_client_window_t *window,
 bh_display_result_t bh_client_window_events(const bh_client_window_t *window,
                                             bh_input_service_event_t *out_events,
                                             uint32_t max_events, uint32_t *out_count);
+
+/* Says if keys would write something now, so that a finger gets a keyboard on the screen */
+bh_display_result_t bh_client_window_set_text_input(const bh_client_window_t *window,
+                                                    bool wants_text);
 
 /* One request to the broker, for the operations that have no function here. out_cap may be
  * NULL; it gets the capability that came with the answer, or 0. */

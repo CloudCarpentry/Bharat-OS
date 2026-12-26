@@ -22,6 +22,7 @@ typedef union {
     bharat_display_broker_v2_CreateWindowReq_t create_window;
     bharat_display_broker_v2_DestroyWindowReq_t destroy_window;
     bharat_display_broker_v2_NextWindowEventsReq_t events;
+    bharat_display_broker_v2_SetTextInputReq_t text_input;
     uint8_t bytes[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX - sizeof(bharat_ipc_msg_header_t)];
 } bh_broker_request_t;
 
@@ -35,6 +36,7 @@ typedef union {
     bharat_display_broker_v2_CreateWindowResp_t create_window;
     bharat_display_broker_v2_DestroyWindowResp_t destroy_window;
     bharat_display_broker_v2_NextWindowEventsResp_t events;
+    bharat_display_broker_v2_SetTextInputResp_t text_input;
 } bh_broker_response_t;
 
 typedef struct {
@@ -48,7 +50,7 @@ typedef struct {
 void bh_broker_init(void);
 void bh_broker_serve(const bharat_ipc_msg_header_t *header, const bh_broker_request_t *request,
                      const bh_ipc_receive_envelope_v1_t *envelope, bh_broker_answer_t *answer);
-/* What the broker does without being asked: it reads the keyboard and the mouse, and takes
+/* What the broker does without being asked: it reads the input devices, and takes
  * away the windows of programs that have ended. To be called often. */
 void bh_broker_tick(void);
 

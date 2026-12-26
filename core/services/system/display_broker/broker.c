@@ -30,6 +30,7 @@ static struct {
     window_t windows[BH_WINDOWS_MAX];
     uint32_t generation; /* a handle is never used again */
     uint64_t checked_ns;
+    bool keyboard_told; /* the log says that the keyboard is on the screen */
 } g_broker;
 
 void bh_broker_init(void) { __builtin_memset(&g_broker, 0, sizeof(g_broker)); }
@@ -229,6 +230,13 @@ static uint32_t next_events(const bh_broker_request_t *request, uint32_t slot,
     return BH_DISPLAY_RESULT_OK;
 }
 
+static uint32_t set_text_input(const bh_broker_request_t *request, uint32_t slot) {
+    if (request->text_input.wants_text > 1U || request->text_input.reserved != 0U)
+        return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    bh_windows_set_wants_text(slot, request->text_input.wants_text == 1U);
+    return BH_DISPLAY_RESULT_OK;
+}
+
 static uint32_t serve_window(uint32_t opcode, const bh_broker_request_t *request, uint64_t client,
                              bh_broker_answer_t *answer) {
     /* The window is the first field of each of these requests */
@@ -238,6 +246,7 @@ static uint32_t serve_window(uint32_t opcode, const bh_broker_request_t *request
     case BH_DISPLAY_BROKER_V2_OP_CREATE_BUFFER: return create_buffer(request, (uint32_t)slot, answer);
     case BH_DISPLAY_BROKER_V2_OP_PRESENT_REGION: return present_region(request, (uint32_t)slot);
     case BH_DISPLAY_BROKER_V2_OP_NEXT_WINDOW_EVENTS: return next_events(request, (uint32_t)slot, answer);
+    case BH_DISPLAY_BROKER_V2_OP_SET_TEXT_INPUT: return set_text_input(request, (uint32_t)slot);
     default: remove_window((uint32_t)slot); return BH_DISPLAY_RESULT_OK;
     }
 }
@@ -257,6 +266,7 @@ static bool sizes_of(uint32_t opcode, uint32_t *request, uint32_t *response) {
     case BH_DISPLAY_BROKER_V2_OP_CREATE_WINDOW: SIZES(CreateWindow);
     case BH_DISPLAY_BROKER_V2_OP_DESTROY_WINDOW: SIZES(DestroyWindow);
     case BH_DISPLAY_BROKER_V2_OP_NEXT_WINDOW_EVENTS: SIZES(NextWindowEvents);
+    case BH_DISPLAY_BROKER_V2_OP_SET_TEXT_INPUT: SIZES(SetTextInput);
     default: return false;
     }
 #undef SIZES
@@ -304,6 +314,18 @@ void bh_broker_serve(const bharat_ipc_msg_header_t *header, const bh_broker_requ
     answer->response.result = result;
 }
 
+/* For a test, as in log_shown() */
+static void log_keyboard(void) {
+    const bool visible = bh_windows_keyboard_top() < (int32_t)g_broker.mode.height;
+    if (visible == g_broker.keyboard_told) return;
+    g_broker.keyboard_told = visible;
+    char line[64];
+    char *end = add_text(line, visible ? "DISPLAY_BROKER: KEYBOARD_SHOWN y=" : "DISPLAY_BROKER: KEYBOARD_HIDDEN");
+    if (visible) end = add_number(end, (uint32_t)bh_windows_keyboard_top());
+    *add_text(end, "\n") = '\0';
+    bh_broker_log(line);
+}
+
 void bh_broker_tick(void) {
     if (g_broker.pixels == NULL) return;
     const uint64_t now = bh_broker_now_ns();
@@ -314,6 +336,7 @@ void bh_broker_tick(void) {
         for (uint32_t i = 0; i < count; ++i) bh_windows_input(&events[i], now);
         if (count < BH_INPUT_SERVICE_MAX_EVENTS) break;
     }
+    log_keyboard();
     const bool check_ended = now - g_broker.checked_ns >= CHECK_ENDED_NS;
     if (check_ended) g_broker.checked_ns = now;
     for (uint32_t i = 0; i < BH_WINDOWS_MAX; ++i) {
