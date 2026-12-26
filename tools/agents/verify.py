@@ -219,6 +219,12 @@ def main():
         if code != 0:
             print(out)
 
+        status, out, code = run_command([sys.executable, "tools/assets/compile_assets.py", "check"],
+                                         "Artwork, Asset List & Theme Check")
+        results.append({"Gate": "UI Assets", "Status": status, "Detail": "compile_assets.py check"})
+        if code != 0:
+            print(out)
+
         status, out, code = run_command([sys.executable, "tools/lint/check_scheduler_ownership.py"], "Scheduler Ownership Linter")
         results.append({"Gate": "Scheduler Ownership", "Status": status, "Detail": "check_scheduler_ownership.py"})
         if code != 0:
