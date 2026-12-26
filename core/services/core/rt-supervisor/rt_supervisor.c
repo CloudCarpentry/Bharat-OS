@@ -5,6 +5,7 @@
 #include <bharat/uapi/syscall_nr.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <ipc_user.h>
+#include <shared_memory_check.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -20,6 +21,8 @@
  * report can still come from the CPU before. */
 #define VISIT_REPORTS 20U
 #define VISIT_TICKS 5000U
+/* On an MPU build, more than the RAM for programs could hold if any memory stayed behind */
+#define SHARE_ROUNDS 20U
 
 typedef struct {
     uint32_t process_cap;
@@ -162,6 +165,44 @@ static bool rt_live_on_all_cpus(uint64_t online, uint32_t home) {
     return true;
 }
 
+static void rt_log_step(int32_t step) {
+    char text[] = "RT_SUPERVISOR_ERROR: shared memory step 000\n";
+    char *digits = &text[sizeof(text) - 5U];
+    for (uint32_t i = 3U; i > 0U; --i, step /= 10) digits[i - 1U] = (char)('0' + step % 10);
+    rt_log(text);
+}
+
+/* The nth CPU that runs programs, counted around */
+static uint32_t rt_nth_cpu(uint64_t online, uint32_t n) {
+    uint32_t cpu = 0;
+    for (;; cpu = (cpu + 1U) % 32U) {
+        if ((online & (1ULL << cpu)) != 0U && n-- == 0U) return cpu;
+    }
+}
+
+/* Shares memory with a program on each CPU in turn, and takes it back. */
+static bool rt_share_memory(const bharat_bootstrap_info_t *boot) {
+    for (uint32_t round = 0; round < SHARE_ROUNDS; ++round) {
+        const uint32_t cpu = rt_nth_cpu(boot->online_core_mask, round);
+        rt_program_t program;
+        if (!rt_launch(BH_RT_TASK_ROLE_SHARE, BH_BOOTSTRAP_ON_CPU(cpu), &program)) return false;
+        const bh_share_parent_t parent = {.self_process_cap = (uint32_t)boot->self_process_cap,
+            .process_cap = program.process_cap, .event_cap = program.event_cap,
+            .send_cap = program.send_cap, .online = boot->online_core_mask, .child_home = cpu};
+        const int32_t step = bh_share_run_parent(&parent);
+        if (step != 0) {
+            bh_bootstrap_service_event_t event = {0};
+            uint32_t length = 0;
+            rt_log_step(step);
+            if (ipc_endpoint_receive(program.event_cap, &event, sizeof(event), &length, 0, NULL) == 0)
+                rt_log_step(event.status);
+            return false;
+        }
+        if (!rt_end(&program)) return false;
+    }
+    return true;
+}
+
 static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     rt_program_t workers[WORKERS];
     uint32_t type = 0;
@@ -201,6 +242,11 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         }
         rt_log("RT_PROGRAMS: AT_HOME_ON_ALL_CPUS\n");
     }
+
+    if (!rt_share_memory(boot)) {
+        rt_fail("RT_SUPERVISOR_ERROR: memory was not shared or not taken back\n", 10);
+    }
+    rt_log("RT_PROGRAMS: SHARED_MEMORY\n");
 }
 
 void _start(const bharat_user_startup_t *startup) {

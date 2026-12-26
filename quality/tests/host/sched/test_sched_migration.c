@@ -27,6 +27,7 @@ static bh_ktime_t g_now;
 
 uint32_t hal_cpu_get_id(void) { return g_cpu; }
 hal_irq_state_t hal_irq_save_disable(void) { return 0; }
+void prot_domain_serve_reload(void) {}
 void hal_irq_restore(hal_irq_state_t state) { (void)state; }
 void hal_cpu_enable_interrupts(void) {}
 static jmp_buf g_halted;

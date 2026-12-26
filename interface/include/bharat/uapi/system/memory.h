@@ -13,9 +13,20 @@
  *
  * BH_CAP_OP_CLOSE on the memory capability ends every mapping and every shared copy
  * made from it. The memory is freed with the last capability to it.
- * Builds without address translation (MPU) answer UNSUPPORTED. */
+ *
+ * DERIVE is invoked on a memory capability that has DELEGATE. It returns another one to
+ * the same memory, which can be sent to one program and closed to end the access of that
+ * program alone. arg0 is 0 or BH_MEMORY_DERIVE_READ_ONLY, and arg1 points to a
+ * bh_memory_result_t. Nobody can write through a read-only capability, nor through any
+ * copy of it. Its mappings cannot become writable.
+ *
+ * On builds without address translation (MPU) the memory comes from the RAM for programs,
+ * in blocks of at least 64 KiB, and can only be mapped at its own address. See
+ * BH_VM_OP_PROCESS_MAP. */
 #define BH_MEMORY_ABI_VERSION 1U
 #define BH_MEMORY_OP_CREATE 16U
+#define BH_MEMORY_OP_DERIVE 22U
+#define BH_MEMORY_DERIVE_READ_ONLY 1U
 #define BH_MEMORY_MAX_LENGTH (256U * 1024U)
 
 typedef struct {

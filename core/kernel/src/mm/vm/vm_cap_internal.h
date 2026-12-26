@@ -16,9 +16,10 @@ kstatus_t vm_request_check(const bh_vm_request_t *req, bool has_range);
 /* K_OK if the address space can be used, and the range of the request is inside it. */
 kstatus_t vm_request_check_space(const bh_vm_request_t *req, const address_space_t *aspace);
 
-/* Maps memory that cap, a capability in table, names. The mapping ends when cap does. */
+/* Maps memory that cap, a capability in table, names. The mapping ends when cap does.
+ * req->address is then the address of the mapping, which only an MPU build may change. */
 kstatus_t vm_map_memory(capability_table_t *table, uint32_t cap, address_space_t *aspace,
-                        const bh_vm_request_t *req);
+                        bh_vm_request_t *req);
 
 /* The region with exactly the range of the request, or NULL */
 vm_region_t *vm_exact_region(address_space_t *aspace, const bh_vm_request_t *req);

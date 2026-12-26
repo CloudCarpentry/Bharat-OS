@@ -1,10 +1,31 @@
 #include "mm/memory_object.h"
 #include "mm.h"
 #include "mm/pmm.h"
+#include "mm/mpu_user_window.h"
+#include "lib/base/string.h"
 #include "syscall/usercopy.h"
 #include "trap/syscall_status.h"
 #include <bharat/uapi/system/memory.h>
 
+#if defined(BHARAT_PROFILE_MPU_ONLY) || defined(PROFILE_MPU_ONLY)
+/* Zeroed memory with one reference */
+static kstatus_t memory_object_alloc(size_t length, uint64_t *out_base) {
+    uintptr_t base = 0U;
+    kstatus_t status = mpu_user_window_alloc_shared(length, &base);
+    if (status != K_OK) return status;
+    memset((void *)base, 0, length);
+    *out_base = base;
+    return K_OK;
+}
+
+void bh_memory_object_acquire(uint64_t physical_base) {
+    mpu_user_window_get_shared(physical_base);
+}
+
+void bh_memory_object_release(uint64_t physical_base) {
+    mpu_user_window_put_shared(physical_base);
+}
+#else
 static page_t *memory_object_page(uint64_t physical_base) {
     page_t *page = phys_to_page((phys_addr_t)physical_base);
     return page != NULL && (page->flags & PAGE_FLAG_MEMORY_OBJECT) != 0U ? page : NULL;
@@ -23,12 +44,24 @@ void bh_memory_object_release(uint64_t physical_base) {
     }
 }
 
+/* Zeroed memory with one reference */
+static kstatus_t memory_object_alloc(size_t length, uint64_t *out_base) {
+    uint32_t order = 0U;
+    while (((uint64_t)PAGE_SIZE << order) < length) order++;
+    pmm_block_t block;
+    if (pmm_alloc_pages_ex(order, PMM_ZONE_ANY, MEM_NORMAL, PMM_ALLOC_ZERO, &block) != 0) {
+        return K_ERR_NO_MEMORY;
+    }
+    page_t *page = phys_to_page(block.phys_addr);
+    if (page == NULL) return K_ERR_NO_MEMORY;
+    page->flags |= PAGE_FLAG_MEMORY_OBJECT;
+    *out_base = block.phys_addr;
+    return K_OK;
+}
+#endif
+
 kstatus_t bh_memory_object_create(capability_table_t *table, uintptr_t request,
                                   uintptr_t result) {
-#if defined(BHARAT_PROFILE_MPU_ONLY) || defined(PROFILE_MPU_ONLY)
-    (void)table; (void)request; (void)result;
-    return K_ERR_UNSUPPORTED;
-#else
     bh_memory_request_t req;
     bh_status_t copied = bh_copy_from_user(&req, (const void *)request, sizeof(req));
     if (copied != BH_OK) return bh_status_to_kstatus(copied);
@@ -38,32 +71,47 @@ kstatus_t bh_memory_object_create(capability_table_t *table, uintptr_t request,
     }
     if ((req.length & (PAGE_SIZE - 1U)) != 0U) return K_ERR_ALIGNMENT;
 
-    uint32_t order = 0U;
-    while (((uint64_t)PAGE_SIZE << order) < req.length) order++;
-    pmm_block_t block;
-    if (pmm_alloc_pages_ex(order, PMM_ZONE_ANY, MEM_NORMAL, PMM_ALLOC_ZERO,
-                           &block) != 0) {
-        return K_ERR_NO_MEMORY;
-    }
-    page_t *page = phys_to_page(block.phys_addr);
-    if (page == NULL) return K_ERR_NO_MEMORY;
-    page->flags |= PAGE_FLAG_MEMORY_OBJECT;
+    uint64_t base = 0U;
+    kstatus_t status = memory_object_alloc((size_t)req.length, &base);
+    if (status != K_OK) return status;
 
     bh_memory_result_t created = {0};
-    kstatus_t status = K_OK;
-    if (cap_table_grant_scoped(table, CAP_TYPE_MEMORY, block.phys_addr,
+    if (cap_table_grant_scoped(table, CAP_TYPE_MEMORY, base,
                                (uint32_t)req.length,
                                CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DELEGATE,
                                &created.memory_cap) != 0) {
         status = K_ERR_NO_RESOURCES;
     }
     /* From here on only the capability keeps the memory */
-    bh_memory_object_release(block.phys_addr);
+    bh_memory_object_release(base);
     if (status == K_OK) {
         status = bh_status_to_kstatus(
             bh_copy_to_user((void *)result, &created, sizeof(created)));
         if (status != K_OK) (void)cap_table_revoke(table, created.memory_cap);
     }
     return status;
-#endif
+}
+
+kstatus_t bh_memory_object_derive(capability_table_t *table, const capability_entry_t *memory,
+                                  uint32_t memory_cap, uintptr_t flags, uintptr_t result) {
+    if ((flags & ~(uintptr_t)BH_MEMORY_DERIVE_READ_ONLY) != 0U) return K_ERR_INVALID_ARG;
+    /* Without a length in scope_id, flags holds one and has no room for the mark */
+    if (memory->scope_id == 0U) return K_ERR_UNSUPPORTED;
+    if ((memory->rights & CAP_RIGHT_DELEGATE) == 0U) return K_ERR_CAP_DENIED;
+
+    bh_memory_result_t derived = {0};
+    if (cap_table_delegate(table, table, memory_cap, memory->rights, &derived.memory_cap) != 0) {
+        return K_ERR_NO_RESOURCES;
+    }
+    kstatus_t status = K_OK;
+    if ((flags & BH_MEMORY_DERIVE_READ_ONLY) != 0U) {
+        /* Nobody can use the new capability before this CPU leaves the kernel */
+        status = cap_memory_set_read_only(table, derived.memory_cap);
+    }
+    if (status == K_OK) {
+        status = bh_status_to_kstatus(
+            bh_copy_to_user((void *)result, &derived, sizeof(derived)));
+    }
+    if (status != K_OK) (void)cap_table_revoke(table, derived.memory_cap);
+    return status;
 }

@@ -60,6 +60,37 @@ int main(void) {
     assert(mpu_user_window_claim(&as[16], BHARAT_MPU_USER_SIZE) == K_OK);
     check_block(&as[16], BHARAT_MPU_USER_SIZE);
 
+    mpu_user_window_release(&as[16]);
+
+    /* Shared blocks come from the same window and go back with the last reference */
+    uintptr_t shared = 0;
+    uintptr_t second = 0;
+    assert(mpu_user_window_alloc_shared(0, &shared) == K_ERR_INVALID_ARG);
+    assert(mpu_user_window_alloc_shared(BHARAT_MPU_USER_SIZE + 1U, &shared) == K_ERR_NO_RESOURCES);
+    assert(mpu_user_window_alloc_shared(100U * KIB, &shared) == K_OK);
+    assert(mpu_user_window_alloc_shared(1U, &second) == K_OK);
+    assert(shared % (128U * KIB) == 0U && second >= shared + 128U * KIB);
+    mpu_user_window_get_shared(shared);
+    mpu_user_window_put_shared(shared);
+    /* Not the start of a shared block, or not in the window at all */
+    mpu_user_window_put_shared(shared + 64U * KIB);
+    mpu_user_window_put_shared(shared + 4U * KIB);
+    mpu_user_window_put_shared(0U);
+    mpu_user_window_put_shared((uint64_t)BHARAT_USER_IMAGE_BASE + BHARAT_MPU_USER_SIZE);
+    mpu_user_window_put_shared(second);
+    assert(mpu_user_window_claim(&as[16], BHARAT_MPU_USER_SIZE) == K_ERR_NO_RESOURCES);
+    mpu_user_window_put_shared(shared);
+    assert(mpu_user_window_claim(&as[16], BHARAT_MPU_USER_SIZE) == K_OK);
+    mpu_user_window_get_shared(shared); /* a program's block now: not counted */
+    mpu_user_window_put_shared(shared);
+    assert(mpu_user_window_claim(&as[0], 1U) == K_ERR_NO_RESOURCES);
+    mpu_user_window_release(&as[16]);
+
+    assert(mpu_user_window_holds(BHARAT_USER_IMAGE_BASE, BHARAT_MPU_USER_SIZE));
+    assert(!mpu_user_window_holds(BHARAT_USER_IMAGE_BASE - 1ULL, 1U));
+    assert(!mpu_user_window_holds(BHARAT_USER_IMAGE_BASE + 1ULL, BHARAT_MPU_USER_SIZE));
+    assert(!mpu_user_window_holds(UINT64_MAX, 1U));
+
     printf("MPU user window tests passed\n");
     return 0;
 }

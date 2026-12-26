@@ -18,6 +18,7 @@ extern "C" {
 #define VM_REGION_FLAG_STACK (1 << 0)
 #define VM_REGION_FLAG_COW   (1 << 1)
 #define VM_REGION_FLAG_OWNS_PAGES (1 << 2) /* its pages are freed with the address space */
+#define VM_REGION_FLAG_READ_ONLY (1 << 3) /* its capability does not allow writing, ever */
 
 typedef enum {
     ASPACE_STATE_CREATED = 0,

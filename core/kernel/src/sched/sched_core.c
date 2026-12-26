@@ -2,6 +2,7 @@
 #include "sched_internal.h"
 #include "sched_completion_protocol.h"
 #include "hal/hal_ipi.h"
+#include "mm/prot_domain.h"
 #include "ipc/mk_proto.h"
 #include "panic.h"
 
@@ -469,6 +470,8 @@ static void sched_idle_irq_end(sched_rq_t *rq, bool idle) {
 void sched_handle_ipi(hal_ipi_reason_t reason) {
   if (reason == HAL_IPI_NOP) {
     sched_smp_check_ping();
+  } else if (reason == HAL_IPI_TLB_SHOOTDOWN) {
+    prot_domain_serve_reload();
   } else if (reason == HAL_IPI_RESCHEDULE || reason == HAL_IPI_URPC_NOTIFY) {
     sched_rq_t *rq = sched_local_rq();
     if (sched_interrupted_kernel(rq)) {

@@ -15,34 +15,31 @@
  * records of the mapping are therefore on that one CPU. The mapping ends when the memory
  * is taken back anywhere above that copy, and when the program ends.
  */
-#if defined(BHARAT_PROFILE_MPU_ONLY) || defined(PROFILE_MPU_ONLY)
-kstatus_t vm_process_space_invoke(const capability_entry_t *process_cap, uintptr_t opcode,
-                                  uintptr_t request, uintptr_t result_address) {
-    (void)process_cap; (void)opcode; (void)request; (void)result_address;
-    return K_ERR_UNSUPPORTED;
-}
-#else
-
 static kstatus_t map_here(bh_process_t *process, const bh_cap_locator_t *memory,
-                          const bh_vm_request_t *req) {
+                          bh_vm_request_t *req, bh_vm_result_t *result) {
     capability_table_t *table = process->security_sandbox_ctx;
     uint32_t copy = 0U;
     kstatus_t status = bh_cap_transfer_install(memory, table, CAP_RIGHT_MEMORY_MAP, &copy);
     if (status != K_OK) return status;
     status = vm_map_memory(table, copy, process->addr_space, req);
-    if (status != K_OK) (void)cap_table_revoke(table, copy);
-    return status;
+    if (status != K_OK) {
+        (void)cap_table_revoke(table, copy);
+        return status;
+    }
+    *result = (bh_vm_result_t){.address = req->address, .length = req->length,
+                               .protection = req->protection};
+    return K_OK;
 }
 
 /* The program's image and stack are not mappings of this kind, so nobody can change them. */
 static kstatus_t process_op_here(bh_process_t *process, uintptr_t opcode,
-                                 const bh_cap_locator_t *memory, const bh_vm_request_t *req,
+                                 const bh_cap_locator_t *memory, bh_vm_request_t *req,
                                  bh_vm_result_t *result) {
     address_space_t *aspace = process->addr_space;
     if (!aspace || !process->security_sandbox_ctx) return K_ERR_BAD_STATE;
     kstatus_t status = vm_request_check_space(req, aspace);
     if (status != K_OK) return status;
-    if (opcode == BH_VM_OP_PROCESS_MAP) return map_here(process, memory, req);
+    if (opcode == BH_VM_OP_PROCESS_MAP) return map_here(process, memory, req, result);
 
     uint32_t copy = 0U;
     status = cap_access_find(aspace, req->address, vm_end_mapped_region,
@@ -75,7 +72,14 @@ kstatus_t vm_process_space_invoke(const capability_entry_t *process_cap, uintptr
     default: return K_ERR_UNSUPPORTED;
     }
     if ((process_cap->rights & rights) != rights) return K_ERR_CAP_DENIED;
-    if (result_address != 0U && opcode != BH_VM_OP_PROCESS_QUERY) return K_ERR_INVALID_ARG;
+    if (result_address != 0U) {
+        if (opcode != BH_VM_OP_PROCESS_QUERY && opcode != BH_VM_OP_PROCESS_MAP)
+            return K_ERR_INVALID_ARG;
+        /* Before anything is mapped */
+        bh_status_t writable = bh_user_range_validate((void *)result_address,
+                                                      sizeof(bh_vm_result_t), BH_USER_ACCESS_WRITE);
+        if (writable != BH_OK) return bh_status_to_kstatus(writable);
+    }
 
     bh_vm_request_t req;
     bh_status_t copied = bh_copy_from_user(&req, (const void *)request, sizeof(req));
@@ -113,4 +117,3 @@ kstatus_t vm_process_space_invoke(const capability_entry_t *process_cap, uintptr
     return bh_status_to_kstatus(
         bh_copy_to_user((void *)result_address, &result, sizeof(result)));
 }
-#endif

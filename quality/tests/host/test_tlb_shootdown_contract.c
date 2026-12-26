@@ -2,6 +2,7 @@
 #include <mm/tlb_internal.h>
 #include <mm/aspace.h>
 #include <mm/mm_remote.h>
+#include <mm/mem_model.h>
 #include <hal/hal_tlb.h>
 #include <kernel/status.h>
 #include <arch/arch_caps.h>
@@ -37,6 +38,7 @@ typedef struct {
 uint32_t g_active_core_count = 4;
 static bool g_panic_reached = false;
 uint32_t hal_cpu_get_id(void) { return 0; }
+mem_model_t mem_model_get_current(void) { return MEM_MODEL_MMU_FULL; }
 static uint64_t g_fake_ticks = 0;
 void arch_cpu_relax(void) { g_fake_ticks++; }
 void kernel_panic(const char* m) {

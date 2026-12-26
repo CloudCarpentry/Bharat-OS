@@ -24,7 +24,7 @@ scheduler profile, MMU/MMU-Lite/MPU selection, personality, or discovered hardwa
 | Model    | Authoritative root                 | Lifecycle owner                    | Direct acceptance evidence                                                  |
 | -------- | ---------------------------------- | ---------------------------------- | --------------------------------------------------------------------------- |
 | `direct` | `experience/user/apps/user_smoke`  | application                        | `USER_SMOKE_ENTERED`, `STARTUP_ABI_OK`, `SYSCALL_OK`, `USER_SMOKE_COMPLETE` |
-| `static` | `core/services/core/rt-supervisor` | deterministic static supervisor    | `RT_SUPERVISOR: ENTERED`, `RT_PROGRAMS: RUNNING`, `ISOLATED`, `RESTARTED`, with several CPUs `ON_ALL_CPUS` and `AT_HOME_ON_ALL_CPUS`, `RT_RUNTIME: STABLE` |
+| `static` | `core/services/core/rt-supervisor` | deterministic static supervisor    | `RT_SUPERVISOR: ENTERED`, `RT_PROGRAMS: RUNNING`, `ISOLATED`, `SHARED_MEMORY`, `RESTARTED`, with several CPUs `ON_ALL_CPUS` and `AT_HOME_ON_ALL_CPUS`, `RT_RUNTIME: STABLE` |
 | `light`  | `core/services/core/init-lite`     | bounded lightweight supervisor     | `INIT_LITE: ENTERED`, `LIGHT_RUNTIME: STABLE`                               |
 | `full`   | existing `core/services/core/init` | normal managed service environment | existing init/handoff/service-graph evidence                                |
 

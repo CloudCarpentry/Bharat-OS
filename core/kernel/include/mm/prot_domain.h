@@ -44,8 +44,13 @@ int prot_domain_activate(prot_domain_t* domain);
 int prot_domain_deactivate(prot_domain_t* domain);
 int prot_domain_map_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t paddr, size_t size, uint32_t flags);
 int prot_domain_unmap_region(prot_domain_t* domain, uintptr_t vaddr, size_t size);
+/* With region protection, unmap and protect return K_OK only when no CPU can use the old
+ * rights any more. With page tables, the caller flushes the TLB of the other CPUs. */
 int prot_domain_protect_region(prot_domain_t* domain, uintptr_t vaddr, size_t size, uint32_t flags);
 int prot_domain_query_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t* paddr, uint32_t* flags);
+
+/* Called on a CPU that another one asked to load the regions of its domain again. */
+void prot_domain_serve_reload(void);
 
 // Return the actively selected prototype domain backend (used for boot verification)
 prot_domain_ops_t* prot_domain_get_active_backend(void);

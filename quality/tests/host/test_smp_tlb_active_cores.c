@@ -12,6 +12,7 @@
 #include <mm/aspace.h>
 #include <mm/mm_remote.h>
 #include <mm/tlb.h>
+#include <mm/mem_model.h>
 #include <mm/tlb_internal.h>
 
 #include "tlb_pending.h"
@@ -48,6 +49,7 @@ static uint64_t g_sent_mask;
 static uint32_t g_send_count;
 static uint32_t g_ipi_count;
 
+mem_model_t mem_model_get_current(void) { return MEM_MODEL_MMU_FULL; }
 bool hal_timer_monotonic_ns(uint64_t *out_ns) {
     *out_ns = g_fake_ns;
     return true;

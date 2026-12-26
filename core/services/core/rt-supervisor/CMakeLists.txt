@@ -10,6 +10,7 @@ target_link_libraries(rt-supervisor PRIVATE bharat_user_buildopts bharat_freesta
 target_include_directories(rt-supervisor PRIVATE
     ${CMAKE_SOURCE_DIR}/core/lib/include
     ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/vm/include
 )
 bharat_configure_userspace_binary(rt-supervisor NO_CRT0)
 target_link_options(rt-supervisor PRIVATE -static)

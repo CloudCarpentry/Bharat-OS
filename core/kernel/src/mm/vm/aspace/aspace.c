@@ -828,6 +828,9 @@ int aspace_protect_region(address_space_t *aspace, uint64_t base, uint64_t lengt
     (void)length;
     vm_region_t *r = aspace_lookup_region(aspace, base);
     if (r) {
+        if ((r->region_flags & VM_REGION_FLAG_READ_ONLY) != 0U && (new_prot & VM_PROT_WRITE) != 0U) {
+            return K_ERR_DENIED;
+        }
         r->prot = new_prot;
         return K_OK;
     }
@@ -983,6 +986,11 @@ kstatus_t vm_protect_region(address_space_t *aspace, uintptr_t address, size_t l
                 next = curr->next;
             }
 
+            if ((curr->region_flags & VM_REGION_FLAG_READ_ONLY) != 0U &&
+                (protection & VM_PROT_WRITE) != 0U) {
+                spin_unlock(&aspace->lock);
+                return K_ERR_DENIED;
+            }
             curr->prot = protection;
 
             if (aspace->prot_domain) {

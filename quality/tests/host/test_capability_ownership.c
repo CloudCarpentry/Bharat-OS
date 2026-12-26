@@ -1227,6 +1227,65 @@ static void test_memory_lives_as_long_as_its_capabilities(void) {
     assert(g_object_frees == 3U);
 }
 
+static kstatus_t derive_memory(uint32_t cap, uint32_t flags, uint32_t *out) {
+    capability_table_t *table = &g_mock_cap_tables[g_current_cpu_id];
+    capability_entry_t entry;
+    bh_memory_result_t result = {0};
+    if (cap_table_lookup(table, cap, CAP_TYPE_MEMORY, CAP_RIGHT_NONE, &entry) != 0)
+        return K_ERR_CAP_STALE;
+    kstatus_t status = bh_memory_object_derive(table, &entry, cap, flags, (uintptr_t)&result);
+    *out = result.memory_cap;
+    return status;
+}
+
+static bool is_read_only(uint32_t cpu, uint32_t cap) {
+    capability_entry_t entry;
+    g_current_cpu_id = cpu;
+    assert(cap_table_lookup(&g_mock_cap_tables[cpu], cap, CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP,
+                            &entry) == 0);
+    g_current_cpu_id = 0;
+    return cap_memory_is_read_only(&entry);
+}
+
+// Each receiver gets a capability of its own, which the sharer can take back alone
+static void test_shared_memory_capabilities(void) {
+    printf("Running shared memory capabilities...\n");
+    setup_host_test_environment();
+    g_object_frees = 0;
+    uint32_t cap = 0, writable = 0, readable = 0, copy = 0;
+    assert(create_memory(PAGE_SIZE, &cap) == K_OK);
+    assert(derive_memory(cap, 2U, &copy) == K_ERR_INVALID_ARG);
+    g_copyout_fails = true;
+    assert(derive_memory(cap, 0U, &copy) == K_ERR_FAULT);
+    g_copyout_fails = false;
+    assert(g_object_page.ref_count.value == 1U && in_use(0) == 1); // nothing left behind
+
+    assert(derive_memory(cap, 0U, &writable) == K_OK);
+    assert(derive_memory(cap, BH_MEMORY_DERIVE_READ_ONLY, &readable) == K_OK);
+    assert(!is_read_only(0, cap) && !is_read_only(0, writable) && is_read_only(0, readable));
+
+    // Every copy is read-only as well, on this CPU and on another one
+    assert(derive_memory(readable, 0U, &copy) == K_OK);
+    assert(is_read_only(0, copy));
+    uint32_t on1 = share(0, 1, readable);
+    uint32_t writable_on1 = share(0, 1, writable);
+    assert(is_read_only(1, on1) && !is_read_only(1, writable_on1));
+    assert(g_object_page.ref_count.value == 6U);
+
+    // Closing one of them ends what came from it, and nothing else
+    assert(revoke_on(0, readable) == 0);
+    assert(g_object_page.ref_count.value == 3U && in_use(1) == 1);
+    assert(!is_read_only(1, writable_on1));
+
+    // Without DELEGATE it cannot be passed on
+    uint32_t last = 0;
+    assert(cap_table_delegate(&g_mock_cap_tables[0], &g_mock_cap_tables[0], cap,
+                              CAP_RIGHT_MEMORY_MAP, &last) == 0);
+    assert(derive_memory(last, 0U, &copy) == K_ERR_CAP_DENIED);
+    assert(revoke_on(0, cap) == 0);
+    assert(g_object_frees == 1U && in_use(0) == 0 && in_use(1) == 0);
+}
+
 // 4. Source commit failure & Transactional Rollback Guarantee
 void test_level5_rollback_guarantee(void) {
     printf("Running Test Level 5.4: Transactional Rollback Guarantee...\n");
@@ -1359,6 +1418,7 @@ int main(void) {
     test_table_grows_up_to_a_limit();
     test_table_grows_for_other_cores();
     test_memory_lives_as_long_as_its_capabilities();
+    test_shared_memory_capabilities();
     test_cap_deep_delegation_chain();
     test_cap_wide_delegation_tree();
 

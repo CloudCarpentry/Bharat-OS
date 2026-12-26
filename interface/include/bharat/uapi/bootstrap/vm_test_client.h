@@ -11,6 +11,8 @@
 #define BH_VM_TEST_CLIENT_BUSY 0x5604U  /* maps, protects and unmaps until it is ended */
 #define BH_VM_TEST_CLIENT_MODES 4U
 #define BH_VM_TEST_CLIENT_MANY 0x5608U /* holds many mappings at once, reports READY, returns */
+/* Uses memory that init shares with it, see shared_memory_check.h. Needs no vm_manager. */
+#define BH_VM_TEST_CLIENT_SHARE 0x5609U
 
 /* Benchmark builds: measures system calls and IPC, reports READY and returns */
 #define BH_VM_TEST_CLIENT_BENCHMARK 0x5605U

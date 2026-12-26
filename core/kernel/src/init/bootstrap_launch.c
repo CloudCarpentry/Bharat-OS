@@ -529,6 +529,8 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         return K_ERR_UNSUPPORTED;
     }
     if (dispatch_cap.type == CAP_TYPE_MEMORY) {
+        if (opcode == BH_MEMORY_OP_DERIVE)
+            return bh_memory_object_derive(parent_table, &dispatch_cap, (uint32_t)cap_id, arg0, arg1);
         if (opcode != BH_CAP_OP_CLOSE) return K_ERR_UNSUPPORTED;
         return close_capability(parent_table, (uint32_t)cap_id);
     }

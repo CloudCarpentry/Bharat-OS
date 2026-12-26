@@ -80,6 +80,12 @@
       "evidence": "RISC-V 32 enforces user access with the PMP and the Cortex-R52 with its MPU; the boot test mpu_enforcement proves refusal, and several programs run apart from each other. QEMU only."
     },
     {
+      "id": "mm.shared_memory",
+      "maturity": "PARTIAL",
+      "sources": ["core/kernel/src/mm/vm/memory_object.c", "core/lib/vm/include/bharat/vm/memory.h"],
+      "evidence": "Two programs map the same memory on the same or on different CPUs, and the access ends when the capability is closed (USER_INIT: SHARED_MEMORY_OK, RT_PROGRAMS: SHARED_MEMORY), with MMU, MMU-Lite and MPU. No limit on the memory of one program. QEMU only."
+    },
+    {
       "id": "smp.ipi",
       "maturity": "PARTIAL",
       "sources": ["core/arch/arm/arm64/hal_irq.c", "core/arch/x86/x86_64/smp.c", "core/arch/riscv/common/hart_smp.c", "core/kernel/src/sched/sched_core.c"],

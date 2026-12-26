@@ -113,6 +113,7 @@ int aspace_region_reserve(address_space_t *aspace, uintptr_t base,
   mock_region.base = base;
   mock_region.length = length;
   mock_region.prot = prot;
+  mock_region.region_flags = 0U;
   mock_region_in_use = true;
   if (out_region)
     *out_region = &mock_region;
@@ -190,6 +191,10 @@ bh_status_t bh_copy_from_user(void *dst, const void *src, size_t len) {
   return BH_OK;
 }
 static bool copy_out_fault;
+bh_status_t bh_user_range_validate(const void *ptr, size_t len, bh_user_access_t access) {
+  assert(len == sizeof(bh_vm_result_t) && access == BH_USER_ACCESS_WRITE);
+  return copy_out_fault || !ptr ? BH_ERR_FAULT : BH_OK;
+}
 bh_status_t bh_copy_to_user(void *dst, const void *src, size_t len) {
   if (copy_out_fault || !dst)
     return BH_ERR_FAULT;
@@ -294,6 +299,7 @@ static capability_table_t service_table;
 static cap_rights_mask_t service_memory_rights;
 static bool process_reaped;
 static bool visit_fails;
+static uint32_t lent_memory_flags;
 static unsigned visits;
 
 int cap_table_lookup(const capability_table_t *cspace, uint32_t cap_id, cap_type_t type,
@@ -315,6 +321,7 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *source, capability_tab
   if (grant_fails) return K_ERR_NO_RESOURCES;
   assert(backing.type == CAP_TYPE_NONE); /* the test has room for one copy */
   backing = (capability_entry_t){.type = CAP_TYPE_MEMORY, .rights = rights,
+                                 .flags = lent_memory_flags,
                                  .object_ref = 0x80000000ULL, .scope_id = 8192U};
   *out = 0x20002U;
   return K_OK;
@@ -421,6 +428,35 @@ static void test_a_lent_space(void) {
   assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_OK);
   assert(backing.type == CAP_TYPE_NONE && !mock_region_in_use && !mock_pd_mapped);
   assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_ERR_VM_UNMAPPED);
+
+  /* MAP can tell where the mapping is, and maps nothing if it could not */
+  copy_out_fault = true;
+  assert(vm_process_space_invoke(&cap, BH_VM_OP_PROCESS_MAP, (uintptr_t)&req,
+                                 (uintptr_t)&result) == K_ERR_FAULT);
+  copy_out_fault = false;
+  assert(!mock_region_in_use);
+  memset(&result, 0, sizeof(result));
+  assert(vm_process_space_invoke(&cap, BH_VM_OP_PROCESS_MAP, (uintptr_t)&req,
+                                 (uintptr_t)&result) == K_OK);
+  assert(result.address == req.address && result.length == req.length &&
+         result.protection == req.protection && result.struct_size == sizeof(result));
+  assert(vm_process_space_invoke(&cap, BH_VM_OP_PROCESS_UNMAP, (uintptr_t)&req,
+                                 (uintptr_t)&result) == K_ERR_INVALID_ARG);
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_OK);
+
+  /* Memory that was shared for reading never becomes writable */
+  lent_memory_flags = CAP_MEMORY_FLAG_READ_ONLY;
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_CAP_DENIED);
+  assert(!mock_region_in_use && backing.type == CAP_TYPE_NONE);
+  req.protection = BH_VM_PROT_READ;
+  assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_OK);
+  req.protection = BH_VM_PROT_READ | BH_VM_PROT_WRITE;
+  assert(lent(&cap, BH_VM_OP_PROCESS_PROTECT, &req) == K_ERR_CAP_DENIED);
+  assert((mock_pd_flags & VM_PROT_WRITE) == 0U);
+  req.protection = BH_VM_PROT_READ | BH_VM_PROT_EXEC;
+  assert(lent(&cap, BH_VM_OP_PROCESS_PROTECT, &req) == K_OK);
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_OK);
+  lent_memory_flags = 0U;
   current_process = &process;
   current_cpu = 0U;
 }

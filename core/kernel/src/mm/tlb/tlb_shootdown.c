@@ -282,6 +282,8 @@ kstatus_t vmm_send_tlb_invalidate_ex(vm_aspace_t *aspace,
                                 tlb_failure_policy_t failure_policy)
 {
     if (!aspace) return K_ERR_INVALID_ARG;
+    /* Region protection has no TLB: prot_domain_unmap_region() itself reaches every CPU */
+    if (mem_model_get_current() == MEM_MODEL_MPU) return K_OK;
     if (type == 0 && len > PAGE_SIZE) {
         type = 1; /* do not leave the rest of the range behind */
     }
