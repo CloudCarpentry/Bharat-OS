@@ -1247,6 +1247,27 @@ target_include_directories(test_netstack_phase2 PRIVATE
 target_compile_definitions(test_netstack_phase2 PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_netstack_phase2 COMMAND test_netstack_phase2)
 
+add_executable(test_netstack_boundary
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_netstack_boundary.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_netstack_boundary PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+)
+target_compile_options(test_netstack_boundary PRIVATE -UNDEBUG)
+add_test(NAME host_test_netstack_boundary COMMAND test_netstack_boundary)
+set_tests_properties(host_test_netstack_boundary PROPERTIES LABELS "netstack;network")
+
 add_subdirectory(ipc)
 
 # SPDX-License-Identifier: MIT

@@ -135,8 +135,9 @@ void test_ipv4_with_ethernet_padding() {
 // 5. UDP length smaller than 8 bytes
 void test_udp_len_smaller_than_8() {
     netbuf_t nb;
-    netbuf_init(&nb);
 
+    // 5a. Length 7 with zero checksum
+    netbuf_init(&nb);
     udphdr_t *udph = (udphdr_t *)netbuf_put(&nb, sizeof(udphdr_t));
     udph->source = bnet_htons(1234);
     udph->dest = bnet_htons(5678);
@@ -144,14 +145,20 @@ void test_udp_len_smaller_than_8() {
     udph->check = 0;
 
     int res = udp_rx(&nb, 0, 0);
+    assert(res == -1);
 
-    // EXPECTED DEFECT REPRODUCTION (XFAIL)
-    if (res != -1) {
-        printf("XFAIL: test_udp_len_smaller_than_8 observed defect.\n");
-    } else {
-        assert(res == -1);
-        printf("XPASS: test_udp_len_smaller_than_8\n");
-    }
+    // 5b. Length 0 with non-zero checksum (must reject before checksum calculation)
+    netbuf_init(&nb);
+    udph = (udphdr_t *)netbuf_put(&nb, sizeof(udphdr_t));
+    udph->source = bnet_htons(1234);
+    udph->dest = bnet_htons(5678);
+    udph->len = bnet_htons(0);
+    udph->check = 0x1234;
+
+    res = udp_rx(&nb, IPV4_ADDR(192, 168, 1, 10), IPV4_ADDR(192, 168, 1, 11));
+    assert(res == -1);
+
+    printf("PASS: test_udp_len_smaller_than_8\n");
 }
 
 // 6. UDP length greater than available IPv4 payload
@@ -172,32 +179,60 @@ void test_udp_len_greater_than_payload() {
 
 // 7. UDP length smaller than the available payload
 void test_udp_len_smaller_than_payload() {
-    netbuf_t nb;
-    netbuf_init(&nb);
+    const uint8_t expected[5] = {'h', 'e', 'l', 'l', 'o'};
+    uint32_t src_ip = IPV4_ADDR(192, 168, 1, 10);
+    uint32_t dst_ip = IPV4_ADDR(192, 168, 1, 11);
 
-    udphdr_t *udph = (udphdr_t *)netbuf_put(&nb, sizeof(udphdr_t) + 10);
-    udph->source = bnet_htons(1234);
-    udph->dest = bnet_htons(5678);
-    udph->len = bnet_htons(8 + 5); // Says 13 bytes, but payload has 10 (total 18)
-    udph->check = 0;
-
-    // We need to bind
     socket_table_init();
     int sock = socket_create();
     socket_bind(sock, SOCK_ANY_IP, 5678);
     socket_set_rx_callback(sock, test_udp_rx_callback);
+
+    // 7a. Zero checksum with trailing padding bytes
+    netbuf_t nb;
+    netbuf_init(&nb);
+    udphdr_t *udph = (udphdr_t *)netbuf_put(&nb, sizeof(udphdr_t) + 10);
+    uint8_t *payload = (uint8_t *)(udph + 1);
+    memcpy(payload, expected, sizeof(expected));
+    memset(payload + sizeof(expected), 0xAA, 5);
+    udph->source = bnet_htons(1234);
+    udph->dest = bnet_htons(5678);
+    udph->len = bnet_htons(sizeof(udphdr_t) + sizeof(expected)); // 13 bytes, buffer has 18
+    udph->check = 0;
+
     rx_callback_called = 0;
+    last_rx_len = 0;
+    memset(last_rx_data, 0, sizeof(last_rx_data));
 
-    int res = udp_rx(&nb, 0, 0);
+    int res = udp_rx(&nb, src_ip, dst_ip);
     assert(res == 0);
+    assert(rx_callback_called == 1);
+    assert(last_rx_len == sizeof(expected));
+    assert(memcmp(last_rx_data, expected, sizeof(expected)) == 0);
 
-    // EXPECTED DEFECT REPRODUCTION (XFAIL)
-    if (last_rx_len != 5) {
-        printf("XFAIL: test_udp_len_smaller_than_payload observed defect.\n");
-    } else {
-        assert(last_rx_len == 5);
-        printf("XPASS: test_udp_len_smaller_than_payload\n");
-    }
+    // 7b. Valid checksum computed over declared udp_len only, with trailing padding bytes
+    netbuf_init(&nb);
+    udph = (udphdr_t *)netbuf_put(&nb, sizeof(udphdr_t) + 10);
+    payload = (uint8_t *)(udph + 1);
+    memcpy(payload, expected, sizeof(expected));
+    memset(payload + sizeof(expected), 0x55, 5);
+    udph->source = bnet_htons(1234);
+    udph->dest = bnet_htons(5678);
+    udph->len = bnet_htons(sizeof(udphdr_t) + sizeof(expected));
+    udph->check = 0;
+    udph->check = net_csum_udp_ipv4(udph, sizeof(udphdr_t) + sizeof(expected), src_ip, dst_ip);
+
+    rx_callback_called = 0;
+    last_rx_len = 0;
+    memset(last_rx_data, 0, sizeof(last_rx_data));
+
+    res = udp_rx(&nb, src_ip, dst_ip);
+    assert(res == 0);
+    assert(rx_callback_called == 1);
+    assert(last_rx_len == sizeof(expected));
+    assert(memcmp(last_rx_data, expected, sizeof(expected)) == 0);
+
+    printf("PASS: test_udp_len_smaller_than_payload\n");
 }
 
 // 8. Invalid UDP checksum
