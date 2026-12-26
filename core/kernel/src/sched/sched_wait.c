@@ -168,3 +168,57 @@ void sched_wakeup(bh_thread_t *thread) {
   }
 }
 
+void thread_wait_begin(thread_wait_kind_t kind, uint64_t key, uint32_t bits) {
+  bh_thread_t *thread = sched_current_thread();
+  thread->wait_kind = kind;
+  thread->wait_key = key;
+  thread->wait_bits = bits;
+  thread->wait_order = thread->process->waits++;
+}
+
+void thread_wait_cancel(void) { sched_current_thread()->wait_kind = THREAD_WAIT_NONE; }
+
+kstatus_t thread_wait_finish(uint64_t ticks) {
+  bh_thread_t *thread = sched_current_thread();
+  const uint64_t start = sched_local_rq()->total_ticks;
+  while (thread->wait_kind != THREAD_WAIT_NONE) {
+    const uint64_t passed = sched_local_rq()->total_ticks - start;
+    if (ticks != THREAD_WAIT_FOREVER && passed >= ticks) {
+      thread->wait_kind = THREAD_WAIT_NONE;
+      return K_ERR_TIMEOUT;
+    }
+    thread->wait_asleep = true;
+    if (ticks == THREAD_WAIT_FOREVER) {
+      sched_block();
+    } else {
+      sched_sleep(ticks - passed);
+    }
+    thread->wait_asleep = false;
+  }
+  return K_OK;
+}
+
+uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
+                     uint32_t bits, uint32_t max) {
+  uint32_t woken = 0U;
+  for (; woken < max; ++woken) {
+    bh_thread_t *first = NULL;
+    bh_thread_t *thread;
+    uint32_t cursor = 0U;
+    while ((thread = process_next_thread(process->process_id, &cursor)) != NULL) {
+      if (thread->wait_kind == kind && thread->wait_key == key &&
+          (thread->wait_bits & bits) != 0U &&
+          (!first || thread->wait_order < first->wait_order)) {
+        first = thread;
+      }
+    }
+    if (!first) {
+      break;
+    }
+    first->wait_kind = THREAD_WAIT_NONE;
+    if (first->wait_asleep) {
+      sched_wakeup(first);
+    }
+  }
+  return woken;
+}

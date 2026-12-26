@@ -93,15 +93,15 @@ The trap handling path unifies all hardware architectures into an isolated, capa
    - Each process owns an isolated `linux_process_state_t` attached to `bh_process_t->personality_data`.
    - FDs (`0`, `1`, `2`, and dynamic descriptors) are mapped directly to underlying Bharat-OS VFS capability handles or character devices.
 3. **Threading & TLS:**
-   - Thread creation via `SYS_CLONE` is planned. It returns `ENOSYS`. The kernel can start more threads in a native program, but `clone` also needs TLS, thread ID pointers and futex.
+   - Thread creation via `SYS_CLONE` is planned. It returns `ENOSYS`. The kernel can start more threads in a native program, but `clone` also has to continue the caller's code on another stack and needs thread ID pointers.
    - Thread-local storage (TLS) pointer initialization:
-     - `x86_64`: initialized via `arch_prctl(ARCH_SET_FS, addr)` (updates MSR `0xC0000100` or process thread state).
+     - `x86_64`: initialized via `arch_prctl(ARCH_SET_FS, addr)` (the FS base of the thread, kept by the scheduler).
      - `arm64`: initialized via `TPIDR_EL0` register write.
      - `arm32`: initialized via `CP15` register `c13` (User Read/Write Thread ID).
      - `riscv64` / `riscv32`: initialized via `tp` register (`x4`).
 4. **Futex Synchronization:**
    - User-space locks (e.g. `pthread_mutex`) perform atomic compare-and-swap in user space and trap to `SYS_FUTEX` only upon contention.
-   - Kernel hashes the user virtual address to a futex bucket and blocks the calling thread on a dedicated wait queue until `FUTEX_WAKE`.
+   - The kernel notes the address in the waiting thread, and `FUTEX_WAKE` finds it there. This works between the threads of one program.
 
 ---
 

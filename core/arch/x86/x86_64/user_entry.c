@@ -5,6 +5,7 @@
 #include "sched/sched.h"
 #include "mm/physmap.h"
 #include "arch/x86_segments.h"
+#include "arch/thread_pointer.h"
 
 #define X86_STRINGIFY_INNER(value) #value
 #define X86_STRINGIFY(value) X86_STRINGIFY_INNER(value)
@@ -105,3 +106,16 @@ void arch_enter_user(const arch_user_entry_t *entry) {
     );
     while (1) {}
 }
+
+#define X86_MSR_FS_BASE 0xC0000100U
+
+/* Programs cannot write the base themselves. They can clear it by loading FS, which harms
+ * nobody else: it is loaded again for the next thread that uses it. */
+bool arch_thread_pointer_load(uintptr_t value) {
+    if ((value >> 47) != 0U) return false; /* the CPU would fault on such an address */
+    __asm__ volatile("wrmsr" : : "a"((uint32_t)value), "d"((uint32_t)(value >> 32)),
+                     "c"(X86_MSR_FS_BASE));
+    return true;
+}
+
+uintptr_t arch_thread_pointer_save(uintptr_t loaded) { return loaded; }

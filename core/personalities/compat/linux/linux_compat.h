@@ -46,7 +46,6 @@ typedef struct linux_process_state {
     uint64_t robust_list_head;
     uint64_t clear_child_tid_ptr;
     uint64_t signal_mask;
-    uint64_t fs_base;
     uint64_t gs_base;
     char cwd[256];
 } linux_process_state_t;
