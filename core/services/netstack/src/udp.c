@@ -14,6 +14,10 @@ int udp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
     udphdr_t *udph = (udphdr_t *)netbuf_data(nb);
     uint16_t udp_len = bnet_ntohs(udph->len);
 
+    if (udp_len < sizeof(udphdr_t)) {
+        return -1; // Invalid UDP length (smaller than 8-byte header)
+    }
+
     if (netbuf_len(nb) < udp_len) {
         return -1; // Truncated UDP packet
     }
@@ -36,6 +40,11 @@ int udp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
 
     uint16_t src_port = bnet_ntohs(udph->source);
     uint16_t dst_port = bnet_ntohs(udph->dest);
+
+    // Trim any padding beyond udp_len so applications only receive declared payload
+    if (netbuf_len(nb) > udp_len) {
+        nb->tail -= (netbuf_len(nb) - udp_len);
+    }
 
     netbuf_pull(nb, sizeof(udphdr_t));
 

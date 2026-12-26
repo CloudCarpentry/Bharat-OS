@@ -168,7 +168,11 @@ void test_ipv4_loopback_still_selects_loopback_when_unconfigured() {
 
     netbuf_t nb;
     netbuf_init(&nb);
-    netbuf_put(&nb, 10);
+    udphdr_t *udph = (udphdr_t *)netbuf_put(&nb, sizeof(udphdr_t));
+    udph->source = bnet_htons(1234);
+    udph->dest = bnet_htons(5678);
+    udph->len = bnet_htons(sizeof(udphdr_t));
+    udph->check = 0;
     int res = ipv4_tx(&nb, loopback, IPPROTO_UDP);
     assert(res == 0); // Should succeed via loopback interface
     printf("test_ipv4_loopback_still_selects_loopback_when_unconfigured passed\n");
