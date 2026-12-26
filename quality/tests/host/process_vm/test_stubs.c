@@ -25,7 +25,7 @@ int32_t bharat_ipc_send(bharat_ipc_endpoint_t endpoint, const bharat_ipc_msg_hea
     return 0;
 }
 
-int32_t bharat_ipc_recv_envelope(bharat_ipc_endpoint_t endpoint, bharat_ipc_msg_header_t *header, void *payload, uint32_t max_payload_size, bh_ipc_receive_envelope_v1_t *envelope) {
+int32_t bharat_ipc_recv_envelope_ex(bharat_ipc_endpoint_t endpoint, bharat_ipc_msg_header_t *header, void *payload, uint32_t max_payload_size, uint64_t timeout_ticks, bh_ipc_receive_envelope_v1_t *envelope) {
     (void)endpoint; (void)header; (void)payload; (void)max_payload_size; (void)envelope;
     return -1;
 }

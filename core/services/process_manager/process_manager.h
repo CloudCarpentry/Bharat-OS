@@ -93,6 +93,7 @@ typedef struct {
     uint32_t memory_profile;
     uint32_t event_send_cap;
     uint32_t service_id;
+    bool kernel_reaped; /* only this record is left, for whoever asks how it ended */
 
 } bh_pm_process_v1_t;
 
@@ -134,6 +135,9 @@ bharat_status_t bh_pm_handle_wait_v1(const bh_pm_wait_request_v1_t *req, bh_pm_w
 bharat_status_t bh_pm_handle_reap_v1(const bh_pm_reap_request_v1_t *req, bh_pm_reap_response_v1_t *resp);
 
 // Async kernel notifier
+/* Finds the programs that have ended, also by a fault, and gives back what they held: memory,
+ * endpoints and capabilities. Their records stay until somebody reaps them. */
+void bh_pm_collect_ended(void);
 void bh_pm_notify_exit_v1(uint64_t kernel_process_id, int32_t exit_code, uint32_t exit_reason);
 
 #endif // PROCESS_MANAGER_H
