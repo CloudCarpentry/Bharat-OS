@@ -225,7 +225,7 @@ long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info) {
     if (!frame || !info) {
         return kstatus_to_native_sysret(K_ERR_INVALID_ARG);
     }
-    bh_syscall_ctx_t ctx = {0};
+    bh_syscall_ctx_t ctx = {.frame = frame};
     ctx.thread = sched_current_thread();
     if (ctx.thread) {
         ctx.process = ctx.thread->process;

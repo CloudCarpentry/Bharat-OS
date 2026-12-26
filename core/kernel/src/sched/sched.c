@@ -795,6 +795,23 @@ kstatus_t sched_set_thread_pointer(uintptr_t value) {
   return loaded ? K_OK : K_ERR_UNSUPPORTED;
 }
 
+kstatus_t sched_give_thread_pointer(bh_thread_t *thread, uintptr_t value) {
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  /* Only the CPU can say whether it takes the value */
+  const uintptr_t own = sched_thread_pointer();
+  const bool loaded = arch_thread_pointer_load(value);
+  if (loaded) {
+    thread->thread_pointer = value;
+    (void)arch_thread_pointer_load(own);
+  }
+  hal_irq_restore(irq_state);
+  return loaded ? K_OK : K_ERR_UNSUPPORTED;
+}
+
+uintptr_t sched_thread_pointer(void) {
+  return arch_thread_pointer_save(sched_current_thread()->thread_pointer);
+}
+
 static address_space_t *sched_space_of(const bh_thread_t *thread) {
   return thread && thread->process ? thread->process->addr_space : NULL;
 }

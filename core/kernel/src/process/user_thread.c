@@ -40,18 +40,32 @@ static kstatus_t request_check(const bh_process_t *process, const bh_thread_requ
     return bh_status_to_kstatus(usable);
 }
 
-/* Places the thread, which has never run, and lets it go. */
-static kstatus_t thread_release(bh_thread_t *thread, const bh_thread_request_t *req) {
+__attribute__((weak)) kstatus_t arch_user_entry_copy(arch_user_entry_t *out,
+                                                     address_space_t *aspace,
+                                                     const trap_frame_t *frame,
+                                                     uintptr_t user_sp) {
+    (void)out; (void)aspace; (void)frame; (void)user_sp;
+    return K_ERR_UNSUPPORTED;
+}
+
+bh_thread_t *user_thread_create(bh_process_t *process, const arch_user_entry_t *entry) {
+    if (__atomic_load_n(&process->ending, __ATOMIC_ACQUIRE)) return NULL;
+    bh_thread_t *thread = thread_create_detached_arg(process, user_thread_enter, entry);
+    if (!thread) return NULL;
     const bh_thread_t *creator = sched_current_thread();
     thread->priority = creator->base_priority;
     thread->base_priority = creator->base_priority;
     thread->affinity_mask = creator->affinity_mask;
-    if (req->cpus != 0U || req->priority != 0U) {
-        kstatus_t status = sched_place_thread(
-            thread, req->cpus != 0U ? req->cpus : creator->affinity_mask, req->priority);
-        if (status != K_OK) return status;
-    }
-    return sched_enqueue(thread, hal_cpu_get_id()) == 0 ? K_OK : K_ERR_NO_RESOURCES;
+    return thread;
+}
+
+kstatus_t user_thread_release(bh_thread_t *thread, uint32_t cpus, uint32_t priority) {
+    kstatus_t status = K_OK;
+    if (cpus != 0U || priority != 0U)
+        status = sched_place_thread(thread, cpus != 0U ? cpus : thread->affinity_mask, priority);
+    if (status == K_OK && sched_enqueue(thread, hal_cpu_get_id()) != 0) status = K_ERR_NO_RESOURCES;
+    if (status != K_OK) (void)thread_destroy(thread);
+    return status;
 }
 
 kstatus_t user_thread_start(bh_process_t *process, uintptr_t request, uintptr_t result) {
@@ -66,15 +80,15 @@ kstatus_t user_thread_start(bh_process_t *process, uintptr_t request, uintptr_t 
     status = arch_user_entry_prepare(&entry, process->addr_space, (uintptr_t)req.entry,
                                      (uintptr_t)req.stack_top, (uintptr_t)req.argument);
     if (status != K_OK) return status;
-    bh_thread_t *thread = thread_create_detached_arg(process, user_thread_enter, &entry);
+    bh_thread_t *thread = user_thread_create(process, &entry);
     if (!thread) return K_ERR_NO_RESOURCES;
 
     const bh_thread_result_t created = {.version = BH_THREAD_ABI_VERSION,
         .struct_size = sizeof(created), .thread_id = thread->thread_id};
     /* The caller knows the thread before it can run */
     status = bh_status_to_kstatus(bh_copy_to_user((void *)result, &created, sizeof(created)));
-    if (status == K_OK) status = thread_release(thread, &req);
-    if (status != K_OK) (void)thread_destroy(thread);
+    if (status == K_OK) return user_thread_release(thread, req.cpus, req.priority);
+    (void)thread_destroy(thread);
     return status;
 }
 

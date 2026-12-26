@@ -32,12 +32,18 @@ if(LINUX_CPU STREQUAL "RISCV-64")
     endif()
 endif()
 
+set(LINUX_HELLO_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/main.c)
+if(LINUX_CPU STREQUAL "X86-64") # the only one with arch_user_entry_copy() for clone()
+    list(APPEND LINUX_HELLO_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/threads.c)
+    list(APPEND LINUX_CC_FLAGS -pthread -DLINUX_HELLO_THREADS)
+endif()
+
 set(LINUX_HELLO ${CMAKE_CURRENT_BINARY_DIR}/linux_hello)
 add_custom_command(
     OUTPUT ${LINUX_HELLO}
     COMMAND ${BHARAT_LINUX_PROGRAM_CC} ${LINUX_CC_FLAGS} -O2 -Wall -Wextra -Werror -s
-            ${CMAKE_CURRENT_SOURCE_DIR}/main.c -o ${LINUX_HELLO}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/main.c
+            ${LINUX_HELLO_SOURCES} -o ${LINUX_HELLO}
+    DEPENDS ${LINUX_HELLO_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/threads.h
     COMMENT "Building the Linux program linux_hello"
     VERBATIM)
 add_custom_target(linux_hello_program ALL DEPENDS ${LINUX_HELLO})

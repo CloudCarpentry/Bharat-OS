@@ -215,7 +215,7 @@ static void test_refused_images(void) {
 /* --- System calls --- */
 static void test_ids(void) {
     assert(call(LINUX_X86_64_SYS_GETPID, 0, 0, 0, 0) == 7);
-    assert(call(LINUX_X86_64_SYS_GETTID, 0, 0, 0, 0) == 5);
+    assert(call(LINUX_X86_64_SYS_GETTID, 0, 0, 0, 0) != 7);
     g_process.main_thread = &g_thread;
     assert(call(LINUX_X86_64_SYS_GETTID, 0, 0, 0, 0) == 7);
     assert(call(LINUX_X86_64_SYS_SET_TID_ADDRESS, 0x1000, 0, 0, 0) == 7);

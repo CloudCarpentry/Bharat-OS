@@ -35,7 +35,10 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | `getpid` / `gettid` | 39 / 186 | `BH_SYS_CLASS_PROCESS` | Scheduler | The first thread has the number of the program |
 | `fork` / `vfork` | 57 / 58 | `BH_SYS_CLASS_PROCESS` | Process Manager | Not supported (`ENOSYS`): the kernel cannot copy a program |
 | `execve` | 59 | `BH_SYS_CLASS_PROCESS` | Process Manager | Not supported (`ENOSYS`): there are no files to start a program from |
-| `clone` | 56 | `BH_SYS_CLASS_PROCESS` | Process/Thread | Not supported (`ENOSYS`): native programs can have several threads, Linux programs cannot yet |
+| `clone` | 56 | `BH_SYS_CLASS_PROCESS` | Process/Thread | Threads only, on x86_64. Other requests get `ENOSYS` |
+| `exit` / `exit_group` | 60 / 231 | `BH_SYS_CLASS_PROCESS` | Process/Thread | End one thread, or the program with all its threads |
+| `sched_yield` / `sched_getaffinity` | 24 / 204 | `BH_SYS_CLASS_PROCESS` | Scheduler | The CPUs that are on, for the calling thread and the program only |
+| `nanosleep` / `clock_nanosleep` | 35 / 230 | `BH_SYS_CLASS_PROCESS` | Scheduler | A length of time, or a point on `CLOCK_MONOTONIC` |
 | `fcntl` | 72 | `BH_SYS_CLASS_IO` | FD Table | Handles `F_DUPFD`, `F_GETFD`, `F_SETFD`, `F_GETFL`, `F_SETFL` |
 | `getcwd` / `chdir` | 79 / 80 | `BH_SYS_CLASS_IO` | VFS Path Resolver | Maintains per-process current working directory string |
 | `access` / `faccessat` | 21 / 269 | `BH_SYS_CLASS_IO` | VFS / Capabilities | Verifies capability read/write/exec rights on target path |
@@ -45,7 +48,7 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | `epoll_create` / `epoll_create1` | 213 / 291 | `BH_SYS_CLASS_IO` | Epoll Demuxer | Creates epoll instance with wait list table |
 | `epoll_ctl` / `epoll_wait` / `pwait` | 233 / 232 / 281 | `BH_SYS_CLASS_IO` | Epoll Demuxer | Registers descriptors (ADD/MOD/DEL), queries multi-source readiness |
 | `timerfd_create` / `settime` / `gettime` | 283 / 286 / 287 | `BH_SYS_CLASS_IO` | HAL Monotonic Timer | Armed periodic/one-shot timer expiration tick accumulator |
-| `futex` | 202 | `BH_SYS_CLASS_IPC` | Waits of the scheduler | Wait and wake, also with a bit set, between the threads of one program |
+| `futex` | 202 | `BH_SYS_CLASS_IPC` | Waits of the scheduler | Wait, wake and requeue between the threads of one program. No timeout at a time of day, no priority inheritance |
 
 ## Contract
 - Linux personality uses `normalize_syscall_return` to map `kstatus_t` to `-errno`.
