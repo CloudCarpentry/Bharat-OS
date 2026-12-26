@@ -1450,3 +1450,11 @@ if(BHARAT_IPC_TRANSFER_SANITIZERS)
     target_link_options(test_ipc_transfer_lifetime PRIVATE
         -fsanitize=address,undefined)
 endif()
+
+add_executable(test_slab_stock mm/test_slab_stock.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/slab.c)
+target_include_directories(test_slab_stock PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_SOURCE_DIR}/core/hal/include)
+target_compile_options(test_slab_stock PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+target_link_options(test_slab_stock PRIVATE -Wl,--gc-sections)
+target_link_libraries(test_slab_stock PRIVATE pthread)
+add_test(NAME host_test_slab_stock COMMAND test_slab_stock)
+set_tests_properties(host_test_slab_stock PROPERTIES LABELS "pmm")
