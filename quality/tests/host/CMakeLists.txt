@@ -816,6 +816,29 @@ target_compile_options(test_vehicle_sensor_time PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_vehicle_sensor_time COMMAND test_vehicle_sensor_time)
 set_tests_properties(host_test_vehicle_sensor_time PROPERTIES LABELS "can;sensor;time;vehicle")
 
+add_executable(test_can_service_runtime
+    test_can_service_runtime.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/candiag/diag_service.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+)
+target_include_directories(test_can_service_runtime PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/can
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/services/common/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_can_service_runtime PRIVATE BHARAT_CAN_NO_MAIN=1 BHARAT_CAN_TEST_RUNTIME=1)
+target_compile_options(test_can_service_runtime PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_can_service_runtime COMMAND test_can_service_runtime)
+set_tests_properties(host_test_can_service_runtime PROPERTIES LABELS "can;vehicle;runtime")
+
 add_executable(host_test_libmsg_crc
     test_libmsg_crc.c
     ${CMAKE_SOURCE_DIR}/core/lib/msg/crc.c
