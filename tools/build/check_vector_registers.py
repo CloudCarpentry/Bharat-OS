@@ -17,6 +17,12 @@ ALLOWED = {
     "x86_64": {"arch_context_switch"},
     "arm64": {"arm64_fp_state_save", "arm64_fp_state_restore"},
 }
+# 16-bit and 32-bit code from the start of a CPU. llvm-objdump reads it as 64-bit code, so the
+# bytes of an address in it can look like any instruction.
+NOT_64_BIT = {
+    "x86_64": {"_start", ".fill_pdt", "_secondary_trampoline"},
+    "arm64": set(),
+}
 REGISTERS = {
     "x86_64": re.compile(r"%(?:[xyz]?mm\d+|st\b|k[0-7]\b)"),
     "arm64": re.compile(r"(?<![\w.#])(?:[bhsdqvz](?:3[01]|[12]?\d))(?!\w)"),
@@ -29,7 +35,7 @@ INSTRUCTION = re.compile(r"^\s*[0-9a-f]+:\s+(\S+)(?:\s+(.*))?$")
 
 def find_uses(listing: str, arch: str) -> tuple[int, dict[str, str]]:
     """Return the number of instructions, and the first offending one of each function."""
-    registers, allowed = REGISTERS[arch], ALLOWED[arch]
+    registers, allowed = REGISTERS[arch], ALLOWED[arch] | NOT_64_BIT[arch]
     count, function, uses = 0, "?", {}
     for line in listing.splitlines():
         if match := FUNCTION.match(line):
