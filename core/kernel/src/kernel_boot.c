@@ -439,9 +439,6 @@ extern void kernel_run_boot_tests(void);
 extern void hello_world_app(void);
 extern void kernel_tester_app(void);
 extern void bharat_demo_app_legacy(void);
-#if BHARAT_ENABLE_FBUI
-extern void bharat_demo_app(void);
-#endif
 
 extern int boot_video_map(const boot_info_t *boot);
 
@@ -521,11 +518,6 @@ static void runtime_enter_normal(const boot_info_t *boot) {
     boot_selftest_run_stage(BOOT_TEST_STAGE_RUNTIME, &report);
     KPRINT("  [BOOT] Runtime initialization complete\n");
     boot_events_publish(BH_BOOT_STAGE_USERSPACE, 100, BHARAT_STATUS_OK, "LAUNCHING USERSPACE");
-
-#if BHARAT_BOOT_GUI && BHARAT_ENABLE_FBUI
-    KPRINT("  [BOOT] Transitioning to Graphical System Dashboard...\n");
-    bharat_demo_app();
-#endif
 
     KPRINT("  [BOOT] Spawning first system service (sysmgr)...\n");
     kernel_start_init_service();
@@ -635,9 +627,6 @@ static void runtime_enter_legacy_bringup(const boot_info_t *boot) {
     hello_world_app();
     kernel_tester_app();
     bharat_demo_app_legacy();
-#if BHARAT_ENABLE_FBUI
-    bharat_demo_app();
-#endif
 
     while (1) {
       // Background AI
