@@ -1497,6 +1497,33 @@ target_compile_options(test_net_dhcp_dns PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_net_dhcp_dns COMMAND test_net_dhcp_dns)
 set_tests_properties(host_test_net_dhcp_dns PROPERTIES LABELS "netstack;network;dhcp;dns")
 
+add_executable(test_netstack_dhcp_dns_tcp
+    test_netstack_dhcp_dns_tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_services.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dhcp_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dns_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/netif.c
+)
+target_include_directories(test_netstack_dhcp_dns_tcp PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/net/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_dhcp_dns_tcp PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_dhcp_dns_tcp PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_dhcp_dns_tcp COMMAND test_netstack_dhcp_dns_tcp)
+set_tests_properties(host_test_netstack_dhcp_dns_tcp PROPERTIES LABELS "netstack;network;dhcp;dns;tcp")
+
 add_subdirectory(ipc)
 
 # SPDX-License-Identifier: MIT

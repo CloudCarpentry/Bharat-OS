@@ -20,6 +20,8 @@
 
 
 
+/* What fstat() writes, from <asm/stat.h>. x86_64 has its own order. */
+#if defined(__x86_64__)
 struct linux_stat {
     uint64_t st_dev;
     uint64_t st_ino;
@@ -40,6 +42,31 @@ struct linux_stat {
     uint64_t st_ctime_nsec;
     int64_t  __unused[3];
 };
+_Static_assert(sizeof(struct linux_stat) == 144U, "Linux x86_64 struct stat");
+#else
+struct linux_stat {
+    uint64_t st_dev;
+    uint64_t st_ino;
+    uint32_t st_mode;
+    uint32_t st_nlink;
+    uint32_t st_uid;
+    uint32_t st_gid;
+    uint64_t st_rdev;
+    uint64_t __pad1;
+    int64_t  st_size;
+    int32_t  st_blksize;
+    int32_t  __pad2;
+    int64_t  st_blocks;
+    int64_t  st_atime;
+    uint64_t st_atime_nsec;
+    int64_t  st_mtime;
+    uint64_t st_mtime_nsec;
+    int64_t  st_ctime;
+    uint64_t st_ctime_nsec;
+    uint32_t __unused[2];
+};
+_Static_assert(sizeof(struct linux_stat) == 128U, "Linux generic struct stat");
+#endif
 
 struct linux_pollfd {
     int fd;

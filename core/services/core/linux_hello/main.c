@@ -9,7 +9,7 @@
 
 #define SMALL_COUNT 1000
 #define LARGE_BYTES (4U * 1024U * 1024U) /* malloc() asks the kernel for a mapping */
-#define AVX_TURNS 20000000UL
+#define TURNS 20000000UL
 #define DEEP_BYTES (1024U * 1024U)       /* more stack than a program is given at first */
 
 static int compare(const void *a, const void *b) {
@@ -50,12 +50,18 @@ static int deep_stack(void) {
 
 /* Other programs run on this CPU in between, with other values in the same registers. The
  * kernel has to give the registers back as they were. */
-__attribute__((target("avx"))) static int avx_kept(unsigned long long mark) {
-    const unsigned long long pattern[4] = {
-        mark, 0xFEDCBA9876543210ULL, 0x5555AAAA5555AAAAULL, 0xC3C33C3CC3C33C3CULL};
+#define FIRST_PATTERN(mark) {(mark), 0xFEDCBA9876543210ULL, 0x5555AAAA5555AAAAULL, 0xC3C33C3CC3C33C3CULL}
+
+#if defined(__x86_64__)
+#define REGISTERS "AVX"
+
+static int has_registers(void) { return __builtin_cpu_supports("avx"); }
+
+__attribute__((target("avx"))) static int registers_kept(unsigned long long mark) {
+    const unsigned long long pattern[4] = FIRST_PATTERN(mark);
     unsigned long long first[4];
     unsigned long long last[4];
-    unsigned long turns = AVX_TURNS;
+    unsigned long turns = TURNS;
     __asm__ volatile(
         "vmovdqu %[pattern], %%ymm0\n\t"
         "vmovdqu %[pattern], %%ymm15\n"
@@ -70,25 +76,78 @@ __attribute__((target("avx"))) static int avx_kept(unsigned long long mark) {
         : "xmm0", "xmm15", "cc");
     return memcmp(first, pattern, sizeof(pattern)) == 0 && memcmp(last, pattern, sizeof(pattern)) == 0;
 }
+#elif defined(__aarch64__)
+#define REGISTERS "SIMD"
 
+static int has_registers(void) { return 1; }
+
+static int registers_kept(unsigned long long mark) {
+    const unsigned long long pattern[4] = FIRST_PATTERN(mark);
+    unsigned long long values[4];
+    unsigned long turns = TURNS;
+    __asm__ volatile(
+        "ldp q0, q31, [%[pattern]]\n"
+        "1:\n\t"
+        "subs %[turns], %[turns], #1\n\t"
+        "b.ne 1b\n\t"
+        "stp q0, q31, [%[values]]"
+        : [turns] "+r"(turns)
+        : [pattern] "r"(pattern), [values] "r"(values)
+        : "v0", "v31", "cc", "memory");
+    return memcmp(values, pattern, sizeof(pattern)) == 0;
+}
+#elif defined(__riscv) && __riscv_xlen == 64
+#define REGISTERS "FPU"
+
+static int has_registers(void) { return 1; }
+
+static int registers_kept(unsigned long long mark) {
+    const unsigned long long pattern[4] = FIRST_PATTERN(mark);
+    unsigned long long values[4];
+    unsigned long turns = TURNS;
+    __asm__ volatile(
+        "fld ft0, 0(%[pattern])\n\t"
+        "fld fs0, 8(%[pattern])\n\t"
+        "fld fa7, 16(%[pattern])\n\t"
+        "fld ft11, 24(%[pattern])\n"
+        "1:\n\t"
+        "addi %[turns], %[turns], -1\n\t"
+        "bnez %[turns], 1b\n\t"
+        "fsd ft0, 0(%[values])\n\t"
+        "fsd fs0, 8(%[values])\n\t"
+        "fsd fa7, 16(%[values])\n\t"
+        "fsd ft11, 24(%[values])"
+        : [turns] "+r"(turns)
+        : [pattern] "r"(pattern), [values] "r"(values)
+        : "ft0", "fs0", "fa7", "ft11", "memory");
+    return memcmp(values, pattern, sizeof(pattern)) == 0;
+}
+#endif
+
+static void print_result(const char *name, int arguments, const char *more) {
+    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, " REGISTERS " %s%s\n", name, arguments,
+           0.125, has_registers() ? "kept" : "not available", more);
+}
+
+#ifdef LINUX_HELLO_THREADS
 static const char *g_name;
 static int g_arguments;
-static int g_has_avx;
 
 /* Runs in another thread, after the first one has ended. exit() ends the one that waits too. */
 static void *report(void *argument) {
     (void)argument;
-    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, AVX %s, threads\n", g_name, g_arguments,
-           0.125, g_has_avx ? "kept" : "not available");
+    print_result(g_name, g_arguments, ", threads");
     exit(0);
 }
+#endif
 
 int main(int argc, char **argv) {
-    const int has_avx = __builtin_cpu_supports("avx");
-    if (!sorted_numbers() || !large_memory() || !deep_stack() || (has_avx && !avx_kept((unsigned long long)getpid()))) {
+    if (!sorted_numbers() || !large_memory() || !deep_stack() ||
+        (has_registers() && !registers_kept((unsigned long long)getpid()))) {
         printf("LINUX_PROGRAM: %s FAILED\n", argv[0]);
         return 1;
     }
+#ifdef LINUX_HELLO_THREADS
     const char *failed = threads_failed_step();
     if (failed) {
         printf("LINUX_PROGRAM: %s FAILED: %s\n", argv[0], failed);
@@ -96,6 +155,9 @@ int main(int argc, char **argv) {
     }
     g_name = argv[0];
     g_arguments = argc;
-    g_has_avx = has_avx;
     return threads_end_from_another(report);
+#else
+    print_result(argv[0], argc, "");
+    return 0;
+#endif
 }

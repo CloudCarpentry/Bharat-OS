@@ -23,9 +23,12 @@ def _starts_desktop(raw_target: dict) -> bool:
     return raw_target.get("device_profile") in DESKTOP_PROFILES and _is_on(raw_target, "BHARAT_BOOT_GUI")
 
 
+LINUX_PROGRAM_ARCHS = ("x86_64", "arm64", "riscv64")
+
+
 def _runs_linux_program(raw_target: dict) -> bool:
     """Whether the kernel has the Linux layer for its programs."""
-    return raw_target.get("arch") == "x86_64" and _is_on(raw_target, "BHARAT_ENABLE_COMPAT_LINUX")
+    return raw_target.get("arch") in LINUX_PROGRAM_ARCHS and _is_on(raw_target, "BHARAT_ENABLE_COMPAT_LINUX")
 
 
 def resolve_service_graph(target, repo_root: Path):

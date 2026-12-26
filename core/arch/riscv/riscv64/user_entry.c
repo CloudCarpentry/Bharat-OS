@@ -63,6 +63,10 @@ void arch_enter_user(const arch_user_entry_t *entry) {
         "csrw sepc, %1\n\t"
         "mv sp, %2\n\t"
         "mv a0, %3\n\t"
+        /* The program must not see what the kernel left in the registers */
+        ".irp r,ra,gp,tp,t0,t1,t2,s0,s1,a1,a2,a3,a4,a5,a6,a7,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6\n\t"
+        "mv \\r, zero\n\t"
+        ".endr\n\t"
         "sret\n\t"
         :
         : "r"(sstatus), "r"(entry->entry_pc), "r"(entry->user_sp), "r"(entry->arg0)
