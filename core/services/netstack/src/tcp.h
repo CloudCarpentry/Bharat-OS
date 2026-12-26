@@ -104,10 +104,30 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
                  uint32_t dst_ip, uint16_t dst_port,
                  uint32_t seq, uint32_t ack, uint8_t has_ack);
 
+/* Retransmission & timer defaults (monotonic milliseconds) */
+#define TCP_INITIAL_RTO_MS    200u
+#define TCP_MAX_RTO_MS        4000u
+#define TCP_MAX_RETRIES       5u
+#define TCP_RETX_MAX_PAYLOAD  1460u
+#define TCP_RETX_POOL_SIZE    32u
+#define TCP_TIME_WAIT_MS      2000u
+
+/* Controllable monotonic millisecond clock callback for timers and tests */
+typedef uint64_t (*tcp_clock_fn_t)(void *ctx);
+
 /* State inspection & test configuration */
 tcp_state_t tcp_get_state(int sock_id);
 const char *tcp_state_name(tcp_state_t state);
 void tcp_set_isn_seed(uint32_t seed);
 void tcp_set_output_hook(tcp_output_hook_t hook, void *ctx);
+
+/* Retransmission timer & controllable clock API */
+void tcp_set_clock(tcp_clock_fn_t clock_fn, void *ctx);
+int tcp_set_retx_config(int sock_id, uint32_t initial_rto_ms, uint8_t max_retries);
+int tcp_timer_tick(void);
+int tcp_timer_poll(uint64_t now_ms);
+uint32_t tcp_retx_queue_count(int sock_id);
+void tcp_retx_clear_socket(int sock_id);
+void tcp_retx_reset_all(void);
 
 #endif // NETSTACK_TCP_H
