@@ -53,11 +53,11 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
 
 | Profile | Target YAML | Display Hardware | Primary Resolution |
 |---|---|---|---|
-| **Desktop x86_64** | `delivery/targets/qemu/x86_64_desktop_gui.yaml` | Standard VGA / VirtIO-GPU | 1024x768x32 |
-| **Desktop ARM64** | `delivery/targets/qemu/arm64_desktop_gui.yaml` | VirtIO-GPU MMIO / PL111 | 1024x768x32 |
-| **Desktop RISC-V 64** | `delivery/targets/qemu/riscv64_desktop_gui.yaml` | VirtIO-GPU PCI | 1024x768x32 |
-| **Mobile ARM64** | `delivery/targets/qemu/arm64_mobile_gui.yaml` | VirtIO-GPU Touchscreen | 720x1280x32 (Portrait) |
-| **Mobile RISC-V 64** | `delivery/targets/qemu/riscv64_mobile_gui.yaml` | VirtIO-GPU Touchscreen | 720x1280x32 (Portrait) |
+| **Desktop x86_64** | `delivery/targets/qemu/x86_64_desktop_gui.yaml` | Standard VGA | 1024x768x32 |
+| **Desktop ARM64** | `delivery/targets/qemu/arm64_desktop_gui.yaml` | bochs-display | 1024x768x32 |
+| **Desktop RISC-V 64** | `delivery/targets/qemu/riscv64_desktop_gui.yaml` | bochs-display | 1024x768x32 |
+| **Mobile ARM64** | `delivery/targets/qemu/arm64_mobile_gui.yaml` | bochs-display, virtio tablet | 1024x768x32 |
+| **Mobile RISC-V 64** | `delivery/targets/qemu/riscv64_mobile_gui.yaml` | bochs-display, virtio tablet | 1024x768x32 |
 | **Edge / Instrument Cluster** | `delivery/targets/qemu/arm32_edge_gui.yaml` | SimpleFB / LCD Controller | 800x480x16 |
 
 ## Verification & Smoke Testing Procedure
@@ -85,7 +85,7 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    ```bash
    python3 tools/agents/verify.py --gui-smoke
    # Pixels of one target, from the real QEMU display
-   python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/x86_64_desktop_gui.yaml
+   python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/x86_64_desktop_gui.yaml
    ```
 
 5. **Expected Visual Runtime Markers**:
@@ -93,7 +93,8 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    - `INIT: SCREEN_GIVEN_TO_BROKER` (the kernel gave the screen away, and `display_broker` has it, ADR-041)
    - `[gui] display-ready` and `[gui] first-frame-presented` (the broker copied the first picture to the screen)
    - `UI_NATIVE: HOME_VISIBLE` (the shell shows Home)
+   - `INPUT: POINTER_READY`, `INPUT: KEYBOARD_READY` and `INIT: INPUT_GIVEN_TO_SERVICE` (`input_service` runs the devices, ADR-042)
 
    The list is `desktop_shown` in `quality/contracts/boot/headless_boot_contract.yaml`.
 
-   No marker currently proves that `inputmgr` is ready or that the GUI accepts input. Report interactivity as `NOT RUN` unless you tested it.
+   These markers prove that the devices answer, not that the shell reacts. Only `--input` of the smoke test proves that. There is no driver for virtio-gpu: a target with it alone has no screen.

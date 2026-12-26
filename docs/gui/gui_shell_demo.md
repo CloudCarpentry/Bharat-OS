@@ -26,8 +26,17 @@ of it runs in the kernel. The guest program `experience/apps/gui_showcase` and t
 ```
 
 In QEMU the program `gui_showcase` draws the shell through the display broker, and the kernel draws nothing, see
-[ADR-041](../adr/ADR-041-user-space-screen-ownership.md). Mouse and keyboard do not reach the guest shell yet, so it
-stays on Home there. The simulator has both.
+[ADR-041](../adr/ADR-041-user-space-screen-ownership.md). Mouse and keyboard come from `input_service`, see
+[ADR-042](../adr/ADR-042-user-space-input-devices.md).
+
+| Input | What it does |
+|---|---|
+| Mouse or touch | Moves the pointer, opens a tile or a menu entry, drags a long screen |
+| Tab, Shift+Tab, arrow keys | Moves the focus |
+| Enter, Space | Opens what has the focus |
+| Escape, Backspace | Goes back |
+
+The mouse wheel works in the simulator only.
 
 ## Screens
 
