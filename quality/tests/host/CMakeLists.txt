@@ -580,6 +580,23 @@ target_compile_options(test_storage_integrity_e5s1 PRIVATE -UNDEBUG -Wall -Wextr
 add_test(NAME host_test_storage_integrity_e5s1 COMMAND test_storage_integrity_e5s1)
 set_tests_properties(host_test_storage_integrity_e5s1 PROPERTIES LABELS "storage;persistent;security")
 
+add_executable(test_filesystem_service
+    test_filesystem_service.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/main.c
+)
+target_include_directories(test_filesystem_service PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_filesystem_service PRIVATE BHARAT_FS_NO_MAIN=1)
+target_compile_options(test_filesystem_service PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_filesystem_service COMMAND test_filesystem_service)
+set_tests_properties(host_test_filesystem_service PROPERTIES LABELS "storage;filesystem;security")
+
 add_executable(test_virtio_blk
     test_virtio_blk.c
     ${CMAKE_SOURCE_DIR}/core/drivers/block/virtio_blk/virtio_blk.c

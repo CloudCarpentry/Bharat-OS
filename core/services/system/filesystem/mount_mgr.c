@@ -59,8 +59,10 @@ int vfs_mount_fs(const char* target_path, vfs_node_t* fs_root, capability_t* cal
 }
 
 int vfs_mount(const char* target_path, vfs_node_t* fs_root) {
-    capability_t dummy_cap = {0};
-    return vfs_mount_fs(target_path, fs_root, &dummy_cap);
+    (void)target_path;
+    (void)fs_root;
+    /* Legacy no-capability entrypoint denied by default; use vfs_mount_fs(). */
+    return -4;
 }
 
 vfs_node_t* vfs_resolve_mount_path(const char* path, capability_t* caller_cap) {

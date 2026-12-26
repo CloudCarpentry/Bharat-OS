@@ -195,14 +195,10 @@ int fsd_open_file(const char* path, int flags, capability_t* caller_cap, int* ou
 }
 
 int vfs_open(const char* path, int flags) {
-    capability_t dummy_cap = {0};
-    dummy_cap.rights_mask = 3;
-    vfs_node_t *node = vfs_resolve_mount_path(path, &dummy_cap);
-    if (node) dummy_cap.target_object_id = node->object_id;
-    int fd = -1;
-    int err = fsd_open_file(path, flags, &dummy_cap, &fd);
-    if (err == 0) return fd;
-    return err;
+    (void)path;
+    (void)flags;
+    /* Legacy no-capability entrypoint denied by default; use fsd_open_file(). */
+    return -4;
 }
 
 int fsd_read_file(int fd, void* buffer, size_t size, capability_t* caller_cap) {
@@ -219,9 +215,11 @@ int fsd_read_file(int fd, void* buffer, size_t size, capability_t* caller_cap) {
 }
 
 int vfs_read(int fd, void* buffer, size_t size) {
-    capability_t dummy_cap = {0};
-    if (fd >= 0 && fd < VFS_MAX_OPEN_FILES) dummy_cap = get_proc_fd_table(NULL)->files[fd].handle_cap;
-    return fsd_read_file(fd, buffer, size, &dummy_cap);
+    (void)fd;
+    (void)buffer;
+    (void)size;
+    /* Legacy no-capability entrypoint denied by default; use fsd_read_file(). */
+    return -4;
 }
 
 int fsd_write_file(int fd, const void* buffer, size_t size, capability_t* caller_cap) {
@@ -238,9 +236,11 @@ int fsd_write_file(int fd, const void* buffer, size_t size, capability_t* caller
 }
 
 int vfs_write(int fd, const void* buffer, size_t size) {
-    capability_t dummy_cap = {0};
-    if (fd >= 0 && fd < VFS_MAX_OPEN_FILES) dummy_cap = get_proc_fd_table(NULL)->files[fd].handle_cap;
-    return fsd_write_file(fd, buffer, size, &dummy_cap);
+    (void)fd;
+    (void)buffer;
+    (void)size;
+    /* Legacy no-capability entrypoint denied by default; use fsd_write_file(). */
+    return -4;
 }
 
 int fsd_close_file(int fd, capability_t* caller_cap) {
@@ -261,9 +261,9 @@ int fsd_close_file(int fd, capability_t* caller_cap) {
 }
 
 int vfs_close(int fd) {
-    capability_t dummy_cap = {0};
-    if (fd >= 0 && fd < VFS_MAX_OPEN_FILES) dummy_cap = get_proc_fd_table(NULL)->files[fd].handle_cap;
-    return fsd_close_file(fd, &dummy_cap);
+    (void)fd;
+    /* Legacy no-capability entrypoint denied by default; use fsd_close_file(). */
+    return -4;
 }
 
 #ifdef TESTING
@@ -303,9 +303,11 @@ int64_t fsd_lseek_file(int fd, int64_t offset, int whence, capability_t* caller_
 }
 
 int64_t vfs_lseek(int fd, int64_t offset, int whence) {
-    capability_t dummy_cap = {0};
-    if (fd >= 0 && fd < VFS_MAX_OPEN_FILES) dummy_cap = get_proc_fd_table(NULL)->files[fd].handle_cap;
-    return fsd_lseek_file(fd, offset, whence, &dummy_cap);
+    (void)fd;
+    (void)offset;
+    (void)whence;
+    /* Legacy no-capability entrypoint denied by default; use fsd_lseek_file(). */
+    return -4;
 }
 
 int fsd_fstat_file(int fd, void* stat_buf, capability_t* caller_cap) {
@@ -322,9 +324,10 @@ int fsd_fstat_file(int fd, void* stat_buf, capability_t* caller_cap) {
 }
 
 int vfs_fstat(int fd, void* stat_buf) {
-    capability_t dummy_cap = {0};
-    if (fd >= 0 && fd < VFS_MAX_OPEN_FILES) dummy_cap = get_proc_fd_table(NULL)->files[fd].handle_cap;
-    return fsd_fstat_file(fd, stat_buf, &dummy_cap);
+    (void)fd;
+    (void)stat_buf;
+    /* Legacy no-capability entrypoint denied by default; use fsd_fstat_file(). */
+    return -4;
 }
 
 void split_path(const char* full_path, char* parent_path, char* leaf_name, size_t max_len);
