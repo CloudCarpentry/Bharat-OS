@@ -328,26 +328,40 @@ void init_check_threads(uint32_t namesvc_cap) {
 
 #if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)
 #define LINUX_ROUNDS 4U
+#define LINUX_PROGRAMS_AT_ONCE 2U /* on one CPU, so that it switches between them */
 
-static const char *run_linux_program(uint32_t authority, const bh_bootstrap_module_result_t *image,
-                                     uint32_t cpu, uint32_t kind, uint32_t round) {
+static const char *start_linux_program(uint32_t authority,
+                                       const bh_bootstrap_module_result_t *image, uint32_t cpu,
+                                       uint32_t kind, uint32_t number,
+                                       bh_process_image_result_t *program) {
     bh_process_image_request_t request = {
         .image_address = image->image_address, .image_size = image->image_size,
         .version = BH_BOOTSTRAP_SERVICE_ABI, .priority = BH_PROCESS_PRIORITY_TASK,
         .name = "linux_hello_0"};
-    request.name[sizeof("linux_hello_0") - 2U] = (char)('0' + round);
-    bh_process_image_result_t program = {0};
-    uint32_t tick = 0;
+    request.name[sizeof("linux_hello_0") - 2U] = (char)('0' + number);
     EXPECT("LINUX_CREATE", invoke_process(authority, BH_BOOTSTRAP_OP_CREATE_IMAGE |
                                           BH_BOOTSTRAP_ON_CPU(cpu) | kind,
-                                          (uintptr_t)&request, &program) == 0);
+                                          (uintptr_t)&request, program) == 0);
     EXPECT("LINUX_START",
-           invoke_process(program.process_cap, BH_PROCESS_OP_START, 0U, NULL) == 0);
-    while (invoke_process(program.process_cap, BH_PROCESS_OP_REAP, 0U, NULL) != 0) {
-        EXPECT("LINUX_END", ++tick < END_TICKS);
-        sleep_ticks(1U);
-    }
+           invoke_process(program->process_cap, BH_PROCESS_OP_START, 0U, NULL) == 0);
     return NULL;
+}
+
+static const char *run_linux_programs(uint32_t authority, const bh_bootstrap_module_result_t *image,
+                                      uint32_t cpu, uint32_t round) {
+    bh_process_image_result_t programs[LINUX_PROGRAMS_AT_ONCE] = {0};
+    const char *failed = NULL;
+    uint32_t tick = 0;
+    for (uint32_t i = 0; i < LINUX_PROGRAMS_AT_ONCE && !failed; ++i)
+        failed = start_linux_program(authority, image, cpu, BH_BOOTSTRAP_LINUX_PROGRAM,
+                                     round * LINUX_PROGRAMS_AT_ONCE + i, &programs[i]);
+    for (uint32_t i = 0; i < LINUX_PROGRAMS_AT_ONCE && !failed; ++i) {
+        while (invoke_process(programs[i].process_cap, BH_PROCESS_OP_REAP, 0U, NULL) != 0) {
+            EXPECT("LINUX_END", ++tick < END_TICKS);
+            sleep_ticks(1U);
+        }
+    }
+    return failed;
 }
 
 void init_check_linux_program(void) {
@@ -359,12 +373,12 @@ void init_check_linux_program(void) {
     const char *failed = invoke_process(authority, BH_BOOTSTRAP_OP_GET_MODULE,
                                         (uintptr_t)&request, &image) == 0 ? NULL : "LINUX_MODULE";
     /* A personality that does not exist */
-    if (!failed && run_linux_program(authority, &image, 0U, 31U << BH_BOOTSTRAP_PERSONALITY_SHIFT,
-                                     0U) == NULL) failed = "LINUX_UNKNOWN_KIND";
+    bh_process_image_result_t unknown = {0};
+    if (!failed && start_linux_program(authority, &image, 0U, 31U << BH_BOOTSTRAP_PERSONALITY_SHIFT,
+                                       0U, &unknown) == NULL) failed = "LINUX_UNKNOWN_KIND";
     for (uint32_t round = 0; round < LINUX_ROUNDS && !failed; ++round)
-        failed = run_linux_program(authority, &image,
-                                   nth_cpu(startup->bootstrap.online_core_mask, round),
-                                   BH_BOOTSTRAP_LINUX_PROGRAM, round);
+        failed = run_linux_programs(authority, &image,
+                                    nth_cpu(startup->bootstrap.online_core_mask, round), round);
     report(failed, "USER_INIT: LINUX_PROGRAM_OK\n");
 }
 #endif
