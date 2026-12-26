@@ -11,7 +11,7 @@ VM_MANAGER_PROFILES = ("desktop", "mobile")
 DESKTOP_SERVICES = ("display_broker", "input_service", "gui_showcase")
 DESKTOP_PROFILES = ("desktop", "mobile")
 # Programs with a window of their own. A phone shows only one program at a time.
-WINDOW_PROGRAMS = ("notes", "uptime")
+WINDOW_PROGRAMS = ("notes", "uptime", "pictures")
 
 
 def _is_on(raw_target: dict, name: str) -> bool:

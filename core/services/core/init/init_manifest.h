@@ -95,6 +95,7 @@ typedef enum {
     INIT_SVC_INPUT = 14,
     INIT_SVC_NOTES = 15,
     INIT_SVC_UPTIME = 16,
+    INIT_SVC_PICTURES = 17,
     // Add more as needed
 } init_service_id_t;
 

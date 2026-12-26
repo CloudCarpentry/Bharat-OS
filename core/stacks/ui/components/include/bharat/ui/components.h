@@ -54,6 +54,12 @@ lv_obj_t *bh_ui_tile(lv_obj_t *parent, const lv_image_dsc_t *shape, const char *
                      lv_event_cb_t clicked, void *user_data);
 void bh_ui_set_selected(lv_obj_t *button, bool selected);
 
+/* A list to choose from, above everything else. at: a place on the screen, near which it opens.
+ * chosen gets the number of the item from bh_ui_menu_choice(). A click beside it closes it. */
+void bh_ui_menu(lv_point_t at, const char *const *items, uint32_t count, lv_event_cb_t chosen,
+                void *user_data);
+uint32_t bh_ui_menu_choice(lv_event_t *event);
+
 /* A name, a value and a bar. percent below 0 means that the value is not known. */
 lv_obj_t *bh_ui_meter(lv_obj_t *parent, const char *name);
 /* The same as a ring of size pixels. */

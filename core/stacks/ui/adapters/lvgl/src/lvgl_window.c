@@ -6,6 +6,7 @@
 static bh_client_window_t g_window;
 static lv_indev_t *g_keyboard;
 static bool g_close_asked;
+static bool g_wants_text; /* what the broker was told */
 
 const bh_client_window_t *bharat_lvgl_window_open(const char *title, uint32_t width,
                                                   uint32_t height) {
@@ -54,6 +55,10 @@ int bh_input_client_drain(bh_input_service_event_t *out_events, int max_events) 
 
   if (!bharat_lvgl_window_is_open() || max_events <= 0) {
     return 0;
+  }
+  if (bh_lvgl_wants_text() != g_wants_text &&
+      bh_client_window_set_text_input(&g_window, !g_wants_text) == BH_DISPLAY_RESULT_OK) {
+    g_wants_text = !g_wants_text;
   }
   if (bh_client_window_events(&g_window, out_events, (uint32_t)max_events, &count) ==
       BH_DISPLAY_RESULT_NOT_FOUND) {

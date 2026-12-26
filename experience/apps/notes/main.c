@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MIT */
-/* A window to type into. The text is gone when the window is closed: programs cannot save
+/* A window to type into. Two fingers, or the menu of the right button or a long press, change
+ * the size of the letters. The text is gone when the window is closed: programs cannot save
  * files yet. */
 #include "bharat/ui/components.h"
 #include "bharat_lvgl.h"
+#include <bharat/input/us_keyboard.h>
 #include <bharat/runtime/runtime.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
 
@@ -10,7 +12,12 @@
 #define HEIGHT 300U
 #define MOST_CHARACTERS 2000U
 
-static lv_obj_t *g_count;
+static const lv_font_t *const g_fonts[] = {&lv_font_montserrat_14, &lv_font_montserrat_16,
+                                           &lv_font_montserrat_20, &lv_font_montserrat_28};
+#define FONTS ((int32_t)(sizeof(g_fonts) / sizeof(g_fonts[0])))
+
+static lv_obj_t *g_text, *g_count;
+static int32_t g_font = 1, g_font_at_begin;
 
 static void changed(lv_event_t *event) {
   const lv_obj_t *text = lv_event_get_target(event);
@@ -20,6 +27,59 @@ static void changed(lv_event_t *event) {
   lv_snprintf(line, sizeof(line), "%u of %u characters", (unsigned)lv_strlen(content),
               MOST_CHARACTERS);
   bh_ui_set_text(g_count, line);
+}
+
+static void set_font(int32_t font) {
+  g_font = LV_CLAMP(0, font, FONTS - 1);
+  lv_obj_set_style_text_font(g_text, g_fonts[g_font], 0);
+}
+
+enum { MENU_LARGER, MENU_SMALLER, MENU_CLEAR, MENU_ITEMS };
+
+static void menu_chosen(lv_event_t *event) {
+  switch (bh_ui_menu_choice(event)) {
+  case MENU_LARGER: set_font(g_font + 1); break;
+  case MENU_SMALLER: set_font(g_font - 1); break;
+  default: lv_textarea_set_text(g_text, ""); break;
+  }
+}
+
+static void open_menu(lv_point_t at) {
+  static const char *const items[MENU_ITEMS] = {"Larger text", "Smaller text", "Clear all"};
+
+  bh_ui_menu(at, items, MENU_ITEMS, menu_chosen, NULL);
+  bharat_lvgl_log("NOTES: MENU_OPEN\n");
+}
+
+static void on_button(lv_event_t *event) {
+  bharat_lvgl_input_t *input = lv_event_get_param(event);
+
+  input->used = true;
+  if (input->button == BH_BUTTON_RIGHT) {
+    open_menu(input->at);
+  }
+}
+
+static void on_long_press(lv_event_t *event) {
+  lv_point_t at;
+
+  (void)event;
+  lv_indev_get_point(lv_indev_active(), &at);
+  open_menu(at);
+}
+
+static void on_gesture(lv_event_t *event) {
+  bharat_lvgl_input_t *input = lv_event_get_param(event);
+
+  input->used = true;
+  if (input->phase == BHARAT_LVGL_GESTURE_BEGIN) {
+    g_font_at_begin = g_font;
+    return;
+  }
+  /* A step for each half that the fingers go apart, or come together */
+  set_font(g_font_at_begin + (input->scale >= LV_SCALE_NONE
+                                  ? (input->scale - LV_SCALE_NONE) * 2 / LV_SCALE_NONE
+                                  : -(LV_SCALE_NONE - input->scale) * 4 / LV_SCALE_NONE));
 }
 
 /* A cursor only where the keys go */
@@ -44,7 +104,7 @@ static lv_obj_t *build(lv_group_t *group) {
   lv_obj_set_style_pad_all(screen, bh_ui_gap(), 0);
   lv_obj_set_style_pad_row(screen, bh_ui_gap(), 0);
 
-  text = lv_textarea_create(screen);
+  g_text = text = lv_textarea_create(screen);
   lv_obj_set_width(text, LV_PCT(100));
   lv_obj_set_flex_grow(text, 1);
   lv_textarea_set_max_length(text, MOST_CHARACTERS);
@@ -53,11 +113,14 @@ static lv_obj_t *build(lv_group_t *group) {
   lv_obj_set_style_bg_color(text, lv_color_hex(theme->surface_color_rgb), 0);
   lv_obj_set_style_radius(text, 6, 0);
   lv_obj_set_style_pad_all(text, 10, 0);
-  lv_obj_set_style_text_font(text, &lv_font_montserrat_16, 0);
+  set_font(g_font);
   lv_obj_set_style_text_color(text, lv_color_hex(theme->text_dim_color_rgb),
                               LV_PART_TEXTAREA_PLACEHOLDER);
   style_cursor(text, lv_color_hex(theme->primary_color_rgb));
   lv_obj_add_event_cb(text, changed, LV_EVENT_VALUE_CHANGED, NULL);
+  lv_obj_add_event_cb(text, on_button, (lv_event_code_t)bharat_lvgl_events.button, NULL);
+  lv_obj_add_event_cb(text, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
+  lv_obj_add_event_cb(text, on_gesture, (lv_event_code_t)bharat_lvgl_events.gesture, NULL);
   lv_group_add_obj(group, text);
 
   g_count = bh_ui_line(screen, BH_UI_TEXT_CAPTION, "");

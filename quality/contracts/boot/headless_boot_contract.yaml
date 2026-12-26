@@ -29,7 +29,7 @@ desktop_shown: &desktop_shown
   - "[gui] first-frame-presented"
   - "UI_NATIVE: HOME_VISIBLE"
 
-# The desktop profile also has two programs with a window
+# The desktop profile also has three programs with a window
 windows_shown: &windows_shown
   - "INIT: SCREEN_GIVEN_TO_BROKER"
   - "INPUT: POINTER_READY"
@@ -40,6 +40,7 @@ windows_shown: &windows_shown
   - "UI_NATIVE: HOME_VISIBLE"
   - "NOTES: WINDOW_VISIBLE"
   - "UPTIME: WINDOW_VISIBLE"
+  - "PICTURES: WINDOW_VISIBLE"
 
 targets:
   x86_64_desktop_gui:
