@@ -10,6 +10,9 @@
 #include <bharat/ipc/ipc.h>
 #include <bharat/namesvc/client.h>
 #include <bharat/runtime/runtime.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
+#include <bharat/uapi/display/bharat_display_broker_v2_types.h>
+#include <bharat/vm/memory.h>
 #include <ipc_user.h>
 
 /* The CPU after init's own, so that not all system calls and IPC are made on one CPU. */
@@ -141,6 +144,54 @@ static int spawn_service(void *ctx) {
 }
 
 
+#define DISPLAY_ANSWER_TICKS 1000U
+
+/* Passes the memory of the boot screen from the kernel to the display broker. After that the
+ * kernel does not draw any more. */
+static int give_screen_to_broker(uint32_t namesvc_cap) {
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    bh_boot_display_t screen = {0};
+    if (!startup || bh_shared_invoke((uint32_t)startup->bootstrap.bootstrap_cap,
+                                     BH_BOOTSTRAP_OP_TAKE_DISPLAY, NULL, &screen) != 0) {
+        bharat_runtime_log("INIT: NO_SCREEN\n");
+        return -1;
+    }
+
+    bharat_service_id_t service = 0;
+    bharat_ipc_endpoint_t broker = BHARAT_CAP_INVALID_HANDLE;
+    uint32_t version = 0;
+    const bharat_display_broker_v2_ProvideDisplayReq_t request = {
+        .width = screen.width, .height = screen.height, .stride_bytes = screen.stride,
+        .pixel_format = screen.format, .length = screen.length};
+    bharat_display_broker_v2_ProvideDisplayResp_t answer = {0};
+    bharat_ipc_msg_header_t answer_header = {0};
+    namesvc_client_set_endpoint(namesvc_cap);
+    bool given = namesvc_lookup("display_broker", &service, &broker, &version) == NAMESVC_STATUS_OK;
+    if (given) {
+        const bharat_ipc_msg_header_t header = {
+            .header_version = BHARAT_IPC_HEADER_VERSION_V1, .service_id = service,
+            .interface_version = version, .opcode = BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY,
+            .payload_size = sizeof(request), .capability_transfer = screen.memory_cap};
+        given = bharat_ipc_call_cap_ex(broker, &header, &request,
+                                       BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE,
+                                       &answer_header, &answer, sizeof(answer),
+                                       DISPLAY_ANSWER_TICKS) == BHARAT_IPC_STATUS_OK &&
+                answer_header.status == BHARAT_IPC_STATUS_OK && answer.result == 0U;
+        (void)bharat_ipc_endpoint_close(broker);
+    }
+    /* On success init keeps its capability: closing that would end the broker's mapping. */
+    if (!given) (void)bh_shared_close(screen.memory_cap);
+    bharat_runtime_log(given ? "INIT: SCREEN_GIVEN_TO_BROKER\n" : "INIT: SCREEN_REFUSED\n");
+    return given ? 0 : -1;
+}
+
+static int start_desktop(void *ctx) {
+    const init_service_runtime_t *sr = ctx;
+    if (!sr) return -1;
+    const int status = give_screen_to_broker(sr->namesvc_cap);
+    return status == 0 ? spawn_service(ctx) : status;
+}
+
 static int stub_rollback(void *ctx) {
     (void)ctx;
     return 0;
@@ -164,6 +215,8 @@ static const init_service_id_t deps_boot_displayd[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_telemetrymgr[] = { INIT_SVC_NAMESVC, INIT_SVC_FAULTMGR };
 static const init_service_id_t deps_storagemgr[] = { INIT_SVC_NAMESVC, INIT_SVC_DEVMGR };
 static const init_service_id_t deps_accelmgr[] = { INIT_SVC_NAMESVC };
+static const init_service_id_t deps_display_broker[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
+static const init_service_id_t deps_desktop[] = { INIT_SVC_DISPLAY_BROKER };
 
 const init_service_desc_t g_init_manifest[] = {
     {
@@ -408,7 +461,49 @@ const init_service_desc_t g_init_manifest[] = {
         .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
         .required_caps = BHARAT_INIT_CAP_NONE,
         .executable_desc = { .executable_handle = 0x41505001ULL, .module_name = "services/app_payload" },
-    }
+    },
+    {
+        .id = INIT_SVC_DISPLAY_BROKER,
+        .name = "display_broker",
+        /* CORE: init waits for its events, and the desktop needs the broker READY */
+        .boot_class = BOOT_CLASS_CORE,
+        .start_deadline_ms = 1000,
+        .ready_deadline_ms = 5000,
+        .start_fn = spawn_service,
+        .probe_fn = NULL,
+        .bootstrap_hint_fn = NULL,
+        .rollback_fn = stub_rollback,
+        .deps = deps_display_broker,
+        .dep_count = 2,
+        .retry_limit = 0,
+        .policy = INIT_SERVICE_OPTIONAL,
+        .profile_mask = BHARAT_INIT_PROFILE_MOBILE | BHARAT_INIT_PROFILE_DESKTOP,
+        .board_mask = BHARAT_INIT_BOARD_ANY,
+        .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
+        .required_caps = BHARAT_INIT_CAP_NONE,
+        .executable_desc = { .executable_handle = 0x44420001ULL, .module_name = "services/display_broker" },
+    },
+    {
+        .id = INIT_SVC_DESKTOP,
+        .name = "desktop",
+        /* CORE: init waits for its events, and the desktop needs the broker READY */
+        .boot_class = BOOT_CLASS_CORE,
+        .start_deadline_ms = 1000,
+        .ready_deadline_ms = 10000,
+        .start_fn = start_desktop,
+        .probe_fn = NULL,
+        .bootstrap_hint_fn = NULL,
+        .rollback_fn = stub_rollback,
+        .deps = deps_desktop,
+        .dep_count = 1,
+        .retry_limit = 0,
+        .policy = INIT_SERVICE_OPTIONAL,
+        .profile_mask = BHARAT_INIT_PROFILE_MOBILE | BHARAT_INIT_PROFILE_DESKTOP,
+        .board_mask = BHARAT_INIT_BOARD_ANY,
+        .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
+        .required_caps = BHARAT_INIT_CAP_NONE,
+        .executable_desc = { .executable_handle = 0x44540001ULL, .module_name = "services/desktop" },
+    },
 };
 
 const size_t g_init_manifest_count = sizeof(g_init_manifest) / sizeof(g_init_manifest[0]);

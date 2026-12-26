@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
 add_executable(gui_showcase
-    display_client.c
     input_client.c
     main.c
 )
@@ -19,6 +18,7 @@ target_include_directories(gui_showcase PRIVATE
 
 target_link_libraries(gui_showcase PRIVATE
     bharat_ui_lvgl_core
+    bharat_ui_display_client
     bharat_user_buildopts
     bharat_libcmin
     bharat_libruntime

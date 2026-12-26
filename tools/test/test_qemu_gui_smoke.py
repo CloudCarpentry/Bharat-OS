@@ -19,7 +19,8 @@ from tools.test.qemu_gui_smoke import (
     stop_qemu,
     validate_frame,
     validate_frame_change,
-    wait_for_input_marker,
+    INPUT_MARKER,
+    wait_for_marker,
     wait_for_markers,
 )
 
@@ -332,7 +333,7 @@ class HarnessTests(unittest.TestCase):
             log = Path(directory) / "serial.log"
             log.write_text("[gui] first-frame-presented frame=1\n")
             with self.assertRaisesRegex(GuiSmokeError, "input-observed"):
-                wait_for_input_marker(log, process, 0.0)
+                wait_for_marker(log, process, 0.0, INPUT_MARKER)
 
     def test_input_marker_is_observed(self):
         process = mock.Mock()
@@ -340,7 +341,7 @@ class HarnessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "serial.log"
             log.write_text("[gui] input-observed\n")
-            wait_for_input_marker(log, process, 1e20)
+            wait_for_marker(log, process, 1e20, INPUT_MARKER)
 
     def test_forced_termination_after_qmp_failure(self):
         process = mock.Mock()

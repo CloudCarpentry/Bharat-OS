@@ -362,13 +362,18 @@ int cap_table_grant(capability_table_t* table,
 
 /* capability_entry_t.flags of CAP_TYPE_MEMORY with a scope_id. Every copy inherits it. */
 #define CAP_MEMORY_FLAG_READ_ONLY 1U
+#define CAP_MEMORY_FLAG_UNCACHED 2U /* a device reads it, so no CPU may keep it in a cache */
 
 static inline bool cap_memory_is_read_only(const capability_entry_t *entry) {
     return entry->scope_id != 0U && (entry->flags & CAP_MEMORY_FLAG_READ_ONLY) != 0U;
 }
 
-/* Only for a new capability that has no copies and no mappings yet */
-kstatus_t cap_memory_set_read_only(capability_table_t *table, uint32_t cap_id);
+static inline bool cap_memory_is_uncached(const capability_entry_t *entry) {
+    return entry->scope_id != 0U && (entry->flags & CAP_MEMORY_FLAG_UNCACHED) != 0U;
+}
+
+/* Adds CAP_MEMORY_FLAG_* bits. Only for a new capability without copies and mappings. */
+kstatus_t cap_memory_set_flags(capability_table_t *table, uint32_t cap_id, uint32_t flags);
 
 /* The same with a scope, which for CAP_TYPE_MEMORY is the length in bytes. */
 int cap_table_grant_scoped(capability_table_t *table, cap_type_t type, uint64_t object_ref,

@@ -47,6 +47,8 @@ kstatus_t vm_memory_cap_map_page(capability_table_t *table, uint32_t cap_id,
         return K_ERR_CAP_DENIED;
     }
 
+    if (cap_memory_is_uncached(&entry)) flags |= HAL_PT_FLAG_NOCACHE;
+
     cap_access_t access = {.end = vm_memory_cap_end_page, .object = space,
                            .address = va, .length = PAGE_SIZE};
     status = cap_access_begin(table, slot, &access);

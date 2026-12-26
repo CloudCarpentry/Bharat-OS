@@ -1072,6 +1072,30 @@
           "type": "u32"
         }
       ],
+      "CreateBufferReq": [
+        {
+          "name": "lease_handle",
+          "type": "u64"
+        },
+        {
+          "name": "length",
+          "type": "u64"
+        }
+      ],
+      "CreateBufferResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        },
+        {
+          "name": "buffer_handle",
+          "type": "u64"
+        }
+      ],
       "CreateSurfaceReq": [
         {
           "name": "lease_handle",
@@ -1160,6 +1184,50 @@
           "type": "u64"
         }
       ],
+      "PresentRegionReq": [
+        {
+          "name": "lease_handle",
+          "type": "u64"
+        },
+        {
+          "name": "buffer_handle",
+          "type": "u64"
+        },
+        {
+          "name": "x",
+          "type": "u32"
+        },
+        {
+          "name": "y",
+          "type": "u32"
+        },
+        {
+          "name": "width",
+          "type": "u32"
+        },
+        {
+          "name": "height",
+          "type": "u32"
+        },
+        {
+          "name": "stride_bytes",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "PresentRegionResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
       "PresentSurfaceReq": [
         {
           "name": "lease_handle",
@@ -1194,6 +1262,38 @@
         {
           "name": "release_fence_handle",
           "type": "u64"
+        }
+      ],
+      "ProvideDisplayReq": [
+        {
+          "name": "width",
+          "type": "u32"
+        },
+        {
+          "name": "height",
+          "type": "u32"
+        },
+        {
+          "name": "stride_bytes",
+          "type": "u32"
+        },
+        {
+          "name": "pixel_format",
+          "type": "u32"
+        },
+        {
+          "name": "length",
+          "type": "u64"
+        }
+      ],
+      "ProvideDisplayResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
         }
       ],
       "QueryDisplayModeReq": [
@@ -1610,6 +1710,24 @@
         "name": "QueryPresentationStatus",
         "req": "QueryPresentationStatusReq",
         "resp": "QueryPresentationStatusResp"
+      },
+      {
+        "metadata": {},
+        "name": "CreateBuffer",
+        "req": "CreateBufferReq",
+        "resp": "CreateBufferResp"
+      },
+      {
+        "metadata": {},
+        "name": "PresentRegion",
+        "req": "PresentRegionReq",
+        "resp": "PresentRegionResp"
+      },
+      {
+        "metadata": {},
+        "name": "ProvideDisplay",
+        "req": "ProvideDisplayReq",
+        "resp": "ProvideDisplayResp"
       }
     ]
   },

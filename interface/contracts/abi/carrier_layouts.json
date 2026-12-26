@@ -79,6 +79,46 @@
       }
     ]
   },
+  "bh_boot_display_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "width",
+        "type": "uint32_t"
+      },
+      {
+        "name": "height",
+        "type": "uint32_t"
+      },
+      {
+        "name": "stride",
+        "type": "uint32_t"
+      },
+      {
+        "name": "format",
+        "type": "uint32_t"
+      },
+      {
+        "name": "length",
+        "type": "uint64_t"
+      },
+      {
+        "name": "memory_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bh_boot_stage_evidence_t": {
     "fields": [
       {
@@ -151,6 +191,42 @@
       },
       {
         "name": "service_send_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_bootstrap_module_request_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      },
+      {
+        "name": "module_name",
+        "type": "char[32]"
+      }
+    ]
+  },
+  "bh_bootstrap_module_result_t": {
+    "fields": [
+      {
+        "name": "image_address",
+        "type": "uint64_t"
+      },
+      {
+        "name": "image_size",
+        "type": "uint64_t"
+      },
+      {
+        "name": "module_id",
         "type": "uint32_t"
       },
       {
@@ -447,6 +523,34 @@
       }
     ]
   },
+  "bh_memory_request_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "length",
+        "type": "uint64_t"
+      }
+    ]
+  },
+  "bh_memory_result_t": {
+    "fields": [
+      {
+        "name": "memory_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bh_process_image_request_t": {
     "fields": [
       {
@@ -491,6 +595,62 @@
       },
       {
         "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_process_memory_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "limit",
+        "type": "uint64_t"
+      },
+      {
+        "name": "used",
+        "type": "uint64_t"
+      }
+    ]
+  },
+  "bh_process_objects_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "endpoint_limit",
+        "type": "uint32_t"
+      },
+      {
+        "name": "endpoints",
+        "type": "uint32_t"
+      },
+      {
+        "name": "process_limit",
+        "type": "uint32_t"
+      },
+      {
+        "name": "processes",
+        "type": "uint32_t"
+      },
+      {
+        "name": "thread_limit",
+        "type": "uint32_t"
+      },
+      {
+        "name": "threads",
         "type": "uint32_t"
       }
     ]
@@ -639,6 +799,54 @@
       }
     ]
   },
+  "bh_thread_request_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "entry",
+        "type": "uint64_t"
+      },
+      {
+        "name": "stack_top",
+        "type": "uint64_t"
+      },
+      {
+        "name": "argument",
+        "type": "uint64_t"
+      },
+      {
+        "name": "cpus",
+        "type": "uint32_t"
+      },
+      {
+        "name": "priority",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_thread_result_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "thread_id",
+        "type": "uint64_t"
+      }
+    ]
+  },
   "bh_trace_record_t": {
     "fields": [
       {
@@ -664,6 +872,106 @@
       {
         "name": "arg2",
         "type": "uint64_t"
+      }
+    ]
+  },
+  "bh_vm_request_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "address",
+        "type": "uint64_t"
+      },
+      {
+        "name": "length",
+        "type": "uint64_t"
+      },
+      {
+        "name": "backing_offset",
+        "type": "uint64_t"
+      },
+      {
+        "name": "protection",
+        "type": "uint64_t"
+      },
+      {
+        "name": "backing_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "profile",
+        "type": "uint32_t"
+      },
+      {
+        "name": "timing_class",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_vm_result_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "address",
+        "type": "uint64_t"
+      },
+      {
+        "name": "length",
+        "type": "uint64_t"
+      },
+      {
+        "name": "protection",
+        "type": "uint64_t"
+      },
+      {
+        "name": "space_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_wait_request_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "address",
+        "type": "uint64_t"
+      },
+      {
+        "name": "expected",
+        "type": "uint32_t"
+      },
+      {
+        "name": "ticks",
+        "type": "uint32_t"
       }
     ]
   },
@@ -1235,6 +1543,34 @@
       }
     ]
   },
+  "bharat_display_broker_v2_CreateBufferReq_t": {
+    "fields": [
+      {
+        "name": "lease_handle",
+        "type": "uint64_t"
+      },
+      {
+        "name": "length",
+        "type": "uint64_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_CreateBufferResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      },
+      {
+        "name": "buffer_handle",
+        "type": "uint64_t"
+      }
+    ]
+  },
   "bharat_display_broker_v2_CreateSurfaceReq_t": {
     "fields": [
       {
@@ -1335,6 +1671,54 @@
       }
     ]
   },
+  "bharat_display_broker_v2_PresentRegionReq_t": {
+    "fields": [
+      {
+        "name": "lease_handle",
+        "type": "uint64_t"
+      },
+      {
+        "name": "buffer_handle",
+        "type": "uint64_t"
+      },
+      {
+        "name": "x",
+        "type": "uint32_t"
+      },
+      {
+        "name": "y",
+        "type": "uint32_t"
+      },
+      {
+        "name": "width",
+        "type": "uint32_t"
+      },
+      {
+        "name": "height",
+        "type": "uint32_t"
+      },
+      {
+        "name": "stride_bytes",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_PresentRegionResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bharat_display_broker_v2_PresentSurfaceReq_t": {
     "fields": [
       {
@@ -1372,6 +1756,42 @@
       {
         "name": "release_fence_handle",
         "type": "uint64_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_ProvideDisplayReq_t": {
+    "fields": [
+      {
+        "name": "width",
+        "type": "uint32_t"
+      },
+      {
+        "name": "height",
+        "type": "uint32_t"
+      },
+      {
+        "name": "stride_bytes",
+        "type": "uint32_t"
+      },
+      {
+        "name": "pixel_format",
+        "type": "uint32_t"
+      },
+      {
+        "name": "length",
+        "type": "uint64_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_ProvideDisplayResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
       }
     ]
   },
@@ -1998,6 +2418,86 @@
       }
     ]
   },
+  "bharat_sys_endpoint_call_args_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "flags",
+        "type": "uint32_t"
+      },
+      {
+        "name": "send_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "payload_ptr",
+        "type": "uint64_t"
+      },
+      {
+        "name": "payload_len",
+        "type": "uint32_t"
+      },
+      {
+        "name": "cap_to_send",
+        "type": "uint32_t"
+      },
+      {
+        "name": "cap_send_rights",
+        "type": "uint64_t"
+      },
+      {
+        "name": "reply_cap_send_rights",
+        "type": "uint64_t"
+      },
+      {
+        "name": "reply_cap_to_send",
+        "type": "uint32_t"
+      },
+      {
+        "name": "recv_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "send_timeout_ticks",
+        "type": "uint64_t"
+      },
+      {
+        "name": "receive_timeout_ticks",
+        "type": "uint64_t"
+      },
+      {
+        "name": "out_payload_ptr",
+        "type": "uint64_t"
+      },
+      {
+        "name": "out_payload_capacity",
+        "type": "uint32_t"
+      },
+      {
+        "name": "out_envelope_capacity",
+        "type": "uint32_t"
+      },
+      {
+        "name": "out_len_ptr",
+        "type": "uint64_t"
+      },
+      {
+        "name": "out_envelope_ptr",
+        "type": "uint64_t"
+      },
+      {
+        "name": "out_sent_ptr",
+        "type": "uint64_t"
+      }
+    ]
+  },
   "bharat_sys_endpoint_create_args_t": {
     "fields": [
       {
@@ -2034,6 +2534,54 @@
       },
       {
         "name": "out_received_cap_ptr",
+        "type": "uint64_t"
+      }
+    ]
+  },
+  "bharat_sys_endpoint_receive_v1_args_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "flags",
+        "type": "uint32_t"
+      },
+      {
+        "name": "recv_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "out_payload_capacity",
+        "type": "uint32_t"
+      },
+      {
+        "name": "out_envelope_capacity",
+        "type": "uint32_t"
+      },
+      {
+        "name": "out_payload_ptr",
+        "type": "uint64_t"
+      },
+      {
+        "name": "out_len_ptr",
+        "type": "uint64_t"
+      },
+      {
+        "name": "timeout_ticks",
+        "type": "uint64_t"
+      },
+      {
+        "name": "out_envelope_ptr",
+        "type": "uint64_t"
+      },
+      {
+        "name": "reserved0",
         "type": "uint64_t"
       }
     ]

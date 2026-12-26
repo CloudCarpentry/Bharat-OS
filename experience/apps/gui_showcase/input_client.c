@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -6,15 +7,29 @@
 #include <bharat/namesvc/client.h>
 #include <bharat/uapi/input/input_service.h>
 
+#include "bharat_lvgl.h"
+
 static bharat_ipc_endpoint_t g_input_endpoint = BHARAT_CAP_INVALID_HANDLE;
 
+/* The service may start later or never. Asking for it at every poll would cost more than
+ * drawing. */
+#define INPUT_RETRY_MS UINT32_C(1000)
+static uint32_t g_asked_ms;
+static bool g_asked;
+
 static int connect_input_service(void) {
+  const uint32_t now_ms = bharat_lvgl_now_ms();
   bharat_service_id_t service_id = 0;
   uint32_t interface_version = 0;
 
   if (g_input_endpoint != BHARAT_CAP_INVALID_HANDLE) {
     return 0;
   }
+  if (g_asked && now_ms - g_asked_ms < INPUT_RETRY_MS) {
+    return -1;
+  }
+  g_asked = true;
+  g_asked_ms = now_ms;
   if (namesvc_lookup(BH_INPUT_SERVICE_NAME, &service_id, &g_input_endpoint,
                      &interface_version) != 0 ||
       service_id != BHARAT_SERVICE_INPUTMGR_V1 ||

@@ -80,6 +80,3 @@ layer-reference|experience/user/apps/demo/kernel_tester.c|1|user|hal|hal/hal.h
 layer-reference|experience/user/apps/demo/kernel_tester.c|6|user|tests|tests/ktest.h
 layer-reference|experience/user/apps/test/net_can/net_can_contract.c|4|user|drivers|drivers/can/can_controller.h
 layer-reference|experience/user/apps/test/net_can/net_can_contract.c|5|user|drivers|drivers/net/net_driver.h
-layer-reference|experience/user/ui/fbui/core/fb_demo_app.c|5|user|hal|hal/hal.h
-layer-reference|experience/user/ui/fbui/core/fb_demo_app.c|6|user|hal|hal/hal_boot.h
-layer-reference|experience/user/ui/fbui/input/fb_input_showcase.c|5|user|hal|hal/hal.h

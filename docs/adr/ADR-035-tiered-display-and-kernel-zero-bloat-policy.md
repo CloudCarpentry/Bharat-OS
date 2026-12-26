@@ -16,7 +16,7 @@ Historically, experimental code introduced in-kernel software rendering and font
    - The kernel display subsystem is strictly restricted to:
      - Boot video metadata collection and validation (`boot_video.c`).
      - Physical framebuffer MMIO memory mapping (`boot_video_map.c`).
-     - Capability minting and delegation (`CAP_TYPE_MEMORY` / `CAP_DISPLAY_FB`) via `display_handoff.c`.
+     - Capability minting and delegation (`CAP_TYPE_MEMORY`) via `display_handoff.c`, once, see [ADR-041](ADR-041-user-space-screen-ownership.md).
    - In-kernel pixel rendering, bitmap fonts, splash widgets, and window management are strictly forbidden in `core/kernel/`.
 
 2. **4-Tier Display Capability Model**:

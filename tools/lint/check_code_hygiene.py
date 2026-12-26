@@ -34,7 +34,6 @@ INCLUDE_EXEMPTIONS = [
 # Files exempt from camelCase check (e.g. USB specs, external hardware specs)
 NAMING_EXEMPTIONS = [
     "core/drivers/bus/usb/",
-    "experience/user/ui/fbui/input/fb_input_showcase.c",
     "ext/",
     "external/",
     "third_party/",

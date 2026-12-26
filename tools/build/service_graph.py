@@ -6,6 +6,18 @@ from pathlib import Path
 # Device profiles on which init starts vm_manager (core/services/core/init/init_manifest.c).
 VM_MANAGER_PROFILES = ("desktop", "mobile")
 
+# The programs that draw the screen. The build has them where these profiles get a boot
+# screen (delivery/cmake/modules/BharatComponentPolicy.cmake).
+DESKTOP_SERVICES = ("display_broker", "gui_showcase")
+DESKTOP_PROFILES = ("desktop", "mobile")
+
+
+def _starts_desktop(raw_target: dict) -> bool:
+    defs = raw_target.get("build", {}).get("cmake_defs", {})
+    return (raw_target.get("device_profile") in DESKTOP_PROFILES and
+            str(defs.get("BHARAT_BOOT_GUI", "OFF")).upper() in ("ON", "TRUE", "1", "YES"))
+
+
 def resolve_service_graph(target, repo_root: Path):
     catalog_path = repo_root / "interface/contracts/services_catalog.yaml"
     if not catalog_path.exists():
@@ -18,6 +30,7 @@ def resolve_service_graph(target, repo_root: Path):
 
     target_services = {}
     device_profile = ""
+    starts_desktop = False
     if hasattr(target, "source_metadata") and target.source_metadata:
         target_path = Path(target.source_metadata.get("source_path", ""))
         if target_path.exists():
@@ -25,6 +38,7 @@ def resolve_service_graph(target, repo_root: Path):
                  raw_target = yaml.safe_load(f)
                  target_services = raw_target.get("services", {})
                  device_profile = raw_target.get("device_profile", "")
+                 starts_desktop = _starts_desktop(raw_target)
 
     runtime_model = target.userspace.runtime_model.upper()
 
@@ -59,6 +73,11 @@ def resolve_service_graph(target, repo_root: Path):
     if "namesvc" in included and "vm_test_client" in services:
         included.setdefault("vm_test_client", {"state": included["namesvc"]["state"],
                                                "info": services["vm_test_client"]})
+
+    if starts_desktop and "process_manager" in included:
+        for name in DESKTOP_SERVICES:
+            if name in services:
+                included.setdefault(name, {"state": "required", "info": services[name]})
 
     changed = True
     while changed:

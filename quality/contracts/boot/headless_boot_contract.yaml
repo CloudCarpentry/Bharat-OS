@@ -18,18 +18,28 @@ common:
     - "USER_INIT: VM_CLIENT_FAILED"
     - "SMP_STOP: FAILED_AT_LINE"
 
+# Every target whose desktop runs: init gave the screen away, and a program drew on it
+desktop_shown: &desktop_shown
+  - "INIT: SCREEN_GIVEN_TO_BROKER"
+  - "[gui] display-ready"
+  - "[gui] first-frame-presented"
+  - "UI_NATIVE: HOME_VISIBLE"
+
 targets:
   x86_64_desktop_gui:
     description: "x86_64 graphical desktop must also complete real userspace bootstrap"
     alias_of: x86_64_desktop_headless
+    also_required: *desktop_shown
 
   arm64_desktop_gui:
     description: "ARM64 graphical desktop must also complete real userspace bootstrap"
     alias_of: arm64_desktop_headless
+    also_required: *desktop_shown
 
   riscv64_desktop_gui:
     description: "RISC-V graphical desktop must also complete real userspace bootstrap"
     alias_of: riscv64_desktop_headless
+    also_required: *desktop_shown
 
   arm64_mobile_headless_android:
     description: "ARM64 Mobile Android personality headless boot"
@@ -38,6 +48,7 @@ targets:
   arm64_mobile_gui_android:
     description: "ARM64 Mobile GUI Android target boot"
     alias_of: arm64_desktop_headless
+    also_required: *desktop_shown
 
   arm64_mobile_headless:
     description: "ARM64 Mobile native personality headless boot"
@@ -46,6 +57,7 @@ targets:
   arm64_mobile_gui:
     description: "ARM64 Mobile GUI target boot"
     alias_of: arm64_desktop_headless
+    also_required: *desktop_shown
 
   arm64_mobile_headless_linux:
     description: "ARM64 Mobile Linux personality headless boot"
@@ -66,6 +78,7 @@ targets:
   riscv64_mobile_gui_android:
     description: "RISC-V 64 Mobile GUI Android target boot"
     alias_of: riscv64_desktop_headless
+    also_required: *desktop_shown
 
   riscv64_mobile_headless:
     description: "RISC-V 64 Mobile native personality headless boot"
@@ -74,6 +87,7 @@ targets:
   riscv64_mobile_gui:
     description: "RISC-V 64 Mobile GUI target boot"
     alias_of: riscv64_desktop_headless
+    also_required: *desktop_shown
 
   riscv64_mobile_headless_linux:
     description: "RISC-V 64 Mobile Linux personality headless boot"
@@ -96,16 +110,9 @@ targets:
     alias_of: x86_64_desktop_headless
 
   x86_64_showcase_gui:
-    description: "x86_64 graphical splash and FBUI interaction flow"
-    required:
-      - "BHARAT_GUI_DEMO:START"
-      - "BHARAT_GUI_DEMO:DISPLAY=REAL"
-      - "BHARAT_GUI_DEMO:RENDER=PASS"
-      - "BHARAT_GUI_DEMO:EVENT=PASS"
-      - "BHARAT_GUI_DEMO:COMPLETE"
-      - "BOOT_RUNTIME: STABLE"
-    forbidden: *common_forbidden
-    timeout_seconds: 45
+    description: "x86_64 graphical desktop with virtio input devices"
+    alias_of: x86_64_desktop_headless
+    also_required: *desktop_shown
 
   x86_64_desktop_headless:
     description: "x86_64 MMU-Full headless boot"

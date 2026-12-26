@@ -13,6 +13,9 @@ service bharat.display_broker_v2 = 23 {
     rpc PresentSurface(PresentSurfaceReq) -> PresentSurfaceResp
     rpc RetirePresentation(RetirePresentationReq) -> RetirePresentationResp
     rpc QueryPresentationStatus(QueryPresentationStatusReq) -> QueryPresentationStatusResp
+    rpc CreateBuffer(CreateBufferReq) -> CreateBufferResp
+    rpc PresentRegion(PresentRegionReq) -> PresentRegionResp
+    rpc ProvideDisplay(ProvideDisplayReq) -> ProvideDisplayResp
 }
 
 message EnumerateDisplaysReq {
@@ -210,4 +213,44 @@ message QueryPresentationStatusResp {
     u32 presentation_state;
     u64 active_buffer_handle;
     u64 frame_counter;
+}
+
+message CreateBufferReq {
+    u64 lease_handle;
+    u64 length;
+}
+
+message CreateBufferResp {
+    u32 result;
+    u32 reserved;
+    u64 buffer_handle;
+}
+
+message PresentRegionReq {
+    u64 lease_handle;
+    u64 buffer_handle;
+    u32 x;
+    u32 y;
+    u32 width;
+    u32 height;
+    u32 stride_bytes;
+    u32 reserved;
+}
+
+message PresentRegionResp {
+    u32 result;
+    u32 reserved;
+}
+
+message ProvideDisplayReq {
+    u32 width;
+    u32 height;
+    u32 stride_bytes;
+    u32 pixel_format;
+    u64 length;
+}
+
+message ProvideDisplayResp {
+    u32 result;
+    u32 reserved;
 }

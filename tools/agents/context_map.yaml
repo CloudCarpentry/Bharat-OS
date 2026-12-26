@@ -214,6 +214,7 @@ gui-experience:
     - core/kernel/src/display/
   contracts:
     - docs/adr/ADR-035-tiered-display-and-kernel-zero-bloat-policy.md
+    - docs/adr/ADR-041-user-space-screen-ownership.md
     - docs/adr/ADR-034-capability-mediated-gui-input-stream.md
   architecture:
     - docs/architecture/CONTRACTS.md
@@ -224,6 +225,8 @@ gui-experience:
   tests:
     - host_test_framebuffer
     - host_test_boot_display_bridge
+    - host_test_display_handoff
+    - host_test_display_broker
     - host_test_tiny_ui_stack
     - host_test_shell_layout
     - host_test_shell_model
@@ -231,10 +234,9 @@ gui-experience:
     - host_test_input_layout
     - test_qemu_gui_smoke
   runtime_markers:
-    - SPLASH_VISIBLE
-    - "BHARAT_GUI_DEMO:DISPLAY=REAL"
-    - "BHARAT_GUI_DEMO:RENDER=PASS"
-    - "BHARAT_GUI_DEMO:COMPLETE"
+    - "INIT: SCREEN_GIVEN_TO_BROKER"
+    - "[gui] first-frame-presented"
+    - "UI_NATIVE: HOME_VISIBLE"
   protection_models:
     - MMU_FULL
     - MMU_LITE

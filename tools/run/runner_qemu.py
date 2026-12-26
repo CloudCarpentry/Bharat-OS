@@ -191,7 +191,11 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
             target_config = targets.get(target_name)
             if target_config:
                 if "alias_of" in target_config:
+                    more = target_config.get("also_required", [])
                     target_config = targets.get(target_config["alias_of"])
+                    if target_config:
+                        target_config = {**target_config,
+                                         "required": target_config.get("required", []) + more}
 
                 if target_config:
                     TIMEOUT_SEC = max(TIMEOUT_SEC, target_config.get("timeout_seconds", 0))

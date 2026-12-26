@@ -2,6 +2,7 @@
 #include "capability.h"
 #include "capability/cap_access.h"
 #include "sched/sched.h"
+#include "hal/hal_pt.h"
 #include "mm/aspace.h"
 #include "mm/demand_region.h"
 #include "mm/prot_domain.h"
@@ -54,7 +55,8 @@ int tlb_invalidate_all(address_space_t *aspace, uintptr_t va, size_t length,
   assert(aspace == &mock_aspace);
   /* Unmap: after the translation is gone, before the range can be reused.
    * Protect: after the new rights are set. */
-  assert(mock_region_in_use && (!mock_pd_mapped || mock_pd_flags == mock_region.prot));
+  assert(mock_region_in_use && (!mock_pd_mapped ||
+         (mock_pd_flags & ~HAL_PT_FLAG_NOCACHE) == mock_region.prot));
   ++mock_flush_count;
   assert(va == mock_region.base && length == mock_region.length);
   return mock_flush_fails ? -1 : 0;
@@ -719,6 +721,21 @@ int main(void) {
   mock_pd_mapped = true;
   assert(invoke(BH_VM_OP_UNMAP, &req) == K_OK);
   assert(!mock_region_in_use && !mock_pd_mapped);
+
+  /* What a device reads stays uncached, also after a change of the rights */
+  backing.flags = CAP_MEMORY_FLAG_UNCACHED;
+  req.protection = BH_VM_PROT_READ | BH_VM_PROT_WRITE;
+  assert(invoke(BH_VM_OP_MAP, &req) == K_OK);
+  assert((mock_region.prot & VM_PROT_WRITE) != 0U);
+  assert(mock_pd_flags == (mock_region.prot | HAL_PT_FLAG_NOCACHE));
+  req.protection = BH_VM_PROT_READ;
+  assert(invoke(BH_VM_OP_PROTECT, &req) == K_OK);
+  assert((mock_region.prot & VM_PROT_WRITE) == 0U);
+  assert(mock_pd_flags == (mock_region.prot | HAL_PT_FLAG_NOCACHE));
+  assert(invoke(BH_VM_OP_UNMAP, &req) == K_OK);
+  backing.flags = 0U;
+  assert(invoke(BH_VM_OP_MAP, &req) == K_OK && mock_pd_flags == mock_region.prot);
+  assert(invoke(BH_VM_OP_UNMAP, &req) == K_OK);
 
   test_space_lifecycle();
   test_a_lent_space();
