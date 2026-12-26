@@ -1,8 +1,8 @@
 #ifndef BHARAT_LIBC_MEMOPS_H
 #define BHARAT_LIBC_MEMOPS_H
 
-#include <standard/stddef.h>
-#include <standard/stdint.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdbool.h>
 
 #ifndef BHARAT_CPU_FEATURES_V1_H

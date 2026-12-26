@@ -96,10 +96,10 @@ def test_rtos_targets_explicitly_launch_static_supervisor(target):
     resolved = resolve_yaml_target(repo / "delivery/targets/qemu" / f"{target}.yaml")
     assert resolved.userspace.runtime_model == "static"
     assert resolved.userspace.root_component == "rt-supervisor"
-    # The supervisor starts its programs from this module
+    # The supervisor starts its programs from these modules
     graph = resolved.source_metadata["resolved_service_graph"]
-    assert [name for name in graph if name != "_metadata"] == ["rt_task"]
-    assert graph["rt_task"]["state"] == "required"
+    assert [name for name in graph if name != "_metadata"] == ["rt_task", "rt_libc"]
+    assert graph["rt_task"]["state"] == graph["rt_libc"]["state"] == "required"
 
 
 @pytest.mark.parametrize("target,starts", [

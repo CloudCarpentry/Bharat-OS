@@ -8,6 +8,14 @@ services:
     dependencies: []
     supported_runtime_models: [STATIC]
 
+  # Not a service: rt-supervisor checks the C library with it
+  rt_libc:
+    executable: rt_libc
+    module_id: rt_libc
+    boot_class: CORE
+    dependencies: []
+    supported_runtime_models: [STATIC]
+
   namesvc:
     executable: namesvc
     module_id: namesvc

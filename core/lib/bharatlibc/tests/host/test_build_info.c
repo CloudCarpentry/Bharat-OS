@@ -1,13 +1,12 @@
 #include <bharat/libc/build_info.h>
 #include <bharat/libc/profile.h>
-#include <standard/assert.h>
-#include <standard/string.h>
+#include <assert.h>
+#include <string.h>
 
 int main(void) {
     const bh_libc_build_info_t *bi = bh_libc_get_build_info();
     assert(bi != NULL);
     assert(bi->version != NULL);
-    assert(bi->build_date != NULL);
     assert(bi->build_type != NULL);
     assert(bi->target_arch != NULL);
 

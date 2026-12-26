@@ -1,8 +1,8 @@
 #ifndef BHARATLIBC_UNISTD_H
 #define BHARATLIBC_UNISTD_H
 
-#include <standard/stddef.h>
-#include <standard/sys/types.h>
+#include <stddef.h>
+#include <sys/types.h>
 
 ssize_t read(int descriptor, void *buffer, size_t capacity);
 ssize_t write(int descriptor, const void *buffer, size_t length);

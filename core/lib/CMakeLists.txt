@@ -3,6 +3,37 @@ cmake_minimum_required(VERSION 3.20)
 project(BharatOS_Lib C ASM)
 
 # ---------------------------------------------------------
+# C library of native programs
+# ---------------------------------------------------------
+# <string.h>, <stdio.h> and so on. A build for Linux has those of the system.
+add_library(bharatlibc_headers INTERFACE)
+if(CMAKE_CROSSCOMPILING)
+    target_include_directories(bharatlibc_headers INTERFACE
+        ${CMAKE_CURRENT_SOURCE_DIR}/bharatlibc/include/standard
+        ${CMAKE_CURRENT_SOURCE_DIR}/bharatlibc/include)
+endif()
+
+set(BHARATLIBC_BACKEND BHARAT CACHE STRING "" FORCE)
+set(BHARATLIBC_PROFILE hosted_desktop CACHE STRING "" FORCE)
+if(BHARAT_PROFILE_MPU_ONLY)
+    set(BHARATLIBC_MEMORY_MODEL MPU CACHE STRING "" FORCE)
+elseif(BHARAT_PROFILE_MMU_LITE)
+    set(BHARATLIBC_MEMORY_MODEL MMU_LITE CACHE STRING "" FORCE)
+else()
+    set(BHARATLIBC_MEMORY_MODEL MMU_FULL CACHE STRING "" FORCE)
+endif()
+set(BHARATLIBC_ARCH ${BHARAT_ARCH_NAME} CACHE STRING "" FORCE)
+set(BHARATLIBC_UAPI_ROOT
+    ${CMAKE_SOURCE_DIR}/interface
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_BINARY_DIR}/generated/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/lib/vm/include
+    CACHE STRING "" FORCE)
+set(BHARATLIBC_BUILD_TESTS ${BHARAT_BUILD_HOST_TESTS} CACHE BOOL "" FORCE)
+add_subdirectory(bharatlibc)
+
+# ---------------------------------------------------------
 # bharat_libcmin
 # ---------------------------------------------------------
 add_library(bharat_libcmin STATIC posix/stub.c)
@@ -157,17 +188,21 @@ target_include_directories(bharatsys PUBLIC ${BH_SDK_INCLUDES})
 target_link_libraries(bharatsys PUBLIC bharat_freestanding bharat_generated_includes)
 bharat_configure_userspace_library(bharatsys)
 
-add_library(bharatc STATIC
-    runtime/src/crt0.c
-    runtime/src/malloc/malloc.c
-    runtime/src/string/string.c
-    runtime/src/stdio/stdio.c
-    runtime/src/errno/errno.c
-    runtime/src/bharat/bh_native.c
-)
+# What native programs link: the C library and the functions of bharat/bh_native.h
+add_library(bharatc STATIC runtime/src/bharat/bh_native.c)
 target_include_directories(bharatc PUBLIC ${BH_SDK_INCLUDES})
-target_link_libraries(bharatc PUBLIC bharatsys bharat_freestanding)
+target_link_libraries(bharatc PUBLIC bharatsys bharat_freestanding bharatlibc_headers)
 bharat_configure_userspace_library(bharatc)
+if(CMAKE_CROSSCOMPILING)
+    # A program with its own _start has no crt0
+    target_sources(bharatlibc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/divide.c)
+    target_link_libraries(bharatlibc PRIVATE bharat_user_buildopts PUBLIC bharatsys)
+    bharat_configure_userspace_library(bharatlibc)
+    target_link_libraries(bharatc PUBLIC bharatlibc)
+    install(TARGETS bharatlibc DESTINATION lib)
+    install(DIRECTORY bharatlibc/include/standard/ DESTINATION include)
+    install(DIRECTORY bharatlibc/include/bharat DESTINATION include FILES_MATCHING PATTERN "*.h")
+endif()
 
 # Installation targets for sysroot
 install(TARGETS bharatc bharatsys DESTINATION lib)
@@ -205,32 +240,5 @@ function(_bharat_assert_no_kernel_links DIRPATH)
         _bharat_assert_no_kernel_links("${_subdir}")
     endforeach()
 endfunction()
-
-# ---------------------------------------------------------
-# Next-Generation Isolated BharatLibC Subproject Integration
-# ---------------------------------------------------------
-option(
-    BHARAT_ENABLE_BHARATLIBC_NEXT
-    "Build the isolated next-generation BharatLibC project"
-    OFF
-)
-
-if(BHARAT_ENABLE_BHARATLIBC_NEXT)
-    set(
-        BHARATLIBC_UAPI_ROOT
-        "${CMAKE_SOURCE_DIR}/interface/include"
-        CACHE PATH
-        "Installed Bharat UAPI include root"
-    )
-
-    set(
-        BHARATLIBC_GENERATED_UAPI_ROOT
-        "${CMAKE_BINARY_DIR}/generated/include"
-        CACHE PATH
-        "Generated Bharat UAPI include root"
-    )
-
-    add_subdirectory(bharatlibc)
-endif()
 
 _bharat_assert_no_kernel_links("${CMAKE_CURRENT_SOURCE_DIR}")

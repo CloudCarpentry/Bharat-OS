@@ -1,7 +1,8 @@
 #ifndef BHARATLIBC_BSYS_BACKEND_H
 #define BHARATLIBC_BSYS_BACKEND_H
 
-#include <standard/stdint.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <bharat/bsys/types.h>
 
 #ifdef __cplusplus
@@ -49,9 +50,23 @@ typedef struct {
     int32_t (*process_id)(uint32_t *out_process_id);
 
     int32_t (*isatty)(uint32_t handle, uint32_t *out_is_tty);
+
+    /* The next four may be NULL together. Then the heap is what heap_region gives, and the
+     * program has only one thread. */
+
+    /* Memory of at least minimum bytes, and if possible of wanted bytes */
+    int32_t (*heap_grow)(size_t minimum, size_t wanted, void **out_base, size_t *out_size);
+    /* Takes back exactly what heap_grow gave. If it fails, the memory stays usable. */
+    int32_t (*heap_shrink)(void *base);
+
+    /* Sleeps until wake() if the word has the expected value. It may also return early. */
+    void (*wait)(const uint32_t *word, uint32_t expected);
+    /* Wakes one thread. Change the word first. */
+    void (*wake)(const uint32_t *word);
 } bh_bsys_backend_ops_t;
 
-/* Backend registration and query */
+/* All functions return 0 or a negative errno. A program on Bharat-OS has its backend from the
+ * start. Registering another one is for tests and other systems. */
 void bh_bsys_register_backend(const bh_bsys_backend_ops_t *ops);
 const bh_bsys_backend_ops_t *bh_bsys_get_backend(void);
 

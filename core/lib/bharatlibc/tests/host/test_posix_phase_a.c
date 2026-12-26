@@ -1,11 +1,11 @@
 #include <bharat/bsys/backend.h>
-#include <standard/assert.h>
-#include <standard/errno.h>
-#include <standard/stdint.h>
-#include <standard/stdlib.h>
-#include <standard/string.h>
-#include <standard/time.h>
-#include <standard/unistd.h>
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 static union {
   uint64_t alignment;
@@ -107,6 +107,6 @@ int main(void) {
   assert(clock_gettime(99, &time_value) == -1 && errno == EINVAL);
   delay.tv_nsec = 1000000000;
   assert(nanosleep(&delay, NULL) == -1 && errno == EINVAL);
-  assert(read(-1, &byte, 1) == -1 && errno == EINVAL);
+  assert(read(-1, &byte, 1) == -1 && errno == EBADF);
   return 0;
 }
