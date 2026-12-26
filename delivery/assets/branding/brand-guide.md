@@ -11,16 +11,32 @@
 The Bharat-OS logo is a stylised **"B"** composed of two C-bracket shapes:
 
 - **Top arc** — Saffron Orange, representing courage and technological ambition.
-- **Inner gap** — White, representing transparency and openness.
+- **Inner gap** — Empty, so the background shows through, representing transparency and openness.
 - **Bottom arc** — India Green, representing growth and the land it was built for.
-- **Centre chip** — Dark slate-blue microchip with PCB circuit traces; the Ashoka Chakra's 24-spoke motif is subtly etched into the die.
+- **Centre chip** — Dark slate-blue microchip with PCB circuit traces and a plain 3×3 grid on the die. On dark backgrounds the chip is `#D7DEE8`.
 
 ### Available Files
 
-| File              | Use                                          |
-| ----------------- | -------------------------------------------- |
-| `logo-icon.png`   | Favicon, app icons, square embeds            |
-| `banner-dark.png` | GitHub README header, website, presentations |
+The SVG files are the source of the logo. Pick the version by the size on screen:
+
+| File                       | Use                                                        |
+| -------------------------- | ---------------------------------------------------------- |
+| `logos/bharat-full.svg`    | 128 px and larger: boot screen, documents                  |
+| `logos/bharat-compact.svg` | 40 to 127 px: launcher, dialogs                            |
+| `logos/bharat-small.svg`   | Below 40 px: status bar, icons. Drawn on a 16-pixel grid   |
+| `logos/bharat-mono.svg`    | One-colour displays and print. Drawn on a 16-pixel grid    |
+| `logo-icon.png`            | Earlier picture: favicon, app icons, square embeds         |
+| `banner-dark.png`          | GitHub README header, website, presentations               |
+
+The two PNG files are older than the SVG files and still show a wheel on the chip. New artwork
+does not use the Ashoka Chakra: Indian law restricts its use in trade and on brands.
+
+### Artwork in the Operating System
+
+`delivery/assets/asset-manifest.json` lists every picture with its source, licence, checksum, sizes,
+formats and memory limits. `tools/assets/compile_assets.py` turns them into C during the build. The
+colours and text styles come from `delivery/assets/themes/tokens.json`. See
+[tools/assets/README.md](../../../tools/assets/README.md).
 
 ---
 
@@ -34,6 +50,7 @@ The Bharat-OS logo is a stylised **"B"** composed of two C-bracket shapes:
 | `--color-navy`    | `#0A0F1E` | Dark background (preferred)                   |
 | `--color-slate`   | `#2D3A4A` | Chip/chip-trace color, subtle UI elements     |
 | `--color-gray`    | `#8A9BB0` | Secondary text, captions                      |
+| `--color-green-text` | `#46B83A` | Green text on navy. `#138808` is too dark there (contrast 4.1, text needs 4.5) |
 
 ---
 
