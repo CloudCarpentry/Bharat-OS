@@ -580,6 +580,32 @@ target_compile_options(test_storage_integrity_e5s1 PRIVATE -UNDEBUG -Wall -Wextr
 add_test(NAME host_test_storage_integrity_e5s1 COMMAND test_storage_integrity_e5s1)
 set_tests_properties(host_test_storage_integrity_e5s1 PROPERTIES LABELS "storage;persistent;security")
 
+add_executable(test_storage_power_loss
+    test_storage_power_loss.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/durability.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/event_log.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/config_store.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/rollback.c
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto/key_store.c
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto/drbg.c
+)
+target_include_directories(test_storage_power_loss PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_storage_power_loss PRIVATE
+    BHARAT_ALLOW_INSECURE_TEST_KEYSTORE=1
+)
+target_compile_options(test_storage_power_loss PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_storage_power_loss COMMAND test_storage_power_loss)
+set_tests_properties(host_test_storage_power_loss PROPERTIES LABELS "storage;persistent;powerloss")
+
 add_executable(test_virtio_blk
     test_virtio_blk.c
     ${CMAKE_SOURCE_DIR}/core/drivers/block/virtio_blk/virtio_blk.c
