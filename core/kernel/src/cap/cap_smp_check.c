@@ -15,7 +15,7 @@
  * Every CPU also maps the page it was given. The mappings must work until the revoke
  * and be gone from the kernel page table after it.
  * In more rounds the other CPUs use working copies, as system calls do that run away from
- * the home CPU of their program.
+ * the home CPU of their program, and take what the owner offered with a message.
  */
 #define CAP_CHECK_ROUNDS 24U
 #define CAP_CHECK_ALL_ROUNDS (CAP_CHECK_ROUNDS + 16U) /* with those of run_copy_round() */
@@ -27,6 +27,8 @@
 static capability_table_t *g_tables[MAX_CPUS];
 static phys_addr_t g_page[MAX_CPUS]; /* what this CPU gives away when it is the owner */
 static uint32_t g_copy[MAX_CPUS];
+static bh_cap_locator_t g_sent; /* the owner's capability, and its offer to each CPU */
+static bh_cap_offer_t g_offer[MAX_CPUS];
 static uint32_t g_ready[MAX_CPUS];  /* this CPU's table exists */
 static uint32_t g_shared[MAX_CPUS]; /* newest round in which this CPU shared onwards */
 static uint32_t g_clean[MAX_CPUS];  /* newest round this CPU found fully revoked */
@@ -211,15 +213,39 @@ static bool use_copy(uint32_t owner, uint32_t *copies) {
   return table != g_tables[owner];
 }
 
+/* Receives the owner's capability. False if nothing arrived. Ends it again unless it is to
+ * be kept, which may find that the owner's revoke was first. */
+static bool take_offer(uint32_t core, bool keep) {
+  uint32_t cap = 0;
+  if (bh_cap_transfer_take(&g_sent, &g_offer[core], g_tables[core], CAP_RIGHT_ENDPOINT_SEND,
+                           &cap) != K_OK) {
+    return false;
+  }
+  const int rc = keep ? 0 : cap_table_revoke(g_tables[core], cap);
+  if (rc != 0 && rc != CAP_REVOKE_NO_ENTRY) {
+    (void)fail();
+  }
+  return true;
+}
+
 /* The other CPUs use working copies of an endpoint capability all the time while its owner
- * revokes it. No use may succeed that begins after the revoke has returned. */
+ * revokes it, and receive it from a message. Neither may succeed if it begins after the
+ * revoke has returned, and a capability that arrived before must be gone then. */
 static bool run_copy_round(uint32_t core, uint32_t online, uint32_t round) {
   uint32_t owner = round % online;
   if (core == owner) {
     uint32_t receive;
     if (!wait_for_all(g_clean, online, round - 1U, online) ||
-        ipc_endpoint_create(g_tables[core], &g_copy[core], &receive) != IPC_OK) {
+        ipc_endpoint_create(g_tables[core], &g_copy[core], &receive) != IPC_OK ||
+        bh_cap_transfer_capture(g_tables[core], g_copy[core], CAP_RIGHT_ENDPOINT_SEND,
+                                &g_sent) != K_OK) {
       return false;
+    }
+    for (uint32_t cpu = 0; cpu < online; ++cpu) {
+      bh_cap_transfer_offer(&g_sent, CAP_RIGHT_ENDPOINT_SEND, cpu, &g_offer[cpu]);
+      if (g_offer[cpu].valid != (cpu != core)) {
+        return false;
+      }
     }
     publish(&g_given, round);
     if (!wait_for_all(g_shared, online, round, core) || revoke(g_tables[core], g_copy[core]) != 0) {
@@ -234,16 +260,19 @@ static bool run_copy_round(uint32_t core, uint32_t online, uint32_t round) {
     return false;
   }
   uint32_t copies = 0;
+  uint32_t taken = 0;
   const uint64_t end = sched_get_ticks() + CAP_CHECK_MAX_POLLS;
   while (sched_get_ticks() < end && __atomic_load_n(&g_errors, __ATOMIC_ACQUIRE) == 0U) {
     for (uint32_t i = 0; i < 16U; ++i) {
       const bool revoked = __atomic_load_n(&g_revoked, __ATOMIC_ACQUIRE) >= round;
       const bool used = use_copy(owner, &copies);
+      const bool arrived = take_offer(core, taken == 0U);
       if (revoked) {
-        return !used && copies != 0U;
+        return !used && !arrived && copies != 0U && taken != 0U;
       }
+      taken += arrived ? 1U : 0U;
     }
-    if (copies != 0U) {
+    if (copies != 0U && taken != 0U) {
       publish(&g_shared[core], round);
     }
     sched_reschedule();

@@ -4,6 +4,8 @@
 #include "sched/sched.h"
 #include "time/ktime.h"
 
+#include <limits.h>
+
 /*
  * Capabilities shared between CPUs. A CSpace is changed only by the CPU that owns
  * it, so sharing and revoking are requests to that CPU over the message fabric.
@@ -16,6 +18,12 @@
  *
  * A capability in a message to another CPU is fetched by the receiver. The answer to
  * FETCH is installed as it arrives, so a MARK sent after it finds the new entry.
+ *
+ * The owner may also offer a capability with the message, so that the receiver need not
+ * fetch it. An offer can wait for any time, and a MARK that is served meanwhile finds no
+ * entry. So each CPU counts the shared entries that it ends, before it or anyone else sends
+ * MARK for them. The receiver installs an offer only if that count has not changed. If it
+ * changes later, MARK is still to come and finds the entry.
  *
  * A timeout says nothing about the request, which may still be served later. An INSTALL
  * that timed out was reported as failed, so its entry must not stay: the sender keeps a
@@ -99,6 +107,12 @@ typedef struct {
 } cap_remote_cpu_t;
 
 static cap_remote_cpu_t g_cap_remote[MAX_CPUS];
+
+/* Written by its CPU only, and read by the CPUs that it made offers to. It stops at the
+ * highest value, and then there are no more offers. */
+static struct {
+    unsigned long count;
+} __attribute__((aligned(64))) g_cap_ended_shares[MAX_CPUS];
 
 bool cap_type_can_cross_cores(cap_type_t type) {
     /* For other types object_ref is an address of an object that one CPU owns. That is
@@ -589,6 +603,81 @@ kstatus_t cap_remote_fetch(const bh_cap_locator_t *source, const capability_tabl
         *out_cap_id = cap_id_of(&reply.node);
     }
     return status;
+}
+
+void cap_remote_end_offers(void) {
+    unsigned long *count = &g_cap_ended_shares[hal_cpu_get_id()].count;
+    if (*count != ULONG_MAX) {
+        __atomic_store_n(count, *count + 1UL, __ATOMIC_RELEASE);
+    }
+}
+
+void bh_cap_transfer_offer(const bh_cap_locator_t *locator, cap_rights_mask_t rights,
+                           uint32_t for_core, bh_cap_offer_t *out) {
+    const uint32_t core = hal_cpu_get_id();
+    *out = (bh_cap_offer_t){0};
+    if (locator->owner_core != core || for_core == core || !cap_remote_cpu_ready(for_core)) {
+        return;
+    }
+    /* This CPU serves MARK in an interrupt, so nothing may come between the two */
+    hal_irq_state_t irq = hal_irq_save_disable();
+    const unsigned long ended = g_cap_ended_shares[core].count;
+    capability_table_t *table = cap_locator_resolve_table(locator);
+    capability_entry_t source;
+    bh_cap_locator_t parent;
+    if (ended != ULONG_MAX && table != NULL &&
+        cap_share_with_core(table, cap_id_of(locator), rights, for_core, &source, &parent) ==
+            K_OK && cap_locator_same(&parent, locator)) {
+        *out = (bh_cap_offer_t){
+            .object_ref = source.object_ref,
+            .object_id = source.instance_id.object_id,
+            .ended_shares = ended,
+            .type = (uint32_t)source.type,
+            .flags = source.flags,
+            .scope_id = source.scope_id,
+            .object_core = source.owner_core,
+            .origin_core = source.instance_id.origin_core,
+            .remote_depth = (uint16_t)(source.remote_depth + 1U),
+            .for_core = (uint16_t)for_core,
+            .valid = true};
+    }
+    hal_irq_restore(irq);
+}
+
+kstatus_t bh_cap_transfer_take(const bh_cap_locator_t *locator, const bh_cap_offer_t *offer,
+                               capability_table_t *destination, cap_rights_mask_t rights,
+                               uint32_t *out_cap_id) {
+    const uint32_t core = hal_cpu_get_id();
+    if (!offer->valid || offer->for_core != core || locator->owner_core >= MAX_CPUS) {
+        return bh_cap_transfer_install(locator, destination, rights, out_cap_id);
+    }
+    const cap_remote_request_t child = {
+        .node = *locator,
+        .rights = rights,
+        .object_ref = offer->object_ref,
+        .object_id = offer->object_id,
+        .dst_cspace_id = destination->cspace_id,
+        .type = offer->type,
+        .flags = offer->flags,
+        .scope_id = offer->scope_id,
+        .object_core = offer->object_core,
+        .origin_core = offer->origin_core,
+        .remote_depth = offer->remote_depth};
+    bh_cap_locator_t node;
+    kstatus_t status = K_ERR_CAP_STALE;
+    /* No MARK may be served between the check and the new entry */
+    hal_irq_state_t irq = hal_irq_save_disable();
+    if (__atomic_load_n(&g_cap_ended_shares[locator->owner_core].count, __ATOMIC_ACQUIRE) ==
+        offer->ended_shares) {
+        status = cap_install_here(&child, &node);
+    }
+    hal_irq_restore(irq);
+    if (status == K_OK) {
+        *out_cap_id = cap_id_of(&node);
+        return K_OK;
+    }
+    /* The owner says whether it is still there */
+    return bh_cap_transfer_install(locator, destination, rights, out_cap_id);
 }
 
 kstatus_t cap_remote_fetch_copy(const bh_cap_locator_t *source, const capability_table_t *dst,

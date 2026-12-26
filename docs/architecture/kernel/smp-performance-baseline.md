@@ -149,6 +149,18 @@ The last row did not change in the code. The first use of a capability on a CPU 
 
 The number of thread switches is the same, and most of the time goes there. With a program that computes on the CPU of the service, a round trip on RISC-V 64 went from 623 to 1,211 µs. That measurement depends on how the turns of the two threads happen to fall in a boot, so it shows neither a gain nor a loss.
 
+**A capability travels with the message** ([Capabilities in Messages](capabilities/distributed-capability-consistency.md)). Every request carries the right to answer it. A service with another home CPU used to ask the client's CPU for it, and to wait. Median of three boots, compared with the version before:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| IPC round trip, service on another CPU | 279 to 210 | 392 to 288 | 430 to 306 |
+| The same, with a capability in the request | 368 to 239 | 545 to 322 | 559 to 347 |
+| Two clients of that service | 255 to 241 | 473 to 358 | 414 to 368 |
+| Four clients of that service | 814 to 359 | 1,335 to 621 | 1,427 to 652 |
+| IPC round trip, service on the same CPU | 105 to 108 | 162 to 165 | 185 to 180 |
+
+The service handles one request at a time, so with several clients each question delayed all of them. The last row did not change in the code.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
@@ -235,7 +247,7 @@ Linux 6.8 (Ubuntu 24.04, `mitigations=off`) and Bharat-OS on x86_64 with four CP
 |---|---:|---:|
 | Simple system call | 0.7 µs | 1.6 µs |
 | Message there and back between two programs, same CPU (a pipe in Linux, IPC here) | 116 to 122 µs | 105 µs |
-| The same between two CPUs | 147 to 165 µs | 279 µs, and about 220 µs if the client is away from home |
+| The same between two CPUs | 147 to 165 µs | 210 µs, and about the same if the client is away from home |
 | Message there and back between two threads of one program, same CPU | 31 to 34 µs | not measured |
 | The same between two CPUs | 145 to 151 µs | not measured |
 | Move a thread to another CPU and back | 205 µs | 439 µs |
@@ -249,7 +261,7 @@ Stopping the tick made messages between CPUs slightly slower on RISC-V 32: a cap
 
 An earlier version of this page said that a message on the same CPU takes almost four times as long as a pipe. That was wrong. The pipe connected two threads of one program, and the message two programs. A switch between programs changes the address space, which is expensive in this emulator. Between two programs, both take about the same time.
 
-The largest gap that is left for programs is a message between two CPUs, which takes almost twice as long as a pipe. A thread move also takes twice as long.
+The largest gap that is left for programs is a message between two CPUs, which takes about 40 percent longer than a pipe. A thread move takes twice as long.
 
 Calls away from home that use other capabilities or the address space still move the thread twice. Programs make them rarely compared with messages.
 

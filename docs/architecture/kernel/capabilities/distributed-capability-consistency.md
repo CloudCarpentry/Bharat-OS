@@ -95,6 +95,20 @@ A CPU that waits keeps serving requests, so two CPUs may revoke at the same time
 
 A CSpace that is destroyed revokes its entries that other CPUs hold children of. Its remaining children are handed to the parent of the destroyed entry, so revoking an ancestor still reaches them.
 
+### Capabilities in Messages
+
+A message may carry a capability to a program on another CPU. The entry it becomes is a child of the sender's entry, so both CPUs have a part in it. There are two ways:
+
+1. **Fetch.** The receiving CPU sends `FETCH` with the locator from the message, and waits. The owner checks its entry, records the CPU in `remote_child_cores`, and answers.
+2. **Offer.** An endpoint remembers which CPU received from it last. If the sender runs at home, its CPU does the owner's part for that CPU before it sends, and the message carries the result (`bh_cap_transfer_offer()`). The receiving CPU then adds the entry without asking (`bh_cap_transfer_take()`).
+
+An offer may lie in the endpoint for any time, and a `MARK` that is served meanwhile finds no entry. So each CPU counts the shared entries that it ends, in `cap_remote_end_offers()`, before anybody is sent `MARK` for them. Only that CPU writes the count. The offer names the count at the time it was made, and the receiving CPU compares, with interrupts off until the entry is there:
+
+- **The count is the same.** Every revoke that ends the sender's entry is still to ask this CPU, which was recorded when the offer was made. It will find the entry.
+- **The count has changed.** The offer may be out of date. The receiving CPU fetches, and the owner decides.
+
+A message that is received on another CPU than expected is fetched too. An offer therefore never gives more than a fetch would, and a CPU that is wrong about it only loses time.
+
 ### Working Copies
 
 A program computes on any CPU, but only its home CPU may use its CSpace. A send or receive that runs on another CPU therefore uses a *working copy* of the endpoint capability (`core/kernel/src/cap/cap_copies.c`):

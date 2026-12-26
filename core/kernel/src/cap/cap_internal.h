@@ -104,6 +104,9 @@ kstatus_t cap_remote_fetch(const bh_cap_locator_t *source, const capability_tabl
 /* The same for a copy with all rights that only the kernel uses, see cap_copies.c. */
 kstatus_t cap_remote_fetch_copy(const bh_cap_locator_t *source, const capability_table_t *dst,
                                 uint32_t *out_cap_id);
+/* Notes that this CPU ends an entry that was shared with other CPUs, before any of them is
+ * asked to: offers that it made earlier no longer hold. */
+void cap_remote_end_offers(void);
 /* Checks that a live entry may get a child on core, and records that it has one. */
 kstatus_t cap_share_with_core(capability_table_t *src, uint32_t cap_id, cap_rights_mask_t rights,
                               uint32_t core, capability_entry_t *out_source,
