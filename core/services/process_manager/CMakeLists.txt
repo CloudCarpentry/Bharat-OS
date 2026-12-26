@@ -1,8 +1,11 @@
-add_executable(process_manager main.c process_manager.c kernel_adapter.c)
+add_executable(process_manager main.c process_manager.c kernel_adapter.c system_info.c system_info_service.c)
+if(BHARAT_GUI_LEVEL AND NOT "${BHARAT_GUI_LEVEL}" STREQUAL "none")
+    target_compile_definitions(process_manager PRIVATE BH_PM_SERVES_SYSTEM_INFO=1)
+endif()
 target_link_libraries(process_manager PRIVATE bharat_user_buildopts bharat_freestanding bharat_libipc bharat_libcap_base bharat_libhandle elf_parser)
 target_include_directories(process_manager PRIVATE ../../kernel/include ../../services/core/subsysmgr/include ../../lib/bharat_libtransport ../../include ../../lib/handle)
 
-target_link_libraries(process_manager PRIVATE bharat_libtransport subsys_manager bharat_libstring bharat_libruntime)
+target_link_libraries(process_manager PRIVATE bharat_libtransport subsys_manager bharat_libstring bharat_libruntime bharat_libnamesvc)
 
 bharat_configure_userspace_binary(process_manager)
 

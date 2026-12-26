@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include "process_manager.h"
+#include "system_info.h"
 #include <bharat/runtime/runtime.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/cap/cap_validate.h>
@@ -50,6 +51,7 @@ int main(int argc, char** argv) {
         bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) != 0) return 1;
     bharat_runtime_log("PROCESS_MANAGER_READY\n");
 
+    if (BH_PM_SERVES_SYSTEM_INFO) bh_pm_system_info_start();
     process_manager_loop(endpoint);
 
     return 0;
