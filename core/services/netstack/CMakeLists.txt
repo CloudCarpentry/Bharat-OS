@@ -11,10 +11,14 @@ set(NETSTACK_SRC
     src/loopback.c
     src/main.c
     src/netbuf.c
+    src/netstack_services.c
     src/netstack_stubs.c
     src/socket_table.c
     src/tcp.c
     src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dhcp_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dns_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/netif.c
 )
 add_executable(netstack ${NETSTACK_SRC})
 target_link_libraries(netstack PRIVATE bharat_user_buildopts bharat_freestanding bharat_libpacket bharat_libcmin bharat_libruntime bharat_version_api)
@@ -31,7 +35,7 @@ bharat_register_component(
     CHANNEL "${BHARAT_SVC_NETSTACK_CHANNEL}"
 )
 
-target_include_directories(netstack PRIVATE ../../lib/packet/include ../../include)
+target_include_directories(netstack PRIVATE ../../lib/packet/include ../../lib/net/include ../../include)
 target_compile_options(netstack PRIVATE -Wall -ffreestanding -nostdlib )
 target_link_options(netstack PRIVATE -nostdlib)
 # Link against necessary system primitives/stubs here in the future
