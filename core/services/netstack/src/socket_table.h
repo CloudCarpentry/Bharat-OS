@@ -22,9 +22,18 @@ typedef struct {
 
     // TCP specific state
     tcp_state_t tcp_state;
-    uint32_t tcp_seq;
-    uint32_t tcp_ack;
-    uint16_t tcp_window;
+    uint32_t tcp_remote_ip;
+    uint16_t tcp_remote_port;
+    uint32_t tcp_iss;          // Initial send sequence number
+    uint32_t tcp_irs;          // Initial receive sequence number
+    uint32_t tcp_snd_una;      // Oldest unacknowledged sequence number
+    uint32_t tcp_seq;          // Next sequence number to send (SND.NXT)
+    uint32_t tcp_ack;          // Next expected receive sequence number (RCV.NXT)
+    uint16_t tcp_window;       // Local advertised receive window
+    uint16_t tcp_peer_window;  // Last advertised peer receive window
+    uint8_t  tcp_fin_sent;     // Local FIN has been transmitted
+    uint8_t  tcp_fin_received; // Peer FIN has been received
+    uint8_t  tcp_rst_received; // Connection was aborted by peer RST
 
     // Callback slot for incoming packets
     void (*rx_callback)(int id, uint32_t src_ip, uint16_t src_port, const uint8_t *data, uint16_t len);
