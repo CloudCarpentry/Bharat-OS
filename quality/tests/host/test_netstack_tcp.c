@@ -1060,6 +1060,65 @@ static void test_tcp_isn_rfc6528(void) {
     printf("PASS: test_tcp_isn_rfc6528\n");
 }
 
+static void test_tcp_isn_fail_closed(void) {
+    test_setup_with_clock(2000);
+    tcp_clear_isn_seed();
+    tcp_clear_isn_secret();
+
+    uint32_t lo = IPV4_ADDR(127, 0, 0, 1);
+    int srv = socket_create();
+    int cli = socket_create();
+    assert(socket_bind(srv, lo, 8080) == 0);
+    assert(socket_bind(cli, lo, 44001) == 0);
+    assert(tcp_listen(srv) == 0);
+
+    /* Without a secret, active open must fail closed with no segment or state change */
+    assert(tcp_connect(cli, lo, 8080) == -1);
+    assert(tcp_get_state(cli) == TCP_STATE_CLOSED);
+    assert(tcp_retx_queue_count(cli) == 0);
+    assert(g_q.count == 0);
+
+    /* NULL and all-zero keys must be rejected */
+    tcp_set_isn_secret(NULL);
+    assert(tcp_connect(cli, lo, 8080) == -1);
+    const uint8_t zero_key[16] = {0};
+    tcp_set_isn_secret(zero_key);
+    assert(tcp_connect(cli, lo, 8080) == -1);
+
+    /* Without a secret, passive open must refuse SYN with RST and allocate no child */
+    netbuf_t syn;
+    build_tcp_seg(&syn, lo, 44002, lo, 8080, 1000u, 0u, TCP_FLAG_SYN, 4096, NULL, 0);
+    assert(tcp_rx(&syn, lo, lo) == -1);
+    assert(tcp_accept_pending(srv) == 0);
+    assert(g_q.count == 1);
+    captured_seg_t rst = cap_pop();
+    assert(seg_hdr(&rst)->rst == 1u);
+    assert(seg_hdr(&rst)->ack == 1u);
+    assert(bnet_ntohl(seg_hdr(&rst)->seq) == 0u);
+    assert(bnet_ntohl(seg_hdr(&rst)->ack_seq) == 1001u);
+
+    /* Once a non-zero secret is set, both active and passive open succeed */
+    const uint8_t key[16] = {
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+        0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01
+    };
+    tcp_set_isn_secret(key);
+    assert(tcp_connect(cli, lo, 8080) == 0);
+    assert(tcp_get_state(cli) == TCP_STATE_SYN_SENT);
+    assert(g_q.count == 1);
+    cap_pop();
+
+    build_tcp_seg(&syn, lo, 44002, lo, 8080, 1000u, 0u, TCP_FLAG_SYN, 4096, NULL, 0);
+    assert(tcp_rx(&syn, lo, lo) == 0);
+    assert(tcp_accept_pending(srv) == 1);
+    assert(g_q.count == 1);
+    captured_seg_t synack = cap_pop();
+    assert(seg_hdr(&synack)->syn == 1u && seg_hdr(&synack)->ack == 1u);
+
+    tcp_clear_isn_secret();
+    printf("PASS: test_tcp_isn_fail_closed\n");
+}
+
 int main(void) {
     test_tcp_state_names();
     test_tcp_malformed_packets();
@@ -1081,6 +1140,7 @@ int main(void) {
     test_tcp_retx_limits_and_no_clock();
     test_tcp_multi_connection_backlog();
     test_tcp_isn_rfc6528();
+    test_tcp_isn_fail_closed();
 
     printf("All TCP state machine and retransmission tests passed!\n");
     return 0;
