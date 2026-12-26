@@ -28,6 +28,7 @@ static bool x86_vector_policy_allows(void) {
 
 static void x86_probe_caps(arch_cpu_caps_record_t *caps) {
     arch_cpu_caps_zero(&caps->raw);
+    arch_cpu_caps_zero(&caps->usable);
     arch_cpu_caps_set(&caps->raw, ARCH_CPU_FEAT_COMMON_STRONG_ATOMICS);
     arch_cpu_caps_set(&caps->usable, ARCH_CPU_FEAT_COMMON_STRONG_ATOMICS);
 

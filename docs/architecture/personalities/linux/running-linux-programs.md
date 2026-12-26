@@ -20,9 +20,9 @@ This has run in QEMU only. No real hardware has been used, and no speed has been
 
 ## What was tested
 
-`core/services/core/linux_hello/main.c` is an ordinary C program. The build machine's own `gcc` links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, prints a floating-point number and returns from `main()`.
+`core/services/core/linux_hello/main.c` is an ordinary C program. The build machine's own `gcc` links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX registers while another program runs, prints a floating-point number and returns from `main()`.
 
-`init` runs it four times, on each CPU in turn, in the target `x86_64_desktop_headless_linux`. The boot contract of that target requires the output of all four.
+`init` runs two of them at once on each CPU in turn, in the target `x86_64_desktop_headless_linux`. The boot contract of that target requires the output of all eight.
 
 ## Starting one
 
@@ -44,6 +44,15 @@ The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CR
 | Uses signals | A handler can be set, but no signal is delivered |
 
 Linux programs have been tried on x86_64 only.
+
+## AVX
+
+The C library decides which CPU a program needs. Ubuntu's `amd64v3` packages, which the CI machines use, need a CPU with AVX2 (x86-64-v3). On an older CPU such a program stops with an invalid instruction, as it does on Linux. The target therefore uses QEMU's `max` CPU.
+
+- Each CPU that has AVX turns it on when it starts. A thread switch then saves these registers with `XSAVE`, and with `FXSAVE` on a CPU without AVX.
+- What is turned on and what is saved must be the same. `ext_state.c` therefore reads it from the CPU.
+- AVX-512 stays off, because the save area of a thread has no room for it.
+- `arch_cpu_has_system_all()` still answers no for every feature of one architecture, AVX included, because `ARCH_CPU_FEAT_TARGET__COUNT` has the wrong value. Correcting it also switches on PCID in the TLB code, which has never run, so that needs its own change and tests.
 
 ## What the program finds at its start
 

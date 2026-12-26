@@ -450,6 +450,25 @@ void x86_set_interrupt_stack(void) {
   g_tss[local->cpu_id].rsp0 = local->kernel_stack;
 }
 
+#define CPUID_1_ECX_XSAVE (1U << 26)
+#define CPUID_1_ECX_AVX (1U << 28)
+#define CR4_OSXSAVE (1ULL << 18)
+#define XCR0_X87_SSE_AVX 0x7U
+
+/* Programs may use AVX once the CPU has this set. context_switch.S then saves these
+ * registers with XSAVE, which arch_ext_state_boot_init() selects. AVX-512 and the rest
+ * stay off: the area of a thread has no room for them. */
+static void avx_init(void) {
+  uint32_t eax = 1U, ebx, ecx = 0U, edx;
+  __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+  if ((ecx & CPUID_1_ECX_XSAVE) == 0U || (ecx & CPUID_1_ECX_AVX) == 0U) return;
+
+  uint64_t cr4;
+  __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+  __asm__ volatile("mov %0, %%cr4" : : "r"(cr4 | CR4_OSXSAVE));
+  __asm__ volatile("xsetbv" : : "c"(0U), "a"(XCR0_X87_SSE_AVX), "d"(0U));
+}
+
 static void control_registers_init(void) {
   uint64_t cr0, cr4;
   __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
@@ -461,6 +480,7 @@ static void control_registers_init(void) {
   cr4 |= (1ULL << 9);
   cr4 |= (1ULL << 10);
   __asm__ volatile("mov %0, %%cr4" : : "r"(cr4));
+  avx_init();
 }
 
 void x86_cpu_tables_init(uint32_t cpu_id) {

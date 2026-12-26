@@ -2,9 +2,12 @@
  * machine. The file that runs on Bharat-OS is the one that runs on Linux. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 #define SMALL_COUNT 1000
 #define LARGE_BYTES (4U * 1024U * 1024U) /* malloc() asks the kernel for a mapping */
+#define AVX_TURNS 20000000UL
 #define DEEP_BYTES (1024U * 1024U)       /* more stack than a program is given at first */
 
 static int compare(const void *a, const void *b) {
@@ -43,11 +46,36 @@ static int deep_stack(void) {
     return ok;
 }
 
+/* Other programs run on this CPU in between, with other values in the same registers. The
+ * kernel has to give the registers back as they were. */
+__attribute__((target("avx"))) static int avx_kept(unsigned long long mark) {
+    const unsigned long long pattern[4] = {
+        mark, 0xFEDCBA9876543210ULL, 0x5555AAAA5555AAAAULL, 0xC3C33C3CC3C33C3CULL};
+    unsigned long long first[4];
+    unsigned long long last[4];
+    unsigned long turns = AVX_TURNS;
+    __asm__ volatile(
+        "vmovdqu %[pattern], %%ymm0\n\t"
+        "vmovdqu %[pattern], %%ymm15\n"
+        "1:\n\t"
+        "dec %[turns]\n\t"
+        "jnz 1b\n\t"
+        "vmovdqu %%ymm0, %[first]\n\t"
+        "vmovdqu %%ymm15, %[last]\n\t"
+        "vzeroupper"
+        : [first] "=m"(first), [last] "=m"(last), [turns] "+r"(turns)
+        : [pattern] "m"(pattern)
+        : "xmm0", "xmm15", "cc");
+    return memcmp(first, pattern, sizeof(pattern)) == 0 && memcmp(last, pattern, sizeof(pattern)) == 0;
+}
+
 int main(int argc, char **argv) {
-    if (!sorted_numbers() || !large_memory() || !deep_stack()) {
+    const int has_avx = __builtin_cpu_supports("avx");
+    if (!sorted_numbers() || !large_memory() || !deep_stack() || (has_avx && !avx_kept((unsigned long long)getpid()))) {
         printf("LINUX_PROGRAM: %s FAILED\n", argv[0]);
         return 1;
     }
-    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f\n", argv[0], argc, 0.125);
+    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, AVX %s\n", argv[0], argc, 0.125,
+           has_avx ? "kept" : "not available");
     return 0;
 }
