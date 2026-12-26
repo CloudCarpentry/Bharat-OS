@@ -20,6 +20,7 @@ int sys_fault_domain_attach(uint64_t domain, uint64_t tid);
 #include "kernel_safety.h"
 #include "mm.h"
 #include "mm/mm_local.h"
+#include "mm/fault.h"
 #include "fault_diag.h"
 #include <bharat/uapi/syscall_args.h>
 #include "arch/arch_ext_state.h"
@@ -31,7 +32,6 @@ int sys_fault_domain_attach(uint64_t domain, uint64_t tid);
 #include <stdbool.h>
 #include <stdint.h>
 
-int vmm_handle_cow_fault(address_space_t* as, virt_addr_t vaddr);
 extern bool core_is_rt(void);
 
 #define TRAP_SUCCESS 0L
@@ -139,6 +139,16 @@ int trap_dispatch(trap_frame_t *frame, const trap_info_t *info) {
   return rc;
 }
 
+/* vm_fault_access_t bits, or 0 if the hardware did not tell */
+static uint32_t trap_vm_access(const trap_info_t *info) {
+  switch (info->access) {
+  case BH_FAULT_ACCESS_READ: return VM_FAULT_READ;
+  case BH_FAULT_ACCESS_WRITE: return VM_FAULT_WRITE;
+  case BH_FAULT_ACCESS_EXECUTE: return VM_FAULT_EXEC;
+  default: return 0U;
+  }
+}
+
 static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
 
   extern void vmm_process_local_urpc_messages(uint32_t core_id);
@@ -191,9 +201,11 @@ static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
         }
     }
 
-    /* Only the home CPU may change the page tables; bh_copy_to_user() asked it if needed */
+    /* Only the home CPU may change the page tables. bh_copy_to_user() has it supply the
+     * missing pages before it starts. */
     if (current && current->process_id != 0 && !sched_kernel_work_is_away()) {
-      int rc = vmm_handle_cow_fault(trap_current_aspace(), info->fault_addr);
+      int rc = vmm_handle_user_fault(trap_current_aspace(), info->fault_addr,
+                                     trap_vm_access(info));
       if (rc == 0) {
           return 0;
       }
@@ -241,9 +253,11 @@ kstatus_t bh_trap_decode(const trap_frame_t *frame, bh_trap_context_t *out) {
     out->class_id = TRAP_CLASS_SYSCALL;
   } else if (hal_cpu_is_page_fault(frame)) {
     out->class_id = TRAP_CLASS_PAGE_FAULT;
+    out->access = hal_cpu_get_fault_access(frame);
     out->fault_addr = (uintptr_t)hal_cpu_get_fault_address(frame);
   } else if (hal_cpu_is_access_fault(frame)) {
     out->class_id = TRAP_CLASS_ACCESS_FAULT;
+    out->access = hal_cpu_get_fault_access(frame);
     out->fault_addr = (uintptr_t)hal_cpu_get_fault_address(frame);
   }
 
@@ -264,6 +278,7 @@ long trap_handle(trap_frame_t *frame) {
   info.ip = (virt_addr_t)context.pc;
   info.sp = (virt_addr_t)context.sp;
   info.fault_addr = (virt_addr_t)context.fault_addr;
+  info.access = context.access;
   info.arch_code = context.arch_cause;
   info.interrupt_enabled = context.interrupt_enabled;
 

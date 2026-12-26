@@ -642,6 +642,7 @@ void prot_domain_destroy(prot_domain_t* domain) {
  * at least 1 MiB, every level can need one more at each end, and three levels get tables. */
 static uint32_t tables_for(const prot_domain_t *domain, size_t size) {
     if (domain->mode != PROT_MODE_MMU_FULL && domain->mode != PROT_MODE_MMU_LITE) return 0U;
+    if (size <= PAGE_SIZE) return 3U;
     return 2U * (uint32_t)(size >> 20) + 6U;
 }
 

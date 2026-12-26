@@ -5,7 +5,7 @@
 #include <bharat/uapi/syscall_nr.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <ipc_user.h>
-#include <memory_limit_check.h>
+#include <private_memory_check.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -196,7 +196,8 @@ static bool rt_check_memory(const bharat_bootstrap_info_t *boot, uint32_t role,
             uint32_t length = 0;
             rt_log_step(step);
             if (ipc_endpoint_receive(program.event_cap, &event, sizeof(event), &length, 0, NULL) == 0)
-                rt_log_step(event.status);
+                bh_share_child_failed_step = event.status;
+            if (bh_share_child_failed_step != 0) rt_log_step(bh_share_child_failed_step);
             return false;
         }
         if (!rt_end(&program)) return false;
@@ -252,6 +253,10 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         rt_fail("RT_SUPERVISOR_ERROR: program was not kept to its memory limit\n", 11);
     }
     rt_log("RT_PROGRAMS: MEMORY_LIMIT\n");
+    if (!rt_check_memory(boot, BH_RT_TASK_ROLE_PRIVATE, bh_private_run_parent)) {
+        rt_fail("RT_SUPERVISOR_ERROR: private memory did not work or was not freed\n", 12);
+    }
+    rt_log("RT_PROGRAMS: PRIVATE_MEMORY\n");
 }
 
 void _start(const bharat_user_startup_t *startup) {

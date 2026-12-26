@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <ipc_user.h>
 #include <bharat/uapi/capability/rights.h>
+#include <bharat/uapi/syscall/bh_syscall_status.h>
 #include <bharat/uapi/system/memory.h>
 #include <bharat/uapi/system/vmm.h>
 
@@ -91,6 +92,47 @@ static inline long bh_shared_unmap(uint32_t process_cap, const void *address, ui
 static inline long bh_shared_protect(uint32_t process_cap, const void *address,
                                      uint64_t length, uint64_t protection) {
     return bh_shared_change(process_cap, BH_VM_OP_PROCESS_PROTECT, address, length, protection);
+}
+
+/* Zeroed memory that only this program uses. Where the kernel has demand paging, a page is
+ * allocated, and counts for the program's memory limit, when it is first touched, so the
+ * program can reserve more than it will use. If no memory is left then, the program ends,
+ * and a system call that would touch the page fails. Other kernels allocate all of it at
+ * once or fail. */
+typedef struct {
+    void *address;
+    uint64_t length;
+    uint32_t memory_cap; /* 0, or what keeps the memory on an MPU build */
+} bh_private_memory_t;
+
+/* address: a free place that the program chose, but always use out->address, which differs
+ * on an MPU build. protection: READ or READ and WRITE. */
+static inline long bh_private_reserve(uint32_t process_cap, uint64_t address, uint64_t length,
+                                      uint64_t protection, bh_private_memory_t *out) {
+    const bh_vm_request_t request = {.version = BH_VM_ABI_VERSION,
+        .struct_size = sizeof(request), .address = address, .length = length,
+        .protection = protection};
+    *out = (bh_private_memory_t){.address = (void *)(uintptr_t)address, .length = length};
+    long status = bh_shared_invoke(process_cap, BH_VM_OP_PROCESS_RESERVE, &request, 0);
+    if (status != BH_ERR_NOT_SUPPORTED) return status;
+
+    status = bh_shared_create(process_cap, length, &out->memory_cap);
+    if (status != 0) return status;
+    status = bh_shared_map(process_cap, out->memory_cap, 0U, length, protection, &out->address);
+    if (status != 0) (void)bh_shared_close(out->memory_cap);
+    return status;
+}
+
+static inline long bh_private_protect(uint32_t process_cap, const bh_private_memory_t *memory,
+                                      uint64_t protection) {
+    return bh_shared_protect(process_cap, memory->address, memory->length, protection);
+}
+
+/* Gives the memory back. If a CPU does not answer it fails, and can be repeated. */
+static inline long bh_private_release(uint32_t process_cap, const bh_private_memory_t *memory) {
+    return memory->memory_cap != 0U
+               ? bh_shared_close(memory->memory_cap)
+               : bh_shared_unmap(process_cap, memory->address, memory->length);
 }
 
 #endif /* BHARAT_VM_MEMORY_H */

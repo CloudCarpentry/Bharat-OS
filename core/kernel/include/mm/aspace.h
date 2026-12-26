@@ -19,6 +19,8 @@ extern "C" {
 #define VM_REGION_FLAG_COW   (1 << 1)
 #define VM_REGION_FLAG_OWNS_PAGES (1 << 2) /* its pages are freed with the address space */
 #define VM_REGION_FLAG_READ_ONLY (1 << 3) /* its capability does not allow writing, ever */
+#define VM_REGION_FLAG_DEMAND (1 << 4) /* private memory, see mm/demand_region.h */
+#define VM_REGION_FLAG_CLOSING (1 << 5) /* a demand region that gets no page any more */
 
 typedef enum {
     ASPACE_STATE_CREATED = 0,
@@ -65,6 +67,8 @@ typedef struct vm_region {
     struct vm_region *parent;
     uint32_t color;      // 0 for black, 1 for red
     uintptr_t max_end;   // Augmented: max end address in this subtree
+
+    list_head_t pages;   // Pages of a demand region, through page_t.list
 
     struct vm_region *next; // Retain list linkage for fast sequential iteration
     struct vm_region *prev;

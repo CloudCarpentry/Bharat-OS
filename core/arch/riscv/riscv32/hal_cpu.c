@@ -97,6 +97,16 @@ uint64_t hal_irq_timer_vector(void) {
     return RV_IRQ_TIMER;
 }
 
+bh_fault_access_t hal_cpu_get_fault_access(const void *trap_frame) {
+    if (!trap_frame) return BH_FAULT_ACCESS_UNKNOWN;
+    switch (((const trap_frame_t *)trap_frame)->cause) {
+    case 1: case 12: return BH_FAULT_ACCESS_EXECUTE;
+    case 5: case 13: return BH_FAULT_ACCESS_READ;
+    case 7: case 15: return BH_FAULT_ACCESS_WRITE;
+    default: return BH_FAULT_ACCESS_UNKNOWN;
+    }
+}
+
 uint64_t hal_cpu_get_fault_address(const void *trap_frame) {
     if (!trap_frame) return 0;
     const bh_riscv_raw_trap_frame_t *raw =

@@ -124,6 +124,13 @@ uint64_t hal_irq_timer_vector(void) {
     return 32U;
 }
 
+bh_fault_access_t hal_cpu_get_fault_access(const void *trap_frame) {
+    if (!hal_cpu_is_page_fault(trap_frame)) return BH_FAULT_ACCESS_UNKNOWN;
+    const uint64_t error = ((const bh_x86_64_raw_trap_frame_t *)trap_frame)->error_code;
+    if ((error & (1U << 4)) != 0U) return BH_FAULT_ACCESS_EXECUTE;
+    return (error & (1U << 1)) != 0U ? BH_FAULT_ACCESS_WRITE : BH_FAULT_ACCESS_READ;
+}
+
 uint64_t hal_cpu_get_fault_address(const void *trap_frame) {
     if (!trap_frame) return 0;
     return ((const bh_x86_64_raw_trap_frame_t *)trap_frame)->fault_addr;

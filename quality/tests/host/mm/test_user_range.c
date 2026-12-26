@@ -3,6 +3,8 @@
 #include <stdio.h>
 
 #include "mm/aspace.h"
+#include "mm/demand_region.h"
+#include "mm/fault.h"
 #include "mm/user_range.h"
 #include "mm/vm_mapping.h"
 #include "sched/sched.h"
@@ -48,6 +50,19 @@ vm_region_t *aspace_lookup_region(address_space_t *aspace, uintptr_t vaddr) {
         }
     }
     return NULL;
+}
+
+/* No region here has missing pages, see test_demand_region.c */
+bool demand_page_is_present(const address_space_t *aspace, uintptr_t page) {
+    (void)aspace; (void)page;
+    assert(false);
+    return false;
+}
+kstatus_t vm_fill_range(address_space_t *aspace, vm_region_t *region, uintptr_t first,
+                        uintptr_t last, uint32_t access) {
+    (void)aspace; (void)region; (void)first; (void)last; (void)access;
+    assert(false);
+    return K_ERR_FAULT;
 }
 
 static kstatus_t check(uintptr_t ptr, size_t len, uint32_t access) {

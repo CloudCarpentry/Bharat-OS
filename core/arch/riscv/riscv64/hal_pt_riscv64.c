@@ -1,3 +1,4 @@
+#include "atomic.h"
 #include "../common/hart_smp.h"
 #include <hal/hal_mpa.h>
 #include <hal/hal_pt.h>
@@ -75,15 +76,6 @@ static bool riscv64_is_canonical(virt_addr_t vaddr) {
     int64_t signed_va = (int64_t)vaddr;
     int64_t shifted = signed_va >> 38;
     return (shifted == 0 || shifted == -1);
-}
-
-static bool table_empty(pt_t* table) {
-    for (size_t i = 0; i < 512; i++) {
-        if (table->entries[i] & RISCV_PT_V) {
-            return false;
-        }
-    }
-    return true;
 }
 
 static void riscv64_pt_destroy_recursive(phys_addr_t table, int level);
@@ -236,6 +228,7 @@ static int riscv64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
         if (l1_ptr) {
             for(int i=0; i<512; i++) l1_ptr->entries[i] = 0;
         }
+        smp_wmb(); /* the new table is complete before a walk can reach it */
         l2_table->entries[vpn2] = ((new_l1 >> 12) << 10) | table_flags;
     } else if (riscv64_is_leaf(l2_table->entries[vpn2])) {
         phys_addr_t giga_phys_base = (l2_table->entries[vpn2] >> 10) << 12;
@@ -251,6 +244,7 @@ static int riscv64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
                 l1_ptr->entries[i] = (((giga_phys_base + ((uint64_t)i << 21)) >> 12) << 10) | giga_flags;
             }
         }
+        smp_wmb();
         l2_table->entries[vpn2] = ((new_l1 >> 12) << 10) | table_flags;
     }
 
@@ -264,6 +258,7 @@ static int riscv64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
         if (l0_ptr) {
             for(int i=0; i<512; i++) l0_ptr->entries[i] = 0;
         }
+        smp_wmb();
         l1_table->entries[vpn1] = ((new_l0 >> 12) << 10) | table_flags;
     } else if (riscv64_is_leaf(l1_table->entries[vpn1])) {
         phys_addr_t mega_phys_base = (l1_table->entries[vpn1] >> 10) << 12;
@@ -279,6 +274,7 @@ static int riscv64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
                 l0_ptr->entries[i] = (((mega_phys_base + ((uint64_t)i << 12)) >> 12) << 10) | mega_flags;
             }
         }
+        smp_wmb();
         l1_table->entries[vpn1] = ((new_l0 >> 12) << 10) | table_flags;
     }
 
@@ -313,16 +309,9 @@ static int riscv64_pt_unmap_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr
         *unmapped_paddr = (l0_table->entries[vpn0] >> 10) << 12;
     }
 
+    /* An empty table stays until its address space goes: another CPU can still hold a
+     * pointer to it in its walk cache. */
     l0_table->entries[vpn0] = 0;
-
-    if (table_empty(l0_table)) {
-        mm_free_pt_page((l1_table->entries[vpn1] >> 10) << 12);
-        l1_table->entries[vpn1] = 0;
-        if (vpn2 < 256U && table_empty(l1_table)) {
-            mm_free_pt_page((l2_table->entries[vpn2] >> 10) << 12);
-            l2_table->entries[vpn2] = 0;
-        }
-    }
 
     return 0;
 }

@@ -32,6 +32,20 @@ typedef struct {
 
 vm_fault_result_t vm_handle_fault(const vm_fault_event_t *event);
 
+/* Whether pages of the region can be missing until somebody touches them */
+static inline bool vm_region_is_filled_on_touch(const vm_region_t *region) {
+    return (region->region_flags & VM_REGION_FLAG_DEMAND) != 0U || region->object != NULL;
+}
+
+/* Supplies the missing pages from first to last, all in this region, before the kernel uses
+ * them. access: VM_PROT_* bits. Only on the CPU that owns the address space. */
+kstatus_t vm_fill_range(address_space_t *aspace, vm_region_t *region, uintptr_t first,
+                        uintptr_t last, uint32_t access);
+
+/* A program, or the kernel for a program, could not reach vaddr. access: vm_fault_access_t
+ * bits, or 0 if the hardware does not tell. Returns 0 if the access can be repeated. */
+int vmm_handle_user_fault(address_space_t *aspace, virt_addr_t vaddr, uint32_t access);
+
 #ifdef __cplusplus
 }
 #endif

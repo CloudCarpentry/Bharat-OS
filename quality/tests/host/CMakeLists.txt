@@ -507,11 +507,41 @@ set_tests_properties(host_test_mon_vm PROPERTIES LABELS "vm")
 # VMM / ASpace / VM base-object conformance currently remains in top-level tests
 # (`test_vmm_aspace`) due additional prot-domain and arch-cap dependencies.
 
+# Private memory whose pages come when they are touched, and the same where all of them are
+# there from the start
+foreach(variant demand_region no_demand_paging)
+    add_executable(test_${variant}
+        mm/test_demand_region.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/demand_region.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/fault/fault.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/user_range.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object_refcount.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/mem_model.c
+        host_stubs.c
+    )
+    target_include_directories(test_${variant} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/src
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/core/boot/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(test_${variant} PRIVATE BHARAT_HOST_TEST=1 TESTING=1 BHARAT_PROFILE_MMU_FULL=1)
+    target_compile_options(test_${variant} PRIVATE -UNDEBUG)
+    add_test(NAME host_test_${variant} COMMAND test_${variant})
+    set_tests_properties(host_test_${variant} PROPERTIES LABELS "mm;vm")
+endforeach()
+target_include_directories(test_no_demand_paging BEFORE PRIVATE mm/no_demand_paging)
+
 # Fault engine, address space and object model only; PMM, TLB, protection domain
 # and page-table backends are replaced by the fakes in the test.
 add_executable(host_test_vmm_fault
     ${CMAKE_SOURCE_DIR}/quality/tests/test_vmm_fault.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/fault/fault.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/demand_region.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object_refcount.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace.c

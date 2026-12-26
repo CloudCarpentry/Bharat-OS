@@ -249,6 +249,10 @@ int numa_migrate_page(uint64_t vaddr, memory_node_id_t target_node, void* addres
     if (!as) return -1;
     if (target_node >= NUMA_MAX_NODES) return -1;
 
+    /* The region remembers its page, so it cannot be exchanged behind its back */
+    const vm_region_t *region = aspace_lookup_region(as, vaddr);
+    if (region && (region->region_flags & VM_REGION_FLAG_DEMAND) != 0U) return -1;
+
     // 1. Allocate a new physical page on target_node
     phys_addr_t new_phys = mm_alloc_pages_order(0, target_node, PAGE_FLAG_USER | PAGE_FLAG_KERNEL);
     if (!new_phys) return -1;

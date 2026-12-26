@@ -49,6 +49,8 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
 
    - Memory shared between programs is one `memory_object` with a capability per program. Allocate it with `memory_object_alloc()`: on an MPU build it must come from the RAM window for programs, because program regions may not overlap the kernel's. See `docs/architecture/memory/shared-memory.md`.
    - Memory that the kernel allocates because a program asks is charged to that program first: `mem_account_charge()` before the allocation, `mem_account_uncharge()` after the memory is free, and a reference for as long as the charge lasts. Page tables come from `mm_alloc_pt_page()` or `pt_cache_alloc()`, or nobody pays for them. See `docs/architecture/memory/memory-limits.md`.
+   - Private memory of a program is a demand region (`mm/demand_region.h`). A page in a valid range can be missing, so check user memory with `mm_user_range_validate_current()` or usercopy before changing anything, and ask `demand_page_is_present()` instead of a plain page-table query, which also finds the kernel's own mappings. See `docs/architecture/memory/demand-paging.md`.
+   - Never free a page table while its address space exists. Another CPU may be reading it. Publish a new table with `smp_wmb()` between its contents and its entry.
    - A read-only memory capability (`cap_memory_is_read_only()`) must be refused wherever a mapping becomes writable: at map and at protect. Every new path that maps or protects needs that check.
 
 ## Per-CPU rules of each model

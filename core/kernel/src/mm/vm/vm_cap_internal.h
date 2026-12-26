@@ -21,6 +21,9 @@ kstatus_t vm_request_check_space(const bh_vm_request_t *req, const address_space
 kstatus_t vm_map_memory(capability_table_t *table, uint32_t cap, address_space_t *aspace,
                         bh_vm_request_t *req);
 
+/* BH_VM_PROT_* as VM_PROT_*, for a program */
+uint32_t vm_prot_from_uapi(uint64_t protection);
+
 /* The region with exactly the range of the request, or NULL */
 vm_region_t *vm_exact_region(address_space_t *aspace, const bh_vm_request_t *req);
 

@@ -24,6 +24,7 @@ typedef enum {
 
 #include "../../../../include/mm/fault.h"
 #include "../../../../include/mm/mem_account.h"
+#include "../../../../include/mm/demand_region.h"
 
 typedef struct {
     address_space_t *aspace;
@@ -43,13 +44,22 @@ typedef struct {
  * object would supply a fresh page and drop the contents of the mapped one.
  */
 static bool fault_page_is_mapped(const address_space_t *aspace, virt_addr_t fault_addr) {
-    if (!active_hal_pt->query_page) {
-        return false;
+    return demand_page_is_present(aspace, (uintptr_t)fault_addr & ~(uintptr_t)(PAGE_SIZE - 1U));
+}
+
+kstatus_t vm_fill_range(address_space_t *aspace, vm_region_t *region, uintptr_t first,
+                        uintptr_t last, uint32_t access) {
+    if ((region->region_flags & VM_REGION_FLAG_DEMAND) != 0U)
+        return demand_region_fill_range(aspace, region, first, last, access);
+    const uintptr_t last_page = last & ~(uintptr_t)(PAGE_SIZE - 1U);
+    for (uintptr_t page = first & ~(uintptr_t)(PAGE_SIZE - 1U);; page += PAGE_SIZE) {
+        if (active_hal_pt && !fault_page_is_mapped(aspace, page)) {
+            const vm_fault_event_t event = {.aspace = aspace, .fault_addr = page,
+                                            .access = access};
+            if (vm_handle_fault(&event) != VM_FAULT_RESOLVED) return K_ERR_FAULT;
+        }
+        if (page == last_page) return K_OK;
     }
-    virt_addr_t page = fault_addr & ~(virt_addr_t)(PAGE_SIZE - 1U);
-    phys_addr_t paddr = 0;
-    uint32_t flags = 0;
-    return active_hal_pt->query_page(aspace->root_pt, page, &paddr, &flags) == 0;
 }
 
 vm_fault_result_t vm_handle_fault(const vm_fault_event_t *event) {
@@ -86,6 +96,10 @@ vm_fault_result_t vm_handle_fault(const vm_fault_event_t *event) {
                 if (!ctx.region) {
                     ctx.error_code = VM_FAULT_SIGSEGV;
                     state = FAULT_STATE_ERROR;
+                } else if ((ctx.region->region_flags & VM_REGION_FLAG_DEMAND) != 0U) {
+                    return demand_region_fill(ctx.aspace, ctx.region, ctx.fault_addr,
+                                              ctx.fault_flags) == K_OK
+                               ? VM_FAULT_RESOLVED : VM_FAULT_KILL;
                 } else {
                     state = FAULT_STATE_CHECK_PERM;
                 }
@@ -137,8 +151,10 @@ vm_fault_result_t vm_handle_fault(const vm_fault_event_t *event) {
 
             case FAULT_STATE_BACKEND_REPAIR: {
                 uint32_t pt_flags = HAL_PT_FLAG_USER | HAL_PT_FLAG_READ;
-                if (ctx.page_flags & VM_PROT_WRITE) pt_flags |= HAL_PT_FLAG_WRITE;
-                if (ctx.page_flags & VM_PROT_EXEC) pt_flags |= HAL_PT_FLAG_EXEC;
+                /* What the region allows, not only what this access needed: the next one
+                 * would find the page present and be refused. */
+                if (ctx.region->prot & VM_PROT_WRITE) pt_flags |= HAL_PT_FLAG_WRITE;
+                else if (ctx.region->prot & VM_PROT_EXEC) pt_flags |= HAL_PT_FLAG_EXEC;
 
                 virt_addr_t aligned_vaddr = ctx.fault_addr & ~(PAGE_SIZE - 1U);
                 int ret = active_hal_pt->map_page(ctx.aspace->root_pt, aligned_vaddr, ctx.paddr, pt_flags);

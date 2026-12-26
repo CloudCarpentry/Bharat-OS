@@ -54,6 +54,16 @@ uint64_t hal_irq_timer_vector(void) {
     return 30U; // Physical timer of the ARM generic timer, a per-CPU interrupt
 }
 
+bh_fault_access_t hal_cpu_get_fault_access(const void *trap_frame) {
+    if (is_sync_cause(trap_frame, ARM32_PREFETCH_ABORT)) return BH_FAULT_ACCESS_EXECUTE;
+    if (!is_sync_cause(trap_frame, ARM32_DATA_ABORT)) return BH_FAULT_ACCESS_UNKNOWN;
+    uint32_t dfsr;
+    __asm__ volatile("mrc p15, 0, %0, c5, c0, 0" : "=r"(dfsr));
+    /* WnR is also set for cache maintenance (CM), which only needs to read */
+    const bool write = (dfsr & (1U << 11)) != 0U && (dfsr & (1U << 13)) == 0U;
+    return write ? BH_FAULT_ACCESS_WRITE : BH_FAULT_ACCESS_READ;
+}
+
 /* Valid until the next abort on this CPU, so trap entry reads it first. */
 uint64_t hal_cpu_get_fault_address(const void *trap_frame) {
     uint32_t address = 0U;

@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "hal/hal_cpu.h"
+#include "trap_types.h"
 
 
 /* Hardware Abstraction Layer Base Definitions */
@@ -25,6 +26,10 @@ void hal_init(void);
 
 // Get the fault address for the active synchronous exception
 uint64_t hal_cpu_get_fault_address(const void *trap_frame);
+
+/* What the program did when the fault happened. Like the address, it is only valid until
+ * the next fault on this CPU. */
+bh_fault_access_t hal_cpu_get_fault_access(const void *trap_frame);
 
 // Exception classification
 bool hal_cpu_is_syscall(const void *trap_frame);

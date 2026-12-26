@@ -57,6 +57,7 @@ typedef struct trap_info {
     trap_origin_t origin;
 
     uintptr_t     fault_addr;
+    bh_fault_access_t access;
     uintptr_t     ip;
     uintptr_t     sp;
 

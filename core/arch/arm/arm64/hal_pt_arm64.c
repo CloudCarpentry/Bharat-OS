@@ -146,15 +146,6 @@ static virt_addr_t align_down(virt_addr_t value) {
     return value & ~(virt_addr_t)(PAGE_SIZE - 1U);
 }
 
-static bool table_empty(pt_t* table) {
-    for (size_t i = 0; i < 512; i++) {
-        if (table->entries[i] & ARM64_PT_VALID) {
-            return false;
-        }
-    }
-    return true;
-}
-
 static uint64_t flags_to_arm64(uint32_t flags) {
     uint64_t pte_flags = ARM64_PT_VALID | ARM64_PT_PAGE | ARM64_PT_AF | ARM64_PT_INNER_SHARE;
 
@@ -421,53 +412,39 @@ static int arm64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t p
     return 0;
 }
 
+/* The entry that translates vaddr, or NULL. *span is the size that it maps: PAGE_SIZE, or more
+ * for a block of the kernel. A block has no table below it. */
+static pte_raw_t *arm64_pt_find(phys_addr_t root_pt, virt_addr_t vaddr, uint64_t *span) {
+    pt_t *table = (pt_t *)physmap_phys_to_virt(root_pt);
+    for (uint32_t shift = 39U;; shift -= 9U) {
+        pte_raw_t *entry = &table->entries[(vaddr >> shift) & 0x1FFU];
+        const pte_raw_t value = *(volatile pte_raw_t *)entry;
+        if ((value & ARM64_PT_VALID) == 0U) return NULL;
+        if (shift == 12U || (value & ARM64_PT_TABLE) == 0U) {
+            *span = 1ULL << shift;
+            return entry;
+        }
+        table = (pt_t *)physmap_phys_to_virt(value & ARM64_PAGE_MASK);
+    }
+}
+
 static int arm64_pt_unmap_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t *unmapped_paddr) {
     if (root_pt == 0U) return -1;
 
     virt_addr_t aligned_vaddr = align_down(vaddr);
 
-    uint64_t pgd_idx = (aligned_vaddr >> 39) & 0x1FF;
-    uint64_t pud_idx = (aligned_vaddr >> 30) & 0x1FF;
-    uint64_t pmd_idx = (aligned_vaddr >> 21) & 0x1FF;
-    uint64_t pte_idx = (aligned_vaddr >> 12) & 0x1FF;
-
-    pt_t* pgd = (pt_t*)physmap_phys_to_virt(root_pt);
-    if ((pgd->entries[pgd_idx] & ARM64_PT_VALID) == 0) return -2;
-    pt_t* pud = (pt_t*)physmap_phys_to_virt(pgd->entries[pgd_idx] & ARM64_PAGE_MASK);
-    if ((pud->entries[pud_idx] & ARM64_PT_VALID) == 0) return -2;
-    pt_t* pmd = (pt_t*)physmap_phys_to_virt(pud->entries[pud_idx] & ARM64_PAGE_MASK);
-    if ((pmd->entries[pmd_idx] & ARM64_PT_VALID) == 0) return -2;
-    pt_t* pte = (pt_t*)physmap_phys_to_virt(pmd->entries[pmd_idx] & ARM64_PAGE_MASK);
-
-    if ((pte->entries[pte_idx] & ARM64_PT_VALID) == 0) return -2;
+    uint64_t span = 0U;
+    pte_raw_t *pte = arm64_pt_find(root_pt, aligned_vaddr, &span);
+    if (!pte || span != PAGE_SIZE) return -2;
 
     if (unmapped_paddr) {
-        *unmapped_paddr = pte->entries[pte_idx] & ARM64_PAGE_MASK;
+        *unmapped_paddr = *pte & ARM64_PAGE_MASK;
     }
 
-    phys_addr_t empty_tables[3];
-    uint32_t empty_count = 0U;
-
-    arm64_pt_publish(&pte->entries[pte_idx], 0U);
-    if (table_empty(pte)) {
-        empty_tables[empty_count++] = pmd->entries[pmd_idx] & ARM64_PAGE_MASK;
-        arm64_pt_publish(&pmd->entries[pmd_idx], 0U);
-        if (table_empty(pmd)) {
-            empty_tables[empty_count++] = pud->entries[pud_idx] & ARM64_PAGE_MASK;
-            arm64_pt_publish(&pud->entries[pud_idx], 0U);
-            if (table_empty(pud)) {
-                empty_tables[empty_count++] = pgd->entries[pgd_idx] & ARM64_PAGE_MASK;
-                arm64_pt_publish(&pgd->entries[pgd_idx], 0U);
-            }
-        }
-    }
-
-    /* No CPU can reach the page or the unlinked tables once this returns. Only
-     * then may the tables be freed, or the caller free the page. */
+    /* An empty table stays until its address space goes: another CPU may be reading it, see
+     * demand_page_is_present(). No CPU can reach the page once this returns. */
+    arm64_pt_publish(pte, 0U);
     arm64_tlbi_page(aligned_vaddr);
-    while (empty_count > 0U) {
-        mm_free_pt_page(empty_tables[--empty_count]);
-    }
 
     return 0;
 }
@@ -477,27 +454,16 @@ static int arm64_pt_protect_4k(phys_addr_t root_pt, virt_addr_t vaddr, uint32_t 
 
     virt_addr_t aligned_vaddr = align_down(vaddr);
 
-    uint64_t pgd_idx = (aligned_vaddr >> 39) & 0x1FF;
-    uint64_t pud_idx = (aligned_vaddr >> 30) & 0x1FF;
-    uint64_t pmd_idx = (aligned_vaddr >> 21) & 0x1FF;
-    uint64_t pte_idx = (aligned_vaddr >> 12) & 0x1FF;
+    uint64_t span = 0U;
+    pte_raw_t *pte = arm64_pt_find(root_pt, aligned_vaddr, &span);
+    if (!pte || span != PAGE_SIZE) return -2;
 
-    pt_t* pgd = (pt_t*)physmap_phys_to_virt(root_pt);
-    if ((pgd->entries[pgd_idx] & ARM64_PT_VALID) == 0) return -2;
-    pt_t* pud = (pt_t*)physmap_phys_to_virt(pgd->entries[pgd_idx] & ARM64_PAGE_MASK);
-    if ((pud->entries[pud_idx] & ARM64_PT_VALID) == 0) return -2;
-    pt_t* pmd = (pt_t*)physmap_phys_to_virt(pud->entries[pud_idx] & ARM64_PAGE_MASK);
-    if ((pmd->entries[pmd_idx] & ARM64_PT_VALID) == 0) return -2;
-    pt_t* pte = (pt_t*)physmap_phys_to_virt(pmd->entries[pmd_idx] & ARM64_PAGE_MASK);
-
-    if ((pte->entries[pte_idx] & ARM64_PT_VALID) == 0) return -2;
-
-    uint64_t paddr = pte->entries[pte_idx] & ARM64_PAGE_MASK;
+    uint64_t paddr = *pte & ARM64_PAGE_MASK;
     uint64_t pte_flags = flags_to_arm64(new_flags);
 
-    arm64_pt_publish(&pte->entries[pte_idx], 0U);
+    arm64_pt_publish(pte, 0U);
     arm64_tlbi_page(aligned_vaddr);
-    arm64_pt_publish(&pte->entries[pte_idx], paddr | pte_flags);
+    arm64_pt_publish(pte, paddr | pte_flags);
     asm volatile("dsb ishst\n isb" ::: "memory");
 
     return 0;
@@ -508,23 +474,14 @@ static int arm64_pt_query_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr
 
     virt_addr_t aligned_vaddr = align_down(vaddr);
 
-    uint64_t pgd_idx = (aligned_vaddr >> 39) & 0x1FF;
-    uint64_t pud_idx = (aligned_vaddr >> 30) & 0x1FF;
-    uint64_t pmd_idx = (aligned_vaddr >> 21) & 0x1FF;
-    uint64_t pte_idx = (aligned_vaddr >> 12) & 0x1FF;
+    uint64_t span = 0U;
+    pte_raw_t *entry = arm64_pt_find(root_pt, aligned_vaddr, &span);
+    if (!entry) return -2;
+    const pte_raw_t pte = *(volatile pte_raw_t *)entry;
+    if ((pte & ARM64_PT_VALID) == 0U) return -2;
 
-    pt_t* pgd = (pt_t*)physmap_phys_to_virt(root_pt);
-    if ((pgd->entries[pgd_idx] & ARM64_PT_VALID) == 0) return -2;
-    pt_t* pud = (pt_t*)physmap_phys_to_virt(pgd->entries[pgd_idx] & ARM64_PAGE_MASK);
-    if ((pud->entries[pud_idx] & ARM64_PT_VALID) == 0) return -2;
-    pt_t* pmd = (pt_t*)physmap_phys_to_virt(pud->entries[pud_idx] & ARM64_PAGE_MASK);
-    if ((pmd->entries[pmd_idx] & ARM64_PT_VALID) == 0) return -2;
-    pt_t* pte = (pt_t*)physmap_phys_to_virt(pmd->entries[pmd_idx] & ARM64_PAGE_MASK);
-
-    if ((pte->entries[pte_idx] & ARM64_PT_VALID) == 0) return -2;
-
-    if (paddr) *paddr = pte->entries[pte_idx] & ARM64_PAGE_MASK;
-    if (flags) *flags = arm64_to_flags(pte->entries[pte_idx] & ~ARM64_PAGE_MASK);
+    if (paddr) *paddr = (pte & ARM64_PAGE_MASK) + (aligned_vaddr & (span - 1U));
+    if (flags) *flags = arm64_to_flags(pte & ~ARM64_PAGE_MASK);
 
     return 0;
 }

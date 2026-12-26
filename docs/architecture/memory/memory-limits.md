@@ -9,6 +9,7 @@ tags:
   - memory
 see_also:
   - shared-memory.md
+  - demand-paging.md
   - ../kernel/capabilities/cspace.md
 ---
 # Memory Limits per Program
@@ -38,11 +39,11 @@ The children of a program do not share its limit. A program that may start other
 | Shared memory (whole block, a power of two in pages) | The program that created it, until the last capability to it is gone |
 | Address space, its regions and page tables | The program that created the space |
 | Blocks of the MPU window | The program, or the creator of the shared memory |
-| Pages that a page fault adds | The owner of the address space |
+| Private memory, each page when it is added ([demand paging](demand-paging.md)) | The owner of the address space |
 
 - **Shared memory outlives its creator.** It stays charged to the creator's account, which exists until then. The programs that still hold it do not pay.
 - **Mapping into another program.** The page tables belong to the address space, so its owner pays for them.
-- **Page tables** are paid for in advance with the most that a mapping can need, and settled afterwards. Close to the limit a mapping can therefore be refused although it would just have fitted.
+- **Page tables** stay, and stay charged, until the address space ends. They are paid for in advance with the most that a mapping can need, and settled afterwards. Close to the limit a mapping can therefore be refused although it would just have fitted.
 
 ## Rules for kernel code
 
@@ -56,7 +57,6 @@ The children of a program do not share its limit. A program that may start other
 - Only memory is limited. Tables with a fixed size, such as those for endpoints, threads and processes, are still shared without a limit per program.
 - With the default, more than four greedy programs can together use all the RAM. Set lower limits where that matters.
 - Not charged: the extended register state of a thread, the copy of an image while a program is being created, and DMA and HMEM buffers.
-- Pages added by a page fault are not freed when their mapping goes, so they stay charged until the program ends. Only Linux programs have such mappings.
 
 ## Evidence
 

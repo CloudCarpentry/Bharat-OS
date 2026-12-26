@@ -5,6 +5,7 @@
 #include "mm.h"
 #include "mm/aspace.h"
 #include "mm/vm_space.h"
+#include "mm/demand_region.h"
 #include "mm/pt_cache.h"
 #include "mm/tlb.h"
 #include "mm/user_range.h"
@@ -109,7 +110,8 @@ int vmm_is_kernel_space_ready(void) {
     return 1;
 }
 
-int vmm_handle_cow_fault(vm_aspace_t *as, uintptr_t vaddr) {
+int vmm_handle_user_fault(address_space_t *as, virt_addr_t vaddr, uint32_t access) {
+    (void)access;
     (void)as;
     (void)vaddr;
     return K_ERR_UNSUPPORTED;
@@ -178,6 +180,25 @@ kstatus_t mm_user_range_validate_current(uintptr_t ptr, size_t len, uint32_t acc
     (void)access;
     if (len == 0U) return K_OK;
     return (ptr >= 0x1000U && len - 1U <= UINTPTR_MAX - ptr) ? K_OK : K_ERR_FAULT;
+}
+
+/* Private memory of a program needs an address space of its own */
+kstatus_t demand_region_reserve(address_space_t *aspace, uintptr_t base, size_t length,
+                                uint32_t prot, uint32_t map_flags, vm_inherit_t inherit,
+                                vm_region_t **out_region) {
+    (void)aspace; (void)base; (void)length; (void)prot; (void)map_flags; (void)inherit;
+    (void)out_region;
+    return K_ERR_UNSUPPORTED;
+}
+
+kstatus_t demand_region_protect(address_space_t *aspace, vm_region_t *region, uint32_t prot) {
+    (void)aspace; (void)region; (void)prot;
+    return K_ERR_UNSUPPORTED;
+}
+
+kstatus_t demand_region_close(address_space_t *aspace, vm_region_t *region) {
+    (void)aspace; (void)region;
+    return K_ERR_UNSUPPORTED;
 }
 
 void aspace_mark_poisoned(address_space_t *aspace) {
