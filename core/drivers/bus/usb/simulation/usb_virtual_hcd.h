@@ -5,6 +5,9 @@
 /*
  * Deterministic simulated USB host controller (host-only test backend).
  * Uses a fake monotonic nanosecond clock and never touches hardware or sleeps.
+ *
+ * Fault injection (BH-USB-002R Task 1.9) is driven by fields on the virtual
+ * device (bh_usb_vdev_t) and the controller-level flags below.
  */
 
 #include "usb_enum.h"
@@ -23,7 +26,12 @@ typedef struct {
     bool async_cancel;
     bool dropped;
     bool duplicate_after;
+    bool cancel_fail;
+    bool cancel_never_complete;
+    bool cancel_lost_completion;
+    uint64_t cancel_delay_ns;
     uint64_t transaction_id;
+    uint64_t generation;
     uint32_t port;
     uint8_t device_address;
     uint64_t ready_ns;
@@ -42,6 +50,10 @@ typedef struct {
     uint64_t now_ns;
     bh_usb_vhcd_port_t ports[BH_USB_VHCD_MAX_PORTS];
     bh_usb_vhcd_tx_t pending[BH_USB_VHCD_MAX_PENDING];
+
+    /* Controller-level fault injection. */
+    bool controller_dead;        /* all operations return BH_USB_ERR_CONTROLLER */
+    bool fail_controller_recover; /* controller_recover returns BH_USB_ERR_IO */
 
     /* Diagnostics. */
     uint64_t submits;

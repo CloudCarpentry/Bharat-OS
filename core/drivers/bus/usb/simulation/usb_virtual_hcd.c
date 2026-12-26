@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "usb_virtual_hcd.h"
+#include "usb_control.h"
 
 static void zero_mem(void *ptr, size_t len)
 {
@@ -39,6 +40,9 @@ static void check_duplicate_addresses(bh_usb_vhcd_t *hcd)
 static bh_usb_status_t vhcd_reset_port(void *ctx, uint32_t port, bool assert_reset)
 {
     bh_usb_vhcd_t *hcd = (bh_usb_vhcd_t *)ctx;
+    if (hcd->controller_dead) {
+        return BH_USB_ERR_CONTROLLER;
+    }
     if (port >= BH_USB_VHCD_MAX_PORTS) {
         return BH_USB_ERR_INVALID_ARG;
     }
@@ -61,16 +65,83 @@ static bh_usb_status_t vhcd_port_status(void *ctx, uint32_t port,
                                         bh_usb_port_status_t *out_status)
 {
     bh_usb_vhcd_t *hcd = (bh_usb_vhcd_t *)ctx;
+    if (hcd->controller_dead) {
+        return BH_USB_ERR_CONTROLLER;
+    }
     if (!out_status || port >= BH_USB_VHCD_MAX_PORTS) {
         return BH_USB_ERR_INVALID_ARG;
     }
-    const bh_usb_vhcd_port_t *p = &hcd->ports[port];
+    bh_usb_vhcd_port_t *p = &hcd->ports[port];
     zero_mem(out_status, sizeof(*out_status));
+    if (p->connected && p->device && p->device->fail_port_status) {
+        return BH_USB_ERR_IO;
+    }
     out_status->connected = p->connected;
     out_status->enabled = p->connected && !p->reset_active;
     out_status->reset_active = p->reset_active;
     out_status->connect_changed = p->connect_changed;
+    out_status->overcurrent = (p->connected && p->device) ? p->device->overcurrent : false;
     out_status->speed = (p->connected && p->device) ? p->device->speed : BH_USB_SPEED_UNKNOWN;
+    return BH_USB_OK;
+}
+
+static bh_usb_status_t vhcd_port_recover(void *ctx, uint32_t port)
+{
+    bh_usb_vhcd_t *hcd = (bh_usb_vhcd_t *)ctx;
+    if (hcd->controller_dead) {
+        return BH_USB_ERR_CONTROLLER;
+    }
+    if (port >= BH_USB_VHCD_MAX_PORTS) {
+        return BH_USB_ERR_INVALID_ARG;
+    }
+    bh_usb_vhcd_port_t *p = &hcd->ports[port];
+    if (p->connected && p->device) {
+        if (p->device->fail_port_recover) {
+            return BH_USB_ERR_IO;
+        }
+        if (p->device->disconnect_during_recovery) {
+            p->device->disconnect_during_recovery = false;
+            p->connected = false;
+            p->reset_active = false;
+            p->connect_changed = true;
+            p->device = NULL;
+            for (uint32_t i = 0u; i < BH_USB_VHCD_MAX_PENDING; i++) {
+                if (hcd->pending[i].in_use && hcd->pending[i].port == port) {
+                    hcd->pending[i].in_use = false;
+                }
+            }
+            return BH_USB_ERR_DISCONNECTED;
+        }
+        bh_usb_vdev_reset(p->device);
+    }
+    p->reset_active = false;
+    for (uint32_t i = 0u; i < BH_USB_VHCD_MAX_PENDING; i++) {
+        if (hcd->pending[i].in_use && hcd->pending[i].port == port) {
+            hcd->pending[i].in_use = false;
+        }
+    }
+    return BH_USB_OK;
+}
+
+static bh_usb_status_t vhcd_controller_recover(void *ctx)
+{
+    bh_usb_vhcd_t *hcd = (bh_usb_vhcd_t *)ctx;
+    if (hcd->controller_dead) {
+        return BH_USB_ERR_CONTROLLER;
+    }
+    if (hcd->fail_controller_recover) {
+        return BH_USB_ERR_IO;
+    }
+    for (uint32_t i = 0u; i < BH_USB_VHCD_MAX_PENDING; i++) {
+        hcd->pending[i].in_use = false;
+    }
+    for (uint32_t i = 0u; i < BH_USB_VHCD_MAX_PORTS; i++) {
+        bh_usb_vhcd_port_t *p = &hcd->ports[i];
+        p->reset_active = false;
+        if (p->connected && p->device) {
+            bh_usb_vdev_reset(p->device);
+        }
+    }
     return BH_USB_OK;
 }
 
@@ -86,11 +157,23 @@ static bh_usb_vhcd_tx_t *alloc_tx(bh_usb_vhcd_t *hcd)
     return NULL;
 }
 
+static bool is_set_address_request(const bh_usb_control_request_t *req)
+{
+    return req->setup.bRequest == BH_USB_REQ_SET_ADDRESS &&
+           (req->setup.bmRequestType & BH_USB_REQTYPE_TYPE_MASK) ==
+               BH_USB_REQTYPE_TYPE_STANDARD &&
+           (req->setup.bmRequestType & BH_USB_REQTYPE_DIR_MASK) ==
+               BH_USB_REQTYPE_DIR_OUT;
+}
+
 static bh_usb_status_t vhcd_submit_control(void *ctx,
                                            const bh_usb_control_request_t *req,
                                            uint64_t transaction_id)
 {
     bh_usb_vhcd_t *hcd = (bh_usb_vhcd_t *)ctx;
+    if (hcd->controller_dead) {
+        return BH_USB_ERR_CONTROLLER;
+    }
     if (!req || req->port >= BH_USB_VHCD_MAX_PORTS || transaction_id == 0u) {
         return BH_USB_ERR_INVALID_ARG;
     }
@@ -116,14 +199,26 @@ static bh_usb_status_t vhcd_submit_control(void *ctx,
         vdev->drop_next_completion = false;
     }
 
+    uint8_t sa_mode = 0u;
+    if (is_set_address_request(req) && vdev->set_address_drop_mode != 0u) {
+        sa_mode = vdev->set_address_drop_mode;
+        if (sa_mode == 1u) {
+            drop = true; /* Drop before handling: device stays at address 0. */
+        }
+    }
+
     uint16_t transferred = 0u;
     bh_usb_status_t st = BH_USB_OK;
     if (!drop) {
         st = bh_usb_vdev_handle_control(vdev, req, &transferred);
         check_duplicate_addresses(hcd);
     }
+    if (sa_mode == 2u) {
+        drop = true; /* Address was applied, completion is lost. */
+    }
 
     tx->transaction_id = transaction_id;
+    tx->generation = req->device_generation;
     tx->port = req->port;
     tx->device_address = req->device_address;
     tx->ready_ns = hcd->now_ns + vdev->transfer_delay_ns;
@@ -132,28 +227,46 @@ static bh_usb_status_t vhcd_submit_control(void *ctx,
     tx->async_cancel = vdev->async_cancel;
     tx->dropped = drop;
     tx->duplicate_after = vdev->duplicate_completion;
+    tx->cancel_fail = vdev->fail_cancel;
+    tx->cancel_never_complete = vdev->cancel_never_complete;
+    tx->cancel_lost_completion = vdev->lose_cancel_completion;
+    tx->cancel_delay_ns = vdev->cancel_completion_delay_ns;
     return BH_USB_IN_PROGRESS;
 }
 
 static bh_usb_status_t vhcd_cancel_transfer(void *ctx, uint64_t transaction_id)
 {
     bh_usb_vhcd_t *hcd = (bh_usb_vhcd_t *)ctx;
+    if (hcd->controller_dead) {
+        return BH_USB_ERR_CONTROLLER;
+    }
     hcd->cancels++;
     for (uint32_t i = 0u; i < BH_USB_VHCD_MAX_PENDING; i++) {
         bh_usb_vhcd_tx_t *tx = &hcd->pending[i];
         if (tx->in_use && tx->transaction_id == transaction_id) {
-            if (tx->async_cancel) {
+            if (tx->cancel_fail) {
+                return BH_USB_ERR_IO;
+            }
+            if (tx->cancel_never_complete || tx->cancel_lost_completion) {
                 tx->cancelled = true;
                 tx->status = BH_USB_ERR_CANCELLED;
                 tx->bytes_transferred = 0u;
                 tx->dropped = false;
                 return BH_USB_IN_PROGRESS;
             }
+            if (tx->async_cancel) {
+                tx->cancelled = true;
+                tx->status = BH_USB_ERR_CANCELLED;
+                tx->bytes_transferred = 0u;
+                tx->dropped = false;
+                tx->ready_ns = hcd->now_ns + tx->cancel_delay_ns;
+                return BH_USB_IN_PROGRESS;
+            }
             tx->in_use = false;
             return BH_USB_OK;
         }
     }
-    return BH_USB_OK;
+    return BH_USB_ERR_NOT_FOUND;
 }
 
 void bh_usb_vhcd_init(bh_usb_vhcd_t *hcd)
@@ -166,6 +279,8 @@ void bh_usb_vhcd_init(bh_usb_vhcd_t *hcd)
     hcd->transport_ops.port_status = vhcd_port_status;
     hcd->transport_ops.submit_control = vhcd_submit_control;
     hcd->transport_ops.cancel_transfer = vhcd_cancel_transfer;
+    hcd->transport_ops.port_recover = vhcd_port_recover;
+    hcd->transport_ops.controller_recover = vhcd_controller_recover;
     hcd->clock_ops.now_ns = vhcd_now_ns;
 }
 
@@ -207,31 +322,39 @@ static void deliver_due_completions(bh_usb_vhcd_t *hcd, bh_usb_enumerator_t *e)
 {
     for (uint32_t i = 0u; i < BH_USB_VHCD_MAX_PENDING; i++) {
         bh_usb_vhcd_tx_t *tx = &hcd->pending[i];
-        if (!tx->in_use || tx->dropped || tx->cancelled) {
+        if (!tx->in_use) {
+            continue;
+        }
+        if (tx->cancelled) {
+            if (tx->cancel_lost_completion || tx->cancel_never_complete) {
+                continue;
+            }
+        } else if (tx->dropped) {
             continue;
         }
         if (hcd->now_ns < tx->ready_ns) {
             continue;
         }
 
-        bh_usb_vdev_t *vdev = hcd->ports[tx->port].device;
-        if (vdev && vdev->auto_disconnect_enabled &&
-            vdev->tx_seen_count >= vdev->auto_disconnect_after_tx) {
-            vdev->auto_disconnect_enabled = false;
-            (void)bh_usb_vhcd_detach(hcd, e, tx->port);
-            /* If async cancel left it pending, flush later; otherwise drop here. */
-            if (!tx->cancelled) {
+        if (!tx->cancelled) {
+            bh_usb_vdev_t *vdev = hcd->ports[tx->port].device;
+            if (vdev && vdev->auto_disconnect_enabled &&
+                vdev->tx_seen_count >= vdev->auto_disconnect_after_tx) {
+                vdev->auto_disconnect_enabled = false;
+                (void)bh_usb_vhcd_detach(hcd, e, tx->port);
                 tx->in_use = false;
+                continue;
             }
-            continue;
         }
 
         bh_usb_completion_t comp;
+        zero_mem(&comp, sizeof(comp));
         comp.transaction_id = tx->transaction_id;
         comp.port = tx->port;
         comp.device_address = tx->device_address;
         comp.status = tx->status;
         comp.bytes_transferred = tx->bytes_transferred;
+        comp.device_generation = tx->generation;
         bool dup = tx->duplicate_after;
         tx->in_use = false;
 
@@ -281,7 +404,8 @@ uint32_t bh_usb_vhcd_run_until_settled(bh_usb_vhcd_t *hcd,
             if (d->state != BH_USB_DEV_CONFIGURED &&
                 d->state != BH_USB_DEV_FAILED &&
                 d->state != BH_USB_DEV_DISCONNECTED &&
-                d->state != BH_USB_DEV_CLEANUP_WAIT) {
+                d->state != BH_USB_DEV_CLEANUP_WAIT &&
+                d->state != BH_USB_DEV_QUARANTINED) {
                 any_active = true;
                 break;
             }
@@ -312,12 +436,18 @@ void bh_usb_vhcd_flush_cancelled(bh_usb_vhcd_t *hcd, bh_usb_enumerator_t *e)
     for (uint32_t i = 0u; i < BH_USB_VHCD_MAX_PENDING; i++) {
         bh_usb_vhcd_tx_t *tx = &hcd->pending[i];
         if (tx->in_use && tx->cancelled) {
+            if (tx->cancel_lost_completion || tx->cancel_never_complete ||
+                tx->cancel_delay_ns != 0u) {
+                continue;
+            }
             bh_usb_completion_t comp;
+            zero_mem(&comp, sizeof(comp));
             comp.transaction_id = tx->transaction_id;
             comp.port = tx->port;
             comp.device_address = tx->device_address;
             comp.status = BH_USB_ERR_CANCELLED;
             comp.bytes_transferred = 0u;
+            comp.device_generation = tx->generation;
             tx->in_use = false;
             hcd->completions_delivered++;
             (void)bh_usb_enum_on_completion(e, &comp);
