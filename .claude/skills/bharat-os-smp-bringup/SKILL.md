@@ -83,7 +83,7 @@ On RISC-V, `Boot HART ID` in the OpenSBI banner differs from boot to boot. The b
 - After `arch_context_switch()` returns, the CPU and the previous thread may differ from before the call. Read them again.
 - Never clear `current_thread` to end a thread. That skips the address-space bookkeeping.
 - Start the tick only after boot no longer depends on the boot context, because that context runs as the idle thread.
-- Traps must save every register that kernel code uses, vector registers included. The compiler uses them in ordinary kernel code on x86_64 and ARM64.
+- On x86_64 and ARM64, kernel code must not use floating point or vector registers. System calls and interrupts do not save them; only the thread switch does. Every library of the kernel is built with `bharat_kernel_registers`, and `tools/build/check_vector_registers.py` fails the build of a kernel that breaks this. Move code that needs `float` to a program.
 - The number of the running CPU comes from the CPU-local pointer (`tp`, `%gs`, `TPIDR_EL1`). User mode can change the first two, so trap entry restores them and trap exit runs with interrupts off.
 - A loop that waits for another CPU must call `arch_cpu_relax()`. On x86_64 that call answers TLB flush requests; a loop without it can deadlock with the CPU that asks. A loop that waits for a lock also calls `bh_lock_waited()`, which panics after 30 seconds.
 - On x86, `hlt` with interrupts off never wakes. Use `hal_cpu_halt()`.

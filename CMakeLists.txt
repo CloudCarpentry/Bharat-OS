@@ -620,3 +620,8 @@ include(BharatImage)
 add_subdirectory(core/stacks/ui/adapters/lvgl)
 add_subdirectory(tools/ui_simulator)
 add_subdirectory(quality/tests/ui)
+
+# Every target exists now, so this reaches each library that ends up in the kernel.
+if(TARGET kernel.elf)
+    bharat_limit_kernel_registers(kernel.elf)
+endif()

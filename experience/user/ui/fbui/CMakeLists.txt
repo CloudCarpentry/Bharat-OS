@@ -29,3 +29,7 @@ target_include_directories(fbui PRIVATE
 )
 # Depend narrowly on the user library context
 target_link_libraries(fbui PUBLIC bharat_user_buildopts bharat_freestanding)
+
+# Programs link this one as well. The kernel must not: it is built without floating point.
+add_library(fbui_fraction STATIC EXCLUDE_FROM_ALL widgets/fb_widgets_fraction.c)
+target_link_libraries(fbui_fraction PUBLIC fbui)

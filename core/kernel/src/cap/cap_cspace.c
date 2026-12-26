@@ -383,7 +383,6 @@ int cap_table_lookup(const capability_table_t* table,
         return -1;
     }
 
-    capability_entry_t found_entry = {0};
     int ret;
 
     capability_table_t* t = (capability_table_t*)table;
@@ -401,16 +400,11 @@ int cap_table_lookup(const capability_table_t* table,
     } else if ((e->rights & required_rights) != required_rights) {
         ret = -3;
     } else {
-        found_entry = *e;
+        if (out_entry) *out_entry = *e;
         ret = 0;
     }
 
     spin_unlock(&t->lock);
-
-    if (ret == 0 && out_entry) {
-        *out_entry = found_entry;
-    }
-
     return ret;
 }
 

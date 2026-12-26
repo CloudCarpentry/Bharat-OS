@@ -167,16 +167,12 @@ trap_common:
     movq %cr2, %rax
     movq %rax, BH_X86_TF_FAULT_ADDR_OFF(%rsp) # cr2
 
-    # The kernel's own code uses the vector registers too. The frame is 16-byte
-    # aligned here, as FXSAVE needs.
+    # The kernel does not use the vector registers; a thread switch saves and restores
+    # them. The frame is 16-byte aligned here.
     movq %rsp, %rdi
-    subq $512, %rsp
-    fxsave64 (%rsp)
     cld
     call trap_handle
     cli                         # no interrupt between the two GS bases
-    fxrstor64 (%rsp)
-    addq $512, %rsp
 
     # Reload pc in case it changed
     movq BH_TF_PC_OFF(%rsp), %rax
