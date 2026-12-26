@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="70 70 500 500">
+  <title>Bharat-OS</title>
+  <desc>The letter B in saffron and green around a processor</desc>
+  <path fill="#FF9933" d="M142 80H358A140 140 0 0 1 494 246H402A54 54 0 0 0 360 160H224V246H142Z"/>
+  <path fill="#138808" d="M142 560H358A140 140 0 0 0 494 394H402A54 54 0 0 1 360 480H224V394H142Z"/>
+  <g fill="#2D3A4A">
+    <rect x="267.3" y="234" width="20" height="24"/>
+    <rect x="267.3" y="382" width="20" height="24"/>
+    <rect x="234" y="267.3" width="24" height="20"/>
+    <rect x="382" y="267.3" width="24" height="20"/>
+    <rect x="310" y="234" width="20" height="24"/>
+    <rect x="310" y="382" width="20" height="24"/>
+    <rect x="234" y="310" width="24" height="20"/>
+    <rect x="382" y="310" width="24" height="20"/>
+    <rect x="352.7" y="234" width="20" height="24"/>
+    <rect x="352.7" y="382" width="20" height="24"/>
+    <rect x="234" y="352.7" width="24" height="20"/>
+    <rect x="382" y="352.7" width="24" height="20"/>
+    <rect x="256" y="256" width="128" height="128" rx="14"/>
+  </g>
+  <rect x="292" y="292" width="56" height="56" rx="6" fill="#FF9933"/>
+</svg>

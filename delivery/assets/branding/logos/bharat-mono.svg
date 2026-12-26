@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <title>Bharat-OS</title>
+  <desc>Simplified logo in one colour, drawn on a grid of 16 pixels</desc>
+  <path fill="#000000" d="M2 1H10A4 4 0 0 1 14 5V6H11V5A1 1 0 0 0 10 4H5V6H2Z"/>
+  <path fill="#000000" d="M2 15H10A4 4 0 0 0 14 11V10H11V11A1 1 0 0 1 10 12H5V10H2Z"/>
+  <rect x="6" y="6" width="4" height="4" fill="#000000"/>
+</svg>
