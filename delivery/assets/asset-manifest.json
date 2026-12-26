@@ -8,8 +8,8 @@
   },
   "tier_max_bytes": {
     "1": 32768,
-    "2": 524288,
-    "3": 524288
+    "2": 262144,
+    "3": 262144
   },
   "assets": [
     {
@@ -19,7 +19,10 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 16, "height": 16, "max_bytes": 32},
-        {"tier": 1, "format": "mono1", "width": 32, "height": 32, "max_bytes": 128}
+        {"tier": 1, "format": "mono1", "width": 32, "height": 32, "max_bytes": 128},
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 64, "height": 64, "max_bytes": 4096},
+        {"tier": 2, "format": "lvgl_a8", "width": 160, "height": 160, "max_bytes": 25600}
       ]
     },
     {
@@ -30,8 +33,16 @@
       "outputs": [
         {"tier": 1, "format": "rgb565", "width": 16, "height": 16, "max_bytes": 512, "background": "background", "recolor": {"#2D3A4A": "#D7DEE8"}},
         {"tier": 1, "format": "rgb565", "width": 32, "height": 32, "max_bytes": 2048, "background": "background", "recolor": {"#2D3A4A": "#D7DEE8"}},
-        {"tier": 2, "format": "lvgl", "width": 16, "height": 16, "max_bytes": 1024, "recolor": {"#2D3A4A": "#D7DEE8"}},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#2D3A4A": "#D7DEE8"}}
+        {"tier": 2, "format": "lvgl_i8", "width": 32, "height": 32, "max_bytes": 2048, "recolor": {"#2D3A4A": "#D7DEE8"}}
+      ]
+    },
+    {
+      "id": "logo_small_light",
+      "source": "branding/logos/bharat-small.svg",
+      "sha256": "3d22c6481e5ac8c87ae9df9f1c0d5618e61662f1aaecd382ef0b19d57d3c1bad",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 2, "format": "lvgl_i8", "width": 32, "height": 32, "max_bytes": 2048}
       ]
     },
     {
@@ -42,7 +53,16 @@
       "outputs": [
         {"tier": 1, "format": "rgb565", "width": 64, "height": 64, "max_bytes": 8192, "background": "background", "recolor": {"#2D3A4A": "#D7DEE8"}},
         {"tier": 1, "format": "xrgb8888", "width": 64, "height": 64, "max_bytes": 16384, "background": "background", "recolor": {"#2D3A4A": "#D7DEE8"}},
-        {"tier": 2, "format": "lvgl", "width": 64, "height": 64, "max_bytes": 16384, "recolor": {"#2D3A4A": "#D7DEE8"}}
+        {"tier": 2, "format": "lvgl_i8", "width": 64, "height": 64, "max_bytes": 5120, "recolor": {"#2D3A4A": "#D7DEE8"}}
+      ]
+    },
+    {
+      "id": "logo_compact_light",
+      "source": "branding/logos/bharat-compact.svg",
+      "sha256": "220135c09c76ec3b6aec4bd6392fe0a75f6d07a12bbbe64b35870ce17053bf52",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 2, "format": "lvgl_i8", "width": 64, "height": 64, "max_bytes": 5120}
       ]
     },
     {
@@ -51,7 +71,16 @@
       "sha256": "35efcf0c065ceedf8f94d0c4b1c5a48d9334bbf32d358b6c2f3549179799bedd",
       "licence": "CC-BY-4.0",
       "outputs": [
-        {"tier": 2, "format": "lvgl", "width": 160, "height": 160, "max_bytes": 102400, "recolor": {"#2D3A4A": "#D7DEE8"}}
+        {"tier": 2, "format": "lvgl_i8", "width": 160, "height": 160, "max_bytes": 26624, "recolor": {"#2D3A4A": "#D7DEE8"}}
+      ]
+    },
+    {
+      "id": "logo_full_light",
+      "source": "branding/logos/bharat-full.svg",
+      "sha256": "35efcf0c065ceedf8f94d0c4b1c5a48d9334bbf32d358b6c2f3549179799bedd",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 2, "format": "lvgl_i8", "width": 160, "height": 160, "max_bytes": 26624}
       ]
     },
     {
@@ -60,7 +89,7 @@
       "sha256": "1ac7953506c6c92da288206e96dcdb608dcafc492d6cb91b777cb0911e899586",
       "licence": "CC-BY-4.0",
       "outputs": [
-        {"tier": 2, "format": "lvgl", "width": 204, "height": 32, "max_bytes": 26112, "recolor": {"#0A0F1E": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_i8", "width": 204, "height": 32, "max_bytes": 7552, "recolor": {"#0A0F1E": "#FFFFFF"}}
       ]
     },
     {
@@ -69,7 +98,8 @@
       "sha256": "150d854d60605fe749597f0865d7b23273825f65616557d2ec662d65f0b6fac9",
       "licence": "CC-BY-4.0",
       "outputs": [
-        {"tier": 1, "format": "mono1", "width": 32, "height": 32, "max_bytes": 128}
+        {"tier": 1, "format": "mono1", "width": 32, "height": 32, "max_bytes": 128},
+        {"tier": 2, "format": "lvgl_a8", "width": 96, "height": 96, "max_bytes": 9216}
       ]
     },
     {
@@ -78,7 +108,7 @@
       "sha256": "f35b76a1a6db7d0c2af1771628082c30d18bd876a316d622238a07f372cfeb2b",
       "licence": "CC-BY-4.0",
       "outputs": [
-        {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
+        {"tier": 2, "format": "lvgl_i8", "width": 96, "height": 96, "max_bytes": 10240}
       ]
     },
     {
@@ -87,7 +117,7 @@
       "sha256": "3c5076d5751ed7f4c0af350e461086255d6bf4c8fed75c55cab98c29c0d735ae",
       "licence": "CC-BY-4.0",
       "outputs": [
-        {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
+        {"tier": 2, "format": "lvgl_i8", "width": 96, "height": 96, "max_bytes": 10240}
       ]
     },
     {
@@ -96,7 +126,7 @@
       "sha256": "bec62756090b63bba2ed7761bfc5e2e3c0c4d179fc57835fd8527c765d89fde3",
       "licence": "CC-BY-4.0",
       "outputs": [
-        {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
+        {"tier": 2, "format": "lvgl_i8", "width": 96, "height": 96, "max_bytes": 10240}
       ]
     },
     {
@@ -105,7 +135,7 @@
       "sha256": "5ac2621b07256c6012b83d0e0befc3ab1a26e3851f438d71b7d136e341ef12f7",
       "licence": "CC-BY-4.0",
       "outputs": [
-        {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
+        {"tier": 2, "format": "lvgl_i8", "width": 96, "height": 96, "max_bytes": 10240}
       ]
     },
     {
@@ -114,7 +144,7 @@
       "sha256": "9d44be8656b76f72815e890559ef7d8d0d1918490c07b7f5d52e027fa6ff7e6d",
       "licence": "CC-BY-4.0",
       "outputs": [
-        {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
+        {"tier": 2, "format": "lvgl_i8", "width": 96, "height": 96, "max_bytes": 10240}
       ]
     },
     {
@@ -124,7 +154,7 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024}
       ]
     },
     {
@@ -134,7 +164,7 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024}
       ]
     },
     {
@@ -144,7 +174,7 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024}
       ]
     },
     {
@@ -154,7 +184,7 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024}
       ]
     },
     {
@@ -164,7 +194,7 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024}
       ]
     },
     {
@@ -174,7 +204,8 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
       ]
     },
     {
@@ -184,7 +215,7 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024}
       ]
     },
     {
@@ -194,7 +225,8 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
       ]
     },
     {
@@ -204,7 +236,7 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024}
       ]
     },
     {
@@ -214,7 +246,8 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
       ]
     },
     {
@@ -224,7 +257,7 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024}
       ]
     },
     {
@@ -234,7 +267,8 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
       ]
     },
     {
@@ -244,7 +278,8 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
       ]
     },
     {
@@ -254,7 +289,7 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024}
       ]
     },
     {
@@ -264,7 +299,8 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
       ]
     },
     {
@@ -274,7 +310,8 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
-        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
       ]
     }
   ]

@@ -13,8 +13,9 @@ if(BHARAT_UI_LVGL)
         src/lvgl_input_adapter.c
         src/lvgl_tick_adapter.c
         src/lvgl_memory_adapter.c
-        src/lvgl_theme_bharat.c
         ${CMAKE_SOURCE_DIR}/core/stacks/ui/theme/default_theme.c
+        ${CMAKE_SOURCE_DIR}/core/stacks/ui/components/components.c
+        ${CMAKE_SOURCE_DIR}/experience/shell/shell_layout.c
         ${CMAKE_SOURCE_DIR}/experience/shell/shell_model.c
         ${CMAKE_SOURCE_DIR}/experience/shell/shell_ui.c
         ${LVGL_SOURCES}
@@ -23,6 +24,7 @@ if(BHARAT_UI_LVGL)
     target_include_directories(bharat_ui_lvgl_core
         PUBLIC include PUBLIC ${CMAKE_SOURCE_DIR}/interface/include
         PUBLIC ${CMAKE_SOURCE_DIR}/experience/shell
+        PUBLIC ${CMAKE_SOURCE_DIR}/core/stacks/ui/components/include
         PRIVATE config
         PUBLIC ${CMAKE_SOURCE_DIR}/third_party/lvgl/upstream PUBLIC ${CMAKE_SOURCE_DIR}/third_party/lvgl/upstream/src
     )

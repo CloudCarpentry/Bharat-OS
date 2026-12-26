@@ -1,22 +1,45 @@
 /* SPDX-License-Identifier: MIT */
 #include "bharat/ui/theme.h"
-#include "bharat/ui/theme_tokens.h" /* generated from delivery/assets/themes/tokens.json */
+#include "bharat/ui/theme_tokens.h" /* generated from delivery/assets/themes */
 
-#define BH_DEFAULT_THEME                                                                       \
-    {                                                                                          \
-        .brand_name = BH_THEME_BRAND_NAME, .tagline = BH_THEME_TAGLINE,                         \
-        .bg_color_rgb = BH_THEME_COLOR_BACKGROUND, .primary_color_rgb = BH_THEME_COLOR_PRIMARY, \
-        .accent_color_rgb = BH_THEME_COLOR_ACCENT, .text_color_rgb = BH_THEME_COLOR_TEXT,       \
-        .text_dim_color_rgb = BH_THEME_COLOR_TEXT_DIM, .error_color_rgb = BH_THEME_COLOR_ERROR, \
-        .show_spinner = true, .show_milestone_text = true,                                     \
-        .logo_bitmap = NULL, .logo_width = 0, .logo_height = 0                                 \
+#define THEME(prefix)                                                                       \
+    {                                                                                       \
+        .brand_name = BH_THEME_BRAND_NAME, .tagline = BH_THEME_TAGLINE,                      \
+        .bg_color_rgb = prefix##_BACKGROUND, .surface_color_rgb = prefix##_SURFACE,          \
+        .primary_color_rgb = prefix##_PRIMARY, .on_primary_color_rgb = prefix##_ON_PRIMARY,  \
+        .accent_color_rgb = prefix##_ACCENT, .text_color_rgb = prefix##_TEXT,                \
+        .text_dim_color_rgb = prefix##_TEXT_DIM, .success_color_rgb = prefix##_TEXT_SUCCESS, \
+        .error_color_rgb = prefix##_ERROR, .show_spinner = true, .show_milestone_text = true \
     }
 
-static const bh_ui_theme_t g_default_bharat_theme = BH_DEFAULT_THEME;
-static bh_ui_theme_t g_active_theme = BH_DEFAULT_THEME;
+static const bh_ui_theme_t g_themes[BH_THEME_COUNT] = {
+    [BH_THEME_DARK] = THEME(BH_THEME_COLOR),
+    [BH_THEME_LIGHT] = THEME(BH_THEME_LIGHT_COLOR),
+    [BH_THEME_HIGH_CONTRAST] = THEME(BH_THEME_HIGH_CONTRAST_COLOR),
+    [BH_THEME_MONOCHROME] = THEME(BH_THEME_MONOCHROME_COLOR),
+};
+
+static bh_ui_theme_t g_custom_theme;
+static bh_theme_id_t g_selected = BH_THEME_DARK;
+
+const bh_ui_theme_t *bh_theme_get(bh_theme_id_t id) {
+    return (uint32_t)id < BH_THEME_COUNT ? &g_themes[id] : NULL;
+}
+
+int bh_theme_select(bh_theme_id_t id) {
+    if ((uint32_t)id >= BH_THEME_COUNT) {
+        return -1;
+    }
+    g_selected = id;
+    return 0;
+}
+
+bh_theme_id_t bh_theme_selected(void) {
+    return g_selected;
+}
 
 const bh_ui_theme_t *bh_theme_get_active(void) {
-    return &g_active_theme;
+    return g_selected == BH_THEME_COUNT ? &g_custom_theme : &g_themes[g_selected];
 }
 
 int bh_theme_set_custom(const bh_ui_theme_t *custom_theme) {
@@ -32,10 +55,11 @@ int bh_theme_set_custom(const bh_ui_theme_t *custom_theme) {
         return -3; /* Invalid dimensions for provided logo bitmap */
     }
 
-    g_active_theme = *custom_theme;
+    g_custom_theme = *custom_theme;
+    g_selected = BH_THEME_COUNT;
     return 0;
 }
 
 void bh_theme_reset_default(void) {
-    g_active_theme = g_default_bharat_theme;
+    g_selected = BH_THEME_DARK;
 }

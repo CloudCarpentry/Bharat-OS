@@ -1386,20 +1386,14 @@ target_compile_definitions(host_test_shell_model PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_shell_model COMMAND host_test_shell_model)
 set_tests_properties(host_test_shell_model PROPERTIES LABELS "ui")
 
-# Shell Navigation & Interaction Host Test
-add_executable(host_test_shell_navigation
-    ../ui/test_shell_navigation.c
-    ${CMAKE_SOURCE_DIR}/experience/shell/shell_model.c
+# Shell Layout Host Test. The shell itself is tested with the real LVGL in tools/ui_simulator.
+add_executable(host_test_shell_layout
+    ../ui/test_shell_layout.c
+    ${CMAKE_SOURCE_DIR}/experience/shell/shell_layout.c
 )
-target_include_directories(host_test_shell_navigation PRIVATE
-    ${CMAKE_SOURCE_DIR}/interface/include
-    ${CMAKE_SOURCE_DIR}/core/kernel/include
-    ${CMAKE_SOURCE_DIR}/experience/shell
-    ${CMAKE_SOURCE_DIR}/quality/tests/ui/stubs
-)
-target_compile_definitions(host_test_shell_navigation PRIVATE BHARAT_HOST_TEST=1)
-add_test(NAME host_test_shell_navigation COMMAND host_test_shell_navigation)
-set_tests_properties(host_test_shell_navigation PROPERTIES LABELS "ui")
+target_include_directories(host_test_shell_layout PRIVATE ${CMAKE_SOURCE_DIR}/experience/shell)
+add_test(NAME host_test_shell_layout COMMAND host_test_shell_layout)
+set_tests_properties(host_test_shell_layout PROPERTIES LABELS "ui")
 
 # EDU DMA Mock Host Test
 add_executable(host_test_edu_dma_mock

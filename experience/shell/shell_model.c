@@ -3,21 +3,18 @@
 
 #include <string.h>
 
-static bh_shell_snapshot_fn snapshot_provider;
-static void *snapshot_context;
+static bh_shell_provider_t data_provider;
 
-static const bh_shell_device_t devices[] = {
-    {"Display", "virtio-gpu", "READY"},
-    {"Keyboard", "virtio-input", "READY"},
-    {"Network", "virtio-net", "READY"},
-    {"Storage", "virtio-blk", "READY"},
-    {"Sensor", "virtual-imu", "READY"},
-    {"Accelerator", "virt-npu", "READY"},
-};
+void bh_shell_set_provider(const bh_shell_provider_t *provider) {
+    if (provider != NULL) {
+        data_provider = *provider;
+    } else {
+        memset(&data_provider, 0, sizeof(data_provider));
+    }
+}
 
-void bh_shell_set_snapshot_provider(bh_shell_snapshot_fn provider, void *context) {
-    snapshot_provider = provider;
-    snapshot_context = context;
+bh_shell_data_source_t bh_shell_data_source(void) {
+    return data_provider.source;
 }
 
 void bh_shell_snapshot(bh_shell_system_info_t *info) {
@@ -36,28 +33,21 @@ void bh_shell_snapshot(bh_shell_system_info_t *info) {
     info->architecture = "riscv32";
 #elif defined(__arm__)
     info->architecture = "arm32";
-#else
-    info->architecture = "generic";
 #endif
-    info->cpu_cores = 4;
-    info->memory_total_mb = 512;
-    info->profile = "DESKTOP";
-    info->runtime = "LIGHT";
-    info->kernel_build = "Debug";
-    info->heap_used_kb = 896;
-    info->heap_free_kb = 7296;
-    info->capability_mask = BH_SHELL_CAP_MMU | BH_SHELL_CAP_SMP | BH_SHELL_CAP_TIMER |
-                            BH_SHELL_CAP_ATOMIC | BH_SHELL_CAP_DISPLAY | BH_SHELL_CAP_NETWORK;
 
-    /* The service adapter replaces demo defaults with capability-mediated data. */
-    if (snapshot_provider != NULL) {
-        snapshot_provider(info, snapshot_context);
+    if (data_provider.system != NULL) {
+        data_provider.system(info, data_provider.context);
     }
 }
 
 const bh_shell_device_t *bh_shell_devices(size_t *count) {
+    size_t found = 0;
+    const bh_shell_device_t *devices = NULL;
+    if (data_provider.devices != NULL) {
+        devices = data_provider.devices(&found, data_provider.context);
+    }
     if (count != NULL) {
-        *count = sizeof(devices) / sizeof(devices[0]);
+        *count = devices != NULL ? found : 0;
     }
     return devices;
 }

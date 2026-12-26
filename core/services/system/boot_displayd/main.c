@@ -30,8 +30,9 @@ extern lv_display_t *bharat_lvgl_display_create(bh_display_lease_handle_t lease,
 extern lv_indev_t *bharat_lvgl_pointer_create(void);
 extern lv_indev_t *bharat_lvgl_keyboard_create(void);
 
-static void demo_snapshot(bh_shell_system_info_t *info, void *context) {
+static void read_system(bh_shell_system_info_t *info, void *context) {
   (void)context;
+  info->known = BH_SHELL_KNOWS_UPTIME;
   info->uptime_seconds = bharat_lvgl_now_ms() / 1000U;
 }
 #endif
@@ -351,7 +352,8 @@ int main(void) {
     lv_display_t *disp = bharat_lvgl_display_create(g_ctx.session.lease, g_ctx.fb.width_px, g_ctx.fb.height_px);
     if (disp) {
         g_ctx.is_lvgl = true;
-        bh_shell_set_snapshot_provider(demo_snapshot, NULL);
+        static const bh_shell_provider_t provider = {.source = BH_SHELL_DATA_LIVE, .system = read_system};
+        bh_shell_set_provider(&provider);
         bh_shell_start();
     } else {
         bharat_runtime_log("boot_displayd: failed to create LVGL display, falling back to tiny_ui\n");

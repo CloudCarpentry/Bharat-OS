@@ -112,6 +112,22 @@ jobs:
           name: gate1-host-unit-debug-results
           path: build/host-test/Testing/
 
+  # The shell on the runner itself. This says nothing about booting or QEMU's display.
+  ui-simulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libsdl2-dev
+      - name: Build the shell, use it and compare its screens
+        run: ./nirmaan gui test
+      - name: Upload the screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate1-ui-simulator-screens
+          path: build/ui_simulator/screens/
+
   smoke-qemu:
     runs-on: ubuntu-26.04
     needs: prepare-matrix

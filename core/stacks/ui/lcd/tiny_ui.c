@@ -213,6 +213,17 @@ void bharat_tiny_ui_draw_text(const bharat_tiny_fb_t *fb,
     }
 }
 
+void bharat_tiny_ui_draw_shape(const bharat_tiny_fb_t *fb, uint32_t x, uint32_t y, const bh_ui_image_t *image,
+                               uint32_t color) {
+    if (!fb || !image || image->format != BH_UI_IMAGE_MONO1) return;
+    for (uint32_t row = 0; row < image->height; ++row) {
+        const uint8_t *bits = image->pixels + row * image->stride_bytes;
+        for (uint32_t col = 0; col < image->width; ++col) {
+            if (bits[col / 8U] & (0x80U >> (col % 8U))) put_pixel(fb, x + col, y + row, color);
+        }
+    }
+}
+
 void bharat_tiny_ui_init(bharat_tiny_ui_state_t *state, bool safe_mode) {
     if (!state) {
         return;
@@ -221,6 +232,8 @@ void bharat_tiny_ui_init(bharat_tiny_ui_state_t *state, bool safe_mode) {
     state->page = BHARAT_UI_PAGE_SPLASH;
     state->progress_percent = 0;
     state->safe_mode = safe_mode;
+    state->status = NULL;
+    state->logo = NULL;
 }
 
 void bharat_tiny_ui_apply_input(bharat_tiny_ui_state_t *state, bharat_ui_input_action_t action) {
@@ -276,6 +289,15 @@ void bharat_tiny_ui_render(const bharat_tiny_fb_t *fb, const bharat_tiny_ui_stat
     const char *brand       = (theme && theme->brand_name) ? theme->brand_name : "BHARAT-OS";
     const char *tagline     = (theme && theme->tagline) ? theme->tagline : "High-Assurance Capability Microkernel";
 
+    const char *status      = state->status ? state->status : "No status yet";
+
+    if (fb->pixel_format == BHARAT_UI_PIXEL_FMT_MONO8) {
+        /* Every colour except black is ink, so the areas behind the text must be black. */
+        color_bg = 0;
+        color_card = 0;
+        color_border = color_white;
+    }
+
     /* 1. Canvas background */
     bharat_tiny_ui_draw_rect(fb, 0, 0, W, H, color_bg);
 
@@ -288,6 +310,22 @@ void bharat_tiny_ui_render(const bharat_tiny_fb_t *fb, const bharat_tiny_ui_stat
     }
 
     /* 3. Small-screen fallback vs Standard Card View */
+    if (W >= 112 && H >= 60 && H < 80) {
+        /* 128 x 64 OLED: logo, name, one line of status, progress */
+        const char *title = (state->page == BHARAT_UI_PAGE_DIAGNOSTICS) ? "STATUS" :
+                            (state->page == BHARAT_UI_PAGE_RECOVERY)    ? "RECOVERY" : brand;
+        uint32_t text_x = 4u;
+        bharat_tiny_ui_draw_rect(fb, 0, 0, W, H, color_bg);
+        if (state->logo && state->logo->width <= 32u && state->logo->height <= 32u) {
+            bharat_tiny_ui_draw_shape(fb, 2u, 1u, state->logo, color_white);
+            text_x = 40u;
+        }
+        bharat_tiny_ui_draw_text(fb, text_x, 11u, title, color_white, color_bg, 1u);
+        bharat_tiny_ui_draw_text(fb, 0, 36u, status, color_text_pri, color_bg, 1u);
+        bharat_tiny_ui_draw_rect_outline(fb, 0, H - 8u, W, 8u, color_white);
+        bharat_tiny_ui_draw_rect(fb, 2u, H - 6u, (W - 4u) * state->progress_percent / 100u, 4u, color_primary);
+        return;
+    }
     if (W < 120 || H < 80) {
         /* Minimal layout for tiny LCDs / test fixtures */
         uint32_t header_h = H / 6u;
@@ -324,17 +362,17 @@ void bharat_tiny_ui_render(const bharat_tiny_fb_t *fb, const bharat_tiny_ui_stat
         cy += 36u;
         bharat_tiny_ui_draw_text(fb, cx, cy, tagline, color_text_sec, color_card, 1u);
         cy += 24u;
-        bharat_tiny_ui_draw_text(fb, cx, cy, "[LOG] Booting kernel subsystems...", color_text_sec, color_card, 1u);
+        bharat_tiny_ui_draw_text(fb, cx, cy, status, color_text_sec, color_card, 1u);
         cy += 24u;
     } else if (state->page == BHARAT_UI_PAGE_DIAGNOSTICS) {
         bharat_tiny_ui_draw_text(fb, cx, cy, "SYSTEM DIAGNOSTICS", color_cyan, color_card, 1u);
         cy += 24u;
-        bharat_tiny_ui_draw_text(fb, cx, cy, "Hardware & Kernel State OK", color_text_pri, color_card, 1u);
+        bharat_tiny_ui_draw_text(fb, cx, cy, status, color_text_pri, color_card, 1u);
         cy += 24u;
     } else {
         bharat_tiny_ui_draw_text(fb, cx, cy, "SAFE MODE RECOVERY", 0xFFEF4444u, color_card, 1u);
         cy += 24u;
-        bharat_tiny_ui_draw_text(fb, cx, cy, "Fallback Console Active", color_text_sec, color_card, 1u);
+        bharat_tiny_ui_draw_text(fb, cx, cy, status, color_text_sec, color_card, 1u);
         cy += 24u;
     }
 

@@ -58,8 +58,9 @@ static void test_screen_id_enumeration(void) {
     assert(BH_SHELL_SCREEN_SYSTEM == 2);
     assert(BH_SHELL_SCREEN_DEVICES == 3);
     assert(BH_SHELL_SCREEN_DIAGNOSTICS == 4);
-    assert(BH_SHELL_SCREEN_DEMOS == 5);
-    assert(BH_SHELL_SCREEN_COUNT == 6);
+    assert(BH_SHELL_SCREEN_SETTINGS == 5);
+    assert(BH_SHELL_SCREEN_RECOVERY == 6);
+    assert(BH_SHELL_SCREEN_COUNT == 7);
     printf("test_screen_id_enumeration PASSED\n");
 }
 

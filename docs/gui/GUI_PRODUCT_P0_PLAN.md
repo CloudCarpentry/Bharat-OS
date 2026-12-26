@@ -2,7 +2,7 @@
 title: GUI Product P0 Plan
 status: Active
 owner: UI and Display Working Group
-last_updated: 2026-08-13
+last_updated: 2026-12-26
 ---
 
 # GUI product P0 plan
@@ -19,6 +19,11 @@ presentation. Applications render only into mappings granted for
 compositor-owned buffers. They must not map physical scanout or call a platform
 display backend directly. Every operation fails closed on nameservice, transport,
 handle-generation, rights, mode, or presentation-status failure.
+
+The shell also runs on the developer's computer, see
+[`tools/ui_simulator`](../../tools/ui_simulator/README.md). Host simulation is not
+evidence for any gate below: it proves layout, themes and navigation, not a boot
+or a scanout.
 
 ## GUI-001 — x86_64 first-frame vertical slice
 
@@ -96,6 +101,11 @@ while delayed readiness lets animation continue within a bounded loop. Target a
 500–900 ms animation after graphics readiness and add early-ready, late-ready,
 timeout, and degraded-display tests.
 
+The shell part is implemented: the splash screen follows the boot events, stays
+for 0.8 to 3 seconds, and opens the recovery screen after a failed start. The
+host tests cover ready, failed and unreported starts. The guest does not send
+boot events to the shell yet, so there the splash uses its longest time.
+
 ## GUI-005 — versioned brand asset pipeline (P1)
 
 Adopt one reviewed SVG master plus symbol, horizontal, monochrome, dark/light,
@@ -106,6 +116,9 @@ review must verify monochrome recognition, licensing/provenance, and avoidance o
 government-emblem confusion.
 
 ## GUI-006 — one UI path and architecture qualification (P1/P2)
+
+`experience/shell` is the only shell, and the unused copy in `core/apps/ui_demo`
+is gone. Still open:
 
 Declare the shell/LVGL/display-broker path authoritative, migrate remaining
 consumers, then quarantine or remove `experience/user/ui/fbui`. Add a layer/build

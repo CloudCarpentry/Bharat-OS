@@ -93,6 +93,10 @@ nirmaan verify --board hifive1_rev_b
 nirmaan demo x86_64_hmem_demo
 nirmaan demo arm64_hmem_demo
 nirmaan demo riscv64_hmem_demo
+
+# Run the GUI shell in a window on the host, or test it. No guest build and no QEMU.
+nirmaan gui
+nirmaan gui test
 ```
 
 ### Packaging
