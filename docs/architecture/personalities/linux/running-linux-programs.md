@@ -14,15 +14,17 @@ see_also:
 ---
 # Running Linux Programs
 
-An unmodified, statically linked Linux program starts, prints and ends on x86_64. The same file runs on Linux. This page says what works and what does not.
+An unmodified, statically linked Linux program starts, prints and ends on x86_64, ARM64 and RISC-V 64. The same file runs on Linux. This page says what works and what does not.
 
 This has run in QEMU only. No real hardware has been used, and no speed has been measured.
 
 ## What was tested
 
-`core/services/core/linux_hello/main.c` is an ordinary C program. The build machine's own `gcc` links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX registers while another program runs, prints a floating-point number and returns from `main()`.
+`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, prints a floating-point number and returns from `main()`.
 
-`init` runs two of them at once on each CPU in turn, in the target `x86_64_desktop_headless_linux`. The boot contract of that target requires the output of all eight.
+`init` runs two of them at once on each CPU in turn, in the targets `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux` and `riscv64_desktop_headless_linux`. The boot contract of each requires the output of all eight.
+
+The ARM64 and RISC-V 64 compilers come from `tools/environment/setup.sh --profile linux` (Ubuntu: `gcc-aarch64-linux-gnu`, `gcc-riscv64-linux-gnu`).
 
 ## Starting one
 
@@ -37,13 +39,30 @@ The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CR
 | Program | Result |
 |---|---|
 | Static and position-independent (`gcc -static-pie`), up to 1 MiB | Runs |
-| Static at a fixed address below 1 GiB (`gcc -static`) | Refused: the kernel uses these addresses on x86_64 |
+| Static at a fixed address (`gcc -static`) | Runs on RISC-V 64, where the check uses it. Not tried on ARM64. Refused on x86_64, where the kernel uses the addresses below 1 GiB |
 | Dynamically linked | Refused: it needs a loader and files |
 | More than one thread, `fork`, `execve` | The call fails with `ENOSYS` |
 | Reads or writes files | Only `/dev/null`, `/dev/zero`, the console and parts of `/proc` exist |
 | Uses signals | A handler can be set, but no signal is delivered |
 
-Linux programs have been tried on x86_64 only.
+### 32-bit CPUs
+
+Linux programs do not start on ARM32 or RISC-V 32. This is what they need:
+
+| | ARM32 | RISC-V 32 |
+|---|---|---|
+| Start | An ELF32 auxiliary vector with 4-byte words | The same |
+| System calls | A table of their own, with old numbers, `mmap2`, 64-bit times and file sizes in two registers | The generic table, but only the calls with 64-bit time, and `mmap2` |
+| Thread data | The private call `set_tls` (0xF0005) | Nothing |
+| Address 0xFFFF0FC0 | The helper page of the kernel, for programs built for old CPUs | Nothing |
+| C library | glibc and musl exist, Ubuntu has a compiler | glibc and musl exist, Ubuntu 24.04 has no compiler |
+
+## Differences between the CPUs
+
+- ARM64 and RISC-V 64 share the numbers and the structures of `asm-generic`. x86_64 has its own `struct stat`, and packs `struct epoll_event`.
+- On RISC-V 64, `tp` holds the thread data. It is saved with the other registers. ARM64 uses `TPIDR_EL0`, which the kernel keeps for each thread.
+- ARM64 and RISC-V 64 have no random number source yet, so `getrandom()` always fails there. The auxiliary vector has no `AT_HWCAP`, so the C library uses only the basic instructions of the CPU.
+- A program must not find the address of the native startup page in its first argument register: the C library would call it when the program ends.
 
 ## AVX
 
@@ -54,13 +73,17 @@ The C library decides which CPU a program needs. Ubuntu's `amd64v3` packages, wh
 - AVX-512 stays off, because the save area of a thread has no room for it.
 - `arch_cpu_has_system_all()` still answers no for every feature of one architecture, AVX included, because `ARCH_CPU_FEAT_TARGET__COUNT` has the wrong value. Correcting it also switches on PCID in the TLB code, which has never run, so that needs its own change and tests.
 
+## RISC-V vectors
+
+The C library of Ubuntu 26.04 for RISC-V needs a CPU with vectors (RVA23). The kernel neither turns them on for programs nor saves them, so such a program would stop with an illegal instruction. The build of `riscv64_desktop_headless_linux` refuses that compiler. The one of Ubuntu 24.04 works. The CI machines use Ubuntu 26.04, so they check ARM64 but not RISC-V 64.
+
 ## What the program finds at its start
 
 - `argc`, `argv`, an empty environment and the auxiliary vector, as Linux writes them (`linux_start.c`).
-- All registers are zero except the stack pointer and RDI, which holds the address of a page that a Linux program does not know about.
+- All general registers are zero except the stack pointer.
 - A stack of 8 MiB, which takes memory as it is used, and the end of the heap right after the image.
 
-System calls keep every register but RAX, RCX and R11, which programs count on.
+System calls keep every register but RAX, RCX and R11 on x86_64, X0 on ARM64 and A0 on RISC-V, which programs count on.
 
 ## Random numbers
 

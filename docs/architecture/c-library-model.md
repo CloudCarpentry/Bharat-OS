@@ -21,7 +21,7 @@ their own, so the system owes them Linux system calls, not a C library.
 | Programs | C library | Runs today |
 | --- | --- | --- |
 | Native | [bharatlibc](../../core/lib/bharatlibc/README.md) | On every architecture and memory model of the smoke targets |
-| Linux | glibc or musl, from the program | A static program on x86_64, no threads, files or shared libraries |
+| Linux | glibc or musl, from the program | A static program on x86_64, ARM64 and RISC-V 64, no threads, files or shared libraries |
 | Android | Bionic, from the Android system files | No |
 
 ## Native
@@ -54,6 +54,10 @@ A call in the table need not work: `clone` answers `ENOSYS`. glibc goes on witho
 `set_robust_list`, so `linux_hello` runs today. The same source built with
 `musl-gcc -static-pie` was also run by hand in QEMU and passed on all four CPUs.
 
+On ARM64 and RISC-V 64 the C libraries make the same calls under the generic numbers. A static
+glibc program runs there too, on RISC-V 64 only if the library needs no vector instructions. ARM32 and RISC-V 32 need more, see
+[Running Linux Programs](personalities/linux/running-linux-programs.md#32-bit-cpus).
+
 ## Android
 
 Bionic makes Linux system calls, so Android needs all of the above, and then
@@ -66,5 +70,5 @@ first instruction on, and Binder. No Bionic program has been tried.
 2. `clone` on native threads, then `clone3`.
 3. Linux file calls and `mmap` of files on a file system.
 4. A loader that starts `ld-musl`, then `ld-linux`.
-5. The same on ARM64.
+5. ARM32, then RISC-V 32.
 6. A Bionic command line program, then Binder.

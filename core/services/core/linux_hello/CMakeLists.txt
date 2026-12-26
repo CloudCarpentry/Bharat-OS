@@ -24,6 +24,14 @@ if(NOT BHARAT_LINUX_PROGRAM_CC)
     message(FATAL_ERROR "BHARAT_ENABLE_COMPAT_LINUX needs gcc for ${LINUX_CPU} Linux and its static C library (Ubuntu: ${LINUX_CC_PACKAGE})")
 endif()
 
+if(LINUX_CPU STREQUAL "RISCV-64")
+    execute_process(COMMAND ${BHARAT_LINUX_PROGRAM_CC} -dM -E -x c /dev/null
+                    OUTPUT_VARIABLE LINUX_CC_MACROS)
+    if(LINUX_CC_MACROS MATCHES "__riscv_vector")
+        message(FATAL_ERROR "${BHARAT_LINUX_PROGRAM_CC} and its C library use vector instructions, which the kernel does not turn on for programs yet. Ubuntu 24.04 has one without them.")
+    endif()
+endif()
+
 set(LINUX_HELLO ${CMAKE_CURRENT_BINARY_DIR}/linux_hello)
 add_custom_command(
     OUTPUT ${LINUX_HELLO}
