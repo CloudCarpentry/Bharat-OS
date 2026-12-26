@@ -53,7 +53,8 @@ Tier-0 authority. It uses only requested byte loads and stores: no prefetch,
 word-sized access, SIMD/vector state, DMA, cache/topology assumptions, or calls
 to another memory primitive. HAL common owns the dispatched `hal_memcpy()`,
 `hal_memset()`, and `hal_memmove()` entry points. Architecture directories may
-only publish immutable per-core GPR backends during serial boot.
+only publish immutable per-core GPR backends, for the boot CPU during serial boot
+and for every other CPU when it starts.
 
 IRQ-safe and early-boot dispatch must select Tier 0. Arm32 and RV32 use their
 own integer-only providers; 64-bit objects are never reused as 32-bit
@@ -62,7 +63,11 @@ direction using overflow-safe `uintptr_t` address differences and never forms
 an unchecked end pointer.
 
 The backend table and normalized CPU feature records have a one-way lifecycle:
-serial publication followed by freeze. Before freeze, for an unregistered core,
+serial publication followed by freeze. Secondary CPUs start after the freeze, so
+each may still register the memory backend for itself, once
+(`arch_cpu_caps_init_ap()` in `bh_secondary_cpu_entry()`). It cannot change it
+later or register another CPU. `SMP_SCHED_MASK` shows only CPUs that did this.
+Before freeze, for an unregistered core,
 or for early-boot/IRQ-safe calls, dispatch selects Tier 0.
 
 All providers implement the complete copy/move/set/compare table. HAL validates

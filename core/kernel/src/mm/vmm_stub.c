@@ -146,6 +146,11 @@ void mm_switch_active_aspace(uint32_t core_id, address_space_t *prev_as, address
     (void)next_as;
 }
 
+bool mm_idle_may_stay_in(const address_space_t *aspace) {
+    (void)aspace;
+    return false;
+}
+
 void vm_debug_validate_active_tracking(void) {
     /* No active tracking in stub/MPU memory model */
 }

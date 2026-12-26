@@ -22,6 +22,7 @@
 #include "panic.h"
 #include "bharat/cpu_local.h"
 #include <stdatomic.h>
+#include "arch/arch_cpu_caps.h"
 
 #define KPRINT(s) console_write_raw(s, string_length(s))
 
@@ -391,6 +392,7 @@ void bh_secondary_cpu_entry(uint64_t context_phys) {
 
     // Step 4: CPU-local identity initialization
     cpu_local_init(core_id);
+    arch_cpu_caps_init_ap(); // what this CPU can do, and with it the fast memory copy
 
     // Step 5: Local GIC/IRQ initialization
     hal_irq_init_cpu_local(core_id);

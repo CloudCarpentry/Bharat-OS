@@ -199,7 +199,10 @@ static kstatus_t sched_finish_thread_cmd(sched_rq_t *rq, const sched_remote_cmd_
 
 static kstatus_t sched_handle_remote_wake(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
-    return sched_finish_thread_cmd(rq, env, sched_wake_tid_with_priority(env->thread_id, env->priority));
+    (void)rq;
+    const int32_t rc = sched_wake_tid_with_priority(env->thread_id, env->priority);
+    sched_remote_respond(env, rc >= 0 ? SCHED_COMPLETION_ACK : SCHED_COMPLETION_NACK, rc);
+    return K_OK;
 }
 
 /* First placement of a thread on this CPU. Moving a thread that already belongs to
@@ -321,7 +324,9 @@ static void sched_serve_and_choose(bool may_keep_turn) {
 
           uint16_t cached_outcome = 0;
           int32_t cached_result = 0;
-          if (sched_find_txn(rq, envelope.handle, &cached_outcome, &cached_result)) {
+          /* A wake that comes again finds the thread awake, so it need not be remembered */
+          if (envelope.type != SCHED_REMOTE_WAKE &&
+              sched_find_txn(rq, envelope.handle, &cached_outcome, &cached_result)) {
               sched_remote_respond(&envelope, cached_outcome, cached_result);
               continue;
           }
@@ -543,6 +548,9 @@ static void sched_serve_tick(void) {
 
   current->cpu_time_consumed++;
   rq->idle_for_a_tick = current == rq->idle_thread;
+  if (rq->idle_for_a_tick) {
+    sched_idle_leave_space(core);
+  }
 
   if (rq->policy == SCHED_POLICY_CLOUD_FAIR && current != rq->idle_thread) {
     sched_cfs_update_vruntime(rq, current, 1);

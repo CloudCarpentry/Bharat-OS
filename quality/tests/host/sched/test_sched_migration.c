@@ -89,7 +89,8 @@ void arch_ext_state_save(struct bh_thread *t) { (void)t; }
 void arch_ext_state_restore(struct bh_thread *t) { (void)t; }
 
 static address_space_t g_aspace;
-address_space_t *mm_create_address_space(void) { return &g_aspace; }
+static address_space_t *g_next_space = &g_aspace; /* the space of the next program */
+address_space_t *mm_create_address_space(void) { return g_next_space; }
 static uint32_t g_fail_in; /* the clean-up step that another CPU does not confirm, or 0 */
 static uint32_t g_cleanups;
 static int cleanup_step(void) {
@@ -104,11 +105,23 @@ kstatus_t aspace_set_account(address_space_t *as, struct mem_account *account) {
     (void)as; (void)account;
     return K_OK;
 }
-int aspace_destroy(address_space_t *as) { (void)as; return cleanup_step(); }
+static bool g_idle_may_stay;
+static uint32_t g_space_loads;
+int aspace_destroy(address_space_t *as) {
+  for (uint32_t cpu = 0; g_idle_may_stay && cpu < CPUS; ++cpu) {
+    assert(g_cpu_locals[cpu].current_as != as);
+  }
+  return cleanup_step();
+}
 kstatus_t cap_access_end_object(const void *object) { (void)object; return K_OK; }
 void mm_switch_active_aspace(uint32_t cpu, address_space_t *prev, address_space_t *next) {
-  (void)cpu; (void)prev; (void)next;
+  if (g_idle_may_stay) {
+    assert(cpu == g_cpu && g_cpu_locals[cpu].current_as == prev);
+  }
+  g_space_loads += prev != next;
+  g_cpu_locals[cpu].current_as = next;
 }
+bool mm_idle_may_stay_in(const address_space_t *as) { return as && g_idle_may_stay; }
 void vm_debug_validate_active_tracking(void) {}
 void vmm_process_local_urpc_messages(uint32_t cpu) { (void)cpu; }
 static capability_table_t g_table;
@@ -186,6 +199,7 @@ static void reset(void) {
   for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
     g_cpu = cpu;
     assert(sched_start_local(1000U) == 0);
+    g_cpu_locals[cpu].current_as = NULL;
   }
   g_cpu = 0U;
 }
@@ -939,7 +953,11 @@ static void test_all_threads_end_with_the_program(void) {
       reset();
       memset(&g_table, 0, sizeof(g_table));
       g_waits_cancelled = 0U;
+      static address_space_t space; /* idle CPUs may be in it when the program ends */
+      g_idle_may_stay = true;
+      g_next_space = &space;
       bh_process_t *program = process_create("threads");
+      g_next_space = &g_aspace;
       bh_process_t *other = process_create("other");
       bh_thread_t *bystander = thread_of(other);
       bh_thread_t *first = thread_of(program);
@@ -1002,6 +1020,135 @@ static void test_all_threads_end_with_the_program(void) {
       assert(threads_of(other) == 1U && bystander->state != THREAD_STATE_TERMINATED);
       g_cpu = 0U;
       assert(!other->ending && process_destroy(program) == K_OK);
+      assert(process_destroy(program) == K_ERR_NOT_FOUND);
+      g_idle_may_stay = false;
+    }
+  }
+}
+
+static bool in_own_space(uint32_t cpu) {
+  return g_cpu_locals[cpu].current_as == rq_of(cpu)->idle_thread->process->addr_space;
+}
+
+/* CPU 1 idles in the address space of a program whose thread waits there. */
+static bh_thread_t *idle_in_space_of(bh_process_t *program) {
+  bh_thread_t *t = thread_of(program);
+  t->kernel_work = false;
+  assert(sched_place_thread(t, 1U << 1U, 0U) == K_OK);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+  g_cpu = 1U;
+  assert(sched_current_thread() == t && g_cpu_locals[1].current_as == program->addr_space);
+  g_space_loads = 0U;
+  t->state = THREAD_STATE_BLOCKED;
+  sched_block();
+  assert(sched_current_thread() == rq_of(1U)->idle_thread);
+  assert(g_space_loads == 0U && g_cpu_locals[1].current_as == program->addr_space);
+  return t;
+}
+
+static void test_idle_cpu_stays_in_the_space_for_a_moment(void) {
+  static address_space_t space, other_space;
+  for (uint32_t end = 0; end < 6U; ++end) {
+    reset();
+    memset(&g_table, 0, sizeof(g_table));
+    g_idle_may_stay = true;
+    g_next_space = &space;
+    bh_process_t *program = process_create("waits");
+    g_next_space = &other_space;
+    bh_process_t *other = process_create("other");
+    g_next_space = &g_aspace;
+    bh_thread_t *t = idle_in_space_of(program);
+    switch (end) {
+    case 0U: /* it goes on: nothing to load */
+      sched_wakeup(t);
+      sched_reschedule();
+      assert(sched_current_thread() == t && g_space_loads == 0U);
+      break;
+    case 1U: /* the next tick ends it, before the CPU can stop its tick */
+      g_now += BH_KTIME_NS_PER_MS;
+      sched_note_irq_origin(true);
+      sched_on_timer_tick();
+      assert(g_space_loads == 1U && in_own_space(1U));
+      sched_wakeup(t);
+      sched_reschedule();
+      assert(sched_current_thread() == t && g_space_loads == 2U);
+      break;
+    case 2U: /* another program is next */
+      g_cpu = 0U;
+      bh_thread_t *next = thread_of(other);
+      next->kernel_work = false;
+      assert(sched_place_thread(next, 1U << 1U, 0U) == K_OK);
+      for (uint32_t i = 0; i < 40U && rq_of(1U)->current_thread != next; ++i) {
+        tick(0U);
+        g_cpu = 1U;
+        sched_handle_ipi(HAL_IPI_RESCHEDULE);
+      }
+      assert(g_space_loads == 1U && g_cpu_locals[1].current_as == other->addr_space);
+      break;
+    case 3U: /* the thread ends without running again; aspace_destroy() looks at every CPU */
+      assert(sched_terminate_tid(t->thread_id) == K_OK);
+      sched_reap_terminated_threads();
+      assert(sched_current_thread() == rq_of(1U)->idle_thread && in_own_space(1U));
+      break;
+    case 4U: /* it ends while it runs, so it does not go on */
+      sched_wakeup(t);
+      sched_reschedule();
+      assert(sched_current_thread() == t);
+      t->state = THREAD_STATE_TERMINATED;
+      sched_reschedule();
+      assert(sched_current_thread() == rq_of(1U)->idle_thread && in_own_space(1U));
+      break;
+    default: /* no tick would ever end it */
+      sched_wakeup(t);
+      sched_reschedule();
+      rq_of(1U)->tick_running = false;
+      t->state = THREAD_STATE_BLOCKED;
+      sched_block();
+      assert(in_own_space(1U));
+      break;
+    }
+    g_idle_may_stay = false;
+  }
+}
+
+/* The CPU's own thread leaves for another CPU, and its idle thread takes over first. */
+static void test_idle_cpu_leaves_with_the_last_thread(void) {
+  static address_space_t space;
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  g_idle_may_stay = true;
+  g_next_space = &space;
+  bh_process_t *program = process_create("moves");
+  g_next_space = &g_aspace;
+  bh_thread_t *t = idle_in_space_of(program);
+  sched_wakeup(t);
+  assert(sched_set_affinity(t->thread_id, 1U << 2U) == 0);
+  while (t->owner_cpu != 2U) { /* on interrupts only: no tick of CPU 1 */
+    assert(run_on_interrupts_only() != 0U);
+  }
+  assert(in_own_space(1U));
+  g_idle_may_stay = false;
+}
+
+/* Two CPUs wake the same thread, one of them twice. Every command is answered. */
+static void test_repeated_wake_is_harmless(void) {
+  reset();
+  bh_thread_t *t = ready_thread();
+  sched_reschedule();
+  assert(sched_current_thread() == t);
+  t->state = THREAD_STATE_BLOCKED;
+  sched_block();
+  for (uint32_t i = 0; i < 3U; ++i) {
+    g_cpu = 1U + i / 2U;
+    assert(sched_wake_tid_with_priority(t->thread_id, UINT32_MAX) == 0);
+  }
+  assert(t->state == THREAD_STATE_BLOCKED);
+  run_all(5U);
+  assert(rq_of(0U)->current_thread == t && rq_of(0U)->runnable_count == 0U);
+  for (uint32_t cpu = 1; cpu < CPUS; ++cpu) {
+    for (uint32_t word = 0; word < SCHED_CMD_BITMAP_WORDS; ++word) {
+      assert(rq_of(cpu)->outbound_alloc_bitmap[word] == 0U);
     }
   }
 }
@@ -1544,6 +1691,9 @@ int main(void) {
   test_process_cleanup_is_retried();
   test_started_processes_are_limited();
   test_all_threads_end_with_the_program();
+  test_repeated_wake_is_harmless();
+  test_idle_cpu_stays_in_the_space_for_a_moment();
+  test_idle_cpu_leaves_with_the_last_thread();
   test_waits_of_a_program();
   test_thread_pointers();
   test_threads_are_limited();

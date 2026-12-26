@@ -27,6 +27,16 @@ This has run in QEMU only. How much battery it saves on a device has not been me
 
 An interrupt that brings no thread to run does not touch the timer.
 
+## The address space of the last program
+
+A program that waits for an answer from another CPU goes on soon. The idle thread therefore stays in its address space, and nothing has to be loaded if the same program is next. The CPU leaves the space
+
+- at its next tick, and so always before it stops the tick (`sched_idle_leave_space()`),
+- when a thread leaves the CPU, because it moves or has ended,
+- when another thread runs that has a different one.
+
+Meanwhile the CPU counts as active in the space. Changes to mappings reach it as if the program still ran, and the space cannot be destroyed. An idle CPU is only in the space of a program that has a thread there, so it never delays the end of one. This applies to an MMU and MMU-Lite. The regions of an MPU are closed at once (`mm_idle_may_stay_in()`).
+
 ## Counting ticks
 
 Deadlines are still counted in ticks of the own CPU. At the start of each interrupt, `sched_note_irq_origin()` adds the ticks that passed during the sleep, from the counter of the monotonic clock. Handlers can therefore use `sched_get_ticks()` as before.
