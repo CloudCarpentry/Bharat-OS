@@ -119,6 +119,58 @@
       }
     ]
   },
+  "bh_boot_input_device_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "registers_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "dma_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "registers_length",
+        "type": "uint64_t"
+      },
+      {
+        "name": "dma_address",
+        "type": "uint64_t"
+      },
+      {
+        "name": "dma_length",
+        "type": "uint32_t"
+      },
+      {
+        "name": "common_offset",
+        "type": "uint32_t"
+      },
+      {
+        "name": "notify_offset",
+        "type": "uint32_t"
+      },
+      {
+        "name": "notify_multiplier",
+        "type": "uint32_t"
+      },
+      {
+        "name": "config_offset",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bh_boot_stage_evidence_t": {
     "fields": [
       {
@@ -519,6 +571,86 @@
       },
       {
         "name": "sequence",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_input_service_drain_request_t": {
+    "fields": [
+      {
+        "name": "max_events",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_input_service_drain_response_t": {
+    "fields": [
+      {
+        "name": "event_count",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      },
+      {
+        "name": "events",
+        "type": "bh_input_service_event_t[?]"
+      }
+    ]
+  },
+  "bh_input_service_event_t": {
+    "fields": [
+      {
+        "name": "type",
+        "type": "uint16_t"
+      },
+      {
+        "name": "code",
+        "type": "uint16_t"
+      },
+      {
+        "name": "value",
+        "type": "int32_t"
+      }
+    ]
+  },
+  "bh_input_service_provide_device_t": {
+    "fields": [
+      {
+        "name": "registers_length",
+        "type": "uint64_t"
+      },
+      {
+        "name": "dma_address",
+        "type": "uint64_t"
+      },
+      {
+        "name": "common_offset",
+        "type": "uint32_t"
+      },
+      {
+        "name": "notify_offset",
+        "type": "uint32_t"
+      },
+      {
+        "name": "notify_multiplier",
+        "type": "uint32_t"
+      },
+      {
+        "name": "config_offset",
+        "type": "uint32_t"
+      },
+      {
+        "name": "dma_length",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
         "type": "uint32_t"
       }
     ]

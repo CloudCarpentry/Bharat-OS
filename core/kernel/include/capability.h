@@ -363,6 +363,7 @@ int cap_table_grant(capability_table_t* table,
 /* capability_entry_t.flags of CAP_TYPE_MEMORY with a scope_id. Every copy inherits it. */
 #define CAP_MEMORY_FLAG_READ_ONLY 1U
 #define CAP_MEMORY_FLAG_UNCACHED 2U /* a device reads it, so no CPU may keep it in a cache */
+#define CAP_MEMORY_FLAG_DEVICE 4U /* registers: every access reaches the device, in order */
 
 static inline bool cap_memory_is_read_only(const capability_entry_t *entry) {
     return entry->scope_id != 0U && (entry->flags & CAP_MEMORY_FLAG_READ_ONLY) != 0U;
@@ -370,6 +371,10 @@ static inline bool cap_memory_is_read_only(const capability_entry_t *entry) {
 
 static inline bool cap_memory_is_uncached(const capability_entry_t *entry) {
     return entry->scope_id != 0U && (entry->flags & CAP_MEMORY_FLAG_UNCACHED) != 0U;
+}
+
+static inline bool cap_memory_is_device(const capability_entry_t *entry) {
+    return entry->scope_id != 0U && (entry->flags & CAP_MEMORY_FLAG_DEVICE) != 0U;
 }
 
 /* Adds CAP_MEMORY_FLAG_* bits. Only for a new capability without copies and mappings. */

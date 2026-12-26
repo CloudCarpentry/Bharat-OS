@@ -17,31 +17,38 @@ static bharat_ipc_endpoint_t g_input_endpoint = BHARAT_CAP_INVALID_HANDLE;
 static uint32_t g_asked_ms;
 static bool g_asked;
 
-static int connect_input_service(void) {
+static void disconnect(void) {
+  (void)bharat_ipc_endpoint_close(g_input_endpoint);
+  g_input_endpoint = BHARAT_CAP_INVALID_HANDLE;
+}
+
+static bool connect_input_service(void) {
   const uint32_t now_ms = bharat_lvgl_now_ms();
   bharat_service_id_t service_id = 0;
   uint32_t interface_version = 0;
 
   if (g_input_endpoint != BHARAT_CAP_INVALID_HANDLE) {
-    return 0;
+    return true;
   }
   if (g_asked && now_ms - g_asked_ms < INPUT_RETRY_MS) {
-    return -1;
+    return false;
   }
   g_asked = true;
   g_asked_ms = now_ms;
   if (namesvc_lookup(BH_INPUT_SERVICE_NAME, &service_id, &g_input_endpoint,
-                     &interface_version) != 0 ||
-      service_id != BHARAT_SERVICE_INPUTMGR_V1 ||
-      interface_version != BH_INPUT_SERVICE_INTERFACE_VERSION ||
-      g_input_endpoint == BHARAT_CAP_INVALID_HANDLE) {
+                     &interface_version) != 0) {
     g_input_endpoint = BHARAT_CAP_INVALID_HANDLE;
-    return -1;
+    return false;
   }
-  return 0;
+  if (service_id != BHARAT_SERVICE_INPUTMGR_V1 ||
+      interface_version != BH_INPUT_SERVICE_INTERFACE_VERSION) {
+    disconnect();
+    return false;
+  }
+  return true;
 }
 
-int bh_inputmgr_drain(bh_input_event_t *out_events, int max_events) {
+int bh_input_client_drain(bh_input_service_event_t *out_events, int max_events) {
   bh_input_service_drain_request_t request = {0};
   bh_input_service_drain_response_t response = {0};
   bharat_ipc_msg_header_t request_header = {
@@ -54,7 +61,7 @@ int bh_inputmgr_drain(bh_input_event_t *out_events, int max_events) {
   bharat_ipc_msg_header_t response_header = {0};
   uint32_t limit;
 
-  if (out_events == NULL || max_events <= 0 || connect_input_service() != 0) {
+  if (out_events == NULL || max_events <= 0 || !connect_input_service()) {
     return 0;
   }
   limit = (uint32_t)max_events;
@@ -70,7 +77,7 @@ int bh_inputmgr_drain(bh_input_event_t *out_events, int max_events) {
       response_header.opcode != BH_INPUT_SERVICE_OP_DRAIN ||
       response_header.payload_size != sizeof(response) ||
       response.event_count > limit) {
-    g_input_endpoint = BHARAT_CAP_INVALID_HANDLE;
+    disconnect();
     return 0;
   }
   memcpy(out_events, response.events,

@@ -323,6 +323,41 @@ target_include_directories(host_test_display_broker PRIVATE
 target_compile_definitions(host_test_display_broker PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_display_broker COMMAND host_test_display_broker)
 
+add_executable(host_test_input_service test_input_service.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/inputmgr/service.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/inputmgr/inputmgr.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/input/virtio_input/virtio_input_queue.c)
+target_include_directories(host_test_input_service PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/device/inputmgr
+    ${CMAKE_SOURCE_DIR}/core/services/device/inputmgr/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/input/virtio_input
+    ${CMAKE_SOURCE_DIR}/core/drivers/input/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/interface/include)
+target_compile_definitions(host_test_input_service PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_input_service COMMAND host_test_input_service)
+
+add_executable(host_test_input_handoff test_input_handoff.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/device/input_handoff.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/virtio/pci/virtio_pci_regions.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/bus/pcie/pcie_host.c)
+target_include_directories(host_test_input_handoff PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/hal/include
+    ${CMAKE_SOURCE_DIR}/core/boot/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface
+    ${CMAKE_BINARY_DIR}/generated/include)
+target_compile_definitions(host_test_input_handoff PRIVATE BHARAT_HOST_TEST=1)
+# The test describes the devices itself
+set_property(SOURCE ${CMAKE_SOURCE_DIR}/core/kernel/src/device/input_handoff.c APPEND PROPERTY
+    COMPILE_DEFINITIONS pci_enumerate=bh_test_pci_enumerate
+                        pci_get_device_list=bh_test_pci_get_device_list)
+add_test(NAME host_test_input_handoff COMMAND host_test_input_handoff)
+
 foreach(sm_test lifecycle harden)
     add_executable(host_test_servicemgr_${sm_test}
         "${CMAKE_SOURCE_DIR}/core/services/servicemgr/tests/test_servicemgr_${sm_test}.c"

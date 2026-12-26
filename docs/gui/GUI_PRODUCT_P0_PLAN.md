@@ -60,31 +60,18 @@ dimension mismatch, uniform and successful frames, and forced termination.
 **Gate:** one command builds, boots, captures a non-uniform real scanout frame,
 and exits successfully. A serial-only pass is forbidden.
 
-## GUI-003 — input round trip (P0/P1, client and harness implemented)
+## GUI-003 — input round trip (done)
 
-Replace the zero-event showcase provider with the input-service client. Preserve
-the driver -> input service -> LVGL adapter -> shell boundary; the application
-must not read QEMU devices directly. Extend GUI-002 to inject a key or pointer
-event through QMP, capture a second frame, and require a bounded visible change in
-the intended HOME control. Add malformed, unauthorized, queue-full, stale-device,
-and no-change tests.
+The kernel gives the virtio input devices to `init` once, `init` passes them to `input_service`, and the shell asks
+that service for events, see [ADR-042](../adr/ADR-042-user-space-input-devices.md). The shell shows a mouse pointer
+after the first movement.
 
-**Gate:** boot -> frame -> injected input -> visibly changed frame, with before
-and after artifacts.
+`tools/test/qemu_gui_smoke.py --input` boots, presses Tab, requires a small change of the picture, clicks the System
+tile, and requires that its screen opens. Gate 1 runs it for `x86_64_desktop_gui`. It passes with a tablet (absolute
+position) and with a mouse (movement only).
 
-The showcase now resolves the versioned `inputmgr` endpoint through nameservice
-and drains a bounded, fixed-width event response over IPC; lookup, transport,
-version, status, size, and count failures produce no events. The LVGL adapter
-accepts only supported relative axes, the primary pointer button, and navigation
-keys, and emits `[gui] input-observed` on the first accepted event. The QMP smoke
-harness, with `--input`, sends a Tab press/release, waits for that guest marker, retains before and
-after PPM files, and requires a configurable bounded pixel delta.
-
-The end-to-end gate remains pending until the independently tracked input service
-runtime owns and publishes the `inputmgr` endpoint and the x86_64 VirtIO input
-driver routes its queue into that service. The application deliberately does not
-fall back to direct device access or an in-process input queue when discovery
-fails.
+Still open: the wheel, text input, several fingers, PS/2 and USB, and taking the devices back from a service that
+crashed.
 
 ## GUI-004 — readiness-driven splash state machine (P1)
 
@@ -124,6 +111,6 @@ targets fail explicitly rather than silently falling back to a shadow buffer.
 
 1. Done: GUI-001, the shell reaches the screen.
 2. Done: GUI-002, a real picture from QEMU is the first product gate.
-3. Deliver GUI-003 and make before/after interaction the second product gate.
+3. Done: GUI-003, a key and a click that change the picture are the second product gate.
 4. Add GUI-004 and GUI-005 without weakening either gate.
 5. Complete GUI-006 and then extend the proven harness per architecture.

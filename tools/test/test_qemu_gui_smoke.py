@@ -14,6 +14,8 @@ from tools.test.qemu_gui_smoke import (
     PpmImage,
     QmpClient,
     choose_qmp_address,
+    click,
+    has_tablet,
     make_qemu_command,
     read_ppm,
     stop_qemu,
@@ -325,6 +327,25 @@ class HarnessTests(unittest.TestCase):
                 "[gui] first-frame-presented frame=1\n"
             )
             self.assertEqual(wait_for_markers(log, process, 1e20), (1024, 768))
+
+    def test_click_hits_the_pixel_for_both_kinds_of_pointer(self):
+        class Recorder:
+            def __init__(self):
+                self.events = []
+
+            def execute(self, name, arguments):
+                self.events += [event["data"] for event in arguments["events"]]
+
+        qmp = Recorder()
+        click(qmp, 272, 252, 1024, 768, tablet=True)
+        x, y, press, release = qmp.events
+        self.assertEqual((x["value"] * 1024 // 32768, y["value"] * 768 // 32768), (272, 252))
+        self.assertEqual((press["down"], release["down"]), (True, False))
+        qmp = Recorder()
+        click(qmp, 272, 252, 1024, 768, tablet=False)
+        self.assertEqual([event["value"] for event in qmp.events[:2]], [272 - 512, 252 - 384])
+        self.assertTrue(has_tablet(["qemu", "-device", "virtio-tablet-pci"]))
+        self.assertFalse(has_tablet(["qemu", "-device", "virtio-mouse-pci"]))
 
     def test_input_marker_is_required(self):
         process = mock.Mock()

@@ -29,6 +29,8 @@ DISPLAY_MARKER = "[gui] display-ready"
 FRAME_MARKER = "[gui] first-frame-presented"
 HOME_MARKER = "UI_NATIVE: HOME_VISIBLE"
 INPUT_MARKER = "[gui] input-observed"
+SCREEN_MARKER = "[gui] screen="
+ABSOLUTE_MAX = 32767  # the range of QMP for every absolute pointer
 MODE_PATTERN = re.compile(r"\[gui\] display-ready width=(\d+) height=(\d+)")
 FORBIDDEN_MARKERS = ("PANIC", "ASSERT", "FAULT", "Unhandled exception")
 
@@ -408,6 +410,47 @@ def send_tab_key(qmp: QmpClient) -> None:
         qmp.execute("input-send-event", {"events": [{"type": "key", "data": key}]})
 
 
+def has_tablet(command: list[str]) -> bool:
+    """A tablet reports positions, and a mouse only how far it moved."""
+    return any(argument.startswith("virtio-tablet") for argument in command)
+
+
+def click(qmp: QmpClient, x: int, y: int, width: int, height: int, tablet: bool) -> None:
+    """Press and release the left button at a pixel of the guest's display."""
+
+    def move(kind: str, dx: int, dy: int) -> None:
+        events = [
+            {"type": kind, "data": {"axis": axis, "value": value}}
+            for axis, value in (("x", dx), ("y", dy))
+        ]
+        qmp.execute("input-send-event", {"events": events})
+
+    if tablet:
+        # The middle of the pixel, so that rounding cannot reach the next one
+        move("abs", (2 * x + 1) * ABSOLUTE_MAX // (2 * width),
+             (2 * y + 1) * ABSOLUTE_MAX // (2 * height))
+    else:
+        # The shell starts with the pointer in the middle, and nothing has moved it yet
+        move("rel", x - width // 2, y - height // 2)
+    for down in (True, False):
+        button = {"down": down, "button": "left"}
+        qmp.execute("input-send-event", {"events": [{"type": "btn", "data": button}]})
+
+
+def capture_change(
+    qmp: QmpClient, path: Path, before: PpmImage, deadline: float, **limits: float
+) -> tuple[PpmImage, float]:
+    """Capture until the picture differs: the guest draws some time after the input."""
+    while True:
+        image = capture(qmp, path)
+        try:
+            return image, validate_frame_change(before, image, **limits)
+        except GuiSmokeError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(0.2)
+
+
 def run_smoke(args: argparse.Namespace) -> None:
     target_path = args.target.resolve()
     target = resolve_yaml_target(target_path)
@@ -431,9 +474,10 @@ def run_smoke(args: argparse.Namespace) -> None:
     qemu_log = artifact_dir / "qemu.log"
     splash = artifact_dir / "splash.ppm"
     screenshot = artifact_dir / "home.ppm"
-    after_screenshot = artifact_dir / "after-input.ppm"
+    after_key = artifact_dir / "after-key.ppm"
+    after_click = artifact_dir / "after-click.ppm"
     qmp_address = choose_qmp_address(artifact_dir)
-    stale_files = [serial_log, qemu_log, splash, screenshot, after_screenshot]
+    stale_files = [serial_log, qemu_log, splash, screenshot, after_key, after_click]
     if isinstance(qmp_address, Path):
         stale_files.append(qmp_address)
     for path in stale_files:
@@ -471,14 +515,19 @@ def run_smoke(args: argparse.Namespace) -> None:
             if args.input:
                 send_tab_key(qmp)
                 wait_for_marker(serial_log, process, deadline, INPUT_MARKER)
-                after_image = capture(qmp, after_screenshot)
-                validate_frame(after_image, width, height, **limits)
-                changed_ratio = validate_frame_change(
-                    image,
-                    after_image,
+                # A key moves the focus, so only a small part of the picture may change
+                focused, changed_ratio = capture_change(
+                    qmp, after_key, image, deadline,
                     minimum_changed_ratio=args.minimum_changed_ratio,
                     maximum_changed_ratio=args.maximum_changed_ratio,
                 )
+                click(qmp, *args.click, width, height, has_tablet(command))
+                wait_for_marker(serial_log, process, deadline, SCREEN_MARKER)
+                opened, _ = capture_change(
+                    qmp, after_click, focused, deadline,
+                    minimum_changed_ratio=0.02, maximum_changed_ratio=1.0,
+                )
+                validate_frame(opened, width, height, **limits)
             print(
                 f"[gui-smoke] PASS target={target.name} mode={width}x{height} "
                 f"colors={color_count} non_dominant_ratio={ratio:.6f} "
@@ -522,7 +571,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--input",
         action="store_true",
-        help="also press Tab and require a visible answer (no input service runs yet)",
+        help="also press Tab and click, and require a visible answer to each",
+    )
+    parser.add_argument(
+        "--click",
+        type=int,
+        nargs=2,
+        metavar=("X", "Y"),
+        default=(272, 252),
+        help="what --input clicks; it must open a screen (default: the System tile at 1024x768)",
     )
     parser.add_argument(
         "--minimum-colors",

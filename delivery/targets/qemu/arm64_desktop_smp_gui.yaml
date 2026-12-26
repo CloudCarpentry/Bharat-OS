@@ -51,7 +51,7 @@ run:
     - "-device"
     - "virtio-keyboard-pci"
     - "-device"
-    - "virtio-mouse-pci"
+    - "virtio-tablet-pci"
     - "-d"
     - "guest_errors,unimp"
 

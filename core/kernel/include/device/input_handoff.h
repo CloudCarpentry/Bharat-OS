@@ -1,0 +1,15 @@
+#ifndef BHARAT_INPUT_HANDOFF_H
+#define BHARAT_INPUT_HANDOFF_H
+
+#include <stdint.h>
+#include "capability.h"
+
+/* Looks for input devices and turns them on, once, before the first program starts. The
+ * kernel does not read them. */
+void bh_input_devices_find(void);
+
+/* Serves BH_BOOTSTRAP_OP_TAKE_INPUT_DEVICE: gives the next device to the program that owns
+ * table. result is a user address for a bh_boot_input_device_t. */
+kstatus_t bh_input_device_take(capability_table_t *table, uintptr_t result);
+
+#endif

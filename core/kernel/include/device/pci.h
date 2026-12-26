@@ -45,6 +45,12 @@ int pci_enumerate(void);
 // Enable bus mastering for DMA and MMIO space
 int pci_enable_device(pci_device_t* dev);
 
+// Gives an address to every memory BAR that the firmware left without one
+int pci_assign_bars(pci_device_t *dev);
+
+// Where the CPU finds a memory BAR
+bool pci_bar_address(const pci_device_t *dev, uint32_t bar, uint64_t *out_phys);
+
 // Enable MSI/MSI-X
 int pci_enable_msi(pci_device_t* dev, int vectors, void* desc_array);
 void pci_disable_msi(pci_device_t* dev);

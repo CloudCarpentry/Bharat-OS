@@ -42,11 +42,11 @@ run:
   boot_artifact: kernel/kernel.elf
   extra_args:
     - "-device"
-    - "virtio-gpu-device"
+    - "bochs-display"
     - "-device"
-    - "virtio-keyboard-device"
+    - "virtio-keyboard-pci"
     - "-device"
-    - "virtio-tablet-device"
+    - "virtio-tablet-pci"
     - "-netdev"
     - "user,id=net0"
     - "-device"
