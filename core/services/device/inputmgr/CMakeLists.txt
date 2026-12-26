@@ -12,6 +12,7 @@ target_include_directories(inputmgr PUBLIC
 )
 
 target_link_libraries(inputmgr PRIVATE bharat_user_buildopts bharat_freestanding)
+bharat_configure_userspace_library(inputmgr)
 
 # The program that owns the input devices of the desktop
 add_executable(input_service
