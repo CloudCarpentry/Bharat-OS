@@ -17,6 +17,7 @@
 #include "../../../../include/capability/cap_access.h"
 #include "vm_region_index.h"
 #include "hal/hal_boot.h"
+#include "hal/hal_mm.h"
 #include "bharat_config.h"
 
 static uint64_t next_as_id = 1;
@@ -529,6 +530,56 @@ static inline bool range_overlaps(uintptr_t a_base, uintptr_t a_end, uintptr_t b
     return !(a_end <= b_base || a_base >= b_end);
 }
 
+__attribute__((weak)) size_t hal_mm_kernel_ranges(const hal_mm_range_t **out) {
+    *out = NULL;
+    return 0U;
+}
+
+/* The highest range that overlaps, or NULL */
+static const hal_mm_range_t *kernel_range_in(uint64_t base, uint64_t length) {
+    const hal_mm_range_t *ranges = NULL;
+    for (size_t i = hal_mm_kernel_ranges(&ranges); i > 0U; --i) {
+        if (base < ranges[i - 1U].end && ranges[i - 1U].start < base + length)
+            return &ranges[i - 1U];
+    }
+    return NULL;
+}
+
+kstatus_t aspace_find_free_from(address_space_t *aspace, uintptr_t start, size_t length,
+                                uintptr_t *out_base) {
+    uint64_t base = start > aspace->user_base ? start : aspace->user_base;
+    kstatus_t status = K_OK;
+    spin_lock(&aspace->lock);
+    const vm_region_t *region = aspace->regions;
+    for (;;) {
+        const hal_mm_range_t *range = kernel_range_in(base, length);
+        if (range) {
+            base = range->end;
+        } else if (region && region->base < base + length) {
+            const uint64_t end = (uint64_t)region->base + region->length;
+            if (end > base) base = (end + PAGE_SIZE - 1U) & ~(uint64_t)(PAGE_SIZE - 1U);
+            region = region->next;
+        } else {
+            break;
+        }
+    }
+    if (aspace->user_limit != 0U && base + length > aspace->user_limit) status = K_ERR_NO_MEMORY;
+    spin_unlock(&aspace->lock);
+    if (status == K_OK) *out_base = (uintptr_t)base;
+    return status;
+}
+
+/* The highest place for length bytes from start up to end. 0: there is none */
+static uintptr_t highest_place(uintptr_t start, uintptr_t end, size_t length) {
+    while (end > start && end - start >= length) {
+        const uintptr_t place = end - length;
+        const hal_mm_range_t *range = kernel_range_in(place, length);
+        if (!range) return place;
+        end = (uintptr_t)range->start;
+    }
+    return 0U;
+}
+
 bool aspace_check_overlap(address_space_t *aspace, uint64_t base, uint64_t length) {
     if (!aspace || length == 0) return true; // Invalid query
     uintptr_t end = base + length;
@@ -687,6 +738,7 @@ int aspace_region_reserve(address_space_t *aspace, uintptr_t base, size_t length
     length = (length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
 
     if (base + length <= base) return K_ERR_OVERFLOW; // Overflow
+    if ((prot & VM_PROT_USER) != 0U && kernel_range_in(base, length)) return K_ERR_DENIED;
 
     spin_lock(&aspace->lock);
 
@@ -727,6 +779,7 @@ int aspace_region_attach(address_space_t *aspace, uintptr_t base, size_t length,
     length = (length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
 
     if (base + length <= base) return K_ERR_OVERFLOW; // Overflow
+    if ((prot & VM_PROT_USER) != 0U && kernel_range_in(base, length)) return K_ERR_DENIED;
 
     spin_lock(&aspace->lock);
 
@@ -923,14 +976,14 @@ kstatus_t vm_find_free_range(address_space_t *aspace, size_t length, uintptr_t *
     uintptr_t gap_start = (uintptr_t)aspace->user_base;
     uintptr_t found = 0;
     for (const vm_region_t *region = aspace->regions; region; region = region->next) {
-        if (region->base > gap_start && region->base - gap_start >= needed)
-            found = region->base - needed + PAGE_SIZE;
+        const uintptr_t place = highest_place(gap_start, region->base, needed);
+        if (place != 0U) found = place + PAGE_SIZE;
         const uintptr_t region_end = region->base + region->length;
         if (region_end > gap_start) gap_start = region_end;
     }
     const uintptr_t range_end = (uintptr_t)((aspace->user_limit + 1ULL) & ~(uint64_t)(PAGE_SIZE - 1U));
-    if (range_end > gap_start && range_end - gap_start >= needed)
-        found = range_end - needed + PAGE_SIZE;
+    const uintptr_t place = highest_place(gap_start, range_end, needed);
+    if (place != 0U) found = place + PAGE_SIZE;
     spin_unlock(&aspace->lock);
 
     if (found == 0U) return K_ERR_NO_MEMORY;

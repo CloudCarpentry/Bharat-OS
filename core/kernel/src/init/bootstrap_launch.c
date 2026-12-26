@@ -761,23 +761,9 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         size_t offset_in_page = module->phys_start & (PAGE_SIZE - 1U);
         size_t aligned_len = ((module->size + offset_in_page) + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
 
-        uintptr_t cand_va = 0x20000000ULL;
-        spin_lock(&aspace->lock);
-        vm_region_t *r = aspace->regions;
-        while (r != NULL) {
-            if (cand_va + aligned_len <= r->base) {
-                break;
-            }
-            if (cand_va < r->base + r->length) {
-                cand_va = (r->base + r->length + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
-            }
-            r = r->next;
-        }
-        if (aspace->user_limit != 0 && cand_va + aligned_len > aspace->user_limit) {
-            spin_unlock(&aspace->lock);
-            return K_ERR_NO_MEMORY;
-        }
-        spin_unlock(&aspace->lock);
+        uintptr_t cand_va = 0;
+        kstatus_t found = aspace_find_free_from(aspace, 0x20000000U, aligned_len, &cand_va);
+        if (found != K_OK) return found;
 
         for (size_t off = 0; off < aligned_len; off += PAGE_SIZE) {
             int mret = prot_domain_map_region(aspace->prot_domain,

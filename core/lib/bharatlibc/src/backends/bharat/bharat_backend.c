@@ -137,8 +137,13 @@ static void native_wake(const uint32_t *word) { (void)bh_thread_wake(g_process_c
 /* ---- Heap ---- */
 
 /* Reserved for the heap in the address space of every native program */
+#if defined(__arm__) /* where the kernel uses 0x40000000 to 0x60000000 */
+#define HEAP_START UINT64_C(0x10000000)
+#define HEAP_END UINT64_C(0x20000000)
+#else
 #define HEAP_START UINT64_C(0x50000000)
 #define HEAP_END UINT64_C(0x60000000)
+#endif
 #define PAGE ((size_t)4096U)
 
 /* At the start of each region. The list is in the order of the addresses. */
