@@ -34,6 +34,12 @@ typedef struct {
     uint8_t  tcp_fin_sent;     // Local FIN has been transmitted
     uint8_t  tcp_fin_received; // Peer FIN has been received
     uint8_t  tcp_rst_received; // Connection was aborted by peer RST
+    uint8_t  tcp_timed_out;    // Connection closed after exhausting retries
+    uint8_t  tcp_max_retries;  // Max retransmission attempts before timeout
+    uint8_t  tcp_time_wait_armed; // 1 when TIME_WAIT expiry deadline is active
+    uint32_t tcp_rto_ms;       // Initial retransmission timeout (ms)
+    uint32_t tcp_retx_count;   // Count of retransmissions emitted on this socket
+    uint64_t tcp_time_wait_deadline_ms; // Monotonic deadline for TIME_WAIT -> CLOSED
 
     // Callback slot for incoming packets
     void (*rx_callback)(int id, uint32_t src_ip, uint16_t src_port, const uint8_t *data, uint16_t len);

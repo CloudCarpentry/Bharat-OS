@@ -31,7 +31,9 @@ static void service_poll_drivers(int budget) {
 }
 
 static void service_run_timers(void) {
-    // Process timer wheel for ARP, ICMP, TCP/UDP housekeeping
+    // Process TCP retransmission and TIME_WAIT timers
+    extern int tcp_timer_tick(void);
+    (void)tcp_timer_tick();
 }
 
 static void service_run_deferred_work(void) {

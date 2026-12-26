@@ -17,9 +17,16 @@ static void socket_reset_tcp(socket_t *s) {
     s->tcp_fin_sent = 0;
     s->tcp_fin_received = 0;
     s->tcp_rst_received = 0;
+    s->tcp_timed_out = 0;
+    s->tcp_max_retries = TCP_MAX_RETRIES;
+    s->tcp_time_wait_armed = 0;
+    s->tcp_rto_ms = TCP_INITIAL_RTO_MS;
+    s->tcp_retx_count = 0;
+    s->tcp_time_wait_deadline_ms = 0;
 }
 
 void socket_table_init(void) {
+    tcp_retx_reset_all();
     for (int i = 0; i < MAX_SOCKETS; i++) {
         sockets[i].id = -1;
         sockets[i].state = SOCK_STATE_CLOSED;
@@ -68,6 +75,7 @@ int socket_bind(int id, uint32_t local_ip, uint16_t local_port) {
 
 int socket_close(int id) {
     if (id < 0 || id >= MAX_SOCKETS) return -1;
+    tcp_retx_clear_socket(id);
     sockets[id].state = SOCK_STATE_CLOSED;
     sockets[id].id = -1;
     sockets[id].local_ip = SOCK_ANY_IP;
