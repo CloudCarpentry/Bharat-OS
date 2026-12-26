@@ -180,6 +180,7 @@ static void cap_entry_release_children(const bh_cap_locator_t *node,
         spin_lock(&child_table->lock);
         child_table->entries[child.slot].parent = *parent;
         child_table->entries[child.slot].next_sibling = next;
+        cap_arrival_add(child_table, child.slot);
         spin_unlock(&child_table->lock);
         child = cap_first_child(node);
     }
@@ -217,6 +218,7 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
             bh_cap_locator_t parent = e->parent;
             cap_entry_release_children(&node, &parent);
             cap_tree_unlink(&node);
+            cap_arrival_remove(table, i);
         }
     }
     hal_irq_state_t irq_state;

@@ -81,13 +81,13 @@ If no reply arrives in 50 ms, delegation fails with `K_ERR_TIMEOUT`. A reply tha
 
 `object_ref` must not be an address, so only memory and endpoint capabilities can be shared between CPUs. One chain of shares may cross CPUs at most 16 times.
 
-Links between parent, child and sibling entries never leave a CPU. A child on another CPU is found by its `parent` locator.
+Links between parent, child and sibling entries never leave a CPU. An entry whose parent is on another CPU is an *arrival*. Its own CPU keeps it in a list by parent (`cap_arrival_add()`), so a revoke finds it without searching the CSpaces.
 
 ## 4. Revocation Protocol
 
 1. The owner raises the epoch of the root and marks the root and everything derived from it on this CPU as `REVOKING`. A lookup of such an entry fails.
 2. The owner sends `MARK` to each CPU in `remote_child_cores`. That CPU marks everything derived from the named entry, and replies with the entries that were shared onwards. The owner follows those too, depth first.
-3. Only after every CPU has answered does the owner send `FREE`, children before parents, and free its own entries. Before an entry is freed, the CPU that owns it ends the access that was set up through it (section 6).
+3. Only after every CPU has answered does the owner send `FREE`, children before parents, and free its own entries. A CPU refuses `FREE` with `K_ERR_AGAIN` if something was shared onwards from there. The owner then lets it list those entries again and frees their children first. Before an entry is freed, the CPU that owns it ends the access that was set up through it (section 6).
 
 A revoke asks nobody if no entry below the revoked one was ever shared with another CPU. A share is recorded in `remote_child_cores` before it is sent and stays recorded if it times out, so this never skips a CPU that may hold a copy.
 

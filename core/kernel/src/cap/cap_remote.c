@@ -28,12 +28,14 @@
 #define CAP_REMOTE_PIN_DRAIN_NS (5 * BH_KTIME_NS_PER_MS)
 #define CAP_REMOTE_DRAIN_BUDGET 8U
 #define CAP_REMOTE_CURSOR_END UINT32_MAX
+#define CAP_REMOTE_FREE_IF_UNSHARED 0U /* K_ERR_AGAIN if something was shared onwards */
+#define CAP_REMOTE_FREE_ALWAYS 1U      /* the children on other CPUs are gone */
 #define CAP_REMOTE_UNCONFIRMED_MAX 8U
 
 typedef enum {
     CAP_REMOTE_OP_INSTALL = 1, /* node is the parent of the new entry */
     CAP_REMOTE_OP_MARK = 2,    /* stop using what is derived from node; list onward shares */
-    CAP_REMOTE_OP_FREE = 3,    /* free what is derived from node */
+    CAP_REMOTE_OP_FREE = 3,    /* free what is derived from node; cursor is a CAP_REMOTE_FREE_* */
     CAP_REMOTE_OP_DISCARD = 4, /* free what INSTALL made with this request and node */
     CAP_REMOTE_OP_REPLY = 5,
     CAP_REMOTE_OP_FETCH = 6,   /* node is an entry the sender wants a child of */
@@ -127,90 +129,115 @@ static uint32_t cap_remote_new_request(cap_remote_cpu_t *cpu) {
 
 /* --- Work on the CSpaces of this CPU --- */
 
-/* True if entry is node or was derived from it without leaving this CPU. */
-static bool cap_is_derived_here(bh_cap_locator_t entry, const bh_cap_locator_t *node) {
-    uint32_t core = hal_cpu_get_id();
-    for (;;) {
-        if (cap_locator_same(&entry, node)) {
-            return true;
-        }
-        if (cap_locator_is_null(&entry) || entry.owner_core != core) {
-            return false;
-        }
-        capability_table_t *table = cap_locator_resolve_table(&entry);
-        if (table == NULL) {
-            return false;
-        }
-        spin_lock(&table->lock);
-        const capability_entry_t *e = &table->entries[entry.slot];
-        bool valid = e->in_use != 0U && e->generation == entry.generation;
-        bh_cap_locator_t parent = e->parent;
-        spin_unlock(&table->lock);
-        if (!valid) {
-            return false;
-        }
-        entry = parent;
-    }
+uint32_t g_cap_arrivals[MAX_CPUS][BH_CAP_ARRIVAL_LISTS];
+
+static uint32_t *cap_arrival_list(const bh_cap_locator_t *parent) {
+    uint32_t hash = parent->cspace_id * 31U + parent->slot + parent->generation;
+    return &g_cap_arrivals[hal_cpu_get_id()][hash % BH_CAP_ARRIVAL_LISTS];
 }
 
-/* Finds the next in-use entry at or after *cursor, and moves *cursor past it. */
-static bool cap_next_entry_here(uint32_t *cursor, bh_cap_locator_t *out,
-                                capability_entry_t *out_entry) {
-    const uint32_t slots = (uint32_t)BHARAT_ARRAY_SIZE(((capability_table_t *)0)->entries);
-    uint32_t core = hal_cpu_get_id();
-    while (*cursor < BH_CAP_CSPACES_PER_CORE * slots) {
-        capability_table_t *table = g_cap_cspace_registry[core][*cursor / slots].table;
-        if (table == NULL) {
-            *cursor = (*cursor / slots + 1U) * slots;
-            continue;
-        }
-        uint32_t slot = *cursor % slots;
-        ++*cursor;
-        spin_lock(&table->lock);
-        *out_entry = table->entries[slot];
-        spin_unlock(&table->lock);
-        if (out_entry->in_use != 0U) {
-            *out = cap_locator_make(table, slot, out_entry->generation, 0U);
+static capability_table_t *cap_arrival_at(uint32_t link, uint32_t *slot) {
+    uint32_t position = link - 1U;
+    *slot = position % BH_CAP_ENTRIES_PER_CSPACE;
+    return g_cap_cspace_registry[hal_cpu_get_id()][position / BH_CAP_ENTRIES_PER_CSPACE].table;
+}
+
+static capability_entry_t *cap_arrival_entry(uint32_t link) {
+    uint32_t slot;
+    return &cap_arrival_at(link, &slot)->entries[slot];
+}
+
+void cap_arrival_add(capability_table_t *table, uint32_t slot) {
+    capability_entry_t *entry = &table->entries[slot];
+    if (cap_locator_is_null(&entry->parent) || entry->parent.owner_core == table->owner_core) {
+        return;
+    }
+    uint32_t *list = cap_arrival_list(&entry->parent);
+    uint32_t link = cap_position(table, slot) + 1U;
+    entry->arrival_prev = 0U;
+    entry->arrival_next = *list;
+    if (*list != 0U) {
+        cap_arrival_entry(*list)->arrival_prev = link;
+    }
+    *list = link;
+}
+
+void cap_arrival_remove(capability_table_t *table, uint32_t slot) {
+    capability_entry_t *entry = &table->entries[slot];
+    if (cap_locator_is_null(&entry->parent) || entry->parent.owner_core == table->owner_core) {
+        return;
+    }
+    if (entry->arrival_prev != 0U) {
+        cap_arrival_entry(entry->arrival_prev)->arrival_next = entry->arrival_next;
+    } else {
+        *cap_arrival_list(&entry->parent) = entry->arrival_next;
+    }
+    if (entry->arrival_next != 0U) {
+        cap_arrival_entry(entry->arrival_next)->arrival_prev = entry->arrival_prev;
+    }
+    entry->arrival_next = 0U;
+    entry->arrival_prev = 0U;
+}
+
+/* Finds the next child of node that arrived on this CPU, and moves *link past it. */
+static bool cap_next_arrival(const bh_cap_locator_t *node, uint32_t *link, bh_cap_locator_t *out) {
+    while (*link != 0U) {
+        uint32_t slot;
+        const capability_table_t *table = cap_arrival_at(*link, &slot);
+        const capability_entry_t *entry = &table->entries[slot];
+        *link = entry->arrival_next;
+        if (cap_locator_same(&entry->parent, node)) {
+            *out = cap_locator_make(table, slot, entry->generation, 0U);
             return true;
         }
     }
     return false;
 }
 
-static void cap_mark_here(const bh_cap_locator_t *node, uint32_t cursor,
-                          cap_remote_reply_t *reply) {
+/* Finds the next entry that is node, or was derived from it without leaving this CPU, and
+ * that has children on other CPUs. The order is that of the positions: between two calls
+ * entries may go away, and none that stays may be skipped. */
+static kstatus_t cap_next_share_here(const bh_cap_locator_t *node, uint32_t cursor,
+                                     cap_remote_reply_t *reply) {
+    uint32_t best = UINT32_MAX;
+    bool complete = node->owner_core != hal_cpu_get_id() ||
+                    cap_tree_find_share(node, cursor, &best, &reply->node, &reply->node_cores);
+    uint32_t link = *cap_arrival_list(node);
     bh_cap_locator_t found;
-    capability_entry_t entry;
-    if (cursor == 0U) {
-        uint32_t position = 0U;
-        while (cap_next_entry_here(&position, &found, &entry)) {
-            if (cap_locator_same(&entry.parent, node)) {
-                cap_tree_mark_revoking(&found);
-            }
-        }
+    while (cap_next_arrival(node, &link, &found)) {
+        complete &= cap_tree_find_share(&found, cursor, &best, &reply->node, &reply->node_cores);
     }
-    while (cap_next_entry_here(&cursor, &found, &entry)) {
-        if (entry.remote_child_cores != 0U && cap_is_derived_here(found, node)) {
-            reply->node = found;
-            reply->node_cores = entry.remote_child_cores;
-            reply->cursor = cursor;
-            return;
-        }
-    }
-    reply->cursor = CAP_REMOTE_CURSOR_END;
+    reply->cursor = best == UINT32_MAX ? CAP_REMOTE_CURSOR_END : best + 1U;
+    return complete ? K_OK : K_ERR_BAD_STATE;
 }
 
-static kstatus_t cap_free_here(const bh_cap_locator_t *node) {
+static kstatus_t cap_mark_here(const bh_cap_locator_t *node, uint32_t cursor,
+                               cap_remote_reply_t *reply) {
+    if (cursor == 0U) {
+        uint32_t link = *cap_arrival_list(node);
+        bh_cap_locator_t found;
+        while (cap_next_arrival(node, &link, &found)) {
+            cap_tree_mark_revoking(&found);
+        }
+    }
+    return cap_next_share_here(node, cursor, reply);
+}
+
+static kstatus_t cap_free_here(const bh_cap_locator_t *node, uint32_t mode) {
+    if (mode == CAP_REMOTE_FREE_IF_UNSHARED) {
+        cap_remote_reply_t share = {0};
+        kstatus_t status = cap_next_share_here(node, 0U, &share);
+        if (status != K_OK || share.cursor != CAP_REMOTE_CURSOR_END) {
+            return status != K_OK ? status : K_ERR_AGAIN;
+        }
+    }
     kstatus_t status = K_OK;
-    uint32_t position = 0U;
+    uint32_t link = *cap_arrival_list(node);
     bh_cap_locator_t found;
-    capability_entry_t entry;
-    while (cap_next_entry_here(&position, &found, &entry)) {
-        if (cap_locator_same(&entry.parent, node)) {
-            kstatus_t freed = cap_tree_free(&found);
-            if (freed != K_OK) {
-                status = freed;
-            }
+    while (cap_next_arrival(node, &link, &found)) {
+        kstatus_t freed = cap_tree_free(&found);
+        if (freed != K_OK) {
+            status = freed;
         }
     }
     return status;
@@ -226,7 +253,8 @@ static kstatus_t cap_install_here(const cap_remote_request_t *request,
     if (table == NULL) {
         return K_ERR_CAP_STALE;
     }
-    if (!cap_type_can_cross_cores(type) || !cap_rights_valid(type, request->rights) ||
+    if (request->node.owner_core == core || !cap_type_can_cross_cores(type) ||
+        !cap_rights_valid(type, request->rights) ||
         request->remote_depth > BH_CAP_MAX_REMOTE_DEPTH) {
         return K_ERR_INVALID_ARG;
     }
@@ -260,6 +288,7 @@ static kstatus_t cap_install_here(const cap_remote_request_t *request,
     entry->remote_depth = request->remote_depth;
     entry->install_request = request->request;
     entry->in_use = 1U;
+    cap_arrival_add(table, slot);
     *out_node = cap_locator_make(table, slot, entry->generation,
                                  (uint32_t)entry->revocation_epoch);
     spin_unlock(&table->lock);
@@ -291,14 +320,15 @@ static cap_remote_request_t cap_describe_child(const capability_entry_t *source,
 }
 
 static kstatus_t cap_discard_here(const bh_cap_locator_t *parent, uint32_t request) {
-    uint32_t position = 0U;
+    uint32_t link = *cap_arrival_list(parent);
     bh_cap_locator_t found;
-    capability_entry_t entry;
-    while (cap_next_entry_here(&position, &found, &entry)) {
-        if (entry.install_request == request && cap_locator_same(&entry.parent, parent)) {
+    while (cap_next_arrival(parent, &link, &found)) {
+        const capability_entry_t *entry =
+            &cap_locator_resolve_table(&found)->entries[found.slot];
+        if (entry->install_request == request) {
             cap_tree_mark_revoking(&found);
             /* Handlers cannot ask other CPUs. Revoking the parent reaches those. */
-            return entry.remote_child_cores != 0U ? K_ERR_BUSY : cap_tree_free(&found);
+            return entry->remote_child_cores != 0U ? K_ERR_BUSY : cap_tree_free(&found);
         }
     }
     return K_OK;
@@ -312,11 +342,11 @@ static void cap_serve(cap_remote_op_t op, const cap_remote_request_t *request,
     if (op == CAP_REMOTE_OP_INSTALL) {
         reply->status = cap_install_here(request, &reply->node);
     } else if (op == CAP_REMOTE_OP_MARK) {
-        cap_mark_here(&request->node, request->cursor, reply);
+        reply->status = cap_mark_here(&request->node, request->cursor, reply);
     } else if (op == CAP_REMOTE_OP_DISCARD) {
         reply->status = cap_discard_here(&request->node, request->request);
     } else {
-        reply->status = cap_free_here(&request->node);
+        reply->status = cap_free_here(&request->node, request->cursor);
     }
 }
 
@@ -554,11 +584,11 @@ kstatus_t cap_remote_fetch(const bh_cap_locator_t *source, const capability_tabl
     return status;
 }
 
-static kstatus_t cap_remote_free(uint32_t core, const bh_cap_locator_t *node) {
+static kstatus_t cap_remote_free(uint32_t core, const bh_cap_locator_t *node, uint32_t mode) {
     bh_kdeadline_t deadline = bh_deadline_after_ns(CAP_REMOTE_PIN_DRAIN_NS);
     kstatus_t status;
     do {
-        cap_remote_request_t request = {.node = *node};
+        cap_remote_request_t request = {.node = *node, .cursor = mode};
         cap_remote_reply_t reply;
         status = cap_remote_call(core, CAP_REMOTE_OP_FREE, &request, &reply);
     } while (status == K_ERR_BUSY && !bh_deadline_expired(deadline));
@@ -587,6 +617,17 @@ static kstatus_t cap_remote_walk(const bh_cap_locator_t *root, bool release) {
             continue;
         }
         uint32_t core = (uint32_t)__builtin_ctz(stack[top].cores);
+        if (release && top != 0U && stack[top].cursor == 0U) {
+            /* The first walk marked everything, so nothing new can have been shared */
+            kstatus_t status = cap_remote_free(core, &stack[top].node, CAP_REMOTE_FREE_IF_UNSHARED);
+            if (status == K_OK) {
+                stack[top].cores &= ~(1U << core);
+                continue;
+            }
+            if (status != K_ERR_AGAIN) {
+                return status;
+            }
+        }
         if (stack[top].cursor != CAP_REMOTE_CURSOR_END) {
             cap_remote_request_t request = {.node = stack[top].node,
                                             .cursor = stack[top].cursor};
@@ -614,7 +655,7 @@ static kstatus_t cap_remote_walk(const bh_cap_locator_t *root, bool release) {
             continue;
         }
         if (release && top != 0U) {
-            kstatus_t status = cap_remote_free(core, &stack[top].node);
+            kstatus_t status = cap_remote_free(core, &stack[top].node, CAP_REMOTE_FREE_ALWAYS);
             if (status != K_OK) {
                 return status;
             }
