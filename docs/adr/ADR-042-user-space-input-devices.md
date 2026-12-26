@@ -43,7 +43,7 @@ registers away.
   `tools/test/qemu_gui_smoke.py --input` presses a key and clicks, and compares the pictures.
 - Without devices the desktop still starts.
 - The reader and the devices are not taken back from a program that crashed. Input works again after a restart.
-- Only virtio on PCI works. The wheel, more than one touch, PS/2 and USB are not supported.
+- Only virtio on PCI works. PS/2 and USB are not supported. ADR-044 added the wheel and several fingers.
 
 # Alternatives
 

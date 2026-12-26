@@ -71,8 +71,9 @@ after the first movement.
 tile, and requires that its screen opens. Gate 1 runs it for `x86_64_desktop_gui`. It passes with a tablet (absolute
 position) and with a mouse (movement only).
 
-Still open: the wheel, text input, several fingers, PS/2 and USB, and taking the devices back from a service that
-crashed.
+The wheel, all buttons, several fingers, shortcuts and a keyboard on the screen came later, see
+[ADR-044](../adr/ADR-044-touch-and-advanced-input.md). Still open: PS/2 and USB, other keyboard layouts, and taking the
+devices back from a service that crashed.
 
 ## GUI-004 — readiness-driven splash state machine (P1)
 
