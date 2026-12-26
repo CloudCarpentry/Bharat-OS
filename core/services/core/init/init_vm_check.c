@@ -8,6 +8,7 @@
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/system/memory.h>
 #include <bharat/vm/client.h>
+#include <libc_check.h>
 #include <thread_check.h>
 #include <ipc_user.h>
 
@@ -324,6 +325,11 @@ void init_check_private_memory(uint32_t namesvc_cap) {
 void init_check_threads(uint32_t namesvc_cap) {
     report(check_memory(namesvc_cap, BH_VM_TEST_CLIENT_THREADS, bh_thread_run_parent),
            "USER_INIT: THREADS_OK\n");
+}
+
+void init_check_libc(uint32_t namesvc_cap) {
+    report(check_memory(namesvc_cap, BH_VM_TEST_CLIENT_LIBC, bh_libc_run_parent),
+           "USER_INIT: LIBC_OK\n");
 }
 
 #if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)

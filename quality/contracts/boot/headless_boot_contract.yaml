@@ -149,6 +149,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
       - "BOOT_CLASS_CORE_READY"
       - "USER_INIT: SERVICE_GRAPH_COMPLETE"
       - "BOOT_RUNTIME: STABLE"
@@ -173,6 +174,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -202,6 +204,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
       - "BOOT_CLASS_CORE_READY"
       - "USER_INIT: SERVICE_GRAPH_COMPLETE"
       - "BOOT_RUNTIME: STABLE"
@@ -227,6 +230,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -251,6 +255,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -283,6 +288,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -323,6 +329,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
       - "BOOT_CLASS_CORE_READY"
       - "USER_INIT: SERVICE_GRAPH_COMPLETE"
       - "BOOT_RUNTIME: STABLE"
@@ -347,6 +354,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -375,6 +383,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
     forbidden: *common_forbidden
     timeout_seconds: 45
 
@@ -406,6 +415,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -434,6 +444,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
     forbidden: *common_forbidden
     timeout_seconds: 45
 
@@ -461,6 +472,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -488,6 +500,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
       - "PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
@@ -524,6 +537,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
       - "PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
@@ -564,6 +578,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
       - "PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
@@ -599,6 +614,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -632,6 +648,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -668,6 +685,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    0000000000000003"
       - "SMP_SCHED_MASK: 00000003"
@@ -703,6 +721,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
       - "SMP_ONLINE_MASK:    000000000000000F"
@@ -740,6 +759,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
       - "SMP_ONLINE_MASK:    000000000000000F"
@@ -773,6 +793,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -805,6 +826,7 @@ targets:
       - "RT_PROGRAMS: MEMORY_LIMIT"
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -840,6 +862,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
       - "PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
@@ -876,6 +899,7 @@ targets:
       - "USER_INIT: MEMORY_LIMIT_OK"
       - "USER_INIT: PRIVATE_MEMORY_OK"
       - "USER_INIT: THREADS_OK"
+      - "USER_INIT: LIBC_OK"
       - "PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"

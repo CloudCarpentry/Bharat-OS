@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(BharatOS_Lib_Runtime C ASM)
 
 # Create crt0 as an OBJECT library so it can be explicitly linked into every binary
-add_library(bharat_crt0 OBJECT src/crt0.c)
+add_library(bharat_crt0 OBJECT src/crt0.c src/divide.c)
 target_include_directories(bharat_crt0 PUBLIC
     include
     ${CMAKE_SOURCE_DIR}/core/lib
@@ -22,7 +22,7 @@ target_link_libraries(bharat_pie_start PRIVATE bharat_user_buildopts)
 bharat_configure_userspace_library(bharat_pie_start)
 
 # Add the lib/runtime static library
-add_library(bharat_libruntime STATIC src/runtime.c src/boot_events_client.c src/freestanding_string.c host/runtime_host.c)
+add_library(bharat_libruntime STATIC src/runtime.c src/divide.c src/boot_events_client.c src/freestanding_string.c host/runtime_host.c)
 
 # Common includes needed for userspace runtime and driver object layers
 set(BHARAT_RUNTIME_COMMON_INCLUDES
@@ -34,19 +34,19 @@ set(BHARAT_RUNTIME_COMMON_INCLUDES
 # Add backend dispatch framework (Gated behind feature if needed, currently unconditionally available as an object/static)
 add_library(bharat_runtime_backend_dispatch OBJECT backend_dispatch/backend_registry.c)
 target_include_directories(bharat_runtime_backend_dispatch PRIVATE ${BHARAT_RUNTIME_COMMON_INCLUDES})
-target_link_libraries(bharat_runtime_backend_dispatch PUBLIC bharat_user_buildopts)
+target_link_libraries(bharat_runtime_backend_dispatch PUBLIC bharat_user_buildopts bharatlibc_headers)
 bharat_configure_userspace_library(bharat_runtime_backend_dispatch)
 
 # Crypto Pilot
 add_library(bharat_runtime_crypto OBJECT crypto/crypto_dispatch.c)
 target_include_directories(bharat_runtime_crypto PRIVATE ${BHARAT_RUNTIME_COMMON_INCLUDES})
-target_link_libraries(bharat_runtime_crypto PUBLIC bharat_user_buildopts bharat_runtime_backend_dispatch)
+target_link_libraries(bharat_runtime_crypto PUBLIC bharat_user_buildopts bharatlibc_headers bharat_runtime_backend_dispatch)
 bharat_configure_userspace_library(bharat_runtime_crypto)
 
 # Tensor Pilot
 add_library(bharat_runtime_tensor OBJECT accel/tensor_dispatch.c)
 target_include_directories(bharat_runtime_tensor PRIVATE ${BHARAT_RUNTIME_COMMON_INCLUDES})
-target_link_libraries(bharat_runtime_tensor PUBLIC bharat_user_buildopts bharat_runtime_backend_dispatch)
+target_link_libraries(bharat_runtime_tensor PUBLIC bharat_user_buildopts bharatlibc_headers bharat_runtime_backend_dispatch)
 bharat_configure_userspace_library(bharat_runtime_tensor)
 
 # Set the public include directory
@@ -60,7 +60,7 @@ target_include_directories(bharat_libruntime PUBLIC
 target_link_libraries(bharat_libruntime PRIVATE bharat_runtime_backend_dispatch bharat_runtime_crypto bharat_runtime_tensor)
 
 # Runtime depends on cap and ipc headers
-target_link_libraries(bharat_libruntime PUBLIC cap ipc bharat_syscall bharat_freestanding)
+target_link_libraries(bharat_libruntime PUBLIC cap ipc bharat_syscall bharat_freestanding bharatlibc_headers)
 bharat_configure_userspace_library(bharat_libruntime)
 
 # Alias for compatibility

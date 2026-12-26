@@ -16,7 +16,7 @@ static const bh_bsys_backend_ops_t *g_linux;
 
 #define PROCESS_CAP 0x77U
 #define MOST_MAPPINGS 64U
-#define KERNEL_CHOICE 0x90000000U /* where memory objects of an MPU build are */
+#define KERNEL_CHOICE 0x68000000U /* where memory objects of an MPU build are */
 
 static struct {
     struct { uintptr_t address; uint64_t length; uint32_t cap; } mappings[MOST_MAPPINGS];
@@ -205,13 +205,6 @@ int main(void) {
     native->wake(&word);
     CHECK(g_kernel.waited == &word && g_kernel.woken == &word);
 
-    use_heap();
-    errno = 0;
-    CHECK(malloc(0x10000000U) == NULL && errno == ENOMEM); /* more than there is room for */
-    void *half = malloc(0x9000000U);
-    CHECK(half != NULL && malloc(0x9000000U) == NULL);
-    free(half);
-
     /* Too little memory for what the heap wants, but enough for the block */
     g_kernel.limit = 0x11000U;
     void *first = malloc(60000U);
@@ -230,6 +223,13 @@ int main(void) {
     g_kernel.cannot_unmap = false;
     g_kernel.limit = UINT64_MAX;
     free(first);
+
+    use_heap();
+    errno = 0;
+    CHECK(malloc(0x10000000U) == NULL && errno == ENOMEM); /* more than there is room for */
+    void *half = malloc(0x9000000U);
+    CHECK(half != NULL && malloc(0x9000000U) == NULL);
+    free(half);
 
     /* The kernel of an MPU build chooses the address */
     g_kernel.is_mpu = true;

@@ -105,6 +105,9 @@ static void put_integer(bh_output_t *output, const conversion_t *conversion, uin
 
 /* ---- Floating point: exact, and with integers only ---- */
 
+/* A kernel may not let programs use the floating point registers, so no double is kept in
+ * a variable here. What remains is copied as an integer. */
+
 #if BH_LIBC_HAS_FLOAT_PRINTF
 
 #define MANTISSA_BITS (DBL_MANT_DIG - 1)
@@ -206,9 +209,7 @@ static void put_digits(bh_output_t *output, const decimal_t *decimal, int64_t fr
     bh_output_repeat(output, '0', count - known);
 }
 
-static void put_double(bh_output_t *output, const conversion_t *conversion, double value) {
-    uint64_t bits;
-    (void)memcpy(&bits, &value, sizeof(bits));
+static void put_double(bh_output_t *output, const conversion_t *conversion, uint64_t bits) {
     const char *sign = sign_of(conversion, bits >> 63 != 0U);
     const bool is_upper = conversion->type < 'a';
     const char type = (char)(conversion->type | 0x20);
@@ -338,6 +339,16 @@ static int64_t signed_argument(arguments_t *arguments, unsigned size) {
     return size == sizeof(int) ? value : size == sizeof(short) ? (short)value : (signed char)value;
 }
 
+#if BH_LIBC_HAS_FLOAT_PRINTF
+static uint64_t double_argument(arguments_t *arguments) {
+    const union {
+        double value;
+        uint64_t bits;
+    } argument = {.value = va_arg(arguments->list, double)};
+    return argument.bits;
+}
+#endif
+
 _Static_assert(sizeof(long) == sizeof(int) || sizeof(long) == sizeof(long long),
                "every integer argument is an int or a long long");
 
@@ -415,7 +426,7 @@ static bool put_conversion(bh_output_t *output, const char **format, arguments_t
     case 'G':
         /* %lf is the same as %f */
         if (has_size && !(size_text[0] == 'l' && *format == size_text + 2)) return fail(EINVAL);
-        put_double(output, &conversion, va_arg(arguments->list, double));
+        put_double(output, &conversion, double_argument(arguments));
         return true;
 #endif
     case '%':

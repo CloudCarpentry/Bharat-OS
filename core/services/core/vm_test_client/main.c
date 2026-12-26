@@ -5,6 +5,7 @@
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/vm/client.h>
+#include <libc_check.h>
 #include <thread_check.h>
 
 /* Inside the user range of every build with address translation */
@@ -60,12 +61,14 @@ static int32_t run(uint32_t mode) {
 #if defined(BHARAT_SMP_BENCHMARK)
     if (mode >= BH_VM_TEST_CLIENT_BENCHMARK && mode != BH_VM_TEST_CLIENT_MANY &&
         mode != BH_VM_TEST_CLIENT_SHARE && mode != BH_VM_TEST_CLIENT_GREEDY &&
-        mode != BH_VM_TEST_CLIENT_PRIVATE && mode != BH_VM_TEST_CLIENT_THREADS)
+        mode != BH_VM_TEST_CLIENT_PRIVATE && mode != BH_VM_TEST_CLIENT_THREADS &&
+        mode != BH_VM_TEST_CLIENT_LIBC)
         return run_benchmark(mode);
 #endif
     if (mode == BH_VM_TEST_CLIENT_MANY) return run_many();
     if (mode == BH_VM_TEST_CLIENT_SHARE || mode == BH_VM_TEST_CLIENT_GREEDY ||
-        mode == BH_VM_TEST_CLIENT_PRIVATE || mode == BH_VM_TEST_CLIENT_THREADS) {
+        mode == BH_VM_TEST_CLIENT_PRIVATE || mode == BH_VM_TEST_CLIENT_THREADS ||
+        mode == BH_VM_TEST_CLIENT_LIBC) {
         const bharat_bootstrap_info_t *boot = &bharat_runtime_get_startup()->bootstrap;
         const bh_share_child_t self = {.process_cap = (uint32_t)boot->self_process_cap,
             .receive_cap = (uint32_t)boot->service_receive_endpoint,
@@ -73,6 +76,8 @@ static int32_t run(uint32_t mode) {
         if (mode == BH_VM_TEST_CLIENT_SHARE) return bh_share_run_child(&self);
         if (mode == BH_VM_TEST_CLIENT_THREADS)
             return bh_thread_run_child(&self, boot->online_core_mask, boot->home_core_id);
+        if (mode == BH_VM_TEST_CLIENT_LIBC)
+            return bh_libc_run_child(&self, boot->online_core_mask, boot->home_core_id);
         const bh_limit_starts_t starts = {.bootstrap_cap = (uint32_t)boot->bootstrap_cap,
             .mode = BH_VM_TEST_CLIENT_SHARE, .module = BH_VM_TEST_CLIENT_MODULE};
         return mode == BH_VM_TEST_CLIENT_GREEDY ? bh_limit_run_child(&self, &starts)
