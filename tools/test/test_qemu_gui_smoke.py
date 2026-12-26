@@ -13,9 +13,11 @@ from tools.test.qemu_gui_smoke import (
     IncrementalLogReader,
     PpmImage,
     QmpClient,
+    Fingers,
     Pointer,
     choose_qmp_address,
     has_tablet,
+    press_chord,
     make_qemu_command,
     read_ppm,
     stop_qemu,
@@ -366,6 +368,35 @@ class HarnessTests(unittest.TestCase):
             pointer.move(at, at * 767 // 1023)
             x, y = (event["data"]["value"] for event in qmp.execute.call_args[0][1]["events"])
             self.assertEqual((pixel(x, 1024), pixel(y, 768)), (at, at * 767 // 1023))
+
+    def test_wheel_and_other_buttons(self):
+        qmp = mock.Mock()
+        pointer = Pointer(qmp, 1024, 768, tablet=True)
+        pointer.wheel(-2)
+        pointer.click(5, 5, button="right")
+        events = [call[0][1]["events"][0]["data"] for call in qmp.execute.call_args_list]
+        self.assertEqual([event.get("button") for event in events],
+                         ["wheel-down"] * 4 + [None] + ["right"] * 2)
+
+    def test_chord_releases_the_other_way_around(self):
+        qmp = mock.Mock()
+        press_chord(qmp, ["alt", "tab"])
+        events = [call[0][1]["events"][0]["data"] for call in qmp.execute.call_args_list]
+        self.assertEqual([(event["key"]["data"], event["down"]) for event in events],
+                         [("alt", True), ("tab", True), ("tab", False), ("alt", False)])
+
+    def test_fingers(self):
+        qmp = mock.Mock()
+        Fingers(qmp, 1024, 768).slide([(10, 20), (30, 20)], [(10, 20), (1023, 767)], steps=2)
+        pictures = [[event["data"] for event in call[0][1]["events"]]
+                    for call in qmp.execute.call_args_list]
+        self.assertEqual([picture[0]["type"] for picture in pictures],
+                         ["begin", "update", "update", "end"])
+        # Each finger says who it is, and then where it is, except when it is lifted
+        self.assertEqual([len(picture) for picture in pictures], [6, 6, 6, 2])
+        self.assertEqual([event["slot"] for event in pictures[0]], [0, 0, 0, 1, 1, 1])
+        self.assertEqual([event["tracking-id"] for event in pictures[3]], [-1, -1])
+        self.assertEqual([event["value"] for event in pictures[2][4:]], [32767, 32767])
 
     def test_input_marker_is_required(self):
         process = mock.Mock()

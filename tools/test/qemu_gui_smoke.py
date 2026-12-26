@@ -405,17 +405,39 @@ def capture(qmp: QmpClient, path: Path) -> PpmImage:
     return read_ppm(path)
 
 
+def send_key(qmp: QmpClient, name: str, down: bool) -> None:
+    key = {"down": down, "key": {"type": "qcode", "data": name}}
+    qmp.execute("input-send-event", {"events": [{"type": "key", "data": key}]})
+
+
 def type_keys(qmp: QmpClient, names: list[str]) -> None:
     """Press and release keys, given as QEMU names, one after the other."""
     for name in names:
-        for down in (True, False):
-            key = {"down": down, "key": {"type": "qcode", "data": name}}
-            qmp.execute("input-send-event", {"events": [{"type": "key", "data": key}]})
+        send_key(qmp, name, True)
+        send_key(qmp, name, False)
+
+
+def press_chord(qmp: QmpClient, names: list[str]) -> None:
+    """Press all keys, and then release them the other way around."""
+    for name in names:
+        send_key(qmp, name, True)
+    for name in reversed(names):
+        send_key(qmp, name, False)
 
 
 def has_tablet(command: list[str]) -> bool:
     """A tablet reports positions, and a mouse only how far it moved."""
     return any(argument.startswith("virtio-tablet") for argument in command)
+
+
+def has_touch(command: list[str]) -> bool:
+    return any(argument.startswith("virtio-multitouch") for argument in command)
+
+
+def absolute(at: int, size: int) -> int:
+    """The guest calculates value * (size - 1) / maximum and rounds down, so this aims at the
+    middle between the pixel and the next one."""
+    return min(ABSOLUTE_MAX, (2 * at + 1) * ABSOLUTE_MAX // (2 * (size - 1)))
 
 
 class Pointer:
@@ -431,11 +453,8 @@ class Pointer:
 
     def move(self, x: int, y: int) -> None:
         if self.tablet:
-            # The guest calculates value * (size - 1) / maximum and rounds down, so aim at the
-            # middle between this pixel and the next one
             kind = "abs"
-            values = tuple(min(ABSOLUTE_MAX, (2 * at + 1) * ABSOLUTE_MAX // (2 * (size - 1)))
-                           for at, size in ((x, self.width), (y, self.height)))
+            values = absolute(x, self.width), absolute(y, self.height)
         else:
             kind = "rel"
             values = (x - self.x, y - self.y)
@@ -446,14 +465,20 @@ class Pointer:
         ]
         self.qmp.execute("input-send-event", {"events": events})
 
-    def button(self, down: bool) -> None:
-        data = {"down": down, "button": "left"}
+    def button(self, down: bool, button: str = "left") -> None:
+        data = {"down": down, "button": button}
         self.qmp.execute("input-send-event", {"events": [{"type": "btn", "data": data}]})
 
-    def click(self, x: int, y: int) -> None:
+    def click(self, x: int, y: int, button: str = "left") -> None:
         self.move(x, y)
-        self.button(True)
-        self.button(False)
+        self.button(True, button)
+        self.button(False, button)
+
+    def wheel(self, notches: int) -> None:
+        """Up is positive. For QEMU the wheel is two buttons."""
+        for _ in range(abs(notches)):
+            self.button(True, "wheel-up" if notches > 0 else "wheel-down")
+            self.button(False, "wheel-up" if notches > 0 else "wheel-down")
 
     def drag(self, start: tuple[int, int], end: tuple[int, int], steps: int = 10) -> None:
         self.move(*start)
@@ -461,6 +486,46 @@ class Pointer:
         for step in range(1, steps + 1):
             self.move(*(a + (b - a) * step // steps for a, b in zip(start, end)))
         self.button(False)
+
+
+TOUCH_PAUSE = 0.05  # seconds between two pictures of the fingers
+
+
+class Fingers:
+    """The touch screen of the guest."""
+
+    def __init__(self, qmp: QmpClient, width: int, height: int):
+        self.qmp = qmp
+        self.width = width
+        self.height = height
+
+    def send(self, kind: str, places: list[tuple[int, int]]) -> None:
+        """One picture of all fingers. kind: begin, update or end."""
+        events = []
+        for slot, (x, y) in enumerate(places):
+            finger = {"slot": slot, "tracking-id": -1 if kind == "end" else slot}
+            events.append({"type": kind, "axis": "x", "value": 0, **finger})
+            if kind != "end":
+                events += [{"type": "data", "axis": axis, "value": value, **finger}
+                           for axis, value in (("x", absolute(x, self.width)),
+                                               ("y", absolute(y, self.height)))]
+        self.qmp.execute("input-send-event",
+                         {"events": [{"type": "mtt", "data": event} for event in events]})
+
+    def tap(self, x: int, y: int) -> None:
+        self.slide([(x, y)], [(x, y)], 0)
+
+    def slide(self, start: list[tuple[int, int]], end: list[tuple[int, int]],
+              steps: int = 10) -> None:
+        """Each finger goes from its place in start to the one in end. Not faster than a real
+        one: the device has room for 64 events, and QEMU drops what comes on top."""
+        self.send("begin", start)
+        for step in range(1, steps + 1):
+            time.sleep(TOUCH_PAUSE)
+            self.send("update", [(x + (to_x - x) * step // steps, y + (to_y - y) * step // steps)
+                                 for (x, y), (to_x, to_y) in zip(start, end)])
+        time.sleep(TOUCH_PAUSE)
+        self.send("end", end)
 
 
 def capture_change(
@@ -478,18 +543,22 @@ def capture_change(
 
 
 def use_windows(
-    qmp: QmpClient, pointer: Pointer, serial_log: Path, process: subprocess.Popen, deadline: float
+    qmp: QmpClient, pointer: Pointer, fingers: Fingers | None, serial_log: Path,
+    process: subprocess.Popen, deadline: float
 ) -> None:
     folder = serial_log.parent
     try:
-        check_windows(
-            Desktop(pointer, lambda names: type_keys(qmp, names),
-                    lambda: capture(qmp, folder / "windows.ppm"),
-                    lambda marker: wait_for_marker(serial_log, process, deadline, marker),
-                    deadline),
-            serial_log,
-            lambda name: capture(qmp, folder / f"{name}.ppm"),
-        )
+        check_windows(Desktop(
+            pointer=pointer,
+            fingers=fingers,
+            type_keys=lambda names: type_keys(qmp, names),
+            chord=lambda names: press_chord(qmp, names),
+            capture=lambda: capture(qmp, folder / "windows.ppm"),
+            wait_for=lambda marker: wait_for_marker(serial_log, process, deadline, marker),
+            serial=lambda: serial_log.read_text(encoding="utf-8", errors="replace"),
+            keep=lambda name: capture(qmp, folder / f"{name}.ppm"),
+            deadline=deadline,
+        ))
     except WindowCheckError as exc:
         raise GuiSmokeError(str(exc)) from exc
 
@@ -557,8 +626,9 @@ def run_smoke(args: argparse.Namespace) -> None:
             changed_ratio = validate_frame_change(first, image, maximum_changed_ratio=1.0)
             if args.input:
                 pointer = Pointer(qmp, width, height, has_tablet(command))
+                fingers = Fingers(qmp, width, height) if has_touch(command) else None
                 if "WINDOW_VISIBLE" in serial_log.read_text(encoding="utf-8", errors="replace"):
-                    use_windows(qmp, pointer, serial_log, process, deadline)
+                    use_windows(qmp, pointer, fingers, serial_log, process, deadline)
                     image = capture(qmp, screenshot)
                 type_keys(qmp, ["tab"])
                 wait_for_marker(serial_log, process, deadline, INPUT_MARKER)
@@ -568,7 +638,10 @@ def run_smoke(args: argparse.Namespace) -> None:
                     minimum_changed_ratio=args.minimum_changed_ratio,
                     maximum_changed_ratio=args.maximum_changed_ratio,
                 )
-                pointer.click(*args.click)
+                if fingers is not None:
+                    fingers.tap(*args.click)
+                else:
+                    pointer.click(*args.click)
                 wait_for_marker(serial_log, process, deadline, SCREEN_MARKER)
                 opened, _ = capture_change(
                     qmp, after_click, focused, deadline,

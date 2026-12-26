@@ -45,6 +45,10 @@ run:
     - "virtio-keyboard-pci"
     - "-device"
     - "virtio-tablet-pci"
+    # After the tablet: the kernel hands out the last device first, and QEMU sends the mouse
+    # buttons to the pointer that started last
+    - "-device"
+    - "virtio-multitouch-pci"
 
 debug:
   backend: gdb_remote
