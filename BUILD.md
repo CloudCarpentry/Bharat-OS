@@ -581,8 +581,8 @@ Runtime command includes serial-first bring-up (`-nographic -monitor none -seria
 ```
 
 The showcase target also supports a CI-friendly end-to-end check without a
-window server. It still creates the emulated display and requires the real
-framebuffer, splash/dashboard render, synthetic app interaction, and stable
+window server. It still creates the emulated display, and requires the messages
+that the shell writes after its first picture and after Home, and stable
 userspace boot markers before passing:
 
 ```bash
@@ -593,8 +593,9 @@ For pixel-level evidence, use the GUI visual smoke harness. Unlike the serial
 smoke command, this command builds and packages from the target YAML, starts a
 windowless QEMU display with private serial and QMP channels, waits for the
 display and first-present markers, validates a QMP `screendump` against the mode
-reported by the guest, injects a Tab key through QMP, waits for guest input
-evidence, and validates a bounded before/after pixel change:
+reported by the guest, and requires that the splash screen and Home differ.
+`--input` also injects a Tab key and requires a bounded pixel change, which needs
+input in the guest and is not available yet:
 
 ```bash
 python3 tools/test/qemu_gui_smoke.py \
@@ -606,8 +607,8 @@ distinct RGB colors, or a frame where less than one percent of pixels differ
 from the dominant color. These thresholds may be made stricter with
 `--minimum-colors` and `--minimum-non-dominant-ratio`; lowering them is intended
 only for focused diagnosis, not for CI. The default evidence directory is
-`build/<preset>/artifacts/gui-smoke/` and contains `before-input.ppm`,
-`after-input.ppm`, `serial.log`, and `qemu.log`. These are generated evidence and must not be
+`build/<preset>/artifacts/gui-smoke/` and contains `splash.ppm`,
+`home.ppm`, `serial.log`, and `qemu.log`. These are generated evidence and must not be
 committed.
 
 ## 5.1 Canonical headless smoke-test commands (all 5 architectures)

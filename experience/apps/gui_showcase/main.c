@@ -3,9 +3,10 @@
 #include "bharat/uapi/display/display_v2.h"
 #include "bharat_lvgl.h"
 #include "bharat_shell.h"
-#include "display_client.h"
+#include "bharat_display_client.h"
 #include "lvgl.h"
-#include <stdio.h>
+#include <bharat/runtime/runtime.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
 
 // Forward declarations for adapters
 extern lv_display_t *bharat_lvgl_display_create(bh_display_lease_handle_t lease,
@@ -18,7 +19,7 @@ static int g_input_marker_emitted;
 void bh_lvgl_input_observed(void) {
   if (!g_input_marker_emitted) {
     g_input_marker_emitted = 1;
-    printf("[gui] input-observed\n");
+    bharat_lvgl_log("[gui] input-observed\n");
   }
 }
 
@@ -35,20 +36,22 @@ int main(int argc, char **argv) {
 
   (void)argc;
   (void)argv;
-  printf("UI_NATIVE: START\n");
+  bharat_lvgl_log("UI_NATIVE: START\n");
+  (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_BOUND, 0);
 
   /* Initialize LVGL */
   lv_init();
   bharat_lvgl_tick_init();
-  printf("UI_NATIVE: LVGL_READY\n");
+  bharat_lvgl_log("UI_NATIVE: LVGL_READY\n");
 
   display_result = bh_showcase_display_open(&display_session);
   if (display_result != BH_DISPLAY_RESULT_OK) {
-    printf("UI_NATIVE: DISPLAY_UNAVAILABLE result=%u\n",
+    bharat_lvgl_log("UI_NATIVE: DISPLAY_UNAVAILABLE result=%u\n",
            (unsigned)display_result);
+    (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_FAILED, -1);
     return -1;
   }
-  printf("[gui] display-ready width=%u height=%u refresh=%u\n",
+  bharat_lvgl_log("[gui] display-ready width=%u height=%u refresh=%u\n",
          display_session.width, display_session.height,
          display_session.refresh_hz);
 
@@ -56,24 +59,27 @@ int main(int argc, char **argv) {
   lv_display_t *disp = bharat_lvgl_display_create(
       display_session.lease, display_session.width, display_session.height);
   if (!disp) {
-    printf("UI_NATIVE: DISPLAY_UNAVAILABLE\n");
+    bharat_lvgl_log("UI_NATIVE: DISPLAY_UNAVAILABLE\n");
+    (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_FAILED, -1);
     return -1;
   }
-  printf("UI_NATIVE: DISPLAY_CONNECTED\n");
+  bharat_lvgl_log("UI_NATIVE: DISPLAY_CONNECTED\n");
+  /* init goes on with the boot while the first frame is drawn */
+  (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0);
 
   /* Create input devices mapped to our input manager */
   lv_indev_t *pointer = bharat_lvgl_pointer_create();
   if (pointer) {
-    printf("UI_NATIVE: POINTER_READY\n");
+    bharat_lvgl_log("UI_NATIVE: POINTER_READY\n");
   } else {
-    printf("UI_NATIVE: INPUT_DEGRADED\n");
+    bharat_lvgl_log("UI_NATIVE: INPUT_DEGRADED\n");
   }
 
   lv_indev_t *keyboard = bharat_lvgl_keyboard_create();
   if (keyboard) {
-    printf("UI_NATIVE: KEYBOARD_READY\n");
+    bharat_lvgl_log("UI_NATIVE: KEYBOARD_READY\n");
   } else {
-    printf("UI_NATIVE: INPUT_DEGRADED\n");
+    bharat_lvgl_log("UI_NATIVE: INPUT_DEGRADED\n");
   }
 
   /* Transition to branded splash screen */
@@ -87,7 +93,7 @@ int main(int argc, char **argv) {
 
   /* Ensure the screen is actually rendered */
   lv_timer_handler();
-  printf("UI_NATIVE: SPLASH_VISIBLE\n");
+  bharat_lvgl_log("UI_NATIVE: SPLASH_VISIBLE\n");
 
   /* The shell leaves the splash screen by itself when the boot is done. */
   bool home_reported = false;
@@ -95,7 +101,7 @@ int main(int argc, char **argv) {
     uint32_t delay = lv_timer_handler();
     if (!home_reported && bh_shell_current_screen() == BH_SHELL_SCREEN_LAUNCHER) {
       lv_refr_now(NULL);
-      printf("UI_NATIVE: HOME_VISIBLE\n");
+      bharat_lvgl_log("UI_NATIVE: HOME_VISIBLE\n");
       home_reported = true;
     }
     bharat_lvgl_wait_ms(delay);

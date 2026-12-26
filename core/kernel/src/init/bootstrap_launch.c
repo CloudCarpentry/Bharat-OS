@@ -16,6 +16,7 @@
 #include "mm/vm_cap_dispatch.h"
 #include "mm/memory_object.h"
 #include "mm/mem_account.h"
+#include "display/display_handoff.h"
 #include <bharat/uapi/system/vmm.h>
 #include <bharat/uapi/system/memory.h>
 #include "lib/base/string.h"
@@ -682,6 +683,13 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
     if (authority.object_ref != (uint64_t)(uintptr_t)parent ||
         parent->owner_core_id != hal_cpu_get_id()) return K_ERR_CAP_OWNERSHIP;
     if (opcode == BH_BOOTSTRAP_OP_PROBE) return K_OK;
+    if (opcode == BH_BOOTSTRAP_OP_TAKE_DISPLAY) {
+#if BHARAT_BOOT_GUI
+        return bh_display_take(parent_table, arg1);
+#else
+        return K_ERR_NOT_FOUND;
+#endif
+    }
     if (opcode == BH_BOOTSTRAP_OP_GET_MODULE) {
         bh_bootstrap_module_request_t req;
         bh_status_t copy = bh_copy_from_user(&req, (const void *)arg0, sizeof(req));

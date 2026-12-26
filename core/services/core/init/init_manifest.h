@@ -90,6 +90,8 @@ typedef enum {
     INIT_SVC_STORAGEMGR = 9,
     INIT_SVC_ACCELMGR = 10,
     INIT_SVC_APP_PAYLOAD = 11,
+    INIT_SVC_DISPLAY_BROKER = 12,
+    INIT_SVC_DESKTOP = 13,
     // Add more as needed
 } init_service_id_t;
 

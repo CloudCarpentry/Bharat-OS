@@ -124,7 +124,6 @@ void kernel_run_boot_tests(void) {}
 void hello_world_app(void) {}
 void kernel_tester_app(void) {}
 void bharat_demo_app_legacy(void) {}
-void bharat_demo_app(void) {}
 void hal_cpu_halt(void) { while(1); }
 int boot_video_map(const boot_info_t *boot) { return 0; }
 int boot_gui_run(void) { return 0; }

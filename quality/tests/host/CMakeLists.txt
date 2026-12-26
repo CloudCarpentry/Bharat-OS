@@ -299,6 +299,30 @@ target_include_directories(test_vm_capability PRIVATE
 target_compile_definitions(test_vm_capability PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_vm_capability COMMAND test_vm_capability)
 
+add_executable(host_test_display_handoff test_display_handoff.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/display/display_handoff.c)
+target_include_directories(host_test_display_handoff PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/hal/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface
+    ${CMAKE_BINARY_DIR}/generated/include)
+target_compile_definitions(host_test_display_handoff PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_display_handoff COMMAND host_test_display_handoff)
+
+add_executable(host_test_display_broker test_display_broker.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/display_broker/broker.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/media/compositor/compositor_core.c)
+target_include_directories(host_test_display_broker PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/system/display_broker
+    ${CMAKE_SOURCE_DIR}/core/stacks/media/compositor
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/interface/include)
+target_compile_definitions(host_test_display_broker PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_display_broker COMMAND host_test_display_broker)
+
 foreach(sm_test lifecycle harden)
     add_executable(host_test_servicemgr_${sm_test}
         "${CMAKE_SOURCE_DIR}/core/services/servicemgr/tests/test_servicemgr_${sm_test}.c"
@@ -856,7 +880,7 @@ set_tests_properties(host_test_procvm_stress PROPERTIES LABELS "vm")
 
 
 add_executable(test_init test_init.c ${CMAKE_SOURCE_DIR}/core/services/core/init/init_runtime.c ${CMAKE_SOURCE_DIR}/core/services/core/init/init_manifest.c ${CMAKE_SOURCE_DIR}/core/services/core/init/init_graph.c ${CMAKE_SOURCE_DIR}/core/services/core/init/init_events.c ${CMAKE_SOURCE_DIR}/core/services/core/init/init_profile.c ${CMAKE_SOURCE_DIR}/core/services/core/init/init_status.c ${CMAKE_SOURCE_DIR}/core/services/core/init/init_rollback.c)
-target_include_directories(test_init PRIVATE ${CMAKE_SOURCE_DIR}/core/lib/namesvc/include ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/lib/runtime/include ${CMAKE_SOURCE_DIR}/core/lib/cap/include ${CMAKE_SOURCE_DIR}/core/lib/ipc/include)
+target_include_directories(test_init PRIVATE ${CMAKE_SOURCE_DIR}/core/lib/vm/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_SOURCE_DIR}/interface ${CMAKE_SOURCE_DIR}/core/lib/namesvc/include ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/lib/runtime/include ${CMAKE_SOURCE_DIR}/core/lib/cap/include ${CMAKE_SOURCE_DIR}/core/lib/ipc/include)
 add_test(NAME host_test_init COMMAND test_init)
 
 add_executable(test_init_rollback test_init_rollback.c ${CMAKE_SOURCE_DIR}/core/services/core/init/init_rollback.c)

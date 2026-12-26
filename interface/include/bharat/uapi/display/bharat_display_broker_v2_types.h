@@ -16,6 +16,9 @@ typedef enum {
     BH_DISPLAY_BROKER_V2_OP_PRESENT_SURFACE = 12,
     BH_DISPLAY_BROKER_V2_OP_RETIRE_PRESENTATION = 13,
     BH_DISPLAY_BROKER_V2_OP_QUERY_PRESENTATION_STATUS = 14,
+    BH_DISPLAY_BROKER_V2_OP_CREATE_BUFFER = 15,
+    BH_DISPLAY_BROKER_V2_OP_PRESENT_REGION = 16,
+    BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY = 17,
 } bh_display_broker_v2_opcode_t;
 
 typedef struct {
@@ -210,3 +213,55 @@ typedef struct {
     uint64_t active_buffer_handle;
     uint64_t frame_counter;
 } bharat_display_broker_v2_QueryPresentationStatusResp_t;
+
+/* The answer carries a capability to the memory of the buffer, which the client maps and
+ * draws into. It is zeroed, and its length is the requested one in whole pages. */
+typedef struct {
+    uint64_t lease_handle;
+    uint64_t length; /* bytes, at most BH_MEMORY_MAX_LENGTH */
+} bharat_display_broker_v2_CreateBufferReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+    uint64_t buffer_handle;
+} bharat_display_broker_v2_CreateBufferResp_t;
+
+/* Copies width x height pixels from the start of the buffer to x, y on the screen. The
+ * buffer is free for new pixels when the answer arrives. */
+typedef struct {
+    uint64_t lease_handle;
+    uint64_t buffer_handle;
+    uint32_t x;
+    uint32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride_bytes; /* from one row to the next in the buffer */
+    uint32_t reserved;
+} bharat_display_broker_v2_PresentRegionReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+} bharat_display_broker_v2_PresentRegionResp_t;
+
+/* From init, with the capability to the memory of the screen. Accepted once. */
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride_bytes;
+    uint32_t pixel_format;
+    uint64_t length;
+} bharat_display_broker_v2_ProvideDisplayReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+} bharat_display_broker_v2_ProvideDisplayResp_t;
+
+_Static_assert(sizeof(bharat_display_broker_v2_CreateBufferReq_t) == 16, "CreateBufferReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_CreateBufferResp_t) == 16, "CreateBufferResp size");
+_Static_assert(sizeof(bharat_display_broker_v2_PresentRegionReq_t) == 40, "PresentRegionReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_PresentRegionResp_t) == 8, "PresentRegionResp size");
+_Static_assert(sizeof(bharat_display_broker_v2_ProvideDisplayReq_t) == 24, "ProvideDisplayReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_ProvideDisplayResp_t) == 8, "ProvideDisplayResp size");

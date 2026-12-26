@@ -27,6 +27,7 @@ from tools.run.runner_qemu import build_qemu_command, load_run_manifest
 DEFAULT_TARGET = REPO_ROOT / "delivery/targets/qemu/x86_64_showcase_gui.yaml"
 DISPLAY_MARKER = "[gui] display-ready"
 FRAME_MARKER = "[gui] first-frame-presented"
+HOME_MARKER = "UI_NATIVE: HOME_VISIBLE"
 INPUT_MARKER = "[gui] input-observed"
 MODE_PATTERN = re.compile(r"\[gui\] display-ready width=(\d+) height=(\d+)")
 FORBIDDEN_MARKERS = ("PANIC", "ASSERT", "FAULT", "Unhandled exception")
@@ -336,8 +337,8 @@ def wait_for_markers(
         reader.close()
 
 
-def wait_for_input_marker(
-    serial_log: Path, process: subprocess.Popen, deadline: float
+def wait_for_marker(
+    serial_log: Path, process: subprocess.Popen, deadline: float, marker: str
 ) -> None:
     reader = IncrementalLogReader(serial_log)
     try:
@@ -349,15 +350,15 @@ def wait_for_input_marker(
                         raise GuiSmokeError(
                             f"forbidden serial marker observed: {forbidden}"
                         )
-                if INPUT_MARKER in content:
+                if marker in content:
                     return
             return_code = process.poll()
             if return_code is not None:
                 raise GuiSmokeError(
-                    f"QEMU exited with status {return_code} before input was observed"
+                    f"QEMU exited with status {return_code} before {marker}"
                 )
             time.sleep(0.05)
-        raise GuiSmokeError(f"timed out waiting for serial marker: {INPUT_MARKER}")
+        raise GuiSmokeError(f"timed out waiting for serial marker: {marker}")
     finally:
         reader.close()
 
@@ -396,13 +397,22 @@ def run_checked(command: list[str]) -> None:
         )
 
 
+def capture(qmp: QmpClient, path: Path) -> PpmImage:
+    qmp.execute("screendump", {"filename": str(path), "format": "ppm"})
+    return read_ppm(path)
+
+
+def send_tab_key(qmp: QmpClient) -> None:
+    for down in (True, False):
+        key = {"down": down, "key": {"type": "qcode", "data": "tab"}}
+        qmp.execute("input-send-event", {"events": [{"type": "key", "data": key}]})
+
+
 def run_smoke(args: argparse.Namespace) -> None:
     target_path = args.target.resolve()
     target = resolve_yaml_target(target_path)
-    if target.arch != "x86_64" or target.run is None or target.run.nographic:
-        raise GuiSmokeError(
-            "GUI-002 currently requires an x86_64 graphical QEMU target"
-        )
+    if target.run is None or target.run.backend != "qemu" or target.run.nographic:
+        raise GuiSmokeError("GUI-002 requires a graphical QEMU target")
 
     run_checked(
         [sys.executable, "tools/build.py", "build", "--target-yaml", str(target_path)]
@@ -419,10 +429,11 @@ def run_smoke(args: argparse.Namespace) -> None:
     artifact_dir.mkdir(parents=True, exist_ok=True)
     serial_log = artifact_dir / "serial.log"
     qemu_log = artifact_dir / "qemu.log"
-    screenshot = artifact_dir / "before-input.ppm"
+    splash = artifact_dir / "splash.ppm"
+    screenshot = artifact_dir / "home.ppm"
     after_screenshot = artifact_dir / "after-input.ppm"
     qmp_address = choose_qmp_address(artifact_dir)
-    stale_files = [serial_log, qemu_log, screenshot, after_screenshot]
+    stale_files = [serial_log, qemu_log, splash, screenshot, after_screenshot]
     if isinstance(qmp_address, Path):
         stale_files.append(qmp_address)
     for path in stale_files:
@@ -446,53 +457,33 @@ def run_smoke(args: argparse.Namespace) -> None:
             )
             qmp = QmpClient(qmp_address, deadline)
             width, height = wait_for_markers(serial_log, process, deadline)
-            qmp.execute("screendump", {"filename": str(screenshot), "format": "ppm"})
-            image = read_ppm(screenshot)
-            color_count, ratio = validate_frame(
-                image,
-                width,
-                height,
-                minimum_colors=args.minimum_colors,
-                minimum_non_dominant_ratio=args.minimum_non_dominant_ratio,
-            )
-            for down in (True, False):
-                qmp.execute(
-                    "input-send-event",
-                    {
-                        "events": [
-                            {
-                                "type": "key",
-                                "data": {
-                                    "down": down,
-                                    "key": {"type": "qcode", "data": "tab"},
-                                },
-                            }
-                        ]
-                    },
+            limits = {
+                "minimum_colors": args.minimum_colors,
+                "minimum_non_dominant_ratio": args.minimum_non_dominant_ratio,
+            }
+            first = capture(qmp, splash)
+            validate_frame(first, width, height, **limits)
+            wait_for_marker(serial_log, process, deadline, HOME_MARKER)
+            image = capture(qmp, screenshot)
+            color_count, ratio = validate_frame(image, width, height, **limits)
+            # The screen must follow the program, not only hold its first frame
+            changed_ratio = validate_frame_change(first, image, maximum_changed_ratio=1.0)
+            if args.input:
+                send_tab_key(qmp)
+                wait_for_marker(serial_log, process, deadline, INPUT_MARKER)
+                after_image = capture(qmp, after_screenshot)
+                validate_frame(after_image, width, height, **limits)
+                changed_ratio = validate_frame_change(
+                    image,
+                    after_image,
+                    minimum_changed_ratio=args.minimum_changed_ratio,
+                    maximum_changed_ratio=args.maximum_changed_ratio,
                 )
-            wait_for_input_marker(serial_log, process, deadline)
-            qmp.execute(
-                "screendump", {"filename": str(after_screenshot), "format": "ppm"}
-            )
-            after_image = read_ppm(after_screenshot)
-            validate_frame(
-                after_image,
-                width,
-                height,
-                minimum_colors=args.minimum_colors,
-                minimum_non_dominant_ratio=args.minimum_non_dominant_ratio,
-            )
-            changed_ratio = validate_frame_change(
-                image,
-                after_image,
-                minimum_changed_ratio=args.minimum_changed_ratio,
-                maximum_changed_ratio=args.maximum_changed_ratio,
-            )
             print(
                 f"[gui-smoke] PASS target={target.name} mode={width}x{height} "
                 f"colors={color_count} non_dominant_ratio={ratio:.6f} "
-                f"changed_ratio={changed_ratio:.6f} before={screenshot} "
-                f"after={after_screenshot} serial={serial_log}"
+                f"changed_ratio={changed_ratio:.6f} input={'PASS' if args.input else 'NOT RUN'} "
+                f"home={screenshot} serial={serial_log}"
             )
     finally:
         if process is not None:
@@ -527,6 +518,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=float,
         default=60.0,
         help="bounded boot/QMP timeout in seconds (default: 60)",
+    )
+    parser.add_argument(
+        "--input",
+        action="store_true",
+        help="also press Tab and require a visible answer (no input service runs yet)",
     )
     parser.add_argument(
         "--minimum-colors",

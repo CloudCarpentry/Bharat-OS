@@ -84,11 +84,16 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    Run graphical smoke testing across canonical desktop and mobile profiles:
    ```bash
    python3 tools/agents/verify.py --gui-smoke
+   # Pixels of one target, from the real QEMU display
+   python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/x86_64_desktop_gui.yaml
    ```
 
 5. **Expected Visual Runtime Markers**:
    Under QEMU, visual boot must emit:
-   - `SPLASH_VISIBLE` (Boot display daemon has drawn initial frame)
-   - `BHARAT_GUI_DEMO:DISPLAY=REAL`, `BHARAT_GUI_DEMO:RENDER=PASS` and `BHARAT_GUI_DEMO:COMPLETE` on targets that require them in `quality/contracts/boot/headless_boot_contract.yaml`
+   - `INIT: SCREEN_GIVEN_TO_BROKER` (the kernel gave the screen away, and `display_broker` has it, ADR-041)
+   - `[gui] display-ready` and `[gui] first-frame-presented` (the broker copied the first picture to the screen)
+   - `UI_NATIVE: HOME_VISIBLE` (the shell shows Home)
+
+   The list is `desktop_shown` in `quality/contracts/boot/headless_boot_contract.yaml`.
 
    No marker currently proves that `inputmgr` is ready or that the GUI accepts input. Report interactivity as `NOT RUN` unless you tested it.

@@ -14,11 +14,17 @@ static bool is_required_boot_class(init_boot_class_t cls) {
 }
 
 static bool filter_service(const init_service_desc_t *desc, const init_boot_context_t *ctx) {
+    if (desc->id == INIT_SVC_DISPLAY_BROKER || desc->id == INIT_SVC_DESKTOP) {
+#ifndef BHARAT_INIT_START_DESKTOP
+        return false; /* the build has no desktop */
+#endif
+    } else {
 #ifdef BHARAT_INIT_CORE_BOOTSTRAP_ONLY
     /* The target declares the P0 package/graph: real bootstrap and core services. */
     if (desc->id != INIT_SVC_NAMESVC && desc->id != INIT_SVC_PROCESS_MANAGER &&
         desc->id != INIT_SVC_VM_MANAGER) return false;
 #endif
+    }
     if (!(desc->profile_mask & (uint64_t)ctx->profile)) {
         return false;
     }

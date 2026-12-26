@@ -717,9 +717,6 @@ add_executable(kernel.elf
     $<TARGET_OBJECTS:k_monitor>
 )
 bharat_skip_with_sanitizer(kernel.elf)
-target_compile_definitions(kernel.elf PRIVATE
-    BHARAT_ENABLE_FBUI=$<BOOL:${BHARAT_ENABLE_FBUI}>
-)
 
 # Always enable kernel selftests for test builds
 set(BHARAT_ENABLE_KERNEL_SELFTESTS ON CACHE BOOL "Enable kernel self-tests")
@@ -749,9 +746,6 @@ target_include_directories(kernel.elf PRIVATE "${ASM_OFFSETS_DIR}")
 
 # Architecture-specific code model and PIE flags are set below
 target_link_libraries(kernel.elf PRIVATE subsys_manager bharat_kernel_buildopts bharatos_drivers serial_drivers bharat_kernel_includes bharat_arch_private_includes board_fabric bharat_platform_headers elf_parser bharat_msg_wire_codec)
-if(BHARAT_ENABLE_FBUI)
-    target_link_libraries(kernel.elf PRIVATE fbui)
-endif()
 set_target_properties(kernel.elf PROPERTIES
     OUTPUT_NAME "kernel.elf"
     SUFFIX ""

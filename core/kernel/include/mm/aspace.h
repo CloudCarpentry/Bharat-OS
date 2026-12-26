@@ -21,6 +21,7 @@ extern "C" {
 #define VM_REGION_FLAG_READ_ONLY (1 << 3) /* its capability does not allow writing, ever */
 #define VM_REGION_FLAG_DEMAND (1 << 4) /* private memory, see mm/demand_region.h */
 #define VM_REGION_FLAG_CLOSING (1 << 5) /* a demand region that gets no page any more */
+#define VM_REGION_FLAG_UNCACHED (1 << 6) /* its capability does not allow caching, ever */
 
 typedef enum {
     ASPACE_STATE_CREATED = 0,

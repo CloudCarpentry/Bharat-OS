@@ -25,8 +25,9 @@ of it runs in the kernel. The guest program `experience/apps/gui_showcase` and t
 ./nirmaan demo x86_64_desktop_gui
 ```
 
-**State of the QEMU targets:** the kernel still draws the picture that QEMU shows. The shell is built into the
-guest, but its frames do not reach the QEMU display yet. A picture from the simulator is not a picture from QEMU.
+In QEMU the program `gui_showcase` draws the shell through the display broker, and the kernel draws nothing, see
+[ADR-041](../adr/ADR-041-user-space-screen-ownership.md). Mouse and keyboard do not reach the guest shell yet, so it
+stays on Home there. The simulator has both.
 
 ## Screens
 

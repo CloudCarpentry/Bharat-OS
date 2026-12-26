@@ -39,6 +39,21 @@ services:
     dependencies: [namesvc]
     supported_runtime_models: [LIGHT, FULL]
 
+  # Draws on the screen that init gives it. Where these two run: tools/build/service_graph.py
+  display_broker:
+    executable: display_broker
+    module_id: display_broker
+    boot_class: CORE
+    dependencies: [namesvc, process_manager]
+    supported_runtime_models: [FULL]
+
+  gui_showcase:
+    executable: gui_showcase
+    module_id: desktop
+    boot_class: CORE
+    dependencies: [display_broker]
+    supported_runtime_models: [FULL]
+
   devmgr:
     executable: devmgr
     module_id: devmgr

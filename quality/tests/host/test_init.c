@@ -20,7 +20,8 @@ int bharat_runtime_now_ns(uint64_t *out) { *out = 0; return 0; }
 int bharat_bootstrap_poll(uint32_t cap, bh_bootstrap_service_event_t *event) {
     (void)cap; (void)event; return -1;
 }
-const struct bharat_user_startup *bharat_runtime_get_startup(void) { return NULL; }
+static const struct bharat_user_startup *mock_startup;
+const struct bharat_user_startup *bharat_runtime_get_startup(void) { return mock_startup; }
 static unsigned bootstrap_calls;
 int bharat_bootstrap_stop(uint32_t cap) { (void)cap; return -ENOSYS; }
 int bharat_bootstrap_launch(const char *name, uint32_t id, uint32_t discovery,
@@ -35,6 +36,9 @@ int bharat_bootstrap_launch(const char *name, uint32_t id, uint32_t discovery,
 #include <bharat/uapi/process_manager/contract_v1.h>
 #include <bharat/namesvc/client.h>
 #include <bharat/ipc/ipc.h>
+#include <bharat/uapi/capability/rights.h>
+#include <bharat/uapi/display/bharat_display_broker_v2_types.h>
+#include <bharat/uapi/init/bootstrap.h>
 
 static int mock_lookup_status = NAMESVC_STATUS_OK;
 static bharat_ipc_endpoint_t mock_lookup_ep = 0x1234;
@@ -51,6 +55,7 @@ int namesvc_lookup(const char *name, bharat_service_id_t *out_id, bharat_ipc_end
 
 static int32_t mock_ipc_status = BHARAT_IPC_STATUS_OK;
 static int32_t mock_pm_resp_status = 0;
+static unsigned mock_spawns;
 long bh_syscall(long sysno, long arg1, long arg2, long arg3, long arg4, long arg5, long arg6) {
     (void)sysno; (void)arg2; (void)arg3; (void)arg4; (void)arg5; (void)arg6;
     if (arg1) {
@@ -73,11 +78,30 @@ int32_t bharat_ipc_call_ex(bharat_ipc_endpoint_t ep,
                            void *rep_payload,
                            uint32_t rep_payload_size,
                            uint64_t timeout_ms) {
+    ++mock_spawns;
     if (mock_ipc_status == BHARAT_IPC_STATUS_OK) {
         bh_pm_spawn_response_v1_t *resp = (bh_pm_spawn_response_v1_t *)rep_payload;
         resp->status = mock_pm_resp_status;
     }
     return mock_ipc_status;
+}
+
+static unsigned mock_screens_sent;
+static uint32_t mock_broker_result;
+void namesvc_client_set_endpoint(bharat_ipc_endpoint_t endpoint) { (void)endpoint; }
+int32_t bharat_ipc_endpoint_close(bharat_ipc_endpoint_t endpoint) { (void)endpoint; return 0; }
+int32_t bharat_ipc_call_cap_ex(bharat_ipc_endpoint_t ep, const bharat_ipc_msg_header_t *req_hdr,
+                               const void *req_payload, uint64_t rights,
+                               bharat_ipc_msg_header_t *rep_hdr, void *rep_payload,
+                               uint32_t rep_payload_size, uint64_t timeout_ticks) {
+    assert(ep == mock_lookup_ep && req_payload && rep_hdr && timeout_ticks != UINT64_MAX);
+    assert(req_hdr->opcode == BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY);
+    assert(req_hdr->payload_size == sizeof(bharat_display_broker_v2_ProvideDisplayReq_t));
+    assert(rights == (BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE));
+    assert(rep_payload_size == sizeof(bharat_display_broker_v2_ProvideDisplayResp_t));
+    ++mock_screens_sent;
+    ((bharat_display_broker_v2_ProvideDisplayResp_t *)rep_payload)->result = mock_broker_result;
+    return BHARAT_IPC_STATUS_OK;
 }
 
 int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runtime_s *rt) {
@@ -213,6 +237,33 @@ void test_optional_service_fails(void) {
     assert(result == INIT_RUNTIME_QUIESCENT || result == INIT_RUNTIME_HANDOFF_COMPLETE || result == -14);
 }
 
+/* The desktop starts only after the display broker has the screen */
+void test_desktop_needs_the_screen(void) {
+    printf("Running %s...\n", __func__);
+    init_service_runtime_t sr = {0};
+    for (size_t i = 0; i < g_init_manifest_count; ++i)
+        if (g_init_manifest[i].id == INIT_SVC_DESKTOP) sr.desc = &g_init_manifest[i];
+    assert(sr.desc && sr.desc->policy == INIT_SERVICE_OPTIONAL && sr.desc->dep_count == 1 &&
+           sr.desc->deps[0] == INIT_SVC_DISPLAY_BROKER);
+    mock_lookup_status = NAMESVC_STATUS_OK;
+    mock_lookup_ep = 0x1234;
+    mock_pm_resp_status = 0;
+    mock_spawns = 0;
+
+    assert(sr.desc->start_fn(&sr) != 0); /* without a bootstrap capability */
+    assert(mock_screens_sent == 0 && mock_spawns == 0);
+
+    const bharat_user_startup_t startup = {.bootstrap = {.bootstrap_cap = 5}};
+    mock_startup = &startup;
+    mock_broker_result = 6;
+    assert(sr.desc->start_fn(&sr) != 0);
+    assert(mock_screens_sent == 1 && mock_spawns == 0);
+    mock_broker_result = 0;
+    assert(sr.desc->start_fn(&sr) == 0);
+    assert(mock_screens_sent == 2 && mock_spawns == 1);
+    mock_startup = NULL;
+}
+
 int main(void) {
     /* Kernel launch errors must propagate instead of claiming a successful child. */
     for (size_t i = 0; i < 2; ++i) {
@@ -227,6 +278,7 @@ int main(void) {
     test_endpoint_unavailable_cannot_reach_ready();
     test_valid_readiness_confirmation_transitions_to_ready();
     test_optional_service_fails();
+    test_desktop_needs_the_screen();
     printf("All init tests passed.\n");
     return 0;
 }
