@@ -51,6 +51,7 @@ typedef struct bh_thread_state {
     uint32_t never;    /* nobody wakes it */
     uint32_t go;
     uint32_t *late; /* memory that did not exist when the threads started */
+    uint32_t turns[2]; /* see bh_thread_register_worker() */
     bh_thread_worker_t workers[BH_THREADS + 1U];
 } bh_thread_state_t;
 
@@ -136,6 +137,42 @@ static __attribute__((unused)) void bh_thread_worker(void *argument) {
                        : bh_thread_work(self->state, self->index);
 }
 
+#if defined(__x86_64__)
+#define BH_THREAD_IN_REGISTER "+x"
+typedef double bh_thread_register_t;
+#elif defined(__aarch64__)
+#define BH_THREAD_IN_REGISTER "+w"
+typedef double bh_thread_register_t;
+#elif defined(__riscv) && __riscv_xlen == 64
+#define BH_THREAD_IN_REGISTER "+f"
+typedef double bh_thread_register_t;
+#else
+#define BH_THREAD_IN_REGISTER "+r"
+typedef uint32_t bh_thread_register_t;
+#endif
+
+/* Two of these share a CPU. Each keeps its own values in floating point registers, where the
+ * architecture has them, and makes no system call until the other one had several turns. So
+ * the kernel must have switched between them, and must have kept the registers of both. */
+static __attribute__((unused)) void bh_thread_register_worker(void *argument) {
+    bh_thread_worker_t *self = argument;
+    uint32_t *mine = &self->state->turns[self->index];
+    const uint32_t *other = &self->state->turns[self->index ^ 1U];
+    const bh_thread_register_t first = (bh_thread_register_t)(100U * (self->index + 1U));
+    bh_thread_register_t a = first, b = first + 1, c = first + 2, d = first + 3;
+    uint32_t seen = 0U;
+    for (uint32_t turns = 0U; turns < 4U && seen != UINT32_MAX;) {
+        __asm__ volatile("" : BH_THREAD_IN_REGISTER(a), BH_THREAD_IN_REGISTER(b),
+                              BH_THREAD_IN_REGISTER(c), BH_THREAD_IN_REGISTER(d));
+        (void)__atomic_add_fetch(mine, 1U, __ATOMIC_RELAXED);
+        const uint32_t now = __atomic_load_n(other, __ATOMIC_RELAXED);
+        if (now != seen) ++turns;
+        seen = now;
+    }
+    __atomic_store_n(mine, UINT32_MAX, __ATOMIC_RELAXED); /* the other need not wait */
+    self->failed = a == first && b == first + 1 && c == first + 2 && d == first + 3 ? 0U : 1U;
+}
+
 /* One waits for a message, one computes and may fault, and one waits for a word that nobody
  * wakes, until the program ends */
 static __attribute__((unused)) void bh_thread_last_worker(void *argument) {
@@ -182,6 +219,20 @@ static inline long bh_thread_start_worker(bh_thread_state_t *state, uint32_t ind
         status = bh_thread_run(state->process_cap, function, worker, stack, BH_THREAD_STACK, 0U,
                                BH_PROCESS_PRIORITY_TASK, &worker->id);
     return status;
+}
+
+static inline int32_t bh_thread_check_registers(bh_thread_state_t *state, uint64_t online,
+                                                uint32_t home) {
+    const uint64_t one_cpu = bh_thread_cpu(online, home, 0U);
+    for (uint32_t i = 0; i < 2U; ++i) {
+        if (bh_thread_start_worker(state, i, bh_thread_register_worker, one_cpu, home) != 0)
+            return 128;
+    }
+    for (uint32_t i = 0; i < 2U; ++i) {
+        if (bh_thread_join(state->process_cap, state->workers[i].id) != 0) return 129;
+        if (state->workers[i].failed != 0U) return 130;
+    }
+    return 0;
 }
 
 static inline bool bh_thread_reaches(const uint32_t *word, uint32_t value) {
@@ -293,6 +344,9 @@ static inline int32_t bh_thread_run_child(const bh_share_child_t *self, uint64_t
         bh_thread_wait(me, (const uint32_t *)0x1000U, 0U, 2U) == 0) return 109;
     bh_thread_block_t block;
     if (bh_thread_set_data(me, &block, state) != 0 || bh_thread_data() != state) return 110;
+
+    const int32_t registers = bh_thread_check_registers(state, online, home);
+    if (registers != 0) return registers;
 
     for (uint32_t round = 0; round < BH_THREAD_ROUNDS; ++round) {
         const int32_t step = bh_thread_round(state, online, home);

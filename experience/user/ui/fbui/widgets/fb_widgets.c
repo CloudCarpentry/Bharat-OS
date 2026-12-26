@@ -247,13 +247,27 @@ fbui_widget_t* fbui_create_button(int x, int y, int w, int h, const char *text) 
     return btn;
 }
 
+/* A share of a widget's length: part of whole. This code also runs in the kernel, which
+ * does not use floating point. fb_widgets_fraction.c has the functions that do. */
+typedef struct {
+    uint32_t part;
+    uint32_t whole; // never 0
+} fbui_share_t;
+
+static fbui_share_t share_of(int64_t part, uint32_t whole) {
+    if (whole == 0U || part < 0) return (fbui_share_t){0U, 1U};
+    return (fbui_share_t){part < (int64_t)whole ? (uint32_t)part : whole, whole};
+}
+
+static int share_length(fbui_share_t share, int length) {
+    return length > 0 ? (int)((uint64_t)length * share.part / share.whole) : 0;
+}
+
 /**
  * PROGRESS BAR WIDGET
  */
 typedef struct {
-    float progress; // 0.0 to 1.0
-    uint32_t percent;
-    bool integer_progress;
+    fbui_share_t progress;
 } fbui_progress_data_t;
 
 static void progress_draw(fbui_widget_t *w, fbui_render_context_t *ctx) {
@@ -268,14 +282,7 @@ static void progress_draw(fbui_widget_t *w, fbui_render_context_t *ctx) {
     fbui_render_fill_rect(ctx, w->x + 2, w->y + 2, w->width - 4, w->height - 4, w->bg_color);
 
     // Draw fill
-    int fill_width;
-    if (pdata->integer_progress) {
-        fill_width = w->width > 4
-            ? (int)((uint64_t)(w->width - 4) * pdata->percent / 100U) : 0;
-    } else {
-        fill_width = (int)((w->width - 4) * pdata->progress);
-    }
-    if (fill_width > w->width - 4) fill_width = w->width - 4;
+    int fill_width = share_length(pdata->progress, w->width - 4);
 
     if (fill_width > 0) {
         fbui_render_fill_rect(ctx, w->x + 2, w->y + 2, fill_width, w->height - 4, 0xFF00FF00); // Green fill
@@ -291,41 +298,28 @@ static fbui_widget_t _dummy_prog_pool[5];
 static fbui_progress_data_t _dummy_prog_data_pool[5];
 static int _prog_cnt = 0;
 
-static fbui_widget_t* allocate_progress(int x, int y, int w, int h) {
+fbui_widget_t* fbui_create_progress_share(int x, int y, int w, int h, uint32_t part, uint32_t whole) {
     if (_prog_cnt >= 5) return NULL;
     fbui_widget_t *prog = &_dummy_prog_pool[_prog_cnt];
     fbui_progress_data_t *data = &_dummy_prog_data_pool[_prog_cnt++];
 
     fbui_widget_init(prog, FBUI_WIDGET_PROGRESS, x, y, w, h);
+    data->progress = share_of(part, whole);
     prog->priv_data = data;
     prog->ops = &progress_ops;
     prog->bg_color = 0xFFEEEEEE;
     return prog;
 }
 
-fbui_widget_t* fbui_create_progress(int x, int y, int w, int h, float value) {
-    fbui_widget_t *prog = allocate_progress(x, y, w, h);
-    if (!prog) return NULL;
-    fbui_progress_data_t *data = prog->priv_data;
-    data->progress = value;
-    data->integer_progress = false;
-    return prog;
-}
-
 fbui_widget_t* fbui_create_progress_percent(int x, int y, int w, int h, uint32_t percent) {
-    fbui_widget_t *prog = allocate_progress(x, y, w, h);
-    if (!prog) return NULL;
-    fbui_progress_data_t *data = prog->priv_data;
-    data->percent = percent > 100U ? 100U : percent;
-    data->integer_progress = true;
-    return prog;
+    return fbui_create_progress_share(x, y, w, h, percent, 100U);
 }
 
 /**
  * SLIDER WIDGET
  */
 typedef struct {
-    float value; // 0.0 to 1.0
+    fbui_share_t value;
 } fbui_slider_data_t;
 
 static void slider_draw(fbui_widget_t *w, fbui_render_context_t *ctx) {
@@ -341,7 +335,7 @@ static void slider_draw(fbui_widget_t *w, fbui_render_context_t *ctx) {
 
     // Draw thumb
     int thumb_w = w->height / 2;
-    int thumb_x = w->x + (int)((w->width - thumb_w) * sdata->value);
+    int thumb_x = w->x + share_length(sdata->value, w->width - thumb_w);
     uint32_t thumb_color = w->focused ? 0xFF00FF00 : w->fg_color;
     fbui_render_fill_rect(ctx, thumb_x, w->y, thumb_w, w->height, thumb_color);
 }
@@ -355,16 +349,10 @@ static bool slider_handle_event(fbui_widget_t *w, const fbui_event_t *ev) {
     if (ev->type == FBUI_EVENT_TOUCH_DOWN && fbui_widget_hit_test(w, ev->x, ev->y)) {
         w->focused = true;
         // Update value based on touch position
-        float new_val = (float)(ev->x - w->x) / (float)w->width;
-        if (new_val < 0.0f) new_val = 0.0f;
-        if (new_val > 1.0f) new_val = 1.0f;
-        sdata->value = new_val;
+        sdata->value = share_of((int64_t)ev->x - w->x, (uint32_t)w->width);
         return true;
     } else if (ev->type == FBUI_EVENT_TOUCH_MOVE && w->focused) {
-        float new_val = (float)(ev->x - w->x) / (float)w->width;
-        if (new_val < 0.0f) new_val = 0.0f;
-        if (new_val > 1.0f) new_val = 1.0f;
-        sdata->value = new_val;
+        sdata->value = share_of((int64_t)ev->x - w->x, (uint32_t)w->width);
         return true;
     } else if (ev->type == FBUI_EVENT_TOUCH_UP && w->focused) {
         w->focused = false;
@@ -382,15 +370,13 @@ static fbui_widget_t _dummy_slider_pool[5];
 static fbui_slider_data_t _dummy_slider_data_pool[5];
 static int _slider_cnt = 0;
 
-fbui_widget_t* fbui_create_slider(int x, int y, int w, int h, float value) {
+fbui_widget_t* fbui_create_slider_share(int x, int y, int w, int h, uint32_t part, uint32_t whole) {
     if (_slider_cnt >= 5) return NULL;
     fbui_widget_t *slider = &_dummy_slider_pool[_slider_cnt];
     fbui_slider_data_t *data = &_dummy_slider_data_pool[_slider_cnt++];
 
     fbui_widget_init(slider, FBUI_WIDGET_SLIDER, x, y, w, h);
-    if (value < 0.0f) value = 0.0f;
-    if (value > 1.0f) value = 1.0f;
-    data->value = value;
+    data->value = share_of(part, whole);
     slider->priv_data = data;
     slider->ops = &slider_ops;
     slider->fg_color = 0xFF555555; // Thumb color

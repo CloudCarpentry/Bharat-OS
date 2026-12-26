@@ -11,17 +11,6 @@ _Static_assert(__builtin_offsetof(cpu_context_t, sp) == 136, "cpu_context_t.sp o
 
 extern void arch_bh_thread_start_trampoline(void);
 
-// d8-d15, which arch_context_switch pops from the incoming stack
-#define CTX_FP_FRAME_SIZE 64U
-
-static uint64_t prepare_fp_frame(uint64_t stack_top) {
-  uint64_t *frame = (uint64_t *)(uintptr_t)(stack_top - CTX_FP_FRAME_SIZE);
-  for (size_t i = 0; i < CTX_FP_FRAME_SIZE / sizeof(uint64_t); ++i) {
-    frame[i] = 0U;
-  }
-  return stack_top - CTX_FP_FRAME_SIZE;
-}
-
 void arch_prepare_initial_context(cpu_context_t* ctx, void (*entry)(void), uint64_t stack_top) {
   if (!ctx) {
     return;
@@ -38,9 +27,7 @@ void arch_prepare_initial_context(cpu_context_t* ctx, void (*entry)(void), uint6
 
   // Initial resume point is the bootstrap trampoline
   ctx->pc = (uint64_t)(uintptr_t)arch_bh_thread_start_trampoline;
-  ctx->sp = prepare_fp_frame(stack_top);
-
-  // Do not preload FP state here. Lazy path will trap on first use.
+  ctx->sp = stack_top;
 }
 
 void arch_prepare_initial_context_arg(
@@ -72,6 +59,6 @@ void arch_prepare_initial_context_arg(
 
     // Initial resume point is the bootstrap trampoline
     ctx->pc = (uint64_t)(uintptr_t)arch_bh_thread_start_trampoline;
-    ctx->sp = prepare_fp_frame(stack_top);
+    ctx->sp = stack_top;
 }
 

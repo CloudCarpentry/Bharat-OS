@@ -11,7 +11,6 @@
  * 4. Branches to trap_common_logic
  */
 /* q0-q31, FPSR and FPCR of the interrupted context, 16-byte aligned */
-#define FP_FRAME_SIZE 528
 
 .macro VECTOR_ENTRY_TYPE type
 .align 7
@@ -100,56 +99,10 @@ trap_common_logic:
     /* AArch64 SVC records the following instruction in ELR_EL1. Preserve it;
      * advancing again skips the userspace return instruction after SVC. */
 
-    /* The kernel uses FP/SIMD registers and a tick can switch threads, so the
-     * interrupted context's copy goes on its own kernel stack. */
+    /* Call C Handler. The kernel does not use the FP/SIMD registers; a thread switch
+     * saves and restores them. */
     mov x0, sp
-    sub sp, sp, #FP_FRAME_SIZE
-    mov x9, sp
-    stp q0, q1, [x9], #32
-    stp q2, q3, [x9], #32
-    stp q4, q5, [x9], #32
-    stp q6, q7, [x9], #32
-    stp q8, q9, [x9], #32
-    stp q10, q11, [x9], #32
-    stp q12, q13, [x9], #32
-    stp q14, q15, [x9], #32
-    stp q16, q17, [x9], #32
-    stp q18, q19, [x9], #32
-    stp q20, q21, [x9], #32
-    stp q22, q23, [x9], #32
-    stp q24, q25, [x9], #32
-    stp q26, q27, [x9], #32
-    stp q28, q29, [x9], #32
-    stp q30, q31, [x9], #32
-    mrs x1, fpsr
-    mrs x2, fpcr
-    stp x1, x2, [x9]
-
-    /* Call C Handler */
     bl trap_handle
-
-    /* A tick taken from here on saves and restores these registers itself. */
-    mov x9, sp
-    ldp q0, q1, [x9], #32
-    ldp q2, q3, [x9], #32
-    ldp q4, q5, [x9], #32
-    ldp q6, q7, [x9], #32
-    ldp q8, q9, [x9], #32
-    ldp q10, q11, [x9], #32
-    ldp q12, q13, [x9], #32
-    ldp q14, q15, [x9], #32
-    ldp q16, q17, [x9], #32
-    ldp q18, q19, [x9], #32
-    ldp q20, q21, [x9], #32
-    ldp q22, q23, [x9], #32
-    ldp q24, q25, [x9], #32
-    ldp q26, q27, [x9], #32
-    ldp q28, q29, [x9], #32
-    ldp q30, q31, [x9], #32
-    ldp x1, x2, [x9]
-    msr fpsr, x1
-    msr fpcr, x2
-    add sp, sp, #FP_FRAME_SIZE
 
     /* A nested IRQ here would overwrite ELR_EL1 and SPSR_EL1 before ERET. */
     msr daifset, #0xf

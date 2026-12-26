@@ -83,9 +83,12 @@ bool fbui_widget_hit_test(const fbui_widget_t *w, int px, int py);
 // Specific Widget Factories
 fbui_widget_t* fbui_create_button(int x, int y, int w, int h, const char *text);
 fbui_widget_t* fbui_create_label(int x, int y, int w, int h, const char *text);
-fbui_widget_t* fbui_create_progress(int x, int y, int w, int h, float value);
-/* Integer-only boot UI path; percent is clamped to 0..100. */
+/* The kernel uses these too. The value is part/whole, or percent/100, and at most 1. */
+fbui_widget_t* fbui_create_progress_share(int x, int y, int w, int h, uint32_t part, uint32_t whole);
 fbui_widget_t* fbui_create_progress_percent(int x, int y, int w, int h, uint32_t percent);
+fbui_widget_t* fbui_create_slider_share(int x, int y, int w, int h, uint32_t part, uint32_t whole);
+/* For programs, in the library fbui_fraction: the value goes from 0.0 to 1.0. */
+fbui_widget_t* fbui_create_progress(int x, int y, int w, int h, float value);
 fbui_widget_t* fbui_create_slider(int x, int y, int w, int h, float value);
 fbui_widget_t* fbui_create_checkbox(int x, int y, int w, int h, bool checked);
 

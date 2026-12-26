@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Fail if the linked kernel uses floating point or vector registers.
+
+A system call or an interrupt does not save these registers, so one such instruction in the
+kernel would silently change a program's data. Only the thread switch may touch them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+
+# The functions that save and restore the registers of a thread.
+ALLOWED = {
+    "x86_64": {"arch_context_switch"},
+    "arm64": {"arm64_fp_state_save", "arm64_fp_state_restore"},
+}
+REGISTERS = {
+    "x86_64": re.compile(r"%(?:[xyz]?mm\d+|st\b|k[0-7]\b)"),
+    "arm64": re.compile(r"(?<![\w.#])(?:[bhsdqvz](?:3[01]|[12]?\d))(?!\w)"),
+}
+FUNCTION = re.compile(r"^[0-9a-f]+ <(.+)>:$")
+INSTRUCTION = re.compile(r"^\s*[0-9a-f]+:\s+(\S+)(?:\s+(.*))?$")
+
+
+def find_uses(listing: str, arch: str) -> tuple[int, dict[str, str]]:
+    """Return the number of instructions, and the first offending one of each function."""
+    registers, allowed = REGISTERS[arch], ALLOWED[arch]
+    count, function, uses = 0, "?", {}
+    for line in listing.splitlines():
+        if match := FUNCTION.match(line):
+            function = match.group(1)
+        elif match := INSTRUCTION.match(line):
+            count += 1
+            operands = re.sub(r"<.*?>|//.*$", "", match.group(2) or "")
+            if function not in allowed and registers.search(operands):
+                uses.setdefault(function, line.strip())
+    return count, uses
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--objdump", required=True)
+    parser.add_argument("--arch", required=True, choices=sorted(REGISTERS))
+    parser.add_argument("kernel")
+    args = parser.parse_args()
+
+    listing = subprocess.run(
+        [args.objdump, "-d", "--no-show-raw-insn", args.kernel],
+        check=True, capture_output=True, text=True, errors="replace",
+    ).stdout
+    count, uses = find_uses(listing, args.arch)
+    if count == 0:
+        print(f"FAIL: no instructions found in {args.kernel}", file=sys.stderr)
+        return 1
+    for function, line in sorted(uses.items()):
+        print(f"FAIL: {function} uses a floating point or vector register: {line}", file=sys.stderr)
+    if uses:
+        print("Link the library of this function with bharat_kernel_registers.", file=sys.stderr)
+        return 1
+    print(f"PASS: no floating point or vector registers in {count} kernel instructions")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

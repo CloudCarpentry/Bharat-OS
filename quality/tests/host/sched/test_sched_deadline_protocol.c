@@ -10,6 +10,9 @@
 int main(void) {
     sched_rq_t rq;
     memset(&rq, 0, sizeof(rq));
+    /* Commands 5 to 10 are in use, and the last one */
+    rq.outbound_alloc_bitmap[0] = 0x7E0U;
+    rq.outbound_alloc_bitmap[SCHED_REMOTE_CMD_CAPACITY / 32U - 1U] = 0x80000000U;
 
     // Set up a pending command
     rq.outbound_cmds[5].state = SCHED_REMOTE_CMD_PENDING;
@@ -52,6 +55,16 @@ int main(void) {
     assert(rq.outbound_cmds[8].state == SCHED_REMOTE_CMD_PENDING);
     sched_protocol_process_deadlines(&rq, 100);
     assert(rq.outbound_cmds[8].state == SCHED_REMOTE_CMD_TIMEOUT);
+
+    // 4b. The last command is found too, and a command that is not in use is left alone
+    const uint32_t last = SCHED_REMOTE_CMD_CAPACITY - 1U;
+    rq.outbound_cmds[last].state = SCHED_REMOTE_CMD_PENDING;
+    rq.outbound_cmds[last].deadline_ns = 100;
+    rq.outbound_cmds[40].state = SCHED_REMOTE_CMD_PENDING;
+    rq.outbound_cmds[40].deadline_ns = 100;
+    sched_protocol_process_deadlines(&rq, 100);
+    assert(rq.outbound_cmds[last].state == SCHED_REMOTE_CMD_TIMEOUT);
+    assert(rq.outbound_cmds[40].state == SCHED_REMOTE_CMD_PENDING);
 
     // 5. Infinite timeout
     rq.outbound_cmds[9].state = SCHED_REMOTE_CMD_PENDING;

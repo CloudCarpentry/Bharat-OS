@@ -443,12 +443,20 @@ add_test(NAME host_test_secure_mem COMMAND test_secure_mem)
 
 add_executable(test_memops_conformance
     test_memops_conformance.c
+    ${CMAKE_SOURCE_DIR}/core/arch/x86/x86_64/memops_fast_string.c
     ${CMAKE_SOURCE_DIR}/core/hal/common/memops/mem_scalar.c
     ${CMAKE_SOURCE_DIR}/core/hal/common/memops/mem_dispatch.c)
 target_include_directories(test_memops_conformance PRIVATE ${CMAKE_SOURCE_DIR}/core/hal/include)
 target_compile_options(test_memops_conformance PRIVATE
     -fno-builtin-memcpy -fno-builtin-memset -fno-builtin-memmove)
 add_test(NAME host_test_memops_conformance COMMAND test_memops_conformance)
+
+add_executable(host_test_fbui_widget_shares
+    ${CMAKE_SOURCE_DIR}/quality/tests/ui/test_boot_progress.c
+    ${CMAKE_SOURCE_DIR}/experience/user/ui/fbui/widgets/fb_widgets.c
+    ${CMAKE_SOURCE_DIR}/experience/user/ui/fbui/widgets/fb_widgets_fraction.c)
+target_include_directories(host_test_fbui_widget_shares PRIVATE ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_test_fbui_widget_shares COMMAND host_test_fbui_widget_shares)
 
 add_executable(test_crypto_protocol_dispatch services/test_crypto_protocol_dispatch.c ${CMAKE_SOURCE_DIR}/core/services/security/crypto/protocol.c ${CMAKE_SOURCE_DIR}/core/services/security/crypto/dispatch.c)
 target_include_directories(test_crypto_protocol_dispatch PRIVATE ${CMAKE_SOURCE_DIR}/core/services/security/crypto ${CMAKE_SOURCE_DIR}/core/kernel/include)

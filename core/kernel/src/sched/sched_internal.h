@@ -90,6 +90,19 @@ static inline uint32_t sched_current_core_or_panic(void) {
 
 sched_policy_t sched_policy_for_core(uint32_t core_id);
 void sched_note_served(void);
+/* The first command in use from slot on, or SCHED_REMOTE_CMD_CAPACITY. Every pass of the
+ * scheduler looks for answers, and nearly always no command is out. */
+static inline uint32_t sched_next_outbound_cmd(const sched_rq_t *rq, uint32_t slot) {
+  while (slot < SCHED_REMOTE_CMD_CAPACITY) {
+    uint32_t used = __atomic_load_n(&rq->outbound_alloc_bitmap[slot / 32U], __ATOMIC_ACQUIRE) >>
+                    (slot % 32U);
+    if (used != 0U) {
+      return slot + (uint32_t)__builtin_ctz(used);
+    }
+    slot = (slot / 32U + 1U) * 32U;
+  }
+  return SCHED_REMOTE_CMD_CAPACITY;
+}
 /* The tick of an idle CPU (sched_idle.c). All of these act on the current CPU. */
 void sched_tick_init(sched_rq_t *rq);
 void sched_tick_catch_up(sched_rq_t *rq);

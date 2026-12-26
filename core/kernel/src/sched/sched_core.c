@@ -780,7 +780,8 @@ void sched_remote_cmd_poll_timeouts(void) {
 
 
   // 3. Process actions on finalized/terminal commands
-  for (uint32_t i = 0; i < SCHED_REMOTE_CMD_CAPACITY; ++i) {
+  for (uint32_t i = sched_next_outbound_cmd(rq, 0U); i < SCHED_REMOTE_CMD_CAPACITY;
+       i = sched_next_outbound_cmd(rq, i + 1U)) {
     sched_remote_cmd_t *cmd = &rq->outbound_cmds[i];
     uint32_t state = __atomic_load_n(&cmd->state, __ATOMIC_ACQUIRE);
 

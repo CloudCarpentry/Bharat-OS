@@ -83,6 +83,13 @@ tools:
     needed_by: tools/build/legacy_adapter.py (raw kernel images)
     packages: {apt: [llvm], brew: [llvm], winget: [LLVM.LLVM]}
 
+  - id: llvm-objdump
+    kind: command
+    commands: [llvm-objdump, llvm-objdump-20, llvm-objdump-19, llvm-objdump-18, llvm-objdump-17]
+    profiles: [build]
+    needed_by: core/kernel/CMakeLists.txt (check of the linked x86_64 and ARM64 kernel)
+    packages: {apt: [llvm], brew: [llvm], winget: [LLVM.LLVM]}
+
   - id: pyyaml
     kind: python_module
     module: yaml

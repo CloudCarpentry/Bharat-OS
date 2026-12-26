@@ -102,6 +102,26 @@ A system call away from home still costs 160 to 215 times one at home. What is l
 
 The first two now cost the same as at home. The third row did not change in the code. Its difference on ARM64 shows how far two runs can lie apart.
 
+**System calls and messages do less** (median of three boots, both versions measured one right after the other):
+
+- On x86_64 and ARM64 the kernel does not use floating point or vector registers, so system calls and interrupts no longer save them. A thread switch does. `tools/build/check_vector_registers.py` checks every linked kernel.
+- Each pass of the scheduler looked at 256 slots for commands to other CPUs, three times. It now looks only at those in use (`sched_next_outbound_cmd()`).
+- A send or receive that does not wait looks up its capabilities once instead of twice.
+- On x86_64, short copies go by words instead of single bytes.
+
+| Operation | x86_64 | ARM64 | RISC-V 64 | RISC-V 32 MPU |
+|---|---:|---:|---:|---:|
+| System call that does nothing | 3.4 to 1.6 | 3.8 to 3.5 | 4.1 to 4.1 | - |
+| Read the clock | 4.2 to 2.4 | 4.9 to 4.2 | 5.2 to 5.2 | - |
+| IPC round trip, service on the same CPU | 195 to 151 | 302 to 216 | 322 to 275 | - |
+| IPC round trip, service on another CPU | 522 to 443 | 810 to 621 | 766 to 669 | - |
+| Call with a capability, away from home | 501 to 479 | 761 to 626 | 780 to 697 | - |
+| Yield | 3.9 to 1.1 | 12.8 to 1.5 | 11.9 to 2.1 | 10.4 to 4.1 |
+| Move a thread to another CPU and back | 453 to 439 | 674 to 565 | 711 to 637 | 498 to 441 |
+| Allocate and free a page | 1.3 to 1.8 | 0.9 to 0.9 | 6.8 to 6.3 | 6.8 to 6.7 |
+
+Allocating a page got slower on x86_64, probably because it was cleared with vector instructions before. The emulator runs the string instruction that replaces them one word at a time, which a real processor does not. Hardware has not been measured.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
@@ -186,11 +206,11 @@ Linux 6.8 (Ubuntu 24.04, `mitigations=off`) and Bharat-OS on x86_64 with four CP
 
 | Operation | Linux | Bharat-OS |
 |---|---:|---:|
-| Simple system call | 0.7 µs | 3.3 µs |
-| Message there and back, same CPU (a pipe in Linux, IPC here) | 31 µs | 190 µs |
-| The same between two CPUs | 142 to 154 µs | 600 µs |
-| Move a thread to another CPU and back | 205 µs | 505 µs |
-| System call that needs a capability, away from home | 0.7 µs, on any CPU | 566 to 619 µs |
+| Simple system call | 0.7 µs | 1.6 µs |
+| Message there and back, same CPU (a pipe in Linux, IPC here) | 31 µs | 151 µs |
+| The same between two CPUs | 142 to 154 µs | 443 µs |
+| Move a thread to another CPU and back | 205 µs | 439 µs |
+| System call that needs a capability, away from home | 0.7 µs, on any CPU | 479 µs |
 | Emulator CPU time while the system is idle, of one host CPU | 0.3 % | 0.4 % (23.7 % before idle CPUs stopped their tick) |
 
 A pipe and IPC with capabilities do not do the same work, so that comparison is rough. The thread move is measured in a program on Linux and in the kernel here. An idle Linux system took about 7 interrupts per second in total. Before the change every CPU here took 1,000 timer ticks per second, also when it had nothing to do. See [What an Idle CPU Does](scheduler/idle-cpus.md).
@@ -198,6 +218,8 @@ A pipe and IPC with capabilities do not do the same work, so that comparison is 
 Stopping the tick made messages between CPUs slightly slower on RISC-V 32: a capability that is shared with another CPU costs 63 µs instead of 59, because the time now comes from the clock. On x86_64 the difference is within the noise of three boots.
 
 The largest gap that is left is the call away from home, which should not move the thread twice.
+
+A message there and back takes about 8 system calls and two thread switches here, and the kernel runs about 27,000 instructions for it. The client creates an endpoint for the reply, sends, receives, and closes both ends again. Fewer system calls per message would help more than making each one shorter.
 
 ```bash
 python3 tools/bench/run_linux_compare.py --kernel vmlinuz              # Linux

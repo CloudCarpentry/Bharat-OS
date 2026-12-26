@@ -123,11 +123,61 @@ function(bharat_apply_arch_flags)
             )
         endif()
     endif()
+
+    # The kernel leaves the floating point and vector registers alone, so that a system
+    # call or an interrupt does not have to save them. Only a thread switch does.
+    # tools/build/check_vector_registers.py checks each linked kernel.
+    if(BHARAT_ARCH_FAMILY STREQUAL "X86" AND BHARAT_ARCH_BITS EQUAL 64)
+        set(BHARAT_KERNEL_NO_VECTOR_FLAGS -mno-mmx -mno-sse -mno-sse2 -mno-avx)
+    elseif(BHARAT_ARCH_FAMILY STREQUAL "ARM" AND BHARAT_ARCH_BITS EQUAL 64)
+        set(BHARAT_KERNEL_NO_VECTOR_FLAGS -mgeneral-regs-only)
+    endif()
+    foreach(flag IN LISTS BHARAT_KERNEL_NO_VECTOR_FLAGS)
+        target_compile_options(bharat_kernel_registers INTERFACE $<$<COMPILE_LANGUAGE:C>:${flag}>)
+    endforeach()
+endfunction()
+
+# bharat_kernel_registers: which registers code linked into the kernel may use.
+# bharat_limit_kernel_registers() applies it to every library of the kernel.
+add_library(bharat_kernel_registers INTERFACE)
+
+# Apply bharat_kernel_registers to a target and to everything it links or takes objects
+# from. Call it once all targets exist.
+function(bharat_limit_kernel_registers root)
+    set(pending ${root})
+    set(seen "")
+    while(pending)
+        list(POP_FRONT pending item)
+        if(NOT TARGET ${item})
+            continue()
+        endif()
+        get_target_property(aliased ${item} ALIASED_TARGET)
+        if(aliased)
+            set(item ${aliased})
+        endif()
+        if(item IN_LIST seen OR item STREQUAL "bharat_kernel_registers")
+            continue()
+        endif()
+        list(APPEND seen ${item})
+        get_target_property(type ${item} TYPE)
+        set(properties INTERFACE_LINK_LIBRARIES)
+        if(NOT type STREQUAL "INTERFACE_LIBRARY")
+            list(APPEND properties LINK_LIBRARIES SOURCES)
+            target_link_libraries(${item} PRIVATE bharat_kernel_registers)
+        endif()
+        foreach(property IN LISTS properties)
+            get_target_property(values ${item} ${property})
+            if(values)
+                string(REGEX MATCHALL "[A-Za-z0-9_.+-]+" names "${values}")
+                list(APPEND pending ${names})
+            endif()
+        endforeach()
+    endwhile()
 endfunction()
 
 # bharat_kernel_buildopts: Kernel-specific build options
 add_library(bharat_kernel_buildopts INTERFACE)
-target_link_libraries(bharat_kernel_buildopts INTERFACE bharat_freestanding)
+target_link_libraries(bharat_kernel_buildopts INTERFACE bharat_freestanding bharat_kernel_registers)
 target_compile_options(bharat_kernel_buildopts INTERFACE
     -fno-strict-aliasing
     -fno-common

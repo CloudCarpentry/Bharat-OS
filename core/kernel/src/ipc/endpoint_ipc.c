@@ -6,6 +6,7 @@
 #include "spinlock.h"
 #include "bharat_config.h"
 #include "hal/hal.h"
+#include "lib/base/string.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -283,7 +284,7 @@ int ipc_endpoint_owner_close(capability_table_t *table, uint32_t cap_id) {
     if (!table || cap_id == 0U) {
         return IPC_ERR_INVALID;
     }
-    capability_entry_t e = {0};
+    capability_entry_t e;
     if (cap_table_lookup(table, cap_id, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_RECEIVE, &e) != 0) {
         return IPC_ERR_PERM;
     }
@@ -470,7 +471,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
         return IPC_ERR_INVALID;
     }
 
-    capability_entry_t e = {0};
+    capability_entry_t e;
     if (cap_table_lookup(table, send_cap, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_SEND, &e) != 0) {
         return IPC_ERR_PERM;
     }
@@ -491,7 +492,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
     bh_cap_locator_t transfer_source = {0};
     cap_type_t transferred_type = CAP_TYPE_NONE;
     if (cap_to_send != 0U) {
-        capability_entry_t sent_entry = {0};
+        capability_entry_t sent_entry;
         if (cap_table_lookup(table, cap_to_send, CAP_TYPE_NONE, cap_send_rights, &sent_entry) == 0) {
             transferred_type = sent_entry.type;
             if (cap_send_rights == 0U) {
@@ -514,7 +515,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
             (reply_cap_rights & (CAP_RIGHT_ENDPOINT_RECEIVE | CAP_RIGHT_DELEGATE)) != 0U) {
             return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
         }
-        capability_entry_t reply_entry = {0};
+        capability_entry_t reply_entry;
         if (cap_table_lookup(table, reply_cap_to_send, CAP_TYPE_ENDPOINT,
                              CAP_RIGHT_ENDPOINT_SEND, &reply_entry) != 0) {
             return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
@@ -526,24 +527,26 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
     }
 
     const uint64_t deadline = ipc_wait_deadline(timeout_ticks);
-    for (;;) {
-        /* Blocking never preserves authorization: recheck the caller's current
-         * generation/rights after every wake before touching the endpoint. */
-        capability_entry_t current_endpoint = {0};
-        if (cap_table_lookup(table, send_cap, CAP_TYPE_ENDPOINT,
-                             CAP_RIGHT_ENDPOINT_SEND, &current_endpoint) != 0 ||
-            current_endpoint.object_ref != e.object_ref) {
-            return IPC_ERR_PERM;
-        }
-        if (cap_to_send != 0U &&
-            bh_cap_transfer_capture(table, cap_to_send, cap_send_rights,
-                                    &transfer_source) != K_OK) {
-            return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
-        }
-        if (reply_cap_to_send != 0U &&
-            bh_cap_transfer_capture(table, reply_cap_to_send, reply_cap_rights,
-                                    &reply_transfer_source) != K_OK) {
-            return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
+    for (bool waited = false;; waited = true) {
+        /* Blocking never preserves authorization: check the caller's current
+         * generation and rights again after every wait, before touching the endpoint. */
+        if (waited) {
+            capability_entry_t current_endpoint;
+            if (cap_table_lookup(table, send_cap, CAP_TYPE_ENDPOINT,
+                                 CAP_RIGHT_ENDPOINT_SEND, &current_endpoint) != 0 ||
+                current_endpoint.object_ref != e.object_ref) {
+                return IPC_ERR_PERM;
+            }
+            if (cap_to_send != 0U &&
+                bh_cap_transfer_capture(table, cap_to_send, cap_send_rights,
+                                        &transfer_source) != K_OK) {
+                return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
+            }
+            if (reply_cap_to_send != 0U &&
+                bh_cap_transfer_capture(table, reply_cap_to_send, reply_cap_rights,
+                                        &reply_transfer_source) != K_OK) {
+                return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
+            }
         }
         spin_lock(&ep->lock);
 
@@ -603,10 +606,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
         }
     }
 
-    const uint8_t* src = (const uint8_t*)payload;
-    for (uint32_t i = 0; i < payload_len; ++i) {
-        ep->msg.payload[i] = src[i];
-    }
+    memcpy(ep->msg.payload, payload, payload_len);
     ep->msg.msg_len = payload_len;
 
     // Store primary capability transfer metadata
@@ -674,7 +674,7 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
     if (out_received_cap != NULL) {
         *out_received_cap = 0U;
     }
-    capability_entry_t e = {0};
+    capability_entry_t e;
     if (cap_table_lookup(table, recv_cap, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_RECEIVE, &e) != 0) {
         return IPC_ERR_PERM;
     }
@@ -685,12 +685,16 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
     }
 
     const uint64_t deadline = ipc_wait_deadline(timeout_ticks);
-    for (;;) {
-        capability_entry_t current_endpoint = {0};
-        if (cap_table_lookup(table, recv_cap, CAP_TYPE_ENDPOINT,
-                             CAP_RIGHT_ENDPOINT_RECEIVE, &current_endpoint) != 0 ||
-            current_endpoint.object_ref != e.object_ref) {
-            return IPC_ERR_PERM;
+    for (bool waited = false;; waited = true) {
+        /* Blocking never preserves authorization: check the caller's current
+         * generation and rights again after every wait, before touching the endpoint. */
+        if (waited) {
+            capability_entry_t current_endpoint;
+            if (cap_table_lookup(table, recv_cap, CAP_TYPE_ENDPOINT,
+                                 CAP_RIGHT_ENDPOINT_RECEIVE, &current_endpoint) != 0 ||
+                current_endpoint.object_ref != e.object_ref) {
+                return IPC_ERR_PERM;
+            }
         }
         spin_lock(&ep->lock);
 
@@ -809,10 +813,7 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
     }
 
     // Phase 2: Commit message consumption
-    uint8_t* dst = (uint8_t*)out_payload;
-    for (uint32_t i = 0; i < ep->msg.msg_len; ++i) {
-        dst[i] = ep->msg.payload[i];
-    }
+    memcpy(out_payload, ep->msg.payload, ep->msg.msg_len);
 
     *out_received_len = ep->msg.msg_len;
     if (out_received_cap) {
@@ -839,13 +840,11 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
     }
 
     *out_received_len = 0U;
-    for (size_t b = 0; b < sizeof(*out_envelope); ++b) {
-        ((uint8_t*)out_envelope)[b] = 0U;
-    }
+    *out_envelope = (bh_ipc_receive_envelope_v1_t){0};
     out_envelope->version = BH_IPC_RECEIVE_ENVELOPE_VERSION_V1;
     out_envelope->struct_size = (uint32_t)sizeof(bh_ipc_receive_envelope_v1_t);
 
-    capability_entry_t e = {0};
+    capability_entry_t e;
     if (cap_table_lookup(table, recv_cap, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_RECEIVE, &e) != 0) {
         return IPC_ERR_PERM;
     }
@@ -856,12 +855,16 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
     }
 
     const uint64_t deadline = ipc_wait_deadline(timeout_ticks);
-    for (;;) {
-        capability_entry_t current_endpoint = {0};
-        if (cap_table_lookup(table, recv_cap, CAP_TYPE_ENDPOINT,
-                             CAP_RIGHT_ENDPOINT_RECEIVE, &current_endpoint) != 0 ||
-            current_endpoint.object_ref != e.object_ref) {
-            return IPC_ERR_PERM;
+    for (bool waited = false;; waited = true) {
+        /* Blocking never preserves authorization: check the caller's current
+         * generation and rights again after every wait, before touching the endpoint. */
+        if (waited) {
+            capability_entry_t current_endpoint;
+            if (cap_table_lookup(table, recv_cap, CAP_TYPE_ENDPOINT,
+                                 CAP_RIGHT_ENDPOINT_RECEIVE, &current_endpoint) != 0 ||
+                current_endpoint.object_ref != e.object_ref) {
+                return IPC_ERR_PERM;
+            }
         }
         spin_lock(&ep->lock);
 
@@ -1000,10 +1003,7 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
     }
 
     // Phase 2: Commit message consumption
-    uint8_t* dst = (uint8_t*)out_payload;
-    for (uint32_t i = 0; i < ep->msg.msg_len; ++i) {
-        dst[i] = ep->msg.payload[i];
-    }
+    memcpy(out_payload, ep->msg.payload, ep->msg.msg_len);
     *out_received_len = ep->msg.msg_len;
 
     // Fill authenticated envelope

@@ -21,23 +21,16 @@ arch_context_switch:
 
     str x30,      [x0, #BH_CTX_PC_OFF]
 
-    // Callee-saved FP registers go on the outgoing stack, below the saved SP.
-    // Keep CTX_FP_FRAME_SIZE in context_switch.c equal to this frame.
-    stp d8, d9,   [sp, #-64]!
-    stp d10, d11, [sp, #16]
-    stp d12, d13, [sp, #32]
-    stp d14, d15, [sp, #48]
-
     mov x9, sp
     str x9,       [x0, #BH_CTX_SP_OFF]
 
-    // Lazy ext-state save hook
+    // The outgoing thread's FP/SIMD registers
     stp x0, x1, [sp, #-16]!
     bl arch_ext_state_context_switch_out
     ldp x0, x1, [sp], #16
 
 .L_restore:
-    // Lazy ext-state restore hook
+    // The incoming thread's FP/SIMD registers
     stp x0, x1, [sp, #-16]!
     mov x0, x1
     bl arch_ext_state_context_switch_in
@@ -45,10 +38,6 @@ arch_context_switch:
 
     ldr x9,       [x1, #BH_CTX_SP_OFF]
     mov sp, x9
-    ldp d10, d11, [sp, #16]
-    ldp d12, d13, [sp, #32]
-    ldp d14, d15, [sp, #48]
-    ldp d8, d9,   [sp], #64
 
     ldr x30,      [x1, #BH_CTX_PC_OFF]
 

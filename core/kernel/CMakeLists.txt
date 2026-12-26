@@ -841,6 +841,22 @@ if(BHARAT_MM_DEBUG)
     target_compile_definitions(bharat_kernel_buildopts INTERFACE BHARAT_MM_DEBUG=1)
 endif()
 
+# System calls and interrupts do not save the vector registers, so the kernel must not use
+# them. Check what was linked, because one library built without the flags is enough.
+if(ARCH STREQUAL "x86_64" OR ARCH STREQUAL "arm64")
+    set(objdump_names llvm-objdump llvm-objdump-20 llvm-objdump-19 llvm-objdump-18 llvm-objdump-17)
+    if(ARCH STREQUAL "x86_64")
+        list(APPEND objdump_names objdump)
+    endif()
+    find_program(BHARAT_KERNEL_OBJDUMP NAMES ${objdump_names} REQUIRED)
+    add_custom_command(TARGET kernel.elf POST_BUILD
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/build/check_vector_registers.py
+                --objdump ${BHARAT_KERNEL_OBJDUMP} --arch ${ARCH} $<TARGET_FILE:kernel.elf>
+        COMMENT "Checking that the kernel leaves the vector registers alone"
+        VERBATIM
+    )
+endif()
+
 # ── Component Registration ──────────────────────────────────────────────────
 bharat_register_component(
     TARGET kernel.elf
