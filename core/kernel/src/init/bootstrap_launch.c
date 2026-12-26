@@ -22,6 +22,8 @@
 #include <bharat/uapi/system/memory.h>
 #include "lib/base/string.h"
 #include "slab.h"
+#include "bh_personality_registry.h"
+#include "trap/syscall_context.h"
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/syscall_args.h>
@@ -98,6 +100,7 @@ typedef struct {
     uint32_t priority;
     uint32_t cpu_limit;
     mem_account_t *starter;
+    bh_personality_id_t personality;
 } program_spec_t;
 
 static size_t memory_limit_of(const bh_process_t *process) {
@@ -117,17 +120,32 @@ static void destroy_program(bh_process_t *child) {
     (void)process_destroy(child);
 }
 
+/* From now on the program's system calls mean what they mean in that personality. */
+static kstatus_t set_personality(bh_process_t *child, bh_personality_id_t personality) {
+    if (personality == BH_PERSONALITY_NATIVE) return K_OK;
+    const personality_ops_t *ops = bh_personality_registry_get_ops(personality);
+    if (!ops || !ops->prepare_start || !ops->normalize_syscall_return ||
+        !personality_get_syscall_table(personality)) return K_ERR_UNSUPPORTED;
+    child->personality.kind = personality;
+    child->personality_ops = ops;
+    return K_OK;
+}
+
 /* Makes a program that does not run yet. This CPU becomes its home. */
 static kstatus_t create_program(const program_spec_t *spec, bh_process_t **out,
                                 bh_user_image_result_t *loaded) {
     bh_process_t *child = NULL;
     kstatus_t status = process_create_for(spec->name, spec->starter, &child);
     if (status != K_OK) return status;
-    status = bh_user_image_load(child, child->addr_space, &spec->image, loaded);
+    status = set_personality(child, spec->personality);
+    if (status == K_OK)
+        status = bh_user_image_load(child, child->addr_space, &spec->image, loaded);
     if (status == K_OK) {
         arch_user_entry_t entry = {.flags = 0x42554855454e5452ULL};
         status = arch_user_entry_prepare(&entry, child->addr_space, loaded->entry_point,
                                          loaded->user_stack_top, loaded->startup_va);
+        /* As the personality wants it, not as for a call of a C function */
+        if (spec->personality != BH_PERSONALITY_NATIVE) entry.user_sp = loaded->user_stack_top;
         if (status == K_OK) {
             child->main_thread = thread_create_detached_arg(child, generic_user_init_trampoline, &entry);
             if (!child->main_thread) status = K_ERR_NO_RESOURCES;
@@ -354,7 +372,7 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
 
 /* The CPU that is to own a new program, from the opcode of the request. */
 static kstatus_t program_home(const bh_process_t *launcher, uintptr_t opcode, uint32_t *out) {
-    uintptr_t choice = opcode >> BH_BOOTSTRAP_ON_CPU_SHIFT;
+    uintptr_t choice = (opcode >> BH_BOOTSTRAP_ON_CPU_SHIFT) & 0xFFU;
     if (choice == 0U) {
         *out = hal_cpu_get_id();
         return K_OK;
@@ -396,6 +414,8 @@ static kstatus_t create_image_here(const program_spec_t *spec, capability_table_
 
 static kstatus_t create_image(bh_process_t *parent, uintptr_t opcode, uintptr_t arg0, uintptr_t arg1) {
     uint32_t cpu = 0;
+    const uintptr_t personality = opcode >> BH_BOOTSTRAP_PERSONALITY_SHIFT;
+    if (personality > BH_PERSONALITY_MAX) return K_ERR_INVALID_ARG;
     kstatus_t status = program_home(parent, opcode, &cpu);
     if (status != K_OK) return status;
     bh_process_image_request_t req;
@@ -421,9 +441,10 @@ static kstatus_t create_image(bh_process_t *parent, uintptr_t opcode, uintptr_t 
     }
 
     capability_table_t *table = parent->security_sandbox_ctx;
-    program_spec_t spec = {.name = req.name, .image = {.bytes = bytes, .size = req.image_size},
+    program_spec_t spec = {.name = req.name, .image = {.bytes = bytes, .size = req.image_size, .name = req.name},
                            .priority = req.priority, .cpu_limit = parent->cpu_limit,
-                           .starter = parent->account};
+                           .starter = parent->account,
+                           .personality = (bh_personality_id_t)personality};
     bh_process_t *child = NULL;
     bh_process_image_result_t result = {0};
     uint32_t home = hal_cpu_get_id();
@@ -497,6 +518,7 @@ static kstatus_t launch_here(launch_t *launch) {
 static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *authority,
                                uintptr_t opcode, uintptr_t arg0, uintptr_t arg1) {
     uint32_t cpu = 0;
+    if ((opcode >> BH_BOOTSTRAP_PERSONALITY_SHIFT) != 0U) return K_ERR_INVALID_ARG;
     kstatus_t status = program_home(parent, opcode, &cpu);
     if (status != K_OK) return status;
     bh_bootstrap_launch_request_t req;

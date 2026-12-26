@@ -88,6 +88,9 @@ typedef struct bh_personality_syscall_table {
     bool (*runs_on_any_cpu)(uint32_t nr);
 } bh_personality_syscall_table_t;
 
+/* NULL if this kernel has no such personality */
+const bh_personality_syscall_table_t *personality_get_syscall_table(bh_personality_id_t id);
+
 /* Begins the kernel work for a system call, at home or here. sched_end_kernel_work()
  * ends it. Fails if the home CPU is needed and does not answer. */
 kstatus_t bh_syscall_begin_kernel_work(const trap_frame_t *frame);

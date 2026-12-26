@@ -2,7 +2,7 @@
 title: Linux Syscall Compatibility Matrix
 status: Draft
 owner: Documentation Working Group
-last_updated: 2026-04-25
+last_updated: 2026-12-26
 tags:
   - docs
   - architecture
@@ -13,7 +13,7 @@ see_also:
 # Linux Syscall Compatibility Matrix
 
 ## Status
-Accepted - Phase 4 Ecosystem Complete
+Partial. A static x86_64 program starts, prints and ends, see [Running Linux Programs](linux/running-linux-programs.md). The boot test uses only the calls that the C library makes for that. The others have host tests only.
 
 ## Scope
 Mapping between Linux syscalls and Bharat-OS kernel primitives.
@@ -23,24 +23,24 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | Syscall | NR | Class | Subsystem Backend | Semantics & Behaviors |
 | :--- | :--- | :--- | :--- | :--- |
 | `read` | 0 | `BH_SYS_CLASS_IO` | VFS / Pipe / Eventfd / Timerfd / Procfs | Bounded usercopy buffer read, returns byte count or -EAGAIN |
-| `write` | 1 | `BH_SYS_CLASS_IO` | VFS / Pipe / Eventfd / Console | Buffered ring write, usercopy, returns byte count or -EPIPE |
-| `open` / `openat` | 2 / 257 | `BH_SYS_CLASS_IO` | VFS / Procfs / DevNodes | Resolves `/dev/null`, `/dev/zero`, `/dev/urandom`, `/proc/*`, `/dev/ptmx` |
+| `write` / `writev` | 1 / 20 | `BH_SYS_CLASS_IO` | Pipe / Eventfd / Console | Returns the byte count or -EPIPE. The console takes up to 4096 bytes per call |
+| `open` / `openat` | 2 / 257 | `BH_SYS_CLASS_IO` | Procfs / DevNodes | Opens `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/tty` and parts of `/proc`. There are no files, so anything else is `ENOENT` |
 | `close` | 3 | `BH_SYS_CLASS_IO` | Resource Lifecycle | Decrements refcount, tears down pipe/eventfd/timerfd/epoll instances |
 | `stat` / `fstat` / `lstat` / `newfstatat` | 4 / 5 / 6 / 262 | `BH_SYS_CLASS_IO` | VFS / Metadata | Synthesizes standard `linux_stat` buffer (mode, dev, ino, size) |
 | `poll` / `ppoll` | 7 / 271 | `BH_SYS_CLASS_IO` | I/O Multiplexing | Inspects descriptor readiness (POLLIN/POLLOUT/POLLHUP/POLLERR) |
-| `mmap` / `munmap` / `mprotect` | 9 / 11 / 10 | `BH_SYS_CLASS_MEMORY` | VMM | Translates to `vm_map_region`, `vm_unmap_region`, `vm_protect_region` |
-| `brk` | 12 | `BH_SYS_CLASS_MEMORY` | VMM | Dynamically expands/contracts process heap region |
+| `mmap` / `munmap` / `mprotect` | 9 / 11 / 10 | `BH_SYS_CLASS_MEMORY` | VMM | Private memory only, no files. Without an address, or if the wished one is taken, the kernel chooses. `MAP_FIXED` does not replace what is there (`EEXIST`) |
+| `brk` | 12 | `BH_SYS_CLASS_MEMORY` | VMM | Moves the end of the heap, or returns the old end if it cannot |
 | `pipe` / `pipe2` | 22 / 293 | `BH_SYS_CLASS_IPC` | Pipe Ring Buffer | Bounded FIFO (4096B), nonblocking support, EOF/EPIPE detection |
 | `dup` / `dup2` / `dup3` | 32 / 33 / 292 | `BH_SYS_CLASS_IO` | FD Table | Clones descriptor map entry, supports `O_CLOEXEC` |
-| `getpid` / `gettid` | 39 / 186 | `BH_SYS_CLASS_PROCESS` | Scheduler | Returns active Bharat-OS process/thread IDs |
+| `getpid` / `gettid` | 39 / 186 | `BH_SYS_CLASS_PROCESS` | Scheduler | The first thread has the number of the program |
 | `fork` / `vfork` | 57 / 58 | `BH_SYS_CLASS_PROCESS` | Process Manager | Not supported (`ENOSYS`): the kernel cannot copy a program |
-| `execve` | 59 | `BH_SYS_CLASS_PROCESS` | Process Manager | Reinitializes address space and image execution context |
+| `execve` | 59 | `BH_SYS_CLASS_PROCESS` | Process Manager | Not supported (`ENOSYS`): there are no files to start a program from |
 | `clone` | 56 | `BH_SYS_CLASS_PROCESS` | Process/Thread | Not supported (`ENOSYS`): native programs can have several threads, Linux programs cannot yet |
 | `fcntl` | 72 | `BH_SYS_CLASS_IO` | FD Table | Handles `F_DUPFD`, `F_GETFD`, `F_SETFD`, `F_GETFL`, `F_SETFL` |
 | `getcwd` / `chdir` | 79 / 80 | `BH_SYS_CLASS_IO` | VFS Path Resolver | Maintains per-process current working directory string |
 | `access` / `faccessat` | 21 / 269 | `BH_SYS_CLASS_IO` | VFS / Capabilities | Verifies capability read/write/exec rights on target path |
-| `readlink` / `readlinkat` | 89 / 267 | `BH_SYS_CLASS_IO` | VFS / Procfs | Resolves symbolic links (including `/proc/self/exe`) |
-| `getrandom` | 318 | `BH_SYS_CLASS_SYSTEM` | HAL Entropy | Hardware PRNG bounded usercopy stream |
+| `readlink` / `readlinkat` | 89 / 267 | `BH_SYS_CLASS_IO` | none | There are no symbolic links. `/proc/self/exe` is `ENOENT`, because programs do not come from files |
+| `getrandom` | 318 | `BH_SYS_CLASS_SYSTEM` | Random number instruction of the CPU | Fails if the CPU has none (`EAGAIN` with `GRND_NONBLOCK`, else `ENOSYS`) |
 | `eventfd` / `eventfd2` | 284 / 290 | `BH_SYS_CLASS_IPC` | Eventfd Counter | 64-bit notification counter, semaphore decrement, `EFD_NONBLOCK` |
 | `epoll_create` / `epoll_create1` | 213 / 291 | `BH_SYS_CLASS_IO` | Epoll Demuxer | Creates epoll instance with wait list table |
 | `epoll_ctl` / `epoll_wait` / `pwait` | 233 / 232 / 281 | `BH_SYS_CLASS_IO` | Epoll Demuxer | Registers descriptors (ADD/MOD/DEL), queries multi-source readiness |

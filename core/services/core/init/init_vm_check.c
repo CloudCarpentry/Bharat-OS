@@ -326,6 +326,49 @@ void init_check_threads(uint32_t namesvc_cap) {
            "USER_INIT: THREADS_OK\n");
 }
 
+#if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)
+#define LINUX_ROUNDS 4U
+
+static const char *run_linux_program(uint32_t authority, const bh_bootstrap_module_result_t *image,
+                                     uint32_t cpu, uint32_t kind, uint32_t round) {
+    bh_process_image_request_t request = {
+        .image_address = image->image_address, .image_size = image->image_size,
+        .version = BH_BOOTSTRAP_SERVICE_ABI, .priority = BH_PROCESS_PRIORITY_TASK,
+        .name = "linux_hello_0"};
+    request.name[sizeof("linux_hello_0") - 2U] = (char)('0' + round);
+    bh_process_image_result_t program = {0};
+    uint32_t tick = 0;
+    EXPECT("LINUX_CREATE", invoke_process(authority, BH_BOOTSTRAP_OP_CREATE_IMAGE |
+                                          BH_BOOTSTRAP_ON_CPU(cpu) | kind,
+                                          (uintptr_t)&request, &program) == 0);
+    EXPECT("LINUX_START",
+           invoke_process(program.process_cap, BH_PROCESS_OP_START, 0U, NULL) == 0);
+    while (invoke_process(program.process_cap, BH_PROCESS_OP_REAP, 0U, NULL) != 0) {
+        EXPECT("LINUX_END", ++tick < END_TICKS);
+        sleep_ticks(1U);
+    }
+    return NULL;
+}
+
+void init_check_linux_program(void) {
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    const uint32_t authority = (uint32_t)startup->bootstrap.bootstrap_cap;
+    const bh_bootstrap_module_request_t request = {
+        .version = BH_BOOTSTRAP_SERVICE_ABI, .module_name = "services/linux_hello"};
+    bh_bootstrap_module_result_t image = {0};
+    const char *failed = invoke_process(authority, BH_BOOTSTRAP_OP_GET_MODULE,
+                                        (uintptr_t)&request, &image) == 0 ? NULL : "LINUX_MODULE";
+    /* A personality that does not exist */
+    if (!failed && run_linux_program(authority, &image, 0U, 31U << BH_BOOTSTRAP_PERSONALITY_SHIFT,
+                                     0U) == NULL) failed = "LINUX_UNKNOWN_KIND";
+    for (uint32_t round = 0; round < LINUX_ROUNDS && !failed; ++round)
+        failed = run_linux_program(authority, &image,
+                                   nth_cpu(startup->bootstrap.online_core_mask, round),
+                                   BH_BOOTSTRAP_LINUX_PROGRAM, round);
+    report(failed, "USER_INIT: LINUX_PROGRAM_OK\n");
+}
+#endif
+
 #if defined(BHARAT_SMP_BENCHMARK)
 /* The program that measures has its home on CPU 1, and namesvc on CPU 0 */
 static const struct {

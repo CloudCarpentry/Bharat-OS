@@ -3,6 +3,7 @@
 
 #define LINUX_X86_64_SYS_READ          0
 #define LINUX_X86_64_SYS_WRITE         1
+#define LINUX_X86_64_SYS_WRITEV       20
 #define LINUX_X86_64_SYS_OPEN          2
 #define LINUX_X86_64_SYS_CLOSE         3
 #define LINUX_X86_64_SYS_STAT          4

@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include <string.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -29,6 +30,8 @@ uint64_t bh_ktime_now(void) { return g_mock_time_ns; }
 void sched_sleep(uint64_t ms) { (void)ms; }
 void sched_wakeup(bh_thread_t *th) { (void)th; }
 void bh_thread_yield(void) {}
+void *kmalloc(size_t size) { return malloc(size); }
+void kfree(void *memory) { free(memory); }
 kstatus_t sched_set_thread_pointer(uintptr_t value) { g_test_thread.thread_pointer = value; return K_OK; }
 kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
     (void)bits; (void)ticks;
@@ -44,6 +47,7 @@ void arch_cpu_relax(void) {}
 
 long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info) { (void)frame; (void)info; return 0; }
 kstatus_t vm_map_region(address_space_t *as, const vm_map_request_t *req, uintptr_t *out) { (void)as; (void)req; if (out) *out = 0x7FFF0000; return K_OK; }
+kstatus_t vm_find_free_range(address_space_t *as, size_t len, uintptr_t *out) { (void)as; (void)len; *out = 0x7FFF0000; return K_OK; }
 kstatus_t vm_protect_region(address_space_t *as, uintptr_t addr, size_t len, uint32_t prot) { (void)as; (void)addr; (void)len; (void)prot; return K_OK; }
 kstatus_t vm_unmap_region(address_space_t *as, uintptr_t addr, size_t len) { (void)as; (void)addr; (void)len; return K_OK; }
 
@@ -312,8 +316,8 @@ int main(void) {
     // readlink on /proc/self/exe
     char link_buf[64] = {0};
     ret = linux_syscall_handler(LINUX_X86_64_SYS_READLINK, (long)"/proc/self/exe", (long)link_buf, sizeof(link_buf), 0, 0, 0);
-    assert(ret > 0);
-    printf("  readlink(/proc/self/exe) -> '%s'\n", link_buf);
+    assert(ret == -2 /* ENOENT */);
+    printf("  readlink(/proc/self/exe) -> ENOENT\n");
 
     // dup2 & dup3
     long devzero = linux_syscall_handler(LINUX_X86_64_SYS_OPENAT, 0, (long)"/dev/zero", 0, 0, 0, 0);
@@ -336,10 +340,10 @@ int main(void) {
     assert(ret == -38);
     printf("  fork(), clone() -> ENOSYS\n");
 
-    // Execve stub returns 0
+    // A program cannot be replaced by another one yet
     ret = linux_syscall_handler(LINUX_X86_64_SYS_EXECVE, (long)"/bin/sh", 0, 0, 0, 0, 0);
-    assert(ret == 0);
-    printf("  execve('/bin/sh') -> 0 (success)\n");
+    assert(ret == -38);
+    printf("  execve('/bin/sh') -> ENOSYS\n");
 
     printf("\n====================================================================\n");
     printf("[PASS] All Phase 4 Linux Ecosystem Features Verified Successfully!\n");

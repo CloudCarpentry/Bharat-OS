@@ -12,12 +12,22 @@
 #include "bh_personality_registry.h"
 #include "syscall/syscall_capability.h"
 #include "trap_types.h"
+#include "bharat_config.h"
 
 long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info);
 
 #include "trap/syscall_test.h"
 
 bool arch_trap_status_interrupt_enabled(const trap_frame_t *frame);
+
+/* An error of the gate itself, in the numbers of the program's personality */
+static long gate_error(bh_personality_id_t personality, kstatus_t status) {
+    const personality_ops_t *ops = personality == BH_PERSONALITY_NATIVE
+        ? NULL : bh_personality_registry_get_ops(personality);
+    return ops && ops->normalize_syscall_return
+        ? ops->normalize_syscall_return(bh_op_result_kstatus(status))
+        : kstatus_to_native_sysret(status);
+}
 
 /*
  * Architecture entry stubs do not own policy and must not manufacture a
@@ -45,12 +55,16 @@ kstatus_t bh_syscall_entry_dispatch(trap_frame_t *frame, bh_syscall_return_conte
     };
 
     kstatus_t begun = bh_syscall_begin_kernel_work(frame);
-    long result = begun == K_OK ? bh_syscall_gate(frame, &info) : kstatus_to_native_sysret(begun);
+    bh_thread_t *thread = sched_current_thread();
+    long result = begun == K_OK
+        ? bh_syscall_gate(frame, &info)
+        : gate_error(thread && thread->process
+                         ? (bh_personality_id_t)thread->process->personality.kind
+                         : BH_PERSONALITY_NATIVE, begun);
     sched_end_kernel_work();
 
     ret->result = result;
 
-    bh_thread_t *thread = sched_current_thread();
     const personality_ops_t *ops = NULL;
     if (thread && thread->process) {
         ops = bh_personality_registry_get_ops((bh_personality_id_t)thread->process->personality.kind);
@@ -161,13 +175,10 @@ const bh_personality_syscall_table_t *personality_get_syscall_table(bh_personali
             extern const bh_personality_syscall_table_t native_personality;
             return &native_personality;
         }
-#if defined(BHARAT_PERSONALITY_LINUX) || defined(BHARAT_PERSONALITY_ANDROID)
+#if BHARAT_ENABLE_COMPAT_LINUX
         case BH_PERSONALITY_LINUX: {
-#if BHARAT_ENABLE_SUBSYS_LINUX
             extern const bh_personality_syscall_table_t bh_linux_syscall_table;
             return &bh_linux_syscall_table;
-#endif
-            break;
         }
 #endif
 #if defined(BHARAT_PERSONALITY_ANDROID)
@@ -237,14 +248,14 @@ long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info) {
 
     const bh_personality_syscall_table_t *table = personality_get_syscall_table(ctx.personality);
     if (!table || !table->table || ctx.regs.nr >= table->entry_count) {
-        return kstatus_to_native_sysret(K_ERR_INVALID_SYSCALL);
+        return gate_error(ctx.personality, K_ERR_INVALID_SYSCALL);
     }
 
     const bh_syscall_meta_t *desc = &table->table[ctx.regs.nr];
 
     /* Metadata-driven Fail Closed Dispatch */
     if (desc->nr != ctx.regs.nr || !desc->handler) {
-        return kstatus_to_native_sysret(K_ERR_INVALID_SYSCALL);
+        return gate_error(ctx.personality, K_ERR_INVALID_SYSCALL);
     }
 
     /* Argument count validation */
@@ -266,7 +277,7 @@ long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info) {
     kstatus_t policy_st = bh_syscall_policy_check(&ctx, desc);
     if (policy_st != K_OK) {
         bh_syscall_stats_inc_denied(core_id);
-        return kstatus_to_native_sysret(policy_st);
+        return gate_error(ctx.personality, policy_st);
     }
 
     /* Personality-specific translation */

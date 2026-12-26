@@ -26,6 +26,11 @@ void init_check_memory_limit(uint32_t namesvc_cap);
 void init_check_private_memory(uint32_t namesvc_cap);
 /* Runs a program with several threads on each CPU in turn. */
 void init_check_threads(uint32_t namesvc_cap);
+#if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)
+/* Runs an unmodified Linux program four times, on each CPU in turn, until it ends. Each
+ * prints itself whether it worked, because a launcher does not learn the exit status. */
+void init_check_linux_program(void);
+#endif
 
 #if defined(BHARAT_SMP_BENCHMARK)
 /* Lets a program on each of the first two CPUs measure system calls and IPC. With four CPUs

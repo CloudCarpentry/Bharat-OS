@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include <string.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include "linux_compat.h"
@@ -25,6 +26,7 @@ bh_status_t bh_copy_to_user(void *dst, const void *src, size_t n) { memcpy(dst, 
 kstatus_t bh_status_to_kstatus(bh_status_t st) { return (kstatus_t)st; }
 long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info) { (void)frame; (void)info; return 0; }
 kstatus_t vm_map_region(address_space_t *as, const vm_map_request_t *req, uintptr_t *out) { (void)as; (void)req; if (out) *out = 0x7FFF0000; return K_OK; }
+kstatus_t vm_find_free_range(address_space_t *as, size_t len, uintptr_t *out) { (void)as; (void)len; *out = 0x7FFF0000; return K_OK; }
 kstatus_t vm_protect_region(address_space_t *as, uintptr_t addr, size_t len, uint32_t prot) { (void)as; (void)addr; (void)len; (void)prot; return K_OK; }
 kstatus_t vm_unmap_region(address_space_t *as, uintptr_t addr, size_t len) { (void)as; (void)addr; (void)len; return K_OK; }
 static bh_thread_t g_spawned_thread;
@@ -38,6 +40,8 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
 kstatus_t sched_enqueue(bh_thread_t *thread, uint32_t core) { (void)thread; (void)core; return K_OK; }
 void sched_sleep(uint64_t ms) { (void)ms; }
 void sched_wakeup(bh_thread_t *th) { (void)th; }
+void *kmalloc(size_t size) { return malloc(size); }
+void kfree(void *memory) { free(memory); }
 kstatus_t sched_set_thread_pointer(uintptr_t value) { g_test_thread.thread_pointer = value; return K_OK; }
 kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
     (void)bits; (void)ticks;

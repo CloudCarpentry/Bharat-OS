@@ -12,10 +12,18 @@ DESKTOP_SERVICES = ("display_broker", "input_service", "gui_showcase")
 DESKTOP_PROFILES = ("desktop", "mobile")
 
 
-def _starts_desktop(raw_target: dict) -> bool:
+def _is_on(raw_target: dict, name: str) -> bool:
     defs = raw_target.get("build", {}).get("cmake_defs", {})
-    return (raw_target.get("device_profile") in DESKTOP_PROFILES and
-            str(defs.get("BHARAT_BOOT_GUI", "OFF")).upper() in ("ON", "TRUE", "1", "YES"))
+    return str(defs.get(name, "OFF")).upper() in ("ON", "TRUE", "1", "YES")
+
+
+def _starts_desktop(raw_target: dict) -> bool:
+    return raw_target.get("device_profile") in DESKTOP_PROFILES and _is_on(raw_target, "BHARAT_BOOT_GUI")
+
+
+def _runs_linux_program(raw_target: dict) -> bool:
+    """Whether the kernel has the Linux layer for its programs."""
+    return raw_target.get("arch") == "x86_64" and _is_on(raw_target, "BHARAT_ENABLE_COMPAT_LINUX")
 
 
 def resolve_service_graph(target, repo_root: Path):
@@ -31,6 +39,7 @@ def resolve_service_graph(target, repo_root: Path):
     target_services = {}
     device_profile = ""
     starts_desktop = False
+    runs_linux_program = False
     if hasattr(target, "source_metadata") and target.source_metadata:
         target_path = Path(target.source_metadata.get("source_path", ""))
         if target_path.exists():
@@ -39,6 +48,7 @@ def resolve_service_graph(target, repo_root: Path):
                  target_services = raw_target.get("services", {})
                  device_profile = raw_target.get("device_profile", "")
                  starts_desktop = _starts_desktop(raw_target)
+                 runs_linux_program = _runs_linux_program(raw_target)
 
     runtime_model = target.userspace.runtime_model.upper()
 
@@ -73,6 +83,9 @@ def resolve_service_graph(target, repo_root: Path):
     if "namesvc" in included and "vm_test_client" in services:
         included.setdefault("vm_test_client", {"state": included["namesvc"]["state"],
                                                "info": services["vm_test_client"]})
+
+    if runs_linux_program and "linux_hello" in services:
+        included["linux_hello"] = {"state": "required", "info": services["linux_hello"]}
 
     if starts_desktop and "process_manager" in included:
         for name in DESKTOP_SERVICES:

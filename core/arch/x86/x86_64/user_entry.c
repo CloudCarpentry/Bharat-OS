@@ -99,6 +99,22 @@ void arch_enter_user(const arch_user_entry_t *entry) {
         "pushq $0x202\n\t"
         "pushq $" X86_STRINGIFY(X86_USER_CS) "\n\t"
         "pushq %2\n\t"
+        /* The program must not see what the kernel left in the registers. A Linux program
+         * would also call the address in RDX when it ends. */
+        "xorl %%eax, %%eax\n\t"
+        "xorl %%ebx, %%ebx\n\t"
+        "xorl %%ecx, %%ecx\n\t"
+        "xorl %%edx, %%edx\n\t"
+        "xorl %%esi, %%esi\n\t"
+        "xorl %%ebp, %%ebp\n\t"
+        "xorl %%r8d, %%r8d\n\t"
+        "xorl %%r9d, %%r9d\n\t"
+        "xorl %%r10d, %%r10d\n\t"
+        "xorl %%r11d, %%r11d\n\t"
+        "xorl %%r12d, %%r12d\n\t"
+        "xorl %%r13d, %%r13d\n\t"
+        "xorl %%r14d, %%r14d\n\t"
+        "xorl %%r15d, %%r15d\n\t"
         "iretq\n\t"
         :
         : "r"(entry->arg0), "r"(entry->user_sp), "r"(entry->entry_pc)

@@ -28,6 +28,11 @@ Bharat-OS supports ecosystem personalities (Linux, Android, POSIX) to allow runn
 4. **Maturity & Partial Compatibility Reporting**:
    - Any personality feature that is scaffolded or only partially implemented must be explicitly recorded in `interface/contracts/implementation_maturity.json`.
    - Never claim full Linux or Android binary compatibility until proven by end-to-end userland test suites.
+   - A host test of a translated call does not show that a program can run. For Linux the proof is a program built by the normal Linux compiler that runs at boot (`core/services/core/linux_hello`, target `x86_64_desktop_headless_linux`). See `docs/architecture/personalities/linux/running-linux-programs.md`.
+5. **Rules for Translated Calls**:
+   - A call that does nothing must fail with the error that Linux programs expect. Never report success for it, and never return random numbers that can be guessed.
+   - The kernel reaches a personality only through `personality_ops_t` (`prepare_start`, `normalize_syscall_return`, `process_ended`). What is kept for a program is used on its home CPU and freed in `process_ended`.
+   - Errors of the system call gate itself also go through `normalize_syscall_return`, so an unknown Linux call is `ENOSYS`.
 
 ## Verification Checklist
 
