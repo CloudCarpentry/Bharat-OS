@@ -1,4 +1,5 @@
 #include "sched/sched.h"
+#include "arch/thread_pointer.h"
 #include <bharat/cpu_local.h>
 #include "sched/sched_deg.h"
 
@@ -769,6 +770,27 @@ void sched_update_telemetry(bh_thread_t *thread) {
 
 
 
+__attribute__((weak)) bool arch_thread_pointer_load(uintptr_t value) {
+  (void)value;
+  return false;
+}
+
+__attribute__((weak)) uintptr_t arch_thread_pointer_save(uintptr_t loaded) { return loaded; }
+
+kstatus_t sched_set_thread_pointer(uintptr_t value) {
+  bh_thread_t *thread = sched_current_thread();
+  if (!thread) {
+    return K_ERR_BAD_STATE;
+  }
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  bool loaded = arch_thread_pointer_load(value);
+  if (loaded) {
+    thread->thread_pointer = value;
+  }
+  hal_irq_restore(irq_state);
+  return loaded ? K_OK : K_ERR_UNSUPPORTED;
+}
+
 void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_state) {
   if (!next || !sched_core_id_valid(core_id)) {
     hal_irq_restore(irq_state);
@@ -834,6 +856,14 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
 
   cpu_context_t *prev_ctx = current ? (cpu_context_t*)current->cpu_context : NULL;
   cpu_context_t *next_ctx = (cpu_context_t*)next->cpu_context;
+
+  /* Before the switch, because a new thread does not come back here */
+  if (current) {
+    current->thread_pointer = arch_thread_pointer_save(current->thread_pointer);
+  }
+  if (!current || current->thread_pointer != 0U || next->thread_pointer != 0U) {
+    (void)arch_thread_pointer_load(next->thread_pointer);
+  }
 
   if (current) {
     BH_TRACE_SCHED(core_id, BH_SCHED_DIAG_EXT_STATE_SAVE);

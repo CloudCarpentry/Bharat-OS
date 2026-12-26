@@ -989,6 +989,99 @@ static void test_all_threads_end_with_the_program(void) {
   }
 }
 
+/* As thread_wait_finish() does until the switch, which here comes back at once */
+static void fall_asleep(bh_thread_t *thread, thread_wait_kind_t kind, uint64_t key, uint32_t bits,
+                        uint32_t priority) {
+  make_current(thread, priority);
+  thread_wait_begin(kind, key, bits);
+  thread->wait_asleep = true;
+  sched_block();
+  assert(sched_current_thread() != thread && thread->state == THREAD_STATE_BLOCKED);
+}
+
+static void test_waits_of_a_program(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  bh_process_t *program = process_create("waits");
+  bh_process_t *other = process_create("other");
+  bh_thread_t *first = thread_of(program);
+  bh_thread_t *ends = thread_of(program);
+  bh_thread_t *waiting[4];
+  for (uint32_t i = 0; i < 4U; ++i) waiting[i] = thread_of(i < 3U ? program : other);
+  const uint64_t ends_id = ends->thread_id;
+
+  /* The longest wait first, whatever the order of the slots, and only in the same program */
+  fall_asleep(waiting[3], THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 20U);
+  fall_asleep(waiting[2], THREAD_WAIT_WORD, 0x1000U, 1U, 20U);
+  fall_asleep(waiting[0], THREAD_WAIT_WORD, 0x1000U, 2U, 20U);
+  fall_asleep(waiting[1], THREAD_WAIT_WORD, 0x1000U, 1U, 20U);
+  make_current(first, 23U);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1004U, UINT32_MAX, 9U) == 0U);
+  assert(thread_wake(program, THREAD_WAIT_END, 0x1000U, UINT32_MAX, 9U) == 0U);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 0U) == 0U);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, 2U, 9U) == 1U);
+  assert(waiting[0]->state == THREAD_STATE_READY);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, 1U, 1U) == 1U);
+  assert(waiting[2]->state == THREAD_STATE_READY && waiting[1]->state == THREAD_STATE_BLOCKED);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 9U) == 1U);
+  assert(waiting[1]->state == THREAD_STATE_READY);
+  assert(waiting[3]->state == THREAD_STATE_BLOCKED);
+
+  /* It still looks at the word, and sleeps for another reason: not woken, but not missed */
+  make_current(waiting[0], 24U);
+  waiting[0]->wait_asleep = false;
+  thread_wait_begin(THREAD_WAIT_WORD, 0x2000U, UINT32_MAX);
+  sched_block();
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x2000U, UINT32_MAX, 1U) == 1U);
+  assert(waiting[0]->state == THREAD_STATE_BLOCKED);
+  sched_wakeup(waiting[0]);
+  make_current(waiting[0], 25U);
+  assert(thread_wait_finish(THREAD_WAIT_FOREVER) == K_OK);
+  thread_wait_begin(THREAD_WAIT_WORD, 0x2000U, UINT32_MAX);
+  assert(thread_wait_finish(0U) == K_ERR_TIMEOUT);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x2000U, UINT32_MAX, 1U) == 0U);
+
+  /* The end of a thread, but not before its stack is free */
+  waiting[1]->wait_asleep = false;
+  fall_asleep(waiting[1], THREAD_WAIT_END, ends_id, UINT32_MAX, 26U);
+  assert(sched_terminate_tid(ends_id) == K_OK);
+  for (uint32_t i = 0; i < 40U && waiting[1]->wait_kind != THREAD_WAIT_NONE; ++i) tick(0U);
+  assert(waiting[1]->wait_kind == THREAD_WAIT_NONE && !sched_thread_exists(ends_id));
+}
+
+/* The register of each CPU. A program may change it, as on ARM64. */
+static uintptr_t g_thread_pointer[CPUS];
+bool arch_thread_pointer_load(uintptr_t value) {
+  if (value == UINTPTR_MAX) return false;
+  g_thread_pointer[g_cpu] = value;
+  return true;
+}
+uintptr_t arch_thread_pointer_save(uintptr_t loaded) {
+  (void)loaded;
+  return g_thread_pointer[g_cpu];
+}
+
+static void test_thread_pointers(void) {
+  reset();
+  memset(g_thread_pointer, 0, sizeof(g_thread_pointer));
+  bh_process_t *program = process_create("pointers");
+  bh_thread_t *a = thread_of(program);
+  bh_thread_t *b = thread_of(program);
+  bh_thread_t *none = thread_of(program);
+  make_current(a, 20U);
+  assert(sched_set_thread_pointer(0xA0U) == K_OK && g_thread_pointer[0] == 0xA0U);
+  assert(sched_set_thread_pointer(UINTPTR_MAX) == K_ERR_UNSUPPORTED && a->thread_pointer == 0xA0U);
+  make_current(b, 21U);
+  assert(g_thread_pointer[0] == 0U);
+  g_thread_pointer[0] = 0xB0U; /* without the kernel */
+  make_current(none, 22U);
+  assert(g_thread_pointer[0] == 0U);
+  make_current(a, 23U);
+  assert(g_thread_pointer[0] == 0xA0U);
+  make_current(b, 24U);
+  assert(g_thread_pointer[0] == 0xB0U);
+}
+
 static void test_threads_are_limited(void) {
   reset();
   memset(&g_table, 0, sizeof(g_table));
@@ -1165,6 +1258,8 @@ int main(void) {
   test_process_cleanup_is_retried();
   test_started_processes_are_limited();
   test_all_threads_end_with_the_program();
+  test_waits_of_a_program();
+  test_thread_pointers();
   test_threads_are_limited();
   test_affinity_waits_for_a_silent_cpu();
   test_terminate_a_thread_that_was_taken_back();

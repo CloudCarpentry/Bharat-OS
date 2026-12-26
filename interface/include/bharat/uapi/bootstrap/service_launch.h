@@ -51,9 +51,23 @@
  * START_THREAD: arg0 points to a bh_thread_request_t, arg1 to a bh_thread_result_t. The
  * thread runs entry(argument), which must not return, on a stack that the program supplies.
  * HAS_THREAD: succeeds while the thread with the id arg0 | arg1 << 32 exists. When it fails,
- * nobody uses the stack of the thread any more. */
+ * nobody uses the stack of the thread any more.
+ * WAIT_THREAD: waits until HAS_THREAD would fail for the thread arg0 | arg1 << 32.
+ * WAIT_WORD: arg0 points to a bh_wait_request_t. Waits until another thread of the program
+ * wakes the word. Fails with BH_ERR_TRY_AGAIN if it does not have the expected value, and
+ * with BH_ERR_TIMEOUT after so many ticks.
+ * WAKE_WORD: wakes up to arg1 threads that wait for the word at arg0, longest wait first.
+ * SET_THREAD_POINTER: arg0 is what the calling thread finds in the register for its own data:
+ * the FS base on x86_64, TPIDR_EL0 on ARM64, TPIDRURO on ARM32. On RISC-V a thread sets tp
+ * itself, and this fails with BH_ERR_NOT_SUPPORTED. */
 #define BH_PROCESS_OP_START_THREAD 28U
 #define BH_PROCESS_OP_HAS_THREAD 29U
+#define BH_PROCESS_OP_WAIT_THREAD 30U
+#define BH_PROCESS_OP_WAIT_WORD 31U
+#define BH_PROCESS_OP_WAKE_WORD 32U
+#define BH_PROCESS_OP_SET_THREAD_POINTER 33U
+#define BH_WAIT_ABI_VERSION 1U
+#define BH_WAIT_FOREVER 0U
 #define BH_THREAD_ABI_VERSION 1U
 #define BH_THREAD_STACK_ALIGNMENT 16U
 /* OR this into LAUNCH or CREATE_IMAGE to create the program on that CPU instead of the
@@ -98,6 +112,14 @@ typedef struct {
     uint32_t cpus;      /* mask of the CPUs that may run it, or 0 for those of the caller */
     uint32_t priority;  /* or 0 for that of the caller */
 } bh_thread_request_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint64_t address;  /* of a uint32_t in the program */
+    uint32_t expected; /* do not wait if it has another value */
+    uint32_t ticks;    /* the longest time to wait, or BH_WAIT_FOREVER */
+} bh_wait_request_t;
 
 typedef struct {
     uint32_t version;

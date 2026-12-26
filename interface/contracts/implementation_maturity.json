@@ -95,7 +95,7 @@
       "id": "sched.program_threads",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/process/user_thread.c", "core/kernel/src/sched/sched_thread.c", "core/lib/include/thread_user.h"],
-      "evidence": "A program starts more threads in user mode, on any CPU, and all of them end with it (USER_INIT: THREADS_OK, RT_PROGRAMS: THREADS), with MMU, MMU-Lite and MPU. No TLS, futex, join in the kernel or Linux clone. QEMU only."
+      "evidence": "A program starts more threads in user mode, on any CPU, and all of them end with it (USER_INIT: THREADS_OK, RT_PROGRAMS: THREADS), with MMU, MMU-Lite and MPU. They can wait for a word or for the end of a thread, and each has a pointer to its own data. No _Thread_local variables and no Linux clone. QEMU only."
     },
     {
       "id": "mm.demand_paging",

@@ -489,6 +489,13 @@ typedef struct {
     bh_thread_t* tail;
 } wait_queue_t;
 
+typedef enum {
+    THREAD_WAIT_NONE = 0,
+    THREAD_WAIT_WORD, /* key: the address of a word in the program */
+    THREAD_WAIT_END,  /* key: the id of a thread */
+} thread_wait_kind_t;
+#define THREAD_WAIT_FOREVER UINT64_MAX
+
 struct bh_thread {
     uint64_t thread_id;
     uint64_t process_id;
@@ -577,6 +584,14 @@ struct bh_thread {
     uint32_t kernel_cpu;    /* its home, except during a visit or a call that runs anywhere */
     bool visiting;          /* since then it ends only when its kernel work is complete */
     uint64_t last_clock_ns; /* what it last read, so that its clock never goes back */
+    uintptr_t thread_pointer; /* of the program; while the thread runs, the CPU has it */
+
+    /* What it waits for, see thread_wait_begin(). Only its home CPU uses this. */
+    thread_wait_kind_t wait_kind;
+    bool wait_asleep;     /* it may be woken; before that, it may sleep for another reason */
+    uint32_t wait_bits;
+    uint64_t wait_key;
+    uint64_t wait_order;  /* who waits longest is woken first */
 };
 
 #if defined(__cplusplus)
@@ -604,6 +619,7 @@ struct bh_process {
     uint32_t priority_limit; /* highest priority that it may choose for itself */
     bool launching;          /* its launcher still works on it, so nobody may manage it yet */
     bool ending;             /* all its threads are to end, and it gets no new ones */
+    uint64_t waits;          /* waits begun by its threads */
 
     // Ownership and lookup metadata
     uint32_t home_core_id;
@@ -653,6 +669,25 @@ bool process_is_here(const bh_process_t *process, uint64_t process_id);
 /* The next thread of a process at home on this CPU, or NULL. Start with *cursor = 0. The
  * threads of a program have one home, but each may run on another CPU. */
 bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor);
+
+/* Lets a thread wait for another one of the same program. Both are in the kernel on the home
+ * CPU of the program, which does one thing at a time, so no lock is needed:
+ *   thread_wait_begin(), look whether there is still a reason to wait, and then
+ *   thread_wait_finish() or thread_wait_cancel().
+ * Looking may take a while. Who wakes the thread meanwhile is not missed. */
+void thread_wait_begin(thread_wait_kind_t kind, uint64_t key, uint32_t bits);
+void thread_wait_cancel(void);
+/* ticks: the longest time to wait, or THREAD_WAIT_FOREVER. K_OK or K_ERR_TIMEOUT. */
+kstatus_t thread_wait_finish(uint64_t ticks);
+/* Wakes up to max threads of the program that wait for this and share one of the bits, and
+ * returns how many. */
+uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
+                     uint32_t bits, uint32_t max);
+
+/* Sets the calling thread's pointer to its own data, which the program finds in a register.
+ * K_ERR_UNSUPPORTED if programs set the register themselves, as on RISC-V. */
+kstatus_t sched_set_thread_pointer(uintptr_t value);
+
 /* Ends all threads of a program except the caller, which has to end itself if it is one of
  * them. Call it on the home CPU of the program. Threads that run elsewhere end a little
  * later, and process_destroy() is refused until then. On failure the home CPU tries again. */

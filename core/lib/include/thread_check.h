@@ -33,6 +33,7 @@ typedef struct {
     uint32_t index;
     uint32_t failed; /* the step, or 0 */
     uint64_t id;
+    bh_thread_block_t block;
 } bh_thread_worker_t;
 
 typedef struct bh_thread_state {
@@ -45,6 +46,10 @@ typedef struct bh_thread_state {
     uint32_t written;
     uint32_t counter;
     uint32_t fault;
+    bh_thread_lock_t lock;
+    uint32_t locked;   /* counted without atomics, under the lock */
+    uint32_t never;    /* nobody wakes it */
+    uint32_t go;
     uint32_t *late; /* memory that did not exist when the threads started */
     bh_thread_worker_t workers[BH_THREADS + 1U];
 } bh_thread_state_t;
@@ -83,6 +88,13 @@ static inline uint32_t bh_thread_use_kernel(bh_thread_state_t *state, uint32_t i
                 ipc_endpoint_close(endpoint.send) != 0) return 4;
         }
         (void)__atomic_add_fetch(&state->calls, 1U, __ATOMIC_RELAXED);
+        bh_thread_lock(state->process_cap, &state->lock);
+        const uint32_t locked = *(volatile uint32_t *)&state->locked;
+        /* The others now have to wait */
+        if (call % 4U == 0U) bh_share_sleep();
+        *(volatile uint32_t *)&state->locked = locked + 1U;
+        bh_thread_unlock(state->process_cap, &state->lock);
+        if (bh_thread_data() != &state->workers[index]) return 8;
         for (uint32_t i = 0; i < 16U; ++i) {
             if (((volatile uint32_t *)on_stack)[i] != bh_thread_word(index) + i) return 5;
         }
@@ -102,6 +114,9 @@ static inline uint32_t bh_thread_work(bh_thread_state_t *state, uint32_t index) 
                              &none) != 0) return 6;
     (void)__atomic_add_fetch(&state->received, message, __ATOMIC_RELEASE);
 
+    /* Sleeps until the main thread has the address */
+    while (__atomic_load_n(&state->go, __ATOMIC_ACQUIRE) == 0U && index == 0U)
+        (void)bh_thread_wait(state->process_cap, &state->go, 0U, BH_WAIT_FOREVER);
     /* Without a system call, so the thread stays on its CPU while the memory appears */
     uint32_t *late;
     do {
@@ -116,10 +131,13 @@ static inline uint32_t bh_thread_work(bh_thread_state_t *state, uint32_t index) 
 
 static __attribute__((unused)) void bh_thread_worker(void *argument) {
     bh_thread_worker_t *self = argument;
-    self->failed = bh_thread_work(self->state, self->index);
+    self->failed = bh_thread_set_data(self->state->process_cap, &self->block, self) != 0
+                       ? 9U
+                       : bh_thread_work(self->state, self->index);
 }
 
-/* One waits, one computes and one may fault, until the program ends */
+/* One waits for a message, one computes and may fault, and one waits for a word that nobody
+ * wakes, until the program ends */
 static __attribute__((unused)) void bh_thread_last_worker(void *argument) {
     const bh_thread_worker_t *self = argument;
     bh_thread_state_t *state = self->state;
@@ -130,6 +148,8 @@ static __attribute__((unused)) void bh_thread_last_worker(void *argument) {
         if (self->index == 0U)
             (void)ipc_endpoint_receive(state->receive, &message, sizeof(message), &length,
                                        BH_SHARE_TICKS, 0);
+        if (self->index == 2U)
+            (void)bh_thread_wait(state->process_cap, &state->never, 0U, BH_WAIT_FOREVER);
         (void)__atomic_add_fetch(&state->counter, 1U, __ATOMIC_RELAXED);
         if (self->index == 1U && __atomic_load_n(&state->fault, __ATOMIC_ACQUIRE) != 0U)
             *(volatile uint32_t *)state->late = 1U; /* no longer mapped */
@@ -207,6 +227,7 @@ static inline int32_t bh_thread_round(bh_thread_state_t *state, uint64_t online,
     const uint32_t me = state->process_cap;
     bh_private_memory_t late = {0};
     state->calls = state->waiting = state->received = state->written = 0U;
+    state->locked = state->go = 0U;
     state->late = 0;
     for (uint32_t i = 0; i < BH_THREADS; ++i) {
         if (bh_thread_start_worker(state, i, bh_thread_worker, online, home) != 0) return 111;
@@ -215,7 +236,8 @@ static inline int32_t bh_thread_round(bh_thread_state_t *state, uint64_t online,
     if (bh_thread_start_worker(state, BH_THREADS, bh_thread_worker, online, home) == 0) return 113;
 
     if (!bh_thread_reaches(&state->waiting, BH_THREADS)) return 114;
-    if (state->calls != BH_THREADS * BH_THREAD_CALLS) return 115;
+    if (state->calls != BH_THREADS * BH_THREAD_CALLS || state->locked != state->calls ||
+        state->lock.state != 0U) return 115;
     uint32_t sum = 0;
     for (uint32_t i = 1; i <= BH_THREADS; ++i) {
         const uint32_t message = 1U << (4U * i);
@@ -228,12 +250,12 @@ static inline int32_t bh_thread_round(bh_thread_state_t *state, uint64_t online,
     if (bh_private_reserve(me, BH_THREAD_LATE_ADDRESS, BH_THREAD_LENGTH, BH_SHARE_RW, &late) != 0)
         return 118;
     __atomic_store_n(&state->late, (uint32_t *)late.address, __ATOMIC_RELEASE);
+    __atomic_store_n(&state->go, 1U, __ATOMIC_RELEASE);
+    if (bh_thread_wake(me, &state->go, UINT32_MAX) != 0) return 119;
     if (!bh_thread_reaches(&state->written, BH_THREADS)) return 119;
     for (uint32_t i = 0; i < BH_THREADS; ++i) {
-        for (uint32_t tick = 0; !bh_thread_has_ended(me, state->workers[i].id); ++tick) {
-            if (tick == BH_SHARE_TICKS) return 120;
-            bh_share_sleep();
-        }
+        if (bh_thread_join(me, state->workers[i].id) != 0 ||
+            !bh_thread_has_ended(me, state->workers[i].id)) return 120;
         if (state->workers[i].failed != 0U) return 130 + (int32_t)state->workers[i].failed;
         if (state->late[i] != bh_thread_word(i)) return 121;
     }
@@ -264,6 +286,13 @@ static inline int32_t bh_thread_run_child(const bh_share_child_t *self, uint64_t
     state->process_cap = me;
     if (ipc_endpoint_create(&state->send, &state->receive) != 0) return 105;
     if (!bh_thread_bad_starts_fail(me, state)) return 106;
+    /* A wait ends without being woken only for these reasons */
+    if (bh_thread_wait(me, &state->never, 1U, BH_WAIT_FOREVER) != BH_ERR_TRY_AGAIN ||
+        bh_thread_wait(me, &state->never, 0U, 2U) != BH_ERR_TIMEOUT ||
+        bh_thread_wait(me, (const uint32_t *)((uintptr_t)&state->never + 1U), 0U, 2U) == 0 ||
+        bh_thread_wait(me, (const uint32_t *)0x1000U, 0U, 2U) == 0) return 109;
+    bh_thread_block_t block;
+    if (bh_thread_set_data(me, &block, state) != 0 || bh_thread_data() != state) return 110;
 
     for (uint32_t round = 0; round < BH_THREAD_ROUNDS; ++round) {
         const int32_t step = bh_thread_round(state, online, home);
@@ -278,6 +307,7 @@ static inline int32_t bh_thread_run_child(const bh_share_child_t *self, uint64_t
         if (bh_thread_start_worker(state, i, bh_thread_last_worker, online, home) != 0) return 124;
     }
     if (!bh_thread_reaches(&state->waiting, BH_THREADS)) return 125;
+    if (bh_thread_data() != state) return 110; /* the others have their own */
     if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, BH_THREAD_MSG_ENDING)) return 126;
     if (end != BH_THREAD_MSG_FAULT) return 0;
     __atomic_store_n(&state->fault, 1U, __ATOMIC_RELEASE);

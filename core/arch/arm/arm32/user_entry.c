@@ -2,6 +2,7 @@
 #include "kernel/status.h"
 #include "mm/prot_domain.h"
 #include "panic.h"
+#include "arch/thread_pointer.h"
 
 kstatus_t arch_user_entry_prepare(
     arch_user_entry_t *out,
@@ -62,3 +63,11 @@ void arch_enter_user(const arch_user_entry_t *entry) {
 
     __builtin_unreachable();
 }
+
+/* A program reads TPIDRURO, which only the kernel can write. */
+bool arch_thread_pointer_load(uintptr_t value) {
+    __asm__ volatile("mcr p15, 0, %0, c13, c0, 3" : : "r"(value));
+    return true;
+}
+
+uintptr_t arch_thread_pointer_save(uintptr_t loaded) { return loaded; }

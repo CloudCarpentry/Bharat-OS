@@ -591,18 +591,12 @@ static bh_operation_result_t linux_sys_arch_prctl(bh_syscall_ctx_t *ctx) {
 
     switch (code) {
         case ARCH_SET_FS:
-            if (st) st->fs_base = addr;
-#if defined(__x86_64__) && !defined(BHARAT_HOST_TEST)
-            {
-                uint32_t low = (uint32_t)addr;
-                uint32_t high = (uint32_t)(addr >> 32);
-                __asm__ volatile("wrmsr" : : "a"(low), "d"(high), "c"(0xc0000100));
-            }
-#endif
+            /* Refuses an address that the CPU would fault on */
+            if (sched_set_thread_pointer(addr) != K_OK) return bh_op_result_value(-LINUX_EPERM);
             return bh_op_result_value(0);
 
         case ARCH_GET_FS: {
-            uint64_t val = st ? st->fs_base : 0;
+            uint64_t val = sched_current_thread()->thread_pointer;
             bh_status_t s = bh_copy_to_user((void *)addr, &val, sizeof(val));
             if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
             return bh_op_result_value(0);

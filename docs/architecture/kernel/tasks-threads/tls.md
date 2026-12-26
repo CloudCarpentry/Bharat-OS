@@ -8,11 +8,14 @@ tags:
   - architecture
   - kernel
 see_also:
+  - program-threads.md
   - README.md
 ---
 # Thread Local Storage (TLS)
 
 ## Overview
+What is implemented today is in [Several Threads in One Program](program-threads.md#data-of-its-own): each thread has the register, but nothing sets up `_Thread_local` variables yet.
+
 In multithreaded environments, threads within the same task share an Address Space (ASpace). Thread-Local Storage (TLS) provides a mechanism for each thread to have its own private instance of a variable. This is critical for `errno`, `pthread_self()`, and per-thread memory allocators.
 
 ## The Architecture

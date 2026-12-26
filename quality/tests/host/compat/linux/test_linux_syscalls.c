@@ -38,6 +38,16 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
 kstatus_t sched_enqueue(bh_thread_t *thread, uint32_t core) { (void)thread; (void)core; return K_OK; }
 void sched_sleep(uint64_t ms) { (void)ms; }
 void sched_wakeup(bh_thread_t *th) { (void)th; }
+kstatus_t sched_set_thread_pointer(uintptr_t value) { g_test_thread.thread_pointer = value; return K_OK; }
+kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
+    (void)bits; (void)ticks;
+    return *(const uint32_t *)address == expected ? K_ERR_TIMEOUT : K_ERR_AGAIN;
+}
+uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
+                     uint32_t bits, uint32_t max) {
+    (void)process; (void)kind; (void)key; (void)bits; (void)max;
+    return 0U;
+}
 void sched_block(void) {}
 void bh_thread_yield(void) {}
 void arch_cpu_relax(void) {}

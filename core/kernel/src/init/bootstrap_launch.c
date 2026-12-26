@@ -580,6 +580,23 @@ static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *a
     return status;
 }
 
+static kstatus_t invoke_own_threads(bh_process_t *self, uint32_t opcode, uintptr_t arg0,
+                                    uintptr_t arg1) {
+    const uint64_t thread_id = (uint32_t)arg0 | (uint64_t)(uint32_t)arg1 << 32;
+    switch (opcode) {
+    case BH_PROCESS_OP_START_THREAD: return user_thread_start(self, arg0, arg1);
+    case BH_PROCESS_OP_HAS_THREAD: return user_thread_exists(self, thread_id);
+    case BH_PROCESS_OP_WAIT_THREAD: return user_thread_wait_for_end(self, thread_id);
+    case BH_PROCESS_OP_WAIT_WORD: return user_thread_wait_word(arg0);
+    case BH_PROCESS_OP_WAKE_WORD:
+        if (arg0 % sizeof(uint32_t) != 0U) return K_ERR_INVALID_ARG;
+        (void)thread_wake(self, THREAD_WAIT_WORD, arg0, UINT32_MAX, (uint32_t)arg1);
+        return K_OK;
+    case BH_PROCESS_OP_SET_THREAD_POINTER: return sched_set_thread_pointer(arg0);
+    default: return K_ERR_INVALID_ARG;
+    }
+}
+
 /* Except for programs on other CPUs, all objects are owned by the calling core. No kernel service graph or READY
  * state is maintained: readiness travels on child-specific userspace IPC. */
 int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg1) {
@@ -628,12 +645,10 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         return bh_memory_object_create(parent_table, arg0, arg1);
     }
     if (dispatch_cap.type == CAP_TYPE_PROCESS &&
-        (opcode == BH_PROCESS_OP_START_THREAD || opcode == BH_PROCESS_OP_HAS_THREAD)) {
+        opcode >= BH_PROCESS_OP_START_THREAD && opcode <= BH_PROCESS_OP_SET_THREAD_POINTER) {
         if (dispatch_cap.object_ref != (uint64_t)(uintptr_t)parent) return K_ERR_CAP_OWNERSHIP;
         if ((dispatch_cap.rights & CAP_RIGHT_RESOURCE_ALLOC) == 0U) return K_ERR_CAP_DENIED;
-        return opcode == BH_PROCESS_OP_START_THREAD
-                   ? user_thread_start(parent, arg0, arg1)
-                   : user_thread_exists(parent, (uint32_t)arg0 | (uint64_t)(uint32_t)arg1 << 32);
+        return invoke_own_threads(parent, opcode, arg0, arg1);
     }
     if (dispatch_cap.type == CAP_TYPE_PROCESS) {
         if ((opcode >= BH_VM_OP_PROCESS_MAP && opcode <= BH_VM_OP_PROCESS_QUERY) ||

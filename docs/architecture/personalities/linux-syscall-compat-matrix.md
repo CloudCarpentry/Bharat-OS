@@ -45,7 +45,7 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | `epoll_create` / `epoll_create1` | 213 / 291 | `BH_SYS_CLASS_IO` | Epoll Demuxer | Creates epoll instance with wait list table |
 | `epoll_ctl` / `epoll_wait` / `pwait` | 233 / 232 / 281 | `BH_SYS_CLASS_IO` | Epoll Demuxer | Registers descriptors (ADD/MOD/DEL), queries multi-source readiness |
 | `timerfd_create` / `settime` / `gettime` | 283 / 286 / 287 | `BH_SYS_CLASS_IO` | HAL Monotonic Timer | Armed periodic/one-shot timer expiration tick accumulator |
-| `futex` | 202 | `BH_SYS_CLASS_IPC` | Futex Buckets | User-space fast-path wait/wake synchronizer buckets |
+| `futex` | 202 | `BH_SYS_CLASS_IPC` | Waits of the scheduler | Wait and wake, also with a bit set, between the threads of one program |
 
 ## Contract
 - Linux personality uses `normalize_syscall_return` to map `kstatus_t` to `-errno`.

@@ -55,4 +55,79 @@ static inline bool bh_thread_has_ended(uint32_t process_cap, uint64_t thread_id)
            BH_ERR_NOT_FOUND;
 }
 
+/* Waits until bh_thread_has_ended() */
+static inline long bh_thread_join(uint32_t process_cap, uint64_t thread_id) {
+    return bh_shared_invoke(process_cap, BH_PROCESS_OP_WAIT_THREAD,
+                            (const void *)(uintptr_t)(uint32_t)thread_id,
+                            (void *)(uintptr_t)(uint32_t)(thread_id >> 32));
+}
+
+/* Sleeps until another thread wakes the word. Returns 0, BH_ERR_TRY_AGAIN if it does not
+ * have the expected value, or BH_ERR_TIMEOUT after so many ticks, 0 for never. Look at the
+ * word again after any of them. */
+static inline long bh_thread_wait(uint32_t process_cap, const uint32_t *word, uint32_t expected,
+                                  uint32_t ticks) {
+    const bh_wait_request_t request = {.version = BH_WAIT_ABI_VERSION,
+        .struct_size = sizeof(request), .address = (uintptr_t)word, .expected = expected,
+        .ticks = ticks};
+    return bh_shared_invoke(process_cap, BH_PROCESS_OP_WAIT_WORD, &request, 0);
+}
+
+/* Change the word first */
+static inline long bh_thread_wake(uint32_t process_cap, const uint32_t *word, uint32_t threads) {
+    return bh_shared_invoke(process_cap, BH_PROCESS_OP_WAKE_WORD, word, (void *)(uintptr_t)threads);
+}
+
+/* A lock that needs the kernel only if a thread has to wait. Starts as {0}. */
+typedef struct {
+    uint32_t state; /* 0: free, 1: taken, 2: taken, and others may wait */
+} bh_thread_lock_t;
+
+static inline void bh_thread_lock(uint32_t process_cap, bh_thread_lock_t *lock) {
+    uint32_t is_free = 0U;
+    if (__atomic_compare_exchange_n(&lock->state, &is_free, 1U, false, __ATOMIC_ACQUIRE,
+                                    __ATOMIC_RELAXED)) return;
+    while (__atomic_exchange_n(&lock->state, 2U, __ATOMIC_ACQUIRE) != 0U)
+        (void)bh_thread_wait(process_cap, &lock->state, 2U, BH_WAIT_FOREVER);
+}
+
+static inline void bh_thread_unlock(uint32_t process_cap, bh_thread_lock_t *lock) {
+    if (__atomic_exchange_n(&lock->state, 0U, __ATOMIC_RELEASE) == 2U)
+        (void)bh_thread_wake(process_cap, &lock->state, 1U);
+}
+
+/* Data of its own for each thread. Every thread sets it for itself before it reads it, and
+ * keeps the block for as long as it reads it. */
+typedef struct bh_thread_block {
+    struct bh_thread_block *self; /* x86_64 reads the block only through this */
+    void *data;
+} bh_thread_block_t;
+
+static inline long bh_thread_set_data(uint32_t process_cap, bh_thread_block_t *block, void *data) {
+    *block = (bh_thread_block_t){.self = block, .data = data};
+#if defined(__riscv)
+    (void)process_cap;
+    __asm__ volatile("mv tp, %0" : : "r"(block) : "memory");
+    return 0;
+#else
+    return bh_shared_invoke(process_cap, BH_PROCESS_OP_SET_THREAD_POINTER, block, 0);
+#endif
+}
+
+static inline void *bh_thread_data(void) {
+    const bh_thread_block_t *block = 0;
+#if defined(__riscv)
+    __asm__ volatile("mv %0, tp" : "=r"(block));
+#elif defined(__x86_64__)
+    __asm__ volatile("movq %%fs:0, %0" : "=r"(block));
+#elif defined(__aarch64__)
+    __asm__ volatile("mrs %0, tpidr_el0" : "=r"(block));
+#elif defined(__arm__)
+    __asm__ volatile("mrc p15, 0, %0, c13, c0, 3" : "=r"(block));
+#else
+#error "bh_thread_data() needs the register of this architecture"
+#endif
+    return block->data;
+}
+
 #endif

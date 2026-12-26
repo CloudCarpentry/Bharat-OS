@@ -3,6 +3,7 @@
 #include "mm/prot_domain.h"
 #include "panic.h"
 #include "console/console_core.h"
+#include "arch/thread_pointer.h"
 
 kstatus_t arch_user_entry_prepare(
     arch_user_entry_t *out,
@@ -79,4 +80,17 @@ void arch_enter_user(const arch_user_entry_t *entry) {
         : "x0", "memory"
     );
     __builtin_unreachable();
+}
+
+bool arch_thread_pointer_load(uintptr_t value) {
+    __asm__ volatile("msr tpidr_el0, %0" : : "r"(value));
+    return true;
+}
+
+/* A program can write it without the kernel */
+uintptr_t arch_thread_pointer_save(uintptr_t loaded) {
+    (void)loaded;
+    uintptr_t value;
+    __asm__ volatile("mrs %0, tpidr_el0" : "=r"(value));
+    return value;
 }

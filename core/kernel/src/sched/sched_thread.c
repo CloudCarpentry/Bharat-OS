@@ -219,6 +219,8 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   }
 
   // Final slot reclamation
+  const bh_process_t *process = thread->process;
+  const uint64_t thread_id = thread->thread_id;
   spin_lock(&rq->lock);
   slot->in_use = 0U;
   slot->reap_pending = 0U;
@@ -229,6 +231,11 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
     rq->free_thread_head = idx;
   }
   spin_unlock(&rq->lock);
+
+  if (process) {
+    /* Whoever waits for its end may now use its stack */
+    (void)thread_wake(process, THREAD_WAIT_END, thread_id, UINT32_MAX, UINT32_MAX);
+  }
 
   hal_irq_restore(irq_state);
   return K_OK;

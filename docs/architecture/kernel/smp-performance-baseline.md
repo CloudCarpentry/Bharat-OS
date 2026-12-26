@@ -180,6 +180,30 @@ With several computing programs on one CPU, a woken thread still queues behind t
 
 A share now checks first whether the table is full, which costs 0.1 to 0.3 µs on the 64-bit targets. The other operations differ no more than two runs of one version do.
 
+## Compared With Linux
+
+Linux 6.8 (Ubuntu 24.04, `mitigations=off`) and Bharat-OS on x86_64 with four CPUs, in the same emulator on the same host. Nothing here is hardware performance. It shows how much each kernel does for an operation.
+
+| Operation | Linux | Bharat-OS |
+|---|---:|---:|
+| Simple system call | 0.7 µs | 3.3 µs |
+| Message there and back, same CPU (a pipe in Linux, IPC here) | 31 µs | 190 µs |
+| The same between two CPUs | 142 to 154 µs | 600 µs |
+| Move a thread to another CPU and back | 205 µs | 505 µs |
+| System call that needs a capability, away from home | 0.7 µs, on any CPU | 566 to 619 µs |
+| Emulator CPU time while the system is idle, of one host CPU | 0.3 % | 22.5 % |
+
+A pipe and IPC with capabilities do not do the same work, so that comparison is rough. The thread move is measured in a program on Linux and in the kernel here. An idle Linux system took about 7 interrupts per second in total. Here every CPU takes 1,000 timer ticks per second, also when it has nothing to do.
+
+The two last rows are the largest gaps and come first: a CPU that is idle should stop its tick, and a call away from home should not move the thread twice.
+
+```bash
+python3 tools/bench/run_linux_compare.py --kernel vmlinuz              # Linux
+python3 tools/bench/run_linux_compare.py --idle-of <build directory>   # Bharat-OS, idle
+```
+
+Android, Windows and games have not been compared. That needs real hardware and a graphics driver.
+
 ## What Is Expensive, and Why
 
 This section explains the baseline.
