@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "bharat/ui/image.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -41,6 +43,8 @@ typedef struct {
     bharat_ui_page_id_t page;
     uint8_t progress_percent;
     bool safe_mode;
+    const char *status;        /* one line of text, or NULL */
+    const bh_ui_image_t *logo; /* BH_UI_IMAGE_MONO1, or NULL; for screens that are too small for the card */
 } bharat_tiny_ui_state_t;
 
 void bharat_tiny_ui_init(bharat_tiny_ui_state_t *state, bool safe_mode);
@@ -50,6 +54,8 @@ void bharat_tiny_ui_render(const bharat_tiny_fb_t *fb, const bharat_tiny_ui_stat
 void bharat_tiny_ui_draw_rect(const bharat_tiny_fb_t *fb, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color);
 void bharat_tiny_ui_draw_rect_outline(const bharat_tiny_fb_t *fb, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color);
 void bharat_tiny_ui_draw_char_scaled(const bharat_tiny_fb_t *fb, uint32_t x, uint32_t y, char c, uint32_t fg, uint32_t bg, uint32_t scale);
+/* Draws the ink of a BH_UI_IMAGE_MONO1 picture. Other formats are ignored. */
+void bharat_tiny_ui_draw_shape(const bharat_tiny_fb_t *fb, uint32_t x, uint32_t y, const bh_ui_image_t *image, uint32_t color);
 void bharat_tiny_ui_draw_text(const bharat_tiny_fb_t *fb, uint32_t x, uint32_t y, const char *str, uint32_t fg, uint32_t bg, uint32_t scale);
 
 #ifdef __cplusplus

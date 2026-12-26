@@ -77,7 +77,35 @@ static void test_custom_theme_invalid(void) {
     printf("test_custom_theme_invalid PASSED\n");
 }
 
+static void test_built_in_themes(void) {
+    for (int i = 0; i < BH_THEME_COUNT; ++i) {
+        const bh_ui_theme_t *theme = bh_theme_get((bh_theme_id_t)i);
+        assert(theme != NULL && theme->brand_name != NULL);
+        assert(bh_theme_select((bh_theme_id_t)i) == 0);
+        assert(bh_theme_selected() == (bh_theme_id_t)i);
+        assert(bh_theme_get_active()->bg_color_rgb == theme->bg_color_rgb);
+        assert(theme->text_color_rgb != theme->bg_color_rgb);
+        assert(theme->on_primary_color_rgb != theme->primary_color_rgb);
+    }
+    assert(bh_theme_get(BH_THEME_LIGHT)->bg_color_rgb != bh_theme_get(BH_THEME_DARK)->bg_color_rgb);
+
+    /* An unknown theme changes nothing. */
+    assert(bh_theme_select(BH_THEME_COUNT) == -1);
+    assert(bh_theme_select((bh_theme_id_t)-1) == -1);
+    assert(bh_theme_get(BH_THEME_COUNT) == NULL);
+    assert(bh_theme_selected() == BH_THEME_MONOCHROME);
+
+    bh_ui_theme_t own = *bh_theme_get(BH_THEME_DARK);
+    own.brand_name = "Own";
+    assert(bh_theme_set_custom(&own) == 0);
+    assert(bh_theme_selected() == BH_THEME_COUNT);
+    bh_theme_reset_default();
+    assert(bh_theme_selected() == BH_THEME_DARK);
+    printf("test_built_in_themes PASSED\n");
+}
+
 int main(void) {
+    test_built_in_themes();
     test_default_theme();
     test_custom_theme_valid();
     test_custom_theme_invalid();
