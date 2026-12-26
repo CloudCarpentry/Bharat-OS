@@ -52,7 +52,7 @@ static void test_keystore_fails_closed_by_default(void) {
 
     const uint8_t uuid[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
     keystore_key_cap_t cap = {
-        .cap_handle = 1001,
+        .cap_handle = 0xCAFE0001U,
         .allowed_op = 3,
         .caller_id = 7,
         .revoked = false,
@@ -85,19 +85,19 @@ static void test_keystore_fails_closed_by_default(void) {
     memset(resp.tag, 0xEE, sizeof(resp.tag));
 
     /* Outside BHARAT_ALLOW_INSECURE_TEST_KEYSTORE, seal & open MUST fail closed */
-    assert(keystore_aead_seal(1001, &req, &resp) == KEYSTORE_STATUS_ERR_INVALID);
+    assert(keystore_aead_seal(0xCAFE0001U, &req, &resp) == KEYSTORE_STATUS_ERR_INVALID);
     assert(resp.ciphertext_len == 0);
     for (size_t i = 0; i < sizeof(resp.tag); ++i) {
         assert(resp.tag[i] == 0);
     }
 
-    assert(keystore_aead_open(1001, &req, &resp) == KEYSTORE_STATUS_ERR_INVALID);
+    assert(keystore_aead_open(0xCAFE0001U, &req, &resp) == KEYSTORE_STATUS_ERR_INVALID);
     assert(resp.ciphertext_len == 0);
 
     /* Revoked capability is rejected before crypto backend */
-    test_keystore_revoke_cap(1001);
-    assert(keystore_aead_seal(1001, &req, &resp) == KEYSTORE_STATUS_ERR_REVOKED);
-    assert(keystore_aead_open(1001, &req, &resp) == KEYSTORE_STATUS_ERR_REVOKED);
+    test_keystore_revoke_cap(0xCAFE0001U);
+    assert(keystore_aead_seal(0xCAFE0001U, &req, &resp) == KEYSTORE_STATUS_ERR_REVOKED);
+    assert(keystore_aead_open(0xCAFE0001U, &req, &resp) == KEYSTORE_STATUS_ERR_REVOKED);
 
     /* Unknown capability is rejected */
     assert(keystore_aead_seal(9999, &req, &resp) == KEYSTORE_STATUS_ERR_CAPABILITY);
@@ -105,14 +105,14 @@ static void test_keystore_fails_closed_by_default(void) {
     /* Short AAD when UUID binding is active is rejected */
     test_keystore_register_cap(&cap);
     req.aad_len = 4;
-    assert(keystore_aead_seal(1001, &req, &resp) == KEYSTORE_STATUS_ERR_CAPABILITY);
+    assert(keystore_aead_seal(0xCAFE0001U, &req, &resp) == KEYSTORE_STATUS_ERR_CAPABILITY);
 
     /* NULL and oversized inputs are rejected */
-    assert(keystore_aead_seal(1001, NULL, &resp) == KEYSTORE_STATUS_ERR_PARAMETER);
-    assert(keystore_aead_seal(1001, &req, NULL) == KEYSTORE_STATUS_ERR_PARAMETER);
+    assert(keystore_aead_seal(0xCAFE0001U, NULL, &resp) == KEYSTORE_STATUS_ERR_PARAMETER);
+    assert(keystore_aead_seal(0xCAFE0001U, &req, NULL) == KEYSTORE_STATUS_ERR_PARAMETER);
     req.aad_len = (uint32_t)sizeof(aad);
     req.plaintext_len = 2048;
-    assert(keystore_aead_seal(1001, &req, &resp) == KEYSTORE_STATUS_ERR_PARAMETER);
+    assert(keystore_aead_seal(0xCAFE0001U, &req, &resp) == KEYSTORE_STATUS_ERR_PARAMETER);
 
     printf("PASS: test_keystore_fails_closed_by_default\n");
 }
