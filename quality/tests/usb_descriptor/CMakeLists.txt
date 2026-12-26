@@ -54,5 +54,12 @@ function(bh_add_usb_test name source)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
+find_package(Threads)
+
 bh_add_usb_test(test_usb_device test_usb_device.c)
 bh_add_usb_test(test_usb_config test_usb_config.c)
+bh_add_usb_test(test_usb_endpoint test_usb_endpoint.c)
+if(Threads_FOUND)
+    target_link_libraries(test_usb_endpoint PRIVATE Threads::Threads)
+    target_compile_definitions(test_usb_endpoint PRIVATE BH_USB_HAVE_PTHREADS=1)
+endif()

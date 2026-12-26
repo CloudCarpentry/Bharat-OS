@@ -8,6 +8,7 @@ cmake_minimum_required(VERSION 3.20)
 if(NOT TARGET bh_usb_descriptor)
     add_library(bh_usb_descriptor STATIC
         usb_descriptor.c
+        usb_descriptor_iterator.c
     )
     target_include_directories(bh_usb_descriptor PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_features(bh_usb_descriptor PUBLIC c_std_11)

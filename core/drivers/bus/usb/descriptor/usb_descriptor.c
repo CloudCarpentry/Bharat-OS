@@ -224,3 +224,168 @@ bh_usb_desc_status_t bh_usb_parse_config_desc(const uint8_t *buf, size_t len,
     *out = cfg;
     return BH_USB_DESC_OK;
 }
+
+bh_usb_desc_status_t bh_usb_parse_interface_desc(const uint8_t *buf, size_t len,
+                                                 bh_usb_interface_desc_t *out)
+{
+    bh_usb_desc_status_t status;
+    bh_usb_interface_desc_t intf;
+
+    if (out == NULL) {
+        return BH_USB_DESC_ERR_INVALID_ARGUMENT;
+    }
+    status = validate_fixed_descriptor(buf, len, BH_USB_DESC_TYPE_INTERFACE,
+                                       BH_USB_DESC_INTERFACE_SIZE);
+    if (status != BH_USB_DESC_OK) {
+        return status;
+    }
+
+    intf.bLength = buf[0];
+    intf.bDescriptorType = buf[1];
+    intf.bInterfaceNumber = buf[2];
+    intf.bAlternateSetting = buf[3];
+    intf.bNumEndpoints = buf[4];
+    intf.bInterfaceClass = buf[5];
+    intf.bInterfaceSubClass = buf[6];
+    intf.bInterfaceProtocol = buf[7];
+    intf.iInterface = buf[8];
+
+    if (intf.bNumEndpoints > BH_USB_DESC_MAX_ENDPOINTS_PER_SETTING) {
+        return BH_USB_DESC_ERR_LIMIT_EXCEEDED;
+    }
+
+    *out = intf;
+    return BH_USB_DESC_OK;
+}
+
+bh_usb_desc_status_t bh_usb_parse_endpoint_desc(const uint8_t *buf, size_t len,
+                                                bh_usb_endpoint_desc_t *out)
+{
+    bh_usb_desc_status_t status;
+    bh_usb_endpoint_desc_t ep;
+    uint8_t transfer_type;
+    uint16_t max_packet_raw;
+    uint16_t base_size;
+
+    if (out == NULL) {
+        return BH_USB_DESC_ERR_INVALID_ARGUMENT;
+    }
+    status = validate_fixed_descriptor(buf, len, BH_USB_DESC_TYPE_ENDPOINT,
+                                       BH_USB_DESC_ENDPOINT_SIZE);
+    if (status != BH_USB_DESC_OK) {
+        return status;
+    }
+
+    ep.bLength = buf[0];
+    ep.bDescriptorType = buf[1];
+    ep.bEndpointAddress = buf[2];
+    ep.bmAttributes = buf[3];
+    ep.wMaxPacketSize = bh_usb_desc_read_le16(buf + 4);
+    ep.bInterval = buf[6];
+
+    /* USB 2.0 Table 9-13: endpoint address bits 6..4 are reserved. */
+    if ((ep.bEndpointAddress & 0x70u) != 0u) {
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+    ep.endpoint_number = ep.bEndpointAddress & BH_USB_ENDPOINT_NUMBER_MASK;
+    if (ep.endpoint_number == 0u) {
+        /* Endpoint 0 is not described by an endpoint descriptor. */
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+    ep.is_in = (ep.bEndpointAddress & BH_USB_ENDPOINT_DIR_IN) != 0u;
+
+    if ((ep.bmAttributes & BH_USB_EP_ATTR_RESERVED_MASK) != 0u) {
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+    transfer_type = (uint8_t)(ep.bmAttributes & 0x03u);
+    ep.transfer_type = (bh_usb_transfer_type_t)transfer_type;
+    ep.sync_type = 0u;
+    ep.usage_type = 0u;
+
+    if (ep.transfer_type == BH_USB_TRANSFER_CONTROL) {
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+    if (ep.transfer_type == BH_USB_TRANSFER_ISOCHRONOUS) {
+        ep.sync_type = (uint8_t)((ep.bmAttributes & BH_USB_ISO_SYNC_TYPE_MASK) >>
+                                 BH_USB_ISO_SYNC_TYPE_SHIFT);
+        ep.usage_type = (uint8_t)((ep.bmAttributes & BH_USB_ISO_USAGE_TYPE_MASK) >>
+                                  BH_USB_ISO_USAGE_TYPE_SHIFT);
+        if (ep.sync_type == 0x03u || ep.usage_type == 0x03u) {
+            return BH_USB_DESC_ERR_INVALID_FIELD;
+        }
+    } else if ((ep.bmAttributes & 0x3Cu) != 0u) {
+        /* Non-isochronous endpoints must clear sync/usage reserved bits. */
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+
+    max_packet_raw = ep.wMaxPacketSize;
+    if ((max_packet_raw & BH_USB_EP_RESERVED_MASK) != 0u) {
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+    ep.additional_transactions = (uint8_t)((max_packet_raw & BH_USB_EP_MULT_MASK) >>
+                                           BH_USB_EP_MULT_SHIFT);
+    if (ep.additional_transactions == 0x03u) {
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+    base_size = (uint16_t)(max_packet_raw & BH_USB_EP_MAX_PACKET_MASK);
+    if (base_size == 0u || base_size > BH_USB_EP_MAX_PACKET_LIMIT) {
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+    ep.max_packet_size = base_size;
+    if (ep.transfer_type == BH_USB_TRANSFER_BULK) {
+        if (ep.additional_transactions != 0u) {
+            return BH_USB_DESC_ERR_INVALID_FIELD;
+        }
+        /* USB 2.0 high-speed bulk wMaxPacketSize maximum is 512. */
+        if (ep.max_packet_size > 512u) {
+            return BH_USB_DESC_ERR_INVALID_FIELD;
+        }
+        if (ep.bInterval != 0u) {
+            return BH_USB_DESC_ERR_INVALID_FIELD;
+        }
+    } else if (ep.bInterval == 0u) {
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+
+    *out = ep;
+    return BH_USB_DESC_OK;
+}
+
+bh_usb_desc_status_t bh_usb_parse_iad_desc(const uint8_t *buf, size_t len,
+                                           bh_usb_interface_association_desc_t *out)
+{
+    bh_usb_desc_status_t status;
+    bh_usb_interface_association_desc_t iad;
+    uint32_t end_interface;
+
+    if (out == NULL) {
+        return BH_USB_DESC_ERR_INVALID_ARGUMENT;
+    }
+    status = validate_fixed_descriptor(buf, len,
+                                       BH_USB_DESC_TYPE_INTERFACE_ASSOCIATION,
+                                       BH_USB_DESC_INTERFACE_ASSOCIATION_SIZE);
+    if (status != BH_USB_DESC_OK) {
+        return status;
+    }
+
+    iad.bLength = buf[0];
+    iad.bDescriptorType = buf[1];
+    iad.bFirstInterface = buf[2];
+    iad.bInterfaceCount = buf[3];
+    iad.bFunctionClass = buf[4];
+    iad.bFunctionSubClass = buf[5];
+    iad.bFunctionProtocol = buf[6];
+    iad.iFunction = buf[7];
+
+    if (iad.bInterfaceCount == 0u) {
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+    /* Highest interface number covered must stay within 0..255. */
+    end_interface = (uint32_t)iad.bFirstInterface + (uint32_t)iad.bInterfaceCount;
+    if (end_interface > 256u) {
+        return BH_USB_DESC_ERR_INVALID_FIELD;
+    }
+
+    *out = iad;
+    return BH_USB_DESC_OK;
+}
