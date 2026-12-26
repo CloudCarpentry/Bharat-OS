@@ -11,6 +11,7 @@ if(BHARAT_UI_LVGL)
     target_sources(bharat_ui_lvgl_core PRIVATE
         src/lvgl_display_adapter.c
         src/lvgl_input_adapter.c
+        src/lvgl_window.c
         src/lvgl_tick_adapter.c
         src/lvgl_log_adapter.c
         src/lvgl_memory_adapter.c

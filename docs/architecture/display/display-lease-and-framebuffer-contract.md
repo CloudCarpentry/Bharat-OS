@@ -12,6 +12,9 @@ see_also:
 ---
 # Display Lease and Framebuffer Contract
 
+> **Superseded for `display_broker`.** Programs get windows instead of leases, see
+> [ADR-043](../../adr/ADR-043-windows-of-several-programs.md). This page describes the older model.
+
 ## Responsibility Boundary
 The **Display Broker** is the authoritative service for display ownership in Bharat-OS. It manages access to physical display devices and grants temporary **Display Leases** to clients (e.g., `boot_displayd`, `console`, `compositor`).
 

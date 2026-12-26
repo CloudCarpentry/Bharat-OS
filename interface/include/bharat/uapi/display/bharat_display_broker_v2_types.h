@@ -19,6 +19,9 @@ typedef enum {
     BH_DISPLAY_BROKER_V2_OP_CREATE_BUFFER = 15,
     BH_DISPLAY_BROKER_V2_OP_PRESENT_REGION = 16,
     BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY = 17,
+    BH_DISPLAY_BROKER_V2_OP_CREATE_WINDOW = 18,
+    BH_DISPLAY_BROKER_V2_OP_DESTROY_WINDOW = 19,
+    BH_DISPLAY_BROKER_V2_OP_NEXT_WINDOW_EVENTS = 20,
 } bh_display_broker_v2_opcode_t;
 
 typedef struct {
@@ -215,9 +218,10 @@ typedef struct {
 } bharat_display_broker_v2_QueryPresentationStatusResp_t;
 
 /* The answer carries a capability to the memory of the buffer, which the client maps and
- * draws into. It is zeroed, and its length is the requested one in whole pages. */
+ * draws into. It is zeroed, and its length is the requested one in whole pages. A window has
+ * one buffer. */
 typedef struct {
-    uint64_t lease_handle;
+    uint64_t lease_handle; /* of the window */
     uint64_t length; /* bytes, at most BH_MEMORY_MAX_LENGTH */
 } bharat_display_broker_v2_CreateBufferReq_t;
 
@@ -227,10 +231,10 @@ typedef struct {
     uint64_t buffer_handle;
 } bharat_display_broker_v2_CreateBufferResp_t;
 
-/* Copies width x height pixels from the start of the buffer to x, y on the screen. The
- * buffer is free for new pixels when the answer arrives. */
+/* Copies width x height pixels from the start of the buffer to x, y in the window. The
+ * buffer is free for new pixels when the answer arrives. The first one shows the window. */
 typedef struct {
-    uint64_t lease_handle;
+    uint64_t lease_handle; /* of the window */
     uint64_t buffer_handle;
     uint32_t x;
     uint32_t y;
@@ -259,6 +263,69 @@ typedef struct {
     uint32_t reserved;
 } bharat_display_broker_v2_ProvideDisplayResp_t;
 
+/* The whole screen, below all other windows and without a frame. There is one, for the first
+ * program that asks, and its size must be that of the display. */
+#define BH_WINDOW_FLAG_DESKTOP 1U
+
+/* Comes with a send capability to an endpoint that the client keeps open as long as it wants
+ * the window. The broker never expects anybody to receive: when the endpoint is closed, the
+ * program has ended, and its windows go away. */
+typedef struct {
+    uint32_t width; /* without the frame */
+    uint32_t height;
+    uint32_t flags;
+    uint32_t reserved;
+    char title[32]; /* ASCII, ends with 0 */
+} bharat_display_broker_v2_CreateWindowReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+    uint64_t window_handle;
+} bharat_display_broker_v2_CreateWindowResp_t;
+
+typedef struct {
+    uint64_t window_handle;
+} bharat_display_broker_v2_DestroyWindowReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+} bharat_display_broker_v2_DestroyWindowResp_t;
+
+/* The fields and values of bh_input_service_event_t, where an absolute position covers the
+ * window without its frame */
+typedef struct {
+    uint16_t type;
+    uint16_t code;
+    int32_t value;
+} bharat_display_broker_v2_WindowEvent_t;
+
+/* Another type: an event about the window itself */
+#define BH_WINDOW_EVENT 0x8000U
+/* The user wants to close the window. A program that does not do it soon loses the window. */
+#define BH_WINDOW_EVENT_CLOSE 1U
+
+/* Takes the oldest events of the window, without waiting */
+typedef struct {
+    uint64_t window_handle;
+    uint32_t max_events; /* 1 to 8 */
+    uint32_t reserved;
+} bharat_display_broker_v2_NextWindowEventsReq_t;
+
+typedef struct {
+    uint32_t result; /* NOT_FOUND: the window has gone away */
+    uint32_t event_count;
+    bharat_display_broker_v2_WindowEvent_t events[8];
+} bharat_display_broker_v2_NextWindowEventsResp_t;
+
+_Static_assert(sizeof(bharat_display_broker_v2_WindowEvent_t) == 8, "WindowEvent size");
+_Static_assert(sizeof(bharat_display_broker_v2_CreateWindowReq_t) == 48, "CreateWindowReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_CreateWindowResp_t) == 16, "CreateWindowResp size");
+_Static_assert(sizeof(bharat_display_broker_v2_DestroyWindowReq_t) == 8, "DestroyWindowReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_DestroyWindowResp_t) == 8, "DestroyWindowResp size");
+_Static_assert(sizeof(bharat_display_broker_v2_NextWindowEventsReq_t) == 16, "NextWindowEventsReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_NextWindowEventsResp_t) == 72, "NextWindowEventsResp size");
 _Static_assert(sizeof(bharat_display_broker_v2_CreateBufferReq_t) == 16, "CreateBufferReq size");
 _Static_assert(sizeof(bharat_display_broker_v2_CreateBufferResp_t) == 16, "CreateBufferResp size");
 _Static_assert(sizeof(bharat_display_broker_v2_PresentRegionReq_t) == 40, "PresentRegionReq size");

@@ -732,7 +732,8 @@ bharat_status_t bh_pm_handle_reap_v1(const bh_pm_reap_request_v1_t *req, bh_pm_r
     }
 
     bh_pm_kernel_process_t k_proc = { .pid = proc->kernel_process_id, .cap = proc->kernel_process_cap };
-    int32_t status = g_kernel_ops.reap_process(g_kernel_ops.ctx, &k_proc);
+    int32_t status = proc->kernel_reaped ? BHARAT_IPC_STATUS_OK
+                                         : g_kernel_ops.reap_process(g_kernel_ops.ctx, &k_proc);
     if (status != BHARAT_IPC_STATUS_OK) {
         resp->status = status;
         return status;
@@ -748,6 +749,25 @@ bharat_status_t bh_pm_handle_reap_v1(const bh_pm_reap_request_v1_t *req, bh_pm_r
 
     resp->status = BHARAT_IPC_STATUS_OK;
     return BHARAT_IPC_STATUS_OK;
+}
+
+void bh_pm_collect_ended(void) {
+    for (int i = 0; i < MAX_PROCESSES; i++) {
+        bh_pm_process_v1_t *proc = &g_pm_processes[i];
+        if (proc->kernel_reaped || (proc->state != BH_PM_STATE_RUNNING_V1 &&
+                                    proc->state != BH_PM_STATE_TERMINATE_REQUESTED_V1 &&
+                                    proc->state != BH_PM_STATE_EXITED_V1)) {
+            continue;
+        }
+        bh_pm_kernel_process_t k_proc = { .pid = proc->kernel_process_id, .cap = proc->kernel_process_cap };
+        /* The kernel refuses it as long as the program runs */
+        if (g_kernel_ops.reap_process(g_kernel_ops.ctx, &k_proc) != BHARAT_IPC_STATUS_OK) {
+            continue;
+        }
+        proc->kernel_reaped = true;
+        /* The kernel does not say how a program ended, so the codes stay 0 */
+        proc->state = BH_PM_STATE_EXITED_V1;
+    }
 }
 
 void bh_pm_notify_exit_v1(uint64_t kernel_process_id, int32_t exit_code, uint32_t exit_reason) {
@@ -770,7 +790,11 @@ void bh_pm_notify_exit_v1(uint64_t kernel_process_id, int32_t exit_code, uint32_
 // IPC Dispatch Loop for versioned UAPI
 // -----------------------------------------------------------------------------
 
+#define COLLECT_TICKS 100U    /* how often it looks for programs that have ended */
+#define COLLECT_REQUESTS 64U /* and at least once in so many requests */
+
 void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
+    uint32_t requests = 0;
     bharat_ipc_msg_header_t req_header;
     bharat_ipc_msg_header_t resp_header;
     bh_ipc_receive_envelope_v1_t env;
@@ -783,7 +807,12 @@ void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
         local_memset(&env, 0, sizeof(env));
         local_memset(payload_buf, 0, sizeof(payload_buf));
         local_memset(resp_payload_buf, 0, sizeof(resp_payload_buf));
-        int32_t recv_status = bharat_ipc_recv_envelope(endpoint, &req_header, payload_buf, sizeof(payload_buf), &env);
+        int32_t recv_status = bharat_ipc_recv_envelope_ex(endpoint, &req_header, payload_buf, sizeof(payload_buf),
+                                                          COLLECT_TICKS, &env);
+        if (recv_status < 0 || ++requests == COLLECT_REQUESTS) {
+            requests = 0;
+            bh_pm_collect_ended();
+        }
         if (recv_status < 0) {
             extern int bharat_sched_yield(void);
             bharat_sched_yield();

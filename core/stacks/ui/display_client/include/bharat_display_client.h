@@ -5,29 +5,26 @@
 #include <stdint.h>
 
 #include "bharat/uapi/display/display_v2.h"
+#include <bharat/uapi/input/input_service.h>
 
-/* How a program draws on the screen: it opens the display, gets a buffer that it shares
- * with the display broker, draws into it, and asks the broker to copy a part to the screen. */
+/* How a program shows something: it opens a window, gets a buffer that it shares with the
+ * display broker, draws into it, and asks the broker to copy a part to the window. A program
+ * can have one window. */
 
 typedef struct {
-  bh_display_handle_t display;
-  bh_display_lease_handle_t lease;
+  uint64_t handle; /* BH_GUI_HANDLE_INVALID: not open */
   uint32_t width;
   uint32_t height;
-  uint32_t refresh_hz; /* 0: not known */
-  uint32_t pixel_format;
-} bh_showcase_display_session_t;
+} bh_client_window_t;
 
-/* Only one program can have the display. */
-bh_display_result_t
-bh_showcase_display_open(bh_showcase_display_session_t *session);
-bh_display_result_t bh_client_release_lease(bh_display_lease_handle_t lease);
+/* title: ASCII, up to 31 characters. NULL asks for the desktop, which is the whole screen
+ * below all windows, and then width and height do not matter. */
+bh_display_result_t bh_client_window_open(const char *title, uint32_t width,
+                                          uint32_t height, bh_client_window_t *out);
+bh_display_result_t bh_client_window_close(bh_client_window_t *window);
 
-/* slot: 0 to BH_CLIENT_BUFFERS - 1, one for each buffer that is open at the same time */
-#define BH_CLIENT_BUFFERS 4U
-bh_display_result_t bh_client_create_buffer(bh_display_lease_handle_t lease,
-                                            uint32_t slot, uint32_t length,
-                                            bh_gui_buffer_handle_t *out_buffer,
+bh_display_result_t bh_client_create_buffer(const bh_client_window_t *window,
+                                            uint32_t length, uint64_t *out_buffer,
                                             void **out_pixels);
 
 typedef struct {
@@ -37,12 +34,18 @@ typedef struct {
   uint32_t height;
 } bh_client_region_t;
 
-/* Copies the pixels at the start of the buffer to the region of the screen. The buffer can
+/* Copies the pixels at the start of the buffer to the region of the window. The buffer can
  * be drawn into again when this returns. */
-bh_display_result_t bh_client_present_region(bh_display_lease_handle_t lease,
-                                             bh_gui_buffer_handle_t buffer,
+bh_display_result_t bh_client_present_region(const bh_client_window_t *window,
+                                             uint64_t buffer,
                                              const bh_client_region_t *region,
                                              uint32_t stride_bytes);
+
+/* Takes up to BH_INPUT_SERVICE_MAX_EVENTS events, without waiting. An event of the type
+ * BH_WINDOW_EVENT is about the window. NOT_FOUND: the window has gone away. */
+bh_display_result_t bh_client_window_events(const bh_client_window_t *window,
+                                            bh_input_service_event_t *out_events,
+                                            uint32_t max_events, uint32_t *out_count);
 
 /* One request to the broker, for the operations that have no function here. out_cap may be
  * NULL; it gets the capability that came with the answer, or 0. */

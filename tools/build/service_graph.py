@@ -10,6 +10,8 @@ VM_MANAGER_PROFILES = ("desktop", "mobile")
 # screen (delivery/cmake/modules/BharatComponentPolicy.cmake).
 DESKTOP_SERVICES = ("display_broker", "input_service", "gui_showcase")
 DESKTOP_PROFILES = ("desktop", "mobile")
+# Programs with a window of their own. A phone shows only one program at a time.
+WINDOW_PROGRAMS = ("notes", "uptime")
 
 
 def _is_on(raw_target: dict, name: str) -> bool:
@@ -88,7 +90,8 @@ def resolve_service_graph(target, repo_root: Path):
         included["linux_hello"] = {"state": "required", "info": services["linux_hello"]}
 
     if starts_desktop and "process_manager" in included:
-        for name in DESKTOP_SERVICES:
+        programs = DESKTOP_SERVICES + (WINDOW_PROGRAMS if device_profile == "desktop" else ())
+        for name in programs:
             if name in services:
                 included.setdefault(name, {"state": "required", "info": services[name]})
 

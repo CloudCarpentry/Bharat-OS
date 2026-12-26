@@ -1,0 +1,302 @@
+/* What the user sees and which program gets which event, without any program or device. */
+#undef NDEBUG
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "windows.h"
+
+#define WIDTH 400
+#define HEIGHT 300
+#define STEP 410 /* pixels from row to row: wider than the screen */
+#define OUTSIDE 0xDEADBEEFU
+#define DESKTOP_COLOR 0x111111U
+#define A_COLOR 0xAA0000U
+#define B_COLOR 0x00BB00U
+#define KEY_A 30U
+#define KEY_B 48U
+#define LEFT 0x110U
+#define SECOND 1000000000ULL
+
+typedef bharat_display_broker_v2_WindowEvent_t event_t;
+
+static uint32_t g_screen[STEP * HEIGHT];
+static uint32_t g_content[BH_WINDOWS_MAX][WIDTH * HEIGHT];
+static uint64_t g_now;
+
+static uint32_t at(int32_t x, int32_t y) { return g_screen[y * STEP + x]; }
+
+static void start(void) {
+    for (uint32_t i = 0; i < STEP * HEIGHT; ++i) g_screen[i] = OUTSIDE;
+    bh_windows_init(g_screen, WIDTH, HEIGHT, STEP);
+}
+
+static uint32_t add(uint32_t width, uint32_t height, uint32_t color, const char *title) {
+    const int32_t slot = bh_windows_free_slot();
+    assert(slot >= 0);
+    for (uint32_t i = 0; i < width * height; ++i) g_content[slot][i] = color;
+    const bh_window_shape_t shape = {.width = width, .height = height, .desktop = title == NULL,
+                                     .title = title != NULL ? title : ""};
+    bh_windows_add((uint32_t)slot, &shape, g_content[slot]);
+    return (uint32_t)slot;
+}
+static void show(uint32_t slot) { bh_windows_update(slot, &(bh_rect_t){0, 0, 1, 1}); }
+static uint32_t open(uint32_t width, uint32_t height, uint32_t color, const char *title) {
+    const uint32_t slot = add(width, height, color, title);
+    show(slot);
+    return slot;
+}
+
+static void input(uint16_t type, uint16_t code, int32_t value) {
+    bh_windows_input(&(bh_input_service_event_t){.type = type, .code = code, .value = value}, g_now);
+}
+static void key(uint16_t code, int32_t value) { input(BH_INPUT_EVENT_KEY, code, value); }
+static void move(int32_t x, int32_t y) {
+    input(BH_INPUT_EVENT_ABSOLUTE, BH_INPUT_AXIS_X,
+          (x * BH_INPUT_ABSOLUTE_MAX + WIDTH - 2) / (WIDTH - 1));
+    input(BH_INPUT_EVENT_ABSOLUTE, BH_INPUT_AXIS_Y,
+          (y * BH_INPUT_ABSOLUTE_MAX + HEIGHT - 2) / (HEIGHT - 1));
+}
+static void click(int32_t x, int32_t y) {
+    move(x, y);
+    key(LEFT, 1);
+    key(LEFT, 0);
+}
+static void drag(int32_t from_x, int32_t from_y, int32_t to_x, int32_t to_y) {
+    move(from_x, from_y);
+    key(LEFT, 1);
+    move(to_x, to_y);
+    key(LEFT, 0);
+}
+
+static event_t g_events[256];
+static uint32_t take(uint32_t slot) {
+    uint32_t count = 0, taken;
+    while ((taken = bh_windows_take(slot, g_events + count, 3U)) != 0U) count += taken;
+    return count;
+}
+static bool is(uint32_t index, uint16_t type, uint16_t code, int32_t value) {
+    return g_events[index].type == type && g_events[index].code == code &&
+           g_events[index].value == value;
+}
+static int32_t position(int32_t value, int32_t size) {
+    return (int32_t)((int64_t)value * (size - 1) / BH_INPUT_ABSOLUTE_MAX);
+}
+
+static void check_order_and_drawing(void) {
+    start();
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    const bh_rect_t first = bh_windows_place(a);
+    assert(at(first.left, first.top) == A_COLOR && at(first.right - 1, first.bottom - 1) == A_COLOR);
+    /* The desktop goes below, also when it comes later */
+    const uint32_t desktop = open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    assert(at(0, 0) == DESKTOP_COLOR && at(WIDTH - 1, HEIGHT - 1) == DESKTOP_COLOR);
+    assert(at(first.left, first.top) == A_COLOR);
+    /* Not visible before the program has drawn */
+    const uint32_t b = add(120U, 100U, B_COLOR, "B");
+    const bh_rect_t second = bh_windows_place(b);
+    assert(!bh_windows_is_visible(b) && at(second.left + 5, second.top + 5) != B_COLOR);
+    show(b);
+    assert(bh_windows_is_visible(b) && at(second.left + 5, second.top + 5) == B_COLOR);
+    assert(second.left < first.right && second.top < first.bottom); /* they overlap */
+
+    /* A hidden part that changes stays hidden, and comes up with the window */
+    for (uint32_t i = 0; i < 120U * 100U; ++i) g_content[a][i] = 0xCC0000U;
+    bh_windows_update(a, &(bh_rect_t){0, 0, 120, 100});
+    assert(at(second.left + 5, second.top + 5) == B_COLOR);
+    assert(at(first.left, first.top) == 0xCC0000U);
+    click(first.left + 2, first.top + 2);
+    assert(at(second.left + 5, second.top + 5) == 0xCC0000U);
+
+    /* Only the part that was named is drawn again */
+    for (uint32_t i = 0; i < 120U * 100U; ++i) g_content[a][i] = 0xCD0000U;
+    bh_windows_update(a, &(bh_rect_t){50, 50, 60, 60});
+    assert(at(first.left + 50, first.top + 50) == 0xCD0000U &&
+           at(first.left + 49, first.top + 50) == 0xCC0000U &&
+           at(first.left + 60, first.top + 59) == 0xCC0000U);
+
+    bh_windows_remove(a);
+    bh_windows_remove(b);
+    move(WIDTH - 1, 0);
+    assert(at(first.left, first.top) == DESKTOP_COLOR && at(second.left, second.top - 5) == DESKTOP_COLOR);
+    bh_windows_remove(desktop);
+    for (int32_t y = 0; y < HEIGHT; ++y)
+        for (int32_t x = WIDTH; x < STEP; ++x) assert(at(x, y) == OUTSIDE);
+}
+
+static void check_focus(void) {
+    start();
+    const uint32_t desktop = open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    key(KEY_A, 1);
+    key(KEY_A, 0);
+    assert(take(desktop) == 2U);
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    const bh_rect_t place = bh_windows_place(a);
+    key(KEY_A, 1);
+    assert(take(desktop) == 0U && take(a) == 1U && is(0U, BH_INPUT_EVENT_KEY, KEY_A, 1));
+
+    /* A new window does not catch what is being typed into another one */
+    const uint32_t b = open(100U, 80U, B_COLOR, "B");
+    key(KEY_A, 2);
+    key(KEY_A, 0);
+    assert(take(a) == 2U && take(b) == 0U);
+
+    /* A key that is down when the focus goes away is released for the old window, and its real
+     * release is nobody's */
+    key(KEY_A, 1);
+    click(1, 1);
+    assert(take(a) == 2U && is(1U, BH_INPUT_EVENT_KEY, KEY_A, 0));
+    key(KEY_A, 2);
+    key(KEY_A, 0);
+    assert(take(a) == 0U);
+    const uint32_t count = take(desktop);
+    assert(count >= 2U && is(count - 2U, BH_INPUT_EVENT_KEY, LEFT, 1) &&
+           is(count - 1U, BH_INPUT_EVENT_KEY, LEFT, 0));
+
+    /* A click brings its window up and arrives at the same pixel */
+    click(place.left + 7, place.top + 3);
+    assert(take(a) == 4U && position(g_events[0].value, 120) == 7 &&
+           position(g_events[1].value, 100) == 3 && is(2U, BH_INPUT_EVENT_KEY, LEFT, 1));
+
+    /* The program that has the button keeps it, also outside of its window */
+    move(place.left + 1, place.top + 1);
+    (void)take(desktop);
+    key(LEFT, 1);
+    move(0, 0);
+    key(LEFT, 0);
+    assert(take(a) == 6U && g_events[3].value == 0 && take(desktop) == 0U);
+
+    /* The next window below gets the keys when one goes away */
+    bh_windows_remove(a);
+    key(KEY_B, 1);
+    assert(take(b) == 1U && is(0U, BH_INPUT_EVENT_KEY, KEY_B, 1));
+}
+
+static void check_moving(void) {
+    start();
+    (void)open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    const bh_rect_t old = bh_windows_place(a);
+    drag(old.left + 10, old.top - 5, old.left - 40, old.top + 45);
+    bh_rect_t now = bh_windows_place(a);
+    assert(now.left == old.left - 50 && now.top == old.top + 50);
+    assert(at(now.left, now.top) == A_COLOR && at(old.right - 1, old.top) == DESKTOP_COLOR);
+    assert(take(a) == 0U); /* the frame is not the program's */
+
+    /* The title can always be reached again */
+    static const int32_t corners[][2] = {{0, 0}, {WIDTH - 1, HEIGHT - 1}, {0, HEIGHT - 1}, {WIDTH - 1, 0}};
+    for (uint32_t i = 0; i < 4U; ++i) {
+        const int32_t x = now.left > 0 ? now.left + 5 : now.right - 40;
+        drag(x, now.top - 5, corners[i][0], corners[i][1]);
+        now = bh_windows_place(a);
+        assert(now.top >= BH_WINDOW_TITLE_HEIGHT && now.top <= HEIGHT);
+        assert(now.right > 40 && now.left < WIDTH - 40);
+    }
+    /* A window that ends while it is dragged */
+    move(now.left > 0 ? now.left + 5 : now.right - 40, now.top - 5);
+    key(LEFT, 1);
+    bh_windows_remove(a);
+    move(50, 50);
+    key(LEFT, 0);
+
+    /* No position makes the pointer leave the screen */
+    input(BH_INPUT_EVENT_RELATIVE, BH_INPUT_AXIS_X, INT32_MIN);
+    input(BH_INPUT_EVENT_RELATIVE, BH_INPUT_AXIS_Y, INT32_MAX);
+    input(BH_INPUT_EVENT_RELATIVE, BH_INPUT_AXIS_X, INT32_MAX);
+    input(BH_INPUT_EVENT_ABSOLUTE, BH_INPUT_AXIS_Y, INT32_MIN);
+    input(BH_INPUT_EVENT_ABSOLUTE, 47U, 1);
+    assert(at(WIDTH - 1, 0) == 0U); /* the tip of the arrow */
+}
+
+static void check_closing(void) {
+    start();
+    const uint32_t desktop = open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    const bh_rect_t place = bh_windows_place(a);
+    const int32_t x = place.right - 10, y = place.top - 14;
+    g_now = 5U * SECOND;
+    drag(x, y, x, y + 60); /* changed their mind */
+    assert(take(a) == 0U && !bh_windows_close_overdue(a, 100U * SECOND));
+
+    key(KEY_A, 1);
+    click(x, y);
+    assert(take(a) == 2U && is(0U, BH_WINDOW_EVENT, BH_WINDOW_EVENT_CLOSE, 0));
+    assert(!bh_windows_close_overdue(a, g_now + BH_WINDOW_CLOSE_NS - 1U));
+    assert(bh_windows_close_overdue(a, g_now + BH_WINDOW_CLOSE_NS));
+    g_now += SECOND;
+    click(x, y); /* neither asks again nor gives more time */
+    assert(take(a) == 0U && bh_windows_close_overdue(a, g_now + SECOND));
+    assert(at(place.left, place.top) == A_COLOR); /* it stays until somebody removes it */
+    bh_windows_remove(a);
+    assert(!bh_windows_close_overdue(a, 100U * SECOND));
+    click(WIDTH - 10, 14);
+    (void)take(desktop);
+    assert(!bh_windows_close_overdue(desktop, 100U * SECOND)); /* it has no button */
+}
+
+/* A program that hangs loses new events, but never finds a key stuck when it goes on */
+static void check_full_queue(void) {
+    start();
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    key(KEY_A, 1);
+    for (uint32_t i = 0; i < 1000U; ++i) {
+        key(KEY_B, 1);
+        key(KEY_B, 0);
+        key(KEY_A, 2);
+    }
+    for (uint16_t code = 1U; code < 200U; ++code) key(code, 1);
+    key(KEY_A, 0);
+    for (uint16_t code = 1U; code < 200U; ++code) key(code, 0);
+    bool down[256] = {false};
+    const uint32_t count = take(a);
+    assert(count <= 64U);
+    for (uint32_t i = 0; i < count; ++i) {
+        assert(g_events[i].type == BH_INPUT_EVENT_KEY && g_events[i].code < 256U);
+        assert(down[g_events[i].code] == (g_events[i].value != 1));
+        down[g_events[i].code] = g_events[i].value != 0;
+    }
+    for (uint32_t i = 0; i < 256U; ++i) assert(!down[i]);
+    key(KEY_A, 1);
+    assert(take(a) == 1U);
+}
+
+static void check_limits(void) {
+    start();
+    static const char all[] = "\x01\x7F\xFF ~ a title that is too long for it";
+    char title[32];
+    memcpy(title, all, sizeof(title)); /* without an end */
+    for (uint32_t i = 0; i < BH_WINDOWS_MAX; ++i) {
+        const uint32_t slot = open(64U + 40U * i, 64U + 20U * i, A_COLOR, title);
+        const bh_rect_t place = bh_windows_place(slot);
+        assert(place.left > 0 && place.top >= BH_WINDOW_TITLE_HEIGHT);
+        assert(place.right < WIDTH && place.bottom < HEIGHT);
+        assert(strlen(bh_windows_title(slot)) == 31U && bh_windows_title(slot)[0] == '?');
+    }
+    assert(bh_windows_free_slot() == -1);
+    bh_windows_remove(3U);
+    assert(bh_windows_free_slot() == 3);
+    /* As large as the screen: the title must still be there */
+    const uint32_t large = open(WIDTH, HEIGHT, B_COLOR, "");
+    assert(bh_windows_place(large).top == BH_WINDOW_TITLE_HEIGHT);
+
+    /* Every pixel of a window arrives as the same pixel */
+    start();
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    const bh_rect_t place = bh_windows_place(a);
+    for (int32_t x = 0; x < 120; ++x) {
+        move(place.left + x, place.top + x % 100);
+        assert(take(a) == 2U && position(g_events[0].value, 120) == x);
+        assert(position(g_events[1].value, 100) == x % 100);
+    }
+}
+
+int main(void) {
+    check_order_and_drawing();
+    check_focus();
+    check_moving();
+    check_closing();
+    check_full_queue();
+    check_limits();
+    puts("Window tests passed");
+    return 0;
+}

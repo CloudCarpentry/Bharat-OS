@@ -103,6 +103,16 @@ def test_rtos_targets_explicitly_launch_static_supervisor(target):
 
 
 @pytest.mark.parametrize("target,starts", [
+    ("x86_64_desktop_gui", True), ("arm64_mobile_gui", False), ("x86_64_desktop_headless", False),
+])
+def test_windows_are_only_on_the_desktop_profile(target, starts):
+    repo = Path(__file__).resolve().parents[3]
+    resolved = resolve_yaml_target(repo / "delivery/targets/qemu" / f"{target}.yaml")
+    graph = resolved.source_metadata["resolved_service_graph"]
+    assert ("notes" in graph, "uptime" in graph) == (starts, starts)
+
+
+@pytest.mark.parametrize("target,starts", [
     ("x86_64_desktop_gui", True), ("riscv64_desktop_gui", True), ("arm64_mobile_gui", True),
     ("x86_64_desktop_headless", False), ("arm32_edge_gui", False),
 ])

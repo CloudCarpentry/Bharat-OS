@@ -3,13 +3,12 @@
 #include "bharat/uapi/system/memory.h"
 #include "bharat_display_client.h"
 #include "bharat_lvgl.h"
-#include "lvgl.h"
 
-/* LVGL draws the changed parts of the screen strip by strip into one buffer. One is
+/* LVGL draws the changed parts of the window strip by strip into one buffer. One is
  * enough: the display broker has copied the strip when it answers. */
 typedef struct {
-  bh_display_lease_handle_t lease;
-  bh_gui_buffer_handle_t buffer;
+  const bh_client_window_t *window;
+  uint64_t buffer;
   uint8_t *pixels;
   uint32_t started_ms;
   bool first_frame_shown;
@@ -32,7 +31,7 @@ static void bharat_lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area,
   bh_display_result_t result = BH_DISPLAY_RESULT_BAD_STATE;
 
   if (px_map == ctx->pixels) {
-    result = bh_client_present_region(ctx->lease, ctx->buffer, &region, stride);
+    result = bh_client_present_region(ctx->window, ctx->buffer, &region, stride);
   }
   if (result != BH_DISPLAY_RESULT_OK && !ctx->failed) {
     bharat_lvgl_log("[gui] present-failed result=%u\n", (unsigned)result);
@@ -47,25 +46,24 @@ static void bharat_lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area,
   lv_display_flush_ready(disp);
 }
 
-lv_display_t *bharat_lvgl_display_create(bh_display_lease_handle_t lease,
-                                         uint32_t width, uint32_t height) {
+lv_display_t *bharat_lvgl_display_create(const bh_client_window_t *window) {
   void *pixels = NULL;
   lv_display_t *disp;
 
   /* At least one row must fit into the buffer */
-  if (width == 0 || height == 0 || width > BH_MEMORY_MAX_LENGTH / 4U ||
+  if (window->width > BH_MEMORY_MAX_LENGTH / 4U ||
       g_display.pixels != NULL) {
     return NULL;
   }
-  if (bh_client_create_buffer(lease, 0, BH_MEMORY_MAX_LENGTH, &g_display.buffer,
+  if (bh_client_create_buffer(window, BH_MEMORY_MAX_LENGTH, &g_display.buffer,
                               &pixels) != BH_DISPLAY_RESULT_OK) {
     return NULL;
   }
-  disp = lv_display_create((int32_t)width, (int32_t)height);
+  disp = lv_display_create((int32_t)window->width, (int32_t)window->height);
   if (disp == NULL) {
     return NULL;
   }
-  g_display.lease = lease;
+  g_display.window = window;
   g_display.pixels = pixels;
   g_display.started_ms = bharat_lvgl_now_ms();
   lv_display_set_user_data(disp, &g_display);

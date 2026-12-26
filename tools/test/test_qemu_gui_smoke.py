@@ -13,8 +13,8 @@ from tools.test.qemu_gui_smoke import (
     IncrementalLogReader,
     PpmImage,
     QmpClient,
+    Pointer,
     choose_qmp_address,
-    click,
     has_tablet,
     make_qemu_command,
     read_ppm,
@@ -337,15 +337,35 @@ class HarnessTests(unittest.TestCase):
                 self.events += [event["data"] for event in arguments["events"]]
 
         qmp = Recorder()
-        click(qmp, 272, 252, 1024, 768, tablet=True)
+        Pointer(qmp, 1024, 768, tablet=True).click(272, 252)
         x, y, press, release = qmp.events
-        self.assertEqual((x["value"] * 1024 // 32768, y["value"] * 768 // 32768), (272, 252))
+        self.assertEqual((x["axis"], y["axis"]), ("x", "y"))
         self.assertEqual((press["down"], release["down"]), (True, False))
         qmp = Recorder()
-        click(qmp, 272, 252, 1024, 768, tablet=False)
+        mouse = Pointer(qmp, 1024, 768, tablet=False)
+        mouse.click(272, 252)
         self.assertEqual([event["value"] for event in qmp.events[:2]], [272 - 512, 252 - 384])
+        # A mouse only says how far it moved since the last time
+        qmp.events.clear()
+        mouse.drag((280, 250), (180, 350))
+        moves = [event["value"] for event in qmp.events if "value" in event]
+        self.assertEqual((moves[0], moves[1]), (8, -2))
+        self.assertEqual((sum(moves[2::2]), sum(moves[3::2])), (-100, 100))
+        self.assertEqual([event["down"] for event in qmp.events if "down" in event], [True, False])
         self.assertTrue(has_tablet(["qemu", "-device", "virtio-tablet-pci"]))
         self.assertFalse(has_tablet(["qemu", "-device", "virtio-mouse-pci"]))
+
+    def test_tablet_reaches_every_pixel(self):
+        def pixel(value: int, size: int) -> int:
+            """What the input service and then the display broker calculate."""
+            return value * 65535 // 32767 * (size - 1) // 65535
+
+        qmp = mock.Mock()
+        pointer = Pointer(qmp, 1024, 768, tablet=True)
+        for at in range(1024):
+            pointer.move(at, at * 767 // 1023)
+            x, y = (event["data"]["value"] for event in qmp.execute.call_args[0][1]["events"])
+            self.assertEqual((pixel(x, 1024), pixel(y, 768)), (at, at * 767 // 1023))
 
     def test_input_marker_is_required(self):
         process = mock.Mock()

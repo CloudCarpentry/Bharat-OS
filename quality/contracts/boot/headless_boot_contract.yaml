@@ -29,21 +29,33 @@ desktop_shown: &desktop_shown
   - "[gui] first-frame-presented"
   - "UI_NATIVE: HOME_VISIBLE"
 
+# The desktop profile also has two programs with a window
+windows_shown: &windows_shown
+  - "INIT: SCREEN_GIVEN_TO_BROKER"
+  - "INPUT: POINTER_READY"
+  - "INPUT: KEYBOARD_READY"
+  - "INIT: INPUT_GIVEN_TO_SERVICE"
+  - "[gui] display-ready"
+  - "[gui] first-frame-presented"
+  - "UI_NATIVE: HOME_VISIBLE"
+  - "NOTES: WINDOW_VISIBLE"
+  - "UPTIME: WINDOW_VISIBLE"
+
 targets:
   x86_64_desktop_gui:
     description: "x86_64 graphical desktop must also complete real userspace bootstrap"
     alias_of: x86_64_desktop_headless
-    also_required: *desktop_shown
+    also_required: *windows_shown
 
   arm64_desktop_gui:
     description: "ARM64 graphical desktop must also complete real userspace bootstrap"
     alias_of: arm64_desktop_headless
-    also_required: *desktop_shown
+    also_required: *windows_shown
 
   riscv64_desktop_gui:
     description: "RISC-V graphical desktop must also complete real userspace bootstrap"
     alias_of: riscv64_desktop_headless
-    also_required: *desktop_shown
+    also_required: *windows_shown
 
   arm64_mobile_headless_android:
     description: "ARM64 Mobile Android personality headless boot"
@@ -126,7 +138,7 @@ targets:
   x86_64_showcase_gui:
     description: "x86_64 graphical desktop with virtio input devices"
     alias_of: x86_64_desktop_headless
-    also_required: *desktop_shown
+    also_required: *windows_shown
 
   x86_64_desktop_headless:
     description: "x86_64 MMU-Full headless boot"

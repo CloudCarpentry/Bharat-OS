@@ -34,6 +34,9 @@ endif()
 if(BHARAT_BUILD_SVC_GUI_SHOWCASE)
     target_compile_definitions(init PRIVATE BHARAT_INIT_START_DESKTOP)
 endif()
+if(BHARAT_BUILD_SVC_NOTES)
+    target_compile_definitions(init PRIVATE BHARAT_INIT_START_WINDOW_PROGRAMS)
+endif()
 
 # Link against the foundational Phase 1 user-space libraries
 target_link_libraries(init PUBLIC runtime ipc cap bharat_libnamesvc bharat_libvm)

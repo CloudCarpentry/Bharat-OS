@@ -93,6 +93,8 @@ typedef enum {
     INIT_SVC_DISPLAY_BROKER = 12,
     INIT_SVC_DESKTOP = 13,
     INIT_SVC_INPUT = 14,
+    INIT_SVC_NOTES = 15,
+    INIT_SVC_UPTIME = 16,
     // Add more as needed
 } init_service_id_t;
 

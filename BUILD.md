@@ -594,7 +594,8 @@ smoke command, this command builds and packages from the target YAML, starts a
 windowless QEMU display with private serial and QMP channels, waits for the
 display and first-present markers, validates a QMP `screendump` against the mode
 reported by the guest, and requires that the splash screen and Home differ.
-`--input` also presses Tab and clicks a tile, and requires a visible answer to both:
+`--input` also presses Tab and clicks a tile, and requires a visible answer to both. On the desktop
+targets it first types into, moves, raises, crashes and closes the two windows:
 
 ```bash
 python3 tools/test/qemu_gui_smoke.py \
@@ -607,7 +608,7 @@ from the dominant color. These thresholds may be made stricter with
 `--minimum-colors` and `--minimum-non-dominant-ratio`; lowering them is intended
 only for focused diagnosis, not for CI. The default evidence directory is
 `build/<preset>/artifacts/gui-smoke/` and contains `splash.ppm`,
-`home.ppm`, with `--input` also `after-key.ppm` and `after-click.ppm`, `serial.log`, and `qemu.log`. These are generated evidence and must not be
+`home.ppm`, with `--input` also `after-key.ppm`, `after-click.ppm` and `windows-*.ppm`, `serial.log`, and `qemu.log`. These are generated evidence and must not be
 committed.
 
 ## 5.1 Canonical headless smoke-test commands (all 5 architectures)

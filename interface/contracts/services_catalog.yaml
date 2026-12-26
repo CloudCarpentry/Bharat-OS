@@ -78,6 +78,21 @@ services:
     dependencies: [display_broker, input_service]
     supported_runtime_models: [FULL]
 
+  # Programs with a window, on the desktop profile only
+  notes:
+    executable: notes
+    module_id: notes
+    boot_class: CORE
+    dependencies: [gui_showcase]
+    supported_runtime_models: [FULL]
+
+  uptime:
+    executable: uptime
+    module_id: uptime
+    boot_class: CORE
+    dependencies: [gui_showcase]
+    supported_runtime_models: [FULL]
+
   devmgr:
     executable: devmgr
     module_id: devmgr

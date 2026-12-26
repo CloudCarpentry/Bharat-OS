@@ -1,67 +1,70 @@
 #include "broker.h"
+#include "windows.h"
 
 #include <bharat/uapi/display/display_v2.h>
-#include <bharat/uapi/display/lease.h>
 #include <bharat/uapi/system/memory.h>
-
-#include "../../../stacks/media/compositor/compositor_core.h"
 
 #define BYTES_PER_PIXEL 4U
 #define PAGE_BYTES 4096U
 #define MAX_SIDE 16384U
+#define DISPLAY_SLOT 1U
+#define CHECK_ENDED_NS 250000000ULL
 
 typedef struct {
-    bh_gui_buffer_handle_t handle; /* BH_GUI_HANDLE_INVALID: free */
-    uint32_t cap;
-    uint64_t length;
-    const void *pixels;
-} shared_buffer_t;
+    uint64_t handle; /* BH_GUI_HANDLE_INVALID: free */
+    uint64_t client;
+    uint32_t life_cap;
+    uint32_t width, height;
+    bool desktop;
+    uint32_t *content; /* only the broker can see it */
+    uint64_t buffer_handle;
+    uint32_t buffer_cap;
+    uint64_t buffer_length;
+    const void *buffer; /* shared with the client */
+} window_t;
 
 static struct {
     void *pixels; /* NULL until init provided the screen */
     bharat_display_broker_v2_ProvideDisplayReq_t mode;
     bh_display_handle_t display;
-} g_screen;
+    window_t windows[BH_WINDOWS_MAX];
+    uint32_t generation; /* a handle is never used again */
+    uint64_t checked_ns;
+} g_broker;
 
-static bh_compositor_core_t g_core;
-static shared_buffer_t g_buffers[MAX_BUFFERS]; /* the same slots as g_core.buffers */
+void bh_broker_init(void) { __builtin_memset(&g_broker, 0, sizeof(g_broker)); }
 
-void bh_broker_init(void) {
-    const bh_profile_caps_t caps = {.profile_class = BH_PROFILE_CLASS_DESKTOP, .ui_enabled = true};
-    bh_compositor_core_init(&g_core, &caps, NULL);
-    for (uint32_t i = 0; i < MAX_BUFFERS; ++i) g_buffers[i] = (shared_buffer_t){0};
-    g_screen.pixels = NULL;
-    g_screen.display = BH_GUI_HANDLE_INVALID;
+static uint64_t new_handle(uint32_t slot, uint8_t kind) {
+    ++g_broker.generation;
+    return bh_gui_handle_pack((uint16_t)(slot + 1U), g_broker.generation, kind, BH_GUI_HANDLE_ABI_V1);
 }
 
-/* The lease, if it is active and belongs to the client. Whoever guesses the handle of
- * another client learns no more than that it is not theirs. */
-static const bh_lease_entry_t *lease_of(uint64_t client, bh_display_lease_handle_t handle) {
-    if (!bh_gui_handle_validate(handle, BH_GUI_RESOURCE_LEASE)) return NULL;
-    const uint32_t index = (uint32_t)bh_gui_handle_get_slot(handle) - 1U;
-    if (index >= MAX_LEASES) return NULL;
-    const bh_lease_entry_t *lease = &g_core.leases[index];
-    return lease->active && lease->handle == handle && lease->client_object_id == client &&
-                   lease->state == BHARAT_DISPLAY_LEASE_STATE_ACTIVE ? lease : NULL;
+/* The slot of the window, or -1. Whoever guesses the handle of another client learns no more
+ * than that it is not theirs. */
+static int32_t window_of(uint64_t client, uint64_t handle) {
+    if (handle == BH_GUI_HANDLE_INVALID) return -1;
+    for (uint32_t i = 0; i < BH_WINDOWS_MAX; ++i)
+        if (g_broker.windows[i].handle == handle && g_broker.windows[i].client == client)
+            return (int32_t)i;
+    return -1;
 }
 
-/* Ends the memory of every buffer that the core gave up, also with its lease */
-static void close_released_buffers(void) {
-    for (uint32_t i = 0; i < MAX_BUFFERS; ++i) {
-        shared_buffer_t *buffer = &g_buffers[i];
-        if (buffer->handle == BH_GUI_HANDLE_INVALID ||
-            (g_core.buffers[i].active && g_core.buffers[i].handle == buffer->handle)) continue;
-        bh_broker_memory_close(buffer->cap);
-        *buffer = (shared_buffer_t){0};
-    }
+static void remove_window(uint32_t slot) {
+    window_t *window = &g_broker.windows[slot];
+    bh_windows_remove(slot);
+    bh_broker_content_close(slot);
+    if (window->buffer != NULL)
+        bh_broker_buffer_close(slot, window->buffer_cap, window->buffer_length);
+    bh_broker_close_life(window->life_cap);
+    *window = (window_t){0};
 }
 
 static uint32_t provide_display(const bh_broker_request_t *request,
                                 const bh_ipc_receive_envelope_v1_t *envelope,
                                 bh_broker_answer_t *answer) {
     const bharat_display_broker_v2_ProvideDisplayReq_t *mode = &request->provide;
-    /* init sends it before it starts any program that could ask for a screen */
-    if (g_screen.pixels != NULL) return BH_DISPLAY_RESULT_PERMISSION_DENIED;
+    /* init sends it before it starts any program that could ask for a window */
+    if (g_broker.pixels != NULL) return BH_DISPLAY_RESULT_PERMISSION_DENIED;
     if (envelope->authority_cap == 0U ||
         envelope->authority_object_type != BH_IPC_AUTHORITY_TYPE_MEMORY)
         return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
@@ -78,129 +81,165 @@ static uint32_t provide_display(const bh_broker_request_t *request,
     if (!bh_broker_map_screen(envelope->authority_cap, mode->length, &pixels))
         return BH_DISPLAY_RESULT_NO_RESOURCES;
     answer->kept_authority = true;
-    /* Clients draw XRGB8888, and a screen with alpha ignores the difference */
-    const bh_display_result_t result = bh_compositor_add_display(
-        &g_core, mode->width, mode->height, 0U, BH_DISPLAY_FORMAT_XRGB8888, &g_screen.display);
-    if (result != BH_DISPLAY_RESULT_OK) return result;
-    g_screen.mode = *mode;
-    g_screen.pixels = pixels;
+    g_broker.mode = *mode;
+    g_broker.pixels = pixels;
+    g_broker.display = new_handle(DISPLAY_SLOT - 1U, BH_GUI_RESOURCE_DISPLAY);
+    bh_windows_init(pixels, mode->width, mode->height, mode->stride_bytes / BYTES_PER_PIXEL);
+    /* The input service answers only the first program that asks, and until init gets its
+     * answer there is no other */
+    bh_broker_tick();
     return BH_DISPLAY_RESULT_OK;
 }
 
 static uint32_t query_mode(const bh_broker_request_t *request, bh_broker_answer_t *answer) {
-    if (g_screen.pixels == NULL || request->mode.display_handle != g_screen.display)
+    if (g_broker.pixels == NULL || request->mode.display_handle != g_broker.display)
         return BH_DISPLAY_RESULT_NOT_FOUND;
-    answer->response.mode.width = g_screen.mode.width;
-    answer->response.mode.height = g_screen.mode.height;
+    answer->response.mode.width = g_broker.mode.width;
+    answer->response.mode.height = g_broker.mode.height;
     answer->response.mode.pixel_format = BH_DISPLAY_FORMAT_XRGB8888;
     return BH_DISPLAY_RESULT_OK; /* refresh_hz stays 0: nothing here knows it */
 }
 
-static uint32_t request_lease(const bh_broker_request_t *request, uint64_t client,
-                              bh_broker_answer_t *answer) {
-    const uint32_t known = BHARAT_DISPLAY_RIGHT_LEASE | BHARAT_DISPLAY_RIGHT_WRITE |
-                           BHARAT_DISPLAY_RIGHT_PRESENT;
-    const uint32_t rights = request->request_lease.requested_rights;
-    if (g_screen.pixels == NULL || request->request_lease.display_handle != g_screen.display)
-        return BH_DISPLAY_RESULT_NOT_FOUND;
-    if ((rights & ~known) != 0U) return BH_DISPLAY_RESULT_PERMISSION_DENIED;
-    /* No program can take the screen away from the one that has it */
-    if (g_core.displays[bh_gui_handle_get_slot(g_screen.display) - 1U].active_lease !=
-        BH_GUI_HANDLE_INVALID) return BH_DISPLAY_RESULT_BUSY;
-    bh_display_lease_handle_t lease = BH_GUI_HANDLE_INVALID;
-    const bh_display_result_t result =
-        bh_compositor_request_lease(&g_core, g_screen.display, rights, 0U, client, &lease);
-    if (result == BH_DISPLAY_RESULT_OK) {
-        answer->response.request_lease.granted_rights = rights;
-        answer->response.request_lease.lease_handle = lease;
-    }
-    return result;
+static bool has_desktop(void) {
+    for (uint32_t i = 0; i < BH_WINDOWS_MAX; ++i)
+        if (g_broker.windows[i].desktop) return true;
+    return false;
 }
 
-static uint32_t create_buffer(const bh_broker_request_t *request, const bh_lease_entry_t *lease,
+static uint32_t create_window(const bh_broker_request_t *request, uint64_t client,
+                              const bh_ipc_receive_envelope_v1_t *envelope,
                               bh_broker_answer_t *answer) {
-    if ((lease->rights & BHARAT_DISPLAY_RIGHT_WRITE) == 0U)
-        return BH_DISPLAY_RESULT_PERMISSION_DENIED;
-    if (request->create_buffer.length == 0U || request->create_buffer.length > BH_MEMORY_MAX_LENGTH)
+    const bharat_display_broker_v2_CreateWindowReq_t *wanted = &request->create_window;
+    if (g_broker.pixels == NULL) return BH_DISPLAY_RESULT_NOT_FOUND;
+    const bool desktop = (wanted->flags & BH_WINDOW_FLAG_DESKTOP) != 0U;
+    if ((wanted->flags & ~BH_WINDOW_FLAG_DESKTOP) != 0U || wanted->reserved != 0U ||
+        envelope->authority_cap == 0U ||
+        envelope->authority_object_type != BH_IPC_AUTHORITY_TYPE_ENDPOINT ||
+        wanted->title[sizeof(wanted->title) - 1U] != '\0') return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    if (wanted->width > g_broker.mode.width || wanted->height > g_broker.mode.height ||
+        (uint64_t)wanted->width * wanted->height * BYTES_PER_PIXEL > BH_BROKER_CONTENT_MAX)
         return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
-    const uint32_t length =
-        ((uint32_t)request->create_buffer.length + PAGE_BYTES - 1U) & ~(PAGE_BYTES - 1U);
-    /* To the core it is one row of pixels, since every presentation has its own shape */
-    const bh_display_buffer_desc_t desc = {
-        .abi_version = BH_GUI_HANDLE_ABI_V1, .struct_size = sizeof(desc),
-        .width = length / BYTES_PER_PIXEL, .height = 1U,
-        .pixel_format = BH_DISPLAY_FORMAT_XRGB8888,
-        .usage_flags = BH_DISPLAY_BUFFER_USAGE_CPU_WRITE,
-        .memory_domain = BH_DISPLAY_MEMORY_DOMAIN_SYSTEM, .plane_count = 1U,
-        .total_size_bytes = length, .modifier = BH_DISPLAY_MODIFIER_LINEAR,
-        .planes = {{.size_bytes = length, .stride_bytes = length}}};
-    bh_gui_buffer_handle_t handle = BH_GUI_HANDLE_INVALID;
-    const bh_display_result_t result =
-        bh_compositor_register_buffer(&g_core, lease->handle, &desc, &handle);
-    if (result != BH_DISPLAY_RESULT_OK) return result;
+    if (desktop ? wanted->width != g_broker.mode.width || wanted->height != g_broker.mode.height
+                : wanted->width < BH_WINDOW_MIN_SIDE || wanted->height < BH_WINDOW_MIN_SIDE)
+        return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    if (desktop && has_desktop()) return BH_DISPLAY_RESULT_BUSY;
+    /* One window for each program, so that none can use up the places of all others */
+    for (uint32_t i = 0; i < BH_WINDOWS_MAX; ++i)
+        if (g_broker.windows[i].client == client) return BH_DISPLAY_RESULT_BUSY;
 
-    const uint32_t slot = (uint32_t)bh_gui_handle_get_slot(handle) - 1U;
-    shared_buffer_t *buffer = &g_buffers[slot];
-    if (!bh_broker_memory_open(slot, length, &buffer->cap, &buffer->pixels)) {
-        (void)bh_compositor_release_buffer(&g_core, lease->handle, handle);
-        return BH_DISPLAY_RESULT_NO_RESOURCES;
-    }
-    buffer->handle = handle;
-    buffer->length = length;
-    answer->response.create_buffer.buffer_handle = handle;
-    answer->cap_to_send = buffer->cap;
+    const int32_t slot = bh_windows_free_slot();
+    if (slot < 0) return BH_DISPLAY_RESULT_NO_RESOURCES;
+    uint32_t *content = bh_broker_content_open(
+        (uint32_t)slot, (uint64_t)wanted->width * wanted->height * BYTES_PER_PIXEL);
+    if (content == NULL) return BH_DISPLAY_RESULT_NO_RESOURCES;
+    answer->kept_authority = true;
+    window_t *window = &g_broker.windows[slot];
+    *window = (window_t){.handle = new_handle((uint32_t)slot, BH_GUI_RESOURCE_SURFACE),
+                         .client = client, .life_cap = envelope->authority_cap,
+                         .width = wanted->width, .height = wanted->height, .desktop = desktop,
+                         .content = content};
+    const bh_window_shape_t shape = {.width = wanted->width, .height = wanted->height,
+                                     .desktop = desktop, .title = wanted->title};
+    bh_windows_add((uint32_t)slot, &shape, content);
+    answer->response.create_window.window_handle = window->handle;
     return BH_DISPLAY_RESULT_OK;
 }
 
-static void copy_row(volatile uint32_t *to, const volatile uint32_t *from, uint32_t pixels) {
-    for (uint32_t i = 0; i < pixels; ++i) to[i] = from[i];
+static uint32_t create_buffer(const bh_broker_request_t *request, uint32_t slot,
+                              bh_broker_answer_t *answer) {
+    window_t *window = &g_broker.windows[slot];
+    if (request->create_buffer.length == 0U || request->create_buffer.length > BH_MEMORY_MAX_LENGTH)
+        return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    if (window->buffer != NULL) return BH_DISPLAY_RESULT_BUSY;
+    const uint64_t length =
+        (request->create_buffer.length + PAGE_BYTES - 1U) & ~(uint64_t)(PAGE_BYTES - 1U);
+    if (!bh_broker_buffer_open(slot, length, &window->buffer_cap, &window->buffer))
+        return BH_DISPLAY_RESULT_NO_RESOURCES;
+    window->buffer_length = length;
+    window->buffer_handle = new_handle(slot, BH_GUI_RESOURCE_BUFFER);
+    answer->response.create_buffer.buffer_handle = window->buffer_handle;
+    answer->cap_to_send = window->buffer_cap;
+    return BH_DISPLAY_RESULT_OK;
 }
 
-static uint32_t present_region(const bh_broker_request_t *request, const bh_lease_entry_t *lease) {
-    const bharat_display_broker_v2_PresentRegionReq_t *region = &request->present;
-    if ((lease->rights & BHARAT_DISPLAY_RIGHT_PRESENT) == 0U)
-        return BH_DISPLAY_RESULT_PERMISSION_DENIED;
-    if (!bh_gui_handle_validate(region->buffer_handle, BH_GUI_RESOURCE_BUFFER))
-        return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
-    const uint32_t slot = (uint32_t)bh_gui_handle_get_slot(region->buffer_handle) - 1U;
-    if (slot >= MAX_BUFFERS || g_buffers[slot].handle != region->buffer_handle ||
-        g_core.buffers[slot].lease_handle != lease->handle) return BH_DISPLAY_RESULT_NOT_FOUND;
+static char *add_text(char *end, const char *text) {
+    while (*text != '\0') *end++ = *text++;
+    return end;
+}
 
-    if (region->width == 0U || region->height == 0U || region->x >= g_screen.mode.width ||
-        region->y >= g_screen.mode.height || region->width > g_screen.mode.width - region->x ||
-        region->height > g_screen.mode.height - region->y ||
+static char *add_number(char *end, uint32_t value) {
+    char digits[10];
+    uint32_t count = 0;
+    do digits[count++] = (char)('0' + value % 10U); while ((value /= 10U) != 0U);
+    while (count != 0U) *end++ = digits[--count];
+    return end;
+}
+
+/* So that a test knows where to click. A new window is always inside the screen. */
+static void log_shown(uint32_t slot) {
+    const bh_rect_t at = bh_windows_place(slot);
+    char line[128];
+    char *end = add_number(add_text(line, "DISPLAY_BROKER: WINDOW_SHOWN x="), (uint32_t)at.left);
+    end = add_number(add_text(end, " y="), (uint32_t)at.top);
+    end = add_number(add_text(end, " width="), (uint32_t)(at.right - at.left));
+    end = add_number(add_text(end, " height="), (uint32_t)(at.bottom - at.top));
+    end = add_text(add_text(end, " title="), bh_windows_title(slot));
+    *add_text(end, "\n") = '\0';
+    bh_broker_log(line);
+}
+
+static uint32_t present_region(const bh_broker_request_t *request, uint32_t slot) {
+    const bharat_display_broker_v2_PresentRegionReq_t *region = &request->present;
+    const window_t *window = &g_broker.windows[slot];
+    if (window->buffer == NULL || region->buffer_handle != window->buffer_handle)
+        return BH_DISPLAY_RESULT_NOT_FOUND;
+    if (region->width == 0U || region->height == 0U || region->x >= window->width ||
+        region->y >= window->height || region->width > window->width - region->x ||
+        region->height > window->height - region->y ||
         region->stride_bytes % BYTES_PER_PIXEL != 0U ||
         region->stride_bytes < region->width * BYTES_PER_PIXEL ||
         (uint64_t)region->stride_bytes * (region->height - 1U) +
-                (uint64_t)region->width * BYTES_PER_PIXEL > g_buffers[slot].length)
+                (uint64_t)region->width * BYTES_PER_PIXEL > window->buffer_length)
         return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
 
-    const uint32_t *from = g_buffers[slot].pixels;
     const uint32_t from_step = region->stride_bytes / BYTES_PER_PIXEL;
-    const uint32_t to_step = g_screen.mode.stride_bytes / BYTES_PER_PIXEL;
-    uint32_t *to = (uint32_t *)g_screen.pixels + (size_t)region->y * to_step + region->x;
-    for (uint32_t row = 0; row < region->height; ++row)
-        copy_row(to + (size_t)row * to_step, from + (size_t)row * from_step, region->width);
+    for (uint32_t row = 0; row < region->height; ++row) {
+        /* The client can write to its buffer at any time, but only spoils its own window */
+        const volatile uint32_t *from =
+            (const volatile uint32_t *)window->buffer + (uint64_t)row * from_step;
+        uint32_t *to = window->content + (uint64_t)(region->y + row) * window->width + region->x;
+        for (uint32_t i = 0; i < region->width; ++i) to[i] = from[i];
+    }
+    const bh_rect_t part = {(int32_t)region->x, (int32_t)region->y,
+                            (int32_t)(region->x + region->width),
+                            (int32_t)(region->y + region->height)};
+    const bool is_new = !bh_windows_is_visible(slot);
+    bh_windows_update(slot, &part);
+    if (is_new && !window->desktop) log_shown(slot);
     return BH_DISPLAY_RESULT_OK;
 }
 
-static uint32_t serve_lease(uint32_t opcode, const bh_broker_request_t *request, uint64_t client,
+static uint32_t next_events(const bh_broker_request_t *request, uint32_t slot,
                             bh_broker_answer_t *answer) {
-    /* The lease is the first field of each of these requests */
-    const bh_lease_entry_t *lease = lease_of(client, request->release_lease.lease_handle);
-    if (lease == NULL) return BH_DISPLAY_RESULT_PERMISSION_DENIED;
-    uint32_t result;
+    bharat_display_broker_v2_NextWindowEventsResp_t *events = &answer->response.events;
+    const uint32_t max = request->events.max_events;
+    if (request->events.reserved != 0U || max == 0U ||
+        max > sizeof(events->events) / sizeof(events->events[0])) return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    events->event_count = bh_windows_take(slot, events->events, max);
+    return BH_DISPLAY_RESULT_OK;
+}
+
+static uint32_t serve_window(uint32_t opcode, const bh_broker_request_t *request, uint64_t client,
+                             bh_broker_answer_t *answer) {
+    /* The window is the first field of each of these requests */
+    const int32_t slot = window_of(client, request->destroy_window.window_handle);
+    if (slot < 0) return BH_DISPLAY_RESULT_NOT_FOUND;
     switch (opcode) {
-    case BH_DISPLAY_BROKER_V2_OP_CREATE_BUFFER: return create_buffer(request, lease, answer);
-    case BH_DISPLAY_BROKER_V2_OP_PRESENT_REGION: return present_region(request, lease);
-    case BH_DISPLAY_BROKER_V2_OP_RELEASE_BUFFER:
-        result = bh_compositor_release_buffer(&g_core, lease->handle,
-                                              request->release_buffer.buffer_handle);
-        break;
-    default: result = bh_compositor_release_lease(&g_core, lease->handle); break;
+    case BH_DISPLAY_BROKER_V2_OP_CREATE_BUFFER: return create_buffer(request, (uint32_t)slot, answer);
+    case BH_DISPLAY_BROKER_V2_OP_PRESENT_REGION: return present_region(request, (uint32_t)slot);
+    case BH_DISPLAY_BROKER_V2_OP_NEXT_WINDOW_EVENTS: return next_events(request, (uint32_t)slot, answer);
+    default: remove_window((uint32_t)slot); return BH_DISPLAY_RESULT_OK;
     }
-    close_released_buffers();
-    return result;
 }
 
 /* false: not an operation of this service */
@@ -212,12 +251,12 @@ static bool sizes_of(uint32_t opcode, uint32_t *request, uint32_t *response) {
     switch (opcode) {
     case BH_DISPLAY_BROKER_V2_OP_ENUMERATE_DISPLAYS: SIZES(EnumerateDisplays);
     case BH_DISPLAY_BROKER_V2_OP_QUERY_DISPLAY_MODE: SIZES(QueryDisplayMode);
-    case BH_DISPLAY_BROKER_V2_OP_REQUEST_DISPLAY_LEASE: SIZES(RequestDisplayLease);
-    case BH_DISPLAY_BROKER_V2_OP_RELEASE_DISPLAY_LEASE: SIZES(ReleaseDisplayLease);
-    case BH_DISPLAY_BROKER_V2_OP_RELEASE_BUFFER: SIZES(ReleaseBuffer);
     case BH_DISPLAY_BROKER_V2_OP_CREATE_BUFFER: SIZES(CreateBuffer);
     case BH_DISPLAY_BROKER_V2_OP_PRESENT_REGION: SIZES(PresentRegion);
     case BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY: SIZES(ProvideDisplay);
+    case BH_DISPLAY_BROKER_V2_OP_CREATE_WINDOW: SIZES(CreateWindow);
+    case BH_DISPLAY_BROKER_V2_OP_DESTROY_WINDOW: SIZES(DestroyWindow);
+    case BH_DISPLAY_BROKER_V2_OP_NEXT_WINDOW_EVENTS: SIZES(NextWindowEvents);
     default: return false;
     }
 #undef SIZES
@@ -249,18 +288,42 @@ void bh_broker_serve(const bharat_ipc_msg_header_t *header, const bh_broker_requ
     uint32_t result;
     switch (header->opcode) {
     case BH_DISPLAY_BROKER_V2_OP_ENUMERATE_DISPLAYS:
-        answer->response.displays.display_count = g_screen.pixels != NULL ? 1U : 0U;
-        answer->response.displays.display_handle_0 = g_screen.display;
+        answer->response.displays.display_count = g_broker.pixels != NULL ? 1U : 0U;
+        answer->response.displays.display_handle_0 = g_broker.display;
         result = BH_DISPLAY_RESULT_OK;
         break;
     case BH_DISPLAY_BROKER_V2_OP_QUERY_DISPLAY_MODE: result = query_mode(request, answer); break;
-    case BH_DISPLAY_BROKER_V2_OP_REQUEST_DISPLAY_LEASE:
-        result = request_lease(request, client, answer);
-        break;
     case BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY:
         result = provide_display(request, envelope, answer);
         break;
-    default: result = serve_lease(header->opcode, request, client, answer); break;
+    case BH_DISPLAY_BROKER_V2_OP_CREATE_WINDOW:
+        result = create_window(request, client, envelope, answer);
+        break;
+    default: result = serve_window(header->opcode, request, client, answer); break;
     }
     answer->response.result = result;
+}
+
+void bh_broker_tick(void) {
+    if (g_broker.pixels == NULL) return;
+    const uint64_t now = bh_broker_now_ns();
+    bh_input_service_event_t events[BH_INPUT_SERVICE_MAX_EVENTS];
+    /* A few answers at most, because the programs wait for theirs meanwhile */
+    for (uint32_t round = 0; round < 4U; ++round) {
+        const uint32_t count = bh_broker_read_input(events);
+        for (uint32_t i = 0; i < count; ++i) bh_windows_input(&events[i], now);
+        if (count < BH_INPUT_SERVICE_MAX_EVENTS) break;
+    }
+    const bool check_ended = now - g_broker.checked_ns >= CHECK_ENDED_NS;
+    if (check_ended) g_broker.checked_ns = now;
+    for (uint32_t i = 0; i < BH_WINDOWS_MAX; ++i) {
+        if (g_broker.windows[i].handle == BH_GUI_HANDLE_INVALID) continue;
+        if (check_ended && bh_broker_client_has_ended(g_broker.windows[i].life_cap)) {
+            remove_window(i);
+            bh_broker_log("DISPLAY_BROKER: WINDOW_OF_ENDED_PROGRAM_REMOVED\n");
+        } else if (bh_windows_close_overdue(i, now)) {
+            remove_window(i);
+            bh_broker_log("DISPLAY_BROKER: WINDOW_CLOSED_WITHOUT_ITS_PROGRAM\n");
+        }
+    }
 }

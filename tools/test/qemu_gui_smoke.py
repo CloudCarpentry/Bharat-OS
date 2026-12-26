@@ -23,6 +23,7 @@ if str(REPO_ROOT) not in sys.path:
 from tools.build.paths import get_manifest_dir, get_output_root
 from tools.build.target_resolver import resolve_yaml_target
 from tools.run.runner_qemu import build_qemu_command, load_run_manifest
+from tools.test.gui_windows import Desktop, WindowCheckError, check_windows
 
 DEFAULT_TARGET = REPO_ROOT / "delivery/targets/qemu/x86_64_showcase_gui.yaml"
 DISPLAY_MARKER = "[gui] display-ready"
@@ -404,10 +405,12 @@ def capture(qmp: QmpClient, path: Path) -> PpmImage:
     return read_ppm(path)
 
 
-def send_tab_key(qmp: QmpClient) -> None:
-    for down in (True, False):
-        key = {"down": down, "key": {"type": "qcode", "data": "tab"}}
-        qmp.execute("input-send-event", {"events": [{"type": "key", "data": key}]})
+def type_keys(qmp: QmpClient, names: list[str]) -> None:
+    """Press and release keys, given as QEMU names, one after the other."""
+    for name in names:
+        for down in (True, False):
+            key = {"down": down, "key": {"type": "qcode", "data": name}}
+            qmp.execute("input-send-event", {"events": [{"type": "key", "data": key}]})
 
 
 def has_tablet(command: list[str]) -> bool:
@@ -415,26 +418,49 @@ def has_tablet(command: list[str]) -> bool:
     return any(argument.startswith("virtio-tablet") for argument in command)
 
 
-def click(qmp: QmpClient, x: int, y: int, width: int, height: int, tablet: bool) -> None:
-    """Press and release the left button at a pixel of the guest's display."""
+class Pointer:
+    """The mouse or tablet of the guest, which starts in the middle of the display."""
 
-    def move(kind: str, dx: int, dy: int) -> None:
+    def __init__(self, qmp: QmpClient, width: int, height: int, tablet: bool):
+        self.qmp = qmp
+        self.width = width
+        self.height = height
+        self.tablet = tablet
+        self.x = width // 2
+        self.y = height // 2
+
+    def move(self, x: int, y: int) -> None:
+        if self.tablet:
+            # The guest calculates value * (size - 1) / maximum and rounds down, so aim at the
+            # middle between this pixel and the next one
+            kind = "abs"
+            values = tuple(min(ABSOLUTE_MAX, (2 * at + 1) * ABSOLUTE_MAX // (2 * (size - 1)))
+                           for at, size in ((x, self.width), (y, self.height)))
+        else:
+            kind = "rel"
+            values = (x - self.x, y - self.y)
+        self.x, self.y = x, y
         events = [
             {"type": kind, "data": {"axis": axis, "value": value}}
-            for axis, value in (("x", dx), ("y", dy))
+            for axis, value in zip(("x", "y"), values)
         ]
-        qmp.execute("input-send-event", {"events": events})
+        self.qmp.execute("input-send-event", {"events": events})
 
-    if tablet:
-        # The middle of the pixel, so that rounding cannot reach the next one
-        move("abs", (2 * x + 1) * ABSOLUTE_MAX // (2 * width),
-             (2 * y + 1) * ABSOLUTE_MAX // (2 * height))
-    else:
-        # The shell starts with the pointer in the middle, and nothing has moved it yet
-        move("rel", x - width // 2, y - height // 2)
-    for down in (True, False):
-        button = {"down": down, "button": "left"}
-        qmp.execute("input-send-event", {"events": [{"type": "btn", "data": button}]})
+    def button(self, down: bool) -> None:
+        data = {"down": down, "button": "left"}
+        self.qmp.execute("input-send-event", {"events": [{"type": "btn", "data": data}]})
+
+    def click(self, x: int, y: int) -> None:
+        self.move(x, y)
+        self.button(True)
+        self.button(False)
+
+    def drag(self, start: tuple[int, int], end: tuple[int, int], steps: int = 10) -> None:
+        self.move(*start)
+        self.button(True)
+        for step in range(1, steps + 1):
+            self.move(*(a + (b - a) * step // steps for a, b in zip(start, end)))
+        self.button(False)
 
 
 def capture_change(
@@ -449,6 +475,23 @@ def capture_change(
             if time.monotonic() >= deadline:
                 raise
         time.sleep(0.2)
+
+
+def use_windows(
+    qmp: QmpClient, pointer: Pointer, serial_log: Path, process: subprocess.Popen, deadline: float
+) -> None:
+    folder = serial_log.parent
+    try:
+        check_windows(
+            Desktop(pointer, lambda names: type_keys(qmp, names),
+                    lambda: capture(qmp, folder / "windows.ppm"),
+                    lambda marker: wait_for_marker(serial_log, process, deadline, marker),
+                    deadline),
+            serial_log,
+            lambda name: capture(qmp, folder / f"{name}.ppm"),
+        )
+    except WindowCheckError as exc:
+        raise GuiSmokeError(str(exc)) from exc
 
 
 def run_smoke(args: argparse.Namespace) -> None:
@@ -513,7 +556,11 @@ def run_smoke(args: argparse.Namespace) -> None:
             # The screen must follow the program, not only hold its first frame
             changed_ratio = validate_frame_change(first, image, maximum_changed_ratio=1.0)
             if args.input:
-                send_tab_key(qmp)
+                pointer = Pointer(qmp, width, height, has_tablet(command))
+                if "WINDOW_VISIBLE" in serial_log.read_text(encoding="utf-8", errors="replace"):
+                    use_windows(qmp, pointer, serial_log, process, deadline)
+                    image = capture(qmp, screenshot)
+                type_keys(qmp, ["tab"])
                 wait_for_marker(serial_log, process, deadline, INPUT_MARKER)
                 # A key moves the focus, so only a small part of the picture may change
                 focused, changed_ratio = capture_change(
@@ -521,7 +568,7 @@ def run_smoke(args: argparse.Namespace) -> None:
                     minimum_changed_ratio=args.minimum_changed_ratio,
                     maximum_changed_ratio=args.maximum_changed_ratio,
                 )
-                click(qmp, *args.click, width, height, has_tablet(command))
+                pointer.click(*args.click)
                 wait_for_marker(serial_log, process, deadline, SCREEN_MARKER)
                 opened, _ = capture_change(
                     qmp, after_click, focused, deadline,

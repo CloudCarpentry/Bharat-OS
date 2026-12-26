@@ -1,6 +1,7 @@
 # Artwork and colours from delivery/assets, converted at build time (ADR-035).
 #
-# bharat_ui_tokens  header with the theme colours and text styles, for every configuration
+# bharat_ui_tokens  headers with the theme colours and text styles, and with the letters for
+#                   window titles, for every configuration
 # bharat_ui_images  pictures; exists only when the display tier is above 0
 
 set(_BHARAT_ASSET_TOOL "${CMAKE_SOURCE_DIR}/tools/assets/compile_assets.py")
@@ -32,6 +33,15 @@ execute_process(
 if(NOT _bharat_asset_result EQUAL 0)
     message(FATAL_ERROR "The theme colours in delivery/assets/themes are not valid.")
 endif()
+# The letters for the titles of windows (tools/assets/generate_title_font.py)
+set(_bharat_title_font "${CMAKE_SOURCE_DIR}/third_party/lvgl/upstream/src/font/lv_font_montserrat_14.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_bharat_title_font}")
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/assets/generate_title_font.py"
+            --font "${_bharat_title_font}"
+            --output "${CMAKE_BINARY_DIR}/generated/include/bharat/ui/title_font.h"
+    COMMAND_ERROR_IS_FATAL ANY
+)
 add_library(bharat_ui_tokens INTERFACE)
 target_include_directories(bharat_ui_tokens INTERFACE "${CMAKE_BINARY_DIR}/generated/include")
 
