@@ -14,6 +14,7 @@ build:
     BHARAT_ARCH_FAMILY: ARM64
     BHARAT_DEVICE_PROFILE: DESKTOP
     BHARAT_PERSONALITY_PROFILE: LINUX
+    BHARAT_ENABLE_COMPAT_LINUX: ON
     BHARAT_TARGET_BOARD: virt
     BHARAT_BOOT_GUI: OFF
 
@@ -38,9 +39,12 @@ package:
 
 run:
   backend: qemu
-  machine: virt
+  machine: "virt,gic-version=2"
   cpu: cortex-a72
   memory: 1024M
+  smp: 4
+  required_online_cpus: 4
+  ap_boot_timeout_ms: 5000
   nographic: true
   serial:
     - stdio

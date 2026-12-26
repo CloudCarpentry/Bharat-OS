@@ -78,8 +78,10 @@ static kstatus_t offer_endpoint(capability_table_t *source, uint32_t cap,
     return bh_cap_transfer_capture(source, cap, rights, out);
 }
 
-/* The startup information in the memory of a program that has not started. */
+/* The startup information in the memory of a program that has not started. Only native
+ * programs know about it. */
 static bharat_user_startup_t *startup_of(const bh_process_t *child) {
+    if (child->personality.kind != BH_PERSONALITY_NATIVE) return NULL;
     uintptr_t physical = 0;
     uint32_t prot = 0;
     if (prot_domain_query_region(child->addr_space->prot_domain,
@@ -145,7 +147,10 @@ static kstatus_t create_program(const program_spec_t *spec, bh_process_t **out,
         status = arch_user_entry_prepare(&entry, child->addr_space, loaded->entry_point,
                                          loaded->user_stack_top, loaded->startup_va);
         /* As the personality wants it, not as for a call of a C function */
-        if (spec->personality != BH_PERSONALITY_NATIVE) entry.user_sp = loaded->user_stack_top;
+        if (spec->personality != BH_PERSONALITY_NATIVE) {
+            entry.user_sp = loaded->user_stack_top;
+            entry.arg0 = 0U;
+        }
         if (status == K_OK) {
             child->main_thread = thread_create_detached_arg(child, generic_user_init_trampoline, &entry);
             if (!child->main_thread) status = K_ERR_NO_RESOURCES;
