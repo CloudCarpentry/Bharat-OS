@@ -24,7 +24,8 @@ The SVG files are the source of the logo. Pick the version by the size on screen
 | `logos/bharat-full.svg`    | 128 px and larger: boot screen, documents                  |
 | `logos/bharat-compact.svg` | 40 to 127 px: launcher, dialogs                            |
 | `logos/bharat-small.svg`   | Below 40 px: status bar, icons. Drawn on a 16-pixel grid   |
-| `logos/bharat-mono.svg`    | One-colour displays and print. Drawn on a 16-pixel grid    |
+| `logos/bharat-monochrome.svg` | One-colour displays and print. Drawn on a 16-pixel grid |
+| `logos/bharat-wordmark.svg` | The name without the symbol                               |
 | `banner.gif`               | Animated header of the README. Plays three times, then stops |
 | `banner.png`               | The same header without animation: other pages, presentations |
 | `social-preview.png`       | Preview when someone shares a link to the repository       |
@@ -37,26 +38,31 @@ After a change of the logo, the mascot or the tagline, draw the banners and the 
 The two earlier PNG files are older than the SVG files and still show a wheel on the chip. New artwork
 does not use the Ashoka Chakra: Indian law restricts its use in trade and on brands.
 
-### Mascot
+### Anku, the Mascot
 
-The mascot is an elephant with the logo's chip on its forehead. Its name is not decided, so the files
-do not use one.
+Anku is an elephant with a screen as its face and ears in the colours of the logo.
 
 | File                             | Use                                                     |
 | -------------------------------- | ------------------------------------------------------- |
-| `mascot/elephant-ready.svg`      | The system is ready; welcome pages                      |
-| `mascot/elephant-booting.svg`    | The system starts                                       |
-| `mascot/elephant-working.svg`    | A task runs or has finished                             |
-| `mascot/elephant-recovery.svg`   | Recovery and errors, always together with a text        |
-| `mascot/elephant-mono.svg`       | One-colour displays. Drawn on a 32-pixel grid           |
+| `mascots/anku.svg`               | The normal picture                                      |
+| `mascots/anku-ready.svg`         | The system is ready; welcome pages                      |
+| `mascots/anku-booting.svg`       | The system starts                                       |
+| `mascots/anku-working.svg`       | A task runs or has finished                             |
+| `mascots/anku-recovery.svg`      | Recovery and errors, always together with a text        |
+| `mascots/anku-monochrome.svg`    | One-colour displays. Drawn on a 32-pixel grid           |
 
-Use the four coloured pictures at 48 px or larger. The mascot does not replace the logo.
+Use the coloured pictures at 48 px or larger. Anku does not replace the logo.
+
+### Icons
+
+`delivery/assets/icons/` has 16 icons in black on a grid of 24 pixels, with lines 2 pixels wide. Draw them in the
+text colour of the theme. New icons follow the same grid.
 
 ### Artwork in the Operating System
 
 `delivery/assets/asset-manifest.json` lists every picture with its source, licence, checksum, sizes,
 formats and memory limits. `tools/assets/compile_assets.py` turns them into C during the build. The
-colours and text styles come from `delivery/assets/themes/tokens.json`. See
+colours and text styles come from `delivery/assets/themes/`. See
 [tools/assets/README.md](../../../tools/assets/README.md).
 
 ---

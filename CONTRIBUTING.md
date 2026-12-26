@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="delivery/assets/branding/banner.png" alt="Bharat-OS: the B logo with a processor in it, the words Verified. Sovereign. Open., and the elephant mascot" width="100%" />
+  <img src="delivery/assets/branding/banner.png" alt="Bharat-OS: the B logo with a processor in it, the words Verified. Sovereign. Open., and Anku, the elephant mascot" width="100%" />
 </p>
 
 # Contributing to Bharat-OS

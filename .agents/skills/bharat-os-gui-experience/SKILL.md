@@ -37,7 +37,7 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    - Clients receive fixed-width by-value events (`uint32_t`, `int16_t`). **Never pass raw driver pointers, device registers, or shared queue memory.**
 
 4. **Artwork and Colours**:
-   - Never write logo pixels or theme colours into C files. Change the SVG or `delivery/assets/themes/tokens.json`, and update `delivery/assets/asset-manifest.json` (source, licence, sha256, tier, size limit).
+   - Never write logo pixels or theme colours into C files. Change the SVG or the files in `delivery/assets/themes/`, and update `delivery/assets/asset-manifest.json` (source, licence, sha256, tier, size limit).
    - The build converts them with `tools/assets/compile_assets.py` into `bharat/ui/images.h` and `bharat/ui/theme_tokens.h` below `build/`. Never commit that output.
    - Link `bharat_ui_images` or `bharat_ui_tokens`. `bharat_ui_images` does not exist in Tier 0 builds.
    - SVG files may use only the subset described in `tools/assets/README.md`.
@@ -64,7 +64,7 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
 2. **Check the Artwork, Asset List and Theme**:
    ```bash
    python3 tools/assets/compile_assets.py check
-   python3 -m unittest discover -s tools/assets/tests
+   python3 -m unittest discover -s quality/tests/assets
    ```
 
 3. **Execute Automated GUI Smoke Matrix**:
