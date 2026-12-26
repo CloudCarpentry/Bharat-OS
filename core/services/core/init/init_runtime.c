@@ -221,6 +221,45 @@ static void report_readiness_failure(const init_service_runtime_t *sr, const cha
     bharat_runtime_log("\n");
 }
 
+/* Takes one event from each service of the class that is starting. False if none is. */
+static bool take_events(init_runtime_t *rt, init_boot_class_t cls) {
+    bool pending = false;
+    for (size_t i = 0; i < rt->manifest_count; ++i) {
+        init_service_runtime_t *sr = &rt->services[rt->service_order[i]];
+        if (!sr->desc || sr->desc->boot_class != cls ||
+            (sr->state != INIT_SERVICE_STATE_SPAWNED && sr->state != INIT_SERVICE_STATE_ENDPOINT_BOUND)) continue;
+        if (!sr->launch.event_receive_cap) {
+            sr->state = INIT_SERVICE_STATE_FAILED;
+            sr->last_error = -ENOSYS;
+            continue;
+        }
+        pending = true;
+        bh_bootstrap_service_event_t event = {0};
+        int err = bharat_bootstrap_poll(sr->launch.event_receive_cap, &event);
+        if (err == 0) {
+            if (init_service_apply_event(sr, &event) != 0) {
+                report_readiness_failure(sr, "INVALID_SERVICE_EVENT");
+                sr->state = INIT_SERVICE_STATE_FAILED;
+                sr->last_error = -EINVAL;
+            }
+            /* Reevaluate dependencies after each validated event. */
+            try_launch_services(rt, cls);
+        } else if (err != BH_ERR_TRY_AGAIN) {
+            report_readiness_failure(sr, "READINESS_TRANSPORT");
+            sr->state = INIT_SERVICE_STATE_FAILED;
+            sr->last_error = err;
+        }
+        uint64_t now;
+        if (sr->state != INIT_SERVICE_STATE_READY && sr->state != INIT_SERVICE_STATE_FAILED &&
+            (bharat_runtime_now_ns(&now) != 0 || now >= sr->ready_deadline_ns)) {
+            sr->state = INIT_SERVICE_STATE_FAILED;
+            sr->last_error = BH_ERR_TIMEOUT;
+            report_readiness_failure(sr, "SERVICE_READY_TIMEOUT");
+        }
+    }
+    return pending;
+}
+
 /* Returns when every service of the class is ready, skipped or failed, or when a
  * required one failed. Optional services are waited for as well: their events would
  * otherwise stay unread, and a service blocks until its event is taken. */
@@ -230,41 +269,7 @@ static void converge_class(init_runtime_t *rt, init_boot_class_t cls) {
         if (any_failed_in_class(rt, cls)) {
             return;
         }
-        bool pending = false;
-        for (size_t i = 0; i < rt->manifest_count; ++i) {
-            init_service_runtime_t *sr = &rt->services[rt->service_order[i]];
-            if (!sr->desc || sr->desc->boot_class != cls ||
-                (sr->state != INIT_SERVICE_STATE_SPAWNED && sr->state != INIT_SERVICE_STATE_ENDPOINT_BOUND)) continue;
-            if (!sr->launch.event_receive_cap) {
-                sr->state = INIT_SERVICE_STATE_FAILED;
-                sr->last_error = -ENOSYS;
-                continue;
-            }
-            pending = true;
-            bh_bootstrap_service_event_t event = {0};
-            int err = bharat_bootstrap_poll(sr->launch.event_receive_cap, &event);
-            if (err == 0) {
-                if (init_service_apply_event(sr, &event) != 0) {
-                    report_readiness_failure(sr, "INVALID_SERVICE_EVENT");
-                    sr->state = INIT_SERVICE_STATE_FAILED;
-                    sr->last_error = -EINVAL;
-                }
-                /* Reevaluate dependencies after each validated event. */
-                try_launch_services(rt, cls);
-            } else if (err != BH_ERR_TRY_AGAIN) {
-                report_readiness_failure(sr, "READINESS_TRANSPORT");
-                sr->state = INIT_SERVICE_STATE_FAILED;
-                sr->last_error = err;
-            }
-            uint64_t now;
-            if (sr->state != INIT_SERVICE_STATE_READY && sr->state != INIT_SERVICE_STATE_FAILED &&
-                (bharat_runtime_now_ns(&now) != 0 || now >= sr->ready_deadline_ns)) {
-                sr->state = INIT_SERVICE_STATE_FAILED;
-                sr->last_error = BH_ERR_TIMEOUT;
-                report_readiness_failure(sr, "SERVICE_READY_TIMEOUT");
-            }
-        }
-        if (!pending) return; /* unresolved dependencies cannot make progress */
+        if (!take_events(rt, cls)) return; /* unresolved dependencies cannot make progress */
         bharat_sched_yield();
     }
 }
@@ -280,8 +285,9 @@ uint32_t init_runtime_namesvc_cap(void) {
     return g_namesvc_cap;
 }
 
+static init_runtime_t rt;
+
 int init_runtime_run(init_boot_context_t *ctx) {
-    static init_runtime_t rt;
     __builtin_memset(&rt, 0, sizeof(rt));
     rt.boot_ctx = *ctx;
 
@@ -335,7 +341,8 @@ int init_runtime_run(init_boot_context_t *ctx) {
 
             rt.service_order[rt.manifest_count] = id;
             rt.services[id].desc = &g_init_manifest[i];
-            rt.services[id].state = INIT_SERVICE_STATE_DECLARED;
+            rt.services[id].state = g_init_manifest[i].boot_class == BOOT_CLASS_ON_REQUEST
+                                        ? INIT_SERVICE_STATE_ON_REQUEST : INIT_SERVICE_STATE_DECLARED;
             rt.services[id].attempts = 0;
             rt.services[id].last_error = 0;
 
@@ -462,4 +469,70 @@ finish:
     }
     return (rt.outcome == INIT_BOOT_OUTCOME_STABLE) ?
         INIT_RUNTIME_HANDOFF_COMPLETE : -EFAULT;
+}
+
+/* ---- programs that the desktop starts ---- */
+
+#define SERVE_MS 100U
+#define IDLE_MS 1000U
+#define CHECK_NS UINT64_C(500000000)
+/* A program whose window was closed ends by itself. If it does not, a new one replaces it. */
+#define OLD_ONE_ENDS_NS UINT64_C(3000000000)
+
+static void log_program(const char *what, const init_service_runtime_t *sr) {
+    bharat_runtime_log(what);
+    bharat_runtime_log(sr->desc->name);
+    bharat_runtime_log("\n");
+}
+
+static void take_start_request(const init_service_runtime_t *desktop, uint64_t now) {
+    bh_bootstrap_service_event_t event = {0};
+    if (bharat_bootstrap_poll(desktop->launch.event_receive_cap, &event) != 0) return;
+    init_service_runtime_t *sr =
+        event.version == BH_BOOTSTRAP_SERVICE_ABI && event.type == BH_BOOTSTRAP_EVENT_START_PROGRAM &&
+                event.service_id == (uint32_t)INIT_SVC_DESKTOP
+            ? find_runtime_by_id(&rt, (init_service_id_t)event.status) : NULL;
+    if (!sr || !sr->desc || sr->desc->boot_class != BOOT_CLASS_ON_REQUEST) {
+        bharat_runtime_log("INIT: START_REFUSED\n");
+        return;
+    }
+    if (sr->start_asked || (sr->state != INIT_SERVICE_STATE_ON_REQUEST &&
+                            sr->state != INIT_SERVICE_STATE_READY)) return; /* it is starting */
+    sr->start_asked = true;
+    sr->stop_at_ns = now + OLD_ONE_ENDS_NS;
+    sr->check_at_ns = now;
+}
+
+static void serve_program(init_service_runtime_t *sr, uint64_t now) {
+    if (sr->state == INIT_SERVICE_STATE_ON_REQUEST) {
+        if (!sr->start_asked) return;
+        sr->start_asked = sr->observed_registered = sr->observed_ready = false;
+        sr->state = INIT_SERVICE_STATE_DECLARED;
+        try_launch_services(&rt, BOOT_CLASS_ON_REQUEST);
+        if (!sr->process_handle) sr->state = INIT_SERVICE_STATE_ON_REQUEST; /* it did not start */
+        sr->check_at_ns = now + CHECK_NS;
+        return;
+    }
+    if (now < sr->check_at_ns) return;
+    sr->check_at_ns = now + CHECK_NS;
+    if (init_program_has_ended(sr)) {
+        log_program("INIT: PROGRAM_ENDED ", sr);
+        sr->state = INIT_SERVICE_STATE_ON_REQUEST;
+    } else if (sr->state == INIT_SERVICE_STATE_FAILED || (sr->start_asked && now >= sr->stop_at_ns)) {
+        log_program("INIT: STOP_PROGRAM ", sr);
+        init_program_stop(sr);
+    }
+}
+
+uint32_t init_runtime_serve_desktop(void) {
+    const init_service_runtime_t *desktop = &rt.services[INIT_SVC_DESKTOP];
+    uint64_t now;
+    if (desktop->state != INIT_SERVICE_STATE_READY || bharat_runtime_now_ns(&now) != 0) return IDLE_MS;
+    take_start_request(desktop, now);
+    (void)take_events(&rt, BOOT_CLASS_ON_REQUEST);
+    for (size_t i = 0; i < rt.manifest_count; ++i) {
+        init_service_runtime_t *sr = &rt.services[rt.service_order[i]];
+        if (sr->desc->boot_class == BOOT_CLASS_ON_REQUEST) serve_program(sr, now);
+    }
+    return SERVE_MS;
 }

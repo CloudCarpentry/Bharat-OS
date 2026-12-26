@@ -101,6 +101,14 @@
 #define BH_BOOTSTRAP_EVENT_BOUND 1U
 #define BH_BOOTSTRAP_EVENT_READY 2U
 #define BH_BOOTSTRAP_EVENT_FAILED 3U
+/* From the desktop only: status is the service id of a program that init is to start. init
+ * refuses every program that its manifest does not offer for this. */
+#define BH_BOOTSTRAP_EVENT_START_PROGRAM 4U
+
+/* The programs that the desktop may ask for */
+#define BH_PROGRAM_NOTES 15
+#define BH_PROGRAM_UPTIME 16
+#define BH_PROGRAM_PICTURES 17
 
 /* A virtio input device. The offsets are in the registers, see "PCI Device Layout" in the
  * virtio specification. */

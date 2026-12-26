@@ -139,9 +139,51 @@ static int spawn_service(void *ctx) {
         return -1;
     }
     sr->launch.process_id = rep.kernel_process_id;
+    sr->process_handle = rep.process_handle;
+    sr->event_send_cap = event_send;
 
     bharat_sched_yield();
     return 0;
+}
+
+static bool ask_process_manager(const init_service_runtime_t *sr, uint32_t opcode, const void *request,
+                                uint32_t request_size, void *answer, uint32_t answer_size) {
+    const bharat_ipc_msg_header_t header = {
+        .header_version = BHARAT_IPC_HEADER_VERSION_V1, .service_id = PROCESS_MANAGER_SERVICE_ID,
+        .interface_version = BH_PM_INTERFACE_VERSION_V1, .opcode = opcode,
+        .payload_size = request_size};
+    bharat_ipc_msg_header_t answer_header = {0};
+    return bharat_ipc_call_ex(sr->pm_cap, &header, request, &answer_header, answer, answer_size,
+                              1000) == BHARAT_IPC_STATUS_OK;
+}
+
+bool init_program_has_ended(init_service_runtime_t *sr) {
+    const bh_pm_wait_request_v1_t wait = {
+        .abi_version = BH_PM_INTERFACE_VERSION_V1, .struct_size = sizeof(wait),
+        .process_handle = sr->process_handle, .wait_flags = BH_PM_WAIT_NONBLOCK};
+    bh_pm_wait_response_v1_t ended = {.status = BHARAT_IPC_STATUS_ERR_BUSY};
+    if (!ask_process_manager(sr, BH_PM_OP_WAIT_V1, &wait, sizeof(wait), &ended, sizeof(ended)) ||
+        ended.status != BHARAT_IPC_STATUS_OK) return false;
+
+    const bh_pm_reap_request_v1_t reap = {
+        .abi_version = BH_PM_INTERFACE_VERSION_V1, .struct_size = sizeof(reap),
+        .process_handle = sr->process_handle};
+    bh_pm_reap_response_v1_t reaped = {0};
+    (void)ask_process_manager(sr, BH_PM_OP_REAP_V1, &reap, sizeof(reap), &reaped, sizeof(reaped));
+    (void)ipc_endpoint_close(sr->event_send_cap);
+    (void)ipc_endpoint_close(sr->launch.event_receive_cap);
+    sr->event_send_cap = sr->launch.event_receive_cap = 0;
+    sr->process_handle = 0;
+    return true;
+}
+
+void init_program_stop(const init_service_runtime_t *sr) {
+    const bh_pm_terminate_request_v1_t request = {
+        .abi_version = BH_PM_INTERFACE_VERSION_V1, .struct_size = sizeof(request),
+        .process_handle = sr->process_handle};
+    bh_pm_terminate_response_v1_t answer = {0};
+    (void)ask_process_manager(sr, BH_PM_OP_REQUEST_TERMINATE_V1, &request, sizeof(request), &answer,
+                              sizeof(answer));
 }
 
 
@@ -580,19 +622,18 @@ const init_service_desc_t g_init_manifest[] = {
     {
         .id = INIT_SVC_NOTES,
         .name = "notes",
-        /* CORE: init waits for its events. After the desktop, so that its window is above. */
-        .boot_class = BOOT_CLASS_CORE,
+        .boot_class = BOOT_CLASS_ON_REQUEST,
         .start_deadline_ms = 1000,
         .ready_deadline_ms = 10000,
         .start_fn = spawn_service,
         .probe_fn = NULL,
         .bootstrap_hint_fn = NULL,
-        .rollback_fn = stub_rollback,
+        .rollback_fn = NULL,
         .deps = deps_window_program,
         .dep_count = 1,
         .retry_limit = 0,
         .policy = INIT_SERVICE_OPTIONAL,
-        .profile_mask = BHARAT_INIT_PROFILE_DESKTOP,
+        .profile_mask = BHARAT_INIT_PROFILE_MOBILE | BHARAT_INIT_PROFILE_DESKTOP,
         .board_mask = BHARAT_INIT_BOARD_ANY,
         .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
         .required_caps = BHARAT_INIT_CAP_NONE,
@@ -601,19 +642,18 @@ const init_service_desc_t g_init_manifest[] = {
     {
         .id = INIT_SVC_UPTIME,
         .name = "uptime",
-        /* CORE: init waits for its events. After the desktop, so that its window is above. */
-        .boot_class = BOOT_CLASS_CORE,
+        .boot_class = BOOT_CLASS_ON_REQUEST,
         .start_deadline_ms = 1000,
         .ready_deadline_ms = 10000,
         .start_fn = spawn_service,
         .probe_fn = NULL,
         .bootstrap_hint_fn = NULL,
-        .rollback_fn = stub_rollback,
+        .rollback_fn = NULL,
         .deps = deps_window_program,
         .dep_count = 1,
         .retry_limit = 0,
         .policy = INIT_SERVICE_OPTIONAL,
-        .profile_mask = BHARAT_INIT_PROFILE_DESKTOP,
+        .profile_mask = BHARAT_INIT_PROFILE_MOBILE | BHARAT_INIT_PROFILE_DESKTOP,
         .board_mask = BHARAT_INIT_BOARD_ANY,
         .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
         .required_caps = BHARAT_INIT_CAP_NONE,
@@ -622,19 +662,18 @@ const init_service_desc_t g_init_manifest[] = {
     {
         .id = INIT_SVC_PICTURES,
         .name = "pictures",
-        /* CORE: init waits for its events. After the desktop, so that its window is above. */
-        .boot_class = BOOT_CLASS_CORE,
+        .boot_class = BOOT_CLASS_ON_REQUEST,
         .start_deadline_ms = 1000,
         .ready_deadline_ms = 10000,
         .start_fn = spawn_service,
         .probe_fn = NULL,
         .bootstrap_hint_fn = NULL,
-        .rollback_fn = stub_rollback,
+        .rollback_fn = NULL,
         .deps = deps_window_program,
         .dep_count = 1,
         .retry_limit = 0,
         .policy = INIT_SERVICE_OPTIONAL,
-        .profile_mask = BHARAT_INIT_PROFILE_DESKTOP,
+        .profile_mask = BHARAT_INIT_PROFILE_MOBILE | BHARAT_INIT_PROFILE_DESKTOP,
         .board_mask = BHARAT_INIT_BOARD_ANY,
         .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
         .required_caps = BHARAT_INIT_CAP_NONE,

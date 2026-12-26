@@ -52,6 +52,7 @@ typedef enum {
     BOOT_CLASS_OPTIONAL,
     BOOT_CLASS_LATE,
     BOOT_CLASS_DIAGNOSTIC,
+    BOOT_CLASS_ON_REQUEST, /* after the boot, when the desktop asks for it */
 } init_boot_class_t;
 
 typedef enum {
@@ -64,6 +65,7 @@ typedef enum {
     INIT_SERVICE_STATE_READY,
     INIT_SERVICE_STATE_FAILED,
     INIT_SERVICE_STATE_SKIPPED,
+    INIT_SERVICE_STATE_ON_REQUEST, /* does not run until the desktop asks for it */
     // Aliases to avoid breaking older code right away:
     INIT_SERVICE_STOPPED = INIT_SERVICE_STATE_DECLARED,
     INIT_SERVICE_STARTING = INIT_SERVICE_STATE_SPAWN_REQUESTED,
@@ -83,6 +85,11 @@ typedef struct {
     uint64_t ready_deadline_ns;
     uint32_t namesvc_cap;
     uint32_t pm_cap;
+    uint32_t event_send_cap;
+    uint64_t process_handle; /* names the program to the process manager */
+    bool start_asked;        /* the desktop wants it */
+    uint64_t stop_at_ns;     /* until then an old one can end by itself */
+    uint64_t check_at_ns;
 } init_service_runtime_t;
 
 void init_status_report(const init_service_runtime_t *runtimes, size_t count);

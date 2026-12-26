@@ -15,6 +15,10 @@ int init_service_apply_event(init_service_runtime_t *sr, const bh_bootstrap_serv
 
 int init_runtime_run(init_boot_context_t *ctx);
 
+/* After the boot: starts the programs that the desktop asks for, and notices when they end.
+ * Returns after how many milliseconds to call it again. */
+uint32_t init_runtime_serve_desktop(void);
+
 /* Whether vm_manager reported READY in init_runtime_run(). */
 bool init_runtime_vm_manager_ready(void);
 

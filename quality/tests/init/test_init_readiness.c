@@ -30,6 +30,8 @@ const init_service_desc_t g_init_manifest[] = {
 };
 const size_t g_init_manifest_count = 2;
 void bharat_runtime_log(const char *msg) { (void)msg; }
+bool init_program_has_ended(init_service_runtime_t *sr) { (void)sr; return false; }
+void init_program_stop(const init_service_runtime_t *sr) { (void)sr; }
 int bharat_sched_yield(void) { now += 1000000; return 0; }
 int bharat_runtime_now_ns(uint64_t *out) { *out = now; return 0; }
 int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runtime_s *rt) {

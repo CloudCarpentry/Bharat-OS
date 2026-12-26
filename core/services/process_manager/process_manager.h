@@ -10,7 +10,7 @@
 #include <bharat/uapi/service_status.h>
 
 #define MAX_PROCESSES 128
-#define MAX_EXECUTABLES 8
+#define MAX_EXECUTABLES 16
 
 // Legacy Process Entry
 typedef struct {

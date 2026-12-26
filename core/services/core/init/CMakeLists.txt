@@ -34,7 +34,7 @@ endif()
 if(BHARAT_BUILD_SVC_GUI_SHOWCASE)
     target_compile_definitions(init PRIVATE BHARAT_INIT_START_DESKTOP)
 endif()
-if(BHARAT_BUILD_SVC_NOTES)
+if("${BHARAT_GUI_LEVEL}" STREQUAL "windows")
     target_compile_definitions(init PRIVATE BHARAT_INIT_START_WINDOW_PROGRAMS)
 endif()
 
