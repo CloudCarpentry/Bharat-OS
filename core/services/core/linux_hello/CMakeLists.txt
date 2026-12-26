@@ -2,16 +2,40 @@ cmake_minimum_required(VERSION 3.20)
 
 # init starts this program to check that Linux programs run. The Linux compiler of the build
 # machine makes it, not the compiler and the flags of Bharat-OS.
-find_program(BHARAT_LINUX_PROGRAM_CC NAMES x86_64-linux-gnu-gcc gcc
-             DOC "C compiler for x86_64 Linux programs, with a static C library")
+set(LINUX_CPU ${BHARAT_ARCH_FAMILY}-${BHARAT_ARCH_BITS})
+if(LINUX_CPU STREQUAL "X86-64")
+    set(LINUX_CC_NAMES x86_64-linux-gnu-gcc gcc)
+    set(LINUX_CC_PACKAGE "gcc libc6-dev, on another CPU gcc-x86-64-linux-gnu")
+    set(LINUX_CC_FLAGS -m64 -static-pie)
+elseif(LINUX_CPU STREQUAL "ARM-64")
+    set(LINUX_CC_NAMES aarch64-linux-gnu-gcc)
+    set(LINUX_CC_PACKAGE "gcc-aarch64-linux-gnu")
+    set(LINUX_CC_FLAGS -static-pie)
+elseif(LINUX_CPU STREQUAL "RISCV-64")
+    set(LINUX_CC_NAMES riscv64-linux-gnu-gcc)
+    set(LINUX_CC_PACKAGE "gcc-riscv64-linux-gnu")
+    set(LINUX_CC_FLAGS -static) # Ubuntu 24.04 has no static-pie start files for it
+else()
+    message(FATAL_ERROR "Linux programs do not run on ${LINUX_CPU} yet")
+endif()
+find_program(BHARAT_LINUX_PROGRAM_CC NAMES ${LINUX_CC_NAMES}
+             DOC "C compiler for Linux programs of the target CPU, with a static C library")
 if(NOT BHARAT_LINUX_PROGRAM_CC)
-    message(FATAL_ERROR "BHARAT_ENABLE_COMPAT_LINUX needs gcc for x86_64 Linux and its static C library (Ubuntu: gcc libc6-dev, elsewhere gcc-x86-64-linux-gnu)")
+    message(FATAL_ERROR "BHARAT_ENABLE_COMPAT_LINUX needs gcc for ${LINUX_CPU} Linux and its static C library (Ubuntu: ${LINUX_CC_PACKAGE})")
+endif()
+
+if(LINUX_CPU STREQUAL "RISCV-64")
+    execute_process(COMMAND ${BHARAT_LINUX_PROGRAM_CC} -dM -E -x c /dev/null
+                    OUTPUT_VARIABLE LINUX_CC_MACROS)
+    if(LINUX_CC_MACROS MATCHES "__riscv_vector")
+        message(FATAL_ERROR "${BHARAT_LINUX_PROGRAM_CC} and its C library use vector instructions, which the kernel does not turn on for programs yet. Ubuntu 24.04 has one without them.")
+    endif()
 endif()
 
 set(LINUX_HELLO ${CMAKE_CURRENT_BINARY_DIR}/linux_hello)
 add_custom_command(
     OUTPUT ${LINUX_HELLO}
-    COMMAND ${BHARAT_LINUX_PROGRAM_CC} -m64 -O2 -Wall -Wextra -Werror -static-pie -s
+    COMMAND ${BHARAT_LINUX_PROGRAM_CC} ${LINUX_CC_FLAGS} -O2 -Wall -Wextra -Werror -s
             ${CMAKE_CURRENT_SOURCE_DIR}/main.c -o ${LINUX_HELLO}
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/main.c
     COMMENT "Building the Linux program linux_hello"

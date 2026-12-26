@@ -9,6 +9,7 @@ profiles:
   test: Host CTest suites and the Python tool tests
   abi: Syscall and struct-layout ABI checks
   renode: Embedded and ECU targets under delivery/targets/renode/
+  linux: Linux programs for the ARM64 and RISC-V 64 targets that run them
   lint: clang-tidy build (BHARAT_ENABLE_CLANG_TIDY)
   debug: Source-level debugging and board flashing
 
@@ -187,6 +188,23 @@ tools:
     needed_by: tools/runners/runner_renode.py
     packages: {}
     hint: "setup.sh --with-renode, or install from https://github.com/renode/renode and set RENODE_PATH"
+
+  # With the static GNU C library, which apt only recommends.
+  - id: linux-gcc-arm64
+    kind: command
+    commands: [aarch64-linux-gnu-gcc]
+    hosts: [linux, wsl]
+    profiles: [linux]
+    needed_by: arm64_desktop_headless_linux (core/services/core/linux_hello)
+    packages: {apt: [gcc-aarch64-linux-gnu, libc6-dev-arm64-cross]}
+
+  - id: linux-gcc-riscv64
+    kind: command
+    commands: [riscv64-linux-gnu-gcc]
+    hosts: [linux, wsl]
+    profiles: [linux]
+    needed_by: riscv64_desktop_headless_linux (core/services/core/linux_hello)
+    packages: {apt: [gcc-riscv64-linux-gnu, libc6-dev-riscv64-cross]}
 
   - id: clang-tidy
     kind: command

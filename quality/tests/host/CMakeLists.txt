@@ -580,6 +580,32 @@ target_compile_options(test_storage_integrity_e5s1 PRIVATE -UNDEBUG -Wall -Wextr
 add_test(NAME host_test_storage_integrity_e5s1 COMMAND test_storage_integrity_e5s1)
 set_tests_properties(host_test_storage_integrity_e5s1 PROPERTIES LABELS "storage;persistent;security")
 
+add_executable(test_storage_power_loss
+    test_storage_power_loss.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/durability.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/event_log.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/config_store.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/rollback.c
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto/key_store.c
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto/drbg.c
+)
+target_include_directories(test_storage_power_loss PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_storage_power_loss PRIVATE
+    BHARAT_ALLOW_INSECURE_TEST_KEYSTORE=1
+)
+target_compile_options(test_storage_power_loss PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_storage_power_loss COMMAND test_storage_power_loss)
+set_tests_properties(host_test_storage_power_loss PROPERTIES LABELS "storage;persistent;powerloss")
+
 add_executable(test_filesystem_service
     test_filesystem_service.c
     ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/main.c
@@ -1498,6 +1524,56 @@ target_include_directories(test_net_dhcp_dns PRIVATE
 target_compile_options(test_net_dhcp_dns PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_net_dhcp_dns COMMAND test_net_dhcp_dns)
 set_tests_properties(host_test_net_dhcp_dns PROPERTIES LABELS "netstack;network;dhcp;dns")
+
+add_executable(test_netstack_dhcp_dns_tcp
+    test_netstack_dhcp_dns_tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_services.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dhcp_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dns_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/netif.c
+)
+target_include_directories(test_netstack_dhcp_dns_tcp PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/net/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_dhcp_dns_tcp PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_dhcp_dns_tcp PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_dhcp_dns_tcp COMMAND test_netstack_dhcp_dns_tcp)
+set_tests_properties(host_test_netstack_dhcp_dns_tcp PROPERTIES LABELS "netstack;network;dhcp;dns;tcp")
+
+add_executable(test_netstack_ipc
+    test_netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_ipc PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_ipc PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_ipc PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_ipc COMMAND test_netstack_ipc)
+set_tests_properties(host_test_netstack_ipc PROPERTIES LABELS "netstack;network;ipc;security")
 
 add_subdirectory(ipc)
 

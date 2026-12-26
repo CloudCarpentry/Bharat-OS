@@ -1,0 +1,81 @@
+#ifndef NETSTACK_IPC_H
+#define NETSTACK_IPC_H
+
+#include <stdint.h>
+
+/* Fixed-width wire contract for capability-checked socket IPC.
+ * Zero raw pointers, zero architecture-dependent long/size_t fields. */
+
+#define NETSTACK_IPC_MAX_PAYLOAD 256u
+#define NETSTACK_IPC_RX_CAP      512u
+#define NETSTACK_PRIV_PORT_LIMIT 1024u
+
+/* Operations */
+#define NETSTACK_OP_SOCKET_CREATE  1u
+#define NETSTACK_OP_SOCKET_BIND    2u
+#define NETSTACK_OP_SOCKET_LISTEN  3u
+#define NETSTACK_OP_SOCKET_ACCEPT  4u
+#define NETSTACK_OP_SOCKET_CONNECT 5u
+#define NETSTACK_OP_SOCKET_SEND    6u
+#define NETSTACK_OP_SOCKET_RECV    7u
+#define NETSTACK_OP_SOCKET_CLOSE   8u
+
+/* Protocols */
+#define NETSTACK_PROTO_UDP 17u
+#define NETSTACK_PROTO_TCP 6u
+
+/* Capability rights bitmask (verified by caller's capability token) */
+#define NETSTACK_RIGHT_CREATE    (1u << 0)
+#define NETSTACK_RIGHT_BIND      (1u << 1)
+#define NETSTACK_RIGHT_CONNECT   (1u << 2)
+#define NETSTACK_RIGHT_SEND      (1u << 3)
+#define NETSTACK_RIGHT_RECV      (1u << 4)
+#define NETSTACK_RIGHT_CLOSE     (1u << 5)
+#define NETSTACK_RIGHT_PRIV_PORT (1u << 6)
+
+/* Status codes */
+#define NETSTACK_IPC_OK            0
+#define NETSTACK_IPC_ERR_INVALID  (-1)
+#define NETSTACK_IPC_ERR_DENIED   (-2)
+#define NETSTACK_IPC_ERR_NO_MEM   (-3)
+#define NETSTACK_IPC_ERR_AGAIN    (-4)
+#define NETSTACK_IPC_ERR_STATE    (-5)
+
+typedef struct {
+    uint32_t opcode;
+    int32_t  sock_id;
+    uint32_t cap_generation;
+    uint32_t proto;
+    uint32_t addr;
+    uint16_t port;
+    uint16_t data_len;
+    uint8_t  data[NETSTACK_IPC_MAX_PAYLOAD];
+} netstack_ipc_req_t;
+
+typedef struct {
+    int32_t  status;
+    int32_t  sock_id;
+    uint32_t cap_generation;
+    uint32_t peer_addr;
+    uint16_t peer_port;
+    uint16_t data_len;
+    uint8_t  data[NETSTACK_IPC_MAX_PAYLOAD];
+} netstack_ipc_resp_t;
+
+_Static_assert(sizeof(netstack_ipc_req_t) == 280u, "netstack_ipc_req_t wire size changed");
+_Static_assert(sizeof(netstack_ipc_resp_t) == 276u, "netstack_ipc_resp_t wire size changed");
+
+/* Caller identity and capability rights MUST come from the kernel-delivered
+ * message envelope, never from fields inside req. */
+typedef struct {
+    uint32_t caller_id;
+    uint32_t cap_rights;
+} netstack_ipc_caller_t;
+
+void netstack_ipc_init(void);
+
+int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
+                            const netstack_ipc_req_t *req,
+                            netstack_ipc_resp_t *resp);
+
+#endif /* NETSTACK_IPC_H */
