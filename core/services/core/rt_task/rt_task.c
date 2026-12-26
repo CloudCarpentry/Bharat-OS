@@ -93,8 +93,13 @@ void _start(const bharat_user_startup_t *startup) {
             if (bh_compute_checksum() != expected || !scratch_holds(pattern)) stop(7);
             /* Shows progress, with a system call from a CPU that is not the program's home.
              * Computes for longer than a timer tick in between: a tick often resumes the
-             * program, and none would interrupt it if it always finished before the next. */
-            if (i % 64U == 0U) report(BH_BOOTSTRAP_EVENT_READY, 0);
+             * program, and none would interrupt it if it always finished before the next.
+             * Then sleeps: it outranks the kernel's per-core threads, and neither the report
+             * nor anything else here would let them run on this CPU. */
+            if (i % 64U == 0U) {
+                report(BH_BOOTSTRAP_EVENT_READY, 0);
+                (void)bh_syscall(SYSCALL_SCHED_SLEEP, 1, 0, 0, 0, 0, 0);
+            }
         }
     }
 

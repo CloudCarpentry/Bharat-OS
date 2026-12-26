@@ -40,6 +40,7 @@ typedef enum {
     CAP_REMOTE_OP_REPLY = 5,
     CAP_REMOTE_OP_FETCH = 6,   /* node is an entry the sender wants a child of */
     CAP_REMOTE_OP_FETCHED = 7, /* answers FETCH: like INSTALL, but without a reply */
+    CAP_REMOTE_OP_FETCH_COPY = 8, /* FETCH of a working copy, see cap_copies.c */
 } cap_remote_op_t;
 
 typedef struct {
@@ -370,20 +371,25 @@ static void cap_remote_take_reply(uint32_t src_core, const cap_remote_reply_t *r
 }
 
 /* The owner of the wanted entry answers with it, or with the reason why not. */
-static kstatus_t cap_answer_fetch(uint32_t requester, const cap_remote_request_t *request) {
+static kstatus_t cap_answer_fetch(uint32_t requester, bool working_copy,
+                                  const cap_remote_request_t *request) {
     bh_cap_locator_t parent = cap_locator_null();
     capability_entry_t source;
     capability_table_t *table = cap_locator_resolve_table(&request->node);
-    kstatus_t status =
-        table == NULL ? K_ERR_CAP_STALE
-                      : cap_share_with_core(table, cap_id_of(&request->node), request->rights,
-                                            requester, &source, &parent);
+    uint32_t cap_id = cap_id_of(&request->node);
+    kstatus_t status = K_ERR_CAP_STALE;
+    if (table != NULL) {
+        status = working_copy ? cap_copy_to_core(table, cap_id, requester, &source, &parent)
+                              : cap_share_with_core(table, cap_id, request->rights, requester,
+                                                    &source, &parent);
+    }
     if (status == K_OK && !cap_locator_same(&parent, &request->node)) {
         status = K_ERR_CAP_STALE;
     }
     if (status == K_OK) {
         cap_remote_request_t child =
-            cap_describe_child(&source, &parent, request->dst_cspace_id, request->rights);
+            cap_describe_child(&source, &parent, request->dst_cspace_id,
+                               working_copy ? source.rights : request->rights);
         child.request = request->request;
         return cap_remote_send(requester, CAP_REMOTE_OP_FETCHED, &child, sizeof(child));
     }
@@ -437,8 +443,8 @@ static kstatus_t cap_remote_receive(bh_mk_endpoint_handle_t source,
         request.node.owner_core != src_core) {
         return K_ERR_DENIED; /* only the owner of a capability may share it */
     }
-    if (op == CAP_REMOTE_OP_FETCH) {
-        return cap_answer_fetch(src_core, &request);
+    if (op == CAP_REMOTE_OP_FETCH || op == CAP_REMOTE_OP_FETCH_COPY) {
+        return cap_answer_fetch(src_core, op == CAP_REMOTE_OP_FETCH_COPY, &request);
     }
     if (op == CAP_REMOTE_OP_FETCHED) {
         cap_take_fetched(src_core, &request);
@@ -579,6 +585,21 @@ kstatus_t cap_remote_fetch(const bh_cap_locator_t *source, const capability_tabl
     for (uint32_t i = 0; i < CAP_REMOTE_FETCH_TRIES && status == K_ERR_TIMEOUT; ++i) {
         status = cap_remote_call(source->owner_core, CAP_REMOTE_OP_FETCH, &request, &reply);
     }
+    if (status == K_OK) {
+        *out_cap_id = cap_id_of(&reply.node);
+    }
+    return status;
+}
+
+kstatus_t cap_remote_fetch_copy(const bh_cap_locator_t *source, const capability_table_t *dst,
+                                uint32_t *out_cap_id) {
+    if (!cap_remote_cpu_ready(source->owner_core)) {
+        return K_ERR_DEV_OFFLINE;
+    }
+    cap_remote_request_t request = {.node = *source, .dst_cspace_id = dst->cspace_id};
+    cap_remote_reply_t reply;
+    kstatus_t status =
+        cap_remote_call(source->owner_core, CAP_REMOTE_OP_FETCH_COPY, &request, &reply);
     if (status == K_OK) {
         *out_cap_id = cap_id_of(&reply.node);
     }

@@ -27,12 +27,12 @@ these are untrusted wire data and do not establish authority. The wrapper declin
 incoming capabilities through the kernel's NULL cap sink and rejects the transfer
 flag. Unknown flags are rejected; decoded outputs publish only after validation.
 
-`bharat_ipc_call[_ex]` returns `BHARAT_IPC_STATUS_ERR_UNSUPPORTED` before allocating
-an endpoint, sending work, or changing outputs. The current ABI lacks authenticated
-reply-role provenance and capability/endpoint release, so a fresh endpoint per RPC
-would leak on success, send failure, or timeout. A versioned kernel receive envelope,
-verified reply SEND authority, explicit cleanup, and safe endpoint destruction are
-required before enabling RPC. Plain send/receive timeouts remain scheduler ticks;
+`bharat_ipc_call[_ex]` sends the request together with the right to answer it, and waits
+for the answer on a reply endpoint. A program keeps two reply endpoints for later calls
+(one on 32-bit targets). Each serves one destination only, so that no service can answer
+for another, and it is closed when a call fails or times out, so that a late answer cannot
+be taken for that to a later call. A service has to close the reply capability after it
+has answered. Plain send/receive timeouts remain scheduler ticks;
 `TIME_GET` returns nanoseconds and cannot supply their conversion implicitly.
 Transport status decoding uses public native `BH_ERR_*` values, after the
 kernel's IPC-to-native translation, rather than the distinct internal IPC enum.
@@ -40,5 +40,6 @@ Service status aliases currently coalesce timeout/interruption into internal
 error; no more precise public service status is invented here.
 
 The wire unit tests verify refusal, serialized-handle stripping, NULL cap sink,
-unchanged outputs on failure, and 10,000 resource-free RPC rejections. They mock
+unchanged outputs on failure, 10,000 timed out calls that leave nothing behind, and
+when a reply endpoint is used again. They mock
 transport and do not qualify authenticated IPC or guest service integration.

@@ -29,6 +29,7 @@ In Bharat-OS's microkernel architecture, policy is strictly relegated to userlan
    - Services live on different CPUs. Do not assume that a client or another service shares the CPU, and do not choose a home CPU in the kernel: that is policy of init and `process_manager`.
    - A library that services link needs `bharat_configure_userspace_library()`. Without it the MPU builds, whose programs are position independent, fail to link.
    - Do not define a weak copy of a library function in a service source. The linker then never takes the real one from the static library, and the service fails or spins with no error.
+   - Close the reply capability of a request after the answer, and answer once. A client reuses its reply endpoint for the next request to the same service (`core/lib/ipc/README.md`), so nothing else cleans up.
 2. **Real Capability Endpoints (No Dummy Handles)**:
    - Services must communicate through runtime-created capability endpoints received during bootstrap.
    - Hardcoded dummy endpoints (e.g. placeholder integer handles or zeroed endpoints) are strictly prohibited.

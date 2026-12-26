@@ -209,6 +209,7 @@ add_executable(test_capability_ownership
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_revoke.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_copies.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/memory_object.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
@@ -1480,6 +1481,7 @@ add_executable(test_ipc_transfer_lifetime
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_revoke.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_copies.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_mpsc_ring.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_endpoint.c
@@ -1507,6 +1509,33 @@ if(BHARAT_IPC_TRANSFER_SANITIZERS)
     target_link_options(test_ipc_transfer_lifetime PRIVATE
         -fsanitize=address,undefined)
 endif()
+
+# System calls that use capabilities away from the home CPU of their program
+add_executable(test_cap_copies
+    test_cap_copies.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/endpoint_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_cspace.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_revoke.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_copies.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_policy.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_mpsc_ring.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_endpoint.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_transaction.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_replay.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_fabric.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_id_allocator.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+)
+target_include_directories(test_cap_copies PRIVATE
+    ${TLB_HOST_INCLUDES}
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+)
+target_compile_definitions(test_cap_copies PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_cap_copies COMMAND test_cap_copies)
+set_tests_properties(host_test_cap_copies PROPERTIES LABELS "ipc;capability;p0-security")
 
 add_executable(test_slab_stock mm/test_slab_stock.c ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/slab.c)
 target_include_directories(test_slab_stock PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_SOURCE_DIR}/core/hal/include)

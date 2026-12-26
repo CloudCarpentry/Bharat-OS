@@ -508,9 +508,15 @@ static int cap_table_delegate_local(capability_table_t* src,
     return ret;
 }
 
-kstatus_t cap_share_with_core(capability_table_t *src, uint32_t cap_id, cap_rights_mask_t rights,
-                              uint32_t core, capability_entry_t *out_source,
-                              bh_cap_locator_t *out_parent) {
+static bool cap_may_delegate(const capability_entry_t *entry, cap_rights_mask_t rights) {
+    return (entry->rights & CAP_RIGHT_DELEGATE) != 0U && (entry->rights & rights) == rights &&
+           rights != CAP_RIGHT_NONE && cap_rights_valid(entry->type, rights) &&
+           cap_type_can_cross_cores(entry->type);
+}
+
+static kstatus_t cap_send_child(capability_table_t *src, uint32_t cap_id,
+                                bool working_copy, cap_rights_mask_t rights, uint32_t core,
+                                capability_entry_t *out_source, bh_cap_locator_t *out_parent) {
     uint32_t slot = bh_cap_index(cap_id) - 1U;
     if (slot >= BH_CAP_MAX_SLOTS) {
         return K_ERR_CAP_INVALID;
@@ -520,9 +526,7 @@ kstatus_t cap_share_with_core(capability_table_t *src, uint32_t cap_id, cap_righ
     capability_entry_t *entry = cap_table_find(src, cap_id);
     if (entry == NULL || entry->state != CAP_STATE_LIVE ||
         !bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id)) ||
-        (entry->rights & CAP_RIGHT_DELEGATE) == 0U ||
-        (entry->rights & rights) != rights || rights == CAP_RIGHT_NONE ||
-        !cap_rights_valid(entry->type, rights) || !cap_type_can_cross_cores(entry->type) ||
+        !(working_copy ? entry->type == CAP_TYPE_ENDPOINT : cap_may_delegate(entry, rights)) ||
         entry->remote_depth >= BH_CAP_MAX_REMOTE_DEPTH) {
         spin_unlock(&src->lock);
         return K_ERR_CAP_DENIED;
@@ -535,6 +539,17 @@ kstatus_t cap_share_with_core(capability_table_t *src, uint32_t cap_id, cap_righ
                                    (uint32_t)entry->revocation_epoch);
     spin_unlock(&src->lock);
     return K_OK;
+}
+
+kstatus_t cap_share_with_core(capability_table_t *src, uint32_t cap_id, cap_rights_mask_t rights,
+                              uint32_t core, capability_entry_t *out_source,
+                              bh_cap_locator_t *out_parent) {
+    return cap_send_child(src, cap_id, false, rights, core, out_source, out_parent);
+}
+
+kstatus_t cap_copy_to_core(capability_table_t *src, uint32_t cap_id, uint32_t core,
+                           capability_entry_t *out_source, bh_cap_locator_t *out_parent) {
+    return cap_send_child(src, cap_id, true, CAP_RIGHT_NONE, core, out_source, out_parent);
 }
 
 static int cap_table_delegate_remote(capability_table_t* src,
@@ -641,8 +656,12 @@ kstatus_t bh_cap_transfer_capture(capability_table_t *table, uint32_t cap_id,
             bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id)) &&
             entry->state == CAP_STATE_LIVE && (entry->rights & CAP_RIGHT_DELEGATE) != 0U &&
             cap_can_transfer(entry->type, entry->rights, rights)) {
-            *out_locator = cap_locator_make(table, bh_cap_index(cap_id) - 1U, entry->generation,
-                                            (uint32_t)entry->revocation_epoch);
+            /* A working copy may go at any time: the program's own entry is what it sends */
+            *out_locator = cap_table_has_copies(table)
+                               ? entry->parent
+                               : cap_locator_make(table, bh_cap_index(cap_id) - 1U,
+                                                  entry->generation,
+                                                  (uint32_t)entry->revocation_epoch);
             result = K_OK;
         }
         spin_unlock(&table->lock);

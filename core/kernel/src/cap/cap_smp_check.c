@@ -1,6 +1,7 @@
 #include "cap_internal.h"
 #include "capability/cap_smp_check.h"
 #include "hal/hal_pt.h"
+#include "ipc_endpoint.h"
 #include "mm/physmap.h"
 #include "mm/vm_memory_cap.h"
 #include "sched/sched.h"
@@ -13,8 +14,11 @@
  * copy at the same moment, so two revokes overlap.
  * Every CPU also maps the page it was given. The mappings must work until the revoke
  * and be gone from the kernel page table after it.
+ * In more rounds the other CPUs use working copies, as system calls do that run away from
+ * the home CPU of their program.
  */
 #define CAP_CHECK_ROUNDS 24U
+#define CAP_CHECK_ALL_ROUNDS (CAP_CHECK_ROUNDS + 16U) /* with those of run_copy_round() */
 #define CAP_CHECK_MAX_POLLS 2000U
 #define CAP_CHECK_MAX_TRIES 20U
 #define CAP_CHECK_TAG 0xCA900000U
@@ -195,6 +199,58 @@ static bool run_round(uint32_t core, uint32_t online, uint32_t round,
   return wait_for(&g_revoked, round);
 }
 
+/* One look at the owner's capability, as a system call on this CPU takes it. */
+static bool use_copy(uint32_t owner, uint32_t *copies) {
+  capability_table_t *table = g_tables[owner];
+  uint32_t cap = g_copy[owner];
+  if (cap_use_here(&table, &cap) != K_OK ||
+      cap_table_lookup(table, cap, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_SEND, NULL) != 0) {
+    return false;
+  }
+  ++*copies;
+  return table != g_tables[owner];
+}
+
+/* The other CPUs use working copies of an endpoint capability all the time while its owner
+ * revokes it. No use may succeed that begins after the revoke has returned. */
+static bool run_copy_round(uint32_t core, uint32_t online, uint32_t round) {
+  uint32_t owner = round % online;
+  if (core == owner) {
+    uint32_t receive;
+    if (!wait_for_all(g_clean, online, round - 1U, online) ||
+        ipc_endpoint_create(g_tables[core], &g_copy[core], &receive) != IPC_OK) {
+      return false;
+    }
+    publish(&g_given, round);
+    if (!wait_for_all(g_shared, online, round, core) || revoke(g_tables[core], g_copy[core]) != 0) {
+      return false;
+    }
+    publish(&g_revoked, round);
+    /* Nothing holds on to the endpoint any more, so this ends it */
+    return revoke(g_tables[core], receive) == 0;
+  }
+
+  if (!wait_for(&g_given, round)) {
+    return false;
+  }
+  uint32_t copies = 0;
+  const uint64_t end = sched_get_ticks() + CAP_CHECK_MAX_POLLS;
+  while (sched_get_ticks() < end && __atomic_load_n(&g_errors, __ATOMIC_ACQUIRE) == 0U) {
+    for (uint32_t i = 0; i < 16U; ++i) {
+      const bool revoked = __atomic_load_n(&g_revoked, __ATOMIC_ACQUIRE) >= round;
+      const bool used = use_copy(owner, &copies);
+      if (revoked) {
+        return !used && copies != 0U;
+      }
+    }
+    if (copies != 0U) {
+      publish(&g_shared[core], round);
+    }
+    sched_reschedule();
+  }
+  return false;
+}
+
 bool cap_smp_check_run(uint32_t core, uint32_t online) {
   capability_table_t *table = cap_table_create();
   capability_table_t *second = cap_table_create();
@@ -219,9 +275,15 @@ bool cap_smp_check_run(uint32_t core, uint32_t online) {
     }
     publish(&g_clean[core], round);
   }
+  for (uint32_t round = CAP_CHECK_ROUNDS + 1U; round <= CAP_CHECK_ALL_ROUNDS; ++round) {
+    if (!run_copy_round(core, online, round) || entries_in_use(table) != 1U) {
+      return fail();
+    }
+    publish(&g_clean[core], round);
+  }
 
   /* Nobody names this CPU's tables any more once every CPU has finished */
-  if (!wait_for_all(g_clean, online, CAP_CHECK_ROUNDS, online)) {
+  if (!wait_for_all(g_clean, online, CAP_CHECK_ALL_ROUNDS, online)) {
     return fail();
   }
   cap_table_destroy(second);

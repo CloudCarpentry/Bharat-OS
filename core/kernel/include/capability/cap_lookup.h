@@ -49,8 +49,10 @@ static inline kstatus_t bh_syscall_cap_lookup_endpoint(bh_syscall_ctx_t *ctx,
     if (!ctx || !ctx->process || !ctx->process->security_sandbox_ctx) {
         return K_ERR_DENIED;
     }
-    return cap_lookup_endpoint((capability_table_t *)ctx->process->security_sandbox_ctx,
-                               (uint32_t)cap_id, required_rights, out);
+    capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
+    uint32_t cap = (uint32_t)cap_id;
+    kstatus_t status = cap_use_here(&table, &cap);
+    return status == K_OK ? cap_lookup_endpoint(table, cap, required_rights, out) : status;
 }
 
 static inline kstatus_t bh_syscall_cap_lookup_fault_domain(bh_syscall_ctx_t *ctx,

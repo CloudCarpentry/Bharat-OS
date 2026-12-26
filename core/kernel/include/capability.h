@@ -498,6 +498,15 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *locator,
 
 int cap_table_revoke(capability_table_t* table, uint32_t cap_id);
 
+/* For a system call that may run away from the home CPU of its program. Takes an entry
+ * of the program's CSpace, and names one that this CPU may look up instead: the same one
+ * at home, or a copy of an endpoint capability. Without a copy the thread goes home.
+ * It says nothing about whether the capability is valid or what it allows.
+ * Call it, and look up again, after every wait. This call itself may wait. */
+kstatus_t cap_use_here(capability_table_t **table, uint32_t *cap_id);
+/* Continues the system call on the CPU that owns the CSpace of its program. */
+kstatus_t cap_go_home(const capability_table_t *home);
+
 /* Lets other CPUs share capabilities with the calling CPU. Call once per CPU, after
  * its scheduler tick has started. */
 kstatus_t cap_remote_cpu_online(void);

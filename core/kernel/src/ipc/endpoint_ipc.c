@@ -76,6 +76,16 @@ static uint64_t ipc_wait_deadline(uint64_t timeout_ticks) {
     return timeout_ticks > UINT64_MAX - now ? UINT64_MAX : now + timeout_ticks;
 }
 
+/* Every CPU counts its own ticks, and a wait may go on on another CPU. */
+static uint64_t ipc_ticks_until(uint64_t deadline) {
+    uint64_t now = sched_get_ticks();
+    return deadline > now ? deadline - now : 0U;
+}
+
+static bool ipc_message_has_caps(const ipc_endpoint_t *ep) {
+    return ep->msg.cap_transfer_id != 0U || ep->reply_cap_transfer_id != 0U;
+}
+
 static ipc_endpoint_t* endpoint_by_ref(uint64_t ref) {
     uint32_t core = 0U, slot = 0U, gen = 0U;
     endpoint_unpack_ref(ref, &core, &slot, &gen);
@@ -466,13 +476,40 @@ int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint3
     return IPC_ERR_NO_SPACE;
 }
 
+/* Looks up the caller's capability as the CPU may use it that the caller is on. This may
+ * wait, and may take the caller home: see cap_use_here(). */
+static int ipc_lookup_endpoint(capability_table_t *table, uint32_t cap, cap_rights_mask_t right,
+                               capability_entry_t *out) {
+    if (cap_use_here(&table, &cap) != K_OK ||
+        cap_table_lookup(table, cap, CAP_TYPE_ENDPOINT, right, out) != 0) {
+        return IPC_ERR_PERM;
+    }
+    return IPC_OK;
+}
+
+static int ipc_capture_reply_cap(capability_table_t *table, uint32_t cap,
+                                 cap_rights_mask_t rights, bh_cap_locator_t *out) {
+    capability_entry_t entry;
+    if (cap_use_here(&table, &cap) != K_OK ||
+        cap_table_lookup(table, cap, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_SEND, &entry) != 0 ||
+        bh_cap_transfer_capture(table, cap, rights, out) != K_OK) {
+        return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
+    }
+    return IPC_OK;
+}
+
+static bool ipc_is_at_home(const capability_table_t *table) {
+    return table->owner_core == hal_cpu_get_id();
+}
+
 int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const void* payload, uint32_t payload_len, uint64_t timeout_ticks, uint32_t cap_to_send, uint64_t cap_send_rights, const ipc_provenance_t* provenance) {
     if (!table || !payload || payload_len == 0U) {
         return IPC_ERR_INVALID;
     }
 
+    const bool began_away = !ipc_is_at_home(table);
     capability_entry_t e;
-    if (cap_table_lookup(table, send_cap, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_SEND, &e) != 0) {
+    if (ipc_lookup_endpoint(table, send_cap, CAP_RIGHT_ENDPOINT_SEND, &e) != IPC_OK) {
         return IPC_ERR_PERM;
     }
 
@@ -492,6 +529,9 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
     bh_cap_locator_t transfer_source = {0};
     cap_type_t transferred_type = CAP_TYPE_NONE;
     if (cap_to_send != 0U) {
+        if (cap_go_home(table) != K_OK) { /* there may be no copies of its type */
+            return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
+        }
         capability_entry_t sent_entry;
         if (cap_table_lookup(table, cap_to_send, CAP_TYPE_NONE, cap_send_rights, &sent_entry) == 0) {
             transferred_type = sent_entry.type;
@@ -515,38 +555,38 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
             (reply_cap_rights & (CAP_RIGHT_ENDPOINT_RECEIVE | CAP_RIGHT_DELEGATE)) != 0U) {
             return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
         }
-        capability_entry_t reply_entry;
-        if (cap_table_lookup(table, reply_cap_to_send, CAP_TYPE_ENDPOINT,
-                             CAP_RIGHT_ENDPOINT_SEND, &reply_entry) != 0) {
-            return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
-        }
-        if (bh_cap_transfer_capture(table, reply_cap_to_send, reply_cap_rights,
-                                    &reply_transfer_source) != K_OK) {
+        if (ipc_capture_reply_cap(table, reply_cap_to_send, reply_cap_rights,
+                                  &reply_transfer_source) != IPC_OK) {
             return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
         }
     }
 
-    const uint64_t deadline = ipc_wait_deadline(timeout_ticks);
-    for (bool waited = false;; waited = true) {
+    uint64_t deadline = ipc_wait_deadline(timeout_ticks);
+    /* Away from home the work on the capabilities to send may have waited for that CPU */
+    bool waited = began_away && (cap_to_send != 0U || reply_cap_to_send != 0U);
+    for (;; waited = true) {
         /* Blocking never preserves authorization: check the caller's current
-         * generation and rights again after every wait, before touching the endpoint. */
+         * generation and rights again after every wait, before touching the endpoint.
+         * These checks may wait too, except for the last one once it has its answer. */
         if (waited) {
+            uint64_t ticks_left = ipc_ticks_until(deadline);
             capability_entry_t current_endpoint;
-            if (cap_table_lookup(table, send_cap, CAP_TYPE_ENDPOINT,
-                                 CAP_RIGHT_ENDPOINT_SEND, &current_endpoint) != 0 ||
-                current_endpoint.object_ref != e.object_ref) {
-                return IPC_ERR_PERM;
-            }
             if (cap_to_send != 0U &&
                 bh_cap_transfer_capture(table, cap_to_send, cap_send_rights,
                                         &transfer_source) != K_OK) {
                 return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
             }
             if (reply_cap_to_send != 0U &&
-                bh_cap_transfer_capture(table, reply_cap_to_send, reply_cap_rights,
-                                        &reply_transfer_source) != K_OK) {
+                ipc_capture_reply_cap(table, reply_cap_to_send, reply_cap_rights,
+                                      &reply_transfer_source) != IPC_OK) {
                 return IPC_ERR_CAP_TRANSFER_NOT_ALLOWED;
             }
+            if (ipc_lookup_endpoint(table, send_cap, CAP_RIGHT_ENDPOINT_SEND,
+                                    &current_endpoint) != IPC_OK ||
+                current_endpoint.object_ref != e.object_ref) {
+                return IPC_ERR_PERM;
+            }
+            deadline = ipc_wait_deadline(ticks_left);
         }
         spin_lock(&ep->lock);
 
@@ -675,7 +715,7 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
         *out_received_cap = 0U;
     }
     capability_entry_t e;
-    if (cap_table_lookup(table, recv_cap, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_RECEIVE, &e) != 0) {
+    if (ipc_lookup_endpoint(table, recv_cap, CAP_RIGHT_ENDPOINT_RECEIVE, &e) != IPC_OK) {
         return IPC_ERR_PERM;
     }
 
@@ -684,17 +724,19 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
         return IPC_ERR_INVALID;
     }
 
-    const uint64_t deadline = ipc_wait_deadline(timeout_ticks);
+    uint64_t deadline = ipc_wait_deadline(timeout_ticks);
     for (bool waited = false;; waited = true) {
         /* Blocking never preserves authorization: check the caller's current
          * generation and rights again after every wait, before touching the endpoint. */
         if (waited) {
+            uint64_t ticks_left = ipc_ticks_until(deadline);
             capability_entry_t current_endpoint;
-            if (cap_table_lookup(table, recv_cap, CAP_TYPE_ENDPOINT,
-                                 CAP_RIGHT_ENDPOINT_RECEIVE, &current_endpoint) != 0 ||
+            if (ipc_lookup_endpoint(table, recv_cap, CAP_RIGHT_ENDPOINT_RECEIVE,
+                                    &current_endpoint) != IPC_OK ||
                 current_endpoint.object_ref != e.object_ref) {
                 return IPC_ERR_PERM;
             }
+            deadline = ipc_wait_deadline(ticks_left);
         }
         spin_lock(&ep->lock);
 
@@ -704,7 +746,18 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
         }
 
         if (ep->has_msg == 1U) {
-            break;
+            if (!ipc_message_has_caps(ep) || ipc_is_at_home(table)) {
+                break;
+            }
+            /* Only the home CPU can add capabilities to the caller's CSpace. The message
+             * stays for whoever comes first. */
+            spin_unlock(&ep->lock);
+            uint64_t ticks_left = ipc_ticks_until(deadline);
+            if (cap_go_home(table) != K_OK) {
+                return IPC_ERR_CAP_INSTALL_FAILED;
+            }
+            deadline = ipc_wait_deadline(ticks_left);
+            continue;
         }
         if (timeout_ticks == 0) {
             spin_unlock(&ep->lock);
@@ -845,7 +898,7 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
     out_envelope->struct_size = (uint32_t)sizeof(bh_ipc_receive_envelope_v1_t);
 
     capability_entry_t e;
-    if (cap_table_lookup(table, recv_cap, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_RECEIVE, &e) != 0) {
+    if (ipc_lookup_endpoint(table, recv_cap, CAP_RIGHT_ENDPOINT_RECEIVE, &e) != IPC_OK) {
         return IPC_ERR_PERM;
     }
 
@@ -854,17 +907,19 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
         return IPC_ERR_INVALID;
     }
 
-    const uint64_t deadline = ipc_wait_deadline(timeout_ticks);
+    uint64_t deadline = ipc_wait_deadline(timeout_ticks);
     for (bool waited = false;; waited = true) {
         /* Blocking never preserves authorization: check the caller's current
          * generation and rights again after every wait, before touching the endpoint. */
         if (waited) {
+            uint64_t ticks_left = ipc_ticks_until(deadline);
             capability_entry_t current_endpoint;
-            if (cap_table_lookup(table, recv_cap, CAP_TYPE_ENDPOINT,
-                                 CAP_RIGHT_ENDPOINT_RECEIVE, &current_endpoint) != 0 ||
+            if (ipc_lookup_endpoint(table, recv_cap, CAP_RIGHT_ENDPOINT_RECEIVE,
+                                    &current_endpoint) != IPC_OK ||
                 current_endpoint.object_ref != e.object_ref) {
                 return IPC_ERR_PERM;
             }
+            deadline = ipc_wait_deadline(ticks_left);
         }
         spin_lock(&ep->lock);
 
@@ -874,7 +929,18 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
         }
 
         if (ep->has_msg == 1U) {
-            break;
+            if (!ipc_message_has_caps(ep) || ipc_is_at_home(table)) {
+                break;
+            }
+            /* Only the home CPU can add capabilities to the caller's CSpace. The message
+             * stays for whoever comes first. */
+            spin_unlock(&ep->lock);
+            uint64_t ticks_left = ipc_ticks_until(deadline);
+            if (cap_go_home(table) != K_OK) {
+                return IPC_ERR_CAP_INSTALL_FAILED;
+            }
+            deadline = ipc_wait_deadline(ticks_left);
+            continue;
         }
         if (timeout_ticks == 0) {
             spin_unlock(&ep->lock);

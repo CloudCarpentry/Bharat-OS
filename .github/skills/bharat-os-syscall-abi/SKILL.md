@@ -35,7 +35,7 @@ description: Apply when adding or changing syscalls, syscall metadata, UAPI argu
    - The lock file is updated only when an intentional, reviewed, and approved ABI expansion occurs.
 
 6. **CPU That Serves the Call**:
-   - A call runs on the home CPU of its program, unless `native_runs_on_any_cpu()` in `core/personalities/native/native_syscall.c` lists it. Add a call there only if it uses no capability, no wait queue or endpoint, and changes no address space. This is not part of the ABI, so do not add a trait to the manifest for it.
+   - A call runs on the home CPU of its program, unless `native_runs_on_any_cpu()` in `core/personalities/native/native_syscall.c` lists it. Add a call there only if it changes neither the CSpace nor an address space, and uses no capability except through `cap_use_here()`, which has copies of endpoint capabilities only. This is not part of the ABI, so do not add a trait to the manifest for it.
    - Such a call may copy to or from user memory, but the copy can move the thread home. Hold no lock and no per-CPU state across it.
    - Update `host_test_syscall_cpu`, and measure with `tools/bench/run_smp_bench.py`.
 

@@ -5,6 +5,7 @@
 #include <bharat/uapi/syscall/bh_syscall_status.h>
 #include <ipc_user.h>
 #include <lib/base/string.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -321,6 +322,101 @@ int32_t bharat_ipc_recv_envelope_ex(bharat_ipc_endpoint_t endpoint,
     return BHARAT_IPC_STATUS_OK;
 }
 
+/*
+ * A call takes its reply through an endpoint of its own. To make one, share it and close
+ * it again costs more than the call, so a few are kept for the next calls.
+ *
+ * A service keeps the right to answer until it closes it. An endpoint is therefore used
+ * again only for calls to the same destination, so that no service can answer for another
+ * one, and only after a call that got its answer: a late answer must not be taken for
+ * that to the next call.
+ */
+#if UINTPTR_MAX > UINT32_MAX
+#define IPC_REPLY_ENDPOINTS_KEPT 2U
+#else
+#define IPC_REPLY_ENDPOINTS_KEPT 1U /* small systems have few endpoints */
+#endif
+
+typedef struct {
+    uint32_t taken;       /* by a call of any thread; protects the rest */
+    uint32_t destination; /* 0 if there is no endpoint */
+    uint32_t send_cap;
+    uint32_t recv_cap;
+} ipc_reply_endpoint_t;
+
+static ipc_reply_endpoint_t g_reply_endpoints[IPC_REPLY_ENDPOINTS_KEPT];
+
+static bool ipc_try_take(ipc_reply_endpoint_t *reply) {
+    return __atomic_exchange_n(&reply->taken, 1U, __ATOMIC_ACQUIRE) == 0U;
+}
+
+static void ipc_release(ipc_reply_endpoint_t *reply) {
+    __atomic_store_n(&reply->taken, 0U, __ATOMIC_RELEASE);
+}
+
+/* Closing the send end also ends what the service still has of it. */
+static void ipc_close_reply_endpoint(ipc_reply_endpoint_t *reply) {
+    if (reply->destination != 0U) {
+        (void)bharat_ipc_transport_close_endpoint(reply->send_cap);
+        (void)bharat_ipc_transport_close_endpoint(reply->recv_cap);
+        reply->destination = 0U;
+    }
+}
+
+/* Returns one that is kept for this destination, or else one to fill. That is own if other
+ * threads use all the kept ones. */
+static ipc_reply_endpoint_t *ipc_take_reply_endpoint(uint32_t destination,
+                                                     ipc_reply_endpoint_t *own) {
+    ipc_reply_endpoint_t *to_fill = own;
+    for (uint32_t i = 0U; i < IPC_REPLY_ENDPOINTS_KEPT; ++i) {
+        ipc_reply_endpoint_t *reply = &g_reply_endpoints[i];
+        if (!ipc_try_take(reply)) {
+            continue;
+        }
+        if (reply->destination == destination || to_fill == own ||
+            (reply->destination == 0U && to_fill->destination != 0U)) {
+            if (to_fill != own) {
+                ipc_release(to_fill);
+            }
+            to_fill = reply;
+            if (reply->destination == destination) {
+                break;
+            }
+        } else {
+            ipc_release(reply);
+        }
+    }
+    return to_fill;
+}
+
+static long ipc_begin_reply(uint32_t destination, ipc_reply_endpoint_t *own,
+                            ipc_reply_endpoint_t **out) {
+    ipc_reply_endpoint_t *reply = ipc_take_reply_endpoint(destination, own);
+    *out = reply;
+    if (reply->destination == destination) {
+        return BH_OK;
+    }
+    ipc_close_reply_endpoint(reply);
+    reply->send_cap = 0U;
+    reply->recv_cap = 0U;
+    long status = bharat_ipc_transport_create_endpoint(&reply->send_cap, &reply->recv_cap);
+    if (status == BH_OK && (reply->send_cap == 0U || reply->recv_cap == 0U)) {
+        status = BH_ERR_NO_MEMORY;
+    }
+    if (status == BH_OK) {
+        reply->destination = destination;
+    }
+    return status;
+}
+
+static void ipc_end_reply(ipc_reply_endpoint_t *reply, const ipc_reply_endpoint_t *own,
+                          bool answered) {
+    if (!answered || reply == own) {
+        ipc_close_reply_endpoint(reply);
+    }
+    ipc_release(reply);
+}
+
 int32_t bharat_ipc_call_ex(bharat_ipc_endpoint_t endpoint,
                            const bharat_ipc_msg_header_t *req_header,
                            const void *req_payload,
@@ -368,11 +464,12 @@ int32_t bharat_ipc_call_cap_ex(bharat_ipc_endpoint_t endpoint,
         return BHARAT_IPC_STATUS_ERR_UNSUPPORTED;
     }
 
-    uint32_t reply_send_cap = 0U;
-    uint32_t reply_recv_cap = 0U;
-    long create_st = bharat_ipc_transport_create_endpoint(&reply_send_cap, &reply_recv_cap);
-    if (create_st != 0 || reply_send_cap == 0U || reply_recv_cap == 0U) {
-        return ipc_status_from_kernel(create_st != 0 ? create_st : BH_ERR_NO_MEMORY);
+    ipc_reply_endpoint_t own = {0};
+    ipc_reply_endpoint_t *reply;
+    long create_st = ipc_begin_reply((uint32_t)endpoint, &own, &reply);
+    if (create_st != BH_OK) {
+        ipc_end_reply(reply, &own, false);
+        return ipc_status_from_kernel(create_st);
     }
 
     bharat_ipc_wire_msg_t req_msg = {0};
@@ -391,11 +488,10 @@ int32_t bharat_ipc_call_cap_ex(bharat_ipc_endpoint_t endpoint,
                                                   timeout_ticks,
                                                   auth_cap,
                                                   cap_send_rights,
-                                                  reply_send_cap,
+                                                  reply->send_cap,
                                                   BH_KERNEL_CAP_RIGHT_ENDPOINT_SEND);
     if (send_st != 0) {
-        (void)bharat_ipc_transport_close_endpoint(reply_send_cap);
-        (void)bharat_ipc_transport_close_endpoint(reply_recv_cap);
+        ipc_end_reply(reply, &own, false);
         return ipc_status_from_kernel(send_st);
     }
 
@@ -404,17 +500,16 @@ int32_t bharat_ipc_call_cap_ex(bharat_ipc_endpoint_t endpoint,
     uint32_t bound_max = rep_max_size < sizeof(tmp_rep_payload) ? rep_max_size : (uint32_t)sizeof(tmp_rep_payload);
     bh_ipc_receive_envelope_v1_t rep_env = {0};
 
-    int32_t recv_st = bharat_ipc_recv_envelope_ex(reply_recv_cap,
+    int32_t recv_st = bharat_ipc_recv_envelope_ex(reply->recv_cap,
                                                   &tmp_rep_hdr,
                                                   bound_max > 0U ? tmp_rep_payload : NULL,
                                                   bound_max,
                                                   timeout_ticks,
                                                   &rep_env);
 
-    /* Always close and revoke our local reply capabilities before returning.
-     * Revoking reply_send_cap also revokes any unclosed server-side delegation. */
-    (void)bharat_ipc_transport_close_endpoint(reply_send_cap);
-    (void)bharat_ipc_transport_close_endpoint(reply_recv_cap);
+    const bool is_answer = req_header->message_id == 0U ||
+                           tmp_rep_hdr.message_id == req_header->message_id;
+    ipc_end_reply(reply, &own, recv_st == BHARAT_IPC_STATUS_OK && is_answer);
 
     if (recv_st != BHARAT_IPC_STATUS_OK) {
         if (rep_env.authority_cap != 0U) {
@@ -424,7 +519,7 @@ int32_t bharat_ipc_call_cap_ex(bharat_ipc_endpoint_t endpoint,
     }
 
     uint32_t returned_cap = rep_env.authority_cap != 0U ? rep_env.authority_cap : rep_env.reply_send_cap;
-    if (req_header->message_id != 0U && tmp_rep_hdr.message_id != req_header->message_id) {
+    if (!is_answer) {
         if (returned_cap != 0U) {
             (void)bharat_ipc_transport_close_endpoint(returned_cap);
         }
