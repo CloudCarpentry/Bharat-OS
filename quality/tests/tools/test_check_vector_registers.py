@@ -1,8 +1,13 @@
 """The check that keeps floating point and vector registers out of the kernel."""
 
+import re
+from pathlib import Path
+
 import pytest
 
-from tools.build.check_vector_registers import find_uses
+from tools.build.check_vector_registers import NOT_64_BIT, find_uses
+
+X86_64 = Path(__file__).resolve().parents[3] / "core/arch/x86/x86_64"
 
 
 def listing(*instructions: str, function: str = "some_function") -> str:
@@ -52,3 +57,19 @@ def test_skips_data_between_instructions():
     data = "08 b9 0c 40  \t.word\t0x400cb908"
     assert find_uses(listing("ret", data), "arm64") == (1, {})
     assert find_uses(listing("ret", data, "ldr\tb9, [x0]"), "arm64")[1] != {}
+
+
+def test_skips_only_code_that_is_not_64_bit():
+    text = listing("unpckhps\t(%rax), %xmm0", function=".fill_pdt")
+    assert find_uses(text, "x86_64")[1] == {}
+    assert find_uses(text.replace(".fill_pdt", "_start64"), "x86_64")[1] != {}
+
+    labels = set()
+    for source in ("boot/boot.S", "ap_trampoline.S"):
+        # The labels between .code16 or .code32 and .code64, and the one right before
+        for part in re.split(r"\.section\s+", (X86_64 / source).read_text()):
+            if not part.startswith(".text"):
+                continue
+            for code in re.findall(r"((?:[\w.]+:\s*)?\.code(?:16|32)\b.*?)(?:\.code64|\Z)", part, re.S):
+                labels |= set(re.findall(r"^([\w.]+):", code, re.M))
+    assert labels == NOT_64_BIT["x86_64"]
