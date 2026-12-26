@@ -1,9 +1,16 @@
+# One entry for each file in profiles/
 profiles:
   - name: nano_mpu
     memory_model: MPU
+  - name: rt_safe
+    memory_model: MPU
   - name: embedded_mmulite
     memory_model: MMU_LITE
-  - name: general_mmu
+  - name: edge_posix
+    memory_model: MMU_LITE
+  - name: hosted_desktop
+    memory_model: MMU_FULL
+  - name: cloud_vm_base
     memory_model: MMU_FULL
   - name: host_test
-    memory_model: HOST
+    memory_model: MMU_FULL

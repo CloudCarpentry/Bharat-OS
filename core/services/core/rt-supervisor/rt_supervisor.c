@@ -5,6 +5,7 @@
 #include <bharat/uapi/syscall_nr.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <ipc_user.h>
+#include <libc_check.h>
 #include <thread_check.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -60,14 +61,14 @@ static long rt_invoke(uint32_t cap, uint32_t opcode, const void *arg0, void *arg
 
 /* on_cpu is BH_BOOTSTRAP_ON_CPU(), or 0 for the supervisor's own CPU. */
 static bool rt_launch(uint32_t role, uint32_t on_cpu, rt_program_t *out) {
-    static const char module[] = BH_RT_TASK_MODULE;
+    const char *module = role == BH_RT_TASK_ROLE_LIBC ? BH_RT_LIBC_MODULE : BH_RT_TASK_MODULE;
     bh_bootstrap_launch_request_t request = {
         .version = BH_BOOTSTRAP_SERVICE_ABI,
         .service_id = role,
         .delegate_launch = role == BH_RT_TASK_ROLE_GREEDY, /* it starts programs itself */
     };
     bh_bootstrap_launch_result_t result = {0};
-    for (size_t i = 0; i < sizeof(module); ++i) request.module_name[i] = module[i];
+    for (size_t i = 0; module[i] != 0; ++i) request.module_name[i] = module[i];
     if (rt_invoke(g_bootstrap_cap, BH_BOOTSTRAP_OP_LAUNCH | on_cpu, &request, &result) != 0) return false;
     *out = (rt_program_t){.process_cap = result.process_cap,
                           .event_cap = result.event_receive_cap,
@@ -262,6 +263,10 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         rt_fail("RT_SUPERVISOR_ERROR: threads of a program did not work or did not end\n", 13);
     }
     rt_log("RT_PROGRAMS: THREADS\n");
+    if (!rt_check_memory(boot, BH_RT_TASK_ROLE_LIBC, bh_libc_run_parent)) {
+        rt_fail("RT_SUPERVISOR_ERROR: the C library did not work\n", 14);
+    }
+    rt_log("RT_PROGRAMS: LIBC\n");
 }
 
 void _start(const bharat_user_startup_t *startup) {

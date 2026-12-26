@@ -11,3 +11,17 @@ definitions:
     return: void*
   - name: free
     return: void
+  - name: calloc
+    return: void*
+  - name: realloc
+    return: void*
+  - name: aligned_alloc
+    return: void*
+  - name: printf
+    return: int
+  - name: snprintf
+    return: int
+  - name: exit
+    return: void
+  - name: atexit
+    return: int

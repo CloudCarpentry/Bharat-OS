@@ -17,5 +17,9 @@
 #define BH_RT_TASK_ROLE_PRIVATE 6U
 /* Runs several threads, see thread_check.h. */
 #define BH_RT_TASK_ROLE_THREADS 7U
+/* Uses the C library, see libc_check.h. It is a program of its own, because the library
+ * would make every rt_task too large for the small memory of an MPU build. */
+#define BH_RT_LIBC_MODULE "services/rt_libc"
+#define BH_RT_TASK_ROLE_LIBC 8U
 
 #endif

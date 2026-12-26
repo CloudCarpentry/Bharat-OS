@@ -1,6 +1,6 @@
 #include <bharat/bsys/runtime_caps.h>
-#include <standard/assert.h>
-#include <standard/stddef.h>
+#include <assert.h>
+#include <stddef.h>
 
 int main(void) {
     bh_bsys_runtime_caps_t caps;

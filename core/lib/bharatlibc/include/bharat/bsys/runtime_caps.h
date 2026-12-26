@@ -1,7 +1,7 @@
 #ifndef BHARATLIBC_BSYS_RUNTIME_CAPS_H
 #define BHARATLIBC_BSYS_RUNTIME_CAPS_H
 
-#include <standard/stdint.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {

@@ -58,6 +58,33 @@ process-manager:
     - MMU_LITE
     - MPU
 
+c-library:
+  name: "C Library of Native Programs"
+  layer: library
+  policy: false
+  sources:
+    - core/lib/bharatlibc/
+    - core/lib/runtime/
+  contracts:
+    - core/lib/bharatlibc/contracts/
+  architecture:
+    - docs/architecture/c-library-model.md
+    - core/lib/bharatlibc/docs/architecture.md
+  skills:
+    - bharat-os-host-testing
+    - bharat-os-service-runtime
+  tests:
+    - bharatlibc_test_printf
+    - bharatlibc_test_malloc
+    - bharatlibc_test_native_backend
+  runtime_markers:
+    - "USER_INIT: LIBC_OK"
+    - "RT_PROGRAMS: LIBC"
+  protection_models:
+    - MMU_FULL
+    - MMU_LITE
+    - MPU
+
 servicemgr:
   name: "System Service Manager & Supervisor"
   layer: service

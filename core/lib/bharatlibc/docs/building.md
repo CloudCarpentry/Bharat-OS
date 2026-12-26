@@ -17,11 +17,15 @@ cmake --build build/bharatlibc-host
 ctest --test-dir build/bharatlibc-host --output-on-failure
 ```
 
-## 2. Monorepo Integrated Build
+## 2. As part of Bharat-OS
 
-When built as part of the Bharat-OS build, the parent CMake project integrates BharatLibC conditionally using:
+`core/lib/CMakeLists.txt` adds this project to every build, with the architecture and memory
+model of the target. A program links `bharatc`, which brings `bharatlibc` and its headers:
+
 ```cmake
-option(BHARAT_ENABLE_BHARATLIBC_NEXT "Build the isolated next-generation BharatLibC project" OFF)
+target_link_libraries(my_program PRIVATE bharatc)
 ```
 
-The monorepo bridge automatically maps standard Bharat-OS architecture and profile choices to BharatLibC configuration parameters.
+A host test build uses the C library of the build machine for Bharat-OS code. There,
+`bharatlibc` is built only for its own tests, with all names changed to `bhc_*` by
+`include/bharat/libc/host_names.h`, so that both libraries fit in one test program.
