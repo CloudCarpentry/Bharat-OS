@@ -3,16 +3,20 @@
 #define BHARAT_DRIVER_USB_ENUM_H
 
 /*
- * Controller-independent, event-driven USB 1.x/2.x enumeration engine.
+ * Controller-independent, event-driven USB 1.x/2.x enumeration engine
+ * (BH-USB-002, hardened by BH-USB-002R).
  *
  * Properties:
  *   - Freestanding C11. No dynamic allocation, no global mutable state,
  *     no floating point, no busy-wait loops, no scheduler dependency.
- *   - Reentrant independent enumerator instances (one per root/bus controller).
+ *   - Reentrant independent enumerator instances (one per bus controller).
  *   - Reuses bh_usb_descriptor parser and adds speed-aware validation.
- *   - Serializes default address 0 across all ports on the bus.
- *   - Enforces explicit monotonic deadlines, bounded retries, clean cancel,
- *     stale/duplicate completion rejection, and safe address reuse.
+ *   - Acquires default address 0 ownership BEFORE enabling a device that can
+ *     answer at address 0, and holds it until the device moves to its assigned
+ *     address or is reliably isolated.
+ *   - Explicit monotonic deadlines, bounded retries, cancellation
+ *     confirmation, quarantine of unconfirmed resources, and safe address
+ *     reuse only after verified quiescence.
  */
 
 #include "usb_address_pool.h"
@@ -23,17 +27,18 @@
 extern "C" {
 #endif
 
-#ifndef BH_USB_ENUM_MAX_DEVICES
-#define BH_USB_ENUM_MAX_DEVICES 8u
-#endif
-
 /* USB 2.0 Chapter 7 / Chapter 9 default timing values (nanoseconds). */
-#define BH_USB_DEFAULT_DEBOUNCE_NS       UINT64_C(100000000) /* 100 ms */
-#define BH_USB_DEFAULT_RESET_PULSE_NS    UINT64_C(10000000)  /*  10 ms */
-#define BH_USB_DEFAULT_RESET_RECOVERY_NS UINT64_C(10000000)  /*  10 ms */
-#define BH_USB_DEFAULT_SET_ADDR_SETTLE_NS UINT64_C(2000000)  /*   2 ms */
-#define BH_USB_DEFAULT_TRANSFER_TIMEOUT_NS UINT64_C(500000000) /* 500 ms */
-#define BH_USB_DEFAULT_MAX_RETRIES       3u
+#define BH_USB_DEFAULT_DEBOUNCE_NS            UINT64_C(100000000) /* 100 ms */
+#define BH_USB_DEFAULT_RESET_PULSE_NS         UINT64_C(10000000)  /*  10 ms */
+#define BH_USB_DEFAULT_RESET_RECOVERY_NS      UINT64_C(10000000)  /*  10 ms */
+#define BH_USB_DEFAULT_SET_ADDR_SETTLE_NS     UINT64_C(2000000)   /*   2 ms */
+#define BH_USB_DEFAULT_TRANSFER_TIMEOUT_NS    UINT64_C(500000000) /* 500 ms */
+#define BH_USB_DEFAULT_DEFAULT_ADDR_WAIT_NS   UINT64_C(1000000000) /* 1 s */
+#define BH_USB_DEFAULT_CLEANUP_TIMEOUT_NS     UINT64_C(200000000) /* 200 ms */
+#define BH_USB_DEFAULT_RECOVERY_TIMEOUT_NS    UINT64_C(500000000) /* 500 ms */
+#define BH_USB_DEFAULT_MAX_RETRIES            3u
+#define BH_USB_DEFAULT_MAX_CANCEL_RETRIES     3u
+#define BH_USB_DEFAULT_MAX_RECOVERY_RETRIES   2u
 
 /*
  * Known descriptor-layer boundary:
@@ -53,7 +58,12 @@ typedef struct {
     uint64_t reset_recovery_ns;
     uint64_t set_address_settle_ns;
     uint64_t transfer_timeout_ns;
+    uint64_t default_addr_wait_ns;
+    uint64_t cleanup_timeout_ns;
+    uint64_t recovery_timeout_ns;
     uint8_t max_retries;
+    uint8_t max_cancel_retries;
+    uint8_t max_recovery_retries;
     uint8_t max_addresses;
     /* 0 selects the first configuration deterministically. */
     uint8_t preferred_config_value;
@@ -76,6 +86,11 @@ typedef struct {
     uint64_t stale_completions_ignored;
     uint64_t completed_enumerations;
     uint64_t failed_enumerations;
+    uint64_t quarantined_devices;
+    uint64_t port_recoveries;
+    uint64_t controller_recoveries;
+    uint64_t cancel_retries;
+    bool controller_degraded;
 } bh_usb_enumerator_t;
 
 bh_usb_enum_config_t bh_usb_enum_default_config(void);
@@ -103,10 +118,21 @@ bh_usb_status_t bh_usb_enum_on_completion(bh_usb_enumerator_t *e,
  */
 bh_usb_status_t bh_usb_enum_tick(bh_usb_enumerator_t *e);
 
+/*
+ * Attempt to reclaim a quarantined port/device after external confirmation
+ * that the controller or port is quiescent. Calls the optional transport
+ * recovery hooks. Returns BH_USB_OK only when quiescence is positively
+ * confirmed and the quarantined resources were released; otherwise the
+ * resources stay quarantined and an error is returned.
+ */
+bh_usb_status_t bh_usb_enum_reclaim_quarantined(bh_usb_enumerator_t *e,
+                                                uint32_t port);
+
 const bh_usb_device_t *bh_usb_enum_get_device(const bh_usb_enumerator_t *e,
                                               uint32_t port);
 
 const char *bh_usb_dev_state_string(bh_usb_dev_state_t state);
+const char *bh_usb_fail_reason_string(bh_usb_fail_reason_t reason);
 
 #ifdef __cplusplus
 }
