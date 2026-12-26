@@ -5,10 +5,6 @@
 #include <string.h>
 
 #include "bharat_lvgl.h"
-#include "lvgl.h"
-
-lv_indev_t *bharat_lvgl_pointer_create(void);
-lv_indev_t *bharat_lvgl_keyboard_create(void);
 
 static bh_input_service_event_t g_events[64];
 static int g_first, g_count, g_observed, g_clicks;
@@ -34,6 +30,12 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 static void clicked(lv_event_t *e) { (void)e; ++g_clicks; }
 static void key(lv_event_t *e) { g_keys[g_key_count++ % 8U] = lv_event_get_key(e); }
 
+static void type(lv_indev_t *keyboard, uint16_t code) {
+    event(1U, code, 1);
+    event(1U, code, 0);
+    read_all(keyboard);
+}
+
 int main(void) {
     static uint8_t strip[800 * 4 * 10];
     lv_init();
@@ -57,7 +59,6 @@ int main(void) {
 
     lv_point_t at;
     read_all(pointer);
-    assert(lv_obj_get_child_count(lv_layer_sys()) == 0U); /* no arrow before it is needed */
 
     /* A mouse: a press and its release in one answer are a click */
     event(2U, 0U, 320);
@@ -67,7 +68,7 @@ int main(void) {
     read_all(pointer);
     lv_indev_get_point(pointer, &at);
     assert(at.x == 720 && at.y == 320 && g_clicks == 1 && g_observed > 0);
-    assert(lv_obj_get_child_count(lv_layer_sys()) == 1U);
+    assert(lv_obj_get_child_count(lv_layer_sys()) == 0U); /* the display broker draws the arrow */
 
     /* It stays on the screen */
     event(2U, 0U, INT32_MAX);
@@ -113,6 +114,26 @@ int main(void) {
     event(1U, 1U, 0);
     read_all(keyboard);
     assert(g_key_count == 2U && g_keys[0] == LV_KEY_RIGHT && g_keys[1] == LV_KEY_ESC);
+
+    /* The same keys write into a text area, and Tab still leaves it */
+    lv_obj_t *text = lv_textarea_create(lv_screen_active());
+    lv_group_add_obj(group, text);
+    lv_group_focus_obj(text);
+    static const uint16_t keys[] = {35U, 23U, 57U, 53U, 3U, 14U, 28U, 43U, 41U, 96U, 105U, 111U};
+    event(1U, 42U, 1);
+    type(keyboard, 35U);
+    type(keyboard, 53U);
+    type(keyboard, 40U);
+    event(1U, 42U, 0);
+    for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) type(keyboard, keys[i]);
+    assert(strcmp(lv_textarea_get_text(text), "H?\"hi /\n\\`") == 0);
+    type(keyboard, 102U); /* Home */
+    type(keyboard, 2U);
+    type(keyboard, 107U); /* End */
+    type(keyboard, 11U);
+    assert(strcmp(lv_textarea_get_text(text), "1H?\"hi /\n\\`0") == 0);
+    type(keyboard, 15U);
+    assert(lv_group_get_focused(group) != text);
     puts("Mouse, tablet and keyboard reach LVGL");
     return 0;
 }

@@ -1,13 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 #include "bharat_lvgl.h"
-#include "lvgl.h"
-#include <bharat/uapi/input/input_service.h>
 
 /* Codes of Linux input events */
 enum {
     KEY_ESCAPE = 1, KEY_BACKSPACE = 14, KEY_TAB = 15, KEY_RETURN = 28, KEY_LEFT_SHIFT = 42,
     KEY_RIGHT_SHIFT = 54, KEY_SPACE = 57, KEY_KEYPAD_ENTER = 96, KEY_UP = 103, KEY_LEFT = 105,
-    KEY_RIGHT = 106, KEY_DOWN = 108, BUTTON_LEFT = 0x110, BUTTON_TOUCH = 0x14A
+    KEY_RIGHT = 106, KEY_DOWN = 108, KEY_HOME = 102, KEY_END = 107, KEY_DELETE = 111,
+    BUTTON_LEFT = 0x110, BUTTON_TOUCH = 0x14A
 };
 
 #define QUEUE_LENGTH 32U /* a power of two */
@@ -29,7 +28,7 @@ typedef struct {
 static state_queue_t g_pointer, g_keyboard;
 static state_t g_position; /* the pointer after every event so far */
 static bool g_shift[2];
-static lv_obj_t *g_cursor;
+static lv_indev_t *g_keyboard_device;
 
 static void push(state_queue_t *queue, state_t state, bool replaces_last) {
     if (queue->count != 0U && (replaces_last || queue->count == QUEUE_LENGTH)) {
@@ -65,6 +64,31 @@ static void move_to(int32_t x, int32_t y) {
     push(&g_pointer, g_position, since_button);
 }
 
+/* The keys of a US keyboard by their codes, without and with shift. A space: no character. */
+static const char g_letters[2][KEY_SPACE + 1] = {
+    "  1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./   ",
+    "  !@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>?   "};
+
+/* True if the keys go to something that takes text */
+static bool is_typing(void) {
+    lv_group_t *group = lv_indev_get_group(g_keyboard_device);
+    lv_obj_t *focused = group != NULL ? lv_group_get_focused(group) : NULL;
+    return focused != NULL && lv_obj_is_editable(focused);
+}
+
+static uint32_t translate_text(uint16_t code) {
+    switch (code) {
+    case KEY_SPACE: return ' ';
+    case KEY_BACKSPACE: return LV_KEY_BACKSPACE;
+    case KEY_DELETE: return LV_KEY_DEL;
+    case KEY_HOME: return LV_KEY_HOME;
+    case KEY_END: return LV_KEY_END;
+    default: break;
+    }
+    const char letter = code < KEY_SPACE ? g_letters[g_shift[0] || g_shift[1]][code] : ' ';
+    return letter == ' ' ? 0U : (uint32_t)letter;
+}
+
 static uint32_t translate_key(uint16_t code) {
     switch (code) {
     case KEY_TAB: return g_shift[0] || g_shift[1] ? LV_KEY_PREV : LV_KEY_NEXT;
@@ -91,7 +115,8 @@ static bool take_key(uint16_t code, int32_t value) {
         g_shift[code == KEY_RIGHT_SHIFT] = value != 0;
         return true;
     }
-    const uint32_t key = translate_key(code);
+    uint32_t key = is_typing() ? translate_text(code) : 0U;
+    if (key == 0U) key = translate_key(code);
     if (key == 0U) return false;
     /* LVGL repeats a key that stays down by itself */
     if (value != 2) push(&g_keyboard, (state_t){.key = key, .pressed = value != 0}, false);
@@ -116,7 +141,7 @@ static bool take_event(const bh_input_service_event_t *event, int32_t width, int
     return true;
 }
 
-static void read_input_service(void) {
+static void read_events(void) {
     bh_input_service_event_t events[BH_INPUT_SERVICE_MAX_EVENTS];
     lv_display_t *display = lv_display_get_default();
     if (display == NULL) return;
@@ -128,37 +153,10 @@ static void read_input_service(void) {
     if (observed) bh_lvgl_input_observed();
 }
 
-/* An arrow, as in every desktop: X is the outline and o the inside */
-static const char *const g_arrow[] = {
-    "X           ", "XX          ", "XoX         ", "XooX        ", "XoooX       ",
-    "XooooX      ", "XoooooX     ", "XooooooX    ", "XoooooooX   ", "XooooooooX  ",
-    "XoooooooooX ", "XooooooXXXXX", "XoooXooX    ", "XooX XooX   ", "XoX  XooX   ",
-    "XX    XooX  ", "X     XooX  ", "       XX   "};
-#define ARROW_WIDTH 12U
-#define ARROW_HEIGHT (sizeof(g_arrow) / sizeof(g_arrow[0]))
-
-static void show_cursor(lv_indev_t *pointer) {
-    static uint32_t pixels[ARROW_HEIGHT * ARROW_WIDTH];
-    static const lv_image_dsc_t image = {
-        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
-                   .w = ARROW_WIDTH, .h = ARROW_HEIGHT, .stride = ARROW_WIDTH * 4U},
-        .data_size = sizeof(pixels), .data = (const uint8_t *)pixels};
-    for (uint32_t y = 0; y < ARROW_HEIGHT; ++y) {
-        for (uint32_t x = 0; x < ARROW_WIDTH; ++x) {
-            const char part = g_arrow[y][x];
-            pixels[y * ARROW_WIDTH + x] = part == 'X' ? 0xFF000000U : part == 'o' ? 0xFFFFFFFFU : 0U;
-        }
-    }
-    g_cursor = lv_image_create(lv_layer_sys());
-    if (g_cursor == NULL) return;
-    lv_image_set_src(g_cursor, &image);
-    lv_indev_set_cursor(pointer, g_cursor);
-}
-
 static void read_pointer(lv_indev_t *pointer, lv_indev_data_t *data) {
-    if (g_pointer.count == 0U) read_input_service();
-    /* No pointer on the screen until somebody has moved one */
-    if (pop(&g_pointer) && g_cursor == NULL) show_cursor(pointer);
+    (void)pointer;
+    if (g_pointer.count == 0U) read_events();
+    (void)pop(&g_pointer);
     data->point.x = g_pointer.last.x;
     data->point.y = g_pointer.last.y;
     data->state = g_pointer.last.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
@@ -167,7 +165,7 @@ static void read_pointer(lv_indev_t *pointer, lv_indev_data_t *data) {
 
 static void read_keyboard(lv_indev_t *keyboard, lv_indev_data_t *data) {
     (void)keyboard;
-    if (g_keyboard.count == 0U) read_input_service();
+    if (g_keyboard.count == 0U) read_events();
     (void)pop(&g_keyboard);
     data->key = g_keyboard.last.key;
     data->state = g_keyboard.last.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
@@ -193,5 +191,6 @@ lv_indev_t *bharat_lvgl_pointer_create(void) {
 }
 
 lv_indev_t *bharat_lvgl_keyboard_create(void) {
-    return create(LV_INDEV_TYPE_KEYPAD, read_keyboard);
+    g_keyboard_device = create(LV_INDEV_TYPE_KEYPAD, read_keyboard);
+    return g_keyboard_device;
 }

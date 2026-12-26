@@ -1743,6 +1743,46 @@
       }
     ]
   },
+  "bharat_display_broker_v2_CreateWindowReq_t": {
+    "fields": [
+      {
+        "name": "width",
+        "type": "uint32_t"
+      },
+      {
+        "name": "height",
+        "type": "uint32_t"
+      },
+      {
+        "name": "flags",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      },
+      {
+        "name": "title",
+        "type": "char[32]"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_CreateWindowResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      },
+      {
+        "name": "window_handle",
+        "type": "uint64_t"
+      }
+    ]
+  },
   "bharat_display_broker_v2_DestroySurfaceReq_t": {
     "fields": [
       {
@@ -1756,6 +1796,26 @@
     ]
   },
   "bharat_display_broker_v2_DestroySurfaceResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_DestroyWindowReq_t": {
+    "fields": [
+      {
+        "name": "window_handle",
+        "type": "uint64_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_DestroyWindowResp_t": {
     "fields": [
       {
         "name": "result",
@@ -1800,6 +1860,38 @@
       {
         "name": "display_handle_3",
         "type": "uint64_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_NextWindowEventsReq_t": {
+    "fields": [
+      {
+        "name": "window_handle",
+        "type": "uint64_t"
+      },
+      {
+        "name": "max_events",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_NextWindowEventsResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "event_count",
+        "type": "uint32_t"
+      },
+      {
+        "name": "events",
+        "type": "bharat_display_broker_v2_WindowEvent_t[8]"
       }
     ]
   },
@@ -2284,6 +2376,22 @@
       {
         "name": "reserved",
         "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_WindowEvent_t": {
+    "fields": [
+      {
+        "name": "type",
+        "type": "uint16_t"
+      },
+      {
+        "name": "code",
+        "type": "uint16_t"
+      },
+      {
+        "name": "value",
+        "type": "int32_t"
       }
     ]
   },
