@@ -19,6 +19,10 @@ static bool filter_service(const init_service_desc_t *desc, const init_boot_cont
 #ifndef BHARAT_INIT_START_DESKTOP
         return false; /* the build has no desktop */
 #endif
+    } else if (desc->id == INIT_SVC_NOTES || desc->id == INIT_SVC_UPTIME) {
+#ifndef BHARAT_INIT_START_WINDOW_PROGRAMS
+        return false; /* the shell has the whole screen, as on a phone */
+#endif
     } else {
 #ifdef BHARAT_INIT_CORE_BOOTSTRAP_ONLY
     /* The target declares the P0 package/graph: real bootstrap and core services. */

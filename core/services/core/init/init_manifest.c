@@ -268,6 +268,7 @@ static const init_service_id_t deps_accelmgr[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_display_broker[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
 static const init_service_id_t deps_input[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
 static const init_service_id_t deps_desktop[] = { INIT_SVC_DISPLAY_BROKER, INIT_SVC_INPUT };
+static const init_service_id_t deps_window_program[] = { INIT_SVC_DESKTOP };
 
 const init_service_desc_t g_init_manifest[] = {
     {
@@ -575,6 +576,48 @@ const init_service_desc_t g_init_manifest[] = {
         .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
         .required_caps = BHARAT_INIT_CAP_NONE,
         .executable_desc = { .executable_handle = 0x44540001ULL, .module_name = "services/desktop" },
+    },
+    {
+        .id = INIT_SVC_NOTES,
+        .name = "notes",
+        /* CORE: init waits for its events. After the desktop, so that its window is above. */
+        .boot_class = BOOT_CLASS_CORE,
+        .start_deadline_ms = 1000,
+        .ready_deadline_ms = 10000,
+        .start_fn = spawn_service,
+        .probe_fn = NULL,
+        .bootstrap_hint_fn = NULL,
+        .rollback_fn = stub_rollback,
+        .deps = deps_window_program,
+        .dep_count = 1,
+        .retry_limit = 0,
+        .policy = INIT_SERVICE_OPTIONAL,
+        .profile_mask = BHARAT_INIT_PROFILE_DESKTOP,
+        .board_mask = BHARAT_INIT_BOARD_ANY,
+        .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
+        .required_caps = BHARAT_INIT_CAP_NONE,
+        .executable_desc = { .executable_handle = 0x4E540001ULL, .module_name = "services/notes" },
+    },
+    {
+        .id = INIT_SVC_UPTIME,
+        .name = "uptime",
+        /* CORE: init waits for its events. After the desktop, so that its window is above. */
+        .boot_class = BOOT_CLASS_CORE,
+        .start_deadline_ms = 1000,
+        .ready_deadline_ms = 10000,
+        .start_fn = spawn_service,
+        .probe_fn = NULL,
+        .bootstrap_hint_fn = NULL,
+        .rollback_fn = stub_rollback,
+        .deps = deps_window_program,
+        .dep_count = 1,
+        .retry_limit = 0,
+        .policy = INIT_SERVICE_OPTIONAL,
+        .profile_mask = BHARAT_INIT_PROFILE_DESKTOP,
+        .board_mask = BHARAT_INIT_BOARD_ANY,
+        .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
+        .required_caps = BHARAT_INIT_CAP_NONE,
+        .executable_desc = { .executable_handle = 0x55500001ULL, .module_name = "services/uptime" },
     },
 };
 
