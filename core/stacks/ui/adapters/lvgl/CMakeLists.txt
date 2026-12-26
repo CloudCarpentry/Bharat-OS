@@ -20,6 +20,7 @@ if(BHARAT_UI_LVGL)
         ${CMAKE_SOURCE_DIR}/core/stacks/ui/components/components.c
         ${CMAKE_SOURCE_DIR}/experience/shell/shell_layout.c
         ${CMAKE_SOURCE_DIR}/experience/shell/shell_model.c
+        ${CMAKE_SOURCE_DIR}/experience/shell/shell_taskbar.c
         ${CMAKE_SOURCE_DIR}/experience/shell/shell_ui.c
         ${LVGL_SOURCES}
     )

@@ -42,9 +42,11 @@ add_library(simulated_ui STATIC
     "${REPO}/core/stacks/ui/theme/default_theme.c"
     "${REPO}/experience/shell/shell_layout.c"
     "${REPO}/experience/shell/shell_model.c"
+    "${REPO}/experience/shell/shell_taskbar.c"
     "${REPO}/experience/shell/shell_ui.c"
     simulator.c
     simulated_data.c
+    simulated_windows.c
     profiles.c
     png.c
 )
@@ -80,10 +82,10 @@ endif()
 foreach(source IN ITEMS components/components.c lcd/tiny_ui.c theme/default_theme.c)
     set_property(SOURCE "${REPO}/core/stacks/ui/${source}" APPEND PROPERTY COMPILE_OPTIONS -Wall -Wextra)
 endforeach()
-foreach(source IN ITEMS shell_layout.c shell_model.c shell_ui.c)
+foreach(source IN ITEMS shell_layout.c shell_model.c shell_taskbar.c shell_ui.c)
     set_property(SOURCE "${REPO}/experience/shell/${source}" APPEND PROPERTY COMPILE_OPTIONS -Wall -Wextra)
 endforeach()
-set_property(SOURCE simulator.c simulated_data.c profiles.c png.c window.c main.c
+set_property(SOURCE simulator.c simulated_data.c simulated_windows.c profiles.c png.c window.c main.c
     APPEND PROPERTY COMPILE_OPTIONS -Wall -Wextra)
 
 # ---- the window ----

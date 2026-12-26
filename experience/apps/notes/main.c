@@ -17,6 +17,7 @@ static const lv_font_t *const g_fonts[] = {&lv_font_montserrat_14, &lv_font_mont
 #define FONTS ((int32_t)(sizeof(g_fonts) / sizeof(g_fonts[0])))
 
 static lv_obj_t *g_text, *g_count;
+static lv_group_t *g_group;
 static int32_t g_font = 1, g_font_at_begin;
 
 static void changed(lv_event_t *event) {
@@ -93,11 +94,19 @@ static void style_cursor(lv_obj_t *text, lv_color_t color) {
   lv_obj_set_style_anim_duration(text, 500, cursor);
 }
 
-static lv_obj_t *build(lv_group_t *group) {
+static void build(void) {
+  static char kept[MOST_CHARACTERS + 1U]; /* what was written before the theme changed */
   const bh_ui_theme_t *theme = bh_theme_get_active();
   lv_obj_t *screen = lv_screen_active();
   lv_obj_t *text;
+  uint32_t cursor = 0;
 
+  if (g_text != NULL) {
+    (void)lv_strlcpy(kept, lv_textarea_get_text(g_text), sizeof(kept));
+    cursor = lv_textarea_get_cursor_pos(g_text);
+  }
+  lv_obj_clean(screen);
+  lv_obj_clean(lv_layer_top()); /* an open menu */
   bh_ui_style_init(BH_UI_SIZE_NORMAL);
   bh_ui_screen(screen);
   lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
@@ -108,6 +117,8 @@ static lv_obj_t *build(lv_group_t *group) {
   lv_obj_set_width(text, LV_PCT(100));
   lv_obj_set_flex_grow(text, 1);
   lv_textarea_set_max_length(text, MOST_CHARACTERS);
+  lv_textarea_set_text(text, kept);
+  lv_textarea_set_cursor_pos(text, (int32_t)cursor);
   lv_textarea_set_placeholder_text(text, "Click here and type");
   lv_obj_set_style_bg_opa(text, LV_OPA_COVER, 0);
   lv_obj_set_style_bg_color(text, lv_color_hex(theme->surface_color_rgb), 0);
@@ -121,11 +132,11 @@ static lv_obj_t *build(lv_group_t *group) {
   lv_obj_add_event_cb(text, on_button, (lv_event_code_t)bharat_lvgl_events.button, NULL);
   lv_obj_add_event_cb(text, on_long_press, LV_EVENT_LONG_PRESSED, NULL);
   lv_obj_add_event_cb(text, on_gesture, (lv_event_code_t)bharat_lvgl_events.gesture, NULL);
-  lv_group_add_obj(group, text);
+  lv_group_add_obj(g_group, text);
+  lv_group_focus_obj(text);
 
   g_count = bh_ui_line(screen, BH_UI_TEXT_CAPTION, "");
   lv_obj_send_event(text, LV_EVENT_VALUE_CHANGED, NULL);
-  return text;
 }
 
 int main(void) {
@@ -134,9 +145,10 @@ int main(void) {
     (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_FAILED, -1);
     return 1;
   }
-  lv_group_t *group = lv_group_create();
-  lv_group_focus_obj(build(group));
-  bharat_lvgl_window_set_group(group);
+  g_group = lv_group_create();
+  build();
+  bharat_lvgl_window_set_group(g_group);
+  bharat_lvgl_window_set_events(&(bharat_lvgl_window_events_t){.theme = build});
   (void)lv_timer_handler();
   bharat_lvgl_log("NOTES: WINDOW_VISIBLE\n");
   (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0);

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "simulated_windows.h"
 #include "simulator.h"
 
 #include "bharat/ui/images.h"
@@ -91,6 +92,8 @@ static void open_lvgl(void) {
     lv_display_set_color_format(display, format);
     lv_display_set_buffers(display, strip, NULL, size, LV_DISPLAY_RENDER_MODE_PARTIAL);
     bh_shell_set_round(profile->round);
+
+    bh_sim_windows_start(profile->windows);
 
     static bool keys_connected;
     bh_shell_start();

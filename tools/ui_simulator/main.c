@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "simulated_windows.h"
 #include "simulator.h"
 #include "window.h"
 
@@ -23,6 +24,7 @@ static int usage(FILE *out) {
           "  --size WxH        another screen size\n"
           "  --rotate          swap width and height\n"
           "  --screen NAME     splash, home, system, devices, diagnostics, settings or recovery\n"
+          "  --menu            with two windows and the menu open, on a device that has windows\n"
           "  --capture FILE    save the screen as PNG and exit, without a window\n"
           "  --measure         print memory use and drawing work, and exit\n\n"
           "Devices:\n",
@@ -71,13 +73,17 @@ int main(int argc, char **argv) {
     const char *screen = NULL, *capture = NULL;
     bh_sim_scenario_t scenario = BH_SIM_NORMAL;
     unsigned width = 0, height = 0;
-    bool rotate = false, measuring = false;
+    bool rotate = false, measuring = false, menu = false;
 
     for (int i = 1; i < argc; ++i) {
         const char *option = argv[i];
         if (strcmp(option, "--help") == 0) return usage(stdout);
         if (strcmp(option, "--rotate") == 0) {
             rotate = true;
+            continue;
+        }
+        if (strcmp(option, "--menu") == 0) {
+            menu = true;
             continue;
         }
         if (strcmp(option, "--measure") == 0) {
@@ -118,9 +124,13 @@ int main(int argc, char **argv) {
     }
     bh_sim_run(50);
     const double opened_ms = now_ms() - start;
-    if (screen == NULL && (capture != NULL || measuring)) screen = scenario == BH_SIM_FAILED ? "recovery" : "home";
+    if (screen == NULL && (capture != NULL || measuring || menu)) screen = scenario == BH_SIM_FAILED ? "recovery" : "home";
     if (screen != NULL && !bh_sim_show(screen)) {
         fprintf(stderr, "The device %s has no screen %s\n", profile->name, screen);
+        return 1;
+    }
+    if (menu && !bh_sim_open_menu()) {
+        fprintf(stderr, "The device %s has no windows\n", profile->name);
         return 1;
     }
     if (measuring && profile->format != BH_SIM_MONO1) measure(opened_ms);

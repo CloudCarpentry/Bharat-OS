@@ -86,6 +86,50 @@ bh_shell_data_source_t bh_shell_data_source(void);
 void bh_shell_snapshot(bh_shell_system_info_t *info);
 const bh_shell_device_t *bh_shell_devices(size_t *count);
 
+/* ---- windows of other programs ---- */
+
+#define BH_SHELL_MAX_WINDOWS 8U
+#define BH_SHELL_DESKTOP_WINDOW UINT64_C(0) /* for control(): the shell itself */
+
+typedef struct {
+    uint64_t handle;
+    bool focused;
+    bool minimized;
+    bool closing; /* the user has closed it, and it is about to go away */
+    char title[32];
+} bh_shell_window_t;
+
+typedef enum {
+    BH_SHELL_WINDOW_ACTIVATE = 0, /* shows it, and gives it the keys */
+    BH_SHELL_WINDOW_MINIMIZE,
+} bh_shell_window_action_t;
+
+typedef struct {
+    uint32_t x, y, width, height;
+} bh_shell_area_t;
+
+/* What the shell needs for a taskbar and a menu with programs. All functions are necessary. */
+typedef struct {
+    void *context;
+    /* Writes up to BH_SHELL_MAX_WINDOWS and returns how many. The shell itself is not one. */
+    size_t (*windows)(bh_shell_window_t *out, void *context);
+    void (*control)(uint64_t handle, bh_shell_window_action_t action, void *context);
+    /* Asks for the start of a program, BH_PROGRAM_*. False if it has to be asked again later. */
+    bool (*start)(int32_t program, void *context);
+    /* The lowest panel_height rows, and menu if it is not NULL, are to be above all windows */
+    void (*set_front)(uint32_t panel_height, const bh_shell_area_t *menu, void *context);
+    /* The user chose the theme bh_theme_id_t */
+    void (*set_theme)(uint32_t theme, void *context);
+} bh_shell_desktop_t;
+
+/* Without this, or with NULL, the shell has the whole screen and no taskbar, as phones and
+ * panels need it. Copies it. Call it before bh_shell_start(). */
+void bh_shell_set_desktop(const bh_shell_desktop_t *desktop);
+/* The list of windows is not the same any more, or another one has the focus */
+void bh_shell_windows_changed(void);
+/* Opens the menu with the programs, or closes it. For a key that does this. */
+void bh_shell_toggle_menu(void);
+
 /* A round screen has less room in the corners. The size comes from the LVGL display. */
 void bh_shell_set_round(bool round);
 

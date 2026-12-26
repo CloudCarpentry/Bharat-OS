@@ -22,7 +22,8 @@ typedef struct {
 
 static const view_t g_first = {.scale = SCALE_FIRST};
 static lv_obj_t *g_area, *g_picture, *g_text;
-static view_t g_view, g_at_begin;
+static lv_group_t *g_group;
+static view_t g_view = {.scale = SCALE_FIRST}, g_at_begin;
 
 #define SIDE 96U
 #define PALETTE_BYTES (256U * 4U)
@@ -134,10 +135,11 @@ static void on_key(lv_event_t *event) {
   show(view);
 }
 
-static void build(lv_group_t *group) {
+static void build(void) {
   const bh_ui_theme_t *theme = bh_theme_get_active();
   lv_obj_t *screen = lv_screen_active();
 
+  lv_obj_clean(screen);
   bh_ui_style_init(BH_UI_SIZE_NORMAL);
   bh_ui_screen(screen);
   lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
@@ -156,13 +158,13 @@ static void build(lv_group_t *group) {
   lv_obj_add_event_cb(g_area, on_gesture, (lv_event_code_t)bharat_lvgl_events.gesture, NULL);
   lv_obj_add_event_cb(g_area, on_wheel, (lv_event_code_t)bharat_lvgl_events.wheel, NULL);
   lv_obj_add_event_cb(g_area, on_button, (lv_event_code_t)bharat_lvgl_events.button, NULL);
-  lv_group_add_obj(group, g_area);
+  lv_group_add_obj(g_group, g_area);
 
   g_picture = lv_image_create(g_area);
   lv_image_set_src(g_picture, unpack(&bh_image_anku_96x96_lvgl_i8));
   g_text = bh_ui_line(screen, BH_UI_TEXT_CAPTION, "");
   lv_obj_update_layout(screen);
-  show(g_first);
+  show(g_view);
 }
 
 int main(void) {
@@ -171,9 +173,10 @@ int main(void) {
     (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_FAILED, -1);
     return 1;
   }
-  lv_group_t *group = lv_group_create();
-  build(group);
-  bharat_lvgl_window_set_group(group);
+  g_group = lv_group_create();
+  build();
+  bharat_lvgl_window_set_group(g_group);
+  bharat_lvgl_window_set_events(&(bharat_lvgl_window_events_t){.theme = build});
   (void)lv_timer_handler();
   bharat_lvgl_log("PICTURES: WINDOW_VISIBLE\n");
   (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0);

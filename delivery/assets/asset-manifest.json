@@ -313,6 +313,39 @@
         {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
         {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
       ]
+    },
+    {
+      "id": "icon_notes",
+      "source": "icons/programs/notes.svg",
+      "sha256": "d5d4d052370f3a99aafcad5900cac4327c37622a294f04c53aebe83173a8a9da",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
+      ]
+    },
+    {
+      "id": "icon_clock",
+      "source": "icons/programs/clock.svg",
+      "sha256": "63e5d5602590d4e7e14ce3bec082637fc41468ffca62495268831ff112050d89",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
+      ]
+    },
+    {
+      "id": "icon_pictures",
+      "source": "icons/programs/pictures.svg",
+      "sha256": "65a703d113dc2ecf6baef3b069f03f2f257fc1fd0cba27b2a76e9ecb9a7a8362",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl_a8", "width": 32, "height": 32, "max_bytes": 1024},
+        {"tier": 2, "format": "lvgl_a8", "width": 48, "height": 48, "max_bytes": 2304}
+      ]
     }
   ]
 }

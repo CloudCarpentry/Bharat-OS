@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>Pictures</title>
+  <desc>A picture of hills with the sun</desc>
+  <path fill="#000000" fill-rule="evenodd" d="M5 4H19A3 3 0 0 1 22 7V17A3 3 0 0 1 19 20H5A3 3 0 0 1 2 17V7A3 3 0 0 1 5 4ZM5 6H19A1 1 0 0 1 20 7V17A1 1 0 0 1 19 18H5A1 1 0 0 1 4 17V7A1 1 0 0 1 5 6Z"/>
+  <path fill="#000000" d="M16 7.5A1.5 1.5 0 0 1 16 10.5A1.5 1.5 0 0 1 16 7.5Z"/>
+  <path fill="#000000" d="M5 17L10 10L13 14L14.5 12.5L19 17Z"/>
+</svg>

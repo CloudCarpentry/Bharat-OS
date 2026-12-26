@@ -10,6 +10,7 @@
 #define HEIGHT 210U
 
 static lv_obj_t *g_time;
+static lv_group_t *g_group;
 
 static void show_time(lv_timer_t *timer) {
   const uint32_t seconds = bharat_lvgl_now_ms() / 1000U;
@@ -28,10 +29,11 @@ static void crash(lv_event_t *event) {
   *(volatile uint32_t *)(uintptr_t)16U = 1U;
 }
 
-static void build(lv_group_t *group) {
+static void build(void) {
   lv_obj_t *screen = lv_screen_active();
   lv_obj_t *button;
 
+  lv_obj_clean(screen);
   bh_ui_style_init(BH_UI_SIZE_NORMAL);
   bh_ui_screen(screen);
   lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
@@ -41,9 +43,8 @@ static void build(lv_group_t *group) {
   (void)bh_ui_label(screen, BH_UI_TEXT_CAPTION, "This system has been running for");
   g_time = bh_ui_label(screen, BH_UI_TEXT_TITLE, "");
   show_time(NULL);
-  (void)lv_timer_create(show_time, 200U, NULL);
   button = bh_ui_button(screen, "Crash this program", false, crash, NULL);
-  lv_group_add_obj(group, button);
+  lv_group_add_obj(g_group, button);
 }
 
 int main(void) {
@@ -52,9 +53,11 @@ int main(void) {
     (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_FAILED, -1);
     return 1;
   }
-  lv_group_t *group = lv_group_create();
-  build(group);
-  bharat_lvgl_window_set_group(group);
+  g_group = lv_group_create();
+  build();
+  (void)lv_timer_create(show_time, 200U, NULL);
+  bharat_lvgl_window_set_group(g_group);
+  bharat_lvgl_window_set_events(&(bharat_lvgl_window_events_t){.theme = build});
   (void)lv_timer_handler();
   bharat_lvgl_log("UPTIME: WINDOW_VISIBLE\n");
   (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0);
