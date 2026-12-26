@@ -5,6 +5,9 @@
 #include "bharat/buildinfo.h"
 #include <bharat/runtime/runtime.h>
 #include "ipv4.h"
+#include "tcp.h"
+#include <bharat/bh_native.h>
+#include <bharat/uapi/time/time.h>
 
 BHARAT_REGISTER_COMPONENT(
     BHARAT_COMPONENT_NAME,
@@ -23,6 +26,15 @@ BHARAT_REGISTER_COMPONENT(
 
 extern int virtio_net_poll(void *device);
 
+static uint64_t netstack_clock_ms(void *ctx) {
+    (void)ctx;
+    bh_time_t now_ns = 0;
+    if (bh_time_get(BH_CLOCK_MONOTONIC, &now_ns) != 0) {
+        return 0;
+    }
+    return (uint64_t)now_ns / 1000000ULL;
+}
+
 static void service_poll_drivers(int budget) {
     // Poll the virtio adapter for RX/TX events.
     // In a real implementation, we would pass the actual device pointer.
@@ -32,7 +44,6 @@ static void service_poll_drivers(int budget) {
 
 static void service_run_timers(void) {
     // Process TCP retransmission and TIME_WAIT timers
-    extern int tcp_timer_tick(void);
     (void)tcp_timer_tick();
 }
 
@@ -45,6 +56,7 @@ int main(void) {
 
     // Initialize stack modules
     socket_table_init();
+    tcp_set_clock(netstack_clock_ms, NULL);
     virtio_adapter_init();
 
     // Set standard QEMU User Networking IP (10.0.2.15)
