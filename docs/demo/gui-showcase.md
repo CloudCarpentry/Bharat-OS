@@ -43,8 +43,8 @@ python3 tools/test/qemu_gui_smoke.py \
 ```
 
 The harness takes a picture of the splash screen and one of Home, and rejects blank pictures and two equal ones.
-`--target` takes every graphical QEMU target. `--input` also sends a Tab key and expects a change; it fails until
-the guest has input.
+`--target` takes every graphical QEMU target. `--input` also presses Tab and clicks the System tile, and requires a
+visible answer to both.
 
 The harness retains the QMP screenshot and serial/QEMU logs under
 `build/x86_64-dev/artifacts/gui-smoke/`. It fails when the captured dimensions
@@ -54,8 +54,6 @@ disagree with the broker-queried mode or when scanout is blank/uniform.
 
 - The showcase draws through the display broker, see
   [ADR-041](../adr/ADR-041-user-space-screen-ownership.md). One program at a time can use the display.
-- Mouse and keyboard do not work in the guest until the service runtime publishes `inputmgr` and owns the
-  VirtIO-input path. The showcase looks for that service once a second and never reads devices itself.
-- Runtime data is intentionally injected through a provider. The UI never reads
-  kernel globals or driver internals.
+- Mouse and keyboard need virtio devices on PCI (`virtio-keyboard-pci`, and `virtio-tablet-pci` or
+  `virtio-mouse-pci`), see [ADR-042](../adr/ADR-042-user-space-input-devices.md). The wheel is not supported.
 - Only the time since the start is real in the guest. The shell writes "Not available" for the rest.

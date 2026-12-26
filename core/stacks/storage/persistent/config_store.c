@@ -181,7 +181,26 @@ io_status_t config_store_write(
         .aad = (const uint8_t*)&binding,
         .aad_len = sizeof(binding)
     };
-    memset(req.nonce, 0x1F, 16); // constant nonce for simplicity
+    extern int drbg_random_bytes(uint8_t *out, size_t len);
+    static uint8_t s_last_nonce[CONFIG_NONCE_SIZE];
+    static bool s_has_last_nonce = false;
+    if (drbg_random_bytes(req.nonce, sizeof(req.nonce)) != 0) {
+        storage_health_inc_encryption_error(device_id);
+        return IO_STATUS_PERMISSION_DENIED;
+    }
+    bool nonce_zero = true;
+    for (size_t i = 0; i < sizeof(req.nonce); ++i) {
+        if (req.nonce[i] != 0U) {
+            nonce_zero = false;
+            break;
+        }
+    }
+    if (nonce_zero || (s_has_last_nonce && memcmp(req.nonce, s_last_nonce, sizeof(req.nonce)) == 0)) {
+        storage_health_inc_encryption_error(device_id);
+        return IO_STATUS_PERMISSION_DENIED;
+    }
+    memcpy(s_last_nonce, req.nonce, sizeof(req.nonce));
+    s_has_last_nonce = true;
 
     keystore_aead_response_t resp = {
         .ciphertext = ciphertext,

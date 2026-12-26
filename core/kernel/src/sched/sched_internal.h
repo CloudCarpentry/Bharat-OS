@@ -190,6 +190,8 @@ bh_thread_t *sched_prefer_running_over_idle(bh_thread_t *current,
                                             bh_thread_t *idle,
                                             uint32_t core_id);
 void sched_account_context_switch(sched_rq_t *rq, bh_thread_t *next);
+/* Call on that CPU. Does nothing while a thread other than the idle one runs. */
+void sched_idle_leave_space(uint32_t core);
 void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_state);
 void sched_update_telemetry(bh_thread_t *thread);
 void sched_validate_rq(sched_rq_t *rq);

@@ -144,7 +144,7 @@ static void virt_scan_pci_ecam_for_vga(system_discovery_t *discovery) {
                 uint16_t vendor_id = vendor_device & 0xFFFF;
                 uint16_t device_id = (vendor_device >> 16) & 0xFFFF;
 
-                if (vendor_id == 0x1234 || (vendor_id == 0x1b36 && (device_id == 0x0100 || device_id == 0x000d))) {
+                if (vendor_id == 0x1234 || (vendor_id == 0x1b36 && device_id == 0x0100)) {
                     hal_serial_write("BHARAT_DISPLAY:VGA_FOUND\n");
                     vga_found = true;
 

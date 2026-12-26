@@ -53,6 +53,8 @@ void mm_switch_active_aspace(uint32_t core_id, address_space_t* prev, address_sp
     (void)core_id; (void)prev; (void)next;
 }
 
+bool mm_idle_may_stay_in(const address_space_t *aspace) { (void)aspace; return false; }
+
 int cap_table_init_for_process(bh_process_t* proc) {
     (void)proc;
     return 0;

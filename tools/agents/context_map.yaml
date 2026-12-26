@@ -215,6 +215,7 @@ gui-experience:
   contracts:
     - docs/adr/ADR-035-tiered-display-and-kernel-zero-bloat-policy.md
     - docs/adr/ADR-041-user-space-screen-ownership.md
+    - docs/adr/ADR-042-user-space-input-devices.md
     - docs/adr/ADR-034-capability-mediated-gui-input-stream.md
   architecture:
     - docs/architecture/CONTRACTS.md
@@ -227,6 +228,8 @@ gui-experience:
     - host_test_boot_display_bridge
     - host_test_display_handoff
     - host_test_display_broker
+    - host_test_input_handoff
+    - host_test_input_service
     - host_test_tiny_ui_stack
     - host_test_shell_layout
     - host_test_shell_model
@@ -237,6 +240,7 @@ gui-experience:
     - "INIT: SCREEN_GIVEN_TO_BROKER"
     - "[gui] first-frame-presented"
     - "UI_NATIVE: HOME_VISIBLE"
+    - "INIT: INPUT_GIVEN_TO_SERVICE"
   protection_models:
     - MMU_FULL
     - MMU_LITE

@@ -76,6 +76,7 @@ Use this minimum structure for all new ADRs:
 | ADR-039 | Hybrid Shared-Memory and Multikernel Concurrency Model with Profile-Aware Boot Handoff | [`ADR-039-hybrid-shared-memory-multikernel-concurrency.md`](ADR-039-hybrid-shared-memory-multikernel-concurrency.md) |
 | ADR-040 | Unified Embedded Board Support and Memory-Aware Linker Framework | [`ADR-040-unified-embedded-board-and-linker-framework.md`](ADR-040-unified-embedded-board-and-linker-framework.md) |
 | ADR-041 | User-Space Screen Ownership | [`ADR-041-user-space-screen-ownership.md`](ADR-041-user-space-screen-ownership.md) |
+| ADR-042 | User-Space Input Devices | [`ADR-042-user-space-input-devices.md`](ADR-042-user-space-input-devices.md) |
 
 ### Functional ADR Extensions
 

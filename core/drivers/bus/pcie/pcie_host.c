@@ -131,6 +131,11 @@ void pci_config_write32(pci_device_t* dev, uint16_t offset, uint32_t val) {
     if (addr) {
         *addr = val;
     }
+#if defined(__x86_64__)
+    else {
+        x86_pci_write_cfg32((uint8_t)dev->bus, dev->slot, dev->func, offset, val);
+    }
+#endif
 }
 
 void pci_config_write16(pci_device_t* dev, uint16_t offset, uint16_t val) {
@@ -292,6 +297,84 @@ int pci_enable_device(pci_device_t* dev) {
     cmd |= (1U << 1) | (1U << 2); // Memory Space + Bus Master
     pci_config_write16(dev, 0x04, cmd);
     return 0;
+}
+
+#define BAR_IS_IO 1U
+#define BAR_IS_64BIT 4U
+#define BAR_ADDRESS_MASK 0xFFFFFFF0U
+
+/* How much of the 32-bit window of each host was handed out, counted from its end. Firmware
+ * and the boot display use the start. */
+static uint64_t g_bar_used[BHARAT_MAX_PCI_HOSTS];
+
+static bool pci_host_of(const pci_device_t *dev, uint32_t *out) {
+    const system_discovery_t *disc = hal_get_system_discovery();
+    for (uint32_t i = 0; disc && i < disc->pci_host_count && i < BHARAT_MAX_PCI_HOSTS; i++) {
+        const pci_host_desc_t *host = &disc->pci_hosts[i];
+        if (host->segment == dev->segment && dev->bus >= host->bus_start &&
+            dev->bus <= host->bus_end) {
+            *out = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool pci_bar_is_unassigned(const pci_device_t *dev, uint32_t bar) {
+    if (dev->bar_size[bar] == 0U || (dev->bar_flags[bar] & BAR_IS_IO) != 0U) return false;
+    const bool wide = (dev->bar_flags[bar] & BAR_IS_64BIT) != 0U && bar < 5U;
+    return (dev->bar[bar] & BAR_ADDRESS_MASK) == 0U && (!wide || dev->bar[bar + 1U] == 0U);
+}
+
+int pci_assign_bars(pci_device_t *dev) {
+    if (!dev) return -1;
+    for (uint32_t bar = 0; bar < 6U; bar++) {
+        if (pci_bar_is_unassigned(dev, bar)) {
+            uint32_t index = 0;
+            if (!pci_host_of(dev, &index)) return -1;
+            const pci_host_desc_t *host = &hal_get_system_discovery()->pci_hosts[index];
+            const uint64_t size = dev->bar_size[bar];
+            const uint64_t end = host->mmio32_pci_base + host->mmio32_size;
+            if (g_bar_used[index] + size > host->mmio32_size / 2U) return -1;
+            const uint64_t address = (end - g_bar_used[index] - size) & ~(size - 1U);
+            if (address == 0U || address + size > 0x100000000ULL) return -1;
+            g_bar_used[index] = end - address;
+            pci_config_write32(dev, (uint16_t)(0x10U + bar * 4U), (uint32_t)address);
+            dev->bar[bar] = (uint32_t)address | dev->bar_flags[bar];
+        }
+        /* The next register is the upper half of this address */
+        if (dev->bar_size[bar] != 0U && (dev->bar_flags[bar] & BAR_IS_IO) == 0U &&
+            (dev->bar_flags[bar] & BAR_IS_64BIT) != 0U) bar++;
+    }
+    return 0;
+}
+
+static bool pci_window_translate(uint64_t bus, uint64_t size, uint64_t pci_base,
+                                 uint64_t cpu_base, uint64_t length, uint64_t *out) {
+    if (length < size || bus < pci_base || bus - pci_base > length - size) return false;
+    *out = cpu_base + (bus - pci_base);
+    return true;
+}
+
+bool pci_bar_address(const pci_device_t *dev, uint32_t bar, uint64_t *out_phys) {
+    if (!dev || !out_phys || bar >= 6U || dev->bar_size[bar] == 0U ||
+        (dev->bar_flags[bar] & BAR_IS_IO) != 0U || pci_bar_is_unassigned(dev, bar)) return false;
+    uint64_t bus = dev->bar[bar] & BAR_ADDRESS_MASK;
+    if ((dev->bar_flags[bar] & BAR_IS_64BIT) != 0U && bar < 5U)
+        bus |= (uint64_t)dev->bar[bar + 1U] << 32;
+    const uint64_t size = dev->bar_size[bar];
+    uint32_t index = 0;
+    if (pci_host_of(dev, &index)) {
+        const pci_host_desc_t *host = &hal_get_system_discovery()->pci_hosts[index];
+        if (host->mmio32_size != 0U || host->mmio64_size != 0U)
+            return pci_window_translate(bus, size, host->mmio32_pci_base, host->mmio32_base,
+                                        host->mmio32_size, out_phys) ||
+                   pci_window_translate(bus, size, host->mmio64_pci_base, host->mmio64_base,
+                                        host->mmio64_size, out_phys);
+    }
+    /* Without a description of the windows, as on x86, both sides use the same addresses */
+    *out_phys = bus;
+    return true;
 }
 
 int pci_enable_msi(pci_device_t* dev, int vectors, void* desc_array) {

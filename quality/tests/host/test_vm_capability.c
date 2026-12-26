@@ -733,6 +733,10 @@ int main(void) {
   assert((mock_region.prot & VM_PROT_WRITE) == 0U);
   assert(mock_pd_flags == (mock_region.prot | HAL_PT_FLAG_NOCACHE));
   assert(invoke(BH_VM_OP_UNMAP, &req) == K_OK);
+  backing.flags = CAP_MEMORY_FLAG_DEVICE;
+  assert(invoke(BH_VM_OP_MAP, &req) == K_OK);
+  assert(mock_pd_flags == (mock_region.prot | HAL_PT_FLAG_DEVICE));
+  assert(invoke(BH_VM_OP_UNMAP, &req) == K_OK);
   backing.flags = 0U;
   assert(invoke(BH_VM_OP_MAP, &req) == K_OK && mock_pd_flags == mock_region.prot);
   assert(invoke(BH_VM_OP_UNMAP, &req) == K_OK);

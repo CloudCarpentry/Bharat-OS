@@ -72,6 +72,13 @@ kstatus_t sched_remote_submit(uint32_t target, const sched_remote_cmd_t *cmd) {
   g_submitted++;
   return K_OK;
 }
+static const bh_thread_t *g_leaving;
+static uint32_t g_left_space;
+void sched_idle_leave_space(uint32_t core) {
+  /* While the thread still belongs to this CPU: its home may free the space right after */
+  assert(core == g_cpu && (!g_leaving || g_leaving->owner_cpu == core));
+  g_left_space++;
+}
 kstatus_t thread_destroy(bh_thread_t *t) {
   assert(t->home_core_id == g_cpu);
   g_destroyed++;
@@ -140,7 +147,11 @@ static void test_foreign_thread_goes_home(void) {
   assert(!list_empty(&g_cpu_locals[1].runqueue.retired_list));
 
   g_cmd_available = true;
+  g_left_space = 0U;
+  g_leaving = &slot->thread;
   sched_reap_terminated_threads();
+  g_leaving = NULL;
+  assert(g_left_space == 1U);
   assert(g_submitted == 1U && g_cmd.type == SCHED_REMOTE_REAP && g_cmd.target_cpu == 0U);
   assert(list_empty(&g_cpu_locals[1].runqueue.retired_list));
   assert(g_cpu_locals[1].runqueue.entities[0].in_use == 0U);

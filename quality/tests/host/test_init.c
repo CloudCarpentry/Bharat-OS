@@ -38,7 +38,10 @@ int bharat_bootstrap_launch(const char *name, uint32_t id, uint32_t discovery,
 #include <bharat/ipc/ipc.h>
 #include <bharat/uapi/capability/rights.h>
 #include <bharat/uapi/display/bharat_display_broker_v2_types.h>
+#include <bharat/vm/memory.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/init/bootstrap.h>
+#include <bharat/uapi/input/input_service.h>
 
 static int mock_lookup_status = NAMESVC_STATUS_OK;
 static bharat_ipc_endpoint_t mock_lookup_ep = 0x1234;
@@ -56,8 +59,16 @@ int namesvc_lookup(const char *name, bharat_service_id_t *out_id, bharat_ipc_end
 static int32_t mock_ipc_status = BHARAT_IPC_STATUS_OK;
 static int32_t mock_pm_resp_status = 0;
 static unsigned mock_spawns;
+static unsigned mock_input_devices;
 long bh_syscall(long sysno, long arg1, long arg2, long arg3, long arg4, long arg5, long arg6) {
-    (void)sysno; (void)arg2; (void)arg3; (void)arg4; (void)arg5; (void)arg6;
+    (void)arg2; (void)arg3; (void)arg4; (void)arg5; (void)arg6;
+    if (sysno == SYSCALL_CAPABILITY_INVOKE &&
+        ((const bharat_sys_cap_invoke_args_t *)(uintptr_t)arg1)->opcode ==
+            BH_BOOTSTRAP_OP_TAKE_INPUT_DEVICE) {
+        if (mock_input_devices == 0U) return -1;
+        --mock_input_devices;
+        return 0;
+    }
     if (arg1) {
         uint64_t *ptrs = (uint64_t *)(uintptr_t)arg1;
         if (ptrs[0] && ptrs[1] && ptrs[0] > 0x1000ULL && ptrs[1] > 0x1000ULL) {
@@ -87,6 +98,7 @@ int32_t bharat_ipc_call_ex(bharat_ipc_endpoint_t ep,
 }
 
 static unsigned mock_screens_sent;
+static unsigned mock_input_messages;
 static uint32_t mock_broker_result;
 void namesvc_client_set_endpoint(bharat_ipc_endpoint_t endpoint) { (void)endpoint; }
 int32_t bharat_ipc_endpoint_close(bharat_ipc_endpoint_t endpoint) { (void)endpoint; return 0; }
@@ -94,8 +106,14 @@ int32_t bharat_ipc_call_cap_ex(bharat_ipc_endpoint_t ep, const bharat_ipc_msg_he
                                const void *req_payload, uint64_t rights,
                                bharat_ipc_msg_header_t *rep_hdr, void *rep_payload,
                                uint32_t rep_payload_size, uint64_t timeout_ticks) {
-    assert(ep == mock_lookup_ep && req_payload && rep_hdr && timeout_ticks != UINT64_MAX);
-    assert(req_hdr->opcode == BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY);
+    assert(ep == mock_lookup_ep && rep_hdr && timeout_ticks != UINT64_MAX);
+    if (req_hdr->service_id == BHARAT_SERVICE_INPUTMGR_V1) {
+        assert(rep_payload_size == 0U);
+        ++mock_input_messages;
+        *rep_hdr = (bharat_ipc_msg_header_t){0};
+        return BHARAT_IPC_STATUS_OK;
+    }
+    assert(req_payload && req_hdr->opcode == BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY);
     assert(req_hdr->payload_size == sizeof(bharat_display_broker_v2_ProvideDisplayReq_t));
     assert(rights == (BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE));
     assert(rep_payload_size == sizeof(bharat_display_broker_v2_ProvideDisplayResp_t));
@@ -243,8 +261,8 @@ void test_desktop_needs_the_screen(void) {
     init_service_runtime_t sr = {0};
     for (size_t i = 0; i < g_init_manifest_count; ++i)
         if (g_init_manifest[i].id == INIT_SVC_DESKTOP) sr.desc = &g_init_manifest[i];
-    assert(sr.desc && sr.desc->policy == INIT_SERVICE_OPTIONAL && sr.desc->dep_count == 1 &&
-           sr.desc->deps[0] == INIT_SVC_DISPLAY_BROKER);
+    assert(sr.desc && sr.desc->policy == INIT_SERVICE_OPTIONAL && sr.desc->dep_count == 2 &&
+           sr.desc->deps[0] == INIT_SVC_DISPLAY_BROKER && sr.desc->deps[1] == INIT_SVC_INPUT);
     mock_lookup_status = NAMESVC_STATUS_OK;
     mock_lookup_ep = 0x1234;
     mock_pm_resp_status = 0;
@@ -258,9 +276,12 @@ void test_desktop_needs_the_screen(void) {
     mock_broker_result = 6;
     assert(sr.desc->start_fn(&sr) != 0);
     assert(mock_screens_sent == 1 && mock_spawns == 0);
+    assert(mock_input_messages == 0);
     mock_broker_result = 0;
+    mock_input_devices = 2; /* each one is a message with registers and one with memory */
     assert(sr.desc->start_fn(&sr) == 0);
-    assert(mock_screens_sent == 2 && mock_spawns == 1);
+    assert(mock_screens_sent == 2 && mock_input_messages == 4 && mock_spawns == 1);
+    assert(sr.desc->start_fn(&sr) == 0 && mock_spawns == 2); /* also without input devices */
     mock_startup = NULL;
 }
 

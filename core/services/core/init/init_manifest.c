@@ -12,6 +12,7 @@
 #include <bharat/runtime/runtime.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/display/bharat_display_broker_v2_types.h>
+#include <bharat/uapi/input/input_service.h>
 #include <bharat/vm/memory.h>
 #include <ipc_user.h>
 
@@ -144,7 +145,7 @@ static int spawn_service(void *ctx) {
 }
 
 
-#define DISPLAY_ANSWER_TICKS 1000U
+#define ANSWER_TICKS 1000U
 
 /* Passes the memory of the boot screen from the kernel to the display broker. After that the
  * kernel does not draw any more. */
@@ -175,7 +176,7 @@ static int give_screen_to_broker(uint32_t namesvc_cap) {
         given = bharat_ipc_call_cap_ex(broker, &header, &request,
                                        BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE,
                                        &answer_header, &answer, sizeof(answer),
-                                       DISPLAY_ANSWER_TICKS) == BHARAT_IPC_STATUS_OK &&
+                                       ANSWER_TICKS) == BHARAT_IPC_STATUS_OK &&
                 answer_header.status == BHARAT_IPC_STATUS_OK && answer.result == 0U;
         (void)bharat_ipc_endpoint_close(broker);
     }
@@ -185,11 +186,60 @@ static int give_screen_to_broker(uint32_t namesvc_cap) {
     return given ? 0 : -1;
 }
 
+static bool send_to_input(bharat_ipc_endpoint_t input, uint32_t opcode, const void *payload,
+                          uint32_t size, uint32_t cap) {
+    const bharat_ipc_msg_header_t header = {
+        .header_version = BHARAT_IPC_HEADER_VERSION_V1, .service_id = BHARAT_SERVICE_INPUTMGR_V1,
+        .interface_version = BH_INPUT_SERVICE_INTERFACE_VERSION, .opcode = opcode,
+        .payload_size = size, .capability_transfer = cap};
+    bharat_ipc_msg_header_t answer = {0};
+    return bharat_ipc_call_cap_ex(input, &header, payload,
+                                  BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE, &answer, NULL,
+                                  0U, ANSWER_TICKS) == BHARAT_IPC_STATUS_OK &&
+           answer.status == BHARAT_IPC_STATUS_OK;
+}
+
+/* Passes every input device from the kernel to the input service. init keeps its capabilities:
+ * closing them would end the mappings, and a device can write to its queue memory even after
+ * the service has ended, so that memory must never be used for anything else. */
+static void give_input_devices(uint32_t namesvc_cap) {
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    bharat_service_id_t service = 0;
+    bharat_ipc_endpoint_t input = BHARAT_CAP_INVALID_HANDLE;
+    uint32_t version = 0;
+    namesvc_client_set_endpoint(namesvc_cap);
+    if (!startup || namesvc_lookup(BH_INPUT_SERVICE_NAME, &service, &input, &version) !=
+                        NAMESVC_STATUS_OK) {
+        bharat_runtime_log("INIT: NO_INPUT_SERVICE\n");
+        return;
+    }
+    bool given = false;
+    bh_boot_input_device_t device = {0};
+    while (bh_shared_invoke((uint32_t)startup->bootstrap.bootstrap_cap,
+                            BH_BOOTSTRAP_OP_TAKE_INPUT_DEVICE, NULL, &device) == 0) {
+        const bh_input_service_provide_device_t request = {
+            .registers_length = device.registers_length, .dma_address = device.dma_address,
+            .common_offset = device.common_offset, .notify_offset = device.notify_offset,
+            .notify_multiplier = device.notify_multiplier, .config_offset = device.config_offset,
+            .dma_length = device.dma_length};
+        const bool accepted =
+            send_to_input(input, BH_INPUT_SERVICE_OP_PROVIDE_DEVICE, &request, sizeof(request),
+                          device.registers_cap) &&
+            send_to_input(input, BH_INPUT_SERVICE_OP_PROVIDE_QUEUE, NULL, 0U, device.dma_cap);
+        if (!accepted) bharat_runtime_log("INIT: INPUT_DEVICE_REFUSED\n");
+        given = given || accepted;
+    }
+    (void)bharat_ipc_endpoint_close(input);
+    bharat_runtime_log(given ? "INIT: INPUT_GIVEN_TO_SERVICE\n" : "INIT: NO_INPUT_DEVICE\n");
+}
+
 static int start_desktop(void *ctx) {
     const init_service_runtime_t *sr = ctx;
     if (!sr) return -1;
     const int status = give_screen_to_broker(sr->namesvc_cap);
-    return status == 0 ? spawn_service(ctx) : status;
+    if (status != 0) return status;
+    give_input_devices(sr->namesvc_cap); /* the desktop is useful to look at without them */
+    return spawn_service(ctx);
 }
 
 static int stub_rollback(void *ctx) {
@@ -216,7 +266,8 @@ static const init_service_id_t deps_telemetrymgr[] = { INIT_SVC_NAMESVC, INIT_SV
 static const init_service_id_t deps_storagemgr[] = { INIT_SVC_NAMESVC, INIT_SVC_DEVMGR };
 static const init_service_id_t deps_accelmgr[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_display_broker[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
-static const init_service_id_t deps_desktop[] = { INIT_SVC_DISPLAY_BROKER };
+static const init_service_id_t deps_input[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
+static const init_service_id_t deps_desktop[] = { INIT_SVC_DISPLAY_BROKER, INIT_SVC_INPUT };
 
 const init_service_desc_t g_init_manifest[] = {
     {
@@ -484,6 +535,27 @@ const init_service_desc_t g_init_manifest[] = {
         .executable_desc = { .executable_handle = 0x44420001ULL, .module_name = "services/display_broker" },
     },
     {
+        .id = INIT_SVC_INPUT,
+        .name = "input_service",
+        /* CORE: init waits for its events, and the desktop needs the service READY */
+        .boot_class = BOOT_CLASS_CORE,
+        .start_deadline_ms = 1000,
+        .ready_deadline_ms = 5000,
+        .start_fn = spawn_service,
+        .probe_fn = NULL,
+        .bootstrap_hint_fn = NULL,
+        .rollback_fn = stub_rollback,
+        .deps = deps_input,
+        .dep_count = 2,
+        .retry_limit = 0,
+        .policy = INIT_SERVICE_OPTIONAL,
+        .profile_mask = BHARAT_INIT_PROFILE_MOBILE | BHARAT_INIT_PROFILE_DESKTOP,
+        .board_mask = BHARAT_INIT_BOARD_ANY,
+        .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
+        .required_caps = BHARAT_INIT_CAP_NONE,
+        .executable_desc = { .executable_handle = 0x494E0001ULL, .module_name = "services/input_service" },
+    },
+    {
         .id = INIT_SVC_DESKTOP,
         .name = "desktop",
         /* CORE: init waits for its events, and the desktop needs the broker READY */
@@ -495,7 +567,7 @@ const init_service_desc_t g_init_manifest[] = {
         .bootstrap_hint_fn = NULL,
         .rollback_fn = stub_rollback,
         .deps = deps_desktop,
-        .dep_count = 1,
+        .dep_count = 2,
         .retry_limit = 0,
         .policy = INIT_SERVICE_OPTIONAL,
         .profile_mask = BHARAT_INIT_PROFILE_MOBILE | BHARAT_INIT_PROFILE_DESKTOP,

@@ -3,10 +3,14 @@
 
 #include <stdint.h>
 #include "capability.h"
+#include "mm/mem_account.h"
 
 /* Memory that a program allocated for itself. Its pages belong to the CAP_TYPE_MEMORY
  * capabilities that name them, and return to the allocator with the last one. Other
  * memory behind such a capability, for example a framebuffer, is never freed here. */
+
+/* Zeroed memory with one reference, which account pays for. length: whole pages. */
+kstatus_t bh_memory_object_alloc(mem_account_t *account, size_t length, uint64_t *out_base);
 
 /* Serves BH_MEMORY_OP_CREATE. request and result are user addresses. */
 kstatus_t bh_memory_object_create(capability_table_t *table, uintptr_t request,

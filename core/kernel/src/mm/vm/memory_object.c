@@ -10,8 +10,7 @@
 #include <bharat/uapi/system/memory.h>
 
 #if defined(BHARAT_PROFILE_MPU_ONLY) || defined(PROFILE_MPU_ONLY)
-/* Zeroed memory with one reference */
-static kstatus_t memory_object_alloc(mem_account_t *account, size_t length, uint64_t *out_base) {
+kstatus_t bh_memory_object_alloc(mem_account_t *account, size_t length, uint64_t *out_base) {
     uintptr_t base = 0U;
     kstatus_t status = mpu_user_window_alloc_shared(account, length, &base);
     if (status != K_OK) return status;
@@ -54,8 +53,7 @@ void bh_memory_object_release(uint64_t physical_base) {
     mem_account_put(account);
 }
 
-/* Zeroed memory with one reference */
-static kstatus_t memory_object_alloc(mem_account_t *account, size_t length, uint64_t *out_base) {
+kstatus_t bh_memory_object_alloc(mem_account_t *account, size_t length, uint64_t *out_base) {
     uint32_t order = 0U;
     while (((uint64_t)PAGE_SIZE << order) < length) order++;
     const size_t size = (size_t)PAGE_SIZE << order;
@@ -90,7 +88,7 @@ kstatus_t bh_memory_object_create(capability_table_t *table, uintptr_t request,
     if ((req.length & (PAGE_SIZE - 1U)) != 0U) return K_ERR_ALIGNMENT;
 
     uint64_t base = 0U;
-    kstatus_t status = memory_object_alloc(table->account, (size_t)req.length, &base);
+    kstatus_t status = bh_memory_object_alloc(table->account, (size_t)req.length, &base);
     if (status != K_OK) return status;
 
     bh_memory_result_t created = {0};

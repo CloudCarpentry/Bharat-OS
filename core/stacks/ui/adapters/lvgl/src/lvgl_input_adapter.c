@@ -1,122 +1,197 @@
 /* SPDX-License-Identifier: MIT */
+#include "bharat_lvgl.h"
 #include "lvgl.h"
-#include "bharat/uapi/input/input_event.h"
+#include <bharat/uapi/input/input_service.h>
 
-// Define a stub structure or use the actual API if the input manager is globally available.
-// The actual showcase application will populate events into these buffers or pump them directly.
-extern int bh_inputmgr_drain(bh_input_event_t *out_events, int max_events);
+/* Codes of Linux input events */
+enum {
+    KEY_ESCAPE = 1, KEY_BACKSPACE = 14, KEY_TAB = 15, KEY_RETURN = 28, KEY_LEFT_SHIFT = 42,
+    KEY_RIGHT_SHIFT = 54, KEY_SPACE = 57, KEY_KEYPAD_ENTER = 96, KEY_UP = 103, KEY_LEFT = 105,
+    KEY_RIGHT = 106, KEY_DOWN = 108, BUTTON_LEFT = 0x110, BUTTON_TOUCH = 0x14A
+};
 
-__attribute__((weak)) void bh_lvgl_input_observed(void) {}
+#define QUEUE_LENGTH 32U /* a power of two */
 
-static int32_t cursor_x = 0;
-static int32_t cursor_y = 0;
-static bool left_button_down = false;
-static uint32_t last_key = 0;
-static lv_indev_state_t last_key_state = LV_INDEV_STATE_RELEASED;
+/* LVGL reads one state at a time. A press and its release can come together, and both
+ * must be seen, so the states wait here. */
+typedef struct {
+    int32_t x, y; /* pointer */
+    uint32_t key; /* keyboard */
+    bool pressed;
+} state_t;
 
-static int32_t add_relative_axis(int32_t current, int32_t delta) {
-    int64_t value = (int64_t)current + delta;
-    if (value > INT32_MAX) return INT32_MAX;
-    if (value < INT32_MIN) return INT32_MIN;
-    return (int32_t)value;
+typedef struct {
+    state_t states[QUEUE_LENGTH];
+    uint32_t first, count;
+    state_t last; /* what LVGL saw last */
+} state_queue_t;
+
+static state_queue_t g_pointer, g_keyboard;
+static state_t g_position; /* the pointer after every event so far */
+static bool g_shift[2];
+static lv_obj_t *g_cursor;
+
+static void push(state_queue_t *queue, state_t state, bool replaces_last) {
+    if (queue->count != 0U && (replaces_last || queue->count == QUEUE_LENGTH)) {
+        queue->states[(queue->first + queue->count - 1U) % QUEUE_LENGTH] = state;
+        return;
+    }
+    queue->states[(queue->first + queue->count) % QUEUE_LENGTH] = state;
+    ++queue->count;
+}
+
+static bool pop(state_queue_t *queue) {
+    if (queue->count == 0U) return false;
+    queue->last = queue->states[queue->first];
+    queue->first = (queue->first + 1U) % QUEUE_LENGTH;
+    --queue->count;
+    return true;
+}
+
+static int32_t clamp_axis(int64_t value, int32_t size) {
+    return value < 0 ? 0 : value >= size ? size - 1 : (int32_t)value;
+}
+
+/* Movement between two changes of the button needs only its last position */
+static void move_to(int32_t x, int32_t y) {
+    const bool since_button = g_pointer.count != 0U &&
+        g_pointer.states[(g_pointer.first + g_pointer.count - 1U) % QUEUE_LENGTH].pressed ==
+            g_position.pressed &&
+        (g_pointer.count > 1U
+             ? g_pointer.states[(g_pointer.first + g_pointer.count - 2U) % QUEUE_LENGTH].pressed
+             : g_pointer.last.pressed) == g_position.pressed;
+    g_position.x = x;
+    g_position.y = y;
+    push(&g_pointer, g_position, since_button);
 }
 
 static uint32_t translate_key(uint16_t code) {
     switch (code) {
-        case 15: return LV_KEY_NEXT;   /* KEY_TAB */
-        case 28: return LV_KEY_ENTER;  /* KEY_ENTER */
-        case 103: return LV_KEY_UP;
-        case 105: return LV_KEY_LEFT;
-        case 106: return LV_KEY_RIGHT;
-        case 108: return LV_KEY_DOWN;
-        case 1: return LV_KEY_ESC;
-        default: return 0;
+    case KEY_TAB: return g_shift[0] || g_shift[1] ? LV_KEY_PREV : LV_KEY_NEXT;
+    case KEY_RETURN:
+    case KEY_KEYPAD_ENTER:
+    case KEY_SPACE: return LV_KEY_ENTER;
+    case KEY_ESCAPE:
+    case KEY_BACKSPACE: return LV_KEY_ESC;
+    case KEY_UP: return LV_KEY_UP;
+    case KEY_DOWN: return LV_KEY_DOWN;
+    case KEY_LEFT: return LV_KEY_LEFT;
+    case KEY_RIGHT: return LV_KEY_RIGHT;
+    default: return 0U;
     }
 }
 
-static void drain_input_events(void) {
-    bh_input_event_t events[16];
-    int count = bh_inputmgr_drain(events, 16);
-    bool observed = false;
-    if (count < 0 || count > 16) return;
-    for (int i = 0; i < count; i++) {
-        if (events[i].type == 2) {
-            if (events[i].code == 0) {
-                cursor_x = add_relative_axis(cursor_x, events[i].value);
-                observed = true;
-            } else if (events[i].code == 1) {
-                cursor_y = add_relative_axis(cursor_y, events[i].value);
-                observed = true;
-            }
-        } else if (events[i].type == 1) {
-            if (events[i].code == 272) {
-                left_button_down = (events[i].value != 0);
-                observed = true;
-            } else {
-                uint32_t key = translate_key(events[i].code);
-                if (key != 0) {
-                    last_key = key;
-                    last_key_state = events[i].value != 0 ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
-                    observed = true;
-                }
-            }
-        }
+static bool take_key(uint16_t code, int32_t value) {
+    if (code == BUTTON_LEFT || code == BUTTON_TOUCH) {
+        g_position.pressed = value != 0;
+        push(&g_pointer, g_position, false);
+        return true;
     }
+    if (code == KEY_LEFT_SHIFT || code == KEY_RIGHT_SHIFT) {
+        g_shift[code == KEY_RIGHT_SHIFT] = value != 0;
+        return true;
+    }
+    const uint32_t key = translate_key(code);
+    if (key == 0U) return false;
+    /* LVGL repeats a key that stays down by itself */
+    if (value != 2) push(&g_keyboard, (state_t){.key = key, .pressed = value != 0}, false);
+    return true;
+}
+
+static bool take_event(const bh_input_service_event_t *event, int32_t width, int32_t height) {
+    if (event->type == BH_INPUT_EVENT_KEY) return take_key(event->code, event->value);
+    if (event->code > BH_INPUT_AXIS_Y) return false;
+    const bool vertical = event->code == BH_INPUT_AXIS_Y;
+    const int32_t size = vertical ? height : width;
+    int64_t value = event->value;
+    if (event->type == BH_INPUT_EVENT_RELATIVE) {
+        value += vertical ? g_position.y : g_position.x;
+    } else if (event->type == BH_INPUT_EVENT_ABSOLUTE) {
+        value = value * (size - 1) / BH_INPUT_ABSOLUTE_MAX;
+    } else {
+        return false;
+    }
+    move_to(vertical ? g_position.x : clamp_axis(value, size),
+            vertical ? clamp_axis(value, size) : g_position.y);
+    return true;
+}
+
+static void read_input_service(void) {
+    bh_input_service_event_t events[BH_INPUT_SERVICE_MAX_EVENTS];
+    lv_display_t *display = lv_display_get_default();
+    if (display == NULL) return;
+    const int32_t width = lv_display_get_horizontal_resolution(display);
+    const int32_t height = lv_display_get_vertical_resolution(display);
+    bool observed = false;
+    const int count = bh_input_client_drain(events, (int)BH_INPUT_SERVICE_MAX_EVENTS);
+    for (int i = 0; i < count; ++i) observed |= take_event(&events[i], width, height);
     if (observed) bh_lvgl_input_observed();
 }
 
-// Read callback for LVGL Pointer (Mouse/Touch)
-static void bharat_lvgl_pointer_read_cb(lv_indev_t * indev, lv_indev_data_t * data) {
-    // In a full implementation, we pull from a lock-free ring buffer or rely on the main loop
-    // to feed state changes into this adapter.
+/* An arrow, as in every desktop: X is the outline and o the inside */
+static const char *const g_arrow[] = {
+    "X           ", "XX          ", "XoX         ", "XooX        ", "XoooX       ",
+    "XooooX      ", "XoooooX     ", "XooooooX    ", "XoooooooX   ", "XooooooooX  ",
+    "XoooooooooX ", "XooooooXXXXX", "XoooXooX    ", "XooX XooX   ", "XoX  XooX   ",
+    "XX    XooX  ", "X     XooX  ", "       XX   "};
+#define ARROW_WIDTH 12U
+#define ARROW_HEIGHT (sizeof(g_arrow) / sizeof(g_arrow[0]))
 
-    // Drain events from the input manager
-    drain_input_events();
-
-    // Clamp coordinates (using generic bounds for now)
-    lv_display_t * disp = lv_indev_get_display(indev);
-    if (disp) {
-        int32_t max_x = lv_display_get_horizontal_resolution(disp) - 1;
-        int32_t max_y = lv_display_get_vertical_resolution(disp) - 1;
-        if (cursor_x < 0) cursor_x = 0;
-        if (cursor_x > max_x) cursor_x = max_x;
-        if (cursor_y < 0) cursor_y = 0;
-        if (cursor_y > max_y) cursor_y = max_y;
+static void show_cursor(lv_indev_t *pointer) {
+    static uint32_t pixels[ARROW_HEIGHT * ARROW_WIDTH];
+    static const lv_image_dsc_t image = {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                   .w = ARROW_WIDTH, .h = ARROW_HEIGHT, .stride = ARROW_WIDTH * 4U},
+        .data_size = sizeof(pixels), .data = (const uint8_t *)pixels};
+    for (uint32_t y = 0; y < ARROW_HEIGHT; ++y) {
+        for (uint32_t x = 0; x < ARROW_WIDTH; ++x) {
+            const char part = g_arrow[y][x];
+            pixels[y * ARROW_WIDTH + x] = part == 'X' ? 0xFF000000U : part == 'o' ? 0xFFFFFFFFU : 0U;
+        }
     }
-
-    data->point.x = cursor_x;
-    data->point.y = cursor_y;
-    data->state = left_button_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    g_cursor = lv_image_create(lv_layer_sys());
+    if (g_cursor == NULL) return;
+    lv_image_set_src(g_cursor, &image);
+    lv_indev_set_cursor(pointer, g_cursor);
 }
 
-// Read callback for LVGL Keyboard
-static void bharat_lvgl_keyboard_read_cb(lv_indev_t * indev, lv_indev_data_t * data) {
-    (void)indev;
-    drain_input_events();
-    data->key = last_key;
-    data->state = last_key_state;
-    // Consume key
-    if(last_key_state == LV_INDEV_STATE_RELEASED) {
-        last_key = 0;
+static void read_pointer(lv_indev_t *pointer, lv_indev_data_t *data) {
+    if (g_pointer.count == 0U) read_input_service();
+    /* No pointer on the screen until somebody has moved one */
+    if (pop(&g_pointer) && g_cursor == NULL) show_cursor(pointer);
+    data->point.x = g_pointer.last.x;
+    data->point.y = g_pointer.last.y;
+    data->state = g_pointer.last.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    data->continue_reading = g_pointer.count != 0U;
+}
+
+static void read_keyboard(lv_indev_t *keyboard, lv_indev_data_t *data) {
+    (void)keyboard;
+    if (g_keyboard.count == 0U) read_input_service();
+    (void)pop(&g_keyboard);
+    data->key = g_keyboard.last.key;
+    data->state = g_keyboard.last.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    data->continue_reading = g_keyboard.count != 0U;
+}
+
+static lv_indev_t *create(lv_indev_type_t type, lv_indev_read_cb_t read) {
+    lv_indev_t *device = lv_indev_create();
+    if (device == NULL) return NULL;
+    lv_indev_set_type(device, type);
+    lv_indev_set_read_cb(device, read);
+    return device;
+}
+
+lv_indev_t *bharat_lvgl_pointer_create(void) {
+    lv_display_t *display = lv_display_get_default();
+    if (display != NULL) {
+        g_position.x = lv_display_get_horizontal_resolution(display) / 2;
+        g_position.y = lv_display_get_vertical_resolution(display) / 2;
+        g_pointer.last = g_position;
     }
+    return create(LV_INDEV_TYPE_POINTER, read_pointer);
 }
 
-// Global handle to inject key events from showcase app
-void bharat_lvgl_inject_key(uint32_t key, bool pressed) {
-    last_key = key;
-    last_key_state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
-}
-
-lv_indev_t * bharat_lvgl_pointer_create(void) {
-    lv_indev_t * indev = lv_indev_create();
-    lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
-    lv_indev_set_read_cb(indev, bharat_lvgl_pointer_read_cb);
-    return indev;
-}
-
-lv_indev_t * bharat_lvgl_keyboard_create(void) {
-    lv_indev_t * indev = lv_indev_create();
-    lv_indev_set_type(indev, LV_INDEV_TYPE_KEYPAD);
-    lv_indev_set_read_cb(indev, bharat_lvgl_keyboard_read_cb);
-    return indev;
+lv_indev_t *bharat_lvgl_keyboard_create(void) {
+    return create(LV_INDEV_TYPE_KEYPAD, read_keyboard);
 }

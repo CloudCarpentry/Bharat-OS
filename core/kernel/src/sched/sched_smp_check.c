@@ -2,6 +2,7 @@
 #include "sched_internal.h"
 #include "hal/hal_boot.h"
 #include "hal/hal_ipi.h"
+#include "hal/hal_memops.h"
 #include "console/console_core.h"
 #include "capability/cap_smp_check.h"
 #include "mm/tlb_smp_check.h"
@@ -19,7 +20,8 @@
 #endif
 #define SMP_CHECK_MAX_POLLS 100U
 
-static uint32_t g_ran_mask;  /* a thread ran, slept on the local tick and woke */
+static uint32_t g_ran_mask;  /* a thread ran, slept on the local tick and woke, and memory
+                              * is copied with the routine for this CPU, not bytewise */
 static uint32_t g_ping_mask; /* a HAL_IPI_NOP was handled */
 static uint32_t g_exit_mask; /* threads created here exited here and next door */
 static uint32_t g_move_mask; /* threads created here moved through every CPU */
@@ -243,7 +245,9 @@ void sched_smp_check_run(uint32_t core) {
   done[core] = true;
 
   sched_sleep(1U);
-  __atomic_fetch_or(&g_ran_mask, 1U << sched_current_core_or_panic(), __ATOMIC_RELEASE);
+  if (hal_memops_is_registered(sched_current_core_or_panic())) {
+    __atomic_fetch_or(&g_ran_mask, 1U << sched_current_core_or_panic(), __ATOMIC_RELEASE);
+  }
   if (core != 0U) {
     check_exit(core, online);
     check_move(core);

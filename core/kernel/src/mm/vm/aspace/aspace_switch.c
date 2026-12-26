@@ -59,6 +59,11 @@ void mm_switch_active_aspace(uint32_t core_id, address_space_t *prev_as, address
     }
 }
 
+bool mm_idle_may_stay_in(const address_space_t *aspace) {
+    /* Without page tables the regions of an MPU are closed at once: loading them is cheap */
+    return aspace && aspace->root_pt && aspace->state == ASPACE_STATE_ACTIVE;
+}
+
 void vm_debug_validate_active_tracking(void) {
     /* Only this CPU's entry: another CPU may be in the middle of a switch. */
     uint32_t cpu = hal_cpu_get_id();

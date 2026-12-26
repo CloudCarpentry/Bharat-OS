@@ -18,9 +18,13 @@ common:
     - "USER_INIT: VM_CLIENT_FAILED"
     - "SMP_STOP: FAILED_AT_LINE"
 
-# Every target whose desktop runs: init gave the screen away, and a program drew on it
+# Every target whose desktop runs: init gave the screen and the input
+# devices away, and a program drew
 desktop_shown: &desktop_shown
   - "INIT: SCREEN_GIVEN_TO_BROKER"
+  - "INPUT: POINTER_READY"
+  - "INPUT: KEYBOARD_READY"
+  - "INIT: INPUT_GIVEN_TO_SERVICE"
   - "[gui] display-ready"
   - "[gui] first-frame-presented"
   - "UI_NATIVE: HOME_VISIBLE"

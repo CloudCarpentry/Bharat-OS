@@ -104,6 +104,14 @@ int main(void) {
     mm_switch_active_aspace(CPU, &g_a, NULL);
     assert(g_regions == NULL && g_a.active_mask == 0);
 
+    /* An idle CPU stays only where tables are costly to load again, and not in a dying space */
+    g_b.state = ASPACE_STATE_ACTIVE;
+    assert(mm_idle_may_stay_in(&g_b));
+    g_b.state = ASPACE_STATE_DYING;
+    assert(!mm_idle_may_stay_in(&g_b));
+    g_a.state = ASPACE_STATE_ACTIVE;
+    assert(!mm_idle_may_stay_in(&g_a) && !mm_idle_may_stay_in(NULL));
+
     printf("aspace switch: ok\n");
     return 0;
 }

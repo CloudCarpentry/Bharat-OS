@@ -179,6 +179,8 @@ static bool sched_return_to_home(thread_slot_t *slot) {
     }
   }
 
+  sched_idle_leave_space(core);
+
   /* The entity is freed below, so its context goes back to the slot. */
   sched_entity_t *entity = sched_find_entity_by_thread(thread);
   if (entity) {

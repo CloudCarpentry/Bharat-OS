@@ -42,6 +42,11 @@ run:
   nographic: false
   serial:
   - stdio
+  extra_args:
+  - "-device"
+  - "virtio-keyboard-pci"
+  - "-device"
+  - "virtio-tablet-pci"
   boot_artifact: kernel/kernel.elf32
 debug:
   backend: gdb_remote

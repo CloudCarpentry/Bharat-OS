@@ -47,11 +47,19 @@ services:
     dependencies: [namesvc, process_manager]
     supported_runtime_models: [FULL]
 
+  # Owns the keyboard and the mouse that init gives it
+  input_service:
+    executable: input_service
+    module_id: input_service
+    boot_class: CORE
+    dependencies: [namesvc, process_manager]
+    supported_runtime_models: [FULL]
+
   gui_showcase:
     executable: gui_showcase
     module_id: desktop
     boot_class: CORE
-    dependencies: [display_broker]
+    dependencies: [display_broker, input_service]
     supported_runtime_models: [FULL]
 
   devmgr:

@@ -6,9 +6,9 @@ from pathlib import Path
 # Device profiles on which init starts vm_manager (core/services/core/init/init_manifest.c).
 VM_MANAGER_PROFILES = ("desktop", "mobile")
 
-# The programs that draw the screen. The build has them where these profiles get a boot
+# The programs of the desktop. The build has them where these profiles get a boot
 # screen (delivery/cmake/modules/BharatComponentPolicy.cmake).
-DESKTOP_SERVICES = ("display_broker", "gui_showcase")
+DESKTOP_SERVICES = ("display_broker", "input_service", "gui_showcase")
 DESKTOP_PROFILES = ("desktop", "mobile")
 
 

@@ -495,6 +495,7 @@ set(KERNEL_SRCS
     ${BHARAT_BOOT_ROOT}/discovery/smp_boot.c
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/boot_video.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/display_handoff.c>
+    $<$<BOOL:${BHARAT_BOOT_GUI}>:src/device/input_handoff.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/display_fallback.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/boot_gui.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/boot_display_bridge.c>

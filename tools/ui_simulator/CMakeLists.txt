@@ -66,6 +66,12 @@ target_link_libraries(bharat_ui_simulator PRIVATE simulated_ui)
 add_executable(test_shell_interaction "${REPO}/quality/tests/ui/test_shell_interaction.c")
 target_link_libraries(test_shell_interaction PRIVATE simulated_ui)
 
+# The input adapter of the real system. The simulator itself reads the window instead.
+add_executable(test_input_adapter "${REPO}/quality/tests/ui/test_input_adapter.c"
+    "${REPO}/core/stacks/ui/adapters/lvgl/src/lvgl_input_adapter.c")
+target_include_directories(test_input_adapter PRIVATE "${REPO}/core/stacks/ui/adapters/lvgl/include")
+target_link_libraries(test_input_adapter PRIVATE simulated_ui)
+
 if(MSVC)
     message(FATAL_ERROR "Use GCC or Clang. On Windows, MSYS2 and WSL both have them.")
 endif()
@@ -95,5 +101,6 @@ endif()
 
 enable_testing()
 add_test(NAME shell_interaction COMMAND test_shell_interaction)
+add_test(NAME input_adapter COMMAND test_input_adapter)
 add_test(NAME screens COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_screens.py"
     --simulator $<TARGET_FILE:bharat_ui_simulator> --output "${CMAKE_BINARY_DIR}/screens")

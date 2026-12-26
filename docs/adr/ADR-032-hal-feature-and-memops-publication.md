@@ -46,6 +46,13 @@ freeze, and unknown DMA coherency is treated as non-coherent. No userspace
 authority is conveyed by the CPU feature descriptor: the word "feature" is
 deliberately used instead of the security meaning of capability.
 
+## Amendment (2026-12-26): CPUs that start after the freeze
+
+Secondary CPUs start after the freeze, so none of them had a memory backend and all
+used the scalar fallback. A CPU may now register its own memory backend once after the
+freeze. Only that CPU ever reads the entry. A second registration, or one for another
+CPU, is still rejected, and the CPU feature records do not change after the freeze.
+
 ## Consequences
 
 Per-core selection supports heterogeneous CPUs without weakening the safe-on-

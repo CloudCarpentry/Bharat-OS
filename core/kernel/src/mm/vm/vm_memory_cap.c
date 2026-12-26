@@ -48,6 +48,7 @@ kstatus_t vm_memory_cap_map_page(capability_table_t *table, uint32_t cap_id,
     }
 
     if (cap_memory_is_uncached(&entry)) flags |= HAL_PT_FLAG_NOCACHE;
+    if (cap_memory_is_device(&entry)) flags |= HAL_PT_FLAG_DEVICE;
 
     cap_access_t access = {.end = vm_memory_cap_end_page, .object = space,
                            .address = va, .length = PAGE_SIZE};
