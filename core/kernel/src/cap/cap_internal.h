@@ -101,10 +101,18 @@ kstatus_t cap_remote_install(const capability_entry_t *source,
 /* Asks the owner of source for a child of it, which this CPU then owns. */
 kstatus_t cap_remote_fetch(const bh_cap_locator_t *source, const capability_table_t *dst,
                            cap_rights_mask_t rights, uint32_t *out_cap_id);
+/* The same for a copy with all rights that only the kernel uses, see cap_copies.c. */
+kstatus_t cap_remote_fetch_copy(const bh_cap_locator_t *source, const capability_table_t *dst,
+                                uint32_t *out_cap_id);
 /* Checks that a live entry may get a child on core, and records that it has one. */
 kstatus_t cap_share_with_core(capability_table_t *src, uint32_t cap_id, cap_rights_mask_t rights,
                               uint32_t core, capability_entry_t *out_source,
                               bh_cap_locator_t *out_parent);
+/* The same for a working copy, which needs no right to delegate and has all rights. */
+kstatus_t cap_copy_to_core(capability_table_t *src, uint32_t cap_id, uint32_t core,
+                           capability_entry_t *out_source, bh_cap_locator_t *out_parent);
+/* Whether this is the table in which this CPU keeps its working copies. */
+bool cap_table_has_copies(const capability_table_t *table);
 kstatus_t cap_remote_revoke(const bh_cap_locator_t *root);
 bool cap_remote_cpu_ready(uint32_t core);
 bool cap_type_can_cross_cores(cap_type_t type);

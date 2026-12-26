@@ -43,14 +43,17 @@ static const bh_syscall_meta_t native_syscall_table[] = {
 #include <personalities/native/native_syscall_table.inc>
 };
 
-/* The rest use the CSpace, the address space or a wait of the program, which belong to
- * its home CPU. Reading the clock writes to the program's memory: see user_range.c. */
+/* The rest change the CSpace or the address space of the program, or use capabilities of
+ * which other CPUs keep no copies. All that belongs to the home CPU. These calls reach the
+ * program's memory from here, see user_range.c, and its endpoints, see cap_copies.c. */
 static bool native_runs_on_any_cpu(uint32_t nr) {
     switch (nr) {
     case BH_SYS_NOP:
     case BH_SYS_SCHED_YIELD:
     case BH_SYS_SCHED_SLEEP:
     case BH_SYS_TIME_GET:
+    case BH_SYS_ENDPOINT_SEND:
+    case BH_SYS_ENDPOINT_RECEIVE:
         return true;
     default:
         return false;

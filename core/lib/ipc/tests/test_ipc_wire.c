@@ -91,8 +91,8 @@ long bh_syscall(long sysno, long arg1, long arg2, long arg3, long arg4, long arg
         g_create_count++;
         const bharat_sys_endpoint_create_args_t *args = (void *)(uintptr_t)arg1;
         if (!args->out_send_cap_ptr || !args->out_recv_cap_ptr) return BH_ERR_INVALID_ARGUMENT;
-        *(uint32_t *)(uintptr_t)args->out_send_cap_ptr = 2;
-        *(uint32_t *)(uintptr_t)args->out_recv_cap_ptr = 3;
+        *(uint32_t *)(uintptr_t)args->out_send_cap_ptr = 2U * g_create_count;
+        *(uint32_t *)(uintptr_t)args->out_recv_cap_ptr = 2U * g_create_count + 1U;
         return 0;
     }
     if (sysno == SYSCALL_ENDPOINT_SEND) {
@@ -158,6 +158,23 @@ static bharat_ipc_msg_header_t mk_hdr(uint64_t msg_id, uint32_t payload_size) {
     return hdr;
 }
 
+/* A call that fails closes the reply endpoint that is kept for its destination. */
+static void forget_reply_endpoint(uint32_t destination) {
+    bharat_ipc_msg_header_t request = mk_hdr(1, 0);
+    bharat_ipc_msg_header_t reply;
+    g_next_send_status = BH_ERR_TIMEOUT;
+    assert(bharat_ipc_call_ex(destination, &request, NULL, &reply, NULL, 0, 0) ==
+           BHARAT_IPC_STATUS_ERR_TIMEOUT);
+}
+
+/* Calls destination and answers with the message id reply_id. */
+static int32_t call_and_answer(uint32_t destination, uint64_t message_id, uint64_t reply_id) {
+    bharat_ipc_msg_header_t request = mk_hdr(message_id, 0);
+    bharat_ipc_msg_header_t reply = mk_hdr(reply_id, 0);
+    queue_rx(&reply, sizeof(reply));
+    return bharat_ipc_call_ex(destination, &request, NULL, &reply, NULL, 0, 0);
+}
+
 static void clear_state() {
     g_rx_head = 0;
     g_rx_tail = 0;
@@ -175,6 +192,35 @@ static void clear_state() {
     g_last_send_timeout = 0;
     g_last_recv_timeout = 0;
     memset(&g_last_sent, 0, sizeof(g_last_sent));
+}
+
+static void test_reply_endpoints(void) {
+    forget_reply_endpoint(1);
+    clear_state();
+    for (uint64_t id = 1; id <= 100U; ++id) {
+        assert(call_and_answer(5, id, id) == BHARAT_IPC_STATUS_OK);
+        assert(g_last_sent_reply_cap == 2U);
+    }
+    assert(g_create_count == 1 && g_close_count == 0);
+
+    /* Another service never gets the right to answer for this one */
+    assert(call_and_answer(6, 1, 1) == BHARAT_IPC_STATUS_OK && g_last_sent_reply_cap == 4U);
+    assert(g_create_count == 2);
+    uint32_t kept = sizeof(void *) == 8U ? 2U : 1U;
+    assert(g_close_count == 2U * (2U - kept));
+    assert(call_and_answer(7, 1, 1) == BHARAT_IPC_STATUS_OK && g_last_sent_reply_cap == 6U);
+    assert(g_create_count == 3 && g_close_count == 2U * (3U - kept));
+    assert(call_and_answer(7, 2, 2) == BHARAT_IPC_STATUS_OK && g_last_sent_reply_cap == 6U);
+    assert(g_create_count == 3);
+
+    /* What did not get its answer may still get one, so the endpoint goes */
+    uint32_t closed = g_close_count;
+    assert(call_and_answer(7, 3, 2) == BHARAT_IPC_STATUS_ERR_DECODE);
+    assert(g_close_count == closed + 2U);
+    assert(call_and_answer(7, 4, 4) == BHARAT_IPC_STATUS_OK && g_last_sent_reply_cap == 8U);
+    forget_reply_endpoint(7);
+    assert(g_close_count == closed + 4U);
+    assert(call_and_answer(7, 0, 9) == BHARAT_IPC_STATUS_OK && g_create_count == 5U);
 }
 
 int main(void) {
@@ -425,7 +471,7 @@ int main(void) {
     assert(output.message_id == 55);
     assert(output.capability_transfer == 88);
     assert(out_val == 0x55667788U);
-    assert(g_create_count == 1 && g_close_count == 2);
+    assert(g_create_count == 1 && g_close_count == 0);
 
     // Only on request may the receiver pass the capability on, and the request itself
     // stays out of the message.
@@ -458,6 +504,8 @@ int main(void) {
     st = bharat_ipc_recv_envelope_ex(1, &output, &out_val, sizeof(out_val), 0, &refused);
     assert(st == BHARAT_IPC_STATUS_ERR_DECODE);
     assert(g_close_count == 1 && refused.authority_cap == 0U);
+
+    test_reply_endpoints();
 
     printf("All IPC wire format tests passed!\n");
     return 0;

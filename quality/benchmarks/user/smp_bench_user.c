@@ -7,14 +7,15 @@
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/vm_manager/contract.h>
 #include <compute_check.h>
+#include <ipc_user.h>
 #include <stdbool.h>
 #include <stddef.h>
 
 /*
  * Benchmark builds only. Measures system calls and IPC of a program whose home CPU is the
- * one that init launched it on. "away" means that it computes on another CPU, so that
- * every system call that uses something of its home first takes it there. Reading the clock is a system call itself, so
- * operations are measured in batches.
+ * one that init launched it on. "away" means that it computes on another CPU: messages are
+ * sent and received there, but calls that use other capabilities first take it home.
+ * Reading the clock is a system call itself, so operations are measured in batches.
  */
 #define BATCHES 21U
 #define MAX_LINE 128U
@@ -32,6 +33,17 @@ static bool read_clock(void) {
 
 /* The home CPU refuses it, because there is no such capability. */
 static bool use_capability(void) { return bharat_syscall(BH_SYS_THREAD_DESTROY, 0, 0, 0, 0, 0, 0) != 0; }
+
+/* A message to itself: two calls that use a capability of the program */
+static bool pass_message(void) {
+    static uint32_t send_cap;
+    static uint32_t receive_cap;
+    uint32_t word = 1U;
+    uint32_t length = 0U;
+    if (send_cap == 0U && ipc_endpoint_create(&send_cap, &receive_cap) != 0) return false;
+    return ipc_endpoint_send(send_cap, &word, sizeof(word), 0U, 0U, 0U) == 0 &&
+           ipc_endpoint_receive(receive_cap, &word, sizeof(word), &length, 0U, NULL) == 0;
+}
 
 static bool compute(void) {
     static uint64_t first;
@@ -180,6 +192,7 @@ static int32_t run_quiet(void) {
     if (!measure("syscall.at_home", home, nop, 200U)) return 22;
     if (!measure("clock.at_home", home, read_clock, 200U)) return 31;
     if (!measure("capability_call.at_home", home, use_capability, 200U)) return 32;
+    if (!measure("message_to_itself.at_home", home, pass_message, 100U)) return 35;
     if (!measure("ipc_round_trip.at_home", home, ask, 20U)) return 23;
     if (!measure("ipc_with_capability.at_home", home, look_up, 20U)) return 24;
     if ((online & (1U << away)) != 0U) {
@@ -188,6 +201,7 @@ static int32_t run_quiet(void) {
         if (!measure("syscall.away", home, nop, 200U)) return 27;
         if (!measure("clock.away", home, read_clock, 200U)) return 33;
         if (!measure("capability_call.away", home, use_capability, 50U)) return 34;
+        if (!measure("message_to_itself.away", home, pass_message, 100U)) return 36;
         if (!measure("ipc_round_trip.away", home, ask, 20U)) return 28;
         if (!compute_on(home)) return 29;
     }

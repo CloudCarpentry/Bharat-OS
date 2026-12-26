@@ -105,6 +105,7 @@ int mk_dispatch_legacy_adapter(const bh_mk_wire_message_t *message) {
 // A stopped core neither handles messages nor answers.
 static bool g_core_stopped[MAX_CPUS];
 bool sched_cpu_is_silent(uint32_t cpu) { (void)cpu; return false; }
+kstatus_t sched_begin_kernel_work(void) { return K_OK; }
 
 // Mock console logging
 void console_log(int level, const char* fmt, ...) {

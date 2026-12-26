@@ -13,7 +13,7 @@ see_also:
 ---
 # SMP Performance Baseline
 
-What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from four calls, every system call still runs on the home CPU of its program.
+What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from six calls, every system call still runs on the home CPU of its program.
 
 ## What These Numbers Are
 
@@ -122,6 +122,20 @@ The first two now cost the same as at home. The third row did not change in the 
 
 Allocating a page got slower on x86_64, probably because it was cleared with vector instructions before. The emulator runs the string instruction that replaces them one word at a time, which a real processor does not. Hardware has not been measured.
 
+**Sending and receiving run on the current CPU, and a program keeps its reply endpoints.** Each CPU keeps checked copies of the endpoint capabilities that programs use there ([Working Copies](capabilities/distributed-capability-consistency.md)). A request no longer creates and closes an endpoint for its reply. Median of three boots, compared with the version before:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| IPC round trip, service on the same CPU | 151 to 118 | 216 to 192 | 275 to 228 |
+| IPC round trip, service on another CPU | 443 to 294 | 621 to 407 | 669 to 452 |
+| IPC round trip, service on the home CPU, program away | 2,487 to 214 | 3,250 to 310 | 3,735 to 326 |
+| The same with CPU 1 as the home | 2,886 to 296 | 3,753 to 402 | 4,507 to 414 |
+| Four clients of one service | 1,111 to 859 | 1,920 to 1,717 | 2,037 to 1,519 |
+| Message to itself, at home and away (new) | 9.3 and 11.7 | 13.9 and 20.0 | 18.2 and 22.2 |
+| Call with a capability that is not an endpoint, away from home | 479 to 504 | 626 to 633 | 697 to 714 |
+
+The last row did not change in the code. The first use of a capability on a CPU still asks the home CPU for the copy, which costs about as much as a fetch. The real-time images were not measured again.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
@@ -207,19 +221,20 @@ Linux 6.8 (Ubuntu 24.04, `mitigations=off`) and Bharat-OS on x86_64 with four CP
 | Operation | Linux | Bharat-OS |
 |---|---:|---:|
 | Simple system call | 0.7 µs | 1.6 µs |
-| Message there and back, same CPU (a pipe in Linux, IPC here) | 31 µs | 151 µs |
-| The same between two CPUs | 142 to 154 µs | 443 µs |
+| Message there and back, same CPU (a pipe in Linux, IPC here) | 31 µs | 118 µs |
+| The same between two CPUs | 142 to 154 µs | 294 µs, also 214 to 296 µs if the client is away from home |
 | Move a thread to another CPU and back | 205 µs | 439 µs |
-| System call that needs a capability, away from home | 0.7 µs, on any CPU | 479 µs |
+| Send and receive one message, away from home | not measured | 12 µs |
+| Other system call that needs a capability, away from home | 0.7 µs, on any CPU | 504 µs |
 | Emulator CPU time while the system is idle, of one host CPU | 0.3 % | 0.4 % (23.7 % before idle CPUs stopped their tick) |
 
 A pipe and IPC with capabilities do not do the same work, so that comparison is rough. The thread move is measured in a program on Linux and in the kernel here. An idle Linux system took about 7 interrupts per second in total. Before the change every CPU here took 1,000 timer ticks per second, also when it had nothing to do. See [What an Idle CPU Does](scheduler/idle-cpus.md).
 
 Stopping the tick made messages between CPUs slightly slower on RISC-V 32: a capability that is shared with another CPU costs 63 µs instead of 59, because the time now comes from the clock. On x86_64 the difference is within the noise of three boots.
 
-The largest gap that is left is the call away from home, which should not move the thread twice.
+The largest gap that is left is a message on the same CPU, which takes almost four times as long as a pipe. It took 8 system calls and now takes 5, with two thread switches: the client sends and receives, and the service receives, answers and closes the reply capability. One system call that sends and waits for the answer would save more.
 
-A message there and back takes about 8 system calls and two thread switches here, and the kernel runs about 27,000 instructions for it. The client creates an endpoint for the reply, sends, receives, and closes both ends again. Fewer system calls per message would help more than making each one shorter.
+Calls away from home that use other capabilities or the address space still move the thread twice. Programs make them rarely compared with messages.
 
 ```bash
 python3 tools/bench/run_linux_compare.py --kernel vmlinuz              # Linux
@@ -252,11 +267,12 @@ The trials are not part of the kernel. They ran one or two boots each, one chang
 | Interrupt from another CPU | Let the running thread keep its turn unless somebody else may have to run | Done |
 | Small allocations | **Local fast path**: a stock for each CPU | Done |
 | System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU | Done |
-| System calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |
+| Sending and receiving messages | **Local fast path**: checked copies of endpoint capabilities on each CPU, which a revoke removes before it returns | Done |
+| Other system calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |
 | Share, fetch and TLB flush between CPUs | Keep owner-directed messages | None |
 | Capability lookup, share on the same CPU, yield | Already local | None |
 
-A program that uses its capabilities or IPC often belongs on its home CPU, and a client and the service it calls often belong on the same one.
+A program that often uses capabilities other than endpoints belongs on its home CPU, and a client and the service it calls often belong on the same one.
 
 ## A Defect That the Benchmark Found
 

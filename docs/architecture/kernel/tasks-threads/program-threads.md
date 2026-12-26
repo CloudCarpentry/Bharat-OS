@@ -33,7 +33,7 @@ They use the operations from `BH_PROCESS_OP_START_THREAD` to `BH_PROCESS_OP_SET_
 
 ## Where the work is done
 
-All threads of a program have the same home CPU, the one that owns its address space and CSpace. They compute on any CPU. What they ask of the kernel is done at home, apart from the four calls listed in ADR-016.
+All threads of a program have the same home CPU, the one that owns its address space and CSpace. They compute on any CPU. What they ask of the kernel is done at home, apart from the calls listed in ADR-016, among them sending and receiving messages.
 
 - **Threads that compute gain from more CPUs.** Threads that mostly make system calls do not, because they take turns at home.
 - **Between two points where a call can wait, no other thread of the program acts in the kernel.** The kernel is not preempted. At each of those points any of them may close a capability, unmap memory or end the program.

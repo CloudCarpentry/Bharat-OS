@@ -87,6 +87,10 @@ static inline uint32_t bh_thread_use_kernel(bh_thread_state_t *state, uint32_t i
                                      &copy) != 0 || message != index) return 3;
             if (ipc_endpoint_close(endpoint.receive) != 0 ||
                 ipc_endpoint_close(endpoint.send) != 0) return 4;
+            /* This CPU may have used copies of them */
+            if (ipc_endpoint_send(endpoint.send, &message, sizeof(message), 0, 0, 0) == 0 ||
+                ipc_endpoint_receive(endpoint.receive, &message, sizeof(message), &length, 0,
+                                     &copy) == 0) return 10;
         }
         (void)__atomic_add_fetch(&state->calls, 1U, __ATOMIC_RELAXED);
         bh_thread_lock(state->process_cap, &state->lock);
