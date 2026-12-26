@@ -209,6 +209,8 @@ gui-experience:
   sources:
     - core/services/
     - core/stacks/ui/
+    - experience/shell/
+    - tools/ui_simulator/
     - core/kernel/src/display/
   contracts:
     - docs/adr/ADR-035-tiered-display-and-kernel-zero-bloat-policy.md
@@ -223,6 +225,9 @@ gui-experience:
     - host_test_framebuffer
     - host_test_boot_display_bridge
     - host_test_tiny_ui_stack
+    - host_test_shell_layout
+    - host_test_shell_model
+    - host_test_theme
     - host_test_input_layout
     - test_qemu_gui_smoke
   runtime_markers:

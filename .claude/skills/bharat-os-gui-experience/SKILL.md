@@ -42,6 +42,13 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    - Link `bharat_ui_images` or `bharat_ui_tokens`. `bharat_ui_images` does not exist in Tier 0 builds.
    - SVG files may use only the subset described in `tools/assets/README.md`.
 
+5. **One Shell**:
+   - `experience/shell/` is the only shell. The guest and the simulator (`tools/ui_simulator/`) compile the same files. Do not add a second one.
+   - Build screens from `core/stacks/ui/components/`, take colours from the active theme, and choose layouts by display size in `shell_layout.c`, never by product name.
+   - The shell shows only what its provider (`bh_shell_set_provider`) reports. Missing data is "Not available". Invented data belongs in `tools/ui_simulator/simulated_data.c` alone.
+   - Call `lv_strcmp`, not `strcmp`: the C library's `strcmp` pulls a second `memcpy` into guest programs and the link fails.
+   - A guest program may be at most 1 MiB. Check the size of `gui_showcase` after adding fonts or pictures.
+
 ## Canonical GUI Targets by Device Profile
 
 | Profile | Target YAML | Display Hardware | Primary Resolution |
@@ -67,13 +74,19 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    python3 -m unittest discover -s quality/tests/assets
    ```
 
-3. **Execute Automated GUI Smoke Matrix**:
+3. **Run the Shell on the Host**:
+   ```bash
+   ./nirmaan gui test
+   ```
+   When you change the look on purpose, look at the pictures in `build/ui_simulator/screens/` before you approve them, see `tools/ui_simulator/README.md`. A host picture is never evidence of a QEMU boot or scanout.
+
+4. **Execute Automated GUI Smoke Matrix**:
    Run graphical smoke testing across canonical desktop and mobile profiles:
    ```bash
    python3 tools/agents/verify.py --gui-smoke
    ```
 
-4. **Expected Visual Runtime Markers**:
+5. **Expected Visual Runtime Markers**:
    Under QEMU, visual boot must emit:
    - `SPLASH_VISIBLE` (Boot display daemon has drawn initial frame)
    - `BHARAT_GUI_DEMO:DISPLAY=REAL`, `BHARAT_GUI_DEMO:RENDER=PASS` and `BHARAT_GUI_DEMO:COMPLETE` on targets that require them in `quality/contracts/boot/headless_boot_contract.yaml`
