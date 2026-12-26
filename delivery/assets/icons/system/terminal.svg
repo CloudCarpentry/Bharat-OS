@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>Terminal</title>
+  <desc>A window with a command prompt</desc>
+  <path fill="#000000" fill-rule="evenodd" d="M5 3H19A3 3 0 0 1 22 6V18A3 3 0 0 1 19 21H5A3 3 0 0 1 2 18V6A3 3 0 0 1 5 3ZM5 5H19A1 1 0 0 1 20 6V18A1 1 0 0 1 19 19H5A1 1 0 0 1 4 18V6A1 1 0 0 1 5 5Z"/>
+  <path fill="#000000" d="M6.29 9.71L9.29 12.71A1 1 0 0 0 10.71 11.29L7.71 8.29A1 1 0 0 0 6.29 9.71ZM9.29 11.29L6.29 14.29A1 1 0 0 0 7.71 15.71L10.71 12.71A1 1 0 0 0 9.29 11.29Z"/>
+  <path fill="#000000" d="M13 16L17 16A1 1 0 0 0 17 14L13 14A1 1 0 0 0 13 16Z"/>
+</svg>

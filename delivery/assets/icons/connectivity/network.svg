@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>Network</title>
+  <desc>Three connected nodes</desc>
+  <path fill="#000000" fill-rule="evenodd" d="M9 5A3 3 0 1 1 15 5A3 3 0 1 1 9 5ZM11 5A1 1 0 1 1 13 5A1 1 0 1 1 11 5Z"/>
+  <path fill="#000000" fill-rule="evenodd" d="M2 19A3 3 0 1 1 8 19A3 3 0 1 1 2 19ZM4 19A1 1 0 1 1 6 19A1 1 0 1 1 4 19Z"/>
+  <path fill="#000000" fill-rule="evenodd" d="M16 19A3 3 0 1 1 22 19A3 3 0 1 1 16 19ZM18 19A1 1 0 1 1 20 19A1 1 0 1 1 18 19Z"/>
+  <path fill="#000000" d="M11 8L11 12A1 1 0 0 0 13 12L13 8A1 1 0 0 0 11 8Z"/>
+  <path fill="#000000" d="M6 16L6 12A1 1 0 0 0 4 12L4 16A1 1 0 0 0 6 16ZM5 13L19 13A1 1 0 0 0 19 11L5 11A1 1 0 0 0 5 13ZM18 12L18 16A1 1 0 0 0 20 16L20 12A1 1 0 0 0 18 12Z"/>
+</svg>
