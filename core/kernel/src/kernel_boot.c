@@ -441,6 +441,9 @@ extern void kernel_tester_app(void);
 extern void bharat_demo_app_legacy(void);
 
 extern int boot_video_map(const boot_info_t *boot);
+#if BHARAT_BOOT_GUI
+#include "device/input_handoff.h"
+#endif
 
 static bool runtime_try_boot_video(const boot_info_t *boot_in) {
     if (!boot_in) return false;
@@ -487,6 +490,7 @@ static void runtime_maybe_boot_gui(bool video_mapped) {
         KPRINT("  [UI] Initializing boot GUI...\n");
         if (boot_gui_run() == 0) {
             KPRINT("  [UI] Boot framebuffer active.\n");
+            bh_input_devices_find();
         } else {
             KPRINT("  [UI] Boot GUI not available, text mode only.\n");
         }

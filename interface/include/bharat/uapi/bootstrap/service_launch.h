@@ -71,6 +71,13 @@
  * BH_ERR_NOT_FOUND if there is no screen. The memory can be mapped and passed on. */
 #define BH_BOOTSTRAP_OP_TAKE_DISPLAY 34U
 #define BH_BOOT_DISPLAY_ABI_VERSION 1U
+/* Gives the next input device to the caller. Each one is given once until the next start.
+ * arg1 points to a bh_boot_input_device_t. Fails with BH_ERR_NOT_FOUND if no device is left.
+ *
+ * Whoever may write the registers can make the device write to any physical memory, unless an
+ * IOMMU limits the device. So pass registers_cap only to a driver that is trusted like that. */
+#define BH_BOOTSTRAP_OP_TAKE_INPUT_DEVICE 35U
+#define BH_BOOT_INPUT_ABI_VERSION 1U
 #define BH_WAIT_ABI_VERSION 1U
 #define BH_WAIT_FOREVER 0U
 #define BH_THREAD_ABI_VERSION 1U
@@ -89,6 +96,25 @@
 #define BH_BOOTSTRAP_EVENT_BOUND 1U
 #define BH_BOOTSTRAP_EVENT_READY 2U
 #define BH_BOOTSTRAP_EVENT_FAILED 3U
+
+/* A virtio input device. The offsets are in the registers, see "PCI Device Layout" in the
+ * virtio specification. */
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t registers_cap;
+    uint32_t dma_cap; /* zeroed memory for the queue of the device */
+    uint64_t registers_length;
+    uint64_t dma_address; /* where the device finds the memory of dma_cap */
+    uint32_t dma_length;
+    uint32_t common_offset;
+    uint32_t notify_offset;
+    uint32_t notify_multiplier;
+    uint32_t config_offset;
+    uint32_t reserved;
+} bh_boot_input_device_t;
+
+_Static_assert(sizeof(bh_boot_input_device_t) == 56, "boot input device ABI size");
 
 typedef struct {
     uint32_t version;

@@ -189,8 +189,10 @@ static bool vm_range_is_mapped(const address_space_t *aspace, uintptr_t base, si
 }
 
 static uint32_t region_page_flags(const vm_region_t *region) {
-    return (region->region_flags & VM_REGION_FLAG_UNCACHED) != 0U
-               ? region->prot | HAL_PT_FLAG_NOCACHE : region->prot;
+    uint32_t flags = region->prot;
+    if ((region->region_flags & VM_REGION_FLAG_UNCACHED) != 0U) flags |= HAL_PT_FLAG_NOCACHE;
+    if ((region->region_flags & VM_REGION_FLAG_DEVICE) != 0U) flags |= HAL_PT_FLAG_DEVICE;
+    return flags;
 }
 
 /* cap is pinned */
@@ -226,6 +228,7 @@ static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned
     if (reserved != K_OK) return (kstatus_t)reserved;
     if (read_only) region->region_flags |= VM_REGION_FLAG_READ_ONLY;
     if (cap_memory_is_uncached(memory)) region->region_flags |= VM_REGION_FLAG_UNCACHED;
+    if (cap_memory_is_device(memory)) region->region_flags |= VM_REGION_FLAG_DEVICE;
 
     cap_access_t access = {.end = vm_end_mapped_region, .object = aspace,
                            .address = req->address, .length = req->length};
