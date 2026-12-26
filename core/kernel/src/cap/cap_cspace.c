@@ -1,5 +1,6 @@
 #include "cap_internal.h"
 #include "capability/cap_access.h"
+#include "mm/mem_account.h"
 
 void __attribute__((weak)) bh_memory_object_acquire(uint64_t physical_base) {
     (void)physical_base;
@@ -62,6 +63,10 @@ static void cap_entries_init(capability_entry_t *entries, uint32_t count) {
     }
 }
 
+/* A block takes a page of the kernel allocator */
+#define CAP_BLOCK_COST 4096U
+_Static_assert(sizeof(capability_table_t) <= CAP_BLOCK_COST, "table cost");
+
 void cap_table_make_room(capability_table_t *table) {
     spin_lock(&table->lock);
     uint32_t slots = cap_table_slots(table);
@@ -74,8 +79,12 @@ void cap_table_make_room(capability_table_t *table) {
     if (block >= CAP_BLOCKS_PER_PROCESS) {
         return;
     }
+    if (mem_account_charge(table->account, CAP_BLOCK_COST) != K_OK) {
+        return;
+    }
     capability_entry_t *entries = kmalloc(BH_CAP_BLOCK_SLOTS * sizeof(*entries));
     if (entries == NULL) {
+        mem_account_uncharge(table->account, CAP_BLOCK_COST);
         return;
     }
     memset(entries, 0, BH_CAP_BLOCK_SLOTS * sizeof(*entries));
@@ -88,7 +97,10 @@ void cap_table_make_room(capability_table_t *table) {
         entries = NULL;
     }
     spin_unlock(&table->lock);
-    kfree(entries);
+    if (entries != NULL) {
+        kfree(entries);
+        mem_account_uncharge(table->account, CAP_BLOCK_COST);
+    }
 }
 
 capability_table_t* cap_table_create(void) {
@@ -165,6 +177,11 @@ int cap_table_init_for_process(bh_process_t* proc) {
         return -2;
     }
 
+    if (mem_account_charge(proc->account, CAP_BLOCK_COST) != K_OK) {
+        (void)cap_table_destroy(t);
+        return -2;
+    }
+    t->account = mem_account_get(proc->account);
     t->owner_pid = proc->process_id;
     proc->security_sandbox_ctx = t;
     return 0;
@@ -274,13 +291,18 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
         }
     }
 
+    mem_account_t *account = table->account;
+    const uint32_t blocks = (cap_table_slots(table) - BH_CAP_FIRST_SLOTS) / BH_CAP_BLOCK_SLOTS;
     for (uint32_t i = 0U; i < BH_CAP_MAX_BLOCKS; ++i) {
         kfree(table->blocks[i]);
         table->blocks[i] = NULL;
     }
+    table->account = NULL;
     if (!bootstrap_storage) {
         kfree(table);
     }
+    mem_account_uncharge(account, (size_t)(1U + blocks) * CAP_BLOCK_COST);
+    mem_account_put(account);
     return K_OK;
 }
 

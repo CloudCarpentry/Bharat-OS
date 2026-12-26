@@ -12,6 +12,7 @@
 #include "../../kernel/include/arch/arch_caps.h"
 #include "../../kernel/include/debug/mm_invariants.h"
 #include "../../kernel/include/mm/numa_policy.h"
+#include "../../kernel/include/mm/mem_account.h"
 #include "../../kernel/include/mm/prot_domain.h"
 #include "sched/sched.h"
 
@@ -45,6 +46,11 @@ int prot_domain_create(prot_domain_t **out) {
     return *out ? K_OK : K_ERR_NO_MEMORY;
 }
 void prot_domain_destroy(prot_domain_t *domain) { free(domain); }
+static kstatus_t g_domain_account_result = K_OK;
+kstatus_t prot_domain_set_account(prot_domain_t *domain, struct mem_account *account) {
+    (void)domain; (void)account;
+    return g_domain_account_result;
+}
 int prot_domain_unmap_region(prot_domain_t *domain, uintptr_t vaddr, size_t size) {
     (void)domain; (void)vaddr; (void)size;
     return K_OK;
@@ -354,6 +360,60 @@ TEST(aspace_destroy_gives_memory_back) {
     printf("Passed aspace_destroy_gives_memory_back\n");
 }
 
+/* The space, its regions and the pages that it owns are paid for as long as they exist */
+TEST(aspace_is_charged_to_its_account) {
+    printf("Running aspace_is_charged_to_its_account...\n");
+    mem_account_t *account = mem_account_create(sizeof(address_space_t) - 1U);
+    address_space_t *as = NULL;
+    vm_region_t *owned = NULL;
+    ASSERT_EQ(0, aspace_create(&as, 0));
+    ASSERT_EQ(K_ERR_QUOTA_EXCEEDED, aspace_set_account(as, account));
+    account->limit = 1U << 20;
+    g_domain_account_result = K_ERR_QUOTA_EXCEEDED;
+    ASSERT_EQ(K_ERR_QUOTA_EXCEEDED, aspace_set_account(as, account));
+    g_domain_account_result = K_OK;
+    ASSERT_EQ(0U, account->used);
+    ASSERT_EQ(K_OK, aspace_set_account(as, account));
+    ASSERT_EQ(K_ERR_BAD_STATE, aspace_set_account(as, account));
+    const size_t space = account->used;
+
+    ASSERT_EQ(0, aspace_region_reserve(as, 0x10000, 0x3000, VM_PROT_READ, 0, VM_INHERIT_NONE, &owned));
+    const size_t region = account->used - space;
+    assert(region >= sizeof(vm_region_t));
+    account->limit = account->used;
+    ASSERT_EQ(K_ERR_QUOTA_EXCEEDED, aspace_region_reserve(as, 0x20000, 0x1000, VM_PROT_READ, 0, VM_INHERIT_NONE, NULL));
+    account->limit = 1U << 20;
+    ASSERT_EQ(0, aspace_region_reserve(as, 0x20000, 0x1000, VM_PROT_READ, 0, VM_INHERIT_NONE, NULL));
+    ASSERT_EQ(0, aspace_region_detach(as, 0x20000));
+    ASSERT_EQ(space + region, account->used);
+    /* The loader charges the pages of an image. Two of these three were backed. */
+    owned->region_flags |= VM_REGION_FLAG_OWNS_PAGES;
+    ASSERT_EQ(K_OK, mem_account_charge(account, 2U * PAGE_SIZE));
+
+    /* A page fault above the limit ends the program and allocates nothing */
+    vm_object_t *obj = vm_object_create_anon(0x1000, 0);
+    aspace_region_attach(as, 0x1000, 0x1000, VM_PROT_READ, 0, VM_INHERIT_NONE, obj, 0, NULL);
+    vm_fault_event_t event = {.aspace = as, .fault_addr = 0x1000, .access = VM_FAULT_READ};
+    map_page_called = 0;
+    map_page_result = 0;
+    account->limit = account->used;
+    ASSERT_EQ(VM_FAULT_KILL, vm_handle_fault(&event));
+    ASSERT_EQ(0, map_page_called);
+    ASSERT_EQ(account->limit, account->used);
+    account->limit += PAGE_SIZE;
+    ASSERT_EQ(VM_FAULT_RESOLVED, vm_handle_fault(&event));
+    ASSERT_EQ(account->limit, account->used);
+
+    g_freed_count = 0;
+    ASSERT_EQ(0, aspace_destroy(as));
+    vm_object_release(obj);
+    ASSERT_EQ(2U, g_freed_count);
+    ASSERT_EQ(PAGE_SIZE, account->used);
+    ASSERT_EQ(1U, account->refs);
+    mem_account_put(account);
+    printf("Passed aspace_is_charged_to_its_account\n");
+}
+
 int main() {
     hal_pt_init();
 
@@ -368,6 +428,7 @@ int main() {
     fault_success_path();
     fault_backend_repair_failure();
     aspace_destroy_gives_memory_back();
+    aspace_is_charged_to_its_account();
 
     vm_object_test_reset_allocators();
 

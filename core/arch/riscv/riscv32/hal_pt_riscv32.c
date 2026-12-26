@@ -93,7 +93,7 @@ static const hal_translate_ops_t riscv32_translate_ops = {
 };
 
 static phys_addr_t riscv32_create_address_space(phys_addr_t kernel_root_table) {
-    phys_addr_t root = mm_alloc_page(NUMA_NODE_ANY);
+    phys_addr_t root = mm_alloc_pt_page();
     if (root == 0U) {
         return 0;
     }
@@ -142,7 +142,7 @@ static int riscv32_prepare_kernel_root(phys_addr_t root_pt) {
         if (root->entries[i] & RISCV32_PT_V) {
             continue;
         }
-        phys_addr_t table = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t table = mm_alloc_pt_page();
         if (table == 0U) {
             return -1;
         }
@@ -180,7 +180,7 @@ static void riscv32_pt_destroy_recursive(phys_addr_t table, int level) {
             }
         }
     }
-    mm_free_page(table);
+    mm_free_pt_page(table);
 }
 
 static void riscv32_destroy_address_space(phys_addr_t root_pt) {
@@ -203,7 +203,7 @@ static int riscv32_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t 
     uint32_t table_flags = RISCV32_PT_V;
 
     if ((l1_table->entries[vpn1] & RISCV32_PT_V) == 0) {
-        phys_addr_t new_l0 = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t new_l0 = mm_alloc_pt_page();
         if (!new_l0) return -2;
         pt_t* l0_ptr = (pt_t*)(uintptr_t)new_l0;
         for(int i=0; i<1024; i++) l0_ptr->entries[i] = 0;
@@ -212,7 +212,7 @@ static int riscv32_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t 
                 (RISCV32_PT_R | RISCV32_PT_W | RISCV32_PT_X)) != 0U) {
         uint32_t leaf = l1_table->entries[vpn1];
         phys_addr_t mega_base = (phys_addr_t)((leaf >> 10) << 12);
-        phys_addr_t new_l0 = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t new_l0 = mm_alloc_pt_page();
         if (!new_l0) return -2;
         pt_t *l0_ptr = (pt_t *)(uintptr_t)new_l0;
         uint32_t leaf_flags = leaf & 0x3FFU;
@@ -265,7 +265,7 @@ static int riscv32_unmap_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_
     l0_table->entries[vpn0] = 0;
 
     if (vpn1 < 512U && table_empty(l0_table)) {
-        mm_free_page((l1_table->entries[vpn1] >> 10) << 12);
+        mm_free_pt_page((l1_table->entries[vpn1] >> 10) << 12);
         l1_table->entries[vpn1] = 0;
     }
 
@@ -435,7 +435,7 @@ const hal_translate_ops_t* hal_translate_ops(void) {
 
 static phys_addr_t riscv32_mpa_make_table(uint32_t level) {
     (void)level;
-    return mm_alloc_page(NUMA_NODE_ANY);
+    return mm_alloc_pt_page();
 }
 
 static int riscv32_mpa_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t paddr, uint32_t flags) {

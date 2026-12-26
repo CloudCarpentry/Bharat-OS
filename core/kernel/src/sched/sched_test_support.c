@@ -45,6 +45,9 @@ void sched_test_reset(void) {
             void *stack = (void *)(uintptr_t)threads[i].thread.kernel_stack;
             threads[i].thread.kernel_stack = 0U; // Set to 0 BEFORE kfree
             kfree(stack);
+            mem_account_uncharge(threads[i].thread.stack_account, KERNEL_STACK_SIZE);
+            mem_account_put(threads[i].thread.stack_account);
+            threads[i].thread.stack_account = NULL;
           }
         }
       }
@@ -61,6 +64,8 @@ void sched_test_reset(void) {
             aspace_destroy(processes[i].process.addr_space);
             processes[i].process.addr_space = NULL;
           }
+          mem_account_put(processes[i].process.account);
+          processes[i].process.account = NULL;
         }
       }
     }

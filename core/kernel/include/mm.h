@@ -82,6 +82,17 @@ phys_addr_t pmm_alloc_pages_colored(int order, uint32_t preferred_numa_node,
                                     mm_color_config_t *color_config);
 void mm_free_page(phys_addr_t page);
 
+/* Pages for page tables. The page is not cleared. The kernel charges programs for their
+ * tables by comparing the count before and after a change, so all tables must be counted. */
+phys_addr_t mm_alloc_pt_page(void);
+void mm_free_pt_page(phys_addr_t page);
+void mm_count_pt_pages(int32_t change);
+/* Pages that this CPU has allocated for tables, less those that it has freed */
+int32_t mm_pt_page_count(void);
+
+/* All RAM that the page allocator manages */
+uint64_t mm_total_pages(void);
+
 typedef enum {
     BHARAT_DMA_COHERENT      = 1u << 0,
     BHARAT_DMA_UNCACHED      = 1u << 1,

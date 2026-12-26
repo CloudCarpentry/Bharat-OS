@@ -7,6 +7,7 @@
 #include "slab.h"
 #include "mm/physmap.h"
 #include "mm/vm_mapping.h"
+#include "mm/mem_account.h"
 #include "mm/mpu_user_window.h"
 #include "lib/base/string.h"
 #include "console/console_core.h"
@@ -124,12 +125,18 @@ static kstatus_t loader_back_range(loader_txn_t *txn, uintptr_t start, size_t si
 static kstatus_t loader_back_range(loader_txn_t *txn, uintptr_t start, size_t size, uint32_t prot) {
     for (size_t off = 0; off < size; off += PAGE_SIZE) {
         if (txn->page_count >= BH_LOADER_MAX_PAGES) return K_ERR_NO_RESOURCES;
+        kstatus_t status = mem_account_charge(txn->aspace->account, PAGE_SIZE);
+        if (status != K_OK) return status;
         void *page = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_ZERO);
-        if (!page) return K_ERR_NO_MEMORY;
-        kstatus_t status = prot_domain_map_region(txn->aspace->prot_domain, start + off,
+        if (!page) {
+            mem_account_uncharge(txn->aspace->account, PAGE_SIZE);
+            return K_ERR_NO_MEMORY;
+        }
+        status = prot_domain_map_region(txn->aspace->prot_domain, start + off,
                                                   (phys_addr_t)(uintptr_t)page, PAGE_SIZE, prot);
         if (status != K_OK) {
             pmm_free_page(page);
+            mem_account_uncharge(txn->aspace->account, PAGE_SIZE);
             return status;
         }
         txn->pages[txn->page_count++] =
@@ -157,6 +164,7 @@ static void loader_txn_rollback(loader_txn_t *txn) {
         }
         if (page->page) {
             pmm_free_page(page->page);
+            mem_account_uncharge(txn->aspace->account, PAGE_SIZE);
         }
     }
     for (uint32_t i = txn->region_count; i > 0; --i) {

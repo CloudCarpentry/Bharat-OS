@@ -14,6 +14,7 @@
 #include "mm/vm_mapping.h"
 #include "mm/vm_cap_dispatch.h"
 #include "mm/memory_object.h"
+#include "mm/mem_account.h"
 #include <bharat/uapi/system/vmm.h>
 #include <bharat/uapi/system/memory.h>
 #include "lib/base/string.h"
@@ -93,7 +94,13 @@ typedef struct {
     bh_user_image_t image;
     uint32_t priority;
     uint32_t cpu_limit;
+    size_t memory_limit;
 } program_spec_t;
+
+/* Nobody can give a program that it creates more than it may use itself. */
+static size_t memory_limit_of(const bh_process_t *process) {
+    return __atomic_load_n(&process->account->limit, __ATOMIC_RELAXED);
+}
 
 static void destroy_program(bh_process_t *child) {
     if (child->main_thread) (void)thread_destroy(child->main_thread);
@@ -103,7 +110,7 @@ static void destroy_program(bh_process_t *child) {
 /* Makes a program that does not run yet. This CPU becomes its home. */
 static kstatus_t create_program(const program_spec_t *spec, bh_process_t **out,
                                 bh_user_image_result_t *loaded) {
-    bh_process_t *child = process_create(spec->name);
+    bh_process_t *child = process_create_limited(spec->name, spec->memory_limit);
     if (!child) return K_ERR_NO_RESOURCES;
     kstatus_t status = bh_user_image_load(child, child->addr_space, &spec->image, loaded);
     if (status == K_OK) {
@@ -159,6 +166,7 @@ typedef struct {
     bool is_caller;         /* the program manages itself */
     bh_process_image_result_t info; /* QUERY */
     uint32_t launch_event_cap;      /* REAP */
+    bh_process_memory_t memory;     /* SET_MEMORY_LIMIT, QUERY_MEMORY */
 } process_op_t;
 
 /* Runs on the CPU that owns the program. */
@@ -187,6 +195,15 @@ static kstatus_t process_op_here(process_op_t *op) {
             .entry_point = thread->first_user_entry.entry_pc,
             .process_cap = op->cap,
             .reserved = child->owner_core_id};
+        return K_OK;
+    case BH_PROCESS_OP_SET_MEMORY_LIMIT:
+        __atomic_store_n(&child->account->limit, (size_t)op->memory.limit, __ATOMIC_RELAXED);
+        return K_OK;
+    case BH_PROCESS_OP_QUERY_MEMORY:
+        op->memory = (bh_process_memory_t){.version = BH_PROCESS_MEMORY_ABI_VERSION,
+            .struct_size = sizeof(op->memory),
+            .limit = __atomic_load_n(&child->account->limit, __ATOMIC_RELAXED),
+            .used = __atomic_load_n(&child->account->used, __ATOMIC_RELAXED)};
         return K_OK;
     case BH_PROCESS_OP_BIND_NAMESVC:
         if (!thread || thread->owner_state != THREAD_OWNER_NONE) return K_ERR_BAD_STATE;
@@ -241,7 +258,7 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
         /* Nobody may leave the CPUs that its own launcher chose. */
         if (caller->cpu_limit != 0U && ((uint32_t)arg0 & ~caller->cpu_limit) != 0U)
             return K_ERR_CAP_DENIED;
-    } else if (op.is_caller) {
+    } else if (op.is_caller && opcode != BH_PROCESS_OP_QUERY_MEMORY) {
         return K_ERR_CAP_OWNERSHIP;
     }
     kstatus_t status = K_OK;
@@ -252,6 +269,15 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
         if (status != K_OK) return status;
     }
 
+    if (opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT) {
+        bh_status_t copied = bh_copy_from_user(&op.memory, (const void *)arg0, sizeof(op.memory));
+        if (copied != BH_OK) return bh_status_to_kstatus(copied);
+        if (op.memory.version != BH_PROCESS_MEMORY_ABI_VERSION ||
+            op.memory.struct_size != sizeof(op.memory) || op.memory.used != 0U)
+            return K_ERR_INVALID_ARG;
+        if (op.memory.limit > memory_limit_of(caller)) return K_ERR_CAP_DENIED;
+    }
+
     uint32_t home = hal_cpu_get_id();
     status = go_to_cpu(cap->owner_core);
     if (status != K_OK) return status;
@@ -260,6 +286,8 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
 
     if (status == K_OK && opcode == BH_PROCESS_OP_QUERY)
         return bh_status_to_kstatus(bh_copy_to_user((void *)arg1, &op.info, sizeof(op.info)));
+    if (status == K_OK && opcode == BH_PROCESS_OP_QUERY_MEMORY)
+        return bh_status_to_kstatus(bh_copy_to_user((void *)arg1, &op.memory, sizeof(op.memory)));
     if (status == K_OK && op.launch_event_cap != 0U)
         (void)close_capability(table, op.launch_event_cap);
     return status;
@@ -337,7 +365,8 @@ static kstatus_t create_image(bh_process_t *parent, uintptr_t opcode, uintptr_t 
 
     capability_table_t *table = parent->security_sandbox_ctx;
     program_spec_t spec = {.name = req.name, .image = {.bytes = bytes, .size = req.image_size},
-                           .priority = req.priority, .cpu_limit = parent->cpu_limit};
+                           .priority = req.priority, .cpu_limit = parent->cpu_limit,
+                           .memory_limit = memory_limit_of(parent)};
     bh_process_t *child = NULL;
     bh_process_image_result_t result = {0};
     uint32_t home = hal_cpu_get_id();
@@ -447,7 +476,8 @@ static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *a
                  .image = {.bytes = physmap_phys_to_virt(module->phys_start),
                            .size = module->size, .image_id = req.service_id,
                            .flags = req.delegate_launch ? BH_USER_IMAGE_BOOTSTRAP_AUTHORITY : 0},
-                 .priority = BH_PROCESS_PRIORITY_SYSTEM, .cpu_limit = parent->cpu_limit},
+                 .priority = BH_PROCESS_PRIORITY_SYSTEM, .cpu_limit = parent->cpu_limit,
+                 .memory_limit = memory_limit_of(parent)},
         .launcher = table,
         .service_id = req.service_id,
         .delegate_launch = req.delegate_launch != 0U,
@@ -558,6 +588,7 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         return vm_space_cap_invoke(cap_id, opcode, arg0, arg1);
     if (dispatch_cap.type == CAP_TYPE_PROCESS &&
         ((opcode >= BH_PROCESS_OP_START && opcode <= BH_PROCESS_OP_TERMINATE) ||
+         opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT || opcode == BH_PROCESS_OP_QUERY_MEMORY ||
          opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {
         return invoke_process(parent, &dispatch_cap, (uint32_t)cap_id, opcode, arg0, arg1);
     }

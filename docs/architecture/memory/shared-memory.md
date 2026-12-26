@@ -8,6 +8,7 @@ tags:
   - architecture
   - memory
 see_also:
+  - memory-limits.md
   - vm-authority-path.md
   - ../kernel/capabilities/cspace.md
 ---
@@ -55,13 +56,13 @@ After a mapping is removed, the CPUs that still have it loaded must drop it:
 An MPU does not translate addresses, which leads to these limits:
 
 - The memory has one address, the same in every program. `BH_VM_OP_PROCESS_MAP` returns it, so always use the address that `bh_shared_map()` gives.
-- It comes from the RAM for programs (1 MiB in total), in blocks of 64, 128 or 256 KiB. A program that creates much memory leaves less for the others, because no limit per program exists yet.
+- It comes from the RAM for programs (1 MiB in total), in blocks of 64, 128 or 256 KiB. A program that creates much memory leaves less for the others, up to its own limit (at most half of this RAM).
 - Each mapping takes a protection region of the CPU. There are few of them, usually 16, and the kernel and the image and stack of the program need some.
 - On RISC-V the length of a mapping must be a power of two, and its offset a multiple of that.
 
 ## Not done
 
-- No limit on how much memory one program may create, on any memory model. One object has at most 256 KiB.
+- One object has at most 256 KiB. How much memory a program may create in total is limited, see [memory-limits.md](memory-limits.md).
 - No names: a program can only get the memory from another program that sends it.
 - No way to wait for a change in the memory, other than a message.
 - Linux and Android programs cannot use it yet (`shm_open`, `memfd`, `ashmem`).

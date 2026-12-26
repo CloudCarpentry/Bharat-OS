@@ -11,5 +11,7 @@
 #define BH_RT_TASK_ROLE_COMPUTE 3U
 /* Uses memory that the supervisor shares with it, see shared_memory_check.h. */
 #define BH_RT_TASK_ROLE_SHARE 4U
+/* Takes all the memory that it can get, see memory_limit_check.h. */
+#define BH_RT_TASK_ROLE_GREEDY 5U
 
 #endif

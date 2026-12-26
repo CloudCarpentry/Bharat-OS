@@ -182,6 +182,7 @@ class TestBootLogParser(unittest.TestCase):
             "USER_INIT: OWN_SPACE_OK",
             "USER_INIT: LENT_SPACE_ENDED_OK",
             "USER_INIT: SHARED_MEMORY_OK",
+            "USER_INIT: MEMORY_LIMIT_OK",
             "SKIP: Something else",
             "Some clean line",
         ]

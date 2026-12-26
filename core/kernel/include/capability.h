@@ -293,6 +293,7 @@ typedef struct __attribute__((aligned(64))) capability_table {
     uint16_t owner_core;
     uint16_t registry_slot;
     uint64_t owner_pid;
+    struct mem_account *account; /* pays for the table and for what its owner allocates */
     uint32_t numa_node;
 } capability_table_t;
 

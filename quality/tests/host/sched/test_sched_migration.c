@@ -85,6 +85,11 @@ static int cleanup_step(void) {
   g_cleanups++;
   return K_OK;
 }
+size_t mem_account_default_limit(void) { return 1U << 20; }
+kstatus_t aspace_set_account(address_space_t *as, struct mem_account *account) {
+    (void)as; (void)account;
+    return K_OK;
+}
 int aspace_destroy(address_space_t *as) { (void)as; return cleanup_step(); }
 kstatus_t cap_access_end_object(const void *object) { (void)object; return K_OK; }
 void mm_switch_active_aspace(uint32_t cpu, address_space_t *prev, address_space_t *next) {

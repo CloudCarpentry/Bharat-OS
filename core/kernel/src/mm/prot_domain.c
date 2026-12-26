@@ -10,6 +10,8 @@
 #include "hal/hal_mpa.h"
 #include "console/console_core.h"
 #include "kernel/status.h"
+#include "mm.h"
+#include "mm/mem_account.h"
 #include "atomic.h"
 #include "arch/cpu_relax.h"
 #include "hal/hal_ipi.h"
@@ -611,13 +613,43 @@ int prot_domain_create(prot_domain_t** out_domain) {
     if (!active_backend || !active_backend->create) {
         return K_ERR_UNSUPPORTED;
     }
-    return active_backend->create(out_domain);
+    const int32_t before = mm_pt_page_count();
+    int ret = active_backend->create(out_domain);
+    if (ret == K_OK && *out_domain) {
+        (*out_domain)->account = NULL;
+        (*out_domain)->table_pages = (uint32_t)(mm_pt_page_count() - before);
+    }
+    return ret;
+}
+
+kstatus_t prot_domain_set_account(prot_domain_t* domain, mem_account_t* account) {
+    if (!domain || domain->account) return K_ERR_BAD_STATE;
+    kstatus_t status = mem_account_charge(account, (size_t)domain->table_pages * PAGE_SIZE);
+    if (status == K_OK) domain->account = account;
+    return status;
 }
 
 void prot_domain_destroy(prot_domain_t* domain) {
     if (domain && domain->ops && domain->ops->destroy) {
+        mem_account_t *account = domain->account;
+        const size_t tables = (size_t)domain->table_pages * PAGE_SIZE;
         domain->ops->destroy(domain);
+        mem_account_uncharge(account, tables);
     }
+}
+
+/* The most page tables that mapping this size can need: a page of the smallest table maps
+ * at least 1 MiB, every level can need one more at each end, and three levels get tables. */
+static uint32_t tables_for(const prot_domain_t *domain, size_t size) {
+    if (domain->mode != PROT_MODE_MMU_FULL && domain->mode != PROT_MODE_MMU_LITE) return 0U;
+    return 2U * (uint32_t)(size >> 20) + 6U;
+}
+
+/* What the call since `before` added to or took from the tables of the domain */
+static int32_t tables_settle(prot_domain_t *domain, int32_t before) {
+    const int32_t change = mm_pt_page_count() - before;
+    domain->table_pages += (uint32_t)change;
+    return change;
 }
 
 int prot_domain_activate(prot_domain_t* domain) {
@@ -637,12 +669,24 @@ int prot_domain_deactivate(prot_domain_t* domain) {
 
 int prot_domain_map_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t paddr, size_t size, uint32_t flags) {
     if (!domain || !domain->ops || !domain->ops->map_region) return K_ERR_UNSUPPORTED;
-    return domain->ops->map_region(domain, vaddr, paddr, size, flags);
+    /* Paid in advance, because a new mapping cannot be taken back without a TLB flush */
+    const size_t reserved = (size_t)tables_for(domain, size) * PAGE_SIZE;
+    kstatus_t status = mem_account_charge(domain->account, reserved);
+    if (status != K_OK) return status;
+    const int32_t before = mm_pt_page_count();
+    int ret = domain->ops->map_region(domain, vaddr, paddr, size, flags);
+    const int32_t change = tables_settle(domain, before);
+    mem_account_uncharge(domain->account, reserved - (size_t)((intptr_t)change * (intptr_t)PAGE_SIZE));
+    return ret;
 }
 
 int prot_domain_unmap_region(prot_domain_t* domain, uintptr_t vaddr, size_t size) {
     if (!domain || !domain->ops || !domain->ops->unmap_region) return K_ERR_UNSUPPORTED;
-    return domain->ops->unmap_region(domain, vaddr, size);
+    const int32_t before = mm_pt_page_count();
+    int ret = domain->ops->unmap_region(domain, vaddr, size);
+    const int32_t change = tables_settle(domain, before);
+    mem_account_uncharge(domain->account, (size_t)((intptr_t)-change * (intptr_t)PAGE_SIZE));
+    return ret;
 }
 
 int prot_domain_protect_region(prot_domain_t* domain, uintptr_t vaddr, size_t size, uint32_t flags) {

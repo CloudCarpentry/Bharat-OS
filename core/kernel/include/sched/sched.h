@@ -506,6 +506,7 @@ struct bh_thread {
 
     // Kernel Stack
     virt_addr_t kernel_stack;
+    struct mem_account *stack_account; /* pays for the kernel stack; NULL for kernel threads */
 
     arch_user_entry_t first_user_entry;
     uint8_t first_user_entry_valid;
@@ -598,6 +599,7 @@ struct bh_process {
     bh_thread_t* main_thread;
     uint32_t launch_event_cap; /* launcher's send handle that the process's own is derived from */
     uint32_t cpu_limit; /* CPUs that its launcher left to it and its children; 0 is all */
+    struct mem_account *account; /* its memory and the most it may use */
     uint32_t priority_limit; /* highest priority that it may choose for itself */
 
     // Ownership and lookup metadata
@@ -633,7 +635,9 @@ int sched_cpu_online(uint32_t cpu_id);
 int sched_system_enable(void);
 
 // Create process and main thread
+/* process_create() gives it the default memory limit, or the given one if that is lower. */
 bh_process_t* process_create(const char* name);
+bh_process_t* process_create_limited(const char* name, size_t memory_limit);
 /* Ends a process without threads, for good once this returns K_OK. If another CPU has not
  * confirmed yet that it stopped using something of it, the process keeps its slot and
  * memory, and sched_finish_ended_processes() tries again. */

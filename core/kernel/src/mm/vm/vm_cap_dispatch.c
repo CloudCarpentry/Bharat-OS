@@ -295,6 +295,11 @@ static kstatus_t vm_space_create_for(capability_table_t *table, const bh_vm_requ
     int status = aspace_create(&aspace, 0U);
     if (status != K_OK) return (kstatus_t)status;
     aspace->timing_class = req->timing_class;
+    status = aspace_set_account(aspace, table->account);
+    if (status != K_OK) {
+        (void)aspace_destroy(aspace);
+        return (kstatus_t)status;
+    }
 
     bh_vm_result_t result = {0};
     if (cap_table_grant(table, CAP_TYPE_VM_SPACE, (uint64_t)(uintptr_t)aspace,

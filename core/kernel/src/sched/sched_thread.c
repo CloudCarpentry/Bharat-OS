@@ -55,6 +55,8 @@ static kstatus_t process_finish(process_slot_t *slot) {
     if (status != K_OK) return status;
     slot->process.security_sandbox_ctx = NULL;
   }
+  mem_account_put(slot->process.account);
+  slot->process.account = NULL;
 
   sched_rq_t *rq = sched_local_rq();
   slot->in_use = 0U;
@@ -166,6 +168,9 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
     void *stack_ptr = (void*)(uintptr_t)thread->kernel_stack;
     thread->kernel_stack = 0U; // Clear first to prevent double-free if re-entered
     kfree(stack_ptr);
+    mem_account_uncharge(thread->stack_account, KERNEL_STACK_SIZE);
+    mem_account_put(thread->stack_account);
+    thread->stack_account = NULL;
   }
 
   // Final slot reclamation

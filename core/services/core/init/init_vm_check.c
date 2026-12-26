@@ -8,7 +8,7 @@
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/system/memory.h>
 #include <bharat/vm/client.h>
-#include <shared_memory_check.h>
+#include <memory_limit_check.h>
 #include <ipc_user.h>
 
 /* Inside the user range of every build with address translation */
@@ -19,7 +19,7 @@
  * behind */
 #define END_ROUNDS 40U
 #define END_TICKS 5000U
-#define SHARE_ROUNDS 8U
+#define MEMORY_ROUNDS 8U
 
 #define EXPECT(step, condition)                                                        \
     do {                                                                               \
@@ -256,32 +256,33 @@ static const char *end_one_program(uint32_t namesvc_cap, uint32_t mode, uint32_t
 }
 
 static void log_step(int32_t step) {
-    char text[] = "USER_INIT: SHARED_MEMORY_FAILED step 000\n";
+    char text[] = "USER_INIT: MEMORY_FAILED step 000\n";
     char *digits = &text[sizeof(text) - 5U];
     for (uint32_t i = 3U; i > 0U; --i, step /= 10) digits[i - 1U] = (char)('0' + step % 10);
     bharat_runtime_log(text);
 }
 
 /* Returns the step that failed, or NULL */
-static const char *share_once(uint32_t namesvc_cap, uint32_t cpu) {
+static const char *check_memory_once(uint32_t namesvc_cap, uint32_t mode, uint32_t cpu,
+                                     int32_t (*run_parent)(const bh_share_parent_t *)) {
     const bharat_user_startup_t *startup = bharat_runtime_get_startup();
     bh_bootstrap_launch_result_t program = {0};
     bh_bootstrap_service_event_t event = {0};
     uint32_t tick = 0;
 
     EXPECT("SHARE_LAUNCH", bharat_bootstrap_launch(BH_VM_TEST_CLIENT_MODULE,
-                                                   BH_VM_TEST_CLIENT_SHARE, namesvc_cap, 0U,
+                                                   mode, namesvc_cap, 0U,
                                                    BH_BOOTSTRAP_ON_CPU(cpu), &program) == 0);
     const bh_share_parent_t parent = {
         .self_process_cap = (uint32_t)startup->bootstrap.self_process_cap,
         .process_cap = program.process_cap, .event_cap = program.event_receive_cap,
         .send_cap = program.service_send_cap, .online = startup->bootstrap.online_core_mask,
         .child_home = cpu};
-    const int32_t step = bh_share_run_parent(&parent);
+    const int32_t step = run_parent(&parent);
     if (step != 0) {
         log_step(step);
         if (bharat_bootstrap_poll(program.event_receive_cap, &event) == 0) log_step(event.status);
-        return "SHARE";
+        return "MEMORY";
     }
     EXPECT("SHARE_CLOSE", ipc_endpoint_close(program.service_send_cap) == 0);
     while (invoke_process(program.process_cap, BH_PROCESS_OP_REAP, 0U, NULL) != 0) {
@@ -292,12 +293,23 @@ static const char *share_once(uint32_t namesvc_cap, uint32_t cpu) {
     return NULL;
 }
 
+static const char *check_memory(uint32_t namesvc_cap, uint32_t mode,
+                                int32_t (*run_parent)(const bh_share_parent_t *)) {
+    const uint64_t online = bharat_runtime_get_startup()->bootstrap.online_core_mask;
+    const char *failed = NULL;
+    for (uint32_t round = 0; round < MEMORY_ROUNDS && !failed; ++round)
+        failed = check_memory_once(namesvc_cap, mode, nth_cpu(online, round), run_parent);
+    return failed;
+}
+
 void init_check_shared_memory(uint32_t namesvc_cap) {
-    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
-    const char *failed = startup ? NULL : "SHARE_STARTUP";
-    for (uint32_t round = 0; round < SHARE_ROUNDS && !failed; ++round)
-        failed = share_once(namesvc_cap, nth_cpu(startup->bootstrap.online_core_mask, round));
-    report(failed, "USER_INIT: SHARED_MEMORY_OK\n");
+    report(check_memory(namesvc_cap, BH_VM_TEST_CLIENT_SHARE, bh_share_run_parent),
+           "USER_INIT: SHARED_MEMORY_OK\n");
+}
+
+void init_check_memory_limit(uint32_t namesvc_cap) {
+    report(check_memory(namesvc_cap, BH_VM_TEST_CLIENT_GREEDY, bh_limit_run_parent),
+           "USER_INIT: MEMORY_LIMIT_OK\n");
 }
 
 #if defined(BHARAT_SMP_BENCHMARK)

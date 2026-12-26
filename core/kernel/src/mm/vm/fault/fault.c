@@ -23,6 +23,7 @@ typedef enum {
 } fault_state_t;
 
 #include "../../../../include/mm/fault.h"
+#include "../../../../include/mm/mem_account.h"
 
 typedef struct {
     address_space_t *aspace;
@@ -115,8 +116,17 @@ vm_fault_result_t vm_handle_fault(const vm_fault_event_t *event) {
                     ctx.error_code = VM_FAULT_SIGBUS;
                     state = FAULT_STATE_ERROR;
                 } else {
+                    /* A page that was mapped stays charged, because nothing frees it yet either */
+                    if (ctx.object->kind != VM_OBJECT_DEVICE &&
+                        mem_account_charge(ctx.aspace->account, PAGE_SIZE) != K_OK) {
+                        ctx.error_code = VM_FAULT_OOM;
+                        state = FAULT_STATE_ERROR;
+                        break;
+                    }
                     int res = ctx.object->ops->fault(ctx.object, ctx.region, ctx.fault_addr, ctx.fault_flags, &ctx.paddr, &ctx.page_flags);
                     if (res != VM_FAULT_HANDLED) {
+                        if (ctx.object->kind != VM_OBJECT_DEVICE)
+                            mem_account_uncharge(ctx.aspace->account, PAGE_SIZE);
                         ctx.error_code = res;
                         state = FAULT_STATE_ERROR;
                     } else {

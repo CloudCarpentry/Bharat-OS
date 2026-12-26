@@ -16,7 +16,7 @@
  */
 
 /* Gives the address space a block of at least `size` bytes and sets its user range to
- * that block. An address space holds one block for its whole life. */
+ * that block. The account of the address space pays for it. An address space holds one block for its whole life. */
 kstatus_t mpu_user_window_claim(address_space_t *aspace, size_t size);
 
 /* Gives the block back. The protection domain must be gone already. */
@@ -24,8 +24,9 @@ void mpu_user_window_release(address_space_t *aspace);
 
 /* Memory that several programs may use together also has to come from this RAM: the
  * regions of a program must not overlap those of the kernel. The block starts with one
- * reference and goes back with the last. get and put ignore any other address. */
-kstatus_t mpu_user_window_alloc_shared(size_t size, uintptr_t *out_base);
+ * reference and goes back with the last. The account pays for it until then. get and put ignore any other address. */
+kstatus_t mpu_user_window_alloc_shared(struct mem_account *account, size_t size,
+                                       uintptr_t *out_base);
 void mpu_user_window_get_shared(uint64_t base);
 void mpu_user_window_put_shared(uint64_t base);
 
