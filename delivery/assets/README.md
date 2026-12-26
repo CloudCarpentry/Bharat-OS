@@ -5,7 +5,7 @@
 | `branding/brand-guide.md` | How to use the logo, Anku and the colours |
 | `branding/logos/` | The logo in four versions, and the name as a wordmark |
 | `branding/mascots/` | Anku in five poses and in one colour |
-| `icons/system`, `hardware`, `connectivity`, `security`, `accessibility` | 16 icons on a grid of 24 pixels, with lines 2 pixels wide |
+| `icons/system`, `hardware`, `connectivity`, `security`, `accessibility`, `programs` | 19 icons on a grid of 24 pixels, with lines 2 pixels wide |
 | `themes/tokens.json` | Name, tagline and text styles, shared by all themes |
 | `themes/dark.json`, `light.json`, `high-contrast.json`, `monochrome.json` | The colours of each theme. Dark is the default |
 | `asset-manifest.json` | Every picture that the build uses |

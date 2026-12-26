@@ -39,8 +39,8 @@ screen at the same time, and a program that crashes or hangs must not take the o
 
 # Consequences
 
-- `init` starts two small programs on the desktop profile, `experience/apps/notes` and `experience/apps/uptime`.
-  Uptime has a button that makes it crash. Phones still show the shell alone.
+- The desktop profile has two small programs, `experience/apps/notes` and `experience/apps/uptime`. Uptime
+  has a button that makes it crash. Phones still show the shell alone.
 - `tools/test/qemu_gui_smoke.py --input` types, moves, raises, crashes and closes them on QEMU, and compares pictures.
 - The broker needs memory for each window: 4 bytes per pixel, so 3 MB for the desktop at 1024 x 768. It has it from
   several shared-memory objects, because one can be 256 KiB at most.
@@ -51,9 +51,8 @@ screen at the same time, and a program that crashes or hangs must not take the o
 
 # Limits
 
-- Windows cannot change their size, and there is no task bar or launcher, so a program that was closed comes back with
-  the next start.
-- The frames have the colours of the dark theme, also when the shell shows another one.
+- Windows cannot change their size. The taskbar, the start of programs and the theme of the frames came with
+  [ADR-045](ADR-045-taskbar-programs-and-gui-levels.md).
 - A program can choose any title. Nothing on the screen proves yet which program a window belongs to.
 - Pictures are still copied by the processor, and there is no wait for the vertical blank.
 

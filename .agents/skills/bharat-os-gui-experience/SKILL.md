@@ -61,6 +61,12 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    - In target files `virtio-multitouch-pci` stands after the tablet, or QEMU sends the mouse buttons to the wrong device.
    - LVGL cannot turn or scale a picture with a palette (`lvgl_i8`). Unpack it first.
 
+8. **Taskbar, Programs and GUI Levels (ADR-045)**:
+   - Ask first which GUI level a device needs: `none`, `single` or `windows` (`GUI_LEVELS` in `tools/build/service_graph.py`). Never put programs of a higher level into its image, and never make a headless target need the GUI.
+   - Only the owner of the desktop window may list, hide or close other windows. Check it in the broker for each new operation.
+   - The shell asks `init` to start a program by its number. It gets no right to start programs itself.
+   - A program with a window builds its screen again when the theme changes, and keeps what the user has written.
+
 ## Canonical GUI Targets by Device Profile
 
 | Profile | Target YAML | Display Hardware | Primary Resolution |
@@ -104,7 +110,7 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    Under QEMU, visual boot must emit:
    - `INIT: SCREEN_GIVEN_TO_BROKER` (the kernel gave the screen away, and `display_broker` has it, ADR-041)
    - `[gui] display-ready` and `[gui] first-frame-presented` (the broker copied the first picture to the screen)
-   - `DISPLAY_BROKER: WINDOW_SHOWN … title=Notes` and `title=Uptime` (desktop profile only, ADR-043)
+   - `[gui] front panel=` (GUI level `windows` only: the taskbar is there, ADR-045)
    - `UI_NATIVE: HOME_VISIBLE` (the shell shows Home)
    - `INPUT: POINTER_READY`, `INPUT: KEYBOARD_READY` and `INIT: INPUT_GIVEN_TO_SERVICE` (`input_service` runs the devices, ADR-042)
 

@@ -245,6 +245,7 @@ gui-experience:
     - docs/adr/ADR-042-user-space-input-devices.md
     - docs/adr/ADR-043-windows-of-several-programs.md
     - docs/adr/ADR-044-touch-and-advanced-input.md
+    - docs/adr/ADR-045-taskbar-programs-and-gui-levels.md
     - docs/adr/ADR-034-capability-mediated-gui-input-stream.md
   architecture:
     - docs/architecture/CONTRACTS.md
@@ -258,6 +259,7 @@ gui-experience:
     - host_test_display_handoff
     - host_test_display_broker
     - host_test_display_windows
+    - host_test_init_programs
     - host_test_input_handoff
     - host_test_input_service
     - host_test_tiny_ui_stack
@@ -270,7 +272,7 @@ gui-experience:
   runtime_markers:
     - "INIT: SCREEN_GIVEN_TO_BROKER"
     - "[gui] first-frame-presented"
-    - "DISPLAY_BROKER: WINDOW_SHOWN"
+    - "[gui] front panel="
     - "UI_NATIVE: HOME_VISIBLE"
     - "INIT: INPUT_GIVEN_TO_SERVICE"
   protection_models:

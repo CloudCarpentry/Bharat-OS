@@ -59,7 +59,7 @@ fingers and a way to write without a keyboard, and a desktop needs the wheel, th
 - One touch screen works. Its area is the whole display, and it cannot be turned or calibrated.
 - Both keyboards have the US layout. There is no input method for Hindi or other scripts yet.
 - Pens with pressure, game controllers and touch screens on USB need a USB driver for them first.
-- The keyboard on the screen has the colours of the dark theme. The shell has no text field, so it does not ask for it.
+- The shell has no text field, so it does not ask for the keyboard on the screen.
 
 # Alternatives
 

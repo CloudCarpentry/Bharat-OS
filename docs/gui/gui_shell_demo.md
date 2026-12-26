@@ -38,19 +38,35 @@ programs, see [ADR-043](../adr/ADR-043-windows-of-several-programs.md). Mouse an
 | Enter, Space | Opens what has the focus |
 | Escape, Backspace | Goes back |
 
-On the desktop targets there are also three windows, Notes, Uptime and Pictures. Drag a title to move a window, click a window to
-bring it to the front, and click the cross to close it. The keys go to the window whose title has the orange line, or
-to the shell after a click beside the windows. Notes takes text with the keys of a US keyboard.
+Desktop targets also have a taskbar. Its button "Programs" opens a menu with Notes, Uptime and Pictures. Every open window
+has a button in the taskbar, which brings it to the front, or hides it when it has the focus. Drag a title to move a
+window, click the line in its title to hide it, and click the cross to close it. The menu starts a closed or crashed program again.
+The keys go to the window whose title has the orange line, or to the shell after a click beside the windows. Notes takes text with the keys of a US keyboard.
 
 | Input | What it does with windows |
 |---|---|
-| Alt+Tab, Alt+Shift+Tab | Goes to another window |
+| Super | Opens and closes the menu of programs. The arrow keys choose, Enter opens, Escape closes |
+| Alt+Tab, Alt+Shift+Tab | Goes to another window, but not to a hidden one |
 | Alt+F4 | Closes the window |
 | Super+K | Shows or hides the keyboard on the screen. It also comes when a finger touches Notes |
 | Right button, or a long press | Opens the menu of Notes |
 | Two fingers, or the wheel | Zooms the picture in Pictures. Fingers can also turn it, and change the letters in Notes |
 
-See [ADR-044](../adr/ADR-044-touch-and-advanced-input.md).
+See [ADR-044](../adr/ADR-044-touch-and-advanced-input.md) and [ADR-045](../adr/ADR-045-taskbar-programs-and-gui-levels.md).
+
+## GUI Levels
+
+Not every device needs a desktop. The field `gui_level` of a target file chooses what its image contains:
+
+| Level | For | What the user sees |
+|---|---|---|
+| `none` | Servers, sensors, controllers | Nothing. The console is the only output |
+| `single` | Phones, panels, kiosks | The shell on the whole screen |
+| `windows` | Desktops | The shell with a taskbar, and programs with windows |
+
+A target with `BHARAT_BOOT_GUI` gets `windows` on the desktop profile and `single` on the mobile one without the field.
+The programs of a level are not in the image of a lower one. How the shell looks is another question: it follows the size
+of the display, see Layouts.
 
 ## Screens
 
@@ -61,7 +77,7 @@ See [ADR-044](../adr/ADR-044-touch-and-advanced-input.md).
 | System | Architecture, processors, memory, profile, build, time since the start |
 | Devices | The device list with the state of each device |
 | Diagnostics | The recorded boot events |
-| Settings | The four themes, and what the display is |
+| Settings | The four themes, which are for all windows, and what the display is |
 | Recovery | What failed in the start. Opens by itself after a failed start |
 
 Files and Terminal have a tile, but no program yet, so their tiles are switched off.
@@ -90,8 +106,10 @@ Displays of ADR-035 Tier 1, such as 128 x 64 monochrome, use `core/stacks/ui/lcd
 
 `experience/apps/uptime/main.c` is a small example. `bharat_lvgl_window_open("Title", width, height)` starts LVGL and
 opens the window, `bharat_lvgl_window_set_group()` names what the keys can reach, and `bharat_lvgl_window_run()`
-returns when the user has closed the window. Add the program to `core/services/core/init/init_manifest.c`,
-`interface/contracts/services_catalog.yaml` and `WINDOW_PROGRAMS` in `tools/build/service_graph.py`.
+returns when the user has closed the window. `bharat_lvgl_window_set_events()` names the function that builds the screen
+again when the theme changes. Give the program a number in `interface/include/bharat/uapi/bootstrap/service_launch.h`, and add it to
+`core/services/core/init/init_manifest.c`, `interface/contracts/services_catalog.yaml`, `WINDOW_PROGRAMS` in
+`tools/build/service_graph.py` and the menu in `experience/shell/shell_taskbar.c`.
 
 ## Files
 
@@ -99,6 +117,7 @@ returns when the user has closed the window. Add the program to `core/services/c
 |---|---|
 | `experience/shell/bharat_shell.h` | Screens, navigation, provider |
 | `experience/shell/shell_ui.c` | The screens |
+| `experience/shell/shell_taskbar.c` | Taskbar and menu of programs |
 | `experience/shell/shell_layout.c` | Layout for a display size |
 | `experience/shell/shell_model.c` | Data from the provider |
 | `core/services/system/display_broker/windows.c` | Order, frames, focus and pointer of the windows |
@@ -110,5 +129,5 @@ returns when the user has closed the window. Add the program to `core/services/c
 
 ## Limits
 
-- LVGL has a heap of 128 KB. The largest screen uses about 41 KB, and Diagnostics with a full boot log about 70 KB.
+- LVGL has a heap of 128 KB. The largest screen uses about 42 KB, and Diagnostics with a full boot log about 70 KB.
 - A guest program may be at most 1 MiB. `gui_showcase` is close to that on x86_64 and ARM64.
