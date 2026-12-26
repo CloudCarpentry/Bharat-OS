@@ -74,6 +74,10 @@ void arch_enter_user(const arch_user_entry_t *entry) {
         "msr sp_el0, %2\n\t"
         "msr spsr_el1, %3\n\t"
         "mov x0, %0\n\t"
+        /* The program must not see what the kernel left in the registers */
+        ".irp n,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30\n\t"
+        "mov x\\n, xzr\n\t"
+        ".endr\n\t"
         "eret\n\t"
         :
         : "r"(entry->arg0), "r"(entry->entry_pc), "r"(entry->user_sp), "r"(spsr)

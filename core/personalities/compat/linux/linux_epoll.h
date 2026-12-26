@@ -34,10 +34,17 @@ typedef union linux_epoll_data {
     uint64_t u64;
 } linux_epoll_data_t;
 
+/* Linux packs it on x86_64 only */
+#if defined(__x86_64__)
+#define LINUX_EPOLL_PACKED __attribute__((packed))
+#else
+#define LINUX_EPOLL_PACKED
+#endif
+
 struct linux_epoll_event {
     uint32_t events;
     linux_epoll_data_t data;
-} __attribute__((packed));
+} LINUX_EPOLL_PACKED;
 
 typedef struct linux_epoll_watch {
     int fd;

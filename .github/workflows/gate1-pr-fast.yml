@@ -138,7 +138,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Dependencies
-        run: tools/environment/setup.sh --profile build --profile qemu
+        run: tools/environment/setup.sh --profile build --profile qemu --profile linux
       - name: Build and Run Tests
         run: |
           python3 tools/build.py all --target-yaml ${{ matrix.target_yaml }} --smoke

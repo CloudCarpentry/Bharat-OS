@@ -12,4 +12,4 @@ target_include_directories(bharatos_personality_abi_linux
         ${CMAKE_SOURCE_DIR}/interface/include
 )
 
-target_link_libraries(bharatos_personality_abi_linux PUBLIC bharat_generated_includes)
+target_link_libraries(bharatos_personality_abi_linux PRIVATE bharat_kernel_buildopts PUBLIC bharat_generated_includes)
