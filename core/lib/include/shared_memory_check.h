@@ -158,13 +158,16 @@ typedef struct {
     uint32_t child_home; /* the CPU of the other program */
 } bh_share_parent_t;
 
+/* The step at which the other program gave up, or 0 */
+static int32_t bh_share_child_failed_step;
+
 static inline bool bh_share_child_says(const bh_share_parent_t *p, uint32_t step) {
     bh_bootstrap_service_event_t event = {0};
     uint32_t length = 0;
-    return ipc_endpoint_receive(p->event_cap, &event, sizeof(event), &length,
-                                2U * BH_SHARE_TICKS, 0) == 0 &&
-           length == sizeof(event) && event.type == BH_BOOTSTRAP_EVENT_READY &&
-           event.status == (int32_t)step;
+    if (ipc_endpoint_receive(p->event_cap, &event, sizeof(event), &length,
+                             2U * BH_SHARE_TICKS, 0) != 0 || length != sizeof(event)) return false;
+    if (event.type != BH_BOOTSTRAP_EVENT_READY) bh_share_child_failed_step = event.status;
+    return event.type == BH_BOOTSTRAP_EVENT_READY && event.status == (int32_t)step;
 }
 
 static inline bool bh_share_tell(const bh_share_parent_t *p, uint32_t message, uint32_t cap) {

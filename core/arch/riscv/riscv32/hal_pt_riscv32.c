@@ -1,3 +1,4 @@
+#include "atomic.h"
 #include "../common/hart_smp.h"
 #include <hal/hal_pt.h>
 #include <hal/hal_pt_walk.h>
@@ -33,15 +34,6 @@ typedef struct {
 
 static virt_addr_t align_down(virt_addr_t value) {
     return value & RISCV32_PAGE_MASK;
-}
-
-static bool table_empty(pt_t* table) {
-    for (size_t i = 0; i < 1024; i++) {
-        if (table->entries[i] & RISCV32_PT_V) {
-            return false;
-        }
-    }
-    return true;
 }
 
 static uint32_t flags_to_riscv(uint32_t flags) {
@@ -207,6 +199,7 @@ static int riscv32_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t 
         if (!new_l0) return -2;
         pt_t* l0_ptr = (pt_t*)(uintptr_t)new_l0;
         for(int i=0; i<1024; i++) l0_ptr->entries[i] = 0;
+        smp_wmb(); /* the new table is complete before a walk can reach it */
         l1_table->entries[vpn1] = ((new_l0 >> 12) << 10) | table_flags;
     } else if ((l1_table->entries[vpn1] &
                 (RISCV32_PT_R | RISCV32_PT_W | RISCV32_PT_X)) != 0U) {
@@ -220,6 +213,7 @@ static int riscv32_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t 
             phys_addr_t page_base = mega_base + (i << 12);
             l0_ptr->entries[i] = ((page_base >> 12) << 10) | leaf_flags;
         }
+        smp_wmb();
         l1_table->entries[vpn1] = ((new_l0 >> 12) << 10) | table_flags;
     }
 
@@ -262,12 +256,9 @@ static int riscv32_unmap_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_
         *unmapped_paddr = (l0_table->entries[vpn0] >> 10) << 12;
     }
 
+    /* An empty table stays until its address space goes: another CPU can still hold a
+     * pointer to it in its walk cache. */
     l0_table->entries[vpn0] = 0;
-
-    if (vpn1 < 512U && table_empty(l0_table)) {
-        mm_free_pt_page((l1_table->entries[vpn1] >> 10) << 12);
-        l1_table->entries[vpn1] = 0;
-    }
 
     return 0;
 }

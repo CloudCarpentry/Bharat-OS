@@ -1,0 +1,198 @@
+#include "mm/demand_region.h"
+
+#include "bharat_config.h"
+#include "atomic.h"
+#include "kernel.h"
+#include "lib/base/string.h"
+#include "mm.h"
+#include "mm/mem_account.h"
+#include "mm/numa_policy.h"
+#include "mm/physmap.h"
+#include "mm/prot_domain.h"
+#include "mm/tlb.h"
+#include "mm/vm_mapping.h"
+#include "sched/sched.h"
+
+/* page_t.object_id of these pages: the address in the program, and this bit once the page
+ * tables do not hold the page any more */
+#define PAGE_UNMAPPED 1U
+
+/* Above this many pages one flush of the whole address space is cheaper */
+#define FLUSH_PAGES_MAX 64U
+
+#define WX (VM_PROT_WRITE | VM_PROT_EXEC)
+
+static page_t *page_of(list_head_t *node) {
+    return list_entry(node, page_t, list);
+}
+
+typedef enum { NOT_MAPPED, MAPPED_FOR_KERNEL, MAPPED_FOR_PROGRAM } mapping_t;
+
+static mapping_t mapping_at(const address_space_t *aspace, uintptr_t page) {
+    uintptr_t physical = 0U;
+    uint32_t prot = 0U;
+    if (prot_domain_query_region(aspace->prot_domain, page, &physical, &prot) != K_OK)
+        return NOT_MAPPED;
+    return (prot & VM_PROT_USER) != 0U ? MAPPED_FOR_PROGRAM : MAPPED_FOR_KERNEL;
+}
+
+bool demand_page_is_present(const address_space_t *aspace, uintptr_t page) {
+    return mapping_at(aspace, page) == MAPPED_FOR_PROGRAM;
+}
+
+static bool region_flush(address_space_t *aspace, const vm_region_t *region) {
+    const tlb_inv_kind_t kind =
+        region->length > FLUSH_PAGES_MAX * PAGE_SIZE ? TLB_INV_ASPACE : TLB_INV_RANGE;
+    return tlb_invalidate_all(aspace, region->base, region->length, kind) == 0;
+}
+
+static kstatus_t page_add(address_space_t *aspace, vm_region_t *region, uintptr_t address) {
+    kstatus_t status = mem_account_charge(aspace->account, PAGE_SIZE);
+    if (status != K_OK) return status;
+
+    bh_thread_t *current = sched_current_thread();
+    const phys_addr_t physical =
+        mm_alloc_page_policy_at(current ? &current->numa_affinity : NULL, address);
+    if (physical == 0U) {
+        mem_account_uncharge(aspace->account, PAGE_SIZE);
+        return K_ERR_NO_MEMORY;
+    }
+    const bool replaces = mapping_at(aspace, address) == MAPPED_FOR_KERNEL;
+    page_t *page = phys_to_page(physical);
+    void *contents = physmap_phys_to_virt(physical);
+    status = K_ERR_NO_MEMORY;
+    if (page && contents) {
+        memset(contents, 0, PAGE_SIZE);
+        smp_wmb(); /* another CPU that finds the page finds the zeros */
+        status = (kstatus_t)prot_domain_map_region(aspace->prot_domain, address, physical,
+                                                   PAGE_SIZE, region->prot);
+    }
+    if (status != K_OK) {
+        mm_free_page(physical);
+        mem_account_uncharge(aspace->account, PAGE_SIZE);
+        return status;
+    }
+    page->object_id = address;
+    list_add_tail(&page->list, &region->pages);
+    /* A CPU that remembers the kernel's mapping would write to other memory */
+    if (replaces && tlb_invalidate_all(aspace, address, PAGE_SIZE, TLB_INV_PAGE) != 0) {
+        if (prot_domain_unmap_region(aspace->prot_domain, address, PAGE_SIZE) == K_OK)
+            page->object_id |= PAGE_UNMAPPED;
+        return K_ERR_TIMEOUT;
+    }
+    return K_OK;
+}
+
+static kstatus_t access_check(const vm_region_t *region, uint32_t access) {
+    if ((region->region_flags & VM_REGION_FLAG_CLOSING) != 0U) return K_ERR_VM_UNMAPPED;
+    return (region->prot & access) == access ? K_OK : K_ERR_DENIED;
+}
+
+kstatus_t demand_region_fill(address_space_t *aspace, vm_region_t *region, uintptr_t address,
+                             uint32_t access) {
+    kstatus_t status = access_check(region, access);
+    if (status != K_OK) return status;
+    const uintptr_t page = address & ~(uintptr_t)(PAGE_SIZE - 1U);
+    if (!demand_page_is_present(aspace, page)) return page_add(aspace, region, page);
+    /* A CPU may remember that there was no page. If the flush fails, it asks again. */
+    (void)tlb_invalidate_all(aspace, page, PAGE_SIZE, TLB_INV_PAGE);
+    return K_OK;
+}
+
+kstatus_t demand_region_fill_range(address_space_t *aspace, vm_region_t *region,
+                                   uintptr_t first, uintptr_t last, uint32_t access) {
+    kstatus_t status = access_check(region, access);
+    const uintptr_t last_page = last & ~(uintptr_t)(PAGE_SIZE - 1U);
+    for (uintptr_t page = first & ~(uintptr_t)(PAGE_SIZE - 1U); status == K_OK;
+         page += PAGE_SIZE) {
+        if (!demand_page_is_present(aspace, page)) status = page_add(aspace, region, page);
+        if (page == last_page) break;
+    }
+    return status;
+}
+
+kstatus_t demand_region_reserve(address_space_t *aspace, uintptr_t base, size_t length,
+                                uint32_t prot, uint32_t map_flags, vm_inherit_t inherit,
+                                vm_region_t **out_region) {
+    if (!aspace || !aspace->prot_domain) return K_ERR_BAD_STATE;
+    if (aspace->prot_domain->mode != PROT_MODE_MMU_FULL &&
+        aspace->prot_domain->mode != PROT_MODE_MMU_LITE) return K_ERR_UNSUPPORTED;
+    if ((prot & WX) == WX) return K_ERR_VM_PROT;
+    if (length == 0U || length > (uintptr_t)-1 - base || base < aspace->user_base ||
+        (aspace->user_limit != 0U && base + (length - 1U) > aspace->user_limit)) {
+        return K_ERR_INVALID_ARG;
+    }
+
+    vm_region_t *region = NULL;
+    kstatus_t status = (kstatus_t)aspace_region_reserve(aspace, base, length, prot, map_flags,
+                                                        inherit, &region);
+    if (status != K_OK) return status;
+    region->region_flags |= VM_REGION_FLAG_DEMAND;
+#ifndef BHARAT_ENABLE_DEMAND_PAGING
+    status = demand_region_fill_range(aspace, region, region->base,
+                                      region->base + (region->length - 1U), 0U);
+    if (status != K_OK) {
+        /* If a CPU does not answer, the pages stay with the region until the program ends */
+        if (demand_region_close(aspace, region) == K_OK)
+            (void)aspace_region_detach(aspace, base);
+        return status;
+    }
+#endif
+    if (out_region) *out_region = region;
+    return K_OK;
+}
+
+kstatus_t demand_region_protect(address_space_t *aspace, vm_region_t *region, uint32_t prot) {
+    if ((prot & WX) == WX) return K_ERR_VM_PROT;
+    kstatus_t status = access_check(region, 0U);
+    if (status != K_OK) return status;
+    region->prot = prot;
+    if (list_empty(&region->pages)) return K_OK;
+    for (list_head_t *node = region->pages.next; node != &region->pages; node = node->next) {
+        const uintptr_t address = (uintptr_t)page_of(node)->object_id;
+        if ((address & PAGE_UNMAPPED) != 0U) continue;
+        status = (kstatus_t)prot_domain_protect_region(aspace->prot_domain, address, PAGE_SIZE,
+                                                       prot);
+        if (status != K_OK) return status;
+    }
+    /* A right that was taken away must not live on in a TLB */
+    return region_flush(aspace, region) ? K_OK : K_ERR_TIMEOUT;
+}
+
+void demand_region_free_pages(address_space_t *aspace, vm_region_t *region) {
+    while (!list_empty(&region->pages)) {
+        page_t *page = page_of(region->pages.next);
+        list_del(&page->list);
+        page->object_id = 0U;
+        mm_free_page(page_to_phys(page));
+        mem_account_uncharge(aspace->account, PAGE_SIZE);
+    }
+}
+
+kstatus_t demand_region_close(address_space_t *aspace, vm_region_t *region) {
+    region->region_flags |= VM_REGION_FLAG_CLOSING;
+    if (list_empty(&region->pages)) return K_OK;
+    for (list_head_t *node = region->pages.next; node != &region->pages; node = node->next) {
+        page_t *page = page_of(node);
+        if ((page->object_id & PAGE_UNMAPPED) != 0U) continue;
+        kstatus_t status = (kstatus_t)prot_domain_unmap_region(
+            aspace->prot_domain, (uintptr_t)page->object_id, PAGE_SIZE);
+        if (status != K_OK) return status;
+        page->object_id |= PAGE_UNMAPPED;
+    }
+    if (!region_flush(aspace, region)) return K_ERR_TIMEOUT;
+    demand_region_free_pages(aspace, region);
+    return K_OK;
+}
+
+void demand_region_split(vm_region_t *from, vm_region_t *to) {
+    list_head_t *node = from->pages.next;
+    while (node != &from->pages) {
+        list_head_t *next = node->next;
+        if (page_of(node)->object_id >= to->base) {
+            list_del(node);
+            list_add_tail(node, &to->pages);
+        }
+        node = next;
+    }
+}

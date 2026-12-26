@@ -189,8 +189,9 @@ __attribute__((weak)) int arch_ext_state_thread_init(bh_thread_t *t) {
     return 0;
 }
 
-int __attribute__((weak)) vmm_handle_cow_fault(address_space_t* as, virt_addr_t vaddr) {
+int __attribute__((weak)) vmm_handle_user_fault(address_space_t* as, virt_addr_t vaddr, uint32_t access) {
     (void)as;
+    (void)access;
     (void)vaddr;
     return 0;
 }

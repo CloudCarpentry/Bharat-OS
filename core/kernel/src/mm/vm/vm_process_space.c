@@ -1,5 +1,7 @@
 #include "mm/vm_cap_dispatch.h"
 #include "vm_cap_internal.h"
+#include "mm/demand_region.h"
+#include "mm/vm_mapping.h"
 #include "hal/hal.h"
 #include "sched/sched.h"
 #include "syscall/usercopy.h"
@@ -31,6 +33,38 @@ static kstatus_t map_here(bh_process_t *process, const bh_cap_locator_t *memory,
     return K_OK;
 }
 
+/* What a program may ask for. The kernel can then always read the memory to look for it. */
+static bool private_protection_ok(uint64_t protection) {
+    return (protection & ~BH_VM_PROT_WRITE) == BH_VM_PROT_READ;
+}
+
+static kstatus_t reserve_here(address_space_t *aspace, const bh_vm_request_t *req,
+                              bh_vm_result_t *result) {
+    kstatus_t status = demand_region_reserve(aspace, (uintptr_t)req->address,
+                                             (size_t)req->length,
+                                             vm_prot_from_uapi(req->protection), VM_MAP_FIXED,
+                                             VM_INHERIT_NONE, NULL);
+    if (status != K_OK) return status;
+    *result = (bh_vm_result_t){.address = req->address, .length = req->length,
+                               .protection = req->protection};
+    return K_OK;
+}
+
+/* A region that reserve_here() made, or that a Linux program has from mmap() or brk() */
+static kstatus_t private_op_here(address_space_t *aspace, uintptr_t opcode,
+                                 const bh_vm_request_t *req, bh_vm_result_t *result) {
+    if (opcode == BH_VM_OP_PROCESS_QUERY) return vm_query_region(aspace, req, result);
+    vm_region_t *region = vm_exact_region(aspace, req);
+    if (!region) return K_ERR_VM_UNMAPPED;
+    if (opcode == BH_VM_OP_PROCESS_PROTECT) {
+        return private_protection_ok(req->protection)
+                   ? demand_region_protect(aspace, region, vm_prot_from_uapi(req->protection))
+                   : K_ERR_VM_PROT;
+    }
+    kstatus_t status = demand_region_close(aspace, region);
+    return status == K_OK ? (kstatus_t)aspace_region_detach(aspace, region->base) : status;
+}
+
 /* The program's image and stack are not mappings of this kind, so nobody can change them. */
 static kstatus_t process_op_here(bh_process_t *process, uintptr_t opcode,
                                  const bh_cap_locator_t *memory, bh_vm_request_t *req,
@@ -40,6 +74,10 @@ static kstatus_t process_op_here(bh_process_t *process, uintptr_t opcode,
     kstatus_t status = vm_request_check_space(req, aspace);
     if (status != K_OK) return status;
     if (opcode == BH_VM_OP_PROCESS_MAP) return map_here(process, memory, req, result);
+    if (opcode == BH_VM_OP_PROCESS_RESERVE) return reserve_here(aspace, req, result);
+    const vm_region_t *region = aspace_lookup_region(aspace, (uintptr_t)req->address);
+    if (region && (region->region_flags & VM_REGION_FLAG_DEMAND) != 0U)
+        return private_op_here(aspace, opcode, req, result);
 
     uint32_t copy = 0U;
     status = cap_access_find(aspace, req->address, vm_end_mapped_region,
@@ -66,6 +104,7 @@ kstatus_t vm_process_space_invoke(const capability_entry_t *process_cap, uintptr
     cap_rights_mask_t rights;
     switch (opcode) {
     case BH_VM_OP_PROCESS_MAP:
+    case BH_VM_OP_PROCESS_RESERVE:
     case BH_VM_OP_PROCESS_PROTECT: rights = CAP_RIGHT_MEMORY_MAP; break;
     case BH_VM_OP_PROCESS_UNMAP: rights = CAP_RIGHT_MEMORY_UNMAP; break;
     case BH_VM_OP_PROCESS_QUERY: rights = CAP_RIGHT_QUERY; break;
@@ -73,7 +112,8 @@ kstatus_t vm_process_space_invoke(const capability_entry_t *process_cap, uintptr
     }
     if ((process_cap->rights & rights) != rights) return K_ERR_CAP_DENIED;
     if (result_address != 0U) {
-        if (opcode != BH_VM_OP_PROCESS_QUERY && opcode != BH_VM_OP_PROCESS_MAP)
+        if (opcode != BH_VM_OP_PROCESS_QUERY && opcode != BH_VM_OP_PROCESS_MAP &&
+            opcode != BH_VM_OP_PROCESS_RESERVE)
             return K_ERR_INVALID_ARG;
         /* Before anything is mapped */
         bh_status_t writable = bh_user_range_validate((void *)result_address,
@@ -86,6 +126,9 @@ kstatus_t vm_process_space_invoke(const capability_entry_t *process_cap, uintptr
     if (copied != BH_OK) return bh_status_to_kstatus(copied);
     kstatus_t status = vm_request_check(&req, opcode != BH_VM_OP_PROCESS_QUERY);
     if (status != K_OK) return status;
+    if (opcode == BH_VM_OP_PROCESS_RESERVE &&
+        (req.backing_cap != 0U || req.backing_offset != 0U ||
+         !private_protection_ok(req.protection))) return K_ERR_INVALID_ARG;
 
     bh_cap_locator_t memory = {0};
     if (opcode == BH_VM_OP_PROCESS_MAP) {

@@ -236,11 +236,11 @@ int vmm_unmap_page(virt_addr_t vaddr) {
 #include "mm/fault.h"
 #include "mm/vm_mapping.h"
 
-int vmm_handle_cow_fault(address_space_t* as, virt_addr_t vaddr) {
+int vmm_handle_user_fault(address_space_t *as, virt_addr_t vaddr, uint32_t access) {
     vm_fault_event_t event = {
         .aspace = as,
         .fault_addr = vaddr,
-        .access = VM_PROT_WRITE,
+        .access = access ? access : VM_FAULT_WRITE,
         .arch_code = 0
     };
     vm_fault_result_t res = vm_handle_fault(&event);

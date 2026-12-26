@@ -43,6 +43,19 @@
 #define BH_VM_OP_PROCESS_PROTECT 19U
 #define BH_VM_OP_PROCESS_QUERY 20U
 
+/* Gives the process private zeroed memory, without a memory capability. Needs MEMORY_MAP on
+ * the process capability. backing_cap and backing_offset must be 0, address a free place,
+ * and protection READ or READ and WRITE. If arg1 is not 0, a bh_vm_result_t is written there.
+ *
+ * A page is allocated, and counts for the memory limit of the process, when the process
+ * first touches it. If it cannot be allocated then, the process ends like after any other
+ * fault, but a system call that would touch it returns an error instead. A kernel that is
+ * built without demand paging allocates all pages now, or fails.
+ *
+ * UNMAP frees the pages. It, PROTECT and QUERY work as for MAP, with the same protections as
+ * here. Builds without address translation (MPU) answer UNSUPPORTED. */
+#define BH_VM_OP_PROCESS_RESERVE 25U
+
 /* bh_vm_request_t.profile for CREATE. It must fit the memory model of the kernel. */
 #define BH_VM_PROFILE_MPU 0U
 #define BH_VM_PROFILE_MMU 1U

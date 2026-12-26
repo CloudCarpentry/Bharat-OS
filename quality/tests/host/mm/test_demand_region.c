@@ -1,0 +1,410 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "arch/arch_caps.h"
+#include "bharat_config.h"
+#include "capability/cap_access.h"
+#include "debug/mm_invariants.h"
+#include "hal/hal.h"
+#include "hal/hal_pt.h"
+#include "mm/aspace.h"
+#include "mm/demand_region.h"
+#include "mm/fault.h"
+#include "mm/mem_account.h"
+#include "mm/numa_policy.h"
+#include "mm/physmap.h"
+#include "mm/tlb.h"
+#include "mm/user_range.h"
+#include "mm/vm_mapping.h"
+#include "sched/sched.h"
+
+/* Built twice: with and without BHARAT_ENABLE_DEMAND_PAGING */
+
+#define RW (VM_PROT_USER | VM_PROT_READ | VM_PROT_WRITE)
+#define BASE 0x10000U
+#define AT(page) (BASE + (page) * PAGE_SIZE)
+#define PAGES 16U
+
+/* ---- Physical memory: PAGES pages, of which a freed one stays dirty ---- */
+
+static uint8_t g_memory[PAGES][PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
+static page_t g_pages[PAGES];
+static bool g_in_use[PAGES];
+static uint32_t g_free_pages = PAGES;
+
+static uint32_t index_of(phys_addr_t physical) {
+    const uintptr_t offset = (uintptr_t)physical - (uintptr_t)g_memory;
+    assert(offset < sizeof(g_memory) && offset % PAGE_SIZE == 0U);
+    return (uint32_t)(offset / PAGE_SIZE);
+}
+
+phys_addr_t mm_alloc_page_policy_at(const numa_affinity_t *policy, uintptr_t addr) {
+    (void)policy; (void)addr;
+    for (uint32_t i = 0; i < PAGES; ++i) {
+        if (g_in_use[i]) continue;
+        g_in_use[i] = true;
+        --g_free_pages;
+        memset(g_memory[i], 0xEE, PAGE_SIZE);
+        return (phys_addr_t)(uintptr_t)g_memory[i];
+    }
+    return 0;
+}
+
+/* ---- The page tables of the only address space, and the TLB ---- */
+
+typedef struct { uintptr_t physical; uint32_t prot; } entry_t;
+static entry_t g_table[PAGES + 4U];
+static bool g_map_fails;
+static bool g_flush_fails;
+static uint32_t g_flushes;
+static bool g_stale; /* a CPU may still use an entry that has been taken away */
+
+static entry_t *entry_at(uintptr_t vaddr) {
+    assert(vaddr >= BASE && vaddr < AT(PAGES + 4U) && vaddr % PAGE_SIZE == 0U);
+    return &g_table[(vaddr - BASE) / PAGE_SIZE];
+}
+
+int prot_domain_map_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t paddr, size_t size,
+                           uint32_t flags) {
+    (void)domain;
+    assert(size == PAGE_SIZE && g_in_use[index_of(paddr)]);
+    for (uint32_t i = 0; i < PAGE_SIZE; ++i) assert(((uint8_t *)paddr)[i] == 0U);
+    if (g_map_fails) return K_ERR_QUOTA_EXCEEDED;
+    assert((entry_at(vaddr)->prot & VM_PROT_USER) == 0U);
+    if (entry_at(vaddr)->physical != 0U) g_stale = true;
+    *entry_at(vaddr) = (entry_t){.physical = paddr, .prot = flags};
+    return K_OK;
+}
+int prot_domain_unmap_region(prot_domain_t *domain, uintptr_t vaddr, size_t size) {
+    (void)domain;
+    assert(size == PAGE_SIZE);
+    if (entry_at(vaddr)->physical == 0U) return K_ERR_VM_UNMAPPED;
+    *entry_at(vaddr) = (entry_t){0};
+    g_stale = true;
+    return K_OK;
+}
+int prot_domain_protect_region(prot_domain_t *domain, uintptr_t vaddr, size_t size,
+                               uint32_t flags) {
+    (void)domain;
+    assert(size == PAGE_SIZE && entry_at(vaddr)->physical != 0U);
+    entry_at(vaddr)->prot = flags;
+    g_stale = true;
+    return K_OK;
+}
+int prot_domain_query_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t *paddr,
+                             uint32_t *flags) {
+    (void)domain;
+    if (entry_at(vaddr)->physical == 0U) return K_ERR_VM_UNMAPPED;
+    *paddr = entry_at(vaddr)->physical;
+    *flags = entry_at(vaddr)->prot;
+    return K_OK;
+}
+int tlb_invalidate_all(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
+    (void)va; (void)len; (void)kind;
+    assert(as->lock.locked.value == 0); /* the other CPUs may be waiting for it */
+    if (g_flush_fails) return K_ERR_TIMEOUT;
+    ++g_flushes;
+    g_stale = false;
+    return 0;
+}
+
+void mm_free_page(phys_addr_t physical) {
+    const uint32_t i = index_of(physical);
+    assert(g_in_use[i] && g_pages[i].object_id == 0U);
+    assert(!g_stale); /* another CPU could still write to it */
+    for (uint32_t e = 0; e < PAGES + 4U; ++e) assert(g_table[e].physical != (uintptr_t)physical);
+    g_in_use[i] = false;
+    ++g_free_pages;
+}
+page_t *phys_to_page(phys_addr_t physical) { return &g_pages[index_of(physical)]; }
+phys_addr_t page_to_phys(page_t *page) {
+    return (phys_addr_t)(uintptr_t)g_memory[page - g_pages];
+}
+void *physmap_phys_to_virt(phys_addr_t physical) { return (void *)(uintptr_t)physical; }
+
+/* ---- Everything else ---- */
+
+static address_space_t *g_space;
+static bool g_away;
+static uint32_t g_went_home;
+
+static hal_pt_ops_t g_no_pt_ops; /* the pages here come through the protection domain */
+hal_pt_ops_t *active_hal_pt = &g_no_pt_ops;
+struct mm_debug_stats mm_stats;
+void *kmalloc(size_t size) { return malloc(size); }
+void kfree(void *ptr) { free(ptr); }
+void console_log(console_log_level_t level, const char *fmt, ...) { (void)level; (void)fmt; }
+void arch_cpu_relax(void) {}
+arch_caps_t arch_get_caps(void) { return (arch_caps_t){0}; }
+bh_thread_t *sched_current_thread(void) { return NULL; }
+address_space_t *sched_current_aspace(void) { return g_space; }
+bool sched_kernel_work_is_away(void) { return g_away; }
+kstatus_t sched_begin_kernel_work(void) {
+    ++g_went_home;
+    g_away = false;
+    return K_OK;
+}
+phys_addr_t vmm_get_kernel_root(void) { return 0x1000; }
+void hal_pt_init(void) {}
+void mpu_user_window_release(address_space_t *aspace) { (void)aspace; }
+void pmm_free_page(void *page) { (void)page; abort(); }
+
+int prot_domain_create(prot_domain_t **out) {
+    *out = calloc(1, sizeof(**out));
+    (*out)->mode = PROT_MODE_MMU_FULL;
+    (*out)->backend_state = (void *)0x1000;
+    return K_OK;
+}
+/* No CPU uses the address space any more */
+void prot_domain_destroy(prot_domain_t *domain) { free(domain); }
+kstatus_t prot_domain_set_account(prot_domain_t *domain, struct mem_account *account) {
+    (void)domain; (void)account;
+    return K_OK;
+}
+
+/* ---- The tests ---- */
+
+static mem_account_t *g_account;
+static size_t g_idle; /* what an empty address space costs */
+
+static void begin(void) {
+    memset(g_table, 0, sizeof(g_table));
+    g_account = mem_account_create(1U << 20);
+    assert(aspace_create(&g_space, 0U) == K_OK);
+    g_space->user_base = BASE;
+    g_space->user_limit = AT(PAGES + 4U) - 1U;
+    assert(aspace_set_account(g_space, g_account) == K_OK);
+    g_idle = g_account->used;
+}
+
+static void end(void) {
+    memset(g_table, 0, sizeof(g_table)); /* the tables go with the address space */
+    assert(aspace_destroy(g_space) == K_OK);
+    assert(g_free_pages == PAGES && g_account->used == 0U && g_account->refs == 1U);
+    mem_account_put(g_account);
+}
+
+static vm_region_t *reserve(uint32_t first, uint32_t count) {
+    vm_region_t *region = NULL;
+    assert(demand_region_reserve(g_space, AT(first), count * PAGE_SIZE, RW, VM_MAP_FIXED,
+                                 VM_INHERIT_NONE, &region) == K_OK);
+    return region;
+}
+
+static vm_fault_result_t touch(uintptr_t address, uint32_t access) {
+    const vm_fault_event_t event = {.aspace = g_space, .fault_addr = address, .access = access};
+    return vm_handle_fault(&event);
+}
+
+static uint32_t used_pages(void) { return PAGES - g_free_pages; }
+
+static void test_reserve_is_checked(void) {
+    begin();
+    vm_region_t *region = NULL;
+    const uint32_t wx = RW | VM_PROT_EXEC;
+    assert(demand_region_reserve(g_space, AT(0), PAGE_SIZE, wx, 0U, VM_INHERIT_NONE, &region) ==
+           K_ERR_VM_PROT);
+    assert(demand_region_reserve(g_space, AT(0) - PAGE_SIZE, PAGE_SIZE, RW, 0U, VM_INHERIT_NONE,
+                                 &region) == K_ERR_INVALID_ARG);
+    assert(demand_region_reserve(g_space, AT(PAGES), 5U * PAGE_SIZE, RW, 0U, VM_INHERIT_NONE,
+                                 &region) == K_ERR_INVALID_ARG);
+    assert(demand_region_reserve(g_space, AT(0), (size_t)-1, RW, 0U, VM_INHERIT_NONE, &region) ==
+           K_ERR_INVALID_ARG);
+    assert(demand_region_reserve(g_space, AT(0), 0U, RW, 0U, VM_INHERIT_NONE, &region) ==
+           K_ERR_INVALID_ARG);
+    g_space->prot_domain->mode = PROT_MODE_MPU_ONLY;
+    assert(demand_region_reserve(g_space, AT(0), PAGE_SIZE, RW, 0U, VM_INHERIT_NONE, &region) ==
+           K_ERR_UNSUPPORTED);
+    g_space->prot_domain->mode = PROT_MODE_MMU_LITE;
+    (void)reserve(0U, 2U);
+    assert(demand_region_reserve(g_space, AT(1), PAGE_SIZE, RW, 0U, VM_INHERIT_NONE, &region) ==
+           K_ERR_VM_ALREADY_MAPPED);
+    end();
+}
+
+static void test_close_frees_after_the_flush(void) {
+    begin();
+    vm_region_t *region = reserve(0U, 4U);
+    assert(touch(AT(1) + 5U, VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    assert(touch(AT(3), VM_FAULT_READ) == VM_FAULT_RESOLVED);
+    const uint32_t pages = used_pages();
+
+    g_flush_fails = true;
+    assert(demand_region_close(g_space, region) == K_ERR_TIMEOUT);
+    assert(used_pages() == pages);
+    assert(aspace_region_detach(g_space, AT(0)) == K_ERR_BUSY);
+    /* It gets no page any more, and the kernel does not use it */
+    assert(touch(AT(1), VM_FAULT_WRITE) == VM_FAULT_KILL);
+    assert(mm_user_range_validate_current(AT(1), 8U, BH_USER_ACCESS_READ) != K_OK);
+    assert(demand_region_protect(g_space, region, RW) == K_ERR_VM_UNMAPPED);
+    g_flush_fails = false;
+    assert(demand_region_close(g_space, region) == K_OK);
+    assert(used_pages() == 0U);
+    assert(aspace_region_detach(g_space, AT(0)) == K_OK && g_account->used == g_idle);
+    assert(touch(AT(1), VM_FAULT_WRITE) == VM_FAULT_KILL);
+    end();
+}
+
+/* munmap() and mprotect() of a Linux program name any part of what mmap() gave it */
+static void test_linux_style_parts(void) {
+    begin();
+    const vm_map_request_t request = {.hint = AT(0), .length = 6U * PAGE_SIZE - 100U, .prot = RW,
+                                      .type = VM_MAP_TYPE_ANON};
+    uintptr_t result = 0U;
+    assert(vm_map_region(g_space, &request, &result) == K_OK && result == AT(0));
+    for (uint32_t i = 0; i < 6U; ++i)
+        assert(touch(AT(i), VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    assert(used_pages() == 6U);
+    ((uint8_t *)entry_at(AT(4))->physical)[7] = 0x44U;
+
+    g_flush_fails = true;
+    assert(vm_unmap_region(g_space, AT(1), 2U * PAGE_SIZE) == K_ERR_TIMEOUT);
+    assert(used_pages() == 6U);
+    g_flush_fails = false;
+    assert(vm_unmap_region(g_space, AT(1), 2U * PAGE_SIZE) == K_OK);
+    assert(used_pages() == 4U && g_space->region_count == 2U);
+    assert(touch(AT(1), VM_FAULT_READ) == VM_FAULT_KILL);
+    assert(entry_at(AT(4))->physical != 0U);
+    assert(((uint8_t *)entry_at(AT(4))->physical)[7] == 0x44U);
+
+    assert(vm_protect_region(g_space, AT(4), PAGE_SIZE, VM_PROT_USER | VM_PROT_READ) == K_OK);
+    assert((entry_at(AT(3))->prot & VM_PROT_WRITE) != 0U);
+    assert((entry_at(AT(4))->prot & VM_PROT_WRITE) == 0U && !g_stale);
+    assert((entry_at(AT(5))->prot & VM_PROT_WRITE) != 0U);
+    assert(touch(AT(4), VM_FAULT_WRITE) == VM_FAULT_KILL);
+    assert(vm_protect_region(g_space, AT(4), PAGE_SIZE, RW | VM_PROT_EXEC) == K_ERR_VM_PROT);
+
+    assert(vm_unmap_region(g_space, AT(0), 6U * PAGE_SIZE) == K_OK);
+    assert(used_pages() == 0U && g_space->region_count == 0U && g_account->used == g_idle);
+    end();
+}
+
+#ifdef BHARAT_ENABLE_DEMAND_PAGING
+static void test_pages_come_with_the_touch(void) {
+    begin();
+    vm_region_t *region = reserve(0U, PAGES + 4U); /* more than there is */
+    const size_t reserved = g_account->used;
+    assert(used_pages() == 0U);
+
+    assert(touch(AT(2) + 17U, VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    assert(used_pages() == 1U && g_account->used == reserved + PAGE_SIZE);
+    assert(entry_at(AT(2))->prot == RW);
+    /* A page that is read first can be written later without another fault */
+    assert(touch(AT(3), VM_FAULT_READ) == VM_FAULT_RESOLVED && entry_at(AT(3))->prot == RW);
+
+    /* Two CPUs touch the same page. The second finds it, and nothing is lost. */
+    ((uint8_t *)entry_at(AT(2))->physical)[17] = 0x5AU;
+    const uint32_t flushes = g_flushes;
+    assert(touch(AT(2), VM_FAULT_READ) == VM_FAULT_RESOLVED);
+    assert(used_pages() == 2U && g_flushes == flushes + 1U);
+    assert(((uint8_t *)entry_at(AT(2))->physical)[17] == 0x5AU);
+
+    /* What the region does not allow gets no page */
+    assert(touch(AT(4), VM_FAULT_EXEC) == VM_FAULT_KILL);
+    assert(demand_region_protect(g_space, region, VM_PROT_USER | VM_PROT_READ) == K_OK);
+    assert((entry_at(AT(2))->prot & VM_PROT_WRITE) == 0U && !g_stale);
+    assert(touch(AT(5), VM_FAULT_WRITE) == VM_FAULT_KILL && used_pages() == 2U);
+    assert(touch(AT(5), VM_FAULT_READ) == VM_FAULT_RESOLVED && used_pages() == 3U);
+    end();
+}
+
+static void test_no_memory(void) {
+    begin();
+    (void)reserve(0U, PAGES + 4U);
+    const size_t reserved = g_account->used;
+    g_account->limit = reserved + 2U * PAGE_SIZE;
+    assert(touch(AT(0), VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    g_map_fails = true; /* no page table */
+    assert(touch(AT(1), VM_FAULT_WRITE) == VM_FAULT_KILL);
+    g_map_fails = false;
+    assert(used_pages() == 1U && g_account->used == reserved + PAGE_SIZE);
+    /* The kernel says so before it does anything */
+    assert(mm_user_range_validate_current(AT(0), 3U * PAGE_SIZE, BH_USER_ACCESS_WRITE) ==
+           K_ERR_QUOTA_EXCEEDED);
+    assert(used_pages() == 2U);
+    assert(touch(AT(2), VM_FAULT_WRITE) == VM_FAULT_KILL);
+
+    g_account->limit = 1U << 20;
+    for (uint32_t i = 2U; i < PAGES; ++i)
+        assert(touch(AT(i), VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    const size_t full = g_account->used;
+    assert(touch(AT(PAGES), VM_FAULT_WRITE) == VM_FAULT_KILL && g_account->used == full);
+    end();
+}
+
+static void test_kernel_touches_first(void) {
+    begin();
+    (void)reserve(1U, 3U);
+    /* across two pages, at home */
+    assert(mm_user_range_validate_current(AT(2) - 4U, 8U, BH_USER_ACCESS_WRITE) == K_OK);
+    assert(used_pages() == 2U && demand_page_is_present(g_space, AT(1)) &&
+           demand_page_is_present(g_space, AT(2)));
+    /* Away from home it goes home only for a page that is missing */
+    g_away = true;
+    g_went_home = 0U;
+    assert(mm_user_range_validate_current(AT(2) - 4U, 8U, BH_USER_ACCESS_WRITE) == K_OK);
+    assert(g_went_home == 0U);
+    assert(mm_user_range_validate_current(AT(3) - 4U, 8U, BH_USER_ACCESS_READ) == K_OK);
+    assert(g_went_home == 1U && used_pages() == 3U);
+    end();
+}
+
+/* The kernel has mappings of its own in the address range of the program */
+static void test_kernel_mapping_is_no_page(void) {
+    begin();
+    (void)reserve(0U, 4U);
+    const entry_t kernels = {.physical = 0xABCD000U, .prot = VM_PROT_READ | VM_PROT_WRITE};
+    *entry_at(AT(0)) = *entry_at(AT(1)) = kernels;
+    assert(!demand_page_is_present(g_space, AT(0)));
+    g_away = true;
+    g_went_home = 0U;
+    assert(mm_user_range_validate_current(AT(0), 8U, BH_USER_ACCESS_WRITE) == K_OK);
+    assert(g_went_home == 1U && demand_page_is_present(g_space, AT(0)));
+    assert(!g_stale); /* no CPU writes to the kernel's memory instead */
+
+    g_flush_fails = true;
+    assert(touch(AT(1), VM_FAULT_WRITE) == VM_FAULT_KILL);
+    assert(!demand_page_is_present(g_space, AT(1)));
+    g_flush_fails = false;
+    assert(demand_region_protect(g_space, aspace_lookup_region(g_space, AT(0)), RW) == K_OK);
+    assert(touch(AT(1), VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    assert(demand_region_close(g_space, aspace_lookup_region(g_space, AT(0))) == K_OK);
+    assert(used_pages() == 0U);
+    end();
+}
+#else
+static void test_all_pages_come_at_once(void) {
+    begin();
+    vm_region_t *region = reserve(0U, 4U);
+    assert(used_pages() == 4U);
+    for (uint32_t i = 0; i < 4U; ++i) assert(entry_at(AT(i))->prot == RW);
+    assert(demand_region_close(g_space, region) == K_OK);
+    assert(aspace_region_detach(g_space, AT(0)) == K_OK);
+    const size_t before = g_account->used;
+    assert(demand_region_reserve(g_space, AT(0), (PAGES + 4U) * PAGE_SIZE, RW, 0U,
+                                 VM_INHERIT_NONE, &region) == K_ERR_NO_MEMORY);
+    g_account->limit = before + 4U * PAGE_SIZE;
+    assert(demand_region_reserve(g_space, AT(0), 4U * PAGE_SIZE, RW, 0U, VM_INHERIT_NONE,
+                                 &region) == K_ERR_QUOTA_EXCEEDED);
+    assert(used_pages() == 0U && g_space->region_count == 0U && g_account->used == before);
+    end();
+}
+#endif
+
+int main(void) {
+    test_reserve_is_checked();
+    test_close_frees_after_the_flush();
+    test_linux_style_parts();
+#ifdef BHARAT_ENABLE_DEMAND_PAGING
+    test_pages_come_with_the_touch();
+    test_no_memory();
+    test_kernel_touches_first();
+    test_kernel_mapping_is_no_page();
+#else
+    test_all_pages_come_at_once();
+#endif
+    printf("test_demand_region passed\n");
+    return 0;
+}

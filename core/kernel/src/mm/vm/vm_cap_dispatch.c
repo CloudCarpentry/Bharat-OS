@@ -140,7 +140,7 @@ static kstatus_t vm_place(bh_vm_request_t *req, uintptr_t physical) {
 }
 #endif
 
-static uint32_t uapi_prot_to_vm_prot(uint64_t uapi_prot) {
+uint32_t vm_prot_from_uapi(uint64_t uapi_prot) {
     uint32_t vm_prot = VM_PROT_USER;
     if (uapi_prot & BH_VM_PROT_READ) vm_prot |= VM_PROT_READ;
     if (uapi_prot & BH_VM_PROT_WRITE) vm_prot |= VM_PROT_WRITE;
@@ -176,6 +176,17 @@ kstatus_t vm_request_check_space(const bh_vm_request_t *req, const address_space
     return K_OK;
 }
 
+/* The kernel has mappings of its own in the address range of a program */
+static bool vm_range_is_mapped(const address_space_t *aspace, uintptr_t base, size_t length) {
+    for (size_t offset = 0; offset < length; offset += PAGE_SIZE) {
+        uintptr_t physical = 0U;
+        uint32_t prot = 0U;
+        if (prot_domain_query_region(aspace->prot_domain, base + offset, &physical, &prot) == K_OK)
+            return true;
+    }
+    return false;
+}
+
 /* cap is pinned */
 static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned_slot,
                                       const capability_entry_t *memory,
@@ -202,7 +213,7 @@ static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned
     if (placed != K_OK) return placed;
     const uintptr_t base = (uintptr_t)req->address;
     const size_t length = (size_t)req->length;
-    const uint32_t vm_prot = uapi_prot_to_vm_prot(req->protection);
+    const uint32_t vm_prot = vm_prot_from_uapi(req->protection);
     vm_region_t *region = NULL;
     int reserved = aspace_region_reserve(aspace, base, length, vm_prot, VM_MAP_FIXED,
                                          VM_INHERIT_NONE, &region);
@@ -213,9 +224,17 @@ static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned
                            .address = req->address, .length = req->length};
     kstatus_t status = cap_access_begin(table, pinned_slot, &access);
     if (status == K_OK) {
+        const bool replaces = vm_range_is_mapped(aspace, base, length);
         status = (kstatus_t)prot_domain_map_region(
             aspace->prot_domain, base, physical, length, vm_prot);
-        if (status != K_OK) cap_access_cancel(aspace, req->address, req->length);
+        if (status != K_OK) {
+            cap_access_cancel(aspace, req->address, req->length);
+        } else if (replaces &&
+                   tlb_invalidate_all(aspace, base, length, TLB_INV_RANGE) != 0) {
+            /* A CPU that remembers the kernel's mapping would write to other memory. The
+             * mapping goes when the capability does, which can be repeated. */
+            return K_ERR_TIMEOUT;
+        }
     }
     if (status != K_OK) (void)aspace_region_detach(aspace, base);
     return status;
@@ -251,7 +270,7 @@ kstatus_t vm_protect_mapped_region(address_space_t *aspace, const bh_vm_request_
     if (!region) return K_ERR_VM_UNMAPPED;
     if ((region->region_flags & VM_REGION_FLAG_READ_ONLY) != 0U &&
         (req->protection & BH_VM_PROT_WRITE) != 0U) return K_ERR_CAP_DENIED;
-    const uint32_t vm_prot = uapi_prot_to_vm_prot(req->protection);
+    const uint32_t vm_prot = vm_prot_from_uapi(req->protection);
     int status = prot_domain_protect_region(aspace->prot_domain, region->base,
                                             region->length, vm_prot);
     if (status != K_OK) return (kstatus_t)status;
@@ -267,9 +286,12 @@ kstatus_t vm_query_region(address_space_t *aspace, const bh_vm_request_t *req,
     if (!region) return K_ERR_VM_UNMAPPED;
     uintptr_t physical = 0U;
     uint32_t vm_prot = 0U;
-    int status = prot_domain_query_region(aspace->prot_domain, (uintptr_t)req->address,
-                                          &physical, &vm_prot);
-    if (status != K_OK) return (kstatus_t)status;
+    if ((region->region_flags & VM_REGION_FLAG_CLOSING) != 0U) return K_ERR_VM_UNMAPPED;
+    if ((region->region_flags & VM_REGION_FLAG_DEMAND) == 0U) {
+        int status = prot_domain_query_region(aspace->prot_domain, (uintptr_t)req->address,
+                                              &physical, &vm_prot);
+        if (status != K_OK) return (kstatus_t)status;
+    }
     *out = (bh_vm_result_t){.address = region->base, .length = region->length,
                             .protection = vm_prot_to_uapi_prot(region->prot)};
     return K_OK;

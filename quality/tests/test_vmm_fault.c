@@ -60,10 +60,25 @@ int prot_domain_protect_region(prot_domain_t *domain, uintptr_t vaddr, size_t si
     return K_OK;
 }
 
+static bool g_page_present = false;
+
+/* No region of these tests is a demand region, see mm/test_demand_region.c */
+int prot_domain_map_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t paddr, size_t size,
+                           uint32_t flags) {
+    (void)domain; (void)vaddr; (void)paddr; (void)size; (void)flags;
+    abort();
+}
+page_t *phys_to_page(phys_addr_t phys) { (void)phys; abort(); }
+phys_addr_t page_to_phys(page_t *page) { (void)page; abort(); }
+
 /* Every page is backed by the address 1 MiB above it, except the second */
 int prot_domain_query_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t *paddr,
                              uint32_t *flags) {
     (void)domain;
+    if (vaddr == 0x1000) { /* the page of the fault tests */
+        *flags = VM_PROT_USER;
+        return g_page_present ? K_OK : K_ERR_VM_UNMAPPED;
+    }
     if (vaddr == 0x11000) return K_ERR_VM_UNMAPPED;
     *paddr = vaddr + 0x100000;
     *flags = 0;
@@ -116,8 +131,6 @@ static int mock_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t pad
     map_page_called++;
     return map_page_result;
 }
-
-static bool g_page_present = false;
 
 static int mock_query_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t *paddr, uint32_t *flags) {
     (void)root_pt;

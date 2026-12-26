@@ -3,6 +3,7 @@
 #include "capability/cap_access.h"
 #include "sched/sched.h"
 #include "mm/aspace.h"
+#include "mm/demand_region.h"
 #include "mm/prot_domain.h"
 #include "mm/tlb.h"
 #include "mm/vm_cap_dispatch.h"
@@ -182,6 +183,29 @@ int prot_domain_query_region(prot_domain_t *domain, uintptr_t vaddr,
   if (flags)
     *flags = mock_pd_flags;
   return K_OK;
+}
+
+/* Private memory. mm/test_demand_region.c tests the real one. */
+static kstatus_t private_status;
+kstatus_t demand_region_reserve(address_space_t *aspace, uintptr_t base, size_t length,
+                                uint32_t prot, uint32_t map_flags, vm_inherit_t inherit,
+                                vm_region_t **out_region) {
+  assert(current_cpu == 0U && map_flags == VM_MAP_FIXED && inherit == VM_INHERIT_NONE);
+  if (private_status != K_OK)
+    return private_status;
+  int status = aspace_region_reserve(aspace, base, length, prot, map_flags, inherit, out_region);
+  if (status == K_OK)
+    mock_region.region_flags = VM_REGION_FLAG_DEMAND;
+  return status;
+}
+kstatus_t demand_region_protect(address_space_t *aspace, vm_region_t *region, uint32_t prot) {
+  assert(current_cpu == 0U && aspace == &mock_aspace && region == &mock_region);
+  region->prot = prot;
+  return private_status;
+}
+kstatus_t demand_region_close(address_space_t *aspace, vm_region_t *region) {
+  assert(current_cpu == 0U && aspace == &mock_aspace && region == &mock_region);
+  return private_status;
 }
 
 bh_status_t bh_copy_from_user(void *dst, const void *src, size_t len) {
@@ -379,7 +403,7 @@ static void test_a_lent_space(void) {
   assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_ERR_CAP_DENIED);
   assert(lent(&cap, BH_VM_OP_PROCESS_QUERY, &req) == K_ERR_CAP_DENIED);
   cap.rights = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_QUERY;
-  assert(lent(&cap, BH_VM_OP_PROCESS_QUERY + 1U, &req) == K_ERR_UNSUPPORTED);
+  assert(lent(&cap, BH_VM_OP_PROCESS_RESERVE + 1U, &req) == K_ERR_UNSUPPORTED);
   service_memory_rights = CAP_RIGHT_MEMORY_MAP; /* received only to be used, not passed on */
   assert(lent(&cap, BH_VM_OP_PROCESS_MAP, &req) == K_ERR_CAP_DENIED);
   service_memory_rights |= CAP_RIGHT_DELEGATE;
@@ -467,6 +491,58 @@ static void test_a_lent_space(void) {
   assert(lent(&cap, BH_VM_OP_PROCESS_PROTECT, &req) == K_OK);
   assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_OK);
   lent_memory_flags = 0U;
+
+  /* Private memory of the program: nothing backs it, and it needs the same rights */
+  req = (bh_vm_request_t){.version = BH_VM_ABI_VERSION, .struct_size = sizeof(req),
+      .address = 0x10000U, .length = 0x4000U,
+      .protection = BH_VM_PROT_READ | BH_VM_PROT_WRITE};
+  const unsigned visits_before = visits;
+  cap.rights = CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_QUERY;
+  assert(lent(&cap, BH_VM_OP_PROCESS_RESERVE, &req) == K_ERR_CAP_DENIED);
+  cap.rights |= CAP_RIGHT_MEMORY_MAP;
+  req.backing_cap = SERVICE_MEMORY_CAP;
+  assert(lent(&cap, BH_VM_OP_PROCESS_RESERVE, &req) == K_ERR_INVALID_ARG);
+  req.backing_cap = 0U;
+  req.backing_offset = 0x1000U;
+  assert(lent(&cap, BH_VM_OP_PROCESS_RESERVE, &req) == K_ERR_INVALID_ARG);
+  req.backing_offset = 0U;
+  req.protection = BH_VM_PROT_WRITE;
+  assert(lent(&cap, BH_VM_OP_PROCESS_RESERVE, &req) == K_ERR_INVALID_ARG);
+  req.protection = BH_VM_PROT_READ | BH_VM_PROT_EXEC;
+  assert(lent(&cap, BH_VM_OP_PROCESS_RESERVE, &req) == K_ERR_INVALID_ARG);
+  req.protection = BH_VM_PROT_READ | BH_VM_PROT_WRITE;
+  assert(visits == visits_before && !mock_region_in_use);
+  private_status = K_ERR_QUOTA_EXCEEDED;
+  assert(lent(&cap, BH_VM_OP_PROCESS_RESERVE, &req) == K_ERR_QUOTA_EXCEEDED);
+  private_status = K_OK;
+
+  memset(&result, 0, sizeof(result));
+  assert(vm_process_space_invoke(&cap, BH_VM_OP_PROCESS_RESERVE, (uintptr_t)&req,
+                                 (uintptr_t)&result) == K_OK);
+  assert(result.address == req.address && result.length == req.length &&
+         result.protection == req.protection && result.struct_size == sizeof(result));
+  assert(backing.type == CAP_TYPE_NONE && mock_region.prot & VM_PROT_USER);
+  assert(lent(&cap, BH_VM_OP_PROCESS_RESERVE, &req) == K_ERR_VM_ALREADY_MAPPED);
+  req.protection = BH_VM_PROT_READ;
+  assert(lent(&cap, BH_VM_OP_PROCESS_PROTECT, &req) == K_OK);
+  assert((mock_region.prot & VM_PROT_WRITE) == 0U);
+  /* It has no pages yet, but it is there */
+  assert(vm_process_space_invoke(&cap, BH_VM_OP_PROCESS_QUERY, (uintptr_t)&req,
+                                 (uintptr_t)&result) == K_OK);
+  assert(result.length == 0x4000U && result.protection == BH_VM_PROT_READ);
+  req.protection = BH_VM_PROT_READ | BH_VM_PROT_EXEC;
+  assert(lent(&cap, BH_VM_OP_PROCESS_PROTECT, &req) == K_ERR_VM_PROT);
+  req.protection = BH_VM_PROT_READ;
+  req.length = 0x1000U; /* only as a whole */
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_ERR_VM_UNMAPPED);
+  req.length = 0x4000U;
+  private_status = K_ERR_TIMEOUT;
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_ERR_TIMEOUT);
+  assert(mock_region_in_use);
+  private_status = K_OK;
+  assert(lent(&cap, BH_VM_OP_PROCESS_UNMAP, &req) == K_OK);
+  assert(!mock_region_in_use);
+
   current_process = &process;
   current_cpu = 0U;
 }

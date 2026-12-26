@@ -317,7 +317,7 @@ void test_page_tables_are_charged(void) {
     assert(account->used == 3U * PAGE_SIZE);
 
     /* Refused before the tables are touched, if they might need more than is left */
-    account->limit = 8U * PAGE_SIZE;
+    account->limit = 5U * PAGE_SIZE;
     pt_next_change = 0;
     const int calls = pt_map_calls;
     assert(prot_domain_map_region(domain, 0x1000, 0x2000, 4096, 0) == K_ERR_QUOTA_EXCEEDED);

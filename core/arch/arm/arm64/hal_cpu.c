@@ -85,6 +85,14 @@ uint64_t hal_irq_timer_vector(void) {
     return 30U;
 }
 
+bh_fault_access_t hal_cpu_get_fault_access(const void *trap_frame) {
+    if (!hal_cpu_is_page_fault(trap_frame)) return BH_FAULT_ACCESS_UNKNOWN;
+    const uint64_t esr = ((const trap_frame_t *)trap_frame)->cause;
+    /* WnR is also set for cache maintenance (CM), which only needs to read */
+    const bool write = (esr & (1U << 6)) != 0U && (esr & (1U << 8)) == 0U;
+    return write ? BH_FAULT_ACCESS_WRITE : BH_FAULT_ACCESS_READ;
+}
+
 uint64_t hal_cpu_get_fault_address(const void *trap_frame) {
     if (!trap_frame) return 0;
     const bh_arm64_raw_trap_frame_t *raw =

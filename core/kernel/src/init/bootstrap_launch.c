@@ -570,7 +570,8 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         return bh_memory_object_create(parent_table, arg0, arg1);
     }
     if (dispatch_cap.type == CAP_TYPE_PROCESS) {
-        if (opcode >= BH_VM_OP_PROCESS_MAP && opcode <= BH_VM_OP_PROCESS_QUERY)
+        if ((opcode >= BH_VM_OP_PROCESS_MAP && opcode <= BH_VM_OP_PROCESS_QUERY) ||
+            opcode == BH_VM_OP_PROCESS_RESERVE)
             return vm_process_space_invoke(&dispatch_cap, opcode, arg0, arg1);
         /* The process exists as long as the capability, and its identity never changes. */
         if (opcode == BH_ENDPOINT_OP_PROBE) return K_OK;

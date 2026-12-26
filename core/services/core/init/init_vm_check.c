@@ -8,7 +8,7 @@
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/system/memory.h>
 #include <bharat/vm/client.h>
-#include <memory_limit_check.h>
+#include <private_memory_check.h>
 #include <ipc_user.h>
 
 /* Inside the user range of every build with address translation */
@@ -281,7 +281,9 @@ static const char *check_memory_once(uint32_t namesvc_cap, uint32_t mode, uint32
     const int32_t step = run_parent(&parent);
     if (step != 0) {
         log_step(step);
-        if (bharat_bootstrap_poll(program.event_receive_cap, &event) == 0) log_step(event.status);
+        if (bharat_bootstrap_poll(program.event_receive_cap, &event) == 0)
+            bh_share_child_failed_step = event.status;
+        if (bh_share_child_failed_step != 0) log_step(bh_share_child_failed_step);
         return "MEMORY";
     }
     EXPECT("SHARE_CLOSE", ipc_endpoint_close(program.service_send_cap) == 0);
@@ -310,6 +312,11 @@ void init_check_shared_memory(uint32_t namesvc_cap) {
 void init_check_memory_limit(uint32_t namesvc_cap) {
     report(check_memory(namesvc_cap, BH_VM_TEST_CLIENT_GREEDY, bh_limit_run_parent),
            "USER_INIT: MEMORY_LIMIT_OK\n");
+}
+
+void init_check_private_memory(uint32_t namesvc_cap) {
+    report(check_memory(namesvc_cap, BH_VM_TEST_CLIENT_PRIVATE, bh_private_run_parent),
+           "USER_INIT: PRIVATE_MEMORY_OK\n");
 }
 
 #if defined(BHARAT_SMP_BENCHMARK)

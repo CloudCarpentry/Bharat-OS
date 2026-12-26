@@ -9,6 +9,7 @@ tags:
   - memory
 see_also:
   - memory-limits.md
+  - demand-paging.md
   - vm-authority-path.md
   - ../kernel/capabilities/cspace.md
 ---

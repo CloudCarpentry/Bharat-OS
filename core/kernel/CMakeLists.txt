@@ -375,7 +375,7 @@ target_compile_options(bharat_mm_accel PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffreesta
 
 # MMU-Lite and MPU builds still need real address spaces and protection domains for
 # userspace. vmm_stub.c gives every process the same memory and protects nothing.
-# Optional demand paging/COW stay governed by their separate feature flags.
+# Without BHARAT_ENABLE_DEMAND_PAGING private memory gets all its pages when it is reserved.
 if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ONLY)
     add_library(bharat_mm_aspace OBJECT
         src/mm/vm/aspace/aspace.c
@@ -395,6 +395,7 @@ if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ON
 
     add_library(bharat_mm_fault OBJECT
         src/mm/vm/fault/fault.c
+        src/mm/vm/demand_region.c
     )
     target_link_libraries(bharat_mm_fault PRIVATE bharat_kernel_includes bharat_kernel_buildopts)
     target_compile_options(bharat_mm_fault PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffreestanding> $<$<COMPILE_LANGUAGE:C>:-fno-builtin> $<$<COMPILE_LANGUAGE:C>:-fno-pic>)
