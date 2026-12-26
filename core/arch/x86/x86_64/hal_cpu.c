@@ -77,6 +77,11 @@ void hal_cpu_halt(void) {
   __asm__ volatile("hlt");
 }
 
+void hal_cpu_wait_for_interrupt(void) {
+  /* STI takes effect after the next instruction, so nothing can arrive before HLT. */
+  __asm__ volatile("sti; hlt" ::: "memory");
+}
+
 void hal_cpu_reboot(void) {
   // Attempt a reboot using 8042 keyboard controller
   x86_outb(0x64, 0xFE);

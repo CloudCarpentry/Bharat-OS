@@ -170,6 +170,12 @@ void hal_interrupt_handle_trap_irq(uint64_t hw_cause,
     }
 }
 
+/* Right where a pending interrupt ends the halt even while interrupts are off. */
+__attribute__((weak)) void hal_cpu_wait_for_interrupt(void) {
+    hal_cpu_halt();
+    hal_cpu_enable_interrupts();
+}
+
 // --- Forwarding Bottom-Half APIs ---
 int hal_irq_defer(irq_deferred_work_t* work) {
     if (!work || !work->callback) return -1;

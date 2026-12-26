@@ -451,6 +451,7 @@ void bh_secondary_cpu_entry(uint64_t context_phys) {
     }
     hal_cpu_enable_interrupts();
     sched_reschedule();
+    sched_idle_loop();
 
 halt_loop:
     while (1) {

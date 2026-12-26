@@ -90,6 +90,12 @@ static inline uint32_t sched_current_core_or_panic(void) {
 
 sched_policy_t sched_policy_for_core(uint32_t core_id);
 void sched_note_served(void);
+/* The tick of an idle CPU (sched_idle.c). All of these act on the current CPU. */
+void sched_tick_init(sched_rq_t *rq);
+void sched_tick_catch_up(sched_rq_t *rq);
+void sched_tick_restart(sched_rq_t *rq);
+void sched_tick_prepare_idle(void);
+bool sched_cpu_balances(uint32_t core);
 uint64_t sched_processes_created(void);
 void sched_report_silence(void);
 bh_thread_t *sched_find_steal_candidate(uint32_t core_id, uint32_t target_cpu);

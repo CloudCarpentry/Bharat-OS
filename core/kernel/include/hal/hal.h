@@ -13,6 +13,10 @@
 // CPU operations that must be implemented by each target architecture
 void hal_cpu_halt(void);
 
+/* Call with interrupts off. Sleeps until one is pending, also if it arrived just before,
+ * and returns with interrupts on. */
+void hal_cpu_wait_for_interrupt(void);
+
 /* Call after writing instructions to memory, before any CPU runs them. A CPU whose
  * instruction cache cannot be reached from here refreshes it when it loads a program's
  * protection state. */
