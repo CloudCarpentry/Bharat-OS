@@ -19,6 +19,8 @@
 #define BH_VM_TEST_CLIENT_PRIVATE 0x560BU
 /* Runs several threads, see thread_check.h. Needs no vm_manager. */
 #define BH_VM_TEST_CLIENT_THREADS 0x560CU
+/* Uses the C library, see libc_check.h. Needs no vm_manager. */
+#define BH_VM_TEST_CLIENT_LIBC 0x560DU
 
 /* Benchmark builds: measures system calls and IPC, reports READY and returns */
 #define BH_VM_TEST_CLIENT_BENCHMARK 0x5605U

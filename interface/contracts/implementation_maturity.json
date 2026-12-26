@@ -98,6 +98,12 @@
       "evidence": "A program starts more threads in user mode, on any CPU, and all of them end with it (USER_INIT: THREADS_OK, RT_PROGRAMS: THREADS), with MMU, MMU-Lite and MPU. They can wait for a word or for the end of a thread, and each has a pointer to its own data. No _Thread_local variables and no Linux clone. QEMU only."
     },
     {
+      "id": "userspace.c_library",
+      "maturity": "PARTIAL",
+      "sources": ["core/lib/bharatlibc", "core/lib/include/libc_check.h"],
+      "evidence": "Native programs use one C library: strings, numbers, sorting, malloc, printf and exit, compared with glibc in host tests and run by a program with several threads on every CPU (USER_INIT: LIBC_OK, RT_PROGRAMS: LIBC), with MMU, MMU-Lite and MPU. No files, time of day, math.h or _Thread_local variables, and one errno for the program. QEMU only."
+    },
+    {
       "id": "mm.demand_paging",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/mm/vm/demand_region.c", "core/kernel/src/mm/vm/fault/fault.c", "core/lib/vm/include/bharat/vm/memory.h"],

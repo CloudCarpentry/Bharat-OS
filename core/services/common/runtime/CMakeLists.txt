@@ -15,6 +15,7 @@ target_include_directories(bharat_service_runtime
 )
 
 target_link_libraries(bharat_service_runtime
+    PUBLIC bharatlibc_headers
     PRIVATE
     ipc
     bharat_libnamesvc

@@ -8,5 +8,5 @@ if(BHARAT_SMP_BENCHMARK)
     target_compile_definitions(vm_test_client PRIVATE BHARAT_SMP_BENCHMARK=1)
 endif()
 target_link_libraries(vm_test_client PRIVATE bharat_user_buildopts bharat_freestanding bharat_syscall
-    runtime ipc cap bharat_libnamesvc bharat_libvm)
+    runtime ipc cap bharat_libnamesvc bharat_libvm bharatc)
 bharat_configure_userspace_binary(vm_test_client)

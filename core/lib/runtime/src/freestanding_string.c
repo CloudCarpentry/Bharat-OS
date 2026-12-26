@@ -1,6 +1,16 @@
 #include <bharat/runtime/freestanding_string.h>
 #include <stdint.h>
 
+/* For programs without the C library, which has faster ones. The linker takes those if a
+ * program has both. */
+#pragma weak memset
+#pragma weak memcpy
+#pragma weak memmove
+#pragma weak memcmp
+#pragma weak strlen
+#pragma weak strncpy
+#pragma weak strncmp
+
 void *memset(void *s, int c, size_t n) {
     unsigned char *p = s;
     while(n--) *p++ = (unsigned char)c;

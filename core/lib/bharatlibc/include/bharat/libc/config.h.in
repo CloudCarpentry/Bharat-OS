@@ -22,11 +22,12 @@
 #cmakedefine BH_LIBC_PROFILE_RT_SAFE 1
 #cmakedefine BH_LIBC_PROFILE_EDGE_POSIX 1
 #cmakedefine BH_LIBC_PROFILE_HOSTED_DESKTOP 1
+#cmakedefine BH_LIBC_PROFILE_CLOUD_VM_BASE 1
 #cmakedefine BH_LIBC_PROFILE_HOST_TEST 1
 
-#cmakedefine01 BH_LIBC_HAS_FIXED_ALLOCATOR
-#cmakedefine01 BH_LIBC_HAS_POSIX_IO
-#cmakedefine01 BH_LIBC_HAS_PTHREAD
+/* 0: malloc() has only what bh_malloc_use_memory() gave it */
+#cmakedefine01 BH_LIBC_HAS_DYNAMIC_ALLOCATION
+/* 0: %f, %e and %g fail like an unknown format, which makes programs smaller */
 #cmakedefine01 BH_LIBC_HAS_FLOAT_PRINTF
 
 #endif /* BHARATLIBC_CONFIG_H */
