@@ -51,6 +51,7 @@
 #define LV_FONT_MONTSERRAT_16   1
 #define LV_FONT_MONTSERRAT_20   1
 #define LV_FONT_MONTSERRAT_28   1
+#define LV_FONT_UNSCII_16       1 /* all letters are equally wide, for the terminal */
 
 /* Theme configuration: the components bring their own styles */
 #define LV_USE_THEME_DEFAULT    0

@@ -40,6 +40,10 @@ typedef struct {
 /* Copies them */
 void bharat_lvgl_window_set_events(const bharat_lvgl_window_events_t *events);
 
+/* Keeps bh_system_info_view() of <bharat/system_info/client.h> up to date, about once a second.
+ * changed runs after each time. The program never waits for it. */
+void bharat_lvgl_system_info_start(void (*changed)(void));
+
 /* What LVGL has no events for. Such an event goes to the object at the place, and then to its
  * parents, until one sets used. What nobody uses scrolls, except for the buttons. */
 typedef struct {
