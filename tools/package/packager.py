@@ -200,7 +200,7 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
             if service_name == "_metadata":
                 continue
             boot_cls = svc_data["info"].get("boot_class")
-            if boot_cls == "CORE":
+            if boot_cls in ("CORE", "ON_REQUEST"):
                 try:
                     service_path = _find_required_root_binary(plan.build_outputs.build_dir, service_name)
                     service_bytes = service_path.read_bytes()

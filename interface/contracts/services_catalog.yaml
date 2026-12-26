@@ -78,25 +78,25 @@ services:
     dependencies: [display_broker, input_service]
     supported_runtime_models: [FULL]
 
-  # Programs with a window, on the desktop profile only
+  # Programs with a window, where the GUI level is "windows". The desktop asks init to start them.
   notes:
     executable: notes
     module_id: notes
-    boot_class: CORE
+    boot_class: ON_REQUEST
     dependencies: [gui_showcase]
     supported_runtime_models: [FULL]
 
   uptime:
     executable: uptime
     module_id: uptime
-    boot_class: CORE
+    boot_class: ON_REQUEST
     dependencies: [gui_showcase]
     supported_runtime_models: [FULL]
 
   pictures:
     executable: pictures
     module_id: pictures
-    boot_class: CORE
+    boot_class: ON_REQUEST
     dependencies: [gui_showcase]
     supported_runtime_models: [FULL]
 

@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from tools.build.service_graph import GUI_LEVELS, gui_level
 from tools.build.target_resolver import resolve_yaml_target, validate_yaml_target
 
 
@@ -102,14 +103,33 @@ def test_rtos_targets_explicitly_launch_static_supervisor(target):
     assert graph["rt_task"]["state"] == graph["rt_libc"]["state"] == "required"
 
 
-@pytest.mark.parametrize("target,starts", [
-    ("x86_64_desktop_gui", True), ("arm64_mobile_gui", False), ("x86_64_desktop_headless", False),
+@pytest.mark.parametrize("target,level", [
+    ("x86_64_desktop_gui", "windows"), ("arm64_mobile_gui", "single"), ("x86_64_desktop_headless", "none"),
+    ("arm64_automotive_headless", "none"), ("arm32_rtos_mpu_headless", "none"),
 ])
-def test_windows_are_only_on_the_desktop_profile(target, starts):
+def test_each_kind_of_device_has_its_gui_level(target, level):
     repo = Path(__file__).resolve().parents[3]
     resolved = resolve_yaml_target(repo / "delivery/targets/qemu" / f"{target}.yaml")
     graph = resolved.source_metadata["resolved_service_graph"]
-    assert [name in graph for name in ("notes", "uptime", "pictures")] == [starts] * 3
+    names = [name for name in GUI_LEVELS["windows"] if name in graph]
+    assert names == list(GUI_LEVELS[level])
+    assert resolved.build.cmake_defs["BHARAT_GUI_LEVEL"] == level
+    for name in GUI_LEVELS["windows"]:
+        assert resolved.build.cmake_defs[f"BHARAT_BUILD_SVC_{name.upper()}"] == ("ON" if name in names else "OFF")
+
+
+def test_a_target_can_choose_its_gui_level():
+    target = {"device_profile": "desktop", "build": {"cmake_defs": {"BHARAT_BOOT_GUI": True}}}
+    assert gui_level(target) == "windows"
+    for level in GUI_LEVELS:
+        assert gui_level({**target, "gui_level": level}) == level
+    with pytest.raises(ValueError, match="Unknown gui_level"):
+        gui_level({**target, "gui_level": "huge"})
+    # A level that the build cannot have is an error, and not silently less
+    for changed in ({"device_profile": "edge"}, {"build": {}}):
+        assert gui_level({**target, **changed}) == "none"
+        with pytest.raises(ValueError, match="needs BHARAT_BOOT_GUI"):
+            gui_level({**target, **changed, "gui_level": "single"})
 
 
 @pytest.mark.parametrize("target,starts", [
