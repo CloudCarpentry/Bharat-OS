@@ -406,6 +406,52 @@ static void test_message_with_a_capability(void) {
     end();
 }
 
+/* The CPU of the sender sends the capabilities along, because it knows who received last.
+ * Then the receiver does not have to ask it. */
+static void test_capabilities_come_with_the_message(void) {
+    start();
+    g_cpu = OTHER;
+    capability_table_t *service = cap_table_create();
+    g_cpu = HOME;
+    uint32_t inbox = 0U;
+    assert(service != NULL);
+    assert(cap_table_delegate(g_program, service, g_receive, CAP_RIGHT_ENDPOINT_RECEIVE |
+                              CAP_RIGHT_DELEGATE, &inbox) == 0);
+    for (uint32_t round = 0U; round < 4U; ++round) {
+        g_cpu = OTHER;
+        g_thread.state = THREAD_STATE_READY;
+        g_while_blocked = NULL;
+        assert(ipc_endpoint_receive_envelope(service, inbox, &g_word, sizeof(g_word), &g_length, 1U,
+                                             &g_envelope) == IPC_ERR_TIMEOUT);
+        g_cpu = HOME;
+        assert(send(g_send, round, g_send, g_reply_send) == IPC_OK);
+        if (round == 2U) revoke_at_home(g_reply_send);
+        g_cpu = OTHER;
+        g_waits = 0U;
+        const int status = ipc_endpoint_receive_envelope(service, inbox, &g_word, sizeof(g_word),
+                                                         &g_length, 0U, &g_envelope);
+        if (round == 2U) {
+            assert(status == IPC_ERR_CAP_INSTALL_FAILED && entries(service) == 1U);
+            break;
+        }
+        assert(status == IPC_OK && g_word == round && g_waits == 0U);
+        capability_entry_t reply, authority, sent;
+        assert(cap_table_lookup(service, g_envelope.reply_send_cap, CAP_TYPE_ENDPOINT,
+                                CAP_RIGHT_ENDPOINT_SEND, &reply) == 0);
+        assert(cap_table_lookup(service, g_envelope.authority_cap, CAP_TYPE_ENDPOINT,
+                                CAP_RIGHT_ENDPOINT_SEND, &authority) == 0);
+        assert(cap_table_lookup(g_program, g_send, CAP_TYPE_ENDPOINT, 0U, &sent) == 0 &&
+               authority.object_ref == sent.object_ref);
+        assert(cap_table_lookup(g_program, g_reply_send, CAP_TYPE_ENDPOINT, 0U, &sent) == 0 &&
+               reply.object_ref == sent.object_ref);
+        assert(cap_table_revoke(service, g_envelope.reply_send_cap) == 0);
+        assert(cap_table_revoke(service, g_envelope.authority_cap) == 0);
+    }
+    g_cpu = OTHER;
+    assert(cap_table_destroy(service) == K_OK);
+    end();
+}
+
 static void ten_ticks_later(void) {
     g_ticks[AWAY] += 10U;
     send_reply_cap_from_home();
@@ -503,6 +549,7 @@ int main(void) {
     test_what_has_no_copy_goes_home();
     test_messages_away_from_home();
     test_message_with_a_capability();
+    test_capabilities_come_with_the_message();
     test_time_limit_goes_along();
     test_revoke_during_a_send();
     test_revoke_during_a_receive();

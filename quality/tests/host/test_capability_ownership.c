@@ -725,6 +725,148 @@ static void test_fetch_answered_too_late(void) {
     assert(revoke_on(1, root) == 0 && in_use(2) == 0);
 }
 
+typedef struct {
+    bh_cap_locator_t locator;
+    bh_cap_offer_t offer;
+} sent_cap_t;
+
+// What a message carries: core "from" sends it, and expects that core "to" receives it
+static sent_cap_t offer_to(uint32_t from, uint32_t to, uint32_t cap) {
+    sent_cap_t sent;
+    g_current_cpu_id = from;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[from], cap, SHARE_RIGHTS, &sent.locator) ==
+           K_OK);
+    bh_cap_transfer_offer(&sent.locator, SHARE_RIGHTS, to, &sent.offer);
+    return sent;
+}
+
+static kstatus_t take(uint32_t core, const sent_cap_t *sent, uint32_t *out) {
+    *out = 0;
+    g_current_cpu_id = core;
+    return bh_cap_transfer_take(&sent->locator, &sent->offer, &g_mock_cap_tables[core],
+                                SHARE_RIGHTS, out);
+}
+
+static void test_offer_needs_no_answer(void) {
+    printf("Running capability offered with a message...\n");
+    setup_host_test_environment();
+
+    uint32_t root = grant_on(1, 0x1000);
+    uint32_t copy = 0;
+    uint32_t fetched = 0;
+    sent_cap_t sent = offer_to(1, 2, root);
+    assert(sent.offer.valid);
+    g_core_stopped[1] = true;
+    assert(take(2, &sent, &copy) == K_OK && usable(2, copy));
+    // A capability that was not shared ends without a word to anyone, so offers stay good
+    g_core_stopped[1] = false;
+    assert(revoke_on(1, grant_on(1, 0x2000)) == 0);
+    g_core_stopped[1] = true;
+    uint32_t again = 0;
+    assert(take(2, &sent, &again) == K_OK && again != copy);
+    g_core_stopped[1] = false;
+
+    // It is what the owner would have answered
+    assert(fetch(2, &sent.locator, SHARE_RIGHTS, &fetched) == K_OK);
+    capability_entry_t a = *cap_table_entry(&g_mock_cap_tables[2], bh_cap_index(copy) - 1U);
+    capability_entry_t b = *cap_table_entry(&g_mock_cap_tables[2], bh_cap_index(fetched) - 1U);
+    assert(a.type == b.type && a.rights == b.rights && a.flags == b.flags &&
+           a.object_ref == b.object_ref && a.owner_core == b.owner_core &&
+           a.scope_id == b.scope_id && a.remote_depth == b.remote_depth && a.remote_depth == 1U &&
+           a.instance_id.origin_core == b.instance_id.origin_core &&
+           a.instance_id.object_id == b.instance_id.object_id &&
+           a.install_request == b.install_request && cap_locator_same(&a.parent, &b.parent) &&
+           a.revocation_epoch == b.revocation_epoch);
+
+    // The message went elsewhere
+    uint32_t on3 = 0;
+    assert(take(3, &sent, &on3) == K_OK && usable(3, on3));
+    assert(revoke_on(1, root) == 0);
+    assert(in_use(1) == 0 && in_use(2) == 0 && in_use(3) == 0);
+}
+
+static sent_cap_t g_sent;
+
+static void take_before_the_question(void) {
+    uint32_t saved = g_current_cpu_id;
+    uint32_t copy;
+    assert(take(2, &g_sent, &copy) != K_OK);
+    g_current_cpu_id = saved;
+}
+
+static void test_revoked_offer_is_worthless(void) {
+    printf("Running offers of revoked capabilities...\n");
+    setup_host_test_environment();
+    uint32_t copy = 0;
+
+    // Revoked while the message waited. The question to core 2 found nothing there.
+    uint32_t root = grant_on(1, 0x1000);
+    sent_cap_t sent = offer_to(1, 2, root);
+    assert(revoke_on(1, root) == 0);
+    assert(take(2, &sent, &copy) != K_OK && copy == 0 && in_use(2) == 0);
+
+    // By the owner of an ancestor, on a third core
+    root = grant_on(0, 0x1000);
+    sent = offer_to(1, 2, share(0, 1, root));
+    assert(revoke_on(0, root) == 0);
+    assert(take(2, &sent, &copy) != K_OK && in_use(2) == 0);
+
+    // The revoke has begun, and core 2 is not asked yet
+    root = grant_on(1, 0x1000);
+    g_sent = offer_to(1, 2, root);
+    g_while_waiting = take_before_the_question;
+    assert(revoke_on(1, root) == 0);
+    assert(g_while_waiting == NULL && in_use(2) == 0);
+
+    // Nobody can tell without the owner once one of its shared capabilities has ended
+    root = grant_on(1, 0x1000);
+    sent = offer_to(1, 2, root);
+    uint32_t other = grant_on(1, 0x2000);
+    (void)share(1, 3, other);
+    assert(revoke_on(1, other) == 0);
+    g_core_stopped[1] = true;
+    assert(take(2, &sent, &copy) == K_ERR_TIMEOUT && in_use(2) == 0);
+    g_core_stopped[1] = false;
+    let_core_run(1);
+    let_core_run(2);
+    assert(take(2, &sent, &copy) == K_OK && in_use(2) == 1);
+    assert(revoke_on(1, root) == 0 && in_use(2) == 0);
+}
+
+static void test_what_is_not_offered(void) {
+    printf("Running offers that are not made...\n");
+    setup_host_test_environment();
+    uint32_t root = grant_on(1, 0x1000);
+    sent_cap_t sent = offer_to(1, 1, root);
+    assert(!sent.offer.valid);
+    bh_cap_transfer_offer(&sent.locator, SHARE_RIGHTS, MAX_CPUS, &sent.offer);
+    assert(!sent.offer.valid);
+    bh_cap_transfer_offer(&sent.locator, SHARE_RIGHTS | CAP_RIGHT_MEMORY_SHARE, 2, &sent.offer);
+    assert(!sent.offer.valid);
+    g_current_cpu_id = 3;
+    bh_cap_transfer_offer(&sent.locator, SHARE_RIGHTS, 2, &sent.offer);
+    assert(!sent.offer.valid);
+    assert(cap_table_entry(&g_mock_cap_tables[1], bh_cap_index(root) - 1U)->remote_child_cores ==
+           0U);
+
+    // Not into the CSpace of another core
+    uint32_t copy = 0;
+    sent = offer_to(1, 2, root);
+    assert(sent.offer.valid);
+    assert(bh_cap_transfer_take(&sent.locator, &sent.offer, &g_mock_cap_tables[2], SHARE_RIGHTS,
+                                &copy) == K_ERR_CAP_OWNERSHIP);
+    g_current_cpu_id = 2;
+    assert(bh_cap_transfer_take(&sent.locator, &sent.offer, &g_mock_cap_tables[3], SHARE_RIGHTS,
+                                &copy) == K_ERR_CAP_OWNERSHIP);
+    assert(in_use(3) == 0);
+
+    // An older entry of the same slot, whose number a capability id cannot tell apart
+    sent.locator.generation += 1U << (32U - BH_CAP_GEN_SHIFT);
+    g_current_cpu_id = 1;
+    bh_cap_transfer_offer(&sent.locator, SHARE_RIGHTS, 2, &sent.offer);
+    assert(!sent.offer.valid);
+}
+
 // A launcher may hold a program of another CPU, but only that CPU may act on it
 static void test_process_is_used_by_its_owner_only(void) {
     printf("Running process capability on another CPU...\n");
@@ -964,6 +1106,45 @@ static void model_replace_table(uint32_t t) {
     assert(g_model_tables[t] != NULL);
 }
 
+// Messages under way, which may be received at any time later, or never
+#define MODEL_MESSAGES 16U
+static struct {
+    uint32_t node;
+    uint32_t core;
+    sent_cap_t sent;
+} g_model_messages[MODEL_MESSAGES];
+
+static uint32_t model_send_or_receive(uint32_t random, uint32_t node) {
+    const uint32_t i = random % MODEL_MESSAGES;
+    const uint32_t table = (random >> 8) % MODEL_TABLES;
+    bh_cap_offer_t *offer = &g_model_messages[i].sent.offer;
+    if (!offer->valid) {
+        model_node_t *n = &g_model[node];
+        const uint32_t from = n->table % MODEL_CORES;
+        if (!n->alive || table % MODEL_CORES == from) return 0U;
+        g_model_messages[i].node = node;
+        g_model_messages[i].core = table % MODEL_CORES;
+        g_current_cpu_id = from;
+        bh_cap_locator_t *locator = &g_model_messages[i].sent.locator;
+        assert(bh_cap_transfer_capture(g_model_tables[n->table], n->cap, SHARE_RIGHTS, locator) ==
+               K_OK);
+        bh_cap_transfer_offer(locator, SHARE_RIGHTS, table % MODEL_CORES, offer);
+        n->left_core |= offer->valid; // not if it crossed too many cores already
+        return 0U;
+    }
+    const uint32_t from = g_model_messages[i].node;
+    const uint32_t to = g_model_messages[i].core + table / MODEL_CORES * MODEL_CORES;
+    uint32_t cap = 0;
+    g_current_cpu_id = g_model_messages[i].core;
+    kstatus_t status = bh_cap_transfer_take(&g_model_messages[i].sent.locator, offer,
+                                            g_model_tables[to], SHARE_RIGHTS, &cap);
+    offer->valid = false;
+    assert(g_model[from].alive ? status == K_OK || status == K_ERR_NO_RESOURCES : status != K_OK);
+    if (status != K_OK) return 0U;
+    g_model[g_model_count++] = (model_node_t){to, cap, (int32_t)from, true, false};
+    return 1U;
+}
+
 // Returns the size of the largest table.
 static uint32_t test_random_shares_and_revokes(uint32_t seed, uint32_t revoke_from) {
     setup_host_test_environment();
@@ -973,9 +1154,11 @@ static uint32_t test_random_shares_and_revokes(uint32_t seed, uint32_t revoke_fr
         g_model_tables[t] = t < MODEL_CORES ? &g_mock_cap_tables[t] : cap_table_create();
         assert(g_model_tables[t] != NULL);
     }
+    memset(g_model_messages, 0, sizeof(g_model_messages));
     uint32_t random = seed;
     uint32_t shares = 0;
     uint32_t revokes = 0;
+    uint32_t received = 0;
     uint32_t most = 0;
     for (uint32_t step = 0; step < 3000U && g_model_count < MODEL_NODES; step++) {
         random = random * 1664525U + 1013904223U;
@@ -1015,6 +1198,9 @@ static uint32_t test_random_shares_and_revokes(uint32_t seed, uint32_t revoke_fr
         } else if (table >= MODEL_CORES) {
             model_replace_table(table);
         }
+        if (g_model_count != 0U && g_model_count < MODEL_NODES) {
+            received += model_send_or_receive(random >> 5, node);
+        }
 
         uint32_t alive[MODEL_TABLES] = {0};
         for (uint32_t i = 0; i < g_model_count; i++) {
@@ -1031,7 +1217,7 @@ static uint32_t test_random_shares_and_revokes(uint32_t seed, uint32_t revoke_fr
         }
         check_lists();
     }
-    assert(shares > 500U && revokes > 20U);
+    assert(shares > 500U && revokes > 20U && received > 100U);
     return most;
 }
 
@@ -1453,6 +1639,9 @@ int main(void) {
     test_revoke_reaches_the_cpus_that_answer();
     test_receiver_fetches_capability();
     test_fetch_answered_too_late();
+    test_offer_needs_no_answer();
+    test_revoked_offer_is_worthless();
+    test_what_is_not_offered();
     test_process_is_used_by_its_owner_only();
     test_overlapping_revokes();
     test_revoke_during_share();

@@ -54,6 +54,9 @@ static bool cap_node_set_state(const bh_cap_locator_t *node, cap_state_t state) 
         return false;
     }
     entry->state = state;
+    if (entry->remote_child_cores != 0U) {
+        cap_remote_end_offers();
+    }
     spin_unlock(&table->lock);
     return true;
 }

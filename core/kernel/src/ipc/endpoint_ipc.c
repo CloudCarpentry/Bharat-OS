@@ -42,11 +42,17 @@ typedef struct {
      * Endpoint lock protects message/claim state. CSpace installation runs only
      * after releasing it; no endpoint lock spans a capability operation. */
     bh_cap_locator_t cap_transfer_source;
+    bh_cap_offer_t cap_offer;
 
     /* Second transfer slot for explicit RPC reply send capability (Amendment D) */
     uint32_t reply_cap_transfer_id;
     uint64_t reply_cap_transfer_rights;
     bh_cap_locator_t reply_cap_transfer_source;
+    bh_cap_offer_t reply_cap_offer;
+
+    /* The CPU that last received here, plus one. It is only a guess at the next one, so it
+     * is read without the lock. */
+    uint32_t receiver_core;
 
     ipc_provenance_t provenance;
     mem_account_t *account; /* of the program that created it */
@@ -160,9 +166,11 @@ static void ipc_endpoint_clear_msg_locked(ipc_endpoint_t *ep) {
     ep->msg.cap_transfer_id = 0U;
     ep->msg.cap_transfer_rights = 0U;
     ep->cap_transfer_source = (bh_cap_locator_t){0};
+    ep->cap_offer = (bh_cap_offer_t){0};
     ep->reply_cap_transfer_id = 0U;
     ep->reply_cap_transfer_rights = 0U;
     ep->reply_cap_transfer_source = (bh_cap_locator_t){0};
+    ep->reply_cap_offer = (bh_cap_offer_t){0};
     ep->provenance = (ipc_provenance_t){0};
     ep->has_msg = 0U;
 }
@@ -445,6 +453,7 @@ int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint3
         ep->queued_msgs = 0U;
         ep->dropped_msgs = 0U;
         ep->timeouts = 0U;
+        ep->receiver_core = 0U;
         ipc_endpoint_clear_msg_locked(ep);
         sched_wait_queue_init(&ep->senders);
         sched_wait_queue_init(&ep->receivers);
@@ -561,6 +570,8 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
         }
     }
 
+    bh_cap_offer_t offer = {0};
+    bh_cap_offer_t reply_offer = {0};
     uint64_t deadline = ipc_wait_deadline(timeout_ticks);
     /* Away from home the work on the capabilities to send may have waited for that CPU */
     bool waited = began_away && (cap_to_send != 0U || reply_cap_to_send != 0U);
@@ -587,6 +598,14 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
                 return IPC_ERR_PERM;
             }
             deadline = ipc_wait_deadline(ticks_left);
+        }
+        const uint32_t receiver = __atomic_load_n(&ep->receiver_core, __ATOMIC_RELAXED);
+        if (receiver != 0U && cap_to_send != 0U) {
+            bh_cap_transfer_offer(&transfer_source, cap_send_rights, receiver - 1U, &offer);
+        }
+        if (receiver != 0U && reply_cap_to_send != 0U) {
+            bh_cap_transfer_offer(&reply_transfer_source, reply_cap_rights, receiver - 1U,
+                                  &reply_offer);
         }
         spin_lock(&ep->lock);
 
@@ -654,6 +673,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
         ep->msg.cap_transfer_id = cap_to_send;
         ep->msg.cap_transfer_rights = cap_send_rights;
         ep->cap_transfer_source = transfer_source;
+        ep->cap_offer = offer;
     } else {
         ep->msg.cap_transfer_id = 0U;
         ep->msg.cap_transfer_rights = 0U;
@@ -665,6 +685,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
         ep->reply_cap_transfer_id = reply_cap_to_send;
         ep->reply_cap_transfer_rights = reply_cap_rights;
         ep->reply_cap_transfer_source = reply_transfer_source;
+        ep->reply_cap_offer = reply_offer;
     } else {
         ep->reply_cap_transfer_id = 0U;
         ep->reply_cap_transfer_rights = 0U;
@@ -963,6 +984,7 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
         } else {
             cur->ipc_deadline_ticks = 0;
         }
+        __atomic_store_n(&ep->receiver_core, table->owner_core + 1U, __ATOMIC_RELAXED);
         ipc_wait_queue_add(&ep->receivers, cur);
         ep->queued_msgs++;
         spin_unlock(&ep->lock);
@@ -1004,6 +1026,8 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
     bh_cap_locator_t reply_source = ep->reply_cap_transfer_source;
     uint64_t reply_rights = ep->reply_cap_transfer_rights;
     uint32_t reply_id = ep->reply_cap_transfer_id;
+    const bh_cap_offer_t offer = ep->cap_offer;
+    const bh_cap_offer_t reply_offer = ep->reply_cap_offer;
 
     ipc_provenance_t prov = ep->provenance;
     spin_unlock(&ep->lock);
@@ -1013,13 +1037,13 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
     kstatus_t install_ret = K_OK;
 
     if (transfer_id != 0U) {
-        install_ret = bh_cap_transfer_install(&source, table, transfer_rights,
-                                              &newly_installed_cap_id);
+        install_ret = bh_cap_transfer_take(&source, &offer, table, transfer_rights,
+                                           &newly_installed_cap_id);
     }
 
     if (install_ret == K_OK && reply_id != 0U) {
-        install_ret = bh_cap_transfer_install(&reply_source, table, reply_rights,
-                                              &newly_installed_reply_cap_id);
+        install_ret = bh_cap_transfer_take(&reply_source, &reply_offer, table, reply_rights,
+                                           &newly_installed_reply_cap_id);
         if (install_ret != K_OK && newly_installed_cap_id != 0U) {
             // Atomic rollback of Slot 0 if Slot 1 installation fails (Amendment D)
             cap_table_revoke(table, newly_installed_cap_id);

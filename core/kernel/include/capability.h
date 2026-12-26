@@ -496,6 +496,31 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *locator,
                                    cap_rights_mask_t rights,
                                    uint32_t *out_cap_id);
 
+/* What the CPU that installs a captured capability would otherwise have to ask its owner
+ * for. It spares that CPU the question, and authorizes nothing by itself. */
+typedef struct {
+    uint64_t object_ref;
+    uint64_t object_id;
+    unsigned long ended_shares; /* of the owner CPU, when it made the offer */
+    uint32_t type;
+    uint32_t flags;
+    uint32_t scope_id;
+    uint32_t object_core;
+    uint32_t origin_core;
+    uint16_t remote_depth;
+    uint16_t for_core;
+    bool valid;
+} bh_cap_offer_t;
+
+/* Offers a captured capability to a CPU that will probably install it. Call on the CPU that
+ * captured it. *out is not valid if there is nothing to offer, which is not an error. */
+void bh_cap_transfer_offer(const bh_cap_locator_t *locator, cap_rights_mask_t rights,
+                           uint32_t for_core, bh_cap_offer_t *out);
+/* bh_cap_transfer_install(), without asking the owner CPU if the offer still holds. */
+kstatus_t bh_cap_transfer_take(const bh_cap_locator_t *locator, const bh_cap_offer_t *offer,
+                               capability_table_t *destination, cap_rights_mask_t rights,
+                               uint32_t *out_cap_id);
+
 /* 0, CAP_REVOKE_NO_ENTRY if cap_id names nothing (any more), or why it is still there. */
 #define CAP_REVOKE_NO_ENTRY (-2)
 int cap_table_revoke(capability_table_t* table, uint32_t cap_id);
