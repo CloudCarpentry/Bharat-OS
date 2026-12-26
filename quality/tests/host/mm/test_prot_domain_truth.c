@@ -4,6 +4,9 @@
 #include <hal/hal_mm.h>
 #include <hal/hal_mpa.h>
 #include <kernel/status.h>
+#include <hal/hal.h>
+#include <hal/hal_ipi.h>
+#include <time/ktime.h>
 #define VM_MAP_EXEC_OK (1ULL << 4)
 #include <assert.h>
 #include <stdio.h>
@@ -140,6 +143,32 @@ static uint32_t test_cpu = 0;
 static struct { phys_addr_t base; size_t size; uint32_t flags; bool open; } hw[TEST_CPUS][TEST_REGIONS];
 
 uint32_t hal_cpu_get_id(void) { return test_cpu; }
+hal_irq_state_t hal_irq_save_disable(void) { return 0; }
+void hal_irq_restore(hal_irq_state_t state) { (void)state; }
+
+/* The interrupted CPU answers at once, or not before test_answer_after further polls */
+static uint32_t test_ipis;
+static uint32_t test_answer_after;
+static uint32_t test_asked_cpu;
+static uint64_t test_now;
+static void test_answer(void) {
+    uint32_t self = test_cpu;
+    test_cpu = test_asked_cpu;
+    prot_domain_serve_reload();
+    test_cpu = self;
+}
+void hal_ipi_send(uint32_t cpu, hal_ipi_reason_t reason) {
+    assert(reason == HAL_IPI_TLB_SHOOTDOWN && cpu != test_cpu);
+    ++test_ipis;
+    test_asked_cpu = cpu;
+    if (test_answer_after == 0U) test_answer();
+}
+void arch_cpu_relax(void) {
+    test_now += BH_KTIME_NS_PER_MS;
+    if (test_answer_after != 0U && --test_answer_after == 0U) test_answer();
+}
+bh_kdeadline_t bh_deadline_after_ns(uint64_t duration) { return test_now + duration; }
+bool bh_deadline_expired(bh_kdeadline_t deadline) { return test_now >= deadline; }
 void kernel_panic(const char *message) { fprintf(stderr, "panic: %s\n", message); abort(); }
 
 static int mock_mpu_program_region(uint32_t region_id, phys_addr_t base, size_t size, uint32_t flags) {
@@ -388,10 +417,31 @@ void test_mpu_changes_reach_hardware_at_once(void) {
     prot_domain_destroy(b);
     assert(hw_rights(0x3000) == 1);
 
-    /* This CPU cannot reach the region registers of another one */
+    /* This CPU cannot reach the region registers of another one, but asks it to close them */
+    assert(prot_domain_map_region(a, 0x9000, 0x9000, 0x1000, 3) == K_OK);
     test_cpu = 1;
-    assert(prot_domain_unmap_region(a, 0x3000, 0x1000) == K_ERR_BUSY);
-    assert(prot_domain_protect_region(a, 0x3000, 0x1000, 3) == K_ERR_BUSY);
+    test_ipis = 0;
+    assert(prot_domain_protect_region(a, 0x9000, 0x1000, 1) == K_OK);
+    test_cpu = 0;
+    assert(test_ipis == 1U && hw_rights(0x9000) == 1);
+    test_cpu = 1;
+    test_answer_after = 5U;
+    assert(prot_domain_unmap_region(a, 0x9000, 0x1000) == K_OK);
+    assert(test_answer_after == 0U && test_ipis == 2U);
+    test_cpu = 0;
+    assert(hw_rights(0x9000) == -1 && hw_rights(0x3000) == 1);
+
+    /* Without an answer the region is not gone, and removing it can be repeated */
+    test_cpu = 1;
+    test_answer_after = 1000000U;
+    assert(prot_domain_unmap_region(a, 0x3000, 0x1000) == K_ERR_TIMEOUT);
+    assert(prot_domain_query_region(a, 0x3000, NULL, NULL) == K_OK);
+    test_answer_after = 0U;
+    test_answer(); /* the late answer changes nothing */
+    test_cpu = 0;
+    assert(hw_rights(0x3000) == 1);
+    test_cpu = 1;
+    assert(prot_domain_protect_region(a, 0x3000, 0x1000, 1) == K_OK);
     assert(prot_domain_map_region(a, 0x7000, 0x7000, 0x1000, 1) == K_ERR_BUSY);
     /* and leaving a domain that is not loaded here changes nothing */
     assert(prot_domain_deactivate(a) == K_OK);
@@ -402,7 +452,9 @@ void test_mpu_changes_reach_hardware_at_once(void) {
     assert(prot_domain_deactivate(a) == K_OK);
     assert(hw_rights(0x3000) == -1);
     test_cpu = 1;
+    test_ipis = 0;
     assert(prot_domain_unmap_region(a, 0x3000, 0x1000) == K_OK);
+    assert(test_ipis == 0U); /* nobody to ask */
     test_cpu = 0;
     prot_domain_destroy(a);
 }

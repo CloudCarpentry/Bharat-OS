@@ -128,6 +128,7 @@ targets:
       - "USER_INIT: VM_CLIENT_OK"
       - "USER_INIT: OWN_SPACE_OK"
       - "USER_INIT: LENT_SPACE_ENDED_OK"
+      - "USER_INIT: SHARED_MEMORY_OK"
       - "BOOT_CLASS_CORE_READY"
       - "USER_INIT: SERVICE_GRAPH_COMPLETE"
       - "BOOT_RUNTIME: STABLE"
@@ -148,6 +149,7 @@ targets:
       - "RT_PROGRAMS: RUNNING"
       - "RT_PROGRAMS: ISOLATED"
       - "RT_PROGRAMS: RESTARTED"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -173,6 +175,7 @@ targets:
       - "USER_INIT: VM_CLIENT_OK"
       - "USER_INIT: OWN_SPACE_OK"
       - "USER_INIT: LENT_SPACE_ENDED_OK"
+      - "USER_INIT: SHARED_MEMORY_OK"
       - "BOOT_CLASS_CORE_READY"
       - "USER_INIT: SERVICE_GRAPH_COMPLETE"
       - "BOOT_RUNTIME: STABLE"
@@ -194,6 +197,7 @@ targets:
       - "RT_PROGRAMS: RUNNING"
       - "RT_PROGRAMS: ISOLATED"
       - "RT_PROGRAMS: RESTARTED"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -214,6 +218,7 @@ targets:
       - "RT_PROGRAMS: RESTARTED"
       - "RT_PROGRAMS: ON_ALL_CPUS"
       - "RT_PROGRAMS: AT_HOME_ON_ALL_CPUS"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -242,6 +247,7 @@ targets:
       - "RT_PROGRAMS: RESTARTED"
       - "RT_PROGRAMS: ON_ALL_CPUS"
       - "RT_PROGRAMS: AT_HOME_ON_ALL_CPUS"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -278,6 +284,7 @@ targets:
       - "USER_INIT: VM_CLIENT_OK"
       - "USER_INIT: OWN_SPACE_OK"
       - "USER_INIT: LENT_SPACE_ENDED_OK"
+      - "USER_INIT: SHARED_MEMORY_OK"
       - "BOOT_CLASS_CORE_READY"
       - "USER_INIT: SERVICE_GRAPH_COMPLETE"
       - "BOOT_RUNTIME: STABLE"
@@ -298,6 +305,7 @@ targets:
       - "RT_PROGRAMS: RUNNING"
       - "RT_PROGRAMS: ISOLATED"
       - "RT_PROGRAMS: RESTARTED"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -322,6 +330,7 @@ targets:
       - "BOOT_CLASS_CORE_READY"
       - "USER_INIT: SERVICE_GRAPH_COMPLETE"
       - "BOOT_RUNTIME: STABLE"
+      - "USER_INIT: SHARED_MEMORY_OK"
     forbidden: *common_forbidden
     timeout_seconds: 45
 
@@ -349,6 +358,7 @@ targets:
       - "RT_PROGRAMS: RUNNING"
       - "RT_PROGRAMS: ISOLATED"
       - "RT_PROGRAMS: RESTARTED"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -373,6 +383,7 @@ targets:
       - "BOOT_CLASS_CORE_READY"
       - "USER_INIT: SERVICE_GRAPH_COMPLETE"
       - "BOOT_RUNTIME: STABLE"
+      - "USER_INIT: SHARED_MEMORY_OK"
     forbidden: *common_forbidden
     timeout_seconds: 45
 
@@ -396,6 +407,7 @@ targets:
       - "RT_PROGRAMS: RUNNING"
       - "RT_PROGRAMS: ISOLATED"
       - "RT_PROGRAMS: RESTARTED"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -419,6 +431,7 @@ targets:
       - "USER_INIT: VM_CLIENT_OK"
       - "USER_INIT: OWN_SPACE_OK"
       - "USER_INIT: LENT_SPACE_ENDED_OK"
+      - "USER_INIT: SHARED_MEMORY_OK"
       - "PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
@@ -451,6 +464,7 @@ targets:
       - "USER_INIT: VM_CLIENT_OK"
       - "USER_INIT: OWN_SPACE_OK"
       - "USER_INIT: LENT_SPACE_ENDED_OK"
+      - "USER_INIT: SHARED_MEMORY_OK"
       - "PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
@@ -487,6 +501,7 @@ targets:
       - "USER_INIT: VM_CLIENT_OK"
       - "USER_INIT: OWN_SPACE_OK"
       - "USER_INIT: LENT_SPACE_ENDED_OK"
+      - "USER_INIT: SHARED_MEMORY_OK"
       - "PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
@@ -518,6 +533,7 @@ targets:
       - "RT_PROGRAMS: RESTARTED"
       - "RT_PROGRAMS: ON_ALL_CPUS"
       - "RT_PROGRAMS: AT_HOME_ON_ALL_CPUS"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -547,6 +563,7 @@ targets:
       - "RT_PROGRAMS: RESTARTED"
       - "RT_PROGRAMS: ON_ALL_CPUS"
       - "RT_PROGRAMS: AT_HOME_ON_ALL_CPUS"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -579,6 +596,7 @@ targets:
       - "RT_PROGRAMS: RESTARTED"
       - "RT_PROGRAMS: ON_ALL_CPUS"
       - "RT_PROGRAMS: AT_HOME_ON_ALL_CPUS"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    0000000000000003"
       - "SMP_SCHED_MASK: 00000003"
@@ -610,6 +628,7 @@ targets:
       - "BOOT_CLASS_CORE_READY"
       - "USER_INIT: SERVICE_GRAPH_COMPLETE"
       - "BOOT_RUNTIME: STABLE"
+      - "USER_INIT: SHARED_MEMORY_OK"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
       - "SMP_ONLINE_MASK:    000000000000000F"
@@ -643,6 +662,7 @@ targets:
       - "BOOT_CLASS_CORE_READY"
       - "USER_INIT: SERVICE_GRAPH_COMPLETE"
       - "BOOT_RUNTIME: STABLE"
+      - "USER_INIT: SHARED_MEMORY_OK"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
       - "SMP_ONLINE_MASK:    000000000000000F"
@@ -672,6 +692,7 @@ targets:
       - "RT_PROGRAMS: RESTARTED"
       - "RT_PROGRAMS: ON_ALL_CPUS"
       - "RT_PROGRAMS: AT_HOME_ON_ALL_CPUS"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -700,6 +721,7 @@ targets:
       - "RT_PROGRAMS: RESTARTED"
       - "RT_PROGRAMS: ON_ALL_CPUS"
       - "RT_PROGRAMS: AT_HOME_ON_ALL_CPUS"
+      - "RT_PROGRAMS: SHARED_MEMORY"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
       - "SMP_SCHED_MASK: 0000000F"
@@ -731,6 +753,7 @@ targets:
       - "USER_INIT: VM_CLIENT_OK"
       - "USER_INIT: OWN_SPACE_OK"
       - "USER_INIT: LENT_SPACE_ENDED_OK"
+      - "USER_INIT: SHARED_MEMORY_OK"
       - "PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"
@@ -763,6 +786,7 @@ targets:
       - "USER_INIT: VM_CLIENT_OK"
       - "USER_INIT: OWN_SPACE_OK"
       - "USER_INIT: LENT_SPACE_ENDED_OK"
+      - "USER_INIT: SHARED_MEMORY_OK"
       - "PROCESS_MANAGER: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: PROGRAM_ON_ANOTHER_CPU"
       - "USER_INIT: ALL_CPUS_OK"

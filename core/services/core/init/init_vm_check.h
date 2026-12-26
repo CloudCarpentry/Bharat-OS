@@ -13,6 +13,10 @@ void init_check_vm_manager(void);
  * failed. */
 void init_check_lent_space_ends(uint32_t namesvc_cap);
 
+/* Starts another program on each CPU in turn, and shares memory with it. Needs no
+ * vm_manager. */
+void init_check_shared_memory(uint32_t namesvc_cap);
+
 #if defined(BHARAT_SMP_BENCHMARK)
 /* Lets a program on each of the first two CPUs measure system calls and IPC. With four CPUs
  * it then measures again while other programs work. Reports USER_INIT: BENCHMARK_OK. */

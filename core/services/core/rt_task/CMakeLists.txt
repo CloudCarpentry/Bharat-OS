@@ -10,6 +10,7 @@ target_link_libraries(rt_task PRIVATE bharat_user_buildopts bharat_freestanding 
 target_include_directories(rt_task PRIVATE
     ${CMAKE_SOURCE_DIR}/core/lib/include
     ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/vm/include
 )
 bharat_configure_userspace_binary(rt_task NO_CRT0)
 target_link_options(rt_task PRIVATE -static)

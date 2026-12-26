@@ -1,7 +1,9 @@
 #ifndef BHARAT_MM_MPU_USER_WINDOW_H
 #define BHARAT_MM_MPU_USER_WINDOW_H
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "kernel/status.h"
 #include "mm/aspace.h"
@@ -19,5 +21,15 @@ kstatus_t mpu_user_window_claim(address_space_t *aspace, size_t size);
 
 /* Gives the block back. The protection domain must be gone already. */
 void mpu_user_window_release(address_space_t *aspace);
+
+/* Memory that several programs may use together also has to come from this RAM: the
+ * regions of a program must not overlap those of the kernel. The block starts with one
+ * reference and goes back with the last. get and put ignore any other address. */
+kstatus_t mpu_user_window_alloc_shared(size_t size, uintptr_t *out_base);
+void mpu_user_window_get_shared(uint64_t base);
+void mpu_user_window_put_shared(uint64_t base);
+
+/* Whether the range is in this RAM. No program may get a region anywhere else. */
+bool mpu_user_window_holds(uint64_t base, size_t size);
 
 #endif

@@ -55,9 +55,9 @@ def resolve_service_graph(target, repo_root: Path):
                 "info": svc_info
             }
 
-    # init checks vm_manager with this program wherever the service runs.
-    if "vm_manager" in included and "vm_test_client" in services:
-        included.setdefault("vm_test_client", {"state": included["vm_manager"]["state"],
+    # init checks shared memory and vm_manager with this program wherever init runs.
+    if "namesvc" in included and "vm_test_client" in services:
+        included.setdefault("vm_test_client", {"state": included["namesvc"]["state"],
                                                "info": services["vm_test_client"]})
 
     changed = True

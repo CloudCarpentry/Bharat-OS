@@ -8,6 +8,7 @@
 #include "trap/syscall_status.h"
 #include "mm/aspace.h"
 #include "mm/prot_domain.h"
+#include "mm/mpu_user_window.h"
 #include "mm/tlb.h"
 #include "mm/vm_mapping.h"
 #include <bharat/uapi/system/vmm.h>
@@ -28,7 +29,6 @@ void __attribute__((weak)) cap_unpin(capability_table_t *table, uint32_t pinned_
     (void)pinned_slot;
 }
 
-#if !defined(BHARAT_PROFILE_MPU_ONLY) && !defined(PROFILE_MPU_ONLY)
 int __attribute__((weak)) aspace_region_reserve(address_space_t *aspace,
                                                 uintptr_t base,
                                                 size_t length,
@@ -81,7 +81,6 @@ int __attribute__((weak)) prot_domain_query_region(prot_domain_t *domain,
     (void)domain; (void)vaddr; (void)paddr; (void)flags;
     return K_ERR_UNSUPPORTED;
 }
-#endif
 
 /* Removes a region that BH_VM_OP_MAP made, on request or because the memory
  * capability behind it is revoked. The region stays reserved until no CPU can use
@@ -123,6 +122,24 @@ kstatus_t vm_request_check(const bh_vm_request_t *req, bool has_range) {
     return K_OK;
 }
 
+#if defined(BHARAT_PROFILE_MPU_ONLY) || defined(PROFILE_MPU_ONLY)
+#define VM_ADDRESS_IS_FIXED true
+/* Region protection does not translate addresses, so the memory decides where it is */
+static kstatus_t vm_place(bh_vm_request_t *req, uintptr_t physical) {
+    if (!mpu_user_window_holds(physical, (size_t)req->length)) return K_ERR_CAP_DENIED;
+    if (req->address != 0U && req->address != physical) return K_ERR_INVALID_ARG;
+    req->address = physical;
+    return K_OK;
+}
+#else
+#define VM_ADDRESS_IS_FIXED false
+static kstatus_t vm_place(bh_vm_request_t *req, uintptr_t physical) {
+    (void)req;
+    (void)physical;
+    return K_OK;
+}
+#endif
+
 static uint32_t uapi_prot_to_vm_prot(uint64_t uapi_prot) {
     uint32_t vm_prot = VM_PROT_USER;
     if (uapi_prot & BH_VM_PROT_READ) vm_prot |= VM_PROT_READ;
@@ -131,7 +148,6 @@ static uint32_t uapi_prot_to_vm_prot(uint64_t uapi_prot) {
     return vm_prot;
 }
 
-#if !defined(BHARAT_PROFILE_MPU_ONLY) && !defined(PROFILE_MPU_ONLY)
 static uint64_t vm_prot_to_uapi_prot(uint32_t vm_prot) {
     uint64_t uapi_prot = 0U;
     if (vm_prot & VM_PROT_READ) uapi_prot |= BH_VM_PROT_READ;
@@ -151,6 +167,8 @@ static kstatus_t vm_space_usable(const address_space_t *aspace) {
 kstatus_t vm_request_check_space(const bh_vm_request_t *req, const address_space_t *aspace) {
     kstatus_t status = vm_space_usable(aspace);
     if (status != K_OK) return status;
+    /* Shared memory is outside the program's own block, see vm_place() */
+    if (VM_ADDRESS_IS_FIXED) return K_OK;
     if (req->address < aspace->user_base ||
         (aspace->user_limit != 0U && req->address + req->length > aspace->user_limit + 1ULL)) {
         return K_ERR_INVALID_ARG;
@@ -161,7 +179,7 @@ kstatus_t vm_request_check_space(const bh_vm_request_t *req, const address_space
 /* cap is pinned */
 static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned_slot,
                                       const capability_entry_t *memory,
-                                      address_space_t *aspace, const bh_vm_request_t *req) {
+                                      address_space_t *aspace, bh_vm_request_t *req) {
     /* Only CAP_TYPE_MEMORY stores a physical base in object_ref. For HMEM it is
      * a kernel pointer, which must never be mapped into user space. */
     if (memory->type != CAP_TYPE_MEMORY) return K_ERR_CAP_WRONG_TYPE;
@@ -176,7 +194,12 @@ static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned
     if (req->backing_offset > size || req->length > size - req->backing_offset) {
         return K_ERR_OVERFLOW;
     }
+    const bool read_only = cap_memory_is_read_only(memory);
+    if (read_only && (req->protection & BH_VM_PROT_WRITE) != 0U) return K_ERR_CAP_DENIED;
 
+    const uintptr_t physical = (uintptr_t)(memory->object_ref + req->backing_offset);
+    const kstatus_t placed = vm_place(req, physical);
+    if (placed != K_OK) return placed;
     const uintptr_t base = (uintptr_t)req->address;
     const size_t length = (size_t)req->length;
     const uint32_t vm_prot = uapi_prot_to_vm_prot(req->protection);
@@ -184,14 +207,14 @@ static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned
     int reserved = aspace_region_reserve(aspace, base, length, vm_prot, VM_MAP_FIXED,
                                          VM_INHERIT_NONE, &region);
     if (reserved != K_OK) return (kstatus_t)reserved;
+    if (read_only) region->region_flags |= VM_REGION_FLAG_READ_ONLY;
 
     cap_access_t access = {.end = vm_end_mapped_region, .object = aspace,
                            .address = req->address, .length = req->length};
     kstatus_t status = cap_access_begin(table, pinned_slot, &access);
     if (status == K_OK) {
         status = (kstatus_t)prot_domain_map_region(
-            aspace->prot_domain, base, (uintptr_t)(memory->object_ref + req->backing_offset),
-            length, vm_prot);
+            aspace->prot_domain, base, physical, length, vm_prot);
         if (status != K_OK) cap_access_cancel(aspace, req->address, req->length);
     }
     if (status != K_OK) (void)aspace_region_detach(aspace, base);
@@ -199,7 +222,7 @@ static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned
 }
 
 kstatus_t vm_map_memory(capability_table_t *table, uint32_t cap, address_space_t *aspace,
-                        const bh_vm_request_t *req) {
+                        bh_vm_request_t *req) {
     if (!bh_cap_is_valid_encoding(cap)) return K_ERR_CAP_INVALID;
     cap_validation_request_t validation = {
         .cap_id = cap,
@@ -226,6 +249,8 @@ vm_region_t *vm_exact_region(address_space_t *aspace, const bh_vm_request_t *req
 kstatus_t vm_protect_mapped_region(address_space_t *aspace, const bh_vm_request_t *req) {
     vm_region_t *region = vm_exact_region(aspace, req);
     if (!region) return K_ERR_VM_UNMAPPED;
+    if ((region->region_flags & VM_REGION_FLAG_READ_ONLY) != 0U &&
+        (req->protection & BH_VM_PROT_WRITE) != 0U) return K_ERR_CAP_DENIED;
     const uint32_t vm_prot = uapi_prot_to_vm_prot(req->protection);
     int status = prot_domain_protect_region(aspace->prot_domain, region->base,
                                             region->length, vm_prot);
@@ -250,6 +275,7 @@ kstatus_t vm_query_region(address_space_t *aspace, const bh_vm_request_t *req,
     return K_OK;
 }
 
+#if !defined(BHARAT_PROFILE_MPU_ONLY) && !defined(PROFILE_MPU_ONLY)
 static kstatus_t vm_copy_result(uintptr_t destination, bh_vm_result_t *result) {
     result->version = BH_VM_ABI_VERSION;
     result->struct_size = sizeof(*result);

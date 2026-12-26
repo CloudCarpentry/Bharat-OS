@@ -9,5 +9,7 @@
 #define BH_RT_TASK_ROLE_INTRUDER 2U
 /* Computes without a pause and fails when a result is wrong. */
 #define BH_RT_TASK_ROLE_COMPUTE 3U
+/* Uses memory that the supervisor shares with it, see shared_memory_check.h. */
+#define BH_RT_TASK_ROLE_SHARE 4U
 
 #endif

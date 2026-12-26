@@ -6,13 +6,13 @@
 
 /* Object operations on BH_SYS_CAPABILITY_INVOKE, not new syscall numbers.
  * arg0 points to this exact versioned request. arg1 points to a bh_vm_result_t for
- * CREATE, optionally for QUERY, and must be 0 for every other operation.
+ * CREATE, optionally for QUERY and PROCESS_MAP, and must be 0 for every other operation.
  * No operation accepts physical addresses or a claimed caller identity.
  *
  * CREATE is invoked on the caller's own process capability and returns a new, empty
  * address space as a capability that only the caller holds. All other operations are
  * invoked on that capability. The space ends with DESTROY or with its creator.
- * Builds without address translation (MPU) answer UNSUPPORTED. */
+ * Builds without address translation (MPU) answer UNSUPPORTED to all six. */
 #define BH_VM_ABI_VERSION 1U
 #define BH_VM_OP_CREATE 1U
 #define BH_VM_OP_DESTROY 2U
@@ -30,7 +30,14 @@
  *   QUERY    QUERY
  * UNMAP, PROTECT and QUERY find only what MAP made, never the program's image or stack.
  * MAP uses one capability slot of the process. The mapping ends when backing_cap, or a
- * capability it came from, is closed. */
+ * capability it came from, is closed. If arg1 is not 0, MAP writes a bh_vm_result_t there
+ * with the address, length and protection of the mapping.
+ *
+ * On builds without address translation (MPU) memory can only be mapped at its own address,
+ * the same one in every program. request.address must be that address or 0, and the result
+ * tells it. One mapping uses one of the few protection regions of the program (at most 16,
+ * some of them for its image and stack), and on RISC-V its length must be a power of two
+ * and its offset a multiple of that. */
 #define BH_VM_OP_PROCESS_MAP 17U
 #define BH_VM_OP_PROCESS_UNMAP 18U
 #define BH_VM_OP_PROCESS_PROTECT 19U

@@ -588,6 +588,20 @@ int cap_table_delegate(capability_table_t* src,
     return cap_table_delegate_remote(src, dst, cap_id, delegated_rights, out_new_cap_id);
 }
 
+kstatus_t cap_memory_set_read_only(capability_table_t *table, uint32_t cap_id) {
+    if (table == NULL || table->owner_core != hal_cpu_get_id()) return K_ERR_CAP_OWNERSHIP;
+    kstatus_t status = K_ERR_CAP_STALE;
+    spin_lock(&table->lock);
+    capability_entry_t *entry = cap_table_find(table, cap_id);
+    if (entry != NULL && entry->type == CAP_TYPE_MEMORY && entry->scope_id != 0U &&
+        bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id))) {
+        entry->flags |= CAP_MEMORY_FLAG_READ_ONLY;
+        status = K_OK;
+    }
+    spin_unlock(&table->lock);
+    return status;
+}
+
 kstatus_t bh_cap_transfer_capture(capability_table_t *table, uint32_t cap_id,
                                    cap_rights_mask_t rights,
                                    bh_cap_locator_t *out_locator) {

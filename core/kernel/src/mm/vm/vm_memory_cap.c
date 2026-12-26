@@ -1,6 +1,7 @@
 #include "mm/vm_memory_cap.h"
 #include "capability/cap_access.h"
 #include "mm/tlb.h"
+#include "hal/hal_pt.h"
 
 static kstatus_t vm_memory_cap_end_page(cap_access_t *access) {
     address_space_t *space = access->object;
@@ -40,6 +41,10 @@ kstatus_t vm_memory_cap_map_page(capability_table_t *table, uint32_t cap_id,
     kstatus_t status = vm_memory_cap_pin(table, cap_id, CAP_RIGHT_MEMORY_MAP, &entry, &slot);
     if (status != K_OK) {
         return status;
+    }
+    if (cap_memory_is_read_only(&entry) && (flags & HAL_PT_FLAG_WRITE) != 0U) {
+        cap_unpin(table, slot);
+        return K_ERR_CAP_DENIED;
     }
 
     cap_access_t access = {.end = vm_memory_cap_end_page, .object = space,

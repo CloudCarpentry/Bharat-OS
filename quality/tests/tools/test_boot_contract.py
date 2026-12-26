@@ -82,4 +82,4 @@ def test_rtos_contract_requires_actual_static_root(arch):
     loader = [marker for marker in spec["required"] if not marker.startswith("RT_")]
     full_root = loader + ["USER_INIT: ENTERED", "USER_INIT: SERVICE_GRAPH_COMPLETE", "BOOT_RUNTIME: STABLE"]
     assert not check_log_against_contract(full_root, spec["required"], spec["forbidden"])[0]
-    assert check_log_against_contract(loader + ["RT_SUPERVISOR: ENTERED", "RT_PROGRAMS: RUNNING", "RT_PROGRAMS: ISOLATED", "RT_PROGRAMS: RESTARTED", "RT_RUNTIME: STABLE"], spec["required"], spec["forbidden"])[0]
+    assert check_log_against_contract(loader + ["RT_SUPERVISOR: ENTERED", "RT_PROGRAMS: RUNNING", "RT_PROGRAMS: ISOLATED", "RT_PROGRAMS: RESTARTED", "RT_PROGRAMS: SHARED_MEMORY", "RT_RUNTIME: STABLE"], spec["required"], spec["forbidden"])[0]

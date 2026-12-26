@@ -52,6 +52,7 @@ Milestones require the **Three-Part Truth Standard** defined in [`bharat-os-runt
 | **`BH-PROC-P1-002`** | P1 | `process_manager` | Real ELF filesystem -> process -> VM -> scheduler E2E verification under QEMU. | PLANNED |
 | **`BH-CAP-P1-003`** | P1 | Capabilities | Deep/wide revocation, generation rollover, retry, and replay saturation stress matrix. | PLANNED |
 | **`BH-CAP-P1-010`** | P1 | Capabilities | **Capability Slots per Process**: a process starts with 20 slots in one page and gets 25 more whenever they are used up, up to 1,020 (220 on MPU-only builds). See `docs/architecture/kernel/capabilities/cspace.md`. Not done: one limit on the memory that all processes together use for this. | IN_PROGRESS |
+| **`BH-VM-P1-011`** | P1 | Memory | **Shared Memory Between Programs**: two programs map the same memory, on any CPU, and closing the capability ends the access, with MMU, MMU-Lite and MPU. Tested in every headless QEMU target. See `docs/architecture/memory/shared-memory.md`. Not done: a limit on the memory one program may create, and use by Linux and Android programs. | IN_PROGRESS |
 | **`BH-PMM-P1-004`** | P1 | PMM | Per-core magazine (`pmm_pcache`) and remote-free queue saturation & failure testing under heavy multi-core load. | PLANNED |
 | **`BH-NET-P1-005`** | P1 | `netmgr` | Replace remaining polling scaffolding with genuinely event-driven receive dispatch. | PLANNED |
 | **`BH-LINUX-P1-006`** | P1 | Personalities | Linux compatibility test suite verifying epoll, eventfd, timerfd, futex, and pipe shims. | PLANNED |

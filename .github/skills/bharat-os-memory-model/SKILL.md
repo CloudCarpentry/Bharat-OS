@@ -47,11 +47,14 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
    - A mapping made through a capability must be recorded with `cap_access_begin()` before it is made, so that revoking the capability removes it. Its `end` function returns an error instead of success if the unmap or the invalidation fails, and may be called again.
    - A mapping in a program's own space (`vm_process_space.c`) hangs on a copy of the memory capability in that program's CSpace. Then everything about it is on the CPU that owns the space, and it ends with the program. Before a space is destroyed, `cap_access_end_object()` ends what still hangs on capabilities.
 
+   - Memory shared between programs is one `memory_object` with a capability per program. Allocate it with `memory_object_alloc()`: on an MPU build it must come from the RAM window for programs, because program regions may not overlap the kernel's. See `docs/architecture/memory/shared-memory.md`.
+   - A read-only memory capability (`cap_memory_is_read_only()`) must be refused wherever a mapping becomes writable: at map and at protect. Every new path that maps or protects needs that check.
+
 ## Per-CPU rules of each model
 
 - **Page tables**: every root copies the kernel's top-level entries. They are filled in once by `prepare_kernel_root` and must never be added, replaced or freed later, or other address spaces will not see the change.
 - **TLB**: remove a mapping only through `tlb_invalidate_all()` or `hal_tlb_invalidate_*`. All 64-bit architectures and RV32 MMU-Lite then flush every CPU.
-- **MPU/PMP**: the region registers belong to one CPU. Program them on the CPU that will run the thread, during the switch, and read them back or test an access to prove that they took effect. There is no TLB to flush. A switch to a kernel thread must take the regions away (`prot_domain_deactivate()`).
+- **MPU/PMP**: the region registers belong to one CPU. Program them on the CPU that will run the thread, during the switch, and read them back or test an access to prove that they took effect. There is no TLB to flush. A program that computes on another CPU has its regions loaded there: an unmap or a protection change must interrupt that CPU and wait until it has loaded the regions again (`prot_domain.c`), before the memory is reused. A switch to a kernel thread must take the regions away (`prot_domain_deactivate()`).
 - **New code in memory**: call `hal_cpu_publish_code()` after writing a program image, or another CPU may run old instructions.
 - **User pointers without page tables**: an address in a valid range can belong to another program. Usercopy must check it against the caller's own regions.
 - Boot selftests `mpu_enforcement` and `user_copy_fault` prove that hardware refuses a forbidden access and that the kernel survives it. A build that only fills in tables has not shown protection.

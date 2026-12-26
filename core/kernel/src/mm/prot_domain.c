@@ -10,6 +10,10 @@
 #include "hal/hal_mpa.h"
 #include "console/console_core.h"
 #include "kernel/status.h"
+#include "atomic.h"
+#include "arch/cpu_relax.h"
+#include "hal/hal_ipi.h"
+#include "time/ktime.h"
 #include <stddef.h>
 
 static prot_domain_ops_t* active_backend = NULL;
@@ -251,6 +255,12 @@ static bool mpu_loaded_here(const prot_domain_t *domain) {
     return __atomic_load_n(&g_mpu_loaded[hal_cpu_get_id()], __ATOMIC_RELAXED) == domain;
 }
 
+/* How often other CPUs asked this one to read its domain again, and the request it has
+ * done last. Only the CPU itself writes the second. */
+static uint32_t g_mpu_reload_asked[MAX_CPUS];
+static uint32_t g_mpu_reload_done[MAX_CPUS];
+#define MPU_RELOAD_TIMEOUT_NS (30U * BH_KTIME_NS_PER_MS)
+
 static bool mpu_loaded_elsewhere(const prot_domain_t *domain) {
     for (uint32_t cpu = 0; cpu < MAX_CPUS; ++cpu) {
         if (cpu != hal_cpu_get_id() &&
@@ -259,6 +269,77 @@ static bool mpu_loaded_elsewhere(const prot_domain_t *domain) {
         }
     }
     return false;
+}
+
+static int mpu_disable_all(void);
+
+/* The regions of one domain as they are now. First closes what is gone. */
+static int mpu_reload(const mpu_domain_state_t *state) {
+    const uint32_t slots = mpu_region_slots();
+    for (uint32_t i = 0; i < slots; ++i) {
+        if (__atomic_load_n(&state->regions[i].active, __ATOMIC_ACQUIRE)) continue;
+        int ret = active_hal_mpu->disable_region(i);
+        if (ret != K_OK) return ret;
+    }
+    for (uint32_t i = 0; i < slots; ++i) {
+        const mpu_domain_region_t *region = &state->regions[i];
+        if (!__atomic_load_n(&region->active, __ATOMIC_ACQUIRE)) continue;
+        int ret = active_hal_mpu->program_region(
+            (uint32_t)region->region_id, region->paddr, region->size,
+            __atomic_load_n(&region->flags, __ATOMIC_RELAXED));
+        if (ret != K_OK) return ret;
+    }
+    return K_OK;
+}
+
+void prot_domain_serve_reload(void) {
+    const uint32_t cpu = hal_cpu_get_id();
+    if (__atomic_load_n(&g_mpu_reload_asked[cpu], __ATOMIC_ACQUIRE) == g_mpu_reload_done[cpu]) {
+        return;
+    }
+    hal_irq_state_t irq_state = hal_irq_save_disable();
+    const uint32_t asked = __atomic_load_n(&g_mpu_reload_asked[cpu], __ATOMIC_SEQ_CST);
+    const prot_domain_t *domain = __atomic_load_n(&g_mpu_loaded[cpu], __ATOMIC_RELAXED);
+    /* With every region closed the program faults, which is safe */
+    if (domain && mpu_reload(domain->backend_state) != K_OK && mpu_disable_all() != K_OK) {
+        kernel_panic("cannot close a region that another CPU removed");
+    }
+    __atomic_store_n(&g_mpu_reload_done[cpu], asked, __ATOMIC_RELEASE);
+    hal_irq_restore(irq_state);
+}
+
+/* Returns K_OK once no other CPU can use what the caller has just taken out of the domain.
+ * Region registers cannot be reached from here, so each CPU that has the domain loaded is
+ * interrupted. One that loads it later finds the change. */
+static int mpu_reload_elsewhere(const prot_domain_t *domain) {
+    const uint32_t self = hal_cpu_get_id();
+    uint32_t ticket[MAX_CPUS];
+    uint64_t waiting = 0;
+    smp_mb(); /* pairs with the one in mpu_activate() */
+    for (uint32_t cpu = 0; cpu < MAX_CPUS; ++cpu) {
+        if (cpu == self || __atomic_load_n(&g_mpu_loaded[cpu], __ATOMIC_ACQUIRE) != domain) continue;
+        ticket[cpu] = __atomic_add_fetch(&g_mpu_reload_asked[cpu], 1U, __ATOMIC_SEQ_CST);
+        waiting |= 1ULL << cpu;
+        hal_ipi_send(cpu, HAL_IPI_TLB_SHOOTDOWN);
+    }
+    if (waiting == 0U) return K_OK;
+
+    const bh_kdeadline_t deadline = bh_deadline_after_ns(MPU_RELOAD_TIMEOUT_NS);
+    for (;;) {
+        const bool last = bh_deadline_expired(deadline);
+        for (uint32_t cpu = 0; cpu < MAX_CPUS; ++cpu) {
+            if ((waiting & (1ULL << cpu)) == 0U) continue;
+            const uint32_t done = __atomic_load_n(&g_mpu_reload_done[cpu], __ATOMIC_ACQUIRE);
+            if ((int32_t)(done - ticket[cpu]) >= 0 ||
+                __atomic_load_n(&g_mpu_loaded[cpu], __ATOMIC_ACQUIRE) != domain) {
+                waiting &= ~(1ULL << cpu);
+            }
+        }
+        if (waiting == 0U) return K_OK;
+        if (last) return K_ERR_TIMEOUT;
+        prot_domain_serve_reload(); /* that CPU may be waiting for this one */
+        arch_cpu_relax();
+    }
 }
 
 static int mpu_disable_all(void) {
@@ -322,14 +403,10 @@ static int mpu_activate(prot_domain_t* domain) {
     mpu_domain_state_t* state = (mpu_domain_state_t*)domain->backend_state;
     prot_domain_t **loaded = &g_mpu_loaded[hal_cpu_get_id()];
     __atomic_store_n(loaded, domain, __ATOMIC_RELEASE);
+    smp_mb(); /* from here on, whoever removes a region asks this CPU as well */
     /* Close the previous domain first, so that no mix of the two is ever open */
     int ret = mpu_disable_all();
-    uint32_t slots = mpu_region_slots();
-    for (uint32_t i = 0; ret == K_OK && i < slots; i++) {
-        if (state->regions[i].active) {
-            ret = active_hal_mpu->program_region(state->regions[i].region_id, state->regions[i].paddr, state->regions[i].size, state->regions[i].flags);
-        }
-    }
+    if (ret == K_OK) ret = mpu_reload(state);
     if (ret != K_OK) {
         (void)mpu_disable_all();
         __atomic_store_n(loaded, NULL, __ATOMIC_RELEASE);
@@ -407,7 +484,7 @@ static int mpu_map_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t padd
         int ret = active_hal_mpu->program_region((uint32_t)slot, paddr, size, flags);
         if (ret != K_OK) return ret;
     }
-    state->regions[slot].active = true;
+    __atomic_store_n(&state->regions[slot].active, true, __ATOMIC_RELEASE);
     state->count++;
 
     return K_OK;
@@ -416,8 +493,6 @@ static int mpu_map_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t padd
 static int mpu_unmap_region(prot_domain_t* domain, uintptr_t vaddr, size_t size) {
     if (!domain || !domain->backend_state) return K_ERR_BAD_STATE;
     if (!active_hal_mpu || !active_hal_mpu->disable_region) return K_ERR_UNSUPPORTED;
-
-    if (mpu_loaded_elsewhere(domain)) return K_ERR_BUSY;
 
     mpu_domain_state_t* state = (mpu_domain_state_t*)domain->backend_state;
     for (int i = 0; i < MAX_MPU_DOMAINS_REGIONS; i++) {
@@ -428,7 +503,13 @@ static int mpu_unmap_region(prot_domain_t* domain, uintptr_t vaddr, size_t size)
                 int ret = active_hal_mpu->disable_region((uint32_t)state->regions[i].region_id);
                 if (ret != K_OK) return ret;
             }
-            state->regions[i].active = false;
+            __atomic_store_n(&state->regions[i].active, false, __ATOMIC_RELEASE);
+            int ret = mpu_reload_elsewhere(domain);
+            if (ret != K_OK) {
+                /* Another CPU may still use it, so it is not gone */
+                __atomic_store_n(&state->regions[i].active, true, __ATOMIC_RELEASE);
+                return ret;
+            }
             state->count--;
             return K_OK;
         }
@@ -440,8 +521,6 @@ static int mpu_protect_region(prot_domain_t* domain, uintptr_t vaddr, size_t siz
     if (!domain || !domain->backend_state) return K_ERR_BAD_STATE;
     if (!active_hal_mpu || !active_hal_mpu->program_region) return K_ERR_UNSUPPORTED;
 
-    if (mpu_loaded_elsewhere(domain)) return K_ERR_BUSY;
-
     mpu_domain_state_t* state = (mpu_domain_state_t*)domain->backend_state;
     for (int i = 0; i < MAX_MPU_DOMAINS_REGIONS; i++) {
         if (state->regions[i].active && state->regions[i].vaddr == vaddr && state->regions[i].size == size) {
@@ -450,8 +529,8 @@ static int mpu_protect_region(prot_domain_t* domain, uintptr_t vaddr, size_t siz
                     (uint32_t)state->regions[i].region_id, state->regions[i].paddr, size, flags);
                 if (ret != K_OK) return ret;
             }
-            state->regions[i].flags = flags;
-            return K_OK;
+            __atomic_store_n(&state->regions[i].flags, flags, __ATOMIC_RELAXED);
+            return mpu_reload_elsewhere(domain);
         }
     }
     return K_ERR_NOT_FOUND;
