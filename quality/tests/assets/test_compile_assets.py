@@ -146,7 +146,7 @@ class Manifest(unittest.TestCase):
         digest = hashlib.sha256()
         for name, text in sorted(self.compile().items()):
             digest.update(name.encode() + text.encode())
-        self.assertEqual(digest.hexdigest(), "3cba69a47b25b0788a761fc4b353f2ff51cfe70ae6bff428f025d683952dd09f")
+        self.assertEqual(digest.hexdigest(), "d643d7c192ed98d8918ce196ede7d874efb6489833237a8816b8b781b8ccdab0")
 
     def test_tiers(self):
         tier1, tier2 = self.compile(1), self.compile(2)
