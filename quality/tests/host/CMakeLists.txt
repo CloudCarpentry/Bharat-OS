@@ -1431,6 +1431,7 @@ target_include_directories(test_netstack_tcp PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include
     ${CMAKE_SOURCE_DIR}/interface/uapi
 )
+target_compile_definitions(test_netstack_tcp PRIVATE BHARAT_HOST_TEST=1)
 target_compile_options(test_netstack_tcp PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_netstack_tcp COMMAND test_netstack_tcp)
 set_tests_properties(host_test_netstack_tcp PROPERTIES LABELS "netstack;network;tcp")

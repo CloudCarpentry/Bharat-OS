@@ -23,13 +23,13 @@ typedef struct {
     uint8_t  data[TCP_RETX_MAX_PAYLOAD];
 } tcp_retx_entry_t;
 
+#if defined(BHARAT_HOST_TEST)
 static uint32_t g_tcp_isn = 0x10000000u;
 static uint8_t  g_tcp_isn_deterministic = 0u;
+#endif
 static uint32_t g_tcp_isn_counter = 0u;
-static uint8_t  g_tcp_isn_secret[16] = {
-    0x42u, 0x68u, 0x61u, 0x72u, 0x61u, 0x74u, 0x4fu, 0x53u,
-    0x54u, 0x43u, 0x50u, 0x49u, 0x53u, 0x4eu, 0x30u, 0x31u
-};
+static uint8_t  g_tcp_isn_secret[16] = {0};
+static uint8_t  g_tcp_isn_secret_set = 0u;
 static tcp_output_hook_t g_tcp_output_hook = NULL;
 static void *g_tcp_output_ctx = NULL;
 static tcp_clock_fn_t g_tcp_clock_fn = NULL;
@@ -110,13 +110,24 @@ static uint64_t tcp_now_ms(void) {
     return g_tcp_clock_fn(g_tcp_clock_ctx);
 }
 
+static int tcp_isn_ready(void) {
+#if defined(BHARAT_HOST_TEST)
+    if (g_tcp_isn_deterministic) {
+        return 1;
+    }
+#endif
+    return g_tcp_isn_secret_set != 0u;
+}
+
 static uint32_t tcp_next_isn(uint32_t local_ip, uint16_t local_port,
                              uint32_t remote_ip, uint16_t remote_port) {
+#if defined(BHARAT_HOST_TEST)
     if (g_tcp_isn_deterministic) {
         uint32_t isn = g_tcp_isn;
         g_tcp_isn += 64000u;
         return isn;
     }
+#endif
 
     uint8_t tuple[12];
     memcpy(tuple + 0, &local_ip, 4);
@@ -135,17 +146,38 @@ void tcp_set_isn_secret(const uint8_t key[16]) {
     if (!key) {
         return;
     }
+    uint8_t nonzero = 0u;
+    for (size_t i = 0; i < sizeof(g_tcp_isn_secret); i++) {
+        nonzero |= key[i];
+    }
+    if (nonzero == 0u) {
+        return;
+    }
     memcpy(g_tcp_isn_secret, key, sizeof(g_tcp_isn_secret));
+    g_tcp_isn_secret_set = 1u;
+#if defined(BHARAT_HOST_TEST)
     g_tcp_isn_deterministic = 0u;
+#endif
+}
+
+void tcp_clear_isn_secret(void) {
+    memset(g_tcp_isn_secret, 0, sizeof(g_tcp_isn_secret));
+    g_tcp_isn_secret_set = 0u;
 }
 
 void tcp_set_isn_seed(uint32_t seed) {
+#if defined(BHARAT_HOST_TEST)
     g_tcp_isn = seed;
     g_tcp_isn_deterministic = 1u;
+#else
+    (void)seed;
+#endif
 }
 
 void tcp_clear_isn_seed(void) {
+#if defined(BHARAT_HOST_TEST)
     g_tcp_isn_deterministic = 0u;
+#endif
 }
 
 void tcp_set_output_hook(tcp_output_hook_t hook, void *ctx) {
@@ -508,6 +540,10 @@ int tcp_connect(int sock_id, uint32_t dst_ip, uint16_t dst_port) {
         return -1;
     }
 
+    if (!tcp_isn_ready()) {
+        return -1;
+    }
+
     uint32_t iss = tcp_next_isn(src_ip, sock->local_port, dst_ip, dst_port);
     sock->tcp_remote_ip = dst_ip;
     sock->tcp_remote_port = dst_port;
@@ -651,6 +687,13 @@ static int tcp_rx_listen(socket_t *listener, const tcphdr_t *tcph,
     }
     if (!tcph->syn) {
         return 0;
+    }
+
+    if (!tcp_isn_ready()) {
+        /* Fail closed: refuse new connections without allocating state or leaking an ISN. */
+        (void)tcp_send_rst(dst_ip, listener->local_port, src_ip, src_port,
+                           0, seg_seq + 1u, 1);
+        return -1;
     }
 
     uint8_t limit = (listener->tcp_backlog > 0 && listener->tcp_backlog <= TCP_LISTEN_BACKLOG_MAX)

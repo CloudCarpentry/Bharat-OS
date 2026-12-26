@@ -124,6 +124,7 @@ typedef uint64_t (*tcp_clock_fn_t)(void *ctx);
 tcp_state_t tcp_get_state(int sock_id);
 const char *tcp_state_name(tcp_state_t state);
 void tcp_set_isn_secret(const uint8_t key[16]);
+void tcp_clear_isn_secret(void);
 void tcp_set_isn_seed(uint32_t seed);
 void tcp_clear_isn_seed(void);
 void tcp_set_output_hook(tcp_output_hook_t hook, void *ctx);
