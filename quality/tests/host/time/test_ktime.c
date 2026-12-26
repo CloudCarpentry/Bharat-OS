@@ -140,19 +140,24 @@ static void test_fallback_logic(void) {
 static uint32_t mock_cpu_id;
 uint32_t hal_cpu_get_id(void) { return mock_cpu_id; }
 
-/* Every CPU has its own timer interrupt, but global time must advance once. */
-static void test_only_boot_cpu_advances_global_ticks(void) {
-    uint64_t before = hal_timer_monotonic_ticks();
-    mock_cpu_id = 1U;
-    hal_timer_tick();
-    assert(hal_timer_monotonic_ticks() == before);
+/* Global time follows the clock. No CPU has to take timer interrupts for it. */
+static void test_global_ticks_follow_the_clock(void) {
+    mock_timer_freq = 24000000;
+    mock_timer_counter = 48000000; /* 2 seconds */
+    assert(hal_timer_monotonic_ticks() == 2000U);
+    for (mock_cpu_id = 0U; mock_cpu_id < 2U; ++mock_cpu_id) {
+        hal_timer_tick();
+        assert(hal_timer_monotonic_ticks() == 2000U);
+    }
+    mock_timer_counter += 24000;
+    assert(hal_timer_monotonic_ticks() == 2001U);
+    mock_timer_freq = 1000000000;
+    mock_timer_counter = 0;
     mock_cpu_id = 0U;
-    hal_timer_tick();
-    assert(hal_timer_monotonic_ticks() == before + 1U);
 }
 
 int main() {
-    test_only_boot_cpu_advances_global_ticks();
+    test_global_ticks_follow_the_clock();
     test_monotonicity();
     test_zero_duration();
     test_normal_deadline();

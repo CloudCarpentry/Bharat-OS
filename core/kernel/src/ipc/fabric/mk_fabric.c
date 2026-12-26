@@ -72,7 +72,7 @@ kstatus_t bh_mk_notify_destination(uint32_t dst_core, bh_mk_lane_t lane) {
     return K_OK;
 }
 
-static kstatus_t bh_mk_wire_validate(const bh_mk_wire_message_t *msg) {
+static kstatus_t bh_mk_wire_validate(const bh_mk_wire_message_t *msg, uint64_t now) {
     if (!msg) return K_ERR_INVALID_ARG;
 
     const bh_mk_wire_header_v1_t *h = &msg->header;
@@ -92,7 +92,7 @@ static kstatus_t bh_mk_wire_validate(const bh_mk_wire_message_t *msg) {
     if (h->reserved != 0) {
         return K_ERR_INVALID_ARG;
     }
-    if (h->deadline_ticks > 0 && h->deadline_ticks < hal_timer_monotonic_ticks()) {
+    if (h->deadline_ticks > 0 && h->deadline_ticks < now) {
         return K_ERR_TIMEOUT;
     }
     if (h->txn_slot != 0xFFFFFFFFU) {
@@ -175,9 +175,9 @@ kstatus_t bh_mk_send(
     bh_mk_tx_handle_t tx_handle = {0};
     uint32_t tx_allocated = 0;
 
+    const uint64_t deadline = hal_timer_monotonic_ticks() + 1000;
     if (out_transaction) {
-        uint64_t ticks = hal_timer_monotonic_ticks();
-        kstatus_t tx_status = bh_mk_tx_alloc(dst_core, destination, message_class, opcode, ticks + 1000, &tx_handle);
+        kstatus_t tx_status = bh_mk_tx_alloc(dst_core, destination, message_class, opcode, deadline, &tx_handle);
         if (tx_status != K_OK) {
             return tx_status;
         }
@@ -207,7 +207,7 @@ kstatus_t bh_mk_send(
     uint32_t local_sequence = atomic_fetch_add_explicit(
         &src_fab->tx_sequence, 1U, memory_order_relaxed);
     wire_msg.header.sequence = ((uint64_t)src_core << 32) | local_sequence;
-    wire_msg.header.deadline_ticks = hal_timer_monotonic_ticks() + 1000;
+    wire_msg.header.deadline_ticks = deadline;
     wire_msg.header.payload_size = payload_size;
 
     if (payload_size > 0) {
@@ -278,7 +278,8 @@ static void bh_mk_send_error_reply(const bh_mk_wire_message_t *orig_msg, kstatus
 }
 
 static kstatus_t bh_mk_dispatch_internal(bh_mk_core_fabric_t *f, const bh_mk_wire_message_t *msg) {
-    kstatus_t val_status = bh_mk_wire_validate(msg);
+    const uint64_t now = hal_timer_monotonic_ticks();
+    kstatus_t val_status = bh_mk_wire_validate(msg, now);
     if (val_status != K_OK) {
         f->diagnostics.rx_errors++;
         return val_status;
@@ -295,7 +296,7 @@ static kstatus_t bh_mk_dispatch_internal(bh_mk_core_fabric_t *f, const bh_mk_wir
         msg->header.message_class,
         msg->header.opcode,
         msg->header.sequence,
-        hal_timer_monotonic_ticks());
+        now);
 
     if (replay_status != K_OK) {
         f->diagnostics.rx_errors++;
@@ -342,6 +343,10 @@ static kstatus_t bh_mk_dispatch_internal(bh_mk_core_fabric_t *f, const bh_mk_wir
     }
 
     return K_OK;
+}
+
+bool bh_mk_local_work_pending(void) {
+    return atomic_load_explicit(&g_pending_lanes[hal_cpu_get_id()], memory_order_acquire) != 0U;
 }
 
 kstatus_t bh_mk_drain_local(uint32_t budget) {

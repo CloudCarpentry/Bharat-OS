@@ -341,6 +341,7 @@ add_executable(host_test_sched_migration
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_core.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_migrate.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_cpu_watch.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_idle.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_wait.c

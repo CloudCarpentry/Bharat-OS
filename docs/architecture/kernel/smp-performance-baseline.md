@@ -191,11 +191,13 @@ Linux 6.8 (Ubuntu 24.04, `mitigations=off`) and Bharat-OS on x86_64 with four CP
 | The same between two CPUs | 142 to 154 µs | 600 µs |
 | Move a thread to another CPU and back | 205 µs | 505 µs |
 | System call that needs a capability, away from home | 0.7 µs, on any CPU | 566 to 619 µs |
-| Emulator CPU time while the system is idle, of one host CPU | 0.3 % | 22.5 % |
+| Emulator CPU time while the system is idle, of one host CPU | 0.3 % | 0.4 % (23.7 % before idle CPUs stopped their tick) |
 
-A pipe and IPC with capabilities do not do the same work, so that comparison is rough. The thread move is measured in a program on Linux and in the kernel here. An idle Linux system took about 7 interrupts per second in total. Here every CPU takes 1,000 timer ticks per second, also when it has nothing to do.
+A pipe and IPC with capabilities do not do the same work, so that comparison is rough. The thread move is measured in a program on Linux and in the kernel here. An idle Linux system took about 7 interrupts per second in total. Before the change every CPU here took 1,000 timer ticks per second, also when it had nothing to do. See [What an Idle CPU Does](scheduler/idle-cpus.md).
 
-The two last rows are the largest gaps and come first: a CPU that is idle should stop its tick, and a call away from home should not move the thread twice.
+Stopping the tick made messages between CPUs slightly slower on RISC-V 32: a capability that is shared with another CPU costs 63 µs instead of 59, because the time now comes from the clock. On x86_64 the difference is within the noise of three boots.
+
+The largest gap that is left is the call away from home, which should not move the thread twice.
 
 ```bash
 python3 tools/bench/run_linux_compare.py --kernel vmlinuz              # Linux

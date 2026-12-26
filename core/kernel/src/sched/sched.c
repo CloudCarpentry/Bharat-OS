@@ -143,9 +143,7 @@ extern bool sched_is_core_admissible(bh_thread_t *t, int cpu_id);
 
 
 static void sched_idle_task(void) {
-  while (1) {
-    hal_cpu_halt();
-  }
+  sched_idle_loop();
 }
 
 #if defined(BHARAT_KERNEL_PROFILE_RT)
@@ -225,6 +223,11 @@ void sched_reset_core_runqueues(void) {
     rq->move_needs_switch = false;
     rq->ready_added = false;
     rq->tick_running = false;
+    rq->tick_stopped = false;
+    rq->tick_counted = false;
+    rq->idle_for_a_tick = false;
+    rq->tick_time = 0U;
+    rq->tick_length = 0U;
     rq->served = 0U;
     memset(rq->watched, 0, sizeof(rq->watched));
     rq->user_ticks = 0U;
@@ -474,6 +477,7 @@ int sched_start_local(uint32_t tick_hz) {
   hal_irq_state_t irq_state = hal_irq_save_disable();
   int rc = hal_timer_tick_start(tick_hz);
   rq->tick_hz = tick_hz;
+  sched_tick_init(rq);
   rq->tick_running = (rc == 0);
   hal_irq_restore(irq_state);
   return rc;
@@ -842,6 +846,11 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
     if (slot && slot->is_bootstrap == 0U) {
       sched_retire_thread(slot);
     }
+  }
+
+  if (next != rq->idle_thread) {
+    rq->idle_for_a_tick = false;
+    sched_tick_restart(rq);
   }
 
   BH_TRACE_SCHED(core_id, BH_SCHED_DIAG_SWITCH_BEGIN);

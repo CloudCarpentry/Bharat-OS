@@ -272,7 +272,9 @@ static kstatus_t sched_handle_reap(uint32_t current_cpu, sched_rq_t *rq, const s
 static void sched_account_tick(uint32_t core);
 
 void sched_note_irq_origin(bool from_kernel) {
-  sched_local_rq()->irq_from_kernel = from_kernel;
+  sched_rq_t *rq = sched_local_rq();
+  rq->irq_from_kernel = from_kernel;
+  sched_tick_catch_up(rq); /* before a handler reads the ticks */
 }
 
 /* Most interrupts from other CPUs bring a request or an answer, and no thread to run. If
@@ -396,7 +398,13 @@ void sched_reschedule(void) { sched_serve_and_choose(false); }
 
 /* Advance time by one tick and wake threads whose deadline has passed. */
 static void sched_account_tick(uint32_t core) {
-  g_cpu_locals[core].runqueue.total_ticks++;
+  sched_rq_t *rq = &g_cpu_locals[core].runqueue;
+  if (rq->tick_counted) {
+    rq->tick_counted = false;
+  } else {
+    rq->total_ticks++;
+    rq->tick_time += rq->tick_length;
+  }
 
   sched_publish_load(&g_cpu_locals[core].runqueue);
 
@@ -490,6 +498,11 @@ static void sched_serve_tick(void);
 void sched_on_timer_tick(void) {
   sched_rq_t *rq = sched_local_rq();
 
+  if (rq->tick_stopped) { /* the end of a long sleep, not a further tick */
+    sched_tick_restart(rq);
+    rq->tick_counted = true;
+  }
+
   /* Replayed at the next reschedule */
   if (sched_interrupted_kernel(rq)) {
     rq->deferred_ticks++;
@@ -517,7 +530,7 @@ static void sched_serve_tick(void) {
   (void)bh_mk_drain_local(SCHED_FABRIC_DRAIN_BUDGET);
   sched_note_served();
 
-  if ((g_cpu_locals[core].runqueue.total_ticks % 16U) == 0U && core == 0U) {
+  if ((g_cpu_locals[core].runqueue.total_ticks % 16U) == 0U && sched_cpu_balances(core)) {
     sched_balance_once();
   }
 
@@ -529,6 +542,7 @@ static void sched_serve_tick(void) {
   }
 
   current->cpu_time_consumed++;
+  rq->idle_for_a_tick = current == rq->idle_thread;
 
   if (rq->policy == SCHED_POLICY_CLOUD_FAIR && current != rq->idle_thread) {
     sched_cfs_update_vruntime(rq, current, 1);

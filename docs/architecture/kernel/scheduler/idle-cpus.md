@@ -1,0 +1,47 @@
+---
+title: What an Idle CPU Does
+status: Implemented
+owner: Kernel Working Group
+last_updated: 2026-12-26
+tags:
+  - docs
+  - architecture
+  - kernel
+see_also:
+  - ../smp-performance-baseline.md
+  - ../cpu-failure-handling.md
+---
+# What an Idle CPU Does
+
+A CPU without a thread to run stops its timer tick. It sets the timer to the next deadline and sleeps, so that it uses almost no power. This is implemented in `core/kernel/src/sched/sched_idle.c` for all five architectures, with an MMU, MMU-Lite and an MPU.
+
+This has run in QEMU only. How much battery it saves on a device has not been measured.
+
+## Stopping and restarting
+
+1. The CPU stays idle for one whole tick. A CPU that only waits a moment for a message keeps its tick, because programming the timer twice would cost more than it saves.
+2. `sched_tick_prepare_idle()` looks for work that only a tick would find. If there is some, the tick goes on.
+3. Otherwise the timer is set to the first deadline of a thread that sleeps or waits on this CPU. CPU 0 also looks at the deadlines of asynchronous requests, which it serves for all CPUs. The longest sleep is one second.
+4. The CPU halts until the timer, a device or another CPU interrupts it. An interrupt that arrives between the check and the halt ends the halt as well (`hal_cpu_wait_for_interrupt()`).
+5. When a thread runs, `sched_switch_to()` starts the tick again.
+
+An interrupt that brings no thread to run does not touch the timer.
+
+## Counting ticks
+
+Deadlines are still counted in ticks of the own CPU. At the start of each interrupt, `sched_note_irq_origin()` adds the ticks that passed during the sleep, from the counter of the monotonic clock. Handlers can therefore use `sched_get_ticks()` as before.
+
+`hal_timer_monotonic_ticks()` is for times that several CPUs compare. It comes from the clock and no longer counts interrupts of CPU 0, which may be asleep. It counts milliseconds, to about one in a thousand.
+
+## Rules for kernel code
+
+- Whatever must happen at a certain time needs a deadline that `sched_idle_until()` sees. Work that is left for "the next tick" has to be added to its checks, or an idle CPU does it up to a second late.
+- Do not wait for a tick of another CPU. Send a message through the multikernel fabric, which interrupts it.
+- Work for the whole system must not depend on the tick of CPU 0. `sched_cpu_balances()` shows how the first CPU with a running tick takes over the balancing.
+- An idle CPU has to serve its queues more often than every five seconds, or the others call it silent. The limit of one second takes care of that.
+
+## Not done
+
+- A CPU that runs one thread alone keeps its tick.
+- Nothing selects deeper sleep states or lower clock rates. The CPU only halts.
+- Timers of idle CPUs are not combined into one wake-up.

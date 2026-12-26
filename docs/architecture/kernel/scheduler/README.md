@@ -58,6 +58,7 @@ call `sched_edf_dequeue()` and never apply `list_del()` to its priority-list nod
 - [Algorithms](algorithms.md)
 - [Runqueue](runqueue.md)
 - [Priority](priority.md)
+- [What an Idle CPU Does](idle-cpus.md)
 - [Time Accounting](time-accounting.md)
 - [CPU Affinity](cpu-affinity.md)
 - [Preemption](preemption.md)

@@ -11,6 +11,8 @@
 #include <string.h>
 
 #include "hal/hal_ipi.h"
+#include "hal/hal_timer.h"
+#include "ipc_async.h"
 #include "ipc_endpoint.h"
 #include "sched_internal.h"
 
@@ -42,6 +44,17 @@ void hal_cpu_halt(void) {
 static uint32_t g_rung; /* CPUs with an interrupt that they did not take yet */
 void hal_send_ipi_payload(uint32_t cpu, uint64_t payload) { (void)payload; g_rung |= 1U << cpu; }
 int hal_timer_tick_start(uint32_t hz) { (void)hz; return 0; }
+uint64_t hal_timer_read_counter(void) { return g_now; }
+uint64_t hal_timer_read_freq(void) { return BH_KTIME_NS_PER_SEC; }
+void hal_cpu_wait_for_interrupt(void) { hal_cpu_halt(); }
+static uint64_t g_timer_ns[MAX_CPUS]; /* the one-shot time of each CPU's timer, or 0 for the tick */
+static uint32_t g_timer_programmed;
+void hal_timer_program_oneshot(uint64_t ns) { g_timer_ns[g_cpu] = ns; g_timer_programmed++; }
+void hal_timer_program_periodic(uint64_t ns) {
+  assert(ns == 1000000U);
+  g_timer_ns[g_cpu] = 0U;
+  g_timer_programmed++;
+}
 void arch_cpu_relax(void) {}
 void kernel_panic(const char *msg) {
   fprintf(stderr, "panic: %s\n", msg);
@@ -116,6 +129,10 @@ void ipc_endpoint_cancel_all_for_thread(bh_thread_t *thread, int reason) {
 }
 const personality_ops_t *personality_get_current_ops(void) { return NULL; }
 void ipc_async_check_timeouts(uint64_t now) { (void)now; }
+static ipc_async_request_t *g_async_request;
+ipc_async_request_t *ipc_async_timeout_peek(void) { return g_async_request; }
+static bool g_messages_left;
+bool bh_mk_local_work_pending(void) { return g_messages_left; }
 kstatus_t bh_mk_drain_local(uint32_t budget) { (void)budget; return K_OK; }
 void sched_process_pending_ai_suggestions(void) {}
 void deg_block_member(struct bh_thread *t, uint32_t reason) { (void)t; (void)reason; }
@@ -1249,7 +1266,276 @@ static void test_terminate_kernel_work_away_from_home(void) {
   assert(!sched_thread_exists(tid) && entities_of(tid) == 0U);
 }
 
+#define MS BH_KTIME_NS_PER_MS
+
+static void timer_interrupt(void) {
+  sched_note_irq_origin(rq_of(g_cpu)->current_thread == rq_of(g_cpu)->idle_thread);
+  sched_on_timer_tick();
+}
+
+/* CPU 1 is idle and took one tick since then. */
+static sched_rq_t *idle_cpu(void) {
+  reset();
+  g_cpu = 1U;
+  g_async_request = NULL;
+  g_messages_left = false;
+  sched_rq_t *rq = rq_of(1U);
+  assert(rq->current_thread == rq->idle_thread);
+  sched_tick_prepare_idle();
+  assert(!rq->tick_stopped); /* it may have work again at once */
+  g_now += MS;
+  timer_interrupt();
+  return rq;
+}
+
+static bh_thread_t *sleeping_thread(uint64_t ticks) {
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t && sched_enqueue(t, g_cpu) == 0);
+  sched_reschedule();
+  assert(sched_current_thread() == t);
+  sched_sleep(ticks);
+  assert(sched_current_thread() == rq_of(g_cpu)->idle_thread);
+  return t;
+}
+
+static void test_idle_cpu_stops_its_tick(void) {
+  sched_rq_t *rq = idle_cpu();
+  sched_tick_prepare_idle();
+  assert(rq->tick_stopped && g_timer_ns[1] == 1000U * MS); /* the longest sleep */
+
+  /* A thread that runs brings the tick back, and its sleep is what the timer waits for */
+  uint64_t start = rq->total_ticks;
+  bh_thread_t *t = sleeping_thread(50U);
+  assert(!rq->tick_stopped && g_timer_ns[1] == 0U);
+  sched_tick_prepare_idle();
+  assert(!rq->tick_stopped); /* no tick yet since the thread ran */
+  g_now += MS;
+  timer_interrupt();
+  sched_tick_prepare_idle();
+  assert(rq->tick_stopped && rq->total_ticks == start + 1U && g_timer_ns[1] == 49U * MS);
+
+  /* Another CPU rings without work for this one: the ticks go on, the timer stays */
+  uint32_t programmed = g_timer_programmed;
+  g_now += 20U * MS + MS / 2U;
+  sched_note_irq_origin(true);
+  assert(sched_get_ticks() == start + 21U);
+  sched_handle_ipi(HAL_IPI_RESCHEDULE);
+  sched_tick_prepare_idle();
+  assert(rq->tick_stopped && g_timer_programmed == programmed);
+
+  /* The half tick is not lost, and the timer interrupt is no tick on top */
+  g_now += 28U * MS + MS / 2U;
+  timer_interrupt();
+  assert(rq->total_ticks == start + 50U && !rq->tick_stopped && g_timer_ns[1] == 0U);
+  assert(sched_current_thread() == t);
+  g_now += MS;
+  timer_interrupt();
+  assert(rq->total_ticks == start + 51U && !rq->idle_for_a_tick);
+}
+
+/* The timer and the clock are never exactly alike */
+static void test_timer_and_clock_differ(void) {
+  sched_rq_t *rq = idle_cpu();
+  bh_thread_t *t = sleeping_thread(50U);
+  uint64_t start = rq->total_ticks;
+  g_now += MS;
+  timer_interrupt();
+  sched_tick_prepare_idle();
+  g_now += 49U * MS - 1000U; /* the timer was early */
+  timer_interrupt();
+  assert(rq->total_ticks == start + 49U && t->state == THREAD_STATE_SLEEPING);
+  g_now += MS;
+  timer_interrupt();
+  assert(rq->total_ticks == start + 50U && sched_current_thread() == t);
+
+  /* Ticks that were lost long ago do not come back at once */
+  rq = idle_cpu();
+  start = rq->total_ticks;
+  g_now += 100U * MS;
+  timer_interrupt();
+  sched_tick_prepare_idle();
+  assert(rq->tick_stopped && rq->total_ticks == start + 1U);
+}
+
+static void test_deadlines_end_the_idle_sleep(void) {
+  /* A wait with a deadline */
+  sched_rq_t *rq = idle_cpu();
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t && sched_enqueue(t, 1U) == 0);
+  sched_reschedule();
+  t->ipc_deadline_ticks = rq->total_ticks + 30U;
+  sched_block();
+  g_now += MS;
+  timer_interrupt();
+  sched_tick_prepare_idle();
+  assert(rq->tick_stopped && g_timer_ns[1] == 29U * MS);
+
+  /* Requests with a deadline are served by CPU 0 for all */
+  ipc_async_request_t request = {.deadline_ticks = 0U};
+  for (uint32_t cpu = 0; cpu < 2U; ++cpu) {
+    (void)idle_cpu();
+    g_cpu = cpu;
+    timer_interrupt();
+    rq = rq_of(cpu);
+    rq->tick_time = g_now;
+    request.deadline_ticks = rq->total_ticks + 7U;
+    g_async_request = &request;
+    sched_tick_prepare_idle();
+    assert(rq->tick_stopped && g_timer_ns[cpu] == (cpu == 0U ? 7U : 1000U) * MS);
+  }
+  g_async_request = NULL;
+}
+
+/* Work that only a tick would look at */
+static void test_work_keeps_the_tick(void) {
+  sched_rq_t *rq = idle_cpu();
+  sched_tick_prepare_idle();
+  assert(rq->tick_stopped);
+  g_messages_left = true;
+  sched_tick_prepare_idle();
+  assert(!rq->tick_stopped && g_timer_ns[1] == 0U);
+  g_messages_left = false;
+
+  bool *const flags[] = {&rq->idle_irq_pending, &rq->ready_added, &rq->move_needs_switch};
+  for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+    *flags[i] = true;
+    sched_tick_prepare_idle();
+    assert(!rq->tick_stopped);
+    *flags[i] = false;
+  }
+  uint32_t *const counts[] = {&rq->deferred_ticks, &rq->throttled, &rq->runnable_count};
+  for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i) {
+    *counts[i] = 1U;
+    sched_tick_prepare_idle();
+    assert(!rq->tick_stopped);
+    *counts[i] = 0U;
+  }
+  list_head_t retired; /* an ended thread that its home CPU has not taken back */
+  list_init(&retired);
+  list_add(&retired, &rq->retired_list);
+  sched_tick_prepare_idle();
+  assert(!rq->tick_stopped);
+  list_del(&retired);
+  sched_remote_cmd_t *cmd = sched_allocate_outbound_cmd(); /* an answer is awaited */
+  assert(cmd);
+  sched_tick_prepare_idle();
+  assert(!rq->tick_stopped);
+  sched_remote_cmd_release(cmd);
+  sched_tick_prepare_idle();
+  assert(rq->tick_stopped);
+
+  /* Without a tick here nothing would end the sleep */
+  rq = idle_cpu();
+  rq->tick_running = false;
+  sched_tick_prepare_idle();
+  assert(!rq->tick_stopped);
+}
+
+/* The timer fires while the idle thread is still inside an interrupt */
+static void timer_ends_the_sleep_again(void) {
+  sched_rq_t *rq = rq_of(1U);
+  assert(sched_current_thread() != rq->idle_thread);
+  sched_sleep(1000000U);
+}
+static void timer_in_idle_interrupt(void) {
+  sched_rq_t *rq = rq_of(1U);
+  uint64_t before = rq->total_ticks;
+  g_now += 3U * MS;
+  rq->tick_stopped = true;
+  sched_note_irq_origin(true);
+  sched_on_timer_tick();
+  assert(rq->deferred_ticks == 1U && rq->total_ticks == before + 3U && !rq->tick_stopped);
+}
+
+static void test_timer_during_an_idle_interrupt(void) {
+  sched_rq_t *rq = idle_cpu();
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t && sched_enqueue(t, 1U) == 0);
+  uint64_t start = rq->total_ticks;
+  rq->tick_time = g_now;
+  rq->idle_in_irq = true;
+  timer_in_idle_interrupt();
+  rq->idle_in_irq = false;
+  g_after_switch = timer_ends_the_sleep_again;
+  sched_note_irq_origin(true);
+  sched_handle_ipi(HAL_IPI_RESCHEDULE);
+  assert(rq->total_ticks == start + 3U && rq->deferred_ticks == 0U && !rq->tick_counted);
+}
+
+/* All CPUs take their timer interrupts when they are due. */
+static void run_with_timers(uint32_t ms) {
+  static bh_ktime_t due[CPUS];
+  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+    due[cpu] = g_now + MS;
+  }
+  for (uint32_t i = 0; i < ms; ++i) {
+    g_now += MS;
+    for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+      g_cpu = cpu;
+      bool rung = (g_rung & (1U << cpu)) != 0U;
+      g_rung &= ~(1U << cpu);
+      bool was_stopped = rq_of(cpu)->tick_stopped;
+      if (rung) {
+        ring(cpu);
+      }
+      if (was_stopped && !rq_of(cpu)->tick_stopped) {
+        due[cpu] = g_now + MS;
+      }
+      if (g_now >= due[cpu]) {
+        timer_interrupt();
+        due[cpu] = g_now + MS;
+      }
+      if (rq_of(cpu)->current_thread == rq_of(cpu)->idle_thread) {
+        uint32_t programmed = g_timer_programmed;
+        sched_tick_prepare_idle();
+        if (programmed != g_timer_programmed) {
+          due[cpu] = g_now + (rq_of(cpu)->tick_stopped ? g_timer_ns[cpu] : MS);
+        }
+      }
+      for (uint32_t other = 0; other < CPUS; ++other) {
+        assert(!sched_cpu_is_silent(other));
+      }
+    }
+  }
+}
+
+static void test_idle_cpus_still_work_together(void) {
+  /* Nobody calls a sleeping CPU silent */
+  idle_cpu();
+  uint32_t programmed = g_timer_programmed;
+  run_with_timers(20000U);
+  assert(g_timer_programmed - programmed <= CPUS * 2U * 21U);
+  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+    assert(rq_of(cpu)->tick_stopped && rq_of(cpu)->total_ticks >= 19000U);
+  }
+
+  /* CPU 0 sleeps. A busy CPU gives threads away without it. */
+  g_cpu = 1U;
+  bh_thread_t *threads[6];
+  for (size_t i = 0; i < 6U; ++i) {
+    threads[i] = ready_thread();
+  }
+  assert(rq_of(0U)->tick_stopped);
+  ring(1U);
+  assert(!rq_of(1U)->tick_stopped && sched_cpu_balances(1U) && !sched_cpu_balances(2U));
+  run_with_timers(300U);
+  uint32_t per_cpu[CPUS] = {0};
+  for (size_t i = 0; i < 6U; ++i) {
+    per_cpu[threads[i]->owner_cpu]++;
+  }
+  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+    assert(per_cpu[cpu] >= 1U);
+  }
+  assert(sched_cpu_balances(0U) && !sched_cpu_balances(1U));
+}
+
 int main(void) {
+  test_idle_cpu_stops_its_tick();
+  test_timer_and_clock_differ();
+  test_deadlines_end_the_idle_sleep();
+  test_work_keeps_the_tick();
+  test_timer_during_an_idle_interrupt();
+  test_idle_cpus_still_work_together();
   test_interrupts_do_not_pile_up_on_idle(false);
   test_interrupts_do_not_pile_up_on_idle(true);
   test_silence_is_noticed_and_ends();

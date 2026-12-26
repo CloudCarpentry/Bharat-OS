@@ -438,6 +438,12 @@ typedef struct sched_rq {
     uint64_t total_ticks;
     uint32_t deferred_ticks; /* ticks that interrupted kernel code */
     bool tick_running;
+    bool tick_stopped;    /* the timer waits for a deadline of the idle CPU instead; read by all */
+    bool tick_counted;    /* the next tick to account is part of total_ticks already */
+    bool idle_for_a_tick; /* no other thread ran since the last tick */
+    uint64_t tick_time;   /* counter of the clock when total_ticks last changed */
+    uint64_t tick_length; /* counter steps per tick */
+    uint64_t tick_stopped_until;
     uint32_t tick_hz;
     uint32_t served; /* times this CPU served its queues; see sched_cpu_is_silent() */
     struct {
@@ -718,6 +724,8 @@ bh_thread_t *sched_pick_next_ready_l0(uint32_t core_id);
 void bh_thread_yield(void);
 void sched_on_timer_tick(void);
 void sched_note_irq_origin(bool from_kernel);
+/* What the idle thread does. The boot context of each CPU ends here, as that thread. */
+void sched_idle_loop(void) __attribute__((noreturn));
 
 /*
  * A program may run on any CPU, but its CSpace, address space and waits belong to the

@@ -401,6 +401,7 @@ kstatus_t bh_mk_send(
     uint32_t payload_size,
     bh_mk_tx_handle_t *out_transaction);
 kstatus_t bh_mk_drain_local(uint32_t budget);
+bool bh_mk_local_work_pending(void); /* messages that the last drain left, or newer ones */
 kstatus_t bh_mk_tx_complete(
     bh_mk_tx_handle_t handle,
     uint32_t expected_source_core,

@@ -20,9 +20,6 @@ __attribute__((weak)) int hal_timer_tick_start(uint32_t tick_hz) {
     return -1;
 }
 
-uint64_t hal_timer_monotonic_ticks(void) {
-    return g_ticks;
-}
 
 // Architecture-provided hook for capabilities truth
 extern void hal_timer_arch_get_caps(hal_timer_caps_t *caps) __attribute__((weak));
@@ -92,6 +89,25 @@ bool hal_timer_monotonic_ns(uint64_t *out_ns) {
     *out_ns = (sec * 1000000000ULL) + ((rem * 1000000000ULL) / freq);
 
     return true;
+}
+
+/* Milliseconds from the clock, because an idle CPU 0 does not count ticks. Only without
+ * such a clock does this fall back to them. Every message between CPUs asks, so the
+ * division is replaced: the result may be off by less than one in a thousand, equally on
+ * all CPUs. */
+uint64_t hal_timer_monotonic_ticks(void) {
+    static uint32_t ms_per_step; /* times 2^32; every CPU computes the same value */
+    uint32_t factor = __atomic_load_n(&ms_per_step, __ATOMIC_RELAXED);
+    if (factor == 0U) {
+        uint64_t freq = hal_timer_get_capabilities()->has_monotonic_ns ? hal_timer_read_freq() : 0U;
+        if (freq <= 1000U) {
+            return g_ticks;
+        }
+        factor = (uint32_t)(((1000ULL << 32) + freq - 1U) / freq);
+        __atomic_store_n(&ms_per_step, factor, __ATOMIC_RELAXED);
+    }
+    uint64_t counter = hal_timer_read_counter();
+    return (counter >> 32) * factor + (((counter & UINT32_MAX) * factor) >> 32);
 }
 
 bool hal_timer_program_deadline_ns(uint64_t absolute_deadline_ns) {
