@@ -172,8 +172,8 @@ jobs:
         run: |
           python3 tools/build.py all --target-yaml ${{ matrix.target_yaml }} --smoke --headless
         timeout-minutes: 10
-      - name: Check the Screen
-        run: python3 tools/test/qemu_gui_smoke.py --target ${{ matrix.target_yaml }}
+      - name: Check the Screen, a Key and a Click
+        run: python3 tools/test/qemu_gui_smoke.py --input --target ${{ matrix.target_yaml }}
         timeout-minutes: 5
       - name: Upload QEMU Logs on Failure
         if: failure()
