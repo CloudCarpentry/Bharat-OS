@@ -1,0 +1,222 @@
+/* The input service with a device made of memory: who may use it, and what it does with events. */
+#undef NDEBUG
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "service.h"
+#include "virtio_input_queue.h"
+
+#define INIT 7U
+#define DESKTOP 8U
+#define OTHER 9U
+#define REGISTERS_CAP 0x10001U
+#define QUEUE_CAP 0x10002U
+#define DMA_ADDRESS 0x123456000ULL
+#define COMMON 0x100U
+#define NOTIFY 0x200U
+#define CONFIG 0x300U
+#define AVAILABLE 1024U /* after 64 descriptors */
+#define USED 1160U
+#define EVENTS 1680U
+
+static uint32_t g_registers[1024];
+static uint64_t g_queue[512];
+static uint8_t *const g_dma = (uint8_t *)g_queue;
+static bool g_no_mapping;
+static uint32_t g_offered_cap;
+static bh_input_answer_t g_answer;
+static char g_log[128];
+static uint64_t g_clock;
+
+bool bh_input_map(uint32_t place, uint32_t cap, uint64_t length, void **out) {
+    assert(place < 8U && length == 4096U && cap == (place % 2U == 0U ? REGISTERS_CAP : QUEUE_CAP));
+    if (g_no_mapping) return false;
+    *out = place % 2U == 0U ? (void *)g_registers : (void *)g_queue;
+    return true;
+}
+uint64_t bh_input_now(void) { return g_clock += 1000000U; }
+void bh_input_log(const char *line) { strcat(g_log, line); }
+
+static bharat_status_t ask(uint64_t client, uint32_t opcode, const void *payload, uint32_t size) {
+    const bharat_ipc_msg_header_t header = {.service_id = BHARAT_SERVICE_INPUTMGR_V1,
+        .interface_version = BH_INPUT_SERVICE_INTERFACE_VERSION, .opcode = opcode,
+        .payload_size = size};
+    const bh_ipc_receive_envelope_v1_t envelope = {.sender_process_object_id = client,
+        .authority_cap = g_offered_cap,
+        .authority_object_type = g_offered_cap != 0U ? BH_IPC_AUTHORITY_TYPE_MEMORY : 0U};
+    bh_input_request_t request = {0};
+    if (size != 0U) memcpy(&request, payload, size);
+    bh_input_service_serve(&header, &request, &envelope, &g_answer);
+    return g_answer.status;
+}
+
+static bharat_status_t drain(uint64_t client, uint32_t events) {
+    const bh_input_service_drain_request_t request = {.max_events = events};
+    return ask(client, BH_INPUT_SERVICE_OP_DRAIN, &request, sizeof(request));
+}
+
+static uint16_t *half(uint32_t offset) { return (uint16_t *)(void *)(g_dma + offset); }
+static uint32_t *word(uint32_t offset) { return (uint32_t *)(void *)(g_dma + offset); }
+
+/* What the device does for one event */
+static void send(uint16_t type, uint16_t code, int32_t value) {
+    static uint16_t taken;
+    const uint16_t used = *half(USED + 2U);
+    if (used == 0U) taken = 0U;
+    assert(*half(AVAILABLE + 2U) != taken); /* the driver left room */
+    const uint16_t id = *half(AVAILABLE + 4U + 2U * (taken++ % 64U));
+    uint64_t address;
+    memcpy(&address, g_dma + 16U * id, sizeof(address));
+    const bh_virtio_input_event_t event = {.type = type, .code = code, .value = value};
+    assert(address >= DMA_ADDRESS + EVENTS && address + sizeof(event) <= DMA_ADDRESS + 4096U);
+    memcpy(g_dma + (address - DMA_ADDRESS), &event, sizeof(event));
+    *word(USED + 4U + 8U * (used % 64U)) = id;
+    *half(USED + 2U) = (uint16_t)(used + 1U);
+}
+
+static bh_input_service_provide_device_t device(void) {
+    return (bh_input_service_provide_device_t){.registers_length = 4096U,
+        .dma_address = DMA_ADDRESS, .common_offset = COMMON, .notify_offset = NOTIFY,
+        .notify_multiplier = 4U, .config_offset = CONFIG, .dma_length = 4096U};
+}
+
+static void reset_device(void) {
+    uint8_t *registers = (uint8_t *)g_registers;
+    memset(g_registers, 0, sizeof(g_registers));
+    memset(g_queue, 0xA5, sizeof(g_queue));
+    g_registers[(COMMON + 4U) / 4U] = 1U;               /* VERSION_1 */
+    *(uint16_t *)(void *)(registers + COMMON + 24U) = 64U; /* queue size */
+    *(uint16_t *)(void *)(registers + COMMON + 30U) = 3U;  /* queue_notify_off */
+    registers[CONFIG + 2U] = 20U;                       /* every question has an answer */
+    registers[CONFIG + 8U + 4U] = 0xFFU;                /* axes go to 0x7FFF */
+    registers[CONFIG + 8U + 5U] = 0x7FU;
+    g_log[0] = '\0';
+}
+
+static bharat_status_t provide(uint64_t client, const bh_input_service_provide_device_t *what) {
+    g_offered_cap = REGISTERS_CAP;
+    const bharat_status_t status =
+        ask(client, BH_INPUT_SERVICE_OP_PROVIDE_DEVICE, what, sizeof(*what));
+    assert(g_answer.kept_authority == (status == BHARAT_IPC_STATUS_OK));
+    g_offered_cap = 0U;
+    return status;
+}
+
+static bharat_status_t provide_queue(uint64_t client) {
+    g_offered_cap = QUEUE_CAP;
+    const bharat_status_t status = ask(client, BH_INPUT_SERVICE_OP_PROVIDE_QUEUE, NULL, 0U);
+    g_offered_cap = 0U;
+    return status;
+}
+
+static void check_devices_are_refused(void) {
+    bh_input_service_init();
+    reset_device();
+    bh_input_service_provide_device_t bad = device();
+    assert(provide_queue(INIT) != 0); /* no device before it */
+    assert(ask(INIT, BH_INPUT_SERVICE_OP_PROVIDE_DEVICE, &bad, sizeof(bad)) != 0); /* no memory */
+    bad.dma_length = 2048U;
+    assert(provide(INIT, &bad) != 0);
+    bad = device();
+    bad.registers_length = 0U;
+    assert(provide(INIT, &bad) != 0);
+    bad = device();
+    assert(provide(OTHER, &bad) != 0); /* init was first */
+    g_no_mapping = true;
+    assert(provide(INIT, &bad) != 0);
+    g_no_mapping = false;
+
+    /* Offsets outside of the registers, and a device that is not virtio 1 */
+    bad.config_offset = 4096U - 100U;
+    assert(provide(INIT, &bad) == 0 && provide(INIT, &bad) != 0);
+    assert(provide_queue(INIT) != 0 && g_answer.kept_authority);
+    bad = device();
+    bad.notify_multiplier = 4096U;
+    assert(provide(INIT, &bad) == 0 && provide_queue(INIT) != 0);
+    reset_device();
+    g_registers[(COMMON + 4U) / 4U] = 0U;
+    bad = device();
+    assert(provide(INIT, &bad) == 0 && provide_queue(INIT) != 0);
+    assert(strcmp(g_log, "INPUT: DEVICE_FAILED\n") == 0);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 0U);
+}
+
+static void open_device(void) {
+    bh_input_service_init();
+    reset_device();
+    const bh_input_service_provide_device_t good = device();
+    assert(provide(INIT, &good) == 0 && provide_queue(INIT) == 0 && g_answer.kept_authority);
+    assert(strcmp(g_log, "INPUT: POINTER_READY\n") == 0);
+    const uint8_t *registers = (const uint8_t *)g_registers;
+    uint64_t address[3];
+    memcpy(address, registers + COMMON + 32U, sizeof(address));
+    assert(address[0] == DMA_ADDRESS && address[1] == DMA_ADDRESS + AVAILABLE &&
+           address[2] == DMA_ADDRESS + USED);
+    assert(registers[COMMON + 20U] == 15U && *half(AVAILABLE + 2U) == 64U);
+}
+
+static void check_readers(void) {
+    assert(drain(DESKTOP, 0U) != 0 && drain(DESKTOP, 9U) != 0);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.size == sizeof(g_answer.response));
+    assert(drain(OTHER, 8U) != 0 && g_answer.size == 0U); /* only one program reads the keys */
+    assert(drain(0U, 8U) != 0);
+    assert(ask(DESKTOP, 99U, NULL, 0U) != 0);
+}
+
+static void check_event(uint32_t index, uint16_t type, uint16_t code, int32_t value) {
+    const bh_input_service_event_t *event = &g_answer.response.events[index];
+    assert(event->type == type && event->code == code && event->value == value);
+}
+
+static void check_events(void) {
+    /* Movement is merged up to a button, and synchronisation and other axes are dropped */
+    send(3U, 0U, 100);
+    send(3U, 1U, 200);
+    send(0U, 0U, 0);
+    send(3U, 0U, 0x7FFF);
+    send(3U, 1U, 0x9000);
+    send(3U, 8U, 5);
+    send(1U, 0x110U, 1);
+    send(3U, 0U, -5);
+    send(1U, 0x110U, 0);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 5U);
+    check_event(0U, 3U, 0U, BH_INPUT_ABSOLUTE_MAX);
+    check_event(1U, 3U, 1U, BH_INPUT_ABSOLUTE_MAX);
+    check_event(2U, 1U, 0x110U, 1);
+    check_event(3U, 3U, 0U, 0);
+    check_event(4U, 1U, 0x110U, 0);
+
+    send(2U, 0U, INT32_MAX);
+    send(2U, 1U, -3);
+    send(2U, 0U, 10);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 2U);
+    check_event(0U, 2U, 0U, INT32_MAX);
+    check_event(1U, 2U, 1U, -3);
+
+    /* Many times around the ring, and more events than one answer holds */
+    for (uint32_t round = 0; round < 30U; ++round) {
+        for (uint16_t key = 0; key < 10U; ++key) send(1U, key, 1);
+        assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 8U);
+        check_event(7U, 1U, 7U, 1);
+        assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 2U);
+        check_event(1U, 1U, 9U, 1);
+    }
+
+    /* A device that names a buffer it does not have is not asked again */
+    g_log[0] = '\0';
+    const uint16_t used = *half(USED + 2U);
+    *word(USED + 4U + 8U * (used % 64U)) = 64U;
+    *half(USED + 2U) = (uint16_t)(used + 1U);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 0U);
+    assert(strcmp(g_log, "INPUT: DEVICE_FAILED\n") == 0);
+}
+
+int main(void) {
+    check_devices_are_refused();
+    open_device();
+    check_readers();
+    check_events();
+    puts("The input service passes the events of its devices to one program");
+    return 0;
+}
