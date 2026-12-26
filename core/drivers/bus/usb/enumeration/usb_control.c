@@ -57,12 +57,6 @@ const char *bh_usb_status_string(bh_usb_status_t status)
         return "UNSUPPORTED";
     case BH_USB_ERR_NO_ADDRESS:
         return "NO_ADDRESS";
-    case BH_USB_ERR_NOT_FOUND:
-        return "NOT_FOUND";
-    case BH_USB_ERR_OVER_CURRENT:
-        return "OVER_CURRENT";
-    case BH_USB_ERR_CONTROLLER:
-        return "CONTROLLER";
     }
     return "UNKNOWN";
 }

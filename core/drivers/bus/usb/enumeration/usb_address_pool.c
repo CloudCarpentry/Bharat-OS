@@ -22,11 +22,6 @@ static void bitmap_clear(uint64_t bits[2], uint8_t addr)
     bits[word] &= ~(UINT64_C(1) << bit);
 }
 
-static bool addr_valid(uint8_t addr)
-{
-    return addr >= BH_USB_MIN_DEVICE_ADDR && addr <= BH_USB_MAX_DEVICE_ADDR;
-}
-
 bh_usb_status_t bh_usb_address_pool_init(bh_usb_address_pool_t *pool,
                                          uint8_t max_addresses)
 {
@@ -37,8 +32,6 @@ bh_usb_status_t bh_usb_address_pool_init(bh_usb_address_pool_t *pool,
     pool->allocated[1] = 0u;
     pool->retiring[0] = 0u;
     pool->retiring[1] = 0u;
-    pool->quarantined[0] = 0u;
-    pool->quarantined[1] = 0u;
     pool->max_addresses = max_addresses;
     pool->active_count = 0u;
     pool->default_addr_busy = false;
@@ -100,7 +93,7 @@ bh_usb_status_t bh_usb_address_pool_alloc(bh_usb_address_pool_t *pool,
     }
 
     uint8_t start = pool->next_hint;
-    if (!addr_valid(start)) {
+    if (start < BH_USB_MIN_DEVICE_ADDR || start > BH_USB_MAX_DEVICE_ADDR) {
         start = BH_USB_MIN_DEVICE_ADDR;
     }
 
@@ -108,9 +101,7 @@ bh_usb_status_t bh_usb_address_pool_alloc(bh_usb_address_pool_t *pool,
         uint8_t cand = (uint8_t)(BH_USB_MIN_DEVICE_ADDR +
                                  ((uint32_t)(start - BH_USB_MIN_DEVICE_ADDR + i) %
                                   BH_USB_MAX_DEVICE_ADDR));
-        if (!bitmap_get(pool->allocated, cand) &&
-            !bitmap_get(pool->retiring, cand) &&
-            !bitmap_get(pool->quarantined, cand)) {
+        if (!bitmap_get(pool->allocated, cand) && !bitmap_get(pool->retiring, cand)) {
             bitmap_set(pool->allocated, cand);
             pool->active_count++;
             pool->next_hint = (cand == BH_USB_MAX_DEVICE_ADDR)
@@ -127,7 +118,7 @@ bh_usb_status_t bh_usb_address_pool_alloc(bh_usb_address_pool_t *pool,
 bh_usb_status_t bh_usb_address_pool_mark_retiring(bh_usb_address_pool_t *pool,
                                                   uint8_t addr)
 {
-    if (!pool || !addr_valid(addr)) {
+    if (!pool || addr < BH_USB_MIN_DEVICE_ADDR || addr > BH_USB_MAX_DEVICE_ADDR) {
         return BH_USB_ERR_INVALID_ARG;
     }
     if (!bitmap_get(pool->allocated, addr)) {
@@ -138,46 +129,11 @@ bh_usb_status_t bh_usb_address_pool_mark_retiring(bh_usb_address_pool_t *pool,
     return BH_USB_OK;
 }
 
-bh_usb_status_t bh_usb_address_pool_unretire(bh_usb_address_pool_t *pool,
-                                             uint8_t addr)
-{
-    if (!pool || !addr_valid(addr)) {
-        return BH_USB_ERR_INVALID_ARG;
-    }
-    if (!bitmap_get(pool->retiring, addr)) {
-        return BH_USB_ERR_BAD_STATE;
-    }
-    bitmap_clear(pool->retiring, addr);
-    bitmap_set(pool->allocated, addr);
-    return BH_USB_OK;
-}
-
-bh_usb_status_t bh_usb_address_pool_mark_quarantined(bh_usb_address_pool_t *pool,
-                                                     uint8_t addr)
-{
-    if (!pool || !addr_valid(addr)) {
-        return BH_USB_ERR_INVALID_ARG;
-    }
-    bool is_alloc = bitmap_get(pool->allocated, addr);
-    bool is_ret = bitmap_get(pool->retiring, addr);
-    if (!is_alloc && !is_ret) {
-        return BH_USB_ERR_BAD_STATE;
-    }
-    bitmap_clear(pool->allocated, addr);
-    bitmap_clear(pool->retiring, addr);
-    bitmap_set(pool->quarantined, addr);
-    return BH_USB_OK;
-}
-
 bh_usb_status_t bh_usb_address_pool_release(bh_usb_address_pool_t *pool,
                                             uint8_t addr)
 {
-    if (!pool || !addr_valid(addr)) {
+    if (!pool || addr < BH_USB_MIN_DEVICE_ADDR || addr > BH_USB_MAX_DEVICE_ADDR) {
         return BH_USB_ERR_INVALID_ARG;
-    }
-    if (bitmap_get(pool->quarantined, addr)) {
-        /* Quarantined addresses need confirmed quiescence via reclaim. */
-        return BH_USB_ERR_BAD_STATE;
     }
     bool is_alloc = bitmap_get(pool->allocated, addr);
     bool is_ret = bitmap_get(pool->retiring, addr);
@@ -186,22 +142,6 @@ bh_usb_status_t bh_usb_address_pool_release(bh_usb_address_pool_t *pool,
     }
     bitmap_clear(pool->allocated, addr);
     bitmap_clear(pool->retiring, addr);
-    if (pool->active_count > 0u) {
-        pool->active_count--;
-    }
-    return BH_USB_OK;
-}
-
-bh_usb_status_t bh_usb_address_pool_reclaim_quarantined(bh_usb_address_pool_t *pool,
-                                                        uint8_t addr)
-{
-    if (!pool || !addr_valid(addr)) {
-        return BH_USB_ERR_INVALID_ARG;
-    }
-    if (!bitmap_get(pool->quarantined, addr)) {
-        return BH_USB_ERR_BAD_STATE;
-    }
-    bitmap_clear(pool->quarantined, addr);
     if (pool->active_count > 0u) {
         pool->active_count--;
     }
@@ -211,7 +151,7 @@ bh_usb_status_t bh_usb_address_pool_reclaim_quarantined(bh_usb_address_pool_t *p
 bool bh_usb_address_pool_is_allocated(const bh_usb_address_pool_t *pool,
                                       uint8_t addr)
 {
-    if (!pool || !addr_valid(addr)) {
+    if (!pool || addr < BH_USB_MIN_DEVICE_ADDR || addr > BH_USB_MAX_DEVICE_ADDR) {
         return false;
     }
     return bitmap_get(pool->allocated, addr);
@@ -220,19 +160,10 @@ bool bh_usb_address_pool_is_allocated(const bh_usb_address_pool_t *pool,
 bool bh_usb_address_pool_is_retiring(const bh_usb_address_pool_t *pool,
                                      uint8_t addr)
 {
-    if (!pool || !addr_valid(addr)) {
+    if (!pool || addr < BH_USB_MIN_DEVICE_ADDR || addr > BH_USB_MAX_DEVICE_ADDR) {
         return false;
     }
     return bitmap_get(pool->retiring, addr);
-}
-
-bool bh_usb_address_pool_is_quarantined(const bh_usb_address_pool_t *pool,
-                                        uint8_t addr)
-{
-    if (!pool || !addr_valid(addr)) {
-        return false;
-    }
-    return bitmap_get(pool->quarantined, addr);
 }
 
 uint8_t bh_usb_address_pool_active_count(const bh_usb_address_pool_t *pool)

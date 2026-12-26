@@ -32,7 +32,7 @@ typedef struct {
     uint8_t current_address;
     uint8_t current_config;
 
-    /* Deterministic fault injection controls (BH-USB-002R Task 1.9). */
+    /* Deterministic fault injection controls. */
     uint64_t transfer_delay_ns;
     bool fail_reset;
     bool stall_all;
@@ -49,23 +49,6 @@ typedef struct {
     bool auto_disconnect_enabled;
     uint32_t auto_disconnect_after_tx;
     uint32_t tx_seen_count;
-
-    /* Cancellation fault modes. */
-    bool fail_cancel;                /* cancel_transfer returns BH_USB_ERR_IO */
-    bool cancel_never_complete;      /* async cancel that never delivers */
-    bool lose_cancel_completion;     /* async cancel completion is lost */
-    uint64_t cancel_completion_delay_ns; /* late cancellation completion */
-
-    /* SET_ADDRESS completion fault modes. */
-    /* 0 = normal, 1 = drop before applying (device stays at 0),
-       2 = apply address then drop completion (device accepted address). */
-    uint8_t set_address_drop_mode;
-
-    /* Port / recovery fault modes. */
-    bool fail_port_status;           /* port_status returns BH_USB_ERR_IO */
-    bool fail_port_recover;          /* port_recover returns BH_USB_ERR_IO */
-    bool disconnect_during_recovery; /* port_recover disconnects device */
-    bool overcurrent;                /* port reports overcurrent */
 } bh_usb_vdev_t;
 
 void bh_usb_vdev_init(bh_usb_vdev_t *vdev, bh_usb_speed_t speed,
