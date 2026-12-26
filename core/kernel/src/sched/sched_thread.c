@@ -22,8 +22,8 @@ static kstatus_t process_finish(process_slot_t *slot) {
    * core. */
   capability_table_t *table = slot->process.security_sandbox_ctx;
   if (table) {
-    for (size_t i = 0; i < sizeof(table->entries) / sizeof(table->entries[0]); ++i) {
-      capability_entry_t *entry = &table->entries[i];
+    for (uint32_t i = 0; i < cap_table_slots(table); ++i) {
+      capability_entry_t *entry = cap_table_entry(table, i);
       uint32_t handle = entry->id | (entry->generation << 16);
       if (entry->in_use && entry->type == CAP_TYPE_PROCESS &&
           entry->object_ref == (uint64_t)(uintptr_t)&slot->process) {

@@ -218,7 +218,8 @@ static const char *end_program(const bh_bootstrap_launch_result_t *program, uint
     bh_process_image_result_t info = {0};
     uint32_t tick = 0;
 
-    if (mode == BH_VM_TEST_CLIENT_EXIT || mode == BH_VM_TEST_CLIENT_CRASH) {
+    if (mode == BH_VM_TEST_CLIENT_EXIT || mode == BH_VM_TEST_CLIENT_CRASH ||
+        mode == BH_VM_TEST_CLIENT_MANY) {
         while (invoke_process(program->process_cap, BH_PROCESS_OP_QUERY, 0U, &info) == 0) {
             EXPECT("END_BY_ITSELF", ++tick < END_TICKS);
             sleep_ticks(1U);
@@ -316,6 +317,10 @@ void init_check_lent_space_ends(uint32_t namesvc_cap) {
         failed = end_one_program(namesvc_cap, modes[round % BH_VM_TEST_CLIENT_MODES],
                                  nth_cpu(online, turn), turn, &last_id);
     }
+    /* Programs that need more capabilities than a table has at first, on two CPUs */
+    for (uint32_t turn = 0; turn < 2U && !failed; ++turn)
+        failed = end_one_program(namesvc_cap, BH_VM_TEST_CLIENT_MANY, nth_cpu(online, turn), 0U,
+                                 &last_id);
     /* The service has given up what it held for them, and still works */
     bh_vm_client_t client;
     if (!failed && bh_vm_client_open(&client) != 0) failed = "END_OPEN";

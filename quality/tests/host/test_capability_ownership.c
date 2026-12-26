@@ -45,9 +45,18 @@ uint32_t g_active_core_count = 4;
 static uint32_t g_current_cpu_id = 0;
 uint64_t g_fake_ticks = 0;
 
-void *kmalloc(size_t size) { return malloc(size); }
+static uint32_t g_allocations;
+static bool g_no_memory;
+void *kmalloc(size_t size) {
+    if (g_no_memory) return NULL;
+    g_allocations++;
+    return malloc(size);
+}
 
-void kfree(void *ptr) { free(ptr); }
+void kfree(void *ptr) {
+    g_allocations -= ptr != NULL;
+    free(ptr);
+}
 
 cpu_local_t g_cpu_locals[MAX_CPUS];
 capability_table_t g_mock_cap_tables[MAX_CPUS];
@@ -137,6 +146,9 @@ void setup_host_test_environment(void) {
     g_panic_message = NULL;
 
     memset(g_cpu_locals, 0, sizeof(g_cpu_locals));
+    for (uint32_t i = 0; i < MAX_CPUS; i++) {
+        for (uint32_t k = 0; k < BH_CAP_MAX_BLOCKS; k++) kfree(g_mock_cap_tables[i].blocks[k]);
+    }
     memset(g_mock_cap_tables, 0, sizeof(g_mock_cap_tables));
     memset(g_core_stopped, 0, sizeof(g_core_stopped));
     g_while_waiting = NULL;
@@ -413,13 +425,15 @@ static bool usable(uint32_t core, uint32_t cap) {
                             CAP_RIGHT_MEMORY_MAP, NULL) == 0;
 }
 
-static uint32_t in_use(uint32_t core) {
+static uint32_t used_slots(const capability_table_t *table) {
     uint32_t count = 0;
-    for (size_t i = 0; i < BHARAT_ARRAY_SIZE(g_mock_cap_tables[core].entries); i++) {
-        count += g_mock_cap_tables[core].entries[i].in_use != 0U;
+    for (uint32_t i = 0; i < cap_table_slots(table); i++) {
+        count += cap_table_entry(table, i)->in_use != 0U;
     }
     return count;
 }
+
+static uint32_t in_use(uint32_t core) { return used_slots(&g_mock_cap_tables[core]); }
 
 // A revoke must reach copies that other cores passed on, here and back to the owner,
 // and must leave everything else alone.
@@ -572,7 +586,7 @@ static void test_late_share_is_discarded_after_losses(void) {
 // the other CPU fetched itself under the same number.
 static uint32_t use_one_number(uint32_t from, uint32_t to) {
     uint32_t copy = share(from, to, grant_on(from, 0x2000));
-    return g_mock_cap_tables[to].entries[bh_cap_index(copy) - 1U].install_request;
+    return cap_table_entry(&g_mock_cap_tables[to], bh_cap_index(copy) - 1U)->install_request;
 }
 
 static void test_discard_spares_fetched_copies(void) {
@@ -889,26 +903,35 @@ static void model_end_subtree(uint32_t root) {
     }
 }
 
-// Every arrival is in the list of its parent once, and nothing else is.
-static void check_arrival_lists(void) {
+// Every child is in one list once, and the links back are right.
+static void check_lists(void) {
     for (uint32_t core = 0; core < MODEL_CORES; core++) {
         uint32_t expected = 0;
         uint32_t listed = 0;
         for (uint32_t t = core; t < MODEL_TABLES; t += MODEL_CORES) {
-            for (uint32_t i = 0; i < BH_CAP_ENTRIES_PER_CSPACE; i++) {
-                const capability_entry_t *e = &g_model_tables[t]->entries[i];
-                expected += e->in_use != 0U && !cap_locator_is_null(&e->parent) &&
-                            e->parent.owner_core != core;
+            for (uint32_t i = 0; i < cap_table_slots(g_model_tables[t]); i++) {
+                const capability_entry_t *e = cap_table_entry(g_model_tables[t], i);
+                if (e->in_use == 0U) continue;
+                expected += !cap_locator_is_null(&e->parent);
+                uint32_t previous = 0;
+                for (bh_cap_locator_t child = e->first_child; !cap_locator_is_null(&child);) {
+                    const capability_entry_t *c = cap_locator_entry(&child);
+                    assert(c->in_use != 0U && c->generation == child.generation);
+                    assert(c->parent.slot == i && c->list_prev == previous);
+                    assert(c->parent.cspace_id == g_model_tables[t]->cspace_id);
+                    previous = cap_position(cap_locator_resolve_table(&child), child.slot) + 1U;
+                    listed++;
+                    child = c->next_sibling;
+                }
             }
         }
         for (uint32_t list = 0; list < BH_CAP_ARRIVAL_LISTS; list++) {
             uint32_t previous = 0;
             for (uint32_t link = g_cap_arrivals[core][list]; link != 0U;) {
-                const capability_table_t *table =
-                    g_cap_cspace_registry[core][(link - 1U) / BH_CAP_ENTRIES_PER_CSPACE].table;
-                const capability_entry_t *e =
-                    &table->entries[(link - 1U) % BH_CAP_ENTRIES_PER_CSPACE];
-                assert(e->in_use != 0U && e->arrival_prev == previous && ++listed <= expected);
+                g_current_cpu_id = core;
+                const capability_entry_t *e = cap_entry_at(link);
+                assert(e->in_use != 0U && e->parent.owner_core != core);
+                assert(e->list_prev == previous && ++listed <= expected);
                 previous = link;
                 link = e->arrival_next;
             }
@@ -939,7 +962,8 @@ static void model_replace_table(uint32_t t) {
     assert(g_model_tables[t] != NULL);
 }
 
-static void test_random_shares_and_revokes(uint32_t seed) {
+// Returns the size of the largest table.
+static uint32_t test_random_shares_and_revokes(uint32_t seed, uint32_t revoke_from) {
     setup_host_test_environment();
     g_model_count = 0;
     for (uint32_t t = 0; t < MODEL_TABLES; t++) {
@@ -950,6 +974,7 @@ static void test_random_shares_and_revokes(uint32_t seed) {
     uint32_t random = seed;
     uint32_t shares = 0;
     uint32_t revokes = 0;
+    uint32_t most = 0;
     for (uint32_t step = 0; step < 3000U && g_model_count < MODEL_NODES; step++) {
         random = random * 1664525U + 1013904223U;
         uint32_t action = (random >> 8) % 100U;
@@ -967,13 +992,13 @@ static void test_random_shares_and_revokes(uint32_t seed) {
                                 &cap) == 0) {
                 g_model[g_model_count++] = (model_node_t){table, cap, -1, true, false};
             }
-        } else if (action < 80U) {
+        } else if (action < revoke_from) {
             g_current_cpu_id = n->table % MODEL_CORES;
             bool leaves = table % MODEL_CORES != g_current_cpu_id;
             int status = cap_table_delegate(g_model_tables[n->table], g_model_tables[table], n->cap,
                                             SHARE_RIGHTS, &cap);
             const capability_entry_t *e =
-                &g_model_tables[n->table]->entries[bh_cap_index(n->cap) - 1U];
+                cap_table_entry(g_model_tables[n->table], bh_cap_index(n->cap) - 1U);
             n->left_core = e->remote_child_cores != 0U; // also if the other table is full
             if (status == 0) {
                 assert(!leaves || n->left_core);
@@ -998,15 +1023,105 @@ static void test_random_shares_and_revokes(uint32_t seed) {
             }
         }
         for (uint32_t t = 0; t < MODEL_TABLES; t++) {
-            uint32_t used = 0;
-            for (uint32_t i = 0; i < BH_CAP_ENTRIES_PER_CSPACE; i++) {
-                used += g_model_tables[t]->entries[i].in_use != 0U;
-            }
-            assert(used == alive[t]);
+            assert(used_slots(g_model_tables[t]) == alive[t]);
+            most = cap_table_slots(g_model_tables[t]) > most ? cap_table_slots(g_model_tables[t])
+                                                             : most;
         }
-        check_arrival_lists();
+        check_lists();
     }
-    assert(shares > 500U && revokes > 100U);
+    assert(shares > 500U && revokes > 20U);
+    return most;
+}
+
+static void test_table_grows_up_to_a_limit(void) {
+    printf("Running growth of a capability table...\n");
+    setup_host_test_environment();
+    static uint32_t caps[BH_CAP_MAX_SLOTS + 1U];
+    const uint32_t allocated = g_allocations;
+    capability_table_t *table = cap_table_create();
+    assert(table != NULL && g_allocations == allocated + 1U);
+    assert(cap_table_slots(table) == BH_CAP_FIRST_SLOTS);
+
+    for (uint32_t i = 0; i < BH_CAP_FIRST_SLOTS; i++) {
+        assert(cap_table_grant(table, CAP_TYPE_MEMORY, 0x1000, SHARE_RIGHTS, &caps[i]) == 0);
+    }
+    assert(g_allocations == allocated + 1U); // memory is taken only when it is needed
+    const capability_entry_t *first = cap_table_entry(table, 0U);
+
+    // Without memory the caller gets an error, and what is there stays
+    g_no_memory = true;
+    uint32_t cap = 0;
+    assert(cap_table_grant(table, CAP_TYPE_MEMORY, 0x1000, SHARE_RIGHTS, &cap) == -2);
+    assert(cap_table_delegate(table, table, caps[0], SHARE_RIGHTS, &cap) == -2);
+    g_no_memory = false;
+    assert(used_slots(table) == BH_CAP_FIRST_SLOTS && cap_table_slots(table) == BH_CAP_FIRST_SLOTS);
+
+    for (uint32_t i = BH_CAP_FIRST_SLOTS; i < BH_CAP_MAX_SLOTS; i++) {
+        assert(cap_table_delegate(table, table, caps[0], SHARE_RIGHTS, &caps[i]) == 0);
+        assert(bh_cap_index(caps[i]) == i + 1U);
+    }
+    assert(cap_table_grant(table, CAP_TYPE_MEMORY, 0x1000, SHARE_RIGHTS, &cap) == -2);
+    assert(cap_table_slots(table) == BH_CAP_MAX_SLOTS && cap_table_entry(table, 0U) == first);
+    assert(g_allocations == allocated + 1U + BH_CAP_MAX_BLOCKS);
+    for (uint32_t i = 0; i < BH_CAP_MAX_SLOTS; i++) {
+        assert(cap_table_lookup(table, caps[i], CAP_TYPE_MEMORY, SHARE_RIGHTS, NULL) == 0);
+    }
+    // Ids that name no slot
+    assert(cap_table_lookup(table, BH_CAP_MAX_SLOTS + 1U, CAP_TYPE_NONE, 0U, NULL) == -4);
+    assert(cap_table_lookup(table, 0xFFFFU, CAP_TYPE_NONE, 0U, NULL) == -4);
+    assert(cap_table_lookup(table, 0x10000U, CAP_TYPE_NONE, 0U, NULL) == -4);
+    assert(cap_table_revoke(table, BH_CAP_MAX_SLOTS + 1U) == -2);
+    assert(cap_table_entry(table, UINT32_MAX) == NULL);
+
+    // A free slot in the middle is found again, under another name
+    const uint32_t old = caps[500];
+    assert(cap_table_revoke(table, old) == 0);
+    assert(cap_table_grant(table, CAP_TYPE_MEMORY, 0x2000, SHARE_RIGHTS, &caps[500]) == 0);
+    assert(bh_cap_index(caps[500]) == bh_cap_index(old) && caps[500] != old);
+    assert(cap_table_lookup(table, old, CAP_TYPE_MEMORY, 0U, NULL) == -6);
+
+    assert(cap_table_revoke(table, caps[0]) == 0); // and its 999 children
+    assert(used_slots(table) == BH_CAP_FIRST_SLOTS);
+    assert(g_allocations == allocated + 1U + BH_CAP_MAX_BLOCKS); // kept until the end
+    assert(cap_table_destroy(table) == K_OK && g_allocations == allocated);
+}
+
+// A CPU that receives a capability makes the room for it, and says so if it cannot.
+static void test_table_grows_for_other_cores(void) {
+    setup_host_test_environment();
+    uint32_t root = grant_on(1, 0x1000);
+    uint32_t first = share(1, 2, root);
+    while (in_use(2) < BH_CAP_FIRST_SLOTS) (void)share(1, 2, root);
+
+    bh_cap_locator_t offer;
+    uint32_t cap = 0;
+    g_current_cpu_id = 1;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[1], root, SHARE_RIGHTS, &offer) == K_OK);
+    g_no_memory = true;
+    assert(cap_table_delegate(&g_mock_cap_tables[1], &g_mock_cap_tables[2], root, SHARE_RIGHTS,
+                              &cap) == K_ERR_NO_RESOURCES);
+    g_current_cpu_id = 2;
+    assert(bh_cap_transfer_install(&offer, &g_mock_cap_tables[2], SHARE_RIGHTS, &cap) ==
+           K_ERR_NO_RESOURCES);
+    g_no_memory = false;
+    assert(bh_cap_transfer_install(&offer, &g_mock_cap_tables[2], SHARE_RIGHTS, &cap) == K_OK);
+    assert(bh_cap_index(cap) == BH_CAP_FIRST_SLOTS + 1U && usable(2, cap));
+
+    // The same from another table of the receiving CPU, and onwards from the new slots
+    while (in_use(2) < BH_CAP_FIRST_SLOTS + BH_CAP_BLOCK_SLOTS) (void)share(1, 2, root);
+    g_current_cpu_id = 2;
+    capability_table_t *other = cap_table_create();
+    uint32_t from = 0;
+    assert(other != NULL &&
+           cap_table_grant(other, CAP_TYPE_MEMORY, 0x3000, SHARE_RIGHTS, &from) == 0);
+    assert(bh_cap_transfer_capture(other, from, SHARE_RIGHTS, &offer) == K_OK);
+    assert(bh_cap_transfer_install(&offer, &g_mock_cap_tables[2], SHARE_RIGHTS, &from) == K_OK);
+    assert(bh_cap_index(from) == BH_CAP_FIRST_SLOTS + BH_CAP_BLOCK_SLOTS + 1U);
+    uint32_t on3 = share(2, 3, cap);
+    assert(revoke_on(1, root) == 0);
+    assert(!usable(2, first) && !usable(3, on3) && in_use(3) == 0 && in_use(2) == 1);
+    g_current_cpu_id = 2;
+    assert(usable(2, from) && cap_table_destroy(other) == K_OK);
 }
 
 // One block of physical memory. Everything else has no page structure.
@@ -1154,8 +1269,7 @@ void test_cap_deep_delegation_chain(void) {
                                                           CAP_RIGHT_DELEGATE,
                                                   &root_cap) == 0);
 
-    // A chain far deeper than any recursion could follow on a kernel stack, spread
-    // over two tables because one has only 64 slots
+    // A chain far deeper than any recursion could follow on a kernel stack, over two tables
     capability_table_t *table2 = cap_table_create();
     assert(table2 != NULL);
 
@@ -1173,10 +1287,7 @@ void test_cap_deep_delegation_chain(void) {
 
     assert(cap_table_revoke(table, root_cap) == 0);
 
-    for (int i = 0; i < 64; i++) {
-        assert(table->entries[i].in_use == 0);
-        assert(table2->entries[i].in_use == 0);
-    }
+    assert(used_slots(table) == 0 && used_slots(table2) == 0);
     cap_table_destroy(table2);
 
     printf("  -> Deep Delegation Chain Revocation (>64 depth) PASSED!\n");
@@ -1202,10 +1313,7 @@ void test_cap_wide_delegation_tree(void) {
     assert(cap_table_revoke(table, root_cap) == 0);
 
     // Verify ALL child capabilities are successfully freed
-    for (int i = 0; i < 64; i++) {
-        assert(table->entries[i].in_use == 0 ||
-                      table->entries[i].state == CAP_STATE_FREE);
-    }
+    assert(used_slots(table) == 0);
 
     printf("  -> Wide Delegation Tree Revocation (>64 breadth/siblings checked) "
                   "PASSED!\n");
@@ -1240,8 +1348,16 @@ int main(void) {
     test_destroy_keeps_descendants_revocable();
     printf("Running random shares and revokes against a model...\n");
     for (uint32_t seed = 1; seed <= 20U; seed++) {
-        test_random_shares_and_revokes(seed);
+        (void)test_random_shares_and_revokes(seed, 80U);
     }
+    uint32_t most = 0; // And with tables that grow large
+    for (uint32_t seed = 1; seed <= 5U; seed++) {
+        uint32_t slots = test_random_shares_and_revokes(seed, 97U);
+        most = slots > most ? slots : most;
+    }
+    assert(most > 100U);
+    test_table_grows_up_to_a_limit();
+    test_table_grows_for_other_cores();
     test_memory_lives_as_long_as_its_capabilities();
     test_cap_deep_delegation_chain();
     test_cap_wide_delegation_tree();

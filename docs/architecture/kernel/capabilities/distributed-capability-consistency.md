@@ -74,7 +74,7 @@ This ensures that:
 Only the CPU that owns a CSpace changes it. All requests travel in the control lane of the kernel message fabric, so requests from one CPU to another arrive in the order they were sent.
 
 1. The owner of the source records the destination CPU in `remote_child_cores` of the source entry, then sends `INSTALL` with the parent's locator, the rights and the object reference.
-2. The destination allocates a slot, installs a live entry whose `parent` is that locator, and replies with the locator of the new entry.
+2. The destination allocates a slot, adding a page to the table if it is full, installs a live entry whose `parent` is that locator, and replies with the locator of the new entry.
 3. The source checks that its entry is still live. If it was revoked during the wait, delegation fails, and the revoke removes the new entry.
 
 If no reply arrives in 50 ms, delegation fails with `K_ERR_TIMEOUT`. A reply that arrives later is answered with `DISCARD`, which frees the entry. Its handle was never given to anyone.

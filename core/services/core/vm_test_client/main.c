@@ -11,6 +11,9 @@
 #define LENGTH 0x4000ULL
 #define STEP 0x10000ULL
 #define REGIONS 3U
+/* More mappings than fit in the first page of a capability table, in this program and in
+ * vm_manager, and more than the 64 that there was room for once */
+#define MANY 100U
 #define RW (BH_VM_PROT_READ | BH_VM_PROT_WRITE)
 
 #if defined(BHARAT_SMP_BENCHMARK)
@@ -21,11 +24,43 @@ static volatile uint32_t *words_at(uint64_t address) {
     return (volatile uint32_t *)(uintptr_t)address;
 }
 
+/* Holds MANY mappings of one page each at the same time, and gives back every other one. */
+static int32_t run_many(void) {
+    static bh_vm_region_handle_t regions[MANY];
+    static uint32_t memory[MANY];
+    const uint64_t page = 0x1000ULL;
+    bh_vm_client_t client;
+    bh_vm_space_handle_t space = 0;
+
+    if (bh_vm_client_open(&client) != 0) return 21;
+    if (bh_vm_space_attach_own(&client, &space) != 0) return 22;
+    for (uint32_t i = 0; i < MANY; ++i) {
+        const uint64_t address = FIRST_ADDRESS + i * page;
+        if (bh_memory_create(page, &memory[i]) != 0) return 23;
+        if (bh_vm_region_map(&client, space, address, page, RW, memory[i], &regions[i]) != 0)
+            return 24;
+        *words_at(address) = 0xB0000000U + i;
+    }
+    for (uint32_t i = 0; i < MANY; ++i) {
+        if (*words_at(FIRST_ADDRESS + i * page) != 0xB0000000U + i) return 25;
+    }
+    for (uint32_t i = 0; i < MANY; i += 2U) {
+        if (bh_vm_region_unmap(&client, space, regions[i]) != 0) return 26;
+        if (bh_memory_close(memory[i]) != 0) return 27;
+    }
+    for (uint32_t i = 1U; i < MANY; i += 2U) {
+        if (*words_at(FIRST_ADDRESS + i * page) != 0xB0000000U + i) return 28;
+    }
+    return bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) == 0 ? 0 : 29;
+}
+
 /* Returns 0, or the step that failed. */
 static int32_t run(uint32_t mode) {
 #if defined(BHARAT_SMP_BENCHMARK)
-    if (mode >= BH_VM_TEST_CLIENT_BENCHMARK) return run_benchmark(mode);
+    if (mode >= BH_VM_TEST_CLIENT_BENCHMARK && mode != BH_VM_TEST_CLIENT_MANY)
+        return run_benchmark(mode);
 #endif
+    if (mode == BH_VM_TEST_CLIENT_MANY) return run_many();
     bh_vm_client_t client;
     bh_vm_space_handle_t space = 0;
     bh_vm_region_handle_t region = 0;

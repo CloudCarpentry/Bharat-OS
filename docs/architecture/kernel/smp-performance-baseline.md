@@ -170,6 +170,16 @@ The benchmark frees each object at once, which suits a stock best. Work that all
 
 With several computing programs on one CPU, a woken thread still queues behind those that already wait. That is not measured.
 
+**Capability tables grow, and a lookup goes straight to its slot** ([CSpace](capabilities/cspace.md)). A process starts with 4 KiB for its table instead of 16 KiB. This was done for room, not for speed. Measured one version right after the other:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
+|---|---:|---:|---:|---:|---:|
+| Capability lookup of slot 16, four CPUs at once | 0.5 to 0.4 | 1.3 to 1.1 | 1.0 to 0.9 | 1.3 to 1.1 | 1.0 to 0.9 |
+| Share on the same CPU | 0.6 to 0.7 | 0.6 to 0.8 | 0.8 to 0.9 | 0.6 to 0.9 | 3.3 to 2.1 |
+| Revoke, one copy on the same CPU | 2.7 to 3.1 | 3.0 to 3.3 | 4.0 to 4.8 | 3.1 to 3.1 | 9.4 to 5.3 |
+
+A share now checks first whether the table is full, which costs 0.1 to 0.3 µs on the 64-bit targets. The other operations differ no more than two runs of one version do.
+
 ## What Is Expensive, and Why
 
 This section explains the baseline.

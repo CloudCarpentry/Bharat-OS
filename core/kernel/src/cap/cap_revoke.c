@@ -19,12 +19,12 @@ static capability_entry_t *cap_node_lock(const bh_cap_locator_t *node,
         return NULL;
     }
     capability_table_t *table = cap_locator_resolve_table(node);
-    if (table == NULL || node->slot >= BHARAT_ARRAY_SIZE(table->entries)) {
+    if (table == NULL) {
         return NULL;
     }
     spin_lock(&table->lock);
-    capability_entry_t *entry = &table->entries[node->slot];
-    if (entry->in_use == 0U || entry->generation != node->generation) {
+    capability_entry_t *entry = cap_table_entry(table, node->slot);
+    if (entry == NULL || entry->in_use == 0U || entry->generation != node->generation) {
         spin_unlock(&table->lock);
         return NULL;
     }
@@ -64,16 +64,6 @@ static void cap_node_set_first_child(const bh_cap_locator_t *node,
     capability_entry_t *entry = cap_node_lock(node, &table);
     if (entry != NULL) {
         entry->first_child = child;
-        spin_unlock(&table->lock);
-    }
-}
-
-static void cap_node_set_next_sibling(const bh_cap_locator_t *node,
-                                      bh_cap_locator_t sibling) {
-    capability_table_t *table;
-    capability_entry_t *entry = cap_node_lock(node, &table);
-    if (entry != NULL) {
-        entry->next_sibling = sibling;
         spin_unlock(&table->lock);
     }
 }
@@ -141,30 +131,45 @@ bool cap_tree_find_share(const bh_cap_locator_t *root, uint32_t from, uint32_t *
     return cap_locator_same(&current, root);
 }
 
+/* The neighbours in a list may be in other tables of this CPU, which only this CPU changes.
+ * So their locks are not taken: see cap_arrival_add(). */
+void cap_tree_link(capability_entry_t *parent, const capability_table_t *table, uint32_t slot) {
+    capability_entry_t *entry = cap_table_entry(table, slot);
+    const bh_cap_locator_t *first = &parent->first_child;
+    entry->list_prev = 0U;
+    entry->next_sibling = *first;
+    if (!cap_locator_is_null(first)) {
+        cap_locator_entry(first)->list_prev = cap_position(table, slot) + 1U;
+    }
+    parent->first_child = cap_locator_make(table, slot, entry->generation,
+                                           (uint32_t)entry->revocation_epoch);
+}
+
 void cap_tree_unlink(const bh_cap_locator_t *node) {
-    cap_node_t self;
-    cap_node_t cursor;
-    if (!cap_node_read(node, &self) || !cap_node_read(&self.parent, &cursor)) {
+    capability_table_t *table;
+    capability_entry_t *entry = cap_node_lock(node, &table);
+    if (entry == NULL) {
         return;
     }
-    bh_cap_locator_t previous = cap_locator_null();
-    bh_cap_locator_t current = cursor.first_child;
-    while (!cap_locator_is_null(&current) && !cap_locator_same(&current, node)) {
-        previous = current;
-        if (!cap_node_read(&current, &cursor)) {
-            return;
-        }
-        current = cursor.next_sibling;
-    }
-    if (cap_locator_is_null(&current)) {
+    bh_cap_locator_t parent = entry->parent;
+    bh_cap_locator_t next = entry->next_sibling;
+    uint32_t previous = entry->list_prev;
+    if (cap_locator_is_null(&parent) || parent.owner_core != node->owner_core) {
+        spin_unlock(&table->lock);
         return;
     }
-    if (cap_locator_is_null(&previous)) {
-        cap_node_set_first_child(&self.parent, self.next_sibling);
+    entry->next_sibling = cap_locator_null();
+    entry->list_prev = 0U;
+    spin_unlock(&table->lock);
+
+    if (previous != 0U) {
+        cap_entry_at(previous)->next_sibling = next;
     } else {
-        cap_node_set_next_sibling(&previous, self.next_sibling);
+        cap_node_set_first_child(&parent, next);
     }
-    cap_node_set_next_sibling(node, cap_locator_null());
+    if (!cap_locator_is_null(&next)) {
+        cap_locator_entry(&next)->list_prev = previous;
+    }
 }
 
 static void cap_node_free(const bh_cap_locator_t *node) {
@@ -218,7 +223,7 @@ kstatus_t cap_tree_free(const bh_cap_locator_t *root) {
             return K_OK;
         }
         /* A leaf reached this way is always the first child of its parent */
-        cap_node_set_first_child(&node.parent, node.next_sibling);
+        cap_tree_unlink(&current);
         cap_node_free(&current);
         current = node.parent;
     }
@@ -248,15 +253,12 @@ int cap_table_revoke(capability_table_t *table, uint32_t cap_id) {
     }
 
     uint32_t slot = bh_cap_index(cap_id) - 1U;
-    if (slot >= BHARAT_ARRAY_SIZE(table->entries)) {
-        return -2;
-    }
 
     /* The epoch rises before any other CPU is asked. A root that an earlier, failed
      * attempt left behind may be revoked again. */
     spin_lock(&table->lock);
-    capability_entry_t *entry = &table->entries[slot];
-    if (entry->in_use == 0U || entry->state == CAP_STATE_FREE ||
+    capability_entry_t *entry = cap_table_find(table, cap_id);
+    if (entry == NULL || entry->state == CAP_STATE_FREE ||
         !bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id))) {
         spin_unlock(&table->lock);
         return -2;

@@ -54,7 +54,9 @@ void cap_tree_mark_revoking(const bh_cap_locator_t *root);
  * children first. K_ERR_BUSY if an entry is still pinned. On any failure the entries
  * that remain are kept, and the call may be repeated. */
 kstatus_t cap_tree_free(const bh_cap_locator_t *root);
-/* Takes an entry out of its parent's list of children. */
+/* Puts an entry, whose parent is on this CPU, into the parent's list of children. */
+void cap_tree_link(capability_entry_t *parent, const capability_table_t *table, uint32_t slot);
+/* Takes an entry out of its parent's list of children, if it is in one. */
 void cap_tree_unlink(const bh_cap_locator_t *node);
 
 /* Looks in root's subtree for the entry with the lowest position from "from" on that has
@@ -64,11 +66,23 @@ bool cap_tree_find_share(const bh_cap_locator_t *root, uint32_t from, uint32_t *
                          bh_cap_locator_t *out, uint32_t *out_cores);
 
 /* A place in the CSpaces of one CPU */
-#define BH_CAP_ENTRIES_PER_CSPACE \
-    ((uint32_t)BHARAT_ARRAY_SIZE(((capability_table_t *)0)->entries))
 static inline uint32_t cap_position(const capability_table_t *table, uint32_t slot) {
-    return table->registry_slot * BH_CAP_ENTRIES_PER_CSPACE + slot;
+    return table->registry_slot * BH_CAP_MAX_SLOTS + slot;
 }
+/* The entry that a list link names: its position on this CPU + 1 */
+capability_entry_t *cap_entry_at(uint32_t link);
+
+/* The entry in use that a capability id names, whatever its generation, or NULL. */
+static inline capability_entry_t *cap_table_find(const capability_table_t *table,
+                                                 uint32_t cap_id) {
+    uint32_t index = bh_cap_index(cap_id);
+    capability_entry_t *entry = index == 0U ? NULL : cap_table_entry(table, index - 1U);
+    return entry != NULL && entry->in_use != 0U ? entry : NULL;
+}
+
+/* Adds slots if all are in use and the limit allows it. It allocates memory: call it on the
+ * owner CPU with no lock held, before the lock is taken to fill a slot. */
+void cap_table_make_room(capability_table_t *table);
 
 /* Entries whose parent is on another CPU are not in any list of children. Their CPU keeps
  * them in lists of their own, by parent, so that a revoke finds them without a search. Call
@@ -154,8 +168,7 @@ static inline bh_cap_locator_t cap_locator_make(const capability_table_t *table,
                                                 uint32_t slot,
                                                 uint32_t generation,
                                                 uint32_t revocation_epoch) {
-    if (table == NULL || slot >= BHARAT_ARRAY_SIZE(table->entries) ||
-        slot > UINT16_MAX) {
+    if (table == NULL || slot >= BH_CAP_MAX_SLOTS) {
         return cap_locator_null();
     }
 
@@ -190,6 +203,11 @@ static inline capability_table_t *cap_locator_resolve_table(const bh_cap_locator
         return NULL;
     }
     return table;
+}
+
+/* The locator must name an entry of a registered table, such as a link of a list does. */
+static inline capability_entry_t *cap_locator_entry(const bh_cap_locator_t *locator) {
+    return cap_table_entry(cap_locator_resolve_table(locator), locator->slot);
 }
 
 static inline void cap_lock_two_tables(capability_table_t* a, capability_table_t* b) {

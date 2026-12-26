@@ -50,12 +50,13 @@ static bool compute(uint32_t me) {
   return true;
 }
 
-/* A lookup searches the table from its start. So that all CPUs search equally far, each
- * looks up the same slot. Free slots are handed out in turn, so every slot comes up. */
-#define LOAD_SLOT_ID 32U
+/* Before a lookup went straight to its slot it searched the table from the start. So that a
+ * comparison with older builds stays fair, all CPUs look up the same slot. Free slots are
+ * handed out in turn, so every slot comes up. */
+#define LOAD_SLOT_ID 16U
 
 static bool grant_in_slot(capability_table_t *table, uint32_t *out) {
-  for (uint32_t i = 0; i < 2U * BHARAT_ARRAY_SIZE(table->entries); ++i) {
+  for (uint32_t i = 0; i < 2U * cap_table_slots(table); ++i) {
     if (cap_table_grant(table, CAP_TYPE_MEMORY, 0x1000U, BENCH_RIGHTS, out) != 0) {
       return false;
     }

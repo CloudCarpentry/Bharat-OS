@@ -32,6 +32,34 @@ static kstatus_t cap_validate_generation_internal(uint32_t entry_gen, uint64_t e
     return K_OK;
 }
 
+/* Finds the entry that a request names. Call with the table locked. */
+static kstatus_t cap_validate_locked(const capability_table_t *table,
+                                     const cap_validation_request_t *req,
+                                     capability_entry_t **out_entry) {
+    capability_entry_t *e = cap_table_find(table, req->cap_id);
+    if (e == NULL) {
+        return K_ERR_NOT_FOUND;
+    }
+    if (!bh_cap_generation_matches(e->generation, bh_cap_generation(req->cap_id))) {
+        return K_ERR_CAP_STALE;
+    }
+    kstatus_t status = cap_validate_generation_internal(e->generation, req->expected_generation);
+    if (status == K_OK && e->state != CAP_STATE_LIVE) {
+        status = K_ERR_CAP_REVOKED;
+    }
+    if (status == K_OK) {
+        status = cap_validate_object_type_internal(e->type, req->expected_object_type);
+    }
+    if (status == K_OK) {
+        status = cap_validate_rights_internal(e->rights, req->required_rights);
+    }
+    if (status == K_OK) {
+        status = cap_validate_scope_internal(table, req->requester_pid);
+    }
+    *out_entry = e;
+    return status;
+}
+
 kstatus_t cap_validate_ex(capability_table_t *table,
                           const cap_validation_request_t *req,
                           capability_entry_t *out_entry) {
@@ -39,52 +67,12 @@ kstatus_t cap_validate_ex(capability_table_t *table,
         return K_ERR_INVALID_ARG;
     }
 
-    uint32_t id_only = bh_cap_index(req->cap_id);
-    uint32_t handle_gen = bh_cap_generation(req->cap_id);
-
-    kstatus_t status = K_ERR_NOT_FOUND;
-
+    capability_entry_t *e = NULL;
     spin_lock(&table->lock);
-
-    for (size_t i = 0; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
-        capability_entry_t *e = &table->entries[i];
-        if (e->in_use != 0U && e->id == id_only) {
-            // 1. Generation check (handle vs entry)
-            if (!bh_cap_generation_matches(e->generation, handle_gen)) {
-                status = K_ERR_CAP_STALE;
-                break;
-            }
-
-            // 2. Expected generation check (request vs entry)
-            status = cap_validate_generation_internal(e->generation, req->expected_generation);
-            if (status != K_OK) break;
-
-            // 3. State check
-            if (e->state != CAP_STATE_LIVE) {
-                status = K_ERR_CAP_REVOKED;
-                break;
-            }
-
-            // 4. Object type check
-            status = cap_validate_object_type_internal(e->type, req->expected_object_type);
-            if (status != K_OK) break;
-
-            // 5. Rights check
-            status = cap_validate_rights_internal(e->rights, req->required_rights);
-            if (status != K_OK) break;
-
-            // 6. Scope check
-            status = cap_validate_scope_internal(table, req->requester_pid);
-            if (status != K_OK) break;
-
-            if (out_entry) {
-                *out_entry = *e; // Copy by value!
-            }
-            status = K_OK;
-            break;
-        }
+    kstatus_t status = cap_validate_locked(table, req, &e);
+    if (status == K_OK && out_entry) {
+        *out_entry = *e;
     }
-
     spin_unlock(&table->lock);
 
     if (status != K_OK) {
@@ -106,54 +94,27 @@ kstatus_t cap_validate_and_pin(capability_table_t *table,
         return K_ERR_INVALID_ARG;
     }
 
-    uint32_t id_only = bh_cap_index(req->cap_id);
-    uint32_t handle_gen = bh_cap_generation(req->cap_id);
-    kstatus_t status = K_ERR_NOT_FOUND;
-
     *out_pinned_slot = UINT32_MAX;
-
+    capability_entry_t *e = NULL;
     spin_lock(&table->lock);
-
-    for (size_t i = 0; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
-        capability_entry_t *e = &table->entries[i];
-        if (e->in_use != 0U && e->id == id_only) {
-            if (!bh_cap_generation_matches(e->generation, handle_gen)) {
-                status = K_ERR_CAP_STALE;
-                break;
-            }
-            status = cap_validate_generation_internal(e->generation, req->expected_generation);
-            if (status != K_OK) break;
-            if (e->state != CAP_STATE_LIVE) {
-                status = K_ERR_CAP_REVOKED;
-                break;
-            }
-            status = cap_validate_object_type_internal(e->type, req->expected_object_type);
-            if (status != K_OK) break;
-            status = cap_validate_rights_internal(e->rights, req->required_rights);
-            if (status != K_OK) break;
-            status = cap_validate_scope_internal(table, req->requester_pid);
-            if (status != K_OK) break;
-
-            e->active_pins++;
-            *out_pinned_slot = (uint32_t)i;
-            if (out_entry) {
-                *out_entry = *e;
-            }
-            status = K_OK;
-            break;
+    kstatus_t status = cap_validate_locked(table, req, &e);
+    if (status == K_OK) {
+        e->active_pins++;
+        *out_pinned_slot = bh_cap_index(req->cap_id) - 1U;
+        if (out_entry) {
+            *out_entry = *e;
         }
     }
-
     spin_unlock(&table->lock);
     return status;
 }
 
 void cap_unpin(capability_table_t *table, uint32_t pinned_slot) {
-    if (!table || pinned_slot >= BHARAT_ARRAY_SIZE(table->entries)) {
+    if (!table || cap_table_entry(table, pinned_slot) == NULL) {
         return;
     }
     spin_lock(&table->lock);
-    capability_entry_t *e = &table->entries[pinned_slot];
+    capability_entry_t *e = cap_table_entry(table, pinned_slot);
     if (e->in_use != 0U && e->active_pins > 0U) {
         e->active_pins--;
     }

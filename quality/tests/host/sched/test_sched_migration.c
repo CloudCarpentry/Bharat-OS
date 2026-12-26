@@ -804,6 +804,7 @@ static void test_process_cleanup_is_retried(void) {
   for (uint32_t failing = 0; failing <= 5U; ++failing) {
     reset();
     memset(&g_table, 0, sizeof(g_table));
+    g_table.id_allocator.capacity = BH_CAP_FIRST_SLOTS;
     bh_process_t *p = process_create("ended");
     assert(p);
     g_table.entries[0] = (capability_entry_t){.id = 1U, .in_use = 1U, .type = CAP_TYPE_PROCESS,

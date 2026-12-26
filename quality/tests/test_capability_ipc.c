@@ -117,8 +117,7 @@ int main(void) {
 
     // We will exhaust the receiver capability table so installation fails.
     uint32_t dummy_cap;
-    for (int i = 0; i < 64; i++) {
-        // Fill table, we know BHARAT_ARRAY_SIZE(table->entries) is 64
+    for (uint32_t i = 0; i < BH_CAP_MAX_SLOTS; i++) {
         cap_table_grant(full_table, CAP_TYPE_MEMORY, 0x2000, CAP_RIGHT_MEMORY_MAP, &dummy_cap);
     }
 

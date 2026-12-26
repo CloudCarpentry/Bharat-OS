@@ -17,6 +17,19 @@ kstatus_t bh_id_allocator_init(bh_id_allocator_t *alloc, uint8_t *bitmap, uint32
     return K_OK;
 }
 
+kstatus_t bh_id_allocator_grow(bh_id_allocator_t *alloc, uint32_t new_capacity) {
+    if (!alloc || new_capacity <= alloc->capacity) {
+        return K_ERR_INVALID_ARG;
+    }
+
+    for (uint32_t id = alloc->capacity; id < new_capacity; id++) {
+        alloc->bitmap[id / 8] &= (uint8_t)~(1U << (id % 8));
+    }
+    alloc->next_hint = alloc->capacity;
+    alloc->capacity = new_capacity;
+    return K_OK;
+}
+
 kstatus_t bh_id_allocator_alloc(bh_id_allocator_t *alloc, uint32_t *out_id) {
     if (!alloc || !out_id) {
         return K_ERR_INVALID_ARG;
