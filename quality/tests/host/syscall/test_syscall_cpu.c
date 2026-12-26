@@ -53,6 +53,7 @@ HANDLER(bh_sys_write)
 HANDLER(bh_sys_get_subsystem_caps)
 HANDLER(bh_sys_thread_exit)
 HANDLER(bh_sys_time_get)
+HANDLER(bh_sys_endpoint_call)
 HANDLER(bh_sys_hmem_create)
 HANDLER(bh_sys_hmem_destroy)
 HANDLER(bh_sys_hmem_query)
@@ -102,7 +103,8 @@ int main(void) {
     for (uintptr_t nr = 0; nr < 1024U; ++nr) {
         const bool stays = nr == BH_SYS_NOP || nr == BH_SYS_SCHED_YIELD ||
                            nr == BH_SYS_SCHED_SLEEP || nr == BH_SYS_TIME_GET ||
-                           nr == BH_SYS_ENDPOINT_SEND || nr == BH_SYS_ENDPOINT_RECEIVE;
+                           nr == BH_SYS_ENDPOINT_SEND || nr == BH_SYS_ENDPOINT_RECEIVE ||
+                           nr == BH_SYS_ENDPOINT_CALL;
         run(BH_PERSONALITY_NATIVE, nr, stays);
         run(BH_PERSONALITY_LINUX, nr, false);
     }

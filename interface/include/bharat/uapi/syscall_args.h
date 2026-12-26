@@ -90,6 +90,45 @@ typedef struct bharat_sys_endpoint_receive_v1_args {
   uint64_t reserved0;
 } bharat_sys_endpoint_receive_v1_args_t;
 
+/*
+ * BH_SYS_ENDPOINT_CALL sends one message and then waits for one, as BH_SYS_ENDPOINT_SEND
+ * followed by BH_SYS_ENDPOINT_RECEIVE with BH_IPC_RECEIVE_SELECTOR_V1 would. A client sends
+ * its request and waits on its reply endpoint. A service sends its answer and waits for the
+ * next request, see BH_ENDPOINT_CALL_F_ANSWER.
+ *
+ * Without that flag, nothing is received if the message could not be sent. Either way the
+ * arguments and recv_cap are checked first, and nothing is sent if they are wrong.
+ */
+#define BH_ENDPOINT_CALL_VERSION_V1 1U
+
+/* send_cap is the right to answer one request. The call gives it up once it has tried to
+ * send, and then waits for the next message even if the answer could not be sent, because
+ * a client that is gone must not stop a service. If send_cap could not be given up, the
+ * call fails with BH_ERR_BAD_STATE and receives nothing: close it again. */
+#define BH_ENDPOINT_CALL_F_ANSWER (1U << 0)
+
+typedef struct bharat_sys_endpoint_call_args {
+  uint32_t version;
+  uint32_t struct_size;
+  uint32_t flags;
+  uint32_t send_cap;
+  uint64_t payload_ptr;
+  uint32_t payload_len;
+  uint32_t cap_to_send;
+  uint64_t cap_send_rights;
+  uint64_t reply_cap_send_rights;
+  uint32_t reply_cap_to_send;
+  uint32_t recv_cap;
+  uint64_t send_timeout_ticks;
+  uint64_t receive_timeout_ticks;
+  uint64_t out_payload_ptr;
+  uint32_t out_payload_capacity;
+  uint32_t out_envelope_capacity;
+  uint64_t out_len_ptr;
+  uint64_t out_envelope_ptr;
+  uint64_t out_sent_ptr; /* 0, or a uint32_t that tells whether the message was sent */
+} bharat_sys_endpoint_call_args_t;
+
 typedef struct bharat_sys_cap_delegate_args {
   uint32_t src_cap;
   uint64_t requested_rights;

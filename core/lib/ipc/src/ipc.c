@@ -75,6 +75,11 @@ long bharat_ipc_transport_receive_envelope(uint32_t recv_cap, void *out_payload,
 }
 
 __attribute__((weak))
+long bharat_ipc_transport_call(bharat_sys_endpoint_call_args_t *args) {
+    return ipc_endpoint_call(args);
+}
+
+__attribute__((weak))
 long bharat_ipc_transport_create_endpoint(uint32_t *out_send_cap, uint32_t *out_recv_cap) {
     return ipc_endpoint_create(out_send_cap, out_recv_cap);
 }
@@ -278,6 +283,36 @@ static int32_t ipc_refuse_message(bh_ipc_receive_envelope_v1_t *envelope, int32_
     return status;
 }
 
+/* Hands a message that arrived with this envelope to the caller, or refuses it. */
+static int32_t ipc_accept_message(const bharat_ipc_wire_msg_t *msg, uint32_t length,
+                                  bharat_ipc_msg_header_t *header, void *payload_buf,
+                                  uint32_t max_size, bh_ipc_receive_envelope_v1_t *envelope) {
+    if (length < sizeof(msg->header)) {
+        return ipc_refuse_message(envelope, BHARAT_IPC_STATUS_ERR_DECODE);
+    }
+    int32_t header_st = ipc_check_header(&msg->header);
+    if (header_st != BHARAT_IPC_STATUS_OK) {
+        return ipc_refuse_message(envelope, header_st);
+    }
+    if ((sizeof(msg->header) + msg->header.payload_size) != length) {
+        return ipc_refuse_message(envelope, BHARAT_IPC_STATUS_ERR_LENGTH);
+    }
+    if (msg->header.payload_size > max_size) {
+        return ipc_refuse_message(envelope, BHARAT_IPC_STATUS_ERR_TRUNCATED);
+    }
+
+    /* Wire integers are untrusted payload metadata. Real transferred handles
+     * and provenance reside in the envelope. */
+    *header = msg->header;
+    header->capability_transfer = 0U;
+    header->reply_endpoint = 0U;
+
+    if (msg->header.payload_size > 0U) {
+        memcpy(payload_buf, msg->payload, msg->header.payload_size);
+    }
+    return BHARAT_IPC_STATUS_OK;
+}
+
 int32_t bharat_ipc_recv_envelope_ex(bharat_ipc_endpoint_t endpoint,
                                     bharat_ipc_msg_header_t *header,
                                     void *payload_buf,
@@ -286,40 +321,81 @@ int32_t bharat_ipc_recv_envelope_ex(bharat_ipc_endpoint_t endpoint,
                                     bh_ipc_receive_envelope_v1_t *out_envelope) {
     bharat_ipc_wire_msg_t msg = {0};
     uint32_t recv_len = 0;
-    long st;
 
     if (!header || (!payload_buf && max_size > 0U) || !out_envelope) {
         return BHARAT_IPC_STATUS_ERR_DECODE;
     }
 
-    st = bharat_ipc_transport_receive_envelope(endpoint, &msg, sizeof(msg), &recv_len, timeout_ticks, out_envelope);
+    long st = bharat_ipc_transport_receive_envelope(endpoint, &msg, sizeof(msg), &recv_len, timeout_ticks, out_envelope);
     if (st != 0) {
         return ipc_status_from_kernel(st);
     }
-    if (recv_len < sizeof(bharat_ipc_msg_header_t)) {
-        return ipc_refuse_message(out_envelope, BHARAT_IPC_STATUS_ERR_DECODE);
+    return ipc_accept_message(&msg, recv_len, header, payload_buf, max_size, out_envelope);
+}
+
+/* Fills in the message that a call sends. What it says about capabilities is dropped: they
+ * travel beside it. */
+static uint32_t ipc_put_message(bharat_ipc_wire_msg_t *msg, const bharat_ipc_msg_header_t *header,
+                                const void *payload) {
+    msg->header = *header;
+    msg->header.capability_transfer = 0U;
+    msg->header.reply_endpoint = 0U;
+    msg->header.flags &= ~IPC_CAP_FLAGS;
+    if (header->payload_size > 0U) {
+        memcpy(msg->payload, payload, header->payload_size);
     }
-    int32_t header_st = ipc_check_header(&msg.header);
-    if (header_st != BHARAT_IPC_STATUS_OK) {
-        return ipc_refuse_message(out_envelope, header_st);
+    return (uint32_t)(sizeof(msg->header) + header->payload_size);
+}
+
+int32_t bharat_ipc_answer_and_recv(const bharat_ipc_answer_t *answer,
+                                   bharat_ipc_endpoint_t endpoint,
+                                   bharat_ipc_msg_header_t *header,
+                                   void *payload_buf,
+                                   uint32_t max_size,
+                                   uint64_t timeout_ticks,
+                                   bh_ipc_receive_envelope_v1_t *out_envelope) {
+    if (!header || (!payload_buf && max_size > 0U) || !out_envelope) {
+        return BHARAT_IPC_STATUS_ERR_DECODE;
     }
-    if ((sizeof(msg.header) + msg.header.payload_size) != recv_len) {
-        return ipc_refuse_message(out_envelope, BHARAT_IPC_STATUS_ERR_LENGTH);
+    if (!answer || answer->reply_cap == BHARAT_CAP_INVALID_HANDLE) {
+        return bharat_ipc_recv_envelope_ex(endpoint, header, payload_buf, max_size, timeout_ticks,
+                                           out_envelope);
     }
-    if (msg.header.payload_size > max_size) {
-        return ipc_refuse_message(out_envelope, BHARAT_IPC_STATUS_ERR_TRUNCATED);
+    if (ipc_check_header(&answer->header) != BHARAT_IPC_STATUS_OK ||
+        (answer->header.payload_size > 0U && !answer->payload)) {
+        return BHARAT_IPC_STATUS_ERR_DECODE;
+    }
+    if (endpoint > UINT32_MAX || answer->reply_cap > UINT32_MAX ||
+        answer->cap_to_send > UINT32_MAX) {
+        return BHARAT_IPC_STATUS_ERR_INVALID;
     }
 
-    /* Wire integers are untrusted payload metadata. Real transferred handles
-     * and provenance reside in out_envelope. */
-    msg.header.capability_transfer = 0U;
-    msg.header.reply_endpoint = 0U;
-    *header = msg.header;
-
-    if (msg.header.payload_size > 0U) {
-        memcpy(payload_buf, msg.payload, msg.header.payload_size);
+    bharat_ipc_wire_msg_t sent = {0};
+    bharat_ipc_wire_msg_t received = {0};
+    uint32_t length = 0U;
+    bharat_sys_endpoint_call_args_t args = {
+        .flags = BH_ENDPOINT_CALL_F_ANSWER,
+        .send_cap = (uint32_t)answer->reply_cap,
+        .payload_ptr = (uint64_t)(uintptr_t)&sent,
+        .payload_len = ipc_put_message(&sent, &answer->header, answer->payload),
+        .cap_to_send = (uint32_t)answer->cap_to_send,
+        .cap_send_rights = answer->cap_send_rights,
+        .recv_cap = (uint32_t)endpoint,
+        .send_timeout_ticks = 0U, /* the reply endpoint has room, or its owner broke it */
+        .receive_timeout_ticks = timeout_ticks,
+        .out_payload_ptr = (uint64_t)(uintptr_t)&received,
+        .out_payload_capacity = (uint32_t)sizeof(received),
+        .out_len_ptr = (uint64_t)(uintptr_t)&length,
+        .out_envelope_ptr = (uint64_t)(uintptr_t)out_envelope};
+    long st = bharat_ipc_transport_call(&args);
+    if (st == BH_ERR_BAD_STATE) {
+        /* It may still hold the right to answer. Otherwise this does nothing. */
+        (void)bharat_ipc_transport_close_endpoint(args.send_cap);
     }
-    return BHARAT_IPC_STATUS_OK;
+    if (st != BH_OK) {
+        return ipc_status_from_kernel(st);
+    }
+    return ipc_accept_message(&received, length, header, payload_buf, max_size, out_envelope);
 }
 
 /*
@@ -473,39 +549,35 @@ int32_t bharat_ipc_call_cap_ex(bharat_ipc_endpoint_t endpoint,
     }
 
     bharat_ipc_wire_msg_t req_msg = {0};
-    req_msg.header = *req_header;
-    req_msg.header.capability_transfer = 0U;
-    req_msg.header.reply_endpoint = 0U;
-    req_msg.header.flags &= ~IPC_CAP_FLAGS;
-    if (req_header->payload_size > 0U) {
-        memcpy(req_msg.payload, req_payload, req_header->payload_size);
-    }
-
-    uint32_t auth_cap = (uint32_t)req_header->capability_transfer;
-    long send_st = bharat_ipc_transport_send_caps((uint32_t)endpoint,
-                                                  &req_msg,
-                                                  (uint32_t)(sizeof(req_msg.header) + req_header->payload_size),
-                                                  timeout_ticks,
-                                                  auth_cap,
-                                                  cap_send_rights,
-                                                  reply->send_cap,
-                                                  BH_KERNEL_CAP_RIGHT_ENDPOINT_SEND);
-    if (send_st != 0) {
+    bharat_ipc_wire_msg_t rep_msg = {0};
+    uint32_t rep_len = 0U;
+    bh_ipc_receive_envelope_v1_t rep_env = {0};
+    bharat_sys_endpoint_call_args_t args = {
+        .send_cap = (uint32_t)endpoint,
+        .payload_ptr = (uint64_t)(uintptr_t)&req_msg,
+        .payload_len = ipc_put_message(&req_msg, req_header, req_payload),
+        .cap_to_send = (uint32_t)req_header->capability_transfer,
+        .cap_send_rights = cap_send_rights,
+        .reply_cap_to_send = reply->send_cap,
+        .reply_cap_send_rights = BH_KERNEL_CAP_RIGHT_ENDPOINT_SEND,
+        .recv_cap = reply->recv_cap,
+        .send_timeout_ticks = timeout_ticks,
+        .receive_timeout_ticks = timeout_ticks,
+        .out_payload_ptr = (uint64_t)(uintptr_t)&rep_msg,
+        .out_payload_capacity = (uint32_t)sizeof(rep_msg),
+        .out_len_ptr = (uint64_t)(uintptr_t)&rep_len,
+        .out_envelope_ptr = (uint64_t)(uintptr_t)&rep_env};
+    long call_st = bharat_ipc_transport_call(&args);
+    if (call_st != BH_OK) {
         ipc_end_reply(reply, &own, false);
-        return ipc_status_from_kernel(send_st);
+        return ipc_status_from_kernel(call_st);
     }
 
     bharat_ipc_msg_header_t tmp_rep_hdr = {0};
     uint8_t tmp_rep_payload[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX - sizeof(bharat_ipc_msg_header_t)] = {0};
     uint32_t bound_max = rep_max_size < sizeof(tmp_rep_payload) ? rep_max_size : (uint32_t)sizeof(tmp_rep_payload);
-    bh_ipc_receive_envelope_v1_t rep_env = {0};
-
-    int32_t recv_st = bharat_ipc_recv_envelope_ex(reply->recv_cap,
-                                                  &tmp_rep_hdr,
-                                                  bound_max > 0U ? tmp_rep_payload : NULL,
-                                                  bound_max,
-                                                  timeout_ticks,
-                                                  &rep_env);
+    int32_t recv_st = ipc_accept_message(&rep_msg, rep_len, &tmp_rep_hdr, tmp_rep_payload,
+                                         bound_max, &rep_env);
 
     const bool is_answer = req_header->message_id == 0U ||
                            tmp_rep_hdr.message_id == req_header->message_id;

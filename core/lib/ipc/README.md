@@ -31,8 +31,12 @@ flag. Unknown flags are rejected; decoded outputs publish only after validation.
 for the answer on a reply endpoint. A program keeps two reply endpoints for later calls
 (one on 32-bit targets). Each serves one destination only, so that no service can answer
 for another, and it is closed when a call fails or times out, so that a late answer cannot
-be taken for that to a later call. A service has to close the reply capability after it
-has answered. Plain send/receive timeouts remain scheduler ticks;
+be taken for that to a later call. One system call sends the request and waits.
+
+A service has to close the reply capability after it has answered.
+`bharat_ipc_answer_and_recv()` answers, closes it and waits for the next request in one
+system call, which is the fastest way to serve requests. Its result is only about the next
+request: whether the client took the answer is not reported. Plain send/receive timeouts remain scheduler ticks;
 `TIME_GET` returns nanoseconds and cannot supply their conversion implicitly.
 Transport status decoding uses public native `BH_ERR_*` values, after the
 kernel's IPC-to-native translation, rather than the distinct internal IPC enum.

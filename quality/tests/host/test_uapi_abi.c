@@ -58,6 +58,15 @@ STATIC_ASSERT(offsetof(bharat_sys_endpoint_receive_args_t, out_len_ptr) == 16, "
 STATIC_ASSERT(offsetof(bharat_sys_cap_delegate_args_t, out_cap_ptr) == 16, "cap_delegate layout drift");
 
 STATIC_ASSERT(sizeof(bharat_sys_endpoint_receive_v1_args_t) == 64, "endpoint_receive_v1 abi drift");
+STATIC_ASSERT(SYSCALL_ENDPOINT_CALL == 25, "syscall number drift");
+STATIC_ASSERT(BH_ENDPOINT_CALL_F_ANSWER == 1U, "endpoint_call abi drift");
+STATIC_ASSERT(sizeof(bharat_sys_endpoint_call_args_t) == 112, "endpoint_call abi drift");
+STATIC_ASSERT(offsetof(bharat_sys_endpoint_call_args_t, send_cap) == 12, "endpoint_call layout drift");
+STATIC_ASSERT(offsetof(bharat_sys_endpoint_call_args_t, payload_ptr) == 16, "endpoint_call layout drift");
+STATIC_ASSERT(offsetof(bharat_sys_endpoint_call_args_t, cap_send_rights) == 32, "endpoint_call layout drift");
+STATIC_ASSERT(offsetof(bharat_sys_endpoint_call_args_t, recv_cap) == 52, "endpoint_call layout drift");
+STATIC_ASSERT(offsetof(bharat_sys_endpoint_call_args_t, out_payload_ptr) == 72, "endpoint_call layout drift");
+STATIC_ASSERT(offsetof(bharat_sys_endpoint_call_args_t, out_sent_ptr) == 104, "endpoint_call layout drift");
 STATIC_ASSERT(offsetof(bharat_sys_endpoint_receive_v1_args_t, version) == 0, "endpoint_receive_v1 layout drift");
 STATIC_ASSERT(offsetof(bharat_sys_endpoint_receive_v1_args_t, struct_size) == 4, "endpoint_receive_v1 layout drift");
 STATIC_ASSERT(offsetof(bharat_sys_endpoint_receive_v1_args_t, flags) == 8, "endpoint_receive_v1 layout drift");

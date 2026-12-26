@@ -1,11 +1,11 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include "sched/sched.h"
 #include "trap/syscall_context.h"
 #include "syscall/usercopy.h"
 #include "capability/cap_lookup.h"
 #include "ipc_endpoint.h"
-#include "sched/sched.h"
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/ipc/envelope.h>
 
@@ -36,6 +36,20 @@ kstatus_t cap_lookup_endpoint(const capability_table_t *t, uint32_t cap,
     assert(rights == CAP_RIGHT_ENDPOINT_SEND || rights == CAP_RIGHT_ENDPOINT_RECEIVE);
     (void)out;
     return deny_cap ? K_ERR_CAP_DENIED : K_OK;
+}
+kstatus_t cap_use_here(capability_table_t **t, uint32_t *cap) {
+    assert(*t == &table && *cap == 1);
+    return K_OK;
+}
+kstatus_t cap_go_home(const capability_table_t *t) {
+    assert(t == &table);
+    return K_OK;
+}
+int cap_table_lookup(const capability_table_t *t, uint32_t cap, cap_type_t type,
+    cap_rights_mask_t rights, capability_entry_t *out) {
+    (void)t; (void)cap; (void)type; (void)rights; (void)out;
+    assert(!"only the combined call asks for this");
+    return -1;
 }
 int cap_table_revoke(capability_table_t *t, uint32_t cap) {
     assert(t == &table && cap == 77);

@@ -773,6 +773,40 @@
       ]
     },
     {
+      "number": 25,
+      "symbol": "BH_SYS_ENDPOINT_CALL",
+      "name": "endpoint_call",
+      "status": "stable",
+      "class": "ipc",
+      "handler": "bh_sys_endpoint_call",
+      "arguments": [
+        {
+          "name": "args",
+          "kind": "user_struct",
+          "type": "bharat_sys_endpoint_call_args_t",
+          "direction": "in"
+        }
+      ],
+      "capability": {
+        "source": {
+          "kind": "struct_field",
+          "argument": "args",
+          "field": "send_cap"
+        },
+        "validation_phase": "after_usercopy",
+        "object_type": "CAP_TYPE_ENDPOINT",
+        "rights": [
+          "BH_CAP_RIGHT_ENDPOINT_SEND"
+        ],
+        "scope": "current_process"
+      },
+      "traits": [
+        "blocking",
+        "user_read",
+        "user_write"
+      ]
+    },
+    {
       "number": 70,
       "symbol": "BH_SYS_HMEM_CREATE",
       "name": "hmem_create",

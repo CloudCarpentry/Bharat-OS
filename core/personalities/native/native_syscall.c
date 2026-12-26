@@ -18,6 +18,7 @@ extern bh_operation_result_t bh_sys_cap_invoke(bh_syscall_ctx_t *ctx);
 extern bh_operation_result_t bh_sys_endpoint_create(bh_syscall_ctx_t *ctx);
 extern bh_operation_result_t bh_sys_endpoint_send(bh_syscall_ctx_t *ctx);
 extern bh_operation_result_t bh_sys_endpoint_receive(bh_syscall_ctx_t *ctx);
+extern bh_operation_result_t bh_sys_endpoint_call(bh_syscall_ctx_t *ctx);
 extern bh_operation_result_t bh_sys_cap_delegate(bh_syscall_ctx_t *ctx);
 extern bh_operation_result_t bh_sys_intent_set(bh_syscall_ctx_t *ctx);
 extern bh_operation_result_t bh_sys_intent_get(bh_syscall_ctx_t *ctx);
@@ -54,6 +55,7 @@ static bool native_runs_on_any_cpu(uint32_t nr) {
     case BH_SYS_TIME_GET:
     case BH_SYS_ENDPOINT_SEND:
     case BH_SYS_ENDPOINT_RECEIVE:
+    case BH_SYS_ENDPOINT_CALL:
         return true;
     default:
         return false;
@@ -70,5 +72,5 @@ const bh_personality_syscall_table_t native_personality = {
 
 
 
-_Static_assert(BH_SYS_TIME_GET < 256,
+_Static_assert(BH_SYS_ENDPOINT_CALL < 256,
                "highest syscall exceeds reserved core range (256)");

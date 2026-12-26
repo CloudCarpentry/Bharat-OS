@@ -86,16 +86,19 @@ static bharat_status_t namesvc_run(void) {
     bharat_ipc_msg_header_t hdr;
     namesvc_ipc_req_t req;
     namesvc_ipc_res_t res;
+    bharat_ipc_answer_t answer = {0};
 
     while (1) {
         memset(&hdr, 0, sizeof(hdr));
         memset(&req, 0, sizeof(req));
-        memset(&res, 0, sizeof(res));
         memset(&g_current_env, 0, sizeof(g_current_env));
 
-        int ret = bharat_ipc_recv_envelope(my_endpoint, &hdr, &req, sizeof(req), &g_current_env);
+        int ret = bharat_ipc_answer_and_recv(&answer, my_endpoint, &hdr, &req, sizeof(req),
+                                             UINT64_MAX, &g_current_env);
+        answer = (bharat_ipc_answer_t){0};
 
         if (ret == BHARAT_IPC_STATUS_OK) {
+            memset(&res, 0, sizeof(res));
             /* Populate capability_transfer exclusively from kernel-verified authority_cap.
              * Never use env.reply_send_cap as authority. */
             hdr.capability_transfer = g_current_env.authority_cap;
@@ -107,27 +110,18 @@ static bharat_status_t namesvc_run(void) {
                 (void)bharat_ipc_endpoint_close(g_current_env.authority_cap);
             }
 
-            bharat_ipc_msg_header_t rep_hdr;
-            memset(&rep_hdr, 0, sizeof(rep_hdr));
-            rep_hdr.header_version = BHARAT_IPC_HEADER_VERSION_V1;
-            rep_hdr.message_id = hdr.message_id;
-            rep_hdr.service_id = BHARAT_SERVICE_NAMESVC;
-            rep_hdr.opcode = req.opcode;
-            rep_hdr.payload_size = sizeof(res);
-
-            if (bharat_cap_is_valid(g_current_env.reply_send_cap)) {
-                if (req.opcode == BHARAT_NAMESVC_OP_LOOKUP &&
-                    res.status == NAMESVC_STATUS_OK &&
-                    bharat_cap_is_valid(res.u.lookup_res.endpoint)) {
-                    (void)bharat_ipc_send_cap(g_current_env.reply_send_cap,
-                                              &rep_hdr,
-                                              &res,
-                                              res.u.lookup_res.endpoint,
-                                              BH_CAP_RIGHT_ENDPOINT_SEND);
-                } else {
-                    (void)bharat_ipc_send(g_current_env.reply_send_cap, &rep_hdr, &res);
-                }
-                (void)bharat_ipc_endpoint_close(g_current_env.reply_send_cap);
+            /* Sent when this waits for the next request */
+            answer.reply_cap = g_current_env.reply_send_cap;
+            answer.payload = &res;
+            answer.header.header_version = BHARAT_IPC_HEADER_VERSION_V1;
+            answer.header.message_id = hdr.message_id;
+            answer.header.service_id = BHARAT_SERVICE_NAMESVC;
+            answer.header.opcode = req.opcode;
+            answer.header.payload_size = sizeof(res);
+            if (req.opcode == BHARAT_NAMESVC_OP_LOOKUP && res.status == NAMESVC_STATUS_OK &&
+                bharat_cap_is_valid(res.u.lookup_res.endpoint)) {
+                answer.cap_to_send = res.u.lookup_res.endpoint;
+                answer.cap_send_rights = BH_CAP_RIGHT_ENDPOINT_SEND;
             }
         } else {
             bharat_sched_yield();

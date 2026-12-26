@@ -191,7 +191,7 @@ static bool run_round(uint32_t core, uint32_t online, uint32_t round,
     if (core == (owner + 1U) % online) {
       int rc = wait_for_all(g_shared, online, round, owner)
                    ? revoke(g_tables[core], g_copy[core]) : K_ERR_TIMEOUT;
-      if (rc != 0 && rc != -2) { /* -2: the owner's revoke was first */
+      if (rc != 0 && rc != CAP_REVOKE_NO_ENTRY) { /* the owner's revoke was first */
         return false;
       }
     }

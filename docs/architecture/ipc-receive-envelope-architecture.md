@@ -226,6 +226,15 @@ Offset   Field                        Type       Description
 Total: 64 Bytes (asserted via _Static_assert on size and every field offset)
 ```
 
+### 5.3 Send and Receive in One Call (`bharat_sys_endpoint_call_args_t`, 112 Bytes)
+
+`SYSCALL_ENDPOINT_CALL` sends one message and then receives one, with the same rights, checks and envelope as the two calls that it replaces. The arguments and the right to receive are checked before anything is sent.
+
+- **A client** sends a request. If that fails, the call returns the error and receives nothing.
+- **A service** sets `BH_ENDPOINT_CALL_F_ANSWER`. The kernel gives up `send_cap` after it has tried to send, and then waits for the next request even if the client did not take the answer. If the capability could not be given up, the call returns `BH_ERR_BAD_STATE` and receives nothing.
+
+`out_sent_ptr`, if set, tells whether the message was sent. The structure in `syscall_args.h` describes every field.
+
 ---
 
 ## 6. Verification Matrix
