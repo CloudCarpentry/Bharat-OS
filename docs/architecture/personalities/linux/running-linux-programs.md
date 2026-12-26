@@ -1,0 +1,66 @@
+---
+title: Running Linux Programs
+status: Partial
+owner: Architecture Team
+last_updated: 2026-12-26
+tags:
+  - docs
+  - architecture
+  - personalities
+see_also:
+  - ../linux-syscall-compat-matrix.md
+  - ../linux-personality-contract.md
+  - ../../kernel/tasks-threads/program-threads.md
+---
+# Running Linux Programs
+
+An unmodified, statically linked Linux program starts, prints and ends on x86_64. The same file runs on Linux. This page says what works and what does not.
+
+This has run in QEMU only. No real hardware has been used, and no speed has been measured.
+
+## What was tested
+
+`core/services/core/linux_hello/main.c` is an ordinary C program. The build machine's own `gcc` links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, prints a floating-point number and returns from `main()`.
+
+`init` runs it four times, on each CPU in turn, in the target `x86_64_desktop_headless_linux`. The boot contract of that target requires the output of all four.
+
+## Starting one
+
+The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CREATE_IMAGE`. It then starts and reaps the program like any other. The name in the request becomes `argv[0]`.
+
+- The mark belongs to the program for good. All its system calls are then Linux system calls, so it cannot use a native one, and its capabilities are out of its reach.
+- The kernel must be built with `BHARAT_ENABLE_COMPAT_LINUX`. Without it the request fails, and nothing runs the image as a native program instead.
+- The launcher does not learn the exit status yet.
+
+## Which programs
+
+| Program | Result |
+|---|---|
+| Static and position-independent (`gcc -static-pie`), up to 1 MiB | Runs |
+| Static at a fixed address below 1 GiB (`gcc -static`) | Refused: the kernel uses these addresses on x86_64 |
+| Dynamically linked | Refused: it needs a loader and files |
+| More than one thread, `fork`, `execve` | The call fails with `ENOSYS` |
+| Reads or writes files | Only `/dev/null`, `/dev/zero`, the console and parts of `/proc` exist |
+| Uses signals | A handler can be set, but no signal is delivered |
+
+Linux programs have been tried on x86_64 only.
+
+## What the program finds at its start
+
+- `argc`, `argv`, an empty environment and the auxiliary vector, as Linux writes them (`linux_start.c`).
+- All registers are zero except the stack pointer and RDI, which holds the address of a page that a Linux program does not know about.
+- A stack of 8 MiB, which takes memory as it is used, and the end of the heap right after the image.
+
+System calls keep every register but RAX, RCX and R11, which programs count on.
+
+## Random numbers
+
+`getrandom()` and `/dev/urandom` use the random number instruction of the CPU. If the CPU has none, they fail. They never return numbers that can be guessed, because programs make keys from them. The processor that QEMU emulates by default has none.
+
+The C library makes its stack guard from 16 bytes that the kernel must supply. On a CPU without that instruction they only differ from one start to the next, so an attacker may guess them.
+
+## Rules for kernel code
+
+- What Linux programs expect belongs in `core/personalities/compat/linux/`. The kernel calls it through `personality_ops_t`: `prepare_start` before the first thread runs, `normalize_syscall_return` for every result, and `process_ended` when the program is released.
+- A call that does nothing must fail. A program builds on a success.
+- State of a program is reached from its home CPU only, so it needs no lock. The tables of pipes, eventfds, timerfds and epoll instances are still shared by all programs without one. Fix that before programs on different CPUs use them at the same time.

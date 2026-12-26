@@ -549,6 +549,52 @@ target_compile_options(test_security_keystore PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_security_keystore COMMAND test_security_keystore)
 set_tests_properties(host_test_security_keystore PROPERTIES LABELS "security;crypto")
 
+add_executable(test_storage_integrity_e5s1
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_storage_integrity_e5s1.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/durability.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/event_log.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/config_store.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/rollback.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/block/memblk/memblk.c
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto/key_store.c
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto/drbg.c
+)
+target_include_directories(test_storage_integrity_e5s1 PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_storage_integrity_e5s1 PRIVATE
+    BHARAT_ALLOW_INSECURE_TEST_KEYSTORE=1
+)
+target_compile_options(test_storage_integrity_e5s1 PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_storage_integrity_e5s1 COMMAND test_storage_integrity_e5s1)
+set_tests_properties(host_test_storage_integrity_e5s1 PROPERTIES LABELS "storage;persistent;security")
+
+add_executable(test_virtio_blk
+    test_virtio_blk.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/block/virtio_blk/virtio_blk.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/block/virtio_blk/virtio_blk_queue.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
+)
+target_include_directories(test_virtio_blk PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/block/virtio_blk
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_options(test_virtio_blk PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_virtio_blk COMMAND test_virtio_blk)
+set_tests_properties(host_test_virtio_blk PROPERTIES LABELS "storage;virtio;block")
+
 # Phase 3: NetMgr Tests
 add_executable(test_netmgr_address_table services/test_netmgr_address_table.c ${CMAKE_SOURCE_DIR}/core/services/netmgr/src/address_table.c ${CMAKE_SOURCE_DIR}/core/lib/runtime/src/freestanding_string.c)
 target_include_directories(test_netmgr_address_table PRIVATE ${CMAKE_SOURCE_DIR}/core/services/netmgr/src ${CMAKE_SOURCE_DIR}/core/services/netmgr/include ${CMAKE_SOURCE_DIR}/core/services/core/subsysmgr/include ${CMAKE_SOURCE_DIR}/core/lib/net/include ${CMAKE_SOURCE_DIR}/core/lib/runtime/include)
@@ -1087,6 +1133,9 @@ if(BHARAT_BUILD_HOST_TESTS)
         compat/linux/test_linux_syscalls.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_compat.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_syscall.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
+        ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
@@ -1113,10 +1162,33 @@ if(BHARAT_BUILD_HOST_TESTS)
     target_compile_definitions(test_linux_syscalls PRIVATE BHARAT_HOST_TEST=1)
     add_test(NAME host_test_linux_syscalls COMMAND test_linux_syscalls)
 
+    get_target_property(LINUX_LAYER_INCLUDES test_linux_syscalls INCLUDE_DIRECTORIES)
+    add_executable(test_linux_start
+        compat/linux/test_linux_start.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_syscall.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_epoll.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_procfs.c
+        ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/abi/linux/src/linux_errno.c
+    )
+    target_include_directories(test_linux_start PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_start PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_test_linux_start COMMAND test_linux_start)
+
     add_executable(test_linux_ecosystem_phase4
         ../core/personality/test_linux_ecosystem_phase4.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_compat.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_syscall.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
+        ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
@@ -1385,6 +1457,7 @@ target_include_directories(test_netstack_tcp PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include
     ${CMAKE_SOURCE_DIR}/interface/uapi
 )
+target_compile_definitions(test_netstack_tcp PRIVATE BHARAT_HOST_TEST=1)
 target_compile_options(test_netstack_tcp PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_netstack_tcp COMMAND test_netstack_tcp)
 set_tests_properties(host_test_netstack_tcp PROPERTIES LABELS "netstack;network;tcp")

@@ -29,7 +29,7 @@
       "id": "personality.linux_compat",
       "maturity": "PARTIAL",
       "sources": ["core/personalities/compat/linux"],
-      "evidence": "A guarded translation subset exists; the compatibility surface is incomplete."
+      "evidence": "An unmodified static program with the GNU C library starts, prints and ends on every CPU (x86_64_desktop_headless_linux, x86_64 in QEMU). No threads, fork, execve, files, shared libraries or signals. The other translated calls pass host tests only, and pipes, eventfd, timerfd and epoll share unlocked tables between CPUs."
     },
     {
       "id": "personality.android_compat",

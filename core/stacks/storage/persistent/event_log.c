@@ -111,11 +111,21 @@ io_status_t event_log_init(io_device_id_t device_id) {
     return status;
 }
 
+#define EVENT_LOG_SECTOR_SIZE 512U
+#define EVENT_LOG_MAX_SECTORS 1000U
+#define EVENT_LOG_MAX_PAYLOAD_LEN 450U
+
+_Static_assert(sizeof(persistent_event_super_t) <= EVENT_LOG_SECTOR_SIZE,
+               "persistent_event_super_t must fit in one sector");
+_Static_assert(sizeof(persistent_event_header_t) + EVENT_LOG_MAX_PAYLOAD_LEN +
+               sizeof(persistent_event_footer_t) <= EVENT_LOG_SECTOR_SIZE,
+               "event log record must fit in one sector");
+
 io_status_t event_log_recover(io_device_id_t device_id, uint64_t *out_last_sequence) {
     if (!out_last_sequence) return IO_STATUS_INVALID_ARGUMENT;
 
     // Read superblock
-    uint8_t buf[512];
+    uint8_t buf[EVENT_LOG_SECTOR_SIZE];
     io_status_t status = sync_block_io(device_id, IO_OP_READ, 0, buf);
     if (status != IO_STATUS_OK) {
         storage_health_inc_integrity_error(device_id);
@@ -126,7 +136,8 @@ io_status_t event_log_recover(io_device_id_t device_id, uint64_t *out_last_seque
     memcpy(&sb, buf, sizeof(sb));
 
     uint32_t computed_sb_crc = crc32((const uint8_t*)&sb, offsetof(persistent_event_super_t, crc));
-    if (sb.magic != EVENT_SUPER_MAGIC || sb.crc != computed_sb_crc) {
+    if (sb.magic != EVENT_SUPER_MAGIC || sb.crc != computed_sb_crc ||
+        sb.format_version != 1U || sb.max_sectors == 0U || sb.max_sectors > EVENT_LOG_MAX_SECTORS) {
         storage_health_inc_integrity_error(device_id);
         return IO_STATUS_IO_ERROR; // Corrupt superblock
     }
@@ -146,12 +157,15 @@ io_status_t event_log_recover(io_device_id_t device_id, uint64_t *out_last_seque
 
         if (header.magic == EVENT_LOG_MAGIC) {
             uint32_t computed_header_crc = crc32((const uint8_t*)&header, offsetof(persistent_event_header_t, header_crc));
-            if (header.header_crc == computed_header_crc && header.payload_length <= 450) {
+            if (header.format_version == 1U &&
+                header.header_crc == computed_header_crc &&
+                header.payload_length <= EVENT_LOG_MAX_PAYLOAD_LEN) {
+                uint32_t computed_payload_crc = crc32(buf + sizeof(persistent_event_header_t), header.payload_length);
                 // Verify commit footer
                 persistent_event_footer_t footer;
                 memcpy(&footer, buf + sizeof(persistent_event_header_t) + header.payload_length, sizeof(footer));
 
-                if (footer.commit_magic == EVENT_COMMIT_MAGIC) {
+                if (header.payload_crc == computed_payload_crc && footer.commit_magic == EVENT_COMMIT_MAGIC) {
                     uint32_t tcrc = crc32_incremental(0xFFFFFFFFU, (const uint8_t*)&header, sizeof(header));
                     tcrc = crc32_incremental(tcrc, buf + sizeof(persistent_event_header_t), header.payload_length);
                     tcrc = ~tcrc;
@@ -175,7 +189,7 @@ io_status_t event_log_recover(io_device_id_t device_id, uint64_t *out_last_seque
         } else {
             // Non-zero garbage indicates corruption/integrity error
             bool is_zero = true;
-            for (size_t b = 0; b < 512; ++b) {
+            for (size_t b = 0; b < EVENT_LOG_SECTOR_SIZE; ++b) {
                 if (buf[b] != 0) {
                     is_zero = false;
                     break;
@@ -205,13 +219,17 @@ io_status_t event_log_recover(io_device_id_t device_id, uint64_t *out_last_seque
 }
 
 io_status_t event_log_append(io_device_id_t device_id, uint16_t record_type, const void *payload, uint32_t payload_len) {
-    if (payload_len > 450) return IO_STATUS_INVALID_ARGUMENT;
+    if (payload_len > EVENT_LOG_MAX_PAYLOAD_LEN) return IO_STATUS_INVALID_ARGUMENT;
+    if (payload_len > 0U && !payload) return IO_STATUS_INVALID_ARGUMENT;
 
     if (!g_recovered) {
         uint64_t last_seq;
         io_status_t status = event_log_recover(device_id, &last_seq);
         if (status != IO_STATUS_OK) return status;
     }
+
+    uint8_t empty = 0U;
+    const uint8_t *src = (payload_len > 0U) ? (const uint8_t *)payload : &empty;
 
     persistent_event_header_t header = {
         .magic = EVENT_LOG_MAGIC,
@@ -220,21 +238,23 @@ io_status_t event_log_append(io_device_id_t device_id, uint16_t record_type, con
         .sequence = g_next_sequence,
         .timestamp_ns = 12345678ULL,
         .payload_length = payload_len,
-        .payload_crc = crc32(payload, payload_len),
+        .payload_crc = crc32(src, payload_len),
         .flags = 0
     };
     header.header_crc = crc32((const uint8_t*)&header, offsetof(persistent_event_header_t, header_crc));
 
-    uint8_t buf[512];
+    uint8_t buf[EVENT_LOG_SECTOR_SIZE];
     memset(buf, 0, sizeof(buf));
     memcpy(buf, &header, sizeof(header));
-    memcpy(buf + sizeof(header), payload, payload_len);
+    if (payload_len > 0U) {
+        memcpy(buf + sizeof(header), src, payload_len);
+    }
 
     persistent_event_footer_t footer = {
         .commit_magic = EVENT_COMMIT_MAGIC
     };
     uint32_t tcrc = crc32_incremental(0xFFFFFFFFU, (const uint8_t*)&header, sizeof(header));
-    tcrc = crc32_incremental(tcrc, payload, payload_len);
+    tcrc = crc32_incremental(tcrc, src, payload_len);
     footer.total_crc = ~tcrc;
 
     memcpy(buf + sizeof(header) + payload_len, &footer, sizeof(footer));
@@ -248,7 +268,7 @@ io_status_t event_log_append(io_device_id_t device_id, uint16_t record_type, con
 
     g_next_sequence++;
     g_next_sector++;
-    if (g_next_sector > 1000) {
+    if (g_next_sector > EVENT_LOG_MAX_SECTORS) {
         g_next_sector = 1; // Wrap around to sector 1
     }
 
@@ -258,8 +278,8 @@ io_status_t event_log_append(io_device_id_t device_id, uint16_t record_type, con
 io_status_t event_log_read_record(io_device_id_t device_id, uint64_t sequence, void *payload_out, uint32_t max_len, uint32_t *out_len) {
     if (!payload_out || !out_len) return IO_STATUS_INVALID_ARGUMENT;
 
-    uint8_t buf[512];
-    for (uint32_t i = 1; i <= 1000; ++i) {
+    uint8_t buf[EVENT_LOG_SECTOR_SIZE];
+    for (uint32_t i = 1; i <= EVENT_LOG_MAX_SECTORS; ++i) {
         io_status_t status = sync_block_io(device_id, IO_OP_READ, i, buf);
         if (status != IO_STATUS_OK) continue;
 
@@ -268,18 +288,23 @@ io_status_t event_log_read_record(io_device_id_t device_id, uint64_t sequence, v
 
         if (header.magic == EVENT_LOG_MAGIC && header.sequence == sequence) {
             uint32_t computed_header_crc = crc32((const uint8_t*)&header, offsetof(persistent_event_header_t, header_crc));
-            if (header.header_crc == computed_header_crc && header.payload_length <= 450) {
+            if (header.format_version == 1U &&
+                header.header_crc == computed_header_crc &&
+                header.payload_length <= EVENT_LOG_MAX_PAYLOAD_LEN) {
+                uint32_t computed_payload_crc = crc32(buf + sizeof(header), header.payload_length);
                 persistent_event_footer_t footer;
                 memcpy(&footer, buf + sizeof(header) + header.payload_length, sizeof(footer));
 
-                if (footer.commit_magic == EVENT_COMMIT_MAGIC) {
+                if (header.payload_crc == computed_payload_crc && footer.commit_magic == EVENT_COMMIT_MAGIC) {
                     uint32_t tcrc = crc32_incremental(0xFFFFFFFFU, (const uint8_t*)&header, sizeof(header));
                     tcrc = crc32_incremental(tcrc, buf + sizeof(header), header.payload_length);
                     tcrc = ~tcrc;
 
                     if (footer.total_crc == tcrc) {
                         uint32_t copy_len = (header.payload_length < max_len) ? header.payload_length : max_len;
-                        memcpy(payload_out, buf + sizeof(header), copy_len);
+                        if (copy_len > 0U) {
+                            memcpy(payload_out, buf + sizeof(header), copy_len);
+                        }
                         *out_len = header.payload_length;
                         return IO_STATUS_OK;
                     }

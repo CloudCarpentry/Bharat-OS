@@ -913,6 +913,31 @@ kstatus_t vm_map_region(address_space_t *aspace, const vm_map_request_t *request
 }
 
 
+kstatus_t vm_find_free_range(address_space_t *aspace, size_t length, uintptr_t *out_base) {
+    if (!aspace || !out_base || length == 0U || length > (size_t)-1 - 3U * PAGE_SIZE)
+        return K_ERR_INVALID_ARG;
+    const size_t needed = ((length + PAGE_SIZE - 1U) & ~(size_t)(PAGE_SIZE - 1U)) + 2U * PAGE_SIZE;
+
+    spin_lock(&aspace->lock);
+    /* The list is sorted, so the last gap that is large enough is the highest. */
+    uintptr_t gap_start = (uintptr_t)aspace->user_base;
+    uintptr_t found = 0;
+    for (const vm_region_t *region = aspace->regions; region; region = region->next) {
+        if (region->base > gap_start && region->base - gap_start >= needed)
+            found = region->base - needed + PAGE_SIZE;
+        const uintptr_t region_end = region->base + region->length;
+        if (region_end > gap_start) gap_start = region_end;
+    }
+    const uintptr_t range_end = (uintptr_t)((aspace->user_limit + 1ULL) & ~(uint64_t)(PAGE_SIZE - 1U));
+    if (range_end > gap_start && range_end - gap_start >= needed)
+        found = range_end - needed + PAGE_SIZE;
+    spin_unlock(&aspace->lock);
+
+    if (found == 0U) return K_ERR_NO_MEMORY;
+    *out_base = found;
+    return K_OK;
+}
+
 static int aspace_split_region(address_space_t *aspace, vm_region_t *r, uintptr_t split_addr) {
     if (split_addr <= r->base || split_addr >= r->base + r->length) return K_ERR_INVALID_ARG;
 

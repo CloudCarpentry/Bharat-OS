@@ -86,6 +86,11 @@
  * caller's. The program's system calls and IPC then run there, wherever it computes. */
 #define BH_BOOTSTRAP_ON_CPU_SHIFT 16U
 #define BH_BOOTSTRAP_ON_CPU(cpu) (((uint32_t)(cpu) + 1U) << BH_BOOTSTRAP_ON_CPU_SHIFT)
+/* OR this into CREATE_IMAGE when the image is an unmodified Linux program. Its system calls
+ * are then Linux system calls, and it cannot make native ones. Fails with
+ * BH_ERR_NOT_SUPPORTED if the kernel was built without the Linux layer. */
+#define BH_BOOTSTRAP_PERSONALITY_SHIFT 24U
+#define BH_BOOTSTRAP_LINUX_PROGRAM (1U << BH_BOOTSTRAP_PERSONALITY_SHIFT)
 /* LAUNCH gives the first. Where CPUs are partitioned, system programs run on the first
  * CPU, tasks on the real-time CPUs, and background work also on best-effort CPUs. */
 #define BH_PROCESS_PRIORITY_SYSTEM 24U

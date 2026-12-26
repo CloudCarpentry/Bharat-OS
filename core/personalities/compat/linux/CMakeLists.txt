@@ -3,6 +3,8 @@ cmake_minimum_required(VERSION 3.20)
 add_library(bharatos_personality_linux STATIC
     linux_personality.c
     linux_syscall.c
+    linux_process.c
+    linux_start.c
     linux_futex.c
     linux_pipe.c
     linux_eventfd.c

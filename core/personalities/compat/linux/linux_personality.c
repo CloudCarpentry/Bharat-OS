@@ -2,6 +2,8 @@
 #include "bh_personality_registry.h"
 #include "bh_personality.h"
 #include "linux_errno.h"
+#include "linux_compat.h"
+#include "linux_start.h"
 #include "mm/mem_model.h"
 #include <stddef.h>
 
@@ -39,6 +41,8 @@ static const personality_ops_t linux_personality_ops = {
     .handle_user_fault = linux_handle_user_fault,
     .map_fault_to_signal = linux_map_fault_to_signal,
     .normalize_syscall_return = linux_normalize_syscall_return,
+    .prepare_start = linux_prepare_start,
+    .process_ended = linux_destroy_process_state,
 };
 
 const personality_ops_t *personality_linux_get_ops(void) {

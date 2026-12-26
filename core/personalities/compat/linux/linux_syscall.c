@@ -9,6 +9,7 @@
 #include "linux_timerfd.h"
 #include "linux_epoll.h"
 #include "linux_procfs.h"
+#include "linux_start.h"
 
 #include "lib/base/string.h"
 
@@ -73,6 +74,12 @@ struct linux_pollfd {
 #define LINUX_PROT_WRITE    0x2
 #define LINUX_PROT_EXEC     0x4
 
+#define LINUX_CONSOLE_WRITE_MAX 4096U
+#define LINUX_IOV_MAX 1024
+#define LINUX_GRND_NONBLOCK 1U
+#define LINUX_RANDOM_MAX_BYTES 33554431U
+#define LINUX_AT_EMPTY_PATH 0x1000U
+
 #define ARCH_SET_GS 0x1001
 #define ARCH_SET_FS 0x1002
 #define ARCH_GET_FS 0x1003
@@ -96,14 +103,25 @@ extern bh_operation_result_t bh_sys_read(bh_syscall_ctx_t *ctx);
 extern bh_operation_result_t bh_sys_write(bh_syscall_ctx_t *ctx);
 extern bh_operation_result_t bh_sys_thread_exit(bh_syscall_ctx_t *ctx);
 
+static bh_operation_result_t linux_error(kstatus_t status) {
+    return bh_op_result_value(-linux_errno_from_bh_status(status));
+}
+
+/* Linux programs keep these numbers in an int, where a negative one is an error. */
+static long linux_id(uint64_t id) {
+    return (long)(id & 0x7FFFFFFFU);
+}
+
 static bh_operation_result_t linux_sys_getpid(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->process) return bh_op_result_value(1);
-    return bh_op_result_value((long)ctx->process->process_id);
+    return bh_op_result_value(linux_id(ctx->process->process_id));
 }
 
 static bh_operation_result_t linux_sys_gettid(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->thread) return bh_op_result_value(1);
-    return bh_op_result_value((long)ctx->thread->thread_id);
+    /* The first thread of a program has the number of the program */
+    if (ctx->process && ctx->process->main_thread == ctx->thread) return linux_sys_getpid(ctx);
+    return bh_op_result_value(linux_id(ctx->thread->thread_id));
 }
 
 static bh_operation_result_t linux_sys_futex(bh_syscall_ctx_t *ctx) {
@@ -164,15 +182,21 @@ static bh_operation_result_t linux_sys_mmap(bh_syscall_ctx_t *ctx) {
     vm_map_request_t req = {0};
 
     bh_status_t st = linux_translate_mmap_request(ctx, &req);
-    if (st != BH_OK) return bh_op_result_value(-linux_errno_from_bh_status((kstatus_t)st));
+    if (st != BH_OK) return linux_error(bh_status_to_kstatus(st));
 
     uintptr_t result;
     if (!ctx->process || !ctx->process->addr_space) {
         return bh_op_result_value(-LINUX_EINVAL);
     }
 
-    kstatus_t kst = vm_map_region(ctx->process->addr_space, &req, &result);
-    if (kst != K_OK) return bh_op_result_value(-linux_errno_from_bh_status((kstatus_t)kst));
+    kstatus_t kst = req.hint != 0U ? vm_map_region(ctx->process->addr_space, &req, &result)
+                                   : K_ERR_NOT_FOUND;
+    if (kst != K_OK && (req.flags & VM_MAP_FIXED) == 0U) {
+        /* The address was only a wish */
+        kst = vm_find_free_range(ctx->process->addr_space, req.length, &req.hint);
+        if (kst == K_OK) kst = vm_map_region(ctx->process->addr_space, &req, &result);
+    }
+    if (kst != K_OK) return linux_error(kst);
 
     return bh_op_result_value((long)result);
 }
@@ -234,14 +258,10 @@ static bh_operation_result_t linux_sys_brk(bh_syscall_ctx_t *ctx) {
 
         uintptr_t result;
         kstatus_t kst = vm_map_region(ctx->process->addr_space, &req, &result);
-        if (kst != K_OK) {
-            return bh_op_result_value(-LINUX_ENOMEM);
-        }
+        if (kst != K_OK) return bh_op_result_value((long)current_brk); /* Linux reports no error */
     } else if (aligned_new < aligned_current) {
         kstatus_t kst = vm_unmap_region(ctx->process->addr_space, aligned_new, aligned_current - aligned_new);
-        if (kst != K_OK) {
-            return bh_op_result_value(-LINUX_ENOMEM);
-        }
+        if (kst != K_OK) return bh_op_result_value((long)current_brk);
     }
 
     ctx->process->brk_current = new_brk;
@@ -423,22 +443,21 @@ static bh_operation_result_t linux_sys_getrandom(bh_syscall_ctx_t *ctx) {
     size_t count = (size_t)ctx->regs.arg[1];
 
     if (!buf && count > 0) return bh_op_result_value(-LINUX_EFAULT);
-    if (count == 0) return bh_op_result_value(0);
+    if (count > LINUX_RANDOM_MAX_BYTES) count = LINUX_RANDOM_MAX_BYTES;
 
-    uint64_t seed = bh_ktime_now();
-    uint8_t temp[64];
     size_t written = 0;
-
     while (written < count) {
+        uint64_t random;
         size_t chunk = count - written;
-        if (chunk > sizeof(temp)) chunk = sizeof(temp);
-
-        for (size_t i = 0; i < chunk; i++) {
-            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
-            temp[i] = (uint8_t)(seed >> 32);
+        if (chunk > sizeof(random)) chunk = sizeof(random);
+        /* Never a guessable number: programs make keys from these. Linux answers EAGAIN
+         * too as long as it has no randomness and the program does not want to wait. */
+        if (!arch_random_u64(&random)) {
+            if (written != 0U) break;
+            return bh_op_result_value((ctx->regs.arg[2] & LINUX_GRND_NONBLOCK) != 0U
+                                          ? -LINUX_EAGAIN : -LINUX_ENOSYS);
         }
-
-        bh_status_t s = bh_copy_to_user((uint8_t *)buf + written, temp, chunk);
+        bh_status_t s = bh_copy_to_user((uint8_t *)buf + written, &random, chunk);
         if (s != BH_OK) {
             return written ? bh_op_result_value((long)written) : bh_op_result_value(-LINUX_EFAULT);
         }
@@ -504,7 +523,7 @@ static bh_operation_result_t linux_sys_read(bh_syscall_ctx_t *ctx) {
     if (st->fd_table[fd].type == LINUX_FD_TYPE_DEV_URANDOM) {
         ctx->regs.arg[0] = (uintptr_t)buf;
         ctx->regs.arg[1] = count;
-        ctx->regs.arg[2] = 0;
+        ctx->regs.arg[2] = LINUX_GRND_NONBLOCK;
         return linux_sys_getrandom(ctx);
     }
 
@@ -557,10 +576,38 @@ static bh_operation_result_t linux_sys_write(bh_syscall_ctx_t *ctx) {
             /* Mock test runner write response */
             return bh_op_result_value((long)count);
         }
+        ctx->regs.arg[0] = 1U; /* the console, also when the file has another number */
+        if (count > LINUX_CONSOLE_WRITE_MAX) ctx->regs.arg[2] = LINUX_CONSOLE_WRITE_MAX;
         return bh_sys_write(ctx);
     }
 
     return bh_op_result_value(-LINUX_EBADF);
+}
+
+static bh_operation_result_t linux_sys_writev(bh_syscall_ctx_t *ctx) {
+    const uintptr_t fd = ctx->regs.arg[0];
+    const uintptr_t vector = ctx->regs.arg[1];
+    const int count = (int)ctx->regs.arg[2];
+    if (count < 0 || count > LINUX_IOV_MAX) return bh_op_result_value(-LINUX_EINVAL);
+
+    long written = 0;
+    for (int i = 0; i < count; ++i) {
+        struct { uint64_t base; uint64_t length; } part;
+        if (bh_copy_from_user(&part, (const void *)(vector + (uintptr_t)i * sizeof(part)),
+                              sizeof(part)) != BH_OK)
+            return bh_op_result_value(written != 0 ? written : -LINUX_EFAULT);
+        if (part.length == 0U) continue;
+        ctx->regs.arg[0] = fd;
+        ctx->regs.arg[1] = (uintptr_t)part.base;
+        ctx->regs.arg[2] = (uintptr_t)part.length;
+        bh_operation_result_t result = linux_sys_write(ctx);
+        const long done = result.domain == BH_STATUS_DOMAIN_KSTATUS
+            ? -linux_errno_from_bh_status((kstatus_t)result.value) : (long)result.value;
+        if (done < 0) return bh_op_result_value(written != 0 ? written : done);
+        written += done;
+        if ((uint64_t)done < part.length) break;
+    }
+    return bh_op_result_value(written);
 }
 
 /* The kernel cannot start a second thread of a program in user mode yet, and it cannot copy a
@@ -579,15 +626,13 @@ static bh_operation_result_t linux_sys_set_tid_address(bh_syscall_ctx_t *ctx) {
     if (st) {
         st->clear_child_tid_ptr = tidptr;
     }
-    long tid = ctx->thread ? (long)(ctx->thread->thread_id & 0xFFFFFFFFU) : 1;
-    return bh_op_result_value(tid);
+    return linux_sys_gettid(ctx);
 }
 
 static bh_operation_result_t linux_sys_arch_prctl(bh_syscall_ctx_t *ctx) {
     if (!ctx) return bh_op_result_value(-LINUX_EINVAL);
     int code = (int)ctx->regs.arg[0];
     uintptr_t addr = ctx->regs.arg[1];
-    linux_process_state_t *st = linux_get_or_create_process_state(ctx->process);
 
     switch (code) {
         case ARCH_SET_FS:
@@ -602,17 +647,7 @@ static bh_operation_result_t linux_sys_arch_prctl(bh_syscall_ctx_t *ctx) {
             return bh_op_result_value(0);
         }
 
-        case ARCH_SET_GS:
-            if (st) st->gs_base = addr;
-            return bh_op_result_value(0);
-
-        case ARCH_GET_GS: {
-            uint64_t val = st ? st->gs_base : 0;
-            bh_status_t s = bh_copy_to_user((void *)addr, &val, sizeof(val));
-            if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
-            return bh_op_result_value(0);
-        }
-
+        /* ARCH_SET_GS included: the kernel does not keep that register for a thread */
         default:
             return bh_op_result_value(-LINUX_EINVAL);
     }
@@ -1403,6 +1438,15 @@ static bh_operation_result_t linux_sys_lstat(bh_syscall_ctx_t *ctx) {
 }
 
 static bh_operation_result_t linux_sys_newfstatat(bh_syscall_ctx_t *ctx) {
+    if ((ctx->regs.arg[3] & LINUX_AT_EMPTY_PATH) != 0U) {
+        char first = 0;
+        if (bh_copy_from_user(&first, (const void *)ctx->regs.arg[1], 1U) != BH_OK)
+            return bh_op_result_value(-LINUX_EFAULT);
+        if (first == 0) {
+            ctx->regs.arg[1] = ctx->regs.arg[2];
+            return linux_sys_fstat(ctx);
+        }
+    }
     ctx->regs.arg[0] = ctx->regs.arg[1];
     ctx->regs.arg[1] = ctx->regs.arg[2];
     return linux_sys_stat(ctx);
@@ -1419,14 +1463,8 @@ static bh_operation_result_t linux_sys_readlink(bh_syscall_ctx_t *ctx) {
     bh_status_t s = linux_copy_path(path_buf, pathname, sizeof(path_buf));
     if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
 
-    if (strcmp(path_buf, "/proc/self/exe") == 0) {
-        const char *target = "/bin/sh";
-        size_t len = strlen(target);
-        if (len > bufsiz) len = bufsiz;
-        s = bh_copy_to_user(buf, target, len);
-        if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
-        return bh_op_result_value((long)len);
-    }
+    /* Programs do not come from files yet, so there is no name to give */
+    if (strcmp(path_buf, "/proc/self/exe") == 0) return bh_op_result_value(-LINUX_ENOENT);
 
     return bh_op_result_value(-LINUX_EINVAL);
 }
@@ -1448,30 +1486,10 @@ static bh_operation_result_t linux_sys_vfork(bh_syscall_ctx_t *ctx) {
     return linux_sys_fork(ctx);
 }
 
+/* There are no files to start a program from yet */
 static bh_operation_result_t linux_sys_execve(bh_syscall_ctx_t *ctx) {
-    const char *filename = (const char *)ctx->regs.arg[0];
-    if (!filename) return bh_op_result_value(-LINUX_EFAULT);
-
-    char path_buf[256];
-    bh_status_t s = linux_copy_path(path_buf, filename, sizeof(path_buf));
-    if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
-
-    if (strcmp(path_buf, "/bin/sh") != 0 && strcmp(path_buf, "/bin/busybox") != 0 &&
-        strcmp(path_buf, "/bin/ls") != 0 && strcmp(path_buf, "/bin/echo") != 0) {
-        return bh_op_result_value(-LINUX_ENOENT);
-    }
-
-    linux_process_state_t *st = linux_get_or_create_process_state(ctx->process);
-    if (st) {
-        for (int fd = 0; fd < LINUX_MAX_FDS; fd++) {
-            if (st->fd_table[fd].type != LINUX_FD_TYPE_NONE && (st->fd_table[fd].open_flags & LINUX_O_CLOEXEC)) {
-                ctx->regs.arg[0] = fd;
-                linux_sys_close(ctx);
-            }
-        }
-    }
-
-    return bh_op_result_value(0);
+    (void)ctx;
+    return bh_op_result_value(-LINUX_ENOSYS);
 }
 
 static bh_operation_result_t linux_sys_socketpair(bh_syscall_ctx_t *ctx) {
@@ -1484,6 +1502,7 @@ static bh_operation_result_t linux_sys_socketpair(bh_syscall_ctx_t *ctx) {
 static const bh_syscall_meta_t linux_syscall_table_x86_64[] = {
     [LINUX_X86_64_SYS_READ]             = { .nr = LINUX_X86_64_SYS_READ, .name = "read", .class_id = BH_SYS_CLASS_IO, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_read },
     [LINUX_X86_64_SYS_WRITE]            = { .nr = LINUX_X86_64_SYS_WRITE, .name = "write", .class_id = BH_SYS_CLASS_IO, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_write },
+    [LINUX_X86_64_SYS_WRITEV]           = { .nr = LINUX_X86_64_SYS_WRITEV, .name = "writev", .class_id = BH_SYS_CLASS_IO, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_writev },
     [LINUX_X86_64_SYS_OPEN]             = { .nr = LINUX_X86_64_SYS_OPEN, .name = "open", .class_id = BH_SYS_CLASS_IO, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_open },
     [LINUX_X86_64_SYS_CLOSE]            = { .nr = LINUX_X86_64_SYS_CLOSE, .name = "close", .class_id = BH_SYS_CLASS_IO, .arg_count = 1, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_close },
     [LINUX_X86_64_SYS_STAT]             = { .nr = LINUX_X86_64_SYS_STAT, .name = "stat", .class_id = BH_SYS_CLASS_IO, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_stat },
@@ -1558,6 +1577,7 @@ static const bh_syscall_meta_t linux_syscall_table_generic[350] = {
     [LINUX_GENERIC_SYS_PIPE2]           = { .nr = LINUX_GENERIC_SYS_PIPE2, .name = "pipe2", .class_id = BH_SYS_CLASS_IO, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_pipe2 },
     [LINUX_GENERIC_SYS_READ]            = { .nr = LINUX_GENERIC_SYS_READ, .name = "read", .class_id = BH_SYS_CLASS_IO, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_read },
     [LINUX_GENERIC_SYS_WRITE]           = { .nr = LINUX_GENERIC_SYS_WRITE, .name = "write", .class_id = BH_SYS_CLASS_IO, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_write },
+    [LINUX_GENERIC_SYS_WRITEV]          = { .nr = LINUX_GENERIC_SYS_WRITEV, .name = "writev", .class_id = BH_SYS_CLASS_IO, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_writev },
     [LINUX_GENERIC_SYS_PPOLL]           = { .nr = LINUX_GENERIC_SYS_PPOLL, .name = "ppoll", .class_id = BH_SYS_CLASS_IO, .arg_count = 5, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_ppoll },
     [LINUX_GENERIC_SYS_READLINKAT]      = { .nr = LINUX_GENERIC_SYS_READLINKAT, .name = "readlinkat", .class_id = BH_SYS_CLASS_IO, .arg_count = 4, .flags = BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_readlinkat },
     [LINUX_GENERIC_SYS_NEWFSTATAT]      = { .nr = LINUX_GENERIC_SYS_NEWFSTATAT, .name = "newfstatat", .class_id = BH_SYS_CLASS_IO, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_newfstatat },

@@ -16,6 +16,7 @@ typedef struct {
     size_t size;
     uint64_t image_id;
     uint64_t flags;
+    const char *name;
 } bh_user_image_t;
 
 #define BH_USER_IMAGE_BOOTSTRAP_AUTHORITY (1ULL << 0)

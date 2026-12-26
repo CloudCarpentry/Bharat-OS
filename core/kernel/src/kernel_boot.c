@@ -401,13 +401,13 @@ void boot_common_platform_services(const boot_info_t *boot) {
 #include "bharat/personality/personality_interface.h"
 #include "bh_personality_registry.h"
 
-#ifdef BHARAT_ENABLE_PERSONALITIES
-    extern void native_personality_init(void);
-    native_personality_init();
-#ifdef BHARAT_ENABLE_COMPAT_LINUX
+#if BHARAT_ENABLE_COMPAT_LINUX
     extern void linux_personality_init(void);
     linux_personality_init();
 #endif
+#ifdef BHARAT_ENABLE_PERSONALITIES
+    extern void native_personality_init(void);
+    native_personality_init();
 #ifdef BHARAT_ENABLE_COMPAT_ANDROID
     extern void android_personality_init(void);
     android_personality_init();
