@@ -6,6 +6,7 @@
 #include "mm/tlb.h"
 #include "sched/sched.h"
 #include "sched_internal.h"
+#include "smp_bench.h"
 #include "time/ktime.h"
 
 /*
@@ -17,7 +18,6 @@
 #define BENCH_SAMPLES 201U
 #define BENCH_QUIET_TICKS 2000U
 #define BENCH_QUIET_TRIES 60U
-#define BENCH_RIGHTS (CAP_RIGHT_DELEGATE | CAP_RIGHT_MEMORY_MAP)
 #if UINTPTR_MAX > UINT32_MAX
 #define BENCH_VA (g_kernel_virt_offset + 0x1000400000ULL)
 #else
@@ -28,7 +28,7 @@ extern address_space_t kernel_space;
 extern const virt_addr_t g_kernel_virt_offset;
 
 static uint64_t g_samples[BENCH_SAMPLES];
-static capability_table_t *g_tables[MAX_CPUS];
+capability_table_t *g_bench_tables[MAX_CPUS];
 static bh_cap_locator_t g_offer; /* a capability of CPU 1 */
 static uint32_t g_ready;
 static uint32_t g_ran;
@@ -60,22 +60,30 @@ static size_t put_number(char *line, size_t n, uint64_t value) {
   return n;
 }
 
-static void report(const char *name) {
-  for (uint32_t i = 1; i < BENCH_SAMPLES; ++i) {
-    uint64_t value = g_samples[i];
+void smp_bench_report(const char *name, uint64_t *samples, uint32_t count) {
+  for (uint32_t i = 1; i < count; ++i) {
+    uint64_t value = samples[i];
     uint32_t at = i;
-    while (at != 0U && g_samples[at - 1U] > value) {
-      g_samples[at] = g_samples[at - 1U];
+    while (at != 0U && samples[at - 1U] > value) {
+      samples[at] = samples[at - 1U];
       --at;
     }
-    g_samples[at] = value;
+    samples[at] = value;
   }
   char line[128];
   size_t n = put_text(line, 0U, "SMP_BENCH: kernel.");
   n = put_text(line, n, name);
-  n = put_number(line, n, g_samples[0]);
-  n = put_number(line, n, g_samples[BENCH_SAMPLES / 2U]);
-  n = put_number(line, n, g_samples[BENCH_SAMPLES - 1U]);
+  n = put_number(line, n, samples[0]);
+  n = put_number(line, n, samples[count / 2U]);
+  n = put_number(line, n, samples[count - 1U]);
+  line[n++] = '\n';
+  console_write_raw(line, n);
+}
+
+void smp_bench_not_measured(const char *name) {
+  char line[128];
+  size_t n = put_text(line, 0U, "SMP_BENCH: NOT_MEASURED kernel.");
+  n = put_text(line, n, name);
   line[n++] = '\n';
   console_write_raw(line, n);
 }
@@ -89,15 +97,11 @@ static bool measure(const char *name, bench_step_t prepare, bench_step_t step,
     ok = ok && step();
     g_samples[i] = bh_ktime_now() - begin;
     if (!ok || (clean_up != NULL && !clean_up())) {
-      char line[96];
-      size_t n = put_text(line, 0U, "SMP_BENCH: NOT_MEASURED kernel.");
-      n = put_text(line, n, name);
-      line[n++] = '\n';
-      console_write_raw(line, n);
+      smp_bench_not_measured(name);
       return false;
     }
   }
-  report(name);
+  smp_bench_report(name, g_samples, BENCH_SAMPLES);
   return true;
 }
 
@@ -150,15 +154,15 @@ static bool move_and_return(void) { return move_to(1U) && move_to(0U); }
 /* --- Capabilities --- */
 
 static bool look_up(void) {
-  return cap_table_lookup(g_tables[0], g_root, CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP, NULL) == 0;
+  return cap_table_lookup(g_bench_tables[0], g_root, CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP, NULL) == 0;
 }
 
 static bool grant_root(void) {
-  return cap_table_grant(g_tables[0], CAP_TYPE_MEMORY, g_page, BENCH_RIGHTS, &g_root) == 0;
+  return cap_table_grant(g_bench_tables[0], CAP_TYPE_MEMORY, g_page, BENCH_RIGHTS, &g_root) == 0;
 }
 
 static bool share_with(uint32_t cpu) {
-  return cap_table_delegate(g_tables[0], g_tables[cpu], g_root, BENCH_RIGHTS, &g_copy) == 0;
+  return cap_table_delegate(g_bench_tables[0], g_bench_tables[cpu], g_root, BENCH_RIGHTS, &g_copy) == 0;
 }
 
 static bool share_here(void) { return share_with(0U); }
@@ -175,13 +179,13 @@ static bool grant_and_share_everywhere(void) {
   return ok;
 }
 
-static bool revoke_root(void) { return cap_table_revoke(g_tables[0], g_root) == 0; }
+static bool revoke_root(void) { return cap_table_revoke(g_bench_tables[0], g_root) == 0; }
 
 static bool fetch(void) {
-  return bh_cap_transfer_install(&g_offer, g_tables[0], BENCH_RIGHTS, &g_copy) == K_OK;
+  return bh_cap_transfer_install(&g_offer, g_bench_tables[0], BENCH_RIGHTS, &g_copy) == K_OK;
 }
 
-static bool revoke_copy(void) { return cap_table_revoke(g_tables[0], g_copy) == 0; }
+static bool revoke_copy(void) { return cap_table_revoke(g_bench_tables[0], g_copy) == 0; }
 
 /* --- Mappings --- */
 
@@ -217,7 +221,7 @@ static bool run_all(void) {
     ok = measure("cap_revoke.all_cpus", grant_and_share_everywhere, revoke_root, NULL) && ok;
     ok = measure("cap_fetch.other_cpu", NULL, fetch, revoke_copy) && ok;
   }
-  return ok;
+  return smp_bench_run_load(g_online) && ok;
 }
 
 static void finish(bool ok) {
@@ -261,10 +265,10 @@ static void bench_thread(void) {
   uint32_t core = sched_current_core_or_panic();
   uint32_t offered;
   g_page = core == 0U ? mm_alloc_page(NUMA_NODE_ANY) : g_page;
-  g_tables[core] = cap_table_create();
+  g_bench_tables[core] = cap_table_create();
   if (core == 1U) {
-    (void)cap_table_grant(g_tables[1], CAP_TYPE_MEMORY, 0x1000U, BENCH_RIGHTS, &offered);
-    (void)bh_cap_transfer_capture(g_tables[1], offered, BENCH_RIGHTS, &g_offer);
+    (void)cap_table_grant(g_bench_tables[1], CAP_TYPE_MEMORY, 0x1000U, BENCH_RIGHTS, &offered);
+    (void)bh_cap_transfer_capture(g_bench_tables[1], offered, BENCH_RIGHTS, &g_offer);
   }
   __atomic_fetch_or(&g_ready, 1U << core, __ATOMIC_RELEASE);
   if (core != 0U) {

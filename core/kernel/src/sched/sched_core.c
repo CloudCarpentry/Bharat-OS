@@ -274,11 +274,21 @@ void sched_note_irq_origin(bool from_kernel) {
   sched_local_rq()->irq_from_kernel = from_kernel;
 }
 
-void sched_reschedule(void) {
+/* Most interrupts from other CPUs bring a request or an answer, and no thread to run. If
+ * each of them ended the turn, a service that was just woken would lose its CPU to a program
+ * that computes, and wait for that one's whole time slice. */
+static bool sched_keeps_turn(const sched_rq_t *rq) {
+  const bh_thread_t *current = rq->current_thread;
+  return current && current != rq->idle_thread && current->state == THREAD_STATE_RUNNING &&
+         current->migration_state == SCHED_MIG_NONE && !rq->ready_added && !rq->move_needs_switch;
+}
+
+static void sched_serve_and_choose(bool may_keep_turn) {
   uint32_t core = sched_current_core_or_panic();
   hal_irq_state_t irq_state = hal_irq_save_disable(); // Fast path local lockless
 
   while (g_cpu_locals[core].runqueue.deferred_ticks != 0U) {
+    may_keep_turn = false; /* its slice may be over */
     g_cpu_locals[core].runqueue.deferred_ticks--;
     sched_account_tick(core);
   }
@@ -300,6 +310,7 @@ void sched_reschedule(void) {
       while (drained < SCHED_REMOTE_DRAIN_BUDGET && sched_cmd_ring_pop(&rq->remote.cmd_ring, &envelope) == K_OK) {
           __atomic_fetch_add(&rq->remote.consumed, 1, __ATOMIC_RELAXED);
           drained++;
+          may_keep_turn = false; /* it may change who should run */
 
           if (sched_validate_remote_envelope(core, &envelope) != K_OK) {
               continue;
@@ -365,11 +376,20 @@ void sched_reschedule(void) {
     return;
   }
 
+  if (may_keep_turn && sched_keeps_turn(rq)) {
+    sched_publish_load(rq);
+    hal_irq_restore(irq_state);
+    return;
+  }
+
+  rq->ready_added = false;
   bh_thread_t *next = sched_pick_next_ready(core);
   next = sched_prefer_running_over_idle(rq->current_thread, next, rq->idle_thread, core);
   sched_publish_load(rq);
   sched_switch_to(next, core, irq_state);
 }
+
+void sched_reschedule(void) { sched_serve_and_choose(false); }
 
 
 
@@ -457,7 +477,7 @@ void sched_handle_ipi(hal_ipi_reason_t reason) {
       return;
     }
     bool idle = sched_idle_irq_begin(rq);
-    sched_reschedule();
+    sched_serve_and_choose(true);
     sched_idle_irq_end(rq, idle);
   }
 }

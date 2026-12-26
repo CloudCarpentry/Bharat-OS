@@ -217,6 +217,7 @@ void sched_reset_core_runqueues(void) {
     rq->idle_in_irq = false;
     rq->idle_irq_pending = false;
     rq->move_needs_switch = false;
+    rq->ready_added = false;
     rq->tick_running = false;
     rq->served = 0U;
     memset(rq->watched, 0, sizeof(rq->watched));

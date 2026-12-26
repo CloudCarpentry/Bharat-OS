@@ -449,6 +449,7 @@ typedef struct sched_rq {
     bool idle_in_irq;        /* the idle thread is inside an interrupt, perhaps switched out */
     bool idle_irq_pending;   /* another CPU rang meanwhile */
     bool move_needs_switch;  /* the move of the running thread goes on once it is off this CPU */
+    bool ready_added;        /* a thread became ready since the last time one was chosen */
     uint64_t context_switches;
     uint32_t throttled;
     bool sched_isolated;

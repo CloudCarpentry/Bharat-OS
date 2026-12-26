@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 TARGETS = {
-    # name: whether programs measure too, one on each of the first two CPUs
+    # name: whether programs measure too
     "x86_64_desktop_smp_bench": True,
     "arm64_desktop_smp_bench": True,
     "riscv64_desktop_smp_bench": True,
@@ -85,7 +85,7 @@ def cpu_text(cpus: int) -> str:
     return "1 CPU" if cpus == 1 else f"{cpus} CPUs"
 
 
-def boot(command: list, programs: int, timeout: int, log: Path) -> dict:
+def boot(command: list, programs: bool, timeout: int, log: Path) -> dict:
     process = subprocess.Popen(command, cwd=REPO, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                errors="replace")
@@ -104,7 +104,7 @@ def boot(command: list, programs: int, timeout: int, log: Path) -> dict:
             if "SMP_BENCH: COMPLETE" in line or "USER_INIT: BENCHMARK_OK" in line:
                 output = "".join(lines)
                 done = ("SMP_BENCH: COMPLETE" in output
-                        and output.count("USER_INIT: BENCHMARK_OK") >= programs)
+                        and (not programs or "USER_INIT: BENCHMARK_OK" in output))
                 if done:
                     break
     finally:
@@ -131,12 +131,11 @@ def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Pa
     command = build_qemu_command(load_run_manifest(manifest), "headless")
     results = []
     for cpus in cpu_counts:
-        programs = min(cpus, 2) if TARGETS[name] else 0
         runs = []
         for number in range(boots):
             started = time.monotonic()
             log = output / f"{name}-{cpus}cpu-{number}.log"
-            runs.append(boot(with_cpus(command, cpus), programs, timeout, log))
+            runs.append(boot(with_cpus(command, cpus), TARGETS[name], timeout, log))
             print(f"{name}, {cpu_text(cpus)}, boot {number + 1} of {boots}: "
                   f"{time.monotonic() - started:.0f} s", flush=True)
         results.append({"target": name, "cpus": cpus, "boots": boots,

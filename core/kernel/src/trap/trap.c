@@ -157,10 +157,7 @@ static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
     }
     hal_interrupt_handle_trap_irq(info->arch_code, hal_timer_isr,
                                   trap_device_irq_dispatch, NULL);
-
-    if (info->trap_class == TRAP_CLASS_IPI) {
-        bh_thread_yield();
-    }
+    /* sched_handle_ipi() decided whether another thread runs */
     return 0;
   }
   case TRAP_CLASS_SYSCALL: {

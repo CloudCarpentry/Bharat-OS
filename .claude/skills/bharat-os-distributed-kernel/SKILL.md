@@ -67,5 +67,6 @@ A protocol is implemented only when all of these hold. Check each one in the sou
 - [ ] New wait added to the table in `docs/architecture/kernel/cpu-failure-handling.md`, with its limit and what is kept afterwards.
 - [ ] Host test in which the other CPU stops before, and after, it served the request, and in which its answer comes late.
 - [ ] `verify.py --smp-smoke` run, including the four `*_smp_fault_headless` targets, with the online CPU count reported.
+- [ ] An interrupt from another CPU leaves the running thread its turn (`sched_keeps_turn()`). Whatever it does that lets another thread run goes through `sched_enqueue()` or a scheduler command, or that thread waits for a whole time slice.
 - [ ] For a change to moves, IPC, capabilities or TLB flushes: `tools/bench/run_smp_bench.py` run before and after on the same host, and compared with `docs/architecture/kernel/smp-performance-baseline.md`. A cost of whole ticks means that somebody waits for a tick instead of an interrupt. QEMU times are not hardware performance.
 - [ ] SMP stress tests implemented covering concurrent transactions, timeouts, and queue saturation.
