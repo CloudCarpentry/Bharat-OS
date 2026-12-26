@@ -5,7 +5,7 @@ add_executable(boot_displayd
     main.c
     ${CMAKE_SOURCE_DIR}/core/stacks/ui/lcd/tiny_ui.c
 )
-target_link_libraries(boot_displayd PRIVATE bharat_user_buildopts bharat_freestanding)
+target_link_libraries(boot_displayd PRIVATE bharat_user_buildopts bharat_freestanding bharat_ui_tokens)
 
 target_include_directories(boot_displayd PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include

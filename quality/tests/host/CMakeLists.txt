@@ -1283,6 +1283,7 @@ add_executable(host_test_tiny_ui_stack
 target_include_directories(host_test_tiny_ui_stack PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include
 )
+target_link_libraries(host_test_tiny_ui_stack PRIVATE bharat_ui_tokens)
 add_test(NAME host_test_tiny_ui_stack COMMAND host_test_tiny_ui_stack)
 set_tests_properties(host_test_tiny_ui_stack PROPERTIES LABELS "ui")
 
@@ -1294,8 +1295,15 @@ add_executable(host_test_theme
 target_include_directories(host_test_theme PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include
 )
+target_link_libraries(host_test_theme PRIVATE bharat_ui_tokens)
 add_test(NAME host_test_theme COMMAND host_test_theme)
 set_tests_properties(host_test_theme PROPERTIES LABELS "ui")
+
+# Pictures made from delivery/assets
+add_executable(host_test_ui_images ../ui/test_images.c)
+target_link_libraries(host_test_ui_images PRIVATE bharat_ui_images bharat_ui_tokens)
+add_test(NAME host_test_ui_images COMMAND host_test_ui_images)
+set_tests_properties(host_test_ui_images PROPERTIES LABELS "ui")
 
 
 add_executable(host_test_ai_sched_fallback

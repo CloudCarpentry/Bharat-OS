@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "bharat_shell.h"
 #include "bharat/ui/theme.h"
+#include "bharat/ui/theme_tokens.h"
 #include "bharat/uapi/boot/boot_events.h"
 
 #include "lvgl.h"
@@ -18,8 +19,8 @@ static lv_group_t *navigation_group;
 static void apply_screen_style(lv_obj_t *screen) {
     if (screen == NULL) return;
     const bh_ui_theme_t *theme = bh_theme_get_active();
-    uint32_t bg = theme ? theme->bg_color_rgb : 0x081426;
-    uint32_t fg = theme ? theme->text_color_rgb : 0xF5F7FA;
+    uint32_t bg = theme ? theme->bg_color_rgb : BH_THEME_COLOR_BACKGROUND;
+    uint32_t fg = theme ? theme->text_color_rgb : BH_THEME_COLOR_TEXT;
 
     lv_obj_set_size(screen, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(screen, lv_color_hex(bg), 0);
@@ -29,7 +30,7 @@ static void apply_screen_style(lv_obj_t *screen) {
 
 static void apply_button_style(lv_obj_t *button) {
     const bh_ui_theme_t *theme = bh_theme_get_active();
-    uint32_t primary = theme ? theme->primary_color_rgb : 0xFF9933;
+    uint32_t primary = theme ? theme->primary_color_rgb : BH_THEME_COLOR_PRIMARY;
 
     /* Base style */
     lv_obj_set_style_bg_color(button, lv_color_hex(0x1E293B), LV_PART_MAIN);
@@ -54,7 +55,7 @@ static void apply_button_style(lv_obj_t *button) {
 static void add_header(lv_obj_t *parent, const char *title) {
     const bh_ui_theme_t *theme = bh_theme_get_active();
     const char *brand_name = (theme && theme->brand_name) ? theme->brand_name : "BHARAT-OS";
-    uint32_t primary = theme ? theme->primary_color_rgb : 0xFF9933;
+    uint32_t primary = theme ? theme->primary_color_rgb : BH_THEME_COLOR_PRIMARY;
 
     lv_obj_t *brand = lv_label_create(parent);
     lv_label_set_text(brand, brand_name);
@@ -291,7 +292,7 @@ static void create_splash(void) {
     const bh_ui_theme_t *theme = bh_theme_get_active();
     const char *brand_name = (theme && theme->brand_name) ? theme->brand_name : "BHARAT-OS";
     const char *tagline = (theme && theme->tagline) ? theme->tagline : "Booting kernel modules...";
-    uint32_t primary = theme ? theme->primary_color_rgb : 0xFF9933;
+    uint32_t primary = theme ? theme->primary_color_rgb : BH_THEME_COLOR_PRIMARY;
     bool show_spinner = theme ? theme->show_spinner : true;
 
     root = lv_obj_create(lv_screen_active());

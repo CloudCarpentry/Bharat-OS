@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "bharat/ui/tiny_ui.h"
 #include "bharat/ui/theme.h"
+#include "bharat/ui/theme_tokens.h"
 
 /* ─── 8 × 16 bitmap font (printable ASCII 0x20–0x7E) in userspace UI stack ─── */
 static const uint8_t g_tiny_font_8x16[96][16] = {
@@ -263,15 +264,15 @@ void bharat_tiny_ui_render(const bharat_tiny_fb_t *fb, const bharat_tiny_ui_stat
     uint32_t H = fb->height_px;
 
     /* Extract theme colors */
-    uint32_t color_primary  = theme ? theme->primary_color_rgb : 0xFF9933u;
-    uint32_t color_white    = theme ? theme->text_color_rgb : 0xFFFFFFu;
-    uint32_t color_accent   = theme ? theme->accent_color_rgb : 0x138808u;
-    uint32_t color_bg       = state->safe_mode ? 0xFF2A1500u : (theme ? theme->bg_color_rgb : 0x081426u);
+    uint32_t color_primary  = theme ? theme->primary_color_rgb : BH_THEME_COLOR_PRIMARY;
+    uint32_t color_white    = theme ? theme->text_color_rgb : BH_THEME_COLOR_TEXT;
+    uint32_t color_accent   = theme ? theme->accent_color_rgb : BH_THEME_COLOR_ACCENT;
+    uint32_t color_bg       = state->safe_mode ? 0xFF2A1500u : (theme ? theme->bg_color_rgb : BH_THEME_COLOR_BACKGROUND);
     uint32_t color_card     = state->safe_mode ? 0xFF3D2205u : 0xFF1E293Bu;
     uint32_t color_border   = state->safe_mode ? 0xFF63380Bu : 0xFF334155u;
     uint32_t color_cyan     = 0xFF38BDF8u;
-    uint32_t color_text_pri = theme ? theme->text_color_rgb : 0xFFF8FAFCu;
-    uint32_t color_text_sec = theme ? theme->text_dim_color_rgb : 0xFF94A3B8u;
+    uint32_t color_text_pri = theme ? theme->text_color_rgb : BH_THEME_COLOR_TEXT;
+    uint32_t color_text_sec = theme ? theme->text_dim_color_rgb : BH_THEME_COLOR_TEXT_DIM;
     const char *brand       = (theme && theme->brand_name) ? theme->brand_name : "BHARAT-OS";
     const char *tagline     = (theme && theme->tagline) ? theme->tagline : "High-Assurance Capability Microkernel";
 
