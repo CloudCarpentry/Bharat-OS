@@ -1,5 +1,6 @@
 add_library(driver_virtio_blk STATIC
     virtio_blk.c
+    virtio_blk_queue.c
 )
 target_include_directories(driver_virtio_blk PRIVATE ../../include)
 target_include_directories(driver_virtio_blk PRIVATE ${CMAKE_SOURCE_DIR}/interface/include)

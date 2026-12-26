@@ -549,6 +549,24 @@ target_compile_options(test_security_keystore PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_security_keystore COMMAND test_security_keystore)
 set_tests_properties(host_test_security_keystore PROPERTIES LABELS "security;crypto")
 
+add_executable(test_virtio_blk
+    test_virtio_blk.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/block/virtio_blk/virtio_blk.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/block/virtio_blk/virtio_blk_queue.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
+)
+target_include_directories(test_virtio_blk PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/block/virtio_blk
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_options(test_virtio_blk PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_virtio_blk COMMAND test_virtio_blk)
+set_tests_properties(host_test_virtio_blk PROPERTIES LABELS "storage;virtio;block")
+
 # Phase 3: NetMgr Tests
 add_executable(test_netmgr_address_table services/test_netmgr_address_table.c ${CMAKE_SOURCE_DIR}/core/services/netmgr/src/address_table.c ${CMAKE_SOURCE_DIR}/core/lib/runtime/src/freestanding_string.c)
 target_include_directories(test_netmgr_address_table PRIVATE ${CMAKE_SOURCE_DIR}/core/services/netmgr/src ${CMAKE_SOURCE_DIR}/core/services/netmgr/include ${CMAKE_SOURCE_DIR}/core/services/core/subsysmgr/include ${CMAKE_SOURCE_DIR}/core/lib/net/include ${CMAKE_SOURCE_DIR}/core/lib/runtime/include)
