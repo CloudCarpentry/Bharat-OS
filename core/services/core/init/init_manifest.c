@@ -619,6 +619,27 @@ const init_service_desc_t g_init_manifest[] = {
         .required_caps = BHARAT_INIT_CAP_NONE,
         .executable_desc = { .executable_handle = 0x55500001ULL, .module_name = "services/uptime" },
     },
+    {
+        .id = INIT_SVC_PICTURES,
+        .name = "pictures",
+        /* CORE: init waits for its events. After the desktop, so that its window is above. */
+        .boot_class = BOOT_CLASS_CORE,
+        .start_deadline_ms = 1000,
+        .ready_deadline_ms = 10000,
+        .start_fn = spawn_service,
+        .probe_fn = NULL,
+        .bootstrap_hint_fn = NULL,
+        .rollback_fn = stub_rollback,
+        .deps = deps_window_program,
+        .dep_count = 1,
+        .retry_limit = 0,
+        .policy = INIT_SERVICE_OPTIONAL,
+        .profile_mask = BHARAT_INIT_PROFILE_DESKTOP,
+        .board_mask = BHARAT_INIT_BOARD_ANY,
+        .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
+        .required_caps = BHARAT_INIT_CAP_NONE,
+        .executable_desc = { .executable_handle = 0x50490001ULL, .module_name = "services/pictures" },
+    },
 };
 
 const size_t g_init_manifest_count = sizeof(g_init_manifest) / sizeof(g_init_manifest[0]);

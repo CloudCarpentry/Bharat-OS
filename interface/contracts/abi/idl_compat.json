@@ -1743,6 +1743,30 @@
           "name": "reserved",
           "type": "u32"
         }
+      ],
+      "SetTextInputReq": [
+        {
+          "name": "window_handle",
+          "type": "u64"
+        },
+        {
+          "name": "wants_text",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "SetTextInputResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
       ]
     },
     "name": "bharat.display_broker_v2",
@@ -1866,6 +1890,12 @@
         "name": "NextWindowEvents",
         "req": "NextWindowEventsReq",
         "resp": "NextWindowEventsResp"
+      },
+      {
+        "metadata": {},
+        "name": "SetTextInput",
+        "req": "SetTextInputReq",
+        "resp": "SetTextInputResp"
       }
     ]
   },

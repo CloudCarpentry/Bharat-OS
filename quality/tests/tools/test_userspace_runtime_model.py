@@ -109,7 +109,7 @@ def test_windows_are_only_on_the_desktop_profile(target, starts):
     repo = Path(__file__).resolve().parents[3]
     resolved = resolve_yaml_target(repo / "delivery/targets/qemu" / f"{target}.yaml")
     graph = resolved.source_metadata["resolved_service_graph"]
-    assert ("notes" in graph, "uptime" in graph) == (starts, starts)
+    assert [name in graph for name in ("notes", "uptime", "pictures")] == [starts] * 3
 
 
 @pytest.mark.parametrize("target,starts", [

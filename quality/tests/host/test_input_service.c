@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "inputmgr/inputmgr.h"
 #include "service.h"
 #include "virtio_input_queue.h"
 
@@ -28,6 +29,7 @@ static uint32_t g_offered_cap;
 static bh_input_answer_t g_answer;
 static char g_log[128];
 static uint64_t g_clock;
+static bool g_touch_screen;
 
 bool bh_input_map(uint32_t place, uint32_t cap, uint64_t length, void **out) {
     assert(place < 8U && length == 4096U && cap == (place % 2U == 0U ? REGISTERS_CAP : QUEUE_CAP));
@@ -37,6 +39,15 @@ bool bh_input_map(uint32_t place, uint32_t cap, uint64_t length, void **out) {
 }
 uint64_t bh_input_now(void) { return g_clock += 1000000U; }
 void bh_input_log(const char *line) { strcat(g_log, line); }
+
+/* A tablet has the axes 0 and 1, and a touch screen those of several fingers */
+void bh_test_config_selected(volatile uint8_t *config) {
+    const bool touch_axis = config[0] == 0x12U && config[1] >= 0x2FU;
+    const bool first_axis = config[0] == 0x12U && config[1] < 2U;
+    const bool relative = config[0] == 0x11U && config[1] == 2U;
+    const bool missing = g_touch_screen ? first_axis || relative : touch_axis;
+    config[2] = missing ? 0U : 20U;
+}
 
 static bharat_status_t ask(uint64_t client, uint32_t opcode, const void *payload, uint32_t size) {
     const bharat_ipc_msg_header_t header = {.service_id = BHARAT_SERVICE_INPUTMGR_V1,
@@ -88,7 +99,6 @@ static void reset_device(void) {
     g_registers[(COMMON + 4U) / 4U] = 1U;               /* VERSION_1 */
     *(uint16_t *)(void *)(registers + COMMON + 24U) = 64U; /* queue size */
     *(uint16_t *)(void *)(registers + COMMON + 30U) = 3U;  /* queue_notify_off */
-    registers[CONFIG + 2U] = 20U;                       /* every question has an answer */
     registers[CONFIG + 8U + 4U] = 0xFFU;                /* axes go to 0x7FFF */
     registers[CONFIG + 8U + 5U] = 0x7FU;
     g_log[0] = '\0';
@@ -212,11 +222,93 @@ static void check_events(void) {
     assert(strcmp(g_log, "INPUT: DEVICE_FAILED\n") == 0);
 }
 
+static void touch(int32_t slot, int32_t id, int32_t x, int32_t y) {
+    send(3U, 0x2FU, slot);
+    send(3U, 0x39U, id);
+    if (id >= 0) {
+        send(3U, 0x35U, x);
+        send(3U, 0x36U, y);
+    }
+}
+
+static void check_touch(void) {
+    g_touch_screen = true;
+    bh_input_service_init();
+    reset_device();
+    const bh_input_service_provide_device_t good = device();
+    assert(provide(INIT, &good) == 0 && provide_queue(INIT) == 0);
+    assert(strcmp(g_log, "INPUT: TOUCH_READY\n") == 0);
+
+    /* The device says that a finger is there before it says where. Nothing is told before the
+     * picture is complete, and then the position comes first. */
+    touch(0, 5, 0x7FFF, 0);
+    send(1U, 0x14AU, 1);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 0U);
+    touch(1, 6, -1, 0x7FFF);
+    send(0U, 0U, 0);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 4U);
+    check_event(0U, 0x100U, BH_INPUT_TOUCH_CODE(0U, BH_INPUT_TOUCH_X), BH_INPUT_ABSOLUTE_MAX);
+    check_event(1U, 0x100U, BH_INPUT_TOUCH_CODE(0U, BH_INPUT_TOUCH_DOWN), 1);
+    check_event(2U, 0x100U, BH_INPUT_TOUCH_CODE(1U, BH_INPUT_TOUCH_Y), BH_INPUT_ABSOLUTE_MAX);
+    check_event(3U, 0x100U, BH_INPUT_TOUCH_CODE(1U, BH_INPUT_TOUCH_DOWN), 1);
+
+    /* Of several movements the last one is enough, for each finger */
+    for (int32_t x = 1; x <= 0x4000; x *= 2) {
+        send(3U, 0x2FU, 0);
+        send(3U, 0x35U, x);
+        send(3U, 0x2FU, 1);
+        send(3U, 0x35U, x / 2);
+        send(0U, 0U, 0);
+        if (x == 0x100) assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 2U);
+    }
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 2U);
+    check_event(0U, 0x100U, BH_INPUT_TOUCH_CODE(0U, BH_INPUT_TOUCH_X), 32768);
+    check_event(1U, 0x100U, BH_INPUT_TOUCH_CODE(1U, BH_INPUT_TOUCH_X), 16384);
+
+    /* A touch with another number begins, so the last one has ended, also if nobody said so */
+    touch(0, 5, 0x4000, 0);
+    send(0U, 0U, 0);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 0U);
+    touch(0, 9, 0x4000, 0);
+    send(0U, 0U, 0);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 2U);
+    check_event(0U, 0x100U, BH_INPUT_TOUCH_CODE(0U, BH_INPUT_TOUCH_DOWN), 0);
+    check_event(1U, 0x100U, BH_INPUT_TOUCH_CODE(0U, BH_INPUT_TOUCH_DOWN), 1);
+
+    /* Fingers that cannot exist change nothing */
+    touch(10, 7, 5, 5);
+    touch(-1, 7, 5, 5);
+    touch(1, -1, 0, 0);
+    send(0U, 0U, 0);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 1U);
+    check_event(0U, 0x100U, BH_INPUT_TOUCH_CODE(1U, BH_INPUT_TOUCH_DOWN), 0);
+
+    /* The queue is full, and still the reader learns in the end that the finger was lifted */
+    for (uint32_t i = 0; i < 300U; ++i) assert(bh_inputmgr_enqueue(3U, 1U, 30U, 1) == 0 || i >= 256U);
+    touch(0, -1, 0, 0);
+    send(0U, 0U, 0);
+    for (uint32_t i = 0; i < 32U; ++i)
+        assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 8U);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 1U);
+    check_event(0U, 0x100U, BH_INPUT_TOUCH_CODE(0U, BH_INPUT_TOUCH_DOWN), 0);
+
+    /* A device that breaks lifts its fingers */
+    touch(2, 8, 1, 1);
+    send(0U, 0U, 0);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 3U);
+    const uint16_t used = *half(USED + 2U);
+    *word(USED + 4U + 8U * (used % 64U)) = 64U;
+    *half(USED + 2U) = (uint16_t)(used + 1U);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 1U);
+    check_event(0U, 0x100U, BH_INPUT_TOUCH_CODE(2U, BH_INPUT_TOUCH_DOWN), 0);
+}
+
 int main(void) {
     check_devices_are_refused();
     open_device();
     check_readers();
     check_events();
+    check_touch();
     puts("The input service passes the events of its devices to one program");
     return 0;
 }

@@ -54,6 +54,13 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    - A program with a window uses `bharat_lvgl_window_open()`, see `experience/apps/uptime/main.c`. Never map the screen into a program.
    - What the user does with a frame must work while the program hangs.
 
+7. **Touch, Wheel and Shortcuts (ADR-044)**:
+   - A touch event names its finger and part itself (`BH_INPUT_EVENT_TOUCH`). Never add an event that depends on an earlier one.
+   - Programs use the events of `bharat_lvgl_events` (`wheel`, `button`, `gesture`) and set `used` when they have taken one, see `experience/apps/pictures/main.c`.
+   - Shortcuts and the keyboard on the screen belong to `display_broker`. Programs do not see the shortcuts.
+   - In target files `virtio-multitouch-pci` stands after the tablet, or QEMU sends the mouse buttons to the wrong device.
+   - LVGL cannot turn or scale a picture with a palette (`lvgl_i8`). Unpack it first.
+
 ## Canonical GUI Targets by Device Profile
 
 | Profile | Target YAML | Display Hardware | Primary Resolution |

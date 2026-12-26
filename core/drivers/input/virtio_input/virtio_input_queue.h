@@ -36,7 +36,8 @@ typedef struct {
     bool broken; /* the device answered nonsense, and is not used any more */
     bool has_keys;
     bool has_pointer;
-    uint32_t axis_max[2]; /* of an absolute pointer, otherwise 0 */
+    bool has_touch; /* several fingers, in protocol B of Linux */
+    uint32_t axis_max[2]; /* of an absolute pointer or a touch screen, otherwise 0 */
 } bh_virtio_input_t;
 
 /* now: the time in nanoseconds, for the longest wait for the device */

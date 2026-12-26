@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <bharat/input/us_keyboard.h>
+#include "keyboard.h"
 #include "windows.h"
 
 #define WIDTH 400
@@ -244,9 +246,9 @@ static void check_full_queue(void) {
         key(KEY_B, 0);
         key(KEY_A, 2);
     }
-    for (uint16_t code = 1U; code < 200U; ++code) key(code, 1);
+    for (uint16_t code = 130U; code < 250U; ++code) key(code, 1);
     key(KEY_A, 0);
-    for (uint16_t code = 1U; code < 200U; ++code) key(code, 0);
+    for (uint16_t code = 130U; code < 250U; ++code) key(code, 0);
     bool down[256] = {false};
     const uint32_t count = take(a);
     assert(count <= 64U);
@@ -290,6 +292,320 @@ static void check_limits(void) {
     }
 }
 
+static void finger(uint32_t number, uint32_t part, int32_t value) {
+    input(BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(number, part), value);
+}
+static void slide(uint32_t number, int32_t x, int32_t y) {
+    finger(number, BH_INPUT_TOUCH_X, (x * BH_INPUT_ABSOLUTE_MAX + WIDTH - 2) / (WIDTH - 1));
+    finger(number, BH_INPUT_TOUCH_Y, (y * BH_INPUT_ABSOLUTE_MAX + HEIGHT - 2) / (HEIGHT - 1));
+}
+static void touch(uint32_t number, int32_t x, int32_t y) {
+    slide(number, x, y);
+    finger(number, BH_INPUT_TOUCH_DOWN, 1);
+}
+static void lift(uint32_t number) { finger(number, BH_INPUT_TOUCH_DOWN, 0); }
+static bool is_touch(uint32_t index, uint32_t number, uint32_t part, int32_t value) {
+    return is(index, BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(number, part), value);
+}
+
+static void check_wheel_and_buttons(void) {
+    start();
+    const uint32_t desktop = open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    const bh_rect_t place = bh_windows_place(a);
+
+    /* The wheel is for the window below the pointer, and the focus stays where it is */
+    click(1, 1);
+    move(place.left + 5, place.top + 5);
+    (void)take(desktop);
+    (void)take(a);
+    for (uint32_t i = 0; i < 3U; ++i) input(BH_INPUT_EVENT_RELATIVE, BH_INPUT_AXIS_WHEEL, -1);
+    input(BH_INPUT_EVENT_RELATIVE, BH_INPUT_AXIS_WHEEL_SIDEWAYS, 2);
+    assert(take(a) == 2U && is(0U, BH_INPUT_EVENT_RELATIVE, BH_INPUT_AXIS_WHEEL, -3) &&
+           is(1U, BH_INPUT_EVENT_RELATIVE, BH_INPUT_AXIS_WHEEL_SIDEWAYS, 2));
+    key(KEY_A, 1);
+    key(KEY_A, 0);
+    assert(take(desktop) == 2U && take(a) == 0U);
+    move(place.left + 5, place.top - 5); /* not on the title */
+    input(BH_INPUT_EVENT_RELATIVE, BH_INPUT_AXIS_WHEEL, 1);
+    assert(take(a) == 0U);
+
+    /* The right button brings a window up, and its release comes also from outside */
+    move(place.left + 5, place.top + 5);
+    key(BH_BUTTON_RIGHT, 1);
+    assert(take(a) == 3U && is(2U, BH_INPUT_EVENT_KEY, BH_BUTTON_RIGHT, 1));
+    move(1, 1);
+    key(BH_BUTTON_RIGHT, 0);
+    assert(take(a) == 1U && is(0U, BH_INPUT_EVENT_KEY, BH_BUTTON_RIGHT, 0));
+    key(KEY_A, 1);
+    key(KEY_A, 0);
+    assert(take(a) == 2U);
+    /* It neither moves nor closes one */
+    move(place.right - 10, place.top - 14);
+    key(BH_BUTTON_MIDDLE, 1);
+    move(1, 1);
+    key(BH_BUTTON_MIDDLE, 0);
+    assert(take(a) == 0U && bh_windows_place(a).left == place.left);
+}
+
+static void check_touch(void) {
+    start();
+    const uint32_t desktop = open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    const bh_rect_t place = bh_windows_place(a);
+
+    /* A finger takes the arrow away, and arrives at the same pixel */
+    move(20, 20);
+    assert(at(20, 20) == 0U);
+    (void)take(desktop);
+    touch(0U, place.left + 7, place.top + 3);
+    assert(at(20, 20) == DESKTOP_COLOR);
+    assert(take(a) == 3U && is_touch(2U, 0U, BH_INPUT_TOUCH_DOWN, 1));
+    assert(position(g_events[0].value, 120) == 7 && position(g_events[1].value, 100) == 3);
+
+    /* Two fingers, and of many movements the last one of each */
+    touch(1U, place.left + 50, place.top + 50);
+    assert(take(a) == 3U && is_touch(2U, 1U, BH_INPUT_TOUCH_DOWN, 1));
+    for (int32_t i = 0; i < 100; ++i) {
+        slide(0U, place.left + i, place.top + i / 2);
+        slide(1U, place.left + 100 - i, place.top + 60);
+    }
+    assert(take(a) == 4U && position(g_events[0].value, 120) == 99);
+    /* A finger belongs to its window until it is lifted, also outside of it */
+    slide(0U, 0, 0);
+    assert(take(desktop) == 0U && take(a) == 2U && g_events[0].value == 0);
+    lift(0U);
+    lift(0U);
+    assert(take(a) == 1U && is_touch(0U, 0U, BH_INPUT_TOUCH_DOWN, 0));
+    /* Another window: what is still down in the old one is released */
+    touch(0U, 1, 1);
+    assert(take(a) == 1U && is_touch(0U, 1U, BH_INPUT_TOUCH_DOWN, 0));
+    slide(1U, place.left, place.top);
+    lift(1U);
+    assert(take(a) == 0U && take(desktop) == 3U);
+    lift(0U);
+    (void)take(desktop);
+
+    /* One finger moves the window while another one is somewhere else */
+    touch(3U, place.left + 10, place.top - 5);
+    touch(4U, place.left + 60, place.top - 5); /* a second one on the frame does nothing */
+    slide(4U, 0, 0);
+    slide(3U, place.left + 40, place.top + 15);
+    lift(4U);
+    lift(3U);
+    assert(bh_windows_place(a).left == place.left + 30 && bh_windows_place(a).top == place.top + 20);
+    assert(take(a) == 0U);
+    const bh_rect_t now = bh_windows_place(a);
+    touch(0U, now.right - 10, now.top - 14);
+    lift(0U);
+    assert(take(a) == 1U && is(0U, BH_WINDOW_EVENT, BH_WINDOW_EVENT_CLOSE, 0));
+
+    /* A window that ends below the fingers, and fingers that cannot exist */
+    touch(0U, now.left + 5, now.top + 5);
+    touch(1U, now.left + 9, now.top + 5);
+    bh_windows_remove(a);
+    slide(0U, 5, 5);
+    lift(0U);
+    lift(1U);
+    finger(BH_INPUT_TOUCH_FINGERS, BH_INPUT_TOUCH_DOWN, 1);
+    finger(0U, 3U, 1);
+    assert(take(desktop) == 0U);
+
+    /* A program that hangs never finds a finger stuck */
+    const uint32_t b = open(120U, 100U, B_COLOR, "B");
+    const bh_rect_t there = bh_windows_place(b);
+    bool down[BH_INPUT_TOUCH_FINGERS] = {false};
+    for (uint32_t i = 0; i < 500U; ++i) {
+        touch(i % 10U, there.left + (int32_t)(i % 100U), there.top + 5);
+        if (i % 3U != 0U) lift((i * 7U) % 10U);
+    }
+    for (uint32_t i = 0; i < 10U; ++i) lift(i);
+    const uint32_t count = take(b);
+    assert(count <= 64U);
+    for (uint32_t i = 0; i < count; ++i)
+        if (g_events[i].type == BH_INPUT_EVENT_TOUCH &&
+            BH_INPUT_TOUCH_PART(g_events[i].code) == BH_INPUT_TOUCH_DOWN)
+            down[BH_INPUT_TOUCH_FINGER(g_events[i].code)] = g_events[i].value != 0;
+    for (uint32_t i = 0; i < 10U; ++i) assert(!down[i]);
+}
+
+static void press_and_lift(uint16_t code) {
+    key(code, 1);
+    key(code, 0);
+}
+/* The window that gets the keys now */
+static bool has_focus(uint32_t slot) {
+    (void)take(slot);
+    press_and_lift(KEY_B);
+    return take(slot) == 2U;
+}
+
+static void check_shortcuts(void) {
+    start();
+    key(BH_KEY_LEFT_ALT, 1);
+    press_and_lift(BH_KEY_TAB); /* nothing to switch to */
+    key(BH_KEY_LEFT_ALT, 0);
+    const uint32_t desktop = open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    uint32_t w[3];
+    for (uint32_t i = 0; i < 3U; ++i) w[i] = open(120U, 100U, A_COLOR, "W");
+    assert(has_focus(w[2]));
+
+    /* Again and again to and fro */
+    for (uint32_t i = 0; i < 4U; ++i) {
+        key(BH_KEY_LEFT_ALT, 1);
+        key(BH_KEY_TAB, 1);
+        key(BH_KEY_TAB, 2);
+        key(BH_KEY_TAB, 0);
+        key(BH_KEY_LEFT_ALT, 0);
+        for (uint32_t j = 0; j < 3U; ++j) {
+            const uint32_t count = take(w[j]);
+            for (uint32_t k = 0; k < count; ++k) assert(g_events[k].code != BH_KEY_TAB);
+        }
+        assert(has_focus(w[i % 2U == 0U ? 1U : 2U]));
+    }
+    /* Alt stays down: every window once, and then from the start */
+    key(BH_KEY_RIGHT_ALT, 1);
+    press_and_lift(BH_KEY_TAB);
+    assert(has_focus(w[1]));
+    press_and_lift(BH_KEY_TAB);
+    assert(has_focus(w[0]));
+    press_and_lift(BH_KEY_TAB);
+    assert(has_focus(w[2]));
+    /* Shift: the highest one goes down */
+    key(BH_KEY_LEFT_SHIFT, 1);
+    press_and_lift(BH_KEY_TAB);
+    key(BH_KEY_LEFT_SHIFT, 0);
+    assert(!has_focus(w[2]) && has_focus(w[0]));
+    key(BH_KEY_RIGHT_ALT, 0);
+    /* From the desktop to the highest window */
+    click(1, 1);
+    assert(has_focus(desktop));
+    key(BH_KEY_LEFT_ALT, 1);
+    press_and_lift(BH_KEY_TAB);
+    assert(has_focus(w[0]));
+    press_and_lift(BH_KEY_F4);
+    key(BH_KEY_LEFT_ALT, 0);
+    assert(take(w[0]) != 0U && is(0U, BH_WINDOW_EVENT, BH_WINDOW_EVENT_CLOSE, 0));
+    /* Without Alt these are keys like others, and the desktop cannot be closed */
+    press_and_lift(BH_KEY_TAB);
+    press_and_lift(BH_KEY_F4);
+    assert(take(w[0]) == 4U);
+    click(1, 1);
+    key(BH_KEY_LEFT_ALT, 1);
+    press_and_lift(BH_KEY_F4);
+    key(BH_KEY_LEFT_ALT, 0);
+    (void)take(desktop);
+    assert(!bh_windows_close_overdue(desktop, 100U * SECOND));
+}
+
+/* The middle of a key of the keyboard on the screen */
+static void find_key(uint16_t code, int32_t *x, int32_t *y) {
+    for (int32_t i = 0;; ++i) {
+        if (bh_keyboard_code(i) != code) continue;
+        const bh_rect_t place = bh_keyboard_key_place(WIDTH, i);
+        *x = (place.left + place.right) / 2;
+        *y = HEIGHT - bh_keyboard_height() + (place.top + place.bottom) / 2;
+        return;
+    }
+}
+static void tap_key(uint16_t code) {
+    int32_t x, y;
+    find_key(code, &x, &y);
+    touch(0U, x, y);
+    lift(0U);
+}
+
+static void check_keyboard(void) {
+    start();
+    const uint32_t desktop = open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    const uint32_t a = open(120U, 60U, A_COLOR, "A");
+    const bh_rect_t place = bh_windows_place(a);
+    const int32_t top = HEIGHT - bh_keyboard_height();
+    bh_windows_set_wants_text(a, true);
+    click(place.left + 5, place.top + 5);
+    assert(bh_windows_keyboard_top() == HEIGHT); /* the mouse comes with a keyboard */
+
+    /* It waits until the finger is lifted, so that nothing moves away below it */
+    touch(0U, place.left + 5, place.top + 5);
+    assert(bh_windows_keyboard_top() == HEIGHT);
+    lift(0U);
+    assert(bh_windows_keyboard_top() == top && bh_windows_place(a).top < place.top);
+    assert(at(0, top + 1) != DESKTOP_COLOR);
+    (void)take(a);
+
+    tap_key(KEY_A);
+    assert(take(a) == 2U && is(0U, BH_INPUT_EVENT_KEY, KEY_A, 1) && is(1U, BH_INPUT_EVENT_KEY, KEY_A, 0));
+    /* Shift is for one key, or none */
+    tap_key(BH_KEY_LEFT_SHIFT);
+    tap_key(KEY_A);
+    assert(take(a) == 4U && is(0U, BH_INPUT_EVENT_KEY, BH_KEY_LEFT_SHIFT, 1) &&
+           is(1U, BH_INPUT_EVENT_KEY, KEY_A, 1) && is(3U, BH_INPUT_EVENT_KEY, BH_KEY_LEFT_SHIFT, 0));
+    tap_key(BH_KEY_LEFT_SHIFT);
+    tap_key(BH_KEY_LEFT_SHIFT);
+    assert(take(a) == 2U && is(1U, BH_INPUT_EVENT_KEY, BH_KEY_LEFT_SHIFT, 0));
+    /* Two fingers type at the same time, and the mouse can press keys too */
+    int32_t x, y, other_x, other_y;
+    find_key(KEY_A, &x, &y);
+    find_key(KEY_B, &other_x, &other_y);
+    touch(0U, x, y);
+    touch(1U, other_x, other_y);
+    slide(0U, 1, 1); /* a key stays pressed until the finger is lifted */
+    lift(0U);
+    lift(1U);
+    assert(take(a) == 4U && is(1U, BH_INPUT_EVENT_KEY, KEY_B, 1) && is(2U, BH_INPUT_EVENT_KEY, KEY_A, 0));
+    move(x, y);
+    (void)take(a);
+    (void)take(desktop);
+    click(x, y);
+    assert(take(a) == 2U && bh_windows_keyboard_top() == top && take(desktop) == 0U);
+
+    /* The key that hides it, and the window goes back */
+    tap_key(BH_KEYBOARD_HIDE);
+    assert(bh_windows_keyboard_top() == HEIGHT && take(a) == 0U);
+    assert(bh_windows_place(a).top == place.top && at(0, HEIGHT - 1) == DESKTOP_COLOR);
+    /* A window without text does not get it by touch, and with the shortcut any does */
+    touch(0U, 1, 1);
+    lift(0U);
+    assert(bh_windows_keyboard_top() == HEIGHT);
+    key(BH_KEY_LEFT_SUPER, 1);
+    press_and_lift(BH_KEY_K);
+    assert(bh_windows_keyboard_top() == top);
+    press_and_lift(BH_KEY_K);
+    assert(bh_windows_keyboard_top() == HEIGHT);
+    key(BH_KEY_LEFT_SUPER, 0);
+
+    /* It goes with the window that wanted it */
+    touch(0U, place.left + 5, place.top + 5);
+    lift(0U);
+    assert(bh_windows_keyboard_top() == top);
+    tap_key(BH_KEY_LEFT_SHIFT);
+    find_key(KEY_A, &x, &y);
+    touch(0U, x, y);
+    bh_windows_remove(a);
+    lift(0U);
+    assert(bh_windows_keyboard_top() == HEIGHT);
+    for (int32_t row = 0; row < HEIGHT; ++row)
+        for (int32_t column = 0; column < WIDTH; ++column) assert(at(column, row) == DESKTOP_COLOR);
+}
+
+/* Every place of the keyboard belongs to one key at most, and every key fits */
+static void check_keys(void) {
+    static const int32_t widths[] = {320, 1024, 1920};
+    for (uint32_t i = 0; i < 3U; ++i) {
+        uint64_t seen = 0U;
+        for (int32_t y = 4; y < bh_keyboard_height() - 4; ++y) {
+            for (int32_t x = 0; x < widths[i]; x += 3) {
+                const int32_t found = bh_keyboard_key_at(widths[i], x, y);
+                assert(found != BH_KEYBOARD_NO_KEY);
+                seen |= UINT64_C(1) << found;
+            }
+        }
+        assert(bh_keyboard_key_at(widths[i], 5, 0) == BH_KEYBOARD_NO_KEY);
+        assert(bh_keyboard_key_at(widths[i], widths[i], 60) == BH_KEYBOARD_NO_KEY);
+        assert(seen != 0U && (seen & (seen + 1U)) == 0U); /* all of them */
+    }
+}
+
 int main(void) {
     check_order_and_drawing();
     check_focus();
@@ -297,6 +613,11 @@ int main(void) {
     check_closing();
     check_full_queue();
     check_limits();
+    check_wheel_and_buttons();
+    check_touch();
+    check_shortcuts();
+    check_keyboard();
+    check_keys();
     puts("Window tests passed");
     return 0;
 }

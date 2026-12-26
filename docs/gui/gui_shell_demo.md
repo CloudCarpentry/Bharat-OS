@@ -33,15 +33,24 @@ programs, see [ADR-043](../adr/ADR-043-windows-of-several-programs.md). Mouse an
 | Input | What it does |
 |---|---|
 | Mouse or touch | Moves the pointer, opens a tile or a menu entry, drags a long screen |
+| Wheel, or two fingers | Scrolls a long screen |
 | Tab, Shift+Tab, arrow keys | Moves the focus |
 | Enter, Space | Opens what has the focus |
 | Escape, Backspace | Goes back |
 
-On the desktop targets there are also two windows, Notes and Uptime. Drag a title to move a window, click a window to
+On the desktop targets there are also three windows, Notes, Uptime and Pictures. Drag a title to move a window, click a window to
 bring it to the front, and click the cross to close it. The keys go to the window whose title has the orange line, or
 to the shell after a click beside the windows. Notes takes text with the keys of a US keyboard.
 
-The mouse wheel works in the simulator only.
+| Input | What it does with windows |
+|---|---|
+| Alt+Tab, Alt+Shift+Tab | Goes to another window |
+| Alt+F4 | Closes the window |
+| Super+K | Shows or hides the keyboard on the screen. It also comes when a finger touches Notes |
+| Right button, or a long press | Opens the menu of Notes |
+| Two fingers, or the wheel | Zooms the picture in Pictures. Fingers can also turn it, and change the letters in Notes |
+
+See [ADR-044](../adr/ADR-044-touch-and-advanced-input.md).
 
 ## Screens
 
@@ -93,6 +102,8 @@ returns when the user has closed the window. Add the program to `core/services/c
 | `experience/shell/shell_layout.c` | Layout for a display size |
 | `experience/shell/shell_model.c` | Data from the provider |
 | `core/services/system/display_broker/windows.c` | Order, frames, focus and pointer of the windows |
+| `core/services/system/display_broker/keyboard.c` | The keyboard on the screen |
+| `core/stacks/ui/adapters/lvgl/src/lvgl_gestures.c` | Wheel, buttons and gestures for the programs |
 | `core/stacks/ui/components/` | Cards, tiles, buttons, meters, badges |
 | `core/stacks/ui/theme/` | The four themes, made from `delivery/assets/themes/` |
 | `tools/ui_simulator/` | The simulator and its tests |

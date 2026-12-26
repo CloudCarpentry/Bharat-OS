@@ -93,6 +93,13 @@ services:
     dependencies: [gui_showcase]
     supported_runtime_models: [FULL]
 
+  pictures:
+    executable: pictures
+    module_id: pictures
+    boot_class: CORE
+    dependencies: [gui_showcase]
+    supported_runtime_models: [FULL]
+
   devmgr:
     executable: devmgr
     module_id: devmgr

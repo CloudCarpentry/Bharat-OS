@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "bharat_lvgl.h"
+#include <bharat/input/us_keyboard.h>
 
 static bh_input_service_event_t g_events[64];
 static int g_first, g_count, g_observed, g_clicks;
@@ -34,6 +35,149 @@ static void type(lv_indev_t *keyboard, uint16_t code) {
     event(1U, code, 1);
     event(1U, code, 0);
     read_all(keyboard);
+}
+
+static void finger(uint32_t number, int32_t x, int32_t y) { /* on a screen of 800 x 400 */
+    event(BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(number, BH_INPUT_TOUCH_X), (x * BH_INPUT_ABSOLUTE_MAX + 798) / 799);
+    event(BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(number, BH_INPUT_TOUCH_Y), (y * BH_INPUT_ABSOLUTE_MAX + 398) / 399);
+}
+static void down(uint32_t number, int32_t x, int32_t y) {
+    finger(number, x, y);
+    event(BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(number, BH_INPUT_TOUCH_DOWN), 1);
+}
+static void up(uint32_t number) { event(BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(number, BH_INPUT_TOUCH_DOWN), 0); }
+
+static bharat_lvgl_input_t g_last;
+static int g_begins, g_ends, g_wheels, g_buttons;
+static bool g_deletes;
+static void on_input(lv_event_t *e) {
+    bharat_lvgl_input_t *input = lv_event_get_param(e);
+    const uint32_t code = lv_event_get_code(e);
+    input->used = true;
+    g_last = *input;
+    if (code == bharat_lvgl_events.wheel) ++g_wheels;
+    if (code == bharat_lvgl_events.button) ++g_buttons;
+    if (code == bharat_lvgl_events.gesture) {
+        g_begins += input->phase == BHARAT_LVGL_GESTURE_BEGIN;
+        g_ends += input->phase == BHARAT_LVGL_GESTURE_END;
+    }
+    if (g_deletes) lv_obj_delete(lv_event_get_target_obj(e));
+}
+
+static void check_touch(lv_indev_t *pointer, lv_obj_t *button) {
+    /* A tap is a click, and one that ends somewhere else is not */
+    g_clicks = 0;
+    down(0U, 720, 320);
+    up(0U);
+    read_all(pointer);
+    assert(g_clicks == 1);
+    down(0U, 720, 320);
+    finger(0U, 100, 100);
+    up(0U);
+    read_all(pointer);
+    assert(g_clicks == 1);
+    /* Neither is one that becomes a gesture, and the button does not stay pressed */
+    down(0U, 720, 320);
+    read_all(pointer);
+    assert(lv_obj_has_state(button, LV_STATE_PRESSED));
+    down(1U, 100, 100);
+    read_all(pointer);
+    assert(!lv_obj_has_state(button, LV_STATE_PRESSED));
+    up(1U);
+    finger(0U, 722, 320);
+    up(0U);
+    read_all(pointer);
+    assert(g_clicks == 1);
+    down(4U, 720, 320); /* any finger can be the first one */
+    up(4U);
+    read_all(pointer);
+    assert(g_clicks == 2);
+
+    /* Pinch and turn */
+    lv_obj_t *picture = lv_obj_create(lv_screen_active());
+    lv_obj_set_pos(picture, 0, 0);
+    lv_obj_set_size(picture, 400, 250);
+    lv_obj_add_event_cb(picture, on_input, (lv_event_code_t)bharat_lvgl_events.wheel, NULL);
+    lv_obj_add_event_cb(picture, on_input, (lv_event_code_t)bharat_lvgl_events.button, NULL);
+    lv_obj_add_event_cb(picture, on_input, (lv_event_code_t)bharat_lvgl_events.gesture, NULL);
+    lv_obj_t *inside = lv_obj_create(picture); /* it does not want them, so they go to its parent */
+    lv_obj_set_size(inside, 300, 200);
+    lv_obj_update_layout(lv_screen_active());
+    down(0U, 100, 100);
+    down(1U, 200, 100);
+    down(2U, 300, 10); /* a third finger does nothing */
+    read_all(pointer);
+    assert(g_begins == 1 && g_last.at.x == 150 && g_last.at.y == 100 && g_last.scale == LV_SCALE_NONE);
+    finger(1U, 300, 100);
+    read_all(pointer);
+    assert(g_last.phase == BHARAT_LVGL_GESTURE_MOVE && g_last.scale == 2 * LV_SCALE_NONE &&
+           g_last.turn == 0 && g_last.moved.x == 50 && g_last.moved.y == 0);
+    finger(1U, 100, 200);
+    read_all(pointer);
+    assert(g_last.scale == LV_SCALE_NONE && g_last.turn == 900); /* clockwise */
+    finger(1U, 100, 101); /* so close that the angle says nothing */
+    finger(1U, 100, 0);
+    read_all(pointer);
+    assert(g_last.turn == -900);
+    up(0U);
+    read_all(pointer);
+    assert(g_ends == 1 && g_last.phase == BHARAT_LVGL_GESTURE_END && g_last.turn == -900);
+    /* The finger that stayed can go on with a new one */
+    up(2U);
+    down(0U, 200, 0);
+    read_all(pointer);
+    assert(g_begins == 2);
+    up(0U);
+    up(1U);
+    read_all(pointer);
+    assert(g_ends == 2 && g_clicks == 2);
+
+    /* Wheel and right button */
+    event(3U, 0U, 0);
+    event(3U, 1U, 0);
+    event(2U, BH_INPUT_AXIS_WHEEL, 3);
+    event(1U, BH_BUTTON_RIGHT, 1);
+    event(1U, BH_BUTTON_RIGHT, 0);
+    read_all(pointer);
+    assert(g_wheels == 1 && g_buttons == 1 && g_last.button == BH_BUTTON_RIGHT && g_clicks == 2);
+
+    /* What an object does not use scrolls the list that it is in, up to its end */
+    lv_obj_t *list = lv_obj_create(lv_screen_active());
+    lv_obj_set_pos(list, 0, 0);
+    lv_obj_set_size(list, 300, 200);
+    lv_obj_t *content = lv_obj_create(list);
+    lv_obj_set_size(content, 100, 1000);
+    lv_obj_update_layout(lv_screen_active());
+    const int32_t all = lv_obj_get_scroll_bottom(list);
+    event(3U, 0U, 6000);
+    event(3U, 1U, 20000);
+    event(2U, BH_INPUT_AXIS_WHEEL, -1);
+    read_all(pointer);
+    assert(lv_obj_get_scroll_y(list) > 0 && lv_obj_get_scroll_y(list) < all && g_wheels == 1);
+    event(2U, BH_INPUT_AXIS_WHEEL, INT32_MIN);
+    read_all(pointer);
+    assert(lv_obj_get_scroll_y(list) == all);
+    const int32_t before = lv_obj_get_scroll_y(list);
+    down(0U, 50, 50);
+    down(1U, 90, 50);
+    finger(0U, 50, 80);
+    finger(1U, 90, 80);
+    up(0U);
+    up(1U);
+    read_all(pointer);
+    assert(lv_obj_get_scroll_y(list) == before - 30 && g_begins == 2);
+    lv_obj_delete(list);
+
+    /* An object that its own event deletes */
+    g_deletes = true;
+    down(0U, 50, 50);
+    down(1U, 90, 50);
+    finger(1U, 95, 50);
+    up(0U);
+    up(1U);
+    read_all(pointer);
+    assert(g_begins == 3 && g_ends == 2);
+    g_deletes = false;
 }
 
 int main(void) {
@@ -134,6 +278,18 @@ int main(void) {
     assert(strcmp(lv_textarea_get_text(text), "1H?\"hi /\n\\`0") == 0);
     type(keyboard, 15U);
     assert(lv_group_get_focused(group) != text);
-    puts("Mouse, tablet and keyboard reach LVGL");
+    /* A letter with Ctrl is not text, and the broker learns if there is something to write to */
+    assert(!bh_lvgl_wants_text());
+    lv_group_focus_obj(text);
+    assert(bh_lvgl_wants_text());
+    event(1U, BH_KEY_LEFT_CTRL, 1);
+    type(keyboard, 35U);
+    event(1U, BH_KEY_LEFT_CTRL, 0);
+    type(keyboard, 35U);
+    assert(strcmp(lv_textarea_get_text(text), "1H?\"hi /\n\\`0h") == 0);
+    lv_obj_delete(text);
+
+    check_touch(pointer, button);
+    puts("Mouse, tablet, keyboard and fingers reach LVGL");
     return 0;
 }

@@ -1,5 +1,7 @@
 #include "inputmgr/inputmgr.h"
 
+#include <bharat/uapi/input/input_service.h>
+
 #define BHARAT_MAX_INPUT_DEVS 8
 
 static bharat_input_device_t *g_input_devs[BHARAT_MAX_INPUT_DEVS];
@@ -45,17 +47,22 @@ const bh_inputmgr_counters_t *bh_inputmgr_get_counters(void) {
     return &g_counters;
 }
 
+static bool is_movement(uint16_t type, uint16_t code) {
+    return type == BH_INPUT_EVENT_RELATIVE || type == BH_INPUT_EVENT_ABSOLUTE ||
+           (type == BH_INPUT_EVENT_TOUCH && BH_INPUT_TOUCH_PART(code) != BH_INPUT_TOUCH_DOWN);
+}
+
 int bh_inputmgr_enqueue(uint32_t device_id, uint16_t type, uint16_t code, int32_t value) {
     ring_lock();
 
-    // Merge movement (EV_REL, EV_ABS) with the movement since the last key or button. The
-    // axes alternate, so the last event alone is often another axis.
-    for (uint32_t i = 1; (type == 2 || type == 3) && i <= g_ring_count; ++i) {
+    // Merge movement with the movement since the last key, button or touch. The axes and the
+    // fingers alternate, so the last event alone is often another one.
+    for (uint32_t i = 1; is_movement(type, code) && i <= g_ring_count; ++i) {
         bh_input_event_t *queued =
             &g_input_ring[(g_ring_tail + INPUTMGR_RING_CAPACITY - i) % INPUTMGR_RING_CAPACITY];
-        if (queued->type != 2 && queued->type != 3) break;
+        if (!is_movement(queued->type, queued->code)) break;
         if (queued->device_id != device_id || queued->type != type || queued->code != code) continue;
-        const int64_t sum = type == 2 ? (int64_t)queued->value + value : value;
+        const int64_t sum = type == BH_INPUT_EVENT_RELATIVE ? (int64_t)queued->value + value : value;
         queued->value = sum > INT32_MAX ? INT32_MAX : sum < INT32_MIN ? INT32_MIN : (int32_t)sum;
         ring_unlock();
         return 0; // Coalesced successfully

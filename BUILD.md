@@ -595,7 +595,8 @@ windowless QEMU display with private serial and QMP channels, waits for the
 display and first-present markers, validates a QMP `screendump` against the mode
 reported by the guest, and requires that the splash screen and Home differ.
 `--input` also presses Tab and clicks a tile, and requires a visible answer to both. On the desktop
-targets it first types into, moves, raises, crashes and closes the two windows:
+targets it first uses the three windows with the mouse, the keyboard and, where the target has
+`virtio-multitouch-pci`, with fingers:
 
 ```bash
 python3 tools/test/qemu_gui_smoke.py \

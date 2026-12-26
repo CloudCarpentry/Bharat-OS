@@ -244,6 +244,7 @@ gui-experience:
     - docs/adr/ADR-041-user-space-screen-ownership.md
     - docs/adr/ADR-042-user-space-input-devices.md
     - docs/adr/ADR-043-windows-of-several-programs.md
+    - docs/adr/ADR-044-touch-and-advanced-input.md
     - docs/adr/ADR-034-capability-mediated-gui-input-stream.md
   architecture:
     - docs/architecture/CONTRACTS.md

@@ -323,3 +323,34 @@ void bh_ui_meter_set(lv_obj_t *meter, int32_t percent, const char *value) {
 void bh_ui_set_text(lv_obj_t *label, const char *text) {
     if (lv_strcmp(lv_label_get_text(label), text) != 0) lv_label_set_text(label, text);
 }
+
+static void close_menu(lv_event_t *event) {
+    lv_obj_t *all = lv_event_get_user_data(event);
+    /* Later, because the object that was clicked is a part of it */
+    lv_obj_delete_async(all);
+}
+
+void bh_ui_menu(lv_point_t at, const char *const *items, uint32_t count, lv_event_cb_t chosen,
+                void *user_data) {
+    lv_obj_t *all = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(all);
+    lv_obj_set_size(all, LV_PCT(100), LV_PCT(100));
+    lv_obj_add_event_cb(all, close_menu, LV_EVENT_CLICKED, all);
+    lv_obj_t *menu = bh_ui_card(all);
+    lv_obj_set_size(menu, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(menu, bh_ui_gap() / 2, 0);
+    lv_obj_set_style_pad_row(menu, bh_ui_gap() / 2, 0);
+    for (uint32_t i = 0; i < count; ++i) {
+        lv_obj_t *item = bh_ui_button(menu, items[i], false, chosen, user_data);
+        lv_obj_add_event_cb(item, close_menu, LV_EVENT_CLICKED, all);
+    }
+    lv_obj_update_layout(menu);
+    const int32_t width = lv_obj_get_content_width(menu); /* of the widest item */
+    for (uint32_t i = 0; i < count; ++i) lv_obj_set_width(lv_obj_get_child(menu, (int32_t)i), width);
+    lv_obj_set_pos(menu, LV_MAX(0, LV_MIN(at.x, lv_obj_get_width(all) - lv_obj_get_width(menu))),
+                   LV_MAX(0, LV_MIN(at.y, lv_obj_get_height(all) - lv_obj_get_height(menu))));
+}
+
+uint32_t bh_ui_menu_choice(lv_event_t *event) {
+    return (uint32_t)lv_obj_get_index(lv_event_get_current_target_obj(event));
+}

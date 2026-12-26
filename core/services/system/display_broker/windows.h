@@ -6,6 +6,8 @@
 #include <bharat/uapi/display/bharat_display_broker_v2_types.h>
 #include <bharat/uapi/input/input_service.h>
 
+#include "paint.h"
+
 /* The windows on the screen: their pixels, their order, their frames, and who gets which
  * key and click. broker.c checks what programs ask for, and this file trusts its caller. */
 
@@ -15,10 +17,6 @@
 #define BH_WINDOW_MIN_SIDE 64U
 /* A program that was asked to close its window has this long to do it */
 #define BH_WINDOW_CLOSE_NS 2000000000ULL
-
-typedef struct {
-    int32_t left, top, right, bottom; /* without right and bottom */
-} bh_rect_t;
 
 /* The pixels are XRGB8888. step: pixels from one row to the next. */
 void bh_windows_init(uint32_t *screen, uint32_t width, uint32_t height, uint32_t step);
@@ -42,7 +40,12 @@ bool bh_windows_is_visible(uint32_t slot);
 bh_rect_t bh_windows_place(uint32_t slot);
 const char *bh_windows_title(uint32_t slot);
 
-/* One event of the keyboard or the mouse */
+/* Says if keys would write something in the window, and so if a finger needs a keyboard */
+void bh_windows_set_wants_text(uint32_t slot, bool wants_text);
+/* The first row of the keyboard on the screen, or the height of the screen without it */
+int32_t bh_windows_keyboard_top(void);
+
+/* One event of the keyboard, the mouse or the touch screen */
 void bh_windows_input(const bh_input_service_event_t *event, uint64_t now_ns);
 /* Takes up to max events of a window */
 uint32_t bh_windows_take(uint32_t slot, bharat_display_broker_v2_WindowEvent_t *out, uint32_t max);

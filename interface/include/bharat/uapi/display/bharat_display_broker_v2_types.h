@@ -22,6 +22,7 @@ typedef enum {
     BH_DISPLAY_BROKER_V2_OP_CREATE_WINDOW = 18,
     BH_DISPLAY_BROKER_V2_OP_DESTROY_WINDOW = 19,
     BH_DISPLAY_BROKER_V2_OP_NEXT_WINDOW_EVENTS = 20,
+    BH_DISPLAY_BROKER_V2_OP_SET_TEXT_INPUT = 21,
 } bh_display_broker_v2_opcode_t;
 
 typedef struct {
@@ -293,8 +294,8 @@ typedef struct {
     uint32_t reserved;
 } bharat_display_broker_v2_DestroyWindowResp_t;
 
-/* The fields and values of bh_input_service_event_t, where an absolute position covers the
- * window without its frame */
+/* The fields and values of bh_input_service_event_t, where the positions of the pointer and
+ * of the fingers cover the window without its frame */
 typedef struct {
     uint16_t type;
     uint16_t code;
@@ -319,6 +320,19 @@ typedef struct {
     bharat_display_broker_v2_WindowEvent_t events[8];
 } bharat_display_broker_v2_NextWindowEventsResp_t;
 
+/* Says if keys would write something now. When a finger touches such a window, the keyboard
+ * on the screen comes. Its keys arrive like those of a real keyboard. */
+typedef struct {
+    uint64_t window_handle;
+    uint32_t wants_text; /* 0 or 1 */
+    uint32_t reserved;
+} bharat_display_broker_v2_SetTextInputReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+} bharat_display_broker_v2_SetTextInputResp_t;
+
 _Static_assert(sizeof(bharat_display_broker_v2_WindowEvent_t) == 8, "WindowEvent size");
 _Static_assert(sizeof(bharat_display_broker_v2_CreateWindowReq_t) == 48, "CreateWindowReq size");
 _Static_assert(sizeof(bharat_display_broker_v2_CreateWindowResp_t) == 16, "CreateWindowResp size");
@@ -326,6 +340,8 @@ _Static_assert(sizeof(bharat_display_broker_v2_DestroyWindowReq_t) == 8, "Destro
 _Static_assert(sizeof(bharat_display_broker_v2_DestroyWindowResp_t) == 8, "DestroyWindowResp size");
 _Static_assert(sizeof(bharat_display_broker_v2_NextWindowEventsReq_t) == 16, "NextWindowEventsReq size");
 _Static_assert(sizeof(bharat_display_broker_v2_NextWindowEventsResp_t) == 72, "NextWindowEventsResp size");
+_Static_assert(sizeof(bharat_display_broker_v2_SetTextInputReq_t) == 16, "SetTextInputReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_SetTextInputResp_t) == 8, "SetTextInputResp size");
 _Static_assert(sizeof(bharat_display_broker_v2_CreateBufferReq_t) == 16, "CreateBufferReq size");
 _Static_assert(sizeof(bharat_display_broker_v2_CreateBufferResp_t) == 16, "CreateBufferResp size");
 _Static_assert(sizeof(bharat_display_broker_v2_PresentRegionReq_t) == 40, "PresentRegionReq size");

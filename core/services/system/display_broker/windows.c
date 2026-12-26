@@ -1,15 +1,13 @@
 #include "windows.h"
 
+#include <bharat/input/us_keyboard.h>
+#include "keyboard.h"
 #include "bharat/ui/theme_tokens.h" /* generated from delivery/assets/themes */
-#include "bharat/ui/title_font.h"   /* generated from a font of LVGL */
 
 #define MAX_SCREEN_WIDTH 16384U
 #define NOBODY (-1)
-#define KEY_BUTTON_LEFT 0x110U /* codes of Linux input events */
-#define KEY_BUTTON_TOUCH 0x14AU
-#define FIRST_BUTTON 0x100U
 #define QUEUE_LENGTH 64U
-#define KEYS_DOWN 8U
+#define THINGS_DOWN 20U
 #define TITLE_LENGTH 32U
 #define CLOSE_WIDTH 32  /* of the close button, at the right end of the title */
 #define REACHABLE 48    /* so much of a title always stays on the screen */
@@ -19,20 +17,36 @@
 typedef bharat_display_broker_v2_WindowEvent_t event_t;
 
 typedef struct {
+    uint16_t type, code;
+} held_t;
+
+typedef struct {
     bool used, visible, desktop;
+    bool wants_text; /* the program said that keys would write something */
     int32_t x, y; /* of the content on the screen */
     int32_t width, height;
     uint32_t *content;
     char title[TITLE_LENGTH];
     event_t events[QUEUE_LENGTH];
     uint32_t first, count;
-    uint16_t down[KEYS_DOWN]; /* the keys and buttons whose release the program must see */
+    held_t down[THINGS_DOWN]; /* the keys, buttons and fingers whose release it must see */
     uint32_t down_count;
     bool close_asked, close_told;
     uint64_t close_deadline_ns;
 } window_t;
 
+/* The part of a window where a press began */
 typedef enum { DRAG_NOTHING, DRAG_CONTENT, DRAG_TITLE, DRAG_CLOSE } drag_t;
+
+/* A press comes from a finger, whose number this is, or from the mouse */
+#define MOUSE BH_INPUT_TOUCH_FINGERS
+#define SOURCES (MOUSE + 1U)
+
+typedef struct {
+    int32_t x, y; /* on the screen */
+    bool down;
+    int32_t slot; /* of the window whose content it touched first, or NOBODY */
+} finger_t;
 
 static struct {
     uint32_t *screen;
@@ -42,18 +56,27 @@ static struct {
     uint32_t order[BH_WINDOWS_MAX]; /* slots of the visible windows, the lowest first */
     uint32_t order_count;
     int32_t focus;   /* slot of the window that gets the keys, or NOBODY */
-    int32_t pressed; /* slot of the window where the button went down, or NOBODY */
+    int32_t pressed; /* slot of the window where the mouse button went down, or where a finger
+                        touched the frame. Or NOBODY. */
+    uint32_t pressed_by;
     drag_t drag;
     int32_t drag_x, drag_y; /* from the content to the pointer */
     int32_t pointer_x, pointer_y;
     bool pointer_visible;
     uint32_t opened; /* so that the next window does not hide the last one */
+    finger_t fingers[BH_INPUT_TOUCH_FINGERS];
+    bool alt, shift, super; /* of the real keyboard */
+    uint32_t switched;      /* how many windows Alt+Tab went back since Alt went down */
+
+    /* The keyboard on the screen. It comes when a finger touches a window that wants text, or
+     * when the user asks for it. */
+    bool keyboard_visible, keyboard_asked, last_press_was_touch, keyboard_shift;
+    int32_t keyboard_keys[SOURCES]; /* the key that is held, or BH_KEYBOARD_NO_KEY */
+    int32_t lifted;                 /* slot of the window that made room for it, or NOBODY */
+    int32_t lifted_to, lifted_from; /* its y */
 } g;
 
 /* ---- drawing ---- */
-
-static int32_t min_of(int32_t a, int32_t b) { return a < b ? a : b; }
-static int32_t max_of(int32_t a, int32_t b) { return a > b ? a : b; }
 
 static bh_rect_t frame_of(const window_t *w) {
     bh_rect_t frame = {w->x, w->y, w->x + w->width, w->y + w->height};
@@ -66,45 +89,6 @@ static bh_rect_t frame_of(const window_t *w) {
     return frame;
 }
 
-/* part: 0 to 15 */
-static uint32_t mix(uint32_t back, uint32_t front, uint32_t part) {
-    uint32_t mixed = 0U;
-    for (uint32_t shift = 0U; shift < 24U; shift += 8U) {
-        const uint32_t from = (back >> shift) & 0xFFU, to = (front >> shift) & 0xFFU;
-        mixed |= ((from * (15U - part) + to * part) / 15U) << shift;
-    }
-    return mixed;
-}
-
-static void put(uint32_t *line, const bh_rect_t *clip, int32_t x, uint32_t color, uint32_t part) {
-    if (x >= clip->left && x < clip->right) line[x] = mix(line[x], color, part);
-}
-
-static void fill(uint32_t *line, const bh_rect_t *clip, int32_t from, int32_t to, uint32_t color) {
-    for (int32_t x = max_of(from, clip->left); x < min_of(to, clip->right); ++x) line[x] = color;
-}
-
-/* One row of the text. row: from the top of the line. */
-static void draw_text(uint32_t *line, const bh_rect_t *clip, int32_t x, int32_t end, int32_t row,
-                      const char *text, uint32_t color) {
-    int32_t pen = x * 16;
-    for (; *text != '\0'; ++text) {
-        const bh_title_glyph_t *glyph = &bh_title_glyphs[(uint8_t)*text - BH_TITLE_FONT_FIRST];
-        const int32_t left = (pen + 8) / 16 + glyph->left;
-        const int32_t top = BH_TITLE_FONT_HEIGHT - BH_TITLE_FONT_BASE_LINE - glyph->bottom -
-                            glyph->height;
-        if (left + glyph->width > end) return;
-        if (row >= top && row < top + glyph->height) {
-            const uint32_t at = (uint32_t)(row - top) * glyph->width;
-            for (uint32_t i = 0; i < glyph->width; ++i) {
-                const uint8_t two = bh_title_bitmap[glyph->bitmap + (at + i) / 2U];
-                put(line, clip, left + (int32_t)i, color, (at + i) % 2U == 0U ? two >> 4 : two & 15U);
-            }
-        }
-        pen += glyph->advance;
-    }
-}
-
 static void draw_title(uint32_t *line, const bh_rect_t *clip, const window_t *w, int32_t row,
                        bool focused) {
     /* How far the upper corners are cut in the first rows */
@@ -112,16 +96,16 @@ static void draw_title(uint32_t *line, const bh_rect_t *clip, const window_t *w,
     const bh_rect_t frame = frame_of(w);
     const int32_t inset = row < (int32_t)sizeof(cut) ? cut[row] : 0;
     const uint32_t text = focused ? BH_THEME_COLOR_TEXT : BH_THEME_COLOR_TEXT_DIM;
-    const uint32_t edge = mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM, focused ? 9U : 4U);
+    const uint32_t edge = bh_paint_mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM, focused ? 9U : 4U);
     const uint32_t bar = row >= BH_WINDOW_TITLE_HEIGHT - 2
                              ? (focused ? BH_THEME_COLOR_PRIMARY : BH_THEME_COLOR_SURFACE)
-                             : mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM, focused ? 3U : 0U);
-    fill(line, clip, frame.left + inset, frame.right - inset, row == 0 ? edge : bar);
-    fill(line, clip, frame.left + inset, frame.left + inset + BH_WINDOW_BORDER, edge);
-    fill(line, clip, frame.right - inset - BH_WINDOW_BORDER, frame.right - inset, edge);
+                             : bh_paint_mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM, focused ? 3U : 0U);
+    bh_paint_fill(line, clip, frame.left + inset, frame.right - inset, row == 0 ? edge : bar);
+    bh_paint_fill(line, clip, frame.left + inset, frame.left + inset + BH_WINDOW_BORDER, edge);
+    bh_paint_fill(line, clip, frame.right - inset - BH_WINDOW_BORDER, frame.right - inset, edge);
 
     const int32_t close = frame.right - CLOSE_WIDTH;
-    draw_text(line, clip, frame.left + 11, close, row - (BH_WINDOW_TITLE_HEIGHT - BH_TITLE_FONT_HEIGHT) / 2,
+    bh_paint_text(line, clip, frame.left + 11, close, row - (BH_WINDOW_TITLE_HEIGHT - bh_paint_text_height()) / 2,
               w->title, text);
     /* The cross: two strokes of 10 x 10 pixels */
     const int32_t step = row - (BH_WINDOW_TITLE_HEIGHT - 10) / 2;
@@ -129,8 +113,8 @@ static void draw_title(uint32_t *line, const bh_rect_t *clip, const window_t *w,
         const int32_t left = close + (CLOSE_WIDTH - 10) / 2;
         for (int32_t side = -1; side <= 1; ++side) {
             const uint32_t part = side == 0 ? 15U : 5U;
-            put(line, clip, left + step + side, text, part);
-            put(line, clip, left + 9 - step + side, text, part);
+            bh_paint_put(line, clip, left + step + side, text, part);
+            bh_paint_put(line, clip, left + 9 - step + side, text, part);
         }
     }
 }
@@ -144,12 +128,12 @@ static void draw_window(uint32_t *line, const bh_rect_t *clip, const window_t *w
         return;
     }
     if (!w->desktop)
-        fill(line, clip, frame.left, frame.right,
-             mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM, focused ? 9U : 4U));
+        bh_paint_fill(line, clip, frame.left, frame.right,
+             bh_paint_mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM, focused ? 9U : 4U));
     if (y >= w->y + w->height) return;
     const uint32_t *from = w->content + (uint64_t)(uint32_t)(y - w->y) * (uint32_t)w->width;
-    const int32_t end = min_of(w->x + w->width, clip->right);
-    for (int32_t x = max_of(w->x, clip->left); x < end; ++x) line[x] = from[x - w->x];
+    const int32_t end = bh_min(w->x + w->width, clip->right);
+    for (int32_t x = bh_max(w->x, clip->left); x < end; ++x) line[x] = from[x - w->x];
 }
 
 /* An arrow, as in every desktop: X is the outline and o the inside */
@@ -164,7 +148,7 @@ static void draw_pointer(uint32_t *line, const bh_rect_t *clip, int32_t y) {
     if (!g.pointer_visible || row < 0 || row >= ARROW_HEIGHT) return;
     for (int32_t i = 0; i < ARROW_WIDTH; ++i) {
         const char part = g_arrow[row][i];
-        if (part != ' ') put(line, clip, g.pointer_x + i, part == 'X' ? 0U : 0xFFFFFFU, 15U);
+        if (part != ' ') bh_paint_put(line, clip, g.pointer_x + i, part == 'X' ? 0U : 0xFFFFFFU, 15U);
     }
 }
 
@@ -178,15 +162,30 @@ static uint32_t lowest_visible(const bh_rect_t *clip, int32_t y) {
     return 0U;
 }
 
+static bh_rect_t keyboard_place(void) {
+    return (bh_rect_t){0, g.height - bh_keyboard_height(), g.width, g.height};
+}
+
+static bool is_on_keyboard(int32_t y) { return g.keyboard_visible && y >= keyboard_place().top; }
+
+static void draw_keyboard(uint32_t *line, const bh_rect_t *clip, int32_t y) {
+    if (!is_on_keyboard(y)) return;
+    bh_keyboard_look_t look = {.width = g.width, .shift = g.keyboard_shift};
+    for (uint32_t i = 0; i < SOURCES; ++i)
+        if (g.keyboard_keys[i] != BH_KEYBOARD_NO_KEY) look.pressed |= UINT64_C(1) << g.keyboard_keys[i];
+    bh_keyboard_draw(line, clip, &look, y - keyboard_place().top);
+}
+
 /* Each row is put together in memory and then copied, so that nothing flickers */
 static void redraw(bh_rect_t part) {
     static uint32_t line[MAX_SCREEN_WIDTH];
-    const bh_rect_t clip = {max_of(part.left, 0), max_of(part.top, 0),
-                            min_of(part.right, g.width), min_of(part.bottom, g.height)};
+    const bh_rect_t clip = {bh_max(part.left, 0), bh_max(part.top, 0),
+                            bh_min(part.right, g.width), bh_min(part.bottom, g.height)};
     for (int32_t y = clip.top; clip.left < clip.right && y < clip.bottom; ++y) {
-        fill(line, &clip, clip.left, clip.right, BH_THEME_COLOR_BACKGROUND);
+        bh_paint_fill(line, &clip, clip.left, clip.right, BH_THEME_COLOR_BACKGROUND);
         for (uint32_t i = lowest_visible(&clip, y); i < g.order_count; ++i)
             draw_window(line, &clip, &g.windows[g.order[i]], y, (int32_t)g.order[i] == g.focus);
+        draw_keyboard(line, &clip, y);
         draw_pointer(line, &clip, y);
         volatile uint32_t *to = g.screen + (uint64_t)(uint32_t)y * g.step;
         for (int32_t x = clip.left; x < clip.right; ++x) to[x] = line[x];
@@ -216,25 +215,45 @@ static void append(window_t *w, uint16_t type, uint16_t code, int32_t value) {
     ++w->count;
 }
 
-static void release_key(window_t *w, uint32_t index) {
-    append(w, BH_INPUT_EVENT_KEY, w->down[index], 0);
+static void release_held(window_t *w, uint32_t index) {
+    append(w, w->down[index].type, w->down[index].code, 0);
     w->down[index] = w->down[--w->down_count];
 }
 
-static void send_key(int32_t slot, uint16_t code, int32_t value) {
+/* A key, a button or the DOWN of a finger. value: 0 released, 1 pressed, 2 repeated. */
+static void send_press(int32_t slot, uint16_t type, uint16_t code, int32_t value) {
     if (slot == NOBODY) return;
     window_t *w = &g.windows[slot];
     uint32_t index = 0;
-    while (index < w->down_count && w->down[index] != code) ++index;
+    while (index < w->down_count && (w->down[index].type != type || w->down[index].code != code)) ++index;
     const bool is_down = index < w->down_count;
     if (value == 0) {
-        if (is_down) release_key(w, index);
+        if (is_down) release_held(w, index);
     } else if (is_down) {
-        if (value == 2 && has_room(w, 1U)) append(w, BH_INPUT_EVENT_KEY, code, 2);
-    } else if (value == 1 && w->down_count < KEYS_DOWN && has_room(w, 2U)) {
-        append(w, BH_INPUT_EVENT_KEY, code, 1);
-        w->down[w->down_count++] = code;
+        if (value == 2 && has_room(w, 1U)) append(w, type, code, 2);
+    } else if (value == 1 && w->down_count < THINGS_DOWN && has_room(w, 2U)) {
+        append(w, type, code, 1);
+        w->down[w->down_count++] = (held_t){.type = type, .code = code};
     }
+}
+
+static bool is_movement(const event_t *event) {
+    return event->type == BH_INPUT_EVENT_RELATIVE || event->type == BH_INPUT_EVENT_ABSOLUTE ||
+           (event->type == BH_INPUT_EVENT_TOUCH &&
+            BH_INPUT_TOUCH_PART(event->code) != BH_INPUT_TOUCH_DOWN);
+}
+
+/* Only the last of several positions matters, and the turns of a wheel add up */
+static void send_movement(window_t *w, uint16_t type, uint16_t code, int32_t value) {
+    for (uint32_t i = w->count; i-- > 0U;) {
+        event_t *queued = &w->events[(w->first + i) % QUEUE_LENGTH];
+        if (!is_movement(queued)) break;
+        if (queued->type != type || queued->code != code) continue;
+        const int64_t sum = type == BH_INPUT_EVENT_RELATIVE ? (int64_t)queued->value + value : value;
+        queued->value = sum > INT32_MAX ? INT32_MAX : sum < INT32_MIN ? INT32_MIN : (int32_t)sum;
+        return;
+    }
+    if (has_room(w, 1U)) append(w, type, code, value);
 }
 
 /* So that the reader, who calculates value * (size - 1) / BH_INPUT_ABSOLUTE_MAX, gets the
@@ -248,20 +267,17 @@ static int32_t scale(int32_t position, int32_t size) {
 
 static void send_position(int32_t slot) {
     window_t *w = &g.windows[slot];
-    const int32_t x = scale(g.pointer_x - w->x, w->width);
-    const int32_t y = scale(g.pointer_y - w->y, w->height);
-    if (w->count >= 2U) { /* only the last of several movements matters */
-        event_t *last_y = &w->events[(w->first + w->count - 1U) % QUEUE_LENGTH];
-        event_t *last_x = &w->events[(w->first + w->count - 2U) % QUEUE_LENGTH];
-        if (last_x->type == BH_INPUT_EVENT_ABSOLUTE && last_y->type == BH_INPUT_EVENT_ABSOLUTE) {
-            last_x->value = x;
-            last_y->value = y;
-            return;
-        }
-    }
-    if (!has_room(w, 2U)) return;
-    append(w, BH_INPUT_EVENT_ABSOLUTE, BH_INPUT_AXIS_X, x);
-    append(w, BH_INPUT_EVENT_ABSOLUTE, BH_INPUT_AXIS_Y, y);
+    send_movement(w, BH_INPUT_EVENT_ABSOLUTE, BH_INPUT_AXIS_X, scale(g.pointer_x - w->x, w->width));
+    send_movement(w, BH_INPUT_EVENT_ABSOLUTE, BH_INPUT_AXIS_Y, scale(g.pointer_y - w->y, w->height));
+}
+
+static void send_finger(uint32_t finger) {
+    const finger_t *f = &g.fingers[finger];
+    window_t *w = &g.windows[f->slot];
+    send_movement(w, BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(finger, BH_INPUT_TOUCH_X),
+                  scale(f->x - w->x, w->width));
+    send_movement(w, BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(finger, BH_INPUT_TOUCH_Y),
+                  scale(f->y - w->y, w->height));
 }
 
 uint32_t bh_windows_take(uint32_t slot, event_t *out, uint32_t max) {
@@ -287,10 +303,16 @@ static void set_focus(int32_t slot) {
     g.focus = slot;
     if (old != NOBODY) {
         window_t *w = &g.windows[old];
-        while (w->down_count != 0U) release_key(w, w->down_count - 1U);
+        while (w->down_count != 0U) release_held(w, w->down_count - 1U);
+        for (uint32_t i = 0; i < BH_INPUT_TOUCH_FINGERS; ++i)
+            if (g.fingers[i].slot == old) g.fingers[i].slot = NOBODY;
         if (!w->desktop) redraw_window(old);
     }
     if (slot != NOBODY && !g.windows[slot].desktop) redraw_window(slot);
+    if (g.keyboard_shift) {
+        g.keyboard_shift = false;
+        if (g.keyboard_visible) redraw(keyboard_place());
+    }
 }
 
 static void take_out_of_order(uint32_t slot) {
@@ -337,7 +359,9 @@ void bh_windows_init(uint32_t *screen, uint32_t width, uint32_t height, uint32_t
     g.width = (int32_t)width;
     g.height = (int32_t)height;
     g.step = step;
-    g.focus = g.pressed = NOBODY;
+    g.focus = g.pressed = g.lifted = NOBODY;
+    for (uint32_t i = 0; i < BH_INPUT_TOUCH_FINGERS; ++i) g.fingers[i].slot = NOBODY;
+    for (uint32_t i = 0; i < SOURCES; ++i) g.keyboard_keys[i] = BH_KEYBOARD_NO_KEY;
     g.pointer_x = g.width / 2;
     g.pointer_y = g.height / 2;
 }
@@ -352,16 +376,119 @@ void bh_windows_add(uint32_t slot, const bh_window_shape_t *shape, uint32_t *con
     w->content = content;
     for (uint32_t i = 0; i < TITLE_LENGTH - 1U && shape->title[i] != '\0'; ++i) {
         const uint8_t letter = (uint8_t)shape->title[i];
-        w->title[i] = letter >= BH_TITLE_FONT_FIRST && letter <= BH_TITLE_FONT_LAST ? (char)letter : '?';
+        w->title[i] = letter >= ' ' && letter <= '~' ? (char)letter : '?';
     }
     if (w->desktop) return;
     /* Steps down to the right, starting right of the middle, and inside the screen */
     const int32_t step = (int32_t)(g.opened++ % 4U);
-    w->x = max_of(BH_WINDOW_BORDER, min_of(g.width * 7 / 20 + step * g.width / 8,
+    w->x = bh_max(BH_WINDOW_BORDER, bh_min(g.width * 7 / 20 + step * g.width / 8,
                                            g.width - w->width - BH_WINDOW_BORDER));
-    w->y = max_of(BH_WINDOW_TITLE_HEIGHT, min_of(g.height / 6 + step * g.height / 6,
+    w->y = bh_max(BH_WINDOW_TITLE_HEIGHT, bh_min(g.height / 6 + step * g.height / 6,
                                                 g.height - w->height - BH_WINDOW_BORDER));
 }
+
+static void move_window(uint32_t slot, int32_t x, int32_t y) {
+    window_t *w = &g.windows[slot];
+    const bh_rect_t old = frame_of(w);
+    w->x = bh_max(REACHABLE - w->width, bh_min(x, g.width - REACHABLE));
+    w->y = bh_max(BH_WINDOW_TITLE_HEIGHT, bh_min(y, g.height));
+    const bh_rect_t new = frame_of(w);
+    if (old.left == new.left && old.top == new.top) return;
+    /* It moves in small steps, so both places are nearly the same */
+    redraw((bh_rect_t){bh_min(old.left, new.left), bh_min(old.top, new.top),
+                       bh_max(old.right, new.right), bh_max(old.bottom, new.bottom)});
+}
+
+/* ---- the keyboard on the screen ---- */
+
+/* The window that gets the keys must not be below the keyboard */
+static void make_room(void) {
+    if (g.lifted != NOBODY && (!g.keyboard_visible || g.lifted != g.focus)) {
+        const int32_t slot = g.lifted;
+        g.lifted = NOBODY;
+        /* The user may have moved it since */
+        if (g.windows[slot].y == g.lifted_to) move_window((uint32_t)slot, g.windows[slot].x, g.lifted_from);
+    }
+    if (!g.keyboard_visible || g.focus == NOBODY || g.lifted == g.focus) return;
+    const window_t *w = &g.windows[g.focus];
+    const int32_t too_low = frame_of(w).bottom - keyboard_place().top;
+    if (w->desktop || too_low <= 0) return;
+    g.lifted = g.focus;
+    g.lifted_from = w->y;
+    move_window((uint32_t)g.focus, w->x, w->y - too_low);
+    g.lifted_to = w->y;
+}
+
+static bool is_anything_pressed(void) {
+    for (uint32_t i = 0; i < BH_INPUT_TOUCH_FINGERS; ++i)
+        if (g.fingers[i].down) return true;
+    return g.pressed != NOBODY || g.keyboard_keys[MOUSE] != BH_KEYBOARD_NO_KEY;
+}
+
+/* Shows or hides it. Not while something is pressed, because then nothing may move away from
+ * under the finger. */
+static void update_keyboard(void) {
+    if (is_anything_pressed()) return;
+    const bool wanted = g.focus != NOBODY &&
+        (g.keyboard_asked || (g.last_press_was_touch && g.windows[g.focus].wants_text));
+    if (wanted != g.keyboard_visible) {
+        g.keyboard_visible = wanted;
+        redraw(keyboard_place());
+    }
+    make_room();
+}
+
+static void redraw_key(int32_t key) {
+    const bh_rect_t all = keyboard_place(), place = bh_keyboard_key_place(g.width, key);
+    redraw((bh_rect_t){place.left, all.top + place.top, place.right, all.top + place.bottom});
+}
+
+static void set_keyboard_shift(bool shift) {
+    if (g.keyboard_shift == shift) return;
+    g.keyboard_shift = shift;
+    send_press(g.focus, BH_INPUT_EVENT_KEY, BH_KEY_LEFT_SHIFT, shift ? 1 : 0);
+    redraw(keyboard_place());
+}
+
+static void hide_keyboard(void) {
+    set_keyboard_shift(false);
+    g.keyboard_asked = g.last_press_was_touch = false;
+    update_keyboard();
+}
+
+static void press_key(uint32_t source, int32_t x, int32_t y) {
+    const int32_t key = bh_keyboard_key_at(g.width, x, y - keyboard_place().top);
+    if (key == BH_KEYBOARD_NO_KEY || g.keyboard_keys[source] != BH_KEYBOARD_NO_KEY) return;
+    const uint16_t code = bh_keyboard_code(key);
+    g.keyboard_keys[source] = key;
+    redraw_key(key);
+    if (code == BH_KEY_LEFT_SHIFT) {
+        set_keyboard_shift(!g.keyboard_shift); /* for the next key */
+    } else if (code != BH_KEYBOARD_HIDE) {
+        send_press(g.focus, BH_INPUT_EVENT_KEY, code, 1);
+    }
+}
+
+static void lift_key(uint32_t source) {
+    const int32_t key = g.keyboard_keys[source];
+    if (key == BH_KEYBOARD_NO_KEY) return;
+    const uint16_t code = bh_keyboard_code(key);
+    g.keyboard_keys[source] = BH_KEYBOARD_NO_KEY;
+    redraw_key(key);
+    if (code == BH_KEYBOARD_HIDE) {
+        hide_keyboard();
+    } else if (code != BH_KEY_LEFT_SHIFT) {
+        send_press(g.focus, BH_INPUT_EVENT_KEY, code, 0);
+        set_keyboard_shift(false);
+    }
+}
+
+void bh_windows_set_wants_text(uint32_t slot, bool wants_text) {
+    g.windows[slot].wants_text = wants_text;
+    update_keyboard();
+}
+
+int32_t bh_windows_keyboard_top(void) { return g.keyboard_visible ? keyboard_place().top : g.height; }
 
 void bh_windows_remove(uint32_t slot) {
     window_t *w = &g.windows[slot];
@@ -372,6 +499,9 @@ void bh_windows_remove(uint32_t slot) {
         g.pressed = NOBODY;
         g.drag = DRAG_NOTHING;
     }
+    for (uint32_t i = 0; i < BH_INPUT_TOUCH_FINGERS; ++i)
+        if (g.fingers[i].slot == (int32_t)slot) g.fingers[i].slot = NOBODY;
+    if (g.lifted == (int32_t)slot) g.lifted = NOBODY;
     w->used = w->visible = false;
     w->content = NULL;
     if (g.focus == (int32_t)slot) {
@@ -379,6 +509,7 @@ void bh_windows_remove(uint32_t slot) {
         if (g.order_count != 0U) set_focus((int32_t)g.order[g.order_count - 1U]);
     }
     if (visible) redraw(frame);
+    update_keyboard();
 }
 
 void bh_windows_update(uint32_t slot, const bh_rect_t *part) {
@@ -417,23 +548,60 @@ static drag_t part_at(const window_t *w, int32_t x, int32_t y) {
     return x >= w->x + w->width + BH_WINDOW_BORDER - CLOSE_WIDTH ? DRAG_CLOSE : DRAG_TITLE;
 }
 
-static void move_window(uint32_t slot, int32_t x, int32_t y) {
+static void focus_and_raise(int32_t slot) {
+    set_focus(slot);
+    raise((uint32_t)slot);
+}
+
+/* Something was pressed at x, y in a window. True if it was in the content, which is then for
+ * the program. The frame is for the broker. */
+static bool press_window(int32_t slot, uint32_t source, int32_t x, int32_t y) {
+    const window_t *w = &g.windows[slot];
+    const drag_t part = part_at(w, x, y);
+    focus_and_raise(slot);
+    if (g.pressed == NOBODY && (source == MOUSE || part != DRAG_CONTENT)) {
+        g.pressed = slot;
+        g.pressed_by = source;
+        g.drag = part;
+        g.drag_x = x - w->x;
+        g.drag_y = y - w->y;
+    }
+    return part == DRAG_CONTENT;
+}
+
+static void drag_window(uint32_t source, int32_t x, int32_t y) {
+    if (g.pressed != NOBODY && g.pressed_by == source && g.drag == DRAG_TITLE)
+        move_window((uint32_t)g.pressed, x - g.drag_x, y - g.drag_y);
+}
+
+static void ask_to_close(int32_t slot, uint64_t now_ns) {
     window_t *w = &g.windows[slot];
-    const bh_rect_t old = frame_of(w);
-    w->x = max_of(REACHABLE - w->width, min_of(x, g.width - REACHABLE));
-    w->y = max_of(BH_WINDOW_TITLE_HEIGHT, min_of(y, g.height));
-    const bh_rect_t new = frame_of(w);
-    if (old.left == new.left && old.top == new.top) return;
-    /* It moves in small steps, so both places are nearly the same */
-    redraw((bh_rect_t){min_of(old.left, new.left), min_of(old.top, new.top),
-                       max_of(old.right, new.right), max_of(old.bottom, new.bottom)});
+    if (w->desktop || w->close_asked) return;
+    w->close_asked = true;
+    w->close_deadline_ns = now_ns + BH_WINDOW_CLOSE_NS;
+}
+
+static void end_press(uint32_t source, int32_t x, int32_t y, uint64_t now_ns) {
+    const int32_t slot = g.pressed;
+    if (slot == NOBODY || g.pressed_by != source) return;
+    const bool close = g.drag == DRAG_CLOSE && window_at(x, y) == slot &&
+                       part_at(&g.windows[slot], x, y) == DRAG_CLOSE;
+    g.pressed = NOBODY;
+    g.drag = DRAG_NOTHING;
+    if (close) ask_to_close(slot, now_ns);
+}
+
+/* The window whose content is at x, y, or NOBODY */
+static int32_t content_at(int32_t x, int32_t y) {
+    const int32_t slot = is_on_keyboard(y) ? NOBODY : window_at(x, y);
+    return slot != NOBODY && part_at(&g.windows[slot], x, y) == DRAG_CONTENT ? slot : NOBODY;
 }
 
 static void move_pointer(int32_t x, int32_t y) {
     const bh_rect_t old = pointer_rect();
     const bool was_visible = g.pointer_visible;
-    x = max_of(0, min_of(x, g.width - 1));
-    y = max_of(0, min_of(y, g.height - 1));
+    x = bh_max(0, bh_min(x, g.width - 1));
+    y = bh_max(0, bh_min(y, g.height - 1));
     if (was_visible && x == g.pointer_x && y == g.pointer_y) return;
     g.pointer_x = x;
     g.pointer_y = y;
@@ -441,73 +609,194 @@ static void move_pointer(int32_t x, int32_t y) {
     if (was_visible) redraw(old);
     redraw(pointer_rect());
 
-    if (g.drag == DRAG_TITLE) {
-        move_window((uint32_t)g.pressed, x - g.drag_x, y - g.drag_y);
-    } else if (g.drag == DRAG_CONTENT) {
-        send_position(g.pressed); /* also outside of the window */
-    } else if (g.pressed == NOBODY) {
-        const int32_t slot = window_at(x, y);
-        if (slot != NOBODY && part_at(&g.windows[slot], x, y) == DRAG_CONTENT) send_position(slot);
-    }
+    drag_window(MOUSE, x, y);
+    const bool pressed = g.pressed != NOBODY && g.pressed_by == MOUSE;
+    /* While the button is down the window gets the positions outside of it too */
+    const int32_t slot = !pressed ? content_at(x, y) : g.drag == DRAG_CONTENT ? g.pressed : NOBODY;
+    if (slot != NOBODY) send_position(slot);
 }
 
 static void press_button(uint16_t code) {
-    if (g.pressed != NOBODY) return;
-    const int32_t slot = window_at(g.pointer_x, g.pointer_y);
-    if (slot == NOBODY) return;
-    const window_t *w = &g.windows[slot];
-    g.pressed = slot;
-    g.drag = part_at(w, g.pointer_x, g.pointer_y);
-    g.drag_x = g.pointer_x - w->x;
-    g.drag_y = g.pointer_y - w->y;
-    set_focus(slot);
-    raise((uint32_t)slot);
-    if (g.drag == DRAG_CONTENT) {
-        send_position(slot);
-        send_key(slot, code, 1);
+    if (g.pressed != NOBODY && g.pressed_by == MOUSE) return;
+    if (is_on_keyboard(g.pointer_y)) {
+        press_key(MOUSE, g.pointer_x, g.pointer_y);
+        return;
     }
+    g.last_press_was_touch = false;
+    const int32_t slot = window_at(g.pointer_x, g.pointer_y);
+    if (slot == NOBODY || !press_window(slot, MOUSE, g.pointer_x, g.pointer_y)) return;
+    send_position(slot);
+    send_press(slot, BH_INPUT_EVENT_KEY, code, 1);
 }
 
 static void release_button(uint16_t code, uint64_t now_ns) {
-    const int32_t slot = g.pressed;
-    const drag_t drag = g.drag;
-    if (slot == NOBODY) return;
-    g.pressed = NOBODY;
-    g.drag = DRAG_NOTHING;
-    window_t *w = &g.windows[slot];
-    if (drag == DRAG_CONTENT) {
-        send_key(slot, code, 0);
-    } else if (drag == DRAG_CLOSE && !w->close_asked &&
-               window_at(g.pointer_x, g.pointer_y) == slot &&
-               part_at(w, g.pointer_x, g.pointer_y) == DRAG_CLOSE) {
-        w->close_asked = true;
-        w->close_deadline_ns = now_ns + BH_WINDOW_CLOSE_NS;
+    lift_key(MOUSE);
+    if (g.pressed_by == MOUSE) send_press(g.pressed, BH_INPUT_EVENT_KEY, code, 0);
+    end_press(MOUSE, g.pointer_x, g.pointer_y, now_ns);
+    update_keyboard();
+}
+
+/* The right, middle and side buttons are for the program alone */
+static void take_other_button(uint16_t code, int32_t value) {
+    if (value == 0) {
+        for (uint32_t i = 0; i < g.order_count; ++i)
+            send_press((int32_t)g.order[i], BH_INPUT_EVENT_KEY, code, 0);
+        return;
     }
+    const int32_t slot = content_at(g.pointer_x, g.pointer_y);
+    if (slot == NOBODY || value != 1) return;
+    focus_and_raise(slot);
+    send_position(slot);
+    send_press(slot, BH_INPUT_EVENT_KEY, code, 1);
+}
+
+static void turn_wheel(uint16_t axis, int32_t notches) {
+    const int32_t slot = content_at(g.pointer_x, g.pointer_y);
+    if (slot != NOBODY) send_movement(&g.windows[slot], BH_INPUT_EVENT_RELATIVE, axis, notches);
+}
+
+/* ---- touch ---- */
+
+static void put_finger_down(uint32_t finger) {
+    finger_t *f = &g.fingers[finger];
+    f->down = true;
+    if (g.pointer_visible) { /* a finger needs no arrow */
+        g.pointer_visible = false;
+        redraw(pointer_rect());
+    }
+    if (is_on_keyboard(f->y)) {
+        press_key(finger, f->x, f->y);
+        return;
+    }
+    g.last_press_was_touch = true;
+    const int32_t slot = window_at(f->x, f->y);
+    if (slot == NOBODY || !press_window(slot, finger, f->x, f->y)) return;
+    f->slot = slot;
+    send_finger(finger);
+    send_press(slot, BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(finger, BH_INPUT_TOUCH_DOWN), 1);
+}
+
+static void lift_finger(uint32_t finger, uint64_t now_ns) {
+    finger_t *f = &g.fingers[finger];
+    f->down = false;
+    lift_key(finger);
+    send_press(f->slot, BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(finger, BH_INPUT_TOUCH_DOWN), 0);
+    f->slot = NOBODY;
+    end_press(finger, f->x, f->y, now_ns);
+    update_keyboard();
+}
+
+/* ---- shortcuts ---- */
+
+/* Alt+Tab goes to the window that was used before, and again and again to earlier ones while
+ * Alt stays down. With Shift the highest window goes below all others. */
+static void switch_window(void) {
+    const uint32_t first = g.order_count != 0U && g.windows[g.order[0]].desktop ? 1U : 0U;
+    const uint32_t count = g.order_count - first;
+    if (count == 0U) return;
+    uint32_t *windows = &g.order[first];
+    const uint32_t top = windows[count - 1U];
+    if ((int32_t)top != g.focus) {
+        focus_and_raise((int32_t)top);
+    } else if (g.shift) {
+        for (uint32_t i = count - 1U; i > 0U; --i) windows[i] = windows[i - 1U];
+        windows[0] = top;
+        set_focus((int32_t)windows[count - 1U]);
+        redraw_window((int32_t)top);
+    } else {
+        if (g.switched + 1U < count) ++g.switched;
+        focus_and_raise((int32_t)windows[count - 1U - g.switched]);
+    }
+    update_keyboard();
+}
+
+static bool take_shortcut(uint16_t code, uint64_t now_ns) {
+    if (g.alt && code == BH_KEY_TAB) {
+        switch_window();
+    } else if (g.alt && code == BH_KEY_F4) {
+        if (g.focus != NOBODY) ask_to_close(g.focus, now_ns);
+    } else if (g.super && code == BH_KEY_K) {
+        if (g.keyboard_visible) {
+            hide_keyboard();
+        } else {
+            g.keyboard_asked = true;
+            update_keyboard();
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static void take_key(uint16_t code, int32_t value, uint64_t now_ns) {
+    const bool down = value != 0;
+    if (code == BH_KEY_LEFT_ALT || code == BH_KEY_RIGHT_ALT) {
+        g.alt = down;
+        if (!down) g.switched = 0U;
+    }
+    if (code == BH_KEY_LEFT_SHIFT || code == BH_KEY_RIGHT_SHIFT) g.shift = down;
+    if (code == BH_KEY_LEFT_SUPER || code == BH_KEY_RIGHT_SUPER) g.super = down;
+    /* The program sees neither the press nor, because of that, the release */
+    if (value == 1 && take_shortcut(code, now_ns)) return;
+    send_press(g.focus, BH_INPUT_EVENT_KEY, code, value);
+}
+
+/* ---- all events ---- */
+
+static int32_t pixel(int32_t value, int32_t size) {
+    const uint64_t part = value < 0 ? 0U : (uint32_t)value;
+    const uint64_t at = part * (uint32_t)(size - 1) / BH_INPUT_ABSOLUTE_MAX;
+    return at >= (uint32_t)size ? size - 1 : (int32_t)at;
+}
+
+static void take_touch(uint16_t code, int32_t value, uint64_t now_ns) {
+    const uint32_t finger = BH_INPUT_TOUCH_FINGER(code);
+    if (finger >= BH_INPUT_TOUCH_FINGERS) return;
+    finger_t *f = &g.fingers[finger];
+    switch (BH_INPUT_TOUCH_PART(code)) {
+    case BH_INPUT_TOUCH_X: f->x = pixel(value, g.width); break;
+    case BH_INPUT_TOUCH_Y: f->y = pixel(value, g.height); break;
+    case BH_INPUT_TOUCH_DOWN:
+        if (value != 0 && !f->down) put_finger_down(finger);
+        if (value == 0 && f->down) lift_finger(finger, now_ns);
+        return;
+    default: return;
+    }
+    if (f->slot != NOBODY) send_finger(finger);
+    drag_window(finger, f->x, f->y);
+}
+
+static void take_relative(uint16_t axis, int32_t value) {
+    if (axis == BH_INPUT_AXIS_WHEEL || axis == BH_INPUT_AXIS_WHEEL_SIDEWAYS) turn_wheel(axis, value);
+    if (axis > BH_INPUT_AXIS_Y) return;
+    const bool vertical = axis == BH_INPUT_AXIS_Y;
+    const int64_t to = (int64_t)value + (vertical ? g.pointer_y : g.pointer_x);
+    const int32_t at = to < 0 ? 0 : to > (int64_t)MAX_SCREEN_WIDTH ? (int32_t)MAX_SCREEN_WIDTH : (int32_t)to;
+    move_pointer(vertical ? g.pointer_x : at, vertical ? at : g.pointer_y);
 }
 
 void bh_windows_input(const bh_input_service_event_t *event, uint64_t now_ns) {
-    if (event->type == BH_INPUT_EVENT_KEY) {
-        if (event->code == KEY_BUTTON_LEFT || event->code == KEY_BUTTON_TOUCH) {
-            if (event->value == 1) press_button(event->code);
-            if (event->value == 0) release_button(event->code, now_ns);
-        } else if (event->code < FIRST_BUTTON) {
-            send_key(g.focus, event->code, event->value);
+    const uint16_t code = event->code;
+    const int32_t value = event->value;
+    switch (event->type) {
+    case BH_INPUT_EVENT_KEY:
+        if (code == BH_BUTTON_LEFT || code == BH_BUTTON_TOUCH) {
+            if (value == 1) press_button(code);
+            if (value == 0) release_button(code, now_ns);
+        } else if (code > BH_BUTTON_LEFT && code <= BH_BUTTON_LAST) {
+            take_other_button(code, value);
+        } else if (code < BH_BUTTON_FIRST) {
+            take_key(code, value, now_ns);
         }
-        return;
+        break;
+    case BH_INPUT_EVENT_RELATIVE: take_relative(code, value); break;
+    case BH_INPUT_EVENT_ABSOLUTE:
+        if (code == BH_INPUT_AXIS_X) move_pointer(pixel(value, g.width), g.pointer_y);
+        if (code == BH_INPUT_AXIS_Y) move_pointer(g.pointer_x, pixel(value, g.height));
+        break;
+    case BH_INPUT_EVENT_TOUCH: take_touch(code, value, now_ns); break;
+    default: break;
     }
-    if (event->code > BH_INPUT_AXIS_Y) return;
-    const bool vertical = event->code == BH_INPUT_AXIS_Y;
-    int64_t to;
-    if (event->type == BH_INPUT_EVENT_RELATIVE) {
-        to = (int64_t)event->value + (vertical ? g.pointer_y : g.pointer_x);
-    } else if (event->type == BH_INPUT_EVENT_ABSOLUTE) {
-        const uint64_t part = event->value < 0 ? 0U : (uint32_t)event->value;
-        to = (int64_t)(part * (uint32_t)((vertical ? g.height : g.width) - 1) / BH_INPUT_ABSOLUTE_MAX);
-    } else {
-        return;
-    }
-    const int32_t at = to < 0 ? 0 : to > (int64_t)MAX_SCREEN_WIDTH ? (int32_t)MAX_SCREEN_WIDTH : (int32_t)to;
-    move_pointer(vertical ? g.pointer_x : at, vertical ? at : g.pointer_y);
 }
 
 bool bh_windows_close_overdue(uint32_t slot, uint64_t now_ns) {
