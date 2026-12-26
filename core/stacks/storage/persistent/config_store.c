@@ -113,6 +113,15 @@ io_status_t config_store_init(io_device_id_t device_id, const uint8_t partition_
     return sync_block_io(device_id, IO_OP_FLUSH, 0, NULL);
 }
 
+#define CONFIG_SECTOR_SIZE 512U
+#define CONFIG_TAG_SIZE 16U
+#define CONFIG_MAX_PAYLOAD_LEN (CONFIG_SECTOR_SIZE - sizeof(encrypted_config_header_t) - CONFIG_TAG_SIZE)
+
+_Static_assert(sizeof(config_selector_t) <= CONFIG_SECTOR_SIZE,
+               "config_selector_t must fit in one 512-byte sector");
+_Static_assert(sizeof(encrypted_config_header_t) + CONFIG_TAG_SIZE < CONFIG_SECTOR_SIZE,
+               "encrypted_config_header_t plus tag must fit in one 512-byte sector");
+
 io_status_t config_store_write(
     io_device_id_t device_id,
     capability_handle_t key_cap,
@@ -120,7 +129,7 @@ io_status_t config_store_write(
     const void *plaintext,
     uint32_t plaintext_len) {
 
-    if (!plaintext || plaintext_len == 0 || plaintext_len > 400) {
+    if (!plaintext || plaintext_len == 0U || plaintext_len > CONFIG_MAX_PAYLOAD_LEN) {
         return IO_STATUS_INVALID_ARGUMENT;
     }
 
@@ -128,7 +137,7 @@ io_status_t config_store_write(
     if (!dev) return IO_STATUS_INVALID_ARGUMENT;
 
     // Read current selector
-    uint8_t sector[512];
+    uint8_t sector[CONFIG_SECTOR_SIZE];
     io_status_t status = sync_block_io(device_id, IO_OP_READ, 0, sector);
     if (status != IO_STATUS_OK) {
         storage_health_inc_integrity_error(device_id);
@@ -139,7 +148,7 @@ io_status_t config_store_write(
     memcpy(&sel, sector, sizeof(sel));
 
     uint32_t computed_sel_crc = crc32((const uint8_t*)&sel, offsetof(config_selector_t, crc));
-    if (sel.magic != CONFIG_SELECTOR_MAGIC || sel.crc != computed_sel_crc) {
+    if (sel.magic != CONFIG_SELECTOR_MAGIC || sel.crc != computed_sel_crc || sel.active_slot > 1U) {
         // Corrupt selector, fallback/default to slot A
         sel.magic = CONFIG_SELECTOR_MAGIC;
         sel.active_slot = 0;
@@ -296,7 +305,7 @@ io_status_t config_store_read(
     memcpy(&sel, sector, sizeof(sel));
 
     uint32_t computed_sel_crc = crc32((const uint8_t*)&sel, offsetof(config_selector_t, crc));
-    if (sel.magic != CONFIG_SELECTOR_MAGIC || sel.crc != computed_sel_crc) {
+    if (sel.magic != CONFIG_SELECTOR_MAGIC || sel.crc != computed_sel_crc || sel.active_slot > 1U) {
         storage_health_inc_integrity_error(device_id);
         return IO_STATUS_IO_ERROR; // Selector corrupted
     }
@@ -313,9 +322,13 @@ io_status_t config_store_read(
     memcpy(&header, sector, sizeof(header));
 
     uint32_t computed_header_crc = crc32((const uint8_t*)&header, offsetof(encrypted_config_header_t, header_crc));
-    if (header.magic != CONFIG_MAGIC || header.header_crc != computed_header_crc) {
+    if (header.magic != CONFIG_MAGIC || header.header_crc != computed_header_crc ||
+        header.format_version != 1U || header.algorithm_id != 1U ||
+        header.ciphertext_length == 0U || header.ciphertext_length > CONFIG_MAX_PAYLOAD_LEN ||
+        header.plaintext_length != header.ciphertext_length ||
+        header.generation != sel.generation || header.rollback_epoch != sel.rollback_epoch) {
         storage_health_inc_integrity_error(device_id);
-        return IO_STATUS_IO_ERROR; // Header corrupted
+        return IO_STATUS_IO_ERROR; // Header corrupted or mismatched
     }
 
     if (header.namespace_id != namespace_id) {
@@ -343,10 +356,10 @@ io_status_t config_store_read(
     memcpy(binding.partition_uuid, header.partition_uuid, 16);
 
     // Call Keystore to open
-    uint8_t tag[16];
-    memcpy(tag, sector + sizeof(header) + header.ciphertext_length, 16);
+    uint8_t tag[CONFIG_TAG_SIZE];
+    memcpy(tag, sector + sizeof(header) + header.ciphertext_length, CONFIG_TAG_SIZE);
 
-    uint8_t plaintext[512];
+    uint8_t plaintext[CONFIG_SECTOR_SIZE];
     memset(plaintext, 0, sizeof(plaintext));
 
     keystore_aead_request_t req = {
@@ -355,13 +368,13 @@ io_status_t config_store_read(
         .aad = (const uint8_t*)&binding,
         .aad_len = sizeof(binding)
     };
-    memcpy(req.nonce, header.nonce, 16);
+    memcpy(req.nonce, header.nonce, CONFIG_NONCE_SIZE);
 
     keystore_aead_response_t resp = {
         .ciphertext = plaintext,
         .ciphertext_len = header.ciphertext_length
     };
-    memcpy(resp.tag, tag, 16);
+    memcpy(resp.tag, tag, CONFIG_TAG_SIZE);
 
     keystore_status_t ks_status = keystore_aead_open(key_cap, &req, &resp);
     if (ks_status == KEYSTORE_STATUS_ERR_AUTH) {

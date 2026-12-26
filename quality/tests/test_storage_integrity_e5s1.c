@@ -12,6 +12,7 @@
 #include "bharat/stacks/storage/persistent/config_store.h"
 #include "bharat/stacks/storage/persistent/rollback.h"
 #include "bharat/stacks/storage/persistent/keystore.h"
+#include "crypto_service.h"
 #include "fs/block.h" // legacy block header for the removal test
 #include "../../core/drivers/block/memblk/memblk.h"
 
@@ -19,6 +20,55 @@ extern void memblk_test_set_fault(io_device_id_t device_id, io_status_t fault_st
 
 // Define stub current process for the block fabric
 void* g_stub_current_process = NULL;
+
+static uint32_t g_test_entropy_counter = 1U;
+
+/* Deterministic test-only entropy feed for storage integration tests. */
+static int test_drbg_entropy(uint8_t *out, size_t len, void *ctx) {
+    (void)ctx;
+    uint32_t v = g_test_entropy_counter++;
+    for (size_t i = 0; i < len; ++i) {
+        out[i] = (uint8_t)((v + (uint32_t)i * 31U) ^ 0xA5U);
+        if (out[i] == 0U && i == 0U) {
+            out[i] = 0x5AU;
+        }
+    }
+    return 0;
+}
+
+static uint32_t test_crc32(const uint8_t *data, size_t len) {
+    uint32_t crc = 0xFFFFFFFFU;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= data[i];
+        for (int j = 0; j < 8; ++j) {
+            crc = (crc & 1U) ? ((crc >> 1) ^ 0xEDB88320U) : (crc >> 1);
+        }
+    }
+    return ~crc;
+}
+
+static void test_write_raw_sector(io_device_id_t device_id, uint64_t lba, uint8_t sector[512]) {
+    io_channel_config_t config = {0};
+    void *channel = NULL;
+    assert(block_channel_open(device_id, &config, &channel) == IO_STATUS_OK);
+    io_sg_entry_t sg = { .phys_addr = (uintptr_t)sector, .length = 512 };
+    io_request_t req = {
+        .id = 9500ULL + lba,
+        .device_id = device_id,
+        .opcode = IO_OP_WRITE,
+        .lba = lba,
+        .block_count = 1,
+        .segments = &sg,
+        .segment_count = 1
+    };
+    assert(block_submit(device_id, channel, &req) == IO_STATUS_OK);
+    memblk_tick();
+    io_completion_t comp;
+    uint32_t count = 0;
+    assert(block_poll_completions(device_id, channel, &comp, 1, &count) == IO_STATUS_OK);
+    assert(count == 1 && comp.status == IO_STATUS_OK);
+    assert(block_channel_close(device_id, channel) == IO_STATUS_OK);
+}
 
 // 1. test_block_legacy_contract_removed
 static void test_block_legacy_contract_removed(void) {
@@ -644,8 +694,182 @@ static void test_storage_fault_injection_matrix(void) {
     printf("  -> PASS\n");
 }
 
+// 21. test_config_damaged_lengths_rejected
+static void test_config_damaged_lengths_rejected(void) {
+    printf("test_config_damaged_lengths_rejected...\n");
+    test_keystore_clear();
+    memblk_init();
+
+    keystore_key_cap_t cap = { .cap_handle = 1234, .allowed_op = 3, .key_id = 999 };
+    test_keystore_register_cap(&cap);
+
+    uint8_t uuid[16] = {1, 2, 3};
+    assert(config_store_init(42, uuid) == IO_STATUS_OK);
+
+    /* Write length > 512 - sizeof(header) - 16 (392) must be rejected cleanly */
+    uint8_t big_buf[400];
+    memset(big_buf, 0x42, sizeof(big_buf));
+    assert(config_store_write(42, 1234, 101, big_buf, 400U) == IO_STATUS_INVALID_ARGUMENT);
+    assert(config_store_write(42, 1234, 101, big_buf, 393U) == IO_STATUS_INVALID_ARGUMENT);
+    assert(config_store_write(42, 1234, 101, big_buf, 0U) == IO_STATUS_INVALID_ARGUMENT);
+
+    /* Forge valid-CRC selector pointing to slot A, generation 2 */
+    config_selector_t sel = {
+        .magic = CONFIG_SELECTOR_MAGIC,
+        .active_slot = 0U,
+        .generation = 2ULL,
+        .rollback_epoch = 1ULL
+    };
+    sel.crc = test_crc32((const uint8_t *)&sel, offsetof(config_selector_t, crc));
+    uint8_t sector[512];
+    memset(sector, 0, sizeof(sector));
+    memcpy(sector, &sel, sizeof(sel));
+    test_write_raw_sector(42, 0, sector);
+
+    const uint32_t bad_lens[] = { 0U, 393U, 500U, 512U, 0xFFFFFFFFU };
+    char out_buf[64];
+    uint32_t out_len = 0;
+
+    for (size_t i = 0; i < sizeof(bad_lens) / sizeof(bad_lens[0]); ++i) {
+        encrypted_config_header_t hdr = {
+            .magic = CONFIG_MAGIC,
+            .format_version = 1U,
+            .algorithm_id = 1U,
+            .generation = 2ULL,
+            .rollback_epoch = 1ULL,
+            .namespace_id = 101U,
+            .plaintext_length = bad_lens[i],
+            .ciphertext_length = bad_lens[i]
+        };
+        hdr.header_crc = test_crc32((const uint8_t *)&hdr, offsetof(encrypted_config_header_t, header_crc));
+        memset(sector, 0, sizeof(sector));
+        memcpy(sector, &hdr, sizeof(hdr));
+        test_write_raw_sector(42, 1, sector);
+        assert(config_store_read(42, 1234, 101, out_buf, sizeof(out_buf), &out_len) == IO_STATUS_IO_ERROR);
+    }
+
+    /* Mismatched plaintext_length vs ciphertext_length */
+    encrypted_config_header_t hdr = {
+        .magic = CONFIG_MAGIC,
+        .format_version = 1U,
+        .algorithm_id = 1U,
+        .generation = 2ULL,
+        .rollback_epoch = 1ULL,
+        .namespace_id = 101U,
+        .plaintext_length = 8U,
+        .ciphertext_length = 16U
+    };
+    hdr.header_crc = test_crc32((const uint8_t *)&hdr, offsetof(encrypted_config_header_t, header_crc));
+    memset(sector, 0, sizeof(sector));
+    memcpy(sector, &hdr, sizeof(hdr));
+    test_write_raw_sector(42, 1, sector);
+    assert(config_store_read(42, 1234, 101, out_buf, sizeof(out_buf), &out_len) == IO_STATUS_IO_ERROR);
+
+    /* Bad format_version and algorithm_id */
+    hdr.plaintext_length = 8U;
+    hdr.ciphertext_length = 8U;
+    hdr.format_version = 99U;
+    hdr.header_crc = test_crc32((const uint8_t *)&hdr, offsetof(encrypted_config_header_t, header_crc));
+    memset(sector, 0, sizeof(sector));
+    memcpy(sector, &hdr, sizeof(hdr));
+    test_write_raw_sector(42, 1, sector);
+    assert(config_store_read(42, 1234, 101, out_buf, sizeof(out_buf), &out_len) == IO_STATUS_IO_ERROR);
+
+    hdr.format_version = 1U;
+    hdr.algorithm_id = 99U;
+    hdr.header_crc = test_crc32((const uint8_t *)&hdr, offsetof(encrypted_config_header_t, header_crc));
+    memset(sector, 0, sizeof(sector));
+    memcpy(sector, &hdr, sizeof(hdr));
+    test_write_raw_sector(42, 1, sector);
+    assert(config_store_read(42, 1234, 101, out_buf, sizeof(out_buf), &out_len) == IO_STATUS_IO_ERROR);
+
+    /* Selector/slot generation mismatch */
+    hdr.algorithm_id = 1U;
+    hdr.generation = 77ULL;
+    hdr.header_crc = test_crc32((const uint8_t *)&hdr, offsetof(encrypted_config_header_t, header_crc));
+    memset(sector, 0, sizeof(sector));
+    memcpy(sector, &hdr, sizeof(hdr));
+    test_write_raw_sector(42, 1, sector);
+    assert(config_store_read(42, 1234, 101, out_buf, sizeof(out_buf), &out_len) == IO_STATUS_IO_ERROR);
+
+    /* Corrupt selector active_slot > 1 with valid CRC */
+    sel.active_slot = 5U;
+    sel.crc = test_crc32((const uint8_t *)&sel, offsetof(config_selector_t, crc));
+    memset(sector, 0, sizeof(sector));
+    memcpy(sector, &sel, sizeof(sel));
+    test_write_raw_sector(42, 0, sector);
+    assert(config_store_read(42, 1234, 101, out_buf, sizeof(out_buf), &out_len) == IO_STATUS_IO_ERROR);
+
+    memblk_deinit();
+    printf("  -> PASS\n");
+}
+
+// 22. test_event_log_corrupt_superblock_bounded
+static void test_event_log_corrupt_superblock_bounded(void) {
+    printf("test_event_log_corrupt_superblock_bounded...\n");
+    memblk_init();
+
+    assert(event_log_init(42) == IO_STATUS_OK);
+    assert(event_log_append(42, 1, NULL, 4) == IO_STATUS_INVALID_ARGUMENT);
+
+    uint8_t sector[512];
+    uint64_t last_seq = 0;
+
+    const uint32_t bad_max_sectors[] = { 0U, 1001U, 0xFFFFFFFFU };
+    for (size_t i = 0; i < sizeof(bad_max_sectors) / sizeof(bad_max_sectors[0]); ++i) {
+        persistent_event_super_t sb = {
+            .magic = EVENT_SUPER_MAGIC,
+            .format_version = 1U,
+            .max_sectors = bad_max_sectors[i],
+            .reserved = 0U
+        };
+        sb.crc = test_crc32((const uint8_t *)&sb, offsetof(persistent_event_super_t, crc));
+        memset(sector, 0, sizeof(sector));
+        memcpy(sector, &sb, sizeof(sb));
+        test_write_raw_sector(42, 0, sector);
+        assert(event_log_recover(42, &last_seq) == IO_STATUS_IO_ERROR);
+    }
+
+    memblk_deinit();
+    printf("  -> PASS\n");
+}
+
+// 23. test_config_power_loss_preserves_old_data
+static void test_config_power_loss_preserves_old_data(void) {
+    printf("test_config_power_loss_preserves_old_data...\n");
+    test_keystore_clear();
+    memblk_init();
+    memblk_attach_backing(43, true);
+
+    keystore_key_cap_t cap = { .cap_handle = 1234, .allowed_op = 3, .key_id = 999 };
+    test_keystore_register_cap(&cap);
+
+    uint8_t uuid[16] = {9, 8, 7};
+    assert(config_store_init(43, uuid) == IO_STATUS_OK);
+    assert(config_store_write(43, 1234, 101, "StableV1", 8) == IO_STATUS_OK);
+
+    /* Inject I/O fault during next write, then clear and power-cycle */
+    memblk_test_set_fault(43, IO_STATUS_IO_ERROR);
+    assert(config_store_write(43, 1234, 101, "BrokenV2", 8) != IO_STATUS_OK);
+    memblk_test_set_fault(43, IO_STATUS_OK);
+    memblk_power_cycle(43);
+
+    char out_buf[64];
+    uint32_t out_len = 0;
+    assert(config_store_read(43, 1234, 101, out_buf, sizeof(out_buf), &out_len) == IO_STATUS_OK);
+    assert(out_len == 8);
+    assert(memcmp(out_buf, "StableV1", 8) == 0);
+
+    memblk_attach_backing(43, false);
+    memblk_deinit();
+    printf("  -> PASS\n");
+}
+
 int main(void) {
     printf("Starting Storage Integrity E5-S1 Contract Test Suite...\n");
+
+    drbg_set_entropy_source(test_drbg_entropy, NULL);
+    drbg_init();
 
     test_block_legacy_contract_removed();
     test_storage_health_counters();
@@ -667,7 +891,11 @@ int main(void) {
     test_rollback_old_snapshot_rejected();
     test_rollback_anchor_unavailable();
     test_storage_fault_injection_matrix();
+    test_config_damaged_lengths_rejected();
+    test_event_log_corrupt_superblock_bounded();
+    test_config_power_loss_preserves_old_data();
 
-    printf("\nAll 20 E5-S1 Storage Integrity Contract Tests PASSED successfully!\n");
+    drbg_set_entropy_source(NULL, NULL);
+    printf("\nAll 23 E5-S1 Storage Integrity Contract Tests PASSED successfully!\n");
     return 0;
 }
