@@ -6,8 +6,8 @@
 // Expose internal reset for tests
 void power_mode_reset(void);
 
-static bharat_status_t my_prepare_ok(power_mode_state_t t) { return BHARAT_STATUS_OK; }
-static bharat_status_t my_prepare_reject(power_mode_state_t t) { return BHARAT_STATUS_ERR_INTERNAL; }
+static bharat_status_t my_prepare_ok(power_mode_state_t t) { (void)t; return BHARAT_STATUS_OK; }
+static bharat_status_t my_prepare_reject(power_mode_state_t t) { (void)t; return BHARAT_STATUS_ERR_INTERNAL; }
 
 void test_callbacks_ok() {
     power_mode_reset();
