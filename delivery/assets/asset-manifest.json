@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "licences": {
+    "CC-BY-4.0": {
+      "url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Bharat-OS by Divyang Panchasara"
+    }
+  },
+  "tier_max_bytes": {
+    "1": 32768,
+    "2": 196608,
+    "3": 196608
+  },
+  "assets": [
+    {
+      "id": "logo_mono",
+      "source": "branding/logos/bharat-mono.svg",
+      "sha256": "2bce5b9104d3cffedb9f2d72731e03d36accde234e8e8976c0e8063d36df67e4",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 16, "height": 16, "max_bytes": 32},
+        {"tier": 1, "format": "mono1", "width": 32, "height": 32, "max_bytes": 128}
+      ]
+    },
+    {
+      "id": "logo_small",
+      "source": "branding/logos/bharat-small.svg",
+      "sha256": "3d22c6481e5ac8c87ae9df9f1c0d5618e61662f1aaecd382ef0b19d57d3c1bad",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "rgb565", "width": 16, "height": 16, "max_bytes": 512, "background": "background", "recolor": {"#2D3A4A": "#D7DEE8"}},
+        {"tier": 1, "format": "rgb565", "width": 32, "height": 32, "max_bytes": 2048, "background": "background", "recolor": {"#2D3A4A": "#D7DEE8"}},
+        {"tier": 2, "format": "lvgl", "width": 16, "height": 16, "max_bytes": 1024, "recolor": {"#2D3A4A": "#D7DEE8"}},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#2D3A4A": "#D7DEE8"}}
+      ]
+    },
+    {
+      "id": "logo_compact",
+      "source": "branding/logos/bharat-compact.svg",
+      "sha256": "220135c09c76ec3b6aec4bd6392fe0a75f6d07a12bbbe64b35870ce17053bf52",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "rgb565", "width": 64, "height": 64, "max_bytes": 8192, "background": "background", "recolor": {"#2D3A4A": "#D7DEE8"}},
+        {"tier": 1, "format": "xrgb8888", "width": 64, "height": 64, "max_bytes": 16384, "background": "background", "recolor": {"#2D3A4A": "#D7DEE8"}},
+        {"tier": 2, "format": "lvgl", "width": 64, "height": 64, "max_bytes": 16384, "recolor": {"#2D3A4A": "#D7DEE8"}}
+      ]
+    },
+    {
+      "id": "logo_full",
+      "source": "branding/logos/bharat-full.svg",
+      "sha256": "35efcf0c065ceedf8f94d0c4b1c5a48d9334bbf32d358b6c2f3549179799bedd",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 2, "format": "lvgl", "width": 160, "height": 160, "max_bytes": 102400, "recolor": {"#2D3A4A": "#D7DEE8"}}
+      ]
+    }
+  ]
+}
