@@ -352,7 +352,7 @@ void memblk_power_cycle(uint32_t device_id) {
             inst->channels[c].comp_tail = 0U;
             inst->channels[c].comp_count = 0U;
             for (uint32_t q = 0; q < MEMBLK_QUEUE_DEPTH; ++q) {
-                inst->channels[q].queue[q].active = false;
+                inst->channels[c].queue[q].active = false;
             }
         }
         // Restore storage from persistent backing to simulate loss of volatile controller cache!
