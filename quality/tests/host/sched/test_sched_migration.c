@@ -242,6 +242,69 @@ static void test_moves_do_not_wait_for_ticks(void) {
   }
 }
 
+static void ring(uint32_t cpu) {
+  g_cpu = cpu;
+  sched_note_irq_origin(false);
+  sched_handle_ipi(HAL_IPI_RESCHEDULE);
+}
+
+/* An interrupt from another CPU ends a turn only if somebody else may have to run. */
+static void test_interrupts_without_work_keep_the_turn(void) {
+  reset();
+  sched_rq_t *rq = rq_of(0U);
+  bh_thread_t *t = ready_thread();
+  bh_thread_t *other = ready_thread();
+  sched_reschedule();
+  bh_thread_t *running = rq->current_thread;
+  bh_thread_t *waiting = running == t ? other : t;
+  assert(running == t || running == other);
+  for (uint32_t i = 0; i < 10U; ++i) {
+    ring(0U);
+    assert(rq->current_thread == running && waiting->state == THREAD_STATE_READY);
+  }
+
+  /* A tick that came while the thread was in the kernel may have ended its slice */
+  rq->deferred_ticks = 1U;
+  ring(0U);
+  assert(rq->current_thread == waiting && running->state == THREAD_STATE_READY);
+
+  /* One that sleeps, and that another CPU wakes, runs at once */
+  sched_sleep(1000000U);
+  assert(rq->current_thread == running && waiting->state == THREAD_STATE_SLEEPING);
+  ring(0U);
+  assert(rq->current_thread == running);
+  g_cpu = 1U;
+  assert(sched_wake_tid(waiting->thread_id) == 0);
+  assert(waiting->state == THREAD_STATE_SLEEPING);
+  ring(0U);
+  assert(rq->current_thread == waiting);
+  ring(0U);
+  assert(rq->current_thread == waiting); /* and is not interrupted by the next one */
+
+  /* One woken on this CPU gets its turn at the next interrupt */
+  sched_sleep(1000000U);
+  assert(rq->current_thread == running && sched_wake_tid(waiting->thread_id) == 0);
+  ring(0U);
+  assert(rq->current_thread == waiting);
+
+  /* The slice still ends */
+  run_all(100U);
+  assert(running->context_switch_count > 0U && waiting->context_switch_count > 0U);
+  uint64_t switches = rq->context_switches;
+  run_all(100U);
+  assert(rq->context_switches > switches);
+
+  /* One that has to move away leaves */
+  g_cpu = 0U;
+  running = rq->current_thread;
+  g_cpu = 1U;
+  assert(sched_set_affinity(running->thread_id, 1U << 1U) == 0);
+  ring(0U);
+  assert(rq->current_thread != running);
+  run_all(10U);
+  assert_settled_on(running, 1U);
+}
+
 static void test_refused_move(void) {
   reset();
   bh_thread_t *t = ready_thread();
@@ -914,6 +977,7 @@ int main(void) {
   test_terminate_kernel_work_away_from_home();
   test_moves_between_all_cpus();
   test_moves_do_not_wait_for_ticks();
+  test_interrupts_without_work_keep_the_turn();
   test_refused_move();
   test_command_pool_runs_dry();
   test_slow_target();

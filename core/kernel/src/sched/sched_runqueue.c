@@ -124,6 +124,7 @@ int sched_enqueue(bh_thread_t *thread, uint32_t core_id) {
   }
 
   entity->is_on_runqueue = 1U;
+  rq->ready_added = true;
   rq->runnable_count++;
 
   sched_validate_rq(rq);

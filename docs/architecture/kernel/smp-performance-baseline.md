@@ -95,7 +95,7 @@ The first two now cost the same as at home. The third row did not change in the 
 
 ## Under Load
 
-What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured after all changes above. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
+What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section). In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
 
 | Operation (`kernel.load.*`) | CPUs doing it | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
 |---|---:|---:|---:|---:|---:|---:|
@@ -129,7 +129,7 @@ What an operation costs when other CPUs do the same, or when a program computes 
 | The same, and a program computes on the home CPU | 643 | 1,079 | 1,151 |
 | The same, and a program computes on the CPU it is away on | 726 | 1,024 | 1,138 |
 
-**A message waits about 10 ms, one time slice, if a program computes on the same CPU.** Every interrupt from another CPU looks for the next thread (`sched_handle_ipi()`), and that ends the turn of the running one even if no thread became ready. The answers to remote commands arrive as such interrupts. So a service or client that has just been woken loses its CPU to the computing program, which keeps it for its whole slice. A trace of the thread switches shows this on both CPUs. In a trial, the interrupted thread kept its turn unless a thread had become ready. On x86_64 that brought the round trip from 12,214 to 2,692 µs with the service's CPU busy, and from 11,015 to 1,417 µs with the client's CPU busy.
+**A message waits about 10 ms, one time slice, if a program computes on the same CPU.** Every interrupt from another CPU looked for the next thread, and that ended the turn of the running one even if no thread had become ready. Requests and answers between CPUs arrive as such interrupts. So a service or client that had just been woken lost its CPU to the computing program, which kept it for its whole slice. A trace of the thread switches shows this on both CPUs. This is fixed, see below.
 
 **Small allocations get 4 to 9 times slower with four CPUs.** `kmalloc()` and `kfree()` take one lock for all CPUs (`g_slab_lock`). Nothing changes if the other CPUs only compute, and pages, which have a cache for each CPU, hardly get slower. That the lock is the cause follows from this and from the code. No trial has removed it.
 
@@ -140,6 +140,16 @@ What an operation costs when other CPUs do the same, or when a program computes 
 Two results say more about QEMU than about the kernel. A capability lookup costs up to 3 times more on CPUs 1 to 3 than on CPU 0, also when only one CPU looks up, so it is not contention, and the table above leaves it out. The reason is not known. On ARM64 the hardware flushes the TLBs of all CPUs, and the emulated flush took between 1 and 26 µs from boot to boot.
 
 The kernel cases do not run beside a kernel thread that computes without yielding. Kernel threads are not preempted, so such a CPU would answer nobody and count as silent.
+
+**The running thread now keeps its turn** (`sched_keeps_turn()`), unless a thread became ready, a command from another CPU was carried out, a tick was made up for, or the thread has to move. Both versions were measured in the same hour. The host was somewhat faster for the second, so smaller differences in other rows do not count.
+
+| IPC round trip, one client | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| Nothing else runs | 940 to 949 | 1,669 to 1,205 | 2,604 to 2,028 |
+| A program computes on the service's CPU | 12,046 to 1,720 | 14,119 to 2,332 | 14,035 to 2,942 |
+| A program computes on the client's CPU | 11,010 to 1,587 | 13,212 to 1,820 | 14,430 to 2,716 |
+
+With several computing programs on one CPU, a woken thread still queues behind those that already wait. That is not measured.
 
 ## What Is Expensive, and Why
 
@@ -161,9 +171,9 @@ The trials are not part of the kernel. They ran one or two boots each, one chang
 |---|---|---|
 | Revoke of a capability that never left the CPU | **Local fast path**: walk only the entries below it. | Done |
 | Steps of a thread move | Keep the protocol and send an interrupt with the answer | Done |
-| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 3 |
-| Interrupt from another CPU | Let the running thread keep its turn unless a thread became ready. Every wake must still be noticed. | 1 |
-| Small allocations | **Local fast path**: a cache for each CPU, as pages have | 2 |
+| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 2 |
+| Interrupt from another CPU | Let the running thread keep its turn unless somebody else may have to run | Done |
+| Small allocations | **Local fast path**: a cache for each CPU, as pages have | 1 |
 | System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU | Done |
 | System calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |
 | Share, fetch and TLB flush between CPUs | Keep owner-directed messages | None |
