@@ -72,9 +72,15 @@ static void drag(int32_t from_x, int32_t from_y, int32_t to_x, int32_t to_y) {
 }
 
 static event_t g_events[256];
+static bool g_list_changed; /* the desktop was told, see check_desktop_front() */
 static uint32_t take(uint32_t slot) {
-    uint32_t count = 0, taken;
-    while ((taken = bh_windows_take(slot, g_events + count, 3U)) != 0U) count += taken;
+    uint32_t count = 0;
+    while (bh_windows_take(slot, g_events + count, 1U) != 0U) {
+        if (g_events[count].type == BH_WINDOW_EVENT && g_events[count].code == BH_WINDOW_EVENT_LIST_CHANGED)
+            g_list_changed = true;
+        else
+            ++count;
+    }
     return count;
 }
 static bool is(uint32_t index, uint16_t type, uint16_t code, int32_t value) {
@@ -606,6 +612,136 @@ static void check_keys(void) {
     }
 }
 
+/* The panel at the bottom and the menu are above all windows */
+static void check_desktop_front(void) {
+    enum { PANEL = 40 };
+    start();
+    const uint32_t desktop = open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    drag(bh_windows_place(a).left + 5, bh_windows_place(a).top - 10, 100, HEIGHT - 5);
+    bh_rect_t place = bh_windows_place(a);
+    assert(at(place.left + 5, HEIGHT - 20) != DESKTOP_COLOR && has_focus(a));
+
+    /* The window goes up, so that its title stays in reach */
+    bh_windows_set_front(PANEL, &(bh_rect_t){0});
+    place = bh_windows_place(a);
+    assert(place.top == HEIGHT - PANEL && at(place.left + 5, HEIGHT - PANEL) == DESKTOP_COLOR);
+    assert(at(place.left + 5, HEIGHT - PANEL - 5) != DESKTOP_COLOR);
+    drag(place.left + 5, place.top - 10, 105, 100);
+    place = bh_windows_place(a);
+    assert(at(place.left, place.top) == A_COLOR);
+    bh_windows_update(a, &(bh_rect_t){0, 0, 120, 100});
+    assert(at(place.left, place.top) == A_COLOR);
+
+    /* A click there is for the desktop, and the window keeps the keys */
+    (void)take(a);
+    (void)take(desktop);
+    click(20, HEIGHT - 10);
+    assert(take(desktop) == 4U && has_focus(a) && take(a) == 0U);
+    touch(0U, 20, HEIGHT - 10);
+    lift(0U);
+    assert(take(desktop) == 4U && has_focus(a));
+    const bh_rect_t menu = {place.left - 10, place.top + 10, place.left + 50, HEIGHT - PANEL};
+    bh_windows_set_front(PANEL, &menu);
+    assert(at(menu.left, menu.top) == DESKTOP_COLOR && at(menu.right - 1, menu.top) == DESKTOP_COLOR &&
+           at(menu.right, menu.top) == A_COLOR && at(menu.right - 1, menu.top - 1) == A_COLOR);
+    click(menu.right - 1, menu.top);
+    assert(take(desktop) == 4U && has_focus(a));
+    click(menu.right, menu.top);
+    assert(take(desktop) == 0U && take(a) == 4U);
+    bh_windows_set_front(PANEL, &(bh_rect_t){0});
+    assert(at(menu.right - 1, menu.top) == A_COLOR);
+
+    /* The Super key alone asks for the menu, and a shortcut does not */
+    key(BH_KEY_LEFT_SUPER, 1);
+    press_and_lift(BH_KEY_K);
+    key(BH_KEY_LEFT_SUPER, 0);
+    key(BH_KEY_LEFT_SUPER, 1);
+    press_and_lift(BH_KEY_K);
+    key(BH_KEY_LEFT_SUPER, 0);
+    assert(take(desktop) == 0U && bh_windows_keyboard_top() == HEIGHT);
+    press_and_lift(BH_KEY_LEFT_SUPER);
+    press_and_lift(BH_KEY_LEFT_SUPER);
+    assert(take(desktop) == 1U && is(0U, BH_WINDOW_EVENT, BH_WINDOW_EVENT_MENU, 0));
+    bh_windows_remove(desktop);
+    assert(at(0, HEIGHT - 1) != DESKTOP_COLOR);
+}
+
+static bool list_changed(uint32_t desktop) {
+    g_list_changed = false;
+    (void)take(desktop);
+    return g_list_changed;
+}
+
+static void check_minimizing(void) {
+    start();
+    const uint32_t desktop = open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    assert(list_changed(desktop) && !list_changed(desktop));
+    const uint32_t b = open(120U, 100U, B_COLOR, "B");
+    assert(list_changed(desktop) && bh_windows_state(b) == BH_WINDOW_STATE_FOCUSED);
+    const bh_rect_t place = bh_windows_place(b);
+    /* Without a panel it would be lost, so there is no button */
+    click(place.right - 40, place.top - 10);
+    assert(bh_windows_state(b) == BH_WINDOW_STATE_FOCUSED);
+    bh_windows_set_front(20, &(bh_rect_t){0});
+    (void)take(b);
+
+    key(KEY_A, 1);
+    click(place.right - 40, place.top - 10);
+    assert(bh_windows_state(b) == BH_WINDOW_STATE_MINIMIZED && has_focus(a) && list_changed(desktop));
+    assert(at(place.right - 1, place.bottom - 1) == DESKTOP_COLOR && bh_windows_is_visible(b));
+    assert(take(b) == 2U && is(1U, BH_INPUT_EVENT_KEY, KEY_A, 0));
+    /* It can go on drawing, and nobody sees it */
+    bh_windows_update(b, &(bh_rect_t){0, 0, 120, 100});
+    assert(at(place.right - 1, place.bottom - 1) == DESKTOP_COLOR);
+    /* Only a click that ends on the button counts */
+    const bh_rect_t first = bh_windows_place(a);
+    move(first.right - 40, first.top - 10);
+    key(LEFT, 1);
+    move(first.right - 80, first.top - 10);
+    key(LEFT, 0);
+    assert(bh_windows_state(a) == BH_WINDOW_STATE_FOCUSED);
+
+    bh_windows_minimize(a);
+    bh_windows_minimize(a);
+    assert(has_focus(desktop));
+    bh_windows_activate(b);
+    assert(has_focus(b) && at(place.right - 1, place.bottom - 1) == B_COLOR && list_changed(desktop));
+    bh_windows_activate(a);
+    assert(has_focus(a) && at(first.right - 1, first.bottom - 1) == A_COLOR);
+    bh_windows_activate(b);
+    assert(at(first.right - 1, first.bottom - 1) == B_COLOR);
+    bh_windows_activate(desktop);
+    assert(has_focus(desktop) && at(first.right - 1, first.bottom - 1) == B_COLOR);
+    bh_windows_minimize(desktop);
+    assert(at(0, 0) == DESKTOP_COLOR);
+
+    bh_windows_close(b, 0U);
+    assert(bh_windows_state(b) == BH_WINDOW_STATE_CLOSING && list_changed(desktop));
+    bh_windows_minimize(b);
+    bh_windows_remove(b);
+    assert(list_changed(desktop) && at(first.right - 1, first.bottom - 1) == A_COLOR);
+}
+
+static void check_themes(void) {
+    start();
+    const uint32_t desktop = open(WIDTH, HEIGHT, DESKTOP_COLOR, NULL);
+    const uint32_t a = open(120U, 100U, A_COLOR, "A");
+    const bh_rect_t place = bh_windows_place(a);
+    const uint32_t dark = at(place.left + 60, place.top - 20);
+    assert(take(a) == 0U);
+    bh_windows_set_theme(BH_WINDOW_THEME_LIGHT);
+    assert(at(place.left + 60, place.top - 20) != dark);
+    assert(take(a) == 1U && is(0U, BH_WINDOW_EVENT, BH_WINDOW_EVENT_THEME, BH_WINDOW_THEME_LIGHT));
+    assert(take(desktop) == 1U);
+    const uint32_t b = open(80U, 80U, B_COLOR, "B"); /* it learns it too */
+    assert(take(b) == 1U && is(0U, BH_WINDOW_EVENT, BH_WINDOW_EVENT_THEME, BH_WINDOW_THEME_LIGHT));
+    start();
+    const uint32_t c = open(80U, 80U, B_COLOR, "C");
+    assert(take(c) == 0U && bh_colors()->text == 0xFFFFFFU);
+}
+
 int main(void) {
     check_order_and_drawing();
     check_focus();
@@ -618,6 +754,9 @@ int main(void) {
     check_shortcuts();
     check_keyboard();
     check_keys();
+    check_desktop_front();
+    check_minimizing();
+    check_themes();
     puts("Window tests passed");
     return 0;
 }

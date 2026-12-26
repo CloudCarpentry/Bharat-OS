@@ -237,6 +237,69 @@ static uint32_t set_text_input(const bh_broker_request_t *request, uint32_t slot
     return BH_DISPLAY_RESULT_OK;
 }
 
+/* ---- for the desktop only ---- */
+
+static uint32_t query_window(const bh_broker_request_t *request, bh_broker_answer_t *answer) {
+    const uint32_t place = request->query_window.place;
+    if (place >= BH_WINDOWS_MAX || request->query_window.reserved != 0U)
+        return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    if (g_broker.windows[place].handle == BH_GUI_HANDLE_INVALID || g_broker.windows[place].desktop ||
+        !bh_windows_is_visible(place)) return BH_DISPLAY_RESULT_NOT_FOUND;
+    bharat_display_broker_v2_QueryWindowResp_t *window = &answer->response.query_window;
+    window->state = bh_windows_state(place);
+    window->target = g_broker.windows[place].handle;
+    (void)add_text(window->title, bh_windows_title(place));
+    return BH_DISPLAY_RESULT_OK;
+}
+
+static uint32_t control_window(const bh_broker_request_t *request) {
+    const bharat_display_broker_v2_ControlWindowReq_t *control = &request->control;
+    if (control->reserved != 0U || control->target == BH_GUI_HANDLE_INVALID)
+        return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    uint32_t slot = 0;
+    while (slot < BH_WINDOWS_MAX && g_broker.windows[slot].handle != control->target) ++slot;
+    if (slot == BH_WINDOWS_MAX) return BH_DISPLAY_RESULT_NOT_FOUND; /* it has just closed */
+    switch (control->action) {
+    case BH_WINDOW_ACTION_ACTIVATE: bh_windows_activate(slot); break;
+    case BH_WINDOW_ACTION_MINIMIZE: bh_windows_minimize(slot); break;
+    case BH_WINDOW_ACTION_CLOSE: bh_windows_close(slot, bh_broker_now_ns()); break;
+    default: return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    }
+    return BH_DISPLAY_RESULT_OK;
+}
+
+static uint32_t set_desktop_front(const bh_broker_request_t *request) {
+    const bharat_display_broker_v2_SetDesktopFrontReq_t *front = &request->front;
+    const uint32_t width = g_broker.mode.width, height = g_broker.mode.height;
+    /* Some room for the windows must stay */
+    if (front->reserved != 0U || front->panel_height > height / 4U || front->menu_x > width ||
+        front->menu_y > height || front->menu_width > width - front->menu_x ||
+        front->menu_height > height - front->menu_y) return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    const bh_rect_t menu = {(int32_t)front->menu_x, (int32_t)front->menu_y,
+                            (int32_t)(front->menu_x + front->menu_width),
+                            (int32_t)(front->menu_y + front->menu_height)};
+    bh_windows_set_front((int32_t)front->panel_height, &menu);
+    return BH_DISPLAY_RESULT_OK;
+}
+
+static uint32_t set_theme(const bh_broker_request_t *request) {
+    if (request->theme.theme >= BH_WINDOW_THEME_COUNT || request->theme.reserved != 0U)
+        return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    bh_windows_set_theme(request->theme.theme);
+    return BH_DISPLAY_RESULT_OK;
+}
+
+static uint32_t serve_desktop(uint32_t opcode, const bh_broker_request_t *request, uint32_t slot,
+                              bh_broker_answer_t *answer) {
+    if (!g_broker.windows[slot].desktop) return BH_DISPLAY_RESULT_PERMISSION_DENIED;
+    switch (opcode) {
+    case BH_DISPLAY_BROKER_V2_OP_QUERY_WINDOW: return query_window(request, answer);
+    case BH_DISPLAY_BROKER_V2_OP_CONTROL_WINDOW: return control_window(request);
+    case BH_DISPLAY_BROKER_V2_OP_SET_DESKTOP_FRONT: return set_desktop_front(request);
+    default: return set_theme(request);
+    }
+}
+
 static uint32_t serve_window(uint32_t opcode, const bh_broker_request_t *request, uint64_t client,
                              bh_broker_answer_t *answer) {
     /* The window is the first field of each of these requests */
@@ -247,7 +310,10 @@ static uint32_t serve_window(uint32_t opcode, const bh_broker_request_t *request
     case BH_DISPLAY_BROKER_V2_OP_PRESENT_REGION: return present_region(request, (uint32_t)slot);
     case BH_DISPLAY_BROKER_V2_OP_NEXT_WINDOW_EVENTS: return next_events(request, (uint32_t)slot, answer);
     case BH_DISPLAY_BROKER_V2_OP_SET_TEXT_INPUT: return set_text_input(request, (uint32_t)slot);
-    default: remove_window((uint32_t)slot); return BH_DISPLAY_RESULT_OK;
+    case BH_DISPLAY_BROKER_V2_OP_DESTROY_WINDOW:
+        remove_window((uint32_t)slot);
+        return BH_DISPLAY_RESULT_OK;
+    default: return serve_desktop(opcode, request, (uint32_t)slot, answer);
     }
 }
 
@@ -267,6 +333,10 @@ static bool sizes_of(uint32_t opcode, uint32_t *request, uint32_t *response) {
     case BH_DISPLAY_BROKER_V2_OP_DESTROY_WINDOW: SIZES(DestroyWindow);
     case BH_DISPLAY_BROKER_V2_OP_NEXT_WINDOW_EVENTS: SIZES(NextWindowEvents);
     case BH_DISPLAY_BROKER_V2_OP_SET_TEXT_INPUT: SIZES(SetTextInput);
+    case BH_DISPLAY_BROKER_V2_OP_QUERY_WINDOW: SIZES(QueryWindow);
+    case BH_DISPLAY_BROKER_V2_OP_CONTROL_WINDOW: SIZES(ControlWindow);
+    case BH_DISPLAY_BROKER_V2_OP_SET_DESKTOP_FRONT: SIZES(SetDesktopFront);
+    case BH_DISPLAY_BROKER_V2_OP_SET_THEME: SIZES(SetTheme);
     default: return false;
     }
 #undef SIZES

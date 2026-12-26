@@ -2,7 +2,6 @@
 
 #include <bharat/input/us_keyboard.h>
 #include "keyboard.h"
-#include "bharat/ui/theme_tokens.h" /* generated from delivery/assets/themes */
 
 #define MAX_SCREEN_WIDTH 16384U
 #define NOBODY (-1)
@@ -10,6 +9,7 @@
 #define THINGS_DOWN 20U
 #define TITLE_LENGTH 32U
 #define CLOSE_WIDTH 32  /* of the close button, at the right end of the title */
+#define MINIMIZE_WIDTH 28 /* of the button left of it, while there is a panel */
 #define REACHABLE 48    /* so much of a title always stays on the screen */
 #define ARROW_WIDTH 12
 #define ARROW_HEIGHT 18
@@ -22,6 +22,7 @@ typedef struct {
 
 typedef struct {
     bool used, visible, desktop;
+    bool minimized; /* visible, but not in g.order */
     bool wants_text; /* the program said that keys would write something */
     int32_t x, y; /* of the content on the screen */
     int32_t width, height;
@@ -33,10 +34,11 @@ typedef struct {
     uint32_t down_count;
     bool close_asked, close_told;
     uint64_t close_deadline_ns;
+    bool theme_new, list_new, menu_asked; /* events that the program has not got yet */
 } window_t;
 
 /* The part of a window where a press began */
-typedef enum { DRAG_NOTHING, DRAG_CONTENT, DRAG_TITLE, DRAG_CLOSE } drag_t;
+typedef enum { DRAG_NOTHING, DRAG_CONTENT, DRAG_TITLE, DRAG_CLOSE, DRAG_MINIMIZE } drag_t;
 
 /* A press comes from a finger, whose number this is, or from the mouse */
 #define MOUSE BH_INPUT_TOUCH_FINGERS
@@ -74,9 +76,34 @@ static struct {
     int32_t keyboard_keys[SOURCES]; /* the key that is held, or BH_KEYBOARD_NO_KEY */
     int32_t lifted;                 /* slot of the window that made room for it, or NOBODY */
     int32_t lifted_to, lifted_from; /* its y */
+
+    /* The parts of the desktop that are above all windows */
+    int32_t panel_height;
+    bh_rect_t menu;
+    bool super_alone; /* no other key since Super went down */
+    uint32_t theme;
 } g;
 
+/* The desktop, or NOBODY */
+static int32_t desktop_slot(void) {
+    return g.order_count != 0U && g.windows[g.order[0]].desktop ? (int32_t)g.order[0] : NOBODY;
+}
+
+/* The windows are above this row */
+static int32_t panel_top(void) { return g.height - g.panel_height; }
+
+static bool is_on_front(int32_t x, int32_t y) {
+    return desktop_slot() != NOBODY &&
+           (y >= panel_top() || (x >= g.menu.left && x < g.menu.right && y >= g.menu.top && y < g.menu.bottom));
+}
+
 /* ---- drawing ---- */
+
+static uint32_t edge_color(bool focused) {
+    const bh_colors_t *c = bh_colors();
+    /* Where a window has the colour of what is behind it, only the edge shows where it ends */
+    return bh_paint_mix(c->surface, c->text_dim, c->surface == c->background ? 15U : focused ? 9U : 4U);
+}
 
 static bh_rect_t frame_of(const window_t *w) {
     bh_rect_t frame = {w->x, w->y, w->x + w->width, w->y + w->height};
@@ -95,18 +122,21 @@ static void draw_title(uint32_t *line, const bh_rect_t *clip, const window_t *w,
     static const uint8_t cut[] = {5U, 3U, 2U, 1U, 1U};
     const bh_rect_t frame = frame_of(w);
     const int32_t inset = row < (int32_t)sizeof(cut) ? cut[row] : 0;
-    const uint32_t text = focused ? BH_THEME_COLOR_TEXT : BH_THEME_COLOR_TEXT_DIM;
-    const uint32_t edge = bh_paint_mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM, focused ? 9U : 4U);
+    const uint32_t text = focused ? bh_colors()->text : bh_colors()->text_dim;
+    const uint32_t edge = edge_color(focused);
     const uint32_t bar = row >= BH_WINDOW_TITLE_HEIGHT - 2
-                             ? (focused ? BH_THEME_COLOR_PRIMARY : BH_THEME_COLOR_SURFACE)
-                             : bh_paint_mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM, focused ? 3U : 0U);
+                             ? (focused ? bh_colors()->primary : bh_colors()->surface)
+                             : bh_paint_mix(bh_colors()->surface, bh_colors()->text_dim, focused ? 3U : 0U);
     bh_paint_fill(line, clip, frame.left + inset, frame.right - inset, row == 0 ? edge : bar);
     bh_paint_fill(line, clip, frame.left + inset, frame.left + inset + BH_WINDOW_BORDER, edge);
     bh_paint_fill(line, clip, frame.right - inset - BH_WINDOW_BORDER, frame.right - inset, edge);
 
     const int32_t close = frame.right - CLOSE_WIDTH;
-    bh_paint_text(line, clip, frame.left + 11, close, row - (BH_WINDOW_TITLE_HEIGHT - bh_paint_text_height()) / 2,
+    const int32_t minimize = close - (g.panel_height != 0 ? MINIMIZE_WIDTH : 0);
+    bh_paint_text(line, clip, frame.left + 11, minimize, row - (BH_WINDOW_TITLE_HEIGHT - bh_paint_text_height()) / 2,
               w->title, text);
+    if (minimize != close && (row == BH_WINDOW_TITLE_HEIGHT / 2 || row == BH_WINDOW_TITLE_HEIGHT / 2 + 1))
+        bh_paint_fill(line, clip, minimize + (MINIMIZE_WIDTH - 10) / 2, minimize + (MINIMIZE_WIDTH + 10) / 2, text);
     /* The cross: two strokes of 10 x 10 pixels */
     const int32_t step = row - (BH_WINDOW_TITLE_HEIGHT - 10) / 2;
     if (step >= 0 && step < 10) {
@@ -128,12 +158,22 @@ static void draw_window(uint32_t *line, const bh_rect_t *clip, const window_t *w
         return;
     }
     if (!w->desktop)
-        bh_paint_fill(line, clip, frame.left, frame.right,
-             bh_paint_mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM, focused ? 9U : 4U));
+        bh_paint_fill(line, clip, frame.left, frame.right, edge_color(focused));
     if (y >= w->y + w->height) return;
     const uint32_t *from = w->content + (uint64_t)(uint32_t)(y - w->y) * (uint32_t)w->width;
     const int32_t end = bh_min(w->x + w->width, clip->right);
     for (int32_t x = bh_max(w->x, clip->left); x < end; ++x) line[x] = from[x - w->x];
+}
+
+/* The panel and the menu once more, above the windows */
+static void draw_front(uint32_t *line, const bh_rect_t *clip, int32_t y) {
+    const int32_t slot = desktop_slot();
+    if (slot == NOBODY) return;
+    const bool panel = y >= panel_top();
+    if (!panel && (y < g.menu.top || y >= g.menu.bottom)) return;
+    const bh_rect_t part = {panel ? clip->left : bh_max(clip->left, g.menu.left), clip->top,
+                            panel ? clip->right : bh_min(clip->right, g.menu.right), clip->bottom};
+    draw_window(line, &part, &g.windows[slot], y, false);
 }
 
 /* An arrow, as in every desktop: X is the outline and o the inside */
@@ -182,9 +222,10 @@ static void redraw(bh_rect_t part) {
     const bh_rect_t clip = {bh_max(part.left, 0), bh_max(part.top, 0),
                             bh_min(part.right, g.width), bh_min(part.bottom, g.height)};
     for (int32_t y = clip.top; clip.left < clip.right && y < clip.bottom; ++y) {
-        bh_paint_fill(line, &clip, clip.left, clip.right, BH_THEME_COLOR_BACKGROUND);
+        bh_paint_fill(line, &clip, clip.left, clip.right, bh_colors()->background);
         for (uint32_t i = lowest_visible(&clip, y); i < g.order_count; ++i)
             draw_window(line, &clip, &g.windows[g.order[i]], y, (int32_t)g.order[i] == g.focus);
+        draw_front(line, &clip, y);
         draw_keyboard(line, &clip, y);
         draw_pointer(line, &clip, y);
         volatile uint32_t *to = g.screen + (uint64_t)(uint32_t)y * g.step;
@@ -202,6 +243,11 @@ static bh_rect_t pointer_rect(void) {
 }
 
 /* ---- events for the programs ---- */
+
+static void tell_list_changed(void) {
+    const int32_t slot = desktop_slot();
+    if (slot != NOBODY) g.windows[slot].list_new = true;
+}
 
 /* Every key that is down keeps a place for its release, so a program that does not read its
  * events never finds a key stuck */
@@ -287,6 +333,19 @@ uint32_t bh_windows_take(uint32_t slot, event_t *out, uint32_t max) {
         out[taken++] = (event_t){.type = BH_WINDOW_EVENT, .code = BH_WINDOW_EVENT_CLOSE};
         w->close_told = true;
     }
+    if (w->theme_new && taken < max) {
+        out[taken++] = (event_t){.type = BH_WINDOW_EVENT, .code = BH_WINDOW_EVENT_THEME,
+                                 .value = (int32_t)g.theme};
+        w->theme_new = false;
+    }
+    if (w->list_new && taken < max) {
+        out[taken++] = (event_t){.type = BH_WINDOW_EVENT, .code = BH_WINDOW_EVENT_LIST_CHANGED};
+        w->list_new = false;
+    }
+    if (w->menu_asked && taken < max) {
+        out[taken++] = (event_t){.type = BH_WINDOW_EVENT, .code = BH_WINDOW_EVENT_MENU};
+        w->menu_asked = false;
+    }
     while (taken < max && w->count != 0U) {
         out[taken++] = w->events[w->first];
         w->first = (w->first + 1U) % QUEUE_LENGTH;
@@ -301,6 +360,7 @@ static void set_focus(int32_t slot) {
     if (g.focus == slot) return;
     const int32_t old = g.focus;
     g.focus = slot;
+    tell_list_changed();
     if (old != NOBODY) {
         window_t *w = &g.windows[old];
         while (w->down_count != 0U) release_held(w, w->down_count - 1U);
@@ -343,6 +403,7 @@ static void show(uint32_t slot) {
         const bool busy = g.pressed != NOBODY ||
                           (g.focus != NOBODY && g.windows[g.focus].down_count != 0U);
         if (!busy) set_focus((int32_t)slot);
+        tell_list_changed();
     }
     redraw_window((int32_t)slot);
 }
@@ -364,6 +425,7 @@ void bh_windows_init(uint32_t *screen, uint32_t width, uint32_t height, uint32_t
     for (uint32_t i = 0; i < SOURCES; ++i) g.keyboard_keys[i] = BH_KEYBOARD_NO_KEY;
     g.pointer_x = g.width / 2;
     g.pointer_y = g.height / 2;
+    bh_colors_set_theme(BH_WINDOW_THEME_DARK);
 }
 
 void bh_windows_add(uint32_t slot, const bh_window_shape_t *shape, uint32_t *content) {
@@ -374,6 +436,7 @@ void bh_windows_add(uint32_t slot, const bh_window_shape_t *shape, uint32_t *con
     w->width = (int32_t)shape->width;
     w->height = (int32_t)shape->height;
     w->content = content;
+    w->theme_new = g.theme != BH_WINDOW_THEME_DARK;
     for (uint32_t i = 0; i < TITLE_LENGTH - 1U && shape->title[i] != '\0'; ++i) {
         const uint8_t letter = (uint8_t)shape->title[i];
         w->title[i] = letter >= ' ' && letter <= '~' ? (char)letter : '?';
@@ -384,14 +447,14 @@ void bh_windows_add(uint32_t slot, const bh_window_shape_t *shape, uint32_t *con
     w->x = bh_max(BH_WINDOW_BORDER, bh_min(g.width * 7 / 20 + step * g.width / 8,
                                            g.width - w->width - BH_WINDOW_BORDER));
     w->y = bh_max(BH_WINDOW_TITLE_HEIGHT, bh_min(g.height / 6 + step * g.height / 6,
-                                                g.height - w->height - BH_WINDOW_BORDER));
+                                                panel_top() - w->height - BH_WINDOW_BORDER));
 }
 
 static void move_window(uint32_t slot, int32_t x, int32_t y) {
     window_t *w = &g.windows[slot];
     const bh_rect_t old = frame_of(w);
     w->x = bh_max(REACHABLE - w->width, bh_min(x, g.width - REACHABLE));
-    w->y = bh_max(BH_WINDOW_TITLE_HEIGHT, bh_min(y, g.height));
+    w->y = bh_max(BH_WINDOW_TITLE_HEIGHT, bh_min(y, panel_top()));
     const bh_rect_t new = frame_of(w);
     if (old.left == new.left && old.top == new.top) return;
     /* It moves in small steps, so both places are nearly the same */
@@ -502,6 +565,10 @@ void bh_windows_remove(uint32_t slot) {
     for (uint32_t i = 0; i < BH_INPUT_TOUCH_FINGERS; ++i)
         if (g.fingers[i].slot == (int32_t)slot) g.fingers[i].slot = NOBODY;
     if (g.lifted == (int32_t)slot) g.lifted = NOBODY;
+    if (w->desktop) {
+        g.panel_height = 0;
+        g.menu = (bh_rect_t){0};
+    }
     w->used = w->visible = false;
     w->content = NULL;
     if (g.focus == (int32_t)slot) {
@@ -509,6 +576,7 @@ void bh_windows_remove(uint32_t slot) {
         if (g.order_count != 0U) set_focus((int32_t)g.order[g.order_count - 1U]);
     }
     if (visible) redraw(frame);
+    tell_list_changed();
     update_keyboard();
 }
 
@@ -531,9 +599,75 @@ bh_rect_t bh_windows_place(uint32_t slot) {
 
 const char *bh_windows_title(uint32_t slot) { return g.windows[slot].title; }
 
+/* ---- what the desktop asks for ---- */
+
+uint32_t bh_windows_state(uint32_t slot) {
+    const window_t *w = &g.windows[slot];
+    return (g.focus == (int32_t)slot ? BH_WINDOW_STATE_FOCUSED : 0U) |
+           (w->minimized ? BH_WINDOW_STATE_MINIMIZED : 0U) |
+           (w->close_asked ? BH_WINDOW_STATE_CLOSING : 0U);
+}
+
+void bh_windows_minimize(uint32_t slot) {
+    window_t *w = &g.windows[slot];
+    if (!w->visible || w->desktop || w->minimized) return;
+    if (g.pressed == (int32_t)slot) {
+        g.pressed = NOBODY;
+        g.drag = DRAG_NOTHING;
+    }
+    w->minimized = true;
+    take_out_of_order(slot);
+    if (g.focus == (int32_t)slot)
+        set_focus(g.order_count != 0U ? (int32_t)g.order[g.order_count - 1U] : NOBODY);
+    redraw(frame_of(w));
+    tell_list_changed();
+    update_keyboard();
+}
+
+static void focus_and_raise(int32_t slot) {
+    set_focus(slot);
+    raise((uint32_t)slot);
+}
+
+void bh_windows_activate(uint32_t slot) {
+    window_t *w = &g.windows[slot];
+    if (!w->visible) return;
+    if (w->minimized) {
+        w->minimized = false;
+        g.order[g.order_count++] = slot;
+        redraw_window((int32_t)slot);
+    }
+    focus_and_raise((int32_t)slot);
+    update_keyboard();
+}
+
+void bh_windows_set_front(int32_t panel_height, const bh_rect_t *menu) {
+    const bool same_panel = g.panel_height == panel_height;
+    const bh_rect_t old_menu = g.menu;
+    g.panel_height = panel_height;
+    g.menu = *menu;
+    if (same_panel) {
+        redraw(old_menu);
+        redraw(g.menu);
+        return;
+    }
+    for (uint32_t i = 0; i < BH_WINDOWS_MAX; ++i)
+        if (g.windows[i].visible && !g.windows[i].desktop)
+            move_window(i, g.windows[i].x, g.windows[i].y);
+    redraw((bh_rect_t){0, 0, g.width, g.height}); /* the titles have another button now */
+}
+
+void bh_windows_set_theme(uint32_t theme) {
+    g.theme = theme;
+    bh_colors_set_theme(theme);
+    for (uint32_t i = 0; i < BH_WINDOWS_MAX; ++i) g.windows[i].theme_new = true;
+    redraw((bh_rect_t){0, 0, g.width, g.height});
+}
+
 /* ---- the user ---- */
 
 static int32_t window_at(int32_t x, int32_t y) {
+    if (is_on_front(x, y)) return desktop_slot();
     for (uint32_t i = g.order_count; i-- > 0U;) {
         const bh_rect_t frame = frame_of(&g.windows[g.order[i]]);
         if (x >= frame.left && x < frame.right && y >= frame.top && y < frame.bottom)
@@ -545,12 +679,9 @@ static int32_t window_at(int32_t x, int32_t y) {
 static drag_t part_at(const window_t *w, int32_t x, int32_t y) {
     if (x >= w->x && x < w->x + w->width && y >= w->y && y < w->y + w->height) return DRAG_CONTENT;
     if (y >= w->y) return DRAG_NOTHING; /* the border */
-    return x >= w->x + w->width + BH_WINDOW_BORDER - CLOSE_WIDTH ? DRAG_CLOSE : DRAG_TITLE;
-}
-
-static void focus_and_raise(int32_t slot) {
-    set_focus(slot);
-    raise((uint32_t)slot);
+    const int32_t close = w->x + w->width + BH_WINDOW_BORDER - CLOSE_WIDTH;
+    if (x >= close) return DRAG_CLOSE;
+    return g.panel_height != 0 && x >= close - MINIMIZE_WIDTH ? DRAG_MINIMIZE : DRAG_TITLE;
 }
 
 /* Something was pressed at x, y in a window. True if it was in the content, which is then for
@@ -558,7 +689,7 @@ static void focus_and_raise(int32_t slot) {
 static bool press_window(int32_t slot, uint32_t source, int32_t x, int32_t y) {
     const window_t *w = &g.windows[slot];
     const drag_t part = part_at(w, x, y);
-    focus_and_raise(slot);
+    if (!is_on_front(x, y)) focus_and_raise(slot);
     if (g.pressed == NOBODY && (source == MOUSE || part != DRAG_CONTENT)) {
         g.pressed = slot;
         g.pressed_by = source;
@@ -579,16 +710,20 @@ static void ask_to_close(int32_t slot, uint64_t now_ns) {
     if (w->desktop || w->close_asked) return;
     w->close_asked = true;
     w->close_deadline_ns = now_ns + BH_WINDOW_CLOSE_NS;
+    tell_list_changed();
 }
+
+void bh_windows_close(uint32_t slot, uint64_t now_ns) { ask_to_close((int32_t)slot, now_ns); }
 
 static void end_press(uint32_t source, int32_t x, int32_t y, uint64_t now_ns) {
     const int32_t slot = g.pressed;
     if (slot == NOBODY || g.pressed_by != source) return;
-    const bool close = g.drag == DRAG_CLOSE && window_at(x, y) == slot &&
-                       part_at(&g.windows[slot], x, y) == DRAG_CLOSE;
+    const drag_t drag = g.drag;
+    const bool inside = window_at(x, y) == slot && part_at(&g.windows[slot], x, y) == drag;
     g.pressed = NOBODY;
     g.drag = DRAG_NOTHING;
-    if (close) ask_to_close(slot, now_ns);
+    if (inside && drag == DRAG_CLOSE) ask_to_close(slot, now_ns);
+    if (inside && drag == DRAG_MINIMIZE) bh_windows_minimize((uint32_t)slot);
 }
 
 /* The window whose content is at x, y, or NOBODY */
@@ -645,7 +780,7 @@ static void take_other_button(uint16_t code, int32_t value) {
     }
     const int32_t slot = content_at(g.pointer_x, g.pointer_y);
     if (slot == NOBODY || value != 1) return;
-    focus_and_raise(slot);
+    if (!is_on_front(g.pointer_x, g.pointer_y)) focus_and_raise(slot);
     send_position(slot);
     send_press(slot, BH_INPUT_EVENT_KEY, code, 1);
 }
@@ -668,7 +803,7 @@ static void put_finger_down(uint32_t finger) {
         press_key(finger, f->x, f->y);
         return;
     }
-    g.last_press_was_touch = true;
+    if (!is_on_front(f->x, f->y)) g.last_press_was_touch = true;
     const int32_t slot = window_at(f->x, f->y);
     if (slot == NOBODY || !press_window(slot, finger, f->x, f->y)) return;
     f->slot = slot;
@@ -735,7 +870,11 @@ static void take_key(uint16_t code, int32_t value, uint64_t now_ns) {
         if (!down) g.switched = 0U;
     }
     if (code == BH_KEY_LEFT_SHIFT || code == BH_KEY_RIGHT_SHIFT) g.shift = down;
-    if (code == BH_KEY_LEFT_SUPER || code == BH_KEY_RIGHT_SUPER) g.super = down;
+    const bool is_super = code == BH_KEY_LEFT_SUPER || code == BH_KEY_RIGHT_SUPER;
+    if (is_super) g.super = down;
+    if (value == 1) g.super_alone = is_super;
+    if (is_super && value == 0 && g.super_alone && desktop_slot() != NOBODY)
+        g.windows[desktop_slot()].menu_asked = true;
     /* The program sees neither the press nor, because of that, the release */
     if (value == 1 && take_shortcut(code, now_ns)) return;
     send_press(g.focus, BH_INPUT_EVENT_KEY, code, value);

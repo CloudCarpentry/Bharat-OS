@@ -105,6 +105,10 @@ typedef bharat_display_broker_v2_CreateWindowReq_t window_req_t;
 typedef bharat_display_broker_v2_DestroyWindowReq_t unwindow_t;
 typedef bharat_display_broker_v2_NextWindowEventsReq_t events_t;
 typedef bharat_display_broker_v2_SetTextInputReq_t text_t;
+typedef bharat_display_broker_v2_QueryWindowReq_t query_t;
+typedef bharat_display_broker_v2_ControlWindowReq_t control_t;
+typedef bharat_display_broker_v2_SetDesktopFrontReq_t front_t;
+typedef bharat_display_broker_v2_SetThemeReq_t theme_t;
 typedef bharat_display_broker_v2_CreateBufferReq_t buffer_t;
 typedef bharat_display_broker_v2_PresentRegionReq_t region_t;
 typedef bharat_display_broker_v2_QueryDisplayModeReq_t mode_t_;
@@ -354,6 +358,85 @@ static void check_events(void) {
     assert(nothing_is_open());
 }
 
+static uint64_t show_window(uint64_t client, window_req_t request) {
+    const uint64_t window = open_window(client, request);
+    assert(ASK(client, PRESENT_REGION, (region_t){.lease_handle = window,
+               .buffer_handle = open_buffer(client, window), .width = 1U, .height = 1U,
+               .stride_bytes = 4U}) == 0U);
+    return window;
+}
+
+/* What only the desktop may do */
+static void check_desktop_requests(void) {
+    const uint64_t desktop = show_window(DESKTOP,
+        (window_req_t){.width = WIDTH, .height = HEIGHT, .flags = BH_WINDOW_FLAG_DESKTOP});
+    const uint64_t hidden = open_window(OTHER, (window_req_t){.width = 100U, .height = 80U});
+    const uint64_t window =
+        show_window(OTHER + 1U, (window_req_t){.width = 100U, .height = 80U, .title = "Test"});
+
+    assert(ASK(OTHER + 1U, QUERY_WINDOW, (query_t){.window_handle = window}) ==
+           BH_DISPLAY_RESULT_PERMISSION_DENIED);
+    assert(ASK(OTHER + 1U, CONTROL_WINDOW, (control_t){.window_handle = window, .target = window,
+               .action = BH_WINDOW_ACTION_MINIMIZE}) == BH_DISPLAY_RESULT_PERMISSION_DENIED);
+    assert(ASK(OTHER + 1U, SET_DESKTOP_FRONT, (front_t){.window_handle = window}) ==
+           BH_DISPLAY_RESULT_PERMISSION_DENIED);
+    assert(ASK(OTHER + 1U, SET_THEME, (theme_t){.window_handle = window}) ==
+           BH_DISPLAY_RESULT_PERMISSION_DENIED);
+    assert(ASK(OTHER + 1U, SET_THEME, (theme_t){.window_handle = desktop}) == BH_DISPLAY_RESULT_NOT_FOUND);
+
+    /* The list has neither the desktop nor a window that shows nothing yet */
+    uint32_t found = 0U;
+    for (uint32_t place = 0; place < BH_WINDOW_PLACES; ++place) {
+        const uint32_t result = ASK(DESKTOP, QUERY_WINDOW, (query_t){.window_handle = desktop, .place = place});
+        assert(result == BH_DISPLAY_RESULT_OK || result == BH_DISPLAY_RESULT_NOT_FOUND);
+        if (result != BH_DISPLAY_RESULT_OK) continue;
+        ++found;
+        assert(g_answer.response.query_window.target == window &&
+               g_answer.response.query_window.state == BH_WINDOW_STATE_FOCUSED &&
+               strcmp(g_answer.response.query_window.title, "Test") == 0);
+    }
+    assert(found == 1U);
+    assert(ASK(DESKTOP, QUERY_WINDOW, (query_t){.window_handle = desktop, .place = BH_WINDOW_PLACES}) ==
+           BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+
+    control_t control = {.window_handle = desktop, .target = window, .action = 9U};
+    assert(ASK(DESKTOP, CONTROL_WINDOW, control) == BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    control.target = 0U; /* not the first free place */
+    control.action = BH_WINDOW_ACTION_CLOSE;
+    assert(ASK(DESKTOP, CONTROL_WINDOW, control) == BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    control.target = window + 1U;
+    assert(ASK(DESKTOP, CONTROL_WINDOW, control) == BH_DISPLAY_RESULT_NOT_FOUND);
+    control.target = hidden;
+    control.action = BH_WINDOW_ACTION_ACTIVATE;
+    assert(ASK(DESKTOP, CONTROL_WINDOW, control) == BH_DISPLAY_RESULT_OK);
+    control.target = window;
+    control.action = BH_WINDOW_ACTION_CLOSE;
+    assert(ASK(DESKTOP, CONTROL_WINDOW, control) == BH_DISPLAY_RESULT_OK);
+    assert(ASK(OTHER + 1U, NEXT_WINDOW_EVENTS, (events_t){.window_handle = window, .max_events = 8U}) == 0U &&
+           g_answer.response.events.event_count == 1U &&
+           g_answer.response.events.events[0].code == BH_WINDOW_EVENT_CLOSE);
+
+    front_t front = {.window_handle = desktop, .panel_height = HEIGHT / 4U, .menu_x = WIDTH - 1U,
+                     .menu_y = HEIGHT - 1U, .menu_width = 1U, .menu_height = 1U};
+    assert(ASK(DESKTOP, SET_DESKTOP_FRONT, front) == BH_DISPLAY_RESULT_OK);
+    front.menu_width = 2U;
+    assert(ASK(DESKTOP, SET_DESKTOP_FRONT, front) == BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    front.menu_width = UINT32_MAX;
+    assert(ASK(DESKTOP, SET_DESKTOP_FRONT, front) == BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    front = (front_t){.window_handle = desktop, .panel_height = HEIGHT / 4U + 1U};
+    assert(ASK(DESKTOP, SET_DESKTOP_FRONT, front) == BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    front = (front_t){.window_handle = desktop, .menu_y = HEIGHT + 1U};
+    assert(ASK(DESKTOP, SET_DESKTOP_FRONT, front) == BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    assert(ASK(DESKTOP, SET_THEME, (theme_t){.window_handle = desktop, .theme = BH_WINDOW_THEME_COUNT}) ==
+           BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    assert(ASK(DESKTOP, SET_THEME, (theme_t){.window_handle = desktop}) == BH_DISPLAY_RESULT_OK);
+
+    assert(ASK(OTHER, DESTROY_WINDOW, (unwindow_t){.window_handle = hidden}) == 0U);
+    assert(ASK(OTHER + 1U, DESTROY_WINDOW, (unwindow_t){.window_handle = window}) == 0U);
+    assert(ASK(DESKTOP, DESTROY_WINDOW, (unwindow_t){.window_handle = desktop}) == 0U);
+    assert(nothing_is_open());
+}
+
 static bharat_status_t status_of(bharat_ipc_msg_header_t header, uint64_t client) {
     const bh_ipc_receive_envelope_v1_t envelope = {
         .valid_fields = client != 0U ? BH_IPC_ENVELOPE_F_SENDER_PROCESS_OBJECT : 0U,
@@ -395,6 +478,7 @@ int main(void) {
     check_window_requests();
     check_buffers();
     check_events();
+    check_desktop_requests();
     check_messages();
     puts("Display broker tests passed");
     return 0;

@@ -3,7 +3,6 @@
 #include <stddef.h>
 
 #include <bharat/input/us_keyboard.h>
-#include "bharat/ui/theme_tokens.h" /* generated from delivery/assets/themes */
 
 #define ROW_HEIGHT 50
 #define EDGE 4       /* above and below all rows */
@@ -82,8 +81,8 @@ static void draw_key(uint32_t *line, const bh_rect_t *clip, const bh_keyboard_lo
     const int32_t inset = GAP + (near < (int32_t)sizeof(cut) ? cut[near] : 0);
     const bool held = ((look->pressed >> key) & 1U) != 0U ||
                       (look->shift && g_keys[key].code == BH_KEY_LEFT_SHIFT);
-    const uint32_t color = held ? BH_THEME_COLOR_PRIMARY
-                                : bh_paint_mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM,
+    const uint32_t color = held ? bh_colors()->primary
+                                : bh_paint_mix(bh_colors()->surface, bh_colors()->text_dim,
                                                g_keys[key].label == NULL ? 4U : 2U);
     bh_paint_fill(line, clip, place.left + inset, place.right - inset, color);
 
@@ -91,13 +90,13 @@ static void draw_key(uint32_t *line, const bh_rect_t *clip, const bh_keyboard_lo
     const char *label = g_keys[key].label != NULL ? g_keys[key].label : letter;
     const int32_t x = (place.left + place.right - bh_paint_text_width(label)) / 2;
     bh_paint_text(line, clip, x, place.right, row - (place.top + place.bottom - bh_paint_text_height()) / 2,
-                  label, held ? BH_THEME_COLOR_BACKGROUND : BH_THEME_COLOR_TEXT);
+                  label, held ? bh_colors()->on_primary : bh_colors()->text);
 }
 
 void bh_keyboard_draw(uint32_t *line, const bh_rect_t *clip, const bh_keyboard_look_t *look,
                       int32_t row) {
     bh_paint_fill(line, clip, 0, look->width,
-                  row == 0 ? bh_paint_mix(BH_THEME_COLOR_SURFACE, BH_THEME_COLOR_TEXT_DIM, 6U)
-                           : BH_THEME_COLOR_SURFACE);
+                  row == 0 ? bh_paint_mix(bh_colors()->surface, bh_colors()->text_dim, 6U)
+                           : bh_colors()->surface);
     for (int32_t key = 0; key < KEYS; ++key) draw_key(line, clip, look, key, row);
 }

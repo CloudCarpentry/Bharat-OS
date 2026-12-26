@@ -23,6 +23,10 @@ typedef union {
     bharat_display_broker_v2_DestroyWindowReq_t destroy_window;
     bharat_display_broker_v2_NextWindowEventsReq_t events;
     bharat_display_broker_v2_SetTextInputReq_t text_input;
+    bharat_display_broker_v2_QueryWindowReq_t query_window;
+    bharat_display_broker_v2_ControlWindowReq_t control;
+    bharat_display_broker_v2_SetDesktopFrontReq_t front;
+    bharat_display_broker_v2_SetThemeReq_t theme;
     uint8_t bytes[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX - sizeof(bharat_ipc_msg_header_t)];
 } bh_broker_request_t;
 
@@ -37,6 +41,10 @@ typedef union {
     bharat_display_broker_v2_DestroyWindowResp_t destroy_window;
     bharat_display_broker_v2_NextWindowEventsResp_t events;
     bharat_display_broker_v2_SetTextInputResp_t text_input;
+    bharat_display_broker_v2_QueryWindowResp_t query_window;
+    bharat_display_broker_v2_ControlWindowResp_t control;
+    bharat_display_broker_v2_SetDesktopFrontResp_t front;
+    bharat_display_broker_v2_SetThemeResp_t theme;
 } bh_broker_response_t;
 
 typedef struct {

@@ -11,7 +11,7 @@
 /* The windows on the screen: their pixels, their order, their frames, and who gets which
  * key and click. broker.c checks what programs ask for, and this file trusts its caller. */
 
-#define BH_WINDOWS_MAX 8U
+#define BH_WINDOWS_MAX BH_WINDOW_PLACES
 #define BH_WINDOW_TITLE_HEIGHT 28
 #define BH_WINDOW_BORDER 1
 #define BH_WINDOW_MIN_SIDE 64U
@@ -44,6 +44,15 @@ const char *bh_windows_title(uint32_t slot);
 void bh_windows_set_wants_text(uint32_t slot, bool wants_text);
 /* The first row of the keyboard on the screen, or the height of the screen without it */
 int32_t bh_windows_keyboard_top(void);
+
+/* BH_WINDOW_STATE_* */
+uint32_t bh_windows_state(uint32_t slot);
+void bh_windows_activate(uint32_t slot);
+void bh_windows_minimize(uint32_t slot);
+void bh_windows_close(uint32_t slot, uint64_t now_ns);
+/* Which parts of the desktop are above all windows. Both must be inside the screen. */
+void bh_windows_set_front(int32_t panel_height, const bh_rect_t *menu);
+void bh_windows_set_theme(uint32_t theme);
 
 /* One event of the keyboard, the mouse or the touch screen */
 void bh_windows_input(const bh_input_service_event_t *event, uint64_t now_ns);

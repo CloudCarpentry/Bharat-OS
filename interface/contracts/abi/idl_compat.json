@@ -1072,6 +1072,34 @@
           "type": "u32"
         }
       ],
+      "ControlWindowReq": [
+        {
+          "name": "window_handle",
+          "type": "u64"
+        },
+        {
+          "name": "target",
+          "type": "u64"
+        },
+        {
+          "name": "action",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "ControlWindowResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
       "CreateBufferReq": [
         {
           "name": "lease_handle",
@@ -1544,6 +1572,50 @@
           "type": "u64"
         }
       ],
+      "QueryWindowReq": [
+        {
+          "name": "window_handle",
+          "type": "u64"
+        },
+        {
+          "name": "place",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "QueryWindowResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "state",
+          "type": "u32"
+        },
+        {
+          "name": "target",
+          "type": "u64"
+        },
+        {
+          "name": "title_0",
+          "type": "u64"
+        },
+        {
+          "name": "title_1",
+          "type": "u64"
+        },
+        {
+          "name": "title_2",
+          "type": "u64"
+        },
+        {
+          "name": "title_3",
+          "type": "u64"
+        }
+      ],
       "RegisterBufferReq": [
         {
           "name": "lease_handle",
@@ -1744,6 +1816,46 @@
           "type": "u32"
         }
       ],
+      "SetDesktopFrontReq": [
+        {
+          "name": "window_handle",
+          "type": "u64"
+        },
+        {
+          "name": "panel_height",
+          "type": "u32"
+        },
+        {
+          "name": "menu_x",
+          "type": "u32"
+        },
+        {
+          "name": "menu_y",
+          "type": "u32"
+        },
+        {
+          "name": "menu_width",
+          "type": "u32"
+        },
+        {
+          "name": "menu_height",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "SetDesktopFrontResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
       "SetTextInputReq": [
         {
           "name": "window_handle",
@@ -1759,6 +1871,30 @@
         }
       ],
       "SetTextInputResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "SetThemeReq": [
+        {
+          "name": "window_handle",
+          "type": "u64"
+        },
+        {
+          "name": "theme",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "SetThemeResp": [
         {
           "name": "result",
           "type": "u32"
@@ -1896,6 +2032,30 @@
         "name": "SetTextInput",
         "req": "SetTextInputReq",
         "resp": "SetTextInputResp"
+      },
+      {
+        "metadata": {},
+        "name": "QueryWindow",
+        "req": "QueryWindowReq",
+        "resp": "QueryWindowResp"
+      },
+      {
+        "metadata": {},
+        "name": "ControlWindow",
+        "req": "ControlWindowReq",
+        "resp": "ControlWindowResp"
+      },
+      {
+        "metadata": {},
+        "name": "SetDesktopFront",
+        "req": "SetDesktopFrontReq",
+        "resp": "SetDesktopFrontResp"
+      },
+      {
+        "metadata": {},
+        "name": "SetTheme",
+        "req": "SetThemeReq",
+        "resp": "SetThemeResp"
       }
     ]
   },

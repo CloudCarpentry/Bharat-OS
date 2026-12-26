@@ -23,6 +23,10 @@ typedef enum {
     BH_DISPLAY_BROKER_V2_OP_DESTROY_WINDOW = 19,
     BH_DISPLAY_BROKER_V2_OP_NEXT_WINDOW_EVENTS = 20,
     BH_DISPLAY_BROKER_V2_OP_SET_TEXT_INPUT = 21,
+    BH_DISPLAY_BROKER_V2_OP_QUERY_WINDOW = 22,
+    BH_DISPLAY_BROKER_V2_OP_CONTROL_WINDOW = 23,
+    BH_DISPLAY_BROKER_V2_OP_SET_DESKTOP_FRONT = 24,
+    BH_DISPLAY_BROKER_V2_OP_SET_THEME = 25,
 } bh_display_broker_v2_opcode_t;
 
 typedef struct {
@@ -306,6 +310,19 @@ typedef struct {
 #define BH_WINDOW_EVENT 0x8000U
 /* The user wants to close the window. A program that does not do it soon loses the window. */
 #define BH_WINDOW_EVENT_CLOSE 1U
+/* value: the theme that the user chose, BH_WINDOW_THEME_*. Also for a new window, unless it is
+ * the dark one. */
+#define BH_WINDOW_EVENT_THEME 2U
+/* The next two are for the desktop only. A window opened, closed, or got the focus. */
+#define BH_WINDOW_EVENT_LIST_CHANGED 3U
+/* The user pressed the Super key alone, which asks for the menu */
+#define BH_WINDOW_EVENT_MENU 4U
+
+#define BH_WINDOW_THEME_DARK 0U
+#define BH_WINDOW_THEME_LIGHT 1U
+#define BH_WINDOW_THEME_HIGH_CONTRAST 2U
+#define BH_WINDOW_THEME_MONOCHROME 3U
+#define BH_WINDOW_THEME_COUNT 4U
 
 /* Takes the oldest events of the window, without waiting */
 typedef struct {
@@ -333,6 +350,82 @@ typedef struct {
     uint32_t reserved;
 } bharat_display_broker_v2_SetTextInputResp_t;
 
+/* What follows is for the desktop only, and other programs get PERMISSION_DENIED. In each
+ * request window_handle is the window of the caller. */
+
+#define BH_WINDOW_STATE_FOCUSED 1U
+#define BH_WINDOW_STATE_MINIMIZED 2U
+#define BH_WINDOW_STATE_CLOSING 4U /* the user closed it, and the program has not reacted yet */
+#define BH_WINDOW_PLACES 8U        /* so many windows can be open, with the desktop */
+
+/* Tells which window has this place. NOT_FOUND: none, or not one that the user sees. */
+typedef struct {
+    uint64_t window_handle;
+    uint32_t place; /* 0 to BH_WINDOW_PLACES - 1 */
+    uint32_t reserved;
+} bharat_display_broker_v2_QueryWindowReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t state;  /* BH_WINDOW_STATE_* */
+    uint64_t target; /* names the window for ControlWindow, and gives no other right to it */
+    char title[32];
+} bharat_display_broker_v2_QueryWindowResp_t;
+
+#define BH_WINDOW_ACTION_ACTIVATE 1U /* shows it again if necessary, and gives it the focus */
+#define BH_WINDOW_ACTION_MINIMIZE 2U
+#define BH_WINDOW_ACTION_CLOSE 3U /* like the close button */
+
+typedef struct {
+    uint64_t window_handle;
+    uint64_t target; /* or window_handle, to give the focus to the desktop */
+    uint32_t action;
+    uint32_t reserved;
+} bharat_display_broker_v2_ControlWindowReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+} bharat_display_broker_v2_ControlWindowResp_t;
+
+/* Which parts of the desktop are above all windows: a panel at the bottom, as wide as the
+ * screen, and a menu. A click there does not take the focus from a window. While there is a
+ * panel, windows can be minimized. */
+typedef struct {
+    uint64_t window_handle;
+    uint32_t panel_height; /* 0: none */
+    uint32_t menu_x;
+    uint32_t menu_y;
+    uint32_t menu_width; /* 0: none */
+    uint32_t menu_height;
+    uint32_t reserved;
+} bharat_display_broker_v2_SetDesktopFrontReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+} bharat_display_broker_v2_SetDesktopFrontResp_t;
+
+/* Changes the colours of the frames and of the keyboard, and tells it to all programs */
+typedef struct {
+    uint64_t window_handle;
+    uint32_t theme;
+    uint32_t reserved;
+} bharat_display_broker_v2_SetThemeReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+} bharat_display_broker_v2_SetThemeResp_t;
+
+_Static_assert(sizeof(bharat_display_broker_v2_QueryWindowReq_t) == 16, "QueryWindowReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_QueryWindowResp_t) == 48, "QueryWindowResp size");
+_Static_assert(sizeof(bharat_display_broker_v2_ControlWindowReq_t) == 24, "ControlWindowReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_ControlWindowResp_t) == 8, "ControlWindowResp size");
+_Static_assert(sizeof(bharat_display_broker_v2_SetDesktopFrontReq_t) == 32, "SetDesktopFrontReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_SetDesktopFrontResp_t) == 8, "SetDesktopFrontResp size");
+_Static_assert(sizeof(bharat_display_broker_v2_SetThemeReq_t) == 16, "SetThemeReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_SetThemeResp_t) == 8, "SetThemeResp size");
 _Static_assert(sizeof(bharat_display_broker_v2_WindowEvent_t) == 8, "WindowEvent size");
 _Static_assert(sizeof(bharat_display_broker_v2_CreateWindowReq_t) == 48, "CreateWindowReq size");
 _Static_assert(sizeof(bharat_display_broker_v2_CreateWindowResp_t) == 16, "CreateWindowResp size");
