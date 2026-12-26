@@ -57,6 +57,27 @@ kstatus_t cap_tree_free(const bh_cap_locator_t *root);
 /* Takes an entry out of its parent's list of children. */
 void cap_tree_unlink(const bh_cap_locator_t *node);
 
+/* Looks in root's subtree for the entry with the lowest position from "from" on that has
+ * children on other CPUs. Improves *best, which starts at UINT32_MAX. False if the subtree
+ * could not be read completely. */
+bool cap_tree_find_share(const bh_cap_locator_t *root, uint32_t from, uint32_t *best,
+                         bh_cap_locator_t *out, uint32_t *out_cores);
+
+/* A place in the CSpaces of one CPU */
+#define BH_CAP_ENTRIES_PER_CSPACE \
+    ((uint32_t)BHARAT_ARRAY_SIZE(((capability_table_t *)0)->entries))
+static inline uint32_t cap_position(const capability_table_t *table, uint32_t slot) {
+    return table->registry_slot * BH_CAP_ENTRIES_PER_CSPACE + slot;
+}
+
+/* Entries whose parent is on another CPU are not in any list of children. Their CPU keeps
+ * them in lists of their own, by parent, so that a revoke finds them without a search. Call
+ * add after the parent is set, and remove before it changes. */
+#define BH_CAP_ARRIVAL_LISTS 16U
+extern uint32_t g_cap_arrivals[MAX_CPUS][BH_CAP_ARRIVAL_LISTS]; /* positions + 1 */
+void cap_arrival_add(capability_table_t *table, uint32_t slot);
+void cap_arrival_remove(capability_table_t *table, uint32_t slot);
+
 /* The other CPUs' part of a delegation or a revoke, over the kernel message fabric.
  * The caller must own the table and hold no lock: both calls wait for replies. */
 kstatus_t cap_remote_install(const capability_entry_t *source,

@@ -71,7 +71,16 @@ The table above is kept as it was measured first. Later measurements were made t
 | IPC round trip, service on the same CPU | 497 to 188 | 807 to 328 | 2,581 to 335 | - | - |
 | IPC round trip, service on another CPU | 1,019 to 812 | 1,504 to 1,235 | 3,057 to 2,216 | - | - |
 
-A revoke with copies on other CPUs still searches.
+A revoke with copies on other CPUs still searched. It no longer does: each CPU keeps the copies that came from elsewhere in lists by their parent (`cap_arrival_add()`), and a CPU that shared nothing onwards is asked twice instead of three times. Measured one version right after the other, later than the table above:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
+|---|---:|---:|---:|---:|---:|
+| Revoke, one copy on another CPU | 254 to 112 | 492 to 201 | 1,240 to 174 | 387 to 145 | 353 to 144 |
+| Revoke, copies on three other CPUs | 744 to 319 | 1,595 to 1,277 | 2,482 to 727 | 1,104 to 532 | 981 to 786 |
+| Three CPUs at once share with CPU 0 and revoke | 460 to 156 | 1,085 to 441 | 2,248 to 312 | 701 to 295 | 630 to 219 |
+| IPC round trip, service on another CPU | 888 to 640 | 1,404 to 1,253 | 2,340 to 1,198 | - | - |
+
+With copies on three CPUs the boots differ by up to a factor of two on ARM64 and RISC-V 32. What is left is waiting for the other CPUs, one after the other.
 
 **The answers to the steps of a thread move interrupt the CPU that waits for them** (`sched_ring_mover()`), and a move that has to wait until the thread left its CPU goes on right after that switch:
 
@@ -95,7 +104,7 @@ The first two now cost the same as at home. The third row did not change in the 
 
 ## Under Load
 
-What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section) and before each CPU had its own stock of small objects. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
+What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
 
 | Operation (`kernel.load.*`) | CPUs doing it | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
 |---|---:|---:|---:|---:|---:|---:|
@@ -181,7 +190,7 @@ The trials are not part of the kernel. They ran one or two boots each, one chang
 |---|---|---|
 | Revoke of a capability that never left the CPU | **Local fast path**: walk only the entries below it. | Done |
 | Steps of a thread move | Keep the protocol and send an interrupt with the answer | Done |
-| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 1 |
+| Revoke with copies on other CPUs | Owner-directed, with lists of the copies that arrived on each CPU | Done |
 | Interrupt from another CPU | Let the running thread keep its turn unless somebody else may have to run | Done |
 | Small allocations | **Local fast path**: a stock for each CPU | Done |
 | System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU | Done |

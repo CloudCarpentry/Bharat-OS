@@ -123,6 +123,24 @@ static bool cap_tree_may_have_left_cpu(const bh_cap_locator_t *root) {
     return !cap_locator_same(&current, root); /* the walk ended early */
 }
 
+bool cap_tree_find_share(const bh_cap_locator_t *root, uint32_t from, uint32_t *best,
+                         bh_cap_locator_t *out, uint32_t *out_cores) {
+    bh_cap_locator_t current = *root;
+    cap_node_t node;
+    do {
+        if (!cap_node_read(&current, &node)) {
+            return false;
+        }
+        uint32_t position = cap_position(cap_locator_resolve_table(&current), current.slot);
+        if (node.remote_child_cores != 0U && position >= from && position < *best) {
+            *best = position;
+            *out = current;
+            *out_cores = node.remote_child_cores;
+        }
+    } while (cap_tree_next(root, &current));
+    return cap_locator_same(&current, root);
+}
+
 void cap_tree_unlink(const bh_cap_locator_t *node) {
     cap_node_t self;
     cap_node_t cursor;
@@ -159,6 +177,7 @@ static void cap_node_free(const bh_cap_locator_t *node) {
     uint64_t object_ref = entry->object_ref;
     uint64_t rights = entry->rights;
 
+    cap_arrival_remove(table, node->slot);
     entry->rights = 0U;
     entry->flags = 0U;
     entry->object_ref = 0U;

@@ -141,6 +141,7 @@ void setup_host_test_environment(void) {
     memset(g_core_stopped, 0, sizeof(g_core_stopped));
     g_while_waiting = NULL;
     memset(g_cap_cspace_registry, 0, sizeof(g_cap_cspace_registry));
+    memset(g_cap_arrivals, 0, sizeof(g_cap_arrivals));
 
     for (uint32_t i = 0; i < MAX_CPUS; i++) {
         g_mock_processes[i].process_id = 100 + i;
@@ -864,6 +865,150 @@ static void test_destroy_keeps_descendants_revocable(void) {
     assert(in_use(0) == 0 && in_use(1) == 0);
 }
 
+// A model of who got a capability from whom, compared with the kernel after every step
+#define MODEL_CORES 4U
+#define MODEL_TABLES (2U * MODEL_CORES) // on each core the first one, and one that is replaced
+#define MODEL_NODES 4096U
+typedef struct {
+    uint32_t table;
+    uint32_t cap;
+    int32_t parent;
+    bool alive;
+    bool left_core;
+} model_node_t;
+static model_node_t g_model[MODEL_NODES];
+static uint32_t g_model_count;
+static capability_table_t *g_model_tables[MODEL_TABLES];
+
+static void model_end_subtree(uint32_t root) {
+    g_model[root].alive = false;
+    for (uint32_t i = root + 1U; i < g_model_count; i++) { // children come after their parents
+        if (g_model[i].alive && g_model[i].parent >= 0 && !g_model[g_model[i].parent].alive) {
+            g_model[i].alive = false;
+        }
+    }
+}
+
+// Every arrival is in the list of its parent once, and nothing else is.
+static void check_arrival_lists(void) {
+    for (uint32_t core = 0; core < MODEL_CORES; core++) {
+        uint32_t expected = 0;
+        uint32_t listed = 0;
+        for (uint32_t t = core; t < MODEL_TABLES; t += MODEL_CORES) {
+            for (uint32_t i = 0; i < BH_CAP_ENTRIES_PER_CSPACE; i++) {
+                const capability_entry_t *e = &g_model_tables[t]->entries[i];
+                expected += e->in_use != 0U && !cap_locator_is_null(&e->parent) &&
+                            e->parent.owner_core != core;
+            }
+        }
+        for (uint32_t list = 0; list < BH_CAP_ARRIVAL_LISTS; list++) {
+            uint32_t previous = 0;
+            for (uint32_t link = g_cap_arrivals[core][list]; link != 0U;) {
+                const capability_table_t *table =
+                    g_cap_cspace_registry[core][(link - 1U) / BH_CAP_ENTRIES_PER_CSPACE].table;
+                const capability_entry_t *e =
+                    &table->entries[(link - 1U) % BH_CAP_ENTRIES_PER_CSPACE];
+                assert(e->in_use != 0U && e->arrival_prev == previous && ++listed <= expected);
+                previous = link;
+                link = e->arrival_next;
+            }
+        }
+        assert(listed == expected);
+    }
+}
+
+static void model_replace_table(uint32_t t) {
+    for (uint32_t i = 0; i < g_model_count; i++) {
+        if (g_model[i].alive && g_model[i].table == t && g_model[i].left_core) {
+            model_end_subtree(i); // what went to other cores through it is revoked
+        }
+    }
+    for (uint32_t i = 0; i < g_model_count; i++) {
+        if (g_model[i].alive && g_model[i].table == t) {
+            for (uint32_t k = i + 1U; k < g_model_count; k++) {
+                if (g_model[k].parent == (int32_t)i) {
+                    g_model[k].parent = g_model[i].parent;
+                }
+            }
+            g_model[i].alive = false;
+        }
+    }
+    g_current_cpu_id = t % MODEL_CORES;
+    assert(cap_table_destroy(g_model_tables[t]) == K_OK);
+    g_model_tables[t] = cap_table_create();
+    assert(g_model_tables[t] != NULL);
+}
+
+static void test_random_shares_and_revokes(uint32_t seed) {
+    setup_host_test_environment();
+    g_model_count = 0;
+    for (uint32_t t = 0; t < MODEL_TABLES; t++) {
+        g_current_cpu_id = t % MODEL_CORES;
+        g_model_tables[t] = t < MODEL_CORES ? &g_mock_cap_tables[t] : cap_table_create();
+        assert(g_model_tables[t] != NULL);
+    }
+    uint32_t random = seed;
+    uint32_t shares = 0;
+    uint32_t revokes = 0;
+    for (uint32_t step = 0; step < 3000U && g_model_count < MODEL_NODES; step++) {
+        random = random * 1664525U + 1013904223U;
+        uint32_t action = (random >> 8) % 100U;
+        uint32_t table = (random >> 16) % MODEL_TABLES;
+        uint32_t node = g_model_count == 0U ? 0U : (random >> 12) % g_model_count;
+        for (uint32_t i = 0; i < g_model_count && !g_model[node].alive; i++) {
+            node = (node + 1U) % g_model_count;
+        }
+        bool found = g_model_count != 0U && g_model[node].alive;
+        model_node_t *n = &g_model[node];
+        uint32_t cap = 0;
+        if (action < 8U || !found) {
+            g_current_cpu_id = table % MODEL_CORES;
+            if (cap_table_grant(g_model_tables[table], CAP_TYPE_MEMORY, 0x1000, SHARE_RIGHTS,
+                                &cap) == 0) {
+                g_model[g_model_count++] = (model_node_t){table, cap, -1, true, false};
+            }
+        } else if (action < 80U) {
+            g_current_cpu_id = n->table % MODEL_CORES;
+            bool leaves = table % MODEL_CORES != g_current_cpu_id;
+            int status = cap_table_delegate(g_model_tables[n->table], g_model_tables[table], n->cap,
+                                            SHARE_RIGHTS, &cap);
+            const capability_entry_t *e =
+                &g_model_tables[n->table]->entries[bh_cap_index(n->cap) - 1U];
+            n->left_core = e->remote_child_cores != 0U; // also if the other table is full
+            if (status == 0) {
+                assert(!leaves || n->left_core);
+                g_model[g_model_count++] = (model_node_t){table, cap, (int32_t)node, true, false};
+                shares++;
+            }
+        } else if (action < 98U) {
+            g_current_cpu_id = n->table % MODEL_CORES;
+            assert(cap_table_revoke(g_model_tables[n->table], n->cap) == 0);
+            model_end_subtree(node);
+            revokes++;
+        } else if (table >= MODEL_CORES) {
+            model_replace_table(table);
+        }
+
+        uint32_t alive[MODEL_TABLES] = {0};
+        for (uint32_t i = 0; i < g_model_count; i++) {
+            if (g_model[i].alive) {
+                alive[g_model[i].table]++;
+                assert(cap_table_lookup(g_model_tables[g_model[i].table], g_model[i].cap,
+                                        CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP, NULL) == 0);
+            }
+        }
+        for (uint32_t t = 0; t < MODEL_TABLES; t++) {
+            uint32_t used = 0;
+            for (uint32_t i = 0; i < BH_CAP_ENTRIES_PER_CSPACE; i++) {
+                used += g_model_tables[t]->entries[i].in_use != 0U;
+            }
+            assert(used == alive[t]);
+        }
+        check_arrival_lists();
+    }
+    assert(shares > 500U && revokes > 100U);
+}
+
 // One block of physical memory. Everything else has no page structure.
 #define OBJECT_BASE 0x80000U
 static page_t g_object_page;
@@ -1093,6 +1238,10 @@ int main(void) {
     test_pinned_copy_is_not_reused();
     test_cross_core_refusals();
     test_destroy_keeps_descendants_revocable();
+    printf("Running random shares and revokes against a model...\n");
+    for (uint32_t seed = 1; seed <= 20U; seed++) {
+        test_random_shares_and_revokes(seed);
+    }
     test_memory_lives_as_long_as_its_capabilities();
     test_cap_deep_delegation_chain();
     test_cap_wide_delegation_tree();

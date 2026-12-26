@@ -259,6 +259,8 @@ typedef struct __attribute__((aligned(16))) capability_entry_new {
     uint32_t remote_child_cores; /* CPUs that may hold a direct child */
     uint32_t remote_depth;       /* CPU boundaries between this entry and its root */
     uint32_t install_request;    /* names the request of the parent's CPU that made it, or 0 */
+    uint32_t arrival_next;       /* see cap_arrival_add(): entry position + 1, or 0 */
+    uint32_t arrival_prev;
 } capability_entry_new_t;
 
 typedef enum {
