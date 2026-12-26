@@ -1,6 +1,6 @@
 """Use the windows of a desktop target like a person would, and check the picture each time.
 
-The programs are experience/apps/notes, uptime and pictures, and the display broker logs where
+The programs are in experience/apps, and the display broker logs where
 it puts each window.
 """
 
@@ -18,6 +18,9 @@ WINDOW_PATTERN = re.compile(
 KEYBOARD_PATTERN = re.compile(r"DISPLAY_BROKER: KEYBOARD_SHOWN y=(\d+)\r?\n")
 FRONT_PATTERN = re.compile(r"\[gui\] front panel=(\d+) menu=(\d+),(\d+),(\d+),(\d+)\r?\n")
 GESTURE_PATTERN = re.compile(r"PICTURES: GESTURE scale=(\d+) turn=(\d+)\r?\n")
+VALUES_PATTERN = re.compile(
+    r"MONITOR: VALUES cpus=(\d+) load=(\d+) used=(\d+) total=(\d+) programs=(\d+)\r?\n")
+ANSWER_PATTERN = re.compile(r"TERMINAL: ANSWERED characters=(\d+)\r?\n")
 TITLE_HEIGHT = 28  # core/services/system/display_broker/windows.h
 CLOSE_MIDDLE = 16  # from the right end of the title to the middle of the close button
 ENDED_MARKER = "DISPLAY_BROKER: WINDOW_OF_ENDED_PROGRAM_REMOVED"
@@ -27,7 +30,7 @@ PLACES = {"Pictures": (720, 400), "Notes": (238, 358), "Uptime": (400, 120)}
 KEYBOARD_KEYS = {"h": (2, 29), "i": (1, 36), "hide": (4, 4)}
 KEYBOARD_ROW = 50
 # experience/shell/shell_taskbar.c
-MENU = ("Notes", "Uptime", "Pictures")
+MENU = ("Terminal", "Monitor", "Notes", "Uptime", "Pictures")
 PROGRAMS_BUTTON = 80  # x of the middle
 FIRST_WINDOW_BUTTON = 262
 # experience/shell at 1024x768
@@ -342,14 +345,40 @@ def check_themes(desktop: Desktop) -> None:
     desktop.pointer.click(*DARK_THEME)
     desktop.until("Notes gets the dark theme again", lambda image: crop(image, empty) == dark)
     desktop.pointer.click(*HOME)
+    desktop.wait_for("[gui] screen=1")  # SCREEN_LAUNCHER: the taskbar is new then
     desktop.pointer.click(place.x + place.width - CLOSE_MIDDLE, place.y - TITLE_HEIGHT // 2)
     desktop.until_logged("Notes closes a second time", "NOTES: CLOSED", 2)
+
+
+def check_system(desktop: Desktop) -> None:
+    """The monitor shows what the kernel measured, and the terminal answers a command."""
+    open_program(desktop, "Monitor")
+    cpus, load, used, total, programs = map(int, desktop.find(VALUES_PATTERN))
+    # The desktop, init's services and the monitor itself run
+    if cpus < 1 or load > 100 or not 0 < used < total or programs < 5:
+        raise WindowCheckError(f"the monitor shows cpus={cpus} load={load} used={used} "
+                               f"total={total} programs={programs}")
+    open_program(desktop, "Terminal")
+    time.sleep(3)  # it collects the values once it runs
+    shown = []
+    for number, command in enumerate((["p", "s"], [*"meminfo"], [*"device", "spc", *"list"]), 1):
+        desktop.type_keys([*command, "ret"])
+        desktop.until_logged("the terminal answers", "TERMINAL: ANSWERED", number)
+        shown.append(int(desktop.find(ANSWER_PATTERN)[0]))
+    if shown[0] < 100 or shown != sorted(set(shown)):
+        raise WindowCheckError(f"the terminal shows {shown} characters")
+    time.sleep(0.5)
+    desktop.keep("windows-system")
+    for name in ("TERMINAL", "MONITOR"):
+        desktop.chord(["alt", "f4"])
+        desktop.wait_for(f"{name}: CLOSED")
 
 
 def check_windows(desktop: Desktop) -> None:
     if find_windows(desktop.serial()):
         raise WindowCheckError("a program has opened a window that nobody asked for")
-    windows = {name: open_program(desktop, name, with_keys=name == "Uptime") for name in MENU}
+    windows = {name: open_program(desktop, name, with_keys=name == "Uptime")
+               for name in MENU if name in PLACES}
     windows = put_in_place(desktop, windows)
     notes, uptime, pictures = windows["Notes"], windows["Uptime"], windows["Pictures"]
     check_focus(desktop, notes, uptime)
@@ -360,3 +389,4 @@ def check_windows(desktop: Desktop) -> None:
     check_closing(desktop, notes, pictures)
     check_taskbar(desktop)
     check_themes(desktop)
+    check_system(desktop)
