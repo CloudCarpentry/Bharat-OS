@@ -28,6 +28,20 @@ description: Apply when changing Bharat-OS configuration templates, CMake variab
    - Any configuration switch affecting memory layout must explicitly evaluate `MMU_FULL`, `MMU_LITE`, and `MPU/PMP` profiles.
    - Unsupported combinations must fail configuration or compile time with an explicit `#error "Unsupported profile/feature combination"`.
 
+## Switches and Industry Packs
+
+`delivery/packs/components.yaml` lists the parts that an industry pack can choose, with the
+switch of each. When you add or change an option:
+
+1. **An option must decide something.** An option that is only defined or copied into
+   `bharat_config.h` changes nothing. Add the C or CMake condition in the same change.
+2. **Add the part to the list** when a product could want to leave it out: its switch, its
+   sources, and the boot line that shows it at work. No line yet means no `proof`, and a pack
+   that needs the part is `BLOCKED`. Never point `proof` at a line that shows something else.
+3. **Never add a switch for security**: capability checks, memory protection and privilege
+   checks are in every image.
+4. Run `python3 -m tools.pack_resolver check` and `python3 -m pytest -q quality/tests/pack_resolver`.
+
 ## Verification Procedure
 
 1. Modify `core/kernel/include/bharat_config.h.in` or `CMakeLists.txt`.

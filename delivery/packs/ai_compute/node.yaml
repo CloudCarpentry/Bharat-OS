@@ -1,0 +1,38 @@
+# A node that runs AI models on accelerators and shares them between programs.
+schema_version: 1
+product:
+  name: AI compute node
+  pack: ai_compute/node
+target:
+  architecture: x86_64
+  board: qemu-virt-x86_64
+profiles:
+  memory: MMU_FULL
+  runtime: full
+  execution: GP
+  personality: LINUX
+  display: none
+kernel_facilities:
+  required: [capability_checks, memory_protection, privilege_checks, several_cpus, demand_paging, shared_memory, iommu]
+  optional: [numa]
+  excluded: [android_layer, windows_layer, cpu_stop_test]
+drivers:
+  required: [virtio_net, nvme]
+services:
+  required: [namesvc, process_manager, vm_manager, accelmgr]
+  optional: [network_stack, telemetrymgr]
+applications:
+  required: [inference_server]
+grants:
+  namesvc: [endpoint, process]
+  process_manager: [bootstrap, endpoint, process]
+  vm_manager: [endpoint, process, vm_space]
+  vm_test_client: [endpoint, process]
+  linux_hello: [endpoint, process]
+resource_policy:
+  max_processes: 256
+  max_threads: 1024
+  max_ipc_endpoints: 256
+  ram_kib: 1048576
+validation:
+  require: [boot, services_running, isolation, excluded_parts_absent, size_budget]

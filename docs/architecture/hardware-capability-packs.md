@@ -2,7 +2,7 @@
 title: Hardware Capability Packs
 status: Proposed
 owner: Architecture Working Group
-last_updated: 2026-08-12
+last_updated: 2026-12-27
 tags:
   - architecture
   - hardware
@@ -35,9 +35,75 @@ listed production drivers or demos are implemented. A pack becomes selectable
 only after its machine-readable manifest, component maturity declarations,
 capability policy, target wiring, and validation evidence land together.
 
+What exists today is the pack file, the list of parts and the resolver (next
+section). No target uses a pack yet, so the build of the present targets does not
+depend on them.
+
+## Pack files and resolver (`BH-DOM-001`)
+
+| What | Where |
+|---|---|
+| Packs, one file for each product | `delivery/packs/<industry>/<name>.yaml` |
+| Parts that a pack can choose | `delivery/packs/components.yaml` |
+| Programs that an image can start | `interface/contracts/services_catalog.yaml` |
+| How finished a part is | `interface/contracts/implementation_maturity.json` |
+| Formats | `tools/schemas/pack.schema.yaml`, `tools/schemas/components.schema.yaml` |
+| Resolver and its tests | `tools/pack_resolver/`, `quality/tests/pack_resolver/` |
+
+```bash
+python3 -m tools.pack_resolver resolve delivery/packs/industrial/monitor.yaml   # one pack
+python3 -m tools.pack_resolver check                                            # all of them (CI)
+python3 -m tools.pack_resolver list                                             # all parts
+```
+
+The resolver only reads. There are three answers:
+
+- `RESOLVED`: every required part works on this board. Only this answer has build
+  switches and a list of services.
+- `BLOCKED`: the pack is right, but a required part is unfinished. Every such part
+  is named.
+- `REFUSED`: the pack is wrong. All reasons are listed.
+
+Rules that no pack can change:
+
+1. **Security stays.** `capability_checks`, `memory_protection` and
+   `privilege_checks` are in every image. A pack that excludes one is refused.
+2. **Working means shown.** A part counts as working only if a boot test that CI
+   runs demands a line that shows it, on the same board, with the same memory model
+   and the same runtime. A level of `STUB`, `TEST_ONLY` or `UNSUPPORTED` in the
+   maturity list blocks the part even then.
+3. **Leaving out must be possible.** A pack can exclude a kernel part only if a C or
+   CMake condition reads its switch. Some options are defined but read by nothing
+   (for example `BHARAT_ENABLE_SHARED_MEMORY`); excluding such a part is refused.
+4. **Grants are exact.** A program gets the kinds of capabilities that it needs.
+   One that is missing, and one too many, are both refused.
+5. **An answer is no approval.** `qualification` is `NOT_RUN`, and only a test run of
+   the finished image may change it.
+
+The same inputs give the same file, byte for byte. `inputs_sha256` covers the pack,
+the parts, the catalog, the maturity list and the boot tests.
+
+Packs in the repository:
+
+| Pack | Answer | Main reasons |
+|---|---|---|
+| `industrial/monitor` | `RESOLVED` | made only from parts that boot tests show (ARM64, MMU-Lite) |
+| `industrial/automation` | `BLOCKED` | guaranteed execution time, watchdog, sensor and actuator services, Modbus |
+| `automotive/gateway` | `BLOCKED` | CAN service, UDS, watchdog, trusted boot |
+| `energy/monitoring` | `BLOCKED` | Modbus, watchdog, the logger itself |
+| `semiconductor/validation` | `BLOCKED` | network driver not shown, SCPI, no boot test of isolation with MMU-Full |
+| `agriculture/gateway` | `BLOCKED` | sensor service, network, MQTT |
+| `ai_compute/node` | `BLOCKED` | accelerator service, IOMMU, no boot test of isolation with MMU-Full |
+
+Not in version 1 of the format: deadlines, queue limits, safe states and what happens
+after the failure of a critical service. They come with the parts that need them.
+Budgets are checked against the least that the programs need, but no image enforces
+them yet.
+
 ## Common pack contract
 
-Each future manifest under `delivery/packs/` must declare:
+Every manifest under `delivery/packs/` must declare the following. Where version 1 has no
+field for it yet, the section above says so:
 
 - a stable pack identifier and manifest schema version;
 - required, optional, and mutually exclusive components by repository-owned
@@ -222,7 +288,7 @@ but it remains a capability pack and service composition over the same kernel.
 
 ## Delivery sequence and evidence
 
-1. Define and validate the generic pack manifest schema and fail-closed resolver.
+1. Define and validate the generic pack manifest schema and fail-closed resolver (done).
 2. Land the robotics virtual path as the reference pack, then physical bus/device
    backends in the stated priority order.
 3. Complete AUTO-P1-001 by converging the internal CAN frame model before adding

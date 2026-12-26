@@ -1,0 +1,381 @@
+# The parts that an industry pack can choose. tools/pack_resolver reads this file;
+# "python3 -m tools.pack_resolver check" compares it with the build files, the boot
+# contract and the maturity list. Fields: tools/schemas/components.schema.yaml.
+#
+# A part counts as working only on a board, memory model and runtime where a boot test
+# that CI runs demands one of its "proof" lines. "exists: false" is a part that nobody has
+# written yet: it is listed so that a pack can ask for it and get an honest answer.
+schema_version: 1
+
+architectures:
+  x86_64: {memory: [MMU_FULL, MMU_LITE]}
+  arm64: {memory: [MMU_FULL, MMU_LITE]}
+  riscv64: {memory: [MMU_FULL, MMU_LITE]}
+  arm32: {memory: [MMU_LITE, MPU_ONLY]}
+  riscv32: {memory: [MMU_LITE, MPU_ONLY]}
+
+# Names as in the "board" field of the files in delivery/targets
+boards:
+  qemu-virt-x86_64:
+    architectures: [x86_64]
+    simulated: true
+    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input]
+  qemu-virt-arm64:
+    architectures: [arm64]
+    simulated: true
+    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input, gpio]
+  virt: # RISC-V
+    architectures: [riscv32, riscv64]
+    simulated: true
+    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input]
+  qemu-virt-riscv32:
+    architectures: [riscv32]
+    simulated: true
+    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input]
+  qemu-virt-arm32:
+    architectures: [arm32]
+    simulated: true
+    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input, gpio]
+  mps3-an536: # Cortex-R52
+    architectures: [arm32]
+    simulated: true
+    hardware: [serial, timer, interrupt_controller]
+
+kernel_facilities:
+  # Security: no pack can leave these out.
+  capability_checks:
+    summary: Every resource is used through a capability, which can be taken back
+    always_on: true
+    sources: [core/kernel/src/cap]
+    maturity: [cap.cross_core_revocation]
+    proof: ["RT_PROGRAMS: SHARED_MEMORY", "USER_INIT: SHARED_MEMORY_OK"]
+  memory_protection:
+    summary: A program that reads outside its own memory is ended
+    always_on: true
+    sources: [core/hal/common, core/kernel/src/mm]
+    proof: ["RT_PROGRAMS: ISOLATED"]
+  privilege_checks:
+    summary: Programs run without kernel privileges and enter the kernel only by system calls
+    always_on: true
+    sources: [core/kernel/src/trap]
+    proof: ["RT_PROGRAMS: ISOLATED"]
+
+  # In every image. There is no switch to leave them out.
+  per_core_scheduler:
+    summary: Each CPU has its own run queue
+    sources: [core/kernel/src/sched]
+    maturity: [sched.per_core]
+    proof: ["RT_PROGRAMS: RUNNING", "USER_INIT: THREADS_OK"]
+  ipc_endpoints:
+    summary: Messages between programs
+    sources: [core/kernel/src/ipc]
+    proof: ["RT_PROGRAMS: RUNNING", "NAMESVC_READY"]
+  monotonic_time:
+    summary: Time that only moves forward, and sleeping
+    sources: [core/kernel/src/time]
+    proof: ["RT_PROGRAMS: RESTARTED", "USER_INIT: SLEEP_WAKE_OK"]
+  program_threads:
+    summary: Several threads in one program
+    sources: [core/kernel/src/process/user_thread.c]
+    maturity: [sched.program_threads]
+    proof: ["RT_PROGRAMS: THREADS", "USER_INIT: THREADS_OK"]
+  program_restart:
+    summary: A program can be ended and started again, and leaves nothing behind
+    sources: [core/kernel/src/init/bootstrap_launch.c]
+    proof: ["RT_PROGRAMS: RESTARTED"]
+  program_limits:
+    summary: Limits for memory, endpoints, programs and threads
+    sources: [core/kernel/src/mm/mem_account.c]
+    maturity: [mm.memory_limits]
+    proof: ["RT_PROGRAMS: MEMORY_LIMIT", "USER_INIT: MEMORY_LIMIT_OK"]
+  shared_memory:
+    summary: Two programs use the same memory
+    switch: BHARAT_ENABLE_SHARED_MEMORY
+    sources: [core/kernel/src/mm/vm/memory_object.c]
+    maturity: [mm.shared_memory]
+    proof: ["RT_PROGRAMS: SHARED_MEMORY", "USER_INIT: SHARED_MEMORY_OK"]
+  several_cpus:
+    summary: More than one CPU runs programs
+    sources: [core/kernel/src/sched]
+    proof: ["RT_PROGRAMS: AT_HOME_ON_ALL_CPUS", "USER_INIT: ALL_CPUS_OK"]
+  numa:
+    summary: Memory near to a CPU is preferred
+    switch: BHARAT_ENABLE_NUMA
+    sources: [core/kernel/src/mm/pmm/numa.c, core/kernel/src/mm/pmm/numa_policy.c]
+
+  # With a switch
+  demand_paging:
+    summary: A page of private memory is allocated when it is first used
+    switch: BHARAT_ENABLE_DEMAND_PAGING
+    sources: [core/kernel/src/mm/vm/demand_region.c]
+    maturity: [mm.demand_paging]
+    memory: [MMU_FULL]
+    proof: ["USER_INIT: PRIVATE_MEMORY_OK"]
+  iommu:
+    summary: Limits which memory a device can reach
+    switch: BHARAT_ENABLE_IOMMU
+    sources: [core/kernel/src/mm/iommu]
+    memory: [MMU_FULL]
+  linux_layer:
+    summary: Runs unmodified Linux programs
+    switch: BHARAT_ENABLE_COMPAT_LINUX
+    sources: [core/personalities/compat/linux]
+    maturity: [personality.linux_compat]
+    architectures: [x86_64, arm64, riscv64]
+    memory: [MMU_FULL]
+    proof: ["USER_INIT: LINUX_PROGRAM_OK"]
+  android_layer:
+    summary: Runs Android programs
+    switch: BHARAT_ENABLE_COMPAT_ANDROID
+    sources: [core/personalities/compat/android]
+    maturity: [personality.android_compat]
+    memory: [MMU_FULL]
+  windows_layer:
+    summary: Runs Windows programs
+    switch: BHARAT_ENABLE_SUBSYS_WINDOWS
+    sources: [core/personalities/compat/windows]
+    maturity: [personality.windows_compat]
+    memory: [MMU_FULL]
+  screen_output:
+    summary: The kernel finds the screen and gives it to a program
+    switch: BHARAT_BOOT_GUI
+    sources: [core/kernel/src/display]
+    hardware: [display]
+    proof: ["INIT: SCREEN_GIVEN_TO_BROKER"]
+  kernel_benchmarks:
+    summary: Measurements inside the kernel, for test images only
+    switch: BHARAT_ENABLE_BENCHMARKS
+    sources: [core/kernel/src/benchmark]
+  cpu_stop_test:
+    summary: Stops one CPU on purpose, for test images only
+    switch: BHARAT_SMP_FAULT_TEST
+    sources: [core/kernel/src/sched]
+    requires: [several_cpus]
+    proof: ["SMP_STOP: RECOVERED"]
+
+  # Not written yet
+  guaranteed_execution_time:
+    summary: A program gets its execution time in every period and cannot take more
+    exists: false
+  watchdog:
+    summary: Restarts the machine when the system stops responding
+    exists: false
+  trusted_boot:
+    summary: Only signed images start
+    exists: false
+
+drivers:
+  serial_pl011:
+    summary: Arm PL011 serial port, the console
+    switch: BHARAT_ENABLE_DRIVER_SERIAL_PL011
+    sources: [core/drivers/serial/pl011]
+    architectures: [arm64, arm32]
+    comes_with: ["board:qemu-virt-arm64", "board:qemu-virt-arm32"]
+    hardware: [serial]
+    proof: ["BOOT_HANDOFF: VALIDATED"]
+  serial_ns16550:
+    summary: NS16550 serial port, the console
+    switch: BHARAT_ENABLE_DRIVER_SERIAL_NS16550
+    sources: [core/drivers/serial/ns16550]
+    comes_with: ["arch:x86_64", "arch:riscv64", "arch:riscv32"]
+    hardware: [serial]
+    proof: ["BOOT_HANDOFF: VALIDATED"]
+  serial_sifive:
+    summary: SiFive serial port
+    switch: BHARAT_ENABLE_DRIVER_SERIAL_SIFIVE
+    sources: [core/drivers/serial/sifive_uart]
+    architectures: [riscv64, riscv32]
+    comes_with: ["arch:riscv64", "arch:riscv32"]
+    hardware: [serial]
+    proof: ["BOOT_HANDOFF: VALIDATED"]
+  serial_cmsdk:
+    summary: Arm CMSDK serial port, the console of the MPS3 boards
+    switch: BHARAT_ENABLE_DRIVER_SERIAL_CMSDK
+    sources: [core/drivers/serial/cmsdk_uart]
+    architectures: [arm32]
+    comes_with: ["board:mps3-an536"]
+    hardware: [serial]
+    proof: ["BOOT_HANDOFF: VALIDATED"]
+  virtio_net:
+    summary: Network card of a virtual machine
+    switch: BHARAT_ENABLE_DRIVER_VIRTIO_NET
+    sources: [core/drivers/net/virtio_net]
+    hardware: [network]
+  virtio_input:
+    summary: Keyboard and pointer of a virtual machine
+    switch: BHARAT_ENABLE_DRIVER_VIRTIO_INPUT
+    sources: [core/drivers/input/virtio_input]
+    hardware: [input]
+  can_core:
+    summary: What all CAN bus drivers share
+    switch: BHARAT_ENABLE_DRIVER_CAN_CORE
+    sources: [core/drivers/class/can]
+  can_loopback:
+    summary: A CAN controller that only talks to itself
+    switch: BHARAT_ENABLE_DRIVER_CAN_LOOPBACK
+    sources: [core/drivers/devices/can_loopback]
+    requires: [can_core]
+  virt_can:
+    summary: A simulated CAN controller
+    switch: BHARAT_ENABLE_DRIVER_VIRT_CAN
+    sources: [core/drivers/devices/virt_can]
+    requires: [can_core]
+  i2c_core:
+    summary: What all I2C bus drivers share
+    switch: BHARAT_ENABLE_DRIVER_I2C_CORE
+    sources: [core/drivers/bus/i2c]
+  spi_core:
+    summary: What all SPI bus drivers share
+    switch: BHARAT_ENABLE_DRIVER_SPI_CORE
+    sources: [core/drivers/bus/spi]
+  gpio_core:
+    summary: What all drivers for single input and output pins share
+    switch: BHARAT_ENABLE_GPIO
+    sources: [core/drivers/bus/gpio]
+  ptp_clock:
+    summary: Clock that a network keeps in step
+    switch: BHARAT_ENABLE_DRIVER_PTP_CLOCK
+    sources: [core/drivers/devices/ptp_clock]
+  fpga_manager:
+    summary: Loads and starts an FPGA
+    switch: BHARAT_ENABLE_DRIVER_FPGA_MGR
+    sources: [core/drivers/devices/fpga_mgr]
+  nvme:
+    summary: NVMe disks
+    switch: BHARAT_ENABLE_DRIVER_NVME
+    sources: [core/drivers/storage/nvme]
+    hardware: [block_storage]
+
+# Programs. The names, the dependencies and the runtime models are in services_catalog.yaml;
+# a program that is only here cannot be put into an image yet.
+services:
+  rt_task:
+    summary: Small programs that rt-supervisor runs, restarts and keeps apart
+    sources: [core/services/core/rt_task]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["RT_PROGRAMS: RUNNING"]
+  rt_libc:
+    summary: Checks the C library
+    sources: [core/services/core/rt_libc]
+    maturity: [userspace.c_library]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["RT_PROGRAMS: LIBC"]
+  namesvc:
+    summary: Finds a service by its name
+    sources: [core/services/namesvc]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["NAMESVC_READY"]
+  process_manager:
+    summary: Starts, stops and reaps programs
+    sources: [core/services/process_manager]
+    maturity: [process_manager.authority_backend]
+    grants: [bootstrap, endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["PROCESS_MANAGER_READY"]
+  vm_manager:
+    summary: Creates address spaces for other programs
+    sources: [core/services/vm_manager]
+    maturity: [vm_manager.authority_backend]
+    grants: [endpoint, process, vm_space]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["VM_MANAGER_READY"]
+  vm_test_client:
+    summary: The other side of the checks that init makes
+    sources: [core/services/core/vm_test_client]
+    comes_with: [namesvc]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["USER_INIT: SHARED_MEMORY_OK"]
+  linux_hello:
+    summary: The Linux program that shows the Linux layer at work
+    sources: [core/services/core/linux_hello]
+    comes_with: [linux_layer]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["USER_INIT: LINUX_PROGRAM_OK"]
+  devmgr:
+    summary: Finds devices and gives them to their drivers
+    sources: [core/services/devmgr]
+    maturity: [devmgr.service]
+  faultmgr:
+    summary: Decides what happens after a program failed
+    sources: [core/services/faultmgr]
+  telemetrymgr:
+    summary: Collects measurements and events
+    sources: [core/services/telemetrymgr]
+  storagemgr:
+    summary: Gives programs access to disks
+    sources: [core/services/storagemgr]
+  accelmgr:
+    summary: Shares accelerators between programs
+    sources: [core/services/device/accelmgr]
+  sensor_hub:
+    summary: Collects sensor values and checks them
+    sources: [core/services/sensor_hub]
+  actuator_manager:
+    summary: Checks commands to motors and valves, and puts them into a safe state
+    sources: [core/services/device/actuator_mgr]
+  time_sync:
+    summary: Keeps the clock in step with others
+    sources: [core/services/time_sync]
+  can_manager:
+    summary: Shares a CAN bus between programs
+    sources: [core/services/can/canmgr]
+    requires: [can_core]
+  network_manager:
+    summary: Configures the network
+    sources: [core/services/netmgr]
+  network_stack:
+    summary: TCP/IP
+    sources: [core/services/netstack]
+
+protocols:
+  modbus:
+    summary: Modbus, for machines and meters
+    exists: false
+  mqtt:
+    summary: MQTT, for messages to a server
+    exists: false
+    requires: [network_stack]
+  opc_ua:
+    summary: OPC UA, for industrial systems
+    exists: false
+    requires: [network_stack]
+  uds:
+    summary: UDS, vehicle diagnosis over CAN
+    exists: false
+    requires: [can_manager]
+  someip:
+    summary: SOME/IP, services in a vehicle network
+    exists: false
+    requires: [network_stack]
+  scpi:
+    summary: SCPI, for measuring instruments
+    exists: false
+
+applications:
+  machine_controller:
+    summary: Reads sensors and drives the machine
+    exists: false
+    requires: [sensor_hub, actuator_manager]
+  vehicle_gateway:
+    summary: Passes chosen messages between CAN buses and the network
+    exists: false
+    requires: [can_manager]
+  energy_logger:
+    summary: Reads meters and keeps the values
+    exists: false
+  instrument_sequencer:
+    summary: Runs a test plan on measuring instruments
+    exists: false
+  field_gateway:
+    summary: Collects values from the field and sends them to a server
+    exists: false
+    requires: [sensor_hub]
+  inference_server:
+    summary: Runs AI models on an accelerator
+    exists: false
+    requires: [accelmgr]

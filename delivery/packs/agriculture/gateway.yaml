@@ -1,0 +1,36 @@
+# A gateway on a farm: collects values from sensors in the field and sends them to a server.
+schema_version: 1
+product:
+  name: Agriculture gateway
+  pack: agriculture/gateway
+target:
+  architecture: riscv64
+  board: virt
+profiles:
+  memory: MMU_LITE
+  runtime: static
+  execution: RT
+  personality: NATIVE
+  display: none
+kernel_facilities:
+  required: [capability_checks, memory_protection, privilege_checks, watchdog, program_restart]
+  excluded: [linux_layer, android_layer, windows_layer, screen_output, kernel_benchmarks, cpu_stop_test]
+drivers:
+  required: [virtio_net]
+  optional: [i2c_core]
+services:
+  required: [rt_task, sensor_hub, network_stack]
+  optional: [time_sync]
+protocols:
+  required: [mqtt]
+applications:
+  required: [field_gateway]
+grants:
+  rt_task: [endpoint, process]
+resource_policy:
+  max_processes: 16
+  max_threads: 32
+  max_ipc_endpoints: 64
+  ram_kib: 131072
+validation:
+  require: [boot, services_running, isolation, restart, excluded_parts_absent, size_budget]

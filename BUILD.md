@@ -777,6 +777,27 @@ resolved `BHARAT_USERSPACE_RUNTIME_MODEL` to CMake and packages exactly one root
 `user_smoke`, `rt-supervisor`, `init-lite`, or `init`, respectively. Unknown
 values and the unsupported top-level `runtime_model` spelling fail validation.
 
+# Industry packs
+
+A pack (`delivery/packs/<industry>/<name>.yaml`) says what one product is made of.
+The resolver checks it and builds nothing:
+
+```bash
+./nirmaan resolve --pack delivery/packs/industrial/monitor.yaml --output build/monitor.json
+./nirmaan resolve --target delivery/targets/qemu/arm64_rtos_mmu_lite_headless.yaml  # services of a target
+python3 -m tools.pack_resolver check   # all packs and the list of parts, as in CI
+```
+
+Exit codes for a pack: 0 resolved, 1 refused (the pack is wrong), 2 the tool cannot run or
+the list of parts is wrong, 3 blocked (something that the pack needs is unfinished). The
+rules are in `docs/architecture/hardware-capability-packs.md`.
+
+Tests of the build and check tools:
+
+```bash
+python3 -m pytest -q quality/tests/pack_resolver quality/tests/tools tools/build/tests
+```
+
 # Native syscall ABI reproducibility
 
 Verify the Native manifest, compatibility lock, and deterministic generated

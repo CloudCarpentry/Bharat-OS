@@ -34,6 +34,10 @@ nirmaan doctor
 
 # List available shortcut targets and their architectural profiles
 nirmaan targets
+
+# Show what a target or an industry pack is made of, without building anything
+nirmaan resolve --target delivery/targets/qemu/arm64_rtos_mmu_lite_headless.yaml
+nirmaan resolve --pack delivery/packs/industrial/monitor.yaml   # 0 resolved, 1 refused, 3 blocked
 ```
 
 ### Building & Compiling

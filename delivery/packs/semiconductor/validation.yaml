@@ -1,0 +1,41 @@
+# A test station for chips: runs a test plan on measuring instruments.
+schema_version: 1
+product:
+  name: Semiconductor validation station
+  pack: semiconductor/validation
+target:
+  architecture: x86_64
+  board: qemu-virt-x86_64
+profiles:
+  memory: MMU_FULL
+  runtime: full
+  execution: GP
+  personality: LINUX
+  display: none
+kernel_facilities:
+  required: [capability_checks, memory_protection, privilege_checks, program_threads, demand_paging]
+  optional: [iommu]
+  excluded: [android_layer, windows_layer, cpu_stop_test]
+drivers:
+  required: [virtio_net]
+  optional: [fpga_manager, nvme]
+services:
+  required: [namesvc, process_manager, vm_manager]
+  optional: [storagemgr, telemetrymgr]
+protocols:
+  required: [scpi]
+applications:
+  required: [instrument_sequencer]
+grants:
+  namesvc: [endpoint, process]
+  process_manager: [bootstrap, endpoint, process]
+  vm_manager: [endpoint, process, vm_space]
+  vm_test_client: [endpoint, process]
+  linux_hello: [endpoint, process]
+resource_policy:
+  max_processes: 64
+  max_threads: 256
+  max_ipc_endpoints: 256
+  ram_kib: 524288
+validation:
+  require: [boot, services_running, isolation, excluded_parts_absent, size_budget]
