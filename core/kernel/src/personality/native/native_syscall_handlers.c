@@ -46,8 +46,8 @@ bh_operation_result_t bh_sys_thread_create(bh_syscall_ctx_t *ctx) {
     kstatus_t kst = bh_syscall_cap_lookup_process(ctx, args.process_cap, CAP_RIGHT_RESOURCE_ALLOC, &target);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
-    /* The kernel cannot start a second thread of a program in user mode yet, and
-     * thread_create() would run entry_point with the rights of the kernel. */
+    /* This request has no stack for the thread, and thread_create() would run entry_point
+     * with the rights of the kernel. Programs use BH_PROCESS_OP_START_THREAD. */
     return bh_op_result_kstatus(K_ERR_UNSUPPORTED);
 }
 
@@ -462,6 +462,9 @@ bh_operation_result_t bh_sys_read(bh_syscall_ctx_t *ctx) {
 bh_operation_result_t bh_sys_thread_exit(bh_syscall_ctx_t *ctx) {
     bh_thread_t *current = sched_current_thread();
     if (current) {
+        /* The program ends with its first thread */
+        if (current->process && current->process->main_thread == current)
+            (void)process_end_threads(current->process);
         (void)sched_mark_thread_terminated(current);
         bh_thread_yield();
         while(1);

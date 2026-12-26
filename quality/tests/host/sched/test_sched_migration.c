@@ -108,6 +108,12 @@ int cap_table_revoke(capability_table_t *t, uint32_t id) {
   if (status == K_OK) t->entries[id - 1U].in_use = 0U;
   return status;
 }
+static uint32_t g_waits_cancelled;
+void ipc_endpoint_cancel_all_for_thread(bh_thread_t *thread, int reason) {
+  assert(thread->state == THREAD_STATE_BLOCKED && reason == IPC_ERR_CANCELLED);
+  g_waits_cancelled++;
+  sched_wakeup(thread);
+}
 const personality_ops_t *personality_get_current_ops(void) { return NULL; }
 void ipc_async_check_timeouts(uint64_t now) { (void)now; }
 kstatus_t bh_mk_drain_local(uint32_t budget) { (void)budget; return K_OK; }
@@ -877,6 +883,143 @@ static void test_started_processes_are_limited(void) {
   assert(started > 20U && account->objects[MEM_ACCOUNT_PROCESSES] == started);
 }
 
+static bh_thread_t *thread_of(bh_process_t *program) {
+  bh_thread_t *t = thread_create(program, entry);
+  assert(t && t->process == program && t->owner_cpu == 0U);
+  t->first_user_entry_valid = 1U;
+  t->kernel_work = true; /* which keeps it at home */
+  memset(t->cpu_context, 0x5A, 16);
+  return t;
+}
+
+static uint32_t threads_of(const bh_process_t *program) {
+  uint32_t count = 0U, cursor = 0U;
+  g_cpu = program->owner_core_id;
+  while (process_next_thread(program->process_id, &cursor)) ++count;
+  assert(count == program->account->objects[MEM_ACCOUNT_THREADS]);
+  return count;
+}
+
+static void make_current(bh_thread_t *t, uint32_t priority) {
+  g_cpu = 0U;
+  assert(sched_set_priority(t->thread_id, priority) == 0);
+  if (sched_current_thread() != t) sched_reschedule();
+  assert(sched_current_thread() == t);
+}
+
+typedef enum {
+  ENDED_BY_LAUNCHER,
+  FAULT_AT_HOME,
+  FAULT_AWAY,       /* and its home does not answer */
+  FIRST_THREAD_ENDS,
+  WAYS_TO_END
+} way_to_end_t;
+
+/* One thread waits, one is on another CPU and one on its way to a third. */
+static void test_all_threads_end_with_the_program(void) {
+  for (uint32_t way = 0; way < WAYS_TO_END; ++way) {
+    for (uint32_t passes = 0; passes < 12U; ++passes) {
+      reset();
+      memset(&g_table, 0, sizeof(g_table));
+      g_waits_cancelled = 0U;
+      bh_process_t *program = process_create("threads");
+      bh_process_t *other = process_create("other");
+      bh_thread_t *bystander = thread_of(other);
+      bh_thread_t *first = thread_of(program);
+      assert(program->main_thread == first && !program->ending);
+
+      bh_thread_t *waiting = thread_of(program);
+      waiting->priority = waiting->base_priority = 20U;
+      assert(sched_set_priority(waiting->thread_id, 20U) == 0);
+      sched_reschedule();
+      assert(sched_current_thread() == waiting);
+      waiting->state = THREAD_STATE_BLOCKED;
+      sched_block();
+      assert(sched_current_thread() != waiting && waiting->state == THREAD_STATE_BLOCKED);
+
+      bh_thread_t *away = thread_of(program);
+      away->kernel_work = false;
+      assert(sched_place_thread(away, 1U << 1U, 0U) == K_OK);
+      run_all(10U);
+      assert_settled_on(away, 1U);
+      g_cpu = 0U;
+      bh_thread_t *moving = thread_of(program);
+      assert(threads_of(program) == 4U);
+      moving->kernel_work = false;
+      assert(sched_place_thread(moving, 1U << 2U, 0U) == K_OK);
+      for (uint32_t i = 0; i < passes; ++i) tick(i % CPUS);
+
+      g_cpu = 0U;
+      switch (way) {
+      case ENDED_BY_LAUNCHER:
+        make_current(bystander, 22U);
+        assert(process_end_threads(program) == K_OK);
+        break;
+      case FAULT_AT_HOME:
+        make_current(first, 21U);
+        /* The one that ends the others goes on until it ends itself */
+        if (passes % 2U == 1U) assert(process_end_threads(program) == K_OK);
+        assert(first->state == THREAD_STATE_RUNNING);
+        (void)thread_raise_fault(first, THREAD_FAULT_SEGV);
+        break;
+      case FAULT_AWAY:
+        g_cpu = 1U;
+        assert(sched_current_thread() == away);
+        (void)thread_raise_fault(away, THREAD_FAULT_SEGV);
+        break;
+      default:
+        assert(sched_terminate_tid(first->thread_id) == K_OK);
+        break;
+      }
+      run_all(20U);
+      assert(program->ending);
+      if (way == FAULT_AWAY || way == FIRST_THREAD_ENDS) {
+        assert(threads_of(program) == 3U);
+        g_cpu = 0U;
+        assert(process_destroy(program) == K_ERR_BUSY);
+        make_current(bystander, 22U);
+        sched_finish_ended_processes(); /* the home CPU finds out */
+        run_all(20U);
+      }
+      assert(threads_of(program) == 0U && g_waits_cancelled == 1U);
+      assert(threads_of(other) == 1U && bystander->state != THREAD_STATE_TERMINATED);
+      g_cpu = 0U;
+      assert(!other->ending && process_destroy(program) == K_OK);
+    }
+  }
+}
+
+static void test_threads_are_limited(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  bh_process_t *root = process_create("root");
+  bh_process_t *program = NULL;
+  assert(root->account->object_limit[MEM_ACCOUNT_THREADS] == MEM_ACCOUNT_NO_LIMIT);
+  assert(process_create_for("child", root->account, &program) == K_OK);
+  assert(program->account->object_limit[MEM_ACCOUNT_THREADS] == SCHED_MAX_THREADS / 4U);
+  program->account->object_limit[MEM_ACCOUNT_THREADS] = 2U;
+  (void)thread_of(program);
+  bh_thread_t *second = thread_of(program);
+  assert(!thread_create(program, entry) && threads_of(program) == 2U);
+  assert(sched_terminate_tid(second->thread_id) == K_OK);
+  run_all(5U);
+  assert(threads_of(program) == 1U);
+
+  /* No memory for its stack */
+  const size_t limit = program->account->limit;
+  program->account->limit = program->account->used;
+  assert(!thread_create(program, entry) && threads_of(program) == 1U);
+  program->account->limit = limit;
+  (void)thread_of(program);
+
+  /* No free thread: root has no limit */
+  root->account->limit = (size_t)-1;
+  while (thread_create(root, entry)) {}
+  const uint32_t threads = threads_of(root);
+  assert(threads > SCHED_MAX_THREADS / 2U);
+  assert(!thread_create(root, entry) && threads_of(root) == threads);
+}
+
 static void test_affinity_waits_for_a_silent_cpu(void) {
   reset();
   bh_thread_t *t = ready_thread();
@@ -1021,6 +1164,8 @@ int main(void) {
   test_home_stops_during_move();
   test_process_cleanup_is_retried();
   test_started_processes_are_limited();
+  test_all_threads_end_with_the_program();
+  test_threads_are_limited();
   test_affinity_waits_for_a_silent_cpu();
   test_terminate_a_thread_that_was_taken_back();
   test_program_without_a_home();

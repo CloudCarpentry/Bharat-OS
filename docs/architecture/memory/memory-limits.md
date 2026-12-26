@@ -14,7 +14,7 @@ see_also:
 ---
 # Limits per Program
 
-Each program has an account (`mem_account_t`) with a limit for its memory, and one each for the endpoints and the programs that it creates. What it makes the kernel allocate is charged to that account first. Above the limit the request fails and nothing is allocated, so one program cannot use up the memory of the others. It works the same with an MMU, MMU-Lite and an MPU.
+Each program has an account (`mem_account_t`) with a limit for its memory, and one each for the endpoints, the programs and the threads that it creates. What it makes the kernel allocate is charged to that account first. Above the limit the request fails and nothing is allocated, so one program cannot use up the memory of the others. It works the same with an MMU, MMU-Lite and an MPU.
 
 This has run in QEMU only. No real hardware has been used.
 
@@ -29,19 +29,20 @@ The kernel enforces limits, and the programs that start others choose them.
 
 The children of a program do not share its limit. A program that may start others can use its limit once for each of them, so give that right only to programs that are trusted with it.
 
-## Endpoints and programs
+## Endpoints, programs and threads
 
-Endpoints and processes come from tables that all programs on a CPU share. The kernel counts each entry for the program that asked for it, and refuses the next one at the limit.
+Endpoints, processes and threads come from tables that all programs on a CPU share. The kernel counts each entry for the program that asked for it, and refuses the next one at the limit.
 
 | Object | Counts for | Until |
 | --- | --- | --- |
 | Endpoint | The program that created it | No program has a capability to it any more |
 | Process | The program that started it | It has been reaped, and every CPU has let go of it |
+| Thread, also the first one | The program that it runs in | It has ended and no CPU uses its stack |
 
-- A new program has the limits of the program that created it, but at most a quarter of the table of one CPU. That is 8 programs, and 4 to 16 endpoints depending on the profile.
+- A new program has the limits of the program that created it, but at most a quarter of the table of one CPU. That is 8 programs, 32 threads, and 4 to 16 endpoints depending on the profile.
 - `BH_PROCESS_OP_SET_OBJECT_LIMITS` and `BH_PROCESS_OP_QUERY_OBJECTS` work like the operations for memory, with the same rules.
 - The first program (`init` or `rt-supervisor`) has no limit, because it starts all the others.
-- **Threads need no limit of their own.** Each program has one. `BH_SYS_THREAD_CREATE` and the Linux calls `clone` and `fork` are refused as unsupported: they used to start a thread that ran the program's code with the rights of the kernel.
+- [Several Threads in One Program](../kernel/tasks-threads/program-threads.md) tells how threads are started. `BH_SYS_THREAD_CREATE` and the Linux calls `clone` and `fork` are refused as unsupported.
 
 ## What is charged
 
@@ -76,6 +77,6 @@ Endpoints and processes come from tables that all programs on a CPU share. The k
 
 ## Evidence
 
-`core/lib/include/memory_limit_check.h` holds both sides of the boot check. `init` (`USER_INIT: MEMORY_LIMIT_OK`) and `rt-supervisor` (`RT_PROGRAMS: MEMORY_LIMIT`) start a program on each CPU in turn that takes shared memory and page tables until it is refused. It also creates endpoints and starts programs until it is refused, and asks for a thread. It must stop at each limit and get memory, endpoints and programs again after giving some back. Its creator must still get memory meanwhile, and use no more than before once the program has ended.
+`core/lib/include/memory_limit_check.h` holds both sides of the boot check. `init` (`USER_INIT: MEMORY_LIMIT_OK`) and `rt-supervisor` (`RT_PROGRAMS: MEMORY_LIMIT`) start a program on each CPU in turn that takes shared memory and page tables until it is refused. It also creates endpoints and starts programs until it is refused. It must stop at each limit and get memory, endpoints and programs again after giving some back. Its creator must still get memory meanwhile, and use no more than before once the program has ended.
 
-Host tests: `test_capability_ownership`, `host_test_vmm_fault`, `host_test_prot_domain_truth`, `host_test_mpu_user_window`, `test_vm_capability`, `host_test_ipc_transfer_lifetime` (endpoints), `host_test_sched_migration` (processes), `host_test_linux_ecosystem_phase4`.
+Host tests: `test_capability_ownership`, `host_test_vmm_fault`, `host_test_prot_domain_truth`, `host_test_mpu_user_window`, `test_vm_capability`, `host_test_ipc_transfer_lifetime` (endpoints), `host_test_sched_migration` (processes and threads), `host_test_linux_ecosystem_phase4`.

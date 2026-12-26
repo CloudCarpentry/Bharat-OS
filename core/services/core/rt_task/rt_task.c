@@ -3,7 +3,7 @@
 #include <bharat/uapi/init/bootstrap.h>
 #include <compute_check.h>
 #include <ipc_user.h>
-#include <private_memory_check.h>
+#include <thread_check.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -54,7 +54,7 @@ void _start(const bharat_user_startup_t *startup) {
     g_event_cap = (uint32_t)startup->bootstrap.system_control_endpoint;
 
     if (g_role == BH_RT_TASK_ROLE_SHARE || g_role == BH_RT_TASK_ROLE_GREEDY ||
-        g_role == BH_RT_TASK_ROLE_PRIVATE) {
+        g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS) {
         const bh_share_child_t self = {
             .process_cap = (uint32_t)startup->bootstrap.self_process_cap,
             .receive_cap = (uint32_t)startup->bootstrap.service_receive_endpoint,
@@ -64,6 +64,9 @@ void _start(const bharat_user_startup_t *startup) {
             .mode = BH_RT_TASK_ROLE_SHARE, .module = BH_RT_TASK_MODULE};
         stop(g_role == BH_RT_TASK_ROLE_SHARE    ? bh_share_run_child(&self)
              : g_role == BH_RT_TASK_ROLE_GREEDY ? bh_limit_run_child(&self, &starts)
+             : g_role == BH_RT_TASK_ROLE_THREADS
+                 ? bh_thread_run_child(&self, startup->bootstrap.online_core_mask,
+                                       startup->bootstrap.home_core_id)
                                                 : bh_private_run_child(&self));
     }
 

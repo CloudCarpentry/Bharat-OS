@@ -55,7 +55,7 @@ This has run in QEMU only. No real hardware has been used.
 - The image and the stack of a program are still allocated when it starts.
 - Page tables stay, and stay charged, until the address space ends.
 - NUMA migration leaves these pages where they are.
-- A program has one thread. Two threads of one program that touch the same page at once have been tested only as a repeated fault in the host test.
+- Two threads of one program that touch the same missing page at once have been tested only as a repeated fault in the host test.
 
 ## Evidence
 

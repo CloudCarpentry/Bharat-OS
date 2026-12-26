@@ -489,7 +489,22 @@ void test_mpu_changes_reach_hardware_at_once(void) {
     assert(hw_rights(0x3000) == 1);
     test_cpu = 1;
     assert(prot_domain_protect_region(a, 0x3000, 0x1000, 1) == K_OK);
-    assert(prot_domain_map_region(a, 0x7000, 0x7000, 0x1000, 1) == K_ERR_BUSY);
+    /* A new region reaches the other CPU, at the latest with its answer */
+    test_ipis = 0;
+    assert(prot_domain_map_region(a, 0x7000, 0x7000, 0x1000, 1) == K_OK);
+    test_answer_after = 1000000U;
+    assert(prot_domain_map_region(a, 0xB000, 0xB000, 0x1000, 3) == K_OK);
+    assert(test_ipis == 2U);
+    test_cpu = 0;
+    assert(hw_rights(0x7000) == 1 && hw_rights(0xB000) == -1);
+    test_cpu = 1;
+    test_answer_after = 0U;
+    test_answer();
+    test_cpu = 0;
+    assert(hw_rights(0x7000) == 1 && hw_rights(0xB000) == 3);
+    test_cpu = 1;
+    assert(prot_domain_unmap_region(a, 0x7000, 0x1000) == K_OK);
+    assert(prot_domain_unmap_region(a, 0xB000, 0x1000) == K_OK);
     /* and leaving a domain that is not loaded here changes nothing */
     assert(prot_domain_deactivate(a) == K_OK);
     test_cpu = 0;

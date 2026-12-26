@@ -1,0 +1,88 @@
+#include "process/user_thread.h"
+
+#include <bharat/uapi/bootstrap/service_launch.h>
+
+#include "arch/user_entry.h"
+#include "hal/hal.h"
+#include "syscall/usercopy.h"
+#include "trap/syscall_status.h"
+
+/*
+ * More threads of a program that runs. All of them have the same home CPU, which owns the
+ * address space and the CSpace. What they ask of the kernel is therefore done there, one
+ * request at a time, wherever they compute.
+ */
+
+/* The first thing that the thread does, still in the kernel. It may move to another CPU
+ * here, because it holds nothing yet. */
+static void user_thread_enter(void *entry) {
+    sched_end_kernel_work();
+    arch_enter_user(entry);
+}
+
+static kstatus_t request_check(const bh_process_t *process, const bh_thread_request_t *req) {
+    if (req->version != BH_THREAD_ABI_VERSION || req->struct_size != sizeof(*req) ||
+        req->entry > UINTPTR_MAX || req->argument > UINTPTR_MAX ||
+        req->stack_top > UINTPTR_MAX || req->stack_top < BH_THREAD_STACK_ALIGNMENT ||
+        req->stack_top % BH_THREAD_STACK_ALIGNMENT != 0U ||
+        req->priority > SCHED_MAX_PRIORITY) return K_ERR_INVALID_ARG;
+    if (process->cpu_limit != 0U && (req->cpus & ~process->cpu_limit) != 0U)
+        return K_ERR_CAP_DENIED;
+    if (req->priority > process->priority_limit) return K_ERR_CAP_DENIED;
+
+    /* The hardware checks every access. This finds mistakes while the caller can be told. */
+    bh_status_t usable = bh_user_range_validate((const void *)(uintptr_t)req->entry, 1U,
+                                                BH_USER_ACCESS_EXEC);
+    if (usable == BH_OK)
+        usable = bh_user_range_validate(
+            (const void *)(uintptr_t)(req->stack_top - BH_THREAD_STACK_ALIGNMENT),
+            BH_THREAD_STACK_ALIGNMENT, BH_USER_ACCESS_WRITE);
+    return bh_status_to_kstatus(usable);
+}
+
+/* Places the thread, which has never run, and lets it go. */
+static kstatus_t thread_release(bh_thread_t *thread, const bh_thread_request_t *req) {
+    const bh_thread_t *creator = sched_current_thread();
+    thread->priority = creator->base_priority;
+    thread->base_priority = creator->base_priority;
+    thread->affinity_mask = creator->affinity_mask;
+    if (req->cpus != 0U || req->priority != 0U) {
+        kstatus_t status = sched_place_thread(
+            thread, req->cpus != 0U ? req->cpus : creator->affinity_mask, req->priority);
+        if (status != K_OK) return status;
+    }
+    return sched_enqueue(thread, hal_cpu_get_id()) == 0 ? K_OK : K_ERR_NO_RESOURCES;
+}
+
+kstatus_t user_thread_start(bh_process_t *process, uintptr_t request, uintptr_t result) {
+    bh_thread_request_t req;
+    bh_status_t copied = bh_copy_from_user(&req, (const void *)request, sizeof(req));
+    if (copied != BH_OK) return bh_status_to_kstatus(copied);
+    kstatus_t status = request_check(process, &req);
+    if (status != K_OK) return status;
+    if (__atomic_load_n(&process->ending, __ATOMIC_ACQUIRE)) return K_ERR_BAD_STATE;
+
+    arch_user_entry_t entry = {0};
+    status = arch_user_entry_prepare(&entry, process->addr_space, (uintptr_t)req.entry,
+                                     (uintptr_t)req.stack_top, (uintptr_t)req.argument);
+    if (status != K_OK) return status;
+    bh_thread_t *thread = thread_create_detached_arg(process, user_thread_enter, &entry);
+    if (!thread) return K_ERR_NO_RESOURCES;
+
+    const bh_thread_result_t created = {.version = BH_THREAD_ABI_VERSION,
+        .struct_size = sizeof(created), .thread_id = thread->thread_id};
+    /* The caller knows the thread before it can run */
+    status = bh_status_to_kstatus(bh_copy_to_user((void *)result, &created, sizeof(created)));
+    if (status == K_OK) status = thread_release(thread, &req);
+    if (status != K_OK) (void)thread_destroy(thread);
+    return status;
+}
+
+kstatus_t user_thread_exists(const bh_process_t *process, uint64_t thread_id) {
+    uint32_t cursor = 0U;
+    const bh_thread_t *thread;
+    while ((thread = process_next_thread(process->process_id, &cursor)) != NULL) {
+        if (thread->thread_id == thread_id) return K_OK;
+    }
+    return K_ERR_NOT_FOUND;
+}

@@ -117,8 +117,9 @@ Command identity is verified via `(origin_cpu, slot, generation)` and additional
 *   The launcher chooses the home with `BH_BOOTSTRAP_ON_CPU(cpu)` in the opcode of `LAUNCH` or `CREATE_IMAGE`, and reads the result with `bh_process_image_home_cpu()` or `bh_bootstrap_launch_home_cpu()`. The kernel refuses a CPU outside the launcher's own limit. Which CPU to take is policy: init puts `process_manager` on the CPU after its own, and `process_manager` takes the CPUs that a request allows in turn.
 *   The kernel creates and manages such a program with the launcher's own thread. `sched_visit_cpu()` takes it to the CPU that will own, or owns, the program, and back. It uses user memory and the launcher's CSpace only at home. No second lifecycle protocol is needed, and each object is still changed by its owner only.
 *   A thread that is terminated during a visit first completes its kernel work, so no half-made program stays behind.
+*   All threads of a program have the same home CPU, so their system calls are served there one after the other. `process_end_threads()` ends them wherever they are, and the process is released after the last one. See [Several Threads in One Program](../architecture/kernel/tasks-threads/program-threads.md).
 *   A priority may change while a thread is asleep or on its way to another CPU. `sched_enqueue()` and `sched_switch_to()` therefore set the entity's priority to the thread's before queueing it. Dequeueing finds the queue by the entity's priority, and an empty queue with its ready bit set stops the CPU from picking anything.
-*   `BH_PROCESS_OP_PLACE` restricts a program to a set of CPUs and sets its priority. A program may place itself, but only within the CPUs and the priority its launcher gave it, and its children inherit the CPU limit.
+*   `BH_PROCESS_OP_PLACE` restricts a program to a set of CPUs and sets its priority. A program may place its calling thread, but only within the CPUs and the priority its launcher gave it, and its children inherit the CPU limit.
 
 ## Consequences
 

@@ -8,7 +8,7 @@
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/system/memory.h>
 #include <bharat/vm/client.h>
-#include <private_memory_check.h>
+#include <thread_check.h>
 #include <ipc_user.h>
 
 /* Inside the user range of every build with address translation */
@@ -319,6 +319,11 @@ void init_check_memory_limit(uint32_t namesvc_cap) {
 void init_check_private_memory(uint32_t namesvc_cap) {
     report(check_memory(namesvc_cap, BH_VM_TEST_CLIENT_PRIVATE, bh_private_run_parent),
            "USER_INIT: PRIVATE_MEMORY_OK\n");
+}
+
+void init_check_threads(uint32_t namesvc_cap) {
+    report(check_memory(namesvc_cap, BH_VM_TEST_CLIENT_THREADS, bh_thread_run_parent),
+           "USER_INIT: THREADS_OK\n");
 }
 
 #if defined(BHARAT_SMP_BENCHMARK)

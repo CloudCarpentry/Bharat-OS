@@ -1,6 +1,7 @@
 #include "mm/vm_cap_dispatch.h"
 #include "vm_cap_internal.h"
 #include "mm/demand_region.h"
+#include "mm/tlb.h"
 #include "mm/vm_mapping.h"
 #include "hal/hal.h"
 #include "sched/sched.h"
@@ -28,6 +29,10 @@ static kstatus_t map_here(bh_process_t *process, const bh_cap_locator_t *memory,
         (void)cap_table_revoke(table, copy);
         return status;
     }
+    /* Another CPU that runs a thread of the program may remember that nothing was here. */
+    if ((aspace_get_active_mask(process->addr_space) & ~(1ULL << hal_cpu_get_id())) != 0U)
+        (void)tlb_invalidate_all(process->addr_space, (uintptr_t)req->address,
+                                 (size_t)req->length, TLB_INV_RANGE);
     *result = (bh_vm_result_t){.address = req->address, .length = req->length,
                                .protection = req->protection};
     return K_OK;

@@ -185,6 +185,7 @@ int services_init_main(void) {
     init_check_shared_memory(init_runtime_namesvc_cap());
     init_check_memory_limit(init_runtime_namesvc_cap());
     init_check_private_memory(init_runtime_namesvc_cap());
+    init_check_threads(init_runtime_namesvc_cap());
     visit_all_cpus(startup);
 #if defined(BHARAT_SMP_BENCHMARK)
     if (init_runtime_vm_manager_ready()) init_run_benchmark(init_runtime_namesvc_cap());

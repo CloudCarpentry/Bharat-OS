@@ -1,0 +1,324 @@
+#ifndef BHARAT_THREAD_CHECK_H
+#define BHARAT_THREAD_CHECK_H
+
+#include <private_memory_check.h>
+#include <thread_user.h>
+
+/*
+ * A program with several threads, each on another CPU if there are enough. They use the
+ * kernel at the same time, wait at one endpoint, and use memory that is mapped while they
+ * run. At the end all of them must end with the program, whatever they are doing. Both sides
+ * are here, because init and rt-supervisor each start another program for this.
+ */
+
+#define BH_THREADS 3U
+#define BH_THREAD_STACK 0x3000U
+#define BH_THREAD_ADDRESS 0x62000000U /* the state of the threads and their stacks */
+#define BH_THREAD_LATE_ADDRESS 0x64000000U
+#define BH_THREAD_LENGTH 0x10000U
+#define BH_THREAD_CALLS 10U
+#define BH_THREAD_ROUNDS 2U
+
+/* The parent says how the program is to end */
+enum {
+    BH_THREAD_MSG_RETURN = 41, /* its first thread returns */
+    BH_THREAD_MSG_FAULT,       /* another thread faults */
+    BH_THREAD_MSG_ENDING,      /* reported just before */
+};
+
+struct bh_thread_state;
+
+typedef struct {
+    struct bh_thread_state *state;
+    uint32_t index;
+    uint32_t failed; /* the step, or 0 */
+    uint64_t id;
+} bh_thread_worker_t;
+
+typedef struct bh_thread_state {
+    uint32_t process_cap;
+    uint32_t send;
+    uint32_t receive;
+    uint32_t calls;    /* made by all threads */
+    uint32_t waiting;  /* threads that are past their calls */
+    uint32_t received; /* sum of the messages */
+    uint32_t written;
+    uint32_t counter;
+    uint32_t fault;
+    uint32_t *late; /* memory that did not exist when the threads started */
+    bh_thread_worker_t workers[BH_THREADS + 1U];
+} bh_thread_state_t;
+
+_Static_assert(sizeof(bh_thread_state_t) <= 0x1000U, "the stacks begin after one page");
+_Static_assert(0x1000U + (BH_THREADS + 1U) * BH_THREAD_STACK <= BH_THREAD_LENGTH, "room for the stacks");
+
+static inline uint32_t bh_thread_word(uint32_t index) {
+    return 0x54485244U + index * 0x01010101U;
+}
+
+/* ---- The other threads ---- */
+
+/* Returns the step that failed, or 0 */
+static inline uint32_t bh_thread_use_kernel(bh_thread_state_t *state, uint32_t index) {
+    uint32_t on_stack[16];
+    uint64_t last = 0;
+    for (uint32_t i = 0; i < 16U; ++i) on_stack[i] = bh_thread_word(index) + i;
+    for (uint32_t call = 0; call < BH_THREAD_CALLS; ++call) {
+        uint64_t now = 0;
+        uint32_t copy = 0;
+        uint32_t message = index;
+        uint32_t length = 0;
+        bh_limit_endpoint_t endpoint = {0};
+        /* On the CPU of the thread, and then on the home CPU of the program */
+        if (bh_syscall(SYSCALL_TIME_GET, 1, (long)(uintptr_t)&now, 0, 0, 0, 0) != 0 || now < last)
+            return 1;
+        last = now;
+        /* The limit may be reached by all threads together */
+        if (ipc_endpoint_create(&endpoint.send, &endpoint.receive) == 0) {
+            if (ipc_endpoint_send(endpoint.send, &message, sizeof(message), 0, 0, 0) != 0) return 2;
+            message = 0;
+            if (ipc_endpoint_receive(endpoint.receive, &message, sizeof(message), &length, 0,
+                                     &copy) != 0 || message != index) return 3;
+            if (ipc_endpoint_close(endpoint.receive) != 0 ||
+                ipc_endpoint_close(endpoint.send) != 0) return 4;
+        }
+        (void)__atomic_add_fetch(&state->calls, 1U, __ATOMIC_RELAXED);
+        for (uint32_t i = 0; i < 16U; ++i) {
+            if (((volatile uint32_t *)on_stack)[i] != bh_thread_word(index) + i) return 5;
+        }
+    }
+    return 0;
+}
+
+static inline uint32_t bh_thread_work(bh_thread_state_t *state, uint32_t index) {
+    const uint32_t step = bh_thread_use_kernel(state, index);
+    if (step != 0U) return step;
+
+    uint32_t message = 0;
+    uint32_t length = 0;
+    uint32_t none = 0;
+    (void)__atomic_add_fetch(&state->waiting, 1U, __ATOMIC_RELEASE);
+    if (ipc_endpoint_receive(state->receive, &message, sizeof(message), &length, BH_SHARE_TICKS,
+                             &none) != 0) return 6;
+    (void)__atomic_add_fetch(&state->received, message, __ATOMIC_RELEASE);
+
+    /* Without a system call, so the thread stays on its CPU while the memory appears */
+    uint32_t *late;
+    do {
+        late = __atomic_load_n(&state->late, __ATOMIC_ACQUIRE);
+        (void)__atomic_add_fetch(&state->counter, 1U, __ATOMIC_RELAXED);
+    } while (!late);
+    if (late[index] != 0U) return 7;
+    late[index] = bh_thread_word(index);
+    (void)__atomic_add_fetch(&state->written, 1U, __ATOMIC_RELEASE);
+    return 0;
+}
+
+static __attribute__((unused)) void bh_thread_worker(void *argument) {
+    bh_thread_worker_t *self = argument;
+    self->failed = bh_thread_work(self->state, self->index);
+}
+
+/* One waits, one computes and one may fault, until the program ends */
+static __attribute__((unused)) void bh_thread_last_worker(void *argument) {
+    const bh_thread_worker_t *self = argument;
+    bh_thread_state_t *state = self->state;
+    uint32_t message = 0;
+    uint32_t length = 0;
+    (void)__atomic_add_fetch(&state->waiting, 1U, __ATOMIC_RELEASE);
+    for (;;) {
+        if (self->index == 0U)
+            (void)ipc_endpoint_receive(state->receive, &message, sizeof(message), &length,
+                                       BH_SHARE_TICKS, 0);
+        (void)__atomic_add_fetch(&state->counter, 1U, __ATOMIC_RELAXED);
+        if (self->index == 1U && __atomic_load_n(&state->fault, __ATOMIC_ACQUIRE) != 0U)
+            *(volatile uint32_t *)state->late = 1U; /* no longer mapped */
+    }
+}
+
+/* ---- Their program ---- */
+
+/* The nth CPU after home that runs programs, as a mask */
+static inline uint32_t bh_thread_cpu(uint64_t online, uint32_t home, uint32_t n) {
+    for (uint32_t i = 1;; ++i) {
+        const uint32_t cpu = (home + i) % 32U;
+        if ((online & (1ULL << cpu)) != 0U && n-- == 0U) return 1U << cpu;
+    }
+}
+
+static inline long bh_thread_start_worker(bh_thread_state_t *state, uint32_t index,
+                                          bh_thread_function_t function, uint64_t online,
+                                          uint32_t home) {
+    bh_thread_worker_t *worker = &state->workers[index];
+    worker->state = state;
+    worker->index = index;
+    worker->failed = 100U;
+    uint8_t *stack = (uint8_t *)state + 0x1000U + index * BH_THREAD_STACK;
+    long status = bh_thread_run(state->process_cap, function, worker, stack, BH_THREAD_STACK,
+                                bh_thread_cpu(online, home, index), BH_PROCESS_PRIORITY_TASK,
+                                &worker->id);
+    /* Where CPUs are partitioned, some refuse the thread */
+    if (status != 0)
+        status = bh_thread_run(state->process_cap, function, worker, stack, BH_THREAD_STACK, 0U,
+                               BH_PROCESS_PRIORITY_TASK, &worker->id);
+    return status;
+}
+
+static inline bool bh_thread_reaches(const uint32_t *word, uint32_t value) {
+    for (uint32_t tick = 0; tick < 2U * BH_SHARE_TICKS; ++tick) {
+        if (__atomic_load_n(word, __ATOMIC_ACQUIRE) == value) return true;
+        bh_share_sleep();
+    }
+    return false;
+}
+
+static inline bool bh_thread_count_is(uint32_t me, uint32_t threads) {
+    bh_process_objects_t now = {0};
+    return bh_limit_query_objects(me, &now) && now.threads == threads;
+}
+
+/* None of these may start a thread */
+static inline bool bh_thread_bad_starts_fail(uint32_t me, bh_thread_state_t *state) {
+    const uintptr_t stack = (uintptr_t)state + 0x1000U + BH_THREAD_STACK;
+    const bh_thread_request_t good = {.version = BH_THREAD_ABI_VERSION,
+        .struct_size = sizeof(good), .entry = (uintptr_t)bh_thread_main, .stack_top = stack};
+    for (uint32_t i = 0; i < 7U; ++i) {
+        bh_thread_request_t request = good;
+        bh_thread_result_t result = {0};
+        switch (i) {
+        case 0: request.version = 0U; break;
+        case 1: request.entry = (uintptr_t)state; break; /* data */
+        case 2: request.entry = 0U; break;
+        case 3: request.stack_top = stack - 4U; break;
+        case 4: request.stack_top = BH_THREAD_STACK_ALIGNMENT; break;
+        case 5: request.priority = 31U; break; /* more than the program has */
+        default: request.struct_size = 0U; break;
+        }
+        if (bh_shared_invoke(me, BH_PROCESS_OP_START_THREAD, &request, &result) == 0) return false;
+    }
+    bh_thread_result_t result = {0};
+    return bh_shared_invoke(me, BH_PROCESS_OP_START_THREAD, &good, 0) != 0 &&
+           bh_shared_invoke(state->send, BH_PROCESS_OP_START_THREAD, &good, &result) != 0 &&
+           bh_thread_count_is(me, 1U);
+}
+
+/* All threads from their start to their end */
+static inline int32_t bh_thread_round(bh_thread_state_t *state, uint64_t online, uint32_t home) {
+    const uint32_t me = state->process_cap;
+    bh_private_memory_t late = {0};
+    state->calls = state->waiting = state->received = state->written = 0U;
+    state->late = 0;
+    for (uint32_t i = 0; i < BH_THREADS; ++i) {
+        if (bh_thread_start_worker(state, i, bh_thread_worker, online, home) != 0) return 111;
+    }
+    if (!bh_thread_count_is(me, BH_THREADS + 1U)) return 112;
+    if (bh_thread_start_worker(state, BH_THREADS, bh_thread_worker, online, home) == 0) return 113;
+
+    if (!bh_thread_reaches(&state->waiting, BH_THREADS)) return 114;
+    if (state->calls != BH_THREADS * BH_THREAD_CALLS) return 115;
+    uint32_t sum = 0;
+    for (uint32_t i = 1; i <= BH_THREADS; ++i) {
+        const uint32_t message = 1U << (4U * i);
+        sum += message;
+        if (ipc_endpoint_send(state->send, &message, sizeof(message), BH_SHARE_TICKS, 0, 0) != 0)
+            return 116;
+    }
+    if (!bh_thread_reaches(&state->received, sum)) return 117;
+
+    if (bh_private_reserve(me, BH_THREAD_LATE_ADDRESS, BH_THREAD_LENGTH, BH_SHARE_RW, &late) != 0)
+        return 118;
+    __atomic_store_n(&state->late, (uint32_t *)late.address, __ATOMIC_RELEASE);
+    if (!bh_thread_reaches(&state->written, BH_THREADS)) return 119;
+    for (uint32_t i = 0; i < BH_THREADS; ++i) {
+        for (uint32_t tick = 0; !bh_thread_has_ended(me, state->workers[i].id); ++tick) {
+            if (tick == BH_SHARE_TICKS) return 120;
+            bh_share_sleep();
+        }
+        if (state->workers[i].failed != 0U) return 130 + (int32_t)state->workers[i].failed;
+        if (state->late[i] != bh_thread_word(i)) return 121;
+    }
+    if (!bh_thread_count_is(me, 1U)) return 122;
+    return bh_private_release(me, &late) == 0 ? 0 : 123;
+}
+
+/* Returns the step that failed, or 0 to end the program with its first thread */
+static inline int32_t bh_thread_run_child(const bh_share_child_t *self, uint64_t online,
+                                          uint32_t home) {
+    const uint32_t me = self->process_cap;
+    bh_private_memory_t memory = {0};
+    bh_process_memory_t first = {0};
+    bh_process_memory_t now = {0};
+    bh_process_objects_t objects = {0};
+    uint32_t end = 0;
+    uint32_t length = 0;
+    uint32_t none = 0;
+
+    if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, 0)) return 101;
+    if (ipc_endpoint_receive(self->receive_cap, &end, sizeof(end), &length, BH_SHARE_TICKS,
+                             &none) != 0 || length != sizeof(end)) return 102;
+    if (!bh_limit_query_objects(me, &objects) || objects.threads != 1U ||
+        objects.thread_limit != BH_THREADS + 1U) return 103;
+    if (bh_private_reserve(me, BH_THREAD_ADDRESS, BH_THREAD_LENGTH, BH_SHARE_RW, &memory) != 0)
+        return 104;
+    bh_thread_state_t *state = memory.address;
+    state->process_cap = me;
+    if (ipc_endpoint_create(&state->send, &state->receive) != 0) return 105;
+    if (!bh_thread_bad_starts_fail(me, state)) return 106;
+
+    for (uint32_t round = 0; round < BH_THREAD_ROUNDS; ++round) {
+        const int32_t step = bh_thread_round(state, online, home);
+        if (step != 0) return step;
+        if (!bh_limit_query(me, &now)) return 107;
+        if (round == 0U) first = now; /* now the page tables are there */
+        if (now.used != first.used) return 108;
+    }
+
+    state->waiting = 0U;
+    for (uint32_t i = 0; i < BH_THREADS; ++i) {
+        if (bh_thread_start_worker(state, i, bh_thread_last_worker, online, home) != 0) return 124;
+    }
+    if (!bh_thread_reaches(&state->waiting, BH_THREADS)) return 125;
+    if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, BH_THREAD_MSG_ENDING)) return 126;
+    if (end != BH_THREAD_MSG_FAULT) return 0;
+    __atomic_store_n(&state->fault, 1U, __ATOMIC_RELEASE);
+    for (uint32_t tick = 0; tick < BH_SHARE_TICKS; ++tick) bh_share_sleep();
+    return 127;
+}
+
+/* ---- The program that starts it ---- */
+
+/* Returns 0, or the step that failed. The caller then reaps the other program, which the
+ * kernel allows only after all its threads have ended. */
+static inline int32_t bh_thread_run_parent(const bh_share_parent_t *p) {
+    static uint32_t count;
+    const uint32_t end = count++ % 2U == 0U ? BH_THREAD_MSG_FAULT : BH_THREAD_MSG_RETURN;
+    bh_process_objects_t objects = {0};
+    bh_process_image_result_t info = {0};
+
+    if (!bh_share_child_says(p, 0U)) return 81;
+    if (!bh_limit_query_objects(p->process_cap, &objects) || objects.threads != 1U ||
+        objects.thread_limit > 32U) return 82;
+    if (!bh_limit_set_objects(p->process_cap, objects.endpoint_limit, objects.process_limit,
+                              BH_THREADS + 1U)) return 83;
+    /* Nobody but the program itself may start threads in it */
+    const bh_thread_request_t request = {.version = BH_THREAD_ABI_VERSION,
+        .struct_size = sizeof(request), .entry = (uintptr_t)bh_thread_main,
+        .stack_top = BH_THREAD_ADDRESS};
+    bh_thread_result_t result = {0};
+    if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_START_THREAD, &request, &result) == 0)
+        return 84;
+    if (!bh_share_tell(p, end, 0U)) return 85;
+    /* While it starts its threads: they can still go everywhere */
+    if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
+                         (const void *)(uintptr_t)(uint32_t)p->online,
+                         (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0) return 86;
+    if (!bh_share_child_says(p, BH_THREAD_MSG_ENDING)) return 87;
+    for (uint32_t tick = 0; bh_shared_invoke(p->process_cap, BH_PROCESS_OP_QUERY, 0, &info) == 0;
+         ++tick) {
+        if (tick == BH_SHARE_TICKS) return 88;
+        bh_share_sleep();
+    }
+    return 0;
+}
+
+#endif
