@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Anku, the Bharat-OS elephant</title>
+  <desc>Anku in one colour, drawn on a grid of 32 pixels</desc>
+  <path fill="#000000" d="M9 7C5 2 1 5 1 11C1 17 4 19 9 17V20H10V29H14V25H18V29H22V22C26 23 28 20 28 17H25C25 19 23 19 22 18V17C28 19 31 17 31 11C31 5 27 2 23 7C22 5 20 5 18 5V3H14V5C12 5 10 5 9 7ZM10 9H22V15H10Z"/>
+  <path fill="#000000" d="M12 10H14V14H12ZM18 10H20V14H18Z"/>
+</svg>

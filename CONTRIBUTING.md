@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="delivery/assets/branding/banner.png" alt="Bharat-OS: the B logo with a processor in it, the words Verified. Sovereign. Open., and Anku, the elephant mascot" width="100%" />
+</p>
+
 # Contributing to Bharat-OS
 
 Thank you for your interest in contributing to Bharat-OS! This document explains our standards, conventions, and how to get started.

@@ -8,13 +8,13 @@
   },
   "tier_max_bytes": {
     "1": 32768,
-    "2": 327680,
-    "3": 327680
+    "2": 524288,
+    "3": 524288
   },
   "assets": [
     {
-      "id": "logo_mono",
-      "source": "branding/logos/bharat-mono.svg",
+      "id": "logo_monochrome",
+      "source": "branding/logos/bharat-monochrome.svg",
       "sha256": "2bce5b9104d3cffedb9f2d72731e03d36accde234e8e8976c0e8063d36df67e4",
       "licence": "CC-BY-4.0",
       "outputs": [
@@ -55,48 +55,226 @@
       ]
     },
     {
-      "id": "elephant_mono",
-      "source": "branding/mascot/elephant-mono.svg",
-      "sha256": "b7cb75c9066ef26c0e126a96f8eca325ecacc0d46e3bc17a500c7ceffc29eb46",
+      "id": "wordmark",
+      "source": "branding/logos/bharat-wordmark.svg",
+      "sha256": "1ac7953506c6c92da288206e96dcdb608dcafc492d6cb91b777cb0911e899586",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 2, "format": "lvgl", "width": 204, "height": 32, "max_bytes": 26112, "recolor": {"#0A0F1E": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "anku_monochrome",
+      "source": "branding/mascots/anku-monochrome.svg",
+      "sha256": "150d854d60605fe749597f0865d7b23273825f65616557d2ec662d65f0b6fac9",
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 1, "format": "mono1", "width": 32, "height": 32, "max_bytes": 128}
       ]
     },
     {
-      "id": "elephant_ready",
-      "source": "branding/mascot/elephant-ready.svg",
-      "sha256": "d3f2b7ed4836b226be960e04e3a484ae309a42cc2ede480dce1c0743c4ee870e",
+      "id": "anku",
+      "source": "branding/mascots/anku.svg",
+      "sha256": "f35b76a1a6db7d0c2af1771628082c30d18bd876a316d622238a07f372cfeb2b",
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
       ]
     },
     {
-      "id": "elephant_booting",
-      "source": "branding/mascot/elephant-booting.svg",
-      "sha256": "9f4edf2ed5685a4035a6322c0ff9dcd4192b08362a707b7ff4ea6b18b8deccd6",
+      "id": "anku_ready",
+      "source": "branding/mascots/anku-ready.svg",
+      "sha256": "3c5076d5751ed7f4c0af350e461086255d6bf4c8fed75c55cab98c29c0d735ae",
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
       ]
     },
     {
-      "id": "elephant_working",
-      "source": "branding/mascot/elephant-working.svg",
-      "sha256": "2c405b545562294bbb5674fb1cab5d945ee88e684ec6b93b84abef4e54388a40",
+      "id": "anku_booting",
+      "source": "branding/mascots/anku-booting.svg",
+      "sha256": "bec62756090b63bba2ed7761bfc5e2e3c0c4d179fc57835fd8527c765d89fde3",
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
       ]
     },
     {
-      "id": "elephant_recovery",
-      "source": "branding/mascot/elephant-recovery.svg",
-      "sha256": "517b637ecf114834709402ce09e3c2fc8f19380e61e2a9b08f96be3dded13e13",
+      "id": "anku_working",
+      "source": "branding/mascots/anku-working.svg",
+      "sha256": "5ac2621b07256c6012b83d0e0befc3ab1a26e3851f438d71b7d136e341ef12f7",
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
+      ]
+    },
+    {
+      "id": "anku_recovery",
+      "source": "branding/mascots/anku-recovery.svg",
+      "sha256": "9d44be8656b76f72815e890559ef7d8d0d1918490c07b7f5d52e027fa6ff7e6d",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
+      ]
+    },
+    {
+      "id": "icon_contrast",
+      "source": "icons/accessibility/contrast.svg",
+      "sha256": "337589fcbe9e9aa97594229b4c876261725816a1f3022e2b1a5a6db6450a1be5",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_network",
+      "source": "icons/connectivity/network.svg",
+      "sha256": "14034da6a98600057443f82612bcba7814ff1d070ec686bac8fe599eda339e60",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_wireless",
+      "source": "icons/connectivity/wireless.svg",
+      "sha256": "c539f2a455033f59654abd1d8a9164171a09481c2521f0a3cf4be6c676390b67",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_battery",
+      "source": "icons/hardware/battery.svg",
+      "sha256": "40e2a1fea9165b1dd34ce5fbad1e527c16e4a3c4d0bf8e7d02f1777411a0109a",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_memory",
+      "source": "icons/hardware/memory.svg",
+      "sha256": "2879f12f4442ab54e47bd5ae384a1773ed87fed8a460e286a3b82f2f8e64f778",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_processor",
+      "source": "icons/hardware/processor.svg",
+      "sha256": "c34b3d04101330b9faae8ce3fa6d0b2b196f5b154cc5d985058794959d45b33a",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_sensors",
+      "source": "icons/hardware/sensors.svg",
+      "sha256": "86705f569a919f569adb5e36a734bf70982f32da8a9b2aa86d5070cdbd2926c7",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_storage",
+      "source": "icons/hardware/storage.svg",
+      "sha256": "66bb2868c478807a16ddc11ffbb1db357b768e3e7095b3f4139cc8b9be513edb",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_shield",
+      "source": "icons/security/shield.svg",
+      "sha256": "05a9700681a66915e3a9cb24edc8bf03eedff2b4517f57fc1687a1a350cc77f4",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_diagnostics",
+      "source": "icons/system/diagnostics.svg",
+      "sha256": "f2825d3b833ac9c7f22e75ad04be1287ecdf72eeb4dc61ac2516b636ef1208a2",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_display",
+      "source": "icons/system/display.svg",
+      "sha256": "64abf3194fec7b8b05fe647ba4b5624cce2965eef5508d6b021bd3fce255c28a",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_files",
+      "source": "icons/system/files.svg",
+      "sha256": "675fc18332d8cdc69cc5f9f6ab1ac7b5266925767f98dab870002b16c0f2c679",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_home",
+      "source": "icons/system/home.svg",
+      "sha256": "69970678354f885ff1a0baddb31be5245089e7dad0b20639cb3f7b88aa2b09e5",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_power",
+      "source": "icons/system/power.svg",
+      "sha256": "41719b2baaae18c81e36666fe4f4a2b217f7d8471bec1d04f475f4c857f7de5a",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_settings",
+      "source": "icons/system/settings.svg",
+      "sha256": "9f941d6b8c899974ee564a22ddfd94f59d9dbe988750a5550ad077194bae92e8",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
+      ]
+    },
+    {
+      "id": "icon_terminal",
+      "source": "icons/system/terminal.svg",
+      "sha256": "ef3817580bd133be11bdb4569ae4d30b9f7a26a7972ca62ef2b2054e8ee69c9a",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 24, "height": 24, "max_bytes": 72},
+        {"tier": 2, "format": "lvgl", "width": 32, "height": 32, "max_bytes": 4096, "recolor": {"#000000": "#FFFFFF"}}
       ]
     }
   ]

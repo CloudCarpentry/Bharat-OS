@@ -1,7 +1,7 @@
 <p align="center">
   <img
-    src="delivery/assets/branding/banner-dark.png"
-    alt="Bharat-OS Banner"
+    src="delivery/assets/branding/banner.gif"
+    alt="Bharat-OS: the B logo with a processor in it, the words Verified. Sovereign. Open., and Anku, the elephant mascot"
     width="100%"
   />
 </p>
@@ -15,10 +15,6 @@
 
 <p align="center">
   <strong>A capability-secure, composable operating platform for software-defined edge systems.</strong>
-</p>
-
-<p align="center">
-  <strong>Verified. Sovereign. Open.</strong>
 </p>
 
 <p align="center">
@@ -374,6 +370,14 @@ Bharat-OS targets specific, profile-driven execution models. While functional sa
 * **Gateway ECUs:** [Gateway Use-case](docs/use-cases/gateway-ecus.md)
 * **AI-Driven Resource Management:** [AI-Driven Scheduling](docs/research/ai-driven-resource-management.md)
 
+### One Design on Every Display
+
+The same logo, colours and icons cover devices from a sensor without a display to a desktop. **`[TARGET]`** This is the design, not a photo of running screens. [ADR-035](docs/adr/ADR-035-tiered-display-and-kernel-zero-bloat-policy.md) defines the four display tiers.
+
+<p align="center">
+  <img src="docs/assets/architecture/display-tiers.svg" alt="Four display tiers: a chip without a display, a small one-colour screen, a touch panel with battery and system status, and a desktop with a window" width="100%" />
+</p>
+
 ---
 
 ## 🗂️ Repository Directory Map
@@ -525,3 +529,7 @@ To get started quickly, check out the authoritative architectural guides that ex
 Ensure you adhere to architectural boundaries before contributing. For information on how to contribute to the project, please refer to our [Contributing Guide](CONTRIBUTING.md).
 
 This project is licensed under the [MIT License](LICENSE). All brand and visual assets are licensed under [CC BY 4.0](delivery/assets/branding/brand-guide.md#asset-license).
+
+<p align="center">
+  <img src="delivery/assets/branding/mascots/anku-ready.svg" alt="Anku, the Bharat-OS elephant, waves with its trunk" width="140" />
+</p>

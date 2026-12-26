@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "colors": {
+    "background": "#0A0F1E",
+    "surface": "#182335",
+    "primary": "#FF9933",
+    "on_primary": "#0A0F1E",
+    "accent": "#138808",
+    "text": "#FFFFFF",
+    "text_dim": "#8A9BB0",
+    "text_success": "#46B83A",
+    "error": "#FF6B6B"
+  }
+}

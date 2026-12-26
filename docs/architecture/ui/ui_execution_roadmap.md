@@ -28,8 +28,16 @@ see_also:
   - tiny LCD/framebuffer renderer core added under `core/stacks/ui/lcd/`
   - `boot_displayd` now uses the shared tiny UI renderer/state model
   - host test added for tiny UI page/input/progress rendering behavior
-  - logo and mascot SVG files, theme colours and asset list added in `delivery/assets/`, with a build-time converter in `tools/assets/` (BH-VIS-001, BH-VIS-002)
-- **Not done yet:** no screen draws the logo or the mascot; Tiny UI cannot draw 1-bit or RGB565 pictures; `theme.h` does not point to a picture.
+  - logo, mascot and icon SVG files, four themes and asset list added in `delivery/assets/`, with a build-time converter in `tools/assets/` (BH-VIS-001, BH-VIS-002)
+- **Not done yet:** no screen draws the logo, the mascot or the icons; programs cannot switch the theme; Tiny UI cannot draw 1-bit or RGB565 pictures; `theme.h` does not point to a picture.
+
+### Design Targets
+
+These pictures show the design (`[TARGET]`), not running screens. The progress bar must show real progress.
+
+![Four display tiers: a chip without a display, a small one-colour screen, a touch panel and a desktop](../../assets/architecture/display-tiers.svg)
+
+![Boot screen with the logo, the name, the tagline, a progress bar and the current step](../../assets/architecture/boot-screen.svg)
 
 ---
 

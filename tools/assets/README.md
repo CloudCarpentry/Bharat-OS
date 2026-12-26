@@ -6,9 +6,20 @@ only the Python standard library, and gives the same bytes on every machine.
 | Input | Content |
 |---|---|
 | `delivery/assets/branding/logos/*.svg` | The logo |
-| `delivery/assets/branding/mascot/*.svg` | The elephant |
+| `delivery/assets/branding/mascots/*.svg` | Anku, the mascot |
+| `delivery/assets/icons/*/*.svg` | Icons |
 | `delivery/assets/asset-manifest.json` | Each picture: source, licence, checksum, display tier, format, size and memory limit |
-| `delivery/assets/themes/tokens.json` | Name, tagline, colours and text styles of the default theme |
+| `delivery/assets/themes/tokens.json` | Name, tagline and text styles |
+| `delivery/assets/themes/*.json` | The colours of the dark (default), light, high-contrast and monochrome themes |
+
+| Tool | Work |
+|---|---|
+| `compile_assets.py` | The command that the build runs |
+| `validate_assets.py` | Checks the asset list |
+| `rasterize_svg.py` | Turns SVG into pixels |
+| `quantize.py` | Turns pixels into the bytes of a display format |
+| `generate_theme.py` | Checks the themes, contrast included, and makes the C header |
+| `make_banner.py` | Draws the banners, see below |
 
 | Output below `build/<preset>/generated/` | CMake target |
 |---|---|
@@ -26,16 +37,21 @@ A build for tier 2 also gets the pictures of tier 1. The linker keeps only the p
 
 ## Add or Change a Picture
 
-1. Save the SVG in `delivery/assets/branding/logos/` or `mascot/`.
+1. Save the SVG in `delivery/assets/branding/logos/`, `mascots/` or a folder of `icons/`.
 2. Add or update its entry in `asset-manifest.json`. `recolor` replaces colours of the drawing, for example for dark backgrounds.
 3. Run the check. If the file changed, the message shows the new `sha256`.
 
 ```bash
 python3 tools/assets/compile_assets.py check
-python3 -m unittest discover -s tools/assets/tests
+python3 -m unittest discover -s quality/tests/assets
 ```
 
 `test_known_output` fails when any picture changes. Look at the new picture before you update its value.
+
+## Banners
+
+`make_banner.py` draws `banner.gif`, `banner.png` and `social-preview.png` in `delivery/assets/branding/`.
+It is not part of the build, and needs Pillow and the Inter font. Run it by hand and commit the pictures.
 
 ## SVG Subset
 

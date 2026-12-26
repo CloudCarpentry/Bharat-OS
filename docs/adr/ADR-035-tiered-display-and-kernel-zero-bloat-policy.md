@@ -39,7 +39,7 @@ Historically, experimental code introduced in-kernel software rendering and font
    - Artwork is SVG in `delivery/assets/`, listed in `asset-manifest.json` with source, licence, checksum, display tier and memory limit.
    - `tools/assets/compile_assets.py` converts it to constant C arrays on the build machine. No device parses SVG, and nothing is converted in the kernel.
    - Tier 0 builds have no picture library, so linking a picture into them fails. Tier 1 gets 1-bit, RGB565 and XRGB8888 pictures that need no heap. Tier 2 and above also get LVGL images.
-   - `delivery/assets/themes/tokens.json` is the only source of the default theme.
+   - `delivery/assets/themes/` is the only source of the theme colours and text styles.
 
 # Consequences
 

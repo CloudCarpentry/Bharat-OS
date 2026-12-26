@@ -14,13 +14,14 @@ else()
     set(BHARAT_UI_ASSET_TIER 0)
 endif()
 
-file(GLOB _bharat_artwork_files CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/delivery/assets/branding/*/*.svg")
+file(GLOB _bharat_artwork_files CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/delivery/assets/branding/*/*.svg"
+    "${CMAKE_SOURCE_DIR}/delivery/assets/icons/*/*.svg"
+    "${CMAKE_SOURCE_DIR}/delivery/assets/themes/*.json"
+    "${CMAKE_SOURCE_DIR}/tools/assets/*.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${_bharat_artwork_files}
     "${CMAKE_SOURCE_DIR}/delivery/assets/asset-manifest.json"
-    "${CMAKE_SOURCE_DIR}/delivery/assets/themes/tokens.json"
-    "${CMAKE_SOURCE_DIR}/tools/assets/svg_raster.py"
-    "${_BHARAT_ASSET_TOOL}"
 )
 
 execute_process(
@@ -29,7 +30,7 @@ execute_process(
     RESULT_VARIABLE _bharat_asset_result
 )
 if(NOT _bharat_asset_result EQUAL 0)
-    message(FATAL_ERROR "The theme colours in delivery/assets/themes/tokens.json are not valid.")
+    message(FATAL_ERROR "The theme colours in delivery/assets/themes are not valid.")
 endif()
 add_library(bharat_ui_tokens INTERFACE)
 target_include_directories(bharat_ui_tokens INTERFACE "${CMAKE_BINARY_DIR}/generated/include")

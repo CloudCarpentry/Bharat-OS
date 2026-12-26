@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>High contrast</title>
+  <desc>A circle that is half filled</desc>
+  <path fill="#000000" fill-rule="evenodd" d="M2 12A10 10 0 1 1 22 12A10 10 0 1 1 2 12ZM4 12A8 8 0 1 1 20 12A8 8 0 1 1 4 12Z"/>
+  <path fill="#000000" d="M12 3A9 9 0 0 1 12 21Z"/>
+</svg>

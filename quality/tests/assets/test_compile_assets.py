@@ -1,4 +1,4 @@
-"""Tests of the artwork converter. Run: python3 -m unittest discover -s tools/assets/tests"""
+"""Tests of the artwork converter. Run: python3 -m unittest discover -s quality/tests/assets"""
 
 import contextlib
 import hashlib
@@ -10,9 +10,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "assets"))
 import compile_assets as ca  # noqa: E402
-import svg_raster as sr  # noqa: E402
+import generate_theme as gt  # noqa: E402
+import rasterize_svg as sr  # noqa: E402
+import validate_assets as va  # noqa: E402
 
 
 def svg(body: str, box: str = "0 0 4 4") -> bytes:
@@ -112,24 +114,24 @@ class Manifest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
-        shutil.copytree(ca.ASSETS_DIR, self.dir / "assets")
+        shutil.copytree(va.ASSETS_DIR, self.dir / "assets")
         self.path = self.dir / "assets" / "asset-manifest.json"
         self.data = json.loads(self.path.read_text(encoding="utf-8"))
-        self.tokens = ca.load_tokens(ca.TOKENS)
+        self.tokens = gt.load_themes(gt.THEMES_DIR)
 
     def compile(self, tier: int = 3):
         self.path.write_text(json.dumps(self.data), encoding="utf-8")
         return ca.compile_images(self.path, self.tokens, tier)
 
     def test_repository_files_are_valid_and_repeatable(self):
-        self.assertEqual(self.compile(), ca.compile_images(ca.MANIFEST, self.tokens, 3))
+        self.assertEqual(self.compile(), ca.compile_images(va.MANIFEST, self.tokens, 3))
 
     def test_known_output(self):
         # Another value means that every machine now draws different pixels. Change it only on purpose.
         digest = hashlib.sha256()
         for name, text in sorted(self.compile().items()):
             digest.update(name.encode() + text.encode())
-        self.assertEqual(digest.hexdigest(), "2cff3b4e9ed33ccb0439caa9de7dfc59d0a2985cdd4c768a07a675e0e5576beb")
+        self.assertEqual(digest.hexdigest(), "5f28fcb29344f515920fb211ce9694f2c5107cc65a5cbae6c1c16734a56d846d")
 
     def test_tiers(self):
         tier1, tier2 = self.compile(1), self.compile(2)
@@ -137,7 +139,7 @@ class Manifest(unittest.TestCase):
         self.assertFalse([n for n in tier1 if "lvgl" in n])
         self.assertNotIn("lvgl", tier1["bharat/ui/images.h"])
         self.data["assets"][0]["outputs"][0]["tier"] = 0
-        with self.assertRaisesRegex(ca.AssetError, "tier 0 has no pictures"):
+        with self.assertRaisesRegex(va.AssetError, "tier 0 has no pictures"):
             self.compile()
 
     def test_windows_line_ends_do_not_count(self):
@@ -171,7 +173,7 @@ class Manifest(unittest.TestCase):
         for message, change in cases.items():
             self.data = json.loads(original)
             change(self.data)
-            with self.subTest(message), self.assertRaisesRegex(ca.AssetError, message):
+            with self.subTest(message), self.assertRaisesRegex(va.AssetError, message):
                 self.compile()
 
     def test_command_reports_errors_and_deletes_old_pictures(self):
@@ -191,30 +193,43 @@ class Manifest(unittest.TestCase):
 
 
 class Theme(unittest.TestCase):
-    def load(self, change) -> dict:
-        data = json.loads(ca.TOKENS.read_text(encoding="utf-8"))
-        change(data)
+    def load(self, name: str, change) -> dict:
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "tokens.json"
+            themes = Path(directory) / "themes"
+            shutil.copytree(gt.THEMES_DIR, themes)
+            path = themes / f"{name}.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            change(data)
             path.write_text(json.dumps(data), encoding="utf-8")
-            return ca.load_tokens(path)
+            return gt.load_themes(themes)
 
     def test_header(self):
-        header = ca.theme_header(self.load(lambda d: None))
+        header = gt.theme_header(self.load("dark", lambda d: None))
         self.assertIn("#define BH_THEME_COLOR_PRIMARY 0xFF9933u\n", header)
+        self.assertIn("#define BH_THEME_HIGH_CONTRAST_COLOR_BACKGROUND 0x000000u\n", header)
 
-    def test_rejected_tokens(self):
+    def test_rejected_themes(self):
         cases = {
             # The brand green is for areas. As text on navy it is too dark.
-            "contrast": lambda d: d["colors"].update(text_success="#138808"),
-            "colour must look like": lambda d: d["colors"].update(primary="orange"),
-            "accent missing": lambda d: d["colors"].pop("accent"),
-            "no quotes": lambda d: d.update(tagline='a"b'),
-            "size_px": lambda d: d["text_styles"]["body"].update(size_px=2),
+            "dark.text_success: contrast": ("dark", lambda d: d["colors"].update(text_success="#138808")),
+            "needs 7.0": ("high-contrast", lambda d: d["colors"].update(text_dim="#777777")),
+            "only #000000": ("monochrome", lambda d: d["colors"].update(accent="#FF0000")),
+            "colour must look like": ("light", lambda d: d["colors"].update(primary="orange")),
+            "accent missing": ("light", lambda d: d["colors"].pop("accent")),
+            "no quotes": ("tokens", lambda d: d.update(tagline='a"b')),
+            "size_px": ("tokens", lambda d: d["text_styles"]["body"].update(size_px=2)),
         }
-        for message, change in cases.items():
+        for message, (name, change) in cases.items():
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
-                self.load(change)
+                self.load(name, change)
+
+    def test_missing_theme(self):
+        with tempfile.TemporaryDirectory() as directory:
+            themes = Path(directory) / "themes"
+            shutil.copytree(gt.THEMES_DIR, themes)
+            (themes / "light.json").unlink()
+            with self.assertRaisesRegex(va.AssetError, "themes: expected"):
+                gt.load_themes(themes)
 
 
 if __name__ == "__main__":

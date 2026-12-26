@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 230" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Boot screen design</title>
+  <desc>The logo, the name, the tagline, a progress bar and the current step on a dark background</desc>
+  <rect width="340" height="230" fill="#0A0F1E"/><g transform="translate(130 25) scale(.8)"><path d="M12 7 H65 Q110 7 110 45 H82 Q82 29 64 29 H36 V45 H12 Z" fill="#FF9933"/><path d="M12 69 H36 V85 H64 Q82 85 82 69 H110 Q110 107 65 107 H12 Z" fill="#138808"/><rect x="45" y="42" width="34" height="32" rx="5" fill="#8A9BB0"/><rect x="54" y="50" width="16" height="16" rx="2" fill="#2D3A4A"/></g><text x="170" y="141" fill="#F6F8FC" font-size="24" font-weight="bold" text-anchor="middle">Bharat-OS</text><text x="170" y="158" fill="#8A9BB0" font-size="8.5" text-anchor="middle" letter-spacing="1.3">VERIFIED. SOVEREIGN. OPEN.</text><rect x="98" y="181" width="144" height="3" rx="1.5" fill="#2D3A4A"/><rect x="98" y="181" width="108" height="3" rx="1.5" fill="#FF9933"/><text x="170" y="200" font-size="9" fill="#BCC9D7" text-anchor="middle">Starting system services</text>
+</svg>

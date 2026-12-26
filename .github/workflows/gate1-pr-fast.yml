@@ -53,7 +53,7 @@ jobs:
       - name: Artwork, asset list and theme
         run: |
           python3 tools/assets/compile_assets.py check
-          python3 -m unittest discover -s tools/assets/tests
+          python3 -m unittest discover -s quality/tests/assets
       - name: Configure the kernel with clang-tidy
         run: cmake --preset x86_64-dev -B build-tidy -DBHARAT_ENABLE_CLANG_TIDY=ON
       - name: Build the kernel
