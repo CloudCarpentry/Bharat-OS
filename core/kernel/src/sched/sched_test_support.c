@@ -46,6 +46,7 @@ void sched_test_reset(void) {
             threads[i].thread.kernel_stack = 0U; // Set to 0 BEFORE kfree
             kfree(stack);
             mem_account_uncharge(threads[i].thread.stack_account, KERNEL_STACK_SIZE);
+            mem_account_give_object(threads[i].thread.stack_account, MEM_ACCOUNT_THREADS);
             mem_account_put(threads[i].thread.stack_account);
             threads[i].thread.stack_account = NULL;
           }

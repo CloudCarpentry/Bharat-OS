@@ -5,7 +5,7 @@
 #include <bharat/uapi/syscall_nr.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <ipc_user.h>
-#include <private_memory_check.h>
+#include <thread_check.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -258,6 +258,10 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         rt_fail("RT_SUPERVISOR_ERROR: private memory did not work or was not freed\n", 12);
     }
     rt_log("RT_PROGRAMS: PRIVATE_MEMORY\n");
+    if (!rt_check_memory(boot, BH_RT_TASK_ROLE_THREADS, bh_thread_run_parent)) {
+        rt_fail("RT_SUPERVISOR_ERROR: threads of a program did not work or did not end\n", 13);
+    }
+    rt_log("RT_PROGRAMS: THREADS\n");
 }
 
 void _start(const bharat_user_startup_t *startup) {

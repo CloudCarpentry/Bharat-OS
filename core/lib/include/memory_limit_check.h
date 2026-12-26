@@ -43,9 +43,10 @@ static inline bool bh_limit_query_objects(uint32_t process_cap, bh_process_objec
 }
 
 static inline bool bh_limit_set_objects(uint32_t process_cap, uint32_t endpoints,
-                                        uint32_t processes) {
+                                        uint32_t processes, uint32_t threads) {
     const bh_process_objects_t request = {.version = BH_PROCESS_OBJECTS_ABI_VERSION,
-        .struct_size = sizeof(request), .endpoint_limit = endpoints, .process_limit = processes};
+        .struct_size = sizeof(request), .endpoint_limit = endpoints, .process_limit = processes,
+        .thread_limit = threads};
     return bh_shared_invoke(process_cap, BH_PROCESS_OP_SET_OBJECT_LIMITS, &request, 0) == 0;
 }
 
@@ -106,7 +107,7 @@ static inline int32_t bh_limit_use_objects(uint32_t me, const bh_limit_starts_t 
     if (!bh_limit_query_objects(me, &before) || before.processes != 0U ||
         before.endpoint_limit != before.endpoints + BH_LIMIT_ENDPOINTS ||
         before.process_limit != BH_LIMIT_PROCESSES) return 115;
-    if (bh_limit_set_objects(me, before.endpoint_limit, before.process_limit)) return 116;
+    if (bh_limit_set_objects(me, before.endpoint_limit, before.process_limit, 1U)) return 116;
 
     for (uint32_t round = 0; round < 3U; ++round) {
         if (bh_limit_take_endpoints(endpoints) != BH_LIMIT_ENDPOINTS) return 117;
@@ -125,8 +126,9 @@ static inline int32_t bh_limit_use_objects(uint32_t me, const bh_limit_starts_t 
         /* One endpoint for the reports of the program */
         if (bh_limit_start(starts, &refused)) return 123;
         if (!bh_limit_has_objects(me, before.endpoints + 1U, BH_LIMIT_PROCESSES)) return 124;
-        if (bh_limit_set_objects(program.process_cap, before.endpoint_limit + 1U, 0U) ||
-            bh_limit_set_objects(program.process_cap, 0U, BH_LIMIT_PROCESSES + 1U)) return 125;
+        if (bh_limit_set_objects(program.process_cap, before.endpoint_limit + 1U, 0U, 1U) ||
+            bh_limit_set_objects(program.process_cap, 0U, BH_LIMIT_PROCESSES + 1U, 1U) ||
+            bh_limit_set_objects(program.process_cap, 0U, 0U, before.thread_limit + 1U)) return 125;
         if (!bh_limit_end(&program)) return 126;
         if (!bh_limit_has_objects(me, before.endpoints, 0U)) return 127;
     }
@@ -225,7 +227,7 @@ static inline int32_t bh_limit_run_parent(const bh_share_parent_t *p) {
     if (!bh_limit_query_objects(p->process_cap, &objects) || objects.endpoints == 0U ||
         objects.endpoint_limit > 64U || objects.process_limit > 32U) return 64;
     if (!bh_limit_set_objects(p->process_cap, objects.endpoints + BH_LIMIT_ENDPOINTS,
-                              BH_LIMIT_PROCESSES)) return 65;
+                              BH_LIMIT_PROCESSES, 1U)) return 65;
     if (!bh_share_tell(p, BH_LIMIT_MSG_GO, 0U)) return 56;
     if (!bh_share_child_says(p, BH_LIMIT_MSG_FULL)) return 57;
 

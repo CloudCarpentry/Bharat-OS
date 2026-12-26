@@ -89,7 +89,13 @@
       "id": "mm.memory_limits",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/include/mm/mem_account.h", "core/kernel/src/mm/mem_account.c", "core/kernel/src/mm/prot_domain.c"],
-      "evidence": "A program is refused memory and page tables at the limit that its creator set, and leaves no charge behind (USER_INIT: MEMORY_LIMIT_OK, RT_PROGRAMS: MEMORY_LIMIT), with MMU, MMU-Lite and MPU. The same check covers endpoints and started programs. DMA and HMEM buffers are not limited. QEMU only."
+      "evidence": "A program is refused memory and page tables at the limit that its creator set, and leaves no charge behind (USER_INIT: MEMORY_LIMIT_OK, RT_PROGRAMS: MEMORY_LIMIT), with MMU, MMU-Lite and MPU. The same check covers endpoints and started programs, and the check for threads covers the limit for threads. DMA and HMEM buffers are not limited. QEMU only."
+    },
+    {
+      "id": "sched.program_threads",
+      "maturity": "PARTIAL",
+      "sources": ["core/kernel/src/process/user_thread.c", "core/kernel/src/sched/sched_thread.c", "core/lib/include/thread_user.h"],
+      "evidence": "A program starts more threads in user mode, on any CPU, and all of them end with it (USER_INIT: THREADS_OK, RT_PROGRAMS: THREADS), with MMU, MMU-Lite and MPU. No TLS, futex, join in the kernel or Linux clone. QEMU only."
     },
     {
       "id": "mm.demand_paging",

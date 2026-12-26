@@ -12,6 +12,7 @@
 typedef enum {
     MEM_ACCOUNT_ENDPOINTS, /* that the program created */
     MEM_ACCOUNT_PROCESSES, /* that the program started, until they are reaped */
+    MEM_ACCOUNT_THREADS,   /* of the program itself */
     MEM_ACCOUNT_OBJECT_KINDS
 } mem_account_object_t;
 

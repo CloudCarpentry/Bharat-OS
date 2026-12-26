@@ -13,8 +13,8 @@
 #define BH_PROCESS_OP_TERMINATE 7U
 #define BH_BOOTSTRAP_OP_GET_MODULE 8U
 /* Restricts a program to the CPUs in the mask arg0. arg1 is its new priority, or 0 to
- * keep it. A program may place itself within the CPUs and the priority that its launcher
- * gave it. */
+ * keep it. A program may place its calling thread within the CPUs and the priority that its
+ * launcher gave it. */
 #define BH_PROCESS_OP_PLACE 9U
 /* Before START: gives the program arg0, an endpoint capability of the caller, as the
  * bootstrap.namesvc_endpoint of its startup information. */
@@ -31,18 +31,31 @@
 #define BH_PROCESS_OP_SET_MEMORY_LIMIT 23U
 #define BH_PROCESS_OP_QUERY_MEMORY 24U
 #define BH_PROCESS_MEMORY_ABI_VERSION 1U
-/* How many endpoints a program may have created, and how many programs it may have started
- * and not reaped. They come from tables that all programs share. What would exceed the
- * limit fails. An endpoint counts until nobody has a capability to it.
+/* How many endpoints a program may have created, how many programs it may have started and
+ * not reaped, and how many threads it may have. They come from tables that all programs
+ * share. What would exceed the limit fails. An endpoint counts until nobody has a
+ * capability to it.
  *
- * SET_OBJECT_LIMITS: arg0 points to a bh_process_objects_t with endpoints and processes 0.
+ * SET_OBJECT_LIMITS: arg0 points to a bh_process_objects_t with the present numbers 0.
  * The same rules as for SET_MEMORY_LIMIT. A new program has the limits of its creator, but
  * at most a quarter of the table of one CPU. The first program has BH_PROCESS_NO_LIMIT.
  * QUERY_OBJECTS: arg1 points to a bh_process_objects_t. Also for the caller itself. */
 #define BH_PROCESS_OP_SET_OBJECT_LIMITS 26U
 #define BH_PROCESS_OP_QUERY_OBJECTS 27U
-#define BH_PROCESS_OBJECTS_ABI_VERSION 1U
+#define BH_PROCESS_OBJECTS_ABI_VERSION 2U
 #define BH_PROCESS_NO_LIMIT UINT32_MAX
+/* On the capability of a program to itself, with the right RESOURCE_ALLOC. The threads of a
+ * program share its memory and capabilities. The program ends when its first thread ends,
+ * and when any thread faults.
+ *
+ * START_THREAD: arg0 points to a bh_thread_request_t, arg1 to a bh_thread_result_t. The
+ * thread runs entry(argument), which must not return, on a stack that the program supplies.
+ * HAS_THREAD: succeeds while the thread with the id arg0 | arg1 << 32 exists. When it fails,
+ * nobody uses the stack of the thread any more. */
+#define BH_PROCESS_OP_START_THREAD 28U
+#define BH_PROCESS_OP_HAS_THREAD 29U
+#define BH_THREAD_ABI_VERSION 1U
+#define BH_THREAD_STACK_ALIGNMENT 16U
 /* OR this into LAUNCH or CREATE_IMAGE to create the program on that CPU instead of the
  * caller's. The program's system calls and IPC then run there, wherever it computes. */
 #define BH_BOOTSTRAP_ON_CPU_SHIFT 16U
@@ -72,7 +85,25 @@ typedef struct {
     uint32_t endpoints;
     uint32_t process_limit;
     uint32_t processes;
+    uint32_t thread_limit;
+    uint32_t threads;
 } bh_process_objects_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint64_t entry;
+    uint64_t stack_top; /* the end of the stack, a multiple of BH_THREAD_STACK_ALIGNMENT */
+    uint64_t argument;
+    uint32_t cpus;      /* mask of the CPUs that may run it, or 0 for those of the caller */
+    uint32_t priority;  /* or 0 for that of the caller */
+} bh_thread_request_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint64_t thread_id;
+} bh_thread_result_t;
 
 typedef struct {
     uint32_t version;
@@ -143,7 +174,11 @@ _Static_assert(sizeof(bh_bootstrap_launch_request_t) == 48, "launch ABI size");
 _Static_assert(sizeof(bh_bootstrap_launch_result_t) == 24, "result ABI size");
 _Static_assert(sizeof(bh_bootstrap_service_event_t) == 16, "event ABI size");
 _Static_assert(sizeof(bh_process_memory_t) == 24, "process memory ABI size");
-_Static_assert(sizeof(bh_process_objects_t) == 24, "process objects ABI size");
+_Static_assert(sizeof(bh_process_objects_t) == 32, "process objects ABI size");
+_Static_assert(sizeof(bh_thread_request_t) == 40, "thread request ABI size");
+_Static_assert(offsetof(bh_thread_request_t, cpus) == 32, "thread cpus offset");
+_Static_assert(sizeof(bh_thread_result_t) == 16, "thread result ABI size");
+_Static_assert(offsetof(bh_thread_result_t, thread_id) == 8, "thread id offset");
 _Static_assert(offsetof(bh_bootstrap_launch_request_t, module_name) == 16, "launch name offset");
 _Static_assert(offsetof(bh_bootstrap_launch_result_t, process_cap) == 8, "process cap offset");
 _Static_assert(offsetof(bh_bootstrap_launch_result_t, event_receive_cap) == 12, "event cap offset");

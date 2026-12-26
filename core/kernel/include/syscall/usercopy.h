@@ -18,6 +18,7 @@ bh_status_t bh_copy_to_user(void *dst_user, const void *src, size_t len);
 typedef enum bh_user_access {
     BH_USER_ACCESS_READ  = (1u << 0),
     BH_USER_ACCESS_WRITE = (1u << 1),
+    BH_USER_ACCESS_EXEC  = (1u << 2),
 } bh_user_access_t;
 
 bh_status_t bh_user_range_validate(const void *ptr, size_t len, bh_user_access_t access);

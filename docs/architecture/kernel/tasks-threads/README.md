@@ -28,6 +28,7 @@ graph TD
 ## Related Documents
 - [Task Model](task-model.md) - Details on Address Space and Capability Space ownership.
 - [Thread Model](thread-model.md) - Thread Control Block (TCB) layout, kernel threads vs user threads.
+- [Several Threads in One Program](program-threads.md) - What is implemented: starting threads, how they end, and the rules for kernel code.
 - [Lifecycle](lifecycle.md) - Thread/Task states (Ready, Running, Blocked, Exited).
 - [Context Switch](context-switch.md) - Trap gates, ASID swapping, FPU state saving.
 - [Kernel Threads](kernel-threads.md) - The purpose of bh_threads in the multikernel context.

@@ -1,6 +1,7 @@
 #include <bharat/uapi/system/intent.h>
 #include "lib/base/string.h"
 #include "capability/cap_access.h"
+#include "ipc_endpoint.h"
 #include "mm/aspace.h"
 #include "sched/sched.h"
 #include "sched_internal.h"
@@ -112,8 +113,46 @@ void sched_finish_ended_processes(void) {
   for (size_t i = 0; i < SCHED_MAX_PROCESSES; ++i) {
     if (slots[i].in_use != 0U && slots[i].ended) {
       (void)process_finish(&slots[i]);
+    } else if (slots[i].in_use != 0U &&
+               __atomic_load_n(&slots[i].process.ending, __ATOMIC_ACQUIRE)) {
+      (void)process_end_threads(&slots[i].process);
     }
   }
+}
+
+bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor) {
+  thread_slot_t *slots = (thread_slot_t *)sched_local_rq()->threads;
+  while (*cursor < SCHED_MAX_THREADS) {
+    thread_slot_t *slot = &slots[(*cursor)++];
+    if (slot->in_use != 0U && slot->thread.process_id == process_id) {
+      return &slot->thread;
+    }
+  }
+  return NULL;
+}
+
+kstatus_t process_end_threads(bh_process_t *process) {
+  /* A cancelled wait may let another thread run, which may reap the process. */
+  const uint64_t process_id = process->process_id;
+  const bh_thread_t *self = sched_current_thread();
+  const uint32_t here = sched_current_core_or_panic();
+  kstatus_t result = K_OK;
+  uint32_t cursor = 0U;
+  bh_thread_t *thread;
+
+  __atomic_store_n(&process->ending, true, __ATOMIC_RELEASE);
+  while ((thread = process_next_thread(process_id, &cursor)) != NULL) {
+    if (thread == self) continue;
+    if (__atomic_load_n(&thread->owner_cpu, __ATOMIC_ACQUIRE) == here &&
+        thread->state == THREAD_STATE_BLOCKED) {
+      const uint64_t thread_id = thread->thread_id;
+      ipc_endpoint_cancel_all_for_thread(thread, IPC_ERR_CANCELLED);
+      if (!sched_thread_exists(thread_id)) continue;
+    }
+    const kstatus_t status = sched_terminate_tid(thread->thread_id);
+    if (status != K_OK) result = status;
+  }
+  return result;
 }
 
 kstatus_t thread_destroy(bh_thread_t *thread) {
@@ -156,7 +195,9 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   }
 
   if (thread->process && thread->process->main_thread == thread) {
+    /* The program ends with its first thread */
     thread->process->main_thread = NULL;
+    __atomic_store_n(&thread->process->ending, true, __ATOMIC_RELEASE);
   }
 
   // Clean up architecture extended state
@@ -172,6 +213,7 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
     thread->kernel_stack = 0U; // Clear first to prevent double-free if re-entered
     kfree(stack_ptr);
     mem_account_uncharge(thread->stack_account, KERNEL_STACK_SIZE);
+    mem_account_give_object(thread->stack_account, MEM_ACCOUNT_THREADS);
     mem_account_put(thread->stack_account);
     thread->stack_account = NULL;
   }
@@ -237,6 +279,16 @@ kstatus_t sched_sys_thread_destroy(uint64_t tid) {
 
 kstatus_t thread_raise_fault(bh_thread_t *thread, thread_fault_t fault) {
     if (!thread) return K_ERR_INVALID_ARG;
+
+    bh_process_t *process = thread->first_user_entry_valid ? thread->process : NULL;
+    if (process) {
+        /* The other threads may depend on what this one did not finish */
+        __atomic_store_n(&process->ending, true, __ATOMIC_RELEASE);
+        /* If its home does not answer, that CPU ends them when it runs again */
+        if (sched_current_core_or_panic() == thread->home_core_id) {
+            (void)process_end_threads(process);
+        }
+    }
 
     thread->pending_fault = fault;
     thread->fault_pending = true;

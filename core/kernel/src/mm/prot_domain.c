@@ -431,8 +431,6 @@ static int mpu_map_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t padd
 
     /* Regions protect addresses, they do not translate them. */
     if (vaddr != paddr || size == 0 || size - 1 > UINTPTR_MAX - vaddr) return K_ERR_INVALID_ARG;
-    if (mpu_loaded_elsewhere(domain)) return K_ERR_BUSY;
-
     mpu_domain_state_t* state = (mpu_domain_state_t*)domain->backend_state;
 
     // Query capabilities for constraints
@@ -488,6 +486,9 @@ static int mpu_map_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t padd
     }
     __atomic_store_n(&state->regions[slot].active, true, __ATOMIC_RELEASE);
     state->count++;
+    /* Other threads of the program may run on other CPUs. One that does not answer reads
+     * the new region before it runs the program again, so nothing depends on the answer. */
+    (void)mpu_reload_elsewhere(domain);
 
     return K_OK;
 }

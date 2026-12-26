@@ -630,6 +630,7 @@ list(APPEND KERNEL_SRCS
     ${BHARAT_KERNEL_SRC_ROOT}/boot/boot_events.c
     ${BHARAT_KERNEL_SRC_ROOT}/boot/boot_selftest.c
     src/process/user_image_loader.c
+    src/process/user_thread.c
     src/device/device_mmio.c
 )
 

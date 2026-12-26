@@ -245,21 +245,24 @@ static bool run_other_cpu(uint32_t core) {
   return true;
 }
 
-/* Programs that still check something would report the stop as their own failure. */
+/* Programs that still check something would report the stop as their own failure. Some of
+ * them mostly wait, but each check starts new programs all the time. */
 static bool wait_until_programs_are_quiet(uint32_t online) {
   uint32_t before;
   uint32_t now = 0U;
+  uint64_t created;
   uint32_t tries = 0U;
   do {
     before = now;
     now = 0U;
+    created = sched_processes_created();
     sched_sleep(FAULT_QUIET_TICKS);
     for (uint32_t cpu = 0; cpu < online; ++cpu) {
       now += (uint32_t)__atomic_load_n(&g_cpu_locals[cpu].runqueue.user_ticks,
                                        __ATOMIC_RELAXED);
     }
     EXPECT(++tries < 30U);
-  } while (now - before > FAULT_QUIET_TICKS / 20U);
+  } while (now - before > FAULT_QUIET_TICKS / 20U || created != sched_processes_created());
   return true;
 }
 

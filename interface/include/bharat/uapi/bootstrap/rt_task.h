@@ -15,5 +15,7 @@
 #define BH_RT_TASK_ROLE_GREEDY 5U
 /* Uses memory that it only reserved, see private_memory_check.h. */
 #define BH_RT_TASK_ROLE_PRIVATE 6U
+/* Runs several threads, see thread_check.h. */
+#define BH_RT_TASK_ROLE_THREADS 7U
 
 #endif

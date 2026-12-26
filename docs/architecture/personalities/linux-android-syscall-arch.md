@@ -93,7 +93,7 @@ The trap handling path unifies all hardware architectures into an isolated, capa
    - Each process owns an isolated `linux_process_state_t` attached to `bh_process_t->personality_data`.
    - FDs (`0`, `1`, `2`, and dynamic descriptors) are mapped directly to underlying Bharat-OS VFS capability handles or character devices.
 3. **Threading & TLS:**
-   - Thread creation via `SYS_CLONE` is planned. It returns `ENOSYS` until the kernel can start a second thread of a program in user mode.
+   - Thread creation via `SYS_CLONE` is planned. It returns `ENOSYS`. The kernel can start more threads in a native program, but `clone` also needs TLS, thread ID pointers and futex.
    - Thread-local storage (TLS) pointer initialization:
      - `x86_64`: initialized via `arch_prctl(ARCH_SET_FS, addr)` (updates MSR `0xC0000100` or process thread state).
      - `arm64`: initialized via `TPIDR_EL0` register write.

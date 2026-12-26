@@ -602,6 +602,8 @@ struct bh_process {
     struct mem_account *account; /* its memory and kernel objects, and the most of them */
     struct mem_account *starter; /* of the program that started it, which counts it */
     uint32_t priority_limit; /* highest priority that it may choose for itself */
+    bool launching;          /* its launcher still works on it, so nobody may manage it yet */
+    bool ending;             /* all its threads are to end, and it gets no new ones */
 
     // Ownership and lookup metadata
     uint32_t home_core_id;
@@ -648,6 +650,13 @@ kstatus_t process_destroy(bh_process_t* process);
 void sched_finish_ended_processes(void);
 /* True if this CPU owns the process at that address and it still has that id. */
 bool process_is_here(const bh_process_t *process, uint64_t process_id);
+/* The next thread of a process at home on this CPU, or NULL. Start with *cursor = 0. The
+ * threads of a program have one home, but each may run on another CPU. */
+bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor);
+/* Ends all threads of a program except the caller, which has to end itself if it is one of
+ * them. Call it on the home CPU of the program. Threads that run elsewhere end a little
+ * later, and process_destroy() is refused until then. On failure the home CPU tries again. */
+kstatus_t process_end_threads(bh_process_t *process);
 bh_thread_t* thread_create(bh_process_t* parent, void (*entry_point)(void));
 bh_thread_t* thread_create_detached(bh_process_t* parent, void (*entry_point)(void));
 bh_thread_t *thread_create_detached_arg(bh_process_t *parent, void (*entry_point)(void *), const arch_user_entry_t *arg_data);
