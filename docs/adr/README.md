@@ -80,6 +80,7 @@ Use this minimum structure for all new ADRs:
 | ADR-043 | Windows of Several Programs | [`ADR-043-windows-of-several-programs.md`](ADR-043-windows-of-several-programs.md) |
 | ADR-044 | Touch with Several Fingers and Advanced Input | [`ADR-044-touch-and-advanced-input.md`](ADR-044-touch-and-advanced-input.md) |
 | ADR-045 | Taskbar, Programs on Request and GUI Levels | [`ADR-045-taskbar-programs-and-gui-levels.md`](ADR-045-taskbar-programs-and-gui-levels.md) |
+| ADR-046 | Read-Only System Information for the GUI | [`ADR-046-read-only-system-information.md`](ADR-046-read-only-system-information.md) |
 
 ### Functional ADR Extensions
 

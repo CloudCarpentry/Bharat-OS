@@ -237,6 +237,8 @@ gui-experience:
     - core/services/
     - core/stacks/ui/
     - experience/shell/
+    - experience/apps/
+    - core/lib/system_info/
     - tools/ui_simulator/
     - core/kernel/src/display/
   contracts:
@@ -246,6 +248,7 @@ gui-experience:
     - docs/adr/ADR-043-windows-of-several-programs.md
     - docs/adr/ADR-044-touch-and-advanced-input.md
     - docs/adr/ADR-045-taskbar-programs-and-gui-levels.md
+    - docs/adr/ADR-046-read-only-system-information.md
     - docs/adr/ADR-034-capability-mediated-gui-input-stream.md
   architecture:
     - docs/architecture/CONTRACTS.md
@@ -265,6 +268,9 @@ gui-experience:
     - host_test_tiny_ui_stack
     - host_test_shell_layout
     - host_test_shell_model
+    - host_test_system_info
+    - host_test_system_query
+    - host_test_terminal_commands
     - host_test_theme
     - host_test_input_layout
     - test_qemu_gui_smoke
@@ -273,6 +279,7 @@ gui-experience:
     - "INIT: SCREEN_GIVEN_TO_BROKER"
     - "[gui] first-frame-presented"
     - "[gui] front panel="
+    - "[gui] system-info"
     - "UI_NATIVE: HOME_VISIBLE"
     - "INIT: INPUT_GIVEN_TO_SERVICE"
   protection_models:
