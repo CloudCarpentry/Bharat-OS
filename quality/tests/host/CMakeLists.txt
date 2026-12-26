@@ -549,6 +549,34 @@ target_compile_options(test_security_keystore PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_security_keystore COMMAND test_security_keystore)
 set_tests_properties(host_test_security_keystore PROPERTIES LABELS "security;crypto")
 
+add_executable(test_storage_integrity_e5s1
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_storage_integrity_e5s1.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/durability.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/event_log.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/config_store.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/rollback.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/block/memblk/memblk.c
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto/key_store.c
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto/drbg.c
+)
+target_include_directories(test_storage_integrity_e5s1 PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_storage_integrity_e5s1 PRIVATE
+    BHARAT_ALLOW_INSECURE_TEST_KEYSTORE=1
+)
+target_compile_options(test_storage_integrity_e5s1 PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_storage_integrity_e5s1 COMMAND test_storage_integrity_e5s1)
+set_tests_properties(host_test_storage_integrity_e5s1 PROPERTIES LABELS "storage;persistent;security")
+
 add_executable(test_virtio_blk
     test_virtio_blk.c
     ${CMAKE_SOURCE_DIR}/core/drivers/block/virtio_blk/virtio_blk.c
