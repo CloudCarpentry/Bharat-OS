@@ -44,18 +44,51 @@ _Static_assert(MAX_CPUS <= (UINT32_C(1) << BH_CAP_CSPACE_OWNER_BITS),
 _Static_assert(BH_CAP_CSPACES_PER_CORE <=
                    (UINT32_C(1) << BH_CAP_CSPACE_SLOT_BITS),
                "CSpace identity must encode every registry slot");
-capability_entry_t* cap_find_entry(capability_table_t* table, uint32_t cap_id) {
-    if (!BHARAT_PTR_NON_NULL(table) || cap_id == 0U) {
-        return NULL;
-    }
 
-    for (size_t i = 0; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
-        capability_entry_t* e = &table->entries[i];
-        if (e->in_use != 0U && e->id == cap_id) {
-            return e;
-        }
+/* One process must not be able to use up the memory of the kernel. */
+#if defined(BHARAT_PROFILE_MPU_ONLY) || defined(CONFIG_MEM_MODEL_MPU) || \
+    defined(CONFIG_MEM_MODEL_FLAT)
+#define CAP_BLOCKS_PER_PROCESS 8U /* 220 slots */
+#else
+#define CAP_BLOCKS_PER_PROCESS BH_CAP_MAX_BLOCKS /* 1,020 slots */
+#endif
+_Static_assert(CAP_BLOCKS_PER_PROCESS <= BH_CAP_MAX_BLOCKS, "the table names every block");
+
+static void cap_entries_init(capability_entry_t *entries, uint32_t count) {
+    for (uint32_t i = 0U; i < count; ++i) {
+        entries[i].parent = cap_locator_null();
+        entries[i].first_child = cap_locator_null();
+        entries[i].next_sibling = cap_locator_null();
     }
-    return NULL;
+}
+
+void cap_table_make_room(capability_table_t *table) {
+    spin_lock(&table->lock);
+    uint32_t slots = cap_table_slots(table);
+    bool full = table->id_allocator.allocated_count >= slots;
+    spin_unlock(&table->lock);
+    if (!full || slots < BH_CAP_FIRST_SLOTS) {
+        return;
+    }
+    uint32_t block = (slots - BH_CAP_FIRST_SLOTS) / BH_CAP_BLOCK_SLOTS;
+    if (block >= CAP_BLOCKS_PER_PROCESS) {
+        return;
+    }
+    capability_entry_t *entries = kmalloc(BH_CAP_BLOCK_SLOTS * sizeof(*entries));
+    if (entries == NULL) {
+        return;
+    }
+    memset(entries, 0, BH_CAP_BLOCK_SLOTS * sizeof(*entries));
+    cap_entries_init(entries, BH_CAP_BLOCK_SLOTS);
+
+    spin_lock(&table->lock);
+    if (cap_table_slots(table) == slots) {
+        table->blocks[block] = entries;
+        (void)bh_id_allocator_grow(&table->id_allocator, slots + BH_CAP_BLOCK_SLOTS);
+        entries = NULL;
+    }
+    spin_unlock(&table->lock);
+    kfree(entries);
 }
 
 capability_table_t* cap_table_create(void) {
@@ -109,11 +142,7 @@ capability_table_t* cap_table_create(void) {
     table->cspace_id = cap_cspace_id_make(owner_core, slot, generation);
     table->owner_core = (uint16_t)owner_core;
     table->registry_slot = (uint16_t)slot;
-    for (size_t i = 0U; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
-        table->entries[i].parent = cap_locator_null();
-        table->entries[i].first_child = cap_locator_null();
-        table->entries[i].next_sibling = cap_locator_null();
-    }
+    cap_entries_init(table->entries, BH_CAP_FIRST_SLOTS);
 
     spin_lock_irqsave(&g_cap_registry_lifetime_lock[owner_core], &irq_state);
     bh_cap_cspace_registry_entry_t *entry =
@@ -146,7 +175,7 @@ static bh_cap_locator_t cap_first_child(const bh_cap_locator_t *node) {
     bh_cap_locator_t child = cap_locator_null();
     if (table != NULL) {
         spin_lock(&table->lock);
-        child = table->entries[node->slot].first_child;
+        child = cap_table_entry(table, node->slot)->first_child;
         spin_unlock(&table->lock);
     }
     return child;
@@ -158,9 +187,10 @@ static void cap_entry_release_children(const bh_cap_locator_t *node,
                                        const bh_cap_locator_t *parent) {
     capability_table_t *parent_table =
         parent->owner_core == node->owner_core ? cap_locator_resolve_table(parent) : NULL;
-    if (parent_table != NULL &&
-        parent_table->entries[parent->slot].generation != parent->generation) {
-        parent_table = NULL;
+    capability_entry_t *parent_entry =
+        parent_table != NULL ? cap_table_entry(parent_table, parent->slot) : NULL;
+    if (parent_entry != NULL && parent_entry->generation != parent->generation) {
+        parent_entry = NULL;
     }
 
     bh_cap_locator_t child = cap_first_child(node);
@@ -170,18 +200,16 @@ static void cap_entry_release_children(const bh_cap_locator_t *node,
         if (child_table == NULL) {
             return;
         }
-        bh_cap_locator_t next = cap_locator_null();
-        if (parent_table != NULL) {
-            spin_lock(&parent_table->lock);
-            next = parent_table->entries[parent->slot].first_child;
-            parent_table->entries[parent->slot].first_child = child;
-            spin_unlock(&parent_table->lock);
-        }
+        capability_entry_t *entry = cap_table_entry(child_table, child.slot);
         spin_lock(&child_table->lock);
-        child_table->entries[child.slot].parent = *parent;
-        child_table->entries[child.slot].next_sibling = next;
+        entry->parent = *parent;
         cap_arrival_add(child_table, child.slot);
         spin_unlock(&child_table->lock);
+        if (parent_entry != NULL) {
+            cap_lock_two_tables(parent_table, child_table);
+            cap_tree_link(parent_entry, child_table, child.slot);
+            cap_unlock_two_tables(parent_table, child_table);
+        }
         child = cap_first_child(node);
     }
 }
@@ -199,8 +227,8 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
     if (g_cap_cspace_registry[owner_core][slot].table != table) {
         return K_ERR_CAP_STALE;
     }
-    for (uint32_t i = 0U; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
-        capability_entry_t *e = &table->entries[i];
+    for (uint32_t i = 0U; i < cap_table_slots(table); ++i) {
+        capability_entry_t *e = cap_table_entry(table, i);
         /* A child on another CPU could not be found any more once its parent is gone */
         if (e->in_use != 0U && e->remote_child_cores != 0U &&
             cap_table_revoke(table, e->id | (e->generation << BH_CAP_GEN_SHIFT)) != 0) {
@@ -211,8 +239,8 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
             return K_ERR_TIMEOUT; /* Its mappings are still in use, so they must stay findable */
         }
     }
-    for (uint32_t i = 0U; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
-        const capability_entry_t *e = &table->entries[i];
+    for (uint32_t i = 0U; i < cap_table_slots(table); ++i) {
+        const capability_entry_t *e = cap_table_entry(table, i);
         if (e->in_use != 0U) {
             bh_cap_locator_t node = cap_locator_make(table, i, e->generation, 0U);
             bh_cap_locator_t parent = e->parent;
@@ -237,8 +265,8 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
     }
     spin_unlock_irqrestore(&g_cap_registry_lifetime_lock[owner_core], irq_state);
 
-    for (size_t i = 0U; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
-        capability_entry_t *e = &table->entries[i];
+    for (uint32_t i = 0U; i < cap_table_slots(table); ++i) {
+        capability_entry_t *e = cap_table_entry(table, i);
         if (e->in_use != 0U && e->state == CAP_STATE_LIVE) {
             cap_object_ref_release(e->type, e->object_ref, e->rights);
             e->state = CAP_STATE_FREE;
@@ -246,6 +274,10 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
         }
     }
 
+    for (uint32_t i = 0U; i < BH_CAP_MAX_BLOCKS; ++i) {
+        kfree(table->blocks[i]);
+        table->blocks[i] = NULL;
+    }
     if (!bootstrap_storage) {
         kfree(table);
     }
@@ -274,11 +306,12 @@ int cap_table_grant_scoped(capability_table_t *table, cap_type_t type, uint64_t 
     uint32_t found_id = 0;
     int ret = -2;
 
+    cap_table_make_room(table);
     spin_lock(&table->lock);
 
     uint32_t slot_idx;
     if (bh_id_allocator_alloc(&table->id_allocator, &slot_idx) == K_OK) {
-            capability_entry_t* e = &table->entries[slot_idx];
+            capability_entry_t* e = cap_table_entry(table, slot_idx);
             e->id = slot_idx + 1;
             e->state = CAP_STATE_LIVE;
             e->type = type;
@@ -328,38 +361,26 @@ int cap_table_lookup(const capability_table_t* table,
         return -1;
     }
 
-    uint32_t id_only = cap_id & 0xFFFF;
-    uint32_t generation = cap_id >> 16;
-
     capability_entry_t found_entry = {0};
-    int ret = -4;
+    int ret;
 
     capability_table_t* t = (capability_table_t*)table;
     spin_lock(&t->lock);
 
-    for (size_t i = 0; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
-        const capability_entry_t* e = &table->entries[i];
-        if (e->in_use != 0U && e->id == id_only) {
-            if (!bh_cap_generation_matches(e->generation, generation)) {
-                ret = -6;
-                break;
-            }
-            if (e->state != CAP_STATE_LIVE) {
-                ret = -7;
-                break;
-            }
-            if (required_type != CAP_TYPE_NONE && e->type != required_type) {
-                ret = -2;
-                break;
-            }
-            if ((e->rights & required_rights) != required_rights) {
-                ret = -3;
-                break;
-            }
-            found_entry = *e;
-            ret = 0;
-            break;
-        }
+    const capability_entry_t *e = cap_table_find(table, cap_id);
+    if (e == NULL) {
+        ret = -4;
+    } else if (!bh_cap_generation_matches(e->generation, bh_cap_generation(cap_id))) {
+        ret = -6;
+    } else if (e->state != CAP_STATE_LIVE) {
+        ret = -7;
+    } else if (required_type != CAP_TYPE_NONE && e->type != required_type) {
+        ret = -2;
+    } else if ((e->rights & required_rights) != required_rights) {
+        ret = -3;
+    } else {
+        found_entry = *e;
+        ret = 0;
     }
 
     spin_unlock(&t->lock);
@@ -371,6 +392,19 @@ int cap_table_lookup(const capability_table_t* table,
     return ret;
 }
 
+bool cap_table_holds(capability_table_t *table, cap_type_t type, uint64_t object_ref,
+                     cap_rights_mask_t rights) {
+    bool found = false;
+    spin_lock(&table->lock);
+    for (uint32_t i = 0U; i < cap_table_slots(table) && !found; ++i) {
+        const capability_entry_t *e = cap_table_entry(table, i);
+        found = e->in_use != 0U && e->state == CAP_STATE_LIVE && e->type == type &&
+                e->object_ref == object_ref && (e->rights & rights) == rights;
+    }
+    spin_unlock(&table->lock);
+    return found;
+}
+
 static int cap_table_delegate_local(capability_table_t* src,
                                     capability_table_t* dst,
                                     uint32_t cap_id,
@@ -380,24 +414,12 @@ static int cap_table_delegate_local(capability_table_t* src,
     cap_lock_two_tables(src, dst);
 
     int ret = -2;
-    uint32_t src_slot_idx = UINT32_MAX;
-    capability_entry_t* src_entry = NULL;
-
-    uint32_t id_only = cap_id & 0xFFFF;
-    uint32_t generation = cap_id >> 16;
-
-    for (size_t i = 0; i < BHARAT_ARRAY_SIZE(src->entries); ++i) {
-        if (src->entries[i].in_use != 0U && src->entries[i].id == id_only) {
-            if (!bh_cap_generation_matches(src->entries[i].generation, generation)) {
-                break;
-            }
-            if (src->entries[i].state != CAP_STATE_LIVE) {
-                break;
-            }
-            src_entry = &src->entries[i];
-            src_slot_idx = (uint32_t)i;
-            break;
-        }
+    uint32_t src_slot_idx = bh_cap_index(cap_id) - 1U;
+    capability_entry_t* src_entry = cap_table_find(src, cap_id);
+    if (src_entry != NULL &&
+        (!bh_cap_generation_matches(src_entry->generation, bh_cap_generation(cap_id)) ||
+         src_entry->state != CAP_STATE_LIVE)) {
+        src_entry = NULL;
     }
 
     if (!src_entry || (expected != NULL &&
@@ -419,7 +441,7 @@ static int cap_table_delegate_local(capability_table_t* src,
 
         uint32_t dst_slot_idx;
         if (bh_id_allocator_alloc(&dst->id_allocator, &dst_slot_idx) == K_OK) {
-                capability_entry_t* dst_entry = &dst->entries[dst_slot_idx];
+                capability_entry_t* dst_entry = cap_table_entry(dst, dst_slot_idx);
                 dst_entry->id = dst_slot_idx + 1;
                 dst_entry->state = CAP_STATE_LIVE;
                 dst_entry->type = src_entry->type;
@@ -434,7 +456,6 @@ static int cap_table_delegate_local(capability_table_t* src,
                                                      (uint32_t)src_entry->revocation_epoch);
 
                 dst_entry->first_child = cap_locator_null();
-                dst_entry->next_sibling = src_entry->first_child;
 
                 dst_entry->generation++;
                 dst_entry->owner_core = src_entry->owner_core;
@@ -448,9 +469,7 @@ static int cap_table_delegate_local(capability_table_t* src,
 
                 dst_entry->in_use = 1U;
 
-                src_entry->first_child = cap_locator_make(dst, dst_slot_idx,
-                                                          dst_entry->generation,
-                                                          (uint32_t)dst_entry->revocation_epoch);
+                cap_tree_link(src_entry, dst, dst_slot_idx);
 
                 found_id = dst_entry->id | (dst_entry->generation << 16);
                 ret = 0;
@@ -477,13 +496,13 @@ kstatus_t cap_share_with_core(capability_table_t *src, uint32_t cap_id, cap_righ
                               uint32_t core, capability_entry_t *out_source,
                               bh_cap_locator_t *out_parent) {
     uint32_t slot = bh_cap_index(cap_id) - 1U;
-    if (slot >= BHARAT_ARRAY_SIZE(src->entries)) {
+    if (slot >= BH_CAP_MAX_SLOTS) {
         return K_ERR_CAP_INVALID;
     }
 
     spin_lock(&src->lock);
-    capability_entry_t *entry = &src->entries[slot];
-    if (entry->in_use == 0U || entry->state != CAP_STATE_LIVE ||
+    capability_entry_t *entry = cap_table_find(src, cap_id);
+    if (entry == NULL || entry->state != CAP_STATE_LIVE ||
         !bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id)) ||
         (entry->rights & CAP_RIGHT_DELEGATE) == 0U ||
         (entry->rights & rights) != rights || rights == CAP_RIGHT_NONE ||
@@ -527,7 +546,7 @@ static int cap_table_delegate_remote(capability_table_t* src,
 
     /* The source may have been revoked during the wait; that revoke also takes the child. */
     spin_lock(&src->lock);
-    const capability_entry_t *entry = &src->entries[parent.slot];
+    const capability_entry_t *entry = cap_table_entry(src, parent.slot);
     bool still_live = entry->in_use != 0U && entry->state == CAP_STATE_LIVE &&
                       entry->generation == parent.generation;
     spin_unlock(&src->lock);
@@ -563,6 +582,7 @@ int cap_table_delegate(capability_table_t* src,
         return K_ERR_CAP_OWNERSHIP;
     }
     if (target_core == current_core) {
+        cap_table_make_room(dst);
         return cap_table_delegate_local(src, dst, cap_id, delegated_rights, out_new_cap_id, NULL);
     }
     return cap_table_delegate_remote(src, dst, cap_id, delegated_rights, out_new_cap_id);
@@ -586,18 +606,14 @@ kstatus_t bh_cap_transfer_capture(capability_table_t *table, uint32_t cap_id,
     if (g_cap_cspace_registry[core][table->registry_slot].table == table &&
         table->cspace_id != 0U) {
         spin_lock(&table->lock);
-        for (uint32_t i = 0; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
-            capability_entry_t *entry = &table->entries[i];
-            if (entry->in_use != 0U && entry->id == bh_cap_index(cap_id) &&
-                bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id)) &&
-                entry->state == CAP_STATE_LIVE &&
-                (entry->rights & CAP_RIGHT_DELEGATE) != 0U &&
-                cap_can_transfer(entry->type, entry->rights, rights)) {
-                *out_locator = cap_locator_make(table, i, entry->generation,
-                                                (uint32_t)entry->revocation_epoch);
-                result = K_OK;
-                break;
-            }
+        const capability_entry_t *entry = cap_table_find(table, cap_id);
+        if (entry != NULL &&
+            bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id)) &&
+            entry->state == CAP_STATE_LIVE && (entry->rights & CAP_RIGHT_DELEGATE) != 0U &&
+            cap_can_transfer(entry->type, entry->rights, rights)) {
+            *out_locator = cap_locator_make(table, bh_cap_index(cap_id) - 1U, entry->generation,
+                                            (uint32_t)entry->revocation_epoch);
+            result = K_OK;
         }
         spin_unlock(&table->lock);
     }
@@ -621,11 +637,12 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *locator,
     if (locator->owner_core != core) {
         return cap_remote_fetch(locator, destination, rights, out_cap_id);
     }
+    cap_table_make_room(destination);
     hal_irq_state_t irq_state;
     spin_lock_irqsave(&g_cap_registry_lifetime_lock[core], &irq_state);
     capability_table_t *source = cap_locator_resolve_table(locator);
     kstatus_t result = K_ERR_CAP_STALE;
-    if (source != NULL && locator->slot < BHARAT_ARRAY_SIZE(source->entries) &&
+    if (source != NULL && cap_table_entry(source, locator->slot) != NULL &&
         destination->registry_slot < BH_CAP_CSPACES_PER_CORE &&
         g_cap_cspace_registry[core][destination->registry_slot].table == destination) {
         uint32_t cap_id = (uint32_t)(locator->slot + 1U) |

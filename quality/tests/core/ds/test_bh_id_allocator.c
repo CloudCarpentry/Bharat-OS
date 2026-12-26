@@ -55,9 +55,31 @@ void test_id_allocator_invalid_free() {
     assert(bh_id_allocator_free(&alloc, 0) == K_ERR_ALREADY_EXISTS);
 }
 
+void test_id_allocator_grow() {
+    bh_id_allocator_t alloc;
+    uint8_t bitmap[2] = {0, 0xFF}; // what was there does not matter
+    uint32_t id;
+    bh_id_allocator_init(&alloc, bitmap, 5);
+    for (int i = 0; i < 5; i++) {
+        assert(bh_id_allocator_alloc(&alloc, &id) == K_OK);
+    }
+    assert(bh_id_allocator_free(&alloc, 2) == K_OK);
+
+    assert(bh_id_allocator_grow(&alloc, 5) == K_ERR_INVALID_ARG);
+    assert(bh_id_allocator_grow(&alloc, 13) == K_OK);
+    assert(bh_id_allocator_capacity(&alloc) == 13);
+    assert(bh_id_allocator_is_allocated(&alloc, 4) && !bh_id_allocator_is_allocated(&alloc, 5));
+    for (uint32_t expected = 5; expected < 13; expected++) {
+        assert(bh_id_allocator_alloc(&alloc, &id) == K_OK && id == expected);
+    }
+    assert(bh_id_allocator_alloc(&alloc, &id) == K_OK && id == 2);
+    assert(bh_id_allocator_alloc(&alloc, &id) == K_ERR_PMM_EXHAUSTED);
+}
+
 int main() {
     test_id_allocator_basic();
     test_id_allocator_full();
     test_id_allocator_invalid_free();
+    test_id_allocator_grow();
     return 0;
 }

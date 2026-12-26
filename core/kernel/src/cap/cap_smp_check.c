@@ -131,8 +131,8 @@ static bool all_unmapped(uint32_t online) {
 static uint32_t entries_in_use(capability_table_t *table) {
   uint32_t count = 0;
   spin_lock(&table->lock);
-  for (size_t i = 0; i < BHARAT_ARRAY_SIZE(table->entries); ++i) {
-    count += table->entries[i].in_use != 0U ? 1U : 0U;
+  for (uint32_t i = 0; i < cap_table_slots(table); ++i) {
+    count += cap_table_entry(table, i)->in_use != 0U ? 1U : 0U;
   }
   spin_unlock(&table->lock);
   return count;

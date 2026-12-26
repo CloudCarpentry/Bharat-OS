@@ -15,17 +15,7 @@ kstatus_t iommu_map(bh_iommu_domain_t *dom, uintptr_t iova, uintptr_t paddr,
 
     capability_table_t *ct = sched_current_cap_table();
     if (ct) {
-        bool found = false;
-        for (int i = 0; i < 64; i++) {
-            if (ct->entries[i].in_use && ct->entries[i].type == CAP_TYPE_DMA_DOMAIN &&
-                (ct->entries[i].rights & CAP_RIGHT_WRITE)) { // Need WRITE right to map
-                if (ct->entries[i].object_ref == (uint64_t)dom) {
-                    found = true;
-                    break;
-                }
-            }
-        }
-        if (!found) return K_ERR_DENIED; // Unauthorized
+        if (!cap_table_holds(ct, CAP_TYPE_DMA_DOMAIN, (uint64_t)dom, CAP_RIGHT_WRITE)) return K_ERR_DENIED; // Unauthorized
     }
 
     const hal_iommu_ops_t *ops = hal_iommu_get_ops();
@@ -45,17 +35,7 @@ kstatus_t iommu_unmap(bh_iommu_domain_t *dom, uintptr_t iova, size_t len) {
 
     capability_table_t *ct = sched_current_cap_table();
     if (ct) {
-        bool found = false;
-        for (int i = 0; i < 64; i++) {
-            if (ct->entries[i].in_use && ct->entries[i].type == CAP_TYPE_DMA_DOMAIN &&
-                (ct->entries[i].rights & CAP_RIGHT_WRITE)) {
-                if (ct->entries[i].object_ref == (uint64_t)dom) {
-                    found = true;
-                    break;
-                }
-            }
-        }
-        if (!found) return K_ERR_DENIED; // Unauthorized
+        if (!cap_table_holds(ct, CAP_TYPE_DMA_DOMAIN, (uint64_t)dom, CAP_RIGHT_WRITE)) return K_ERR_DENIED; // Unauthorized
     }
 
     const hal_iommu_ops_t *ops = hal_iommu_get_ops();

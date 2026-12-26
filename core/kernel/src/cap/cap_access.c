@@ -45,7 +45,7 @@ kstatus_t cap_access_begin(capability_table_t *table, uint32_t pinned_slot,
                            const cap_access_t *access) {
     if (table == NULL || access == NULL || access->end == NULL || access->object == NULL ||
         access->length == 0U || access->address + (access->length - 1U) < access->address ||
-        pinned_slot >= BHARAT_ARRAY_SIZE(table->entries)) {
+        cap_table_entry(table, pinned_slot) == NULL) {
         return K_ERR_INVALID_ARG;
     }
     uint32_t core = hal_cpu_get_id();
@@ -67,7 +67,7 @@ kstatus_t cap_access_begin(capability_table_t *table, uint32_t pinned_slot,
     record->access.unmapped = false;
 
     spin_lock(&table->lock);
-    const capability_entry_t *entry = &table->entries[pinned_slot];
+    const capability_entry_t *entry = cap_table_entry(table, pinned_slot);
     bool usable = entry->in_use != 0U && entry->state == CAP_STATE_LIVE &&
                   entry->active_pins != 0U;
     record->capability = cap_locator_make(table, pinned_slot, entry->generation, 0U);

@@ -189,7 +189,8 @@ static void test_saturation_and_stale_epoch(void) {
         assert(ipc_endpoint_create(receiver, &endpoint_send, &endpoint_recv) == IPC_OK);
         capability_table_t *sender = sender_for_endpoint(receiver, endpoint_recv,
                                                                                                         &send_cap, &source_cap);
-        uint32_t filler[64], count = 0U;
+        static uint32_t filler[BH_CAP_MAX_SLOTS];
+        uint32_t count = 0U;
         while (cap_table_grant(receiver, CAP_TYPE_MEMORY, 0x3000U,
                                                       CAP_RIGHT_MEMORY_MAP, &filler[count]) == 0) ++count;
         queue_transfer(sender, send_cap, source_cap);
@@ -200,7 +201,7 @@ static void test_saturation_and_stale_epoch(void) {
         assert(receive_transfer(receiver, endpoint_recv, &received) == IPC_ERR_CAP_INSTALL_FAILED);
         assert(parked_receiver == NULL && wake_count == previous_wakes + 1U);
         assert(waiting.ipc_wakeup_reason == IPC_OK && waiting.ipc_deadline_ticks == 0U);
-        assert(receiver->id_allocator.allocated_count == 64U);
+        assert(receiver->id_allocator.allocated_count == BH_CAP_MAX_SLOTS);
         assert(cap_table_revoke(receiver, filler[--count]) == 0);
         assert(receive_transfer(receiver, endpoint_recv, &received) == IPC_OK);
         assert(cap_table_revoke(receiver, received) == 0);

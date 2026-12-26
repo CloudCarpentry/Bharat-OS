@@ -387,13 +387,14 @@ bharat_status_t vm_manager_handle_fault(const vm_req_fault_t *req, vm_resp_fault
 }
 
 /* Capabilities whose record is gone, but which the kernel has not confirmed as released.
- * One entry for each capability slot that a process has, so it cannot overflow. */
-#define MAX_UNRELEASED 64U
+ * More entries than the kernel gives a process capability slots, so it cannot overflow. */
+#define MAX_UNRELEASED 1024U
 typedef struct {
     uint32_t cap; /* 0 for a free entry */
     bool failed;  /* for good: only its place stays taken */
 } unreleased_cap_t;
 static unreleased_cap_t g_unreleased[MAX_UNRELEASED];
+static uint32_t g_unreleased_count;
 
 static void release_cap(uint32_t cap) {
     if (cap == 0U) return;
@@ -402,23 +403,24 @@ static void release_cap(uint32_t cap) {
     for (uint32_t i = 0; i < MAX_UNRELEASED; ++i) {
         if (g_unreleased[i].cap != 0U) continue;
         g_unreleased[i] = (unreleased_cap_t){.cap = cap, .failed = result == BH_VM_RELEASE_FAILED};
+        ++g_unreleased_count;
         return;
     }
 }
 
 static void release_again(void) {
+    if (g_unreleased_count == 0U) return;
     for (uint32_t i = 0; i < MAX_UNRELEASED; ++i) {
         const unreleased_cap_t entry = g_unreleased[i];
         if (entry.cap == 0U || entry.failed) continue;
         g_unreleased[i] = (unreleased_cap_t){0};
+        --g_unreleased_count;
         release_cap(entry.cap); /* finds the entry free if it has to wait again */
     }
 }
 
 uint32_t bh_vm_get_unreleased_caps_count(void) {
-    uint32_t count = 0;
-    for (uint32_t i = 0; i < MAX_UNRELEASED; ++i) count += g_unreleased[i].cap != 0U;
-    return count;
+    return g_unreleased_count;
 }
 
 static void forget_region(bh_vm_region_v1_t *region) {
@@ -915,9 +917,10 @@ void bh_vm_manager_sweep(void) {
     }
 }
 
-static bool has_room_for(uint64_t client, uint32_t new_caps) {
+static bool has_room_for(uint64_t client, uint32_t new_caps, bool new_space) {
     uint32_t total = bh_vm_get_unreleased_caps_count();
     uint32_t of_client = 0U;
+    uint32_t spaces_of_client = 0U;
     for (int i = 0; i < MAX_SPACES; i++) {
         if (!g_vm_spaces[i].in_use) continue;
         uint32_t held = g_vm_spaces[i].attached ? 1U : 2U;
@@ -926,8 +929,12 @@ static bool has_room_for(uint64_t client, uint32_t new_caps) {
                 g_vm_regions[j].parent_space == g_vm_spaces[i].public_handle) held++;
         }
         total += held;
-        if (g_vm_spaces[i].owner_process == client) of_client += held;
+        if (g_vm_spaces[i].owner_process == client) {
+            of_client += held;
+            ++spaces_of_client;
+        }
     }
+    if (new_space && spaces_of_client >= BH_VM_MAX_SPACES_PER_CLIENT) return false;
     return total + new_caps <= BH_VM_MAX_HELD_CAPS &&
            of_client + new_caps <= BH_VM_MAX_HELD_CAPS_PER_CLIENT;
 }
@@ -988,7 +995,7 @@ static bharat_status_t open_for_client(uint32_t opcode, const vm_request_t *req,
                                       env->sender_process_object_id))
         return BHARAT_IPC_STATUS_ERR_PERM;
     bh_vm_manager_sweep();
-    if (!has_room_for(env->sender_process_object_id, attach ? 1U : 2U))
+    if (!has_room_for(env->sender_process_object_id, attach ? 1U : 2U, true))
         return BHARAT_STATUS_ERR_NO_MEMORY;
 
     bharat_status_t status =
@@ -1023,7 +1030,7 @@ static bharat_status_t serve_request(const bharat_ipc_msg_header_t *header,
         if (env->authority_cap == 0U ||
             env->authority_object_type != BH_IPC_AUTHORITY_TYPE_MEMORY)
             return BHARAT_IPC_STATUS_ERR_PERM;
-        if (!has_room_for(client, 1U)) return BHARAT_STATUS_ERR_NO_MEMORY;
+        if (!has_room_for(client, 1U, false)) return BHARAT_STATUS_ERR_NO_MEMORY;
         status = bh_vm_handle_map_with_cap_v1(&req->map, &resp->map, env->authority_cap);
         *keep_cap = status == BHARAT_IPC_STATUS_OK;
         return status;

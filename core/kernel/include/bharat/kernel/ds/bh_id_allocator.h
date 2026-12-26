@@ -33,6 +33,14 @@ typedef struct bh_id_allocator {
 kstatus_t bh_id_allocator_init(bh_id_allocator_t *alloc, uint8_t *bitmap, uint32_t capacity);
 
 /**
+ * @brief Add IDs to the end of the range. The new ones are allocated next.
+ *
+ * The bitmap must already have room for new_capacity bits.
+ * @return K_OK on success, K_ERR_INVALID_ARG if the range would not grow.
+ */
+kstatus_t bh_id_allocator_grow(bh_id_allocator_t *alloc, uint32_t new_capacity);
+
+/**
  * @brief Allocate a new ID.
  *
  * @param alloc Pointer to the allocator.

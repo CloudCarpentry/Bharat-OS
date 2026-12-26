@@ -2,7 +2,7 @@
 title: Capability Space (CSpace)
 status: Proposed
 owner: Documentation Working Group
-last_updated: 2026-04-25
+last_updated: 2026-12-26
 tags:
   - docs
   - architecture
@@ -40,6 +40,25 @@ graph TD
     CNodeA -->|Slot 1| Frame2(4KB Memory Frame)
     CNodeB -->|Slot 0| TCB(Thread Control Block)
 ```
+
+## What the Kernel Implements Today
+
+A process has one table of slots (`capability_table_t`), not yet a tree of CNodes.
+
+| | Slots | Kernel memory |
+|---|---|---|
+| New process | 20 | 1 page |
+| Each time all slots are in use | 25 more | 1 more page |
+| Limit, with address translation | 1,020 | 41 pages |
+| Limit, MPU-only builds | 220 | 9 pages |
+
+- The CPU that owns the table adds the page when a grant, a delegation or a received message needs a slot. This is also the case when another CPU asks for it. At the limit, or without memory, the operation fails as it did with a full table before.
+- An entry never moves, so locators and links stay valid when the table grows. The table keeps its pages until the process ends.
+- A capability id holds the slot number + 1 in its low 16 bits, and the kernel goes straight to that slot. The format did not change.
+- An entry knows its neighbours in the list of its siblings, so it leaves the list without a search. With up to 1,020 children in one table, searches would add up when a process ends.
+- Use `cap_table_entry()` and `cap_table_slots()`. `entries[]` is only the first page.
+
+`vm_manager` holds one capability for each mapping of its clients. It keeps at most 256, and at most 128 and 8 address spaces for one client. A boot test runs a program that holds 100 mappings at once.
 
 ## Addressing Capabilities (CSpace Index)
 When a user thread performs a system call to invoke a capability (e.g., `ipc_endpoint_send`), it passes a **CSpace Index (CPTR)** instead of a pointer.

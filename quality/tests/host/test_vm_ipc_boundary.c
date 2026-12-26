@@ -312,16 +312,25 @@ static void test_spaces_end_with_their_client(void) {
 static void test_a_client_cannot_use_up_the_service(void) {
     unsigned spaces = 0;
     while (create(ALICE, BH_IPC_AUTHORITY_TYPE_PROCESS) == OK) ++spaces;
-    assert(reply.status == NO_MEMORY && spaces == BH_VM_MAX_HELD_CAPS_PER_CLIENT / 2U);
+    assert(reply.status == NO_MEMORY && spaces == BH_VM_MAX_SPACES_PER_CLIENT);
     assert(create(BOB, BH_IPC_AUTHORITY_TYPE_PROCESS) == OK);
     const uint64_t space = answer.create.vm_space_handle;
     unsigned regions = 0;
     while (map(BOB, space, 0x10000U + regions * 0x1000U, BH_IPC_AUTHORITY_TYPE_MEMORY) == OK)
         ++regions;
     assert(reply.status == NO_MEMORY && regions == BH_VM_MAX_HELD_CAPS_PER_CLIENT - 2U);
+    /* Others still get what is left, until the limit for all is reached */
     uint64_t process = 100U;
-    while (create(process, BH_IPC_AUTHORITY_TYPE_PROCESS) == OK) ++process;
-    assert(reply.status == NO_MEMORY && open_caps() == BH_VM_MAX_HELD_CAPS - kernel_spaces);
+    do {
+        assert(create(++process, BH_IPC_AUTHORITY_TYPE_PROCESS) == OK);
+        const uint64_t other = answer.create.vm_space_handle;
+        regions = 0;
+        while (regions < 40U &&
+               map(process, other, 0x10000U + regions * 0x1000U, BH_IPC_AUTHORITY_TYPE_MEMORY) == OK)
+            ++regions;
+    } while (regions == 40U);
+    assert(reply.status == NO_MEMORY && process > 101U);
+    assert(open_caps() == BH_VM_MAX_HELD_CAPS - kernel_spaces);
 
     for (uint32_t cap = 0; cap < CAPS; ++cap) process_dead[cap] = true;
     bh_vm_manager_sweep();
@@ -404,7 +413,7 @@ static void test_a_client_lends_its_own_space(void) {
 
     unsigned spaces = 0;
     while (attach(ALICE, BH_IPC_AUTHORITY_TYPE_PROCESS) == OK) ++spaces;
-    assert(spaces > 0U && spaces <= BH_VM_MAX_HELD_CAPS_PER_CLIENT);
+    assert(spaces == BH_VM_MAX_SPACES_PER_CLIENT);
     for (uint32_t cap = 0; cap < CAPS; ++cap) process_dead[cap] = true;
     bh_vm_manager_sweep();
     memset(process_dead, 0, sizeof(process_dead));

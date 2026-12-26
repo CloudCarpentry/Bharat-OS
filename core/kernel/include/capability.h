@@ -235,8 +235,8 @@ typedef struct __attribute__((aligned(16))) capability_entry_new {
     uint8_t state; // cap_state_t
     uint32_t id;
     cap_type_t type;
-    cap_rights_mask_t rights;
     uint32_t flags;
+    cap_rights_mask_t rights;
     uint64_t object_ref;
 
     bh_cap_locator_t parent;       // Who delegated this to me?
@@ -248,7 +248,6 @@ typedef struct __attribute__((aligned(16))) capability_entry_new {
     // Memory/Frame Ownership
     uint32_t owner_core;
 
-    /* Replaces pad_mid[8] while preserving exact 96-byte offset for instance_id */
     uint32_t active_pins;
     uint32_t scope_id;
 
@@ -259,8 +258,10 @@ typedef struct __attribute__((aligned(16))) capability_entry_new {
     uint32_t remote_child_cores; /* CPUs that may hold a direct child */
     uint32_t remote_depth;       /* CPU boundaries between this entry and its root */
     uint32_t install_request;    /* names the request of the parent's CPU that made it, or 0 */
-    uint32_t arrival_next;       /* see cap_arrival_add(): entry position + 1, or 0 */
-    uint32_t arrival_prev;
+    /* Entry positions + 1, or 0. An entry whose parent is on another CPU is in an arrival
+     * list, see cap_arrival_add(). Any other child is in the list of its siblings. */
+    uint32_t arrival_next;
+    uint32_t list_prev;
 } capability_entry_new_t;
 
 typedef enum {
@@ -274,10 +275,18 @@ typedef enum {
 // Replace old struct with new
 #define capability_entry_t capability_entry_new_t
 
+/* A CSpace starts as one page with BH_CAP_FIRST_SLOTS entries. When these are in use it gets
+ * more, a page at a time, which it keeps until it is destroyed. Entries never move. */
+#define BH_CAP_FIRST_SLOTS 20U
+#define BH_CAP_BLOCK_SLOTS ((uint32_t)(4096U / sizeof(capability_entry_t)))
+#define BH_CAP_MAX_BLOCKS 40U
+#define BH_CAP_MAX_SLOTS (BH_CAP_FIRST_SLOTS + BH_CAP_MAX_BLOCKS * BH_CAP_BLOCK_SLOTS)
+
 typedef struct __attribute__((aligned(64))) capability_table {
-    capability_entry_t entries[64];
-    bh_id_allocator_t id_allocator;
-    uint8_t id_bitmap[8]; // 64 bits for 64 entries
+    capability_entry_t entries[BH_CAP_FIRST_SLOTS]; /* use cap_table_entry() */
+    capability_entry_t *blocks[BH_CAP_MAX_BLOCKS];
+    bh_id_allocator_t id_allocator; /* its capacity is the number of slots so far */
+    uint8_t id_bitmap[(BH_CAP_MAX_SLOTS + 7U) / 8U];
     spinlock_t lock;
     /* Process-owned CSpace. Mutable entries are changed only by owner_core. */
     uint32_t cspace_id;
@@ -286,6 +295,29 @@ typedef struct __attribute__((aligned(64))) capability_table {
     uint64_t owner_pid;
     uint32_t numa_node;
 } capability_table_t;
+
+_Static_assert(sizeof(capability_entry_t) == 160U, "25 entries fill a page");
+_Static_assert(sizeof(capability_table_t) <= 4096U, "a new CSpace needs one page");
+_Static_assert(BH_CAP_MAX_SLOTS < UINT16_MAX, "capability ids and locators have 16-bit slots");
+
+/* The slots that exist now, used or not. Hold the lock of the table, or be its owner. */
+static inline uint32_t cap_table_slots(const capability_table_t *table) {
+    return table->id_allocator.capacity;
+}
+
+/* NULL if the table has no such slot. */
+static inline capability_entry_t *cap_table_entry(const capability_table_t *table,
+                                                  uint32_t slot) {
+    if (slot < BH_CAP_FIRST_SLOTS) {
+        return (capability_entry_t *)&table->entries[slot];
+    }
+    slot -= BH_CAP_FIRST_SLOTS;
+    if (slot >= BH_CAP_MAX_BLOCKS * BH_CAP_BLOCK_SLOTS) {
+        return NULL;
+    }
+    capability_entry_t *block = table->blocks[slot / BH_CAP_BLOCK_SLOTS];
+    return block == NULL ? NULL : &block[slot % BH_CAP_BLOCK_SLOTS];
+}
 
 /*@
   ensures \result == \null || \valid(\result);
@@ -313,10 +345,10 @@ void cap_remote_retry(void);
   requires out_cap_id == \null || \valid(out_cap_id);
   behavior with_out_cap_id:
     assumes out_cap_id != \null;
-    assigns table->entries[0..63], table->next_id, *out_cap_id;
+    assigns *table, *out_cap_id;
   behavior without_out_cap_id:
     assumes out_cap_id == \null;
-    assigns table->entries[0..63], table->next_id;
+    assigns *table;
   complete behaviors;
   disjoint behaviors;
   ensures \result == 0 || \result == -1 || \result == -2 || \result == -3;
@@ -415,6 +447,11 @@ kstatus_t cap_validate_and_pin(capability_table_t *table,
  */
 void cap_unpin(capability_table_t *table, uint32_t pinned_slot);
 
+/* Whether table has a live capability with these rights to the object. It searches the whole
+ * table: use an id and cap_table_lookup() where there is one. */
+bool cap_table_holds(capability_table_t *table, cap_type_t type, uint64_t object_ref,
+                     cap_rights_mask_t rights);
+
 /*@
   requires src != \null;
   requires dst != \null;
@@ -423,10 +460,10 @@ void cap_unpin(capability_table_t *table, uint32_t pinned_slot);
   requires out_new_cap_id == \null || \valid(out_new_cap_id);
   behavior with_out_new_cap_id:
     assumes out_new_cap_id != \null;
-    assigns dst->entries[0..63], dst->next_id, *out_new_cap_id;
+    assigns *dst, *out_new_cap_id;
   behavior without_out_new_cap_id:
     assumes out_new_cap_id == \null;
-    assigns dst->entries[0..63], dst->next_id;
+    assigns *dst;
   complete behaviors;
   disjoint behaviors;
   ensures \result == 0 || \result == -1 || \result == -2 || \result == -3 || \result == -4 || \result == -5;

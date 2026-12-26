@@ -99,10 +99,11 @@ typedef struct {
 
 // Global interfaces
 void vm_manager_init(void);
-/* Every space holds two kernel capabilities, an attached one and every region one. The
- * kernel gives a process 64, of which some serve the service itself. */
-#define BH_VM_MAX_HELD_CAPS 48U
-#define BH_VM_MAX_HELD_CAPS_PER_CLIENT 16U
+/* Every space holds two kernel capabilities, an attached one and every region one. These
+ * limits, not that of the kernel, keep one client from taking the room of the others. */
+#define BH_VM_MAX_HELD_CAPS 256U
+#define BH_VM_MAX_HELD_CAPS_PER_CLIENT 128U
+#define BH_VM_MAX_SPACES_PER_CLIENT 8U
 
 void vm_manager_loop(bharat_ipc_endpoint_t endpoint);
 /* Receives one request, serves it for the process that the kernel says sent it, and

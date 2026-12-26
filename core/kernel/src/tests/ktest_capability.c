@@ -283,7 +283,7 @@ static int test_cap_sibling_fanout_revoke(void) {
 
   capability_entry_t new_first_child_entry;
   capability_entry_t *new_first_child =
-      &table->entries[parent_entry.first_child.slot];
+      cap_table_entry(table, parent_entry.first_child.slot);
   uint32_t new_first_child_cap =
       new_first_child->id | (new_first_child->generation << BH_CAP_GEN_SHIFT);
   ret = cap_table_lookup(table, new_first_child_cap, CAP_TYPE_NONE,
@@ -413,12 +413,7 @@ static int test_cap_validate_framework(void) {
 
   // 9. Revoked capability (manually set state to test the path)
   spin_lock(&table->lock);
-  for (size_t i = 0; i < 64; i++) {
-    if (table->entries[i].in_use && table->entries[i].id == (cap_id & 0xFFFF)) {
-      table->entries[i].state = CAP_STATE_REVOKED;
-      break;
-    }
-  }
+  cap_table_entry(table, bh_cap_index(cap_id) - 1U)->state = CAP_STATE_REVOKED;
   spin_unlock(&table->lock);
   status = cap_validate_ex(table, &req, &entry);
   ASSERT_RET(status == K_ERR_CAP_REVOKED, -15);

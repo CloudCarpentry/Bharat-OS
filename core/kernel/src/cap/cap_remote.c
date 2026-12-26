@@ -138,45 +138,46 @@ static uint32_t *cap_arrival_list(const bh_cap_locator_t *parent) {
 
 static capability_table_t *cap_arrival_at(uint32_t link, uint32_t *slot) {
     uint32_t position = link - 1U;
-    *slot = position % BH_CAP_ENTRIES_PER_CSPACE;
-    return g_cap_cspace_registry[hal_cpu_get_id()][position / BH_CAP_ENTRIES_PER_CSPACE].table;
+    *slot = position % BH_CAP_MAX_SLOTS;
+    return g_cap_cspace_registry[hal_cpu_get_id()][position / BH_CAP_MAX_SLOTS].table;
 }
 
-static capability_entry_t *cap_arrival_entry(uint32_t link) {
+capability_entry_t *cap_entry_at(uint32_t link) {
     uint32_t slot;
-    return &cap_arrival_at(link, &slot)->entries[slot];
+    const capability_table_t *table = cap_arrival_at(link, &slot);
+    return cap_table_entry(table, slot);
 }
 
 void cap_arrival_add(capability_table_t *table, uint32_t slot) {
-    capability_entry_t *entry = &table->entries[slot];
+    capability_entry_t *entry = cap_table_entry(table, slot);
     if (cap_locator_is_null(&entry->parent) || entry->parent.owner_core == table->owner_core) {
         return;
     }
     uint32_t *list = cap_arrival_list(&entry->parent);
     uint32_t link = cap_position(table, slot) + 1U;
-    entry->arrival_prev = 0U;
+    entry->list_prev = 0U;
     entry->arrival_next = *list;
     if (*list != 0U) {
-        cap_arrival_entry(*list)->arrival_prev = link;
+        cap_entry_at(*list)->list_prev = link;
     }
     *list = link;
 }
 
 void cap_arrival_remove(capability_table_t *table, uint32_t slot) {
-    capability_entry_t *entry = &table->entries[slot];
+    capability_entry_t *entry = cap_table_entry(table, slot);
     if (cap_locator_is_null(&entry->parent) || entry->parent.owner_core == table->owner_core) {
         return;
     }
-    if (entry->arrival_prev != 0U) {
-        cap_arrival_entry(entry->arrival_prev)->arrival_next = entry->arrival_next;
+    if (entry->list_prev != 0U) {
+        cap_entry_at(entry->list_prev)->arrival_next = entry->arrival_next;
     } else {
         *cap_arrival_list(&entry->parent) = entry->arrival_next;
     }
     if (entry->arrival_next != 0U) {
-        cap_arrival_entry(entry->arrival_next)->arrival_prev = entry->arrival_prev;
+        cap_entry_at(entry->arrival_next)->list_prev = entry->list_prev;
     }
     entry->arrival_next = 0U;
-    entry->arrival_prev = 0U;
+    entry->list_prev = 0U;
 }
 
 /* Finds the next child of node that arrived on this CPU, and moves *link past it. */
@@ -184,7 +185,7 @@ static bool cap_next_arrival(const bh_cap_locator_t *node, uint32_t *link, bh_ca
     while (*link != 0U) {
         uint32_t slot;
         const capability_table_t *table = cap_arrival_at(*link, &slot);
-        const capability_entry_t *entry = &table->entries[slot];
+        const capability_entry_t *entry = cap_table_entry(table, slot);
         *link = entry->arrival_next;
         if (cap_locator_same(&entry->parent, node)) {
             *out = cap_locator_make(table, slot, entry->generation, 0U);
@@ -259,13 +260,14 @@ static kstatus_t cap_install_here(const cap_remote_request_t *request,
         return K_ERR_INVALID_ARG;
     }
 
+    cap_table_make_room(table);
     spin_lock(&table->lock);
     uint32_t slot;
     if (bh_id_allocator_alloc(&table->id_allocator, &slot) != K_OK) {
         spin_unlock(&table->lock);
         return K_ERR_NO_RESOURCES;
     }
-    capability_entry_t *entry = &table->entries[slot];
+    capability_entry_t *entry = cap_table_entry(table, slot);
     entry->id = slot + 1U;
     entry->state = CAP_STATE_LIVE;
     entry->type = type;
@@ -323,8 +325,7 @@ static kstatus_t cap_discard_here(const bh_cap_locator_t *parent, uint32_t reque
     uint32_t link = *cap_arrival_list(parent);
     bh_cap_locator_t found;
     while (cap_next_arrival(parent, &link, &found)) {
-        const capability_entry_t *entry =
-            &cap_locator_resolve_table(&found)->entries[found.slot];
+        const capability_entry_t *entry = cap_locator_entry(&found);
         if (entry->install_request == request) {
             cap_tree_mark_revoking(&found);
             /* Handlers cannot ask other CPUs. Revoking the parent reaches those. */
