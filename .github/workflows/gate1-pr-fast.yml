@@ -37,7 +37,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
-        run: tools/environment/setup.sh --profile build --profile lint
+        run: tools/environment/setup.sh --profile build --profile lint --profile test
+      - name: Industry packs and their list of parts
+        run: python3 -m tools.pack_resolver check
+      - name: Tests of the build, packaging and check tools
+        run: python3 -m pytest -q quality/tests/pack_resolver quality/tests/tools tools/build/tests
       - name: Architecture boundaries check
         run: python3 tools/lint/check_placement.py
       - name: Canonical include check

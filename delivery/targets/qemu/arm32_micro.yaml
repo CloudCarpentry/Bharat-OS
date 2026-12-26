@@ -6,6 +6,8 @@ device_profile: micro
 personality_profile: native
 execution_profile: mix
 footprint_profile: micro_arm32
+userspace:
+  runtime_model: direct
 build:
   cmake_preset: arm32-qemu-mmu-lite-headless
   cmake_defs:

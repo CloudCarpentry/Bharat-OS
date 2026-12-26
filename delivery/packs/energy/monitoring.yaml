@@ -1,0 +1,37 @@
+# A small device beside the meters: reads them and keeps the values.
+schema_version: 1
+product:
+  name: Energy monitor
+  pack: energy/monitoring
+target:
+  architecture: riscv32
+  board: virt
+profiles:
+  memory: MPU_ONLY
+  runtime: static
+  execution: RT
+  footprint: small_riscv32
+  personality: NATIVE
+  display: none
+kernel_facilities:
+  required: [capability_checks, memory_protection, privilege_checks, watchdog, program_restart, monotonic_time]
+  excluded: [windows_layer, screen_output, kernel_benchmarks, cpu_stop_test]
+drivers:
+  required: [serial_ns16550]
+  excluded: [virtio_net, can_core, nvme]
+services:
+  required: [rt_task]
+  optional: [time_sync]
+protocols:
+  required: [modbus]
+applications:
+  required: [energy_logger]
+grants:
+  rt_task: [endpoint, process]
+resource_policy:
+  max_processes: 8
+  max_threads: 16
+  max_ipc_endpoints: 32
+  ram_kib: 131072
+validation:
+  require: [boot, services_running, isolation, restart, excluded_parts_absent, size_budget]

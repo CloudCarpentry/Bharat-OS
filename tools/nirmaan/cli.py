@@ -37,7 +37,7 @@ def main():
         "targets": "List available targets.",
         "demo": "Run a demo target.",
         "gui": "Run the desktop shell on this computer, without the OS. 'gui test' checks it.",
-        "resolve": "Resolve composition for a target.",
+        "resolve": "Show what a target or an industry pack is made of.",
         "verify": "Verify composition for a target.",
     }
 

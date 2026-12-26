@@ -1,0 +1,33 @@
+# The smallest useful base for a machine: programs that the kernel keeps apart and that are
+# started again after a failure. It is made only from parts that boot tests show at work.
+schema_version: 1
+product:
+  name: Industrial monitor base
+  pack: industrial/monitor
+target:
+  architecture: arm64
+  board: qemu-virt-arm64
+profiles:
+  memory: MMU_LITE
+  runtime: static
+  execution: RT
+  personality: NATIVE
+  display: none
+kernel_facilities:
+  required: [capability_checks, memory_protection, privilege_checks, program_restart, program_limits, monotonic_time]
+  excluded: [linux_layer, android_layer, windows_layer, screen_output, kernel_benchmarks, cpu_stop_test, iommu]
+drivers:
+  required: [serial_pl011]
+  excluded: [virtio_net, virtio_input, can_core, can_loopback, virt_can, i2c_core, spi_core, gpio_core, nvme]
+services:
+  required: [rt_task]
+  excluded: [rt_libc]
+grants:
+  rt_task: [endpoint, process]
+resource_policy:
+  max_processes: 8
+  max_threads: 16
+  max_ipc_endpoints: 32
+  ram_kib: 65536
+validation:
+  require: [boot, services_running, isolation, restart, excluded_parts_absent, size_budget]

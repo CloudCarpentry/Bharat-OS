@@ -1,0 +1,85 @@
+$schema: http://json-schema.org/draft-07/schema#
+title: Industry pack
+description: What one product is made of (delivery/packs/<industry>/<name>.yaml).
+type: object
+additionalProperties: false
+required: [schema_version, product, target, profiles, kernel_facilities, services, grants, resource_policy, validation]
+definitions:
+  ids:
+    type: array
+    uniqueItems: true
+    items: {type: string, pattern: "^[a-z][a-z0-9_]*$"}
+  choice:
+    type: object
+    additionalProperties: false
+    properties:
+      required: {$ref: "#/definitions/ids"}
+      optional: {$ref: "#/definitions/ids"}
+      excluded: {$ref: "#/definitions/ids"}
+properties:
+  schema_version: {const: 1}
+  product:
+    type: object
+    additionalProperties: false
+    required: [name, pack]
+    properties:
+      name: {type: string, minLength: 1}
+      pack:
+        description: Must be the path of the file below delivery/packs, without .yaml
+        type: string
+        pattern: "^[a-z][a-z0-9_]*/[a-z][a-z0-9_]*$"
+      summary: {type: string}
+  target:
+    type: object
+    additionalProperties: false
+    required: [architecture, board]
+    properties:
+      architecture: {type: string}
+      board: {type: string}
+  profiles:
+    type: object
+    additionalProperties: false
+    required: [memory, runtime, execution, personality, display]
+    properties:
+      memory: {enum: [MMU_FULL, MMU_LITE, MPU_ONLY]}
+      runtime: {enum: [direct, static, light, full]}
+      execution: {enum: [RT, GP, MIX]}
+      footprint:
+        description: A profile_id of delivery/configs/footprint/footprint_matrix.csv
+        type: string
+      personality: {enum: [NATIVE, LINUX, ANDROID, WINDOWS]}
+      display: {enum: [none, screen]}
+  kernel_facilities: {$ref: "#/definitions/choice"}
+  drivers: {$ref: "#/definitions/choice"}
+  services: {$ref: "#/definitions/choice"}
+  protocols: {$ref: "#/definitions/choice"}
+  applications: {$ref: "#/definitions/choice"}
+  hardware:
+    description: Classes that the product needs besides those that its parts need
+    type: object
+    additionalProperties: false
+    properties:
+      required: {$ref: "#/definitions/ids"}
+  grants:
+    description: For each program, the kinds of capabilities that it may hold
+    type: object
+    additionalProperties: {$ref: "#/definitions/ids"}
+  resource_policy:
+    type: object
+    additionalProperties: false
+    required: [max_processes, max_threads, max_ipc_endpoints, ram_kib]
+    properties:
+      max_processes: {type: integer, minimum: 1}
+      max_threads: {type: integer, minimum: 1}
+      max_ipc_endpoints: {type: integer, minimum: 1}
+      ram_kib: {type: integer, minimum: 1}
+  validation:
+    type: object
+    additionalProperties: false
+    required: [require]
+    properties:
+      require:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        items: {enum: [boot, services_running, isolation, restart, excluded_parts_absent, size_budget]}

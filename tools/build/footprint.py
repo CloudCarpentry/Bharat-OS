@@ -4,6 +4,8 @@ from typing import Optional
 
 from tools.build.models import ResolvedTarget
 
+FOOTPRINT_MATRIX = Path("delivery/configs/footprint/footprint_matrix.csv")
+
 
 def _parse_memory_to_kb(memory: Optional[str]) -> Optional[int]:
     if not memory or not memory.strip():
@@ -36,12 +38,15 @@ def _parse_memory_to_kb(memory: Optional[str]) -> Optional[int]:
 
 
 def validate_footprint_contract(target: ResolvedTarget, repo_root: Path) -> None:
-    matrix_path = repo_root / "configs" / "footprint" / "footprint_matrix.csv"
-    if not matrix_path.exists():
-        return
-
     if not target.footprint_profile:
         return
+
+    matrix_path = repo_root / FOOTPRINT_MATRIX
+    if not matrix_path.exists():
+        raise ValueError(
+            f"Target '{target.name}' has the footprint_profile '{target.footprint_profile}', "
+            f"but {FOOTPRINT_MATRIX.as_posix()} is missing."
+        )
 
     selected = None
     with open(matrix_path, "r", encoding="utf-8") as f:

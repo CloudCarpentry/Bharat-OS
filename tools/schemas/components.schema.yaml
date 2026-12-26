@@ -1,0 +1,110 @@
+$schema: http://json-schema.org/draft-07/schema#
+title: Pack component list
+description: >-
+  The parts that an industry pack can choose (delivery/packs/components.yaml). Programs that
+  the image can start are in interface/contracts/services_catalog.yaml; this list only adds
+  what the pack resolver needs to know about them.
+type: object
+additionalProperties: false
+required: [schema_version, architectures, boards, kernel_facilities, drivers, services, protocols, applications]
+definitions:
+  id:
+    type: string
+    pattern: "^[a-z][a-z0-9_]*$"
+  ids:
+    type: array
+    uniqueItems: true
+    items: {$ref: "#/definitions/id"}
+  memory:
+    enum: [MMU_FULL, MMU_LITE, MPU_ONLY]
+  hardware_classes:
+    type: array
+    uniqueItems: true
+    items: {enum: [serial, timer, interrupt_controller, network, block_storage, display, input, can_controller, i2c, spi, gpio]}
+  part:
+    type: object
+    additionalProperties: false
+    required: [summary]
+    properties:
+      summary: {type: string, minLength: 1}
+      exists:
+        description: false for a part that nobody has written yet
+        type: boolean
+      always_on:
+        description: Security. A pack that leaves the part out is refused.
+        type: boolean
+      switch:
+        description: The CMake option that puts the part into the image or leaves it out
+        type: string
+        pattern: "^BHARAT_[A-Z0-9_]+$"
+      sources:
+        type: array
+        minItems: 1
+        items: {type: string}
+      maturity:
+        description: Identifiers in interface/contracts/implementation_maturity.json
+        type: array
+        minItems: 1
+        items: {type: string}
+      proof:
+        description: >-
+          Lines that the boot contract demands and that show the part at work. One of them is
+          enough.
+        type: array
+        minItems: 1
+        items: {type: string}
+      memory: {type: array, minItems: 1, items: {$ref: "#/definitions/memory"}}
+      architectures: {type: array, minItems: 1, items: {type: string}}
+      requires: {$ref: "#/definitions/ids"}
+      conflicts: {$ref: "#/definitions/ids"}
+      comes_with:
+        description: >-
+          The build adds the part by itself with one of these parts, architectures (arch:<name>)
+          or boards (board:<name>).
+        type: array
+        minItems: 1
+        items: {type: string, pattern: "^((arch|board):)?[a-z0-9_-]+$"}
+      hardware: {$ref: "#/definitions/hardware_classes"}
+      grants:
+        description: Kinds of capabilities (CAP_TYPE_* of the kernel) that the program holds
+        type: array
+        uniqueItems: true
+        items: {type: string}
+      uses:
+        description: The least that the program needs
+        type: object
+        additionalProperties: false
+        required: [processes, threads, ipc_endpoints]
+        properties:
+          processes: {type: integer, minimum: 0}
+          threads: {type: integer, minimum: 0}
+          ipc_endpoints: {type: integer, minimum: 0}
+  parts:
+    type: object
+    propertyNames: {$ref: "#/definitions/id"}
+    additionalProperties: {$ref: "#/definitions/part"}
+properties:
+  schema_version: {const: 1}
+  architectures:
+    type: object
+    additionalProperties:
+      type: object
+      additionalProperties: false
+      required: [memory]
+      properties:
+        memory: {type: array, minItems: 1, items: {$ref: "#/definitions/memory"}}
+  boards:
+    type: object
+    additionalProperties:
+      type: object
+      additionalProperties: false
+      required: [architectures, simulated, hardware]
+      properties:
+        architectures: {type: array, minItems: 1, items: {type: string}}
+        simulated: {type: boolean}
+        hardware: {$ref: "#/definitions/hardware_classes"}
+  kernel_facilities: {$ref: "#/definitions/parts"}
+  drivers: {$ref: "#/definitions/parts"}
+  services: {$ref: "#/definitions/parts"}
+  protocols: {$ref: "#/definitions/parts"}
+  applications: {$ref: "#/definitions/parts"}

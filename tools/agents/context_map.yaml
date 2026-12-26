@@ -532,6 +532,31 @@ embedded-bsp:
     - MPU
     - MMU_LITE
 
+industry-packs:
+  name: "Industry Packs & Pack Resolver"
+  layer: tooling
+  policy: false
+  sources:
+    - delivery/packs/
+    - tools/pack_resolver/
+  contracts:
+    - tools/schemas/pack.schema.yaml
+    - tools/schemas/components.schema.yaml
+    - interface/contracts/services_catalog.yaml
+    - interface/contracts/implementation_maturity.json
+  architecture:
+    - docs/architecture/hardware-capability-packs.md
+  skills:
+    - bharat-os-kernel-config
+    - bharat-os-runtime-truth
+  tests:
+    - test_pack_resolver
+  commands:
+    - python3 -m tools.pack_resolver check
+  runtime_markers: []
+  protection_models:
+    - ALL
+
 nirmaan-tooling:
   name: "Nirmaan Developer CLI & Workflow Automation"
   layer: tools

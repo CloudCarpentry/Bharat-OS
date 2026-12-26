@@ -1,0 +1,39 @@
+# A gateway in a vehicle: passes chosen messages between CAN buses and the network.
+schema_version: 1
+product:
+  name: Automotive gateway
+  pack: automotive/gateway
+target:
+  architecture: arm64
+  board: qemu-virt-arm64
+profiles:
+  memory: MMU_LITE
+  runtime: static
+  execution: RT
+  personality: NATIVE
+  display: none
+kernel_facilities:
+  required: [capability_checks, memory_protection, privilege_checks, trusted_boot, watchdog, program_restart]
+  excluded: [linux_layer, android_layer, windows_layer, screen_output, kernel_benchmarks, cpu_stop_test]
+drivers:
+  required: [can_core, virt_can]
+  optional: [can_loopback, virtio_net]
+services:
+  required: [rt_task, can_manager]
+  optional: [network_stack]
+protocols:
+  required: [uds]
+  optional: [someip]
+applications:
+  required: [vehicle_gateway]
+hardware:
+  required: [network]
+grants:
+  rt_task: [endpoint, process]
+resource_policy:
+  max_processes: 16
+  max_threads: 32
+  max_ipc_endpoints: 64
+  ram_kib: 131072
+validation:
+  require: [boot, services_running, isolation, restart, excluded_parts_absent, size_budget]
