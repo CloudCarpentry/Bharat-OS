@@ -841,6 +841,88 @@ target_compile_options(test_can_service_runtime PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_can_service_runtime COMMAND test_can_service_runtime)
 set_tests_properties(host_test_can_service_runtime PROPERTIES LABELS "can;vehicle;runtime")
 
+add_executable(test_can_busoff_recovery
+    services/test_can_busoff_recovery.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/class/can/can_controller_core.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/devices/virt_can/virt_can.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+)
+target_include_directories(test_can_busoff_recovery PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_can_busoff_recovery PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_can_busoff_recovery COMMAND test_can_busoff_recovery)
+set_tests_properties(host_test_can_busoff_recovery PROPERTIES LABELS "can;vehicle;driver")
+
+add_executable(test_can_gateway
+    services/test_can_gateway.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+)
+target_include_directories(test_can_gateway PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/can
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_can_gateway PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_can_gateway COMMAND test_can_gateway)
+set_tests_properties(host_test_can_gateway PROPERTIES LABELS "can;vehicle;gateway")
+
+add_executable(test_can_subscriptions
+    services/test_can_subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+)
+target_include_directories(test_can_subscriptions PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/can
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_can_subscriptions PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_can_subscriptions COMMAND test_can_subscriptions)
+set_tests_properties(host_test_can_subscriptions PROPERTIES LABELS "can;vehicle;subscriptions")
+
+set(POWER_MODE_TEST_SOURCES
+    ${CMAKE_SOURCE_DIR}/core/services/power_mode/state_machine.c
+    ${CMAKE_SOURCE_DIR}/core/services/power_mode/clients.c
+    ${CMAKE_SOURCE_DIR}/core/services/power_mode/policy.c
+)
+set(POWER_MODE_TEST_INCLUDES
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+
+add_executable(test_power_mode_state_machine
+    services/test_power_mode_state_machine.c
+    ${POWER_MODE_TEST_SOURCES}
+)
+target_include_directories(test_power_mode_state_machine PRIVATE ${POWER_MODE_TEST_INCLUDES})
+target_compile_options(test_power_mode_state_machine PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_power_mode_state_machine COMMAND test_power_mode_state_machine)
+set_tests_properties(host_test_power_mode_state_machine PROPERTIES LABELS "power;vehicle")
+
+add_executable(test_power_mode_callbacks
+    services/test_power_mode_callbacks.c
+    ${POWER_MODE_TEST_SOURCES}
+)
+target_include_directories(test_power_mode_callbacks PRIVATE ${POWER_MODE_TEST_INCLUDES})
+target_compile_options(test_power_mode_callbacks PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_power_mode_callbacks COMMAND test_power_mode_callbacks)
+set_tests_properties(host_test_power_mode_callbacks PROPERTIES LABELS "power;vehicle")
+
+add_executable(test_power_mode_limp_home
+    services/test_power_mode_limp_home.c
+    ${POWER_MODE_TEST_SOURCES}
+)
+target_include_directories(test_power_mode_limp_home PRIVATE ${POWER_MODE_TEST_INCLUDES})
+target_compile_options(test_power_mode_limp_home PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_power_mode_limp_home COMMAND test_power_mode_limp_home)
+set_tests_properties(host_test_power_mode_limp_home PROPERTIES LABELS "power;vehicle")
+
 add_executable(host_test_libmsg_crc
     test_libmsg_crc.c
     ${CMAKE_SOURCE_DIR}/core/lib/msg/crc.c

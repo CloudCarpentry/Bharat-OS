@@ -42,7 +42,7 @@ void test_limp_home_from_all_states() {
         POWER_MODE_LIMP_HOME
     };
 
-    for (int i = 0; i < sizeof(states)/sizeof(states[0]); i++) {
+    for (size_t i = 0; i < sizeof(states)/sizeof(states[0]); i++) {
         power_mode_reset();
 
         // We might need to transition to the state first if we want to be thorough,
