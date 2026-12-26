@@ -12,6 +12,7 @@ set(NETSTACK_SRC
     src/main.c
     src/netbuf.c
     src/netstack_services.c
+    src/netstack_ipc.c
     src/netstack_stubs.c
     src/socket_table.c
     src/tcp.c
