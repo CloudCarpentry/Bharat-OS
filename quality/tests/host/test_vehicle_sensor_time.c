@@ -48,55 +48,124 @@ static void test_can_service(void) {
     can_service_init();
     can_service_set_tx_handler(on_can_tx, NULL);
 
-    /* Unregistered client must be rejected */
+    can_ipc_caller_t admin = {
+        .caller_id = 100u,
+        .rights = CAN_RIGHT_SUBSCRIBE | CAN_RIGHT_TX | CAN_RIGHT_GATEWAY | CAN_RIGHT_LOOPBACK | CAN_RIGHT_DIAG
+    };
+    can_ipc_caller_t limited = {
+        .caller_id = 200u,
+        .rights = CAN_RIGHT_SUBSCRIBE | CAN_RIGHT_TX
+    };
+    can_ipc_caller_t sub_only = {
+        .caller_id = 300u,
+        .rights = CAN_RIGHT_SUBSCRIBE
+    };
+    can_ipc_caller_t no_id = { .caller_id = 0u, .rights = admin.rights };
+
     can_ipc_request_t req;
     can_ipc_response_t resp;
+
+    /* Missing/zero caller identity must be rejected */
+    memset(&req, 0, sizeof(req));
+    req.op = CAN_IPC_OP_REGISTER_CLIENT;
+    assert(can_service_handle_request(NULL, &req, &resp) == -1);
+    assert(can_service_handle_request(&no_id, &req, &resp) == -1);
+
+    /* Unregistered caller must be rejected */
     memset(&req, 0, sizeof(req));
     req.op = CAN_IPC_OP_SUBSCRIBE_FILTER;
     req.client_id = 999u;
     req.subscribe.filter.id = 0x123u;
     req.subscribe.filter.mask = 0x7FFu;
-    assert(can_service_handle_request(&req, &resp) == -1);
+    assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
-    /* Register client */
+    /* Register clients bound to their envelope caller_id */
     memset(&req, 0, sizeof(req));
     req.op = CAN_IPC_OP_REGISTER_CLIENT;
-    assert(can_service_handle_request(&req, &resp) == 0);
-    uint32_t cid = resp.register_res.client_id;
-    assert(cid != 0u);
+    assert(can_service_handle_request(&admin, &req, &resp) == 0);
+    uint32_t cid_admin = resp.register_res.client_id;
+    assert(cid_admin != 0u);
+    /* Duplicate registration by same owner rejected */
+    assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
-    /* Subscribe to 0x120..0x12F */
+    assert(can_service_handle_request(&limited, &req, &resp) == 0);
+    uint32_t cid_limited = resp.register_res.client_id;
+    assert(cid_limited != 0u && cid_limited != cid_admin);
+
+    assert(can_service_handle_request(&sub_only, &req, &resp) == 0);
+    uint32_t cid_sub = resp.register_res.client_id;
+    assert(cid_sub != 0u && cid_sub != cid_admin && cid_sub != cid_limited);
+
+    /* Impersonation: limited client tries to act as admin by setting req.client_id */
     memset(&req, 0, sizeof(req));
     req.op = CAN_IPC_OP_SUBSCRIBE_FILTER;
-    req.client_id = cid;
+    req.client_id = cid_admin;
     req.subscribe.filter.id = 0x120u;
     req.subscribe.filter.mask = 0x7F0u;
-    assert(can_service_handle_request(&req, &resp) == 0);
+    assert(can_service_handle_request(&limited, &req, &resp) == -1);
+
+    /* Missing rights: limited client cannot install gateway rule, set loopback, or query diag */
+    memset(&req, 0, sizeof(req));
+    req.op = CAN_IPC_OP_INSTALL_GATEWAY_RULE;
+    req.client_id = cid_limited;
+    req.gateway.src_controller_id = 0u;
+    req.gateway.dst_controller_id = 1u;
+    req.gateway.filter.id = 0x120u;
+    req.gateway.filter.mask = 0x7F0u;
+    assert(can_service_handle_request(&limited, &req, &resp) == -1);
+
+    memset(&req, 0, sizeof(req));
+    req.op = CAN_IPC_OP_SET_LOOPBACK;
+    req.client_id = cid_limited;
+    req.loopback.controller_id = 0u;
+    req.loopback.enable = true;
+    assert(can_service_handle_request(&limited, &req, &resp) == -1);
+
+    memset(&req, 0, sizeof(req));
+    req.op = CAN_IPC_OP_QUERY_STATS;
+    req.query.controller_id = 0u;
+    assert(can_service_handle_request(&limited, &req, &resp) == -1);
+
+    /* Subscribe-only client cannot transmit */
+    memset(&req, 0, sizeof(req));
+    req.op = CAN_IPC_OP_TRANSMIT_FRAME;
+    req.client_id = cid_sub;
+    req.transmit.frame.id = 0x123u;
+    req.transmit.frame.controller_id = 0u;
+    req.transmit.frame.data_len = 8u;
+    assert(can_service_handle_request(&sub_only, &req, &resp) == -1);
+
+    /* Admin subscribes to 0x120..0x12F (client_id=0 uses envelope-bound identity) */
+    memset(&req, 0, sizeof(req));
+    req.op = CAN_IPC_OP_SUBSCRIBE_FILTER;
+    req.subscribe.filter.id = 0x120u;
+    req.subscribe.filter.mask = 0x7F0u;
+    assert(can_service_handle_request(&admin, &req, &resp) == 0);
 
     /* Reject malformed classic CAN frame (data_len > 8) and invalid ID (> 0x7FF) */
     memset(&req, 0, sizeof(req));
     req.op = CAN_IPC_OP_TRANSMIT_FRAME;
-    req.client_id = cid;
+    req.client_id = cid_admin;
     req.transmit.frame.id = 0x123u;
     req.transmit.frame.controller_id = 0u;
     req.transmit.frame.is_fd = false;
     req.transmit.frame.data_len = 12u;
-    assert(can_service_handle_request(&req, &resp) == -1);
+    assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
     req.transmit.frame.data_len = 8u;
     req.transmit.frame.id = 0x900u; /* exceeds 11-bit standard CAN ID */
-    assert(can_service_handle_request(&req, &resp) == -1);
+    assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
     /* Valid TX succeeds and updates diagnostics */
     g_tx_count = 0;
     req.transmit.frame.id = 0x123u;
-    assert(can_service_handle_request(&req, &resp) == 0);
+    assert(can_service_handle_request(&admin, &req, &resp) == 0);
     assert(g_tx_count == 1);
 
     /* Matching RX delivers to subscribed client; non-matching does not */
     g_delivered_count = 0;
     assert(can_subs_dispatch_rx(&req.transmit.frame, on_can_deliver, NULL) == 1);
-    assert(g_delivered_count == 1 && g_last_client_id == cid);
+    assert(g_delivered_count == 1 && g_last_client_id == cid_admin);
 
     can_frame_t other = req.transmit.frame;
     other.id = 0x300u;
@@ -105,15 +174,15 @@ static void test_can_service(void) {
     /* Gateway rule rejects self-loop and forwards matching frames to dst controller */
     memset(&req, 0, sizeof(req));
     req.op = CAN_IPC_OP_INSTALL_GATEWAY_RULE;
-    req.client_id = cid;
+    req.client_id = cid_admin;
     req.gateway.src_controller_id = 0u;
     req.gateway.dst_controller_id = 0u;
     req.gateway.filter.id = 0x120u;
     req.gateway.filter.mask = 0x7F0u;
-    assert(can_service_handle_request(&req, &resp) == -1);
+    assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
     req.gateway.dst_controller_id = 1u;
-    assert(can_service_handle_request(&req, &resp) == 0);
+    assert(can_service_handle_request(&admin, &req, &resp) == 0);
     g_tx_count = 0;
     g_last_tx_ctrl = 0xFF;
     assert(can_gateway_forward(&other, on_can_tx, NULL) == 0);
@@ -122,11 +191,18 @@ static void test_can_service(void) {
     assert(can_gateway_forward(&fwd, on_can_tx, NULL) == 1);
     assert(g_tx_count == 1 && g_last_tx_ctrl == 1u);
 
+    /* Authorized loopback succeeds */
+    memset(&req, 0, sizeof(req));
+    req.op = CAN_IPC_OP_SET_LOOPBACK;
+    req.loopback.controller_id = 0u;
+    req.loopback.enable = true;
+    assert(can_service_handle_request(&admin, &req, &resp) == 0);
+
     /* Query stats reflects recorded TX frame */
     memset(&req, 0, sizeof(req));
     req.op = CAN_IPC_OP_QUERY_STATS;
     req.query.controller_id = 0u;
-    assert(can_service_handle_request(&req, &resp) == 0);
+    assert(can_service_handle_request(&admin, &req, &resp) == 0);
     assert(resp.stats.stats.tx_frames == 1u);
 
     /* Diagnostics state tracking */
@@ -134,7 +210,7 @@ static void test_can_service(void) {
     memset(&req, 0, sizeof(req));
     req.op = CAN_IPC_OP_QUERY_STATE;
     req.query.controller_id = 0u;
-    assert(can_service_handle_request(&req, &resp) == 0);
+    assert(can_service_handle_request(&admin, &req, &resp) == 0);
     assert(resp.state.state == CAN_CTRL_BUS_OFF);
 
     printf("PASS: test_can_service\n");

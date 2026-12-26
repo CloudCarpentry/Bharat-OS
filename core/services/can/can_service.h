@@ -21,8 +21,19 @@ typedef enum {
     CAN_IPC_MSG_GET_STATS
 } can_ipc_msg_type_t;
 
-/* Stubbed representations for capabilities */
-typedef uint32_t capability_id_t;
+/* Separate capability rights enforced per operation (simulation only). */
+#define CAN_RIGHT_SUBSCRIBE  (1u << 0)
+#define CAN_RIGHT_TX         (1u << 1)
+#define CAN_RIGHT_GATEWAY    (1u << 2)
+#define CAN_RIGHT_LOOPBACK   (1u << 3)
+#define CAN_RIGHT_DIAG       (1u << 4)
+
+/* Caller identity and granted rights MUST come from the kernel-delivered
+ * message envelope, never from fields inside can_ipc_request_t. */
+typedef struct {
+    uint32_t caller_id;
+    uint32_t rights;
+} can_ipc_caller_t;
 
 typedef void (*can_client_deliver_fn_t)(uint32_t client_id, const can_frame_t *frame, void *ctx);
 typedef int (*can_hw_tx_fn_t)(const can_frame_t *frame, can_tx_priority_t priority, void *ctx);
@@ -30,7 +41,9 @@ typedef int (*can_hw_tx_fn_t)(const can_frame_t *frame, can_tx_priority_t priori
 void can_service_init(void);
 void can_service_loop(void);
 void can_service_set_tx_handler(can_hw_tx_fn_t tx_fn, void *ctx);
-int can_service_handle_request(const can_ipc_request_t *req, can_ipc_response_t *resp);
+int can_service_handle_request(const can_ipc_caller_t *caller,
+                               const can_ipc_request_t *req,
+                               can_ipc_response_t *resp);
 
 /* Frame validation */
 bool can_service_validate_frame(const can_frame_t *frame);
@@ -38,6 +51,8 @@ bool can_service_validate_frame(const can_frame_t *frame);
 /* Client & filter subscription manager */
 void can_subs_reset(void);
 int can_subs_register_client(uint32_t *out_client_id);
+int can_subs_register_client_for(uint32_t owner_id, uint32_t rights, uint32_t *out_client_id);
+bool can_subs_lookup_by_owner(uint32_t owner_id, uint32_t *out_client_id, uint32_t *out_rights);
 bool can_subs_client_valid(uint32_t client_id);
 int can_subs_subscribe(uint32_t client_id, const can_filter_t *filter);
 int can_subs_unsubscribe(uint32_t client_id, const can_filter_t *filter);

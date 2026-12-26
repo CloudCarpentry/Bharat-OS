@@ -8,6 +8,8 @@
 typedef struct {
     bool in_use;
     uint32_t client_id;
+    uint32_t owner_id;
+    uint32_t rights;
 } can_client_slot_t;
 
 typedef struct {
@@ -51,9 +53,15 @@ void can_subs_reset(void) {
     g_next_client_id = 1u;
 }
 
-int can_subs_register_client(uint32_t *out_client_id) {
-    if (!out_client_id) {
+int can_subs_register_client_for(uint32_t owner_id, uint32_t rights, uint32_t *out_client_id) {
+    if (!out_client_id || owner_id == 0u) {
         return -1;
+    }
+    /* One registered slot per kernel-verified owner_id. */
+    for (int i = 0; i < CAN_SVC_MAX_CLIENTS; i++) {
+        if (g_clients[i].in_use && g_clients[i].owner_id == owner_id) {
+            return -1;
+        }
     }
     for (int i = 0; i < CAN_SVC_MAX_CLIENTS; i++) {
         if (!g_clients[i].in_use) {
@@ -63,11 +71,49 @@ int can_subs_register_client(uint32_t *out_client_id) {
             }
             g_clients[i].in_use = true;
             g_clients[i].client_id = cid;
+            g_clients[i].owner_id = owner_id;
+            g_clients[i].rights = rights;
             *out_client_id = cid;
             return 0;
         }
     }
     return -1;
+}
+
+int can_subs_register_client(uint32_t *out_client_id) {
+    if (!out_client_id) {
+        return -1;
+    }
+    /* Test/internal convenience registration with zero privileged rights. */
+    for (int i = 0; i < CAN_SVC_MAX_CLIENTS; i++) {
+        if (!g_clients[i].in_use) {
+            uint32_t cid = g_next_client_id++;
+            if (g_next_client_id == 0u) {
+                g_next_client_id = 1u;
+            }
+            g_clients[i].in_use = true;
+            g_clients[i].client_id = cid;
+            g_clients[i].owner_id = 0u;
+            g_clients[i].rights = 0u;
+            *out_client_id = cid;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+bool can_subs_lookup_by_owner(uint32_t owner_id, uint32_t *out_client_id, uint32_t *out_rights) {
+    if (owner_id == 0u) {
+        return false;
+    }
+    for (int i = 0; i < CAN_SVC_MAX_CLIENTS; i++) {
+        if (g_clients[i].in_use && g_clients[i].owner_id == owner_id) {
+            if (out_client_id) *out_client_id = g_clients[i].client_id;
+            if (out_rights) *out_rights = g_clients[i].rights;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool can_subs_client_valid(uint32_t client_id) {
