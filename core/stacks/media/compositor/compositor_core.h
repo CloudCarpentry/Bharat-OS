@@ -75,7 +75,7 @@ typedef struct {
     uint32_t rights;
     uint32_t state; /* bh_display_lease_state_t */
     uint32_t client_pid;
-    uint64_t client_endpoint;
+    uint64_t client_object_id;
     bh_monotonic_deadline_ns_t revocation_deadline;
 } bh_lease_entry_t;
 
@@ -144,7 +144,7 @@ void bh_compositor_core_init(bh_compositor_core_t *core, const bh_profile_caps_t
 bh_display_result_t bh_compositor_add_display(bh_compositor_core_t *core, uint32_t w, uint32_t h, uint32_t refresh, uint32_t format, bh_display_handle_t *out_handle);
 bh_display_result_t bh_compositor_add_display_plane(bh_compositor_core_t *core, bh_display_handle_t disp_handle, const bh_plane_desc_t *plane);
 
-bh_display_result_t bh_compositor_request_lease(bh_compositor_core_t *core, bh_display_handle_t disp, uint32_t requested_rights, uint32_t client_pid, uint64_t endpoint, bh_display_lease_handle_t *out_lease);
+bh_display_result_t bh_compositor_request_lease(bh_compositor_core_t *core, bh_display_handle_t disp, uint32_t requested_rights, uint32_t client_pid, uint64_t client_object_id, bh_display_lease_handle_t *out_lease);
 bh_display_result_t bh_compositor_revoke_lease(bh_compositor_core_t *core, bh_display_lease_handle_t lease, uint64_t grace_period_ns);
 bh_display_result_t bh_compositor_acknowledge_lease_revocation(bh_compositor_core_t *core, bh_display_lease_handle_t lease);
 bh_display_result_t bh_compositor_release_lease(bh_compositor_core_t *core, bh_display_lease_handle_t lease);

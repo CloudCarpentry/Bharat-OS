@@ -92,7 +92,7 @@ bh_display_result_t bh_compositor_add_display_plane(bh_compositor_core_t *core, 
 }
 
 /* Lease Operations */
-bh_display_result_t bh_compositor_request_lease(bh_compositor_core_t *core, bh_display_handle_t disp_handle, uint32_t requested_rights, uint32_t client_pid, uint64_t endpoint, bh_display_lease_handle_t *out_lease) {
+bh_display_result_t bh_compositor_request_lease(bh_compositor_core_t *core, bh_display_handle_t disp_handle, uint32_t requested_rights, uint32_t client_pid, uint64_t client_object_id, bh_display_lease_handle_t *out_lease) {
     if (!core->profile_caps.ui_enabled) return BH_DISPLAY_RESULT_PROFILE_UNSUPPORTED;
 
     if (!bh_gui_handle_validate(disp_handle, BH_GUI_RESOURCE_DISPLAY)) return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
@@ -127,7 +127,7 @@ bh_display_result_t bh_compositor_request_lease(bh_compositor_core_t *core, bh_d
     lease->rights = requested_rights;
     lease->state = BHARAT_DISPLAY_LEASE_STATE_ACTIVE;
     lease->client_pid = client_pid;
-    lease->client_endpoint = endpoint;
+    lease->client_object_id = client_object_id;
     lease->revocation_deadline = 0;
 
     lease->handle = bh_gui_handle_pack(found_idx + 1, lease->generation, BH_GUI_RESOURCE_LEASE, BH_GUI_HANDLE_ABI_V1);

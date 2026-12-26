@@ -27,9 +27,9 @@ target_compile_options(boot_displayd PRIVATE -fPIC)
 target_link_options(boot_displayd PRIVATE "LINKER:-no-pie" "-fno-pie")
 
 # In real scenarios we would link against the capability and IPC libraries
-target_link_libraries(boot_displayd PRIVATE subsys_manager bharat_libipc bharat_libcap bharat_libruntime bharat_libnamesvc bharat_syscall)
+target_link_libraries(boot_displayd PRIVATE subsys_manager bharat_libipc bharat_libcap bharat_libruntime bharat_libnamesvc bharat_syscall bharat_ui_display_client)
 
-# Add display_client from gui_showcase (stub for broker connection)
+# The surface operations of the display broker
 target_sources(boot_displayd PRIVATE display_client.c)
 target_include_directories(boot_displayd PRIVATE ${CMAKE_SOURCE_DIR}/core/lib/namesvc/include)
 
@@ -44,6 +44,7 @@ if(NOT CMAKE_CROSSCOMPILING)
 
     target_compile_definitions(test_boot_displayd PRIVATE BHARAT_TESTING)
     target_include_directories(test_boot_displayd PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/stacks/ui/display_client/include
         ${CMAKE_SOURCE_DIR}/interface/include
         ${CMAKE_SOURCE_DIR}/interface/uapi
         ${CMAKE_SOURCE_DIR}/core/kernel/include
