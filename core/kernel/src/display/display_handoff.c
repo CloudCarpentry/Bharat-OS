@@ -1,67 +1,71 @@
 #include "display/display_handoff.h"
 #include "console/console_core.h"
 #include "bharat/display/display_caps.h"
+#include "bharat/display/boot_ui_types.h"
 #include "kernel.h"
+#include "mm.h"
+#include "syscall/usercopy.h"
+#include "trap/syscall_status.h"
+#include <bharat/uapi/bootstrap/service_launch.h>
+#include <bharat/uapi/display/display_v2.h>
 
-/*
- * Boot-core-owned state. Calls occur before SMP lifecycle delegation; the
- * console lock serializes sink mutation at commit. A later cross-core display
- * protocol must replace this ownership rather than remotely mutating it.
- */
-static bh_display_handoff_state_t g_handoff_state = BH_DISPLAY_HANDOFF_HEADLESS;
-static uint64_t g_framebuffer_phys;
+extern const boot_video_handoff_t *boot_gui_get_handoff(void);
 
-static int validate_authority(const capability_table_t *caller, uint32_t cap) {
-    bh_memory_object_t memory = {0};
-    kstatus_t status = cap_lookup_memory(caller, cap, CAP_RIGHT_MEMORY_MAP, &memory);
-    if (status != K_OK || (uint64_t)memory.base != g_framebuffer_phys) {
-        return -1;
+/* Written by whichever CPU serves the request, and never cleared once it succeeded */
+static bool g_taken;
+
+static uint32_t public_format(pixel_format_t format) {
+    switch (format) {
+    case PIXEL_FORMAT_XRGB8888: return BH_DISPLAY_FORMAT_XRGB8888;
+    case PIXEL_FORMAT_ARGB8888: return BH_DISPLAY_FORMAT_ARGB8888;
+    case PIXEL_FORMAT_RGB565: return BH_DISPLAY_FORMAT_RGB565;
+    default: return 0U;
     }
-    return 0;
 }
 
-int bh_display_publish_boot_framebuffer(const boot_video_handoff_t *framebuffer,
-                                        capability_table_t *recipient,
-                                        uint32_t *out_cap) {
-    if (!framebuffer || !framebuffer->valid || !recipient || !out_cap) return -1;
-    if (boot_video_validate(framebuffer) != 0) return -2;
-
-    int rc = cap_table_grant(recipient, CAP_TYPE_MEMORY, framebuffer->phys_addr,
-                             CAP_RIGHT_MEMORY_MAP, out_cap);
-    if (rc != 0) return -3;
-
-    g_framebuffer_phys = framebuffer->phys_addr;
-    g_handoff_state = BH_DISPLAY_HANDOFF_KERNEL_OWNED;
-    return 0;
+/* Only whole pages can be mapped, so nothing else may share the pages of the screen. */
+static kstatus_t screen_length(const boot_video_handoff_t *screen, uint64_t *out) {
+    const uint64_t used = (uint64_t)screen->height * screen->stride_bytes;
+    const uint64_t length = (used + PAGE_SIZE - 1U) & ~(uint64_t)(PAGE_SIZE - 1U);
+    if ((screen->phys_addr & (PAGE_SIZE - 1U)) != 0U) return K_ERR_ALIGNMENT;
+    if (length == 0U || length > UINT32_MAX) return K_ERR_UNSUPPORTED;
+    if (length != used && phys_to_page((phys_addr_t)(screen->phys_addr + used)) != NULL)
+        return K_ERR_UNSUPPORTED;
+    *out = length;
+    return K_OK;
 }
 
-int bh_display_handoff_begin(const capability_table_t *caller, uint32_t cap) {
-    if (g_handoff_state == BH_DISPLAY_HANDOFF_HEADLESS) return -2;
-    if (validate_authority(caller, cap) != 0) return -1;
-    if (g_handoff_state == BH_DISPLAY_HANDOFF_PENDING) return 0;
-    if (g_handoff_state != BH_DISPLAY_HANDOFF_KERNEL_OWNED) return -3;
-    g_handoff_state = BH_DISPLAY_HANDOFF_PENDING;
-    return 0;
+static kstatus_t give_screen(capability_table_t *table, const boot_video_handoff_t *screen,
+                             uintptr_t result) {
+    bh_boot_display_t given = {
+        .version = BH_BOOT_DISPLAY_ABI_VERSION, .struct_size = sizeof(given),
+        .width = screen->width, .height = screen->height, .stride = screen->stride_bytes,
+        .format = public_format(screen->format)};
+    if (given.format == 0U) return K_ERR_UNSUPPORTED;
+    kstatus_t status = screen_length(screen, &given.length);
+    if (status != K_OK) return status;
+    if (cap_table_grant_scoped(table, CAP_TYPE_MEMORY, screen->phys_addr, (uint32_t)given.length,
+                               CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DELEGATE,
+                               &given.memory_cap) != 0)
+        return K_ERR_NO_RESOURCES;
+    /* Nobody can use the capability before this CPU leaves the kernel */
+    status = cap_memory_set_flags(table, given.memory_cap, CAP_MEMORY_FLAG_UNCACHED);
+    if (status == K_OK)
+        status = bh_status_to_kstatus(
+            bh_copy_to_user((void *)result, &given, sizeof(given)));
+    if (status != K_OK) (void)cap_table_revoke(table, given.memory_cap);
+    return status;
 }
 
-int bh_display_handoff_commit(const capability_table_t *caller, uint32_t cap) {
-    if (validate_authority(caller, cap) != 0) return -1;
-    if (g_handoff_state == BH_DISPLAY_HANDOFF_QUIESCED) return 0;
-    if (g_handoff_state != BH_DISPLAY_HANDOFF_PENDING) return -3;
-
-    console_quiesce_framebuffer_sinks();
-    g_handoff_state = BH_DISPLAY_HANDOFF_QUIESCED;
-    return 0;
-}
-
-int bh_display_handoff_abort(const capability_table_t *caller, uint32_t cap) {
-    if (validate_authority(caller, cap) != 0) return -1;
-    if (g_handoff_state == BH_DISPLAY_HANDOFF_KERNEL_OWNED) return 0;
-    if (g_handoff_state != BH_DISPLAY_HANDOFF_PENDING) return -3;
-    g_handoff_state = BH_DISPLAY_HANDOFF_KERNEL_OWNED;
-    return 0;
-}
-
-bh_display_handoff_state_t bh_display_handoff_state(void) {
-    return g_handoff_state;
+kstatus_t bh_display_take(capability_table_t *table, uintptr_t result) {
+    const boot_video_handoff_t *screen = boot_gui_get_handoff();
+    if (screen == NULL || boot_video_validate(screen) != 0) return K_ERR_NOT_FOUND;
+    if (__atomic_exchange_n(&g_taken, true, __ATOMIC_ACQ_REL)) return K_ERR_BUSY;
+    const kstatus_t status = give_screen(table, screen, result);
+    if (status == K_OK) {
+        console_quiesce_framebuffer_sinks();
+    } else {
+        __atomic_store_n(&g_taken, false, __ATOMIC_RELEASE);
+    }
+    return status;
 }
