@@ -203,7 +203,7 @@ void cpu_caps_state_set_ap(unsigned int cpu_id, const arch_cpu_caps_record_t *ca
         cpu_caps_record_copy(&g_per_cpu_caps[cpu_id], caps);
         if (!g_cpu_caps_present[cpu_id]) {
             g_cpu_caps_present[cpu_id] = true;
-            g_cpu_caps_present_count++;
+            __atomic_fetch_add(&g_cpu_caps_present_count, 1U, __ATOMIC_RELAXED);
         }
         cpu_caps_publish_normalized(cpu_id, caps);
         arch_memops_register(cpu_id, caps);

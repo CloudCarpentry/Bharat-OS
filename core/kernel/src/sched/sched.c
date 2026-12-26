@@ -795,6 +795,23 @@ kstatus_t sched_set_thread_pointer(uintptr_t value) {
   return loaded ? K_OK : K_ERR_UNSUPPORTED;
 }
 
+static address_space_t *sched_space_of(const bh_thread_t *thread) {
+  return thread && thread->process ? thread->process->addr_space : NULL;
+}
+
+/* An idle CPU stays in the address space of its last program until its next tick, because a
+ * program that waits for an answer from another CPU goes on soon. It leaves earlier if a
+ * thread leaves this CPU: the space can be destroyed once the program has no thread left. */
+void sched_idle_leave_space(uint32_t core) {
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  const sched_rq_t *rq = &g_cpu_locals[core].runqueue;
+  address_space_t *own = sched_space_of(rq->idle_thread);
+  if (rq->current_thread == rq->idle_thread && g_cpu_locals[core].current_as != own) {
+    mm_switch_active_aspace(core, g_cpu_locals[core].current_as, own);
+  }
+  hal_irq_restore(irq_state);
+}
+
 void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_state) {
   if (!next || !sched_core_id_valid(core_id)) {
     hal_irq_restore(irq_state);
@@ -879,8 +896,14 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
     arch_ext_state_save(current);
   }
 
-  address_space_t *prev_as = current && current->process ? current->process->addr_space : NULL;
-  address_space_t *next_as = next->process ? next->process->addr_space : NULL;
+  address_space_t *prev_as = sched_space_of(current);
+  address_space_t *next_as = sched_space_of(next);
+  if (current == rq->idle_thread) {
+    prev_as = g_cpu_locals[core_id].current_as; /* it may have stayed in the last program's */
+  } else if (next == rq->idle_thread && rq->tick_running &&
+             current->state != THREAD_STATE_TERMINATED && mm_idle_may_stay_in(prev_as)) {
+    next_as = prev_as;
+  }
   BH_TRACE_SCHED(core_id, BH_SCHED_DIAG_ASPACE_SWITCH);
   mm_switch_active_aspace(core_id, prev_as, next_as);
 

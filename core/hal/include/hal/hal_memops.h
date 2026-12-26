@@ -39,10 +39,12 @@ typedef size_t (*hal_memops_current_cpu_fn_t)(void);
 
 #define HAL_MEMOPS_MAX_CPUS 256u
 
-/* Serial-boot registration. Missing entries always resolve to Tier-0 scalar. */
+/* Serial-boot registration, and after the freeze that of a CPU for itself, once. Missing
+ * entries always resolve to Tier-0 scalar. */
 bool hal_memops_begin(hal_memops_current_cpu_fn_t current_cpu);
 bool hal_memops_register(size_t cpu_id, const hal_memops_backend_t *backend);
 bool hal_memops_freeze(void);
+bool hal_memops_is_registered(size_t cpu_id);
 bool hal_memops_is_frozen(void);
 
 /* Architecture-neutral dispatched memory operations. */

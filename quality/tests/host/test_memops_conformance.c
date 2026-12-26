@@ -155,6 +155,7 @@ int main(void) {
         .implementation_flags = HAL_MEMOPS_IMPL_F_GPR_ONLY,
     };
     uint8_t probe[8] = {0};
+    if (hal_memops_freeze()) return 21; /* nobody could tell which CPU asks */
     if (!hal_memops_begin(current_cpu) || !hal_memops_register(1u, &backend)) return 10;
     fake_cpu = 1u;
     (void)hal_memset(probe, 1, sizeof(probe), BH_MEMCTX_F_DEFAULT);
@@ -170,6 +171,14 @@ int main(void) {
     fake_cpu = 0u;
     (void)hal_memmove(probe, probe, 0u, BH_MEMCTX_F_DEFAULT);
     if (backend_calls != 2u) return 15; /* unregistered core is scalar */
+    /* A CPU that starts after the freeze: only itself, and only once */
+    if (hal_memops_register(2u, &backend) || hal_memops_is_registered(2u)) return 17;
+    fake_cpu = 2u;
+    if (!hal_memops_register(2u, &backend) || !hal_memops_is_registered(2u)) return 18;
+    if (hal_memops_register(2u, &backend) || hal_memops_is_registered(0u) ||
+        hal_memops_is_registered(HAL_MEMOPS_MAX_CPUS)) return 19;
+    (void)hal_memset(probe, 4, sizeof(probe), BH_MEMCTX_F_DEFAULT);
+    if (backend_calls != 3u) return 20;
     for (size_t i = 0; i < sizeof(g_memops) / sizeof(g_memops[0]); ++i) {
         const int rc = check_memops(&g_memops[i]);
         if (rc != 0) {

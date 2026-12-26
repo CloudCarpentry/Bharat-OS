@@ -161,6 +161,33 @@ The number of thread switches is the same, and most of the time goes there. With
 
 The service handles one request at a time, so with several clients each question delayed all of them. The last row did not change in the code.
 
+**A thread that is woken on another CPU goes on sooner.** Three things made it slow:
+
+- Every CPU except the first copied memory one byte at a time. Its faster routine was never set up, and nothing reported that. `SMP_SCHED_MASK` now includes a CPU only if it has the routine.
+- A CPU searched a list of 256 finished commands before it served a wake, although waking a thread twice does nothing.
+- A CPU without work left the address space of its last program at once, and loaded it again when the answer arrived. It now [stays until its next tick](scheduler/idle-cpus.md).
+
+Median of three boots, compared with the version before:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| IPC round trip, service on another CPU | 210 to 143 | 288 to 194 | 306 to 219 |
+| The same, with a capability in the request | 239 to 162 | 322 to 214 | 347 to 249 |
+| Four clients of that service | 359 to 211 | 621 to 424 | 652 to 540 |
+| IPC round trip, service on the same CPU | 108 to 111 | 165 to 171 | 180 to 174 |
+| Other call that needs a capability, away from home, while its own CPU computes | 409 to 465 | 560 to 728 | 629 to 656 |
+| Create a thread and let it run, another CPU | 192 to 204 | 245 to 295 | 232 to 244 |
+
+The last two rows looked like losses, but the versions were measured hours apart. Booted in turn on one afternoon, the old and the new version gave these medians:
+
+| Operation | x86_64, six boots each | ARM64, five boots each |
+|---|---:|---:|
+| IPC round trip, service on another CPU | 216 to 144 | 296 to 198 |
+| Create a thread and let it run, another CPU | 197 to 180 | 307 to 297 |
+| Other call that needs a capability, away from home, while its own CPU computes | 420 to 460 | 632 to 673 |
+
+Creating a thread did not become slower. For the last row the boots of each version lie further apart than the two medians, so it shows neither a gain nor a loss. Compare versions this way when a difference is below about 30 percent.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
@@ -246,8 +273,8 @@ Linux 6.8 (Ubuntu 24.04, `mitigations=off`) and Bharat-OS on x86_64 with four CP
 | Operation | Linux | Bharat-OS |
 |---|---:|---:|
 | Simple system call | 0.7 µs | 1.6 µs |
-| Message there and back between two programs, same CPU (a pipe in Linux, IPC here) | 116 to 122 µs | 105 µs |
-| The same between two CPUs | 147 to 165 µs | 210 µs, and about the same if the client is away from home |
+| Message there and back between two programs, same CPU (a pipe in Linux, IPC here) | 116 to 122 µs | 108 to 111 µs |
+| The same between two CPUs | 147 to 165 µs | 143 µs |
 | Message there and back between two threads of one program, same CPU | 31 to 34 µs | not measured |
 | The same between two CPUs | 145 to 151 µs | not measured |
 | Move a thread to another CPU and back | 205 µs | 439 µs |
@@ -261,7 +288,7 @@ Stopping the tick made messages between CPUs slightly slower on RISC-V 32: a cap
 
 An earlier version of this page said that a message on the same CPU takes almost four times as long as a pipe. That was wrong. The pipe connected two threads of one program, and the message two programs. A switch between programs changes the address space, which is expensive in this emulator. Between two programs, both take about the same time.
 
-The largest gap that is left for programs is a message between two CPUs, which takes about 40 percent longer than a pipe. A thread move takes twice as long.
+A message between two CPUs now takes about as long as a pipe. In this emulator, loading an address space is more expensive than on a processor, so real hardware may show a different ratio. A thread move still takes twice as long.
 
 Calls away from home that use other capabilities or the address space still move the thread twice. Programs make them rarely compared with messages.
 

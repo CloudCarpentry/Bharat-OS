@@ -460,6 +460,7 @@ static bool sched_migration_reserved(sched_rq_t *rq, sched_remote_cmd_t *cmd) {
   cmd->target_entity_generation = locator->entity_generation;
 
   sched_rq_remove(thread);
+  sched_idle_leave_space(sched_current_core_or_panic());
   entity->runnable = false;
   entity->migration_state = SCHED_MIG_SOURCE_FROZEN;
   return sched_send_step(SCHED_REMOTE_MIGRATE_STAGE, cmd->target_cpu, cmd, entity, 0U);
