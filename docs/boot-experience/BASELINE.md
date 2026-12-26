@@ -14,6 +14,9 @@ The goal is to transition the operating system from a single-target desktop show
 
 ## 2. Component & Subsystem Audit
 
+This is the state of 2026-10-10. Since then the kernel gives the screen to user space, see
+[ADR-041](../adr/ADR-041-user-space-screen-ownership.md).
+
 ### 2.1 Boot Event & Telemetry Interface
 - **Current UAPI**: `interface/include/bharat/uapi/boot/boot_events.h`
   - Defines `bh_boot_stage_t` enum (`EARLY`, `HAL`, `SECURITY`, `MEMORY`, `SCHEDULER`, `SERVICES`, `USERSPACE`, `READY`).

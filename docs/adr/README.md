@@ -75,6 +75,7 @@ Use this minimum structure for all new ADRs:
 | ADR-038 | Boot Payload Reservation and Topology Authority | [`ADR-038-boot-payload-and-topology-authority.md`](ADR-038-boot-payload-and-topology-authority.md) |
 | ADR-039 | Hybrid Shared-Memory and Multikernel Concurrency Model with Profile-Aware Boot Handoff | [`ADR-039-hybrid-shared-memory-multikernel-concurrency.md`](ADR-039-hybrid-shared-memory-multikernel-concurrency.md) |
 | ADR-040 | Unified Embedded Board Support and Memory-Aware Linker Framework | [`ADR-040-unified-embedded-board-and-linker-framework.md`](ADR-040-unified-embedded-board-and-linker-framework.md) |
+| ADR-041 | User-Space Screen Ownership | [`ADR-041-user-space-screen-ownership.md`](ADR-041-user-space-screen-ownership.md) |
 
 ### Functional ADR Extensions
 
