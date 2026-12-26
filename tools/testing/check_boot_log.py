@@ -76,7 +76,9 @@ class BootLogParser:
             if alias_target not in targets:
                 print(f"Error: Alias target '{alias_target}' not found in contract.")
                 sys.exit(2)
-            config = targets[alias_target]
+            more = config.get("also_required", [])
+            config = dict(targets[alias_target])
+            config["required"] = config.get("required", []) + more
 
         return config
 
