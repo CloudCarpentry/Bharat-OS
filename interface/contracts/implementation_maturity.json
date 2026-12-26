@@ -83,7 +83,13 @@
       "id": "mm.shared_memory",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/mm/vm/memory_object.c", "core/lib/vm/include/bharat/vm/memory.h"],
-      "evidence": "Two programs map the same memory on the same or on different CPUs, and the access ends when the capability is closed (USER_INIT: SHARED_MEMORY_OK, RT_PROGRAMS: SHARED_MEMORY), with MMU, MMU-Lite and MPU. No limit on the memory of one program. QEMU only."
+      "evidence": "Two programs map the same memory on the same or on different CPUs, and the access ends when the capability is closed (USER_INIT: SHARED_MEMORY_OK, RT_PROGRAMS: SHARED_MEMORY), with MMU, MMU-Lite and MPU. QEMU only."
+    },
+    {
+      "id": "mm.memory_limits",
+      "maturity": "PARTIAL",
+      "sources": ["core/kernel/include/mm/mem_account.h", "core/kernel/src/mm/mem_account.c", "core/kernel/src/mm/prot_domain.c"],
+      "evidence": "A program is refused memory and page tables at the limit that its creator set, and leaves no charge behind (USER_INIT: MEMORY_LIMIT_OK, RT_PROGRAMS: MEMORY_LIMIT), with MMU, MMU-Lite and MPU. Endpoints, threads, processes, DMA and HMEM buffers are not limited. QEMU only."
     },
     {
       "id": "smp.ipi",

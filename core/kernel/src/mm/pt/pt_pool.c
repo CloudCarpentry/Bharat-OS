@@ -4,39 +4,6 @@
 #include "mm/pt_cache.h"
 #include "mm/physmap.h"
 
-// Dedicated page-table page pool/cache.
-// We maintain a direct pool of pre-allocated physical pages to avoid
-// relying purely on slab caches that might not provide strict page alignment
-// or phys-mapped safety guarantees easily during early boot.
-
-#define PT_POOL_SIZE 256
-static phys_addr_t g_pt_pool[PT_POOL_SIZE];
-static int g_pt_pool_count = 0;
-static spinlock_t g_pt_pool_lock = {0};
-
-
-phys_addr_t mm_alloc_pt_page(void) {
-    spin_lock(&g_pt_pool_lock);
-    if (g_pt_pool_count > 0) {
-        phys_addr_t p = g_pt_pool[--g_pt_pool_count];
-        spin_unlock(&g_pt_pool_lock);
-        return p;
-    }
-    spin_unlock(&g_pt_pool_lock);
-    return mm_alloc_page(0); // fallback
-}
-
-void mm_free_pt_page(phys_addr_t paddr) {
-    spin_lock(&g_pt_pool_lock);
-    if (g_pt_pool_count < PT_POOL_SIZE) {
-        g_pt_pool[g_pt_pool_count++] = paddr;
-        spin_unlock(&g_pt_pool_lock);
-        return;
-    }
-    spin_unlock(&g_pt_pool_lock);
-    mm_free_page(paddr); // fallback
-}
-
 void pt_cache_init(void) {
     // Intentionally empty: after ARM32 page-table init fixes, we no longer use a generic slab cache for page tables
 }
@@ -60,6 +27,7 @@ phys_addr_t pt_cache_alloc(void) {
 
         page_t *p = phys_to_page(block.phys_addr);
         if (p) p->owner_class = PMM_OWNER_CLASS_PAGETABLE;
+        mm_count_pt_pages(1);
         return block.phys_addr;
     }
     return 0;
@@ -71,6 +39,7 @@ void pt_cache_free(phys_addr_t pa) {
     block.page_count = 1;
     block.order = 0;
     pmm_free_pages(&block);
+    mm_count_pt_pages(-1);
 }
 
 // Hugepage promotion stub

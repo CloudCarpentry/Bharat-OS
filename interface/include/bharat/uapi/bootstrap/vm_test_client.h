@@ -13,6 +13,8 @@
 #define BH_VM_TEST_CLIENT_MANY 0x5608U /* holds many mappings at once, reports READY, returns */
 /* Uses memory that init shares with it, see shared_memory_check.h. Needs no vm_manager. */
 #define BH_VM_TEST_CLIENT_SHARE 0x5609U
+/* Takes all the memory that it can get, see memory_limit_check.h. Needs no vm_manager. */
+#define BH_VM_TEST_CLIENT_GREEDY 0x560AU
 
 /* Benchmark builds: measures system calls and IPC, reports READY and returns */
 #define BH_VM_TEST_CLIENT_BENCHMARK 0x5605U

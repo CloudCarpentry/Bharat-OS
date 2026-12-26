@@ -474,6 +474,10 @@ int sched_start_local(uint32_t tick_hz) {
 }
 
 bh_process_t *process_create(const char *name) {
+  return process_create_limited(name, (size_t)-1);
+}
+
+bh_process_t *process_create_limited(const char *name, size_t memory_limit) {
   (void)name;
   process_slot_t *slot = sched_find_free_process_slot();
   if (!slot) {
@@ -492,6 +496,9 @@ bh_process_t *process_create(const char *name) {
   slot->process.cpu_limit = 0U;
   slot->process.priority_limit = 0U;
   slot->process.security_sandbox_ctx = NULL;
+  const size_t default_limit = mem_account_default_limit();
+  slot->process.account =
+      mem_account_create(memory_limit < default_limit ? memory_limit : default_limit);
   slot->process.personality_data = NULL;
   slot->process.brk_start = 0;
   slot->process.brk_current = 0;
@@ -505,7 +512,13 @@ bh_process_t *process_create(const char *name) {
   slot->process.owner_core_id = current_core;
   slot->process.object_id = slot->process.process_id;
 
-  if (!slot->process.addr_space || cap_table_init_for_process(&slot->process) != 0) {
+  if (!slot->process.addr_space || !slot->process.account ||
+      aspace_set_account(slot->process.addr_space, slot->process.account) != K_OK ||
+      cap_table_init_for_process(&slot->process) != 0) {
+    if (slot->process.addr_space) (void)aspace_destroy(slot->process.addr_space);
+    slot->process.addr_space = NULL;
+    mem_account_put(slot->process.account);
+    slot->process.account = NULL;
     slot->in_use = 0U;
     uint32_t idx = (uint32_t)(slot - (process_slot_t*)rq->processes);
     slot->next_free = rq->free_process_head;
@@ -579,8 +592,12 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
   slot->thread.context_switch_count = 0U;
   slot->creation_core_id = current_core;
 
-  #define KERNEL_STACK_SIZE 16384U
-  void *stack = kmalloc(KERNEL_STACK_SIZE);
+  struct mem_account *account = parent ? parent->account : NULL;
+  void *stack = NULL;
+  if (mem_account_charge(account, KERNEL_STACK_SIZE) == K_OK) {
+    stack = kmalloc(KERNEL_STACK_SIZE);
+    if (!stack) mem_account_uncharge(account, KERNEL_STACK_SIZE);
+  }
   if (!stack) {
     slot->in_use = 0U;
     uint32_t idx = (uint32_t)(slot - (thread_slot_t*)rq->threads);
@@ -598,12 +615,15 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
   // Initialize architecture-specific extended CPU state (e.g. FPU/Vector)
   if (arch_ext_state_thread_init(&slot->thread) != 0) {
     kfree(stack);
+    mem_account_uncharge(account, KERNEL_STACK_SIZE);
     slot->in_use = 0U;
     uint32_t idx = (uint32_t)(slot - (thread_slot_t*)rq->threads);
     slot->next_free = rq->free_thread_head;
     rq->free_thread_head = idx;
     return NULL;
   }
+
+  slot->thread.stack_account = mem_account_get(account);
 
   ai_sched_init_context(&slot->ai_ctx);
   slot->ai_ctx.thread_id = (uint32_t)slot->thread.thread_id;

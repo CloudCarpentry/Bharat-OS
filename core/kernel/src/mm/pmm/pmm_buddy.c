@@ -776,6 +776,33 @@ void mm_free_page(phys_addr_t page_addr) {
     __mm_free_page(page_addr, false);
 }
 
+static int32_t g_pt_pages[BHARAT_MAX_CPUS]; /* only the CPU itself uses its entry */
+
+void mm_count_pt_pages(int32_t change) {
+    g_pt_pages[hal_cpu_get_id()] += change;
+}
+
+int32_t mm_pt_page_count(void) {
+    return g_pt_pages[hal_cpu_get_id()];
+}
+
+phys_addr_t mm_alloc_pt_page(void) {
+    phys_addr_t page = mm_alloc_page(NUMA_NODE_ANY);
+    if (page != 0U) mm_count_pt_pages(1);
+    return page;
+}
+
+void mm_free_pt_page(phys_addr_t page) {
+    mm_free_page(page);
+    mm_count_pt_pages(-1);
+}
+
+uint64_t mm_total_pages(void) {
+    uint64_t pages = 0U;
+    for (uint32_t i = 0; i < active_numa_nodes; ++i) pages += numa_nodes[i].total_pages;
+    return pages;
+}
+
 #ifndef Profile_RTOS
 void mm_inc_page_ref(phys_addr_t page_addr) {
   page_t *page = phys_to_page(page_addr);

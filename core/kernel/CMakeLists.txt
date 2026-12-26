@@ -487,6 +487,7 @@ set(KERNEL_SRCS
     src/mm/mem_profile_validation.c
     src/mm/footprint.c
     src/mm/prot_domain.c
+    src/mm/mem_account.c
     src/mm/mpu_user_window.c
     src/mm/exception_table.c
     ${BHARAT_BOOT_ROOT}/common/boot_ui_select.c

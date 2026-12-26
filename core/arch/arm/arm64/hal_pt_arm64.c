@@ -120,7 +120,7 @@ static void arm64_pt_publish(pte_raw_t *entry, pte_raw_t value) {
 
 static phys_addr_t arm64_pt_split_block(uint64_t block, uint64_t child_size,
                                         bool child_is_page) {
-    phys_addr_t child_pa = mm_alloc_page(NUMA_NODE_ANY);
+    phys_addr_t child_pa = mm_alloc_pt_page();
     if (child_pa == 0U) {
         return 0U;
     }
@@ -225,7 +225,7 @@ static uint32_t arm64_to_flags(uint64_t pte_flags) {
 }
 
 static phys_addr_t arm64_pt_create_address_space(phys_addr_t kernel_root_table) {
-    phys_addr_t root = mm_alloc_page(NUMA_NODE_ANY);
+    phys_addr_t root = mm_alloc_pt_page();
     if (root == 0U) {
         return 0;
     }
@@ -251,7 +251,7 @@ static phys_addr_t arm64_pt_create_address_space(phys_addr_t kernel_root_table) 
         // first inherited 1 GiB block into 2 MiB blocks so user mappings can be
         // refined without dropping unrelated privileged MMIO (notably the
         // runtime console).  EL0 cannot access the inherited AP_EL1 mappings.
-        phys_addr_t user_pud_pa = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t user_pud_pa = mm_alloc_pt_page();
         if (user_pud_pa) {
             pt_t* user_pud = (pt_t*)physmap_phys_to_virt(user_pud_pa);
             arm64_pt_zero_table(user_pud, sizeof(*user_pud));
@@ -263,8 +263,8 @@ static phys_addr_t arm64_pt_create_address_space(phys_addr_t kernel_root_table) 
                     phys_addr_t user_pmd_pa = arm64_pt_split_block(
                         user_pud->entries[0], ARM64_PMD_BLOCK_SIZE, false);
                     if (user_pmd_pa == 0U) {
-                        mm_free_page(user_pud_pa);
-                        mm_free_page(root);
+                        mm_free_pt_page(user_pud_pa);
+                        mm_free_pt_page(root);
                         return 0U;
                     }
                     user_pud->entries[0] = user_pmd_pa | ARM64_PT_VALID | ARM64_PT_TABLE;
@@ -284,7 +284,7 @@ static phys_addr_t arm64_pt_create_address_space(phys_addr_t kernel_root_table) 
         // Bootstrap the initial kernel root with a 1GB block identity map
         // to cover QEMU's default physical layout.
         // PGD -> PUD
-        phys_addr_t pud_pa = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t pud_pa = mm_alloc_pt_page();
         if (pud_pa) {
             pt_t* pud = (pt_t*)physmap_phys_to_virt(pud_pa);
             arm64_pt_zero_table(pud, sizeof(*pud));
@@ -332,7 +332,7 @@ static void arm64_pt_destroy_recursive(phys_addr_t table, int level) {
             }
         }
     }
-    mm_free_page(table);
+    mm_free_pt_page(table);
 }
 
 static void arm64_pt_destroy_address_space(phys_addr_t root_pt) {
@@ -367,7 +367,7 @@ static int arm64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t p
     uint64_t table_flags = ARM64_PT_VALID | ARM64_PT_TABLE; // Intermediate tables
 
     if ((pgd->entries[pgd_idx] & ARM64_PT_VALID) == 0) {
-        phys_addr_t new_pud = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t new_pud = mm_alloc_pt_page();
         if (!new_pud) return -2;
         pt_t* pud_ptr = (pt_t*)physmap_phys_to_virt(new_pud);
         arm64_pt_zero_table(pud_ptr, sizeof(*pud_ptr));
@@ -376,7 +376,7 @@ static int arm64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t p
 
     pt_t* pud = (pt_t*)physmap_phys_to_virt(pgd->entries[pgd_idx] & ARM64_PAGE_MASK);
     if ((pud->entries[pud_idx] & ARM64_PT_VALID) == 0) {
-        phys_addr_t new_pmd = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t new_pmd = mm_alloc_pt_page();
         if (!new_pmd) return -2;
         pt_t* pmd_ptr = (pt_t*)physmap_phys_to_virt(new_pmd);
         arm64_pt_zero_table(pmd_ptr, sizeof(*pmd_ptr));
@@ -393,7 +393,7 @@ static int arm64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t p
 
     pt_t* pmd = (pt_t*)physmap_phys_to_virt(pud->entries[pud_idx] & ARM64_PAGE_MASK);
     if ((pmd->entries[pmd_idx] & ARM64_PT_VALID) == 0) {
-        phys_addr_t new_pte = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t new_pte = mm_alloc_pt_page();
         if (!new_pte) return -2;
         pt_t* pte_ptr = (pt_t*)physmap_phys_to_virt(new_pte);
         arm64_pt_zero_table(pte_ptr, sizeof(*pte_ptr));
@@ -466,7 +466,7 @@ static int arm64_pt_unmap_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
      * then may the tables be freed, or the caller free the page. */
     arm64_tlbi_page(aligned_vaddr);
     while (empty_count > 0U) {
-        mm_free_page(empty_tables[--empty_count]);
+        mm_free_pt_page(empty_tables[--empty_count]);
     }
 
     return 0;
@@ -815,7 +815,7 @@ hal_tlb_ops_t arm64_hal_tlb_ops = {
 static phys_addr_t arm64_mpa_make_table(uint32_t level) {
     (void)level;
     // Just map to the page allocator like the original pt did
-    phys_addr_t pt = mm_alloc_page(NUMA_NODE_ANY);
+    phys_addr_t pt = mm_alloc_pt_page();
     if (pt) {
         pt_t* ptr = (pt_t*)physmap_phys_to_virt(pt);
         for(int i = 0; i < 512; i++) ptr->entries[i] = 0;

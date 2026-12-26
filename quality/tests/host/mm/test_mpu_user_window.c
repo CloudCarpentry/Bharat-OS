@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* The host configuration has no MPU window, so give the code under test one */
@@ -19,6 +20,9 @@ static void check_block(const address_space_t *as, uint64_t size) {
     assert(base >= BHARAT_USER_IMAGE_BASE);
     assert(as->user_limit < (uint64_t)BHARAT_USER_IMAGE_BASE + BHARAT_MPU_USER_SIZE);
 }
+
+void *kmalloc(size_t size) { return malloc(size); }
+void kfree(void *p) { free(p); }
 
 int main(void) {
     address_space_t as[17];
@@ -65,10 +69,10 @@ int main(void) {
     /* Shared blocks come from the same window and go back with the last reference */
     uintptr_t shared = 0;
     uintptr_t second = 0;
-    assert(mpu_user_window_alloc_shared(0, &shared) == K_ERR_INVALID_ARG);
-    assert(mpu_user_window_alloc_shared(BHARAT_MPU_USER_SIZE + 1U, &shared) == K_ERR_NO_RESOURCES);
-    assert(mpu_user_window_alloc_shared(100U * KIB, &shared) == K_OK);
-    assert(mpu_user_window_alloc_shared(1U, &second) == K_OK);
+    assert(mpu_user_window_alloc_shared(NULL, 0, &shared) == K_ERR_INVALID_ARG);
+    assert(mpu_user_window_alloc_shared(NULL, BHARAT_MPU_USER_SIZE + 1U, &shared) == K_ERR_NO_RESOURCES);
+    assert(mpu_user_window_alloc_shared(NULL, 100U * KIB, &shared) == K_OK);
+    assert(mpu_user_window_alloc_shared(NULL, 1U, &second) == K_OK);
     assert(shared % (128U * KIB) == 0U && second >= shared + 128U * KIB);
     mpu_user_window_get_shared(shared);
     mpu_user_window_put_shared(shared);
@@ -85,6 +89,26 @@ int main(void) {
     mpu_user_window_put_shared(shared);
     assert(mpu_user_window_claim(&as[0], 1U) == K_ERR_NO_RESOURCES);
     mpu_user_window_release(&as[16]);
+
+    /* Whoever takes a block pays for all of it until it is given back */
+    mem_account_t *account = mem_account_create(192U * KIB);
+    as[0].account = account;
+    assert(mpu_user_window_claim(&as[0], 65U * KIB) == K_OK && account->used == 128U * KIB);
+    assert(mpu_user_window_alloc_shared(account, 65U * KIB, &shared) == K_ERR_QUOTA_EXCEEDED);
+    assert(mpu_user_window_alloc_shared(account, 1U, &shared) == K_OK);
+    assert(account->used == 192U * KIB && account->refs == 2U);
+    assert(mpu_user_window_alloc_shared(account, 1U, &second) == K_ERR_QUOTA_EXCEEDED);
+    mpu_user_window_release(&as[0]);
+    mpu_user_window_get_shared(shared);
+    mpu_user_window_put_shared(shared);
+    assert(account->used == 64U * KIB);
+    mpu_user_window_put_shared(shared);
+    assert(account->used == 0U && account->refs == 1U);
+    /* Nothing is charged when the window is full */
+    assert(mpu_user_window_claim(&as[16], BHARAT_MPU_USER_SIZE) == K_OK);
+    assert(mpu_user_window_claim(&as[0], 1U) == K_ERR_NO_RESOURCES && account->used == 0U);
+    mpu_user_window_release(&as[16]);
+    mem_account_put(account);
 
     assert(mpu_user_window_holds(BHARAT_USER_IMAGE_BASE, BHARAT_MPU_USER_SIZE));
     assert(!mpu_user_window_holds(BHARAT_USER_IMAGE_BASE - 1ULL, 1U));

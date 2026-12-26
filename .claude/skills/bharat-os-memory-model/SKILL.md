@@ -48,6 +48,7 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
    - A mapping in a program's own space (`vm_process_space.c`) hangs on a copy of the memory capability in that program's CSpace. Then everything about it is on the CPU that owns the space, and it ends with the program. Before a space is destroyed, `cap_access_end_object()` ends what still hangs on capabilities.
 
    - Memory shared between programs is one `memory_object` with a capability per program. Allocate it with `memory_object_alloc()`: on an MPU build it must come from the RAM window for programs, because program regions may not overlap the kernel's. See `docs/architecture/memory/shared-memory.md`.
+   - Memory that the kernel allocates because a program asks is charged to that program first: `mem_account_charge()` before the allocation, `mem_account_uncharge()` after the memory is free, and a reference for as long as the charge lasts. Page tables come from `mm_alloc_pt_page()` or `pt_cache_alloc()`, or nobody pays for them. See `docs/architecture/memory/memory-limits.md`.
    - A read-only memory capability (`cap_memory_is_read_only()`) must be refused wherever a mapping becomes writable: at map and at protect. Every new path that maps or protects needs that check.
 
 ## Per-CPU rules of each model

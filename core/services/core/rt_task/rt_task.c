@@ -3,7 +3,7 @@
 #include <bharat/uapi/init/bootstrap.h>
 #include <compute_check.h>
 #include <ipc_user.h>
-#include <shared_memory_check.h>
+#include <memory_limit_check.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -53,12 +53,13 @@ void _start(const bharat_user_startup_t *startup) {
     g_role = startup->bootstrap.flags;
     g_event_cap = (uint32_t)startup->bootstrap.system_control_endpoint;
 
-    if (g_role == BH_RT_TASK_ROLE_SHARE) {
+    if (g_role == BH_RT_TASK_ROLE_SHARE || g_role == BH_RT_TASK_ROLE_GREEDY) {
         const bh_share_child_t self = {
             .process_cap = (uint32_t)startup->bootstrap.self_process_cap,
             .receive_cap = (uint32_t)startup->bootstrap.service_receive_endpoint,
             .event_cap = g_event_cap};
-        stop(bh_share_run_child(&self));
+        stop(g_role == BH_RT_TASK_ROLE_SHARE ? bh_share_run_child(&self)
+                                             : bh_limit_run_child(&self));
     }
 
     const char *outside = __ehdr_start - sizeof(uint32_t);

@@ -1,4 +1,6 @@
 #include <mm/prot_domain.h>
+#include <mm.h>
+#include <mm/mem_account.h>
 #include <hal/hal_pt.h>
 #include <hal/hal_mpu.h>
 #include <hal/hal_mm.h>
@@ -51,12 +53,18 @@ static int pt_query_calls = 0;
 
 static int pt_inject_ret = 0;
 
+// Page tables that the mocked HAL makes, and those that the next call adds or frees
+static int32_t pt_pages = 0;
+static int32_t pt_next_change = 0;
+int32_t mm_pt_page_count(void) { return pt_pages; }
+
 phys_addr_t vmm_get_kernel_root(void) {
     return 0x5000;
 }
 
 static phys_addr_t mock_create_address_space(phys_addr_t kernel_root_table) {
     pt_create_calls++;
+    pt_pages += 1;
     return 0x9000;
 }
 static void mock_destroy_address_space(phys_addr_t root_pt) {
@@ -64,10 +72,12 @@ static void mock_destroy_address_space(phys_addr_t root_pt) {
 }
 static int mock_map_range(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t paddr, size_t size, uint32_t flags) {
     pt_map_calls++;
+    pt_pages += pt_next_change;
     return pt_inject_ret;
 }
 static int mock_unmap_range(phys_addr_t root_pt, virt_addr_t vaddr, size_t size) {
     pt_unmap_calls++;
+    pt_pages += pt_next_change;
     return pt_inject_ret;
 }
 static int mock_protect_range(phys_addr_t root_pt, virt_addr_t vaddr, size_t size, uint32_t new_flags) {
@@ -278,6 +288,43 @@ void test_mmu_full_truth(void) {
     prot_domain_destroy(domain);
     assert(pt_destroy_calls == 1);
     printf("test_mmu_full_truth passed!\n");
+}
+
+/* Page tables are paid for before a mapping is made, and exactly afterwards */
+void test_page_tables_are_charged(void) {
+    reset_counters();
+    mock_backend_kind = HAL_MM_BACKEND_MMU_FULL;
+    prot_domain_init();
+    prot_domain_t *domain = NULL;
+    mem_account_t *account = mem_account_create(PAGE_SIZE - 1U);
+    assert(prot_domain_create(&domain) == K_OK);
+    assert(prot_domain_set_account(domain, account) == K_ERR_QUOTA_EXCEEDED);
+    account->limit = 12U * PAGE_SIZE;
+    assert(prot_domain_set_account(domain, account) == K_OK && account->used == PAGE_SIZE);
+    assert(prot_domain_set_account(domain, account) == K_ERR_BAD_STATE);
+
+    pt_next_change = 3;
+    assert(prot_domain_map_region(domain, 0x1000, 0x2000, 4096, 0) == K_OK);
+    assert(account->used == 4U * PAGE_SIZE);
+    /* A failed mapping can leave tables behind */
+    pt_next_change = 1;
+    pt_inject_ret = K_ERR_NO_MEMORY;
+    assert(prot_domain_map_region(domain, 0x1000, 0x2000, 4096, 0) == K_ERR_NO_MEMORY);
+    assert(account->used == 5U * PAGE_SIZE);
+    pt_inject_ret = 0;
+    pt_next_change = -2;
+    assert(prot_domain_unmap_region(domain, 0x1000, 4096) == K_OK);
+    assert(account->used == 3U * PAGE_SIZE);
+
+    /* Refused before the tables are touched, if they might need more than is left */
+    account->limit = 8U * PAGE_SIZE;
+    pt_next_change = 0;
+    const int calls = pt_map_calls;
+    assert(prot_domain_map_region(domain, 0x1000, 0x2000, 4096, 0) == K_ERR_QUOTA_EXCEEDED);
+    assert(pt_map_calls == calls && account->used == 3U * PAGE_SIZE);
+    prot_domain_destroy(domain);
+    assert(account->used == 0U);
+    mem_account_put(account);
 }
 
 void test_mmu_lite_truth(void) {
@@ -597,6 +644,7 @@ void test_prot_domain_fail_closed(void) {
 
 int main(void) {
     test_mmu_full_truth();
+    test_page_tables_are_charged();
     test_mmu_lite_truth();
     test_mpu_truth();
     test_mpu_changes_reach_hardware_at_once();

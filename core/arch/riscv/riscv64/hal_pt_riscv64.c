@@ -44,14 +44,14 @@ typedef struct {
 
 static bool riscv64_install_bootstrap_gigapage(pt_t *root, phys_addr_t base,
                                                uint64_t flags) {
-    phys_addr_t l1_phys = mm_alloc_page(NUMA_NODE_ANY);
+    phys_addr_t l1_phys = mm_alloc_pt_page();
     if (l1_phys == 0U) {
         return false;
     }
 
     pt_t *l1 = (pt_t *)physmap_phys_to_virt(l1_phys);
     if (!l1) {
-        mm_free_page(l1_phys);
+        mm_free_pt_page(l1_phys);
         return false;
     }
 
@@ -113,7 +113,7 @@ static uint32_t riscv_to_flags(uint64_t pte_flags) {
 }
 
 static phys_addr_t riscv64_pt_create_address_space(phys_addr_t kernel_root_table) {
-    phys_addr_t root = mm_alloc_page(NUMA_NODE_ANY);
+    phys_addr_t root = mm_alloc_pt_page();
     if (root == 0U) {
         return 0;
     }
@@ -172,7 +172,7 @@ static int riscv64_pt_prepare_kernel_root(phys_addr_t root_pt) {
         if (root->entries[i] & RISCV_PT_V) {
             continue;
         }
-        phys_addr_t table = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t table = mm_alloc_pt_page();
         if (!table) {
             return -1;
         }
@@ -200,7 +200,7 @@ static void riscv64_pt_destroy_recursive(phys_addr_t table, int level) {
             }
         }
     }
-    mm_free_page(table);
+    mm_free_pt_page(table);
 }
 
 static void riscv64_pt_destroy_address_space(phys_addr_t root_pt) {
@@ -230,7 +230,7 @@ static int riscv64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
     uint64_t table_flags = RISCV_PT_V; // Intermediate tables only need V bit
 
     if ((l2_table->entries[vpn2] & RISCV_PT_V) == 0) {
-        phys_addr_t new_l1 = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t new_l1 = mm_alloc_pt_page();
         if (!new_l1) return -2;
         pt_t* l1_ptr = (pt_t*)physmap_phys_to_virt(new_l1);
         if (l1_ptr) {
@@ -243,7 +243,7 @@ static int riscv64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
             return 0;
         }
         uint64_t giga_flags = l2_table->entries[vpn2] & 0x3FF;
-        phys_addr_t new_l1 = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t new_l1 = mm_alloc_pt_page();
         if (!new_l1) return -2;
         pt_t* l1_ptr = (pt_t*)physmap_phys_to_virt(new_l1);
         if (l1_ptr) {
@@ -258,7 +258,7 @@ static int riscv64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
     if (!l1_table) return -1;
 
     if ((l1_table->entries[vpn1] & RISCV_PT_V) == 0) {
-        phys_addr_t new_l0 = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t new_l0 = mm_alloc_pt_page();
         if (!new_l0) return -2;
         pt_t* l0_ptr = (pt_t*)physmap_phys_to_virt(new_l0);
         if (l0_ptr) {
@@ -271,7 +271,7 @@ static int riscv64_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
             return 0;
         }
         uint64_t mega_flags = l1_table->entries[vpn1] & 0x3FF;
-        phys_addr_t new_l0 = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t new_l0 = mm_alloc_pt_page();
         if (!new_l0) return -2;
         pt_t* l0_ptr = (pt_t*)physmap_phys_to_virt(new_l0);
         if (l0_ptr) {
@@ -316,10 +316,10 @@ static int riscv64_pt_unmap_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr
     l0_table->entries[vpn0] = 0;
 
     if (table_empty(l0_table)) {
-        mm_free_page((l1_table->entries[vpn1] >> 10) << 12);
+        mm_free_pt_page((l1_table->entries[vpn1] >> 10) << 12);
         l1_table->entries[vpn1] = 0;
         if (vpn2 < 256U && table_empty(l1_table)) {
-            mm_free_page((l2_table->entries[vpn2] >> 10) << 12);
+            mm_free_pt_page((l2_table->entries[vpn2] >> 10) << 12);
             l2_table->entries[vpn2] = 0;
         }
     }
@@ -567,7 +567,7 @@ hal_tlb_ops_t riscv64_hal_tlb_ops = {
 
 static phys_addr_t riscv64_mpa_make_table(uint32_t level) {
     (void)level;
-    phys_addr_t pt = mm_alloc_page(NUMA_NODE_ANY);
+    phys_addr_t pt = mm_alloc_pt_page();
     if (pt) {
         pt_t* ptr = (pt_t*)physmap_phys_to_virt(pt);
         for(int i = 0; i < 512; i++) ptr->entries[i] = 0;

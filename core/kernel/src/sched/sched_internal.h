@@ -11,6 +11,9 @@
 #include "core/multikernel.h"
 #include "hal/hal.h"
 #include "slab.h"
+#include "mm/mem_account.h"
+
+#define KERNEL_STACK_SIZE 16384U
 #include "ipc_async.h"
 #include "lib/base/string.h"
 #include "arch/arch_ext_state.h"

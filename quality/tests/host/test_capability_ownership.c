@@ -15,6 +15,7 @@
 #include "../../kernel/include/ipc/mk_proto.h"
 #include "../../kernel/include/time/ktime.h"
 #include "../../kernel/include/mm.h"
+#include "../../kernel/include/mm/mem_account.h"
 #include "../../kernel/include/mm/memory_object.h"
 #include "../../kernel/include/mm/pmm.h"
 #include "../../kernel/include/syscall/usercopy.h"
@@ -1143,6 +1144,7 @@ int pmm_alloc_pages_ex(uint32_t order, pmm_zone_t zone, alloc_class_t cls, uint3
     assert(g_object_page.ref_count.value == 0U);
     g_object_order = order;
     g_object_page.ref_count.value = 1U;
+    g_object_page.order = (int8_t)order;
     out->phys_addr = OBJECT_BASE;
     return 0;
 }
@@ -1153,12 +1155,16 @@ int pmm_ref_get(uint64_t physical) {
     return 0;
 }
 
+kstatus_t pmm_page_put(page_t *page, bool *is_last) {
+    assert(page == &g_object_page && page->ref_count.value != 0U);
+    *is_last = --page->ref_count.value == 0U;
+    return K_OK;
+}
+
 void mm_free_page(phys_addr_t physical) {
-    assert(physical == OBJECT_BASE && g_object_page.ref_count.value != 0U);
-    if (--g_object_page.ref_count.value == 0U) {
-        g_object_page.flags = 0U;
-        g_object_frees++;
-    }
+    assert(physical == OBJECT_BASE && g_object_page.ref_count.value == 0U);
+    g_object_page.flags = 0U;
+    g_object_frees++;
 }
 
 bh_status_t bh_copy_from_user(void *dst, const void *src, size_t size) {
@@ -1284,6 +1290,53 @@ static void test_shared_memory_capabilities(void) {
     assert(derive_memory(last, 0U, &copy) == K_ERR_CAP_DENIED);
     assert(revoke_on(0, cap) == 0);
     assert(g_object_frees == 1U && in_use(0) == 0 && in_use(1) == 0);
+}
+
+// What a program allocates counts until it is freed, also after the program has ended
+static void test_memory_is_charged_to_its_creator(void) {
+    printf("Running memory limits...\n");
+    setup_host_test_environment();
+    const uint32_t allocations = g_allocations;
+    bh_process_t program = {.process_id = 7U, .account = mem_account_create(4095U)};
+    mem_account_t *account = program.account;
+    assert(cap_table_init_for_process(&program) != 0 && program.security_sandbox_ctx == NULL);
+    account->limit = 5U * 4096U;
+    assert(cap_table_init_for_process(&program) == 0 && account->used == 4096U);
+    capability_table_t *table = program.security_sandbox_ctx;
+
+    bh_memory_request_t request = {.version = BH_MEMORY_ABI_VERSION,
+                                   .struct_size = sizeof(request), .length = 5U * PAGE_SIZE};
+    bh_memory_result_t made = {0};
+    assert(bh_memory_object_create(table, (uintptr_t)&request, (uintptr_t)&made) ==
+           K_ERR_QUOTA_EXCEEDED);
+    assert(account->used == 4096U);
+    // Three pages take a block of four
+    request.length = 3U * PAGE_SIZE;
+    g_copyout_fails = true;
+    assert(bh_memory_object_create(table, (uintptr_t)&request, (uintptr_t)&made) == K_ERR_FAULT);
+    g_copyout_fails = false;
+    assert(account->used == 4096U);
+    assert(bh_memory_object_create(table, (uintptr_t)&request, (uintptr_t)&made) == K_OK);
+    assert(account->used == account->limit);
+
+    // The table cannot grow now
+    uint32_t cap = 0;
+    for (uint32_t i = 1; i < BH_CAP_FIRST_SLOTS; i++)
+        assert(cap_table_grant(table, CAP_TYPE_MEMORY, 0x1000, SHARE_RIGHTS, &cap) == 0);
+    assert(cap_table_grant(table, CAP_TYPE_MEMORY, 0x1000, SHARE_RIGHTS, &cap) != 0);
+    account->limit += 4096U;
+    assert(cap_table_grant(table, CAP_TYPE_MEMORY, 0x1000, SHARE_RIGHTS, &cap) == 0);
+    assert(account->used == account->limit);
+
+    // Another program keeps the memory, and the one that made it still pays
+    assert(cap_table_delegate(table, &g_mock_cap_tables[0], made.memory_cap,
+                              CAP_RIGHT_MEMORY_MAP, &cap) == 0);
+    assert(cap_table_destroy(table) == K_OK);
+    assert(account->used == 4U * 4096U && account->refs == 2U);
+    mem_account_put(program.account);
+    assert(account->refs == 1U && g_allocations == allocations + 1U);
+    assert(revoke_on(0, cap) == 0);
+    assert(g_allocations == allocations);
 }
 
 // 4. Source commit failure & Transactional Rollback Guarantee
@@ -1419,6 +1472,7 @@ int main(void) {
     test_table_grows_for_other_cores();
     test_memory_lives_as_long_as_its_capabilities();
     test_shared_memory_capabilities();
+    test_memory_is_charged_to_its_creator();
     test_cap_deep_delegation_chain();
     test_cap_wide_delegation_tree();
 

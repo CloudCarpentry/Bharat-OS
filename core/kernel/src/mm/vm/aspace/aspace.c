@@ -1,3 +1,4 @@
+#include "mm/mem_account.h"
 #include "../../../../include/mm/aspace.h"
 #include "../../../../include/hal/hal_pt.h"
 #include "../../../../include/hal/hal_tlb.h"
@@ -68,6 +69,39 @@ static bool aspace_profile_allows_create(aspace_profile_t profile, uint32_t flag
     }
 }
 
+/* A region, with what the kernel keeps besides to find a mapping when it is revoked */
+#define REGION_COST 256U
+_Static_assert(sizeof(vm_region_t) <= REGION_COST, "region cost");
+
+static vm_region_t *region_alloc(address_space_t *aspace, kstatus_t *status) {
+    *status = mem_account_charge(aspace->account, REGION_COST);
+    if (*status != K_OK) return NULL;
+    vm_region_t *region = (vm_region_t *)kmalloc(sizeof(vm_region_t));
+    if (!region) {
+        mem_account_uncharge(aspace->account, REGION_COST);
+        *status = K_ERR_NO_MEMORY;
+    }
+    return region;
+}
+
+static void region_free(address_space_t *aspace, vm_region_t *region) {
+    kfree(region);
+    mem_account_uncharge(aspace->account, REGION_COST);
+}
+
+kstatus_t aspace_set_account(address_space_t *aspace, mem_account_t *account) {
+    if (!aspace || aspace->account || aspace->regions) return K_ERR_BAD_STATE;
+    kstatus_t status = mem_account_charge(account, sizeof(*aspace));
+    if (status != K_OK) return status;
+    status = prot_domain_set_account(aspace->prot_domain, account);
+    if (status != K_OK) {
+        mem_account_uncharge(account, sizeof(*aspace));
+        return status;
+    }
+    aspace->account = mem_account_get(account);
+    return K_OK;
+}
+
 static phys_addr_t aspace_create_root_pt_via_fallback(address_space_t *as) {
     if (active_hal_pt && active_hal_pt->create_address_space) {
         extern phys_addr_t vmm_get_kernel_root(void);
@@ -110,6 +144,8 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
     if (!as) { mm_stats.aspace_create_failures++; return K_ERR_NO_MEMORY; }
 
     mem_model_t current_model = mem_model_get_current();
+
+    as->account = NULL;
 
     // Create protection domain backend first
     as->prot_domain = NULL;
@@ -181,6 +217,7 @@ static void aspace_free_owned_pages(address_space_t *aspace, const vm_region_t *
         if (prot_domain_query_region(aspace->prot_domain, region->base + off, &page, &prot) ==
                 K_OK && page != 0U) {
             pmm_free_page((void *)page);
+            mem_account_uncharge(aspace->account, PAGE_SIZE);
         }
     }
 }
@@ -212,7 +249,7 @@ int aspace_destroy(address_space_t *aspace) {
             aspace_free_owned_pages(aspace, curr);
         }
 
-        kfree(curr);
+        region_free(aspace, curr);
         curr = next;
     }
     aspace->regions_tree_root = NULL;
@@ -233,7 +270,10 @@ int aspace_destroy(address_space_t *aspace) {
 
     aspace->state = ASPACE_STATE_DESTROYED;
     spin_unlock(&aspace->lock);
+    mem_account_t *account = aspace->account;
     kfree(aspace);
+    mem_account_uncharge(account, sizeof(*aspace));
+    mem_account_put(account);
     return K_OK;
 }
 
@@ -651,10 +691,11 @@ int aspace_region_reserve(address_space_t *aspace, uintptr_t base, size_t length
         return K_ERR_VM_ALREADY_MAPPED;
     }
 
-    vm_region_t *region = (vm_region_t *)kmalloc(sizeof(vm_region_t));
+    kstatus_t status;
+    vm_region_t *region = region_alloc(aspace, &status);
     if (!region) {
         spin_unlock(&aspace->lock);
-        return K_ERR_NO_MEMORY;
+        return status;
     }
 
     region->base = base;
@@ -690,10 +731,11 @@ int aspace_region_attach(address_space_t *aspace, uintptr_t base, size_t length,
         return K_ERR_VM_ALREADY_MAPPED;
     }
 
-    vm_region_t *region = (vm_region_t *)kmalloc(sizeof(vm_region_t));
+    kstatus_t status;
+    vm_region_t *region = region_alloc(aspace, &status);
     if (!region) {
         spin_unlock(&aspace->lock);
-        return K_ERR_NO_MEMORY;
+        return status;
     }
 
     if (object) {
@@ -740,7 +782,7 @@ int aspace_region_detach(address_space_t *aspace, uintptr_t base) {
                 vm_object_release(curr->object);
             }
 
-            kfree(curr);
+            region_free(aspace, curr);
             spin_unlock(&aspace->lock);
             return K_OK;
         }
@@ -764,11 +806,12 @@ int aspace_clone(address_space_t *src, address_space_t **out_clone, uint32_t clo
     vm_region_t *curr = src->regions;
     while (curr) {
         if (curr->inherit != VM_INHERIT_NONE) {
-            vm_region_t *new_region = (vm_region_t *)kmalloc(sizeof(vm_region_t));
+            kstatus_t status;
+            vm_region_t *new_region = region_alloc(dst, &status);
             if (!new_region) {
                 spin_unlock(&src->lock);
                 aspace_destroy(dst);
-                return K_ERR_NO_MEMORY;
+                return status;
             }
 
             new_region->base = curr->base;
@@ -867,8 +910,9 @@ kstatus_t vm_map_region(address_space_t *aspace, const vm_map_request_t *request
 static int aspace_split_region(address_space_t *aspace, vm_region_t *r, uintptr_t split_addr) {
     if (split_addr <= r->base || split_addr >= r->base + r->length) return K_ERR_INVALID_ARG;
 
-    vm_region_t *new_r = (vm_region_t *)kmalloc(sizeof(vm_region_t));
-    if (!new_r) return K_ERR_NO_MEMORY;
+    kstatus_t status;
+    vm_region_t *new_r = region_alloc(aspace, &status);
+    if (!new_r) return status;
 
     new_r->base = split_addr;
     new_r->length = r->base + r->length - split_addr;
@@ -911,9 +955,10 @@ kstatus_t vm_unmap_region(address_space_t *aspace, uintptr_t address, size_t len
         if (curr->base < address + length && curr->base + curr->length > address) {
             // Need split at start?
             if (curr->base < address) {
-                if (aspace_split_region(aspace, curr, address) != K_OK) {
+                const int split = aspace_split_region(aspace, curr, address);
+                if (split != K_OK) {
                     spin_unlock(&aspace->lock);
-                    return K_ERR_NO_MEMORY;
+                    return (kstatus_t)split;
                 }
                 next = curr->next; // update next since we inserted a new region
                 curr = next; // the second half is now curr
@@ -921,9 +966,10 @@ kstatus_t vm_unmap_region(address_space_t *aspace, uintptr_t address, size_t len
 
             // Need split at end?
             if (curr->base + curr->length > address + length) {
-                if (aspace_split_region(aspace, curr, address + length) != K_OK) {
+                const int split = aspace_split_region(aspace, curr, address + length);
+                if (split != K_OK) {
                     spin_unlock(&aspace->lock);
-                    return K_ERR_NO_MEMORY;
+                    return (kstatus_t)split;
                 }
                 next = curr->next;
             }
@@ -943,7 +989,7 @@ kstatus_t vm_unmap_region(address_space_t *aspace, uintptr_t address, size_t len
                 prot_domain_unmap_region(aspace->prot_domain, curr->base, curr->length);
             }
 
-            kfree(curr);
+            region_free(aspace, curr);
         }
         curr = next;
     }
@@ -969,9 +1015,10 @@ kstatus_t vm_protect_region(address_space_t *aspace, uintptr_t address, size_t l
         if (curr->base < address + length && curr->base + curr->length > address) {
             // Need split at start?
             if (curr->base < address) {
-                if (aspace_split_region(aspace, curr, address) != K_OK) {
+                const int split = aspace_split_region(aspace, curr, address);
+                if (split != K_OK) {
                     spin_unlock(&aspace->lock);
-                    return K_ERR_NO_MEMORY;
+                    return (kstatus_t)split;
                 }
                 next = curr->next;
                 curr = next;
@@ -979,9 +1026,10 @@ kstatus_t vm_protect_region(address_space_t *aspace, uintptr_t address, size_t l
 
             // Need split at end?
             if (curr->base + curr->length > address + length) {
-                if (aspace_split_region(aspace, curr, address + length) != K_OK) {
+                const int split = aspace_split_region(aspace, curr, address + length);
+                if (split != K_OK) {
                     spin_unlock(&aspace->lock);
-                    return K_ERR_NO_MEMORY;
+                    return (kstatus_t)split;
                 }
                 next = curr->next;
             }

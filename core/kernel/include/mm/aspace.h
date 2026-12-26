@@ -76,6 +76,7 @@ typedef struct vm_address_space {
     uint64_t object_id;      // Unique ID compatible with legacy object_id tracking
     uint32_t owner_core_id;  // Owner core compatible with legacy tracking
 
+    struct mem_account *account;  // Pays for the space and what the kernel keeps for it; NULL for the kernel
     prot_domain_t* prot_domain; // New generic Protection Domain Backends Layer
     phys_addr_t root_pt;     // Legacy (to remove)
 
@@ -104,6 +105,8 @@ typedef vm_address_space_t address_space_t;
 // Lifecycle
 int aspace_create(address_space_t **out_aspace, uint32_t flags);
 int aspace_destroy(address_space_t *aspace);
+/* Only for a new space without regions. It keeps the account until it is destroyed. */
+kstatus_t aspace_set_account(address_space_t *aspace, struct mem_account *account);
 int aspace_clone(address_space_t *src, address_space_t **out_clone, uint32_t clone_flags);
 
 // Region reservation and mapping

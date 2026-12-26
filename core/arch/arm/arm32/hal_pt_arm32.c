@@ -176,6 +176,7 @@ static phys_addr_t arm32_create_address_space(phys_addr_t kernel_root_table) {
     }
 
     phys_addr_t root = block.phys_addr;
+    mm_count_pt_pages(4);
 
     pt_l1_t* l1_table = (pt_l1_t*)(uintptr_t)root; // Assume identity map for early tests
 
@@ -222,7 +223,7 @@ static int arm32_prepare_kernel_root(phys_addr_t root_pt) {
     for (uint32_t i = ARM32_KERNEL_L1_START; i < 4096U; i++) {
         uint32_t offset = (i * ARM32_L2_TABLE_SIZE) % PAGE_SIZE; /* four tables fit in a page */
         if (offset == 0U) {
-            table = mm_alloc_page(NUMA_NODE_ANY);
+            table = mm_alloc_pt_page();
             if (table == 0U) {
                 return -1;
             }
@@ -243,7 +244,7 @@ static void arm32_destroy_address_space(phys_addr_t root_pt) {
         pt_l1_t* l1 = (pt_l1_t*)(uintptr_t)root_pt;
         for (int i = 0; i < 2048; i++) { // Free only User half L2 tables
             if ((l1->entries[i] & 0x3) == ARM32_PT_L1_TYPE_PAGE) {
-                mm_free_page(l1->entries[i] & 0xFFFFFC00);
+                mm_free_pt_page(l1->entries[i] & 0xFFFFFC00);
             }
             l1->entries[i] = 0; // Prevent double-free logic from lingering pointers
         }
@@ -252,6 +253,7 @@ static void arm32_destroy_address_space(phys_addr_t root_pt) {
         block.page_count = 4;
         block.order = 2;
         pmm_free_pages(&block);
+        mm_count_pt_pages(-4);
     }
 }
 
@@ -267,7 +269,7 @@ static int arm32_map_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t pa
     pt_l1_t* l1_table = (pt_l1_t*)(uintptr_t)root_pt;
 
     if ((l1_table->entries[l1_idx] & 0x3) != ARM32_PT_L1_TYPE_PAGE) {
-        phys_addr_t new_l2 = mm_alloc_page(NUMA_NODE_ANY);
+        phys_addr_t new_l2 = mm_alloc_pt_page();
         if (!new_l2) return -2;
         pt_l2_t* l2_ptr = (pt_l2_t*)(uintptr_t)new_l2;
 

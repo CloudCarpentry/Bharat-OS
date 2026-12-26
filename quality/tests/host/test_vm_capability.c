@@ -214,6 +214,13 @@ int aspace_create(address_space_t **out, uint32_t flags) {
   *out = &created_space;
   return K_OK;
 }
+static kstatus_t g_account_result;
+kstatus_t aspace_set_account(address_space_t *aspace, struct mem_account *account) {
+    (void)aspace;
+    (void)account;
+    return g_account_result;
+}
+
 int aspace_destroy(address_space_t *aspace) {
   assert(aspace == &created_space && live_spaces == 1U);
   assert(created_entry.type == CAP_TYPE_NONE); /* no capability may outlive the space */
@@ -275,6 +282,9 @@ static void test_space_lifecycle(void) {
   copy_out_fault = true;
   assert(vm_space_cap_invoke(0x10001, BH_VM_OP_CREATE, in, out) == K_ERR_FAULT);
   copy_out_fault = false;
+  g_account_result = K_ERR_QUOTA_EXCEEDED;
+  assert(vm_space_cap_invoke(0x10001, BH_VM_OP_CREATE, in, out) == K_ERR_QUOTA_EXCEEDED);
+  g_account_result = K_OK;
   assert(live_spaces == 0U && created_entry.type == CAP_TYPE_NONE);
 
   assert(vm_space_cap_invoke(0x10001, BH_VM_OP_CREATE, in, out) == K_OK);

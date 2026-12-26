@@ -5,6 +5,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "kernel/status.h"
+
+struct mem_account; /* mm/mem_account.h */
+
 typedef enum {
     PROT_MODE_NONE,
     PROT_MODE_MMU_FULL,
@@ -31,6 +35,8 @@ struct prot_domain {
     prot_mode_t mode;
     const prot_domain_ops_t* ops;
     void* backend_state;
+    struct mem_account* account; /* pays for the page tables; NULL for the kernel */
+    uint32_t table_pages;   /* page tables that belong to the domain */
 };
 
 // Global Initialization
@@ -38,6 +44,9 @@ void prot_domain_init(void);
 
 // Core API
 int prot_domain_create(prot_domain_t** out_domain);
+/* From now on the account pays for the page tables, also for those that exist already.
+ * Whoever owns the domain keeps the account until the domain is destroyed. */
+kstatus_t prot_domain_set_account(prot_domain_t* domain, struct mem_account* account);
 void prot_domain_destroy(prot_domain_t* domain);
 int prot_domain_activate(prot_domain_t* domain);
 /* This CPU stops using the domain, which another CPU may then change or destroy. */

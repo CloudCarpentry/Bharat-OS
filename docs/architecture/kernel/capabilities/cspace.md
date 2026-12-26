@@ -52,7 +52,7 @@ A process has one table of slots (`capability_table_t`), not yet a tree of CNode
 | Limit, with address translation | 1,020 | 41 pages |
 | Limit, MPU-only builds | 220 | 9 pages |
 
-- The CPU that owns the table adds the page when a grant, a delegation or a received message needs a slot. This is also the case when another CPU asks for it. At the limit, or without memory, the operation fails as it did with a full table before.
+- The CPU that owns the table adds the page when a grant, a delegation or a received message needs a slot. This is also the case when another CPU asks for it. At the limit, or without memory, the operation fails as it did with a full table before. The pages count towards the memory limit of the process, see [memory-limits.md](../../memory/memory-limits.md).
 - An entry never moves, so locators and links stay valid when the table grows. The table keeps its pages until the process ends.
 - A capability id holds the slot number + 1 in its low 16 bits, and the kernel goes straight to that slot. The format did not change.
 - An entry knows its neighbours in the list of its siblings, so it leaves the list without a search. With up to 1,020 children in one table, searches would add up when a process ends.
