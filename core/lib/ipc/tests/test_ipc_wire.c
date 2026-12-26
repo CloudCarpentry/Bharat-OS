@@ -25,6 +25,8 @@ static uint32_t g_close_count;
 static uint32_t g_send_count;
 static uint32_t g_recv_count;
 static uint32_t g_discarded_caps;
+static uint32_t g_call_count;
+static bharat_sys_endpoint_call_args_t g_last_call;
 static uint32_t g_pending_cap;
 static uint32_t g_last_sent_cap;
 static uint64_t g_last_sent_cap_rights;
@@ -78,6 +80,44 @@ static void queue_rx(const void* data, uint32_t len) {
     g_rx_tail++;
 }
 
+static long mock_receive_envelope(uint32_t recv_cap, uint64_t payload, uint32_t capacity,
+                                  uint64_t length, uint64_t envelope, uint64_t timeout_ticks) {
+    *(uint32_t *)(uintptr_t)length = 0;
+    bh_ipc_receive_envelope_v1_t *env = (bh_ipc_receive_envelope_v1_t *)(uintptr_t)envelope;
+    memset(env, 0, sizeof(*env));
+    env->version = BH_IPC_RECEIVE_ENVELOPE_VERSION_V1;
+    env->struct_size = sizeof(*env);
+    long st = bharat_ipc_transport_receive(recv_cap, (void *)(uintptr_t)payload, capacity,
+                                           (uint32_t *)(uintptr_t)length, timeout_ticks);
+    if (st == 0 && g_pending_cap != 0U) {
+        env->authority_cap = g_pending_cap;
+        env->valid_fields |= BH_IPC_ENVELOPE_F_AUTHORITY_CAP;
+        g_pending_cap = 0U;
+    }
+    return st;
+}
+
+static long mock_call(const bharat_sys_endpoint_call_args_t *args) {
+    if (args->version != BH_ENDPOINT_CALL_VERSION_V1 || args->struct_size != sizeof(*args) ||
+        !args->send_cap || !args->recv_cap || !args->payload_ptr || args->payload_len > 128 ||
+        !args->out_payload_ptr || !args->out_len_ptr || !args->out_envelope_ptr ||
+        args->out_envelope_capacity < sizeof(bh_ipc_receive_envelope_v1_t)) {
+        return BH_ERR_INVALID_ARGUMENT;
+    }
+    g_call_count++;
+    g_last_call = *args;
+    g_last_sent_cap = args->cap_to_send;
+    g_last_sent_cap_rights = args->cap_send_rights;
+    g_last_sent_reply_cap = args->reply_cap_to_send;
+    g_last_sent_reply_rights = args->reply_cap_send_rights;
+    long st = bharat_ipc_transport_send(args->send_cap, (void *)(uintptr_t)args->payload_ptr,
+                                        args->payload_len, args->send_timeout_ticks);
+    if (st != 0 && (args->flags & BH_ENDPOINT_CALL_F_ANSWER) == 0U) return st;
+    return mock_receive_envelope(args->recv_cap, args->out_payload_ptr, args->out_payload_capacity,
+                                 args->out_len_ptr, args->out_envelope_ptr,
+                                 args->receive_timeout_ticks);
+}
+
 long bh_syscall(long sysno, long arg1, long arg2, long arg3, long arg4, long arg5, long arg6) {
     (void)arg3; (void)arg4; (void)arg5; (void)arg6;
     if (sysno == SYSCALL_CAPABILITY_INVOKE) {
@@ -105,6 +145,7 @@ long bh_syscall(long sysno, long arg1, long arg2, long arg3, long arg4, long arg
         return bharat_ipc_transport_send(args->send_cap, (void *)(uintptr_t)args->payload_ptr,
                                         args->payload_len, args->timeout_ticks);
     }
+    if (sysno == SYSCALL_ENDPOINT_CALL) return mock_call((void *)(uintptr_t)arg1);
     if (sysno == SYSCALL_ENDPOINT_RECEIVE) {
         if (arg2 == (long)BH_IPC_RECEIVE_SELECTOR_V1) {
             const bharat_sys_endpoint_receive_v1_args_t *args = (void *)(uintptr_t)arg1;
@@ -114,19 +155,9 @@ long bh_syscall(long sysno, long arg1, long arg2, long arg3, long arg4, long arg
                 args->out_envelope_capacity < sizeof(bh_ipc_receive_envelope_v1_t)) {
                 return BH_ERR_INVALID_ARGUMENT;
             }
-            *(uint32_t *)(uintptr_t)args->out_len_ptr = 0;
-            bh_ipc_receive_envelope_v1_t *env = (bh_ipc_receive_envelope_v1_t *)(uintptr_t)args->out_envelope_ptr;
-            memset(env, 0, sizeof(*env));
-            env->version = BH_IPC_RECEIVE_ENVELOPE_VERSION_V1;
-            env->struct_size = sizeof(*env);
-            long st = bharat_ipc_transport_receive(args->recv_cap, (void *)(uintptr_t)args->out_payload_ptr,
-                args->out_payload_capacity, (uint32_t *)(uintptr_t)args->out_len_ptr, args->timeout_ticks);
-            if (st == 0 && g_pending_cap != 0U) {
-                env->authority_cap = g_pending_cap;
-                env->valid_fields |= BH_IPC_ENVELOPE_F_AUTHORITY_CAP;
-                g_pending_cap = 0U;
-            }
-            return st;
+            return mock_receive_envelope(args->recv_cap, args->out_payload_ptr,
+                                         args->out_payload_capacity, args->out_len_ptr,
+                                         args->out_envelope_ptr, args->timeout_ticks);
         }
         const bharat_sys_endpoint_receive_args_t *args = (void *)(uintptr_t)arg1;
         if (!args->recv_cap || !args->out_payload_ptr || !args->out_len_ptr) return BH_ERR_INVALID_ARGUMENT;
@@ -185,6 +216,8 @@ static void clear_state() {
     g_send_count = 0;
     g_recv_count = 0;
     g_discarded_caps = 0;
+    g_call_count = 0;
+    memset(&g_last_call, 0, sizeof(g_last_call));
     g_pending_cap = 0;
     g_last_sent_cap = 0;
     g_last_sent_reply_cap = 0;
@@ -221,6 +254,71 @@ static void test_reply_endpoints(void) {
     forget_reply_endpoint(7);
     assert(g_close_count == closed + 4U);
     assert(call_and_answer(7, 0, 9) == BHARAT_IPC_STATUS_OK && g_create_count == 5U);
+}
+
+static void test_answer_and_receive(void) {
+    const uint32_t value = 0x1234U;
+    bharat_ipc_answer_t answer = {.reply_cap = 70, .header = mk_hdr(5, sizeof(value)),
+                                  .payload = &value, .cap_to_send = 71, .cap_send_rights = 1};
+    answer.header.reply_endpoint = 99U; /* never travels */
+    const bharat_ipc_msg_header_t request = mk_hdr(6, 0);
+    bharat_ipc_msg_header_t got = {0};
+    bh_ipc_receive_envelope_v1_t envelope = {0};
+    uint8_t payload[8];
+
+    /* One system call, which gives up the right to answer and does not wait for the client */
+    clear_state();
+    queue_rx(&request, sizeof(request));
+    assert(bharat_ipc_answer_and_recv(&answer, 7, &got, payload, sizeof(payload), 123, &envelope) ==
+           BHARAT_IPC_STATUS_OK);
+    assert(got.message_id == 6U && g_call_count == 1U && g_close_count == 0U);
+    assert(g_last_call.flags == BH_ENDPOINT_CALL_F_ANSWER && g_last_call.send_cap == 70U &&
+           g_last_call.recv_cap == 7U && g_last_call.cap_to_send == 71U &&
+           g_last_call.cap_send_rights == 1U && g_last_call.reply_cap_to_send == 0U &&
+           g_last_call.send_timeout_ticks == 0U && g_last_call.receive_timeout_ticks == 123U);
+    bharat_ipc_msg_header_t sent;
+    memcpy(&sent, g_last_sent.bytes, sizeof(sent));
+    assert(sent.message_id == 5U && sent.reply_endpoint == 0U);
+    assert(memcmp(g_last_sent.bytes + sizeof(sent), &value, sizeof(value)) == 0);
+
+    /* The client is gone, and the next request comes all the same */
+    clear_state();
+    queue_rx(&request, sizeof(request));
+    g_next_send_status = BH_ERR_ACCESS_DENIED;
+    assert(bharat_ipc_answer_and_recv(&answer, 7, &got, NULL, 0, 0, &envelope) ==
+           BHARAT_IPC_STATUS_OK);
+
+    /* The kernel could not take the right to answer back */
+    clear_state();
+    g_next_recv_status = BH_ERR_BAD_STATE;
+    assert(bharat_ipc_answer_and_recv(&answer, 7, &got, NULL, 0, 0, &envelope) ==
+           BHARAT_STATUS_ERR_BAD_STATE);
+    assert(g_close_count == 1U);
+
+    /* Nothing to answer */
+    clear_state();
+    queue_rx(&request, sizeof(request));
+    assert(bharat_ipc_answer_and_recv(NULL, 7, &got, NULL, 0, 0, &envelope) == BHARAT_IPC_STATUS_OK);
+    answer.reply_cap = BHARAT_CAP_INVALID_HANDLE;
+    queue_rx(&request, sizeof(request));
+    assert(bharat_ipc_answer_and_recv(&answer, 7, &got, NULL, 0, 0, &envelope) ==
+           BHARAT_IPC_STATUS_OK);
+    assert(g_call_count == 0U && g_send_count == 0U);
+
+    /* A request that is refused gives back the capability that came with it */
+    clear_state();
+    answer.reply_cap = 70;
+    queue_rx(&request, 4);
+    g_pending_cap = 88;
+    assert(bharat_ipc_answer_and_recv(&answer, 7, &got, NULL, 0, 0, &envelope) ==
+           BHARAT_IPC_STATUS_ERR_DECODE);
+    assert(g_close_count == 1U && envelope.authority_cap == 0U);
+
+    clear_state();
+    answer.payload = NULL;
+    assert(bharat_ipc_answer_and_recv(&answer, 7, &got, NULL, 0, 0, &envelope) ==
+           BHARAT_IPC_STATUS_ERR_DECODE);
+    assert(g_call_count == 0U);
 }
 
 int main(void) {
@@ -447,6 +545,7 @@ int main(void) {
     assert(g_create_count == 10000);
     assert(g_send_count == 10000);
     assert(g_recv_count == 10000);
+    assert(g_call_count == 10000);
     assert(g_close_count == 20000);
 
     // Authenticated RPC round-trip with dual capability transfer (authority + reply).
@@ -506,6 +605,7 @@ int main(void) {
     assert(g_close_count == 1 && refused.authority_cap == 0U);
 
     test_reply_endpoints();
+    test_answer_and_receive();
 
     printf("All IPC wire format tests passed!\n");
     return 0;

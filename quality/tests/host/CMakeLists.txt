@@ -83,7 +83,7 @@ target_compile_options(test_user_range PRIVATE -UNDEBUG)
 add_test(NAME host_test_user_range COMMAND test_user_range)
 set_tests_properties(host_test_user_range PROPERTIES LABELS "mm;security")
 
-# Both use a small part of their kernel file. The linker drops the rest with its references.
+# They use a small part of their kernel file. The linker drops the rest with its references.
 add_executable(test_syscall_cpu
     syscall/test_syscall_cpu.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_gate.c
@@ -94,7 +94,17 @@ add_executable(test_time_get
     ${CMAKE_SOURCE_DIR}/core/kernel/src/personality/native/native_syscall_handlers.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
 )
-foreach(syscall_test test_syscall_cpu test_time_get)
+add_executable(test_endpoint_call
+    syscall/test_endpoint_call.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/personality/native/native_syscall_handlers.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
+)
+add_executable(test_endpoint_usercopy
+    ${CMAKE_SOURCE_DIR}/quality/tests/init/test_endpoint_usercopy.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/personality/native/native_syscall_handlers.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
+)
+foreach(syscall_test test_syscall_cpu test_time_get test_endpoint_call test_endpoint_usercopy)
     target_include_directories(${syscall_test} PRIVATE ${TLB_HOST_INCLUDES}
         ${CMAKE_BINARY_DIR}/generated)
     target_compile_definitions(${syscall_test} PRIVATE BHARAT_HOST_TEST=1)

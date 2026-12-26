@@ -99,4 +99,13 @@ static inline long ipc_endpoint_receive_envelope(uint32_t recv_cap,
     return bh_syscall(SYSCALL_ENDPOINT_RECEIVE, (long)(uintptr_t)&args, (long)BH_IPC_RECEIVE_SELECTOR_V1, 0, 0, 0, 0);
 }
 
+/* Sends one message and waits for one, see bharat_sys_endpoint_call_args_t. The caller fills
+ * in all but the version and the sizes. */
+static inline long ipc_endpoint_call(bharat_sys_endpoint_call_args_t *args) {
+    args->version = BH_ENDPOINT_CALL_VERSION_V1;
+    args->struct_size = (uint32_t)sizeof(*args);
+    args->out_envelope_capacity = (uint32_t)sizeof(bh_ipc_receive_envelope_v1_t);
+    return bh_syscall(SYSCALL_ENDPOINT_CALL, (long)(uintptr_t)args, 0, 0, 0, 0, 0);
+}
+
 #endif // BHARAT_USER_IPC_H

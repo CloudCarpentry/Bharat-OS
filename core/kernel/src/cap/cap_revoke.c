@@ -261,7 +261,7 @@ int cap_table_revoke(capability_table_t *table, uint32_t cap_id) {
     if (entry == NULL || entry->state == CAP_STATE_FREE ||
         !bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id))) {
         spin_unlock(&table->lock);
-        return -2;
+        return CAP_REVOKE_NO_ENTRY;
     }
     entry->state = CAP_STATE_REVOKING;
     entry->revocation_epoch++;

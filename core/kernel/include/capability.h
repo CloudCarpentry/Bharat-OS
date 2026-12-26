@@ -496,6 +496,8 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *locator,
                                    cap_rights_mask_t rights,
                                    uint32_t *out_cap_id);
 
+/* 0, CAP_REVOKE_NO_ENTRY if cap_id names nothing (any more), or why it is still there. */
+#define CAP_REVOKE_NO_ENTRY (-2)
 int cap_table_revoke(capability_table_t* table, uint32_t cap_id);
 
 /* For a system call that may run away from the home CPU of its program. Takes an entry

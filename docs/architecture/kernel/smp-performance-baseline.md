@@ -13,7 +13,7 @@ see_also:
 ---
 # SMP Performance Baseline
 
-What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from six calls, every system call still runs on the home CPU of its program.
+What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from seven calls, every system call still runs on the home CPU of its program.
 
 ## What These Numbers Are
 
@@ -136,6 +136,19 @@ Allocating a page got slower on x86_64, probably because it was cleared with vec
 
 The last row did not change in the code. The first use of a capability on a CPU still asks the home CPU for the copy, which costs about as much as a fetch. The real-time images were not measured again.
 
+**One system call sends a request and waits for the answer** (`SYSCALL_ENDPOINT_CALL`). `bharat_ipc_call()` uses it, and so does a service that answers with `bharat_ipc_answer_and_recv()`, which also gives up the right to answer. A round trip then takes 2 system calls instead of 5. Median of three boots, compared with the version before:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| IPC round trip, service on the same CPU | 118 to 105 | 192 to 162 | 228 to 185 |
+| The same, with a capability in the request | 136 to 127 | 216 to 191 | 262 to 217 |
+| IPC round trip, service on another CPU | 294 to 279 | 407 to 392 | 452 to 430 |
+| IPC round trip, service on the home CPU, program away | 214 to 218 | 310 to 291 | 326 to 310 |
+| The same with CPU 1 as the home | 296 to 222 | 402 to 359 | 414 to 364 |
+| Four clients of one service | 859 to 814 | 1,717 to 1,335 | 1,519 to 1,427 |
+
+The number of thread switches is the same, and most of the time goes there. With a program that computes on the CPU of the service, a round trip on RISC-V 64 went from 623 to 1,211 µs. That measurement depends on how the turns of the two threads happen to fall in a boot, so it shows neither a gain nor a loss.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
@@ -221,8 +234,10 @@ Linux 6.8 (Ubuntu 24.04, `mitigations=off`) and Bharat-OS on x86_64 with four CP
 | Operation | Linux | Bharat-OS |
 |---|---:|---:|
 | Simple system call | 0.7 µs | 1.6 µs |
-| Message there and back, same CPU (a pipe in Linux, IPC here) | 31 µs | 118 µs |
-| The same between two CPUs | 142 to 154 µs | 294 µs, also 214 to 296 µs if the client is away from home |
+| Message there and back between two programs, same CPU (a pipe in Linux, IPC here) | 116 to 122 µs | 105 µs |
+| The same between two CPUs | 147 to 165 µs | 279 µs, and about 220 µs if the client is away from home |
+| Message there and back between two threads of one program, same CPU | 31 to 34 µs | not measured |
+| The same between two CPUs | 145 to 151 µs | not measured |
 | Move a thread to another CPU and back | 205 µs | 439 µs |
 | Send and receive one message, away from home | not measured | 12 µs |
 | Other system call that needs a capability, away from home | 0.7 µs, on any CPU | 504 µs |
@@ -232,7 +247,9 @@ A pipe and IPC with capabilities do not do the same work, so that comparison is 
 
 Stopping the tick made messages between CPUs slightly slower on RISC-V 32: a capability that is shared with another CPU costs 63 µs instead of 59, because the time now comes from the clock. On x86_64 the difference is within the noise of three boots.
 
-The largest gap that is left is a message on the same CPU, which takes almost four times as long as a pipe. It took 8 system calls and now takes 5, with two thread switches: the client sends and receives, and the service receives, answers and closes the reply capability. One system call that sends and waits for the answer would save more.
+An earlier version of this page said that a message on the same CPU takes almost four times as long as a pipe. That was wrong. The pipe connected two threads of one program, and the message two programs. A switch between programs changes the address space, which is expensive in this emulator. Between two programs, both take about the same time.
+
+The largest gap that is left for programs is a message between two CPUs, which takes almost twice as long as a pipe. A thread move also takes twice as long.
 
 Calls away from home that use other capabilities or the address space still move the thread twice. Programs make them rarely compared with messages.
 

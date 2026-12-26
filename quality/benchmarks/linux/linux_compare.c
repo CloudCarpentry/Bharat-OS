@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -89,6 +90,18 @@ int main(void) {
         measure(name, 300, pipe_round_trip);
         if (write(g_request[1], &end, 1) != 1) puts("LINUX_BENCH: FAILED pipe");
         pthread_join(service, NULL);
+
+        /* As with a service on Bharat-OS, the CPU changes the address space for this one */
+        const pid_t program = fork();
+        if (program == 0) {
+            pipe_service((void *)cpu);
+            _exit(0);
+        }
+        usleep(50000);
+        snprintf(name, sizeof(name), "pipe_between_programs.%s", where[cpu]);
+        measure(name, 300, pipe_round_trip);
+        if (program < 0 || write(g_request[1], &end, 1) != 1 || waitpid(program, NULL, 0) != program)
+            puts("LINUX_BENCH: FAILED fork");
 
         g_stop = 0;
         sem_init(&g_ask, 0, 0);

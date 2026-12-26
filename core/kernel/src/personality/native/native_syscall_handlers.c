@@ -165,6 +165,21 @@ bh_operation_result_t bh_sys_endpoint_create(bh_syscall_ctx_t *ctx) {
     return bh_op_result_kstatus(res);
 }
 
+static ipc_provenance_t ipc_describe_sender(const bh_syscall_ctx_t *ctx,
+                                            const capability_table_t *table,
+                                            uint32_t reply_cap_to_send,
+                                            uint64_t reply_cap_send_rights) {
+    return (ipc_provenance_t){
+        .sender_pid = ctx->process->process_id,
+        .sender_process_object_id = ctx->process->object_id,
+        .sender_cspace_id = table->cspace_id,
+        .sender_owner_core = table->owner_core,
+        .has_provenance = 1U,
+        .reply_cap_to_send = reply_cap_to_send,
+        .reply_cap_send_rights = reply_cap_send_rights,
+    };
+}
+
 bh_operation_result_t bh_sys_endpoint_send(bh_syscall_ctx_t *ctx) {
     bharat_sys_endpoint_send_args_t args;
     bh_status_t st = bh_copy_from_user(&args, (const void *)ctx->regs.arg[0], sizeof(args));
@@ -184,18 +199,76 @@ bh_operation_result_t bh_sys_endpoint_send(bh_syscall_ctx_t *ctx) {
         return bh_op_result_kstatus(K_ERR_DENIED);
     capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
 
-    ipc_provenance_t prov = {0};
-    prov.sender_pid = ctx->process->process_id;
-    prov.sender_process_object_id = ctx->process->object_id;
-    prov.sender_cspace_id = table->cspace_id;
-    prov.sender_owner_core = table->owner_core;
-    prov.has_provenance = 1U;
-    prov.reply_cap_to_send = args.reply_cap_to_send;
-    prov.reply_cap_send_rights = args.reply_cap_send_rights;
+    const ipc_provenance_t prov =
+        ipc_describe_sender(ctx, table, args.reply_cap_to_send, args.reply_cap_send_rights);
 
     return bh_op_result_kstatus(
         ipc_status_to_kstatus(ipc_endpoint_send_ex(table, args.send_cap, payload,
                           args.payload_len, args.timeout_ticks, args.cap_to_send, args.cap_send_rights, &prov)));
+}
+
+/* Where a message with its envelope goes in the caller's memory */
+typedef struct {
+    uint32_t payload_capacity;
+    uint32_t envelope_capacity;
+    uint64_t payload_ptr;
+    uint64_t len_ptr;
+    uint64_t envelope_ptr;
+} ipc_receive_buffers_t;
+
+static kstatus_t ipc_check_receive(bh_syscall_ctx_t *ctx, uint32_t recv_cap,
+                                   const ipc_receive_buffers_t *out) {
+    if (out->payload_capacity == 0U || out->payload_ptr == 0U || out->len_ptr == 0U ||
+        out->envelope_ptr == 0U || out->envelope_capacity < sizeof(bh_ipc_receive_envelope_v1_t)) {
+        return K_ERR_INVALID_ARG;
+    }
+#if UINTPTR_MAX == UINT32_MAX
+    if ((out->payload_ptr >> 32) != 0 || (out->len_ptr >> 32) != 0 ||
+        (out->envelope_ptr >> 32) != 0) {
+        return K_ERR_INVALID_ARG;
+    }
+#endif
+    bh_endpoint_object_t ep;
+    kstatus_t kst = bh_syscall_cap_lookup_endpoint(ctx, recv_cap, CAP_RIGHT_ENDPOINT_RECEIVE, &ep);
+    if (kst != K_OK) return kst;
+
+    bh_status_t st = bh_user_range_validate((void *)(uintptr_t)out->payload_ptr,
+                                            out->payload_capacity, BH_USER_ACCESS_WRITE);
+    if (st == BH_OK)
+        st = bh_user_range_validate((void *)(uintptr_t)out->len_ptr, sizeof(uint32_t),
+                                    BH_USER_ACCESS_WRITE);
+    if (st == BH_OK)
+        st = bh_user_range_validate((void *)(uintptr_t)out->envelope_ptr,
+                                    sizeof(bh_ipc_receive_envelope_v1_t), BH_USER_ACCESS_WRITE);
+    return bh_status_to_kstatus(st);
+}
+
+/* Call after ipc_check_receive(). payload is room for BHARAT_IPC_ENDPOINT_PAYLOAD_MAX bytes. */
+static kstatus_t ipc_receive_to_user(capability_table_t *table, uint32_t recv_cap,
+                                     uint64_t timeout_ticks, uint8_t *payload,
+                                     const ipc_receive_buffers_t *out) {
+    uint32_t capacity = out->payload_capacity < BHARAT_IPC_ENDPOINT_PAYLOAD_MAX
+                            ? out->payload_capacity : BHARAT_IPC_ENDPOINT_PAYLOAD_MAX;
+    uint32_t len_received = 0;
+    bh_ipc_receive_envelope_v1_t envelope = {0};
+
+    kstatus_t res = ipc_status_to_kstatus(ipc_endpoint_receive_envelope(
+        table, recv_cap, payload, capacity, &len_received, timeout_ticks, &envelope));
+    if (res != K_OK) return res;
+
+    bh_status_t st = bh_copy_to_user((void *)(uintptr_t)out->payload_ptr, payload, len_received);
+    if (st == BH_OK)
+        st = bh_copy_to_user((void *)(uintptr_t)out->len_ptr, &len_received, sizeof(len_received));
+    if (st == BH_OK)
+        st = bh_copy_to_user((void *)(uintptr_t)out->envelope_ptr, &envelope, sizeof(envelope));
+    if (st == BH_OK) return K_OK;
+
+    /* Rollback any capability installed into the caller's CSpace */
+    if (envelope.reply_send_cap != 0U && cap_table_revoke(table, envelope.reply_send_cap) != 0)
+        return K_ERR_BAD_STATE;
+    if (envelope.authority_cap != 0U && cap_table_revoke(table, envelope.authority_cap) != 0)
+        return K_ERR_BAD_STATE;
+    return bh_status_to_kstatus(st);
 }
 
 bh_operation_result_t bh_sys_endpoint_receive(bh_syscall_ctx_t *ctx) {
@@ -261,71 +334,93 @@ legacy_copy_failed:
         if (args.flags != 0U || args.reserved0 != 0U) {
             return bh_op_result_kstatus(K_ERR_INVALID_ARG);
         }
-        if (args.out_payload_capacity == 0U || args.out_payload_ptr == 0U ||
-            args.out_len_ptr == 0U || args.out_envelope_ptr == 0U) {
-            return bh_op_result_kstatus(K_ERR_INVALID_ARG);
-        }
-        if (args.out_envelope_capacity < sizeof(bh_ipc_receive_envelope_v1_t)) {
-            return bh_op_result_kstatus(K_ERR_INVALID_ARG);
-        }
-
-#if UINTPTR_MAX == UINT32_MAX
-        if ((args.out_payload_ptr >> 32) != 0 ||
-            (args.out_len_ptr >> 32) != 0 ||
-            (args.out_envelope_ptr >> 32) != 0) {
-            return bh_op_result_kstatus(K_ERR_INVALID_ARG);
-        }
-#endif
-
-        bh_endpoint_object_t ep;
-        kstatus_t kst = bh_syscall_cap_lookup_endpoint(ctx, args.recv_cap, CAP_RIGHT_ENDPOINT_RECEIVE, &ep);
+        const ipc_receive_buffers_t out = {
+            .payload_capacity = args.out_payload_capacity,
+            .envelope_capacity = args.out_envelope_capacity,
+            .payload_ptr = args.out_payload_ptr,
+            .len_ptr = args.out_len_ptr,
+            .envelope_ptr = args.out_envelope_ptr};
+        kstatus_t kst = ipc_check_receive(ctx, args.recv_cap, &out);
         if (kst != K_OK) return bh_op_result_kstatus(kst);
 
-        st = bh_user_range_validate((void *)(uintptr_t)args.out_payload_ptr, args.out_payload_capacity, BH_USER_ACCESS_WRITE);
-        if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
-        st = bh_user_range_validate((void *)(uintptr_t)args.out_len_ptr, sizeof(uint32_t), BH_USER_ACCESS_WRITE);
-        if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
-        st = bh_user_range_validate((void *)(uintptr_t)args.out_envelope_ptr, sizeof(bh_ipc_receive_envelope_v1_t), BH_USER_ACCESS_WRITE);
-        if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
-
-        if (!ctx->process || !ctx->process->security_sandbox_ctx)
-            return bh_op_result_kstatus(K_ERR_DENIED);
-        capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
-
         uint8_t payload[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX];
-        uint32_t capacity = args.out_payload_capacity < sizeof(payload) ? args.out_payload_capacity : sizeof(payload);
-        uint32_t len_received = 0;
-        bh_ipc_receive_envelope_v1_t envelope = {0};
-
-        kstatus_t res = ipc_status_to_kstatus(ipc_endpoint_receive_envelope(table, args.recv_cap, payload,
-                                 capacity, &len_received, args.timeout_ticks, &envelope));
-
-        if (res == K_OK) {
-            st = bh_copy_to_user((void *)(uintptr_t)args.out_payload_ptr, payload, len_received);
-            if (st != BH_OK) goto v1_copy_failed;
-            st = bh_copy_to_user((void *)(uintptr_t)args.out_len_ptr, &len_received, sizeof(len_received));
-            if (st != BH_OK) goto v1_copy_failed;
-            st = bh_copy_to_user((void *)(uintptr_t)args.out_envelope_ptr, &envelope, sizeof(envelope));
-            if (st != BH_OK) goto v1_copy_failed;
-        }
-        return bh_op_result_kstatus(res);
-
-v1_copy_failed:
-        /* Rollback any capability installed into the caller's CSpace */
-        if (envelope.reply_send_cap != 0U) {
-            if (cap_table_revoke(table, envelope.reply_send_cap) != 0) {
-                return bh_op_result_kstatus(K_ERR_BAD_STATE);
-            }
-        }
-        if (envelope.authority_cap != 0U) {
-            if (cap_table_revoke(table, envelope.authority_cap) != 0) {
-                return bh_op_result_kstatus(K_ERR_BAD_STATE);
-            }
-        }
-        return bh_op_result_kstatus(bh_status_to_kstatus(st));
+        capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
+        return bh_op_result_kstatus(
+            ipc_receive_to_user(table, args.recv_cap, args.timeout_ticks, payload, &out));
     } else {
         return bh_op_result_kstatus(K_ERR_INVALID_ARG);
     }
+}
+
+static kstatus_t ipc_check_call(bh_syscall_ctx_t *ctx, const bharat_sys_endpoint_call_args_t *args,
+                                const ipc_receive_buffers_t *out) {
+    if (args->version != BH_ENDPOINT_CALL_VERSION_V1 || args->struct_size != sizeof(*args) ||
+        (args->flags & ~BH_ENDPOINT_CALL_F_ANSWER) != 0U || args->payload_len == 0U ||
+        args->payload_len > BHARAT_IPC_ENDPOINT_PAYLOAD_MAX) {
+        return K_ERR_INVALID_ARG;
+    }
+#if UINTPTR_MAX == UINT32_MAX
+    if ((args->payload_ptr >> 32) != 0 || (args->out_sent_ptr >> 32) != 0) {
+        return K_ERR_INVALID_ARG;
+    }
+#endif
+    kstatus_t kst = ipc_check_receive(ctx, args->recv_cap, out);
+    if (kst == K_OK && args->out_sent_ptr != 0U) {
+        kst = bh_status_to_kstatus(bh_user_range_validate(
+            (void *)(uintptr_t)args->out_sent_ptr, sizeof(uint32_t), BH_USER_ACCESS_WRITE));
+    }
+    return kst;
+}
+
+/* False if the capability may still take its slot. A client that is gone has taken the
+ * right to answer with it, and what is no such right is left alone. */
+static bool ipc_give_up_answer(capability_table_t *table, uint32_t send_cap, bool sent) {
+    if (cap_go_home(table) != K_OK) return false;
+    if (!sent && cap_table_lookup(table, send_cap, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_SEND,
+                                  NULL) != 0) {
+        return true;
+    }
+    const int revoked = cap_table_revoke(table, send_cap);
+    return revoked == 0 || revoked == CAP_REVOKE_NO_ENTRY;
+}
+
+bh_operation_result_t bh_sys_endpoint_call(bh_syscall_ctx_t *ctx) {
+    bharat_sys_endpoint_call_args_t args;
+    bh_status_t st = bh_copy_from_user(&args, (const void *)ctx->regs.arg[0], sizeof(args));
+    if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
+
+    const ipc_receive_buffers_t out = {
+        .payload_capacity = args.out_payload_capacity,
+        .envelope_capacity = args.out_envelope_capacity,
+        .payload_ptr = args.out_payload_ptr,
+        .len_ptr = args.out_len_ptr,
+        .envelope_ptr = args.out_envelope_ptr};
+    kstatus_t kst = ipc_check_call(ctx, &args, &out);
+    if (kst != K_OK) return bh_op_result_kstatus(kst);
+
+    uint8_t payload[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX];
+    st = bh_copy_from_user(payload, (const void *)(uintptr_t)args.payload_ptr, args.payload_len);
+    if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
+
+    /* Looks up send_cap itself, on this CPU */
+    capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
+    const ipc_provenance_t prov =
+        ipc_describe_sender(ctx, table, args.reply_cap_to_send, args.reply_cap_send_rights);
+    kst = ipc_status_to_kstatus(ipc_endpoint_send_ex(table, args.send_cap, payload,
+                                                     args.payload_len, args.send_timeout_ticks,
+                                                     args.cap_to_send, args.cap_send_rights, &prov));
+    const uint32_t sent = kst == K_OK ? 1U : 0U;
+
+    if ((args.flags & BH_ENDPOINT_CALL_F_ANSWER) != 0U)
+        kst = ipc_give_up_answer(table, args.send_cap, sent != 0U) ? K_OK : K_ERR_BAD_STATE;
+    if (args.out_sent_ptr != 0U) {
+        st = bh_copy_to_user((void *)(uintptr_t)args.out_sent_ptr, &sent, sizeof(sent));
+        if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
+    }
+    if (kst != K_OK) return bh_op_result_kstatus(kst);
+
+    return bh_op_result_kstatus(
+        ipc_receive_to_user(table, args.recv_cap, args.receive_timeout_ticks, payload, &out));
 }
 
 bh_operation_result_t bh_sys_cap_delegate(bh_syscall_ctx_t *ctx) {
