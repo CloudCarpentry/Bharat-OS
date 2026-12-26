@@ -29,6 +29,7 @@ DEFAULT_TARGET = REPO_ROOT / "delivery/targets/qemu/x86_64_showcase_gui.yaml"
 DISPLAY_MARKER = "[gui] display-ready"
 FRAME_MARKER = "[gui] first-frame-presented"
 HOME_MARKER = "UI_NATIVE: HOME_VISIBLE"
+PROGRAMS_MARKER = "[gui] front panel="
 INPUT_MARKER = "[gui] input-observed"
 SCREEN_MARKER = "[gui] screen="
 ABSOLUTE_MAX = 32767  # the range of QMP for every absolute pointer
@@ -627,7 +628,7 @@ def run_smoke(args: argparse.Namespace) -> None:
             if args.input:
                 pointer = Pointer(qmp, width, height, has_tablet(command))
                 fingers = Fingers(qmp, width, height) if has_touch(command) else None
-                if "WINDOW_VISIBLE" in serial_log.read_text(encoding="utf-8", errors="replace"):
+                if PROGRAMS_MARKER in serial_log.read_text(encoding="utf-8", errors="replace"):
                     use_windows(qmp, pointer, fingers, serial_log, process, deadline)
                     image = capture(qmp, screenshot)
                 type_keys(qmp, ["tab"])
