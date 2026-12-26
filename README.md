@@ -1,7 +1,7 @@
 <p align="center">
   <img
-    src="delivery/assets/branding/banner-dark.png"
-    alt="Bharat-OS Banner"
+    src="delivery/assets/branding/banner.gif"
+    alt="Bharat-OS: the B logo with a processor in it, the words Verified. Sovereign. Open., and the elephant mascot"
     width="100%"
   />
 </p>
@@ -15,10 +15,6 @@
 
 <p align="center">
   <strong>A capability-secure, composable operating platform for software-defined edge systems.</strong>
-</p>
-
-<p align="center">
-  <strong>Verified. Sovereign. Open.</strong>
 </p>
 
 <p align="center">
@@ -525,3 +521,7 @@ To get started quickly, check out the authoritative architectural guides that ex
 Ensure you adhere to architectural boundaries before contributing. For information on how to contribute to the project, please refer to our [Contributing Guide](CONTRIBUTING.md).
 
 This project is licensed under the [MIT License](LICENSE). All brand and visual assets are licensed under [CC BY 4.0](delivery/assets/branding/brand-guide.md#asset-license).
+
+<p align="center">
+  <img src="delivery/assets/branding/mascot/elephant-ready.svg" alt="The Bharat-OS elephant waves with its trunk" width="140" />
+</p>

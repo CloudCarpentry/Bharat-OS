@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="delivery/assets/branding/banner.png" alt="Bharat-OS: the B logo with a processor in it, the words Verified. Sovereign. Open., and the elephant mascot" width="100%" />
+</p>
+
 # Bharat-OS Convergence & Hardening Roadmap
 
 **Repository Baseline**: Commit `3041933a` (October 14, 2026)  

@@ -25,10 +25,16 @@ The SVG files are the source of the logo. Pick the version by the size on screen
 | `logos/bharat-compact.svg` | 40 to 127 px: launcher, dialogs                            |
 | `logos/bharat-small.svg`   | Below 40 px: status bar, icons. Drawn on a 16-pixel grid   |
 | `logos/bharat-mono.svg`    | One-colour displays and print. Drawn on a 16-pixel grid    |
-| `logo-icon.png`            | Earlier picture: favicon, app icons, square embeds         |
-| `banner-dark.png`          | GitHub README header, website, presentations               |
+| `banner.gif`               | Animated header of the README. Plays three times, then stops |
+| `banner.png`               | The same header without animation: other pages, presentations |
+| `social-preview.png`       | Preview when someone shares a link to the repository       |
+| `logo-icon.png`            | Earlier logo, square                                       |
+| `banner-dark.png`          | Earlier banner, square                                     |
 
-The two PNG files are older than the SVG files and still show a wheel on the chip. New artwork
+After a change of the logo, the mascot or the tagline, draw the banners and the preview again with
+`python3 tools/assets/make_banner.py`.
+
+The two earlier PNG files are older than the SVG files and still show a wheel on the chip. New artwork
 does not use the Ashoka Chakra: Indian law restricts its use in trade and on brands.
 
 ### Mascot
@@ -127,8 +133,8 @@ Architecture diagrams should use the following semantic palette to ensure consis
 
 1. Do **not** stretch or distort the logo.
 2. Maintain a clear-space margin of at least **1× the chip icon width** around the logo.
-3. On light backgrounds, use the icon variant (`logo-icon.png`).
-4. On dark backgrounds, use the banner variant (`banner-dark.png`).
+3. On light backgrounds, use the SVG files as they are.
+4. On dark backgrounds, use a banner, or an SVG with the chip in `#D7DEE8`. The normal chip colour is too dark there.
 5. All brand assets are released under **CC BY 4.0** — attribution required: _"Bharat-OS by Divyang Panchasara"_.
 
 ---

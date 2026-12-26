@@ -12,6 +12,10 @@ see_also:
   - adr/README.md
   - testing/run-matrix.md
 ---
+<p align="center">
+  <img src="../delivery/assets/branding/banner.png" alt="Bharat-OS: the B logo with a processor in it, the words Verified. Sovereign. Open., and the elephant mascot" width="100%" />
+</p>
+
 # Bharat-OS Documentation
 
 This directory is the canonical documentation hub for Bharat-OS.
