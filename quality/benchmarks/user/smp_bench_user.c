@@ -1,6 +1,7 @@
 #include <bharat/namesvc/client.h>
 #include <bharat/runtime/runtime.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
+#include <bharat/uapi/bootstrap/vm_test_client.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <bharat/uapi/syscall_args.h>
@@ -113,10 +114,62 @@ static bool compute_on(uint32_t cpu) {
     return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0) == 0;
 }
 
-int32_t run_benchmark(void);
+/* What the other programs do meanwhile is in g_load_cases in init_vm_check.c. */
+static const struct {
+    const char *name;
+    bench_step_t step;
+    uint32_t batch;
+    bool away;
+} g_under_load[] = {
+    {"load.ipc_round_trip.clients_1", ask, 20U, false},
+    {"load.ipc_round_trip.clients_2", ask, 20U, false},
+    {"load.ipc_round_trip.clients_3", ask, 20U, false},
+    {"load.ipc_round_trip.clients_4", ask, 20U, false},
+    {"load.ipc_round_trip.service_cpu_computes", ask, 5U, false},
+    {"load.ipc_round_trip.own_cpu_computes", ask, 5U, false},
+    {"load.capability_call_away.quiet", use_capability, 20U, true},
+    {"load.capability_call_away.home_cpu_computes", use_capability, 5U, true},
+    {"load.capability_call_away.own_cpu_computes", use_capability, 5U, true},
+};
+
+/* None of the programs has its home there except the one that shall disturb */
+#define AWAY_CPU 2U
+
+static int32_t run_under_load(uint32_t number) {
+    const uint32_t home = bharat_runtime_get_startup()->bootstrap.home_core_id;
+    if (number >= sizeof(g_under_load) / sizeof(g_under_load[0])) return 40;
+    if (!compute_on(g_under_load[number].away ? AWAY_CPU : home)) return 41;
+    if (!measure(g_under_load[number].name, home, g_under_load[number].step,
+                 g_under_load[number].batch)) return 42;
+    return bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) == 0 ? 0 : 43;
+}
+
+/* Never returns unless something fails. */
+static int32_t load(bench_step_t step) {
+    if (!compute_on(bharat_runtime_get_startup()->bootstrap.home_core_id) || !step()) return 44;
+    if (bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) != 0) return 45;
+    while (step()) {}
+    return 46;
+}
+
+static int32_t run_quiet(void);
+int32_t run_benchmark(uint32_t mode);
 
 /* Returns 0, or the step that failed. */
-int32_t run_benchmark(void) {
+int32_t run_benchmark(uint32_t mode) {
+    switch (mode) {
+    case BH_VM_TEST_CLIENT_BENCHMARK:
+        return run_quiet();
+    case BH_VM_TEST_CLIENT_LOAD_ASK:
+        return load(ask);
+    case BH_VM_TEST_CLIENT_LOAD_COMPUTE:
+        return load(compute);
+    default:
+        return run_under_load(mode - BH_VM_TEST_CLIENT_UNDER_LOAD);
+    }
+}
+
+static int32_t run_quiet(void) {
     const bharat_user_startup_t *startup = bharat_runtime_get_startup();
     const uint32_t online = (uint32_t)startup->bootstrap.online_core_mask;
     const uint32_t home = startup->bootstrap.home_core_id;

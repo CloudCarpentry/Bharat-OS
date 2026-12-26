@@ -192,27 +192,34 @@ static uint32_t nth_cpu(uint64_t online, uint32_t n) {
     return 0U;
 }
 
-/* One program that lends its space and is ended, or ends itself, meanwhile */
-static const char *end_one_program(uint32_t namesvc_cap, uint32_t mode, uint32_t cpu,
-                                   uint32_t delay, uint64_t *last_id) {
-    bh_bootstrap_launch_result_t program = {0};
+/* Launches a program and waits until it reports READY */
+static const char *start_program(uint32_t namesvc_cap, uint32_t mode, uint32_t cpu,
+                                 uint64_t *last_id, bh_bootstrap_launch_result_t *program) {
     bh_bootstrap_service_event_t event = {0};
-    bh_process_image_result_t info = {0};
     uint32_t tick = 0;
 
     EXPECT("END_LAUNCH", bharat_bootstrap_launch(BH_VM_TEST_CLIENT_MODULE, mode, namesvc_cap, 0U,
-                                                 BH_BOOTSTRAP_ON_CPU(cpu), &program) == 0);
-    EXPECT("END_ID_REUSED", program.process_id != *last_id);
-    *last_id = program.process_id;
-    const uint32_t limit = mode == BH_VM_TEST_CLIENT_BENCHMARK ? 12U * END_TICKS : END_TICKS;
-    while (bharat_bootstrap_poll(program.event_receive_cap, &event) != 0) {
+                                                 BH_BOOTSTRAP_ON_CPU(cpu), program) == 0);
+    EXPECT("END_ID_REUSED", program->process_id != *last_id);
+    *last_id = program->process_id;
+    const uint32_t limit = mode >= BH_VM_TEST_CLIENT_BENCHMARK ? 12U * END_TICKS : END_TICKS;
+    while (bharat_bootstrap_poll(program->event_receive_cap, &event) != 0) {
         EXPECT("END_NO_REPORT", ++tick < limit);
         sleep_ticks(1U);
     }
     EXPECT("END_REPORT", event.type == BH_BOOTSTRAP_EVENT_READY);
+    return NULL;
+}
+
+/* Ends a program that reported READY, or waits until it ended itself */
+static const char *end_program(const bh_bootstrap_launch_result_t *program, uint32_t mode,
+                               uint32_t delay) {
+    bh_bootstrap_service_event_t event = {0};
+    bh_process_image_result_t info = {0};
+    uint32_t tick = 0;
 
     if (mode == BH_VM_TEST_CLIENT_EXIT || mode == BH_VM_TEST_CLIENT_CRASH) {
-        while (invoke_process(program.process_cap, BH_PROCESS_OP_QUERY, 0U, &info) == 0) {
+        while (invoke_process(program->process_cap, BH_PROCESS_OP_QUERY, 0U, &info) == 0) {
             EXPECT("END_BY_ITSELF", ++tick < END_TICKS);
             sleep_ticks(1U);
         }
@@ -220,33 +227,79 @@ static const char *end_one_program(uint32_t namesvc_cap, uint32_t mode, uint32_t
         sleep_ticks(delay);
     }
     /* A report after READY says what went wrong */
-    EXPECT("END_FAILED_STEP", bharat_bootstrap_poll(program.event_receive_cap, &event) != 0);
+    EXPECT("END_FAILED_STEP", bharat_bootstrap_poll(program->event_receive_cap, &event) != 0);
 
-    EXPECT("END_CLOSE", ipc_endpoint_close(program.service_send_cap) == 0);
-    while (invoke_process(program.process_cap, BH_PROCESS_OP_TERMINATE, 0U, NULL) != 0) {
+    EXPECT("END_CLOSE", ipc_endpoint_close(program->service_send_cap) == 0);
+    while (invoke_process(program->process_cap, BH_PROCESS_OP_TERMINATE, 0U, NULL) != 0) {
         EXPECT("END_TERMINATE", ++tick < END_TICKS);
         sleep_ticks(1U);
     }
-    while (invoke_process(program.process_cap, BH_PROCESS_OP_REAP, 0U, NULL) != 0) {
+    while (invoke_process(program->process_cap, BH_PROCESS_OP_REAP, 0U, NULL) != 0) {
         EXPECT("END_REAP", ++tick < END_TICKS);
         sleep_ticks(1U);
     }
-    EXPECT("END_STALE", invoke_process(program.process_cap, BH_PROCESS_OP_QUERY, 0U, &info) != 0 &&
-                            invoke_process(program.process_cap, BH_ENDPOINT_OP_PROBE, 0U, NULL) != 0);
-    EXPECT("END_EVENT_CLOSE", ipc_endpoint_close(program.event_receive_cap) == 0);
+    EXPECT("END_STALE", invoke_process(program->process_cap, BH_PROCESS_OP_QUERY, 0U, &info) != 0 &&
+                            invoke_process(program->process_cap, BH_ENDPOINT_OP_PROBE, 0U, NULL) != 0);
+    EXPECT("END_EVENT_CLOSE", ipc_endpoint_close(program->event_receive_cap) == 0);
     return NULL;
 }
 
+/* One program that lends its space and is ended, or ends itself, meanwhile */
+static const char *end_one_program(uint32_t namesvc_cap, uint32_t mode, uint32_t cpu,
+                                   uint32_t delay, uint64_t *last_id) {
+    bh_bootstrap_launch_result_t program = {0};
+    const char *failed = start_program(namesvc_cap, mode, cpu, last_id, &program);
+    return failed ? failed : end_program(&program, mode, delay);
+}
+
 #if defined(BHARAT_SMP_BENCHMARK)
+/* The program that measures has its home on CPU 1, and namesvc on CPU 0 */
+static const struct {
+    uint32_t load; /* what the other programs do */
+    uint32_t cpus; /* one of them on each of these CPUs */
+} g_load_cases[] = {
+    /* in the order of g_under_load in smp_bench_user.c */
+    {BH_VM_TEST_CLIENT_LOAD_ASK, 0x0U},     {BH_VM_TEST_CLIENT_LOAD_ASK, 0x4U},
+    {BH_VM_TEST_CLIENT_LOAD_ASK, 0xCU},     {BH_VM_TEST_CLIENT_LOAD_ASK, 0xDU},
+    {BH_VM_TEST_CLIENT_LOAD_COMPUTE, 0x1U}, {BH_VM_TEST_CLIENT_LOAD_COMPUTE, 0x2U},
+    {BH_VM_TEST_CLIENT_LOAD_COMPUTE, 0x0U}, {BH_VM_TEST_CLIENT_LOAD_COMPUTE, 0x2U},
+    {BH_VM_TEST_CLIENT_LOAD_COMPUTE, 0x4U},
+};
+#define LOAD_CPUS 4U
+
+static const char *measure_under_load(uint32_t namesvc_cap, uint32_t number, uint64_t *last_id) {
+    bh_bootstrap_launch_result_t programs[LOAD_CPUS] = {0};
+    const uint32_t load = g_load_cases[number].load;
+    const uint32_t cpus = g_load_cases[number].cpus;
+    const char *failed = NULL;
+
+    for (uint32_t cpu = 0; cpu < LOAD_CPUS && !failed; ++cpu) {
+        if ((cpus & (1U << cpu)) != 0U)
+            failed = start_program(namesvc_cap, load, cpu, last_id, &programs[cpu]);
+    }
+    if (!failed)
+        failed = end_one_program(namesvc_cap, BH_VM_TEST_CLIENT_UNDER_LOAD + number, 1U, 0U,
+                                 last_id);
+    for (uint32_t cpu = 0; cpu < LOAD_CPUS && !failed; ++cpu) {
+        if ((cpus & (1U << cpu)) != 0U) failed = end_program(&programs[cpu], load, 0U);
+    }
+    return failed;
+}
+
 void init_run_benchmark(uint32_t namesvc_cap) {
     const bharat_user_startup_t *startup = bharat_runtime_get_startup();
     const uint64_t online = startup ? startup->bootstrap.online_core_mask : 1U;
+    const char *failed = NULL;
     uint64_t last_id = 0;
     /* namesvc has its home on the first CPU */
-    for (uint32_t cpu = 0; cpu < 2U && ((online >> cpu) & 1U) != 0U; ++cpu) {
-        report(end_one_program(namesvc_cap, BH_VM_TEST_CLIENT_BENCHMARK, cpu, 0U, &last_id),
-               "USER_INIT: BENCHMARK_OK\n");
+    for (uint32_t cpu = 0; cpu < 2U && ((online >> cpu) & 1U) != 0U && !failed; ++cpu) {
+        failed = end_one_program(namesvc_cap, BH_VM_TEST_CLIENT_BENCHMARK, cpu, 0U, &last_id);
     }
+    if ((online & 0xFU) == 0xFU) {
+        for (uint32_t i = 0; i < sizeof(g_load_cases) / sizeof(g_load_cases[0]) && !failed; ++i)
+            failed = measure_under_load(namesvc_cap, i, &last_id);
+    }
+    report(failed, "USER_INIT: BENCHMARK_OK\n");
 }
 #endif
 

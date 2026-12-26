@@ -2,7 +2,7 @@
 title: SMP Performance Baseline
 status: Active
 owner: Kernel Working Group
-last_updated: 2026-12-25
+last_updated: 2026-12-26
 tags:
   - docs
   - architecture
@@ -19,14 +19,14 @@ What kernel operations cost on one CPU and between CPUs, and what follows from t
 
 They come from QEMU 8.2 translating instructions on a four-core x86_64 host, without hardware virtualization. They are **not hardware performance**. They say nothing about caches, memory or real interrupt latency, and a RISC-V column cannot be compared with an x86_64 column. What they do show is how much software an operation runs through, and whether it waits for a timer tick. Compare rows within one column only.
 
-Nothing else ran on the system while an operation was measured. Behaviour under load is not measured yet.
+Nothing else ran on the system while an operation was measured, except in "Under Load".
 
 ```bash
 python3 tools/bench/run_smp_bench.py                 # all targets, 1 and 4 CPUs, 3 boots each
 python3 tools/bench/run_smp_bench.py --target riscv64_desktop_smp_bench --cpus 4 --boots 1
 ```
 
-The runner writes every boot's log, `smp_bench.json` and `smp_bench.md` to `build/bench-results`. It refuses a boot that is incomplete, that reports a failure, or in which programs ran during the kernel's measurements.
+The runner writes every boot's log, `smp_bench.json` and `smp_bench.md` to `build/bench-results`. It refuses a boot that is incomplete, that reports a failure, or in which programs ran during the kernel's measurements. The load cases need four CPUs. With one CPU, a kernel case runs alone and the load cases for programs are left out.
 
 ## Results
 
@@ -93,10 +93,57 @@ A system call away from home still costs 160 to 215 times one at home. What is l
 
 The first two now cost the same as at home. The third row did not change in the code. Its difference on ARM64 shows how far two runs can lie apart.
 
+## Under Load
+
+What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured after all changes above. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
+
+| Operation (`kernel.load.*`) | CPUs doing it | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Compute | 1 | 3.0 | 3.6 | 3.5 | 3.6 | 3.0 |
+| | 4 | 3.0 | 3.6 | 3.5 | 3.6 | 3.0 |
+| Allocate and free 64 bytes | 1 | 0.5 | 0.5 | 0.8 | 0.5 | 1.4 |
+| | 2 | 1.2 | 1.4 | 1.1 | 1.3 | 2.2 |
+| | 4 | 2.5 | 3.5 | 3.6 | 4.3 | 6.0 |
+| Allocate and free a page | 1 | 1.1 | 0.9 | 6.7 | 1.0 | 6.8 |
+| | 4 | 1.4 | 1.3 | 6.7 | 1.4 | 7.5 |
+| Yield | 1 | 3.6 | 10.4 | 8.8 | 9.8 | 9.6 |
+| | 4 | 3.8 | 10.1 | 9.0 | 10.2 | 9.9 |
+| Move a thread to the next CPU and back | 1 | 527 | 953 | 882 | 785 | 577 |
+| | 4 | 779 | 1,920 | 1,608 | 1,306 | 972 |
+| Share with the next CPU and revoke | 1 | 302 | 702 | 1,542 | 535 | 441 |
+| | 4 | 309 | 950 | 1,501 | 543 | 472 |
+| Share with CPU 0 and revoke | 1 | 352 | 687 | 1,355 | 588 | 478 |
+| | 3 | 449 | 1,158 | 2,349 | 810 | 822 |
+| Flush a page on all CPUs | 1 | 74 | 12 | 97 | 26 | - |
+| | 4 | 129 | 62 | 93 | 51 | - |
+
+| Operation, program on CPU 1, service on CPU 0 | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| IPC round trip, one client | 940 | 1,669 | 2,604 |
+| Two clients of the same service | 1,244 | 2,423 | 3,271 |
+| Three clients | 1,699 | 3,691 | 4,380 |
+| Four clients | 2,221 | 4,314 | 5,939 |
+| One client, and a program computes on the service's CPU | 12,046 | 14,119 | 14,035 |
+| One client, and a program computes on the client's CPU | 11,010 | 13,212 | 14,430 |
+| Call with a capability, away from home | 618 | 1,205 | 1,070 |
+| The same, and a program computes on the home CPU | 643 | 1,079 | 1,151 |
+| The same, and a program computes on the CPU it is away on | 726 | 1,024 | 1,138 |
+
+**A message waits about 10 ms, one time slice, if a program computes on the same CPU.** Every interrupt from another CPU looks for the next thread (`sched_handle_ipi()`), and that ends the turn of the running one even if no thread became ready. The answers to remote commands arrive as such interrupts. So a service or client that has just been woken loses its CPU to the computing program, which keeps it for its whole slice. A trace of the thread switches shows this on both CPUs. In a trial, the interrupted thread kept its turn unless a thread had become ready. On x86_64 that brought the round trip from 12,214 to 2,692 µs with the service's CPU busy, and from 11,015 to 1,417 µs with the client's CPU busy.
+
+**Small allocations get 4 to 9 times slower with four CPUs.** `kmalloc()` and `kfree()` take one lock for all CPUs (`g_slab_lock`). Nothing changes if the other CPUs only compute, and pages, which have a cache for each CPU, hardly get slower. That the lock is the cause follows from this and from the code. No trial has removed it.
+
+**One service answers clients one after the other.** Four clients wait 2.3 to 2.6 times as long as one, but together get 1.5 to 1.8 times as many answers.
+
+**Moves, shares and revokes do not collapse.** They get up to 2 times slower if every CPU does them. None waits for ticks.
+
+Two results say more about QEMU than about the kernel. A capability lookup costs up to 3 times more on CPUs 1 to 3 than on CPU 0, also when only one CPU looks up, so it is not contention, and the table above leaves it out. The reason is not known. On ARM64 the hardware flushes the TLBs of all CPUs, and the emulated flush took between 1 and 26 µs from boot to boot.
+
+The kernel cases do not run beside a kernel thread that computes without yielding. Kernel threads are not preempted, so such a CPU would answer nobody and count as silent.
+
 ## What Is Expensive, and Why
 
 This section explains the baseline.
-
 
 **A system call away from home costs about a thousand times one at home.** Nearly all of it is waiting, not work. A move takes several steps (ADR-016). The command that starts a step interrupts the other CPU, but the answer does not (`sched_remote_respond_cell()`), so the source finds it at its next tick. A trial that also sent an interrupt with the answer brought a system call away from 3,931 to 1,364 µs on x86_64 and from 4,134 to 1,834 µs on RISC-V 64. That is still about 400 times the cost at home.
 
@@ -106,7 +153,7 @@ This section explains the baseline.
 
 **Sharing, fetching and flushing between CPUs do not wait for ticks.** They cost about 75 to 135 µs.
 
-The trials are not part of the kernel. They ran two boots each, one change at a time, only to test the explanation. They were not reviewed for correctness.
+The trials are not part of the kernel. They ran one or two boots each, one change at a time, only to test the explanation. They were not reviewed for correctness.
 
 ## Which Operations Get Which Path
 
@@ -114,7 +161,9 @@ The trials are not part of the kernel. They ran two boots each, one change at a 
 |---|---|---|
 | Revoke of a capability that never left the CPU | **Local fast path**: walk only the entries below it. | Done |
 | Steps of a thread move | Keep the protocol and send an interrupt with the answer | Done |
-| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 1 |
+| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 3 |
+| Interrupt from another CPU | Let the running thread keep its turn unless a thread became ready. Every wake must still be noticed. | 1 |
+| Small allocations | **Local fast path**: a cache for each CPU, as pages have | 2 |
 | System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU | Done |
 | System calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |
 | Share, fetch and TLB flush between CPUs | Keep owner-directed messages | None |
@@ -128,6 +177,7 @@ About one in four x86_64 boots of the benchmark ended in a kernel panic. The idl
 
 ## Not Measured
 
-- Several programs or CPUs that compete for the same service, table or run queue.
+- More than four CPUs, and more programs than CPUs.
+- Load on the real-time images from programs. Only their kernel operations are measured.
 - Real hardware.
 - System calls and IPC on the real-time images, and anything on ARM32.
