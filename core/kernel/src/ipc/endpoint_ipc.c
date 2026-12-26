@@ -2,6 +2,7 @@
 #include "sched/sched.h"
 #include "kernel_safety.h"
 #include "cap_policy.h"
+#include "mm/mem_account.h"
 #include "spinlock.h"
 #include "bharat_config.h"
 #include "hal/hal.h"
@@ -47,6 +48,7 @@ typedef struct {
     bh_cap_locator_t reply_cap_transfer_source;
 
     ipc_provenance_t provenance;
+    mem_account_t *account; /* of the program that created it */
     spinlock_t lock;
     wait_queue_t senders;
     wait_queue_t receivers;
@@ -154,6 +156,14 @@ static void ipc_endpoint_clear_msg_locked(ipc_endpoint_t *ep) {
     ep->has_msg = 0U;
 }
 
+/* Call with ep->lock held. Any CPU can do this. */
+static void ipc_endpoint_give_back_locked(ipc_endpoint_t *ep) {
+    mem_account_give_object(ep->account, MEM_ACCOUNT_ENDPOINTS);
+    mem_account_put(ep->account);
+    ep->account = NULL;
+    ep->in_use = 0U;
+}
+
 /* Must be called with ep->lock held. Reclaims the slot only after all capability
  * references, in-flight claims, and wait queues are settled. */
 static void ipc_endpoint_try_reclaim_locked(ipc_endpoint_t *ep) {
@@ -176,7 +186,7 @@ static void ipc_endpoint_try_reclaim_locked(ipc_endpoint_t *ep) {
         if (ep->generation == 0U) {
             ep->generation = 1U;
         }
-        ep->in_use = 0U;
+        ipc_endpoint_give_back_locked(ep);
     }
 }
 
@@ -387,7 +397,7 @@ uint32_t ipc_endpoint_active_count_for_core(uint32_t core_id) {
 /* Frees an endpoint that nobody has a capability to. */
 static void ipc_endpoint_abandon(ipc_endpoint_t *ep) {
     spin_lock(&ep->lock);
-    ep->in_use = 0U;
+    if (ep->in_use != 0U) ipc_endpoint_give_back_locked(ep);
     ep->state = IPC_ENDPOINT_STATE_FREE;
     spin_unlock(&ep->lock);
 }
@@ -400,6 +410,9 @@ int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint3
     uint32_t owner_core = hal_cpu_get_id();
     if (owner_core >= MAX_CPUS || table->owner_core != owner_core) {
         return IPC_ERR_PERM;
+    }
+    if (mem_account_take_object(table->account, MEM_ACCOUNT_ENDPOINTS) != K_OK) {
+        return IPC_ERR_QUOTA;
     }
 
     for (uint32_t i = 0U; i < BHARAT_IPC_ENDPOINTS_PER_CORE; ++i) {
@@ -424,6 +437,7 @@ int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint3
         ipc_endpoint_clear_msg_locked(ep);
         sched_wait_queue_init(&ep->senders);
         sched_wait_queue_init(&ep->receivers);
+        ep->account = mem_account_get(table->account);
         ep->in_use = 1U;
         spin_unlock(&ep->lock);
 
@@ -447,6 +461,7 @@ int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint3
         return IPC_OK;
     }
 
+    mem_account_give_object(table->account, MEM_ACCOUNT_ENDPOINTS);
     return IPC_ERR_NO_SPACE;
 }
 

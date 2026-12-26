@@ -66,6 +66,9 @@ void sched_test_reset(void) {
           }
           mem_account_put(processes[i].process.account);
           processes[i].process.account = NULL;
+          mem_account_give_object(processes[i].process.starter, MEM_ACCOUNT_PROCESSES);
+          mem_account_put(processes[i].process.starter);
+          processes[i].process.starter = NULL;
         }
       }
     }

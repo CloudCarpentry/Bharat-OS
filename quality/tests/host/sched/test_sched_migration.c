@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "hal/hal_ipi.h"
+#include "ipc_endpoint.h"
 #include "sched_internal.h"
 
 void sched_handle_ipi(hal_ipi_reason_t reason);
@@ -832,6 +833,50 @@ static void test_process_cleanup_is_retried(void) {
   }
 }
 
+/* The program that starts others pays for them until each is gone for good. */
+static void test_started_processes_are_limited(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  bh_process_t *root = process_create("root");
+  mem_account_t *account = root->account;
+  assert(account->object_limit[MEM_ACCOUNT_PROCESSES] == MEM_ACCOUNT_NO_LIMIT);
+  bh_process_t *child = NULL, *second = NULL, *third = NULL;
+
+  /* A child has a part of each table, and what it starts no more than itself */
+  assert(process_create_for("child", account, &child) == K_OK);
+  assert(child->account->object_limit[MEM_ACCOUNT_PROCESSES] == 8U);
+  assert(child->account->object_limit[MEM_ACCOUNT_ENDPOINTS] ==
+         BHARAT_IPC_ENDPOINTS_PER_CORE / 4U);
+  assert(account->objects[MEM_ACCOUNT_PROCESSES] == 1U);
+  mem_account_t *starter = child->account;
+  starter->object_limit[MEM_ACCOUNT_PROCESSES] = 1U;
+  starter->object_limit[MEM_ACCOUNT_ENDPOINTS] = 2U;
+  starter->limit = 12345U;
+  assert(process_create_for("second", starter, &second) == K_OK);
+  assert(second->account->object_limit[MEM_ACCOUNT_PROCESSES] == 1U);
+  assert(second->account->object_limit[MEM_ACCOUNT_ENDPOINTS] == 2U);
+  assert(second->account->limit == 12345U);
+  assert(process_create_for("third", starter, &third) == K_ERR_QUOTA_EXCEEDED && third == NULL);
+  assert(process_create_for("third", account, &third) == K_OK);
+
+  /* It counts until its slot is free, also if its starter has gone */
+  g_fail_in = 1U;
+  assert(process_destroy(second) == K_OK);
+  assert(starter->objects[MEM_ACCOUNT_PROCESSES] == 1U);
+  assert(process_create_for("again", starter, &second) == K_ERR_QUOTA_EXCEEDED);
+  mem_account_get(starter);
+  assert(process_destroy(child) == K_OK && starter->objects[MEM_ACCOUNT_PROCESSES] == 1U);
+  sched_finish_ended_processes();
+  assert(starter->objects[MEM_ACCOUNT_PROCESSES] == 0U && starter->refs == 1U);
+  mem_account_put(starter);
+  assert(process_destroy(third) == K_OK && account->objects[MEM_ACCOUNT_PROCESSES] == 0U);
+
+  /* The table is full: what is refused does not count */
+  uint32_t started = 0U;
+  while (process_create_for("many", account, &child) == K_OK) ++started;
+  assert(started > 20U && account->objects[MEM_ACCOUNT_PROCESSES] == started);
+}
+
 static void test_affinity_waits_for_a_silent_cpu(void) {
   reset();
   bh_thread_t *t = ready_thread();
@@ -975,6 +1020,7 @@ int main(void) {
   test_target_stops_during_move();
   test_home_stops_during_move();
   test_process_cleanup_is_retried();
+  test_started_processes_are_limited();
   test_affinity_waits_for_a_silent_cpu();
   test_terminate_a_thread_that_was_taken_back();
   test_program_without_a_home();

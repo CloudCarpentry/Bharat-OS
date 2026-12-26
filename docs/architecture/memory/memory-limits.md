@@ -1,5 +1,5 @@
 ---
-title: Memory Limits per Program
+title: Limits per Program
 status: Implemented
 owner: Kernel Working Group
 last_updated: 2026-12-26
@@ -12,9 +12,9 @@ see_also:
   - demand-paging.md
   - ../kernel/capabilities/cspace.md
 ---
-# Memory Limits per Program
+# Limits per Program
 
-Each program has an account (`mem_account_t`) with a limit. What it makes the kernel allocate is charged to that account first. Above the limit the request fails and nothing is allocated, so one program cannot use up the memory of the others. It works the same with an MMU, MMU-Lite and an MPU.
+Each program has an account (`mem_account_t`) with a limit for its memory, and one each for the endpoints and the programs that it creates. What it makes the kernel allocate is charged to that account first. Above the limit the request fails and nothing is allocated, so one program cannot use up the memory of the others. It works the same with an MMU, MMU-Lite and an MPU.
 
 This has run in QEMU only. No real hardware has been used.
 
@@ -28,6 +28,20 @@ The kernel enforces limits, and the programs that start others choose them.
 - `BH_PROCESS_OP_QUERY_MEMORY` tells the limit and the use, also to the program itself.
 
 The children of a program do not share its limit. A program that may start others can use its limit once for each of them, so give that right only to programs that are trusted with it.
+
+## Endpoints and programs
+
+Endpoints and processes come from tables that all programs on a CPU share. The kernel counts each entry for the program that asked for it, and refuses the next one at the limit.
+
+| Object | Counts for | Until |
+| --- | --- | --- |
+| Endpoint | The program that created it | No program has a capability to it any more |
+| Process | The program that started it | It has been reaped, and every CPU has let go of it |
+
+- A new program has the limits of the program that created it, but at most a quarter of the table of one CPU. That is 8 programs, and 4 to 16 endpoints depending on the profile.
+- `BH_PROCESS_OP_SET_OBJECT_LIMITS` and `BH_PROCESS_OP_QUERY_OBJECTS` work like the operations for memory, with the same rules.
+- The first program (`init` or `rt-supervisor`) has no limit, because it starts all the others.
+- **Threads need no limit of their own.** Each program has one. `BH_SYS_THREAD_CREATE` and the Linux calls `clone` and `fork` are refused as unsupported: they used to start a thread that ran the program's code with the rights of the kernel.
 
 ## What is charged
 
@@ -47,6 +61,7 @@ The children of a program do not share its limit. A program that may start other
 
 ## Rules for kernel code
 
+- An object from a table of a fixed size needs `mem_account_take_object()` before the table is searched, and `mem_account_give_object()` when its entry is free again.
 - Memory that a program can ask for needs a charge. Call `mem_account_charge()` before you allocate and `mem_account_uncharge()` after you have freed.
 - Whoever holds a charge also holds a reference (`mem_account_get()`), because the program can be gone by the time the memory is freed.
 - Page tables come from `mm_alloc_pt_page()` or `pt_cache_alloc()`, which count them. `prot_domain_map_region()` and `prot_domain_unmap_region()` do the rest.
@@ -54,12 +69,13 @@ The children of a program do not share its limit. A program that may start other
 
 ## Not done
 
-- Only memory is limited. Tables with a fixed size, such as those for endpoints, threads and processes, are still shared without a limit per program.
+- The limits are for one program, not for a group. A program with the right to start others can have its limit once for each of them.
+- HMEM objects come from a table of 32 per CPU and are not counted.
 - With the default, more than four greedy programs can together use all the RAM. Set lower limits where that matters.
 - Not charged: the extended register state of a thread, the copy of an image while a program is being created, and DMA and HMEM buffers.
 
 ## Evidence
 
-`core/lib/include/memory_limit_check.h` holds both sides of the boot check. `init` (`USER_INIT: MEMORY_LIMIT_OK`) and `rt-supervisor` (`RT_PROGRAMS: MEMORY_LIMIT`) start a program on each CPU in turn that takes shared memory and page tables until it is refused. It must stop at its limit and get memory again after giving some back. Its creator must still get memory meanwhile, and use no more than before once the program has ended.
+`core/lib/include/memory_limit_check.h` holds both sides of the boot check. `init` (`USER_INIT: MEMORY_LIMIT_OK`) and `rt-supervisor` (`RT_PROGRAMS: MEMORY_LIMIT`) start a program on each CPU in turn that takes shared memory and page tables until it is refused. It also creates endpoints and starts programs until it is refused, and asks for a thread. It must stop at each limit and get memory, endpoints and programs again after giving some back. Its creator must still get memory meanwhile, and use no more than before once the program has ended.
 
-Host tests: `test_capability_ownership`, `host_test_vmm_fault`, `host_test_prot_domain_truth`, `host_test_mpu_user_window`, `test_vm_capability`.
+Host tests: `test_capability_ownership`, `host_test_vmm_fault`, `host_test_prot_domain_truth`, `host_test_mpu_user_window`, `test_vm_capability`, `host_test_ipc_transfer_lifetime` (endpoints), `host_test_sched_migration` (processes), `host_test_linux_ecosystem_phase4`.

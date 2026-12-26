@@ -71,7 +71,9 @@ static int32_t run(uint32_t mode) {
             .receive_cap = (uint32_t)boot->service_receive_endpoint,
             .event_cap = (uint32_t)boot->system_control_endpoint};
         if (mode == BH_VM_TEST_CLIENT_SHARE) return bh_share_run_child(&self);
-        return mode == BH_VM_TEST_CLIENT_GREEDY ? bh_limit_run_child(&self)
+        const bh_limit_starts_t starts = {.bootstrap_cap = (uint32_t)boot->bootstrap_cap,
+            .mode = BH_VM_TEST_CLIENT_SHARE, .module = BH_VM_TEST_CLIENT_MODULE};
+        return mode == BH_VM_TEST_CLIENT_GREEDY ? bh_limit_run_child(&self, &starts)
                                                 : bh_private_run_child(&self);
     }
     bh_vm_client_t client;

@@ -73,6 +73,7 @@ typedef enum {
     IPC_ERR_TIMEOUT = -8,
     IPC_ERR_CANCELLED = -9,
     IPC_ERR_REVOKED = -10,
+    IPC_ERR_QUOTA = -11, /* the program has as many endpoints as it may have */
 } ipc_status_t;
 
 typedef struct {
