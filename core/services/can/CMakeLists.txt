@@ -4,6 +4,8 @@ if (BHARAT_AUTOMOTIVE_PROFILE OR BHARAT_ENABLE_CAN)
     add_executable(canmgr_service
         canmgr/main.c
         canmgr/subscriptions.c
+        cangw/gateway.c
+        candiag/diag_service.c
     )
     target_link_libraries(canmgr_service PRIVATE
         bharat_libruntime

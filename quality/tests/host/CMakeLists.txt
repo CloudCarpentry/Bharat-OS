@@ -648,6 +648,30 @@ target_include_directories(host_test_robotics_demo PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include)
 add_test(NAME host_test_robotics_demo COMMAND host_test_robotics_demo)
 
+add_executable(test_vehicle_sensor_time
+    test_vehicle_sensor_time.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/candiag/diag_service.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub/plausibility.c
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub/freshness.c
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub/registry.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/drift.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/quality.c
+)
+target_include_directories(test_vehicle_sensor_time PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/can
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_definitions(test_vehicle_sensor_time PRIVATE BHARAT_CAN_NO_MAIN=1)
+target_compile_options(test_vehicle_sensor_time PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_vehicle_sensor_time COMMAND test_vehicle_sensor_time)
+set_tests_properties(host_test_vehicle_sensor_time PROPERTIES LABELS "can;sensor;time;vehicle")
+
 add_executable(host_test_libmsg_crc
     test_libmsg_crc.c
     ${CMAKE_SOURCE_DIR}/core/lib/msg/crc.c
