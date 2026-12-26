@@ -4,6 +4,7 @@
 #include "capability/cap_access.h"
 #include "sched/sched.h"
 #include "hal/hal.h"
+#include "hal/hal_pt.h"
 #include "syscall/usercopy.h"
 #include "trap/syscall_status.h"
 #include "mm/aspace.h"
@@ -187,6 +188,11 @@ static bool vm_range_is_mapped(const address_space_t *aspace, uintptr_t base, si
     return false;
 }
 
+static uint32_t region_page_flags(const vm_region_t *region) {
+    return (region->region_flags & VM_REGION_FLAG_UNCACHED) != 0U
+               ? region->prot | HAL_PT_FLAG_NOCACHE : region->prot;
+}
+
 /* cap is pinned */
 static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned_slot,
                                       const capability_entry_t *memory,
@@ -219,6 +225,7 @@ static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned
                                          VM_INHERIT_NONE, &region);
     if (reserved != K_OK) return (kstatus_t)reserved;
     if (read_only) region->region_flags |= VM_REGION_FLAG_READ_ONLY;
+    if (cap_memory_is_uncached(memory)) region->region_flags |= VM_REGION_FLAG_UNCACHED;
 
     cap_access_t access = {.end = vm_end_mapped_region, .object = aspace,
                            .address = req->address, .length = req->length};
@@ -226,7 +233,7 @@ static kstatus_t vm_map_pinned_memory(capability_table_t *table, uint32_t pinned
     if (status == K_OK) {
         const bool replaces = vm_range_is_mapped(aspace, base, length);
         status = (kstatus_t)prot_domain_map_region(
-            aspace->prot_domain, base, physical, length, vm_prot);
+            aspace->prot_domain, base, physical, length, region_page_flags(region));
         if (status != K_OK) {
             cap_access_cancel(aspace, req->address, req->length);
         } else if (replaces &&
@@ -271,10 +278,14 @@ kstatus_t vm_protect_mapped_region(address_space_t *aspace, const bh_vm_request_
     if ((region->region_flags & VM_REGION_FLAG_READ_ONLY) != 0U &&
         (req->protection & BH_VM_PROT_WRITE) != 0U) return K_ERR_CAP_DENIED;
     const uint32_t vm_prot = vm_prot_from_uapi(req->protection);
-    int status = prot_domain_protect_region(aspace->prot_domain, region->base,
-                                            region->length, vm_prot);
-    if (status != K_OK) return (kstatus_t)status;
+    const uint32_t before = region->prot;
     region->prot = vm_prot;
+    int status = prot_domain_protect_region(aspace->prot_domain, region->base,
+                                            region->length, region_page_flags(region));
+    if (status != K_OK) {
+        region->prot = before;
+        return (kstatus_t)status;
+    }
     /* A right that was taken away must not live on in a TLB. */
     return tlb_invalidate_all(aspace, region->base, region->length, TLB_INV_RANGE) == 0
                ? K_OK : K_ERR_TIMEOUT;

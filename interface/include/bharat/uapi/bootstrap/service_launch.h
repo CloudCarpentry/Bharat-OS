@@ -66,6 +66,11 @@
 #define BH_PROCESS_OP_WAIT_WORD 31U
 #define BH_PROCESS_OP_WAKE_WORD 32U
 #define BH_PROCESS_OP_SET_THREAD_POINTER 33U
+/* Gives the memory of the boot screen to the caller, once until the next start. arg1 points
+ * to a bh_boot_display_t. After that the kernel does not draw any more. Fails with
+ * BH_ERR_NOT_FOUND if there is no screen. The memory can be mapped and passed on. */
+#define BH_BOOTSTRAP_OP_TAKE_DISPLAY 34U
+#define BH_BOOT_DISPLAY_ABI_VERSION 1U
 #define BH_WAIT_ABI_VERSION 1U
 #define BH_WAIT_FOREVER 0U
 #define BH_THREAD_ABI_VERSION 1U
@@ -126,6 +131,18 @@ typedef struct {
     uint32_t struct_size;
     uint64_t thread_id;
 } bh_thread_result_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t width;      /* pixels */
+    uint32_t height;
+    uint32_t stride;     /* bytes from one row to the next */
+    uint32_t format;     /* BH_DISPLAY_FORMAT_* */
+    uint64_t length;     /* whole pages */
+    uint32_t memory_cap;
+    uint32_t reserved;
+} bh_boot_display_t;
 
 typedef struct {
     uint32_t version;
@@ -195,6 +212,9 @@ _Static_assert(sizeof(bh_bootstrap_module_result_t) == 24, "module result ABI si
 _Static_assert(sizeof(bh_bootstrap_launch_request_t) == 48, "launch ABI size");
 _Static_assert(sizeof(bh_bootstrap_launch_result_t) == 24, "result ABI size");
 _Static_assert(sizeof(bh_bootstrap_service_event_t) == 16, "event ABI size");
+_Static_assert(sizeof(bh_boot_display_t) == 40, "boot display ABI size");
+_Static_assert(offsetof(bh_boot_display_t, length) == 24, "boot display length offset");
+_Static_assert(offsetof(bh_boot_display_t, memory_cap) == 32, "boot display cap offset");
 _Static_assert(sizeof(bh_process_memory_t) == 24, "process memory ABI size");
 _Static_assert(sizeof(bh_process_objects_t) == 32, "process objects ABI size");
 _Static_assert(sizeof(bh_thread_request_t) == 40, "thread request ABI size");

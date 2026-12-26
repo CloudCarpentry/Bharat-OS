@@ -124,7 +124,7 @@ kstatus_t bh_memory_object_derive(capability_table_t *table, const capability_en
     kstatus_t status = K_OK;
     if ((flags & BH_MEMORY_DERIVE_READ_ONLY) != 0U) {
         /* Nobody can use the new capability before this CPU leaves the kernel */
-        status = cap_memory_set_read_only(table, derived.memory_cap);
+        status = cap_memory_set_flags(table, derived.memory_cap, CAP_MEMORY_FLAG_READ_ONLY);
     }
     if (status == K_OK) {
         status = bh_status_to_kstatus(
