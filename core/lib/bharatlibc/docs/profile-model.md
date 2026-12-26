@@ -4,7 +4,16 @@ BharatLibC defines a set of high-level profiles that dictate memory configuratio
 
 ## Available Profiles
 
-1. **nano_mpu**: Optimized for MPU-only architectures. Single address space, fixed region allocator, minimal I/O, no floating-point printf, no thread/process/virtual memory concepts.
-2. **embedded_mmulite**: For lightweight MMU architectures. Restricts virtual memory mapping, provides bounded allocators, and optional single-thread or limited thread execution.
-3. **general_mmu**: Fully-featured MMU runtime. Supports POSIX processes, thread structures, and dynamic allocation.
-4. **host_test**: Adapts BharatLibC for compiling directly against host operating systems using mock backend dispatchers for unit tests and sanitizers.
+A profile is a file in `profiles/`. Two of its features change the library today:
+`dynamic_allocation` (`malloc` takes memory from the kernel) and `float_printf` (`%f`, `%e`
+and `%g`). The other features are declarations of intent.
+
+| Profile | Memory model | `dynamic_allocation` | `float_printf` |
+| --- | --- | --- | --- |
+| `nano_mpu`, `rt_safe` | MPU | off | off |
+| `embedded_mmulite` | MMU-Lite | on | off |
+| `edge_posix` | MMU-Lite | on | on |
+| `hosted_desktop`, `cloud_vm_base` | MMU | on | on |
+| `host_test` | build machine | on | on |
+
+A Bharat-OS build uses `hosted_desktop` with the memory model of the target.

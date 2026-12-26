@@ -1,6 +1,6 @@
 # BharatLibC Architecture
 
-BharatLibC is a next-generation, profile-driven, isolated standard library designed specifically for Bharat-OS userspace and standalone environments.
+BharatLibC is the standard library of native Bharat-OS programs. Its features come from a profile, and it depends on nothing of the system but the public UAPI headers.
 
 ## Core Design Principles
 
@@ -8,6 +8,48 @@ BharatLibC is a next-generation, profile-driven, isolated standard library desig
 2. **Profile-Driven Configuration**: Feature sets, sizes, and behaviors are selected via high-level presets (profiles) rather than arbitrary compiler flags.
 3. **Backend Abstraction**: Platform-specific system calls and environment operations are accessed via a well-defined backend dispatch layer (`bh_bsys_backend_ops_t`).
 4. **No Hidden State**: Avoids lazy global state, unsafe fallbacks, and non-deterministic locks, making it suitable for RT/MPU and safety-critical profiles.
+
+## Parts
+
+| Directory | Contents |
+| --- | --- |
+| `src/core` | Strings, `errno`, `ctype.h`, `assert`, memory operations |
+| `src/stdlib` | Numbers, sorting, `exit` and `atexit` |
+| `src/stdio` | `printf` and the two console streams |
+| `src/heap` | `malloc` and the fixed arena |
+| `src/posix` | `read`, `write`, clock and sleep over the backend |
+| `src/backends/bharat` | The native system calls |
+| `src/backends/host` | The same operations on Linux, for tests only |
+
+## Start and end of a program
+
+`crt0.c` calls `bh_libc_start()` before `main` and `bh_libc_finish()` after it. A program with
+its own `_start` calls `bh_libc_start()` itself before it uses `malloc` or more threads.
+
+The kernel ends a program when its first thread ends. So:
+
+- `exit()` in the first thread runs the functions of `atexit()` and ends the program.
+- `exit()` in another thread runs those functions and ends **only that thread**. There is no
+  system call yet that ends a whole program from another thread.
+- `abort()` ends the whole program from any thread, with a fault. `assert` and `free` with a
+  wrong pointer use it.
+- The parent of a program does not learn the exit status.
+
+## Memory
+
+`malloc` asks the backend for regions and divides them. Freed memory that is next to other free
+memory joins it. `free` ends the program when the pointer did not come from `malloc` or
+was freed before, as far as the block shows it. A size that overflows gives a null pointer and
+`ENOMEM`. A profile with `dynamic_allocation: OFF` has only the fixed arena.
+
+`malloc`, `printf` and `atexit` can be used from several threads. `errno` is one variable for
+the program, because the loader sets up no `_Thread_local` data yet.
+
+## Floating point
+
+`printf` prints the exact decimal value with integer arithmetic. A 32-bit RISC-V kernel without
+an MMU does not enable the floating point unit for programs. There, a program that uses
+`double` ends with an illegal instruction; `printf` without `%f`, `%e` or `%g` works.
 
 ## Memory operation selection
 

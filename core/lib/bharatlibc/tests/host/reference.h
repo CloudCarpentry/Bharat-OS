@@ -20,6 +20,7 @@ int ref_isctype(int which, int c);
 void ref_run_threads(void (*function)(void *, unsigned), void *argument, unsigned count);
 /* Runs the function in another process and returns the exit status, or -1 after a signal.
  * What it writes to stderr is returned as a string. */
+#define REF_FAULT (-1) /* a signal ended it */
 int ref_run_process(void (*function)(void), char *errors, size_t size);
 
 /* Memory at that address of the test itself. False if something is there. */

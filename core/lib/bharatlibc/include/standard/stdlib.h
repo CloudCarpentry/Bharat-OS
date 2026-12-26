@@ -19,8 +19,9 @@ void *realloc(void *pointer, size_t size); /* size 0 is like size 1 */
 void *aligned_alloc(size_t alignment, size_t size);
 void free(void *pointer);
 
-/* The program ends when its first thread ends. In another thread, exit() and abort() run
- * the functions of atexit() and then end only that thread, see docs/architecture.md. */
+/* The program ends when its first thread ends. In another thread, exit() runs the functions
+ * of atexit() and then ends only that thread, see docs/architecture.md. abort() ends the
+ * whole program from any thread. */
 void exit(int status) __attribute__((noreturn));
 void _Exit(int status) __attribute__((noreturn));
 void abort(void) __attribute__((noreturn));

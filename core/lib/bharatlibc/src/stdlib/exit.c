@@ -40,7 +40,9 @@ void exit(int status) {
     _Exit(status);
 }
 
-void abort(void) { _Exit(134); /* as after SIGABRT in a shell */ }
+/* A fault, because it ends the whole program from any thread. The end of one thread could
+ * leave the others waiting for a lock that it held. */
+void abort(void) { __builtin_trap(); }
 
 char *getenv(const char *name) {
     (void)name;

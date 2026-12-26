@@ -134,7 +134,7 @@ int main(void) {
     CHECK(strcmp(errors, "baa") == 0);
     CHECK(ref_run_process(end_at_once, errors, sizeof(errors)) == 8 && errors[0] == '\0');
     CHECK(ref_run_process(too_many, errors, sizeof(errors)) == 9);
-    CHECK(ref_run_process(abort, errors, sizeof(errors)) == 134);
+    CHECK(ref_run_process(abort, errors, sizeof(errors)) == REF_FAULT);
     CHECK(getenv("PATH") == NULL);
     return 0;
 }

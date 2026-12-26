@@ -53,6 +53,10 @@ Instead of writing a libc from scratch, we will implement a two-step adoption pl
 * **Stage 1 (Minimal SDK Bootstrap):** We will use a `newlib` or `picolibc`-style minimal approach to establish the early SDK. This provides very fast embedded bring-up, allowing services and tests to compile cleanly without custom headers.
 * **Stage 2 (Hosted libc model):** We will eventually converge toward a `musl`-compatible hosted libc model for richer POSIX support. Musl is small, clean, and a better embedded fit than glibc, making it easier to adapt to our custom kernel.
 
+**Progress (2026-12-26):** Stage 1 is `core/lib/bharatlibc`, own code of this project, and every
+native program uses it. Linux and Android programs do not: they bring their own C library, see
+[C Libraries of Native, Linux and Android Programs](../architecture/c-library-model.md).
+
 ## Consequences
 
 ### Positive

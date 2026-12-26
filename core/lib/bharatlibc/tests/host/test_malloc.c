@@ -191,7 +191,7 @@ int main(void) {
     CHECK(ref_run_process(only_own_memory, errors, sizeof(errors)) == 0);
     for (unsigned i = 0; i < 4U; ++i) {
         const int status = ref_run_process(mistakes[i].function, errors, sizeof(errors));
-        if (status != 134 || strstr(errors, "freed already") == NULL) {
+        if (status != REF_FAULT || strstr(errors, "freed already") == NULL) {
             fprintf(stderr, "%s: %d %s\n", mistakes[i].name, status, errors);
             return 1;
         }

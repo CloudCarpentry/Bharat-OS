@@ -101,7 +101,7 @@ int ref_run_process(void (*function)(void), char *errors, size_t size) {
     close(ends[0]);
     int status = 0;
     waitpid(child, &status, 0);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : REF_FAULT;
 }
 
 int ref_map(uintptr_t address, size_t length) {
