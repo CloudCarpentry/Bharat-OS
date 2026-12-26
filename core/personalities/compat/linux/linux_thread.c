@@ -194,7 +194,7 @@ long linux_read_time(const bh_syscall_ctx_t *ctx, uintptr_t address, uint64_t *n
     return 0;
 }
 
-static void sleep_until(uint64_t end) {
+void linux_sleep_until(uint64_t end) {
     uint64_t now;
     while ((now = bh_ktime_now()) < end) sched_sleep(sched_ticks_for_ns(end - now));
 }
@@ -204,7 +204,7 @@ static long sleep_for(const bh_syscall_ctx_t *ctx, uintptr_t address, bool absol
     const long failed = linux_read_time(ctx, address, &time);
     if (failed != 0) return failed;
     const uint64_t now = bh_ktime_now();
-    sleep_until(absolute ? time : (time > UINT64_MAX - now ? UINT64_MAX : now + time));
+    linux_sleep_until(absolute ? time : (time > UINT64_MAX - now ? UINT64_MAX : now + time));
     return 0;
 }
 

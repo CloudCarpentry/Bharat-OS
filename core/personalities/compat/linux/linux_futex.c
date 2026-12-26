@@ -27,12 +27,15 @@ static long futex_wait(const bh_syscall_ctx_t *ctx, uint32_t expected, uint32_t 
     uint64_t time = 0U;
     const long failed = linux_read_time(ctx, timeout, &time);
     if (failed != 0) return failed;
-    if (absolute) {
-        if (time_of_day) return -LINUX_ENOSYS; /* the kernel does not know it */
-        const uint64_t now = bh_ktime_now();
-        time = time > now ? time - now : 0U;
-    }
-    return wait_for_ticks(address, expected, bits, time != 0U ? sched_ticks_for_ns(time) : 0U);
+    if (absolute && time_of_day) return -LINUX_ENOSYS; /* the kernel does not know it */
+    const uint64_t now = bh_ktime_now();
+    const uint64_t end = absolute ? time : time > UINT64_MAX - now ? UINT64_MAX : now + time;
+    const uint64_t left = end > now ? end - now : 0U;
+    const long result =
+        wait_for_ticks(address, expected, bits, left != 0U ? sched_ticks_for_ns(left) : 0U);
+    /* Ticks that come late are close together, so the wait can end a little too early */
+    if (result == -LINUX_ETIMEDOUT) linux_sleep_until(end);
+    return result;
 }
 
 /* Wakes some and lets the others wait for another word, so that they do not all wake up only
