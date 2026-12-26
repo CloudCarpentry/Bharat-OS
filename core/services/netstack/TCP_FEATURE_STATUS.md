@@ -21,10 +21,10 @@
   - Explicit bounds checking and overflow protection for payload length.
   - Advancing `tcp_seq` solely upon successful output transmission.
   - Permitted payload transmission in `TCP_STATE_ESTABLISHED` and `TCP_STATE_CLOSE_WAIT`.
+  - Bounded static retransmission pool for SYN, SYN+ACK, payload (`<= 1460` bytes), and FIN segments with exponential backoff (capped at `TCP_MAX_RTO_MS`), configurable retry limit (`tcp_set_retx_config`), timeout close (`tcp_timed_out`), and a controllable monotonic millisecond clock (`tcp_set_clock`, `tcp_timer_tick`, `tcp_timer_poll`).
 - **Missing / Future Milestones:**
-  - Automatic Retransmission (timeouts, backoff, and retry limit).
   - Congestion Control (slow start, congestion avoidance, fast retransmit).
-  - Dynamic send pacing / full flow-control enforcement.
+  - Dynamic RTT estimation (SRTT/RTTVAR) and send-window flow-control enforcement.
 
 ## Reception Behavior (RX)
 - **Supported:**
@@ -35,6 +35,6 @@
   - In-order payload delivery, overlapping retransmission trimming, and duplicate ACKs for out-of-order segments.
   - Full state transitions on incoming `SYN`, `ACK`, `FIN`, and `RST`.
   - `RST` responses for unbound/closed ports and unacceptable ACKs (without replying to incoming `RST`).
+  - `TIME_WAIT` expiry timer driven by the controllable monotonic clock (refreshed on duplicate `FIN`).
 - **Missing / Future Milestones:**
   - Out-of-order segment reassembly buffer.
-  - 2MSL `TIME_WAIT` expiry timer.

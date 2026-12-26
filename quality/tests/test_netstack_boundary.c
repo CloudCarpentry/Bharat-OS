@@ -33,6 +33,8 @@ int ethernet_tx(netbuf_t *nb, const uint8_t *dest_mac, uint16_t protocol) { retu
 int arp_resolve(uint32_t ip, uint8_t *mac_out) { return -1; }
 int loopback_tx(netbuf_t *nb) { return 0; }
 int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) { return -1; }
+void tcp_retx_reset_all(void) {}
+void tcp_retx_clear_socket(int id) { (void)id; }
 #endif
 
 // 1. IPv4 total length smaller than IPv4 header length

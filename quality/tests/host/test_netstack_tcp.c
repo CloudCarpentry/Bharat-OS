@@ -656,6 +656,264 @@ static void test_tcp_loopback_direct_handshake(void) {
     printf("PASS: test_tcp_loopback_direct_handshake\n");
 }
 
+static uint64_t g_fake_now_ms = 0;
+
+static uint64_t fake_clock_now(void *ctx) {
+    return *(const uint64_t *)ctx;
+}
+
+static void test_setup_with_clock(uint64_t start_ms) {
+    g_fake_now_ms = start_ms;
+    tcp_set_clock(fake_clock_now, &g_fake_now_ms);
+    test_setup();
+}
+
+static void test_tcp_retx_syn_recovery(void) {
+    test_setup_with_clock(0);
+    uint32_t lo = IPV4_ADDR(127, 0, 0, 1);
+
+    int srv = socket_create();
+    int cli = socket_create();
+    assert(socket_bind(srv, lo, 8080) == 0);
+    assert(socket_bind(cli, lo, 41000) == 0);
+    assert(tcp_listen(srv) == 0);
+
+    assert(tcp_connect(cli, lo, 8080) == 0);
+    assert(tcp_get_state(cli) == TCP_STATE_SYN_SENT);
+    assert(tcp_retx_queue_count(cli) == 1);
+
+    /* Drop initial SYN */
+    cap_pop();
+    assert(g_q.count == 0);
+
+    /* Before deadline: no retransmission */
+    g_fake_now_ms = TCP_INITIAL_RTO_MS - 1u;
+    assert(tcp_timer_tick() == 0);
+    assert(g_q.count == 0);
+    assert(socket_get(cli)->tcp_retx_count == 0);
+
+    /* At deadline: SYN retransmitted once */
+    g_fake_now_ms = TCP_INITIAL_RTO_MS;
+    assert(tcp_timer_tick() == 1);
+    assert(g_q.count == 1);
+    assert(socket_get(cli)->tcp_retx_count == 1);
+
+    /* Complete handshake with retransmitted SYN */
+    assert(cap_deliver_one() == 0); /* SYN -> srv */
+    assert(tcp_get_state(srv) == TCP_STATE_SYN_RECEIVED);
+    assert(tcp_retx_queue_count(srv) == 1);
+    assert(cap_deliver_one() == 0); /* SYN|ACK -> cli */
+    assert(tcp_get_state(cli) == TCP_STATE_ESTABLISHED);
+    assert(tcp_retx_queue_count(cli) == 0);
+    assert(cap_deliver_one() == 0); /* ACK -> srv */
+    assert(tcp_get_state(srv) == TCP_STATE_ESTABLISHED);
+    assert(tcp_retx_queue_count(srv) == 0);
+
+    printf("PASS: test_tcp_retx_syn_recovery\n");
+}
+
+static void test_tcp_retx_backoff_and_retry_limit(void) {
+    test_setup_with_clock(1000);
+    uint32_t lo = IPV4_ADDR(127, 0, 0, 1);
+
+    int cli = socket_create();
+    assert(socket_bind(cli, lo, 41001) == 0);
+    assert(tcp_set_retx_config(cli, 200u, 3u) == 0);
+    assert(tcp_connect(cli, lo, 8080) == 0);
+    cap_pop(); /* drop SYN */
+
+    /* Retry 1 at 1000 + 200 = 1200 (next RTO 400 -> 1600) */
+    g_fake_now_ms = 1199;
+    assert(tcp_timer_tick() == 0);
+    g_fake_now_ms = 1200;
+    assert(tcp_timer_tick() == 1);
+    assert(socket_get(cli)->tcp_retx_count == 1);
+    cap_pop();
+
+    /* Retry 2 at 1200 + 400 = 1600 (next RTO 800 -> 2400) */
+    g_fake_now_ms = 1599;
+    assert(tcp_timer_tick() == 0);
+    g_fake_now_ms = 1600;
+    assert(tcp_timer_tick() == 1);
+    assert(socket_get(cli)->tcp_retx_count == 2);
+    cap_pop();
+
+    /* Retry 3 at 1600 + 800 = 2400 (next RTO 1600 -> 4000) */
+    g_fake_now_ms = 2399;
+    assert(tcp_timer_tick() == 0);
+    g_fake_now_ms = 2400;
+    assert(tcp_timer_tick() == 1);
+    assert(socket_get(cli)->tcp_retx_count == 3);
+    cap_pop();
+
+    /* Still waiting before exhaustion deadline */
+    g_fake_now_ms = 3999;
+    assert(tcp_timer_tick() == 0);
+    assert(tcp_get_state(cli) == TCP_STATE_SYN_SENT);
+    assert(socket_get(cli)->tcp_timed_out == 0);
+
+    /* At 4000: retry limit exhausted -> CLOSED with tcp_timed_out set */
+    g_fake_now_ms = 4000;
+    assert(tcp_timer_tick() == 1);
+    assert(tcp_get_state(cli) == TCP_STATE_CLOSED);
+    assert(socket_get(cli)->tcp_timed_out == 1);
+    assert(tcp_retx_queue_count(cli) == 0);
+    assert(g_q.count == 0);
+
+    printf("PASS: test_tcp_retx_backoff_and_retry_limit\n");
+}
+
+static void test_tcp_retx_rto_cap(void) {
+    test_setup_with_clock(0);
+    uint32_t lo = IPV4_ADDR(127, 0, 0, 1);
+
+    int cli = socket_create();
+    assert(socket_bind(cli, lo, 41002) == 0);
+    assert(tcp_set_retx_config(cli, 2500u, 3u) == 0);
+    assert(tcp_connect(cli, lo, 8080) == 0);
+    cap_pop();
+
+    /* Retry 1 at 2500 -> RTO doubles to 5000, capped at TCP_MAX_RTO_MS (4000) -> 6500 */
+    g_fake_now_ms = 2500;
+    assert(tcp_timer_tick() == 1);
+    cap_pop();
+
+    g_fake_now_ms = 6499;
+    assert(tcp_timer_tick() == 0);
+    g_fake_now_ms = 6500;
+    assert(tcp_timer_tick() == 1);
+    assert(socket_get(cli)->tcp_retx_count == 2);
+
+    printf("PASS: test_tcp_retx_rto_cap\n");
+}
+
+static void test_tcp_retx_data_and_cumulative_ack(void) {
+    test_setup_with_clock(0);
+    uint32_t lo = IPV4_ADDR(127, 0, 0, 1);
+    int client, server;
+    establish_pair(&client, &server);
+
+    const uint8_t p1[] = "first";
+    const uint8_t p2[] = "second";
+    assert(tcp_tx(client, lo, 8080, p1, 5) == 0);
+    assert(tcp_tx(client, lo, 8080, p2, 6) == 0);
+    assert(tcp_retx_queue_count(client) == 2);
+
+    /* Drop p1; deliver p2 (out-of-order -> dup ACK) */
+    cap_pop();
+    rx_reset();
+    assert(cap_deliver_one() == 0);
+    assert(g_rx_calls == 0);
+    assert(cap_deliver_one() == 0); /* dup ACK does not clear retx queue */
+    assert(tcp_retx_queue_count(client) == 2);
+
+    /* Retransmit both unacked segments at RTO; deliver both in order */
+    g_fake_now_ms = TCP_INITIAL_RTO_MS;
+    assert(tcp_timer_tick() == 2);
+    assert(g_q.count == 2);
+    assert(cap_deliver_one() == 0); /* p1 -> srv */
+    assert(cap_deliver_one() == 0); /* p2 -> srv */
+    assert(g_rx_len == 11);
+    assert(memcmp(g_rx_buf, "firstsecond", 11) == 0);
+
+    /* Deliver ACKs back to client -> queue drains completely */
+    assert(cap_deliver_one() == 0);
+    assert(cap_deliver_one() == 0);
+    assert(tcp_retx_queue_count(client) == 0);
+
+    printf("PASS: test_tcp_retx_data_and_cumulative_ack\n");
+}
+
+static void test_tcp_retx_fin_and_time_wait_expiry(void) {
+    test_setup_with_clock(0);
+    int client, server;
+    establish_pair(&client, &server);
+
+    /* Drop client FIN -> retransmit recovers */
+    assert(tcp_close(client) == 0);
+    assert(tcp_retx_queue_count(client) == 1);
+    cap_pop();
+
+    g_fake_now_ms = TCP_INITIAL_RTO_MS;
+    assert(tcp_timer_tick() == 1);
+    assert(cap_deliver_one() == 0); /* FIN -> srv (CLOSE_WAIT) */
+    assert(tcp_get_state(server) == TCP_STATE_CLOSE_WAIT);
+    assert(cap_deliver_one() == 0); /* ACK -> cli (FIN_WAIT_2) */
+    assert(tcp_get_state(client) == TCP_STATE_FIN_WAIT_2);
+    assert(tcp_retx_queue_count(client) == 0);
+
+    /* Server FIN -> client enters TIME_WAIT at t = 500 */
+    g_fake_now_ms = 500;
+    assert(tcp_close(server) == 0);
+    captured_seg_t srv_fin = cap_pop();
+    captured_seg_t srv_fin_dup = srv_fin;
+    assert(tcp_rx(&srv_fin.nb, srv_fin.src_ip, srv_fin.dst_ip) == 0);
+    assert(tcp_get_state(client) == TCP_STATE_TIME_WAIT);
+    assert(cap_deliver_one() == 0); /* ACK -> srv (CLOSED) */
+    assert(tcp_get_state(server) == TCP_STATE_CLOSED);
+
+    /* Still TIME_WAIT 1ms before expiry */
+    g_fake_now_ms = 500 + TCP_TIME_WAIT_MS - 1u;
+    assert(tcp_timer_tick() == 0);
+    assert(tcp_get_state(client) == TCP_STATE_TIME_WAIT);
+
+    /* Duplicate FIN refreshes TIME_WAIT deadline to g_fake_now_ms + TCP_TIME_WAIT_MS */
+    uint64_t refresh_time = g_fake_now_ms;
+    assert(tcp_rx(&srv_fin_dup.nb, srv_fin_dup.src_ip, srv_fin_dup.dst_ip) == 0);
+    assert(tcp_get_state(client) == TCP_STATE_TIME_WAIT);
+    cap_pop();
+
+    g_fake_now_ms = 500 + TCP_TIME_WAIT_MS;
+    assert(tcp_timer_tick() == 0);
+    assert(tcp_get_state(client) == TCP_STATE_TIME_WAIT);
+
+    g_fake_now_ms = refresh_time + TCP_TIME_WAIT_MS;
+    assert(tcp_timer_tick() == 1);
+    assert(tcp_get_state(client) == TCP_STATE_CLOSED);
+
+    printf("PASS: test_tcp_retx_fin_and_time_wait_expiry\n");
+}
+
+static void test_tcp_retx_limits_and_no_clock(void) {
+    test_setup_with_clock(0);
+    uint32_t lo = IPV4_ADDR(127, 0, 0, 1);
+    int client, server;
+    establish_pair(&client, &server);
+
+    /* Invalid RTO config rejected */
+    assert(tcp_set_retx_config(client, 0, 3) == -1);
+    assert(tcp_set_retx_config(client, TCP_MAX_RTO_MS + 1u, 3) == -1);
+
+    /* Oversized payload (> TCP_RETX_MAX_PAYLOAD) fails closed */
+    uint8_t big[TCP_RETX_MAX_PAYLOAD + 1u];
+    memset(big, 0x42, sizeof(big));
+    uint32_t seq_before = socket_get(client)->tcp_seq;
+    assert(tcp_tx(client, lo, 8080, big, sizeof(big)) == -1);
+    assert(socket_get(client)->tcp_seq == seq_before);
+
+    /* Fill entire retx pool, verify next TX fails closed without advancing seq */
+    uint8_t one = 'a';
+    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+        assert(tcp_tx(client, lo, 8080, &one, 1) == 0);
+        cap_pop();
+    }
+    assert(tcp_retx_queue_count(client) == TCP_RETX_POOL_SIZE);
+    seq_before = socket_get(client)->tcp_seq;
+    assert(tcp_tx(client, lo, 8080, &one, 1) == -1);
+    assert(socket_get(client)->tcp_seq == seq_before);
+
+    /* Without clock registered, tcp_timer_tick is a safe no-op */
+    tcp_set_clock(NULL, NULL);
+    assert(tcp_timer_tick() == 0);
+    assert(tcp_retx_queue_count(client) == TCP_RETX_POOL_SIZE);
+
+    /* Closing socket clears all queued retx entries */
+    assert(socket_close(client) == 0);
+    assert(tcp_retx_queue_count(client) == 0);
+
+    printf("PASS: test_tcp_retx_limits_and_no_clock\n");
+}
+
 int main(void) {
     test_tcp_state_names();
     test_tcp_malformed_packets();
@@ -669,7 +927,13 @@ int main(void) {
     test_tcp_rst_and_abort();
     test_tcp_seq_wraparound();
     test_tcp_loopback_direct_handshake();
+    test_tcp_retx_syn_recovery();
+    test_tcp_retx_backoff_and_retry_limit();
+    test_tcp_retx_rto_cap();
+    test_tcp_retx_data_and_cumulative_ack();
+    test_tcp_retx_fin_and_time_wait_expiry();
+    test_tcp_retx_limits_and_no_clock();
 
-    printf("All TCP state machine tests passed!\n");
+    printf("All TCP state machine and retransmission tests passed!\n");
     return 0;
 }
