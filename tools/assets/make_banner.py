@@ -17,10 +17,10 @@ from typing import List, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import compile_assets as ca  # noqa: E402
-import svg_raster as sr  # noqa: E402
+import generate_theme  # noqa: E402
+import rasterize_svg as sr  # noqa: E402
 
-BRANDING = ca.ASSETS_DIR / "branding"
+BRANDING = generate_theme.ASSETS_DIR / "branding"
 WIDTH, HEIGHT = 1200, 360
 FRAME_MS = 50
 CHIP_ON_LIGHT, CHIP_ON_DARK = (0x2D, 0x3A, 0x4A), (0xD7, 0xDE, 0xE8)
@@ -50,7 +50,8 @@ def progress(frame: float, start: float, length: float) -> float:
 
 class Banner:
     def __init__(self, font_dir: Path):
-        self.tokens = ca.load_tokens(ca.TOKENS)
+        self.tokens = generate_theme.load_themes(generate_theme.THEMES_DIR)
+        self.colors = self.tokens["themes"]["dark"]
         self.fonts = font_dir
         logo = sr.parse_svg((BRANDING / "logos" / "bharat-full.svg").read_bytes())
         size = (round(LOGO_HEIGHT * logo.view_box[2] / logo.view_box[3]), LOGO_HEIGHT)
@@ -59,13 +60,13 @@ class Banner:
         self.chip = picture(logo, logo.shapes[2:], *size)
         self.mascot = {}
         for state in ("booting", "ready"):
-            drawing = sr.parse_svg((BRANDING / "mascot" / f"elephant-{state}.svg").read_bytes())
+            drawing = sr.parse_svg((BRANDING / "mascots" / f"anku-{state}.svg").read_bytes())
             data = sr.render(drawing, MASCOT_SIZE, MASCOT_SIZE)
             self.mascot[state] = Image.frombytes("RGBA", (MASCOT_SIZE, MASCOT_SIZE), data)
         self.words = self.text(92, 26)
 
     def text(self, title_px: int, tagline_px: int) -> Tuple[Image.Image, Image.Image]:
-        colors = self.tokens["colors"]
+        colors = self.colors
         title_font = ImageFont.truetype(str(self.fonts / "Inter-Bold.otf"), title_px)
         tag_font = ImageFont.truetype(str(self.fonts / "Inter-Regular.otf"), tagline_px)
         title = Image.new("RGBA", (round(title_px * 6.2), round(title_px * 1.3)))
@@ -77,7 +78,7 @@ class Banner:
         return title, tagline
 
     def canvas(self, width: int = WIDTH, height: int = HEIGHT) -> Image.Image:
-        return Image.new("RGBA", (width, height), self.tokens["colors"]["background"])
+        return Image.new("RGBA", (width, height), self.colors["background"])
 
     def frame(self, n: float) -> Image.Image:
         image = self.canvas()
@@ -94,7 +95,7 @@ class Banner:
         title, tagline = progress(n, 18, 10), progress(n, 24, 10)
         put(self.words[0], TEXT_X + 24 * (1 - title), 112, title)
         put(self.words[1], TEXT_X + 5, 226, tagline)
-        # The elephant comes in with closed eyes, and opens them when everything is there.
+        # Anku comes in with closed eyes, and opens them when everything is there.
         mascot = progress(n, 26, 12)
         put(self.mascot["ready" if n >= 48 else "booting"], MASCOT_X, MASCOT_Y + 30 * (1 - mascot), mascot)
         return image.convert("RGB")

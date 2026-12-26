@@ -31,12 +31,13 @@ static uint32_t pixel_8888(const bh_ui_image_t *image, uint32_t x, uint32_t y) {
 }
 
 int main(void) {
-    const bh_ui_image_t *mono = &bh_image_logo_mono_16x16_mono1;
+    const bh_ui_image_t *mono = &bh_image_logo_monochrome_16x16_mono1;
     check_shape(mono, BH_UI_IMAGE_MONO1, 16, 2);
     assert(mono->pixels[0] == 0x00 && mono->pixels[1] == 0x00);     /* empty first row */
     assert(mono->pixels[14] == 0x03 && mono->pixels[15] == 0xC0);   /* row 7: only the chip, x 6 to 9 */
-    check_shape(&bh_image_logo_mono_32x32_mono1, BH_UI_IMAGE_MONO1, 32, 4);
-    check_shape(&bh_image_elephant_mono_32x32_mono1, BH_UI_IMAGE_MONO1, 32, 4);
+    check_shape(&bh_image_logo_monochrome_32x32_mono1, BH_UI_IMAGE_MONO1, 32, 4);
+    check_shape(&bh_image_anku_monochrome_32x32_mono1, BH_UI_IMAGE_MONO1, 32, 4);
+    check_shape(&bh_image_icon_home_24x24_mono1, BH_UI_IMAGE_MONO1, 24, 3);
 
     const bh_ui_image_t *small = &bh_image_logo_small_32x32_rgb565;
     check_shape(small, BH_UI_IMAGE_RGB565, 32, 64);
