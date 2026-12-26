@@ -132,6 +132,7 @@ extern void hal_cpu_enable_interrupts(void);
 
 
 bool test_sched_remote_enqueue(void) {
+#if MAX_SUPPORTED_CORES > 1
     sched_policy_t old_policy = sched_get_policy();
     sched_set_policy(SCHED_POLICY_CLOUD_FAIR);
 
@@ -156,6 +157,7 @@ bool test_sched_remote_enqueue(void) {
     // this won't flush core 1's inbox. But the test proves the inbox separation works.
 
     sched_set_policy(old_policy);
+#endif
     return true;
 }
 

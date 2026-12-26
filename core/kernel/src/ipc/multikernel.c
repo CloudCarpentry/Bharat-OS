@@ -14,10 +14,11 @@
 #include <stdint.h>
 
 
-#define MK_MAX_CHANNELS 64U
 #define MK_MAX_PAYLOAD_WORDS 8U
 #define MK_MSG_TYPE_AI_SUGGESTION 1U
-#define MK_MAX_CORES 8U
+#define MK_MAX_CORES (MAX_CPUS < 8U ? MAX_CPUS : 8U)
+/* One for each ordered pair of CPUs, and 8 more */
+#define MK_MAX_CHANNELS (MK_MAX_CORES * (MK_MAX_CORES - 1U) + 8U)
 #define MK_DEFAULT_RING_CAPACITY 32U
 
 typedef struct {

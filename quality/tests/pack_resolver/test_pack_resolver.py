@@ -137,7 +137,7 @@ def test_wrong_machine(change, reason, pack, registry):
     ("arm64", "qemu-virt-arm64", "MPU_ONLY", "target: arm64 has no MPU_ONLY, only MMU_FULL and MMU_LITE"),
 ])
 def test_wrong_memory_model(architecture, board, memory, reason, pack, registry):
-    pack["target"] = {"architecture": architecture, "board": board}
+    pack["target"] = {"architecture": architecture, "board": board, "cpus": 1}
     pack["profiles"]["memory"] = memory
     assert refusals(pack, registry) == [reason]
 
@@ -193,7 +193,7 @@ def test_missing_hardware(pack, registry):
 
 
 def test_a_driver_for_hardware_that_the_board_lacks(pack, registry):
-    pack["target"] = {"architecture": "arm32", "board": "mps3-an536"}
+    pack["target"] = {"architecture": "arm32", "board": "mps3-an536", "cpus": 1}
     pack["profiles"]["memory"] = "MPU_ONLY"
     pack["drivers"] = {"required": ["virtio_net"]}
     assert refusals(pack, registry) == [
@@ -227,7 +227,7 @@ def test_budget_below_what_the_programs_need(name, too_small, pack, registry):
 
 
 def test_footprint(pack, registry):
-    pack["target"] = {"architecture": "riscv32", "board": "virt"}
+    pack["target"] = {"architecture": "riscv32", "board": "virt", "cpus": 1}
     pack["profiles"].update(memory="MPU_ONLY", footprint="small_riscv32")
     pack["drivers"] = {}
     pack["kernel_facilities"]["excluded"] = []

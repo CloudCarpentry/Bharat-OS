@@ -34,6 +34,9 @@ def _disagreements(raw_target: dict, answer: dict, catalog: dict) -> list:
     owned = set(answer["build"]["switches"]) | {SERVICE_SWITCH + name.upper() for name in catalog}
     for switch in sorted(owned & set(raw_target["build"].get("cmake_defs", {}))):
         problems.append(f"{switch}: the pack decides this switch")
+    cpus = raw_target.get("run", {}).get("smp", 1)
+    if cpus > pack_target["cpus"]:
+        problems.append(f"run/smp is {cpus}, the pack is for {pack_target['cpus']}")
     memory = raw_target.get("run", {}).get("memory")
     allowed = answer["resource_budgets"]["allowed"]["ram_kib"]
     if memory and _memory_kib(str(memory)) > allowed:

@@ -105,8 +105,8 @@ static uint64_t g_fake_freq = 1000; // 1 tick = 1 ms
 hal_tlb_ops_t *active_hal_tlb;
 static hal_tlb_ops_t mock_ops;
 
-mm_mailbox_slot_t g_mm_mailboxes[64];
-cpu_local_t g_cpu_locals[32];
+mm_mailbox_slot_t g_mm_mailboxes[MAX_CPUS];
+cpu_local_t g_cpu_locals[MAX_CPUS];
 tlb_cpu_state_t g_tlb_cpu_state[MAX_CPUS];
 
 static bool g_panic_triggered = false;

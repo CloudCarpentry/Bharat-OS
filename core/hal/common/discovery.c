@@ -2,6 +2,7 @@
 #include <hal/hal_cpu_topology.h>
 #include "hal/hal_cpu_features.h"
 #include "boot/boot_info.h"
+#include "bharat/cpu_limits.h"
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,14 +24,12 @@ bool hal_cpu_topology_query(hal_cpu_topology_info_t *out) {
     if (discovery && discovery->topology.cpu_count > 0U) {
         discovered = discovery->topology.cpu_count;
     }
+    /* Firmware can report more CPUs than this kernel was built for. */
     if (discovered > BHARAT_MAX_CPUS) {
         discovered = BHARAT_MAX_CPUS;
     }
 
-    /* These masks are a legacy 32-CPU consumer boundary; the authoritative
-     * topology count is not truncated to fit them. */
-    uint32_t mask_cpus = discovered > 32U ? 32U : discovered;
-    uint32_t valid_cpu_mask = (mask_cpus == 32U) ? UINT32_MAX : ((1U << mask_cpus) - 1U);
+    uint32_t valid_cpu_mask = (discovered == 32U) ? UINT32_MAX : ((1U << discovered) - 1U);
 
     out->discovered_cpu_count = discovered;
     out->valid_cpu_mask = valid_cpu_mask;

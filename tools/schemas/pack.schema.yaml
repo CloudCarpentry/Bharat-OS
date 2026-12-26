@@ -32,10 +32,12 @@ properties:
   target:
     type: object
     additionalProperties: false
-    required: [architecture, board]
+    required: [architecture, board, cpus]
     properties:
       architecture: {type: string}
       board: {type: string}
+      # The CPUs that the kernel can run. Its tables have this size, so it costs RAM.
+      cpus: {type: integer, minimum: 1, maximum: 8}
   profiles:
     type: object
     additionalProperties: false

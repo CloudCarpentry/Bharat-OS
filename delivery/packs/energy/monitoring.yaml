@@ -6,6 +6,7 @@ product:
 target:
   architecture: riscv32
   board: virt
+  cpus: 1
 profiles:
   memory: MPU_ONLY
   runtime: static
@@ -34,6 +35,6 @@ resource_policy:
   max_ipc_endpoints: 32
   ram_kib: 131072
   kernel_file_kib: 1024
-  kernel_ram_kib: 33792
+  kernel_ram_kib: 2048
 validation:
   require: [boot, services_running, isolation, restart, excluded_parts_absent, size_budget]

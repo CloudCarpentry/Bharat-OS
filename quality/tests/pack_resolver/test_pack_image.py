@@ -68,6 +68,9 @@ def test_targets_without_a_pack_do_not_have_one():
      "BHARAT_ENABLE_IOMMU: the pack decides this switch"),
     (lambda raw: raw["build"]["cmake_defs"].update(BHARAT_BUILD_SVC_NAMESVC="ON"),
      "BHARAT_BUILD_SVC_NAMESVC: the pack decides this switch"),
+    (lambda raw: raw["build"]["cmake_defs"].update(BHARAT_MAX_CORES="4"),
+     "BHARAT_MAX_CORES: the pack decides this switch"),
+    (lambda raw: raw["run"].update(smp=2), "run/smp is 2, the pack is for 1"),
     (lambda raw: raw["run"].update(memory="65M"), "run/memory is 65M, the pack allows 65536 KiB"),
 ])
 def test_a_target_that_disagrees_with_its_pack(change, message, raw):
@@ -89,6 +92,9 @@ def test_switches_that_the_build_changed():
     assert image.wrong_switches(cache, {"A": "ON", "B": "OFF", "C": "ON"}) == []
     assert image.wrong_switches(cache, {"A": "OFF", "B": "ON", "D": "ON"}) == [
         "A is ON, the pack says OFF", "B is OFF, the pack says ON", "D is missing, the pack says ON"]
+    assert image.wrong_switches("CPUS:STRING=1\n", {"CPUS": "1"}) == []
+    assert image.wrong_switches("CPUS:STRING=1\n", {"CPUS": "4", "MORE": "2"}) == [
+        "CPUS is 1, the pack says 4", "MORE is missing, the pack says 2"]
 
 
 # The kernel file

@@ -9,16 +9,10 @@
 #include "arch/x86_segments.h"
 
 #include <stdint.h>
-#if __has_include("bharat_config.h")
 #include "bharat_config.h"
-#endif
 #include "trap.h"
 #include "sched/sched.h"
 #include "hal/hal_internal.h"
-
-#ifndef MAX_SUPPORTED_CORES
-#define MAX_SUPPORTED_CORES 8U
-#endif
 
 int hal_secure_boot_arch_check(const bharat_boot_policy_t *policy) {
   if (!policy) {

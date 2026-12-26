@@ -5,6 +5,7 @@
 #include "hal/hal_ipi.h"
 #include "hal/hal_discovery.h"
 #include "device/irq_domain.h"
+#include "bharat/cpu_limits.h"
 
 // Define registers for basic GICv3 operations
 #define GICD_CTLR        0x0000

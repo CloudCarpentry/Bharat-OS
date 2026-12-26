@@ -44,7 +44,7 @@ int urpc_bootstrap_core(uint32_t core_id) {
     return 0;
 }
 
-cpu_local_t g_cpu_locals[32] = {0};
+cpu_local_t g_cpu_locals[MAX_CPUS] = {0};
 
 void mm_switch_active_aspace(uint32_t core_id, address_space_t *prev, address_space_t *next) {
     // Stub

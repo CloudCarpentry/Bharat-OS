@@ -97,7 +97,7 @@ bharat_transport_t* transport_for_core(int core) { (void)core; return NULL; }
 
 void hal_ipi_send(uint32_t target_core, uint32_t ipi) {
     (void)ipi;
-    if (target_core < 64) {
+    if (target_core < MAX_CPUS) {
         mm_mailbox_slot_t* mailbox = &g_mm_mailboxes[target_core];
         if (mailbox->valid) {
             if (rand() % 10 != 0) { // 90% chance to ACK immediately
@@ -114,7 +114,7 @@ void hal_ipi_send(uint32_t target_core, uint32_t ipi) {
 }
 
 kstatus_t urpc_bootstrap_recv(uint32_t c, uint64_t *m) { (void)c; (void)m; return -1; }
-mm_mailbox_slot_t g_mm_mailboxes[64];
+mm_mailbox_slot_t g_mm_mailboxes[MAX_CPUS];
 
 void mock_background_ack_sweep(void) {
     for (int i = 1; i < MAX_CPUS; i++) {
@@ -136,7 +136,7 @@ static void setup_test() {
     active_hal_tlb = &mock_ops;
     memset(g_cpu_locals, 0, sizeof(g_cpu_locals));
     memset(g_mm_mailboxes, 0, sizeof(g_mm_mailboxes));
-    for (int i=0; i<64; i++) {
+    for (uint32_t i=0; i<MAX_CPUS; i++) {
         spin_lock_init(&g_mm_mailboxes[i].lock);
     }
 }
@@ -158,8 +158,8 @@ void test_tlb_stress_delayed_acks() {
 
     g_cpu_locals[0].current_as_id = 1;
 
-    // Simulate 31 remote cores running AS 4
-    for (int i=1; i<32; i++) {
+    // Simulate all other cores running AS 4
+    for (uint32_t i=1; i<MAX_CPUS; i++) {
         g_cpu_locals[i].current_as = &as;
         g_cpu_locals[i].current_as_id = 4;
         as.active_mask |= (1ULL << i);

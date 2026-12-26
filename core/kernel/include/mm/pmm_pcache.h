@@ -7,7 +7,7 @@
 #include "spinlock.h"
 #include "atomic.h"
 #include "kernel/status.h"
-#include "hal/hal_boot.h"
+#include "bharat/cpu_limits.h"
 
 // Scoped to order-0 only for Phase 1
 #define PMM_PCACHE_ORDER 0

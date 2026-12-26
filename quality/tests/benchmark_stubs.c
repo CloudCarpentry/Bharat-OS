@@ -107,7 +107,7 @@ __attribute__((weak)) void mm_remote_tlb_flush(uint32_t target_core, uint64_t as
     (void)va;
 }
 
-mm_mailbox_slot_t __attribute__((weak)) g_mm_mailboxes[64];
+mm_mailbox_slot_t __attribute__((weak)) g_mm_mailboxes[MAX_CPUS];
 
 uint64_t __attribute__((weak)) hal_timer_monotonic_ticks(void) { return 0; }
 

@@ -341,8 +341,11 @@ void boot_common_platform_services(const boot_info_t *boot) {
     }
     bharat_execution_mode_print_summary();
 
+    /* The board can have more CPUs than this kernel was built for. */
+    const uint32_t cpu_target = boot_policy->smp_target_cores < MAX_CPUS ?
+                                boot_policy->smp_target_cores : MAX_CPUS;
     KPRINT("  [SCHED] Initializing global scheduler\n");
-    if (sched_global_init(boot_policy->smp_target_cores) != 0 ||
+    if (sched_global_init(cpu_target) != 0 ||
         sched_system_enable() != 0) {
       kernel_panic("scheduler global initialization failed");
     }
@@ -352,10 +355,10 @@ void boot_common_platform_services(const boot_info_t *boot) {
     bh_smp_boot_primary_init();
 
     KPRINT("  [SMP] Initializing per-core URPC channels\n");
-    if (mk_init_per_core_channels(boot_policy->smp_target_cores, 32U) != 0) {
+    if (mk_init_per_core_channels(cpu_target, 32U) != 0) {
       kernel_panic("per-core urpc channel init failed");
     }
-    if (bh_mk_fabric_init(boot_policy->smp_target_cores) != K_OK) {
+    if (bh_mk_fabric_init(cpu_target) != K_OK) {
       kernel_panic("message fabric init failed");
     }
     static const bh_mk_doorbell_ops_t doorbell = {.notify = kernel_ring_doorbell};
@@ -363,7 +366,7 @@ void boot_common_platform_services(const boot_info_t *boot) {
     bh_smp_publish_global_readiness();
 
     KPRINT("  [SMP] Booting secondary cores\n");
-    if (bh_smp_start_secondary_cpus(boot_policy->smp_target_cores) != 0) {
+    if (bh_smp_start_secondary_cpus(cpu_target) != 0) {
       kernel_panic("secondary core boot failed");
     }
 

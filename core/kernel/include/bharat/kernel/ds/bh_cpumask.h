@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "kernel/status.h"
+#include "bharat/cpu_limits.h"
 
 /**
  * @file bh_cpumask.h
@@ -18,14 +19,6 @@
  * - Non-atomic (caller must synchronize if shared).
  * - Optimized for 64-bit words.
  */
-
-#ifndef BHARAT_MAX_CPUS
-#ifdef BHARAT_MAX_CORES
-#define BHARAT_MAX_CPUS BHARAT_MAX_CORES
-#else
-#define BHARAT_MAX_CPUS 64
-#endif
-#endif
 
 #define BH_CPUMASK_BITS_PER_WORD 64
 #define BH_CPUMASK_WORDS \

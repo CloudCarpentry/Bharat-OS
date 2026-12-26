@@ -6,6 +6,7 @@ product:
 target:
   architecture: x86_64
   board: qemu-virt-x86_64
+  cpus: 4
 profiles:
   memory: MMU_FULL
   runtime: full
@@ -35,6 +36,6 @@ resource_policy:
   max_ipc_endpoints: 256
   ram_kib: 1048576
   kernel_file_kib: 1024
-  kernel_ram_kib: 33792
+  kernel_ram_kib: 8192
 validation:
   require: [boot, services_running, isolation, excluded_parts_absent, size_budget]

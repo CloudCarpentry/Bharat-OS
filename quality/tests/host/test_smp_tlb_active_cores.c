@@ -40,7 +40,7 @@ enum { ONLINE_CORES = 2, OFFLINE_CORE = 2, FAKE_STEP_NS = 1000000 };
 
 uint32_t g_active_core_count = ONLINE_CORES;
 cpu_local_t g_cpu_locals[MAX_CPUS];
-mm_mailbox_slot_t g_mm_mailboxes[64];
+mm_mailbox_slot_t g_mm_mailboxes[MAX_CPUS];
 tlb_cpu_state_t g_tlb_cpu_state[MAX_CPUS];
 hal_tlb_ops_t *active_hal_tlb;
 

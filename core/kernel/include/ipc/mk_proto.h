@@ -4,12 +4,8 @@
 #include "../core/multikernel.h"
 #include "kernel/status.h"
 #include "hal/hal_timer.h"
+#include "bharat/cpu_limits.h"
 #include <stdatomic.h>
-
-// BHARAT_MAX_CPUS fallback
-#ifndef BHARAT_MAX_CPUS
-#define BHARAT_MAX_CPUS 256U
-#endif
 
 // Status mapping fallbacks
 #ifndef K_ERR_WOULD_BLOCK

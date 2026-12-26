@@ -625,6 +625,7 @@ All commands verified with `[Run] PASS` on QEMU. Build + package + run in one sh
 | riscv32      | Edge MMU-Lite | MMU-Lite     | `riscv32_mmu_lite_headless.yaml`      |
 | arm32        | RTOS MPU      | MPU-Only     | `arm32_rtos_mpu_headless.yaml`        |
 | riscv32      | RTOS MPU      | MPU-Only     | `riscv32_rtos_mpu_headless.yaml`      |
+| riscv32      | RTOS MPU, one CPU, 3.75 MiB of RAM | MPU-Only | `riscv32_rtos_mpu_small_headless.yaml` |
 | arm64        | RTOS MMU-Lite | MMU-Lite     | `arm64_rtos_mmu_lite_headless.yaml`   |
 | riscv64      | RTOS MMU-Lite | MMU-Lite     | `riscv64_rtos_mmu_lite_headless.yaml` |
 | x86_64       | RTOS MMU-Lite | MMU-Lite     | `x86_64_rtos_mmu_lite_headless.yaml`  |
@@ -652,6 +653,19 @@ The ARM32 MPU targets (`arm32_rtos_mpu_headless` and `arm32_rtos_mpu_smp_headles
 .\tools\build.ps1 all --target-yaml delivery/targets/qemu/riscv64_rtos_mmu_lite_headless.yaml --smoke
 .\tools\build.ps1 all --target-yaml delivery/targets/qemu/x86_64_rtos_mmu_lite_headless.yaml --smoke
 ```
+
+### Kernel size
+
+Most of the RAM that a kernel needs is for tables with one entry per CPU. Three build
+values in `cmake_defs` of a target decide it:
+
+| Value | Meaning | Default |
+|---|---|---|
+| `BHARAT_MAX_CORES` | CPUs that the kernel can run, 1 to 8. More CPUs on the board stay unused. | 8 |
+| `BHARAT_USER_IMAGE_BASE` | RISC-V 32 with MPU only: where the RAM for programs starts. | `0x84000000` |
+| `BHARAT_MPU_USER_SIZE` | RISC-V 32 with MPU only: how much RAM programs get. No program can be larger than the alignment of the start. | `0x100000` |
+
+A target that is built from a pack gets `BHARAT_MAX_CORES` from `target.cpus` of the pack.
 
 ## 5.2 Canonical headless run commands (WSL/Linux/macOS)
 

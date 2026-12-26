@@ -5,8 +5,6 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define FAULT_DIAG_MAX_CORES 8 // Must match MAX_SUPPORTED_CORES or at least handle typical configs
-
 // Core-local diagnostic breadcrumbs
 typedef struct {
     uint64_t last_syscall_nr;

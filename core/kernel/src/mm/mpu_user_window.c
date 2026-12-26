@@ -12,8 +12,14 @@
 #define WINDOW_GRANULES (BHARAT_MPU_USER_SIZE / WINDOW_GRANULE)
 
 _Static_assert(BHARAT_MPU_USER_SIZE % WINDOW_GRANULE == 0U, "window size");
-_Static_assert(BHARAT_USER_IMAGE_BASE % BHARAT_MPU_USER_SIZE == 0U, "window alignment");
 _Static_assert(WINDOW_GRANULES <= 32U, "window does not fit the bitmap");
+_Static_assert(BHARAT_USER_IMAGE_BASE % WINDOW_GRANULE == 0U, "window alignment");
+
+/* A block must be aligned to its size, so it cannot be larger than the alignment of the
+ * window. A device with little RAM has a window that is aligned to less than its size. */
+#define WINDOW_ALIGNMENT ((uint32_t)BHARAT_USER_IMAGE_BASE & (0U - (uint32_t)BHARAT_USER_IMAGE_BASE))
+#define WINDOW_LARGEST_BLOCK \
+    (WINDOW_ALIGNMENT < BHARAT_MPU_USER_SIZE ? WINDOW_ALIGNMENT : BHARAT_MPU_USER_SIZE)
 
 /* One bit for each granule in use. Any CPU may claim or release. */
 static uint32_t g_window_used;
@@ -31,7 +37,7 @@ static uint32_t block_bits(uint32_t first, uint32_t granules) {
 
 static kstatus_t take_granules(mem_account_t *account, size_t size, uint32_t *out_first,
                                uint32_t *out_granules) {
-    if (size > BHARAT_MPU_USER_SIZE) return K_ERR_NO_RESOURCES;
+    if (size > WINDOW_LARGEST_BLOCK) return K_ERR_NO_RESOURCES;
 
     uint32_t granules = 1U;
     while ((size_t)granules * WINDOW_GRANULE < size) granules *= 2U;

@@ -1,4 +1,5 @@
 #include "urpc/urpc_bootstrap.h"
+#include "bharat/cpu_limits.h"
 #include <stddef.h>
 #include <stdatomic.h>
 

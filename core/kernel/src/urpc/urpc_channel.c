@@ -1,4 +1,5 @@
 #include "bharat/urpc.h"
+#include "bharat/cpu_limits.h"
 #include "hal/hal.h"
 
 // Define channel states per core

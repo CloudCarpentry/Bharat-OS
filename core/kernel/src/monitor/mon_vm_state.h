@@ -3,11 +3,12 @@
 
 #include "../../include/monitor/mon_vm_proto.h"
 #include "../../include/spinlock.h"
+#include "bharat/cpu_limits.h"
 #include <stdint.h>
 #include <stdbool.h>
 
 #define MON_VM_INBOX_SLOTS 64
-#define MON_VM_MAX_CPUS 64
+#define MON_VM_MAX_CPUS MAX_CPUS
 #define MON_VM_REPLAY_CACHE_SIZE 64
 #define MAX_PENDING_TXNS 64
 

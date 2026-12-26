@@ -6,6 +6,7 @@
 #include "capability.h"
 #include "sched/sched.h"
 #include <hal/cpu_local.h>
+#include "bharat/cpu_limits.h"
 
 /* Forward declarations */
 struct sched_rq;
@@ -13,8 +14,6 @@ struct capability_table;
 struct pmm_shard;
 struct urpc_port;
 struct bh_thread;
-
-#define MAX_CPUS 32U
 
 /* Opaque forward declarations for specific subsystems.
  * Real definitions will be in their respective headers.

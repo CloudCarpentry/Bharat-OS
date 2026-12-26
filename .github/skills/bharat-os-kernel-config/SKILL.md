@@ -19,6 +19,8 @@ description: Apply when changing Bharat-OS configuration templates, CMake variab
 2. **Compile-Time vs. Runtime Discovery**:
    - Only genuinely immutable build-time policy (such as target architecture, profile type, security hardening options) belongs in `bharat_config.h.in`.
    - Dynamic hardware facts (e.g., number of available cores, RAM size, peripheral base addresses) must be discovered at runtime via HAL, device tree, or ACPI, never hardcoded in configuration macros.
+   - The exception is a limit for table sizes. `BHARAT_MAX_CORES` says how many CPUs the kernel can run, and `bharat/cpu_limits.h` gives it to C code as `MAX_CPUS`. Size every table with one entry per CPU with it, and compare every CPU number from outside with it. Never define another CPU limit or loop to a fixed 32 or 64: a kernel for one CPU has one entry.
+   - The firmware can report more CPUs than that. Its list has the limit `BHARAT_MAX_FIRMWARE_CPUS`.
 3. **Template Syntax Consistency**:
    - Use CMake `@VAR@` or `#cmakedefine` syntax consistently in `bharat_config.h.in`.
 4. **Header Inclusion Pattern**:
@@ -43,7 +45,7 @@ switch of each. When you add or change an option:
 4. **`sources` must be exact**: files that are in the kernel exactly when the part is. The
    build of a pack target compares them with `kernel.map`. If the switch only changes code
    inside files that every kernel has, set `shares_files: true`.
-5. **A target with `pack:` sets no switch of a part and no service.** Change the pack.
+5. **A target with `pack:` sets no switch of a part, no service and no `BHARAT_MAX_CORES`.** Change the pack (`target.cpus` for the CPUs).
 6. Run `python3 -m tools.pack_resolver check` and `python3 -m pytest -q quality/tests/pack_resolver`.
 
 ## Verification Procedure
