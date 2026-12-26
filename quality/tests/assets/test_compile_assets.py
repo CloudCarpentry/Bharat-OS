@@ -107,7 +107,22 @@ class Encoding(unittest.TestCase):
         self.assertEqual(self.encode("mono1"), bytes((0b10100000,)))
         self.assertEqual(self.encode("rgb565")[:4], bytes((0xC6, 0xFC, 0, 0)))
         self.assertEqual(self.encode("xrgb8888"), bytes((51, 153, 255, 255, 0, 0, 0, 255, 26, 77, 128, 255)))
-        self.assertEqual(self.encode("lvgl"), bytes((51, 153, 255, 255, 51, 153, 255, 0, 51, 153, 255, 128)))
+        self.assertEqual(self.encode("lvgl_a8"), bytes((255, 0, 128)))
+        got = self.encode("lvgl_i8")
+        self.assertEqual(len(got), 256 * 4 + 3)
+        self.assertEqual([got[4 * i:4 * i + 4] for i in got[1024:]],
+                         [bytes((51, 153, 255, 255)), bytes(4), bytes((51, 153, 255, 128))])
+
+    def test_shape_with_two_colours_is_rejected(self):
+        with self.assertRaisesRegex(va.AssetError, "must have one colour"):
+            ca.encode(bytes((255, 0, 0, 255, 0, 255, 0, 255)), {"format": "lvgl_a8", "width": 2, "height": 1},
+                      (0, 0, 0))
+
+    def test_rare_colours_become_the_nearest_frequent_one(self):
+        greys = b"".join(bytes((i, i, i, 255)) * 2 for i in range(256))
+        got = ca.encode(greys + bytes((200, 201, 200, 255)), {"format": "lvgl_i8", "width": 513, "height": 1},
+                        (0, 0, 0))
+        self.assertEqual(got[4 * got[-1]:4 * got[-1] + 4], bytes((200, 200, 200, 255)))
 
 
 class Manifest(unittest.TestCase):
@@ -131,7 +146,7 @@ class Manifest(unittest.TestCase):
         digest = hashlib.sha256()
         for name, text in sorted(self.compile().items()):
             digest.update(name.encode() + text.encode())
-        self.assertEqual(digest.hexdigest(), "5f28fcb29344f515920fb211ce9694f2c5107cc65a5cbae6c1c16734a56d846d")
+        self.assertEqual(digest.hexdigest(), "3cba69a47b25b0788a761fc4b353f2ff51cfe70ae6bff428f025d683952dd09f")
 
     def test_tiers(self):
         tier1, tier2 = self.compile(1), self.compile(2)
@@ -165,7 +180,7 @@ class Manifest(unittest.TestCase):
             "listed twice": lambda d: d["assets"][0]["outputs"].append(output(d)),
             "max_bytes is 31": lambda d: output(d).update(max_bytes=31),
             "tier 1: pictures have": lambda d: d["tier_max_bytes"].update({"1": 100}),
-            "LVGL starts at tier 2": lambda d: output(d).update(format="lvgl"),
+            "LVGL starts at tier 2": lambda d: output(d).update(format="lvgl_a8"),
             "background is for": lambda d: output(d).update(format="rgb565"),
             "does not use": lambda d: output(d).update(recolor={"#123456": "#000000"}),
         }

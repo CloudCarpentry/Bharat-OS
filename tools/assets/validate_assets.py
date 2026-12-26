@@ -18,7 +18,9 @@ ASSETS_DIR = REPO_ROOT / "delivery" / "assets"
 MANIFEST = ASSETS_DIR / "asset-manifest.json"
 
 COLORS = ("background", "surface", "primary", "on_primary", "accent", "text", "text_dim", "text_success", "error")
-FORMATS = ("mono1", "rgb565", "xrgb8888", "lvgl")
+LVGL_FORMATS = ("lvgl_a8", "lvgl_i8")
+FORMATS = ("mono1", "rgb565", "xrgb8888") + LVGL_FORMATS
+PALETTE_BYTES = 256 * 4  # an lvgl_i8 picture starts with its colours
 
 
 class AssetError(ValueError):
@@ -59,8 +61,9 @@ def is_count(value: Any, low: int, high: int) -> bool:
 def image_size(output: Dict[str, Any]) -> Tuple[int, int]:
     """Bytes per row and in total."""
     width = output["width"]
-    stride = {"mono1": (width + 7) // 8, "rgb565": width * 2, "xrgb8888": width * 4, "lvgl": width * 4}[output["format"]]
-    return stride, stride * output["height"]
+    kind = output["format"]
+    stride = {"mono1": (width + 7) // 8, "rgb565": width * 2, "xrgb8888": width * 4}.get(kind, width)
+    return stride, stride * output["height"] + (PALETTE_BYTES if kind == "lvgl_i8" else 0)
 
 
 def image_name(asset: Dict[str, Any], output: Dict[str, Any]) -> str:
@@ -106,7 +109,7 @@ def load_manifest(path: Path) -> Dict[str, Any]:
             require(name not in names, f"{name}: listed twice")
             names.add(name)
             require(is_count(output["tier"], 1, 3), f"{name}: tier must be 1, 2 or 3; tier 0 has no pictures")
-            require(output["format"] != "lvgl" or output["tier"] >= 2, f"{name}: LVGL starts at tier 2")
+            require(output["format"] not in LVGL_FORMATS or output["tier"] >= 2, f"{name}: LVGL starts at tier 2")
             opaque = output["format"] in ("rgb565", "xrgb8888")
             require(opaque == ("background" in output), f"{name}: background is for rgb565 and xrgb8888, which need it")
             require(output.get("background", "background") in COLORS, f"{name}: background must name a colour")

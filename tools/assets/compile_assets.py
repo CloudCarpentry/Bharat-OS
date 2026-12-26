@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rasterize_svg as svg_raster  # noqa: E402
 from generate_theme import THEMES_DIR, load_themes, theme_header  # noqa: E402
 from quantize import encode  # noqa: E402
-from validate_assets import MANIFEST, AssetError, image_name, image_size, load_manifest, require  # noqa: E402
+from validate_assets import LVGL_FORMATS, MANIFEST, AssetError, image_name, image_size, load_manifest, require  # noqa: E402
 
 GENERATED = "/* SPDX-License-Identifier: {} */\n/* Made by tools/assets/compile_assets.py. Do not edit. */\n"
 
@@ -31,10 +31,10 @@ def image_source(name: str, licence: str, attribution: str, output: Dict[str, An
     rows = "\n".join("    " + " ".join(f"0x{b:02X}," for b in data[i:i + 16]) for i in range(0, size, 16))
     text = GENERATED.format(licence) + f"/* {attribution} */\n#include \"bharat/ui/images.h\"\n\n"
     text += f"static const uint8_t g_pixels[{size}] __attribute__((aligned(4))) = {{\n{rows}\n}};\n\n"
-    if output["format"] == "lvgl":
+    if output["format"] in LVGL_FORMATS:
         return text + (
             f"const lv_image_dsc_t {name} = {{\n    .header.magic = LV_IMAGE_HEADER_MAGIC,\n"
-            f"    .header.cf = LV_COLOR_FORMAT_ARGB8888,\n    .header.w = {output['width']},\n"
+            f"    .header.cf = LV_COLOR_FORMAT_{output['format'][5:].upper()},\n    .header.w = {output['width']},\n"
             f"    .header.h = {output['height']},\n    .header.stride = {stride},\n"
             "    .data_size = sizeof(g_pixels),\n    .data = g_pixels,\n};\n")
     return text + (
@@ -63,12 +63,12 @@ def compile_images(manifest_path: Path, tokens: Dict[str, Any], tier: int) -> Di
                 unknown = set(recolor) - {s.color for s in drawing.shapes}
                 require(not unknown, "recolor names a colour that the drawing does not use")
                 rgba = svg_raster.render(drawing, output["width"], output["height"], recolor)
+                data = encode(rgba, output, tokens["themes"]["dark"][output.get("background", "background")])
             except ValueError as error:
                 raise AssetError(f"{name}: {error}") from None
-            data = encode(rgba, output, tokens["themes"]["dark"][output.get("background", "background")])
             files[f"{name}.c"] = image_source(name, asset["licence"],
                                               manifest["licences"][asset["licence"]]["attribution"], output, data)
-            lvgl = output["format"] == "lvgl"
+            lvgl = output["format"] in LVGL_FORMATS
             declarations[lvgl].append(f"extern const {'lv_image_dsc_t' if lvgl else 'bh_ui_image_t'} {name};")
     header = GENERATED.format("MIT") + "#ifndef BHARAT_UI_IMAGES_H\n#define BHARAT_UI_IMAGES_H\n\n#include \"bharat/ui/image.h\"\n"
     if declarations[True]:

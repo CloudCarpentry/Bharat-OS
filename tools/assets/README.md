@@ -31,7 +31,8 @@ only the Python standard library, and gives the same bytes on every machine.
 | `mono1` | 1 | `bh_ui_image_t` | 1 bit per pixel, 1 is ink, highest bit on the left, rows padded to a byte |
 | `rgb565` | 1 | `bh_ui_image_t` | little endian, already drawn on the `background` colour |
 | `xrgb8888` | 1 | `bh_ui_image_t` | little endian, already drawn on the `background` colour |
-| `lvgl` | 2 | `lv_image_dsc_t` | ARGB8888 with transparency |
+| `lvgl_a8` | 2 | `lv_image_dsc_t` | 1 byte per pixel: only the shape. The program gives it a colour |
+| `lvgl_i8` | 2 | `lv_image_dsc_t` | 256 colours with transparency, then 1 byte per pixel |
 
 A build for tier 2 also gets the pictures of tier 1. The linker keeps only the pictures that a program uses.
 
