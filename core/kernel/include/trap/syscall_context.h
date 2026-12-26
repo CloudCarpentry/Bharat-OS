@@ -83,7 +83,14 @@ typedef struct bh_personality_syscall_table {
     uint32_t abi_version;
     uint32_t entry_count; // Entry count of the syscall table
     const bh_syscall_meta_t *table;
+    /* True for a call that uses nothing the program's home CPU owns, so that it runs
+     * where the program is. NULL: every call goes home. */
+    bool (*runs_on_any_cpu)(uint32_t nr);
 } bh_personality_syscall_table_t;
+
+/* Begins the kernel work for a system call, at home or here. sched_end_kernel_work()
+ * ends it. Fails if the home CPU is needed and does not answer. */
+kstatus_t bh_syscall_begin_kernel_work(const trap_frame_t *frame);
 
 kstatus_t bh_syscall_table_validate(const bh_personality_syscall_table_t *table);
 

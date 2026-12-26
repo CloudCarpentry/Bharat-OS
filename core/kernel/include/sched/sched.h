@@ -572,8 +572,9 @@ struct bh_thread {
     uint32_t migration_epoch;
     bool terminate_pending; /* terminated while frozen for a migration */
     bool kernel_work;       /* a program's thread is in the kernel, so it stays on kernel_cpu */
-    uint32_t kernel_cpu;    /* its home, except during sched_visit_cpu() */
+    uint32_t kernel_cpu;    /* its home, except during a visit or a call that runs anywhere */
     bool visiting;          /* since then it ends only when its kernel work is complete */
+    uint64_t last_clock_ns; /* what it last read, so that its clock never goes back */
 };
 
 #if defined(__cplusplus)
@@ -673,7 +674,12 @@ void sched_note_irq_origin(bool from_kernel);
  */
 /* Fails if the home CPU does not answer. The trap must then not be served. */
 kstatus_t sched_begin_kernel_work(void);
+/* The same for work that uses nothing its home owns: the thread stays on this CPU. The
+ * work may still go home in the middle with sched_begin_kernel_work(). */
+void sched_begin_kernel_work_here(void);
 void sched_end_kernel_work(void);
+/* True during such work on a CPU that is not the home of the program. */
+bool sched_kernel_work_is_away(void);
 /* Moves the calling program's thread to cpu, in the middle of its kernel work, to use
  * what that CPU owns. Meanwhile it must not touch what its home owns, such as its own
  * CSpace, nor hold a lock across the call. It ends the visit by visiting its home. A

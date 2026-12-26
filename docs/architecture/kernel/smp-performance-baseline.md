@@ -13,7 +13,7 @@ see_also:
 ---
 # SMP Performance Baseline
 
-What kernel operations cost on one CPU and between CPUs, and what follows from that. The system call model is unchanged so far.
+What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from four calls, every system call still runs on the home CPU of its program.
 
 ## What These Numbers Are
 
@@ -83,6 +83,16 @@ A revoke with copies on other CPUs still searches.
 
 A system call away from home still costs 160 to 215 times one at home. What is left is the work of two moves, not waiting for ticks.
 
+**A system call that uses nothing of the program's home runs where the program is** (`native_runs_on_any_cpu()`): doing nothing, yielding, sleeping and reading the clock. The host was slower on that day, also for operations that did not change, so both versions were measured again, one right after the other. Do not compare this table with those above.
+
+| Operation, program away from home | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| System call that does nothing | 966 to 3.6 | 1,402 to 4.8 | 1,324 to 5.2 |
+| Read the clock | 995 to 4.6 | 1,456 to 6.2 | 1,304 to 6.1 |
+| Call with a capability, which still goes home | 861 to 822 | 1,524 to 995 | 1,299 to 1,220 |
+
+The first two now cost the same as at home. The third row did not change in the code. Its difference on ARM64 shows how far two runs can lie apart.
+
 ## What Is Expensive, and Why
 
 This section explains the baseline.
@@ -104,13 +114,13 @@ The trials are not part of the kernel. They ran two boots each, one change at a 
 |---|---|---|
 | Revoke of a capability that never left the CPU | **Local fast path**: walk only the entries below it. | Done |
 | Steps of a thread move | Keep the protocol and send an interrupt with the answer | Done |
-| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 2 |
-| System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU. Even fast moves cost far more than such a call, so this is the next step. Each call needs a check that it touches nothing its home owns. | 1 |
+| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 1 |
+| System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU | Done |
 | System calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |
 | Share, fetch and TLB flush between CPUs | Keep owner-directed messages | None |
 | Capability lookup, share on the same CPU, yield | Already local | None |
 
-Until then, a program that makes many system calls belongs on its home CPU, and a client and the service it calls often belong on the same one.
+A program that uses its capabilities or IPC often belongs on its home CPU, and a client and the service it calls often belong on the same one.
 
 ## A Defect That the Benchmark Found
 

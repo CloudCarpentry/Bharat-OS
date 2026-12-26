@@ -44,8 +44,8 @@ kstatus_t bh_syscall_entry_dispatch(trap_frame_t *frame, bh_syscall_return_conte
         .interrupt_enabled = arch_trap_status_interrupt_enabled(frame),
     };
 
-    kstatus_t at_home = sched_begin_kernel_work();
-    long result = at_home == K_OK ? bh_syscall_gate(frame, &info) : kstatus_to_native_sysret(at_home);
+    kstatus_t begun = bh_syscall_begin_kernel_work(frame);
+    long result = begun == K_OK ? bh_syscall_gate(frame, &info) : kstatus_to_native_sysret(begun);
     sched_end_kernel_work();
 
     ret->result = result;
@@ -192,6 +192,22 @@ const bh_personality_syscall_table_t *personality_get_syscall_table(bh_personali
             return NULL;
     }
     return 0;
+}
+
+kstatus_t bh_syscall_begin_kernel_work(const trap_frame_t *frame) {
+    const bh_thread_t *thread = sched_current_thread();
+    bh_syscall_regs_t regs;
+
+    if (thread && thread->process && arch_trap_extract_syscall(frame, &regs) == K_OK) {
+        const bh_personality_syscall_table_t *table = personality_get_syscall_table(
+            (bh_personality_id_t)thread->process->personality.kind);
+        if (table && table->runs_on_any_cpu && regs.nr < table->entry_count &&
+            table->runs_on_any_cpu((uint32_t)regs.nr)) {
+            sched_begin_kernel_work_here();
+            return K_OK;
+        }
+    }
+    return sched_begin_kernel_work();
 }
 
 long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info) {

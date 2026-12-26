@@ -43,11 +43,26 @@ static const bh_syscall_meta_t native_syscall_table[] = {
 #include <personalities/native/native_syscall_table.inc>
 };
 
+/* The rest use the CSpace, the address space or a wait of the program, which belong to
+ * its home CPU. Reading the clock writes to the program's memory: see user_range.c. */
+static bool native_runs_on_any_cpu(uint32_t nr) {
+    switch (nr) {
+    case BH_SYS_NOP:
+    case BH_SYS_SCHED_YIELD:
+    case BH_SYS_SCHED_SLEEP:
+    case BH_SYS_TIME_GET:
+        return true;
+    default:
+        return false;
+    }
+}
+
 const bh_personality_syscall_table_t native_personality = {
     .name = "native",
     .abi_version = BHARAT_SYSCALL_ABI_VERSION,
     .entry_count = BH_SYSCALL_COUNT,
-    .table = native_syscall_table
+    .table = native_syscall_table,
+    .runs_on_any_cpu = native_runs_on_any_cpu,
 };
 
 

@@ -30,6 +30,9 @@ bh_operation_result_t bh_sys_time_get(bh_syscall_ctx_t *ctx) {
         return bh_op_result_kstatus(K_ERR_UNSUPPORTED);
     }
     now_ns = bh_ktime_now();
+    /* The counters of two CPUs may differ, and the thread may have moved since. */
+    if (now_ns < ctx->thread->last_clock_ns) now_ns = ctx->thread->last_clock_ns;
+    ctx->thread->last_clock_ns = now_ns;
     st = bh_copy_to_user((void *)ctx->regs.arg[1], &now_ns, sizeof(now_ns));
     return bh_op_result_kstatus(bh_status_to_kstatus(st));
 }

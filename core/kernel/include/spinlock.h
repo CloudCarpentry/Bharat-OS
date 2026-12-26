@@ -1,6 +1,7 @@
 #ifndef BHARAT_SPINLOCK_H
 #define BHARAT_SPINLOCK_H
 
+#include <stdbool.h>
 #include "atomic.h"
 #include "arch/cpu_relax.h"
 #include "lock_watch.h"
@@ -22,6 +23,10 @@ static inline void spin_lock(spinlock_t* lock) {
         // Architecture-specific wait hint to reduce contention/power.
         arch_cpu_relax();
     }
+}
+
+static inline bool spin_trylock(spinlock_t* lock) {
+    return !__atomic_test_and_set(&lock->locked.value, __ATOMIC_ACQUIRE);
 }
 
 static inline void spin_unlock(spinlock_t* lock) {

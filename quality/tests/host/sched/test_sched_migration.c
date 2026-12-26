@@ -846,6 +846,58 @@ static void test_way_home_waits(void) {
   assert_settled_on(t, 0U);
 }
 
+/* A system call that uses nothing of the home CPU runs where the program is. */
+static void test_kernel_work_away_from_home(void) {
+  reset();
+  bh_thread_t *t = program_thread();
+  t->kernel_work = false;
+  assert(sched_place_thread(t, 1U << 1U, 0U) == K_OK);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+  g_cpu = 1U;
+  assert(sched_current_thread() == t && !sched_kernel_work_is_away());
+  sched_begin_kernel_work_here();
+  assert(sched_kernel_work_is_away());
+
+  /* It stays until the call is complete, and then follows a changed placement. */
+  assert(sched_migrate_tid(t->thread_id, 0U) != K_ERR_IN_PROGRESS);
+  assert(sched_place_thread(t, 1U << 2U, 0U) == K_OK);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+  g_cpu = 1U;
+  t->kernel_work = false;
+  assert(sched_place_thread(t, 1U << 2U, 0U) == K_OK);
+  run_all(10U);
+  assert_settled_on(t, 2U);
+
+  /* It may go home in the middle, and does not need its home otherwise. */
+  g_cpu = 2U;
+  sched_begin_kernel_work_here();
+  t->kernel_cpu = t->home_core_id;
+  assert(sched_migrate_tid(t->thread_id, 0U) == K_ERR_IN_PROGRESS);
+  run_all(10U);
+  assert_settled_on(t, 0U);
+  g_cpu = 0U;
+  assert(sched_current_thread() == t && !sched_kernel_work_is_away());
+}
+
+/* Terminated while it sleeps in such a system call. */
+static void test_terminate_kernel_work_away_from_home(void) {
+  reset();
+  bh_thread_t *t = program_thread();
+  uint64_t tid = t->thread_id;
+  t->kernel_work = false;
+  assert(sched_place_thread(t, 1U << 1U, 0U) == K_OK);
+  run_all(10U);
+  g_cpu = 1U;
+  assert(sched_current_thread() == t);
+  sched_begin_kernel_work_here();
+  g_cpu = 0U;
+  assert(sched_terminate_tid(tid) == K_OK);
+  run_all(20U);
+  assert(!sched_thread_exists(tid) && entities_of(tid) == 0U);
+}
+
 int main(void) {
   test_interrupts_do_not_pile_up_on_idle(false);
   test_interrupts_do_not_pile_up_on_idle(true);
@@ -858,6 +910,8 @@ int main(void) {
   test_program_without_a_home();
   test_visit_to_a_silent_cpu_fails();
   test_way_home_waits();
+  test_kernel_work_away_from_home();
+  test_terminate_kernel_work_away_from_home();
   test_moves_between_all_cpus();
   test_moves_do_not_wait_for_ticks();
   test_refused_move();
