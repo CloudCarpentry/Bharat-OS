@@ -7,9 +7,22 @@
 #define MAX_DEVICES 4U
 #define REGISTERS_MAX (1024U * 1024U)
 
+/* Codes of Linux input events */
+enum { EVENT_REPORT = 0, TOUCH_SLOT = 0x2F, TOUCH_X = 0x35, TOUCH_Y = 0x36, TOUCH_ID = 0x39 };
+
+typedef struct {
+    int32_t x, y;
+    int32_t number; /* which the device gave this touch */
+    bool down;
+} finger_t;
+
 typedef struct {
     bool open;
     bh_virtio_input_t input;
+    uint32_t finger; /* the one that the next events of a touch screen are about */
+    finger_t now[BH_INPUT_TOUCH_FINGERS];
+    finger_t told[BH_INPUT_TOUCH_FINGERS]; /* what is in the queue for the reader */
+    bool behind;                           /* the queue had no room for all differences */
 } device_t;
 
 static struct {
@@ -74,6 +87,7 @@ static bharat_status_t provide_queue(const bh_ipc_receive_envelope_v1_t *envelop
         return BHARAT_IPC_STATUS_ERR_INVALID;
     }
     if (device->input.has_pointer) bh_input_log("INPUT: POINTER_READY\n");
+    if (device->input.has_touch) bh_input_log("INPUT: TOUCH_READY\n");
     if (device->input.has_keys) bh_input_log("INPUT: KEYBOARD_READY\n");
     return BHARAT_IPC_STATUS_OK;
 }
@@ -86,15 +100,77 @@ static int32_t scale_axis(const bh_virtio_input_t *input, uint16_t axis, int32_t
     return (int32_t)((uint64_t)(uint32_t)value * BH_INPUT_ABSOLUTE_MAX / max);
 }
 
+static bool tell_touch(uint32_t device, uint32_t finger, uint32_t part, int32_t value) {
+    return bh_inputmgr_enqueue(device, BH_INPUT_EVENT_TOUCH, BH_INPUT_TOUCH_CODE(finger, part),
+                               value) == 0;
+}
+
+/* Puts the differences into the queue. What does not fit is still a difference next time, so
+ * the reader never believes that a finger stays down for ever. */
+static void tell_fingers(uint32_t index) {
+    device_t *device = &g_service.devices[index];
+    device->behind = true;
+    for (uint32_t i = 0; i < BH_INPUT_TOUCH_FINGERS; ++i) {
+        const finger_t *now = &device->now[i];
+        finger_t *told = &device->told[i];
+        if (now->x != told->x && !tell_touch(index, i, BH_INPUT_TOUCH_X, now->x)) return;
+        told->x = now->x;
+        if (now->y != told->y && !tell_touch(index, i, BH_INPUT_TOUCH_Y, now->y)) return;
+        told->y = now->y;
+        if (now->down != told->down &&
+            !tell_touch(index, i, BH_INPUT_TOUCH_DOWN, now->down ? 1 : 0)) return;
+        told->down = now->down;
+    }
+    device->behind = false;
+}
+
+/* The device names the finger first, and says at the end that the picture is complete */
+static void take_touch(uint32_t index, const bh_virtio_input_event_t *event) {
+    device_t *device = &g_service.devices[index];
+    if (event->type == EVENT_REPORT) {
+        tell_fingers(index);
+        return;
+    }
+    if (event->type != BH_INPUT_EVENT_ABSOLUTE) return; /* the buttons say nothing new */
+    if (event->code == TOUCH_SLOT) {
+        device->finger = event->value < 0 ? BH_INPUT_TOUCH_FINGERS : (uint32_t)event->value;
+        return;
+    }
+    if (device->finger >= BH_INPUT_TOUCH_FINGERS) return;
+    finger_t *finger = &device->now[device->finger];
+    if (event->code == TOUCH_ID) {
+        if (finger->down && event->value >= 0 && event->value != finger->number) {
+            /* Another touch already: the device had no room to say that the last one ended */
+            finger->down = false;
+            tell_fingers(index);
+        }
+        finger->number = event->value;
+        finger->down = event->value >= 0;
+    }
+    if (event->code == TOUCH_X) finger->x = scale_axis(&device->input, 0U, event->value);
+    if (event->code == TOUCH_Y) finger->y = scale_axis(&device->input, 1U, event->value);
+}
+
+static void lift_fingers(uint32_t index) {
+    device_t *device = &g_service.devices[index];
+    for (uint32_t i = 0; i < BH_INPUT_TOUCH_FINGERS; ++i) device->now[i].down = false;
+    tell_fingers(index);
+}
+
 static void read_devices(void) {
     for (uint32_t i = 0; i < g_service.count; ++i) {
         device_t *device = &g_service.devices[i];
+        if (device->behind) tell_fingers(i);
         if (!device->open) continue;
         bh_virtio_input_event_t event;
         uint32_t taken = 0;
         /* A device that never stops must not keep the service from answering */
         while (taken < BH_VIRTIO_INPUT_EVENTS && bh_virtio_input_next(&device->input, &event)) {
             ++taken;
+            if (device->input.has_touch) {
+                take_touch(i, &event);
+                continue;
+            }
             if (event.type == BH_INPUT_EVENT_ABSOLUTE) {
                 if (event.code > BH_INPUT_AXIS_Y) continue;
                 event.value = scale_axis(&device->input, event.code, event.value);
@@ -106,6 +182,7 @@ static void read_devices(void) {
         if (taken != 0U) bh_virtio_input_done(&device->input);
         if (device->input.broken) {
             device->open = false;
+            lift_fingers(i);
             bh_input_log("INPUT: DEVICE_FAILED\n");
         }
     }

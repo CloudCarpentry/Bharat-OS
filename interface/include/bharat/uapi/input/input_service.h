@@ -27,8 +27,23 @@
 #define BH_INPUT_EVENT_ABSOLUTE 3U
 #define BH_INPUT_AXIS_X 0U
 #define BH_INPUT_AXIS_Y 1U
+/* Relative only. One is one notch: away from the user, or to the right. */
+#define BH_INPUT_AXIS_WHEEL_SIDEWAYS 6U
+#define BH_INPUT_AXIS_WHEEL 8U
 /* An absolute position goes from 0 to this, whatever the device and the display are */
 #define BH_INPUT_ABSOLUTE_MAX 65535
+
+/* Not a type of Linux, whose touch events only have a meaning one after the other. Here each
+ * event says for itself which finger it is about: code = BH_INPUT_TOUCH_CODE(finger, part).
+ * A finger keeps its number until it is lifted, and its position comes before DOWN. */
+#define BH_INPUT_EVENT_TOUCH 0x100U
+#define BH_INPUT_TOUCH_FINGERS 10U
+#define BH_INPUT_TOUCH_X 0U    /* 0 to BH_INPUT_ABSOLUTE_MAX, as Y */
+#define BH_INPUT_TOUCH_Y 1U
+#define BH_INPUT_TOUCH_DOWN 2U /* 1: it touches the screen now, 0: not any more */
+#define BH_INPUT_TOUCH_CODE(finger, part) ((uint16_t)((finger) * 4U + (part)))
+#define BH_INPUT_TOUCH_FINGER(code) ((uint32_t)(code) / 4U)
+#define BH_INPUT_TOUCH_PART(code) ((uint32_t)(code) % 4U)
 
 typedef struct {
   uint16_t type;

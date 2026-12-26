@@ -7,6 +7,8 @@ enum { STATUS_ACKNOWLEDGE = 1, STATUS_DRIVER = 2, STATUS_DRIVER_OK = 4, STATUS_F
 enum { SELECT_EVENT_BITS = 0x11, SELECT_AXIS = 0x12 };
 enum { EVENT_KEY = 1, EVENT_RELATIVE = 2, EVENT_ABSOLUTE = 3 };
 
+enum { AXIS_X = 0, AXIS_Y = 1, AXIS_TOUCH_X = 0x35, AXIS_TOUCH_Y = 0x36 };
+
 #define FEATURE_VERSION_1 1U /* bit 32, so bit 0 of the second word */
 #define NO_VECTOR 0xFFFFU
 #define DESCRIPTOR_DEVICE_WRITES 2U
@@ -71,9 +73,17 @@ static bool fits(const bh_virtio_input_place_t *place, uint64_t offset, uint64_t
     return offset <= place->registers_length && length <= place->registers_length - offset;
 }
 
+#ifdef BHARAT_HOST_TEST
+/* A device of memory cannot see by itself what it was asked */
+void bh_test_config_selected(volatile uint8_t *config);
+#else
+#define bh_test_config_selected(config) ((void)0)
+#endif
+
 static uint8_t config_size(volatile input_config_t *config, uint8_t select, uint8_t subsel) {
     config->select = select;
     config->subsel = subsel;
+    bh_test_config_selected((volatile uint8_t *)config);
     return config->size;
 }
 
@@ -160,12 +170,17 @@ bool bh_virtio_input_open(bh_virtio_input_t *input, const bh_virtio_input_place_
 
     /* The mouse buttons are keys too, so only a device without axes is a keyboard */
     if (config_size(config, SELECT_EVENT_BITS, EVENT_ABSOLUTE) != 0U) {
-        input->axis_max[0] = axis_maximum(config, 0U);
-        input->axis_max[1] = axis_maximum(config, 1U);
-        input->has_pointer = input->axis_max[0] != 0U && input->axis_max[1] != 0U;
+        input->axis_max[0] = axis_maximum(config, AXIS_TOUCH_X);
+        input->axis_max[1] = axis_maximum(config, AXIS_TOUCH_Y);
+        input->has_touch = input->axis_max[0] != 0U && input->axis_max[1] != 0U;
+        if (!input->has_touch) {
+            input->axis_max[0] = axis_maximum(config, AXIS_X);
+            input->axis_max[1] = axis_maximum(config, AXIS_Y);
+            input->has_pointer = input->axis_max[0] != 0U && input->axis_max[1] != 0U;
+        }
     }
     if (config_size(config, SELECT_EVENT_BITS, EVENT_RELATIVE) != 0U) input->has_pointer = true;
-    input->has_keys = !input->has_pointer &&
+    input->has_keys = !input->has_pointer && !input->has_touch &&
                       config_size(config, SELECT_EVENT_BITS, EVENT_KEY) != 0U;
 
     common->device_status =
