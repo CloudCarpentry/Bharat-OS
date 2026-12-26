@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "packet/packet.h"
+typedef struct packet_buf_s packet_t;
 
 #define NETIF_NAME_MAX 16
 #define MAC_ADDR_LEN 6

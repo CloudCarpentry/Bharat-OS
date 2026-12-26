@@ -153,29 +153,34 @@ static void establish_pair(int *client_out, int *server_out) {
     assert(tcp_get_state(client) == TCP_STATE_SYN_SENT);
     assert(g_q.count == 1);
 
-    /* SYN: client -> server */
+    /* SYN: client -> listener spawns child in SYN_RECEIVED */
     captured_seg_t syn = cap_pop();
     assert(seg_hdr(&syn)->syn == 1 && seg_hdr(&syn)->ack == 0);
     assert(tcp_rx(&syn.nb, syn.src_ip, syn.dst_ip) == 0);
-    assert(tcp_get_state(server) == TCP_STATE_SYN_RECEIVED);
+    assert(tcp_get_state(server) == TCP_STATE_LISTEN);
+    assert(tcp_accept_pending(server) == 1);
+    int child = socket_get(server)->tcp_accept_queue[0];
+    assert(tcp_get_state(child) == TCP_STATE_SYN_RECEIVED);
     assert(g_q.count == 1);
 
-    /* SYN|ACK: server -> client */
+    /* SYN|ACK: child -> client */
     captured_seg_t synack = cap_pop();
     assert(seg_hdr(&synack)->syn == 1 && seg_hdr(&synack)->ack == 1);
     assert(tcp_rx(&synack.nb, synack.src_ip, synack.dst_ip) == 0);
     assert(tcp_get_state(client) == TCP_STATE_ESTABLISHED);
     assert(g_q.count == 1);
 
-    /* ACK: client -> server */
+    /* ACK: client -> child transitions child to ESTABLISHED */
     captured_seg_t ack = cap_pop();
     assert(seg_hdr(&ack)->syn == 0 && seg_hdr(&ack)->ack == 1);
     assert(tcp_rx(&ack.nb, ack.src_ip, ack.dst_ip) == 0);
-    assert(tcp_get_state(server) == TCP_STATE_ESTABLISHED);
+    assert(tcp_accept(server) == child);
+    assert(tcp_get_state(child) == TCP_STATE_ESTABLISHED);
+    assert(tcp_get_state(server) == TCP_STATE_LISTEN);
     assert(g_q.count == 0);
 
     *client_out = client;
-    *server_out = server;
+    *server_out = child;
 }
 
 static void test_tcp_state_names(void) {
@@ -258,7 +263,10 @@ static void test_tcp_malformed_packets(void) {
     h->window = bnet_htons(4096);
     h->check = net_csum_tcp_ipv4(h, 24, src, dst);
     assert(tcp_rx(&nb, src, dst) == 0);
-    assert(tcp_get_state(srv) == TCP_STATE_SYN_RECEIVED);
+    assert(tcp_get_state(srv) == TCP_STATE_LISTEN);
+    assert(tcp_accept_pending(srv) == 1);
+    int child = socket_get(srv)->tcp_accept_queue[0];
+    assert(tcp_get_state(child) == TCP_STATE_SYN_RECEIVED);
 
     printf("PASS: test_tcp_malformed_packets\n");
 }
@@ -555,22 +563,26 @@ static void test_tcp_rst_and_abort(void) {
     assert(tcp_listen(srv) == 0);
     build_tcp_seg(&nb, lo, 40002, lo, 8080, 500, 0, TCP_FLAG_SYN, 4096, NULL, 0);
     assert(tcp_rx(&nb, lo, lo) == 0);
-    assert(tcp_get_state(srv) == TCP_STATE_SYN_RECEIVED);
+    assert(tcp_get_state(srv) == TCP_STATE_LISTEN);
+    int child = socket_get(srv)->tcp_accept_queue[0];
+    assert(tcp_get_state(child) == TCP_STATE_SYN_RECEIVED);
     cap_pop(); /* SYN|ACK */
 
-    build_tcp_seg(&nb, lo, 40002, lo, 8080, 501, socket_get(srv)->tcp_seq + 50,
+    build_tcp_seg(&nb, lo, 40002, lo, 8080, 501, socket_get(child)->tcp_seq + 50,
                   TCP_FLAG_ACK, 4096, NULL, 0);
     assert(tcp_rx(&nb, lo, lo) == 0);
-    assert(tcp_get_state(srv) == TCP_STATE_SYN_RECEIVED);
+    assert(tcp_get_state(child) == TCP_STATE_SYN_RECEIVED);
     assert(g_q.count == 1);
     assert(seg_hdr(&g_q.items[g_q.head])->rst == 1);
     cap_pop();
 
-    /* Valid RST closes SYN_RECEIVED */
+    /* Valid RST closes SYN_RECEIVED child and detaches from listener queue */
     build_tcp_seg(&nb, lo, 40002, lo, 8080, 501, 0, TCP_FLAG_RST, 0, NULL, 0);
     assert(tcp_rx(&nb, lo, lo) == 0);
-    assert(tcp_get_state(srv) == TCP_STATE_CLOSED);
-    assert(socket_get(srv)->tcp_rst_received == 1);
+    assert(tcp_get_state(child) == TCP_STATE_CLOSED);
+    assert(socket_get(child)->tcp_rst_received == 1);
+    assert(tcp_accept_pending(srv) == 0);
+    assert(tcp_get_state(srv) == TCP_STATE_LISTEN);
 
     /* ESTABLISHED: out-of-window RST ignored, in-window RST closes */
     test_setup();
@@ -638,7 +650,10 @@ static void test_tcp_loopback_direct_handshake(void) {
     /* Synchronous loopback completes the entire 3-way handshake end-to-end. */
     assert(tcp_connect(cli, lo, 7070) == 0);
     assert(tcp_get_state(cli) == TCP_STATE_ESTABLISHED);
-    assert(tcp_get_state(srv) == TCP_STATE_ESTABLISHED);
+    assert(tcp_get_state(srv) == TCP_STATE_LISTEN);
+    int conn = tcp_accept(srv);
+    assert(conn >= 0 && conn != srv);
+    assert(tcp_get_state(conn) == TCP_STATE_ESTABLISHED);
 
     const uint8_t msg[] = "loopback-ok";
     assert(tcp_tx(cli, lo, 7070, msg, sizeof(msg) - 1) == 0);
@@ -647,11 +662,12 @@ static void test_tcp_loopback_direct_handshake(void) {
 
     assert(tcp_close(cli) == 0);
     assert(tcp_get_state(cli) == TCP_STATE_FIN_WAIT_2);
-    assert(tcp_get_state(srv) == TCP_STATE_CLOSE_WAIT);
+    assert(tcp_get_state(conn) == TCP_STATE_CLOSE_WAIT);
 
-    assert(tcp_close(srv) == 0);
+    assert(tcp_close(conn) == 0);
     assert(tcp_get_state(cli) == TCP_STATE_TIME_WAIT);
-    assert(tcp_get_state(srv) == TCP_STATE_CLOSED);
+    assert(tcp_get_state(conn) == TCP_STATE_CLOSED);
+    assert(tcp_get_state(srv) == TCP_STATE_LISTEN);
 
     printf("PASS: test_tcp_loopback_direct_handshake\n");
 }
@@ -699,15 +715,18 @@ static void test_tcp_retx_syn_recovery(void) {
     assert(socket_get(cli)->tcp_retx_count == 1);
 
     /* Complete handshake with retransmitted SYN */
-    assert(cap_deliver_one() == 0); /* SYN -> srv */
-    assert(tcp_get_state(srv) == TCP_STATE_SYN_RECEIVED);
-    assert(tcp_retx_queue_count(srv) == 1);
+    assert(cap_deliver_one() == 0); /* SYN -> listener spawns child */
+    assert(tcp_get_state(srv) == TCP_STATE_LISTEN);
+    int child = socket_get(srv)->tcp_accept_queue[0];
+    assert(tcp_get_state(child) == TCP_STATE_SYN_RECEIVED);
+    assert(tcp_retx_queue_count(child) == 1);
     assert(cap_deliver_one() == 0); /* SYN|ACK -> cli */
     assert(tcp_get_state(cli) == TCP_STATE_ESTABLISHED);
     assert(tcp_retx_queue_count(cli) == 0);
-    assert(cap_deliver_one() == 0); /* ACK -> srv */
-    assert(tcp_get_state(srv) == TCP_STATE_ESTABLISHED);
-    assert(tcp_retx_queue_count(srv) == 0);
+    assert(cap_deliver_one() == 0); /* ACK -> child */
+    assert(tcp_accept(srv) == child);
+    assert(tcp_get_state(child) == TCP_STATE_ESTABLISHED);
+    assert(tcp_retx_queue_count(child) == 0);
 
     printf("PASS: test_tcp_retx_syn_recovery\n");
 }
@@ -914,6 +933,133 @@ static void test_tcp_retx_limits_and_no_clock(void) {
     printf("PASS: test_tcp_retx_limits_and_no_clock\n");
 }
 
+static void test_tcp_multi_connection_backlog(void) {
+    test_setup();
+    uint32_t lo = IPV4_ADDR(127, 0, 0, 1);
+
+    int listener = socket_create();
+    assert(socket_bind(listener, lo, 8080) == 0);
+    assert(tcp_listen_backlog(listener, 2) == 0);
+    assert(tcp_get_state(listener) == TCP_STATE_LISTEN);
+
+    int c1 = socket_create();
+    int c2 = socket_create();
+    int c3 = socket_create();
+    assert(socket_bind(c1, lo, 42001) == 0);
+    assert(socket_bind(c2, lo, 42002) == 0);
+    assert(socket_bind(c3, lo, 42003) == 0);
+    socket_set_rx_callback(listener, rx_record);
+
+    /* Both c1 and c2 fill backlog = 2 */
+    assert(tcp_connect(c1, lo, 8080) == 0);
+    assert(cap_deliver_one() == 0); /* c1 SYN -> listener */
+    assert(tcp_connect(c2, lo, 8080) == 0);
+    /* Queue currently holds: [c1 SYN|ACK, c2 SYN] */
+    captured_seg_t c1_synack = cap_pop();
+    assert(cap_deliver_one() == 0); /* c2 SYN -> listener */
+    captured_seg_t c2_synack = cap_pop();
+    assert(tcp_accept_pending(listener) == 2);
+    assert(tcp_get_state(listener) == TCP_STATE_LISTEN);
+
+    /* Third SYN while backlog is full must be refused with RST without hurting c1/c2 */
+    assert(tcp_connect(c3, lo, 8080) == 0);
+    assert(cap_deliver_one() == -1);
+    assert(g_q.count == 1);
+    captured_seg_t rst = cap_pop();
+    assert(seg_hdr(&rst)->rst == 1);
+    assert(tcp_accept_pending(listener) == 2);
+
+    /* Finish handshakes for c1 and c2 and accept both */
+    assert(tcp_rx(&c1_synack.nb, c1_synack.src_ip, c1_synack.dst_ip) == 0);
+    assert(cap_deliver_one() == 0); /* c1 ACK -> child1 */
+    assert(tcp_rx(&c2_synack.nb, c2_synack.src_ip, c2_synack.dst_ip) == 0);
+    assert(cap_deliver_one() == 0); /* c2 ACK -> child2 */
+
+    int s1 = tcp_accept(listener);
+    int s2 = tcp_accept(listener);
+    assert(s1 >= 0 && s2 >= 0 && s1 != s2 && s1 != listener && s2 != listener);
+    assert(tcp_accept(listener) == -1);
+    assert(tcp_get_state(s1) == TCP_STATE_ESTABLISHED);
+    assert(tcp_get_state(s2) == TCP_STATE_ESTABLISHED);
+
+    /* Independent payloads routed by 4-tuple */
+    rx_reset();
+    assert(tcp_tx(c1, lo, 8080, (const uint8_t *)"one", 3) == 0);
+    assert(cap_deliver_one() == 0);
+    assert(g_rx_len == 3 && memcmp(g_rx_buf, "one", 3) == 0);
+    cap_pop();
+
+    rx_reset();
+    assert(tcp_tx(c2, lo, 8080, (const uint8_t *)"two", 3) == 0);
+    assert(cap_deliver_one() == 0);
+    assert(g_rx_len == 3 && memcmp(g_rx_buf, "two", 3) == 0);
+    cap_pop();
+
+    /* Closing listener cleans up any remaining unaccepted child */
+    assert(socket_bind(c3, lo, 42004) == 0);
+    assert(tcp_close(c3) == 0);
+    assert(socket_close(listener) == 0);
+    assert(tcp_get_state(s1) == TCP_STATE_ESTABLISHED);
+    assert(tcp_get_state(s2) == TCP_STATE_ESTABLISHED);
+
+    printf("PASS: test_tcp_multi_connection_backlog\n");
+}
+
+static void test_tcp_isn_rfc6528(void) {
+    test_setup_with_clock(1000);
+    tcp_clear_isn_seed();
+
+    const uint8_t key1[16] = {
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f
+    };
+    const uint8_t key2[16] = {
+        0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10,
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef
+    };
+    uint32_t lo = IPV4_ADDR(127, 0, 0, 1);
+
+    tcp_set_isn_secret(key1);
+    int c1 = socket_create();
+    int c2 = socket_create();
+    assert(socket_bind(c1, lo, 43001) == 0);
+    assert(socket_bind(c2, lo, 43002) == 0);
+
+    assert(tcp_connect(c1, lo, 8080) == 0);
+    uint32_t isn1 = socket_get(c1)->tcp_iss;
+    cap_pop();
+    assert(tcp_connect(c2, lo, 8080) == 0);
+    uint32_t isn2 = socket_get(c2)->tcp_iss;
+    cap_pop();
+
+    /* Distinct 4-tuples must not follow the old fixed +64000 stride */
+    assert(isn1 != isn2);
+    assert((uint32_t)(isn2 - isn1) != 64000u);
+
+    /* Changing the secret key changes the ISN for the same 4-tuple and timestamp */
+    assert(socket_close(c1) == 0);
+    c1 = socket_create();
+    assert(socket_bind(c1, lo, 43001) == 0);
+    tcp_set_isn_secret(key2);
+    assert(tcp_connect(c1, lo, 8080) == 0);
+    uint32_t isn1_key2 = socket_get(c1)->tcp_iss;
+    cap_pop();
+    assert(isn1_key2 != isn1);
+
+    /* Advancing monotonic clock shifts ISN forward */
+    assert(socket_close(c1) == 0);
+    c1 = socket_create();
+    assert(socket_bind(c1, lo, 43001) == 0);
+    g_fake_now_ms += 1000u;
+    assert(tcp_connect(c1, lo, 8080) == 0);
+    uint32_t isn1_later = socket_get(c1)->tcp_iss;
+    cap_pop();
+    assert(isn1_later != isn1_key2);
+    assert((uint32_t)(isn1_later - isn1_key2) >= 250000u);
+
+    printf("PASS: test_tcp_isn_rfc6528\n");
+}
+
 int main(void) {
     test_tcp_state_names();
     test_tcp_malformed_packets();
@@ -933,6 +1079,8 @@ int main(void) {
     test_tcp_retx_data_and_cumulative_ack();
     test_tcp_retx_fin_and_time_wait_expiry();
     test_tcp_retx_limits_and_no_clock();
+    test_tcp_multi_connection_backlog();
+    test_tcp_isn_rfc6528();
 
     printf("All TCP state machine and retransmission tests passed!\n");
     return 0;
