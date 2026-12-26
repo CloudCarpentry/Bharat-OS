@@ -110,7 +110,7 @@ def test_desktop_programs_are_packed_where_init_starts_them(target, starts):
     repo = Path(__file__).resolve().parents[3]
     resolved = resolve_yaml_target(repo / "delivery/targets/qemu" / f"{target}.yaml")
     graph = resolved.source_metadata["resolved_service_graph"]
-    for name in ("display_broker", "gui_showcase"):
+    for name in ("display_broker", "input_service", "gui_showcase"):
         assert (name in graph) == starts
         # OFF as well: another target may have left ON in the same build directory
         assert resolved.build.cmake_defs[f"BHARAT_BUILD_SVC_{name.upper()}"] == (

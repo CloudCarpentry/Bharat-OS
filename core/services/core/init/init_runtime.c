@@ -14,7 +14,8 @@ static bool is_required_boot_class(init_boot_class_t cls) {
 }
 
 static bool filter_service(const init_service_desc_t *desc, const init_boot_context_t *ctx) {
-    if (desc->id == INIT_SVC_DISPLAY_BROKER || desc->id == INIT_SVC_DESKTOP) {
+    if (desc->id == INIT_SVC_DISPLAY_BROKER || desc->id == INIT_SVC_INPUT ||
+        desc->id == INIT_SVC_DESKTOP) {
 #ifndef BHARAT_INIT_START_DESKTOP
         return false; /* the build has no desktop */
 #endif
