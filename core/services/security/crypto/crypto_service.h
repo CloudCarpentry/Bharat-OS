@@ -26,7 +26,11 @@ crypto_status_t handle_encrypt_dump(const crypto_req_encrypt_dump_t *req, crypto
 /* Key Store Initialization */
 void key_store_init(void);
 
-/* DRBG Initialization */
+/* DRBG Initialization & Entropy */
+typedef int (*drbg_entropy_fn_t)(uint8_t *out, size_t len, void *ctx);
 void drbg_init(void);
+void drbg_set_entropy_source(drbg_entropy_fn_t fn, void *ctx);
+int drbg_is_seeded(void);
+int drbg_random_bytes(uint8_t *out, size_t len);
 
 #endif /* CRYPTO_SERVICE_H */

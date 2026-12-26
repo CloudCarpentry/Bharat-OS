@@ -532,6 +532,23 @@ add_executable(test_crypto_protocol_dispatch services/test_crypto_protocol_dispa
 target_include_directories(test_crypto_protocol_dispatch PRIVATE ${CMAKE_SOURCE_DIR}/core/services/security/crypto ${CMAKE_SOURCE_DIR}/core/kernel/include)
 add_test(NAME host_test_crypto_protocol_dispatch COMMAND test_crypto_protocol_dispatch)
 
+add_executable(test_security_keystore
+    test_security_keystore.c
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto/key_store.c
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto/drbg.c
+)
+target_include_directories(test_security_keystore PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/security/crypto
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_options(test_security_keystore PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_security_keystore COMMAND test_security_keystore)
+set_tests_properties(host_test_security_keystore PROPERTIES LABELS "security;crypto")
+
 # Phase 3: NetMgr Tests
 add_executable(test_netmgr_address_table services/test_netmgr_address_table.c ${CMAKE_SOURCE_DIR}/core/services/netmgr/src/address_table.c ${CMAKE_SOURCE_DIR}/core/lib/runtime/src/freestanding_string.c)
 target_include_directories(test_netmgr_address_table PRIVATE ${CMAKE_SOURCE_DIR}/core/services/netmgr/src ${CMAKE_SOURCE_DIR}/core/services/netmgr/include ${CMAKE_SOURCE_DIR}/core/services/core/subsysmgr/include ${CMAKE_SOURCE_DIR}/core/lib/net/include ${CMAKE_SOURCE_DIR}/core/lib/runtime/include)
