@@ -289,6 +289,12 @@ class _Resolution:
             if policy[f"max_{name}"] < number:
                 self.refuse(f"resource_policy: max_{name} is {policy[f'max_{name}']}, "
                             f"but the programs need at least {number}")
+        if "size_budget" in self.pack["validation"]["require"]:
+            for name in ("kernel_file_kib", "kernel_ram_kib"):
+                if name not in policy:
+                    self.refuse(f"validation: size_budget needs {name} in resource_policy")
+        if policy.get("kernel_ram_kib", 0) > policy["ram_kib"]:
+            self.refuse("resource_policy: kernel_ram_kib is more than ram_kib")
         footprint = self.pack["profiles"].get("footprint")
         if footprint:
             self.check_footprint(footprint, policy["ram_kib"])

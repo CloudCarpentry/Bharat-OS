@@ -87,9 +87,9 @@ One kernel, and one file for each product that says what its image has
 
 | Ticket ID | Priority | Subsystem | Description & Acceptance Criteria | Status |
 |---|---|---|---|---|
-| **`BH-DOM-001`** | P1 | Tooling / Delivery | **Pack Resolver**: pack format, list of parts and `tools/pack_resolver/`. Wrong packs are refused with all reasons, unfinished parts block, the same inputs give the same file, security cannot be left out. Sample packs for six industries, one of them `RESOLVED`. | **DONE** (no target uses a pack yet) |
-| **`BH-PACK-P1-001`** | P1 | Tooling / Delivery | **A Pack Builds and Boots**: a target file names a pack; the industrial monitor (ARM64, MMU-Lite) boots with exactly the listed services, and excluded parts are proven absent from the kernel file. | NEXT |
-| **`BH-PACK-P1-002`** | P1 | Kernel | **Smaller Kernel**: tables sized for the CPUs and features of the target; a single-CPU RISC-V 32 or ARM32 kernel starts in 4 MiB of RAM or less. | BACKLOG |
+| **`BH-DOM-001`** | P1 | Tooling / Delivery | **Pack Resolver**: pack format, list of parts and `tools/pack_resolver/`. Wrong packs are refused with all reasons, unfinished parts block, the same inputs give the same file, security cannot be left out. Sample packs for six industries, one of them `RESOLVED`. | **DONE** |
+| **`BH-PACK-P1-001`** | P1 | Tooling / Delivery | **A Pack Builds and Boots**: a target file names a pack; the industrial monitor (ARM64, MMU-Lite) boots with exactly the listed services, and excluded parts are proven absent from the kernel file. | **DONE** in QEMU: `arm64_industrial_monitor_headless`, 64 MiB of RAM, 21 parts absent |
+| **`BH-PACK-P1-002`** | P1 | Kernel | **Smaller Kernel**: tables sized for the CPUs and features of the target; a single-CPU RISC-V 32 or ARM32 kernel starts in 4 MiB of RAM or less. | NEXT |
 | **`BH-DOM-002`** | P1 | Scheduler | **Guaranteed Execution Time**: a program gets its time in every period and cannot take more. | BACKLOG |
 | **`BH-DOM-003`** to `005` | P1 | Services | **Sensor to Actuator**: sensor service, actuator service with a safe state, and a watchdog. | BACKLOG |
 

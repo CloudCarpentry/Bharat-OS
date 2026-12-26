@@ -10,6 +10,8 @@ import queue
 from pathlib import Path
 from shutil import which
 
+from tools.pack_resolver import image
+
 # Printed by smp_print_masks() in core/boot/discovery/smp_boot.c.
 ONLINE_MASK_RE = re.compile(r"SMP_ONLINE_MASK:\s*([0-9A-Fa-f]{16})")
 
@@ -435,6 +437,13 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
         print(f"[Run] Wrote qualification evidence JSON to {evidence_path}")
     except Exception as e:
         print(f"[Run] Warning: Failed to write evidence JSON: {e}")
+
+    pack_report = manifest_path.parent / image.REPORT_NAME
+    if run_mode == "smoke" and pack_report.exists():
+        passed = contract_satisfied and not failure_observed
+        if not image.record_run(pack_report, target_name, passed, observed_required) and passed:
+            print("\n[Run] FAIL: the boot passed, but not everything that the pack demands was shown.")
+            return 1
 
     if run_mode == "smoke":
         if contract_satisfied and not failure_observed:

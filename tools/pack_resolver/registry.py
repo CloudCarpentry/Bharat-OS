@@ -35,6 +35,7 @@ class Part:
     switch: str | None = None
     switch_works: bool = False
     sources: list = field(default_factory=list)
+    shares_files: bool = False
     maturity: dict = field(default_factory=dict)
     proof: list = field(default_factory=list)
     memory: list = field(default_factory=list)

@@ -59,7 +59,10 @@ def _required_lines(contract_targets: dict, name: str) -> set:
 
 
 def load_boot_tests(repo_root: Path) -> list:
-    """The boot tests that CI runs: [(target name, configuration, lines that they demand)]."""
+    """The boot tests that CI runs: [(target name, configuration, lines that they demand)].
+
+    A target that is built from a pack does not count: a pack must not prove its own parts.
+    """
     contract_targets = load_yaml(repo_root / BOOT_CONTRACT)["targets"]
     paths = set()
     for ci_list in sorted((repo_root / CI_TARGET_LISTS).glob("*.yaml")):
@@ -67,7 +70,7 @@ def load_boot_tests(repo_root: Path) -> list:
     tests = []
     for path in sorted(paths):
         raw = load_yaml(repo_root / path)
-        if raw["name"] in contract_targets:
+        if raw["name"] in contract_targets and "pack" not in raw:
             tests.append((raw["name"], configuration_of(raw),
                           _required_lines(contract_targets, raw["name"])))
     return tests

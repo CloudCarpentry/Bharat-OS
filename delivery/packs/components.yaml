@@ -108,18 +108,24 @@ kernel_facilities:
     summary: A page of private memory is allocated when it is first used
     switch: BHARAT_ENABLE_DEMAND_PAGING
     sources: [core/kernel/src/mm/vm/demand_region.c]
+    shares_files: true
     maturity: [mm.demand_paging]
     memory: [MMU_FULL]
     proof: ["USER_INIT: PRIVATE_MEMORY_OK"]
   iommu:
     summary: Limits which memory a device can reach
     switch: BHARAT_ENABLE_IOMMU
-    sources: [core/kernel/src/mm/iommu]
+    sources:
+      - core/kernel/src/mm/iommu/iommu.c
+      - core/kernel/src/mm/iommu/iommu_domain.c
+      - core/kernel/src/mm/iommu/iommu_map.c
+      - core/kernel/src/mm/iommu/iommu_fault.c
+      - core/kernel/src/mm/iommu/iommu_device.c
     memory: [MMU_FULL]
   linux_layer:
     summary: Runs unmodified Linux programs
     switch: BHARAT_ENABLE_COMPAT_LINUX
-    sources: [core/personalities/compat/linux]
+    sources: [core/personalities/compat/linux, core/personalities/abi/linux]
     maturity: [personality.linux_compat]
     architectures: [x86_64, arm64, riscv64]
     memory: [MMU_FULL]
@@ -139,17 +145,23 @@ kernel_facilities:
   screen_output:
     summary: The kernel finds the screen and gives it to a program
     switch: BHARAT_BOOT_GUI
-    sources: [core/kernel/src/display]
+    sources:
+      - core/kernel/src/display/boot_video.c
+      - core/kernel/src/display/display_handoff.c
+      - core/kernel/src/display/display_fallback.c
+      - core/kernel/src/display/boot_gui.c
+      - core/kernel/src/display/boot_display_bridge.c
+      - core/kernel/src/device/input_handoff.c
     hardware: [display]
     proof: ["INIT: SCREEN_GIVEN_TO_BROKER"]
   kernel_benchmarks:
     summary: Measurements inside the kernel, for test images only
     switch: BHARAT_ENABLE_BENCHMARKS
-    sources: [core/kernel/src/benchmark]
+    sources: [quality/benchmarks/kernel/hmem_bench.c]
   cpu_stop_test:
     summary: Stops one CPU on purpose, for test images only
     switch: BHARAT_SMP_FAULT_TEST
-    sources: [core/kernel/src/sched]
+    sources: [core/kernel/src/sched/sched_fault_check.c]
     requires: [several_cpus]
     proof: ["SMP_STOP: RECOVERED"]
 

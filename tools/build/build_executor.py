@@ -5,6 +5,7 @@ from pathlib import Path
 from tools.build.models import ArtifactRecord, BuildOutputs, BuildPlan, ResolvedTarget
 from tools.build.paths import get_manifest_dir, get_output_root
 from tools.build.manifest_writer import write_build_manifest
+from tools.pack_resolver import image
 
 
 def run_command(cmd: list[str], cwd: Path | None = None) -> None:
@@ -48,7 +49,10 @@ def make_build_plan(target: ResolvedTarget, repo_root: Path, build_mode: str = N
 def execute_build(plan: BuildPlan, repo_root: Path) -> BuildOutputs:
     print(f"\n[Build] Starting build for {plan.target.name}")
 
+    pack = plan.target.source_metadata.get("pack")
     for cmd in plan.command_summary:
+        if pack and cmd[:2] == ["cmake", "--build"]:
+            image.check_configuration(pack, plan.build_dir)
         run_command(cmd, cwd=repo_root)
 
     # Collect canonical artifacts

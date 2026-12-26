@@ -263,10 +263,12 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         rt_fail("RT_SUPERVISOR_ERROR: threads of a program did not work or did not end\n", 13);
     }
     rt_log("RT_PROGRAMS: THREADS\n");
+#if BH_RT_IMAGE_HAS_LIBC_CHECK
     if (!rt_check_memory(boot, BH_RT_TASK_ROLE_LIBC, bh_libc_run_parent)) {
         rt_fail("RT_SUPERVISOR_ERROR: the C library did not work\n", 14);
     }
     rt_log("RT_PROGRAMS: LIBC\n");
+#endif
 }
 
 void _start(const bharat_user_startup_t *startup) {

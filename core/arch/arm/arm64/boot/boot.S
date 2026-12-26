@@ -11,7 +11,8 @@ _start:
     b       .real_start         /* 0x00: code0 */
     .word   0                   /* 0x04: code1 (padding) */
     .quad   0x80000             /* 0x08: text_offset */
-    .quad   0x0                 /* 0x10: image_size */
+    /* With the cleared memory: a loader puts the boot modules and the device tree after it */
+    .quad   _end - _start       /* 0x10: image_size */
     .quad   0x0                 /* 0x18: flags */
     .quad   0x0                 /* 0x20: res2 */
     .quad   0x0                 /* 0x28: res3 */

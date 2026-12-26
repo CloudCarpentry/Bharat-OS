@@ -34,6 +34,10 @@ properties:
     type: string
   footprint_profile:
     type: string
+  pack:
+    description: An industry pack below delivery/packs. It decides the parts and the services.
+    type: string
+    pattern: "^[a-z][a-z0-9_]*/[a-z][a-z0-9_]*$"
   implementation_maturity:
     type: object
     additionalProperties: false
