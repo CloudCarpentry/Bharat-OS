@@ -2,11 +2,11 @@
 #ifndef LV_CONF_SIMULATOR_H
 #define LV_CONF_SIMULATOR_H
 
-/* Include the base Bharat configuration */
+/* The configuration of the real system, so that the simulator draws the same pixels. */
 #include "lv_conf_bharat.h"
 
-/* Enable SDL for simulator */
-#define LV_USE_SDL              1
-/* #define LV_SDL_INCLUDE_PATH     <SDL2/SDL.h> */ /* Let CMake handle includes */
+/* The host compiler may not have the macros that lv_bharat_inttypes.h needs. */
+#undef LV_INTTYPES_INCLUDE
+#define LV_INTTYPES_INCLUDE <inttypes.h>
 
-#endif /*LV_CONF_SIMULATOR_H*/
+#endif /* LV_CONF_SIMULATOR_H */

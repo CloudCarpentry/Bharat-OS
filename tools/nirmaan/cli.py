@@ -36,6 +36,7 @@ def main():
         "doctor": "Check development environment.",
         "targets": "List available targets.",
         "demo": "Run a demo target.",
+        "gui": "Run the desktop shell on this computer, without the OS. 'gui test' checks it.",
         "resolve": "Resolve composition for a target.",
         "verify": "Verify composition for a target.",
     }
