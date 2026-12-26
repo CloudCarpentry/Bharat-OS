@@ -9,12 +9,16 @@ if (BHARAT_AUTOMOTIVE_PROFILE OR BHARAT_ENABLE_CAN)
     )
     target_link_libraries(canmgr_service PRIVATE
         bharat_libruntime
+        bharat_service_runtime
         bharat_libipc
         bharat_libcap
         bharatos_stack_can
     )
     bharat_configure_userspace_binary(canmgr_service)
-    target_include_directories(canmgr_service PRIVATE ${CMAKE_SOURCE_DIR}/core/services/include)
+    target_include_directories(canmgr_service PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/services/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+    )
 
     add_executable(cangw_service
         cangw/gateway.c
