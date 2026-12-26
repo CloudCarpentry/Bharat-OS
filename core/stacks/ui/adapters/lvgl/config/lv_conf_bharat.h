@@ -38,12 +38,21 @@
 
 #define LV_COLOR_DEPTH          32
 
+/* 32 boot events, the most that the kernel keeps, need about 70 KB on the diagnostics screen. */
+#define LV_MEM_SIZE             (128 * 1024U)
+
 /* Use custom memory allocators eventually, standard for now */
 #define LV_USE_STDLIB_MALLOC    LV_STDLIB_BUILTIN
 #define LV_USE_STDLIB_STRING    LV_STDLIB_BUILTIN
 #define LV_USE_STDLIB_SPRINTF   LV_STDLIB_BUILTIN
 
-/* Theme configuration */
+/* The text sizes of delivery/assets/themes/tokens.json */
+#define LV_FONT_MONTSERRAT_14   1
+#define LV_FONT_MONTSERRAT_16   1
+#define LV_FONT_MONTSERRAT_20   1
+#define LV_FONT_MONTSERRAT_28   1
+
+/* Theme configuration: the components bring their own styles */
 #define LV_USE_THEME_DEFAULT    0
 
 /* Enable empty stubs to make compiling simpler vs hacking headers */

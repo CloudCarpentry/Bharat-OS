@@ -22,8 +22,10 @@ void bh_lvgl_input_observed(void) {
   }
 }
 
-static void demo_snapshot(bh_shell_system_info_t *info, void *context) {
+/* No service reports more than this yet, and the shell says so for the rest. */
+static void read_system(bh_shell_system_info_t *info, void *context) {
   (void)context;
+  info->known = BH_SHELL_KNOWS_UPTIME;
   info->uptime_seconds = bharat_lvgl_now_ms() / 1000U;
 }
 
@@ -75,26 +77,27 @@ int main(int argc, char **argv) {
   }
 
   /* Transition to branded splash screen */
-  bh_shell_set_snapshot_provider(demo_snapshot, NULL);
+  static const bh_shell_provider_t provider = {
+      .source = BH_SHELL_DATA_LIVE, .system = read_system};
+  bh_shell_set_provider(&provider);
   bh_shell_start();
+  if (keyboard != NULL) {
+    lv_indev_set_group(keyboard, bh_shell_navigation_group());
+  }
 
   /* Ensure the screen is actually rendered */
   lv_timer_handler();
   printf("UI_NATIVE: SPLASH_VISIBLE\n");
 
-  /* In a real environment, wait briefly, then transition to HOME.
-     For this showcase we manually advance. */
-  // Note: bharat_ui_app_start initializes with Splash.
-  bh_shell_navigate(BH_SHELL_SCREEN_LAUNCHER);
-  if (keyboard != NULL) {
-    lv_indev_set_group(keyboard, bh_shell_navigation_group());
-  }
-  lv_timer_handler();
-  printf("UI_NATIVE: HOME_VISIBLE\n");
-
-  /* Main UI Pump loop */
+  /* The shell leaves the splash screen by itself when the boot is done. */
+  bool home_reported = false;
   for (;;) {
     uint32_t delay = lv_timer_handler();
+    if (!home_reported && bh_shell_current_screen() == BH_SHELL_SCREEN_LAUNCHER) {
+      lv_refr_now(NULL);
+      printf("UI_NATIVE: HOME_VISIBLE\n");
+      home_reported = true;
+    }
     bharat_lvgl_wait_ms(delay);
   }
 }
