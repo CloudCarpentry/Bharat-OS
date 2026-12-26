@@ -5,6 +5,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "threads.h"
+
 #define SMALL_COUNT 1000
 #define LARGE_BYTES (4U * 1024U * 1024U) /* malloc() asks the kernel for a mapping */
 #define AVX_TURNS 20000000UL
@@ -69,13 +71,31 @@ __attribute__((target("avx"))) static int avx_kept(unsigned long long mark) {
     return memcmp(first, pattern, sizeof(pattern)) == 0 && memcmp(last, pattern, sizeof(pattern)) == 0;
 }
 
+static const char *g_name;
+static int g_arguments;
+static int g_has_avx;
+
+/* Runs in another thread, after the first one has ended. exit() ends the one that waits too. */
+static void *report(void *argument) {
+    (void)argument;
+    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, AVX %s, threads\n", g_name, g_arguments,
+           0.125, g_has_avx ? "kept" : "not available");
+    exit(0);
+}
+
 int main(int argc, char **argv) {
     const int has_avx = __builtin_cpu_supports("avx");
     if (!sorted_numbers() || !large_memory() || !deep_stack() || (has_avx && !avx_kept((unsigned long long)getpid()))) {
         printf("LINUX_PROGRAM: %s FAILED\n", argv[0]);
         return 1;
     }
-    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, AVX %s\n", argv[0], argc, 0.125,
-           has_avx ? "kept" : "not available");
-    return 0;
+    const char *failed = threads_failed_step();
+    if (failed) {
+        printf("LINUX_PROGRAM: %s FAILED: %s\n", argv[0], failed);
+        return 1;
+    }
+    g_name = argv[0];
+    g_arguments = argc;
+    g_has_avx = has_avx;
+    return threads_end_from_another(report);
 }

@@ -6,6 +6,12 @@
 #include "kernel/status.h"
 #include "sched/sched.h"
 
+/* A thread that enters the program at entry, but not before user_thread_release(). It inherits
+ * CPUs and priority from the calling thread. NULL if the program may have no more threads. */
+bh_thread_t *user_thread_create(bh_process_t *process, const arch_user_entry_t *entry);
+/* cpus and priority: 0 keeps what the thread inherited. On a failure it is destroyed. */
+kstatus_t user_thread_release(bh_thread_t *thread, uint32_t cpus, uint32_t priority);
+
 /* The operations of a program on its own threads, see service_launch.h */
 kstatus_t user_thread_start(bh_process_t *process, uintptr_t request, uintptr_t result);
 kstatus_t user_thread_exists(const bh_process_t *process, uint64_t thread_id);

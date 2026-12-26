@@ -12,8 +12,9 @@ set(LINUX_HELLO ${CMAKE_CURRENT_BINARY_DIR}/linux_hello)
 add_custom_command(
     OUTPUT ${LINUX_HELLO}
     COMMAND ${BHARAT_LINUX_PROGRAM_CC} -m64 -O2 -Wall -Wextra -Werror -static-pie -s
-            ${CMAKE_CURRENT_SOURCE_DIR}/main.c -o ${LINUX_HELLO}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/main.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/main.c ${CMAKE_CURRENT_SOURCE_DIR}/threads.c -pthread -o ${LINUX_HELLO}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/main.c ${CMAKE_CURRENT_SOURCE_DIR}/threads.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/threads.h
     COMMENT "Building the Linux program linux_hello"
     VERBATIM)
 add_custom_target(linux_hello_program ALL DEPENDS ${LINUX_HELLO})

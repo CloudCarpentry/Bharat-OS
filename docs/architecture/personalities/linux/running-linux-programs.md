@@ -14,15 +14,15 @@ see_also:
 ---
 # Running Linux Programs
 
-An unmodified, statically linked Linux program starts, prints and ends on x86_64. The same file runs on Linux. This page says what works and what does not.
+An unmodified, statically linked Linux program starts, computes in several threads, prints and ends on x86_64. The same file runs on Linux. This page says what works and what does not.
 
 This has run in QEMU only. No real hardware has been used, and no speed has been measured.
 
 ## What was tested
 
-`core/services/core/linux_hello/main.c` is an ordinary C program. The build machine's own `gcc` links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX registers while another program runs, prints a floating-point number and returns from `main()`.
+`core/services/core/linux_hello/main.c` is an ordinary C program. The build machine's own `gcc` links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX registers while another program runs, prints a floating-point number and starts threads with `pthread_create()` (`threads.c`).
 
-`init` runs two of them at once on each CPU in turn, in the target `x86_64_desktop_headless_linux`. The boot contract of that target requires the output of all eight.
+`init` runs two of them at once on each CPU in turn, in the target `x86_64_desktop_headless_linux`. The boot contract of that target requires the output of all eight. The same source linked with musl has passed too. CI runs the version with the GNU C library.
 
 ## Starting one
 
@@ -39,11 +39,36 @@ The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CR
 | Static and position-independent (`gcc -static-pie`), up to 1 MiB | Runs |
 | Static at a fixed address below 1 GiB (`gcc -static`) | Refused: the kernel uses these addresses on x86_64 |
 | Dynamically linked | Refused: it needs a loader and files |
-| More than one thread, `fork`, `execve` | The call fails with `ENOSYS` |
+| Several threads | Run, see [Threads](#threads) |
+| `fork`, `execve` | The call fails with `ENOSYS` |
 | Reads or writes files | Only `/dev/null`, `/dev/zero`, the console and parts of `/proc` exist |
 | Uses signals | A handler can be set, but no signal is delivered |
 
 Linux programs have been tried on x86_64 only.
+
+## Threads
+
+`pthread_create()`, `pthread_join()`, `pthread_exit()`, mutexes, condition variables, barriers, detached threads and `_Thread_local` variables work with the GNU C library. They use these system calls:
+
+| Call | What it does here |
+|---|---|
+| `clone` | Starts a thread that shares everything with the others, which is what C libraries ask for. Any other request fails with `ENOSYS`. If no more threads fit it fails with `EAGAIN` |
+| `clone3`, `rseq`, `set_robust_list` | Fail with `ENOSYS`. The C library then does without them |
+| `futex` | Wait, wake, both with a bit set, and requeue |
+| `exit` | Ends the calling thread, and wakes the one that joins it. If the first thread calls it, the program goes on until all others have ended |
+| `exit_group` | Ends the whole program. `exit()` and the return from `main()` use it |
+| `sched_yield`, `nanosleep`, `clock_nanosleep` | As on Linux. The length of a sleep is rounded up to the next tick |
+| `sched_getaffinity` | Shows the CPUs that are on, for the calling thread and the program only |
+
+A Linux thread is a [native thread](../../kernel/tasks-threads/program-threads.md) that begins in the middle of a system call: `arch_user_entry_copy()` gives it the registers of its parent. The scheduler places it on any CPU.
+
+Not done:
+
+- Signals between threads. `pthread_kill()` and `pthread_cancel()` do not work.
+- Timeouts at a time of day. The kernel does not know the date, so `futex` refuses `CLOCK_REALTIME` with a timeout, which `pthread_mutex_timedlock()` and `sem_timedwait()` use. `pthread_cond_timedwait()` works on `CLOCK_MONOTONIC`.
+- Locks that survive the end of their owner, locks that lend a priority, and locks in memory that two programs share.
+- System calls of one program take turns on its home CPU. Computing is parallel, but a program whose threads mostly make system calls gains little. This has not been compared with Linux.
+- Rounding modes and other settings of the floating-point unit are those of a new program, not those of the parent thread.
 
 ## AVX
 
@@ -72,4 +97,6 @@ The C library makes its stack guard from 16 bytes that the kernel must supply. O
 
 - What Linux programs expect belongs in `core/personalities/compat/linux/`. The kernel calls it through `personality_ops_t`: `prepare_start` before the first thread runs, `normalize_syscall_return` for every result, and `process_ended` when the program is released.
 - A call that does nothing must fail. A program builds on a success.
+- What a thread has for itself, such as its signal mask, is in `personality_data` of the thread.
+- An architecture needs `arch_user_entry_copy()` for `clone`. Until it has one, `clone` fails with `ENOSYS`.
 - State of a program is reached from its home CPU only, so it needs no lock. The tables of pipes, eventfds, timerfds and epoll instances are still shared by all programs without one. Fix that before programs on different CPUs use them at the same time.

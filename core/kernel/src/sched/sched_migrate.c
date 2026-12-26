@@ -261,14 +261,20 @@ kstatus_t sched_commit_owner(bh_thread_t *thread, uint32_t old_owner, uint32_t n
   return K_OK;
 }
 
-/* A CPU that may run the thread, or UINT32_MAX. */
-static uint32_t sched_find_allowed_cpu(const bh_thread_t *thread) {
+uint32_t sched_allowed_cpus(const bh_thread_t *thread) {
+  uint32_t cpus = 0U;
   for (uint32_t cpu = 0; cpu < g_active_core_count; ++cpu) {
     if (sched_cpu_accepts_threads(cpu) && sched_placement_allows(thread, (int)cpu)) {
-      return cpu;
+      cpus |= 1U << cpu;
     }
   }
-  return UINT32_MAX;
+  return cpus;
+}
+
+/* A CPU that may run the thread, or UINT32_MAX. */
+static uint32_t sched_find_allowed_cpu(const bh_thread_t *thread) {
+  const uint32_t cpus = sched_allowed_cpus(thread);
+  return cpus != 0U ? (uint32_t)__builtin_ctz(cpus) : UINT32_MAX;
 }
 
 /* If the thread may no longer run on this CPU, start a move to one where it may. */

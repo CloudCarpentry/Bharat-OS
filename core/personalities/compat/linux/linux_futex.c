@@ -1,28 +1,15 @@
 /* SPDX-License-Identifier: MIT */
 #include "linux_futex.h"
 #include "linux_errno.h"
-#include "linux_types.h"
+#include "linux_thread.h"
 #include "process/user_thread.h"
 #include "sched/sched.h"
 #include "syscall/usercopy.h"
+#include "time/ktime.h"
 
 /* Only between the threads of one program, whatever FUTEX_PRIVATE_FLAG says. */
 
-/* The timeout in ticks. One that has a part of a tick left waits for the whole one. */
-static long futex_ticks(uintptr_t timeout, uint64_t *ticks) {
-    linux_timespec_t ts = {0};
-    *ticks = THREAD_WAIT_FOREVER;
-    if (timeout == 0U) return 0;
-    if (bh_copy_from_user(&ts, (const void *)timeout, sizeof(ts)) != BH_OK) return -LINUX_EFAULT;
-    if (ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000L) return -LINUX_EINVAL;
-    *ticks = (uint64_t)ts.tv_sec * 1000U + ((uint64_t)ts.tv_nsec + 999999U) / 1000000U;
-    return 0;
-}
-
-static long futex_wait(uintptr_t address, uint32_t expected, uint32_t bits, uintptr_t timeout) {
-    uint64_t ticks;
-    const long failed = futex_ticks(timeout, &ticks);
-    if (failed != 0) return failed;
+static long wait_for_ticks(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
     switch (user_word_wait(address, expected, bits, ticks)) {
     case K_OK: return 0;
     case K_ERR_AGAIN: return -LINUX_EAGAIN;
@@ -31,23 +18,65 @@ static long futex_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint
     }
 }
 
+/* FUTEX_WAIT gives a length of time, and FUTEX_WAIT_BITSET a point in time. */
+static long futex_wait(uintptr_t address, uint32_t expected, uint32_t bits, uintptr_t timeout,
+                       bool absolute, bool time_of_day) {
+    if (timeout == 0U) return wait_for_ticks(address, expected, bits, THREAD_WAIT_FOREVER);
+    uint64_t time = 0U;
+    const long failed = linux_read_time(timeout, &time);
+    if (failed != 0) return failed;
+    if (absolute) {
+        if (time_of_day) return -LINUX_ENOSYS; /* the kernel does not know it */
+        const uint64_t now = bh_ktime_now();
+        time = time > now ? time - now : 0U;
+    }
+    return wait_for_ticks(address, expected, bits, time != 0U ? sched_ticks_for_ns(time) : 0U);
+}
+
+/* Wakes some and lets the others wait for another word, so that they do not all wake up only
+ * to wait for the same lock. */
+static long futex_requeue(const bh_process_t *process, uintptr_t from, uintptr_t to,
+                          uint32_t wake, uint32_t move) {
+    if (to % sizeof(uint32_t) != 0U || wake > INT32_MAX || move > INT32_MAX) return -LINUX_EINVAL;
+    const uint32_t woken = thread_wake(process, THREAD_WAIT_WORD, from, UINT32_MAX, wake);
+    return (long)(woken + thread_wait_move(process, from, to, move));
+}
+
 bh_operation_result_t linux_futex_dispatch(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->process) return bh_op_result_value(-LINUX_EINVAL);
     const uintptr_t address = ctx->regs.arg[0];
-    const int command = (int)ctx->regs.arg[1] & (int)FUTEX_CMD_MASK;
+    const uint32_t operation = (uint32_t)ctx->regs.arg[1];
+    const bool time_of_day = (operation & FUTEX_CLOCK_REALTIME) != 0U;
     const uint32_t value = (uint32_t)ctx->regs.arg[2];
-    const bool has_bits = command == FUTEX_WAIT_BITSET || command == FUTEX_WAKE_BITSET;
-    const uint32_t bits = has_bits ? (uint32_t)ctx->regs.arg[5] : UINT32_MAX;
-    if (address % sizeof(uint32_t) != 0U || bits == 0U) return bh_op_result_value(-LINUX_EINVAL);
+    const uint32_t last = (uint32_t)ctx->regs.arg[5];
+    if (address % sizeof(uint32_t) != 0U) return bh_op_result_value(-LINUX_EINVAL);
 
-    switch (command) {
+    switch (operation & (uint32_t)FUTEX_CMD_MASK) {
     case FUTEX_WAIT:
+        return bh_op_result_value(futex_wait(address, value, UINT32_MAX, ctx->regs.arg[3], false,
+                                             false));
     case FUTEX_WAIT_BITSET:
-        return bh_op_result_value(futex_wait(address, value, bits, ctx->regs.arg[3]));
+        if (last == 0U) return bh_op_result_value(-LINUX_EINVAL);
+        return bh_op_result_value(futex_wait(address, value, last, ctx->regs.arg[3], true,
+                                             time_of_day));
     case FUTEX_WAKE:
-    case FUTEX_WAKE_BITSET:
         return bh_op_result_value(
-            (long)thread_wake(ctx->process, THREAD_WAIT_WORD, address, bits, value));
+            (long)thread_wake(ctx->process, THREAD_WAIT_WORD, address, UINT32_MAX, value));
+    case FUTEX_WAKE_BITSET:
+        if (last == 0U) return bh_op_result_value(-LINUX_EINVAL);
+        return bh_op_result_value(
+            (long)thread_wake(ctx->process, THREAD_WAIT_WORD, address, last, value));
+    case FUTEX_CMP_REQUEUE: {
+        uint32_t now = 0U;
+        if (bh_copy_from_user(&now, (const void *)address, sizeof(now)) != BH_OK)
+            return bh_op_result_value(-LINUX_EFAULT);
+        if (now != last) return bh_op_result_value(-LINUX_EAGAIN);
+        return bh_op_result_value(futex_requeue(ctx->process, address, ctx->regs.arg[4], value,
+                                                (uint32_t)ctx->regs.arg[3]));
+    }
+    case FUTEX_REQUEUE:
+        return bh_op_result_value(futex_requeue(ctx->process, address, ctx->regs.arg[4], value,
+                                                (uint32_t)ctx->regs.arg[3]));
     default:
         return bh_op_result_value(-LINUX_ENOSYS);
     }

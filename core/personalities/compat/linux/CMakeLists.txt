@@ -5,6 +5,7 @@ add_library(bharatos_personality_linux STATIC
     linux_syscall.c
     linux_process.c
     linux_start.c
+    linux_thread.c
     linux_futex.c
     linux_pipe.c
     linux_eventfd.c

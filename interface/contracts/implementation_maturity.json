@@ -29,7 +29,7 @@
       "id": "personality.linux_compat",
       "maturity": "PARTIAL",
       "sources": ["core/personalities/compat/linux"],
-      "evidence": "An unmodified static program with the GNU C library starts, prints and ends on every CPU (x86_64_desktop_headless_linux, x86_64 in QEMU). No threads, fork, execve, files, shared libraries or signals. The other translated calls pass host tests only, and pipes, eventfd, timerfd and epoll share unlocked tables between CPUs."
+      "evidence": "An unmodified static program with the GNU C library starts, runs several threads, prints and ends on every CPU (x86_64_desktop_headless_linux, x86_64 in QEMU). No fork, execve, files, shared libraries or signals. The other translated calls pass host tests only, and pipes, eventfd, timerfd and epoll share unlocked tables between CPUs."
     },
     {
       "id": "personality.android_compat",
@@ -95,7 +95,7 @@
       "id": "sched.program_threads",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/process/user_thread.c", "core/kernel/src/sched/sched_thread.c", "core/lib/include/thread_user.h"],
-      "evidence": "A program starts more threads in user mode, on any CPU, and all of them end with it (USER_INIT: THREADS_OK, RT_PROGRAMS: THREADS), with MMU, MMU-Lite and MPU. They can wait for a word or for the end of a thread, and each has a pointer to its own data. No _Thread_local variables and no Linux clone. QEMU only."
+      "evidence": "A program starts more threads in user mode, on any CPU, and all of them end with it (USER_INIT: THREADS_OK, RT_PROGRAMS: THREADS), with MMU, MMU-Lite and MPU. They can wait for a word or for the end of a thread, and each has a pointer to its own data. No _Thread_local variables in native programs. Linux programs start threads with clone on x86_64 (x86_64_desktop_headless_linux, host_test_linux_threads). QEMU only."
     },
     {
       "id": "userspace.c_library",

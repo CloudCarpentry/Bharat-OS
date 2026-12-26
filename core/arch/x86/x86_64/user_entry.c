@@ -37,8 +37,64 @@ kstatus_t arch_user_entry_prepare(
     out->user_sp = aligned_sp - sizeof(uintptr_t);
     out->arg0 = arg0;
     out->aspace = aspace;
+    out->has_registers = false;
     // out->flags preserved
     return K_OK;
+}
+
+kstatus_t arch_user_entry_copy(
+    arch_user_entry_t *out,
+    address_space_t *aspace,
+    const trap_frame_t *frame,
+    uintptr_t user_sp)
+{
+    if (!out || !aspace || !frame) return K_ERR_INVALID_ARG;
+    /* IRETQ would fault in the kernel on an address that is not canonical */
+    if ((frame->pc >> 47) != 0U || (user_sp >> 47) != 0U) return K_ERR_INVALID_ARG;
+
+    out->entry_pc = frame->pc;
+    out->user_sp = user_sp;
+    out->aspace = aspace;
+    out->has_registers = true;
+    for (uint32_t i = 0; i < sizeof(out->registers) / sizeof(out->registers[0]); ++i)
+        out->registers[i] = frame->gpr[i];
+    return K_OK;
+}
+
+/* The registers are numbered as in syscall_entry.S */
+__attribute__((noreturn)) static void enter_with_registers(const arch_user_entry_t *entry) {
+    __asm__ volatile (
+        "cli\n\t"
+        "swapgs\n\t"
+        "pushq $" X86_STRINGIFY(X86_USER_DS) "\n\t"
+        "pushq %1\n\t"
+        "pushq $0x202\n\t"
+        "pushq $" X86_STRINGIFY(X86_USER_CS) "\n\t"
+        "pushq %2\n\t"
+        "movw $" X86_STRINGIFY(X86_USER_DS) ", %%cx\n\t"
+        "movw %%cx, %%ds\n\t"
+        "movw %%cx, %%es\n\t"
+        "movq 8(%%rax), %%rdi\n\t"
+        "movq 16(%%rax), %%rsi\n\t"
+        "movq 24(%%rax), %%rdx\n\t"
+        "movq 32(%%rax), %%r10\n\t"
+        "movq 40(%%rax), %%r8\n\t"
+        "movq 48(%%rax), %%r9\n\t"
+        "movq 72(%%rax), %%rbx\n\t"
+        "movq 80(%%rax), %%rbp\n\t"
+        "movq 88(%%rax), %%r12\n\t"
+        "movq 96(%%rax), %%r13\n\t"
+        "movq 104(%%rax), %%r14\n\t"
+        "movq 112(%%rax), %%r15\n\t"
+        "xorl %%ecx, %%ecx\n\t"
+        "xorl %%r11d, %%r11d\n\t"
+        "xorl %%eax, %%eax\n\t" /* what the system call returns here */
+        "iretq\n\t"
+        :
+        : "a"(entry->registers), "r"(entry->user_sp), "r"(entry->entry_pc)
+        : "memory"
+    );
+    __builtin_unreachable();
 }
 
 static void print_hex(uint64_t val) {
@@ -55,6 +111,7 @@ static void print_hex(uint64_t val) {
 
 __attribute__((noreturn))
 void arch_enter_user(const arch_user_entry_t *entry) {
+    if (entry->has_registers) enter_with_registers(entry);
     uint64_t cr3_val;
     __asm__ volatile("mov %%cr3, %0" : "=r"(cr3_val));
 

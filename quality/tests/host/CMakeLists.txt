@@ -1140,6 +1140,8 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c
@@ -1173,6 +1175,8 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c
@@ -1185,6 +1189,15 @@ if(BHARAT_BUILD_HOST_TESTS)
     target_compile_definitions(test_linux_start PRIVATE BHARAT_HOST_TEST=1)
     add_test(NAME host_test_linux_start COMMAND test_linux_start)
 
+    add_executable(test_linux_threads
+        compat/linux/test_linux_threads.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+    )
+    target_include_directories(test_linux_threads PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_threads PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_test_linux_threads COMMAND test_linux_threads)
+
     add_executable(test_linux_ecosystem_phase4
         ../core/personality/test_linux_ecosystem_phase4.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_compat.c
@@ -1193,6 +1206,8 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c

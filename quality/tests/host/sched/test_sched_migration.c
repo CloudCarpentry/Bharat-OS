@@ -361,7 +361,9 @@ static void test_refused_move(void) {
 
   /* Affinity is binding: with no room on CPU 1 the thread waits, but not lost. */
   g_cpu = 0U;
+  assert(sched_allowed_cpus(t) == (1U << CPUS) - 1U);
   assert(sched_set_affinity(t->thread_id, 1U << 1U) == 0);
+  assert(sched_allowed_cpus(t) == 1U << 1U);
   run_all(10U);
   assert(t->owner_cpu == 0U && rq_of(0U)->current_thread != t);
   rq_of(1U)->free_entity_head = head;
@@ -790,6 +792,7 @@ static void test_target_stops_during_move(void) {
         tick(i % CPUS);
       }
       run_without(1U, NOTICE_ROUNDS);
+      assert(sched_allowed_cpus(t) == ((1U << CPUS) - 1U & ~(1U << 1U)));
       if (t->owner_cpu != 1U) {
         /* Before the commit: it runs on, and nobody else has it. */
         given_up++;
@@ -1213,6 +1216,44 @@ static void test_waits_of_a_program(void) {
   assert(waiting[1]->wait_kind == THREAD_WAIT_NONE && !sched_thread_exists(ends_id));
 }
 
+/* From one word to another, as many as asked for, and without waking anyone */
+static void test_waits_move_to_another_word(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  bh_process_t *program = process_create("moves");
+  bh_process_t *other = process_create("other");
+  bh_thread_t *first = thread_of(program);
+  bh_thread_t *waiting[5];
+  for (uint32_t i = 0; i < 5U; ++i) waiting[i] = thread_of(i < 4U ? program : other);
+  fall_asleep(waiting[4], THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 20U);
+  fall_asleep(waiting[3], THREAD_WAIT_END, 0x1000U, UINT32_MAX, 20U);
+  for (uint32_t i = 0; i < 3U; ++i) {
+    fall_asleep(waiting[i], THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 20U);
+  }
+  make_current(first, 23U);
+  assert(thread_wait_move(program, 0x1000U, 0x2000U, 0U) == 0U);
+  assert(thread_wait_move(program, 0x1004U, 0x2000U, 9U) == 0U);
+  assert(thread_wait_move(program, 0x1000U, 0x2000U, 2U) == 2U);
+  assert(thread_wait_move(program, 0x1000U, 0x2000U, 9U) == 1U);
+  for (uint32_t i = 0; i < 5U; ++i) assert(waiting[i]->state == THREAD_STATE_BLOCKED);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 9U) == 0U);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x2000U, UINT32_MAX, 9U) == 3U);
+  assert(waiting[3]->wait_key == 0x1000U && waiting[4]->wait_key == 0x1000U);
+}
+
+/* Never too few: the tick that is running now is not a whole one */
+static void test_ticks_for_a_time(void) {
+  reset();
+  sched_local_rq()->tick_hz = 250U;
+  assert(sched_ticks_for_ns(0U) == 1U);
+  assert(sched_ticks_for_ns(1U) == 2U);
+  assert(sched_ticks_for_ns(4000000U) == 2U);
+  assert(sched_ticks_for_ns(4000001U) == 3U);
+  assert(sched_ticks_for_ns(UINT64_MAX) == UINT64_MAX / 4000000U + 2U);
+  sched_local_rq()->tick_hz = 0U;
+  assert(sched_ticks_for_ns(UINT64_MAX) == 1U);
+}
+
 /* The register of each CPU. A program may change it, as on ARM64. */
 static uintptr_t g_thread_pointer[CPUS];
 bool arch_thread_pointer_load(uintptr_t value) {
@@ -1244,6 +1285,14 @@ static void test_thread_pointers(void) {
   assert(g_thread_pointer[0] == 0xA0U);
   make_current(b, 24U);
   assert(g_thread_pointer[0] == 0xB0U);
+
+  /* For a thread that has not run yet: the caller keeps its own */
+  assert(sched_thread_pointer() == 0xB0U);
+  assert(sched_give_thread_pointer(none, UINTPTR_MAX) == K_ERR_UNSUPPORTED);
+  assert(none->thread_pointer == 0U && g_thread_pointer[0] == 0xB0U);
+  assert(sched_give_thread_pointer(none, 0xC0U) == K_OK && g_thread_pointer[0] == 0xB0U);
+  make_current(none, 25U);
+  assert(g_thread_pointer[0] == 0xC0U);
 }
 
 static void test_threads_are_limited(void) {
@@ -1695,6 +1744,8 @@ int main(void) {
   test_idle_cpu_stays_in_the_space_for_a_moment();
   test_idle_cpu_leaves_with_the_last_thread();
   test_waits_of_a_program();
+  test_waits_move_to_another_word();
+  test_ticks_for_a_time();
   test_thread_pointers();
   test_threads_are_limited();
   test_affinity_waits_for_a_silent_cpu();

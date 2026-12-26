@@ -41,8 +41,6 @@ struct bh_process;
 typedef struct linux_process_state {
     linux_fd_map_t fd_table[LINUX_MAX_FDS];
     int next_fd;
-    uint64_t clear_child_tid_ptr;
-    uint64_t signal_mask;
     char cwd[256];
 } linux_process_state_t;
 

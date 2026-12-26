@@ -598,6 +598,9 @@ struct bh_thread {
     uint32_t wait_bits;
     uint64_t wait_key;
     uint64_t wait_order;  /* who waits longest is woken first */
+
+    /* Of the program's personality. Zero when the thread is created. */
+    uint64_t personality_data[2];
 };
 
 #if defined(__cplusplus)
@@ -689,10 +692,20 @@ kstatus_t thread_wait_finish(uint64_t ticks);
  * returns how many. */
 uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
                      uint32_t bits, uint32_t max);
+/* Lets up to max threads that wait for the word at from wait for the one at to instead. */
+uint32_t thread_wait_move(const bh_process_t *process, uint64_t from, uint64_t to, uint32_t max);
+/* Ticks that last at least this long, whatever is left of the present one */
+uint64_t sched_ticks_for_ns(uint64_t ns);
 
 /* Sets the calling thread's pointer to its own data, which the program finds in a register.
  * K_ERR_UNSUPPORTED if programs set the register themselves, as on RISC-V. */
 kstatus_t sched_set_thread_pointer(uintptr_t value);
+/* The same for a thread that has not run yet */
+kstatus_t sched_give_thread_pointer(bh_thread_t *thread, uintptr_t value);
+/* What the calling thread has there now */
+uintptr_t sched_thread_pointer(void);
+/* One bit for each CPU that is in use and that the thread may run on */
+uint32_t sched_allowed_cpus(const bh_thread_t *thread);
 
 /* Ends all threads of a program except the caller, which has to end itself if it is one of
  * them. Call it on the home CPU of the program. Threads that run elsewhere end a little

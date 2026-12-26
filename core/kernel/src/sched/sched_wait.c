@@ -1,5 +1,6 @@
 #include "sched/sched.h"
 #include "sched_internal.h"
+#include "time/ktime.h"
 
 void sched_wait_queue_init(wait_queue_t* queue) {
   if (queue) {
@@ -221,4 +222,26 @@ uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint6
     }
   }
   return woken;
+}
+
+uint32_t thread_wait_move(const bh_process_t *process, uint64_t from, uint64_t to, uint32_t max) {
+  uint32_t moved = 0U;
+  uint32_t cursor = 0U;
+  bh_thread_t *thread;
+  while (moved < max && (thread = process_next_thread(process->process_id, &cursor)) != NULL) {
+    if (thread->wait_kind == THREAD_WAIT_WORD && thread->wait_key == from) {
+      thread->wait_key = to;
+      ++moved;
+    }
+  }
+  return moved;
+}
+
+uint64_t sched_ticks_for_ns(uint64_t ns) {
+  const uint32_t hz = sched_local_rq()->tick_hz;
+  if (hz == 0U) {
+    return 1U;
+  }
+  const uint64_t tick_ns = BH_KTIME_NS_PER_SEC / hz;
+  return ns / tick_ns + (ns % tick_ns != 0U ? 2U : 1U);
 }

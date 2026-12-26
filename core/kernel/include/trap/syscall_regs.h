@@ -20,6 +20,7 @@ typedef struct bh_syscall_ctx {
     bh_personality_id_t personality;
     bh_syscall_regs_t regs;
     const struct bh_syscall_meta *desc;
+    const trap_frame_t *frame; /* all registers of the program, for a call that copies them */
 } bh_syscall_ctx_t;
 
 bool arch_trap_is_syscall(const trap_frame_t *frame);

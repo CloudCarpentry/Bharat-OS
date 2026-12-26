@@ -33,6 +33,8 @@ Bharat-OS supports ecosystem personalities (Linux, Android, POSIX) to allow runn
    - A call that does nothing must fail with the error that Linux programs expect. Never report success for it, and never return random numbers that can be guessed.
    - The kernel reaches a personality only through `personality_ops_t` (`prepare_start`, `normalize_syscall_return`, `process_ended`). What is kept for a program is used on its home CPU and freed in `process_ended`.
    - Errors of the system call gate itself also go through `normalize_syscall_return`, so an unknown Linux call is `ENOSYS`.
+   - A Linux thread is a native thread. Start and end it with the functions in `process/user_thread.h`, wait with `user_word_wait()`, and keep what belongs to one thread in its `personality_data`. Never keep a pointer to the stack of a waiting thread.
+   - Check a change to threads with an ordinary `pthread` program that also runs on Linux (`linux_hello/threads.c`), because C libraries use calls and options that a test of single calls does not think of.
 
 ## Verification Checklist
 
