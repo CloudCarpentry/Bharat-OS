@@ -65,3 +65,29 @@ if(Threads_FOUND)
 endif()
 bh_add_usb_test(test_usb_string test_usb_string.c)
 bh_add_usb_test(test_usb_classify test_usb_classify.c)
+bh_add_usb_test(test_usb_malformed test_usb_malformed.c)
+
+# Deterministic fuzzing driver (works with GCC and Clang).
+add_executable(fuzz_usb_descriptor fuzz_usb_descriptor.c)
+target_link_libraries(fuzz_usb_descriptor PRIVATE bh_usb_descriptor bh_usb_test_flags)
+add_test(NAME fuzz_usb_descriptor_deterministic COMMAND fuzz_usb_descriptor)
+
+# Optional libFuzzer target (requires Clang).
+if(BH_USB_ENABLE_LIBFUZZER)
+    if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "BH_USB_ENABLE_LIBFUZZER=ON requires Clang (libFuzzer)")
+    endif()
+    add_executable(fuzz_usb_descriptor_libfuzzer fuzz_usb_descriptor.c)
+    target_compile_definitions(fuzz_usb_descriptor_libfuzzer PRIVATE
+        BH_USB_FUZZ_LIBFUZZER=1)
+    target_compile_options(fuzz_usb_descriptor_libfuzzer PRIVATE
+        -fsanitize=fuzzer,address -fno-omit-frame-pointer)
+    target_link_options(fuzz_usb_descriptor_libfuzzer PRIVATE
+        -fsanitize=fuzzer,address)
+    target_link_libraries(fuzz_usb_descriptor_libfuzzer PRIVATE
+        bh_usb_descriptor bh_usb_test_flags)
+    add_test(NAME fuzz_usb_descriptor_libfuzzer
+        COMMAND fuzz_usb_descriptor_libfuzzer -runs=2000
+            ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/malformed
+            ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/random)
+endif()
