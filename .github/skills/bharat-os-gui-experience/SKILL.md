@@ -32,8 +32,8 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
      - Employs compositor service (`compositord`), display manager (`displayd`), and VirtIO-GPU / DRM drivers. Surfaces are capability-governed across isolated client processes.
 
 3. **Capability-Mediated Input Stream (ADR-034)**:
-   - `inputmgr` owns the normalized, bounded input queue.
-   - Applications discover `inputmgr` through nameservice and invoke bounded drains (at most 16 fixed-width events per invocation).
+   - `inputmgr` owns the normalized, bounded input queue, and `display_broker` is its only reader.
+   - Applications get the events of their own window from the broker (`NextWindowEvents`, at most 8 per call). Never give a program the input of another one.
    - Clients receive fixed-width by-value events (`uint32_t`, `int16_t`). **Never pass raw driver pointers, device registers, or shared queue memory.**
 
 4. **Artwork and Colours**:
@@ -48,6 +48,11 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    - The shell shows only what its provider (`bh_shell_set_provider`) reports. Missing data is "Not available". Invented data belongs in `tools/ui_simulator/simulated_data.c` alone.
    - Call `lv_strcmp`, not `strcmp`: the C library's `strcmp` pulls a second `memcpy` into guest programs and the link fails.
    - A guest program may be at most 1 MiB. Check the size of `gui_showcase` after adding fonts or pictures.
+
+6. **Windows (ADR-043)**:
+   - `display_broker` owns the screen, the windows, the focus and the pointer. `windows.c` has no system calls, so test it on the host (`host_test_display_windows`).
+   - A program with a window uses `bharat_lvgl_window_open()`, see `experience/apps/uptime/main.c`. Never map the screen into a program.
+   - What the user does with a frame must work while the program hangs.
 
 ## Canonical GUI Targets by Device Profile
 
@@ -92,6 +97,7 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    Under QEMU, visual boot must emit:
    - `INIT: SCREEN_GIVEN_TO_BROKER` (the kernel gave the screen away, and `display_broker` has it, ADR-041)
    - `[gui] display-ready` and `[gui] first-frame-presented` (the broker copied the first picture to the screen)
+   - `DISPLAY_BROKER: WINDOW_SHOWN … title=Notes` and `title=Uptime` (desktop profile only, ADR-043)
    - `UI_NATIVE: HOME_VISIBLE` (the shell shows Home)
    - `INPUT: POINTER_READY`, `INPUT: KEYBOARD_READY` and `INIT: INPUT_GIVEN_TO_SERVICE` (`input_service` runs the devices, ADR-042)
 

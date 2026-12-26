@@ -19,11 +19,12 @@ only the Python standard library, and gives the same bytes on every machine.
 | `rasterize_svg.py` | Turns SVG into pixels |
 | `quantize.py` | Turns pixels into the bytes of a display format |
 | `generate_theme.py` | Checks the themes, contrast included, and makes the C header |
+| `generate_title_font.py` | Makes the letters for window titles from a font of LVGL, for `bharat/ui/title_font.h` |
 | `make_banner.py` | Draws the banners, see below |
 
 | Output below `build/<preset>/generated/` | CMake target |
 |---|---|
-| `include/bharat/ui/theme_tokens.h` | `bharat_ui_tokens` |
+| `include/bharat/ui/theme_tokens.h`, `include/bharat/ui/title_font.h` | `bharat_ui_tokens` |
 | `ui/images/bharat/ui/images.h` and one C file for each picture | `bharat_ui_images`, not in Tier 0 builds |
 
 | Format | Tier | C type | Bytes |

@@ -5,6 +5,7 @@ date: 2026-12-26
 see_also:
   - ADR-035-tiered-display-and-kernel-zero-bloat-policy.md
   - ADR-036-bootstrap-service-readiness.md
+  - ADR-043-windows-of-several-programs.md
 ---
 
 # Context
@@ -24,9 +25,9 @@ no program in user space could reach the screen: the display broker had no pixel
 3. **`init` passes the screen on, the display broker owns it.** `init` takes the screen and sends it to
    `display_broker` (`ProvideDisplay`, accepted once), and then starts the desktop. No other program gets a
    capability for the screen. `init` keeps its own capability, because closing it would end the mapping of the broker.
-4. **Programs draw into a shared buffer.** A program leases the display, asks the broker for a buffer
+4. **Programs draw into a shared buffer.** A program opens a window (ADR-043, at first it leased the display), asks the broker for a buffer
    (`CreateBuffer`, at most 256 KiB, the largest memory object), draws a part of the picture into it, and calls
-   `PresentRegion`. The broker checks lease, buffer, rectangle and stride, copies the pixels, and only then answers.
+   `PresentRegion`. The broker checks window, buffer, rectangle and stride, copies the pixels, and only then answers.
 5. **The desktop is optional.** The programs are packed, and `init` starts them, for the desktop and mobile
    profiles with `BHARAT_BOOT_GUI`. A failure is written to the log and does not stop the boot.
 
@@ -36,9 +37,8 @@ no program in user space could reach the screen: the display broker had no pixel
   `x86_64_input_showcase_gui`, which existed only for a demo in the kernel and did not link any more.
 - Boot checks read `INIT: SCREEN_GIVEN_TO_BROKER`, `[gui] display-ready`, `[gui] first-frame-presented` and
   `UI_NATIVE: HOME_VISIBLE`. `tools/test/qemu_gui_smoke.py` checks the pixels.
-- One program at a time can use the display. There is no compositor: the surface operations of broker v2 answer
-  `ERR_OPCODE`.
-- The lease of a program that crashed is not taken back yet, so the display stays with the last picture.
+- At first one program at a time could use the display. ADR-043 changed that. The surface operations of broker v2
+  answer `ERR_OPCODE`.
 - Every picture is copied once, and there is no wait for the vertical blank, so tearing is possible.
 - A panic is written to the serial port only once the screen has been given away.
 

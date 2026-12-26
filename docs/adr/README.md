@@ -77,6 +77,7 @@ Use this minimum structure for all new ADRs:
 | ADR-040 | Unified Embedded Board Support and Memory-Aware Linker Framework | [`ADR-040-unified-embedded-board-and-linker-framework.md`](ADR-040-unified-embedded-board-and-linker-framework.md) |
 | ADR-041 | User-Space Screen Ownership | [`ADR-041-user-space-screen-ownership.md`](ADR-041-user-space-screen-ownership.md) |
 | ADR-042 | User-Space Input Devices | [`ADR-042-user-space-input-devices.md`](ADR-042-user-space-input-devices.md) |
+| ADR-043 | Windows of Several Programs | [`ADR-043-windows-of-several-programs.md`](ADR-043-windows-of-several-programs.md) |
 
 ### Functional ADR Extensions
 

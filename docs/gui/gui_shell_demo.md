@@ -26,7 +26,8 @@ of it runs in the kernel. The guest program `experience/apps/gui_showcase` and t
 ```
 
 In QEMU the program `gui_showcase` draws the shell through the display broker, and the kernel draws nothing, see
-[ADR-041](../adr/ADR-041-user-space-screen-ownership.md). Mouse and keyboard come from `input_service`, see
+[ADR-041](../adr/ADR-041-user-space-screen-ownership.md). The shell is the desktop below the windows of other
+programs, see [ADR-043](../adr/ADR-043-windows-of-several-programs.md). Mouse and keyboard come from `input_service`, see
 [ADR-042](../adr/ADR-042-user-space-input-devices.md).
 
 | Input | What it does |
@@ -35,6 +36,10 @@ In QEMU the program `gui_showcase` draws the shell through the display broker, a
 | Tab, Shift+Tab, arrow keys | Moves the focus |
 | Enter, Space | Opens what has the focus |
 | Escape, Backspace | Goes back |
+
+On the desktop targets there are also two windows, Notes and Uptime. Drag a title to move a window, click a window to
+bring it to the front, and click the cross to close it. The keys go to the window whose title has the orange line, or
+to the shell after a click beside the windows. Notes takes text with the keys of a US keyboard.
 
 The mouse wheel works in the simulator only.
 
@@ -72,6 +77,13 @@ provider says so. In the guest only the time since the start is known, because n
 
 Displays of ADR-035 Tier 1, such as 128 x 64 monochrome, use `core/stacks/ui/lcd/tiny_ui.c` and not LVGL.
 
+## Write a Program with a Window
+
+`experience/apps/uptime/main.c` is a small example. `bharat_lvgl_window_open("Title", width, height)` starts LVGL and
+opens the window, `bharat_lvgl_window_set_group()` names what the keys can reach, and `bharat_lvgl_window_run()`
+returns when the user has closed the window. Add the program to `core/services/core/init/init_manifest.c`,
+`interface/contracts/services_catalog.yaml` and `WINDOW_PROGRAMS` in `tools/build/service_graph.py`.
+
 ## Files
 
 | Path | Content |
@@ -80,6 +92,7 @@ Displays of ADR-035 Tier 1, such as 128 x 64 monochrome, use `core/stacks/ui/lcd
 | `experience/shell/shell_ui.c` | The screens |
 | `experience/shell/shell_layout.c` | Layout for a display size |
 | `experience/shell/shell_model.c` | Data from the provider |
+| `core/services/system/display_broker/windows.c` | Order, frames, focus and pointer of the windows |
 | `core/stacks/ui/components/` | Cards, tiles, buttons, meters, badges |
 | `core/stacks/ui/theme/` | The four themes, made from `delivery/assets/themes/` |
 | `tools/ui_simulator/` | The simulator and its tests |
