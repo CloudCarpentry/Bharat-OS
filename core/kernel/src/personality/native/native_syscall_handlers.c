@@ -46,13 +46,9 @@ bh_operation_result_t bh_sys_thread_create(bh_syscall_ctx_t *ctx) {
     kstatus_t kst = bh_syscall_cap_lookup_process(ctx, args.process_cap, CAP_RIGHT_RESOURCE_ALLOC, &target);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
-    uint64_t out_tid;
-    kstatus_t res = (kstatus_t)sched_sys_thread_create(target.process, (void (*)(void))(uintptr_t)args.entry_point, &out_tid);
-    if (res == K_OK) {
-        st = bh_copy_to_user((void *)args.out_tid_ptr, &out_tid, sizeof(out_tid));
-        if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
-    }
-    return bh_op_result_kstatus(res);
+    /* The kernel cannot start a second thread of a program in user mode yet, and
+     * thread_create() would run entry_point with the rights of the kernel. */
+    return bh_op_result_kstatus(K_ERR_UNSUPPORTED);
 }
 
 bh_operation_result_t bh_sys_thread_destroy(bh_syscall_ctx_t *ctx) {
@@ -137,6 +133,7 @@ static kstatus_t ipc_status_to_kstatus(int ipc_status) {
         case IPC_OK: return K_OK;
         case IPC_ERR_INVALID: return K_ERR_INVALID_ARG;
         case IPC_ERR_NO_SPACE: return K_ERR_NO_MEMORY;
+        case IPC_ERR_QUOTA: return K_ERR_QUOTA_EXCEEDED;
         case IPC_ERR_WOULD_BLOCK: return K_ERR_AGAIN;
         case IPC_ERR_PERM: return K_ERR_DENIED;
         case IPC_ERR_CAP_TRANSFER_NOT_ALLOWED: return K_ERR_CAP_DENIED;

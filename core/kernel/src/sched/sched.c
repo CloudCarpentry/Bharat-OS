@@ -16,6 +16,7 @@
 #include "arch/arch_cpu_caps.h"
 #include "slab.h"
 #include "ipc_async.h"
+#include "ipc_endpoint.h"
 #include "mm/mm_aspace_switch.h"
 #include "personality/personality_hooks.h"
 
@@ -473,11 +474,7 @@ int sched_start_local(uint32_t tick_hz) {
   return rc;
 }
 
-bh_process_t *process_create(const char *name) {
-  return process_create_limited(name, (size_t)-1);
-}
-
-bh_process_t *process_create_limited(const char *name, size_t memory_limit) {
+static bh_process_t *process_create_with(const char *name, size_t memory_limit) {
   (void)name;
   process_slot_t *slot = sched_find_free_process_slot();
   if (!slot) {
@@ -499,6 +496,7 @@ bh_process_t *process_create_limited(const char *name, size_t memory_limit) {
   const size_t default_limit = mem_account_default_limit();
   slot->process.account =
       mem_account_create(memory_limit < default_limit ? memory_limit : default_limit);
+  slot->process.starter = NULL;
   slot->process.personality_data = NULL;
   slot->process.brk_start = 0;
   slot->process.brk_current = 0;
@@ -527,6 +525,35 @@ bh_process_t *process_create_limited(const char *name, size_t memory_limit) {
   }
 
   return &slot->process;
+}
+
+bh_process_t *process_create(const char *name) {
+  return process_create_with(name, (size_t)-1);
+}
+
+/* What a program may have of a table that all programs share */
+static uint32_t object_limit(const struct mem_account *starter, mem_account_object_t kind,
+                             uint32_t table_size) {
+  const uint32_t limit = __atomic_load_n(&starter->object_limit[kind], __ATOMIC_RELAXED);
+  return limit < table_size / 4U ? limit : table_size / 4U;
+}
+
+kstatus_t process_create_for(const char *name, struct mem_account *starter, bh_process_t **out) {
+  kstatus_t status = mem_account_take_object(starter, MEM_ACCOUNT_PROCESSES);
+  if (status != K_OK) return status;
+  bh_process_t *process =
+      process_create_with(name, __atomic_load_n(&starter->limit, __ATOMIC_RELAXED));
+  if (!process) {
+    mem_account_give_object(starter, MEM_ACCOUNT_PROCESSES);
+    return K_ERR_NO_RESOURCES;
+  }
+  process->starter = mem_account_get(starter);
+  process->account->object_limit[MEM_ACCOUNT_ENDPOINTS] =
+      object_limit(starter, MEM_ACCOUNT_ENDPOINTS, BHARAT_IPC_ENDPOINTS_PER_CORE);
+  process->account->object_limit[MEM_ACCOUNT_PROCESSES] =
+      object_limit(starter, MEM_ACCOUNT_PROCESSES, SCHED_MAX_PROCESSES);
+  *out = process;
+  return K_OK;
 }
 
 

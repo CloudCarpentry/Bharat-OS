@@ -73,16 +73,6 @@ struct linux_pollfd {
 #define LINUX_PROT_WRITE    0x2
 #define LINUX_PROT_EXEC     0x4
 
-#define LINUX_CLONE_VM             0x00000100
-#define LINUX_CLONE_FS             0x00000200
-#define LINUX_CLONE_FILES          0x00000400
-#define LINUX_CLONE_SIGHAND        0x00000800
-#define LINUX_CLONE_THREAD         0x00010000
-#define LINUX_CLONE_SETTLS         0x00080000
-#define LINUX_CLONE_PARENT_SETTID  0x00100000
-#define LINUX_CLONE_CHILD_CLEARTID 0x00200000
-#define LINUX_CLONE_CHILD_SETTID   0x01000000
-
 #define ARCH_SET_GS 0x1001
 #define ARCH_SET_FS 0x1002
 #define ARCH_GET_FS 0x1003
@@ -573,65 +563,13 @@ static bh_operation_result_t linux_sys_write(bh_syscall_ctx_t *ctx) {
     return bh_op_result_value(-LINUX_EBADF);
 }
 
+/* The kernel cannot start a second thread of a program in user mode yet, and it cannot copy a
+ * program. thread_create_detached() would make a thread that runs in the kernel. */
 static bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->process) {
         return bh_op_result_value(-LINUX_EINVAL);
     }
-
-    unsigned long flags = (unsigned long)ctx->regs.arg[0];
-    uintptr_t child_stack = ctx->regs.arg[1];
-    int *parent_tidptr = (int *)ctx->regs.arg[2];
-    int *child_tidptr = (int *)ctx->regs.arg[3];
-    uintptr_t tls = ctx->regs.arg[4];
-
-    if (!(flags & LINUX_CLONE_THREAD)) {
-        bh_thread_t *child = thread_create_detached(ctx->process, NULL);
-        if (!child) {
-            return bh_op_result_value(-LINUX_ENOMEM);
-        }
-        child->personality = BH_PERSONALITY_LINUX;
-        int32_t child_pid = (int32_t)((child->thread_id + 10) & 0x7FFFFFFFU);
-        if (child_pid <= 0) child_pid = 2;
-        if ((flags & LINUX_CLONE_PARENT_SETTID) && parent_tidptr) {
-            bh_copy_to_user(parent_tidptr, &child_pid, sizeof(child_pid));
-        }
-        return bh_op_result_value((long)child_pid);
-    }
-
-    bh_thread_t *child = thread_create_detached(ctx->process, NULL);
-    if (!child) {
-        return bh_op_result_value(-LINUX_ENOMEM);
-    }
-
-    child->personality = BH_PERSONALITY_LINUX;
-
-    linux_process_state_t *st = linux_get_or_create_process_state(ctx->process);
-    if (st && (flags & LINUX_CLONE_CHILD_CLEARTID)) {
-        st->clear_child_tid_ptr = (uint64_t)child_tidptr;
-    }
-
-    if (flags & LINUX_CLONE_SETTLS) {
-        if (st) st->fs_base = tls;
-    }
-
-    int32_t child_tid = (int32_t)(child->thread_id & 0xFFFFFFFFU);
-
-    if ((flags & LINUX_CLONE_PARENT_SETTID) && parent_tidptr) {
-        bh_copy_to_user(parent_tidptr, &child_tid, sizeof(child_tid));
-    }
-
-    if ((flags & LINUX_CLONE_CHILD_SETTID) && child_tidptr) {
-        bh_copy_to_user(child_tidptr, &child_tid, sizeof(child_tid));
-    }
-
-    if (child_stack != 0) {
-        child->first_user_entry.user_sp = child_stack;
-        child->first_user_entry_valid = 1;
-    }
-
-    (void)sched_enqueue(child, child->bound_core_id);
-
-    return bh_op_result_value((long)child_tid);
+    return bh_op_result_value(-LINUX_ENOSYS);
 }
 
 static bh_operation_result_t linux_sys_set_tid_address(bh_syscall_ctx_t *ctx) {

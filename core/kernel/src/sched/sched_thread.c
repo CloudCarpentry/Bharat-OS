@@ -57,6 +57,9 @@ static kstatus_t process_finish(process_slot_t *slot) {
   }
   mem_account_put(slot->process.account);
   slot->process.account = NULL;
+  mem_account_give_object(slot->process.starter, MEM_ACCOUNT_PROCESSES);
+  mem_account_put(slot->process.starter);
+  slot->process.starter = NULL;
 
   sched_rq_t *rq = sched_local_rq();
   slot->in_use = 0U;

@@ -271,7 +271,9 @@ static const char *check_memory_once(uint32_t namesvc_cap, uint32_t mode, uint32
     uint32_t tick = 0;
 
     EXPECT("SHARE_LAUNCH", bharat_bootstrap_launch(BH_VM_TEST_CLIENT_MODULE,
-                                                   mode, namesvc_cap, 0U,
+                                                   mode, namesvc_cap,
+                                                   /* it starts programs itself */
+                                                   mode == BH_VM_TEST_CLIENT_GREEDY ? 1U : 0U,
                                                    BH_BOOTSTRAP_ON_CPU(cpu), &program) == 0);
     const bh_share_parent_t parent = {
         .self_process_cap = (uint32_t)startup->bootstrap.self_process_cap,

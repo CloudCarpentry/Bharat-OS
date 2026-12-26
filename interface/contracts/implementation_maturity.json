@@ -89,7 +89,7 @@
       "id": "mm.memory_limits",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/include/mm/mem_account.h", "core/kernel/src/mm/mem_account.c", "core/kernel/src/mm/prot_domain.c"],
-      "evidence": "A program is refused memory and page tables at the limit that its creator set, and leaves no charge behind (USER_INIT: MEMORY_LIMIT_OK, RT_PROGRAMS: MEMORY_LIMIT), with MMU, MMU-Lite and MPU. Endpoints, threads, processes, DMA and HMEM buffers are not limited. QEMU only."
+      "evidence": "A program is refused memory and page tables at the limit that its creator set, and leaves no charge behind (USER_INIT: MEMORY_LIMIT_OK, RT_PROGRAMS: MEMORY_LIMIT), with MMU, MMU-Lite and MPU. The same check covers endpoints and started programs. DMA and HMEM buffers are not limited. QEMU only."
     },
     {
       "id": "mm.demand_paging",

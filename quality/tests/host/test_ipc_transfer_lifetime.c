@@ -8,6 +8,7 @@
 #include "ipc_endpoint.h"
 #include "../../../core/kernel/src/cap/cap_internal.h"
 #include "ipc/mk_proto.h"
+#include "mm/mem_account.h"
 #include "time/ktime.h"
 
 static uint32_t test_core;
@@ -449,7 +450,70 @@ static void test_endpoint_close_cancel_and_reclamation(void) {
         assert(live_allocations == 0U);
 }
 
+static capability_table_t *table_of(bh_process_t *program) {
+        assert(cap_table_init_for_process(program) == 0);
+        return program->security_sandbox_ctx;
+}
+
+/* A program is refused at its limit, and an endpoint counts until nobody can use it. */
+static void test_endpoints_are_limited(void) {
+        bh_process_t greedy = {.process_id = 21U, .account = mem_account_create(1U << 20)};
+        bh_process_t other = {.process_id = 22U, .account = mem_account_create(1U << 20)};
+        capability_table_t *table = table_of(&greedy);
+        capability_table_t *others = table_of(&other);
+        mem_account_t *account = greedy.account;
+        const uint32_t *count = &account->objects[MEM_ACCOUNT_ENDPOINTS];
+        account->object_limit[MEM_ACCOUNT_ENDPOINTS] = 2U;
+
+        uint32_t send[3] = {0U}, receive[3] = {0U}, lent = 0U;
+        assert(ipc_endpoint_create(table, &send[0], &receive[0]) == IPC_OK && *count == 1U);
+        assert(ipc_endpoint_create(table, &send[1], &receive[1]) == IPC_OK && *count == 2U);
+        assert(ipc_endpoint_create(table, &send[2], &receive[2]) == IPC_ERR_QUOTA);
+        assert(*count == 2U && ipc_endpoint_active_count_for_core(0U) == 2U);
+        assert(ipc_endpoint_create(others, &send[2], &receive[2]) == IPC_OK && *count == 2U);
+
+        /* The other program still holds what the greedy one has closed */
+        assert(cap_table_delegate(table, others, send[0], CAP_RIGHT_ENDPOINT_SEND, &lent) == 0);
+        assert(ipc_endpoint_owner_close(table, receive[0]) == IPC_OK);
+        assert(cap_table_revoke(table, receive[0]) == 0 && *count == 2U);
+        assert(ipc_endpoint_create(table, &send[0], &receive[0]) == IPC_ERR_QUOTA);
+        assert(cap_table_revoke(others, lent) == 0 && *count == 2U);
+        assert(cap_table_revoke(table, send[0]) == 0 && *count == 1U);
+        assert(ipc_endpoint_create(table, &send[0], &receive[0]) == IPC_OK && *count == 2U);
+
+        /* A lower limit takes nothing away */
+        account->object_limit[MEM_ACCOUNT_ENDPOINTS] = 0U;
+        assert(cap_table_revoke(table, send[0]) == 0 && cap_table_revoke(table, receive[0]) == 0);
+        assert(*count == 1U);
+        assert(ipc_endpoint_create(table, &send[0], &receive[0]) == IPC_ERR_QUOTA);
+
+        /* No room for the first or the second capability, and then no free endpoint */
+        account->object_limit[MEM_ACCOUNT_ENDPOINTS] = MEM_ACCOUNT_NO_LIMIT;
+        uint32_t filler = 0U, last = 0U;
+        fail_allocation = true;
+        while (cap_table_grant(table, CAP_TYPE_MEMORY, 0x1000U, CAP_RIGHT_MEMORY_MAP, &filler) == 0)
+                last = filler;
+        assert(ipc_endpoint_create(table, &send[0], &receive[0]) == IPC_ERR_NO_SPACE);
+        assert(*count == 1U);
+        assert(cap_table_revoke(table, last) == 0);
+        assert(ipc_endpoint_create(table, &send[0], &receive[0]) == IPC_ERR_NO_SPACE);
+        assert(*count == 1U && ipc_endpoint_active_count_for_core(0U) == 2U);
+        fail_allocation = false;
+        uint32_t made = 0U;
+        while (ipc_endpoint_create(table, &send[0], &receive[0]) == IPC_OK) ++made;
+        assert(made == BHARAT_IPC_ENDPOINTS_PER_CORE - 2U && *count == made + 1U);
+
+        /* All of them go with the program, and its account after them */
+        assert(cap_table_destroy(table) == K_OK && *count == 0U && account->refs == 1U);
+        assert(cap_table_destroy(others) == K_OK);
+        assert(ipc_endpoint_active_count_for_core(0U) == 0U);
+        mem_account_put(account);
+        mem_account_put(other.account);
+        assert(live_allocations == 0U);
+}
+
 int main(void) {
+    test_endpoints_are_limited();
     test_authenticated_envelope_lifecycle();
     test_repeated_lifecycle();
     test_saturation_and_stale_epoch();

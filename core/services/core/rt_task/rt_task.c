@@ -59,8 +59,11 @@ void _start(const bharat_user_startup_t *startup) {
             .process_cap = (uint32_t)startup->bootstrap.self_process_cap,
             .receive_cap = (uint32_t)startup->bootstrap.service_receive_endpoint,
             .event_cap = g_event_cap};
+        const bh_limit_starts_t starts = {
+            .bootstrap_cap = (uint32_t)startup->bootstrap.bootstrap_cap,
+            .mode = BH_RT_TASK_ROLE_SHARE, .module = BH_RT_TASK_MODULE};
         stop(g_role == BH_RT_TASK_ROLE_SHARE    ? bh_share_run_child(&self)
-             : g_role == BH_RT_TASK_ROLE_GREEDY ? bh_limit_run_child(&self)
+             : g_role == BH_RT_TASK_ROLE_GREEDY ? bh_limit_run_child(&self, &starts)
                                                 : bh_private_run_child(&self));
     }
 

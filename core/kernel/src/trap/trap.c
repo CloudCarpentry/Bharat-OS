@@ -76,6 +76,7 @@ static kstatus_t ipc_status_to_kstatus(int ipc_status) {
         case IPC_OK: return K_OK;
         case IPC_ERR_INVALID: return K_ERR_INVALID_ARG;
         case IPC_ERR_NO_SPACE: return K_ERR_NO_MEMORY;
+        case IPC_ERR_QUOTA: return K_ERR_QUOTA_EXCEEDED;
         case IPC_ERR_WOULD_BLOCK: return K_ERR_AGAIN;
         case IPC_ERR_PERM: return K_ERR_DENIED;
         case IPC_ERR_CAP_TRANSFER_NOT_ALLOWED: return K_ERR_CAP_DENIED;

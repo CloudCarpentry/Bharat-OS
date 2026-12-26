@@ -599,7 +599,8 @@ struct bh_process {
     bh_thread_t* main_thread;
     uint32_t launch_event_cap; /* launcher's send handle that the process's own is derived from */
     uint32_t cpu_limit; /* CPUs that its launcher left to it and its children; 0 is all */
-    struct mem_account *account; /* its memory and the most it may use */
+    struct mem_account *account; /* its memory and kernel objects, and the most of them */
+    struct mem_account *starter; /* of the program that started it, which counts it */
     uint32_t priority_limit; /* highest priority that it may choose for itself */
 
     // Ownership and lookup metadata
@@ -635,9 +636,11 @@ int sched_cpu_online(uint32_t cpu_id);
 int sched_system_enable(void);
 
 // Create process and main thread
-/* process_create() gives it the default memory limit, or the given one if that is lower. */
+/* process_create() is for the kernel, and sets the default memory limit and no others. */
 bh_process_t* process_create(const char* name);
-bh_process_t* process_create_limited(const char* name, size_t memory_limit);
+/* For a program that another one starts. It gets the limits of the account `starter`, but at
+ * most a part of what there is, and counts as a process of that account. */
+kstatus_t process_create_for(const char* name, struct mem_account* starter, bh_process_t** out);
 /* Ends a process without threads, for good once this returns K_OK. If another CPU has not
  * confirmed yet that it stopped using something of it, the process keeps its slot and
  * memory, and sched_finish_ended_processes() tries again. */

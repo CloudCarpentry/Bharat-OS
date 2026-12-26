@@ -31,6 +31,18 @@
 #define BH_PROCESS_OP_SET_MEMORY_LIMIT 23U
 #define BH_PROCESS_OP_QUERY_MEMORY 24U
 #define BH_PROCESS_MEMORY_ABI_VERSION 1U
+/* How many endpoints a program may have created, and how many programs it may have started
+ * and not reaped. They come from tables that all programs share. What would exceed the
+ * limit fails. An endpoint counts until nobody has a capability to it.
+ *
+ * SET_OBJECT_LIMITS: arg0 points to a bh_process_objects_t with endpoints and processes 0.
+ * The same rules as for SET_MEMORY_LIMIT. A new program has the limits of its creator, but
+ * at most a quarter of the table of one CPU. The first program has BH_PROCESS_NO_LIMIT.
+ * QUERY_OBJECTS: arg1 points to a bh_process_objects_t. Also for the caller itself. */
+#define BH_PROCESS_OP_SET_OBJECT_LIMITS 26U
+#define BH_PROCESS_OP_QUERY_OBJECTS 27U
+#define BH_PROCESS_OBJECTS_ABI_VERSION 1U
+#define BH_PROCESS_NO_LIMIT UINT32_MAX
 /* OR this into LAUNCH or CREATE_IMAGE to create the program on that CPU instead of the
  * caller's. The program's system calls and IPC then run there, wherever it computes. */
 #define BH_BOOTSTRAP_ON_CPU_SHIFT 16U
@@ -52,6 +64,15 @@ typedef struct {
     uint64_t limit; /* bytes */
     uint64_t used;  /* bytes */
 } bh_process_memory_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t endpoint_limit;
+    uint32_t endpoints;
+    uint32_t process_limit;
+    uint32_t processes;
+} bh_process_objects_t;
 
 typedef struct {
     uint32_t version;
@@ -122,6 +143,7 @@ _Static_assert(sizeof(bh_bootstrap_launch_request_t) == 48, "launch ABI size");
 _Static_assert(sizeof(bh_bootstrap_launch_result_t) == 24, "result ABI size");
 _Static_assert(sizeof(bh_bootstrap_service_event_t) == 16, "event ABI size");
 _Static_assert(sizeof(bh_process_memory_t) == 24, "process memory ABI size");
+_Static_assert(sizeof(bh_process_objects_t) == 24, "process objects ABI size");
 _Static_assert(offsetof(bh_bootstrap_launch_request_t, module_name) == 16, "launch name offset");
 _Static_assert(offsetof(bh_bootstrap_launch_result_t, process_cap) == 8, "process cap offset");
 _Static_assert(offsetof(bh_bootstrap_launch_result_t, event_receive_cap) == 12, "event cap offset");

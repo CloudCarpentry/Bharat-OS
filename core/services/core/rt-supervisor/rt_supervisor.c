@@ -64,6 +64,7 @@ static bool rt_launch(uint32_t role, uint32_t on_cpu, rt_program_t *out) {
     bh_bootstrap_launch_request_t request = {
         .version = BH_BOOTSTRAP_SERVICE_ABI,
         .service_id = role,
+        .delegate_launch = role == BH_RT_TASK_ROLE_GREEDY, /* it starts programs itself */
     };
     bh_bootstrap_launch_result_t result = {0};
     for (size_t i = 0; i < sizeof(module); ++i) request.module_name[i] = module[i];
@@ -250,7 +251,7 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     }
     rt_log("RT_PROGRAMS: SHARED_MEMORY\n");
     if (!rt_check_memory(boot, BH_RT_TASK_ROLE_GREEDY, bh_limit_run_parent)) {
-        rt_fail("RT_SUPERVISOR_ERROR: program was not kept to its memory limit\n", 11);
+        rt_fail("RT_SUPERVISOR_ERROR: program was not kept to its limits\n", 11);
     }
     rt_log("RT_PROGRAMS: MEMORY_LIMIT\n");
     if (!rt_check_memory(boot, BH_RT_TASK_ROLE_PRIVATE, bh_private_run_parent)) {
