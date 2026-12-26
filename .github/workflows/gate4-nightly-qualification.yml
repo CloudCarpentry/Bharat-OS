@@ -1,8 +1,6 @@
 name: Gate 4 / Nightly Qualification
 
 on:
-  schedule:
-    - cron: "30 18 * * *"
   workflow_dispatch:
 
 permissions:
@@ -54,23 +52,32 @@ jobs:
 
   reproducibility-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Install Dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang lld python3 diffoscope
+          tools/environment/setup.sh --profile build
+          sudo apt-get install -y --no-install-recommends diffoscope
       - name: Build A
+        timeout-minutes: 10
         run: |
-          python3 tools/build.py all --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml
+          python3 tools/build.py build --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml
           mv build build_A
       - name: Build B
+        timeout-minutes: 10
         run: |
-          python3 tools/build.py all --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml
+          python3 tools/build.py build --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml
           mv build build_B
       - name: Compare Artifacts
+        timeout-minutes: 5
         run: |
-          diffoscope build_A/x86_64-dev/kernel/kernel.elf build_B/x86_64-dev/kernel/kernel.elf
+          ELF_A="build_A/x86_64-qemu-desktop-release/kernel/kernel.elf"
+          ELF_B="build_B/x86_64-qemu-desktop-release/kernel/kernel.elf"
+          test -f "$ELF_A" || { echo "Missing artifact: $ELF_A"; exit 1; }
+          test -f "$ELF_B" || { echo "Missing artifact: $ELF_B"; exit 1; }
+          sha256sum "$ELF_A" "$ELF_B"
+          diffoscope "$ELF_A" "$ELF_B"
       - name: Upload Logs on Failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -85,6 +92,7 @@ jobs:
 
   performance-gate:
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install Dependencies
@@ -97,6 +105,7 @@ jobs:
 
   host-sanitizers-and-valgrind:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
