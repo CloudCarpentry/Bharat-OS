@@ -14,6 +14,7 @@ build:
     BHARAT_ARCH_FAMILY: X86_64
     BHARAT_DEVICE_PROFILE: DESKTOP
     BHARAT_PERSONALITY_PROFILE: LINUX
+    BHARAT_ENABLE_COMPAT_LINUX: ON
     BHARAT_TARGET_BOARD: qemu-virt
     BHARAT_BOOT_GUI: OFF
 
@@ -37,6 +38,9 @@ run:
   backend: qemu
   machine: q35
   memory: 512M
+  smp: 4
+  required_online_cpus: 4
+  ap_boot_timeout_ms: 5000
   nographic: true
   serial:
     - stdio

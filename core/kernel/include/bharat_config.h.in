@@ -54,6 +54,8 @@
 #cmakedefine BHARAT_PERSONALITY_ANDROID 1
 #cmakedefine BHARAT_PERSONALITY_WINDOWS 1
 #cmakedefine BHARAT_PERSONALITY_MAC 1
+/* The kernel contains the Linux layer */
+#cmakedefine01 BHARAT_ENABLE_COMPAT_LINUX
 
 /* ISA Baseline */
 #cmakedefine BHARAT_ISA_BASELINE_X86_64_V2 1

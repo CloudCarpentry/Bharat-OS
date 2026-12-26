@@ -26,7 +26,7 @@ This folder is the canonical architecture location for personality design and pl
 
 ## Personality-specific docs
 
-- `linux/` and `linux-*.md`
+- `linux/` and `linux-*.md`. What works today: [Running Linux Programs](linux/running-linux-programs.md)
 - `android/` and `android-*.md`
 - `native-personality.md`
 

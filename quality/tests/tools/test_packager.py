@@ -183,3 +183,13 @@ def test_full_runtime_targets_build_their_bootstrap_services() -> None:
         if target["build"]["cmake_defs"].get("BHARAT_INIT_CORE_BOOTSTRAP_ONLY") not in ("ON", True):
             missing.append(name)
     assert missing == []
+
+
+def test_only_kernels_with_the_linux_layer_get_the_linux_program() -> None:
+    targets = Path(__file__).resolve().parents[3] / "delivery" / "targets" / "qemu"
+
+    def services(name: str) -> dict:
+        return resolve_yaml_target(targets / f"{name}.yaml").source_metadata["resolved_service_graph"]
+
+    assert services("x86_64_desktop_headless_linux")["linux_hello"]["state"] == "required"
+    assert "linux_hello" not in services("x86_64_desktop_smp_headless")

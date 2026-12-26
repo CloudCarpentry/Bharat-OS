@@ -110,8 +110,14 @@ targets:
     alias_of: x86_64_desktop_headless
 
   x86_64_desktop_headless_linux:
-    description: "x86_64 Desktop Linux personality headless boot"
-    alias_of: x86_64_desktop_headless
+    description: "x86_64 Desktop Linux personality boot, which runs an unmodified Linux program on every CPU"
+    alias_of: x86_64_desktop_smp_headless
+    also_required:
+      - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125"
+      - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125"
+      - "LINUX_PROGRAM: linux_hello_2 OK, 1 argument, 1/8 is 0.125"
+      - "LINUX_PROGRAM: linux_hello_3 OK, 1 argument, 1/8 is 0.125"
+      - "USER_INIT: LINUX_PROGRAM_OK"
 
   x86_64_showcase_gui:
     description: "x86_64 graphical desktop with virtio input devices"

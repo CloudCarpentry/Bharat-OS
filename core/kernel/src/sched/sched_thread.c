@@ -18,6 +18,9 @@ bool process_is_here(const bh_process_t *process, uint64_t process_id) {
 
 /* Every step may be repeated, and the slot stays in use until all are done. */
 static kstatus_t process_finish(process_slot_t *slot) {
+  const personality_ops_t *personality = slot->process.personality_ops;
+  if (personality && personality->process_ended) personality->process_ended(&slot->process);
+
   /* Revoke the loader's self-process roots and every derived manager/export
    * handle before the process slot can be reused. All mutations here belong to this
    * core. */

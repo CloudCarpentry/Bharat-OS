@@ -5,6 +5,7 @@ add_library(hal_x86_64_cpu OBJECT
     hal_discovery.c
     trap_entry.S
     user_entry.c
+    arch_random.c
     context_switch.c
     context_switch.S
     cpu_caps.c

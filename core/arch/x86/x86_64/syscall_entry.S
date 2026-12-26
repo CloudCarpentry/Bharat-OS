@@ -99,7 +99,6 @@ x86_64_syscall_entry:
     /* Restore registers from trap_frame_t (which is at +48 from %rsp) */
     mov X86_SYSCALL_RET_CONTEXT_SIZE+8(%rsp), %rdi
     mov X86_SYSCALL_RET_CONTEXT_SIZE+16(%rsp), %rsi
-    mov X86_SYSCALL_RET_CONTEXT_SIZE+24(%rsp), %rdx
     mov X86_SYSCALL_RET_CONTEXT_SIZE+32(%rsp), %r10
     mov X86_SYSCALL_RET_CONTEXT_SIZE+40(%rsp), %r8
     mov X86_SYSCALL_RET_CONTEXT_SIZE+48(%rsp), %r9
@@ -127,6 +126,9 @@ x86_64_syscall_entry:
 
     /* Save user SP to cpu_local for next entry */
     mov %rdx, %gs:USER_SP_OFFSET
+
+    /* Linux programs count on every register but RAX, RCX and R11 */
+    mov X86_SYSCALL_RET_CONTEXT_SIZE+24(%rsp), %rdx
 
     /* Pop return context and trap frame */
     add $(288+X86_SYSCALL_RET_CONTEXT_SIZE), %rsp

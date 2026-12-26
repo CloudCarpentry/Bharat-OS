@@ -216,7 +216,7 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
                 except RuntimeError as e:
                     if svc_data["state"] == "required" and service_name in (
                             "namesvc", "process_manager", "rt_task", "display_broker", "input_service",
-                            "gui_showcase"):
+                            "gui_showcase", "linux_hello"):
                          raise RuntimeError(f"Required bootstrap executable '{service_name}' is missing: {e}")
                     print(f"[Package] Warning: Bootstrap executable {service_name} not found, skipping: {e}")
 

@@ -1133,6 +1133,9 @@ if(BHARAT_BUILD_HOST_TESTS)
         compat/linux/test_linux_syscalls.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_compat.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_syscall.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
+        ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
@@ -1159,10 +1162,33 @@ if(BHARAT_BUILD_HOST_TESTS)
     target_compile_definitions(test_linux_syscalls PRIVATE BHARAT_HOST_TEST=1)
     add_test(NAME host_test_linux_syscalls COMMAND test_linux_syscalls)
 
+    get_target_property(LINUX_LAYER_INCLUDES test_linux_syscalls INCLUDE_DIRECTORIES)
+    add_executable(test_linux_start
+        compat/linux/test_linux_start.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_syscall.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_epoll.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_procfs.c
+        ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/abi/linux/src/linux_errno.c
+    )
+    target_include_directories(test_linux_start PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_start PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_test_linux_start COMMAND test_linux_start)
+
     add_executable(test_linux_ecosystem_phase4
         ../core/personality/test_linux_ecosystem_phase4.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_compat.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_syscall.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
+        ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c

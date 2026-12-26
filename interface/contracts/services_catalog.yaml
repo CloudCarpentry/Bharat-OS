@@ -39,6 +39,14 @@ services:
     dependencies: [namesvc]
     supported_runtime_models: [LIGHT, FULL]
 
+  # An unmodified Linux program that init runs where the kernel has the Linux layer
+  linux_hello:
+    executable: linux_hello
+    module_id: linux_hello
+    boot_class: CORE
+    dependencies: []
+    supported_runtime_models: [FULL]
+
   # Draws on the screen that init gives it. Where these two run: tools/build/service_graph.py
   display_broker:
     executable: display_broker

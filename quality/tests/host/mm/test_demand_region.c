@@ -193,6 +193,35 @@ static vm_region_t *reserve(uint32_t first, uint32_t count) {
     return region;
 }
 
+/* Regions of private memory do not touch each other, so a program that runs over the end of
+ * one faults. */
+static void test_free_range(void) {
+    begin();
+    const uintptr_t space_end = (uintptr_t)(g_space->user_limit + 1U) & ~(uintptr_t)(PAGE_SIZE - 1U);
+    uintptr_t base = 0;
+    assert(vm_find_free_range(g_space, 1U, &base) == K_OK && base == space_end - 2U * PAGE_SIZE);
+
+    /* Below the last region, if there is not enough above it */
+    vm_region_t *region = NULL;
+    assert(aspace_region_reserve(g_space, space_end - 3U * PAGE_SIZE, PAGE_SIZE, RW, 0U,
+                                 VM_INHERIT_NONE, &region) == K_OK);
+    assert(vm_find_free_range(g_space, 2U * PAGE_SIZE, &base) == K_OK &&
+           base == space_end - 6U * PAGE_SIZE);
+    /* In a gap that fits exactly, with a free page on each side */
+    assert(aspace_region_reserve(g_space, space_end - 8U * PAGE_SIZE, PAGE_SIZE, RW, 0U,
+                                 VM_INHERIT_NONE, &region) == K_OK);
+    assert(vm_find_free_range(g_space, 2U * PAGE_SIZE, &base) == K_OK &&
+           base == space_end - 6U * PAGE_SIZE);
+    assert(vm_find_free_range(g_space, 2U * PAGE_SIZE + 1U, &base) == K_OK &&
+           base == space_end - 12U * PAGE_SIZE);
+
+    assert(vm_find_free_range(g_space, space_end - (uintptr_t)g_space->user_base, &base) ==
+           K_ERR_NO_MEMORY);
+    assert(vm_find_free_range(g_space, (size_t)-1, &base) == K_ERR_INVALID_ARG);
+    assert(vm_find_free_range(g_space, 0U, &base) == K_ERR_INVALID_ARG);
+    end();
+}
+
 static vm_fault_result_t touch(uintptr_t address, uint32_t access) {
     const vm_fault_event_t event = {.aspace = g_space, .fault_addr = address, .access = access};
     return vm_handle_fault(&event);
@@ -395,6 +424,7 @@ static void test_all_pages_come_at_once(void) {
 
 int main(void) {
     test_reserve_is_checked();
+    test_free_range();
     test_close_frees_after_the_flush();
     test_linux_style_parts();
 #ifdef BHARAT_ENABLE_DEMAND_PAGING
