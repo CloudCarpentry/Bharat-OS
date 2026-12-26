@@ -95,7 +95,7 @@ The first two now cost the same as at home. The third row did not change in the 
 
 ## Under Load
 
-What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section). In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
+What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section) and before each CPU had its own stock of small objects. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
 
 | Operation (`kernel.load.*`) | CPUs doing it | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
 |---|---:|---:|---:|---:|---:|---:|
@@ -131,7 +131,7 @@ What an operation costs when other CPUs do the same, or when a program computes 
 
 **A message waits about 10 ms, one time slice, if a program computes on the same CPU.** Every interrupt from another CPU looked for the next thread, and that ended the turn of the running one even if no thread had become ready. Requests and answers between CPUs arrive as such interrupts. So a service or client that had just been woken lost its CPU to the computing program, which kept it for its whole slice. A trace of the thread switches shows this on both CPUs. This is fixed, see below.
 
-**Small allocations get 4 to 9 times slower with four CPUs.** `kmalloc()` and `kfree()` take one lock for all CPUs (`g_slab_lock`). Nothing changes if the other CPUs only compute, and pages, which have a cache for each CPU, hardly get slower. That the lock is the cause follows from this and from the code. No trial has removed it.
+**Small allocations got 4 to 9 times slower with four CPUs.** `kmalloc()` and `kfree()` took one lock for all CPUs (`g_slab_lock`). This is fixed, see below.
 
 **One service answers clients one after the other.** Four clients wait 2.3 to 2.6 times as long as one, but together get 1.5 to 1.8 times as many answers.
 
@@ -148,6 +148,16 @@ The kernel cases do not run beside a kernel thread that computes without yieldin
 | Nothing else runs | 940 to 949 | 1,669 to 1,205 | 2,604 to 2,028 |
 | A program computes on the service's CPU | 12,046 to 1,720 | 14,119 to 2,332 | 14,035 to 2,942 |
 | A program computes on the client's CPU | 11,010 to 1,587 | 13,212 to 1,820 | 14,430 to 2,716 |
+
+**Each CPU keeps a stock of free objects** of up to 16 each of 32, 64, 128 and 256 bytes (`g_stock` in `slab.c`). It takes the lock only to fetch or return eight at once. An object goes into the stock of the CPU that frees it, so nobody waits for another CPU. Both versions were measured one right after the other:
+
+| Allocate and free 64 bytes | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
+|---|---:|---:|---:|---:|---:|
+| One CPU | 0.5 to 0.5 | 0.5 to 0.6 | 0.7 to 0.8 | 0.5 to 0.5 | 1.2 to 1.3 |
+| Two CPUs at once | 1.2 to 0.6 | 1.0 to 0.7 | 0.9 to 0.9 | 1.2 to 0.7 | 2.2 to 1.4 |
+| Four CPUs at once | 2.5 to 0.6 | 3.4 to 0.9 | 3.5 to 0.9 | 4.2 to 0.8 | 5.3 to 1.5 |
+
+The benchmark frees each object at once, which suits a stock best. Work that allocates more than eight objects in a row still takes the lock now and then. Objects of 512 bytes and more always do. If an allocator runs out of a size, up to 16 free objects on each other CPU cannot be used.
 
 With several computing programs on one CPU, a woken thread still queues behind those that already wait. That is not measured.
 
@@ -171,9 +181,9 @@ The trials are not part of the kernel. They ran one or two boots each, one chang
 |---|---|---|
 | Revoke of a capability that never left the CPU | **Local fast path**: walk only the entries below it. | Done |
 | Steps of a thread move | Keep the protocol and send an interrupt with the answer | Done |
-| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 2 |
+| Revoke with copies on other CPUs | Owner-directed as today, but find the children of an entry without searching all tables | 1 |
 | Interrupt from another CPU | Let the running thread keep its turn unless somebody else may have to run | Done |
-| Small allocations | **Local fast path**: a cache for each CPU, as pages have | 1 |
+| Small allocations | **Local fast path**: a stock for each CPU | Done |
 | System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU | Done |
 | System calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |
 | Share, fetch and TLB flush between CPUs | Keep owner-directed messages | None |
