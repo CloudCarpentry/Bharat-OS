@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="110 70 420 500">
+  <title>Bharat-OS</title>
+  <desc>The letter B in saffron and green around a processor with circuit traces</desc>
+  <path fill="#FF9933" d="M142 80H358A140 140 0 0 1 494 246H402A54 54 0 0 0 360 160H224V246H142Z"/>
+  <path fill="#138808" d="M142 560H358A140 140 0 0 0 494 394H402A54 54 0 0 1 360 480H224V394H142Z"/>
+  <g fill="#2D3A4A">
+    <path d="M394 285L421.1 285L445.3 264L441.3 259.4L418.9 279L394 279Z"/>
+    <path fill-rule="evenodd" d="M438 256A11 11 0 1 1 460 256A11 11 0 1 1 438 256ZM444 256A5 5 0 1 1 454 256A5 5 0 1 1 444 256Z"/>
+    <path d="M394 323L452 323L452 317L394 317Z"/>
+    <path fill-rule="evenodd" d="M449 320A11 11 0 1 1 471 320A11 11 0 1 1 449 320ZM455 320A5 5 0 1 1 465 320A5 5 0 1 1 455 320Z"/>
+    <path d="M394 361L418.9 361L441.3 380.6L445.3 376L421.1 355L394 355Z"/>
+    <path fill-rule="evenodd" d="M438 384A11 11 0 1 1 460 384A11 11 0 1 1 438 384ZM444 384A5 5 0 1 1 454 384A5 5 0 1 1 444 384Z"/>
+    <path d="M355 394L355 421.1L376 445.3L380.6 441.3L361 418.9L361 394Z"/>
+    <path fill-rule="evenodd" d="M373 449A11 11 0 1 1 395 449A11 11 0 1 1 373 449ZM379 449A5 5 0 1 1 389 449A5 5 0 1 1 379 449Z"/>
+    <path d="M317 394L317 452L323 452L323 394Z"/>
+    <path fill-rule="evenodd" d="M309 460A11 11 0 1 1 331 460A11 11 0 1 1 309 460ZM315 460A5 5 0 1 1 325 460A5 5 0 1 1 315 460Z"/>
+    <path d="M279 394L279 418.9L259.4 441.3L264 445.3L285 421.1L285 394Z"/>
+    <path fill-rule="evenodd" d="M245 449A11 11 0 1 1 267 449A11 11 0 1 1 245 449ZM251 449A5 5 0 1 1 261 449A5 5 0 1 1 251 449Z"/>
+    <path d="M246 355L218.9 355L194.7 376L198.7 380.6L221.1 361L246 361Z"/>
+    <path fill-rule="evenodd" d="M180 384A11 11 0 1 1 202 384A11 11 0 1 1 180 384ZM186 384A5 5 0 1 1 196 384A5 5 0 1 1 186 384Z"/>
+    <path d="M246 317L188 317L188 323L246 323Z"/>
+    <path fill-rule="evenodd" d="M169 320A11 11 0 1 1 191 320A11 11 0 1 1 169 320ZM175 320A5 5 0 1 1 185 320A5 5 0 1 1 175 320Z"/>
+    <path d="M246 279L221.1 279L198.7 259.4L194.7 264L218.9 285L246 285Z"/>
+    <path fill-rule="evenodd" d="M180 256A11 11 0 1 1 202 256A11 11 0 1 1 180 256ZM186 256A5 5 0 1 1 196 256A5 5 0 1 1 186 256Z"/>
+    <path d="M285 246L285 218.9L264 194.7L259.4 198.7L279 221.1L279 246Z"/>
+    <path fill-rule="evenodd" d="M245 191A11 11 0 1 1 267 191A11 11 0 1 1 245 191ZM251 191A5 5 0 1 1 261 191A5 5 0 1 1 251 191Z"/>
+    <path d="M323 246L323 188L317 188L317 246Z"/>
+    <path fill-rule="evenodd" d="M309 180A11 11 0 1 1 331 180A11 11 0 1 1 309 180ZM315 180A5 5 0 1 1 325 180A5 5 0 1 1 315 180Z"/>
+    <path d="M361 246L361 221.1L380.6 198.7L376 194.7L355 218.9L355 246Z"/>
+    <path fill-rule="evenodd" d="M373 191A11 11 0 1 1 395 191A11 11 0 1 1 373 191ZM379 191A5 5 0 1 1 389 191A5 5 0 1 1 379 191Z"/>
+    <rect x="262.8" y="244" width="12" height="14"/>
+    <rect x="262.8" y="382" width="12" height="14"/>
+    <rect x="244" y="262.8" width="14" height="12"/>
+    <rect x="382" y="262.8" width="14" height="12"/>
+    <rect x="288.4" y="244" width="12" height="14"/>
+    <rect x="288.4" y="382" width="12" height="14"/>
+    <rect x="244" y="288.4" width="14" height="12"/>
+    <rect x="382" y="288.4" width="14" height="12"/>
+    <rect x="314" y="244" width="12" height="14"/>
+    <rect x="314" y="382" width="12" height="14"/>
+    <rect x="244" y="314" width="14" height="12"/>
+    <rect x="382" y="314" width="14" height="12"/>
+    <rect x="339.6" y="244" width="12" height="14"/>
+    <rect x="339.6" y="382" width="12" height="14"/>
+    <rect x="244" y="339.6" width="14" height="12"/>
+    <rect x="382" y="339.6" width="14" height="12"/>
+    <rect x="365.2" y="244" width="12" height="14"/>
+    <rect x="365.2" y="382" width="12" height="14"/>
+    <rect x="244" y="365.2" width="14" height="12"/>
+    <rect x="382" y="365.2" width="14" height="12"/>
+    <rect x="256" y="256" width="128" height="128" rx="14"/>
+  </g>
+  <rect x="284" y="284" width="20" height="20" rx="3" fill="#8A9BB0"/>
+  <rect x="310" y="284" width="20" height="20" rx="3" fill="#8A9BB0"/>
+  <rect x="336" y="284" width="20" height="20" rx="3" fill="#8A9BB0"/>
+  <rect x="284" y="310" width="20" height="20" rx="3" fill="#8A9BB0"/>
+  <rect x="310" y="310" width="20" height="20" rx="3" fill="#FF9933"/>
+  <rect x="336" y="310" width="20" height="20" rx="3" fill="#8A9BB0"/>
+  <rect x="284" y="336" width="20" height="20" rx="3" fill="#8A9BB0"/>
+  <rect x="310" y="336" width="20" height="20" rx="3" fill="#8A9BB0"/>
+  <rect x="336" y="336" width="20" height="20" rx="3" fill="#8A9BB0"/>
+</svg>

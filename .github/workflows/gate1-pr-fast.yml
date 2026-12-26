@@ -50,6 +50,10 @@ jobs:
         run: python3 tools/lint/check_hal_dependency_direction.py
       - name: Migration legacy reference guard (strict mode)
         run: python3 tools/ci/check_migration_refs.py --strict
+      - name: Artwork, asset list and theme
+        run: |
+          python3 tools/assets/compile_assets.py check
+          python3 -m unittest discover -s tools/assets/tests
       - name: Configure the kernel with clang-tidy
         run: cmake --preset x86_64-dev -B build-tidy -DBHARAT_ENABLE_CLANG_TIDY=ON
       - name: Build the kernel

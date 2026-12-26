@@ -36,6 +36,12 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    - Applications discover `inputmgr` through nameservice and invoke bounded drains (at most 16 fixed-width events per invocation).
    - Clients receive fixed-width by-value events (`uint32_t`, `int16_t`). **Never pass raw driver pointers, device registers, or shared queue memory.**
 
+4. **Artwork and Colours**:
+   - Never write logo pixels or theme colours into C files. Change the SVG or `delivery/assets/themes/tokens.json`, and update `delivery/assets/asset-manifest.json` (source, licence, sha256, tier, size limit).
+   - The build converts them with `tools/assets/compile_assets.py` into `bharat/ui/images.h` and `bharat/ui/theme_tokens.h` below `build/`. Never commit that output.
+   - Link `bharat_ui_images` or `bharat_ui_tokens`. `bharat_ui_images` does not exist in Tier 0 builds.
+   - SVG files may use only the subset described in `tools/assets/README.md`.
+
 ## Canonical GUI Targets by Device Profile
 
 | Profile | Target YAML | Display Hardware | Primary Resolution |
@@ -55,13 +61,19 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    python3 tools/lint/check_display_tiers.py
    ```
 
-2. **Execute Automated GUI Smoke Matrix**:
+2. **Check the Artwork, Asset List and Theme**:
+   ```bash
+   python3 tools/assets/compile_assets.py check
+   python3 -m unittest discover -s tools/assets/tests
+   ```
+
+3. **Execute Automated GUI Smoke Matrix**:
    Run graphical smoke testing across canonical desktop and mobile profiles:
    ```bash
    python3 tools/agents/verify.py --gui-smoke
    ```
 
-3. **Expected Visual Runtime Markers**:
+4. **Expected Visual Runtime Markers**:
    Under QEMU, visual boot must emit:
    - `SPLASH_VISIBLE` (Boot display daemon has drawn initial frame)
    - `BHARAT_GUI_DEMO:DISPLAY=REAL`, `BHARAT_GUI_DEMO:RENDER=PASS` and `BHARAT_GUI_DEMO:COMPLETE` on targets that require them in `quality/contracts/boot/headless_boot_contract.yaml`

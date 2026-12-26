@@ -1,37 +1,19 @@
 /* SPDX-License-Identifier: MIT */
 #include "bharat/ui/theme.h"
+#include "bharat/ui/theme_tokens.h" /* generated from delivery/assets/themes/tokens.json */
 
-static const bh_ui_theme_t g_default_bharat_theme = {
-    .brand_name = "BHARAT-OS",
-    .tagline = "One core vision. Many architectures.",
-    .bg_color_rgb = 0x081426,       /* Navy blue deep background */
-    .primary_color_rgb = 0xFF9933,  /* Saffron brand color */
-    .accent_color_rgb = 0x138808,   /* India green accent */
-    .text_color_rgb = 0xF5F7FA,     /* Crisp white text */
-    .text_dim_color_rgb = 0x9E9E9E, /* Subdued gray */
-    .error_color_rgb = 0xEF4444,    /* Amber red */
-    .show_spinner = true,
-    .show_milestone_text = true,
-    .logo_bitmap = NULL,
-    .logo_width = 0,
-    .logo_height = 0
-};
+#define BH_DEFAULT_THEME                                                                       \
+    {                                                                                          \
+        .brand_name = BH_THEME_BRAND_NAME, .tagline = BH_THEME_TAGLINE,                         \
+        .bg_color_rgb = BH_THEME_COLOR_BACKGROUND, .primary_color_rgb = BH_THEME_COLOR_PRIMARY, \
+        .accent_color_rgb = BH_THEME_COLOR_ACCENT, .text_color_rgb = BH_THEME_COLOR_TEXT,       \
+        .text_dim_color_rgb = BH_THEME_COLOR_TEXT_DIM, .error_color_rgb = BH_THEME_COLOR_ERROR, \
+        .show_spinner = true, .show_milestone_text = true,                                     \
+        .logo_bitmap = NULL, .logo_width = 0, .logo_height = 0                                 \
+    }
 
-static bh_ui_theme_t g_active_theme = {
-    .brand_name = "BHARAT-OS",
-    .tagline = "One core vision. Many architectures.",
-    .bg_color_rgb = 0x081426,
-    .primary_color_rgb = 0xFF9933,
-    .accent_color_rgb = 0x138808,
-    .text_color_rgb = 0xF5F7FA,
-    .text_dim_color_rgb = 0x9E9E9E,
-    .error_color_rgb = 0xEF4444,
-    .show_spinner = true,
-    .show_milestone_text = true,
-    .logo_bitmap = NULL,
-    .logo_width = 0,
-    .logo_height = 0
-};
+static const bh_ui_theme_t g_default_bharat_theme = BH_DEFAULT_THEME;
+static bh_ui_theme_t g_active_theme = BH_DEFAULT_THEME;
 
 const bh_ui_theme_t *bh_theme_get_active(void) {
     return &g_active_theme;

@@ -22,6 +22,8 @@ REGISTERS = {
     "arm64": re.compile(r"(?<![\w.#])(?:[bhsdqvz](?:3[01]|[12]?\d))(?!\w)"),
 }
 FUNCTION = re.compile(r"^[0-9a-f]+ <(.+)>:$")
+# Constants between the functions. Their bytes can look like register names, for example "b9".
+DATA = re.compile(r"^\s*[0-9a-f]+:\s+(?:[0-9a-f]{2}\s+)*\.(?:byte|short|word|xword)\s")
 INSTRUCTION = re.compile(r"^\s*[0-9a-f]+:\s+(\S+)(?:\s+(.*))?$")
 
 
@@ -32,6 +34,8 @@ def find_uses(listing: str, arch: str) -> tuple[int, dict[str, str]]:
     for line in listing.splitlines():
         if match := FUNCTION.match(line):
             function = match.group(1)
+        elif DATA.match(line):
+            continue
         elif match := INSTRUCTION.match(line):
             count += 1
             operands = re.sub(r"<.*?>|//.*$", "", match.group(2) or "")

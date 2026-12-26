@@ -11,7 +11,7 @@ static void test_default_theme(void) {
     assert(theme != NULL);
     assert(strcmp(theme->brand_name, "BHARAT-OS") == 0);
     assert(theme->primary_color_rgb == 0xFF9933);
-    assert(theme->bg_color_rgb == 0x081426);
+    assert(theme->bg_color_rgb == 0x0A0F1E);
     assert(theme->show_spinner == true);
     assert(theme->show_milestone_text == true);
     printf("test_default_theme PASSED\n");

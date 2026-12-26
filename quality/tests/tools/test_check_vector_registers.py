@@ -45,3 +45,10 @@ def test_only_the_thread_switch_may_use_them():
     text = listing("stp\tq0, q1, [x1]", function="arm64_fp_state_save")
     assert find_uses(text, "arm64")[1] == {}
     assert find_uses(text.replace("arm64_fp_state_save", "memcpy"), "arm64")[1] != {}
+
+
+def test_skips_data_between_instructions():
+    # Some versions of llvm-objdump print the bytes of data even with --no-show-raw-insn.
+    data = "08 b9 0c 40  \t.word\t0x400cb908"
+    assert find_uses(listing("ret", data), "arm64") == (1, {})
+    assert find_uses(listing("ret", data, "ldr\tb9, [x0]"), "arm64")[1] != {}
