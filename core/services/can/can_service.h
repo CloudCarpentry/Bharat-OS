@@ -3,11 +3,13 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "services/can/can_service_protocol.h"
 
 /* These constants would normally be in a shared IDL or common header */
 #define CAN_SVC_ENDPOINT_ID  400
 #define CAN_SVC_MAX_CLIENTS  16
 #define CAN_SVC_MAX_FILTERS  64
+#define CAN_GW_MAX_RULES     32
 
 /* IPC Message Types */
 typedef enum {
@@ -22,7 +24,37 @@ typedef enum {
 /* Stubbed representations for capabilities */
 typedef uint32_t capability_id_t;
 
+typedef void (*can_client_deliver_fn_t)(uint32_t client_id, const can_frame_t *frame, void *ctx);
+typedef int (*can_hw_tx_fn_t)(const can_frame_t *frame, can_tx_priority_t priority, void *ctx);
+
 void can_service_init(void);
 void can_service_loop(void);
+void can_service_set_tx_handler(can_hw_tx_fn_t tx_fn, void *ctx);
+int can_service_handle_request(const can_ipc_request_t *req, can_ipc_response_t *resp);
+
+/* Frame validation */
+bool can_service_validate_frame(const can_frame_t *frame);
+
+/* Client & filter subscription manager */
+void can_subs_reset(void);
+int can_subs_register_client(uint32_t *out_client_id);
+bool can_subs_client_valid(uint32_t client_id);
+int can_subs_subscribe(uint32_t client_id, const can_filter_t *filter);
+int can_subs_unsubscribe(uint32_t client_id, const can_filter_t *filter);
+int can_subs_dispatch_rx(const can_frame_t *frame, can_client_deliver_fn_t deliver_fn, void *ctx);
+
+/* Gateway forwarding rules */
+void can_gateway_reset(void);
+int can_gateway_install_rule(uint8_t src_ctrl, uint8_t dst_ctrl, const can_filter_t *filter);
+int can_gateway_forward(const can_frame_t *frame, can_hw_tx_fn_t tx_fn, void *ctx);
+
+/* Diagnostics & controller state/stats */
+void can_diag_reset(void);
+int can_diag_set_state(uint8_t controller_id, can_controller_state_t state);
+int can_diag_get_state(uint8_t controller_id, can_controller_state_t *out_state);
+int can_diag_record_tx(uint8_t controller_id);
+int can_diag_record_rx(uint8_t controller_id);
+int can_diag_record_drop(uint8_t controller_id);
+int can_diag_get_stats(uint8_t controller_id, can_controller_stats_t *out_stats);
 
 #endif // BHARAT_SERVICES_CAN_H
