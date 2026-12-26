@@ -1,7 +1,6 @@
 #include <arch/arch_ext_state.h>
 #include "sched/sched.h"
 #include <slab.h>
-#include "arch/arch_cpu_caps.h"
 
 // Assembly-visible XSAVE policy knobs.
 uint32_t g_x86_ext_state_use_xsave = 0;
@@ -22,18 +21,23 @@ static inline uint64_t x86_read_xcr0(void) {
     return ((uint64_t)edx << 32) | eax;
 }
 
+/* Asks the CPU itself: what avx_init() in hal_cpu.c enabled is what a program can use, so it
+ * is what a thread switch has to save. */
+static bool x86_avx_enabled(void) {
+    uint64_t cr4;
+    __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+    return (cr4 & (1ULL << 18)) != 0U && (x86_read_xcr0() & 0x4U) != 0U;
+}
+
 void arch_ext_state_boot_init(void) {
     // Baseline x87/SSE save area.
     g_arch_ext_desc.size = 512;
     g_arch_ext_desc.align = 64;
     g_arch_ext_desc.flags = ARCH_EXT_FP_SIMD;
 
-    const bool avx_usable = arch_cpu_has_system_all(ARCH_CPU_FEAT_X86_AVX);
-
-    if (avx_usable) {
+    if (x86_avx_enabled()) {
         const uint64_t xcr0 = x86_read_xcr0();
 
-        // Enable XSAVE path only when kernel is actually using AVX state.
         g_x86_ext_state_use_xsave = 1;
         g_x86_ext_state_xcr0_lo = (uint32_t)(xcr0 & 0xFFFFFFFFu);
         g_x86_ext_state_xcr0_hi = (uint32_t)(xcr0 >> 32);

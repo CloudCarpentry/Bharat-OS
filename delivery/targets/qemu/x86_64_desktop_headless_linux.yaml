@@ -40,6 +40,8 @@ run:
   memory: 512M
   smp: 4
   required_online_cpus: 4
+  # The C library of new distributions may need AVX2 (x86-64-v3), which the default CPU lacks.
+  cpu: max
   ap_boot_timeout_ms: 5000
   nographic: true
   serial:
