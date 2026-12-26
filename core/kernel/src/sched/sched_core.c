@@ -550,6 +550,8 @@ static void sched_serve_tick(void) {
   rq->idle_for_a_tick = current == rq->idle_thread;
   if (rq->idle_for_a_tick) {
     sched_idle_leave_space(core);
+  } else {
+    __atomic_store_n(&rq->busy_ticks, rq->busy_ticks + 1U, __ATOMIC_RELAXED);
   }
 
   if (rq->policy == SCHED_POLICY_CLOUD_FAIR && current != rq->idle_thread) {
@@ -603,6 +605,12 @@ static void sched_serve_tick(void) {
           }
       }
   }
+}
+
+void sched_read_cpu_time(uint32_t core, uint32_t *busy_ticks, uint32_t *tick_hz) {
+  /* The CPU itself is the only one that writes these */
+  *busy_ticks = __atomic_load_n(&g_cpu_locals[core].runqueue.busy_ticks, __ATOMIC_RELAXED);
+  *tick_hz = __atomic_load_n(&g_cpu_locals[core].runqueue.tick_hz, __ATOMIC_RELAXED);
 }
 
 sched_rq_t *sched_local_rq(void) {
