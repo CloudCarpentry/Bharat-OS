@@ -73,6 +73,13 @@ def _candidate_root_binary_paths(build_dir: Path, binary_name: str) -> list[Path
             build_dir / "bharat_user" / "apps" / "user_smoke" / binary_name,
             build_dir / "experience" / "user" / "apps" / "user_smoke" / binary_name,
         ] + paths
+    elif binary_name == "display_broker":
+        paths = [build_dir / "core" / "services" / "system" / binary_name / binary_name] + paths
+    elif binary_name == "gui_showcase":
+        paths = [
+            build_dir / "bharat_user" / "apps" / "gui_showcase_build" / binary_name,
+            build_dir / "experience" / "user" / "apps" / "gui_showcase_build" / binary_name,
+        ] + paths
     elif binary_name == "ecu_cooling_fan":
         paths = [
             build_dir / "bharat_user" / "apps" / "ecu_cooling_fan_build" / binary_name,
@@ -205,7 +212,8 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
                     bundle.extend(service_bytes)
                     print(f"[Package] Added real bootstrap executable {service_name}: {len(service_bytes)} bytes")
                 except RuntimeError as e:
-                    if svc_data["state"] == "required" and service_name in ("namesvc", "process_manager", "rt_task"):
+                    if svc_data["state"] == "required" and service_name in (
+                            "namesvc", "process_manager", "rt_task", "display_broker", "gui_showcase"):
                          raise RuntimeError(f"Required bootstrap executable '{service_name}' is missing: {e}")
                     print(f"[Package] Warning: Bootstrap executable {service_name} not found, skipping: {e}")
 

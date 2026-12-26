@@ -27,6 +27,10 @@ endif()
 if(BHARAT_INIT_CORE_BOOTSTRAP_ONLY)
     target_compile_definitions(init PRIVATE BHARAT_INIT_CORE_BOOTSTRAP_ONLY)
 endif()
+# Set by tools/build/service_graph.py, which also decides that the program is packed
+if(BHARAT_BUILD_SVC_GUI_SHOWCASE)
+    target_compile_definitions(init PRIVATE BHARAT_INIT_START_DESKTOP)
+endif()
 
 # Link against the foundational Phase 1 user-space libraries
 target_link_libraries(init PUBLIC runtime ipc cap bharat_libnamesvc bharat_libvm)
