@@ -19,4 +19,12 @@ if(NOT TARGET bh_usb_descriptor)
         C_STANDARD_REQUIRED ON
         C_EXTENSIONS OFF
     )
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(bh_usb_descriptor PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
+        )
+        if(BH_USB_WARNINGS_AS_ERRORS)
+            target_compile_options(bh_usb_descriptor PRIVATE -Werror)
+        endif()
+    endif()
 endif()

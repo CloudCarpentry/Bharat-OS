@@ -6,10 +6,12 @@
  * Portable USB descriptor contracts (USB 2.0, Chapter 9).
  *
  * Baseline specification:
- *   USB 2.0 Specification, Chapter 9 "USB Device Framework",
- *   sections 9.5 (descriptor types), 9.6.1..9.6.7 and 9.6.3 (string
- *   descriptors), plus the Interface Association Descriptor ECN
- *   (descriptor type 0x0B, bLength 0x08).
+ *   USB 2.0 Specification, Chapter 9 "USB Device Framework":
+ *   section 9.5 (descriptor types), 9.6.1 (device descriptor),
+ *   9.6.3 (configuration descriptor), 9.6.5 (interface descriptor),
+ *   9.6.6 (endpoint descriptor), 9.6.7 (string descriptor), plus the
+ *   Interface Association Descriptor ECN (descriptor type 0x0B,
+ *   bLength 0x08).
  *
  * Design rules:
  *   - Freestanding C11. Only <stdint.h>, <stddef.h>, <stdbool.h>.
@@ -361,7 +363,7 @@ bh_usb_desc_status_t bh_usb_string_decode_utf8(const uint8_t *buf, size_t len, c
 
 /*
  * Parse a language ID string descriptor (string index 0): bLength >= 4,
- * even, payload is a list of little-endian LANGID values (USB 2.0 9.6.2).
+ * even, payload is a list of little-endian LANGID values (USB 2.0 9.6.7).
  * If `out_capacity` is too small, returns BH_USB_DESC_ERR_NO_SPACE and still
  * writes the required count to `out_count`.
  */

@@ -51,9 +51,7 @@ static bh_usb_desc_status_t validate_string(const uint8_t *buf, size_t len,
     if ((size_t)bLength > len) {
         return BH_USB_DESC_ERR_TRUNCATED;
     }
-    if (bLength > BH_USB_DESC_MAX_STRING_BYTES) {
-        return BH_USB_DESC_ERR_LIMIT_EXCEEDED;
-    }
+    /* bLength is uint8_t, so the 255-byte limit cannot be exceeded here. */
     if (buf[1] != BH_USB_DESC_TYPE_STRING) {
         return BH_USB_DESC_ERR_INVALID_TYPE;
     }
