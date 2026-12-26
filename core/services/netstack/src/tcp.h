@@ -94,7 +94,12 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip);
 int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data, uint16_t len);
 
 /* Connection lifecycle operations */
+#define TCP_LISTEN_BACKLOG_MAX 8
+
 int tcp_listen(int sock_id);
+int tcp_listen_backlog(int sock_id, uint8_t backlog);
+int tcp_accept(int listen_sock_id);
+uint8_t tcp_accept_pending(int listen_sock_id);
 int tcp_connect(int sock_id, uint32_t dst_ip, uint16_t dst_port);
 int tcp_close(int sock_id);
 int tcp_abort(int sock_id);
@@ -118,7 +123,9 @@ typedef uint64_t (*tcp_clock_fn_t)(void *ctx);
 /* State inspection & test configuration */
 tcp_state_t tcp_get_state(int sock_id);
 const char *tcp_state_name(tcp_state_t state);
+void tcp_set_isn_secret(const uint8_t key[16]);
 void tcp_set_isn_seed(uint32_t seed);
+void tcp_clear_isn_seed(void);
 void tcp_set_output_hook(tcp_output_hook_t hook, void *ctx);
 
 /* Retransmission timer & controllable clock API */

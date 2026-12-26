@@ -23,6 +23,12 @@ static void socket_reset_tcp(socket_t *s) {
     s->tcp_rto_ms = TCP_INITIAL_RTO_MS;
     s->tcp_retx_count = 0;
     s->tcp_time_wait_deadline_ms = 0;
+    s->tcp_parent_id = -1;
+    s->tcp_backlog = 0;
+    s->tcp_accept_count = 0;
+    for (int i = 0; i < TCP_LISTEN_BACKLOG_MAX; i++) {
+        s->tcp_accept_queue[i] = -1;
+    }
 }
 
 void socket_table_init(void) {
@@ -54,12 +60,35 @@ int socket_create(void) {
     return -1; // No free sockets
 }
 
+int socket_create_child(int parent_id, uint32_t local_ip, uint16_t local_port,
+                        uint32_t remote_ip, uint16_t remote_port) {
+    socket_t *parent = socket_get(parent_id);
+    if (!parent) {
+        return -1;
+    }
+    int id = socket_create();
+    if (id < 0) {
+        return -1;
+    }
+    socket_t *child = &sockets[id];
+    child->local_ip = local_ip;
+    child->local_port = local_port;
+    child->tcp_remote_ip = remote_ip;
+    child->tcp_remote_port = remote_port;
+    child->tcp_window = parent->tcp_window;
+    child->tcp_rto_ms = parent->tcp_rto_ms;
+    child->tcp_max_retries = parent->tcp_max_retries;
+    child->rx_callback = parent->rx_callback;
+    child->tcp_parent_id = parent_id;
+    return id;
+}
+
 int socket_bind(int id, uint32_t local_ip, uint16_t local_port) {
     if (id < 0 || id >= MAX_SOCKETS || sockets[id].state == SOCK_STATE_CLOSED) {
         return -1; // Invalid socket
     }
 
-    // Check for conflicts
+    // Check for conflicts against other standalone sockets
     for (int i = 0; i < MAX_SOCKETS; i++) {
         if (i != id && sockets[i].state == SOCK_STATE_BOUND &&
             sockets[i].local_port == local_port &&
@@ -73,16 +102,51 @@ int socket_bind(int id, uint32_t local_ip, uint16_t local_port) {
     return 0;
 }
 
+static void detach_from_parent(socket_t *s) {
+    if (s->tcp_parent_id < 0 || s->tcp_parent_id >= MAX_SOCKETS) {
+        return;
+    }
+    socket_t *parent = &sockets[s->tcp_parent_id];
+    for (uint8_t i = 0; i < parent->tcp_accept_count; i++) {
+        if (parent->tcp_accept_queue[i] == s->id) {
+            for (uint8_t j = i; j + 1 < parent->tcp_accept_count; j++) {
+                parent->tcp_accept_queue[j] = parent->tcp_accept_queue[j + 1];
+            }
+            parent->tcp_accept_count--;
+            parent->tcp_accept_queue[parent->tcp_accept_count] = -1;
+            break;
+        }
+    }
+    s->tcp_parent_id = -1;
+}
+
 int socket_close(int id) {
     if (id < 0 || id >= MAX_SOCKETS) return -1;
+    socket_t *s = &sockets[id];
+
+    /* Clean up any unaccepted child sockets owned by this listener. */
+    while (s->tcp_accept_count > 0) {
+        int child_id = s->tcp_accept_queue[0];
+        if (child_id >= 0 && child_id < MAX_SOCKETS && child_id != id) {
+            sockets[child_id].tcp_parent_id = -1;
+            (void)socket_close(child_id);
+        }
+        for (uint8_t j = 0; j + 1 < s->tcp_accept_count; j++) {
+            s->tcp_accept_queue[j] = s->tcp_accept_queue[j + 1];
+        }
+        s->tcp_accept_count--;
+        s->tcp_accept_queue[s->tcp_accept_count] = -1;
+    }
+
+    detach_from_parent(s);
     tcp_retx_clear_socket(id);
-    sockets[id].state = SOCK_STATE_CLOSED;
-    sockets[id].id = -1;
-    sockets[id].local_ip = SOCK_ANY_IP;
-    sockets[id].local_port = 0;
-    sockets[id].flags = 0;
-    sockets[id].rx_callback = NULL;
-    socket_reset_tcp(&sockets[id]);
+    s->state = SOCK_STATE_CLOSED;
+    s->id = -1;
+    s->local_ip = SOCK_ANY_IP;
+    s->local_port = 0;
+    s->flags = 0;
+    s->rx_callback = NULL;
+    socket_reset_tcp(s);
     return 0;
 }
 
@@ -101,6 +165,45 @@ socket_t *socket_lookup(uint32_t local_ip, uint16_t local_port) {
         }
     }
     return NULL;
+}
+
+socket_t *socket_lookup_tcp(uint32_t local_ip, uint16_t local_port,
+                            uint32_t remote_ip, uint16_t remote_port) {
+    socket_t *listen_match = NULL;
+    socket_t *unbound_active_match = NULL;
+    socket_t *closed_match = NULL;
+
+    for (int i = 0; i < MAX_SOCKETS; i++) {
+        socket_t *s = &sockets[i];
+        if (s->state != SOCK_STATE_BOUND || s->local_port != local_port) {
+            continue;
+        }
+        if (s->local_ip != SOCK_ANY_IP && s->local_ip != local_ip) {
+            continue;
+        }
+
+        if (s->tcp_state == TCP_STATE_LISTEN) {
+            if (!listen_match) {
+                listen_match = s;
+            }
+        } else if (s->tcp_state == TCP_STATE_CLOSED) {
+            if (!closed_match) {
+                closed_match = s;
+            }
+        } else if (s->tcp_remote_ip == remote_ip && s->tcp_remote_port == remote_port) {
+            return s; /* Exact 4-tuple match takes highest priority */
+        } else if (s->tcp_remote_ip == 0 && !unbound_active_match) {
+            unbound_active_match = s;
+        }
+    }
+
+    if (unbound_active_match) {
+        return unbound_active_match;
+    }
+    if (listen_match) {
+        return listen_match;
+    }
+    return closed_match;
 }
 
 socket_t *socket_get(int id) {

@@ -1313,6 +1313,23 @@ target_compile_options(test_netstack_tcp PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_netstack_tcp COMMAND test_netstack_tcp)
 set_tests_properties(host_test_netstack_tcp PROPERTIES LABELS "netstack;network;tcp")
 
+add_executable(test_net_dhcp_dns
+    test_net_dhcp_dns.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dhcp_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dns_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/netif.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_net_dhcp_dns PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/net/include
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_options(test_net_dhcp_dns PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_net_dhcp_dns COMMAND test_net_dhcp_dns)
+set_tests_properties(host_test_net_dhcp_dns PROPERTIES LABELS "netstack;network;dhcp;dns")
+
 add_subdirectory(ipc)
 
 # SPDX-License-Identifier: MIT

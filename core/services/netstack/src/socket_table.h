@@ -41,6 +41,12 @@ typedef struct {
     uint32_t tcp_retx_count;   // Count of retransmissions emitted on this socket
     uint64_t tcp_time_wait_deadline_ms; // Monotonic deadline for TIME_WAIT -> CLOSED
 
+    // Listener backlog queue (zero dynamic allocation)
+    int      tcp_parent_id;    // Listener socket ID, or -1 if standalone/accepted
+    uint8_t  tcp_backlog;      // Maximum pending unaccepted connections
+    uint8_t  tcp_accept_count; // Current count of entries in tcp_accept_queue
+    int      tcp_accept_queue[TCP_LISTEN_BACKLOG_MAX];
+
     // Callback slot for incoming packets
     void (*rx_callback)(int id, uint32_t src_ip, uint16_t src_port, const uint8_t *data, uint16_t len);
 } socket_t;
@@ -50,6 +56,10 @@ void socket_table_init(void);
 
 /* Allocate a new internal socket */
 int socket_create(void);
+
+/* Allocate a child socket sharing a listener's local IP/port for a distinct peer 4-tuple */
+int socket_create_child(int parent_id, uint32_t local_ip, uint16_t local_port,
+                        uint32_t remote_ip, uint16_t remote_port);
 
 /* Bind a socket to a local IP and port */
 int socket_bind(int id, uint32_t local_ip, uint16_t local_port);
@@ -62,6 +72,10 @@ int socket_set_rx_callback(int id, void (*callback)(int, uint32_t, uint16_t, con
 
 /* Lookup a bound socket by IP and port */
 socket_t *socket_lookup(uint32_t local_ip, uint16_t local_port);
+
+/* Lookup a TCP socket preferring an exact 4-tuple match before falling back to LISTEN */
+socket_t *socket_lookup_tcp(uint32_t local_ip, uint16_t local_port,
+                            uint32_t remote_ip, uint16_t remote_port);
 
 /* Get socket by ID */
 socket_t *socket_get(int id);
