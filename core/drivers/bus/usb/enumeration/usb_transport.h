@@ -9,41 +9,6 @@
  * host controller (xHCI, EHCI, embedded USB, or the host-only virtual HCD).
  * No MMIO, interrupts, DMA, PCI, heap allocation, or scheduler primitives
  * appear in this contract.
- *
- * Cancellation contract (BH-USB-002R):
- *
- *   cancel_transfer() outcome      Meaning for caller
- *   -----------------------------  -------------------------------------------
- *   BH_USB_OK                      Transfer quiesced. No completion will be
- *                                  delivered later (a late one is stale and
- *                                  ignored). Buffers/address may be reused.
- *   BH_USB_IN_PROGRESS             Cancellation requested but not confirmed.
- *                                  Keep buffers, address, slot and descriptor
- *                                  scratch reserved. Wait (with a bounded
- *                                  monotonic deadline) for a completion.
- *   BH_USB_ERR_NOT_FOUND           Transfer is unknown to the controller. The
- *                                  controller has NOT proven quiescence, so
- *                                  resources MUST stay quarantined until port
- *                                  or controller recovery confirms quiescence.
- *   BH_USB_ERR_NO_DEVICE           Device disappeared while cancelling. This
- *                                  is not proof of transfer quiescence.
- *   BH_USB_ERR_BAD_STATE           Controller cannot cancel this transfer in
- *                                  its current state. Unconfirmed.
- *   BH_USB_ERR_CONTROLLER          Controller stopped responding. Unconfirmed.
- *   any other error                Unconfirmed. Treat exactly like a failed
- *                                  cancellation and escalate to recovery.
- *
- * Only BH_USB_OK is positive proof of cancellation. Every other result keeps
- * the affected resources quarantined until the controller or port recovery
- * callback confirms quiescence, or the device is permanently quarantined.
- *
- * Optional recovery hooks (NULL means the backend cannot perform that level):
- *   port_recover()       Stop all controller activity on one port and return
- *                        the port to a known reset state (device at default
- *                        address 0) only when quiescence is proven.
- *   controller_recover() Stop all controller activity and reset the whole
- *                        controller. BH_USB_OK proves quiescence for every
- *                        port owned by this enumerator instance.
  */
 
 #include <stdbool.h>
@@ -74,10 +39,7 @@ typedef enum {
     BH_USB_ERR_BAD_STATE = -13,
     BH_USB_ERR_DESCRIPTOR = -14,
     BH_USB_ERR_UNSUPPORTED = -15,
-    BH_USB_ERR_NO_ADDRESS = -16,
-    BH_USB_ERR_NOT_FOUND = -17,
-    BH_USB_ERR_OVER_CURRENT = -18,
-    BH_USB_ERR_CONTROLLER = -19
+    BH_USB_ERR_NO_ADDRESS = -16
 } bh_usb_status_t;
 
 typedef enum {
@@ -113,11 +75,6 @@ typedef struct {
 /*
  * One control transfer submitted to a host controller backend.
  * `data` is caller-owned storage valid until completion or confirmed cancel.
- *
- * `device_generation` is an opaque monotonic tag owned by the enumerator. A
- * hardware controller implementation must echo it unchanged into the matching
- * bh_usb_completion_t so late or replayed completions for a previous device
- * generation can be rejected.
  */
 typedef struct {
     uint32_t port;
@@ -130,7 +87,6 @@ typedef struct {
     uint8_t *data;
     uint16_t length;
     uint64_t timeout_ns;
-    uint64_t device_generation;
 } bh_usb_control_request_t;
 
 typedef struct {
@@ -139,7 +95,6 @@ typedef struct {
     uint8_t device_address;
     bh_usb_status_t status;
     uint16_t bytes_transferred;
-    uint64_t device_generation;
 } bh_usb_completion_t;
 
 typedef struct {
@@ -162,21 +117,15 @@ typedef struct {
                                       const bh_usb_control_request_t *request,
                                       uint64_t transaction_id);
 
-    /* Cancel an in-flight control transfer. See the contract above. */
+    /*
+     * Cancel an in-flight control transfer.
+     *   BH_USB_OK          cancellation complete immediately; no later completion
+     *                      will be delivered (or if one arrives, it is ignored).
+     *   BH_USB_IN_PROGRESS cancellation requested; caller must keep buffers and
+     *                      device address reserved until completion arrives.
+     *   BH_USB_ERR_NOT_FOUND / BH_USB_ERR_NO_DEVICE treated safely by caller.
+     */
     bh_usb_status_t (*cancel_transfer)(void *context, uint64_t transaction_id);
-
-    /*
-     * Optional. Recover one port and prove controller quiescence for it.
-     * NULL when the controller cannot perform port-scoped recovery.
-     */
-    bh_usb_status_t (*port_recover)(void *context, uint32_t port);
-
-    /*
-     * Optional. Recover the whole controller and prove quiescence for all
-     * ports owned by the enumerator instance.
-     * NULL when the controller cannot perform controller-scoped recovery.
-     */
-    bh_usb_status_t (*controller_recover)(void *context);
 } bh_usb_transport_ops_t;
 
 /* Monotonic nanosecond clock injected by the caller (no wall-clock sleeps). */
