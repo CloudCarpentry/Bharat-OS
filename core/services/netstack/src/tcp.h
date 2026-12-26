@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include "netbuf.h"
 
-/* TCP Header Structure (RFC 793) */
+/* TCP Header Structure (RFC 793 / RFC 9293) */
 typedef struct __attribute__((packed)) {
     uint16_t source;
     uint16_t dest;
@@ -51,7 +51,19 @@ typedef struct __attribute__((packed)) {
     uint16_t urg_ptr;
 } tcphdr_t;
 
-/* TCP States */
+_Static_assert(sizeof(tcphdr_t) == 20, "tcphdr_t must be 20 bytes");
+
+/* TCP control flag bits (RFC 793) */
+#define TCP_FLAG_FIN  0x01u
+#define TCP_FLAG_SYN  0x02u
+#define TCP_FLAG_RST  0x04u
+#define TCP_FLAG_PSH  0x08u
+#define TCP_FLAG_ACK  0x10u
+#define TCP_FLAG_URG  0x20u
+#define TCP_FLAG_ECE  0x40u
+#define TCP_FLAG_CWR  0x80u
+
+/* TCP States (RFC 793) */
 typedef enum {
     TCP_STATE_CLOSED = 0,
     TCP_STATE_LISTEN,
@@ -66,17 +78,36 @@ typedef enum {
     TCP_STATE_TIME_WAIT
 } tcp_state_t;
 
+/* Modular 32-bit sequence number comparisons (RFC 1982) */
+static inline int tcp_seq_lt(uint32_t a, uint32_t b) { return (int32_t)(a - b) < 0; }
+static inline int tcp_seq_le(uint32_t a, uint32_t b) { return (int32_t)(a - b) <= 0; }
+static inline int tcp_seq_gt(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
+static inline int tcp_seq_ge(uint32_t a, uint32_t b) { return (int32_t)(a - b) >= 0; }
+
+/* Optional output hook for deterministic host tests (bypasses ipv4_tx when set). */
+typedef int (*tcp_output_hook_t)(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip, void *ctx);
+
 /* Process incoming TCP segment */
 int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip);
 
-/* Serialize and transmit a TCP segment
- * Contract:
- * - SYN: Transmits a SYN packet for connection establishment.
- * - ACK: Transmits an ACK packet to acknowledge received data or state changes.
- * - Payload: Transmits data segments, requiring sequencing and window management.
- * - FIN: Transmits a FIN packet for connection termination.
- * Implementation must handle sequence numbering, window size, and state updates based on these segment types.
- */
+/* Transmit data payload on an established or CLOSE_WAIT TCP socket */
 int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data, uint16_t len);
+
+/* Connection lifecycle operations */
+int tcp_listen(int sock_id);
+int tcp_connect(int sock_id, uint32_t dst_ip, uint16_t dst_port);
+int tcp_close(int sock_id);
+int tcp_abort(int sock_id);
+
+/* Send a standalone TCP RST segment */
+int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
+                 uint32_t dst_ip, uint16_t dst_port,
+                 uint32_t seq, uint32_t ack, uint8_t has_ack);
+
+/* State inspection & test configuration */
+tcp_state_t tcp_get_state(int sock_id);
+const char *tcp_state_name(tcp_state_t state);
+void tcp_set_isn_seed(uint32_t seed);
+void tcp_set_output_hook(tcp_output_hook_t hook, void *ctx);
 
 #endif // NETSTACK_TCP_H

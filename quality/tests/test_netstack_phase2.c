@@ -323,6 +323,7 @@ void test_tcp_empty_payload() {
 
     int res = socket_bind(sock, dst_ip, 80);
     assert(res == 0);
+    socket_get(sock)->tcp_state = TCP_STATE_ESTABLISHED;
 
     socket_set_rx_callback(sock, test_udp_rx_callback);
     rx_callback_called = 0;
@@ -331,6 +332,7 @@ void test_tcp_empty_payload() {
     netbuf_init(&nb);
     tcphdr_t *tcph = (tcphdr_t *)netbuf_put(&nb, sizeof(tcphdr_t));
     tcph->doff = 5;
+    tcph->ack = 1;
     tcph->source = bnet_htons(12345);
     tcph->dest = bnet_htons(80);
     tcph->check = 0;

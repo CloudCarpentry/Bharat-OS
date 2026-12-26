@@ -3,12 +3,31 @@
 
 static socket_t sockets[MAX_SOCKETS];
 
+static void socket_reset_tcp(socket_t *s) {
+    s->tcp_state = TCP_STATE_CLOSED;
+    s->tcp_remote_ip = 0;
+    s->tcp_remote_port = 0;
+    s->tcp_iss = 0;
+    s->tcp_irs = 0;
+    s->tcp_snd_una = 0;
+    s->tcp_seq = 0;
+    s->tcp_ack = 0;
+    s->tcp_window = 8192;
+    s->tcp_peer_window = 0;
+    s->tcp_fin_sent = 0;
+    s->tcp_fin_received = 0;
+    s->tcp_rst_received = 0;
+}
+
 void socket_table_init(void) {
     for (int i = 0; i < MAX_SOCKETS; i++) {
         sockets[i].id = -1;
         sockets[i].state = SOCK_STATE_CLOSED;
+        sockets[i].local_ip = SOCK_ANY_IP;
+        sockets[i].local_port = 0;
+        sockets[i].flags = 0;
         sockets[i].rx_callback = NULL;
-        sockets[i].tcp_state = TCP_STATE_CLOSED;
+        socket_reset_tcp(&sockets[i]);
     }
 }
 
@@ -19,10 +38,9 @@ int socket_create(void) {
             sockets[i].state = SOCK_STATE_BOUND; // Simplified for Phase 2: Create = Bind
             sockets[i].local_ip = SOCK_ANY_IP;
             sockets[i].local_port = 0;
-            sockets[i].tcp_state = TCP_STATE_CLOSED;
-            sockets[i].tcp_seq = 0;
-            sockets[i].tcp_ack = 0;
-            sockets[i].tcp_window = 8192;
+            sockets[i].flags = 0;
+            sockets[i].rx_callback = NULL;
+            socket_reset_tcp(&sockets[i]);
             return i;
         }
     }
@@ -52,8 +70,11 @@ int socket_close(int id) {
     if (id < 0 || id >= MAX_SOCKETS) return -1;
     sockets[id].state = SOCK_STATE_CLOSED;
     sockets[id].id = -1;
+    sockets[id].local_ip = SOCK_ANY_IP;
+    sockets[id].local_port = 0;
+    sockets[id].flags = 0;
     sockets[id].rx_callback = NULL;
-    sockets[id].tcp_state = TCP_STATE_CLOSED;
+    socket_reset_tcp(&sockets[id]);
     return 0;
 }
 
