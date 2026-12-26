@@ -37,6 +37,11 @@ python3 -m unittest discover -s tools/assets/tests
 
 `test_known_output` fails when any picture changes. Look at the new picture before you update its value.
 
+## Banners
+
+`make_banner.py` draws `banner.gif`, `banner.png` and `social-preview.png` in `delivery/assets/branding/`.
+It is not part of the build, and needs Pillow and the Inter font. Run it by hand and commit the pictures.
+
 ## SVG Subset
 
 - Elements: `svg` with `viewBox`, `g`, `path`, `rect` (also with `rx`), `circle`, `title`, `desc`.
