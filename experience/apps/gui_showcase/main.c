@@ -97,13 +97,18 @@ int main(int argc, char **argv) {
 
   /* The shell leaves the splash screen by itself when the boot is done. */
   bool home_reported = false;
+  bh_shell_screen_id_t shown = bh_shell_current_screen();
   for (;;) {
     uint32_t delay = lv_timer_handler();
     if (!home_reported && bh_shell_current_screen() == BH_SHELL_SCREEN_LAUNCHER) {
       lv_refr_now(NULL);
       bharat_lvgl_log("UI_NATIVE: HOME_VISIBLE\n");
       home_reported = true;
+    } else if (home_reported && bh_shell_current_screen() != shown) {
+      lv_refr_now(NULL);
+      bharat_lvgl_log("[gui] screen=%u\n", (unsigned)bh_shell_current_screen());
     }
+    shown = bh_shell_current_screen();
     bharat_lvgl_wait_ms(delay);
   }
 }
