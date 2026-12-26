@@ -28,8 +28,8 @@ see_also:
   - tiny LCD/framebuffer renderer core added under `core/stacks/ui/lcd/`
   - `boot_displayd` now uses the shared tiny UI renderer/state model
   - host test added for tiny UI page/input/progress rendering behavior
-  - logo SVG files, theme colours and asset list added in `delivery/assets/`, with a build-time converter in `tools/assets/` (BH-VIS-001, BH-VIS-002)
-- **Not done yet:** no screen draws the logo; Tiny UI cannot draw 1-bit or RGB565 pictures; `theme.h` does not point to a picture.
+  - logo and mascot SVG files, theme colours and asset list added in `delivery/assets/`, with a build-time converter in `tools/assets/` (BH-VIS-001, BH-VIS-002)
+- **Not done yet:** no screen draws the logo or the mascot; Tiny UI cannot draw 1-bit or RGB565 pictures; `theme.h` does not point to a picture.
 
 ---
 

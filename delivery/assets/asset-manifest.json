@@ -8,8 +8,8 @@
   },
   "tier_max_bytes": {
     "1": 32768,
-    "2": 196608,
-    "3": 196608
+    "2": 327680,
+    "3": 327680
   },
   "assets": [
     {
@@ -52,6 +52,51 @@
       "licence": "CC-BY-4.0",
       "outputs": [
         {"tier": 2, "format": "lvgl", "width": 160, "height": 160, "max_bytes": 102400, "recolor": {"#2D3A4A": "#D7DEE8"}}
+      ]
+    },
+    {
+      "id": "elephant_mono",
+      "source": "branding/mascot/elephant-mono.svg",
+      "sha256": "b7cb75c9066ef26c0e126a96f8eca325ecacc0d46e3bc17a500c7ceffc29eb46",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 1, "format": "mono1", "width": 32, "height": 32, "max_bytes": 128}
+      ]
+    },
+    {
+      "id": "elephant_ready",
+      "source": "branding/mascot/elephant-ready.svg",
+      "sha256": "d3f2b7ed4836b226be960e04e3a484ae309a42cc2ede480dce1c0743c4ee870e",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
+      ]
+    },
+    {
+      "id": "elephant_booting",
+      "source": "branding/mascot/elephant-booting.svg",
+      "sha256": "9f4edf2ed5685a4035a6322c0ff9dcd4192b08362a707b7ff4ea6b18b8deccd6",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
+      ]
+    },
+    {
+      "id": "elephant_working",
+      "source": "branding/mascot/elephant-working.svg",
+      "sha256": "2c405b545562294bbb5674fb1cab5d945ee88e684ec6b93b84abef4e54388a40",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
+      ]
+    },
+    {
+      "id": "elephant_recovery",
+      "source": "branding/mascot/elephant-recovery.svg",
+      "sha256": "517b637ecf114834709402ce09e3c2fc8f19380e61e2a9b08f96be3dded13e13",
+      "licence": "CC-BY-4.0",
+      "outputs": [
+        {"tier": 2, "format": "lvgl", "width": 96, "height": 96, "max_bytes": 36864}
       ]
     }
   ]

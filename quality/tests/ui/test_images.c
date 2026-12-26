@@ -36,6 +36,7 @@ int main(void) {
     assert(mono->pixels[0] == 0x00 && mono->pixels[1] == 0x00);     /* empty first row */
     assert(mono->pixels[14] == 0x03 && mono->pixels[15] == 0xC0);   /* row 7: only the chip, x 6 to 9 */
     check_shape(&bh_image_logo_mono_32x32_mono1, BH_UI_IMAGE_MONO1, 32, 4);
+    check_shape(&bh_image_elephant_mono_32x32_mono1, BH_UI_IMAGE_MONO1, 32, 4);
 
     const bh_ui_image_t *small = &bh_image_logo_small_32x32_rgb565;
     check_shape(small, BH_UI_IMAGE_RGB565, 32, 64);

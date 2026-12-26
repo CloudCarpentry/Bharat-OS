@@ -6,6 +6,7 @@ only the Python standard library, and gives the same bytes on every machine.
 | Input | Content |
 |---|---|
 | `delivery/assets/branding/logos/*.svg` | The logo |
+| `delivery/assets/branding/mascot/*.svg` | The elephant |
 | `delivery/assets/asset-manifest.json` | Each picture: source, licence, checksum, display tier, format, size and memory limit |
 | `delivery/assets/themes/tokens.json` | Name, tagline, colours and text styles of the default theme |
 
@@ -25,7 +26,7 @@ A build for tier 2 also gets the pictures of tier 1. The linker keeps only the p
 
 ## Add or Change a Picture
 
-1. Save the SVG in `delivery/assets/branding/logos/`.
+1. Save the SVG in `delivery/assets/branding/logos/` or `mascot/`.
 2. Add or update its entry in `asset-manifest.json`. `recolor` replaces colours of the drawing, for example for dark backgrounds.
 3. Run the check. If the file changed, the message shows the new `sha256`.
 

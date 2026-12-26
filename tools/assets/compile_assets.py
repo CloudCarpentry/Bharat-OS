@@ -185,7 +185,7 @@ def load_manifest(path: Path) -> Dict[str, Any]:
                 used[tier] += size
     for tier, size in used.items():
         require(size <= budgets[str(tier)], f"tier {tier}: pictures have {size} bytes, the limit is {budgets[str(tier)]}")
-    unlisted = sorted(p.relative_to(root).as_posix() for p in (root / "branding" / "logos").glob("*.svg")
+    unlisted = sorted(p.relative_to(root).as_posix() for p in (root / "branding").glob("*/*.svg")
                       if p.resolve() not in sources)
     require(not unlisted, f"not in the asset list: {', '.join(unlisted)}")
     return manifest

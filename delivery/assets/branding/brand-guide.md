@@ -31,6 +31,21 @@ The SVG files are the source of the logo. Pick the version by the size on screen
 The two PNG files are older than the SVG files and still show a wheel on the chip. New artwork
 does not use the Ashoka Chakra: Indian law restricts its use in trade and on brands.
 
+### Mascot
+
+The mascot is an elephant with the logo's chip on its forehead. Its name is not decided, so the files
+do not use one.
+
+| File                             | Use                                                     |
+| -------------------------------- | ------------------------------------------------------- |
+| `mascot/elephant-ready.svg`      | The system is ready; welcome pages                      |
+| `mascot/elephant-booting.svg`    | The system starts                                       |
+| `mascot/elephant-working.svg`    | A task runs or has finished                             |
+| `mascot/elephant-recovery.svg`   | Recovery and errors, always together with a text        |
+| `mascot/elephant-mono.svg`       | One-colour displays. Drawn on a 32-pixel grid           |
+
+Use the four coloured pictures at 48 px or larger. The mascot does not replace the logo.
+
 ### Artwork in the Operating System
 
 `delivery/assets/asset-manifest.json` lists every picture with its source, licence, checksum, sizes,

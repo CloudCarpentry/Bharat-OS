@@ -14,9 +14,9 @@ else()
     set(BHARAT_UI_ASSET_TIER 0)
 endif()
 
-file(GLOB _bharat_logo_files CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/delivery/assets/branding/logos/*.svg")
+file(GLOB _bharat_artwork_files CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/delivery/assets/branding/*/*.svg")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    ${_bharat_logo_files}
+    ${_bharat_artwork_files}
     "${CMAKE_SOURCE_DIR}/delivery/assets/asset-manifest.json"
     "${CMAKE_SOURCE_DIR}/delivery/assets/themes/tokens.json"
     "${CMAKE_SOURCE_DIR}/tools/assets/svg_raster.py"
