@@ -1217,6 +1217,10 @@ static uint32_t test_random_shares_and_revokes(uint32_t seed, uint32_t revoke_fr
         }
         check_lists();
     }
+    for (uint32_t t = MODEL_CORES; t < MODEL_TABLES; t++) {
+        g_current_cpu_id = t % MODEL_CORES;
+        assert(cap_table_destroy(g_model_tables[t]) == K_OK);
+    }
     assert(shares > 500U && revokes > 20U && received > 100U);
     return most;
 }
