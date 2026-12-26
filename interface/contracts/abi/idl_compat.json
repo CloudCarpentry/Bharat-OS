@@ -1132,6 +1132,54 @@
           "type": "u64"
         }
       ],
+      "CreateWindowReq": [
+        {
+          "name": "width",
+          "type": "u32"
+        },
+        {
+          "name": "height",
+          "type": "u32"
+        },
+        {
+          "name": "flags",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        },
+        {
+          "name": "title_0",
+          "type": "u64"
+        },
+        {
+          "name": "title_1",
+          "type": "u64"
+        },
+        {
+          "name": "title_2",
+          "type": "u64"
+        },
+        {
+          "name": "title_3",
+          "type": "u64"
+        }
+      ],
+      "CreateWindowResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        },
+        {
+          "name": "window_handle",
+          "type": "u64"
+        }
+      ],
       "DestroySurfaceReq": [
         {
           "name": "lease_handle",
@@ -1143,6 +1191,22 @@
         }
       ],
       "DestroySurfaceResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "DestroyWindowReq": [
+        {
+          "name": "window_handle",
+          "type": "u64"
+        }
+      ],
+      "DestroyWindowResp": [
         {
           "name": "result",
           "type": "u32"
@@ -1181,6 +1245,62 @@
         },
         {
           "name": "display_handle_3",
+          "type": "u64"
+        }
+      ],
+      "NextWindowEventsReq": [
+        {
+          "name": "window_handle",
+          "type": "u64"
+        },
+        {
+          "name": "max_events",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "NextWindowEventsResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "event_count",
+          "type": "u32"
+        },
+        {
+          "name": "event_0",
+          "type": "u64"
+        },
+        {
+          "name": "event_1",
+          "type": "u64"
+        },
+        {
+          "name": "event_2",
+          "type": "u64"
+        },
+        {
+          "name": "event_3",
+          "type": "u64"
+        },
+        {
+          "name": "event_4",
+          "type": "u64"
+        },
+        {
+          "name": "event_5",
+          "type": "u64"
+        },
+        {
+          "name": "event_6",
+          "type": "u64"
+        },
+        {
+          "name": "event_7",
           "type": "u64"
         }
       ],
@@ -1728,6 +1848,24 @@
         "name": "ProvideDisplay",
         "req": "ProvideDisplayReq",
         "resp": "ProvideDisplayResp"
+      },
+      {
+        "metadata": {},
+        "name": "CreateWindow",
+        "req": "CreateWindowReq",
+        "resp": "CreateWindowResp"
+      },
+      {
+        "metadata": {},
+        "name": "DestroyWindow",
+        "req": "DestroyWindowReq",
+        "resp": "DestroyWindowResp"
+      },
+      {
+        "metadata": {},
+        "name": "NextWindowEvents",
+        "req": "NextWindowEventsReq",
+        "resp": "NextWindowEventsResp"
       }
     ]
   },

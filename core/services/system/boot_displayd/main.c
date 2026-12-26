@@ -22,21 +22,6 @@
 
 #include "display_client.h"
 
-#ifdef BHARAT_UI_LVGL
-#include "bharat_lvgl.h"
-#include "bharat_shell.h"
-#include "lvgl.h"
-extern lv_display_t *bharat_lvgl_display_create(bh_display_lease_handle_t lease, uint32_t width, uint32_t height);
-extern lv_indev_t *bharat_lvgl_pointer_create(void);
-extern lv_indev_t *bharat_lvgl_keyboard_create(void);
-
-static void read_system(bh_shell_system_info_t *info, void *context) {
-  (void)context;
-  info->known = BH_SHELL_KNOWS_UPTIME;
-  info->uptime_seconds = bharat_lvgl_now_ms() / 1000U;
-}
-#endif
-
 typedef enum {
     BOOT_STATE_UNAVAILABLE,
     BOOT_STATE_INITIALIZING,
@@ -56,7 +41,6 @@ typedef struct {
     void *mapped_pixels;
     bharat_tiny_fb_t fb;
     uint8_t progress_percent;
-    bool is_lvgl;
 } boot_display_ctx_t;
 
 static boot_display_ctx_t g_ctx = { .state = BOOT_STATE_UNAVAILABLE };
@@ -243,22 +227,13 @@ uint8_t boot_display_stage_to_progress(bh_boot_stage_t stage) {
 static void boot_display_render_frame(boot_display_ctx_t *ctx) {
     if (!ctx || !ctx->fb.pixels) return;
 
-    if (!ctx->is_lvgl) {
-        bharat_tiny_ui_state_t ui_state;
-        bharat_tiny_ui_init(&ui_state, ctx->state == BOOT_STATE_RECOVERY);
-        ui_state.progress_percent = ctx->progress_percent;
-        bharat_tiny_ui_render(&ctx->fb, &ui_state);
+    bharat_tiny_ui_state_t ui_state;
+    bharat_tiny_ui_init(&ui_state, ctx->state == BOOT_STATE_RECOVERY);
+    ui_state.progress_percent = ctx->progress_percent;
+    bharat_tiny_ui_render(&ctx->fb, &ui_state);
 
-        bh_gui_fence_handle_t fence = BH_GUI_HANDLE_INVALID;
-        bh_client_present_surface(ctx->session.lease, ctx->surface, ctx->buffer, &fence);
-    } else {
-#ifdef BHARAT_UI_LVGL
-        uint32_t delay = lv_timer_handler();
-        (void)delay;
-        bh_gui_fence_handle_t fence = BH_GUI_HANDLE_INVALID;
-        bh_client_present_surface(ctx->session.lease, ctx->surface, ctx->buffer, &fence);
-#endif
-    }
+    bh_gui_fence_handle_t fence = BH_GUI_HANDLE_INVALID;
+    bh_client_present_surface(ctx->session.lease, ctx->surface, ctx->buffer, &fence);
 }
 
 void boot_display_handle_record(boot_display_ctx_t *ctx, const bh_boot_event_record_t *rec) {
@@ -343,25 +318,6 @@ int main(void) {
         bharat_runtime_log("boot_displayd: display broker unavailable; exiting in headless mode.\n");
         return 0; /* Preserves headless boot success */
     }
-
-#ifdef BHARAT_UI_LVGL
-    bharat_runtime_log("boot_displayd: attempting LVGL rich GUI\n");
-    lv_init();
-    bharat_lvgl_tick_init();
-
-    lv_display_t *disp = bharat_lvgl_display_create(g_ctx.session.lease, g_ctx.fb.width_px, g_ctx.fb.height_px);
-    if (disp) {
-        g_ctx.is_lvgl = true;
-        static const bh_shell_provider_t provider = {.source = BH_SHELL_DATA_LIVE, .system = read_system};
-        bh_shell_set_provider(&provider);
-        bh_shell_start();
-    } else {
-        bharat_runtime_log("boot_displayd: failed to create LVGL display, falling back to tiny_ui\n");
-        g_ctx.is_lvgl = false;
-    }
-#else
-    g_ctx.is_lvgl = false;
-#endif
 
     /* Render initial baseline frame */
     boot_display_render_frame(&g_ctx);

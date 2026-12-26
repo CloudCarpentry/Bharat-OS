@@ -69,7 +69,8 @@ target_link_libraries(test_shell_interaction PRIVATE simulated_ui)
 # The input adapter of the real system. The simulator itself reads the window instead.
 add_executable(test_input_adapter "${REPO}/quality/tests/ui/test_input_adapter.c"
     "${REPO}/core/stacks/ui/adapters/lvgl/src/lvgl_input_adapter.c")
-target_include_directories(test_input_adapter PRIVATE "${REPO}/core/stacks/ui/adapters/lvgl/include")
+target_include_directories(test_input_adapter PRIVATE "${REPO}/core/stacks/ui/adapters/lvgl/include"
+    "${REPO}/core/stacks/ui/display_client/include")
 target_link_libraries(test_input_adapter PRIVATE simulated_ui)
 
 if(MSVC)

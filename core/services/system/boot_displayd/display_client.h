@@ -7,6 +7,19 @@
 #include "bharat/uapi/display/display_v2.h"
 #include "bharat_display_client.h"
 
+typedef struct {
+    bh_display_handle_t display;
+    bh_display_lease_handle_t lease;
+    uint32_t width;
+    uint32_t height;
+    uint32_t refresh_hz; /* 0: not known */
+    uint32_t pixel_format;
+} bh_showcase_display_session_t;
+
+/* A lease of the whole display. The display broker of this repository has windows instead and
+ * refuses it, and then this service ends. */
+bh_display_result_t bh_showcase_display_open(bh_showcase_display_session_t *session);
+bh_display_result_t bh_client_release_lease(bh_display_lease_handle_t lease);
 bh_display_result_t bh_client_create_surface(bh_display_lease_handle_t lease, uint32_t width, uint32_t height, uint32_t z_order, bh_gui_surface_handle_t *out_surface);
 bh_display_result_t bh_client_destroy_surface(bh_display_lease_handle_t lease, bh_gui_surface_handle_t surface);
 bh_display_result_t bh_client_register_buffer(bh_display_lease_handle_t lease, bh_display_buffer_desc_t *desc, bh_gui_buffer_handle_t *out_buffer, void **out_mapped);

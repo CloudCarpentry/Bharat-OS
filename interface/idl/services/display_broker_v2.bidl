@@ -16,6 +16,9 @@ service bharat.display_broker_v2 = 23 {
     rpc CreateBuffer(CreateBufferReq) -> CreateBufferResp
     rpc PresentRegion(PresentRegionReq) -> PresentRegionResp
     rpc ProvideDisplay(ProvideDisplayReq) -> ProvideDisplayResp
+    rpc CreateWindow(CreateWindowReq) -> CreateWindowResp
+    rpc DestroyWindow(DestroyWindowReq) -> DestroyWindowResp
+    rpc NextWindowEvents(NextWindowEventsReq) -> NextWindowEventsResp
 }
 
 message EnumerateDisplaysReq {
@@ -253,4 +256,49 @@ message ProvideDisplayReq {
 message ProvideDisplayResp {
     u32 result;
     u32 reserved;
+}
+
+message CreateWindowReq {
+    u32 width;
+    u32 height;
+    u32 flags;
+    u32 reserved;
+    u64 title_0;
+    u64 title_1;
+    u64 title_2;
+    u64 title_3;
+}
+
+message CreateWindowResp {
+    u32 result;
+    u32 reserved;
+    u64 window_handle;
+}
+
+message DestroyWindowReq {
+    u64 window_handle;
+}
+
+message DestroyWindowResp {
+    u32 result;
+    u32 reserved;
+}
+
+message NextWindowEventsReq {
+    u64 window_handle;
+    u32 max_events;
+    u32 reserved;
+}
+
+message NextWindowEventsResp {
+    u32 result;
+    u32 event_count;
+    u64 event_0;
+    u64 event_1;
+    u64 event_2;
+    u64 event_3;
+    u64 event_4;
+    u64 event_5;
+    u64 event_6;
+    u64 event_7;
 }

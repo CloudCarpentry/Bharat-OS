@@ -5,6 +5,7 @@ date: 2026-12-26
 see_also:
   - ADR-034-capability-mediated-gui-input-stream.md
   - ADR-041-user-space-screen-ownership.md
+  - ADR-043-windows-of-several-programs.md
 ---
 
 # Context
@@ -21,10 +22,10 @@ reach a device. The shell could be seen in QEMU and not used.
 3. **`init` passes them to `input_service`,** the program around `inputmgr`, before it starts the desktop. The driver
    (`virtio_input_queue.c`) is part of that program. `init` keeps its capabilities, so the page of a device is never
    used for anything else, also when the service has ended.
-4. **There is no interrupt and no polling loop.** The service reads its devices when the desktop asks for events. The
-   desktop asks while it draws, about 30 times a second. A device keeps 64 events until then.
+4. **There is no interrupt and no polling loop.** The service reads its devices when somebody asks for events. The
+   display broker asks about 100 times a second. A device keeps 64 events until then.
 5. **One program reads the events.** Whoever reads the keys learns what is typed, so the first program that asks is
-   the only one that gets an answer.
+   the only one that gets an answer. That is the display broker, which gives each program only its own (ADR-043).
 6. **Version 2 of the input stream.** An answer holds 8 events of 8 bytes. Version 1 did not fit into a message and
    was never served.
 
@@ -42,11 +43,11 @@ registers away.
   `tools/test/qemu_gui_smoke.py --input` presses a key and clicks, and compares the pictures.
 - Without devices the desktop still starts.
 - The reader and the devices are not taken back from a program that crashed. Input works again after a restart.
-- Only virtio on PCI works. The wheel, text input, more than one touch, PS/2 and USB are not supported.
+- Only virtio on PCI works. The wheel, more than one touch, PS/2 and USB are not supported.
 
 # Alternatives
 
 - **A driver in the kernel.** Rejected: it breaks the rule that the kernel has mechanisms only.
 - **The kernel writes the queue, and the program only reads it.** This would remove the trust, but it puts a part of
   the virtio driver into the kernel. An IOMMU solves the same for every device.
-- **Interrupts for programs.** Not needed for 30 questions a second. They need a mechanism of their own.
+- **Interrupts for programs.** Not needed for 100 questions a second. They need a mechanism of their own.

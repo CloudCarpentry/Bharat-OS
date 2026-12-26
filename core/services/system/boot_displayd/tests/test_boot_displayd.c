@@ -35,7 +35,6 @@ typedef struct {
     void *mapped_pixels;
     bharat_tiny_fb_t fb;
     uint8_t progress_percent;
-    bool is_lvgl;
 } boot_display_ctx_t;
 
 extern boot_display_state_t boot_displayd_get_state(void);

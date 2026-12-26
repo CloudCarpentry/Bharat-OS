@@ -6,6 +6,98 @@
 #include <string.h>
 
 #include "bharat/uapi/display/bharat_display_broker_v2_types.h"
+#include "bharat/uapi/display/lease.h"
+
+bh_display_result_t
+bh_showcase_display_open(bh_showcase_display_session_t *session) {
+  bharat_display_broker_v2_EnumerateDisplaysReq_t enumerate_request = {0};
+  bharat_display_broker_v2_EnumerateDisplaysResp_t enumerate_response = {0};
+  bharat_display_broker_v2_QueryDisplayModeReq_t mode_request = {0};
+  bharat_display_broker_v2_QueryDisplayModeResp_t mode_response = {0};
+  bharat_display_broker_v2_RequestDisplayLeaseReq_t lease_request = {0};
+  bharat_display_broker_v2_RequestDisplayLeaseResp_t lease_response = {0};
+  bh_display_result_t result;
+
+  if (session == NULL) {
+    return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+  }
+  memset(session, 0, sizeof(*session));
+
+  result = bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_ENUMERATE_DISPLAYS,
+                        &enumerate_request, sizeof(enumerate_request),
+                        &enumerate_response, sizeof(enumerate_response), NULL);
+  if (result != BH_DISPLAY_RESULT_OK) {
+    return result;
+  }
+  if (enumerate_response.result != BH_DISPLAY_RESULT_OK ||
+      enumerate_response.display_count == 0 ||
+      !bh_gui_handle_validate(enumerate_response.display_handle_0,
+                              BH_GUI_RESOURCE_DISPLAY)) {
+    return enumerate_response.result == BH_DISPLAY_RESULT_OK
+               ? BH_DISPLAY_RESULT_NOT_FOUND
+               : (bh_display_result_t)enumerate_response.result;
+  }
+
+  mode_request.display_handle = enumerate_response.display_handle_0;
+  result =
+      bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_QUERY_DISPLAY_MODE, &mode_request,
+                   sizeof(mode_request), &mode_response, sizeof(mode_response), NULL);
+  if (result != BH_DISPLAY_RESULT_OK) {
+    return result;
+  }
+  if (mode_response.result != BH_DISPLAY_RESULT_OK ||
+      mode_response.width == 0 || mode_response.height == 0 ||
+      mode_response.pixel_format != BH_DISPLAY_FORMAT_XRGB8888) {
+    return mode_response.result == BH_DISPLAY_RESULT_OK
+               ? BH_DISPLAY_RESULT_FORMAT_UNSUPPORTED
+               : (bh_display_result_t)mode_response.result;
+  }
+
+  lease_request.display_handle = enumerate_response.display_handle_0;
+  lease_request.requested_rights = BHARAT_DISPLAY_RIGHT_LEASE |
+                                   BHARAT_DISPLAY_RIGHT_WRITE |
+                                   BHARAT_DISPLAY_RIGHT_PRESENT;
+  result = bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_REQUEST_DISPLAY_LEASE,
+                        &lease_request, sizeof(lease_request), &lease_response,
+                        sizeof(lease_response), NULL);
+  if (result != BH_DISPLAY_RESULT_OK) {
+    return result;
+  }
+  if (lease_response.result != BH_DISPLAY_RESULT_OK ||
+      !bh_gui_handle_validate(lease_response.lease_handle,
+                              BH_GUI_RESOURCE_LEASE) ||
+      (lease_response.granted_rights & lease_request.requested_rights) !=
+          lease_request.requested_rights) {
+    return lease_response.result == BH_DISPLAY_RESULT_OK
+               ? BH_DISPLAY_RESULT_PERMISSION_DENIED
+               : (bh_display_result_t)lease_response.result;
+  }
+
+  session->display = enumerate_response.display_handle_0;
+  session->lease = lease_response.lease_handle;
+  session->width = mode_response.width;
+  session->height = mode_response.height;
+  session->refresh_hz = mode_response.refresh_hz;
+  session->pixel_format = mode_response.pixel_format;
+  return BH_DISPLAY_RESULT_OK;
+}
+
+bh_display_result_t bh_client_release_lease(bh_display_lease_handle_t lease) {
+  const bharat_display_broker_v2_ReleaseDisplayLeaseReq_t request = {
+      .lease_handle = lease,
+  };
+  bharat_display_broker_v2_ReleaseDisplayLeaseResp_t response = {0};
+  bh_display_result_t result;
+
+  if (lease == BH_GUI_HANDLE_INVALID) {
+    return BH_DISPLAY_RESULT_OK;
+  }
+  result = bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_RELEASE_DISPLAY_LEASE,
+                                  &request, sizeof(request), &response,
+                                  sizeof(response), NULL);
+  return result == BH_DISPLAY_RESULT_OK ? (bh_display_result_t)response.result
+                                        : result;
+}
 
 bh_display_result_t
 bh_client_create_surface(bh_display_lease_handle_t lease, uint32_t width,

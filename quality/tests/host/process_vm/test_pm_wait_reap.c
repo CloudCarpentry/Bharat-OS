@@ -29,9 +29,12 @@ static bharat_status_t mock_request_terminate(void *ctx, bh_pm_kernel_process_t 
     (void)ctx; (void)proc;
     return BHARAT_STATUS_OK;
 }
+static bharat_status_t g_reap_status = BHARAT_STATUS_OK;
+static unsigned g_reaps;
 static bharat_status_t mock_reap_process(void *ctx, bh_pm_kernel_process_t *proc) {
     (void)ctx; (void)proc;
-    return BHARAT_STATUS_OK;
+    ++g_reaps;
+    return g_reap_status;
 }
 
 void test_pm_wait_reap_lifecycle(void) {
@@ -160,6 +163,26 @@ void test_pm_wait_reap_lifecycle(void) {
     // Query on reaped handle should fail
     status = bh_pm_handle_query_v1(&q_req, &q_resp);
     assert(status == BHARAT_IPC_STATUS_ERR_NOT_FOUND);
+
+    // A program ends by itself, for example by a fault: the kernel gives up what it held at
+    // once, and only once, and the record stays for whoever asks
+    assert(bh_pm_handle_spawn_v1(&req, &resp) == BHARAT_IPC_STATUS_OK);
+    w_req.process_handle = q_req.process_handle = r_req.process_handle = resp.process_handle;
+    g_reaps = 0;
+    g_reap_status = BHARAT_IPC_STATUS_ERR_INTERNAL; // it still runs
+    bh_pm_collect_ended();
+    assert(g_reaps == 1);
+    assert(bh_pm_handle_wait_v1(&w_req, &w_resp) == BHARAT_IPC_STATUS_ERR_BUSY);
+    g_reap_status = BHARAT_STATUS_OK;
+    bh_pm_collect_ended();
+    bh_pm_collect_ended();
+    assert(g_reaps == 2);
+    assert(bh_pm_handle_wait_v1(&w_req, &w_resp) == BHARAT_IPC_STATUS_OK);
+    assert(bh_pm_handle_query_v1(&q_req, &q_resp) == BHARAT_IPC_STATUS_OK);
+    assert(q_resp.state == BH_PM_STATE_EXITED_V1);
+    assert(bh_pm_handle_reap_v1(&r_req, &r_resp) == BHARAT_IPC_STATUS_OK);
+    assert(g_reaps == 2);
+    assert(bh_pm_handle_query_v1(&q_req, &q_resp) == BHARAT_IPC_STATUS_ERR_NOT_FOUND);
 
     printf("test_pm_wait_reap_lifecycle passed!\n");
 }

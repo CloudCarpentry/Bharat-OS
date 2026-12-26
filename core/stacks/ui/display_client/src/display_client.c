@@ -5,57 +5,26 @@
 #include <string.h>
 
 #include "bharat/uapi/display/bharat_display_broker_v2_types.h"
-#include "bharat/uapi/display/lease.h"
 #include <bharat/ipc/ipc.h>
 #include <bharat/namesvc/client.h>
 #include <bharat/runtime/runtime.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/system/memory.h>
 #include <bharat/vm/memory.h>
+#include <ipc_user.h>
 
 #define DISPLAY_SERVICE_NAME "display_broker"
 #define DISPLAY_SERVICE_ID UINT32_C(23)
 #define DISPLAY_INTERFACE_VERSION UINT32_C(2)
 
+_Static_assert(sizeof(bharat_display_broker_v2_WindowEvent_t) ==
+                   sizeof(bh_input_service_event_t),
+               "window events are input events");
+
 /* A place in the program that nothing else uses */
 #define BUFFER_ADDRESS UINT64_C(0x70000000)
 
 static bharat_ipc_endpoint_t g_display_endpoint = BHARAT_CAP_INVALID_HANDLE;
-
-bh_display_result_t bh_display_client_call(uint32_t opcode, const void *request,
-                                           uint32_t request_size, void *response,
-                                           uint32_t response_size,
-                                           uint32_t *out_cap) {
-  const bharat_ipc_msg_header_t request_header = {
-      .header_version = BHARAT_IPC_HEADER_VERSION_V1,
-      .service_id = DISPLAY_SERVICE_ID,
-      .interface_version = DISPLAY_INTERFACE_VERSION,
-      .opcode = opcode,
-      .payload_size = request_size,
-  };
-  bharat_ipc_msg_header_t response_header = {0};
-
-  if (out_cap != NULL) {
-    *out_cap = 0;
-  }
-  if (g_display_endpoint == BHARAT_CAP_INVALID_HANDLE ||
-      bharat_ipc_call(g_display_endpoint, &request_header, request,
-                      &response_header, response, response_size) != 0) {
-    return BH_DISPLAY_RESULT_INTERNAL;
-  }
-  if (response_header.capability_transfer != 0) {
-    if (out_cap != NULL) {
-      *out_cap = (uint32_t)response_header.capability_transfer;
-    } else {
-      (void)bh_shared_close((uint32_t)response_header.capability_transfer);
-    }
-  }
-  if (response_header.status != BHARAT_STATUS_OK ||
-      response_header.payload_size != response_size) {
-    return BH_DISPLAY_RESULT_INTERNAL;
-  }
-  return BH_DISPLAY_RESULT_OK;
-}
 
 static bh_display_result_t connect_display_broker(void) {
   bharat_service_id_t service_id = 0;
@@ -75,107 +44,162 @@ static bh_display_result_t connect_display_broker(void) {
   return BH_DISPLAY_RESULT_OK;
 }
 
-bh_display_result_t
-bh_showcase_display_open(bh_showcase_display_session_t *session) {
-  bharat_display_broker_v2_EnumerateDisplaysReq_t enumerate_request = {0};
-  bharat_display_broker_v2_EnumerateDisplaysResp_t enumerate_response = {0};
-  bharat_display_broker_v2_QueryDisplayModeReq_t mode_request = {0};
-  bharat_display_broker_v2_QueryDisplayModeResp_t mode_response = {0};
-  bharat_display_broker_v2_RequestDisplayLeaseReq_t lease_request = {0};
-  bharat_display_broker_v2_RequestDisplayLeaseResp_t lease_response = {0};
-  bh_display_result_t result;
+/* endpoint_cap: 0, or an endpoint that the broker may send to */
+static bh_display_result_t call_with_endpoint(uint32_t opcode, const void *request,
+                                              uint32_t request_size, void *response,
+                                              uint32_t response_size,
+                                              uint32_t *out_cap,
+                                              uint32_t endpoint_cap) {
+  const bharat_ipc_msg_header_t request_header = {
+      .header_version = BHARAT_IPC_HEADER_VERSION_V1,
+      .service_id = DISPLAY_SERVICE_ID,
+      .interface_version = DISPLAY_INTERFACE_VERSION,
+      .opcode = opcode,
+      .payload_size = request_size,
+      .capability_transfer = endpoint_cap,
+  };
+  bharat_ipc_msg_header_t response_header = {0};
 
-  if (session == NULL) {
-    return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+  if (out_cap != NULL) {
+    *out_cap = 0;
   }
-  memset(session, 0, sizeof(*session));
-
-  result = connect_display_broker();
-  if (result != BH_DISPLAY_RESULT_OK) {
-    return result;
+  const bh_display_result_t connected = connect_display_broker();
+  if (connected != BH_DISPLAY_RESULT_OK) {
+    return connected;
   }
-  result = bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_ENUMERATE_DISPLAYS,
-                        &enumerate_request, sizeof(enumerate_request),
-                        &enumerate_response, sizeof(enumerate_response), NULL);
-  if (result != BH_DISPLAY_RESULT_OK) {
-    return result;
+  if (bharat_ipc_call_cap_ex(g_display_endpoint, &request_header, request,
+                             endpoint_cap != 0 ? BH_CAP_RIGHT_ENDPOINT_SEND : 0U,
+                             &response_header, response, response_size,
+                             UINT64_MAX) != 0) {
+    return BH_DISPLAY_RESULT_INTERNAL;
   }
-  if (enumerate_response.result != BH_DISPLAY_RESULT_OK ||
-      enumerate_response.display_count == 0 ||
-      !bh_gui_handle_validate(enumerate_response.display_handle_0,
-                              BH_GUI_RESOURCE_DISPLAY)) {
-    return enumerate_response.result == BH_DISPLAY_RESULT_OK
-               ? BH_DISPLAY_RESULT_NOT_FOUND
-               : (bh_display_result_t)enumerate_response.result;
+  if (response_header.capability_transfer != 0) {
+    if (out_cap != NULL) {
+      *out_cap = (uint32_t)response_header.capability_transfer;
+    } else {
+      (void)bh_shared_close((uint32_t)response_header.capability_transfer);
+    }
   }
-
-  mode_request.display_handle = enumerate_response.display_handle_0;
-  result =
-      bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_QUERY_DISPLAY_MODE, &mode_request,
-                   sizeof(mode_request), &mode_response, sizeof(mode_response), NULL);
-  if (result != BH_DISPLAY_RESULT_OK) {
-    return result;
+  if (response_header.status != BHARAT_STATUS_OK ||
+      response_header.payload_size != response_size) {
+    return BH_DISPLAY_RESULT_INTERNAL;
   }
-  if (mode_response.result != BH_DISPLAY_RESULT_OK ||
-      mode_response.width == 0 || mode_response.height == 0 ||
-      mode_response.pixel_format != BH_DISPLAY_FORMAT_XRGB8888) {
-    return mode_response.result == BH_DISPLAY_RESULT_OK
-               ? BH_DISPLAY_RESULT_FORMAT_UNSUPPORTED
-               : (bh_display_result_t)mode_response.result;
-  }
-
-  lease_request.display_handle = enumerate_response.display_handle_0;
-  lease_request.requested_rights = BHARAT_DISPLAY_RIGHT_LEASE |
-                                   BHARAT_DISPLAY_RIGHT_WRITE |
-                                   BHARAT_DISPLAY_RIGHT_PRESENT;
-  result = bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_REQUEST_DISPLAY_LEASE,
-                        &lease_request, sizeof(lease_request), &lease_response,
-                        sizeof(lease_response), NULL);
-  if (result != BH_DISPLAY_RESULT_OK) {
-    return result;
-  }
-  if (lease_response.result != BH_DISPLAY_RESULT_OK ||
-      !bh_gui_handle_validate(lease_response.lease_handle,
-                              BH_GUI_RESOURCE_LEASE) ||
-      (lease_response.granted_rights & lease_request.requested_rights) !=
-          lease_request.requested_rights) {
-    return lease_response.result == BH_DISPLAY_RESULT_OK
-               ? BH_DISPLAY_RESULT_PERMISSION_DENIED
-               : (bh_display_result_t)lease_response.result;
-  }
-
-  session->display = enumerate_response.display_handle_0;
-  session->lease = lease_response.lease_handle;
-  session->width = mode_response.width;
-  session->height = mode_response.height;
-  session->refresh_hz = mode_response.refresh_hz;
-  session->pixel_format = mode_response.pixel_format;
   return BH_DISPLAY_RESULT_OK;
 }
 
-bh_display_result_t bh_client_release_lease(bh_display_lease_handle_t lease) {
-  const bharat_display_broker_v2_ReleaseDisplayLeaseReq_t request = {
-      .lease_handle = lease,
-  };
-  bharat_display_broker_v2_ReleaseDisplayLeaseResp_t response = {0};
+bh_display_result_t bh_display_client_call(uint32_t opcode, const void *request,
+                                           uint32_t request_size, void *response,
+                                           uint32_t response_size,
+                                           uint32_t *out_cap) {
+  return call_with_endpoint(opcode, request, request_size, response, response_size,
+                            out_cap, 0U);
+}
+
+static bh_display_result_t display_size(uint32_t *out_width, uint32_t *out_height) {
+  const bharat_display_broker_v2_EnumerateDisplaysReq_t enumerate_request = {0};
+  bharat_display_broker_v2_EnumerateDisplaysResp_t displays = {0};
+  bharat_display_broker_v2_QueryDisplayModeReq_t mode_request = {0};
+  bharat_display_broker_v2_QueryDisplayModeResp_t mode = {0};
+  bh_display_result_t result = bh_display_client_call(
+      BH_DISPLAY_BROKER_V2_OP_ENUMERATE_DISPLAYS, &enumerate_request,
+      sizeof(enumerate_request), &displays, sizeof(displays), NULL);
+
+  if (result != BH_DISPLAY_RESULT_OK) {
+    return result;
+  }
+  if (displays.result != BH_DISPLAY_RESULT_OK || displays.display_count == 0) {
+    return BH_DISPLAY_RESULT_NOT_FOUND;
+  }
+  mode_request.display_handle = displays.display_handle_0;
+  result = bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_QUERY_DISPLAY_MODE,
+                                  &mode_request, sizeof(mode_request), &mode,
+                                  sizeof(mode), NULL);
+  if (result != BH_DISPLAY_RESULT_OK || mode.result != BH_DISPLAY_RESULT_OK) {
+    return result != BH_DISPLAY_RESULT_OK ? result : (bh_display_result_t)mode.result;
+  }
+  if (mode.width == 0 || mode.height == 0 ||
+      mode.pixel_format != BH_DISPLAY_FORMAT_XRGB8888) {
+    return BH_DISPLAY_RESULT_FORMAT_UNSUPPORTED;
+  }
+  *out_width = mode.width;
+  *out_height = mode.height;
+  return BH_DISPLAY_RESULT_OK;
+}
+
+/* An endpoint that the broker can send to as long as this program has it open. The kernel closes
+ * it when the program ends, however it does, and then the broker removes the window. The
+ * capability of the broker is made from g_life_send, so that stays open too. */
+static uint32_t g_life_send, g_life_receive;
+
+static void end_life(void) {
+  (void)bharat_ipc_endpoint_close(g_life_send);
+  (void)bharat_ipc_endpoint_close(g_life_receive);
+  g_life_send = g_life_receive = 0;
+}
+
+bh_display_result_t bh_client_window_open(const char *title, uint32_t width,
+                                          uint32_t height, bh_client_window_t *out) {
+  bharat_display_broker_v2_CreateWindowReq_t request = {0};
+  bharat_display_broker_v2_CreateWindowResp_t response = {0};
   bh_display_result_t result;
 
-  if (lease == BH_GUI_HANDLE_INVALID) {
-    return BH_DISPLAY_RESULT_OK;
+  if (out == NULL) {
+    return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
   }
-  result = bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_RELEASE_DISPLAY_LEASE,
-                                  &request, sizeof(request), &response,
-                                  sizeof(response), NULL);
+  *out = (bh_client_window_t){0};
+  if (title == NULL) {
+    request.flags = BH_WINDOW_FLAG_DESKTOP;
+    result = display_size(&width, &height);
+    if (result != BH_DISPLAY_RESULT_OK) {
+      return result;
+    }
+  }
+  request.width = width;
+  request.height = height;
+  for (size_t i = 0; title != NULL && title[i] != '\0' && i < sizeof(request.title) - 1U; ++i) {
+    request.title[i] = title[i];
+  }
+  if (g_life_receive != 0) {
+    return BH_DISPLAY_RESULT_BUSY; /* one window for each program */
+  }
+  if (ipc_endpoint_create(&g_life_send, &g_life_receive) != 0) {
+    return BH_DISPLAY_RESULT_NO_RESOURCES;
+  }
+  result = call_with_endpoint(BH_DISPLAY_BROKER_V2_OP_CREATE_WINDOW, &request,
+                              sizeof(request), &response, sizeof(response), NULL,
+                              g_life_send);
+  if (result == BH_DISPLAY_RESULT_OK) {
+    result = (bh_display_result_t)response.result;
+  }
+  if (result != BH_DISPLAY_RESULT_OK) {
+    end_life();
+    return result;
+  }
+  *out = (bh_client_window_t){
+      .handle = response.window_handle, .width = width, .height = height};
+  return BH_DISPLAY_RESULT_OK;
+}
+
+bh_display_result_t bh_client_window_close(bh_client_window_t *window) {
+  const bharat_display_broker_v2_DestroyWindowReq_t request = {
+      .window_handle = window->handle,
+  };
+  bharat_display_broker_v2_DestroyWindowResp_t response = {0};
+  const bh_display_result_t result = bh_display_client_call(
+      BH_DISPLAY_BROKER_V2_OP_DESTROY_WINDOW, &request, sizeof(request),
+      &response, sizeof(response), NULL);
+
+  end_life();
+  *window = (bh_client_window_t){0};
   return result == BH_DISPLAY_RESULT_OK ? (bh_display_result_t)response.result
                                         : result;
 }
 
-bh_display_result_t bh_client_create_buffer(bh_display_lease_handle_t lease,
-                                            uint32_t slot, uint32_t length,
-                                            bh_gui_buffer_handle_t *out_buffer,
+bh_display_result_t bh_client_create_buffer(const bh_client_window_t *window,
+                                            uint32_t length, uint64_t *out_buffer,
                                             void **out_pixels) {
   const bharat_display_broker_v2_CreateBufferReq_t request = {
-      .lease_handle = lease,
+      .lease_handle = window->handle,
       .length = length,
   };
   bharat_display_broker_v2_CreateBufferResp_t response = {0};
@@ -183,8 +207,7 @@ bh_display_result_t bh_client_create_buffer(bh_display_lease_handle_t lease,
   uint32_t memory_cap = 0;
   bh_display_result_t result;
 
-  if (startup == NULL || slot >= BH_CLIENT_BUFFERS || out_buffer == NULL ||
-      out_pixels == NULL) {
+  if (startup == NULL || out_buffer == NULL || out_pixels == NULL) {
     return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
   }
   result = bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_CREATE_BUFFER, &request,
@@ -198,8 +221,7 @@ bh_display_result_t bh_client_create_buffer(bh_display_lease_handle_t lease,
   }
   if (result == BH_DISPLAY_RESULT_OK &&
       bh_shared_map((uint32_t)startup->bootstrap.self_process_cap, memory_cap,
-                    BUFFER_ADDRESS + (uint64_t)slot * BH_MEMORY_MAX_LENGTH,
-                    ((uint64_t)length + 4095U) & ~UINT64_C(4095),
+                    BUFFER_ADDRESS, ((uint64_t)length + 4095U) & ~UINT64_C(4095),
                     BH_VM_PROT_READ | BH_VM_PROT_WRITE, out_pixels) != 0) {
     result = BH_DISPLAY_RESULT_NO_RESOURCES;
   }
@@ -213,12 +235,12 @@ bh_display_result_t bh_client_create_buffer(bh_display_lease_handle_t lease,
   return BH_DISPLAY_RESULT_OK;
 }
 
-bh_display_result_t bh_client_present_region(bh_display_lease_handle_t lease,
-                                             bh_gui_buffer_handle_t buffer,
+bh_display_result_t bh_client_present_region(const bh_client_window_t *window,
+                                             uint64_t buffer,
                                              const bh_client_region_t *region,
                                              uint32_t stride_bytes) {
   const bharat_display_broker_v2_PresentRegionReq_t request = {
-      .lease_handle = lease,
+      .lease_handle = window->handle,
       .buffer_handle = buffer,
       .x = region->x,
       .y = region->y,
@@ -232,4 +254,30 @@ bh_display_result_t bh_client_present_region(bh_display_lease_handle_t lease,
       &response, sizeof(response), NULL);
   return result == BH_DISPLAY_RESULT_OK ? (bh_display_result_t)response.result
                                         : result;
+}
+
+bh_display_result_t bh_client_window_events(const bh_client_window_t *window,
+                                            bh_input_service_event_t *out_events,
+                                            uint32_t max_events, uint32_t *out_count) {
+  const bharat_display_broker_v2_NextWindowEventsReq_t request = {
+      .window_handle = window->handle,
+      .max_events = max_events < BH_INPUT_SERVICE_MAX_EVENTS
+                        ? max_events
+                        : BH_INPUT_SERVICE_MAX_EVENTS,
+  };
+  bharat_display_broker_v2_NextWindowEventsResp_t response = {0};
+  bh_display_result_t result = bh_display_client_call(
+      BH_DISPLAY_BROKER_V2_OP_NEXT_WINDOW_EVENTS, &request, sizeof(request),
+      &response, sizeof(response), NULL);
+
+  *out_count = 0;
+  if (result == BH_DISPLAY_RESULT_OK) {
+    result = (bh_display_result_t)response.result;
+  }
+  if (result != BH_DISPLAY_RESULT_OK || response.event_count > request.max_events) {
+    return result != BH_DISPLAY_RESULT_OK ? result : BH_DISPLAY_RESULT_INTERNAL;
+  }
+  memcpy(out_events, response.events, response.event_count * sizeof(out_events[0]));
+  *out_count = response.event_count;
+  return BH_DISPLAY_RESULT_OK;
 }

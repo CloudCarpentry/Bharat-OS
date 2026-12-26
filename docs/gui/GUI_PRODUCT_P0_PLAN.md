@@ -31,11 +31,12 @@ or a scanout.
 draws the shell through the broker, see [ADR-041](../adr/ADR-041-user-space-screen-ownership.md). The kernel draws
 nothing any more.
 
-`gui_showcase` finds the broker through nameservice, reads the mode, takes a lease, and gets one shared buffer. It
-writes `[gui] display-ready` after the mode and the lease are checked, and `[gui] first-frame-presented` after the
+`gui_showcase` finds the broker through nameservice, reads the mode, opens the desktop window, and gets one shared buffer. It
+writes `[gui] display-ready` once its window is open, and `[gui] first-frame-presented` after the
 broker has copied the first picture to the screen.
 
-Still open: the lease of a crashed program is not taken back, and one program at a time can use the display.
+Several programs have windows, and the window of a crashed program goes away, see
+[ADR-043](../adr/ADR-043-windows-of-several-programs.md).
 
 ## GUI-002 — QEMU visual smoke harness (done)
 

@@ -5,20 +5,23 @@
 #include <stdint.h>
 #include <bharat/ipc/ipc.h>
 #include <bharat/uapi/display/bharat_display_broker_v2_types.h>
+#include <bharat/uapi/input/input_service.h>
 
 #define BH_DISPLAY_BROKER_NAME "display_broker"
 #define BH_DISPLAY_BROKER_SERVICE_ID 23U
 #define BH_DISPLAY_BROKER_VERSION 2U
+/* The most pixels that a window can have, times 4 */
+#define BH_BROKER_CONTENT_MAX (16U * 1024U * 1024U)
 
-/* The operations that this service answers. The others need a compositor. */
+/* The operations that this service answers */
 typedef union {
     bharat_display_broker_v2_QueryDisplayModeReq_t mode;
-    bharat_display_broker_v2_RequestDisplayLeaseReq_t request_lease;
-    bharat_display_broker_v2_ReleaseDisplayLeaseReq_t release_lease;
-    bharat_display_broker_v2_ReleaseBufferReq_t release_buffer;
     bharat_display_broker_v2_CreateBufferReq_t create_buffer;
     bharat_display_broker_v2_PresentRegionReq_t present;
     bharat_display_broker_v2_ProvideDisplayReq_t provide;
+    bharat_display_broker_v2_CreateWindowReq_t create_window;
+    bharat_display_broker_v2_DestroyWindowReq_t destroy_window;
+    bharat_display_broker_v2_NextWindowEventsReq_t events;
     uint8_t bytes[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX - sizeof(bharat_ipc_msg_header_t)];
 } bh_broker_request_t;
 
@@ -26,12 +29,12 @@ typedef union {
     uint32_t result; /* the first field of every response */
     bharat_display_broker_v2_EnumerateDisplaysResp_t displays;
     bharat_display_broker_v2_QueryDisplayModeResp_t mode;
-    bharat_display_broker_v2_RequestDisplayLeaseResp_t request_lease;
-    bharat_display_broker_v2_ReleaseDisplayLeaseResp_t release_lease;
-    bharat_display_broker_v2_ReleaseBufferResp_t release_buffer;
     bharat_display_broker_v2_CreateBufferResp_t create_buffer;
     bharat_display_broker_v2_PresentRegionResp_t present;
     bharat_display_broker_v2_ProvideDisplayResp_t provide;
+    bharat_display_broker_v2_CreateWindowResp_t create_window;
+    bharat_display_broker_v2_DestroyWindowResp_t destroy_window;
+    bharat_display_broker_v2_NextWindowEventsResp_t events;
 } bh_broker_response_t;
 
 typedef struct {
@@ -45,10 +48,21 @@ typedef struct {
 void bh_broker_init(void);
 void bh_broker_serve(const bharat_ipc_msg_header_t *header, const bh_broker_request_t *request,
                      const bh_ipc_receive_envelope_v1_t *envelope, bh_broker_answer_t *answer);
+/* What the broker does without being asked: it reads the keyboard and the mouse, and takes
+ * away the windows of programs that have ended. To be called often. */
+void bh_broker_tick(void);
 
-/* Memory, which a test replaces. slot: which buffer it is for. */
-bool bh_broker_memory_open(uint32_t slot, uint64_t length, uint32_t *out_cap, const void **out);
-void bh_broker_memory_close(uint32_t cap);
+/* What a test replaces. slot: the number of a window. */
+bool bh_broker_buffer_open(uint32_t slot, uint64_t length, uint32_t *out_cap, const void **out);
+void bh_broker_buffer_close(uint32_t slot, uint32_t cap, uint64_t length);
+uint32_t *bh_broker_content_open(uint32_t slot, uint64_t length);
+void bh_broker_content_close(uint32_t slot);
 bool bh_broker_map_screen(uint32_t cap, uint64_t length, void **out);
+bool bh_broker_client_has_ended(uint32_t life_cap);
+void bh_broker_close_life(uint32_t life_cap);
+/* Up to BH_INPUT_SERVICE_MAX_EVENTS events. Fewer mean that there are no more now. */
+uint32_t bh_broker_read_input(bh_input_service_event_t *out);
+uint64_t bh_broker_now_ns(void);
+void bh_broker_log(const char *line);
 
 #endif
