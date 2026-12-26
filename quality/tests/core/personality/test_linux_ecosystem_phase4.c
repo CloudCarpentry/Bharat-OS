@@ -319,10 +319,12 @@ int main(void) {
     assert(linux_syscall_handler(LINUX_X86_64_SYS_CLOSE, 15, 0, 0, 0, 0, 0) == 0);
     assert(linux_syscall_handler(LINUX_X86_64_SYS_CLOSE, devzero, 0, 0, 0, 0, 0) == 0);
 
-    // Process Fork
-    long child_pid = linux_syscall_handler(LINUX_X86_64_SYS_FORK, 0, 0, 0, 0, 0, 0);
-    printf("  fork() -> child PID %ld created\n", child_pid);
-    assert(child_pid > 0);
+    // The kernel cannot copy a program or start a second thread of it in user mode yet
+    ret = linux_syscall_handler(LINUX_X86_64_SYS_FORK, 0, 0, 0, 0, 0, 0);
+    assert(ret == -38 /* ENOSYS */);
+    ret = linux_syscall_handler(LINUX_X86_64_SYS_CLONE, 0x10000 /* CLONE_THREAD */, 0, 0, 0, 0, 0);
+    assert(ret == -38);
+    printf("  fork(), clone() -> ENOSYS\n");
 
     // Execve stub returns 0
     ret = linux_syscall_handler(LINUX_X86_64_SYS_EXECVE, (long)"/bin/sh", 0, 0, 0, 0, 0);

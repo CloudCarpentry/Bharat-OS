@@ -33,9 +33,9 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | `pipe` / `pipe2` | 22 / 293 | `BH_SYS_CLASS_IPC` | Pipe Ring Buffer | Bounded FIFO (4096B), nonblocking support, EOF/EPIPE detection |
 | `dup` / `dup2` / `dup3` | 32 / 33 / 292 | `BH_SYS_CLASS_IO` | FD Table | Clones descriptor map entry, supports `O_CLOEXEC` |
 | `getpid` / `gettid` | 39 / 186 | `BH_SYS_CLASS_PROCESS` | Scheduler | Returns active Bharat-OS process/thread IDs |
-| `fork` / `vfork` | 57 / 58 | `BH_SYS_CLASS_PROCESS` | Process Manager | Creates child process state, clones open file descriptors |
+| `fork` / `vfork` | 57 / 58 | `BH_SYS_CLASS_PROCESS` | Process Manager | Not supported (`ENOSYS`): the kernel cannot copy a program |
 | `execve` | 59 | `BH_SYS_CLASS_PROCESS` | Process Manager | Reinitializes address space and image execution context |
-| `clone` | 56 | `BH_SYS_CLASS_PROCESS` | Process/Thread | Supports `CLONE_THREAD`, `CLONE_VM`, TLS FS-base, and TID pointers |
+| `clone` | 56 | `BH_SYS_CLASS_PROCESS` | Process/Thread | Not supported (`ENOSYS`): a program has one thread |
 | `fcntl` | 72 | `BH_SYS_CLASS_IO` | FD Table | Handles `F_DUPFD`, `F_GETFD`, `F_SETFD`, `F_GETFL`, `F_SETFL` |
 | `getcwd` / `chdir` | 79 / 80 | `BH_SYS_CLASS_IO` | VFS Path Resolver | Maintains per-process current working directory string |
 | `access` / `faccessat` | 21 / 269 | `BH_SYS_CLASS_IO` | VFS / Capabilities | Verifies capability read/write/exec rights on target path |
