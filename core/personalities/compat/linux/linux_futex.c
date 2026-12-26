@@ -19,11 +19,13 @@ static long wait_for_ticks(uintptr_t address, uint32_t expected, uint32_t bits, 
 }
 
 /* FUTEX_WAIT gives a length of time, and FUTEX_WAIT_BITSET a point in time. */
-static long futex_wait(uintptr_t address, uint32_t expected, uint32_t bits, uintptr_t timeout,
+static long futex_wait(const bh_syscall_ctx_t *ctx, uint32_t expected, uint32_t bits,
                        bool absolute, bool time_of_day) {
+    const uintptr_t address = ctx->regs.arg[0];
+    const uintptr_t timeout = ctx->regs.arg[3];
     if (timeout == 0U) return wait_for_ticks(address, expected, bits, THREAD_WAIT_FOREVER);
     uint64_t time = 0U;
-    const long failed = linux_read_time(timeout, &time);
+    const long failed = linux_read_time(ctx, timeout, &time);
     if (failed != 0) return failed;
     if (absolute) {
         if (time_of_day) return -LINUX_ENOSYS; /* the kernel does not know it */
@@ -53,12 +55,10 @@ bh_operation_result_t linux_futex_dispatch(bh_syscall_ctx_t *ctx) {
 
     switch (operation & (uint32_t)FUTEX_CMD_MASK) {
     case FUTEX_WAIT:
-        return bh_op_result_value(futex_wait(address, value, UINT32_MAX, ctx->regs.arg[3], false,
-                                             false));
+        return bh_op_result_value(futex_wait(ctx, value, UINT32_MAX, false, false));
     case FUTEX_WAIT_BITSET:
         if (last == 0U) return bh_op_result_value(-LINUX_EINVAL);
-        return bh_op_result_value(futex_wait(address, value, last, ctx->regs.arg[3], true,
-                                             time_of_day));
+        return bh_op_result_value(futex_wait(ctx, value, last, true, time_of_day));
     case FUTEX_WAKE:
         return bh_op_result_value(
             (long)thread_wake(ctx->process, THREAD_WAIT_WORD, address, UINT32_MAX, value));

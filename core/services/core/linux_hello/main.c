@@ -1,8 +1,10 @@
 /* An ordinary C program for Linux, compiled and linked against the C library of the build
  * machine. The file that runs on Bharat-OS is the one that runs on Linux. */
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "threads.h"
@@ -10,6 +12,7 @@
 #define SMALL_COUNT 1000
 #define LARGE_BYTES (4U * 1024U * 1024U) /* malloc() asks the kernel for a mapping */
 #define TURNS 20000000UL
+#define WAIT_MS 20
 #define DEEP_BYTES (1024U * 1024U)       /* more stack than a program is given at first */
 
 static int compare(const void *a, const void *b) {
@@ -96,6 +99,34 @@ static int registers_kept(unsigned long long mark) {
         : "v0", "v31", "cc", "memory");
     return memcmp(values, pattern, sizeof(pattern)) == 0;
 }
+#elif defined(__arm__)
+#define REGISTERS "VFP"
+
+static int has_registers(void) { return 1; }
+
+static int registers_kept(unsigned long long mark) {
+    const unsigned long long pattern[4] = FIRST_PATTERN(mark);
+    unsigned long long values[4];
+    unsigned long turns = TURNS;
+    __asm__ volatile(
+        ".fpu vfpv3\n\t" /* the compiler itself uses only the first 16 */
+        "vldr d0, [%[pattern]]\n\t"
+        "vldr d15, [%[pattern], #8]\n\t"
+        "vldr d16, [%[pattern], #16]\n\t"
+        "vldr d31, [%[pattern], #24]\n"
+        "1:\n\t"
+        "subs %[turns], %[turns], #1\n\t"
+        "bne 1b\n\t"
+        "vstr d0, [%[values]]\n\t"
+        "vstr d15, [%[values], #8]\n\t"
+        "vstr d16, [%[values], #16]\n\t"
+        "vstr d31, [%[values], #24]\n\t"
+        ".fpu vfpv3-d16"
+        : [turns] "+r"(turns)
+        : [pattern] "r"(pattern), [values] "r"(values)
+        : "d0", "d15", "cc", "memory");
+    return memcmp(values, pattern, sizeof(pattern)) == 0;
+}
 #elif defined(__riscv) && __riscv_xlen == 64
 #define REGISTERS "FPU"
 
@@ -124,6 +155,22 @@ static int registers_kept(unsigned long long mark) {
 }
 #endif
 
+static long long now_ns(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return -1;
+    return now.tv_sec * 1000000000LL + now.tv_nsec;
+}
+
+/* Both ways to sleep last at least as long as asked */
+static int waits_last(void) {
+    const struct timespec length = {.tv_nsec = WAIT_MS * 1000000L};
+    const long long start = now_ns();
+    if (poll(NULL, 0, WAIT_MS) != 0) return 0;
+    const long long between = now_ns();
+    return start >= 0 && between - start >= length.tv_nsec &&
+           nanosleep(&length, NULL) == 0 && now_ns() - between >= length.tv_nsec;
+}
+
 static void print_result(const char *name, int arguments, const char *more) {
     printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, " REGISTERS " %s%s\n", name, arguments,
            0.125, has_registers() ? "kept" : "not available", more);
@@ -142,7 +189,7 @@ static void *report(void *argument) {
 #endif
 
 int main(int argc, char **argv) {
-    if (!sorted_numbers() || !large_memory() || !deep_stack() ||
+    if (!sorted_numbers() || !large_memory() || !deep_stack() || !waits_last() ||
         (has_registers() && !registers_kept((unsigned long long)getpid()))) {
         printf("LINUX_PROGRAM: %s FAILED\n", argv[0]);
         return 1;

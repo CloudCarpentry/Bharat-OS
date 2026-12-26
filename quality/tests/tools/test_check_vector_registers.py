@@ -28,6 +28,10 @@ def listing(*instructions: str, function: str = "some_function") -> str:
     ("arm64", "fmov\ts31, w0"),
     ("arm64", "st1\t{ v2.16b }, [x1]"),
     ("arm64", "cnt\tv0.8b, v0.8b"),
+    ("arm32", "vldmia\tr0!, {d0, d1, d2, d3}"),
+    ("arm32", "vmov\ts31, r0"),
+    ("arm32", "vst1.64\t{d16, d17}, [r1]"),
+    ("arm32", "vmov.i32\tq8, #0x0"),
 ])
 def test_finds_a_use(arch, instruction):
     count, uses = find_uses(listing("nop", instruction), arch)
@@ -39,6 +43,8 @@ def test_finds_a_use(arch, instruction):
     ("x86_64", ["rep\t\tmovsq\t(%rsi), %es:(%rdi)", "callq\t0x1000 <copy_%xmm0>", "movq\t%gs:0x8, %rax"]),
     ("arm64", ["ldp\tx0, x1, [sp, #0xd0]", "b\t0x10d8 <use_q0+0xd8>", "msr\tS3_0_C4_C6_0, x0",
                "mov\tw0, #0xd1                   // =d1", "bl\t0x40080000 <memcpy>"]),
+    ("arm32", ["push\t{r4, r5, lr}", "ldr\tr0, [pc, #0xd0]         @ 0x400100d8 <use_d0>",
+               "mcr\tp15, #0x0, r0, c1, c0, #0x2", "bl\t0x40010000 <memcpy>"]),
 ])
 def test_accepts_general_registers(arch, instructions):
     count, uses = find_uses(listing(*instructions), arch)

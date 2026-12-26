@@ -1,7 +1,7 @@
 #include "linux_thread.h"
 
 #include "linux_errno.h"
-#include "linux_types.h"
+#include "linux_time.h"
 #include "process/user_thread.h"
 #include "syscall/usercopy.h"
 #include "time/ktime.h"
@@ -181,9 +181,9 @@ bh_operation_result_t linux_sys_sched_getaffinity(bh_syscall_ctx_t *ctx) {
     return bh_op_result_value((long)sizeof(cpus));
 }
 
-long linux_read_time(uintptr_t address, uint64_t *ns) {
+long linux_read_time(const bh_syscall_ctx_t *ctx, uintptr_t address, uint64_t *ns) {
     linux_timespec_t time = {0};
-    if (bh_copy_from_user(&time, (const void *)address, sizeof(time)) != BH_OK)
+    if (linux_times_from_user(ctx, &time, address, 1U) != BH_OK)
         return -LINUX_EFAULT;
     if (time.tv_sec < 0 || time.tv_nsec < 0 || time.tv_nsec >= NS_PER_SECOND)
         return -LINUX_EINVAL;
@@ -199,9 +199,9 @@ static void sleep_until(uint64_t end) {
     while ((now = bh_ktime_now()) < end) sched_sleep(sched_ticks_for_ns(end - now));
 }
 
-static long sleep_for(uintptr_t address, bool absolute) {
+static long sleep_for(const bh_syscall_ctx_t *ctx, uintptr_t address, bool absolute) {
     uint64_t time = 0U;
-    const long failed = linux_read_time(address, &time);
+    const long failed = linux_read_time(ctx, address, &time);
     if (failed != 0) return failed;
     const uint64_t now = bh_ktime_now();
     sleep_until(absolute ? time : (time > UINT64_MAX - now ? UINT64_MAX : now + time));
@@ -210,7 +210,7 @@ static long sleep_for(uintptr_t address, bool absolute) {
 
 /* No signal interrupts a sleep, so there is never a rest to report. */
 bh_operation_result_t linux_sys_nanosleep(bh_syscall_ctx_t *ctx) {
-    return bh_op_result_value(sleep_for(ctx->regs.arg[0], false));
+    return bh_op_result_value(sleep_for(ctx, ctx->regs.arg[0], false));
 }
 
 bh_operation_result_t linux_sys_clock_nanosleep(bh_syscall_ctx_t *ctx) {
@@ -219,5 +219,5 @@ bh_operation_result_t linux_sys_clock_nanosleep(bh_syscall_ctx_t *ctx) {
     /* A length is the same on both clocks. The time of day is not known. */
     if (clock != CLOCK_MONOTONIC && (clock != CLOCK_REALTIME || absolute))
         return bh_op_result_value(-LINUX_EINVAL);
-    return bh_op_result_value(sleep_for(ctx->regs.arg[2], absolute));
+    return bh_op_result_value(sleep_for(ctx, ctx->regs.arg[2], absolute));
 }

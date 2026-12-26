@@ -16,16 +16,19 @@ import sys
 ALLOWED = {
     "x86_64": {"arch_context_switch"},
     "arm64": {"arm64_fp_state_save", "arm64_fp_state_restore"},
+    "arm32": {"arm32_fp_state_enable", "arm32_fp_state_save", "arm32_fp_state_restore"},
 }
 # 16-bit and 32-bit code from the start of a CPU. llvm-objdump reads it as 64-bit code, so the
 # bytes of an address in it can look like any instruction.
 NOT_64_BIT = {
     "x86_64": {"_start", ".fill_pdt", "_secondary_trampoline"},
     "arm64": set(),
+    "arm32": set(),
 }
 REGISTERS = {
     "x86_64": re.compile(r"%(?:[xyz]?mm\d+|st\b|k[0-7]\b)"),
     "arm64": re.compile(r"(?<![\w.#])(?:[bhsdqvz](?:3[01]|[12]?\d))(?!\w)"),
+    "arm32": re.compile(r"(?<![\w.#])(?:[sd](?:3[01]|[12]?\d)|q(?:1[0-5]|\d)|fpscr)(?!\w)"),
 }
 FUNCTION = re.compile(r"^[0-9a-f]+ <(.+)>:$")
 # Constants between the functions. Their bytes can look like register names, for example "b9".
@@ -44,7 +47,7 @@ def find_uses(listing: str, arch: str) -> tuple[int, dict[str, str]]:
             continue
         elif match := INSTRUCTION.match(line):
             count += 1
-            operands = re.sub(r"<.*?>|//.*$", "", match.group(2) or "")
+            operands = re.sub(r"<.*?>|(?://|@).*$", "", match.group(2) or "")
             if function not in allowed and registers.search(operands):
                 uses.setdefault(function, line.strip())
     return count, uses

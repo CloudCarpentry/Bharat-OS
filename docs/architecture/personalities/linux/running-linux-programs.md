@@ -14,17 +14,17 @@ see_also:
 ---
 # Running Linux Programs
 
-An unmodified, statically linked Linux program starts, prints and ends on x86_64, ARM64 and RISC-V 64. On x86_64 it can also have several threads. The same file runs on Linux. This page says what works and what does not.
+An unmodified, statically linked Linux program starts, prints and ends on x86_64, ARM64, ARM32 and RISC-V 64. On x86_64 it can also have several threads. The same file runs on Linux. This page says what works and what does not.
 
 This has run in QEMU only. No real hardware has been used, and no speed has been measured.
 
 ## What was tested
 
-`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, prints a floating-point number and returns from `main()`. On x86_64 it also starts threads with `pthread_create()` (`threads.c`).
+`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. On x86_64 it also starts threads with `pthread_create()` (`threads.c`).
 
-`init` runs two of them at once on each CPU in turn, in the targets `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux` and `riscv64_desktop_headless_linux`. The boot contract of each requires the output of all eight. The x86_64 program linked with musl has passed too, outside CI.
+`init` runs two of them at once on each CPU in turn, in the targets `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux`, `arm32_edge_headless_linux` and `riscv64_desktop_headless_linux`. The boot contract of each requires the output of all eight. The x86_64 program linked with musl has passed too, outside CI.
 
-The ARM64 and RISC-V 64 compilers come from `tools/environment/setup.sh --profile linux` (Ubuntu: `gcc-aarch64-linux-gnu`, `gcc-riscv64-linux-gnu`).
+The ARM and RISC-V compilers come from `tools/environment/setup.sh --profile linux` (Ubuntu: `gcc-aarch64-linux-gnu`, `gcc-arm-linux-gnueabihf`, `gcc-riscv64-linux-gnu`).
 
 ## Starting one
 
@@ -39,7 +39,7 @@ The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CR
 | Program | Result |
 |---|---|
 | Static and position-independent (`gcc -static-pie`), up to 1 MiB | Runs |
-| Static at a fixed address (`gcc -static`) | Runs on RISC-V 64, where the check uses it. Not tried on ARM64. Refused on x86_64, where the kernel uses the addresses below 1 GiB |
+| Static at a fixed address (`gcc -static`) | Runs on ARM32 and RISC-V 64, where the check uses it. Not tried on ARM64. Refused on x86_64, where the kernel uses the addresses below 1 GiB |
 | Dynamically linked | Refused: it needs a loader and files |
 | Several threads | Run on x86_64, see [Threads](#threads) |
 | `fork`, `execve` | The call fails with `ENOSYS` |
@@ -48,22 +48,33 @@ The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CR
 
 ### 32-bit CPUs
 
-Linux programs do not start on ARM32 or RISC-V 32. This is what they need:
+ARM32 runs Linux programs on a kernel with address spaces. The CPU needs ARMv7 with VFPv3, which Ubuntu's `armhf` programs use. Kernels that only protect memory regions (MPU) do not run them.
 
-| | ARM32 | RISC-V 32 |
-|---|---|---|
-| Start | An ELF32 auxiliary vector with 4-byte words | The same |
-| System calls | A table of their own, with old numbers, `mmap2`, 64-bit times and file sizes in two registers | The generic table, but only the calls with 64-bit time, and `mmap2` |
-| Thread data | The private call `set_tls` (0xF0005) | Nothing |
-| Address 0xFFFF0FC0 | The helper page of the kernel, for programs built for old CPUs | Nothing |
-| C library | glibc and musl exist, Ubuntu has a compiler | glibc and musl exist, Ubuntu 24.04 has no compiler |
+- ARM32 has a table of its own, with old numbers, `mmap2`, 64-bit file sizes and the private call `set_tls` (0xF0005) for the thread data.
+- Everything with a time has two calls, one with 32-bit seconds and one with 64-bit seconds. The C library uses the old one as long as the value fits, so both must work. `linux_time.h` is the only place that knows the difference. In the new calls the upper half of the nanoseconds is not part of the value, and C libraries leave anything there.
+- The helper page of Linux at 0xFFFF0FC0 does not exist. Only programs built for CPUs before ARMv7 need it.
+- Calls for 16-bit and 32-bit user numbers, such as `getuid32`, are not in the table yet.
+
+RISC-V 32 does not run Linux programs. It needs the same start data with 4-byte words, the generic table with only the calls that have 64-bit times, and a compiler with a C library, which Ubuntu 24.04 does not have.
 
 ## Differences between the CPUs
 
 - ARM64 and RISC-V 64 share the numbers and the structures of `asm-generic`. x86_64 has its own `struct stat`, and packs `struct epoll_event`.
 - On RISC-V 64, `tp` holds the thread data. It is saved with the other registers. ARM64 uses `TPIDR_EL0`, which the kernel keeps for each thread.
-- ARM64 and RISC-V 64 have no random number source yet, so `getrandom()` always fails there. The auxiliary vector has no `AT_HWCAP`, so the C library uses only the basic instructions of the CPU.
+- ARM and RISC-V have no random number source yet, so `getrandom()` always fails there. The auxiliary vector has no `AT_HWCAP`, so the C library uses only the basic instructions of the CPU.
 - A program must not find the address of the native startup page in its first argument register: the C library would call it when the program ends.
+
+## Addresses
+
+The kernel uses some low addresses itself, for its image or for devices. `hal_mm_kernel_ranges()` names them for each CPU, and a program gets no memory there: `mmap` with `MAP_FIXED` fails, and without it the kernel chooses another place. Before, a program that asked for such an address could take the interrupt controller or the console away from the kernel. This holds for native programs too.
+
+| CPU | Not for programs |
+|---|---|
+| x86_64 | 0x80000000 to 4 GiB |
+| ARM64 | 0x08000000 to 0x50000000 |
+| ARM32 | 0x08000000 to 0x10000000, 0x40000000 to 0x60000000 |
+| RISC-V 64 | 0x02000000 to 0x40000000, 0x80000000 to 0xC0000000 |
+| RISC-V 32 | 0x02000000 to 0x40000000 |
 
 ## Threads
 
@@ -83,7 +94,7 @@ A Linux thread is a [native thread](../../kernel/tasks-threads/program-threads.m
 
 Not done:
 
-- ARM64 and RISC-V 64. `clone` fails with `ENOSYS` there until they have `arch_user_entry_copy()`. On RISC-V 64 it also has to set `tp` in the saved registers.
+- ARM64, ARM32 and RISC-V 64. `clone` fails with `ENOSYS` there until they have `arch_user_entry_copy()`. On RISC-V 64 it also has to set `tp` in the saved registers.
 - Signals between threads. `pthread_kill()` and `pthread_cancel()` do not work.
 - Timeouts at a time of day. The kernel does not know the date, so `futex` refuses `CLOCK_REALTIME` with a timeout, which `pthread_mutex_timedlock()` and `sem_timedwait()` use. `pthread_cond_timedwait()` works on `CLOCK_MONOTONIC`.
 - Locks that survive the end of their owner, locks that lend a priority, and locks in memory that two programs share.
@@ -101,7 +112,7 @@ The C library decides which CPU a program needs. Ubuntu's `amd64v3` packages, wh
 
 ## RISC-V vectors
 
-The C library of Ubuntu 26.04 for RISC-V needs a CPU with vectors (RVA23). The kernel neither turns them on for programs nor saves them, so such a program would stop with an illegal instruction. The build of `riscv64_desktop_headless_linux` refuses that compiler. The one of Ubuntu 24.04 works. The CI machines use Ubuntu 26.04, so they check ARM64 but not RISC-V 64.
+The C library of Ubuntu 26.04 for RISC-V needs a CPU with vectors (RVA23). The kernel neither turns them on for programs nor saves them, so such a program would stop with an illegal instruction. The build of `riscv64_desktop_headless_linux` refuses that compiler. The one of Ubuntu 24.04 works. The CI machines use Ubuntu 26.04, so they check both ARM targets but not RISC-V 64.
 
 ## What the program finds at its start
 
@@ -109,7 +120,7 @@ The C library of Ubuntu 26.04 for RISC-V needs a CPU with vectors (RVA23). The k
 - All general registers are zero except the stack pointer.
 - A stack of 8 MiB, which takes memory as it is used, and the end of the heap right after the image.
 
-System calls keep every register but RAX, RCX and R11 on x86_64, X0 on ARM64 and A0 on RISC-V, which programs count on.
+System calls keep every register but RAX, RCX and R11 on x86_64, X0 on ARM64, R0 on ARM32 and A0 on RISC-V, which programs count on.
 
 ## Random numbers
 
@@ -121,5 +132,6 @@ The C library makes its stack guard from 16 bytes that the kernel must supply. O
 
 - What Linux programs expect belongs in `core/personalities/compat/linux/`. The kernel calls it through `personality_ops_t`: `prepare_start` before the first thread runs, `normalize_syscall_return` for every result, and `process_ended` when the program is released.
 - A call that does nothing must fail. A program builds on a success.
+- A call marked `BH_SYSCALL_F_FAST` cannot copy the memory of the program. `epoll_ctl` and `timerfd_gettime` had the mark and always failed. A host test now refuses it.
 - What a thread has for itself, such as its signal mask, is in `personality_data` of the thread.
 - State of a program is reached from its home CPU only, so it needs no lock. The tables of pipes, eventfds, timerfds and epoll instances are still shared by all programs without one. Fix that before programs on different CPUs use them at the same time.

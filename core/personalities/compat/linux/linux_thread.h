@@ -23,6 +23,6 @@ bh_operation_result_t linux_sys_nanosleep(bh_syscall_ctx_t *ctx);
 bh_operation_result_t linux_sys_clock_nanosleep(bh_syscall_ctx_t *ctx);
 
 /* The length of a time that a program gives, or -LINUX_EFAULT or -LINUX_EINVAL */
-long linux_read_time(uintptr_t address, uint64_t *ns);
+long linux_read_time(const bh_syscall_ctx_t *ctx, uintptr_t address, uint64_t *ns);
 
 #endif

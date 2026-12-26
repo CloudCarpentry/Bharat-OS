@@ -13,7 +13,7 @@ see_also:
 # Linux Syscall Compatibility Matrix
 
 ## Status
-Partial. A static x86_64 program starts, prints and ends, see [Running Linux Programs](linux/running-linux-programs.md). The boot test uses only the calls that the C library makes for that. The others have host tests only.
+Partial. A static program starts, prints and ends on x86_64, ARM64, ARM32 and RISC-V 64, see [Running Linux Programs](linux/running-linux-programs.md). The boot test uses only the calls that the C library makes for that. The others have host tests only.
 
 ## Scope
 Mapping between Linux syscalls and Bharat-OS kernel primitives.
@@ -26,8 +26,8 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | `write` / `writev` | 1 / 20 | `BH_SYS_CLASS_IO` | Pipe / Eventfd / Console | Returns the byte count or -EPIPE. The console takes up to 4096 bytes per call |
 | `open` / `openat` | 2 / 257 | `BH_SYS_CLASS_IO` | Procfs / DevNodes | Opens `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/tty` and parts of `/proc`. There are no files, so anything else is `ENOENT` |
 | `close` | 3 | `BH_SYS_CLASS_IO` | Resource Lifecycle | Decrements refcount, tears down pipe/eventfd/timerfd/epoll instances |
-| `stat` / `fstat` / `lstat` / `newfstatat` | 4 / 5 / 6 / 262 | `BH_SYS_CLASS_IO` | VFS / Metadata | Synthesizes standard `linux_stat` buffer (mode, dev, ino, size) |
-| `poll` / `ppoll` | 7 / 271 | `BH_SYS_CLASS_IO` | I/O Multiplexing | Inspects descriptor readiness (POLLIN/POLLOUT/POLLHUP/POLLERR) |
+| `stat` / `fstat` / `lstat` / `newfstatat` / `statx` | 4 / 5 / 6 / 262 / 332 | `BH_SYS_CLASS_IO` | VFS / Metadata | Synthesizes standard `linux_stat` buffer (mode, dev, ino, size) |
+| `poll` / `ppoll` | 7 / 271 | `BH_SYS_CLASS_IO` | I/O Multiplexing | Inspects descriptor readiness (POLLIN/POLLOUT/POLLHUP/POLLERR). Without files it sleeps |
 | `mmap` / `munmap` / `mprotect` | 9 / 11 / 10 | `BH_SYS_CLASS_MEMORY` | VMM | Private memory only, no files. Without an address, or if the wished one is taken, the kernel chooses. `MAP_FIXED` does not replace what is there (`EEXIST`) |
 | `brk` | 12 | `BH_SYS_CLASS_MEMORY` | VMM | Moves the end of the heap, or returns the old end if it cannot |
 | `pipe` / `pipe2` | 22 / 293 | `BH_SYS_CLASS_IPC` | Pipe Ring Buffer | Bounded FIFO (4096B), nonblocking support, EOF/EPIPE detection |

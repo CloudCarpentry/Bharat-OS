@@ -838,7 +838,7 @@ endif()
 
 # System calls and interrupts do not save the vector registers, so the kernel must not use
 # them. Check what was linked, because one library built without the flags is enough.
-if(ARCH STREQUAL "x86_64" OR ARCH STREQUAL "arm64")
+if(ARCH STREQUAL "x86_64" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "arm32")
     set(objdump_names llvm-objdump llvm-objdump-20 llvm-objdump-19 llvm-objdump-18 llvm-objdump-17)
     if(ARCH STREQUAL "x86_64")
         list(APPEND objdump_names objdump)

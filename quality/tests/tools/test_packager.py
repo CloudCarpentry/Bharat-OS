@@ -191,6 +191,6 @@ def test_only_kernels_with_the_linux_layer_get_the_linux_program() -> None:
     def services(name: str) -> dict:
         return resolve_yaml_target(targets / f"{name}.yaml").source_metadata["resolved_service_graph"]
 
-    for arch in ("x86_64", "arm64", "riscv64"):
-        assert services(f"{arch}_desktop_headless_linux")["linux_hello"]["state"] == "required"
+    for name in ("x86_64_desktop", "arm64_desktop", "arm32_edge", "riscv64_desktop"):
+        assert services(f"{name}_headless_linux")["linux_hello"]["state"] == "required"
     assert "linux_hello" not in services("x86_64_desktop_smp_headless")
