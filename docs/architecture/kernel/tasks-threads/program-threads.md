@@ -92,13 +92,13 @@ A program has a [limit for threads](../../memory/memory-limits.md#endpoints-prog
 - Locks that lend the holder the priority of the thread that waits.
 - Ending one other thread. A thread ends itself, or the whole program ends.
 - `bh_thread_create()` of the SDK and `BH_SYS_THREAD_CREATE`. Both still answer that they are unsupported, because their request has no stack.
-- `fork` for Linux programs, and their threads on other architectures than x86_64. See [Running Linux Programs](../../personalities/linux/running-linux-programs.md#threads).
+- `fork` for Linux programs, and Linux programs on RISC-V 32. See [Running Linux Programs](../../personalities/linux/running-linux-programs.md#threads).
 - The four-CPU targets run threads on all CPUs, but how much faster a program becomes has not been measured.
 
 ## Evidence
 
 `core/lib/include/thread_check.h` holds both sides of the boot check. `init` (`USER_INIT: THREADS_OK`) and `rt-supervisor` (`RT_PROGRAMS: THREADS`) start a program on each CPU in turn. Its threads use the kernel together, wait for messages, count under a lock, keep data of their own, write to memory that is mapped while they run, and start others until the program is refused. It then ends in different ways while they wait and compute, and must leave nothing behind.
 
-Threads of Linux programs are checked with the GNU C library in `x86_64_desktop_headless_linux`, and in `host_test_linux_threads`.
+Threads of Linux programs are checked with the GNU C library in `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux`, `arm32_edge_headless_linux` and `riscv64_desktop_headless_linux`, and in `host_test_linux_threads`.
 
 Host tests: `host_test_sched_migration` (ending all threads wherever they are, the limit, waiting and waking, the pointers), `host_test_prot_domain_truth` (a new region reaches another CPU).

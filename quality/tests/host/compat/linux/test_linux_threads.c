@@ -62,6 +62,14 @@ kstatus_t arch_user_entry_copy(arch_user_entry_t *out, address_space_t *space,
     out->user_sp = sp;
     return g_copy_status;
 }
+/* As on RISC-V if the pointer is one of the registers */
+static bool g_pointer_in_registers;
+static uintptr_t g_pointer_register;
+bool arch_user_entry_set_thread_pointer(arch_user_entry_t *entry, const uintptr_t *value) {
+    assert(entry->user_sp == STACK);
+    if (g_pointer_in_registers && value) g_pointer_register = *value;
+    return g_pointer_in_registers;
+}
 bh_thread_t *user_thread_create(bh_process_t *process, const arch_user_entry_t *entry) {
     assert(process == &g_process && entry->user_sp == STACK);
     if (g_creates_fail != 0U) {
@@ -232,6 +240,18 @@ static void test_clone(void) {
     assert(noted(""));
 }
 
+/* The kernel then has nothing to load for the thread, and must not be asked to */
+static void test_thread_pointer_in_registers(void) {
+    reset();
+    g_pointer_in_registers = true;
+    g_pointer_refused = true;
+    g_pointer_register = 0x77U;
+    assert(clone_with(0x10F00U, STACK) > 0 && g_pointer_register == 0x77U);
+    assert(clone_with(THREAD_FLAGS, STACK) > 0 && g_pointer_register == TLS);
+    assert(g_child->thread_pointer == 0U && noted("create release create release "));
+    g_pointer_in_registers = false;
+}
+
 static void test_clone_that_fails(void) {
     reset();
     g_creates_fail = 2U; /* until the place of an ended thread is free */
@@ -393,6 +413,7 @@ static void test_cpus(void) {
 int main(void) {
     test_numbers();
     test_clone();
+    test_thread_pointer_in_registers();
     test_clone_that_fails();
     test_exit();
     test_futex_wait();

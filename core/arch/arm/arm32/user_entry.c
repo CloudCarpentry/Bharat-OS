@@ -22,8 +22,46 @@ kstatus_t arch_user_entry_prepare(
     out->user_sp = user_sp;
     out->arg0 = arg0;
     out->aspace = aspace;
+    out->has_registers = false;
 
     return K_OK;
+}
+
+kstatus_t arch_user_entry_copy(
+    arch_user_entry_t *out,
+    address_space_t *aspace,
+    const trap_frame_t *frame,
+    uintptr_t user_sp)
+{
+    if (!out || !aspace || !frame || !frame->from_user) return K_ERR_INVALID_ARG;
+    out->entry_pc = frame->pc;
+    out->user_sp = user_sp;
+    out->aspace = aspace;
+    out->flags = frame->status; /* CPSR of a program, which says if it runs Thumb code */
+    out->has_registers = true;
+    for (uint32_t i = 0; i < 15U; ++i) out->registers[i] = frame->gpr[i];
+    out->registers[0] = 0U; /* what the system call returns here */
+    out->registers[13] = user_sp;
+    out->registers[15] = frame->pc;
+    return K_OK;
+}
+
+__attribute__((noreturn)) static void enter_with_registers(const arch_user_entry_t *entry) {
+    asm volatile(
+        "cpsid if\n\t"            /* an interrupt would overwrite SPSR and LR */
+        "msr spsr_cxsf, %1\n\t"
+        "mov lr, %0\n\t"
+        "add r0, lr, #52\n\t"
+        "ldm r0, {sp, lr}^\n\t"   /* those of the program */
+        "nop\n\t"
+        "ldm lr, {r0-r12}\n\t"
+        "ldr lr, [lr, #60]\n\t"
+        "movs pc, lr\n\t"         /* return from exception to user mode */
+        :
+        : "r"(entry->registers), "r"((uint32_t)entry->flags)
+        : "memory"
+    );
+    __builtin_unreachable();
 }
 
 __attribute__((noreturn))
@@ -35,6 +73,7 @@ void arch_enter_user(const arch_user_entry_t *entry) {
     if (prot_domain_activate(entry->aspace->prot_domain) != K_OK) {
         kernel_panic("arch_enter_user: MPU/PMP protection activation failed");
     }
+    if (entry->has_registers) enter_with_registers(entry);
 
     uint32_t user_cpsr = 0x10; // USR mode (0b10000), IRQ and FIQ enabled (I=0, F=0)
 
