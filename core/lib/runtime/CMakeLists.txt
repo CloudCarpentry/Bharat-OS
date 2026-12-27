@@ -9,6 +9,10 @@ target_include_directories(bharat_crt0 PUBLIC
     ${CMAKE_SOURCE_DIR}/interface
     ${CMAKE_SOURCE_DIR}/interface/include
 )
+target_include_directories(bharat_crt0 PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/lib/vm/include
+)
 target_link_libraries(bharat_crt0 PUBLIC bharat_freestanding bharat_syscall)
 bharat_configure_userspace_library(bharat_crt0)
 

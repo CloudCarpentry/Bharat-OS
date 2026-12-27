@@ -5,11 +5,14 @@
 #include <stdint.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/vm/memory.h>
+#include <thread_storage.h>
 
 /* More threads for a program. They share its memory and its capabilities, and each may run
  * on another CPU. The program ends when main() returns, with bh_process_exit(), when any
  * thread faults, or with its last thread. If the first thread calls bh_thread_exit(), the
  * others go on.
+ *
+ * Each thread has its own variables marked _Thread_local, at the top of its stack.
  *
  * process_cap is the program's own bootstrap.self_process_cap. */
 
@@ -18,6 +21,8 @@ typedef void (*bh_thread_function_t)(void *argument);
 typedef struct {
     bh_thread_function_t function;
     void *argument;
+    uintptr_t pointer; /* of its thread-local variables, or 0 */
+    uint32_t process_cap;
 } bh_thread_start_t;
 
 static inline __attribute__((noreturn)) void bh_thread_exit(int32_t status) {
@@ -32,6 +37,8 @@ static inline __attribute__((noreturn)) void bh_process_exit(uint32_t process_ca
 
 static __attribute__((noreturn, unused)) void bh_thread_main(void *start) {
     const bh_thread_start_t todo = *(const bh_thread_start_t *)start;
+    if (todo.pointer != 0U && bh_thread_pointer_set(todo.process_cap, todo.pointer) != 0)
+        bh_process_exit(todo.process_cap, -1); /* the function would use another thread's */
     todo.function(todo.argument);
     bh_thread_exit(0);
 }
@@ -42,9 +49,16 @@ static __attribute__((noreturn, unused)) void bh_thread_main(void *start) {
 static inline long bh_thread_run(uint32_t process_cap, bh_thread_function_t function,
                                  void *argument, void *stack, uint32_t stack_size, uint32_t cpus,
                                  uint32_t priority, uint64_t *out_thread_id) {
-    const uintptr_t start = ((uintptr_t)stack + stack_size - sizeof(bh_thread_start_t)) &
+    const bh_thread_image_t image = bh_thread_image();
+    const size_t taken = (image.size != 0U ? bh_thread_storage_room(&image) : 0U) +
+                         sizeof(bh_thread_start_t) + BH_THREAD_STACK_ALIGNMENT;
+    if (stack_size <= taken) return BH_ERR_INVALID_ARGUMENT;
+    bh_thread_place_t place = {.bottom = (uintptr_t)stack + stack_size};
+    if (image.size != 0U) place = bh_thread_storage_fill(&image, place.bottom);
+    const uintptr_t start = (place.bottom - sizeof(bh_thread_start_t)) &
                             ~(uintptr_t)(BH_THREAD_STACK_ALIGNMENT - 1U);
-    *(bh_thread_start_t *)start = (bh_thread_start_t){.function = function, .argument = argument};
+    *(bh_thread_start_t *)start = (bh_thread_start_t){.function = function, .argument = argument,
+        .pointer = place.pointer, .process_cap = process_cap};
     const bh_thread_request_t request = {.version = BH_THREAD_ABI_VERSION,
         .struct_size = sizeof(request), .entry = (uintptr_t)bh_thread_main, .stack_top = start,
         .argument = start, .cpus = cpus, .priority = priority};
@@ -102,40 +116,6 @@ static inline void bh_thread_lock(uint32_t process_cap, bh_thread_lock_t *lock) 
 static inline void bh_thread_unlock(uint32_t process_cap, bh_thread_lock_t *lock) {
     if (__atomic_exchange_n(&lock->state, 0U, __ATOMIC_RELEASE) == 2U)
         (void)bh_thread_wake(process_cap, &lock->state, 1U);
-}
-
-/* Data of its own for each thread. Every thread sets it for itself before it reads it, and
- * keeps the block for as long as it reads it. */
-typedef struct bh_thread_block {
-    struct bh_thread_block *self; /* x86_64 reads the block only through this */
-    void *data;
-} bh_thread_block_t;
-
-static inline long bh_thread_set_data(uint32_t process_cap, bh_thread_block_t *block, void *data) {
-    *block = (bh_thread_block_t){.self = block, .data = data};
-#if defined(__riscv)
-    (void)process_cap;
-    __asm__ volatile("mv tp, %0" : : "r"(block) : "memory");
-    return 0;
-#else
-    return bh_shared_invoke(process_cap, BH_PROCESS_OP_SET_THREAD_POINTER, block, 0);
-#endif
-}
-
-static inline void *bh_thread_data(void) {
-    const bh_thread_block_t *block = 0;
-#if defined(__riscv)
-    __asm__ volatile("mv %0, tp" : "=r"(block));
-#elif defined(__x86_64__)
-    __asm__ volatile("movq %%fs:0, %0" : "=r"(block));
-#elif defined(__aarch64__)
-    __asm__ volatile("mrs %0, tpidr_el0" : "=r"(block));
-#elif defined(__arm__)
-    __asm__ volatile("mrc p15, 0, %0, c13, c0, 3" : "=r"(block));
-#else
-#error "bh_thread_data() needs the register of this architecture"
-#endif
-    return block->data;
 }
 
 #endif

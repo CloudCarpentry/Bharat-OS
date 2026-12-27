@@ -57,6 +57,26 @@ static bool watchdog_is_out_of_reach(uint32_t cap) {
     return true;
 }
 
+/* What init and rt-supervisor check in the same way, see the headers. Returns the step that
+ * failed, or 0. */
+static int run_shared_check(const void *argument) {
+    const bharat_user_startup_t *startup = argument;
+    const bh_share_child_t self = {
+        .process_cap = g_process_cap,
+        .receive_cap = (uint32_t)startup->bootstrap.service_receive_endpoint,
+        .event_cap = g_event_cap};
+    const bh_limit_starts_t starts = {
+        .bootstrap_cap = (uint32_t)startup->bootstrap.bootstrap_cap,
+        .mode = BH_RT_TASK_ROLE_SHARE, .module = BH_RT_TASK_MODULE};
+    switch (g_role) {
+    case BH_RT_TASK_ROLE_SHARE: return bh_share_run_child(&self);
+    case BH_RT_TASK_ROLE_GREEDY: return bh_limit_run_child(&self, &starts);
+    case BH_RT_TASK_ROLE_PRIVATE: return bh_private_run_child(&self);
+    default: return bh_thread_run_child(&self, startup->bootstrap.online_core_mask,
+                                        startup->bootstrap.home_core_id);
+    }
+}
+
 void _start(const bharat_user_startup_t *startup) {
     if (!startup || startup->abi_version != 1U || startup->struct_size != sizeof(*startup)) {
         stop(1);
@@ -67,19 +87,8 @@ void _start(const bharat_user_startup_t *startup) {
 
     if (g_role == BH_RT_TASK_ROLE_SHARE || g_role == BH_RT_TASK_ROLE_GREEDY ||
         g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS) {
-        const bh_share_child_t self = {
-            .process_cap = (uint32_t)startup->bootstrap.self_process_cap,
-            .receive_cap = (uint32_t)startup->bootstrap.service_receive_endpoint,
-            .event_cap = g_event_cap};
-        const bh_limit_starts_t starts = {
-            .bootstrap_cap = (uint32_t)startup->bootstrap.bootstrap_cap,
-            .mode = BH_RT_TASK_ROLE_SHARE, .module = BH_RT_TASK_MODULE};
-        stop(g_role == BH_RT_TASK_ROLE_SHARE    ? bh_share_run_child(&self)
-             : g_role == BH_RT_TASK_ROLE_GREEDY ? bh_limit_run_child(&self, &starts)
-             : g_role == BH_RT_TASK_ROLE_THREADS
-                 ? bh_thread_run_child(&self, startup->bootstrap.online_core_mask,
-                                       startup->bootstrap.home_core_id)
-                                                : bh_private_run_child(&self));
+        /* This program has no crt0, which does it for others */
+        stop(bh_thread_storage_run(g_process_cap, run_shared_check, startup));
     }
 
     const char *outside = __ehdr_start - sizeof(uint32_t);

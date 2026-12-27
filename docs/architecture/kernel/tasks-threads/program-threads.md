@@ -28,7 +28,7 @@ This has run in QEMU only. No real hardware has been used.
 - `bh_thread_join()` waits until a thread is gone, and `bh_thread_has_ended()` only asks. Only then may its stack be used again.
 - `bh_thread_wait()` sleeps while a word in memory has a certain value, until another thread calls `bh_thread_wake()` or a time has passed.
 - `bh_thread_lock()` and `bh_thread_unlock()` are a lock made from these two. The kernel is needed only if a thread has to wait.
-- `bh_thread_set_data()` gives the calling thread a pointer of its own, and `bh_thread_data()` reads it without the kernel.
+- A variable marked `_Thread_local` exists once for each thread, see [Data of its own](#data-of-its-own).
 
 They use the operations from `BH_PROCESS_OP_START_THREAD` to `BH_PROCESS_OP_SET_THREAD_POINTER` on the program's own process capability, which must have `RESOURCE_ALLOC`. A program can start threads only in itself, and only on the CPUs and with the priority that its launcher allows.
 
@@ -58,11 +58,18 @@ This works between the threads of one program. Programs that share memory name t
 
 ## Data of its own
 
-The pointer of a thread is in the register that compilers expect for thread-local storage.
+Each thread has its own variables marked `_Thread_local`, which start with their initial values. They need no library and no call, and an access costs one or two instructions.
+
+- **They are at the top of the stack of the thread.** So they need no memory of their own, no limit applies to them besides the size of the stack, and nothing has to be freed. `bh_thread_run()` refuses a stack that is too small for them.
+- **The thread that starts another one fills them**, before the new thread runs. `crt0` does it for the first thread, before `main()`.
+- **The initial values come from the program's image**, from its `PT_TLS` program header (`core/lib/include/thread_storage.h`). A program without such variables pays nothing but the look at its headers.
+- A program without `crt0` calls `bh_thread_storage_run()` in its own `_start` before it uses such a variable (`core/services/core/rt_task/rt_task.c`).
+
+The pointer to them is in the register that compilers expect.
 
 | CPU | Register | Set by |
 | --- | --- | --- |
-| x86_64 | FS base | The kernel, which refuses an address that the CPU would fault on |
+| x86_64 | FS base | The kernel, on the CPU where the thread is. It refuses an address that the CPU would fault on |
 | ARM64 | `TPIDR_EL0` | The kernel, or the program itself |
 | ARM32 | `TPIDRURO` | The kernel |
 | RISC-V | `tp` | The program |
@@ -112,7 +119,7 @@ A program has a [limit for threads](../../memory/memory-limits.md#endpoints-prog
 
 ## Not done
 
-- Variables marked `_Thread_local` in native programs. The register is there, but nothing sets up their memory yet.
+- `errno` for each thread in the C library of native programs.
 - Locks that lend the holder the priority of the thread that waits.
 - Ending one other thread. A thread ends itself, or the whole program ends.
 - `bh_thread_create()` of the SDK and `BH_SYS_THREAD_CREATE`. Both still answer that they are unsupported, because their request has no stack.

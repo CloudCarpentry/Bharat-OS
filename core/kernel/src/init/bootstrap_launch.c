@@ -627,14 +627,15 @@ static kstatus_t invoke_own_threads(bh_process_t *self, uint32_t opcode, uintptr
     case BH_PROCESS_OP_START_THREAD: return user_thread_start(self, arg0, arg1);
     case BH_PROCESS_OP_HAS_THREAD: return user_thread_exists(self, thread_id);
     case BH_PROCESS_OP_WAIT_THREAD: return user_thread_wait_for_end(self, thread_id);
-    case BH_PROCESS_OP_SET_THREAD_POINTER: return sched_set_thread_pointer(arg0);
     default: return K_ERR_INVALID_ARG;
     }
 }
 
-/* Waiting for a word and waking who waits: on any CPU, and by far the most frequent */
-static bool is_word_operation(uintptr_t opcode) {
-    return opcode == BH_PROCESS_OP_WAIT_WORD || opcode == BH_PROCESS_OP_WAKE_WORD;
+/* What a thread does on the CPU that it is on: waiting for a word and waking who waits, by far
+ * the most frequent, and setting its own register */
+static bool is_local_operation(uintptr_t opcode) {
+    return opcode == BH_PROCESS_OP_WAIT_WORD || opcode == BH_PROCESS_OP_WAKE_WORD ||
+           opcode == BH_PROCESS_OP_SET_THREAD_POINTER;
 }
 
 /* Whether the program may do this with its own threads. Looks at the capability as the CPU may
@@ -653,8 +654,9 @@ static kstatus_t check_own_process(const bh_process_t *self, uint32_t cap_id) {
     return entry.object_ref == (uint64_t)(uintptr_t)self ? K_OK : K_ERR_CAP_OWNERSHIP;
 }
 
-static kstatus_t invoke_word_operation(bh_process_t *self, uintptr_t opcode, uintptr_t arg0,
-                                       uintptr_t arg1) {
+static kstatus_t invoke_local_operation(bh_process_t *self, uintptr_t opcode, uintptr_t arg0,
+                                        uintptr_t arg1) {
+    if (opcode == BH_PROCESS_OP_SET_THREAD_POINTER) return sched_set_thread_pointer(arg0);
     if (opcode == BH_PROCESS_OP_WAIT_WORD) return user_thread_wait_word(arg0);
     if (arg0 % sizeof(uint32_t) != 0U) return K_ERR_INVALID_ARG;
     (void)thread_wake(self, THREAD_WAIT_WORD, arg0, UINT32_MAX, (uint32_t)arg1);
@@ -668,9 +670,9 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
     if (!parent || !parent->security_sandbox_ctx || cap_id > UINT32_MAX)
         return K_ERR_CAP_INVALID;
     capability_table_t *parent_table = parent->security_sandbox_ctx;
-    if (is_word_operation(opcode)) {
+    if (is_local_operation(opcode)) {
         const kstatus_t allowed = check_own_process(parent, (uint32_t)cap_id);
-        return allowed == K_OK ? invoke_word_operation(parent, opcode, arg0, arg1) : allowed;
+        return allowed == K_OK ? invoke_local_operation(parent, opcode, arg0, arg1) : allowed;
     }
     if (opcode == BH_MEMORY_OP_WAIT)
         return bh_memory_object_wait(parent, (uint32_t)cap_id, arg0);
