@@ -800,6 +800,7 @@ The resolver checks it and builds nothing:
 ./nirmaan resolve --pack delivery/packs/industrial/monitor.yaml --output build/monitor.json
 ./nirmaan resolve --target delivery/targets/qemu/arm64_rtos_mmu_lite_headless.yaml  # services of a target
 python3 -m tools.pack_resolver check   # all packs and the list of parts, as in CI
+python3 -m tools.pack_resolver report build/arm64-edge/manifests/pack-report.json   # what a built image has
 ```
 
 A target can name a pack (`pack: industrial/monitor`). Its build then takes the switches

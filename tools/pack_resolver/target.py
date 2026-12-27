@@ -18,7 +18,7 @@ def _memory_kib(text: str) -> int:
     return int(text[:-1]) * units[text[-1].upper()]
 
 
-def _disagreements(raw_target: dict, answer: dict, catalog: dict) -> list:
+def _disagreements(raw_target: dict, answer: dict, catalog: dict, repo_root: Path) -> list:
     """What the target says itself although it belongs to the pack, or says differently."""
     pack_target, profiles = answer["target"], answer["profiles"]
     wanted = (pack_target["architecture"], pack_target["board"], profiles["memory"], profiles["runtime"])
@@ -29,6 +29,8 @@ def _disagreements(raw_target: dict, answer: dict, catalog: dict) -> list:
     for name, field in (("execution", "execution_profile"), ("personality", "personality_profile")):
         if str(raw_target.get(field, "")).upper() != profiles[name]:
             problems.append(f"{field} is {raw_target.get(field)}, the pack says {profiles[name]}")
+    if "gui_level" in raw_target:
+        problems.append("gui_level: the pack decides it (profiles/display)")
     if raw_target.get("services"):
         problems.append("services: the pack decides them")
     owned = set(answer["build"]["switches"]) | {SERVICE_SWITCH + name.upper() for name in catalog}
@@ -41,6 +43,15 @@ def _disagreements(raw_target: dict, answer: dict, catalog: dict) -> list:
     allowed = answer["resource_budgets"]["allowed"]["ram_kib"]
     if memory and _memory_kib(str(memory)) > allowed:
         problems.append(f"run/memory is {memory}, the pack allows {allowed} KiB")
+    contracts = facts.load_yaml(repo_root / facts.BOOT_CONTRACT)["targets"]
+    if raw_target["name"] in contracts:
+        demanded = facts.required_lines(contracts, raw_target["name"])
+        for name, lines in sorted(answer["acceptance"].items()):
+            for line in sorted(set(lines) - demanded):
+                problems.append(f"validation: {name} is accepted by the line {line!r}, "
+                                "which the boot contract of the target does not demand")
+    elif answer["acceptance"]:
+        problems.append("validation: the target has no boot contract")
     return problems
 
 
@@ -60,7 +71,7 @@ def apply_pack(raw_target: dict, repo_root: Path) -> tuple:
     answer = resolve_pack(load_pack(path), registry, repo_root, pack_id)
     problems = answer["refused_because"] + answer["blocked_because"]
     if answer["result"] == RESOLVED:
-        problems = _disagreements(raw_target, answer, registry.inputs["catalog"])
+        problems = _disagreements(raw_target, answer, registry.inputs["catalog"], repo_root)
     if problems:
         raise PackProblem(f"{raw_target['name']} cannot be built from the pack {pack_id} "
                           f"({answer['result']}):\n  - " + "\n  - ".join(problems))
@@ -79,4 +90,5 @@ def apply_pack(raw_target: dict, repo_root: Path) -> tuple:
                   "shares_files": part.shares_files}
         for part in registry.parts.values()
         if part.exists and part.section in ("kernel_facilities", "drivers")}
-    return {**raw_target, "build": build, "services": states}, answer
+    return {**raw_target, "build": build, "services": states,
+            "gui_level": answer["profiles"]["display"]}, answer

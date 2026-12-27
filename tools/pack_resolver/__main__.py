@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from tools.pack_resolver import image
 from tools.pack_resolver.registry import SECTIONS, BrokenList, load_registry
 from tools.pack_resolver.resolver import (
     BLOCKED, PACKS, REFUSED, RESOLVED, load_pack, pack_files, resolve_pack,
@@ -35,8 +36,9 @@ def _resolve(path: Path, registry, repo_root: Path) -> dict:
 
 def _print_answer(answer: dict) -> None:
     print(f"{answer['result']}: {answer['requested_pack']} ({answer['product']})")
-    for reason in answer["refused_because"] + answer["blocked_because"]:
-        print(f"  - {reason}")
+    for kind, reasons in answer["problems"].items():
+        for reason in reasons:
+            print(f"  - {kind}: {reason}")
     if answer["result"] == REFUSED:
         return
     for section in SECTIONS:
@@ -65,15 +67,25 @@ def resolve(args, registry) -> int:
 
 def check(args, registry) -> int:
     print(f"Component list: {len(registry.parts)} parts agree with the repository")
-    refused = 0
+    refused = different = 0
+    again = load_registry(args.repo_root)
     for path in pack_files(args.repo_root):
         answer = _resolve(path, registry, args.repo_root)
         refused += answer["result"] == REFUSED
-        print(f"{answer['result']}: {_pack_id(path, args.repo_root)}")
+        kinds = ", ".join(f"{len(reasons)} {kind}" for kind, reasons in answer["problems"].items() if reasons)
+        print(f"{answer['result']}: {_pack_id(path, args.repo_root)}{f' ({kinds})' if kinds else ''}")
+        if _resolve(path, again, args.repo_root) != answer:
+            different += 1
+            print("  - the same files gave another answer the second time")
         if answer["result"] == REFUSED:
             for reason in answer["refused_because"]:
                 print(f"  - {reason}")
-    return 1 if refused else 0
+    return 1 if refused or different else 0
+
+
+def report(args, _) -> int:
+    print("\n".join(image.summary(json.loads(args.report.read_text(encoding="utf-8")))))
+    return 0
 
 
 def list_parts(args, registry) -> int:
@@ -98,6 +110,9 @@ def main(argv=None) -> int:
     one.set_defaults(run=resolve)
     commands.add_parser("check", help="check the component list and every pack; fails if one is refused"
                         ).set_defaults(run=check)
+    built = commands.add_parser("report", help="show the report of an image that was built from a pack")
+    built.add_argument("report", type=Path, help="for example build/arm64-edge/manifests/pack-report.json")
+    built.set_defaults(run=report)
     commands.add_parser("list", help="list the parts that a pack can choose").set_defaults(run=list_parts)
     args = parser.parse_args(argv)
     try:
