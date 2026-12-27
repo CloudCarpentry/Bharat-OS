@@ -11,6 +11,8 @@ from tools.build.cli import parse_args
 from tools.build.target_resolver import resolve_target_input, resolve_yaml_target
 from tools.build.legacy_adapter import resolve_legacy_target
 from tools.build.validators import validate_resolved_target
+from tools.pack_resolver.target import PackProblem
+from tools.pack_resolver.image import ImageProblem
 
 from tools.build.build_executor import make_build_plan, execute_build
 from tools.package.packager import make_package_plan, execute_package
@@ -58,7 +60,11 @@ def main() -> int:
     repo_root = REPO_ROOT
 
     if target_input.source_kind == "yaml":
-        target = resolve_yaml_target(Path(target_input.source_ref))
+        try:
+            target = resolve_yaml_target(Path(target_input.source_ref))
+        except PackProblem as exc:
+            print(f"ERROR: {exc}")
+            return 1
     else:
         target = resolve_legacy_target(target_input.source_ref, repo_root)
 
@@ -123,4 +129,7 @@ def main() -> int:
     return 0
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except ImageProblem as problem:
+        sys.exit(f"ERROR: {problem}")

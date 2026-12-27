@@ -796,6 +796,9 @@ else()
         "LINKER:--no-pie"
     )
 endif()
+# Which object files the kernel is made of. tools/pack_resolver reads it.
+target_link_options(kernel.elf PRIVATE "LINKER:-Map=$<TARGET_FILE_DIR:kernel.elf>/kernel.map")
+
 # ── Architecture-specific linker options ────────────────────────────────────
 if(ARCH STREQUAL "x86_64")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,elf_x86_64")

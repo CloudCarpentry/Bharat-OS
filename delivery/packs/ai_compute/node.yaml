@@ -34,5 +34,7 @@ resource_policy:
   max_threads: 1024
   max_ipc_endpoints: 256
   ram_kib: 1048576
+  kernel_file_kib: 1024
+  kernel_ram_kib: 33792
 validation:
   require: [boot, services_running, isolation, excluded_parts_absent, size_budget]

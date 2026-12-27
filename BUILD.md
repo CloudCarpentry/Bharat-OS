@@ -788,6 +788,16 @@ The resolver checks it and builds nothing:
 python3 -m tools.pack_resolver check   # all packs and the list of parts, as in CI
 ```
 
+A target can name a pack (`pack: industrial/monitor`). Its build then takes the switches
+and programs from the pack, compares the finished image with it and writes
+`build/<preset>/manifests/pack-report.json`. A smoke run adds what it saw:
+
+```bash
+./nirmaan run --target-yaml delivery/targets/qemu/arm64_industrial_monitor_headless.yaml --smoke
+```
+
+Every kernel build writes `kernel/kernel.map`, the list of the object files in the kernel.
+
 Exit codes for a pack: 0 resolved, 1 refused (the pack is wrong), 2 the tool cannot run or
 the list of parts is wrong, 3 blocked (something that the pack needs is unfinished). The
 rules are in `docs/architecture/hardware-capability-packs.md`.

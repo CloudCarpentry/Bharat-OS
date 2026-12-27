@@ -31,7 +31,8 @@ def _runs_linux_program(raw_target: dict) -> bool:
     return raw_target.get("arch") in LINUX_PROGRAM_ARCHS and _is_on(raw_target, "BHARAT_ENABLE_COMPAT_LINUX")
 
 
-def resolve_service_graph(target, repo_root: Path):
+def resolve_service_graph(target, repo_root: Path, services_of_pack: dict | None = None):
+    """The services of a target. A pack takes the place of the services in the target file."""
     catalog_path = repo_root / "interface/contracts/services_catalog.yaml"
     if not catalog_path.exists():
         return {}
@@ -54,6 +55,8 @@ def resolve_service_graph(target, repo_root: Path):
                  device_profile = raw_target.get("device_profile", "")
                  starts_desktop = _starts_desktop(raw_target)
                  runs_linux_program = _runs_linux_program(raw_target)
+    if services_of_pack is not None:
+        target_services = services_of_pack
 
     runtime_model = target.userspace.runtime_model.upper()
 

@@ -18,6 +18,7 @@ from tools.build.models import (
     UserspaceConfig,
 )
 
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCHEMA_PATH = Path(__file__).parent.parent / "schemas" / "target.schema.yaml"
 
 RUNTIME_ROOT_COMPONENTS = {
@@ -104,6 +105,11 @@ def resolve_yaml_target(path: Path) -> ResolvedTarget:
     resolved_path = resolve_target_yaml_path(path)
     raw = load_yaml_target(path)
     validate_yaml_target(raw)
+    pack_answer = None
+    if "pack" in raw:
+        from tools.pack_resolver.target import apply_pack
+
+        raw, pack_answer = apply_pack(raw, REPO_ROOT)
 
     # Map raw -> ResolvedTarget
     userspace_raw = raw.get("userspace", {})
@@ -126,8 +132,8 @@ def resolve_yaml_target(path: Path) -> ResolvedTarget:
         'userspace': type('obj', (object,), {'runtime_model': runtime_model}),
         'source_metadata': {"source_path": str(resolved_path)}
     })
-    repo_root = Path(__file__).resolve().parent.parent.parent
-    resolved_graph = resolve_service_graph(target_tmp, repo_root)
+    resolved_graph = resolve_service_graph(target_tmp, REPO_ROOT,
+                                           raw["services"] if pack_answer else None)
 
     # Targets share build directories, and init asks for these: OFF must replace an earlier ON
     for svc_name in DESKTOP_SERVICES:
@@ -254,6 +260,8 @@ def resolve_yaml_target(path: Path) -> ResolvedTarget:
         source_metadata={"source_kind": "yaml", "source_path": str(resolved_path)}
     )
     target_out.source_metadata["resolved_service_graph"] = resolved_graph
+    if pack_answer:
+        target_out.source_metadata["pack"] = pack_answer
     return target_out
 
 def resolve_target_input(target: str | None, target_yaml: str | None) -> TargetInput:

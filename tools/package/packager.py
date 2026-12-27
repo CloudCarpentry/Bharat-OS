@@ -3,6 +3,7 @@ import json
 
 from tools.build.models import ArtifactRecord, BuildOutputs, PackageOutputs, PackagePlan, ResolvedTarget
 from tools.build.paths import get_manifest_dir, get_packaged_dir
+from tools.pack_resolver import image
 from tools.package.artifact_registry import ArtifactRegistry
 from tools.build.manifest_writer import write_run_manifest, write_flash_manifest, write_debug_manifest
 
@@ -222,6 +223,17 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
 
     init_module_path.write_bytes(bundle)
     print(f"[Package] Packaged and wrote Bharat boot-module container to {init_module_path}")
+
+    pack = plan.target.source_metadata.get("pack")
+    pack_report = plan.manifest_dir / image.REPORT_NAME
+    pack_report.unlink(missing_ok=True)  # targets share this folder
+    if pack:
+        image.check_image(
+            plan.target.name, pack, binary_name,
+            {name: service["info"].get("module_id", name)
+             for name, service in resolved_graph.items() if name != "_metadata"},
+            plan.build_outputs.build_dir / plan.target.kernel.canonical_elf, init_module_path,
+            plan.build_outputs.build_dir, pack_report, repo_root)
 
     service_manifest_path = plan.manifest_dir / "service-manifest.json"
     with open(service_manifest_path, "w") as f:
