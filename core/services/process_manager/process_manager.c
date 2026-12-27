@@ -752,7 +752,8 @@ bharat_status_t bh_pm_handle_reap_v1(const bh_pm_reap_request_v1_t *req, bh_pm_r
     return BHARAT_IPC_STATUS_OK;
 }
 
-void bh_pm_collect_ended(void) {
+bool bh_pm_collect_ended(void) {
+    bool unfinished = false;
     for (int i = 0; i < MAX_PROCESSES; i++) {
         bh_pm_process_v1_t *proc = &g_pm_processes[i];
         if (proc->kernel_reaped || (proc->state != BH_PM_STATE_RUNNING_V1 &&
@@ -771,6 +772,7 @@ void bh_pm_collect_ended(void) {
         }
         /* The kernel refuses it as long as the program runs */
         if (g_kernel_ops.reap_process(g_kernel_ops.ctx, &k_proc) != BHARAT_IPC_STATUS_OK) {
+            unfinished = unfinished || g_kernel_ops.query_exit != NULL;
             continue;
         }
         proc->kernel_reaped = true;
@@ -778,6 +780,7 @@ void bh_pm_collect_ended(void) {
         proc->exit_reason = exit_reason;
         proc->state = BH_PM_STATE_EXITED_V1;
     }
+    return unfinished;
 }
 
 bool bh_pm_running_program(uint32_t place, const char **out_name, uint32_t *out_process_cap) {
@@ -811,13 +814,15 @@ void bh_pm_notify_exit_v1(uint64_t kernel_process_id, int32_t exit_code, uint32_
 // IPC Dispatch Loop for versioned UAPI
 // -----------------------------------------------------------------------------
 
-#define COLLECT_TICKS 100U    /* how often it looks for programs that have ended */
-#define COLLECT_REQUESTS 64U /* and at least once in so many requests */
+/* The kernel notifies the endpoint when a program has ended, see native_start(). So the loop
+ * waits without a limit, and an idle system stays asleep. */
+#define RETRY_TICKS 100U     /* until it asks again to end a program that it could not end */
+#define INFO_IDLE_TICKS 100U /* the endpoint for questions about the system cannot notify yet */
 #define INFO_TICKS 2U        /* after a question about the system, the next one comes soon */
 #define INFO_WAITS 50U
 
 void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
-    uint32_t requests = 0;
+    bool unfinished = false;
     uint32_t info_waits = 0;
     bharat_ipc_msg_header_t req_header;
     bharat_ipc_msg_header_t resp_header;
@@ -834,14 +839,20 @@ void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
         if (BH_PM_SERVES_SYSTEM_INFO && bh_pm_system_info_serve()) {
             info_waits = INFO_WAITS;
         }
+        const uint64_t ticks = info_waits != 0U ? INFO_TICKS
+                             : unfinished ? RETRY_TICKS
+                             : BH_PM_SERVES_SYSTEM_INFO ? INFO_IDLE_TICKS : UINT64_MAX;
         int32_t recv_status = bharat_ipc_recv_envelope_ex(endpoint, &req_header, payload_buf, sizeof(payload_buf),
-                                                          info_waits != 0U ? INFO_TICKS : COLLECT_TICKS, &env);
+                                                          ticks, &env);
         if (info_waits != 0U) {
             --info_waits;
         }
-        if ((recv_status < 0 && info_waits == 0U) || ++requests == COLLECT_REQUESTS) {
-            requests = 0;
-            bh_pm_collect_ended();
+        if (recv_status == BHARAT_IPC_STATUS_NOTIFIED) {
+            unfinished = bh_pm_collect_ended();
+            continue;
+        }
+        if (recv_status < 0 && info_waits == 0U && unfinished) {
+            unfinished = bh_pm_collect_ended();
         }
         if (recv_status < 0) {
             extern int bharat_sched_yield(void);

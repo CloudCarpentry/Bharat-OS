@@ -207,6 +207,7 @@ typedef struct {
     bh_process_memory_t memory;     /* SET_MEMORY_LIMIT, QUERY_MEMORY */
     bh_process_objects_t objects;   /* SET_OBJECT_LIMITS, QUERY_OBJECTS */
     bh_process_exit_t exit;         /* QUERY_EXIT */
+    uint64_t exit_endpoint;         /* NOTIFY_EXIT */
 } process_op_t;
 
 /* A program places its calling thread, and its launcher all threads. */
@@ -301,6 +302,10 @@ static kstatus_t process_op_here(process_op_t *op) {
             .struct_size = sizeof(op->exit), .threads = child->threads};
         op->exit.reason = (uint32_t)process_ended_by(child, &op->exit.status);
         return K_OK;
+    case BH_PROCESS_OP_NOTIFY_EXIT:
+        child->exit_endpoint = op->exit_endpoint;
+        if (child->threads == 0U && op->exit_endpoint != 0U) ipc_endpoint_notify(op->exit_endpoint);
+        return K_OK;
     case BH_PROCESS_OP_REAP:
         /* Scheduler-owned deferred teardown must finish before process_destroy
          * can succeed; its live-thread check provides bounded retry behavior. */
@@ -344,6 +349,14 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
         if (status != K_OK) return status;
     }
 
+    if (opcode == BH_PROCESS_OP_NOTIFY_EXIT && arg0 != 0U) {
+        capability_entry_t entry;
+        if (arg0 > UINT32_MAX) return K_ERR_CAP_INVALID;
+        /* Nobody can disturb an endpoint of someone else */
+        if (cap_table_lookup(table, (uint32_t)arg0, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_RECEIVE,
+                             &entry) != 0) return K_ERR_CAP_DENIED;
+        op.exit_endpoint = entry.object_ref;
+    }
     if (opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT) {
         bh_status_t copied = bh_copy_from_user(&op.memory, (const void *)arg0, sizeof(op.memory));
         if (copied != BH_OK) return bh_status_to_kstatus(copied);
@@ -754,7 +767,7 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         ((opcode >= BH_PROCESS_OP_START && opcode <= BH_PROCESS_OP_TERMINATE) ||
          opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT || opcode == BH_PROCESS_OP_QUERY_MEMORY ||
          opcode == BH_PROCESS_OP_SET_OBJECT_LIMITS || opcode == BH_PROCESS_OP_QUERY_OBJECTS ||
-         opcode == BH_PROCESS_OP_QUERY_EXIT ||
+         opcode == BH_PROCESS_OP_QUERY_EXIT || opcode == BH_PROCESS_OP_NOTIFY_EXIT ||
          opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {
         return invoke_process(parent, &dispatch_cap, (uint32_t)cap_id, opcode, arg0, arg1);
     }

@@ -81,7 +81,7 @@ When an application (via its personality runtime) requests a new process creatio
 
 When a process terminates, the orchestration ensures clean teardown:
 
-1. **Kernel Trap:** The process invokes `process_exit` or the kernel catches a fatal fault. The kernel updates the `bh_process` state to `ZOMBIE` but does not notify anybody yet. The `process_manager` asks it about ten times a second (`bh_pm_collect_ended`), reads why it ended and its status (`BH_PROCESS_OP_QUERY_EXIT`), gives back the memory, endpoints and capabilities of an ended program at once, and keeps its own record.
+1. **Kernel Trap:** The process invokes `process_exit` or the kernel catches a fatal fault. The kernel updates the `bh_process` state to `ZOMBIE` and notifies the endpoint of the `process_manager` (`BH_PROCESS_OP_NOTIFY_EXIT`), so that its next receive returns without a message. The `process_manager` then looks which program it was (`bh_pm_collect_ended`), reads why it ended and its status (`BH_PROCESS_OP_QUERY_EXIT`), gives back the memory, endpoints and capabilities of an ended program at once, and keeps its own record.
 2. **Resource Teardown:** `process_manager` begins high-level resource teardown, releasing external capabilities, unregistering from namespaces, etc.
 3. **Wait Resolution:** If a parent process is waiting on this child, the `process_manager` wakes the parent, returning the exit code and termination reason.
 4. **Reaping:** Once the parent has fully consumed the exit status, the `process_manager` issues the final capability drop for the `bh_process`, prompting the kernel to fully free the underlying object.

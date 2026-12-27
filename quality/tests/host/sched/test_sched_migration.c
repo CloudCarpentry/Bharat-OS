@@ -135,6 +135,7 @@ int cap_table_revoke(capability_table_t *t, uint32_t id) {
   return status;
 }
 static uint32_t g_waits_cancelled;
+void ipc_endpoint_notify(uint64_t endpoint) { (void)endpoint; }
 void ipc_endpoint_cancel_all_for_thread(bh_thread_t *thread, int reason) {
   assert(thread->state == THREAD_STATE_BLOCKED && reason == IPC_ERR_CANCELLED);
   g_waits_cancelled++;

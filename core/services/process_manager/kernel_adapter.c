@@ -89,6 +89,12 @@ static bharat_status_t native_start(void *ctx, bh_pm_kernel_process_t *proc) {
             (const void *)(uintptr_t)startup->bootstrap.namesvc_endpoint, NULL);
         if (status != BHARAT_IPC_STATUS_OK) return status;
     }
+    /* process_manager_loop() then looks which program has ended */
+    if (startup) {
+        int status = invoke(proc->cap, BH_PROCESS_OP_NOTIFY_EXIT,
+            (const void *)(uintptr_t)startup->bootstrap.service_receive_endpoint, NULL);
+        if (status != BHARAT_IPC_STATUS_OK) return status;
+    }
     return invoke(proc->cap, BH_PROCESS_OP_START,
                   (const void *)(uintptr_t)proc->event_send_cap,
                   (void *)(uintptr_t)proc->service_id);

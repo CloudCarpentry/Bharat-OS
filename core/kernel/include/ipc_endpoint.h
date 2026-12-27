@@ -74,6 +74,7 @@ typedef enum {
     IPC_ERR_CANCELLED = -9,
     IPC_ERR_REVOKED = -10,
     IPC_ERR_QUOTA = -11, /* the program has as many endpoints as it may have */
+    IPC_ERR_NOTIFIED = -12, /* there is no message, but something to look at */
 } ipc_status_t;
 
 typedef struct {
@@ -102,6 +103,9 @@ int ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_acquire_recv_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_release_send_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_release_recv_cap(uint64_t endpoint_obj_ref);
+/* Makes one receive return IPC_ERR_NOTIFIED: the one that waits, or else the next one. Several
+ * calls before that count as one. Does nothing if the endpoint is gone. On whichever CPU. */
+void ipc_endpoint_notify(uint64_t endpoint_obj_ref);
 /* K_OK while a receive capability to it exists, on whichever CPU. */
 kstatus_t ipc_endpoint_probe(uint64_t endpoint_obj_ref);
 int ipc_endpoint_owner_close(capability_table_t *table, uint32_t cap_id);

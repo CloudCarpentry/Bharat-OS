@@ -511,6 +511,7 @@ static bh_process_t *process_create_with(const char *name, size_t memory_limit) 
   slot->process.end_reason = PROCESS_RUNS;
   slot->process.end_status = 0;
   slot->process.end_recorded = 0U;
+  slot->process.exit_endpoint = 0U;
   slot->process.security_sandbox_ctx = NULL;
   const size_t default_limit = mem_account_default_limit();
   slot->process.account =

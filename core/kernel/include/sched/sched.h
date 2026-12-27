@@ -645,6 +645,7 @@ struct bh_process {
     uint32_t end_reason;     /* process_end_reason_t, valid once end_recorded is set */
     int32_t end_status;
     uint32_t end_recorded;   /* 1: a CPU writes the two above, 2: they are written */
+    uint64_t exit_endpoint;  /* that is notified when the last thread is gone, or 0 */
 
     // Ownership and lookup metadata
     uint32_t home_core_id;

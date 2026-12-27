@@ -198,14 +198,14 @@ void test_pm_wait_reap_lifecycle(void) {
     assert(bh_pm_handle_spawn_v1(&req, &resp) == BHARAT_IPC_STATUS_OK);
     w_req.process_handle = q_req.process_handle = resp.process_handle;
     g_reaps = 0;
-    bh_pm_collect_ended();
+    assert(!bh_pm_collect_ended()); // it runs, and the kernel will say when it has ended
     assert(g_reaps == 0 && bh_pm_handle_wait_v1(&w_req, &w_resp) == BHARAT_IPC_STATUS_ERR_BUSY);
     g_end_reason = 2U;
     g_reap_status = BHARAT_IPC_STATUS_ERR_INTERNAL; // the kernel still cleans up
-    bh_pm_collect_ended();
+    assert(bh_pm_collect_ended());
     assert(g_reaps == 1 && bh_pm_handle_wait_v1(&w_req, &w_resp) == BHARAT_IPC_STATUS_ERR_BUSY);
     g_reap_status = BHARAT_STATUS_OK;
-    bh_pm_collect_ended();
+    assert(!bh_pm_collect_ended());
     assert(bh_pm_handle_wait_v1(&w_req, &w_resp) == BHARAT_IPC_STATUS_OK);
     assert(w_resp.exit_code == -9 && w_resp.exit_reason == 2U);
     assert(bh_pm_handle_query_v1(&q_req, &q_resp) == BHARAT_IPC_STATUS_OK);

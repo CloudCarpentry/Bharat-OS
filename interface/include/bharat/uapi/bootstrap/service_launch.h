@@ -111,6 +111,12 @@
  * first reason counts, so a program that called EXIT was not terminated. */
 #define BH_PROCESS_OP_EXIT 43U
 #define BH_PROCESS_OP_QUERY_EXIT 44U
+/* NOTIFY_EXIT: on the capability of its launcher. arg0 is an endpoint from which the caller may
+ * receive, or 0 to stop. When the last thread of the program is gone, one receive from the
+ * endpoint fails with BH_ERR_INTERRUPTED: the one that waits, or else the next one. No message is
+ * lost by that. It says neither which program ended nor how many, so ask each with QUERY_EXIT. If
+ * the program has ended already, it happens at once. */
+#define BH_PROCESS_OP_NOTIFY_EXIT 47U
 #define BH_PROCESS_EXIT_ABI_VERSION 1U
 #define BH_PROCESS_RUNS 0U
 #define BH_PROCESS_EXITED 1U

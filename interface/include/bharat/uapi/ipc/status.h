@@ -33,6 +33,10 @@ typedef bharat_status_t bharat_ipc_contract_status_t;
 #define BHARAT_IPC_STATUS_ERR_INVALID      BHARAT_STATUS_ERR_INVALID_ARG
 #define BHARAT_IPC_STATUS_ERR_ENDPOINT     BHARAT_STATUS_ERR_NOT_FOUND
 
+/* A receive returned without a message, because something happened that the receiver asked to
+ * be told about, see BH_PROCESS_OP_NOTIFY_EXIT. */
+#define BHARAT_IPC_STATUS_NOTIFIED         BHARAT_STATUS_NOTIFIED
+
 #ifdef __cplusplus
 }
 #endif

@@ -25,5 +25,6 @@ typedef int32_t bharat_status_t;
 #define BHARAT_STATUS_ERR_ALREADY_EXISTS ((bharat_status_t)-13)
 #define BHARAT_STATUS_ERR_BAD_STATE      ((bharat_status_t)-14)
 #define BHARAT_STATUS_ERR_INVALID_ARG    ((bharat_status_t)-15)
+#define BHARAT_STATUS_NOTIFIED           ((bharat_status_t)-16)
 
 #endif /* BHARAT_UAPI_SERVICE_STATUS_H */
