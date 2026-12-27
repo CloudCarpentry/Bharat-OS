@@ -82,6 +82,50 @@ python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/arm6
 python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/riscv64_desktop_full_gui.yaml
 ```
 
+### Native Mobile OS in QEMU (x86_64, ARM64, RISC-V 64)
+
+The goal of Bharat Mobile OS is a **pure Bharat-OS smartphone environment** — not Android running on Bharat-OS and not a desktop simply resized to a phone-shaped window. For the complete step-by-step guide, headless targets, and runtime details, see the dedicated **[Native Bharat Mobile OS Build and Run Guide](docs/dev/build/BUILD_MOBILE.md)**.
+
+| Architecture | Target YAML | Display / Input |
+|---|---|---|
+| `x86_64` | `delivery/targets/qemu/x86_64_mobile_gui.yaml` | `bochs-display` (`480x800` portrait), VirtIO keyboard + tablet + multitouch |
+| `arm64` | `delivery/targets/qemu/arm64_mobile_gui.yaml` | `bochs-display` (`480x800` portrait), VirtIO keyboard + tablet + multitouch |
+| `riscv64` | `delivery/targets/qemu/riscv64_mobile_gui.yaml` | `bochs-display` (`480x800` portrait), VirtIO keyboard + tablet + multitouch |
+
+Build, package, and launch Native Mobile OS in an interactive QEMU window (`x86_64` recommended for x86_64 laptops):
+
+```powershell
+# Windows PowerShell
+.\nirmaan.ps1 build --target-yaml delivery/targets/qemu/x86_64_mobile_gui.yaml --interactive --gui
+.\nirmaan.ps1 build --target-yaml delivery/targets/qemu/arm64_mobile_gui.yaml --interactive --gui
+.\nirmaan.ps1 build --target-yaml delivery/targets/qemu/riscv64_mobile_gui.yaml --interactive --gui
+
+# Relaunch without rebuilding
+.\nirmaan.ps1 run --target-yaml delivery/targets/qemu/x86_64_mobile_gui.yaml --interactive --gui
+
+# Launch with four virtual CPU cores
+.\nirmaan.ps1 run --target-yaml delivery/targets/qemu/x86_64_mobile_gui.yaml --interactive --gui --cpus 4
+```
+
+```bash
+# Linux / WSL / macOS
+./nirmaan build --target-yaml delivery/targets/qemu/x86_64_mobile_gui.yaml --interactive --gui
+./nirmaan build --target-yaml delivery/targets/qemu/arm64_mobile_gui.yaml --interactive --gui
+./nirmaan build --target-yaml delivery/targets/qemu/riscv64_mobile_gui.yaml --interactive --gui
+
+# Relaunch without rebuilding / with four virtual CPU cores
+./nirmaan run --target-yaml delivery/targets/qemu/x86_64_mobile_gui.yaml --interactive --gui
+./nirmaan run --target-yaml delivery/targets/qemu/x86_64_mobile_gui.yaml --interactive --gui --cpus 4
+```
+
+Run automated headless real-pixel and touch/click verification for the native mobile GUI targets:
+
+```bash
+python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/x86_64_mobile_gui.yaml --input --click 55 230
+python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/arm64_mobile_gui.yaml --input --click 55 230
+python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/riscv64_mobile_gui.yaml --input --click 55 230
+```
+
 ## Comprehensive Verification & Test Suite
 
 Run these 4 verification steps to ensure environment readiness, headless targets, layer contracts, and host unit tests all pass:
