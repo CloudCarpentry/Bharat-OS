@@ -493,10 +493,12 @@ static void runtime_maybe_boot_gui(bool video_mapped) {
         KPRINT("  [UI] Initializing boot GUI...\n");
         if (boot_gui_run() == 0) {
             KPRINT("  [UI] Boot framebuffer active.\n");
-            bh_input_devices_find();
+            (void)bh_input_devices_find(true);
         } else {
             KPRINT("  [UI] Boot GUI not available, text mode only.\n");
         }
+    } else if (bh_input_devices_find(false)) {
+        KPRINT("  [UI] The display broker drives the GPU.\n");
     } else {
         KPRINT("  [UI] Video handoff inactive or invalid. Booting serial UI fallback only.\n");
     }

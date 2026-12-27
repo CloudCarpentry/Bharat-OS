@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "broker.h"
+#include "fake_virtio_gpu.h"
 #include "windows.h"
 #include <bharat/uapi/display/display_v2.h>
 #include <bharat/uapi/system/memory.h>
@@ -17,6 +18,8 @@
 #define STEP 210U /* pixels from row to row: wider than the screen */
 #define SCREEN_CAP 77U
 #define SCREEN_LENGTH (STEP * HEIGHT * 4U)
+#define REGISTERS_CAP 78U
+#define GPU_MEMORY_CAP 79U
 
 static uint32_t g_screen[STEP * HEIGHT];
 static uint32_t g_pixels[BH_MEMORY_MAX_LENGTH / 4U];
@@ -54,9 +57,20 @@ void bh_broker_content_close(uint32_t slot) {
     g_has_content[slot] = false;
 }
 bool bh_broker_map_screen(uint32_t cap, uint64_t length, void **out) {
-    assert(cap == SCREEN_CAP && length == SCREEN_LENGTH);
     if (g_no_mapping) return false;
+    if (cap == GPU_MEMORY_CAP) {
+        assert(length == GPU_DMA_LENGTH);
+        *out = g_gpu.dma;
+        return true;
+    }
+    assert(cap == SCREEN_CAP && length == SCREEN_LENGTH);
     *out = g_screen;
+    return true;
+}
+bool bh_broker_map_gpu_registers(uint32_t cap, uint64_t length, void **out) {
+    assert(cap == REGISTERS_CAP && length == sizeof(g_gpu.registers));
+    if (g_no_mapping) return false;
+    *out = g_gpu.registers;
     return true;
 }
 bool bh_broker_client_has_ended(uint32_t life_cap) {
@@ -73,7 +87,8 @@ uint32_t bh_broker_read_input(bh_input_service_event_t *out) {
         out[count++] = g_input[g_input_first++];
     return count;
 }
-uint64_t bh_broker_now_ns(void) { return g_now; }
+static bool g_has_gpu;
+uint64_t bh_broker_now_ns(void) { return g_has_gpu ? gpu_now() : g_now; }
 void bh_broker_log(const char *line) {
     assert(strlen(line) < sizeof(g_log));
     strcpy(g_log, line);
@@ -471,6 +486,84 @@ static void check_messages(void) {
     assert(status_of(bad, DESKTOP) == BHARAT_IPC_STATUS_ERR_OPCODE);
 }
 
+typedef bharat_display_broker_v2_ProvideGpuReq_t gpu_t;
+typedef bharat_display_broker_v2_ProvideGpuMemoryReq_t gpu_memory_t;
+
+static uint32_t offer(uint32_t cap, uint32_t opcode, const void *request, uint32_t size) {
+    g_offered_cap = cap;
+    g_offered_type = BH_IPC_AUTHORITY_TYPE_MEMORY;
+    const uint32_t result = ask(INIT, opcode, request, size);
+    g_offered_cap = 0U;
+    return result;
+}
+#define OFFER_GPU(cap, what) offer(cap, BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU, &(what), sizeof(what))
+#define OFFER_MEMORY(cap, what)                                                             \
+    offer(cap, BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU_MEMORY, &(what), sizeof(what))
+
+static void check_gpu(void) {
+    const gpu_t good = {.registers_length = sizeof(g_gpu.registers), .dma_address = GPU_DMA_ADDRESS,
+        .common_offset = GPU_COMMON, .notify_offset = GPU_NOTIFY,
+        .notify_multiplier = GPU_NOTIFY_MULTIPLIER, .dma_length = GPU_DMA_LENGTH};
+    const gpu_memory_t memory = {0};
+    const gpu_memory_t bad_memory = {.reserved_1 = 1U};
+    g_has_gpu = true;
+    bh_broker_init();
+    gpu_reset(WIDTH, HEIGHT);
+    assert(OFFER_MEMORY(GPU_MEMORY_CAP, memory) == BH_DISPLAY_RESULT_PERMISSION_DENIED);
+    assert(OFFER_GPU(0U, good) == BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    gpu_t bad = good;
+    bad.dma_length = BH_VIRTIO_GPU_QUEUE_BYTES;
+    assert(OFFER_GPU(REGISTERS_CAP, bad) == BH_DISPLAY_RESULT_DESCRIPTOR_INVALID);
+    bad.dma_length = UINT32_MAX;
+    assert(OFFER_GPU(REGISTERS_CAP, bad) == BH_DISPLAY_RESULT_DESCRIPTOR_INVALID);
+    g_no_mapping = true;
+    assert(OFFER_GPU(REGISTERS_CAP, good) == BH_DISPLAY_RESULT_NO_RESOURCES && !g_answer.kept_authority);
+    g_no_mapping = false;
+    assert(OFFER_GPU(REGISTERS_CAP, good) == BH_DISPLAY_RESULT_OK && g_answer.kept_authority);
+    assert(OFFER_GPU(REGISTERS_CAP, good) == BH_DISPLAY_RESULT_PERMISSION_DENIED);
+    assert(OFFER_MEMORY(GPU_MEMORY_CAP, bad_memory) == BH_DISPLAY_RESULT_INVALID_ARGUMENT);
+    assert(!bh_broker_show());
+    assert(OFFER_MEMORY(GPU_MEMORY_CAP, memory) == BH_DISPLAY_RESULT_OK && g_answer.kept_authority);
+    assert(OFFER_MEMORY(GPU_MEMORY_CAP, memory) == BH_DISPLAY_RESULT_PERMISSION_DENIED);
+    check_display();
+
+    /* Nothing is sent before something is drawn, and what is drawn while the GPU works on the
+     * last part follows as soon as it is ready */
+    g_gpu.command_count = 0U;
+    assert(!bh_broker_show() && g_gpu.command_count == 0U);
+    const uint64_t window = open_window(DESKTOP, (window_req_t){.width = WIDTH, .height = HEIGHT,
+                                                               .flags = BH_WINDOW_FLAG_DESKTOP});
+    const uint64_t buffer = open_buffer(DESKTOP, window);
+    g_gpu.stopped = true;
+    g_pixels[0] = 0x123456U;
+    const region_t region = {.lease_handle = window, .buffer_handle = buffer, .x = 3U, .y = 4U,
+                             .width = 1U, .height = 1U, .stride_bytes = 4U};
+    assert(ASK(DESKTOP, PRESENT_REGION, region) == BH_DISPLAY_RESULT_OK && !bh_broker_show());
+    g_pixels[0] = 0x654321U;
+    assert(ASK(DESKTOP, PRESENT_REGION, region) == BH_DISPLAY_RESULT_OK && bh_broker_show());
+    g_gpu.stopped = false;
+    gpu_work();
+    assert(!bh_broker_show());
+    gpu_work();
+    assert(g_gpu.command_count == 4U && (g_gpu.screen[4U * WIDTH + 3U] & 0xFFFFFFU) == 0x654321U);
+    assert(!bh_broker_show() && g_gpu.command_count == 4U);
+
+    /* Programs go on without the screen when the GPU is lost */
+    g_gpu.stopped = true;
+    assert(ASK(DESKTOP, PRESENT_REGION, region) == BH_DISPLAY_RESULT_OK && !bh_broker_show());
+    g_gpu.clock += BH_VIRTIO_GPU_TIMEOUT_NS;
+    assert(!bh_broker_show() && strstr(g_log, "GPU_LOST") != NULL);
+    assert(ASK(DESKTOP, PRESENT_REGION, region) == BH_DISPLAY_RESULT_OK && !bh_broker_show());
+
+    /* The memory of a GPU that does not start is kept, because the GPU knows its address */
+    bh_broker_init();
+    gpu_reset(WIDTH, HEIGHT);
+    g_gpu.failing = 0x101U;
+    assert(OFFER_GPU(REGISTERS_CAP, good) == BH_DISPLAY_RESULT_OK);
+    assert(OFFER_MEMORY(GPU_MEMORY_CAP, memory) == BH_DISPLAY_RESULT_NO_RESOURCES);
+    assert(g_answer.kept_authority && !bh_broker_show());
+}
+
 int main(void) {
     bh_broker_init();
     check_screen_is_taken_once();
@@ -480,6 +573,7 @@ int main(void) {
     check_events();
     check_desktop_requests();
     check_messages();
+    check_gpu();
     puts("Display broker tests passed");
     return 0;
 }

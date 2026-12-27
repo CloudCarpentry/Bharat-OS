@@ -24,6 +24,7 @@ static system_discovery_t g_discovery;
 static capability_table_t g_table;
 static uint32_t g_next_cap = 0x10000U, g_revokes, g_allocations, g_releases;
 static uint32_t g_device_cap;
+static uint32_t g_dma_length = PAGE_SIZE, g_no_memory_from = UINT32_MAX;
 static uint64_t g_registers;
 static bool g_copy_fails;
 
@@ -49,7 +50,8 @@ page_t *phys_to_page(phys_addr_t physical) { (void)physical; return NULL; }
 
 kstatus_t bh_memory_object_alloc(mem_account_t *account, size_t length, uint64_t *out) {
     (void)account;
-    assert(length == PAGE_SIZE);
+    if (length >= g_no_memory_from) return K_ERR_NO_MEMORY;
+    g_dma_length = (uint32_t)length;
     *out = DMA + PAGE_SIZE * g_allocations++;
     return K_OK;
 }
@@ -60,7 +62,7 @@ int cap_table_grant_scoped(capability_table_t *table, cap_type_t type, uint64_t 
     assert(table == &g_table && type == CAP_TYPE_MEMORY);
     assert(rights == (CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DELEGATE));
     if (object < DMA + 0x100000U) {
-        assert(length == PAGE_SIZE);
+        assert(length == g_dma_length);
     } else {
         assert(length == 0x4000U);
         g_registers = object;
@@ -111,28 +113,39 @@ static pci_device_t add_device(uint32_t slot, uint32_t common_length) {
 }
 
 /* Takes the place of the search on the bus, because of the sizes */
-static pci_device_t g_found[4];
+static pci_device_t g_found[5];
 int bh_test_pci_enumerate(void) {
     g_found[0] = add_device(1U, 0x1000U);
     g_found[1] = add_device(2U, 16U); /* registers that are too short */
     g_found[2] = add_device(3U, 0x1000U);
     g_found[3] = add_device(4U, 0x1000U);
     g_found[3].device_id = 0x1041U; /* a network card */
-    for (uint32_t i = 0; i < 3U; ++i) g_found[i].next = &g_found[i + 1U];
-    return 4;
+    g_found[4] = add_device(5U, 0x1000U);
+    g_found[4].device_id = 0x1050U; /* a GPU */
+    for (uint32_t i = 0; i < 4U; ++i) g_found[i].next = &g_found[i + 1U];
+    return 5;
 }
 pci_device_t *bh_test_pci_get_device_list(void) { return g_found; }
 
 int main(void) {
     bh_boot_input_device_t given = {0};
     memset(g_config, 0xFF, sizeof(g_config));
-    for (uint32_t slot = 1; slot < 5U; ++slot) memset(g_config[slot], 0, sizeof(g_config[slot]));
+    for (uint32_t slot = 1; slot < 6U; ++slot) memset(g_config[slot], 0, sizeof(g_config[slot]));
     g_discovery.pci_host_count = 1U;
     g_discovery.pci_hosts[0] = (pci_host_desc_t){.ecam_base = ECAM, .mmio32_base = WINDOW,
         .mmio32_pci_base = WINDOW_PCI, .mmio32_size = WINDOW_LENGTH};
     assert(bh_input_device_take(&g_table, (uintptr_t)&given) == K_ERR_NOT_FOUND);
-    bh_input_devices_find();
-    bh_input_devices_find(); /* the second search changes nothing */
+    assert(bh_gpu_take(&g_table, (uintptr_t)&given) == K_ERR_NOT_FOUND);
+#if TEST_HAS_SCREEN
+    /* A GPU that already shows the memory of the boot screen must not be touched */
+    assert(!bh_input_devices_find(true) && !bh_input_devices_find(false));
+    assert(g_config[5][1] == 0U && g_config[1][1] != 0U);
+    assert(bh_gpu_take(&g_table, (uintptr_t)&given) == K_ERR_NOT_FOUND);
+    puts("The GPU of the boot screen stays as it is");
+    return 0;
+#endif
+    assert(bh_input_devices_find(false));
+    assert(bh_input_devices_find(false)); /* the second search changes nothing */
 
     /* BAR 1 has 4 KiB at the end of the window, and BAR 4 the next aligned place below */
     assert(g_config[1][5] == WINDOW_PCI + WINDOW_LENGTH - 0x1000U);
@@ -154,6 +167,15 @@ int main(void) {
     const uint64_t first = g_registers;
     assert(bh_input_device_take(&g_table, (uintptr_t)&given) == K_OK && g_registers != first);
     assert(bh_input_device_take(&g_table, (uintptr_t)&given) == K_ERR_NOT_FOUND);
+
+    /* The GPU gets room for its picture, or half of that, and is given away once */
+    g_no_memory_from = BH_BOOT_GPU_MEMORY_MAX / 2U;
+    assert(bh_gpu_take(&g_table, (uintptr_t)&given) == K_ERR_NO_MEMORY);
+    g_no_memory_from = BH_BOOT_GPU_MEMORY_MAX;
+    assert(bh_gpu_take(&g_table, (uintptr_t)&given) == K_OK);
+    assert(given.dma_length == BH_BOOT_GPU_MEMORY_MAX / 2U && given.registers_length == 0x4000U &&
+           given.registers_cap == g_device_cap);
+    assert(bh_gpu_take(&g_table, (uintptr_t)&given) == K_ERR_BUSY);
     assert(g_allocations == g_releases); /* only the capabilities keep the memory */
 
     /* Addresses from the firmware stay, and an address outside of the windows is not used */

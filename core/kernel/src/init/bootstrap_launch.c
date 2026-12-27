@@ -728,6 +728,13 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         return K_ERR_NOT_FOUND;
 #endif
     }
+    if (opcode == BH_BOOTSTRAP_OP_TAKE_GPU) {
+#if BHARAT_BOOT_GUI
+        return bh_gpu_take(parent_table, arg1);
+#else
+        return K_ERR_NOT_FOUND;
+#endif
+    }
     if (opcode == BH_BOOTSTRAP_OP_GET_MODULE) {
         bh_bootstrap_module_request_t req;
         bh_status_t copy = bh_copy_from_user(&req, (const void *)arg0, sizeof(req));

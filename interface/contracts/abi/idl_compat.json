@@ -1444,6 +1444,62 @@
           "type": "u32"
         }
       ],
+      "ProvideGpuMemoryReq": [
+        {
+          "name": "reserved_0",
+          "type": "u32"
+        },
+        {
+          "name": "reserved_1",
+          "type": "u32"
+        }
+      ],
+      "ProvideGpuMemoryResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "ProvideGpuReq": [
+        {
+          "name": "registers_length",
+          "type": "u64"
+        },
+        {
+          "name": "dma_address",
+          "type": "u64"
+        },
+        {
+          "name": "common_offset",
+          "type": "u32"
+        },
+        {
+          "name": "notify_offset",
+          "type": "u32"
+        },
+        {
+          "name": "notify_multiplier",
+          "type": "u32"
+        },
+        {
+          "name": "dma_length",
+          "type": "u32"
+        }
+      ],
+      "ProvideGpuResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
       "QueryDisplayModeReq": [
         {
           "name": "display_handle",
@@ -2056,6 +2112,18 @@
         "name": "SetTheme",
         "req": "SetThemeReq",
         "resp": "SetThemeResp"
+      },
+      {
+        "metadata": {},
+        "name": "ProvideGpu",
+        "req": "ProvideGpuReq",
+        "resp": "ProvideGpuResp"
+      },
+      {
+        "metadata": {},
+        "name": "ProvideGpuMemory",
+        "req": "ProvideGpuMemoryReq",
+        "resp": "ProvideGpuMemoryResp"
       }
     ]
   },

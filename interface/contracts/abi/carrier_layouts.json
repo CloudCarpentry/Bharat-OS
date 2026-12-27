@@ -2123,6 +2123,70 @@
       }
     ]
   },
+  "bharat_display_broker_v2_ProvideGpuMemoryReq_t": {
+    "fields": [
+      {
+        "name": "reserved_0",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved_1",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_ProvideGpuMemoryResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_ProvideGpuReq_t": {
+    "fields": [
+      {
+        "name": "registers_length",
+        "type": "uint64_t"
+      },
+      {
+        "name": "dma_address",
+        "type": "uint64_t"
+      },
+      {
+        "name": "common_offset",
+        "type": "uint32_t"
+      },
+      {
+        "name": "notify_offset",
+        "type": "uint32_t"
+      },
+      {
+        "name": "notify_multiplier",
+        "type": "uint32_t"
+      },
+      {
+        "name": "dma_length",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_ProvideGpuResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bharat_display_broker_v2_QueryDisplayModeReq_t": {
     "fields": [
       {

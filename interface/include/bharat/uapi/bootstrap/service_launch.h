@@ -88,6 +88,12 @@
 #define BH_BOOTSTRAP_OP_QUERY_DEVICE 37U
 #define BH_BOOTSTRAP_OP_QUERY_BOOT_EVENT 38U
 #define BH_SYSTEM_INFO_ABI_VERSION 1U
+/* Gives a virtio GPU to the caller, once until the next start. arg1 points to a
+ * bh_boot_input_device_t, and what is said there about registers_cap is true here as well.
+ * dma_length has room for the queue and for the picture. Fails with BH_ERR_NOT_FOUND if there
+ * is no GPU, or if TAKE_DISPLAY has a screen. */
+#define BH_BOOTSTRAP_OP_TAKE_GPU 39U
+#define BH_BOOT_GPU_MEMORY_MAX (8U * 1024U * 1024U) /* 1920 x 1080 and the queue */
 #define BH_WAIT_ABI_VERSION 1U
 #define BH_WAIT_FOREVER 0U
 #define BH_THREAD_ABI_VERSION 1U
@@ -122,7 +128,7 @@
 #define BH_PROGRAM_MONITOR 18
 #define BH_PROGRAM_TERMINAL 19
 
-/* A virtio input device. The offsets are in the registers, see "PCI Device Layout" in the
+/* A virtio input device or GPU. The offsets are in the registers, see "PCI Device Layout" in the
  * virtio specification. */
 typedef struct {
     uint32_t version;

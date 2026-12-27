@@ -60,8 +60,15 @@ static int32_t mock_ipc_status = BHARAT_IPC_STATUS_OK;
 static int32_t mock_pm_resp_status = 0;
 static unsigned mock_spawns;
 static unsigned mock_input_devices;
+static unsigned mock_only_gpu; /* 0: there is a screen, 1: only a GPU, 2: nothing */
+static unsigned mock_gpu_messages;
 long bh_syscall(long sysno, long arg1, long arg2, long arg3, long arg4, long arg5, long arg6) {
     (void)arg2; (void)arg3; (void)arg4; (void)arg5; (void)arg6;
+    if (sysno == SYSCALL_CAPABILITY_INVOKE && mock_only_gpu != 0U) {
+        const uint64_t opcode = ((const bharat_sys_cap_invoke_args_t *)(uintptr_t)arg1)->opcode;
+        if (opcode == BH_BOOTSTRAP_OP_TAKE_DISPLAY) return -1;
+        if (opcode == BH_BOOTSTRAP_OP_TAKE_GPU) return mock_only_gpu == 1U ? 0 : -1;
+    }
     if (sysno == SYSCALL_CAPABILITY_INVOKE &&
         ((const bharat_sys_cap_invoke_args_t *)(uintptr_t)arg1)->opcode ==
             BH_BOOTSTRAP_OP_TAKE_INPUT_DEVICE) {
@@ -113,11 +120,20 @@ int32_t bharat_ipc_call_cap_ex(bharat_ipc_endpoint_t ep, const bharat_ipc_msg_he
         *rep_hdr = (bharat_ipc_msg_header_t){0};
         return BHARAT_IPC_STATUS_OK;
     }
-    assert(req_payload && req_hdr->opcode == BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY);
-    assert(req_hdr->payload_size == sizeof(bharat_display_broker_v2_ProvideDisplayReq_t));
-    assert(rights == (BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE));
+    assert(req_payload && rights == (BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE));
     assert(rep_payload_size == sizeof(bharat_display_broker_v2_ProvideDisplayResp_t));
-    ++mock_screens_sent;
+    if (mock_only_gpu != 0U) { /* first the registers, and then the memory */
+        const bool second = mock_gpu_messages++ % 2U != 0U;
+        assert(req_hdr->opcode == (second ? BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU_MEMORY
+                                          : BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU));
+        assert(req_hdr->payload_size ==
+               (second ? sizeof(bharat_display_broker_v2_ProvideGpuMemoryReq_t)
+                       : sizeof(bharat_display_broker_v2_ProvideGpuReq_t)));
+    } else {
+        assert(req_hdr->opcode == BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY);
+        assert(req_hdr->payload_size == sizeof(bharat_display_broker_v2_ProvideDisplayReq_t));
+        ++mock_screens_sent;
+    }
     ((bharat_display_broker_v2_ProvideDisplayResp_t *)rep_payload)->result = mock_broker_result;
     return BHARAT_IPC_STATUS_OK;
 }
@@ -282,6 +298,13 @@ void test_desktop_needs_the_screen(void) {
     assert(sr.desc->start_fn(&sr) == 0);
     assert(mock_screens_sent == 2 && mock_input_messages == 4 && mock_spawns == 1);
     assert(sr.desc->start_fn(&sr) == 0 && mock_spawns == 2); /* also without input devices */
+
+    mock_only_gpu = 1;
+    assert(sr.desc->start_fn(&sr) == 0);
+    assert(mock_gpu_messages == 2 && mock_screens_sent == 3 && mock_spawns == 3);
+    mock_only_gpu = 2;
+    assert(sr.desc->start_fn(&sr) != 0 && mock_gpu_messages == 2 && mock_spawns == 3);
+    mock_only_gpu = 0;
     mock_startup = NULL;
 }
 

@@ -189,39 +189,71 @@ void init_program_stop(const init_service_runtime_t *sr) {
 
 #define ANSWER_TICKS 1000U
 
+/* Every answer of the broker to these operations is a result and a reserved field */
+_Static_assert(sizeof(bharat_display_broker_v2_ProvideGpuResp_t) ==
+                       sizeof(bharat_display_broker_v2_ProvideDisplayResp_t) &&
+                   sizeof(bharat_display_broker_v2_ProvideGpuMemoryResp_t) ==
+                       sizeof(bharat_display_broker_v2_ProvideDisplayResp_t),
+               "answers of the display broker");
+
+static bool send_to_broker(uint32_t opcode, const void *request, uint32_t size, uint32_t cap) {
+    bharat_service_id_t service = 0;
+    bharat_ipc_endpoint_t broker = BHARAT_CAP_INVALID_HANDLE;
+    uint32_t version = 0;
+    if (namesvc_lookup("display_broker", &service, &broker, &version) != NAMESVC_STATUS_OK)
+        return false;
+    const bharat_ipc_msg_header_t header = {
+        .header_version = BHARAT_IPC_HEADER_VERSION_V1, .service_id = service,
+        .interface_version = version, .opcode = opcode, .payload_size = size,
+        .capability_transfer = cap};
+    bharat_display_broker_v2_ProvideDisplayResp_t answer = {0};
+    bharat_ipc_msg_header_t answer_header = {0};
+    const bool given =
+        bharat_ipc_call_cap_ex(broker, &header, request,
+                               BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE, &answer_header,
+                               &answer, sizeof(answer), ANSWER_TICKS) == BHARAT_IPC_STATUS_OK &&
+        answer_header.status == BHARAT_IPC_STATUS_OK && answer.result == 0U;
+    (void)bharat_ipc_endpoint_close(broker);
+    return given;
+}
+
+/* Where no memory is a screen, there can be a GPU. As with the input devices, init keeps its
+ * capabilities in every case. */
+static int give_gpu_to_broker(uint32_t bootstrap_cap) {
+    bh_boot_input_device_t gpu = {0};
+    if (bh_shared_invoke(bootstrap_cap, BH_BOOTSTRAP_OP_TAKE_GPU, NULL, &gpu) != 0) {
+        bharat_runtime_log("INIT: NO_SCREEN\n");
+        return -1;
+    }
+    const bharat_display_broker_v2_ProvideGpuReq_t request = {
+        .registers_length = gpu.registers_length, .dma_address = gpu.dma_address,
+        .common_offset = gpu.common_offset, .notify_offset = gpu.notify_offset,
+        .notify_multiplier = gpu.notify_multiplier, .dma_length = gpu.dma_length};
+    const bharat_display_broker_v2_ProvideGpuMemoryReq_t memory = {0};
+    const bool given = send_to_broker(BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU, &request,
+                                      sizeof(request), gpu.registers_cap) &&
+                       send_to_broker(BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU_MEMORY, &memory,
+                                      sizeof(memory), gpu.dma_cap);
+    bharat_runtime_log(given ? "INIT: GPU_GIVEN_TO_BROKER\n" : "INIT: GPU_REFUSED\n");
+    return given ? 0 : -1;
+}
+
 /* Passes the memory of the boot screen from the kernel to the display broker. After that the
  * kernel does not draw any more. */
 static int give_screen_to_broker(uint32_t namesvc_cap) {
     const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    if (!startup) return -1;
+    const uint32_t bootstrap_cap = (uint32_t)startup->bootstrap.bootstrap_cap;
+    namesvc_client_set_endpoint(namesvc_cap);
     bh_boot_display_t screen = {0};
-    if (!startup || bh_shared_invoke((uint32_t)startup->bootstrap.bootstrap_cap,
-                                     BH_BOOTSTRAP_OP_TAKE_DISPLAY, NULL, &screen) != 0) {
-        bharat_runtime_log("INIT: NO_SCREEN\n");
-        return -1;
-    }
+    if (bh_shared_invoke(bootstrap_cap, BH_BOOTSTRAP_OP_TAKE_DISPLAY, NULL, &screen) != 0)
+        return give_gpu_to_broker(bootstrap_cap);
 
-    bharat_service_id_t service = 0;
-    bharat_ipc_endpoint_t broker = BHARAT_CAP_INVALID_HANDLE;
-    uint32_t version = 0;
     const bharat_display_broker_v2_ProvideDisplayReq_t request = {
         .width = screen.width, .height = screen.height, .stride_bytes = screen.stride,
         .pixel_format = screen.format, .length = screen.length};
-    bharat_display_broker_v2_ProvideDisplayResp_t answer = {0};
-    bharat_ipc_msg_header_t answer_header = {0};
-    namesvc_client_set_endpoint(namesvc_cap);
-    bool given = namesvc_lookup("display_broker", &service, &broker, &version) == NAMESVC_STATUS_OK;
-    if (given) {
-        const bharat_ipc_msg_header_t header = {
-            .header_version = BHARAT_IPC_HEADER_VERSION_V1, .service_id = service,
-            .interface_version = version, .opcode = BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY,
-            .payload_size = sizeof(request), .capability_transfer = screen.memory_cap};
-        given = bharat_ipc_call_cap_ex(broker, &header, &request,
-                                       BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE,
-                                       &answer_header, &answer, sizeof(answer),
-                                       ANSWER_TICKS) == BHARAT_IPC_STATUS_OK &&
-                answer_header.status == BHARAT_IPC_STATUS_OK && answer.result == 0U;
-        (void)bharat_ipc_endpoint_close(broker);
-    }
+    const bool given = send_to_broker(BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY, &request,
+                                      sizeof(request), screen.memory_cap);
     /* On success init keeps its capability: closing that would end the broker's mapping. */
     if (!given) (void)bh_shared_close(screen.memory_cap);
     bharat_runtime_log(given ? "INIT: SCREEN_GIVEN_TO_BROKER\n" : "INIT: SCREEN_REFUSED\n");

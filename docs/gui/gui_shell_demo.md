@@ -116,6 +116,9 @@ In QEMU the monitor of the target chooses the size, see [ADR-047](../adr/ADR-047
 
 # Any other display, here a watch. The pictures are saved as home.ppm and after-click.ppm
 python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/arm32_edge_gui.yaml --display 240 240
+
+# The same panel with a virtio GPU instead of a display that is memory, see ADR-048
+python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/arm32_edge_gui.yaml --virtio-gpu
 ```
 
 Displays of ADR-035 Tier 1, such as 128 x 64 monochrome, use `core/stacks/ui/lcd/tiny_ui.c` and not LVGL.

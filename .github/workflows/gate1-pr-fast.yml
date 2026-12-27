@@ -179,6 +179,11 @@ jobs:
       - name: Check the Screen, a Key and a Click
         run: python3 tools/test/qemu_gui_smoke.py --input --target ${{ matrix.target_yaml }}
         timeout-minutes: 5
+      - name: Check the Screen of a Virtio GPU
+        run: >-
+          python3 tools/test/qemu_gui_smoke.py --virtio-gpu --target ${{ matrix.target_yaml }}
+          --artifact-dir build/evidence/gui-virtio-gpu
+        timeout-minutes: 5
       - name: Upload QEMU Logs on Failure
         if: failure()
         uses: actions/upload-artifact@v4

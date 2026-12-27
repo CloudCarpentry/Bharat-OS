@@ -89,6 +89,10 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
 On ARM and RISC-V the kernel takes the size from the EDID of the monitor (ADR-047). Change `xres` and `yres` in the target
 file, or try another one with `qemu_gui_smoke.py --display WIDTH HEIGHT`. Never write a size into the kernel.
 
+A virtio GPU is not memory that is a screen (ADR-048). The kernel gives it to `display_broker`, whose driver is
+`core/drivers/display/virtio_gpu/virtio_gpu_queue.c`. Try it on each target with `qemu_gui_smoke.py --virtio-gpu`. Code that
+draws calls `redraw()` in `windows.c`, which remembers what must be sent. Never write to the screen anywhere else.
+
 ## Verification & Smoke Testing Procedure
 
 1. **Check Zero-Bloat Policy**:
@@ -127,4 +131,4 @@ file, or try another one with `qemu_gui_smoke.py --display WIDTH HEIGHT`. Never 
 
    The list is `desktop_shown` in `quality/contracts/boot/headless_boot_contract.yaml`.
 
-   These markers prove that the devices answer, not that the shell reacts. Only `--input` of the smoke test proves that. There is no driver for virtio-gpu: a target with it alone has no screen.
+   These markers prove that the devices answer, not that the shell reacts. Only `--input` of the smoke test proves that. With a virtio GPU alone `INIT: GPU_GIVEN_TO_BROKER` stands there instead of `INIT: SCREEN_GIVEN_TO_BROKER`.

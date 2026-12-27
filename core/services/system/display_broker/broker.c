@@ -1,6 +1,8 @@
 #include "broker.h"
+#include "virtio_gpu_queue.h"
 #include "windows.h"
 
+#include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/display/display_v2.h>
 #include <bharat/uapi/system/memory.h>
 
@@ -26,6 +28,9 @@ typedef struct {
 static struct {
     void *pixels; /* NULL until init provided the screen */
     bharat_display_broker_v2_ProvideDisplayReq_t mode;
+    bh_virtio_gpu_place_t gpu_place; /* registers: NULL until init provided a GPU */
+    bh_virtio_gpu_t gpu;             /* pixels: NULL if the screen is only memory */
+    bool gpu_lost;
     bh_display_handle_t display;
     window_t windows[BH_WINDOWS_MAX];
     uint32_t generation; /* a handle is never used again */
@@ -60,15 +65,29 @@ static void remove_window(uint32_t slot) {
     *window = (window_t){0};
 }
 
+static bool has_memory(const bh_ipc_receive_envelope_v1_t *envelope) {
+    return envelope->authority_cap != 0U &&
+           envelope->authority_object_type == BH_IPC_AUTHORITY_TYPE_MEMORY;
+}
+
+static void start_screen(void *pixels, const bharat_display_broker_v2_ProvideDisplayReq_t *mode) {
+    g_broker.mode = *mode;
+    g_broker.pixels = pixels;
+    g_broker.display = new_handle(DISPLAY_SLOT - 1U, BH_GUI_RESOURCE_DISPLAY);
+    bh_windows_init(pixels, mode->width, mode->height, mode->stride_bytes / BYTES_PER_PIXEL);
+    /* The input service answers only the first program that asks, and until init gets its
+     * answer there is no other */
+    bh_broker_tick();
+}
+
 static uint32_t provide_display(const bh_broker_request_t *request,
                                 const bh_ipc_receive_envelope_v1_t *envelope,
                                 bh_broker_answer_t *answer) {
     const bharat_display_broker_v2_ProvideDisplayReq_t *mode = &request->provide;
     /* init sends it before it starts any program that could ask for a window */
-    if (g_broker.pixels != NULL) return BH_DISPLAY_RESULT_PERMISSION_DENIED;
-    if (envelope->authority_cap == 0U ||
-        envelope->authority_object_type != BH_IPC_AUTHORITY_TYPE_MEMORY)
-        return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    if (g_broker.pixels != NULL || g_broker.gpu_place.registers != NULL)
+        return BH_DISPLAY_RESULT_PERMISSION_DENIED;
+    if (!has_memory(envelope)) return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
     if (mode->pixel_format != BH_DISPLAY_FORMAT_XRGB8888 &&
         mode->pixel_format != BH_DISPLAY_FORMAT_ARGB8888)
         return BH_DISPLAY_RESULT_FORMAT_UNSUPPORTED;
@@ -82,14 +101,70 @@ static uint32_t provide_display(const bh_broker_request_t *request,
     if (!bh_broker_map_screen(envelope->authority_cap, mode->length, &pixels))
         return BH_DISPLAY_RESULT_NO_RESOURCES;
     answer->kept_authority = true;
-    g_broker.mode = *mode;
-    g_broker.pixels = pixels;
-    g_broker.display = new_handle(DISPLAY_SLOT - 1U, BH_GUI_RESOURCE_DISPLAY);
-    bh_windows_init(pixels, mode->width, mode->height, mode->stride_bytes / BYTES_PER_PIXEL);
-    /* The input service answers only the first program that asks, and until init gets its
-     * answer there is no other */
-    bh_broker_tick();
+    start_screen(pixels, mode);
     return BH_DISPLAY_RESULT_OK;
+}
+
+static uint32_t provide_gpu(const bh_broker_request_t *request,
+                            const bh_ipc_receive_envelope_v1_t *envelope,
+                            bh_broker_answer_t *answer) {
+    const bharat_display_broker_v2_ProvideGpuReq_t *gpu = &request->gpu;
+    if (g_broker.pixels != NULL || g_broker.gpu_place.registers != NULL)
+        return BH_DISPLAY_RESULT_PERMISSION_DENIED;
+    if (!has_memory(envelope)) return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    if (gpu->registers_length == 0U || gpu->dma_length <= BH_VIRTIO_GPU_QUEUE_BYTES ||
+        gpu->dma_length > BH_BOOT_GPU_MEMORY_MAX) return BH_DISPLAY_RESULT_DESCRIPTOR_INVALID;
+    void *registers = NULL;
+    if (!bh_broker_map_gpu_registers(envelope->authority_cap, gpu->registers_length, &registers))
+        return BH_DISPLAY_RESULT_NO_RESOURCES;
+    answer->kept_authority = true;
+    g_broker.gpu_place = (bh_virtio_gpu_place_t){
+        .registers = registers, .registers_length = gpu->registers_length,
+        .common_offset = gpu->common_offset, .notify_offset = gpu->notify_offset,
+        .notify_multiplier = gpu->notify_multiplier, .dma_address = gpu->dma_address,
+        .dma_length = gpu->dma_length};
+    return BH_DISPLAY_RESULT_OK;
+}
+
+static uint32_t provide_gpu_memory(const bh_broker_request_t *request,
+                                   const bh_ipc_receive_envelope_v1_t *envelope,
+                                   bh_broker_answer_t *answer) {
+    bh_virtio_gpu_place_t *place = &g_broker.gpu_place;
+    if (place->registers == NULL || place->dma != NULL) return BH_DISPLAY_RESULT_PERMISSION_DENIED;
+    if (!has_memory(envelope) || request->gpu_memory.reserved_0 != 0U ||
+        request->gpu_memory.reserved_1 != 0U) return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
+    if (!bh_broker_map_screen(envelope->authority_cap, place->dma_length, &place->dma))
+        return BH_DISPLAY_RESULT_NO_RESOURCES;
+    /* Also if the GPU does not start: it knows the address of the memory from now on */
+    answer->kept_authority = true;
+    if (!bh_virtio_gpu_open(&g_broker.gpu, place, bh_broker_now_ns)) {
+        g_broker.gpu.pixels = NULL;
+        bh_broker_log("DISPLAY_BROKER: GPU_NOT_USABLE\n");
+        return BH_DISPLAY_RESULT_NO_RESOURCES;
+    }
+    bh_broker_log("DISPLAY_BROKER: GPU_READY\n");
+    const bharat_display_broker_v2_ProvideDisplayReq_t mode = {
+        .width = g_broker.gpu.width, .height = g_broker.gpu.height,
+        .stride_bytes = g_broker.gpu.width * BYTES_PER_PIXEL,
+        .pixel_format = BH_DISPLAY_FORMAT_XRGB8888};
+    start_screen(g_broker.gpu.pixels, &mode);
+    return BH_DISPLAY_RESULT_OK;
+}
+
+bool bh_broker_show(void) {
+    bh_virtio_gpu_t *gpu = &g_broker.gpu;
+    if (gpu->pixels == NULL || g_broker.gpu_lost) return false;
+    if (!bh_virtio_gpu_is_ready(gpu)) {
+        if (!gpu->broken) return true;
+        g_broker.gpu_lost = true;
+        bh_broker_log("DISPLAY_BROKER: GPU_LOST\n");
+        return false;
+    }
+    bh_rect_t part;
+    if (bh_windows_take_changed(&part))
+        bh_virtio_gpu_show(gpu, (uint32_t)part.left, (uint32_t)part.top,
+                           (uint32_t)(part.right - part.left), (uint32_t)(part.bottom - part.top));
+    return false;
 }
 
 static uint32_t query_mode(const bh_broker_request_t *request, bh_broker_answer_t *answer) {
@@ -337,6 +412,8 @@ static bool sizes_of(uint32_t opcode, uint32_t *request, uint32_t *response) {
     case BH_DISPLAY_BROKER_V2_OP_CONTROL_WINDOW: SIZES(ControlWindow);
     case BH_DISPLAY_BROKER_V2_OP_SET_DESKTOP_FRONT: SIZES(SetDesktopFront);
     case BH_DISPLAY_BROKER_V2_OP_SET_THEME: SIZES(SetTheme);
+    case BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU: SIZES(ProvideGpu);
+    case BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU_MEMORY: SIZES(ProvideGpuMemory);
     default: return false;
     }
 #undef SIZES
@@ -375,6 +452,10 @@ void bh_broker_serve(const bharat_ipc_msg_header_t *header, const bh_broker_requ
     case BH_DISPLAY_BROKER_V2_OP_QUERY_DISPLAY_MODE: result = query_mode(request, answer); break;
     case BH_DISPLAY_BROKER_V2_OP_PROVIDE_DISPLAY:
         result = provide_display(request, envelope, answer);
+        break;
+    case BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU: result = provide_gpu(request, envelope, answer); break;
+    case BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU_MEMORY:
+        result = provide_gpu_memory(request, envelope, answer);
         break;
     case BH_DISPLAY_BROKER_V2_OP_CREATE_WINDOW:
         result = create_window(request, client, envelope, answer);

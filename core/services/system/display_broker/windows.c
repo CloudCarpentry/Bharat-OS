@@ -79,6 +79,7 @@ static struct {
 
     /* The parts of the desktop that are above all windows */
     int32_t panel_height;
+    bh_rect_t changed; /* since bh_windows_take_changed() */
     bh_rect_t menu;
     bool super_alone; /* no other key since Super went down */
     uint32_t theme;
@@ -231,6 +232,20 @@ static void redraw(bh_rect_t part) {
         volatile uint32_t *to = g.screen + (uint64_t)(uint32_t)y * g.step;
         for (int32_t x = clip.left; x < clip.right; ++x) to[x] = line[x];
     }
+    if (clip.left >= clip.right || clip.top >= clip.bottom) return;
+    if (g.changed.left >= g.changed.right) {
+        g.changed = clip;
+        return;
+    }
+    g.changed = (bh_rect_t){bh_min(g.changed.left, clip.left), bh_min(g.changed.top, clip.top),
+                            bh_max(g.changed.right, clip.right),
+                            bh_max(g.changed.bottom, clip.bottom)};
+}
+
+bool bh_windows_take_changed(bh_rect_t *out) {
+    *out = g.changed;
+    g.changed = (bh_rect_t){0};
+    return out->left < out->right;
 }
 
 static void redraw_window(int32_t slot) {

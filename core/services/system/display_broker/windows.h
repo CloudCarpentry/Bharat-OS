@@ -36,6 +36,8 @@ void bh_windows_remove(uint32_t slot);
 /* The pixels in this part of the content have changed. The first call shows the window. */
 void bh_windows_update(uint32_t slot, const bh_rect_t *part);
 bool bh_windows_is_visible(uint32_t slot);
+/* The part of the screen that has changed since the last call. False if there is none. */
+bool bh_windows_take_changed(bh_rect_t *out);
 /* Where the content is on the screen */
 bh_rect_t bh_windows_place(uint32_t slot);
 const char *bh_windows_title(uint32_t slot);

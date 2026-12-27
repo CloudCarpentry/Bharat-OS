@@ -6,6 +6,7 @@ see_also:
   - ADR-035-tiered-display-and-kernel-zero-bloat-policy.md
   - ADR-041-user-space-screen-ownership.md
   - ADR-045-taskbar-programs-and-gui-levels.md
+  - ADR-048-user-space-virtio-gpu-driver.md
 ---
 
 # Context
@@ -52,7 +53,7 @@ display code, so the panels `arm32_edge_gui` and `riscv32_edge_gui` started with
 - x86_64 gets its size from the boot loader, not from the EDID.
 - The size is chosen once, at the start. A monitor that is connected later is not noticed.
 - The detailed timing of an EDID ends at 4095 x 4095.
-- There is no driver for virtio-gpu yet, and no display controller of a real board.
+- There is no driver for the display controller of a real board. ADR-048 adds the virtio GPU.
 - Displays of ADR-035 Tier 1, such as 128 x 64 monochrome, still work only in the simulator.
 - `arm64_infotainment_gui` shows the shell in the layout for cars. It has no speed, navigation or other vehicle data.
 
