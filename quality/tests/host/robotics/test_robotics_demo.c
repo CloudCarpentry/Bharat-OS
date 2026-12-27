@@ -38,6 +38,14 @@ static void test_stale_stream_and_actuator_replay_fail_closed(void)
     assert(bh_actuator_mgr_write(&demo.actuator_manager, demo.motors[0], &replay) ==
            BH_ERR_STALE_CAPABILITY);
     assert(demo.platform.motors.motors[0].output > 0.0f);
+
+    /* Not a number is not a power */
+    bh_actuator_command_t nonsense = replay;
+    nonsense.request_id = UINT64_MAX;
+    nonsense.value = __builtin_nanf("");
+    assert(bh_actuator_mgr_write(&demo.actuator_manager, demo.motors[1], &nonsense) == BH_ERR_ACCESS_DENIED);
+    assert(demo.platform.motors.motors[1].output == 0.0f);
+
     bh_actuator_mgr_enter_safe_state(&demo.actuator_manager);
     assert(demo.platform.motors.motors[0].output == 0.0f);
     assert(demo.platform.motors.motors[0].armed == 0u);

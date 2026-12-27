@@ -95,7 +95,7 @@ This document provides a deep implementation-status and gap-analysis review of t
 5. **Static Memory Pools (Core):** PMM/Slab needs strict, pre-allocated static pool paths with no fallback to heap for RTOS/Drone.
 6. **Safety Bus Drivers (Core/Arch):** Deterministic initialization and real polling/interrupt drivers for CAN/SPI/I2C.
 7. **Strict Preemption / Critical Sections (Core):** The scheduler needs hard boundaries for deterministic RT execution.
-8. **Watchdog Hardware Linkage (Arch/Personality):** The automotive software watchdog logic must map to a real hardware watchdog (e.g., `rtos_watchdog_pet()`).
+8. **Watchdog Hardware Linkage (Arch/Personality):** The kernel has a watchdog interface with one device (`docs/architecture/kernel/watchdog-and-supervision.md`), which `rt-supervisor` uses. The automotive profile does not use it yet.
 9. **Power Management / Suspend (Core):** Tick suppression and idle autosuspend are missing for Mobile/Edge.
 10. **Secure OTA Updates (Core/Services):** Measured boot has stubs, but rollback/update orchestration is entirely missing.
 

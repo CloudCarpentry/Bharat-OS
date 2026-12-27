@@ -10,6 +10,8 @@ VM_MANAGER_PROFILES = ("desktop", "mobile", "automotive_infotainment")
 
 DESKTOP_SERVICES = ("display_broker", "input_service", "gui_showcase")
 WINDOW_PROGRAMS = ("notes", "uptime", "pictures", "monitor", "terminal")
+# Only where a pack asks for them. rt-supervisor connects them.
+MACHINE_PROGRAMS = ("sensor_hub", "actuator_manager", "machine_controller", "conveyor_simulator")
 # How much GUI a device gets, and the programs that its image has for it. A target can choose
 # with the field gui_level.
 #   none     servers, sensors, controllers: nothing that draws

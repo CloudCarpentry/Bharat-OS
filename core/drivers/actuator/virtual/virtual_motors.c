@@ -35,7 +35,7 @@ bh_status_t bh_virtual_motor_write(bh_virtual_motor_bank_t *bank,
         motor->armed = 1u;
     }
     if (motor->armed == 0u || (command->flags & BH_ACTUATOR_COMMAND_NORMALIZED) == 0u ||
-        command->value < 0.0f || command->value > 1.0f) {
+        !(command->value >= 0.0f && command->value <= 1.0f)) { /* also not a number */
         motor->output = 0.0f;
         return BH_ERR_ACCESS_DENIED;
     }

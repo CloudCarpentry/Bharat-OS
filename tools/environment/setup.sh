@@ -93,6 +93,14 @@ if [[ "$manager" == brew ]]; then
     echo "Add to your shell profile: export PATH=\"$(brew --prefix llvm)/bin:\$PATH\""
 fi
 
+# The board of the ARM32 MPU targets is missing in the QEMU of older releases.
+chosen=" ${profiles[*]-qemu} " # without --profile, qemu is one of the default profiles
+if [[ "$manager" == apt && "$chosen" == *" qemu "* ]]; then
+    dry=(); ((dry_run)) && dry=(--dry-run)
+    # doctor.py reports it below if this fails; everything else works without it
+    "$here/build_qemu_arm.sh" ${dry[@]+"${dry[@]}"} || echo "[BLOCKED] The ARM32 MPU targets cannot run." >&2
+fi
+
 if ((with_renode)); then
     if [[ "$manager" == brew ]]; then
         run brew install renode/tap/renode

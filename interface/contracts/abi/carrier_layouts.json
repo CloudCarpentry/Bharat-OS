@@ -1199,6 +1199,42 @@
       }
     ]
   },
+  "bh_watchdog_info_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "kind",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reset_reason",
+        "type": "uint32_t"
+      },
+      {
+        "name": "min_timeout_ms",
+        "type": "uint32_t"
+      },
+      {
+        "name": "max_timeout_ms",
+        "type": "uint32_t"
+      },
+      {
+        "name": "timeout_ms",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bharat_cpu_features_v1_t": {
     "fields": [
       {

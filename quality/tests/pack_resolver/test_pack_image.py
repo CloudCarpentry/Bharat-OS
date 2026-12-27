@@ -59,7 +59,7 @@ def test_targets_without_a_pack_do_not_have_one():
 
 @pytest.mark.parametrize("change, message", [
     (lambda raw: raw.update(pack="industrial/nothing"), "there is no pack industrial/nothing"),
-    (lambda raw: raw.update(pack="industrial/automation"), "watchdog: is not written yet"),
+    (lambda raw: raw.update(pack="industrial/automation"), "guaranteed_execution_time: is not written yet"),
     (lambda raw: raw.update(board="virt"), "the pack is for arm64, qemu-virt-arm64, MMU_LITE, static"),
     (lambda raw: raw["userspace"].update(runtime_model="full"), "MMU_LITE, full"),
     (lambda raw: raw.update(execution_profile="gp"), "execution_profile is gp, the pack says RT"),
@@ -162,19 +162,22 @@ def test_a_map_that_proves_nothing(text, message):
         image.linked_sources(text, image.SourceFinder(COMMANDS, REPO_ROOT))
 
 
-def part(included, *sources, shares_files=False):
-    return {"included": included, "sources": list(sources), "shares_files": shares_files}
+def part(included, *sources, shares_files=False, in_program=False):
+    return {"included": included, "sources": list(sources), "shares_files": shares_files,
+            "in_program": in_program}
 
 
 def test_parts_in_the_kernel():
     sources = {"core/net/virtio/net.c", "core/serial/uart.c", "core/network.c"}
     parts = {"net": part(False, "core/net"), "uart": part(True, "core/serial"),
              "gone": part(True, "core/gone"), "can": part(False, "core/can"),
-             "network": part(False, "core/netw"), "paging": part(False, "core/serial", shares_files=True)}
+             "network": part(False, "core/netw"), "paging": part(False, "core/serial", shares_files=True),
+             "restarts": part(True, "core/lib/restarts", in_program=True),
+             "limits": part(False, "core/lib/limits", in_program=True)}
     assert image.compare_parts(parts, sources) == (
         ["gone: belongs to the image, but none of its files is in the kernel",
          "net: must not be in the image, but the kernel has core/net/virtio/net.c"],
-        ["can", "network"], ["paging"])
+        ["can", "network"], ["limits", "paging"])
 
 
 def elf(bits, sections, segments=()):

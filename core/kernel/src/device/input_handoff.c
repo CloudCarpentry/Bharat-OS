@@ -1,9 +1,7 @@
 #include "device/input_handoff.h"
-#include "device/device_mmio.h"
 #include "device/pci.h"
 #include "device/virtio_pci_regions.h"
 #include "hal/hal.h"
-#include "hal/hal_discovery.h"
 #include "kernel.h"
 #include "mm.h"
 #include "mm/memory_object.h"
@@ -34,19 +32,6 @@ static spinlock_t g_lock;
 static uint32_t g_given; /* under g_lock */
 static bool g_gpu_given;  /* under g_lock */
 
-static bool config_space_is_mapped(void) {
-    const system_discovery_t *discovery = hal_get_system_discovery();
-    if (discovery == NULL) return false;
-    for (uint32_t i = 0; i < discovery->pci_host_count; ++i) {
-        const pci_host_desc_t *host = &discovery->pci_hosts[i];
-        const uint64_t length = ((uint64_t)host->bus_end - host->bus_start + 1U) << 20;
-        void *unused;
-        if (host->ecam_base > UINTPTR_MAX - length ||
-            bh_device_mmio_map(host->ecam_base, (size_t)length, 0U, &unused) != 0) return false;
-    }
-    return true;
-}
-
 static bool prepare(pci_device_t *device, virtio_device_t *out) {
     if (!bh_virtio_pci_find_regions(device, &out->regions) || pci_assign_bars(device) != 0 ||
         !pci_bar_address(device, out->regions.bar, &out->registers)) return false;
@@ -73,7 +58,7 @@ bool bh_input_devices_find(bool has_screen) {
     if (searched) return g_gpu.length != 0U;
     searched = true;
     spin_lock_init(&g_lock);
-    if (!config_space_is_mapped() || pci_enumerate() < 0) return false;
+    if (!pci_map_config_space() || pci_enumerate() < 0) return false;
     for (pci_device_t *device = pci_get_device_list(); device != NULL; device = device->next) {
         if (!has_screen && device->vendor_id == VIRTIO_VENDOR && device->device_id == VIRTIO_GPU_DEVICE)
             find_gpu(device);

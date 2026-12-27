@@ -16,6 +16,36 @@ services:
     dependencies: []
     supported_runtime_models: [STATIC]
 
+  # A machine with a sensor and a drive. rt-supervisor starts and connects these four, and
+  # the last one plays the machine.
+  sensor_hub:
+    executable: sensor_hub
+    module_id: sensor_hub
+    boot_class: CORE
+    dependencies: []
+    supported_runtime_models: [STATIC]
+
+  actuator_manager:
+    executable: actuator_manager
+    module_id: actuator_manager
+    boot_class: CORE
+    dependencies: []
+    supported_runtime_models: [STATIC]
+
+  machine_controller:
+    executable: machine_controller
+    module_id: machine_controller
+    boot_class: CORE
+    dependencies: [sensor_hub, actuator_manager]
+    supported_runtime_models: [STATIC]
+
+  conveyor_simulator:
+    executable: conveyor_simulator
+    module_id: conveyor_simulator
+    boot_class: CORE
+    dependencies: [machine_controller]
+    supported_runtime_models: [STATIC]
+
   namesvc:
     executable: namesvc
     module_id: namesvc

@@ -19,19 +19,19 @@ boards:
   qemu-virt-x86_64:
     architectures: [x86_64]
     simulated: true
-    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input]
+    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input, watchdog]
   qemu-virt-arm64:
     architectures: [arm64]
     simulated: true
-    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input, gpio]
+    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input, gpio, watchdog]
   virt: # RISC-V
     architectures: [riscv32, riscv64]
     simulated: true
-    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input]
+    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input, watchdog]
   qemu-virt-riscv32:
     architectures: [riscv32]
     simulated: true
-    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input]
+    hardware: [serial, timer, interrupt_controller, network, block_storage, display, input, watchdog]
   qemu-virt-arm32:
     architectures: [arm32]
     simulated: true
@@ -164,19 +164,47 @@ kernel_facilities:
     sources: [core/kernel/src/sched/sched_fault_check.c]
     requires: [several_cpus]
     proof: ["SMP_STOP: RECOVERED"]
+  watchdog:
+    summary: A device restarts the machine when the system stops responding, even if the kernel hangs
+    switch: BHARAT_ENABLE_WATCHDOG
+    sources: [core/kernel/src/device/watchdog.c]
+    requires: [watchdog_6300esb]
+    proof: ["RT_WATCHDOG: RESTARTED_THE_MACHINE"]
+  virtual_watchdog:
+    summary: A kernel timer in place of a watchdog device. It does not help if the kernel hangs
+    switch: BHARAT_ENABLE_SW_WATCHDOG
+    sources: [core/kernel/src/device/virtual_watchdog.c]
+    requires: [watchdog]
+    proof: ["[WATCHDOG] Nobody kicked the virtual watchdog. Restarting."]
+  service_supervision:
+    summary: Finds programs that ended or went silent, restarts them a limited number of times, and enters a safe state for a critical one
+    switch: BHARAT_ENABLE_SERVICE_SUPERVISION
+    sources: [core/lib/supervision, core/services/core/rt-supervisor/rt_services.c]
+    in_program: true
+    proof: ["RT_SUPERVISION: WORKS"]
+  watchdog_stall_test:
+    summary: Hangs the kernel on purpose, for test images only
+    switch: BHARAT_WATCHDOG_STALL_TEST
+    sources: [core/kernel/src/device/watchdog.c]
+    shares_files: true
+    requires: [watchdog]
+    proof: ["[WATCHDOG] TEST: the kernel hangs now."]
 
   # Not written yet
   guaranteed_execution_time:
     summary: A program gets its execution time in every period and cannot take more
-    exists: false
-  watchdog:
-    summary: Restarts the machine when the system stops responding
     exists: false
   trusted_boot:
     summary: Only signed images start
     exists: false
 
 drivers:
+  watchdog_6300esb:
+    summary: Watchdog device Intel 6300ESB
+    switch: BHARAT_ENABLE_HW_WATCHDOG
+    sources: [core/drivers/watchdog]
+    hardware: [watchdog]
+    proof: ["RT_WATCHDOG: RESTARTED_THE_MACHINE"]
   serial_pl011:
     summary: Arm PL011 serial port, the console
     switch: BHARAT_ENABLE_DRIVER_SERIAL_PL011
@@ -327,9 +355,31 @@ services:
   sensor_hub:
     summary: Collects sensor values and checks them
     sources: [core/services/sensor_hub]
+    requires: [service_supervision]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["CONVEYOR: SENSOR_HUB_ENDS, drive off after"]
   actuator_manager:
     summary: Checks commands to motors and valves, and puts them into a safe state
     sources: [core/services/device/actuator_mgr]
+    requires: [service_supervision]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["CONVEYOR: ACTUATOR_MANAGER_ENDS, drive off after"]
+  machine_controller:
+    summary: Reads sensors and drives the machine
+    sources: [experience/apps/machine_controller]
+    requires: [sensor_hub, actuator_manager]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["CONVEYOR: RUNNING"]
+  conveyor_simulator:
+    summary: Plays a conveyor belt with a speed sensor and a drive, for simulation only
+    sources: [experience/apps/conveyor_simulator]
+    requires: [machine_controller]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["CONVEYOR: SAFE"]
   time_sync:
     summary: Keeps the clock in step with others
     sources: [core/services/time_sync]
@@ -369,10 +419,6 @@ protocols:
     exists: false
 
 applications:
-  machine_controller:
-    summary: Reads sensors and drives the machine
-    exists: false
-    requires: [sensor_hub, actuator_manager]
   vehicle_gateway:
     summary: Passes chosen messages between CAN buses and the network
     exists: false

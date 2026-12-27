@@ -34,6 +34,15 @@ Four more targets stop one of the four CPUs on purpose: `x86_64_desktop_smp_faul
 `riscv64_desktop_smp_fault_headless`, `arm64_rtos_mmu_lite_smp_fault_headless` and
 `riscv32_rtos_mpu_smp_fault_headless`. See `docs/architecture/kernel/cpu-failure-handling.md`.
 
+Three targets show the watchdog: `arm64_rtos_mmu_lite_watchdog_headless` and
+`riscv32_rtos_mpu_watchdog_headless` hang on purpose and are restarted by a watchdog device,
+and `x86_64_rtos_mmu_lite_watchdog_headless` shows the virtual one. See
+`docs/architecture/kernel/watchdog-and-supervision.md`.
+
+`arm64_rtos_mmu_lite_conveyor_headless` runs a simulated conveyor belt and breaks its sensor and its
+programs one after the other. `arm64_industrial_conveyor_headless` does it with the image of a
+pack. See `docs/architecture/services/sensor-to-actuator.md`.
+
 ## Usage
 
 The centralized runner is `tools/build.py` (which powers the wrappers `./build.sh` and `.\build.ps1`).

@@ -61,7 +61,8 @@ typedef enum {
     BH_ACT_FAULT_HEARTBEAT_TIMEOUT = 4,
     BH_ACT_FAULT_FEEDBACK_MISMATCH = 5,
     BH_ACT_FAULT_CLIENT_EXIT       = 6,
-    BH_ACT_FAULT_HW_ERROR          = 7
+    BH_ACT_FAULT_HW_ERROR          = 7,
+    BH_ACT_FAULT_REQUESTED         = 8  /* somebody who may do so asked for the safe state */
 } bh_act_fault_t;
 
 typedef struct {
@@ -74,6 +75,9 @@ typedef struct {
     float max_output;
     float safe_output;
     float max_rate_per_sec;      /* 0 disables slew-rate limiting */
+    /* The time that counts for the rate limit is at most this, so that a long pause does not
+     * allow a jump. 0 = no limit. */
+    uint64_t max_rate_interval_ns;
     float feedback_tolerance;    /* >= 0; used when check_feedback is true */
     uint64_t heartbeat_timeout_ns; /* 0 disables heartbeat watchdog */
     bool exclusive_ownership;
@@ -91,11 +95,13 @@ typedef struct {
     uint32_t owner_id;           /* 0 = unowned */
     uint64_t last_heartbeat_ns;
     uint64_t last_cmd_ns;
-    bool has_last_cmd;
+    bool has_last_cmd;           /* last_cmd_ns is valid: the rate limit counts from there */
     float last_output;
     float last_feedback;
     bool has_feedback;
-    bool in_safe_state;
+    bool in_safe_state;          /* the device has accepted the safe output */
+    bool safe_pending;           /* the device refused the safe output; tick() tries again */
+    bool fault_latched;          /* a fault led to the safe state: no command until clear_fault() */
     bh_act_fault_t last_fault;
     uint32_t fault_count;
 } bh_act_slot_t;
@@ -129,6 +135,11 @@ bh_act_status_t bh_act_policy_heartbeat(bh_act_policy_mgr_t *mgr,
                                         uint32_t actuator_id,
                                         uint64_t now_ns);
 
+/* The output next to the wanted one that the rate limit allows now, for bh_act_policy_command().
+ * An output that is never allowed comes back as it is, so that the command is refused. */
+float bh_act_policy_ramp(const bh_act_policy_mgr_t *mgr, uint32_t actuator_id, float wanted,
+                         uint64_t now_ns);
+
 bh_act_status_t bh_act_policy_command(bh_act_policy_mgr_t *mgr,
                                       const bh_act_caller_t *caller,
                                       uint32_t actuator_id,
@@ -136,6 +147,7 @@ bh_act_status_t bh_act_policy_command(bh_act_policy_mgr_t *mgr,
                                       uint64_t now_ns,
                                       uint64_t expires_at_ns);
 
+/* BH_ACT_ERR_FAULT if the device refused the safe output: then it is not safe yet. */
 bh_act_status_t bh_act_policy_enter_safe_state(bh_act_policy_mgr_t *mgr,
                                                const bh_act_caller_t *caller,
                                                uint32_t actuator_id,
@@ -146,11 +158,13 @@ bh_act_status_t bh_act_policy_report_feedback(bh_act_policy_mgr_t *mgr,
                                               uint32_t actuator_id,
                                               float measured_output);
 
+/* Commands work again after this. Fails while the device has not accepted the safe output. */
 bh_act_status_t bh_act_policy_clear_fault(bh_act_policy_mgr_t *mgr,
                                           const bh_act_caller_t *caller,
                                           uint32_t actuator_id);
 
-/* Monotonic watchdog tick: transitions actuators with expired heartbeats to safe state.
+/* Monotonic watchdog tick: transitions actuators with expired heartbeats to safe state, and
+ * repeats the safe output for devices that refused it.
  * Returns number of actuators forced into safe state. */
 uint32_t bh_act_policy_tick(bh_act_policy_mgr_t *mgr, uint64_t now_ns);
 

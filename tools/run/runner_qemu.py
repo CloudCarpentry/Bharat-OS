@@ -11,6 +11,7 @@ from pathlib import Path
 from shutil import which
 
 from tools.pack_resolver import image
+from tools.run.emulator import find_emulator
 
 # Printed by smp_print_masks() in core/boot/discovery/smp_boot.c.
 ONLINE_MASK_RE = re.compile(r"SMP_ONLINE_MASK:\s*([0-9A-Fa-f]{16})")
@@ -44,9 +45,11 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
     else:
         qemu_cmd += arch
 
-    cmd = [qemu_cmd]
-
     machine = run_config.get("machine", "")
+    emulator = find_emulator(qemu_cmd, machine) if machine else None
+    # The name alone finds the first one on PATH, which keeps the command short
+    cmd = [qemu_cmd if emulator is None or emulator == which(qemu_cmd) else emulator]
+
     if machine:
         cmd.extend(['-machine', machine])
 
@@ -124,6 +127,8 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
         cmd.extend(["-serial", "stdio"])
 
     # Reboot Policy
+    # With "expect" the guest restarts, and the boot contract of the target has to name a
+    # line that only a later start prints.
     reboot_policy = run_config.get("reboot_policy", "stop")
     if reboot_policy == "stop":
         cmd.append("-no-reboot")
@@ -217,10 +222,6 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
     # named boot contract or one that omits the marker from its own list.
     if "BOOT_FAIL:" not in forbidden_markers:
         forbidden_markers.append("BOOT_FAIL:")
-
-    reboot_policy = run_config.get("reboot_policy", "stop")
-    if reboot_policy == "expect":
-        required_markers.append("BOOT: Generation 2")
 
     observed_required = set()
     contract_satisfied = False

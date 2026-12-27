@@ -8,12 +8,14 @@
 static uint32_t g_deliveries = 0u;
 static uint32_t g_last_sub = 0u;
 static float g_last_val = 0.0f;
+static bool g_last_valid = false;
 
 static void on_reading(uint32_t sub_id, const bh_sensor_reading_t *r, void *ctx) {
     (void)ctx;
     g_deliveries++;
     g_last_sub = sub_id;
     g_last_val = r->value;
+    g_last_valid = r->valid;
 }
 
 int main(void) {
@@ -92,7 +94,7 @@ int main(void) {
     bh_sensor_reading_t tmp;
     assert(bh_sensor_hub_pop_buffered(&hub, &tmp)); /* pop sample #1 (25.0 C) */
     for (uint32_t i = 0u; i < BH_SENSOR_HUB_RING_CAPACITY + 5u; i++) {
-        assert(bh_sensor_hub_publish(&hub, &admin, 10u, (float)(300u + i), 1000ULL + i, 2000ULL + i, NULL) == BH_SENSOR_OK);
+        assert(bh_sensor_hub_publish(&hub, &admin, 10u, (float)(300u + i), 1001ULL + i, 2000ULL + i, NULL) == BH_SENSOR_OK);
     }
     assert(hub.ring_count == BH_SENSOR_HUB_RING_CAPACITY);
     assert(hub.dropped_samples == 5u);
@@ -102,6 +104,37 @@ int main(void) {
     /* Descriptor preserves unit, backend, and fault counter */
     const bh_sensor_descriptor_t *desc = bh_sensor_hub_get_descriptor(&hub, 10u);
     assert(desc != NULL && desc->backend == BH_SENSOR_BACKEND_MODBUS && desc->fault_count >= 7u);
+
+    /* 10. A sample that is not newer than the last one is refused */
+    const uint64_t ms = 1000000ULL;
+    assert(bh_sensor_hub_publish(&hub, &admin, 10u, 350.0f, 20u * ms, 21u * ms, &out) == BH_SENSOR_OK);
+    assert(bh_sensor_hub_publish(&hub, &admin, 10u, 350.0f, 20u * ms, 22u * ms, &out) == BH_SENSOR_ERR_REPLAYED);
+    assert(bh_sensor_hub_publish(&hub, &admin, 10u, 350.0f, 19u * ms, 22u * ms, &out) == BH_SENSOR_ERR_REPLAYED);
+    assert(!out.valid && out.fault == BH_SENSOR_FAULT_REPLAYED);
+
+    /* 11. The right to publish is only for the publisher of this sensor */
+    const bh_sensor_caller_t other = { .caller_id = 3u, .rights = BH_SENSOR_RIGHT_PUBLISH };
+    assert(bh_sensor_hub_publish(&hub, &other, 10u, 350.0f, 30u * ms, 30u * ms, &out) == BH_SENSOR_ERR_DENIED);
+    assert(bh_sensor_hub_set_publisher(&hub, &other, 10u, 3u) == BH_SENSOR_ERR_DENIED);
+    assert(bh_sensor_hub_set_publisher(&hub, &admin, 10u, 3u) == BH_SENSOR_OK);
+    assert(bh_sensor_hub_publish(&hub, &other, 10u, 350.0f, 30u * ms, 30u * ms, &out) == BH_SENSOR_OK);
+    assert(bh_sensor_hub_publish(&hub, &admin, 10u, 350.0f, 31u * ms, 31u * ms, &out) == BH_SENSOR_ERR_DENIED);
+
+    /* 12. A sensor that stops is noticed once, and samples that are refused do not count */
+    assert(bh_sensor_hub_subscribe(&hub, &reader, 10u, on_reading, NULL) == BH_SENSOR_OK);
+    g_deliveries = 0u;
+    assert(bh_sensor_hub_check_silence(&hub, 130u * ms) == 0u);
+    assert(bh_sensor_hub_publish(&hub, &other, 10u, NAN, 130u * ms, 130u * ms, &out) == BH_SENSOR_ERR_IMPLAUSIBLE);
+    assert(bh_sensor_hub_check_silence(&hub, 131u * ms) == 1u);
+    assert(g_deliveries == 1u && !g_last_valid && desc->last_fault == BH_SENSOR_FAULT_SILENT);
+    assert(bh_sensor_hub_check_silence(&hub, 300u * ms) == 0u && g_deliveries == 1u);
+    assert(bh_sensor_hub_publish(&hub, &other, 10u, 350.0f, 301u * ms, 301u * ms, &out) == BH_SENSOR_OK);
+    assert(g_last_valid && bh_sensor_hub_check_silence(&hub, 402u * ms) == 1u);
+
+    /* 13. So is one that never sent */
+    assert(bh_sensor_hub_register(&hub, &admin, 12u, "never", BH_SENSOR_BACKEND_VIRTUAL, BH_SENSOR_UNIT_NONE, &temp_cfg) == BH_SENSOR_OK);
+    assert(bh_sensor_hub_check_silence(&hub, 500u * ms) == 0u);
+    assert(bh_sensor_hub_check_silence(&hub, 601u * ms) == 1u);
 
     printf("PASS: test_sensor_hub_universal\n");
     return 0;

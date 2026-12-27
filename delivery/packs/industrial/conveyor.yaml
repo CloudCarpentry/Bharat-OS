@@ -1,0 +1,47 @@
+# A conveyor belt from its speed sensor to its drive. When the sensor or one of the programs
+# fails, the drive goes off, and only a release by a person starts the belt again. The belt is
+# simulated, so this shows the programs and not a machine.
+schema_version: 1
+product:
+  name: Conveyor belt, simulated
+  pack: industrial/conveyor
+target:
+  architecture: arm64
+  board: qemu-virt-arm64
+  cpus: 1
+profiles:
+  memory: MMU_LITE
+  runtime: static
+  execution: RT
+  personality: NATIVE
+  display: none
+kernel_facilities:
+  required: [capability_checks, memory_protection, privilege_checks, program_restart, program_limits, monotonic_time, watchdog, service_supervision]
+  excluded: [linux_layer, android_layer, windows_layer, screen_output, kernel_benchmarks, cpu_stop_test, watchdog_stall_test, virtual_watchdog, iommu]
+drivers:
+  required: [serial_pl011, watchdog_6300esb]
+  excluded: [virtio_net, virtio_input, can_core, can_loopback, virt_can, i2c_core, spi_core, gpio_core, nvme]
+services:
+  required: [rt_task, sensor_hub, actuator_manager, machine_controller, conveyor_simulator]
+  excluded: [rt_libc]
+grants:
+  rt_task: [endpoint, process]
+  sensor_hub: [endpoint, process]
+  actuator_manager: [endpoint, process]
+  machine_controller: [endpoint, process]
+  conveyor_simulator: [endpoint, process]
+resource_policy:
+  max_processes: 12
+  max_threads: 16
+  max_ipc_endpoints: 32
+  ram_kib: 65536
+  kernel_file_kib: 512
+  kernel_ram_kib: 2048
+validation:
+  require: [boot, services_running, isolation, restart, excluded_parts_absent, size_budget]
+  acceptance:
+    sensor_hub: ["CONVEYOR: SENSOR_STOPS, drive off after", "CONVEYOR: SENSOR_LIES, drive off after", "CONVEYOR: SENSOR_HUB_ENDS, drive off after"]
+    actuator_manager: ["CONVEYOR: ACTUATOR_MANAGER_ENDS, drive off after"]
+    machine_controller: ["CONVEYOR: RUNNING", "CONVEYOR: CONTROLLER_ENDS, drive off after"]
+    conveyor_simulator: ["CONVEYOR: SAFE"]
+    rt_task: ["RT_PROGRAMS: SHARED_MEMORY", "RT_PROGRAMS: MEMORY_LIMIT", "RT_PROGRAMS: THREADS"]

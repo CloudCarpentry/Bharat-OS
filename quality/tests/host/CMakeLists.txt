@@ -446,6 +446,21 @@ set_property(SOURCE ${CMAKE_SOURCE_DIR}/core/kernel/src/device/input_handoff.c A
     COMPILE_DEFINITIONS pci_enumerate=bh_test_pci_enumerate
                         pci_get_device_list=bh_test_pci_get_device_list)
 
+add_executable(host_test_watchdog test_watchdog.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/device/watchdog.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/device/virtual_watchdog.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/watchdog/i6300esb.c)
+target_compile_definitions(host_test_watchdog PRIVATE BHARAT_HOST_TEST=1
+    BHARAT_ENABLE_HW_WATCHDOG=1 BHARAT_ENABLE_SW_WATCHDOG=1)
+add_test(NAME host_test_watchdog COMMAND host_test_watchdog)
+
+add_executable(host_test_service_supervision test_service_supervision.c
+    ${CMAKE_SOURCE_DIR}/core/lib/supervision/heartbeat.c
+    ${CMAKE_SOURCE_DIR}/core/lib/supervision/service_supervision.c
+    ${CMAKE_SOURCE_DIR}/core/personalities/domain/automotive/auto_watchdog.c)
+add_test(NAME host_test_service_supervision COMMAND host_test_service_supervision)
+
 foreach(sm_test lifecycle harden)
     add_executable(host_test_servicemgr_${sm_test}
         "${CMAKE_SOURCE_DIR}/core/services/servicemgr/tests/test_servicemgr_${sm_test}.c"
@@ -2220,3 +2235,23 @@ target_include_directories(test_actuator_mgr_universal PRIVATE
 target_compile_options(test_actuator_mgr_universal PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_actuator_mgr_universal COMMAND test_actuator_mgr_universal)
 set_tests_properties(host_test_actuator_mgr_universal PROPERTIES LABELS "actuator;service")
+
+add_executable(test_conveyor
+    services/test_conveyor.c
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub/hub_core.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/policy.c
+    ${CMAKE_SOURCE_DIR}/experience/apps/machine_controller/belt_control.c
+    ${CMAKE_SOURCE_DIR}/experience/apps/conveyor_simulator/conveyor_model.c
+)
+target_include_directories(test_conveyor PRIVATE
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr
+    ${CMAKE_SOURCE_DIR}/experience/apps/machine_controller
+    ${CMAKE_SOURCE_DIR}/experience/apps/conveyor_simulator
+)
+target_compile_options(test_conveyor PRIVATE -UNDEBUG -Wall -Wextra)
+target_link_libraries(test_conveyor PRIVATE m)
+add_test(NAME host_test_conveyor COMMAND test_conveyor)
+set_tests_properties(host_test_conveyor PROPERTIES LABELS "sensor;actuator;service")

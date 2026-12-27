@@ -21,5 +21,10 @@
  * would make every rt_task too large for the small memory of an MPU build. */
 #define BH_RT_LIBC_MODULE "services/rt_libc"
 #define BH_RT_TASK_ROLE_LIBC 8U
+/* Reports all the time, as a service that is supervised does */
+#define BH_RT_TASK_ROLE_HEARTBEAT 9U
+/* Tries to use the watchdog, which must be refused, reports for a while and then goes on
+ * without a report, as a service that hangs does. */
+#define BH_RT_TASK_ROLE_SILENT 10U
 
 #endif

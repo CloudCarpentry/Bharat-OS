@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "device/pci.h"
+#include "device/device_mmio.h"
 #include "hal/hal_discovery.h"
 #include "mm/physmap.h"
 
@@ -168,6 +169,19 @@ void pci_config_write8(pci_device_t* dev, uint16_t offset, uint8_t val) {
         x86_pci_write_cfg32((uint8_t)dev->bus, dev->slot, dev->func, offset, updated);
     }
 #endif
+}
+
+bool pci_map_config_space(void) {
+    const system_discovery_t *discovery = hal_get_system_discovery();
+    if (discovery == NULL) return false;
+    for (uint32_t i = 0; i < discovery->pci_host_count; ++i) {
+        const pci_host_desc_t *host = &discovery->pci_hosts[i];
+        const uint64_t length = ((uint64_t)host->bus_end - host->bus_start + 1U) << 20;
+        void *unused;
+        if (host->ecam_base > UINTPTR_MAX - length ||
+            bh_device_mmio_map(host->ecam_base, (size_t)length, 0U, &unused) != 0) return false;
+    }
+    return true;
 }
 
 int pci_enumerate(void) {

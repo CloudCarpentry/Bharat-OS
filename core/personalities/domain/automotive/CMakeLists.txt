@@ -3,6 +3,7 @@ add_library(bharatos_personality_automotive OBJECT
     auto_watchdog.c
     auto_safe_state.c
     autos_task_demo.c
+    ${CMAKE_SOURCE_DIR}/core/lib/supervision/heartbeat.c
 )
 
 target_include_directories(bharatos_personality_automotive PRIVATE
@@ -11,6 +12,7 @@ target_include_directories(bharatos_personality_automotive PRIVATE
     ${CMAKE_SOURCE_DIR}/core/kernel/include/trace
     ${BHARAT_GENERATED_INCLUDE_DIR}
     ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
     ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/include
     ${CMAKE_SOURCE_DIR}/core/services/core/subsysmgr/include
     ${CMAKE_SOURCE_DIR}/core

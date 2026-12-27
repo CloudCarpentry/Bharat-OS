@@ -32,6 +32,7 @@ description: Apply when preparing a machine or cloud container for Bharat-OS, wh
 ## Known traps
 
 - **RV32 firmware**: Debian and Ubuntu ship only the RV64 OpenSBI image with QEMU. Without the `opensbi` package, `qemu-system-riscv32` exits before the kernel starts, which looks like a boot failure.
+- **ARM32 MPU is `BLOCKED`**: its board needs QEMU 9.0. Run `tools/environment/build_qemu_arm.sh` once (a few minutes); the runner and `verify.py` then find it. Do not report that target as "cannot run here" before you tried.
 - **CI**: the QEMU jobs in `.github/workflows/` run on `ubuntu-26.04` and install with `setup.sh`, so a package belongs in `toolchains.yaml`, not in a workflow. Releases rename packages: write `new|old`. A headless runner has no screen, so a GUI target needs `--headless` there.
 - **Two Pythons**: apt modules serve `/usr/bin/python3` only. If `python3` is another interpreter, install modules with that interpreter's pip. The doctor prints which one it checked.
 - **Windows PATH**: the LLVM and QEMU installers do not add themselves to PATH. `setup.ps1` does so for its own session only.

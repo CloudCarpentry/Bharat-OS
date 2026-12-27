@@ -19,6 +19,7 @@ default_profiles: [build, qemu, test, abi]
 # kind: python_module -> importable by the interpreter running doctor.py
 # hosts (optional)    -> only checked on these hosts
 # apt: [new|old]      -> releases name the package differently; the first one that exists is used
+# kind: qemu_machine  -> a QEMU on PATH or from build_qemu_arm.sh has the board `machine`
 # kind: qemu_firmware -> any of `paths`, or `file` in QEMU's own data directories
 tools:
   - id: python
@@ -152,8 +153,17 @@ tools:
     commands: [qemu-system-arm]
     min_version: "7.0"
     profiles: [qemu]
-    needed_by: arm32_mmu_lite_headless; the arm32_rtos_mpu_* targets need 9.0
+    needed_by: arm32_mmu_lite_headless
     packages: {apt: [qemu-system-arm], brew: [qemu], winget: [SoftwareFreedomConservancy.QEMU]}
+
+  # Cortex-R52. QEMU has it since 9.0, and Ubuntu 24.04 and Debian 12 have older releases.
+  - id: qemu-arm32-mpu
+    kind: qemu_machine
+    emulator: qemu-system-arm
+    machine: mps3-an536
+    profiles: [qemu]
+    needed_by: arm32_rtos_mpu_headless, arm32_rtos_mpu_smp_headless
+    hint: tools/environment/build_qemu_arm.sh builds QEMU 10 for it (Linux with apt), or install QEMU 9.0 or later
 
   - id: qemu-riscv64
     kind: command

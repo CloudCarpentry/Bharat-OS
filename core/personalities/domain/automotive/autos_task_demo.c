@@ -8,7 +8,7 @@
 #define KPRINT(s) console_write_raw(s, string_length(s))
 
 void bh_watchdog_init(void);
-int bh_watchdog_register(uint32_t task_id, uint64_t period_ns);
+int bh_watchdog_register(uint32_t task_id, uint64_t period_ns, uint64_t current_ns);
 void bh_watchdog_heartbeat(uint32_t task_id, uint64_t current_ns);
 bh_watchdog_status_t bh_watchdog_check(uint64_t current_ns);
 bool bh_auto_transition_safety_state(bh_auto_safety_state_t next_state);
@@ -20,7 +20,7 @@ void autos_task_demo_run(void) {
 
     bh_vehicle_sim_init(42);
     bh_watchdog_init();
-    bh_watchdog_register(0x1337, 1000000);
+    bh_watchdog_register(0x1337, 1000000, 0);
 
     uint32_t processed_events = 0;
     uint64_t current_time_ns = 0;

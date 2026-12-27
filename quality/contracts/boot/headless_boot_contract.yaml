@@ -281,6 +281,49 @@ targets:
     forbidden: *common_forbidden
     timeout_seconds: 45
 
+  arm64_rtos_mmu_lite_watchdog_headless:
+    description: "ARM64 RT MMU-Lite boot that hangs, and a watchdog device that restarts it"
+    alias_of: arm64_rtos_mmu_lite_headless
+    also_required:
+      - "[WATCHDOG] Hardware: Intel 6300ESB"
+      - "RT_WATCHDOG: ARMED_HARDWARE"
+      - "RT_SUPERVISION: SILENT_PROGRAM_FOUND"
+      - "RT_SUPERVISION: RESTART_LIMIT"
+      - "RT_SUPERVISION: SAFE_STATE"
+      - "RT_SUPERVISION: WORKS"
+      - "RT_WATCHDOG: KICKED_IN_TIME"
+      - "[WATCHDOG] TEST: the kernel hangs now."
+      - "[WATCHDOG] It restarted the machine."
+      - "RT_WATCHDOG: RESTARTED_THE_MACHINE"
+
+  riscv32_rtos_mpu_watchdog_headless:
+    description: "RISC-V 32 MPU boot that hangs, and a watchdog device that restarts it"
+    alias_of: riscv32_rtos_mpu_headless
+    also_required:
+      - "[WATCHDOG] Hardware: Intel 6300ESB"
+      - "RT_WATCHDOG: ARMED_HARDWARE"
+      - "RT_SUPERVISION: SILENT_PROGRAM_FOUND"
+      - "RT_SUPERVISION: RESTART_LIMIT"
+      - "RT_SUPERVISION: SAFE_STATE"
+      - "RT_SUPERVISION: WORKS"
+      - "RT_WATCHDOG: KICKED_IN_TIME"
+      - "[WATCHDOG] TEST: the kernel hangs now."
+      - "[WATCHDOG] It restarted the machine."
+      - "RT_WATCHDOG: RESTARTED_THE_MACHINE"
+
+  x86_64_rtos_mmu_lite_watchdog_headless:
+    description: "x86_64 RT MMU-Lite boot whose virtual watchdog runs out"
+    alias_of: x86_64_rtos_mmu_lite_headless
+    also_required:
+      - "[WATCHDOG] Virtual: a timer of the kernel"
+      - "RT_WATCHDOG: ARMED_VIRTUAL"
+      - "RT_SUPERVISION: SILENT_PROGRAM_FOUND"
+      - "RT_SUPERVISION: RESTART_LIMIT"
+      - "RT_SUPERVISION: SAFE_STATE"
+      - "RT_SUPERVISION: WORKS"
+      - "RT_WATCHDOG: KICKED_IN_TIME"
+      - "[WATCHDOG] Nobody kicked the virtual watchdog. Restarting."
+
   arm64_rtos_mmu_lite_headless:
     description: "ARM64 RT MMU-Lite headless boot"
     required:
@@ -325,6 +368,71 @@ targets:
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
+
+  arm64_rtos_mmu_lite_conveyor_headless:
+    description: "ARM64 RT MMU-Lite: a simulated belt stops when its sensor or one of its programs fails"
+    required:
+      - "BOOT_HANDOFF: NORMALIZED"
+      - "BOOT_HANDOFF: VALIDATED"
+      - "BOOT_MEMORY: MODULES_RESERVED"
+      - "INIT_MODULE: services/init FOUND"
+      - "INIT_ELF: VALIDATED"
+      - "INIT_ASPACE: READY"
+      - "INIT_THREAD: SCHEDULED"
+      - "RT_SUPERVISOR: ENTERED"
+      - "RT_PROGRAMS: RUNNING"
+      - "RT_PROGRAMS: ISOLATED"
+      - "RT_PROGRAMS: RESTARTED"
+      - "RT_PROGRAMS: SHARED_MEMORY"
+      - "RT_PROGRAMS: MEMORY_LIMIT"
+      - "RT_PROGRAMS: PRIVATE_MEMORY"
+      - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: LIBC"
+      - "RT_WATCHDOG: ARMED_HARDWARE"
+      - "RT_SUPERVISION: WORKS"
+      - "CONVEYOR: RUNNING"
+      - "CONVEYOR: SENSOR_STOPS, drive off after"
+      - "CONVEYOR: SENSOR_LIES, drive off after"
+      - "CONVEYOR: SENSOR_HUB_ENDS, drive off after"
+      - "CONVEYOR: CONTROLLER_ENDS, drive off after"
+      - "CONVEYOR: ACTUATOR_MANAGER_ENDS, drive off after"
+      - "CONVEYOR: SAFE"
+      - "RT_RUNTIME: STABLE"
+      - "RT_WATCHDOG: KICKED_IN_TIME"
+    forbidden: *common_forbidden
+    timeout_seconds: 90
+
+  arm64_industrial_conveyor_headless:
+    description: "ARM64 image built from the pack industrial/conveyor: a simulated belt stops when a part fails"
+    required:
+      - "BOOT_HANDOFF: NORMALIZED"
+      - "BOOT_HANDOFF: VALIDATED"
+      - "BOOT_MEMORY: MODULES_RESERVED"
+      - "INIT_MODULE: services/init FOUND"
+      - "INIT_ELF: VALIDATED"
+      - "INIT_ASPACE: READY"
+      - "INIT_THREAD: SCHEDULED"
+      - "RT_SUPERVISOR: ENTERED"
+      - "RT_PROGRAMS: RUNNING"
+      - "RT_PROGRAMS: ISOLATED"
+      - "RT_PROGRAMS: RESTARTED"
+      - "RT_PROGRAMS: SHARED_MEMORY"
+      - "RT_PROGRAMS: MEMORY_LIMIT"
+      - "RT_PROGRAMS: PRIVATE_MEMORY"
+      - "RT_PROGRAMS: THREADS"
+      - "RT_WATCHDOG: ARMED_HARDWARE"
+      - "RT_SUPERVISION: WORKS"
+      - "CONVEYOR: RUNNING"
+      - "CONVEYOR: SENSOR_STOPS, drive off after"
+      - "CONVEYOR: SENSOR_LIES, drive off after"
+      - "CONVEYOR: SENSOR_HUB_ENDS, drive off after"
+      - "CONVEYOR: CONTROLLER_ENDS, drive off after"
+      - "CONVEYOR: ACTUATOR_MANAGER_ENDS, drive off after"
+      - "CONVEYOR: SAFE"
+      - "RT_RUNTIME: STABLE"
+      - "RT_WATCHDOG: KICKED_IN_TIME"
+    forbidden: *common_forbidden
+    timeout_seconds: 90
 
   arm64_rtos_mmu_lite_smp_headless:
     description: "ARM64 four-CPU RT MMU-Lite boot with the per-core checks"
