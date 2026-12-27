@@ -66,10 +66,10 @@ static void test_pid_reuse_and_cross_process_telephony(void) {
 
     /* Client 1 dials a call; Client 2 observes active call state */
     bh_call_info_t call;
-    assert(bh_mobile_dial(&c1, "1001", &call) == BH_TEL_OK);
+    assert(bh_mobile_dial(&c1, "5550101", &call) == BH_TEL_OK);
     assert(bh_mobile_get_call_state(&c2, &call) == BH_TEL_OK);
     assert(call.state == BH_CALL_STATE_DIALING);
-    assert(strcmp(call.peer_number, "1001") == 0);
+    assert(strcmp(call.peer_number, "5550101") == 0);
 
     /* Client 2 (read-only) is rejected for dial/airplane */
     assert(bh_mobile_dial(&c2, "999", &call) == BH_TEL_ERR_UNAUTHORIZED);
@@ -84,10 +84,10 @@ static void test_pid_reuse_and_cross_process_telephony(void) {
     /* Bounded chunked SMS transfer (64B wire struct <= 72B IPC limit) */
     assert(sizeof(bh_sms_chunk_t) == 64U);
     bh_sms_chunk_t c0 = { .chunk_idx = 0U, .total_chunks = 2U, .chunk_len = 5U };
-    memcpy(c0.peer_number, "1001", 5U);
+    memcpy(c0.peer_number, "5550101", 8U);
     memcpy(c0.text_chunk, "Hello", 5U);
     bh_sms_chunk_t c1_chunk = { .chunk_idx = 1U, .total_chunks = 2U, .chunk_len = 6U };
-    memcpy(c1_chunk.peer_number, "1001", 5U);
+    memcpy(c1_chunk.peer_number, "5550101", 8U);
     memcpy(c1_chunk.text_chunk, " World", 6U);
 
     bh_tel_msg_header_t req = { .abi_version = BH_TELEPHONY_ABI_VERSION, .opcode = BH_TEL_OP_SEND_SMS_CHUNK, .seq_id = 1U };

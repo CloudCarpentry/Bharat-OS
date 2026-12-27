@@ -86,12 +86,12 @@ static void init_defaults(void) {
     if (g_mob.contact_count == 0U) {
         g_mob.contact_count = 3U;
         lv_strlcpy(g_mob.contacts[0].name, "Anku Support", sizeof(g_mob.contacts[0].name));
-        lv_strlcpy(g_mob.contacts[0].number, "1001", sizeof(g_mob.contacts[0].number));
+        lv_strlcpy(g_mob.contacts[0].number, "5550101", sizeof(g_mob.contacts[0].number));
         lv_strlcpy(g_mob.contacts[1].name, "Echo Test", sizeof(g_mob.contacts[1].name));
         lv_strlcpy(g_mob.contacts[1].number, "5550100", sizeof(g_mob.contacts[1].number));
         lv_strlcpy(g_mob.contacts[2].name, "Sim Lab", sizeof(g_mob.contacts[2].name));
         lv_strlcpy(g_mob.contacts[2].number, "112", sizeof(g_mob.contacts[2].number));
-        lv_strlcpy(g_mob.msg_peer, "1001", sizeof(g_mob.msg_peer));
+        lv_strlcpy(g_mob.msg_peer, "5550101", sizeof(g_mob.msg_peer));
         lv_strlcpy(g_mob.msg_draft, "Hello Bharat-OS", sizeof(g_mob.msg_draft));
     }
 }
@@ -217,7 +217,7 @@ static void on_call_action(lv_event_t *e) {
     bh_call_info_t out;
     bh_tel_status_t st = BH_TEL_ERR_MODEM_DOWN;
     if (action == 0) {
-        st = bh_mobile_dial(g_mob.tel, g_mob.dial_buf[0] ? g_mob.dial_buf : "1001", &out);
+        st = bh_mobile_dial(g_mob.tel, g_mob.dial_buf[0] ? g_mob.dial_buf : "5550101", &out);
     } else if (action == 1) {
         st = bh_mobile_answer(g_mob.tel, &out);
     } else {
