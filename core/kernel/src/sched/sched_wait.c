@@ -164,6 +164,13 @@ int sched_wake_tid(uint64_t tid) {
   return sched_wake_tid_with_priority(tid, SCHED_MAX_PRIORITY + 1U);
 }
 
+kstatus_t sched_start_prepared(const bh_thread_t *thread) {
+  if (sched_cpu_is_silent(__atomic_load_n(&thread->owner_cpu, __ATOMIC_ACQUIRE))) {
+    return K_ERR_DEV_OFFLINE;
+  }
+  return (kstatus_t)sched_wake_tid(thread->thread_id);
+}
+
 void sched_wakeup_with_priority(bh_thread_t *thread, uint32_t wakeup_priority) {
   if (thread) {
     sched_wake_tid_with_priority(thread->thread_id, wakeup_priority);

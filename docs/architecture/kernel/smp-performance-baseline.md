@@ -247,6 +247,25 @@ Starting and joining a thread did not change beyond the noise, because the home 
 
 A message still does more: it carries data, and it can carry a capability. On one CPU the way between programs costs more than between threads, because each switch loads another address space.
 
+**Starting a program costs less** (`user_image_loader.c`, `bootstrap_launch.c`). Four things took time for no reason:
+
+- A program for another CPU was created there, its launcher came back, and then went there a second time to start the first thread. Now the home CPU gets the program ready, and one request starts it.
+- Every page of the program was cleared and then filled. Now each byte is written once, and all of a page before the program can reach it.
+- ARM64 dropped the instruction caches of all CPUs for every page of code. Now it does so once for each program.
+- The loader took 98 KB of memory to note what it had done, in case it has to undo it. A few entries on the stack are enough.
+
+Three boots of each version, one version right after the other. The two columns of each target are for a program at home on CPU 0 and on CPU 1. The launcher runs on CPU 0.
+
+| Operation | x86_64, CPU 0 | CPU 1 | ARM64, CPU 0 | CPU 1 | RISC-V 64, CPU 0 | CPU 1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Start a program: until the call returns | 827 to 584 | 2,215 to 1,359 | 4,120 to 2,327 | 6,089 to 3,408 | 464 to 370 | 2,605 to 1,593 |
+| Until its first message | 1,402 to 1,125 | 2,396 to 1,814 | 4,745 to 2,887 | 6,307 to 3,968 | 1,300 to 1,195 | 2,862 to 2,134 |
+| Until it has ended and is reaped | 2,579 to 2,247 | 4,752 to 4,026 | 4,954 to 3,115 | 7,810 to 5,573 | 4,753 to 2,156 | 8,050 to 4,523 |
+
+The other operations did not change beyond the noise. On x86_64 about 750 µs of the last row are spent on clearing the code pages of the ended program, because the emulator then discards what it had translated. A processor has no such cost.
+
+A change that moved whole pages by words instead of bytes on x86_64 is not part of this. It did not make a program start faster, and sharing a capability with another CPU took up to 65 percent longer with it.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
@@ -349,7 +368,7 @@ Threads and programs were measured later, on 2026-12-27, on both systems:
 | The same, another CPU | 688 µs | 577 to 632 µs |
 | Wake a thread and wait for its answer, same CPU | 19 µs | 20 to 23 µs |
 | The same, another CPU | 149 µs | 88 to 90 µs |
-| Start a program and wait for its end | 3,565 µs | 2,577 to 4,483 µs |
+| Start a program and wait for its end | 3,565 µs | 2,247 to 4,026 µs |
 
 The work is not the same here either. The thread on Linux comes from the C library, which also makes its stack. The program on Linux is started with `posix_spawn()` from a file in memory, and the one here also reports to its launcher. The rows about waking were measured again after threads stopped going home for it. Before that they were 28 to 30 and 408 to 451 µs.
 

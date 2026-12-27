@@ -626,12 +626,7 @@ static void __mm_free_page(phys_addr_t page_addr, bool bypass_pcache) {
 
   if (physmap_has_linear_map()) {
       void *va = physmap_phys_to_virt(page_addr);
-      if (va) {
-          uint8_t *ptr = (uint8_t *)va;
-          for (size_t i = 0; i < PAGE_SIZE; i++) {
-              ptr[i] = 0xAA;
-          }
-      }
+      if (va) memset(va, 0xAA, PAGE_SIZE);
   }
 
   uint32_t node_id = page->numa_node;

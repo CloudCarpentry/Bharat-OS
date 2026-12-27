@@ -124,7 +124,7 @@ void *__aeabi_read_tp(void) {
     return 0;
 }
 
-void hal_cpu_publish_code(const void *start, size_t size) {
+void hal_cpu_write_back_code(const void *start, size_t size) {
     uint32_t ctr;
     __asm__ volatile("mrc p15, 0, %0, c0, c0, 1" : "=r"(ctr));
     uintptr_t line = (uintptr_t)4U << ((ctr >> 16) & 0xFU);
@@ -132,6 +132,9 @@ void hal_cpu_publish_code(const void *start, size_t size) {
     for (uintptr_t addr = (uintptr_t)start & ~(line - 1U); addr < end; addr += line) {
         __asm__ volatile("mcr p15, 0, %0, c7, c11, 1" :: "r"(addr) : "memory"); /* DCCMVAU */
     }
+}
+
+void hal_cpu_publish_code(void) {
     __asm__ volatile(
         "dsb\n"
         "mcr p15, 0, %0, c7, c1, 0\n" /* ICIALLUIS */

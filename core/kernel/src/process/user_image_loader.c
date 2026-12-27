@@ -4,7 +4,6 @@
 #include "arch/arch_elf.h"
 #include "mm.h"
 
-#include "slab.h"
 #include "mm/physmap.h"
 #include "mm/vm_mapping.h"
 #include "mm/mem_account.h"
@@ -49,19 +48,26 @@
 #define ELF_TYPE_POSITION_INDEPENDENT 3U
 #define BH_LOADER_MAX_PAGES ((16U * 1024U * 1024U) / PAGE_SIZE)
 
+/* What a load has done so far, so that it can be undone */
 typedef struct {
-    uintptr_t va;
-    void *page; /* NULL in the MPU user window, which has no allocator */
-    size_t size;
-} loader_page_t;
+    uintptr_t start;
+    size_t backed; /* bytes from start that have memory */
+} loader_region_t;
 
 typedef struct {
     address_space_t *aspace;
-    uintptr_t regions[19];
+    loader_region_t regions[19];
     uint32_t region_count;
-    loader_page_t pages[BH_LOADER_MAX_PAGES];
     uint32_t page_count;
 } loader_txn_t;
+
+/* What the file puts into a range. The rest of the range is zero. */
+typedef struct {
+    uint64_t start;
+    const uint8_t *bytes;
+    size_t size;
+    bool executable;
+} loader_content_t;
 
 static kstatus_t elf_plan_prot_to_vm(uint32_t plan_prot, uint32_t *out_vm_prot) {
     const uint32_t known = BH_ELF_PROT_READ | BH_ELF_PROT_WRITE | BH_ELF_PROT_EXEC | BH_ELF_PROT_USER;
@@ -86,6 +92,23 @@ static bh_elf_machine_t loader_expected_machine(bool *supported) {
 
 
 
+/* Writes every byte of the piece of the program's memory at va, which the kernel sees at view */
+static void loader_fill(uint8_t *view, uint64_t va, size_t size, const loader_content_t *content) {
+    size_t before = size; /* zeros in front of the file's bytes */
+    size_t copied = 0U;
+    if (content && content->size != 0U && content->start < va + size &&
+        content->start + content->size > va) {
+        before = content->start > va ? (size_t)(content->start - va) : 0U;
+        const size_t skipped = content->start < va ? (size_t)(va - content->start) : 0U;
+        copied = content->size - skipped;
+        if (copied > size - before) copied = size - before;
+        memcpy(view + before, content->bytes + skipped, copied);
+    }
+    memset(view, 0, before);
+    memset(view + before + copied, 0, size - before - copied);
+    if (content && content->executable) hal_cpu_write_back_code(view, size);
+}
+
 #if defined(BHARAT_PROFILE_MPU_ONLY)
 /* Region protection does not translate, so the program runs wherever its block is and
  * has to be position-independent. The block stays with the address space until that is
@@ -109,64 +132,94 @@ static kstatus_t loader_place_image(address_space_t *aspace, bh_user_image_plan_
     return K_OK;
 }
 
+/* The size of the piece at start that gets its own region */
+static size_t loader_piece(uintptr_t start, size_t size) {
+    size_t piece = start & (~start + 1U); /* alignment of start */
+    if (piece == 0U) piece = (size_t)1 << (sizeof(size_t) * 8U - 1U);
+    while (piece > size) piece /= 2U;
+    return piece;
+}
+
 /* Backs a page range with the RAM of the same address, in as few regions as the
  * power-of-two sizes allow. */
-static kstatus_t loader_back_range(loader_txn_t *txn, uintptr_t start, size_t size, uint32_t prot) {
-    if (start < txn->aspace->user_base || size == 0U ||
-        size - 1U > txn->aspace->user_limit - start) {
+static kstatus_t loader_back_piece(loader_txn_t *txn, uintptr_t start, size_t size, uint32_t prot,
+                                   const loader_content_t *content) {
+    if (start < txn->aspace->user_base || size - 1U > txn->aspace->user_limit - start)
         return K_ERR_INVALID_ARG;
-    }
-    memset((void *)start, 0, size);
-    while (size != 0U) {
-        size_t chunk = start & (~start + 1U); /* alignment of start */
-        while (chunk == 0U || chunk > size) {
-            chunk = (chunk == 0U) ? ((size_t)1 << (sizeof(size_t) * 8U - 1U)) : chunk / 2U;
-        }
-        if (txn->page_count >= BH_LOADER_MAX_PAGES) return K_ERR_NO_RESOURCES;
-        kstatus_t status = prot_domain_map_region(txn->aspace->prot_domain, start, start, chunk, prot);
-        if (status != K_OK) return status;
-        txn->pages[txn->page_count++] = (loader_page_t){.va = start, .size = chunk};
-        start += chunk;
-        size -= chunk;
-    }
-    return K_OK;
+    loader_fill((uint8_t *)start, start, size, content);
+    return prot_domain_map_region(txn->aspace->prot_domain, start, start, size, prot);
+}
+
+static kstatus_t loader_free_piece(loader_txn_t *txn, uintptr_t start, size_t size) {
+    return prot_domain_unmap_region(txn->aspace->prot_domain, start, size);
 }
 #else
-static kstatus_t loader_back_range(loader_txn_t *txn, uintptr_t start, size_t size, uint32_t prot) {
-    for (size_t off = 0; off < size; off += PAGE_SIZE) {
-        if (txn->page_count >= BH_LOADER_MAX_PAGES) return K_ERR_NO_RESOURCES;
-        kstatus_t status = mem_account_charge(txn->aspace->account, PAGE_SIZE);
-        if (status != K_OK) return status;
-        void *page = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_ZERO);
-        if (!page) {
-            mem_account_uncharge(txn->aspace->account, PAGE_SIZE);
-            return K_ERR_NO_MEMORY;
-        }
-        status = prot_domain_map_region(txn->aspace->prot_domain, start + off,
-                                                  (phys_addr_t)(uintptr_t)page, PAGE_SIZE, prot);
-        if (status != K_OK) {
-            pmm_free_page(page);
-            mem_account_uncharge(txn->aspace->account, PAGE_SIZE);
-            return status;
-        }
-        txn->pages[txn->page_count++] =
-            (loader_page_t){.va = start + off, .page = page, .size = PAGE_SIZE};
+static size_t loader_piece(uintptr_t start, size_t size) {
+    (void)start; (void)size;
+    return PAGE_SIZE;
+}
+
+static kstatus_t loader_back_piece(loader_txn_t *txn, uintptr_t start, size_t size, uint32_t prot,
+                                   const loader_content_t *content) {
+    kstatus_t status = mem_account_charge(txn->aspace->account, size);
+    if (status != K_OK) return status;
+    /* loader_fill() writes all of it before the program can see it */
+    void *page = pmm_alloc_page_ex(MEM_NORMAL, PMM_ALLOC_NONE);
+    void *view = page ? physmap_phys_to_virt((phys_addr_t)(uintptr_t)page) : NULL;
+    if (view) {
+        loader_fill(view, start, size, content);
+        status = prot_domain_map_region(txn->aspace->prot_domain, start,
+                                        (phys_addr_t)(uintptr_t)page, size, prot);
+    } else {
+        status = K_ERR_NO_MEMORY;
     }
+    if (status != K_OK) {
+        if (page) pmm_free_page(page);
+        mem_account_uncharge(txn->aspace->account, size);
+    }
+    return status;
+}
+
+static kstatus_t loader_free_piece(loader_txn_t *txn, uintptr_t start, size_t size) {
+    uintptr_t page = 0;
+    uint32_t prot = 0;
+    kstatus_t status = prot_domain_query_region(txn->aspace->prot_domain, start, &page, &prot);
+    if (status != K_OK) return status;
+    status = prot_domain_unmap_region(txn->aspace->prot_domain, start, size);
+    if (status != K_OK) return status; /* still mapped, so it must not be used again */
+    pmm_free_page((void *)page);
+    mem_account_uncharge(txn->aspace->account, size);
     return K_OK;
 }
 #endif
 
-/* From now on the pages are freed when the address space is destroyed. */
+/* Gives memory to the region that was reserved last. content is NULL for zeros. */
+static kstatus_t loader_back_region(loader_txn_t *txn, size_t size, uint32_t prot,
+                                    const loader_content_t *content) {
+    loader_region_t *region = &txn->regions[txn->region_count - 1U];
+    while (region->backed < size) {
+        if (txn->page_count >= BH_LOADER_MAX_PAGES) return K_ERR_NO_RESOURCES;
+        const uintptr_t start = region->start + region->backed;
+        const size_t piece = loader_piece(start, size - region->backed);
+        kstatus_t status = loader_back_piece(txn, start, piece, prot, content);
+        if (status != K_OK) return status;
+        region->backed += piece;
+        txn->page_count++;
+    }
+    return K_OK;
+}
+
+#if !defined(BHARAT_PROFILE_MPU_ONLY)
+/* From now on the pages are freed when the address space is destroyed. An MPU build frees the
+ * program's whole block then. */
 static void loader_keep_pages(const loader_txn_t *txn) {
-    if (txn->page_count == 0U || !txn->pages[0].page) return; /* an MPU block */
     for (uint32_t i = 0; i < txn->region_count; ++i) {
-        vm_region_t *region = aspace_lookup_region(txn->aspace, txn->regions[i]);
-        if (region && (region->region_flags & VM_REGION_FLAG_DEMAND) == 0U)
+        vm_region_t *region = aspace_lookup_region(txn->aspace, txn->regions[i].start);
+        if (region && txn->regions[i].backed != 0U)
             region->region_flags |= VM_REGION_FLAG_OWNS_PAGES;
     }
 }
 
-#if !defined(BHARAT_PROFILE_MPU_ONLY)
 /* The kernel's view of a page that this load mapped */
 static void *loader_page_view(const address_space_t *aspace, uintptr_t va) {
     uintptr_t physical = 0;
@@ -200,35 +253,21 @@ static kstatus_t loader_prepare_start(bh_process_t *process, const bh_user_image
 
 static void loader_txn_rollback(loader_txn_t *txn) {
     bool cleanup_failed = false;
-    for (uint32_t i = txn->page_count; i > 0; --i) {
-        loader_page_t *page = &txn->pages[i - 1];
-        if (prot_domain_unmap_region(txn->aspace->prot_domain, page->va, page->size) != K_OK) {
-            cleanup_failed = true;
+    for (uint32_t i = txn->region_count; i > 0U; --i) {
+        const loader_region_t *region = &txn->regions[i - 1U];
+        for (size_t done = 0U; done < region->backed;) {
+            const uintptr_t start = region->start + done;
+            const size_t piece = loader_piece(start, region->backed - done);
+            if (loader_free_piece(txn, start, piece) != K_OK) cleanup_failed = true;
+            done += piece;
         }
-        if (page->page) {
-            pmm_free_page(page->page);
-            mem_account_uncharge(txn->aspace->account, PAGE_SIZE);
-        }
-    }
-    for (uint32_t i = txn->region_count; i > 0; --i) {
-        if (aspace_region_detach(txn->aspace, txn->regions[i - 1]) != K_OK) {
-            cleanup_failed = true;
-        }
+        if (aspace_region_detach(txn->aspace, region->start) != K_OK) cleanup_failed = true;
     }
     if (cleanup_failed) {
         console_write_raw("[LOADER] rollback incomplete; poisoning address space\n", 52);
         aspace_mark_poisoned(txn->aspace);
     }
 }
-
-static void mem_copy(void *dst, const void *src, size_t size) {
-    uint8_t *d = (uint8_t *)dst;
-    const uint8_t *s = (const uint8_t *)src;
-    for (size_t i = 0; i < size; ++i) {
-        d[i] = s[i];
-    }
-}
-
 
 static void loader_write(const char *s) {
     console_write_raw(s, string_length(s));
@@ -436,10 +475,8 @@ kstatus_t bh_user_image_load(
     plan.entry_point += load_offset;
 #endif
 
-    loader_txn_t *txn = (loader_txn_t *)kmalloc(sizeof(loader_txn_t));
-    if (!txn) return K_ERR_NO_MEMORY;
-    memset(txn, 0, sizeof(*txn));
-    txn->aspace = aspace;
+    loader_txn_t txn = {.aspace = aspace};
+    bool has_code = false;
 
     for (uint32_t i = 0; i < plan.segment_count; ++i) {
         bh_elf_load_segment_v1_t *seg = &plan.segments[i];
@@ -459,32 +496,16 @@ kstatus_t bh_user_image_load(
         vm_region_t *region;
         status = aspace_region_reserve(aspace, aligned_start, map_size, prot, map_flags, VM_INHERIT_NONE, &region);
         if (status != K_OK) { loader_print_fail("REGION_RESERVE", status); goto fail; }
-        txn->regions[txn->region_count++] = (uintptr_t)aligned_start;
+        txn.regions[txn.region_count++].start = (uintptr_t)aligned_start;
 
-        status = loader_back_range(txn, (uintptr_t)aligned_start, (size_t)map_size, prot);
+        const loader_content_t content = {
+            .start = start_addr, .bytes = (const uint8_t *)image->bytes + seg->file_offset,
+            .size = (size_t)seg->file_size, .executable = (prot & VM_PROT_EXEC) != 0U};
+        has_code = has_code || content.executable;
+        status = loader_back_region(&txn, (size_t)map_size, prot, &content);
         if (status != K_OK) { loader_print_fail("PAGE_MAP", status); goto fail; }
-
-        for (uint64_t off = 0; off < map_size; off += PAGE_SIZE) {
-            uintptr_t paddr = 0;
-            uint32_t out_prot = 0;
-            status = prot_domain_query_region(aspace->prot_domain, aligned_start + off, &paddr, &out_prot);
-            if (status != K_OK || paddr == 0) { status = status != K_OK ? status : K_ERR_VM_UNMAPPED; loader_print_fail("MODULE_MAPPED", status); goto fail; }
-            void *kvirt = physmap_phys_to_virt(paddr);
-            if (!kvirt) {
-                kvirt = (void *)(uintptr_t)paddr;
-            }
-            uint64_t page_va_start = aligned_start + off;
-            uint64_t page_va_end = page_va_start + PAGE_SIZE;
-            uint64_t copy_start = (start_addr > page_va_start) ? start_addr : page_va_start;
-            uint64_t copy_end = (start_addr + seg->file_size < page_va_end) ? (start_addr + seg->file_size) : page_va_end;
-            if (copy_start < copy_end) {
-                size_t copy_len = copy_end - copy_start;
-                size_t file_offset = copy_start - start_addr;
-                mem_copy((uint8_t *)kvirt + (copy_start - page_va_start), (const uint8_t *)image->bytes + seg->file_offset + file_offset, copy_len);
-            }
-            if ((prot & VM_PROT_EXEC) != 0U) hal_cpu_publish_code(kvirt, PAGE_SIZE);
-        }
     }
+    if (has_code) hal_cpu_publish_code();
     loader_stage(image, "INIT_STAGE: SEGMENTS_MAPPED\n");
 
 #if defined(BHARAT_PROFILE_MPU_ONLY)
@@ -498,8 +519,8 @@ kstatus_t bh_user_image_load(
     vm_region_t *stack_region;
     status = aspace_region_reserve(aspace, stack_base, BH_USER_STACK_DEFAULT_SIZE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_USER, VM_MAP_FIXED, VM_INHERIT_NONE, &stack_region);
     if (status != K_OK) { loader_print_fail("STACK_READY", status); goto fail; }
-    txn->regions[txn->region_count++] = stack_base;
-    status = loader_back_range(txn, stack_base, BH_USER_STACK_DEFAULT_SIZE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_USER);
+    txn.regions[txn.region_count++].start = stack_base;
+    status = loader_back_region(&txn, BH_USER_STACK_DEFAULT_SIZE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_USER, NULL);
     if (status != K_OK) { loader_print_fail("STACK_READY", status); goto fail; }
 #if !defined(BHARAT_PROFILE_MPU_ONLY)
     if (!native) {
@@ -509,7 +530,7 @@ kstatus_t bh_user_image_load(
                                            VM_PROT_READ | VM_PROT_WRITE | VM_PROT_USER,
                                            VM_MAP_FIXED, VM_INHERIT_NONE, &stack_region);
             if (status != K_OK) { loader_print_fail("STACK_READY", status); goto fail; }
-            txn->regions[txn->region_count++] = stack_base - more;
+            txn.regions[txn.region_count++].start = stack_base - more;
             guard_base -= more;
         }
         status = loader_prepare_start(process, image, &plan, load_offset, stack_top, &initial_sp);
@@ -522,8 +543,8 @@ kstatus_t bh_user_image_load(
     vm_region_t *startup_region;
     status = aspace_region_reserve(aspace, startup_va, PAGE_SIZE, VM_PROT_READ | VM_PROT_USER, VM_MAP_FIXED, VM_INHERIT_NONE, &startup_region);
     if (status != K_OK) { loader_print_fail("STARTUP_READY", status); goto fail; }
-    txn->regions[txn->region_count++] = startup_va;
-    status = loader_back_range(txn, startup_va, PAGE_SIZE, VM_PROT_READ | VM_PROT_USER);
+    txn.regions[txn.region_count++].start = startup_va;
+    status = loader_back_region(&txn, PAGE_SIZE, VM_PROT_READ | VM_PROT_USER, NULL);
     if (status != K_OK) { loader_print_fail("STARTUP_READY", status); goto fail; }
     uintptr_t startup_phys = 0;
     uint32_t startup_prot = 0;
@@ -588,13 +609,13 @@ kstatus_t bh_user_image_load(
     out->startup_va = startup_va;
     out->aspace = aspace;
     out->self_process_cap = root_self_cap;
-    loader_keep_pages(txn);
-    kfree(txn);
+#if !defined(BHARAT_PROFILE_MPU_ONLY)
+    loader_keep_pages(&txn);
+#endif
     return K_OK;
 
 fail:
-    loader_txn_rollback(txn);
-    kfree(txn);
+    loader_txn_rollback(&txn);
     *out = (bh_user_image_result_t){0};
     return status;
 }
