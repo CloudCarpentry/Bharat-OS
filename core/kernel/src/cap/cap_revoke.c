@@ -1,5 +1,6 @@
 #include "cap_internal.h"
 #include "capability/cap_access.h"
+#include "sched/sched.h"
 #include "time/ktime.h"
 
 #define BH_CAP_PIN_DRAIN_NS (5 * BH_KTIME_NS_PER_MS)
@@ -184,6 +185,7 @@ static void cap_node_free(const bh_cap_locator_t *node) {
     cap_type_t type = entry->type;
     uint64_t object_ref = entry->object_ref;
     uint64_t rights = entry->rights;
+    const uint32_t cap_id = (node->slot + 1U) | (entry->generation << BH_CAP_GEN_SHIFT);
 
     cap_arrival_remove(table, node->slot);
     entry->rights = 0U;
@@ -202,6 +204,11 @@ static void cap_node_free(const bh_cap_locator_t *node) {
     bh_id_allocator_free(&table->id_allocator, node->slot);
     spin_unlock(&table->lock);
 
+    if (type == CAP_TYPE_MEMORY) {
+        /* While they wait the memory is still theirs, so nobody waits for a word in memory
+         * that is used for something else */
+        thread_wait_end_through(table, cap_id);
+    }
     cap_object_ref_release(type, object_ref, rights);
 }
 

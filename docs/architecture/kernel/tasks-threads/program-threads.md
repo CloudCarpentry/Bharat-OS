@@ -54,7 +54,7 @@ A thread waits and wakes on the CPU it is on (`core/kernel/src/sched/sched_wait.
 
 A thread that ends while it waits is taken off its list before its place is used again. Linux `futex` and the waits of the Windows layer use the same functions. Waiting for the end of a thread is still done at home, because the home CPU ends it.
 
-Waiting works between the threads of one program. Programs that share memory cannot wake each other this way, and use IPC.
+This works between the threads of one program. Programs that share memory name the word by their capability to it, see [Waiting for each other](../../memory/shared-memory.md#waiting-for-each-other). They use the same lists.
 
 ## Data of its own
 
@@ -113,7 +113,6 @@ A program has a [limit for threads](../../memory/memory-limits.md#endpoints-prog
 ## Not done
 
 - Variables marked `_Thread_local` in native programs. The register is there, but nothing sets up their memory yet.
-- Waiting for a word in memory that two programs share.
 - Locks that lend the holder the priority of the thread that waits.
 - Ending one other thread. A thread ends itself, or the whole program ends.
 - `bh_thread_create()` of the SDK and `BH_SYS_THREAD_CREATE`. Both still answer that they are unsupported, because their request has no stack.

@@ -236,6 +236,17 @@ Three boots of each version, one version right after the other. The two columns 
 
 Starting and joining a thread did not change beyond the noise, because the home CPU still does that. Messages and the kernel operations did not change in the code. They differ by up to 23 percent in both directions between the two versions, on RISC-V 64 mostly upwards, which three boots cannot tell from noise. An entry of a thread is 16 bytes larger, and one of a process 8 bytes smaller.
 
+**Programs that share memory can wait for each other in it** (`BH_MEMORY_OP_WAIT` and `BH_MEMORY_OP_WAKE`, see [Shared Memory](../memory/shared-memory.md#waiting-for-each-other)). Until now they needed a message for that. One program changes a word and wakes the other, which answers in the same way. The program that measures is at home on CPU 1, and there is no earlier version to compare with. The message goes to a service on CPU 0. Median of three boots:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| Two programs, a word in shared memory, same CPU | 60 | 82 | 98 |
+| The same, two CPUs | 87 | 116 | 159 |
+| Two threads of one program, two CPUs | 89 | 132 | 156 |
+| IPC round trip, service on another CPU | 123 | 157 | 217 |
+
+A message still does more: it carries data, and it can carry a capability. On one CPU the way between programs costs more than between threads, because each switch loads another address space.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
@@ -384,7 +395,7 @@ The trials are not part of the kernel. They ran one or two boots each, one chang
 | Small allocations | **Local fast path**: a stock for each CPU | Done |
 | System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU | Done |
 | Sending and receiving messages | **Local fast path**: checked copies of endpoint capabilities on each CPU, which a revoke removes before it returns | Done |
-| Waits and wake-ups of a program's threads | **Local fast path**: lists of the waiting threads, and checked copies of the process capability | Done |
+| Waits and wake-ups of a program's threads | **Local fast path**: lists of the waiting threads, and checked copies of the process or memory capability | Done |
 | Other system calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |
 | Share, fetch and TLB flush between CPUs | Keep owner-directed messages | None |
 | Capability lookup, share on the same CPU, yield | Already local | None |

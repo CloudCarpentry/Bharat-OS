@@ -504,6 +504,7 @@ typedef enum {
     THREAD_WAIT_NONE = 0,
     THREAD_WAIT_WORD, /* key: the address of a word in the program */
     THREAD_WAIT_END,  /* key: the id of a thread */
+    THREAD_WAIT_SHARED_WORD, /* key: the physical address. The program is NULL. */
 } thread_wait_kind_t;
 #define THREAD_WAIT_FOREVER UINT64_MAX
 
@@ -606,6 +607,8 @@ struct bh_thread {
     thread_wait_kind_t wait_kind;
     bool wait_asleep;     /* it may be woken; before that, it may sleep for another reason */
     uint32_t wait_number; /* of this wait, so that a late wake-up does not end another one */
+    const void *wait_table; /* for a shared word, the capability that gives the right to wait */
+    uint32_t wait_cap;
 
     /* Of the program's personality. Zero when the thread is created. */
     uint64_t personality_data[3];
@@ -698,14 +701,22 @@ bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor);
  *   thread_wait_finish() or thread_wait_cancel().
  * Looking may take a while. Who wakes the thread meanwhile is not missed. */
 void thread_wait_begin(thread_wait_kind_t kind, uint64_t key, uint32_t bits);
+/* The same for a word in memory that several programs may use. The caller has looked up the
+ * capability cap_id in table on this CPU, and did not wait since. When that capability ends,
+ * so does the wait. */
+void thread_wait_begin_shared(uint64_t key, const void *table, uint32_t cap_id);
+/* Ends the waits through a capability of this CPU, which can no longer be used */
+void thread_wait_end_through(const void *table, uint32_t cap_id);
+/* True if a thread waits through that capability */
+bool thread_waits_through(const void *table, uint32_t cap_id);
 /* True if somebody has woken the thread already, who counts on it */
 bool thread_wait_cancel(void);
 /* For a thread that has ended while it waited */
 void thread_wait_forget(bh_thread_t *thread);
 /* ticks: the longest time to wait, or THREAD_WAIT_FOREVER. K_OK or K_ERR_TIMEOUT. */
 kstatus_t thread_wait_finish(uint64_t ticks);
-/* Wakes up to max threads of the program that wait for this and share one of the bits, the
- * longest wait first, and returns how many. */
+/* Wakes up to max threads of the program, or with NULL of any, that wait for this and share
+ * one of the bits, the longest wait first, and returns how many. */
 uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
                      uint32_t bits, uint32_t max);
 /* Lets up to max threads that wait for the word at from wait for the one at to instead. */

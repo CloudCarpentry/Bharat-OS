@@ -20,6 +20,17 @@
  * bh_memory_result_t. Nobody can write through a read-only capability, nor through any
  * copy of it. Its mappings cannot become writable.
  *
+ * WAIT and WAKE let threads of several programs wait for each other, on any CPU. Each program
+ * names the word by its own capability to the memory and the position of the word in it, and
+ * needs no mapping for that.
+ * WAIT: arg0 points to a bh_wait_request_t, whose address is the position in bytes. Waits
+ * until a program wakes the word. Fails with BH_ERR_TRY_AGAIN if it does not have the expected
+ * value, with BH_ERR_TIMEOUT after so many ticks, and if the capability is or gets closed.
+ * WAKE: wakes up to arg1 threads that wait for the word at the position arg0, longest wait
+ * first. Not with a read-only capability.
+ * They do not meet BH_PROCESS_OP_WAIT_WORD and WAKE_WORD, which name a word by its address.
+ * Not for memory of a device: BH_ERR_NOT_SUPPORTED.
+ *
  * On builds without address translation (MPU) the memory comes from the RAM for programs,
  * in blocks of at least 64 KiB, and can only be mapped at its own address. See
  * BH_VM_OP_PROCESS_MAP. */
@@ -27,6 +38,8 @@
 #define BH_MEMORY_OP_CREATE 16U
 #define BH_MEMORY_OP_DERIVE 22U
 #define BH_MEMORY_DERIVE_READ_ONLY 1U
+#define BH_MEMORY_OP_WAIT 45U
+#define BH_MEMORY_OP_WAKE 46U
 #define BH_MEMORY_MAX_LENGTH (256U * 1024U)
 
 typedef struct {

@@ -20,6 +20,12 @@ kstatus_t bh_memory_object_create(capability_table_t *table, uintptr_t request,
 kstatus_t bh_memory_object_derive(capability_table_t *table, const capability_entry_t *memory,
                                   uint32_t memory_cap, uintptr_t flags, uintptr_t result);
 
+/* Serve BH_MEMORY_OP_WAIT and BH_MEMORY_OP_WAKE for the calling program, on any CPU. request is
+ * a user address. */
+kstatus_t bh_memory_object_wait(const bh_process_t *self, uint32_t cap_id, uintptr_t request);
+kstatus_t bh_memory_object_wake(const bh_process_t *self, uint32_t cap_id, uintptr_t position,
+                                uint32_t threads);
+
 /* One reference for each capability. Callable on any CPU. No effect on memory that
  * bh_memory_object_create() did not allocate. */
 void bh_memory_object_acquire(uint64_t physical_base);

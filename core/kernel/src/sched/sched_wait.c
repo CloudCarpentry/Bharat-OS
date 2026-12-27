@@ -187,11 +187,14 @@ typedef struct {
 } wait_bucket_t;
 
 static wait_bucket_t g_wait_buckets[WAIT_BUCKETS];
+/* How many wait for a shared word, because the end of a capability has to look for them. The
+ * CPU on which that happens sees its own threads, and no others are meant. */
+static uint32_t g_shared_waits;
 
 static uint32_t wait_bucket_of(const bh_process_t *process, uint64_t key) {
   /* Words are next to each other, and a program has its stacks far apart */
   const uint32_t low = (uint32_t)(key >> 2U) ^ (uint32_t)(key >> 12U);
-  const uint32_t program = (uint32_t)process->process_id * 0x9E3779B1U;
+  const uint32_t program = process ? (uint32_t)process->process_id * 0x9E3779B1U : 0U;
   return ((low * 0x9E3779B1U) ^ program) >> 26U;
 }
 _Static_assert(WAIT_BUCKETS == 1U << (32U - 26U), "the hash gives a bucket");
@@ -226,16 +229,27 @@ static void wait_add(wait_bucket_t *bucket, bh_thread_t *thread, uint64_t key) {
 
 static void wait_end(bh_thread_t *thread) {
   list_del(&thread->wait_link);
+  if (thread->wait_kind == THREAD_WAIT_SHARED_WORD) {
+    (void)__atomic_fetch_sub(&g_shared_waits, 1U, __ATOMIC_RELAXED);
+  }
   thread->wait_kind = THREAD_WAIT_NONE;
+}
+
+/* The thread after link, or NULL */
+static bh_thread_t *wait_next(const wait_bucket_t *bucket, const list_head_t *link) {
+  link = link->next;
+  return link == &bucket->threads
+             ? NULL
+             : (bh_thread_t *)(uintptr_t)((uintptr_t)link - offsetof(bh_thread_t, wait_link));
 }
 
 /* The next thread after link that waits for this, or NULL */
 static bh_thread_t *wait_find(const wait_bucket_t *bucket, const list_head_t *link,
                               const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
                               uint32_t bits) {
-  while ((link = link->next) != &bucket->threads) {
-    bh_thread_t *thread = (bh_thread_t *)(uintptr_t)((uintptr_t)link - offsetof(bh_thread_t, wait_link));
-    if (thread->process == process && thread->wait_kind == kind && thread->wait_key == key &&
+  for (bh_thread_t *thread = wait_next(bucket, link); thread;
+       thread = wait_next(bucket, &thread->wait_link)) {
+    if ((!process || thread->process == process) && thread->wait_kind == kind && thread->wait_key == key &&
         (thread->wait_bits & bits) != 0U) {
       return thread;
     }
@@ -243,9 +257,10 @@ static bh_thread_t *wait_find(const wait_bucket_t *bucket, const list_head_t *li
   return NULL;
 }
 
-void thread_wait_begin(thread_wait_kind_t kind, uint64_t key, uint32_t bits) {
+static void wait_begin(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
+                       uint32_t bits) {
   bh_thread_t *thread = sched_current_thread();
-  wait_bucket_t *bucket = wait_bucket_lock(wait_bucket_of(thread->process, key));
+  wait_bucket_t *bucket = wait_bucket_lock(wait_bucket_of(process, key));
   thread->wait_kind = kind;
   thread->wait_bits = bits;
   if (++thread->wait_number == 0U) {
@@ -253,6 +268,18 @@ void thread_wait_begin(thread_wait_kind_t kind, uint64_t key, uint32_t bits) {
   }
   wait_add(bucket, thread, key);
   spin_unlock(&bucket->lock);
+}
+
+void thread_wait_begin(thread_wait_kind_t kind, uint64_t key, uint32_t bits) {
+  wait_begin(sched_current_thread()->process, kind, key, bits);
+}
+
+void thread_wait_begin_shared(uint64_t key, const void *table, uint32_t cap_id) {
+  bh_thread_t *thread = sched_current_thread();
+  thread->wait_table = table;
+  thread->wait_cap = cap_id;
+  (void)__atomic_fetch_add(&g_shared_waits, 1U, __ATOMIC_RELAXED);
+  wait_begin(NULL, THREAD_WAIT_SHARED_WORD, key, UINT32_MAX);
 }
 
 /* Returns whether the thread still waited */
@@ -319,6 +346,52 @@ static void wait_wake(uint64_t tid, uint32_t wait_number) {
          (thread = sched_find_thread_by_id(tid)) != NULL && !sched_cpu_is_silent(thread->owner_cpu)) {
     /* Too many requests are on their way. This CPU takes the answers here. */
     sched_sleep(1U);
+  }
+}
+
+/* A thread that waits through the capability, with the lock of its bucket held, or NULL */
+static bh_thread_t *wait_find_through(const void *table, uint32_t cap_id,
+                                      wait_bucket_t **out_bucket) {
+  if (__atomic_load_n(&g_shared_waits, __ATOMIC_RELAXED) == 0U) {
+    return NULL;
+  }
+  for (uint32_t number = 0U; number < WAIT_BUCKETS; ++number) {
+    wait_bucket_t *bucket = wait_bucket_lock(number);
+    for (bh_thread_t *thread = wait_next(bucket, &bucket->threads); thread;
+         thread = wait_next(bucket, &thread->wait_link)) {
+      if (thread->wait_kind == THREAD_WAIT_SHARED_WORD && thread->wait_table == table &&
+          thread->wait_cap == cap_id) {
+        *out_bucket = bucket;
+        return thread;
+      }
+    }
+    spin_unlock(&bucket->lock);
+  }
+  return NULL;
+}
+
+bool thread_waits_through(const void *table, uint32_t cap_id) {
+  wait_bucket_t *bucket;
+  if (!wait_find_through(table, cap_id, &bucket)) {
+    return false;
+  }
+  spin_unlock(&bucket->lock);
+  return true;
+}
+
+void thread_wait_end_through(const void *table, uint32_t cap_id) {
+  wait_bucket_t *bucket;
+  bh_thread_t *thread;
+  while ((thread = wait_find_through(table, cap_id, &bucket)) != NULL) {
+    const uint64_t tid = thread->thread_id;
+    const uint32_t wait_number = thread->wait_number;
+    const bool asleep = thread->wait_asleep;
+    wait_end(thread);
+    spin_unlock(&bucket->lock);
+    if (asleep) {
+      /* A thread sleeps on the CPU where it looked up the capability, which is this one */
+      (void)sched_wake_from_wait(tid, wait_number);
+    }
   }
 }
 

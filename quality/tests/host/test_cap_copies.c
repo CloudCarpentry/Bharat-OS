@@ -53,6 +53,16 @@ void kernel_panic(const char *message) { puts(message); abort(); }
 void console_log(int level, const char *format, ...) { (void)level; (void)format; }
 int mk_dispatch_legacy_adapter(const bh_mk_wire_message_t *message) { (void)message; return -1; }
 
+static uint32_t g_waits_through[8]; /* copies that threads wait through */
+void thread_wait_end_through(const void *table, uint32_t cap_id) { (void)table; (void)cap_id; }
+bool thread_waits_through(const void *table, uint32_t cap_id) {
+    (void)table;
+    for (uint32_t i = 0U; i < 8U; ++i) {
+        if (cap_id != 0U && g_waits_through[i] == cap_id) return true;
+    }
+    return false;
+}
+
 static void serve(uint32_t cpu) {
     uint32_t saved = g_cpu;
     g_cpu = cpu;
@@ -236,13 +246,13 @@ static void test_revoke_ends_copies_everywhere(void) {
     end();
 }
 
-/* A program's capability to itself, for what its threads do on any CPU */
-static void test_process_capability_has_copies(void) {
+/* What the waits of threads use: a program's capability to itself, and to memory */
+static void test_capability_to_wait_has_copies(cap_type_t type, cap_rights_mask_t right) {
     start();
     uint32_t self;
     capability_entry_t entry;
     g_cpu = HOME;
-    assert(cap_table_grant(g_program, CAP_TYPE_PROCESS, 0x1000U, CAP_RIGHT_RESOURCE_ALLOC, &self) == 0);
+    assert(cap_table_grant(g_program, type, 0x1000U, right, &self) == 0);
     for (uint32_t i = 0U; i < 2U; ++i) {
         g_cpu = AWAY;
         capability_table_t *table = g_program;
@@ -250,11 +260,11 @@ static void test_process_capability_has_copies(void) {
         assert(cap_use_here(&table, &cap) == K_OK);
         if (i == 0U) {
             assert(g_cpu == AWAY && g_trips_home == 0U);
-            assert(cap_table_lookup(table, cap, CAP_TYPE_PROCESS, CAP_RIGHT_RESOURCE_ALLOC, &entry) == 0 &&
-                   entry.object_ref == 0x1000U && entry.rights == CAP_RIGHT_RESOURCE_ALLOC);
+            assert(cap_table_lookup(table, cap, type, right, &entry) == 0 &&
+                   entry.object_ref == 0x1000U && entry.rights == right);
             revoke_at_home(self);
         } else {
-            assert(g_cpu == HOME && cap_table_lookup(table, cap, CAP_TYPE_PROCESS, 0U, NULL) != 0);
+            assert(g_cpu == HOME && cap_table_lookup(table, cap, type, 0U, NULL) != 0);
         }
     }
     end();
@@ -301,13 +311,45 @@ static void test_room_for_copies_is_limited(void) {
     end();
 }
 
+/* A copy that a thread waits through does not make room, or threads would wake each other */
+static void test_copies_in_use_stay(void) {
+    start();
+    enum { SETS = 16, WAYS = 4 };
+    uint32_t caps[SETS * (WAYS + 1)];
+    capability_entry_t entry;
+    g_cpu = HOME;
+    assert(cap_table_lookup(g_program, g_send, CAP_TYPE_ENDPOINT, 0U, &entry) == 0);
+    for (uint32_t i = 0U; i < SETS * (WAYS + 1U); ++i) {
+        assert(cap_table_grant(g_program, CAP_TYPE_ENDPOINT, entry.object_ref, BOTH_ENDS,
+                               &caps[i]) == 0);
+    }
+    for (uint32_t i = 0U; i <= WAYS; ++i) {
+        capability_table_t *table = g_program;
+        uint32_t cap = caps[i * SETS]; /* all in one set */
+        g_cpu = AWAY;
+        assert(cap_use_here(&table, &cap) == K_OK);
+        assert(g_cpu == (i < WAYS ? AWAY : HOME));
+        if (i < WAYS) g_waits_through[i] = cap;
+    }
+    /* One of the threads is done. Its copy makes room, and the others stay. */
+    g_waits_through[2] = 0U;
+    g_cpu = AWAY;
+    assert(use(caps[WAYS * SETS], CAP_RIGHT_ENDPOINT_SEND, NULL) == 0 && g_cpu == AWAY);
+    for (uint32_t i = 0U; i < WAYS; ++i) {
+        assert((cap_table_lookup(g_copies, g_waits_through[i], CAP_TYPE_ENDPOINT, 0U, NULL) == 0) ==
+               (i != 2U));
+    }
+    memset(g_waits_through, 0, sizeof(g_waits_through));
+    end();
+}
+
 static void test_what_has_no_copy_goes_home(void) {
     start();
-    uint32_t memory;
+    uint32_t bootstrap;
     g_cpu = HOME;
-    assert(cap_table_grant(g_program, CAP_TYPE_MEMORY, 0x1000U,
-                           CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DELEGATE, &memory) == 0);
-    const uint32_t bad[] = {memory, 0U, g_send + (1U << BH_CAP_GEN_SHIFT), bh_cap_index(g_send),
+    assert(cap_table_grant(g_program, CAP_TYPE_BOOTSTRAP, 0x1000U,
+                           CAP_RIGHT_BOOTSTRAP_LAUNCH | CAP_RIGHT_DELEGATE, &bootstrap) == 0);
+    const uint32_t bad[] = {bootstrap, 0U, g_send + (1U << BH_CAP_GEN_SHIFT), bh_cap_index(g_send),
                             0xFFFFFFFFU, (1U << BH_CAP_GEN_SHIFT)};
     for (uint32_t i = 0U; i < BHARAT_ARRAY_SIZE(bad); ++i) {
         g_cpu = AWAY;
@@ -328,7 +370,7 @@ static void test_what_has_no_copy_goes_home(void) {
     g_cpu = AWAY;
     g_no_program = true;
     capability_table_t *table = g_program;
-    uint32_t cap = memory;
+    uint32_t cap = bootstrap;
     assert(cap_use_here(&table, &cap) == K_ERR_CAP_OWNERSHIP);
     g_no_program = false;
 
@@ -569,8 +611,10 @@ int main(void) {
     test_right_to_delegate_is_not_needed();
     test_revoke_ends_copies_everywhere();
     test_revoke_overtakes_no_copy();
-    test_process_capability_has_copies();
+    test_capability_to_wait_has_copies(CAP_TYPE_PROCESS, CAP_RIGHT_RESOURCE_ALLOC);
+    test_capability_to_wait_has_copies(CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP);
     test_room_for_copies_is_limited();
+    test_copies_in_use_stay();
     test_what_has_no_copy_goes_home();
     test_messages_away_from_home();
     test_message_with_a_capability();

@@ -1396,6 +1396,45 @@ static void test_wait_that_is_given_up(void) {
   assert(thread_wait_finish(0U) == K_OK); /* and not a timeout */
 }
 
+/* Of two programs, on two CPUs. The table stands for that of the CPU. */
+static void test_waits_for_a_shared_word(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  bh_process_t *programs[2] = {process_create("one"), process_create("two")};
+  bh_thread_t *first = thread_of(programs[0]);
+  bh_thread_t *waiting[3];
+  int tables[2];
+  for (uint32_t i = 0; i < 3U; ++i) {
+    waiting[i] = thread_of(programs[i % 2U]);
+    make_current(waiting[i], 20U);
+    thread_wait_begin_shared(0x80001000U, &tables[i / 2U], 7U + i % 2U);
+    waiting[i]->wait_asleep = true;
+    sched_block();
+  }
+  make_current(first, 23U);
+  /* Neither the same number as an address, nor another word */
+  assert(thread_wake(programs[0], THREAD_WAIT_WORD, 0x80001000U, UINT32_MAX, 9U) == 0U);
+  assert(thread_wake(NULL, THREAD_WAIT_SHARED_WORD, 0x80001004U, UINT32_MAX, 9U) == 0U);
+  assert(thread_wake(NULL, THREAD_WAIT_SHARED_WORD, 0x80001000U, UINT32_MAX, 1U) == 1U);
+  assert(waiting[0]->state == THREAD_STATE_READY && waiting[1]->state == THREAD_STATE_BLOCKED);
+
+  /* A capability that ends takes only the waits through itself along */
+  assert(thread_waits_through(&tables[0], 8U) && !thread_waits_through(&tables[0], 7U));
+  thread_wait_end_through(&tables[1], 8U);
+  thread_wait_end_through(&tables[0], 9U);
+  assert(waiting[1]->state == THREAD_STATE_BLOCKED && waiting[2]->state == THREAD_STATE_BLOCKED);
+  thread_wait_end_through(&tables[0], 8U);
+  assert(waiting[1]->state == THREAD_STATE_READY && waiting[2]->state == THREAD_STATE_BLOCKED);
+  assert(!thread_waits_through(&tables[0], 8U) && thread_waits_through(&tables[1], 7U));
+
+  /* Nor does a thread that ended count any more */
+  assert(sched_terminate_tid(waiting[2]->thread_id) == K_OK);
+  run_all(10U);
+  g_cpu = 0U;
+  assert(!thread_waits_through(&tables[1], 7U));
+  assert(thread_wake(NULL, THREAD_WAIT_SHARED_WORD, 0x80001000U, UINT32_MAX, 9U) == 0U);
+}
+
 /* From one word to another, as many as asked for, and without waking anyone */
 static void test_waits_move_to_another_word(void) {
   reset();
@@ -1930,6 +1969,7 @@ int main(void) {
   test_waits_of_a_program();
   test_waits_on_other_cpus();
   test_wait_that_is_given_up();
+  test_waits_for_a_shared_word();
   test_waits_move_to_another_word();
   test_ticks_for_a_time();
   test_thread_pointers();
