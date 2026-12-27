@@ -50,17 +50,23 @@ static const cap_copy_t *cap_copy_find(const cap_copies_t *here, uint32_t cspace
     return NULL;
 }
 
-/* Returns a place in the index that names no live copy. */
+/* Returns a place in the index that names no live copy, or NULL if threads wait through all
+ * the copies that could make room. */
 static cap_copy_t *cap_copy_make_room(cap_copies_t *here, uint32_t set) {
     for (uint32_t way = 0U; way < CAP_COPY_WAYS; ++way) {
         if (!cap_copy_is_live(here, &here->copies[set][way])) {
             return &here->copies[set][way];
         }
     }
-    cap_copy_t *copy = &here->copies[set][here->oldest[set]++ % CAP_COPY_WAYS];
-    /* Never shared onwards, so this asks no other CPU */
-    (void)cap_table_revoke(here->table, copy->copy_id);
-    return copy;
+    for (uint32_t tries = 0U; tries < CAP_COPY_WAYS; ++tries) {
+        cap_copy_t *copy = &here->copies[set][here->oldest[set]++ % CAP_COPY_WAYS];
+        if (!thread_waits_through(here->table, copy->copy_id)) {
+            /* Never shared onwards, so this asks no other CPU */
+            (void)cap_table_revoke(here->table, copy->copy_id);
+            return copy;
+        }
+    }
+    return NULL;
 }
 
 static const cap_copy_t *cap_copy_fetch(cap_copies_t *here, const capability_table_t *home,
@@ -72,6 +78,9 @@ static const cap_copy_t *cap_copy_fetch(cap_copies_t *here, const capability_tab
         return NULL;
     }
     cap_copy_t *copy = cap_copy_make_room(here, cap_copy_set(home->cspace_id, cap_id));
+    if (copy == NULL) {
+        return NULL;
+    }
     copy->cspace_id = 0U;
     bh_cap_locator_t entry = cap_locator_make(home, bh_cap_index(cap_id) - 1U,
                                               bh_cap_generation(cap_id), 0U);

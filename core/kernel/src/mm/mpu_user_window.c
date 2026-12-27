@@ -110,6 +110,8 @@ static uint32_t *shared_refs(uint64_t base) {
     return __atomic_load_n(refs, __ATOMIC_ACQUIRE) != 0U ? refs : NULL;
 }
 
+bool mpu_user_window_is_shared(uint64_t base) { return shared_refs(base) != NULL; }
+
 void mpu_user_window_get_shared(uint64_t base) {
     uint32_t *refs = shared_refs(base);
     if (refs) __atomic_fetch_add(refs, 1U, __ATOMIC_RELAXED);
@@ -161,6 +163,11 @@ kstatus_t mpu_user_window_alloc_shared(mem_account_t *account, size_t size,
     (void)size;
     (void)out_base;
     return K_ERR_UNSUPPORTED;
+}
+
+bool mpu_user_window_is_shared(uint64_t base) {
+    (void)base;
+    return false;
 }
 
 void mpu_user_window_get_shared(uint64_t base) {

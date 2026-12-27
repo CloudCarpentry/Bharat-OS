@@ -182,6 +182,65 @@ static bool measure_wake(uint32_t home) {
     return true;
 }
 
+/* --- Two programs that wait for each other in memory that both use --- */
+
+#define SHARED_ADDRESS 0x68000000U
+#define SHARED_LENGTH 0x1000U
+#define SHARED_TICKS 5000U
+#define SHARED_PING 0U /* the positions are in different cache lines */
+#define SHARED_PONG 0x100U
+
+static uint32_t g_shared_cap;
+static uint8_t *g_shared;
+
+static uint32_t *shared_word(uint32_t position) { return (uint32_t *)(void *)&g_shared[position]; }
+
+static bool shared_begin(void) {
+    const bharat_bootstrap_info_t *boot = &bharat_runtime_get_startup()->bootstrap;
+    uint32_t word = 0U;
+    uint32_t length = 0U;
+    void *address = NULL;
+    if (!compute_on(boot->home_core_id) || bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) != 0 ||
+        ipc_endpoint_receive((uint32_t)boot->service_receive_endpoint, &word, sizeof(word), &length,
+                             SHARED_TICKS, &g_shared_cap) != 0 ||
+        bh_shared_map(self_cap(), g_shared_cap, SHARED_ADDRESS, SHARED_LENGTH,
+                      BH_VM_PROT_READ | BH_VM_PROT_WRITE, &address) != 0) return false;
+    g_shared = address;
+    return true;
+}
+
+/* Changes one word and waits until the other one is no longer before */
+static bool shared_tell_and_wait(uint32_t tell, uint32_t value, uint32_t wait, uint32_t before) {
+    __atomic_store_n(shared_word(tell), value, __ATOMIC_RELEASE);
+    if (bh_shared_wake(g_shared_cap, tell, 1U) != 0) return false;
+    while (__atomic_load_n(shared_word(wait), __ATOMIC_ACQUIRE) == before) {
+        const long status = bh_shared_wait(g_shared_cap, wait, before, BH_WAIT_FOREVER);
+        if (status != 0 && status != BH_ERR_TRY_AGAIN) return false;
+    }
+    return true;
+}
+
+static int32_t shared_answer(void) {
+    uint32_t seen = 0U;
+    if (!shared_begin()) return 48;
+    while (shared_tell_and_wait(SHARED_PONG, seen, SHARED_PING, seen)) ++seen;
+    return 49;
+}
+
+static bool shared_ask(void) {
+    static uint32_t before;
+    ++before;
+    return shared_tell_and_wait(SHARED_PING, before, SHARED_PONG, before - 1U);
+}
+
+static int32_t measure_shared(bool other_cpu) {
+    const uint32_t home = bharat_runtime_get_startup()->bootstrap.home_core_id;
+    if (!shared_begin()) return 50;
+    if (!measure(other_cpu ? "shared_word_round_trip.other_cpu" : "shared_word_round_trip.same_cpu",
+                 home, shared_ask, 20U)) return 51;
+    return bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) == 0 ? 0 : 52;
+}
+
 /* What the other programs do meanwhile is in g_load_cases in init_vm_check.c. */
 static const struct {
     const char *name;
@@ -232,6 +291,11 @@ int32_t run_benchmark(uint32_t mode) {
         return load(ask);
     case BH_VM_TEST_CLIENT_LOAD_COMPUTE:
         return load(compute);
+    case BH_VM_TEST_CLIENT_SHARED_ANSWER:
+        return shared_answer();
+    case BH_VM_TEST_CLIENT_SHARED_ASK:
+    case BH_VM_TEST_CLIENT_SHARED_ASK + 1U:
+        return measure_shared(mode != BH_VM_TEST_CLIENT_SHARED_ASK);
     case BH_VM_TEST_CLIENT_NOTHING:
         return bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) == 0 ? 0 : 47;
     default:

@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <ipc_user.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/capability/rights.h>
 #include <bharat/uapi/syscall/bh_syscall_status.h>
 #include <bharat/uapi/system/memory.h>
@@ -18,6 +19,8 @@
  * before the call returns 0. An access after that ends the receiver like any other fault.
  * Closing the first capability ends every mapping. What a program shared with one on
  * another CPU ends at the latest with the program that shared it.
+ *
+ * Threads of several programs wait for each other with bh_shared_wait() and bh_shared_wake().
  *
  * process_cap is the program's own bootstrap.self_process_cap. All functions return 0 or
  * the kernel's status. */
@@ -51,6 +54,25 @@ static inline long bh_shared_send(uint32_t send_cap, uint32_t memory_cap, const 
                                   uint32_t length, uint64_t timeout_ticks) {
     return ipc_endpoint_send(send_cap, message, length, timeout_ticks, memory_cap,
                              (uint32_t)(BH_CAP_RIGHT_MEMORY_MAP | BH_CAP_RIGHT_DELEGATE));
+}
+
+/* Sleeps until a program wakes the word at that position, in bytes from the start of the
+ * memory. The capability gives the right to it, and the memory need not be mapped. Returns 0,
+ * BH_ERR_TRY_AGAIN if the word does not have the expected value, or BH_ERR_TIMEOUT after so
+ * many ticks, BH_WAIT_FOREVER for never. Look at the word again after any of them. Any other
+ * result means that this program may not use the memory, or no longer. */
+static inline long bh_shared_wait(uint32_t memory_cap, uint32_t position, uint32_t expected,
+                                  uint32_t ticks) {
+    const bh_wait_request_t request = {.version = BH_WAIT_ABI_VERSION,
+        .struct_size = sizeof(request), .address = position, .expected = expected,
+        .ticks = ticks};
+    return bh_shared_invoke(memory_cap, BH_MEMORY_OP_WAIT, &request, 0);
+}
+
+/* Change the word first. Needs a capability that is not read-only. */
+static inline long bh_shared_wake(uint32_t memory_cap, uint32_t position, uint32_t threads) {
+    return bh_shared_invoke(memory_cap, BH_MEMORY_OP_WAKE, (const void *)(uintptr_t)position,
+                            (void *)(uintptr_t)threads);
 }
 
 static inline long bh_shared_close(uint32_t memory_cap) {

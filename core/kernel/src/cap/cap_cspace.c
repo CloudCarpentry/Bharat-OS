@@ -516,7 +516,7 @@ static bool cap_may_delegate(const capability_entry_t *entry, cap_rights_mask_t 
 
 /* What system calls use away from home, see cap_copies.c */
 static bool cap_may_be_copied(cap_type_t type) {
-    return type == CAP_TYPE_ENDPOINT || type == CAP_TYPE_PROCESS;
+    return type == CAP_TYPE_ENDPOINT || type == CAP_TYPE_PROCESS || type == CAP_TYPE_MEMORY;
 }
 
 static kstatus_t cap_send_child(capability_table_t *src, uint32_t cap_id,

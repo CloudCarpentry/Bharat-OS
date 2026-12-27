@@ -433,6 +433,40 @@ static const char *measure_under_load(uint32_t namesvc_cap, uint32_t number, uin
     return failed;
 }
 
+/* The program that measures runs on CPU 1, and the one that answers it there or on CPU 2 */
+static const char *measure_shared_word(uint32_t namesvc_cap, uint32_t other_cpu,
+                                       uint64_t *last_id) {
+    const uint32_t self = (uint32_t)bharat_runtime_get_startup()->bootstrap.self_process_cap;
+    const uint32_t modes[2] = {BH_VM_TEST_CLIENT_SHARED_ANSWER,
+                               BH_VM_TEST_CLIENT_SHARED_ASK + other_cpu};
+    bh_bootstrap_launch_result_t programs[2] = {0};
+    bh_bootstrap_service_event_t event = {0};
+    const uint32_t word = 0U;
+    uint32_t memory = 0U;
+    uint32_t length = 0U;
+    const char *failed = NULL;
+    EXPECT("BENCH_MEMORY", bh_shared_create(self, 0x1000U, &memory) == 0);
+    for (uint32_t i = 0; i < 2U && !failed; ++i) {
+        uint32_t lent = 0U;
+        failed = start_program(namesvc_cap, modes[i], i == 0U ? 1U + other_cpu : 1U, last_id,
+                               &programs[i]);
+        if (failed) return failed;
+        EXPECT("BENCH_DERIVE", bh_shared_derive(memory, 0U, &lent) == 0);
+        EXPECT("BENCH_SEND", bh_shared_send(programs[i].service_send_cap, lent, &word,
+                                            sizeof(word), END_TICKS) == 0);
+    }
+    EXPECT("BENCH_SHARED", ipc_endpoint_receive(programs[1].event_receive_cap, &event, sizeof(event),
+                                                &length, 12U * END_TICKS, NULL) == 0 &&
+                               event.type == BH_BOOTSTRAP_EVENT_READY);
+    /* The one that answers still waits, and may report that this ended */
+    EXPECT("BENCH_CLOSE", bh_shared_close(memory) == 0);
+    failed = end_program(&programs[1], modes[1], 0U);
+    if (failed) return failed;
+    EXPECT("BENCH_LAST_WAIT", ipc_endpoint_receive(programs[0].event_receive_cap, &event,
+                                                   sizeof(event), &length, END_TICKS, NULL) == 0);
+    return end_program(&programs[0], modes[0], 0U);
+}
+
 void init_run_benchmark(uint32_t namesvc_cap) {
     const bharat_user_startup_t *startup = bharat_runtime_get_startup();
     const uint64_t online = startup ? startup->bootstrap.online_core_mask : 1U;
@@ -446,6 +480,8 @@ void init_run_benchmark(uint32_t namesvc_cap) {
     if ((online & 0xFU) == 0xFU) {
         for (uint32_t i = 0; i < sizeof(g_load_cases) / sizeof(g_load_cases[0]) && !failed; ++i)
             failed = measure_under_load(namesvc_cap, i, &last_id);
+        for (uint32_t i = 0; i < 2U && !failed; ++i)
+            failed = measure_shared_word(namesvc_cap, i, &last_id);
     }
     report(failed, "USER_INIT: BENCHMARK_OK\n");
 }

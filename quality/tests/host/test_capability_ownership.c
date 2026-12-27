@@ -19,6 +19,7 @@
 #include "../../kernel/include/mm/memory_object.h"
 #include "../../kernel/include/mm/pmm.h"
 #include "../../kernel/include/syscall/usercopy.h"
+#include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/system/memory.h>
 #include "../../lib/cap/include/bharat/cap/cap_authz.h"
 #include "../../lib/cap/include/bharat/cap/cap_validate.h"
@@ -1444,6 +1445,136 @@ static bool is_read_only(uint32_t cpu, uint32_t cap) {
     return cap_memory_is_read_only(&entry);
 }
 
+// The waits of threads, as sched_wait.c does them. One thread at a time is enough here.
+static uint32_t g_shared_words[1024];
+static bool g_waits;
+static uint64_t g_wait_key;
+static const void *g_wait_table;
+static uint32_t g_wait_cap;
+static uint32_t g_waits_ended; // because of the capability
+static void (*g_meanwhile)(void); // runs while the thread waits
+
+void *physmap_phys_to_virt(phys_addr_t physical) {
+    assert(physical == OBJECT_BASE);
+    return g_shared_words;
+}
+void thread_wait_begin_shared(uint64_t key, const void *table, uint32_t cap_id) {
+    assert(!g_waits);
+    g_waits = true;
+    g_wait_key = key;
+    g_wait_table = table;
+    g_wait_cap = cap_id;
+}
+bool thread_wait_cancel(void) {
+    const bool woken = !g_waits;
+    g_waits = false;
+    return woken;
+}
+kstatus_t thread_wait_finish(uint64_t ticks) {
+    if (g_meanwhile != NULL) g_meanwhile();
+    if (!g_waits) return K_OK;
+    assert(ticks != THREAD_WAIT_FOREVER);
+    g_waits = false;
+    return K_ERR_TIMEOUT;
+}
+void thread_wait_end_through(const void *table, uint32_t cap_id) {
+    if (!g_waits || g_wait_table != table || g_wait_cap != cap_id) return;
+    assert(g_object_page.ref_count.value != 0U); // nobody waits in memory that is free
+    g_waits = false;
+    g_waits_ended++;
+}
+bool thread_waits_through(const void *table, uint32_t cap_id) {
+    return g_waits && g_wait_table == table && g_wait_cap == cap_id;
+}
+uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
+                     uint32_t bits, uint32_t max) {
+    assert(process == NULL && kind == THREAD_WAIT_SHARED_WORD && bits == UINT32_MAX);
+    if (!g_waits || key != g_wait_key || max == 0U) return 0U;
+    g_waits = false;
+    return 1U;
+}
+
+static uint32_t g_first_cap; // of the program that made the memory
+static bh_process_t g_program[2]; // each on the CPU with its number
+
+static kstatus_t wait_for(uint32_t cpu, uint32_t cap, uint64_t position, uint32_t expected) {
+    const bh_wait_request_t request = {.version = BH_WAIT_ABI_VERSION,
+        .struct_size = sizeof(request), .address = position, .expected = expected, .ticks = 5U};
+    g_current_cpu_id = cpu;
+    kstatus_t status = bh_memory_object_wait(&g_program[cpu], cap, (uintptr_t)&request);
+    g_current_cpu_id = 0;
+    assert(!g_waits);
+    return status;
+}
+static void wake_from_cpu_0(void) {
+    g_current_cpu_id = 0;
+    g_shared_words[3] = 8U;
+    assert(bh_memory_object_wake(&g_program[0], g_first_cap, 8U, 1U) == K_OK && g_waits);
+    assert(bh_memory_object_wake(&g_program[0], g_first_cap, 12U, 1U) == K_OK && !g_waits);
+    g_current_cpu_id = 1;
+}
+static void close_on_cpu_0(void) {
+    assert(revoke_on(0, g_first_cap) == 0);
+    g_current_cpu_id = 1;
+}
+
+// Two programs name a word by their own capabilities to the memory
+static void test_waits_in_shared_memory(void) {
+    printf("Running waits in shared memory...\n");
+    setup_host_test_environment();
+    for (uint32_t cpu = 0; cpu < 2U; ++cpu)
+        g_program[cpu] = (bh_process_t){.process_id = g_mock_cap_tables[cpu].owner_pid,
+                                        .security_sandbox_ctx = &g_mock_cap_tables[cpu]};
+    uint32_t looks = 0;
+    assert(create_memory(PAGE_SIZE, &g_first_cap) == K_OK);
+    assert(derive_memory(g_first_cap, BH_MEMORY_DERIVE_READ_ONLY, &looks) == K_OK);
+    const uint32_t on1 = share(0, 1, looks);
+    g_shared_words[3] = 7U;
+
+    // Waking changes something for others, waiting does not
+    assert(wait_for(1, on1, 12U, 8U) == K_ERR_AGAIN);
+    assert(wait_for(1, on1, 12U, 7U) == K_ERR_TIMEOUT);
+    g_current_cpu_id = 1;
+    assert(bh_memory_object_wake(&g_program[1], on1, 12U, 1U) == K_ERR_CAP_DENIED);
+    g_current_cpu_id = 0;
+    g_meanwhile = wake_from_cpu_0;
+    assert(wait_for(1, on1, 12U, 7U) == K_OK);
+    g_meanwhile = NULL;
+
+    // Nothing outside of what the capability names
+    assert(wait_for(1, on1, PAGE_SIZE, 0U) == K_ERR_INVALID_ARG);
+    assert(wait_for(1, on1, UINT64_MAX - 3U, 0U) == K_ERR_INVALID_ARG);
+    assert(wait_for(1, on1, 13U, 0U) == K_ERR_INVALID_ARG);
+    uint32_t other = 0;
+    assert(cap_table_grant_scoped(&g_mock_cap_tables[0], CAP_TYPE_MEMORY, OBJECT_BASE, PAGE_SIZE,
+                                  CAP_RIGHT_MEMORY_SHARE, &other) == 0);
+    assert(wait_for(0, other, 12U, 8U) == K_ERR_CAP_DENIED);
+    assert(revoke_on(0, other) == 0);
+    assert(cap_table_grant(&g_mock_cap_tables[0], CAP_TYPE_PROCESS, 0x1000U,
+                           CAP_RIGHT_RESOURCE_ALLOC, &other) == 0);
+    assert(wait_for(0, other, 12U, 8U) != K_OK);
+    assert(revoke_on(0, other) == 0);
+
+    // Memory of a device, and an address that is not a memory object
+    assert(cap_table_grant_scoped(&g_mock_cap_tables[0], CAP_TYPE_MEMORY, OBJECT_BASE, PAGE_SIZE,
+                                  CAP_RIGHT_MEMORY_MAP, &other) == 0);
+    assert(cap_memory_set_flags(&g_mock_cap_tables[0], other, CAP_MEMORY_FLAG_DEVICE) == K_OK);
+    assert(wait_for(0, other, 12U, 8U) == K_ERR_UNSUPPORTED);
+    assert(revoke_on(0, other) == 0);
+    g_object_page.flags &= ~PAGE_FLAG_MEMORY_OBJECT;
+    assert(wait_for(0, g_first_cap, 12U, 8U) == K_ERR_UNSUPPORTED);
+    g_object_page.flags |= PAGE_FLAG_MEMORY_OBJECT;
+
+    // The one that made the memory takes it back, and the wait on the other CPU ends
+    g_object_frees = 0;
+    g_waits_ended = 0;
+    g_meanwhile = close_on_cpu_0;
+    const kstatus_t status = wait_for(1, on1, 12U, 8U);
+    g_meanwhile = NULL;
+    assert(status != K_OK && status != K_ERR_TIMEOUT && status != K_ERR_AGAIN);
+    assert(g_waits_ended == 1U && g_object_frees == 1U);
+}
+
 // Each receiver gets a capability of its own, which the sharer can take back alone
 static void test_shared_memory_capabilities(void) {
     printf("Running shared memory capabilities...\n");
@@ -1666,6 +1797,7 @@ int main(void) {
     test_table_grows_for_other_cores();
     test_memory_lives_as_long_as_its_capabilities();
     test_shared_memory_capabilities();
+    test_waits_in_shared_memory();
     test_memory_is_charged_to_its_creator();
     test_cap_deep_delegation_chain();
     test_cap_wide_delegation_tree();

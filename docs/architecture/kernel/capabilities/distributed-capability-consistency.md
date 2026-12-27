@@ -111,7 +111,7 @@ A message that is received on another CPU than expected is fetched too. An offer
 
 ### Working Copies
 
-A program computes on any CPU, but only its home CPU may use its CSpace. A call that runs on another CPU therefore uses a *working copy* of the capability (`core/kernel/src/cap/cap_copies.c`). These are sending and receiving, and the waits and wake-ups of threads:
+A program computes on any CPU, but only its home CPU may use its CSpace. A call that runs on another CPU therefore uses a *working copy* of the capability (`core/kernel/src/cap/cap_copies.c`). These are sending and receiving, and the waits and wake-ups of threads, also in memory that programs share:
 
 1. `cap_use_here()` looks for a copy on this CPU. If there is none, it asks the home CPU with `FETCH_COPY`.
 2. The home CPU checks the entry, records the other CPU in `remote_child_cores`, and answers with a child that has the same rights. The child lives in a table that belongs to the other CPU's kernel. No program can name it.
@@ -122,8 +122,8 @@ A revoke treats the copy like any other child on another CPU, so **no use can su
 - The copy needs no `CAP_RIGHT_DELEGATE`, because it gives nobody anything. What a program sends to another one is always its own entry, never the copy.
 - Every wait may end a copy. Code that waited calls `cap_use_here()` again and looks up again before it acts.
 - If there is no copy, for whatever reason, the thread goes home and the home CPU decides.
-- A CPU keeps up to 64 copies. A new one takes the place of an older one.
-- Only endpoint and process capabilities have copies, see `cap_may_be_copied()`. A message that carries a capability is received at home, because only the home CPU may add an entry to the CSpace.
+- A CPU keeps up to 64 copies. A new one takes the place of an older one, but not of one that a thread waits through. If no place is left, the thread goes home.
+- Only endpoint, process and memory capabilities have copies, see `cap_may_be_copied()`. A message that carries a capability is received at home, because only the home CPU may add an entry to the CSpace.
 
 ## 5. Failure Handling Semantics
 

@@ -27,6 +27,8 @@ void mpu_user_window_release(address_space_t *aspace);
  * reference and goes back with the last. The account pays for it until then. get and put ignore any other address. */
 kstatus_t mpu_user_window_alloc_shared(struct mem_account *account, size_t size,
                                        uintptr_t *out_base);
+/* True for the start of a block from mpu_user_window_alloc_shared() */
+bool mpu_user_window_is_shared(uint64_t base);
 void mpu_user_window_get_shared(uint64_t base);
 void mpu_user_window_put_shared(uint64_t base);
 

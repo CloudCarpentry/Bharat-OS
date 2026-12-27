@@ -19,6 +19,7 @@
 #define BH_SHARE_PARENT_ADDRESS 0x68000000U
 #define BH_SHARE_CHILD_ADDRESS 0x6A000000U
 #define BH_SHARE_TURNS 40U
+#define BH_SHARE_WAITS 60U /* turns in which the programs wait for each other in the kernel */
 #define BH_SHARE_TICKS 3000U
 #define BH_SHARE_RW (BH_VM_PROT_READ | BH_VM_PROT_WRITE)
 
@@ -26,6 +27,7 @@
 enum {
     BH_SHARE_MSG_WRITABLE = 1, /* answer in the memory, turn by turn */
     BH_SHARE_MSG_READ_ONLY,    /* try to write through it */
+    BH_SHARE_MSG_WAIT,         /* wait for a word until the memory is taken away */
     BH_SHARE_MSG_ENDED,        /* the first capability has been closed */
     BH_SHARE_MSG_COUNT,        /* count in the memory until that is taken away */
 };
@@ -61,6 +63,36 @@ static inline bool bh_share_take_turns(uint32_t *words, uint32_t first) {
         __atomic_store_n(&words[0], turn + 1U, __ATOMIC_RELEASE);
     }
     return bh_share_wait(&words[0], BH_SHARE_TURNS);
+}
+
+/* The position of the word that the programs wait for. Word 0 has its last value only until
+ * the other program goes on. */
+#define BH_SHARE_WAIT_AT 4U
+
+/* The same with one word alone, which starts at 0, and no CPU computes while it waits. Each program names the word
+ * by its own capability to the memory. */
+static inline bool bh_share_wait_in_turns(uint32_t cap, uint32_t *words, uint32_t first) {
+    uint32_t *word = &words[BH_SHARE_WAIT_AT / sizeof(uint32_t)];
+    for (uint32_t turn = first;; turn += 2U) {
+        if (turn > BH_SHARE_WAITS) return true;
+        uint32_t now;
+        while ((now = __atomic_load_n(word, __ATOMIC_ACQUIRE)) != turn) {
+            const long status = bh_shared_wait(cap, BH_SHARE_WAIT_AT, now, BH_SHARE_TICKS);
+            if (status != 0 && status != BH_ERR_TRY_AGAIN) return false;
+        }
+        if (turn == BH_SHARE_WAITS) return true;
+        __atomic_store_n(word, turn + 1U, __ATOMIC_RELEASE);
+        if (bh_shared_wake(cap, BH_SHARE_WAIT_AT, 1U) != 0) return false;
+    }
+}
+
+/* What a program may do with a capability that is read-only. Word 0 is not 0. */
+static inline bool bh_share_may_only_wait(uint32_t cap, uint32_t value) {
+    return bh_shared_wait(cap, 0U, value + 1U, BH_WAIT_FOREVER) == BH_ERR_TRY_AGAIN &&
+           bh_shared_wait(cap, 0U, value, 2U) == BH_ERR_TIMEOUT &&
+           bh_shared_wait(cap, 2U, value, 2U) == BH_ERR_INVALID_ARGUMENT &&
+           bh_shared_wait(cap, BH_SHARE_LENGTH, value, 2U) == BH_ERR_INVALID_ARGUMENT &&
+           bh_shared_wake(cap, 0U, 1U) != 0;
 }
 
 /* Whether the kernel writes a result to the address for this program */
@@ -109,11 +141,13 @@ static inline int32_t bh_share_run_child(const bh_share_child_t *self) {
                       &address) != 0) return 103;
     uint32_t *words = address;
     if (!bh_share_take_turns(words, 1U)) return 104;
+    if (!bh_share_wait_in_turns(cap, words, 1U)) return 125;
     if (!bh_share_kernel_writes(me, &words[8])) return 105;
     if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, BH_SHARE_MSG_WRITABLE)) return 106;
 
     /* The parent has closed what it sent first */
     if (!bh_share_receive(self, BH_SHARE_MSG_ENDED, &copy) || copy != 0U) return 107;
+    if (bh_shared_wait(cap, 0U, 0U, 2U) == BH_ERR_TIMEOUT || bh_shared_wake(cap, 0U, 1U) == 0) return 126;
     if (bh_share_kernel_writes(me, &words[8])) return 108;
     if (bh_shared_unmap(me, words, BH_SHARE_LENGTH) == 0) return 109;
     if (bh_shared_map(me, cap, BH_SHARE_CHILD_ADDRESS, BH_SHARE_LENGTH, BH_VM_PROT_READ,
@@ -133,11 +167,22 @@ static inline int32_t bh_share_run_child(const bh_share_child_t *self) {
     for (uint32_t i = 1; i < BH_SHARE_WORDS; ++i) {
         if (words[i] != bh_share_value(BH_SHARE_TURNS, i)) return 117;
     }
+    if (!bh_share_may_only_wait(cap, words[0]) || !bh_share_may_only_wait(copy, words[0])) return 127;
     if (bh_shared_protect(me, words, BH_SHARE_LENGTH, BH_SHARE_RW) == 0) return 118;
     if (bh_share_kernel_writes(me, &words[8])) return 119;
     if (bh_shared_unmap(me, words, BH_SHARE_LENGTH) != 0) return 120;
     if (bh_shared_close(copy) != 0) return 121;
     if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, BH_SHARE_MSG_READ_ONLY)) return 122;
+
+    /* Nobody wakes it. The wait ends with the right to wait. */
+    if (!bh_share_receive(self, BH_SHARE_MSG_WAIT, &cap) || cap == 0U) return 128;
+    if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, BH_SHARE_MSG_WAIT)) return 129;
+    long status;
+    do {
+        status = bh_shared_wait(cap, 0U, BH_SHARE_TURNS, BH_WAIT_FOREVER);
+    } while (status == 0);
+    if (status == BH_ERR_TRY_AGAIN || status == BH_ERR_TIMEOUT) return 130;
+    if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, BH_SHARE_MSG_ENDED)) return 131;
 
     if (!bh_share_receive(self, BH_SHARE_MSG_COUNT, &cap) || cap == 0U) return 123;
     if (bh_shared_map(me, cap, BH_SHARE_CHILD_ADDRESS, BH_SHARE_LENGTH, BH_SHARE_RW,
@@ -195,6 +240,18 @@ static inline bool bh_share_take_back(uint32_t cap) {
     return false;
 }
 
+/* Lets the other program compute on a CPU that is not its home, if one accepts it */
+static inline void bh_share_send_away(const bh_share_parent_t *p) {
+    for (uint32_t i = 1; i < 32U; ++i) {
+        const uint32_t cpu = (p->child_home + i) % 32U;
+        /* Where CPUs are partitioned, some refuse the program */
+        if ((p->online & (1ULL << cpu)) != 0U &&
+            bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
+                             (const void *)(uintptr_t)(1UL << cpu),
+                             (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) == 0) break;
+    }
+}
+
 /* Returns 0, or the step that failed. The caller then ends the other program, which may
  * have ended already. */
 static inline int32_t bh_share_run_parent(const bh_share_parent_t *p) {
@@ -214,6 +271,8 @@ static inline int32_t bh_share_run_parent(const bh_share_parent_t *p) {
     if (bh_shared_derive(memory, 0U, &lent) != 0) return 5;
     if (!bh_share_tell(p, BH_SHARE_MSG_WRITABLE, lent)) return 6;
     if (!bh_share_take_turns(words, 0U)) return 7;
+    __atomic_store_n(&words[BH_SHARE_WAIT_AT / sizeof(uint32_t)], 0U, __ATOMIC_RELEASE);
+    if (!bh_share_wait_in_turns(memory, words, 0U)) return 27;
     if (!bh_share_child_says(p, BH_SHARE_MSG_WRITABLE)) return 8;
     if (!bh_share_take_back(lent)) return 9;
     if (!bh_share_tell(p, BH_SHARE_MSG_ENDED, 0U)) return 10;
@@ -229,18 +288,25 @@ static inline int32_t bh_share_run_parent(const bh_share_parent_t *p) {
     }
     if (!bh_share_take_back(lent)) return 16;
 
+    /* Taken away from a thread that waits in the kernel, away from its home */
+    words[0] = BH_SHARE_TURNS;
+    if (bh_shared_derive(memory, BH_MEMORY_DERIVE_READ_ONLY, &lent) != 0) return 28;
+    bh_share_send_away(p);
+    if (!bh_share_tell(p, BH_SHARE_MSG_WAIT, lent)) return 29;
+    if (!bh_share_child_says(p, BH_SHARE_MSG_WAIT)) return 30;
+    for (uint32_t i = 0; i < 5U; ++i) bh_share_sleep();
+    if (!bh_share_take_back(lent)) return 31;
+    if (!bh_share_child_says(p, BH_SHARE_MSG_ENDED)) return 32;
+    /* Back home, unless that CPU is kept for programs of another priority */
+    (void)bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
+                           (const void *)(uintptr_t)(1UL << p->child_home),
+                           (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK);
+
     /* Taken away in the middle of an access, also on a CPU that is not the program's home */
     if (bh_shared_derive(memory, 0U, &lent) != 0) return 17;
     if (!bh_share_tell(p, BH_SHARE_MSG_COUNT, lent)) return 18;
     if (!bh_share_counts(&words[0])) return 19;
-    for (uint32_t i = 1; i < 32U; ++i) {
-        const uint32_t cpu = (p->child_home + i) % 32U;
-        /* Where CPUs are partitioned, some refuse the program */
-        if ((p->online & (1ULL << cpu)) != 0U &&
-            bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
-                             (const void *)(uintptr_t)(1UL << cpu),
-                             (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) == 0) break;
-    }
+    bh_share_send_away(p);
     for (uint32_t i = 0; i < 5U; ++i) {
         if (!bh_share_counts(&words[0])) return 21;
     }

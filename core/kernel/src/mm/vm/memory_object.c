@@ -3,10 +3,13 @@
 #include "mm/pmm.h"
 #include "mm/mem_account.h"
 #include "mm/mpu_user_window.h"
+#include "mm/physmap.h"
+#include "sched/sched.h"
 #include "../pmm/pmm_lifecycle.h"
 #include "lib/base/string.h"
 #include "syscall/usercopy.h"
 #include "trap/syscall_status.h"
+#include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/system/memory.h>
 
 #if defined(BHARAT_PROFILE_MPU_ONLY) || defined(PROFILE_MPU_ONLY)
@@ -17,6 +20,10 @@ kstatus_t bh_memory_object_alloc(mem_account_t *account, size_t length, uint64_t
     memset((void *)base, 0, length);
     *out_base = base;
     return K_OK;
+}
+
+static void *memory_object_address(uint64_t physical_base) {
+    return mpu_user_window_is_shared(physical_base) ? (void *)(uintptr_t)physical_base : NULL;
 }
 
 void bh_memory_object_acquire(uint64_t physical_base) {
@@ -30,6 +37,11 @@ void bh_memory_object_release(uint64_t physical_base) {
 static page_t *memory_object_page(uint64_t physical_base) {
     page_t *page = phys_to_page((phys_addr_t)physical_base);
     return page != NULL && (page->flags & PAGE_FLAG_MEMORY_OBJECT) != 0U ? page : NULL;
+}
+
+static void *memory_object_address(uint64_t physical_base) {
+    return memory_object_page(physical_base) != NULL
+               ? physmap_phys_to_virt((phys_addr_t)physical_base) : NULL;
 }
 
 /* The first page of the block carries the reference count for all of it, and in object_id
@@ -129,5 +141,67 @@ kstatus_t bh_memory_object_derive(capability_table_t *table, const capability_en
             bh_copy_to_user((void *)result, &derived, sizeof(derived)));
     }
     if (status != K_OK) (void)cap_table_revoke(table, derived.memory_cap);
+    return status;
+}
+
+/* A word in memory of its own that a program may use through a capability */
+typedef struct {
+    capability_table_t *table; /* what this CPU looks at, see cap_use_here() */
+    uint32_t cap_id;
+    uint64_t key; /* the physical address, which is the same for every program */
+    const uint32_t *word;
+} shared_word_t;
+
+/* The result holds until the thread waits, because this CPU ends no capability before. */
+static kstatus_t find_shared_word(const bh_process_t *self, uint32_t cap_id, uint64_t position,
+                                  bool to_wake, shared_word_t *out) {
+    out->table = self->security_sandbox_ctx;
+    out->cap_id = cap_id;
+    kstatus_t status = cap_use_here(&out->table, &out->cap_id);
+    if (status != K_OK) return status;
+    const cap_validation_request_t request = {
+        .cap_id = out->cap_id, .expected_object_type = CAP_TYPE_MEMORY,
+        .required_rights = CAP_RIGHT_MEMORY_MAP, .requester_pid = self->process_id,
+        .expected_generation = bh_cap_generation(out->cap_id)};
+    capability_entry_t memory;
+    status = cap_validate_ex(out->table, &request, &memory);
+    if (status != K_OK) return status;
+    if (to_wake && cap_memory_is_read_only(&memory)) return K_ERR_CAP_DENIED;
+
+    /* Not the registers of a device, nor what is not known to be memory */
+    const void *start = memory_object_address(memory.object_ref);
+    if (start == NULL || memory.scope_id == 0U || cap_memory_is_uncached(&memory) ||
+        cap_memory_is_device(&memory)) return K_ERR_UNSUPPORTED;
+    if (position % sizeof(uint32_t) != 0U || position >= memory.scope_id) return K_ERR_INVALID_ARG;
+    out->key = memory.object_ref + position;
+    out->word = (const uint32_t *)((uintptr_t)start + (uintptr_t)position);
+    return K_OK;
+}
+
+kstatus_t bh_memory_object_wait(const bh_process_t *self, uint32_t cap_id, uintptr_t request) {
+    bh_wait_request_t req;
+    bh_status_t copied = bh_copy_from_user(&req, (const void *)request, sizeof(req));
+    if (copied != BH_OK) return bh_status_to_kstatus(copied);
+    if (req.version != BH_WAIT_ABI_VERSION || req.struct_size != sizeof(req))
+        return K_ERR_INVALID_ARG;
+
+    shared_word_t shared;
+    kstatus_t status = find_shared_word(self, cap_id, req.address, false, &shared);
+    if (status != K_OK) return status;
+    /* As in user_word_wait(): whoever changes the word next finds this thread */
+    thread_wait_begin_shared(shared.key, shared.table, shared.cap_id);
+    if (__atomic_load_n(shared.word, __ATOMIC_SEQ_CST) != req.expected)
+        return thread_wait_cancel() ? K_OK : K_ERR_AGAIN;
+    status = thread_wait_finish(req.ticks == BH_WAIT_FOREVER ? THREAD_WAIT_FOREVER : req.ticks);
+    /* The wait also ends if the program may no longer use the memory. It learns that here. */
+    return status == K_OK ? find_shared_word(self, cap_id, req.address, false, &shared) : status;
+}
+
+kstatus_t bh_memory_object_wake(const bh_process_t *self, uint32_t cap_id, uintptr_t position,
+                                uint32_t threads) {
+    shared_word_t shared;
+    kstatus_t status = find_shared_word(self, cap_id, position, true, &shared);
+    if (status == K_OK)
+        (void)thread_wake(NULL, THREAD_WAIT_SHARED_WORD, shared.key, UINT32_MAX, threads);
     return status;
 }

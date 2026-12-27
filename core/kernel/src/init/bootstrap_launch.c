@@ -673,6 +673,10 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         const kstatus_t allowed = check_own_process(parent, (uint32_t)cap_id);
         return allowed == K_OK ? invoke_word_operation(parent, opcode, arg0, arg1) : allowed;
     }
+    if (opcode == BH_MEMORY_OP_WAIT)
+        return bh_memory_object_wait(parent, (uint32_t)cap_id, arg0);
+    if (opcode == BH_MEMORY_OP_WAKE)
+        return bh_memory_object_wake(parent, (uint32_t)cap_id, arg0, (uint32_t)arg1);
     /* All else changes the CSpace, or something that has one owner */
     const kstatus_t at_home = cap_go_home(parent_table);
     if (at_home != K_OK) return at_home;
