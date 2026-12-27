@@ -14,13 +14,13 @@ see_also:
 ---
 # Running Linux Programs
 
-An unmodified, statically linked Linux program starts, prints and ends on x86_64, ARM64, ARM32 and RISC-V 64. On x86_64 it can also have several threads. The same file runs on Linux. This page says what works and what does not.
+An unmodified, statically linked Linux program starts, prints and ends on x86_64, ARM64, ARM32 and RISC-V 64. It can also have several threads. The same file runs on Linux. This page says what works and what does not.
 
 This has run in QEMU only. No real hardware has been used, and no speed has been measured.
 
 ## What was tested
 
-`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. On x86_64 it also starts threads with `pthread_create()` (`threads.c`).
+`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`).
 
 `init` runs two of them at once on each CPU in turn, in the targets `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux`, `arm32_edge_headless_linux` and `riscv64_desktop_headless_linux`. The boot contract of each requires the output of all eight. The x86_64 program linked with musl has passed too, outside CI.
 
@@ -41,7 +41,7 @@ The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CR
 | Static and position-independent (`gcc -static-pie`), up to 1 MiB | Runs |
 | Static at a fixed address (`gcc -static`) | Runs on ARM32 and RISC-V 64, where the check uses it. Not tried on ARM64. Refused on x86_64, where the kernel uses the addresses below 1 GiB |
 | Dynamically linked | Refused: it needs a loader and files |
-| Several threads | Run on x86_64, see [Threads](#threads) |
+| Several threads | Runs, see [Threads](#threads) |
 | `fork`, `execve` | The call fails with `ENOSYS` |
 | Reads or writes files | Only `/dev/null`, `/dev/zero`, the console and parts of `/proc` exist |
 | Uses signals | A handler can be set, but no signal is delivered |
@@ -78,7 +78,7 @@ The kernel uses some low addresses itself, for its image or for devices. `hal_mm
 
 ## Threads
 
-`pthread_create()`, `pthread_join()`, `pthread_exit()`, mutexes, condition variables, barriers, detached threads and `_Thread_local` variables work with the GNU C library on x86_64. They use these system calls:
+`pthread_create()`, `pthread_join()`, `pthread_exit()`, mutexes, condition variables, barriers, detached threads and `_Thread_local` variables work with the GNU C library on all four CPUs. They use these system calls:
 
 | Call | What it does here |
 |---|---|
@@ -90,11 +90,13 @@ The kernel uses some low addresses itself, for its image or for devices. `hal_mm
 | `sched_yield`, `nanosleep`, `clock_nanosleep` | As on Linux. The length of a sleep is rounded up to the next tick |
 | `sched_getaffinity` | Shows the CPUs that are on, for the calling thread and the program only |
 
-A Linux thread is a [native thread](../../kernel/tasks-threads/program-threads.md) that begins in the middle of a system call: `arch_user_entry_copy()` gives it the registers of its parent. The scheduler places it on any CPU.
+A Linux thread is a [native thread](../../kernel/tasks-threads/program-threads.md) that begins in the middle of a system call: `arch_user_entry_copy()` gives it the registers of its parent. On RISC-V 64 the pointer to its data (`tp`) is one of them, so `arch_user_entry_set_thread_pointer()` sets it there. On the other CPUs the kernel keeps it for the thread. The scheduler places it on any CPU.
+
+In a static program, one thread must not call `exit()` while another is still inside `pthread_exit()`. `exit()` takes away tables that the other one reads, and the C library then ends the program with `abort()`. This is so on Linux too. Wait with `pthread_join()` first, as `threads.c` does. The kernel log shows such an end as `USER_EXCEPTION: program stopped` with the code of a breakpoint.
 
 Not done:
 
-- ARM64, ARM32 and RISC-V 64. `clone` fails with `ENOSYS` there until they have `arch_user_entry_copy()`. On RISC-V 64 it also has to set `tp` in the saved registers.
+- RISC-V 32, which runs no Linux programs yet.
 - Signals between threads. `pthread_kill()` and `pthread_cancel()` do not work.
 - Timeouts at a time of day. The kernel does not know the date, so `futex` refuses `CLOCK_REALTIME` with a timeout, which `pthread_mutex_timedlock()` and `sem_timedwait()` use. `pthread_cond_timedwait()` works on `CLOCK_MONOTONIC`.
 - Locks that survive the end of their owner, locks that lend a priority, and locks in memory that two programs share.

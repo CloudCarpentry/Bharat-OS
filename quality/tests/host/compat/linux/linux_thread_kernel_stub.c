@@ -6,6 +6,7 @@ kstatus_t arch_user_entry_copy(arch_user_entry_t *out, address_space_t *space,
     (void)out; (void)space; (void)frame; (void)sp;
     return K_ERR_UNSUPPORTED;
 }
+bool arch_user_entry_set_thread_pointer(arch_user_entry_t *e, const uintptr_t *v) { (void)e; (void)v; return false; }
 bh_thread_t *user_thread_create(bh_process_t *p, const arch_user_entry_t *e) { (void)p; (void)e; return NULL; }
 kstatus_t user_thread_release(bh_thread_t *t, uint32_t c, uint32_t p) { (void)t; (void)c; (void)p; return K_OK; }
 kstatus_t user_thread_wait_for_end(const bh_process_t *p, uint64_t id) { (void)p; (void)id; return K_OK; }

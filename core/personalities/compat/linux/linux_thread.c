@@ -98,11 +98,16 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
     if (status == K_ERR_UNSUPPORTED) return bh_op_result_value(-LINUX_ENOSYS);
     if (status != K_OK) return bh_op_result_value(-LINUX_EINVAL);
 
+    const bool new_pointer = (flags & CLONE_SETTLS) != 0U;
+    const bool in_registers =
+        arch_user_entry_set_thread_pointer(&entry, new_pointer ? &thread_pointer : NULL);
+
     bh_thread_t *thread = create_thread(ctx->process, &entry);
     if (!thread) return bh_op_result_value(-LINUX_EAGAIN);
     /* Refuses an address that the CPU would fault on */
-    if (sched_give_thread_pointer(thread, (flags & CLONE_SETTLS) != 0U
-                                              ? thread_pointer : sched_thread_pointer()) != K_OK) {
+    if (!in_registers &&
+        sched_give_thread_pointer(thread, new_pointer ? thread_pointer
+                                                      : sched_thread_pointer()) != K_OK) {
         (void)thread_destroy(thread);
         return bh_op_result_value(-LINUX_EPERM);
     }

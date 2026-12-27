@@ -171,22 +171,20 @@ static int waits_last(void) {
            nanosleep(&length, NULL) == 0 && now_ns() - between >= length.tv_nsec;
 }
 
-static void print_result(const char *name, int arguments, const char *more) {
-    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, " REGISTERS " %s%s\n", name, arguments,
-           0.125, has_registers() ? "kept" : "not available", more);
+static void print_result(const char *name, int arguments) {
+    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, " REGISTERS " %s, threads\n", name, arguments,
+           0.125, has_registers() ? "kept" : "not available");
 }
 
-#ifdef LINUX_HELLO_THREADS
 static const char *g_name;
 static int g_arguments;
 
 /* Runs in another thread, after the first one has ended. exit() ends the one that waits too. */
 static void *report(void *argument) {
     (void)argument;
-    print_result(g_name, g_arguments, ", threads");
+    print_result(g_name, g_arguments);
     exit(0);
 }
-#endif
 
 int main(int argc, char **argv) {
     if (!sorted_numbers() || !large_memory() || !deep_stack() || !waits_last() ||
@@ -194,7 +192,6 @@ int main(int argc, char **argv) {
         printf("LINUX_PROGRAM: %s FAILED\n", argv[0]);
         return 1;
     }
-#ifdef LINUX_HELLO_THREADS
     const char *failed = threads_failed_step();
     if (failed) {
         printf("LINUX_PROGRAM: %s FAILED: %s\n", argv[0], failed);
@@ -203,8 +200,4 @@ int main(int argc, char **argv) {
     g_name = argv[0];
     g_arguments = argc;
     return threads_end_from_another(report);
-#else
-    print_result(argv[0], argc, "");
-    return 0;
-#endif
 }

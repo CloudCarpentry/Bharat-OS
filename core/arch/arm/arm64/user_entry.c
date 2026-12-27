@@ -21,7 +21,56 @@ kstatus_t arch_user_entry_prepare(
     out->user_sp = user_sp;
     out->arg0 = arg0;
     out->aspace = aspace;
+    out->has_registers = false;
     return K_OK;
+}
+
+kstatus_t arch_user_entry_copy(
+    arch_user_entry_t *out,
+    address_space_t *aspace,
+    const trap_frame_t *frame,
+    uintptr_t user_sp)
+{
+    if (!out || !aspace || !frame || !frame->from_user) return K_ERR_INVALID_ARG;
+    out->entry_pc = frame->pc;
+    out->user_sp = user_sp;
+    out->aspace = aspace;
+    out->flags = frame->status; /* PSTATE of a program, which holds its condition flags */
+    out->has_registers = true;
+    for (uint32_t i = 0; i < ARCH_USER_ENTRY_REGISTERS; ++i) out->registers[i] = frame->gpr[i];
+    out->registers[0] = 0U; /* what the system call returns here */
+    return K_OK;
+}
+
+__attribute__((noreturn)) static void enter_with_registers(const arch_user_entry_t *entry) {
+    __asm__ volatile (
+        "msr daifset, #0xf\n\t" /* no nested IRQ may overwrite ELR/SPSR */
+        "msr elr_el1, %1\n\t"
+        "msr sp_el0, %2\n\t"
+        "msr spsr_el1, %3\n\t"
+        "mov x30, %0\n\t"
+        "ldp x0, x1, [x30]\n\t"
+        "ldp x2, x3, [x30, #16]\n\t"
+        "ldp x4, x5, [x30, #32]\n\t"
+        "ldp x6, x7, [x30, #48]\n\t"
+        "ldp x8, x9, [x30, #64]\n\t"
+        "ldp x10, x11, [x30, #80]\n\t"
+        "ldp x12, x13, [x30, #96]\n\t"
+        "ldp x14, x15, [x30, #112]\n\t"
+        "ldp x16, x17, [x30, #128]\n\t"
+        "ldp x18, x19, [x30, #144]\n\t"
+        "ldp x20, x21, [x30, #160]\n\t"
+        "ldp x22, x23, [x30, #176]\n\t"
+        "ldp x24, x25, [x30, #192]\n\t"
+        "ldp x26, x27, [x30, #208]\n\t"
+        "ldp x28, x29, [x30, #224]\n\t"
+        "ldr x30, [x30, #240]\n\t"
+        "eret\n\t"
+        :
+        : "r"(entry->registers), "r"(entry->entry_pc), "r"(entry->user_sp), "r"(entry->flags)
+        : "memory"
+    );
+    __builtin_unreachable();
 }
 
 static void print_hex(uint64_t val) {
@@ -38,6 +87,11 @@ __attribute__((noreturn))
 void arch_enter_user(const arch_user_entry_t *entry) {
     if (!entry || !entry->aspace || !entry->aspace->prot_domain) {
         kernel_panic("arch_enter_user: invalid entry or aspace");
+    }
+    if (entry->has_registers) {
+        if (prot_domain_activate(entry->aspace->prot_domain) != K_OK)
+            kernel_panic("arch_enter_user: prot_domain_activate failed");
+        enter_with_registers(entry);
     }
 
     console_write_raw("[ARCH_ENTER_USER_ARM64]\n", 25);

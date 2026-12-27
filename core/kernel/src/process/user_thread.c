@@ -48,6 +48,12 @@ __attribute__((weak)) kstatus_t arch_user_entry_copy(arch_user_entry_t *out,
     return K_ERR_UNSUPPORTED;
 }
 
+__attribute__((weak)) bool arch_user_entry_set_thread_pointer(arch_user_entry_t *entry,
+                                                              const uintptr_t *value) {
+    (void)entry; (void)value;
+    return false;
+}
+
 bh_thread_t *user_thread_create(bh_process_t *process, const arch_user_entry_t *entry) {
     if (__atomic_load_n(&process->ending, __ATOMIC_ACQUIRE)) return NULL;
     bh_thread_t *thread = thread_create_detached_arg(process, user_thread_enter, entry);

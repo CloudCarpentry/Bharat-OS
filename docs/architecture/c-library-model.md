@@ -21,7 +21,7 @@ their own, so the system owes them Linux system calls, not a C library.
 | Programs | C library | Runs today |
 | --- | --- | --- |
 | Native | [bharatlibc](../../core/lib/bharatlibc/README.md) | On every architecture and memory model of the smoke targets |
-| Linux | glibc or musl, from the program | A static program on x86_64, ARM64, ARM32 and RISC-V 64. Threads on x86_64. No files or shared libraries |
+| Linux | glibc or musl, from the program | A static program, also with threads, on x86_64, ARM64, ARM32 and RISC-V 64. No files or shared libraries |
 | Android | Bionic, from the Android system files | No |
 
 ## Native
@@ -50,7 +50,7 @@ in `core/personalities/compat/linux/linux_syscall.c`. These calls are **not** in
 | Reads a file | `rseq`, `set_robust_list` | also `pread64` | none |
 | Starts a thread | also `clone3`, `madvise` | also `pread64` | none |
 
-A call in the table need not work: `clone` answers `ENOSYS` on every CPU but x86_64. glibc goes on without `rseq` and
+A call in the table need not work: `clone` only starts threads, and answers `ENOSYS` to `fork()`. glibc goes on without `rseq` and
 `set_robust_list`, so `linux_hello` runs today. The same source built with
 `musl-gcc -static-pie` was also run by hand in QEMU and passed on all four CPUs.
 
@@ -67,7 +67,7 @@ first instruction on, and Binder. No Bionic program has been tried.
 ## Order of work
 
 1. A static musl program in the smoke check, next to `linux_hello`.
-2. `clone` on native threads, then `clone3`.
+2. `clone3`. `clone` starts threads on all four CPUs.
 3. Linux file calls and `mmap` of files on a file system.
 4. A loader that starts `ld-musl`, then `ld-linux`.
 5. ARM32, then RISC-V 32.

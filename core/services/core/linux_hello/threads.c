@@ -134,10 +134,22 @@ static void *wait_forever(void *argument) {
     return argument;
 }
 
+static pthread_t g_first;
+static void *(*g_last)(void *);
+
+/* exit() takes away the tables that pthread_exit() reads in a static program, and abort() ends
+ * the program if both run at the same time. So the first thread has to be gone before. */
+static void *after_first(void *argument) {
+    if (pthread_join(g_first, NULL) != 0) return NULL;
+    return g_last(argument);
+}
+
 int threads_end_from_another(void *(*last)(void *)) {
     pthread_t thread;
+    g_first = pthread_self();
+    g_last = last;
     pthread_mutex_lock(&g_lock);
     if (pthread_create(&thread, NULL, wait_forever, NULL) != 0) return 1;
-    if (pthread_create(&thread, NULL, last, NULL) != 0) return 1;
+    if (pthread_create(&thread, NULL, after_first, NULL) != 0) return 1;
     pthread_exit(NULL);
 }
