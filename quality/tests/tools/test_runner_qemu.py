@@ -268,3 +268,22 @@ def test_build_qemu_command_preserves_arch_boot_args():
     cmd = build_qemu_command(manifest)
     assert "-append" in cmd
     assert cmd[cmd.index("-append") + 1] == "console=ttyS0 root=/dev/ram0"
+
+
+def test_gui_mode_does_not_duplicate_display_or_pointer_devices():
+    manifest = {
+        "arch": "x86_64",
+        "run_config": {
+            "nographic": False,
+            "extra_args": [
+                "-device", "virtio-keyboard-pci",
+                "-device", "virtio-tablet-pci",
+                "-device", "virtio-multitouch-pci",
+            ],
+        },
+        "artifacts": {},
+    }
+    cmd = build_qemu_command(manifest, display_override="gui")
+    assert cmd.count("virtio-gpu-pci") == 1
+    assert cmd.count("virtio-tablet-pci") == 1
+    assert cmd.index("virtio-tablet-pci") < cmd.index("virtio-multitouch-pci")

@@ -46,9 +46,19 @@ targets:
     alias_of: x86_64_desktop_headless
     also_required: *windows_shown
 
+  x86_64_desktop_full_gui:
+    description: "x86_64 full bootable graphical desktop on four CPUs with windowed shell and apps"
+    alias_of: x86_64_desktop_smp_headless
+    also_required: *windows_shown
+
   arm64_desktop_gui:
     description: "ARM64 graphical desktop must also complete real userspace bootstrap"
     alias_of: arm64_desktop_headless
+    also_required: *windows_shown
+
+  arm64_desktop_full_gui:
+    description: "ARM64 full bootable graphical desktop on four CPUs with windowed shell and apps"
+    alias_of: arm64_desktop_smp_headless
     also_required: *windows_shown
 
   arm64_infotainment_gui:
@@ -74,6 +84,11 @@ targets:
   riscv64_desktop_gui:
     description: "RISC-V graphical desktop must also complete real userspace bootstrap"
     alias_of: riscv64_desktop_headless
+    also_required: *windows_shown
+
+  riscv64_desktop_full_gui:
+    description: "RISC-V 64 full bootable graphical desktop on four CPUs with windowed shell and apps"
+    alias_of: riscv64_desktop_smp_headless
     also_required: *windows_shown
 
   arm64_mobile_headless_android:

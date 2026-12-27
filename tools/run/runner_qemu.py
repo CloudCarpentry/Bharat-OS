@@ -102,13 +102,22 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
     is_windows = sys.platform.startswith('win')
 
     extra_args_list = run_config.get("extra_args", [])
-    has_display_dev = any("bochs-display" in str(arg) or "virtio-gpu" in str(arg) or "ramfb" in str(arg) for arg in extra_args_list)
+    has_display_dev = any(
+        "bochs-display" in str(arg) or "virtio-gpu" in str(arg) or "ramfb" in str(arg)
+        for arg in extra_args_list
+    )
+    has_pointer_dev = any(
+        "virtio-tablet" in str(arg) or "virtio-multitouch" in str(arg)
+        for arg in extra_args_list
+    )
 
     # A GUI target forced headless for CI still needs its emulated display
     # device.  Only the host window is suppressed; the guest framebuffer must
     # remain available so graphical boot contracts cannot pass offscreen.
+    added_display_dev = False
     if not nographic_manifest and not has_display_dev:
         cmd.extend(["-device", "virtio-gpu-pci"])
+        added_display_dev = True
 
     if display_mode == "headless":
         if is_windows:
@@ -117,11 +126,10 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
             cmd.append('-nographic')
     else:
         cmd.extend(['-display', 'gtk'])
-        extra_args_list = run_config.get("extra_args", [])
-        has_display_dev = any("bochs-display" in str(arg) or "virtio-gpu" in str(arg) or "ramfb" in str(arg) for arg in extra_args_list)
-        if not has_display_dev:
+        if not has_display_dev and not added_display_dev:
             cmd.extend(["-device", "virtio-gpu-pci"])
-        cmd.extend(["-device", "virtio-tablet-pci"])
+        if not has_pointer_dev:
+            cmd.extend(["-device", "virtio-tablet-pci"])
         # In GUI mode, keep serial output on stdout for the runner to parse
         # or use vc if preferred, but for headless parsing we need it on stdio
         cmd.extend(["-serial", "stdio"])

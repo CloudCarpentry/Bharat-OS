@@ -1,0 +1,63 @@
+name: riscv64_desktop_full_gui
+kind: qemu_target
+
+arch: riscv64
+board: virt
+device_profile: desktop
+personality_profile: native
+execution_profile: gp
+gui_level: windows
+
+build:
+  cmake_preset: riscv64-edge
+  cmake_defs:
+    BHARAT_INIT_CORE_BOOTSTRAP_ONLY: ON
+    BHARAT_ARCH_FAMILY: RISCV64
+    BHARAT_DEVICE_PROFILE: DESKTOP
+    BHARAT_PERSONALITY_PROFILE: NATIVE
+    BHARAT_TARGET_BOARD: virt
+    BHARAT_BOOT_GUI: ON
+    BHARAT_ENABLE_FBUI: ON
+    BHARAT_UI_LVGL: ON
+    BHARAT_ENABLE_ADVANCED_VM: ON
+
+kernel:
+  canonical_artifacts:
+    elf: kernel/kernel.elf
+
+boot:
+  protocol: opensbi_payload
+  artifact_format: elf
+  dtb:
+    mode: qemu_generated
+
+package:
+  transforms: []
+
+run:
+  backend: qemu
+  machine: virt
+  memory: 1024M
+  smp: 4
+  required_online_cpus: 4
+  ap_boot_timeout_ms: 5000
+  nographic: false
+  serial:
+    - stdio
+  boot_artifact: kernel/kernel.elf
+  extra_args:
+    - "-device"
+    - "bochs-display,xres=1024,yres=768"
+    - "-device"
+    - "virtio-keyboard-pci"
+    - "-device"
+    - "virtio-tablet-pci"
+    # After the tablet: the kernel hands out the last device first, and QEMU sends the mouse
+    # buttons to the pointer that started last (ADR-044)
+    - "-device"
+    - "virtio-multitouch-pci"
+
+debug:
+  backend: gdb_remote
+  stop_on_entry: false
+  gdb_port: 1234
