@@ -191,7 +191,7 @@ const bh_personality_syscall_table_t *personality_get_syscall_table(bh_personali
             break;
 #endif
 #if defined(BHARAT_PERSONALITY_WINDOWS)
-        case BH_PERSONALITY_WINDOWS:
+        case BH_PERSONALITY_WINDOWS_NT:
 #if BHARAT_ENABLE_SUBSYS_WINDOWS
             return personality_windows_get_table();
 #else

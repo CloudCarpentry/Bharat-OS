@@ -3,6 +3,7 @@ project(BharatOS_Personalities C ASM)
 
 add_subdirectory(runtime)
 add_subdirectory(abi/linux)
+add_subdirectory(abi/windows)
 add_subdirectory(native)
 
 if(BHARAT_ENABLE_SUBSYS_LINUX)
@@ -39,7 +40,7 @@ if(BHARAT_ENABLE_SUBSYS_ANDROID)
 endif()
 
 if(BHARAT_ENABLE_SUBSYS_WINDOWS)
-    target_link_libraries(bharatos_personalities INTERFACE bharatos_personality_windows)
+    target_link_libraries(bharatos_personalities INTERFACE bharatos_personality_windows bharatos_personality_abi_windows)
 endif()
 
 if(BHARAT_ENABLE_SUBSYS_AUTOMOTIVE)

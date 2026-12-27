@@ -1119,3 +1119,15 @@ targets:
     forbidden: *common_forbidden
     timeout_seconds: 75
 
+
+  x86_64_desktop_gui_windows:
+    description: "x86_64 Desktop GUI boot with Windows/NT personality enabled"
+    alias_of: x86_64_desktop_headless
+
+  arm64_desktop_gui_windows:
+    description: "ARM64 Desktop GUI boot with Windows/NT personality enabled"
+    alias_of: arm64_desktop_headless
+
+  riscv64_desktop_gui_windows:
+    description: "RISC-V 64 Desktop GUI boot with Windows/NT personality enabled"
+    alias_of: riscv64_desktop_headless
