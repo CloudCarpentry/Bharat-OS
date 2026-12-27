@@ -2102,3 +2102,14 @@ target_link_options(test_slab_stock PRIVATE -Wl,--gc-sections)
 target_link_libraries(test_slab_stock PRIVATE pthread)
 add_test(NAME host_test_slab_stock COMMAND test_slab_stock)
 set_tests_properties(host_test_slab_stock PROPERTIES LABELS "pmm")
+
+add_executable(test_sensor_hub_universal
+    services/test_sensor_hub_universal.c
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub/hub_core.c
+)
+target_include_directories(test_sensor_hub_universal PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub
+)
+target_compile_options(test_sensor_hub_universal PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_sensor_hub_universal COMMAND test_sensor_hub_universal)
+set_tests_properties(host_test_sensor_hub_universal PROPERTIES LABELS "sensor;service")
