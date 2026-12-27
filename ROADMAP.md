@@ -92,7 +92,8 @@ One kernel, and one file for each product that says what its image has
 | **`BH-PACK-P1-002`** | P1 | Kernel | **Smaller Kernel**: tables sized for the CPUs and features of the target; a single-CPU RISC-V 32 or ARM32 kernel starts in 4 MiB of RAM or less. | **DONE** in QEMU for the CPUs: `riscv32_rtos_mpu_small_headless` passes the real-time boot test in 3.75 MiB; tables for features (trace, console, interrupts) still have one size |
 | **`BH-PACK-P1-003`** | P1 | Tooling / Delivery | **Stricter Pack Builds**: wrong switch values and damaged build files are errors, dependencies are checked to the end, kinds of problems are separate, applications need acceptance tests, and the report has an inventory, the size of each part and the RAM of kernel, programs and stacks. | **DONE**, except DMA memory, which the kernel does not report yet |
 | **`BH-DOM-002`** | P1 | Scheduler | **Guaranteed Execution Time**: a program gets its time in every period and cannot take more. | BACKLOG |
-| **`BH-DOM-003`** to `005` | P1 | Services | **Sensor to Actuator**: sensor service, actuator service with a safe state, and a watchdog. | BACKLOG |
+| **`BH-SAFE-001`** | P0 | Kernel / Safety | **Watchdog and Supervision**: silent programs are found and restarted a limited number of times, a failed critical program leads to the safe state, only the first program can use the watchdog, and builds without it do not have its code ([watchdog-and-supervision.md](docs/architecture/kernel/watchdog-and-supervision.md)). | **DONE** in QEMU for the static runtime: a watchdog device restarts a kernel that hangs (ARM64 MMU-Lite, RISC-V 32 MPU). No real hardware |
+| **`BH-DOM-003`** to `005` | P1 | Services | **Sensor to Actuator**: sensor service and actuator service with a safe state, supervised by `BH-SAFE-001`. | BACKLOG |
 
 ---
 

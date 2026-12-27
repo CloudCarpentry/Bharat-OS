@@ -542,7 +542,9 @@ kstatus_t bh_user_image_load(
     }
     startup->bootstrap.self_process_cap = root_self_cap;
     uint32_t root_bootstrap_cap = 0;
-    if ((image->flags & BH_USER_IMAGE_BOOTSTRAP_AUTHORITY) && process->security_sandbox_ctx && cap_table_grant(process->security_sandbox_ctx, CAP_TYPE_BOOTSTRAP, (uint64_t)(uintptr_t)process, CAP_RIGHT_BOOTSTRAP_LAUNCH | CAP_RIGHT_BOOTSTRAP_BIND | CAP_RIGHT_DELEGATE, &root_bootstrap_cap) != 0) {
+    const cap_rights_mask_t bootstrap_rights = CAP_RIGHT_BOOTSTRAP_LAUNCH | CAP_RIGHT_BOOTSTRAP_BIND | CAP_RIGHT_DELEGATE |
+        ((image->flags & BH_USER_IMAGE_WATCHDOG_AUTHORITY) ? CAP_RIGHT_BOOTSTRAP_WATCHDOG : CAP_RIGHT_NONE);
+    if ((image->flags & BH_USER_IMAGE_BOOTSTRAP_AUTHORITY) && process->security_sandbox_ctx && cap_table_grant(process->security_sandbox_ctx, CAP_TYPE_BOOTSTRAP, (uint64_t)(uintptr_t)process, bootstrap_rights, &root_bootstrap_cap) != 0) {
         if (root_self_cap) cap_table_revoke(process->security_sandbox_ctx, root_self_cap);
         status = K_ERR_NO_RESOURCES; loader_print_fail("STARTUP_READY", status); goto fail;
     }

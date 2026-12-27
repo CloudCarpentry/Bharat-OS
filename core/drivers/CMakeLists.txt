@@ -85,6 +85,10 @@ add_subdirectory(display)
 add_subdirectory(storage)
 add_subdirectory(input)
 
+if(BHARAT_ENABLE_HW_WATCHDOG)
+    add_subdirectory(watchdog)
+endif()
+
 if(BHARAT_ENABLE_DRIVER_DMA)
     add_subdirectory(dma)
 endif()
@@ -118,6 +122,10 @@ target_link_libraries(bharatos_drivers INTERFACE
   bharatos_driver_storage
   bharatos_driver_input
 )
+
+if(BHARAT_ENABLE_HW_WATCHDOG)
+  target_link_libraries(bharatos_drivers INTERFACE bharatos_driver_watchdog)
+endif()
 
 if(BHARAT_ENABLE_DRIVER_DMA)
   target_link_libraries(bharatos_drivers INTERFACE bharatos_driver_dma)

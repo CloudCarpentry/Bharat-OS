@@ -5,6 +5,7 @@
 #include "mm/prot_domain.h"
 #include "ipc/mk_proto.h"
 #include "panic.h"
+#include "device/watchdog.h"
 
 /* Messages from other CPUs handled at one reschedule or tick */
 #define SCHED_FABRIC_DRAIN_BUDGET 16U
@@ -502,6 +503,9 @@ static void sched_serve_tick(void);
 
 void sched_on_timer_tick(void) {
   sched_rq_t *rq = sched_local_rq();
+#if defined(BHARAT_ENABLE_SW_WATCHDOG)
+  bh_virtual_watchdog_tick();
+#endif
 
   if (rq->tick_stopped) { /* the end of a long sleep, not a further tick */
     sched_tick_restart(rq);

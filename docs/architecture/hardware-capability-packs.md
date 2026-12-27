@@ -104,9 +104,9 @@ Packs in the repository:
 | Pack | Answer | Main reasons |
 |---|---|---|
 | `industrial/monitor` | `RESOLVED` | made only from parts that boot tests show (ARM64, MMU-Lite) |
-| `industrial/automation` | `BLOCKED` | guaranteed execution time, watchdog, sensor and actuator services, Modbus |
-| `automotive/gateway` | `BLOCKED` | CAN service, UDS, watchdog, trusted boot |
-| `energy/monitoring` | `BLOCKED` | Modbus, watchdog, the logger itself |
+| `industrial/automation` | `BLOCKED` | guaranteed execution time, sensor and actuator services, Modbus |
+| `automotive/gateway` | `BLOCKED` | CAN service, UDS, trusted boot |
+| `energy/monitoring` | `BLOCKED` | Modbus, the logger itself |
 | `semiconductor/validation` | `BLOCKED` | network driver not shown, SCPI, no boot test of isolation with MMU-Full |
 | `agriculture/gateway` | `BLOCKED` | sensor service, network, MQTT |
 | `ai_compute/node` | `BLOCKED` | accelerator service, IOMMU, no boot test of isolation with MMU-Full |
@@ -146,8 +146,10 @@ of its level without listing them, and the target gets the matching `gui_level`.
 small display, which only the simulator has, so it blocks. `single` and `windows` block as well
 until a boot test demands lines that show their programs at work.
 
-`demand_paging` is an exception. Its switch changes code inside files that every kernel
-has, so only the value of the switch shows that it is off, and the report says so.
+`demand_paging` and `watchdog_stall_test` are exceptions. Their switches change code inside
+files that the kernel also has without them. `service_supervision` is another one, because its
+files belong to a program. Only the value of the switch shows that such a part is off, and the
+report says so.
 
 The result is `pack-report.json` beside the build manifests. `qualification` stays `NOT_RUN`
 until a smoke run has seen every line of the boot contract and all that `validation`

@@ -87,7 +87,7 @@ def apply_pack(raw_target: dict, repo_root: Path) -> tuple:
     # What the image check needs to know about the parts
     answer["image"] = {
         part.id: {"included": part.id in answer["included_components"], "sources": part.sources,
-                  "shares_files": part.shares_files}
+                  "shares_files": part.shares_files, "in_program": part.in_program}
         for part in registry.parts.values()
         if part.exists and part.section in ("kernel_facilities", "drivers")}
     return {**raw_target, "build": build, "services": states,

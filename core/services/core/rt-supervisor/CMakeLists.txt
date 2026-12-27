@@ -19,5 +19,16 @@ if(DEFINED BHARAT_BUILD_SVC_RT_LIBC AND NOT BHARAT_BUILD_SVC_RT_LIBC)
 else()
     target_compile_definitions(rt-supervisor PRIVATE BH_RT_IMAGE_HAS_LIBC_CHECK=1)
 endif()
+target_compile_definitions(rt-supervisor PRIVATE
+    BH_RT_HAS_WATCHDOG=$<BOOL:${BHARAT_ENABLE_WATCHDOG}>
+    BH_RT_HAS_SUPERVISION=$<BOOL:${BHARAT_ENABLE_SERVICE_SUPERVISION}>)
+if(BHARAT_ENABLE_WATCHDOG)
+    target_sources(rt-supervisor PRIVATE rt_watchdog.c)
+endif()
+if(BHARAT_ENABLE_SERVICE_SUPERVISION)
+    target_sources(rt-supervisor PRIVATE rt_services.c
+        ${CMAKE_SOURCE_DIR}/core/lib/supervision/heartbeat.c
+        ${CMAKE_SOURCE_DIR}/core/lib/supervision/service_supervision.c)
+endif()
 bharat_configure_userspace_binary(rt-supervisor NO_CRT0)
 target_link_options(rt-supervisor PRIVATE -static)

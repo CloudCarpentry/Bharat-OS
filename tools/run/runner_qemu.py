@@ -127,6 +127,8 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
         cmd.extend(["-serial", "stdio"])
 
     # Reboot Policy
+    # With "expect" the guest restarts, and the boot contract of the target has to name a
+    # line that only a later start prints.
     reboot_policy = run_config.get("reboot_policy", "stop")
     if reboot_policy == "stop":
         cmd.append("-no-reboot")
@@ -220,10 +222,6 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
     # named boot contract or one that omits the marker from its own list.
     if "BOOT_FAIL:" not in forbidden_markers:
         forbidden_markers.append("BOOT_FAIL:")
-
-    reboot_policy = run_config.get("reboot_policy", "stop")
-    if reboot_policy == "expect":
-        required_markers.append("BOOT: Generation 2")
 
     observed_required = set()
     contract_satisfied = False

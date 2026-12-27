@@ -88,6 +88,28 @@
 #define BH_BOOTSTRAP_OP_QUERY_DEVICE 37U
 #define BH_BOOTSTRAP_OP_QUERY_BOOT_EVENT 38U
 #define BH_SYSTEM_INFO_ABI_VERSION 1U
+/* The watchdog restarts the machine when nobody kicks it in time. Only the first program may
+ * use these: the bootstrap authority that it passes on does not include them. They fail with
+ * BH_ERR_NOT_FOUND if the kernel has no watchdog.
+ *
+ * ARM_WATCHDOG: arg0 is the time in milliseconds between two kicks, within the limits that
+ * QUERY_WATCHDOG gives. There is no way to stop the watchdog or to change the time after
+ * that, and a second ARM_WATCHDOG fails.
+ * KICK_WATCHDOG: starts the time again.
+ * QUERY_WATCHDOG: arg1 points to a bh_watchdog_info_t. */
+#define BH_BOOTSTRAP_OP_ARM_WATCHDOG 39U
+#define BH_BOOTSTRAP_OP_KICK_WATCHDOG 40U
+#define BH_BOOTSTRAP_OP_QUERY_WATCHDOG 41U
+#define BH_WATCHDOG_ABI_VERSION 1U
+/* A device that restarts the machine also when the kernel hangs */
+#define BH_WATCHDOG_KIND_HARDWARE 1U
+/* A timer of the kernel, for machines without such a device. It notices programs that hang,
+ * but not a kernel that hangs. */
+#define BH_WATCHDOG_KIND_VIRTUAL 2U
+/* Why the machine started. UNKNOWN means that nothing recorded it. */
+#define BH_RESET_REASON_UNKNOWN 0U
+#define BH_RESET_REASON_NOT_WATCHDOG 1U
+#define BH_RESET_REASON_WATCHDOG 2U
 #define BH_WAIT_ABI_VERSION 1U
 #define BH_WAIT_FOREVER 0U
 #define BH_THREAD_ABI_VERSION 1U
@@ -166,6 +188,19 @@ typedef struct {
 _Static_assert(sizeof(bh_system_info_t) == 40, "system info ABI size");
 _Static_assert(offsetof(bh_system_info_t, busy_ticks) == 32, "system info busy ticks offset");
 _Static_assert(sizeof(bh_system_device_t) == 16, "system device ABI size");
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t kind;         /* BH_WATCHDOG_KIND_* */
+    uint32_t reset_reason; /* BH_RESET_REASON_* */
+    uint32_t min_timeout_ms;
+    uint32_t max_timeout_ms;
+    uint32_t timeout_ms;   /* 0 until it is armed */
+    uint32_t reserved;
+} bh_watchdog_info_t;
+
+_Static_assert(sizeof(bh_watchdog_info_t) == 32, "watchdog information ABI size");
 
 typedef struct {
     uint32_t version;

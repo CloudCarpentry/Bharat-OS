@@ -64,7 +64,8 @@ def write_run_manifest(target: ResolvedTarget, package_outputs: PackageOutputs, 
             "serial": run_cfg.serial,
             "display": run_cfg.display,
             "nographic": run_cfg.nographic,
-            "extra_args": run_cfg.extra_args
+            "extra_args": run_cfg.extra_args,
+            "reboot_policy": run_cfg.reboot_policy
         },
         "artifacts": artifacts,
         "boot_contract": {
