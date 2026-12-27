@@ -43,22 +43,36 @@ void arch_enter_user(const arch_user_entry_t *entry) {
         user_cpsr |= (1 << 5); // T bit
     }
 
-    // Set User SP and LR using CPS to System mode (or by accessing them directly if supported, but CPS is standard in ARMv7)
-    // Wait, QEMU ARM32 virt is typically ARMv7-A.
-    // Instead of switching modes which can be tricky in C inline asm, we can just use the banked registers via ldm ^
-    // But easiest is to set SPSR, LR, switch to System mode, set SP, switch back to SVC, then movs pc, lr.
-
+    /* System mode shares SP and LR with user mode. The program finds nothing of the kernel
+     * in its registers. */
+    register uintptr_t r0 __asm__("r0") = entry->arg0;
+    register uintptr_t r1 __asm__("r1") = entry->user_sp;
+    register uintptr_t r2 __asm__("r2") = entry->entry_pc;
+    register uint32_t r3 __asm__("r3") = user_cpsr;
     asm volatile(
-        "msr spsr, %3\n\t"        /* Set SPSR to user CPSR */
-        "mov lr, %2\n\t"          /* Set SVC LR to entry_pc */
-        "cps #0x1F\n\t"           /* Switch to System mode (shares SP with User mode) */
-        "mov sp, %1\n\t"          /* Set User SP */
-        "cps #0x13\n\t"           /* Switch back to SVC mode */
-        "mov r0, %0\n\t"          /* Set r0 to arg0 */
-        "movs pc, lr\n\t"         /* Return from exception to User mode */
+        "cpsid if\n\t"            /* an interrupt would overwrite SPSR and LR */
+        "msr spsr_cxsf, r3\n\t"
+        "mov lr, r2\n\t"
+        "cps #0x1F\n\t"
+        "mov sp, r1\n\t"
+        "mov lr, #0\n\t"
+        "cps #0x13\n\t"
+        "mov r1, #0\n\t"
+        "mov r2, #0\n\t"
+        "mov r3, #0\n\t"
+        "mov r4, #0\n\t"
+        "mov r5, #0\n\t"
+        "mov r6, #0\n\t"
+        "mov r7, #0\n\t"
+        "mov r8, #0\n\t"
+        "mov r9, #0\n\t"
+        "mov r10, #0\n\t"
+        "mov r11, #0\n\t"
+        "mov r12, #0\n\t"
+        "movs pc, lr\n\t"         /* return from exception to user mode */
         :
-        : "r"(entry->arg0), "r"(entry->user_sp), "r"(entry->entry_pc), "r"(user_cpsr)
-        : "r0", "lr", "memory"
+        : "r"(r0), "r"(r1), "r"(r2), "r"(r3)
+        : "memory"
     );
 
     __builtin_unreachable();

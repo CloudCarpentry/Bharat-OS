@@ -11,6 +11,7 @@
 #include "hal/hal_pt.h"
 #include "mm/aspace.h"
 #include "mm/demand_region.h"
+#include "hal/hal_mm.h"
 #include "mm/fault.h"
 #include "mm/mem_account.h"
 #include "mm/numa_policy.h"
@@ -222,6 +223,49 @@ static void test_free_range(void) {
     end();
 }
 
+/* Where the kernel has something of its own */
+static hal_mm_range_t g_kernel_ranges[2];
+static size_t g_kernel_range_count;
+
+size_t hal_mm_kernel_ranges(const hal_mm_range_t **out) {
+    *out = g_kernel_ranges;
+    return g_kernel_range_count;
+}
+
+/* A program gets no memory there, neither when it names the place nor when it does not. */
+static void test_kernel_ranges(void) {
+    begin();
+    const uintptr_t space_end = (uintptr_t)(g_space->user_limit + 1U) & ~(uintptr_t)(PAGE_SIZE - 1U);
+    const uintptr_t low = AT(4U);
+    const uintptr_t high = space_end - 6U * PAGE_SIZE;
+    g_kernel_ranges[0] = (hal_mm_range_t){low, low + 2U * PAGE_SIZE};
+    g_kernel_ranges[1] = (hal_mm_range_t){high, high + 4U * PAGE_SIZE};
+    g_kernel_range_count = 2U;
+
+    vm_region_t *region = NULL;
+    const uintptr_t refused[] = {low - PAGE_SIZE, low, low + PAGE_SIZE, high};
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+        assert(demand_region_reserve(g_space, refused[i], 2U * PAGE_SIZE, RW, VM_MAP_FIXED,
+                                     VM_INHERIT_NONE, &region) == K_ERR_DENIED);
+        assert(aspace_region_attach(g_space, refused[i], 2U * PAGE_SIZE, RW, VM_MAP_FIXED,
+                                    VM_INHERIT_NONE, NULL, 0U, &region) == K_ERR_DENIED);
+    }
+    assert(demand_region_reserve(g_space, low - 2U * PAGE_SIZE, 2U * PAGE_SIZE, RW, VM_MAP_FIXED,
+                                 VM_INHERIT_NONE, &region) == K_OK);
+    assert(demand_region_reserve(g_space, low + 2U * PAGE_SIZE, PAGE_SIZE, RW, VM_MAP_FIXED,
+                                 VM_INHERIT_NONE, &region) == K_OK);
+
+    uintptr_t base = 0;
+    assert(vm_find_free_range(g_space, PAGE_SIZE, &base) == K_OK && base == high - 2U * PAGE_SIZE);
+    /* Past its own region, the kernel's range and one more region of its own */
+    assert(aspace_find_free_from(g_space, low - PAGE_SIZE, PAGE_SIZE, &base) == K_OK &&
+           base == low + 3U * PAGE_SIZE);
+    assert(aspace_find_free_from(g_space, 0U, 2U * PAGE_SIZE, &base) == K_OK && base == AT(0U));
+    assert(aspace_find_free_from(g_space, AT(0U), 9U * PAGE_SIZE, &base) == K_ERR_NO_MEMORY);
+    g_kernel_range_count = 0U;
+    end();
+}
+
 static vm_fault_result_t touch(uintptr_t address, uint32_t access) {
     const vm_fault_event_t event = {.aspace = g_space, .fault_addr = address, .access = access};
     return vm_handle_fault(&event);
@@ -425,6 +469,7 @@ static void test_all_pages_come_at_once(void) {
 int main(void) {
     test_reserve_is_checked();
     test_free_range();
+    test_kernel_ranges();
     test_close_frees_after_the_flush();
     test_linux_style_parts();
 #ifdef BHARAT_ENABLE_DEMAND_PAGING

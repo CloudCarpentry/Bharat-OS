@@ -159,3 +159,16 @@ static const hal_memory_caps_t riscv32_memory_caps = {
 const hal_memory_caps_t *hal_memory_caps(void) {
     return &riscv32_memory_caps;
 }
+
+size_t hal_mm_kernel_ranges(const hal_mm_range_t **out) {
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+    *out = NULL; /* programs only get blocks of their own window */
+    return 0U;
+#else
+    static const hal_mm_range_t ranges[] = {
+        {0x02000000U, 0x40000000U}, /* devices. The kernel is above the programs. */
+    };
+    *out = ranges;
+    return sizeof(ranges) / sizeof(ranges[0]);
+#endif
+}

@@ -51,4 +51,15 @@ typedef struct hal_memory_caps {
 
 const hal_memory_caps_t *hal_memory_caps(void);
 
+/* Addresses from start up to end, without end */
+typedef struct hal_mm_range {
+    uint64_t start;
+    uint64_t end;
+} hal_mm_range_t;
+
+/* The addresses in the range of programs that the kernel itself uses in every address
+ * space: for its devices, and on some CPUs for its code and data. A program that put its
+ * own memory there would take them away from the kernel. In ascending order. */
+size_t hal_mm_kernel_ranges(const hal_mm_range_t **out);
+
 #endif // BHARAT_HAL_MM_H

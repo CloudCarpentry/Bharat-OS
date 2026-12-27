@@ -100,3 +100,12 @@ static const hal_memory_caps_t riscv64_memory_caps = {
 const hal_memory_caps_t *hal_memory_caps(void) {
     return &riscv64_memory_caps;
 }
+
+size_t hal_mm_kernel_ranges(const hal_mm_range_t **out) {
+    static const hal_mm_range_t ranges[] = {
+        {0x02000000U, 0x40000000U},     /* devices */
+        {0x80000000U, 0xC0000000ULL}, /* RAM with the kernel */
+    };
+    *out = ranges;
+    return sizeof(ranges) / sizeof(ranges[0]);
+}

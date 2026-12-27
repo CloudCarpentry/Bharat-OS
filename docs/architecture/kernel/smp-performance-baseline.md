@@ -104,7 +104,7 @@ The first two now cost the same as at home. The third row did not change in the 
 
 **System calls and messages do less** (median of three boots, both versions measured one right after the other):
 
-- On x86_64 and ARM64 the kernel does not use floating point or vector registers, so system calls and interrupts no longer save them. A thread switch does. `tools/build/check_vector_registers.py` checks every linked kernel.
+- On x86_64, ARM64 and ARM32 the kernel does not use floating point or vector registers, so system calls and interrupts no longer save them. A thread switch does. `tools/build/check_vector_registers.py` checks every linked kernel.
 - Each pass of the scheduler looked at 256 slots for commands to other CPUs, three times. It now looks only at those in use (`sched_next_outbound_cmd()`).
 - A send or receive that does not wait looks up its capabilities once instead of twice.
 - On x86_64, short copies go by words instead of single bytes.

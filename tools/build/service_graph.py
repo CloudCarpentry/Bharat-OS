@@ -23,7 +23,7 @@ def _starts_desktop(raw_target: dict) -> bool:
     return raw_target.get("device_profile") in DESKTOP_PROFILES and _is_on(raw_target, "BHARAT_BOOT_GUI")
 
 
-LINUX_PROGRAM_ARCHS = ("x86_64", "arm64", "riscv64")
+LINUX_PROGRAM_ARCHS = ("x86_64", "arm64", "arm32", "riscv64")
 
 
 def _runs_linux_program(raw_target: dict) -> bool:

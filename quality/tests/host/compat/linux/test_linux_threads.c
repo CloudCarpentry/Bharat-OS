@@ -139,6 +139,8 @@ uint32_t thread_wait_move(const bh_process_t *process, uint64_t from, uint64_t t
 kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
     (void)address; (void)expected;
     g_wait_bits = bits; g_wait_ticks = ticks;
+    if (g_wait_status == K_ERR_TIMEOUT && ticks != 0U)
+        g_now += (ticks - 1U) * TICK_NS - 1U; /* ends a little too early */
     return g_wait_status;
 }
 uint64_t sched_ticks_for_ns(uint64_t ns) { return ns / TICK_NS + 1U; }
@@ -295,9 +297,11 @@ static void test_futex_wait(void) {
     /* A length, and then a point in time */
     assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == -LINUX_ETIMEDOUT);
     assert(g_wait_ticks == 502U && g_wait_bits == UINT32_MAX);
+    assert(g_now >= two_seconds + 2004000000ULL);
+    g_now = two_seconds;
     assert(futex(&word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 1U, (uintptr_t)&time, 0, 6U) ==
            -LINUX_ETIMEDOUT);
-    assert(g_wait_ticks == 2U && g_wait_bits == 6U);
+    assert(g_wait_ticks == 2U && g_wait_bits == 6U && g_now >= 2004000000ULL);
     g_now = 2 * two_seconds; /* the point is in the past */
     assert(futex(&word, FUTEX_WAIT_BITSET, 1U, (uintptr_t)&time, 0, 6U) == -LINUX_ETIMEDOUT);
     assert(g_wait_ticks == 0U);
@@ -321,6 +325,7 @@ static void test_futex_wait(void) {
     assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == -LINUX_EINVAL);
     time = (linux_timespec_t){.tv_sec = INT64_MAX}; /* must not turn into a short time */
     g_wait_status = K_OK;
+    g_now = 0U;
     assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == 0);
     assert(g_wait_ticks == UINT64_MAX / TICK_NS + 1U);
 }

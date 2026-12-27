@@ -12,6 +12,8 @@ void hal_cpu_init(void) {
         "mcr p15, 0, %0, c12, c0, 0\n"
         "isb\n"
         :: "r"(vector_base) : "memory");
+    extern void arm32_fp_state_init_cpu(void);
+    arm32_fp_state_init_cpu();
 }
 
 bool hal_cpu_is_syscall(const void *trap_frame) {

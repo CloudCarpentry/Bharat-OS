@@ -6,6 +6,13 @@
 
 /* r0 = prev (cpu_context_t*), r1 = next (cpu_context_t*) */
 arch_context_switch:
+    /* The kernel does not use these registers, so they still are those of prev. */
+    push {r0, r1, r4, lr}
+    bl arch_ext_state_context_switch_out
+    ldr r0, [sp, #4]
+    bl arch_ext_state_context_switch_in
+    pop {r0, r1, r4, lr}
+
     cmp r0, #0
     beq .L_restore
 
@@ -55,3 +62,37 @@ arch_bh_thread_start_trampoline:
     blx r4
     b sched_thread_exit_trampoline
 
+/* The floating point and vector registers. d16 to d31 exist on some CPUs only. */
+.fpu neon
+
+/* Returns MVFR0. */
+.global arm32_fp_state_enable
+.type arm32_fp_state_enable, %function
+arm32_fp_state_enable:
+    mov r0, #0x40000000           /* FPEXC.EN */
+    vmsr fpexc, r0
+    vmrs r0, mvfr0
+    bx lr
+
+/* r0 = arch_ext_state_t*, r1 = number of registers */
+.global arm32_fp_state_save
+.type arm32_fp_state_save, %function
+arm32_fp_state_save:
+    vmrs r2, fpscr
+    str r2, [r0, #256]
+    vstmia r0!, {d0-d15}
+    cmp r1, #32
+    bxne lr
+    vstmia r0, {d16-d31}
+    bx lr
+
+.global arm32_fp_state_restore
+.type arm32_fp_state_restore, %function
+arm32_fp_state_restore:
+    ldr r2, [r0, #256]
+    vmsr fpscr, r2
+    vldmia r0!, {d0-d15}
+    cmp r1, #32
+    bxne lr
+    vldmia r0, {d16-d31}
+    bx lr
