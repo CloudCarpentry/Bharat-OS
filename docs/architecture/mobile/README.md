@@ -58,6 +58,32 @@ Native Telephony Service (core/services/mobile/sim_cellular_service.c)
 | Telephony IPC Contract v1 | REAL (`bharat_telephony_v1.h`) | REAL (`bharat_telephony_v1.h`) | REAL (`bharat_telephony_v1.h`) | REAL |
 | Simulated Cellular Service | SIMULATED (`sim_modem_v1`) | SIMULATED (`sim_modem_v1`) | SIMULATED (`sim_modem_v1`) | N/A |
 | Physical Cellular Modem (EG25-G / QMI / AT) | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | REQUIRED (UART/USB) |
+
+## 6. WP-003 Bootable Mobile Runtime Architecture
+
+In graphical mobile builds (`x86_64_mobile_gui`, `arm64_mobile_gui`, `riscv64_mobile_gui`), `init` (`BHARAT_DEFAULT_INIT_PROFILE=MOBILE`) spawns independent native userspace processes:
+- `namesvc` & `process_manager` & `vm_manager`
+- `display_broker` & `input_service`
+- `mobile_telephony` (`core/services/mobile/main.c`) registering `"mobile.telephony"`
+- `device_power` (`core/services/device_power/main.c`) registering `"system.device_power"`
+- `gui_showcase` (`experience/apps/gui_showcase/main.c` + `experience/mobile/ui/mobile_ui.c`) rendering the LVGL mobile launcher, Anku mascot, themes, and apps (Phone, Messages, Contacts, Connectivity, Power, System Info) over authenticated kernel IPC (`bharat_ipc_call_ex` / `bharat_ipc_answer_and_recv`).
+
+### Kernel IPC Payload Ceiling (`<= 72 bytes`)
+`BHARAT_IPC_CONTRACT_PAYLOAD_MAX` is `72` bytes (`128 - 56`). `bharat_mobile_native_ipc.c` and `bharat_power_native_ipc.c` transparently transfer SMS via bounded 64-byte chunks (`BH_TEL_OP_SEND_SMS_CHUNK` / `BH_TEL_OP_RECV_SMS_CHUNK`) and thermal telemetry via `BH_PWR_OP_GET_THERMAL_SUMMARY` (24 bytes) + `BH_PWR_OP_GET_THERMAL_ZONE` (8 bytes).
+
+### Build and QEMU Launch Commands
+**Linux / WSL:**
+```bash
+python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/arm64_mobile_gui.yaml --input --click 55 230
+python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/riscv64_mobile_gui.yaml --input --click 55 230
+python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/x86_64_mobile_gui.yaml --input --click 55 230
+```
+**Windows PowerShell:**
+```powershell
+.\nirmaan.ps1 build arm64_mobile_gui
+python tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/arm64_mobile_gui.yaml --input --click 55 230
+```
+
 | Wi-Fi / Bluetooth / GNSS / Audio / Camera | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | REQUIRED |
 | Battery / Charging / Thermal PMIC | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | REQUIRED (AXP803) |
 
