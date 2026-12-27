@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "bharat_lvgl.h"
 #include "bharat_shell.h"
+#ifdef BHARAT_MOBILE_UI_ENABLED
+#include "mobile_ui.h"
+#endif
 #include <bharat/runtime/runtime.h>
 #include <bharat/system_info/client.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
@@ -188,6 +191,10 @@ int main(int argc, char **argv) {
   bharat_lvgl_system_info_start(system_info_changed);
 #ifdef BHARAT_GUI_WINDOWS
   offer_windows(window);
+#endif
+#ifdef BHARAT_MOBILE_UI_ENABLED
+  bh_mobile_ui_init_clients(NULL, NULL);
+  bh_shell_set_mobile_hook(bh_mobile_ui_render);
 #endif
   bh_shell_start();
   bharat_lvgl_window_set_group(bh_shell_navigation_group());
