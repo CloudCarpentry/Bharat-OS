@@ -73,6 +73,14 @@ properties:
       max_threads: {type: integer, minimum: 1}
       max_ipc_endpoints: {type: integer, minimum: 1}
       ram_kib: {type: integer, minimum: 1}
+      kernel_file_kib:
+        description: Code and data of the kernel, as loaded from the image
+        type: integer
+        minimum: 1
+      kernel_ram_kib:
+        description: The same and the memory that starts cleared
+        type: integer
+        minimum: 1
   validation:
     type: object
     additionalProperties: false

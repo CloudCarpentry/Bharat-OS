@@ -35,9 +35,9 @@ listed production drivers or demos are implemented. A pack becomes selectable
 only after its machine-readable manifest, component maturity declarations,
 capability policy, target wiring, and validation evidence land together.
 
-What exists today is the pack file, the list of parts and the resolver (next
-section). No target uses a pack yet, so the build of the present targets does not
-depend on them.
+What exists today is the pack file, the list of parts, the resolver, and one image
+that is built from a pack and boots in QEMU (next sections). All other targets are
+built without packs, as before.
 
 ## Pack files and resolver (`BH-DOM-001`)
 
@@ -95,10 +95,38 @@ Packs in the repository:
 | `agriculture/gateway` | `BLOCKED` | sensor service, network, MQTT |
 | `ai_compute/node` | `BLOCKED` | accelerator service, IOMMU, no boot test of isolation with MMU-Full |
 
+### From a pack to an image
+
+A target file in `delivery/targets/` can name a pack. The file then only describes the
+machine and how to start it; the switches of the parts and the programs come from the
+pack, and a target that sets one of them itself is refused.
+
+`delivery/targets/qemu/arm64_industrial_monitor_headless.yaml` is the first one:
+
+```bash
+./nirmaan run --target-yaml delivery/targets/qemu/arm64_industrial_monitor_headless.yaml --smoke
+```
+
+The build stops if the image is not what the pack says (`tools/pack_resolver/image.py`):
+
+| When | What is compared |
+|---|---|
+| after CMake | every switch of the pack with the value that CMake kept, because profiles can force one |
+| after linking | the object files in `kernel.map` with the sources of each part: a part of the image must be there, any other must not |
+| after packaging | the programs in the boot module file with those of the pack |
+| after packaging | the size of the kernel, in the file and in RAM, with the budget |
+
+`demand_paging` is an exception. Its switch changes code inside files that every kernel
+has, so only the value of the switch shows that it is off, and the report says so.
+
+The result is `pack-report.json` beside the build manifests. `qualification` stays `NOT_RUN`
+until a smoke run has seen every line of the boot contract and all that `validation`
+demands. Then it is `PASSED_IN_SIMULATION`. That is no statement about real hardware.
+
 Not in version 1 of the format: deadlines, queue limits, safe states and what happens
 after the failure of a critical service. They come with the parts that need them.
-Budgets are checked against the least that the programs need, but no image enforces
-them yet.
+The limits for programs, threads and endpoints are checked against the least that the
+programs need, but the image does not enforce them yet.
 
 ## Common pack contract
 

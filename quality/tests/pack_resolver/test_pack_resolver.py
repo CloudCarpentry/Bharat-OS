@@ -231,7 +231,7 @@ def test_footprint(pack, registry):
     pack["profiles"].update(memory="MPU_ONLY", footprint="small_riscv32")
     pack["drivers"] = {}
     pack["kernel_facilities"]["excluded"] = []
-    pack["resource_policy"]["ram_kib"] = 512
+    pack["resource_policy"].update(ram_kib=512, kernel_ram_kib=511)
     resolved(pack, registry)
     pack["resource_policy"]["ram_kib"] = 511
     assert refusals(pack, registry) == [
@@ -243,6 +243,15 @@ def test_footprint(pack, registry):
     assert refusals(pack, registry) == ["footprint: unknown profile pocket"]
     pack["profiles"].update(memory="MMU_LITE", footprint="small_riscv32")
     assert "footprint: small_riscv32 is for MPU_ONLY" in refusals(pack, registry)
+
+
+def test_a_size_budget_needs_numbers(pack, registry):
+    del pack["resource_policy"]["kernel_ram_kib"]
+    assert refusals(pack, registry) == ["validation: size_budget needs kernel_ram_kib in resource_policy"]
+    pack["validation"]["require"].remove("size_budget")
+    resolved(pack, registry)
+    pack["resource_policy"]["kernel_ram_kib"] = pack["resource_policy"]["ram_kib"] + 1
+    assert refusals(pack, registry) == ["resource_policy: kernel_ram_kib is more than ram_kib"]
 
 
 def test_all_reasons_are_listed(pack, registry):

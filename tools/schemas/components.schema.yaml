@@ -38,9 +38,15 @@ definitions:
         type: string
         pattern: "^BHARAT_[A-Z0-9_]+$"
       sources:
+        description: Files or folders that are in the kernel exactly when the part is
         type: array
         minItems: 1
         items: {type: string}
+      shares_files:
+        description: >-
+          The switch only changes code in files that every kernel has, so no file shows
+          whether the part is there.
+        type: boolean
       maturity:
         description: Identifiers in interface/contracts/implementation_maturity.json
         type: array

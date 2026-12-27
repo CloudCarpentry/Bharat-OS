@@ -40,7 +40,11 @@ switch of each. When you add or change an option:
    that needs the part is `BLOCKED`. Never point `proof` at a line that shows something else.
 3. **Never add a switch for security**: capability checks, memory protection and privilege
    checks are in every image.
-4. Run `python3 -m tools.pack_resolver check` and `python3 -m pytest -q quality/tests/pack_resolver`.
+4. **`sources` must be exact**: files that are in the kernel exactly when the part is. The
+   build of a pack target compares them with `kernel.map`. If the switch only changes code
+   inside files that every kernel has, set `shares_files: true`.
+5. **A target with `pack:` sets no switch of a part and no service.** Change the pack.
+6. Run `python3 -m tools.pack_resolver check` and `python3 -m pytest -q quality/tests/pack_resolver`.
 
 ## Verification Procedure
 

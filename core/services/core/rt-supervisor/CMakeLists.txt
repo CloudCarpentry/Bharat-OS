@@ -13,5 +13,11 @@ target_include_directories(rt-supervisor PRIVATE
     ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
     ${CMAKE_SOURCE_DIR}/core/lib/vm/include
 )
+# An industry pack can leave out the program that checks the C library
+if(DEFINED BHARAT_BUILD_SVC_RT_LIBC AND NOT BHARAT_BUILD_SVC_RT_LIBC)
+    target_compile_definitions(rt-supervisor PRIVATE BH_RT_IMAGE_HAS_LIBC_CHECK=0)
+else()
+    target_compile_definitions(rt-supervisor PRIVATE BH_RT_IMAGE_HAS_LIBC_CHECK=1)
+endif()
 bharat_configure_userspace_binary(rt-supervisor NO_CRT0)
 target_link_options(rt-supervisor PRIVATE -static)
