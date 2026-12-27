@@ -2102,3 +2102,15 @@ target_link_options(test_slab_stock PRIVATE -Wl,--gc-sections)
 target_link_libraries(test_slab_stock PRIVATE pthread)
 add_test(NAME host_test_slab_stock COMMAND test_slab_stock)
 set_tests_properties(host_test_slab_stock PROPERTIES LABELS "pmm")
+
+add_executable(test_scpi
+    protocols/scpi/test_scpi.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/scpi/scpi_core.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/scpi/scpi_virt_instr.c
+)
+target_include_directories(test_scpi PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_scpi PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_scpi COMMAND test_scpi)
+set_tests_properties(host_test_scpi PROPERTIES LABELS "protocol;scpi;semiconductor")
