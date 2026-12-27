@@ -42,6 +42,7 @@ def test_the_pack_decides_switches_and_services(raw):
     assert defs["BHARAT_PROFILE_MMU_LITE"] is True, "what the target itself says stays"
     assert {name for name, service in target["services"].items()
             if service["state"] == "required"} == {"rt_task"}
+    assert target["gui_level"] == "none"
     assert answer["requested_pack"] == "industrial/monitor"
 
 
@@ -70,6 +71,7 @@ def test_targets_without_a_pack_do_not_have_one():
      "BHARAT_BUILD_SVC_NAMESVC: the pack decides this switch"),
     (lambda raw: raw["build"]["cmake_defs"].update(BHARAT_MAX_CORES="4"),
      "BHARAT_MAX_CORES: the pack decides this switch"),
+    (lambda raw: raw.update(gui_level="none"), "gui_level: the pack decides it"),
     (lambda raw: raw["run"].update(smp=2), "run/smp is 2, the pack is for 1"),
     (lambda raw: raw["run"].update(memory="65M"), "run/memory is 65M, the pack allows 65536 KiB"),
 ])

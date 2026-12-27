@@ -13,6 +13,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
 
+from tools.build.service_graph import GUI_LEVELS  # noqa: E402
 from tools.pack_resolver import __main__ as command_line  # noqa: E402
 from tools.pack_resolver import facts  # noqa: E402
 from tools.pack_resolver.registry import COMPONENTS, BrokenList, load_registry  # noqa: E402
@@ -183,8 +184,23 @@ def test_the_personality_needs_its_layer(pack, registry):
 
 
 def test_the_screen_needs_its_driver(pack, registry):
-    pack["profiles"]["display"] = "screen"
-    assert refusals(pack, registry) == ["screen_output: excluded by the pack, but the pack has a screen"]
+    pack["profiles"]["display"] = "single"
+    assert "screen_output: excluded by the pack, but the display is single" in refusals(pack, registry)
+
+
+@pytest.mark.parametrize("level", sorted(GUI_LEVELS))
+def test_each_gui_level_has_its_programs(level, registry):
+    pack = facts.load_yaml(REPO_ROOT / "delivery/packs/ai_compute/node.yaml")
+    pack["profiles"]["display"] = level
+    included = resolve_pack(pack, registry, REPO_ROOT)["included_components"]
+    programs = {name for name in included if name in GUI_LEVELS["windows"]}
+    assert programs == set(GUI_LEVELS[level])
+    assert ("screen_output" in included) == (level != "none")
+
+
+def test_a_small_lcd_exists_only_in_the_simulator(pack, registry):
+    pack["profiles"]["display"] = "lcd"
+    assert blockers(pack, registry) == ["profiles: display lcd is only in the simulator, no image has it"]
 
 
 def test_missing_hardware(pack, registry):

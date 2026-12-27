@@ -12,6 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from tools.build.service_graph import GUI_LEVELS
 from tools.pack_resolver import facts
 from tools.pack_resolver.registry import SECTIONS, UNFINISHED, Part, Registry, schema_errors
 
@@ -182,8 +183,12 @@ class _Resolution:
         layer = PERSONALITY_LAYERS.get(profiles["personality"])
         if layer:
             self.closure(layer, f"the personality is {profiles['personality']}", wanted)
-        if profiles["display"] == "screen":
-            self.closure("screen_output", "the pack has a screen", wanted)
+        display = profiles["display"]
+        if display not in GUI_LEVELS:
+            self.block(f"profiles: display {display} is only in the simulator, no image has it")
+        elif display != "none":
+            for name in ("screen_output", *GUI_LEVELS[display]):
+                self.closure(name, f"the display is {display}", wanted)
         for part_id in self.required:
             # What the pack asks for itself is a better reason than another part's need
             wanted.pop(part_id, None)

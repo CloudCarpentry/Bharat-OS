@@ -29,6 +29,8 @@ def _disagreements(raw_target: dict, answer: dict, catalog: dict) -> list:
     for name, field in (("execution", "execution_profile"), ("personality", "personality_profile")):
         if str(raw_target.get(field, "")).upper() != profiles[name]:
             problems.append(f"{field} is {raw_target.get(field)}, the pack says {profiles[name]}")
+    if "gui_level" in raw_target:
+        problems.append("gui_level: the pack decides it (profiles/display)")
     if raw_target.get("services"):
         problems.append("services: the pack decides them")
     owned = set(answer["build"]["switches"]) | {SERVICE_SWITCH + name.upper() for name in catalog}
@@ -79,4 +81,5 @@ def apply_pack(raw_target: dict, repo_root: Path) -> tuple:
                   "shares_files": part.shares_files}
         for part in registry.parts.values()
         if part.exists and part.section in ("kernel_facilities", "drivers")}
-    return {**raw_target, "build": build, "services": states}, answer
+    return {**raw_target, "build": build, "services": states,
+            "gui_level": answer["profiles"]["display"]}, answer

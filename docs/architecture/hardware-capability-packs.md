@@ -120,6 +120,13 @@ The build stops if the image is not what the pack says (`tools/pack_resolver/ima
 size, and it costs most of the RAM: the monitor's kernel needs 1.7 MiB for one CPU, where
 it needed 31.6 MiB when every kernel had room for 32 or more. More CPUs on the board stay unused.
 
+`profiles.display` is the GUI level of the product
+([ADR-045](../adr/ADR-045-taskbar-programs-and-gui-levels.md)): `none`, `single` (the shell
+has the whole screen) or `windows` (a taskbar and window programs). The pack gets the programs
+of its level without listing them, and the target gets the matching `gui_level`. `lcd` is for a
+small display, which only the simulator has, so it blocks. `single` and `windows` block as well
+until a boot test demands lines that show their programs at work.
+
 `demand_paging` is an exception. Its switch changes code inside files that every kernel
 has, so only the value of the switch shows that it is off, and the report says so.
 
