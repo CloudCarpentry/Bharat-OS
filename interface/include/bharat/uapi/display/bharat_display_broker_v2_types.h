@@ -27,6 +27,8 @@ typedef enum {
     BH_DISPLAY_BROKER_V2_OP_CONTROL_WINDOW = 23,
     BH_DISPLAY_BROKER_V2_OP_SET_DESKTOP_FRONT = 24,
     BH_DISPLAY_BROKER_V2_OP_SET_THEME = 25,
+    BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU = 26,
+    BH_DISPLAY_BROKER_V2_OP_PROVIDE_GPU_MEMORY = 27,
 } bh_display_broker_v2_opcode_t;
 
 typedef struct {
@@ -417,6 +419,38 @@ typedef struct {
     uint32_t result;
     uint32_t reserved;
 } bharat_display_broker_v2_SetThemeResp_t;
+
+/* Instead of ProvideDisplay: a virtio GPU, which the broker drives itself. This message
+ * carries the capability for its registers, and ProvideGpuMemory the one for the memory. The
+ * fields are those of bh_boot_input_device_t. */
+typedef struct {
+    uint64_t registers_length;
+    uint64_t dma_address;
+    uint32_t common_offset;
+    uint32_t notify_offset;
+    uint32_t notify_multiplier;
+    uint32_t dma_length;
+} bharat_display_broker_v2_ProvideGpuReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+} bharat_display_broker_v2_ProvideGpuResp_t;
+
+typedef struct {
+    uint32_t reserved_0;
+    uint32_t reserved_1;
+} bharat_display_broker_v2_ProvideGpuMemoryReq_t;
+
+typedef struct {
+    uint32_t result;
+    uint32_t reserved;
+} bharat_display_broker_v2_ProvideGpuMemoryResp_t;
+
+_Static_assert(sizeof(bharat_display_broker_v2_ProvideGpuReq_t) == 32, "ProvideGpuReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_ProvideGpuResp_t) == 8, "ProvideGpuResp size");
+_Static_assert(sizeof(bharat_display_broker_v2_ProvideGpuMemoryReq_t) == 8, "ProvideGpuMemoryReq size");
+_Static_assert(sizeof(bharat_display_broker_v2_ProvideGpuMemoryResp_t) == 8, "ProvideGpuMemoryResp size");
 
 _Static_assert(sizeof(bharat_display_broker_v2_QueryWindowReq_t) == 16, "QueryWindowReq size");
 _Static_assert(sizeof(bharat_display_broker_v2_QueryWindowResp_t) == 48, "QueryWindowResp size");

@@ -11,6 +11,7 @@
 
 /* Places in this program that nothing else uses */
 #define SCREEN_ADDRESS 0x60000000ULL
+#define GPU_REGISTERS_ADDRESS 0x6F000000ULL /* the picture of a GPU is shorter than that */
 #define BUFFER_ADDRESS 0x70000000ULL
 #define CONTENT_ADDRESS 0x78000000ULL
 
@@ -84,6 +85,12 @@ bool bh_broker_map_screen(uint32_t cap, uint64_t length, void **out) {
     return mapped;
 }
 
+bool bh_broker_map_gpu_registers(uint32_t cap, uint64_t length, void **out) {
+    return length <= BUFFER_ADDRESS - GPU_REGISTERS_ADDRESS &&
+           bh_shared_map(self_process(), cap, GPU_REGISTERS_ADDRESS, length,
+                         BH_VM_PROT_READ | BH_VM_PROT_WRITE, out) == 0;
+}
+
 /* Nobody receives from the endpoint. The first message waits in it, and later ones find it
  * full, until it is closed with the last capability of the program. */
 bool bh_broker_client_has_ended(uint32_t life_cap) {
@@ -154,8 +161,9 @@ static void broker_loop(bharat_ipc_endpoint_t endpoint) {
         bharat_ipc_msg_header_t header = {0};
         bh_broker_request_t request = {0};
         bh_ipc_receive_envelope_v1_t envelope = {0};
+        const uint32_t ticks = bh_broker_show() ? 1U : IDLE_TICKS;
         const int32_t status = bharat_ipc_answer_and_recv(
-            &answer, endpoint, &header, &request, sizeof(request), IDLE_TICKS, &envelope);
+            &answer, endpoint, &header, &request, sizeof(request), ticks, &envelope);
         answer = (bharat_ipc_answer_t){0};
         if (bh_broker_now_ns() - ticked >= TICK_NS) {
             bh_broker_tick();

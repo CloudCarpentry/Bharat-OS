@@ -18,6 +18,7 @@ from tools.test.qemu_gui_smoke import (
     choose_qmp_address,
     has_tablet,
     with_display_size,
+    with_virtio_gpu,
     press_chord,
     make_qemu_command,
     read_ppm,
@@ -321,6 +322,17 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("bochs-display,xres=800,yres=480", command)
         with self.assertRaisesRegex(GuiSmokeError, "bochs-display"):
             with_display_size(["qemu", "-vga", "std"], (240, 240))
+
+    def test_the_display_can_be_a_virtio_gpu(self):
+        panel = ["qemu", "-device", "bochs-display,xres=800,yres=480", "-device", "virtio-tablet-pci"]
+        self.assertEqual(with_virtio_gpu(panel)[2], "virtio-gpu-pci,xres=800,yres=480")
+        self.assertEqual(
+            with_display_size(with_virtio_gpu(panel), (240, 240))[2], "virtio-gpu-pci,xres=240,yres=240"
+        )
+        computer = ["qemu", "-device", "virtio-gpu-pci"]
+        self.assertEqual(with_virtio_gpu(computer), [*computer, "-vga", "none"])
+        with self.assertRaisesRegex(GuiSmokeError, "bochs-display"):
+            with_virtio_gpu(["qemu", "-vga", "std"])
 
     def test_marker_timeout_is_bounded(self):
         process = mock.Mock()

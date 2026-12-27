@@ -251,6 +251,7 @@ gui-experience:
     - docs/adr/ADR-045-taskbar-programs-and-gui-levels.md
     - docs/adr/ADR-046-read-only-system-information.md
     - docs/adr/ADR-047-displays-of-different-devices.md
+    - docs/adr/ADR-048-user-space-virtio-gpu-driver.md
     - docs/adr/ADR-034-capability-mediated-gui-input-stream.md
   architecture:
     - docs/architecture/CONTRACTS.md
@@ -267,6 +268,8 @@ gui-experience:
     - host_test_display_windows
     - host_test_init_programs
     - host_test_input_handoff
+    - host_test_input_handoff_with_screen
+    - host_test_virtio_gpu
     - host_test_input_service
     - host_test_tiny_ui_stack
     - host_test_shell_layout
@@ -280,6 +283,7 @@ gui-experience:
     - test_gui_windows
   runtime_markers:
     - "INIT: SCREEN_GIVEN_TO_BROKER"
+    - "INIT: GPU_GIVEN_TO_BROKER"
     - "[gui] first-frame-presented"
     - "[gui] front panel="
     - "[gui] system-info"

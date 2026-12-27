@@ -729,6 +729,13 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         return K_ERR_NOT_FOUND;
 #endif
     }
+    if (opcode == BH_BOOTSTRAP_OP_TAKE_GPU) {
+#if BHARAT_BOOT_GUI
+        return bh_gpu_take(parent_table, arg1);
+#else
+        return K_ERR_NOT_FOUND;
+#endif
+    }
     if (opcode >= BH_BOOTSTRAP_OP_ARM_WATCHDOG && opcode <= BH_BOOTSTRAP_OP_QUERY_WATCHDOG) {
         if ((authority.rights & CAP_RIGHT_BOOTSTRAP_WATCHDOG) == 0U) return K_ERR_CAP_DENIED;
 #if defined(BHARAT_ENABLE_WATCHDOG)

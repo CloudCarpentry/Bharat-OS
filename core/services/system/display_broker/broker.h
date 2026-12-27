@@ -27,6 +27,8 @@ typedef union {
     bharat_display_broker_v2_ControlWindowReq_t control;
     bharat_display_broker_v2_SetDesktopFrontReq_t front;
     bharat_display_broker_v2_SetThemeReq_t theme;
+    bharat_display_broker_v2_ProvideGpuReq_t gpu;
+    bharat_display_broker_v2_ProvideGpuMemoryReq_t gpu_memory;
     uint8_t bytes[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX - sizeof(bharat_ipc_msg_header_t)];
 } bh_broker_request_t;
 
@@ -45,6 +47,8 @@ typedef union {
     bharat_display_broker_v2_ControlWindowResp_t control;
     bharat_display_broker_v2_SetDesktopFrontResp_t front;
     bharat_display_broker_v2_SetThemeResp_t theme;
+    bharat_display_broker_v2_ProvideGpuResp_t gpu;
+    bharat_display_broker_v2_ProvideGpuMemoryResp_t gpu_memory;
 } bh_broker_response_t;
 
 typedef struct {
@@ -61,6 +65,9 @@ void bh_broker_serve(const bharat_ipc_msg_header_t *header, const bh_broker_requ
 /* What the broker does without being asked: it reads the input devices, and takes
  * away the windows of programs that have ended. To be called often. */
 void bh_broker_tick(void);
+/* Makes visible on a GPU what was drawn since the last call. True if some of it has to wait
+ * for the GPU: then this must be called again soon. Memory that is a screen needs nothing. */
+bool bh_broker_show(void);
 
 /* What a test replaces. slot: the number of a window. */
 bool bh_broker_buffer_open(uint32_t slot, uint64_t length, uint32_t *out_cap, const void **out);
@@ -68,6 +75,7 @@ void bh_broker_buffer_close(uint32_t slot, uint32_t cap, uint64_t length);
 uint32_t *bh_broker_content_open(uint32_t slot, uint64_t length);
 void bh_broker_content_close(uint32_t slot);
 bool bh_broker_map_screen(uint32_t cap, uint64_t length, void **out);
+bool bh_broker_map_gpu_registers(uint32_t cap, uint64_t length, void **out);
 bool bh_broker_client_has_ended(uint32_t life_cap);
 void bh_broker_close_life(uint32_t life_cap);
 /* Up to BH_INPUT_SERVICE_MAX_EVENTS events. Fewer mean that there are no more now. */

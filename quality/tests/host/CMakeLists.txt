@@ -387,8 +387,16 @@ set(BHARAT_DISPLAY_BROKER_DIR ${CMAKE_SOURCE_DIR}/core/services/system/display_b
 set(BHARAT_DISPLAY_WINDOWS_SOURCES ${BHARAT_DISPLAY_BROKER_DIR}/windows.c
     ${BHARAT_DISPLAY_BROKER_DIR}/keyboard.c ${BHARAT_DISPLAY_BROKER_DIR}/paint.c)
 add_executable(host_test_display_windows test_display_windows.c ${BHARAT_DISPLAY_WINDOWS_SOURCES})
+set(BHARAT_VIRTIO_GPU_DIR ${CMAKE_SOURCE_DIR}/core/drivers/display/virtio_gpu)
 add_executable(host_test_display_broker test_display_broker.c
-    ${BHARAT_DISPLAY_BROKER_DIR}/broker.c ${BHARAT_DISPLAY_WINDOWS_SOURCES})
+    ${BHARAT_DISPLAY_BROKER_DIR}/broker.c ${BHARAT_DISPLAY_WINDOWS_SOURCES}
+    ${BHARAT_VIRTIO_GPU_DIR}/virtio_gpu_queue.c)
+add_executable(host_test_virtio_gpu test_virtio_gpu.c ${BHARAT_VIRTIO_GPU_DIR}/virtio_gpu_queue.c)
+foreach(name host_test_display_broker host_test_virtio_gpu)
+    target_include_directories(${name} PRIVATE
+        ${BHARAT_VIRTIO_GPU_DIR} ${CMAKE_SOURCE_DIR}/core/lib/include)
+endforeach()
+add_test(NAME host_test_virtio_gpu COMMAND host_test_virtio_gpu)
 foreach(name host_test_display_windows host_test_display_broker)
     target_include_directories(${name} PRIVATE
         ${BHARAT_DISPLAY_BROKER_DIR}
@@ -415,25 +423,28 @@ target_include_directories(host_test_input_service PRIVATE
 target_compile_definitions(host_test_input_service PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_input_service COMMAND host_test_input_service)
 
-add_executable(host_test_input_handoff test_input_handoff.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/device/input_handoff.c
-    ${CMAKE_SOURCE_DIR}/core/drivers/virtio/pci/virtio_pci_regions.c
-    ${CMAKE_SOURCE_DIR}/core/drivers/bus/pcie/pcie_host.c)
-target_include_directories(host_test_input_handoff PRIVATE
-    ${CMAKE_SOURCE_DIR}/core/drivers/include
-    ${CMAKE_SOURCE_DIR}/core/kernel/include
-    ${CMAKE_SOURCE_DIR}/core/hal/include
-    ${CMAKE_SOURCE_DIR}/core/boot/include
-    ${CMAKE_SOURCE_DIR}/core/lib/include
-    ${CMAKE_SOURCE_DIR}/interface/include
-    ${CMAKE_SOURCE_DIR}/interface
-    ${CMAKE_BINARY_DIR}/generated/include)
-target_compile_definitions(host_test_input_handoff PRIVATE BHARAT_HOST_TEST=1)
+foreach(name host_test_input_handoff host_test_input_handoff_with_screen)
+    add_executable(${name} test_input_handoff.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/device/input_handoff.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/virtio/pci/virtio_pci_regions.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/bus/pcie/pcie_host.c)
+    target_include_directories(${name} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/drivers/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/hal/include
+        ${CMAKE_SOURCE_DIR}/core/boot/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/interface
+        ${CMAKE_BINARY_DIR}/generated/include)
+    target_compile_definitions(${name} PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME ${name} COMMAND ${name})
+endforeach()
+target_compile_definitions(host_test_input_handoff_with_screen PRIVATE TEST_HAS_SCREEN=1)
 # The test describes the devices itself
 set_property(SOURCE ${CMAKE_SOURCE_DIR}/core/kernel/src/device/input_handoff.c APPEND PROPERTY
     COMPILE_DEFINITIONS pci_enumerate=bh_test_pci_enumerate
                         pci_get_device_list=bh_test_pci_get_device_list)
-add_test(NAME host_test_input_handoff COMMAND host_test_input_handoff)
 
 add_executable(host_test_watchdog test_watchdog.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/device/watchdog.c

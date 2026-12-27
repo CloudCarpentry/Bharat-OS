@@ -435,13 +435,29 @@ def press_chord(qmp: QmpClient, names: list[str]) -> None:
         send_key(qmp, name, False)
 
 
-def with_display_size(command: list[str], size: tuple[int, int]) -> list[str]:
-    """The same machine with a monitor of another size. The kernel reads it from the EDID."""
-    display = [i for i, argument in enumerate(command) if argument.split(",")[0] == "bochs-display"]
+def place_of_display(command: list[str], names: tuple[str, ...]) -> int:
+    display = [i for i, argument in enumerate(command) if argument.split(",")[0] in names]
     if len(display) != 1:
-        raise GuiSmokeError("--display needs a target with one bochs-display")
+        raise GuiSmokeError(f"this needs a target with one {' or '.join(names)}")
+    return display[0]
+
+
+def with_virtio_gpu(command: list[str]) -> list[str]:
+    """The same machine and monitor, but the screen is not memory: the guest needs a driver."""
+    if "virtio-gpu-pci" in command:
+        return [*command, "-vga", "none"]  # a PC, which has it beside its VGA card
     changed = list(command)
-    changed[display[0]] = f"bochs-display,xres={size[0]},yres={size[1]}"
+    place = place_of_display(command, ("bochs-display",))
+    changed[place] = changed[place].replace("bochs-display", "virtio-gpu-pci")
+    return changed
+
+
+def with_display_size(command: list[str], size: tuple[int, int]) -> list[str]:
+    """The same machine with a monitor of another size. The kernel reads it from the EDID, and
+    the driver of a virtio GPU asks for it."""
+    changed = list(command)
+    place = place_of_display(command, ("bochs-display", "virtio-gpu-pci"))
+    changed[place] = f"{command[place].split(',')[0]},xres={size[0]},yres={size[1]}"
     return changed
 
 
@@ -616,6 +632,8 @@ def run_smoke(args: argparse.Namespace) -> None:
         path.unlink(missing_ok=True)
 
     command = make_qemu_command(manifest, serial_log, qmp_address)
+    if args.virtio_gpu:
+        command = with_virtio_gpu(command)
     if args.display:
         command = with_display_size(command, tuple(args.display))
     print(f"[gui-smoke] target: {target_path}")
@@ -733,6 +751,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         nargs=2,
         metavar=("WIDTH", "HEIGHT"),
         help="give the machine a monitor of this size and require the guest to use it",
+    )
+    parser.add_argument(
+        "--virtio-gpu",
+        action="store_true",
+        help="replace the display of the machine with a virtio GPU",
     )
     parser.add_argument(
         "--minimum-colors",

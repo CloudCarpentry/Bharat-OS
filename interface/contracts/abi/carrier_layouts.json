@@ -1199,6 +1199,42 @@
       }
     ]
   },
+  "bh_watchdog_info_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "kind",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reset_reason",
+        "type": "uint32_t"
+      },
+      {
+        "name": "min_timeout_ms",
+        "type": "uint32_t"
+      },
+      {
+        "name": "max_timeout_ms",
+        "type": "uint32_t"
+      },
+      {
+        "name": "timeout_ms",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bharat_cpu_features_v1_t": {
     "fields": [
       {
@@ -2112,6 +2148,70 @@
     ]
   },
   "bharat_display_broker_v2_ProvideDisplayResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_ProvideGpuMemoryReq_t": {
+    "fields": [
+      {
+        "name": "reserved_0",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved_1",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_ProvideGpuMemoryResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_ProvideGpuReq_t": {
+    "fields": [
+      {
+        "name": "registers_length",
+        "type": "uint64_t"
+      },
+      {
+        "name": "dma_address",
+        "type": "uint64_t"
+      },
+      {
+        "name": "common_offset",
+        "type": "uint32_t"
+      },
+      {
+        "name": "notify_offset",
+        "type": "uint32_t"
+      },
+      {
+        "name": "notify_multiplier",
+        "type": "uint32_t"
+      },
+      {
+        "name": "dma_length",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_ProvideGpuResp_t": {
     "fields": [
       {
         "name": "result",
