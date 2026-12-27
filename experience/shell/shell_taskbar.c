@@ -18,6 +18,8 @@ typedef struct {
 } program_t;
 
 static const program_t programs[] = {
+    {BH_PROGRAM_TERMINAL, "Terminal", &bh_image_icon_terminal_32x32_lvgl_a8},
+    {BH_PROGRAM_MONITOR, "Monitor", &bh_image_icon_diagnostics_32x32_lvgl_a8},
     {BH_PROGRAM_NOTES, "Notes", &bh_image_icon_notes_32x32_lvgl_a8},
     {BH_PROGRAM_UPTIME, "Uptime", &bh_image_icon_clock_32x32_lvgl_a8},
     {BH_PROGRAM_PICTURES, "Pictures", &bh_image_icon_pictures_32x32_lvgl_a8},
@@ -110,6 +112,12 @@ static void start_program(size_t number) {
     starts[number].since_ms = lv_tick_get();
     lv_timer_resume(start_timer);
     lv_timer_ready(start_timer);
+}
+
+void bh_shell_taskbar_start_program(int32_t id) {
+    for (size_t i = 0; has_desktop && i < PROGRAMS; ++i) {
+        if (programs[i].id == id) start_program(i);
+    }
 }
 
 static void program_event(lv_event_t *event) {

@@ -85,6 +85,7 @@ add_subdirectory(cap)
 add_subdirectory(ipc)
 add_subdirectory(runtime)
 add_subdirectory(namesvc)
+add_subdirectory(system_info)
 add_subdirectory(vm)
 add_subdirectory(crypto)
 

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import yaml
 
+from tools.build.switches import target_switch
+
 BOOT_CONTRACT = Path("quality/contracts/boot/headless_boot_contract.yaml")
 CI_TARGET_LISTS = Path("quality/ci")
 CAPABILITY_HEADER = Path("core/kernel/include/capability.h")
@@ -24,23 +26,36 @@ SMALL_DEVICE_PROFILES = ("rtos", "drone", "robot")
 ARCHITECTURES_32_BIT = ("arm32", "riscv32")
 
 
+class _StrictLoader(yaml.SafeLoader):
+    """Refuses a key that is there twice, where YAML would silently keep the last one."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            key = self.construct_object(key_node, deep=True)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"the key {key} is there twice", key_node.start_mark)
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
 def load_yaml(path: Path):
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
-
-
-def is_on(value) -> bool:
-    return str(value).upper() in ("ON", "TRUE", "1", "YES")
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)
 
 
 def target_memory_model(raw_target: dict) -> str:
     """The memory model that the build gives this target (the rules of CMakeLists.txt)."""
-    defs = raw_target.get("build", {}).get("cmake_defs", {})
+    chosen = [model for switch, model in MEMORY_SWITCHES.items() if target_switch(raw_target, switch)]
+    if len(chosen) > 1:
+        raise ValueError(f"{raw_target['name']}: has {' and '.join(chosen)}, but only one is possible")
     is_32_bit = raw_target["arch"] in ARCHITECTURES_32_BIT
     if raw_target.get("device_profile") in SMALL_DEVICE_PROFILES:
         return "MPU_ONLY" if is_32_bit else "MMU_LITE"
-    for switch, model in MEMORY_SWITCHES.items():
-        if is_on(defs.get(switch, "OFF")):
-            return model
+    if chosen:
+        return chosen[0]
     return "MMU_LITE" if is_32_bit else "MMU_FULL"
 
 
@@ -50,7 +65,7 @@ def configuration_of(raw_target: dict) -> tuple:
             raw_target.get("userspace", {}).get("runtime_model", "full"))
 
 
-def _required_lines(contract_targets: dict, name: str) -> set:
+def required_lines(contract_targets: dict, name: str) -> set:
     config = contract_targets[name]
     lines = list(config.get("required", [])) + list(config.get("also_required", []))
     if "alias_of" in config:
@@ -72,7 +87,7 @@ def load_boot_tests(repo_root: Path) -> list:
         raw = load_yaml(repo_root / path)
         if raw["name"] in contract_targets and "pack" not in raw:
             tests.append((raw["name"], configuration_of(raw),
-                          _required_lines(contract_targets, raw["name"])))
+                          required_lines(contract_targets, raw["name"])))
     return tests
 
 
@@ -80,6 +95,20 @@ def capability_kinds(repo_root: Path) -> set:
     text = (repo_root / CAPABILITY_HEADER).read_text(encoding="utf-8")
     names = re.findall(r"^\s*CAP_TYPE_([A-Z_]+)\s*=\s*\d+", text, re.MULTILINE)
     return {name.lower() for name in names} - {"none"}
+
+
+def stack_sizes(repo_root: Path) -> dict:
+    """The stacks that the kernel gives a program and a CPU, in bytes."""
+    found = {}
+    for name, path, constant in (
+            ("user", "core/kernel/src/process/user_image_loader.c", "BH_USER_STACK_DEFAULT_SIZE"),
+            ("kernel", "core/kernel/src/sched/sched_internal.h", "KERNEL_STACK_SIZE")):
+        text = (repo_root / path).read_text(encoding="utf-8")
+        value = re.search(rf"^#define {constant} \(?(\d+)U?(?: \* (\d+)U?)?\)?\s*$", text, re.MULTILINE)
+        if not value:
+            raise ValueError(f"{path}: cannot read {constant}")
+        found[name] = int(value.group(1)) * int(value.group(2) or 1)
+    return {**found, "cpu_symbol": "g_per_core_stacks"}
 
 
 _C_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)

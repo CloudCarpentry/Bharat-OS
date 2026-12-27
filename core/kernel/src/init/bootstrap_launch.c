@@ -3,6 +3,7 @@
 #include "sched/sched.h"
 #include "process/user_image_loader.h"
 #include "process/user_thread.h"
+#include "process/system_query.h"
 #include "arch/user_entry.h"
 #include "capability.h"
 #include "ipc_endpoint.h"
@@ -718,6 +719,8 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         return K_ERR_NOT_FOUND;
 #endif
     }
+    if (opcode >= BH_BOOTSTRAP_OP_QUERY_SYSTEM && opcode <= BH_BOOTSTRAP_OP_QUERY_BOOT_EVENT)
+        return bh_system_query((uint32_t)opcode, arg0, arg1);
     if (opcode == BH_BOOTSTRAP_OP_TAKE_INPUT_DEVICE) {
 #if BHARAT_BOOT_GUI
         return bh_input_device_take(parent_table, arg1);

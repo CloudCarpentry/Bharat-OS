@@ -40,6 +40,18 @@ void bh_shell_snapshot(bh_shell_system_info_t *info) {
     }
 }
 
+void bh_shell_boot_events(bh_boot_event_snapshot_t *out) {
+    if (data_provider.events != NULL) {
+        memset(out, 0, sizeof(*out));
+        data_provider.events(out, data_provider.context);
+    } else {
+        bh_boot_events_get_snapshot(out);
+    }
+    if (out->count > BH_BOOT_EVENT_RING_CAPACITY) {
+        out->count = BH_BOOT_EVENT_RING_CAPACITY;
+    }
+}
+
 const bh_shell_device_t *bh_shell_devices(size_t *count) {
     size_t found = 0;
     const bh_shell_device_t *devices = NULL;

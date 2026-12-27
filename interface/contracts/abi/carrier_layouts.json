@@ -891,6 +891,78 @@
       }
     ]
   },
+  "bh_system_device_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "vendor",
+        "type": "uint16_t"
+      },
+      {
+        "name": "device",
+        "type": "uint16_t"
+      },
+      {
+        "name": "class_code",
+        "type": "uint8_t"
+      },
+      {
+        "name": "subclass",
+        "type": "uint8_t"
+      },
+      {
+        "name": "interface",
+        "type": "uint8_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint8_t"
+      }
+    ]
+  },
+  "bh_system_info_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "total_memory",
+        "type": "uint64_t"
+      },
+      {
+        "name": "free_memory",
+        "type": "uint64_t"
+      },
+      {
+        "name": "cpus",
+        "type": "uint32_t"
+      },
+      {
+        "name": "tick_hz",
+        "type": "uint32_t"
+      },
+      {
+        "name": "busy_ticks",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bh_text_input_event_t": {
     "fields": [
       {
@@ -3134,6 +3206,114 @@
       },
       {
         "name": "cap_id",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_system_info_v1_QueryBootEventResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "stage",
+        "type": "uint32_t"
+      },
+      {
+        "name": "status",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      },
+      {
+        "name": "component",
+        "type": "char[16]"
+      },
+      {
+        "name": "message",
+        "type": "char[40]"
+      }
+    ]
+  },
+  "bharat_system_info_v1_QueryDeviceResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "vendor",
+        "type": "uint32_t"
+      },
+      {
+        "name": "device",
+        "type": "uint32_t"
+      },
+      {
+        "name": "class_code",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_system_info_v1_QueryProgramResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "next",
+        "type": "uint32_t"
+      },
+      {
+        "name": "memory",
+        "type": "uint64_t"
+      },
+      {
+        "name": "name",
+        "type": "char[32]"
+      }
+    ]
+  },
+  "bharat_system_info_v1_QuerySystemReq_t": {
+    "fields": [
+      {
+        "name": "number",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_system_info_v1_QuerySystemResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "cpus",
+        "type": "uint32_t"
+      },
+      {
+        "name": "total_memory",
+        "type": "uint64_t"
+      },
+      {
+        "name": "free_memory",
+        "type": "uint64_t"
+      },
+      {
+        "name": "tick_hz",
+        "type": "uint32_t"
+      },
+      {
+        "name": "busy_ticks",
         "type": "uint32_t"
       }
     ]

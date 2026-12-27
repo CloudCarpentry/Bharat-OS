@@ -14,6 +14,8 @@ int32_t bh_shell_taskbar_height(void);
 void bh_shell_taskbar_remove(void);
 /* add_logo puts the logo for the start button into its parent */
 void bh_shell_taskbar_create(lv_obj_t *(*add_logo)(lv_obj_t *parent));
+/* A program of the menu, BH_PROGRAM_* */
+void bh_shell_taskbar_start_program(int32_t id);
 void bh_shell_taskbar_theme_changed(uint32_t theme);
 
 #endif

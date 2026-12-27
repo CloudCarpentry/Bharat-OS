@@ -92,6 +92,8 @@ int32_t mm_pt_page_count(void);
 
 /* All RAM that the page allocator manages */
 uint64_t mm_total_pages(void);
+/* Those of them that are free now. Other CPUs may change it at any time. */
+uint64_t mm_free_page_count(void);
 
 typedef enum {
     BHARAT_DMA_COHERENT      = 1u << 0,

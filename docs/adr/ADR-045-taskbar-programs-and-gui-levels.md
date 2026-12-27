@@ -68,7 +68,7 @@ desktop: a server draws nothing, and a phone or a panel shows one program.
 - `single` has no way to start a second program yet.
 - Small screens of ADR-035 Tier 1 use `tiny_ui.c`. That works in the simulator, and no target boots with it yet, so it
   has no GUI level.
-- Processor, memory and devices are still "Not available" in the guest.
+- The values for processor, memory and devices came later, see ADR-046.
 
 # Alternatives
 

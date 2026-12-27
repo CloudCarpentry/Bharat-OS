@@ -13,6 +13,7 @@ if(BHARAT_UI_LVGL)
         src/lvgl_input_adapter.c
         src/lvgl_gestures.c
         src/lvgl_window.c
+        src/lvgl_system_info.c
         src/lvgl_tick_adapter.c
         src/lvgl_log_adapter.c
         src/lvgl_memory_adapter.c
@@ -38,7 +39,7 @@ if(BHARAT_UI_LVGL)
     target_compile_definitions(bharat_ui_lvgl_core PUBLIC "LV_CONF_PATH=\"${CMAKE_SOURCE_DIR}/core/stacks/ui/adapters/lvgl/config/lv_conf_bharat.h\"")
     target_compile_options(bharat_ui_lvgl_core PRIVATE -U__linux__)
 
-    target_link_libraries(bharat_ui_lvgl_core PUBLIC bharat_ui_tokens bharat_ui_images bharat_ui_display_client bharat_user_buildopts bharat_libcmin bharat_libruntime bharatc bharat_freestanding)
+    target_link_libraries(bharat_ui_lvgl_core PUBLIC bharat_ui_tokens bharat_ui_images bharat_ui_display_client bharat_libsysteminfo bharat_user_buildopts bharat_libcmin bharat_libruntime bharatc bharat_freestanding)
     if(COMMAND bharat_configure_userspace_library)
         bharat_configure_userspace_library(bharat_ui_lvgl_core)
     endif()
