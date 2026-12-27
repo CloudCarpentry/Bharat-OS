@@ -114,6 +114,15 @@ def probe_qemu_firmware(tool: Dict[str, Any]) -> Probe:
     return (PASS, str(found)) if found else (BLOCKED, f"{tool['file']} not found")
 
 
+def probe_qemu_machine(tool: Dict[str, Any]) -> Probe:
+    from tools.run.emulator import find_emulator
+
+    emulator = find_emulator(tool["emulator"], tool["machine"])
+    if emulator:
+        return PASS, f"{tool['machine']} ({emulator})"
+    return BLOCKED, f"no {tool['emulator']} has the board {tool['machine']}"
+
+
 def probe_renode(_: Dict[str, Any]) -> Probe:
     from tools.runners.runner_renode import find_renode_executable
 
@@ -132,6 +141,7 @@ PROBES = {
     "python": probe_python,
     "python_module": probe_python_module,
     "qemu_firmware": probe_qemu_firmware,
+    "qemu_machine": probe_qemu_machine,
     "renode": probe_renode,
 }
 
