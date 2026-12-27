@@ -20,7 +20,7 @@ typedef struct {
     bool is_bsp;
 } bharat_cpu_info_t;
 
-#define BHARAT_MAX_CPUS 256
+#define BHARAT_MAX_FIRMWARE_CPUS 256 /* the kernel may run fewer: bharat/cpu_limits.h */
 #define BHARAT_MAX_MEM_REGIONS 64
 
 typedef struct {
@@ -33,7 +33,7 @@ typedef struct {
 typedef struct {
     bharat_firmware_type_t fw_type;
     uint32_t cpu_count;
-    bharat_cpu_info_t cpus[BHARAT_MAX_CPUS];
+    bharat_cpu_info_t cpus[BHARAT_MAX_FIRMWARE_CPUS];
     uint32_t mem_region_count;
     bharat_mem_region_t mem_regions[BHARAT_MAX_MEM_REGIONS];
     void* acpi_rsdp;

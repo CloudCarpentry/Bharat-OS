@@ -444,7 +444,7 @@ int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
           discovery->topology.mem_regions[discovery->topology.mem_region_count].size = size;
           discovery->topology.mem_regions[discovery->topology.mem_region_count].type = 1;
           discovery->topology.mem_region_count++;
-        } else if (s->is_cpu && discovery->topology.cpu_count < BHARAT_MAX_CPUS) {
+        } else if (s->is_cpu && discovery->topology.cpu_count < BHARAT_MAX_FIRMWARE_CPUS) {
           uint32_t cid = discovery->topology.cpu_count;
           discovery->topology.cpus[cid].cpu_id = cid;
           discovery->topology.cpus[cid].hw_id = base;

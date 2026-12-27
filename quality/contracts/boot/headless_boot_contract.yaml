@@ -548,6 +548,10 @@ targets:
     forbidden: *common_forbidden
     timeout_seconds: 45
 
+  riscv32_rtos_mpu_small_headless:
+    description: "RISC-V 32 RT MPU-only headless boot, one CPU and less than 4 MiB of RAM"
+    alias_of: riscv32_rtos_mpu_headless
+
   x86_64_desktop_smp_headless:
     description: "x86_64 SMP MMU-Full headless boot"
     required:

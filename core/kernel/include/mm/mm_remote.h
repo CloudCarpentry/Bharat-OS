@@ -6,6 +6,7 @@
 #include "../../include/mm.h"
 #include "mm_local.h"
 #include "../../include/spinlock.h"
+#include "bharat/cpu_limits.h"
 
 // Operations that cross core boundaries via URPC (may be async)
 
@@ -38,7 +39,7 @@ typedef struct {
 #define URPC_MM_MAILBOX 0xFF
 
 // Array of mailboxes (one for each possible target core)
-extern mm_mailbox_slot_t g_mm_mailboxes[64];
+extern mm_mailbox_slot_t g_mm_mailboxes[MAX_CPUS];
 
 // Remote TLB operations (fire-and-forget)
 void mm_remote_tlb_flush(uint32_t target_core, uint64_t as_id, virt_addr_t va);

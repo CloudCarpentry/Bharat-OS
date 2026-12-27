@@ -324,9 +324,13 @@ if(BHARAT_ARCH_FAMILY STREQUAL "X86")
     set(BHARAT_USER_IMAGE_BASE 0x40000000)
 elseif(ARCH STREQUAL "riscv32" AND BHARAT_PROFILE_MPU_ONLY)
     # Region protection does not translate addresses, so every program runs in a block of
-    # this RAM, which the kernel keeps free for them.
-    set(BHARAT_USER_IMAGE_BASE 0x84000000)
-    set(BHARAT_MPU_USER_SIZE 0x100000)
+    # this RAM, which the kernel keeps free for them. A target with less RAM sets both.
+    if(NOT BHARAT_USER_IMAGE_BASE)
+        set(BHARAT_USER_IMAGE_BASE 0x84000000)
+    endif()
+    if(NOT BHARAT_MPU_USER_SIZE)
+        set(BHARAT_MPU_USER_SIZE 0x100000)
+    endif()
 elseif(ARCH STREQUAL "arm32" AND BHARAT_PROFILE_MPU_ONLY AND BHARAT_TARGET_BOARD STREQUAL "mps3-an536")
     set(BHARAT_ARM32_PMSAV8R ON)
     set(BHARAT_USER_IMAGE_BASE 0x24000000)

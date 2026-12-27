@@ -44,13 +44,13 @@ static void test_mk_wire_golden_vector(void) {
 
 static void test_mk_handle_packing(void) {
     uint64_t handle;
-    kstatus_t st = bh_mk_handle_pack(12, 34, 56, 4, &handle);
+    kstatus_t st = bh_mk_handle_pack(BHARAT_MAX_CPUS - 1U, 34, 56, 4, &handle);
     assert(st == K_OK);
 
     uint32_t core_id, core_gen, ep_gen, slot;
     st = bh_mk_handle_unpack(handle, &core_id, &core_gen, &ep_gen, &slot);
     assert(st == K_OK);
-    assert(core_id == 12);
+    assert(core_id == BHARAT_MAX_CPUS - 1U);
     assert(core_gen == 34);
     assert(ep_gen == 56);
     assert(slot == 4);

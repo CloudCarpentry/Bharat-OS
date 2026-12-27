@@ -1,11 +1,7 @@
 #include "fault_diag.h"
 #include "hal/hal.h"
 #include "sched/sched.h"
-
-// Hardcode max cores for diagnostic tracking to avoid dynamic allocation
-#ifndef MAX_SUPPORTED_CORES
-#define MAX_SUPPORTED_CORES 8U
-#endif
+#include "bharat/cpu_limits.h"
 
 static fault_breadcrumbs_t g_core_breadcrumbs[MAX_SUPPORTED_CORES] = {0};
 

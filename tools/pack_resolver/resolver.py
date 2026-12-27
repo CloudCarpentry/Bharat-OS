@@ -316,9 +316,10 @@ class _Resolution:
     # The answer
 
     def switches(self) -> dict:
-        """Every working switch of the list: what no one asked for is OFF."""
-        return {part.switch: "ON" if part.id in self.included else "OFF"
-                for part in self.registry.parts.values() if part.switch and part.switch_works}
+        """Every working switch of the list: what no one asked for is OFF. And the CPUs."""
+        parts = {part.switch: "ON" if part.id in self.included else "OFF"
+                 for part in self.registry.parts.values() if part.switch and part.switch_works}
+        return {**parts, "BHARAT_MAX_CORES": str(self.pack["target"]["cpus"])}
 
     def describe(self, part_id: str) -> dict:
         part = self.registry.parts[part_id]

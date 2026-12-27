@@ -7,7 +7,7 @@
 #include "boot/boot_info.h"
 
 #define BHARAT_MAX_NODES 16
-#define BHARAT_MAX_CPUS 256
+#define BHARAT_MAX_FIRMWARE_CPUS 256 /* the kernel may run fewer: bharat/cpu_limits.h */
 #define BHARAT_MAX_MEM_REGIONS 64
 #define BHARAT_MAX_IRQ_CONTROLLERS 8
 #define BHARAT_MAX_TIMERS 4
@@ -43,7 +43,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cpu_count;
-    cpu_topology_t cpus[BHARAT_MAX_CPUS];
+    cpu_topology_t cpus[BHARAT_MAX_FIRMWARE_CPUS];
 
     uint32_t mem_region_count;
     mem_topology_t mem_regions[BHARAT_MAX_MEM_REGIONS];

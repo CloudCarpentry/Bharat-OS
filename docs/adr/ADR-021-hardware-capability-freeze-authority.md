@@ -58,6 +58,8 @@ CPU-feature provider installation follows the same serial-boot ownership rule. I
 
 The generic discovered CPU count is bounded by the canonical `BHARAT_MAX_CPUS` rather than 32. Existing 32-bit service-placement masks remain explicitly limited to CPUs 0 through 31; they no longer truncate the authoritative topology count. Expanding that compatibility interface is a separate UAPI/service migration.
 
+Update: `BHARAT_MAX_CPUS` is now the number of CPUs that the kernel was built for (`BHARAT_MAX_CORES`, at most 32), so `hal_cpu_topology_query()` never names a CPU that the kernel cannot run. The list of the firmware has its own limit, `BHARAT_MAX_FIRMWARE_CPUS` (256), and is kept whole in `hal_get_system_discovery()`.
+
 ## Consequences
 
 - An initialized empty CPU feature set is distinguishable from an unavailable aggregate.

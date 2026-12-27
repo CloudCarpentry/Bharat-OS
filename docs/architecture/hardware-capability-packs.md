@@ -116,6 +116,10 @@ The build stops if the image is not what the pack says (`tools/pack_resolver/ima
 | after packaging | the programs in the boot module file with those of the pack |
 | after packaging | the size of the kernel, in the file and in RAM, with the budget |
 
+`target.cpus` of the pack is the number of CPUs of the product. Kernel tables have that
+size, and it costs most of the RAM: the monitor's kernel needs 1.7 MiB for one CPU, where
+it needed 31.6 MiB when every kernel had room for 32 or more. More CPUs on the board stay unused.
+
 `demand_paging` is an exception. Its switch changes code inside files that every kernel
 has, so only the value of the switch shows that it is off, and the report says so.
 

@@ -145,11 +145,11 @@ if(NOT DEFINED BHARAT_PERSONALITY_NATIVE)
     set(BHARAT_PERSONALITY_NATIVE 1)
 endif()
 if(NOT BHARAT_MAX_CORES)
-    set(BHARAT_MAX_CORES 32)
-
+    # The message channels between CPUs do not support more (MK_MAX_CORES).
+    set(BHARAT_MAX_CORES 8)
+endif()
 if(NOT BHARAT_CAP_REVOKE_MAX)
     set(BHARAT_CAP_REVOKE_MAX 256)
-endif()
 endif()
 # Multikernel Configuration Defaults
 if(NOT DEFINED CONFIG_MULTIKERNEL)

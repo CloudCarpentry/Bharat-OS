@@ -1957,6 +1957,17 @@ target_compile_definitions(host_test_mpu_user_window PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_mpu_user_window COMMAND host_test_mpu_user_window)
 set_tests_properties(host_test_mpu_user_window PROPERTIES LABELS "mm;protection")
 
+add_executable(host_test_mpu_user_window_small mm/test_mpu_user_window_small.c)
+target_include_directories(host_test_mpu_user_window_small PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_BINARY_DIR}/generated/include
+)
+target_compile_definitions(host_test_mpu_user_window_small PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_mpu_user_window_small COMMAND host_test_mpu_user_window_small)
+set_tests_properties(host_test_mpu_user_window_small PROPERTIES LABELS "mm;protection")
+
 add_executable(host_test_trap_fault
     syscall/test_trap_fault.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/trap_fault.c

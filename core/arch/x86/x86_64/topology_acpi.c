@@ -116,7 +116,7 @@ static void parse_madt(struct madt_header* madt, bharat_boot_info_t* boot_info) 
         struct madt_entry_header* h = (struct madt_entry_header*)ptr;
         if (h->type == 0) { // Local APIC
             struct madt_local_apic* lapic = (struct madt_local_apic*)ptr;
-            if ((lapic->flags & 1) && boot_info->cpu_count < BHARAT_MAX_CPUS) { // Enabled
+            if ((lapic->flags & 1) && boot_info->cpu_count < BHARAT_MAX_FIRMWARE_CPUS) { // Enabled
                 // Legacy boot_info
                 boot_info->cpus[boot_info->cpu_count].cpu_id = boot_info->cpu_count;
                 boot_info->cpus[boot_info->cpu_count].apic_id = lapic->apic_id;

@@ -18,7 +18,7 @@
 #include "vm_region_index.h"
 #include "hal/hal_boot.h"
 #include "hal/hal_mm.h"
-#include "bharat_config.h"
+#include "bharat/cpu_limits.h"
 
 static uint64_t next_as_id = 1;
 

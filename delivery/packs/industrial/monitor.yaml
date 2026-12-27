@@ -7,6 +7,7 @@ product:
 target:
   architecture: arm64
   board: qemu-virt-arm64
+  cpus: 1
 profiles:
   memory: MMU_LITE
   runtime: static
@@ -30,6 +31,6 @@ resource_policy:
   max_ipc_endpoints: 32
   ram_kib: 65536
   kernel_file_kib: 512
-  kernel_ram_kib: 33792
+  kernel_ram_kib: 2048
 validation:
   require: [boot, services_running, isolation, restart, excluded_parts_absent, size_budget]

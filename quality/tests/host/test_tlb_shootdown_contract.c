@@ -109,9 +109,9 @@ void hal_tlb_invalidate_local_aspace(uint64_t aspace_id) { (void)aspace_id; }
 void hal_ipi_send(uint32_t core, uint32_t ipi) {}
 
 // global mocks
-mm_mailbox_slot_t g_mm_mailboxes[64];
-tlb_cpu_state_t g_tlb_cpu_state[32];
-cpu_local_t g_cpu_locals[32];
+mm_mailbox_slot_t g_mm_mailboxes[MAX_CPUS];
+tlb_cpu_state_t g_tlb_cpu_state[MAX_CPUS];
+cpu_local_t g_cpu_locals[MAX_CPUS];
 
 void test_tlb_shootdown_contract(void) {
     printf("Running test_tlb_shootdown_contract...\n");

@@ -34,9 +34,12 @@ def wrong_switches(cache_text: str, switches: dict) -> list:
     """Switches that the build configuration changed (CMake policies can force them)."""
     cache = dict(re.findall(r"^([A-Za-z0-9_]+):[A-Z]+=(.*)$", cache_text, re.MULTILINE))
     on = ("ON", "TRUE", "1", "YES")
+
+    def same(value: str, wanted: str) -> bool:
+        return (value.upper() in on) == (wanted == "ON") if wanted in ("ON", "OFF") else value == wanted
+
     return [f"{name} is {cache.get(name, 'missing')}, the pack says {state}"
-            for name, state in sorted(switches.items())
-            if (cache.get(name, "").upper() in on) != (state == "ON")]
+            for name, state in sorted(switches.items()) if not same(cache.get(name, ""), state)]
 
 
 _LINKED = re.compile(r"(?:^|[\s/])(?:lib([\w.+-]+)\.a\(([^)\s]+)\)|((?:[\w.+-]+/)*CMakeFiles/\S+?\.(?:obj|o)))(?=[:)\s]|$)",

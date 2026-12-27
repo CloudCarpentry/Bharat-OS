@@ -8,10 +8,10 @@
 
 void kernel_panic(const char *message);
 
-mm_mailbox_slot_t g_mm_mailboxes[64];
+mm_mailbox_slot_t g_mm_mailboxes[MAX_CPUS];
 
 void init_mm_mailboxes(void) {
-    for (int i = 0; i < 64; i++) {
+    for (uint32_t i = 0; i < MAX_CPUS; i++) {
         spin_lock_init(&g_mm_mailboxes[i].lock);
     }
 }
@@ -27,7 +27,7 @@ void mm_remote_tlb_flush(uint32_t target_core, uint64_t as_id, virt_addr_t va) {
 
     uint32_t current_core = hal_cpu_get_id();
 
-    if (target_core < 64 && target_core != current_core && urpc_is_ready(target_core)) {
+    if (target_core < MAX_CPUS && target_core != current_core && urpc_is_ready(target_core)) {
         // Prepare structured mailbox payload
         mm_mailbox_slot_t* mailbox = &g_mm_mailboxes[target_core];
 
@@ -54,7 +54,7 @@ void mm_remote_tlb_flush(uint32_t target_core, uint64_t as_id, virt_addr_t va) {
 // Global TLB shootdown that respects core membership
 void mm_remote_tlb_shootdown_mask(uint64_t core_membership_mask, uint64_t as_id, virt_addr_t va) {
     uint32_t current_core = hal_cpu_get_id();
-    for (uint32_t i = 0; i < 64; i++) {
+    for (uint32_t i = 0; i < MAX_CPUS; i++) {
         if ((core_membership_mask & (1ULL << i)) && (i != current_core)) {
             mm_remote_tlb_flush(i, as_id, va);
         }

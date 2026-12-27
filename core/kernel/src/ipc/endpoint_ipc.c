@@ -4,21 +4,13 @@
 #include "cap_policy.h"
 #include "mm/mem_account.h"
 #include "spinlock.h"
-#include "bharat_config.h"
+#include "bharat/cpu_limits.h"
 #include "hal/hal.h"
 #include "lib/base/string.h"
 
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
-
-#ifndef MAX_CPUS
-#ifdef MAX_SUPPORTED_CORES
-#define MAX_CPUS MAX_SUPPORTED_CORES
-#else
-#define MAX_CPUS 32U
-#endif
-#endif
 
 typedef struct {
     uint8_t in_use;
