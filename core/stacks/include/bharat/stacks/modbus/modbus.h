@@ -1,0 +1,202 @@
+#ifndef BHARAT_STACKS_MODBUS_H
+#define BHARAT_STACKS_MODBUS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Protocol framing limits (Modbus Application Protocol V1.1b3) */
+#define BH_MODBUS_MAX_PDU          253u
+#define BH_MODBUS_MAX_PDU_DATA     (BH_MODBUS_MAX_PDU - 1u)
+#define BH_MODBUS_RTU_MIN_ADU      4u   /* unit(1) + fc(1) + crc(2) */
+#define BH_MODBUS_RTU_MAX_ADU      256u /* unit(1) + pdu(253) + crc(2) */
+#define BH_MODBUS_MBAP_LEN         7u   /* tx(2) + proto(2) + len(2) + unit(1) */
+#define BH_MODBUS_TCP_MIN_ADU      8u   /* mbap(7) + fc(1) */
+#define BH_MODBUS_TCP_MAX_ADU      260u /* mbap(7) + pdu(253) */
+
+#define BH_MODBUS_TCP_PROTO_ID     0x0000u
+#define BH_MODBUS_MAX_COILS_READ   2000u
+#define BH_MODBUS_MAX_REGS_READ    125u
+#define BH_MODBUS_MAX_REGS_WRITE   123u
+
+/* Function codes */
+#define BH_MODBUS_FC_READ_COILS            0x01u
+#define BH_MODBUS_FC_READ_DISCRETE_INPUTS  0x02u
+#define BH_MODBUS_FC_READ_HOLDING_REGS     0x03u
+#define BH_MODBUS_FC_READ_INPUT_REGS       0x04u
+#define BH_MODBUS_FC_WRITE_SINGLE_COIL     0x05u
+#define BH_MODBUS_FC_WRITE_SINGLE_REG      0x06u
+#define BH_MODBUS_FC_WRITE_MULTIPLE_COILS  0x0Fu
+#define BH_MODBUS_FC_WRITE_MULTIPLE_REGS   0x10u
+#define BH_MODBUS_FC_EXCEPTION_BIT         0x80u
+
+/* Standard exception codes */
+#define BH_MODBUS_EX_ILLEGAL_FUNCTION      0x01u
+#define BH_MODBUS_EX_ILLEGAL_DATA_ADDRESS  0x02u
+#define BH_MODBUS_EX_ILLEGAL_DATA_VALUE    0x03u
+#define BH_MODBUS_EX_SERVER_FAILURE        0x04u
+#define BH_MODBUS_EX_SERVER_BUSY           0x06u
+
+typedef enum {
+    BH_MODBUS_OK = 0,
+    BH_MODBUS_ERR_INVALID_ARG = -1,
+    BH_MODBUS_ERR_BAD_FRAME = -2,
+    BH_MODBUS_ERR_BAD_CRC = -3,
+    BH_MODBUS_ERR_BAD_LENGTH = -4,
+    BH_MODBUS_ERR_BAD_PROTO_ID = -5,
+    BH_MODBUS_ERR_BAD_UNIT_ID = -6,
+    BH_MODBUS_ERR_BAD_TX_ID = -7,
+    BH_MODBUS_ERR_TIMEOUT = -8,
+    BH_MODBUS_ERR_TRANSPORT = -9,
+    BH_MODBUS_ERR_EXCEPTION = -10,
+    BH_MODBUS_ERR_READ_ONLY = -11,
+    BH_MODBUS_ERR_BUFFER_TOO_SMALL = -12
+} bh_modbus_status_t;
+
+typedef enum {
+    BH_MODBUS_MODE_RTU = 0,
+    BH_MODBUS_MODE_TCP = 1
+} bh_modbus_mode_t;
+
+typedef struct {
+    uint8_t fc;
+    uint8_t data[BH_MODBUS_MAX_PDU_DATA];
+    size_t data_len;
+} bh_modbus_pdu_t;
+
+typedef struct {
+    uint16_t transaction_id;
+    uint16_t protocol_id;
+    uint16_t length;
+    uint8_t unit_id;
+} bh_modbus_tcp_header_t;
+
+/* Caller-supplied static register storage (no dynamic allocation). */
+typedef struct {
+    uint8_t *coils;
+    uint16_t coil_count;
+    const uint8_t *discrete_inputs;
+    uint16_t discrete_count;
+    uint16_t *holding_regs;
+    uint16_t holding_count;
+    const uint16_t *input_regs;
+    uint16_t input_count;
+    bool read_only;
+} bh_modbus_reg_map_t;
+
+/* Transport-independent I/O and monotonic clock contract.
+ * now_ns must be monotonic nanoseconds (never a spin-count loop). */
+typedef struct {
+    int (*send)(void *ctx, const uint8_t *buf, size_t len);
+    int (*recv)(void *ctx, uint8_t *buf, size_t max_len, size_t *out_len, uint64_t deadline_ns);
+    uint64_t (*now_ns)(void *ctx);
+    void *ctx;
+} bh_modbus_transport_t;
+
+typedef struct {
+    bh_modbus_mode_t mode;
+    bh_modbus_transport_t transport;
+    uint16_t next_tx_id;
+    uint64_t timeout_ns;
+    uint8_t last_exception_code;
+} bh_modbus_client_t;
+
+/* Explicit byte-order helpers */
+static inline uint16_t bh_modbus_get_be16(const uint8_t *p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+
+static inline void bh_modbus_put_be16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)((v >> 8) & 0xFFu);
+    p[1] = (uint8_t)(v & 0xFFu);
+}
+
+static inline uint16_t bh_modbus_get_le16(const uint8_t *p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static inline void bh_modbus_put_le16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+/* Modbus RTU CRC-16 (polynomial 0xA001, init 0xFFFF, LSB-first). */
+uint16_t bh_modbus_crc16(const uint8_t *data, size_t len);
+
+/* RTU framing */
+bh_modbus_status_t bh_modbus_rtu_encode(uint8_t unit_id,
+                                        const bh_modbus_pdu_t *pdu,
+                                        uint8_t *out_buf,
+                                        size_t out_cap,
+                                        size_t *out_len);
+
+bh_modbus_status_t bh_modbus_rtu_decode(const uint8_t *buf,
+                                        size_t len,
+                                        uint8_t *out_unit_id,
+                                        bh_modbus_pdu_t *out_pdu);
+
+/* TCP MBAP framing */
+bh_modbus_status_t bh_modbus_tcp_encode(uint16_t transaction_id,
+                                        uint8_t unit_id,
+                                        const bh_modbus_pdu_t *pdu,
+                                        uint8_t *out_buf,
+                                        size_t out_cap,
+                                        size_t *out_len);
+
+bh_modbus_status_t bh_modbus_tcp_decode(const uint8_t *buf,
+                                        size_t len,
+                                        bh_modbus_tcp_header_t *out_hdr,
+                                        bh_modbus_pdu_t *out_pdu);
+
+/* Register-map server PDU handler (zero allocation, read-only enforcement). */
+void bh_modbus_encode_exception(uint8_t fc, uint8_t ex_code, bh_modbus_pdu_t *out_resp);
+
+bh_modbus_status_t bh_modbus_server_handle_pdu(bh_modbus_reg_map_t *map,
+                                               const bh_modbus_pdu_t *req,
+                                               bh_modbus_pdu_t *resp);
+
+/* Mock power meter / environmental sensor helper (read-only demonstration). */
+typedef struct {
+    uint16_t input_regs[8];   /* V_dV, I_mA, P_W, PF_c, Freq_cHz, Temp_dC, Status, Energy_kWh */
+    uint16_t holding_regs[4]; /* Rated V, Rated I, Poll ms, Unit mode */
+    uint8_t discrete[1];      /* bit0: mains_ok, bit1: overtemp, bit2: alarm */
+    uint8_t coils[1];
+    bh_modbus_reg_map_t map;
+} bh_modbus_meter_sim_t;
+
+void bh_modbus_meter_sim_init(bh_modbus_meter_sim_t *sim,
+                              uint16_t voltage_dv,
+                              uint16_t current_ma,
+                              uint16_t freq_chz,
+                              int16_t temp_dc);
+
+/* Transport-independent client API */
+bh_modbus_status_t bh_modbus_client_init(bh_modbus_client_t *client,
+                                         bh_modbus_mode_t mode,
+                                         const bh_modbus_transport_t *transport,
+                                         uint64_t timeout_ns);
+
+bh_modbus_status_t bh_modbus_client_read_regs(bh_modbus_client_t *client,
+                                              uint8_t unit_id,
+                                              uint8_t fc,
+                                              uint16_t start_addr,
+                                              uint16_t quantity,
+                                              uint16_t *out_regs);
+
+bh_modbus_status_t bh_modbus_client_read_bits(bh_modbus_client_t *client,
+                                              uint8_t unit_id,
+                                              uint8_t fc,
+                                              uint16_t start_addr,
+                                              uint16_t quantity,
+                                              uint8_t *out_bits,
+                                              size_t out_bytes_cap);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* BHARAT_STACKS_MODBUS_H */

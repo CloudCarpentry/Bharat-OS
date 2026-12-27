@@ -2169,3 +2169,17 @@ target_include_directories(test_scpi PRIVATE
 target_compile_options(test_scpi PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_scpi COMMAND test_scpi)
 set_tests_properties(host_test_scpi PROPERTIES LABELS "protocol;scpi;semiconductor")
+
+add_executable(test_modbus
+    protocols/modbus/test_modbus.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_crc.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_frame.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_server.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_client.c
+)
+target_include_directories(test_modbus PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_modbus PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_modbus COMMAND test_modbus)
+set_tests_properties(host_test_modbus PROPERTIES LABELS "protocol;modbus;industrial")

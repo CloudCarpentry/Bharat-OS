@@ -1,0 +1,176 @@
+#include "bharat/stacks/modbus/modbus.h"
+
+bh_modbus_status_t bh_modbus_client_init(bh_modbus_client_t *client,
+                                         bh_modbus_mode_t mode,
+                                         const bh_modbus_transport_t *transport,
+                                         uint64_t timeout_ns) {
+    if (!client || !transport || !transport->send || !transport->recv || !transport->now_ns) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
+    if (mode != BH_MODBUS_MODE_RTU && mode != BH_MODBUS_MODE_TCP) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
+    client->mode = mode;
+    client->transport = *transport;
+    client->next_tx_id = 1u;
+    client->timeout_ns = timeout_ns;
+    client->last_exception_code = 0u;
+    return BH_MODBUS_OK;
+}
+
+static bh_modbus_status_t client_exchange(bh_modbus_client_t *client,
+                                          uint8_t unit_id,
+                                          const bh_modbus_pdu_t *req,
+                                          bh_modbus_pdu_t *resp) {
+    uint8_t tx_buf[BH_MODBUS_TCP_MAX_ADU];
+    uint8_t rx_buf[BH_MODBUS_TCP_MAX_ADU];
+    size_t tx_len = 0u;
+    size_t rx_len = 0u;
+    const uint16_t tx_id = client->next_tx_id++;
+
+    client->last_exception_code = 0u;
+
+    bh_modbus_status_t st;
+    if (client->mode == BH_MODBUS_MODE_RTU) {
+        st = bh_modbus_rtu_encode(unit_id, req, tx_buf, sizeof(tx_buf), &tx_len);
+    } else {
+        st = bh_modbus_tcp_encode(tx_id, unit_id, req, tx_buf, sizeof(tx_buf), &tx_len);
+    }
+    if (st != BH_MODBUS_OK) {
+        return st;
+    }
+
+    const uint64_t start_ns = client->transport.now_ns(client->transport.ctx);
+    const uint64_t deadline_ns = (UINT64_MAX - start_ns < client->timeout_ns)
+                                     ? UINT64_MAX
+                                     : start_ns + client->timeout_ns;
+
+    if (client->transport.send(client->transport.ctx, tx_buf, tx_len) != 0) {
+        return BH_MODBUS_ERR_TRANSPORT;
+    }
+
+    const int rc = client->transport.recv(client->transport.ctx, rx_buf, sizeof(rx_buf), &rx_len, deadline_ns);
+    if (rc < 0) {
+        const uint64_t now_ns = client->transport.now_ns(client->transport.ctx);
+        if (now_ns >= deadline_ns) {
+            return BH_MODBUS_ERR_TIMEOUT;
+        }
+        return BH_MODBUS_ERR_TRANSPORT;
+    }
+    if (client->transport.now_ns(client->transport.ctx) > deadline_ns) {
+        return BH_MODBUS_ERR_TIMEOUT;
+    }
+
+    if (client->mode == BH_MODBUS_MODE_RTU) {
+        uint8_t rx_unit = 0u;
+        st = bh_modbus_rtu_decode(rx_buf, rx_len, &rx_unit, resp);
+        if (st != BH_MODBUS_OK) {
+            return st;
+        }
+        if (rx_unit != unit_id) {
+            return BH_MODBUS_ERR_BAD_UNIT_ID;
+        }
+    } else {
+        bh_modbus_tcp_header_t hdr;
+        st = bh_modbus_tcp_decode(rx_buf, rx_len, &hdr, resp);
+        if (st != BH_MODBUS_OK) {
+            return st;
+        }
+        if (hdr.transaction_id != tx_id) {
+            return BH_MODBUS_ERR_BAD_TX_ID;
+        }
+        if (hdr.unit_id != unit_id) {
+            return BH_MODBUS_ERR_BAD_UNIT_ID;
+        }
+    }
+
+    if (resp->fc == (uint8_t)(req->fc | BH_MODBUS_FC_EXCEPTION_BIT)) {
+        if (resp->data_len != 1u) {
+            return BH_MODBUS_ERR_BAD_FRAME;
+        }
+        client->last_exception_code = resp->data[0];
+        return BH_MODBUS_ERR_EXCEPTION;
+    }
+    if (resp->fc != req->fc) {
+        return BH_MODBUS_ERR_BAD_FRAME;
+    }
+    return BH_MODBUS_OK;
+}
+
+bh_modbus_status_t bh_modbus_client_read_regs(bh_modbus_client_t *client,
+                                              uint8_t unit_id,
+                                              uint8_t fc,
+                                              uint16_t start_addr,
+                                              uint16_t quantity,
+                                              uint16_t *out_regs) {
+    if (!client || !out_regs) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
+    if (fc != BH_MODBUS_FC_READ_HOLDING_REGS && fc != BH_MODBUS_FC_READ_INPUT_REGS) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
+    if (quantity < 1u || quantity > BH_MODBUS_MAX_REGS_READ) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
+
+    bh_modbus_pdu_t req = {0};
+    bh_modbus_pdu_t resp = {0};
+    req.fc = fc;
+    bh_modbus_put_be16(req.data + 0u, start_addr);
+    bh_modbus_put_be16(req.data + 2u, quantity);
+    req.data_len = 4u;
+
+    const bh_modbus_status_t st = client_exchange(client, unit_id, &req, &resp);
+    if (st != BH_MODBUS_OK) {
+        return st;
+    }
+    const size_t expected_bytes = (size_t)quantity * 2u;
+    if (resp.data_len != 1u + expected_bytes || resp.data[0] != expected_bytes) {
+        return BH_MODBUS_ERR_BAD_LENGTH;
+    }
+    for (uint16_t i = 0; i < quantity; i++) {
+        out_regs[i] = bh_modbus_get_be16(resp.data + 1u + ((size_t)i * 2u));
+    }
+    return BH_MODBUS_OK;
+}
+
+bh_modbus_status_t bh_modbus_client_read_bits(bh_modbus_client_t *client,
+                                              uint8_t unit_id,
+                                              uint8_t fc,
+                                              uint16_t start_addr,
+                                              uint16_t quantity,
+                                              uint8_t *out_bits,
+                                              size_t out_bytes_cap) {
+    if (!client || !out_bits) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
+    if (fc != BH_MODBUS_FC_READ_COILS && fc != BH_MODBUS_FC_READ_DISCRETE_INPUTS) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
+    if (quantity < 1u || quantity > BH_MODBUS_MAX_COILS_READ) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
+    const size_t expected_bytes = ((size_t)quantity + 7u) / 8u;
+    if (out_bytes_cap < expected_bytes) {
+        return BH_MODBUS_ERR_BUFFER_TOO_SMALL;
+    }
+
+    bh_modbus_pdu_t req = {0};
+    bh_modbus_pdu_t resp = {0};
+    req.fc = fc;
+    bh_modbus_put_be16(req.data + 0u, start_addr);
+    bh_modbus_put_be16(req.data + 2u, quantity);
+    req.data_len = 4u;
+
+    const bh_modbus_status_t st = client_exchange(client, unit_id, &req, &resp);
+    if (st != BH_MODBUS_OK) {
+        return st;
+    }
+    if (resp.data_len != 1u + expected_bytes || resp.data[0] != expected_bytes) {
+        return BH_MODBUS_ERR_BAD_LENGTH;
+    }
+    for (size_t i = 0; i < expected_bytes; i++) {
+        out_bits[i] = resp.data[1u + i];
+    }
+    return BH_MODBUS_OK;
+}
