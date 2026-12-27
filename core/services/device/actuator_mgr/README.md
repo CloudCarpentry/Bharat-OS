@@ -5,3 +5,10 @@ This module is a **device policy manager**, not a driver. It resides in `service
 
 ## Overview
 The Actuator Manager orchestrates safety-critical output decisions. It evaluates commands against configured safety limits and system status. If the system enters a degraded mode, the Actuator Manager is responsible for commanding the underlying drivers into predefined safe states.
+
+| File | |
+|---|---|
+| `policy.c` | the rules: ownership, limits, ramp, dead-man time, latched safe state. Host tests cover it |
+| `actuator_program.c` | the service of the static runtime, for one drive |
+
+How it works together with the sensor hub and a controller: `docs/architecture/services/sensor-to-actuator.md`.

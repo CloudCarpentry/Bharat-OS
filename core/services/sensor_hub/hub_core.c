@@ -1,6 +1,5 @@
 #include "sensor_hub.h"
 
-#include <math.h>
 #include <string.h>
 
 static bool caller_has_right(const bh_sensor_caller_t *caller, uint32_t right) {
@@ -22,7 +21,7 @@ static bool config_valid(const bh_sensor_config_t *cfg) {
         return false;
     }
     if (cfg->check_bounds) {
-        if (!isfinite(cfg->min_valid) || !isfinite(cfg->max_valid) ||
+        if (!__builtin_isfinite(cfg->min_valid) || !__builtin_isfinite(cfg->max_valid) ||
             cfg->min_valid > cfg->max_valid) {
             return false;
         }
@@ -33,6 +32,17 @@ static bool config_valid(const bh_sensor_config_t *cfg) {
 static void record_fault(bh_sensor_descriptor_t *desc, bh_sensor_fault_t fault) {
     desc->last_fault = fault;
     desc->fault_count++;
+}
+
+/* To matching subscribers (exact sensor_id or wildcard 0) */
+static void deliver(bh_sensor_hub_t *hub, const bh_sensor_reading_t *reading) {
+    for (size_t i = 0u; i < BH_SENSOR_HUB_MAX_SUBS; i++) {
+        const bh_sensor_sub_t *sub = &hub->subs[i];
+        if (sub->in_use && (sub->sensor_id == 0u || sub->sensor_id == reading->sensor_id) &&
+            sub->cb != NULL) {
+            sub->cb(sub->subscriber_id, reading, sub->ctx);
+        }
+    }
 }
 
 void bh_sensor_hub_init(bh_sensor_hub_t *hub) {
@@ -80,6 +90,7 @@ bh_sensor_status_t bh_sensor_hub_register(bh_sensor_hub_t *hub,
             memset(d, 0, sizeof(*d));
             d->in_use = true;
             d->sensor_id = sensor_id;
+            d->publisher_id = caller->caller_id;
             d->backend = backend;
             d->unit = unit;
             d->cfg = *cfg;
@@ -114,7 +125,7 @@ bh_sensor_status_t bh_sensor_hub_set_calibration(bh_sensor_hub_t *hub,
     if (!d) {
         return BH_SENSOR_ERR_NOT_FOUND;
     }
-    if (!isfinite(cal->scale) || !isfinite(cal->offset)) {
+    if (!__builtin_isfinite(cal->scale) || !__builtin_isfinite(cal->offset)) {
         record_fault(d, BH_SENSOR_FAULT_CALIBRATION);
         return BH_SENSOR_ERR_IMPLAUSIBLE;
     }
@@ -138,6 +149,51 @@ bh_sensor_status_t bh_sensor_hub_configure(bh_sensor_hub_t *hub,
     }
     d->cfg = *cfg;
     return BH_SENSOR_OK;
+}
+
+bh_sensor_status_t bh_sensor_hub_set_publisher(bh_sensor_hub_t *hub,
+                                               const bh_sensor_caller_t *caller,
+                                               uint32_t sensor_id,
+                                               uint32_t publisher_id) {
+    if (!caller_has_right(caller, BH_SENSOR_RIGHT_CONFIGURE)) {
+        return BH_SENSOR_ERR_DENIED;
+    }
+    if (!hub || publisher_id == 0u) {
+        return BH_SENSOR_ERR_INVALID_ARG;
+    }
+    bh_sensor_descriptor_t *d = find_sensor(hub, sensor_id);
+    if (!d) {
+        return BH_SENSOR_ERR_NOT_FOUND;
+    }
+    d->publisher_id = publisher_id;
+    return BH_SENSOR_OK;
+}
+
+uint32_t bh_sensor_hub_check_silence(bh_sensor_hub_t *hub, uint64_t now_ns) {
+    if (!hub) return 0u;
+    uint32_t found = 0u;
+    for (size_t i = 0u; i < BH_SENSOR_HUB_MAX_SENSORS; i++) {
+        bh_sensor_descriptor_t *d = &hub->sensors[i];
+        if (!d->in_use || d->is_silent) continue;
+        if (!d->is_watched) {
+            d->is_watched = true;
+            d->heard_ns = now_ns;
+            continue;
+        }
+        if (now_ns < d->heard_ns || now_ns - d->heard_ns <= d->cfg.staleness_timeout_ns) continue;
+        d->is_silent = true;
+        record_fault(d, BH_SENSOR_FAULT_SILENT);
+        const bh_sensor_reading_t lost = {
+            .sensor_id = d->sensor_id,
+            .timestamp_ns = d->last_timestamp_ns,
+            .unit = d->unit,
+            .fault = BH_SENSOR_FAULT_SILENT,
+            .valid = false
+        };
+        deliver(hub, &lost);
+        found++;
+    }
+    return found;
 }
 
 bh_sensor_status_t bh_sensor_hub_subscribe(bh_sensor_hub_t *hub,
@@ -237,6 +293,9 @@ bh_sensor_status_t bh_sensor_hub_publish(bh_sensor_hub_t *hub,
     if (!d) {
         return BH_SENSOR_ERR_NOT_FOUND;
     }
+    if (d->publisher_id != caller->caller_id) {
+        return BH_SENSOR_ERR_DENIED;
+    }
 
     bh_sensor_reading_t r = {
         .sensor_id = sensor_id,
@@ -263,7 +322,14 @@ bh_sensor_status_t bh_sensor_hub_publish(bh_sensor_hub_t *hub,
         return BH_SENSOR_ERR_STALE;
     }
 
-    if (!isfinite(raw_value)) {
+    if (d->sample_count != 0u && sample_ts_ns <= d->last_timestamp_ns) {
+        r.fault = BH_SENSOR_FAULT_REPLAYED;
+        record_fault(d, r.fault);
+        if (out_reading) *out_reading = r;
+        return BH_SENSOR_ERR_REPLAYED;
+    }
+
+    if (!__builtin_isfinite(raw_value)) {
         r.fault = BH_SENSOR_FAULT_IMPLAUSIBLE;
         record_fault(d, r.fault);
         if (out_reading) *out_reading = r;
@@ -272,7 +338,7 @@ bh_sensor_status_t bh_sensor_hub_publish(bh_sensor_hub_t *hub,
 
     /* Calibration: affine transform with overflow/NaN check. */
     float cal_val = d->cal.enabled ? (raw_value * d->cal.scale + d->cal.offset) : raw_value;
-    if (!isfinite(cal_val)) {
+    if (!__builtin_isfinite(cal_val)) {
         r.fault = BH_SENSOR_FAULT_CALIBRATION;
         record_fault(d, r.fault);
         if (out_reading) *out_reading = r;
@@ -291,6 +357,9 @@ bh_sensor_status_t bh_sensor_hub_publish(bh_sensor_hub_t *hub,
     r.valid = true;
     d->last_fault = BH_SENSOR_FAULT_NONE;
     d->last_timestamp_ns = sample_ts_ns;
+    d->heard_ns = now_ns;
+    d->is_watched = true;
+    d->is_silent = false;
     d->sample_count++;
 
     /* Bounded ring buffer: overwrite oldest and count drop when full. */
@@ -306,14 +375,7 @@ bh_sensor_status_t bh_sensor_hub_publish(bh_sensor_hub_t *hub,
         *out_reading = r;
     }
 
-    /* Deliver to matching subscribers (exact sensor_id or wildcard 0). */
-    for (size_t i = 0u; i < BH_SENSOR_HUB_MAX_SUBS; i++) {
-        if (hub->subs[i].in_use &&
-            (hub->subs[i].sensor_id == 0u || hub->subs[i].sensor_id == sensor_id) &&
-            hub->subs[i].cb != NULL) {
-            hub->subs[i].cb(hub->subs[i].subscriber_id, &r, hub->subs[i].ctx);
-        }
-    }
+    deliver(hub, &r);
     return BH_SENSOR_OK;
 }
 

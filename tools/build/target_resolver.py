@@ -125,7 +125,7 @@ def resolve_yaml_target(path: Path) -> ResolvedTarget:
     cmake_defs["BHARAT_USERSPACE_RUNTIME_MODEL"] = runtime_model.upper()
     cmake_defs["BHARAT_USERSPACE_RUNTIME_MODEL_ID"] = RUNTIME_MODEL_IDS[runtime_model]
 
-    from tools.build.service_graph import DESKTOP_SERVICES, WINDOW_PROGRAMS, gui_level, resolve_service_graph
+    from tools.build.service_graph import DESKTOP_SERVICES, MACHINE_PROGRAMS, WINDOW_PROGRAMS, gui_level, resolve_service_graph
 
     # Target tmp to pass to resolve_service_graph
     target_tmp = type('obj', (object,), {
@@ -137,7 +137,7 @@ def resolve_yaml_target(path: Path) -> ResolvedTarget:
 
     # Targets share build directories, and init asks for these: OFF must replace an earlier ON
     cmake_defs["BHARAT_GUI_LEVEL"] = gui_level(raw)
-    for svc_name in DESKTOP_SERVICES + WINDOW_PROGRAMS:
+    for svc_name in DESKTOP_SERVICES + WINDOW_PROGRAMS + MACHINE_PROGRAMS:
         cmake_defs[f"BHARAT_BUILD_SVC_{svc_name.upper()}"] = "OFF"
     for svc_name, svc_data in resolved_graph.items():
         if svc_name != "_metadata":

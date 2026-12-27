@@ -21,15 +21,16 @@ drivers:
   optional: [i2c_core, spi_core]
   excluded: [virtio_input]
 services:
-  required: [rt_task, sensor_hub, actuator_manager]
+  required: [rt_task, sensor_hub, actuator_manager, machine_controller]
   optional: [time_sync]
 protocols:
   required: [modbus]
   optional: [opc_ua]
-applications:
-  required: [machine_controller]
 grants:
   rt_task: [endpoint, process]
+  sensor_hub: [endpoint, process]
+  actuator_manager: [endpoint, process]
+  machine_controller: [endpoint, process]
 resource_policy:
   max_processes: 16
   max_threads: 32

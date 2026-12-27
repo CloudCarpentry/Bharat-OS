@@ -92,6 +92,10 @@ int main(void) {
     assert(bh_act_policy_tick(&mgr, 2100000000ULL) == 0u);
     assert(bh_act_policy_tick(&mgr, 2200000000ULL) == 1u);
     assert(g_hw_safe && bh_act_policy_get(&mgr, 1u)->last_fault == BH_ACT_FAULT_HEARTBEAT_TIMEOUT);
+    /* No command leaves the safe state before the fault is cleared */
+    assert(bh_act_policy_command(&mgr, &ctrl_a, 1u, 0.0f, 2900000000ULL, 4000000000ULL) == BH_ACT_ERR_FAULT);
+    assert(bh_act_policy_clear_fault(&mgr, &ctrl_a, 1u) == BH_ACT_ERR_DENIED);
+    assert(bh_act_policy_clear_fault(&mgr, &admin, 1u) == BH_ACT_OK);
 
     /* 6. Client termination recovery releases ownership and enters safe state */
     assert(bh_act_policy_command(&mgr, &ctrl_a, 1u, 5.0f, 3000000000ULL, 4000000000ULL) == BH_ACT_OK);
@@ -107,12 +111,48 @@ int main(void) {
     assert(bh_act_policy_enter_safe_state(&mgr, &ctrl_b, 1u, BH_ACT_FAULT_HW_ERROR) == BH_ACT_ERR_DENIED);
     assert(bh_act_policy_enter_safe_state(&mgr, &admin, 1u, BH_ACT_FAULT_HW_ERROR) == BH_ACT_OK);
 
-    /* 8. Hardware apply error fails safe */
+    /* 8. A device that takes neither the command nor the safe output is not reported as safe */
+    assert(bh_act_policy_clear_fault(&mgr, &admin, 1u) == BH_ACT_OK);
     assert(bh_act_policy_acquire(&mgr, &ctrl_b, 1u, 4000000000ULL) == BH_ACT_OK);
     g_inject_hw_err = 1;
-    assert(bh_act_policy_command(&mgr, &ctrl_b, 1u, 5.0f, 4000000000ULL, 5000000000ULL) == BH_ACT_ERR_FAULT);
-    assert(bh_act_policy_get(&mgr, 1u)->in_safe_state);
-    assert(bh_act_policy_get(&mgr, 1u)->last_fault == BH_ACT_FAULT_HW_ERROR);
+    assert(bh_act_policy_command(&mgr, &ctrl_b, 1u, 5.0f, 4200000000ULL, 5000000000ULL) == BH_ACT_ERR_FAULT);
+    const bh_act_slot_t *slot = bh_act_policy_get(&mgr, 1u);
+    assert(!slot->in_safe_state && slot->safe_pending);
+    assert(slot->last_fault == BH_ACT_FAULT_HW_ERROR);
+    assert(bh_act_policy_enter_safe_state(&mgr, &admin, 1u, BH_ACT_FAULT_NONE) == BH_ACT_ERR_FAULT);
+    assert(bh_act_policy_clear_fault(&mgr, &admin, 1u) == BH_ACT_ERR_FAULT);
+    const uint32_t faults = slot->fault_count;
+    (void)bh_act_policy_tick(&mgr, 4300000000ULL);
+    assert(!slot->in_safe_state && slot->fault_count == faults); /* not counted at each try */
+    g_inject_hw_err = 0;
+    g_hw_safe = false;
+    (void)bh_act_policy_tick(&mgr, 4400000000ULL);
+    assert(slot->in_safe_state && g_hw_safe);
+    assert(bh_act_policy_clear_fault(&mgr, &admin, 1u) == BH_ACT_OK);
+
+    /* 9. The rate limit holds for the first command, and a pause does not allow a jump */
+    cfg.max_rate_per_sec = 10.0f;
+    cfg.max_rate_interval_ns = 100000000ULL; /* so at most 1 at once */
+    cfg.exclusive_ownership = false;
+    assert(bh_act_policy_register(&mgr, &admin, 2u, "valve", BH_ACT_KIND_VALVE, &cfg) == BH_ACT_OK);
+    assert(bh_act_policy_command(&mgr, &ctrl_a, 2u, 100.0f, 5000000000ULL, 0u) == BH_ACT_ERR_RATE_LIMIT);
+    assert(bh_act_policy_command(&mgr, &ctrl_a, 2u, 100.0f, 95000000000ULL, 0u) == BH_ACT_ERR_RATE_LIMIT);
+    assert(bh_act_policy_command(&mgr, &ctrl_a, 2u, 1.0f, 95000000000ULL, 0u) == BH_ACT_OK);
+    /* A time before the last command does not count as time that passed */
+    assert(bh_act_policy_command(&mgr, &ctrl_a, 2u, 2.0f, 94000000000ULL, 0u) == BH_ACT_ERR_RATE_LIMIT);
+
+    /* A ramp goes there step by step, and does not make a wrong command a right one */
+    assert(fabsf(bh_act_policy_ramp(&mgr, 2u, 50.0f, 95050000000ULL) - 1.5f) < 1e-4f);
+    assert(fabsf(bh_act_policy_ramp(&mgr, 2u, 0.0f, 95050000000ULL) - 0.5f) < 1e-4f);
+    assert(fabsf(bh_act_policy_ramp(&mgr, 2u, 1.2f, 95050000000ULL) - 1.2f) < 1e-4f);
+    assert(fabsf(bh_act_policy_ramp(&mgr, 2u, 500.0f, 95050000000ULL) - 500.0f) < 1e-4f);
+    assert(isnan(bh_act_policy_ramp(&mgr, 2u, NAN, 95050000000ULL)));
+
+    /* 10. The heartbeat check also holds when nobody owns the actuator */
+    assert(bh_act_policy_get(&mgr, 2u)->owner_id == 0u);
+    assert(bh_act_policy_tick(&mgr, 95050000000ULL) == 0u);
+    assert(bh_act_policy_tick(&mgr, 95200000000ULL) == 1u);
+    assert(bh_act_policy_get(&mgr, 2u)->in_safe_state && bh_act_policy_get(&mgr, 2u)->fault_latched);
 
     printf("PASS: test_actuator_mgr_universal\n");
     return 0;

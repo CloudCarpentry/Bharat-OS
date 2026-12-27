@@ -1,0 +1,137 @@
+#ifndef BHARAT_MACHINE_LINK_H
+#define BHARAT_MACHINE_LINK_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
+#include <bharat/uapi/device/actuator.h>
+#include <bharat/uapi/device/sensor.h>
+#include <bharat/uapi/init/bootstrap.h>
+#include <bharat/vm/memory.h>
+
+/*
+ * How rt-supervisor connects the programs of a machine. Each program is started with nothing
+ * but an endpoint, and gets what it needs in messages:
+ *
+ *   sensor hub          the registers of the sensor (read only), and who gets the samples
+ *   machine controller  where its commands go
+ *   actuator manager    the registers of the drive, and who may send commands
+ *
+ * Only the supervisor can send to a new program, so the sender of the first message is the
+ * supervisor. The kernel says who sent a message; nothing in the message does.
+ */
+
+#define BH_MACHINE_REGISTERS_LENGTH 0x1000U
+#define BH_MACHINE_REGISTERS_ADDRESS 0x6A000000U
+
+/* The service ids of the programs, also the names of their modules */
+#define BH_MACHINE_ID_SENSOR_HUB 21U
+#define BH_MACHINE_ID_ACTUATOR_MANAGER 22U
+#define BH_MACHINE_ID_CONTROLLER 23U
+#define BH_MACHINE_ID_CONVEYOR 24U
+
+/* One time budget, used by all of them. A command counts for as long as the sample that led
+ * to it is not older than this. */
+#define BH_MACHINE_CYCLE_TICKS 10U
+#define BH_MACHINE_SAMPLE_AGE_NS (50ULL * 1000000ULL)
+#define BH_MACHINE_COMMAND_AGE_NS (100ULL * 1000000ULL)
+#define BH_MACHINE_REPORT_NS (50ULL * 1000000ULL)
+
+typedef enum {
+    BH_MACHINE_LINK_REGISTERS = 1, /* with a memory capability; value: a number of the program */
+    BH_MACHINE_LINK_SEND_TO = 2,   /* with a send capability */
+    BH_MACHINE_LINK_CONTROLLER = 3, /* value: the process that may send commands */
+    BH_MACHINE_LINK_START = 4,     /* a person released the machine */
+} bh_machine_link_kind_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t kind;
+    uint64_t value;
+} bh_machine_link_t;
+
+#define BH_MACHINE_LINK_VERSION 1U
+_Static_assert(sizeof(bh_machine_link_t) == 16U, "machine link wire size");
+_Static_assert(offsetof(bh_machine_link_t, value) == 8U, "machine link value offset");
+/* The length of a message tells what it is */
+_Static_assert(sizeof(bh_machine_link_t) != sizeof(bh_sensor_sample_t) &&
+               sizeof(bh_machine_link_t) != sizeof(bh_actuator_command_t) &&
+               sizeof(bh_actuator_command_t) != sizeof(bh_sensor_sample_t), "message lengths differ");
+
+typedef union {
+    bh_machine_link_t link;
+    bh_sensor_sample_t sample;
+    bh_actuator_command_t command;
+} bh_machine_message_t;
+
+/* What a program of a machine knows about itself */
+typedef struct {
+    uint32_t id;
+    uint32_t process_cap;
+    uint32_t receive_cap;
+    uint32_t event_cap;
+    uint64_t supervisor; /* 0 until its first message */
+    uint64_t reported_ns;
+} bh_machine_program_t;
+
+static inline uint64_t bh_machine_now(void) {
+    uint64_t now = 0;
+    (void)bh_syscall(SYSCALL_TIME_GET, 1, (long)(uintptr_t)&now, 0, 0, 0, 0);
+    return now;
+}
+
+static inline void bh_machine_report(bh_machine_program_t *self, uint32_t type, int32_t status) {
+    const bh_bootstrap_service_event_t event = {.version = BH_BOOTSTRAP_SERVICE_ABI,
+        .type = type, .service_id = self->id, .status = status};
+    (void)ipc_endpoint_send(self->event_cap, &event, sizeof(event), 0, 0, 0);
+}
+
+static inline __attribute__((noreturn)) void bh_machine_stop(bh_machine_program_t *self, int32_t status) {
+    bh_machine_report(self, BH_BOOTSTRAP_EVENT_FAILED, status);
+    for (;;) (void)bh_syscall(SYSCALL_THREAD_EXIT, status, 0, 0, 0, 0, 0);
+}
+
+static inline bh_machine_program_t bh_machine_begin(const bharat_user_startup_t *startup) {
+    if (!startup || startup->abi_version != 1U || startup->struct_size != sizeof(*startup)) {
+        for (;;) (void)bh_syscall(SYSCALL_THREAD_EXIT, 1, 0, 0, 0, 0, 0);
+    }
+    return (bh_machine_program_t){.id = startup->bootstrap.flags,
+        .process_cap = (uint32_t)startup->bootstrap.self_process_cap,
+        .receive_cap = (uint32_t)startup->bootstrap.service_receive_endpoint,
+        .event_cap = (uint32_t)startup->bootstrap.system_control_endpoint};
+}
+
+/* Tells the supervisor from time to time that the program still goes round its loop */
+static inline void bh_machine_alive(bh_machine_program_t *self, uint64_t now_ns) {
+    if (self->reported_ns != 0U && now_ns - self->reported_ns < BH_MACHINE_REPORT_NS) return;
+    self->reported_ns = now_ns;
+    bh_machine_report(self, BH_BOOTSTRAP_EVENT_READY, 0);
+}
+
+/* The length of the next message, or 0 if none came in time. *out_cap is a capability that
+ * came with it, which the caller owns then, or 0. */
+static inline uint32_t bh_machine_receive(bh_machine_program_t *self, uint64_t ticks,
+                                          bh_machine_message_t *out, uint64_t *out_sender,
+                                          uint32_t *out_cap) {
+    bh_ipc_receive_envelope_v1_t envelope = {0};
+    uint32_t length = 0;
+    *out_cap = 0;
+    *out_sender = 0;
+    if (ipc_endpoint_receive_envelope(self->receive_cap, out, sizeof(*out), &length, ticks,
+                                      &envelope) != 0) return 0;
+    /* Only one is ever sent. A right to send arrives in the place for replies. */
+    *out_cap = envelope.authority_cap != 0U ? envelope.authority_cap : envelope.reply_send_cap;
+    *out_sender = envelope.sender_pid;
+    if (self->supervisor == 0U) self->supervisor = envelope.sender_pid;
+    return length;
+}
+
+/* Whether the message is from the supervisor and connects or starts something */
+static inline bool bh_machine_is_link(const bh_machine_program_t *self, const bh_machine_message_t *message,
+                                      uint32_t length, uint64_t sender) {
+    return length == sizeof(message->link) && sender != 0U && sender == self->supervisor &&
+           message->link.version == BH_MACHINE_LINK_VERSION;
+}
+
+#endif

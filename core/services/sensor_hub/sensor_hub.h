@@ -58,7 +58,8 @@ typedef enum {
     BH_SENSOR_ERR_STALE = -6,
     BH_SENSOR_ERR_IMPLAUSIBLE = -7,
     BH_SENSOR_ERR_UNSUPPORTED = -8,
-    BH_SENSOR_ERR_FAULT = -9
+    BH_SENSOR_ERR_FAULT = -9,
+    BH_SENSOR_ERR_REPLAYED = -10
 } bh_sensor_status_t;
 
 typedef enum {
@@ -91,7 +92,9 @@ typedef enum {
     BH_SENSOR_FAULT_IMPLAUSIBLE  = 2,
     BH_SENSOR_FAULT_DISCONNECTED = 3,
     BH_SENSOR_FAULT_CALIBRATION  = 4,
-    BH_SENSOR_FAULT_HW_ERROR     = 5
+    BH_SENSOR_FAULT_HW_ERROR     = 5,
+    BH_SENSOR_FAULT_REPLAYED     = 6, /* not newer than the last accepted sample */
+    BH_SENSOR_FAULT_SILENT       = 7  /* no accepted sample for the staleness timeout */
 } bh_sensor_fault_t;
 
 typedef struct {
@@ -116,6 +119,7 @@ typedef struct {
 typedef struct {
     bool in_use;
     uint32_t sensor_id;
+    uint32_t publisher_id; /* the only caller that may publish; at first the one that registered it */
     bh_sensor_backend_t backend;
     bh_sensor_unit_t unit;
     char name[BH_SENSOR_HUB_MAX_NAME];
@@ -125,6 +129,9 @@ typedef struct {
     uint32_t fault_count;
     uint32_t sample_count;
     uint64_t last_timestamp_ns;
+    uint64_t heard_ns;     /* when the last sample was accepted, or the first check */
+    bool is_watched;       /* heard_ns is valid */
+    bool is_silent;
     bool disconnected;
 } bh_sensor_descriptor_t;
 
@@ -196,6 +203,17 @@ bh_sensor_status_t bh_sensor_hub_report_fault(bh_sensor_hub_t *hub,
                                               bh_sensor_fault_t fault,
                                               bool disconnected);
 
+bh_sensor_status_t bh_sensor_hub_set_publisher(bh_sensor_hub_t *hub,
+                                               const bh_sensor_caller_t *caller,
+                                               uint32_t sensor_id,
+                                               uint32_t publisher_id);
+
+/* Finds sensors that stopped sending. Call it regularly: only this notices them. The
+ * subscribers get a reading that is not valid, once until the sensor sends again.
+ * Returns how many sensors went silent since the last call. */
+uint32_t bh_sensor_hub_check_silence(bh_sensor_hub_t *hub, uint64_t now_ns);
+
+/* Only samples that are newer than the last accepted one are accepted. */
 bh_sensor_status_t bh_sensor_hub_publish(bh_sensor_hub_t *hub,
                                          const bh_sensor_caller_t *caller,
                                          uint32_t sensor_id,

@@ -355,9 +355,31 @@ services:
   sensor_hub:
     summary: Collects sensor values and checks them
     sources: [core/services/sensor_hub]
+    requires: [service_supervision]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["CONVEYOR: SENSOR_HUB_ENDS, drive off after"]
   actuator_manager:
     summary: Checks commands to motors and valves, and puts them into a safe state
     sources: [core/services/device/actuator_mgr]
+    requires: [service_supervision]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["CONVEYOR: ACTUATOR_MANAGER_ENDS, drive off after"]
+  machine_controller:
+    summary: Reads sensors and drives the machine
+    sources: [experience/apps/machine_controller]
+    requires: [sensor_hub, actuator_manager]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["CONVEYOR: RUNNING"]
+  conveyor_simulator:
+    summary: Plays a conveyor belt with a speed sensor and a drive, for simulation only
+    sources: [experience/apps/conveyor_simulator]
+    requires: [machine_controller]
+    grants: [endpoint, process]
+    uses: {processes: 1, threads: 1, ipc_endpoints: 2}
+    proof: ["CONVEYOR: SAFE"]
   time_sync:
     summary: Keeps the clock in step with others
     sources: [core/services/time_sync]
@@ -397,10 +419,6 @@ protocols:
     exists: false
 
 applications:
-  machine_controller:
-    summary: Reads sensors and drives the machine
-    exists: false
-    requires: [sensor_hub, actuator_manager]
   vehicle_gateway:
     summary: Passes chosen messages between CAN buses and the network
     exists: false

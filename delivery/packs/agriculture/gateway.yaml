@@ -28,6 +28,7 @@ applications:
   required: [field_gateway]
 grants:
   rt_task: [endpoint, process]
+  sensor_hub: [endpoint, process]
 resource_policy:
   max_processes: 16
   max_threads: 32

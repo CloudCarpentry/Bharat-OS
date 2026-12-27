@@ -104,7 +104,8 @@ Packs in the repository:
 | Pack | Answer | Main reasons |
 |---|---|---|
 | `industrial/monitor` | `RESOLVED` | made only from parts that boot tests show (ARM64, MMU-Lite) |
-| `industrial/automation` | `BLOCKED` | guaranteed execution time, sensor and actuator services, Modbus |
+| `industrial/conveyor` | `RESOLVED` | a simulated conveyor belt with its safe state ([sensor to actuator](services/sensor-to-actuator.md)) |
+| `industrial/automation` | `BLOCKED` | guaranteed execution time, Modbus |
 | `automotive/gateway` | `BLOCKED` | CAN service, UDS, trusted boot |
 | `energy/monitoring` | `BLOCKED` | Modbus, the logger itself |
 | `semiconductor/validation` | `BLOCKED` | network driver not shown, SCPI, no boot test of isolation with MMU-Full |
