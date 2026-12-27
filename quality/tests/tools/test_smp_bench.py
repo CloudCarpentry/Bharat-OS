@@ -5,7 +5,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
-from tools.bench.run_smp_bench import TARGETS, as_table, parse_output, summarize, with_cpus
+from tools.bench.run_smp_bench import TARGETS, as_table, parse_output, parse_sizes, summarize, with_cpus
 
 
 class SmpBenchTest(unittest.TestCase):
@@ -47,6 +47,13 @@ class SmpBenchTest(unittest.TestCase):
                           summarize([{"a": (1000, 2000, 3000), "b": (1000, 2500, 3000)}])}])
         self.assertIn("| Operation (µs) | 1 CPU | 4 CPUs |", table)
         self.assertIn("| `b` | - | 2.5 (2.5 to 2.5) |", table)
+
+    def test_reads_sizes(self):
+        sizes = parse_sizes("SMP_BENCH_SIZE: kernel.thread.stack 16384\r\nSMP_BENCH: kernel.yield 1 2 3\n")
+        self.assertEqual(sizes, {"kernel.thread.stack": 16384})
+        table = as_table([{"target": "t", "cpus": 4, "sizes": sizes,
+                           "operations": summarize([{"a": (1, 2, 3)}])}])
+        self.assertIn("| `kernel.thread.stack` | 16384 |", table)
 
     def test_sets_the_number_of_cpus(self):
         self.assertEqual(with_cpus(["qemu", "-smp", "4", "-m", "1G"], 1),

@@ -27,6 +27,7 @@
 /* Benchmark builds: report READY and keep the system busy until they are ended */
 #define BH_VM_TEST_CLIENT_LOAD_ASK 0x5606U     /* calls namesvc all the time */
 #define BH_VM_TEST_CLIENT_LOAD_COMPUTE 0x5607U /* computes and never enters the kernel */
+#define BH_VM_TEST_CLIENT_NOTHING 0x560EU      /* reports READY and returns */
 /* Benchmark builds: measures one operation while such programs run. The low bits select
  * the operation and its name in smp_bench_user.c. */
 #define BH_VM_TEST_CLIENT_UNDER_LOAD 0x5700U

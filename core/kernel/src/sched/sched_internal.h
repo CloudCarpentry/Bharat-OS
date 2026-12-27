@@ -13,6 +13,7 @@
 #include "slab.h"
 #include "mm/mem_account.h"
 
+/* Of every thread. Nobody has measured how much of it is used, so do not make it smaller. */
 #define KERNEL_STACK_SIZE 16384U
 #include "ipc_async.h"
 #include "lib/base/string.h"
@@ -20,6 +21,8 @@
 #include "panic.h"
 
 #define SCHED_MAX_THREADS 128U
+_Static_assert(SCHED_MAX_THREADS <= (1U << SCHED_THREAD_SLOT_BITS), "slots fit into thread numbers");
+_Static_assert(MAX_SUPPORTED_CORES <= (1U << SCHED_CPU_BITS), "CPUs fit into thread numbers");
 #define SCHED_MAX_PROCESSES 32U
 #define SCHED_MAX_PENDING_SUGGESTIONS 64U
 #define SCHED_AFFINITY_ANY 0xFFFFFFFFU

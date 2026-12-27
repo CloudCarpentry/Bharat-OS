@@ -347,6 +347,31 @@ static void loader_print_fail(const char *stage, kstatus_t status) {
     loader_write("\n");
 }
 
+static void loader_stage(const bh_user_image_t *image, const char *line) {
+    if ((image->flags & BH_USER_IMAGE_REPORT_STAGES) != 0U) loader_write(line);
+}
+
+static void loader_report_begin(const bh_user_image_t *image, bh_elf_machine_t expected_machine) {
+    const uint8_t *b = (const uint8_t *)image->bytes;
+    loader_write("INIT_LOAD_BEGIN: source=BOOT_MODULE phys_start=");
+    loader_print_hex64((uint64_t)(uintptr_t)image->bytes);
+    loader_write(" size=");
+    loader_print_hex64((uint64_t)image->size);
+    loader_write(" magic=");
+    uint32_t magic = 0U;
+    if (image->size >= 4U && b) {
+        magic = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
+                ((uint32_t)b[2] << 8) | (uint32_t)b[3];
+    }
+    loader_print_hex64(magic);
+    loader_write(" elf_class=");
+    loader_print_u32_dec((image->size > 4U && b) ? b[4] : 0U);
+    loader_write(" expected_machine=");
+    const char *machine_name = loader_machine_name(expected_machine);
+    console_write_raw(machine_name, string_length(machine_name));
+    loader_write("\n");
+}
+
 kstatus_t bh_user_image_load(
     bh_process_t *process,
     address_space_t *aspace,
@@ -366,24 +391,7 @@ kstatus_t bh_user_image_load(
         return K_ERR_UNSUPPORTED;
     }
 
-    const uint8_t *b = (const uint8_t *)image->bytes;
-    loader_write("INIT_LOAD_BEGIN: source=BOOT_MODULE phys_start=");
-    loader_print_hex64((uint64_t)(uintptr_t)image->bytes);
-    loader_write(" size=");
-    loader_print_hex64((uint64_t)image->size);
-    loader_write(" magic=");
-    uint32_t magic = 0U;
-    if (image->size >= 4U && b) {
-        magic = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
-                ((uint32_t)b[2] << 8) | (uint32_t)b[3];
-    }
-    loader_print_hex64(magic);
-    loader_write(" elf_class=");
-    loader_print_u32_dec((image->size > 4U && b) ? b[4] : 0U);
-    loader_write(" expected_machine=");
-    const char *machine_name = loader_machine_name(expected_machine);
-    console_write_raw(machine_name, string_length(machine_name));
-    loader_write("\n");
+    if ((image->flags & BH_USER_IMAGE_REPORT_STAGES) != 0U) loader_report_begin(image, expected_machine);
 
     bh_user_image_plan_v1_t plan;
 #if defined(BHARAT_PROFILE_MPU_ONLY)
@@ -393,6 +401,7 @@ kstatus_t bh_user_image_load(
 #else
     /* Native programs are linked for the user range. A position-independent program of
      * another personality is linked at 0 and moved there. */
+    const uint8_t *b = (const uint8_t *)image->bytes;
     const bool native = process->personality.kind == BH_PERSONALITY_NATIVE;
     const bool move = !native && b && image->size > ELF_TYPE_OFFSET &&
                       b[ELF_TYPE_OFFSET] == ELF_TYPE_POSITION_INDEPENDENT;
@@ -411,8 +420,8 @@ kstatus_t bh_user_image_load(
         loader_write("\n");
         return mapped;
     }
-    loader_write("INIT_STAGE: ELF_HEADER_VALID\n");
-    loader_write("INIT_STAGE: ELF_PLAN_VALID\n");
+    loader_stage(image, "INIT_STAGE: ELF_HEADER_VALID\n");
+    loader_stage(image, "INIT_STAGE: ELF_PLAN_VALID\n");
 
     kstatus_t status = K_OK;
 #if defined(BHARAT_PROFILE_MPU_ONLY)
@@ -476,7 +485,7 @@ kstatus_t bh_user_image_load(
             if ((prot & VM_PROT_EXEC) != 0U) hal_cpu_publish_code(kvirt, PAGE_SIZE);
         }
     }
-    loader_write("INIT_STAGE: SEGMENTS_MAPPED\n");
+    loader_stage(image, "INIT_STAGE: SEGMENTS_MAPPED\n");
 
 #if defined(BHARAT_PROFILE_MPU_ONLY)
     uintptr_t stack_top = (uintptr_t)(aspace->user_limit + 1ULL); /* aligned: one region */
@@ -507,7 +516,7 @@ kstatus_t bh_user_image_load(
         if (status != K_OK) { loader_print_fail("PERSONALITY_START", status); goto fail; }
     }
 #endif
-    loader_write("INIT_STAGE: STACK_READY\n");
+    loader_stage(image, "INIT_STAGE: STACK_READY\n");
 
     uintptr_t startup_va = guard_base - PAGE_SIZE;
     vm_region_t *startup_region;
@@ -572,7 +581,7 @@ kstatus_t bh_user_image_load(
     root_launch->root_module_id = 0;
     root_launch->boot_session_id = startup->bootstrap.boot_session_id;
     root_launch->bundle_manifest_id = 0;
-    loader_write("INIT_STAGE: STARTUP_READY\n");
+    loader_stage(image, "INIT_STAGE: STARTUP_READY\n");
 
     out->entry_point = plan.entry_point;
     out->user_stack_top = initial_sp;

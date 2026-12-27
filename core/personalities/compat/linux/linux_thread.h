@@ -8,6 +8,7 @@
 enum {
     LINUX_THREAD_CLEAR_TID = 0, /* address of a word to clear, and to wake, when it ends */
     LINUX_THREAD_SIGNAL_MASK,
+    LINUX_THREAD_LEAVES, /* 1 once the program may take it for ended */
 };
 
 long linux_thread_number(const bh_thread_t *thread);

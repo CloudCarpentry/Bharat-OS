@@ -85,7 +85,7 @@ The kernel uses some low addresses itself, for its image or for devices. `hal_mm
 | `clone` | Starts a thread that shares everything with the others, which is what C libraries ask for. Any other request fails with `ENOSYS`. If no more threads fit it fails with `EAGAIN` |
 | `clone3`, `rseq`, `set_robust_list` | Fail with `ENOSYS`. The C library then does without them |
 | `futex` | Wait, wake, both with a bit set, and requeue |
-| `exit` | Ends the calling thread, and wakes the one that joins it. If the first thread calls it, the program goes on until all others have ended |
+| `exit` | Ends the calling thread, and wakes the one that joins it. If the first thread calls it, it ends like the others, and the program goes on until its last thread has ended |
 | `exit_group` | Ends the whole program. `exit()` and the return from `main()` use it |
 | `sched_yield`, `nanosleep`, `clock_nanosleep` | As on Linux. The length of a sleep is rounded up to the next tick |
 | `sched_getaffinity` | Shows the CPUs that are on, for the calling thread and the program only |

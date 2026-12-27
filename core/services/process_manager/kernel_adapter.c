@@ -96,6 +96,17 @@ static bharat_status_t native_start(void *ctx, bh_pm_kernel_process_t *proc) {
 static bharat_status_t native_terminate(void *ctx, bh_pm_kernel_process_t *proc) {
     (void)ctx; return invoke(proc->cap, BH_PROCESS_OP_TERMINATE, NULL, NULL);
 }
+static bharat_status_t native_query_exit(void *ctx, bh_pm_kernel_process_t *proc,
+                                         int32_t *out_code, uint32_t *out_reason) {
+    (void)ctx;
+    bh_process_exit_t ended = {0};
+    const bharat_status_t status = invoke(proc->cap, BH_PROCESS_OP_QUERY_EXIT, NULL, &ended);
+    if (status != BHARAT_IPC_STATUS_OK) return status;
+    if (ended.reason == BH_PROCESS_RUNS) return BHARAT_IPC_STATUS_ERR_BUSY;
+    *out_code = ended.status;
+    *out_reason = ended.reason;
+    return BHARAT_IPC_STATUS_OK;
+}
 static bharat_status_t native_reap(void *ctx, bh_pm_kernel_process_t *proc) {
     (void)ctx; return invoke(proc->cap, BH_PROCESS_OP_REAP, NULL, NULL);
 }
@@ -124,7 +135,8 @@ bharat_status_t bh_pm_install_native_kernel_ops(void) {
     if (bharat_bootstrap_probe() != 0) return BHARAT_IPC_STATUS_ERR_PERM;
     const bh_pm_kernel_ops_t ops = {.create_process = native_create, .create_vm_space = native_space,
         .realize_image = native_image, .start_process = native_start,
-        .request_terminate = native_terminate, .reap_process = native_reap,
+        .request_terminate = native_terminate, .query_exit = native_query_exit,
+        .reap_process = native_reap,
         .acquire_boot_module = native_acquire_boot_module};
     return bh_pm_set_kernel_ops(&ops);
 }

@@ -2,7 +2,7 @@
 title: Several Threads in One Program
 status: Implemented
 owner: Kernel Working Group
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 tags:
   - docs
   - architecture
@@ -24,6 +24,7 @@ This has run in QEMU only. No real hardware has been used.
 
 - `bh_thread_run()` starts a function on a stack that the program supplies, and chooses the CPUs and the priority.
 - `bh_thread_exit()` ends the calling thread. Returning from the function does the same.
+- `bh_process_exit()` ends the program with all its threads. Returning from `main()` does the same.
 - `bh_thread_join()` waits until a thread is gone, and `bh_thread_has_ended()` only asks. Only then may its stack be used again.
 - `bh_thread_wait()` sleeps while a word in memory has a certain value, until another thread calls `bh_thread_wake()` or a time has passed.
 - `bh_thread_lock()` and `bh_thread_unlock()` are a lock made from these two. The kernel is needed only if a thread has to wait.
@@ -67,9 +68,27 @@ The kernel saves and loads it at each switch, so no other program sees it.
 
 A program ends, with all its threads, when:
 
-- its first thread ends,
+- any of its threads calls `bh_process_exit()`, or `main()` returns,
+- its last thread ends,
 - any of its threads faults, or
 - somebody with the right to do so terminates it.
+
+The first thread is a thread like the others. If it calls `bh_thread_exit()`, the others go on, and so do the program's capabilities and memory. Its place in the thread table and its kernel stack are free again. Until December 2026 a program ended with its first thread.
+
+The launcher finds out how a program ended with `BH_PROCESS_OP_QUERY_EXIT` on its process capability. It has to ask before it reaps the program:
+
+| Reason | Status |
+| --- | --- |
+| `BH_PROCESS_RUNS` | None yet. It stays like this until the last thread is gone |
+| `BH_PROCESS_EXITED` | What the program gave to `bh_process_exit()` or returned from `main()`. If it ended with its last thread, what its first thread gave to `bh_thread_exit()` |
+| `BH_PROCESS_FAULTED` | The kind of the fault |
+| `BH_PROCESS_TERMINATED` | 0 |
+
+The first reason counts. The process manager passes both numbers on as `exit_reason` and `exit_code`.
+
+To end itself a program needs only its own process capability, and no right in it. Nobody can end another program with `BH_PROCESS_OP_EXIT`.
+
+An ended thread gives back its place and its kernel stack once its CPU has left that stack. The CPU interrupts itself for this, and the home CPU gets a command if the thread ran elsewhere. Nobody waits for a timer tick, so `bh_thread_join()` returns soon.
 
 A thread on another CPU is stopped there. A thread that waits for a message, a word or another thread stops waiting. One that is moving ends where it arrives. The memory and the capabilities are released after the last thread is gone. If a CPU does not answer they stay in use, because a thread may still run there.
 
@@ -82,6 +101,7 @@ A program has a [limit for threads](../../memory/memory-limits.md#endpoints-prog
 ## Rules for kernel code
 
 - Do not assume that a process has one thread. Go through them with `process_next_thread()`, and end them with `process_end_threads()`.
+- `process.main_thread` is NULL once the first thread is gone. Compare with `first_thread_id` to find out whether a thread is the first one, and look at `threads` to find out whether any is left.
 - After anything that can wait (`sched_sleep()`, `sched_visit_cpu()`, waiting for a message), look up again what you hold: another thread may have changed it.
 - Set `process.launching` while a program is being created. Nobody may manage it before that is done.
 
@@ -97,8 +117,8 @@ A program has a [limit for threads](../../memory/memory-limits.md#endpoints-prog
 
 ## Evidence
 
-`core/lib/include/thread_check.h` holds both sides of the boot check. `init` (`USER_INIT: THREADS_OK`) and `rt-supervisor` (`RT_PROGRAMS: THREADS`) start a program on each CPU in turn. Its threads use the kernel together, wait for messages, count under a lock, keep data of their own, write to memory that is mapped while they run, and start others until the program is refused. It then ends in different ways while they wait and compute, and must leave nothing behind.
+`core/lib/include/thread_check.h` holds both sides of the boot check. `init` (`USER_INIT: THREADS_OK`) and `rt-supervisor` (`RT_PROGRAMS: THREADS`) start a program on each CPU in turn. Its threads use the kernel together, wait for messages, count under a lock, keep data of their own, write to memory that is mapped while they run, and start others until the program is refused. It then ends in five ways while they wait and compute: its first thread leaves and the others go on, a thread faults, a thread ends the program, `main()` returns, or its launcher ends it. The launcher compares the reason and the status, and the program must leave nothing behind.
 
 Threads of Linux programs are checked with the GNU C library in `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux`, `arm32_edge_headless_linux` and `riscv64_desktop_headless_linux`, and in `host_test_linux_threads`.
 
-Host tests: `host_test_sched_migration` (ending all threads wherever they are, the limit, waiting and waking, the pointers), `host_test_prot_domain_truth` (a new region reaches another CPU).
+Host tests: `host_test_sched_migration` (ending all threads wherever they are, a program that outlives its first thread, a CPU that does not answer, an end without a tick, the limit, waiting and waking, the pointers), `host_test_prot_domain_truth` (a new region reaches another CPU).

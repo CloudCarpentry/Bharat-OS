@@ -761,12 +761,21 @@ void bh_pm_collect_ended(void) {
             continue;
         }
         bh_pm_kernel_process_t k_proc = { .pid = proc->kernel_process_id, .cap = proc->kernel_process_cap };
+        int32_t exit_code = proc->exit_code;
+        uint32_t exit_reason = proc->exit_reason;
+        /* The kernel forgets how it ended once it is reaped */
+        if (g_kernel_ops.query_exit &&
+            g_kernel_ops.query_exit(g_kernel_ops.ctx, &k_proc, &exit_code, &exit_reason) !=
+                BHARAT_IPC_STATUS_OK) {
+            continue;
+        }
         /* The kernel refuses it as long as the program runs */
         if (g_kernel_ops.reap_process(g_kernel_ops.ctx, &k_proc) != BHARAT_IPC_STATUS_OK) {
             continue;
         }
         proc->kernel_reaped = true;
-        /* The kernel does not say how a program ended, so the codes stay 0 */
+        proc->exit_code = exit_code;
+        proc->exit_reason = exit_reason;
         proc->state = BH_PM_STATE_EXITED_V1;
     }
 }

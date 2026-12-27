@@ -179,11 +179,14 @@ static void print_result(const char *name, int arguments) {
 static const char *g_name;
 static int g_arguments;
 
+/* Not 0, so that whoever started the program can see that this number arrived */
+#define SUCCESS 42
+
 /* Runs in another thread, after the first one has ended. exit() ends the one that waits too. */
 static void *report(void *argument) {
     (void)argument;
     print_result(g_name, g_arguments);
-    exit(0);
+    exit(SUCCESS);
 }
 
 int main(int argc, char **argv) {

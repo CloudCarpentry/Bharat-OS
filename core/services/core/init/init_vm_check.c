@@ -11,6 +11,9 @@
 #include <libc_check.h>
 #include <thread_check.h>
 #include <ipc_user.h>
+#if defined(BHARAT_SMP_BENCHMARK)
+#include "program_bench.h"
+#endif
 
 /* Inside the user range of every build with address translation */
 #define CHECK_ADDRESS 0x60000000ULL
@@ -334,6 +337,7 @@ void init_check_libc(uint32_t namesvc_cap) {
 
 #if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)
 #define LINUX_ROUNDS 4U
+#define LINUX_HELLO_SUCCESS 42 /* SUCCESS in linux_hello/main.c */
 #define LINUX_PROGRAMS_AT_ONCE 2U /* on one CPU, so that it switches between them */
 
 static const char *start_linux_program(uint32_t authority,
@@ -362,10 +366,16 @@ static const char *run_linux_programs(uint32_t authority, const bh_bootstrap_mod
         failed = start_linux_program(authority, image, cpu, BH_BOOTSTRAP_LINUX_PROGRAM,
                                      round * LINUX_PROGRAMS_AT_ONCE + i, &programs[i]);
     for (uint32_t i = 0; i < LINUX_PROGRAMS_AT_ONCE && !failed; ++i) {
-        while (invoke_process(programs[i].process_cap, BH_PROCESS_OP_REAP, 0U, NULL) != 0) {
+        bh_process_exit_t ended = {0};
+        while (invoke_process(programs[i].process_cap, BH_PROCESS_OP_QUERY_EXIT, 0U, &ended) == 0 &&
+               ended.reason == BH_PROCESS_RUNS) {
             EXPECT("LINUX_END", ++tick < END_TICKS);
             sleep_ticks(1U);
         }
+        EXPECT("LINUX_STATUS", ended.reason == BH_PROCESS_EXITED &&
+                               ended.status == LINUX_HELLO_SUCCESS);
+        EXPECT("LINUX_REAP",
+               invoke_process(programs[i].process_cap, BH_PROCESS_OP_REAP, 0U, NULL) == 0);
     }
     return failed;
 }
@@ -431,6 +441,7 @@ void init_run_benchmark(uint32_t namesvc_cap) {
     /* namesvc has its home on the first CPU */
     for (uint32_t cpu = 0; cpu < 2U && ((online >> cpu) & 1U) != 0U && !failed; ++cpu) {
         failed = end_one_program(namesvc_cap, BH_VM_TEST_CLIENT_BENCHMARK, cpu, 0U, &last_id);
+        if (!failed) failed = program_bench_run(namesvc_cap, cpu);
     }
     if ((online & 0xFU) == 0xFU) {
         for (uint32_t i = 0; i < sizeof(g_load_cases) / sizeof(g_load_cases[0]) && !failed; ++i)

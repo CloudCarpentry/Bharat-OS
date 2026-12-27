@@ -45,7 +45,7 @@
 #define BH_PROCESS_OBJECTS_ABI_VERSION 2U
 #define BH_PROCESS_NO_LIMIT UINT32_MAX
 /* On the capability of a program to itself, with the right RESOURCE_ALLOC. The threads of a
- * program share its memory and capabilities. The program ends when its first thread ends,
+ * program share its memory and capabilities. The program ends with its last thread, with EXIT,
  * and when any thread faults.
  *
  * START_THREAD: arg0 points to a bh_thread_request_t, arg1 to a bh_thread_result_t. The
@@ -101,6 +101,21 @@
 #define BH_BOOTSTRAP_OP_KICK_WATCHDOG 40U
 #define BH_BOOTSTRAP_OP_QUERY_WATCHDOG 41U
 #define BH_WATCHDOG_ABI_VERSION 1U
+/* How a program ends.
+ *
+ * EXIT: on the capability of a program to itself. Ends all its threads and does not return.
+ * arg0 is the status that QUERY_EXIT gives. THREAD_EXIT ends only the calling thread. If a
+ * program ends that way, with its last thread, the status is the one of its first thread.
+ * QUERY_EXIT: on the capability of its launcher. arg1 points to a bh_process_exit_t. The reason
+ * is BH_PROCESS_RUNS until the last thread is gone. Ask before REAP, which forgets it. The
+ * first reason counts, so a program that called EXIT was not terminated. */
+#define BH_PROCESS_OP_EXIT 43U
+#define BH_PROCESS_OP_QUERY_EXIT 44U
+#define BH_PROCESS_EXIT_ABI_VERSION 1U
+#define BH_PROCESS_RUNS 0U
+#define BH_PROCESS_EXITED 1U
+#define BH_PROCESS_FAULTED 2U    /* status says which fault, for a person to read */
+#define BH_PROCESS_TERMINATED 3U /* by TERMINATE */
 /* A device that restarts the machine also when the kernel hangs */
 #define BH_WATCHDOG_KIND_HARDWARE 1U
 /* A timer of the kernel, for machines without such a device. It notices programs that hang,
@@ -229,6 +244,15 @@ typedef struct {
 typedef struct {
     uint32_t version;
     uint32_t struct_size;
+    uint32_t reason;  /* BH_PROCESS_RUNS and so on */
+    int32_t status;
+    uint32_t threads; /* that still exist */
+    uint32_t reserved;
+} bh_process_exit_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
     uint64_t entry;
     uint64_t stack_top; /* the end of the stack, a multiple of BH_THREAD_STACK_ALIGNMENT */
     uint64_t argument;
@@ -335,6 +359,8 @@ _Static_assert(offsetof(bh_boot_display_t, length) == 24, "boot display length o
 _Static_assert(offsetof(bh_boot_display_t, memory_cap) == 32, "boot display cap offset");
 _Static_assert(sizeof(bh_process_memory_t) == 24, "process memory ABI size");
 _Static_assert(sizeof(bh_process_objects_t) == 32, "process objects ABI size");
+_Static_assert(sizeof(bh_process_exit_t) == 24, "process exit ABI size");
+_Static_assert(offsetof(bh_process_exit_t, status) == 12, "process exit status offset");
 _Static_assert(sizeof(bh_thread_request_t) == 40, "thread request ABI size");
 _Static_assert(offsetof(bh_thread_request_t, cpus) == 32, "thread cpus offset");
 _Static_assert(sizeof(bh_thread_result_t) == 16, "thread result ABI size");

@@ -115,6 +115,9 @@ static long invoke(const bharat_sys_cap_invoke_args_t *args) {
         g_kernel.woken = arg0;
         CHECK(args->arg1 == 1U);
         return 0;
+    case BH_PROCESS_OP_EXIT:
+        g_linux->process_exit((int32_t)arg0);
+        return 0;
     default:
         CHECK(!"known operation");
         return 0;
@@ -139,9 +142,6 @@ long bh_syscall(long number, long arg1, long arg2, long arg3, long arg4, long ar
         memcpy(g_kernel.text + g_kernel.length, (const void *)arg2, (size_t)arg3);
         g_kernel.length += (uint32_t)arg3;
         return arg3;
-    case SYSCALL_THREAD_EXIT:
-        g_linux->process_exit((int32_t)arg1);
-        return 0;
     case SYSCALL_TIME_GET:
         CHECK(arg1 == 1);
         *(uint64_t *)arg2 = g_kernel.now;

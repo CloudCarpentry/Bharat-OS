@@ -1,5 +1,6 @@
 /* The threads of a Linux program: clone, exit, futex and sleeping */
 #include <assert.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -113,21 +114,25 @@ kstatus_t user_thread_wait_for_end(const bh_process_t *process, uint64_t thread_
     for (uint32_t i = 0; i < 4U; ++i) {
         if ((g_exists & (1U << i)) != 0U && g_threads[i].thread_id == thread_id) {
             assert(&g_threads[i] != g_current);
-            g_exists &= ~(1U << i);
             note("wait");
+            if (g_wait_status != K_OK) return g_wait_status;
+            g_exists &= ~(1U << i);
             return K_OK;
         }
     }
     assert(false);
     return K_ERR_NOT_FOUND;
 }
-kstatus_t process_end_threads(bh_process_t *process) {
+static jmp_buf g_after_exit;
+static long g_exit_status;
+void user_process_exit(bh_process_t *process, int32_t status) {
     assert(process == &g_process);
+    g_exit_status = status;
     note("end-all");
-    return K_ERR_NO_RESOURCES; /* a CPU does not answer: the caller ends all the same */
+    longjmp(g_after_exit, 1);
 }
 bh_operation_result_t bh_sys_thread_exit(bh_syscall_ctx_t *ctx) {
-    (void)ctx;
+    g_exit_status = (long)ctx->regs.arg[0];
     note("exit");
     return bh_op_result_value(0);
 }
@@ -184,7 +189,8 @@ static void reset(void) {
     g_main->process = g_other->process = &g_process;
     g_main->thread_id = 0x100000070ULL;
     g_other->thread_id = 0x200000070ULL; /* the same place in the table as the program's number */
-    g_process.main_thread = g_main;
+    g_process.first_thread_id = g_main->thread_id;
+    g_wait_status = K_OK;
     g_exists = 3U;
     g_current = g_main;
     g_creates_fail = 0U;
@@ -206,6 +212,14 @@ static void test_numbers(void) {
     assert(linux_thread_number(g_other) != other);
     g_other->thread_id = 0x200010070ULL;
     assert(linux_thread_number(g_other) != other);
+    /* The last CPU and place, and the same place after many more threads */
+    g_other->thread_id = 0x2001F007FULL;
+    const long last = linux_thread_number(g_other);
+    assert(last > 0 && last < 0x20000000L);
+    for (uint64_t age = 1U; age < 32768U; age += age) {
+        g_other->thread_id = 0x2001F007FULL + (age << 32);
+        assert(linux_thread_number(g_other) != last && linux_thread_number(g_other) < 0x20000000L);
+    }
 }
 
 static void test_clone(void) {
@@ -254,11 +268,24 @@ static void test_thread_pointer_in_registers(void) {
 
 static void test_clone_that_fails(void) {
     reset();
-    g_creates_fail = 2U; /* until the place of an ended thread is free */
-    assert(clone_with(THREAD_FLAGS, STACK) > 0 && g_slept_ticks == 2U);
+    /* The program has joined a thread whose place is not free yet */
+    g_creates_fail = 1U;
+    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    assert(clone_with(THREAD_FLAGS, STACK) > 0 && noted("wait create release "));
     reset();
     g_creates_fail = 100U;
-    assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted(""));
+    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("wait "));
+    /* The program ends while it waits */
+    reset();
+    g_creates_fail = 100U;
+    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_wait_status = K_ERR_BAD_STATE;
+    assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("wait "));
+    /* No thread leaves, so there is nothing to wait for */
+    reset();
+    g_creates_fail = 100U;
+    assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("") && g_slept_ticks == 0U);
 
     reset();
     g_pointer_refused = true;
@@ -288,17 +315,20 @@ static void test_exit(void) {
     (void)result_of(linux_sys_exit, 0, 0, 0, 0, 0, 0);
     assert(noted("exit exit "));
 
-    /* The first thread stays until the others are gone */
+    /* The first thread leaves like any other. The number of the program stays its own. */
     reset();
-    g_exists = 7U;
-    g_child->thread_id = 5U;
-    (void)result_of(linux_sys_exit, 0, 0, 0, 0, 0, 0);
-    assert(noted("wait wait exit "));
-
-    reset();
+    (void)result_of(linux_sys_exit, 0x105U, 0, 0, 0, 0, 0);
+    assert(noted("exit ") && g_exit_status == 5 &&
+           g_main->personality_data[LINUX_THREAD_LEAVES] == 1U);
+    g_exists = 2U;
     g_current = g_other;
-    (void)result_of(linux_sys_exit_group, 0, 0, 0, 0, 0, 0);
-    assert(noted("end-all exit "));
+    g_other->affinity_mask = 1U;
+    uint64_t cpus = 0U;
+    assert(result_of(linux_sys_sched_getaffinity, 0x70, 8, (uintptr_t)&cpus, 0, 0, 0) == 8);
+    assert(linux_thread_number(g_other) != 0x70);
+
+    if (setjmp(g_after_exit) == 0) (void)result_of(linux_sys_exit_group, 0x1FFU, 0, 0, 0, 0, 0);
+    assert(noted("end-all ") && g_exit_status == 0xFF);
 }
 
 static long futex(uint32_t *word, uint32_t operation, uint32_t value, uintptr_t fourth,

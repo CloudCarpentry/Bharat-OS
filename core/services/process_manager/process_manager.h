@@ -74,6 +74,10 @@ typedef struct {
 
     bharat_status_t (*reap_process)(void *ctx, bh_pm_kernel_process_t *proc);
 
+    /* Optional. BUSY as long as the program runs. out_reason is BH_PROCESS_EXITED and so on. */
+    bharat_status_t (*query_exit)(void *ctx, bh_pm_kernel_process_t *proc,
+                                  int32_t *out_code, uint32_t *out_reason);
+
     bharat_status_t (*acquire_boot_module)(void *ctx, const char *module_name,
                                            const uint8_t **out_bytes, size_t *out_size);
 } bh_pm_kernel_ops_t;

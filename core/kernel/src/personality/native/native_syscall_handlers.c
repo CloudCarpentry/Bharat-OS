@@ -557,9 +557,9 @@ bh_operation_result_t bh_sys_read(bh_syscall_ctx_t *ctx) {
 bh_operation_result_t bh_sys_thread_exit(bh_syscall_ctx_t *ctx) {
     bh_thread_t *current = sched_current_thread();
     if (current) {
-        /* The program ends with its first thread */
-        if (current->process && current->process->main_thread == current)
-            (void)process_end_threads(current->process);
+        /* The program goes on as long as it has other threads */
+        if (current->process && current->process->first_thread_id == current->thread_id)
+            current->process->first_thread_status = (int32_t)ctx->regs.arg[0];
         (void)sched_mark_thread_terminated(current);
         bh_thread_yield();
         while(1);

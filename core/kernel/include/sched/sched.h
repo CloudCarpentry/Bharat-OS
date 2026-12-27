@@ -25,6 +25,10 @@
 #define BH_TID_CORE_BITS       16U
 #define BH_TID_GENERATION_BITS 32U
 
+/* How many bits of a slot number and of a CPU number are really used */
+#define SCHED_THREAD_SLOT_BITS 8U
+#define SCHED_CPU_BITS         5U
+
 static inline uint16_t bh_tid_slot(uint64_t tid)
 {
     return (uint16_t)(tid & 0xFFFFU);
@@ -601,7 +605,7 @@ struct bh_thread {
     uint64_t wait_order;  /* who waits longest is woken first */
 
     /* Of the program's personality. Zero when the thread is created. */
-    uint64_t personality_data[2];
+    uint64_t personality_data[3];
 };
 
 #if defined(__cplusplus)
@@ -621,7 +625,7 @@ int sched_quarantine_thread(bh_thread_t *thread, uint32_t reason);
 struct bh_process {
     uint64_t process_id;
     address_space_t* addr_space;
-    bh_thread_t* main_thread;
+    bh_thread_t* main_thread; /* its first thread, or NULL once that one is gone */
     uint32_t launch_event_cap; /* launcher's send handle that the process's own is derived from */
     uint32_t cpu_limit; /* CPUs that its launcher left to it and its children; 0 is all */
     struct mem_account *account; /* its memory and kernel objects, and the most of them */
@@ -629,6 +633,13 @@ struct bh_process {
     uint32_t priority_limit; /* highest priority that it may choose for itself */
     bool launching;          /* its launcher still works on it, so nobody may manage it yet */
     bool ending;             /* all its threads are to end, and it gets no new ones */
+    uint32_t threads;        /* that exist. Only its home CPU changes this */
+    uintptr_t entry_point;   /* where its first thread began */
+    uint64_t first_thread_id;  /* stays when the thread is gone */
+    int32_t first_thread_status; /* what that one said when it ended */
+    uint32_t end_reason;     /* process_end_reason_t, valid once end_recorded is set */
+    int32_t end_status;
+    uint32_t end_recorded;   /* 1: a CPU writes the two above, 2: they are written */
     uint64_t waits;          /* waits begun by its threads */
 
     // Ownership and lookup metadata
@@ -712,6 +723,19 @@ uint32_t sched_allowed_cpus(const bh_thread_t *thread);
  * them. Call it on the home CPU of the program. Threads that run elsewhere end a little
  * later, and process_destroy() is refused until then. On failure the home CPU tries again. */
 kstatus_t process_end_threads(bh_process_t *process);
+
+typedef enum {
+  PROCESS_RUNS = 0,
+  PROCESS_EXITED,     /* status is from process_exit(), or from the end of its first thread */
+  PROCESS_FAULTED,    /* status is a thread_fault_t */
+  PROCESS_TERMINATED, /* by somebody else */
+} process_end_reason_t;
+
+/* Remembers why a program ends. The first reason stays. Any CPU may call it, for a program
+ * that cannot go away meanwhile. */
+void process_record_end(bh_process_t *process, process_end_reason_t reason, int32_t status);
+/* PROCESS_RUNS until the last thread is gone. Call it on the home CPU of the program. */
+process_end_reason_t process_ended_by(const bh_process_t *process, int32_t *status);
 bh_thread_t* thread_create(bh_process_t* parent, void (*entry_point)(void));
 bh_thread_t* thread_create_detached(bh_process_t* parent, void (*entry_point)(void));
 bh_thread_t *thread_create_detached_arg(bh_process_t *parent, void (*entry_point)(void *), const arch_user_entry_t *arg_data);

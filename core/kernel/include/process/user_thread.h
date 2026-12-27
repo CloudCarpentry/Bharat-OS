@@ -12,6 +12,9 @@ bh_thread_t *user_thread_create(bh_process_t *process, const arch_user_entry_t *
 /* cpus and priority: 0 keeps what the thread inherited. On a failure it is destroyed. */
 kstatus_t user_thread_release(bh_thread_t *thread, uint32_t cpus, uint32_t priority);
 
+/* Ends the program of the calling thread with all its threads. Call it on its home CPU. */
+void user_process_exit(bh_process_t *process, int32_t status) __attribute__((noreturn));
+
 /* The operations of a program on its own threads, see service_launch.h */
 kstatus_t user_thread_start(bh_process_t *process, uintptr_t request, uintptr_t result);
 kstatus_t user_thread_exists(const bh_process_t *process, uint64_t thread_id);

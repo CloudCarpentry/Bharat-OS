@@ -9,6 +9,7 @@
 #include <bharat/uapi/device/sensor.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/vm/memory.h>
+#include <thread_user.h>
 
 /*
  * How rt-supervisor connects the programs of a machine. Each program is started with nothing
@@ -89,7 +90,7 @@ static inline void bh_machine_report(bh_machine_program_t *self, uint32_t type, 
 
 static inline __attribute__((noreturn)) void bh_machine_stop(bh_machine_program_t *self, int32_t status) {
     bh_machine_report(self, BH_BOOTSTRAP_EVENT_FAILED, status);
-    for (;;) (void)bh_syscall(SYSCALL_THREAD_EXIT, status, 0, 0, 0, 0, 0);
+    bh_process_exit(self->process_cap, status);
 }
 
 static inline bh_machine_program_t bh_machine_begin(const bharat_user_startup_t *startup) {

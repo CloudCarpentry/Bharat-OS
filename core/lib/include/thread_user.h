@@ -7,7 +7,9 @@
 #include <bharat/vm/memory.h>
 
 /* More threads for a program. They share its memory and its capabilities, and each may run
- * on another CPU. The program ends when its first thread ends, or when any thread faults.
+ * on another CPU. The program ends when main() returns, with bh_process_exit(), when any
+ * thread faults, or with its last thread. If the first thread calls bh_thread_exit(), the
+ * others go on.
  *
  * process_cap is the program's own bootstrap.self_process_cap. */
 
@@ -20,6 +22,12 @@ typedef struct {
 
 static inline __attribute__((noreturn)) void bh_thread_exit(int32_t status) {
     for (;;) (void)bh_syscall(SYSCALL_THREAD_EXIT, status, 0, 0, 0, 0, 0);
+}
+
+/* Ends all threads of the program. Its launcher can read the status. */
+static inline __attribute__((noreturn)) void bh_process_exit(uint32_t process_cap, int32_t status) {
+    (void)bh_shared_invoke(process_cap, BH_PROCESS_OP_EXIT, (const void *)(uintptr_t)(uint32_t)status, 0);
+    bh_thread_exit(status); /* without a capability to itself it can end only this thread */
 }
 
 static __attribute__((noreturn, unused)) void bh_thread_main(void *start) {

@@ -2,6 +2,8 @@
 #include <stddef.h>
 #include <bharat/uapi/syscall_nr.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
+#include <bharat/uapi/syscall_args.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
 
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/runtime/runtime.h>
@@ -36,6 +38,12 @@ void _start(const bharat_user_startup_t *startup) {
     );
     bh_libc_finish();
 
+    /* The program ends here, also if other threads of it still run */
+    bharat_sys_cap_invoke_args_t exit_args = {
+        .cap_id = startup ? (uint32_t)startup->bootstrap.self_process_cap : 0U,
+        .opcode = BH_PROCESS_OP_EXIT, .arg0 = (uint32_t)ret};
+    bharat_syscall(SYSCALL_CAPABILITY_INVOKE, (uintptr_t)&exit_args, 0, 0, 0, 0, 0);
+    /* Without a capability to itself it can end only this thread */
     bharat_syscall(SYSCALL_THREAD_EXIT, ret, 0, 0, 0, 0, 0);
 
     while (1) {}

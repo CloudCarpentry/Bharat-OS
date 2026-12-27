@@ -79,24 +79,25 @@ static void loader_print_hex64(uint64_t val) {
 
 
 void generic_user_init_trampoline(void *arg) {
-    console_write_raw("[TRAMPOLINE_REACHED]\n", 21);
-    init_boot_stage("USER_ENTRY");
-
-
-
     bh_thread_t *self = sched_current_thread();
     arch_user_entry_t *expected = &self->first_user_entry;
     arch_user_entry_t *entry = (arch_user_entry_t *)arg;
 
-    console_write_raw("ENTRY_TRAMPOLINE: received=", 27);
-    loader_print_hex64((uint64_t)(uintptr_t)entry);
-    console_write_raw(" expected=", 10);
-    loader_print_hex64((uint64_t)(uintptr_t)expected);
-    console_write_raw(" received_magic=", 16);
-    loader_print_hex64(entry ? entry->flags : 0);
-    console_write_raw(" expected_magic=", 16);
-    loader_print_hex64(expected->flags);
-    console_write_raw("\n", 1);
+    /* The first program only. Writing this for each one took longer than starting it. */
+    static uint32_t reported;
+    if (__atomic_exchange_n(&reported, 1U, __ATOMIC_RELAXED) == 0U) {
+        console_write_raw("[TRAMPOLINE_REACHED]\n", 21);
+        init_boot_stage("USER_ENTRY");
+        console_write_raw("ENTRY_TRAMPOLINE: received=", 27);
+        loader_print_hex64((uint64_t)(uintptr_t)entry);
+        console_write_raw(" expected=", 10);
+        loader_print_hex64((uint64_t)(uintptr_t)expected);
+        console_write_raw(" received_magic=", 16);
+        loader_print_hex64(entry ? entry->flags : 0);
+        console_write_raw(" expected_magic=", 16);
+        loader_print_hex64(expected->flags);
+        console_write_raw("\n", 1);
+    }
 
     if (entry != expected) {
         init_boot_fail("USER_ENTRY_ARG_POINTER_MISMATCH", -1);
@@ -199,7 +200,8 @@ static int bootstrap_launch_first_service(void) {
     image.bytes = physmap_phys_to_virt(init_mod->phys_start);
     image.size = init_mod->size;
     image.image_id = 1;
-    image.flags = BH_USER_IMAGE_BOOTSTRAP_AUTHORITY | BH_USER_IMAGE_WATCHDOG_AUTHORITY;
+    image.flags = BH_USER_IMAGE_BOOTSTRAP_AUTHORITY | BH_USER_IMAGE_WATCHDOG_AUTHORITY |
+                  BH_USER_IMAGE_REPORT_STAGES;
     if (!image.bytes) {
         init_boot_fail("MODULE_MAPPED", K_ERR_VM_UNMAPPED);
         return -1;

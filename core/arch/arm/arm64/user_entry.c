@@ -2,7 +2,6 @@
 #include "kernel/status.h"
 #include "mm/prot_domain.h"
 #include "panic.h"
-#include "console/console_core.h"
 #include "arch/thread_pointer.h"
 
 kstatus_t arch_user_entry_prepare(
@@ -73,16 +72,6 @@ __attribute__((noreturn)) static void enter_with_registers(const arch_user_entry
     __builtin_unreachable();
 }
 
-static void print_hex(uint64_t val) {
-    char buf[17];
-    for (int i = 15; i >= 0; --i) {
-        int nibble = (val >> (i * 4)) & 0xF;
-        buf[15 - i] = nibble < 10 ? '0' + nibble : 'a' + (nibble - 10);
-    }
-    buf[16] = '\0';
-    console_write_raw(buf, 16);
-}
-
 __attribute__((noreturn))
 void arch_enter_user(const arch_user_entry_t *entry) {
     if (!entry || !entry->aspace || !entry->aspace->prot_domain) {
@@ -94,27 +83,8 @@ void arch_enter_user(const arch_user_entry_t *entry) {
         enter_with_registers(entry);
     }
 
-    console_write_raw("[ARCH_ENTER_USER_ARM64]\n", 25);
-    uint64_t cur_el;
-    __asm__ volatile("mrs %0, CurrentEL" : "=r"(cur_el));
-    cur_el >>= 2;
-    console_write_raw("  CurrentEL=", 12);
-    print_hex(cur_el);
-    console_write_raw(" pc=", 5);
-    print_hex(entry->entry_pc);
-    console_write_raw(" sp=", 4);
-    print_hex(entry->user_sp);
-    console_write_raw(" arg0=", 6);
-    print_hex(entry->arg0);
-    console_write_raw("\n", 1);
-
-    int act_rc = prot_domain_activate(entry->aspace->prot_domain);
-    if (act_rc != K_OK) {
-        console_write_raw("  prot_domain_activate failed rc=", 33);
-        print_hex((uint64_t)act_rc);
-        console_write_raw("\n", 1);
+    if (prot_domain_activate(entry->aspace->prot_domain) != K_OK)
         kernel_panic("arch_enter_user: prot_domain_activate failed");
-    }
 
     // SPSR_EL1 configuration for EL0t:
     // M[4:0] = 0b00000 (EL0t)
