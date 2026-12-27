@@ -53,14 +53,20 @@ When a thread must be awakened or migrated to a core different from the one curr
 This architecture ensures that the remote core always retains ultimate authority over its local `ready_queue` and preemption decisions, maintaining strict multikernel isolation boundaries while minimizing cross-core lock duration. Successive remote enqueues before the inbox is drained are coalesced into a single IPI to prevent interrupt storms.
 
 ## Load Balancing (Cross-Core Migration)
-While per-CPU runqueues are fast, they can lead to imbalance (e.g., Core 0 has 10 busy threads, Core 1 is idle). Bharat-OS addresses this through periodic load balancing.
+While per-CPU runqueues are fast, they can lead to imbalance (e.g., Core 0 has 10 busy threads, Core 1 is idle). The kernel moves threads that wait to CPUs that have less to do. A thread moves only to a CPU that its affinity allows.
 
-### 1. Periodic Rebalancing (Timer-Driven)
-During the timer tick (or periodically), a CPU checks the length of its runqueue against the system average (or its NUMA node average).
+The code is in `core/kernel/src/sched/sched_migrate.c`. It has run in QEMU only.
 
--   **Pull Migration:** If a CPU is idle (or lightly loaded), it can attempt to "steal" a thread from a heavily loaded sibling CPU. This requires briefly acquiring the remote CPU's runqueue lock.
+### 1. What the kernel does itself
+-   **A new thread of a program starts where the fewest threads are** (`sched_spread_new_thread()`). It holds nothing in the kernel and has nothing in a cache yet, so this is the cheapest moment to move it.
+-   **Every fourth tick a CPU gives away a thread that waits**, if another CPU has fewer threads than wait here (`sched_share_load()`). Each CPU gives, and none takes from another, so no CPU touches the run queue of another one.
+-   **The load that a CPU publishes counts the running thread.** Threads that are on their way to a CPU count there as well, so several threads that start at once do not all go to the same CPU.
+-   **A thread that leaves is taken off the run queue at once.** It does not run here while the move goes on. If the other CPU refuses it, it is queued here again.
+-   **An idle CPU does not look for work.** It sleeps without a tick, and the CPU with the waiting threads finds it.
 
-### 2. AI Governor Directed Migration (Control-Plane)
+NUMA nodes, CPUs of different speed and shared caches are not considered yet.
+
+### 2. AI Governor Directed Migration (Control-Plane), proposed
 The user-space AI Governor service has a global view of all cores' telemetry (IPC, CPI, cache misses, thermal status).
 
 -   **Push Migration:** The AI Governor sends a suggestion (`AI_ACTION_MIGRATE_TASK`) to the kernel to move Thread A from Core 0 to Core 1 (perhaps because Core 1 is a "big" performance core and Thread A is compute-bound, or Core 0 is getting too hot).

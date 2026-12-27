@@ -146,16 +146,3 @@ void sched_idle_loop(void) {
     hal_cpu_wait_for_interrupt();
   }
 }
-
-/* Moving threads between CPUs is looked at by one CPU: the first one whose tick runs. A
- * CPU with more threads than it can run never stops its tick. */
-bool sched_cpu_balances(uint32_t core) {
-  for (uint32_t cpu = 0; cpu < core; ++cpu) {
-    const sched_rq_t *rq = &g_cpu_locals[cpu].runqueue;
-    if (__atomic_load_n(&rq->tick_running, __ATOMIC_ACQUIRE) &&
-        !__atomic_load_n(&rq->tick_stopped, __ATOMIC_ACQUIRE) && !sched_cpu_is_silent(cpu)) {
-      return false;
-    }
-  }
-  return true;
-}

@@ -32,7 +32,7 @@ The scheduler implementation lives primarily in:
 - Timer-tick driven preemption and wakeups (`sched_on_timer_tick`).
 - RT admissions (`sched_admission_edf`, `sched_admission_rms`) with utilization budgets.
 - AI suggestion ingestion and bounded application path (`sched_enqueue_ai_suggestion`, `sched_process_pending_ai_suggestions`).
-- Cross-core migration and balancing primitives (`sched_migrate_task`, periodic `sched_balance_once`).
+- Cross-core migration and balancing primitives (`sched_migrate_task`, `sched_spread_new_thread` when a program starts a thread, periodic `sched_share_load`).
 
 ## Policy lifecycle symmetry
 

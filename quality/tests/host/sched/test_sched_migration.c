@@ -331,7 +331,9 @@ static void test_interrupts_without_work_keep_the_turn(void) {
   ring(0U);
   assert(rq->current_thread == waiting);
 
-  /* The slice still ends */
+  /* The slice still ends. The other CPUs have nothing to do, so both have to stay. */
+  assert(sched_set_affinity(running->thread_id, 1U) == 0 &&
+         sched_set_affinity(waiting->thread_id, 1U) == 0);
   run_all(100U);
   assert(running->context_switch_count > 0U && waiting->context_switch_count > 0U);
   uint64_t switches = rq->context_switches;
@@ -1934,7 +1936,7 @@ static void test_idle_cpus_still_work_together(void) {
   }
   assert(rq_of(0U)->tick_stopped);
   ring(1U);
-  assert(!rq_of(1U)->tick_stopped && sched_cpu_balances(1U) && !sched_cpu_balances(2U));
+  assert(!rq_of(1U)->tick_stopped);
   run_with_timers(300U);
   uint32_t per_cpu[CPUS] = {0};
   for (size_t i = 0; i < 6U; ++i) {
@@ -1943,7 +1945,94 @@ static void test_idle_cpus_still_work_together(void) {
   for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
     assert(per_cpu[cpu] >= 1U);
   }
-  assert(sched_cpu_balances(0U) && !sched_cpu_balances(1U));
+}
+
+/* A CPU that idles takes a thread from one that has two, but not the only one that waits for
+ * a CPU that is no better off */
+static void test_waiting_threads_go_where_less_is(void) {
+  reset();
+  bh_thread_t *a = ready_thread();
+  bh_thread_t *b = ready_thread();
+  run_all(2U * SCHED_SHARE_LOAD_TICKS + 5U);
+  assert(a->owner_cpu != b->owner_cpu && a->context_switch_count + b->context_switch_count >= 2U);
+
+  reset();
+  bh_thread_t *threads[CPUS + 1U];
+  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+    g_cpu = cpu;
+    threads[cpu] = ready_thread();
+    sched_reschedule();
+  }
+  g_cpu = 0U;
+  threads[CPUS] = ready_thread();
+  run_all(100U);
+  for (uint32_t i = 0; i <= CPUS; ++i) {
+    assert(threads[i]->owner_cpu == (i < CPUS ? i : 0U)); /* a move would gain nothing */
+    assert(threads[i]->context_switch_count > 0U);
+  }
+
+  /* Only one that may run there */
+  reset();
+  a = ready_thread();
+  b = ready_thread();
+  assert(sched_set_affinity(a->thread_id, 1U) == 0);
+  assert(sched_set_affinity(b->thread_id, (1U << 0U) | (1U << 2U)) == 0);
+  run_all(2U * SCHED_SHARE_LOAD_TICKS + 5U);
+  assert(a->owner_cpu == 0U && b->owner_cpu == 2U);
+}
+
+/* What user_thread_release() does with the thread that a program starts */
+static bh_thread_t *new_program_thread(uint32_t affinity) {
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t);
+  t->first_user_entry_valid = 1U;
+  t->kernel_work = true;
+  t->affinity_mask = affinity;
+  memset(t->cpu_context, 0x5A, 16);
+  assert(sched_enqueue(t, g_cpu) == 0);
+  sched_spread_new_thread(t);
+  return t;
+}
+
+static void test_new_threads_start_where_less_is(void) {
+  const uint32_t all = (1U << CPUS) - 1U;
+  reset();
+  (void)ready_thread();
+  sched_reschedule(); /* the creator runs on CPU 0 */
+  bh_thread_t *threads[CPUS];
+  /* All at once: no CPU says yet that it has one more */
+  for (uint32_t i = 0; i < CPUS; ++i) threads[i] = new_program_thread(all);
+  uint32_t used = 0U;
+  for (uint32_t i = 0; i < CPUS; ++i) {
+    used |= 1U << (i + 1U < CPUS ? threads[i]->migration_target_cpu : 0U);
+    assert((threads[i]->migration_state == SCHED_MIG_NONE) == (i + 1U == CPUS));
+    assert(threads[i]->kernel_work == (i + 1U == CPUS)); /* the last one stays */
+    assert(threads[i]->context_switch_count == 0U);
+  }
+  assert(used == all);
+  run_all(6U);
+  for (uint32_t i = 0; i + 1U < CPUS; ++i) {
+    assert_settled_on(threads[i], threads[i]->owner_cpu);
+    assert(threads[i]->owner_cpu != 0U && rq_of(threads[i]->owner_cpu)->current_thread == threads[i]);
+  }
+
+  /* One that must not run here goes, also to a CPU that has more to do */
+  g_cpu = 0U;
+  bh_thread_t *t = new_program_thread(1U << 1U);
+  run_all(6U);
+  assert_settled_on(t, 1U);
+
+  /* It starts here if it cannot go */
+  reset();
+  (void)ready_thread();
+  sched_reschedule();
+  sched_rq_t *rq = rq_of(0U);
+  uint32_t saved[SCHED_CMD_BITMAP_WORDS];
+  memcpy(saved, rq->outbound_alloc_bitmap, sizeof(saved));
+  memset(rq->outbound_alloc_bitmap, 0xFF, sizeof(saved));
+  t = new_program_thread(all);
+  memcpy(rq->outbound_alloc_bitmap, saved, sizeof(saved));
+  assert(t->kernel_work && t->migration_state == SCHED_MIG_NONE && t->owner_cpu == 0U);
 }
 
 static bh_thread_t *prepared_thread(uint32_t cpu) {
@@ -1991,6 +2080,8 @@ static void test_start_of_a_prepared_thread(void) {
 
 int main(void) {
   test_start_of_a_prepared_thread();
+  test_waiting_threads_go_where_less_is();
+  test_new_threads_start_where_less_is();
   test_idle_cpu_stops_its_tick();
   test_timer_and_clock_differ();
   test_deadlines_end_the_idle_sleep();

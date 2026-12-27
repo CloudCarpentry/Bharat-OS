@@ -266,6 +266,25 @@ The other operations did not change beyond the noise. On x86_64 about 750 µs of
 
 A change that moved whole pages by words instead of bytes on x86_64 is not part of this. It did not make a program start faster, and sharing a capability with another CPU took up to 65 percent longer with it.
 
+**Threads of a program use the other CPUs at once** (`sched_migrate.c`, see [Runqueue Design](scheduler/runqueue.md#1-what-the-kernel-does-itself)). A program may leave the choice of the CPU to the kernel, as all threads of the SDK do. Such threads used to run one after the other on the CPU of the program, while the others idled:
+
+- A CPU told the others how many threads wait for it, without the one that runs. So a busy CPU looked like an idle one.
+- A new thread could only move after it had run once.
+- One CPU looked for an imbalance for all the others, and an idle CPU has no tick to do so.
+
+Now a new thread starts where the fewest threads are, and every fourth tick a CPU gives away a thread that waits. The benchmark splits the same work into 48 parts, which one to four threads take from a common list. In milliseconds, with the median of three boots of each version, one version right after the other:
+
+| Threads | x86_64, CPU 0 | CPU 1 | ARM64, CPU 0 | CPU 1 | RISC-V 64, CPU 0 | CPU 1 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 31.3 to 32.5 | 30.8 to 32.7 | 33.9 to 35.4 | 33.5 to 35.1 | 31.1 to 30.4 | 29.1 to 30.0 |
+| 2 | 31.2 to 17.9 | 31.7 to 17.5 | 34.4 to 19.9 | 35.0 to 19.5 | 27.2 to 16.3 | 30.0 to 17.0 |
+| 3 | 31.8 to 13.0 | 30.8 to 12.7 | 34.1 to 14.8 | 34.7 to 14.3 | 31.0 to 12.6 | 31.1 to 12.5 |
+| 4 | 31.6 to 10.8 | 32.0 to 10.5 | 34.8 to 14.9 | 35.9 to 12.8 | 31.2 to 10.7 | 32.6 to 10.8 |
+
+It has a price on x86_64. Starting and joining a thread that has to stay on the CPU of its creator took 100 to 116 µs before and 116 to 139 µs after, in three pairs of runs. A message between two programs on CPU 0 took 70 to 85 µs before and 87 to 102 µs after. That does not come from one part of the change: without the choice of a CPU, or without the more frequent report of the load, most of it stayed. ARM64 and RISC-V 64 do not show it. It may be how the emulator places the code, but that has not been proven. The other operations did not change beyond the noise.
+
+An idle system costs the same as before: 1.9 to 2.0 percent of a host CPU, against 2.0 to 2.1 without the change, measured on 2026-12-27 on x86_64. That is more than the 0.4 percent from when idle CPUs first stopped their tick, so something since then wakes them more often.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
@@ -369,8 +388,12 @@ Threads and programs were measured later, on 2026-12-27, on both systems:
 | Wake a thread and wait for its answer, same CPU | 19 µs | 20 to 23 µs |
 | The same, another CPU | 149 µs | 88 to 90 µs |
 | Start a program and wait for its end | 3,565 µs | 2,247 to 4,026 µs |
+| Compute with 1 thread | 39.9 ms | 32.5 to 32.7 ms |
+| The same work with 2 threads | 21.4 ms | 17.5 to 17.9 ms |
+| With 3 threads | 15.3 ms | 12.7 to 13.0 ms |
+| With 4 threads | 10.8 ms | 10.5 to 10.8 ms |
 
-The work is not the same here either. The thread on Linux comes from the C library, which also makes its stack. The program on Linux is started with `posix_spawn()` from a file in memory, and the one here also reports to its launcher. The rows about waking were measured again after threads stopped going home for it. Before that they were 28 to 30 and 408 to 451 µs.
+The work is not the same here either. The thread on Linux comes from the C library, which also makes its stack. The program on Linux is started with `posix_spawn()` from a file in memory, and the one here also reports to its launcher. The rows about computing show how well the threads use the CPUs, not how fast a program computes: both systems run the same code on the same processor. The rows about waking were measured again after threads stopped going home for it. Before that they were 28 to 30 and 408 to 451 µs.
 
 A pipe and IPC with capabilities do not do the same work, so that comparison is rough. The thread move is measured in a program on Linux and in the kernel here. An idle Linux system took about 7 interrupts per second in total. Before the change every CPU here took 1,000 timer ticks per second, also when it had nothing to do. See [What an Idle CPU Does](scheduler/idle-cpus.md).
 

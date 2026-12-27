@@ -1,5 +1,6 @@
 #include "sched/sched.h"
 #include "sched_internal.h"
+#include "sched_completion_protocol.h"
 #include "arch/cpu_relax.h"
 #include "panic.h"
 
@@ -65,8 +66,8 @@ static bool sched_thread_is_movable(const bh_thread_t *thread, uint32_t target) 
   return !thread->process || !thread->process->addr_space;
 }
 
-bh_thread_t *sched_find_steal_candidate(uint32_t core_id, uint32_t target_cpu) {
-  (void)core_id;
+/* A thread that waits here and may run on the other CPU, or NULL */
+static bh_thread_t *sched_find_waiting_for(uint32_t target_cpu) {
   sched_rq_t *rq = sched_local_rq();
 
   for (uint32_t p = 0; p < MAX_PRIORITY_LEVELS; ++p) {
@@ -90,64 +91,105 @@ bh_thread_t *sched_find_steal_candidate(uint32_t core_id, uint32_t target_cpu) {
   return NULL;
 }
 
-/* Moves one ready thread from this CPU to target_cpu, if there is one. */
-int sched_push_one_thread(uint32_t core_id, uint32_t target_cpu) {
-  if (!sched_core_id_valid(target_cpu)) {
-    return -1;
-  }
-  bh_thread_t *victim = sched_find_steal_candidate(core_id, target_cpu);
-  if (!victim) {
-    return 0;
-  }
-  int rc = sched_migrate_task(victim, target_cpu);
-  return (rc == K_ERR_IN_PROGRESS) ? 0 : rc;
+static bool sched_is_move_step(const sched_remote_cmd_t *cmd) {
+  return cmd->type == SCHED_REMOTE_MIGRATE_RESERVE || cmd->type == SCHED_REMOTE_MIGRATE_STAGE ||
+         cmd->type == SCHED_REMOTE_MIGRATE_COMMIT_IDENTITY ||
+         cmd->type == SCHED_REMOTE_MIGRATE_ACTIVATE;
 }
 
-void sched_balance_once(void) {
-  uint32_t busiest = 0U;
-  uint32_t idlest = 0U;
-  uint32_t max_depth = 0U;
-  uint32_t min_depth = UINT32_MAX;
+/* How many threads want the CPU, with those that this CPU is sending there. UINT32_MAX if it
+ * does not say. */
+static uint32_t sched_load_with_arrivals(const sched_rq_t *rq, uint32_t cpu) {
+  sched_load_snapshot_t snap;
+  if (sched_read_load_snapshot(cpu, &snap) != K_OK) {
+    return UINT32_MAX;
+  }
+  uint32_t load = snap.runnable_count;
+  for (uint32_t i = sched_next_outbound_cmd(rq, 0U); i < SCHED_REMOTE_CMD_CAPACITY;
+       i = sched_next_outbound_cmd(rq, i + 1U)) {
+    const sched_remote_cmd_t *cmd = &rq->outbound_cmds[i];
+    load += sched_is_move_step(cmd) && cmd->target_cpu == cpu ? 1U : 0U;
+  }
+  return load;
+}
 
-  for (uint32_t core = 0; core < g_active_core_count; ++core) {
-    if (!sched_cpu_accepts_threads(core)) {
+/* Moves a thread that waits here and does not run. It leaves the queue at once: if it ran here
+ * until the other CPU answers, those that stay would wait for nothing. */
+static bool sched_send_away(bh_thread_t *thread, uint32_t cpu) {
+  if (sched_migrate_task(thread, cpu) != K_ERR_IN_PROGRESS) {
+    return false;
+  }
+  sched_rq_remove(thread);
+  return true;
+}
+
+/* A thread that sched_send_away() took off the queue stays after all. */
+static void sched_stay_queued(sched_rq_t *rq, bh_thread_t *thread, const sched_entity_t *entity) {
+  if (thread->state == THREAD_STATE_READY && thread != rq->current_thread &&
+      entity->is_on_runqueue == 0U) {
+    (void)sched_enqueue(thread, sched_current_core_or_panic());
+  }
+}
+
+/* A thread that has not run yet holds nothing in the kernel and has nothing in the caches of
+ * this CPU, and its creator still runs here. So it goes where fewer threads are before it
+ * starts, instead of waiting for the balancer. */
+void sched_spread_new_thread(bh_thread_t *thread) {
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  sched_rq_t *rq = sched_local_rq();
+  const uint32_t here = sched_current_core_or_panic();
+  uint32_t target = here;
+  sched_protocol_drain_completions(rq); /* threads that have arrived are in the load there */
+  /* The thread itself waits here, so that a move gains if there is less elsewhere */
+  uint32_t least = sched_placement_allows(thread, (int)here) ? rq->runnable_count : UINT32_MAX;
+
+  for (uint32_t i = 1U; i < g_active_core_count; ++i) {
+    const uint32_t cpu = (here + i) % g_active_core_count;
+    if (!sched_cpu_accepts_threads(cpu) || !sched_placement_allows(thread, (int)cpu)) {
       continue;
     }
-    sched_load_snapshot_t snap;
-    if (sched_read_load_snapshot(core, &snap) != K_OK) {
+    const uint32_t load = sched_load_with_arrivals(rq, cpu);
+    if (load < least) {
+      least = load;
+      target = cpu;
+    }
+  }
+  if (target != here) {
+    thread->kernel_work = false;
+    if (!sched_send_away(thread, target)) {
+      thread->kernel_work = true; /* it starts here, and leaves then if it has to */
+    }
+  }
+  hal_irq_restore(irq_state);
+}
+
+/* If threads wait here while another CPU has less to do, one of them goes there. Each CPU does
+ * this for itself, and one with waiting threads never stops its tick. */
+void sched_share_load(void) {
+  sched_rq_t *rq = sched_local_rq();
+  const uint32_t here = sched_current_core_or_panic();
+  uint32_t least = rq->runnable_count; /* without the one that runs */
+  uint32_t target = here;
+  bh_thread_t *thread = NULL;
+
+  if (rq->current_thread == rq->idle_thread && rq->throttled == 0U) {
+    return; /* what is ready runs here next */
+  }
+  for (uint32_t i = 1U; i < g_active_core_count && least != 0U; ++i) {
+    const uint32_t cpu = (here + i) % g_active_core_count;
+    if (!sched_cpu_accepts_threads(cpu)) {
       continue;
     }
-    uint32_t depth = snap.runnable_count;
-    if (depth > max_depth) {
-      max_depth = depth;
-      busiest = core;
-    }
-    if (depth < min_depth) {
-      min_depth = depth;
-      idlest = core;
+    const uint32_t load = sched_load_with_arrivals(rq, cpu);
+    bh_thread_t *candidate = load < least ? sched_find_waiting_for(cpu) : NULL;
+    if (candidate) {
+      least = load;
+      target = cpu;
+      thread = candidate;
     }
   }
-
-  if (max_depth <= (min_depth + 1U) || busiest == idlest) {
-    return;
-  }
-
-  uint32_t current_core = sched_current_core_or_panic();
-  if (busiest == current_core) {
-    (void)sched_push_one_thread(current_core, idlest);
-    return;
-  }
-
-  sched_remote_cmd_t *cmd = sched_allocate_outbound_cmd();
-  if (cmd) {
-      cmd->type = SCHED_REMOTE_STEAL_REQ;
-      cmd->source_cpu = current_core;
-      cmd->target_cpu = busiest;
-      cmd->flags = idlest;
-
-      if (sched_remote_submit(busiest, cmd) != K_OK) {
-          sched_remote_cmd_release(cmd);
-      }
+  if (thread) {
+    (void)sched_send_away(thread, target);
   }
 }
 
@@ -525,10 +567,7 @@ static bool sched_migration_refused(sched_rq_t *rq, const sched_remote_cmd_t *cm
     if (sched_follow_affinity(thread) != 0) {
       return false; /* it may not run here, so keep the refusal and try again later */
     }
-    if (thread->state == THREAD_STATE_READY && thread != rq->current_thread &&
-        entity->is_on_runqueue == 0U) {
-      (void)sched_enqueue(thread, sched_current_core_or_panic());
-    }
+    sched_stay_queued(rq, thread, entity);
   }
   return true;
 }
@@ -562,6 +601,7 @@ static void sched_migration_give_up(sched_rq_t *rq, const sched_remote_cmd_t *cm
   __atomic_store_n(&thread->migration_state, SCHED_MIG_NONE, __ATOMIC_RELEASE);
   if (thread->state != THREAD_STATE_TERMINATED) {
     (void)sched_follow_affinity(thread);
+    sched_stay_queued(rq, thread, entity);
   }
 }
 
@@ -569,11 +609,7 @@ static void sched_migration_give_up(sched_rq_t *rq, const sched_remote_cmd_t *cm
 
 /* Acts on a finished command. Returns true when its slot can be released. */
 bool sched_migration_advance(sched_rq_t *rq, sched_remote_cmd_t *cmd, uint32_t state) {
-  bool moving = cmd->type == SCHED_REMOTE_MIGRATE_RESERVE ||
-                cmd->type == SCHED_REMOTE_MIGRATE_STAGE ||
-                cmd->type == SCHED_REMOTE_MIGRATE_COMMIT_IDENTITY ||
-                cmd->type == SCHED_REMOTE_MIGRATE_ACTIVATE;
-  if (!moving) {
+  if (!sched_is_move_step(cmd)) {
     return true;
   }
 
