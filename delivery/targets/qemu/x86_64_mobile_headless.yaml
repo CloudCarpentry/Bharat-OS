@@ -1,0 +1,53 @@
+name: x86_64_mobile_headless
+kind: qemu_target
+arch: x86_64
+board: qemu-virt-x86_64
+device_profile: mobile
+personality_profile: native
+execution_profile: mix
+implementation_maturity:
+  profile: DEVELOPMENT
+  allow:
+    - STUB
+build:
+  cmake_preset: x86_64-dev
+  cmake_defs:
+    BHARAT_INIT_CORE_BOOTSTRAP_ONLY: ON
+    BHARAT_ARCH_FAMILY: X86_64
+    BHARAT_DEVICE_PROFILE: MOBILE
+    BHARAT_PERSONALITY_PROFILE: NATIVE
+    BHARAT_TARGET_BOARD: qemu-virt
+    BHARAT_BOOT_GUI: OFF
+    BHARAT_ENABLE_ADVANCED_VM: ON
+kernel:
+  canonical_artifacts:
+    elf: kernel/kernel.elf
+boot:
+  protocol: multiboot2
+  artifact_format: elf
+  dtb:
+    mode: qemu_generated
+package:
+  transforms:
+    - type: multiboot_elf_fix
+      input: kernel/kernel.elf
+      output: kernel/kernel.elf32
+run:
+  backend: qemu
+  machine: q35
+  memory: 512M
+  nographic: true
+  serial:
+    - stdio
+  boot_artifact: kernel/kernel.elf32
+  extra_args:
+    - "-netdev"
+    - "user,id=net0"
+    - "-device"
+    - "virtio-net-pci,netdev=net0"
+    - "-device"
+    - "qemu-xhci"
+debug:
+  backend: gdb_remote
+  stop_on_entry: false
+  gdb_port: 1234

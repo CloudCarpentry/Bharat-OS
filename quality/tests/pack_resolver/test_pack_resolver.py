@@ -22,7 +22,7 @@ from tools.pack_resolver.resolver import load_pack, pack_files, resolve_pack  # 
 
 MONITOR = REPO_ROOT / "delivery/packs/industrial/monitor.yaml"
 CONVEYOR = REPO_ROOT / "delivery/packs/industrial/conveyor.yaml"
-INDUSTRIES = {"industrial", "automotive", "energy", "semiconductor", "agriculture", "ai_compute"}
+INDUSTRIES = {"industrial", "automotive", "energy", "semiconductor", "agriculture", "ai_compute", "mobile"}
 
 
 @pytest.fixture(scope="module")

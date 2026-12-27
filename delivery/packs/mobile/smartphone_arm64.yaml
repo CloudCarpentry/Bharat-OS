@@ -1,0 +1,77 @@
+schema_version: 1
+product:
+  name: Bharat Mobile OS Smartphone Base (ARM64)
+  pack: mobile/smartphone_arm64
+target:
+  architecture: arm64
+  board: qemu-virt-arm64
+  cpus: 4
+profiles:
+  memory: MMU_FULL
+  runtime: full
+  execution: MIX
+  personality: NATIVE
+  display: none
+kernel_facilities:
+  required:
+  - capability_checks
+  - per_core_scheduler
+  - ipc_endpoints
+  - monotonic_time
+  - program_threads
+  - program_limits
+  - shared_memory
+  excluded:
+  - linux_layer
+  - android_layer
+  - windows_layer
+  - kernel_benchmarks
+drivers:
+  required:
+  - serial_pl011
+  excluded:
+  - can_core
+  - can_loopback
+  - virt_can
+services:
+  required:
+  - namesvc
+  - process_manager
+  - vm_manager
+  excluded:
+  - linux_hello
+grants:
+  namesvc:
+  - endpoint
+  - process
+  process_manager:
+  - bootstrap
+  - endpoint
+  - process
+  vm_manager:
+  - endpoint
+  - process
+  - vm_space
+  vm_test_client:
+  - endpoint
+  - process
+resource_policy:
+  max_processes: 64
+  max_threads: 256
+  max_ipc_endpoints: 256
+  ram_kib: 1048576
+  kernel_file_kib: 2048
+  kernel_ram_kib: 16384
+validation:
+  require:
+  - boot
+  - services_running
+  - isolation
+  - excluded_parts_absent
+  acceptance:
+    namesvc:
+    - NAMESVC_READY
+    process_manager:
+    - PROCESS_MANAGER_READY
+    vm_manager:
+    - VM_MANAGER_READY
