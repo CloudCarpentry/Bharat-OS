@@ -38,7 +38,7 @@ programs, see [ADR-043](../adr/ADR-043-windows-of-several-programs.md). Mouse an
 | Enter, Space | Opens what has the focus |
 | Escape, Backspace | Goes back |
 
-Desktop targets also have a taskbar. Its button "Programs" opens a menu with Notes, Uptime and Pictures. Every open window
+Desktop targets also have a taskbar. Its button "Programs" opens a menu with Terminal, Monitor, Notes, Uptime and Pictures. Every open window
 has a button in the taskbar, which brings it to the front, or hides it when it has the focus. Drag a title to move a
 window, click the line in its title to hide it, and click the cross to close it. The menu starts a closed or crashed program again.
 The keys go to the window whose title has the orange line, or to the shell after a click beside the windows. Notes takes text with the keys of a US keyboard.
@@ -80,13 +80,19 @@ of the display, see Layouts.
 | Settings | The four themes, which are for all windows, and what the display is |
 | Recovery | What failed in the start. Opens by itself after a failed start |
 
-Files and Terminal have a tile, but no program yet, so their tiles are switched off.
+The tile Terminal opens the program where there are windows. Files has a tile, but no program yet, so it is switched off.
 
 ## Data
 
 The shell invents nothing. A program gives it a provider with `bh_shell_set_provider()`, which says for each value
 if it is known. The shell writes "Not available" for the rest, and shows the badge "Simulated data" when the
-provider says so. In the guest only the time since the start is known, because no service reports more yet.
+provider says so. In the guest the values come from the kernel through the service `system_info`, see
+[ADR-046](../adr/ADR-046-read-only-system-information.md). The state of a device is "Found", because nobody reports yet
+if a driver uses it. A battery is not known.
+
+The program Monitor shows the load, the memory and the programs that run. Terminal answers these commands of the
+system shell: `help`, `cpuinfo`, `meminfo`, `ps`, `device list`, `uptime`, `version`, `echo` and `clear`. The Up key
+brings back the last line. Both only show, and can change nothing.
 
 ## Layouts
 
@@ -120,6 +126,7 @@ again when the theme changes. Give the program a number in `interface/include/bh
 | `experience/shell/shell_taskbar.c` | Taskbar and menu of programs |
 | `experience/shell/shell_layout.c` | Layout for a display size |
 | `experience/shell/shell_model.c` | Data from the provider |
+| `core/lib/system_info/` | Asks for the values of the system, for the shell, the monitor and the terminal |
 | `core/services/system/display_broker/windows.c` | Order, frames, focus and pointer of the windows |
 | `core/services/system/display_broker/keyboard.c` | The keyboard on the screen |
 | `core/stacks/ui/adapters/lvgl/src/lvgl_gestures.c` | Wheel, buttons and gestures for the programs |

@@ -2,14 +2,97 @@
 #include "bharat_lvgl.h"
 #include "bharat_shell.h"
 #include <bharat/runtime/runtime.h>
+#include <bharat/system_info/client.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/display/bharat_display_broker_v2_types.h>
 
-/* No service reports more than this yet, and the shell says so for the rest. */
+static bool has_network_card(const bh_system_info_view_t *view) {
+  for (uint32_t i = 0; i < view->device_count; ++i) {
+    if (view->devices[i].is_network) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* What the system does not report stays unknown, and the shell says so. */
 static void read_system(bh_shell_system_info_t *info, void *context) {
+  const bh_system_info_view_t *view = bh_system_info_view();
+
   (void)context;
   info->known = BH_SHELL_KNOWS_UPTIME;
   info->uptime_seconds = bharat_lvgl_now_ms() / 1000U;
+  /* The kernel and this program are parts of one build */
+  info->profile = BHARAT_GUI_PROFILE;
+  info->kernel_build = "Bharat-OS " BHARAT_GUI_VERSION;
+  if (!view->known) {
+    return;
+  }
+  info->known |= BH_SHELL_KNOWS_CPU_CORES | BH_SHELL_KNOWS_MEMORY | BH_SHELL_KNOWS_FEATURES;
+  info->cpu_cores = view->cpus;
+  info->memory_total_mb = view->memory_total_kib / 1024U;
+  info->memory_used_mb = view->memory_used_kib / 1024U;
+  if (view->load_known) {
+    info->known |= BH_SHELL_KNOWS_CPU_LOAD;
+    info->cpu_load_percent = view->load_percent;
+  }
+  info->features = BH_SHELL_CAP_TIMER | BH_SHELL_CAP_ATOMIC | BH_SHELL_CAP_DISPLAY;
+#ifndef BHARAT_GUI_MPU_ONLY
+  info->features |= BH_SHELL_CAP_MMU;
+#endif
+  if (view->cpus > 1U) {
+    info->features |= BH_SHELL_CAP_SMP;
+  }
+  if (has_network_card(view)) {
+    info->features |= BH_SHELL_CAP_NETWORK;
+  }
+}
+
+static const bh_shell_device_t *list_devices(size_t *count, void *context) {
+  static bh_shell_device_t devices[BH_SYSTEM_INFO_DEVICES];
+  static char numbers[BH_SYSTEM_INFO_DEVICES][16];
+  const bh_system_info_view_t *view = bh_system_info_view();
+
+  (void)context;
+  for (uint32_t i = 0; i < view->device_count; ++i) {
+    lv_snprintf(numbers[i], sizeof(numbers[i]), "PCI %04x:%04x", view->devices[i].vendor,
+                view->devices[i].device);
+    devices[i] = (bh_shell_device_t){view->devices[i].kind, numbers[i], BH_SHELL_DEVICE_FOUND};
+  }
+  *count = view->device_count;
+  return devices;
+}
+
+static void read_events(bh_boot_event_snapshot_t *out, void *context) {
+  const bh_system_info_view_t *view = bh_system_info_view();
+
+  _Static_assert(BH_SYSTEM_INFO_EVENTS <= BH_BOOT_EVENT_RING_CAPACITY, "every step has a place");
+  (void)context;
+  for (uint32_t i = 0; i < view->event_count; ++i) {
+    bh_boot_event_record_t *event = &out->events[i];
+
+    event->stage = (bh_boot_stage_t)view->events[i].stage;
+    event->status = (bh_boot_status_t)view->events[i].status;
+    (void)lv_strlcpy(event->component, view->events[i].component, sizeof(event->component));
+    (void)lv_strlcpy(event->message, view->events[i].message, sizeof(event->message));
+  }
+  out->count = out->total_events = view->event_count;
+}
+
+/* The first answer has the devices and the steps of the boot, which do not change any more */
+static void system_info_changed(void) {
+  static bool has_all;
+  const bh_system_info_view_t *view = bh_system_info_view();
+
+  if (has_all) {
+    return;
+  }
+  has_all = true;
+  bharat_lvgl_log("[gui] system-info cpus=%u memory=%u devices=%u steps=%u programs=%u\n",
+                  (unsigned)view->cpus, (unsigned)view->memory_total_kib,
+                  (unsigned)view->device_count, (unsigned)view->event_count,
+                  (unsigned)view->program_count);
+  bh_shell_data_changed();
 }
 
 #ifdef BHARAT_GUI_WINDOWS
@@ -99,8 +182,10 @@ int main(int argc, char **argv) {
 
   /* Transition to branded splash screen */
   static const bh_shell_provider_t provider = {
-      .source = BH_SHELL_DATA_LIVE, .system = read_system};
+      .source = BH_SHELL_DATA_LIVE, .system = read_system, .devices = list_devices,
+      .events = read_events};
   bh_shell_set_provider(&provider);
+  bharat_lvgl_system_info_start(system_info_changed);
 #ifdef BHARAT_GUI_WINDOWS
   offer_windows(window);
 #endif

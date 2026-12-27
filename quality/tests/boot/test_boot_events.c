@@ -95,6 +95,16 @@ static void test_ring_overflow_behavior(void) {
     assert(strcmp(snap.events[BH_BOOT_EVENT_RING_CAPACITY - 1].message, "event_39") == 0);
     assert(snap.events[BH_BOOT_EVENT_RING_CAPACITY - 1].error_code == 39);
 
+    /* One at a time they are the same */
+    bh_boot_event_record_t event;
+    for (uint32_t i = 0; i < BH_BOOT_EVENT_RING_CAPACITY; ++i) {
+        assert(boot_events_get(i, &event));
+        assert(strcmp(event.message, snap.events[i].message) == 0);
+    }
+    assert(!boot_events_get(BH_BOOT_EVENT_RING_CAPACITY, &event));
+    boot_events_init();
+    assert(!boot_events_get(0, &event));
+
     printf("test_ring_overflow_behavior PASSED\n");
 }
 

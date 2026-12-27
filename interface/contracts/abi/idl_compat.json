@@ -2276,6 +2276,199 @@
       }
     ]
   },
+  "bharat.system_info_v1": {
+    "enums": {},
+    "id": 32,
+    "messages": {
+      "QueryBootEventReq": [
+        {
+          "name": "number",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "QueryBootEventResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "stage",
+          "type": "u32"
+        },
+        {
+          "name": "status",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        },
+        {
+          "name": "component_0",
+          "type": "u64"
+        },
+        {
+          "name": "component_1",
+          "type": "u64"
+        },
+        {
+          "name": "message_0",
+          "type": "u64"
+        },
+        {
+          "name": "message_1",
+          "type": "u64"
+        },
+        {
+          "name": "message_2",
+          "type": "u64"
+        },
+        {
+          "name": "message_3",
+          "type": "u64"
+        },
+        {
+          "name": "message_4",
+          "type": "u64"
+        }
+      ],
+      "QueryDeviceReq": [
+        {
+          "name": "number",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "QueryDeviceResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "vendor",
+          "type": "u32"
+        },
+        {
+          "name": "device",
+          "type": "u32"
+        },
+        {
+          "name": "class_code",
+          "type": "u32"
+        }
+      ],
+      "QueryProgramReq": [
+        {
+          "name": "number",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "QueryProgramResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "next",
+          "type": "u32"
+        },
+        {
+          "name": "memory",
+          "type": "u64"
+        },
+        {
+          "name": "name_0",
+          "type": "u64"
+        },
+        {
+          "name": "name_1",
+          "type": "u64"
+        },
+        {
+          "name": "name_2",
+          "type": "u64"
+        },
+        {
+          "name": "name_3",
+          "type": "u64"
+        }
+      ],
+      "QuerySystemReq": [
+        {
+          "name": "number",
+          "type": "u32"
+        },
+        {
+          "name": "reserved",
+          "type": "u32"
+        }
+      ],
+      "QuerySystemResp": [
+        {
+          "name": "result",
+          "type": "u32"
+        },
+        {
+          "name": "cpus",
+          "type": "u32"
+        },
+        {
+          "name": "total_memory",
+          "type": "u64"
+        },
+        {
+          "name": "free_memory",
+          "type": "u64"
+        },
+        {
+          "name": "tick_hz",
+          "type": "u32"
+        },
+        {
+          "name": "busy_ticks",
+          "type": "u32"
+        }
+      ]
+    },
+    "name": "bharat.system_info_v1",
+    "rpcs": [
+      {
+        "metadata": {},
+        "name": "QuerySystem",
+        "req": "QuerySystemReq",
+        "resp": "QuerySystemResp"
+      },
+      {
+        "metadata": {},
+        "name": "QueryProgram",
+        "req": "QueryProgramReq",
+        "resp": "QueryProgramResp"
+      },
+      {
+        "metadata": {},
+        "name": "QueryDevice",
+        "req": "QueryDeviceReq",
+        "resp": "QueryDeviceResp"
+      },
+      {
+        "metadata": {},
+        "name": "QueryBootEvent",
+        "req": "QueryBootEventReq",
+        "resp": "QueryBootEventResp"
+      }
+    ]
+  },
   "bharat.telemetry.v1": {
     "enums": {},
     "id": 10,

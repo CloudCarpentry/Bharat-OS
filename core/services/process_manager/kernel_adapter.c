@@ -1,4 +1,5 @@
 #include "process_manager.h"
+#include "system_info.h"
 #include <bharat/runtime/runtime.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
@@ -9,6 +10,20 @@ static int invoke(uint32_t cap, uint32_t op, const void *req, void *out) {
         .arg0 = (uintptr_t)req, .arg1 = (uintptr_t)out};
     int status = bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0);
     return status == 0 ? BHARAT_IPC_STATUS_OK : BHARAT_IPC_STATUS_ERR_INTERNAL;
+}
+
+bool bh_pm_query_kernel(uint32_t operation, uint32_t number, void *out) {
+    return invoke(bharat_runtime_get_bootstrap_cap(), operation, (const void *)(uintptr_t)number, out) ==
+           BHARAT_IPC_STATUS_OK;
+}
+
+bool bh_pm_query_memory(uint32_t process_cap, uint64_t *out_used) {
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    bh_process_memory_t memory = {0};
+    if (process_cap == 0U && startup) process_cap = (uint32_t)startup->bootstrap.self_process_cap;
+    if (invoke(process_cap, BH_PROCESS_OP_QUERY_MEMORY, NULL, &memory) != BHARAT_IPC_STATUS_OK) return false;
+    *out_used = memory.used;
+    return true;
 }
 
 static bharat_status_t native_create(void *ctx, const bh_pm_kernel_create_req_t *req,

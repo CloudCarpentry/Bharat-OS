@@ -47,7 +47,8 @@ The harness takes a picture of the splash screen and one of Home, and rejects bl
 visible answer to both. On the desktop targets it first opens three programs from the menu, and uses them with the mouse, the keyboard and, where
 the target has a touch screen, with fingers: it moves them, types, turns the wheel, opens a menu, changes the window
 with Alt+Tab, writes with the keyboard on the screen, zooms and turns a picture, and lets one program crash.
-Then it starts a closed program again, hides and shows its window with the taskbar, and changes the theme.
+Then it starts a closed program again, hides and shows its window with the taskbar, and changes the theme. Last
+it opens the system monitor, checks its values, and types three commands in the terminal.
 
 The harness retains the QMP screenshot and serial/QEMU logs under
 `build/x86_64-dev/artifacts/gui-smoke/`. It fails when the captured dimensions
@@ -62,4 +63,5 @@ disagree with the broker-queried mode or when scanout is blank/uniform.
 - Mouse and keyboard need virtio devices on PCI (`virtio-keyboard-pci`, and `virtio-tablet-pci` or
   `virtio-mouse-pci`), see [ADR-042](../adr/ADR-042-user-space-input-devices.md). Touch needs
   `virtio-multitouch-pci`, see [ADR-044](../adr/ADR-044-touch-and-advanced-input.md).
-- Only the time since the start is real in the guest. The shell writes "Not available" for the rest.
+- The values in the guest are real, see [ADR-046](../adr/ADR-046-read-only-system-information.md). The shell writes
+  "Not available" for what nobody reports, such as a battery.

@@ -50,7 +50,9 @@ properties:
         description: A profile_id of delivery/configs/footprint/footprint_matrix.csv
         type: string
       personality: {enum: [NATIVE, LINUX, ANDROID, WINDOWS]}
-      display: {enum: [none, screen]}
+      # How much GUI the product has: the GUI_LEVELS of tools/build/service_graph.py, and
+      # lcd for a small display, which only the simulator has so far
+      display: {enum: [none, single, windows, lcd]}
   kernel_facilities: {$ref: "#/definitions/choice"}
   drivers: {$ref: "#/definitions/choice"}
   services: {$ref: "#/definitions/choice"}
@@ -93,3 +95,14 @@ properties:
         minItems: 1
         uniqueItems: true
         items: {enum: [boot, services_running, isolation, restart, excluded_parts_absent, size_budget]}
+      acceptance:
+        description: >-
+          For a part, the lines of the boot contract that show it doing its job in this
+          product. All of them must appear. Every application needs an entry.
+        type: object
+        propertyNames: {pattern: "^[a-z][a-z0-9_]*$"}
+        additionalProperties:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: {type: string, minLength: 1}

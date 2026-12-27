@@ -80,7 +80,23 @@ Rules that no pack can change:
 5. **An answer is no approval.** `qualification` is `NOT_RUN`, and only a test run of
    the finished image may change it.
 
-The same inputs give the same file, byte for byte. `inputs_sha256` covers the pack,
+6. **Every application is tested as an application.** `validation.acceptance` names the
+   lines of the boot contract that show it doing its job. Without them the pack is blocked,
+   and the boot contract of a target that uses the pack must demand them.
+7. **Needs are followed to the end.** The finished choice is checked once more: everything
+   that a part needs is there, also for the parts that every image has.
+
+Each reason has a kind (`problems` in the answer), so that they are never mixed up:
+
+| Kind | Meaning |
+|---|---|
+| `wrong_pack` | the file contradicts itself or the list of parts |
+| `unsupported_hardware` | this board, architecture or memory model can never do it |
+| `unfinished` | the part is not written or not ready |
+| `missing_evidence` | the part exists, but no test shows it at work here |
+
+The same inputs give the same file, byte for byte; `check` resolves every pack twice and
+compares. A key that is there twice in a file is an error. `inputs_sha256` covers the pack,
 the parts, the catalog, the maturity list and the boot tests.
 
 Packs in the repository:
@@ -111,21 +127,43 @@ The build stops if the image is not what the pack says (`tools/pack_resolver/ima
 
 | When | What is compared |
 |---|---|
-| after CMake | every switch of the pack with the value that CMake kept, because profiles can force one |
+| after CMake | every switch of the pack with the value that CMake kept, because profiles can force one, and with `bharat_config.h`, which the C files see. A switch that is missing, empty or neither ON nor OFF is an error, also where the pack says OFF |
 | after linking | the object files in `kernel.map` with the sources of each part: a part of the image must be there, any other must not |
 | after packaging | the programs in the boot module file with those of the pack |
-| after packaging | the size of the kernel, in the file and in RAM, with the budget |
+| after packaging | the size of the kernel, in the file and in RAM, with the budget, and the RAM for the kernel and one of each program with `ram_kib` |
+
+The files that the build made are read with every length and position checked
+(`tools/pack_resolver/artifacts.py`). One that is cut off or damaged stops the build.
 
 `target.cpus` of the pack is the number of CPUs of the product. Kernel tables have that
 size, and it costs most of the RAM: the monitor's kernel needs 1.7 MiB for one CPU, where
 it needed 31.6 MiB when every kernel had room for 32 or more. More CPUs on the board stay unused.
+
+`profiles.display` is the GUI level of the product
+([ADR-045](../adr/ADR-045-taskbar-programs-and-gui-levels.md)): `none`, `single` (the shell
+has the whole screen) or `windows` (a taskbar and window programs). The pack gets the programs
+of its level without listing them, and the target gets the matching `gui_level`. `lcd` is for a
+small display, which only the simulator has, so it blocks. `single` and `windows` block as well
+until a boot test demands lines that show their programs at work.
 
 `demand_paging` is an exception. Its switch changes code inside files that every kernel
 has, so only the value of the switch shows that it is off, and the report says so.
 
 The result is `pack-report.json` beside the build manifests. `qualification` stays `NOT_RUN`
 until a smoke run has seen every line of the boot contract and all that `validation`
-demands. Then it is `PASSED_IN_SIMULATION`. That is no statement about real hardware.
+demands. Then it is `PASSED_IN_SIMULATION`. That is no statement about real hardware:
+`hardware_status` stays `NOT_TESTED` and `safety_certification` is always `NOT_ASSESSED`.
+
+```bash
+python3 -m tools.pack_resolver report build/arm64-edge/manifests/pack-report.json
+```
+
+| In the report | What it is |
+|---|---|
+| `inventory` | the kernel facilities, drivers, services and applications of the image, and its boot modules |
+| `part_sizes` | bytes in the file and in RAM for each kernel part, from the linker map. `core_kernel` is code that no part names, `linker` what the linker adds itself. Together they are the kernel |
+| `memory` | kernel image, kernel RAM, the CPU stacks in it, and for each program its memory, its stack and its kernel stack |
+| `memory.not_measured` | what the image does not fix: DMA memory, and what the kernel allocates while it runs. It is named and never counted as zero |
 
 Not in version 1 of the format: deadlines, queue limits, safe states and what happens
 after the failure of a critical service. They come with the parts that need them.

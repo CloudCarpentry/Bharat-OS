@@ -1,0 +1,66 @@
+service bharat.system_info_v1 = 32 {
+    rpc QuerySystem(QuerySystemReq) -> QuerySystemResp
+    rpc QueryProgram(QueryProgramReq) -> QueryProgramResp
+    rpc QueryDevice(QueryDeviceReq) -> QueryDeviceResp
+    rpc QueryBootEvent(QueryBootEventReq) -> QueryBootEventResp
+}
+
+message QuerySystemReq {
+    u32 number;
+    u32 reserved;
+}
+
+message QuerySystemResp {
+    u32 result;
+    u32 cpus;
+    u64 total_memory;
+    u64 free_memory;
+    u32 tick_hz;
+    u32 busy_ticks;
+}
+
+message QueryProgramReq {
+    u32 number;
+    u32 reserved;
+}
+
+message QueryProgramResp {
+    u32 result;
+    u32 next;
+    u64 memory;
+    u64 name_0;
+    u64 name_1;
+    u64 name_2;
+    u64 name_3;
+}
+
+message QueryDeviceReq {
+    u32 number;
+    u32 reserved;
+}
+
+message QueryDeviceResp {
+    u32 result;
+    u32 vendor;
+    u32 device;
+    u32 class_code;
+}
+
+message QueryBootEventReq {
+    u32 number;
+    u32 reserved;
+}
+
+message QueryBootEventResp {
+    u32 result;
+    u32 stage;
+    u32 status;
+    u32 reserved;
+    u64 component_0;
+    u64 component_1;
+    u64 message_0;
+    u64 message_1;
+    u64 message_2;
+    u64 message_3;
+    u64 message_4;
+}

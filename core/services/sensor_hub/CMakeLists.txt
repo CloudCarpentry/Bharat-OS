@@ -5,6 +5,7 @@ if (BHARAT_AUTOMOTIVE_PROFILE)
         TARGET sensor_hub_service
         SOURCES
             main.c
+            hub_core.c
             registry.c
             plausibility.c
             freshness.c

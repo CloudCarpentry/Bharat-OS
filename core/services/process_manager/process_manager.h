@@ -12,6 +12,11 @@
 #define MAX_PROCESSES 128
 #define MAX_EXECUTABLES 16
 
+/* Answers what a system monitor asks. Only builds with a GUI have a program that does. */
+#ifndef BH_PM_SERVES_SYSTEM_INFO
+#define BH_PM_SERVES_SYSTEM_INFO 0
+#endif
+
 // Legacy Process Entry
 typedef struct {
     uint32_t process_id;

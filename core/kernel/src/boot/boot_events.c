@@ -82,6 +82,16 @@ void boot_events_publish(bh_boot_stage_t stage, uint8_t percent, bharat_status_t
 #endif
 }
 
+bool boot_events_get(uint32_t number, bh_boot_event_record_t *out) {
+    hal_irq_state_t irq_state;
+    spin_lock_irqsave(&g_boot_ring_lock, &irq_state);
+    const bool full = g_total_events > BH_BOOT_EVENT_RING_CAPACITY;
+    const bool found = number < (full ? BH_BOOT_EVENT_RING_CAPACITY : g_total_events);
+    if (found) *out = g_boot_ring[((full ? g_head_idx : 0U) + number) % BH_BOOT_EVENT_RING_CAPACITY];
+    spin_unlock_irqrestore(&g_boot_ring_lock, irq_state);
+    return found;
+}
+
 void kernel_boot_events_get_snapshot(bh_boot_event_snapshot_t *snapshot) {
     if (!snapshot) return;
 

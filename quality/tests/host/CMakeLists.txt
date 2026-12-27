@@ -1916,6 +1916,61 @@ target_compile_definitions(host_test_boot_diagnostics PRIVATE BHARAT_HOST_TEST=1
 add_test(NAME host_test_boot_diagnostics COMMAND host_test_boot_diagnostics)
 set_tests_properties(host_test_boot_diagnostics PROPERTIES LABELS "ui")
 
+# What the system reports about itself: kernel, then process manager with client library
+add_executable(host_test_system_query
+    ../system_info/test_system_query.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/process/system_query.c
+)
+target_include_directories(host_test_system_query PRIVATE
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/hal/include
+)
+target_compile_definitions(host_test_system_query PRIVATE BHARAT_HOST_TEST=1 BHARAT_BOOT_GUI=1)
+add_test(NAME host_test_system_query COMMAND host_test_system_query)
+set_tests_properties(host_test_system_query PROPERTIES LABELS "kernel")
+
+add_executable(host_test_system_info
+    ../system_info/test_system_info.c
+    ${CMAKE_SOURCE_DIR}/core/services/process_manager/system_info.c
+    ${CMAKE_SOURCE_DIR}/core/lib/system_info/src/client.c
+)
+target_include_directories(host_test_system_info PRIVATE
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/services/process_manager
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/lib/system_info/include
+    ${CMAKE_SOURCE_DIR}/core/lib/namesvc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/handle
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+)
+target_compile_definitions(host_test_system_info PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_system_info COMMAND host_test_system_info)
+set_tests_properties(host_test_system_info PROPERTIES LABELS "services")
+
+# The commands of the terminal program
+set(SYSTEM_SHELL_DIR ${CMAKE_SOURCE_DIR}/core/services/system/shell)
+add_executable(host_test_terminal_commands
+    ../ui/test_terminal_commands.c
+    ${CMAKE_SOURCE_DIR}/experience/apps/terminal/terminal_commands.c
+    ${SYSTEM_SHELL_DIR}/src/shell_auth.c
+    ${SYSTEM_SHELL_DIR}/src/shell_dispatch.c
+    ${SYSTEM_SHELL_DIR}/src/shell_parser.c
+    ${SYSTEM_SHELL_DIR}/src/shell_session.c
+    ${SYSTEM_SHELL_DIR}/src/commands/shell_commands.c
+)
+target_include_directories(host_test_terminal_commands PRIVATE
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/experience/apps/terminal
+    ${CMAKE_SOURCE_DIR}/core/lib/system_info/include
+    ${SYSTEM_SHELL_DIR}/include
+)
+target_compile_definitions(host_test_terminal_commands PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_terminal_commands COMMAND host_test_terminal_commands)
+set_tests_properties(host_test_terminal_commands PROPERTIES LABELS "ui")
+
 # Shell Model Host Test
 add_executable(host_test_shell_model
     ../ui/test_shell_model.c
@@ -2114,6 +2169,31 @@ target_include_directories(test_scpi PRIVATE
 target_compile_options(test_scpi PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_scpi COMMAND test_scpi)
 set_tests_properties(host_test_scpi PROPERTIES LABELS "protocol;scpi;semiconductor")
+
+add_executable(test_modbus
+    protocols/modbus/test_modbus.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_crc.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_frame.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_server.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_client.c
+)
+target_include_directories(test_modbus PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_modbus PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_modbus COMMAND test_modbus)
+set_tests_properties(host_test_modbus PROPERTIES LABELS "protocol;modbus;industrial")
+
+add_executable(test_sensor_hub_universal
+    services/test_sensor_hub_universal.c
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub/hub_core.c
+)
+target_include_directories(test_sensor_hub_universal PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub
+)
+target_compile_options(test_sensor_hub_universal PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_sensor_hub_universal COMMAND test_sensor_hub_universal)
+set_tests_properties(host_test_sensor_hub_universal PROPERTIES LABELS "sensor;service")
 
 add_executable(test_actuator_mgr_universal
     services/test_actuator_mgr_universal.c

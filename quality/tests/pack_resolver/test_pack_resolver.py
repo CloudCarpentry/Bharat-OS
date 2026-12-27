@@ -2,6 +2,7 @@
 and the same inputs give the same answer."""
 
 import copy
+import dataclasses
 import json
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
 
+from tools.build.service_graph import GUI_LEVELS  # noqa: E402
 from tools.pack_resolver import __main__ as command_line  # noqa: E402
 from tools.pack_resolver import facts  # noqa: E402
 from tools.pack_resolver.registry import COMPONENTS, BrokenList, load_registry  # noqa: E402
@@ -36,7 +38,7 @@ def refusals(pack, registry, **kwargs):
     answer = resolve_pack(pack, registry, REPO_ROOT, **kwargs)
     assert answer["result"] == "REFUSED", answer["blocked_because"]
     assert set(answer) == {"result_version", "product", "requested_pack", "qualification", "result",
-                           "refused_because", "blocked_because", "inputs_sha256", "result_sha256"}
+                           "refused_because", "blocked_because", "problems", "inputs_sha256", "result_sha256"}
     return answer["refused_because"]
 
 
@@ -183,8 +185,23 @@ def test_the_personality_needs_its_layer(pack, registry):
 
 
 def test_the_screen_needs_its_driver(pack, registry):
-    pack["profiles"]["display"] = "screen"
-    assert refusals(pack, registry) == ["screen_output: excluded by the pack, but the pack has a screen"]
+    pack["profiles"]["display"] = "single"
+    assert "screen_output: excluded by the pack, but the display is single" in refusals(pack, registry)
+
+
+@pytest.mark.parametrize("level", sorted(GUI_LEVELS))
+def test_each_gui_level_has_its_programs(level, registry):
+    pack = facts.load_yaml(REPO_ROOT / "delivery/packs/ai_compute/node.yaml")
+    pack["profiles"]["display"] = level
+    included = resolve_pack(pack, registry, REPO_ROOT)["included_components"]
+    programs = {name for name in included if name in GUI_LEVELS["windows"]}
+    assert programs == set(GUI_LEVELS[level])
+    assert ("screen_output" in included) == (level != "none")
+
+
+def test_a_small_lcd_exists_only_in_the_simulator(pack, registry):
+    pack["profiles"]["display"] = "lcd"
+    assert blockers(pack, registry) == ["profiles: display lcd is only in the simulator, no image has it"]
 
 
 def test_missing_hardware(pack, registry):
@@ -336,6 +353,51 @@ def test_unknown_needs_of_a_working_program_block(pack, registry):
     assert blockers(pack, changed) == ["rt_task: the capabilities that it needs are not listed yet"]
 
 
+def test_what_a_board_lacks_is_not_mixed_with_what_nobody_has_shown(pack, registry):
+    pack["hardware"] = {"required": ["can_controller"]}
+    pack["drivers"]["required"].append("gpio_core")
+    pack["drivers"]["excluded"].remove("gpio_core")
+    pack["protocols"] = {"required": ["mqtt"]}
+    pack["services"]["excluded"].append("rt_task")
+    problems = resolve_pack(pack, registry, REPO_ROOT)["problems"]
+    assert problems["unsupported_hardware"] == ["hardware: qemu-virt-arm64 has no can_controller"]
+    assert problems["wrong_pack"] == ["services: rt_task is both required and excluded"]
+    assert [reason.split(":")[0] for reason in problems["unfinished"]] == ["mqtt", "network_stack"]
+    assert [reason.split(":")[0] for reason in problems["missing_evidence"]] == ["gpio_core"]
+
+
+def test_an_application_needs_a_test_of_its_own(pack, registry):
+    changed = copy.deepcopy(registry)
+    task = changed.parts["rt_task"]
+    changed.parts["pump"] = dataclasses.replace(task, id="pump", section="applications")
+    pack["applications"] = {"required": ["pump"]}
+    pack["grants"]["pump"] = ["endpoint", "process"]
+    assert blockers(pack, changed) == ["pump: the pack has no acceptance test for it"]
+    pack["validation"]["acceptance"]["pump"] = ["PUMP: STOPPED"]
+    assert resolved(pack, changed)["acceptance"]["pump"] == ["PUMP: STOPPED"]
+    pack["validation"]["acceptance"]["valve"] = ["VALVE: SHUT"]
+    assert refusals(pack, changed) == ["validation: acceptance names valve, which the image does not have"]
+
+
+def test_the_needs_of_a_part_that_every_image_has(pack, registry):
+    changed = copy.deepcopy(registry)
+    changed.parts["program_threads"].requires = ["demand_paging"]
+    pack["kernel_facilities"]["excluded"].append("demand_paging")
+    assert refusals(pack, changed) == [
+        "demand_paging: excluded by the pack, but required by program_threads"]
+    pack["kernel_facilities"]["excluded"].remove("demand_paging")
+    assert refusals(pack, changed) == ["program_threads: needs demand_paging, which the image does not "
+                                       "have (in every image)"]
+
+
+def test_every_need_of_every_part_is_included(registry):
+    for path in pack_files(REPO_ROOT):
+        answer = resolve_pack(load_pack(path), registry, REPO_ROOT)
+        for name, part in answer["included_components"].items():
+            assert set(part["needs"]) == set(registry.parts[name].requires)
+            assert set(part["needs"]) <= set(answer["included_components"]), f"{path}: {name}"
+
+
 def test_optional_parts_are_used_or_left_out_with_the_reason(pack, registry):
     pack["services"] = {"required": ["rt_task"], "optional": ["rt_libc", "sensor_hub"]}
     pack["protocols"] = {"optional": ["mqtt"]}
@@ -407,6 +469,15 @@ def test_two_runs_write_the_same_file(tmp_path):
                        env={"PYTHONHASHSEED": seed, "PATH": ""})
         files.append(out.read_bytes())
     assert files[0] == files[1]
+
+
+def test_check_notices_an_answer_that_changes(monkeypatch, capsys):
+    count = iter(range(1000))
+    monkeypatch.setattr(command_line, "pack_files", lambda _: [MONITOR])
+    monkeypatch.setattr(command_line, "resolve_pack",
+                        lambda *args: {**resolve_pack(*args), "result_sha256": next(count)})
+    assert command_line.main(["check"]) == 1
+    assert "another answer" in capsys.readouterr().out
 
 
 def test_the_checksums_follow_the_inputs(pack, registry):
@@ -497,6 +568,22 @@ def test_a_switch_works_only_if_a_condition_reads_it(tmp_path):
     (tmp_path / "core/bharat_config.h.in").write_text("#cmakedefine BHARAT_ONLY_DEFINED 1\n")
     assert facts.switches_with_effect(tmp_path) == {
         "BHARAT_CMAKE_READS", "BHARAT_NESTED", "BHARAT_GENERATOR", "BHARAT_C_READS", "BHARAT_NEXT_LINE"}
+
+
+def test_a_target_with_a_wrong_switch_value():
+    raw = {"name": "t", "arch": "arm64", "build": {"cmake_defs": {"BHARAT_PROFILE_MMU_LITE": "ONN"}}}
+    with pytest.raises(ValueError, match="BHARAT_PROFILE_MMU_LITE: 'ONN' is neither ON nor OFF"):
+        facts.target_memory_model(raw)
+    raw["build"]["cmake_defs"] = {"BHARAT_PROFILE_MMU_LITE": True, "BHARAT_PROFILE_MMU_FULL": "ON"}
+    with pytest.raises(ValueError, match="has MMU_FULL and MMU_LITE, but only one is possible"):
+        facts.target_memory_model(raw)
+
+
+def test_a_key_that_is_there_twice(tmp_path):
+    file = tmp_path / "pack.yaml"
+    file.write_text("a: {b: 1}\nc: 2\na: 3\n")
+    with pytest.raises(yaml.YAMLError, match="the key a is there twice"):
+        facts.load_yaml(file)
 
 
 @pytest.mark.parametrize("target, expected", [

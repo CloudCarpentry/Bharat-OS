@@ -57,9 +57,10 @@ static void open_window(lv_timer_t *timer) {
 
 static bool start(int32_t program, void *context) {
     static const char *const titles[] = {
-        [BH_PROGRAM_NOTES] = "Notes", [BH_PROGRAM_UPTIME] = "Uptime", [BH_PROGRAM_PICTURES] = "Pictures"};
+        [BH_PROGRAM_NOTES] = "Notes", [BH_PROGRAM_UPTIME] = "Uptime", [BH_PROGRAM_PICTURES] = "Pictures",
+        [BH_PROGRAM_MONITOR] = "Monitor", [BH_PROGRAM_TERMINAL] = "Terminal"};
     (void)context;
-    assert(program >= BH_PROGRAM_NOTES && program <= BH_PROGRAM_PICTURES);
+    assert(program >= BH_PROGRAM_NOTES && program <= BH_PROGRAM_TERMINAL);
     if (bh_sim_front.init_is_busy) return false;
     if (bh_sim_front.starts_fail) return true;
     lv_timer_set_repeat_count(lv_timer_create(open_window, BH_SIM_START_MS, (void *)(uintptr_t)titles[program]), 1);

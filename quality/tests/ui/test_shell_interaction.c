@@ -276,6 +276,8 @@ static void test_taskbar(void) {
     bh_sim_window_focus(NULL);
     bh_shell_toggle_menu();
     bh_sim_run(50);
+    bh_sim_type(LV_KEY_DOWN); /* Terminal, Monitor, Notes */
+    bh_sim_type(LV_KEY_DOWN);
     bh_sim_type(LV_KEY_ENTER);
     bh_sim_run(1000);
     assert(bh_sim_windows(list) == 1U && list[0].focused);
@@ -284,6 +286,18 @@ static void test_taskbar(void) {
     assert(bh_shell_navigate(BH_SHELL_SCREEN_SYSTEM) == 0 && on_screen("Notes"));
     bh_sim_window_close("Notes");
     assert(!on_screen("Notes"));
+}
+
+/* The tile starts a program where there are windows, and is off elsewhere */
+static void test_terminal_tile(void) {
+    open_device("qemu", BH_SIM_NORMAL);
+    assert(bh_sim_show("home"));
+    tap_label("Terminal");
+    bh_sim_run(BH_SIM_START_MS + 300U);
+    assert(window_of("Terminal").focused);
+    bh_sim_window_focus(NULL);
+    tap_label("Files"); /* there is no service for it yet */
+    assert(bh_shell_current_screen() == BH_SHELL_SCREEN_LAUNCHER && !window_of("Terminal").focused);
 }
 
 static void test_menu_keys(void) {
@@ -369,6 +383,7 @@ int main(void) {
     test_keys("automotive");
     test_keys("wearable");
     test_taskbar();
+    test_terminal_tile();
     test_menu_keys();
     test_start_problems();
     test_devices_without_windows();

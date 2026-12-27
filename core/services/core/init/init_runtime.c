@@ -20,7 +20,8 @@ static bool filter_service(const init_service_desc_t *desc, const init_boot_cont
         return false; /* the build has no desktop */
 #endif
     } else if (desc->id == INIT_SVC_NOTES || desc->id == INIT_SVC_UPTIME ||
-               desc->id == INIT_SVC_PICTURES) {
+               desc->id == INIT_SVC_PICTURES || desc->id == INIT_SVC_MONITOR ||
+               desc->id == INIT_SVC_TERMINAL) {
 #ifndef BHARAT_INIT_START_WINDOW_PROGRAMS
         return false; /* the shell has the whole screen, as on a phone */
 #endif

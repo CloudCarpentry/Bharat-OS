@@ -100,6 +100,20 @@ services:
     dependencies: [gui_showcase]
     supported_runtime_models: [FULL]
 
+  monitor:
+    executable: monitor
+    module_id: monitor
+    boot_class: ON_REQUEST
+    dependencies: [gui_showcase]
+    supported_runtime_models: [FULL]
+
+  terminal:
+    executable: terminal
+    module_id: terminal
+    boot_class: ON_REQUEST
+    dependencies: [gui_showcase]
+    supported_runtime_models: [FULL]
+
   devmgr:
     executable: devmgr
     module_id: devmgr

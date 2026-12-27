@@ -5,6 +5,7 @@
 #include "bharat/ui/components.h"
 #include "bharat/ui/images.h"
 #include "bharat/uapi/boot/boot_events.h"
+#include "bharat/uapi/bootstrap/service_launch.h"
 
 #define HISTORY_DEPTH 8
 #define MAX_TILE_COLUMNS 6
@@ -14,6 +15,7 @@
 /* The splash stays long enough to be read, and does not wait for ever for a boot that says nothing. */
 #define SPLASH_MIN_MS 800U
 #define SPLASH_MAX_MS 3000U
+#define MAX_HOME_ROWS 5
 #define NOT_AVAILABLE "Not available"
 
 typedef struct {
@@ -72,6 +74,11 @@ static void scroll_key_event(lv_event_t *event) {
 
 static void navigation_event(lv_event_t *event) {
     (void)bh_shell_navigate((bh_shell_screen_id_t)(uintptr_t)lv_event_get_user_data(event));
+}
+
+static void terminal_event(lv_event_t *event) {
+    (void)event;
+    bh_shell_taskbar_start_program(BH_PROGRAM_TERMINAL);
 }
 
 static void back_event(lv_event_t *event) {
@@ -142,8 +149,7 @@ static const bh_boot_event_record_t *find_failure(void) {
 }
 
 static void read_boot_events(void) {
-    bh_boot_events_get_snapshot(&boot_events);
-    if (boot_events.count > BH_BOOT_EVENT_RING_CAPACITY) boot_events.count = BH_BOOT_EVENT_RING_CAPACITY;
+    bh_shell_boot_events(&boot_events);
 }
 
 static void refresh_live(void) {
@@ -242,7 +248,8 @@ static void equalize_pairs(void) {
 }
 
 static void add_tiles(lv_obj_t *parent) {
-    /* The files and the terminal need services that do not exist yet, so they are switched off. */
+    /* Files needs a service that does not exist yet, so it is switched off. The terminal is a
+     * program with a window, so it is there where windows are. */
     static const entry_t planned[] = {
         {BH_SHELL_SCREEN_COUNT, "Files", ICON(icon_files)},
         {BH_SHELL_SCREEN_COUNT, "Terminal", ICON(icon_terminal)},
@@ -258,9 +265,12 @@ static void add_tiles(lv_obj_t *parent) {
     lv_obj_set_grid_dsc_array(grid, columns, rows);
     for (size_t i = 1; i < ENTRY_COUNT + 2U; ++i) {
         const entry_t *entry = i < ENTRY_COUNT ? &entries[i] : &planned[i - ENTRY_COUNT];
-        const bool enabled = entry->id != BH_SHELL_SCREEN_COUNT;
+        const bool is_terminal = i == ENTRY_COUNT + 1U;
+        lv_event_cb_t clicked = NULL;
+        if (entry->id != BH_SHELL_SCREEN_COUNT) clicked = navigation_event;
+        if (is_terminal && bh_shell_taskbar_height() != 0) clicked = terminal_event;
         lv_obj_t *tile = bh_ui_tile(grid, icon_of(entry), entry->name, layout.kind == BH_LAYOUT_WATCH,
-                                    enabled ? navigation_event : NULL, (void *)(uintptr_t)entry->id);
+                                    clicked, (void *)(uintptr_t)entry->id);
         const uint32_t place = (uint32_t)i - 1U;
         lv_obj_set_grid_cell(tile, LV_GRID_ALIGN_STRETCH, (int32_t)(place % count), 1, LV_GRID_ALIGN_STRETCH,
                              (int32_t)(place / count), 1);
@@ -278,17 +288,19 @@ static const char *text_or_missing(const char *text) {
     return text != NULL && text[0] != '\0' ? text : NOT_AVAILABLE;
 }
 
-static void add_devices(lv_obj_t *card) {
-    static const char *const names[] = {"Ready", "Degraded", "Unavailable"};
-    static const bh_ui_state_t states[] = {BH_UI_STATE_READY, BH_UI_STATE_DEGRADED, BH_UI_STATE_UNAVAILABLE};
+static void add_devices(lv_obj_t *card, size_t most) {
+    static const char *const names[] = {"Ready", "Degraded", "Unavailable", "Found"};
+    static const bh_ui_state_t states[] = {BH_UI_STATE_READY, BH_UI_STATE_DEGRADED, BH_UI_STATE_UNAVAILABLE,
+                                           BH_UI_STATE_NEUTRAL};
     size_t count = 0;
     const bh_shell_device_t *devices = bh_shell_devices(&count);
     if (count == 0U) {
         (void)bh_ui_paragraph(card, BH_UI_TEXT_BODY, "No device list is available.");
         return;
     }
-    for (size_t i = 0; i < count; ++i) {
-        const uint32_t state = LV_MIN((uint32_t)devices[i].state, (uint32_t)BH_SHELL_DEVICE_UNAVAILABLE);
+    for (size_t i = 0; i < LV_MIN(count, most); ++i) {
+        const uint32_t state = (uint32_t)devices[i].state <= BH_SHELL_DEVICE_FOUND ? (uint32_t)devices[i].state
+                                                                                  : BH_SHELL_DEVICE_UNAVAILABLE;
         lv_obj_t *row = bh_ui_row(card);
         lv_obj_t *words = bh_ui_column(row);
         lv_obj_set_flex_grow(words, 1);
@@ -296,6 +308,9 @@ static void add_devices(lv_obj_t *card) {
         (void)bh_ui_line(words, BH_UI_TEXT_BODY, text_or_missing(devices[i].category));
         (void)bh_ui_line(words, BH_UI_TEXT_CAPTION, text_or_missing(devices[i].driver));
         (void)bh_ui_badge(row, states[state], names[state]);
+    }
+    if (count > most) {
+        lv_label_set_text_fmt(bh_ui_label(card, BH_UI_TEXT_CAPTION, ""), "and %u more", (unsigned)(count - most));
     }
 }
 
@@ -374,9 +389,9 @@ static void fill_launcher(lv_obj_t *content) {
 
     add_pair(content, 1, 1, cards);
     (void)bh_ui_label(cards[0], BH_UI_TEXT_HEADING, "Devices");
-    add_devices(cards[0]);
+    add_devices(cards[0], MAX_HOME_ROWS);
     (void)bh_ui_label(cards[1], BH_UI_TEXT_HEADING, "Last start steps");
-    add_boot_events(cards[1], 4);
+    add_boot_events(cards[1], MAX_HOME_ROWS);
 }
 
 static void fill_system(lv_obj_t *content) {
@@ -418,7 +433,7 @@ static void fill_system(lv_obj_t *content) {
 }
 
 static void fill_devices(lv_obj_t *content) {
-    add_devices(bh_ui_card(content));
+    add_devices(bh_ui_card(content), UINT32_MAX);
 }
 
 static void fill_diagnostics(lv_obj_t *content) {
@@ -690,6 +705,10 @@ void bh_shell_set_round(bool round) {
 
 void bh_shell_reload(void) {
     show(current_screen);
+}
+
+void bh_shell_data_changed(void) {
+    if (current_screen != BH_SHELL_SCREEN_SPLASH && current_screen != BH_SHELL_SCREEN_SETTINGS) show(current_screen);
 }
 
 void bh_shell_start(void) {
