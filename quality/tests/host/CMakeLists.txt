@@ -999,6 +999,31 @@ target_include_directories(host_test_libmsg_crc PRIVATE
     ${CMAKE_SOURCE_DIR}/core/lib/msg)
 add_test(NAME host_test_libmsg_crc COMMAND host_test_libmsg_crc)
 
+add_executable(test_rbtree_invariants
+    ds/test_rbtree_invariants.c
+    ${CMAKE_SOURCE_DIR}/core/lib/rbtree/rbtree.c
+)
+target_include_directories(test_rbtree_invariants PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+)
+target_compile_options(test_rbtree_invariants PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_rbtree_invariants COMMAND test_rbtree_invariants)
+set_tests_properties(host_test_rbtree_invariants PROPERTIES LABELS "ds;algorithm;rbtree")
+
+add_executable(test_bh_mpsc_queue_stress
+    ds/test_bh_mpsc_queue_stress.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_mpsc_queue.c
+)
+target_include_directories(test_bh_mpsc_queue_stress PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_link_libraries(test_bh_mpsc_queue_stress PRIVATE pthread)
+target_compile_options(test_bh_mpsc_queue_stress PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_bh_mpsc_queue_stress COMMAND test_bh_mpsc_queue_stress)
+set_tests_properties(host_test_bh_mpsc_queue_stress PROPERTIES LABELS "ds;concurrency;mpsc")
+
 add_executable(host_test_framebuffer gfx/test_framebuffer.c ${CMAKE_SOURCE_DIR}/core/lib/gfx/framebuffer.c)
 target_include_directories(host_test_framebuffer PRIVATE ${CMAKE_SOURCE_DIR}/core/lib/gfx ../../)
 add_test(NAME host_test_framebuffer COMMAND host_test_framebuffer)
