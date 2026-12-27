@@ -5,8 +5,11 @@
 `tools/bench/run_smp_bench.py` boots the `*_smp_bench` targets and measures system calls,
 IPC, thread moves, capability operations, TLB flushes, the start and end of threads and
 programs, and what they take in memory, with one CPU and with four. The same QEMU limits as
-below apply. `quality/benchmarks/linux/linux_compare.c` measures the same on Linux. See `docs/architecture/kernel/smp-performance-baseline.md`
-for the results and what follows from them.
+below apply. `quality/benchmarks/linux/linux_compare.c` measures the same on Linux, and
+`tools/bench/run_arch_comparison.py` (with `quality/benchmarks/linux/linux_personality_bench.c`)
+compares Bharat-OS Native, Bharat-OS Linux Personality, and actual Linux across architectures.
+See `docs/architecture/kernel/smp-performance-baseline.md` and
+`docs/architecture/kernel/multi-arch-linux-comparison.md` for the results and what follows from them.
 
 # HMEM and Tensor benchmark suite
 

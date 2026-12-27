@@ -36,13 +36,19 @@ if(LINUX_CPU STREQUAL "RISCV-64")
     endif()
 endif()
 
-set(LINUX_HELLO_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/main.c ${CMAKE_CURRENT_SOURCE_DIR}/threads.c)
+if(BHARAT_LINUX_BENCHMARK)
+    set(LINUX_HELLO_SOURCES ${CMAKE_SOURCE_DIR}/quality/benchmarks/linux/linux_personality_bench.c)
+    set(LINUX_HELLO_DEPS ${LINUX_HELLO_SOURCES})
+else()
+    set(LINUX_HELLO_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/main.c ${CMAKE_CURRENT_SOURCE_DIR}/threads.c)
+    set(LINUX_HELLO_DEPS ${LINUX_HELLO_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/threads.h)
+endif()
 set(LINUX_HELLO ${CMAKE_CURRENT_BINARY_DIR}/linux_hello)
 add_custom_command(
     OUTPUT ${LINUX_HELLO}
     COMMAND ${BHARAT_LINUX_PROGRAM_CC} ${LINUX_CC_FLAGS} -pthread -O2 -Wall -Wextra -Werror -s
             ${LINUX_HELLO_SOURCES} -o ${LINUX_HELLO}
-    DEPENDS ${LINUX_HELLO_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/threads.h
+    DEPENDS ${LINUX_HELLO_DEPS}
     COMMENT "Building the Linux program linux_hello"
     VERBATIM)
 add_custom_target(linux_hello_program ALL DEPENDS ${LINUX_HELLO})

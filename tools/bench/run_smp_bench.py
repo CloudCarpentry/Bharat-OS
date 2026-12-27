@@ -24,6 +24,7 @@ TARGETS = {
     "x86_64_desktop_smp_bench": True,
     "arm64_desktop_smp_bench": True,
     "riscv64_desktop_smp_bench": True,
+    "arm32_mmu_lite_smp_bench": False,
     "arm64_rtos_mmu_lite_smp_bench": False,
     "riscv32_rtos_mpu_smp_bench": False,
 }
