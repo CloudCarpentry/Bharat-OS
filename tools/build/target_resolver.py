@@ -203,7 +203,8 @@ def resolve_yaml_target(path: Path) -> ResolvedTarget:
             serial=run_raw.get("serial", []),
             display=run_raw.get("display"),
             nographic=run_raw.get("nographic", False),
-            extra_args=run_raw.get("extra_args", [])
+            extra_args=run_raw.get("extra_args", []),
+            reboot_policy=run_raw.get("reboot_policy", "stop")
         )
         
         # Heuristic: If boot_artifact is missing but we just added a transform, pick the output of that transform

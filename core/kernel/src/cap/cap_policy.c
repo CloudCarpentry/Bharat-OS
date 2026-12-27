@@ -60,7 +60,7 @@ static const cap_rights_mask_t k_cap_valid_rights_hmem =
      CAP_RIGHT_HMEM_SHARE | CAP_RIGHT_HMEM_MIGRATE |
      CAP_RIGHT_HMEM_QUERY | CAP_RIGHT_HMEM_DESTROY | CAP_RIGHT_DELEGATE);
 
-static const cap_rights_mask_t k_cap_valid_rights_bootstrap = CAP_RIGHT_BOOTSTRAP_LAUNCH | CAP_RIGHT_BOOTSTRAP_BIND | CAP_RIGHT_DELEGATE;
+static const cap_rights_mask_t k_cap_valid_rights_bootstrap = CAP_RIGHT_BOOTSTRAP_LAUNCH | CAP_RIGHT_BOOTSTRAP_BIND | CAP_RIGHT_BOOTSTRAP_WATCHDOG | CAP_RIGHT_DELEGATE;
 
 // Internal helper: Returns valid mask for capability type, or 0 if type not transferrable
 static cap_rights_mask_t cap_valid_rights_for_type(cap_type_t type) {

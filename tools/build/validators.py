@@ -64,6 +64,10 @@ def validate_run_contract(target: ResolvedTarget) -> None:
         print(f"Validation Error: Missing 'boot_artifact' in run config for target '{target.name}'.")
         sys.exit(1)
 
+    if run.reboot_policy not in ("stop", "expect"):
+        print(f"Validation Error: 'reboot_policy' of target '{target.name}' is neither stop nor expect.")
+        sys.exit(1)
+
 
 def validate_flash_contract(target: ResolvedTarget) -> None:
     if not target.flash:

@@ -447,6 +447,7 @@ extern int boot_video_map(const boot_info_t *boot);
 #if BHARAT_BOOT_GUI
 #include "device/input_handoff.h"
 #endif
+#include "device/watchdog.h"
 
 static bool runtime_try_boot_video(const boot_info_t *boot_in) {
     if (!boot_in) return false;
@@ -648,6 +649,9 @@ void boot_common_runtime(const boot_info_t *boot) {
     KPRINT(bharat_boot_mode_name(mode));
     KPRINT("\n");
     KPRINT("  [BOOT] KERNEL_RUNTIME_READY\n");
+#if defined(BHARAT_ENABLE_WATCHDOG)
+    bh_system_watchdog_find();
+#endif
     KPRINT("  [BOOT] USERSPACE_LAUNCH_BEGIN\n");
 
     switch (mode) {

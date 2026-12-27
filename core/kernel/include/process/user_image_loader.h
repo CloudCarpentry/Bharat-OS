@@ -20,6 +20,8 @@ typedef struct {
 } bh_user_image_t;
 
 #define BH_USER_IMAGE_BOOTSTRAP_AUTHORITY (1ULL << 0)
+/* Together with the above: the program may also use the watchdog */
+#define BH_USER_IMAGE_WATCHDOG_AUTHORITY (1ULL << 1)
 
 typedef struct {
     uintptr_t entry_point;

@@ -496,6 +496,8 @@ set(KERNEL_SRCS
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/boot_video.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/display_handoff.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/device/input_handoff.c>
+    $<$<BOOL:${BHARAT_ENABLE_WATCHDOG}>:src/device/watchdog.c>
+    $<$<BOOL:${BHARAT_ENABLE_SW_WATCHDOG}>:src/device/virtual_watchdog.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/display_fallback.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/boot_gui.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/boot_display_bridge.c>

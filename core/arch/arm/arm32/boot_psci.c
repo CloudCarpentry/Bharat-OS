@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #define PSCI_CPU_ON 0x84000003U
+#define PSCI_SYSTEM_RESET 0x84000009U
 
 /* What a CPU needs before it can run C code; cpu_start.S reads it with translation
  * and caches off. */
@@ -61,6 +62,14 @@ static int32_t psci_call(uint32_t method, uint32_t function, uint32_t arg0, uint
                          : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3) :: "r12", "memory");
     }
     return (int32_t)r0;
+}
+
+void hal_cpu_reboot(void) {
+    const system_discovery_t *discovery = hal_get_system_discovery();
+    if (discovery && (discovery->psci_method == 1U || discovery->psci_method == 2U)) {
+        (void)psci_call(discovery->psci_method, PSCI_SYSTEM_RESET, 0U, 0U, 0U);
+    }
+    for (;;) hal_cpu_halt(); /* no firmware that restarts this machine */
 }
 
 /* The other CPUs must translate exactly as the boot CPU does, and memory is only

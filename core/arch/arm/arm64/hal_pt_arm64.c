@@ -670,10 +670,50 @@ static const hal_pt_caps_t arm64_pt_caps = {
 
 extern hal_tlb_ops_t arm64_hal_tlb_ops;
 
+/* The bootstrap root identity-maps 0-4 GiB. PCI configuration space can sit higher and is
+ * reached by physical address while the MMU is off, so its 1 GiB blocks are mapped as device
+ * memory. False if it is outside the single PUD table that covers PGD entry 0. */
+static bool arm64_map_pci_config_space(phys_addr_t root) {
+    pt_t *pgd = (pt_t *)physmap_phys_to_virt(root);
+    if (!pgd || (pgd->entries[0] & ARM64_PT_VALID) == 0U) {
+        return false;
+    }
+    pt_t *pud = (pt_t *)physmap_phys_to_virt(pgd->entries[0] & ARM64_PAGE_MASK);
+    const system_discovery_t *disc = hal_get_system_discovery();
+    for (uint32_t i = 0; disc && i < disc->pci_host_count; ++i) {
+        uint64_t base = disc->pci_hosts[i].ecam_base;
+        uint64_t size = disc->pci_hosts[i].ecam_size;
+        if (base == 0U || size == 0U) {
+            continue;
+        }
+        uint64_t last = base + size - 1U;
+        if (last < base || (last >> 39) != 0U) {
+            return false;
+        }
+        for (uint64_t idx = base >> 30; idx <= (last >> 30); ++idx) {
+            if ((pud->entries[idx] & ARM64_PT_VALID) == 0U) {
+                pud->entries[idx] = (idx << 30) | ARM64_PT_VALID | ARM64_PT_BLOCK | ARM64_PT_AF |
+                                    ARM64_PT_AP_RW_EL1 | ARM64_PT_PXN | ARM64_PT_UXN |
+                                    ARM64_PT_ATTR_IDX(MAIR_IDX_DEVICE) | ARM64_PT_OUTER_SHARE;
+            }
+        }
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+    return true;
+}
+
+/* Before any program: each one inherits a copy of these mappings, and the kernel uses
+ * devices while a program's tables are active. */
+static int arm64_prepare_kernel_root(phys_addr_t root_pt) {
+    (void)arm64_map_pci_config_space(root_pt);
+    return 0;
+}
+
 hal_pt_ops_t arm64_hal_pt_ops = {
     .backend_type          = TRANSLATE_BACKEND_MMU,
     .caps                  = &arm64_pt_caps,
     .create_address_space  = arm64_pt_create_address_space,
+    .prepare_kernel_root   = arm64_prepare_kernel_root,
     .destroy_address_space = arm64_pt_destroy_address_space,
     .map_page              = arm64_pt_map_page,
     .unmap_page            = arm64_pt_unmap_page,
@@ -870,35 +910,9 @@ uint64_t arm64_activate_kernel_root(void) {
         return 0U;
     }
 
-    pt_t *pgd = (pt_t *)physmap_phys_to_virt(root);
-    if (!pgd || (pgd->entries[0] & ARM64_PT_VALID) == 0U) {
+    if (!arm64_map_pci_config_space(root)) {
         return 0U;
     }
-    pt_t *pud = (pt_t *)physmap_phys_to_virt(pgd->entries[0] & ARM64_PAGE_MASK);
-
-    /* The bootstrap root identity-maps 0-4 GiB. PCI configuration space can sit
-     * higher and is reached by physical address while the MMU is off, so map
-     * its 1 GiB blocks as device memory before that stops working. */
-    const system_discovery_t *disc = hal_get_system_discovery();
-    for (uint32_t i = 0; disc && i < disc->pci_host_count; ++i) {
-        uint64_t base = disc->pci_hosts[i].ecam_base;
-        uint64_t size = disc->pci_hosts[i].ecam_size;
-        if (base == 0U || size == 0U) {
-            continue;
-        }
-        uint64_t last = base + size - 1U;
-        if (last < base || (last >> 39) != 0U) {
-            return 0U; /* outside the single PUD table that covers PGD entry 0 */
-        }
-        for (uint64_t idx = base >> 30; idx <= (last >> 30); ++idx) {
-            if ((pud->entries[idx] & ARM64_PT_VALID) == 0U) {
-                pud->entries[idx] = (idx << 30) | ARM64_PT_VALID | ARM64_PT_BLOCK | ARM64_PT_AF |
-                                    ARM64_PT_AP_RW_EL1 | ARM64_PT_PXN | ARM64_PT_UXN |
-                                    ARM64_PT_ATTR_IDX(MAIR_IDX_DEVICE) | ARM64_PT_OUTER_SHARE;
-            }
-        }
-    }
-    __asm__ volatile("dsb sy" ::: "memory");
 
     arm64_mpa_set_root(root);
     return root;

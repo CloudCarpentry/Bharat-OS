@@ -130,6 +130,7 @@ typedef enum {
     CAP_RIGHT_BIT_DEVICE_DMA           = 47,
     CAP_RIGHT_BIT_BOOTSTRAP_LAUNCH     = 48,
     CAP_RIGHT_BIT_BOOTSTRAP_BIND       = 49,
+    CAP_RIGHT_BIT_BOOTSTRAP_WATCHDOG   = 50,
 } cap_rights_t;
 
 // Standardize capability right mask macros on uint64_t
@@ -186,6 +187,8 @@ typedef enum {
 #define CAP_RIGHT_DEVICE_DMA           (UINT64_C(1) << CAP_RIGHT_BIT_DEVICE_DMA)
 #define CAP_RIGHT_BOOTSTRAP_LAUNCH     (UINT64_C(1) << CAP_RIGHT_BIT_BOOTSTRAP_LAUNCH)
 #define CAP_RIGHT_BOOTSTRAP_BIND       (UINT64_C(1) << CAP_RIGHT_BIT_BOOTSTRAP_BIND)
+/* Only the first program gets this. Who kicks the watchdog says that the system is well. */
+#define CAP_RIGHT_BOOTSTRAP_WATCHDOG   (UINT64_C(1) << CAP_RIGHT_BIT_BOOTSTRAP_WATCHDOG)
 
 #define CAP_RIGHT_ALL                  (~UINT64_C(0))
 

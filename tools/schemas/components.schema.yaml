@@ -20,7 +20,7 @@ definitions:
   hardware_classes:
     type: array
     uniqueItems: true
-    items: {enum: [serial, timer, interrupt_controller, network, block_storage, display, input, can_controller, i2c, spi, gpio]}
+    items: {enum: [serial, timer, interrupt_controller, network, block_storage, display, input, can_controller, i2c, spi, gpio, watchdog]}
   part:
     type: object
     additionalProperties: false
@@ -42,6 +42,11 @@ definitions:
         type: array
         minItems: 1
         items: {type: string}
+      in_program:
+        description: >-
+          The files belong to a program and not to the kernel, so the map of the kernel cannot
+          show whether the part is there.
+        type: boolean
       shares_files:
         description: >-
           The switch only changes code in files that every kernel has, so no file shows

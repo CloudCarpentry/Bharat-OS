@@ -4,6 +4,7 @@
 #include "ipc/mk_proto.h"
 #include "ipc_async.h"
 #include "time/ktime.h"
+#include "device/watchdog.h"
 
 /*
  * An idle CPU stops its tick. It programs its timer for the next deadline that it has to
@@ -90,6 +91,12 @@ static uint64_t sched_idle_until(sched_rq_t *rq) {
       sched_note_deadline(&next, slot->thread.ipc_deadline_ticks);
     }
   }
+#if defined(BHARAT_ENABLE_SW_WATCHDOG)
+  const uint64_t watchdog_ns = bh_virtual_watchdog_remaining_ns();
+  if (watchdog_ns != UINT64_MAX) {
+    sched_note_deadline(&next, rq->total_ticks + sched_ticks_for_ns(watchdog_ns));
+  }
+#endif
   if (sched_current_core_or_panic() == 0U) { /* it serves these for all CPUs */
     const ipc_async_request_t *request = ipc_async_timeout_peek();
     if (request && request->deadline_ticks != 0U) {

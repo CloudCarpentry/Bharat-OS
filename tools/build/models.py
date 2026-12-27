@@ -91,6 +91,7 @@ class RunConfig:
     display: Optional[str] = None
     nographic: bool = False
     extra_args: List[str] = field(default_factory=list)
+    reboot_policy: str = "stop"  # stop | expect: the guest restarts during the run
 
 
 @dataclass

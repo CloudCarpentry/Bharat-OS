@@ -144,6 +144,16 @@
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/sched"],
       "evidence": "Local scheduling runs on the boot CPU on all five canonical targets. The scheduler tick runs on every CPU of every architecture, and preempts user threads. Threads can be placed on another CPU, and exit or are terminated there safely (SMP_EXIT_MASK in the *_smp_headless targets). Kernel code is not preemptible. Kernel threads move between CPUs (SMP_MOVE_MASK); host_test_sched_migration covers refused moves, slow targets, termination during a move and load balancing with the kernel sources. A user thread computes on any CPU and returns to its home CPU for system calls. A CPU that stops answering is noticed after 5 seconds: moves that were not committed are taken back, and clean-up that needs it is repeated (host_test_sched_migration, *_smp_fault_headless). A CPU that dies is not recovered. QEMU only."
+    },
+    {
+      "id": "safety.watchdog",
+      "maturity": "PARTIAL",
+      "sources": [
+        "core/kernel/src/device/watchdog.c",
+        "core/drivers/watchdog",
+        "core/lib/supervision"
+      ],
+      "evidence": "QEMU only. A PCI watchdog device restarts a kernel that hangs with interrupts off, and the next start reports the reason (arm64_rtos_mmu_lite_watchdog_headless, riscv32_rtos_mpu_watchdog_headless). The virtual watchdog is a kernel timer for simulation and cannot do that (x86_64_rtos_mmu_lite_watchdog_headless). Supervision of programs works in the static runtime only."
     }
   ]
 }

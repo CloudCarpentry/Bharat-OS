@@ -39,6 +39,9 @@ void pci_config_write32(pci_device_t* dev, uint16_t offset, uint32_t val);
 void pci_config_write16(pci_device_t* dev, uint16_t offset, uint16_t val);
 void pci_config_write8(pci_device_t* dev, uint16_t offset, uint8_t val);
 
+// Makes the configuration space readable. Call before pci_enumerate().
+bool pci_map_config_space(void);
+
 // Enumerate buses starting from ECAM descriptors
 int pci_enumerate(void);
 

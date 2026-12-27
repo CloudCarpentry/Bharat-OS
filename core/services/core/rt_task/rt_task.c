@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #define SCRATCH_WORDS 64U
+#define REPORTS_BEFORE_SILENCE 5U
 
 /* First byte of this program's image, and so of its memory block */
 extern const char __ehdr_start[] __attribute__((visibility("hidden")));
@@ -42,6 +43,17 @@ static __attribute__((noreturn)) void stop(int32_t status) {
 static bool scratch_holds(uint32_t value) {
     for (uint32_t i = 0; i < SCRATCH_WORDS; ++i) {
         if (((volatile uint32_t *)g_scratch)[i] != value) return false;
+    }
+    return true;
+}
+
+/* Only the first program may use the watchdog. This one was given all that can be passed on. */
+static bool watchdog_is_out_of_reach(uint32_t cap) {
+    bh_watchdog_info_t info;
+    for (uint32_t opcode = BH_BOOTSTRAP_OP_ARM_WATCHDOG; opcode <= BH_BOOTSTRAP_OP_QUERY_WATCHDOG; ++opcode) {
+        bharat_sys_cap_invoke_args_t args = {
+            .cap_id = cap, .opcode = opcode, .arg0 = 600000U, .arg1 = (uintptr_t)&info};
+        if (bh_syscall(SYSCALL_CAPABILITY_INVOKE, (long)(uintptr_t)&args, 0, 0, 0, 0, 0) == 0) return false;
     }
     return true;
 }
@@ -103,7 +115,16 @@ void _start(const bharat_user_startup_t *startup) {
         }
     }
 
-    for (;;) {
+    if (g_role == BH_RT_TASK_ROLE_SILENT &&
+        (!watchdog_is_out_of_reach((uint32_t)startup->bootstrap.bootstrap_cap) ||
+         !watchdog_is_out_of_reach((uint32_t)startup->bootstrap.self_process_cap))) stop(8);
+
+    for (uint32_t reports = 0;;) {
+        if (g_role == BH_RT_TASK_ROLE_HEARTBEAT ||
+            (g_role == BH_RT_TASK_ROLE_SILENT && reports < REPORTS_BEFORE_SILENCE)) {
+            report(BH_BOOTSTRAP_EVENT_READY, 0);
+            ++reports;
+        }
         (void)bh_syscall(SYSCALL_SCHED_SLEEP, 10, 0, 0, 0, 0, 0);
         if (!scratch_holds(pattern)) stop(6);
     }

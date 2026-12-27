@@ -111,6 +111,13 @@ def test_validate_run_contract():
     target = create_mock_target(kind="qemu_target", run_config=run_config)
     validate_run_contract(target)
 
+    # A target says whether the guest may restart
+    run_config.reboot_policy = "expect"
+    validate_run_contract(target)
+    run_config.reboot_policy = "sometimes"
+    with pytest.raises(SystemExit):
+        validate_run_contract(target)
+
     # Renode needs a machine too
     run_config = RunConfig(backend="renode", machine=None, boot_artifact="test.bin")
     target = create_mock_target(kind="renode_target", run_config=run_config)

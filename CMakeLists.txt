@@ -214,6 +214,18 @@ option(BHARAT_ENABLE_NUMA "Enable NUMA support" OFF)
 option(BHARAT_ENABLE_ALLOC_CLASSES "Enable memory allocation classes" ON)
 option(BHARAT_ENABLE_MEMORY_STATS "Enable memory statistics" ON)
 option(BHARAT_SMP_FAULT_TEST "Stop one CPU on purpose after boot (test images only)" OFF)
+option(BHARAT_ENABLE_WATCHDOG "Let the first program arm a watchdog that restarts the machine" OFF)
+option(BHARAT_ENABLE_HW_WATCHDOG "Drivers for watchdog devices" OFF)
+option(BHARAT_ENABLE_SW_WATCHDOG "Virtual watchdog from a kernel timer, for machines without a device" OFF)
+option(BHARAT_ENABLE_SERVICE_SUPERVISION "rt-supervisor watches, restarts and gives up programs" OFF)
+option(BHARAT_WATCHDOG_STALL_TEST "Hang on purpose after the watchdog is armed (test images only)" OFF)
+if(BHARAT_ENABLE_WATCHDOG AND NOT BHARAT_ENABLE_HW_WATCHDOG AND NOT BHARAT_ENABLE_SW_WATCHDOG)
+    message(FATAL_ERROR "BHARAT_ENABLE_WATCHDOG needs BHARAT_ENABLE_HW_WATCHDOG or BHARAT_ENABLE_SW_WATCHDOG")
+endif()
+if(NOT BHARAT_ENABLE_WATCHDOG AND
+   (BHARAT_ENABLE_HW_WATCHDOG OR BHARAT_ENABLE_SW_WATCHDOG OR BHARAT_WATCHDOG_STALL_TEST))
+    message(FATAL_ERROR "A watchdog switch is on, but BHARAT_ENABLE_WATCHDOG is off")
+endif()
 option(BHARAT_SMP_BENCHMARK "Measure operations between CPUs after boot (benchmark images only)" OFF)
 
 # Kernel heap backend is an explicit memory capability.  AUTO is only a

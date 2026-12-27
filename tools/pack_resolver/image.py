@@ -126,7 +126,8 @@ def part_sizes(parts: dict, objects: dict, finder: SourceFinder, sizes: dict) ->
     text, the first page tables, padding). All entries together are the size of the kernel.
     """
     owners = sorted(((own, name) for name, part in parts.items()
-                     if part["included"] and not part["shares_files"] for own in part["sources"]),
+                     if part["included"] and not part["shares_files"] and not part["in_program"]
+                     for own in part["sources"]),
                     key=lambda owner: (-len(owner[0]), owner))
     used = {name: [0, 0] for _, name in owners}
     used.update(core_kernel=[0, 0], linker=[sizes["kernel_file_bytes"], sizes["kernel_ram_bytes"]])
@@ -151,9 +152,9 @@ def compare_parts(parts: dict, sources: set) -> tuple:
         found = sorted(source for source in sources for own in part["sources"]
                        if _belongs_to(source, own))
         if part["included"]:
-            if not found:
+            if not found and not part["in_program"]:
                 problems.append(f"{name}: belongs to the image, but none of its files is in the kernel")
-        elif part["shares_files"]:
+        elif part["shares_files"] or part["in_program"]:
             switch_only.append(name)
         elif found:
             problems.append(f"{name}: must not be in the image, but the kernel has {found[0]}")

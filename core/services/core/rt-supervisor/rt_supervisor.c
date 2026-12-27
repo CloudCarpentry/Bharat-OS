@@ -7,6 +7,11 @@
 #include <ipc_user.h>
 #include <libc_check.h>
 #include <thread_check.h>
+#include "rt_programs.h"
+#include "rt_watchdog.h"
+#if BH_RT_HAS_SUPERVISION
+#include "rt_services.h"
+#endif
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -25,12 +30,6 @@
 /* On an MPU build, more than the RAM for programs could hold if any memory stayed behind */
 #define MEMORY_ROUNDS 20U
 
-typedef struct {
-    uint32_t process_cap;
-    uint32_t event_cap;
-    uint32_t send_cap;
-} rt_program_t;
-
 static uint32_t g_bootstrap_cap;
 
 static size_t rt_strlen(const char *s) {
@@ -39,9 +38,32 @@ static size_t rt_strlen(const char *s) {
     return len;
 }
 
-static void rt_log(const char *msg) {
+void rt_log(const char *msg) {
     bharat_syscall(SYSCALL_WRITE, 1, (uintptr_t)msg, rt_strlen(msg), 0, 0, 0);
 }
+
+void rt_log_number(char *text, uint32_t number) {
+    static const char zeros[] = "0000";
+    for (char *at = text; *at != 0; ++at) {
+        uint32_t found = 0;
+        while (found < 4U && at[found] == zeros[found]) ++found;
+        if (found < 4U) continue;
+        for (uint32_t i = 4U, rest = number > 9999U ? 9999U : number; i > 0U; --i, rest /= 10U)
+            at[i - 1U] = (char)('0' + rest % 10U);
+        break;
+    }
+    rt_log(text);
+}
+
+uint64_t rt_now_ns(void) {
+    uint64_t now = 0;
+    (void)bh_syscall(SYSCALL_TIME_GET, 1, (long)(uintptr_t)&now, 0, 0, 0, 0);
+    return now;
+}
+
+uint32_t rt_ns_to_ms(uint64_t ns) { return ns > UINT32_MAX ? 4294U : (uint32_t)ns / 1000000U; }
+
+void rt_sleep(uint32_t ticks) { (void)bh_syscall(SYSCALL_SCHED_SLEEP, (long)ticks, 0, 0, 0, 0, 0); }
 
 static __attribute__((noreturn)) void rt_fail(const char *msg, long status) {
     rt_log(msg);
@@ -59,13 +81,17 @@ static long rt_invoke(uint32_t cap, uint32_t opcode, const void *arg0, void *arg
     return bh_syscall(SYSCALL_CAPABILITY_INVOKE, (long)(uintptr_t)&args, 0, 0, 0, 0, 0);
 }
 
-/* on_cpu is BH_BOOTSTRAP_ON_CPU(), or 0 for the supervisor's own CPU. */
-static bool rt_launch(uint32_t role, uint32_t on_cpu, rt_program_t *out) {
+long rt_bootstrap(uint32_t opcode, uintptr_t arg0, void *arg1) {
+    return rt_invoke(g_bootstrap_cap, opcode, (const void *)arg0, arg1);
+}
+
+bool rt_launch(uint32_t role, uint32_t on_cpu, rt_program_t *out) {
     const char *module = role == BH_RT_TASK_ROLE_LIBC ? BH_RT_LIBC_MODULE : BH_RT_TASK_MODULE;
     bh_bootstrap_launch_request_t request = {
         .version = BH_BOOTSTRAP_SERVICE_ABI,
         .service_id = role,
-        .delegate_launch = role == BH_RT_TASK_ROLE_GREEDY, /* it starts programs itself */
+        .delegate_launch = role == BH_RT_TASK_ROLE_GREEDY || /* it starts programs itself */
+                           role == BH_RT_TASK_ROLE_SILENT,   /* it tries what that allows */
     };
     bh_bootstrap_launch_result_t result = {0};
     for (size_t i = 0; module[i] != 0; ++i) request.module_name[i] = module[i];
@@ -76,8 +102,7 @@ static bool rt_launch(uint32_t role, uint32_t on_cpu, rt_program_t *out) {
     return true;
 }
 
-/* False when the program does not report in time. */
-static bool rt_report(const rt_program_t *program, uint64_t ticks, uint32_t *out_type) {
+bool rt_report(const rt_program_t *program, uint64_t ticks, uint32_t *out_type) {
     bh_bootstrap_service_event_t event = {0};
     uint32_t len = 0;
     if (ipc_endpoint_receive(program->event_cap, &event, sizeof(event), &len, ticks, NULL) != 0 ||
@@ -93,8 +118,12 @@ static bool rt_start(uint32_t role, uint32_t expected, rt_program_t *out) {
     return rt_launch(role, 0U, out) && rt_report(out, REPORT_TICKS, &type) && type == expected;
 }
 
-/* Ends the program and gives back its memory and the supervisor's handles to it. */
-static bool rt_end(const rt_program_t *program) {
+bool rt_is_running(const rt_program_t *program) {
+    bh_process_image_result_t info;
+    return rt_invoke(program->process_cap, BH_PROCESS_OP_QUERY, NULL, &info) == 0;
+}
+
+bool rt_end(const rt_program_t *program) {
     /* Closed first: what a program on another CPU shared ends with the program */
     if (ipc_endpoint_close(program->send_cap) != 0 ||
         rt_invoke(program->process_cap, BH_PROCESS_OP_TERMINATE, NULL, NULL) != 0) return false;
@@ -111,10 +140,9 @@ static bool rt_end(const rt_program_t *program) {
 static bool rt_intruder_is_stopped(void) {
     rt_program_t intruder;
     uint32_t type = 0;
-    bh_process_image_result_t info;
     if (!rt_start(BH_RT_TASK_ROLE_INTRUDER, BH_BOOTSTRAP_EVENT_BOUND, &intruder)) return false;
     for (uint32_t i = 0; i < END_POLLS; ++i) {
-        if (rt_invoke(intruder.process_cap, BH_PROCESS_OP_QUERY, NULL, &info) != 0) {
+        if (!rt_is_running(&intruder)) {
             return !rt_report(&intruder, 0, &type) && rt_end(&intruder);
         }
         bharat_syscall(SYSCALL_SCHED_SLEEP, 1, 0, 0, 0, 0, 0);
@@ -269,6 +297,15 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     }
     rt_log("RT_PROGRAMS: LIBC\n");
 #endif
+#if BH_RT_HAS_WATCHDOG
+    if (!rt_watchdog_arm()) rt_fail("RT_SUPERVISOR_ERROR: no working watchdog\n", 15);
+#endif
+#if BH_RT_HAS_SUPERVISION
+    if (!rt_check_supervision()) {
+        rt_fail("RT_SUPERVISOR_ERROR: failed programs were not handled as they should\n", 16);
+    }
+    rt_log("RT_SUPERVISION: WORKS\n");
+#endif
 }
 
 void _start(const bharat_user_startup_t *startup) {
@@ -300,7 +337,16 @@ void _start(const bharat_user_startup_t *startup) {
 
     /* Sleep, do not yield: this thread outranks the kernel's per-core threads,
      * so a yield loop would keep them off the boot CPU for ever. */
-    while (1) {
-        bharat_syscall(SYSCALL_SCHED_SLEEP, 1000, 0, 0, 0, 0, 0);
+#if BH_RT_HAS_WATCHDOG
+    for (bool held = false;;) {
+        rt_watchdog_kick();
+        if (!held && rt_watchdog_has_held()) {
+            held = true;
+            rt_log("RT_WATCHDOG: KICKED_IN_TIME\n");
+        }
+        rt_sleep(RT_WATCHDOG_TIMEOUT_MS / 4U);
     }
+#else
+    while (1) rt_sleep(1000U);
+#endif
 }

@@ -85,7 +85,7 @@ def test_the_monitor_has_what_its_file_says(pack, registry):
     assert answer["resource_budgets"]["least_use"] == {"processes": 2, "threads": 2, "ipc_endpoints": 2}
     assert answer["included_components"]["memory_protection"]["shown_by"] == [
         "arm64_rtos_mmu_lite_headless", "arm64_rtos_mmu_lite_smp_fault_headless",
-        "arm64_rtos_mmu_lite_smp_headless"]
+        "arm64_rtos_mmu_lite_smp_headless", "arm64_rtos_mmu_lite_watchdog_headless"]
 
 
 # Wrong packs
@@ -304,8 +304,16 @@ def test_the_name_must_match_the_file(pack, registry):
 
 
 def test_a_part_that_nobody_has_written(pack, registry):
+    pack["kernel_facilities"]["required"].append("trusted_boot")
+    assert blockers(pack, registry) == ["trusted_boot: is not written yet (required by the pack)"]
+
+
+def test_a_watchdog_comes_with_its_device(pack, registry):
     pack["kernel_facilities"]["required"].append("watchdog")
-    assert blockers(pack, registry) == ["watchdog: is not written yet (required by the pack)"]
+    answer = resolved(pack, registry)
+    assert answer["included_components"]["watchdog"]["shown_by"] == ["arm64_rtos_mmu_lite_watchdog_headless"]
+    assert "watchdog_6300esb" in answer["included_components"]
+    assert "virtual_watchdog" not in answer["included_components"]
 
 
 def test_a_part_that_no_boot_test_shows(pack, registry):

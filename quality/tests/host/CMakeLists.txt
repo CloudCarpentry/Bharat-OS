@@ -435,6 +435,21 @@ set_property(SOURCE ${CMAKE_SOURCE_DIR}/core/kernel/src/device/input_handoff.c A
                         pci_get_device_list=bh_test_pci_get_device_list)
 add_test(NAME host_test_input_handoff COMMAND host_test_input_handoff)
 
+add_executable(host_test_watchdog test_watchdog.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/device/watchdog.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/device/virtual_watchdog.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/watchdog/i6300esb.c)
+target_compile_definitions(host_test_watchdog PRIVATE BHARAT_HOST_TEST=1
+    BHARAT_ENABLE_HW_WATCHDOG=1 BHARAT_ENABLE_SW_WATCHDOG=1)
+add_test(NAME host_test_watchdog COMMAND host_test_watchdog)
+
+add_executable(host_test_service_supervision test_service_supervision.c
+    ${CMAKE_SOURCE_DIR}/core/lib/supervision/heartbeat.c
+    ${CMAKE_SOURCE_DIR}/core/lib/supervision/service_supervision.c
+    ${CMAKE_SOURCE_DIR}/core/personalities/domain/automotive/auto_watchdog.c)
+add_test(NAME host_test_service_supervision COMMAND host_test_service_supervision)
+
 foreach(sm_test lifecycle harden)
     add_executable(host_test_servicemgr_${sm_test}
         "${CMAKE_SOURCE_DIR}/core/services/servicemgr/tests/test_servicemgr_${sm_test}.c"
