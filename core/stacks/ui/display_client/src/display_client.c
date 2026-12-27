@@ -296,3 +296,71 @@ bh_display_result_t bh_client_window_set_text_input(const bh_client_window_t *wi
   return result == BH_DISPLAY_RESULT_OK ? (bh_display_result_t)response.result
                                         : result;
 }
+
+uint32_t bh_client_list_windows(const bh_client_window_t *desktop,
+                                bh_client_other_window_t *out) {
+  uint32_t count = 0;
+
+  for (uint32_t place = 0; place < BH_WINDOW_PLACES; ++place) {
+    const bharat_display_broker_v2_QueryWindowReq_t request = {
+        .window_handle = desktop->handle, .place = place};
+    bharat_display_broker_v2_QueryWindowResp_t response = {0};
+    if (bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_QUERY_WINDOW, &request,
+                               sizeof(request), &response, sizeof(response),
+                               NULL) != BH_DISPLAY_RESULT_OK ||
+        response.result != BH_DISPLAY_RESULT_OK) {
+      continue;
+    }
+    out[count].handle = response.target;
+    out[count].state = response.state;
+    memcpy(out[count].title, response.title, sizeof(response.title));
+    out[count++].title[sizeof(response.title) - 1U] = '\0';
+  }
+  return count;
+}
+
+bh_display_result_t bh_client_control_window(const bh_client_window_t *desktop,
+                                             uint64_t handle, uint32_t action) {
+  const bharat_display_broker_v2_ControlWindowReq_t request = {
+      .window_handle = desktop->handle, .target = handle, .action = action};
+  bharat_display_broker_v2_ControlWindowResp_t response = {0};
+  const bh_display_result_t result = bh_display_client_call(
+      BH_DISPLAY_BROKER_V2_OP_CONTROL_WINDOW, &request, sizeof(request),
+      &response, sizeof(response), NULL);
+
+  return result == BH_DISPLAY_RESULT_OK ? (bh_display_result_t)response.result
+                                        : result;
+}
+
+bh_display_result_t bh_client_set_desktop_front(const bh_client_window_t *desktop,
+                                                uint32_t panel_height,
+                                                const bh_client_region_t *menu) {
+  bharat_display_broker_v2_SetDesktopFrontReq_t request = {
+      .window_handle = desktop->handle, .panel_height = panel_height};
+  bharat_display_broker_v2_SetDesktopFrontResp_t response = {0};
+  bh_display_result_t result;
+
+  if (menu != NULL) {
+    request.menu_x = menu->x;
+    request.menu_y = menu->y;
+    request.menu_width = menu->width;
+    request.menu_height = menu->height;
+  }
+  result = bh_display_client_call(BH_DISPLAY_BROKER_V2_OP_SET_DESKTOP_FRONT,
+                                  &request, sizeof(request), &response,
+                                  sizeof(response), NULL);
+  return result == BH_DISPLAY_RESULT_OK ? (bh_display_result_t)response.result
+                                        : result;
+}
+
+bh_display_result_t bh_client_set_theme(const bh_client_window_t *desktop, uint32_t theme) {
+  const bharat_display_broker_v2_SetThemeReq_t request = {
+      .window_handle = desktop->handle, .theme = theme};
+  bharat_display_broker_v2_SetThemeResp_t response = {0};
+  const bh_display_result_t result = bh_display_client_call(
+      BH_DISPLAY_BROKER_V2_OP_SET_THEME, &request, sizeof(request), &response,
+      sizeof(response), NULL);
+
+  return result == BH_DISPLAY_RESULT_OK ? (bh_display_result_t)response.result
+                                        : result;
+}

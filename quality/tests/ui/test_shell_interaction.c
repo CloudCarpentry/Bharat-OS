@@ -4,6 +4,7 @@
 #include "bharat/ui/components.h"
 #include "bharat_shell.h"
 #include "lvgl.h"
+#include "simulated_windows.h"
 #include "simulator.h"
 
 #include <assert.h>
@@ -104,7 +105,7 @@ static void test_pointer(void) {
     tap_label("Settings");
     assert(bh_shell_current_screen() == BH_SHELL_SCREEN_SETTINGS);
     tap_label("Light");
-    assert(bh_theme_selected() == BH_THEME_LIGHT);
+    assert(bh_theme_selected() == BH_THEME_LIGHT && bh_sim_front.theme == BH_THEME_LIGHT);
     assert(bh_shell_current_screen() == BH_SHELL_SCREEN_SETTINGS);
 
     /* Planned programs do nothing. */
@@ -216,6 +217,149 @@ static void test_tiny(void) {
     assert(ink > 200U && ink < width * height / 2U);
 }
 
+static lv_obj_t *button_of(const char *text) {
+    lv_obj_t *label = find_label(lv_screen_active(), text);
+    return label != NULL ? lv_obj_get_parent(label) : NULL;
+}
+
+/* The first window that has this title in the list of the simulator */
+static bh_shell_window_t window_of(const char *title) {
+    bh_shell_window_t list[BH_SHELL_MAX_WINDOWS];
+    for (size_t i = 0, count = bh_sim_windows(list); i < count; ++i) {
+        if (strcmp(list[i].title, title) == 0) return list[i];
+    }
+    return (bh_shell_window_t){0};
+}
+
+static bool menu_is_open(void) {
+    return bh_sim_front.menu.width != 0U;
+}
+
+static void test_taskbar(void) {
+    bh_shell_window_t list[BH_SHELL_MAX_WINDOWS];
+    open_device("qemu", BH_SIM_NORMAL);
+    bh_sim_run(100);
+    assert(bh_sim_front.panel_height == 0U); /* not during the start */
+    bh_shell_toggle_menu();
+    bh_shell_windows_changed();
+    assert(!menu_is_open());
+    assert(bh_sim_show("home"));
+    assert(bh_sim_front.panel_height > 0U && bh_sim_front.panel_height <= 768U / 4U && !menu_is_open());
+
+    tap_label("Programs");
+    assert(menu_is_open() && on_screen("Notes") && on_screen("Pictures"));
+    /* The whole menu is in the area that the broker shows above the windows */
+    lv_area_t area;
+    lv_obj_get_coords(lv_obj_get_parent(button_of("Notes")), &area);
+    assert((uint32_t)area.x1 == bh_sim_front.menu.x && (uint32_t)area.y1 == bh_sim_front.menu.y &&
+           (uint32_t)lv_area_get_width(&area) == bh_sim_front.menu.width &&
+           bh_sim_front.menu.y + bh_sim_front.menu.height <= 768U - bh_sim_front.panel_height);
+    bh_sim_tap(900, 300); /* beside it */
+    assert(!menu_is_open() && !on_screen("Notes") && bh_sim_windows(list) == 0U);
+
+    tap_label("Programs");
+    tap_label("Notes");
+    assert(!menu_is_open() && on_screen("Starting Notes") && bh_sim_windows(list) == 0U);
+    bh_sim_run(BH_SIM_START_MS + 300U);
+    assert(on_screen("Notes") && !on_screen("Starting Notes") && window_of("Notes").focused);
+    assert(lv_obj_has_state(button_of("Notes"), LV_STATE_CHECKED));
+
+    /* The button of the window: minimize it, show it, bring it to the front */
+    tap_label("Notes");
+    assert(window_of("Notes").minimized && !lv_obj_has_state(button_of("Notes"), LV_STATE_CHECKED));
+    tap_label("Notes");
+    assert(window_of("Notes").focused && !window_of("Notes").minimized);
+    bh_sim_window_focus(NULL);
+    tap_label("Notes");
+    assert(window_of("Notes").focused);
+    /* One copy of each program */
+    bh_sim_window_focus(NULL);
+    bh_shell_toggle_menu();
+    bh_sim_run(50);
+    bh_sim_type(LV_KEY_ENTER);
+    bh_sim_run(1000);
+    assert(bh_sim_windows(list) == 1U && list[0].focused);
+
+    /* Another screen of the shell keeps the bar. A window that closes loses its button. */
+    assert(bh_shell_navigate(BH_SHELL_SCREEN_SYSTEM) == 0 && on_screen("Notes"));
+    bh_sim_window_close("Notes");
+    assert(!on_screen("Notes"));
+}
+
+static void test_menu_keys(void) {
+    open_device("qemu", BH_SIM_NORMAL);
+    assert(bh_sim_show("home"));
+    bh_shell_toggle_menu();
+    bh_sim_run(50);
+    bh_sim_type(LV_KEY_UP); /* from the first one to the last */
+    bh_sim_type(LV_KEY_NEXT);
+    bh_sim_type(LV_KEY_ENTER);
+    assert(!menu_is_open());
+    bh_sim_run(BH_SIM_START_MS + 300U);
+    assert(window_of("Pictures").focused);
+
+    /* The window gets the keys back when the user changes his mind */
+    for (int by_key = 0; by_key < 2; ++by_key) {
+        bh_shell_toggle_menu();
+        bh_sim_run(50);
+        assert(menu_is_open() && !window_of("Pictures").focused);
+        if (by_key != 0) bh_sim_type(LV_KEY_ESC);
+        if (by_key == 0) bh_shell_toggle_menu();
+        bh_sim_run(50);
+        assert(!menu_is_open() && window_of("Pictures").focused);
+    }
+    /* A click into a window closes the menu */
+    bh_shell_toggle_menu();
+    bh_sim_run(50);
+    bh_sim_window_focus("Pictures");
+    assert(!menu_is_open() && window_of("Pictures").focused);
+    /* And a new screen does */
+    bh_shell_toggle_menu();
+    bh_shell_reload();
+    bh_sim_run(50);
+    assert(!menu_is_open() && !on_screen("Uptime"));
+    bh_sim_type(LV_KEY_NEXT); /* Tab works again */
+    assert(lv_group_get_focused(bh_shell_navigation_group()) != NULL);
+}
+
+static void test_start_problems(void) {
+    bh_shell_window_t list[BH_SHELL_MAX_WINDOWS];
+    open_device("qemu", BH_SIM_NORMAL);
+    assert(bh_sim_show("home"));
+    /* init still has other work: it gets both requests later */
+    bh_sim_front.init_is_busy = true;
+    tap_label("Programs");
+    tap_label("Notes");
+    tap_label("Programs");
+    tap_label("Uptime");
+    bh_sim_run(10000);
+    assert(on_screen("Starting Notes") && on_screen("Starting Uptime"));
+    bh_sim_front.init_is_busy = false;
+    bh_sim_run(BH_SIM_START_MS + 500U);
+    assert(bh_sim_windows(list) == 2U && !on_screen("Starting Notes") && !on_screen("Starting Uptime"));
+    /* A program that never comes */
+    bh_sim_front.starts_fail = true;
+    tap_label("Programs");
+    tap_label("Pictures");
+    bh_sim_run(31000);
+    assert(on_screen("Pictures did not start") && !on_screen("Starting Pictures"));
+    bh_sim_run(6000);
+    assert(!on_screen("Pictures did not start"));
+}
+
+/* A phone, a panel and a watch have one screen, and nothing of all this */
+static void test_devices_without_windows(void) {
+    static const char *const devices[] = {"mobile", "industrial", "automotive", "wearable"};
+    for (size_t i = 0; i < sizeof(devices) / sizeof(devices[0]); ++i) {
+        open_device(devices[i], BH_SIM_NORMAL);
+        assert(bh_sim_show("home"));
+        bh_shell_toggle_menu();
+        bh_shell_windows_changed();
+        bh_sim_run(100);
+        assert(!on_screen("Programs") && !on_screen("Notes") && bh_sim_front.panel_height == 0U);
+    }
+}
+
 int main(void) {
     test_start();
     test_honest_data();
@@ -224,6 +368,10 @@ int main(void) {
     test_keys("qemu");
     test_keys("automotive");
     test_keys("wearable");
+    test_taskbar();
+    test_menu_keys();
+    test_start_problems();
+    test_devices_without_windows();
     test_all_screens();
     test_full_log();
     test_idle();

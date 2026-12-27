@@ -29,6 +29,8 @@ target_link_libraries(gui_showcase PRIVATE
 
 target_compile_definitions(gui_showcase PRIVATE
     LV_CONF_INCLUDE_SIMPLE=1
+    # Set by tools/build/service_graph.py. Only then the image has the programs for the menu.
+    $<$<STREQUAL:${BHARAT_GUI_LEVEL},windows>:BHARAT_GUI_WINDOWS>
     "LV_CONF_PATH=\"${CMAKE_SOURCE_DIR}/core/stacks/ui/adapters/lvgl/config/lv_conf_bharat.h\""
 )
 

@@ -1,12 +1,21 @@
 /* SPDX-License-Identifier: MIT */
 #include "bharat_lvgl.h"
 
+#include "bharat/ui/theme.h"
 #include <bharat/uapi/display/bharat_display_broker_v2_types.h>
+
+_Static_assert(BH_WINDOW_THEME_COUNT == BH_THEME_COUNT &&
+                   (int)BH_WINDOW_THEME_LIGHT == BH_THEME_LIGHT &&
+                   (int)BH_WINDOW_THEME_HIGH_CONTRAST == BH_THEME_HIGH_CONTRAST &&
+                   (int)BH_WINDOW_THEME_MONOCHROME == BH_THEME_MONOCHROME,
+               "the broker and the programs mean the same themes");
 
 static bh_client_window_t g_window;
 static lv_indev_t *g_keyboard;
 static bool g_close_asked;
 static bool g_wants_text; /* what the broker was told */
+static bharat_lvgl_window_events_t g_events;
+static bool g_windows_changed, g_menu_asked, g_theme_changed;
 
 const bh_client_window_t *bharat_lvgl_window_open(const char *title, uint32_t width,
                                                   uint32_t height) {
@@ -49,6 +58,50 @@ void bharat_lvgl_window_run(void) {
   (void)bh_client_window_close(&g_window);
 }
 
+void bharat_lvgl_window_set_events(const bharat_lvgl_window_events_t *events) {
+  g_events = *events;
+}
+
+/* Later, because LVGL is just reading its input devices when an event comes */
+static void tell_program(void *unused) {
+  const bool theme = g_theme_changed, windows = g_windows_changed, menu = g_menu_asked;
+
+  (void)unused;
+  g_theme_changed = g_windows_changed = g_menu_asked = false;
+  if (theme && g_events.theme != NULL) {
+    g_events.theme();
+  }
+  if (windows && g_events.windows != NULL) {
+    g_events.windows();
+  }
+  if (menu && g_events.menu != NULL) {
+    g_events.menu();
+  }
+}
+
+static void take_window_event(const bh_input_service_event_t *event) {
+  const bool told = g_theme_changed || g_windows_changed || g_menu_asked;
+
+  switch (event->code) {
+  case BH_WINDOW_EVENT_CLOSE:
+    g_close_asked = true;
+    return;
+  case BH_WINDOW_EVENT_THEME:
+    if (bh_theme_selected() == (bh_theme_id_t)event->value ||
+        bh_theme_select((bh_theme_id_t)event->value) != 0) {
+      return;
+    }
+    g_theme_changed = true;
+    break;
+  case BH_WINDOW_EVENT_LIST_CHANGED: g_windows_changed = true; break;
+  case BH_WINDOW_EVENT_MENU: g_menu_asked = true; break;
+  default: return;
+  }
+  if (!told) {
+    (void)lv_async_call(tell_program, NULL);
+  }
+}
+
 int bh_input_client_drain(bh_input_service_event_t *out_events, int max_events) {
   uint32_t count = 0;
   int kept = 0;
@@ -67,8 +120,8 @@ int bh_input_client_drain(bh_input_service_event_t *out_events, int max_events) 
   for (uint32_t i = 0; i < count; ++i) {
     if (out_events[i].type != BH_WINDOW_EVENT) {
       out_events[kept++] = out_events[i];
-    } else if (out_events[i].code == BH_WINDOW_EVENT_CLOSE) {
-      g_close_asked = true;
+    } else {
+      take_window_event(&out_events[i]);
     }
   }
   return kept;

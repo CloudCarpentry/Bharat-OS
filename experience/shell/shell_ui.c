@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "bharat_shell.h"
 #include "shell_layout.h"
+#include "shell_taskbar.h"
 #include "bharat/ui/components.h"
 #include "bharat/ui/images.h"
 #include "bharat/uapi/boot/boot_events.h"
@@ -79,8 +80,10 @@ static void back_event(lv_event_t *event) {
 }
 
 static void theme_event(lv_event_t *event) {
-    (void)bh_theme_select((bh_theme_id_t)(uintptr_t)lv_event_get_user_data(event));
+    const uint32_t theme = (uint32_t)(uintptr_t)lv_event_get_user_data(event);
+    (void)bh_theme_select((bh_theme_id_t)theme);
     bh_shell_reload();
+    bh_shell_taskbar_theme_changed(theme);
 }
 
 /* ---- pictures that depend on the theme ---- */
@@ -621,6 +624,7 @@ static void show(bh_shell_screen_id_t target) {
     if (lv_screen_active() == NULL) return;
     lv_memzero(&live, sizeof(live));
     pair_count = 0;
+    bh_shell_taskbar_remove();
     if (root != NULL) lv_obj_delete(root);
 
     current_screen = target;
@@ -638,12 +642,14 @@ static void show(bh_shell_screen_id_t target) {
         refresh_splash();
     } else {
         read_boot_events();
+        lv_obj_set_height(root, lv_display_get_vertical_resolution(NULL) - bh_shell_taskbar_height());
         lv_obj_t *content = create_framed(fill[target]);
         refresh_live();
         lv_obj_update_layout(root);
         equalize_pairs();
         /* The first control has the focus, and that may have scrolled to it. */
         lv_obj_scroll_to_y(content, 0, LV_ANIM_OFF);
+        bh_shell_taskbar_create(add_small_logo);
     }
     if (live_timer != NULL) {
         lv_timer_set_period(live_timer, current_screen == BH_SHELL_SCREEN_SPLASH ? SPLASH_PERIOD_MS : LIVE_PERIOD_MS);

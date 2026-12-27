@@ -1,11 +1,14 @@
 import time
 import unittest
 from dataclasses import replace
-from itertools import permutations
 from unittest import mock
 
 from tools.test.gui_windows import (
+    DARK_THEME,
+    LIGHT_THEME,
+    MENU,
     PLACES,
+    SETTINGS,
     TITLE_HEIGHT,
     Desktop,
     Window,
@@ -21,28 +24,26 @@ SIZE = (1024, 768)
 SIDES = {"Notes": (460, 300), "Uptime": (320, 210), "Pictures": (300, 300)}
 STEPS = ((358, 128), (486, 256), (614, 384))
 KEYBOARD_TOP = 510
-
-
-def log_of(order: tuple[str, ...]) -> str:
-    """What the display broker logs when the windows open in this order."""
-    lines = ""
-    for name, (x, y) in zip(order, STEPS):
-        width, height = SIDES[name]
-        x = min(x, SIZE[0] - width - 1)
-        lines += f"DISPLAY_BROKER: WINDOW_SHOWN x={x} y={y} width={width} height={height} title={name}\n"
-    return lines
+PANEL = 56
+PROGRAMS_MENU = (0, 554, 240, 158)
+CLOSED = (0, 0, 0, 0)
 
 
 class Guest:
-    """A desktop with three windows, drawn as plain colours. It is the mouse and the fingers
-    too. broken names the part that does not work."""
+    """A desktop that is drawn as plain colours. It is the mouse and the fingers too.
+    broken names the part that does not work."""
 
-    def __init__(self, broken: str = "", order: tuple[str, ...] = tuple(SIDES),
-                 upper: tuple[str, ...] | None = None):
+    def __init__(self, broken: str = ""):
         self.broken = broken
-        self.log = log_of(order)
-        self.windows = find_windows(self.log)
-        self.order = list(upper or order)
+        self.log = ""
+        self.windows: dict[str, Window] = {}
+        self.order: list[str] = []  # the last one is above the others
+        self.minimized: set[str] = set()
+        self.opened = 0
+        self.programs = False
+        self.chosen = 0
+        self.light = False
+        self.set_programs(False)
         self.typed = 0
         self.zoom = 0
         self.menu: tuple[int, int] | None = None
@@ -59,11 +60,13 @@ class Guest:
                 pixels[start:start + 3 * width] = bytes(color) * width
 
         for name in self.order:
+            if name in self.minimized:
+                continue
             window = self.windows[name]
             focus = 200 if name == self.order[-1] else 100
             fill(window.x, window.y - TITLE_HEIGHT, window.width, TITLE_HEIGHT,
                  (focus, len(name), 0))
-            fill(window.x, window.y, window.width, window.height, (9, 9, len(name)))
+            fill(window.x, window.y, window.width, window.height, (90 if self.light else 9, 9, len(name)))
             number = {"Notes": self.typed, "Pictures": self.zoom}.get(name, 0)
             fill(window.x + 12, window.y + window.height - 28, 8, 8, (number, 0, 0))
         if self.menu is not None:
@@ -74,6 +77,8 @@ class Guest:
 
     def window_at(self, x: int, y: int) -> Window | None:
         for name in reversed(self.order):
+            if name in self.minimized:
+                continue
             window = self.windows[name]
             if (0 <= x - window.x < window.width
                     and -TITLE_HEIGHT <= y - window.y < window.height):
@@ -83,6 +88,38 @@ class Guest:
     def raise_window(self, name: str) -> None:
         self.order.remove(name)
         self.order.append(name)
+
+    # ---- the taskbar ----
+
+    def set_programs(self, visible: bool) -> None:
+        self.programs = visible
+        self.chosen = 0
+        place = ",".join(map(str, PROGRAMS_MENU if visible else CLOSED))
+        self.log += f"[gui] front panel={PANEL} menu={place}\n"
+
+    def start(self, name: str) -> None:
+        self.set_programs(False)
+        if self.broken == "start":
+            return
+        (x, y), (width, height) = STEPS[self.opened % len(STEPS)], SIDES[name]
+        self.opened += 1
+        x = min(x, SIZE[0] - width - 1)
+        self.log += (f"DISPLAY_BROKER: WINDOW_SHOWN x={x} y={y} width={width} height={height} "
+                     f"title={name}\n{name.upper()}: WINDOW_VISIBLE\n")
+        self.windows[name] = find_windows(self.log)[name]
+        self.order.append(name)
+
+    def click_desktop(self, x: int, y: int) -> None:
+        """What is not a window."""
+        if y >= SIZE[1] - PANEL:
+            if x < 160:
+                self.set_programs(not self.programs)
+            elif self.order and self.broken != "minimize":
+                self.minimized ^= {self.order[0]}
+        elif (x, y) == SETTINGS:
+            self.log += "[gui] screen=5\n"
+        elif (x, y) in (LIGHT_THEME, DARK_THEME) and self.broken != "theme":
+            self.light = (x, y) == LIGHT_THEME
 
     # ---- the mouse ----
 
@@ -95,8 +132,13 @@ class Guest:
             self.zoom += notches
 
     def click(self, x: int, y: int, button: str = "left") -> None:
-        window = self.window_at(x, y)
+        left, top, width, height = PROGRAMS_MENU
+        if self.programs and left <= x < left + width and top <= y < top + height:
+            self.start(MENU[(y - top) * len(MENU) // height])
+            return
+        window = None if y >= SIZE[1] - PANEL else self.window_at(x, y)
         if window is None:
+            self.click_desktop(x, y)
             return
         if button == "right":
             if self.broken != "menu":
@@ -127,12 +169,17 @@ class Guest:
     # ---- the keyboard ----
 
     def type_keys(self, keys: list[str]) -> None:
+        if self.programs:
+            self.start(MENU[keys.count("down")])
+            return
         if self.broken != "keys" and self.order[-1] == "Notes":
             self.typed += len(keys)
 
     def chord(self, keys: list[str]) -> None:
         if keys == ["alt", "tab"] and self.broken != "switch":
             self.raise_window(self.order[-2])
+        if keys == ["meta_l"] and self.broken != "menu key":
+            self.set_programs(not self.programs)
         if keys == ["alt", "f4"]:
             self.close(self.order[-1])
 
@@ -182,12 +229,10 @@ class WindowChecks(unittest.TestCase):
         return kept
 
     def test_a_working_desktop_passes(self):
-        """The programs can open their windows in any order."""
-        for order in permutations(SIDES):
-            with self.subTest(order=order):
-                guest = Guest("", order)
-                self.assertEqual(len(self.run_checks(guest)), 8)
-                self.assertEqual(guest.order, [])
+        guest = Guest()
+        kept = self.run_checks(guest)
+        self.assertLessEqual({"programs-menu", "windows-minimized", "windows-light"}, set(kept))
+        self.assertEqual(guest.order, [])
 
     def test_a_target_without_a_touch_screen(self):
         guest = Guest("pinch")
@@ -198,20 +243,22 @@ class WindowChecks(unittest.TestCase):
                 ("drag", "new place"), ("keys", "takes the keys"),
                 ("raise", "has the focus|takes the keys|new place"), ("switch", r"Alt\+Tab"),
                 ("wheel", "the wheel"), ("menu", "MENU_OPEN"), ("no keyboard", "KEYBOARD_SHOWN"),
-                ("screen keyboard", "takes the keys"), ("pinch", "scale=256"), ("crash", "ENDED")):
+                ("screen keyboard", "takes the keys"), ("pinch", "scale=256"), ("crash", "ENDED"),
+                ("start", "Notes opens"), ("menu key", "did not answer"),
+                ("minimize", "hides the window"), ("theme", "light theme")):
             with self.subTest(broken), self.assertRaisesRegex(WindowCheckError, message):
                 self.run_checks(Guest(broken))
 
-    def test_all_windows_must_be_there(self):
+    def test_no_program_starts_by_itself(self):
         guest = Guest()
-        guest.log = guest.log.splitlines()[0]
-        with self.assertRaisesRegex(WindowCheckError, "Notes"):
+        guest.start("Uptime")
+        with self.assertRaisesRegex(WindowCheckError, "nobody asked"):
             self.run_checks(guest)
 
     def test_the_places_leave_room(self):
         for name, (x, y) in PLACES.items():
             width, height = SIDES[name]
-            self.assertTrue(0 < x < SIZE[0] - width and TITLE_HEIGHT <= y < SIZE[1] - height)
+            self.assertTrue(0 < x < SIZE[0] - width and TITLE_HEIGHT <= y < SIZE[1] - PANEL - height)
 
     def test_a_covered_title_has_no_point(self):
         small = Window("Notes", 100, 100, 200, 100)

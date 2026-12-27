@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>Clock</title>
+  <desc>A clock</desc>
+  <path fill="#000000" fill-rule="evenodd" d="M12 2A10 10 0 0 1 12 22A10 10 0 0 1 12 2ZM12 4A8 8 0 0 0 12 20A8 8 0 0 0 12 4Z"/>
+  <path fill="#000000" d="M11 7L11 12A1 1 0 0 0 13 12L13 7A1 1 0 0 0 11 7Z"/>
+  <path fill="#000000" d="M11.5 12.87L15 14.87A1 1 0 0 0 16 13.13L12.5 11.13A1 1 0 0 0 11.5 12.87Z"/>
+</svg>

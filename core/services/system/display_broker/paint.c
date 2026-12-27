@@ -1,6 +1,26 @@
 #include "paint.h"
 
+#include <bharat/uapi/display/bharat_display_broker_v2_types.h>
+#include "bharat/ui/theme_tokens.h" /* generated from delivery/assets/themes */
 #include "bharat/ui/title_font.h" /* generated from a font of LVGL */
+
+#define COLORS(prefix)                                                                   \
+    {.background = prefix##_BACKGROUND, .surface = prefix##_SURFACE,                      \
+     .primary = prefix##_PRIMARY, .on_primary = prefix##_ON_PRIMARY,                      \
+     .text = prefix##_TEXT, .text_dim = prefix##_TEXT_DIM}
+
+static const bh_colors_t g_themes[BH_WINDOW_THEME_COUNT] = {
+    [BH_WINDOW_THEME_DARK] = COLORS(BH_THEME_COLOR),
+    [BH_WINDOW_THEME_LIGHT] = COLORS(BH_THEME_LIGHT_COLOR),
+    [BH_WINDOW_THEME_HIGH_CONTRAST] = COLORS(BH_THEME_HIGH_CONTRAST_COLOR),
+    [BH_WINDOW_THEME_MONOCHROME] = COLORS(BH_THEME_MONOCHROME_COLOR)};
+static uint32_t g_theme;
+
+const bh_colors_t *bh_colors(void) { return &g_themes[g_theme]; }
+
+void bh_colors_set_theme(uint32_t theme) {
+    if (theme < BH_WINDOW_THEME_COUNT) g_theme = theme;
+}
 
 uint32_t bh_paint_mix(uint32_t back, uint32_t front, uint32_t part) {
     uint32_t mixed = 0U;

@@ -196,7 +196,7 @@ int services_init_main(void) {
 #endif
     /* Remain the bootstrap authority until a supervisor accepts handoff. */
     while (1) {
-      bharat_syscall(BH_SYS_SCHED_SLEEP, 1000, 0, 0, 0, 0, 0);
+      bharat_syscall(BH_SYS_SCHED_SLEEP, init_runtime_serve_desktop(), 0, 0, 0, 0, 0);
     }
   }
 

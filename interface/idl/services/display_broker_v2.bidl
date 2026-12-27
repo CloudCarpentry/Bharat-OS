@@ -20,6 +20,10 @@ service bharat.display_broker_v2 = 23 {
     rpc DestroyWindow(DestroyWindowReq) -> DestroyWindowResp
     rpc NextWindowEvents(NextWindowEventsReq) -> NextWindowEventsResp
     rpc SetTextInput(SetTextInputReq) -> SetTextInputResp
+    rpc QueryWindow(QueryWindowReq) -> QueryWindowResp
+    rpc ControlWindow(ControlWindowReq) -> ControlWindowResp
+    rpc SetDesktopFront(SetDesktopFrontReq) -> SetDesktopFrontResp
+    rpc SetTheme(SetThemeReq) -> SetThemeResp
 }
 
 message EnumerateDisplaysReq {
@@ -311,6 +315,60 @@ message SetTextInputReq {
 }
 
 message SetTextInputResp {
+    u32 result;
+    u32 reserved;
+}
+
+message QueryWindowReq {
+    u64 window_handle;
+    u32 place;
+    u32 reserved;
+}
+
+message QueryWindowResp {
+    u32 result;
+    u32 state;
+    u64 target;
+    u64 title_0;
+    u64 title_1;
+    u64 title_2;
+    u64 title_3;
+}
+
+message ControlWindowReq {
+    u64 window_handle;
+    u64 target;
+    u32 action;
+    u32 reserved;
+}
+
+message ControlWindowResp {
+    u32 result;
+    u32 reserved;
+}
+
+message SetDesktopFrontReq {
+    u64 window_handle;
+    u32 panel_height;
+    u32 menu_x;
+    u32 menu_y;
+    u32 menu_width;
+    u32 menu_height;
+    u32 reserved;
+}
+
+message SetDesktopFrontResp {
+    u32 result;
+    u32 reserved;
+}
+
+message SetThemeReq {
+    u64 window_handle;
+    u32 theme;
+    u32 reserved;
+}
+
+message SetThemeResp {
     u32 result;
     u32 reserved;
 }

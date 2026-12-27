@@ -21,6 +21,7 @@ A target specification contains several top-level sections:
 
 - **Metadata**: Identification (`name`, `kind`, `arch`, `board`).
 - **Profiles**: Feature selection (`device_profile`, `personality_profile`, `execution_profile`).
+- **GUI level** (optional): How much GUI the image has (`gui_level`: `none`, `single` or `windows`), see [ADR-045](../adr/ADR-045-taskbar-programs-and-gui-levels.md).
 - **build**: CMake compilation instructions.
 - **kernel**: Output mapping for canonical artifacts.
 - **boot**: Boot protocol and handoff expectations.

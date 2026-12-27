@@ -13,6 +13,7 @@ static const char* state_to_str(init_service_state_t state) {
         case INIT_SERVICE_STATE_READY: return "READY";
         case INIT_SERVICE_STATE_FAILED: return "FAILED";
         case INIT_SERVICE_STATE_SKIPPED: return "SKIPPED";
+        case INIT_SERVICE_STATE_ON_REQUEST: return "ON_REQUEST";
         default: return "UNKNOWN";
     }
 }

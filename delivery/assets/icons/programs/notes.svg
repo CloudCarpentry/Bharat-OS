@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>Notes</title>
+  <desc>A page with lines of text</desc>
+  <path fill="#000000" fill-rule="evenodd" d="M7 2H17A3 3 0 0 1 20 5V19A3 3 0 0 1 17 22H7A3 3 0 0 1 4 19V5A3 3 0 0 1 7 2ZM7 4H17A1 1 0 0 1 18 5V19A1 1 0 0 1 17 20H7A1 1 0 0 1 6 19V5A1 1 0 0 1 7 4Z"/>
+  <path fill="#000000" d="M9 9L15 9A1 1 0 0 0 15 7L9 7A1 1 0 0 0 9 9Z"/>
+  <path fill="#000000" d="M9 13L15 13A1 1 0 0 0 15 11L9 11A1 1 0 0 0 9 13Z"/>
+  <path fill="#000000" d="M9 17L12 17A1 1 0 0 0 12 15L9 15A1 1 0 0 0 9 17Z"/>
+</svg>

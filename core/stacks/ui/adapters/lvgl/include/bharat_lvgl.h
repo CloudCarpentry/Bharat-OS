@@ -27,6 +27,19 @@ bool bharat_lvgl_window_is_open(void);
 /* The main loop of a program with nothing else to do. Returns when the window is closed. */
 void bharat_lvgl_window_run(void);
 
+/* What the display broker tells about the window. They run between two frames, and each may be
+ * NULL. */
+typedef struct {
+    /* The user chose another theme, which is active now: build the screen again */
+    void (*theme)(void);
+    /* These two are for the desktop: a window opened, closed or got the focus, and the user asked
+     * for the menu with the keyboard */
+    void (*windows)(void);
+    void (*menu)(void);
+} bharat_lvgl_window_events_t;
+/* Copies them */
+void bharat_lvgl_window_set_events(const bharat_lvgl_window_events_t *events);
+
 /* What LVGL has no events for. Such an event goes to the object at the place, and then to its
  * parents, until one sets used. What nobody uses scrolls, except for the buttons. */
 typedef struct {

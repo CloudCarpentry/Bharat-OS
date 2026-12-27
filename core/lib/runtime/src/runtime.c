@@ -76,15 +76,23 @@ int bharat_bootstrap_launch(const char *name, uint32_t service_id,
     return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0);
 }
 
-int bharat_bootstrap_report(uint32_t type, int32_t status) {
+static int send_event(uint32_t type, int32_t status, uint64_t timeout_ticks) {
     if (!g_startup_ptr || !g_startup_ptr->bootstrap.system_control_endpoint) return -1;
     bh_bootstrap_service_event_t event = {.version = BH_BOOTSTRAP_SERVICE_ABI,
         .type = type, .service_id = (uint32_t)g_startup_ptr->bootstrap.flags, .status = status};
     bharat_sys_endpoint_send_args_t args = {
         .send_cap = g_startup_ptr->bootstrap.system_control_endpoint,
         .payload_len = sizeof(event), .payload_ptr = (uintptr_t)&event,
-        .timeout_ticks = UINT64_MAX};
+        .timeout_ticks = timeout_ticks};
     return bharat_syscall(BH_SYS_ENDPOINT_SEND, (uintptr_t)&args, 0, 0, 0, 0, 0);
+}
+
+int bharat_bootstrap_report(uint32_t type, int32_t status) {
+    return send_event(type, status, UINT64_MAX);
+}
+
+int bharat_bootstrap_ask_start(int32_t program) {
+    return send_event(BH_BOOTSTRAP_EVENT_START_PROGRAM, program, 0U);
 }
 
 int bharat_bootstrap_poll(uint32_t receive_cap, bh_bootstrap_service_event_t *event) {

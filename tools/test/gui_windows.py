@@ -16,15 +16,25 @@ WINDOW_PATTERN = re.compile(
     r"DISPLAY_BROKER: WINDOW_SHOWN x=(-?\d+) y=(-?\d+) width=(\d+) height=(\d+) title=(\w+)"
 )
 KEYBOARD_PATTERN = re.compile(r"DISPLAY_BROKER: KEYBOARD_SHOWN y=(\d+)\r?\n")
+FRONT_PATTERN = re.compile(r"\[gui\] front panel=(\d+) menu=(\d+),(\d+),(\d+),(\d+)\r?\n")
 GESTURE_PATTERN = re.compile(r"PICTURES: GESTURE scale=(\d+) turn=(\d+)\r?\n")
 TITLE_HEIGHT = 28  # core/services/system/display_broker/windows.h
 CLOSE_MIDDLE = 16  # from the right end of the title to the middle of the close button
 ENDED_MARKER = "DISPLAY_BROKER: WINDOW_OF_ENDED_PROGRAM_REMOVED"
 # Where the windows are put first. Notes covers nothing that is used in the others.
-PLACES = {"Pictures": (720, 420), "Notes": (238, 358), "Uptime": (400, 120)}
+PLACES = {"Pictures": (720, 400), "Notes": (238, 358), "Uptime": (400, 120)}
 # core/services/system/display_broker/keyboard.c: the row, and the middle in 60ths of the width
 KEYBOARD_KEYS = {"h": (2, 29), "i": (1, 36), "hide": (4, 4)}
 KEYBOARD_ROW = 50
+# experience/shell/shell_taskbar.c
+MENU = ("Notes", "Uptime", "Pictures")
+PROGRAMS_BUTTON = 80  # x of the middle
+FIRST_WINDOW_BUTTON = 262
+# experience/shell at 1024x768
+SETTINGS = (100, 272)
+LIGHT_THEME = (352, 129)
+DARK_THEME = (265, 129)
+HOME = (100, 72)
 
 
 class WindowCheckError(RuntimeError):
@@ -103,6 +113,13 @@ class Desktop:
             time.sleep(0.1)
         return list(found[-1].groups())
 
+    def until_logged(self, what: str, marker: str, count: int) -> None:
+        """Wait until the marker is in the log this many times."""
+        while self.serial().count(marker) < count:
+            if time.monotonic() >= self.deadline:
+                raise WindowCheckError(f"this did not happen in time: {what}")
+            time.sleep(0.1)
+
     def look(self, area: tuple[int, int, int, int]) -> bytes:
         return crop(self.capture(), area)
 
@@ -132,6 +149,40 @@ class Desktop:
         press()
         self.until_changed("Notes takes the keys", notes.caption(), before)
         self.settled(notes.caption())
+
+
+def toggle_menu(desktop: Desktop, with_key: bool) -> tuple[int, int, int, int]:
+    """The place of the menu, which is empty after it was closed."""
+    before = len(FRONT_PATTERN.findall(desktop.serial()))
+    panel = int(desktop.find(FRONT_PATTERN)[0])
+    if with_key:
+        desktop.chord(["meta_l"])
+    else:
+        desktop.pointer.click(PROGRAMS_BUTTON, desktop.capture().height - panel // 2)
+    while len(places := FRONT_PATTERN.findall(desktop.serial())) == before:
+        if time.monotonic() >= desktop.deadline:
+            raise WindowCheckError("the Programs menu did not answer")
+        time.sleep(0.1)
+    return tuple(map(int, places[-1][1:]))
+
+
+def open_program(desktop: Desktop, name: str, with_keys: bool = False) -> Window:
+    """Choose a program in the menu, and wait for its window."""
+    shown = f"title={name}"
+    count = desktop.serial().count(shown)
+    x, y, width, height = toggle_menu(desktop, with_keys)
+    if height == 0:
+        raise WindowCheckError("the Programs menu closed instead of opening")
+    desktop.keep("programs-menu")
+    number = MENU.index(name)
+    if with_keys:
+        desktop.type_keys(["down"] * number + ["ret"])
+    else:
+        desktop.pointer.click(x + width // 2, y + height * (2 * number + 1) // (2 * len(MENU)))
+    desktop.until_logged(f"{name} opens its window", shown, count + 1)
+    visible = f"{name.upper()}: WINDOW_VISIBLE"
+    desktop.until_logged(f"{name} draws its window", visible, count + 1)
+    return find_windows(desktop.serial())[name]
 
 
 def put_in_place(desktop: Desktop, windows: dict[str, Window]) -> dict[str, Window]:
@@ -252,10 +303,53 @@ def check_closing(desktop: Desktop, notes: Window, pictures: Window) -> None:
     desktop.keep("windows-closed")
 
 
+def check_taskbar(desktop: Desktop) -> None:
+    """A program that has ended can start again, and its button hides and shows its window."""
+    notes = open_program(desktop, "Notes")
+    desktop.pointer.move(notes.x + 60, notes.y + 40)
+    title = desktop.settled(notes.title_text())
+    panel = int(desktop.find(FRONT_PATTERN)[0])
+    button = FIRST_WINDOW_BUTTON, desktop.capture().height - panel // 2
+    desktop.pointer.click(*button)
+    desktop.until_changed("the button of Notes hides the window", notes.title_text(), title)
+    desktop.keep("windows-minimized")
+    desktop.pointer.click(*button)
+    desktop.until("the button of Notes shows the window again",
+                  lambda image: crop(image, notes.title_text()) == title)
+    # Without a new start the window has kept what was written
+    desktop.write(notes, lambda: desktop.type_keys([*"back"]))
+
+
+def check_themes(desktop: Desktop) -> None:
+    """The theme that is chosen in the settings is that of every window."""
+    notes = find_windows(desktop.serial())["Notes"]
+    lowest = desktop.capture().height - int(desktop.find(FRONT_PATTERN)[0])
+    grip = notes.x + 150, notes.y - TITLE_HEIGHT // 2
+    # Down, so that the settings can be seen
+    place = replace(notes, y=lowest - notes.height - 20)
+    title = desktop.settled(notes.title_text())
+    desktop.pointer.drag(grip, (grip[0], grip[1] + place.y - notes.y))
+    desktop.until("Notes is below the settings",
+                  lambda image: crop(image, place.title_text()) == title)
+    empty = place.x + place.width - 60, place.y + place.height - 32, 40, 24
+    dark = desktop.settled(empty)
+    desktop.pointer.click(*SETTINGS)
+    desktop.wait_for("[gui] screen=")
+    desktop.pointer.click(*LIGHT_THEME)
+    desktop.until_changed("Notes gets the light theme", empty, dark)
+    desktop.settled(empty)
+    desktop.keep("windows-light")
+    desktop.pointer.click(*DARK_THEME)
+    desktop.until("Notes gets the dark theme again", lambda image: crop(image, empty) == dark)
+    desktop.pointer.click(*HOME)
+    desktop.pointer.click(place.x + place.width - CLOSE_MIDDLE, place.y - TITLE_HEIGHT // 2)
+    desktop.until_logged("Notes closes a second time", "NOTES: CLOSED", 2)
+
+
 def check_windows(desktop: Desktop) -> None:
-    windows = find_windows(desktop.serial())
-    if set(windows) != set(PLACES):
-        raise WindowCheckError(f"expected the windows of {sorted(PLACES)}, not {sorted(windows)}")
+    if find_windows(desktop.serial()):
+        raise WindowCheckError("a program has opened a window that nobody asked for")
+    windows = {name: open_program(desktop, name, with_keys=name == "Uptime") for name in MENU}
     windows = put_in_place(desktop, windows)
     notes, uptime, pictures = windows["Notes"], windows["Uptime"], windows["Pictures"]
     check_focus(desktop, notes, uptime)
@@ -264,3 +358,5 @@ def check_windows(desktop: Desktop) -> None:
         check_touch(desktop, notes, pictures)
     check_crash(desktop, notes, uptime)
     check_closing(desktop, notes, pictures)
+    check_taskbar(desktop)
+    check_themes(desktop)

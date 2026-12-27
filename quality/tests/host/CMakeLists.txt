@@ -193,6 +193,21 @@ target_include_directories(test_init_readiness PRIVATE
     ${CMAKE_SOURCE_DIR}/core/lib/runtime/include)
 add_test(NAME host_test_init_readiness COMMAND test_init_readiness)
 
+add_executable(test_init_programs
+    ../init/test_init_programs.c
+    ${CMAKE_SOURCE_DIR}/core/services/core/init/init_runtime.c
+    ${CMAKE_SOURCE_DIR}/core/services/core/init/init_graph.c
+    ${CMAKE_SOURCE_DIR}/core/services/core/init/init_events.c
+    ${CMAKE_SOURCE_DIR}/core/services/core/init/init_rollback.c
+    ${CMAKE_SOURCE_DIR}/core/services/core/init/init_status.c
+    ${CMAKE_SOURCE_DIR}/core/services/core/init/init_profile.c)
+target_include_directories(test_init_programs PRIVATE
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include)
+target_compile_definitions(test_init_programs PRIVATE
+    BHARAT_INIT_START_DESKTOP BHARAT_INIT_START_WINDOW_PROGRAMS)
+add_test(NAME host_test_init_programs COMMAND test_init_programs)
+
 add_executable(host_test_cap_format ${CMAKE_SOURCE_DIR}/core/lib/cap/tests/test_cap.c ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap.c)
 target_include_directories(host_test_cap_format PRIVATE
     "${CMAKE_SOURCE_DIR}/core/lib/cap/include"

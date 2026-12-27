@@ -43,6 +43,12 @@ supervisor responses. The x86_64 headless contract separately requires namesvc
 entry/main/readiness, process_manager launch/readiness, and CORE readiness.
 Boot-log fixtures are parser inputs, not evidence that real services executed.
 
+## Programs on request
+
+Services with `BOOT_CLASS_ON_REQUEST` do not start with the system. After the checks of the boot, init waits for
+`BH_BOOTSTRAP_EVENT_START_PROGRAM` from the desktop and starts them, one copy each. It refuses every other sender and every
+other service. See ADR-045 and `host_test_init_programs`.
+
 ## Real CORE bootstrap
 
 The canonical five headless targets select `BHARAT_INIT_CORE_BOOTSTRAP_ONLY`:

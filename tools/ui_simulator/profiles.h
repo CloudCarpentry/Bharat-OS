@@ -21,6 +21,7 @@ typedef struct {
     bh_sim_format_t format;
     bool round;
     bool battery; /* the simulated data has one */
+    bool windows; /* the GUI level of its targets: programs with windows, or one screen */
 } bh_sim_profile_t;
 
 const bh_sim_profile_t *bh_sim_profiles(size_t *count);

@@ -13,6 +13,15 @@ typedef struct {
 static inline int32_t bh_min(int32_t a, int32_t b) { return a < b ? a : b; }
 static inline int32_t bh_max(int32_t a, int32_t b) { return a > b ? a : b; }
 
+/* The colours of the frames and of the keyboard on the screen */
+typedef struct {
+    uint32_t background, surface, primary, on_primary, text, text_dim;
+} bh_colors_t;
+
+/* BH_WINDOW_THEME_DARK until bh_colors_set_theme() */
+const bh_colors_t *bh_colors(void);
+void bh_colors_set_theme(uint32_t theme);
+
 /* part: how much of front, 0 to 15 */
 uint32_t bh_paint_mix(uint32_t back, uint32_t front, uint32_t part);
 void bh_paint_put(uint32_t *line, const bh_rect_t *clip, int32_t x, uint32_t color, uint32_t part);

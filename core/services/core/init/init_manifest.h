@@ -93,9 +93,9 @@ typedef enum {
     INIT_SVC_DISPLAY_BROKER = 12,
     INIT_SVC_DESKTOP = 13,
     INIT_SVC_INPUT = 14,
-    INIT_SVC_NOTES = 15,
-    INIT_SVC_UPTIME = 16,
-    INIT_SVC_PICTURES = 17,
+    INIT_SVC_NOTES = BH_PROGRAM_NOTES,
+    INIT_SVC_UPTIME = BH_PROGRAM_UPTIME,
+    INIT_SVC_PICTURES = BH_PROGRAM_PICTURES,
     // Add more as needed
 } init_service_id_t;
 
@@ -130,6 +130,11 @@ typedef struct init_service_desc_s {
     bharat_init_cap_mask_t required_caps;
     bh_boot_executable_desc_t executable_desc;
 } init_service_desc_t;
+
+/* For what start_fn has started with the process manager. The first is true once the program has
+ * ended, and then nothing is left of it. The second ends it. */
+bool init_program_has_ended(init_service_runtime_t *sr);
+void init_program_stop(const init_service_runtime_t *sr);
 
 // Generic manifest declaration
 extern const init_service_desc_t g_init_manifest[];

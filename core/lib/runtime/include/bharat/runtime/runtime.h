@@ -45,6 +45,9 @@ int bharat_bootstrap_launch(const char *name, uint32_t service_id,
 int bharat_bootstrap_probe(void);
 int bharat_bootstrap_stop(uint32_t process_cap);
 int bharat_bootstrap_report(uint32_t type, int32_t status);
+/* For the desktop: asks init to start a program, BH_PROGRAM_*. Does not wait. Fails while init
+ * has not taken the last request yet, and then the caller can try again later. */
+int bharat_bootstrap_ask_start(int32_t program);
 int bharat_bootstrap_poll(uint32_t receive_cap, bh_bootstrap_service_event_t *event);
 int bharat_runtime_now_ns(uint64_t *out);
 

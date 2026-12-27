@@ -79,6 +79,7 @@ Use this minimum structure for all new ADRs:
 | ADR-042 | User-Space Input Devices | [`ADR-042-user-space-input-devices.md`](ADR-042-user-space-input-devices.md) |
 | ADR-043 | Windows of Several Programs | [`ADR-043-windows-of-several-programs.md`](ADR-043-windows-of-several-programs.md) |
 | ADR-044 | Touch with Several Fingers and Advanced Input | [`ADR-044-touch-and-advanced-input.md`](ADR-044-touch-and-advanced-input.md) |
+| ADR-045 | Taskbar, Programs on Request and GUI Levels | [`ADR-045-taskbar-programs-and-gui-levels.md`](ADR-045-taskbar-programs-and-gui-levels.md) |
 
 ### Functional ADR Extensions
 

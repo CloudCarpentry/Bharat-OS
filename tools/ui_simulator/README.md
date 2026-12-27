@@ -14,6 +14,7 @@ invented, and the shell shows the badge "Simulated data".
 ./nirmaan gui --profile wearable --theme light
 ./nirmaan gui --profile industrial --scenario failed
 ./nirmaan gui --profile mobile --screen settings --capture /tmp/settings.png
+./nirmaan gui --profile desktop --menu          # taskbar with two pretended windows, menu open
 ./nirmaan gui --help                           # all devices and options
 ```
 
@@ -40,7 +41,7 @@ compiler is not supported.
 
 - `shell_interaction` uses the shell with taps, keys and the knob on every device. It also checks that repeated
   screen changes leave no memory behind, and that a screen without changes is not drawn again.
-- `screens` compares 68 screenshots with the checksums in `quality/tests/ui/screens.json`. The simulator has its
+- `screens` compares 73 screenshots with the checksums in `quality/tests/ui/screens.json`. The simulator has its
   own clock, so the same code gives the same pixels.
 
 When you change the look on purpose, look at the new pictures and then approve them:
@@ -58,6 +59,7 @@ Commit `screens.json` with the change. Never commit the pictures.
 |---|---|
 | `profiles.c` | The devices: size, pixel format, round or not |
 | `simulated_data.c` | The invented system data for each scenario |
+| `simulated_windows.c` | Invented windows for the taskbar of desktop devices |
 | `simulator.c` | The display, input and clock for LVGL |
 | `window.c` | The SDL2 window |
 | `png.c` | Writes screenshots |

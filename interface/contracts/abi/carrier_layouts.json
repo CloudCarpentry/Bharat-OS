@@ -1675,6 +1675,38 @@
       }
     ]
   },
+  "bharat_display_broker_v2_ControlWindowReq_t": {
+    "fields": [
+      {
+        "name": "window_handle",
+        "type": "uint64_t"
+      },
+      {
+        "name": "target",
+        "type": "uint64_t"
+      },
+      {
+        "name": "action",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_ControlWindowResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bharat_display_broker_v2_CreateBufferReq_t": {
     "fields": [
       {
@@ -2159,6 +2191,42 @@
       }
     ]
   },
+  "bharat_display_broker_v2_QueryWindowReq_t": {
+    "fields": [
+      {
+        "name": "window_handle",
+        "type": "uint64_t"
+      },
+      {
+        "name": "place",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_QueryWindowResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "state",
+        "type": "uint32_t"
+      },
+      {
+        "name": "target",
+        "type": "uint64_t"
+      },
+      {
+        "name": "title",
+        "type": "char[32]"
+      }
+    ]
+  },
   "bharat_display_broker_v2_RegisterBufferReq_t": {
     "fields": [
       {
@@ -2379,6 +2447,50 @@
       }
     ]
   },
+  "bharat_display_broker_v2_SetDesktopFrontReq_t": {
+    "fields": [
+      {
+        "name": "window_handle",
+        "type": "uint64_t"
+      },
+      {
+        "name": "panel_height",
+        "type": "uint32_t"
+      },
+      {
+        "name": "menu_x",
+        "type": "uint32_t"
+      },
+      {
+        "name": "menu_y",
+        "type": "uint32_t"
+      },
+      {
+        "name": "menu_width",
+        "type": "uint32_t"
+      },
+      {
+        "name": "menu_height",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_SetDesktopFrontResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bharat_display_broker_v2_SetTextInputReq_t": {
     "fields": [
       {
@@ -2396,6 +2508,34 @@
     ]
   },
   "bharat_display_broker_v2_SetTextInputResp_t": {
+    "fields": [
+      {
+        "name": "result",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_SetThemeReq_t": {
+    "fields": [
+      {
+        "name": "window_handle",
+        "type": "uint64_t"
+      },
+      {
+        "name": "theme",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bharat_display_broker_v2_SetThemeResp_t": {
     "fields": [
       {
         "name": "result",

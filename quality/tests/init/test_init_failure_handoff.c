@@ -32,6 +32,8 @@ int bharat_bootstrap_poll(uint32_t cap, bh_bootstrap_service_event_t *event) {
     (void)cap; (void)event; return -1;
 }
 int bharat_sched_yield(void) { return 0; }
+bool init_program_has_ended(init_service_runtime_t *sr) { (void)sr; return false; }
+void init_program_stop(const init_service_runtime_t *sr) { (void)sr; }
 
 int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runtime_s *rt) {
     (void)ctx;

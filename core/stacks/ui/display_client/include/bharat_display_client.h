@@ -52,6 +52,29 @@ bh_display_result_t bh_client_window_events(const bh_client_window_t *window,
 bh_display_result_t bh_client_window_set_text_input(const bh_client_window_t *window,
                                                     bool wants_text);
 
+/* ---- for the desktop only, other programs get PERMISSION_DENIED ---- */
+
+typedef struct {
+  uint64_t handle; /* names the window for bh_client_control_window() */
+  uint32_t state;  /* BH_WINDOW_STATE_* */
+  char title[32];
+} bh_client_other_window_t;
+
+/* The windows that the user can see or has minimized, without the desktop. Returns how many
+ * were written to out, which has room for BH_WINDOW_PLACES. */
+uint32_t bh_client_list_windows(const bh_client_window_t *desktop,
+                                bh_client_other_window_t *out);
+/* action: BH_WINDOW_ACTION_*. handle: from the list, or that of the desktop to activate it. */
+bh_display_result_t bh_client_control_window(const bh_client_window_t *desktop,
+                                             uint64_t handle, uint32_t action);
+/* Shows the lowest panel_height rows of the desktop above all windows, and also the region
+ * menu, which may be NULL */
+bh_display_result_t bh_client_set_desktop_front(const bh_client_window_t *desktop,
+                                                uint32_t panel_height,
+                                                const bh_client_region_t *menu);
+/* theme: BH_WINDOW_THEME_*. All windows get a BH_WINDOW_EVENT_THEME. */
+bh_display_result_t bh_client_set_theme(const bh_client_window_t *desktop, uint32_t theme);
+
 /* One request to the broker, for the operations that have no function here. out_cap may be
  * NULL; it gets the capability that came with the answer, or 0. */
 bh_display_result_t bh_display_client_call(uint32_t opcode, const void *request,

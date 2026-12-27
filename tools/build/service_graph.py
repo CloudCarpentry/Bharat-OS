@@ -6,12 +6,21 @@ from pathlib import Path
 # Device profiles on which init starts vm_manager (core/services/core/init/init_manifest.c).
 VM_MANAGER_PROFILES = ("desktop", "mobile")
 
-# The programs of the desktop. The build has them where these profiles get a boot
-# screen (delivery/cmake/modules/BharatComponentPolicy.cmake).
 DESKTOP_SERVICES = ("display_broker", "input_service", "gui_showcase")
-DESKTOP_PROFILES = ("desktop", "mobile")
-# Programs with a window of their own. A phone shows only one program at a time.
 WINDOW_PROGRAMS = ("notes", "uptime", "pictures")
+# How much GUI a device gets, and the programs that its image has for it. A target can choose
+# with the field gui_level.
+#   none     servers, sensors, controllers: nothing that draws
+#   single   phones, panels, kiosks: the shell has the whole screen
+#   windows  desktops: a taskbar, and programs with windows that the user starts
+GUI_LEVELS = {
+    "none": (),
+    "single": DESKTOP_SERVICES,
+    "windows": DESKTOP_SERVICES + WINDOW_PROGRAMS,
+}
+# Without the field, where the target has a boot screen. The build has the programs only for
+# these profiles (delivery/cmake/modules/BharatComponentPolicy.cmake).
+GUI_LEVEL_OF_PROFILE = {"desktop": "windows", "mobile": "single"}
 
 
 def _is_on(raw_target: dict, name: str) -> bool:
@@ -19,8 +28,19 @@ def _is_on(raw_target: dict, name: str) -> bool:
     return str(defs.get(name, "OFF")).upper() in ("ON", "TRUE", "1", "YES")
 
 
-def _starts_desktop(raw_target: dict) -> bool:
-    return raw_target.get("device_profile") in DESKTOP_PROFILES and _is_on(raw_target, "BHARAT_BOOT_GUI")
+def gui_level(raw_target: dict) -> str:
+    """The GUI level of a target. Refuses one that its build could not have."""
+    chosen = raw_target.get("gui_level")
+    if chosen is not None and chosen not in GUI_LEVELS:
+        raise ValueError(f"Unknown gui_level '{chosen}'. There are: {', '.join(GUI_LEVELS)}.")
+    profile = raw_target.get("device_profile")
+    possible = _is_on(raw_target, "BHARAT_BOOT_GUI") and profile in GUI_LEVEL_OF_PROFILE
+    if chosen in (None, "none"):
+        return chosen or (GUI_LEVEL_OF_PROFILE[profile] if possible else "none")
+    if not possible:
+        raise ValueError(f"gui_level '{chosen}' needs BHARAT_BOOT_GUI and one of the device profiles "
+                         f"{', '.join(GUI_LEVEL_OF_PROFILE)}.")
+    return chosen
 
 
 LINUX_PROGRAM_ARCHS = ("x86_64", "arm64", "arm32", "riscv64")
@@ -44,7 +64,7 @@ def resolve_service_graph(target, repo_root: Path, services_of_pack: dict | None
 
     target_services = {}
     device_profile = ""
-    starts_desktop = False
+    level = "none"
     runs_linux_program = False
     if hasattr(target, "source_metadata") and target.source_metadata:
         target_path = Path(target.source_metadata.get("source_path", ""))
@@ -53,7 +73,7 @@ def resolve_service_graph(target, repo_root: Path, services_of_pack: dict | None
                  raw_target = yaml.safe_load(f)
                  target_services = raw_target.get("services", {})
                  device_profile = raw_target.get("device_profile", "")
-                 starts_desktop = _starts_desktop(raw_target)
+                 level = gui_level(raw_target)
                  runs_linux_program = _runs_linux_program(raw_target)
     if services_of_pack is not None:
         target_services = services_of_pack
@@ -95,9 +115,8 @@ def resolve_service_graph(target, repo_root: Path, services_of_pack: dict | None
     if runs_linux_program and "linux_hello" in services:
         included["linux_hello"] = {"state": "required", "info": services["linux_hello"]}
 
-    if starts_desktop and "process_manager" in included:
-        programs = DESKTOP_SERVICES + (WINDOW_PROGRAMS if device_profile == "desktop" else ())
-        for name in programs:
+    if "process_manager" in included:
+        for name in GUI_LEVELS[level]:
             if name in services:
                 included.setdefault(name, {"state": "required", "info": services[name]})
 

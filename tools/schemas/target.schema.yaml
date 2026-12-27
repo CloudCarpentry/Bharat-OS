@@ -34,6 +34,13 @@ properties:
     type: string
   footprint_profile:
     type: string
+  gui_level:
+    description: How much GUI the image has. Without it, the device profile decides (tools/build/service_graph.py).
+    type: string
+    enum:
+    - none
+    - single
+    - windows
   pack:
     description: An industry pack below delivery/packs. It decides the parts and the services.
     type: string

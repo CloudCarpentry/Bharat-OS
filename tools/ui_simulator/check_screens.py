@@ -37,6 +37,9 @@ def wanted() -> Dict[str, List[str]]:
         result[f"{profile}-recovery-failed"] = ["--profile", profile, "--scenario", "failed"]
         result[f"{profile}-devices-degraded"] = [
             "--profile", profile, "--scenario", "degraded", "--screen", "devices"]
+    for theme in ("dark", "light", "high-contrast", "monochrome"):
+        result[f"qemu-menu-{theme}"] = ["--profile", "qemu", "--theme", theme, "--menu"]
+    result["desktop-menu"] = ["--profile", "desktop", "--menu"]
     result["industrial-home-rotated"] = ["--profile", "industrial", "--rotate", "--screen", "home"]
     for screen in ("splash", "home", "diagnostics"):
         result[f"tiny-{screen}"] = ["--profile", "tiny", "--screen", screen]
