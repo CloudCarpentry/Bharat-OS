@@ -176,6 +176,9 @@ static inline int32_t bh_libc_check_memory(uint32_t me) {
 
 /* ---- The program ---- */
 
+/* interface/sdk/examples/threads/main.c, which knows only the public headers of the SDK */
+int bh_sdk_threads_example(void);
+
 static bh_share_child_t bh_libc_self;
 
 /* Called by exit() */
@@ -197,6 +200,7 @@ static inline int32_t bh_libc_run_child(const bh_share_child_t *self, uint64_t o
     if (step == 0) step = bh_libc_check_time();
     if (step == 0) step = bh_libc_check_memory(self->process_cap);
     if (step == 0) step = bh_libc_check_threads(self->process_cap, online, home);
+    if (step == 0 && (step = bh_sdk_threads_example()) != 0) step += 140;
     if (step != 0) return step;
     if (atexit(bh_libc_last) != 0) return 103;
     if (printf("LIBC_CHECK: program on CPU %u\n", (unsigned)home) <= 0) return 104;

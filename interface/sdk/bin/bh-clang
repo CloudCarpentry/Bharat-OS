@@ -97,10 +97,13 @@ fi
 if [ $COMPILE_ONLY -eq 1 ]; then
     exec "$CC" -I"$SDK_ROOT/include" "$@"
 else
+    # The hosted threads are those of the computer
+    THREADS=
+    if [ "$BHARAT_SDK_BACKEND" = "HOST" ]; then THREADS=-pthread; fi
     # Link logic
     if [ $COMPUTE_REQ -eq 1 ]; then
-        exec "$CC" -I"$SDK_ROOT/include" "$@" "$BUILD_DIR/libbharat_compute.a" "$BUILD_DIR/libbharat_process.a" "$BUILD_DIR/libbharat_ipc.a" "$BUILD_DIR/libbharat_device.a" "$BUILD_DIR/libbharat_cap.a" "$BUILD_DIR/libbharat_core.a"
+        exec "$CC" -I"$SDK_ROOT/include" "$@" "$BUILD_DIR/libbharat_compute.a" "$BUILD_DIR/libbharat_process.a" "$BUILD_DIR/libbharat_ipc.a" "$BUILD_DIR/libbharat_device.a" "$BUILD_DIR/libbharat_cap.a" "$BUILD_DIR/libbharat_core.a" $THREADS
     else
-        exec "$CC" -I"$SDK_ROOT/include" "$@" "$BUILD_DIR/libbharat_process.a" "$BUILD_DIR/libbharat_ipc.a" "$BUILD_DIR/libbharat_device.a" "$BUILD_DIR/libbharat_cap.a" "$BUILD_DIR/libbharat_core.a"
+        exec "$CC" -I"$SDK_ROOT/include" "$@" "$BUILD_DIR/libbharat_process.a" "$BUILD_DIR/libbharat_ipc.a" "$BUILD_DIR/libbharat_device.a" "$BUILD_DIR/libbharat_cap.a" "$BUILD_DIR/libbharat_core.a" $THREADS
     fi
 fi

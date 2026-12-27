@@ -1,3 +1,7 @@
 @PACKAGE_INIT@
+if("@BHARAT_SDK_BACKEND@" STREQUAL "HOST")
+    include(CMakeFindDependencyMacro)
+    find_dependency(Threads)
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/BharatSDKTargets.cmake")
 check_required_components(BharatSDK)

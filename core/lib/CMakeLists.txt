@@ -87,6 +87,7 @@ add_subdirectory(runtime)
 add_subdirectory(namesvc)
 add_subdirectory(system_info)
 add_subdirectory(vm)
+add_subdirectory(${CMAKE_SOURCE_DIR}/interface/sdk/native ${CMAKE_CURRENT_BINARY_DIR}/sdk_native)
 add_subdirectory(crypto)
 
 if(BHARAT_BUILD_NETWORK_STUBS)

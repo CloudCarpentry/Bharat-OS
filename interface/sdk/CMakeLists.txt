@@ -33,7 +33,13 @@ target_include_directories(bharat_core PUBLIC
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_include_directories(bharat_core PRIVATE lib/internal)
 
-add_library(bharat_process STATIC lib/process/process.c)
+if(BHARAT_SDK_BACKEND STREQUAL "NATIVE")
+    set(BHARAT_THREAD_BACKEND_SOURCE lib/process/thread_native.c)
+else()
+    set(BHARAT_THREAD_BACKEND_SOURCE lib/process/thread_host.c)
+endif()
+add_library(bharat_process STATIC lib/process/process.c lib/process/thread.c
+    ${BHARAT_THREAD_BACKEND_SOURCE})
 add_library(Bharat::process ALIAS bharat_process)
 set_target_properties(bharat_process PROPERTIES EXPORT_NAME process)
 add_library(bharat_ipc STATIC lib/ipc/ipc.c)
@@ -55,6 +61,12 @@ foreach(component process ipc device cap)
     target_include_directories(bharat_${component} PRIVATE lib/internal)
     target_link_libraries(bharat_${component} PUBLIC bharat_core)
 endforeach()
+
+if(BHARAT_SDK_BACKEND STREQUAL "HOST")
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    find_package(Threads REQUIRED)
+    target_link_libraries(bharat_process PRIVATE Threads::Threads)
+endif()
 
 add_library(bharat_compute STATIC ${BHARAT_HMEM_BACKEND_SOURCE} lib/compute/tensor.c)
 add_library(Bharat::compute ALIAS bharat_compute)
