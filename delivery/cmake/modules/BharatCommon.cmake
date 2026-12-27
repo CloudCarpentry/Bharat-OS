@@ -203,7 +203,9 @@ option(BHARAT_USERSPACE_PIE "Build user-space services as Position Independent E
 function(bharat_configure_userspace_library TARGET_NAME)
     if(BHARAT_USERSPACE_PIE OR BHARAT_PROFILE_MPU_ONLY)
         set_target_properties(${TARGET_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
-        target_compile_options(${TARGET_NAME} PRIVATE -fPIC)
+        # A program is one file, also if it can run anywhere, so nothing has to look up where
+        # its thread-local variables are
+        target_compile_options(${TARGET_NAME} PRIVATE -fPIC -ftls-model=local-exec)
     else()
         set_target_properties(${TARGET_NAME} PROPERTIES POSITION_INDEPENDENT_CODE OFF)
         target_compile_options(${TARGET_NAME} PRIVATE -fno-pie -fno-PIC)

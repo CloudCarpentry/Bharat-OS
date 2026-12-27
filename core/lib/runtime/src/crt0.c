@@ -8,6 +8,7 @@
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/runtime/runtime.h>
 #include <bharat/uapi/services/service_ids.h>
+#include <thread_storage.h>
 
 extern int main(int argc, char* argv[]);
 void bh_libc_start(uint32_t process_cap);
@@ -17,26 +18,24 @@ void bh_libc_finish(void);
 __attribute__((weak)) void bh_libc_start(uint32_t process_cap) { (void)process_cap; }
 __attribute__((weak)) void bh_libc_finish(void) {}
 
-/* TODO: Implement real TLS initialization for __thread variables */
-static void init_tls(void) {
-    /* Dummy for now */
+static int run_main(const void *argument) {
+    const bharat_user_startup_t *startup = argument;
+    bh_libc_start(startup ? (uint32_t)startup->bootstrap.self_process_cap : 0U);
+    const int status = main(startup ? (int)startup->argc : 0,
+                            startup ? (char **)startup->argv : NULL);
+    bh_libc_finish();
+    return status;
 }
 
 __attribute__((used))
 void _start(const bharat_user_startup_t *startup) {
-    init_tls();
-
     bharat_runtime_init(startup);
     if (startup && startup->bootstrap.flags == BHARAT_SERVICE_NAMESVC) {
         bharat_runtime_log("NAMESVC_USER_ENTRY\n");
     }
 
-    bh_libc_start(startup ? startup->bootstrap.self_process_cap : 0U);
-    int ret = main(
-        startup ? (int)startup->argc : 0,
-        startup ? (char **)startup->argv : NULL
-    );
-    bh_libc_finish();
+    const int ret = bh_thread_storage_run(
+        startup ? (uint32_t)startup->bootstrap.self_process_cap : 0U, run_main, startup);
 
     /* The program ends here, also if other threads of it still run */
     bharat_sys_cap_invoke_args_t exit_args = {

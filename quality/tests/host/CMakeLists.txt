@@ -1320,6 +1320,18 @@ target_include_directories(test_runtime_host PRIVATE
 )
 add_test(NAME host_test_runtime_host COMMAND test_runtime_host)
 
+# Where each processor expects the thread-local variables of a native program
+add_executable(test_thread_storage runtime/test_thread_storage.c)
+target_include_directories(test_thread_storage PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/lib/vm/include
+    ${CMAKE_SOURCE_DIR}/interface
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_BINARY_DIR}/generated/include
+)
+target_compile_options(test_thread_storage PRIVATE -UNDEBUG)
+add_test(NAME host_test_thread_storage COMMAND test_thread_storage)
+
 add_executable(test_ktime time/test_ktime.c ${CMAKE_SOURCE_DIR}/core/kernel/src/time/ktime.c ${CMAKE_SOURCE_DIR}/core/hal/common/hal_timer_common.c ${CMAKE_SOURCE_DIR}/core/kernel/src/cpu_local.c)
 
 target_include_directories(test_ktime PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ../../interface/include ${CMAKE_SOURCE_DIR}/core/hal/include ${CMAKE_SOURCE_DIR}/core/boot/include)

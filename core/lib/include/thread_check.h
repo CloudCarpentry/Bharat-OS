@@ -43,7 +43,6 @@ typedef struct {
     uint32_t index;
     uint32_t failed; /* the step, or 0 */
     uint64_t id;
-    bh_thread_block_t block;
 } bh_thread_worker_t;
 
 typedef struct bh_thread_state {
@@ -72,6 +71,35 @@ _Static_assert(0x1000U + (BH_THREADS + 1U) * BH_THREAD_STACK <= BH_THREAD_LENGTH
 
 static inline uint32_t bh_thread_word(uint32_t index) {
     return 0x54485244U + index * 0x01010101U;
+}
+
+/* ---- Variables of which each thread has its own ---- */
+
+typedef struct {
+    uint32_t zero[5];
+    const bh_thread_worker_t *self;
+} __attribute__((aligned(64))) bh_thread_own_t;
+
+static _Thread_local uint32_t bh_thread_own_first = 0x4F574E31U;
+static _Thread_local bh_thread_own_t bh_thread_own;
+/* The compiler reads the place of this one from a table, as it does for one that is defined in
+ * another file */
+static _Thread_local __attribute__((tls_model("initial-exec"))) uint32_t bh_thread_own_last = 0x4F574E32U;
+
+/* Every thread starts with the values from the file, whatever others have done with theirs. */
+static __attribute__((unused, noinline)) bool bh_thread_own_start(const bh_thread_worker_t *self) {
+    const uintptr_t place = (uintptr_t)&bh_thread_own;
+    if (place % sizeof(bh_thread_own_t) != 0U || bh_thread_own_first != 0x4F574E31U ||
+        bh_thread_own_last != 0x4F574E32U || bh_thread_own.self) return false;
+    for (uint32_t i = 0; i < 5U; ++i) if (bh_thread_own.zero[i] != 0U) return false;
+    bh_thread_own.self = self;
+    bh_thread_own_first = bh_thread_own_last = (uint32_t)place;
+    return true;
+}
+
+static __attribute__((unused, noinline)) bool bh_thread_own_is(const bh_thread_worker_t *self) {
+    const uint32_t place = (uint32_t)(uintptr_t)&bh_thread_own;
+    return bh_thread_own.self == self && bh_thread_own_first == place && bh_thread_own_last == place;
 }
 
 /* ---- The other threads ---- */
@@ -111,7 +139,7 @@ static inline uint32_t bh_thread_use_kernel(bh_thread_state_t *state, uint32_t i
         if (call % 4U == 0U) bh_share_sleep();
         *(volatile uint32_t *)&state->locked = locked + 1U;
         bh_thread_unlock(state->process_cap, &state->lock);
-        if (bh_thread_data() != &state->workers[index]) return 8;
+        if (!bh_thread_own_is(&state->workers[index])) return 8;
         for (uint32_t i = 0; i < 16U; ++i) {
             if (((volatile uint32_t *)on_stack)[i] != bh_thread_word(index) + i) return 5;
         }
@@ -169,9 +197,7 @@ static inline uint32_t bh_thread_work(bh_thread_state_t *state, uint32_t index) 
 
 static __attribute__((unused)) void bh_thread_worker(void *argument) {
     bh_thread_worker_t *self = argument;
-    self->failed = bh_thread_set_data(self->state->process_cap, &self->block, self) != 0
-                       ? 9U
-                       : bh_thread_work(self->state, self->index);
+    self->failed = bh_thread_own_start(self) ? bh_thread_work(self->state, self->index) : 9U;
 }
 
 #if defined(__x86_64__)
@@ -222,9 +248,7 @@ static __attribute__((unused)) void bh_thread_worker_without_first(void *argumen
         bh_share_sleep();
         if (!bh_limit_query_objects(state->process_cap, &now)) return;
     } while (now.threads > BH_THREADS);
-    self->failed = bh_thread_set_data(state->process_cap, &self->block, self) != 0
-                       ? 9U
-                       : bh_thread_use_kernel(state, self->index);
+    self->failed = bh_thread_own_start(self) ? bh_thread_use_kernel(state, self->index) : 9U;
     if (self->index != 0U) return;
     int32_t failed = 0;
     for (uint32_t i = 1U; i < BH_THREADS; ++i) {
@@ -415,8 +439,8 @@ static inline int32_t bh_thread_run_child(const bh_share_child_t *self, uint64_t
         bh_thread_wait(me, &state->never, 0U, 2U) != BH_ERR_TIMEOUT ||
         bh_thread_wait(me, (const uint32_t *)((uintptr_t)&state->never + 1U), 0U, 2U) == 0 ||
         bh_thread_wait(me, (const uint32_t *)0x1000U, 0U, 2U) == 0) return 109;
-    bh_thread_block_t block;
-    if (bh_thread_set_data(me, &block, state) != 0 || bh_thread_data() != state) return 110;
+    const bh_thread_worker_t *const first_thread = &state->workers[BH_THREADS];
+    if (!bh_thread_own_start(first_thread)) return 110;
 
     const int32_t registers = bh_thread_check_registers(state, online, home);
     if (registers != 0) return registers;
@@ -440,7 +464,7 @@ static inline int32_t bh_thread_run_child(const bh_share_child_t *self, uint64_t
                                                  : bh_thread_last_worker, online, home) != 0) return 124;
     }
     if (!bh_thread_reaches(&state->waiting, BH_THREADS)) return 125;
-    if (bh_thread_data() != state) return 110; /* the others have their own */
+    if (!bh_thread_own_is(first_thread)) return 110; /* the others have their own */
     if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, BH_THREAD_MSG_ENDING)) return 126;
     if (end == BH_THREAD_MSG_RETURN) return 0;
     if (end == BH_THREAD_MSG_LEAVE) bh_thread_exit(BH_THREAD_LEAVE_STATUS);
