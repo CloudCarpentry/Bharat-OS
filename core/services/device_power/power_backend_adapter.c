@@ -7,6 +7,8 @@ static uint32_t required_cap_for_op(bh_pwr_opcode_t op) {
         case BH_PWR_OP_GET_BATTERY_INFO:
         case BH_PWR_OP_GET_CHARGER_INFO:
         case BH_PWR_OP_GET_THERMAL_INFO:
+        case BH_PWR_OP_GET_THERMAL_SUMMARY:
+        case BH_PWR_OP_GET_THERMAL_ZONE:
         case BH_PWR_OP_GET_POWER_STATUS:
         case BH_PWR_OP_POLL_EVENT:
             return BH_PWR_CAP_READ_TELEMETRY;
@@ -313,6 +315,47 @@ bh_pwr_status_t bh_dev_pwr_ipc_dispatch(bh_dev_pwr_service_t *svc,
                 memcpy(resp_payload, &ev, sizeof(ev));
                 *resp_len = sizeof(ev);
             }
+            break;
+        }
+        case BH_PWR_OP_GET_THERMAL_SUMMARY: {
+            if (resp_cap < sizeof(bh_thermal_summary_v1_t) || !resp_payload) {
+                st = BH_PWR_ERR_INVALID_ARG;
+                break;
+            }
+            bh_thermal_info_v1_t therm;
+            st = bh_thermal_policy_svc_evaluate(&svc->thermal_svc, svc->backend, &svc->events, svc->last_now_ns, &therm);
+            if (st == BH_PWR_OK) {
+                bh_thermal_summary_v1_t sum = {
+                    .overall_severity = therm.overall_severity,
+                    .zone_count = therm.zone_count,
+                    .data_source = therm.data_source,
+                    .reserved = 0U,
+                    .active_mitigations = therm.active_mitigations,
+                    .max_freq_pct = therm.max_freq_pct,
+                    .charger_cap_pct = therm.charger_cap_pct,
+                    .timestamp_ns = therm.timestamp_ns,
+                };
+                memcpy(resp_payload, &sum, sizeof(sum));
+                *resp_len = sizeof(sum);
+            }
+            break;
+        }
+        case BH_PWR_OP_GET_THERMAL_ZONE: {
+            if (req_len != sizeof(bh_thermal_zone_req_v1_t) || !req_payload ||
+                resp_cap < sizeof(bh_thermal_zone_reading_v1_t) || !resp_payload) {
+                st = BH_PWR_ERR_MALFORMED;
+                break;
+            }
+            bh_thermal_zone_req_v1_t zreq;
+            memcpy(&zreq, req_payload, sizeof(zreq));
+            if (zreq.zone_id >= BH_THERMAL_MAX_ZONES) {
+                st = BH_PWR_ERR_INVALID_ARG;
+                break;
+            }
+            bh_thermal_zone_reading_v1_t r = svc->thermal_svc.last_info.zones[zreq.zone_id];
+            memcpy(resp_payload, &r, sizeof(r));
+            *resp_len = sizeof(r);
+            st = BH_PWR_OK;
             break;
         }
         default:

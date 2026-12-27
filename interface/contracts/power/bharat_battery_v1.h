@@ -14,6 +14,7 @@
 
 #define BH_POWER_ABI_VERSION  1U
 #define BH_POWER_SERVICE_NAME "system.device_power"
+#define BHARAT_SERVICE_DEVICE_POWER_V1 0x50575201U
 
 /* Capability rights bitmask required by system.device_power IPC endpoints */
 #define BH_PWR_CAP_READ_TELEMETRY  (1U << 0)
@@ -83,7 +84,9 @@ typedef enum bh_pwr_opcode {
     BH_PWR_OP_ACQUIRE_WAKE_LOCK = 10,
     BH_PWR_OP_RELEASE_WAKE_LOCK = 11,
     BH_PWR_OP_POLL_EVENT = 12,
-    BH_PWR_OP_SIM_INJECT = 13
+    BH_PWR_OP_SIM_INJECT = 13,
+    BH_PWR_OP_GET_THERMAL_SUMMARY = 14,
+    BH_PWR_OP_GET_THERMAL_ZONE = 15
 } bh_pwr_opcode_t;
 
 typedef struct bh_pwr_msg_header {
