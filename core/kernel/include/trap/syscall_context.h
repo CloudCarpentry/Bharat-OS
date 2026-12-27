@@ -86,6 +86,8 @@ typedef struct bh_personality_syscall_table {
     /* True for a call that uses nothing the program's home CPU owns, so that it runs
      * where the program is. NULL: every call goes home. */
     bool (*runs_on_any_cpu)(uint32_t nr);
+    /* The place in the table of a call whose number is not its place. NULL: they are equal. */
+    uintptr_t (*entry_of)(uintptr_t nr);
 } bh_personality_syscall_table_t;
 
 /* NULL if this kernel has no such personality */

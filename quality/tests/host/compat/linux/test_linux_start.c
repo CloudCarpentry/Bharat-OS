@@ -13,6 +13,7 @@
 #include "linux_personality.h"
 #include "linux_start.h"
 #include "linux_syscall_numbers_x86_64.h"
+#include "linux_types.h"
 #include "mm/aspace.h"
 #include "mm/mem_model.h"
 #include "sched/sched.h"
@@ -46,7 +47,8 @@ void bh_personality_registry_register(bh_personality_kind_t kind, const void *op
 bool bh_vm_satisfies(const bh_vm_caps_t *required) { (void)required; return true; }
 void *kmalloc(size_t size) { ++g_allocated; return malloc(size); }
 void kfree(void *memory) { --g_allocated; free(memory); }
-uint64_t bh_ktime_now(void) { static uint64_t now = 1000U; return ++now; }
+static uint64_t g_now = 1000U;
+uint64_t bh_ktime_now(void) { return g_now += 1000U; }
 bool arch_random_u64(uint64_t *out) { *out = 0xA5A5A5A5A5A5A5A5ULL; return g_has_random; }
 bh_thread_t *sched_current_thread(void) { return &g_thread; }
 bh_process_t *sched_current_process(void) { return &g_process; }
@@ -289,6 +291,63 @@ static void test_honest_failures(void) {
     assert(g_ops->normalize_syscall_return(bh_op_result_kstatus(K_ERR_INVALID_SYSCALL)) == -LINUX_ENOSYS);
 }
 
+static void test_stat(void) {
+    struct { uint32_t mask, blksize; uint8_t rest[248]; } file; /* struct statx of Linux */
+    memset(&file, 0, sizeof(file));
+    const long at_empty_path = 0x1000;
+    bh_syscall_ctx_t ctx = {.thread = &g_thread, .process = &g_process,
+                            .personality = BH_PERSONALITY_LINUX};
+    const bh_syscall_meta_t *statx = &bh_linux_syscall_table.table[LINUX_X86_64_SYS_STATX];
+    ctx.regs.arg[0] = 1U;
+    ctx.regs.arg[1] = (uintptr_t)"";
+    ctx.regs.arg[2] = (uintptr_t)at_empty_path;
+    ctx.regs.arg[4] = (uintptr_t)&file;
+    assert(g_ops->normalize_syscall_return(statx->handler(&ctx)) == 0);
+    assert((file.mask & 0x7FFU) == 0x7FFU && file.blksize != 0U);
+    uint16_t mode;
+    memcpy(&mode, (const uint8_t *)&file + 28, sizeof(mode));
+    assert((mode & 0170000) == 0020000); /* the console is a character device */
+    ctx.regs.arg[0] = 99U;
+    assert(g_ops->normalize_syscall_return(statx->handler(&ctx)) == -LINUX_EBADF);
+    ctx.regs.arg[0] = 1U;
+    ctx.regs.arg[4] = 0U;
+    assert(g_ops->normalize_syscall_return(statx->handler(&ctx)) == -LINUX_EFAULT);
+}
+
+/* How long a call waits, in ms */
+static uint64_t waited(uint32_t nr, uintptr_t files, uintptr_t count, uintptr_t timeout) {
+    const uint64_t start = g_now;
+    assert(call(nr, files, count, timeout, 0) == 0);
+    return (g_now - start) / 1000000U;
+}
+
+static void test_poll_waits(void) {
+    const long event = call(LINUX_X86_64_SYS_EVENTFD2, 0, 0, 0, 0);
+    assert(event >= 3);
+    struct { int fd; short events, revents; } none = {.fd = (int)event, .events = 1 /* POLLIN */};
+    const uintptr_t file = (uintptr_t)&none;
+    linux_timespec_t time = {.tv_nsec = 20000000};
+    assert(waited(LINUX_X86_64_SYS_POLL, file, 1, 0) == 0U);
+    assert(waited(LINUX_X86_64_SYS_POLL, file, 1, 20) == 20U);
+    assert(waited(LINUX_X86_64_SYS_PPOLL, file, 1, (uintptr_t)&time) == 20U);
+    /* Without files it is a way to sleep */
+    assert(waited(LINUX_X86_64_SYS_POLL, 0, 0, 20) == 20U);
+    assert(waited(LINUX_X86_64_SYS_PPOLL, 0, 0, (uintptr_t)&time) == 20U);
+    time.tv_nsec = 1000000000;
+    assert(call(LINUX_X86_64_SYS_PPOLL, file, 1, (uintptr_t)&time, 0) == -LINUX_EINVAL);
+    assert(call(LINUX_X86_64_SYS_CLOSE, (uintptr_t)event, 0, 0, 0) == 0);
+}
+
+/* The kernel refuses to copy the memory of a program in a fast call, so one that does always
+ * fails. */
+static void test_fast_calls(void) {
+    for (uint32_t nr = 0; nr < bh_linux_syscall_table.entry_count; ++nr) {
+        const uint32_t flags = bh_linux_syscall_table.table[nr].flags;
+        assert((flags & BH_SYSCALL_F_FAST) == 0U ||
+               (flags & (BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE | BH_SYSCALL_F_BLOCKING)) == 0U);
+    }
+}
+
 static void test_end(void) {
     int ends[2];
     assert(g_process.personality_data && g_allocated == 1U);
@@ -313,6 +372,9 @@ int main(void) {
     test_memory();
     test_output();
     test_honest_failures();
+    test_stat();
+    test_poll_waits();
+    test_fast_calls();
     test_end();
     printf("test_linux_start passed\n");
     return 0;

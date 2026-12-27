@@ -247,6 +247,7 @@ long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info) {
     fault_diag_record_syscall(ctx.regs.nr);
 
     const bh_personality_syscall_table_t *table = personality_get_syscall_table(ctx.personality);
+    if (table && table->entry_of) ctx.regs.nr = table->entry_of(ctx.regs.nr);
     if (!table || !table->table || ctx.regs.nr >= table->entry_count) {
         return gate_error(ctx.personality, K_ERR_INVALID_SYSCALL);
     }

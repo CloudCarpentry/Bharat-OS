@@ -49,13 +49,13 @@ const personality_ops_t *personality_linux_get_ops(void) {
     return &linux_personality_ops;
 }
 
-static const bh_vm_caps_t linux_full_requirements = {
+/* fork() would need copy on write, and mmap() of a file file mappings. There is neither
+ * on any CPU yet, and both calls fail. */
+static const bh_vm_caps_t linux_mmu_requirements = {
     .address_translation = true,
     .per_process_aspace  = true,
     .page_permissions    = true,
     .execute_protection  = true,
-    .file_mapping        = true,
-    .cow                 = true,
 };
 
 static const bh_vm_caps_t linux_nommu_requirements = {
@@ -65,7 +65,7 @@ static const bh_vm_caps_t linux_nommu_requirements = {
 };
 
 void linux_personality_init(void) {
-    if (bh_vm_satisfies(&linux_full_requirements) || bh_vm_satisfies(&linux_nommu_requirements)) {
+    if (bh_vm_satisfies(&linux_mmu_requirements) || bh_vm_satisfies(&linux_nommu_requirements)) {
         bh_personality_registry_register(BH_PERSONALITY_LINUX, &linux_personality_ops);
     }
 }

@@ -812,26 +812,12 @@ static kstatus_t hmem_map_cpu(capability_table_t *table, uint32_t pinned_slot,
     }
 
     size_t aligned_len = hmem_mapped_length(object);
-    uintptr_t cand_va = 0x40000000ULL;
-    if (cand_va < aspace->user_base) cand_va = aspace->user_base;
-
-    spin_lock(&aspace->lock);
-    vm_region_t *r = aspace->regions;
-    while (r != NULL) {
-        if (cand_va + aligned_len <= r->base) {
-            break;
-        }
-        if (cand_va < r->base + r->length) {
-            cand_va = (r->base + r->length + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
-        }
-        r = r->next;
-    }
-    if (aspace->user_limit != 0 && cand_va + aligned_len > aspace->user_limit) {
-        spin_unlock(&aspace->lock);
+    uintptr_t cand_va = 0;
+    kstatus_t found = aspace_find_free_from(aspace, 0x40000000U, aligned_len, &cand_va);
+    if (found != K_OK) {
         spin_unlock(&object->lock);
-        return K_ERR_NO_MEMORY;
+        return found;
     }
-    spin_unlock(&aspace->lock);
 
     uint32_t prot_flags = VM_PROT_USER;
     if (access & BH_HMEM_ACCESS_READ) prot_flags |= VM_PROT_READ;

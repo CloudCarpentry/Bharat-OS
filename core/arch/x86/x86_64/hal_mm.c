@@ -93,3 +93,11 @@ static const hal_memory_caps_t x86_64_memory_caps = {
 const hal_memory_caps_t *hal_memory_caps(void) {
     return &x86_64_memory_caps;
 }
+
+size_t hal_mm_kernel_ranges(const hal_mm_range_t **out) {
+    static const hal_mm_range_t ranges[] = {
+        {0x80000000U, 0x100000000ULL}, /* PCI devices and interrupt controllers */
+    };
+    *out = ranges;
+    return sizeof(ranges) / sizeof(ranges[0]);
+}

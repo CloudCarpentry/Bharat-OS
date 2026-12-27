@@ -21,7 +21,7 @@ their own, so the system owes them Linux system calls, not a C library.
 | Programs | C library | Runs today |
 | --- | --- | --- |
 | Native | [bharatlibc](../../core/lib/bharatlibc/README.md) | On every architecture and memory model of the smoke targets |
-| Linux | glibc or musl, from the program | A static program on x86_64, ARM64 and RISC-V 64, no threads, files or shared libraries |
+| Linux | glibc or musl, from the program | A static program on x86_64, ARM64, ARM32 and RISC-V 64. Threads on x86_64. No files or shared libraries |
 | Android | Bionic, from the Android system files | No |
 
 ## Native
@@ -50,12 +50,12 @@ in `core/personalities/compat/linux/linux_syscall.c`. These calls are **not** in
 | Reads a file | `rseq`, `set_robust_list` | also `pread64` | none |
 | Starts a thread | also `clone3`, `madvise` | also `pread64` | none |
 
-A call in the table need not work: `clone` answers `ENOSYS`. glibc goes on without `rseq` and
+A call in the table need not work: `clone` answers `ENOSYS` on every CPU but x86_64. glibc goes on without `rseq` and
 `set_robust_list`, so `linux_hello` runs today. The same source built with
 `musl-gcc -static-pie` was also run by hand in QEMU and passed on all four CPUs.
 
 On ARM64 and RISC-V 64 the C libraries make the same calls under the generic numbers. A static
-glibc program runs there too, on RISC-V 64 only if the library needs no vector instructions. ARM32 and RISC-V 32 need more, see
+glibc program runs there too, on RISC-V 64 only if the library needs no vector instructions. ARM32 has a table of its own, with the old numbers, and runs one too. RISC-V 32 does not yet, see
 [Running Linux Programs](personalities/linux/running-linux-programs.md#32-bit-cpus).
 
 ## Android

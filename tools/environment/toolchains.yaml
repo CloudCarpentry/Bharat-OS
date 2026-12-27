@@ -9,7 +9,7 @@ profiles:
   test: Host CTest suites and the Python tool tests
   abi: Syscall and struct-layout ABI checks
   renode: Embedded and ECU targets under delivery/targets/renode/
-  linux: Linux programs for the ARM64 and RISC-V 64 targets that run them
+  linux: Linux programs for the ARM and RISC-V 64 targets that run them
   lint: clang-tidy build (BHARAT_ENABLE_CLANG_TIDY)
   debug: Source-level debugging and board flashing
 
@@ -197,6 +197,14 @@ tools:
     profiles: [linux]
     needed_by: arm64_desktop_headless_linux (core/services/core/linux_hello)
     packages: {apt: [gcc-aarch64-linux-gnu, libc6-dev-arm64-cross]}
+
+  - id: linux-gcc-arm32
+    kind: command
+    commands: [arm-linux-gnueabihf-gcc]
+    hosts: [linux, wsl]
+    profiles: [linux]
+    needed_by: arm32_edge_headless_linux (core/services/core/linux_hello)
+    packages: {apt: [gcc-arm-linux-gnueabihf, libc6-dev-armhf-cross]}
 
   - id: linux-gcc-riscv64
     kind: command

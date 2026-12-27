@@ -164,6 +164,11 @@ bool      aspace_is_valid_for_tlb(address_space_t *aspace);
 // Utility: overlap check (mostly internal but exposed for testing)
 bool aspace_check_overlap(address_space_t *aspace, uint64_t base, uint64_t length);
 
+/* The first place from start on for length bytes that neither the program nor the kernel
+ * (hal_mm_kernel_ranges) uses */
+kstatus_t aspace_find_free_from(address_space_t *aspace, uintptr_t start, size_t length,
+                                uintptr_t *out_base);
+
 #ifdef __cplusplus
 }
 #endif
