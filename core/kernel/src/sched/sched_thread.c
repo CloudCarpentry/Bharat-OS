@@ -260,6 +260,7 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   if (process) {
     /* Whoever waits for its end may now use its stack */
     (void)thread_wake(process, THREAD_WAIT_END, thread_id, UINT32_MAX, UINT32_MAX);
+    if (process->threads == 0U && process->exit_endpoint != 0U) ipc_endpoint_notify(process->exit_endpoint);
   }
 
   hal_irq_restore(irq_state);

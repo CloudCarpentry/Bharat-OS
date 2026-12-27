@@ -480,6 +480,29 @@ static inline bool bh_thread_ended(const bh_share_parent_t *p, bh_process_exit_t
            out->version == BH_PROCESS_EXIT_ABI_VERSION && out->struct_size == sizeof(*out);
 }
 
+/* Waits until the kernel says that the program has ended. It may have ended before that. */
+static inline int32_t bh_thread_wait_for_exit(const bh_share_parent_t *p, bh_process_exit_t *out) {
+    const void *const endpoint = (const void *)(uintptr_t)p->event_cap;
+    uint8_t message[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX];
+    uint32_t length = 0U;
+
+    /* Only an endpoint from which the caller receives */
+    if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_NOTIFY_EXIT,
+                         (const void *)(uintptr_t)p->send_cap, 0) == 0) return 78;
+    if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_NOTIFY_EXIT, endpoint, 0) != 0) return 79;
+    if (ipc_endpoint_receive(p->event_cap, message, sizeof(message), &length, BH_SHARE_TICKS, 0) !=
+        BH_ERR_INTERRUPTED) return 88;
+    if (!bh_thread_ended(p, out)) return 94;
+    if (out->reason == BH_PROCESS_RUNS) return 80;
+    /* Once, and again for whoever asks later */
+    const long nothing = ipc_endpoint_receive(p->event_cap, message, sizeof(message), &length, 1U, 0);
+    if (nothing != BH_ERR_TRY_AGAIN && nothing != BH_ERR_TIMEOUT) return 76;
+    if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_NOTIFY_EXIT, endpoint, 0) != 0 ||
+        ipc_endpoint_receive(p->event_cap, message, sizeof(message), &length, 1U, 0) !=
+            BH_ERR_INTERRUPTED) return 77;
+    return 0;
+}
+
 /* Returns 0, or the step that failed. The caller then reaps the other program, which the
  * kernel allows only after all its threads have ended. */
 static inline int32_t bh_thread_run_parent(const bh_share_parent_t *p) {
@@ -519,12 +542,8 @@ static inline int32_t bh_thread_run_parent(const bh_share_parent_t *p) {
     }
     if (end == BH_THREAD_MSG_STAY &&
         bh_shared_invoke(p->process_cap, BH_PROCESS_OP_TERMINATE, 0, 0) != 0) return 93;
-    for (uint32_t tick = 0;; ++tick) {
-        if (!bh_thread_ended(p, &ended)) return 94;
-        if (ended.reason != BH_PROCESS_RUNS) break;
-        if (tick == BH_SHARE_TICKS) return 88;
-        bh_share_sleep();
-    }
+    const int32_t waited = bh_thread_wait_for_exit(p, &ended);
+    if (waited != 0) return waited;
     if (ended.threads != 0U ||
         bh_shared_invoke(p->process_cap, BH_PROCESS_OP_QUERY, 0, &info) == 0) return 95;
     switch (end) {

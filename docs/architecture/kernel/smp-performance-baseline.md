@@ -284,7 +284,7 @@ Now a new thread starts where the fewest threads are, and every fourth tick a CP
 
 It has a price on x86_64. Starting and joining a thread that has to stay on the CPU of its creator took 100 to 116 µs before and 116 to 139 µs after, in three pairs of runs. A message between two programs on CPU 0 took 70 to 85 µs before and 87 to 102 µs after. That does not come from one part of the change: without the choice of a CPU, or without the more frequent report of the load, most of it stayed. ARM64 and RISC-V 64 do not show it. It may be how the emulator places the code, but that has not been proven. The other operations did not change beyond the noise.
 
-An idle system costs the same as before: 1.9 to 2.0 percent of a host CPU, against 2.0 to 2.1 without the change, measured on 2026-12-27 on x86_64. That is more than the 0.4 percent from when idle CPUs first stopped their tick, so something since then wakes them more often.
+An idle system costs the same as before: 1.9 to 2.0 percent of a host CPU, against 2.0 to 2.1 without the change, measured on 2026-12-27 on x86_64. That was more than the 0.4 percent from when idle CPUs first stopped their tick, because the process manager asked the kernel ten times per second whether a program had ended. Now the kernel notifies it, and an idle system is at 0.4 percent again.
 
 ## Under Load
 

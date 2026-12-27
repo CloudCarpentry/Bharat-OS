@@ -145,8 +145,9 @@ bharat_status_t bh_pm_handle_reap_v1(const bh_pm_reap_request_v1_t *req, bh_pm_r
 
 // Async kernel notifier
 /* Finds the programs that have ended, also by a fault, and gives back what they held: memory,
- * endpoints and capabilities. Their records stay until somebody reaps them. */
-void bh_pm_collect_ended(void);
+ * endpoints and capabilities. Their records stay until somebody reaps them. Returns true if the
+ * kernel could not finish one yet, so that it is worth another try soon. */
+bool bh_pm_collect_ended(void);
 void bh_pm_notify_exit_v1(uint64_t kernel_process_id, int32_t exit_code, uint32_t exit_reason);
 
 #endif // PROCESS_MANAGER_H

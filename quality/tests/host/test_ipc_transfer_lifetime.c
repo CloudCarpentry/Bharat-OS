@@ -515,7 +515,55 @@ static void test_endpoints_are_limited(void) {
         assert(live_allocations == 0U);
 }
 
+/* One receive ends without a message, whoever comes first, and no message gets lost by it. */
+static void test_notifications(void) {
+        capability_table_t *table = cap_table_create();
+        uint32_t send = 0U, receive = 0U, length = 0U, out = 0U;
+        const uint32_t message = 7U;
+        capability_entry_t entry;
+        bh_ipc_receive_envelope_v1_t envelope;
+        assert(ipc_endpoint_create(table, &send, &receive) == IPC_OK);
+        assert(cap_table_lookup(table, receive, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_RECEIVE,
+                                &entry) == 0);
+
+        /* Nobody waits: the next one is told, once for all of them, before the message */
+        const uint32_t wakes = wake_count;
+        assert(ipc_endpoint_send(table, send, &message, sizeof(message), 0U, 0U, 0U) == IPC_OK);
+        ipc_endpoint_notify(entry.object_ref);
+        ipc_endpoint_notify(entry.object_ref);
+        assert(wake_count == wakes);
+        assert(ipc_endpoint_receive(table, receive, &out, sizeof(out), &length, 0U, NULL) ==
+               IPC_ERR_NOTIFIED && length == 0U);
+        assert(ipc_endpoint_receive(table, receive, &out, sizeof(out), &length, 0U, NULL) == IPC_OK &&
+               out == message);
+        assert(ipc_endpoint_receive(table, receive, &out, sizeof(out), &length, 0U, NULL) ==
+               IPC_ERR_WOULD_BLOCK);
+        ipc_endpoint_notify(entry.object_ref);
+        assert(ipc_endpoint_receive_envelope(table, receive, &out, sizeof(out), &length, 0U,
+                                             &envelope) == IPC_ERR_NOTIFIED);
+
+        /* Somebody waits */
+        bh_thread_t waiter = {.ipc_wakeup_reason = IPC_ERR_TIMEOUT, .ipc_deadline_ticks = 5U};
+        parked_receiver = &waiter;
+        ipc_endpoint_notify(entry.object_ref);
+        assert(wake_count == wakes + 1U && parked_receiver == NULL);
+        assert(waiter.ipc_wakeup_reason == IPC_OK && waiter.ipc_deadline_ticks == 0U);
+        assert(ipc_endpoint_receive(table, receive, &out, sizeof(out), &length, 0U, NULL) ==
+               IPC_ERR_NOTIFIED);
+
+        /* The endpoint is gone, and its place has another one */
+        ipc_endpoint_notify(entry.object_ref);
+        assert(cap_table_revoke(table, send) == 0 && cap_table_revoke(table, receive) == 0);
+        ipc_endpoint_notify(entry.object_ref);
+        assert(ipc_endpoint_create(table, &send, &receive) == IPC_OK);
+        ipc_endpoint_notify(entry.object_ref);
+        assert(ipc_endpoint_receive(table, receive, &out, sizeof(out), &length, 0U, NULL) ==
+               IPC_ERR_WOULD_BLOCK);
+        assert(cap_table_destroy(table) == K_OK && live_allocations == 0U);
+}
+
 int main(void) {
+    test_notifications();
     test_endpoints_are_limited();
     test_authenticated_envelope_lifecycle();
     test_repeated_lifecycle();

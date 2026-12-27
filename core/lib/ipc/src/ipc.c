@@ -111,8 +111,8 @@ static int32_t ipc_status_from_kernel(long status) {
         case BH_ERR_OVERFLOW: return BHARAT_IPC_STATUS_ERR_LENGTH;
         case BH_ERR_CHANNEL_CLOSED:
         case BH_ERR_NOT_FOUND: return BHARAT_IPC_STATUS_ERR_ENDPOINT;
+        case BH_ERR_INTERRUPTED: return BHARAT_IPC_STATUS_NOTIFIED;
         case BH_ERR_FAULT:
-        case BH_ERR_INTERRUPTED:
         case BH_ERR_INTERNAL:
         default: return BHARAT_IPC_STATUS_ERR_INTERNAL;
     }

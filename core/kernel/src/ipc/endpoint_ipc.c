@@ -30,6 +30,7 @@ typedef struct {
 
     ipc_message_t msg;
     uint8_t has_msg;
+    bool notified; /* the next receive returns IPC_ERR_NOTIFIED */
     /* Pointer-free pending transfer; has_msg is 0 empty, 1 queued, 2 claimed.
      * Endpoint lock protects message/claim state. CSpace installation runs only
      * after releasing it; no endpoint lock spans a capability operation. */
@@ -232,6 +233,22 @@ kstatus_t ipc_endpoint_probe(uint64_t endpoint_obj_ref) {
                 ep->recv_cap_refs != 0U;
     spin_unlock(&ep->lock);
     return open ? K_OK : K_ERR_NOT_FOUND;
+}
+
+void ipc_endpoint_notify(uint64_t endpoint_obj_ref) {
+    ipc_endpoint_t *ep = endpoint_lock_ref(endpoint_obj_ref);
+    if (!ep) return;
+    bh_thread_t *receiver = NULL;
+    if (ep->state == IPC_ENDPOINT_STATE_READY) {
+        ep->notified = true;
+        receiver = sched_wait_queue_dequeue(&ep->receivers);
+    }
+    spin_unlock(&ep->lock);
+    if (receiver) {
+        receiver->ipc_wakeup_reason = IPC_OK; /* it looks at the endpoint again */
+        receiver->ipc_deadline_ticks = 0U;
+        sched_wakeup(receiver);
+    }
 }
 
 int ipc_endpoint_release_send_cap(uint64_t endpoint_obj_ref) {
@@ -446,6 +463,7 @@ int ipc_endpoint_create(capability_table_t* table, uint32_t* out_send_cap, uint3
         ep->dropped_msgs = 0U;
         ep->timeouts = 0U;
         ep->receiver_core = 0U;
+        ep->notified = false;
         ipc_endpoint_clear_msg_locked(ep);
         sched_wait_queue_init(&ep->senders);
         sched_wait_queue_init(&ep->receivers);
@@ -758,6 +776,11 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
             return IPC_ERR_CLOSED;
         }
 
+        if (ep->notified) { /* before a message, so that a busy endpoint does not hide it */
+            ep->notified = false;
+            spin_unlock(&ep->lock);
+            return IPC_ERR_NOTIFIED;
+        }
         if (ep->has_msg == 1U) {
             if (!ipc_message_has_caps(ep) || ipc_is_at_home(table)) {
                 break;
@@ -941,6 +964,11 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
             return IPC_ERR_CLOSED;
         }
 
+        if (ep->notified) { /* before a message, so that a busy endpoint does not hide it */
+            ep->notified = false;
+            spin_unlock(&ep->lock);
+            return IPC_ERR_NOTIFIED;
+        }
         if (ep->has_msg == 1U) {
             if (!ipc_message_has_caps(ep) || ipc_is_at_home(table)) {
                 break;

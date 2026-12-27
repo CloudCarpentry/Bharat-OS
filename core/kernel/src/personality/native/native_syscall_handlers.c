@@ -140,6 +140,7 @@ static kstatus_t ipc_status_to_kstatus(int ipc_status) {
         case IPC_ERR_CAP_INSTALL_FAILED: return K_ERR_INTERNAL_BUG;
         case IPC_ERR_CLOSED: return K_ERR_BAD_STATE;
         case IPC_ERR_TIMEOUT: return K_ERR_TIMEOUT;
+        case IPC_ERR_NOTIFIED: return K_ERR_INTERRUPTED;
         case IPC_ERR_CANCELLED: return K_ERR_CANCELLED;
         case IPC_ERR_REVOKED: return K_ERR_CAP_REVOKED;
         default: return K_ERR_INTERNAL_BUG;
