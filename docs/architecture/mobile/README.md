@@ -1,0 +1,67 @@
+---
+title: Native Bharat Mobile OS Architecture and Hardware Capability Matrix
+status: Active
+owner: Mobile Working Group
+last_updated: 2026-12-27
+tags:
+  - docs
+  - architecture
+  - mobile
+  - telephony
+---
+# Native Bharat Mobile OS Architecture
+
+## 1. Native vs. Compatibility Personality Separation
+
+Bharat Mobile OS is built directly on the **Bharat Microkernel** (`MMU_FULL`, per-core scheduling, capability-mediated IPC, and userland system services `namesvc`, `process_manager`, `vm_manager`).
+
+- **Native Mobile Stack**: All telephony, SIM, cellular data, and mobile lifecycle policies live in userland services (`core/services/mobile/`) communicating over capability-checked fixed-width IPC (`interface/contracts/mobile/bharat_telephony_v1.h`). No new kernel syscalls are added for telephony.
+- **Optional Android / Linux Personalities**: Android (`*_mobile_*_android.yaml`) and Linux (`*_mobile_*_linux.yaml`) remain strictly separate optional personalities. Native mobile targets (`*_mobile_headless.yaml`, `*_mobile_gui.yaml`) exclude `android_layer` and `linux_layer`.
+
+## 2. Mobile Hardware Abstraction & Cellular Modem Architecture
+
+```
+Native Mobile Apps (experience/mobile/cli/mobile_ctl.c)
+        │  Capability-checked IPC (BH_TEL_CAP_*)
+        ▼
+Native Telephony Service (core/services/mobile/sim_cellular_service.c)
+        │  bh_modem_backend_ops_t (bounded commands + timeouts + async event queue)
+        ├──► Simulated Backend (sim_modem_v1, is_simulated=1, QEMU/host)
+        └──► Physical Backend  (physical_unsupported -> BH_TEL_ERR_UNSUPPORTED)
+```
+
+- **No Android RIL / Linux Daemon**: Modem transport is abstracted behind `bh_modem_backend_ops_t` (`core/drivers/modem/modem_backend.h`) with explicit monotonic timeouts and bounded event queues.
+- **Fail-Closed Physical Path**: Until real USB/UART/PCIe QMI/MBIM/AT hardware drivers are integrated, `bh_modem_phys_backend_ops()` returns `BH_TEL_ERR_UNSUPPORTED` on every operation.
+
+## 3. SIM Security Model
+
+- All `mobile.telephony` IPC operations require explicit capability bits (`BH_TEL_CAP_READ_STATE`, `BH_TEL_CAP_CALL_CONTROL`, `BH_TEL_CAP_SMS_READ`, `BH_TEL_CAP_SMS_SEND`, `BH_TEL_CAP_DATA_CONTROL`, `BH_TEL_CAP_RADIO_POWER`, `BH_TEL_CAP_SIM_ADMIN`).
+- `bh_sim_status_t` never exposes raw PINs, PUKs, IMSIs, or authentication keys.
+- Failed PIN attempts decrement `pin_retries_left` and transition to `BH_SIM_STATE_PUK_REQUIRED` on exhaustion.
+
+## 4. Simulation vs. Hardware Evidence
+
+- Every simulated struct (`bh_modem_info_t`, `bh_sim_status_t`, `bh_reg_status_t`, `bh_signal_quality_t`, `bh_call_info_t`, `bh_sms_message_t`, `bh_data_session_t`, `bh_modem_event_t`) carries `is_simulated = 1`.
+- Simulated tests never print physical hardware qualification markers and never claim real cellular calls, SMS, or mobile data work without physical modem hardware and an authorized cellular network.
+
+## 5. Hardware Capability & Architecture Support Matrix
+
+| Capability / Component | ARM64 (`qemu-virt`) | RISC-V64 (`virt`) | x86_64 (`q35`) | Future PinePhone (`A64`) |
+|---|---|---|---|---|
+| Native Microkernel & IPC | REAL (QEMU) | REAL (QEMU) | REAL (QEMU) | PLANNED |
+| Headless Mobile Target | `arm64_mobile_headless` | `riscv64_mobile_headless` | `x86_64_mobile_headless` | PLANNED (`pinephone_a64`) |
+| GUI Mobile Target | `arm64_mobile_gui` | `riscv64_mobile_gui` | `x86_64_mobile_gui` | PLANNED |
+| Native Smartphone Pack | `smartphone_arm64` (BLOCKED on `MMU_FULL` proof) | `smartphone_riscv64` (BLOCKED on `MMU_FULL` proof) | `smartphone_x86_64` (BLOCKED on `MMU_FULL` proof) | PLANNED |
+| Telephony IPC Contract v1 | REAL (`bharat_telephony_v1.h`) | REAL (`bharat_telephony_v1.h`) | REAL (`bharat_telephony_v1.h`) | REAL |
+| Simulated Cellular Service | SIMULATED (`sim_modem_v1`) | SIMULATED (`sim_modem_v1`) | SIMULATED (`sim_modem_v1`) | N/A |
+| Physical Cellular Modem (EG25-G / QMI / AT) | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | REQUIRED (UART/USB) |
+| Wi-Fi / Bluetooth / GNSS / Audio / Camera | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | REQUIRED |
+| Battery / Charging / Thermal PMIC | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | REQUIRED (AXP803) |
+
+## 6. Required Future PinePhone (Allwinner A64) Board Support
+
+To bring up Bharat Mobile OS on physical PinePhone hardware:
+1. Board manifest (`platform/boards/pinephone_a64/`) with Allwinner A64 DTB, UART0 console, and MMIO regions.
+2. AXP803 PMIC driver for battery, charging, and modem power rail sequencing.
+3. Quectel EG25-G physical modem backend implementing `bh_modem_backend_ops_t` over USB/UART (AT + QMI/MBIM).
+4. MIPI-DSI panel + Goodix GT917S touch + I2S audio codec drivers.
