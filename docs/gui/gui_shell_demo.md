@@ -64,7 +64,8 @@ Not every device needs a desktop. The field `gui_level` of a target file chooses
 | `single` | Phones, panels, kiosks | The shell on the whole screen |
 | `windows` | Desktops | The shell with a taskbar, and programs with windows |
 
-A target with `BHARAT_BOOT_GUI` gets `windows` on the desktop profile and `single` on the mobile one without the field.
+A target with `BHARAT_BOOT_GUI` gets `windows` on the desktop profile without the field, and `single` on the profiles
+mobile, edge and automotive_infotainment.
 The programs of a level are not in the image of a lower one. How the shell looks is another question: it follows the size
 of the display, see Layouts.
 
@@ -105,6 +106,17 @@ brings back the last line. Both only show, and can change nothing.
 | Car | at least twice as wide as high | Large bar on the left, for touch and knob |
 | Phone | higher than wide | Bar at the bottom |
 | Watch | less than 320 wide or high | None: tiles and Back. A round display gets wider margins |
+
+In QEMU the monitor of the target chooses the size, see [ADR-047](../adr/ADR-047-displays-of-different-devices.md):
+
+```bash
+./nirmaan demo arm64_mobile_gui         # phone, 480 x 800
+./nirmaan demo arm32_edge_gui           # operator panel, 800 x 480, 32 bit
+./nirmaan demo arm64_infotainment_gui   # car, 1280 x 480
+
+# Any other display, here a watch. The pictures are saved as home.ppm and after-click.ppm
+python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/arm32_edge_gui.yaml --display 240 240
+```
 
 Displays of ADR-035 Tier 1, such as 128 x 64 monochrome, use `core/stacks/ui/lcd/tiny_ui.c` and not LVGL.
 

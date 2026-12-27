@@ -32,6 +32,15 @@ HOME_MARKER = "UI_NATIVE: HOME_VISIBLE"
 PROGRAMS_MARKER = "[gui] front panel="
 INPUT_MARKER = "[gui] input-observed"
 SCREEN_MARKER = "[gui] screen="
+# The middle of the System tile on Home. Each size has another layout (shell_layout.c)
+SYSTEM_TILE = {
+    (1024, 768): (272, 252),
+    (800, 480): (196, 252),
+    (480, 800): (89, 395),
+    (1280, 480): (920, 122),
+    (240, 240): (120, 156),
+    (1920, 1080): (406, 364),
+}
 ABSOLUTE_MAX = 32767  # the range of QMP for every absolute pointer
 MODE_PATTERN = re.compile(r"\[gui\] display-ready width=(\d+) height=(\d+)")
 FORBIDDEN_MARKERS = ("PANIC", "ASSERT", "FAULT", "Unhandled exception")
@@ -426,6 +435,16 @@ def press_chord(qmp: QmpClient, names: list[str]) -> None:
         send_key(qmp, name, False)
 
 
+def with_display_size(command: list[str], size: tuple[int, int]) -> list[str]:
+    """The same machine with a monitor of another size. The kernel reads it from the EDID."""
+    display = [i for i, argument in enumerate(command) if argument.split(",")[0] == "bochs-display"]
+    if len(display) != 1:
+        raise GuiSmokeError("--display needs a target with one bochs-display")
+    changed = list(command)
+    changed[display[0]] = f"bochs-display,xres={size[0]},yres={size[1]}"
+    return changed
+
+
 def has_tablet(command: list[str]) -> bool:
     """A tablet reports positions, and a mouse only how far it moved."""
     return any(argument.startswith("virtio-tablet") for argument in command)
@@ -597,6 +616,8 @@ def run_smoke(args: argparse.Namespace) -> None:
         path.unlink(missing_ok=True)
 
     command = make_qemu_command(manifest, serial_log, qmp_address)
+    if args.display:
+        command = with_display_size(command, tuple(args.display))
     print(f"[gui-smoke] target: {target_path}")
     print(f"[gui-smoke] qemu: {' '.join(command)}", flush=True)
     deadline = time.monotonic() + args.timeout
@@ -614,6 +635,11 @@ def run_smoke(args: argparse.Namespace) -> None:
             )
             qmp = QmpClient(qmp_address, deadline)
             width, height = wait_for_markers(serial_log, process, deadline)
+            if args.display and (width, height) != tuple(args.display):
+                raise GuiSmokeError(f"the guest shows {width}x{height}, not what the monitor asks for")
+            click = args.click or SYSTEM_TILE.get((width, height))
+            if args.input and click is None:
+                raise GuiSmokeError(f"--input needs --click for a display of {width}x{height}")
             limits = {
                 "minimum_colors": args.minimum_colors,
                 "minimum_non_dominant_ratio": args.minimum_non_dominant_ratio,
@@ -640,9 +666,9 @@ def run_smoke(args: argparse.Namespace) -> None:
                     maximum_changed_ratio=args.maximum_changed_ratio,
                 )
                 if fingers is not None:
-                    fingers.tap(*args.click)
+                    fingers.tap(*click)
                 else:
-                    pointer.click(*args.click)
+                    pointer.click(*click)
                 wait_for_marker(serial_log, process, deadline, SCREEN_MARKER)
                 opened, _ = capture_change(
                     qmp, after_click, focused, deadline,
@@ -699,8 +725,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         nargs=2,
         metavar=("X", "Y"),
-        default=(272, 252),
-        help="what --input clicks; it must open a screen (default: the System tile at 1024x768)",
+        help="what --input clicks; it must open a screen (default: the System tile)",
+    )
+    parser.add_argument(
+        "--display",
+        type=int,
+        nargs=2,
+        metavar=("WIDTH", "HEIGHT"),
+        help="give the machine a monitor of this size and require the guest to use it",
     )
     parser.add_argument(
         "--minimum-colors",

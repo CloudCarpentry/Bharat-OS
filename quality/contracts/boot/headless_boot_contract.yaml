@@ -51,6 +51,26 @@ targets:
     alias_of: arm64_desktop_headless
     also_required: *windows_shown
 
+  arm64_infotainment_gui:
+    description: "ARM64 display of a car, 1280x480"
+    alias_of: arm64_desktop_headless
+    also_required: *desktop_shown
+
+  arm64_desktop_smp_gui:
+    description: "ARM64 graphical desktop on four CPUs"
+    alias_of: arm64_desktop_smp_headless
+    also_required: *windows_shown
+
+  arm32_edge_gui:
+    description: "ARM32 operator panel, 800x480"
+    alias_of: arm32_mmu_lite_headless
+    also_required: *desktop_shown
+
+  riscv32_edge_gui:
+    description: "RISC-V 32 operator panel, 800x480"
+    alias_of: riscv32_mmu_lite_headless
+    also_required: *desktop_shown
+
   riscv64_desktop_gui:
     description: "RISC-V graphical desktop must also complete real userspace bootstrap"
     alias_of: riscv64_desktop_headless

@@ -106,6 +106,9 @@ def test_rtos_targets_explicitly_launch_static_supervisor(target):
 @pytest.mark.parametrize("target,level", [
     ("x86_64_desktop_gui", "windows"), ("arm64_mobile_gui", "single"), ("x86_64_desktop_headless", "none"),
     ("arm64_automotive_headless", "none"), ("arm32_rtos_mpu_headless", "none"),
+    ("arm64_desktop_smp_gui", "windows"), ("arm64_infotainment_gui", "single"),
+    ("arm32_edge_gui", "single"), ("riscv32_edge_gui", "single"),
+    ("arm32_edge_headless", "none"), ("riscv32_edge_headless", "none"),
 ])
 def test_each_kind_of_device_has_its_gui_level(target, level):
     repo = Path(__file__).resolve().parents[3]
@@ -126,7 +129,7 @@ def test_a_target_can_choose_its_gui_level():
     with pytest.raises(ValueError, match="Unknown gui_level"):
         gui_level({**target, "gui_level": "huge"})
     # A level that the build cannot have is an error, and not silently less
-    for changed in ({"device_profile": "edge"}, {"build": {}}):
+    for changed in ({"device_profile": "rtos"}, {"build": {}}):
         assert gui_level({**target, **changed}) == "none"
         with pytest.raises(ValueError, match="needs BHARAT_BOOT_GUI"):
             gui_level({**target, **changed, "gui_level": "single"})
@@ -134,7 +137,7 @@ def test_a_target_can_choose_its_gui_level():
 
 @pytest.mark.parametrize("target,starts", [
     ("x86_64_desktop_gui", True), ("riscv64_desktop_gui", True), ("arm64_mobile_gui", True),
-    ("x86_64_desktop_headless", False), ("arm32_edge_gui", False),
+    ("x86_64_desktop_headless", False), ("arm32_edge_gui", True), ("arm32_edge_headless", False),
 ])
 def test_desktop_programs_are_packed_where_init_starts_them(target, starts):
     repo = Path(__file__).resolve().parents[3]

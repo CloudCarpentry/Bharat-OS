@@ -34,12 +34,15 @@ Bharat-OS defines three distinct device profile classes for boot and display exp
 |---|---|---|---|---|---|---|---|---|---|
 | **x86_64** | `x86_64_desktop_gui.yaml` | `FULL` | VirtIO-GPU / Bochs / Memory Framebuffer | PS/2, VirtIO Input | Yes (Branded + LVGL) | Yes (Interactive) | **PASS** | **PASS** | Primary interactive desktop & showcase platform |
 | **x86_64 (Headless)** | `x86_64_desktop_headless.yaml` | `HEADLESS` | None (Serial console) | 16550 UART | Fallback (Serial markers) | Fallback (Serial stream) | **PASS** | **PASS** | Verified in automated CI matrix |
-| **ARM64** | `arm64_desktop_gui.yaml` | `FULL` | VirtIO-GPU MMIO / RAMFB | VirtIO Input | Yes (Branded + LVGL) | Yes (Interactive) | **PASS** | **PASS** | QEMU `virt` machine with VirtIO-GPU |
+| **ARM64** | `arm64_desktop_gui.yaml` | `FULL` | bochs-display (EDID size) | VirtIO Input | Yes (Branded + LVGL) | Yes (Interactive) | **PASS** | **PASS** | QEMU `virt` machine |
 | **ARM64 (Headless)** | `arm64_desktop_headless.yaml` | `HEADLESS` | None (PL011 Serial) | PL011 UART | Fallback (Serial markers) | Fallback (Serial stream) | **PASS** | **PASS** | Verified in automated CI matrix |
 | **ARM32** | `arm32_mmu_lite_headless.yaml` | `HEADLESS` | Serial (PL110 planned) | PL011 UART | Fallback (Serial markers) | Fallback (Serial stream) | **PASS** | **BLOCKED** | Prerequisites: Independent PMM boot resolution in progress |
-| **RISC-V64** | `riscv64_desktop_gui.yaml` | `FULL` | VirtIO-GPU MMIO | VirtIO Input | Yes (Branded + LVGL) | Yes (Interactive) | **PASS** | **PASS** | QEMU `virt` machine |
+| **RISC-V64** | `riscv64_desktop_gui.yaml` | `FULL` | bochs-display (EDID size) | VirtIO Input | Yes (Branded + LVGL) | Yes (Interactive) | **PASS** | **PASS** | QEMU `virt` machine |
 | **RISC-V64 (Headless)** | `riscv64_desktop_headless.yaml` | `HEADLESS` | None (16550 UART) | 16550 UART | Fallback (Serial markers) | Fallback (Serial stream) | **PASS** | **PASS** | Verified in automated CI matrix |
 | **RISC-V32** | `riscv32_mmu_lite_headless.yaml` | `HEADLESS` / `COMPACT` | Serial / Linear FB (optional) | 16550 UART | Fallback (Serial markers) | Fallback (Serial stream) | **PASS** | **PASS** | Resource-constrained embedded target |
+| **ARM64 (car)** | `arm64_infotainment_gui.yaml` | `FULL` | bochs-display (EDID size) | VirtIO Input | Yes (Branded + LVGL) | Yes (Interactive) | **PASS** | **PASS** | 1280x480, one program on the whole screen |
+| **ARM32 (panel)** | `arm32_edge_gui.yaml` | `FULL` | bochs-display (EDID size) | VirtIO Input | Yes (Branded + LVGL) | Yes (Interactive) | **PASS** | **PASS** | 800x480, one program on the whole screen |
+| **RISC-V32 (panel)** | `riscv32_edge_gui.yaml` | `FULL` | bochs-display (EDID size) | VirtIO Input | Yes (Branded + LVGL) | Yes (Interactive) | **PASS** | **PASS** | 800x480, one program on the whole screen |
 
 ---
 

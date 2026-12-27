@@ -38,7 +38,8 @@ broker has copied the first picture to the screen.
 Several programs have windows, and the window of a crashed program goes away, see
 [ADR-043](../adr/ADR-043-windows-of-several-programs.md). The user starts them from a taskbar, and each kind of device
 has a GUI level, see [ADR-045](../adr/ADR-045-taskbar-programs-and-gui-levels.md). A system monitor and a terminal show
-real values, see [ADR-046](../adr/ADR-046-read-only-system-information.md).
+real values, see [ADR-046](../adr/ADR-046-read-only-system-information.md). Phones, 32-bit panels and a car display
+show the shell in their own size, see [ADR-047](../adr/ADR-047-displays-of-different-devices.md).
 
 ## GUI-002 — QEMU visual smoke harness (done)
 
