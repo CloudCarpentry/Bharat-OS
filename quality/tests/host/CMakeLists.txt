@@ -2102,3 +2102,17 @@ target_link_options(test_slab_stock PRIVATE -Wl,--gc-sections)
 target_link_libraries(test_slab_stock PRIVATE pthread)
 add_test(NAME host_test_slab_stock COMMAND test_slab_stock)
 set_tests_properties(host_test_slab_stock PROPERTIES LABELS "pmm")
+
+add_executable(test_modbus
+    protocols/modbus/test_modbus.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_crc.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_frame.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_server.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_client.c
+)
+target_include_directories(test_modbus PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_modbus PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_modbus COMMAND test_modbus)
+set_tests_properties(host_test_modbus PROPERTIES LABELS "protocol;modbus;industrial")
