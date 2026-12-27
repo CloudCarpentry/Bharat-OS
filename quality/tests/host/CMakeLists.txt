@@ -274,6 +274,59 @@ target_include_directories(test_id_allocator PRIVATE
 add_test(NAME host_test_id_allocator COMMAND test_id_allocator)
 set_tests_properties(host_test_id_allocator PROPERTIES LABELS "capability")
 
+foreach(bh_ds_test
+    test_bh_bitmap
+    test_bh_cpumask
+    test_bh_handle_table
+    test_bh_list
+    test_bh_mpsc_queue
+    test_bh_range_tree
+    test_bh_rcu_stub
+    test_bh_registry
+    test_bh_ring
+    test_bh_seqlock
+)
+    set(_bh_ds_src "")
+    if(bh_ds_test STREQUAL "test_bh_bitmap")
+        set(_bh_ds_src ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_bitmap.c)
+    elseif(bh_ds_test STREQUAL "test_bh_cpumask")
+        set(_bh_ds_src ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_cpumask.c)
+    elseif(bh_ds_test STREQUAL "test_bh_handle_table")
+        set(_bh_ds_src ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_handle_table.c)
+    elseif(bh_ds_test STREQUAL "test_bh_mpsc_queue")
+        set(_bh_ds_src ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_mpsc_queue.c)
+    elseif(bh_ds_test STREQUAL "test_bh_range_tree")
+        set(_bh_ds_src ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_range_tree.c)
+    elseif(bh_ds_test STREQUAL "test_bh_rcu_stub")
+        set(_bh_ds_src ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_rcu_stub.c)
+    elseif(bh_ds_test STREQUAL "test_bh_registry")
+        set(_bh_ds_src ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_registry.c)
+    elseif(bh_ds_test STREQUAL "test_bh_ring")
+        set(_bh_ds_src ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_ring.c)
+    elseif(bh_ds_test STREQUAL "test_bh_seqlock")
+        set(_bh_ds_src
+            ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_seqlock.c
+            ${CMAKE_SOURCE_DIR}/core/arch/x86/x86_64/cpu_relax.c
+        )
+    endif()
+
+    add_executable(${bh_ds_test}
+        ../core/ds/${bh_ds_test}.c
+        ${_bh_ds_src}
+    )
+    target_include_directories(${bh_ds_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+    )
+    if(bh_ds_test STREQUAL "test_bh_mpsc_queue")
+        target_link_libraries(${bh_ds_test} PRIVATE pthread)
+    endif()
+    target_compile_options(${bh_ds_test} PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_${bh_ds_test} COMMAND ${bh_ds_test})
+    set_tests_properties(host_${bh_ds_test} PROPERTIES LABELS "ds;core")
+endforeach()
+
 add_executable(test_servicemgr
     "${CMAKE_CURRENT_SOURCE_DIR}/test_servicemgr.c"
     "${CMAKE_SOURCE_DIR}/core/services/servicemgr/tests/test_support.c"
