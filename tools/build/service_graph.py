@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from tools.build.switches import target_switch
+
 # Device profiles on which init starts vm_manager (core/services/core/init/init_manifest.c).
 VM_MANAGER_PROFILES = ("desktop", "mobile")
 
@@ -23,18 +25,13 @@ GUI_LEVELS = {
 GUI_LEVEL_OF_PROFILE = {"desktop": "windows", "mobile": "single"}
 
 
-def _is_on(raw_target: dict, name: str) -> bool:
-    defs = raw_target.get("build", {}).get("cmake_defs", {})
-    return str(defs.get(name, "OFF")).upper() in ("ON", "TRUE", "1", "YES")
-
-
 def gui_level(raw_target: dict) -> str:
     """The GUI level of a target. Refuses one that its build could not have."""
     chosen = raw_target.get("gui_level")
     if chosen is not None and chosen not in GUI_LEVELS:
         raise ValueError(f"Unknown gui_level '{chosen}'. There are: {', '.join(GUI_LEVELS)}.")
     profile = raw_target.get("device_profile")
-    possible = _is_on(raw_target, "BHARAT_BOOT_GUI") and profile in GUI_LEVEL_OF_PROFILE
+    possible = target_switch(raw_target, "BHARAT_BOOT_GUI") and profile in GUI_LEVEL_OF_PROFILE
     if chosen in (None, "none"):
         return chosen or (GUI_LEVEL_OF_PROFILE[profile] if possible else "none")
     if not possible:
@@ -48,7 +45,7 @@ LINUX_PROGRAM_ARCHS = ("x86_64", "arm64", "arm32", "riscv64")
 
 def _runs_linux_program(raw_target: dict) -> bool:
     """Whether the kernel has the Linux layer for its programs."""
-    return raw_target.get("arch") in LINUX_PROGRAM_ARCHS and _is_on(raw_target, "BHARAT_ENABLE_COMPAT_LINUX")
+    return raw_target.get("arch") in LINUX_PROGRAM_ARCHS and target_switch(raw_target, "BHARAT_ENABLE_COMPAT_LINUX")
 
 
 def resolve_service_graph(target, repo_root: Path, services_of_pack: dict | None = None):

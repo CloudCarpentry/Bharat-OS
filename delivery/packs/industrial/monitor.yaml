@@ -34,3 +34,5 @@ resource_policy:
   kernel_ram_kib: 2048
 validation:
   require: [boot, services_running, isolation, restart, excluded_parts_absent, size_budget]
+  acceptance:
+    rt_task: ["RT_PROGRAMS: SHARED_MEMORY", "RT_PROGRAMS: MEMORY_LIMIT", "RT_PROGRAMS: THREADS"]

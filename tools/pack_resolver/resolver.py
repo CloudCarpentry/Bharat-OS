@@ -23,6 +23,14 @@ FOOTPRINTS = Path("delivery/configs/footprint/footprint_matrix.csv")
 RESULT_VERSION = 1
 RESOLVED, BLOCKED, REFUSED = "RESOLVED", "BLOCKED", "REFUSED"
 
+# Kinds of problems. Each reason has one, so that "this board cannot" is never mistaken for
+# "nobody has shown it yet".
+WRONG_PACK = "wrong_pack"
+UNSUPPORTED = "unsupported_hardware"
+NOT_FINISHED = "unfinished"
+NO_EVIDENCE = "missing_evidence"
+PROBLEM_KINDS = (WRONG_PACK, UNSUPPORTED, NOT_FINISHED, NO_EVIDENCE)
+
 PERSONALITY_LAYERS = {"LINUX": "linux_layer", "ANDROID": "android_layer", "WINDOWS": "windows_layer"}
 FOOTPRINT_MODELS = {"MPU": "MPU_ONLY", "MMU_LITE": "MMU_LITE", "MMU_FULL": "MMU_FULL"}
 # The program that starts all others (tools/build/target_resolver.py)
@@ -46,6 +54,7 @@ class _Resolution:
         self.footprints = footprints
         self.refusals = []
         self.blockers = []
+        self.problems = {kind: [] for kind in PROBLEM_KINDS}
         self.left_out = {}  # optional parts that the image does not get, with the reason
         self.included = {}  # part -> why the image has it
         self.required, self.optional, self.excluded = [], [], set()
@@ -55,13 +64,15 @@ class _Resolution:
         self.runtime = pack["profiles"]["runtime"]
         self.configuration = (self.architecture, self.board, self.memory, self.runtime)
 
-    def refuse(self, reason: str) -> None:
+    def refuse(self, reason: str, kind: str = WRONG_PACK) -> None:
         if reason not in self.refusals:
             self.refusals.append(reason)
+            self.problems[kind].append(reason)
 
-    def block(self, reason: str) -> None:
+    def block(self, reason: str, kind: str = NOT_FINISHED) -> None:
         if reason not in self.blockers:
             self.blockers.append(reason)
+            self.problems[kind].append(reason)
 
     # The machine
 
@@ -73,11 +84,11 @@ class _Resolution:
             self.refuse(f"target: unknown architecture {self.architecture}")
         elif self.memory not in architecture["memory"]:
             self.refuse(f"target: {self.architecture} has no {self.memory}, only "
-                        f"{' and '.join(architecture['memory'])}")
+                        f"{' and '.join(architecture['memory'])}", UNSUPPORTED)
         if board is None:
             self.refuse(f"target: unknown board {self.board}")
         elif architecture is not None and self.architecture not in board["architectures"]:
-            self.refuse(f"target: the board {self.board} is not {self.architecture}")
+            self.refuse(f"target: the board {self.board} is not {self.architecture}", UNSUPPORTED)
         return len(self.refusals) == before
 
     # What the pack asks for
@@ -141,7 +152,10 @@ class _Resolution:
                 if configuration == self.configuration and not lines.isdisjoint(part.proof)]
 
     def unfinished(self, part: Part) -> str | None:
-        """Why the part does not work yet."""
+        """Why the part does not work yet, or why nobody can know that it does."""
+        return self.not_ready(part) or self.not_shown(part)
+
+    def not_ready(self, part: Part) -> str | None:
         if not part.exists:
             return "is not written yet"
         for identifier, level in part.maturity.items():
@@ -149,6 +163,9 @@ class _Resolution:
                 return f"is {level} in the maturity list ({identifier})"
         if part.section == "services" and part.runtimes is None:
             return "cannot be put into an image yet (it is not in the services catalog)"
+        return None
+
+    def not_shown(self, part: Part) -> str | None:
         if not self.proven_by(part):
             return (f"is not shown at work by any boot test on {self.board} with {self.memory} "
                     f"and the {self.runtime} runtime")
@@ -202,11 +219,13 @@ class _Resolution:
                 continue
             misfit = self.misfit(part)
             if misfit:
-                self.refuse(f"{part_id}: {misfit} ({why})")
+                self.refuse(f"{part_id}: {misfit} ({why})", UNSUPPORTED)
                 continue
-            unfinished = self.unfinished(part)
-            if unfinished:
-                self.block(f"{part_id}: {unfinished} ({why})")
+            not_ready, not_shown = self.not_ready(part), self.not_shown(part)
+            if not_ready:
+                self.block(f"{part_id}: {not_ready} ({why})")
+            elif not_shown:
+                self.block(f"{part_id}: {not_shown} ({why})", NO_EVIDENCE)
             for other in self.conflicts_with(part, self.included):
                 self.refuse(f"{part_id}: cannot be together with {other}")
             self.included[part_id] = why
@@ -247,6 +266,26 @@ class _Resolution:
                                           else "in every image, but no boot test shows it here")
                 self.left_out.pop(part.id, None)
 
+    def check_dependencies(self) -> None:
+        """Looks at the finished choice again: everything that a part needs must be there."""
+        for part_id in self.included:
+            for needed in self.registry.parts[part_id].requires:
+                if needed not in self.included and needed not in self.excluded:
+                    self.refuse(f"{part_id}: needs {needed}, which the image does not have "
+                                f"({self.included[part_id]})")
+                elif needed in self.excluded and not self.registry.parts[needed].always_on:
+                    self.refuse(f"{needed}: excluded by the pack, but required by {part_id}")
+
+    def check_acceptance(self) -> None:
+        """Each application needs a test of its own: that it starts says little about it."""
+        tests = self.pack["validation"].get("acceptance", {})
+        for name in sorted(tests):
+            if name not in self.included and name not in self.left_out:
+                self.refuse(f"validation: acceptance names {name}, which the image does not have")
+        for part_id in self.included:
+            if self.registry.parts[part_id].section == "applications" and part_id not in tests:
+                self.block(f"{part_id}: the pack has no acceptance test for it", NO_EVIDENCE)
+
     # Limits
 
     def programs(self) -> list:
@@ -257,7 +296,7 @@ class _Resolution:
         needed = set(self.pack.get("hardware", {}).get("required", []))
         for name in sorted(needed):
             if name not in available:
-                self.refuse(f"hardware: {self.board} has no {name}")
+                self.refuse(f"hardware: {self.board} has no {name}", UNSUPPORTED)
         for part_id in self.included:
             needed.update(self.registry.parts[part_id].hardware)
         return sorted(needed)
@@ -329,7 +368,7 @@ class _Resolution:
     def describe(self, part_id: str) -> dict:
         part = self.registry.parts[part_id]
         described = {"section": part.section, "because": self.included[part_id],
-                     "shown_by": self.proven_by(part)}
+                     "needs": sorted(part.requires), "shown_by": self.proven_by(part)}
         if part.maturity:
             described["maturity"] = part.maturity
         return described
@@ -341,12 +380,15 @@ class _Resolution:
             self.include_required()
             self.include_optional()
             self.include_unavoidable()
+            self.check_dependencies()
+            self.check_acceptance()
             hardware = self.check_hardware()
             self.check_grants()
             least = self.check_budgets()
         outcome = REFUSED if self.refusals else BLOCKED if self.blockers else RESOLVED
         answer = {"result": outcome, "refused_because": sorted(self.refusals),
-                  "blocked_because": sorted(self.blockers)}
+                  "blocked_because": sorted(self.blockers),
+                  "problems": {kind: sorted(reasons) for kind, reasons in self.problems.items()}}
         if outcome == REFUSED:
             return answer
         programs = set(self.programs())
@@ -363,6 +405,9 @@ class _Resolution:
                                   if name in programs},
             "resource_budgets": {"allowed": self.pack["resource_policy"], "least_use": least},
             "validation": {name: "NOT_RUN" for name in self.pack["validation"]["require"]},
+            "acceptance": {name: lines for name, lines
+                           in self.pack["validation"].get("acceptance", {}).items()
+                           if name in self.included},
         })
         if outcome == RESOLVED:
             answer["build"] = {
@@ -380,7 +425,8 @@ def resolve_pack(pack, registry: Registry, repo_root: Path, expected_id: str | N
     errors = schema_errors(pack, facts.load_yaml(repo_root / PACK_SCHEMA), "pack")
     footprints = _read_footprints(repo_root)
     if errors:
-        answer.update({"result": REFUSED, "refused_because": errors, "blocked_because": []})
+        answer.update({"result": REFUSED, "refused_because": errors, "blocked_because": [],
+                       "problems": {**{kind: [] for kind in PROBLEM_KINDS}, WRONG_PACK: errors}})
     else:
         answer["product"] = pack["product"]["name"]
         answer["requested_pack"] = pack["product"]["pack"]
