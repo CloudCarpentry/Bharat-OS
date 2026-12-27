@@ -30,7 +30,7 @@ Root Documentation:
 
 ## When to Author or Update an ADR
 
-An ADR in [`docs/adr/`](file:///c:/workspace/Crazy_idea/Bharat-OS/docs/adr) is **mandatory** when a task:
+An ADR in [`docs/adr/`](../../../docs/adr) is **mandatory** when a task:
 1. Changes or introduces an object ownership model or cross-core synchronization protocol.
 2. Changes or adds a public syscall, UAPI header, or capability rights bitmask.
 3. Alters memory model dispatching or backend neutrality (`MMU_FULL`, `MMU_LITE`, `MPU/PMP`).

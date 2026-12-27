@@ -1,3 +1,14 @@
+---
+title: Bharat-OS Architecture & Code Review Index
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - reviews
+see_also:
+  - ../README.md
+---
 # Bharat-OS Architecture & Code Review Index
 
 This directory maintains the historical, completed, and active architectural reviews, audits, and gap analyses for Bharat-OS.

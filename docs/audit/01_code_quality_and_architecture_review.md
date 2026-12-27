@@ -1,3 +1,14 @@
+---
+title: "Bharat-OS: Critical Code Quality & Architecture Audit"
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - audit
+see_also:
+  - README.md
+---
 # Bharat-OS: Critical Code Quality & Architecture Audit
 
 This report highlights code-level defects, structural risks, and technical debt found across the repository, translating them into actionable tasks.

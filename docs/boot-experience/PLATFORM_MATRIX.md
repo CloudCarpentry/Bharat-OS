@@ -1,3 +1,14 @@
+---
+title: Bharat-OS Cross-Architecture Display & Device Profile Matrix
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - boot-experience
+see_also:
+  - README.md
+---
 # Bharat-OS Cross-Architecture Display & Device Profile Matrix
 
 **Date**: 2026-10-10  

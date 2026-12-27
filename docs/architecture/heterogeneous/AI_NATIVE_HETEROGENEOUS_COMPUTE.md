@@ -1,3 +1,15 @@
+---
+title: Heterogeneous Compute and AI-Native Operating System Architecture
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+  - heterogeneous
+see_also:
+  - README.md
+---
 # Heterogeneous Compute and AI-Native Operating System Architecture
 
 This document defines Bharat-OS's heterogeneous compute and AI-native architecture. It establishes common contracts and mechanisms across CPU, GPU, NPU, DSP, and domain accelerators while preserving our core design principles:

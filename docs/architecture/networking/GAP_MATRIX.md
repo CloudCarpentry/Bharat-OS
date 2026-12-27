@@ -1,3 +1,15 @@
+---
+title: Gap Matrix
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+  - networking
+see_also:
+  - README.md
+---
 ## Production-readiness gap matrix
 
 - Memory safety: Good, bounds checking exists.

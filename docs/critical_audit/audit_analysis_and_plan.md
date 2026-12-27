@@ -1,3 +1,14 @@
+---
+title: "Audit Analysis: Capability Lifecycle and System Semantics"
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - critical_audit
+see_also:
+  - README.md
+---
 # Audit Analysis: Capability Lifecycle and System Semantics
 
 ## 1. Overview

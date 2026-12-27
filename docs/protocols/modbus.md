@@ -1,3 +1,14 @@
+---
+title: "Modbus Protocol Library (`BH-PROTO-001`)"
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - protocols
+see_also:
+  - README.md
+---
 # Modbus Protocol Library (`BH-PROTO-001`)
 
 Portable, freestanding C implementation of Modbus RTU and Modbus TCP (MBAP) framing, register maps, exception handling, and a transport-independent client with monotonic-clock timeouts.

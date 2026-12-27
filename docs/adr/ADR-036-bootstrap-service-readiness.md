@@ -3,8 +3,12 @@ title: Real CORE bootstrap through capability invocation and child-specific IPC
 status: Proposed
 owner: Kernel and Services Working Group
 last_updated: 2026-10-09
+tags:
+  - docs
+  - adr
+see_also:
+  - README.md
 ---
-
 # ADR-036: Real bootstrap launch and readiness
 
 ## Context and decision

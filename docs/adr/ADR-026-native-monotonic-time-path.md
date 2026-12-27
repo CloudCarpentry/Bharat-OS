@@ -3,8 +3,12 @@ title: "ADR-026: Native monotonic time path"
 status: Accepted
 owner: Kernel ABI Maintainers
 last_updated: 2026-08-13
+tags:
+  - docs
+  - adr
+see_also:
+  - README.md
 ---
-
 # ADR-026: Native monotonic time path
 
 ## Context

@@ -1,13 +1,17 @@
 ---
 title: User-Space Driver for the Virtio GPU
 status: Accepted
-date: 2026-12-27
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - adr
 see_also:
   - ADR-041-user-space-screen-ownership.md
   - ADR-042-user-space-input-devices.md
   - ADR-047-displays-of-different-devices.md
+date: 2026-12-27
 ---
-
 # Context
 
 Until now a screen was memory: the display shows whatever is written there. A virtio GPU, the usual display of a virtual

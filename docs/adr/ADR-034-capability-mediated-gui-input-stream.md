@@ -1,9 +1,15 @@
 ---
 title: Capability-mediated GUI input stream
 status: Accepted
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - adr
+see_also:
+  - README.md
 date: 2026-08-13
 ---
-
 # Context
 
 The GUI showcase previously satisfied the LVGL input symbol with an application

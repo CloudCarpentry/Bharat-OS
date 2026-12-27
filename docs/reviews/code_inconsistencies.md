@@ -1,8 +1,19 @@
+---
+title: Codebase Inconsistency Review
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - reviews
+see_also:
+  - README.md
+---
 # Codebase Inconsistency Review
 
 > **Status:** **RESOLVED / COMPLETED**  
 > **Resolution Date:** October 14, 2026  
-> **Enforcement Tool:** [`tools/lint/check_code_hygiene.py`](file:///c:/workspace/Crazy_idea/Bharat-OS/tools/lint/check_code_hygiene.py)  
+> **Enforcement Tool:** [`tools/lint/check_code_hygiene.py`](../../tools/lint/check_code_hygiene.py)  
 > **Verification Status:** Empty comments = 0; naming violations in showcase UI = fixed; all primary HAL/kernel/services/driver mid-file includes = moved to header tops.
 
 This document summarizes inconsistencies found in the codebase regarding header inclusion placement, naming conventions, and empty or improper comments, together with their completed resolutions.

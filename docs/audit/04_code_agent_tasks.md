@@ -1,3 +1,14 @@
+---
+title: Code-Agent Tasks & Acceptance Criteria
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - audit
+see_also:
+  - README.md
+---
 # Code-Agent Tasks & Acceptance Criteria
 
 This document translates the critical code quality and architectural issues into distinct, actionable tasks that a code-agent can execute autonomously.

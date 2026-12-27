@@ -1,3 +1,15 @@
+---
+title: seL4 Semantic Delta
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+  - security
+see_also:
+  - README.md
+---
 # seL4 Semantic Delta
 
 Bharat-OS shares principles with seL4 but diverges in implementation details:

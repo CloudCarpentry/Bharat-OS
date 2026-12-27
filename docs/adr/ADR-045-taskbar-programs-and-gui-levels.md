@@ -1,13 +1,17 @@
 ---
 title: Taskbar, Programs on Request and GUI Levels
 status: Accepted
-date: 2026-12-26
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - adr
 see_also:
   - ADR-035-tiered-display-and-kernel-zero-bloat-policy.md
   - ADR-043-windows-of-several-programs.md
   - ADR-044-touch-and-advanced-input.md
+date: 2026-12-26
 ---
-
 # Context
 
 After ADR-043 every program with a window started with the system. A closed one came back only with the next start, a

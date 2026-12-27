@@ -3,8 +3,12 @@ title: P0 VM and supervisor fail-closed integration boundary
 status: Proposed
 owner: Kernel and Services Working Group
 last_updated: 2026-10-29
+tags:
+  - docs
+  - adr
+see_also:
+  - README.md
 ---
-
 # ADR-039: P0 VM and supervisor fail-closed integration boundary
 
 This is a partial security repair, not completion of BH-P0-VM-SM-INTEGRATION.

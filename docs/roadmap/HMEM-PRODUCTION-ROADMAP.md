@@ -1,3 +1,14 @@
+---
+title: HMEM Production Roadmap
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - roadmap
+see_also:
+  - README.md
+---
 # HMEM Production Roadmap
 
 This roadmap defines the path to evolve Bharat-OS's Heterogeneous Memory (HMEM) mechanism from a P0 prototype into a capability-secured, per-core production subsystem.

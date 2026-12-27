@@ -1,13 +1,17 @@
 ---
 title: User-Space Input Devices
 status: Accepted
-date: 2026-12-26
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - adr
 see_also:
   - ADR-034-capability-mediated-gui-input-stream.md
   - ADR-041-user-space-screen-ownership.md
   - ADR-043-windows-of-several-programs.md
+date: 2026-12-26
 ---
-
 # Context
 
 ADR-034 makes `inputmgr` the owner of the input queue, but no program ran it, and no program in user space could

@@ -3,8 +3,12 @@ title: GUI Product P0 Plan
 status: Active
 owner: UI and Display Working Group
 last_updated: 2026-12-26
+tags:
+  - docs
+  - gui
+see_also:
+  - README.md
 ---
-
 # GUI product P0 plan
 
 ## Lane and evidence rule

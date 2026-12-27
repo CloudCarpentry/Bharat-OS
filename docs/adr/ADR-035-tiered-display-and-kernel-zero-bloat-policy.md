@@ -1,9 +1,15 @@
 ---
 title: Tiered Display Architecture and Kernel Zero-Bloat Policy
 status: Accepted
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - adr
+see_also:
+  - README.md
 date: 2026-08-14
 ---
-
 # Context
 
 Bharat-OS targets a diverse spectrum of devices, from resource-constrained automotive ECUs, safety appliances, and MPU/MMU-Lite microcontrollers (which may have no display or only a basic character/segment screen) to rich MMU workstations and infotainment systems requiring high-performance compositing and window management.

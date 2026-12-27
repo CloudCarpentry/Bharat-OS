@@ -1,3 +1,13 @@
+---
+title: Net P1 003 Failures
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+see_also:
+  - README.md
+---
 ## NET-P1-003 Observed Failures and Recommended Fixes
 
 ### Test Commands

@@ -1,12 +1,16 @@
 ---
 title: Read-Only System Information for the GUI
 status: Accepted
-date: 2026-12-26
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - adr
 see_also:
   - ADR-036-bootstrap-service-readiness.md
   - ADR-045-taskbar-programs-and-gui-levels.md
+date: 2026-12-26
 ---
-
 # Context
 
 The shell wrote "Not available" for processor, memory, devices and the steps of the boot, because no service reported

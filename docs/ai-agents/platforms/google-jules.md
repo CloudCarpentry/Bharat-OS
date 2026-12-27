@@ -13,7 +13,7 @@ see_also:
 ---
 # Google/Jules-Style Agent Policy & Verification Guide
 
-Google Jules automatically ingests root [AGENTS.md](../../AGENTS.md) when entering the repository.
+Google Jules automatically ingests root [AGENTS.md](../../../AGENTS.md) when entering the repository.
 To minimize context overhead and maximize architectural correctness, Jules follows the 4-pillar constitution and uses canonical skills in `.agents/skills/`.
 
 ## Primary Directives for Google Jules

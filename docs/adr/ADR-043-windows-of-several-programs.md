@@ -1,13 +1,17 @@
 ---
 title: Windows of Several Programs
 status: Accepted
-date: 2026-12-26
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - adr
 see_also:
   - ADR-041-user-space-screen-ownership.md
   - ADR-042-user-space-input-devices.md
   - ADR-035-tiered-display-and-kernel-zero-bloat-policy.md
+date: 2026-12-26
 ---
-
 # Context
 
 After ADR-041 and ADR-042 one program had the whole screen and all input. A desktop needs several programs on the

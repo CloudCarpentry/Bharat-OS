@@ -1,3 +1,14 @@
+---
+title: Large Module Refactoring Plan
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - audit
+see_also:
+  - README.md
+---
 # Large Module Refactoring Plan
 
 This document identifies files that suffer from extreme size and bloat, and provides the architectural roadmap for decomposing them.

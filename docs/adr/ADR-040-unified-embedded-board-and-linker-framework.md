@@ -101,6 +101,6 @@ Before an image can be flashed or simulated, `tools/board/validate.py` executes 
 - Renode emulation currently verifies static memory layout and execution pipeline; bare-metal Thumb-2 exception handlers (`BH-EMBED-BOOT-P0-002`) remain required for full hardware reset.
 
 ## References
-- [Board Schema](file:///platform/boards/stm32f407_discovery/board.yaml)
-- [ADR-013 Multikernel Memory Protection](file:///docs/adr/ADR-013-multikernel-memory-protection-architecture.md)
-- [EDGE32 Production Roadmap](file:///docs/roadmap/EDGE32-PRODUCTION-ROADMAP.md)
+- [Board Schema](../../platform/boards/stm32f407_discovery/board.yaml)
+- [ADR-013 Multikernel Memory Protection](ADR-013-multikernel-memory-protection-architecture.md)
+- [EDGE32 Production Roadmap](../roadmap/EDGE32-PRODUCTION-ROADMAP.md)

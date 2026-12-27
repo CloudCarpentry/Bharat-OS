@@ -1,3 +1,14 @@
+---
+title: "Bharat-OS EDGE32: Production Hardening and Realistic SoC Demonstrations"
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - roadmap
+see_also:
+  - README.md
+---
 # Bharat-OS EDGE32: Production Hardening and Realistic SoC Demonstrations
 
 For ARM32 and RISC-V32, I recommend moving beyond basic boot and page-table tests to hardware-enforced memory protection, realistic QEMU boards, and actual userspace applications.
@@ -475,4 +486,4 @@ This produces a much more credible path toward production-grade ARM32/RISC-V32 t
 
 ### Active Next Gates
 - **`BH-EMBED-BOOT-P0-002` (Gate E1)**: Implement native Thumb-2 Cortex-M exception vector table and reset handler, plus RV32 M-mode trap dispatch.
-- **`BH-EMBED-BSP-P1-003` (Gate E2)**: Implement production HAL peripheral drivers (SysTick/CLINT, NVIC/PLIC, USART) without kernel layer violations.
+- **`BH-EMBED-BSP-P1-003` (Gate E2)**: Implement production HAL peripheral drivers (SysTick/CLINT, NVIC/PLIC, USART) without kernel layer violations.

@@ -1,3 +1,15 @@
+---
+title: EDGE32 Memory Management Unit Architecture
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+  - memory
+see_also:
+  - README.md
+---
 # EDGE32 Memory Management Unit Architecture
 
 This document describes the design and implementation of the MMU-Lite translation backends for ARM32 and RISC-V32 (Sv32) architectures in Bharat-OS. These backends are responsible for implementing page-table operations with `MMU_LITE` isolation characteristics, which are specifically designed for constrained target profiles where memory is highly restricted.

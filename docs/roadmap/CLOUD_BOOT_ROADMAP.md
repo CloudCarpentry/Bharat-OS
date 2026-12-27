@@ -1,3 +1,14 @@
+---
+title: Bharat-OS Production & Cloud Readiness Review (AWS · Azure · GCP)
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - roadmap
+see_also:
+  - README.md
+---
 # Bharat-OS Production & Cloud Readiness Review (AWS · Azure · GCP)
 
 **Date**: 2026-10-13

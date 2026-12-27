@@ -3,8 +3,12 @@ title: Integer progress bars during boot framebuffer rendering
 status: Accepted
 owner: Kernel and Services Working Group
 last_updated: 2026-10-10
+tags:
+  - docs
+  - adr
+see_also:
+  - README.md
 ---
-
 # ADR-037: Integer boot UI progress
 
 The RISC-V64 graphical dashboard runs during kernel bootstrap before a thread

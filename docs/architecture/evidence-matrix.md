@@ -1,3 +1,14 @@
+---
+title: Bharat-OS Claim-to-Code Evidence Matrix
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+see_also:
+  - README.md
+---
 # Bharat-OS Claim-to-Code Evidence Matrix
 
 This matrix provides concrete evidence for every architectural capability claimed by Bharat-OS. It connects design intent directly to the codebase and current execution maturity.

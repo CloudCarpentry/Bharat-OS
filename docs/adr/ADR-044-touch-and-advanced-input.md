@@ -1,13 +1,17 @@
 ---
 title: Touch with Several Fingers and Advanced Input
 status: Accepted
-date: 2026-12-26
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - adr
 see_also:
   - ADR-034-capability-mediated-gui-input-stream.md
   - ADR-042-user-space-input-devices.md
   - ADR-043-windows-of-several-programs.md
+date: 2026-12-26
 ---
-
 # Context
 
 After ADR-043 a program got keys, the position of one pointer and the left button. A phone or a tablet needs several

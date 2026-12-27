@@ -11,7 +11,7 @@ see_also:
 ---
 ## 🧠 AI-Driven Resource Management
 
-Detailed mapping is documented in [`docs/architecture/device-profiles-and-use-cases.md`](docs/architecture/device-profiles-and-use-cases.md).
+Detailed mapping is documented in [`docs/architecture/device-profiles-and-use-cases.md`](../architecture/device-profiles-and-use-cases.md).
 
 ## AI Features & Roadmap
 
@@ -70,4 +70,4 @@ graph TD
 - Safety/verification hardening for AI-driven scheduling decisions.
 - Clearer user-space governor lifecycle, observability, and audit reporting.
 
-See [`docs/architecture/ai-scheduler-status-and-roadmap.md`](docs/architecture/ai-scheduler-status-and-roadmap.md) and [`docs/adr/ADR-008-ai-scheduler-plugin-contract.md`](docs/adr/ADR-008-ai-scheduler-plugin-contract.md).
+See [`docs/architecture/kernel/scheduler/ai-scheduler-status-and-roadmap.md`](../architecture/kernel/scheduler/ai-scheduler-status-and-roadmap.md) and [`docs/adr/ADR-008-ai-scheduler-plugin-contract.md`](../adr/ADR-008-ai-scheduler-plugin-contract.md).

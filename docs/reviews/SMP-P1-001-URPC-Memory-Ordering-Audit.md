@@ -1,3 +1,14 @@
+---
+title: SMP-P1-001 — URPC Ring Memory Ordering Audit
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - reviews
+see_also:
+  - README.md
+---
 # SMP-P1-001 — URPC Ring Memory Ordering Audit
 
 > **Status:** **COMPLETED / HARDENED** (October 14, 2026)  

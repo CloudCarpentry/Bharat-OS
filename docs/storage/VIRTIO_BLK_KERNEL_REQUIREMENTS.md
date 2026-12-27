@@ -1,3 +1,14 @@
+---
+title: Kernel Requirements for User-Space VirtIO Block Devices
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - storage
+see_also:
+  - README.md
+---
 # Kernel Requirements for User-Space VirtIO Block Devices
 
 **Status:** Proposal (modeled on [ADR-042](../adr/ADR-042-user-space-input-devices.md))

@@ -8,8 +8,9 @@ tags:
   - compute
   - userspace
   - validation
+see_also:
+  - README.md
 ---
-
 # HMEM-DEMO-P0-001: real userspace HMEM/Tensor vertical path
 
 ## 1. Objective and completion claim

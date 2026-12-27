@@ -1,3 +1,15 @@
+---
+title: BOOT-P0-001 Runtime Truth Enforcement
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - reviews
+  - boot
+see_also:
+  - README.md
+---
 # BOOT-P0-001 Runtime Truth Enforcement
 
 > **Status:** **COMPLETED / HARDENED** (October 14, 2026)  
