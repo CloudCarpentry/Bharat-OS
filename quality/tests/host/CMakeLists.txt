@@ -2183,3 +2183,14 @@ target_include_directories(test_modbus PRIVATE
 target_compile_options(test_modbus PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_modbus COMMAND test_modbus)
 set_tests_properties(host_test_modbus PROPERTIES LABELS "protocol;modbus;industrial")
+
+add_executable(test_sensor_hub_universal
+    services/test_sensor_hub_universal.c
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub/hub_core.c
+)
+target_include_directories(test_sensor_hub_universal PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub
+)
+target_compile_options(test_sensor_hub_universal PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_sensor_hub_universal COMMAND test_sensor_hub_universal)
+set_tests_properties(host_test_sensor_hub_universal PROPERTIES LABELS "sensor;service")
