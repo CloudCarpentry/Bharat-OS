@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 760" width="1120" height="760" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#111a2e"/>
+    </linearGradient>
+    <linearGradient id="accentBlue" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="accentTeal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <linearGradient id="accentPurple" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5b21b6"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="accentAmber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#b45309"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1120" height="760" rx="16" fill="url(#bg)"/>
+
+  <!-- Title -->
+  <text x="560" y="42" text-anchor="middle" fill="#f8fafc" font-size="24" font-weight="700">Bharat-OS Unified Execution Core (BUEC)</text>
+  <text x="560" y="66" text-anchor="middle" fill="#94a3b8" font-size="13">One Small, Capability-Secure Kernel Engine Serving Native, Linux, Android, and Windows Personalities</text>
+
+  <!-- Layer 1: Application Personalities -->
+  <rect x="36" y="88" width="1048" height="114" rx="12" fill="#162033" stroke="#334155" stroke-width="1.5"/>
+  <text x="56" y="112" fill="#93c5fd" font-size="13" font-weight="700">USERSPACE RUNTIME &amp; APPLICATION PERSONALITIES</text>
+
+  <rect x="56" y="124" width="232" height="64" rx="8" fill="#0f2942" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="172" y="149" text-anchor="middle" fill="#e0f2fe" font-size="15" font-weight="700">Bharat Native</text>
+  <text x="172" y="170" text-anchor="middle" fill="#7dd3fc" font-size="11">Native SDK · Direct Capabilities · Shortest Path</text>
+
+  <rect x="314" y="124" width="232" height="64" rx="8" fill="#132a2e" stroke="#2dd4bf" stroke-width="1.5"/>
+  <text x="430" y="149" text-anchor="middle" fill="#ccfbf1" font-size="15" font-weight="700">Linux Personality</text>
+  <text x="430" y="170" text-anchor="middle" fill="#5eead4" font-size="11">glibc / musl · POSIX · ELF · clone / futex</text>
+
+  <rect x="572" y="124" width="232" height="64" rx="8" fill="#1e291b" stroke="#84cc16" stroke-width="1.5"/>
+  <text x="688" y="149" text-anchor="middle" fill="#ecfccb" font-size="15" font-weight="700">Android Personality</text>
+  <text x="688" y="170" text-anchor="middle" fill="#bef264" font-size="11">Bionic / ART · Binder · Zygote Templates</text>
+
+  <rect x="830" y="124" width="234" height="64" rx="8" fill="#231c3a" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="947" y="149" text-anchor="middle" fill="#ede9fe" font-size="15" font-weight="700">Windows / NT Personality</text>
+  <text x="947" y="170" text-anchor="middle" fill="#c4b5fd" font-size="11">NT Syscalls · HANDLEs · TEB/PEB · WaitOnAddress</text>
+
+  <!-- Arrows down to ABI Boundary -->
+  <line x1="172" y1="188" x2="172" y2="224" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="430" y1="188" x2="430" y2="224" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="688" y1="188" x2="688" y2="224" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="947" y1="188" x2="947" y2="224" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Layer 2: Thin ABI Boundary + Four-Path Execution Model -->
+  <rect x="36" y="226" width="1048" height="130" rx="12" fill="#162033" stroke="#475569" stroke-width="1.5"/>
+  <text x="56" y="250" fill="#fcd34d" font-size="13" font-weight="700">THIN ABI BOUNDARY &amp; FOUR-PATH KERNEL OPERATION MODEL</text>
+  <text x="1064" y="250" text-anchor="end" fill="#94a3b8" font-size="11">Syscall Decode · Handle/FD Translation · Error Domain Mapping (kstatus / errno / NTSTATUS)</text>
+
+  <rect x="56" y="264" width="232" height="76" rx="8" fill="#1e293b" stroke="#22c55e" stroke-width="1.5"/>
+  <text x="172" y="286" text-anchor="middle" fill="#86efac" font-size="13" font-weight="700">Path A — Zero Syscall</text>
+  <text x="172" y="305" text-anchor="middle" fill="#cbd5e1" font-size="11">Userspace Atomics · TLS / TEB</text>
+  <text x="172" y="322" text-anchor="middle" fill="#94a3b8" font-size="10">Read-Only Fast Info Page (vDSO)</text>
+
+  <rect x="314" y="264" width="232" height="76" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="430" y="286" text-anchor="middle" fill="#7dd3fc" font-size="13" font-weight="700">Path B — Local Kernel</text>
+  <text x="430" y="305" text-anchor="middle" fill="#cbd5e1" font-size="11">runs_on_any_cpu() on Current Core</text>
+  <text x="430" y="322" text-anchor="middle" fill="#94a3b8" font-size="10">Yield · TID/TEB · Monotonic Clock</text>
+
+  <rect x="572" y="264" width="232" height="76" rx="8" fill="#1e293b" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="688" y="286" text-anchor="middle" fill="#fde68a" font-size="13" font-weight="700">Path C — Authorized Local</text>
+  <text x="688" y="305" text-anchor="middle" fill="#cbd5e1" font-size="11">Generation-Checked Read Authority</text>
+  <text x="688" y="322" text-anchor="middle" fill="#94a3b8" font-size="10">Revocation-Safe Cap Queries</text>
+
+  <rect x="830" y="264" width="234" height="76" rx="8" fill="#1e293b" stroke="#f43f5e" stroke-width="1.5"/>
+  <text x="947" y="286" text-anchor="middle" fill="#fda4af" font-size="13" font-weight="700">Path D — Owner-Directed</text>
+  <text x="947" y="305" text-anchor="middle" fill="#cbd5e1" font-size="11">Bounded uRPC Request to Owner Core</text>
+  <text x="947" y="322" text-anchor="middle" fill="#94a3b8" font-size="10">VM Mutate · Cap Revoke · Lifecycle</text>
+
+  <!-- Arrows down to Common Kernel Execution Engine -->
+  <line x1="430" y1="356" x2="430" y2="386" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="688" y1="356" x2="688" y2="386" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="947" y1="356" x2="947" y2="386" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Layer 3: Common Kernel Execution Engine -->
+  <rect x="36" y="388" width="1048" height="224" rx="12" fill="#0f172a" stroke="#3b82f6" stroke-width="2"/>
+  <text x="56" y="414" fill="#60a5fa" font-size="14" font-weight="700">COMMON KERNEL EXECUTION ENGINE (core/kernel/)</text>
+  <text x="1064" y="414" text-anchor="end" fill="#94a3b8" font-size="11">Mechanisms Only · Core-Local Ownership · Monotonic HAL Deadlines · Fail Closed</text>
+
+  <!-- Row 1 of Engine Boxes -->
+  <rect x="56" y="430" width="320" height="76" rx="8" fill="url(#accentBlue)" fill-opacity="0.22" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="216" y="454" text-anchor="middle" fill="#dbeafe" font-size="14" font-weight="700">Independent Process &amp; Thread Lifecycle</text>
+  <text x="216" y="474" text-anchor="middle" fill="#93c5fd" font-size="11">BH-PT-001 · Decoupled Primary Thread</text>
+  <text x="216" y="492" text-anchor="middle" fill="#bfdbfe" font-size="10">Retained Exit Status · Generation Thread IDs</text>
+
+  <rect x="400" y="430" width="320" height="76" rx="8" fill="url(#accentTeal)" fill-opacity="0.22" stroke="#14b8a6" stroke-width="1.2"/>
+  <text x="560" y="454" text-anchor="middle" fill="#ccfbf1" font-size="14" font-weight="700">Universal Park/Unpark Sync Engine</text>
+  <text x="560" y="474" text-anchor="middle" fill="#5eead4" font-size="11">BH-PT-008 · Keyed Wait Queues</text>
+  <text x="560" y="492" text-anchor="middle" fill="#99f6e4" font-size="10">Native · Linux Futex · Bionic · NT WaitOnAddress</text>
+
+  <rect x="744" y="430" width="320" height="76" rx="8" fill="url(#accentPurple)" fill-opacity="0.22" stroke="#8b5cf6" stroke-width="1.2"/>
+  <text x="904" y="454" text-anchor="middle" fill="#ede9fe" font-size="14" font-weight="700">Capability &amp; Handle Authority</text>
+  <text x="904" y="474" text-anchor="middle" fill="#c4b5fd" font-size="11">CSpace · Rights · Generation Checks</text>
+  <text x="904" y="492" text-anchor="middle" fill="#ddd6fe" font-size="10">Revocation-Safe · Zero Privilege Escalation</text>
+
+  <!-- Row 2 of Engine Boxes -->
+  <rect x="56" y="520" width="320" height="76" rx="8" fill="url(#accentAmber)" fill-opacity="0.22" stroke="#f59e0b" stroke-width="1.2"/>
+  <text x="216" y="544" text-anchor="middle" fill="#fef3c7" font-size="14" font-weight="700">Transactional Spawn &amp; Image Cache</text>
+  <text x="216" y="564" text-anchor="middle" fill="#fcd34d" font-size="11">BH-PT-005 / BH-PT-009 · Atomic Rollback</text>
+  <text x="216" y="582" text-anchor="middle" fill="#fde68a" font-size="10">Immutable Executables · Zygote Templates</text>
+
+  <rect x="400" y="520" width="320" height="76" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.2"/>
+  <text x="560" y="544" text-anchor="middle" fill="#f1f5f9" font-size="14" font-weight="700">Per-Core Scheduler &amp; Thread Pools</text>
+  <text x="560" y="564" text-anchor="middle" fill="#cbd5e1" font-size="11">BH-PT-003 / BH-PT-006 · O(1) Lookups</text>
+  <text x="560" y="582" text-anchor="middle" fill="#94a3b8" font-size="10">Hot/Cold Split · Configurable Kernel Stacks</text>
+
+  <rect x="744" y="520" width="320" height="76" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.2"/>
+  <text x="904" y="544" text-anchor="middle" fill="#f1f5f9" font-size="14" font-weight="700">Tri-Model VM &amp; Copy-on-Write</text>
+  <text x="904" y="564" text-anchor="middle" fill="#cbd5e1" font-size="11">BH-PT-010 · aspace -&gt; region -&gt; vm_object</text>
+  <text x="904" y="582" text-anchor="middle" fill="#94a3b8" font-size="10">W^X · Shared Read-Only Code · Safe TLB Shootdown</text>
+
+  <!-- Layer 4: Hardware & Protection Models -->
+  <line x1="560" y1="612" x2="560" y2="640" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="36" y="642" width="1048" height="88" rx="12" fill="#162033" stroke="#334155" stroke-width="1.5"/>
+  <text x="56" y="666" fill="#94a3b8" font-size="13" font-weight="700">ARCHITECTURE &amp; HARDWARE ABSTRACTION (core/arch/, core/hal/)</text>
+
+  <rect x="56" y="678" width="186" height="38" rx="6" fill="#0f172a" stroke="#475569"/>
+  <text x="149" y="702" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="600">x86_64 (MMU_FULL)</text>
+
+  <rect x="262" y="678" width="186" height="38" rx="6" fill="#0f172a" stroke="#475569"/>
+  <text x="355" y="702" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="600">ARM64 (MMU_FULL)</text>
+
+  <rect x="468" y="678" width="186" height="38" rx="6" fill="#0f172a" stroke="#475569"/>
+  <text x="561" y="702" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="600">RISC-V 64 (MMU_FULL)</text>
+
+  <rect x="674" y="678" width="186" height="38" rx="6" fill="#0f172a" stroke="#475569"/>
+  <text x="767" y="702" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="600">ARM32 (MMU_LITE/MPU)</text>
+
+  <rect x="880" y="678" width="184" height="38" rx="6" fill="#0f172a" stroke="#475569"/>
+  <text x="972" y="702" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="600">RISC-V 32 (MMU_LITE/PMP)</text>
+</svg>

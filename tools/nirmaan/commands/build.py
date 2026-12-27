@@ -10,6 +10,12 @@ def map_target(target):
         return "delivery/targets/qemu/arm64_desktop_headless.yaml"
     if target == "desktop-riscv64":
         return "delivery/targets/qemu/riscv64_desktop_headless.yaml"
+    if target == "desktop-x86_64-windows":
+        return "delivery/targets/qemu/x86_64_desktop_gui_windows.yaml"
+    if target == "desktop-arm64-windows":
+        return "delivery/targets/qemu/arm64_desktop_gui_windows.yaml"
+    if target == "desktop-riscv64-windows":
+        return "delivery/targets/qemu/riscv64_desktop_gui_windows.yaml"
     if target == "controller-arm32":
         return "delivery/targets/qemu/arm32_mmu_lite_headless.yaml"
     if target in ("stm32f4-renode", "stm32f4_discovery", "renode-stm32f4"):

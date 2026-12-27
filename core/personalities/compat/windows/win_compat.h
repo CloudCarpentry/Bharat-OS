@@ -1,37 +1,36 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef BHARAT_WIN_COMPAT_H
 #define BHARAT_WIN_COMPAT_H
 
+#include <stdint.h>
 #include "subsys.h"
 #include "capability.h"
+#include "personality_ops.h"
 
 /*
  * Bharat-OS Windows/NT Compatibility Layer
- * Requirements Mapping:
- * - Emulates PE format loading and imports.
- * - Simulates the NT kernel syscalls or acts as a Hardware Virtual Machine environment.
- * - NT handles are natively mapped to Bharat-OS Capability tokens.
- * - NT LPC mechanisms are mapped to Bharat-OS Synchronous IPC endpoints.
+ *
+ * Maps NT handles, process/thread lifecycle, TEB/PEB, and synchronization
+ * primitives onto Bharat-OS's native capability microkernel mechanisms.
  */
 
-/*
- * Maps a Windows NT Handle (HANDLE) to a native Bharat-OS Capability.
- * This guarantees strict zero-trust isolation even for Windows binaries.
- */
 typedef struct {
-    void* nt_handle; // typically a void* or DWORD
+    uint64_t nt_handle;
     uint32_t backing_capability;
 } nt_handle_map_t;
 
-int winnt_subsys_init(subsys_instance_t* env);
+int winnt_subsys_init(subsys_instance_t *env);
+void windows_personality_init(void);
+const personality_ops_t *personality_windows_get_ops(void);
 
 /*
- * Register an NT Handle mapping to route Windows operations to a specific capability.
+ * Register an NT Handle mapping backed by a Bharat-OS capability in the current process.
  */
-int winnt_map_handle_to_capability(subsys_instance_t* env, void* handle, uint32_t cap);
+int winnt_map_handle_to_capability(subsys_instance_t *env, uint64_t *out_handle, uint32_t cap);
 
 /*
  * Handle NT LPC (Local Procedure Call) mapped through Bharat-OS Endpoint IPC.
  */
-int winnt_handle_lpc(subsys_instance_t* env, void* port_handle, void* message_buffer);
+int winnt_handle_lpc(subsys_instance_t *env, uint64_t port_handle, void *message_buffer);
 
-#endif // BHARAT_WIN_COMPAT_H
+#endif /* BHARAT_WIN_COMPAT_H */

@@ -1564,6 +1564,32 @@ if(BHARAT_BUILD_HOST_TESTS)
     target_compile_definitions(test_android_process PRIVATE BHARAT_HOST_TEST=1)
     add_test(NAME host_test_android_process COMMAND test_android_process)
     set_tests_properties(host_test_android_process PROPERTIES LABELS "personality;android")
+
+    add_executable(test_windows_personality
+        compat/windows/test_windows_personality.c
+        compat/windows/windows_kernel_stub.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/abi/windows/src/nt_status.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/windows/win_compat.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/windows/windows_syscall.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/windows/windows_process.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/windows/windows_handle.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/windows/windows_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/windows/windows_sync.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/windows/windows_teb_peb.c
+    )
+    target_include_directories(test_windows_personality PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/windows
+        ${CMAKE_SOURCE_DIR}/core/personalities/abi/windows/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_SOURCE_DIR}/core/services/core/subsysmgr/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(test_windows_personality PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_test_windows_personality COMMAND test_windows_personality)
+    set_tests_properties(host_test_windows_personality PROPERTIES LABELS "personality;windows")
 endif()
 
 # Heterogeneous Compute Host Tests

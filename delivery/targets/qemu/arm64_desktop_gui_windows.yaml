@@ -1,0 +1,69 @@
+name: arm64_desktop_gui_windows
+kind: qemu_target
+
+arch: arm64
+board: qemu-virt-arm64
+device_profile: desktop
+personality_profile: windows
+execution_profile: gp
+
+build:
+  cmake_preset: arm64-edge
+  cmake_defs:
+    BHARAT_INIT_CORE_BOOTSTRAP_ONLY: ON
+    BHARAT_ARCH_FAMILY: ARM64
+    BHARAT_DEVICE_PROFILE: DESKTOP
+    BHARAT_PERSONALITY_PROFILE: WINDOWS
+    BHARAT_ENABLE_SUBSYS_WINDOWS: ON
+    BHARAT_TARGET_BOARD: virt
+    BHARAT_BOOT_GUI: ON
+    BHARAT_ENABLE_FBUI: ON
+    BHARAT_UI_LVGL: ON
+    BHARAT_ENABLE_ADVANCED_VM: ON
+
+kernel:
+  canonical_artifacts:
+    elf: kernel/kernel.elf
+    map: kernel/kernel.map
+
+boot:
+  protocol: linux_arm64
+  artifact_format: raw_bin
+  dtb:
+    mode: qemu_generated
+    required: true
+    handoff_register: x0
+
+package:
+  transforms:
+    - type: elf_to_bin
+      input: kernel/kernel.elf
+      output: kernel/kernel.bin
+
+run:
+  backend: qemu
+  machine: "virt,gic-version=2"
+  cpu: cortex-a72
+  memory: 1024M
+  nographic: false
+  serial:
+    - stdio
+  boot_artifact: kernel/kernel.bin
+  extra_args:
+    - "-device"
+    - "bochs-display,xres=1024,yres=768"
+    - "-device"
+    - "virtio-keyboard-pci"
+    - "-device"
+    - "virtio-tablet-pci"
+    # After the tablet: the kernel hands out the last device first, and QEMU sends the mouse
+    # buttons to the pointer that started last
+    - "-device"
+    - "virtio-multitouch-pci"
+    - "-d"
+    - "guest_errors,unimp"
+
+debug:
+  backend: gdb_remote
+  stop_on_entry: false
+  gdb_port: 1234
