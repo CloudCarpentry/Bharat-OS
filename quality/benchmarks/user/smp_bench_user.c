@@ -154,6 +154,34 @@ static bool measure_threads(uint32_t home, uint32_t cpu, const char *life, const
     return bh_thread_wake(self_cap(), &g_ping, 1U) == 0 && bh_thread_join(self_cap(), id) == 0;
 }
 
+/* A wake-up that finds nobody costs only the search. The other threads wait for other words. */
+#define OTHERS 12U
+static uint8_t g_other_stacks[OTHERS][0x1000] __attribute__((aligned(16)));
+static uint32_t g_others[OTHERS];
+
+static void wait_for_own_word(void *argument) { wait_while(argument, 0U); }
+
+static bool wake_nobody(void) { return bh_thread_wake(self_cap(), &g_pong, 1U) == 0; }
+
+static bool measure_wake(uint32_t home) {
+    uint64_t ids[OTHERS];
+    if (!measure("thread_wake.nobody", home, wake_nobody, 100U)) return false;
+    for (uint32_t i = 0; i < OTHERS; ++i) {
+        g_others[i] = 0U;
+        if (bh_thread_run(self_cap(), wait_for_own_word, &g_others[i], g_other_stacks[i],
+                          sizeof(g_other_stacks[i]), 1U << home, 0U, &ids[i]) != 0) return false;
+    }
+    /* All of them get to their wait */
+    for (uint32_t i = 0; i < 4U; ++i) (void)bharat_syscall(BH_SYS_SCHED_SLEEP, 1, 0, 0, 0, 0, 0);
+    if (!measure("thread_wake.nobody_among_12_threads", home, wake_nobody, 100U)) return false;
+    for (uint32_t i = 0; i < OTHERS; ++i) {
+        __atomic_store_n(&g_others[i], 1U, __ATOMIC_RELEASE);
+        if (bh_thread_wake(self_cap(), &g_others[i], 1U) != 0 ||
+            bh_thread_join(self_cap(), ids[i]) != 0) return false;
+    }
+    return true;
+}
+
 /* What the other programs do meanwhile is in g_load_cases in init_vm_check.c. */
 static const struct {
     const char *name;
@@ -227,6 +255,7 @@ static int32_t run_quiet(void) {
     if (!measure("ipc_with_capability.at_home", home, look_up, 20U)) return 24;
     if (!measure_threads(home, home, "thread_start_and_join.same_cpu", "thread_round_trip.same_cpu"))
         return 37;
+    if (!measure_wake(home)) return 43;
     if ((online & (1U << away)) != 0U) {
         if (!measure_threads(home, away, "thread_start_and_join.other_cpu",
                              "thread_round_trip.other_cpu")) return 38;

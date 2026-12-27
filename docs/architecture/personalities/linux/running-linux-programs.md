@@ -100,7 +100,7 @@ Not done:
 - Signals between threads. `pthread_kill()` and `pthread_cancel()` do not work.
 - Timeouts at a time of day. The kernel does not know the date, so `futex` refuses `CLOCK_REALTIME` with a timeout, which `pthread_mutex_timedlock()` and `sem_timedwait()` use. `pthread_cond_timedwait()` works on `CLOCK_MONOTONIC`.
 - Locks that survive the end of their owner, locks that lend a priority, and locks in memory that two programs share.
-- System calls of one program take turns on its home CPU. Computing is parallel, but a program whose threads mostly make system calls gains little. This has not been compared with Linux.
+- System calls of one program take turns on its home CPU, except `futex`. Computing is parallel, but a program whose threads mostly make system calls gains little. This has not been compared with Linux.
 - Rounding modes and other settings of the floating-point unit are those of a new program, not those of the parent thread.
 
 ## AVX

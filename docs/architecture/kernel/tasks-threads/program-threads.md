@@ -36,18 +36,23 @@ They use the operations from `BH_PROCESS_OP_START_THREAD` to `BH_PROCESS_OP_SET_
 
 All threads of a program have the same home CPU, the one that owns its address space and CSpace. They compute on any CPU. What they ask of the kernel is done at home, apart from the calls listed in ADR-016, among them sending and receiving messages.
 
-- **Threads that compute gain from more CPUs.** Threads that mostly make system calls do not, because they take turns at home.
-- **Between two points where a call can wait, no other thread of the program acts in the kernel.** The kernel is not preempted. At each of those points any of them may close a capability, unmap memory or end the program.
+- **Threads that compute gain from more CPUs**, also if they wait for each other. Threads that mostly make other system calls do not, because they take turns at home.
+- **Between two points where a call can wait, no other thread of the program acts in the kernel at home.** The kernel is not preempted. At each of those points any of them may close a capability, unmap memory or end the program.
 - **New memory reaches every CPU.** After a mapping, the CPUs that run the program drop what they remembered about the address. On an MPU build they load the new regions.
 - **Removed memory** is not used again before every such CPU has confirmed, as in the [invalidation contract](../../memory/tlb-shootdown-contract.md).
 
 ## Waiting and waking
 
-Both sides do their part on the home CPU, which serves one request at a time. So there is no lock and no list: each thread notes what it waits for (`thread_wait_begin()`), and `thread_wake()` looks through the threads of the program and takes the one that has waited longest.
+A thread waits and wakes on the CPU it is on (`core/kernel/src/sched/sched_wait.c`). The threads that wait are in 64 lists, chosen by the program and the address, each with a lock of its own. So a wake-up looks only at threads that wait for this word, and at few others. How many threads the program or the system has does not matter.
 
-No wake-up is lost. The thread that wakes changes the word first. The one that waits makes its note first and then reads the word, so it either sees the new value or is found.
+- **The lock protects a list and nothing else.** It is held for a few steps, as that of an endpoint, and never while something waits or while the kernel reads the program's memory.
+- **No wake-up is lost.** The thread that wakes changes the word first. The one that waits joins the list first and then reads the word. Both take the same lock in between, so it either sees the new value or is found.
+- **The CPU that has the thread wakes it.** Another CPU sends it a request. Each wait has a number, and the request names it. A request that comes late, when the thread has woken by itself and may wait for something else, does nothing.
+- **Who was woken says so.** If a thread is chosen while it still reads the word, or as its time runs out, its wait succeeds, because the other side counts on it.
+- **One request wakes no more threads than waited when it began.** Threads that come back at once cannot keep a CPU busy.
+- **The capability is checked for every call**, against a [working copy](../capabilities/distributed-capability-consistency.md#working-copies) if the CPU is not the home of the program.
 
-A wait ends with the thread, because the note is part of the thread. Linux `futex` uses the same functions. Its former own list kept a pointer to the stack of a thread that was ended while it waited.
+A thread that ends while it waits is taken off its list before its place is used again. Linux `futex` and the waits of the Windows layer use the same functions. Waiting for the end of a thread is still done at home, because the home CPU ends it.
 
 Waiting works between the threads of one program. Programs that share memory cannot wake each other this way, and use IPC.
 

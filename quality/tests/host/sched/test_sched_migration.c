@@ -1305,6 +1305,95 @@ static void test_waits_of_a_program(void) {
   assert(sched_terminate_tid(ends_id) == K_OK);
   for (uint32_t i = 0; i < 40U && waiting[1]->wait_kind != THREAD_WAIT_NONE; ++i) tick(0U);
   assert(waiting[1]->wait_kind == THREAD_WAIT_NONE && !sched_thread_exists(ends_id));
+  g_cpu = 0U;
+  assert(thread_wake(other, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 9U) == 1U);
+}
+
+/* A thread of the program that waits on that CPU, away from home */
+static bh_thread_t *waits_away(bh_process_t *program, uint32_t cpu, uint64_t key) {
+  g_cpu = 0U;
+  bh_thread_t *t = thread_of(program);
+  t->kernel_work = false;
+  assert(sched_place_thread(t, 1U << cpu, 20U) == K_OK);
+  run_all(10U);
+  assert_settled_on(t, cpu);
+  g_cpu = cpu;
+  sched_reschedule();
+  assert(sched_current_thread() == t);
+  sched_begin_kernel_work_here();
+  thread_wait_begin(THREAD_WAIT_WORD, key, UINT32_MAX);
+  t->wait_asleep = true;
+  sched_block();
+  assert(t->state == THREAD_STATE_BLOCKED && t->owner_cpu == cpu);
+  g_cpu = 0U;
+  return t;
+}
+
+static void test_waits_on_other_cpus(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  bh_process_t *program = process_create("away");
+  bh_thread_t *first = thread_of(program);
+  bh_thread_t *one = waits_away(program, 1U, 0x3000U);
+  bh_thread_t *two = waits_away(program, 2U, 0x3000U);
+  make_current(first, 23U);
+
+  /* The CPU that has the thread wakes it, and only as many as asked for */
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x3000U, UINT32_MAX, 1U) == 1U);
+  assert(one->wait_kind == THREAD_WAIT_NONE && one->state == THREAD_STATE_BLOCKED);
+  tick(1U);
+  tick(2U);
+  assert(one->state != THREAD_STATE_BLOCKED && one->owner_cpu == 1U);
+  assert(two->state == THREAD_STATE_BLOCKED);
+
+  /* This wake-up is late: the thread woke by itself, saw it, and waits for something else */
+  g_cpu = 0U;
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x3000U, UINT32_MAX, 9U) == 1U);
+  two->wait_asleep = false;
+  thread_wait_forget(two);
+  two->wait_kind = THREAD_WAIT_NONE;
+  assert(sched_wake_from_wait(two->thread_id, two->wait_number + 1U) == 0);
+  tick(2U);
+  assert(two->state == THREAD_STATE_BLOCKED);
+  g_cpu = 2U;
+  const uint32_t number = two->wait_number;
+  sched_wakeup(two);
+  sched_reschedule();
+  assert(sched_current_thread() == two);
+  thread_wait_begin(THREAD_WAIT_WORD, 0x4000U, UINT32_MAX);
+  assert(two->wait_number != number);
+  two->wait_asleep = true;
+  sched_block();
+  g_cpu = 0U;
+  assert(sched_wake_from_wait(two->thread_id, number) == 0);
+  tick(2U);
+  assert(two->state == THREAD_STATE_BLOCKED && two->wait_kind == THREAD_WAIT_WORD);
+
+  /* A thread that ends while it waits is not woken, and does not count */
+  g_cpu = 0U;
+  const uint64_t id = two->thread_id;
+  assert(sched_terminate_tid(id) == K_OK);
+  run_all(10U);
+  g_cpu = 0U;
+  assert(!sched_thread_exists(id));
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x4000U, UINT32_MAX, 9U) == 0U);
+}
+
+/* Who was woken while it looked at the word has to say so: the other side counts on it */
+static void test_wait_that_is_given_up(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  bh_process_t *program = process_create("cancels");
+  make_current(thread_of(program), 20U);
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  assert(!thread_wait_cancel());
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 1U) == 0U);
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 1U) == 1U);
+  assert(thread_wait_cancel());
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 1U) == 1U);
+  assert(thread_wait_finish(0U) == K_OK); /* and not a timeout */
 }
 
 /* From one word to another, as many as asked for, and without waking anyone */
@@ -1330,6 +1419,8 @@ static void test_waits_move_to_another_word(void) {
   assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 9U) == 0U);
   assert(thread_wake(program, THREAD_WAIT_WORD, 0x2000U, UINT32_MAX, 9U) == 3U);
   assert(waiting[3]->wait_key == 0x1000U && waiting[4]->wait_key == 0x1000U);
+  assert(thread_wake(program, THREAD_WAIT_END, 0x1000U, UINT32_MAX, 9U) == 1U);
+  assert(thread_wake(other, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 9U) == 1U);
 }
 
 /* Never too few: the tick that is running now is not a whole one */
@@ -1837,6 +1928,8 @@ int main(void) {
   test_idle_cpu_stays_in_the_space_for_a_moment();
   test_idle_cpu_leaves_with_the_last_thread();
   test_waits_of_a_program();
+  test_waits_on_other_cpus();
+  test_wait_that_is_given_up();
   test_waits_move_to_another_word();
   test_ticks_for_a_time();
   test_thread_pointers();

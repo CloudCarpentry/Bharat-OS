@@ -223,6 +223,8 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
     }
   }
 
+  thread_wait_forget(thread);
+
   // Clean up architecture extended state
   arch_ext_state_thread_destroy(thread);
 

@@ -202,6 +202,14 @@ static bh_operation_result_t linux_sys_futex(bh_syscall_ctx_t *ctx) {
     return linux_futex_dispatch(ctx);
 }
 
+extern const bh_personality_syscall_table_t bh_linux_syscall_table;
+
+/* Threads that wait for each other do so where they are. The rest changes what belongs to the
+ * home CPU of the program. */
+static bool linux_runs_on_any_cpu(uint32_t nr) {
+    return bh_linux_syscall_table.table[nr].handler == linux_sys_futex;
+}
+
 static bh_operation_result_t linux_sys_clock_gettime(bh_syscall_ctx_t *ctx) {
     uint64_t now_ns;
     linux_timespec_t value;
@@ -1831,6 +1839,7 @@ const bh_personality_syscall_table_t bh_linux_syscall_table = {
     .abi_version = 1,
     .entry_count = sizeof(linux_syscall_table_arm32) / sizeof(linux_syscall_table_arm32[0]),
     .table = linux_syscall_table_arm32,
+    .runs_on_any_cpu = linux_runs_on_any_cpu,
     .entry_of = linux_arm32_entry_of,
 };
 #elif defined(BHARAT_ARCH_ARM) || defined(BHARAT_ARCH_RISCV) || defined(__aarch64__) || defined(__riscv)
@@ -1838,13 +1847,15 @@ const bh_personality_syscall_table_t bh_linux_syscall_table = {
     .name = "linux-generic",
     .abi_version = 1,
     .entry_count = sizeof(linux_syscall_table_generic) / sizeof(linux_syscall_table_generic[0]),
-    .table = linux_syscall_table_generic
+    .table = linux_syscall_table_generic,
+    .runs_on_any_cpu = linux_runs_on_any_cpu,
 };
 #else
 const bh_personality_syscall_table_t bh_linux_syscall_table = {
     .name = "linux-x86_64",
     .abi_version = 1,
     .entry_count = sizeof(linux_syscall_table_x86_64) / sizeof(linux_syscall_table_x86_64[0]),
-    .table = linux_syscall_table_x86_64
+    .table = linux_syscall_table_x86_64,
+    .runs_on_any_cpu = linux_runs_on_any_cpu,
 };
 #endif
