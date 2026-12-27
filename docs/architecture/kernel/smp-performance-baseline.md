@@ -286,6 +286,16 @@ It has a price on x86_64. Starting and joining a thread that has to stay on the 
 
 An idle system costs the same as before: 1.9 to 2.0 percent of a host CPU, against 2.0 to 2.1 without the change, measured on 2026-12-27 on x86_64. That was more than the 0.4 percent from when idle CPUs first stopped their tick, because the process manager asked the kernel ten times per second whether a program had ended. Now the kernel notifies it, and an idle system is at 0.4 percent again.
 
+**A desktop on which nothing moves lets the CPUs sleep** ([ADR-049](../../adr/ADR-049-device-interrupts-wake-programs.md)). Percent of a host CPU over 20 seconds, 45 seconds after the start of `*_desktop_full_gui` with a keyboard and a tablet, measured on 2026-12-27:
+
+| CPU type | Before | After |
+|---|---:|---:|
+| x86_64 | 21.4 | 2.0 |
+| ARM64 | 21.3 | 2.4 |
+| RISC-V 64 | 28.3 | 3.1 |
+
+About three quarters came from windows and the display broker asking for input. Questions about the system took another 3.6 percent on x86_64, because each had to wait for the next look of the process manager.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.

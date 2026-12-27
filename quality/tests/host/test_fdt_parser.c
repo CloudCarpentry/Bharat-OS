@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
@@ -22,6 +23,93 @@ void hal_serial_write(const char *s) {
 }
 
 void hal_serial_write_hex(uintptr_t x) {
+}
+
+/* A tree with a host whose devices have pins, and after it the controller of these */
+typedef struct {
+    uint8_t bytes[2048];
+    uint32_t used; /* cells after the header */
+} tree_t;
+static const char tree_names[] = "compatible\0reg\0interrupt-map\0phandle\0#interrupt-cells\0#address-cells";
+
+static void add(tree_t *t, uint32_t value) {
+    ((uint32_t *)(void *)(t->bytes + sizeof(struct fdt_header)))[t->used++] = cpu_to_fdt32(value);
+}
+static void add_text(tree_t *t, const char *text) {
+    memcpy(t->bytes + sizeof(struct fdt_header) + 4U * t->used, text, strlen(text));
+    t->used += (uint32_t)strlen(text) / 4U + 1U;
+}
+static void add_cells(tree_t *t, const char *name, const uint32_t *cells, uint32_t count) {
+    uint32_t at = 0;
+    while (strcmp(tree_names + at, name) != 0) at += (uint32_t)strlen(tree_names + at) + 1U;
+    add(t, FDT_PROP);
+    add(t, 4U * count);
+    add(t, at);
+    for (uint32_t i = 0; i < count; i++) add(t, cells[i]);
+}
+static void add_compatible(tree_t *t, const char *text) {
+    add(t, FDT_PROP);
+    add(t, (uint32_t)strlen(text) + 1U);
+    add(t, 0U);
+    add_text(t, text);
+}
+
+static const uint32_t *pins_of(const uint32_t *map, uint32_t cells, bool gic, uint32_t address_cells) {
+    static tree_t t;
+    static system_discovery_t found;
+    const uint32_t reg[4] = {0U, 0x30000000U, 0U, 0x10000000U}, phandle = 7U, irq_cells = gic ? 3U : 1U;
+    memset(&t, 0, sizeof(t));
+    memset(&found, 0, sizeof(found));
+    add(&t, FDT_BEGIN_NODE);
+    add_text(&t, "pcie@0");
+    add_compatible(&t, "pci-host-ecam-generic");
+    add_cells(&t, "reg", reg, 4U);
+    add_cells(&t, "interrupt-map", map, cells);
+    add(&t, FDT_END_NODE);
+    add(&t, FDT_BEGIN_NODE);
+    add_text(&t, "irq@1");
+    add_compatible(&t, gic ? "arm,gic-v3" : "riscv,plic0");
+    add_cells(&t, "phandle", &phandle, 1U);
+    add_cells(&t, "#interrupt-cells", &irq_cells, 1U);
+    add_cells(&t, "#address-cells", &address_cells, 1U);
+    add(&t, FDT_END_NODE);
+    add(&t, FDT_END);
+    struct fdt_header *header = (struct fdt_header *)(void *)t.bytes;
+    header->magic = cpu_to_fdt32(FDT_MAGIC);
+    header->totalsize = cpu_to_fdt32(sizeof(t.bytes));
+    header->off_dt_struct = cpu_to_fdt32(sizeof(*header));
+    header->size_dt_struct = cpu_to_fdt32(4U * t.used);
+    header->off_dt_strings = cpu_to_fdt32(1900U);
+    header->size_dt_strings = cpu_to_fdt32(sizeof(tree_names));
+    memcpy(t.bytes + 1900U, tree_names, sizeof(tree_names));
+    if (fdt_parse_discovery(t.bytes, &found) != 0 || found.pci_host_count != 1U) return NULL;
+    return found.pci_hosts[0].pin_irq;
+}
+
+static bool pins_are(const uint32_t *pins, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    return pins && pins[0] == a && pins[1] == b && pins[2] == c && pins[3] == d;
+}
+
+static bool test_pins(void) {
+    /* RISC-V: slot 0 and 1 with their pins 1 and 2. The lines go around. */
+    uint32_t plic[] = {0U, 0U, 0U, 1U, 7U, 32U, 0U, 0U, 0U, 2U, 7U, 33U,
+                       0x800U, 0U, 0U, 1U, 7U, 33U, 0x800U, 0U, 0U, 2U, 7U, 34U};
+    if (!pins_are(pins_of(plic, 24U, false, 0U), 96U, 97U, 98U, 0U)) return false;
+    if (!pins_are(pins_of(plic, 23U, false, 0U), 0U, 0U, 0U, 0U)) return false; /* cut off */
+    plic[17] = 35U; /* the same line with two numbers */
+    if (!pins_are(pins_of(plic, 24U, false, 0U), 0U, 0U, 0U, 0U)) return false;
+    plic[17] = 33U;
+    plic[10] = 8U; /* another controller */
+    if (!pins_are(pins_of(plic, 24U, false, 0U), 0U, 0U, 0U, 0U)) return false;
+    plic[10] = 7U;
+    plic[9] = 5U; /* no such pin */
+    if (!pins_are(pins_of(plic, 24U, false, 0U), 0U, 0U, 0U, 0U)) return false;
+
+    /* ARM, whose controller has addresses of two cells */
+    uint32_t gic[] = {0U, 0U, 0U, 4U, 7U, 0U, 0U, 0U, 6U, 4U};
+    if (!pins_are(pins_of(gic, 10U, true, 2U), 0U, 0U, 0U, 38U)) return false;
+    gic[7] = 1U; /* one that belongs to a CPU */
+    return pins_are(pins_of(gic, 10U, true, 2U), 0U, 0U, 0U, 0U);
 }
 
 int main() {
@@ -236,6 +324,11 @@ int main() {
     }
     if (disco.pci_hosts[0].mmio32_base != 0x40000000 || disco.pci_hosts[0].mmio32_size != 0x20000000) {
         printf("Test 8 Failed: base=0x%lx size=0x%lx\n", disco.pci_hosts[0].mmio32_base, disco.pci_hosts[0].mmio32_size);
+        return 1;
+    }
+
+    if (!test_pins()) {
+        printf("Test 9 Failed: interrupts of PCI devices\n");
         return 1;
     }
 

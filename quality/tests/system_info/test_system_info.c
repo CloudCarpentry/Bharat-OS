@@ -49,8 +49,21 @@ bool bh_pm_query_memory(uint32_t process_cap, uint64_t *used) {
     return true;
 }
 
+static bool is_locked;
+static uint32_t locks;
+void bh_pm_table_lock(void) {
+    assert(!is_locked);
+    is_locked = true;
+    ++locks;
+}
+void bh_pm_table_unlock(void) {
+    assert(is_locked);
+    is_locked = false;
+}
+
 /* Every second place of the table is empty */
 bool bh_pm_running_program(uint32_t place, const char **name, uint32_t *process_cap) {
+    assert(is_locked);
     if (place % 2U == 0U || place / 2U >= programs) return false;
     *name = "program";
     *process_cap = place;
@@ -59,7 +72,7 @@ bool bh_pm_running_program(uint32_t place, const char **name, uint32_t *process_
 
 /* ---- the IPC ---- */
 
-static bool has_service, is_full, loses_answers;
+static bool has_service, is_full, loses_answers, is_slow;
 static bool has_answer;
 static bharat_ipc_msg_header_t answer_header;
 static bh_system_info_response_t answer;
@@ -104,8 +117,8 @@ int32_t bharat_ipc_send_cap_ex(bharat_ipc_endpoint_t endpoint, const bharat_ipc_
 
 int32_t bharat_ipc_recv_ex(bharat_ipc_endpoint_t endpoint, bharat_ipc_msg_header_t *header, void *payload,
                            uint32_t size, uint64_t timeout) {
-    assert(endpoint == RECEIVE && timeout == 0U && size >= answer_header.payload_size);
-    if (!has_answer) return BHARAT_IPC_STATUS_ERR_BUSY;
+    assert(endpoint == RECEIVE && timeout <= 1U && size >= answer_header.payload_size);
+    if (!has_answer || (is_slow && timeout != 0U)) return BHARAT_IPC_STATUS_ERR_BUSY;
     has_answer = false;
     *header = answer_header;
     memcpy(payload, &answer, answer_header.payload_size);
@@ -197,6 +210,14 @@ static void test_client(void) {
     now = run_round(now);
     assert(view->load_percent == 100U);
 
+    /* One call is enough if the answers come at once. Otherwise they are looked for later. */
+    const uint32_t revision = bh_system_info_revision();
+    assert(bh_system_info_poll(now) >= 1000U && bh_system_info_revision() == revision + 1U);
+    is_slow = true;
+    assert(bh_system_info_poll(now) < 100U && bh_system_info_revision() == revision + 1U);
+    now = run_round(now);
+    is_slow = false;
+
     /* The kept answer stays while there is no room, or no answer */
     is_full = true;
     for (int i = 0; i < 100; ++i) now += bh_system_info_poll(now);
@@ -215,6 +236,7 @@ static void test_client(void) {
 
 int main(void) {
     test_answers();
+    assert(locks != 0U && !is_locked);
     busy[0] = busy[1] = 0;
     test_client();
     return 0;

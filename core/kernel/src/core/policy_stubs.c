@@ -21,11 +21,6 @@ bool bh_profile_allows_blocking_syscall(void) {
     return true;
 }
 
-__attribute__((weak)) int device_dispatch_irq(uint32_t irq) {
-    (void)irq;
-    return -5; // -K_ERR_UNSUPPORTED
-}
-
 __attribute__((weak)) int device_register_driver(const device_driver_t *driver) {
     (void)driver;
     return -5; // -K_ERR_UNSUPPORTED

@@ -78,6 +78,13 @@
  * IOMMU limits the device. So pass registers_cap only to a driver that is trusted like that. */
 #define BH_BOOTSTRAP_OP_TAKE_INPUT_DEVICE 35U
 #define BH_BOOT_INPUT_ABI_VERSION 1U
+/* On registers_cap. Tells a driver when its device has something for it. arg0 is an endpoint from
+ * which the caller may receive, or 0 to stop. After the next interrupt of the device one receive
+ * from the endpoint fails with BH_ERR_INTERRUPTED: the one that waits, or else the next one. No
+ * message is lost by that. This happens once. So then read the interrupt status, take what the
+ * device has, and call this again: an interrupt that came meanwhile is told at once. Fails with
+ * BH_ERR_UNSUPPORTED if the device cannot interrupt here: then ask it from time to time. */
+#define BH_DEVICE_OP_NOTIFY_INTERRUPT 48U
 /* What a system monitor shows. These only read. arg1 points to the result.
  * QUERY_SYSTEM: bh_system_info_t. arg0 is the CPU whose busy_ticks are asked for.
  * QUERY_DEVICE: bh_system_device_t, the device number arg0 that the boot found on PCI. Builds
@@ -185,7 +192,10 @@ typedef struct {
     uint32_t notify_offset;
     uint32_t notify_multiplier;
     uint32_t config_offset;
-    uint32_t reserved;
+    union {
+        uint32_t reserved;
+        uint32_t status_offset; /* of the interrupt status, or 0: do not ask for interrupts */
+    };
 } bh_boot_input_device_t;
 
 _Static_assert(sizeof(bh_boot_input_device_t) == 56, "boot input device ABI size");

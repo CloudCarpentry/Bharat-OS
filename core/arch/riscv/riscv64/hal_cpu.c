@@ -99,16 +99,6 @@ bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
     return (tf->cause == 2); // Illegal instruction
 }
 
-uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {
-    // The top bit (63 on rv64, 31 on rv32) indicates an interrupt.
-    // Strip it so the IRQ number fits cleanly in a 32-bit generic ID.
-#if __riscv_xlen == 32
-    return (uint32_t)(hw_cause & ~(1ULL << 31));
-#else
-    return (uint32_t)(hw_cause & ~(1ULL << 63));
-#endif
-}
-
 uint64_t hal_irq_timer_vector(void) {
     return 5U; // S-Mode Timer Interrupt
 }
@@ -286,55 +276,6 @@ void hal_init(void) {
 
 void hal_tlb_flush(unsigned long long vaddr) {
   __asm__ volatile("sfence.vma %0, x0" ::"r"(vaddr) : "memory");
-}
-
-// --- PLIC Definitions (QEMU virt) ---
-#define PLIC_BASE 0x0c000000ULL
-#define PLIC_PRIORITY PLIC_BASE
-#define PLIC_PENDING (PLIC_BASE + 0x1000)
-#define PLIC_ENABLE (PLIC_BASE + 0x2000)
-#define PLIC_THRESHOLD (PLIC_BASE + 0x200000)
-#define PLIC_CLAIM (PLIC_BASE + 0x200004)
-
-// Hart context calculation (assuming Hart 0 Supervisor context is context 1)
-#define PLIC_ENABLE_CTX(ctx) (PLIC_ENABLE + (ctx) * 0x80)
-#define PLIC_THRESHOLD_CTX(ctx) (PLIC_THRESHOLD + (ctx) * 0x1000)
-
-int hal_interrupt_controller_init(void) {
-  uint32_t ctx = (uint32_t)riscv_cpu_to_hart(0U) * 2 + 1;
-
-  // Set context threshold to 0 (accept all interrupts)
-  volatile uint32_t *threshold = (volatile uint32_t *)PLIC_THRESHOLD_CTX(ctx);
-  *threshold = 0;
-
-  return 0;
-}
-
-uint32_t hal_interrupt_acknowledge(void) {
-  // RISC-V usually identifies interrupts via scause in trap_handle.
-  // PLIC acknowledgement would go here if needed.
-  return 0;
-}
-
-void hal_interrupt_end_of_interrupt(uint32_t irq) { (void)irq; }
-
-int hal_interrupt_route(uint32_t irq, uint32_t target_core) {
-  if (irq == 0 || irq > 53)
-    return -1; // PLIC has 53 interrupts on QEMU virt
-
-  // Set priority to 1 (lowest non-zero)
-  volatile uint32_t *priority = (volatile uint32_t *)(PLIC_PRIORITY + irq * 4);
-  *priority = 1;
-
-  // Enable interrupt for the target core's supervisor context
-  // Target core * 2 + 1 (assuming S-mode)
-  uint32_t ctx = (uint32_t)riscv_cpu_to_hart(target_core) * 2 + 1;
-  volatile uint32_t *enable = (volatile uint32_t *)PLIC_ENABLE_CTX(ctx);
-
-  // Enable bit for this irq
-  *enable |= (1 << (irq % 32));
-
-  return 0;
 }
 
 static uint64_t g_timer_interval;

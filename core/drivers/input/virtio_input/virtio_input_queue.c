@@ -11,6 +11,7 @@ enum { AXIS_X = 0, AXIS_Y = 1, AXIS_TOUCH_X = 0x35, AXIS_TOUCH_Y = 0x36 };
 
 #define FEATURE_VERSION_1 1U /* bit 32, so bit 0 of the second word */
 #define NO_VECTOR 0xFFFFU
+#define FIRST_VECTOR 0U /* only means something if the kernel uses MSI-X */
 #define DESCRIPTOR_DEVICE_WRITES 2U
 #define AVAILABLE_NO_INTERRUPT 1U
 
@@ -127,7 +128,6 @@ static void fill_queue(queue_memory_t *memory, uint64_t address, uint16_t size) 
         memory->descriptors[i].flags = DESCRIPTOR_DEVICE_WRITES;
         memory->available.ring[i] = i;
     }
-    memory->available.flags = AVAILABLE_NO_INTERRUPT;
     memory->available.index = size;
 }
 
@@ -135,6 +135,7 @@ bool bh_virtio_input_open(bh_virtio_input_t *input, const bh_virtio_input_place_
                           uint64_t (*now)(void)) {
     if (!fits(place, place->common_offset, sizeof(common_registers_t)) ||
         !fits(place, place->config_offset, sizeof(input_config_t)) ||
+        !fits(place, place->status_offset, 1U) ||
         (place->common_offset & 3U) != 0U || (place->dma_address & 15U) != 0U) return false;
     uint8_t *registers = place->registers;
     volatile common_registers_t *common =
@@ -158,11 +159,14 @@ bool bh_virtio_input_open(bh_virtio_input_t *input, const bh_virtio_input_place_
     if (!fits(place, notify, sizeof(uint16_t)) || (notify & 1U) != 0U) return false;
     input->notify = (volatile uint16_t *)(void *)(registers + notify);
     input->size = size;
+    if (place->status_offset != 0U) input->status = registers + place->status_offset;
 
-    fill_queue(place->dma, place->dma_address, size);
+    queue_memory_t *memory = place->dma;
+    fill_queue(memory, place->dma_address, size);
+    memory->available.flags = input->status != NULL ? 0U : AVAILABLE_NO_INTERRUPT;
     bh_device_publish();
     common->queue_size = size;
-    common->queue_msix_vector = NO_VECTOR;
+    common->queue_msix_vector = input->status != NULL ? FIRST_VECTOR : NO_VECTOR;
     set_address(common->queue_desc, place->dma_address + offsetof(queue_memory_t, descriptors));
     set_address(common->queue_driver, place->dma_address + offsetof(queue_memory_t, available));
     set_address(common->queue_device, place->dma_address + offsetof(queue_memory_t, used));
@@ -206,6 +210,10 @@ bool bh_virtio_input_next(bh_virtio_input_t *input, bh_virtio_input_event_t *out
     __atomic_store_n(&memory->available.index, (uint16_t)(index + 1U), __ATOMIC_RELEASE);
     ++input->seen;
     return true;
+}
+
+void bh_virtio_input_acknowledge(bh_virtio_input_t *input) {
+    if (input->status != NULL) (void)*input->status; /* reading ends the interrupt */
 }
 
 void bh_virtio_input_done(bh_virtio_input_t *input) {

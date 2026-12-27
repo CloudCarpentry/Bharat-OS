@@ -295,7 +295,7 @@ static void give_input_devices(uint32_t namesvc_cap) {
             .registers_length = device.registers_length, .dma_address = device.dma_address,
             .common_offset = device.common_offset, .notify_offset = device.notify_offset,
             .notify_multiplier = device.notify_multiplier, .config_offset = device.config_offset,
-            .dma_length = device.dma_length};
+            .dma_length = device.dma_length, .status_offset = device.status_offset};
         const bool accepted =
             send_to_input(input, BH_INPUT_SERVICE_OP_PROVIDE_DEVICE, &request, sizeof(request),
                           device.registers_cap) &&

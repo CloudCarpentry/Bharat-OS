@@ -65,6 +65,16 @@ ISR_NOERRCODE 31
 # Default Timer Handler (Vector 32)
 ISR_NOERRCODE 32
 
+# Interrupts from devices (smp.h)
+ISR_NOERRCODE 48
+ISR_NOERRCODE 49
+ISR_NOERRCODE 50
+ISR_NOERRCODE 51
+ISR_NOERRCODE 52
+ISR_NOERRCODE 53
+ISR_NOERRCODE 54
+ISR_NOERRCODE 55
+
 # Interrupts from other CPUs, one vector for each reason (smp.h)
 ISR_NOERRCODE 200
 ISR_NOERRCODE 201

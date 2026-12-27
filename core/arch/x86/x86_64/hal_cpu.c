@@ -342,6 +342,14 @@ void isr31(void);
 void isr32(void);
 void isr128(void);
 
+void isr48(void);
+void isr49(void);
+void isr50(void);
+void isr51(void);
+void isr52(void);
+void isr53(void);
+void isr54(void);
+void isr55(void);
 void isr200(void);
 void isr201(void);
 void isr202(void);
@@ -545,6 +553,12 @@ void hal_init(void) {
                                                          isr203, isr204, isr205};
   for (uint32_t i = 0; i < X86_IPI_VECTOR_COUNT; i++) {
     idt_set_descriptor((uint8_t)(X86_IPI_VECTOR_BASE + i), ipi_entry[i], 0x8E);
+  }
+
+  void (*const device_entry[X86_DEVICE_VECTOR_COUNT])(void) = {isr48, isr49, isr50, isr51,
+                                                               isr52, isr53, isr54, isr55};
+  for (uint32_t i = 0; i < X86_DEVICE_VECTOR_COUNT; i++) {
+    idt_set_descriptor((uint8_t)(X86_DEVICE_VECTOR_BASE + i), device_entry[i], 0x8E);
   }
 
   idtr.base = (uint64_t)&idt[0];

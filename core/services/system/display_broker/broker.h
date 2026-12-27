@@ -69,6 +69,11 @@ void bh_broker_tick(void);
  * for the GPU: then this must be called again soon. Memory that is a screen needs nothing. */
 bool bh_broker_show(void);
 
+/* Whether bh_broker_tick() has to be called from time to time also when nothing happens */
+bool bh_broker_has_windows(void);
+/* Tells the programs that have new events. To be called after the two above. */
+void bh_broker_tell_clients(void);
+
 /* What a test replaces. slot: the number of a window. */
 bool bh_broker_buffer_open(uint32_t slot, uint64_t length, uint32_t *out_cap, const void **out);
 void bh_broker_buffer_close(uint32_t slot, uint32_t cap, uint64_t length);
@@ -77,6 +82,8 @@ void bh_broker_content_close(uint32_t slot);
 bool bh_broker_map_screen(uint32_t cap, uint64_t length, void **out);
 bool bh_broker_map_gpu_registers(uint32_t cap, uint64_t length, void **out);
 bool bh_broker_client_has_ended(uint32_t life_cap);
+/* Sends WINDOW_EVENTS_WAITING, without waiting */
+void bh_broker_tell_client(uint32_t life_cap);
 void bh_broker_close_life(uint32_t life_cap);
 /* Up to BH_INPUT_SERVICE_MAX_EVENTS events. Fewer mean that there are no more now. */
 uint32_t bh_broker_read_input(bh_input_service_event_t *out);

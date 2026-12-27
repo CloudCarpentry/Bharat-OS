@@ -197,10 +197,7 @@ void x86_apic_send(uint32_t apic_id, uint32_t command) {
 }
 
 // --- x86_64 MSI Support via Controller Ops ---
-static int x86_64_compose_msi_message(uint32_t irq, uint64_t* msi_address, uint32_t* msi_data) {
-    if (!msi_address || !msi_data) return -1;
-
-    uint32_t target_cpu = hal_irq_pick_target_cpu(irq);
+static uint64_t msi_address_of(uint32_t target_cpu) {
     uint32_t lapic_id = target_cpu;
     system_discovery_t *disc = hal_get_system_discovery();
     if (disc) {
@@ -211,8 +208,28 @@ static int x86_64_compose_msi_message(uint32_t irq, uint64_t* msi_address, uint3
             }
         }
     }
+    return 0xFEE00000ULL | ((uint64_t)lapic_id << 12);
+}
 
-    *msi_address = 0xFEE00000ULL | ((uint64_t)lapic_id << 12);
+/* The number of the interrupt is its vector, as hal_interrupt_get_active_irq() says it */
+bool hal_irq_message(uint32_t cpu, uint32_t *out_irq, uint64_t *out_address, uint32_t *out_data) {
+    bh_irq_vector_set_t vector;
+    if (bh_irq_vector_alloc(1, 1, 0, &vector) != K_OK) return false;
+    if (vector.start < X86_DEVICE_VECTOR_BASE ||
+        vector.start >= X86_DEVICE_VECTOR_BASE + X86_DEVICE_VECTOR_COUNT) {
+        bh_irq_vector_free(&vector); /* the CPU would ignore it */
+        return false;
+    }
+    *out_irq = vector.start;
+    *out_address = msi_address_of(cpu);
+    *out_data = vector.start;
+    return true;
+}
+
+static int x86_64_compose_msi_message(uint32_t irq, uint64_t* msi_address, uint32_t* msi_data) {
+    if (!msi_address || !msi_data) return -1;
+
+    *msi_address = msi_address_of(hal_irq_pick_target_cpu(irq));
 
     uint32_t vector = g_virq_to_vector[irq];
     if (vector == 0) {

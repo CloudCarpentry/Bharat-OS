@@ -35,8 +35,9 @@ screen at the same time, and a program that crashes or hangs must not take the o
    while it hangs. After a click on the close button the program gets `BH_WINDOW_EVENT_CLOSE`. If its window is
    still there two seconds later, the broker removes it.
 6. **An endpoint tells when a program has ended.** `CreateWindow` carries the send capability of an endpoint that the
-   program keeps open and never reads. Four times a second the broker sends to it without waiting. The kernel closes
-   the endpoint when the program ends, however it does, and then the broker removes the window.
+   program keeps open. Four times a second the broker asks the kernel whether it still is. The kernel closes the
+   endpoint when the program ends, however it does, and then the broker removes the window. Since ADR-049 the broker
+   also sends to it when there are events.
 7. **The process manager gives back what an ended program held.** Until now nobody asked the kernel for that, so the
    memory and endpoints of a crashed program stayed until the next start. It now looks ten times a second, and keeps
    its own record of the program for whoever asks how it ended.

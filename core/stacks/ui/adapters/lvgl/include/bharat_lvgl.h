@@ -82,5 +82,8 @@ int bh_input_client_drain(bh_input_service_event_t *out_events, int max_events);
 void bh_lvgl_input_observed(void);
 /* True if a key would write something now */
 bool bh_lvgl_wants_text(void);
+bool bh_lvgl_input_is_busy(void);
+/* Sleeps like bharat_lvgl_wait_ms(), but until there is an event at most. False: no window. */
+bool bh_lvgl_window_wait(uint32_t delay_ms);
 
 #endif /* BHARAT_LVGL_H */

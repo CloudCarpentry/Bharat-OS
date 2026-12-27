@@ -77,6 +77,11 @@ bool bh_broker_client_has_ended(uint32_t life_cap) {
     assert(life_cap != 0U);
     return life_cap == g_ended_cap;
 }
+static uint32_t g_told, g_told_cap;
+void bh_broker_tell_client(uint32_t life_cap) {
+    ++g_told;
+    g_told_cap = life_cap;
+}
 void bh_broker_close_life(uint32_t life_cap) {
     assert(life_cap != 0U);
     ++g_closed_lives;
@@ -331,12 +336,22 @@ static void input(uint16_t type, uint16_t code, int32_t value) {
 }
 
 static void check_events(void) {
+    assert(!bh_broker_has_windows());
     const uint64_t window = open_window(OTHER, (window_req_t){.width = 100U, .height = 80U});
     const uint64_t buffer = open_buffer(OTHER, window);
+    assert(bh_broker_has_windows());
     assert(ASK(OTHER, PRESENT_REGION, (region_t){.lease_handle = window, .buffer_handle = buffer,
                .width = 1U, .height = 1U, .stride_bytes = 4U}) == 0U);
+    bh_broker_tell_clients();
+    g_told = 0U;
+    (void)ASK(OTHER, NEXT_WINDOW_EVENTS, (events_t){.window_handle = window, .max_events = 8U});
+    bh_broker_tell_clients();
+    assert(g_told == 0U);
     for (uint16_t i = 0; i < 9U; ++i) input(BH_INPUT_EVENT_KEY, 30U, i % 2U == 0U);
     bh_broker_tick();
+    bh_broker_tell_clients();
+    bh_broker_tell_clients();
+    assert(g_told == 1U && g_told_cap == 1000U + OTHER); /* once until it has taken all */
     const events_t ask8 = {.window_handle = window, .max_events = 8U};
     assert(ASK(DESKTOP, NEXT_WINDOW_EVENTS, ask8) == BH_DISPLAY_RESULT_NOT_FOUND);
     assert(g_answer.response.events.event_count == 0U);
@@ -350,6 +365,8 @@ static void check_events(void) {
     assert(ASK(OTHER, NEXT_WINDOW_EVENTS, (events_t){.window_handle = window}) ==
            BH_DISPLAY_RESULT_INVALID_ARGUMENT);
     assert(ASK(OTHER, NEXT_WINDOW_EVENTS, ask8) == 0U && g_answer.response.events.event_count == 8U);
+    bh_broker_tell_clients();
+    assert(g_told == 1U);
     assert(ASK(OTHER, NEXT_WINDOW_EVENTS, ask8) == 0U && g_answer.response.events.event_count == 1U);
     assert(ASK(OTHER, NEXT_WINDOW_EVENTS, ask8) == 0U && g_answer.response.events.event_count == 0U);
 
@@ -361,6 +378,8 @@ static void check_events(void) {
     input(BH_INPUT_EVENT_KEY, 0x110U, 1);
     input(BH_INPUT_EVENT_KEY, 0x110U, 0);
     bh_broker_tick();
+    bh_broker_tell_clients();
+    assert(g_told == 2U);
     assert(ASK(OTHER, NEXT_WINDOW_EVENTS, ask8) == 0U && g_answer.response.events.event_count != 0U);
     assert(g_answer.response.events.events[0].type == BH_WINDOW_EVENT &&
            g_answer.response.events.events[0].code == BH_WINDOW_EVENT_CLOSE);

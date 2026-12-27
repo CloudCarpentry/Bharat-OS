@@ -60,6 +60,8 @@ void bh_windows_set_theme(uint32_t theme);
 void bh_windows_input(const bh_input_service_event_t *event, uint64_t now_ns);
 /* Takes up to max events of a window */
 uint32_t bh_windows_take(uint32_t slot, bharat_display_broker_v2_WindowEvent_t *out, uint32_t max);
+/* True if there is an event to take */
+bool bh_windows_has_events(uint32_t slot);
 /* True if the user closed the window and the program did not react in time */
 bool bh_windows_close_overdue(uint32_t slot, uint64_t now_ns);
 

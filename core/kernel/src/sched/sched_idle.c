@@ -64,7 +64,7 @@ static void sched_note_deadline(uint64_t *next, uint64_t deadline) {
 static uint64_t sched_idle_until(sched_rq_t *rq) {
   if (rq->throttled != 0U || rq->runnable_count != 0U ||
       rq->ready_added || rq->move_needs_switch || rq->idle_irq_pending ||
-      rq->deferred_ticks != 0U || rq->reap_head != UINT32_MAX ||
+      rq->deferred_ticks != 0U || rq->irq_work != NULL || rq->reap_head != UINT32_MAX ||
       !list_empty(&rq->retired_list) || rq->remote.resched_pending != 0U ||
       !sched_cmd_ring_empty(&rq->remote.cmd_ring) || bh_mk_local_work_pending()) {
     return rq->total_ticks;

@@ -71,7 +71,10 @@ uint32_t bh_pm_system_info_answer(const bharat_ipc_msg_header_t *header,
         if (valid) out->system.result = answer_system(request->number, &out->system);
         return sizeof(out->system);
     case BH_SYSTEM_INFO_V1_OP_QUERY_PROGRAM:
-        if (valid) out->program.result = answer_program(request->number, &out->program);
+        if (!valid) return sizeof(out->program);
+        bh_pm_table_lock();
+        out->program.result = answer_program(request->number, &out->program);
+        bh_pm_table_unlock();
         return sizeof(out->program);
     case BH_SYSTEM_INFO_V1_OP_QUERY_DEVICE:
         if (valid) out->device.result = answer_device(request->number, &out->device);

@@ -29,7 +29,9 @@ void bharat_lvgl_wait_ms(uint32_t delay_ms) {
   if (delay_ms > BHARAT_LVGL_MAX_SLEEP_MS) {
     delay_ms = BHARAT_LVGL_MAX_SLEEP_MS;
   }
-  bharat_syscall(BH_SYS_SCHED_SLEEP, (long)delay_ms, 0, 0, 0, 0, 0);
+  if (!bh_lvgl_window_wait(delay_ms)) {
+    bharat_syscall(BH_SYS_SCHED_SLEEP, (long)delay_ms, 0, 0, 0, 0, 0);
+  }
 }
 
 void bharat_lvgl_tick_init(void) { lv_tick_set_cb(bharat_lvgl_now_ms); }

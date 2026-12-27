@@ -69,7 +69,13 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    - Adding a program: a number in `service_launch.h`, `init_manifest.{h,c}` and `filter_service` of `init`, `services_catalog.yaml`, `WINDOW_PROGRAMS`, the CMake list in `experience/user/apps`, the menu in `shell_taskbar.c`, and `MENU` in `tools/test/gui_windows.py`.
 
 9. **Values of the System (ADR-046)**:
-   - Read them from `bh_system_info_view()` and start `bharat_lvgl_system_info_start()`. A GUI program gets no kernel right for this and never waits for an answer.
+   - Read them from `bh_system_info_view()` and start `bharat_lvgl_system_info_start()`. A GUI program gets no kernel right for this and waits for an answer one tick at most.
+
+10. **Sleep While Nothing Moves (ADR-049)**:
+   - No timer that runs all the time and no question that is repeated: `bharat_lvgl_wait_ms()` ends when the broker has events for the window. A timer that is not needed is paused.
+   - In the broker, whatever must happen without a message needs a case in `ticks_to_sleep()`.
+   - After a change measure the idle load of `x86_64_desktop_full_gui`. It is about 2 percent of a host CPU, see `docs/architecture/kernel/scheduler/idle-cpus.md`.
+   - `INPUT: DEVICE_WITHOUT_INTERRUPT` in the log means that the input service polls that device. No QEMU target needs it.
    - A capability with only the send right arrives as `reply_send_cap` of the envelope, not as `authority_cap`.
 
 ## Canonical GUI Targets by Device Profile

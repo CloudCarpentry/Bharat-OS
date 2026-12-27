@@ -446,6 +446,19 @@ set_property(SOURCE ${CMAKE_SOURCE_DIR}/core/kernel/src/device/input_handoff.c A
     COMPILE_DEFINITIONS pci_enumerate=bh_test_pci_enumerate
                         pci_get_device_list=bh_test_pci_get_device_list)
 
+add_executable(host_test_pci_interrupt test_pci_interrupt.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/device/pci_interrupt.c)
+target_include_directories(host_test_pci_interrupt BEFORE PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/boot/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface
+    ${CMAKE_BINARY_DIR}/generated/include)
+target_compile_definitions(host_test_pci_interrupt PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_pci_interrupt COMMAND host_test_pci_interrupt)
+
 add_executable(host_test_watchdog test_watchdog.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/device/watchdog.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/device/virtual_watchdog.c

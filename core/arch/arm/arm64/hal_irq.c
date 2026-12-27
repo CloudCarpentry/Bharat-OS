@@ -23,6 +23,8 @@
 #define GICD_IPRIORITYR  0x0400
 #define GICD_ITARGETSR   0x0800
 #define GICD_SGIR        0x0F00
+#define GICD_IGROUPR     0x0080
+#define GICD_IROUTER     0x6000     // 64 bits for each interrupt, GICv3 only
 #define GICR_ISENABLER0  0x0100
 #define GIC_SGI_COUNT    16U
 #define GICD_CTLR_GRP1   (1U << 1)
@@ -194,9 +196,16 @@ int hal_interrupt_route(uint32_t irq, uint32_t target_core) {
     } else {
         *(volatile uint8_t *)((uintptr_t)g_gicd_base + GICD_IPRIORITYR + irq) = GIC_IRQ_PRIORITY;
         if (irq >= 32) {
-            if (!g_gicc_base) return -1; // GICv3 SPI routing (GICD_IROUTER) is not implemented
-            *(volatile uint8_t *)((uintptr_t)g_gicd_base + GICD_ITARGETSR + irq) =
-                (uint8_t)(1U << target_core);
+            if (g_gicc_base) {
+                *(volatile uint8_t *)((uintptr_t)g_gicd_base + GICD_ITARGETSR + irq) =
+                    (uint8_t)(1U << target_core);
+            } else {
+                volatile uint32_t *group = (volatile uint32_t *)
+                    ((uintptr_t)g_gicd_base + GICD_IGROUPR + (irq / 32) * 4);
+                *group |= 1U << (irq % 32); // the group ICC_IAR1_EL1 serves
+                // Aff0 only, as in hal_ipi_send()
+                *(volatile uint64_t *)((uintptr_t)g_gicd_base + GICD_IROUTER + irq * 8U) = target_core;
+            }
         }
     }
     return hal_irq_enable(irq);

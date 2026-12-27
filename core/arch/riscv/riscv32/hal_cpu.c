@@ -89,10 +89,6 @@ bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
     return (tf->cause == 2);
 }
 
-uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {
-    return (uint32_t)(hw_cause & ~(1ULL << 31));
-}
-
 uint64_t hal_irq_timer_vector(void) {
     return RV_IRQ_TIMER;
 }

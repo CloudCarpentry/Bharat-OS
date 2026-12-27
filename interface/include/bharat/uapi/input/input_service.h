@@ -19,6 +19,12 @@
  * comes with the capability of the memory that the device can write. */
 #define BH_INPUT_SERVICE_OP_PROVIDE_DEVICE UINT32_C(2)
 #define BH_INPUT_SERVICE_OP_PROVIDE_QUEUE UINT32_C(3)
+/* From the program that reads, without a payload, and with an endpoint that the service may send
+ * to. From then on the service sends EVENTS_WAITING to it, without expecting an answer, when
+ * there are events. After that it says nothing until DRAIN has emptied the queue. */
+#define BH_INPUT_SERVICE_OP_NOTIFY_READER UINT32_C(4)
+/* What the service sends. The service id in the header is the one of the input service. */
+#define BH_INPUT_SERVICE_EVENTS_WAITING UINT32_C(5)
 #define BH_INPUT_SERVICE_MAX_EVENTS UINT32_C(8)
 
 /* Types and codes are those of Linux input events (EV_*, KEY_*, BTN_*, REL_*) */
@@ -71,7 +77,10 @@ typedef struct {
   uint32_t notify_multiplier;
   uint32_t config_offset;
   uint32_t dma_length;
-  uint32_t reserved;
+  union {
+    uint32_t reserved;
+    uint32_t status_offset;
+  };
 } bh_input_service_provide_device_t;
 
 _Static_assert(sizeof(bh_input_service_event_t) == 8, "input event ABI size");

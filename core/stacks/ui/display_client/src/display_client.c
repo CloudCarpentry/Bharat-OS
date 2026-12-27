@@ -9,6 +9,8 @@
 #include <bharat/namesvc/client.h>
 #include <bharat/runtime/runtime.h>
 #include <bharat/uapi/init/bootstrap.h>
+#include <bharat/uapi/syscall/bh_syscall.h>
+#include <bharat/uapi/syscall/bh_syscall_numbers.h>
 #include <bharat/uapi/system/memory.h>
 #include <bharat/vm/memory.h>
 #include <ipc_user.h>
@@ -126,9 +128,10 @@ static bh_display_result_t display_size(uint32_t *out_width, uint32_t *out_heigh
   return BH_DISPLAY_RESULT_OK;
 }
 
-/* An endpoint that the broker can send to as long as this program has it open. The kernel closes
- * it when the program ends, however it does, and then the broker removes the window. The
- * capability of the broker is made from g_life_send, so that stays open too. */
+/* An endpoint where the broker says that there are events. It can send as long as this program
+ * has the endpoint open. The kernel closes it when the program ends, however it does, and then
+ * the broker removes the window. The capability of the broker is made from g_life_send, so that
+ * stays open too. */
 static uint32_t g_life_send, g_life_receive;
 
 static void end_life(void) {
@@ -280,6 +283,19 @@ bh_display_result_t bh_client_window_events(const bh_client_window_t *window,
   memcpy(out_events, response.events, response.event_count * sizeof(out_events[0]));
   *out_count = response.event_count;
   return BH_DISPLAY_RESULT_OK;
+}
+
+bool bh_client_wait_for_events(uint32_t milliseconds) {
+  bharat_ipc_msg_header_t header = {0};
+  const int32_t status =
+      bharat_ipc_recv_ex(g_life_receive, &header, NULL, 0U, milliseconds);
+
+  if (status != BHARAT_IPC_STATUS_OK && status != BHARAT_IPC_STATUS_ERR_TIMEOUT &&
+      status != BHARAT_IPC_STATUS_ERR_BUSY) {
+    /* Without the endpoint there is nothing to hear, but a caller in a loop must not spin */
+    bharat_syscall(BH_SYS_SCHED_SLEEP, (long)milliseconds, 0, 0, 0, 0, 0);
+  }
+  return status == BHARAT_IPC_STATUS_OK && header.opcode == BH_WINDOW_EVENTS_WAITING;
 }
 
 bh_display_result_t bh_client_window_set_text_input(const bh_client_window_t *window,
