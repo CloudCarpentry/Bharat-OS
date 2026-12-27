@@ -108,6 +108,20 @@ services:
     dependencies: [display_broker, input_service]
     supported_runtime_models: [FULL]
 
+  mobile_telephony:
+    executable: mobile_telephony
+    module_id: mobile_telephony
+    boot_class: CORE
+    dependencies: [namesvc, process_manager]
+    supported_runtime_models: [FULL]
+
+  device_power:
+    executable: device_power
+    module_id: device_power
+    boot_class: CORE
+    dependencies: [namesvc, process_manager]
+    supported_runtime_models: [FULL]
+
   # Programs with a window, where the GUI level is "windows". The desktop asks init to start them.
   notes:
     executable: notes

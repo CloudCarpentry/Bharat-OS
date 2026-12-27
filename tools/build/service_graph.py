@@ -9,6 +9,7 @@ from tools.build.switches import target_switch
 VM_MANAGER_PROFILES = ("desktop", "mobile", "automotive_infotainment")
 
 DESKTOP_SERVICES = ("display_broker", "input_service", "gui_showcase")
+MOBILE_SERVICES = ("mobile_telephony", "device_power")
 WINDOW_PROGRAMS = ("notes", "uptime", "pictures", "monitor", "terminal")
 # Only where a pack asks for them. rt-supervisor connects them.
 MACHINE_PROGRAMS = ("sensor_hub", "actuator_manager", "machine_controller", "conveyor_simulator")
@@ -119,6 +120,10 @@ def resolve_service_graph(target, repo_root: Path, services_of_pack: dict | None
         for name in GUI_LEVELS[level]:
             if name in services:
                 included.setdefault(name, {"state": "required", "info": services[name]})
+        if device_profile == "mobile" and level != "none":
+            for name in MOBILE_SERVICES:
+                if name in services:
+                    included.setdefault(name, {"state": "required", "info": services[name]})
 
     changed = True
     while changed:

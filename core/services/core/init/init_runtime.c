@@ -19,6 +19,10 @@ static bool filter_service(const init_service_desc_t *desc, const init_boot_cont
 #ifndef BHARAT_INIT_START_DESKTOP
         return false; /* the build has no desktop */
 #endif
+    } else if (desc->id == INIT_SVC_MOBILE_TELEPHONY || desc->id == INIT_SVC_DEVICE_POWER) {
+#ifndef BHARAT_INIT_START_MOBILE_SERVICES
+        return false; /* the build has no mobile services */
+#endif
     } else if (desc->id == INIT_SVC_NOTES || desc->id == INIT_SVC_UPTIME ||
                desc->id == INIT_SVC_PICTURES || desc->id == INIT_SVC_MONITOR ||
                desc->id == INIT_SVC_TERMINAL) {

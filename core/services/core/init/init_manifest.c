@@ -341,6 +341,7 @@ static const init_service_id_t deps_storagemgr[] = { INIT_SVC_NAMESVC, INIT_SVC_
 static const init_service_id_t deps_accelmgr[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_display_broker[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
 static const init_service_id_t deps_input[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
+static const init_service_id_t deps_mobile_svc[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
 static const init_service_id_t deps_desktop[] = { INIT_SVC_DISPLAY_BROKER, INIT_SVC_INPUT };
 static const init_service_id_t deps_window_program[] = { INIT_SVC_DESKTOP };
 
@@ -629,6 +630,46 @@ const init_service_desc_t g_init_manifest[] = {
         .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
         .required_caps = BHARAT_INIT_CAP_NONE,
         .executable_desc = { .executable_handle = 0x494E0001ULL, .module_name = "services/input_service" },
+    },
+    {
+        .id = INIT_SVC_MOBILE_TELEPHONY,
+        .name = "mobile_telephony",
+        .boot_class = BOOT_CLASS_CORE,
+        .start_deadline_ms = 1000,
+        .ready_deadline_ms = 5000,
+        .start_fn = spawn_service,
+        .probe_fn = NULL,
+        .bootstrap_hint_fn = NULL,
+        .rollback_fn = stub_rollback,
+        .deps = deps_mobile_svc,
+        .dep_count = 2,
+        .retry_limit = 0,
+        .policy = INIT_SERVICE_OPTIONAL,
+        .profile_mask = BHARAT_INIT_PROFILE_MOBILE,
+        .board_mask = BHARAT_INIT_BOARD_ANY,
+        .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
+        .required_caps = BHARAT_INIT_CAP_NONE,
+        .executable_desc = { .executable_handle = 0x4D540001ULL, .module_name = "services/mobile_telephony" },
+    },
+    {
+        .id = INIT_SVC_DEVICE_POWER,
+        .name = "device_power",
+        .boot_class = BOOT_CLASS_CORE,
+        .start_deadline_ms = 1000,
+        .ready_deadline_ms = 5000,
+        .start_fn = spawn_service,
+        .probe_fn = NULL,
+        .bootstrap_hint_fn = NULL,
+        .rollback_fn = stub_rollback,
+        .deps = deps_mobile_svc,
+        .dep_count = 2,
+        .retry_limit = 0,
+        .policy = INIT_SERVICE_OPTIONAL,
+        .profile_mask = BHARAT_INIT_PROFILE_MOBILE,
+        .board_mask = BHARAT_INIT_BOARD_ANY,
+        .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
+        .required_caps = BHARAT_INIT_CAP_NONE,
+        .executable_desc = { .executable_handle = 0x44500001ULL, .module_name = "services/device_power" },
     },
     {
         .id = INIT_SVC_DESKTOP,
