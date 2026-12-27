@@ -910,6 +910,7 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
   next->state = THREAD_STATE_RUNNING;
   sched_account_context_switch(rq, next);
   g_cpu_locals[core_id].runqueue.current_thread = next;
+  sched_publish_load(rq);
   /* Owner-core state: privilege-entry assembly consumes this stack top. */
   g_cpu_locals[core_id].kernel_stack =
       (uintptr_t)next->kernel_stack + KERNEL_STACK_SIZE;

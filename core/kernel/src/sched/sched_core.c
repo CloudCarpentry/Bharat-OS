@@ -256,11 +256,6 @@ static kstatus_t sched_handle_migrate_prepare(uint32_t current_cpu, sched_rq_t *
     return sched_finish_thread_cmd(rq, env, (rc == K_ERR_IN_PROGRESS) ? 0 : rc);
 }
 
-/* flags is the CPU that has room. */
-static kstatus_t sched_handle_steal_req(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
-    return sched_finish_thread_cmd(rq, env, sched_push_one_thread(current_cpu, env->flags));
-}
-
 static kstatus_t sched_handle_reap(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
     (void)rq;
@@ -365,8 +360,6 @@ static void sched_serve_and_choose(bool may_keep_turn) {
               sched_handle_migrate_rollback(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_MIGRATE_PREPARE) {
               sched_handle_migrate_prepare(core, rq, &envelope);
-          } else if (envelope.type == SCHED_REMOTE_STEAL_REQ) {
-              sched_handle_steal_req(core, rq, &envelope);
           } else {
               sched_remote_respond(&envelope, SCHED_COMPLETION_ACK, 0);
               sched_log_txn(rq, envelope.handle, envelope.thread_id, envelope.migration_epoch, envelope.type, SCHED_COMPLETION_ACK, 0);
@@ -400,7 +393,9 @@ static void sched_serve_and_choose(bool may_keep_turn) {
   rq->ready_added = false;
   bh_thread_t *next = sched_pick_next_ready(core);
   next = sched_prefer_running_over_idle(rq->current_thread, next, rq->idle_thread, core);
-  sched_publish_load(rq);
+  if (next == rq->current_thread) {
+    sched_publish_load(rq); /* otherwise the switch does it */
+  }
   sched_switch_to(next, core, irq_state);
 }
 
@@ -538,16 +533,16 @@ static void sched_serve_tick(void) {
   }
 
   sched_remote_cmd_poll_timeouts();
+  /* Before threads wake in this tick: what waits now has waited for some time */
+  if (local_rq->total_ticks % SCHED_SHARE_LOAD_TICKS == 0U) {
+    sched_share_load();
+  }
   sched_account_tick(core);
   sched_process_pending_ai_suggestions();
   sched_reap_terminated_threads();
   /* A doorbell that rang during a system call is not repeated */
   (void)bh_mk_drain_local(SCHED_FABRIC_DRAIN_BUDGET);
   sched_note_served();
-
-  if ((g_cpu_locals[core].runqueue.total_ticks % 16U) == 0U && sched_cpu_balances(core)) {
-    sched_balance_once();
-  }
 
   sched_rq_t* rq = &g_cpu_locals[core].runqueue;
   bh_thread_t *current = rq->current_thread;

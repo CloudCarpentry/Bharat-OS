@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "bench_report.h"
+#include "parallel_bench.h"
 
 /*
  * Benchmark builds only. Measures system calls and IPC of a program whose home CPU is the
@@ -136,12 +137,14 @@ static bool measure(const char *name, uint32_t home, bench_step_t step, uint32_t
     return true;
 }
 
-static bool compute_on(uint32_t cpu) {
+static bool place(uint32_t cpus) {
     bharat_sys_cap_invoke_args_t args = {
         .cap_id = (uint32_t)bharat_runtime_get_startup()->bootstrap.self_process_cap,
-        .opcode = BH_PROCESS_OP_PLACE, .arg0 = 1U << cpu, .arg1 = 0U};
+        .opcode = BH_PROCESS_OP_PLACE, .arg0 = cpus, .arg1 = 0U};
     return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0) == 0;
 }
+
+static bool compute_on(uint32_t cpu) { return place(1U << cpu); }
 
 static bool measure_threads(uint32_t home, uint32_t cpu, const char *life, const char *round_trip) {
     uint64_t id = 0;
@@ -179,6 +182,20 @@ static bool measure_wake(uint32_t home) {
         if (bh_thread_wake(self_cap(), &g_others[i], 1U) != 0 ||
             bh_thread_join(self_cap(), ids[i]) != 0) return false;
     }
+    return true;
+}
+
+/* The same work by one thread or by several, which may run on every CPU */
+static uint32_t g_threads;
+static bool compute_together(void) { return bench_compute_with_threads(g_threads); }
+
+static bool measure_parallel(uint32_t home, uint32_t online) {
+    static const char *const names[BENCH_PARALLEL_MAX] = {
+        "compute_together.threads_1", "compute_together.threads_2", "compute_together.threads_3",
+        "compute_together.threads_4"};
+    if (!place(online)) return false;
+    for (g_threads = 1U; g_threads <= BENCH_PARALLEL_MAX; ++g_threads)
+        if (!measure(names[g_threads - 1U], home, compute_together, 1U)) return false;
     return true;
 }
 
@@ -330,6 +347,7 @@ static int32_t run_quiet(void) {
         if (!measure("capability_call.away", home, use_capability, 50U)) return 34;
         if (!measure("message_to_itself.away", home, pass_message, 100U)) return 36;
         if (!measure("ipc_round_trip.away", home, ask, 20U)) return 28;
+        if (!measure_parallel(home, online)) return 39;
         if (!compute_on(home)) return 29;
     }
     return bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) == 0 ? 0 : 30;

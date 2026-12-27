@@ -66,7 +66,6 @@ typedef enum {
     SCHED_REMOTE_HANDOFF,
     SCHED_REMOTE_SET_AFFINITY,
     SCHED_REMOTE_QUARANTINE,
-    SCHED_REMOTE_STEAL_REQ,
     SCHED_REMOTE_MIGRATE_PREPARE,
     SCHED_REMOTE_MIGRATE_COMMIT,
     SCHED_REMOTE_MIGRATE_ROLLBACK,
@@ -809,6 +808,10 @@ bool sched_cpu_is_silent(uint32_t cpu);
 /* Restricts a program's thread to the CPUs in mask; a priority of 0 keeps the present
  * one. Call it on the thread's home CPU. */
 kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priority);
+
+/* Lets a thread that was just enqueued here for the first time start on a CPU with less to do,
+ * if it may run there. */
+void sched_spread_new_thread(bh_thread_t *thread);
 
 /* Start the tick on the calling CPU, which runs as its idle thread, and let its
  * runqueue run. Returns nonzero when the architecture has no tick. */

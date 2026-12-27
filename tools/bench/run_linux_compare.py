@@ -82,7 +82,8 @@ def main():
 
     with tempfile.TemporaryDirectory() as directory:
         program = pathlib.Path(directory, "init")
-        subprocess.run(["gcc", "-O2", "-static", "-pthread", str(SOURCE), "-o", str(program)],
+        subprocess.run(["gcc", "-O2", "-static", "-pthread",
+                        "-I", str(ROOT / "core/lib/include"), str(SOURCE), "-o", str(program)],
                        check=True)
         initrd = pathlib.Path(directory, "initrd")
         initrd.write_bytes(cpio([("dev", 0o40755, b"", 0, 0),

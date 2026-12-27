@@ -111,10 +111,8 @@ void sched_tick_init(sched_rq_t *rq);
 void sched_tick_catch_up(sched_rq_t *rq);
 void sched_tick_restart(sched_rq_t *rq);
 void sched_tick_prepare_idle(void);
-bool sched_cpu_balances(uint32_t core);
 uint64_t sched_processes_created(void);
 void sched_report_silence(void);
-bh_thread_t *sched_find_steal_candidate(uint32_t core_id, uint32_t target_cpu);
 
 sched_entity_t *sched_allocate_entity(uint32_t core);
 void sched_free_entity(uint32_t core, sched_entity_t *entity);
@@ -125,10 +123,15 @@ kstatus_t sched_completion_publish(uint16_t origin_cpu, uint16_t slot, uint32_t 
 void sched_log_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint64_t tid, uint32_t epoch, uint16_t cmd_type, uint16_t outcome, int32_t result);
 bool sched_find_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint16_t *out_outcome, int32_t *out_result);
 
+/* Tells the other CPUs how many threads want this one, with the one that runs. A CPU that
+ * runs one thread and has another waiting must not look like one that idles. */
 static inline void sched_publish_load(sched_rq_t *rq) {
+  const bh_thread_t *current = rq->current_thread;
+  const uint32_t running = current && current != rq->idle_thread &&
+                           current->state == THREAD_STATE_RUNNING ? 1U : 0U;
   uint32_t seq = rq->load_snapshot.load_seq;
   __atomic_store_n(&rq->load_snapshot.load_seq, seq + 1, __ATOMIC_RELEASE);
-  __atomic_store_n(&rq->load_snapshot.runnable_count, rq->runnable_count, __ATOMIC_RELEASE);
+  __atomic_store_n(&rq->load_snapshot.runnable_count, rq->runnable_count + running, __ATOMIC_RELEASE);
   __atomic_store_n(&rq->load_snapshot.load_seq, seq + 2, __ATOMIC_RELEASE);
 }
 int sched_mark_thread_terminated(bh_thread_t *thread);
@@ -161,10 +164,10 @@ void sched_register_mutex_owner(void *mutex, bh_thread_t *owner);
 void sched_unregister_mutex_owner(void *mutex, bh_thread_t *owner);
 /* Wakes the thread if it still sleeps in the wait with that number, see thread_wait_begin(). */
 int sched_wake_from_wait(uint64_t tid, uint32_t wait_number);
-void sched_balance_once(void);
+#define SCHED_SHARE_LOAD_TICKS 4U /* how often a CPU does it */
+void sched_share_load(void);
 sched_entity_t *sched_find_entity_by_tid_local(sched_rq_t *rq, uint64_t tid);
 bool sched_entity_is_moving(const sched_entity_t *entity);
-int sched_push_one_thread(uint32_t core_id, uint32_t target_cpu);
 bool sched_migration_advance(sched_rq_t *rq, sched_remote_cmd_t *cmd, uint32_t state);
 kstatus_t sched_commit_owner(bh_thread_t *thread, uint32_t old_owner, uint32_t new_owner,
                              uint16_t slot, uint32_t entity_generation, uint32_t epoch);

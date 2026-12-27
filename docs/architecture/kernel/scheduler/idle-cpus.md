@@ -47,7 +47,7 @@ Deadlines are still counted in ticks of the own CPU. At the start of each interr
 
 - Whatever must happen at a certain time needs a deadline that `sched_idle_until()` sees. Work that is left for "the next tick" has to be added to its checks, or an idle CPU does it up to a second late.
 - Do not wait for a tick of another CPU. Send a message through the multikernel fabric, which interrupts it.
-- Work for the whole system must not depend on the tick of CPU 0. `sched_cpu_balances()` shows how the first CPU with a running tick takes over the balancing.
+- Work for the whole system must not depend on the tick of CPU 0. Sharing threads between CPUs is an example: each CPU gives away what waits on it, and a CPU on which a thread waits never stops its tick.
 - An idle CPU has to serve its queues more often than every five seconds, or the others call it silent. The limit of one second takes care of that.
 
 ## Not done

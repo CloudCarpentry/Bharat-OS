@@ -70,7 +70,8 @@ kstatus_t user_thread_release(bh_thread_t *thread, uint32_t cpus, uint32_t prior
     if (cpus != 0U || priority != 0U)
         status = sched_place_thread(thread, cpus != 0U ? cpus : thread->affinity_mask, priority);
     if (status == K_OK && sched_enqueue(thread, hal_cpu_get_id()) != 0) status = K_ERR_NO_RESOURCES;
-    if (status != K_OK) (void)thread_destroy(thread);
+    if (status == K_OK) sched_spread_new_thread(thread);
+    else (void)thread_destroy(thread);
     return status;
 }
 

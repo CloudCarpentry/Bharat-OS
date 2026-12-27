@@ -13,6 +13,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <compute_check.h>
+
 #define BATCHES 21
 
 static double now_us(void) {
@@ -95,10 +97,27 @@ static void program_start_and_end(void) {
         waitpid(program, NULL, 0) != program) puts("LINUX_BENCH: FAILED program");
 }
 
+/* The same work as in quality/benchmarks/user/parallel_bench.c. The kernel places the threads. */
+#define PARTS 48L
+static long g_threads;
+
+static __attribute__((aligned(1024))) void *work(void *result) {
+    for (long i = 0; i < PARTS / g_threads; ++i) *(volatile uint64_t *)result += bh_compute_checksum();
+    return NULL;
+}
+
+static void compute_together(void) {
+    static uint64_t results[4];
+    pthread_t threads[4];
+    for (long i = 0; i < g_threads; ++i)
+        if (pthread_create(&threads[i], NULL, work, &results[i]) != 0) puts("LINUX_BENCH: FAILED thread");
+    for (long i = 0; i < g_threads; ++i) pthread_join(threads[i], NULL);
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "end") == 0) return 0; /* started by program_start_and_end() */
     static const char *const where[] = {"same_cpu", "other_cpu"};
-    char name[40];
+    char name[64];
     const char end = 0;
     setvbuf(stdout, NULL, _IOLBF, 0);
     run_on(0);
@@ -141,6 +160,13 @@ int main(int argc, char **argv) {
         g_stop = 1;
         sem_post(&g_ask);
         pthread_join(service, NULL);
+    }
+    cpu_set_t all;
+    memset(&all, 0xFF, sizeof(all));
+    if (sched_setaffinity(0, sizeof(all), &all) != 0) puts("LINUX_BENCH: FAILED affinity");
+    for (g_threads = 1; g_threads <= 4; ++g_threads) {
+        snprintf(name, sizeof(name), "compute_together.threads_%ld", g_threads);
+        measure(name, 1, compute_together);
     }
     puts("LINUX_BENCH: DONE");
     for (;;) pause(); /* idle from here on */
