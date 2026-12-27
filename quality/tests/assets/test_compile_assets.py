@@ -159,8 +159,11 @@ class Manifest(unittest.TestCase):
 
     def test_windows_line_ends_do_not_count(self):
         logo = self.dir / "assets" / self.data["assets"][0]["source"]
+        # A Windows checkout may already have CRLF; start from LF so the swap below cannot make CR CR LF.
+        unix = logo.read_bytes().replace(b"\r\n", b"\n")
+        logo.write_bytes(unix)
         expected = self.compile()
-        logo.write_bytes(logo.read_bytes().replace(b"\n", b"\r\n"))
+        logo.write_bytes(unix.replace(b"\n", b"\r\n"))
         self.assertEqual(self.compile(), expected)
 
     def test_rejected_lists(self):
