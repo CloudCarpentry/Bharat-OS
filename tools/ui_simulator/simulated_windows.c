@@ -43,7 +43,7 @@ static void control(uint64_t handle, bh_shell_window_action_t action, void *cont
         list[i].minimized = true;
         list[i].focused = false;
     }
-    (void)lv_async_call(tell, NULL);
+    if (!bh_sim_front.news_is_late) (void)lv_async_call(tell, NULL);
 }
 
 static void open_window(lv_timer_t *timer) {

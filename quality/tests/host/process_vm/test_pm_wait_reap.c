@@ -31,6 +31,14 @@ static bharat_status_t mock_request_terminate(void *ctx, bh_pm_kernel_process_t 
 }
 static bharat_status_t g_reap_status = BHARAT_STATUS_OK;
 static unsigned g_reaps;
+static uint32_t g_end_reason;
+static bharat_status_t mock_query_exit(void *ctx, bh_pm_kernel_process_t *proc, int32_t *out_code, uint32_t *out_reason) {
+    (void)ctx; (void)proc;
+    if (g_end_reason == 0U) return BHARAT_IPC_STATUS_ERR_BUSY;
+    *out_code = -9;
+    *out_reason = g_end_reason;
+    return BHARAT_STATUS_OK;
+}
 static bharat_status_t mock_reap_process(void *ctx, bh_pm_kernel_process_t *proc) {
     (void)ctx; (void)proc;
     ++g_reaps;
@@ -183,6 +191,25 @@ void test_pm_wait_reap_lifecycle(void) {
     assert(bh_pm_handle_reap_v1(&r_req, &r_resp) == BHARAT_IPC_STATUS_OK);
     assert(g_reaps == 2);
     assert(bh_pm_handle_query_v1(&q_req, &q_resp) == BHARAT_IPC_STATUS_ERR_NOT_FOUND);
+
+    // With a kernel that says how a program ended, whoever asks gets to know it
+    pm_ops.query_exit = mock_query_exit;
+    assert(bh_pm_set_kernel_ops(&pm_ops) == BHARAT_IPC_STATUS_OK);
+    assert(bh_pm_handle_spawn_v1(&req, &resp) == BHARAT_IPC_STATUS_OK);
+    w_req.process_handle = q_req.process_handle = resp.process_handle;
+    g_reaps = 0;
+    bh_pm_collect_ended();
+    assert(g_reaps == 0 && bh_pm_handle_wait_v1(&w_req, &w_resp) == BHARAT_IPC_STATUS_ERR_BUSY);
+    g_end_reason = 2U;
+    g_reap_status = BHARAT_IPC_STATUS_ERR_INTERNAL; // the kernel still cleans up
+    bh_pm_collect_ended();
+    assert(g_reaps == 1 && bh_pm_handle_wait_v1(&w_req, &w_resp) == BHARAT_IPC_STATUS_ERR_BUSY);
+    g_reap_status = BHARAT_STATUS_OK;
+    bh_pm_collect_ended();
+    assert(bh_pm_handle_wait_v1(&w_req, &w_resp) == BHARAT_IPC_STATUS_OK);
+    assert(w_resp.exit_code == -9 && w_resp.exit_reason == 2U);
+    assert(bh_pm_handle_query_v1(&q_req, &q_resp) == BHARAT_IPC_STATUS_OK);
+    assert(q_resp.exit_code == -9 && q_resp.exit_reason == 2U);
 
     printf("test_pm_wait_reap_lifecycle passed!\n");
 }

@@ -4,8 +4,10 @@
 #include <pthread.h>
 #include <sched.h>
 #include <semaphore.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -72,7 +74,29 @@ static void pipe_round_trip(void) {
         puts("LINUX_BENCH: FAILED pipe");
 }
 
-int main(void) {
+static long g_thread_cpu;
+
+static void *nothing(void *cpu) {
+    if ((long)cpu != 0) run_on((int)(long)cpu);
+    return NULL;
+}
+
+static void thread_start_and_join(void) {
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, nothing, (void *)g_thread_cpu) != 0 ||
+        pthread_join(thread, NULL) != 0) puts("LINUX_BENCH: FAILED thread");
+}
+
+static void program_start_and_end(void) {
+    char *const arguments[] = {"init", "end", NULL};
+    char *const environment[] = {NULL};
+    pid_t program;
+    if (posix_spawn(&program, "/init", NULL, NULL, arguments, environment) != 0 ||
+        waitpid(program, NULL, 0) != program) puts("LINUX_BENCH: FAILED program");
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "end") == 0) return 0; /* started by program_start_and_end() */
     static const char *const where[] = {"same_cpu", "other_cpu"};
     char name[40];
     const char end = 0;
@@ -81,7 +105,11 @@ int main(void) {
     measure("syscall", 2000, system_call);
     measure("yield", 2000, yield);
     measure("thread_move.there_and_back", 100, move);
+    measure("program_start_and_end", 20, program_start_and_end);
     for (long cpu = 0; cpu < 2; ++cpu) {
+        g_thread_cpu = cpu;
+        snprintf(name, sizeof(name), "thread_start_and_join.%s", where[cpu]);
+        measure(name, 100, thread_start_and_join);
         pthread_t service;
         if (pipe(g_request) != 0 || pipe(g_reply) != 0) puts("LINUX_BENCH: FAILED pipe");
         pthread_create(&service, NULL, pipe_service, (void *)cpu);

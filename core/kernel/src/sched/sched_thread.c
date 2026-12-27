@@ -123,6 +123,22 @@ void sched_finish_ended_processes(void) {
   }
 }
 
+void process_record_end(bh_process_t *process, process_end_reason_t reason, int32_t status) {
+  uint32_t nothing = 0U;
+  if (!__atomic_compare_exchange_n(&process->end_recorded, &nothing, 1U, false,
+                                   __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return;
+  process->end_reason = reason;
+  process->end_status = status;
+  __atomic_store_n(&process->end_recorded, 2U, __ATOMIC_RELEASE);
+}
+
+process_end_reason_t process_ended_by(const bh_process_t *process, int32_t *status) {
+  if (process->threads != 0U || __atomic_load_n(&process->end_recorded, __ATOMIC_ACQUIRE) != 2U)
+    return PROCESS_RUNS;
+  *status = process->end_status;
+  return (process_end_reason_t)process->end_reason;
+}
+
 bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor) {
   thread_slot_t *slots = (thread_slot_t *)sched_local_rq()->threads;
   while (*cursor < SCHED_MAX_THREADS) {
@@ -197,10 +213,14 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
     sched_free_entity(thread->owner_cpu, entity);
   }
 
-  if (thread->process && thread->process->main_thread == thread) {
-    /* The program ends with its first thread */
-    thread->process->main_thread = NULL;
-    __atomic_store_n(&thread->process->ending, true, __ATOMIC_RELEASE);
+  if (thread->process) {
+    bh_process_t *owner = thread->process;
+    if (owner->main_thread == thread) owner->main_thread = NULL;
+    if (--owner->threads == 0U) {
+      /* The program ends with its last thread */
+      __atomic_store_n(&owner->ending, true, __ATOMIC_RELEASE);
+      process_record_end(owner, PROCESS_EXITED, owner->first_thread_status);
+    }
   }
 
   // Clean up architecture extended state
@@ -292,6 +312,7 @@ kstatus_t thread_raise_fault(bh_thread_t *thread, thread_fault_t fault) {
 
     bh_process_t *process = thread->first_user_entry_valid ? thread->process : NULL;
     if (process) {
+        process_record_end(process, PROCESS_FAULTED, (int32_t)fault);
         /* The other threads may depend on what this one did not finish */
         __atomic_store_n(&process->ending, true, __ATOMIC_RELEASE);
         /* If its home does not answer, that CPU ends them when it runs again */

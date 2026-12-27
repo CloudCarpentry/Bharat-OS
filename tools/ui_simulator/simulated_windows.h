@@ -27,6 +27,7 @@ extern struct bh_sim_front {
     uint32_t theme;
     bool init_is_busy; /* it takes no request */
     bool starts_fail;  /* it takes them, and nothing comes */
+    bool news_is_late; /* the shell is not told about what it changed */
 } bh_sim_front;
 
 #endif

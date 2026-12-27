@@ -13,8 +13,9 @@
 #include "../../arch/riscv/boot/sbi.h"
 #endif
 
-#define KERNEL_STACK_SIZE 16384 // 16 KiB
-uint8_t g_per_core_stacks[MAX_SUPPORTED_CORES][KERNEL_STACK_SIZE] __attribute__((aligned(16)));
+/* Where a CPU runs until its first thread. The start code of each architecture knows the size. */
+#define BOOT_STACK_SIZE 16384
+uint8_t g_per_core_stacks[MAX_SUPPORTED_CORES][BOOT_STACK_SIZE] __attribute__((aligned(16)));
 
 static uint32_t g_system_core_count = 1U;
 

@@ -135,6 +135,53 @@ static bool run_thread_on(uint32_t cpu) {
 static bool run_thread_here(void) { return run_thread_on(0U); }
 static bool run_thread_there(void) { return run_thread_on(1U); }
 
+/* Until the slot and the stack of the thread are free again */
+static bool run_thread_to_its_end(void) {
+  bh_thread_t *thread = sched_smp_check_create_probe(short_thread, 0U);
+  if (thread == NULL) {
+    return false;
+  }
+  const uint64_t id = thread->thread_id;
+  if (sched_enqueue(thread, 0U) != 0) {
+    return false;
+  }
+  bh_kdeadline_t limit = bh_deadline_after_ns(1000U * BH_KTIME_NS_PER_MS);
+  while (sched_thread_exists(id)) {
+    if (bh_deadline_expired(limit)) {
+      return false;
+    }
+    bh_thread_yield();
+  }
+  return true;
+}
+
+/* An address space and a capability table, without an image and threads */
+static bool create_and_destroy_process(void) {
+  bh_process_t *process = process_create("bench");
+  return process != NULL && process_destroy(process) == K_OK;
+}
+
+static void report_size(const char *name, uint64_t bytes) {
+  char line[128];
+  size_t n = put_text(line, 0U, "SMP_BENCH_SIZE: kernel.");
+  n = put_text(line, n, name);
+  n = put_number(line, n, bytes);
+  line[n++] = '\n';
+  console_write_raw(line, n);
+}
+
+static bool report_sizes(void) {
+  bh_process_t *process = process_create("bench");
+  if (process == NULL) {
+    return false;
+  }
+  report_size("thread.slot", sizeof(thread_slot_t));
+  report_size("thread.stack", KERNEL_STACK_SIZE);
+  report_size("process.slot", sizeof(process_slot_t));
+  report_size("process.charged_when_empty", __atomic_load_n(&process->account->used, __ATOMIC_RELAXED));
+  return process_destroy(process) == K_OK;
+}
+
 /* So that the thread slots of earlier samples are free again */
 static bool settle(void) {
   sched_sleep(2U);
@@ -206,6 +253,9 @@ static bool run_all(void) {
   ok = measure("clock", NULL, nothing, NULL) && ok;
   ok = measure("yield", NULL, yield, NULL) && ok;
   ok = measure("thread_run.same_cpu", NULL, run_thread_here, settle) && ok;
+  ok = measure("thread_life.same_cpu", NULL, run_thread_to_its_end, NULL) && ok;
+  ok = measure("process_life.empty", NULL, create_and_destroy_process, NULL) && ok;
+  ok = report_sizes() && ok;
   ok = measure("cap_lookup", NULL, look_up, NULL) && ok;
   ok = measure("cap_share.same_cpu", NULL, share_here, revoke_copy) && ok;
   ok = revoke_root() && ok;

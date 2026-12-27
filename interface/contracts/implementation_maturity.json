@@ -95,7 +95,7 @@
       "id": "sched.program_threads",
       "maturity": "PARTIAL",
       "sources": ["core/kernel/src/process/user_thread.c", "core/kernel/src/sched/sched_thread.c", "core/lib/include/thread_user.h"],
-      "evidence": "A program starts more threads in user mode, on any CPU, and all of them end with it (USER_INIT: THREADS_OK, RT_PROGRAMS: THREADS), with MMU, MMU-Lite and MPU. They can wait for a word or for the end of a thread, and each has a pointer to its own data. No _Thread_local variables in native programs. Linux programs start threads with clone on x86_64, ARM64, ARM32 and RISC-V 64 (the *_headless_linux targets, host_test_linux_threads). QEMU only."
+      "evidence": "A program starts more threads in user mode, on any CPU. They go on when the first one leaves, all of them end with the program, and its launcher reads why it ended and with which status (USER_INIT: THREADS_OK, RT_PROGRAMS: THREADS), with MMU, MMU-Lite and MPU. They can wait for a word or for the end of a thread, and each has a pointer to its own data. No _Thread_local variables in native programs. Linux programs start threads with clone on x86_64, ARM64, ARM32 and RISC-V 64 (the *_headless_linux targets, host_test_linux_threads). QEMU only."
     },
     {
       "id": "userspace.c_library",

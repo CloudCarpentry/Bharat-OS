@@ -26,9 +26,6 @@
 #define THREAD_OPTIONS (CLONE_SYSVSEM | CLONE_SETTLS | CLONE_PARENT_SETTID | \
                         CLONE_CHILD_CLEARTID | CLONE_DETACHED | CLONE_CHILD_SETTID)
 
-/* An ended thread gives its place back a moment after the program was told that it ended */
-#define THREAD_PLACE_WAIT_TICKS 3U
-
 #define TIMER_ABSTIME 1U
 #define CLOCK_REALTIME 0U
 #define CLOCK_MONOTONIC 1U
@@ -37,14 +34,21 @@
 /* C libraries keep these in 30 bits of a lock. A thread's own bit keeps it apart from the
  * number of the program, which its first thread has. */
 #define THREAD_NUMBER_BIT 0x10000000U
-#define THREAD_PLACE_BITS 21U /* CPU and slot */
-#define THREAD_AGE_MASK 0x7FU
+#define THREAD_PLACE_BITS (SCHED_THREAD_SLOT_BITS + SCHED_CPU_BITS)
+/* The rest says how often the place was used: a number comes back after 32768 threads there */
+#define THREAD_AGE_MASK ((THREAD_NUMBER_BIT >> THREAD_PLACE_BITS) - 1U)
+_Static_assert(THREAD_AGE_MASK >= 0x7FFFU, "thread numbers come back late");
+
+static long program_number(const bh_process_t *process) {
+    return (long)(process->process_id & 0x7FFFFFFFU);
+}
 
 long linux_thread_number(const bh_thread_t *thread) {
-    if (thread->process && thread->process->main_thread == thread)
-        return (long)(thread->process->process_id & 0x7FFFFFFFU);
-    const uint32_t place = (uint32_t)thread->thread_id & ((1U << THREAD_PLACE_BITS) - 1U);
-    const uint32_t age = (uint32_t)(thread->thread_id >> 32) & THREAD_AGE_MASK;
+    if (thread->process && thread->process->first_thread_id == thread->thread_id)
+        return program_number(thread->process);
+    const uint32_t place = (uint32_t)bh_tid_home_core(thread->thread_id) << SCHED_THREAD_SLOT_BITS |
+                           bh_tid_slot(thread->thread_id);
+    const uint32_t age = bh_tid_generation(thread->thread_id) & THREAD_AGE_MASK;
     return (long)(THREAD_NUMBER_BIT | (age << THREAD_PLACE_BITS) | place);
 }
 
@@ -59,11 +63,23 @@ bh_operation_result_t linux_sys_set_tid_address(bh_syscall_ctx_t *ctx) {
     return linux_sys_gettid(ctx);
 }
 
+static const bh_thread_t *leaving_thread(const bh_process_t *process) {
+    uint32_t cursor = 0U;
+    const bh_thread_t *thread;
+    do {
+        thread = process_next_thread(process->process_id, &cursor);
+    } while (thread && thread->personality_data[LINUX_THREAD_LEAVES] == 0U);
+    return thread;
+}
+
+/* A thread gives its place back a moment after the program was told that it ended. Wait for
+ * that, and for nothing else: a program that has all the threads it may have is told at once. */
 static bh_thread_t *create_thread(bh_process_t *process, const arch_user_entry_t *entry) {
-    bh_thread_t *thread = user_thread_create(process, entry);
-    for (uint32_t tick = 0; !thread && tick < THREAD_PLACE_WAIT_TICKS; ++tick) {
-        sched_sleep(1U);
-        thread = user_thread_create(process, entry);
+    bh_thread_t *thread;
+    const bh_thread_t *leaving;
+    while ((thread = user_thread_create(process, entry)) == NULL &&
+           (leaving = leaving_thread(process)) != NULL) {
+        if (user_thread_wait_for_end(process, leaving->thread_id) != K_OK) return NULL;
     }
     return thread;
 }
@@ -132,38 +148,26 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
 static void tell_that_it_ends(const bh_syscall_ctx_t *ctx) {
     const uintptr_t address = (uintptr_t)ctx->thread->personality_data[LINUX_THREAD_CLEAR_TID];
     ctx->thread->personality_data[LINUX_THREAD_CLEAR_TID] = 0U;
+    ctx->thread->personality_data[LINUX_THREAD_LEAVES] = 1U;
     if (address != 0U && write_number(address, 0))
         (void)thread_wake(ctx->process, THREAD_WAIT_WORD, address, UINT32_MAX, 1U);
 }
 
-static const bh_thread_t *another_thread(const bh_syscall_ctx_t *ctx) {
-    uint32_t cursor = 0U;
-    const bh_thread_t *thread;
-    do {
-        thread = process_next_thread(ctx->process->process_id, &cursor);
-    } while (thread && thread == ctx->thread);
-    return thread;
-}
-
 extern bh_operation_result_t bh_sys_thread_exit(bh_syscall_ctx_t *ctx);
+
+/* Linux keeps only these bits of what a program gives */
+#define EXIT_STATUS_MASK 0xFFU
 
 bh_operation_result_t linux_sys_exit(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->process || !ctx->thread) return bh_op_result_value(-LINUX_EINVAL);
     tell_that_it_ends(ctx);
-    if (ctx->process->main_thread == ctx->thread) {
-        /* The kernel ends a program with its first thread, and Linux with its last one */
-        const bh_thread_t *other;
-        while ((other = another_thread(ctx)) != NULL)
-            (void)user_thread_wait_for_end(ctx->process, other->thread_id);
-    }
+    ctx->regs.arg[0] &= EXIT_STATUS_MASK;
     return bh_sys_thread_exit(ctx);
 }
 
 bh_operation_result_t linux_sys_exit_group(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->process) return bh_op_result_value(-LINUX_EINVAL);
-    /* If a CPU does not answer now, the kernel tries again until all threads are gone */
-    (void)process_end_threads(ctx->process);
-    return bh_sys_thread_exit(ctx);
+    user_process_exit(ctx->process, (int32_t)(ctx->regs.arg[0] & EXIT_STATUS_MASK));
 }
 
 bh_operation_result_t linux_sys_sched_yield(bh_syscall_ctx_t *ctx) {
@@ -177,7 +181,7 @@ bh_operation_result_t linux_sys_sched_getaffinity(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->thread) return bh_op_result_value(-LINUX_EINVAL);
     const long number = (long)ctx->regs.arg[0];
     if (number != 0 && number != linux_thread_number(ctx->thread) &&
-        number != linux_thread_number(ctx->process->main_thread))
+        number != program_number(ctx->process))
         return bh_op_result_value(-LINUX_ESRCH);
     const uint64_t cpus = sched_allowed_cpus(ctx->thread);
     if (ctx->regs.arg[1] < sizeof(cpus)) return bh_op_result_value(-LINUX_EINVAL);

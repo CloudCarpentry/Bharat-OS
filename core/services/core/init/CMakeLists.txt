@@ -23,6 +23,8 @@ add_executable(init
 target_link_libraries(init PRIVATE bharat_user_buildopts bharat_freestanding bharat_syscall)
 if(BHARAT_SMP_BENCHMARK)
     target_compile_definitions(init PRIVATE BHARAT_SMP_BENCHMARK=1)
+    target_sources(init PRIVATE ${CMAKE_SOURCE_DIR}/quality/benchmarks/user/program_bench.c)
+    target_include_directories(init PRIVATE ${CMAKE_SOURCE_DIR}/quality/benchmarks/user)
 endif()
 if(BHARAT_INIT_CORE_BOOTSTRAP_ONLY)
     target_compile_definitions(init PRIVATE BHARAT_INIT_CORE_BOOTSTRAP_ONLY)

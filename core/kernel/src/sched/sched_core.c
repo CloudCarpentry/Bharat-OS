@@ -373,6 +373,9 @@ static void sched_serve_and_choose(bool may_keep_turn) {
       if (!sched_cmd_ring_empty(&rq->remote.cmd_ring)) {
           rq->remote.resched_pending = 1;
       }
+      if (rq->reap_head != UINT32_MAX) {
+          sched_reap_terminated_threads(); /* what other CPUs just gave back */
+      }
 
       sched_publish_load(rq);
   }

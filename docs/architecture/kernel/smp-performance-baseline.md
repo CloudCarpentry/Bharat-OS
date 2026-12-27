@@ -2,7 +2,7 @@
 title: SMP Performance Baseline
 status: Active
 owner: Kernel Working Group
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 tags:
   - docs
   - architecture
@@ -188,6 +188,41 @@ The last two rows looked like losses, but the versions were measured hours apart
 
 Creating a thread did not become slower. For the last row the boots of each version lie further apart than the two medians, so it shows neither a gain nor a loss. Compare versions this way when a difference is below about 30 percent.
 
+**Starting and ending threads and programs.** The benchmark now covers them. Two things made them slow:
+
+- On x86_64 and ARM64 the kernel wrote debug lines to the serial port for every thread that entered a program, and on every target several lines for each program that started. Only the first program still reports its steps.
+- An ended thread gave back its stack at the next timer tick, and whoever joined it waited for that. Its CPU now interrupts itself, and the home CPU frees at once what another CPU gave back.
+
+Median of three boots, compared with the version before. "Join" is the start of a thread that does nothing, and the wait for its end. The two columns of each target are for a program at home on CPU 0 and on CPU 1.
+
+| Operation | x86_64, CPU 0 | CPU 1 | ARM64, CPU 0 | CPU 1 | RISC-V 64, CPU 0 | CPU 1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Start and join a thread, home CPU | 640 to 129 | 4,026 to 122 | 556 to 191 | 1,114 to 183 | 556 to 201 | 1,089 to 192 |
+| Start and join a thread, another CPU | 4,712 to 632 | 2,218 to 577 | 1,346 to 844 | 1,202 to 846 | 1,070 to 1,058 | 1,240 to 1,090 |
+| Wake a thread and wait for its answer, home CPU | 26 to 28 | 30 to 30 | 33 to 32 | 41 to 41 | 44 to 47 | 58 to 62 |
+| The same, another CPU | 418 to 451 | 391 to 408 | 623 to 642 | 535 to 586 | 659 to 662 | 655 to 694 |
+| Start a program: until the call returns | 1,179 to 723 | 11,705 to 1,998 | 4,031 to 3,208 | 7,570 to 5,104 | 1,342 to 403 | 5,283 to 2,558 |
+| Until its first message | 2,442 to 1,360 | 11,936 to 2,246 | 5,079 to 3,817 | 7,606 to 5,248 | 2,705 to 1,275 | 5,423 to 2,818 |
+| Until it has ended and is reaped | 3,600 to 2,577 | 14,183 to 4,483 | 5,352 to 4,021 | 9,132 to 6,926 | 6,374 to 5,384 | 10,317 to 8,668 |
+
+The launcher runs on CPU 0, so a program at home on CPU 1 is created there and costs more. The two rows about waking did not change in the code. They and most messages between CPUs were 2 to 15 percent slower in the second measurement. The two were hours apart, so this shows neither a loss nor its absence.
+
+In the kernel, creating and ending a thread, and creating and ending an empty process, did not change beyond the noise:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
+|---|---:|---:|---:|---:|---:|
+| Create a kernel thread and end it | 18.8 to 18.4 | 15.7 to 15.9 | 20.3 to 22.9 | 16.8 to 16.1 | 31.5 to 32.3 |
+| Create an empty process and end it | 74.9 to 69.0 | 23.3 to 24.5 | 36.2 to 37.8 | 23.0 to 25.0 | 25.1 to 25.6 |
+
+What they take, in bytes:
+
+| Memory | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
+|---|---:|---:|---:|---:|---:|
+| Entry of a thread, always there for 128 threads per CPU | 1,768 | 1,896 | 1,896 | 1,896 | 1,160 |
+| Kernel stack of a thread | 16,384 | 16,384 | 16,384 | 16,384 | 16,384 |
+| Entry of a process, always there for 32 per CPU | 192 | 192 | 192 | 192 | 144 |
+| Page tables and capability table of an empty process | 41,096 | 16,520 | 16,520 | 16,520 | 4,208 |
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
@@ -282,6 +317,18 @@ Linux 6.8 (Ubuntu 24.04, `mitigations=off`) and Bharat-OS on x86_64 with four CP
 | Other system call that needs a capability, away from home | 0.7 µs, on any CPU | 504 µs |
 | Emulator CPU time while the system is idle, of one host CPU | 0.3 % | 0.4 % (23.7 % before idle CPUs stopped their tick) |
 
+Threads and programs were measured later, on 2026-12-27, on both systems:
+
+| Operation | Linux | Bharat-OS |
+|---|---:|---:|
+| Start and join a thread, same CPU | 235 µs | 122 to 129 µs |
+| The same, another CPU | 688 µs | 577 to 632 µs |
+| Wake a thread and wait for its answer, same CPU | 19 µs | 28 to 30 µs |
+| The same, another CPU | 149 µs | 408 to 451 µs |
+| Start a program and wait for its end | 3,565 µs | 2,577 to 4,483 µs |
+
+The work is not the same here either. The thread on Linux comes from the C library, which also makes its stack. The program on Linux is started with `posix_spawn()` from a file in memory, and the one here also reports to its launcher. Waking between two CPUs is slower here because both threads go to the home CPU of their program for each wait and each wake-up.
+
 A pipe and IPC with capabilities do not do the same work, so that comparison is rough. The thread move is measured in a program on Linux and in the kernel here. An idle Linux system took about 7 interrupts per second in total. Before the change every CPU here took 1,000 timer ticks per second, also when it had nothing to do. See [What an Idle CPU Does](scheduler/idle-cpus.md).
 
 Stopping the tick made messages between CPUs slightly slower on RISC-V 32: a capability that is shared with another CPU costs 63 µs instead of 59, because the time now comes from the clock. On x86_64 the difference is within the noise of three boots.
@@ -339,4 +386,5 @@ About one in four x86_64 boots of the benchmark ended in a kernel panic. The idl
 - More than four CPUs, and more programs than CPUs.
 - Load on the real-time images from programs. Only their kernel operations are measured.
 - Real hardware.
-- System calls and IPC on the real-time images, and anything on ARM32.
+- System calls and IPC on the real-time images, and anything on ARM32. So the start of threads and programs is measured from a program only on the three 64-bit targets with an MMU. On the real-time images only the kernel's part is.
+- How much of its kernel stack a thread uses.

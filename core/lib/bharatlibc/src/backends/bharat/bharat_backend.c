@@ -126,7 +126,7 @@ static int32_t native_process_id(uint32_t *out_process_id) {
     return -ENOSYS;
 }
 
-static void native_exit(int32_t status) { bh_thread_exit(status); }
+static void native_exit(int32_t status) { bh_process_exit(g_process_cap, status); }
 
 static void native_wait(const uint32_t *word, uint32_t expected) {
     (void)bh_thread_wait(g_process_cap, word, expected, BH_WAIT_FOREVER);

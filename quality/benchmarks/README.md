@@ -3,8 +3,9 @@
 ## Operations between CPUs
 
 `tools/bench/run_smp_bench.py` boots the `*_smp_bench` targets and measures system calls,
-IPC, thread moves, capability operations and TLB flushes, with one CPU and with four. The
-same QEMU limits as below apply. See `docs/architecture/kernel/smp-performance-baseline.md`
+IPC, thread moves, capability operations, TLB flushes, the start and end of threads and
+programs, and what they take in memory, with one CPU and with four. The same QEMU limits as
+below apply. `quality/benchmarks/linux/linux_compare.c` measures the same on Linux. See `docs/architecture/kernel/smp-performance-baseline.md`
 for the results and what follows from them.
 
 # HMEM and Tensor benchmark suite

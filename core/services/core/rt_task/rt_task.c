@@ -22,6 +22,7 @@ static const uint32_t *volatile g_pointers[] = {&g_first, &g_second};
 
 static uint32_t g_role;
 static uint32_t g_event_cap;
+static uint32_t g_process_cap;
 
 static void report(uint32_t type, int32_t status) {
     const bh_bootstrap_service_event_t event = {
@@ -35,9 +36,7 @@ static void report(uint32_t type, int32_t status) {
 
 static __attribute__((noreturn)) void stop(int32_t status) {
     if (status != 0) report(BH_BOOTSTRAP_EVENT_FAILED, status);
-    for (;;) {
-        (void)bh_syscall(SYSCALL_THREAD_EXIT, status, 0, 0, 0, 0, 0);
-    }
+    bh_process_exit(g_process_cap, status);
 }
 
 static bool scratch_holds(uint32_t value) {
@@ -64,6 +63,7 @@ void _start(const bharat_user_startup_t *startup) {
     }
     g_role = startup->bootstrap.flags;
     g_event_cap = (uint32_t)startup->bootstrap.system_control_endpoint;
+    g_process_cap = (uint32_t)startup->bootstrap.self_process_cap;
 
     if (g_role == BH_RT_TASK_ROLE_SHARE || g_role == BH_RT_TASK_ROLE_GREEDY ||
         g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS) {

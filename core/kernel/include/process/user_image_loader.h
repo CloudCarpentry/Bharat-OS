@@ -22,6 +22,8 @@ typedef struct {
 #define BH_USER_IMAGE_BOOTSTRAP_AUTHORITY (1ULL << 0)
 /* Together with the above: the program may also use the watchdog */
 #define BH_USER_IMAGE_WATCHDOG_AUTHORITY (1ULL << 1)
+/* Writes each step to the console. For the first program only: the serial port is slow. */
+#define BH_USER_IMAGE_REPORT_STAGES (1ULL << 2)
 
 typedef struct {
     uintptr_t entry_point;

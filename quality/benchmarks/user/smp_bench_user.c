@@ -7,9 +7,11 @@
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/vm_manager/contract.h>
 #include <compute_check.h>
+#include <thread_user.h>
 #include <ipc_user.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "bench_report.h"
 
 /*
  * Benchmark builds only. Measures system calls and IPC of a program whose home CPU is the
@@ -18,7 +20,6 @@
  * Reading the clock is a system call itself, so operations are measured in batches.
  */
 #define BATCHES 21U
-#define MAX_LINE 128U
 
 static uint64_t g_samples[BATCHES];
 
@@ -69,21 +70,50 @@ static bool look_up(void) {
            bharat_ipc_endpoint_close(endpoint) == 0;
 }
 
-static size_t put_text(char *line, size_t n, const char *text) {
-    while (*text != '\0') line[n++] = *text++;
-    return n;
+/* --- Threads of this program. CPUs are masks. --- */
+
+static uint8_t g_stack[0x3000] __attribute__((aligned(16)));
+static uint32_t g_thread_cpus;
+static uint32_t g_ping;
+static uint32_t g_pong;
+
+static uint32_t self_cap(void) {
+    return (uint32_t)bharat_runtime_get_startup()->bootstrap.self_process_cap;
 }
 
-static size_t put_number(char *line, size_t n, uint64_t value) {
-    char digits[20];
-    uint32_t used = 0U;
-    do {
-        digits[used++] = (char)('0' + value % 10U);
-        value /= 10U;
-    } while (value != 0U);
-    line[n++] = ' ';
-    while (used != 0U) line[n++] = digits[--used];
-    return n;
+static void do_nothing(void *argument) { (void)argument; }
+
+static bool start_and_join(void) {
+    uint64_t id = 0;
+    return bh_thread_run(self_cap(), do_nothing, NULL, g_stack, sizeof(g_stack), g_thread_cpus, 0U,
+                         &id) == 0 && bh_thread_join(self_cap(), id) == 0;
+}
+
+static void wait_while(const uint32_t *word, uint32_t value) {
+    while (__atomic_load_n(word, __ATOMIC_ACQUIRE) == value)
+        (void)bh_thread_wait(self_cap(), word, value, BH_WAIT_FOREVER);
+}
+
+/* Answers each change of g_ping, and ends at 0 */
+static void answer(void *argument) {
+    uint32_t seen = 1U;
+    (void)argument;
+    for (;;) {
+        wait_while(&g_ping, seen);
+        seen = __atomic_load_n(&g_ping, __ATOMIC_ACQUIRE);
+        if (seen == 0U) return;
+        __atomic_store_n(&g_pong, seen, __ATOMIC_RELEASE);
+        (void)bh_thread_wake(self_cap(), &g_pong, 1U);
+    }
+}
+
+/* Two waits and two wake-ups between threads that share their memory */
+static bool wake_and_wait(void) {
+    const uint32_t before = g_ping;
+    __atomic_store_n(&g_ping, before + 1U, __ATOMIC_RELEASE);
+    if (bh_thread_wake(self_cap(), &g_ping, 1U) != 0) return false;
+    wait_while(&g_pong, before);
+    return true;
 }
 
 static bool measure(const char *name, uint32_t home, bench_step_t step, uint32_t batch) {
@@ -100,22 +130,9 @@ static bool measure(const char *name, uint32_t home, bench_step_t step, uint32_t
             }
         }
         if (bharat_runtime_now_ns(&end) != 0) return false;
-        const uint64_t value = (end - begin) / batch;
-        uint32_t at = i;
-        for (; at != 0U && g_samples[at - 1U] > value; --at) g_samples[at] = g_samples[at - 1U];
-        g_samples[at] = value;
+        g_samples[i] = (end - begin) / batch;
     }
-    char line[MAX_LINE];
-    size_t n = put_text(line, 0U, "SMP_BENCH: program_on_cpu");
-    line[n++] = (char)('0' + home);
-    line[n++] = '.';
-    n = put_text(line, n, name);
-    n = put_number(line, n, g_samples[0]);
-    n = put_number(line, n, g_samples[BATCHES / 2U]);
-    n = put_number(line, n, g_samples[BATCHES - 1U]);
-    line[n++] = '\n';
-    line[n] = '\0';
-    bharat_runtime_log(line);
+    bench_report(name, home, g_samples, BATCHES);
     return true;
 }
 
@@ -124,6 +141,17 @@ static bool compute_on(uint32_t cpu) {
         .cap_id = (uint32_t)bharat_runtime_get_startup()->bootstrap.self_process_cap,
         .opcode = BH_PROCESS_OP_PLACE, .arg0 = 1U << cpu, .arg1 = 0U};
     return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0) == 0;
+}
+
+static bool measure_threads(uint32_t home, uint32_t cpu, const char *life, const char *round_trip) {
+    uint64_t id = 0;
+    g_thread_cpus = 1U << cpu;
+    if (!measure(life, home, start_and_join, 10U)) return false;
+    g_ping = g_pong = 1U;
+    if (bh_thread_run(self_cap(), answer, NULL, g_stack, sizeof(g_stack), g_thread_cpus, 0U, &id) != 0 ||
+        !measure(round_trip, home, wake_and_wait, 20U)) return false;
+    __atomic_store_n(&g_ping, 0U, __ATOMIC_RELEASE);
+    return bh_thread_wake(self_cap(), &g_ping, 1U) == 0 && bh_thread_join(self_cap(), id) == 0;
 }
 
 /* What the other programs do meanwhile is in g_load_cases in init_vm_check.c. */
@@ -176,6 +204,8 @@ int32_t run_benchmark(uint32_t mode) {
         return load(ask);
     case BH_VM_TEST_CLIENT_LOAD_COMPUTE:
         return load(compute);
+    case BH_VM_TEST_CLIENT_NOTHING:
+        return bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) == 0 ? 0 : 47;
     default:
         return run_under_load(mode - BH_VM_TEST_CLIENT_UNDER_LOAD);
     }
@@ -195,7 +225,11 @@ static int32_t run_quiet(void) {
     if (!measure("message_to_itself.at_home", home, pass_message, 100U)) return 35;
     if (!measure("ipc_round_trip.at_home", home, ask, 20U)) return 23;
     if (!measure("ipc_with_capability.at_home", home, look_up, 20U)) return 24;
+    if (!measure_threads(home, home, "thread_start_and_join.same_cpu", "thread_round_trip.same_cpu"))
+        return 37;
     if ((online & (1U << away)) != 0U) {
+        if (!measure_threads(home, away, "thread_start_and_join.other_cpu",
+                             "thread_round_trip.other_cpu")) return 38;
         if (!compute_on(away)) return 25;
         if (!measure("compute.away", home, compute, 40U)) return 26;
         if (!measure("syscall.away", home, nop, 200U)) return 27;

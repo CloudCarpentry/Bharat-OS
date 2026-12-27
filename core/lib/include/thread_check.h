@@ -7,8 +7,9 @@
 /*
  * A program with several threads, each on another CPU if there are enough. They use the
  * kernel at the same time, wait at one endpoint, and use memory that is mapped while they
- * run. At the end all of them must end with the program, whatever they are doing. Both sides
- * are here, because init and rt-supervisor each start another program for this.
+ * run. At the end all of them must end with the program, whatever they are doing, unless only
+ * its first thread leaves. The parent must learn how it ended. Both sides are here, because
+ * init and rt-supervisor each start another program for this.
  */
 
 #define BH_THREADS 3U
@@ -18,13 +19,21 @@
 #define BH_THREAD_LENGTH 0x10000U
 #define BH_THREAD_CALLS 10U
 #define BH_THREAD_ROUNDS 2U
+#define BH_THREAD_NO_CPU (1U << 31) /* no build has so many */
 
 /* The parent says how the program is to end */
 enum {
-    BH_THREAD_MSG_RETURN = 41, /* its first thread returns */
-    BH_THREAD_MSG_FAULT,       /* another thread faults */
-    BH_THREAD_MSG_ENDING,      /* reported just before */
+    BH_THREAD_MSG_LEAVE = 41, /* its first thread ends, and the others go on */
+    BH_THREAD_MSG_FAULT,      /* another thread faults */
+    BH_THREAD_MSG_EXIT,       /* another thread ends the program */
+    BH_THREAD_MSG_RETURN,     /* its main function returns */
+    BH_THREAD_MSG_STAY,       /* the parent ends it */
+    BH_THREAD_MSG_ENDING,     /* reported just before */
+    BH_THREAD_MSG_WITHOUT_FIRST, /* reported by the others after they used the kernel */
 };
+#define BH_THREAD_WAYS_TO_END 5U
+#define BH_THREAD_LEAVE_STATUS 77
+#define BH_THREAD_EXIT_STATUS (-5)
 
 struct bh_thread_state;
 
@@ -45,7 +54,8 @@ typedef struct bh_thread_state {
     uint32_t received; /* sum of the messages */
     uint32_t written;
     uint32_t counter;
-    uint32_t fault;
+    uint32_t end; /* how the last workers are to end the program, or 0 */
+    const bh_share_child_t *program;
     bh_thread_lock_t lock;
     uint32_t locked;   /* counted without atomics, under the lock */
     uint32_t never;    /* nobody wakes it */
@@ -55,7 +65,7 @@ typedef struct bh_thread_state {
     bh_thread_worker_t workers[BH_THREADS + 1U];
 } bh_thread_state_t;
 
-_Static_assert(sizeof(bh_thread_state_t) <= 0x1000U, "the stacks begin after one page");
+_Static_assert(sizeof(bh_thread_state_t) + sizeof(bh_share_child_t) <= 0x1000U, "the stacks begin after one page");
 _Static_assert(0x1000U + (BH_THREADS + 1U) * BH_THREAD_STACK <= BH_THREAD_LENGTH, "room for the stacks");
 
 static inline uint32_t bh_thread_word(uint32_t index) {
@@ -177,8 +187,37 @@ static __attribute__((unused)) void bh_thread_register_worker(void *argument) {
     self->failed = a == first && b == first + 1 && c == first + 2 && d == first + 3 ? 0U : 1U;
 }
 
-/* One waits for a message, one computes and may fault, and one waits for a word that nobody
- * wakes, until the program ends */
+/* The first thread has left. The others use the kernel, and end one after the other. */
+static __attribute__((unused)) void bh_thread_worker_without_first(void *argument) {
+    bh_thread_worker_t *self = argument;
+    bh_thread_state_t *state = self->state;
+    bh_process_objects_t now = {0};
+    uint32_t message = 0;
+    uint32_t length = 0;
+    (void)__atomic_add_fetch(&state->waiting, 1U, __ATOMIC_RELEASE);
+    do {
+        bh_share_sleep();
+        if (!bh_limit_query_objects(state->process_cap, &now)) return;
+    } while (now.threads > BH_THREADS);
+    self->failed = bh_thread_set_data(state->process_cap, &self->block, self) != 0
+                       ? 9U
+                       : bh_thread_use_kernel(state, self->index);
+    if (self->index != 0U) return;
+    int32_t failed = 0;
+    for (uint32_t i = 1U; i < BH_THREADS; ++i) {
+        if (bh_thread_join(state->process_cap, state->workers[i].id) != 0) failed = 1;
+    }
+    for (uint32_t i = 0U; i < BH_THREADS; ++i) failed += (int32_t)state->workers[i].failed;
+    (void)bh_share_report(state->program, failed == 0 ? BH_BOOTSTRAP_EVENT_READY
+                                                      : BH_BOOTSTRAP_EVENT_FAILED,
+                          failed == 0 ? BH_THREAD_MSG_WITHOUT_FIRST : 200 + failed);
+    /* The parent has a look at the program before its last thread ends */
+    (void)ipc_endpoint_receive(state->program->receive_cap, &message, sizeof(message), &length,
+                               BH_SHARE_TICKS, 0);
+}
+
+/* One waits for a message, one computes and may end the program, and one waits for a word that
+ * nobody wakes, until the program ends */
 static __attribute__((unused)) void bh_thread_last_worker(void *argument) {
     const bh_thread_worker_t *self = argument;
     bh_thread_state_t *state = self->state;
@@ -192,8 +231,10 @@ static __attribute__((unused)) void bh_thread_last_worker(void *argument) {
         if (self->index == 2U)
             (void)bh_thread_wait(state->process_cap, &state->never, 0U, BH_WAIT_FOREVER);
         (void)__atomic_add_fetch(&state->counter, 1U, __ATOMIC_RELAXED);
-        if (self->index == 1U && __atomic_load_n(&state->fault, __ATOMIC_ACQUIRE) != 0U)
-            *(volatile uint32_t *)state->late = 1U; /* no longer mapped */
+        if (self->index != 1U) continue;
+        const uint32_t end = __atomic_load_n(&state->end, __ATOMIC_ACQUIRE);
+        if (end == BH_THREAD_MSG_FAULT) *(volatile uint32_t *)state->late = 1U; /* no longer mapped */
+        if (end == BH_THREAD_MSG_EXIT) bh_process_exit(state->process_cap, BH_THREAD_EXIT_STATUS);
     }
 }
 
@@ -271,7 +312,12 @@ static inline bool bh_thread_bad_starts_fail(uint32_t me, bh_thread_state_t *sta
         }
         if (bh_shared_invoke(me, BH_PROCESS_OP_START_THREAD, &request, &result) == 0) return false;
     }
+    /* The kernel makes this one and then finds no CPU for it. Its number must not stay. */
+    bh_thread_request_t nowhere = good;
+    nowhere.cpus = BH_THREAD_NO_CPU;
     bh_thread_result_t result = {0};
+    if (bh_shared_invoke(me, BH_PROCESS_OP_START_THREAD, &nowhere, &result) == 0 ||
+        result.thread_id != 0U) return false;
     return bh_shared_invoke(me, BH_PROCESS_OP_START_THREAD, &good, 0) != 0 &&
            bh_shared_invoke(state->send, BH_PROCESS_OP_START_THREAD, &good, &result) != 0 &&
            bh_thread_count_is(me, 1U);
@@ -318,7 +364,7 @@ static inline int32_t bh_thread_round(bh_thread_state_t *state, uint64_t online,
     return bh_private_release(me, &late) == 0 ? 0 : 123;
 }
 
-/* Returns the step that failed, or 0 to end the program with its first thread */
+/* Returns the step that failed, or 0. The program is to end with that */
 static inline int32_t bh_thread_run_child(const bh_share_child_t *self, uint64_t online,
                                           uint32_t home) {
     const uint32_t me = self->process_cap;
@@ -361,25 +407,38 @@ static inline int32_t bh_thread_run_child(const bh_share_child_t *self, uint64_t
     }
 
     state->waiting = 0U;
+    /* This thread's stack may be gone when they read it */
+    bh_share_child_t *const program = (bh_share_child_t *)(state + 1);
+    *program = *self;
+    state->program = program;
     for (uint32_t i = 0; i < BH_THREADS; ++i) {
-        if (bh_thread_start_worker(state, i, bh_thread_last_worker, online, home) != 0) return 124;
+        if (bh_thread_start_worker(state, i, end == BH_THREAD_MSG_LEAVE
+                                                 ? bh_thread_worker_without_first
+                                                 : bh_thread_last_worker, online, home) != 0) return 124;
     }
     if (!bh_thread_reaches(&state->waiting, BH_THREADS)) return 125;
     if (bh_thread_data() != state) return 110; /* the others have their own */
     if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, BH_THREAD_MSG_ENDING)) return 126;
-    if (end != BH_THREAD_MSG_FAULT) return 0;
-    __atomic_store_n(&state->fault, 1U, __ATOMIC_RELEASE);
+    if (end == BH_THREAD_MSG_RETURN) return 0;
+    if (end == BH_THREAD_MSG_LEAVE) bh_thread_exit(BH_THREAD_LEAVE_STATUS);
+    __atomic_store_n(&state->end, end, __ATOMIC_RELEASE);
     for (uint32_t tick = 0; tick < BH_SHARE_TICKS; ++tick) bh_share_sleep();
     return 127;
 }
 
 /* ---- The program that starts it ---- */
 
+static inline bool bh_thread_ended(const bh_share_parent_t *p, bh_process_exit_t *out) {
+    return bh_shared_invoke(p->process_cap, BH_PROCESS_OP_QUERY_EXIT, 0, out) == 0 &&
+           out->version == BH_PROCESS_EXIT_ABI_VERSION && out->struct_size == sizeof(*out);
+}
+
 /* Returns 0, or the step that failed. The caller then reaps the other program, which the
  * kernel allows only after all its threads have ended. */
 static inline int32_t bh_thread_run_parent(const bh_share_parent_t *p) {
     static uint32_t count;
-    const uint32_t end = count++ % 2U == 0U ? BH_THREAD_MSG_FAULT : BH_THREAD_MSG_RETURN;
+    const uint32_t end = BH_THREAD_MSG_LEAVE + count++ % BH_THREAD_WAYS_TO_END;
+    bh_process_exit_t ended = {0};
     bh_process_objects_t objects = {0};
     bh_process_image_result_t info = {0};
 
@@ -393,20 +452,44 @@ static inline int32_t bh_thread_run_parent(const bh_share_parent_t *p) {
         .struct_size = sizeof(request), .entry = (uintptr_t)bh_thread_main,
         .stack_top = BH_THREAD_ADDRESS};
     bh_thread_result_t result = {0};
-    if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_START_THREAD, &request, &result) == 0)
-        return 84;
+    if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_START_THREAD, &request, &result) == 0 ||
+        bh_shared_invoke(p->process_cap, BH_PROCESS_OP_EXIT, 0, 0) == 0) return 84;
+    if (!bh_thread_ended(p, &ended) || ended.reason != BH_PROCESS_RUNS || ended.threads == 0U)
+        return 89;
     if (!bh_share_tell(p, end, 0U)) return 85;
     /* While it starts its threads: they can still go everywhere */
     if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
                          (const void *)(uintptr_t)(uint32_t)p->online,
                          (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0) return 86;
     if (!bh_share_child_says(p, BH_THREAD_MSG_ENDING)) return 87;
-    for (uint32_t tick = 0; bh_shared_invoke(p->process_cap, BH_PROCESS_OP_QUERY, 0, &info) == 0;
-         ++tick) {
+    if (end == BH_THREAD_MSG_LEAVE) {
+        if (!bh_share_child_says(p, BH_THREAD_MSG_WITHOUT_FIRST)) return 90;
+        if (!bh_thread_ended(p, &ended) || ended.reason != BH_PROCESS_RUNS || ended.threads != 1U ||
+            bh_shared_invoke(p->process_cap, BH_PROCESS_OP_QUERY, 0, &info) != 0 ||
+            info.thread_id == 0U || info.entry_point == 0U ||
+            bh_shared_invoke(p->process_cap, BH_PROCESS_OP_REAP, 0, 0) == 0) return 91;
+        if (!bh_share_tell(p, end, 0U)) return 92;
+    }
+    if (end == BH_THREAD_MSG_STAY &&
+        bh_shared_invoke(p->process_cap, BH_PROCESS_OP_TERMINATE, 0, 0) != 0) return 93;
+    for (uint32_t tick = 0;; ++tick) {
+        if (!bh_thread_ended(p, &ended)) return 94;
+        if (ended.reason != BH_PROCESS_RUNS) break;
         if (tick == BH_SHARE_TICKS) return 88;
         bh_share_sleep();
     }
-    return 0;
+    if (ended.threads != 0U ||
+        bh_shared_invoke(p->process_cap, BH_PROCESS_OP_QUERY, 0, &info) == 0) return 95;
+    switch (end) {
+    case BH_THREAD_MSG_LEAVE:
+        return ended.reason == BH_PROCESS_EXITED && ended.status == BH_THREAD_LEAVE_STATUS ? 0 : 96;
+    case BH_THREAD_MSG_FAULT: return ended.reason == BH_PROCESS_FAULTED ? 0 : 97;
+    case BH_THREAD_MSG_EXIT:
+        return ended.reason == BH_PROCESS_EXITED && ended.status == BH_THREAD_EXIT_STATUS ? 0 : 98;
+    case BH_THREAD_MSG_RETURN:
+        return ended.reason == BH_PROCESS_EXITED && ended.status == 0 ? 0 : 99;
+    default: return ended.reason == BH_PROCESS_TERMINATED ? 0 : 100;
+    }
 }
 
 #endif

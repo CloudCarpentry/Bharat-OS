@@ -93,9 +93,26 @@ kstatus_t user_thread_start(bh_process_t *process, uintptr_t request, uintptr_t 
         .struct_size = sizeof(created), .thread_id = thread->thread_id};
     /* The caller knows the thread before it can run */
     status = bh_status_to_kstatus(bh_copy_to_user((void *)result, &created, sizeof(created)));
-    if (status == K_OK) return user_thread_release(thread, req.cpus, req.priority);
-    (void)thread_destroy(thread);
+    if (status != K_OK) {
+        (void)thread_destroy(thread);
+        return status;
+    }
+    status = user_thread_release(thread, req.cpus, req.priority);
+    if (status != K_OK) {
+        /* That thread never ran, so its number must not stay with the caller */
+        const bh_thread_result_t none = {.version = BH_THREAD_ABI_VERSION,
+                                         .struct_size = sizeof(none)};
+        (void)bh_copy_to_user((void *)result, &none, sizeof(none));
+    }
     return status;
+}
+
+void user_process_exit(bh_process_t *process, int32_t status) {
+    process_record_end(process, PROCESS_EXITED, status);
+    /* If a CPU does not answer now, this one tries again until all threads are gone */
+    (void)process_end_threads(process);
+    (void)sched_mark_thread_terminated(sched_current_thread());
+    for (;;) bh_thread_yield();
 }
 
 kstatus_t user_thread_exists(const bh_process_t *process, uint64_t thread_id) {

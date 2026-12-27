@@ -29,6 +29,7 @@ TARGETS = {
 }
 SCOPE = "QEMU software paths, same-run comparison only, not hardware performance"
 LINE = re.compile(r"SMP_BENCH: ((?:kernel|program_on_cpu\d)\.[\w.]+) (\d+) (\d+) (\d+)\s*$")
+SIZE = re.compile(r"SMP_BENCH_SIZE: (kernel\.[\w.]+) (\d+)\s*$")
 FAILURES = ("SMP_BENCH: NOT_MEASURED", "SMP_BENCH: INCOMPLETE", "VM_CLIENT_FAILED",
             "does not answer", "PANIC")
 FAILURE_DRAIN_SECONDS = 3
@@ -58,6 +59,12 @@ def parse_output(output: str) -> dict:
     return result
 
 
+def parse_sizes(output: str) -> dict:
+    """Returns {part: bytes}. They do not depend on the boot."""
+    return {match.group(1): int(match.group(2))
+            for match in map(SIZE.search, output.splitlines()) if match}
+
+
 def summarize(boots: list) -> dict:
     """Joins the boots of one configuration. All must have measured the same operations."""
     names = boots[0].keys()
@@ -85,7 +92,7 @@ def cpu_text(cpus: int) -> str:
     return "1 CPU" if cpus == 1 else f"{cpus} CPUs"
 
 
-def boot(command: list, programs: bool, timeout: int, log: Path) -> dict:
+def boot(command: list, programs: bool, timeout: int, log: Path) -> tuple:
     process = subprocess.Popen(command, cwd=REPO, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                errors="replace")
@@ -112,10 +119,11 @@ def boot(command: list, programs: bool, timeout: int, log: Path) -> dict:
         process.kill()
         process.wait()
         log.write_text("".join(lines))
-    result = parse_output("".join(lines))
+    output = "".join(lines)
+    result = parse_output(output)
     if not done:
         raise ValueError(f"the benchmark did not finish within {timeout} s, see {log}")
-    return result
+    return result, parse_sizes(output)
 
 
 def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Path) -> list:
@@ -135,11 +143,12 @@ def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Pa
         for number in range(boots):
             started = time.monotonic()
             log = output / f"{name}-{cpus}cpu-{number}.log"
-            runs.append(boot(with_cpus(command, cpus), TARGETS[name], timeout, log))
+            run, sizes = boot(with_cpus(command, cpus), TARGETS[name], timeout, log)
+            runs.append(run)
             print(f"{name}, {cpu_text(cpus)}, boot {number + 1} of {boots}: "
                   f"{time.monotonic() - started:.0f} s", flush=True)
         results.append({"target": name, "cpus": cpus, "boots": boots,
-                        "operations": summarize(runs)})
+                        "operations": summarize(runs), "sizes": sizes})
     return results
 
 
@@ -163,6 +172,10 @@ def as_table(results: list) -> str:
                 cells.append(f"{values['median_ns'] / 1000:.1f} "
                              f"({min(medians) / 1000:.1f} to {max(medians) / 1000:.1f})")
             text.append(f"| `{operation}` | " + " | ".join(cells) + " |")
+        sizes = columns[-1].get("sizes")
+        if sizes:
+            text += ["", "| Memory | Bytes |", "|---|---:|",
+                     *(f"| `{part}` | {size} |" for part, size in sizes.items())]
         text.append("")
     return "\n".join(text)
 

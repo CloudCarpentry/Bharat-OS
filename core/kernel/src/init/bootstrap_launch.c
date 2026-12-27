@@ -163,6 +163,7 @@ static kstatus_t create_program(const program_spec_t *spec, bh_process_t **out,
         return status;
     }
     child->launching = true;
+    child->entry_point = loaded->entry_point;
     child->main_thread->priority = spec->priority;
     child->main_thread->base_priority = spec->priority;
     child->priority_limit = spec->priority;
@@ -205,6 +206,7 @@ typedef struct {
     uint32_t launch_event_cap;      /* REAP */
     bh_process_memory_t memory;     /* SET_MEMORY_LIMIT, QUERY_MEMORY */
     bh_process_objects_t objects;   /* SET_OBJECT_LIMITS, QUERY_OBJECTS */
+    bh_process_exit_t exit;         /* QUERY_EXIT */
 } process_op_t;
 
 /* A program places its calling thread, and its launcher all threads. */
@@ -212,7 +214,7 @@ static kstatus_t place_program(process_op_t *op) {
     const uint32_t cpus = (uint32_t)op->arg0;
     const uint32_t priority = (uint32_t)op->arg1;
     if (op->is_caller) return sched_place_thread(sched_current_thread(), cpus, priority);
-    if (!op->child->main_thread) return K_ERR_BAD_STATE;
+    if (op->child->threads == 0U) return K_ERR_BAD_STATE;
     uint32_t cursor = 0U;
     bh_thread_t *thread;
     while ((thread = process_next_thread(op->child_id, &cursor)) != NULL) {
@@ -240,10 +242,11 @@ static kstatus_t process_op_here(process_op_t *op) {
     case BH_PROCESS_OP_PLACE:
         return place_program(op);
     case BH_PROCESS_OP_QUERY:
-        if (!thread) return K_ERR_BAD_STATE;
+        if (child->threads == 0U || __atomic_load_n(&child->ending, __ATOMIC_ACQUIRE))
+            return K_ERR_BAD_STATE;
         op->info = (bh_process_image_result_t){.process_id = child->process_id,
-            .thread_id = thread->thread_id,
-            .entry_point = thread->first_user_entry.entry_pc,
+            .thread_id = child->first_thread_id,
+            .entry_point = child->entry_point,
             .process_cap = op->cap,
             .reserved = child->owner_core_id};
         return K_OK;
@@ -290,14 +293,19 @@ static kstatus_t process_op_here(process_op_t *op) {
         }
         return sched_enqueue(thread, hal_cpu_get_id());
     case BH_PROCESS_OP_TERMINATE:
-        if (!thread) return K_OK;
-        status = process_end_threads(child);
-        if (status == K_OK) child->main_thread = NULL;
-        return status;
+        if (child->threads == 0U) return K_OK;
+        process_record_end(child, PROCESS_TERMINATED, 0);
+        return process_end_threads(child);
+    case BH_PROCESS_OP_QUERY_EXIT:
+        op->exit = (bh_process_exit_t){.version = BH_PROCESS_EXIT_ABI_VERSION,
+            .struct_size = sizeof(op->exit), .threads = child->threads};
+        op->exit.reason = (uint32_t)process_ended_by(child, &op->exit.status);
+        return K_OK;
     case BH_PROCESS_OP_REAP:
         /* Scheduler-owned deferred teardown must finish before process_destroy
          * can succeed; its live-thread check provides bounded retry behavior. */
-        if (thread) return K_ERR_BAD_STATE;
+        if (child->threads != 0U && !__atomic_load_n(&child->ending, __ATOMIC_ACQUIRE))
+            return K_ERR_BAD_STATE;
         op->launch_event_cap = child->launch_event_cap;
         return process_destroy(child);
     default:
@@ -370,6 +378,8 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
         return bh_status_to_kstatus(bh_copy_to_user((void *)arg1, &op.memory, sizeof(op.memory)));
     if (status == K_OK && opcode == BH_PROCESS_OP_QUERY_OBJECTS)
         return bh_status_to_kstatus(bh_copy_to_user((void *)arg1, &op.objects, sizeof(op.objects)));
+    if (status == K_OK && opcode == BH_PROCESS_OP_QUERY_EXIT)
+        return bh_status_to_kstatus(bh_copy_to_user((void *)arg1, &op.exit, sizeof(op.exit)));
     if (status == K_OK && op.launch_event_cap != 0U)
         (void)close_capability(table, op.launch_event_cap);
     return status;
@@ -681,6 +691,11 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         if ((dispatch_cap.rights & CAP_RIGHT_RESOURCE_ALLOC) == 0U) return K_ERR_CAP_DENIED;
         return invoke_own_threads(parent, opcode, arg0, arg1);
     }
+    /* A program needs no right to end itself, only its own capability */
+    if (dispatch_cap.type == CAP_TYPE_PROCESS && opcode == BH_PROCESS_OP_EXIT) {
+        if (dispatch_cap.object_ref != (uint64_t)(uintptr_t)parent) return K_ERR_CAP_OWNERSHIP;
+        user_process_exit(parent, (int32_t)arg0);
+    }
     if (dispatch_cap.type == CAP_TYPE_PROCESS) {
         if ((opcode >= BH_VM_OP_PROCESS_MAP && opcode <= BH_VM_OP_PROCESS_QUERY) ||
             opcode == BH_VM_OP_PROCESS_RESERVE)
@@ -703,6 +718,7 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         ((opcode >= BH_PROCESS_OP_START && opcode <= BH_PROCESS_OP_TERMINATE) ||
          opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT || opcode == BH_PROCESS_OP_QUERY_MEMORY ||
          opcode == BH_PROCESS_OP_SET_OBJECT_LIMITS || opcode == BH_PROCESS_OP_QUERY_OBJECTS ||
+         opcode == BH_PROCESS_OP_QUERY_EXIT ||
          opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {
         return invoke_process(parent, &dispatch_cap, (uint32_t)cap_id, opcode, arg0, arg1);
     }

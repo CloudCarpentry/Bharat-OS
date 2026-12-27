@@ -945,7 +945,6 @@ typedef enum {
   ENDED_BY_LAUNCHER,
   FAULT_AT_HOME,
   FAULT_AWAY,       /* and its home does not answer */
-  FIRST_THREAD_ENDS,
   WAYS_TO_END
 } way_to_end_t;
 
@@ -993,7 +992,7 @@ static void test_all_threads_end_with_the_program(void) {
         make_current(bystander, 22U);
         assert(process_end_threads(program) == K_OK);
         break;
-      case FAULT_AT_HOME:
+      default:
         make_current(first, 21U);
         /* The one that ends the others goes on until it ends itself */
         if (passes % 2U == 1U) assert(process_end_threads(program) == K_OK);
@@ -1005,14 +1004,13 @@ static void test_all_threads_end_with_the_program(void) {
         assert(sched_current_thread() == away);
         (void)thread_raise_fault(away, THREAD_FAULT_SEGV);
         break;
-      default:
-        assert(sched_terminate_tid(first->thread_id) == K_OK);
-        break;
       }
       run_all(20U);
       assert(program->ending);
-      if (way == FAULT_AWAY || way == FIRST_THREAD_ENDS) {
+      int32_t status = 0;
+      if (way == FAULT_AWAY) {
         assert(threads_of(program) == 3U);
+        assert(process_ended_by(program, &status) == PROCESS_RUNS); /* not yet */
         g_cpu = 0U;
         assert(process_destroy(program) == K_ERR_BUSY);
         make_current(bystander, 22U);
@@ -1020,12 +1018,105 @@ static void test_all_threads_end_with_the_program(void) {
         run_all(20U);
       }
       assert(threads_of(program) == 0U && g_waits_cancelled == 1U);
+      const process_end_reason_t reason = process_ended_by(program, &status);
+      assert(way == ENDED_BY_LAUNCHER ? reason == PROCESS_EXITED && status == 0
+                                      : reason == PROCESS_FAULTED && status == THREAD_FAULT_SEGV);
       assert(threads_of(other) == 1U && bystander->state != THREAD_STATE_TERMINATED);
       g_cpu = 0U;
       assert(!other->ending && process_destroy(program) == K_OK);
       assert(process_destroy(program) == K_ERR_NOT_FOUND);
       g_idle_may_stay = false;
     }
+  }
+}
+
+/* The others go on without the first one, and the program ends with its last thread. */
+static void test_program_outlives_its_first_thread(void) {
+  for (uint32_t stopped = 0; stopped < 3U; ++stopped) {
+    reset();
+    memset(&g_table, 0, sizeof(g_table));
+    bh_process_t *program = process_create("outlives");
+    bh_process_t *other = process_create("other");
+    bh_thread_t *bystander = thread_of(other);
+    bh_thread_t *first = thread_of(program);
+    bh_thread_t *away = thread_of(program);
+    const uint64_t first_id = first->thread_id;
+    int32_t status = 0;
+    assert(program->first_thread_id == first_id && program->threads == 2U);
+    away->kernel_work = false;
+    assert(sched_place_thread(away, 1U << 1U, 0U) == K_OK);
+    run_all(10U);
+    assert_settled_on(away, 1U);
+
+    make_current(first, 21U);
+    program->first_thread_status = 7;
+    assert(sched_mark_thread_terminated(first) == 0);
+    sched_reschedule();
+    run_all(5U);
+    assert(!sched_thread_exists(first_id) && threads_of(program) == 1U);
+    assert(!program->ending && !program->main_thread && program->first_thread_id == first_id);
+    assert(process_ended_by(program, &status) == PROCESS_RUNS);
+    g_cpu = 0U;
+    make_current(bystander, 22U);
+    assert(process_destroy(program) == K_ERR_BUSY);
+
+    /* A later thread does not become the first one, also in the same place */
+    bh_thread_t *later = thread_of(program);
+    assert(program->first_thread_id == first_id && !program->main_thread);
+    assert(sched_terminate_tid(later->thread_id) == K_OK);
+    run_all(5U);
+    assert(threads_of(program) == 1U && !program->ending);
+
+    g_cpu = 0U;
+    if (stopped == 1U) process_record_end(program, PROCESS_EXITED, -3);
+    if (stopped == 2U) process_record_end(program, PROCESS_TERMINATED, 0);
+    process_record_end(program, stopped == 0U ? PROCESS_EXITED : PROCESS_FAULTED, 7); /* too late */
+    assert(process_ended_by(program, &status) == PROCESS_RUNS);
+    assert(sched_terminate_tid(away->thread_id) == K_OK);
+    assert(threads_of(program) == 1U); /* its CPU has not answered */
+    assert(process_ended_by(program, &status) == PROCESS_RUNS);
+    run_all(10U);
+    assert(threads_of(program) == 0U && program->ending);
+    const process_end_reason_t reason = process_ended_by(program, &status);
+    assert(reason == (stopped == 2U ? PROCESS_TERMINATED : PROCESS_EXITED));
+    assert(status == (stopped == 0U ? 7 : stopped == 1U ? -3 : 0));
+    g_cpu = 0U;
+    assert(process_destroy(program) == K_OK);
+  }
+}
+
+/* Whoever joins a thread waits for this, so it must not take until the next tick. */
+static void test_ended_threads_go_without_a_tick(void) {
+  for (uint32_t cpu = 0; cpu < 2U; ++cpu) {
+    reset();
+    memset(&g_table, 0, sizeof(g_table));
+    bh_process_t *program = process_create("ends");
+    bh_thread_t *joiner = thread_of(program);
+    bh_thread_t *t = thread_of(program);
+    const uint64_t id = t->thread_id;
+    if (cpu != 0U) {
+      t->kernel_work = false;
+      assert(sched_place_thread(t, 1U << cpu, 0U) == K_OK);
+      run_all(10U);
+      assert_settled_on(t, cpu);
+    } else {
+      make_current(t, 20U);
+    }
+    const uint64_t ticks = rq_of(0U)->total_ticks + rq_of(cpu)->total_ticks;
+    g_cpu = cpu;
+    assert(sched_current_thread() == t);
+    g_rung = 0U;
+    assert(sched_mark_thread_terminated(t) == 0);
+    sched_reschedule();
+    assert(sched_current_thread() != t && (g_rung & (1U << cpu)) != 0U);
+    sched_handle_ipi(HAL_IPI_RESCHEDULE);
+    if (cpu != 0U) {
+      assert(sched_thread_exists(id) || threads_of(program) == 2U);
+      g_cpu = 0U;
+      sched_handle_ipi(HAL_IPI_RESCHEDULE); /* gets it back and frees it at once */
+    }
+    assert(threads_of(program) == 1U && joiner->state != THREAD_STATE_TERMINATED);
+    assert(rq_of(0U)->total_ticks + rq_of(cpu)->total_ticks == ticks);
   }
 }
 
@@ -1740,6 +1831,8 @@ int main(void) {
   test_process_cleanup_is_retried();
   test_started_processes_are_limited();
   test_all_threads_end_with_the_program();
+  test_program_outlives_its_first_thread();
+  test_ended_threads_go_without_a_tick();
   test_repeated_wake_is_harmless();
   test_idle_cpu_stays_in_the_space_for_a_moment();
   test_idle_cpu_leaves_with_the_last_thread();

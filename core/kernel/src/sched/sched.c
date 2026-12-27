@@ -282,7 +282,7 @@ void sched_reset_core_runqueues(void) {
     if (!rq->threads) rq->threads = (struct thread_slot*)kmalloc(sizeof(thread_slot_t) * SCHED_MAX_THREADS);
     if (!rq->processes) rq->processes = (struct process_slot*)kmalloc(sizeof(process_slot_t) * SCHED_MAX_PROCESSES);
     if (!rq->bootstrap_threads) rq->bootstrap_threads = (struct thread_slot*)kmalloc(sizeof(thread_slot_t) * SCHED_BOOTSTRAP_THREAD_TYPES);
-    if (!rq->bootstrap_stacks) rq->bootstrap_stacks = (uint8_t*)kmalloc(16384U * SCHED_BOOTSTRAP_THREAD_TYPES);
+    if (!rq->bootstrap_stacks) rq->bootstrap_stacks = (uint8_t*)kmalloc(KERNEL_STACK_SIZE * SCHED_BOOTSTRAP_THREAD_TYPES);
     if (!rq->mutex_owners) rq->mutex_owners = kmalloc(sizeof(mutex_owner_entry_t) * SCHED_MAX_THREADS);
     if (!rq->pending_suggestions) rq->pending_suggestions = kmalloc(sizeof(suggestion_queue_t));
 
@@ -367,11 +367,11 @@ static bh_thread_t *sched_create_bootstrap_thread(bh_process_t *parent,
   slot->thread.cpu_context = &slot->context;
 
   uint8_t *stacks = (uint8_t*)rq->bootstrap_stacks;
-  slot->thread.kernel_stack = (virt_addr_t)(uintptr_t)&stacks[kind * 16384U];
+  slot->thread.kernel_stack = (virt_addr_t)(uintptr_t)&stacks[kind * KERNEL_STACK_SIZE];
 
   arch_prepare_initial_context(
       &slot->context, entry_point,
-      (uint64_t)(uintptr_t)&stacks[kind * 16384U] + 16384U);
+      (uint64_t)(uintptr_t)&stacks[kind * KERNEL_STACK_SIZE] + KERNEL_STACK_SIZE);
 
   ai_sched_init_context(&slot->ai_ctx);
   slot->ai_ctx.thread_id = (uint32_t)slot->thread.thread_id;
@@ -504,6 +504,13 @@ static bh_process_t *process_create_with(const char *name, size_t memory_limit) 
   slot->process.priority_limit = 0U;
   slot->process.launching = false;
   slot->process.ending = false;
+  slot->process.threads = 0U;
+  slot->process.entry_point = 0U;
+  slot->process.first_thread_id = 0U;
+  slot->process.first_thread_status = 0;
+  slot->process.end_reason = PROCESS_RUNS;
+  slot->process.end_status = 0;
+  slot->process.end_recorded = 0U;
   slot->process.security_sandbox_ctx = NULL;
   const size_t default_limit = mem_account_default_limit();
   slot->process.account =
@@ -679,8 +686,12 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
   list_init(&slot->run_node);
   list_init(&slot->wait_node);
 
-  if (parent && !parent->main_thread) {
-    parent->main_thread = &slot->thread;
+  if (parent) {
+    ++parent->threads;
+    if (parent->first_thread_id == 0U) {
+      parent->first_thread_id = slot->thread.thread_id;
+      parent->main_thread = &slot->thread;
+    }
   }
 
   return &slot->thread;
@@ -880,6 +891,11 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
     thread_slot_t *slot = sched_find_thread_slot_by_tid(current->thread_id);
     if (slot && slot->is_bootstrap == 0U) {
       sched_retire_thread(slot);
+      /* Only a later pass may free its stack. A program may wait for that, so do not leave it
+       * to the next tick. */
+      if (current->first_user_entry_valid) {
+        hal_send_ipi_payload(core_id, MK_MSG_THREAD_ENQUEUE_REQ);
+      }
     }
   }
 
@@ -896,7 +912,7 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
   g_cpu_locals[core_id].runqueue.current_thread = next;
   /* Owner-core state: privilege-entry assembly consumes this stack top. */
   g_cpu_locals[core_id].kernel_stack =
-      (uintptr_t)next->kernel_stack + 16384U;
+      (uintptr_t)next->kernel_stack + KERNEL_STACK_SIZE;
 
   cpu_context_t *prev_ctx = current ? (cpu_context_t*)current->cpu_context : NULL;
   cpu_context_t *next_ctx = (cpu_context_t*)next->cpu_context;
@@ -1265,7 +1281,7 @@ bh_thread_t *thread_create_detached_arg(bh_process_t *parent, void (*entry_point
     thread->first_user_entry = *arg_data;
     thread->first_user_entry_valid = 1;
     thread->kernel_work = true; /* until it enters the program */
-    uintptr_t stack_top = (uintptr_t)thread->kernel_stack + 16384;
+    uintptr_t stack_top = (uintptr_t)thread->kernel_stack + KERNEL_STACK_SIZE;
     arch_prepare_initial_context_arg(
         (cpu_context_t *)thread->cpu_context, (arch_thread_entry_arg_t)entry_point, &thread->first_user_entry, stack_top);
   }
