@@ -1,3 +1,14 @@
+---
+title: Hardware Feature Support Matrix
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+see_also:
+  - README.md
+---
 # Hardware Feature Support Matrix
 
 This matrix documents the discovery and mapping of raw hardware capability features into standard Bharat-OS abstractions across supported instruction set architectures (ISAs).

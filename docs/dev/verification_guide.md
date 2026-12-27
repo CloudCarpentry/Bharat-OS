@@ -15,7 +15,7 @@ This guide describes how to verify Bharat-OS across all supported architectures 
 
 ## 1. Native Verification (Recommended for Windows/Native)
 
-If you don't have Docker running (required for `act`), you should use the native Python build wrapper. This uses your local toolchain (Clang, LLVM, QEMU) as defined in [ENV_PREP.md](../ENV_PREP.md).
+If you don't have Docker running (required for `act`), you should use the native Python build wrapper. This uses your local toolchain (Clang, LLVM, QEMU) as defined in [ENV_PREP.md](build/ENV_PREP.md).
 
 ### Basic Command Pattern
 ```bash

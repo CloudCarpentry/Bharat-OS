@@ -9,7 +9,7 @@ description: Apply when writing, debugging, or running host-based unit tests, mo
 
 Host-based testing provides a **sub-5-second rapid feedback loop** for developers and autonomous agents. Instead of packaging full disk images and booting QEMU emulators, host tests compile kernel subsystems, data structures, and services directly on the host machine (Linux, macOS, or Windows) using the host C compiler (GCC, Clang, or MSVC).
 
-Host tests are defined in [`quality/tests/host/`](file:///c:/workspace/Crazy_idea/Bharat-OS/quality/tests/host) and wired via [`quality/tests/host/CMakeLists.txt`](file:///c:/workspace/Crazy_idea/Bharat-OS/quality/tests/host/CMakeLists.txt).
+Host tests are defined in [`quality/tests/host/`](../../../quality/tests/host) and wired via [`quality/tests/host/CMakeLists.txt`](../../../quality/tests/host/CMakeLists.txt).
 
 ## Core Mechanisms: `BHARAT_HOST_TEST=1`
 

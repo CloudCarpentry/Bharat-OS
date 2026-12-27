@@ -1,3 +1,15 @@
+---
+title: Service Health Integration
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+  - services
+see_also:
+  - README.md
+---
 # Service Health Integration
 
 ## Supervisor (Agent B) and PM/VM (Agent D) Instructions

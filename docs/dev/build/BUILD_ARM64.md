@@ -35,7 +35,7 @@ see_also:
 ## YAML path form
 
 ```bash
-./build.sh all --target-yaml tools/targets/qemu/arm64_desktop_headless.yaml
+./build.sh all --target-yaml delivery/targets/qemu/arm64_desktop_headless.yaml
 ```
 
 ## Preset-first manual flow

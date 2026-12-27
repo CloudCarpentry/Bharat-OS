@@ -1,3 +1,14 @@
+---
+title: Bharat-OS 32-Bit Embedded Board Support, Linker Architecture & Renode Review
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - reviews
+see_also:
+  - README.md
+---
 # Bharat-OS 32-Bit Embedded Board Support, Linker Architecture & Renode Review
 
 **Review Date**: October 15, 2026  

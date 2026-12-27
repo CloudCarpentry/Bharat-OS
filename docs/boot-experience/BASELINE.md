@@ -1,3 +1,14 @@
+---
+title: Bharat-OS Boot Experience Baseline & Audit
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - boot-experience
+see_also:
+  - README.md
+---
 # Bharat-OS Boot Experience Baseline & Audit
 
 **Date**: 2026-10-10  

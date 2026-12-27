@@ -1,3 +1,15 @@
+---
+title: "Watchdog and supervision of programs (`BH-SAFE-001`)"
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+  - kernel
+see_also:
+  - README.md
+---
 # Watchdog and supervision of programs (`BH-SAFE-001`)
 
 Two things that work together, and that a build can have separately:

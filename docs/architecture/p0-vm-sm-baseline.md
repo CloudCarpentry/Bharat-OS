@@ -1,3 +1,14 @@
+---
+title: BH-P0-VM-SM-INTEGRATION baseline
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+see_also:
+  - README.md
+---
 # BH-P0-VM-SM-INTEGRATION baseline
 
 Base: `a55497a5` (origin/developer, fetched 2026-10-29). Work is isolated

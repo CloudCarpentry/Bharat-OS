@@ -43,7 +43,7 @@ Example legacy entry:
 
 ### 2. Create the YAML Spec
 
-Create a YAML file in `tools/targets/qemu/` or `tools/targets/boards/`. For example: `tools/targets/qemu/riscv64_desktop_headless.yaml`.
+Create a YAML file in `delivery/targets/qemu/` or `tools/targets/boards/`. For example: `delivery/targets/qemu/riscv64_desktop_headless.yaml`.
 
 ### 3. Mapping Table
 
@@ -71,13 +71,13 @@ Test the target using the new explicit subcommands and target flags:
 
 ```bash
 # Build the target
-python tools/build.py build --target-yaml tools/targets/qemu/riscv64_desktop_headless.yaml
+python tools/build.py build --target-yaml delivery/targets/qemu/riscv64_desktop_headless.yaml
 
 # Run the target
-python tools/build.py run --target-yaml tools/targets/qemu/riscv64_desktop_headless.yaml
+python tools/build.py run --target-yaml delivery/targets/qemu/riscv64_desktop_headless.yaml
 
 # Or do both
-python tools/build.py all --target-yaml tools/targets/qemu/riscv64_desktop_headless.yaml
+python tools/build.py all --target-yaml delivery/targets/qemu/riscv64_desktop_headless.yaml
 ```
 
 ### 5. Update CI

@@ -1,3 +1,13 @@
+---
+title: "Proposed architecture roadmap addendum: trust and verification spine"
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+see_also:
+  - README.md
+---
 # Proposed architecture roadmap addendum: trust and verification spine
 Status: PROPOSED, aligned to canonical live tree `core/`, `interface/`, `quality/`, `docs/` on developer branch; attached older folder-structure draft uses pre-migration root names.
 

@@ -130,4 +130,4 @@ The following areas are **not** v1 boot-success blockers and remain deferred whi
 - Distributed/fabric architecture work
 - arm64 runtime boot parity
 
-For full must/should/deferred classification, see [`kernel-functionality-tiers-v1.md`](kernel-functionality-tiers-v1.md).
+For full must/should/deferred classification, see [`kernel-functionality-tiers-v1.md`](../kernel-functionality-tiers-v1.md).

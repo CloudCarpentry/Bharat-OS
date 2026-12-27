@@ -21,7 +21,7 @@ This review replaces the retired `docs/current/host_master.md` document with a c
 2. **Run pipeline is manifest-driven.**
    - QEMU execution comes from `tools/build.py` + packaging manifests and then `tools/run/runner_qemu.py`, not from host-test docs.
 3. **Headless QEMU support is target-driven.**
-   - QEMU target YAMLs such as `tools/targets/qemu/x86_64_desktop_headless.yaml` define `nographic`, serial routing, and machine profile.
+   - QEMU target YAMLs such as `delivery/targets/qemu/x86_64_desktop_headless.yaml` define `nographic`, serial routing, and machine profile.
 
 ## Code task identified and implemented
 

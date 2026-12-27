@@ -1,3 +1,14 @@
+---
+title: HMEM Task Backlog
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - roadmap
+see_also:
+  - README.md
+---
 # HMEM Task Backlog
 
 This backlog provides discrete, architecture-compliant tasks to deliver the Phase 0–Phase 2 HMEM objectives, designed for independent agents where possible.

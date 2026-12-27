@@ -1,3 +1,15 @@
+---
+title: Network Architecture
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+  - networking
+see_also:
+  - README.md
+---
 ## Canonical Network Architecture Proposal
 
 **Packet Buffer Ownership and Lifetime:**

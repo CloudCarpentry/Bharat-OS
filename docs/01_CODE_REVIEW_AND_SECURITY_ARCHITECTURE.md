@@ -1,3 +1,13 @@
+---
+title: "Bharat-OS: verification-first security architecture review"
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+see_also:
+  - README.md
+---
 # Bharat-OS: verification-first security architecture review
 Date: 2026-10-03 | Basis: sampled `CloudCarpentry/Bharat-OS` developer-branch source via GitHub connector, plus three supplied project documents. This is a focused source review, not a full repository audit or executed test result. Proposed work is NOT implemented.
 

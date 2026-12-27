@@ -1,3 +1,15 @@
+---
+title: Net Audit
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+  - networking
+see_also:
+  - README.md
+---
 ## Networking Audit Report
 
 Component | Implemented | Mock/Stub | Host Tested | QEMU Verified | Missing Work

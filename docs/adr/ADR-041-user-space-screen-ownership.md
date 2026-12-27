@@ -1,13 +1,17 @@
 ---
 title: User-Space Screen Ownership
 status: Accepted
-date: 2026-12-26
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - adr
 see_also:
   - ADR-035-tiered-display-and-kernel-zero-bloat-policy.md
   - ADR-036-bootstrap-service-readiness.md
   - ADR-043-windows-of-several-programs.md
+date: 2026-12-26
 ---
-
 # Context
 
 ADR-035 forbids drawing in the kernel. Until now the kernel drew the demo that QEMU showed all the same, because

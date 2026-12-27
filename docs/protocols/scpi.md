@@ -1,3 +1,14 @@
+---
+title: "SCPI Protocol Library & Virtual Lab Instrument (`BH-SEMI-001`)"
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - protocols
+see_also:
+  - README.md
+---
 # SCPI Protocol Library & Virtual Lab Instrument (`BH-SEMI-001`)
 
 Portable, freestanding C implementation of SCPI command parsing, IEEE 488.2 status/error queues, measurement data recording, and a transport-independent virtual PSU/DMM laboratory instrument.

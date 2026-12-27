@@ -3,9 +3,14 @@ title: ADR-032 - HAL feature and memops publication
 status: Accepted
 owner: Architecture Working Group
 last_updated: 2026-08-13
-tags: [architecture, hal, cpu, memory]
+tags:
+  - architecture
+  - hal
+  - cpu
+  - memory
+see_also:
+  - README.md
 ---
-
 # ADR-032: Invert CPU discovery and freeze per-core memops selection
 
 ## Decision

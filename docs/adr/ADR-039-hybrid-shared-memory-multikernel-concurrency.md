@@ -3,8 +3,12 @@ title: Hybrid Shared-Memory and Multikernel Concurrency Model with Profile-Aware
 status: Accepted
 owner: Kernel Architecture and System Services Working Group
 last_updated: 2026-10-15
+tags:
+  - docs
+  - adr
+see_also:
+  - README.md
 ---
-
 # ADR-039: Hybrid Shared-Memory and Multikernel Concurrency Model with Profile-Aware Boot Handoff
 
 ## 1. Context and Problem Statement

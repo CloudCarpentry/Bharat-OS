@@ -1,3 +1,14 @@
+---
+title: Feature Robustness & Gating Analysis
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - audit
+see_also:
+  - README.md
+---
 # Feature Robustness & Gating Analysis
 
 In order to ensure that Bharat-OS remains a composable platform, we need to guarantee that features are safely gated behind configuration flags and do not leak across environments when disabled.

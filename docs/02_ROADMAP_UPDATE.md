@@ -1,3 +1,13 @@
+---
+title: Proposed ROADMAP.md update — verification and hardware security track
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+see_also:
+  - README.md
+---
 # Proposed ROADMAP.md update — verification and hardware security track
 Status: PROPOSED for developer branch; **not yet merged**. Insert into `ROADMAP.md` immediately after the maturity taxonomy; retain the existing phase tables and runtime priorities. Date: 2026-10-03.
 

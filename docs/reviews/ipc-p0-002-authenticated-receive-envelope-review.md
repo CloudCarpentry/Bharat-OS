@@ -1,3 +1,14 @@
+---
+title: Bharat-OS Authenticated IPC Receive Envelope Review (IPC-P0-002)
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - reviews
+see_also:
+  - README.md
+---
 # Bharat-OS Authenticated IPC Receive Envelope Review (IPC-P0-002)
 
 **Review Date**: October 2026  

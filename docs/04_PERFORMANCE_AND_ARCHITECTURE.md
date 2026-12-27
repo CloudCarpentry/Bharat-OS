@@ -1,3 +1,13 @@
+---
+title: Performance and architecture
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+see_also:
+  - README.md
+---
 # Performance and architecture
 
 - **io_uring-style shared-memory async rings:** Your uRPC/MPSC rings are the right idea. Benchmark against seL4 and Zircon IPC.

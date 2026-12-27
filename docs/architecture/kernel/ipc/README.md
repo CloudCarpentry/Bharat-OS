@@ -78,10 +78,10 @@ Endpoint sizing is profile-aware at build time:
 - Datacenter/NUMA-aware profiles allocate larger endpoint pools/payload ceilings.
 
 ## Related Documents
-- [Pipes](pipes.md) - POSIX-like anonymous and named pipes over IPC.
-- [Message Queues](message-queues.md) - Buffered, prioritized message queues.
-- [Shared Memory](shared-memory.md) - Capability-backed shared memory regions.
-- [Signals](signals.md) - POSIX signal delivery emulation via asynchronous IPC.
-- [Semaphores](semaphores.md) - Counting and binary synchronization.
+- **Pipes** (planned) - POSIX-like anonymous and named pipes over IPC.
+- **Message Queues** (planned) - Buffered, prioritized message queues.
+- **Shared Memory** (planned) - Capability-backed shared memory regions.
+- **Signals** (planned) - POSIX signal delivery emulation via asynchronous IPC.
+- **Semaphores** (planned) - Counting and binary synchronization.
 - [IPC Performance](ipc-performance.md) - Benchmarks and zero-copy optimization goals.
 - [Roadmap](roadmap.md) - Current status and future goals for the IPC subsystem.

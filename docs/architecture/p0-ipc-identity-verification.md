@@ -1,3 +1,14 @@
+---
+title: BH-P0-IPC-IDENTITY-001 security repair verification
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+see_also:
+  - README.md
+---
 # BH-P0-IPC-IDENTITY-001 security repair verification
 
 Date: 2026-10-29. Baseline: freshly fetched `developer`,

@@ -1,3 +1,14 @@
+---
+title: "CAP-P0-004: capability revocation and mapping lifetime audit"
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - reviews
+see_also:
+  - README.md
+---
 # CAP-P0-004: capability revocation and mapping lifetime audit
 
 Status: fixed, with the limits below. Priority: P0.

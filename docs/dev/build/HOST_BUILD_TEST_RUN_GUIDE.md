@@ -89,7 +89,7 @@ Use explicit subcommands for all new docs, scripts, and CI.
 
 ## 3) YAML Target Support
 
-Bharat-OS supports explicit YAML targets under `tools/targets/qemu/`.
+Bharat-OS supports explicit YAML targets under `delivery/targets/qemu/`.
 
 Current examples include:
 
@@ -104,7 +104,7 @@ Current examples include:
 Example usage:
 
 ```bash
-./build.sh all --target-yaml tools/targets/qemu/x86_64_desktop_headless.yaml
+./build.sh all --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml
 ```
 
 ### Why YAML targets matter

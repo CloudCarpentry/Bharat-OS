@@ -3,9 +3,12 @@ title: BOOT-FLOW-P0-001 real userspace bootstrap recovery
 status: Implemented
 owner: Kernel and Services Working Group
 last_updated: 2026-10-09
-tags: [boot, validation]
+tags:
+  - boot
+  - validation
+see_also:
+  - README.md
 ---
-
 # BOOT-FLOW-P0-001 recovery evidence
 
 Base: `developer` SHA `79b8441ccfc2202e0041de30f5c3ba1703405372`.

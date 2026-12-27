@@ -1,14 +1,18 @@
 ---
 title: Displays of Different Devices
 status: Accepted
-date: 2026-12-27
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - adr
 see_also:
   - ADR-035-tiered-display-and-kernel-zero-bloat-policy.md
   - ADR-041-user-space-screen-ownership.md
   - ADR-045-taskbar-programs-and-gui-levels.md
   - ADR-048-user-space-virtio-gpu-driver.md
+date: 2026-12-27
 ---
-
 # Context
 
 The shell has layouts for a watch, a phone, a panel, a car and a desktop, but in QEMU every target showed 1024 x 768.

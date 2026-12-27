@@ -41,7 +41,7 @@ URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 # Match absolute Windows drive paths after normalizing separators.
 WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:/")
 
-EXCLUDED_DIRS = {".git", "build", "node_modules"}
+EXCLUDED_DIRS = {".git", "build", "node_modules", "third_party", "ext"}
 
 EXIT_SUCCESS = 0
 EXIT_BROKEN_REFERENCES = 1

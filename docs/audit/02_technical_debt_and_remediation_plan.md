@@ -1,3 +1,14 @@
+---
+title: Actionable Remediation Plan
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - audit
+see_also:
+  - README.md
+---
 # Actionable Remediation Plan
 
 Based on the code quality and architecture review, here are the prioritized engineering tasks to close technical debt.

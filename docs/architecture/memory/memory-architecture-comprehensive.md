@@ -324,16 +324,16 @@ To verify the memory model enforcement and AI-adjacent primitives across differe
 Run the standard build tool for each profile:
 ```bash
 # Build x86_64 Desktop (MMU-full)
-./build.sh build --target-yaml tools/targets/qemu/x86_64_desktop_headless.yaml
+./build.sh build --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml
 
 # Build ARM64 Desktop (MMU-full)
-./build.sh build --target-yaml tools/targets/qemu/arm64_desktop_headless.yaml
+./build.sh build --target-yaml delivery/targets/qemu/arm64_desktop_headless.yaml
 
 # Build ARM32 MMU-lite (MMU-lite)
-./build.sh build --target-yaml tools/targets/qemu/arm32_mmu_lite_headless.yaml
+./build.sh build --target-yaml delivery/targets/qemu/arm32_mmu_lite_headless.yaml
 
 # Build RISC-V64 Desktop (MMU-full)
-./build.sh build --target-yaml tools/targets/qemu/riscv64_desktop_headless.yaml
+./build.sh build --target-yaml delivery/targets/qemu/riscv64_desktop_headless.yaml
 ```
 
 ### 10.2 Host Conformance Tests

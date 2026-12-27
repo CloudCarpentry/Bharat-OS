@@ -1,3 +1,14 @@
+---
+title: Hidden Global State Audit
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - audit
+see_also:
+  - README.md
+---
 # Hidden Global State Audit
 
 This report highlights architectural weaknesses related to the usage of file-local `static` arrays to manage state, which limits multi-tenancy and scalability.

@@ -154,7 +154,7 @@ Minimum acceptance evidence for console/shell alignment work:
 Recommended command style:
 
 ```bash
-timeout 30s python3 tools/build.py all --target-yaml tools/targets/qemu/x86_64_desktop_headless.yaml
+timeout 30s python3 tools/build.py all --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml
 ```
 
 For now, when (4) is not yet implemented, mark this as expected gap and keep shell host-tests mandatory.

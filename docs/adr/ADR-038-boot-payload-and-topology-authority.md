@@ -3,8 +3,12 @@ title: Boot payload reservation and topology authority
 status: Accepted
 owner: Kernel and Services Working Group
 last_updated: 2026-10-10
+tags:
+  - docs
+  - adr
+see_also:
+  - README.md
 ---
-
 # ADR-038: Boot payload reservation and topology authority
 
 Early kernel metadata allocation must preserve every normalized boot-module

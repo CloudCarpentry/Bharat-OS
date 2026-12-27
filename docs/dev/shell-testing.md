@@ -92,7 +92,7 @@ printf "mode kv\nstatus\n" | ./system_shell
 Use at least one headless QEMU target to verify boot + console path:
 
 ```sh
-timeout 30s python3 tools/build.py all --target-yaml tools/targets/qemu/x86_64_desktop_headless.yaml
+timeout 30s python3 tools/build.py all --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml
 ```
 
 Current expected reality:

@@ -1,3 +1,14 @@
+---
+title: File-Level Defect Audit
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - audit
+see_also:
+  - README.md
+---
 # File-Level Defect Audit
 
 This report highlights specific file-level issues identified during the code-level architecture audit.

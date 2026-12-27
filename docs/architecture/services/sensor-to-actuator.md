@@ -1,3 +1,15 @@
+---
+title: "From Sensor to Actuator (`BH-DOM-003` to `005`)"
+status: Draft
+owner: Documentation Working Group
+last_updated: 2026-04-25
+tags:
+  - docs
+  - architecture
+  - services
+see_also:
+  - README.md
+---
 # From Sensor to Actuator (`BH-DOM-003` to `005`)
 
 Three programs measure, decide and act. When the sensor or one of them fails, the drive goes
