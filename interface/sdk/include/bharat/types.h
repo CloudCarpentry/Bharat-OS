@@ -23,6 +23,7 @@ enum {
     ,BH_ERR_NO_MEMORY = -7
     ,BH_ERR_OVERFLOW = -8
     ,BH_ERR_BAD_STATE = -9
+    ,BH_ERR_TIMEOUT = -10
 };
 
 #endif

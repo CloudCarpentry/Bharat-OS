@@ -20,7 +20,9 @@ This has run in QEMU only. No real hardware has been used.
 
 ## Using threads
 
-`core/lib/include/thread_user.h` has these functions:
+Applications use `bharat/thread.h` of the [SDK](../../../../interface/sdk/README.md#threads): create, join, exit, a mutex and a condition. The kernel chooses the CPUs. `interface/sdk/lib/process/thread_native.c` maps this to what is below. It gives each thread a stack of 64 KiB with a page below it that is never there. With only an MPU a stack has 8 KiB, and up to eight of them share one block of memory and one protection region, so that nothing notices if a stack grows into the next.
+
+System programs use `core/lib/include/thread_user.h`, which has these functions:
 
 - `bh_thread_run()` starts a function on a stack that the program supplies, and chooses the CPUs and the priority.
 - `bh_thread_exit()` ends the calling thread. Returning from the function does the same.
@@ -122,13 +124,16 @@ A program has a [limit for threads](../../memory/memory-limits.md#endpoints-prog
 - `errno` for each thread in the C library of native programs.
 - Locks that lend the holder the priority of the thread that waits.
 - Ending one other thread. A thread ends itself, or the whole program ends.
-- `bh_thread_create()` of the SDK and `BH_SYS_THREAD_CREATE`. Both still answer that they are unsupported, because their request has no stack.
+- `BH_SYS_THREAD_CREATE`. It still answers that it is unsupported, because its request has no stack.
+- Threads from `bharat/thread.h` that outlive `main()`. The program ends when `main()` returns.
 - `fork` for Linux programs, and Linux programs on RISC-V 32. See [Running Linux Programs](../../personalities/linux/running-linux-programs.md#threads).
 - The four-CPU targets run threads on all CPUs, but how much faster a program becomes has not been measured.
 
 ## Evidence
 
 `core/lib/include/thread_check.h` holds both sides of the boot check. `init` (`USER_INIT: THREADS_OK`) and `rt-supervisor` (`RT_PROGRAMS: THREADS`) start a program on each CPU in turn. Its threads use the kernel together, wait for messages, count under a lock, keep data of their own, write to memory that is mapped while they run, and start others until the program is refused. It then ends in five ways while they wait and compute: its first thread leaves and the others go on, a thread faults, a thread ends the program, `main()` returns, or its launcher ends it. The launcher compares the reason and the status, and the program must leave nothing behind.
+
+`interface/sdk/examples/threads/main.c` gets no headers but the public ones of the SDK. The program of the check for the C library runs it on each CPU (`USER_INIT: LIBC_OK` and `RT_PROGRAMS: LIBC`), on 32 and 64 bits, with an MMU, MMU-Lite and an MPU. The same file and `interface/sdk/tests/thread_test.c` run on Linux in the tests of the SDK.
 
 Threads of Linux programs are checked with the GNU C library in `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux`, `arm32_edge_headless_linux` and `riscv64_desktop_headless_linux`, and in `host_test_linux_threads`.
 

@@ -49,10 +49,27 @@ interface/sdk/bin/bh-clang interface/sdk/examples/hello/main.c -o hello.bh
 ```
 
 SDK v0.1 provides working hosted implementations of console output, logging,
-monotonic time, sleep, exit, and system information. Process/thread, IPC,
+monotonic time, sleep, exit, system information and threads. Process, IPC,
 device, sensor, accelerator, and capability APIs are the initial narrow source
 surface but return `BH_ERR_UNSUPPORTED` on the hosted backend. Examples report
 that limitation rather than simulating native Bharat-OS behavior.
+
+### Threads
+
+`bharat/thread.h` starts and joins threads, and has a mutex and a condition for
+them. Variables marked `_Thread_local` work. It is the same interface on
+Bharat-OS and on the hosted backend, where the threads are those of the
+computer. [`examples/threads/main.c`](examples/threads/main.c) shows all of it.
+
+- Every thread has to be joined once. A program can have 32 besides the first.
+- A mutex must be unlocked by the thread that locked it, and cannot be locked
+  twice. It does not check this.
+- The thread that holds a mutex does not get the priority of one that waits.
+- C11 `threads.h` and pthreads are not there, but can be built on top.
+
+On Bharat-OS, console output, time, sleep and exit of the SDK are not
+implemented yet. Programs in this tree use the C library for them
+(`core/lib/bharatlibc`) and link `bharat_sdk_threads` for the threads.
 
 ### Boundary and authority rules
 
