@@ -2194,3 +2194,14 @@ target_include_directories(test_sensor_hub_universal PRIVATE
 target_compile_options(test_sensor_hub_universal PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_sensor_hub_universal COMMAND test_sensor_hub_universal)
 set_tests_properties(host_test_sensor_hub_universal PROPERTIES LABELS "sensor;service")
+
+add_executable(test_actuator_mgr_universal
+    services/test_actuator_mgr_universal.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/policy.c
+)
+target_include_directories(test_actuator_mgr_universal PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr
+)
+target_compile_options(test_actuator_mgr_universal PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_actuator_mgr_universal COMMAND test_actuator_mgr_universal)
+set_tests_properties(host_test_actuator_mgr_universal PROPERTIES LABELS "actuator;service")
