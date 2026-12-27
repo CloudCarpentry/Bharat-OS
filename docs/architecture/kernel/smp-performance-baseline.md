@@ -9,6 +9,7 @@ tags:
   - performance
 see_also:
   - cpu-failure-handling.md
+  - multi-arch-linux-comparison.md
   - ../../adr/ADR-016-owner-local-scheduler-entities.md
 ---
 # SMP Performance Baseline

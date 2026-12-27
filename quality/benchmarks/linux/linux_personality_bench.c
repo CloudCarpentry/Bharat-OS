@@ -1,0 +1,159 @@
+/*
+ * Shared Linux syscall and microkernel-equivalent benchmark.
+ * Runs the exact same static binary on BOTH:
+ *   1. Bharat-OS Linux personality (x86_64, arm64, arm32, riscv64)
+ *   2. Actual Linux on QEMU (x86_64, arm64, arm32, riscv64)
+ */
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <sched.h>
+#include <semaphore.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+#define BATCHES 21
+
+static double now_us(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return 0.0;
+    return (double)t.tv_sec * 1e6 + (double)t.tv_nsec / 1e3;
+}
+
+static int compare_double(const void *a, const void *b) {
+    const double x = *(const double *)a;
+    const double y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+static void measure(const char *name, int rounds, void (*operation)(void)) {
+    double batch[BATCHES];
+    for (int b = 0; b < BATCHES; ++b) {
+        const double start = now_us();
+        for (int i = 0; i < rounds; ++i) operation();
+        batch[b] = (now_us() - start) / (double)rounds;
+    }
+    qsort(batch, BATCHES, sizeof(*batch), compare_double);
+    printf("LINUX_BENCH: %s %.2f\n", name, batch[BATCHES / 2]);
+}
+
+static void op_syscall_getpid(void) { (void)syscall(SYS_getpid); }
+
+static void op_clock_gettime(void) {
+    struct timespec t;
+    (void)clock_gettime(CLOCK_MONOTONIC, &t);
+}
+
+static void op_yield(void) { (void)sched_yield(); }
+
+static void op_mmap_touch_munmap(void) {
+    volatile char *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        puts("LINUX_BENCH: FAILED mmap");
+        return;
+    }
+    p[0] = 1;
+    (void)munmap((void *)p, 4096);
+}
+
+static void *nothing(void *arg) {
+    (void)arg;
+    return NULL;
+}
+
+static void op_thread_start_and_join(void) {
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, nothing, NULL) != 0 ||
+        pthread_join(thread, NULL) != 0) {
+        puts("LINUX_BENCH: FAILED thread");
+    }
+}
+
+static int g_request[2], g_reply[2];
+
+static void *pipe_service(void *arg) {
+    char byte;
+    (void)arg;
+    while (read(g_request[0], &byte, 1) == 1 && byte != 0 &&
+           write(g_reply[1], &byte, 1) == 1) {}
+    return NULL;
+}
+
+static void op_pipe_round_trip(void) {
+    char byte = 1;
+    if (write(g_request[1], &byte, 1) != 1 || read(g_reply[0], &byte, 1) != 1) {
+        puts("LINUX_BENCH: FAILED pipe");
+    }
+}
+
+static sem_t g_ask, g_answer;
+static volatile int g_stop;
+
+static void *futex_service(void *arg) {
+    (void)arg;
+    for (;;) {
+        sem_wait(&g_ask);
+        if (g_stop) return NULL;
+        sem_post(&g_answer);
+    }
+}
+
+static void op_futex_round_trip(void) {
+    sem_post(&g_ask);
+    sem_wait(&g_answer);
+}
+
+int main(void) {
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
+    measure("syscall.getpid", 2000, op_syscall_getpid);
+    measure("syscall.clock_gettime", 2000, op_clock_gettime);
+    measure("yield", 2000, op_yield);
+    measure("mmap_touch_munmap", 200, op_mmap_touch_munmap);
+    measure("thread_start_and_join", 100, op_thread_start_and_join);
+
+    if (pipe(g_request) == 0 && pipe(g_reply) == 0) {
+        pthread_t service;
+        const char end = 0;
+        if (pthread_create(&service, NULL, pipe_service, NULL) == 0) {
+            measure("pipe_round_trip", 300, op_pipe_round_trip);
+            if (write(g_request[1], &end, 1) != 1) puts("LINUX_BENCH: FAILED pipe_end");
+            pthread_join(service, NULL);
+        } else {
+            puts("LINUX_BENCH: FAILED pipe_thread");
+        }
+        close(g_request[0]);
+        close(g_request[1]);
+        close(g_reply[0]);
+        close(g_reply[1]);
+    } else {
+        puts("LINUX_BENCH: SKIPPED pipe_round_trip");
+    }
+
+    if (sem_init(&g_ask, 0, 0) == 0 && sem_init(&g_answer, 0, 0) == 0) {
+        pthread_t service;
+        g_stop = 0;
+        if (pthread_create(&service, NULL, futex_service, NULL) == 0) {
+            measure("futex_round_trip", 300, op_futex_round_trip);
+            g_stop = 1;
+            sem_post(&g_ask);
+            pthread_join(service, NULL);
+        } else {
+            puts("LINUX_BENCH: FAILED futex_thread");
+        }
+        sem_destroy(&g_ask);
+        sem_destroy(&g_answer);
+    } else {
+        puts("LINUX_BENCH: SKIPPED futex_round_trip");
+    }
+
+    puts("LINUX_BENCH: DONE");
+    if (getpid() == 1) {
+        for (;;) pause(); /* Running as Linux PID 1 init */
+    }
+    return 42; /* LINUX_HELLO_SUCCESS on Bharat-OS */
+}

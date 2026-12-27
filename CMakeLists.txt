@@ -227,6 +227,7 @@ if(NOT BHARAT_ENABLE_WATCHDOG AND
     message(FATAL_ERROR "A watchdog switch is on, but BHARAT_ENABLE_WATCHDOG is off")
 endif()
 option(BHARAT_SMP_BENCHMARK "Measure operations between CPUs after boot (benchmark images only)" OFF)
+option(BHARAT_LINUX_BENCHMARK "Run Linux personality syscall benchmark instead of linux_hello (benchmark images only)" OFF)
 
 # Kernel heap backend is an explicit memory capability.  AUTO is only a
 # profile resolver; kernel code consumes exactly one generated selector.

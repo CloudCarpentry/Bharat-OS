@@ -336,9 +336,15 @@ void init_check_libc(uint32_t namesvc_cap) {
 }
 
 #if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)
+#if defined(BHARAT_LINUX_BENCHMARK)
+#define LINUX_ROUNDS 1U
+#define LINUX_HELLO_SUCCESS 42
+#define LINUX_PROGRAMS_AT_ONCE 1U
+#else
 #define LINUX_ROUNDS 4U
 #define LINUX_HELLO_SUCCESS 42 /* SUCCESS in linux_hello/main.c */
 #define LINUX_PROGRAMS_AT_ONCE 2U /* on one CPU, so that it switches between them */
+#endif
 
 static const char *start_linux_program(uint32_t authority,
                                        const bh_bootstrap_module_result_t *image, uint32_t cpu,
