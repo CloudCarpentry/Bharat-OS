@@ -822,6 +822,11 @@ sched_policy_t sched_get_policy(void);
 void sched_reschedule(void);
 bh_thread_t* sched_current(void);
 int sched_enqueue(bh_thread_t* thread, uint32_t core_id);
+/* For a new thread of this CPU that is to start later. The scheduler takes all it needs for
+ * the thread now, so that a start from another CPU cannot fail over there. */
+kstatus_t sched_prepare(bh_thread_t *thread);
+/* Starts such a thread, from any CPU. */
+kstatus_t sched_start_prepared(const bh_thread_t *thread);
 void sched_sleep(uint64_t millis);
 bh_thread_t *sched_find_thread_by_id(uint64_t tid);
 int sched_wake_tid(uint64_t tid);

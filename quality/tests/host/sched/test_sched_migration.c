@@ -1946,7 +1946,51 @@ static void test_idle_cpus_still_work_together(void) {
   assert(sched_cpu_balances(0U) && !sched_cpu_balances(1U));
 }
 
+static bh_thread_t *prepared_thread(uint32_t cpu) {
+  g_cpu = cpu;
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t && sched_prepare(t) == K_OK);
+  memset(t->cpu_context, 0x5A, 16);
+  assert(entities_of(t->thread_id) == 1U);
+  return t;
+}
+
+/* The CPU that starts it is another one than the CPU that has all that it needs */
+static void test_start_of_a_prepared_thread(void) {
+  reset();
+  bh_thread_t *t = prepared_thread(1U);
+  run_all(5U);
+  assert(t->state == THREAD_STATE_BLOCKED && t->owner_cpu == 1U);
+
+  g_cpu = 0U;
+  uint32_t saved[SCHED_CMD_BITMAP_WORDS];
+  sched_rq_t *rq = rq_of(0U);
+  memcpy(saved, rq->outbound_alloc_bitmap, sizeof(saved));
+  memset(rq->outbound_alloc_bitmap, 0xFF, sizeof(saved));
+  assert(sched_start_prepared(t) == K_ERR_NO_RESOURCES);
+  memcpy(rq->outbound_alloc_bitmap, saved, sizeof(saved));
+  run_without(1U, NOTICE_ROUNDS);
+  g_cpu = 0U;
+  assert(sched_start_prepared(t) == K_ERR_DEV_OFFLINE && t->state == THREAD_STATE_BLOCKED);
+  run_all(5U);
+
+  g_cpu = 0U;
+  assert(sched_start_prepared(t) == K_OK);
+  run_all(2U);
+  assert_settled_on(t, 1U);
+  assert(rq_of(1U)->current_thread == t);
+
+  bh_thread_t *here = prepared_thread(0U);
+  assert(sched_start_prepared(here) == K_OK && here->state == THREAD_STATE_READY);
+
+  /* One that never starts leaves nothing behind */
+  bh_thread_t *never = prepared_thread(2U);
+  const uint64_t id = never->thread_id;
+  assert(thread_destroy(never) == K_OK && entities_of(id) == 0U);
+}
+
 int main(void) {
+  test_start_of_a_prepared_thread();
   test_idle_cpu_stops_its_tick();
   test_timer_and_clock_differ();
   test_deadlines_end_the_idle_sleep();

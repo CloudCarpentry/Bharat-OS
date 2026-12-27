@@ -17,10 +17,11 @@ void hal_cpu_halt(void);
  * and returns with interrupts on. */
 void hal_cpu_wait_for_interrupt(void);
 
-/* Call after writing instructions to memory, before any CPU runs them. A CPU whose
- * instruction cache cannot be reached from here refreshes it when it loads a program's
- * protection state. */
-void hal_cpu_publish_code(const void *start, size_t size);
+/* After writing instructions to memory, call the first function for each piece and then the
+ * second one once, before any CPU runs them. A CPU whose instruction cache cannot be reached
+ * from here refreshes it when it loads a program's protection state. */
+void hal_cpu_write_back_code(const void *start, size_t size);
+void hal_cpu_publish_code(void);
 void hal_cpu_reboot(void);
 void hal_cpu_dump_state(void);
 void hal_cpu_dump_trap_frame(const void *trap_frame);

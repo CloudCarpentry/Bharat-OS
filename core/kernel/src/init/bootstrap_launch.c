@@ -233,7 +233,7 @@ static kstatus_t process_op_here(process_op_t *op) {
     if (!process_is_here(child, op->child_id) || !child->security_sandbox_ctx)
         return K_ERR_CAP_STALE;
     /* Another thread of the launcher guessed the capability before the launch returned it */
-    if (__atomic_load_n(&child->launching, __ATOMIC_ACQUIRE)) return K_ERR_BUSY;
+    if (!op->is_caller && __atomic_load_n(&child->launching, __ATOMIC_ACQUIRE)) return K_ERR_BUSY;
     bh_thread_t *thread = child->main_thread;
     uint32_t received = 0;
     bharat_user_startup_t *startup = NULL;
@@ -529,7 +529,8 @@ static kstatus_t launch_here(launch_t *launch) {
     child->launch_event_cap = launch->event_send;
     launch->result.process_id = child->process_id;
     launch->result.reserved = child->owner_core_id;
-    return share_process(child, &loaded, launch->launcher, &launch->result.process_cap);
+    status = share_process(child, &loaded, launch->launcher, &launch->result.process_cap);
+    return status == K_OK ? sched_prepare(child->main_thread) : status;
 }
 
 static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *authority,
@@ -601,13 +602,11 @@ static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *a
     /* The caller learns of the program before it can run. */
     if (status == K_OK)
         status = bh_status_to_kstatus(bh_copy_to_user((void *)arg1, &launch.result, sizeof(launch.result)));
+    if (status == K_OK) status = sched_start_prepared(launch.child->main_thread);
     if (status == K_OK) {
-        (void)go_to_cpu(cpu);
-        status = sched_enqueue(launch.child->main_thread, cpu);
-        if (status == K_OK) __atomic_store_n(&launch.child->launching, false, __ATOMIC_RELEASE);
-        (void)go_to_cpu(home);
+        __atomic_store_n(&launch.child->launching, false, __ATOMIC_RELEASE);
+        return K_OK;
     }
-    if (status == K_OK) return K_OK;
 
     if (launch.result.process_cap) (void)close_capability(table, launch.result.process_cap);
     if (launch.result.service_send_cap) (void)close_capability(table, launch.result.service_send_cap);

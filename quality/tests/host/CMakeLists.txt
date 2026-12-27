@@ -824,6 +824,30 @@ foreach(variant demand_region no_demand_paging)
 endforeach()
 target_include_directories(test_no_demand_paging BEFORE PRIVATE mm/no_demand_paging)
 
+# Loading a program where any step may fail, with page tables and with an MPU
+foreach(variant mmu mpu)
+    add_executable(test_user_image_loader_${variant}
+        process/test_user_image_loader.c
+        ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_load_plan.c
+        ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
+    )
+    target_include_directories(test_user_image_loader_${variant} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/src
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/core/boot/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(test_user_image_loader_${variant} PRIVATE BHARAT_HOST_TEST=1 TESTING=1)
+    target_compile_options(test_user_image_loader_${variant} PRIVATE -UNDEBUG -fsanitize=address,undefined)
+    target_link_options(test_user_image_loader_${variant} PRIVATE -fsanitize=address,undefined)
+    add_test(NAME host_test_user_image_loader_${variant} COMMAND test_user_image_loader_${variant})
+    set_tests_properties(host_test_user_image_loader_${variant} PROPERTIES LABELS "mm;process")
+endforeach()
+target_compile_definitions(test_user_image_loader_mmu PRIVATE BHARAT_PROFILE_MMU_FULL=1)
+target_compile_definitions(test_user_image_loader_mpu PRIVATE BHARAT_PROFILE_MPU_ONLY=1)
+
 # Fault engine, address space and object model only; PMM, TLB, protection domain
 # and page-table backends are replaced by the fakes in the test.
 add_executable(host_test_vmm_fault

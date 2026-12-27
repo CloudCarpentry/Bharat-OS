@@ -192,6 +192,17 @@ void sched_rq_remove(bh_thread_t *thread) {
   }
 }
 
+kstatus_t sched_prepare(bh_thread_t *thread) {
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  const int queued = sched_enqueue(thread, sched_current_core_or_panic());
+  if (queued == 0) {
+    sched_rq_remove(thread);
+    thread->state = THREAD_STATE_BLOCKED; /* until sched_start_prepared() */
+  }
+  hal_irq_restore(irq_state);
+  return queued == 0 ? K_OK : K_ERR_NO_RESOURCES;
+}
+
 static void sched_dequeue_task_l0(bh_thread_t *thread, uint32_t core_id) {
   (void)core_id;
   sched_rq_remove(thread);
