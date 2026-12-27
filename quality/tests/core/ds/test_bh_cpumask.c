@@ -2,9 +2,11 @@
 #include <assert.h>
 #include <stdio.h>
 
-/* The highest CPU number that this build has. The tests also use 0 to 15. */
+/* Derive distinct CPU indices from this build's configured BHARAT_MAX_CPUS. */
+#define MID  (BHARAT_MAX_CPUS / 2U)
 #define LAST (BHARAT_MAX_CPUS - 1U)
-_Static_assert(LAST > 16U, "too few CPUs for these tests");
+_Static_assert(BHARAT_MAX_CPUS >= 5U, "need at least 5 CPUs for distinct test indices");
+_Static_assert(MID > 1U && MID < (LAST - 1U), "MID must not collide with 1 or LAST - 1");
 
 void test_cpumask_basic() {
     bh_cpumask_t mask;
@@ -13,20 +15,20 @@ void test_cpumask_basic() {
     assert(bh_cpumask_weight(&mask) == 0);
 
     bh_cpumask_set(&mask, 0);
-    bh_cpumask_set(&mask, 10);
+    bh_cpumask_set(&mask, MID);
     bh_cpumask_set(&mask, LAST);
 
     assert(!bh_cpumask_empty(&mask));
     assert(bh_cpumask_weight(&mask) == 3);
     assert(bh_cpumask_test(&mask, 0));
-    assert(bh_cpumask_test(&mask, 10));
+    assert(bh_cpumask_test(&mask, MID));
     assert(bh_cpumask_test(&mask, LAST));
     assert(!bh_cpumask_test(&mask, 1));
     assert(!bh_cpumask_test(&mask, LAST - 1));
 
-    bh_cpumask_clear(&mask, 10);
+    bh_cpumask_clear(&mask, MID);
     assert(bh_cpumask_weight(&mask) == 2);
-    assert(!bh_cpumask_test(&mask, 10));
+    assert(!bh_cpumask_test(&mask, MID));
 
     bh_cpumask_fill(&mask);
     assert(bh_cpumask_weight(&mask) == BHARAT_MAX_CPUS);
@@ -75,13 +77,13 @@ void test_cpumask_ops() {
 void test_cpumask_iteration() {
     bh_cpumask_t mask;
     bh_cpumask_zero(&mask);
-    bh_cpumask_set(&mask, 5);
-    bh_cpumask_set(&mask, 15);
+    bh_cpumask_set(&mask, 1);
+    bh_cpumask_set(&mask, MID);
     bh_cpumask_set(&mask, LAST);
 
-    assert(bh_cpumask_first(&mask) == 5);
-    assert(bh_cpumask_next(&mask, 5) == 15);
-    assert(bh_cpumask_next(&mask, 15) == (int32_t)LAST);
+    assert(bh_cpumask_first(&mask) == 1);
+    assert(bh_cpumask_next(&mask, 1) == (int32_t)MID);
+    assert(bh_cpumask_next(&mask, MID) == (int32_t)LAST);
     assert(bh_cpumask_next(&mask, LAST) == -1);
 
     printf("test_cpumask_iteration passed\n");
