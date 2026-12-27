@@ -2,6 +2,10 @@
 #include <assert.h>
 #include <stdio.h>
 
+/* The highest CPU number that this build has. The tests also use 0 to 15. */
+#define LAST (BHARAT_MAX_CPUS - 1U)
+_Static_assert(LAST > 16U, "too few CPUs for these tests");
+
 void test_cpumask_basic() {
     bh_cpumask_t mask;
     bh_cpumask_zero(&mask);
@@ -10,15 +14,15 @@ void test_cpumask_basic() {
 
     bh_cpumask_set(&mask, 0);
     bh_cpumask_set(&mask, 10);
-    bh_cpumask_set(&mask, 63);
+    bh_cpumask_set(&mask, LAST);
 
     assert(!bh_cpumask_empty(&mask));
     assert(bh_cpumask_weight(&mask) == 3);
     assert(bh_cpumask_test(&mask, 0));
     assert(bh_cpumask_test(&mask, 10));
-    assert(bh_cpumask_test(&mask, 63));
+    assert(bh_cpumask_test(&mask, LAST));
     assert(!bh_cpumask_test(&mask, 1));
-    assert(!bh_cpumask_test(&mask, 62));
+    assert(!bh_cpumask_test(&mask, LAST - 1));
 
     bh_cpumask_clear(&mask, 10);
     assert(bh_cpumask_weight(&mask) == 2);
@@ -73,12 +77,12 @@ void test_cpumask_iteration() {
     bh_cpumask_zero(&mask);
     bh_cpumask_set(&mask, 5);
     bh_cpumask_set(&mask, 15);
-    bh_cpumask_set(&mask, 40);
+    bh_cpumask_set(&mask, LAST);
 
     assert(bh_cpumask_first(&mask) == 5);
     assert(bh_cpumask_next(&mask, 5) == 15);
-    assert(bh_cpumask_next(&mask, 15) == 40);
-    assert(bh_cpumask_next(&mask, 40) == -1);
+    assert(bh_cpumask_next(&mask, 15) == (int32_t)LAST);
+    assert(bh_cpumask_next(&mask, LAST) == -1);
 
     printf("test_cpumask_iteration passed\n");
 }
