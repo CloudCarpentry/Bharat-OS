@@ -13,7 +13,7 @@ see_also:
 ---
 # SMP Performance Baseline
 
-What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from seven calls, every system call still runs on the home CPU of its program.
+What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from seven calls and the waits of threads, every system call still runs on the home CPU of its program.
 
 ## What These Numbers Are
 
@@ -223,6 +223,19 @@ What they take, in bytes:
 | Entry of a process, always there for 32 per CPU | 192 | 192 | 192 | 192 | 144 |
 | Page tables and capability table of an empty process | 41,096 | 16,520 | 16,520 | 16,520 | 4,208 |
 
+**Threads wait and wake where they are.** Until now each wait and each wake-up of a program's threads was done on the home CPU of the program. So a thread on another CPU moved there and back each time, and a round trip between two CPUs cost about as much as a thread move. A wake-up also looked through all threads of the program. Both now happen on the CPU where the thread is, with lists that the waiting threads are in, see [Waiting and waking](tasks-threads/program-threads.md#waiting-and-waking).
+
+Three boots of each version, one version right after the other. The two columns of each target are for a program at home on CPU 0 and on CPU 1. "Nobody waits" is a wake-up that finds no thread. In the last row 12 other threads of the program wait for other words.
+
+| Operation | x86_64, CPU 0 | CPU 1 | ARM64, CPU 0 | CPU 1 | RISC-V 64, CPU 0 | CPU 1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Wake a thread on another CPU and wait for its answer | 413 to 88 | 404 to 90 | 547 to 113 | 559 to 123 | 639 to 153 | 655 to 152 |
+| The same on the home CPU | 27 to 23 | 27 to 20 | 32 to 29 | 43 to 27 | 45 to 47 | 56 to 44 |
+| Wake-up when nobody waits | 2.9 to 1.9 | 3.7 to 2.0 | 4.3 to 3.5 | 5.0 to 3.6 | 5.3 to 4.8 | 7.4 to 4.8 |
+| The same, 12 others wait | 3.5 to 2.0 | 4.6 to 2.0 | 5.1 to 3.7 | 5.7 to 3.9 | 7.0 to 4.7 | 9.0 to 4.7 |
+
+Starting and joining a thread did not change beyond the noise, because the home CPU still does that. Messages and the kernel operations did not change in the code. They differ by up to 23 percent in both directions between the two versions, on RISC-V 64 mostly upwards, which three boots cannot tell from noise. An entry of a thread is 16 bytes larger, and one of a process 8 bytes smaller.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.
@@ -323,11 +336,11 @@ Threads and programs were measured later, on 2026-12-27, on both systems:
 |---|---:|---:|
 | Start and join a thread, same CPU | 235 µs | 122 to 129 µs |
 | The same, another CPU | 688 µs | 577 to 632 µs |
-| Wake a thread and wait for its answer, same CPU | 19 µs | 28 to 30 µs |
-| The same, another CPU | 149 µs | 408 to 451 µs |
+| Wake a thread and wait for its answer, same CPU | 19 µs | 20 to 23 µs |
+| The same, another CPU | 149 µs | 88 to 90 µs |
 | Start a program and wait for its end | 3,565 µs | 2,577 to 4,483 µs |
 
-The work is not the same here either. The thread on Linux comes from the C library, which also makes its stack. The program on Linux is started with `posix_spawn()` from a file in memory, and the one here also reports to its launcher. Waking between two CPUs is slower here because both threads go to the home CPU of their program for each wait and each wake-up.
+The work is not the same here either. The thread on Linux comes from the C library, which also makes its stack. The program on Linux is started with `posix_spawn()` from a file in memory, and the one here also reports to its launcher. The rows about waking were measured again after threads stopped going home for it. Before that they were 28 to 30 and 408 to 451 µs.
 
 A pipe and IPC with capabilities do not do the same work, so that comparison is rough. The thread move is measured in a program on Linux and in the kernel here. An idle Linux system took about 7 interrupts per second in total. Before the change every CPU here took 1,000 timer ticks per second, also when it had nothing to do. See [What an Idle CPU Does](scheduler/idle-cpus.md).
 
@@ -371,11 +384,12 @@ The trials are not part of the kernel. They ran one or two boots each, one chang
 | Small allocations | **Local fast path**: a stock for each CPU | Done |
 | System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU | Done |
 | Sending and receiving messages | **Local fast path**: checked copies of endpoint capabilities on each CPU, which a revoke removes before it returns | Done |
+| Waits and wake-ups of a program's threads | **Local fast path**: lists of the waiting threads, and checked copies of the process capability | Done |
 | Other system calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |
 | Share, fetch and TLB flush between CPUs | Keep owner-directed messages | None |
 | Capability lookup, share on the same CPU, yield | Already local | None |
 
-A program that often uses capabilities other than endpoints belongs on its home CPU, and a client and the service it calls often belong on the same one.
+A program that often uses other capabilities belongs on its home CPU, and a client and the service it calls often belong on the same one.
 
 ## A Defect That the Benchmark Found
 

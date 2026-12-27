@@ -514,6 +514,11 @@ static bool cap_may_delegate(const capability_entry_t *entry, cap_rights_mask_t 
            cap_type_can_cross_cores(entry->type);
 }
 
+/* What system calls use away from home, see cap_copies.c */
+static bool cap_may_be_copied(cap_type_t type) {
+    return type == CAP_TYPE_ENDPOINT || type == CAP_TYPE_PROCESS;
+}
+
 static kstatus_t cap_send_child(capability_table_t *src, uint32_t cap_id,
                                 bool working_copy, cap_rights_mask_t rights, uint32_t core,
                                 capability_entry_t *out_source, bh_cap_locator_t *out_parent) {
@@ -526,7 +531,7 @@ static kstatus_t cap_send_child(capability_table_t *src, uint32_t cap_id,
     capability_entry_t *entry = cap_table_find(src, cap_id);
     if (entry == NULL || entry->state != CAP_STATE_LIVE ||
         !bh_cap_generation_matches(entry->generation, bh_cap_generation(cap_id)) ||
-        !(working_copy ? entry->type == CAP_TYPE_ENDPOINT : cap_may_delegate(entry, rights)) ||
+        !(working_copy ? cap_may_be_copied(entry->type) : cap_may_delegate(entry, rights)) ||
         entry->remote_depth >= BH_CAP_MAX_REMOTE_DEPTH) {
         spin_unlock(&src->lock);
         return K_ERR_CAP_DENIED;

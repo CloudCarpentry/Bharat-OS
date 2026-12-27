@@ -201,7 +201,10 @@ static kstatus_t sched_finish_thread_cmd(sched_rq_t *rq, const sched_remote_cmd_
 static kstatus_t sched_handle_remote_wake(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
     (void)rq;
-    const int32_t rc = sched_wake_tid_with_priority(env->thread_id, env->priority);
+    /* flags is the wait that this ends, or 0 */
+    const int32_t rc = env->flags != 0U
+                           ? sched_wake_from_wait(env->thread_id, env->flags)
+                           : sched_wake_tid_with_priority(env->thread_id, env->priority);
     sched_remote_respond(env, rc >= 0 ? SCHED_COMPLETION_ACK : SCHED_COMPLETION_NACK, rc);
     return K_OK;
 }

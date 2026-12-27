@@ -236,6 +236,30 @@ static void test_revoke_ends_copies_everywhere(void) {
     end();
 }
 
+/* A program's capability to itself, for what its threads do on any CPU */
+static void test_process_capability_has_copies(void) {
+    start();
+    uint32_t self;
+    capability_entry_t entry;
+    g_cpu = HOME;
+    assert(cap_table_grant(g_program, CAP_TYPE_PROCESS, 0x1000U, CAP_RIGHT_RESOURCE_ALLOC, &self) == 0);
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        g_cpu = AWAY;
+        capability_table_t *table = g_program;
+        uint32_t cap = self;
+        assert(cap_use_here(&table, &cap) == K_OK);
+        if (i == 0U) {
+            assert(g_cpu == AWAY && g_trips_home == 0U);
+            assert(cap_table_lookup(table, cap, CAP_TYPE_PROCESS, CAP_RIGHT_RESOURCE_ALLOC, &entry) == 0 &&
+                   entry.object_ref == 0x1000U && entry.rights == CAP_RIGHT_RESOURCE_ALLOC);
+            revoke_at_home(self);
+        } else {
+            assert(g_cpu == HOME && cap_table_lookup(table, cap, CAP_TYPE_PROCESS, 0U, NULL) != 0);
+        }
+    }
+    end();
+}
+
 static void revoke_after_the_answer(void) {
     serve(HOME); /* the copy is on its way */
     revoke_at_home(g_send);
@@ -545,6 +569,7 @@ int main(void) {
     test_right_to_delegate_is_not_needed();
     test_revoke_ends_copies_everywhere();
     test_revoke_overtakes_no_copy();
+    test_process_capability_has_copies();
     test_room_for_copies_is_limited();
     test_what_has_no_copy_goes_home();
     test_messages_away_from_home();

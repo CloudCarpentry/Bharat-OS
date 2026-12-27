@@ -104,7 +104,7 @@ int main(void) {
         const bool stays = nr == BH_SYS_NOP || nr == BH_SYS_SCHED_YIELD ||
                            nr == BH_SYS_SCHED_SLEEP || nr == BH_SYS_TIME_GET ||
                            nr == BH_SYS_ENDPOINT_SEND || nr == BH_SYS_ENDPOINT_RECEIVE ||
-                           nr == BH_SYS_ENDPOINT_CALL;
+                           nr == BH_SYS_ENDPOINT_CALL || nr == BH_SYS_CAPABILITY_INVOKE;
         run(BH_PERSONALITY_NATIVE, nr, stays);
         run(BH_PERSONALITY_LINUX, nr, false);
     }
@@ -114,14 +114,14 @@ int main(void) {
     g_has_thread = false;
     run(BH_PERSONALITY_NATIVE, BH_SYS_NOP, false);
 
-    /* Other CPUs keep copies of endpoint capabilities only, and the handler has to look them
+    /* Other CPUs keep copies of some capabilities, and the handler has to look them
      * up: the entry code would use the CSpace of the program. */
     extern const bh_personality_syscall_table_t native_personality;
     for (uint32_t i = 0; i < native_personality.entry_count; ++i) {
         const bh_syscall_meta_t *call = &native_personality.table[i];
         assert(!native_personality.runs_on_any_cpu(call->nr) ||
                ((call->cap_source_kind == BH_SYS_CAP_SOURCE_NONE ||
-                 (call->required_cap_type == CAP_TYPE_ENDPOINT &&
+                 ((call->required_cap_type == CAP_TYPE_ENDPOINT || call->nr == BH_SYS_CAPABILITY_INVOKE) &&
                   call->cap_val_phase == BH_SYS_CAP_VAL_AFTER_USERCOPY)) &&
                 (call->flags & (BH_SYSCALL_F_CAP_REQUIRED | BH_SYSCALL_F_SERVICE_CALL)) == 0U));
     }

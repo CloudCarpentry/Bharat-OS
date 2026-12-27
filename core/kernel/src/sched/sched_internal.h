@@ -159,7 +159,8 @@ bh_thread_t *sched_edf_pick_next(sched_rq_t *rq);
 bh_thread_t *sched_find_mutex_owner(void *mutex);
 void sched_register_mutex_owner(void *mutex, bh_thread_t *owner);
 void sched_unregister_mutex_owner(void *mutex, bh_thread_t *owner);
-bh_thread_t *sched_find_thread_by_id(uint64_t tid);
+/* Wakes the thread if it still sleeps in the wait with that number, see thread_wait_begin(). */
+int sched_wake_from_wait(uint64_t tid, uint32_t wait_number);
 void sched_balance_once(void);
 sched_entity_t *sched_find_entity_by_tid_local(sched_rq_t *rq, uint64_t tid);
 bool sched_entity_is_moving(const sched_entity_t *entity);

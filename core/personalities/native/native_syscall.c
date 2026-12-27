@@ -46,7 +46,8 @@ static const bh_syscall_meta_t native_syscall_table[] = {
 
 /* The rest change the CSpace or the address space of the program, or use capabilities of
  * which other CPUs keep no copies. All that belongs to the home CPU. These calls reach the
- * program's memory from here, see user_range.c, and its endpoints, see cap_copies.c. */
+ * program's memory from here, see user_range.c, and its endpoints, see cap_copies.c.
+ * CAPABILITY_INVOKE goes home by itself unless the operation can be done here. */
 static bool native_runs_on_any_cpu(uint32_t nr) {
     switch (nr) {
     case BH_SYS_NOP:
@@ -56,6 +57,7 @@ static bool native_runs_on_any_cpu(uint32_t nr) {
     case BH_SYS_ENDPOINT_SEND:
     case BH_SYS_ENDPOINT_RECEIVE:
     case BH_SYS_ENDPOINT_CALL:
+    case BH_SYS_CAPABILITY_INVOKE: /* most operations go home, see cap_invoke() */
         return true;
     default:
         return false;

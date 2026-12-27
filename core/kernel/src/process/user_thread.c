@@ -116,12 +116,8 @@ void user_process_exit(bh_process_t *process, int32_t status) {
 }
 
 kstatus_t user_thread_exists(const bh_process_t *process, uint64_t thread_id) {
-    uint32_t cursor = 0U;
-    const bh_thread_t *thread;
-    while ((thread = process_next_thread(process->process_id, &cursor)) != NULL) {
-        if (thread->thread_id == thread_id) return K_OK;
-    }
-    return K_ERR_NOT_FOUND;
+    const bh_thread_t *thread = sched_find_thread_by_id(thread_id);
+    return thread && thread->process == process ? K_OK : K_ERR_NOT_FOUND;
 }
 
 kstatus_t user_thread_wait_for_end(const bh_process_t *process, uint64_t thread_id) {
@@ -132,14 +128,15 @@ kstatus_t user_thread_wait_for_end(const bh_process_t *process, uint64_t thread_
 }
 
 kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
-    /* Another thread changes the word first and then asks to wake us. Its request is served
-     * after this wait has begun, or the new value is seen here. */
+    /* Another thread changes the word first and then asks to wake us. It finds us, or we see
+     * the new value here: both sides take the lock of the same bucket in between. */
     thread_wait_begin(THREAD_WAIT_WORD, address, bits);
     uint32_t value = 0U;
     bh_status_t copied = bh_copy_from_user(&value, (const void *)address, sizeof(value));
     if (copied == BH_OK && value == expected) return thread_wait_finish(ticks);
-    thread_wait_cancel();
-    return copied != BH_OK ? bh_status_to_kstatus(copied) : K_ERR_AGAIN;
+    const bool woken = thread_wait_cancel();
+    if (copied != BH_OK) return bh_status_to_kstatus(copied);
+    return woken ? K_OK : K_ERR_AGAIN;
 }
 
 kstatus_t user_thread_wait_word(uintptr_t request) {

@@ -628,14 +628,38 @@ static kstatus_t invoke_own_threads(bh_process_t *self, uint32_t opcode, uintptr
     case BH_PROCESS_OP_START_THREAD: return user_thread_start(self, arg0, arg1);
     case BH_PROCESS_OP_HAS_THREAD: return user_thread_exists(self, thread_id);
     case BH_PROCESS_OP_WAIT_THREAD: return user_thread_wait_for_end(self, thread_id);
-    case BH_PROCESS_OP_WAIT_WORD: return user_thread_wait_word(arg0);
-    case BH_PROCESS_OP_WAKE_WORD:
-        if (arg0 % sizeof(uint32_t) != 0U) return K_ERR_INVALID_ARG;
-        (void)thread_wake(self, THREAD_WAIT_WORD, arg0, UINT32_MAX, (uint32_t)arg1);
-        return K_OK;
     case BH_PROCESS_OP_SET_THREAD_POINTER: return sched_set_thread_pointer(arg0);
     default: return K_ERR_INVALID_ARG;
     }
+}
+
+/* Waiting for a word and waking who waits: on any CPU, and by far the most frequent */
+static bool is_word_operation(uintptr_t opcode) {
+    return opcode == BH_PROCESS_OP_WAIT_WORD || opcode == BH_PROCESS_OP_WAKE_WORD;
+}
+
+/* Whether the program may do this with its own threads. Looks at the capability as the CPU may
+ * use it that the caller is on, which may take the caller home. */
+static kstatus_t check_own_process(const bh_process_t *self, uint32_t cap_id) {
+    capability_table_t *table = self->security_sandbox_ctx;
+    capability_entry_t entry;
+    kstatus_t status = cap_use_here(&table, &cap_id);
+    if (status != K_OK) return status;
+    const cap_validation_request_t request = {
+        .cap_id = cap_id, .expected_object_type = CAP_TYPE_PROCESS,
+        .required_rights = CAP_RIGHT_RESOURCE_ALLOC, .requester_pid = self->process_id,
+        .expected_generation = bh_cap_generation(cap_id)};
+    status = cap_validate_ex(table, &request, &entry);
+    if (status != K_OK) return status;
+    return entry.object_ref == (uint64_t)(uintptr_t)self ? K_OK : K_ERR_CAP_OWNERSHIP;
+}
+
+static kstatus_t invoke_word_operation(bh_process_t *self, uintptr_t opcode, uintptr_t arg0,
+                                       uintptr_t arg1) {
+    if (opcode == BH_PROCESS_OP_WAIT_WORD) return user_thread_wait_word(arg0);
+    if (arg0 % sizeof(uint32_t) != 0U) return K_ERR_INVALID_ARG;
+    (void)thread_wake(self, THREAD_WAIT_WORD, arg0, UINT32_MAX, (uint32_t)arg1);
+    return K_OK;
 }
 
 /* Except for programs on other CPUs, all objects are owned by the calling core. No kernel service graph or READY
@@ -645,6 +669,13 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
     if (!parent || !parent->security_sandbox_ctx || cap_id > UINT32_MAX)
         return K_ERR_CAP_INVALID;
     capability_table_t *parent_table = parent->security_sandbox_ctx;
+    if (is_word_operation(opcode)) {
+        const kstatus_t allowed = check_own_process(parent, (uint32_t)cap_id);
+        return allowed == K_OK ? invoke_word_operation(parent, opcode, arg0, arg1) : allowed;
+    }
+    /* All else changes the CSpace, or something that has one owner */
+    const kstatus_t at_home = cap_go_home(parent_table);
+    if (at_home != K_OK) return at_home;
     capability_entry_t dispatch_cap;
     cap_validation_request_t dispatch_req = {
         .cap_id = (uint32_t)cap_id, .expected_object_type = CAP_TYPE_NONE,

@@ -19,6 +19,7 @@
 #define BH_THREAD_LENGTH 0x10000U
 #define BH_THREAD_CALLS 10U
 #define BH_THREAD_ROUNDS 2U
+#define BH_THREAD_TURNS 60U
 #define BH_THREAD_NO_CPU (1U << 31) /* no build has so many */
 
 /* The parent says how the program is to end */
@@ -60,6 +61,7 @@ typedef struct bh_thread_state {
     uint32_t locked;   /* counted without atomics, under the lock */
     uint32_t never;    /* nobody wakes it */
     uint32_t go;
+    uint32_t turn;     /* whose turn it is, counted on */
     uint32_t *late; /* memory that did not exist when the threads started */
     uint32_t turns[2]; /* see bh_thread_register_worker() */
     bh_thread_worker_t workers[BH_THREADS + 1U];
@@ -117,9 +119,30 @@ static inline uint32_t bh_thread_use_kernel(bh_thread_state_t *state, uint32_t i
     return 0;
 }
 
+/* One after the other, on different CPUs. A lost wake-up lets all of them wait forever. Some
+ * waits are so short that they end just as the wake-up comes. */
+static inline bool bh_thread_take_turns(bh_thread_state_t *state, uint32_t index) {
+    for (uint32_t turn = 0; turn < BH_THREAD_TURNS; ++turn) {
+        uint32_t now;
+        while ((now = __atomic_load_n(&state->turn, __ATOMIC_ACQUIRE)) % BH_THREADS != index) {
+            const long status = bh_thread_wait(state->process_cap, &state->turn, now,
+                                               turn % 4U == 0U ? 1U : BH_WAIT_FOREVER);
+            if (status != 0 && status != BH_ERR_TRY_AGAIN && status != BH_ERR_TIMEOUT) return false;
+        }
+        __atomic_store_n(&state->turn, now + 1U, __ATOMIC_RELEASE);
+        if (bh_thread_wake(state->process_cap, &state->turn, UINT32_MAX) != 0) return false;
+        /* A wake-up that comes late must not end this one */
+        uint32_t message = 0, length = 0;
+        if (turn % 16U == 0U && ipc_endpoint_receive(state->receive, &message, sizeof(message),
+                                                     &length, 1U, 0) == 0) return false;
+    }
+    return true;
+}
+
 static inline uint32_t bh_thread_work(bh_thread_state_t *state, uint32_t index) {
     const uint32_t step = bh_thread_use_kernel(state, index);
     if (step != 0U) return step;
+    if (!bh_thread_take_turns(state, index)) return 11;
 
     uint32_t message = 0;
     uint32_t length = 0;
@@ -328,7 +351,7 @@ static inline int32_t bh_thread_round(bh_thread_state_t *state, uint64_t online,
     const uint32_t me = state->process_cap;
     bh_private_memory_t late = {0};
     state->calls = state->waiting = state->received = state->written = 0U;
-    state->locked = state->go = 0U;
+    state->locked = state->go = state->turn = 0U;
     state->late = 0;
     for (uint32_t i = 0; i < BH_THREADS; ++i) {
         if (bh_thread_start_worker(state, i, bh_thread_worker, online, home) != 0) return 111;
@@ -338,7 +361,7 @@ static inline int32_t bh_thread_round(bh_thread_state_t *state, uint64_t online,
 
     if (!bh_thread_reaches(&state->waiting, BH_THREADS)) return 114;
     if (state->calls != BH_THREADS * BH_THREAD_CALLS || state->locked != state->calls ||
-        state->lock.state != 0U) return 115;
+        state->lock.state != 0U || state->turn != BH_THREADS * BH_THREAD_TURNS) return 115;
     uint32_t sum = 0;
     for (uint32_t i = 1; i <= BH_THREADS; ++i) {
         const uint32_t message = 1U << (4U * i);

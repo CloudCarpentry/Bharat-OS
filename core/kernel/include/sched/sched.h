@@ -597,12 +597,15 @@ struct bh_thread {
     uint64_t last_clock_ns; /* what it last read, so that its clock never goes back */
     uintptr_t thread_pointer; /* of the program; while the thread runs, the CPU has it */
 
-    /* What it waits for, see thread_wait_begin(). Only its home CPU uses this. */
+    /* What it waits for, see thread_wait_begin(). The lock of the bucket protects all but the
+     * last two, and those change only on the CPU that the thread is on. */
+    list_head_t wait_link;
+    uint64_t wait_key;
+    uint32_t wait_bits;
+    uint32_t wait_bucket; /* the same as long as it waits, except for thread_wait_move() */
     thread_wait_kind_t wait_kind;
     bool wait_asleep;     /* it may be woken; before that, it may sleep for another reason */
-    uint32_t wait_bits;
-    uint64_t wait_key;
-    uint64_t wait_order;  /* who waits longest is woken first */
+    uint32_t wait_number; /* of this wait, so that a late wake-up does not end another one */
 
     /* Of the program's personality. Zero when the thread is created. */
     uint64_t personality_data[3];
@@ -640,7 +643,6 @@ struct bh_process {
     uint32_t end_reason;     /* process_end_reason_t, valid once end_recorded is set */
     int32_t end_status;
     uint32_t end_recorded;   /* 1: a CPU writes the two above, 2: they are written */
-    uint64_t waits;          /* waits begun by its threads */
 
     // Ownership and lookup metadata
     uint32_t home_core_id;
@@ -691,17 +693,19 @@ bool process_is_here(const bh_process_t *process, uint64_t process_id);
  * threads of a program have one home, but each may run on another CPU. */
 bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor);
 
-/* Lets a thread wait for another one of the same program. Both are in the kernel on the home
- * CPU of the program, which does one thing at a time, so no lock is needed:
+/* Lets a thread wait for another one of the same program, on any CPU:
  *   thread_wait_begin(), look whether there is still a reason to wait, and then
  *   thread_wait_finish() or thread_wait_cancel().
  * Looking may take a while. Who wakes the thread meanwhile is not missed. */
 void thread_wait_begin(thread_wait_kind_t kind, uint64_t key, uint32_t bits);
-void thread_wait_cancel(void);
+/* True if somebody has woken the thread already, who counts on it */
+bool thread_wait_cancel(void);
+/* For a thread that has ended while it waited */
+void thread_wait_forget(bh_thread_t *thread);
 /* ticks: the longest time to wait, or THREAD_WAIT_FOREVER. K_OK or K_ERR_TIMEOUT. */
 kstatus_t thread_wait_finish(uint64_t ticks);
-/* Wakes up to max threads of the program that wait for this and share one of the bits, and
- * returns how many. */
+/* Wakes up to max threads of the program that wait for this and share one of the bits, the
+ * longest wait first, and returns how many. */
 uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
                      uint32_t bits, uint32_t max);
 /* Lets up to max threads that wait for the word at from wait for the one at to instead. */
@@ -766,7 +770,7 @@ void sched_note_irq_origin(bool from_kernel);
 void sched_idle_loop(void) __attribute__((noreturn));
 
 /*
- * A program may run on any CPU, but its CSpace, address space and waits belong to the
+ * A program may run on any CPU, but its CSpace and its address space belong to the
  * CPU that created it. A trap from the program therefore first takes the thread home,
  * and the return lets it go where its placement allows. Other threads are unaffected.
  */
@@ -808,6 +812,7 @@ void sched_reschedule(void);
 bh_thread_t* sched_current(void);
 int sched_enqueue(bh_thread_t* thread, uint32_t core_id);
 void sched_sleep(uint64_t millis);
+bh_thread_t *sched_find_thread_by_id(uint64_t tid);
 int sched_wake_tid(uint64_t tid);
 int sched_wake_tid_with_priority(uint64_t tid, uint32_t priority);
 
