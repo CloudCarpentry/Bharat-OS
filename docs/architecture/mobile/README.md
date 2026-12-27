@@ -16,6 +16,9 @@ tags:
 Bharat Mobile OS is built directly on the **Bharat Microkernel** (`MMU_FULL`, per-core scheduling, capability-mediated IPC, and userland system services `namesvc`, `process_manager`, `vm_manager`).
 
 - **Native Mobile Stack**: All telephony, SIM, cellular data, and mobile lifecycle policies live in userland services (`core/services/mobile/`) communicating over capability-checked fixed-width IPC (`interface/contracts/mobile/bharat_telephony_v1.h`). No new kernel syscalls are added for telephony.
+- **GUI & Display Guidelines (ADR-035 / ADR-034)**:
+  - Headless mobile targets (`*_mobile_headless.yaml`) use **Tier 0** (`BHARAT_BOOT_GUI=OFF`, zero display bloat).
+  - Graphical mobile targets (`*_mobile_gui.yaml`) use **Tier 2** (`BHARAT_ENABLE_FBUI=ON`, `BHARAT_UI_LVGL=ON`, `480x800` portrait display, `virtio-tablet-pci` followed by `virtio-multitouch-pci`), routing through `experience/shell/`, `display_broker`, and capability-mediated `inputmgr` (never mapping screen memory directly into apps or adding a second shell).
 - **Optional Android / Linux Personalities**: Android (`*_mobile_*_android.yaml`) and Linux (`*_mobile_*_linux.yaml`) remain strictly separate optional personalities. Native mobile targets (`*_mobile_headless.yaml`, `*_mobile_gui.yaml`) exclude `android_layer` and `linux_layer`.
 
 ## 2. Mobile Hardware Abstraction & Cellular Modem Architecture
