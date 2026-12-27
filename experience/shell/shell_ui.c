@@ -48,7 +48,12 @@ static lv_obj_t *pairs[MAX_PAIRS];
 static size_t pair_count;
 static lv_timer_t *live_timer;
 static lv_group_t *navigation_group;
+static bh_shell_mobile_hook_t g_mobile_hook;
 static bh_boot_event_snapshot_t boot_events; /* 4 KB, too much for a small stack */
+
+void bh_shell_set_mobile_hook(bh_shell_mobile_hook_t hook) {
+    g_mobile_hook = hook;
+}
 
 /* The parts of the current screen that change while it is shown; NULL if it does not have them */
 static struct {
@@ -655,6 +660,10 @@ static void show(bh_shell_screen_id_t target) {
     if (target == BH_SHELL_SCREEN_SPLASH) {
         create_splash();
         refresh_splash();
+    } else if (target == BH_SHELL_SCREEN_LAUNCHER && g_mobile_hook != NULL) {
+        read_boot_events();
+        g_mobile_hook(root, navigation_group);
+        lv_obj_update_layout(root);
     } else {
         read_boot_events();
         lv_obj_set_height(root, lv_display_get_vertical_resolution(NULL) - bh_shell_taskbar_height());

@@ -56,7 +56,25 @@ typedef struct bh_thermal_info_v1 {
     bh_thermal_zone_reading_v1_t zones[BH_THERMAL_MAX_ZONES];
 } bh_thermal_info_v1_t;
 
+typedef struct bh_thermal_summary_v1 {
+    uint8_t  overall_severity;    /* bh_thermal_severity_t */
+    uint8_t  zone_count;
+    uint8_t  data_source;         /* bh_pwr_data_source_t */
+    uint8_t  reserved;
+    uint32_t active_mitigations;  /* Bitmask of BH_THERM_ACT_* */
+    uint32_t max_freq_pct;        /* 0..100 */
+    uint32_t charger_cap_pct;     /* 0..100 */
+    uint64_t timestamp_ns;
+} bh_thermal_summary_v1_t;
+
+typedef struct bh_thermal_zone_req_v1 {
+    uint8_t zone_id;
+    uint8_t reserved[3];
+} bh_thermal_zone_req_v1_t;
+
 _Static_assert(sizeof(bh_thermal_zone_reading_v1_t) == 8U, "bh_thermal_zone_reading_v1_t wire size");
+_Static_assert(sizeof(bh_thermal_summary_v1_t) == 24U, "bh_thermal_summary_v1_t wire size");
+_Static_assert(sizeof(bh_thermal_zone_req_v1_t) == 4U, "bh_thermal_zone_req_v1_t wire size");
 _Static_assert(sizeof(bh_thermal_info_v1_t) == 88U, "bh_thermal_info_v1_t wire size");
 
 #endif /* BHARAT_THERMAL_V1_H */

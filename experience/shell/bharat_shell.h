@@ -151,6 +151,10 @@ int bh_shell_navigate_back(void);
 bh_shell_screen_id_t bh_shell_current_screen(void);
 
 struct _lv_group_t;
+struct _lv_obj_t;
 struct _lv_group_t *bh_shell_navigation_group(void);
+
+typedef void (*bh_shell_mobile_hook_t)(struct _lv_obj_t *root, struct _lv_group_t *nav_group);
+void bh_shell_set_mobile_hook(bh_shell_mobile_hook_t hook);
 
 #endif

@@ -15,12 +15,15 @@ build:
     BHARAT_INIT_CORE_BOOTSTRAP_ONLY: ON
     BHARAT_ARCH_FAMILY: X86_64
     BHARAT_DEVICE_PROFILE: MOBILE
+    BHARAT_DEFAULT_INIT_PROFILE: MOBILE
     BHARAT_PERSONALITY_PROFILE: NATIVE
     BHARAT_TARGET_BOARD: qemu-virt
     BHARAT_BOOT_GUI: ON
     BHARAT_ENABLE_FBUI: ON
     BHARAT_UI_LVGL: ON
     BHARAT_ENABLE_ADVANCED_VM: ON
+    BHARAT_ENABLE_DRIVER_VIRTIO_INPUT: ON
+    BHARAT_ENABLE_DRIVER_PCIE_HOST: ON
 kernel:
   canonical_artifacts:
     elf: kernel/kernel.elf
@@ -61,3 +64,26 @@ debug:
   backend: gdb_remote
   stop_on_entry: false
   gdb_port: 1234
+services:
+  namesvc:
+    state: required
+  process_manager:
+    state: required
+  vm_manager:
+    state: required
+  devmgr:
+    state: required
+  faultmgr:
+    state: required
+  boot_displayd:
+    state: required
+  display_broker:
+    state: required
+  input_service:
+    state: required
+  mobile_telephony:
+    state: required
+  device_power:
+    state: required
+  gui_showcase:
+    state: required

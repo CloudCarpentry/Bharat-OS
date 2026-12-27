@@ -12,6 +12,7 @@
 
 #define BH_TELEPHONY_ABI_VERSION 1U
 #define BH_TELEPHONY_SERVICE_NAME "mobile.telephony"
+#define BHARAT_SERVICE_TELEPHONY_V1 0x4D4F4201U
 
 #define BH_TEL_MAX_NUMBER_LEN 32U
 #define BH_TEL_MAX_SMS_LEN    160U
@@ -60,7 +61,9 @@ typedef enum bh_tel_opcode {
     BH_TEL_OP_CONNECT_DATA = 13,
     BH_TEL_OP_DISCONNECT_DATA = 14,
     BH_TEL_OP_GET_DATA_SESSION = 15,
-    BH_TEL_OP_RESTART_MODEM = 16
+    BH_TEL_OP_RESTART_MODEM = 16,
+    BH_TEL_OP_SEND_SMS_CHUNK = 17,
+    BH_TEL_OP_RECV_SMS_CHUNK = 18
 } bh_tel_opcode_t;
 
 typedef enum bh_modem_state {
@@ -197,6 +200,18 @@ typedef struct bh_sms_message {
     char     text[BH_TEL_MAX_SMS_LEN];
 } bh_sms_message_t;
 _Static_assert(sizeof(bh_sms_message_t) == 204U, "bh_sms_message_t wire size");
+
+typedef struct bh_sms_chunk {
+    uint32_t msg_id;
+    uint32_t state;
+    uint8_t  chunk_idx;
+    uint8_t  total_chunks;
+    uint8_t  chunk_len;
+    uint8_t  is_simulated;
+    char     peer_number[BH_TEL_MAX_NUMBER_LEN];
+    char     text_chunk[20];
+} bh_sms_chunk_t;
+_Static_assert(sizeof(bh_sms_chunk_t) == 64U, "bh_sms_chunk_t wire size");
 
 typedef struct bh_data_session {
     uint32_t session_id;

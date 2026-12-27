@@ -38,6 +38,24 @@ target_compile_definitions(gui_showcase PRIVATE
     "LV_CONF_PATH=\"${CMAKE_SOURCE_DIR}/core/stacks/ui/adapters/lvgl/config/lv_conf_bharat.h\""
 )
 
+if("${BHARAT_DEVICE_PROFILE}" STREQUAL "MOBILE")
+    target_sources(gui_showcase PRIVATE
+        ${CMAKE_SOURCE_DIR}/experience/mobile/ui/mobile_ui.c
+    )
+    target_include_directories(gui_showcase PRIVATE
+        ${CMAKE_SOURCE_DIR}/experience/mobile/ui
+        ${CMAKE_SOURCE_DIR}/interface/sdk/mobile
+        ${CMAKE_SOURCE_DIR}/interface/sdk/power
+        ${CMAKE_SOURCE_DIR}/interface/contracts/mobile
+        ${CMAKE_SOURCE_DIR}/interface/contracts/power
+    )
+    target_link_libraries(gui_showcase PRIVATE
+        bharat_sdk_mobile
+        bharat_sdk_power
+    )
+    target_compile_definitions(gui_showcase PRIVATE BHARAT_MOBILE_UI_ENABLED=1)
+endif()
+
 # Macro for BharatOS binaries (mocked for cmake targets if required)
 if(COMMAND bharat_configure_userspace_binary)
     bharat_configure_userspace_binary(gui_showcase)

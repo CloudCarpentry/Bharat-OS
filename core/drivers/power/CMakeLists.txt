@@ -15,6 +15,15 @@ if(BHARAT_POWER_MANAGEMENT)
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/interface/contracts/power
     )
+    if(COMMAND bharat_configure_userspace_library)
+        target_link_libraries(bharat_drivers_power PRIVATE
+            bharat_user_buildopts
+            bharat_libcmin
+            bharatc
+            bharat_freestanding
+        )
+        bharat_configure_userspace_library(bharat_drivers_power)
+    endif()
     if(BHARAT_POWER_BACKEND_SIMULATED)
         target_compile_definitions(bharat_drivers_power PUBLIC BHARAT_CONFIG_POWER_SIMULATED=1)
     endif()

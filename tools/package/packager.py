@@ -77,6 +77,10 @@ def _candidate_root_binary_paths(build_dir: Path, binary_name: str) -> list[Path
         ] + paths
     elif binary_name == "display_broker":
         paths = [build_dir / "core" / "services" / "system" / binary_name / binary_name] + paths
+    elif binary_name == "mobile_telephony":
+        paths = [build_dir / "core" / "services" / "mobile" / binary_name] + paths
+    elif binary_name == "device_power":
+        paths = [build_dir / "core" / "services" / "device_power" / binary_name] + paths
     elif binary_name == "input_service":
         paths = [build_dir / "core" / "services" / "device" / "inputmgr" / binary_name] + paths
     elif binary_name == "actuator_manager":
@@ -220,6 +224,7 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
                 except RuntimeError as e:
                     if svc_data["state"] == "required" and service_name in (
                             "namesvc", "process_manager", "rt_task", "rt_libc", "display_broker", "input_service",
+                            "mobile_telephony", "device_power",
                             "gui_showcase", *WINDOW_PROGRAMS, *MACHINE_PROGRAMS, "linux_hello"):
                          raise RuntimeError(f"Required bootstrap executable '{service_name}' is missing: {e}")
                     print(f"[Package] Warning: Bootstrap executable {service_name} not found, skipping: {e}")
