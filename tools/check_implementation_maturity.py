@@ -3,40 +3,95 @@
 
 import argparse
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import sys
 
 MATURITIES = {"REAL", "PARTIAL", "TEST_ONLY", "STUB", "UNSUPPORTED"}
 PRODUCTION_PROFILES = {"RELEASE", "HARDENED"}
 PRODUCTION_FORBIDDEN = {"TEST_ONLY", "STUB"}
+ENTRY_FIELDS = {"id", "maturity", "sources", "evidence"}
+ROOT_FIELDS = {"schema_version", "implementations"}
+
+
+def _validate_manifest(data: object) -> dict:
+    if not isinstance(data, dict):
+        raise ValueError("manifest root must be a JSON object")
+    missing_root = ROOT_FIELDS - set(data)
+    if missing_root:
+        raise ValueError(f"manifest missing required fields: {', '.join(sorted(missing_root))}")
+    unknown_root = set(data) - ROOT_FIELDS
+    if unknown_root:
+        raise ValueError(f"manifest contains unknown fields: {', '.join(sorted(unknown_root))}")
+    version = data["schema_version"]
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
+        raise ValueError("schema_version must be integer 1")
+    implementations = data["implementations"]
+    if not isinstance(implementations, list):
+        raise ValueError("implementations must be an array")
+    # The authoritative schema (interface/contracts/implementation_maturity.schema.json)
+    # requires minItems: 1, so an empty inventory is not valid evidence.
+    if not implementations:
+        raise ValueError("implementations must be a non-empty array")
+    seen = set()
+    for index, entry in enumerate(implementations):
+        if not isinstance(entry, dict):
+            raise ValueError(f"implementations[{index}] must be an object")
+        missing = ENTRY_FIELDS - set(entry)
+        if missing:
+            raise ValueError(f"implementations[{index}] missing: {', '.join(sorted(missing))}")
+        unknown = set(entry) - ENTRY_FIELDS
+        if unknown:
+            raise ValueError(
+                f"implementations[{index}] contains unknown fields: {', '.join(sorted(unknown))}")
+        identifier = entry["id"]
+        if not isinstance(identifier, str) or not identifier.strip():
+            raise ValueError(f"implementations[{index}]: id must be a non-empty string")
+        if identifier in seen:
+            raise ValueError(f"duplicate implementation id: {identifier}")
+        seen.add(identifier)
+        maturity = entry["maturity"]
+        if not isinstance(maturity, str) or maturity not in MATURITIES:
+            raise ValueError(f"{identifier}: invalid maturity {maturity!r}")
+        sources = entry["sources"]
+        if not isinstance(sources, list) or not sources:
+            raise ValueError(f"{identifier}: sources must be a non-empty array")
+        for source_index, source in enumerate(sources):
+            if not isinstance(source, str) or not source.strip():
+                raise ValueError(
+                    f"{identifier}: sources[{source_index}] must be a non-empty string")
+        evidence = entry["evidence"]
+        if not isinstance(evidence, str) or not evidence.strip():
+            raise ValueError(f"{identifier}: evidence must be non-empty")
+    return data
 
 
 def load_manifest(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
         raise ValueError(f"cannot load manifest: {exc}") from exc
-    if data.get("schema_version") != 1 or not isinstance(data.get("implementations"), list):
-        raise ValueError("schema_version must be 1 and implementations must be an array")
-    seen = set()
-    for index, entry in enumerate(data["implementations"]):
-        if not isinstance(entry, dict):
-            raise ValueError(f"implementations[{index}] must be an object")
-        missing = {"id", "maturity", "sources", "evidence"} - set(entry)
-        if missing:
-            raise ValueError(f"implementations[{index}] missing: {', '.join(sorted(missing))}")
-        if set(entry) - {"id", "maturity", "sources", "evidence"}:
-            raise ValueError(f"implementations[{index}] contains unknown fields")
-        if entry["id"] in seen:
-            raise ValueError(f"duplicate implementation id: {entry['id']}")
-        seen.add(entry["id"])
-        if entry["maturity"] not in MATURITIES:
-            raise ValueError(f"{entry['id']}: invalid maturity {entry['maturity']!r}")
-        if not isinstance(entry["sources"], list) or not entry["sources"]:
-            raise ValueError(f"{entry['id']}: sources must be a non-empty array")
-        if not isinstance(entry["evidence"], str) or not entry["evidence"].strip():
-            raise ValueError(f"{entry['id']}: evidence must be non-empty")
-    return data
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError(f"cannot load manifest: {exc}") from exc
+    return _validate_manifest(data)
+
+
+def _source_error(entry_id: str, source: str, repo_root: Path) -> str | None:
+    relative = Path(source)
+    if relative.is_absolute() or PureWindowsPath(source).is_absolute():
+        return f"{entry_id}: declared source must not be an absolute path: {source}"
+    try:
+        resolved = (repo_root / relative).resolve()
+    except (OSError, RuntimeError) as exc:
+        return f"{entry_id}: cannot resolve declared source {source}: {exc}"
+    try:
+        resolved.relative_to(repo_root)
+    except ValueError:
+        return f"{entry_id}: declared source escapes repository root: {source}"
+    if not resolved.exists():
+        return f"{entry_id}: declared source does not exist: {source}"
+    return None
 
 
 def check_manifest(data: dict, profile: str, allowed: set[str], repo_root: Path) -> list[str]:
@@ -44,11 +99,20 @@ def check_manifest(data: dict, profile: str, allowed: set[str], repo_root: Path)
     profile = profile.upper()
     if profile not in PRODUCTION_PROFILES | {"DEVELOPMENT", "DEBUG"}:
         return [f"unknown build profile {profile!r}"]
+    try:
+        _validate_manifest(data)
+    except ValueError as exc:
+        return [str(exc)]
+    try:
+        root = Path(repo_root).resolve()
+    except (OSError, RuntimeError) as exc:
+        return [f"cannot resolve repository root: {exc}"]
     for entry in data["implementations"]:
         maturity = entry["maturity"]
         for source in entry["sources"]:
-            if not (repo_root / source).exists():
-                errors.append(f"{entry['id']}: declared source does not exist: {source}")
+            error = _source_error(entry["id"], source, root)
+            if error:
+                errors.append(error)
         if profile in PRODUCTION_PROFILES and maturity in PRODUCTION_FORBIDDEN:
             errors.append(f"{entry['id']}: {maturity} is forbidden for {profile}")
         elif profile not in PRODUCTION_PROFILES and maturity in PRODUCTION_FORBIDDEN and maturity not in allowed:
