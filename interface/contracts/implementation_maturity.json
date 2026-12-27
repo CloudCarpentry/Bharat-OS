@@ -40,8 +40,8 @@
     {
       "id": "personality.windows_compat",
       "maturity": "PARTIAL",
-      "sources": ["core/personalities/compat/windows"],
-      "evidence": "The personality is a compatibility placeholder without a production implementation."
+      "sources": ["core/personalities/abi/windows", "core/personalities/compat/windows"],
+      "evidence": "NT ABI/NTSTATUS layer, capability-backed HANDLE table with retained post-exit lifetimes, NtCreateThreadEx/NtTerminateThread/NtTerminateProcess, TEB/PEB initialization, NT events, NtWaitForSingleObject, and WaitOnAddress alert primitives pass host tests (host_test_windows_personality). PE32/PE32+ image loading (prepare_start fails closed with K_ERR_UNSUPPORTED) and userspace Win32 runtime remain unimplemented."
     },
     {
       "id": "smp.secondary_boot.arm64",

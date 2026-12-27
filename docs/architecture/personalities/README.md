@@ -23,11 +23,13 @@ This folder is the canonical architecture location for personality design and pl
 - `zero-translation-roadmap.md`: implementation roadmap for near-zero translation overhead using modern native primitives.
 - `multi-arch-personality-roadmap.md`: cross-ISA execution roadmap for Linux and Android personalities on x86_64, arm64, and riscv64.
 - `production-grade-personality-plan.md`: executable implementation backlog for production-grade Linux + Android personalities with no-translation-tax gates.
+- `../kernel/buec-unified-execution-core.md`: Bharat-OS Unified Execution Core (BUEC) architecture for unified native, Linux, Android, and Windows execution.
 
 ## Personality-specific docs
 
 - `linux/` and `linux-*.md`. What works today: [Running Linux Programs](linux/running-linux-programs.md)
 - `android/` and `android-*.md`
+- `windows-compat-personality.md`: Windows/NT personality architecture (`BH-PT-014`), capability-backed handles, retained lifetimes, and NT syscall matrix.
 - `native-personality.md`
 
 ## Consolidation policy
