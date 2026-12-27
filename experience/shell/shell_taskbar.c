@@ -203,10 +203,17 @@ static void bar_key_event(lv_event_t *event) {
 static void window_event(lv_event_t *event) {
     const size_t number = (size_t)(uintptr_t)lv_event_get_user_data(event);
     if (number >= window_count) return;
-    const bh_shell_window_t window = windows[number];
+    const uint64_t handle = windows[number].handle;
     close_menu();
-    desktop.control(window.handle, window.focused ? BH_SHELL_WINDOW_MINIMIZE : BH_SHELL_WINDOW_ACTIVATE,
-                    desktop.context);
+    /* The answer to the last click may not have come yet, so ask what the window is now */
+    bh_shell_window_t now[BH_SHELL_MAX_WINDOWS];
+    const size_t count = desktop.windows(now, desktop.context);
+    for (size_t i = 0; i < count; ++i) {
+        if (now[i].handle != handle) continue;
+        desktop.control(handle, now[i].focused ? BH_SHELL_WINDOW_MINIMIZE : BH_SHELL_WINDOW_ACTIVATE,
+                        desktop.context);
+        return;
+    }
 }
 
 static lv_obj_t *add_window_button(const char *text, lv_event_cb_t clicked, size_t number) {
@@ -221,21 +228,29 @@ static lv_obj_t *add_window_button(const char *text, lv_event_cb_t clicked, size
     return button;
 }
 
-static void fill_window_list(void) {
-    static const char *const states[] = {[START_ASK] = "Starting %s", [START_WAIT] = "Starting %s",
-                                         [START_FAILED] = "%s did not start"};
+static void show_window_states(void) {
     const bh_ui_theme_t *theme = bh_theme_get_active();
-    char text[48];
-
-    lv_obj_clean(window_list);
     for (size_t i = 0; i < window_count; ++i) {
-        lv_obj_t *button = add_window_button(windows[i].title, window_event, i);
+        lv_obj_t *button = lv_obj_get_child(window_list, (int32_t)i);
         bh_ui_set_selected(button, windows[i].focused);
         if (windows[i].minimized) {
             lv_obj_set_style_text_color(button, lv_color_hex(theme->text_dim_color_rgb), 0);
             lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
+        } else {
+            (void)lv_obj_remove_local_style_prop(button, LV_STYLE_TEXT_COLOR, 0);
+            (void)lv_obj_remove_local_style_prop(button, LV_STYLE_BG_OPA, 0);
         }
     }
+}
+
+static void fill_window_list(void) {
+    static const char *const states[] = {[START_ASK] = "Starting %s", [START_WAIT] = "Starting %s",
+                                         [START_FAILED] = "%s did not start"};
+    char text[48];
+
+    lv_obj_clean(window_list);
+    for (size_t i = 0; i < window_count; ++i) (void)add_window_button(windows[i].title, window_event, i);
+    show_window_states();
     for (size_t i = 0; i < PROGRAMS; ++i) {
         if (starts[i].state == START_NONE) continue;
         (void)lv_snprintf(text, sizeof(text), states[starts[i].state], programs[i].title);
@@ -245,13 +260,28 @@ static void fill_window_list(void) {
 
 void bh_shell_windows_changed(void) {
     if (bar == NULL) return;
-    window_count = desktop.windows(windows, desktop.context);
+    bh_shell_window_t now[BH_SHELL_MAX_WINDOWS];
+    const size_t count = desktop.windows(now, desktop.context);
+    bool same_buttons = count == window_count;
+    for (size_t i = 0; i < count; ++i) {
+        same_buttons = same_buttons && now[i].handle == windows[i].handle &&
+                       lv_strcmp(now[i].title, windows[i].title) == 0;
+        windows[i] = now[i];
+    }
+    window_count = count;
     for (size_t i = 0; i < PROGRAMS; ++i) {
         const bh_shell_window_t *window = find_window(programs[i].title);
-        if (window != NULL && !window->closing) starts[i].state = START_NONE;
+        if (window == NULL || window->closing || starts[i].state == START_NONE) continue;
+        starts[i].state = START_NONE;
+        same_buttons = false;
     }
     if (menu != NULL && focused_window() != BH_SHELL_DESKTOP_WINDOW) close_menu(); /* a click there */
-    fill_window_list();
+    /* A new button would not know that it is pressed, and the click would be lost */
+    if (same_buttons) {
+        show_window_states();
+    } else {
+        fill_window_list();
+    }
 }
 
 /* init takes one request at a time, and none before it has finished the boot */

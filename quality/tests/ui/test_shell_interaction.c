@@ -288,6 +288,39 @@ static void test_taskbar(void) {
     assert(!on_screen("Notes"));
 }
 
+/* Clicks on the button of a window that come faster than the news about it */
+static void test_quick_clicks(void) {
+    lv_area_t area;
+    open_device("qemu", BH_SIM_NORMAL);
+    assert(bh_sim_show("home"));
+    tap_label("Programs");
+    tap_label("Notes");
+    bh_sim_run(BH_SIM_START_MS + 300U);
+    lv_obj_get_coords(button_of("Notes"), &area);
+    const int32_t x = (area.x1 + area.x2) / 2, y = (area.y1 + area.y2) / 2;
+
+    /* The news about the first click comes while the button is down for the second one */
+    bh_sim_front.news_is_late = true;
+    bh_sim_tap(x, y);
+    assert(window_of("Notes").minimized);
+    bh_sim_pointer(x, y, true);
+    bh_sim_run(50);
+    bh_shell_windows_changed();
+    assert(!lv_obj_has_state(button_of("Notes"), LV_STATE_CHECKED));
+    bh_sim_run(50);
+    bh_sim_pointer(x, y, false);
+    bh_sim_run(100);
+    assert(window_of("Notes").focused && !window_of("Notes").minimized);
+    bh_shell_windows_changed();
+    assert(lv_obj_has_state(button_of("Notes"), LV_STATE_CHECKED));
+
+    /* It comes after the second click */
+    bh_sim_tap(x, y);
+    bh_sim_tap(x, y);
+    assert(window_of("Notes").focused && !window_of("Notes").minimized);
+    bh_sim_front.news_is_late = false;
+}
+
 /* The tile starts a program where there are windows, and is off elsewhere */
 static void test_terminal_tile(void) {
     open_device("qemu", BH_SIM_NORMAL);
@@ -383,6 +416,7 @@ int main(void) {
     test_keys("automotive");
     test_keys("wearable");
     test_taskbar();
+    test_quick_clicks();
     test_terminal_tile();
     test_menu_keys();
     test_start_problems();
