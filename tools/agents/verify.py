@@ -13,7 +13,6 @@ Supports:
 
 import argparse
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +21,8 @@ from typing import List, Dict, Tuple
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+from tools.run.emulator import candidates, find_emulator
 
 PROFILE_TARGETS = {
     "desktop": [
@@ -157,10 +158,7 @@ def check_display_modified(changed_files: List[str]) -> bool:
 def emulator_has_machine(emulator: str, yaml_path: Path) -> bool:
     """Older QEMU releases do not have every board, such as mps3-an536 before 9.0."""
     machine = re.search(r"^  machine: *[\"']?([^\s,\"']+)", yaml_path.read_text(encoding="utf-8"), re.MULTILINE)
-    if not machine:
-        return True
-    listing = subprocess.run([emulator, "-machine", "help"], capture_output=True, text=True).stdout
-    return any(line.split(" ")[0] == machine.group(1) for line in listing.splitlines())
+    return find_emulator(emulator, machine.group(1) if machine else None) is not None
 
 
 def execute_target_smoke(name: str, yaml_rel: str, emulator: str, build_only: bool) -> Tuple[str, str, int]:
@@ -168,10 +166,10 @@ def execute_target_smoke(name: str, yaml_rel: str, emulator: str, build_only: bo
     if not yaml_path.exists():
         return "BLOCKED", f"Target YAML not found: {yaml_rel}", -1
 
-    if not build_only and not shutil.which(emulator):
+    if not build_only and not candidates(emulator):
         return "BLOCKED", f"Emulator {emulator} not installed on host PATH", -1
     if not build_only and not emulator_has_machine(emulator, yaml_path):
-        return "BLOCKED", f"{emulator} is too old for the board of {yaml_rel}", -1
+        return "BLOCKED", f"{emulator} is too old for the board: run tools/environment/setup.sh", -1
 
     action = "build" if build_only else "all"
     cmd = [sys.executable, "tools/build.py", action, "--target-yaml", str(yaml_path)]
@@ -276,7 +274,8 @@ def main():
     if args.smp_smoke or args.all:
         for name, yaml_rel, emulator in SMP_TARGETS:
             status, out, code = execute_target_smoke(name, yaml_rel, emulator, args.build_only)
-            results.append({"Gate": f"SMP: {name}", "Status": status, "Detail": yaml_rel})
+            results.append({"Gate": f"SMP: {name}", "Status": status,
+                            "Detail": out if status == "BLOCKED" else yaml_rel})
             if status != "PASS":
                 print(out)
     elif check_cross_core_modified(args.changed_files):
@@ -288,7 +287,8 @@ def main():
         print("\n--- Running Multi-Architecture GUI Smoke Gate ---")
         for name, yaml_rel, emulator in GUI_TARGETS:
             status, out, code = execute_target_smoke(name, yaml_rel, emulator, args.build_only)
-            results.append({"Gate": f"GUI: {name}", "Status": status, "Detail": yaml_rel})
+            results.append({"Gate": f"GUI: {name}", "Status": status,
+                            "Detail": out if status == "BLOCKED" else yaml_rel})
             if status != "PASS":
                 print(out)
 
@@ -299,7 +299,8 @@ def main():
             print(f"\n--- Running Device Profile Qualification Gate: {prof.upper()} ---")
             for name, yaml_rel, emulator in PROFILE_TARGETS[prof]:
                 status, out, code = execute_target_smoke(name, yaml_rel, emulator, args.build_only)
-                results.append({"Gate": f"Profile [{prof}]: {name}", "Status": status, "Detail": yaml_rel})
+                results.append({"Gate": f"Profile [{prof}]: {name}", "Status": status,
+                            "Detail": out if status == "BLOCKED" else yaml_rel})
                 if status != "PASS":
                     print(out)
 

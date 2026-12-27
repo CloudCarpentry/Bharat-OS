@@ -23,6 +23,8 @@ see_also:
 | Native Windows (winget) | `.\tools\environment\setup.ps1` |
 | Cloud agent (Codex, Claude Code, Jules) | `tools/environment/setup.sh` as the environment's setup script |
 
+The ARM32 MPU targets need QEMU 9.0 or later. Where the distribution has an older one, such as Ubuntu 24.04 or Debian 12, `setup.sh` also runs `tools/environment/build_qemu_arm.sh`. It builds QEMU 10 for ARM32 only, once, in a few minutes, and installs it into `~/.local/opt/bharat-qemu` (or `$BHARAT_QEMU_DIR`). The tools find it there without a change to `PATH`, and the QEMU of the distribution stays as it is.
+
 Useful options: `--dry-run` prints the install commands, `--profile NAME` installs one profile, and `--with-renode` adds Renode. On Windows the equivalents are `-DryRun` and `-Profiles build,qemu`; Renode is installed separately.
 
 ## Check
