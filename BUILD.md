@@ -48,6 +48,40 @@ nirmaan.bat doctor
 .\nirmaan.ps1 doctor
 ```
 
+### Full Bootable Desktop GUI in QEMU (x86_64, ARM64, RISC-V 64)
+
+Three dedicated 4-CPU SMP desktop GUI target profiles boot the full windowed Bharat-OS desktop (`display_broker`, `input_service`, `gui_showcase` shell/taskbar, and the native `terminal`, `monitor`, `notes`, `uptime`, and `pictures` applications) in QEMU:
+
+| Shortcut | Architecture | Target YAML | Display / Input |
+|---|---|---|---|
+| `desktop-x86_64-full-gui` | `x86_64` | `delivery/targets/qemu/x86_64_desktop_full_gui.yaml` | Standard VGA / VirtIO-GPU (`1024x768`), VirtIO keyboard + tablet + multitouch |
+| `desktop-arm64-full-gui` | `arm64` | `delivery/targets/qemu/arm64_desktop_full_gui.yaml` | `bochs-display` (`1024x768`), VirtIO keyboard + tablet + multitouch |
+| `desktop-riscv64-full-gui` | `riscv64` | `delivery/targets/qemu/riscv64_desktop_full_gui.yaml` | `bochs-display` (`1024x768`), VirtIO keyboard + tablet + multitouch |
+
+Build and launch an interactive QEMU GUI window locally:
+
+```powershell
+# Windows PowerShell
+.\nirmaan.ps1 build desktop-x86_64-full-gui --interactive --gui
+.\nirmaan.ps1 build desktop-arm64-full-gui --interactive --gui
+.\nirmaan.ps1 build desktop-riscv64-full-gui --interactive --gui
+```
+
+```bash
+# Linux / WSL / macOS
+./nirmaan build desktop-x86_64-full-gui --interactive --gui
+./nirmaan build desktop-arm64-full-gui --interactive --gui
+./nirmaan build desktop-riscv64-full-gui --interactive --gui
+```
+
+Run automated headless real-pixel and input verification for all three architectures:
+
+```bash
+python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/x86_64_desktop_full_gui.yaml
+python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/arm64_desktop_full_gui.yaml
+python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/riscv64_desktop_full_gui.yaml
+```
+
 ## Comprehensive Verification & Test Suite
 
 Run these 4 verification steps to ensure environment readiness, headless targets, layer contracts, and host unit tests all pass:

@@ -10,6 +10,12 @@ def map_target(target):
         return "delivery/targets/qemu/arm64_desktop_headless.yaml"
     if target == "desktop-riscv64":
         return "delivery/targets/qemu/riscv64_desktop_headless.yaml"
+    if target == "desktop-x86_64-full-gui":
+        return "delivery/targets/qemu/x86_64_desktop_full_gui.yaml"
+    if target == "desktop-arm64-full-gui":
+        return "delivery/targets/qemu/arm64_desktop_full_gui.yaml"
+    if target == "desktop-riscv64-full-gui":
+        return "delivery/targets/qemu/riscv64_desktop_full_gui.yaml"
     if target == "desktop-x86_64-windows":
         return "delivery/targets/qemu/x86_64_desktop_gui_windows.yaml"
     if target == "desktop-arm64-windows":
