@@ -154,6 +154,16 @@
         "core/lib/supervision"
       ],
       "evidence": "QEMU only. A PCI watchdog device restarts a kernel that hangs with interrupts off, and the next start reports the reason (arm64_rtos_mmu_lite_watchdog_headless, riscv32_rtos_mpu_watchdog_headless). The virtual watchdog is a kernel timer for simulation and cannot do that (x86_64_rtos_mmu_lite_watchdog_headless). Supervision of programs works in the static runtime only."
+    },
+    {
+      "id": "services.sensor_to_actuator",
+      "maturity": "PARTIAL",
+      "sources": [
+        "core/services/sensor_hub",
+        "core/services/device/actuator_mgr",
+        "experience/apps/machine_controller"
+      ],
+      "evidence": "QEMU only, with a simulated conveyor belt on ARM64 MMU-Lite. The drive goes off when the sensor stops or lies and when the sensor hub, the controller or the actuator manager ends, and stays off until it is released (arm64_rtos_mmu_lite_conveyor_headless, arm64_industrial_conveyor_headless). No real sensor or drive, no MPU, no guaranteed CPU time."
     }
   ]
 }

@@ -2224,3 +2224,23 @@ target_include_directories(test_actuator_mgr_universal PRIVATE
 target_compile_options(test_actuator_mgr_universal PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_actuator_mgr_universal COMMAND test_actuator_mgr_universal)
 set_tests_properties(host_test_actuator_mgr_universal PROPERTIES LABELS "actuator;service")
+
+add_executable(test_conveyor
+    services/test_conveyor.c
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub/hub_core.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/policy.c
+    ${CMAKE_SOURCE_DIR}/experience/apps/machine_controller/belt_control.c
+    ${CMAKE_SOURCE_DIR}/experience/apps/conveyor_simulator/conveyor_model.c
+)
+target_include_directories(test_conveyor PRIVATE
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/core/services/sensor_hub
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr
+    ${CMAKE_SOURCE_DIR}/experience/apps/machine_controller
+    ${CMAKE_SOURCE_DIR}/experience/apps/conveyor_simulator
+)
+target_compile_options(test_conveyor PRIVATE -UNDEBUG -Wall -Wextra)
+target_link_libraries(test_conveyor PRIVATE m)
+add_test(NAME host_test_conveyor COMMAND test_conveyor)
+set_tests_properties(host_test_conveyor PROPERTIES LABELS "sensor;actuator;service")

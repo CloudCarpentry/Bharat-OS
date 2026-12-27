@@ -16,7 +16,8 @@ typedef enum bh_sensor_type {
     BH_SENSOR_GPS = 2,
     BH_SENSOR_TEMPERATURE = 3,
     BH_SENSOR_BATTERY = 4,
-    BH_SENSOR_DISTANCE = 5
+    BH_SENSOR_DISTANCE = 5,
+    BH_SENSOR_SPEED = 6 /* m/s */
 } bh_sensor_type_t;
 
 enum {

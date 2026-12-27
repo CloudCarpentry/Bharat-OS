@@ -1,6 +1,5 @@
 #include "actuator_policy.h"
 
-#include <math.h>
 #include <string.h>
 
 static bool has_right(const bh_act_caller_t *caller, uint32_t right) {
@@ -19,9 +18,9 @@ static bh_act_slot_t *find_slot(bh_act_policy_mgr_t *mgr, uint32_t actuator_id) 
 
 static bool cfg_valid(const bh_act_policy_cfg_t *cfg) {
     if (!cfg) return false;
-    if (!isfinite(cfg->min_output) || !isfinite(cfg->max_output) ||
-        !isfinite(cfg->safe_output) || !isfinite(cfg->max_rate_per_sec) ||
-        !isfinite(cfg->feedback_tolerance)) {
+    if (!__builtin_isfinite(cfg->min_output) || !__builtin_isfinite(cfg->max_output) ||
+        !__builtin_isfinite(cfg->safe_output) || !__builtin_isfinite(cfg->max_rate_per_sec) ||
+        !__builtin_isfinite(cfg->feedback_tolerance)) {
         return false;
     }
     if (cfg->min_output > cfg->max_output) return false;
@@ -36,14 +35,24 @@ static void record_fault(bh_act_slot_t *slot, bh_act_fault_t fault) {
 }
 
 static void force_safe(bh_act_policy_mgr_t *mgr, bh_act_slot_t *slot, bh_act_fault_t reason) {
-    slot->last_output = slot->cfg.safe_output;
-    slot->in_safe_state = true;
     if (reason != BH_ACT_FAULT_NONE) {
         record_fault(slot, reason);
+        slot->fault_latched = true;
     }
-    if (mgr->apply_fn) {
-        (void)mgr->apply_fn(slot->actuator_id, slot->cfg.safe_output, true, mgr->apply_ctx);
+    if (mgr->apply_fn &&
+        mgr->apply_fn(slot->actuator_id, slot->cfg.safe_output, true, mgr->apply_ctx) != 0) {
+        /* The old output is still there, so do not claim that this one is safe */
+        if (!slot->safe_pending && reason != BH_ACT_FAULT_HW_ERROR) {
+            record_fault(slot, BH_ACT_FAULT_HW_ERROR);
+        }
+        slot->safe_pending = true;
+        slot->fault_latched = true;
+        slot->in_safe_state = false;
+        return;
     }
+    slot->last_output = slot->cfg.safe_output;
+    slot->safe_pending = false;
+    slot->in_safe_state = true;
 }
 
 void bh_act_policy_init(bh_act_policy_mgr_t *mgr, bh_act_apply_fn_t apply_fn, void *ctx) {
@@ -107,6 +116,8 @@ bh_act_status_t bh_act_policy_acquire(bh_act_policy_mgr_t *mgr,
     }
     s->owner_id = caller->caller_id;
     s->last_heartbeat_ns = now_ns;
+    s->last_cmd_ns = now_ns;
+    s->has_last_cmd = true;
     return BH_ACT_OK;
 }
 
@@ -142,6 +153,27 @@ bh_act_status_t bh_act_policy_heartbeat(bh_act_policy_mgr_t *mgr,
     return BH_ACT_OK;
 }
 
+/* How much the output may change now */
+static float largest_change(const bh_act_slot_t *s, uint64_t now_ns) {
+    if (!s->has_last_cmd || now_ns < s->last_cmd_ns) return 0.0f;
+    uint64_t dt_ns = now_ns - s->last_cmd_ns;
+    if (s->cfg.max_rate_interval_ns > 0u && dt_ns > s->cfg.max_rate_interval_ns) {
+        dt_ns = s->cfg.max_rate_interval_ns;
+    }
+    return s->cfg.max_rate_per_sec * ((float)dt_ns / 1000000000.0f);
+}
+
+float bh_act_policy_ramp(const bh_act_policy_mgr_t *mgr, uint32_t actuator_id, float wanted,
+                         uint64_t now_ns) {
+    const bh_act_slot_t *s = bh_act_policy_get(mgr, actuator_id);
+    if (!s || s->cfg.max_rate_per_sec <= 0.0f || !__builtin_isfinite(wanted) ||
+        wanted < s->cfg.min_output || wanted > s->cfg.max_output) return wanted;
+    const float change = largest_change(s, now_ns);
+    if (wanted > s->last_output + change) return s->last_output + change;
+    if (wanted < s->last_output - change) return s->last_output - change;
+    return wanted;
+}
+
 bh_act_status_t bh_act_policy_command(bh_act_policy_mgr_t *mgr,
                                       const bh_act_caller_t *caller,
                                       uint32_t actuator_id,
@@ -157,6 +189,10 @@ bh_act_status_t bh_act_policy_command(bh_act_policy_mgr_t *mgr,
         return BH_ACT_ERR_DENIED;
     }
 
+    if (s->fault_latched) {
+        return BH_ACT_ERR_FAULT;
+    }
+
     /* Command expiration (monotonic nanoseconds) */
     if (expires_at_ns > 0u && now_ns >= expires_at_ns) {
         record_fault(s, BH_ACT_FAULT_EXPIRED);
@@ -164,18 +200,19 @@ bh_act_status_t bh_act_policy_command(bh_act_policy_mgr_t *mgr,
     }
 
     /* Value & range validation */
-    if (!isfinite(output) || output < s->cfg.min_output || output > s->cfg.max_output) {
+    if (!__builtin_isfinite(output) || output < s->cfg.min_output || output > s->cfg.max_output) {
         record_fault(s, BH_ACT_FAULT_RANGE);
         return BH_ACT_ERR_RANGE;
     }
 
-    /* Output slew-rate limit */
-    if (s->cfg.max_rate_per_sec > 0.0f && s->has_last_cmd && now_ns >= s->last_cmd_ns) {
-        const uint64_t dt_ns = now_ns - s->last_cmd_ns;
-        const float dt_s = (float)dt_ns / 1000000000.0f;
-        const float delta = fabsf(output - s->last_output);
-        const float max_delta = s->cfg.max_rate_per_sec * dt_s;
-        if (delta > max_delta + 1e-5f) {
+    /* Output slew-rate limit. Without a command before, no time has passed since the safe
+     * output, and the time counts from here. */
+    if (!s->has_last_cmd) {
+        s->last_cmd_ns = now_ns;
+        s->has_last_cmd = true;
+    }
+    if (s->cfg.max_rate_per_sec > 0.0f) {
+        if (__builtin_fabsf(output - s->last_output) > largest_change(s, now_ns) + 1e-5f) {
             record_fault(s, BH_ACT_FAULT_RATE_LIMIT);
             return BH_ACT_ERR_RATE_LIMIT;
         }
@@ -204,7 +241,7 @@ bh_act_status_t bh_act_policy_enter_safe_state(bh_act_policy_mgr_t *mgr,
     bh_act_slot_t *s = find_slot(mgr, actuator_id);
     if (!s) return BH_ACT_ERR_NOT_FOUND;
     force_safe(mgr, s, reason);
-    return BH_ACT_OK;
+    return s->in_safe_state ? BH_ACT_OK : BH_ACT_ERR_FAULT;
 }
 
 bh_act_status_t bh_act_policy_report_feedback(bh_act_policy_mgr_t *mgr,
@@ -216,7 +253,7 @@ bh_act_status_t bh_act_policy_report_feedback(bh_act_policy_mgr_t *mgr,
     }
     bh_act_slot_t *s = find_slot(mgr, actuator_id);
     if (!s) return BH_ACT_ERR_NOT_FOUND;
-    if (!isfinite(measured_output)) {
+    if (!__builtin_isfinite(measured_output)) {
         force_safe(mgr, s, BH_ACT_FAULT_FEEDBACK_MISMATCH);
         return BH_ACT_ERR_FAULT;
     }
@@ -224,7 +261,7 @@ bh_act_status_t bh_act_policy_report_feedback(bh_act_policy_mgr_t *mgr,
     s->last_feedback = measured_output;
     s->has_feedback = true;
     if (s->cfg.check_feedback) {
-        const float err = fabsf(measured_output - s->last_output);
+        const float err = __builtin_fabsf(measured_output - s->last_output);
         if (err > s->cfg.feedback_tolerance) {
             force_safe(mgr, s, BH_ACT_FAULT_FEEDBACK_MISMATCH);
             return BH_ACT_ERR_FAULT;
@@ -241,7 +278,9 @@ bh_act_status_t bh_act_policy_clear_fault(bh_act_policy_mgr_t *mgr,
     }
     bh_act_slot_t *s = find_slot(mgr, actuator_id);
     if (!s) return BH_ACT_ERR_NOT_FOUND;
+    if (s->safe_pending) return BH_ACT_ERR_FAULT;
     s->last_fault = BH_ACT_FAULT_NONE;
+    s->fault_latched = false;
     return BH_ACT_OK;
 }
 
@@ -250,7 +289,11 @@ uint32_t bh_act_policy_tick(bh_act_policy_mgr_t *mgr, uint64_t now_ns) {
     uint32_t tripped = 0u;
     for (size_t i = 0u; i < BH_ACT_MAX_DEVICES; i++) {
         bh_act_slot_t *s = &mgr->slots[i];
-        if (!s->in_use || s->owner_id == 0u || s->in_safe_state) {
+        if (!s->in_use || s->in_safe_state) {
+            continue;
+        }
+        if (s->safe_pending) {
+            force_safe(mgr, s, BH_ACT_FAULT_NONE);
             continue;
         }
         if (s->cfg.heartbeat_timeout_ns > 0u &&
