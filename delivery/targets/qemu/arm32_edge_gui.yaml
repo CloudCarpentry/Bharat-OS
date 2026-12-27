@@ -50,7 +50,8 @@ package:
 
 run:
   backend: qemu
-  machine: virt
+  # Without it the PCI configuration space is above 4 GiB, where a 32-bit kernel cannot reach
+  machine: "virt,highmem=off"
   cpu: cortex-a15
   memory: 512M
   nographic: false
@@ -58,12 +59,17 @@ run:
     - stdio
   boot_artifact: kernel/kernel.bin
   extra_args:
+    # An operator panel. The mode of the display is what its monitor asks for
     - "-device"
-    - "virtio-gpu-pci"
+    - "bochs-display,xres=800,yres=480"
     - "-device"
     - "virtio-keyboard-pci"
     - "-device"
-    - "virtio-mouse-pci"
+    - "virtio-tablet-pci"
+    # After the tablet: the kernel hands out the last device first, and QEMU sends the mouse
+    # buttons to the pointer that started last
+    - "-device"
+    - "virtio-multitouch-pci"
 
 debug:
   backend: gdb_remote

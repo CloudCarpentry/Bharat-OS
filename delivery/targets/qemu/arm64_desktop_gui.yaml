@@ -50,7 +50,7 @@ run:
   boot_artifact: kernel/kernel.bin
   extra_args:
     - "-device"
-    - "bochs-display"
+    - "bochs-display,xres=1024,yres=768"
     - "-device"
     - "virtio-keyboard-pci"
     - "-device"

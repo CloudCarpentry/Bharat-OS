@@ -379,6 +379,10 @@ target_include_directories(host_test_display_handoff PRIVATE
 target_compile_definitions(host_test_display_handoff PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_display_handoff COMMAND host_test_display_handoff)
 
+add_executable(host_test_edid test_edid.c ${CMAKE_SOURCE_DIR}/core/kernel/src/display/edid.c)
+target_include_directories(host_test_edid PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
+add_test(NAME host_test_edid COMMAND host_test_edid)
+
 set(BHARAT_DISPLAY_BROKER_DIR ${CMAKE_SOURCE_DIR}/core/services/system/display_broker)
 set(BHARAT_DISPLAY_WINDOWS_SOURCES ${BHARAT_DISPLAY_BROKER_DIR}/windows.c
     ${BHARAT_DISPLAY_BROKER_DIR}/keyboard.c ${BHARAT_DISPLAY_BROKER_DIR}/paint.c)

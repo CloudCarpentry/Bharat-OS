@@ -42,7 +42,7 @@ run:
   boot_artifact: kernel/kernel.elf
   extra_args:
     - "-device"
-    - "bochs-display"
+    - "bochs-display,xres=480,yres=800"
     - "-device"
     - "virtio-keyboard-pci"
     - "-device"

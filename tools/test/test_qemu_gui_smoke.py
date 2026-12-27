@@ -17,6 +17,7 @@ from tools.test.qemu_gui_smoke import (
     Pointer,
     choose_qmp_address,
     has_tablet,
+    with_display_size,
     press_chord,
     make_qemu_command,
     read_ppm,
@@ -310,6 +311,16 @@ class HarnessTests(unittest.TestCase):
 
         command = make_qemu_command({}, Path("serial.log"), ("127.0.0.1", 4444))
         self.assertIn("tcp:127.0.0.1:4444,server=on,wait=off", command)
+
+    def test_a_monitor_of_another_size(self):
+        command = ["qemu", "-device", "bochs-display,xres=800,yres=480", "-device", "virtio-tablet-pci"]
+        self.assertEqual(
+            with_display_size(command, (240, 240)),
+            ["qemu", "-device", "bochs-display,xres=240,yres=240", "-device", "virtio-tablet-pci"],
+        )
+        self.assertIn("bochs-display,xres=800,yres=480", command)
+        with self.assertRaisesRegex(GuiSmokeError, "bochs-display"):
+            with_display_size(["qemu", "-vga", "std"], (240, 240))
 
     def test_marker_timeout_is_bounded(self):
         process = mock.Mock()

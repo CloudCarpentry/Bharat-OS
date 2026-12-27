@@ -79,9 +79,15 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
 | **Desktop x86_64** | `delivery/targets/qemu/x86_64_desktop_gui.yaml` | Standard VGA | 1024x768x32 |
 | **Desktop ARM64** | `delivery/targets/qemu/arm64_desktop_gui.yaml` | bochs-display | 1024x768x32 |
 | **Desktop RISC-V 64** | `delivery/targets/qemu/riscv64_desktop_gui.yaml` | bochs-display | 1024x768x32 |
-| **Mobile ARM64** | `delivery/targets/qemu/arm64_mobile_gui.yaml` | bochs-display, virtio tablet | 1024x768x32 |
-| **Mobile RISC-V 64** | `delivery/targets/qemu/riscv64_mobile_gui.yaml` | bochs-display, virtio tablet | 1024x768x32 |
-| **Edge / Instrument Cluster** | `delivery/targets/qemu/arm32_edge_gui.yaml` | SimpleFB / LCD Controller | 800x480x16 |
+| **Desktop ARM64, 4 CPUs** | `delivery/targets/qemu/arm64_desktop_smp_gui.yaml` | bochs-display | 1024x768x32 |
+| **Mobile ARM64** | `delivery/targets/qemu/arm64_mobile_gui.yaml` | bochs-display, virtio tablet | 480x800x32 |
+| **Mobile RISC-V 64** | `delivery/targets/qemu/riscv64_mobile_gui.yaml` | bochs-display, virtio tablet | 480x800x32 |
+| **Panel ARM32** | `delivery/targets/qemu/arm32_edge_gui.yaml` | bochs-display | 800x480x32 |
+| **Panel RISC-V 32** | `delivery/targets/qemu/riscv32_edge_gui.yaml` | bochs-display | 800x480x32 |
+| **Car ARM64** | `delivery/targets/qemu/arm64_infotainment_gui.yaml` | bochs-display | 1280x480x32 |
+
+On ARM and RISC-V the kernel takes the size from the EDID of the monitor (ADR-047). Change `xres` and `yres` in the target
+file, or try another one with `qemu_gui_smoke.py --display WIDTH HEIGHT`. Never write a size into the kernel.
 
 ## Verification & Smoke Testing Procedure
 

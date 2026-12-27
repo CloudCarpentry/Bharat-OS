@@ -6,7 +6,7 @@ from pathlib import Path
 from tools.build.switches import target_switch
 
 # Device profiles on which init starts vm_manager (core/services/core/init/init_manifest.c).
-VM_MANAGER_PROFILES = ("desktop", "mobile")
+VM_MANAGER_PROFILES = ("desktop", "mobile", "automotive_infotainment")
 
 DESKTOP_SERVICES = ("display_broker", "input_service", "gui_showcase")
 WINDOW_PROGRAMS = ("notes", "uptime", "pictures", "monitor", "terminal")
@@ -22,7 +22,8 @@ GUI_LEVELS = {
 }
 # Without the field, where the target has a boot screen. The build has the programs only for
 # these profiles (delivery/cmake/modules/BharatComponentPolicy.cmake).
-GUI_LEVEL_OF_PROFILE = {"desktop": "windows", "mobile": "single"}
+GUI_LEVEL_OF_PROFILE = {"desktop": "windows", "mobile": "single", "edge": "single",
+                        "automotive_infotainment": "single"}
 
 
 def gui_level(raw_target: dict) -> str:

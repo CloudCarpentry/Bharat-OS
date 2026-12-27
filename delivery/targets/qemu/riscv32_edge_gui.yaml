@@ -53,12 +53,17 @@ run:
     - stdio
   boot_artifact: kernel/kernel.elf
   extra_args:
+    # An operator panel. The mode of the display is what its monitor asks for
     - "-device"
-    - "virtio-gpu-pci"
+    - "bochs-display,xres=800,yres=480"
     - "-device"
     - "virtio-keyboard-pci"
     - "-device"
-    - "virtio-mouse-pci"
+    - "virtio-tablet-pci"
+    # After the tablet: the kernel hands out the last device first, and QEMU sends the mouse
+    # buttons to the pointer that started last
+    - "-device"
+    - "virtio-multitouch-pci"
 
 debug:
   backend: gdb_remote
