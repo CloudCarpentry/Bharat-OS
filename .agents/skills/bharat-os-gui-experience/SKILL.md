@@ -66,6 +66,11 @@ Bharat-OS strictly enforces userspace visual presentation under **ADR-035 (Tiere
    - Only the owner of the desktop window may list, hide or close other windows. Check it in the broker for each new operation.
    - The shell asks `init` to start a program by its number. It gets no right to start programs itself.
    - A program with a window builds its screen again when the theme changes, and keeps what the user has written.
+   - Adding a program: a number in `service_launch.h`, `init_manifest.{h,c}` and `filter_service` of `init`, `services_catalog.yaml`, `WINDOW_PROGRAMS`, the CMake list in `experience/user/apps`, the menu in `shell_taskbar.c`, and `MENU` in `tools/test/gui_windows.py`.
+
+9. **Values of the System (ADR-046)**:
+   - Read them from `bh_system_info_view()` and start `bharat_lvgl_system_info_start()`. A GUI program gets no kernel right for this and never waits for an answer.
+   - A capability with only the send right arrives as `reply_send_cap` of the envelope, not as `authority_cap`.
 
 ## Canonical GUI Targets by Device Profile
 

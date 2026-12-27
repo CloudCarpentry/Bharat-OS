@@ -803,6 +803,13 @@ uint64_t mm_total_pages(void) {
     return pages;
 }
 
+uint64_t mm_free_page_count(void) {
+    uint64_t pages = 0U;
+    for (uint32_t i = 0; i < active_numa_nodes; ++i)
+        pages += atomic64_fetch_and_add_ptr(&numa_nodes[i].free_pages, 0U);
+    return pages;
+}
+
 #ifndef Profile_RTOS
 void mm_inc_page_ref(phys_addr_t page_addr) {
   page_t *page = phys_to_page(page_addr);

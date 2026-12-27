@@ -18,6 +18,7 @@ target_include_directories(gui_showcase PRIVATE
 target_link_libraries(gui_showcase PRIVATE
     bharat_ui_lvgl_core
     bharat_ui_display_client
+    bharat_libsysteminfo
     bharat_user_buildopts
     bharat_libcmin
     bharat_libruntime
@@ -29,6 +30,9 @@ target_link_libraries(gui_showcase PRIVATE
 
 target_compile_definitions(gui_showcase PRIVATE
     LV_CONF_INCLUDE_SIMPLE=1
+    BHARAT_GUI_PROFILE="${BHARAT_DEVICE_PROFILE}"
+    BHARAT_GUI_VERSION="${CMAKE_PROJECT_VERSION}"
+    $<$<BOOL:${BHARAT_PROFILE_MPU_ONLY}>:BHARAT_GUI_MPU_ONLY>
     # Set by tools/build/service_graph.py. Only then the image has the programs for the menu.
     $<$<STREQUAL:${BHARAT_GUI_LEVEL},windows>:BHARAT_GUI_WINDOWS>
     "LV_CONF_PATH=\"${CMAKE_SOURCE_DIR}/core/stacks/ui/adapters/lvgl/config/lv_conf_bharat.h\""

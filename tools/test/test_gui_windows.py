@@ -5,6 +5,7 @@ from unittest import mock
 
 from tools.test.gui_windows import (
     DARK_THEME,
+    HOME,
     LIGHT_THEME,
     MENU,
     PLACES,
@@ -21,11 +22,12 @@ from tools.test.gui_windows import (
 from tools.test.qemu_gui_smoke import PpmImage
 
 SIZE = (1024, 768)
-SIDES = {"Notes": (460, 300), "Uptime": (320, 210), "Pictures": (300, 300)}
+SIDES = {"Notes": (460, 300), "Uptime": (320, 210), "Pictures": (300, 300),
+         "Monitor": (420, 400), "Terminal": (580, 380)}
 STEPS = ((358, 128), (486, 256), (614, 384))
 KEYBOARD_TOP = 510
 PANEL = 56
-PROGRAMS_MENU = (0, 554, 240, 158)
+PROGRAMS_MENU = (0, 454, 240, 258)
 CLOSED = (0, 0, 0, 0)
 
 
@@ -45,6 +47,7 @@ class Guest:
         self.light = False
         self.set_programs(False)
         self.typed = 0
+        self.answers = 0
         self.zoom = 0
         self.menu: tuple[int, int] | None = None
         self.keyboard = False
@@ -106,6 +109,9 @@ class Guest:
         x = min(x, SIZE[0] - width - 1)
         self.log += (f"DISPLAY_BROKER: WINDOW_SHOWN x={x} y={y} width={width} height={height} "
                      f"title={name}\n{name.upper()}: WINDOW_VISIBLE\n")
+        if name == "Monitor":
+            total = 100 if self.broken == "values" else 1000
+            self.log += f"MONITOR: VALUES cpus=1 load=3 used=100 total={total} programs=6\n"
         self.windows[name] = find_windows(self.log)[name]
         self.order.append(name)
 
@@ -118,6 +124,8 @@ class Guest:
                 self.minimized ^= {self.order[0]}
         elif (x, y) == SETTINGS:
             self.log += "[gui] screen=5\n"
+        elif (x, y) == HOME:
+            self.log += "[gui] screen=1\n"
         elif (x, y) in (LIGHT_THEME, DARK_THEME) and self.broken != "theme":
             self.light = (x, y) == LIGHT_THEME
 
@@ -172,6 +180,9 @@ class Guest:
         if self.programs:
             self.start(MENU[keys.count("down")])
             return
+        if self.order[-1] == "Terminal":
+            self.answers += 200 if self.broken != "commands" else 5
+            self.log += f"TERMINAL: ANSWERED characters={self.answers}\n"
         if self.broken != "keys" and self.order[-1] == "Notes":
             self.typed += len(keys)
 
@@ -245,7 +256,8 @@ class WindowChecks(unittest.TestCase):
                 ("wheel", "the wheel"), ("menu", "MENU_OPEN"), ("no keyboard", "KEYBOARD_SHOWN"),
                 ("screen keyboard", "takes the keys"), ("pinch", "scale=256"), ("crash", "ENDED"),
                 ("start", "Notes opens"), ("menu key", "did not answer"),
-                ("minimize", "hides the window"), ("theme", "light theme")):
+                ("minimize", "hides the window"), ("theme", "light theme"),
+                ("values", "the monitor shows"), ("commands", "the terminal shows")):
             with self.subTest(broken), self.assertRaisesRegex(WindowCheckError, message):
                 self.run_checks(Guest(broken))
 

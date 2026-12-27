@@ -231,6 +231,7 @@ void sched_reset_core_runqueues(void) {
     rq->served = 0U;
     memset(rq->watched, 0, sizeof(rq->watched));
     rq->user_ticks = 0U;
+    rq->busy_ticks = 0U;
     rq->context_switches = 0U;
     rq->runnable_count = 0U;
     rq->throttled = 0U;

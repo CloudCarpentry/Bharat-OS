@@ -36,6 +36,7 @@ The primary responsibilities of the `process_manager` service include:
 * **Cleanup and Reaping:** Responding to kernel notifications of process death, performing cleanup, and answering `wait()` requests from parent processes.
 * **Personality Runtime Handoff:** Coordinating the binding and initialization of the target personality (e.g., Linux, Android, Windows) for the new process.
 * **Crash/Restart Policy:** Applying fault domains and restart policies when a process crashes, deciding whether to restart or terminate the process tree.
+* **System Information:** In builds with a GUI, answering read-only questions about processors, memory, programs and devices on an endpoint of its own (ADR-046).
 * **Audit Trail:** Maintaining audit logs for process lifecycle events (creation, termination, faults).
 
 ---

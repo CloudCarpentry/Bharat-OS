@@ -1,4 +1,5 @@
 #include "process_manager.h"
+#include "system_info.h"
 #include <stddef.h>
 #include <bharat/cap/cap_validate.h>
 #include <bharat/cap/cap_authz.h>
@@ -770,6 +771,17 @@ void bh_pm_collect_ended(void) {
     }
 }
 
+bool bh_pm_running_program(uint32_t place, const char **out_name, uint32_t *out_process_cap) {
+    if (place >= MAX_PROCESSES || g_pm_processes[place].kernel_reaped ||
+        (g_pm_processes[place].state != BH_PM_STATE_RUNNING_V1 &&
+         g_pm_processes[place].state != BH_PM_STATE_TERMINATE_REQUESTED_V1)) {
+        return false;
+    }
+    *out_name = g_pm_processes[place].name;
+    *out_process_cap = g_pm_processes[place].kernel_process_cap;
+    return true;
+}
+
 void bh_pm_notify_exit_v1(uint64_t kernel_process_id, int32_t exit_code, uint32_t exit_reason) {
     if (kernel_process_id == 0) {
         return;
@@ -792,9 +804,12 @@ void bh_pm_notify_exit_v1(uint64_t kernel_process_id, int32_t exit_code, uint32_
 
 #define COLLECT_TICKS 100U    /* how often it looks for programs that have ended */
 #define COLLECT_REQUESTS 64U /* and at least once in so many requests */
+#define INFO_TICKS 2U        /* after a question about the system, the next one comes soon */
+#define INFO_WAITS 50U
 
 void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
     uint32_t requests = 0;
+    uint32_t info_waits = 0;
     bharat_ipc_msg_header_t req_header;
     bharat_ipc_msg_header_t resp_header;
     bh_ipc_receive_envelope_v1_t env;
@@ -807,9 +822,15 @@ void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
         local_memset(&env, 0, sizeof(env));
         local_memset(payload_buf, 0, sizeof(payload_buf));
         local_memset(resp_payload_buf, 0, sizeof(resp_payload_buf));
+        if (BH_PM_SERVES_SYSTEM_INFO && bh_pm_system_info_serve()) {
+            info_waits = INFO_WAITS;
+        }
         int32_t recv_status = bharat_ipc_recv_envelope_ex(endpoint, &req_header, payload_buf, sizeof(payload_buf),
-                                                          COLLECT_TICKS, &env);
-        if (recv_status < 0 || ++requests == COLLECT_REQUESTS) {
+                                                          info_waits != 0U ? INFO_TICKS : COLLECT_TICKS, &env);
+        if (info_waits != 0U) {
+            --info_waits;
+        }
+        if ((recv_status < 0 && info_waits == 0U) || ++requests == COLLECT_REQUESTS) {
             requests = 0;
             bh_pm_collect_ended();
         }

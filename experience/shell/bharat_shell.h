@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "bharat/uapi/boot/boot_events.h"
 
 typedef enum {
     BH_SHELL_SCREEN_SPLASH = 0,
@@ -62,6 +63,7 @@ typedef enum {
     BH_SHELL_DEVICE_READY = 0,
     BH_SHELL_DEVICE_DEGRADED,
     BH_SHELL_DEVICE_UNAVAILABLE,
+    BH_SHELL_DEVICE_FOUND, /* it is there, and nobody says if a driver uses it */
 } bh_shell_device_state_t;
 
 typedef struct {
@@ -78,6 +80,8 @@ typedef struct {
     void (*system)(bh_shell_system_info_t *info, void *context);
     /* The list must stay valid until the next call. */
     const bh_shell_device_t *(*devices)(size_t *count, void *context);
+    /* Fills the empty snapshot with the steps of the boot. NULL: the runtime library asks. */
+    void (*events)(bh_boot_event_snapshot_t *out, void *context);
 } bh_shell_provider_t;
 
 /* Copies the provider. NULL removes it, and then nothing is available. */
@@ -85,6 +89,7 @@ void bh_shell_set_provider(const bh_shell_provider_t *provider);
 bh_shell_data_source_t bh_shell_data_source(void);
 void bh_shell_snapshot(bh_shell_system_info_t *info);
 const bh_shell_device_t *bh_shell_devices(size_t *count);
+void bh_shell_boot_events(bh_boot_event_snapshot_t *out);
 
 /* ---- windows of other programs ---- */
 
@@ -138,6 +143,9 @@ void bh_shell_set_round(bool round);
 void bh_shell_start(void);
 /* Builds the current screen again, after a change of theme or display size. */
 void bh_shell_reload(void);
+/* The provider has other devices, events or features than before. The load, the memory and the
+ * time are read about once a second, and do not need this. */
+void bh_shell_data_changed(void);
 int bh_shell_navigate(bh_shell_screen_id_t target);
 int bh_shell_navigate_back(void);
 bh_shell_screen_id_t bh_shell_current_screen(void);

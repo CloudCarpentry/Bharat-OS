@@ -78,6 +78,16 @@
  * IOMMU limits the device. So pass registers_cap only to a driver that is trusted like that. */
 #define BH_BOOTSTRAP_OP_TAKE_INPUT_DEVICE 35U
 #define BH_BOOT_INPUT_ABI_VERSION 1U
+/* What a system monitor shows. These only read. arg1 points to the result.
+ * QUERY_SYSTEM: bh_system_info_t. arg0 is the CPU whose busy_ticks are asked for.
+ * QUERY_DEVICE: bh_system_device_t, the device number arg0 that the boot found on PCI. Builds
+ * without a boot screen do not look for devices.
+ * QUERY_BOOT_EVENT: bh_boot_event_record_t, number arg0 of the last ones that the kernel recorded.
+ * All fail with BH_ERR_NOT_FOUND if there is no such number. */
+#define BH_BOOTSTRAP_OP_QUERY_SYSTEM 36U
+#define BH_BOOTSTRAP_OP_QUERY_DEVICE 37U
+#define BH_BOOTSTRAP_OP_QUERY_BOOT_EVENT 38U
+#define BH_SYSTEM_INFO_ABI_VERSION 1U
 #define BH_WAIT_ABI_VERSION 1U
 #define BH_WAIT_FOREVER 0U
 #define BH_THREAD_ABI_VERSION 1U
@@ -109,6 +119,8 @@
 #define BH_PROGRAM_NOTES 15
 #define BH_PROGRAM_UPTIME 16
 #define BH_PROGRAM_PICTURES 17
+#define BH_PROGRAM_MONITOR 18
+#define BH_PROGRAM_TERMINAL 19
 
 /* A virtio input device. The offsets are in the registers, see "PCI Device Layout" in the
  * virtio specification. */
@@ -128,6 +140,32 @@ typedef struct {
 } bh_boot_input_device_t;
 
 _Static_assert(sizeof(bh_boot_input_device_t) == 56, "boot input device ABI size");
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint64_t total_memory; /* bytes that the page allocator manages */
+    uint64_t free_memory;
+    uint32_t cpus;         /* online, numbered from 0 */
+    uint32_t tick_hz;
+    uint32_t busy_ticks;   /* ticks at which the CPU did not idle. Starts at 0 again after 2^32 */
+    uint32_t reserved;
+} bh_system_info_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint16_t vendor;
+    uint16_t device;
+    uint8_t class_code; /* these three as in the PCI specification */
+    uint8_t subclass;
+    uint8_t interface;
+    uint8_t reserved;
+} bh_system_device_t;
+
+_Static_assert(sizeof(bh_system_info_t) == 40, "system info ABI size");
+_Static_assert(offsetof(bh_system_info_t, busy_ticks) == 32, "system info busy ticks offset");
+_Static_assert(sizeof(bh_system_device_t) == 16, "system device ABI size");
 
 typedef struct {
     uint32_t version;

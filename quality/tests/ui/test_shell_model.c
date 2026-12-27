@@ -23,7 +23,19 @@ static const bh_shell_device_t *no_devices(size_t *count, void *context) {
     return NULL;
 }
 
+static void test_events(bh_boot_event_snapshot_t *out, void *context) {
+    (void)context;
+    assert(out->count == 0U && out->total_events == 0U); /* it gets an empty one */
+    out->count = 1000; /* wrong on purpose */
+}
+
+void bh_boot_events_get_snapshot(bh_boot_event_snapshot_t *snapshot) {
+    memset(snapshot, 0, sizeof(*snapshot));
+    snapshot->count = 3;
+}
+
 int main(void) {
+    static bh_boot_event_snapshot_t events;
     bh_shell_system_info_t info;
     size_t count = 7;
     uint64_t uptime = 3661;
@@ -46,9 +58,15 @@ int main(void) {
     const bh_shell_device_t *devices = bh_shell_devices(&count);
     assert(count == 1 && devices[0].state == BH_SHELL_DEVICE_DEGRADED);
 
+    /* Without events of the provider the runtime library is asked */
+    bh_shell_boot_events(&events);
+    assert(events.count == 3U);
+    provider.events = test_events;
     provider.devices = no_devices;
     bh_shell_set_provider(&provider);
     assert(bh_shell_devices(&count) == NULL && count == 0);
+    bh_shell_boot_events(&events);
+    assert(events.count == BH_BOOT_EVENT_RING_CAPACITY);
 
     bh_shell_set_provider(NULL);
     assert(bh_shell_data_source() == BH_SHELL_DATA_NONE);

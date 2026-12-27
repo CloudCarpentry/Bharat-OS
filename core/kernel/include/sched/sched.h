@@ -451,6 +451,7 @@ typedef struct sched_rq {
         uint64_t tick;   /* when it was seen to change */
     } watched[32]; /* one per CPU, written by the watching CPU */
     uint32_t user_ticks; /* ticks that interrupted a program on this CPU */
+    uint32_t busy_ticks; /* ticks at which this CPU did not idle */
     bool irq_from_kernel;    /* origin of the interrupt being handled */
     bool idle_in_irq;        /* the idle thread is inside an interrupt, perhaps switched out */
     bool idle_irq_pending;   /* another CPU rang meanwhile */
@@ -775,6 +776,8 @@ kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priori
 int sched_start_local(uint32_t tick_hz);
 bh_thread_t* sched_current_thread(void);
 uint64_t sched_get_ticks(void);
+/* How many ticks an online CPU has not idled, and how many it has in a second */
+void sched_read_cpu_time(uint32_t core, uint32_t *busy_ticks, uint32_t *tick_hz);
 void sched_set_policy(sched_policy_t policy);
 sched_policy_t sched_get_policy(void);
 void sched_reschedule(void);

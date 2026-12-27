@@ -9,7 +9,7 @@ from tools.build.switches import target_switch
 VM_MANAGER_PROFILES = ("desktop", "mobile")
 
 DESKTOP_SERVICES = ("display_broker", "input_service", "gui_showcase")
-WINDOW_PROGRAMS = ("notes", "uptime", "pictures")
+WINDOW_PROGRAMS = ("notes", "uptime", "pictures", "monitor", "terminal")
 # How much GUI a device gets, and the programs that its image has for it. A target can choose
 # with the field gui_level.
 #   none     servers, sensors, controllers: nothing that draws
