@@ -95,6 +95,34 @@ One kernel, and one file for each product that says what its image has
 | **`BH-SAFE-001`** | P0 | Kernel / Safety | **Watchdog and Supervision**: silent programs are found and restarted a limited number of times, a failed critical program leads to the safe state, only the first program can use the watchdog, and builds without it do not have its code ([watchdog-and-supervision.md](docs/architecture/kernel/watchdog-and-supervision.md)). | **DONE** in QEMU for the static runtime: a watchdog device restarts a kernel that hangs (ARM64 MMU-Lite, RISC-V 32 MPU). No real hardware |
 | **`BH-DOM-003`** to `005` | P1 | Services | **Sensor to Actuator**: sensor service, controller and actuator service with time limits and a latched safe state, supervised by `BH-SAFE-001` ([sensor-to-actuator.md](docs/architecture/services/sensor-to-actuator.md)). | **DONE** in QEMU for a simulated conveyor belt on ARM64 MMU-Lite. No real hardware, no other memory model, no certification. |
 
+### Software Supply-Chain & SBOM Roadmap
+
+`FB-007` establishes a standalone, read-only repository-level third-party license and dependency inventory (`tools/verify/license_inventory.py`) as the first step toward full software supply-chain management. A repository-level inventory does not yet represent the exact set of components compiled into a specific OS image, nor does it establish legal license compliance.
+
+| Ticket ID | Priority | Subsystem | Description & Acceptance Criteria | Status |
+|---|---|---|---|---|
+| **`FB-007`** | P2 | Tooling / Verify | **Basic Dependency and License Inventory**: Standalone, offline, read-only scanner (`tools/verify/license_inventory.py`) that dynamically discovers third-party components, collects license files and SHA-256 digests, extracts local vs. upstream metadata, and emits deterministic `text`/`json`/`markdown` reports without legal compliance claims. | **IN PROGRESS** |
+| **`FB-007A`** | P2 | Tooling / Verify | **SPDX or CycloneDX SBOM Generation**: Emit standard machine-readable SPDX / CycloneDX SBOM documents from verified dependency metadata. | BACKLOG |
+| **`FB-007B`** | P2 | Tooling / Verify | **Dependency Source Checksum Verification**: Verify vendored archive and source tree checksums against recorded upstream digests (replacing placeholder hashes). | BACKLOG |
+| **`FB-007C`** | P2 | Tooling / Verify | **Third-Party Patch Provenance Tracking**: Structured tracking of local patches applied on top of vendored upstream releases. | BACKLOG |
+| **`FB-007D`** | P2 | Tooling / Verify | **Offline Dependency Vulnerability Report Ingestion**: Ingest offline vulnerability advisories/feeds against discovered component versions and revisions. | BACKLOG |
+| **`FB-007E`** | P1 (pre-release) | Tooling / Delivery | **Build-Profile-Specific SBOM**: Generate per-profile SBOMs reflecting only the components actually compiled into each modular OS image. | PLANNED |
+| **`FB-007F`** | P1 (pre-distribution) | Tooling / Delivery | **Release License and Attribution Package Generation**: Assemble release-matched license texts, attribution notices, artifact checksums, provenance reports, and test evidence for every release artifact. | PLANNED |
+
+#### Why Build-Profile-Specific SBOM Matters (`FB-007E`)
+
+Because Bharat-OS is modular, different target configurations compile in different software components:
+
+| OS Configuration | Inventory Should Eventually Reflect |
+|---|---|
+| **Desktop** | GUI libraries, networking, filesystem, and enabled services |
+| **Tiny embedded** | Minimal runtime and selected drivers |
+| **Automotive ECU** | Selected real-time services and communications components |
+| **Medical device** | Enabled device services and security libraries |
+| **Industrial IoT** | Protocol stacks and hardware-specific libraries |
+
+Eventually, every Bharat-OS release artifact should ship with a matching Software Bill of Materials (SBOM), artifact checksum, dependency provenance report, and executable test evidence.
+
 ---
 
 ## 3. Mandatory Qualification Matrix
