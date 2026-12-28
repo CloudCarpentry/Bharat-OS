@@ -550,6 +550,23 @@ void sched_end_kernel_work(void) {
   }
 }
 
+uint32_t sched_choose_home(uint32_t mask, uint32_t priority) {
+  const uint32_t here = sched_current_core_or_panic();
+  const bh_thread_t wanted = {
+      .first_user_entry_valid = true,
+      .priority = priority,
+      .affinity_mask = mask != 0U ? mask : UINT32_MAX,
+      .constraints = {.cpu_mask = UINT32_MAX},
+  };
+  for (uint32_t i = 0U; i < g_active_core_count; ++i) {
+    const uint32_t cpu = (here + i) % g_active_core_count;
+    if (sched_placement_allows(&wanted, (int)cpu) && (cpu == here || sched_cpu_accepts_threads(cpu))) {
+      return cpu;
+    }
+  }
+  return here;
+}
+
 kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priority) {
   if (!thread || mask == 0U || priority > SCHED_MAX_PRIORITY) {
     return K_ERR_INVALID_ARG;

@@ -348,10 +348,12 @@ void init_check_executables(void) {
 #if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)
 #if defined(BHARAT_LINUX_BENCHMARK)
 #define LINUX_ROUNDS 1U
+#define LINUX_HOME(online, round) 0U /* as a launcher that does not care */
 #define LINUX_HELLO_SUCCESS 42
 #define LINUX_PROGRAMS_AT_ONCE 1U
 #else
 #define LINUX_ROUNDS 4U
+#define LINUX_HOME(online, round) BH_BOOTSTRAP_ON_CPU(nth_cpu(online, round)) /* also reserved ones */
 #define LINUX_HELLO_SUCCESS 42 /* SUCCESS in linux_hello/main.c */
 #define LINUX_PROGRAMS_AT_ONCE 2U /* on one CPU, so that it switches between them */
 #endif
@@ -396,14 +398,14 @@ static const char *offer_to_linux_program(uint32_t image, uint32_t program) {
     return NULL;
 }
 
-static const char *start_linux_program(uint32_t authority, uint32_t image, uint32_t cpu,
+/* on_cpu is BH_BOOTSTRAP_ON_CPU(), or 0 to let the kernel choose */
+static const char *start_linux_program(uint32_t authority, uint32_t image, uint32_t on_cpu,
                                        uint32_t number, bh_process_image_result_t *program) {
     bh_executable_start_t request = {
         .version = BH_EXECUTABLE_ABI_VERSION, .struct_size = sizeof(request),
         .executable_cap = image, .priority = BH_PROCESS_PRIORITY_TASK, .name = "linux_hello_0"};
     request.name[sizeof("linux_hello_0") - 2U] = (char)('0' + number);
-    EXPECT("LINUX_CREATE", invoke_process(authority, BH_BOOTSTRAP_OP_START_EXECUTABLE |
-                                          BH_BOOTSTRAP_ON_CPU(cpu),
+    EXPECT("LINUX_CREATE", invoke_process(authority, BH_BOOTSTRAP_OP_START_EXECUTABLE | on_cpu,
                                           (uintptr_t)&request, program) == 0);
     const char *failed = offer_to_linux_program(image, program->process_cap);
     if (failed) return failed;
@@ -413,12 +415,12 @@ static const char *start_linux_program(uint32_t authority, uint32_t image, uint3
 }
 
 static const char *run_linux_programs(uint32_t authority, uint32_t image,
-                                      uint32_t cpu, uint32_t round) {
+                                      uint32_t on_cpu, uint32_t round) {
     bh_process_image_result_t programs[LINUX_PROGRAMS_AT_ONCE] = {0};
     const char *failed = NULL;
     uint32_t tick = 0;
     for (uint32_t i = 0; i < LINUX_PROGRAMS_AT_ONCE && !failed; ++i)
-        failed = start_linux_program(authority, image, cpu,
+        failed = start_linux_program(authority, image, on_cpu,
                                      round * LINUX_PROGRAMS_AT_ONCE + i, &programs[i]);
     for (uint32_t i = 0; i < LINUX_PROGRAMS_AT_ONCE && !failed; ++i) {
         bh_process_exit_t ended = {0};
@@ -442,7 +444,7 @@ void init_check_linux_program(void) {
     const char *failed = create_executable(BH_EXECUTABLE_LINUX, LINUX_MODULE, &image) == 0 ? NULL : "LINUX_IMAGE";
     for (uint32_t round = 0; round < LINUX_ROUNDS && !failed; ++round)
         failed = run_linux_programs(authority, image,
-                                    nth_cpu(startup->bootstrap.online_core_mask, round), round);
+                                    LINUX_HOME(startup->bootstrap.online_core_mask, round), round);
     if (!failed && invoke_process(image, BH_CAP_OP_CLOSE, 0U, NULL) != 0) failed = "LINUX_CLOSE";
     report(failed, "USER_INIT: LINUX_PROGRAM_OK\n");
 }

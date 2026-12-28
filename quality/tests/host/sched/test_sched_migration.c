@@ -492,6 +492,21 @@ static void test_program_in_kernel_stays_home(void) {
   assert_settled_on(t, 0U);
 }
 
+/* A program at home on a CPU that is reserved for others would travel for every call. */
+static void test_home_is_where_the_program_may_run(void) {
+  reset();
+  assert(sched_choose_home(0U, 10U) == 0U);
+  assert(sched_choose_home(1U << 2U, 10U) == 2U);  /* the launcher's own limit */
+  assert(sched_choose_home(1U << 5U, 10U) == 0U);  /* none, so it stays */
+  g_best_effort_cpu = 0U;
+  assert(sched_choose_home(0U, 10U) == 1U);
+  assert(sched_choose_home(~(1U << 1U), 10U) == 2U);
+  assert(sched_choose_home(0U, SCHED_PRIORITY_BACKGROUND_MAX) == 0U); /* it may run there */
+  g_cpu = 2U;
+  assert(sched_choose_home(0U, 10U) == 2U);
+  g_best_effort_cpu = UINT32_MAX;
+}
+
 static void test_program_leaves_and_returns(void) {
   reset();
   bh_thread_t *t = program_thread();
@@ -2575,6 +2590,7 @@ static void test_start_of_a_prepared_thread(void) {
 
 int main(void) {
   test_start_of_a_prepared_thread();
+  test_home_is_where_the_program_may_run();
   test_waiting_threads_go_where_less_is();
   test_new_threads_start_where_less_is();
   test_short_threads_stay();
