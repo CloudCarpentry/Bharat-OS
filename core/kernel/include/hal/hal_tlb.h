@@ -22,6 +22,9 @@ typedef struct hal_tlb_caps {
     bool supports_broadcast_flush;
     bool supports_asid_selective_flush;
     bool supports_lazy_generation_model;
+    /* When unmap_page(), protect_page() or a map_page() that replaces a page returns, no CPU knows
+     * the old translation any more */
+    bool page_changes_reach_all_cpus;
 } hal_tlb_caps_t;
 
 // Architecture-neutral TLB Invalidation API

@@ -150,6 +150,9 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
     mem_model_t current_model = mem_model_get_current();
 
     as->account = NULL;
+#if defined(BHARAT_COPY_ON_WRITE)
+    list_init(&as->shared);
+#endif
 
     // Create protection domain backend first
     as->prot_domain = NULL;

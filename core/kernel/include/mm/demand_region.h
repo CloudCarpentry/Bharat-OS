@@ -19,6 +19,9 @@
  * its own in the program's address range, which do not count. Any CPU that the program runs
  * on may ask: page tables are freed only with the address space. */
 bool demand_page_is_present(const address_space_t *aspace, uintptr_t page);
+/* The same for a page that the program may write to. It is no longer so while the program is being
+ * copied, so a CPU that is not the owner has to expect a fault all the same. */
+bool demand_page_is_writable(const address_space_t *aspace, uintptr_t page);
 
 /* Fails if the range is not free or not the program's, or prot allows writing and running */
 kstatus_t demand_region_reserve(address_space_t *aspace, uintptr_t base, size_t length,
@@ -48,10 +51,13 @@ void demand_region_free_pages(address_space_t *aspace, vm_region_t *region);
 void demand_region_split(vm_region_t *from, vm_region_t *to);
 
 /* Gives the new space `to`, which no CPU has used yet, a copy of all private memory of `from`,
- * at the same addresses. The account of `to` pays. K_ERR_UNSUPPORTED if `from` has memory that belongs to a capability, or
- * if there is no address translation. Destroy `to` after a failure.
+ * at the same addresses. The account of `to` pays for all of it. K_ERR_UNSUPPORTED if `from` has
+ * memory that belongs to a capability, or if there is no address translation. Destroy `to` after
+ * a failure; `from` is as good as before.
  *
- * All pages are copied here. Sharing them until one side writes has to give the same result. */
-kstatus_t demand_copy_memory(address_space_t *to, const address_space_t *from);
+ * With DEMAND_COPY_ON_WRITE both use the same pages until one of them writes. A build without
+ * BHARAT_COPY_ON_WRITE copies them now. The programs cannot tell the difference. */
+typedef enum { DEMAND_COPY_NOW, DEMAND_COPY_ON_WRITE } demand_copy_t;
+kstatus_t demand_copy_memory(address_space_t *to, address_space_t *from, demand_copy_t how);
 
 #endif

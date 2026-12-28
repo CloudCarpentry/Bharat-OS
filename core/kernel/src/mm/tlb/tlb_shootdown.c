@@ -558,6 +558,12 @@ int tlb_invalidate_all(vm_aspace_t *aspace, uintptr_t va, size_t len, tlb_inv_ki
     return (status == K_OK) ? 0 : -1;
 }
 
+int tlb_invalidate_changed(vm_aspace_t *aspace, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
+    const hal_tlb_caps_t *caps = hal_tlb_caps();
+    if (caps && caps->page_changes_reach_all_cpus) return 0;
+    return tlb_invalidate_all(aspace, va, len, kind);
+}
+
 void vmm_process_urpc_messages(void) {
     uint32_t current_core = hal_cpu_get_id();
 

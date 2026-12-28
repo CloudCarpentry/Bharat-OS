@@ -116,8 +116,8 @@ Not done:
 `fork()`, `wait()`, `waitpid()` and `getppid()` work with the GNU C library, also in a program with several threads.
 
 - The child is a copy with the same addresses, one thread, and the registers of the caller, those for floating point and vectors included. It has the same open files, so a pipe connects the two programs.
-- **All memory is copied at once**, also what neither program changes. The time and the memory that `fork()` takes grow with the program. Copy-on-write is to replace this. Until then it is the reference that copy-on-write has to match.
-- The copying does not stop for other threads, so a large program keeps its home CPU for that time.
+- **Both use the same memory until one of them writes** (ADR-054). The first write to a page takes a page fault and copies that page. The limit counts every page for both from the start, so a later write cannot fail for the limit. A build with `BHARAT_ENABLE_COW: OFF` copies all memory at once.
+- The home CPU does nothing else during `fork()`, which takes a few milliseconds for each 16 MiB in the emulator.
 - The child has the same home CPU as its parent. Its thread may run on any CPU.
 - **It gets only the right to execute the images that were offered to its parent**, each with a capability of its own that it cannot pass on. What the launcher has taken back is left out. `fork()` fails with `ENOSYS` if the program has memory that belongs to a capability.
 - **All programs of a family share the limits of the first one**: its memory, 8 programs and its threads. At a limit `fork()` fails with `EAGAIN`, or `ENOMEM` if the machine has no memory, and nothing is left of the child.

@@ -465,17 +465,18 @@ static void measure_signals_between_programs(void) {
 }
 
 /* A program that copies itself, with this much memory of its own. The child writes to all of
- * it or to none, because a kernel may leave the copying to the writes. */
+ * it, to a quarter or to none, because a kernel may leave the copying to the writes. */
 #define PAGE 4096
 #define MIB (1024 * 1024)
 static char *g_memory;
 static int g_memory_bytes;
-static int g_child_writes;
+static int g_child_writes; /* to every page if 1, to every fourth if 4, to none if 0 */
 
 static void op_fork_exit_wait(void) {
     const pid_t child = fork();
     if (child == 0) {
-        for (int i = 0; g_child_writes && i < g_memory_bytes; i += PAGE)
+        for (int i = 0; g_child_writes && i < g_memory_bytes;
+             i += PAGE * g_child_writes)
             ((volatile char *)g_memory)[i] = 2;
         _exit(0);
     }
@@ -638,6 +639,7 @@ int main(int argc, char **argv) {
     measure_fork("fork_exit_wait.own_1mib", 1, 0);
     measure_fork("fork_exit_wait.own_1mib_written", 1, 1);
     measure_fork("fork_exit_wait.own_16mib", 16, 0);
+    measure_fork("fork_exit_wait.own_16mib_quarter_written", 16, 4);
     measure_fork("fork_exit_wait.own_16mib_written", 16, 1);
     measure("fork_exec_exit_wait", 5, op_fork_exec_exit_wait);
     measure_pipe_between_programs();

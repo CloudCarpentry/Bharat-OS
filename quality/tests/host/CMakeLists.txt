@@ -816,6 +816,8 @@ foreach(variant demand_region no_demand_paging)
     add_executable(test_${variant}
         mm/test_demand_region.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/demand_region.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/shared_pages.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_refcount.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/fault/fault.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/user_range.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object_refcount.c
@@ -885,6 +887,8 @@ add_executable(host_test_vmm_fault
     ${CMAKE_SOURCE_DIR}/quality/tests/test_vmm_fault.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/fault/fault.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/demand_region.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/shared_pages.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_refcount.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object_refcount.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace.c

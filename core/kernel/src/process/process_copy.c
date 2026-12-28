@@ -38,7 +38,7 @@ kstatus_t process_copy_current(const trap_frame_t *frame, uintptr_t user_sp,
     bh_process_t *copy = NULL;
     kstatus_t status = process_create_copy(original, &copy);
     if (status != K_OK) return status;
-    status = demand_copy_memory(copy->addr_space, original->addr_space);
+    status = demand_copy_memory(copy->addr_space, original->addr_space, DEMAND_COPY_ON_WRITE);
     if (status == K_OK) status = copy_thread(copy, frame, user_sp, thread_pointer);
     if (status != K_OK) {
         process_copy_discard(copy);
@@ -60,6 +60,10 @@ kstatus_t process_copy_write(const bh_process_t *copy, uintptr_t address, const 
     uintptr_t physical = 0U;
     uint32_t prot = 0U;
     if (size > PAGE_SIZE - offset) return K_ERR_INVALID_ARG;
+    vm_region_t *region = aspace_lookup_region(copy->addr_space, address);
+    if (!region || (region->region_flags & VM_REGION_FLAG_DEMAND) == 0U ||
+        demand_region_fill(copy->addr_space, region, address, VM_PROT_WRITE) != K_OK)
+        return K_ERR_FAULT;
     if (prot_domain_query_region(copy->addr_space->prot_domain, address - offset, &physical,
                                  &prot) != K_OK ||
         (prot & (VM_PROT_USER | VM_PROT_WRITE)) != (VM_PROT_USER | VM_PROT_WRITE))

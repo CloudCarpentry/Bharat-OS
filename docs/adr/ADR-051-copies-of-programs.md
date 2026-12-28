@@ -8,6 +8,7 @@ tags:
   - adr
 see_also:
   - ADR-050-waiting-for-kernel-objects.md
+  - ADR-054-shared-until-written.md
   - ../architecture/personalities/linux/running-linux-programs.md
 date: 2026-12-28
 ---
@@ -28,14 +29,14 @@ it chosen capabilities. The kernel needs a mechanism for the first way that does
 5. **Parent and child are a matter of the personality.** The kernel notifies a `wait_source_t` when the last thread of a
    program is gone, and keeps the program until it is asked for. If it is marked as `unattended`, the kernel destroys it.
 6. **The copy has the home CPU of the original,** so everything that both use stays with one owner.
-7. **All memory is copied at once for now.** Every region of the copy lists its pages, as copy-on-write needs. That is
-   required for builds with an MMU, and must behave like this version, which stays as the reference.
+7. **Memory can be copied at once.** That was the first version and stays as the reference. ADR-054 describes pages that
+   both use until one of them writes.
 8. **Without address translation the call is refused** (`K_ERR_UNSUPPORTED`). On an MPU two programs cannot have
    different memory at the same address.
 
 # Consequences
 
-- The cost of a copy grows with the memory of the program, and its home CPU does nothing else meanwhile. The numbers are
+- The cost of a copy at once grows with the memory of the program, and its home CPU does nothing else meanwhile. The numbers are
   in the pull request and can be measured again with `fork_exit_wait.*` in `quality/benchmarks/linux`.
 - An ended program keeps its memory until its parent asks for it. Its files close at once, because others wait for that.
 - A family of programs cannot spread its home over several CPUs. Its threads can.

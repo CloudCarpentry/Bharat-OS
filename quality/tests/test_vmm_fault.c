@@ -105,6 +105,7 @@ phys_addr_t mm_alloc_page_policy_at(const numa_affinity_t *policy, uintptr_t add
 }
 void mm_free_page(phys_addr_t page) { (void)page; abort(); }
 void *physmap_phys_to_virt(phys_addr_t paddr) { (void)paddr; abort(); }
+phys_addr_t physmap_virt_to_phys(const void *virt) { (void)virt; abort(); }
 
 #define TEST(name) void name()
 #define ASSERT_EQ(a, b) assert((a) == (b))
@@ -163,6 +164,9 @@ int tlb_invalidate_all(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t
     (void)kind;
     mock_tlb_invalidate_all_called++;
     return 0;
+}
+int tlb_invalidate_changed(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
+    return tlb_invalidate_all(as, va, len, kind);
 }
 
 TEST(fault_invalid_event) {

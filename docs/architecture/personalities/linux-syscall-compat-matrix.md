@@ -33,7 +33,7 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | `pipe` / `pipe2` | 22 / 293 | `BH_SYS_CLASS_IPC` | Pipe Ring Buffer | Bounded FIFO (4096B), nonblocking support, EOF/EPIPE detection |
 | `dup` / `dup2` / `dup3` | 32 / 33 / 292 | `BH_SYS_CLASS_IO` | FD Table | Clones descriptor map entry, supports `O_CLOEXEC` |
 | `getpid` / `gettid` | 39 / 186 | `BH_SYS_CLASS_PROCESS` | Scheduler | The first thread has the number of the program |
-| `fork` / `vfork` | 57 / 58 | `BH_SYS_CLASS_PROCESS` | Process Manager | Partial: copies all memory at once, see [Programs that start programs](linux/running-linux-programs.md#programs-that-start-programs) |
+| `fork` / `vfork` | 57 / 58 | `BH_SYS_CLASS_PROCESS` | Process Manager | Partial: memory is shared until written, see [Programs that start programs](linux/running-linux-programs.md#programs-that-start-programs) |
 | `execve` | 59 | `BH_SYS_CLASS_PROCESS` | Process Manager | Images that the launcher offered (ADR-052). No scripts and no shared libraries |
 | `clone` | 56 | `BH_SYS_CLASS_PROCESS` | Process/Thread | Threads, and copies of the program that share nothing. Other requests get `ENOSYS` |
 | `exit` / `exit_group` | 60 / 231 | `BH_SYS_CLASS_PROCESS` | Process/Thread | End one thread, or the program with all its threads |
