@@ -21,6 +21,11 @@
 #define COPY_OPTIONS (LINUX_CLONE_SETTLS | LINUX_CLONE_PARENT_SETTID | \
                       LINUX_CLONE_CHILD_CLEARTID | LINUX_CLONE_CHILD_SETTID)
 
+/* What posix_spawn() and system() ask for: a child that uses the memory of its parent, which
+ * waits until the child replaces itself or ends. The child gets a copy instead, as POSIX allows
+ * for vfork(), so the parent need not wait. */
+#define SPAWN_SHARES (LINUX_CLONE_VM | LINUX_CLONE_VFORK)
+
 #define TIMER_ABSTIME 1U
 #define CLOCK_REALTIME 0U
 #define CLOCK_MONOTONIC 1U
@@ -92,9 +97,10 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
     const uintptr_t thread_pointer = ctx->regs.arg[3];
     const uintptr_t child_tid = ctx->regs.arg[4];
 #endif
-    if ((flags & ~(uintptr_t)COPY_OPTIONS) == SIGNAL_CHILD)
+    if ((flags & ~(uintptr_t)(COPY_OPTIONS | SPAWN_SHARES)) == SIGNAL_CHILD &&
+        ((flags & SPAWN_SHARES) == 0U || (flags & SPAWN_SHARES) == SPAWN_SHARES))
         return bh_op_result_value(linux_fork(
-            ctx, flags, stack, parent_tid, child_tid,
+            ctx, flags & ~(uintptr_t)SPAWN_SHARES, stack, parent_tid, child_tid,
             (flags & LINUX_CLONE_SETTLS) != 0U ? &thread_pointer : NULL));
     /* Anything else would be another call than the program made. The lowest byte is a signal,
      * which a thread does not send. */

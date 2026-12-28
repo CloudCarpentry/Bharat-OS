@@ -20,6 +20,7 @@ Bharat-OS supports ecosystem personalities (Linux, Android, POSIX) to allow runn
      - Linux `futex` -> Native kernel waitqueue / fast-lock mechanism.
      - Linux `epoll` / `eventfd` / `timerfd` -> Native async notification channels and HAL timers.
      - Linux `fork` -> `process_copy_current()`; who is the parent of whom is only in `linux_family.c`. Never copy a capability table: give the child each thing it may use, after a check (ADR-051).
+     - Linux `execve` -> an executable image that the launcher offered, and `process_replace_prepare()` / `process_replace_finish()`. A path is a name in `linux_exec.c` and no authority. Whatever can fail comes before the other threads end (ADR-052).
      - Android `Binder` -> Native microkernel IPC / uRPC capability-delegated endpoints.
      - Linux `procfs` / `sysfs` -> Virtual filesystem service routing.
 3. **Security Invariants**:

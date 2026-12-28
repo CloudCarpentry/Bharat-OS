@@ -29,7 +29,7 @@
       "id": "personality.linux_compat",
       "maturity": "PARTIAL",
       "sources": ["core/personalities/compat/linux"],
-      "evidence": "An unmodified static program with the GNU C library starts, prints and ends on every CPU (x86_64_desktop_headless_linux, the same for arm64 and riscv64, and arm32_edge_headless_linux, in QEMU). It also runs several threads. fork copies all memory at once, and wait4 reports how a child ended (linux_hello/programs.c, host_test_linux_family). No copy-on-write, execve, files, shared libraries or signals. Its threads sleep while they wait for pipes, eventfd, timerfd, poll and epoll (linux_hello/files.c). The other translated calls pass host tests only."
+      "evidence": "An unmodified static program with the GNU C library starts, prints and ends on every CPU (x86_64_desktop_headless_linux, the same for arm64 and riscv64, and arm32_edge_headless_linux, in QEMU). It also runs several threads. fork copies all memory at once, and wait4 reports how a child ended (linux_hello/programs.c, host_test_linux_family). execve starts images that the launcher offered, also joined by pipes and from a program with several threads (linux_hello/exec.c, host_test_linux_exec, host_test_process_replace). No copy-on-write, files, shared libraries or signals. Its threads sleep while they wait for pipes, eventfd, timerfd, poll and epoll (linux_hello/files.c). The other translated calls pass host tests only."
     },
     {
       "id": "personality.android_compat",

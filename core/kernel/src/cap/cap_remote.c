@@ -116,8 +116,10 @@ static struct {
 
 bool cap_type_can_cross_cores(cap_type_t type) {
     /* For other types object_ref is an address of an object that one CPU owns. That is
-     * so for a process as well, but its operations run on its owner. */
-    return type == CAP_TYPE_MEMORY || type == CAP_TYPE_ENDPOINT || type == CAP_TYPE_PROCESS;
+     * so for a process as well, but its operations run on its owner. An executable image never
+     * changes, so every CPU may read it. */
+    return type == CAP_TYPE_MEMORY || type == CAP_TYPE_ENDPOINT || type == CAP_TYPE_PROCESS ||
+           type == CAP_TYPE_EXECUTABLE;
 }
 
 bool cap_remote_cpu_ready(uint32_t core) {

@@ -82,7 +82,7 @@ NATIVE_COUNTERPARTS = {
     "syscall.clock_gettime": "program_on_cpu0.clock.at_home",
     "thread_start_and_join": "program_on_cpu0.thread_start_and_join.same_cpu",
     "futex_round_trip": "program_on_cpu0.thread_round_trip.same_cpu",
-    "fork_exit_wait.own_0": "program_on_cpu0.program_start.until_reaped",
+    "fork_exec_exit_wait": "program_on_cpu0.program_start.until_reaped",
     "pipe_round_trip.programs": "program_on_cpu0.ipc_round_trip.at_home",
 }
 

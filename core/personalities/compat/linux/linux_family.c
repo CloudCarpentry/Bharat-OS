@@ -2,6 +2,7 @@
 #include "linux_family.h"
 
 #include "linux_errno.h"
+#include "linux_exec.h"
 #include "linux_thread.h"
 #include "process/process_copy.h"
 #include "process/user_thread.h"
@@ -143,8 +144,15 @@ long linux_fork(bh_syscall_ctx_t *ctx, uintptr_t flags, uintptr_t stack, uintptr
     }
     copy->parent_id = ctx->process->process_id;
     copy->first_id = state->first_id;
+    /* This may wait for another CPU. Nobody finds the child before it has its data. */
+    const kstatus_t offered = linux_copy_offers(ctx->process, copy, child);
     child->personality_data = copy;
     child->exit_source = &state->children;
+
+    if (offered != K_OK || __atomic_load_n(&ctx->process->ending, __ATOMIC_ACQUIRE)) {
+        process_copy_discard(child);
+        return -LINUX_EAGAIN;
+    }
 
     const long number = linux_program_number(child);
     const int32_t value = (int32_t)number;

@@ -117,6 +117,12 @@ kstatus_t user_thread_release(bh_thread_t *thread, uint32_t cpus, uint32_t prior
     return g_release_status;
 }
 static bool g_states_fail;
+static kstatus_t g_offers_status;
+kstatus_t linux_copy_offers(const struct bh_process *from, linux_process_state_t *to_state,
+                            struct bh_process *to) {
+    assert(from->personality_data && to_state && !to->personality_data);
+    return g_offers_status;
+}
 linux_process_state_t *linux_get_or_create_process_state(struct bh_process *process) {
     return process->personality_data;
 }
@@ -162,6 +168,7 @@ static void reset(void) {
     g_current = &g_programs[0].thread;
     g_copy_status = g_release_status = K_OK;
     g_states_fail = false;
+    g_offers_status = K_OK;
     g_discarded = g_woken = 0U;
 }
 
@@ -228,6 +235,11 @@ static void test_fork_that_fails(void) {
     g_copy_status = K_OK;
     g_states_fail = true;
     assert(linux_fork(&ctx, 0U, 0U, 0U, 0U, NULL) == -LINUX_ENOMEM && g_discarded == 1U);
+    g_states_fail = false;
+    g_offers_status = K_ERR_NO_RESOURCES;
+    assert(linux_fork(&ctx, 0U, 0U, 0U, 0U, NULL) == -LINUX_EAGAIN && g_discarded == 2U);
+    g_offers_status = K_OK;
+    g_discarded = 1U;
     g_states_fail = false;
     assert(linux_fork(&ctx, LINUX_CLONE_CHILD_SETTID, 0U, 0U, BAD_ADDRESS, NULL) == -LINUX_EFAULT);
     assert(linux_fork(&ctx, LINUX_CLONE_PARENT_SETTID, 0U, BAD_ADDRESS, 0U, NULL) == -LINUX_EFAULT);

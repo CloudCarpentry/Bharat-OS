@@ -342,8 +342,8 @@ int main(void) {
 
     // A program cannot be replaced by another one yet
     ret = linux_syscall_handler(LINUX_X86_64_SYS_EXECVE, (long)"/bin/sh", 0, 0, 0, 0, 0);
-    assert(ret == -38);
-    printf("  execve('/bin/sh') -> ENOSYS\n");
+    assert(ret == -2);
+    printf("  execve('/bin/sh') -> ENOENT\n");
 
     printf("\n====================================================================\n");
     printf("[PASS] All Phase 4 Linux Ecosystem Features Verified Successfully!\n");

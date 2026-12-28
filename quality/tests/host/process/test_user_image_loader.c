@@ -278,6 +278,63 @@ static void unload(void) {
     g_pages_in_use = 0U;
 }
 
+#if !defined(BHARAT_PROFILE_MPU_ONLY)
+static kstatus_t prepare_start(const personality_start_t *start, uintptr_t *out_sp) {
+    assert(start->arguments && start->arguments->arguments == 1U);
+    assert(start->stack_page_count == BH_USER_STACK_DEFAULT_SIZE / PAGE_SIZE);
+    for (size_t i = 0; i < start->stack_page_count; ++i)
+        assert(start->stack_pages[i] ==
+               (uint8_t *)mapping_of(start->stack_page_va - i * PAGE_SIZE)->pa);
+    if (step_fails()) return K_ERR_OVERFLOW;
+    *out_sp = start->stack_page_va + 0x100U;
+    return K_OK;
+}
+
+/* A program that takes the place of another one: no capabilities, and the process still
+ * describes the old one */
+static void test_replacement(void) {
+    static const personality_ops_t ops = {.prepare_start = prepare_start};
+    const personality_arguments_t arguments = {.strings = "x", .size = 2U, .arguments = 1U};
+    const bh_user_image_t image = {.bytes = g_file, .size = sizeof(g_file), .name = "next",
+                                   .flags = BH_USER_IMAGE_REPLACES, .arguments = &arguments};
+    bh_process_t process = {.personality = {.kind = BH_PERSONALITY_LINUX}, .personality_ops = &ops,
+                            .brk_start = 0x77U, .brk_current = 0x77U};
+    bh_user_image_result_t result;
+    uint32_t failures = 0U;
+    unload();
+    for (;; ++failures) {
+        memset(g_memory, DIRTY, sizeof(g_memory));
+        g_steps_left = failures + 1U;
+        g_account.limit = ~(size_t)0U;
+        const kstatus_t status = bh_user_image_load(&process, &g_aspace, &image, &result);
+        assert(g_caps == 0U && process.brk_start == 0x77U && process.brk_current == 0x77U);
+        if (status == K_OK) break;
+        assert(g_pages_in_use == 0U && g_account.used == 0U);
+        for (uint32_t i = 0; i < REGIONS; ++i) assert(g_regions[i].length == 0U);
+    }
+    assert(failures >= 5U && result.startup_va == 0U);
+    const uintptr_t end = g_aspace.user_base + DATA_AT + DATA_MEMORY;
+    assert(result.brk_start >= end && result.brk_start < end + PAGE_SIZE);
+    unload();
+}
+#endif
+
+static void test_check(uintptr_t base) {
+    const bh_personality_kind_t native = BH_PERSONALITY_NATIVE;
+    make_file(base);
+    assert(bh_user_image_check(native, &g_aspace, g_file, sizeof(g_file)) == K_OK);
+    assert(bh_user_image_check(native, &g_aspace, g_file, 100U) == K_ERR_INVALID_ARG);
+    assert(bh_user_image_check(native, NULL, g_file, sizeof(g_file)) == K_ERR_INVALID_ARG);
+    ((file_header_t *)(void *)g_file)->machine = 40U;
+    assert(bh_user_image_check(native, &g_aspace, g_file, sizeof(g_file)) == K_ERR_UNSUPPORTED);
+#if !defined(BHARAT_PROFILE_MPU_ONLY)
+    make_file(0U); /* native programs are not moved, others are */
+    assert(bh_user_image_check(native, &g_aspace, g_file, sizeof(g_file)) == K_ERR_INVALID_ARG);
+    assert(bh_user_image_check(BH_PERSONALITY_LINUX, &g_aspace, g_file, sizeof(g_file)) == K_OK);
+#endif
+    make_file(base);
+}
+
 int main(void) {
 #if defined(BHARAT_PROFILE_MPU_ONLY)
     const uintptr_t base = 0U;
@@ -287,7 +344,7 @@ int main(void) {
     g_aspace.user_limit = 0x50000000U;
 #endif
     g_aspace.account = &g_account;
-    make_file(base);
+    test_check(base);
     bh_process_t process = {.addr_space = &g_aspace,
                             .security_sandbox_ctx = (capability_table_t *)(uintptr_t)1U};
     bh_user_image_result_t result;
@@ -321,6 +378,9 @@ int main(void) {
         const bool owns = (g_regions[i].region_flags & VM_REGION_FLAG_OWNS_PAGES) != 0U;
         assert(owns == (base != 0U));
     }
+#if !defined(BHARAT_PROFILE_MPU_ONLY)
+    test_replacement();
+#endif
     printf("user image loader: %u failing steps, OK\n", failures);
     return 0;
 }

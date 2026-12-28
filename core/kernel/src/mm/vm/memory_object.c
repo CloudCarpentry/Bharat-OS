@@ -22,7 +22,7 @@ kstatus_t bh_memory_object_alloc(mem_account_t *account, size_t length, uint64_t
     return K_OK;
 }
 
-static void *memory_object_address(uint64_t physical_base) {
+void *bh_memory_object_address(uint64_t physical_base) {
     return mpu_user_window_is_shared(physical_base) ? (void *)(uintptr_t)physical_base : NULL;
 }
 
@@ -39,7 +39,7 @@ static page_t *memory_object_page(uint64_t physical_base) {
     return page != NULL && (page->flags & PAGE_FLAG_MEMORY_OBJECT) != 0U ? page : NULL;
 }
 
-static void *memory_object_address(uint64_t physical_base) {
+void *bh_memory_object_address(uint64_t physical_base) {
     return memory_object_page(physical_base) != NULL
                ? physmap_phys_to_virt((phys_addr_t)physical_base) : NULL;
 }
@@ -169,7 +169,7 @@ static kstatus_t find_shared_word(const bh_process_t *self, uint32_t cap_id, uin
     if (to_wake && cap_memory_is_read_only(&memory)) return K_ERR_CAP_DENIED;
 
     /* Not the registers of a device, nor what is not known to be memory */
-    const void *start = memory_object_address(memory.object_ref);
+    const void *start = bh_memory_object_address(memory.object_ref);
     if (start == NULL || memory.scope_id == 0U || cap_memory_is_uncached(&memory) ||
         cap_memory_is_device(&memory)) return K_ERR_UNSUPPORTED;
     if (position % sizeof(uint32_t) != 0U || position >= memory.scope_id) return K_ERR_INVALID_ARG;

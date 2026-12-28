@@ -511,6 +511,19 @@ kstatus_t sched_visit_cpu(uint32_t cpu) {
   return sched_go_to_kernel_cpu(thread);
 }
 
+void sched_finish_kernel_work_first(void) {
+  bh_thread_t *thread = sched_current_thread();
+  if (thread && sched_is_program(thread)) {
+    thread->visiting = true;
+  }
+}
+
+void sched_leave_kernel_work_and_end(void) {
+  sched_current_thread()->visiting = false;
+  sched_thread_exit_trampoline();
+  __builtin_unreachable();
+}
+
 void sched_end_kernel_work(void) {
   bh_thread_t *thread = sched_current_thread();
   if (!thread || !sched_is_program(thread) || thread->state == THREAD_STATE_TERMINATED) {

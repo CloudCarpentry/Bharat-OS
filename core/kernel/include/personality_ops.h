@@ -9,6 +9,15 @@ struct bh_thread;
 typedef struct bh_thread bh_thread_t;
 struct bh_process;
 
+/* What a program is told at its start. The strings follow each other, each with its 0: first the
+ * arguments, then the environment. */
+typedef struct personality_arguments {
+    const char *strings;
+    size_t size;
+    uint32_t arguments;
+    uint32_t environment;
+} personality_arguments_t;
+
 /* A program that is loaded and has not started */
 typedef struct personality_start {
     const uint8_t *image;
@@ -19,6 +28,10 @@ typedef struct personality_start {
     uint8_t *stack_page;  /* the kernel's view of the highest page of the stack */
     uintptr_t stack_page_va;
     size_t stack_page_size;
+    /* The highest pages of the stack from stack_page downwards, or NULL for only that one */
+    uint8_t *const *stack_pages;
+    size_t stack_page_count;
+    const personality_arguments_t *arguments; /* or NULL: only its name */
 } personality_start_t;
 
 // Forward declaration of trap_frame_t without typedef redefinition issues.
@@ -39,8 +52,13 @@ typedef struct personality_ops {
     long (*normalize_syscall_return)(bh_operation_result_t result);
 
     /* Fills the stack that the program expects at its start, and returns its stack pointer.
-     * Refuses an image that the personality cannot run. */
+     * Refuses an image that the personality cannot run, and with K_ERR_OVERFLOW arguments that
+     * do not fit. */
     kstatus_t (*prepare_start)(const personality_start_t *start, uintptr_t *out_sp);
+
+    /* Lets a program that has not started begin the image of this capability, in its own CSpace,
+     * under a name whose meaning the personality defines. NULL if its programs cannot. */
+    kstatus_t (*offer_executable)(struct bh_process *process, const char *name, uint32_t cap);
 
     /* The last thread of a program is gone. Closes what others may wait for. The program can
      * still be asked how it ended. Interrupts are off. */

@@ -12,6 +12,7 @@
 #include "hal/hal.h"
 #include "slab.h"
 #include "mm/mem_account.h"
+#include "process/process_limits.h"
 
 /* Of every thread. Nobody has measured how much of it is used, so do not make it smaller. */
 #define KERNEL_STACK_SIZE 16384U
@@ -20,10 +21,10 @@
 #include "arch/arch_ext_state.h"
 #include "panic.h"
 
-#define SCHED_MAX_THREADS 128U
+#define SCHED_MAX_THREADS THREAD_MAX_PER_CPU
 _Static_assert(SCHED_MAX_THREADS <= (1U << SCHED_THREAD_SLOT_BITS), "slots fit into thread numbers");
 _Static_assert(MAX_SUPPORTED_CORES <= (1U << SCHED_CPU_BITS), "CPUs fit into thread numbers");
-#define SCHED_MAX_PROCESSES 32U
+#define SCHED_MAX_PROCESSES PROCESS_MAX_PER_CPU
 #define SCHED_MAX_PENDING_SUGGESTIONS 64U
 #define SCHED_AFFINITY_ANY 0xFFFFFFFFU
 #define CFS_NICE_0_WEIGHT 1024U

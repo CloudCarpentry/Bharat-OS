@@ -10,14 +10,16 @@
 #include "hal/hal_timer.h"
 #include "lib/base/string.h"
 #include "atomic.h"
+#include "process/process_limits.h"
 #include "slab.h"
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <bharat/cap/cap_validate.h>
 
-#define BH_CAP_CSPACES_PER_CORE 64U
-#define BH_CAP_CSPACE_SLOT_BITS 7U
+/* More than there are programs: the table of one that ended can stay for a while */
+#define BH_CAP_CSPACES_PER_CORE (PROCESS_MAX_PER_CPU + 32U)
+#define BH_CAP_CSPACE_SLOT_BITS 8U
 #define BH_CAP_CSPACE_OWNER_BITS 5U
 #define BH_CAP_CSPACE_SLOT_MASK ((UINT32_C(1) << BH_CAP_CSPACE_SLOT_BITS) - 1U)
 #define BH_CAP_CSPACE_GENERATION_MAX \
@@ -123,6 +125,8 @@ bool cap_type_can_cross_cores(cap_type_t type);
 /* Weak hooks for objects that live as long as a capability to them does */
 void bh_memory_object_acquire(uint64_t physical_base);
 void bh_memory_object_release(uint64_t physical_base);
+void executable_image_acquire(uint64_t image);
+void executable_image_release(uint64_t image);
 int ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_acquire_recv_cap(uint64_t endpoint_obj_ref);
 int ipc_endpoint_release_send_cap(uint64_t endpoint_obj_ref);
@@ -130,6 +134,7 @@ int ipc_endpoint_release_recv_cap(uint64_t endpoint_obj_ref);
 
 static inline void cap_object_ref_acquire(cap_type_t type, uint64_t object_ref, cap_rights_mask_t rights) {
     if (type == CAP_TYPE_MEMORY) bh_memory_object_acquire(object_ref);
+    if (type == CAP_TYPE_EXECUTABLE) executable_image_acquire(object_ref);
     if (type != CAP_TYPE_ENDPOINT) return;
     if ((rights & CAP_RIGHT_ENDPOINT_SEND) != 0U) {
         (void)ipc_endpoint_acquire_send_cap(object_ref);
@@ -141,6 +146,7 @@ static inline void cap_object_ref_acquire(cap_type_t type, uint64_t object_ref, 
 
 static inline void cap_object_ref_release(cap_type_t type, uint64_t object_ref, cap_rights_mask_t rights) {
     if (type == CAP_TYPE_MEMORY) bh_memory_object_release(object_ref);
+    if (type == CAP_TYPE_EXECUTABLE) executable_image_release(object_ref);
     if (type != CAP_TYPE_ENDPOINT) return;
     if ((rights & CAP_RIGHT_ENDPOINT_SEND) != 0U) {
         (void)ipc_endpoint_release_send_cap(object_ref);

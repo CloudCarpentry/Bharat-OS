@@ -74,6 +74,15 @@ static void drop_files(linux_process_state_t *st) {
     }
 }
 
+void linux_close_files_for_exec(linux_process_state_t *st) {
+    for (int fd = 0; fd < LINUX_MAX_FDS; ++fd) {
+        linux_fd_map_t file = st->fd_table[fd];
+        if (file.type == LINUX_FD_TYPE_NONE || (file.open_flags & LINUX_O_CLOEXEC) == 0U) continue;
+        st->fd_table[fd] = (linux_fd_map_t){0};
+        drop_file(&file);
+    }
+}
+
 void linux_program_ended(struct bh_process *proc) {
     if (!proc->personality_data) return;
     drop_files(proc->personality_data);
@@ -86,5 +95,6 @@ void linux_destroy_process_state(struct bh_process *proc) {
     drop_files(st); /* if it never had a thread */
     linux_family_end(proc);
     proc->personality_data = NULL;
+    kfree(st->offers); /* the capabilities go with the CSpace */
     kfree(st);
 }

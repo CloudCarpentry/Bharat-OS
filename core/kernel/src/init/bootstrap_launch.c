@@ -3,6 +3,8 @@
 #include "sched/sched.h"
 #include "process/user_image_loader.h"
 #include "process/user_thread.h"
+#include "process/executable_image.h"
+#include "process/process_limits.h"
 #include "process/system_query.h"
 #include "arch/user_entry.h"
 #include "capability.h"
@@ -40,6 +42,15 @@ static int same_name(const char *a, const char *b) {
         if (a[i] == 0) return 1;
     }
     return 0;
+}
+
+static const boot_module_t *find_module(const char *name) {
+    for (uint32_t i = 0; g_boot_info && i < g_boot_info->module_count; ++i) {
+        const boot_module_t *module = &g_boot_info->modules[i];
+        if (same_name(module->name, name))
+            return module->phys_start == g_boot_info->init_payload_phys ? NULL : module;
+    }
+    return NULL;
 }
 
 /* Another CPU that is in long kernel work answers late, which is no reason to fail.
@@ -200,7 +211,9 @@ typedef struct {
     uintptr_t opcode;
     uintptr_t arg0;
     uintptr_t arg1;
-    bh_cap_locator_t offer; /* START, BIND_NAMESVC */
+    bh_cap_locator_t offer; /* START, BIND_NAMESVC, OFFER_EXECUTABLE */
+    bh_executable_offer_t executable;             /* OFFER_EXECUTABLE */
+    bh_personality_kind_t executable_personality;
     bool is_caller;         /* the program manages itself */
     bh_process_image_result_t info; /* QUERY */
     uint32_t launch_event_cap;      /* REAP */
@@ -225,6 +238,22 @@ static kstatus_t place_program(process_op_t *op) {
     op->child->cpu_limit = cpus;
     if (priority != 0U) op->child->priority_limit = priority;
     return K_OK;
+}
+
+/* Gives the program its own capability to the image. What a path means, its personality knows. */
+static kstatus_t offer_executable(const process_op_t *op) {
+    bh_process_t *child = op->child;
+    const personality_ops_t *ops = child->personality_ops;
+    if (child->personality.kind == BH_PERSONALITY_NATIVE || !ops || !ops->offer_executable)
+        return K_ERR_UNSUPPORTED;
+    if (op->executable_personality != child->personality.kind) return K_ERR_INVALID_ARG;
+    capability_table_t *table = child->security_sandbox_ctx;
+    uint32_t received = 0U;
+    kstatus_t status = bh_cap_transfer_install(&op->offer, table, CAP_RIGHT_EXECUTE, &received);
+    if (status != K_OK) return status;
+    status = ops->offer_executable(child, op->executable.path, received);
+    if (status != K_OK) (void)close_capability(table, received);
+    return status;
 }
 
 /* Runs on the CPU that owns the program. */
@@ -283,6 +312,9 @@ static kstatus_t process_op_here(process_op_t *op) {
         status = give_endpoint(child, &op->offer, CAP_RIGHT_ENDPOINT_SEND, &received, &startup);
         if (status == K_OK) startup->bootstrap.namesvc_endpoint = received;
         return status;
+    case BH_PROCESS_OP_OFFER_EXECUTABLE:
+        if (!thread || thread->owner_state != THREAD_OWNER_NONE) return K_ERR_BAD_STATE;
+        return offer_executable(op);
     case BH_PROCESS_OP_START:
         if (!thread || thread->owner_state != THREAD_OWNER_NONE) return K_ERR_BAD_STATE;
         if (op->arg0 != 0) {
@@ -345,6 +377,31 @@ static kstatus_t notify_device_interrupt(const capability_table_t *table,
 #endif
 }
 
+/* A capability of the caller, with these rights and the one to pass it on */
+static kstatus_t find_executable(const capability_table_t *table, uint32_t cap,
+                                 cap_rights_mask_t rights, const executable_image_t **out) {
+    capability_entry_t entry;
+    if (cap_table_lookup(table, cap, CAP_TYPE_EXECUTABLE, rights, &entry) != 0)
+        return K_ERR_CAP_DENIED;
+    *out = (const executable_image_t *)(uintptr_t)entry.object_ref;
+    return K_OK;
+}
+
+static kstatus_t read_offer(capability_table_t *table, process_op_t *op) {
+    bh_executable_offer_t *offer = &op->executable;
+    const bh_status_t copied = bh_copy_from_user(offer, (const void *)op->arg0, sizeof(*offer));
+    if (copied != BH_OK) return bh_status_to_kstatus(copied);
+    if (offer->version != BH_EXECUTABLE_ABI_VERSION || offer->struct_size != sizeof(*offer) ||
+        offer->reserved != 0U || offer->path[0] == 0 ||
+        offer->path[sizeof(offer->path) - 1U] != 0) return K_ERR_INVALID_ARG;
+    const executable_image_t *image;
+    const kstatus_t found = find_executable(table, offer->executable_cap,
+                                            CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE, &image);
+    if (found != K_OK) return found;
+    op->executable_personality = image->personality;
+    return bh_cap_transfer_capture(table, offer->executable_cap, CAP_RIGHT_EXECUTE, &op->offer);
+}
+
 /* cap is a live process capability of the caller. The program may be at home on another
  * CPU, and then the caller's thread goes there to act on it. */
 static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *cap,
@@ -376,6 +433,10 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
         if (status != K_OK) return status;
     }
 
+    if (opcode == BH_PROCESS_OP_OFFER_EXECUTABLE) {
+        status = read_offer(table, &op);
+        if (status != K_OK) return status;
+    }
     if (opcode == BH_PROCESS_OP_NOTIFY_EXIT && arg0 != 0U) {
         const kstatus_t found = find_own_endpoint(table, arg0, &op.exit_endpoint);
         if (found != K_OK) return found;
@@ -465,6 +526,45 @@ static kstatus_t create_image_here(const program_spec_t *spec, capability_table_
     return K_OK;
 }
 
+/* bytes: size bytes of kernel memory */
+static kstatus_t copy_image(uint8_t *bytes, uint64_t address, size_t size) {
+    /* Each fault-safe copy is page-bounded; usercopy deliberately rejects
+     * a single copy exceeding its small-buffer limit. */
+    for (size_t offset = 0; offset < size; offset += PAGE_SIZE) {
+        const size_t amount = size - offset < PAGE_SIZE ? size - offset : PAGE_SIZE;
+        const bh_status_t copied =
+            bh_copy_from_user(bytes + offset, (const void *)(uintptr_t)(address + offset), amount);
+        if (copied != BH_OK) return bh_status_to_kstatus(copied);
+    }
+    return K_OK;
+}
+
+/* Creates the program on this CPU, and tells the launcher at result about it. */
+static kstatus_t create_on_cpu(bh_process_t *parent, const program_spec_t *spec, uint32_t cpu,
+                               uintptr_t result_address) {
+    capability_table_t *table = parent->security_sandbox_ctx;
+    bh_process_t *child = NULL;
+    bh_process_image_result_t result = {0};
+    const uint32_t home = hal_cpu_get_id();
+    kstatus_t status = go_to_cpu(cpu);
+    if (status == K_OK) {
+        status = create_image_here(spec, table, &child, &result);
+        (void)go_to_cpu(home);
+    }
+    if (status != K_OK) return status;
+    status = bh_status_to_kstatus(
+        bh_copy_to_user((void *)result_address, &result, sizeof(result)));
+    if (status != K_OK) {
+        (void)close_capability(table, result.process_cap);
+        (void)go_to_cpu(cpu);
+        destroy_program(child);
+        (void)go_to_cpu(home);
+        return status;
+    }
+    __atomic_store_n(&child->launching, false, __ATOMIC_RELEASE);
+    return K_OK;
+}
+
 static kstatus_t create_image(bh_process_t *parent, uintptr_t opcode, uintptr_t arg0, uintptr_t arg1) {
     uint32_t cpu = 0;
     const uintptr_t personality = opcode >> BH_BOOTSTRAP_PERSONALITY_SHIFT;
@@ -483,41 +583,112 @@ static kstatus_t create_image(bh_process_t *parent, uintptr_t opcode, uintptr_t 
     if (copy != BH_OK) return bh_status_to_kstatus(copy);
     void *bytes = kmalloc(req.image_size);
     if (!bytes) return K_ERR_NO_MEMORY;
-    /* Each fault-safe copy is page-bounded; usercopy deliberately rejects
-     * a single copy exceeding its small-buffer limit. */
-    for (size_t offset = 0; offset < req.image_size; offset += PAGE_SIZE) {
-        size_t amount = req.image_size - offset;
-        if (amount > PAGE_SIZE) amount = PAGE_SIZE;
-        copy = bh_copy_from_user((uint8_t *)bytes + offset,
-            (const void *)(uintptr_t)(req.image_address + offset), amount);
-        if (copy != BH_OK) { kfree(bytes); return bh_status_to_kstatus(copy); }
-    }
-
-    capability_table_t *table = parent->security_sandbox_ctx;
-    program_spec_t spec = {.name = req.name, .image = {.bytes = bytes, .size = req.image_size, .name = req.name},
+    const program_spec_t spec = {.name = req.name, .image = {.bytes = bytes, .size = req.image_size, .name = req.name},
                            .priority = req.priority, .cpu_limit = parent->cpu_limit,
                            .starter = parent->account,
                            .personality = (bh_personality_id_t)personality};
-    bh_process_t *child = NULL;
-    bh_process_image_result_t result = {0};
-    uint32_t home = hal_cpu_get_id();
-    status = go_to_cpu(cpu);
-    if (status == K_OK) {
-        status = create_image_here(&spec, table, &child, &result);
-        (void)go_to_cpu(home);
-    }
+    status = copy_image(bytes, req.image_address, req.image_size);
+    if (status == K_OK) status = create_on_cpu(parent, &spec, cpu, arg1);
     kfree(bytes);
+    return status;
+}
+
+/* --- Executable images --- */
+
+static bool personality_runs(uint32_t kind) {
+    if (kind == BH_PERSONALITY_NATIVE) return true;
+    if (kind > BH_PERSONALITY_MAX) return false;
+    const personality_ops_t *ops = bh_personality_registry_get_ops((bh_personality_kind_t)kind);
+    return ops && ops->prepare_start;
+}
+
+/* With one reference to the image */
+static kstatus_t executable_from_memory(bh_process_t *parent, const bh_executable_request_t *req,
+                                        executable_image_t **out) {
+    if (req->size == 0U || req->address > UINTPTR_MAX || req->size > UINTPTR_MAX - req->address)
+        return K_ERR_INVALID_ARG;
+    if (req->size > EXECUTABLE_MAX_BYTES) return K_ERR_OVERFLOW;
+    const size_t size = (size_t)req->size;
+    uint64_t memory = 0U;
+    kstatus_t status = bh_memory_object_alloc(
+        parent->account, (size + PAGE_SIZE - 1U) & ~(size_t)(PAGE_SIZE - 1U), &memory);
+    if (status != K_OK) return status;
+    uint8_t *bytes = bh_memory_object_address(memory);
+    status = copy_image(bytes, req->address, size);
+    /* Checked after the copy, so the caller cannot change it in between */
+    if (status == K_OK)
+        status = executable_image_create(parent->account, (bh_personality_kind_t)req->kind,
+                                         parent->addr_space, bytes, size, memory, req->name, out);
+    if (status != K_OK) bh_memory_object_release(memory);
+    return status;
+}
+
+static kstatus_t executable_from_module(bh_process_t *parent, const bh_executable_request_t *req,
+                                        executable_image_t **out) {
+    if (req->address != 0U || req->size != 0U || req->name[0] == 0) return K_ERR_INVALID_ARG;
+    const boot_module_t *module = find_module(req->name);
+    if (!module || module->size == 0U) return K_ERR_NOT_FOUND;
+    return executable_image_create(parent->account, (bh_personality_kind_t)req->kind,
+                                   parent->addr_space, physmap_phys_to_virt(module->phys_start),
+                                   module->size, 0U, req->name, out);
+}
+
+static kstatus_t create_executable(bh_process_t *parent, uintptr_t arg0, uintptr_t arg1) {
+    bh_executable_request_t req;
+    const bh_status_t copied = bh_copy_from_user(&req, (const void *)arg0, sizeof(req));
+    if (copied != BH_OK) return bh_status_to_kstatus(copied);
+    if (req.version != BH_EXECUTABLE_ABI_VERSION || req.struct_size != sizeof(req) ||
+        req.name[sizeof(req.name) - 1U] != 0) return K_ERR_INVALID_ARG;
+    if (!personality_runs(req.kind)) return K_ERR_UNSUPPORTED;
+    executable_image_t *image = NULL;
+    kstatus_t status = K_ERR_INVALID_ARG;
+    if (req.source == BH_EXECUTABLE_FROM_MODULE)
+        status = executable_from_module(parent, &req, &image);
+    else if (req.source == BH_EXECUTABLE_FROM_MEMORY)
+        status = executable_from_memory(parent, &req, &image);
+    if (status != K_OK) return status;
+
+    capability_table_t *table = parent->security_sandbox_ctx;
+    bh_executable_result_t result = {0};
+    if (cap_table_grant(table, CAP_TYPE_EXECUTABLE, (uint64_t)(uintptr_t)image,
+                        CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE, &result.executable_cap) != 0)
+        status = K_ERR_NO_RESOURCES;
+    /* From here on only the capability keeps the image */
+    executable_image_release((uint64_t)(uintptr_t)image);
     if (status != K_OK) return status;
     status = bh_status_to_kstatus(bh_copy_to_user((void *)arg1, &result, sizeof(result)));
-    if (status != K_OK) {
-        (void)close_capability(table, result.process_cap);
-        (void)go_to_cpu(cpu);
-        destroy_program(child);
-        (void)go_to_cpu(home);
-        return status;
-    }
-    __atomic_store_n(&child->launching, false, __ATOMIC_RELEASE);
-    return K_OK;
+    if (status != K_OK) (void)close_capability(table, result.executable_cap);
+    return status;
+}
+
+static kstatus_t start_executable(bh_process_t *parent, uintptr_t opcode, uintptr_t arg0,
+                                  uintptr_t arg1) {
+    uint32_t cpu = 0;
+    if ((opcode >> BH_BOOTSTRAP_PERSONALITY_SHIFT) != 0U) return K_ERR_INVALID_ARG;
+    kstatus_t status = program_home(parent, opcode, &cpu);
+    if (status != K_OK) return status;
+    bh_executable_start_t req;
+    bh_status_t copied = bh_copy_from_user(&req, (const void *)arg0, sizeof(req));
+    if (copied == BH_OK)
+        copied = bh_user_range_validate((void *)arg1, sizeof(bh_process_image_result_t),
+                                        BH_USER_ACCESS_WRITE);
+    if (copied != BH_OK) return bh_status_to_kstatus(copied);
+    if (req.version != BH_EXECUTABLE_ABI_VERSION || req.struct_size != sizeof(req) ||
+        req.priority > SCHED_MAX_PRIORITY || req.name[sizeof(req.name) - 1U] != 0)
+        return K_ERR_INVALID_ARG;
+    const executable_image_t *image;
+    status = find_executable(parent->security_sandbox_ctx, req.executable_cap, CAP_RIGHT_EXECUTE,
+                             &image);
+    if (status != K_OK) return status;
+    /* Another thread of the launcher may close the capability meanwhile */
+    executable_image_acquire((uint64_t)(uintptr_t)image);
+    const program_spec_t spec = {
+        .name = req.name, .image = {.bytes = image->bytes, .size = image->size, .name = req.name},
+        .priority = req.priority, .cpu_limit = parent->cpu_limit, .starter = parent->account,
+        .personality = image->personality};
+    status = create_on_cpu(parent, &spec, cpu, arg1);
+    executable_image_release((uint64_t)(uintptr_t)image);
+    return status;
 }
 
 typedef struct {
@@ -593,17 +764,8 @@ static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *a
      * SEND delegation. */
     if (req.namesvc_cap == 0U && !(authority->rights & CAP_RIGHT_BOOTSTRAP_BIND))
         return K_ERR_CAP_DENIED;
-    const boot_module_t *module = NULL;
-    if (g_boot_info) {
-        for (uint32_t i = 0; i < g_boot_info->module_count; ++i) {
-            if (same_name(g_boot_info->modules[i].name, req.module_name)) {
-                module = &g_boot_info->modules[i];
-                break;
-            }
-        }
-    }
-    if (!module || module->phys_start == g_boot_info->init_payload_phys)
-        return K_ERR_NOT_FOUND;
+    const boot_module_t *module = find_module(req.module_name);
+    if (!module) return K_ERR_NOT_FOUND;
 
     capability_table_t *table = parent->security_sandbox_ctx;
     launch_t launch = {
@@ -754,6 +916,9 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         if (opcode != BH_CAP_OP_CLOSE) return K_ERR_UNSUPPORTED;
         return close_capability(parent_table, (uint32_t)cap_id);
     }
+    if (dispatch_cap.type == CAP_TYPE_EXECUTABLE)
+        return opcode == BH_CAP_OP_CLOSE ? close_capability(parent_table, (uint32_t)cap_id)
+                                         : K_ERR_UNSUPPORTED;
     if (dispatch_cap.type == CAP_TYPE_PROCESS && opcode == BH_MEMORY_OP_CREATE) {
         if (dispatch_cap.object_ref != (uint64_t)(uintptr_t)parent) return K_ERR_CAP_OWNERSHIP;
         if ((dispatch_cap.rights & CAP_RIGHT_RESOURCE_ALLOC) == 0U) return K_ERR_CAP_DENIED;
@@ -793,7 +958,7 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
          opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT || opcode == BH_PROCESS_OP_QUERY_MEMORY ||
          opcode == BH_PROCESS_OP_SET_OBJECT_LIMITS || opcode == BH_PROCESS_OP_QUERY_OBJECTS ||
          opcode == BH_PROCESS_OP_QUERY_EXIT || opcode == BH_PROCESS_OP_NOTIFY_EXIT ||
-         opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {
+         opcode == BH_PROCESS_OP_OFFER_EXECUTABLE || opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {
         return invoke_process(parent, &dispatch_cap, (uint32_t)cap_id, opcode, arg0, arg1);
     }
     capability_entry_t authority;
@@ -845,21 +1010,9 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
             return K_ERR_INVALID_ARG;
         }
 
-        const boot_module_t *module = NULL;
-        uint32_t module_idx = 0;
-        if (g_boot_info) {
-            for (uint32_t i = 0; i < g_boot_info->module_count; ++i) {
-                if (same_name(g_boot_info->modules[i].name, req.module_name)) {
-                    module = &g_boot_info->modules[i];
-                    module_idx = i;
-                    break;
-                }
-            }
-        }
-
-        if (!module || module->phys_start == g_boot_info->init_payload_phys || module->size == 0) {
-            return K_ERR_NOT_FOUND;
-        }
+        const boot_module_t *module = find_module(req.module_name);
+        if (!module || module->size == 0) return K_ERR_NOT_FOUND;
+        const uint32_t module_idx = (uint32_t)(module - g_boot_info->modules);
 
         address_space_t *aspace = parent->addr_space;
         if (!aspace || !aspace->prot_domain) {
@@ -904,8 +1057,11 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
 
         return bh_status_to_kstatus(bh_copy_to_user((void *)arg1, &result, sizeof(result)));
     }
+    if (opcode == BH_BOOTSTRAP_OP_CREATE_EXECUTABLE) return create_executable(parent, arg0, arg1);
     const uintptr_t operation = opcode & ((1U << BH_BOOTSTRAP_ON_CPU_SHIFT) - 1U);
     if (operation == BH_BOOTSTRAP_OP_CREATE_IMAGE) return create_image(parent, opcode, arg0, arg1);
+    if (operation == BH_BOOTSTRAP_OP_START_EXECUTABLE)
+        return start_executable(parent, opcode, arg0, arg1);
     if (operation == BH_BOOTSTRAP_OP_LAUNCH) return launch_module(parent, &authority, opcode, arg0, arg1);
     return K_ERR_UNSUPPORTED;
 }

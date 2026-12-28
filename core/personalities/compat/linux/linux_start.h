@@ -5,8 +5,8 @@
 #include <stdint.h>
 #include "personality_ops.h"
 
-/* Writes argc, argv, envp and the auxiliary vector as Linux does. The program's only
- * argument is its name, and its environment is empty. */
+/* Writes argc, argv, envp and the auxiliary vector as Linux does. Without start->arguments the
+ * only argument is the name, and the environment is empty. */
 kstatus_t linux_prepare_start(const personality_start_t *start, uintptr_t *out_sp);
 
 /* A number that nobody can guess, from the CPU. False if the CPU offers none. */

@@ -658,6 +658,7 @@ int sched_quarantine_thread(bh_thread_t *thread, uint32_t reason);
 struct bh_process {
     uint64_t process_id;
     address_space_t* addr_space;
+    address_space_t* old_space; /* of the program that this one replaced, until no CPU uses it */
     bh_thread_t* main_thread; /* its first thread, or NULL once that one is gone */
     uint32_t launch_event_cap; /* launcher's send handle that the process's own is derived from */
     uint32_t cpu_limit; /* CPUs that its launcher left to it and its children; 0 is all */
@@ -780,6 +781,10 @@ uint32_t sched_allowed_cpus(const bh_thread_t *thread);
  * them. Call it on the home CPU of the program. Threads that run elsewhere end a little
  * later, and process_destroy() is refused until then. On failure the home CPU tries again. */
 kstatus_t process_end_threads(bh_process_t *process);
+/* The same for one thread, which is not the calling one */
+kstatus_t process_end_thread(bh_thread_t *thread);
+/* Frees process->old_space. K_ERR_BUSY while a CPU may still use it. */
+kstatus_t process_free_old_space(bh_process_t *process);
 
 typedef enum {
   PROCESS_RUNS = 0,
@@ -843,6 +848,11 @@ bool sched_kernel_work_is_away(void);
  * Fails, on the CPU where it was, if cpu does not answer. The way home does not fail:
  * the thread sleeps until its home answers, because it can do nothing without it. */
 kstatus_t sched_visit_cpu(uint32_t cpu);
+/* From now on the calling thread, which is at home, ends only when its kernel work does, so that
+ * it can give back what it holds. It has to look at terminate_pending and process->ending. */
+void sched_finish_kernel_work_first(void);
+/* Ends the calling thread, also after the above */
+void sched_leave_kernel_work_and_end(void) __attribute__((noreturn));
 
 /* True if cpu has not served requests from other CPUs for some seconds. Do not start
  * anything that needs it. It may still run, so what it owns or uses must not be reused. */

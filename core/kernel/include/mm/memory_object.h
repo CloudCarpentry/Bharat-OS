@@ -12,6 +12,9 @@
 /* Zeroed memory with one reference, which account pays for. length: whole pages. */
 kstatus_t bh_memory_object_alloc(mem_account_t *account, size_t length, uint64_t *out_base);
 
+/* Where the kernel finds memory that bh_memory_object_alloc() returned */
+void *bh_memory_object_address(uint64_t physical_base);
+
 /* Serves BH_MEMORY_OP_CREATE. request and result are user addresses. */
 kstatus_t bh_memory_object_create(capability_table_t *table, uintptr_t request,
                                   uintptr_t result);
