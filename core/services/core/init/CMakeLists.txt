@@ -41,6 +41,10 @@ if(BHARAT_BUILD_SVC_GUI_SHOWCASE)
 endif()
 if(BHARAT_BUILD_SVC_MOBILE_TELEPHONY OR BHARAT_BUILD_SVC_DEVICE_POWER OR "${BHARAT_DEVICE_PROFILE}" STREQUAL "MOBILE")
     target_compile_definitions(init PRIVATE BHARAT_INIT_START_MOBILE_SERVICES)
+    target_include_directories(init PRIVATE
+        ${CMAKE_SOURCE_DIR}/interface/contracts/mobile
+        ${CMAKE_SOURCE_DIR}/interface/contracts/power
+    )
 endif()
 if("${BHARAT_GUI_LEVEL}" STREQUAL "windows")
     target_compile_definitions(init PRIVATE BHARAT_INIT_START_WINDOW_PROGRAMS)

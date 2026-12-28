@@ -5,6 +5,8 @@
 
 #define BH_TEL_MAX_CLIENTS 16U
 #define BH_TEL_MAX_WIRE_PAYLOAD 256U
+#define BH_TEL_MAX_SMS_SESSIONS 4U
+#define BH_TEL_SMS_SESSION_TIMEOUT_MS 5000ULL
 
 typedef struct bh_tel_client_acl_entry {
     uint64_t sender_pid;
@@ -17,9 +19,13 @@ typedef struct bh_tel_client_acl_entry {
 
 typedef struct bh_tel_sms_assembly {
     uint64_t sender_pid;
+    uint64_t process_object_id;
+    uint64_t started_ms;
     uint32_t msg_id;
+    uint8_t  active;
     uint8_t  expected_chunks;
     uint8_t  next_chunk;
+    uint8_t  reserved;
     uint16_t text_len;
     char     peer_number[BH_TEL_MAX_NUMBER_LEN];
     char     text[BH_TEL_MAX_SMS_LEN];
@@ -28,7 +34,7 @@ typedef struct bh_tel_sms_assembly {
 typedef struct bh_tel_server {
     bh_sim_cellular_service_t sim;
     bh_tel_client_acl_entry_t acl[BH_TEL_MAX_CLIENTS];
-    bh_tel_sms_assembly_t sms_tx;
+    bh_tel_sms_assembly_t sms_tx[BH_TEL_MAX_SMS_SESSIONS];
     bh_sms_message_t sms_rx_cache;
     uint8_t sms_rx_cached;
     uint8_t running;

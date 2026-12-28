@@ -178,6 +178,7 @@ int services_init_main(void) {
     bharat_syscall(BH_SYS_SCHED_SLEEP, 100, 0, 0, 0, 0, 0);
     bharat_runtime_log("USER_INIT: SLEEP_WAKE_OK\n");
     namesvc_client_set_endpoint(init_runtime_namesvc_cap());
+    init_grant_mobile_services_for_desktop();
     if (init_runtime_vm_manager_ready()) {
       init_check_vm_manager();
       init_check_lent_space_ends(init_runtime_namesvc_cap());

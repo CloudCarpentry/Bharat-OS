@@ -16,6 +16,14 @@
 #include <bharat/vm/memory.h>
 #include <ipc_user.h>
 
+#ifdef BHARAT_INIT_START_MOBILE_SERVICES
+#include <bharat/syscalls.h>
+#include <bharat/uapi/syscall/bh_syscall_numbers.h>
+#include <bharat/uapi/syscall/bh_syscall.h>
+#include <bharat_telephony_v1.h>
+#include <bharat_battery_v1.h>
+#endif
+
 /* The CPU after init's own, so that not all system calls and IPC are made on one CPU. */
 static uint32_t process_manager_cpu(const bharat_user_startup_t *startup) {
     if (!startup) return 0U;
@@ -307,13 +315,153 @@ static void give_input_devices(uint32_t namesvc_cap) {
     bharat_runtime_log(given ? "INIT: INPUT_GIVEN_TO_SERVICE\n" : "INIT: NO_INPUT_DEVICE\n");
 }
 
+#ifdef BHARAT_INIT_START_MOBILE_SERVICES
+static void wait_ipc_ticks(uint64_t ticks) {
+    (void)bharat_syscall(BH_SYS_SCHED_SLEEP, ticks, 0, 0, 0, 0, 0);
+}
+
+static void grant_mobile_caps_to_pid(uint64_t target_pid, uint32_t proc_cap) {
+    if (target_pid == 0ULL) return;
+    bharat_service_id_t svc_id = 0;
+    bharat_ipc_endpoint_t ep = BHARAT_CAP_INVALID_HANDLE;
+    uint32_t ver = 0U;
+    if (namesvc_lookup(BH_TELEPHONY_SERVICE_NAME, &svc_id, &ep, &ver) == NAMESVC_STATUS_OK &&
+        ep != BHARAT_CAP_INVALID_HANDLE) {
+        bh_tel_acl_grant_req_t req = {
+            .target_pid = target_pid,
+            .target_process_object_id = 0ULL,
+            .granted_caps = BH_TEL_CAP_READ_STATE | BH_TEL_CAP_CALL_CONTROL |
+                            BH_TEL_CAP_SMS_SEND | BH_TEL_CAP_SMS_READ |
+                            BH_TEL_CAP_RADIO_POWER | BH_TEL_CAP_DATA_CONTROL,
+            .reserved = 0U,
+        };
+        bharat_ipc_msg_header_t hdr = {
+            .header_version = BHARAT_IPC_HEADER_VERSION_V1,
+            .service_id = BHARAT_SERVICE_TELEPHONY_V1,
+            .interface_version = BH_TELEPHONY_ABI_VERSION,
+            .opcode = BH_TEL_OP_GRANT_CLIENT,
+            .payload_size = sizeof(req),
+            .flags = (proc_cap != 0U) ? BHARAT_IPC_FLAG_CAP_DELEGATE : 0U,
+            .capability_transfer = proc_cap,
+        };
+        bharat_ipc_msg_header_t resp_hdr = {0};
+        uint8_t dummy[8];
+        int32_t crc = BHARAT_IPC_STATUS_ERR_BUSY;
+        for (uint32_t tries = 0U; tries < 20U; ++tries) {
+            crc = (proc_cap != 0U)
+                      ? bharat_ipc_call_cap_ex(ep, &hdr, &req, BH_CAP_RIGHT_DELEGATE,
+                                               &resp_hdr, dummy, sizeof(dummy), 100U)
+                      : bharat_ipc_call_ex(ep, &hdr, &req,
+                                           &resp_hdr, dummy, sizeof(dummy), 100U);
+            if (crc != BHARAT_IPC_STATUS_ERR_TIMEOUT && crc != BHARAT_IPC_STATUS_ERR_BUSY) {
+                break;
+            }
+            wait_ipc_ticks(10U);
+        }
+        if (crc == BHARAT_IPC_STATUS_OK && resp_hdr.status == BH_TEL_OK) {
+            bharat_runtime_log("INIT: MOBILE_TEL_GRANT_OK\n");
+        } else if (crc == BHARAT_IPC_STATUS_ERR_TIMEOUT) {
+            bharat_runtime_log("INIT: MOBILE_TEL_IPC_TIMEOUT\n");
+        } else if (crc == BHARAT_IPC_STATUS_ERR_ENDPOINT || crc == BHARAT_IPC_STATUS_ERR_INVALID) {
+            bharat_runtime_log("INIT: MOBILE_TEL_IPC_EP\n");
+        } else if (crc != BHARAT_IPC_STATUS_OK) {
+            bharat_runtime_log("INIT: MOBILE_TEL_IPC_ERR\n");
+        } else if (resp_hdr.status == BH_TEL_ERR_UNAUTHORIZED) {
+            bharat_runtime_log("INIT: MOBILE_TEL_UNAUTH\n");
+        } else {
+            bharat_runtime_log("INIT: MOBILE_TEL_STAT_ERR\n");
+        }
+        (void)bharat_ipc_endpoint_close(ep);
+    } else {
+        bharat_runtime_log("INIT: MOBILE_TEL_LOOKUP_FAIL\n");
+    }
+    ep = BHARAT_CAP_INVALID_HANDLE;
+    if (namesvc_lookup(BH_POWER_SERVICE_NAME, &svc_id, &ep, &ver) == NAMESVC_STATUS_OK &&
+        ep != BHARAT_CAP_INVALID_HANDLE) {
+        bh_pwr_acl_grant_req_v1_t req = {
+            .target_pid = target_pid,
+            .target_process_object_id = 0ULL,
+            .granted_caps = BH_PWR_CAP_READ_TELEMETRY | BH_PWR_CAP_SET_PROFILE |
+                            BH_PWR_CAP_CHARGING_POLICY | BH_PWR_CAP_THERMAL_POLICY,
+            .reserved = 0U,
+        };
+        bharat_ipc_msg_header_t hdr = {
+            .header_version = BHARAT_IPC_HEADER_VERSION_V1,
+            .service_id = BHARAT_SERVICE_DEVICE_POWER_V1,
+            .interface_version = BH_POWER_ABI_VERSION,
+            .opcode = BH_PWR_OP_GRANT_CLIENT,
+            .payload_size = sizeof(req),
+            .flags = (proc_cap != 0U) ? BHARAT_IPC_FLAG_CAP_DELEGATE : 0U,
+            .capability_transfer = proc_cap,
+        };
+        bharat_ipc_msg_header_t resp_hdr = {0};
+        uint8_t dummy[8];
+        int32_t crc = BHARAT_IPC_STATUS_ERR_BUSY;
+        for (uint32_t tries = 0U; tries < 20U; ++tries) {
+            crc = (proc_cap != 0U)
+                      ? bharat_ipc_call_cap_ex(ep, &hdr, &req, BH_CAP_RIGHT_DELEGATE,
+                                               &resp_hdr, dummy, sizeof(dummy), 100U)
+                      : bharat_ipc_call_ex(ep, &hdr, &req,
+                                           &resp_hdr, dummy, sizeof(dummy), 100U);
+            if (crc != BHARAT_IPC_STATUS_ERR_TIMEOUT && crc != BHARAT_IPC_STATUS_ERR_BUSY) {
+                break;
+            }
+            wait_ipc_ticks(10U);
+        }
+        if (crc == BHARAT_IPC_STATUS_OK && resp_hdr.status == BH_PWR_OK) {
+            bharat_runtime_log("INIT: DEVICE_POWER_GRANT_OK\n");
+        } else if (crc == BHARAT_IPC_STATUS_ERR_TIMEOUT) {
+            bharat_runtime_log("INIT: DEVICE_POWER_IPC_TIMEOUT\n");
+        } else if (crc == BHARAT_IPC_STATUS_ERR_ENDPOINT || crc == BHARAT_IPC_STATUS_ERR_INVALID) {
+            bharat_runtime_log("INIT: DEVICE_POWER_IPC_EP\n");
+        } else if (crc == BHARAT_IPC_STATUS_ERR_DECODE) {
+            bharat_runtime_log("INIT: DEVICE_POWER_IPC_DECODE\n");
+        } else if (crc == BHARAT_IPC_STATUS_ERR_PERM) {
+            bharat_runtime_log("INIT: DEVICE_POWER_IPC_PERM\n");
+        } else if (crc == BHARAT_IPC_STATUS_ERR_BUSY) {
+            bharat_runtime_log("INIT: DEVICE_POWER_IPC_BUSY\n");
+        } else if (crc == BHARAT_IPC_STATUS_ERR_UNSUPPORTED) {
+            bharat_runtime_log("INIT: DEVICE_POWER_IPC_UNSUP\n");
+        } else if (crc != BHARAT_IPC_STATUS_OK) {
+            bharat_runtime_log("INIT: DEVICE_POWER_IPC_ERR\n");
+        } else if (resp_hdr.status == BH_PWR_ERR_UNAUTHORIZED) {
+            bharat_runtime_log("INIT: DEVICE_POWER_UNAUTH\n");
+        } else {
+            bharat_runtime_log("INIT: DEVICE_POWER_STAT_ERR\n");
+        }
+        (void)bharat_ipc_endpoint_close(ep);
+    } else {
+        bharat_runtime_log("INIT: DEVICE_POWER_LOOKUP_FAIL\n");
+    }
+}
+#endif
+
+#ifdef BHARAT_INIT_START_MOBILE_SERVICES
+static uint64_t g_desktop_pid = 0ULL;
+#endif
+
+void init_grant_mobile_services_for_desktop(void) {
+#ifdef BHARAT_INIT_START_MOBILE_SERVICES
+    if (g_desktop_pid != 0ULL) {
+        grant_mobile_caps_to_pid(g_desktop_pid, 0U);
+    }
+#endif
+}
+
 static int start_desktop(void *ctx) {
     const init_service_runtime_t *sr = ctx;
     if (!sr) return -1;
     const int status = give_screen_to_broker(sr->namesvc_cap);
     if (status != 0) return status;
     give_input_devices(sr->namesvc_cap); /* the desktop is useful to look at without them */
-    return spawn_service(ctx);
+    const int spawn_st = spawn_service(ctx);
+#ifdef BHARAT_INIT_START_MOBILE_SERVICES
+    if (spawn_st == 0) {
+        g_desktop_pid = sr->launch.process_id;
+        grant_mobile_caps_to_pid(g_desktop_pid, 0U);
+    }
+#endif
+    return spawn_st;
 }
 
 static int stub_rollback(void *ctx) {
@@ -342,7 +490,11 @@ static const init_service_id_t deps_accelmgr[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_display_broker[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
 static const init_service_id_t deps_input[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
 static const init_service_id_t deps_mobile_svc[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
+#ifdef BHARAT_INIT_START_MOBILE_SERVICES
+static const init_service_id_t deps_desktop[] = { INIT_SVC_DISPLAY_BROKER, INIT_SVC_INPUT, INIT_SVC_MOBILE_TELEPHONY, INIT_SVC_DEVICE_POWER };
+#else
 static const init_service_id_t deps_desktop[] = { INIT_SVC_DISPLAY_BROKER, INIT_SVC_INPUT };
+#endif
 static const init_service_id_t deps_window_program[] = { INIT_SVC_DESKTOP };
 
 const init_service_desc_t g_init_manifest[] = {

@@ -86,7 +86,9 @@ typedef enum bh_pwr_opcode {
     BH_PWR_OP_POLL_EVENT = 12,
     BH_PWR_OP_SIM_INJECT = 13,
     BH_PWR_OP_GET_THERMAL_SUMMARY = 14,
-    BH_PWR_OP_GET_THERMAL_ZONE = 15
+    BH_PWR_OP_GET_THERMAL_ZONE = 15,
+    BH_PWR_OP_GRANT_CLIENT = 16,
+    BH_PWR_OP_REVOKE_CLIENT = 17
 } bh_pwr_opcode_t;
 
 typedef struct bh_pwr_msg_header {
@@ -126,7 +128,15 @@ typedef struct bh_battery_info_v1 {
     uint64_t timestamp_ns;        /* monotonic measurement timestamp */
 } bh_battery_info_v1_t;
 
+typedef struct bh_pwr_acl_grant_req_v1 {
+    uint64_t target_pid;
+    uint64_t target_process_object_id;
+    uint32_t granted_caps;
+    uint32_t reserved;
+} bh_pwr_acl_grant_req_v1_t;
+
 _Static_assert(sizeof(bh_pwr_msg_header_t) == 16U, "bh_pwr_msg_header_t wire size");
 _Static_assert(sizeof(bh_battery_info_v1_t) == 64U, "bh_battery_info_v1_t wire size");
+_Static_assert(sizeof(bh_pwr_acl_grant_req_v1_t) == 24U, "bh_pwr_acl_grant_req_v1_t wire size");
 
 #endif /* BHARAT_BATTERY_V1_H */
