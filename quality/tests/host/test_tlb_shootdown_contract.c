@@ -113,6 +113,8 @@ mm_mailbox_slot_t g_mm_mailboxes[MAX_CPUS];
 tlb_cpu_state_t g_tlb_cpu_state[MAX_CPUS];
 cpu_local_t g_cpu_locals[MAX_CPUS];
 
+address_space_t kernel_space;
+
 void test_tlb_shootdown_contract(void) {
     printf("Running test_tlb_shootdown_contract...\n");
     address_space_t as;

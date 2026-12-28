@@ -45,12 +45,13 @@ else()
         ${CMAKE_CURRENT_SOURCE_DIR}/signals.c ${CMAKE_CURRENT_SOURCE_DIR}/groups.c
         ${CMAKE_CURRENT_SOURCE_DIR}/races.c
         ${CMAKE_CURRENT_SOURCE_DIR}/frames.c ${CMAKE_CURRENT_SOURCE_DIR}/code.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/pages.c
         ${CMAKE_CURRENT_SOURCE_DIR}/threads.c)
     set(LINUX_HELLO_DEPS ${LINUX_HELLO_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/files.h
         ${CMAKE_CURRENT_SOURCE_DIR}/programs.h ${CMAKE_CURRENT_SOURCE_DIR}/threads.h
         ${CMAKE_CURRENT_SOURCE_DIR}/exec.h ${CMAKE_CURRENT_SOURCE_DIR}/signals.h
         ${CMAKE_CURRENT_SOURCE_DIR}/races.h ${CMAKE_CURRENT_SOURCE_DIR}/frames.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/code.h ${CMAKE_CURRENT_SOURCE_DIR}/groups.h)
+        ${CMAKE_CURRENT_SOURCE_DIR}/code.h ${CMAKE_CURRENT_SOURCE_DIR}/pages.h ${CMAKE_CURRENT_SOURCE_DIR}/groups.h)
 endif()
 set(LINUX_HELLO ${CMAKE_CURRENT_BINARY_DIR}/linux_hello)
 add_custom_command(

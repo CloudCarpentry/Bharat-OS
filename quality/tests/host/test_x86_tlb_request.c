@@ -26,7 +26,8 @@ hal_irq_state_t hal_irq_save_disable(void) { return 0; }
 void hal_irq_restore(hal_irq_state_t state) { (void)state; }
 uint64_t hal_timer_read_counter(void) { return g_now; }
 uint64_t hal_timer_read_freq(void) { return 1000000U; }
-void hal_ipi_broadcast(uint64_t cpus, hal_ipi_reason_t reason) { (void)cpus; (void)reason; }
+static uint64_t g_interrupted;
+void hal_ipi_broadcast(uint64_t cpus, hal_ipi_reason_t reason) { g_interrupted = cpus; (void)reason; }
 
 void x86_tlb_flush_here(uint64_t start, uint64_t len) {
     if (start <= PAGE && PAGE - start < len) g_stale[g_cpu] = false;
@@ -72,6 +73,19 @@ int main(void) {
     assert(change_and_flush(1U, PAGE) == K_OK && !any_stale());
     g_answers_after = 0U;
 
+    /* Only these CPUs can know the page: the others are left alone, and also if they are slow */
+    g_stopped[1] = g_stopped[3] = true;
+    g_cpu = 0U;
+    g_stale[0] = g_stale[1] = g_stale[2] = true;
+    assert(x86_tlb_flush_cpus(5U, PAGE, 4096U) == K_OK && g_interrupted == 4U);
+    assert(!g_stale[0] && g_stale[1] && !g_stale[2]);
+    g_interrupted = 0U;
+    g_waited = 0U;
+    g_stale[0] = true;
+    assert(x86_tlb_flush_cpus(1U, PAGE, 4096U) == K_OK && !g_stale[0]);
+    assert(g_interrupted == 0U && g_waited == 0U); /* nobody to ask */
+    g_stopped[1] = g_stopped[3] = false;
+
     /* A stopped CPU: the request ends, and says that the old entry may still be used. */
     g_stopped[2] = true;
     uint64_t begin = g_now;
@@ -82,6 +96,8 @@ int main(void) {
     /* Others do not wait for it again, still flush each other, and get no false success */
     assert(change_and_flush(3U, PAGE) == K_ERR_TIMEOUT);
     assert(g_waited < 5U && g_stale[2] && !g_stale[0] && !g_stale[1]);
+    assert(x86_tlb_flush_cpus(1U << 2, PAGE, 4096U) == K_ERR_TIMEOUT);
+    assert(x86_tlb_flush_cpus(1U << 1, PAGE, 4096U) == K_OK);
 
     /* The last request before it continues was for another page. It must drop both. */
     g_stale[2] = true;

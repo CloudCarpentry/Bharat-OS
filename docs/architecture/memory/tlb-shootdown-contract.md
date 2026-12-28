@@ -37,6 +37,8 @@ These set `supports_broadcast_flush` too, and give the same guarantee: the opera
 - **RISC-V** calls the firmware's remote fence (SBI RFENCE) for all harts. The machine-mode MPU build has no TLB.
 - **x86_64** asks the other CPUs with an interrupt and waits (`core/arch/x86/x86_64/tlb_request.c`). A CPU answers from the interrupt, or from `arch_cpu_relax()` while it waits for something else with interrupts off. If one does not answer within 2 seconds the flush fails, because that CPU may still use the old mapping. Later flushes fail without waiting until that CPU has flushed everything, which it does when it next answers. A CPU joins after the boot CPU releases it and flushes everything at that moment.
 
+Both ask only the CPUs that can know the pages (`flush_cpus` in `hal_tlb.h`). For the range of a program these are the CPUs in the `active_mask` of its address space, because loading another root forgets all pages of programs. All CPUs are asked for kernel mappings, for a range that is not entirely the program's, and for a space that is poisoned or ending. The bit in the mask is set before the root is loaded, and the mask is read after the page table has changed, each with a full barrier. So a CPU is either asked, or reads the changed table. A backend that keeps pages of a program after another root is loaded, for example by address space numbers, must not offer `flush_cpus` without a mask of its own.
+
 Every root copies the kernel's top-level entries. `prepare_kernel_root` fills them in once and they never change, so a later kernel mapping reaches all address spaces.
 
 QEMU does not show whether a newly added kernel page needs a fence on real RISC-V hardware.

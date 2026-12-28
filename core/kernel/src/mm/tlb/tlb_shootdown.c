@@ -258,6 +258,23 @@ static void tlb_count_flush(uint32_t cpu)
     if (thread) thread->usage.flushes++;
 }
 
+extern address_space_t kernel_space;
+
+/* The CPUs that may know the range, if only those in the address space can */
+static bool tlb_find_cpus(vm_aspace_t *aspace, uint64_t va, uint64_t len, uint64_t *cpus)
+{
+    /* The kernel's own mappings are in use everywhere. A CPU that switches to a poisoned
+     * space is not in the mask. */
+    if (aspace == &kernel_space || len == 0U || va < aspace->user_base ||
+        va > aspace->user_limit || len - 1U > aspace->user_limit - va ||
+        !aspace_is_valid_for_tlb(aspace)) return false;
+    /* A switch sets its bit before it loads the tables: a CPU that is not in the mask yet
+     * reads them after the change */
+    smp_mb();
+    *cpus = aspace_get_active_mask(aspace);
+    return true;
+}
+
 static bool tlb_flush_by_hardware(vm_aspace_t *aspace, uint64_t va, uint64_t len, uint32_t type,
                                   tlb_failure_policy_t failure_policy, kstatus_t *status)
 {
@@ -269,7 +286,10 @@ static bool tlb_flush_by_hardware(vm_aspace_t *aspace, uint64_t va, uint64_t len
     tlb_count_flush(hal_cpu_get_id());
     uint16_t asid = (uint16_t)aspace->object_id;
     (void)aspace_next_tlb_generation(aspace);
-    if (type == 0 && active_hal_tlb->flush_page_broadcast) {
+    uint64_t cpus = 0U;
+    if (active_hal_tlb->flush_cpus && tlb_find_cpus(aspace, va, len, &cpus)) {
+        *status = active_hal_tlb->flush_cpus(cpus, va, len);
+    } else if (type == 0 && active_hal_tlb->flush_page_broadcast) {
         *status = active_hal_tlb->flush_page_broadcast(asid, va);
     } else if (type == 1 && active_hal_tlb->flush_range_broadcast) {
         *status = active_hal_tlb->flush_range_broadcast(asid, va, len);

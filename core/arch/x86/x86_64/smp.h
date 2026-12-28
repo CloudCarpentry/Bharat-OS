@@ -37,6 +37,9 @@ void x86_tlb_serve_request(void);
  * if a CPU did not answer in time and may still use the old translations. */
 kstatus_t x86_tlb_flush_all_cpus(uint64_t start, uint64_t len);
 
+/* The same for this CPU and those in the mask */
+kstatus_t x86_tlb_flush_cpus(uint64_t cpus, uint64_t start, uint64_t len);
+
 /* From now on this CPU answers such requests. */
 void x86_tlb_join_requests(void);
 

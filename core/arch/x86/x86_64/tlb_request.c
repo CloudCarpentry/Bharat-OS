@@ -46,12 +46,21 @@ void x86_tlb_serve_request(void) {
 }
 
 kstatus_t x86_tlb_flush_all_cpus(uint64_t start, uint64_t len) {
+    return x86_tlb_flush_cpus(UINT64_MAX, start, len);
+}
+
+kstatus_t x86_tlb_flush_cpus(uint64_t cpus, uint64_t start, uint64_t len) {
     hal_irq_state_t irq_state = hal_irq_save_disable();
+    cpus &= ~(1ULL << hal_cpu_get_id());
+    if ((atomic_load_explicit(&g_tlb_cpus, memory_order_seq_cst) & cpus) == 0U) {
+        x86_tlb_flush_here(start, len);
+        hal_irq_restore(irq_state);
+        return K_OK;
+    }
     while (atomic_exchange_explicit(&g_tlb_lock, 1U, memory_order_seq_cst) != 0U) {
         arch_cpu_relax();
     }
-    uint64_t others = atomic_load_explicit(&g_tlb_cpus, memory_order_seq_cst) &
-                      ~(1ULL << hal_cpu_get_id());
+    uint64_t others = atomic_load_explicit(&g_tlb_cpus, memory_order_seq_cst) & cpus;
     /* A CPU that leaves this mask later has flushed after the caller's change */
     uint64_t missed = atomic_load_explicit(&g_tlb_missed, memory_order_seq_cst) & others;
     uint64_t asked = others & ~missed;

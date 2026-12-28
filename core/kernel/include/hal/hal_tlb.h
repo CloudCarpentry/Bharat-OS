@@ -44,6 +44,9 @@ typedef struct hal_tlb_ops {
     kstatus_t (*flush_page_broadcast)(uint16_t asid, virt_addr_t vaddr);
     kstatus_t (*flush_range_broadcast)(uint16_t asid, virt_addr_t start, size_t len);
     kstatus_t (*flush_all_broadcast)(uint16_t asid);
+    /* Optional, for a backend whose set_root() forgets all pages of programs: the same for
+     * these CPUs only, because no other can know the range */
+    kstatus_t (*flush_cpus)(uint64_t cpus, virt_addr_t start, size_t len);
 } hal_tlb_ops_t;
 
 extern hal_tlb_ops_t *active_hal_tlb;
