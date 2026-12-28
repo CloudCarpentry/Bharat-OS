@@ -167,6 +167,27 @@ static inline bool bh_thread_take_turns(bh_thread_state_t *state, uint32_t index
     return true;
 }
 
+/* Writes there while the registers for the stack and the thread's own data lead nowhere. If that
+ * faults, the kernel must find its own stack and data without them. */
+static inline void bh_thread_fault_without_registers(uint32_t *address) {
+#if defined(__x86_64__)
+    __asm__ volatile("movq %%rsp, %%rcx\n\txorl %%esp, %%esp\n\tmovl $1, (%0)\n\tmovq %%rcx, %%rsp"
+                     :: "r"(address) : "rcx", "cc", "memory");
+#elif defined(__aarch64__)
+    __asm__ volatile("mov x9, sp\n\tmov x10, #0\n\tmov sp, x10\n\tstr w9, [%0]\n\tmov sp, x9"
+                     :: "r"(address) : "x9", "x10", "memory");
+#elif defined(__arm__)
+    __asm__ volatile("mov r3, sp\n\tmov r12, #0\n\tmov sp, r12\n\tstr r3, [%0]\n\tmov sp, r3"
+                     :: "r"(address) : "r3", "r12", "memory");
+#elif defined(__riscv)
+    __asm__ volatile("mv t0, sp\n\tmv t1, tp\n\tli sp, 0\n\tli tp, -2048\n\tsw t0, 0(%0)\n\t"
+                     "mv sp, t0\n\tmv tp, t1"
+                     :: "r"(address) : "t0", "t1", "memory");
+#else
+    *(volatile uint32_t *)address = 1U;
+#endif
+}
+
 static inline uint32_t bh_thread_work(bh_thread_state_t *state, uint32_t index) {
     const uint32_t step = bh_thread_use_kernel(state, index);
     if (step != 0U) return step;
@@ -280,7 +301,7 @@ static __attribute__((unused)) void bh_thread_last_worker(void *argument) {
         (void)__atomic_add_fetch(&state->counter, 1U, __ATOMIC_RELAXED);
         if (self->index != 1U) continue;
         const uint32_t end = __atomic_load_n(&state->end, __ATOMIC_ACQUIRE);
-        if (end == BH_THREAD_MSG_FAULT) *(volatile uint32_t *)state->late = 1U; /* no longer mapped */
+        if (end == BH_THREAD_MSG_FAULT) bh_thread_fault_without_registers(state->late); /* no longer mapped */
         if (end == BH_THREAD_MSG_EXIT) bh_process_exit(state->process_cap, BH_THREAD_EXIT_STATUS);
     }
 }

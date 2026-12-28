@@ -124,8 +124,9 @@ long linux_mask_after_call(bh_syscall_ctx_t *ctx, long result);
 void linux_signals_copy(linux_signals_t *to, const linux_signals_t *from);
 /* execve(): handlers are gone, but what the program ignored stays ignored */
 void linux_signals_for_exec(linux_signals_t *signals);
-/* The thread takes no signals any more, so another one gets those for the program */
-void linux_signals_pass_on(const bh_thread_t *thread);
+/* The thread takes no signals any more. Those for it are gone, and others get those for the
+ * program. */
+void linux_signals_thread_ends(const bh_process_t *process, uint64_t thread_id);
 /* What a new thread, or the one of a copy, has from the calling one */
 void linux_signals_new_thread(bh_thread_t *thread);
 /* execve(): that thread goes on for the calling one, also with the signals that wait for it */

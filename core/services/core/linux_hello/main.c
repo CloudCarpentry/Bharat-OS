@@ -11,6 +11,9 @@
 #include "files.h"
 #include "programs.h"
 #include "signals.h"
+#include "races.h"
+#include "frames.h"
+#include "code.h"
 #include "threads.h"
 
 #define SMALL_COUNT 1000
@@ -206,6 +209,12 @@ int main(int argc, char **argv) {
     if (!failed) failed = programs_failed_step();
     if (!failed) failed = exec_failed_step();
     if (!failed) failed = signals_failed_step();
+    /* These take long. Of the programs that init starts, linux_hello_0 and so on, each does one. */
+    const char last = argv[0][strlen(argv[0]) - 1U];
+    const int part = last >= '0' && last <= '9' ? (last - '0') % 3 : -1;
+    if (!failed && (part == 0 || part == -1)) failed = races_failed_step();
+    if (!failed && (part == 1 || part == -1)) failed = frames_failed_step();
+    if (!failed && (part == 2 || part == -1)) failed = code_failed_step();
     if (!failed && !programs_leave_child()) failed = "a child that is left";
     if (!failed && !files_wait_forever()) failed = "threads that wait for ever";
     if (failed) {

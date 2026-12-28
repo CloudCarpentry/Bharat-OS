@@ -22,12 +22,14 @@ from tools.bench.run_arch_comparison import (
     parse_linux_bench,
     parse_memory_kib,
     parse_rtos_bench,
+    parse_tails,
     select_configs,
     summarize_boot_metrics,
 )
-from tools.bench.run_bench_diff import as_table, compare, judge
+from tools.bench.run_bench_diff import NEEDS_SEVERAL_CPUS, as_table, compare, judge
 
-LOG = """LINUX_BENCH_COST: thread_start_and_join 2100 0 4200 21 2100 -1
+LOG = """LINUX_BENCH_TAIL: thread_start_and_join 1000 130.00 180.50 260.00
+LINUX_BENCH_COST: thread_start_and_join 2100 0 4200 21 2100 -1
 LINUX_BENCH: thread_start_and_join 138.60
 LINUX_BENCH_MEMORY: 17144
 LINUX_BENCH: DONE
@@ -40,6 +42,8 @@ class LinuxBenchCostTest(unittest.TestCase):
             "faults": 0.0, "waits": 2.0, "preempts": 0.01, "moves": 1.0, "flushes": None}})
         self.assertEqual(parse_memory_kib(LOG), 17144)
         self.assertEqual(parse_linux_bench(LOG), {"thread_start_and_join": 138.6})
+        self.assertEqual(parse_tails(LOG), {"thread_start_and_join": {
+            "samples": 1000, "p50": 130.0, "p95": 180.5, "p99": 260.0}})
 
     def test_old_logs_have_no_counts(self):
         text = "LINUX_BENCH: yield 2.00\n"
@@ -47,16 +51,24 @@ class LinuxBenchCostTest(unittest.TestCase):
         self.assertIsNone(parse_memory_kib(text))
 
     def test_puts_the_three_systems_side_by_side(self):
-        entry = {"status": "PASS", "metrics": parse_linux_bench(LOG), "costs": parse_costs(LOG),
-                 "most_memory_kib": 17144}
+        entry = {"status": "PASS", "metrics": {**parse_linux_bench(LOG), "signal_to_itself": 37.5},
+                 "costs": parse_costs(LOG), "tails": parse_tails(LOG), "most_memory_kib": 17144}
         report = {"host": "x", "commit": "y",
                   "bharat_native": {"x86_64": {"status": "PASS", "operations": {
-                      "program_on_cpu0.thread_start_and_join.same_cpu": {"median_ns": 130000}}}},
+                      "program_on_cpu0.thread_start_and_join.same_cpu": {"median_ns": 130000}},
+                      "tails": {"program_on_cpu0.thread_start_and_join.same_cpu": {
+                          "samples": 201, "p50_ns": 131000, "p95_ns": 140000, "p99_ns": 150000}}}},
                   "bharat_linux_personality": {"x86_64": entry},
                   "actual_linux": {"x86_64": {"status": "PASS",
                                               "metrics": {"thread_start_and_join": 681.0}}}}
         text = format_markdown(report)
         self.assertIn("| `thread_start_and_join` | 130.00 | 138.60 | 681.00 | 0.0 / - | 2.0 / - |",
+                      text)
+        self.assertIn("| `thread_start_and_join` | 131.0 / 140.0 / 150.0 | 130.0 / 180.5 / 260.0 | - |"
+                      " 201 / 1000 / - |", text)
+        # What the native interface cannot do is said, and nothing else is put in its place
+        self.assertIn("| `signal_to_itself` | unsupported | 37.50 | - |", text)
+        self.assertIn("- `signal_to_itself`: unsupported: the native interface has no notification",
                       text)
         self.assertEqual(text.count("### x86_64"), 1)
         for arch in ARCHS[1:]:
@@ -249,6 +261,14 @@ class BenchDiffTest(unittest.TestCase):
         self.assertEqual(list(result), ["a"])
         self.assertEqual(result["a"]["verdict"], "slower")
         self.assertIn("| `a` | 1.00 | 2.00 | 2.00 | slower |", as_table("x", result))
+
+    def test_instructions_are_counted_where_one_cpu_is_enough(self):
+        for name in ("yield", "syscall.getpid", "program_on_cpu1.ipc_round_trip.at_home",
+                     "kernel.thread_run.same_cpu"):
+            self.assertIsNone(NEEDS_SEVERAL_CPUS.search(name), name)
+        for name in ("kernel.thread_run.other_cpu", "kernel.load.thread_move.cpus_4",
+                     "program_on_cpu0.syscall.away", "compute_and_call.threads_4"):
+            self.assertIsNotNone(NEEDS_SEVERAL_CPUS.search(name), name)
 
     def test_nothing_measured_is_no_loss(self):
         self.assertEqual(judge([0.0], [0.0], 1.3), "")

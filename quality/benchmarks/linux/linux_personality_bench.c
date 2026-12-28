@@ -23,6 +23,8 @@
 #include <unistd.h>
 
 #define BATCHES 21
+#define SINGLES 1000
+#define BATCH_OF_SLOW_ONES 100
 
 static double now_us(void) {
     struct timespec t;
@@ -90,16 +92,46 @@ static void report_costs(const char *name, int operations, const long before[COS
     puts("");
 }
 
+/* The part in percent of the sorted samples that are not larger */
+static double percentile(const double *sorted, int count, int percent) {
+    return sorted[(count * percent + 99) / 100 - 1];
+}
+
+/* A batch hides the operation that took long, so these are timed one by one. Each time has one
+ * reading of the clock in it. */
+static void report_tail(const char *name, double *single, int count) {
+    qsort(single, (size_t)count, sizeof(*single), compare_double);
+    printf("LINUX_BENCH_TAIL: %s %d %.2f %.2f %.2f\n", name, count, percentile(single, count, 50),
+           percentile(single, count, 95), percentile(single, count, 99));
+}
+
+/* Operations that take long come in small batches, and are timed one by one there */
 static void measure(const char *name, int rounds, void (*operation)(void)) {
+    static double single[BATCHES * BATCH_OF_SLOW_ONES];
+    const int slow = rounds < BATCH_OF_SLOW_ONES;
+    int singles = 0;
     double batch[BATCHES];
     long before[COSTS];
     read_costs(before);
     for (int b = 0; b < BATCHES; ++b) {
         const double start = now_us();
-        for (int i = 0; i < rounds; ++i) operation();
+        double last = start;
+        for (int i = 0; i < rounds; ++i) {
+            operation();
+            if (!slow) continue;
+            const double now = now_us();
+            single[singles++] = now - last;
+            last = now;
+        }
         batch[b] = (now_us() - start) / (double)rounds;
     }
     report_costs(name, BATCHES * rounds, before);
+    while (!slow && singles < SINGLES) {
+        const double start = now_us();
+        operation();
+        single[singles++] = now_us() - start;
+    }
+    report_tail(name, single, singles);
     qsort(batch, BATCHES, sizeof(*batch), compare_double);
     printf("LINUX_BENCH: %s %.2f\n", name, batch[BATCHES / 2]);
 }

@@ -8,6 +8,7 @@
 #include "mm.h"
 #include "mm/physmap.h"
 #include "mm/tlb.h"
+#include "sched/wait_source.h"
 
 /*
  * Test builds only (BHARAT_SMP_FAULT_TEST). The last CPU stops with interrupts disabled
@@ -169,6 +170,21 @@ static void waiting_probe(void) {
   }
 }
 
+static uint32_t g_noticed_probe_waits;
+static uint32_t g_noticed_probe_went_on;
+
+/* Sleeps on the last CPU without end, and so notices only what somebody tells it */
+static void noticed_probe(void) {
+  wait_set_t set_of_none;
+  wait_set_begin(&set_of_none, NULL, 0U);
+  set(&g_noticed_probe_waits, 1U);
+  kstatus_t ended = wait_set_finish(&set_of_none, WAIT_NO_END);
+  if (ended != K_ERR_INTERRUPTED || !__atomic_load_n(&sched_current_thread()->notice, __ATOMIC_ACQUIRE)) {
+    (void)failed_at(__LINE__);
+  }
+  set(&g_noticed_probe_went_on, 1U);
+}
+
 static void short_probe(void) {
   __atomic_fetch_add(&g_work[sched_current_core_or_panic()], 1U, __ATOMIC_ACQ_REL);
 }
@@ -319,7 +335,11 @@ static bool run_first_cpu(uint32_t online) {
   bh_thread_t *waiting = start_probe(waiting_probe, 0U, 1U | (1U << g_last));
   EXPECT(waiting != NULL);
   uint64_t waiting_tid = waiting->thread_id;
+  bh_thread_t *noticed = start_probe(noticed_probe, g_last, 1U << g_last);
+  EXPECT(noticed != NULL);
+  uint64_t noticed_tid = noticed->thread_id;
   WAIT_FOR(get(&g_probe_steps) > 40U && get(&g_waiting_probe_cpu) == 1U);
+  WAIT_FOR(get(&g_noticed_probe_waits) != 0U && noticed->wait_asleep);
 
   if (!share_with_a_slow_cpu(second_root)) {
     return false;
@@ -331,6 +351,12 @@ static bool run_first_cpu(uint32_t online) {
 
   int moved = sched_migrate_tid(waiting_tid, g_last);
   EXPECT(moved == K_ERR_IN_PROGRESS);
+
+  /* Nor does the CPU stand still that tells a thread there about something */
+  uint64_t told = sched_get_ticks();
+  thread_notify(noticed);
+  thread_notify(noticed);
+  EXPECT(sched_get_ticks() - told < 100U);
 
   /* Whether the other CPU can be reached without its help depends on the hardware. If
    * not, the old page has to be kept. */
@@ -381,10 +407,12 @@ static bool run_first_cpu(uint32_t online) {
     uint32_t done = get(&g_work[cpu]);
     WAIT_FOR(get(&g_work[cpu]) > done + 10U);
   }
-  EXPECT(get(&g_failed_line) == 0U);
+  EXPECT(get(&g_failed_line) == 0U && get(&g_noticed_probe_went_on) == 0U);
   say("SMP_STOP: OTHERS_CONTINUE\n");
 
   set(&g_continue, 2U);
+  WAIT_FOR(get(&g_noticed_probe_went_on) != 0U);
+  EXPECT(sched_smp_check_wait_until_freed(noticed_tid));
   WAIT_FOR(!sched_cpu_is_silent(g_last));
   WAIT_FOR(unmapped == K_OK || (unmapped = unmap_page()) == K_OK);
   EXPECT(map_page(pages[1]));

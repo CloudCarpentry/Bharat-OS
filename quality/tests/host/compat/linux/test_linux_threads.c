@@ -196,9 +196,14 @@ void linux_signals_new_thread(bh_thread_t *thread) {
     thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
         g_current->personality_data[LINUX_THREAD_SIGNAL_MASK];
 }
-void linux_signals_pass_on(const bh_thread_t *thread) {
+void linux_signals_thread_ends(const bh_process_t *process, uint64_t thread_id) {
+    assert(process == &g_process);
+    if (thread_id != g_current->thread_id) {
+        note("forget"); /* a new thread that does not start */
+        return;
+    }
     /* Nobody gives it a signal any more */
-    assert(thread == g_current && thread->personality_data[LINUX_THREAD_LEAVES] == 1U);
+    assert(g_current->personality_data[LINUX_THREAD_LEAVES] == 1U);
     note("pass-on");
 }
 
@@ -355,11 +360,11 @@ static void test_clone_that_fails(void) {
     assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EPERM && noted("create destroy "));
     reset();
     assert(result_of(linux_sys_clone, THREAD_FLAGS, STACK, BAD_ADDRESS, 0, TLS, 0) == -LINUX_EFAULT);
-    assert(noted("create destroy "));
+    assert(noted("create forget destroy "));
     /* The kernel has destroyed the thread itself */
     reset();
     g_release_status = K_ERR_NO_RESOURCES;
-    assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("create release "));
+    assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("create release forget "));
 }
 
 static void test_exit(void) {

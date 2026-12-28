@@ -706,4 +706,4 @@ void hal_cpu_write_back_code(const void *start, size_t size) {
   (void)size;
 }
 
-void hal_cpu_publish_code(void) {}
+void hal_cpu_publish_code(bool in_use) { (void)in_use; }

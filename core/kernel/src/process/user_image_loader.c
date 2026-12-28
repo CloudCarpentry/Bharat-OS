@@ -546,7 +546,7 @@ kstatus_t bh_user_image_load(
         status = loader_back_region(&txn, (size_t)map_size, prot, &content);
         if (status != K_OK) { loader_print_fail(image, "PAGE_MAP", status); goto fail; }
     }
-    if (has_code) hal_cpu_publish_code();
+    if (has_code) hal_cpu_publish_code(false);
     loader_stage(image, "INIT_STAGE: SEGMENTS_MAPPED\n");
 
 #if defined(BHARAT_PROFILE_MPU_ONLY)

@@ -35,6 +35,7 @@ TARGET_MAX_CPUS = {
 }
 SCOPE = "QEMU software paths, same-run comparison only, not hardware performance"
 LINE = re.compile(r"SMP_BENCH: ((?:kernel|program_on_cpu\d)\.[\w.]+) (\d+) (\d+) (\d+)\s*$")
+TAIL = re.compile(r"SMP_BENCH_TAIL: ((?:kernel|program_on_cpu\d)\.[\w.]+) (\d+) (\d+) (\d+) (\d+)\s*$")
 SIZE = re.compile(r"SMP_BENCH_SIZE: (kernel\.[\w.]+) (\d+)\s*$")
 FAILURES = ("SMP_BENCH: NOT_MEASURED", "SMP_BENCH: INCOMPLETE", "VM_CLIENT_FAILED",
             "does not answer", "PANIC")
@@ -69,6 +70,20 @@ def parse_sizes(output: str) -> dict:
     """Returns {part: bytes}. They do not depend on the boot."""
     return {match.group(1): int(match.group(2))
             for match in map(SIZE.search, output.splitlines()) if match}
+
+
+def parse_tails(output: str) -> dict:
+    """Returns {operation: (samples, p50, p95, p99)}, in nanoseconds, of single operations."""
+    return {match.group(1): tuple(int(match.group(i)) for i in range(2, 6))
+            for match in map(TAIL.search, output.splitlines()) if match}
+
+
+def join_tails(boots: list) -> dict:
+    """The median of the boots for each part of the samples"""
+    return {name: {"samples": boots[0][name][0],
+                   **{f"{part}_ns": int(statistics.median(boot[name][i] for boot in boots))
+                      for i, part in enumerate(("p50", "p95", "p99"), 1)}}
+            for name in boots[0] if all(name in boot for boot in boots)}
 
 
 def summarize(boots: list) -> dict:
@@ -132,7 +147,7 @@ def boot(command: list, programs: bool, timeout: int, log: Path) -> tuple:
     result = parse_output(output)
     if not done:
         raise ValueError(f"the benchmark did not finish within {timeout} s, see {log}")
-    return result, parse_sizes(output)
+    return result, parse_sizes(output), parse_tails(output)
 
 
 def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Path) -> list:
@@ -148,16 +163,18 @@ def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Pa
     command = build_qemu_command(load_run_manifest(manifest), "headless")
     results = []
     for cpus in cpu_counts:
-        runs = []
+        runs, tails = [], []
         for number in range(boots):
             started = time.monotonic()
             log = output / f"{name}-{cpus}cpu-{number}.log"
-            run, sizes = boot(with_cpus(command, cpus), TARGETS[name], timeout, log)
+            run, sizes, tail = boot(with_cpus(command, cpus), TARGETS[name], timeout, log)
             runs.append(run)
+            tails.append(tail)
             print(f"{name}, {cpu_text(cpus)}, boot {number + 1} of {boots}: "
                   f"{time.monotonic() - started:.0f} s", flush=True)
         results.append({"target": name, "cpus": cpus, "boots": boots,
-                        "operations": summarize(runs), "sizes": sizes})
+                        "operations": summarize(runs), "tails": join_tails(tails),
+                        "sizes": sizes})
     return results
 
 
@@ -181,6 +198,14 @@ def as_table(results: list) -> str:
                 cells.append(f"{values['median_ns'] / 1000:.1f} "
                              f"({min(medians) / 1000:.1f} to {max(medians) / 1000:.1f})")
             text.append(f"| `{operation}` | " + " | ".join(cells) + " |")
+        tails = columns[-1].get("tails")
+        if tails:
+            text += ["", f"Single operations with {cpu_text(columns[-1]['cpus'])}, each with one "
+                     "reading of the clock:", "",
+                     "| Operation (µs) | Samples | p50 | p95 | p99 |", "|---|---:|---:|---:|---:|",
+                     *(f"| `{operation}` | {tail['samples']} | " + " | ".join(
+                         f"{tail[part] / 1000:.1f}" for part in ("p50_ns", "p95_ns", "p99_ns"))
+                       + " |" for operation, tail in tails.items())]
         sizes = columns[-1].get("sizes")
         if sizes:
             text += ["", "| Memory | Bytes |", "|---|---:|",

@@ -8,4 +8,8 @@ const char *exec_failed_step(void);
  * exit status, or -1 if it was started in another way. */
 int exec_started_as(int argc, char **argv);
 
+/* This program once more, which ends at once with that status. Returns if it fails. */
+#define EXEC_STATUS 9
+void exec_only_to_end(void);
+
 #endif

@@ -78,6 +78,17 @@ void smp_bench_report(const char *name, uint64_t *samples, uint32_t count) {
   n = put_number(line, n, samples[count - 1U]);
   line[n++] = '\n';
   console_write_raw(line, n);
+
+  /* How many samples, and what 50, 95 and 99 percent of them do not exceed */
+  static const uint32_t percents[] = {50U, 95U, 99U};
+  n = put_text(line, 0U, "SMP_BENCH_TAIL: kernel.");
+  n = put_text(line, n, name);
+  n = put_number(line, n, count);
+  for (uint32_t i = 0; i < 3U; ++i) {
+    n = put_number(line, n, samples[(count * percents[i] + 99U) / 100U - 1U]);
+  }
+  line[n++] = '\n';
+  console_write_raw(line, n);
 }
 
 void smp_bench_not_measured(const char *name) {

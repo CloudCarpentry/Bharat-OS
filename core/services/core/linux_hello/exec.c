@@ -17,7 +17,7 @@
 
 #define SELF "/bin/linux_hello"
 #define MODE "--started-by-exec"
-#define STATUS 9
+#define STATUS EXEC_STATUS
 #define LONG_BYTES 9000 /* more than two pages, so that a string crosses their borders */
 #define TOO_LONG (200U * 1024U)
 #define CHAIN "5"
@@ -80,6 +80,12 @@ int exec_started_as(int argc, char **argv) {
     if (strcmp(argv[2], "chain") == 0) return chain(argv);
     if (strcmp(argv[2], "exit") == 0) return STATUS;
     return 1;
+}
+
+void exec_only_to_end(void) {
+    char *argv[] = {"x", MODE, "exit", NULL};
+    char *envp[] = {NULL};
+    (void)execve(SELF, argv, envp);
 }
 
 /* --- The checks --- */

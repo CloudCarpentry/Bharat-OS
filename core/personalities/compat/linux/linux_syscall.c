@@ -1620,6 +1620,15 @@ static const bh_syscall_meta_t linux_syscall_table_x86_64[] = {
     [LINUX_X86_64_SYS_STATX]            = { .nr = LINUX_X86_64_SYS_STATX, .name = "statx", .class_id = BH_SYS_CLASS_IO, .arg_count = 5, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_statx },
 };
 
+#if defined(__riscv) || defined(__arm__)
+/* Memory becomes code only in mprotect(), because it is never writable at the same time. That
+ * already publishes what was written, to all CPUs. */
+static bh_operation_result_t linux_sys_code_is_published(bh_syscall_ctx_t *ctx) {
+    (void)ctx;
+    return bh_op_result_value(0);
+}
+#endif
+
 static const bh_syscall_meta_t linux_syscall_table_generic[350] = {
     [LINUX_GENERIC_SYS_EVENTFD2]        = { .nr = LINUX_GENERIC_SYS_EVENTFD2, .name = "eventfd2", .class_id = BH_SYS_CLASS_IO, .arg_count = 2, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_eventfd2 },
     [LINUX_GENERIC_SYS_EPOLL_CREATE1]   = { .nr = LINUX_GENERIC_SYS_EPOLL_CREATE1, .name = "epoll_create1", .class_id = BH_SYS_CLASS_IO, .arg_count = 1, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_epoll_create1 },
@@ -1675,6 +1684,9 @@ static const bh_syscall_meta_t linux_syscall_table_generic[350] = {
     [LINUX_GENERIC_SYS_EXECVE]          = { .nr = LINUX_GENERIC_SYS_EXECVE, .name = "execve", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_execve },
     [LINUX_GENERIC_SYS_MMAP]            = { .nr = LINUX_GENERIC_SYS_MMAP, .name = "mmap", .class_id = BH_SYS_CLASS_MEMORY, .arg_count = 6, .handler = linux_sys_mmap },
     [LINUX_GENERIC_SYS_MPROTECT]        = { .nr = LINUX_GENERIC_SYS_MPROTECT, .name = "mprotect", .class_id = BH_SYS_CLASS_MEMORY, .arg_count = 3, .handler = linux_sys_mprotect },
+#if defined(__riscv)
+    [LINUX_GENERIC_SYS_RISCV_FLUSH_ICACHE] = { .nr = LINUX_GENERIC_SYS_RISCV_FLUSH_ICACHE, .name = "riscv_flush_icache", .class_id = BH_SYS_CLASS_MEMORY, .arg_count = 3, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_code_is_published },
+#endif
     [LINUX_GENERIC_SYS_WAIT4]           = { .nr = LINUX_GENERIC_SYS_WAIT4, .name = "wait4", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_wait4 },
     [LINUX_GENERIC_SYS_PRLIMIT64]       = { .nr = LINUX_GENERIC_SYS_PRLIMIT64, .name = "prlimit64", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .handler = linux_sys_prlimit64 },
     [LINUX_GENERIC_SYS_GETRANDOM]       = { .nr = LINUX_GENERIC_SYS_GETRANDOM, .name = "getrandom", .class_id = BH_SYS_CLASS_SYSTEM, .arg_count = 3, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_getrandom },
@@ -1782,11 +1794,14 @@ static const bh_syscall_meta_t linux_syscall_table_arm32[] = {
     [LINUX_ARM32_SYS_PPOLL_TIME64]      = { .nr = LINUX_ARM32_SYS_PPOLL_TIME64, .name = "ppoll_time64", .class_id = BH_SYS_CLASS_IO, .arg_count = 5, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_ppoll },
     [LINUX_ARM32_SYS_FUTEX_TIME64]      = { .nr = LINUX_ARM32_SYS_FUTEX_TIME64, .name = "futex_time64", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 6, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_futex },
     [LINUX_ARM32_ENTRY_SET_TLS] = { .nr = LINUX_ARM32_ENTRY_SET_TLS, .name = "set_tls", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_set_tls },
+    [LINUX_ARM32_ENTRY_CACHEFLUSH] = { .nr = LINUX_ARM32_ENTRY_CACHEFLUSH, .name = "cacheflush", .class_id = BH_SYS_CLASS_MEMORY, .arg_count = 3, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_code_is_published },
 };
 
 static uintptr_t linux_arm32_entry_of(uintptr_t number) {
     if (number == LINUX_ARM32_PRIVATE_SET_TLS) return LINUX_ARM32_ENTRY_SET_TLS;
-    return number == LINUX_ARM32_ENTRY_SET_TLS ? UINTPTR_MAX : number;
+    if (number == LINUX_ARM32_PRIVATE_CACHEFLUSH) return LINUX_ARM32_ENTRY_CACHEFLUSH;
+    return number == LINUX_ARM32_ENTRY_SET_TLS || number == LINUX_ARM32_ENTRY_CACHEFLUSH
+        ? UINTPTR_MAX : number;
 }
 
 const bh_personality_syscall_table_t bh_linux_syscall_table = {

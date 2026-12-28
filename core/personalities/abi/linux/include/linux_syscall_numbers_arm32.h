@@ -90,6 +90,8 @@
 /* The private calls have numbers far above the others. set_tls gets a free place in the
  * table, which is not a number that a program can use. */
 #define LINUX_ARM32_PRIVATE_SET_TLS  0xF0005
+#define LINUX_ARM32_PRIVATE_CACHEFLUSH 0xF0002U
 #define LINUX_ARM32_ENTRY_SET_TLS    450
+#define LINUX_ARM32_ENTRY_CACHEFLUSH 451
 
 #endif /* LINUX_SYSCALL_NUMBERS_ARM32_H */

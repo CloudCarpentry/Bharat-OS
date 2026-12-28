@@ -4,10 +4,16 @@
 Both versions are built and booted in turn, because numbers from another machine or another day
 say nothing. The exit status is 1 if an operation became slower. The programs that measure are
 those of each version, so operations that only one of them has are left out.
+
+--instructions lets the emulator count one nanosecond for each instruction instead. The numbers
+then hardly differ between boots, and tell whether a small difference in time is more work for the
+kernel or comes from where the code and the data lie. The emulator then runs the CPUs of the guest
+in turn, so operations that need more than one CPU are left out.
 """
 
 import argparse
 import json
+import re
 import statistics
 import subprocess
 import sys
@@ -16,14 +22,25 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 ARCHS = ("x86_64", "arm64", "riscv64")
 SUITES = ("linux", "native")
+NEEDS_SEVERAL_CPUS = re.compile(r"other_cpu|all_cpus|away|there_and_back|load\.|threads_")
 
 # Runs in the tree that it measures, with the tools of that tree
 MEASURE = """
 import json, sys
 from pathlib import Path
-tree, suite, arch, timeout, log, result = sys.argv[1:]
+tree, suite, arch, timeout, instructions, log, result = sys.argv[1:]
 sys.path[:0] = [tree, tree + "/tools/bench", tree + "/tools"]
 import tools.bench.run_arch_comparison as bench
+if instructions == "1":
+    import tools.run.runner_qemu as runner
+    usual = runner.build_qemu_command
+    def counting(*arguments, **named):
+        command = usual(*arguments, **named)
+        while "-accel" in command:
+            at = command.index("-accel")
+            del command[at:at + 2]
+        return [*command, "-icount", "shift=0,sleep=off"]
+    bench.build_qemu_command = runner.build_qemu_command = counting
 log = Path(log)
 if suite == "linux":
     target = bench.LINUX_PERSONALITY_TARGETS[arch]
@@ -63,8 +80,8 @@ def compare(before: list, after: list, limit: float) -> dict:
     return result
 
 
-def as_table(title: str, result: dict) -> str:
-    lines = [f"### {title}", "", "| Operation (µs) | Before | After | After / before | |",
+def as_table(title: str, result: dict, unit: str = "µs") -> str:
+    lines = [f"### {title}", "", f"| Operation ({unit}) | Before | After | After / before | |",
              "|---|---:|---:|---:|---|"]
     for name, row in result.items():
         lines.append(f"| `{name}` | {statistics.median(row['before']):.2f} | "
@@ -90,12 +107,13 @@ def other_tree(revision: str) -> Path:
     return tree
 
 
-def measure(tree: Path, suite: str, arch: str, timeout: int, name: Path) -> dict:
+def measure(tree: Path, suite: str, arch: str, timeout: int, instructions: bool,
+            name: Path) -> dict:
     result = name.with_suffix(".json")
     result.unlink(missing_ok=True)
     log = name if suite == "native" else name.with_suffix(".log")
     subprocess.run([sys.executable, "-c", MEASURE, str(tree), suite, arch, str(timeout),
-                    str(log), str(result)], cwd=tree, check=True)
+                    str(int(instructions)), str(log), str(result)], cwd=tree, check=True)
     return json.loads(result.read_text())
 
 
@@ -106,12 +124,19 @@ def main() -> int:
                         help="may be given several times; x86_64 if left out")
     parser.add_argument("--suite", action="append", choices=SUITES,
                         help="may be given several times; both if left out")
-    parser.add_argument("--boots", type=int, default=3, help="of each version")
-    parser.add_argument("--limit", type=float, default=1.3,
-                        help="how many times slower an operation may be")
+    parser.add_argument("--instructions", action="store_true",
+                        help="count instructions instead of the time")
+    parser.add_argument("--boots", type=int, help="of each version; 3, or 1 with --instructions")
+    parser.add_argument("--limit", type=float,
+                        help="how many times slower an operation may be; 1.3, or 1.05 with "
+                             "--instructions")
     parser.add_argument("--timeout", type=int, default=180, help="seconds for each boot")
     parser.add_argument("--output", type=Path, default=Path("build/bench-results/diff"))
     args = parser.parse_args()
+    if args.boots is None:
+        args.boots = 1 if args.instructions else 3
+    if args.limit is None:
+        args.limit = 1.05 if args.instructions else 1.3
     if args.boots <= 0 or args.timeout <= 0 or args.limit <= 1:
         parser.error("--boots and --timeout must be positive, and --limit more than 1")
     output = (REPO / args.output).resolve()
@@ -127,10 +152,14 @@ def main() -> int:
                         print(f"{arch}, {suite}, {version}, boot {boot + 1} of {args.boots}",
                               flush=True)
                         runs[version].append(measure(tree, suite, arch, args.timeout,
-                                                     output / f"{arch}-{suite}-{version}-{boot}"))
+                                                     args.instructions, output / f"{arch}-{suite}-{version}-{boot}"))
                 result = compare(runs["before"], runs["after"], args.limit)
+                if args.instructions:
+                    result = {name: row for name, row in result.items()
+                              if not NEEDS_SEVERAL_CPUS.search(name)}
                 record[f"{arch}.{suite}"] = result
-                tables.append(as_table(f"{arch}, {suite}", result))
+                tables.append(as_table(f"{arch}, {suite}", result,
+                                       "1000 instructions" if args.instructions else "µs"))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"The comparison failed: {error}", file=sys.stderr)
         return 2

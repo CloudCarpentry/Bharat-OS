@@ -141,7 +141,9 @@ Handlers, masks and the signals between programs and threads work with the GNU C
 - `SIGCHLD` tells a parent that a child ended. If the parent ignores it, the kernel cleans up the child. `SIGPIPE` comes from a pipe without a reader.
 - A program that ends by a signal has the status that `WTERMSIG()` reads. Its launcher sees the negative number of the signal.
 - Faults are told apart: `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGTRAP`, and `SIGFPE` on x86_64. The other CPUs do not report a division by zero.
-- Up to 32 signals of a program can wait with their data. Then `sigqueue()` gives `EAGAIN`, and the others arrive without data.
+- Up to 32 signals of a program can wait with their data. Then `sigqueue()` gives `EAGAIN`, and the others arrive without data. A thread that ends takes the signals that were only for it along.
+- A signal for the program that one thread can no longer take, because it blocks it now or ends, goes to another thread that accepts it.
+- `races.c`, `frames.c` and `code.c` of `linux_hello` test what is hard to hit: threads that end, block, wait, move and are replaced while signals arrive, damaged signal frames, and code that one thread changes and another runs. Each of the eight programs runs one of them. They also pass on Linux.
 
 Not done:
 
@@ -195,9 +197,10 @@ The C library makes its stack guard from 16 bytes that the kernel must supply. O
 - What Linux programs expect belongs in `core/personalities/compat/linux/`. The kernel calls it through `personality_ops_t`: `prepare_start` before the first thread runs, `offer_executable` for an image that the launcher offers, `normalize_syscall_return` for every result, `before_user_return` for a thread that got a notice, `threads_ended` when its last thread is gone, and `process_ended` when the program is released.
 - A call that does nothing must fail. A program builds on a success.
 - A call marked `BH_SYSCALL_F_FAST` cannot copy the memory of the program. `epoll_ctl` and `timerfd_gettime` had the mark and always failed. A host test now refuses it.
-- What a thread has for itself, such as its signal mask, is in `personality_data` of the thread.
+- What a thread has for itself, such as its signal mask, is in `personality_data` of the thread. Its size is `BHARAT_THREAD_PERSONALITY_WORDS` in the top `CMakeLists.txt`, and zero in a native build.
 - Wait with a `wait_source_t` in the object (`linux_wait.h`, ADR-050), never by yielding in a loop. After the wait, look again, and check the age of the object, because another thread may have closed the file.
 - A wait may end because of a signal. Return what `linux_interrupted()` gives if nothing was done yet, and what was done otherwise. Ask `linux_signal_waits()` first: another thread may have taken the signal, and then the wait goes on.
+- A thread that changes its mask, stops to wait for a signal or ends has to pass on the signals of the program that it was chosen for (`linux_signals_thread_ends()`, `set_mask()`).
 - Send a signal with `linux_signal_send()` on the home CPU of the program that gets it. Do it last, because it may end the calling program.
 - List a call in `linux_runs_on_any_cpu()` only if it uses nothing but the calling thread, the clock and the memory of the program.
 - `linux_family.c` alone knows who is the parent of whom. The kernel only knows that somebody waits (`exit_source`) or that nobody will (`unattended`).

@@ -862,6 +862,10 @@ static void arm64_mpa_set_root(phys_addr_t root) {
         "mrs x0, sctlr_el1\n"
         "bic x0, x0, #2\n"   /* Clear A (alignment check trap) for kernel EL1 */
         "orr x0, x0, #1\n"
+        /* UCT and UCI: programs look up the size of cache lines and maintain them for code that
+         * they write, as Linux lets them. The C library and compilers count on it. */
+        "orr x0, x0, #(1 << 15)\n"
+        "orr x0, x0, #(1 << 26)\n"
         "msr sctlr_el1, x0\n"
         "isb\n"
         :

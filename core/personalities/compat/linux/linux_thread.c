@@ -136,11 +136,16 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
     const long number = linux_thread_number(thread);
     if (((flags & LINUX_CLONE_PARENT_SETTID) != 0U && !write_number(parent_tid, number)) ||
         ((flags & LINUX_CLONE_CHILD_SETTID) != 0U && !write_number(child_tid, number))) {
+        linux_signals_thread_ends(ctx->process, thread->thread_id);
         (void)thread_destroy(thread);
         return bh_op_result_value(-LINUX_EFAULT);
     }
-    return bh_op_result_value(user_thread_release(thread, 0U, 0U) == K_OK ? number
-                                                                         : -LINUX_EAGAIN);
+    const uint64_t thread_id = thread->thread_id;
+    if (user_thread_release(thread, 0U, 0U) != K_OK) {
+        linux_signals_thread_ends(ctx->process, thread_id); /* it could be sent signals already */
+        return bh_op_result_value(-LINUX_EAGAIN);
+    }
+    return bh_op_result_value(number);
 }
 
 /* pthread_join() waits for this word, and may then free the stack. The thread does not go back
@@ -149,7 +154,7 @@ static void tell_that_it_ends(const bh_syscall_ctx_t *ctx) {
     const uintptr_t address = (uintptr_t)ctx->thread->personality_data[LINUX_THREAD_CLEAR_TID];
     ctx->thread->personality_data[LINUX_THREAD_CLEAR_TID] = 0U;
     ctx->thread->personality_data[LINUX_THREAD_LEAVES] = 1U;
-    linux_signals_pass_on(ctx->thread);
+    linux_signals_thread_ends(ctx->process, ctx->thread->thread_id);
     if (address != 0U && write_number(address, 0))
         (void)thread_wake(ctx->process, THREAD_WAIT_WORD, address, UINT32_MAX, 1U);
 }

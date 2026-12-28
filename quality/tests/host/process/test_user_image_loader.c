@@ -187,7 +187,8 @@ void hal_cpu_write_back_code(const void *start, size_t size) {
     (void)start;
     g_written_back += size;
 }
-void hal_cpu_publish_code(void) {
+void hal_cpu_publish_code(bool in_use) {
+    assert(!in_use);
     assert(g_written_back != 0U);
     ++g_published;
 }

@@ -21,8 +21,9 @@
  * Reading the clock is a system call itself, so operations are measured in batches.
  */
 #define BATCHES 21U
+#define SINGLES 201U
 
-static uint64_t g_samples[BATCHES];
+static uint64_t g_samples[SINGLES];
 
 typedef bool (*bench_step_t)(void);
 
@@ -117,6 +118,19 @@ static bool wake_and_wait(void) {
     return true;
 }
 
+/* A batch hides the operation that took long. These times have one reading of the clock in them. */
+static bool measure_singles(const char *name, uint32_t home, bench_step_t step) {
+    for (uint32_t i = 0; i < SINGLES; ++i) {
+        uint64_t begin = 0;
+        uint64_t end = 0;
+        if (bharat_runtime_now_ns(&begin) != 0 || !step() || bharat_runtime_now_ns(&end) != 0)
+            return false;
+        g_samples[i] = end - begin;
+    }
+    bench_report_tail(name, home, g_samples, SINGLES);
+    return true;
+}
+
 static bool measure(const char *name, uint32_t home, bench_step_t step, uint32_t batch) {
     for (uint32_t i = 0; i < BATCHES; ++i) {
         uint64_t begin = 0;
@@ -134,7 +148,8 @@ static bool measure(const char *name, uint32_t home, bench_step_t step, uint32_t
         g_samples[i] = (end - begin) / batch;
     }
     bench_report(name, home, g_samples, BATCHES);
-    return true;
+    /* What is measured alone takes too long for so many samples */
+    return batch == 1U || measure_singles(name, home, step);
 }
 
 static bool place(uint32_t cpus) {
