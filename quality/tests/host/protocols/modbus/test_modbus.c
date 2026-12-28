@@ -18,6 +18,9 @@ typedef struct {
     bool corrupt_crc;
     bool wrong_tx_id;
     bool wrong_unit_id;
+    bool bad_proto_id;
+    size_t fragment_size; /* 0: deliver the whole response in one recv */
+    size_t resp_pos;
 } loopback_ctx_t;
 
 static uint64_t fake_now_ns(void *ctx) {
@@ -27,6 +30,7 @@ static uint64_t fake_now_ns(void *ctx) {
 static int fake_send(void *ctx, const uint8_t *buf, size_t len) {
     loopback_ctx_t *lb = (loopback_ctx_t *)ctx;
     lb->last_resp_len = 0u;
+    lb->resp_pos = 0u;
     if (lb->drop_response) {
         return 0;
     }
@@ -51,6 +55,9 @@ static int fake_send(void *ctx, const uint8_t *buf, size_t len) {
         uint16_t reply_tx = lb->wrong_tx_id ? (uint16_t)(hdr.transaction_id + 1u) : hdr.transaction_id;
         uint8_t reply_unit = lb->wrong_unit_id ? (uint8_t)(hdr.unit_id + 1u) : hdr.unit_id;
         assert(bh_modbus_tcp_encode(reply_tx, reply_unit, &resp, lb->last_resp, sizeof(lb->last_resp), &lb->last_resp_len) == BH_MODBUS_OK);
+        if (lb->bad_proto_id && lb->last_resp_len >= 4u) {
+            lb->last_resp[3] = 0x01u;
+        }
     }
     return 0;
 }
@@ -61,11 +68,19 @@ static int fake_recv(void *ctx, uint8_t *buf, size_t max_len, size_t *out_len, u
     if (lb->drop_response || lb->clock_ns >= deadline_ns) {
         return -1;
     }
-    if (lb->last_resp_len > max_len) {
+    size_t remaining = lb->last_resp_len - lb->resp_pos;
+    size_t chunk = remaining;
+    if (lb->fragment_size > 0u && chunk > lb->fragment_size) {
+        chunk = lb->fragment_size;
+    }
+    if (chunk > max_len) {
         return -1;
     }
-    memcpy(buf, lb->last_resp, lb->last_resp_len);
-    *out_len = lb->last_resp_len;
+    if (chunk > 0u) {
+        memcpy(buf, lb->last_resp + lb->resp_pos, chunk);
+        lb->resp_pos += chunk;
+    }
+    *out_len = chunk;
     return 0;
 }
 
@@ -154,6 +169,145 @@ static void test_tcp_mbap_and_malformed(void) {
     assert(bh_modbus_tcp_decode(frame, BH_MODBUS_TCP_MAX_ADU + 1u, &hdr, &dec) == BH_MODBUS_ERR_BAD_LENGTH);
 }
 
+static void test_tcp_stream_assembly(void) {
+    bh_modbus_pdu_t pdu = {0};
+    pdu.fc = BH_MODBUS_FC_READ_HOLDING_REGS;
+    bh_modbus_put_be16(pdu.data + 0u, 0x0010u);
+    bh_modbus_put_be16(pdu.data + 2u, 0x0002u);
+    pdu.data_len = 4u;
+
+    uint8_t f1[BH_MODBUS_TCP_MAX_ADU];
+    uint8_t f2[BH_MODBUS_TCP_MAX_ADU];
+    size_t f1_len = 0u;
+    size_t f2_len = 0u;
+    assert(bh_modbus_tcp_encode(0x0001u, 0x01u, &pdu, f1, sizeof(f1), &f1_len) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_encode(0x0002u, 0x02u, &pdu, f2, sizeof(f2), &f2_len) == BH_MODBUS_OK);
+
+    bh_modbus_tcp_stream_t stream;
+    assert(bh_modbus_tcp_stream_init(NULL) == BH_MODBUS_ERR_INVALID_ARG);
+    assert(bh_modbus_tcp_stream_init(&stream) == BH_MODBUS_OK);
+    bh_modbus_tcp_header_t hdr = {0};
+    bh_modbus_pdu_t out = {0};
+
+    /* Partial MBAP header, then one byte at a time through function code and payload. */
+    for (size_t i = 0; i < f1_len; i++) {
+        assert(bh_modbus_tcp_stream_feed(&stream, f1 + i, 1u) == BH_MODBUS_OK);
+        const bh_modbus_status_t st = bh_modbus_tcp_stream_next(&stream, &hdr, &out);
+        assert(st == ((i + 1u < f1_len) ? BH_MODBUS_NEED_MORE : BH_MODBUS_OK));
+    }
+    assert(hdr.transaction_id == 0x0001u && hdr.unit_id == 0x01u && hdr.length == 6u);
+    assert(out.fc == pdu.fc && out.data_len == 4u && memcmp(out.data, pdu.data, 4u) == 0);
+    assert(stream.frames_emitted == 1u);
+
+    /* Two complete frames delivered together. */
+    uint8_t batch[2u * BH_MODBUS_TCP_MAX_ADU];
+    memcpy(batch, f1, f1_len);
+    memcpy(batch + f1_len, f2, f2_len);
+    assert(bh_modbus_tcp_stream_feed(&stream, batch, f1_len + f2_len) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_OK);
+    assert(hdr.transaction_id == 0x0001u);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_OK);
+    assert(hdr.transaction_id == 0x0002u && hdr.unit_id == 0x02u);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_NEED_MORE);
+    assert(stream.frames_emitted == 3u);
+    assert(stream.head == 0u && stream.tail == 0u);
+
+    /* Incomplete trailing frame is preserved across feeds. */
+    const size_t split = 5u;
+    assert(bh_modbus_tcp_stream_feed(&stream, f1, f1_len) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_feed(&stream, f2, split) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_OK);
+    assert(hdr.transaction_id == 0x0001u);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_NEED_MORE);
+    assert(bh_modbus_tcp_stream_feed(&stream, f2 + split, f2_len - split) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_OK);
+    assert(hdr.transaction_id == 0x0002u);
+    assert(stream.frames_emitted == 5u);
+
+    /* Bounded buffer: maximum-size frames fit; excess input is refused unchanged. */
+    bh_modbus_pdu_t big = {0};
+    big.fc = BH_MODBUS_FC_READ_INPUT_REGS;
+    for (size_t i = 0; i < BH_MODBUS_MAX_PDU_DATA; i++) {
+        big.data[i] = (uint8_t)(i & 0xFFu);
+    }
+    big.data_len = BH_MODBUS_MAX_PDU_DATA;
+    uint8_t big_frame[BH_MODBUS_TCP_MAX_ADU];
+    size_t big_len = 0u;
+    assert(bh_modbus_tcp_encode(0x0003u, 0x01u, &big, big_frame, sizeof(big_frame), &big_len) == BH_MODBUS_OK);
+    assert(big_len == BH_MODBUS_TCP_MAX_ADU);
+    assert(bh_modbus_tcp_stream_feed(&stream, big_frame, big_len) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_feed(&stream, big_frame, big_len) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_feed(&stream, big_frame, 1u) == BH_MODBUS_ERR_BUFFER_TOO_SMALL);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_OK);
+    assert(out.data_len == BH_MODBUS_MAX_PDU_DATA);
+    assert(memcmp(out.data, big.data, BH_MODBUS_MAX_PDU_DATA) == 0);
+    /* One compaction frees space without losing the pending frame. */
+    assert(bh_modbus_tcp_stream_feed(&stream, big_frame, 1u) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_OK);
+    assert(hdr.transaction_id == 0x0003u);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_NEED_MORE);
+    assert(stream.frames_emitted == 7u);
+}
+
+static void test_tcp_stream_rejects_malformed(void) {
+    bh_modbus_pdu_t pdu = {0};
+    pdu.fc = BH_MODBUS_FC_READ_HOLDING_REGS;
+    bh_modbus_put_be16(pdu.data + 0u, 0x0000u);
+    bh_modbus_put_be16(pdu.data + 2u, 0x000Au);
+    pdu.data_len = 4u;
+
+    uint8_t frame[BH_MODBUS_TCP_MAX_ADU];
+    size_t len = 0u;
+    assert(bh_modbus_tcp_encode(0x0010u, 0x01u, &pdu, frame, sizeof(frame), &len) == BH_MODBUS_OK);
+
+    bh_modbus_tcp_stream_t stream;
+    bh_modbus_tcp_header_t hdr = {0};
+    bh_modbus_pdu_t out = {0};
+
+    /* Non-zero protocol ID is rejected as soon as the 6-byte header prefix arrives. */
+    uint8_t header_prefix[6];
+    memcpy(header_prefix, frame, sizeof(header_prefix));
+    header_prefix[3] = 0x01u;
+    assert(bh_modbus_tcp_stream_init(&stream) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_feed(&stream, header_prefix, sizeof(header_prefix)) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_ERR_BAD_PROTO_ID);
+    assert(stream.frames_rejected == 1u && stream.fault == BH_MODBUS_ERR_BAD_PROTO_ID);
+    assert(bh_modbus_tcp_stream_feed(&stream, frame, len) == BH_MODBUS_ERR_STREAM_FAULT);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_ERR_STREAM_FAULT);
+    /* Reset is the only recovery path and clears the fault and counters. */
+    assert(bh_modbus_tcp_stream_reset(&stream) == BH_MODBUS_OK);
+    assert(stream.fault == BH_MODBUS_OK && stream.frames_rejected == 0u);
+    assert(bh_modbus_tcp_stream_feed(&stream, frame, len) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_OK);
+
+    /* Impossible or oversized declared lengths are rejected before the body arrives. */
+    const uint16_t bad_lengths[] = {0u, 1u, 255u, 0xFFFFu};
+    for (size_t i = 0; i < sizeof(bad_lengths) / sizeof(bad_lengths[0]); i++) {
+        uint8_t bad_hdr[6];
+        memcpy(bad_hdr, frame, sizeof(bad_hdr));
+        bh_modbus_put_be16(bad_hdr + 4u, bad_lengths[i]);
+        assert(bh_modbus_tcp_stream_init(&stream) == BH_MODBUS_OK);
+        assert(bh_modbus_tcp_stream_feed(&stream, bad_hdr, sizeof(bad_hdr)) == BH_MODBUS_OK);
+        assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_ERR_BAD_LENGTH);
+        assert(stream.frames_rejected == 1u);
+        assert(bh_modbus_tcp_stream_feed(&stream, frame, len) == BH_MODBUS_ERR_STREAM_FAULT);
+        assert(bh_modbus_tcp_stream_reset(&stream) == BH_MODBUS_OK);
+    }
+
+    /* Declared length 254 (total 260) is the largest accepted frame. */
+    bh_modbus_pdu_t max_pdu = {0};
+    max_pdu.fc = BH_MODBUS_FC_READ_INPUT_REGS;
+    max_pdu.data_len = BH_MODBUS_MAX_PDU_DATA;
+    uint8_t max_frame[BH_MODBUS_TCP_MAX_ADU];
+    size_t max_len = 0u;
+    assert(bh_modbus_tcp_encode(0x0011u, 0x01u, &max_pdu, max_frame, sizeof(max_frame), &max_len) == BH_MODBUS_OK);
+    assert(max_len == BH_MODBUS_TCP_MAX_ADU);
+    assert(bh_modbus_tcp_stream_init(&stream) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_feed(&stream, max_frame, max_len) == BH_MODBUS_OK);
+    assert(bh_modbus_tcp_stream_next(&stream, &hdr, &out) == BH_MODBUS_OK);
+    assert(hdr.length == 254u && out.data_len == BH_MODBUS_MAX_PDU_DATA);
+}
+
 static void test_server_readonly_and_bounds(void) {
     bh_modbus_meter_sim_t sim;
     bh_modbus_meter_sim_init(&sim, 2305u, 4200u, 5000u, 315);
@@ -200,6 +354,42 @@ static void test_server_readonly_and_bounds(void) {
     bh_modbus_put_be16(req.data + 2u, 500u);
     assert(bh_modbus_server_handle_pdu(&sim.map, &req, &resp) == BH_MODBUS_OK);
     assert(sim.holding_regs[2] == 500u);
+}
+
+static void test_client_tcp_fragmented_transport(void) {
+    bh_modbus_meter_sim_t sim;
+    bh_modbus_meter_sim_init(&sim, 2310u, 5000u, 4998u, 285);
+
+    loopback_ctx_t lb = {
+        .mode = BH_MODBUS_MODE_TCP,
+        .server_unit_id = 1u,
+        .sim = &sim,
+        .clock_ns = 1000000ULL,
+        .advance_on_recv_ns = 1000ULL,
+        .fragment_size = 5u,
+    };
+    bh_modbus_transport_t tr = {
+        .send = fake_send,
+        .recv = fake_recv,
+        .now_ns = fake_now_ns,
+        .ctx = &lb,
+    };
+    bh_modbus_client_t client;
+    assert(bh_modbus_client_init(&client, BH_MODBUS_MODE_TCP, &tr, 100000ULL) == BH_MODBUS_OK);
+
+    /* A 25-byte meter response arrives as five 5-byte TCP fragments. */
+    uint16_t regs[8] = {0};
+    assert(bh_modbus_client_read_regs(&client, 1u, BH_MODBUS_FC_READ_INPUT_REGS, 0u, 8u, regs) == BH_MODBUS_OK);
+    assert(regs[0] == 2310u && regs[1] == 5000u && regs[2] == 1155u && regs[4] == 4998u && regs[5] == 285u);
+    assert(lb.resp_pos == lb.last_resp_len);
+    assert(client.tcp_stream.frames_emitted == 1u);
+
+    /* A malformed response faults the exchange; the next exchange resets and succeeds. */
+    lb.bad_proto_id = true;
+    assert(bh_modbus_client_read_regs(&client, 1u, BH_MODBUS_FC_READ_INPUT_REGS, 0u, 2u, regs) == BH_MODBUS_ERR_BAD_PROTO_ID);
+    lb.bad_proto_id = false;
+    assert(bh_modbus_client_read_regs(&client, 1u, BH_MODBUS_FC_READ_INPUT_REGS, 0u, 2u, regs) == BH_MODBUS_OK);
+    assert(regs[0] == 2310u && regs[1] == 5000u);
 }
 
 static void test_client_end_to_end(bh_modbus_mode_t mode) {
@@ -277,9 +467,12 @@ int main(void) {
     test_crc16_vectors();
     test_rtu_framing_and_malformed();
     test_tcp_mbap_and_malformed();
+    test_tcp_stream_assembly();
+    test_tcp_stream_rejects_malformed();
     test_server_readonly_and_bounds();
     test_client_end_to_end(BH_MODBUS_MODE_RTU);
     test_client_end_to_end(BH_MODBUS_MODE_TCP);
-    printf("PASS: test_modbus (CRC-16, RTU, TCP MBAP, read-only server, timeout, faults)\n");
+    test_client_tcp_fragmented_transport();
+    printf("PASS: test_modbus (CRC-16, RTU, TCP MBAP, stream assembly, read-only server, timeout, faults)\n");
     return 0;
 }

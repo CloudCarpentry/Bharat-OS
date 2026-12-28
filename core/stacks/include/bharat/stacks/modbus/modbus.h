@@ -17,6 +17,7 @@ extern "C" {
 #define BH_MODBUS_MBAP_LEN         7u   /* tx(2) + proto(2) + len(2) + unit(1) */
 #define BH_MODBUS_TCP_MIN_ADU      8u   /* mbap(7) + fc(1) */
 #define BH_MODBUS_TCP_MAX_ADU      260u /* mbap(7) + pdu(253) */
+#define BH_MODBUS_TCP_STREAM_BUF_CAP (BH_MODBUS_TCP_MAX_ADU * 2u)
 
 #define BH_MODBUS_TCP_PROTO_ID     0x0000u
 #define BH_MODBUS_MAX_COILS_READ   2000u
@@ -43,6 +44,7 @@ extern "C" {
 
 typedef enum {
     BH_MODBUS_OK = 0,
+    BH_MODBUS_NEED_MORE = 1, /* TCP stream assembler: no complete frame yet */
     BH_MODBUS_ERR_INVALID_ARG = -1,
     BH_MODBUS_ERR_BAD_FRAME = -2,
     BH_MODBUS_ERR_BAD_CRC = -3,
@@ -54,7 +56,8 @@ typedef enum {
     BH_MODBUS_ERR_TRANSPORT = -9,
     BH_MODBUS_ERR_EXCEPTION = -10,
     BH_MODBUS_ERR_READ_ONLY = -11,
-    BH_MODBUS_ERR_BUFFER_TOO_SMALL = -12
+    BH_MODBUS_ERR_BUFFER_TOO_SMALL = -12,
+    BH_MODBUS_ERR_STREAM_FAULT = -13 /* TCP stream assembler latched a framing fault */
 } bh_modbus_status_t;
 
 typedef enum {
@@ -97,12 +100,26 @@ typedef struct {
     void *ctx;
 } bh_modbus_transport_t;
 
+/* Bounded Modbus TCP stream assembler.
+ * Accepts arbitrary byte fragments and emits complete, validated TCP ADUs.
+ * No dynamic allocation. On a framing fault the stream latches an error and
+ * discards buffered bytes; call bh_modbus_tcp_stream_reset() to recover. */
+typedef struct {
+    uint8_t buf[BH_MODBUS_TCP_STREAM_BUF_CAP];
+    size_t head; /* index of first unconsumed byte */
+    size_t tail; /* index after last buffered byte */
+    uint32_t frames_emitted;
+    uint32_t frames_rejected;
+    bh_modbus_status_t fault;
+} bh_modbus_tcp_stream_t;
+
 typedef struct {
     bh_modbus_mode_t mode;
     bh_modbus_transport_t transport;
     uint16_t next_tx_id;
     uint64_t timeout_ns;
     uint8_t last_exception_code;
+    bh_modbus_tcp_stream_t tcp_stream;
 } bh_modbus_client_t;
 
 /* Explicit byte-order helpers */
@@ -151,6 +168,27 @@ bh_modbus_status_t bh_modbus_tcp_decode(const uint8_t *buf,
                                         size_t len,
                                         bh_modbus_tcp_header_t *out_hdr,
                                         bh_modbus_pdu_t *out_pdu);
+
+/* Bounded Modbus TCP stream assembly (transport independent, zero allocation).
+ * Contract:
+ * - init/reset clear buffered bytes, statistics and any latched fault.
+ * - feed appends a fragment. It never consumes or discards bytes. If the
+ *   fragment does not fit in the bounded buffer, it returns
+ *   BH_MODBUS_ERR_BUFFER_TOO_SMALL and leaves the stream unchanged: drain
+ *   complete frames first or feed a smaller fragment.
+ * - next validates the MBAP header as early as possible. Returns BH_MODBUS_OK
+ *   with one decoded frame and consumes it, or BH_MODBUS_NEED_MORE while an
+ *   incomplete frame is buffered. A bad protocol ID or impossible/oversized
+ *   declared length latches BH_MODBUS_ERR_STREAM_FAULT and discards buffered
+ *   bytes; only reset recovers. */
+bh_modbus_status_t bh_modbus_tcp_stream_init(bh_modbus_tcp_stream_t *stream);
+bh_modbus_status_t bh_modbus_tcp_stream_reset(bh_modbus_tcp_stream_t *stream);
+bh_modbus_status_t bh_modbus_tcp_stream_feed(bh_modbus_tcp_stream_t *stream,
+                                             const uint8_t *data,
+                                             size_t len);
+bh_modbus_status_t bh_modbus_tcp_stream_next(bh_modbus_tcp_stream_t *stream,
+                                             bh_modbus_tcp_header_t *out_hdr,
+                                             bh_modbus_pdu_t *out_pdu);
 
 /* Register-map server PDU handler (zero allocation, read-only enforcement). */
 void bh_modbus_encode_exception(uint8_t fc, uint8_t ex_code, bh_modbus_pdu_t *out_resp);
