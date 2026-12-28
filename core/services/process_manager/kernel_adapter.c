@@ -39,8 +39,10 @@ static bharat_status_t native_create(void *ctx, const bh_pm_kernel_create_req_t 
     if (!startup) return BHARAT_IPC_STATUS_ERR_INTERNAL;
     static uint32_t last_cpu = UINT32_MAX;
     if (last_cpu == UINT32_MAX) last_cpu = (uint32_t)startup->bootstrap.home_core_id;
-    const uint32_t cpu = bh_pm_choose_home_cpu(
-        req->affinity_mask, (uint32_t)startup->bootstrap.online_core_mask, last_cpu);
+    /* At home on a CPU that does not run it, a program would travel for its system calls */
+    const uint32_t cpus = bharat_bootstrap_cpus_that_run(
+        (uint32_t)startup->bootstrap.online_core_mask, req->priority);
+    const uint32_t cpu = bh_pm_choose_home_cpu(req->affinity_mask, cpus, last_cpu);
     if (cpu == UINT32_MAX) return BHARAT_IPC_STATUS_ERR_INVALID;
     int status = invoke(bharat_runtime_get_bootstrap_cap(),
                         BH_BOOTSTRAP_OP_CREATE_IMAGE | BH_BOOTSTRAP_ON_CPU(cpu), &request, &result);

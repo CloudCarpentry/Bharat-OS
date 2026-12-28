@@ -353,8 +353,8 @@ bharat_status_t bh_pm_handle_register_executable_v1(
     return BHARAT_IPC_STATUS_OK;
 }
 
-uint32_t bh_pm_choose_home_cpu(uint32_t affinity_mask, uint32_t online_mask, uint32_t last) {
-    const uint32_t allowed = online_mask & (affinity_mask != 0U ? affinity_mask : UINT32_MAX);
+uint32_t bh_pm_choose_home_cpu(uint32_t affinity_mask, uint32_t fitting_mask, uint32_t last) {
+    const uint32_t allowed = fitting_mask & (affinity_mask != 0U ? affinity_mask : UINT32_MAX);
     for (uint32_t i = 1; i <= 32U; ++i) {
         const uint32_t cpu = (last + i) % 32U;
         if ((allowed & (1U << cpu)) != 0U) return cpu;

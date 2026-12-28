@@ -16,6 +16,12 @@ static kstatus_t give(uintptr_t result, const void *value, size_t size) {
     return bh_status_to_kstatus(bh_copy_to_user((void *)result, value, size));
 }
 
+static uint32_t cpu_runs(uint32_t cpu) {
+    return (sched_cpu_runs(cpu, BH_PROCESS_PRIORITY_SYSTEM) ? BH_CPU_RUNS_SYSTEM : 0U) |
+           (sched_cpu_runs(cpu, BH_PROCESS_PRIORITY_TASK) ? BH_CPU_RUNS_TASK : 0U) |
+           (sched_cpu_runs(cpu, BH_PROCESS_PRIORITY_BACKGROUND) ? BH_CPU_RUNS_BACKGROUND : 0U);
+}
+
 static kstatus_t query_system(uintptr_t cpu, uintptr_t result) {
     bh_system_info_t info = {.version = BH_SYSTEM_INFO_ABI_VERSION, .struct_size = sizeof(info),
                              .total_memory = mm_total_pages() * PAGE_SIZE,
@@ -23,6 +29,7 @@ static kstatus_t query_system(uintptr_t cpu, uintptr_t result) {
                              .cpus = bh_smp_get_online_core_count()};
     if (cpu >= info.cpus) return K_ERR_NOT_FOUND;
     sched_read_cpu_time((uint32_t)cpu, &info.busy_ticks, &info.tick_hz);
+    info.reserved = cpu_runs((uint32_t)cpu);
     return give(result, &info, sizeof(info));
 }
 

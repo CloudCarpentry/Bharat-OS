@@ -18,6 +18,18 @@ static size_t g_mock_write_len = 0;
 static size_t g_mock_write_called = 0;
 static int64_t g_mock_write_return_override = -999;
 
+/* What the kernel says that each CPU runs */
+static uint32_t g_cpu_runs[4];
+static bool g_query_fails;
+
+static int64_t query_system(const bharat_sys_cap_invoke_args_t *args) {
+    if (g_query_fails || args->opcode != BH_BOOTSTRAP_OP_QUERY_SYSTEM) return -1;
+    assert(args->arg0 < 4U);
+    *(bh_system_info_t *)(uintptr_t)args->arg1 =
+        (bh_system_info_t){.cpus = 4U, .reserved = g_cpu_runs[args->arg0]};
+    return 0;
+}
+
 int64_t bharat_syscall(int64_t number, int64_t arg0, int64_t arg1,
                        int64_t arg2, int64_t arg3, int64_t arg4,
                        int64_t arg5) {
@@ -49,7 +61,10 @@ int64_t bharat_syscall(int64_t number, int64_t arg0, int64_t arg1,
         return len;
     }
 
-    (void)number;
+    if (number == BH_SYS_CAPABILITY_INVOKE) {
+        return query_system((const bharat_sys_cap_invoke_args_t *)(uintptr_t)arg0);
+    }
+
     (void)arg0;
     (void)arg1;
     (void)arg2;
@@ -149,6 +164,23 @@ void test_runtime_log(void) {
     assert(g_mock_write_len == 4096);
 }
 
+static void test_cpus_that_run(void) {
+    /* An old kernel says nothing, and then every CPU of the mask is as good as before */
+    assert(bharat_bootstrap_cpus_that_run(0xFU, BH_PROCESS_PRIORITY_TASK) == 0xFU);
+
+    g_cpu_runs[0] = BH_CPU_RUNS_SYSTEM;
+    g_cpu_runs[1] = BH_CPU_RUNS_SYSTEM | BH_CPU_RUNS_TASK | BH_CPU_RUNS_BACKGROUND;
+    g_cpu_runs[2] = 0U; /* for something else than programs */
+    g_cpu_runs[3] = BH_CPU_RUNS_BACKGROUND;
+    assert(bharat_bootstrap_cpus_that_run(0xFU, BH_PROCESS_PRIORITY_SYSTEM) == 0x3U);
+    assert(bharat_bootstrap_cpus_that_run(0xFU, BH_PROCESS_PRIORITY_TASK) == 0x2U);
+    assert(bharat_bootstrap_cpus_that_run(0xFU, BH_PROCESS_PRIORITY_BACKGROUND) == 0xAU);
+    assert(bharat_bootstrap_cpus_that_run(0xDU, BH_PROCESS_PRIORITY_TASK) == 0U);
+
+    g_query_fails = true;
+    assert(bharat_bootstrap_cpus_that_run(0xDU, BH_PROCESS_PRIORITY_TASK) == 0xDU);
+}
+
 void test_main_wrapper(void) {
     bharat_user_startup_t startup = {0};
     startup.bootstrap.bootstrap_cap = 99;
@@ -183,5 +215,6 @@ int main(void) {
 
     test_runtime_log();
     test_main_wrapper();
+    test_cpus_that_run();
     return 0;
 }

@@ -502,6 +502,8 @@ static void test_home_is_where_the_program_may_run(void) {
   assert(sched_choose_home(0U, 10U) == 1U);
   assert(sched_choose_home(~(1U << 1U), 10U) == 2U);
   assert(sched_choose_home(0U, SCHED_PRIORITY_BACKGROUND_MAX) == 0U); /* it may run there */
+  assert(sched_cpu_runs(0U, SCHED_PRIORITY_BACKGROUND_MAX) && !sched_cpu_runs(0U, 10U));
+  assert(sched_cpu_runs(1U, 10U) && !sched_cpu_runs(32U, 10U));
   g_cpu = 2U;
   assert(sched_choose_home(0U, 10U) == 2U);
   g_best_effort_cpu = UINT32_MAX;

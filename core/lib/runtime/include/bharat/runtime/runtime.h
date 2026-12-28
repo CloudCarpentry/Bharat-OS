@@ -42,6 +42,9 @@ const struct bharat_user_startup *bharat_runtime_get_startup(void);
 int bharat_bootstrap_launch(const char *name, uint32_t service_id,
                            uint32_t namesvc_cap, uint32_t delegate_launch,
                            uint32_t on_cpu, bh_bootstrap_launch_result_t *out);
+/* Those of the CPUs in the mask that run programs of this priority, as the kernel says. All of
+ * them if it does not say. For a launcher, before it chooses a home for a program. */
+uint32_t bharat_bootstrap_cpus_that_run(uint32_t cpus, uint32_t priority);
 int bharat_bootstrap_probe(void);
 int bharat_bootstrap_stop(uint32_t process_cap);
 int bharat_bootstrap_report(uint32_t type, int32_t status);

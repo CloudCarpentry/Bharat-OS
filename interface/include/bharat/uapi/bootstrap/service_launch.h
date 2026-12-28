@@ -234,8 +234,19 @@ typedef struct {
     uint32_t cpus;         /* online, numbered from 0 */
     uint32_t tick_hz;
     uint32_t busy_ticks;   /* ticks at which the CPU did not idle. Starts at 0 again after 2^32 */
-    uint32_t reserved;
+    uint32_t reserved;     /* BH_CPU_RUNS_*; read it with bh_system_info_cpu_runs() */
 } bh_system_info_t;
+
+/* Which priorities may run on the CPU. It never changes after the start and grants nothing,
+ * because the kernel checks every placement itself. If it is 0 for every CPU, the kernel does
+ * not say. If it is 0 only for some, those take none of the three. */
+#define BH_CPU_RUNS_SYSTEM 1U     /* BH_PROCESS_PRIORITY_SYSTEM */
+#define BH_CPU_RUNS_TASK 2U       /* BH_PROCESS_PRIORITY_TASK */
+#define BH_CPU_RUNS_BACKGROUND 4U /* BH_PROCESS_PRIORITY_BACKGROUND */
+
+static inline uint32_t bh_system_info_cpu_runs(const bh_system_info_t *info) {
+    return info->reserved; /* the ABI lock keeps the name */
+}
 
 typedef struct {
     uint32_t version;

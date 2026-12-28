@@ -20,7 +20,8 @@ not get a right in the kernel only to show a number.
 # Decision
 
 1. **The kernel answers three questions on the bootstrap capability**, which `init` and the process manager have:
-   `BH_BOOTSTRAP_OP_QUERY_SYSTEM` (memory, processors and the busy ticks of one of them),
+   `BH_BOOTSTRAP_OP_QUERY_SYSTEM` (memory, processors, and of one of them the busy ticks and which
+   priorities it runs),
    `BH_BOOTSTRAP_OP_QUERY_DEVICE` (one device of the PCI list, only in builds with a GUI) and
    `BH_BOOTSTRAP_OP_QUERY_BOOT_EVENT` (one step of the boot). They read counters that exist, take a number, and copy a
    fixed-width struct. No system call was added.

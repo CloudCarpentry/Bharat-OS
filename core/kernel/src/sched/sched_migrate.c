@@ -550,17 +550,26 @@ void sched_end_kernel_work(void) {
   }
 }
 
-uint32_t sched_choose_home(uint32_t mask, uint32_t priority) {
-  const uint32_t here = sched_current_core_or_panic();
+static bool sched_mask_runs(uint32_t mask, uint32_t cpu, uint32_t priority) {
   const bh_thread_t wanted = {
       .first_user_entry_valid = true,
       .priority = priority,
-      .affinity_mask = mask != 0U ? mask : UINT32_MAX,
+      .affinity_mask = mask,
       .constraints = {.cpu_mask = UINT32_MAX},
   };
+  return sched_placement_allows(&wanted, (int)cpu);
+}
+
+bool sched_cpu_runs(uint32_t cpu, uint32_t priority) {
+  return sched_mask_runs(UINT32_MAX, cpu, priority);
+}
+
+uint32_t sched_choose_home(uint32_t mask, uint32_t priority) {
+  const uint32_t here = sched_current_core_or_panic();
+  const uint32_t allowed = mask != 0U ? mask : UINT32_MAX;
   for (uint32_t i = 0U; i < g_active_core_count; ++i) {
     const uint32_t cpu = (here + i) % g_active_core_count;
-    if (sched_placement_allows(&wanted, (int)cpu) && (cpu == here || sched_cpu_accepts_threads(cpu))) {
+    if (sched_mask_runs(allowed, cpu, priority) && (cpu == here || sched_cpu_accepts_threads(cpu))) {
       return cpu;
     }
   }
