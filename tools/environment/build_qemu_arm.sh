@@ -4,8 +4,8 @@
 # tools/run/emulator.py finds the result without a change to PATH.
 set -euo pipefail
 
-VERSION=10.0.2
-SHA256=d60d701d1fda4ab6baf1ec9c25671f538492f3d7d77937b1e56e205e0de54ca6
+VERSION=11.2.0
+SHA256=7c3ddbf7312014c25d5d90749f1f97b2a53f6685ecdae3de7b0f3b86444a836f
 URL="https://codeload.github.com/qemu/qemu/tar.gz/refs/tags/v$VERSION"
 BOARD=mps3-an536
 DESTINATION="${BHARAT_QEMU_DIR:-$HOME/.local/opt/bharat-qemu}/bin"
