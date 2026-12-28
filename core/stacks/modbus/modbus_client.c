@@ -15,7 +15,39 @@ bh_modbus_status_t bh_modbus_client_init(bh_modbus_client_t *client,
     client->next_tx_id = 1u;
     client->timeout_ns = timeout_ns;
     client->last_exception_code = 0u;
+    client->session_faults = 0u;
+    client->session_faulted = false;
     return bh_modbus_tcp_stream_init(&client->tcp_stream);
+}
+
+bh_modbus_status_t bh_modbus_client_reset_session(bh_modbus_client_t *client) {
+    if (!client) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
+    const bh_modbus_status_t st = bh_modbus_tcp_stream_reset(&client->tcp_stream);
+    if (st != BH_MODBUS_OK) {
+        return st;
+    }
+    if (client->transport.session_invalidate) {
+        client->transport.session_invalidate(client->transport.ctx);
+    }
+    client->session_faulted = false;
+    client->last_exception_code = 0u;
+    return BH_MODBUS_OK;
+}
+
+/* After an ambiguous TCP failure, discarding only the local parser buffer is
+ * not enough: the transport may still hold stale bytes. Ask the transport to
+ * discard the connection. If there is no invalidation hook, latch a session
+ * fault so new requests fail closed until reset_session() is called. */
+static void client_invalidate_tcp_session(bh_modbus_client_t *client) {
+    client->session_faults++;
+    client->session_faulted = true;
+    (void)bh_modbus_tcp_stream_reset(&client->tcp_stream);
+    if (client->transport.session_invalidate) {
+        client->transport.session_invalidate(client->transport.ctx);
+        client->session_faulted = false;
+    }
 }
 
 static bh_modbus_status_t client_exchange(bh_modbus_client_t *client,
@@ -29,6 +61,10 @@ static bh_modbus_status_t client_exchange(bh_modbus_client_t *client,
     const uint16_t tx_id = client->next_tx_id++;
 
     client->last_exception_code = 0u;
+
+    if (client->mode == BH_MODBUS_MODE_TCP && client->session_faulted) {
+        return BH_MODBUS_ERR_SESSION_FAULT;
+    }
 
     bh_modbus_status_t st;
     if (client->mode == BH_MODBUS_MODE_RTU) {
@@ -45,8 +81,18 @@ static bh_modbus_status_t client_exchange(bh_modbus_client_t *client,
                                      ? UINT64_MAX
                                      : start_ns + client->timeout_ns;
 
-    if (client->transport.send(client->transport.ctx, tx_buf, tx_len) != 0) {
-        return BH_MODBUS_ERR_TRANSPORT;
+    const int send_rc = client->transport.send_deadline
+                            ? client->transport.send_deadline(client->transport.ctx, tx_buf, tx_len, deadline_ns)
+                            : client->transport.send(client->transport.ctx, tx_buf, tx_len);
+    if (send_rc != 0) {
+        bh_modbus_status_t send_err = BH_MODBUS_ERR_TRANSPORT;
+        if (client->transport.now_ns(client->transport.ctx) >= deadline_ns) {
+            send_err = BH_MODBUS_ERR_TIMEOUT;
+        }
+        if (client->mode == BH_MODBUS_MODE_TCP) {
+            client_invalidate_tcp_session(client);
+        }
+        return send_err;
     }
 
     if (client->mode == BH_MODBUS_MODE_RTU) {
@@ -83,48 +129,69 @@ static bh_modbus_status_t client_exchange(bh_modbus_client_t *client,
             const int rc = client->transport.recv(client->transport.ctx, rx_buf, sizeof(rx_buf), &rx_len, deadline_ns);
             if (rc < 0) {
                 const uint64_t now_ns = client->transport.now_ns(client->transport.ctx);
+                client_invalidate_tcp_session(client);
                 if (now_ns >= deadline_ns) {
                     return BH_MODBUS_ERR_TIMEOUT;
                 }
                 return BH_MODBUS_ERR_TRANSPORT;
             }
             if (client->transport.now_ns(client->transport.ctx) > deadline_ns) {
+                client_invalidate_tcp_session(client);
                 return BH_MODBUS_ERR_TIMEOUT;
             }
             if (rx_len > sizeof(rx_buf)) {
+                client_invalidate_tcp_session(client);
                 return BH_MODBUS_ERR_TRANSPORT;
             }
             st = bh_modbus_tcp_stream_feed(&client->tcp_stream, rx_buf, rx_len);
             if (st != BH_MODBUS_OK) {
+                client_invalidate_tcp_session(client);
                 return st;
             }
             st = bh_modbus_tcp_stream_next(&client->tcp_stream, &hdr, resp);
             if (st == BH_MODBUS_OK) {
+                /* One outstanding request: any bytes after the response are
+                 * an unexpected additional response and make the stream
+                 * ambiguous. Reconnect before accepting new data. */
+                if (client->tcp_stream.head != client->tcp_stream.tail) {
+                    client_invalidate_tcp_session(client);
+                    return BH_MODBUS_ERR_BAD_FRAME;
+                }
                 break;
             }
             if (st != BH_MODBUS_NEED_MORE) {
+                client_invalidate_tcp_session(client);
                 return st;
             }
             if (rx_len == 0u) {
+                client_invalidate_tcp_session(client);
                 return BH_MODBUS_ERR_TRANSPORT;
             }
         }
         if (hdr.transaction_id != tx_id) {
+            client_invalidate_tcp_session(client);
             return BH_MODBUS_ERR_BAD_TX_ID;
         }
         if (hdr.unit_id != unit_id) {
+            client_invalidate_tcp_session(client);
             return BH_MODBUS_ERR_BAD_UNIT_ID;
         }
     }
 
     if (resp->fc == (uint8_t)(req->fc | BH_MODBUS_FC_EXCEPTION_BIT)) {
         if (resp->data_len != 1u) {
+            if (client->mode == BH_MODBUS_MODE_TCP) {
+                client_invalidate_tcp_session(client);
+            }
             return BH_MODBUS_ERR_BAD_FRAME;
         }
         client->last_exception_code = resp->data[0];
         return BH_MODBUS_ERR_EXCEPTION;
     }
     if (resp->fc != req->fc) {
+        if (client->mode == BH_MODBUS_MODE_TCP) {
+            client_invalidate_tcp_session(client);
+        }
         return BH_MODBUS_ERR_BAD_FRAME;
     }
     return BH_MODBUS_OK;
