@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" role="img" aria-labelledby="title desc">
+  <title id="title">CAPABILITY_INVOKE (Syscall #6) Object Dispatcher</title>
+  <desc id="desc">Diagram showing how syscall number 6 CAPABILITY_INVOKE validates ownership, object type, generation, and required rights before dispatching to Process, Executable, Memory, Device, System, and Watchdog capability object handlers.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,1 L9,5 L0,9 z" fill="#94a3b8"/>
+    </marker>
+    <style>
+      .bg { fill: #0f172a; }
+      .outer { fill: #0b1120; stroke: #334155; stroke-width: 1.5; }
+      .top { fill: #1e3a5f; stroke: #3b82f6; stroke-width: 1.5; }
+      .gate { fill: #fef3c7; stroke: #f59e0b; stroke-width: 1.5; }
+      .obj { fill: #1e293b; stroke: #475569; stroke-width: 1.2; }
+      .h-light { font: 700 17px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; text-anchor: middle; }
+      .s-light { font: 400 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cbd5e1; text-anchor: middle; }
+      .h-dark { font: 700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; text-anchor: middle; }
+      .s-dark { font: 400 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #334155; text-anchor: middle; }
+      .o-h { font: 700 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #38bdf8; text-anchor: middle; }
+      .o-s { font: 400 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #e2e8f0; text-anchor: middle; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="430" rx="18" class="bg"/>
+  <rect x="18" y="18" width="924" height="394" rx="14" class="outer"/>
+
+  <!-- Top Box -->
+  <rect x="42" y="40" width="876" height="68" rx="12" class="top"/>
+  <text x="480" y="68" class="h-light">CAPABILITY_INVOKE (Native Syscall #6)</text>
+  <text x="480" y="92" class="s-light">Capability ID + Operation Number + Bounded Arguments</text>
+
+  <line x1="480" y1="112" x2="480" y2="136" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Validation Gate -->
+  <rect x="42" y="140" width="876" height="64" rx="12" class="gate"/>
+  <text x="480" y="167" class="h-dark">Fail-Closed Capability Validation</text>
+  <text x="480" y="189" class="s-dark">Verify owner core · Check object type · Validate generation counter · Enforce operation-specific rights</text>
+
+  <line x1="480" y1="208" x2="480" y2="232" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- 6 Object Domains (2 rows x 3 cols) -->
+  <rect x="42" y="236" width="278" height="72" rx="10" class="obj"/>
+  <text x="181" y="264" class="o-h">Process (ops 3, 4, 7, 9, 23–28)</text>
+  <text x="181" y="288" class="o-s">Start · Stop · Place · Memory &amp; object limits</text>
+
+  <rect x="341" y="236" width="278" height="72" rx="10" class="obj"/>
+  <text x="480" y="264" class="o-h">Executable (ops 49–51)</text>
+  <text x="480" y="288" class="o-s">Create · Offer · Launch immutable image</text>
+
+  <rect x="640" y="236" width="278" height="72" rx="10" class="obj"/>
+  <text x="779" y="264" class="o-h">Memory &amp; Sync (ops 30–33)</text>
+  <text x="779" y="288" class="o-s">Map · Share · Wait/Wake word · TLS pointer</text>
+
+  <rect x="42" y="320" width="278" height="72" rx="10" class="obj"/>
+  <text x="181" y="348" class="o-h">Device (ops 34, 35, 42, 48)</text>
+  <text x="181" y="372" class="o-s">Display · Input · GPU · Interrupt notify</text>
+
+  <rect x="341" y="320" width="278" height="72" rx="10" class="obj"/>
+  <text x="480" y="348" class="o-h">System (ops 36, 37)</text>
+  <text x="480" y="372" class="o-s">System discovery · Device discovery</text>
+
+  <rect x="640" y="320" width="278" height="72" rx="10" class="obj"/>
+  <text x="779" y="348" class="o-h">Watchdog (ops 39–41)</text>
+  <text x="779" y="372" class="o-s">Arm · Kick · Query embedded supervision</text>
+</svg>

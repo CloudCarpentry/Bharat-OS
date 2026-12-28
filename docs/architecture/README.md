@@ -43,6 +43,7 @@ This index maps Bharat-OS architecture documentation to the current repository s
 - **Storage:** `storage/`
 - **Security & crypto:** `security/`
 - **IPC & Capability Verification:** [`ipc-receive-envelope-architecture.md`](ipc-receive-envelope-architecture.md), [`p0-ipc-envelope-proposal.md`](p0-ipc-envelope-proposal.md)
+- **Syscall & Multi-Personality Architecture:** [`syscall/README.md`](syscall/README.md) (unified syscall gate, `CAPABILITY_INVOKE`, multicore 4-path model, Native/Linux/Android/Windows comparison)
 - **Network:** `network/`
 - **Personalities & compat layers:** `core/personalities/`
 - **Embedded Board Support & Linkers:** [`embedded-board-support-framework.md`](embedded-board-support-framework.md)

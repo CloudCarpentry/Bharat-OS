@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-labelledby="title desc">
+  <title id="title">Process Creation: Linux fork+exec vs. Bharat Native Spawn</title>
+  <desc id="desc">Side-by-side comparison of Linux fork and exec process creation (duplicating parent address space and replacing executable) versus Bharat Native capability-based spawn (selecting an immutable executable, creating a fresh process, and granting explicit resources).</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0,1 L7,4 L0,7 z" fill="#94a3b8"/>
+    </marker>
+    <style>
+      .bg { fill: #0f172a; }
+      .col { fill: #111827; stroke: #334155; stroke-width: 1.5; }
+      .h { font: 700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .l-box { fill: #0b1120; stroke: #475569; stroke-width: 1.2; }
+      .n-box { fill: #ecfdf5; stroke: #6ee7b7; stroke-width: 1.4; }
+      .l-txt { font: 600 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #e2e8f0; text-anchor: middle; }
+      .n-txt { font: 600 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; text-anchor: middle; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="440" rx="18" class="bg"/>
+
+  <!-- Left Column: Linux fork + exec -->
+  <rect x="24" y="24" width="444" height="392" rx="14" class="col"/>
+  <text x="48" y="60" class="h">Linux fork + exec pattern</text>
+
+  <rect x="48" y="80" width="396" height="42" rx="8" class="l-box"/><text x="246" y="106" class="l-txt">Parent process</text>
+  <line x1="246" y1="126" x2="246" y2="142" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="48" y="146" width="396" height="42" rx="8" class="l-box"/><text x="246" y="172" class="l-txt">Duplicate child address space (fork)</text>
+  <line x1="246" y1="192" x2="246" y2="208" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="48" y="212" width="396" height="42" rx="8" class="l-box"/><text x="246" y="238" class="l-txt">Set up inherited FDs &amp; resources</text>
+  <line x1="246" y1="258" x2="246" y2="274" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="48" y="278" width="396" height="42" rx="8" class="l-box"/><text x="246" y="304" class="l-txt">Discard address space &amp; replace executable (execve)</text>
+  <line x1="246" y1="324" x2="246" y2="340" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="48" y="344" width="396" height="42" rx="8" class="l-box"/><text x="246" y="370" class="l-txt">Execute new program</text>
+
+  <!-- Right Column: Bharat Native Spawn -->
+  <rect x="492" y="24" width="444" height="392" rx="14" class="col"/>
+  <text x="516" y="60" class="h">Bharat Native explicit spawn</text>
+
+  <rect x="516" y="80" width="396" height="42" rx="8" class="n-box"/><text x="714" y="106" class="n-txt">Launcher (with explicit authority)</text>
+  <line x1="714" y1="126" x2="714" y2="142" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="516" y="146" width="396" height="42" rx="8" class="n-box"/><text x="714" y="172" class="n-txt">Select immutable executable (CREATE/OFFER_EXECUTABLE)</text>
+  <line x1="714" y1="192" x2="714" y2="208" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="516" y="212" width="396" height="42" rx="8" class="n-box"/><text x="714" y="238" class="n-txt">Create fresh process &amp; set limits/CPU affinity</text>
+  <line x1="714" y1="258" x2="714" y2="274" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="516" y="278" width="396" height="42" rx="8" class="n-box"/><text x="714" y="304" class="n-txt">Grant exact authorized capabilities</text>
+  <line x1="714" y1="324" x2="714" y2="340" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="516" y="344" width="396" height="42" rx="8" class="n-box"/><text x="714" y="370" class="n-txt">Execute new program (PROCESS_START)</text>
+</svg>
