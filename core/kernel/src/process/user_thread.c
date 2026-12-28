@@ -17,6 +17,7 @@
  * here, because it holds nothing yet. */
 static void user_thread_enter(void *entry) {
     sched_end_kernel_work();
+    sched_note_thread_start();
     arch_enter_user(entry);
 }
 

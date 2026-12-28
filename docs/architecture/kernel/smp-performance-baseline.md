@@ -296,6 +296,25 @@ An idle system costs the same as before: 1.9 to 2.0 percent of a host CPU, again
 
 About three quarters came from windows and the display broker asking for input. Questions about the system took another 3.6 percent on x86_64, because each had to wait for the next look of the process manager.
 
+**Short threads and threads that take turns stay on one CPU** (see [Runqueue Design](scheduler/runqueue.md#1-what-the-kernel-does-itself)). The change above also sent threads away that end at once, and a later one let more system calls run on every CPU, so that two threads that only wake each other kept to two CPUs. Both made short work slower, and nobody saw it at that time, because no benchmark run was compared with the one before. The Linux layer in microseconds, one boot of each version one after the other on 2026-12-28, four CPUs:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| Start a thread that ends at once, and join it | 685 to 139 | 974 to 246 | 1,026 to 186 |
+| Two threads wake each other in turn (futex) | 93 to 27 | 135 to 33 | 144 to 54 |
+| Four threads compute and make calls | 15,410 to 15,614 | 22,262 to 22,020 | 16,873 to 16,272 |
+
+Long work still uses all CPUs. The native benchmark with 48 parts from above, in milliseconds, with the median of three boots of each version:
+
+| Threads, program on CPU 0 | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| 1 | 42.6 to 42.0 | 47.8 to 48.3 | 47.2 to 46.8 |
+| 2 | 22.6 to 22.7 | 26.8 to 26.6 | 25.0 to 25.0 |
+| 3 | 16.6 to 16.4 | 19.9 to 20.2 | 18.3 to 18.1 |
+| 4 | 14.0 to 13.2 | 17.1 to 17.3 | 15.9 to 15.1 |
+
+A system call of a native program on x86_64 took 1.3 to 1.4 µs before and 1.5 µs after. That is how the emulator deals with the place of the code: the old version with 700 or 1,500 unused bytes in front of the same functions took 1.6 µs.
+
 ## Under Load
 
 What an operation costs when other CPUs do the same, or when a program computes next to it. Median of three boots in microseconds, four CPUs, measured before interrupts let the running thread keep its turn (see the end of this section), before each CPU had its own stock of small objects, and before revokes stopped searching. In 40 of 203 cases the three boots differed by more than 20 percent, so only large differences count. The first row is the control: it uses nothing that CPUs share, and its medians show that four busy CPUs did not slow the host down.

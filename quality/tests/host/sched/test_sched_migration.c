@@ -1506,7 +1506,9 @@ static void test_waits_on_other_cpus(void) {
   /* The CPU that has the thread wakes it, and only as many as asked for */
   assert(thread_wake(program, THREAD_WAIT_WORD, 0x3000U, UINT32_MAX, 1U) == 1U);
   assert(one->wait_kind == THREAD_WAIT_NONE && one->state == THREAD_STATE_BLOCKED);
+  assert(one->turns.woken_by == 0U);
   tick(1U);
+  assert(one->turns.woken_by == 1U); /* CPU 0 */
   tick(2U);
   assert(one->state != THREAD_STATE_BLOCKED && one->owner_cpu == 1U);
   assert(two->state == THREAD_STATE_BLOCKED);
@@ -2198,6 +2200,184 @@ static void test_new_threads_start_where_less_is(void) {
   assert(t->kernel_work && t->migration_state == SCHED_MIG_NONE && t->owner_cpu == 0U);
 }
 
+/* One thread of the program: it starts after `way`, runs for `ns` and ends */
+static void lives_for(bh_process_t *program, uint64_t way, uint64_t ns, bool sent) {
+  bh_thread_t *t = sched_current_thread();
+  bh_process_t *own = t->process;
+  t->process = program;
+  t->first_run.released = g_now;
+  t->first_run.sent = sent;
+  g_now += way;
+  sched_note_thread_start();
+  g_now += ns;
+  if (sent) { /* the way home to end does not count */
+    t->first_run.left = g_now;
+    g_now += 50U * BH_KTIME_NS_PER_MS;
+  }
+  sched_note_thread_end();
+  memset(&t->first_run, 0, sizeof(t->first_run));
+  t->process = own;
+}
+
+static bool leaves(bh_process_t *program) {
+  bh_thread_t *t = thread_create_detached(program, entry);
+  assert(t);
+  t->first_user_entry_valid = 1U;
+  t->kernel_work = true;
+  t->affinity_mask = (1U << CPUS) - 1U;
+  memset(t->cpu_context, 0x5A, 16);
+  assert(sched_enqueue(t, g_cpu) == 0);
+  sched_spread_new_thread(t);
+  const bool gone = t->migration_state != SCHED_MIG_NONE;
+  assert(gone == t->first_run.sent && gone == !t->kernel_work);
+  return gone;
+}
+
+static bh_process_t *program_on_cpu_0(void) {
+  reset();
+  (void)ready_thread();
+  sched_reschedule();
+  bh_process_t *program = process_create("lives");
+  assert(program && program->thread_run_ns == 0U && program->thread_send_ns == 0U);
+  return program;
+}
+
+static void test_short_threads_stay(void) {
+  const uint64_t us = 1000U;
+  /* Nothing is known: it goes */
+  assert(leaves(program_on_cpu_0()));
+
+  /* They end long before one could start elsewhere */
+  bh_process_t *program = program_on_cpu_0();
+  lives_for(program, 300U * us, 10U * us, true);
+  assert(program->thread_run_ns == 10U * us && program->thread_send_ns == 300U * us);
+  assert(!leaves(program));
+  /* That one still waits here, so the next has a reason to go */
+  assert(leaves(program));
+
+  /* One long thread is enough to let them go again, and it takes several short ones to forget it */
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 10U * us, true);
+  lives_for(program, 5U * us, 5000U * us, false);
+  assert(program->thread_run_ns == 5000U * us && program->thread_send_ns == 300U * us);
+  assert(leaves(program));
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 5000U * us, true);
+  lives_for(program, 5U * us, 10U * us, false);
+  assert(leaves(program));
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 5000U * us, true);
+  for (uint32_t i = 0; i < 20U; ++i) lives_for(program, 5U * us, 10U * us, false);
+  assert(!leaves(program));
+
+  /* A way that took long because the other CPU was busy does not hide what it costs */
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 1000U * us, true);
+  lives_for(program, 9000U * us, 1000U * us, true);
+  assert(program->thread_send_ns < 310U * us);
+  assert(leaves(program));
+
+  /* What one program does says nothing about another */
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 10U * us, true);
+  assert(leaves(process_create("another")));
+
+  /* One that must not run here goes in any case */
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 10U * us, true);
+  bh_thread_t *t = thread_create_detached(program, entry);
+  t->first_user_entry_valid = 1U;
+  t->kernel_work = true;
+  t->affinity_mask = 1U << 1U;
+  assert(sched_enqueue(t, g_cpu) == 0);
+  sched_spread_new_thread(t);
+  assert(t->migration_state != SCHED_MIG_NONE);
+}
+
+/* The thread on `cpu` was woken `times` times by `waker`, and leaves the kernel */
+static void woken_often(bh_thread_t *t, uint32_t cpu, uint32_t waker, uint32_t times) {
+  g_cpu = cpu;
+  assert(sched_current_thread() == t);
+  for (uint32_t i = 0; i < times; ++i) {
+    t->turns.woken_by = waker + 1U;
+    sched_note_wakeup();
+  }
+  t->kernel_work = true;
+  sched_end_kernel_work();
+}
+
+static bh_thread_t *thread_away(uint32_t cpu) {
+  bh_thread_t *t = program_thread();
+  t->kernel_work = false;
+  t->affinity_mask = (1U << CPUS) - 1U;
+  assert(sched_migrate_tid(t->thread_id, cpu) == K_ERR_IN_PROGRESS);
+  run_all(10U);
+  assert_settled_on(t, cpu);
+  return t;
+}
+
+static void test_threads_that_take_turns_join(void) {
+  /* To the home CPU, which has nothing to do whenever this one runs */
+  reset();
+  bh_thread_t *t = thread_away(2U);
+  woken_often(t, 2U, 0U, 15U);
+  assert(t->migration_state == SCHED_MIG_NONE && t->owner_cpu == 2U);
+  woken_often(t, 2U, 0U, 1U);
+  run_all(10U);
+  assert_settled_on(t, 0U);
+
+  /* A thread that is at home stays, else both would go */
+  woken_often(t, 0U, 2U, 100U);
+  run_all(10U);
+  assert_settled_on(t, 0U);
+
+  /* Neither is at home: only the one on the higher CPU goes */
+  reset();
+  t = thread_away(1U);
+  woken_often(t, 1U, 2U, 100U);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+  reset();
+  t = thread_away(2U);
+  woken_often(t, 2U, 1U, 16U);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+
+  /* The one that wakes it goes on with its own work: two CPUs do more than one */
+  reset();
+  t = thread_away(2U);
+  g_cpu = 0U;
+  (void)ready_thread();
+  run_all(1U);
+  woken_often(t, 2U, 0U, 100U);
+  run_all(10U);
+  assert_settled_on(t, 2U);
+
+  /* Now and then is not in turn, and neither is a wake-up from here or from several CPUs */
+  reset();
+  t = thread_away(2U);
+  for (uint32_t i = 0; i < 40U; ++i) {
+    woken_often(t, 2U, 0U, 1U);
+    run_all(1U);
+  }
+  assert_settled_on(t, 2U);
+  for (uint32_t i = 0; i < 40U; ++i) {
+    woken_often(t, 2U, i % 2U, 1U);
+  }
+  assert(t->migration_state == SCHED_MIG_NONE);
+  for (uint32_t i = 0; i < 40U; ++i) {
+    t->turns.woken_by = i % 8U == 7U ? 0U : 1U;
+    sched_note_wakeup();
+  }
+  assert(t->turns.join == 0U);
+
+  /* It may not run there */
+  t->affinity_mask = 1U << 2U;
+  woken_often(t, 2U, 0U, 16U);
+  run_all(10U);
+  assert_settled_on(t, 2U);
+}
+
 static bh_thread_t *prepared_thread(uint32_t cpu) {
   g_cpu = cpu;
   bh_thread_t *t = thread_create_detached(NULL, entry);
@@ -2245,6 +2425,8 @@ int main(void) {
   test_start_of_a_prepared_thread();
   test_waiting_threads_go_where_less_is();
   test_new_threads_start_where_less_is();
+  test_short_threads_stay();
+  test_threads_that_take_turns_join();
   test_idle_cpu_stops_its_tick();
   test_timer_and_clock_differ();
   test_deadlines_end_the_idle_sleep();

@@ -50,6 +50,8 @@ Measured using the exact same static binary (`linux_personality_bench.c`) in mic
 | `pipe_round_trip` | **20.38** | 112.20 | **24.62** | 292.92 | PARTIAL (hung) | 377.45 | **38.80** | 186.49 | UNSUPPORTED | BLOCKED |
 | `futex_round_trip` | **21.82** | 95.20 | **26.12** | 194.13 | PARTIAL (hung) | 310.73 | **44.26** | 161.07 | UNSUPPORTED | BLOCKED |
 
+The table was measured on 2026-12-27, before threads started on other CPUs. From then until 2026-12-28 `thread_start_and_join` took about 670 µs on x86_64, no less than Linux, and `futex_round_trip` about 95 µs. Now they are close to the table again. See [Short threads](smp-performance-baseline.md#changes-since-the-baseline) for both changes.
+
 ### Analysis (Linux Personality vs. Actual Linux)
 1. **Thread creation & synchronization (`thread_start_and_join`, `pipe_round_trip`, `futex_round_trip`)**: On `x86_64`, `arm64`, and `riscv64`, Bharat-OS Linux personality is **4.4x–11.9x faster** than actual Linux under QEMU TCG, because Bharat-OS maps Linux threads, pipes, and futexes directly to lightweight core-local kernel threads and waitqueues without full Linux VFS/POSIX/RCU overhead.
 2. **`clock_gettime` vDSO**: Actual Linux uses userland vDSO (`0.09–0.24 µs`), whereas Bharat-OS Linux personality traps into the kernel (`1.82–4.97 µs`).

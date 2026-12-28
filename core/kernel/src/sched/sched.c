@@ -517,6 +517,8 @@ static bh_process_t *process_create_with(const char *name, struct mem_account *a
   slot->process.exit_endpoint = 0U;
   slot->process.security_sandbox_ctx = NULL;
   slot->process.exit_source = NULL;
+  slot->process.thread_run_ns = 0U;
+  slot->process.thread_send_ns = 0U;
   slot->process.unattended = false;
   slot->process.account = account;
   slot->process.starter = NULL;
