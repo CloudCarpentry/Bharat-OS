@@ -84,6 +84,12 @@ static int fake_recv(void *ctx, uint8_t *buf, size_t max_len, size_t *out_len, u
     return 0;
 }
 
+static void fake_session_invalidate(void *ctx) {
+    loopback_ctx_t *lb = (loopback_ctx_t *)ctx;
+    lb->last_resp_len = 0u;
+    lb->resp_pos = 0u;
+}
+
 static void test_crc16_vectors(void) {
     /* Official Modbus RTU framing example: unit=01, fc=03, addr=0000, qty=000A -> CRC=CDC5 (wire: C5 CD) */
     const uint8_t sample[] = {0x01u, 0x03u, 0x00u, 0x00u, 0x00u, 0x0Au};
@@ -308,6 +314,51 @@ static void test_tcp_stream_rejects_malformed(void) {
     assert(hdr.length == 254u && out.data_len == BH_MODBUS_MAX_PDU_DATA);
 }
 
+static void test_meter_conversions_and_overflow(void) {
+    bh_modbus_meter_sim_t sim;
+    bh_modbus_meter_sim_init(&sim, 2310u, 5000u, 4998u, 285);
+    assert(sim.map.input_count == BH_MODBUS_METER_INPUT_COUNT);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_VOLTAGE_DV] == 2310u); /* 231.0 V */
+    assert(sim.input_regs[BH_MODBUS_METER_REG_CURRENT_MA] == 5000u); /* 5.000 A */
+    assert(sim.input_regs[BH_MODBUS_METER_REG_APPARENT_VA] == 1155u); /* 231.0 V * 5.0 A */
+    assert(sim.input_regs[BH_MODBUS_METER_REG_ACTIVE_W] == 1131u);  /* 1155 VA * 0.98 */
+    assert(sim.input_regs[BH_MODBUS_METER_REG_PF_CENTI] == 98u);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_FREQ_CHZ] == 4998u);   /* 49.98 Hz */
+    assert(sim.input_regs[BH_MODBUS_METER_REG_TEMP_DC] == 285u);    /* 28.5 degC */
+    assert(bh_modbus_decode_temp_dc(sim.input_regs[BH_MODBUS_METER_REG_TEMP_DC]) == 285);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_STATUS] == BH_MODBUS_METER_STATUS_MAINS_OK);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_ENERGY_KWH] == 1234u);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_CALC_FLAGS] == 0u);
+
+    /* Signed temperature uses two's-complement encoding and decodes back. */
+    bh_modbus_meter_sim_init(&sim, 2300u, 1000u, 5000u, -125);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_TEMP_DC] == 0xFF83u);
+    assert(bh_modbus_decode_temp_dc(sim.input_regs[BH_MODBUS_METER_REG_TEMP_DC]) == -125);
+    assert(bh_modbus_encode_temp_dc(-125) == 0xFF83u);
+
+    /* Different power factor stays consistent with active/apparent power. */
+    bh_modbus_meter_sim_init_ex(&sim, 2310u, 5000u, 4998u, 285, 50u);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_PF_CENTI] == 50u);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_APPARENT_VA] == 1155u);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_ACTIVE_W] == 577u); /* 1155 * 0.50 */
+    assert(sim.input_regs[BH_MODBUS_METER_REG_CALC_FLAGS] == 0u);
+
+    /* Power factor above 100% clamps and reports the flag. */
+    bh_modbus_meter_sim_init_ex(&sim, 2300u, 1000u, 5000u, 200, 150u);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_PF_CENTI] == 100u);
+    assert((sim.input_regs[BH_MODBUS_METER_REG_CALC_FLAGS] &
+            BH_MODBUS_METER_CALC_PF_CLAMPED) != 0u);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_APPARENT_VA] == 230u);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_ACTIVE_W] == 230u);
+
+    /* Extreme inputs saturate both power registers instead of wrapping. */
+    bh_modbus_meter_sim_init(&sim, 0xFFFFu, 0xFFFFu, 5000u, 0);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_APPARENT_VA] == 0xFFFFu);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_ACTIVE_W] == 0xFFFFu);
+    assert(sim.input_regs[BH_MODBUS_METER_REG_CALC_FLAGS] ==
+           (BH_MODBUS_METER_CALC_P_SATURATED | BH_MODBUS_METER_CALC_S_SATURATED));
+}
+
 static void test_server_readonly_and_bounds(void) {
     bh_modbus_meter_sim_t sim;
     bh_modbus_meter_sim_init(&sim, 2305u, 4200u, 5000u, 315);
@@ -373,6 +424,7 @@ static void test_client_tcp_fragmented_transport(void) {
         .recv = fake_recv,
         .now_ns = fake_now_ns,
         .ctx = &lb,
+        .session_invalidate = fake_session_invalidate,
     };
     bh_modbus_client_t client;
     assert(bh_modbus_client_init(&client, BH_MODBUS_MODE_TCP, &tr, 100000ULL) == BH_MODBUS_OK);
@@ -380,16 +432,29 @@ static void test_client_tcp_fragmented_transport(void) {
     /* A 25-byte meter response arrives as five 5-byte TCP fragments. */
     uint16_t regs[8] = {0};
     assert(bh_modbus_client_read_regs(&client, 1u, BH_MODBUS_FC_READ_INPUT_REGS, 0u, 8u, regs) == BH_MODBUS_OK);
-    assert(regs[0] == 2310u && regs[1] == 5000u && regs[2] == 1155u && regs[4] == 4998u && regs[5] == 285u);
+    assert(regs[0] == 2310u && regs[1] == 5000u && regs[2] == 1131u && regs[4] == 4998u && regs[5] == 285u);
     assert(lb.resp_pos == lb.last_resp_len);
     assert(client.tcp_stream.frames_emitted == 1u);
 
-    /* A malformed response faults the exchange; the next exchange resets and succeeds. */
+    /* A malformed response invalidates the session; the next exchange reconnects and succeeds. */
     lb.bad_proto_id = true;
     assert(bh_modbus_client_read_regs(&client, 1u, BH_MODBUS_FC_READ_INPUT_REGS, 0u, 2u, regs) == BH_MODBUS_ERR_BAD_PROTO_ID);
+    assert(client.session_faults == 1u);
     lb.bad_proto_id = false;
     assert(bh_modbus_client_read_regs(&client, 1u, BH_MODBUS_FC_READ_INPUT_REGS, 0u, 2u, regs) == BH_MODBUS_OK);
     assert(regs[0] == 2310u && regs[1] == 5000u);
+
+    /* Without session_invalidate, an ambiguous TCP failure fails closed until reset. */
+    bh_modbus_transport_t legacy = tr;
+    legacy.session_invalidate = NULL;
+    bh_modbus_client_t legacy_client;
+    assert(bh_modbus_client_init(&legacy_client, BH_MODBUS_MODE_TCP, &legacy, 100000ULL) == BH_MODBUS_OK);
+    lb.bad_proto_id = true;
+    assert(bh_modbus_client_read_regs(&legacy_client, 1u, BH_MODBUS_FC_READ_INPUT_REGS, 0u, 2u, regs) == BH_MODBUS_ERR_BAD_PROTO_ID);
+    lb.bad_proto_id = false;
+    assert(bh_modbus_client_read_regs(&legacy_client, 1u, BH_MODBUS_FC_READ_INPUT_REGS, 0u, 2u, regs) == BH_MODBUS_ERR_SESSION_FAULT);
+    assert(bh_modbus_client_reset_session(&legacy_client) == BH_MODBUS_OK);
+    assert(bh_modbus_client_read_regs(&legacy_client, 1u, BH_MODBUS_FC_READ_INPUT_REGS, 0u, 2u, regs) == BH_MODBUS_OK);
 }
 
 static void test_client_end_to_end(bh_modbus_mode_t mode) {
@@ -408,6 +473,7 @@ static void test_client_end_to_end(bh_modbus_mode_t mode) {
         .recv = fake_recv,
         .now_ns = fake_now_ns,
         .ctx = &lb,
+        .session_invalidate = fake_session_invalidate,
     };
     bh_modbus_client_t client;
     assert(bh_modbus_client_init(&client, mode, &tr, 100000ULL) == BH_MODBUS_OK);
@@ -417,9 +483,9 @@ static void test_client_end_to_end(bh_modbus_mode_t mode) {
     assert(bh_modbus_client_read_regs(&client, 1u, BH_MODBUS_FC_READ_INPUT_REGS, 0u, 8u, regs) == BH_MODBUS_OK);
     assert(regs[0] == 2310u); /* V_dV */
     assert(regs[1] == 5000u); /* I_mA */
-    assert(regs[2] == 1155u); /* P_W = 231.0 * 5.0 */
-    assert(regs[4] == 4998u); /* Freq_cHz */
-    assert(regs[5] == 285u);  /* Temp_dC */
+    assert(regs[2] == 1131u); /* active P_W = apparent 1155 VA * PF 0.98 */
+    assert(regs[4] == 4998u); /* Freq_cHz = 49.98 Hz */
+    assert(regs[5] == 285u);  /* Temp_dC = 28.5 degC */
 
     /* Read holding registers (FC 03) */
     uint16_t hregs[4] = {0};
@@ -469,6 +535,7 @@ int main(void) {
     test_tcp_mbap_and_malformed();
     test_tcp_stream_assembly();
     test_tcp_stream_rejects_malformed();
+    test_meter_conversions_and_overflow();
     test_server_readonly_and_bounds();
     test_client_end_to_end(BH_MODBUS_MODE_RTU);
     test_client_end_to_end(BH_MODBUS_MODE_TCP);

@@ -57,7 +57,8 @@ typedef enum {
     BH_MODBUS_ERR_EXCEPTION = -10,
     BH_MODBUS_ERR_READ_ONLY = -11,
     BH_MODBUS_ERR_BUFFER_TOO_SMALL = -12,
-    BH_MODBUS_ERR_STREAM_FAULT = -13 /* TCP stream assembler latched a framing fault */
+    BH_MODBUS_ERR_STREAM_FAULT = -13, /* TCP stream assembler latched a framing fault */
+    BH_MODBUS_ERR_SESSION_FAULT = -14 /* TCP session is ambiguous and needs recovery */
 } bh_modbus_status_t;
 
 typedef enum {
@@ -92,12 +93,23 @@ typedef struct {
 } bh_modbus_reg_map_t;
 
 /* Transport-independent I/O and monotonic clock contract.
- * now_ns must be monotonic nanoseconds (never a spin-count loop). */
+ * now_ns must be monotonic nanoseconds (never a spin-count loop).
+ * The last two callbacks are optional extensions appended for backward
+ * compatibility with existing four-field initializers:
+ * - send_deadline: when set, used instead of send so a send is bounded by the
+ *   same transaction deadline as recv. When NULL, send is called.
+ * - session_invalidate: called after an ambiguous TCP failure (timeout, bad
+ *   MBAP header, wrong transaction ID, unexpected extra data, disconnect).
+ *   It must close/discard connection state so the next send starts a clean
+ *   connection or fails closed. Without it the client latches
+ *   BH_MODBUS_ERR_SESSION_FAULT until bh_modbus_client_reset_session(). */
 typedef struct {
     int (*send)(void *ctx, const uint8_t *buf, size_t len);
     int (*recv)(void *ctx, uint8_t *buf, size_t max_len, size_t *out_len, uint64_t deadline_ns);
     uint64_t (*now_ns)(void *ctx);
     void *ctx;
+    int (*send_deadline)(void *ctx, const uint8_t *buf, size_t len, uint64_t deadline_ns);
+    void (*session_invalidate)(void *ctx);
 } bh_modbus_transport_t;
 
 /* Bounded Modbus TCP stream assembler.
@@ -120,6 +132,8 @@ typedef struct {
     uint64_t timeout_ns;
     uint8_t last_exception_code;
     bh_modbus_tcp_stream_t tcp_stream;
+    uint32_t session_faults;
+    bool session_faulted;
 } bh_modbus_client_t;
 
 /* Explicit byte-order helpers */
@@ -197,14 +211,53 @@ bh_modbus_status_t bh_modbus_server_handle_pdu(bh_modbus_reg_map_t *map,
                                                const bh_modbus_pdu_t *req,
                                                bh_modbus_pdu_t *resp);
 
-/* Mock power meter / environmental sensor helper (read-only demonstration). */
+/* Simulated read-only industrial meter register map.
+ * Existing register addresses 0..7 keep their meaning. Registers 8 and 9 are
+ * explicit additions. Scaling: 1 LSB = 0.1 V (V_dV), 1 mA (I_mA), 1 W (P_W),
+ * 0.01 power factor (PF_c), 0.01 Hz (Freq_cHz), 0.1 degC signed two's complement
+ * (Temp_dC), 1 VA (S_VA). P_W and S_VA saturate at 0xFFFF and report flags in
+ * input register 9. */
+#define BH_MODBUS_METER_INPUT_COUNT      10u
+#define BH_MODBUS_METER_REG_VOLTAGE_DV   0u
+#define BH_MODBUS_METER_REG_CURRENT_MA   1u
+#define BH_MODBUS_METER_REG_ACTIVE_W     2u
+#define BH_MODBUS_METER_REG_PF_CENTI     3u
+#define BH_MODBUS_METER_REG_FREQ_CHZ     4u
+#define BH_MODBUS_METER_REG_TEMP_DC      5u
+#define BH_MODBUS_METER_REG_STATUS       6u
+#define BH_MODBUS_METER_REG_ENERGY_KWH   7u
+#define BH_MODBUS_METER_REG_APPARENT_VA  8u
+#define BH_MODBUS_METER_REG_CALC_FLAGS   9u
+
+#define BH_MODBUS_METER_CALC_P_SATURATED  0x0001u
+#define BH_MODBUS_METER_CALC_S_SATURATED  0x0002u
+#define BH_MODBUS_METER_CALC_PF_CLAMPED   0x0004u
+
+#define BH_MODBUS_METER_STATUS_MAINS_OK   0x0001u
+#define BH_MODBUS_METER_STATUS_OVERTEMP   0x0002u
+#define BH_MODBUS_METER_STATUS_ALARM      0x0004u
+
 typedef struct {
-    uint16_t input_regs[8];   /* V_dV, I_mA, P_W, PF_c, Freq_cHz, Temp_dC, Status, Energy_kWh */
-    uint16_t holding_regs[4]; /* Rated V, Rated I, Poll ms, Unit mode */
+    uint16_t input_regs[BH_MODBUS_METER_INPUT_COUNT];
+    uint16_t holding_regs[4]; /* Rated V_dV, Rated I_mA, Poll ms, Unit mode */
     uint8_t discrete[1];      /* bit0: mains_ok, bit1: overtemp, bit2: alarm */
     uint8_t coils[1];
     bh_modbus_reg_map_t map;
 } bh_modbus_meter_sim_t;
+
+static inline uint16_t bh_modbus_encode_temp_dc(int16_t temp_dc) {
+    if (temp_dc < 0) {
+        return (uint16_t)(0x10000u - (uint32_t)(-(int32_t)temp_dc));
+    }
+    return (uint16_t)temp_dc;
+}
+
+static inline int16_t bh_modbus_decode_temp_dc(uint16_t raw) {
+    if (raw <= 0x7FFFu) {
+        return (int16_t)raw;
+    }
+    return (int16_t)(-(int32_t)(0x10000u - (uint32_t)raw));
+}
 
 void bh_modbus_meter_sim_init(bh_modbus_meter_sim_t *sim,
                               uint16_t voltage_dv,
@@ -212,11 +265,22 @@ void bh_modbus_meter_sim_init(bh_modbus_meter_sim_t *sim,
                               uint16_t freq_chz,
                               int16_t temp_dc);
 
+void bh_modbus_meter_sim_init_ex(bh_modbus_meter_sim_t *sim,
+                                 uint16_t voltage_dv,
+                                 uint16_t current_ma,
+                                 uint16_t freq_chz,
+                                 int16_t temp_dc,
+                                 uint16_t pf_centi);
+
 /* Transport-independent client API */
 bh_modbus_status_t bh_modbus_client_init(bh_modbus_client_t *client,
                                          bh_modbus_mode_t mode,
                                          const bh_modbus_transport_t *transport,
                                          uint64_t timeout_ns);
+
+/* Explicit recovery after a latched TCP session fault. Resets the stream,
+ * clears session_faulted, and invokes transport.session_invalidate if set. */
+bh_modbus_status_t bh_modbus_client_reset_session(bh_modbus_client_t *client);
 
 bh_modbus_status_t bh_modbus_client_read_regs(bh_modbus_client_t *client,
                                               uint8_t unit_id,
