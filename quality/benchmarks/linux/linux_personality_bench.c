@@ -5,13 +5,17 @@
  *   2. Actual Linux on QEMU (x86_64, arm64, arm32, riscv64)
  */
 #define _GNU_SOURCE
+#include <fcntl.h>
+#include <linux/perf_event.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -31,13 +35,70 @@ static int compare_double(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+/* What this program and the children that it waited for cost the kernel. Bharat-OS tells it in
+ * a file of its own. Linux does with getrusage() and a counter, but says nothing about the
+ * flushes. */
+enum { FAULTS, WAITS, PREEMPTS, MOVES, FLUSHES, MEMORY_KIB, COSTS };
+#define UNKNOWN (-1L)
+
+static int g_moves_counter = -1;
+
+static void count_moves(void) {
+    struct perf_event_attr attr;
+    memset(&attr, 0, sizeof(attr));
+    attr.type = PERF_TYPE_SOFTWARE;
+    attr.size = sizeof(attr);
+    attr.config = PERF_COUNT_SW_CPU_MIGRATIONS;
+    attr.inherit = 1;
+    g_moves_counter = (int)syscall(SYS_perf_event_open, &attr, 0, -1, -1, 0UL);
+}
+
+static void read_costs(long cost[COSTS]) {
+    static const char *const names[COSTS] = {"faults ", "waits ", "preempts ", "moves ",
+                                             "flushes ", "most_memory_kib "};
+    char text[512];
+    const int file = open("/proc/bharat/usage", O_RDONLY);
+    if (file >= 0) {
+        const ssize_t length = read(file, text, sizeof(text) - 1);
+        close(file);
+        text[length > 0 ? length : 0] = 0;
+        for (int i = 0; i < COSTS; ++i) {
+            const char *at = strstr(text, names[i]);
+            cost[i] = at ? atol(at + strlen(names[i])) : UNKNOWN;
+        }
+        return;
+    }
+    struct rusage own, children;
+    for (int i = 0; i < COSTS; ++i) cost[i] = UNKNOWN;
+    if (getrusage(RUSAGE_SELF, &own) != 0 || getrusage(RUSAGE_CHILDREN, &children) != 0) return;
+    cost[FAULTS] = own.ru_minflt + own.ru_majflt + children.ru_minflt + children.ru_majflt;
+    cost[WAITS] = own.ru_nvcsw + children.ru_nvcsw;
+    cost[PREEMPTS] = own.ru_nivcsw + children.ru_nivcsw;
+    cost[MEMORY_KIB] = own.ru_maxrss > children.ru_maxrss ? own.ru_maxrss : children.ru_maxrss;
+    long long moves = 0;
+    if (g_moves_counter >= 0 && read(g_moves_counter, &moves, sizeof(moves)) == sizeof(moves))
+        cost[MOVES] = (long)moves;
+}
+
+static void report_costs(const char *name, int operations, const long before[COSTS]) {
+    long after[COSTS];
+    read_costs(after);
+    printf("LINUX_BENCH_COST: %s %d", name, operations);
+    for (int i = 0; i < MEMORY_KIB; ++i)
+        printf(" %ld", after[i] == UNKNOWN ? UNKNOWN : after[i] - before[i]);
+    puts("");
+}
+
 static void measure(const char *name, int rounds, void (*operation)(void)) {
     double batch[BATCHES];
+    long before[COSTS];
+    read_costs(before);
     for (int b = 0; b < BATCHES; ++b) {
         const double start = now_us();
         for (int i = 0; i < rounds; ++i) operation();
         batch[b] = (now_us() - start) / (double)rounds;
     }
+    report_costs(name, BATCHES * rounds, before);
     qsort(batch, BATCHES, sizeof(*batch), compare_double);
     printf("LINUX_BENCH: %s %.2f\n", name, batch[BATCHES / 2]);
 }
@@ -224,6 +285,7 @@ static void measure_pipe_between_programs(void) {
 
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    count_moves();
 
     measure("syscall.getpid", 2000, op_syscall_getpid);
     measure("syscall.clock_gettime", 2000, op_clock_gettime);
@@ -278,6 +340,9 @@ int main(void) {
     measure_fork("fork_exit_wait.own_16mib_written", 16, 1);
     measure_pipe_between_programs();
 
+    long cost[COSTS];
+    read_costs(cost);
+    printf("LINUX_BENCH_MEMORY: %ld\n", cost[MEMORY_KIB]);
     puts("LINUX_BENCH: DONE");
     if (getpid() == 1) {
         for (;;) pause(); /* Running as Linux PID 1 init */

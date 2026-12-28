@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 #include "linux_procfs.h"
 #include "linux_errno.h"
+#include "linux_family.h"
 #include "linux_wait.h"
 #include "syscall/usercopy.h"
 #include "lib/base/string.h"
+#include "mm/mem_account.h"
 
 #define MAX_LINUX_PROCFS_FILES 64
 
@@ -46,13 +48,42 @@ static size_t procfs_set_content(linux_procfs_file_t *pf, const char *src) {
     return len;
 }
 
+static void procfs_add_line(linux_procfs_file_t *pf, const char *name, uint64_t value) {
+    char digits[20];
+    size_t count = 0U;
+    do {
+        digits[count++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value != 0U);
+    const size_t length = strlen(name);
+    if (pf->size + length + 1U + count + 1U > LINUX_PROCFS_MAX_CONTENT) return;
+    memcpy(pf->data + pf->size, name, length);
+    pf->size += length;
+    pf->data[pf->size++] = ' ';
+    while (count != 0U) pf->data[pf->size++] = digits[--count];
+    pf->data[pf->size++] = '\n';
+}
+
+/* For measurements, and only about the program that asks. Linux has no such file, so nothing
+ * but our own tools may rely on it. */
+static void procfs_set_usage(linux_procfs_file_t *pf, const struct bh_process *proc) {
+    sched_usage_t usage;
+    linux_family_usage(proc, &usage);
+    procfs_add_line(pf, "faults", usage.faults);
+    procfs_add_line(pf, "waits", usage.waits);
+    procfs_add_line(pf, "preempts", usage.preempts);
+    procfs_add_line(pf, "moves", usage.moves);
+    procfs_add_line(pf, "flushes", usage.flushes);
+    procfs_add_line(pf, "ticks", usage.ticks);
+    /* A copy made by fork() pays from the same account, so this is for all together */
+    if (proc->account) procfs_add_line(pf, "most_memory_kib", proc->account->most / 1024U);
+}
+
 linux_procfs_file_t *linux_procfs_generate(const char *path, struct bh_process *proc) {
     if (!path) return NULL;
 
     linux_procfs_file_t *pf = linux_procfs_alloc();
     if (!pf) return NULL;
-
-    (void)proc;
 
     if (strcmp(path, "/proc/self/status") == 0 || strcmp(path, "/proc/status") == 0) {
         procfs_set_content(pf,
@@ -71,6 +102,8 @@ linux_procfs_file_t *linux_procfs_generate(const char *path, struct bh_process *
             memcpy(pf->data, cmd, len);
             pf->size = len;
         }
+    } else if (strcmp(path, "/proc/bharat/usage") == 0 && proc) {
+        procfs_set_usage(pf, proc);
     } else if (strcmp(path, "/proc/cpuinfo") == 0) {
         procfs_set_content(pf,
             "processor\t: 0\n"

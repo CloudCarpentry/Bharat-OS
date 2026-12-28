@@ -509,6 +509,16 @@ typedef enum {
 } thread_wait_kind_t;
 #define THREAD_WAIT_FOREVER UINT64_MAX
 
+/* What a thread cost so far. Only the CPU that it is on counts, and that needs no lock. */
+typedef struct {
+    uint32_t faults;   /* on memory that the kernel then supplied */
+    uint32_t waits;    /* gave its CPU away because it had to wait */
+    uint32_t preempts; /* had to give its CPU to another thread */
+    uint32_t moves;    /* arrived on another CPU, also for a system call at home */
+    uint32_t flushes;  /* made other CPUs forget addresses */
+    uint32_t ticks;    /* that came while it ran */
+} sched_usage_t;
+
 struct bh_thread {
     uint64_t thread_id;
     uint64_t process_id;
@@ -628,6 +638,7 @@ struct bh_thread {
         uint64_t since;      /* tick of the first one */
         uint32_t join;       /* a CPU + 1 to go to when it leaves the kernel, or 0 */
     } turns;
+    sched_usage_t usage;
 };
 
 #if defined(__cplusplus)
@@ -667,6 +678,7 @@ struct bh_process {
     uint32_t thread_send_ns; /* how much later one starts that is sent to another CPU. 0: unknown */
     struct wait_source *exit_source; /* the same for who waits in the kernel, or NULL. Both
                                       * programs have the same home CPU, which changes it. */
+    sched_usage_t ended_usage; /* of its threads that are gone */
     bool unattended;         /* nobody asks how it ended, so the kernel destroys it then */
 
     // Ownership and lookup metadata
@@ -722,6 +734,9 @@ bh_process_t *process_next(uint32_t *cursor);
 /* The next thread of a process at home on this CPU, or NULL. Start with *cursor = 0. The
  * threads of a program have one home, but each may run on another CPU. */
 bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor);
+void sched_usage_add(sched_usage_t *sum, const sched_usage_t *more);
+/* Of all threads that a process at home on this CPU has and had */
+void process_usage(const bh_process_t *process, sched_usage_t *out);
 
 /* Lets a thread wait for another one of the same program, on any CPU:
  *   thread_wait_begin(), look whether there is still a reason to wait, and then

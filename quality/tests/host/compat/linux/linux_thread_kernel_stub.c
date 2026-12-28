@@ -13,6 +13,8 @@ kstatus_t process_copy_write(const bh_process_t *copy, uintptr_t address, const 
     (void)copy; (void)address; (void)bytes; (void)size;
     return K_ERR_FAULT;
 }
+void process_usage(const bh_process_t *p, sched_usage_t *out) { (void)p; *out = (sched_usage_t){0}; }
+void sched_usage_add(sched_usage_t *sum, const sched_usage_t *more) { sum->faults += more->faults; }
 bh_process_t *process_next(uint32_t *cursor) { (void)cursor; return NULL; }
 kstatus_t process_destroy(bh_process_t *p) { (void)p; return K_OK; }
 kstatus_t process_end_threads(bh_process_t *p) { (void)p; return K_OK; }

@@ -252,6 +252,12 @@ static tlb_failure_policy_t tlb_default_failure_policy(void) {
 /* Uses the hardware's own broadcast if it has one. That needs no message from here, no
  * acknowledgement and no list of CPUs, so it also covers kernel mappings, which
  * every CPU uses whatever address space it runs. */
+static void tlb_count_flush(uint32_t cpu)
+{
+    bh_thread_t *thread = g_cpu_locals[cpu].runqueue.current_thread;
+    if (thread) thread->usage.flushes++;
+}
+
 static bool tlb_flush_by_hardware(vm_aspace_t *aspace, uint64_t va, uint64_t len, uint32_t type,
                                   tlb_failure_policy_t failure_policy, kstatus_t *status)
 {
@@ -260,6 +266,7 @@ static bool tlb_flush_by_hardware(vm_aspace_t *aspace, uint64_t va, uint64_t len
         return false;
     }
 
+    tlb_count_flush(hal_cpu_get_id());
     uint16_t asid = (uint16_t)aspace->object_id;
     (void)aspace_next_tlb_generation(aspace);
     if (type == 0 && active_hal_tlb->flush_page_broadcast) {
@@ -288,10 +295,10 @@ kstatus_t vmm_send_tlb_invalidate_ex(vm_aspace_t *aspace,
         type = 1; /* do not leave the rest of the range behind */
     }
     kstatus_t status = K_OK;
+    uint32_t current_core = hal_cpu_get_id();
     if (tlb_flush_by_hardware(aspace, va, len, type, failure_policy, &status)) return status;
     if (!aspace_is_valid_for_tlb(aspace)) return K_ERR_INVALID_ARG;
 
-    uint32_t current_core = hal_cpu_get_id();
     uint64_t target_mask = aspace_get_active_mask(aspace);
     (void)aspace_next_tlb_generation(aspace);
 
@@ -307,6 +314,7 @@ kstatus_t vmm_send_tlb_invalidate_ex(vm_aspace_t *aspace,
         return K_OK;
     }
 
+    tlb_count_flush(current_core);
     uint32_t reqid = 0;
     int slot = tlb_pending_alloc(aspace->object_id, target_mask, &reqid);
 

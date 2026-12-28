@@ -75,6 +75,21 @@ ACTUAL_LINUX_SPECS = {
     "riscv32": None,
 }
 
+# What a native program does for the same purpose. It starts another program instead of copying
+# itself, and asks a service with a message instead of through two pipes.
+NATIVE_COUNTERPARTS = {
+    "syscall.getpid": "program_on_cpu0.syscall.at_home",
+    "syscall.clock_gettime": "program_on_cpu0.clock.at_home",
+    "thread_start_and_join": "program_on_cpu0.thread_start_and_join.same_cpu",
+    "futex_round_trip": "program_on_cpu0.thread_round_trip.same_cpu",
+    "fork_exit_wait.own_0": "program_on_cpu0.program_start.until_reaped",
+    "pipe_round_trip.programs": "program_on_cpu0.ipc_round_trip.at_home",
+}
+
+COSTS = ("faults", "waits", "preempts", "moves", "flushes")
+COST_RE = re.compile(r"LINUX_BENCH_COST: ([\w.]+) (\d+)((?: -?\d+){%d})\s*$" % len(COSTS))
+MEMORY_RE = re.compile(r"LINUX_BENCH_MEMORY: (\d+)\s*$")
+
 LINUX_BENCH_RE = re.compile(r"LINUX_BENCH:\s+([\w.]+)\s+([0-9]+(?:\.[0-9]+)?)\s*$")
 
 
@@ -89,6 +104,65 @@ def parse_linux_bench(text: str) -> dict:
     if not results:
         raise ValueError("no LINUX_BENCH metrics found")
     return results
+
+
+def parse_costs(text: str) -> dict:
+    """Returns {operation: {cost: how often for each operation, or None if unknown}}."""
+    costs = {}
+    for match in filter(None, map(COST_RE.search, text.splitlines())):
+        operations = int(match.group(2))
+        counts = map(int, match.group(3).split())
+        costs[match.group(1)] = {cost: None if count < 0 else count / operations
+                                 for cost, count in zip(COSTS, counts)}
+    return costs
+
+
+def parse_memory_kib(text: str) -> int | None:
+    """The most memory that the benchmark had: on Bharat-OS together with its copies, and on
+    Linux the largest one of them."""
+    found = [match.group(1) for match in map(MEMORY_RE.search, text.splitlines()) if match]
+    return int(found[-1]) if found else None
+
+
+def entry_from_log(log: Path, metrics: dict) -> dict:
+    text = log.read_text(errors="replace")
+    return {"status": "PASS", "metrics": metrics, "costs": parse_costs(text),
+            "most_memory_kib": parse_memory_kib(text)}
+
+
+def three_way_tables(report: dict) -> list:
+    """One table for each architecture: native Bharat-OS, its Linux layer, and Linux."""
+    lines = ["## Native, Linux Layer and Linux Side by Side", "",
+             "A native program starts another program where a Linux program forks, and sends a "
+             "message to a service where it uses two pipes. The counts are for one operation. "
+             "Linux does not tell a program about TLB flushes.", ""]
+    for arch in ARCHS:
+        native = report["bharat_native"].get(arch, {}).get("operations", {})
+        layer = report["bharat_linux_personality"].get(arch, {})
+        linux = report["actual_linux"].get(arch, {})
+        operations = list(dict.fromkeys([*layer.get("metrics", {}), *linux.get("metrics", {})]))
+        if not operations:
+            continue
+        lines += [f"### {arch}", "",
+                  "| Operation | Native (µs) | Linux layer (µs) | Linux (µs) | "
+                  + " | ".join(f"{cost}, layer / Linux" for cost in COSTS) + " |",
+                  "|---|" + "---:|" * (3 + len(COSTS))]
+        for operation in operations:
+            own = native.get(NATIVE_COUNTERPARTS.get(operation))
+            cells = [f"{own['median_ns'] / 1000:.2f}" if own else "-"]
+            for system in (layer, linux):
+                value = system.get("metrics", {}).get(operation)
+                cells.append("-" if value is None else f"{value:.2f}")
+            for cost in COSTS:
+                counts = [system.get("costs", {}).get(operation, {}).get(cost)
+                          for system in (layer, linux)]
+                cells.append(" / ".join("-" if n is None else f"{n:.1f}" for n in counts))
+            lines.append(f"| `{operation}` | " + " | ".join(cells) + " |")
+        most = [system.get("most_memory_kib") for system in (layer, linux)]
+        layer_kib, linux_kib = ("-" if kib is None else f"{kib} KiB" for kib in most)
+        lines += ["", f"Most memory: {layer_kib} on the Linux layer for the benchmark and its "
+                  f"copies together, {linux_kib} on Linux for the largest one of them.", ""]
+    return lines
 
 
 def run_bharat_linux_personality(arch: str, target_name: str, timeout: int, log_path: Path) -> dict:
@@ -173,51 +247,12 @@ def format_markdown(report: dict) -> str:
     lines = [
         "# Bharat-OS Native vs. Linux Personality vs. Actual Linux (QEMU Comparison)",
         "",
-        f"- **Host**: `{report['host']}` (`QEMU 8.2.2`, TCG emulation, `-smp 4 -m 512M`)",
+        f"- **Host**: `{report['host']}` (`{report.get('qemu', 'QEMU')}`, TCG emulation, `-smp 4 -m 512M`)",
         f"- **Commit**: `{report['commit']}`",
         "- **Note**: QEMU TCG translates instructions without hardware virtualization; compare relative ratios within the same architecture column, not across different ISAs.",
         "",
-        "## 1. Shared Syscall & Thread Benchmark: Bharat-OS Linux Personality vs. Actual Linux (µs, median of 21 batches)",
-        "",
-    ]
-    shared_ops = [
-        "syscall.getpid",
-        "syscall.clock_gettime",
-        "yield",
-        "mmap_touch_munmap",
-        "thread_start_and_join",
-        "pipe_round_trip",
-        "mmap_beside_3_reading_threads",
-        "mmap_beside_3_polling_threads",
-        "futex_round_trip",
-        "compute_and_call.threads_4",
-        "fork_exit_wait.own_0",
-        "fork_exit_wait.own_1mib",
-        "fork_exit_wait.own_1mib_written",
-        "fork_exit_wait.own_16mib",
-        "fork_exit_wait.own_16mib_written",
-        "pipe_round_trip.programs",
-    ]
-    headers = ["Operation (µs)"]
-    for arch in ARCHS:
-        headers += [f"{arch} (Bharat-OS Linux)", f"{arch} (Actual Linux)"]
-    lines.append("| " + " | ".join(headers) + " |")
-    lines.append("|---|" + "---:|" * (len(headers) - 1))
-
-    for op in shared_ops:
-        row = [f"`{op}`"]
-        for arch in ARCHS:
-            bp = report["bharat_linux_personality"].get(arch, {})
-            al = report["actual_linux"].get(arch, {})
-            bp_val = bp.get("metrics", {}).get(op)
-            al_val = al.get("metrics", {}).get(op)
-            row.append(f"{bp_val:.2f}" if bp_val is not None else bp.get("status", "N/A"))
-            row.append(f"{al_val:.2f}" if al_val is not None else al.get("status", "N/A"))
-        lines.append("| " + " | ".join(row) + " |")
-
-    lines += [
-        "",
-        "## 2. Bharat-OS Native Kernel & Userland Syscalls (µs, 4 CPUs)",
+        *three_way_tables(report),
+        "## Bharat-OS Native Kernel & Userland Syscalls (µs, 4 CPUs)",
         "",
     ]
     native_ops = [
@@ -253,7 +288,7 @@ def format_markdown(report: dict) -> str:
 
     lines += [
         "",
-        "## 3. Execution Status Matrix",
+        "## Execution Status Matrix",
         "",
         "| Architecture | Bharat-OS Native | Bharat-OS Linux Personality | Actual Linux (QEMU) |",
         "|---|---|---|---|",
@@ -275,7 +310,10 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("--phase", choices=["all", "native", "bharat-linux", "actual-linux", "report"],
                         default="all")
+    parser.add_argument("--arch", action="append", choices=ARCHS,
+                        help="may be given several times; all if left out")
     args = parser.parse_args()
+    wanted = args.arch or ARCHS
 
     out = args.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -290,6 +328,8 @@ def main() -> int:
     if args.phase in ("all", "native"):
         bharat_native = report.get("bharat_native", {})
         for arch, (target, _user) in NATIVE_TARGETS.items():
+            if arch not in wanted:
+                continue
             print(f"[Native] Running {arch} ({target})...", flush=True)
             try:
                 res = run_smp_target(target, [4], args.boots, args.timeout, out)
@@ -303,13 +343,16 @@ def main() -> int:
     if args.phase in ("all", "bharat-linux"):
         bharat_linux = report.get("bharat_linux_personality", {})
         for arch, target in LINUX_PERSONALITY_TARGETS.items():
+            if arch not in wanted:
+                continue
             if target is None:
                 bharat_linux[arch] = {"status": "UNSUPPORTED (no riscv32 Linux personality)"}
                 continue
             print(f"[Bharat-Linux] Running {arch} ({target})...", flush=True)
             try:
-                metrics = run_bharat_linux_personality(arch, target, args.timeout, out / f"bharat-linux-{arch}.log")
-                bharat_linux[arch] = {"target": target, "status": "PASS", "metrics": metrics}
+                log = out / f"bharat-linux-{arch}.log"
+                metrics = run_bharat_linux_personality(arch, target, args.timeout, log)
+                bharat_linux[arch] = {"target": target, **entry_from_log(log, metrics)}
             except Exception as exc:
                 print(f"[Bharat-Linux] {arch} failed: {exc}", file=sys.stderr)
                 bharat_linux[arch] = {"target": target, "status": f"FAIL: {exc}"}
@@ -318,13 +361,16 @@ def main() -> int:
     if args.phase in ("all", "actual-linux"):
         actual_linux = report.get("actual_linux", {})
         for arch, spec in ACTUAL_LINUX_SPECS.items():
+            if arch not in wanted:
+                continue
             if spec is None:
                 actual_linux[arch] = {"status": "BLOCKED (no riscv32 Linux kernel/toolchain)"}
                 continue
             print(f"[Actual-Linux] Running {arch}...", flush=True)
             try:
-                metrics = run_actual_linux(arch, args.kernels_dir, source, args.timeout, out / f"actual-linux-{arch}.log")
-                actual_linux[arch] = {"status": "PASS", "metrics": metrics}
+                log = out / f"actual-linux-{arch}.log"
+                metrics = run_actual_linux(arch, args.kernels_dir, source, args.timeout, log)
+                actual_linux[arch] = entry_from_log(log, metrics)
             except Exception as exc:
                 print(f"[Actual-Linux] {arch} failed: {exc}", file=sys.stderr)
                 actual_linux[arch] = {"status": f"BLOCKED: {exc}"}
@@ -333,6 +379,8 @@ def main() -> int:
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()
     report["commit"] = commit
     report["host"] = platform.machine()
+    report["qemu"] = subprocess.run(["qemu-system-x86_64", "--version"], capture_output=True,
+                                    text=True).stdout.splitlines()[0]
     json_path.write_text(json.dumps(report, indent=2) + "\n")
     md = format_markdown(report)
     (out / "arch_comparison.md").write_text(md)
