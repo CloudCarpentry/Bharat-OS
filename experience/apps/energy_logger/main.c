@@ -1,0 +1,243 @@
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "bharat/stacks/modbus/energy_monitor.h"
+#include "energy_link.h"
+#include "energy_log.h"
+#include "energy_native_transport.h"
+#include "ipc_user.h"
+#include "machine_link.h"
+
+/* Native energy logger.
+ *
+ * It polls the simulated meter through the portable bh_energy_monitor_t and the
+ * portable Modbus RTU codec. The monitor and the meter run in separate native
+ * processes and exchange encoded frames over IPC. The history is fixed-size and
+ * needs no filesystem. Every PASS line is printed only after the operation was
+ * executed and its result checked. */
+
+#define EXPECTED_VOLTAGE_DV 2310u
+#define EXPECTED_CURRENT_MA 5000u
+#define EXPECTED_ACTIVE_W 1131u
+#define EXPECTED_APPARENT_VA 1155u
+#define EXPECTED_PF_CENTI 98u
+#define EXPECTED_FREQ_CHZ 4998u
+#define EXPECTED_TEMP_DC 285
+
+#define LOG_POLL_INTERVAL_NS 1000000000ULL /* 1 s */
+#define LOG_STALE_TIMEOUT_NS 300000000ULL  /* 300 ms */
+#define LOG_TIMEOUT_NS       200000000ULL  /* 200 ms */
+#define LOG_HISTORY_ROUNDS   12u
+
+static uint64_t now_ns(void) { return bh_machine_now(); }
+
+static void sleep_ms(uint64_t ms) {
+    if (ms == 0U) return;
+    if (ms > UINT32_MAX) ms = UINT32_MAX;
+    (void)bh_syscall(SYSCALL_SCHED_SLEEP, (long)ms, 0, 0, 0, 0, 0);
+}
+
+static size_t text_len(const char *text) {
+    size_t len = 0;
+    while (text && text[len]) len++;
+    return len;
+}
+
+static void log_text(const char *text) {
+    (void)bh_syscall(SYSCALL_WRITE, 1, (long)(uintptr_t)text, text_len(text), 0, 0, 0);
+}
+
+static void log_u64(const char *label, uint64_t value) {
+    char line[96];
+    size_t at = 0;
+    for (size_t i = 0; label[i] != 0 && at + 1U < sizeof(line); ++i) line[at++] = label[i];
+    char digits[20];
+    size_t count = 0;
+    do {
+        digits[count++] = (char)('0' + (value % 10U));
+        value /= 10U;
+    } while (value != 0U && count < sizeof(digits));
+    while (count > 0U && at + 1U < sizeof(line)) line[at++] = digits[--count];
+    if (at + 1U < sizeof(line)) line[at++] = '\n';
+    (void)bh_syscall(SYSCALL_WRITE, 1, (long)(uintptr_t)line, at, 0, 0, 0);
+}
+
+static __attribute__((noreturn)) void fail(bh_machine_program_t *self, int32_t step) {
+    bh_machine_report(self, BH_BOOTSTRAP_EVENT_FAILED, step);
+    bh_process_exit(self->process_cap, step);
+}
+
+static bool sample_matches(const bh_energy_sample_t *sample) {
+    return sample->valid && !sample->stale &&
+           (sample->quality & BH_ENERGY_QUALITY_VALID) != 0U &&
+           sample->voltage_dv == EXPECTED_VOLTAGE_DV &&
+           sample->current_ma == EXPECTED_CURRENT_MA &&
+           sample->active_power_w == EXPECTED_ACTIVE_W &&
+           sample->apparent_power_va == EXPECTED_APPARENT_VA &&
+           sample->power_factor_centi == EXPECTED_PF_CENTI &&
+           sample->frequency_chz == EXPECTED_FREQ_CHZ &&
+           sample->temperature_dc == EXPECTED_TEMP_DC &&
+           sample->calc_flags == 0U &&
+           (sample->status & BH_MODBUS_METER_STATUS_MAINS_OK) != 0U;
+}
+
+static void log_sample(const bh_energy_sample_t *sample) {
+    log_u64("ENERGY: SAMPLE voltage_dv=", sample->voltage_dv);
+    log_u64("ENERGY: SAMPLE current_ma=", sample->current_ma);
+    log_u64("ENERGY: SAMPLE active_w=", sample->active_power_w);
+    log_u64("ENERGY: SAMPLE apparent_va=", sample->apparent_power_va);
+    log_u64("ENERGY: SAMPLE pf_centi=", sample->power_factor_centi);
+    log_u64("ENERGY: SAMPLE frequency_chz=", sample->frequency_chz);
+    log_u64("ENERGY: SAMPLE temperature_dc=", (uint64_t)(uint16_t)sample->temperature_dc);
+    log_u64("ENERGY: SAMPLE quality=", sample->quality);
+}
+
+void _start(const bharat_user_startup_t *startup) {
+    bh_machine_program_t self = bh_machine_begin(startup);
+
+    uint32_t send_cap = 0U;
+    uint32_t recv_cap = 0U;
+    uint64_t peer = 0U;
+    if (!bh_energy_await_config(&self, &send_cap, &recv_cap, &peer)) fail(&self, 1);
+
+    log_text("ENERGY: NATIVE APPLICATION STARTED\n");
+    bh_machine_report(&self, BH_BOOTSTRAP_EVENT_READY, 0);
+
+    bh_energy_native_transport_t transport;
+    if (bh_energy_native_transport_init(&transport, send_cap, recv_cap, peer) != 0) fail(&self, 2);
+
+    const bh_energy_monitor_config_t config = {
+        .unit_id = 1u,
+        .poll_interval_ns = LOG_POLL_INTERVAL_NS,
+        .stale_timeout_ns = LOG_STALE_TIMEOUT_NS,
+        .timeout_ns = LOG_TIMEOUT_NS,
+    };
+    const bh_modbus_rtu_config_t rtu = {
+        .baud_rate = 9600u,
+        .parity = BH_MODBUS_PARITY_NONE,
+        .stop_bits = 1u,
+    };
+    bh_energy_monitor_t monitor;
+    if (bh_energy_monitor_init_ex(&monitor, &config, BH_ENERGY_TRANSPORT_RTU, &rtu,
+                                  &transport.transport) != BH_MODBUS_OK) {
+        fail(&self, 3);
+    }
+
+    /* 1. One real encoded request and response, then check every measurement. */
+    bh_energy_sample_t sample = {0};
+    const uint64_t transaction_started_ns = now_ns();
+    const bh_modbus_status_t first_status = bh_energy_monitor_poll(&monitor, &sample);
+    const uint64_t transaction_elapsed_ns = now_ns() - transaction_started_ns;
+    if (first_status != BH_MODBUS_OK || !sample_matches(&sample) ||
+        monitor.successful_polls != 1U || monitor.sequence != 1U) {
+        fail(&self, 4);
+    }
+    log_text("ENERGY: MODBUS TRANSACTION PASS\n");
+    log_text("ENERGY: MEASUREMENT PASS\n");
+    log_u64("ENERGY: FIRST_SAMPLE_NS ", sample.timestamp_ns);
+    log_u64("ENERGY: TRANSACTION_LATENCY_NS ", transaction_elapsed_ns);
+    log_sample(&sample);
+
+    /* 2. The receive-only capability must not be usable as a send capability. */
+    bh_energy_ipc_msg_t probe = {.kind = BH_ENERGY_IPC_CONTROL, .len = 1U};
+    if (ipc_endpoint_send(recv_cap, &probe, sizeof(probe), 0U, 0U, 0U) == 0) fail(&self, 5);
+    log_text("ENERGY: ISOLATION PASS\n");
+
+    /* 3. A corrupted Modbus CRC must be rejected, not accepted as a sample. */
+    const uint64_t sequence_before_crc = monitor.sequence;
+    const uint64_t errors_before_crc = monitor.connection_errors;
+    if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_BAD_CRC) != 0) fail(&self, 6);
+    const bh_modbus_status_t crc_status = bh_energy_monitor_poll(&monitor, &sample);
+    if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_NONE) != 0) fail(&self, 6);
+    if (crc_status != BH_MODBUS_ERR_BAD_CRC || monitor.sequence != sequence_before_crc ||
+        monitor.connection_errors <= errors_before_crc || sample.valid) {
+        fail(&self, 6);
+    }
+    log_text("ENERGY: CRC REJECTION PASS\n");
+
+    /* 4. A missing reply must be bounded by the monitor timeout. */
+    if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_DROP_REPLY) != 0) fail(&self, 7);
+    const uint64_t started_ns = now_ns();
+    const bh_modbus_status_t timeout_status = bh_energy_monitor_poll(&monitor, &sample);
+    const uint64_t timeout_elapsed_ns = now_ns() - started_ns;
+    if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_NONE) != 0) fail(&self, 7);
+    if (timeout_status != BH_MODBUS_ERR_TIMEOUT ||
+        timeout_elapsed_ns < LOG_TIMEOUT_NS ||
+        timeout_elapsed_ns > LOG_TIMEOUT_NS + 500000000ULL) {
+        fail(&self, 7);
+    }
+    log_text("ENERGY: TIMEOUT PASS\n");
+    log_u64("ENERGY: TIMEOUT_LATENCY_NS ", timeout_elapsed_ns);
+
+    /* 5. With no new sample, the last measurement becomes stale and invalid. */
+    uint64_t now = now_ns();
+    uint64_t since_success = now >= monitor.last_success_ns ? now - monitor.last_success_ns : 0U;
+    if (since_success < LOG_STALE_TIMEOUT_NS) {
+        sleep_ms((LOG_STALE_TIMEOUT_NS - since_success) / 1000000ULL + 20U);
+    }
+    now = now_ns();
+    bh_energy_sample_t stale = {0};
+    if (!bh_energy_monitor_is_stale(&monitor, now) ||
+        !bh_energy_monitor_last_sample(&monitor, now, &stale) ||
+        !stale.stale || stale.valid) {
+        fail(&self, 8);
+    }
+    log_text("ENERGY: STALE DETECTION PASS\n");
+
+    /* 6. The bus works again: a new valid sample is accepted. */
+    const uint64_t sequence_before_recovery = monitor.sequence;
+    const uint64_t recovery_started_ns = now_ns();
+    const bh_modbus_status_t recovery_status = bh_energy_monitor_poll(&monitor, &sample);
+    const uint64_t recovery_elapsed_ns = now_ns() - recovery_started_ns;
+    if (recovery_status != BH_MODBUS_OK || !sample_matches(&sample) ||
+        sample.sequence != sequence_before_recovery + 1U ||
+        bh_energy_monitor_is_stale(&monitor, now_ns())) {
+        fail(&self, 9);
+    }
+    log_text("ENERGY: RECOVERY PASS\n");
+    log_u64("ENERGY: RECOVERY_LATENCY_NS ", recovery_elapsed_ns);
+
+    /* 7. The fixed history keeps the newest samples and never grows. */
+    bh_energy_log_t history;
+    bh_energy_log_init(&history);
+    for (uint32_t i = 0; i < LOG_HISTORY_ROUNDS; ++i) {
+        if (bh_energy_monitor_poll(&monitor, &sample) != BH_MODBUS_OK || !sample_matches(&sample) ||
+            !bh_energy_log_append(&history, &sample)) {
+            fail(&self, 10);
+        }
+    }
+    bh_energy_sample_t newest = {0};
+    if (bh_energy_log_count(&history) != bh_energy_log_capacity(&history) ||
+        history.appended != LOG_HISTORY_ROUNDS ||
+        history.dropped != LOG_HISTORY_ROUNDS - bh_energy_log_capacity(&history) ||
+        !bh_energy_log_get(&history, bh_energy_log_count(&history) - 1U, &newest) ||
+        newest.sequence != monitor.sequence) {
+        fail(&self, 10);
+    }
+    log_u64("ENERGY: LOG capacity=", bh_energy_log_capacity(&history));
+    log_u64("ENERGY: LOG stored=", bh_energy_log_count(&history));
+    log_u64("ENERGY: LOG dropped=", history.dropped);
+    log_text("ENERGY: BOUNDED LOG PASS\n");
+
+    /* 8. An idle logger sleeps instead of busy-waiting. */
+    const uint64_t idle_start_ns = now_ns();
+    sleep_ms(50U);
+    if (now_ns() - idle_start_ns < 40000000ULL) fail(&self, 11);
+    log_text("ENERGY: IDLE SLEEP PASS\n");
+
+    bh_machine_report(&self, BH_BOOTSTRAP_EVENT_READY, 99);
+
+    /* Keep the logger running: read once per interval and sleep in between. */
+    uint64_t next_ns = now_ns() + LOG_POLL_INTERVAL_NS;
+    for (;;) {
+        now = now_ns();
+        if (now < next_ns) {
+            sleep_ms((next_ns - now) / 1000000ULL + 1U);
+            continue;
+        }
+        (void)bh_energy_monitor_poll(&monitor, &sample);
+        if (sample.valid) (void)bh_energy_log_append(&history, &sample);
+        next_ns += LOG_POLL_INTERVAL_NS;
+    }
+}

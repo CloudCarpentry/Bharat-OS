@@ -16,6 +16,9 @@
 #if BH_RT_HAS_CONVEYOR
 #include "rt_conveyor.h"
 #endif
+#if BH_RT_HAS_ENERGY
+#include "rt_energy.h"
+#endif
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -343,12 +346,17 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     }
     rt_log("RT_SUPERVISION: WORKS\n");
 #endif
-#if BH_RT_HAS_CONVEYOR
-    /* A real-time kernel has 16 endpoints for each CPU, and the conveyor needs most of them */
+#if BH_RT_HAS_CONVEYOR || BH_RT_HAS_ENERGY
+    /* A real-time kernel has 16 endpoints for each CPU, and the machine programs need most of them */
     for (uint32_t i = 0; i < WORKERS; ++i) {
         if (!rt_end(&workers[i])) rt_fail("RT_SUPERVISOR_ERROR: program did not end\n", 18);
     }
+#endif
+#if BH_RT_HAS_CONVEYOR
     if (!rt_conveyor_check()) rt_fail("RT_SUPERVISOR_ERROR: the conveyor does not work\n", 17);
+#endif
+#if BH_RT_HAS_ENERGY
+    if (!rt_energy_check()) rt_fail("RT_SUPERVISOR_ERROR: the energy monitor does not work\n", 19);
 #endif
 }
 

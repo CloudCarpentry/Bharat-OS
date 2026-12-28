@@ -741,9 +741,47 @@ and the benchmark uses `calloc` for its latency sample array.
   into the repository-wide CMake/Nirmaan test aggregation; that integration is
   intentionally left as a separate shared-build follow-up.
 
-## Future Native Bharat Transport Adapter Requirements
+## Native Bharat IPC Transport Adapter (BH-ENERGY-001A)
 
-A native Bharat runtime adapter is a future task and must:
+BH-ENERGY-001A adds a native Bharat transport for an ARM64 QEMU industrial
+energy-monitoring demo. `arm64_energy_monitor_headless` runs a meter simulator
+and a logger as separate native processes under `rt-supervisor`. They exchange
+the same encoded Modbus RTU ADUs that a serial link would carry, but the bytes
+travel over IPC. The demo uses `bh_modbus_transport_t`,
+`bh_modbus_meter_sim_t`, `bh_modbus_server_handle_pdu`, the portable RTU client
+and `bh_energy_monitor_*`; it does not duplicate the Modbus implementation.
+
+- Native transport: `core/lib/energy/energy_native_transport.c`
+- Link contract: `core/lib/include/energy_link.h`
+- Bounded history: `core/lib/include/energy_log.h`
+- Meter simulator: `experience/apps/energy_meter_simulator/`
+- Logger: `experience/apps/energy_logger/`
+- Supervisor wiring: `core/services/core/rt-supervisor/rt_energy.c`
+- Target: `delivery/targets/qemu/arm64_energy_monitor_headless.yaml`
+- Architecture and full evidence:
+  [Native Energy Monitoring Service](../architecture/services/energy-monitoring.md)
+
+Each IPC message carries one encoded RTU ADU (at most 56 Modbus bytes in the
+64-byte RTOS payload). `rt-supervisor` gives the logger endpoint `SEND` to the
+meter and endpoint `RECEIVE` for replies; the meter gets the opposite halves.
+Both programs check the kernel-authenticated sender pid. The logger's
+receive-only capability cannot send. Timeouts use monotonic kernel time, and
+the logger sleeps between polls. A control message selects normal, bad-CRC or
+dropped-reply behaviour for the next transaction.
+
+This is simulated hardware, not RS-485. QEMU TCG observed 16–19 ms for a
+transaction, 379–399 ms for a dropped-reply timeout (200 ms configured
+deadline), 7–11 ms recovery, 0.40 % idle host CPU and all 28 boot-contract
+markers. The
+logger is 38,376 bytes; the simulator 17,160 bytes; linked Modbus plus monitor
+text is 16,308 bytes and 8,312 bytes respectively. ARM32 and RISC-V 32 MPU
+images need position-independent native images and were not tested; RISC-V 64
+and x86_64 MMU-Lite targets exist but the energy demo was not built or run for
+them. Physical RS-485, a real UART driver and a physical meter remain NOT RUN.
+
+## Remaining Native Serial Transport Requirements (Physical Hardware)
+
+A physical native serial adapter is still a future task. It must:
 
 1. Implement `bh_modbus_transport_t` using Bharat native mechanisms (endpoints,
    netmgr/driver interface, UART/serial driver contracts) without importing host

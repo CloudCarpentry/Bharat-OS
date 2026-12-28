@@ -46,6 +46,20 @@ services:
     dependencies: [machine_controller]
     supported_runtime_models: [STATIC]
 
+  energy_meter_simulator:
+    executable: energy_meter_simulator
+    module_id: energy_meter_simulator
+    boot_class: CORE
+    dependencies: []
+    supported_runtime_models: [STATIC]
+
+  energy_logger_app:
+    executable: energy_logger
+    module_id: energy_logger
+    boot_class: CORE
+    dependencies: [energy_meter_simulator]
+    supported_runtime_models: [STATIC]
+
   namesvc:
     executable: namesvc
     module_id: namesvc
