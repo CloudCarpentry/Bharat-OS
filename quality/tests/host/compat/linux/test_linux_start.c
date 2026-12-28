@@ -46,7 +46,7 @@ void bh_personality_registry_register(bh_personality_kind_t kind, const void *op
 }
 bool bh_vm_satisfies(const bh_vm_caps_t *required) { (void)required; return true; }
 void *kmalloc(size_t size) { ++g_allocated; return malloc(size); }
-void kfree(void *memory) { --g_allocated; free(memory); }
+void kfree(void *memory) { g_allocated -= memory != NULL; free(memory); }
 static uint64_t g_now = 1000U;
 uint64_t bh_ktime_now(void) { return g_now += 1000U; }
 bool arch_random_u64(uint64_t *out) { *out = 0xA5A5A5A5A5A5A5A5ULL; return g_has_random; }
@@ -177,7 +177,7 @@ static void test_start(void) {
     assert(aux(vector, AT_PHENT) == sizeof(Elf64_Phdr) && aux(vector, AT_PHNUM) == 3U);
     assert(aux(vector, AT_ENTRY) == LOAD_OFFSET + 0x100U && aux(vector, AT_PAGESZ) == PAGE);
     assert(aux(vector, AT_BASE) == 0U && aux(vector, AT_SECURE) == 0U && aux(vector, AT_UID) == 0U);
-    assert(aux(vector, AT_EXECFN) == stack[1]);
+    assert(strcmp((const char *)view(aux(vector, AT_EXECFN)), "hello") == 0);
 
     /* The guard of the C library differs between two starts even without a random unit */
     const uint64_t first[2] = {view(aux(vector, AT_RANDOM))[0], view(aux(vector, AT_RANDOM))[1]};
@@ -189,10 +189,81 @@ static void test_start(void) {
     assert(view(aux(view(sp) + 4, AT_RANDOM))[0] == 0xA5A5A5A5A5A5A5A5ULL);
     g_has_random = false;
 
-    /* A name that fills its field, and none */
+    /* A long name, and none */
     assert(prepare(make_image(), "0123456789012345678901234567890123456789", &sp) == K_OK);
-    assert(strlen((const char *)view(view(sp)[1])) == 31U);
+    assert(strlen((const char *)view(view(sp)[1])) == 40U);
     assert(prepare(make_image(), NULL, &sp) == K_OK && *(const char *)view(view(sp)[1]) == 0);
+}
+
+#define STACK_PAGES 4U
+static uint8_t g_stack[STACK_PAGES][PAGE]; /* the highest page first, as the kernel gives them */
+
+static const void *stack_at(uintptr_t va) {
+    const size_t page = (STACK_VA + PAGE - 1U - va) / PAGE;
+    assert(va < STACK_VA + PAGE && page < STACK_PAGES);
+    return &g_stack[page][va % PAGE];
+}
+static uint64_t stack_word(uintptr_t va) {
+    uint64_t word;
+    memcpy(&word, stack_at(va), sizeof(word));
+    return word;
+}
+static void check_string(uintptr_t va, const char *expected) {
+    do assert(*(const char *)stack_at(va++) == *expected); while (*expected++ != 0);
+}
+
+/* Arguments that need several pages, which are not next to each other in the kernel */
+static void test_arguments(void) {
+    static char strings[STACK_PAGES * PAGE];
+    static char large[2U * PAGE + 1U];
+    uint8_t *const pages[STACK_PAGES] = {g_stack[0], g_stack[1], g_stack[2], g_stack[3]};
+    memset(large, 'L', sizeof(large) - 1U);
+    const char *const list[] = {"command", large, "", "KEY=value", "X="};
+    size_t size = 0U;
+    for (size_t i = 0; i < 5U; ++i) {
+        strcpy(&strings[size], list[i]);
+        size += strlen(list[i]) + 1U;
+    }
+    personality_arguments_t arguments = {.strings = strings, .size = size, .arguments = 3U,
+                                         .environment = 2U};
+    const image_t *image = make_image();
+    personality_start_t start = {.image = (const uint8_t *)image, .image_size = sizeof(*image),
+        .load_offset = LOAD_OFFSET, .entry_point = LOAD_OFFSET + 0x100U, .name = "/bin/command",
+        .stack_page = g_stack[0], .stack_page_va = STACK_VA, .stack_page_size = PAGE,
+        .stack_pages = pages, .stack_page_count = STACK_PAGES, .arguments = &arguments};
+    uintptr_t sp = 0U;
+    assert(g_ops->prepare_start(&start, &sp) == K_OK && sp % 16U == 0U);
+    assert(stack_word(sp) == 3U && stack_word(sp + 32U) == 0U && stack_word(sp + 56U) == 0U);
+    for (size_t i = 0; i < 5U; ++i)
+        check_string(stack_word(sp + 8U * (i < 3U ? 1U + i : 2U + i)), list[i]);
+    uint32_t found = 0U;
+    uintptr_t at = sp + 64U;
+    for (; stack_word(at) != AT_NULL; at += 16U) {
+        if (stack_word(at) != AT_EXECFN) continue;
+        check_string(stack_word(at + 8U), "/bin/command");
+        ++found;
+    }
+    assert(found == 1U && at + 16U <= stack_word(sp + 8U)); /* below the strings */
+
+    /* As much as fits, and not one byte more */
+    memset(strings, 'z', sizeof(strings));
+    size_t fits = 0U;
+    for (arguments.arguments = 1U, arguments.environment = 0U, size = PAGE; size <= sizeof(strings);
+         ++size) {
+        arguments.size = size;
+        strings[size - 1U] = 0;
+        const kstatus_t status = g_ops->prepare_start(&start, &sp);
+        strings[size - 1U] = 'z';
+        assert(status == K_OK || status == K_ERR_OVERFLOW);
+        assert(status != K_OK || fits == size - PAGE);
+        fits += status == K_OK;
+    }
+    assert(fits > (STACK_PAGES - 2U) * PAGE);
+    arguments.size = ~(size_t)0U;
+    assert(g_ops->prepare_start(&start, &sp) == K_ERR_OVERFLOW);
+    arguments = (personality_arguments_t){.strings = "", .size = 1U, .arguments = UINT32_MAX,
+                                          .environment = UINT32_MAX};
+    assert(g_ops->prepare_start(&start, &sp) == K_ERR_OVERFLOW);
 }
 
 static void test_refused_images(void) {
@@ -286,7 +357,7 @@ static void test_honest_failures(void) {
     assert(call(LINUX_X86_64_SYS_READ, (uintptr_t)file, to, 16, 0) == 16);
     g_has_random = false;
 
-    assert(call(LINUX_X86_64_SYS_EXECVE, (uintptr_t)"/bin/sh", 0, 0, 0) == -LINUX_ENOSYS);
+    assert(call(LINUX_X86_64_SYS_EXECVE, (uintptr_t)"/bin/sh", 0, 0, 0) == -LINUX_ENOENT);
     assert(call(LINUX_X86_64_SYS_ARCH_PRCTL, 0x1001 /* ARCH_SET_GS */, 0x1000, 0, 0) == -LINUX_EINVAL);
     assert(call(LINUX_X86_64_SYS_ARCH_PRCTL, 0x1002 /* ARCH_SET_FS */, 0x1000, 0, 0) == 0);
     assert(g_ops->normalize_syscall_return(bh_op_result_kstatus(K_ERR_INVALID_SYSCALL)) == -LINUX_ENOSYS);
@@ -383,6 +454,7 @@ int main(void) {
     linux_personality_init();
     assert(g_ops && g_ops->prepare_start && g_ops->process_ended);
     test_start();
+    test_arguments();
     test_refused_images();
     test_ids();
     test_memory();

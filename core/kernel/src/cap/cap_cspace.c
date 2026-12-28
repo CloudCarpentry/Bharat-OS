@@ -10,6 +10,14 @@ void __attribute__((weak)) bh_memory_object_release(uint64_t physical_base) {
     (void)physical_base;
 }
 
+void __attribute__((weak)) executable_image_acquire(uint64_t image) {
+    (void)image;
+}
+
+void __attribute__((weak)) executable_image_release(uint64_t image) {
+    (void)image;
+}
+
 int __attribute__((weak)) ipc_endpoint_acquire_send_cap(uint64_t endpoint_obj_ref) {
     (void)endpoint_obj_ref;
     return 0;
@@ -708,4 +716,17 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *locator,
     }
     spin_unlock_irqrestore(&g_cap_registry_lifetime_lock[core], irq_state);
     return result;
+}
+
+kstatus_t cap_table_inherit(const capability_table_t *source, uint32_t cap_id,
+                            capability_table_t *destination, cap_rights_mask_t rights,
+                            uint32_t *out_cap_id) {
+    capability_entry_t entry;
+    if (source == NULL || cap_table_lookup(source, cap_id, CAP_TYPE_NONE, rights, &entry) != 0) {
+        return K_ERR_CAP_STALE;
+    }
+    if (cap_locator_is_null(&entry.parent)) {
+        return K_ERR_CAP_DENIED; /* nobody lent it */
+    }
+    return bh_cap_transfer_install(&entry.parent, destination, rights, out_cap_id);
 }

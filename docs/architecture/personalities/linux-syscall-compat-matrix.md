@@ -34,7 +34,7 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | `dup` / `dup2` / `dup3` | 32 / 33 / 292 | `BH_SYS_CLASS_IO` | FD Table | Clones descriptor map entry, supports `O_CLOEXEC` |
 | `getpid` / `gettid` | 39 / 186 | `BH_SYS_CLASS_PROCESS` | Scheduler | The first thread has the number of the program |
 | `fork` / `vfork` | 57 / 58 | `BH_SYS_CLASS_PROCESS` | Process Manager | Partial: copies all memory at once, see [Programs that start programs](linux/running-linux-programs.md#programs-that-start-programs) |
-| `execve` | 59 | `BH_SYS_CLASS_PROCESS` | Process Manager | Not supported (`ENOSYS`): there are no files to start a program from |
+| `execve` | 59 | `BH_SYS_CLASS_PROCESS` | Process Manager | Images that the launcher offered (ADR-052). No scripts and no shared libraries |
 | `clone` | 56 | `BH_SYS_CLASS_PROCESS` | Process/Thread | Threads, and copies of the program that share nothing. Other requests get `ENOSYS` |
 | `exit` / `exit_group` | 60 / 231 | `BH_SYS_CLASS_PROCESS` | Process/Thread | End one thread, or the program with all its threads |
 | `sched_yield` / `sched_getaffinity` | 24 / 204 | `BH_SYS_CLASS_PROCESS` | Scheduler | The CPUs that are on, for the calling thread and the program only |

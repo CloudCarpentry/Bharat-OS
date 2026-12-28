@@ -637,6 +637,8 @@ list(APPEND KERNEL_SRCS
     src/process/user_image_loader.c
     src/process/user_thread.c
     src/process/process_copy.c
+    src/process/process_replace.c
+    src/process/executable_image.c
     src/process/system_query.c
     src/device/device_mmio.c
 )

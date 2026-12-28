@@ -70,6 +70,7 @@ typedef enum {
     CAP_TYPE_HMEM = 22,
     CAP_TYPE_BOOTSTRAP = 23,
     CAP_TYPE_VM_SPACE = 24,
+    CAP_TYPE_EXECUTABLE = 25, // object_ref is an executable_image_t
 } cap_type_t;
 
 typedef uint64_t cap_rights_mask_t;
@@ -508,6 +509,14 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *locator,
                                    capability_table_t *destination,
                                    cap_rights_mask_t rights,
                                    uint32_t *out_cap_id);
+
+/* Lends to destination what somebody lent to source: a sibling of that entry, not its child, so it
+ * outlives source and ends when the lender closes its own. source needs no right to delegate,
+ * because the lender decides. Both tables belong to the calling CPU, and this may wait for the
+ * CPU of the lender. K_ERR_CAP_STALE if source may not use it any more. */
+kstatus_t cap_table_inherit(const capability_table_t *source, uint32_t cap_id,
+                            capability_table_t *destination, cap_rights_mask_t rights,
+                            uint32_t *out_cap_id);
 
 /* What the CPU that installs a captured capability would otherwise have to ask its owner
  * for. It spares that CPU the question, and authorizes nothing by itself. */

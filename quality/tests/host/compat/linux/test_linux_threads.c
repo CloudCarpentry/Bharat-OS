@@ -257,11 +257,13 @@ static void test_clone(void) {
     /* A copy of the program: what glibc gives, and with a new thread pointer */
     reset();
     assert(clone_with(0x1200011U, 0U) == 77 && g_fork_flags == 0x1200011U && !g_fork_has_pointer);
-    assert(clone_with(0x80011U, 0U) == 77 && g_fork_has_pointer && noted("fork fork "));
+    /* posix_spawn() */
+    assert(clone_with(0x4111U, 0U) == 77 && g_fork_flags == 0x11U && !g_fork_has_pointer);
+    assert(clone_with(0x80011U, 0U) == 77 && g_fork_has_pointer && noted("fork fork fork "));
 
     /* A program that shares memory, one that sends no signal or another one at its end, a thread
      * that shares less, a new namespace, and a thread with a signal at the end */
-    static const uintptr_t refused[] = {0U, 10U, 0x20000011U, 0x4111U, 0x10E00U, 0x10D00U, 0x10B00U, 0x10700U,
+    static const uintptr_t refused[] = {0U, 10U, 0x20000011U, 0x4011U, 0x111U, 0x4100U, 0x10E00U, 0x10D00U, 0x10B00U, 0x10700U,
                                         0xF00U, THREAD_FLAGS | 0x20000000U, THREAD_FLAGS | 17U};
     reset();
     for (uint32_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)

@@ -1,5 +1,6 @@
 #include "linux_personality.h"
 #include "linux_errno.h"
+#include "linux_exec.h"
 #include "linux_family.h"
 #include "linux_syscall_numbers_x86_64.h"
 #include "linux_syscall_numbers_generic.h"
@@ -1558,12 +1559,6 @@ static bh_operation_result_t linux_sys_fork(bh_syscall_ctx_t *ctx) {
  * in the child, which vfork() does not allow. */
 static bh_operation_result_t linux_sys_vfork(bh_syscall_ctx_t *ctx) {
     return linux_sys_fork(ctx);
-}
-
-/* There are no files to start a program from yet */
-static bh_operation_result_t linux_sys_execve(bh_syscall_ctx_t *ctx) {
-    (void)ctx;
-    return bh_op_result_value(-LINUX_ENOSYS);
 }
 
 static bh_operation_result_t linux_sys_socketpair(bh_syscall_ctx_t *ctx) {

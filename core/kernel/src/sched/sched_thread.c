@@ -17,6 +17,13 @@ bool process_is_here(const bh_process_t *process, uint64_t process_id) {
   return false;
 }
 
+kstatus_t process_free_old_space(bh_process_t *process) {
+  if (!process->old_space) return K_OK;
+  const kstatus_t status = (kstatus_t)aspace_destroy(process->old_space);
+  if (status == K_OK) process->old_space = NULL;
+  return status;
+}
+
 /* Every step may be repeated, and the slot stays in use until all are done. */
 static kstatus_t process_finish(process_slot_t *slot) {
   const personality_ops_t *personality = slot->process.personality_ops;
@@ -48,6 +55,7 @@ static kstatus_t process_finish(process_slot_t *slot) {
     }
   }
 
+  if (process_free_old_space(&slot->process) != K_OK) return K_ERR_BUSY;
   if (slot->process.addr_space) {
     /* Mappings that hang on capabilities end first, while the space still exists. */
     kstatus_t status = (kstatus_t)aspace_destroy(slot->process.addr_space);
@@ -140,6 +148,8 @@ void sched_finish_ended_processes(void) {
                __atomic_load_n(&slots[i].process.ending, __ATOMIC_ACQUIRE)) {
       if (slots[i].process.threads != 0U) (void)process_end_threads(&slots[i].process);
       else if (slots[i].process.unattended) (void)process_destroy(&slots[i].process);
+    } else if (slots[i].in_use != 0U) {
+      (void)process_free_old_space(&slots[i].process);
     }
   }
 }
@@ -180,11 +190,20 @@ bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor) {
   return NULL;
 }
 
+kstatus_t process_end_thread(bh_thread_t *thread) {
+  const uint64_t thread_id = thread->thread_id;
+  if (__atomic_load_n(&thread->owner_cpu, __ATOMIC_ACQUIRE) == sched_current_core_or_panic() &&
+      thread->state == THREAD_STATE_BLOCKED) {
+    ipc_endpoint_cancel_all_for_thread(thread, IPC_ERR_CANCELLED);
+    if (!sched_thread_exists(thread_id)) return K_OK;
+  }
+  return sched_terminate_tid(thread_id);
+}
+
 kstatus_t process_end_threads(bh_process_t *process) {
   /* A cancelled wait may let another thread run, which may reap the process. */
   const uint64_t process_id = process->process_id;
   const bh_thread_t *self = sched_current_thread();
-  const uint32_t here = sched_current_core_or_panic();
   kstatus_t result = K_OK;
   uint32_t cursor = 0U;
   bh_thread_t *thread;
@@ -192,13 +211,7 @@ kstatus_t process_end_threads(bh_process_t *process) {
   __atomic_store_n(&process->ending, true, __ATOMIC_RELEASE);
   while ((thread = process_next_thread(process_id, &cursor)) != NULL) {
     if (thread == self) continue;
-    if (__atomic_load_n(&thread->owner_cpu, __ATOMIC_ACQUIRE) == here &&
-        thread->state == THREAD_STATE_BLOCKED) {
-      const uint64_t thread_id = thread->thread_id;
-      ipc_endpoint_cancel_all_for_thread(thread, IPC_ERR_CANCELLED);
-      if (!sched_thread_exists(thread_id)) continue;
-    }
-    const kstatus_t status = sched_terminate_tid(thread->thread_id);
+    const kstatus_t status = process_end_thread(thread);
     if (status != K_OK) result = status;
   }
   return result;

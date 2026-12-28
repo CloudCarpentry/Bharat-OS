@@ -186,6 +186,7 @@ class TestBootLogParser(unittest.TestCase):
             "USER_INIT: PRIVATE_MEMORY_OK",
             "USER_INIT: THREADS_OK",
             "USER_INIT: LIBC_OK",
+            "USER_INIT: EXECUTABLES_OK",
             "SKIP: Something else",
             "Some clean line",
         ]

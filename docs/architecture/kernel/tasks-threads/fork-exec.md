@@ -2,7 +2,7 @@
 title: Fork and Exec
 status: Proposed
 owner: Documentation Working Group
-last_updated: 2026-04-25
+last_updated: 2026-12-28
 tags:
   - docs
   - architecture
@@ -11,6 +11,11 @@ see_also:
   - README.md
 ---
 # Fork and Exec
+
+> **What exists today.** Native programs are started explicitly, from an executable image that the launcher has a capability
+> to ([ADR-052](../../../adr/ADR-052-executable-images.md)). They have no `fork()`. Linux programs have `fork()`
+> ([ADR-051](../../../adr/ADR-051-copies-of-programs.md)) and `execve()`, see
+> [Running Linux Programs](../../personalities/linux/running-linux-programs.md). The sequence below is the original proposal.
 
 ## Overview
 

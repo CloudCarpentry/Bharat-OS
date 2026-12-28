@@ -236,6 +236,7 @@ add_executable(test_capability_ownership
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_copies.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/process/executable_image.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/memory_object.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_mpsc_ring.c
@@ -837,6 +838,22 @@ foreach(variant demand_region no_demand_paging)
     set_tests_properties(host_test_${variant} PROPERTIES LABELS "mm;vm")
 endforeach()
 target_include_directories(test_no_demand_paging BEFORE PRIVATE mm/no_demand_paging)
+
+# Another program in the place of one that runs
+add_executable(test_process_replace
+    process/test_process_replace.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/process/process_replace.c
+)
+target_include_directories(test_process_replace PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/hal/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_BINARY_DIR}/generated/include
+)
+target_compile_definitions(test_process_replace PRIVATE BHARAT_HOST_TEST=1 TESTING=1)
+add_test(NAME host_test_process_replace COMMAND test_process_replace)
+set_tests_properties(host_test_process_replace PROPERTIES LABELS "process")
 
 # Loading a program where any step may fail, with page tables and with an MPU
 foreach(variant mmu mpu)
@@ -1463,6 +1480,8 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
@@ -1501,6 +1520,8 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
@@ -1527,6 +1548,16 @@ if(BHARAT_BUILD_HOST_TESTS)
     target_compile_definitions(test_linux_threads PRIVATE BHARAT_HOST_TEST=1)
     add_test(NAME host_test_linux_threads COMMAND test_linux_threads)
 
+    add_executable(test_linux_exec
+        compat/linux/test_linux_exec.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
+    )
+    target_include_directories(test_linux_exec PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_exec PRIVATE BHARAT_HOST_TEST=1 BHARAT_PROFILE_MMU_LITE=1)
+    target_compile_options(test_linux_exec PRIVATE -fsanitize=address,undefined)
+    target_link_options(test_linux_exec PRIVATE -fsanitize=address,undefined)
+    add_test(NAME host_test_linux_exec COMMAND test_linux_exec)
+
     add_executable(test_linux_family
         compat/linux/test_linux_family.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
@@ -1544,6 +1575,8 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c

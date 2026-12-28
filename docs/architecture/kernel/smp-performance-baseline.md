@@ -219,9 +219,9 @@ What they take, in bytes:
 
 | Memory | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
 |---|---:|---:|---:|---:|---:|
-| Entry of a thread, always there for 128 threads per CPU | 1,768 | 1,896 | 1,896 | 1,896 | 1,160 |
+| Entry of a thread, always there for 128 threads per CPU (256 with a full MMU since ADR-052) | 1,768 | 1,896 | 1,896 | 1,896 | 1,160 |
 | Kernel stack of a thread | 16,384 | 16,384 | 16,384 | 16,384 | 16,384 |
-| Entry of a process, always there for 32 per CPU | 192 | 192 | 192 | 192 | 144 |
+| Entry of a process, always there for 32 per CPU (128 with a full MMU since ADR-052) | 192 | 192 | 192 | 192 | 144 |
 | Page tables and capability table of an empty process | 41,096 | 16,520 | 16,520 | 16,520 | 4,208 |
 
 **Threads wait and wake where they are.** Until now each wait and each wake-up of a program's threads was done on the home CPU of the program. So a thread on another CPU moved there and back each time, and a round trip between two CPUs cost about as much as a thread move. A wake-up also looked through all threads of the program. Both now happen on the CPU where the thread is, with lists that the waiting threads are in, see [Waiting and waking](tasks-threads/program-threads.md#waiting-and-waking).

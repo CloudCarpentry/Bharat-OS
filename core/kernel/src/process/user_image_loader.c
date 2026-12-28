@@ -229,9 +229,10 @@ static void *loader_page_view(const address_space_t *aspace, uintptr_t va) {
 }
 
 /* Gives a program of another personality the start that it expects. */
-static kstatus_t loader_prepare_start(bh_process_t *process, const bh_user_image_t *image,
+static kstatus_t loader_prepare_start(const bh_process_t *process, const address_space_t *aspace,
+                                      const bh_user_image_t *image,
                                       const bh_user_image_plan_v1_t *plan, uint64_t load_offset,
-                                      uintptr_t stack_top, uintptr_t *out_sp) {
+                                      uintptr_t stack_top, bh_user_image_result_t *out) {
     const personality_ops_t *ops = process->personality_ops;
     if (!ops || !ops->prepare_start) return K_ERR_UNSUPPORTED;
     uint64_t image_end = 0;
@@ -239,15 +240,22 @@ static kstatus_t loader_prepare_start(bh_process_t *process, const bh_user_image
         const uint64_t end = plan->segments[i].virtual_address + plan->segments[i].memory_size;
         if (end > image_end) image_end = end;
     }
-    process->brk_start = (uintptr_t)((image_end + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL));
-    process->brk_current = process->brk_start;
+    out->brk_start = (uintptr_t)((image_end + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL));
+
+    uint8_t *pages[BH_USER_STACK_DEFAULT_SIZE / PAGE_SIZE];
+    const size_t count = image->arguments ? sizeof(pages) / sizeof(pages[0]) : 1U;
+    for (size_t i = 0; i < count; ++i) {
+        pages[i] = loader_page_view(aspace, stack_top - (i + 1U) * PAGE_SIZE);
+        if (!pages[i]) return K_ERR_VM_UNMAPPED;
+    }
 
     const personality_start_t start = {
         .image = image->bytes, .image_size = image->size, .load_offset = load_offset,
         .entry_point = plan->entry_point, .name = image->name,
-        .stack_page = loader_page_view(process->addr_space, stack_top - PAGE_SIZE),
-        .stack_page_va = stack_top - PAGE_SIZE, .stack_page_size = PAGE_SIZE};
-    return start.stack_page ? ops->prepare_start(&start, out_sp) : K_ERR_VM_UNMAPPED;
+        .stack_page = pages[0], .stack_page_va = stack_top - PAGE_SIZE,
+        .stack_page_size = PAGE_SIZE, .stack_pages = pages, .stack_page_count = count,
+        .arguments = image->arguments};
+    return ops->prepare_start(&start, &out->user_stack_top);
 }
 #endif
 
@@ -374,7 +382,8 @@ static const char *loader_plan_status_name(int plan_res) {
     }
 }
 
-static void loader_print_fail(const char *stage, kstatus_t status) {
+static void loader_print_fail(const bh_user_image_t *image, const char *stage, kstatus_t status) {
+    if ((image->flags & BH_USER_IMAGE_REPLACES) != 0U) return;
     loader_write("INIT_LOAD_FAIL: stage=");
     console_write_raw(stage, string_length(stage));
     loader_write(" status=");
@@ -411,6 +420,50 @@ static void loader_report_begin(const bh_user_image_t *image, bh_elf_machine_t e
     loader_write("\n");
 }
 
+/* Native programs are linked for the user range. A position-independent program of another
+ * personality is linked at 0 and moved there by load_offset. */
+static int loader_plan(bh_personality_kind_t personality, const address_space_t *aspace,
+                       const void *bytes, size_t size, bh_elf_machine_t machine,
+                       bh_user_image_plan_v1_t *plan, uint64_t *load_offset) {
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+    /* Offsets in the program's block, which gets its address later */
+    (void)personality; (void)aspace;
+    *load_offset = 0U;
+    const uint64_t base = 0U;
+    const uint64_t limit = BHARAT_MPU_USER_SIZE;
+#else
+    const uint8_t *b = (const uint8_t *)bytes;
+    const bool move = personality != BH_PERSONALITY_NATIVE && b && size > ELF_TYPE_OFFSET &&
+                      b[ELF_TYPE_OFFSET] == ELF_TYPE_POSITION_INDEPENDENT;
+    *load_offset = move ? aspace->user_base : 0U;
+    const uint64_t base = aspace->user_base - *load_offset;
+    const uint64_t limit = aspace->user_limit - *load_offset;
+#endif
+    return bh_elf_generate_load_plan_for_machine((const uint8_t *)bytes, size, base, limit, machine,
+                                                 plan);
+}
+
+static kstatus_t loader_plan_status(int plan_res) {
+    if (plan_res == BH_ELF_PLAN_SUCCESS) return K_OK;
+    return plan_res == BH_ELF_PLAN_ERR_UNSUPPORTED ? K_ERR_UNSUPPORTED : K_ERR_INVALID_ARG;
+}
+
+kstatus_t bh_user_image_check(bh_personality_kind_t personality, const address_space_t *aspace,
+                              const void *bytes, size_t size) {
+    if (!aspace || !bytes) return K_ERR_INVALID_ARG;
+    bool supported = false;
+    const bh_elf_machine_t machine = loader_expected_machine(&supported);
+    if (!supported) return K_ERR_UNSUPPORTED;
+    bh_user_image_plan_v1_t plan;
+    uint64_t load_offset;
+    kstatus_t status = loader_plan_status(
+        loader_plan(personality, aspace, bytes, size, machine, &plan, &load_offset));
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+    if (status == K_OK && !plan.position_independent) status = K_ERR_UNSUPPORTED;
+#endif
+    return status;
+}
+
 kstatus_t bh_user_image_load(
     bh_process_t *process,
     address_space_t *aspace,
@@ -426,31 +479,19 @@ kstatus_t bh_user_image_load(
     bool machine_supported = false;
     bh_elf_machine_t expected_machine = loader_expected_machine(&machine_supported);
     if (!machine_supported) {
-        loader_print_fail("ELF_HEADER", K_ERR_UNSUPPORTED);
+        loader_print_fail(image, "ELF_HEADER", K_ERR_UNSUPPORTED);
         return K_ERR_UNSUPPORTED;
     }
 
     if ((image->flags & BH_USER_IMAGE_REPORT_STAGES) != 0U) loader_report_begin(image, expected_machine);
 
     bh_user_image_plan_v1_t plan;
-#if defined(BHARAT_PROFILE_MPU_ONLY)
-    /* Offsets in the program's block, which gets its address below */
-    const uint64_t plan_base = 0;
-    const uint64_t plan_limit = BHARAT_MPU_USER_SIZE;
-#else
-    /* Native programs are linked for the user range. A position-independent program of
-     * another personality is linked at 0 and moved there. */
-    const uint8_t *b = (const uint8_t *)image->bytes;
-    const bool native = process->personality.kind == BH_PERSONALITY_NATIVE;
-    const bool move = !native && b && image->size > ELF_TYPE_OFFSET &&
-                      b[ELF_TYPE_OFFSET] == ELF_TYPE_POSITION_INDEPENDENT;
-    const uint64_t load_offset = move ? aspace->user_base : 0U;
-    const uint64_t plan_base = aspace->user_base - load_offset;
-    const uint64_t plan_limit = aspace->user_limit - load_offset;
-#endif
-    int plan_res = bh_elf_generate_load_plan_for_machine((const uint8_t *)image->bytes, image->size, plan_base, plan_limit, expected_machine, &plan);
+    uint64_t load_offset;
+    int plan_res = loader_plan(process->personality.kind, aspace, image->bytes, image->size,
+                               expected_machine, &plan, &load_offset);
     if (plan_res != BH_ELF_PLAN_SUCCESS) {
-        kstatus_t mapped = plan_res == BH_ELF_PLAN_ERR_UNSUPPORTED ? K_ERR_UNSUPPORTED : K_ERR_INVALID_ARG;
+        kstatus_t mapped = loader_plan_status(plan_res);
+        if ((image->flags & BH_USER_IMAGE_REPLACES) != 0U) return mapped;
         loader_write("INIT_LOAD_FAIL: stage=ELF_PLAN status=");
         const char *plan_status = loader_plan_status_name(plan_res);
         console_write_raw(plan_status, string_length(plan_status));
@@ -466,7 +507,7 @@ kstatus_t bh_user_image_load(
 #if defined(BHARAT_PROFILE_MPU_ONLY)
     status = loader_place_image(aspace, &plan);
     if (status != K_OK) {
-        loader_print_fail("USER_MEMORY", status);
+        loader_print_fail(image, "USER_MEMORY", status);
         return status;
     }
 #else
@@ -482,7 +523,7 @@ kstatus_t bh_user_image_load(
         bh_elf_load_segment_v1_t *seg = &plan.segments[i];
         uint32_t prot = 0;
         status = elf_plan_prot_to_vm(seg->prot, &prot);
-        if (status != K_OK) { loader_print_fail("ELF_PROTECTION", status); goto fail; }
+        if (status != K_OK) { loader_print_fail(image, "ELF_PROTECTION", status); goto fail; }
 
         uint64_t start_addr = seg->virtual_address;
         uint64_t aligned_start = start_addr & ~(PAGE_SIZE - 1ULL);
@@ -495,7 +536,7 @@ kstatus_t bh_user_image_load(
 
         vm_region_t *region;
         status = aspace_region_reserve(aspace, aligned_start, map_size, prot, map_flags, VM_INHERIT_NONE, &region);
-        if (status != K_OK) { loader_print_fail("REGION_RESERVE", status); goto fail; }
+        if (status != K_OK) { loader_print_fail(image, "REGION_RESERVE", status); goto fail; }
         txn.regions[txn.region_count++].start = (uintptr_t)aligned_start;
 
         const loader_content_t content = {
@@ -503,7 +544,7 @@ kstatus_t bh_user_image_load(
             .size = (size_t)seg->file_size, .executable = (prot & VM_PROT_EXEC) != 0U};
         has_code = has_code || content.executable;
         status = loader_back_region(&txn, (size_t)map_size, prot, &content);
-        if (status != K_OK) { loader_print_fail("PAGE_MAP", status); goto fail; }
+        if (status != K_OK) { loader_print_fail(image, "PAGE_MAP", status); goto fail; }
     }
     if (has_code) hal_cpu_publish_code();
     loader_stage(image, "INIT_STAGE: SEGMENTS_MAPPED\n");
@@ -515,26 +556,32 @@ kstatus_t bh_user_image_load(
 #endif
     uintptr_t stack_base = stack_top - BH_USER_STACK_DEFAULT_SIZE;
     uintptr_t guard_base = stack_base - PAGE_SIZE;
-    uintptr_t initial_sp = stack_top;
+    out->user_stack_top = stack_top;
     vm_region_t *stack_region;
     status = aspace_region_reserve(aspace, stack_base, BH_USER_STACK_DEFAULT_SIZE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_USER, VM_MAP_FIXED, VM_INHERIT_NONE, &stack_region);
-    if (status != K_OK) { loader_print_fail("STACK_READY", status); goto fail; }
+    if (status != K_OK) { loader_print_fail(image, "STACK_READY", status); goto fail; }
     txn.regions[txn.region_count++].start = stack_base;
     status = loader_back_region(&txn, BH_USER_STACK_DEFAULT_SIZE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_USER, NULL);
-    if (status != K_OK) { loader_print_fail("STACK_READY", status); goto fail; }
+    if (status != K_OK) { loader_print_fail(image, "STACK_READY", status); goto fail; }
 #if !defined(BHARAT_PROFILE_MPU_ONLY)
-    if (!native) {
+    if (process->personality.kind != BH_PERSONALITY_NATIVE) {
         const size_t more = BH_USER_STACK_LARGE_SIZE - BH_USER_STACK_DEFAULT_SIZE;
         if (more != 0U) {
             status = demand_region_reserve(aspace, stack_base - more, more,
                                            VM_PROT_READ | VM_PROT_WRITE | VM_PROT_USER,
                                            VM_MAP_FIXED, VM_INHERIT_NONE, &stack_region);
-            if (status != K_OK) { loader_print_fail("STACK_READY", status); goto fail; }
+            if (status != K_OK) { loader_print_fail(image, "STACK_READY", status); goto fail; }
             txn.regions[txn.region_count++].start = stack_base - more;
             guard_base -= more;
         }
-        status = loader_prepare_start(process, image, &plan, load_offset, stack_top, &initial_sp);
-        if (status != K_OK) { loader_print_fail("PERSONALITY_START", status); goto fail; }
+        status = loader_prepare_start(process, aspace, image, &plan, load_offset, stack_top, out);
+        if (status != K_OK) { loader_print_fail(image, "PERSONALITY_START", status); goto fail; }
+    }
+    out->entry_point = plan.entry_point;
+    out->aspace = aspace;
+    if ((image->flags & BH_USER_IMAGE_REPLACES) != 0U) {
+        loader_keep_pages(&txn);
+        return K_OK;
     }
 #endif
     loader_stage(image, "INIT_STAGE: STACK_READY\n");
@@ -542,16 +589,16 @@ kstatus_t bh_user_image_load(
     uintptr_t startup_va = guard_base - PAGE_SIZE;
     vm_region_t *startup_region;
     status = aspace_region_reserve(aspace, startup_va, PAGE_SIZE, VM_PROT_READ | VM_PROT_USER, VM_MAP_FIXED, VM_INHERIT_NONE, &startup_region);
-    if (status != K_OK) { loader_print_fail("STARTUP_READY", status); goto fail; }
+    if (status != K_OK) { loader_print_fail(image, "STARTUP_READY", status); goto fail; }
     txn.regions[txn.region_count++].start = startup_va;
     status = loader_back_region(&txn, PAGE_SIZE, VM_PROT_READ | VM_PROT_USER, NULL);
-    if (status != K_OK) { loader_print_fail("STARTUP_READY", status); goto fail; }
+    if (status != K_OK) { loader_print_fail(image, "STARTUP_READY", status); goto fail; }
     uintptr_t startup_phys = 0;
     uint32_t startup_prot = 0;
     status = prot_domain_query_region(aspace->prot_domain, startup_va, &startup_phys, &startup_prot);
-    if (status != K_OK) { loader_print_fail("STARTUP_READY", status); goto fail; }
+    if (status != K_OK) { loader_print_fail(image, "STARTUP_READY", status); goto fail; }
     void *startup_kvirt = physmap_phys_to_virt((phys_addr_t)startup_phys);
-    if (!startup_kvirt) { status = K_ERR_VM_UNMAPPED; loader_print_fail("STARTUP_READY", status); goto fail; }
+    if (!startup_kvirt) { status = K_ERR_VM_UNMAPPED; loader_print_fail(image, "STARTUP_READY", status); goto fail; }
     bharat_user_startup_t *startup = (bharat_user_startup_t *)startup_kvirt;
     startup->abi_version = 1;
     startup->struct_size = sizeof(bharat_user_startup_t);
@@ -568,7 +615,7 @@ kstatus_t bh_user_image_load(
     startup->bootstrap.online_core_mask = (1ULL << bh_smp_get_online_core_count()) - 1U;
     uint32_t root_self_cap = 0;
     if (process->security_sandbox_ctx && cap_table_grant(process->security_sandbox_ctx, CAP_TYPE_PROCESS, (uint64_t)(uintptr_t)process, CAP_RIGHT_PROCESS_MANAGE | CAP_RIGHT_RESOURCE_ALLOC | CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_UNMAP | CAP_RIGHT_QUERY | CAP_RIGHT_DELEGATE, &root_self_cap) != 0) {
-        status = K_ERR_NO_RESOURCES; loader_print_fail("STARTUP_READY", status); goto fail;
+        status = K_ERR_NO_RESOURCES; loader_print_fail(image, "STARTUP_READY", status); goto fail;
     }
     startup->bootstrap.self_process_cap = root_self_cap;
     uint32_t root_bootstrap_cap = 0;
@@ -576,7 +623,7 @@ kstatus_t bh_user_image_load(
         ((image->flags & BH_USER_IMAGE_WATCHDOG_AUTHORITY) ? CAP_RIGHT_BOOTSTRAP_WATCHDOG : CAP_RIGHT_NONE);
     if ((image->flags & BH_USER_IMAGE_BOOTSTRAP_AUTHORITY) && process->security_sandbox_ctx && cap_table_grant(process->security_sandbox_ctx, CAP_TYPE_BOOTSTRAP, (uint64_t)(uintptr_t)process, bootstrap_rights, &root_bootstrap_cap) != 0) {
         if (root_self_cap) cap_table_revoke(process->security_sandbox_ctx, root_self_cap);
-        status = K_ERR_NO_RESOURCES; loader_print_fail("STARTUP_READY", status); goto fail;
+        status = K_ERR_NO_RESOURCES; loader_print_fail(image, "STARTUP_READY", status); goto fail;
     }
     startup->bootstrap.bootstrap_cap = root_bootstrap_cap;
 
@@ -585,7 +632,7 @@ kstatus_t bh_user_image_load(
     if (process->security_sandbox_ctx && ipc_endpoint_create(process->security_sandbox_ctx, &namesvc_send_cap, &namesvc_recv_cap) != 0) {
         if (root_bootstrap_cap) cap_table_revoke(process->security_sandbox_ctx, root_bootstrap_cap);
         if (root_self_cap) cap_table_revoke(process->security_sandbox_ctx, root_self_cap);
-        status = K_ERR_NO_RESOURCES; loader_print_fail("STARTUP_READY", status); goto fail;
+        status = K_ERR_NO_RESOURCES; loader_print_fail(image, "STARTUP_READY", status); goto fail;
     }
     startup->bootstrap.local_kernel_endpoint = 0;
     startup->bootstrap.system_control_endpoint = 0;
@@ -605,13 +652,14 @@ kstatus_t bh_user_image_load(
     loader_stage(image, "INIT_STAGE: STARTUP_READY\n");
 
     out->entry_point = plan.entry_point;
-    out->user_stack_top = initial_sp;
     out->startup_va = startup_va;
     out->aspace = aspace;
     out->self_process_cap = root_self_cap;
 #if !defined(BHARAT_PROFILE_MPU_ONLY)
     loader_keep_pages(&txn);
 #endif
+    process->brk_start = out->brk_start;
+    process->brk_current = out->brk_start;
     return K_OK;
 
 fail:

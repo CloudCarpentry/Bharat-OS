@@ -514,7 +514,7 @@ static inline int32_t bh_thread_run_parent(const bh_share_parent_t *p) {
 
     if (!bh_share_child_says(p, 0U)) return 81;
     if (!bh_limit_query_objects(p->process_cap, &objects) || objects.threads != 1U ||
-        objects.thread_limit > 32U) return 82;
+        objects.thread_limit > 64U) return 82;
     if (!bh_limit_set_objects(p->process_cap, objects.endpoint_limit, objects.process_limit,
                               BH_THREADS + 1U)) return 83;
     /* Nobody but the program itself may start threads in it */

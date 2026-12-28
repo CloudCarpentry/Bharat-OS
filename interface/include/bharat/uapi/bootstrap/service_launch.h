@@ -144,6 +144,31 @@
  * is no GPU, or if TAKE_DISPLAY has a screen. */
 #define BH_BOOTSTRAP_OP_TAKE_GPU 42U
 #define BH_BOOT_GPU_MEMORY_MAX (8U * 1024U * 1024U) /* 1920 x 1080 and the queue */
+/* An executable image is a checked program that the kernel keeps and that nobody can read or
+ * change. A capability stands for it, with the rights to execute it and to pass it on. CLOSE ends
+ * what was passed on too, but no program that runs already.
+ *
+ * CREATE_EXECUTABLE: on the bootstrap authority. arg0 points to a bh_executable_request_t, arg1 to
+ * a bh_executable_result_t. An image from memory is copied, and the caller pays for the copy.
+ * Fails with BH_ERR_INVALID_ARGUMENT if it is no program for this CPU, with BH_ERR_OVERFLOW if it
+ * is larger than this build allows, and with BH_ERR_NOT_FOUND if there is no such module.
+ * OFFER_EXECUTABLE: on the capability to a program that has not started. arg0 points to a
+ * bh_executable_offer_t. The program can then start the image in its own place, under this path
+ * and with its own means: execve() for a Linux program. So can the programs that it makes with
+ * fork(). They get the right to execute the image and cannot pass it on. The image must have been
+ * made for the same kind of program. Fails with BH_ERR_BAD_STATE if the program has started or
+ * has this path already, with BH_ERR_RESOURCE_EXHAUSTED if it has too many, and with
+ * BH_ERR_NOT_SUPPORTED if programs of this kind, like native ones, cannot start images.
+ * START_EXECUTABLE: on the bootstrap authority. As CREATE_IMAGE, but arg0 points to a
+ * bh_executable_start_t. The image says what kind of program it is. */
+#define BH_BOOTSTRAP_OP_CREATE_EXECUTABLE 49U
+#define BH_PROCESS_OP_OFFER_EXECUTABLE 50U
+#define BH_BOOTSTRAP_OP_START_EXECUTABLE 51U
+#define BH_EXECUTABLE_ABI_VERSION 1U
+#define BH_EXECUTABLE_FROM_MODULE 1U /* name says which module of the boot image */
+#define BH_EXECUTABLE_FROM_MEMORY 2U /* address and size, in the caller */
+#define BH_EXECUTABLE_NATIVE 0U
+#define BH_EXECUTABLE_LINUX 1U
 #define BH_WAIT_ABI_VERSION 1U
 #define BH_WAIT_FOREVER 0U
 #define BH_THREAD_ABI_VERSION 1U
@@ -238,6 +263,46 @@ typedef struct {
 } bh_watchdog_info_t;
 
 _Static_assert(sizeof(bh_watchdog_info_t) == 32, "watchdog information ABI size");
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t source;  /* BH_EXECUTABLE_FROM_* */
+    uint32_t kind;    /* BH_EXECUTABLE_NATIVE or BH_EXECUTABLE_LINUX: whose system calls it makes */
+    uint64_t address; /* 0 for a module */
+    uint64_t size;    /* 0 for a module */
+    char name[32];
+} bh_executable_request_t;
+
+typedef struct {
+    uint32_t executable_cap;
+    uint32_t reserved;
+} bh_executable_result_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t executable_cap;
+    uint32_t reserved;
+    char path[112]; /* ends with 0. For a Linux program absolute, without "." and ".." */
+} bh_executable_offer_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t executable_cap;
+    uint32_t priority;
+    char name[32];
+} bh_executable_start_t;
+
+_Static_assert(sizeof(bh_executable_request_t) == 64, "executable request ABI size");
+_Static_assert(offsetof(bh_executable_request_t, address) == 16, "executable address offset");
+_Static_assert(offsetof(bh_executable_request_t, name) == 32, "executable name offset");
+_Static_assert(sizeof(bh_executable_result_t) == 8, "executable result ABI size");
+_Static_assert(sizeof(bh_executable_offer_t) == 128, "executable offer ABI size");
+_Static_assert(offsetof(bh_executable_offer_t, path) == 16, "executable offer path offset");
+_Static_assert(sizeof(bh_executable_start_t) == 48, "executable start ABI size");
+_Static_assert(offsetof(bh_executable_start_t, name) == 16, "executable start name offset");
 
 typedef struct {
     uint32_t version;

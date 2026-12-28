@@ -33,6 +33,7 @@
 #define POSIX_EPIPE           32
 #define POSIX_EDOM            33
 #define POSIX_ERANGE          34
+#define POSIX_ENAMETOOLONG    36
 #define POSIX_ENOSYS          38
 
 #endif // POSIX_ERRNO_H

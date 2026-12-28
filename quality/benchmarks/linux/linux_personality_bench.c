@@ -262,6 +262,21 @@ static void measure_fork(const char *name, int mib, int child_writes) {
     if (mib != 0) munmap(g_memory, (size_t)g_memory_bytes);
 }
 
+static char *g_own_path;
+
+/* What a shell does for each command. The new program is this one, and ends at once. */
+static void op_fork_exec_exit_wait(void) {
+    const pid_t child = fork();
+    if (child == 0) {
+        char *argv[] = {g_own_path, "--exit", NULL};
+        (void)execv(g_own_path, argv);
+        _exit(1);
+    }
+    int status = 1;
+    if (child < 0 || waitpid(child, &status, 0) != child || status != 0)
+        puts("LINUX_BENCH: FAILED exec");
+}
+
 static void measure_pipe_between_programs(void) {
     if (pipe(g_request) != 0 || pipe(g_reply) != 0) {
         puts("LINUX_BENCH: FAILED program_pipes");
@@ -283,7 +298,10 @@ static void measure_pipe_between_programs(void) {
     }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--exit") == 0) return 0;
+    /* The launcher offers the program under this path. Linux started it from a file. */
+    g_own_path = argv[0][0] == '/' ? argv[0] : "/bin/linux_hello";
     setvbuf(stdout, NULL, _IOLBF, 0);
     count_moves();
 
@@ -338,6 +356,7 @@ int main(void) {
     measure_fork("fork_exit_wait.own_1mib_written", 1, 1);
     measure_fork("fork_exit_wait.own_16mib", 16, 0);
     measure_fork("fork_exit_wait.own_16mib_written", 16, 1);
+    measure("fork_exec_exit_wait", 5, op_fork_exec_exit_wait);
     measure_pipe_between_programs();
 
     long cost[COSTS];

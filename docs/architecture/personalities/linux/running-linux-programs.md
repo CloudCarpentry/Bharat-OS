@@ -12,6 +12,7 @@ see_also:
   - ../linux-personality-contract.md
   - ../../kernel/tasks-threads/program-threads.md
   - ../../../adr/ADR-051-copies-of-programs.md
+  - ../../../adr/ADR-052-executable-images.md
 ---
 # Running Linux Programs
 
@@ -21,7 +22,7 @@ This has run in QEMU only. No real hardware has been used, and no speed has been
 
 ## What was tested
 
-`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`), and lets them wait for pipes, events and timers with `read()`, `poll()` and `epoll_wait()` (`files.c`). It starts other programs with `fork()` and waits for them (`programs.c`).
+`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`), and lets them wait for pipes, events and timers with `read()`, `poll()` and `epoll_wait()` (`files.c`). It starts other programs with `fork()` and waits for them (`programs.c`), and replaces itself with `execve()` (`exec.c`), also as three programs that pipes join.
 
 `init` runs two of them at once on each CPU in turn, in the targets `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux`, `arm32_edge_headless_linux` and `riscv64_desktop_headless_linux`. The boot contract of each requires the output of all eight. The x86_64 program linked with musl has passed too, outside CI.
 
@@ -29,7 +30,9 @@ The ARM and RISC-V compilers come from `tools/environment/setup.sh --profile lin
 
 ## Starting one
 
-The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CREATE_IMAGE`. It then starts and reaps the program like any other. The name in the request becomes `argv[0]`.
+The launcher makes an executable image with `BH_BOOTSTRAP_OP_CREATE_EXECUTABLE` and the kind `BH_EXECUTABLE_LINUX`, and a program from it with `BH_BOOTSTRAP_OP_START_EXECUTABLE`. It then starts and reaps the program like any other. The name in the request becomes `argv[0]`. The older way still works: `BH_BOOTSTRAP_LINUX_PROGRAM` added to the opcode `BH_BOOTSTRAP_OP_CREATE_IMAGE`.
+
+Before it starts the program, the launcher can offer it images with `BH_PROCESS_OP_OFFER_EXECUTABLE`, each under an absolute path. These are the programs that `execve()` finds, and no others. See [ADR-052](../../../adr/ADR-052-executable-images.md) and `init_vm_check.c`, which does all of this.
 
 - The mark belongs to the program for good. All its system calls are then Linux system calls, so it cannot use a native one, and its capabilities are out of its reach.
 - The kernel must be built with `BHARAT_ENABLE_COMPAT_LINUX`. Without it the request fails, and nothing runs the image as a native program instead.
@@ -39,12 +42,14 @@ The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CR
 
 | Program | Result |
 |---|---|
-| Static and position-independent (`gcc -static-pie`), up to 1 MiB | Runs |
+| Static and position-independent (`gcc -static-pie`) | Runs. An image from memory may have 8 MiB with a full MMU and 2 MiB with MMU-Lite. `CREATE_IMAGE` takes 1 MiB |
 | Static at a fixed address (`gcc -static`) | Runs on ARM32 and RISC-V 64, where the check uses it. Not tried on ARM64. Refused on x86_64, where the kernel uses the addresses below 1 GiB |
 | Dynamically linked | Refused: it needs a loader and files |
 | Several threads | Runs, see [Threads](#threads) |
 | `fork`, `wait`, `waitpid` | Runs, see [Programs that start programs](#programs-that-start-programs) |
-| `execve`, `posix_spawn` | The call fails with `ENOSYS` |
+| `execve` | Runs what the launcher offered, see [Replacing a program](#replacing-a-program) |
+| `posix_spawn` | Runs. If the program cannot be started, the child ends with status 127, which POSIX allows, while on Linux the call itself fails |
+| `system`, `popen` | Need `/bin/sh`, so the launcher has to offer a shell under that path. None has been tried |
 | Reads or writes files | Only `/dev/null`, `/dev/zero`, the console and parts of `/proc` exist |
 | Uses signals | A handler can be set, but no signal is delivered |
 
@@ -84,7 +89,7 @@ The kernel uses some low addresses itself, for its image or for devices. `hal_mm
 
 | Call | What it does here |
 |---|---|
-| `clone` | Starts a thread that shares everything with the others, or a copy of the program that shares nothing. C libraries ask for these two. Any other request fails with `ENOSYS`. If no more threads fit it fails with `EAGAIN` |
+| `clone` | Starts a thread that shares everything with the others, or a copy of the program that shares nothing. C libraries ask for these two. `posix_spawn()` asks for a child that uses the memory of its parent for a moment, and gets a copy. Any other request fails with `ENOSYS`. If no more threads fit it fails with `EAGAIN` |
 | `clone3`, `rseq`, `set_robust_list` | Fail with `ENOSYS`. The C library then does without them |
 | `futex` | Wait, wake, both with a bit set, and requeue |
 | `exit` | Ends the calling thread, and wakes the one that joins it. If the first thread calls it, it ends like the others, and the program goes on until its last thread has ended |
@@ -114,7 +119,7 @@ Not done:
 - **All memory is copied at once**, also what neither program changes. The time and the memory that `fork()` takes grow with the program. Copy-on-write is to replace this. Until then it is the reference that copy-on-write has to match.
 - The copying does not stop for other threads, so a large program keeps its home CPU for that time.
 - The child has the same home CPU as its parent. Its thread may run on any CPU.
-- **It has no capability.** Linux programs cannot use any, and what a child gets later has to be given to it one by one. `fork()` fails with `ENOSYS` if the program has memory that belongs to a capability.
+- **It gets only the right to execute the images that were offered to its parent**, each with a capability of its own that it cannot pass on. What the launcher has taken back is left out. `fork()` fails with `ENOSYS` if the program has memory that belongs to a capability.
 - **All programs of a family share the limits of the first one**: its memory, 8 programs and its threads. At a limit `fork()` fails with `EAGAIN`, or `ENOMEM` if the machine has no memory, and nothing is left of the child.
 - `vfork()` is a `fork()`. The parent goes on at once.
 - When a program ends, its files close at once. Its memory is freed when its parent has asked how it ended.
@@ -124,6 +129,18 @@ Not done:
 - An MPU build has no `fork()`, because two programs cannot have different memory at one address there. Native programs have none at all: they start others explicitly.
 
 There are no groups of programs, no sessions and no signals yet.
+
+## Replacing a program
+
+`execve()` and the functions of the C library that use it start one of the offered images in the place of the caller.
+
+- A path is taken as seen from the working directory, and `.`, `..` and double slashes are resolved. A path that nobody offered gives `ENOENT`, one that the launcher has taken back `EACCES`.
+- The new program gets its arguments and its environment, up to 16 KiB together. More gives `E2BIG`.
+- It keeps the number of the program, its parent, its limits, its working directory and its signal mask. It keeps its files, except those with `O_CLOEXEC`, which close.
+- Any thread may call it. All others end first, wherever they run or wait. If two call it at once, one of them wins.
+- **If it fails, nothing has changed**, and the call returns an error. For this both programs are in memory for a moment, so both must fit into the limit of the family, or the call gives `ENOMEM`.
+- Scripts that begin with `#!` and dynamically linked programs give `ENOEXEC`.
+- An MPU build has no `execve()`.
 
 ## AVX
 
@@ -140,7 +157,7 @@ The C library of Ubuntu 26.04 for RISC-V needs a CPU with vectors (RVA23). The k
 
 ## What the program finds at its start
 
-- `argc`, `argv`, an empty environment and the auxiliary vector, as Linux writes them (`linux_start.c`).
+- `argc`, `argv`, the environment (empty if the launcher started the program) and the auxiliary vector, as Linux writes them (`linux_start.c`).
 - All general registers are zero except the stack pointer.
 - A stack of 8 MiB, which takes memory as it is used, and the end of the heap right after the image.
 
@@ -154,7 +171,7 @@ The C library makes its stack guard from 16 bytes that the kernel must supply. O
 
 ## Rules for kernel code
 
-- What Linux programs expect belongs in `core/personalities/compat/linux/`. The kernel calls it through `personality_ops_t`: `prepare_start` before the first thread runs, `normalize_syscall_return` for every result, `threads_ended` when its last thread is gone, and `process_ended` when the program is released.
+- What Linux programs expect belongs in `core/personalities/compat/linux/`. The kernel calls it through `personality_ops_t`: `prepare_start` before the first thread runs, `offer_executable` for an image that the launcher offers, `normalize_syscall_return` for every result, `threads_ended` when its last thread is gone, and `process_ended` when the program is released.
 - A call that does nothing must fail. A program builds on a success.
 - A call marked `BH_SYSCALL_F_FAST` cannot copy the memory of the program. `epoll_ctl` and `timerfd_gettime` had the mark and always failed. A host test now refuses it.
 - What a thread has for itself, such as its signal mask, is in `personality_data` of the thread.

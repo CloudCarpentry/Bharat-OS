@@ -4,6 +4,7 @@
 #include "linux_errno.h"
 #include "linux_compat.h"
 #include "linux_start.h"
+#include "linux_exec.h"
 #include "mm/mem_model.h"
 #include <stddef.h>
 
@@ -42,6 +43,7 @@ static const personality_ops_t linux_personality_ops = {
     .map_fault_to_signal = linux_map_fault_to_signal,
     .normalize_syscall_return = linux_normalize_syscall_return,
     .prepare_start = linux_prepare_start,
+    .offer_executable = linux_offer_executable,
     .threads_ended = linux_program_ended,
     .process_ended = linux_destroy_process_state,
 };

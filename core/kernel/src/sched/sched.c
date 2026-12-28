@@ -501,6 +501,7 @@ static bh_process_t *process_create_with(const char *name, struct mem_account *a
   slot->ended = false;
   slot->process.process_id = atomic64_fetch_and_add_ptr(&g_next_process_id, 1);
   slot->process.addr_space = mm_create_address_space();
+  slot->process.old_space = NULL;
   slot->process.main_thread = NULL;
   slot->process.launch_event_cap = 0U;
   slot->process.cpu_limit = 0U;

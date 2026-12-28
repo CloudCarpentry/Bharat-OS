@@ -18,6 +18,8 @@
 #include "../../kernel/include/mm/mem_account.h"
 #include "../../kernel/include/mm/memory_object.h"
 #include "../../kernel/include/mm/pmm.h"
+#include "../../kernel/include/process/executable_image.h"
+#include "../../kernel/include/process/user_image_loader.h"
 #include "../../kernel/include/syscall/usercopy.h"
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/system/memory.h>
@@ -1753,6 +1755,99 @@ void test_cap_wide_delegation_tree(void) {
                   "PASSED!\n");
 }
 
+static kstatus_t g_image_status;
+kstatus_t bh_user_image_check(bh_personality_kind_t personality, const address_space_t *aspace,
+                              const void *bytes, size_t size) {
+    (void)personality; (void)aspace;
+    assert(bytes != NULL && size != 0U);
+    return g_image_status;
+}
+
+static bool executable(uint32_t cpu, uint32_t cap, cap_rights_mask_t rights) {
+    capability_entry_t entry;
+    const uint32_t saved = g_current_cpu_id;
+    g_current_cpu_id = cpu;
+    const bool found = cap_table_lookup(&g_mock_cap_tables[cpu], cap, CAP_TYPE_EXECUTABLE, rights,
+                                        &entry) == 0;
+    g_current_cpu_id = saved;
+    return found;
+}
+
+// A launcher lends an image, and the program that got it is copied, which gives nothing on
+static void test_executable_images(void) {
+    printf("Running executable images...\n");
+    setup_host_test_environment();
+    const uint32_t allocations = g_allocations;
+    mem_account_t *account = mem_account_create(sizeof(executable_image_t) + 4096U);
+    executable_image_t *image = NULL;
+    g_image_status = K_ERR_UNSUPPORTED;
+    assert(executable_image_create(account, BH_PERSONALITY_LINUX, NULL, "x", 1U, 0U, "a", &image) ==
+           K_ERR_INVALID_ARG);
+    g_image_status = K_OK;
+    account->limit = 1U;
+    assert(executable_image_create(account, BH_PERSONALITY_LINUX, NULL, "x", 1U, 0U, "a", &image) ==
+           K_ERR_QUOTA_EXCEEDED);
+    account->limit += sizeof(executable_image_t) + 4096U;
+    g_no_memory = true;
+    assert(executable_image_create(account, BH_PERSONALITY_LINUX, NULL, "x", 1U, 0U, "a", &image) ==
+           K_ERR_NO_MEMORY);
+    g_no_memory = false;
+    assert(!image && account->used == 0U && account->refs == 1U);
+
+    g_object_frees = 0;
+    uint64_t memory = 0U;
+    assert(bh_memory_object_alloc(account, PAGE_SIZE, &memory) == K_OK);
+    assert(executable_image_create(account, BH_PERSONALITY_LINUX, NULL, "x", 1U, memory, "a",
+                                   &image) == K_OK);
+    assert(image->references == 1U && account->used == PAGE_SIZE + sizeof(*image));
+
+    uint32_t root = 0, lent = 0, copied = 0, again = 0;
+    g_current_cpu_id = 1;
+    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_EXECUTABLE, (uintptr_t)image,
+                           CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE | CAP_RIGHT_MEMORY_MAP, &root) != 0);
+    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_EXECUTABLE, (uintptr_t)image,
+                           CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE, &root) == 0);
+    executable_image_release((uintptr_t)image);
+    assert(image->references == 1U);
+    bh_cap_locator_t offer;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[1], root, CAP_RIGHT_EXECUTE, &offer) == K_OK);
+    assert(fetch(2, &offer, CAP_RIGHT_EXECUTE, &lent) == K_OK && image->references == 2U);
+    assert(executable(2, lent, CAP_RIGHT_EXECUTE) &&
+           !executable(2, lent, CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE));
+
+    // The copy gets a sibling, which its original could not have made itself
+    g_current_cpu_id = 2;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[2], lent, CAP_RIGHT_EXECUTE, &offer) != K_OK);
+    capability_table_t *copy = cap_table_create();
+    assert(copy != NULL);
+    assert(cap_table_inherit(&g_mock_cap_tables[2], lent, copy,
+                             CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE, &copied) == K_ERR_CAP_STALE);
+    assert(cap_table_inherit(&g_mock_cap_tables[2], lent, copy, CAP_RIGHT_EXECUTE, &copied) == K_OK);
+    assert(cap_table_inherit(copy, copied, copy, CAP_RIGHT_EXECUTE, &again) == K_OK);
+    assert(image->references == 4U);
+    capability_entry_t entry;
+    // The one that was copied may end first
+    assert(revoke_on(2, lent) == 0 && image->references == 3U);
+    g_current_cpu_id = 2;
+    assert(cap_table_lookup(copy, copied, CAP_TYPE_EXECUTABLE, CAP_RIGHT_EXECUTE, &entry) == 0);
+    assert(cap_table_inherit(&g_mock_cap_tables[2], lent, copy, CAP_RIGHT_EXECUTE, &again) ==
+           K_ERR_CAP_STALE);
+    // A capability of its own is not for others
+    g_current_cpu_id = 1;
+    assert(cap_table_inherit(&g_mock_cap_tables[1], root, &g_mock_cap_tables[1], CAP_RIGHT_EXECUTE,
+                             &again) == K_ERR_CAP_DENIED);
+
+    // The launcher takes it back from all of them
+    assert(revoke_on(1, root) == 0);
+    g_current_cpu_id = 2;
+    assert(cap_table_lookup(copy, copied, CAP_TYPE_EXECUTABLE, CAP_RIGHT_EXECUTE, &entry) != 0);
+    assert(g_object_frees == 1U && account->used == 0U && account->refs == 1U);
+    assert(cap_table_destroy(copy) == K_OK);
+    mem_account_put(account);
+    assert(g_allocations == allocations);
+    g_current_cpu_id = 0;
+}
+
 int main(void) {
     printf("=========================================\n");
     printf("Running Comprehensive Capability Security Host Tests\n");
@@ -1799,6 +1894,7 @@ int main(void) {
     test_shared_memory_capabilities();
     test_waits_in_shared_memory();
     test_memory_is_charged_to_its_creator();
+    test_executable_images();
     test_cap_deep_delegation_chain();
     test_cap_wide_delegation_tree();
 

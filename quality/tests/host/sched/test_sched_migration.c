@@ -921,7 +921,7 @@ static void test_started_processes_are_limited(void) {
 
   /* A child has a part of each table, and what it starts no more than itself */
   assert(process_create_for("child", account, &child) == K_OK);
-  assert(child->account->object_limit[MEM_ACCOUNT_PROCESSES] == 8U);
+  assert(child->account->object_limit[MEM_ACCOUNT_PROCESSES] == SCHED_MAX_PROCESSES / 4U);
   assert(child->account->object_limit[MEM_ACCOUNT_ENDPOINTS] ==
          BHARAT_IPC_ENDPOINTS_PER_CORE / 4U);
   assert(account->objects[MEM_ACCOUNT_PROCESSES] == 1U);
