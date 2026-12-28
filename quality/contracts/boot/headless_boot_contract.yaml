@@ -121,28 +121,28 @@ targets:
     description: "ARM64 Desktop Linux personality boot, which runs an unmodified Linux program on every CPU"
     alias_of: arm64_desktop_smp_headless
     also_required:
-      - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_2 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_3 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_4 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_5 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_6 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_7 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes"
+      - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_2 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_3 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_4 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_5 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_6 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_7 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes, fork"
       - "USER_INIT: LINUX_PROGRAM_OK"
 
   arm32_edge_headless_linux:
     description: "ARM32 Linux personality boot, which runs an unmodified Linux program on every CPU"
     alias_of: arm32_mmu_lite_smp_headless
     also_required:
-      - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_2 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_3 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_4 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_5 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_6 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_7 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes"
+      - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_2 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_3 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_4 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_5 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_6 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_7 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes, fork"
       - "USER_INIT: LINUX_PROGRAM_OK"
 
   riscv64_mobile_headless_android:
@@ -175,14 +175,14 @@ targets:
     description: "RISC-V 64 Desktop Linux personality boot, which runs an unmodified Linux program on every CPU"
     alias_of: riscv64_desktop_smp_headless
     also_required:
-      - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_2 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_3 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_4 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_5 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_6 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_7 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes"
+      - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_2 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_3 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_4 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_5 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_6 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_7 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes, fork"
       - "USER_INIT: LINUX_PROGRAM_OK"
 
   x86_64_desktop_headless_android:
@@ -193,14 +193,14 @@ targets:
     description: "x86_64 Desktop Linux personality boot, which runs an unmodified Linux program on every CPU"
     alias_of: x86_64_desktop_smp_headless
     also_required:
-      - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_2 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_3 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_4 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_5 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_6 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes"
-      - "LINUX_PROGRAM: linux_hello_7 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes"
+      - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_2 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_3 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_4 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_5 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_6 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes, fork"
+      - "LINUX_PROGRAM: linux_hello_7 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes, fork"
       - "USER_INIT: LINUX_PROGRAM_OK"
 
   x86_64_showcase_gui:

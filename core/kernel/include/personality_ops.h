@@ -42,6 +42,10 @@ typedef struct personality_ops {
      * Refuses an image that the personality cannot run. */
     kstatus_t (*prepare_start)(const personality_start_t *start, uintptr_t *out_sp);
 
+    /* The last thread of a program is gone. Closes what others may wait for. The program can
+     * still be asked how it ended. Interrupts are off. */
+    void (*threads_ended)(struct bh_process *process);
+
     /* Frees what the personality keeps for a program. All its threads have ended. May be
      * called again for the same program. */
     void (*process_ended)(struct bh_process *process);

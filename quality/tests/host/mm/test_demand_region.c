@@ -53,53 +53,53 @@ phys_addr_t mm_alloc_page_policy_at(const numa_affinity_t *policy, uintptr_t add
     return 0;
 }
 
-/* ---- The page tables of the only address space, and the TLB ---- */
+/* ---- The page tables of the address space, and the TLB ---- */
 
 typedef struct { uintptr_t physical; uint32_t prot; } entry_t;
 static entry_t g_table[PAGES + 4U];
+static entry_t g_copy_table[PAGES + 4U]; /* of the space that gets a copy */
+static const prot_domain_t *g_copy_domain;
 static bool g_map_fails;
 static bool g_flush_fails;
 static uint32_t g_flushes;
 static bool g_stale; /* a CPU may still use an entry that has been taken away */
 
-static entry_t *entry_at(uintptr_t vaddr) {
+static entry_t *entry_of(const prot_domain_t *domain, uintptr_t vaddr) {
     assert(vaddr >= BASE && vaddr < AT(PAGES + 4U) && vaddr % PAGE_SIZE == 0U);
-    return &g_table[(vaddr - BASE) / PAGE_SIZE];
+    return &(domain && domain == g_copy_domain ? g_copy_table : g_table)[(vaddr - BASE) / PAGE_SIZE];
 }
+static entry_t *entry_at(uintptr_t vaddr) { return entry_of(NULL, vaddr); }
 
 int prot_domain_map_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t paddr, size_t size,
                            uint32_t flags) {
-    (void)domain;
     assert(size == PAGE_SIZE && g_in_use[index_of(paddr)]);
-    for (uint32_t i = 0; i < PAGE_SIZE; ++i) assert(((uint8_t *)paddr)[i] == 0U);
+    for (uint32_t i = 0; domain != g_copy_domain && i < PAGE_SIZE; ++i)
+        assert(((uint8_t *)paddr)[i] == 0U);
     if (g_map_fails) return K_ERR_QUOTA_EXCEEDED;
-    assert((entry_at(vaddr)->prot & VM_PROT_USER) == 0U);
-    if (entry_at(vaddr)->physical != 0U) g_stale = true;
-    *entry_at(vaddr) = (entry_t){.physical = paddr, .prot = flags};
+    assert((entry_of(domain, vaddr)->prot & VM_PROT_USER) == 0U);
+    if (domain != g_copy_domain && entry_of(domain, vaddr)->physical != 0U) g_stale = true;
+    *entry_of(domain, vaddr) = (entry_t){.physical = paddr, .prot = flags};
     return K_OK;
 }
 int prot_domain_unmap_region(prot_domain_t *domain, uintptr_t vaddr, size_t size) {
-    (void)domain;
     assert(size == PAGE_SIZE);
-    if (entry_at(vaddr)->physical == 0U) return K_ERR_VM_UNMAPPED;
-    *entry_at(vaddr) = (entry_t){0};
+    if (entry_of(domain, vaddr)->physical == 0U) return K_ERR_VM_UNMAPPED;
+    *entry_of(domain, vaddr) = (entry_t){0};
     g_stale = true;
     return K_OK;
 }
 int prot_domain_protect_region(prot_domain_t *domain, uintptr_t vaddr, size_t size,
                                uint32_t flags) {
-    (void)domain;
-    assert(size == PAGE_SIZE && entry_at(vaddr)->physical != 0U);
-    entry_at(vaddr)->prot = flags;
+    assert(size == PAGE_SIZE && entry_of(domain, vaddr)->physical != 0U);
+    entry_of(domain, vaddr)->prot = flags;
     g_stale = true;
     return K_OK;
 }
 int prot_domain_query_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t *paddr,
                              uint32_t *flags) {
-    (void)domain;
-    if (entry_at(vaddr)->physical == 0U) return K_ERR_VM_UNMAPPED;
-    *paddr = entry_at(vaddr)->physical;
-    *flags = entry_at(vaddr)->prot;
+    if (entry_of(domain, vaddr)->physical == 0U) return K_ERR_VM_UNMAPPED;
+    *paddr = entry_of(domain, vaddr)->physical;
+    *flags = entry_of(domain, vaddr)->prot;
     return K_OK;
 }
 int tlb_invalidate_all(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
@@ -124,6 +124,11 @@ phys_addr_t page_to_phys(page_t *page) {
     return (phys_addr_t)(uintptr_t)g_memory[page - g_pages];
 }
 void *physmap_phys_to_virt(phys_addr_t physical) { return (void *)(uintptr_t)physical; }
+
+static size_t g_code_bytes;
+static uint32_t g_code_published;
+void hal_cpu_write_back_code(const void *start, size_t size) { (void)start; g_code_bytes += size; }
+void hal_cpu_publish_code(void) { ++g_code_published; }
 
 /* ---- Everything else ---- */
 
@@ -466,12 +471,112 @@ static void test_all_pages_come_at_once(void) {
 }
 #endif
 
+static address_space_t *new_copy(void) {
+    address_space_t *copy = NULL;
+    assert(aspace_create(&copy, 0U) == K_OK);
+    copy->user_base = g_space->user_base;
+    copy->user_limit = g_space->user_limit;
+    assert(aspace_set_account(copy, g_account) == K_OK);
+    memset(g_copy_table, 0, sizeof(g_copy_table));
+    g_copy_domain = copy->prot_domain;
+    g_copy_table[5] = (entry_t){.physical = 0xABCD000U, .prot = VM_PROT_READ}; /* the kernel's */
+    return copy;
+}
+
+static void drop_copy(address_space_t *copy) {
+    memset(g_copy_table, 0, sizeof(g_copy_table));
+    g_copy_domain = NULL;
+    assert(aspace_destroy(copy) == K_OK);
+}
+
+/* For fork() */
+static void test_copy(void) {
+    begin();
+    vm_region_t *region = reserve(0U, 3U);
+    assert(mm_user_range_validate_current(AT(0), 2U * PAGE_SIZE, BH_USER_ACCESS_WRITE) == K_OK);
+    memset((void *)entry_at(AT(0))->physical, 0xA1, PAGE_SIZE);
+    memset((void *)entry_at(AT(1))->physical, 0xA2, PAGE_SIZE);
+
+    /* Code, as the loader of programs makes it: the region does not list its pages */
+    vm_region_t *code = NULL;
+    assert(aspace_region_reserve(g_space, AT(5), PAGE_SIZE, VM_PROT_USER | VM_PROT_READ | VM_PROT_EXEC,
+                                 VM_MAP_FIXED, VM_INHERIT_NONE, &code) == K_OK);
+    code->region_flags |= VM_REGION_FLAG_OWNS_PAGES;
+    const phys_addr_t loaded = mm_alloc_page_policy_at(NULL, 0U);
+    memset((void *)(uintptr_t)loaded, 0xC3, PAGE_SIZE);
+    *entry_at(AT(5)) = (entry_t){.physical = (uintptr_t)loaded, .prot = code->prot};
+
+    const uint32_t before = used_pages();
+    const size_t paid = g_account->used;
+    const uint32_t flushes = g_flushes;
+    address_space_t *copy = new_copy();
+    assert(demand_copy_memory(copy, g_space) == K_OK);
+    assert(used_pages() == 2U * before && g_account->used > paid + before * PAGE_SIZE);
+    assert(copy->region_count == 2U);
+    assert(g_flushes == flushes); /* no CPU can remember anything of a new space */
+    for (uint32_t page = 0; page < 6U; ++page) {
+        const entry_t *from = entry_at(AT(page)), *to = &g_copy_table[page];
+        assert((from->physical == 0U) == (to->physical == 0U) && from->prot == to->prot);
+        if (from->physical == 0U) continue;
+        assert(from->physical != to->physical &&
+               memcmp((void *)from->physical, (void *)to->physical, PAGE_SIZE) == 0);
+    }
+    assert(g_code_bytes == PAGE_SIZE && g_code_published == 1U);
+
+    /* Each changes on its own, and what is freed there stays here */
+    memset((void *)g_copy_table[0].physical, 0xB1, PAGE_SIZE);
+    assert(*(uint8_t *)entry_at(AT(0))->physical == 0xA1U);
+    drop_copy(copy);
+    assert(used_pages() == before && g_account->used == paid);
+
+    /* No memory at any place in the middle: nothing is left of the copy */
+    bool copied = false;
+    for (size_t more = 0U; !copied; more += 64U) {
+        copy = new_copy();
+        g_account->limit = g_account->used + more;
+        copied = demand_copy_memory(copy, g_space) == K_OK;
+        g_account->limit = 1U << 20;
+        drop_copy(copy);
+        assert(used_pages() == before && g_account->used == paid);
+    }
+    copy = new_copy();
+    g_map_fails = true;
+    assert(demand_copy_memory(copy, g_space) == K_ERR_QUOTA_EXCEEDED);
+    g_map_fails = false;
+    drop_copy(copy);
+
+    /* What belongs to a capability is not copied, and an MPU cannot show two programs different
+     * memory at one address */
+    vm_object_t object = {0};
+    region->object = &object;
+    copy = new_copy();
+    assert(demand_copy_memory(copy, g_space) == K_ERR_UNSUPPORTED);
+    region->object = NULL;
+    drop_copy(copy);
+    copy = new_copy();
+    entry_at(AT(5))->prot = VM_PROT_READ; /* the program has no access to a page of its image */
+    assert(demand_copy_memory(copy, g_space) == K_ERR_UNSUPPORTED);
+    entry_at(AT(5))->prot = code->prot;
+    drop_copy(copy);
+    copy = new_copy();
+    copy->prot_domain->mode = PROT_MODE_MPU_ONLY;
+    assert(demand_copy_memory(copy, g_space) == K_ERR_UNSUPPORTED && copy->region_count == 0U);
+    drop_copy(copy);
+
+    assert(used_pages() == before && g_account->used == paid);
+    code->region_flags &= ~VM_REGION_FLAG_OWNS_PAGES;
+    *entry_at(AT(5)) = (entry_t){0};
+    mm_free_page(loaded);
+    end();
+}
+
 int main(void) {
     test_reserve_is_checked();
     test_free_range();
     test_kernel_ranges();
     test_close_frees_after_the_flush();
     test_linux_style_parts();
+    test_copy();
 #ifdef BHARAT_ENABLE_DEMAND_PAGING
     test_pages_come_with_the_touch();
     test_no_memory();

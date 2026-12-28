@@ -649,6 +649,9 @@ struct bh_process {
     int32_t end_status;
     uint32_t end_recorded;   /* 1: a CPU writes the two above, 2: they are written */
     uint64_t exit_endpoint;  /* that is notified when the last thread is gone, or 0 */
+    struct wait_source *exit_source; /* the same for who waits in the kernel, or NULL. Both
+                                      * programs have the same home CPU, which changes it. */
+    bool unattended;         /* nobody asks how it ended, so the kernel destroys it then */
 
     // Ownership and lookup metadata
     uint32_t home_core_id;
@@ -688,6 +691,9 @@ bh_process_t* process_create(const char* name);
 /* For a program that another one starts. It gets the limits of the account `starter`, but at
  * most a part of what there is, and counts as a process of that account. */
 kstatus_t process_create_for(const char* name, struct mem_account* starter, bh_process_t** out);
+/* For a copy of a program. It uses the account of that one, so all copies together have the
+ * limits of one program. */
+kstatus_t process_create_copy(const bh_process_t* original, bh_process_t** out);
 /* Ends a process without threads, for good once this returns K_OK. If another CPU has not
  * confirmed yet that it stopped using something of it, the process keeps its slot and
  * memory, and sched_finish_ended_processes() tries again. */
@@ -695,6 +701,8 @@ kstatus_t process_destroy(bh_process_t* process);
 void sched_finish_ended_processes(void);
 /* True if this CPU owns the process at that address and it still has that id. */
 bool process_is_here(const bh_process_t *process, uint64_t process_id);
+/* The next process at home on this CPU that was not destroyed, or NULL. Start with *cursor = 0. */
+bh_process_t *process_next(uint32_t *cursor);
 /* The next thread of a process at home on this CPU, or NULL. Start with *cursor = 0. The
  * threads of a program have one home, but each may run on another CPU. */
 bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor);

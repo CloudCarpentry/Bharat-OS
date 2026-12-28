@@ -85,6 +85,7 @@ Use this minimum structure for all new ADRs:
 | ADR-048 | User-Space Driver for the Virtio GPU | [`ADR-048-user-space-virtio-gpu-driver.md`](ADR-048-user-space-virtio-gpu-driver.md) |
 | ADR-049 | Device Interrupts Wake Programs | [`ADR-049-device-interrupts-wake-programs.md`](ADR-049-device-interrupts-wake-programs.md) |
 | ADR-050 | Waiting for Kernel Objects | [`ADR-050-waiting-for-kernel-objects.md`](ADR-050-waiting-for-kernel-objects.md) |
+| ADR-051 | Copies of Programs | [`ADR-051-copies-of-programs.md`](ADR-051-copies-of-programs.md) |
 
 ### Functional ADR Extensions
 

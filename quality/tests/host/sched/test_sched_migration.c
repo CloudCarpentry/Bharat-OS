@@ -963,6 +963,59 @@ static bh_thread_t *thread_of(bh_process_t *program) {
   return t;
 }
 
+static uint32_t g_ended_calls;
+static void on_threads_ended(bh_process_t *process) {
+  assert(process->threads == 0U);
+  ++g_ended_calls;
+}
+
+/* A copy of a program has a part in the limits of the original, and may have nobody who asks
+ * how it ended */
+static void test_copies_of_a_program(void) {
+  static const personality_ops_t ops = {.threads_ended = on_threads_ended};
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  bh_process_t *root = process_create("root");
+  bh_process_t *program = NULL, *copy = NULL, *second = NULL;
+  assert(process_create_for("child", root->account, &program) == K_OK);
+  mem_account_t *account = program->account;
+  account->object_limit[MEM_ACCOUNT_PROCESSES] = 2U;
+  program->personality_ops = &ops;
+  program->brk_start = 0x5000U;
+  program->priority_limit = 7U;
+  assert(process_create_copy(program, &copy) == K_OK);
+  assert(copy->account == account && copy->process_id != program->process_id);
+  assert(copy->personality_ops == &ops && copy->brk_start == 0x5000U && copy->priority_limit == 7U);
+  assert(process_create_copy(program, &second) == K_OK);
+  bh_process_t *third = NULL;
+  assert(process_create_copy(program, &third) == K_ERR_QUOTA_EXCEEDED && !third);
+  assert(account->objects[MEM_ACCOUNT_PROCESSES] == 2U);
+
+  uint32_t cursor = 0U, seen = 0U;
+  const bh_process_t *next;
+  while ((next = process_next(&cursor)) != NULL)
+    seen += next == root || next == program || next == copy || next == second;
+  assert(seen == 4U);
+
+  /* Its end tells the personality, then whoever waits. It stays until it is asked for. */
+  wait_source_t ended = {0};
+  copy->exit_source = &ended;
+  g_ended_calls = 0U;
+  bh_thread_t *thread = thread_create(copy, entry);
+  assert(thread && thread_destroy(thread) == K_OK && g_ended_calls == 1U);
+  sched_finish_ended_processes();
+  assert(account->objects[MEM_ACCOUNT_PROCESSES] == 2U);
+  assert(process_destroy(copy) == K_OK && account->objects[MEM_ACCOUNT_PROCESSES] == 1U);
+
+  second->unattended = true;
+  thread = thread_create(second, entry);
+  sched_finish_ended_processes();
+  assert(thread && account->objects[MEM_ACCOUNT_PROCESSES] == 1U);
+  assert(thread_destroy(thread) == K_OK);
+  sched_finish_ended_processes();
+  assert(account->objects[MEM_ACCOUNT_PROCESSES] == 0U);
+}
+
 static uint32_t threads_of(const bh_process_t *program) {
   uint32_t count = 0U, cursor = 0U;
   g_cpu = program->owner_core_id;
@@ -2205,6 +2258,7 @@ int main(void) {
   test_home_stops_during_move();
   test_process_cleanup_is_retried();
   test_started_processes_are_limited();
+  test_copies_of_a_program();
   test_all_threads_end_with_the_program();
   test_program_outlives_its_first_thread();
   test_ended_threads_go_without_a_tick();

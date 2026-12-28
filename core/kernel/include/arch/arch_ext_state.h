@@ -44,6 +44,10 @@ void arch_ext_state_restore(struct bh_thread *t);
 void arch_ext_state_context_switch_out(void *prev_ctx);
 void arch_ext_state_context_switch_in(void *next_ctx);
 
+/* Gives a thread that has not run the registers that the calling program has now. False if this
+ * CPU cannot do it. */
+bool arch_ext_state_copy_current(struct bh_thread *to);
+
 /* called from trap path when FP/SIMD use traps */
 bool arch_ext_state_handle_fault(struct bh_thread *t);
 

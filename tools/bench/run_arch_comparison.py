@@ -121,7 +121,7 @@ def run_bharat_linux_personality(arch: str, target_name: str, timeout: int, log_
                     done = True
                     if "USER_INIT: LINUX_PROGRAM_OK" in line:
                         break
-            if "PANIC" in line or time.monotonic() > deadline:
+            if "PANIC" in line or "VM_CLIENT_FAILED" in line or time.monotonic() > deadline:
                 break
     finally:
         p.kill()
@@ -191,6 +191,12 @@ def format_markdown(report: dict) -> str:
         "mmap_beside_3_polling_threads",
         "futex_round_trip",
         "compute_and_call.threads_4",
+        "fork_exit_wait.own_0",
+        "fork_exit_wait.own_1mib",
+        "fork_exit_wait.own_1mib_written",
+        "fork_exit_wait.own_16mib",
+        "fork_exit_wait.own_16mib_written",
+        "pipe_round_trip.programs",
     ]
     headers = ["Operation (µs)"]
     for arch in ARCHS:

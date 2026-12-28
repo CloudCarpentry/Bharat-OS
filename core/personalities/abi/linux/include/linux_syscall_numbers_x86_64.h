@@ -26,6 +26,7 @@
 #define LINUX_X86_64_SYS_DUP2          33
 #define LINUX_X86_64_SYS_NANOSLEEP     35
 #define LINUX_X86_64_SYS_GETPID        39
+#define LINUX_X86_64_SYS_GETPPID       110
 #define LINUX_X86_64_SYS_SOCKETPAIR    53
 #define LINUX_X86_64_SYS_CLONE         56
 #define LINUX_X86_64_SYS_FORK          57

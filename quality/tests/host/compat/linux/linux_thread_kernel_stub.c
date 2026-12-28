@@ -1,5 +1,23 @@
-/* What linux_thread.c needs from the kernel, for tests that start no thread */
+/* What linux_thread.c and linux_family.c need from the kernel, for tests that start no thread */
+#include "process/process_copy.h"
 #include "process/user_thread.h"
+
+kstatus_t process_copy_current(const trap_frame_t *frame, uintptr_t sp, const uintptr_t *tp,
+                               bh_process_t **out) {
+    (void)frame; (void)sp; (void)tp; (void)out;
+    return K_ERR_UNSUPPORTED;
+}
+void process_copy_discard(bh_process_t *copy) { (void)copy; }
+kstatus_t process_copy_write(const bh_process_t *copy, uintptr_t address, const void *bytes,
+                             size_t size) {
+    (void)copy; (void)address; (void)bytes; (void)size;
+    return K_ERR_FAULT;
+}
+bh_process_t *process_next(uint32_t *cursor) { (void)cursor; return NULL; }
+kstatus_t process_destroy(bh_process_t *p) { (void)p; return K_OK; }
+kstatus_t process_end_threads(bh_process_t *p) { (void)p; return K_OK; }
+void process_record_end(bh_process_t *p, process_end_reason_t r, int32_t s) { (void)p; (void)r; (void)s; }
+process_end_reason_t process_ended_by(const bh_process_t *p, int32_t *s) { (void)p; (void)s; return PROCESS_RUNS; }
 
 kstatus_t arch_user_entry_copy(arch_user_entry_t *out, address_space_t *space,
                                const trap_frame_t *frame, uintptr_t sp) {

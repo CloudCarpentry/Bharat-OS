@@ -119,7 +119,8 @@ void sched_finish_ended_processes(void) {
       (void)process_finish(&slots[i]);
     } else if (slots[i].in_use != 0U &&
                __atomic_load_n(&slots[i].process.ending, __ATOMIC_ACQUIRE)) {
-      (void)process_end_threads(&slots[i].process);
+      if (slots[i].process.threads != 0U) (void)process_end_threads(&slots[i].process);
+      else if (slots[i].process.unattended) (void)process_destroy(&slots[i].process);
     }
   }
 }
@@ -138,6 +139,15 @@ process_end_reason_t process_ended_by(const bh_process_t *process, int32_t *stat
     return PROCESS_RUNS;
   *status = process->end_status;
   return (process_end_reason_t)process->end_reason;
+}
+
+bh_process_t *process_next(uint32_t *cursor) {
+  process_slot_t *slots = (process_slot_t *)sched_local_rq()->processes;
+  while (*cursor < SCHED_MAX_PROCESSES) {
+    process_slot_t *slot = &slots[(*cursor)++];
+    if (slot->in_use != 0U && !slot->ended) return &slot->process;
+  }
+  return NULL;
 }
 
 bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor) {
@@ -246,7 +256,7 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   }
 
   // Final slot reclamation
-  const bh_process_t *process = thread->process;
+  bh_process_t *process = thread->process;
   const uint64_t thread_id = thread->thread_id;
   spin_lock(&rq->lock);
   slot->in_use = 0U;
@@ -262,7 +272,12 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   if (process) {
     /* Whoever waits for its end may now use its stack */
     (void)thread_wake(process, THREAD_WAIT_END, thread_id, UINT32_MAX, UINT32_MAX);
-    if (process->threads == 0U && process->exit_endpoint != 0U) ipc_endpoint_notify(process->exit_endpoint);
+    if (process->threads == 0U) {
+      const personality_ops_t *personality = process->personality_ops;
+      if (personality && personality->threads_ended) personality->threads_ended(process);
+      if (process->exit_endpoint != 0U) ipc_endpoint_notify(process->exit_endpoint);
+      if (process->exit_source) (void)wait_source_notify(process->exit_source);
+    }
   }
 
   hal_irq_restore(irq_state);

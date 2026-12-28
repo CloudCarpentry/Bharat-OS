@@ -2,7 +2,7 @@
 title: Running Linux Programs
 status: Partial
 owner: Architecture Team
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 tags:
   - docs
   - architecture
@@ -11,6 +11,7 @@ see_also:
   - ../linux-syscall-compat-matrix.md
   - ../linux-personality-contract.md
   - ../../kernel/tasks-threads/program-threads.md
+  - ../../../adr/ADR-051-copies-of-programs.md
 ---
 # Running Linux Programs
 
@@ -20,7 +21,7 @@ This has run in QEMU only. No real hardware has been used, and no speed has been
 
 ## What was tested
 
-`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`), and lets them wait for pipes, events and timers with `read()`, `poll()` and `epoll_wait()` (`files.c`).
+`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`), and lets them wait for pipes, events and timers with `read()`, `poll()` and `epoll_wait()` (`files.c`). It starts other programs with `fork()` and waits for them (`programs.c`).
 
 `init` runs two of them at once on each CPU in turn, in the targets `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux`, `arm32_edge_headless_linux` and `riscv64_desktop_headless_linux`. The boot contract of each requires the output of all eight. The x86_64 program linked with musl has passed too, outside CI.
 
@@ -32,7 +33,7 @@ The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CR
 
 - The mark belongs to the program for good. All its system calls are then Linux system calls, so it cannot use a native one, and its capabilities are out of its reach.
 - The kernel must be built with `BHARAT_ENABLE_COMPAT_LINUX`. Without it the request fails, and nothing runs the image as a native program instead.
-- The launcher does not learn the exit status yet.
+- The launcher learns the exit status of this program, not of those that it starts with `fork()`.
 
 ## Which programs
 
@@ -42,7 +43,8 @@ The launcher adds `BH_BOOTSTRAP_LINUX_PROGRAM` to the opcode `BH_BOOTSTRAP_OP_CR
 | Static at a fixed address (`gcc -static`) | Runs on ARM32 and RISC-V 64, where the check uses it. Not tried on ARM64. Refused on x86_64, where the kernel uses the addresses below 1 GiB |
 | Dynamically linked | Refused: it needs a loader and files |
 | Several threads | Runs, see [Threads](#threads) |
-| `fork`, `execve` | The call fails with `ENOSYS` |
+| `fork`, `wait`, `waitpid` | Runs, see [Programs that start programs](#programs-that-start-programs) |
+| `execve`, `posix_spawn` | The call fails with `ENOSYS` |
 | Reads or writes files | Only `/dev/null`, `/dev/zero`, the console and parts of `/proc` exist |
 | Uses signals | A handler can be set, but no signal is delivered |
 
@@ -82,7 +84,7 @@ The kernel uses some low addresses itself, for its image or for devices. `hal_mm
 
 | Call | What it does here |
 |---|---|
-| `clone` | Starts a thread that shares everything with the others, which is what C libraries ask for. Any other request fails with `ENOSYS`. If no more threads fit it fails with `EAGAIN` |
+| `clone` | Starts a thread that shares everything with the others, or a copy of the program that shares nothing. C libraries ask for these two. Any other request fails with `ENOSYS`. If no more threads fit it fails with `EAGAIN` |
 | `clone3`, `rseq`, `set_robust_list` | Fail with `ENOSYS`. The C library then does without them |
 | `futex` | Wait, wake, both with a bit set, and requeue |
 | `exit` | Ends the calling thread, and wakes the one that joins it. If the first thread calls it, it ends like the others, and the program goes on until its last thread has ended |
@@ -103,6 +105,25 @@ Not done:
 - Locks that survive the end of their owner, locks that lend a priority, and locks in memory that two programs share.
 - Most system calls of one program take turns on its home CPU. A thread that goes there stays until the scheduler moves it again, so threads that often make such calls also compute one after the other. `linux_runs_on_any_cpu()` lists the calls that run where the thread is: `futex`, `sched_yield`, `nanosleep`, `clock_nanosleep`, `clock_gettime`, `getpid`, `gettid` and `rt_sigprocmask`. Calls that do not exist here, such as `set_robust_list`, are refused there too. Files, pipes and the address space need the home CPU. This has not been compared with Linux.
 - Rounding modes and other settings of the floating-point unit are those of a new program, not those of the parent thread.
+
+## Programs that start programs
+
+`fork()`, `wait()`, `waitpid()` and `getppid()` work with the GNU C library, also in a program with several threads.
+
+- The child is a copy with the same addresses, one thread, and the registers of the caller, those for floating point and vectors included. It has the same open files, so a pipe connects the two programs.
+- **All memory is copied at once**, also what neither program changes. The time and the memory that `fork()` takes grow with the program. Copy-on-write is to replace this. Until then it is the reference that copy-on-write has to match.
+- The copying does not stop for other threads, so a large program keeps its home CPU for that time.
+- The child has the same home CPU as its parent. Its thread may run on any CPU.
+- **It has no capability.** Linux programs cannot use any, and what a child gets later has to be given to it one by one. `fork()` fails with `ENOSYS` if the program has memory that belongs to a capability.
+- **All programs of a family share the limits of the first one**: its memory, 8 programs and its threads. At a limit `fork()` fails with `EAGAIN`, or `ENOMEM` if the machine has no memory, and nothing is left of the child.
+- `vfork()` is a `fork()`. The parent goes on at once.
+- When a program ends, its files close at once. Its memory is freed when its parent has asked how it ended.
+- `wait4` and `waitpid` know `WNOHANG`. `WUNTRACED` is accepted, though nothing stops a program yet. They fail with `ENOSYS` if the program asks what the child used, and with `EINVAL` for other options. Every fault counts as `SIGSEGV`, whatever its kind.
+- A program whose parent has ended goes on, and `getppid()` returns 0. The kernel cleans up when it ends, within about a second.
+- The launcher knows only the first program. When it releases that one, all others are ended.
+- An MPU build has no `fork()`, because two programs cannot have different memory at one address there. Native programs have none at all: they start others explicitly.
+
+There are no groups of programs, no sessions and no signals yet.
 
 ## AVX
 
@@ -133,10 +154,11 @@ The C library makes its stack guard from 16 bytes that the kernel must supply. O
 
 ## Rules for kernel code
 
-- What Linux programs expect belongs in `core/personalities/compat/linux/`. The kernel calls it through `personality_ops_t`: `prepare_start` before the first thread runs, `normalize_syscall_return` for every result, and `process_ended` when the program is released.
+- What Linux programs expect belongs in `core/personalities/compat/linux/`. The kernel calls it through `personality_ops_t`: `prepare_start` before the first thread runs, `normalize_syscall_return` for every result, `threads_ended` when its last thread is gone, and `process_ended` when the program is released.
 - A call that does nothing must fail. A program builds on a success.
 - A call marked `BH_SYSCALL_F_FAST` cannot copy the memory of the program. `epoll_ctl` and `timerfd_gettime` had the mark and always failed. A host test now refuses it.
 - What a thread has for itself, such as its signal mask, is in `personality_data` of the thread.
 - Wait with a `wait_source_t` in the object (`linux_wait.h`, ADR-050), never by yielding in a loop. After the wait, look again, and check the age of the object, because another thread may have closed the file.
 - List a call in `linux_runs_on_any_cpu()` only if it uses nothing but the calling thread, the clock and the memory of the program.
+- `linux_family.c` alone knows who is the parent of whom. The kernel only knows that somebody waits (`exit_source`) or that nobody will (`unattended`).
 - State of a program is reached from its home CPU only, so it needs no lock. The tables of pipes, eventfds, timerfds and epoll instances belong to all programs, so a place in one is taken with `linux_object_claim()`. What is in the place belongs to the programs that share the file, which have the same home CPU. Give the objects a lock before programs with different homes share one.

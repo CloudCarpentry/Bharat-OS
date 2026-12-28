@@ -42,6 +42,7 @@ static const personality_ops_t linux_personality_ops = {
     .map_fault_to_signal = linux_map_fault_to_signal,
     .normalize_syscall_return = linux_normalize_syscall_return,
     .prepare_start = linux_prepare_start,
+    .threads_ended = linux_program_ended,
     .process_ended = linux_destroy_process_state,
 };
 

@@ -97,6 +97,11 @@ void arch_ext_state_restore(struct bh_thread *t) {
     (void)t; /* arch_ext_state_context_switch_in() did it */
 }
 
+bool arch_ext_state_copy_current(struct bh_thread *to) {
+    arch_ext_state_context_switch_out(to->cpu_context);
+    return true;
+}
+
 void arch_kernel_fpu_begin(void) {
 }
 

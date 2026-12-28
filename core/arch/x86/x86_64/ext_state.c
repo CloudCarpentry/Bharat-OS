@@ -100,6 +100,19 @@ void arch_ext_state_restore(bh_thread_t *t) {
     if (!t || !((cpu_context_t*)t->cpu_context)->ext) return;
 }
 
+bool arch_ext_state_copy_current(struct bh_thread *to) {
+    void *state = ((cpu_context_t *)to->cpu_context)->ext;
+    if (!state) return false;
+    /* As in arch_context_switch() */
+    if (g_x86_ext_state_use_xsave != 0U) {
+        __asm__ volatile("xsave64 (%0)" :: "r"(state), "a"(g_x86_ext_state_xcr0_lo),
+                         "d"(g_x86_ext_state_xcr0_hi) : "memory");
+    } else {
+        __asm__ volatile("fxsave64 (%0)" :: "r"(state) : "memory");
+    }
+    return true;
+}
+
 void arch_kernel_fpu_begin(void) {
 }
 

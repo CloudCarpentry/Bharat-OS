@@ -485,10 +485,12 @@ int sched_start_local(uint32_t tick_hz) {
   return rc;
 }
 
-static bh_process_t *process_create_with(const char *name, size_t memory_limit) {
+/* Takes the reference to the account, also if it fails */
+static bh_process_t *process_create_with(const char *name, struct mem_account *account) {
   (void)name;
-  process_slot_t *slot = sched_find_free_process_slot();
+  process_slot_t *slot = account ? sched_find_free_process_slot() : NULL;
   if (!slot) {
+    mem_account_put(account);
     return NULL;
   }
 
@@ -514,9 +516,9 @@ static bh_process_t *process_create_with(const char *name, size_t memory_limit) 
   slot->process.end_recorded = 0U;
   slot->process.exit_endpoint = 0U;
   slot->process.security_sandbox_ctx = NULL;
-  const size_t default_limit = mem_account_default_limit();
-  slot->process.account =
-      mem_account_create(memory_limit < default_limit ? memory_limit : default_limit);
+  slot->process.exit_source = NULL;
+  slot->process.unattended = false;
+  slot->process.account = account;
   slot->process.starter = NULL;
   slot->process.personality_data = NULL;
   slot->process.brk_start = 0;
@@ -531,7 +533,7 @@ static bh_process_t *process_create_with(const char *name, size_t memory_limit) 
   slot->process.owner_core_id = current_core;
   slot->process.object_id = slot->process.process_id;
 
-  if (!slot->process.addr_space || !slot->process.account ||
+  if (!slot->process.addr_space ||
       aspace_set_account(slot->process.addr_space, slot->process.account) != K_OK ||
       cap_table_init_for_process(&slot->process) != 0) {
     if (slot->process.addr_space) (void)aspace_destroy(slot->process.addr_space);
@@ -549,7 +551,7 @@ static bh_process_t *process_create_with(const char *name, size_t memory_limit) 
 }
 
 bh_process_t *process_create(const char *name) {
-  return process_create_with(name, (size_t)-1);
+  return process_create_with(name, mem_account_create(mem_account_default_limit()));
 }
 
 /* What a program may have of a table that all programs share */
@@ -562,8 +564,10 @@ static uint32_t object_limit(const struct mem_account *starter, mem_account_obje
 kstatus_t process_create_for(const char *name, struct mem_account *starter, bh_process_t **out) {
   kstatus_t status = mem_account_take_object(starter, MEM_ACCOUNT_PROCESSES);
   if (status != K_OK) return status;
+  const size_t limit = __atomic_load_n(&starter->limit, __ATOMIC_RELAXED);
+  const size_t default_limit = mem_account_default_limit();
   bh_process_t *process =
-      process_create_with(name, __atomic_load_n(&starter->limit, __ATOMIC_RELAXED));
+      process_create_with(name, mem_account_create(limit < default_limit ? limit : default_limit));
   if (!process) {
     mem_account_give_object(starter, MEM_ACCOUNT_PROCESSES);
     return K_ERR_NO_RESOURCES;
@@ -575,6 +579,27 @@ kstatus_t process_create_for(const char *name, struct mem_account *starter, bh_p
       object_limit(starter, MEM_ACCOUNT_PROCESSES, SCHED_MAX_PROCESSES);
   process->account->object_limit[MEM_ACCOUNT_THREADS] =
       object_limit(starter, MEM_ACCOUNT_THREADS, SCHED_MAX_THREADS);
+  *out = process;
+  return K_OK;
+}
+
+kstatus_t process_create_copy(const bh_process_t *original, bh_process_t **out) {
+  struct mem_account *account = original->account;
+  kstatus_t status = mem_account_take_object(account, MEM_ACCOUNT_PROCESSES);
+  if (status != K_OK) return status;
+  bh_process_t *process = process_create_with(NULL, mem_account_get(account));
+  if (!process) {
+    mem_account_give_object(account, MEM_ACCOUNT_PROCESSES);
+    return K_ERR_NO_RESOURCES;
+  }
+  process->starter = mem_account_get(account);
+  process->cpu_limit = original->cpu_limit;
+  process->priority_limit = original->priority_limit;
+  process->entry_point = original->entry_point;
+  process->brk_start = original->brk_start;
+  process->brk_current = original->brk_current;
+  process->personality = original->personality;
+  process->personality_ops = original->personality_ops;
   *out = process;
   return K_OK;
 }

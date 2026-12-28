@@ -88,5 +88,10 @@ bool arch_ext_state_handle_fault(struct bh_thread *t) {
 
 void arch_ext_state_save(struct bh_thread *t) { (void)t; }    /* the switch does it */
 void arch_ext_state_restore(struct bh_thread *t) { (void)t; } /* the switch did it */
+bool arch_ext_state_copy_current(struct bh_thread *to) {
+    arch_ext_state_context_switch_out(to->cpu_context);
+    return true;
+}
+
 void arch_kernel_fpu_begin(void) {}
 void arch_kernel_fpu_end(void) {}
