@@ -396,6 +396,7 @@ if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ON
     add_library(bharat_mm_fault OBJECT
         src/mm/vm/fault/fault.c
         src/mm/vm/demand_region.c
+        src/mm/vm/shared_pages.c
     )
     target_link_libraries(bharat_mm_fault PRIVATE bharat_kernel_includes bharat_kernel_buildopts)
     target_compile_options(bharat_mm_fault PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffreestanding> $<$<COMPILE_LANGUAGE:C>:-fno-builtin> $<$<COMPILE_LANGUAGE:C>:-fno-pic>)

@@ -88,6 +88,7 @@ Use this minimum structure for all new ADRs:
 | ADR-051 | Copies of Programs | [`ADR-051-copies-of-programs.md`](ADR-051-copies-of-programs.md) |
 | ADR-052 | Executable Images | [`ADR-052-executable-images.md`](ADR-052-executable-images.md) |
 | ADR-053 | Notices and Signals | [`ADR-053-notices-and-signals.md`](ADR-053-notices-and-signals.md) |
+| ADR-054 | Pages That Are Shared Until Written | [`ADR-054-shared-until-written.md`](ADR-054-shared-until-written.md) |
 
 ### Functional ADR Extensions
 

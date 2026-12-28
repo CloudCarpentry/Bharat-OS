@@ -51,7 +51,7 @@ too, and copied the bytes into each request.
 
 - A launcher decides which programs a Linux program can start, and can take each back at any time.
 - An image is in one piece, so the largest block of the page allocator (8 MiB) is the most that is possible today.
-- Every start copies all pages of the image, also those that nobody writes. Sharing them is work for copy-on-write.
+- Every start copies all pages of the image, also those that nobody writes. Copy-on-write (ADR-054) shares pages only between a program and its copies.
 - While a program is replaced, it needs the memory of both programs within its limit.
 - `fork()` sends one message for each offer if the launcher has another home CPU, because the new capability has to be known
   where the lender's is.

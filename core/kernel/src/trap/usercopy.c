@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include "kernel/status.h"
 #include "mm/user_range.h"
+#include "sched/sched.h"
 
 /**
  * Stage 1.5 Usercopy Hardening:
@@ -29,6 +30,17 @@ kstatus_t arch_copy_to_user_nofault(void *dst, const void *src, size_t len) {
     return K_ERR_UNSUPPORTED;
 }
 
+/*
+ * On another CPU than the program's home, a page can go between the check and the copy: the home
+ * replaces it, or takes away the right to write to it, while the program is copied. So a fault
+ * there proves nothing. At home nothing comes in between.
+ */
+static bool may_repeat_at_home(kstatus_t copied, uintptr_t address, size_t len, uint32_t access) {
+    return copied == K_ERR_FAULT && sched_kernel_work_is_away() &&
+           sched_begin_kernel_work() == K_OK &&
+           mm_user_range_validate_current(address, len, access) == K_OK;
+}
+
 kstatus_t copy_from_user_checked(void *dst, uintptr_t src, size_t len) {
     if (len == 0) return K_OK;
     if (!dst || src == 0) return K_ERR_INVALID_ARG;
@@ -42,7 +54,10 @@ kstatus_t copy_from_user_checked(void *dst, uintptr_t src, size_t len) {
     kstatus_t st = mm_user_range_validate_current(src, len, BH_USER_ACCESS_READ);
     if (st != K_OK) return st;
 
-    return arch_copy_from_user_nofault(dst, (const void *)src, len);
+    st = arch_copy_from_user_nofault(dst, (const void *)src, len);
+    if (may_repeat_at_home(st, src, len, BH_USER_ACCESS_READ))
+        st = arch_copy_from_user_nofault(dst, (const void *)src, len);
+    return st;
 }
 
 kstatus_t copy_to_user_checked(uintptr_t dst, const void *src, size_t len) {
@@ -58,7 +73,10 @@ kstatus_t copy_to_user_checked(uintptr_t dst, const void *src, size_t len) {
     kstatus_t st = mm_user_range_validate_current(dst, len, BH_USER_ACCESS_WRITE);
     if (st != K_OK) return st;
 
-    return arch_copy_to_user_nofault((void *)dst, src, len);
+    st = arch_copy_to_user_nofault((void *)dst, src, len);
+    if (may_repeat_at_home(st, dst, len, BH_USER_ACCESS_WRITE))
+        st = arch_copy_to_user_nofault((void *)dst, src, len);
+    return st;
 }
 
 kstatus_t copy_user_string_checked(char *dst, uintptr_t src, size_t max_len) {

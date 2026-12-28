@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "arch/arch_caps.h"
+#include "atomic.h"
 #include "bharat_config.h"
 #include "capability/cap_access.h"
 #include "debug/mm_invariants.h"
@@ -47,6 +48,7 @@ phys_addr_t mm_alloc_page_policy_at(const numa_affinity_t *policy, uintptr_t add
         if (g_in_use[i]) continue;
         g_in_use[i] = true;
         --g_free_pages;
+        bh_refcount_init(&g_pages[i].ref_count, 1);
         memset(g_memory[i], 0xEE, PAGE_SIZE);
         return (phys_addr_t)(uintptr_t)g_memory[i];
     }
@@ -63,6 +65,8 @@ static bool g_map_fails;
 static bool g_flush_fails;
 static uint32_t g_flushes;
 static bool g_stale; /* a CPU may still use an entry that has been taken away */
+static bool g_stale_page[PAGES]; /* the page that it leads to */
+static bool g_has_contents; /* new pages take the place of others */
 
 static entry_t *entry_of(const prot_domain_t *domain, uintptr_t vaddr) {
     assert(vaddr >= BASE && vaddr < AT(PAGES + 4U) && vaddr % PAGE_SIZE == 0U);
@@ -73,8 +77,9 @@ static entry_t *entry_at(uintptr_t vaddr) { return entry_of(NULL, vaddr); }
 int prot_domain_map_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t paddr, size_t size,
                            uint32_t flags) {
     assert(size == PAGE_SIZE && g_in_use[index_of(paddr)]);
-    for (uint32_t i = 0; domain != g_copy_domain && i < PAGE_SIZE; ++i)
+    for (uint32_t i = 0; !g_has_contents && domain != g_copy_domain && i < PAGE_SIZE; ++i)
         assert(((uint8_t *)paddr)[i] == 0U);
+    if (g_has_contents && !g_flush_fails && domain != g_copy_domain) assert(!g_stale); /* one page at an address at a time */
     if (g_map_fails) return K_ERR_QUOTA_EXCEEDED;
     assert((entry_of(domain, vaddr)->prot & VM_PROT_USER) == 0U);
     if (domain != g_copy_domain && entry_of(domain, vaddr)->physical != 0U) g_stale = true;
@@ -84,6 +89,7 @@ int prot_domain_map_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t pad
 int prot_domain_unmap_region(prot_domain_t *domain, uintptr_t vaddr, size_t size) {
     assert(size == PAGE_SIZE);
     if (entry_of(domain, vaddr)->physical == 0U) return K_ERR_VM_UNMAPPED;
+    g_stale_page[index_of(entry_of(domain, vaddr)->physical)] = true;
     *entry_of(domain, vaddr) = (entry_t){0};
     g_stale = true;
     return K_OK;
@@ -92,7 +98,7 @@ int prot_domain_protect_region(prot_domain_t *domain, uintptr_t vaddr, size_t si
                                uint32_t flags) {
     assert(size == PAGE_SIZE && entry_of(domain, vaddr)->physical != 0U);
     entry_of(domain, vaddr)->prot = flags;
-    g_stale = true;
+    g_stale = g_stale_page[index_of(entry_of(domain, vaddr)->physical)] = true;
     return K_OK;
 }
 int prot_domain_query_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t *paddr,
@@ -102,19 +108,29 @@ int prot_domain_query_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t *
     *flags = entry_of(domain, vaddr)->prot;
     return K_OK;
 }
+static void forget_stale(void) {
+    g_stale = false;
+    memset(g_stale_page, 0, sizeof(g_stale_page));
+}
 int tlb_invalidate_all(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
     (void)va; (void)len; (void)kind;
     assert(as->lock.locked.value == 0); /* the other CPUs may be waiting for it */
     if (g_flush_fails) return K_ERR_TIMEOUT;
     ++g_flushes;
-    g_stale = false;
+    forget_stale();
     return 0;
+}
+int tlb_invalidate_changed(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
+    return tlb_invalidate_all(as, va, len, kind);
 }
 
 void mm_free_page(phys_addr_t physical) {
     const uint32_t i = index_of(physical);
+    bool is_last = false;
     assert(g_in_use[i] && g_pages[i].object_id == 0U);
-    assert(!g_stale); /* another CPU could still write to it */
+    assert(bh_refcount_dec_and_test(&g_pages[i].ref_count, &is_last) == K_OK);
+    if (!is_last) return;
+    assert(!g_stale_page[i]); /* another CPU could still write to it */
     for (uint32_t e = 0; e < PAGES + 4U; ++e) assert(g_table[e].physical != (uintptr_t)physical);
     g_in_use[i] = false;
     ++g_free_pages;
@@ -124,6 +140,7 @@ phys_addr_t page_to_phys(page_t *page) {
     return (phys_addr_t)(uintptr_t)g_memory[page - g_pages];
 }
 void *physmap_phys_to_virt(phys_addr_t physical) { return (void *)(uintptr_t)physical; }
+phys_addr_t physmap_virt_to_phys(const void *virt) { return (phys_addr_t)(uintptr_t)virt; }
 
 static size_t g_code_bytes;
 static uint32_t g_code_published;
@@ -280,7 +297,22 @@ static vm_fault_result_t touch(uintptr_t address, uint32_t access) {
     return vm_handle_fault(&event);
 }
 
-static uint32_t used_pages(void) { return PAGES - g_free_pages; }
+static const address_space_t *g_copy_space; /* or NULL */
+
+static uint32_t tables_of(const address_space_t *aspace) {
+    uint32_t count = 0U;
+#if defined(BHARAT_COPY_ON_WRITE)
+    if (aspace)
+        for (const list_head_t *node = aspace->shared.next; node != &aspace->shared;
+             node = node->next) ++count;
+#endif
+    return count;
+}
+
+/* Without the tables of shared pages */
+static uint32_t used_pages(void) {
+    return PAGES - g_free_pages - tables_of(g_space) - tables_of(g_copy_space);
+}
 
 static void test_reserve_is_checked(void) {
     begin();
@@ -489,6 +521,7 @@ static address_space_t *new_copy(void) {
     assert(aspace_set_account(copy, g_account) == K_OK);
     memset(g_copy_table, 0, sizeof(g_copy_table));
     g_copy_domain = copy->prot_domain;
+    g_copy_space = copy;
     g_copy_table[5] = (entry_t){.physical = 0xABCD000U, .prot = VM_PROT_READ}; /* the kernel's */
     return copy;
 }
@@ -496,6 +529,7 @@ static address_space_t *new_copy(void) {
 static void drop_copy(address_space_t *copy) {
     memset(g_copy_table, 0, sizeof(g_copy_table));
     g_copy_domain = NULL;
+    g_copy_space = NULL;
     assert(aspace_destroy(copy) == K_OK);
 }
 
@@ -513,6 +547,7 @@ static void test_copy(void) {
                                  VM_MAP_FIXED, VM_INHERIT_NONE, &code) == K_OK);
     code->region_flags |= VM_REGION_FLAG_OWNS_PAGES;
     const phys_addr_t loaded = mm_alloc_page_policy_at(NULL, 0U);
+    assert(mem_account_charge(g_account, PAGE_SIZE) == K_OK);
     memset((void *)(uintptr_t)loaded, 0xC3, PAGE_SIZE);
     *entry_at(AT(5)) = (entry_t){.physical = (uintptr_t)loaded, .prot = code->prot};
 
@@ -520,7 +555,12 @@ static void test_copy(void) {
     const size_t paid = g_account->used;
     const uint32_t flushes = g_flushes;
     address_space_t *copy = new_copy();
-    assert(demand_copy_memory(copy, g_space) == K_OK);
+    entry_at(AT(5))->prot = VM_PROT_READ; /* the program has no access to a page of its image */
+    assert(demand_copy_memory(copy, g_space, DEMAND_COPY_NOW) == K_ERR_UNSUPPORTED);
+    entry_at(AT(5))->prot = code->prot;
+    drop_copy(copy);
+    copy = new_copy();
+    assert(demand_copy_memory(copy, g_space, DEMAND_COPY_NOW) == K_OK);
     assert(used_pages() == 2U * before && g_account->used > paid + before * PAGE_SIZE);
     assert(copy->region_count == 2U);
     assert(g_flushes == flushes); /* no CPU can remember anything of a new space */
@@ -545,14 +585,14 @@ static void test_copy(void) {
     for (size_t more = 0U; !copied; more += 64U) {
         copy = new_copy();
         g_account->limit = g_account->used + more;
-        copied = demand_copy_memory(copy, g_space) == K_OK;
+        copied = demand_copy_memory(copy, g_space, DEMAND_COPY_NOW) == K_OK;
         g_account->limit = 1U << 20;
         drop_copy(copy);
         assert(used_pages() == before && g_account->used == paid);
     }
     copy = new_copy();
     g_map_fails = true;
-    assert(demand_copy_memory(copy, g_space) == K_ERR_QUOTA_EXCEEDED);
+    assert(demand_copy_memory(copy, g_space, DEMAND_COPY_NOW) == K_ERR_QUOTA_EXCEEDED);
     g_map_fails = false;
     drop_copy(copy);
 
@@ -561,23 +601,193 @@ static void test_copy(void) {
     vm_object_t object = {0};
     region->object = &object;
     copy = new_copy();
-    assert(demand_copy_memory(copy, g_space) == K_ERR_UNSUPPORTED);
+    assert(demand_copy_memory(copy, g_space, DEMAND_COPY_NOW) == K_ERR_UNSUPPORTED);
     region->object = NULL;
     drop_copy(copy);
     copy = new_copy();
-    entry_at(AT(5))->prot = VM_PROT_READ; /* the program has no access to a page of its image */
-    assert(demand_copy_memory(copy, g_space) == K_ERR_UNSUPPORTED);
-    entry_at(AT(5))->prot = code->prot;
-    drop_copy(copy);
-    copy = new_copy();
     copy->prot_domain->mode = PROT_MODE_MPU_ONLY;
-    assert(demand_copy_memory(copy, g_space) == K_ERR_UNSUPPORTED && copy->region_count == 0U);
+    assert(demand_copy_memory(copy, g_space, DEMAND_COPY_NOW) == K_ERR_UNSUPPORTED &&
+           copy->region_count == 0U);
     drop_copy(copy);
 
     assert(used_pages() == before && g_account->used == paid);
-    code->region_flags &= ~VM_REGION_FLAG_OWNS_PAGES;
-    *entry_at(AT(5)) = (entry_t){0};
-    mm_free_page(loaded);
+    end(); /* the page of code goes with the others */
+}
+
+/* ---- Copy-on-write ---- */
+
+static const entry_t *of_copy(uint32_t page) { return &g_copy_table[page]; }
+static uint8_t byte_at(const entry_t *entry) { return *(uint8_t *)entry->physical; }
+static bool is_writable(const entry_t *entry) { return (entry->prot & VM_PROT_WRITE) != 0U; }
+
+static kstatus_t write_fault(address_space_t *aspace, uint32_t page) {
+    return demand_region_fill(aspace, aspace_lookup_region(aspace, AT(page)), AT(page) + 8U,
+                              VM_PROT_WRITE);
+}
+
+static address_space_t *share(void) {
+    address_space_t *copy = new_copy();
+    assert(demand_copy_memory(copy, g_space, DEMAND_COPY_ON_WRITE) == K_OK && !g_stale);
+    return copy;
+}
+
+/* A region of three pages, of which the program used two */
+static void begin_with_pages(void) {
+    begin();
+    (void)reserve(0U, 3U);
+    assert(mm_user_range_validate_current(AT(0), 2U * PAGE_SIZE, BH_USER_ACCESS_WRITE) == K_OK);
+    memset((void *)entry_at(AT(0))->physical, 0xA1, PAGE_SIZE);
+    memset((void *)entry_at(AT(1))->physical, 0xA2, PAGE_SIZE);
+    g_has_contents = true;
+}
+
+static void test_shared_until_written(void) {
+    begin_with_pages();
+    const uint32_t before = used_pages();
+    const size_t paid = g_account->used;
+    uint32_t flushes = g_flushes;
+    address_space_t *copy = share();
+    assert(tables_of(g_space) == 1U && tables_of(copy) == 1U);
+    /* It costs no page, but is paid for, so that a write cannot fail for the limit */
+    assert(used_pages() == before && g_account->used >= paid + before * PAGE_SIZE);
+    assert(g_flushes == flushes + 1U);
+    for (uint32_t page = 0U; page < before; ++page)
+        assert(entry_at(AT(page))->physical == of_copy(page)->physical &&
+               !is_writable(entry_at(AT(page))) && !is_writable(of_copy(page)));
+
+    /* Reading leaves it so, also what the kernel reads */
+    assert(mm_user_range_validate_current(AT(0), 1U, BH_USER_ACCESS_READ) == K_OK);
+    g_away = true;
+    g_went_home = 0U;
+    assert(mm_user_range_validate_current(AT(0), 1U, BH_USER_ACCESS_READ) == K_OK && !g_went_home);
+    assert(used_pages() == before);
+
+    /* The kernel writes for the program, from another CPU: only home can do that */
+    const size_t shared_paid = g_account->used;
+    assert(mm_user_range_validate_current(AT(0), 1U, BH_USER_ACCESS_WRITE) == K_OK && g_went_home);
+    assert(used_pages() == before + 1U && g_account->used <= shared_paid);
+    assert(entry_at(AT(0))->physical != of_copy(0U)->physical && is_writable(entry_at(AT(0))));
+    memset((void *)entry_at(AT(0))->physical, 0xB1, PAGE_SIZE);
+    assert(byte_at(of_copy(0U)) == 0xA1U && !is_writable(of_copy(0U)));
+
+    /* The other one is alone with the old page now, so it keeps that */
+    assert(write_fault(copy, 0U) == K_OK && is_writable(of_copy(0U)));
+    assert(used_pages() == before + 1U && byte_at(of_copy(0U)) == 0xA1U);
+    /* Again, from a CPU that remembers the lesser right */
+    flushes = g_flushes;
+    assert(write_fault(copy, 0U) == K_OK && g_flushes == flushes + 1U);
+
+    /* A page that was missing is new for each */
+    #ifdef BHARAT_ENABLE_DEMAND_PAGING
+    assert(write_fault(copy, 2U) == K_OK && entry_at(AT(2))->physical == 0U);
+#else
+    assert(write_fault(g_space, 2U) == K_OK && !is_writable(of_copy(2U)));
+#endif
+
+    drop_copy(copy);
+    assert(used_pages() == before && write_fault(g_space, 1U) == K_OK &&
+           used_pages() == before && byte_at(entry_at(AT(1))) == 0xA2U);
+    assert(g_account->used == paid);
+
+    /* The copy lives longer than the original's use of the memory */
+    copy = share();
+    assert(vm_unmap_region(g_space, AT(0), 3U * PAGE_SIZE) == K_OK && used_pages() == before);
+    assert(byte_at(of_copy(0U)) == 0xB1U && write_fault(copy, 0U) == K_OK);
+    drop_copy(copy);
+    assert(used_pages() == 0U);
+    g_has_contents = false;
+    end();
+}
+
+/* mprotect() and munmap() for parts of what is shared */
+static void test_shared_parts(void) {
+    begin_with_pages();
+    address_space_t *copy = share();
+    /* mprotect() must not give the right to write to a shared page */
+    assert(vm_protect_region(g_space, AT(0), 2U * PAGE_SIZE, RW & ~VM_PROT_WRITE) == K_OK);
+    assert(write_fault(g_space, 0U) == K_ERR_DENIED);
+    assert(vm_protect_region(g_space, AT(0), 2U * PAGE_SIZE, RW) == K_OK);
+    assert(!is_writable(entry_at(AT(0))) && !is_writable(entry_at(AT(1))));
+    assert(write_fault(g_space, 1U) == K_OK && is_writable(entry_at(AT(1))) &&
+           byte_at(entry_at(AT(1))) == 0xA2U && !is_writable(entry_at(AT(0))));
+    drop_copy(copy);
+
+    /* A part goes while the rest stays shared */
+    copy = share();
+    assert(vm_unmap_region(g_space, AT(1), PAGE_SIZE) == K_OK);
+    assert(entry_at(AT(1))->physical == 0U && byte_at(of_copy(1U)) == 0xA2U);
+    assert(entry_at(AT(0))->physical == of_copy(0U)->physical);
+    assert(write_fault(g_space, 0U) == K_OK && write_fault(copy, 1U) == K_OK);
+    drop_copy(copy);
+
+    /* The copy gives back the first page and keeps nothing of it */
+    copy = share();
+    assert(vm_unmap_region(copy, AT(0), PAGE_SIZE) == K_OK && of_copy(0U)->physical == 0U);
+    assert(write_fault(g_space, 0U) == K_OK && write_fault(g_space, 2U) == K_OK &&
+           tables_of(g_space) == 0U);
+    drop_copy(copy);
+    g_has_contents = false;
+    end();
+}
+
+static void test_sharing_fails(void) {
+    begin_with_pages();
+    const uint32_t before = used_pages();
+    bool copied = false;
+    address_space_t *copy;
+    for (size_t more = 0U; !copied; more += 64U) {
+        copy = new_copy();
+        g_account->limit = g_account->used + more;
+        copied = demand_copy_memory(copy, g_space, DEMAND_COPY_ON_WRITE) == K_OK;
+        g_account->limit = 1U << 20;
+        drop_copy(copy);
+        assert(used_pages() == before);
+        /* The original goes on, whatever was shared already */
+        assert(write_fault(g_space, 0U) == K_OK && write_fault(g_space, 1U) == K_OK);
+        assert(is_writable(entry_at(AT(0))) && byte_at(entry_at(AT(1))) == 0xA2U);
+        assert(used_pages() == before);
+    }
+
+    /* A CPU that does not answer may still write, so there is no copy. The next attempt asks it
+     * again, although nothing changes in the tables any more. */
+    copy = new_copy();
+    g_flush_fails = true;
+    assert(demand_copy_memory(copy, g_space, DEMAND_COPY_ON_WRITE) == K_ERR_TIMEOUT);
+    g_flush_fails = false;
+    forget_stale();
+    drop_copy(copy);
+    uint32_t flushes = g_flushes;
+    copy = share();
+    assert(g_flushes == flushes + 1U);
+    flushes = g_flushes;
+    drop_copy(copy);
+    copy = share(); /* nobody could write since */
+    assert(g_flushes == flushes);
+
+    /* A write that cannot be done leaves the shared page as it was */
+    g_flush_fails = true;
+    assert(write_fault(g_space, 0U) == K_ERR_TIMEOUT);
+    g_flush_fails = false;
+    forget_stale();
+    assert(entry_at(AT(0))->physical == of_copy(0U)->physical && !is_writable(entry_at(AT(0))));
+    phys_addr_t others[PAGES];
+    uint32_t count = 0U;
+    while ((others[count] = mm_alloc_page_policy_at(NULL, 0U)) != 0U) ++count;
+    assert(write_fault(g_space, 0U) == K_ERR_NO_MEMORY);
+    assert(entry_at(AT(0))->physical == of_copy(0U)->physical && byte_at(of_copy(0U)) == 0xA1U);
+    while (count > 0U) mm_free_page(others[--count]);
+    assert(write_fault(g_space, 0U) == K_OK);
+    drop_copy(copy);
+    assert(used_pages() == before);
+
+    /* A copy of everything at once also has its own of what is shared already */
+    copy = share();
+    drop_copy(copy);
+    copy = new_copy();
+    assert(demand_copy_memory(copy, g_space, DEMAND_COPY_NOW) == K_OK);
+    assert(used_pages() == 2U * before && is_writable(of_copy(1U)) && byte_at(of_copy(1U)) == 0xA2U);
+    drop_copy(copy);
+    g_has_contents = false;
     end();
 }
 
@@ -588,6 +798,9 @@ int main(void) {
     test_close_frees_after_the_flush();
     test_linux_style_parts();
     test_copy();
+    test_shared_until_written();
+    test_shared_parts();
+    test_sharing_fails();
 #ifdef BHARAT_ENABLE_DEMAND_PAGING
     test_pages_come_with_the_touch();
     test_no_memory();

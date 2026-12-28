@@ -25,7 +25,7 @@ To support a full **Ubuntu userland** (including `apt`, `dpkg`, complex `glibc`-
 
 ### 2.1 Current State of Linux Personality
 - **Libc Support:** Optimized for custom libc or `musl`.
-- **Process Model:** `clone`-based threading, and a `fork()` that copies all memory at once. `posix_spawn` is preferred.
+- **Process Model:** `clone`-based threading, and a `fork()` that shares memory until it is written. `posix_spawn` is preferred.
 - **Syscalls:** Tier-1 hot paths (`mmap`, `futex`, `epoll`, `read`/`write`) are direct-mapped.
 - **VFS & Filesystem:** Minimal VFS bridge. Fake global filesystem hierarchy backed by a capability.
 - **Networking:** Baseline IPv4/IPv6 TCP/UDP mapping to the Native network service.

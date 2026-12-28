@@ -272,7 +272,12 @@ static int limit_is_no_end(void) {
         int status = 0;
         ok = wait(&status) > 0 && WIFEXITED(status) && WEXITSTATUS(status) == STATUS && ok;
     }
-    const pid_t child = fork();
+    /* Another program may just now have as many as there can be */
+    pid_t child;
+    for (int i = 0; (child = fork()) < 0 && i < 1000; ++i) {
+        const struct timespec pause = {.tv_nsec = 5000000L};
+        (void)nanosleep(&pause, NULL);
+    }
     if (child == 0) _exit(STATUS);
     return status_of(child) == STATUS && ok;
 }

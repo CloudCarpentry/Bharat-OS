@@ -16,7 +16,7 @@ extern "C" {
 #endif
 
 #define VM_REGION_FLAG_STACK (1 << 0)
-#define VM_REGION_FLAG_COW   (1 << 1)
+#define VM_REGION_FLAG_WAS_WRITABLE (1 << 1) /* a TLB may still allow writing to a shared page */
 #define VM_REGION_FLAG_OWNS_PAGES (1 << 2) /* its pages are freed with the address space */
 #define VM_REGION_FLAG_READ_ONLY (1 << 3) /* its capability does not allow writing, ever */
 #define VM_REGION_FLAG_DEMAND (1 << 4) /* private memory, see mm/demand_region.h */
@@ -94,6 +94,9 @@ typedef struct vm_address_space {
     vm_region_t *regions_tree_root; // Root of the augmented RB-tree
     vm_region_t *regions;           // Head of region list for iteration
     size_t region_count;
+#if defined(BHARAT_COPY_ON_WRITE)
+    list_head_t shared;             // Pages that a copy of the program uses too, see shared_pages.h
+#endif
 
     uint64_t user_base;      // Min user VA
     uint64_t user_limit;     // Max user VA

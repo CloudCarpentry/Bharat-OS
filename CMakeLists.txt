@@ -535,6 +535,11 @@ else()
     add_compile_definitions(BHARAT_THREAD_PERSONALITY_WORDS=0)
 endif()
 
+# Programs are copied only by a personality that has fork(). The whole kernel needs the same value.
+if(BHARAT_ENABLE_COW AND (BHARAT_ENABLE_COMPAT_LINUX OR BHARAT_BUILD_HOST_TESTS))
+    add_compile_definitions(BHARAT_COPY_ON_WRITE=1)
+endif()
+
 # Add subdirectories
 
 add_subdirectory(core/arch)

@@ -738,6 +738,7 @@ static const hal_tlb_caps_t arm64_tlb_caps = {
     .supports_broadcast_flush = true,
     .supports_asid_selective_flush = true,
     .supports_lazy_generation_model = false,
+    .page_changes_reach_all_cpus = true,
 };
 
 static void arm64_tlb_flush_range(virt_addr_t start, size_t len) {

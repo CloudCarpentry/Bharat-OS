@@ -27,6 +27,8 @@ A backend that sets `supports_broadcast_flush` never sends a message. `vmm_send_
 
 On ARM64 the page table code itself uses `dsb ishst`, `tlbi vaae1is`, `dsb ish`, `isb`. So `unmap_page`, `protect_page` and a `map_page` that replaces an entry leave no stale translation on any CPU. Changing a valid entry goes through an invalid one in between, except when a block is split into an identical table, because the kernel may be running from that block. TTBR0 carries no ASID, so invalidating one address space invalidates all.
 
+A backend that works like this sets `page_changes_reach_all_cpus`. Code that has changed page tables calls `tlb_invalidate_changed()`, which then has nothing left to do. `tlb_invalidate_all()` always flushes.
+
 ARM32 uses `TLBIMVAAIS` and `TLBIALLIS` the same way, but from the TLB operations, not from the page table code. An empty second-level table is kept until its address space goes, because another CPU can still hold a pointer to it.
 
 The four-CPU boot check behind `SMP_TLB_MASK` replaces kernel pages from every CPU in turn and fails if any CPU still reads an old one. It does not cover user addresses, and QEMU does not model table walk caches, so the order in which emptied tables are freed rests on review.
