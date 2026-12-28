@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="920" viewBox="0 0 1040 920" role="img" aria-labelledby="title desc">
+  <title id="title">Bharat-OS Target Architecture: One Kernel, Many Products</title>
+  <desc id="desc">Layered architecture of Bharat-OS showing 12 product verticals composed via capability packs, four execution personalities, nine reusable services and technology stacks, the Bharat Microkernel with nine core mechanisms, HAL/BSP/Hardware drivers across five CPU architectures, and the Nirmaan build and delivery platform.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,1 L9,5 L0,9 z" fill="#94a3b8"/>
+    </marker>
+    <style>
+      .outer { fill: #0b1120; stroke: #334155; stroke-width: 1.5; }
+      .kicker { font: 700 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; letter-spacing: 0.08em; fill: #94a3b8; }
+      .h1 { font: 700 20px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .h2 { font: 700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .h2-dark { font: 700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; }
+      .tile-txt { font: 600 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f1f5f9; text-anchor: middle; }
+      .tile-dark { font: 600 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; text-anchor: middle; }
+      .sub-dark { font: 400 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #334155; text-anchor: middle; }
+      .sub-light { font: 400 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cbd5e1; text-anchor: middle; }
+      .chip { fill: #1e293b; stroke: #334155; stroke-width: 1; }
+      .pack { fill: #e0f2fe; stroke: #7dd3fc; stroke-width: 1.5; }
+      .pers { fill: #ecfdf5; stroke: #6ee7b7; stroke-width: 1.5; }
+      .svc { fill: #0f172a; stroke: #334155; stroke-width: 1; }
+      .krn-box { fill: #1e3a5f; stroke: #3b82f6; stroke-width: 1.5; }
+      .krn-tile { fill: #2b4c7e; stroke: #60a5fa; stroke-width: 1; }
+      .hal-box { fill: #1f2937; stroke: #4b5563; stroke-width: 1.2; }
+      .isa-tile { fill: #111827; stroke: #374151; stroke-width: 1; }
+      .nirmaan { fill: #fef3c7; stroke: #f59e0b; stroke-width: 1.5; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1040" height="920" rx="18" fill="#0f172a"/>
+  <rect x="18" y="18" width="1004" height="884" rx="14" class="outer"/>
+
+  <!-- Layer 1: Product and Application Layer -->
+  <text x="42" y="50" class="kicker">PRODUCT AND APPLICATION LAYER</text>
+  <!-- Row 1 -->
+  <rect x="42" y="62" width="228" height="36" rx="8" class="chip"/><text x="156" y="85" class="tile-txt">Desktop</text>
+  <rect x="284" y="62" width="228" height="36" rx="8" class="chip"/><text x="398" y="85" class="tile-txt">Mobile</text>
+  <rect x="526" y="62" width="228" height="36" rx="8" class="chip"/><text x="640" y="85" class="tile-txt">Industrial</text>
+  <rect x="768" y="62" width="230" height="36" rx="8" class="chip"/><text x="883" y="85" class="tile-txt">Automotive</text>
+  <!-- Row 2 -->
+  <rect x="42" y="106" width="228" height="36" rx="8" class="chip"/><text x="156" y="129" class="tile-txt">Drone</text>
+  <rect x="284" y="106" width="228" height="36" rx="8" class="chip"/><text x="398" y="129" class="tile-txt">Robotics</text>
+  <rect x="526" y="106" width="228" height="36" rx="8" class="chip"/><text x="640" y="129" class="tile-txt">AI Compute</text>
+  <rect x="768" y="106" width="230" height="36" rx="8" class="chip"/><text x="883" y="129" class="tile-txt">Data Centre</text>
+  <!-- Row 3 -->
+  <rect x="42" y="150" width="228" height="36" rx="8" class="chip"/><text x="156" y="173" class="tile-txt">Router</text>
+  <rect x="284" y="150" width="228" height="36" rx="8" class="chip"/><text x="398" y="173" class="tile-txt">Telecom / RAN</text>
+  <rect x="526" y="150" width="228" height="36" rx="8" class="chip"/><text x="640" y="173" class="tile-txt">Smart TV</text>
+  <rect x="768" y="150" width="230" height="36" rx="8" class="chip"/><text x="883" y="173" class="tile-txt">IoT / Energy</text>
+
+  <line x1="520" y1="190" x2="520" y2="210" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Layer 2: Composable Capability Packs -->
+  <rect x="42" y="214" width="956" height="64" rx="12" class="pack"/>
+  <text x="520" y="241" class="h2-dark" text-anchor="middle">Composable Capability Packs</text>
+  <text x="520" y="263" class="sub-dark">Applications · Protocols · Drivers · Resource Budgets · Security Policies</text>
+
+  <line x1="520" y1="282" x2="520" y2="302" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Layer 3: Personalities -->
+  <rect x="42" y="306" width="228" height="40" rx="10" class="pers"/><text x="156" y="331" class="tile-dark">Native</text>
+  <rect x="284" y="306" width="228" height="40" rx="10" class="pers"/><text x="398" y="331" class="tile-dark">Linux</text>
+  <rect x="526" y="306" width="228" height="40" rx="10" class="pers"/><text x="640" y="331" class="tile-dark">Android</text>
+  <rect x="768" y="306" width="230" height="40" rx="10" class="pers"/><text x="883" y="331" class="tile-dark">Windows</text>
+
+  <!-- Layer 4: Reusable Services & Stacks -->
+  <text x="520" y="376" class="h2" text-anchor="middle">Reusable Services and Technology Stacks</text>
+  <rect x="42" y="390" width="308" height="36" rx="8" class="svc"/><text x="196" y="413" class="tile-txt">Graphics &amp; Media</text>
+  <rect x="366" y="390" width="308" height="36" rx="8" class="svc"/><text x="520" y="413" class="tile-txt">Networking</text>
+  <rect x="690" y="390" width="308" height="36" rx="8" class="svc"/><text x="844" y="413" class="tile-txt">Storage</text>
+
+  <rect x="42" y="434" width="308" height="36" rx="8" class="svc"/><text x="196" y="457" class="tile-txt">Device Management</text>
+  <rect x="366" y="434" width="308" height="36" rx="8" class="svc"/><text x="520" y="457" class="tile-txt">AI &amp; Acceleration</text>
+  <rect x="690" y="434" width="308" height="36" rx="8" class="svc"/><text x="844" y="457" class="tile-txt">Security</text>
+
+  <rect x="42" y="478" width="308" height="36" rx="8" class="svc"/><text x="196" y="501" class="tile-txt">Industrial Control</text>
+  <rect x="366" y="478" width="308" height="36" rx="8" class="svc"/><text x="520" y="501" class="tile-txt">Telephony</text>
+  <rect x="690" y="478" width="308" height="36" rx="8" class="svc"/><text x="844" y="501" class="tile-txt">Virtual Machines</text>
+
+  <line x1="520" y1="518" x2="520" y2="538" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Layer 5: Bharat Microkernel -->
+  <rect x="42" y="542" width="956" height="172" rx="14" class="krn-box"/>
+  <text x="520" y="570" class="h1" text-anchor="middle">Bharat Microkernel</text>
+
+  <rect x="60" y="584" width="298" height="34" rx="8" class="krn-tile"/><text x="209" y="606" class="tile-txt">RT / GP / MIX Scheduler</text>
+  <rect x="371" y="584" width="298" height="34" rx="8" class="krn-tile"/><text x="520" y="606" class="tile-txt">Capabilities &amp; IPC</text>
+  <rect x="682" y="584" width="298" height="34" rx="8" class="krn-tile"/><text x="831" y="606" class="tile-txt">Memory Management</text>
+
+  <rect x="60" y="626" width="298" height="34" rx="8" class="krn-tile"/><text x="209" y="648" class="tile-txt">SMP &amp; Interrupts</text>
+  <rect x="371" y="626" width="298" height="34" rx="8" class="krn-tile"/><text x="520" y="648" class="tile-txt">Virtualization</text>
+  <rect x="682" y="626" width="298" height="34" rx="8" class="krn-tile"/><text x="831" y="648" class="tile-txt">Time &amp; Synchronization</text>
+
+  <rect x="60" y="668" width="298" height="34" rx="8" class="krn-tile"/><text x="209" y="690" class="tile-txt">DMA &amp; IOMMU</text>
+  <rect x="371" y="668" width="298" height="34" rx="8" class="krn-tile"/><text x="520" y="690" class="tile-txt">Resource Accounting</text>
+  <rect x="682" y="668" width="298" height="34" rx="8" class="krn-tile"/><text x="831" y="690" class="tile-txt">Fault Isolation</text>
+
+  <line x1="520" y1="718" x2="520" y2="736" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Layer 6: HAL / BSP / Hardware Drivers -->
+  <rect x="42" y="740" width="956" height="72" rx="12" class="hal-box"/>
+  <text x="520" y="764" class="h2" text-anchor="middle">HAL · BSP · Hardware Drivers</text>
+  <rect x="60" y="774" width="176" height="28" rx="6" class="isa-tile"/><text x="148" y="793" class="tile-txt">x86_64</text>
+  <rect x="246" y="774" width="176" height="28" rx="6" class="isa-tile"/><text x="334" y="793" class="tile-txt">ARM64</text>
+  <rect x="432" y="774" width="176" height="28" rx="6" class="isa-tile"/><text x="520" y="793" class="tile-txt">ARM32</text>
+  <rect x="618" y="774" width="176" height="28" rx="6" class="isa-tile"/><text x="706" y="793" class="tile-txt">RISC-V 64</text>
+  <rect x="804" y="774" width="176" height="28" rx="6" class="isa-tile"/><text x="892" y="793" class="tile-txt">RISC-V 32</text>
+
+  <!-- Layer 7: Nirmaan Build and Delivery Platform -->
+  <rect x="42" y="822" width="956" height="62" rx="12" class="nirmaan"/>
+  <text x="520" y="848" class="h2-dark" text-anchor="middle">Nirmaan — Build and Delivery Platform</text>
+  <text x="520" y="870" class="sub-dark">Board selection · Pack resolution · Image creation · Installation · Verification · Publishing · OTA updates</text>
+</svg>

@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="660" viewBox="0 0 960 660" role="img" aria-labelledby="title desc">
+  <title id="title">Bharat-OS Master Development Sequence (M1–M12)</title>
+  <desc id="desc">Illustrative parallel development sequence across 11 workstreams from M1–2 through M11–12: Core kernel foundation, Board and delivery platform, Storage and networking, Industrial and automotive, Native GUI and mobile, Android compatibility, Robotics and drones, AI and accelerators, Hypervisor and cloud, Telecom and RAN, and Physical HW qualification.</desc>
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .panel { fill: #0b1120; stroke: #334155; stroke-width: 1.5; }
+      .title { font: 700 18px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .sub { font: 400 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #94a3b8; }
+      .lbl { font: 600 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f1f5f9; }
+      .axis { font: 600 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cbd5e1; text-anchor: middle; }
+      .track { fill: #1e293b; }
+      .c-blue { fill: #4f86c6; }
+      .c-teal { fill: #2fa37c; }
+      .c-purple { fill: #8b63c7; }
+      .c-amber { fill: #c68b38; }
+      .c-rose { fill: #c25b5b; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="660" rx="18" class="bg"/>
+  <rect x="18" y="18" width="924" height="624" rx="14" class="panel"/>
+
+  <text x="42" y="54" class="title">Recommended Development Sequence</text>
+  <text x="42" y="76" class="sub">Parallel workstreams; higher phases depend on passing foundational gates.</text>
+
+  <!-- Track width = 876 (x=42..918), 6 equal bins of 146px each (M1-2, M3-4, M5-6, M7-8, M9-10, M11-12) -->
+  <!-- 1. Core kernel foundation: M1-6 (0..3) -->
+  <text x="42" y="108" class="lbl">Core kernel foundation</text>
+  <rect x="42" y="116" width="876" height="12" rx="4" class="track"/>
+  <rect x="42" y="116" width="438" height="12" rx="4" class="c-blue"/>
+
+  <!-- 2. Board and delivery platform: M1-10 (0..5) -->
+  <text x="42" y="152" class="lbl">Board and delivery platform</text>
+  <rect x="42" y="160" width="876" height="12" rx="4" class="track"/>
+  <rect x="42" y="160" width="730" height="12" rx="4" class="c-blue"/>
+
+  <!-- 3. Storage and networking: M1-8 (0..4) -->
+  <text x="42" y="196" class="lbl">Storage and networking</text>
+  <rect x="42" y="204" width="876" height="12" rx="4" class="track"/>
+  <rect x="42" y="204" width="584" height="12" rx="4" class="c-blue"/>
+
+  <!-- 4. Industrial and automotive: M1-10 (0..5) -->
+  <text x="42" y="240" class="lbl">Industrial and automotive</text>
+  <rect x="42" y="248" width="876" height="12" rx="4" class="track"/>
+  <rect x="42" y="248" width="730" height="12" rx="4" class="c-teal"/>
+
+  <!-- 5. Native GUI and mobile: M1-8 (0..4) -->
+  <text x="42" y="284" class="lbl">Native GUI and mobile</text>
+  <rect x="42" y="292" width="876" height="12" rx="4" class="track"/>
+  <rect x="42" y="292" width="584" height="12" rx="4" class="c-teal"/>
+
+  <!-- 6. Android compatibility: M3-12 (1..6) -->
+  <text x="42" y="328" class="lbl">Android compatibility</text>
+  <rect x="42" y="336" width="876" height="12" rx="4" class="track"/>
+  <rect x="188" y="336" width="730" height="12" rx="4" class="c-purple"/>
+
+  <!-- 7. Robotics and drones: M3-12 (1..6) -->
+  <text x="42" y="372" class="lbl">Robotics and drones</text>
+  <rect x="42" y="380" width="876" height="12" rx="4" class="track"/>
+  <rect x="188" y="380" width="730" height="12" rx="4" class="c-teal"/>
+
+  <!-- 8. AI and accelerators: M5-12 (2..6) -->
+  <text x="42" y="416" class="lbl">AI and accelerators</text>
+  <rect x="42" y="424" width="876" height="12" rx="4" class="track"/>
+  <rect x="334" y="424" width="584" height="12" rx="4" class="c-purple"/>
+
+  <!-- 9. Hypervisor and cloud: M5-12 (2..6) -->
+  <text x="42" y="460" class="lbl">Hypervisor and cloud</text>
+  <rect x="42" y="468" width="876" height="12" rx="4" class="track"/>
+  <rect x="334" y="468" width="584" height="12" rx="4" class="c-amber"/>
+
+  <!-- 10. Telecom and RAN: M7-12 (3..6) -->
+  <text x="42" y="504" class="lbl">Telecom and RAN</text>
+  <rect x="42" y="512" width="876" height="12" rx="4" class="track"/>
+  <rect x="480" y="512" width="438" height="12" rx="4" class="c-amber"/>
+
+  <!-- 11. Physical HW qualification: M3-12 (1..6) -->
+  <text x="42" y="548" class="lbl">Physical HW qualification</text>
+  <rect x="42" y="556" width="876" height="12" rx="4" class="track"/>
+  <rect x="188" y="556" width="730" height="12" rx="4" class="c-rose"/>
+
+  <!-- Axis Labels -->
+  <text x="115" y="596" class="axis">M1–2</text>
+  <text x="261" y="596" class="axis">M3–4</text>
+  <text x="407" y="596" class="axis">M5–6</text>
+  <text x="553" y="596" class="axis">M7–8</text>
+  <text x="699" y="596" class="axis">M9–10</text>
+  <text x="845" y="596" class="axis">M11–12</text>
+
+  <text x="42" y="624" class="sub">Month ranges show illustrative sequencing and overlap across parallel maintainers, not guaranteed completion dates.</text>
+</svg>
