@@ -60,6 +60,12 @@ static long find_ended(const bh_process_t *parent, long number, bh_process_t **o
     return found;
 }
 
+void linux_family_usage(const bh_process_t *process, sched_usage_t *out) {
+    const linux_process_state_t *state = state_of(process);
+    process_usage(process, out);
+    if (state) sched_usage_add(out, &state->children_usage);
+}
+
 static long wait_for_child(const bh_syscall_ctx_t *ctx, long number, uintptr_t status_address,
                            uint32_t options) {
     linux_process_state_t *state = linux_get_or_create_process_state(ctx->process);
@@ -81,9 +87,12 @@ static long wait_for_child(const bh_syscall_ctx_t *ctx, long number, uintptr_t s
         if (status_address != 0U &&
             bh_copy_to_user((void *)status_address, &status, sizeof(status)) != BH_OK)
             return -LINUX_EFAULT;
+        sched_usage_t usage;
+        linux_family_usage(child, &usage);
         /* From now on nobody finds it. If a CPU does not answer, the kernel frees the rest
          * later. */
         if (process_destroy(child) != K_OK) continue;
+        sched_usage_add(&state->children_usage, &usage);
         /* Another thread may wait for the same child, which is gone now */
         (void)wait_source_notify(&state->children);
         return found;

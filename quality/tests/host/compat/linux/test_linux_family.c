@@ -57,6 +57,13 @@ process_end_reason_t process_ended_by(const bh_process_t *process, int32_t *stat
     *status = program_of(process)->status;
     return program_of(process)->ended;
 }
+void process_usage(const bh_process_t *process, sched_usage_t *out) {
+    *out = process->ended_usage;
+}
+void sched_usage_add(sched_usage_t *sum, const sched_usage_t *more) {
+    sum->faults += more->faults;
+    sum->moves += more->moves;
+}
 void process_record_end(bh_process_t *process, process_end_reason_t reason, int32_t status) {
     assert(reason == PROCESS_TERMINATED && status == 0);
     (void)process;
@@ -262,6 +269,26 @@ static void test_wait(void) {
     assert(wait_from(g_first, -1, NULL, NO_HANG) == -LINUX_ECHILD);
 }
 
+static void test_usage_of_children(void) {
+    reset();
+    bh_process_t *child = fork_from(g_first), *grandchild = fork_from(child);
+    g_first->ended_usage.faults = 1U;
+    child->ended_usage = (sched_usage_t){.faults = 10U, .moves = 2U};
+    grandchild->ended_usage.faults = 100U;
+    end(grandchild, PROCESS_EXITED, 0);
+    assert(wait_from(child, -1, NULL, 0U) > 0);
+    sched_usage_t usage;
+    linux_family_usage(g_first, &usage);
+    assert(usage.faults == 1U && usage.moves == 0U); /* only of those that it waited for */
+    end(child, PROCESS_EXITED, 0);
+    assert(wait_from(g_first, -1, (int32_t *)BAD_ADDRESS, 0U) == -LINUX_EFAULT);
+    linux_family_usage(g_first, &usage);
+    assert(usage.faults == 1U);
+    assert(wait_from(g_first, -1, NULL, 0U) > 0);
+    linux_family_usage(g_first, &usage);
+    assert(usage.faults == 111U && usage.moves == 2U);
+}
+
 static bh_process_t *g_ends;
 static void ends_later(void) {
     end(g_ends, PROCESS_EXITED, 3);
@@ -325,6 +352,7 @@ int main(void) {
     test_fork_that_fails();
     test_wait();
     test_wait_sleeps();
+    test_usage_of_children();
     test_programs_without_parent();
     reset();
     printf("test_linux_family passed\n");

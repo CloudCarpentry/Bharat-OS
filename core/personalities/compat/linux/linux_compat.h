@@ -3,6 +3,7 @@
 #define BHARAT_LINUX_COMPAT_H
 
 #include <stdint.h>
+#include "sched/sched.h"
 #include "sched/wait_source.h"
 #include "subsys.h"
 
@@ -46,6 +47,7 @@ typedef struct linux_process_state {
     uint64_t parent_id;     /* process_id of the Linux program that waits for this one, or 0 */
     uint64_t first_id;      /* of the program that the launcher started; see linux_family.h */
     wait_source_t children; /* one was made, ended or taken away */
+    sched_usage_t children_usage; /* of those that it waited for, and of theirs */
 } linux_process_state_t;
 
 linux_process_state_t *linux_get_or_create_process_state(struct bh_process *proc);

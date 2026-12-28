@@ -203,6 +203,7 @@ static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
       int rc = vmm_handle_user_fault(trap_current_aspace(), info->fault_addr,
                                      trap_vm_access(info));
       if (rc == 0) {
+          current->usage.faults++;
           return 0;
       }
     }

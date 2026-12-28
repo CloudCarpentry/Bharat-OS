@@ -32,6 +32,7 @@ typedef enum {
 typedef struct mem_account {
     size_t limit;
     size_t used;
+    size_t most; /* that it ever used */
     uint32_t refs;
     uint32_t object_limit[MEM_ACCOUNT_OBJECT_KINDS];
     uint32_t objects[MEM_ACCOUNT_OBJECT_KINDS];
@@ -46,6 +47,7 @@ static inline mem_account_t *mem_account_create(size_t limit) {
     if (account) {
         account->limit = limit;
         account->used = 0U;
+        account->most = 0U;
         account->refs = 1U;
         for (uint32_t kind = 0U; kind < MEM_ACCOUNT_OBJECT_KINDS; ++kind) {
             account->object_limit[kind] = MEM_ACCOUNT_NO_LIMIT;
@@ -75,6 +77,10 @@ static inline kstatus_t mem_account_charge(mem_account_t *account, size_t bytes)
         if (used > limit || bytes > limit - used) return K_ERR_QUOTA_EXCEEDED;
     } while (!__atomic_compare_exchange_n(&account->used, &used, used + bytes, true,
                                           __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    size_t most = __atomic_load_n(&account->most, __ATOMIC_RELAXED);
+    while (used + bytes > most &&
+           !__atomic_compare_exchange_n(&account->most, &most, used + bytes, true,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     return K_OK;
 }
 

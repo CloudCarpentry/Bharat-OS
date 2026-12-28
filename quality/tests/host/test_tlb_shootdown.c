@@ -88,6 +88,7 @@ int urpc_bootstrap_send(uint32_t core, uint64_t msg) {
 uint32_t g_active_core_count = 4;
 tlb_cpu_state_t g_tlb_cpu_state[MAX_CPUS];
 cpu_local_t g_cpu_locals[MAX_CPUS];
+static bh_thread_t g_asks; /* the thread that runs on CPU 0 */
 
 mem_model_t mem_model_get_current(void) { return MEM_MODEL_MMU_FULL; }
 
@@ -161,6 +162,8 @@ static void setup_test() {
     g_local_all_flushes = 0;
 
     memset(g_cpu_locals, 0, sizeof(g_cpu_locals));
+    memset(&g_asks, 0, sizeof(g_asks));
+    g_cpu_locals[0].runqueue.current_thread = &g_asks;
     memset(g_mm_mailboxes, 0, sizeof(g_mm_mailboxes));
     for (uint32_t i=0; i<MAX_CPUS; i++) {
         spin_lock_init(&g_mm_mailboxes[i].lock);
@@ -182,6 +185,8 @@ void test_tlb_shootdown_page_local_only() {
 
     assert(g_local_page_flushes == 1);
     assert(as.tlb_gen == 1);
+
+    assert(g_asks.usage.flushes == 0U); /* no other CPU had to do anything */
 
     // Remote cores shouldn't have received anything (ack_seq 0)
     assert(g_mm_mailboxes[1].ack_seq == 0);
@@ -215,6 +220,8 @@ void test_tlb_shootdown_page_remote() {
     assert(g_mm_mailboxes[1].req_seq == 1);
     assert(g_mm_mailboxes[1].ack_seq == 1);
     assert(g_mm_mailboxes[1].msg.scope == TLB_SCOPE_PAGE);
+
+    assert(g_asks.usage.flushes == 1U);
 
     // Core 2 should NOT have received a request
     assert(g_mm_mailboxes[2].req_seq == 0);
@@ -285,6 +292,7 @@ void test_tlb_broadcast_replaces_messages() {
     assert(g_broadcast_ranges == 1);
     assert(tlb_invalidate_remote(&as, 0x6000, 8192, TLB_INV_RANGE) == 0);
     assert(g_broadcast_ranges == 2);
+    assert(g_asks.usage.flushes == 2U);
     assert_no_messages();
     printf("test_tlb_broadcast_replaces_messages PASSED\n");
 }

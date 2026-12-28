@@ -568,6 +568,9 @@ void sched_activate_migrated(bh_thread_t *thread, sched_entity_t *entity) {
   entity->base_priority = thread->base_priority;
   entity->affinity_mask = thread->affinity_mask;
   thread->cpu_context = &entity->context;
+  if (thread->bound_core_id != core) {
+    thread->usage.moves++; /* and not given back by a CPU that did not answer */
+  }
   thread->bound_core_id = core;
   __atomic_store_n(&thread->migration_state, SCHED_MIG_NONE, __ATOMIC_RELEASE);
 

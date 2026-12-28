@@ -112,6 +112,25 @@ kstatus_t process_destroy(bh_process_t *process) {
   return K_OK;
 }
 
+void sched_usage_add(sched_usage_t *sum, const sched_usage_t *more) {
+  /* A thread may be on another CPU, which goes on counting */
+  sum->faults += __atomic_load_n(&more->faults, __ATOMIC_RELAXED);
+  sum->waits += __atomic_load_n(&more->waits, __ATOMIC_RELAXED);
+  sum->preempts += __atomic_load_n(&more->preempts, __ATOMIC_RELAXED);
+  sum->moves += __atomic_load_n(&more->moves, __ATOMIC_RELAXED);
+  sum->flushes += __atomic_load_n(&more->flushes, __ATOMIC_RELAXED);
+  sum->ticks += __atomic_load_n(&more->ticks, __ATOMIC_RELAXED);
+}
+
+void process_usage(const bh_process_t *process, sched_usage_t *out) {
+  *out = process->ended_usage;
+  uint32_t cursor = 0U;
+  const bh_thread_t *thread;
+  while ((thread = process_next_thread(process->process_id, &cursor)) != NULL) {
+    sched_usage_add(out, &thread->usage);
+  }
+}
+
 void sched_finish_ended_processes(void) {
   process_slot_t *slots = (process_slot_t *)sched_local_rq()->processes;
   for (size_t i = 0; i < SCHED_MAX_PROCESSES; ++i) {
@@ -227,6 +246,7 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   if (thread->process) {
     bh_process_t *owner = thread->process;
     if (owner->main_thread == thread) owner->main_thread = NULL;
+    sched_usage_add(&owner->ended_usage, &thread->usage);
     if (--owner->threads == 0U) {
       /* The program ends with its last thread */
       __atomic_store_n(&owner->ending, true, __ATOMIC_RELEASE);

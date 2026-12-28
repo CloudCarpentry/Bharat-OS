@@ -7,7 +7,10 @@ IPC, thread moves, capability operations, TLB flushes, the start and end of thre
 programs, and what they take in memory, with one CPU and with four. The same QEMU limits as
 below apply. `quality/benchmarks/linux/linux_compare.c` measures the same on Linux, and
 `tools/bench/run_arch_comparison.py` (with `quality/benchmarks/linux/linux_personality_bench.c`)
-compares Bharat-OS Native, Bharat-OS Linux Personality, and actual Linux across architectures.
+compares Bharat-OS Native, Bharat-OS Linux Personality, and actual Linux across architectures,
+with page faults, waits and moves between CPUs for each operation.
+`tools/bench/run_bench_diff.py --against <commit>` measures two versions in turn on the same
+machine and fails if an operation became slower.
 See `docs/architecture/kernel/smp-performance-baseline.md` and
 `docs/architecture/kernel/multi-arch-linux-comparison.md` for the results and what follows from them.
 

@@ -520,6 +520,7 @@ static bh_process_t *process_create_with(const char *name, struct mem_account *a
   slot->process.thread_run_ns = 0U;
   slot->process.thread_send_ns = 0U;
   slot->process.unattended = false;
+  slot->process.ended_usage = (sched_usage_t){0};
   slot->process.account = account;
   slot->process.starter = NULL;
   slot->process.personality_data = NULL;
@@ -908,6 +909,12 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
         rq->runnable_count++;
         sched_validate_rq(rq);
     }
+  }
+
+  if (current && current->state == THREAD_STATE_READY) {
+    current->usage.preempts++;
+  } else if (current && current->state != THREAD_STATE_TERMINATED) {
+    current->usage.waits++;
   }
 
   if (rq->move_needs_switch) {

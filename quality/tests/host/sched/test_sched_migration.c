@@ -2378,6 +2378,55 @@ static void test_threads_that_take_turns_join(void) {
   assert_settled_on(t, 2U);
 }
 
+static void test_usage_is_counted(void) {
+  reset();
+  bh_process_t *program = process_create("counted");
+  bh_thread_t *a = thread_create(program, entry);
+  bh_thread_t *b = thread_create(program, entry);
+  assert(a && b);
+  memset(a->cpu_context, 0x5A, 16);
+  memset(b->cpu_context, 0x5A, 16);
+  sched_reschedule();
+  bh_thread_t *runs = sched_current_thread();
+  bh_thread_t *other = runs == a ? b : a;
+  assert(runs == a || runs == b);
+  sched_on_timer_tick();
+  assert(runs->usage.ticks == 1U && other->usage.ticks == 0U);
+  bh_thread_yield();
+  assert(sched_current_thread() == other && runs->usage.preempts == 1U && runs->usage.waits == 0U);
+  sched_block();
+  assert(other->usage.waits == 1U && other->usage.preempts == 0U);
+
+  bh_thread_t *moving = ready_thread();
+  assert(sched_set_affinity(moving->thread_id, 1U << 1U) == 0);
+  run_all(10U);
+  assert_settled_on(moving, 1U);
+  assert(moving->usage.moves == 1U && runs->usage.moves == 0U);
+
+  /* The numbers stay when the threads are gone */
+  g_cpu = 0U;
+  sched_usage_t before, after;
+  other->usage.faults = 3U;
+  other->usage.flushes = 4U;
+  process_usage(program, &before);
+  assert(before.faults == 3U && before.flushes == 4U && before.waits == 1U);
+  assert(before.ticks == a->usage.ticks + b->usage.ticks);
+  assert(thread_destroy(other) == K_OK);
+  process_usage(program, &after);
+  assert(memcmp(&before, &after, sizeof(before)) == 0);
+}
+
+static void test_most_memory_of_an_account(void) {
+  mem_account_t *account = mem_account_create(100U);
+  assert(account && account->most == 0U);
+  assert(mem_account_charge(account, 60U) == K_OK);
+  assert(mem_account_charge(account, 60U) == K_ERR_QUOTA_EXCEEDED && account->most == 60U);
+  mem_account_uncharge(account, 50U);
+  assert(mem_account_charge(account, 20U) == K_OK && account->most == 60U);
+  assert(mem_account_charge(account, 40U) == K_OK && account->most == 70U);
+  mem_account_put(account);
+}
+
 static bh_thread_t *prepared_thread(uint32_t cpu) {
   g_cpu = cpu;
   bh_thread_t *t = thread_create_detached(NULL, entry);
@@ -2427,6 +2476,8 @@ int main(void) {
   test_new_threads_start_where_less_is();
   test_short_threads_stay();
   test_threads_that_take_turns_join();
+  test_usage_is_counted();
+  test_most_memory_of_an_account();
   test_idle_cpu_stops_its_tick();
   test_timer_and_clock_differ();
   test_deadlines_end_the_idle_sleep();
