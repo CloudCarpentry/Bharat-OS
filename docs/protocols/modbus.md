@@ -796,7 +796,9 @@ It does not modify `core/kernel/`, `core/arch/`, `core/hal/`,
 code, the native syscall ABI, Linux benchmarks, network drivers, UART drivers
 or the existing TCP/IP stack, shared industry pack configuration, global CI
 workflows, `interface/contracts/implementation_maturity.json`, or shared CMake
-files outside `core/stacks/modbus/CMakeLists.txt` (the library's own source
-list, updated to add `modbus_rtu_stream.c`).
+files outside the two source lists updated to add `modbus_rtu_stream.c`:
+`core/stacks/modbus/CMakeLists.txt` (library) and the existing `test_modbus`
+target in `quality/tests/host/CMakeLists.txt` (required so the shared host
+test build links the new portable source).
 Flipping `protocols.modbus.exists` in `delivery/packs/components.yaml` and
 wiring new tests into shared CMake/Nirmaan remain separate follow-ups.
