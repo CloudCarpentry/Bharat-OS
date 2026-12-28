@@ -7,11 +7,14 @@ IPC, thread moves, capability operations, TLB flushes, the start and end of thre
 programs, and what they take in memory, with one CPU and with four. The same QEMU limits as
 below apply. `quality/benchmarks/linux/linux_compare.c` measures the same on Linux, and
 `tools/bench/run_arch_comparison.py` (with `quality/benchmarks/linux/linux_personality_bench.c`)
-compares Bharat-OS Native, Bharat-OS Linux Personality, and actual Linux across all 7
+compares Bharat-OS Native, Bharat-OS Linux Personality, actual Linux (MMU/MMU-Lite targets),
+and RTOS peers such as Zephyr/FreeRTOS/RTEMS (lower-hardware MPU targets) across all 7
 architecture + memory-model configurations (`x86_64`, `arm64`, `riscv64` MMU-Full; `arm32` and
 `riscv32` MMU-Lite and MPU) on both Windows and Linux, with page faults, waits and moves
-between CPUs for each operation. Use `--list` to view the full matrix, or filter with
-`--arch`, `--memory-model`, or `--config`.
+between CPUs for each operation. Use `--list` to view the full matrix, filter with
+`--arch`, `--memory-model`, or `--config`, or run `tools/bench/prepare_linux_kernels.sh` on
+Linux/WSL to fetch Ubuntu Linux kernels into `build/linux-kernels/`. For on-demand CI runs,
+trigger the manual `.github/workflows/benchmark-comparison.yml` workflow.
 `tools/bench/run_bench_diff.py --against <commit>` measures two versions in turn on the same
 machine and fails if an operation became slower.
 See `docs/architecture/kernel/smp-performance-baseline.md` and

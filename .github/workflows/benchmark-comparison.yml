@@ -1,0 +1,201 @@
+name: Benchmark Comparison (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "Benchmark phase to execute"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - native
+          - bharat-linux
+          - actual-linux
+          - rtos
+      profile:
+        description: "Target configuration matrix to run"
+        required: true
+        default: "all-7"
+        type: choice
+        options:
+          - all-7
+          - mmu-full
+          - mmu-lite
+          - mpu-rtos
+          - x86_64-only
+      boots:
+        description: "Number of boots per configuration (median/p95/p99 reported)"
+        required: true
+        default: "3"
+        type: string
+      timeout:
+        description: "Per-boot QEMU timeout in seconds"
+        required: true
+        default: "300"
+        type: string
+      fetch_linux_kernels:
+        description: "Download Ubuntu Linux kernels for actual-linux comparison (MMU/MMU-Lite targets)"
+        required: true
+        default: true
+        type: boolean
+      rtos_kind:
+        description: "RTOS comparison peer for lower-hardware MPU targets"
+        required: true
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - zephyr
+          - freertos
+          - rtems
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan-matrix:
+    name: Plan Benchmark Matrix
+    runs-on: ubuntu-latest
+    outputs:
+      entries: ${{ steps.plan.outputs.entries }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve Configurations
+        id: plan
+        env:
+          BENCH_PROFILE: ${{ inputs.profile }}
+        run: |
+          ENTRIES=$(python3 - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, ".")
+          from tools.bench.run_arch_comparison import select_configs
+
+          profile = os.environ["BENCH_PROFILE"]
+          if profile == "all-7":
+              cfgs = select_configs()
+          elif profile == "mmu-full":
+              cfgs = select_configs(memory_models=["mmu-full"])
+          elif profile == "mmu-lite":
+              cfgs = select_configs(memory_models=["mmu-lite"])
+          elif profile == "mpu-rtos":
+              cfgs = select_configs(memory_models=["mpu"])
+          elif profile == "x86_64-only":
+              cfgs = select_configs(configs=["x86_64-mmu-full"])
+          else:
+              raise SystemExit(f"Unsupported profile: {profile}")
+
+          payload = [
+              {
+                  "config_id": c.config_id,
+                  "arch": c.arch,
+                  "memory_model": c.memory_model,
+                  "comparison_os": c.comparison_os,
+                  "cpus": c.cpus,
+              }
+              for c in cfgs
+          ]
+          print(json.dumps(payload))
+          PY
+          )
+          echo "entries=$ENTRIES" >> "$GITHUB_OUTPUT"
+
+  benchmark:
+    name: Bench (${{ matrix.entry.config_id }})
+    runs-on: ubuntu-26.04
+    needs: plan-matrix
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        entry: ${{ fromJson(needs.plan-matrix.outputs.entries) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Build, QEMU, and Linux Cross-Compile Toolchains
+        env:
+          PHASE: ${{ inputs.phase }}
+          COMP_OS: ${{ matrix.entry.comparison_os }}
+        run: |
+          PROFILES=(--profile build --profile qemu)
+          if [[ "$COMP_OS" == "linux" && ( "$PHASE" == "all" || "$PHASE" == "bharat-linux" || "$PHASE" == "actual-linux" ) ]]; then
+            PROFILES+=(--profile linux)
+          fi
+          tools/environment/setup.sh "${PROFILES[@]}"
+
+      - name: Prepare Linux Kernel Image (MMU / MMU-Lite targets)
+        if: >-
+          matrix.entry.comparison_os == 'linux' &&
+          inputs.fetch_linux_kernels == true &&
+          (inputs.phase == 'all' || inputs.phase == 'actual-linux')
+        run: |
+          bash tools/bench/prepare_linux_kernels.sh \
+            --arch "${{ matrix.entry.arch }}" \
+            --output-dir build/linux-kernels
+
+      - name: Note Lower-Hardware MPU / RTOS Comparison Scope
+        if: matrix.entry.comparison_os == 'rtos'
+        run: |
+          echo "Target ${{ matrix.entry.config_id }} (${{ matrix.entry.memory_model }}, ${{ matrix.entry.cpus }} CPUs) is a lower-hardware MPU target."
+          echo "Conventional MMU Linux is classified as UNSUPPORTED; RTOS peers (Zephyr / FreeRTOS / RTEMS) are evaluated under --phase rtos when images are present in build/rtos-images/."
+          mkdir -p build/rtos-images
+
+      - name: Run Benchmark Comparison
+        run: |
+          python3 tools/bench/run_arch_comparison.py \
+            --phase "${{ inputs.phase }}" \
+            --config "${{ matrix.entry.config_id }}" \
+            --boots "${{ inputs.boots }}" \
+            --timeout "${{ inputs.timeout }}" \
+            --kernels-dir build/linux-kernels \
+            --rtos-images-dir build/rtos-images \
+            --rtos-kind "${{ inputs.rtos_kind }}" \
+            --output-dir "build/bench-results/${{ matrix.entry.config_id }}"
+
+      - name: Upload Per-Config Results and Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-config-${{ matrix.entry.config_id }}
+          path: |
+            build/bench-results/${{ matrix.entry.config_id }}/
+            build/linux-kernels/manifest.json
+          if-no-files-found: warn
+
+  aggregate-report:
+    name: Aggregate Benchmark Report
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [plan-matrix, benchmark]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Python YAML
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-yaml
+
+      - name: Download All Per-Config Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bench-config-*
+          path: build/bench-merge
+
+      - name: Merge Reports and Generate Unified Summary
+        run: |
+          python3 tools/bench/run_arch_comparison.py \
+            --phase report \
+            --merge-dir build/bench-merge \
+            --output-dir build/bench-summary
+          cat build/bench-summary/arch_comparison.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Unified Benchmark Comparison Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-comparison-report
+          path: |
+            build/bench-summary/arch_comparison.md
+            build/bench-summary/arch_comparison.json

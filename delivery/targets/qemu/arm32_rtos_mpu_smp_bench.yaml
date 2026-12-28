@@ -74,7 +74,7 @@ run:
     - "-serial"
     - "null"
     - "-serial"
-    - "mon:stdio"
+    - "stdio"
 
 debug:
   backend: gdb_remote
