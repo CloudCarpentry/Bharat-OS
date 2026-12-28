@@ -71,9 +71,15 @@ In graphical mobile builds (`x86_64_mobile_gui`, `arm64_mobile_gui`, `riscv64_mo
 ### Kernel IPC Payload Ceiling (`<= 72 bytes`)
 `BHARAT_IPC_CONTRACT_PAYLOAD_MAX` is `72` bytes (`128 - 56`). `bharat_mobile_native_ipc.c` and `bharat_power_native_ipc.c` transparently transfer SMS via bounded 64-byte chunks (`BH_TEL_OP_SEND_SMS_CHUNK` / `BH_TEL_OP_RECV_SMS_CHUNK`) and thermal telemetry via `BH_PWR_OP_GET_THERMAL_SUMMARY` (24 bytes) + `BH_PWR_OP_GET_THERMAL_ZONE` (8 bytes).
 
+### WP-003R Security Hardening & Portrait Display
+- **Deny-by-default ACLs**: Both `mobile.telephony` (`BH_TEL_OP_GRANT_CLIENT` / `BH_TEL_OP_REVOKE_CLIENT`) and `system.device_power` (`BH_PWR_OP_GRANT_CLIENT` / `BH_PWR_OP_REVOKE_CLIENT`) deny all clients by default. Trusted `init` (`pid <= 8` with `BH_IPC_AUTHORITY_TYPE_PROCESS`) provisions explicit capability grants bound to `(sender_pid, process_object_id, boot_session_id)`.
+- **PID-reuse & session eviction**: Any mismatch in `process_object_id` or `boot_session_id` evicts the stale ACL entry and any active SMS assembly sessions, returning `BH_TEL_ERR_UNAUTHORIZED` / `BH_PWR_ERR_UNAUTHORIZED`.
+- **x86_64 Portrait (`480x800`)**: `core/arch/x86/x86_64/boot/boot.S` and `core/arch/x86/x86_64/boot_video_efi.c` select `480x800` when `BHARAT_PROFILE_MOBILE` is enabled while preserving `1024x768` for desktop targets.
+
 ### Build and QEMU Launch Commands
 **Linux / WSL:**
 ```bash
+python3 tools/test/qemu_mobile_e2e.py --arch all --timeout 90
 python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/arm64_mobile_gui.yaml --input --click 55 230
 python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/riscv64_mobile_gui.yaml --input --click 55 230
 python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/x86_64_mobile_gui.yaml --input --click 55 230
@@ -81,13 +87,14 @@ python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/x86_64_mobil
 **Windows PowerShell:**
 ```powershell
 .\nirmaan.ps1 build arm64_mobile_gui
+python tools/test/qemu_mobile_e2e.py --arch all --timeout 90
 python tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/arm64_mobile_gui.yaml --input --click 55 230
 ```
 
 | Wi-Fi / Bluetooth / GNSS / Audio / Camera | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | REQUIRED |
 | Battery / Charging / Thermal PMIC | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | REQUIRED (AXP803) |
 
-## 6. Required Future PinePhone (Allwinner A64) Board Support
+## 7. Required Future PinePhone (Allwinner A64) Board Support
 
 To bring up Bharat Mobile OS on physical PinePhone hardware:
 1. Board manifest (`platform/boards/pinephone_a64/`) with Allwinner A64 DTB, UART0 console, and MMIO regions.
