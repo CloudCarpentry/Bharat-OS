@@ -1,5 +1,5 @@
 ---
-title: "Modbus Protocol Library (`BH-PROTO-001` / `001B` / `001C`)"
+title: "Modbus Protocol Library (`BH-PROTO-001` / `001B` / `001C` / `001D`)"
 status: Draft
 owner: Documentation Working Group
 last_updated: 2026-12-28
@@ -13,22 +13,29 @@ see_also:
   - README.md
 ---
 
-# Modbus Protocol Library (`BH-PROTO-001` / `001B` / `001C`)
+# Modbus Protocol Library (`BH-PROTO-001` / `001B` / `001C` / `001D`)
 
 Portable, freestanding C implementation of Modbus RTU and Modbus TCP (MBAP)
 framing, register maps, exception handling, a transport-independent client with
-monotonic-clock timeouts, a bounded Modbus TCP stream assembler, and a
-transport-independent energy-monitoring foundation.
+monotonic-clock timeouts, bounded TCP and RTU stream assemblers, and a
+transport-independent energy-monitoring foundation usable over TCP or RTU.
 
 - **BH-PROTO-001**: RTU/TCP framing, read-only meter simulator, client/server.
 - **BH-PROTO-001B**: bounded TCP stream assembly for partial and batched frames.
 - **BH-PROTO-001C**: real host POSIX TCP transport adapter, TCP session recovery
   contract, corrected meter arithmetic and units, energy-monitoring sample
   collector (CLI), loopback meter server, and a runnable fault-injection demo.
+- **BH-PROTO-001D**: bounded RTU serial stream assembly (t1.5/t3.5 framing,
+  CRC/length/oversize/inter-character validation, recovery, injectable clock),
+  host POSIX serial transport adapter (termios, partial I/O, bounded timeouts,
+  reopen/recovery), PTY-based serial meter server and serial energy demo/tests,
+  TCP/RTU transport selection in the energy monitor, RTU interoperability tests
+  and host benchmarks.
 
-The freestanding protocol library remains free of OS, socket, network-driver
-and scheduler dependencies. All POSIX socket code lives outside it under
-`core/stacks/modbus/host/` and is compiled only into host tests and examples.
+The freestanding protocol library remains free of OS, socket, serial-device,
+network-driver and scheduler dependencies. All POSIX socket/serial code and PTY
+helpers live outside it under `core/stacks/modbus/host/` and are compiled only
+into host tests and examples. The portable library does not depend on Linux.
 
 ## Location
 
@@ -39,21 +46,28 @@ and scheduler dependencies. All POSIX socket code lives outside it under
   - `core/stacks/modbus/modbus_crc.c`
   - `core/stacks/modbus/modbus_frame.c`
   - `core/stacks/modbus/modbus_stream.c`
+  - `core/stacks/modbus/modbus_rtu_stream.c` — bounded RTU stream assembler
   - `core/stacks/modbus/modbus_server.c`
   - `core/stacks/modbus/modbus_client.c`
   - `core/stacks/modbus/energy_monitor.c`
 - Host-only POSIX components (not in the freestanding library):
   - `core/stacks/modbus/host/modbus_tcp_posix.{h,c}` — TCP transport adapter and loopback listener
   - `core/stacks/modbus/host/modbus_meter_server_posix.{h,c}` — loopback read-only meter server with fault injection
+  - `core/stacks/modbus/host/modbus_serial_posix.{h,c}` — POSIX serial transport adapter and PTY helper
+  - `core/stacks/modbus/host/modbus_meter_serial_server_posix.{h,c}` — PTY RTU read-only meter server with fault injection
 - Host tests:
   - `quality/tests/host/protocols/modbus/test_modbus.c` (existing, extended)
   - `quality/tests/host/protocols/modbus/test_energy_monitor.c`
   - `quality/tests/host/protocols/modbus/test_modbus_transport.c`
+  - `quality/tests/host/protocols/modbus/test_modbus_rtu.c` — deterministic RTU stream/client tests
+  - `quality/tests/host/protocols/modbus/test_modbus_serial.c` — real PTY serial tests
   - `quality/tests/host/protocols/modbus/run_host_tests.sh`
 - Example / demonstration:
-  - `core/stacks/modbus/examples/energy_monitor/modbus_energy_monitor.c` — collector CLI
-  - `core/stacks/modbus/examples/energy_monitor/modbus_energy_demo.c` — fault-injection demo and `serve` mode
-  - `core/stacks/modbus/examples/energy_monitor/build.sh`, `run_demo.sh`, `test_interop.py`
+  - `core/stacks/modbus/examples/energy_monitor/modbus_energy_monitor.c` — collector CLI (TCP/RTU)
+  - `core/stacks/modbus/examples/energy_monitor/modbus_energy_demo.c` — TCP fault-injection demo and `serve` mode
+  - `core/stacks/modbus/examples/energy_monitor/modbus_serial_demo.c` — PTY serial meter demo and serial `serve` mode
+  - `core/stacks/modbus/examples/energy_monitor/bench_modbus.c` — host latency/CPU/memory benchmark
+  - `core/stacks/modbus/examples/energy_monitor/build.sh`, `run_demo.sh`, `run_serial_demo.sh`, `test_interop.py`
 - Design diagram: [`modbus-tcp-stream-assembler.svg`](modbus-tcp-stream-assembler.svg)
 
 ## Status
@@ -71,18 +85,25 @@ and scheduler dependencies. All POSIX socket code lives outside it under
 | Session recovery after timeout/corruption/disconnect | Implemented and host-tested | Real TCP fault-injection tests and demo scenarios |
 | Independent Modbus interoperability | Verified on host loopback | Python stdlib client against Bharat server and Python server against Bharat client |
 | Energy monitoring foundation + CLI | Implemented and host-tested | `energy_monitor.c/.h`, `test_energy_monitor`, `modbus_energy_monitor` |
-| Native Bharat runtime qualification | Pending | No kernel/driver/netstack transport adapter; no QEMU/on-target Modbus run |
-| Physical device qualification | Pending | No physical meter or hardware adapter tested |
+| Bounded RTU stream assembly (t1.5/t3.5, CRC, oversize, recovery) | Implemented and host-tested | `modbus_rtu_stream.c`, deterministic `test_modbus_rtu` |
+| Host POSIX serial transport + PTY meter server | Implemented and host-tested (PTY only) | `modbus_serial_posix.{h,c}`, `modbus_meter_serial_server_posix.{h,c}`, `test_modbus_serial` |
+| Energy monitoring over TCP or RTU | Implemented and host-tested | `bh_energy_monitor_init_ex`, TCP regression + PTY RTU tests |
+| Independent RTU interoperability | Verified on host PTY | Python stdlib RTU server/client with hand-built CRC-16 frames |
+| Native Bharat runtime qualification | NOT RUN | No kernel/UART/driver/netstack transport adapter; no QEMU/on-target Modbus run |
+| Physical RS-485 device qualification | NOT RUN | No RS-485 transceiver, direction control or physical meter tested |
 | Industry pack qualification | Blocked | `delivery/packs/components.yaml` context only; pack qualification is separate |
 
 Three qualification levels are deliberately kept separate:
 
-1. **Host socket interoperability** — verified in this change on Linux loopback
-   sockets (Bharat-to-Bharat and independent Python client/server).
-2. **Native Bharat runtime qualification** — NOT done. The host POSIX adapter
-   is not the Bharat runtime transport.
-3. **Physical device qualification** — NOT done. No real meter or serial/TCP
-   plant hardware was used.
+1. **Host transport interoperability** — verified on Linux loopback TCP
+   sockets and on Linux pseudo-terminals (PTY byte streams), Bharat-to-Bharat
+   and independent Python client/server, with hand-built RTU CRC-16 frames.
+   **PTY testing does not validate RS-485 electrical behaviour or hardware
+   half-duplex direction control.**
+2. **Native Bharat runtime qualification** — NOT RUN. The host POSIX adapters
+   are not the Bharat runtime transports.
+3. **Physical device qualification** — NOT RUN. No real meter, RS-485
+   transceiver, bias/termination or serial/TCP plant hardware was used.
 
 ## Engineering Guarantees
 
@@ -151,6 +172,121 @@ for the payload; it reuses `bh_modbus_tcp_decode()` for complete frames.
 Incomplete data returns `BH_MODBUS_NEED_MORE`. A bad header/decoder result
 latches a fault and discards buffered bytes; only `bh_modbus_tcp_stream_reset()`
 clears it.
+
+## Modbus RTU Stream Assembly and Serial Transport (`BH-PROTO-001D`)
+
+### Timing rules and serial configurations
+
+The portable stream uses the Modbus Serial Line specification rules:
+
+- For `baud_rate > 19200`: fixed `t1.5 = 750 us`, `t3.5 = 1750 us`.
+- For `baud_rate <= 19200`: `char_bits = 1 start + 8 data + parity (0/1) + stop bits (1/2)`;
+  `t1.5 = ceil(1.5e9 * char_bits / baud)` ns and `t3.5 = ceil(3.5e9 * char_bits / baud)` ns.
+- Validated ranges: baud `1..10000000`, parity `none|odd|even`, stop bits `1|2`.
+  Invalid configurations return `BH_MODBUS_ERR_INVALID_ARG` (fail closed).
+
+| Configuration | `char_bits` | `t1.5` | `t3.5` |
+|---|---|---|---|
+| 9600 8N1 | 10 | 1562500 ns | 3645834 ns |
+| 9600 8E2 | 12 | 1875000 ns | 4375000 ns |
+| 19200 8O1 | 11 | 859375 ns | 2005209 ns |
+| 115200 8N1 | 10 | 750000 ns (fixed) | 1750000 ns (fixed) |
+| 10000000 8E2 | 12 | 750000 ns (fixed) | 1750000 ns (fixed) |
+
+### Portable RTU stream assembler
+
+![RTU stream data flow](modbus-tcp-stream-assembler.svg)
+
+```mermaid
+flowchart LR
+    B["Serial transport fragments<br/>1..N bytes per recv"] --> F["bh_modbus_rtu_stream_feed()<br/>gap check + bounded 256-byte buffer"]
+    F -->|"gap > t1.5, < t3.5"| T["Reject partial (BAD_FRAME)<br/>timing_errors++"]
+    F -->|"exceeds 256 bytes"| O["Reject oversize (BAD_LENGTH)<br/>discard until t3.5 silence"]
+    F --> A["bh_modbus_rtu_stream_advance()<br/>silence >= t3.5"]
+    A --> D["bh_modbus_rtu_decode()<br/>CRC-16 + length validation"]
+    D --> E["Bounded event queue (4)<br/>OK or error event"]
+    E --> N["bh_modbus_rtu_stream_next()"]
+```
+
+The assembler is transport-independent and uses only an injected monotonic
+clock (`now_ns` passed to `feed`/`advance`):
+
+- `bh_modbus_rtu_stream_init/reset`: clear buffered bytes, events and counters.
+- `bh_modbus_rtu_stream_feed(stream, data, len, now_ns)`: append bytes. A gap
+  `> t1.5` (and `< t3.5`) between characters rejects the partial frame with
+  `BH_MODBUS_ERR_BAD_FRAME` (`timing_errors`). A gap `>= t3.5` finalizes the
+  previous frame before starting a new one, so back-to-back frames work. More
+  than 256 bytes rejects the frame as oversized (`oversized_errors`) and ignores
+  bytes until the next `t3.5` silent interval.
+- `bh_modbus_rtu_stream_advance(stream, now_ns)`: finalize at `t3.5` silence.
+  Runs `bh_modbus_rtu_decode()`: length < 4 or > 256 -> `BAD_LENGTH`,
+  bad CRC -> `BAD_CRC`, otherwise `BH_MODBUS_OK` with unit and PDU.
+- `bh_modbus_rtu_stream_next`: pops one event from a fixed 4-entry queue. When
+  full, new events are dropped and counted (`events_dropped`).
+- Errors are queued as events, not latched: noise, truncated, CRC or timing
+  errors do not block later valid frames on the same line.
+- Clock regression (`now_ns < last_byte_ns`) is counted (`clock_errors`) and does
+  not finalize frames; elapsed arithmetic never wraps.
+- Fixed storage only: 256-byte frame buffer and 4 event slots. No dynamic
+  allocation, no busy-wait, no spin loops.
+
+### Client integration and backward compatibility
+
+`bh_modbus_client_init_ex(client, mode, transport, timeout_ns, rtu_config)`
+selects the bounded RTU stream path when `mode == RTU` and `rtu_config != NULL`.
+`bh_modbus_client_init()` and `rtu_config == NULL` keep the legacy RTU behavior
+(one complete ADU per `recv`) for existing callers; TCP ignores `rtu_config`.
+The stream client waits on the serial transport bounded by both the transaction
+deadline and the frame's `last_byte + t3.5` deadline, then finalizes the frame
+via `advance()`. Per-exchange stale partial bytes/events are discarded without
+clearing statistics; RTU line errors return the rejection status and the next
+request recovers on the same open line.
+
+### Host POSIX serial transport (`core/stacks/modbus/host/modbus_serial_posix.{h,c}`)
+
+- Opens the device non-blocking (`O_RDWR | O_NOCTTY | O_NONBLOCK`), configures
+  raw 8-bit termios with configured parity (`PARENB`/`PARODD`), stop bits
+  (`CSTOPB`), no flow control, `VMIN=0`, `VTIME=0`, and standard baud rates
+  (`1200` through `4000000` where supported by the host). Unsupported rates fail
+  closed with `BH_MODBUS_SERIAL_ERR_BAUD_UNSUPPORTED`.
+- Partial writes loop with `poll(POLLOUT)` and partial reads loop with
+  `poll(POLLIN)`, both bounded by the transaction deadline and handling `EINTR`.
+- Send timeout closes the descriptor (line state ambiguous); the next request
+  reopens with bounded `max_open_attempts` and `reopen_delay_ns`.
+- Receive timeout (normal between RTU frames) keeps the port open so the next
+  poll continues on the same line; it increments `receive_timeouts`.
+- EOF/disconnect closes the descriptor, sets `eof`, and reports
+  `BH_MODBUS_SERIAL_ERR_EOF`/`DISCONNECTED`.
+- `session_invalidate` closes the descriptor; next send/recv reopens with
+  bounded attempts. `close()` is idempotent and leaves counters readable.
+- `bh_modbus_serial_posix_open_pty()` creates a PTY pair for tests/demos.
+- **Limits**: PTY testing validates framing, byte-stream fragmentation, timing
+  logic and error/recovery paths only. It does NOT validate RS-485 electrical
+  behaviour (A/B levels, biasing, termination, common-mode range, isolation) or
+  half-duplex hardware direction control (RTS/DE).
+
+### PTY serial meter server
+
+`bh_modbus_meter_serial_server_t` owns a PTY master, feeds received bytes into
+the portable `bh_modbus_rtu_stream_t`, validates CRC/timing, and serves the
+existing read-only meter register map via `bh_modbus_server_handle_pdu()` and
+`bh_modbus_rtu_encode()`. Requests for other unit IDs are ignored. Fault
+injection (applied once at `fault_at_request`): `DROP`, `BAD_CRC`, `TRUNCATE`,
+`BAD_UNIT`, `DELAY`, `CHUNKED` (split response writes). The simulator stays
+read-only; FC 05/06/15/16 return exception `0x01`.
+
+### Energy monitor transport selection
+
+`bh_energy_monitor_init_ex(monitor, config, transport_kind, rtu_config, transport)`
+adds `BH_ENERGY_TRANSPORT_TCP` (default) and `BH_ENERGY_TRANSPORT_RTU`.
+`bh_energy_monitor_init()` remains the unchanged TCP entry point, and
+`bh_energy_monitor_config_t` layout is unchanged so existing TCP callers stay
+binary/source compatible. For RTU, `rtu_config` is required and the monitor
+client uses the bounded RTU stream path. Register map, scaling, validation,
+stale detection and quality flags are shared across both transports. Default
+stale timeout (`3 x poll_interval_ns`) is computed with saturation to avoid
+`uint64_t` overflow; backward monotonic clock observations increment
+`monitor.clock_errors` and elapsed time clamps to zero.
 
 ## Real TCP Transport Adapter (`BH-PROTO-001C`)
 
@@ -318,11 +454,12 @@ reserved, read-only.
 - The simulator remains deterministic and read-only by default. Write attempts
   return exception `0x01` and do not change holding registers.
 
-## Energy Monitoring Foundation (`BH-PROTO-001C`)
+## Energy Monitoring Foundation (`BH-PROTO-001C` / `001D`)
 
 `energy_monitor.h/.c` is transport-independent. `bh_energy_monitor_init()`
-takes any `bh_modbus_transport_t`; polling, validation, stale handling and
-counters do not know about sockets or POSIX.
+(TCP) and `bh_energy_monitor_init_ex()` (TCP or RTU) take any
+`bh_modbus_transport_t`; polling, validation, stale handling and counters do not
+know about sockets, serial devices or POSIX.
 
 - `bh_energy_monitor_poll()` reads all 10 input registers (FC 04, quantity 10).
 - Returns `BH_MODBUS_OK` when the protocol read succeeded; always inspect
@@ -359,12 +496,20 @@ core/stacks/modbus/examples/energy_monitor/build/modbus_energy_monitor \
   --host 127.0.0.1 --port 1502 --unit 1 --count 3 \
   --interval-ms 1000 --timeout-ms 500 --stale-ms 3000 \
   --reconnect 2 --format json
+
+# Same collector over Modbus RTU on a serial device / PTY slave
+core/stacks/modbus/examples/energy_monitor/build/modbus_energy_monitor \
+  --transport rtu --device /dev/pts/N --baud 9600 --parity none \
+  --stop-bits 1 --unit 1 --count 3 --interval-ms 1000 \
+  --timeout-ms 500 --stale-ms 3000 --reconnect 2 --format csv
 ```
 
 Options: `--host`, `--port`, `--unit`, `--interval-ms`, `--count` (0 until
 signal), `--timeout-ms`, `--stale-ms`, `--reconnect`, `--retry-ms`,
-`--format json|csv`, `--help`. Exit code: `0` all samples valid, `1` at least
-one failure/invalid sample, `2` usage/transport-init error.
+`--format json|csv`, `--transport tcp|rtu`, `--device PATH`, `--baud RATE`,
+`--parity none|odd|even`, `--stop-bits 1|2`, `--help`. Exit code: `0` all
+samples valid, `1` at least one failure/invalid sample, `2` usage/transport-init
+error.
 
 Sample JSON record observed from the loopback simulated meter:
 
@@ -392,7 +537,14 @@ bash core/stacks/modbus/examples/energy_monitor/run_demo.sh
 core/stacks/modbus/examples/energy_monitor/build/modbus_energy_demo \
   serve --port 0 --max-requests 3
 
-# Independent Python stdlib interoperability tests
+# PTY serial energy meter demonstration (JSON or CSV)
+bash core/stacks/modbus/examples/energy_monitor/run_serial_demo.sh
+bash core/stacks/modbus/examples/energy_monitor/run_serial_demo.sh --format csv
+
+# Host benchmark (latency, idle-wait CPU, recovery, struct sizes)
+core/stacks/modbus/examples/energy_monitor/build/bench_modbus --iterations 50
+
+# Independent Python stdlib interoperability tests (TCP + RTU over PTY)
 python3 core/stacks/modbus/examples/energy_monitor/test_interop.py
 ```
 
@@ -405,8 +557,19 @@ MBAP/PDU bytes in Python and does not call Bharat code for framing or decoding:
   expected registers; FC 06 write returns exception `0x86/0x01`; FC 03 confirms
   holding register 0 remains `2300`.
 
-These are host loopback socket interoperability results, not native Bharat
-runtime or physical device qualification.
+RTU interoperability uses only the Python standard library and a real
+pseudo-terminal (`pty.openpty()`):
+
+- Independent Python RTU server -> Bharat RTU collector CLI (`--transport rtu
+  --device <PTY slave>`): two valid JSON samples with CRC-16 validated frames,
+  signed temperature `-4.5 degC`.
+- Independent Python RTU client (hand-built CRC-16 frames on the PTY slave) ->
+  Bharat serial `modbus_serial_demo serve`: FC 04 returns the 10 expected
+  registers; FC 06 returns exception `0x86/0x01`; FC 03 confirms holding
+  register 0 remains `2300`.
+
+These are host loopback socket/PTY interoperability results, not native Bharat
+runtime or physical device/RS-485 qualification.
 
 ## Host Test Commands and Results
 
@@ -426,20 +589,56 @@ EXTRA_CFLAGS="-g -fsanitize=address,undefined -fno-omit-frame-pointer" \
 | Check | Observed result |
 |---|---|
 | Existing `test_modbus` (extended for new meter units) | PASS |
-| `test_energy_monitor` (conversions, signed temp, overflow, bounds, stale, counters) | PASS |
+| `test_energy_monitor` (conversions, signed temp, overflow, bounds, stale, clock regression, counters) | PASS |
 | `test_modbus_transport` (real loopback TCP, 3-byte response fragments, partial send deadline, session recovery, bounded reconnect) | PASS |
-| Same tests with ASan + UBSan | PASS |
-| Sanitized `modbus_energy_demo all` | PASS |
-| `run_demo.sh` all 7 scenarios | PASS |
-| Independent Python server -> Bharat client | PASS (2 valid samples, temp -4.5 C) |
-| Independent Python client -> Bharat server | PASS (FC04 values, FC06 exception 0x01, read-only intact) |
-| Freestanding compile host GCC (`-ffreestanding -fno-builtin`) | PASS |
-| Freestanding compile 32-bit (`gcc -m32 -ffreestanding`) | PASS |
-| ARM64 / ARM32 / RISC-V 64 / RISC-V 32 cross-compile | BLOCKED — no cross toolchains installed (`aarch64-linux-gnu-gcc`, `arm-linux-gnueabihf-gcc`, `riscv64-linux-gnu-gcc`, etc. missing) |
-| `python3 tools/agents/verify.py --changed-files ...` | Layer References, Display Tiers, UI Assets, Scheduler Ownership PASS; Agent Config FAIL due to 42 pre-existing skill frontmatter issues not in this diff |
-| `python3 tools/abi/syscall_abi.py --check` | PASS |
+| `test_modbus_rtu` (timing rules, byte-by-byte partial, back-to-back, invalid CRC, wrong unit, truncated, oversized+discard, inter-char timing, timeout, recovery, clock edge cases, queue bound, RTU energy monitor) | PASS |
+| `test_modbus_serial` (real PTY byte stream, 8E2 115200, 9600 8N1, chunked writes, bad CRC, truncated, wrong unit, dropped reply timeout, delayed reply timeout, stale, reopen, unsupported baud) | PASS |
+| Same 5 suites with ASan + UBSan (`--sanitize`) | PASS |
+| `run_demo.sh` (7 TCP scenarios) | PASS |
+| `run_serial_demo.sh` (PTY RTU: valid, timeout failure, stale, recovery; JSON and CSV) | PASS |
+| Independent Python server -> Bharat client (TCP) | PASS (2 valid samples, temp -4.5 C) |
+| Independent Python client -> Bharat server (TCP) | PASS (FC04 values, FC06 exception 0x01, read-only intact) |
+| Independent Python RTU server (PTY) -> Bharat RTU collector CLI | PASS (CRC-16, 2 valid samples, temp -4.5 C) |
+| Independent Python RTU client (PTY) -> Bharat serial server | PASS (CRC-16 FC04, FC06 exception 0x01, FC03 2300 intact) |
+| Freestanding compile host GCC (`-ffreestanding -fno-builtin -Os -Wall -Wextra -Werror`) | PASS (all 7 library modules) |
+| Freestanding compile 32-bit (`gcc -m32 -ffreestanding`) | PASS (all 7 library modules) |
+| ARM64 / ARM32 / RISC-V 64 / RISC-V 32 cross-compile | NOT RUN / BLOCKED — no cross toolchains installed (`aarch64-linux-gnu-gcc`, `arm-linux-gnueabihf-gcc`, `riscv64-linux-gnu-gcc`, `riscv32-unknown-elf-gcc`, `clang` missing) |
+| `python3 tools/agents/verify.py --changed-files <changed files>` | Layer References, Display Tiers, UI Assets, Scheduler Ownership PASS; Agent Config FAIL due to 42 pre-existing skill frontmatter issues not in this diff; Syscall ABI SKIPPED (no ABI changes) |
+| `python3 tools/abi/syscall_abi.py --check` | PASS (no syscall/ABI changes) |
 | Native Bharat runtime / QEMU Modbus run | NOT RUN |
-| Physical device / plant meter qualification | NOT RUN |
+| Physical RS-485 / meter qualification | NOT RUN |
+
+### PTY and TCP fault-injection results (`BH-PROTO-001D`)
+
+| Injected serial fault (PTY) | First poll result | Recovery on same open line |
+|---|---|---|
+| Bad CRC | `BH_MODBUS_ERR_BAD_CRC` | Second poll valid, no reopen |
+| Truncated frame (>= 4 bytes, finalized at t3.5) | `BH_MODBUS_ERR_BAD_CRC` | Second poll valid |
+| Truncated frame (< 4 bytes, deterministic stream test) | `BH_MODBUS_ERR_BAD_LENGTH` | Subsequent frame accepted |
+| Wrong unit ID in reply | `BH_MODBUS_ERR_BAD_UNIT_ID` | Second poll valid |
+| Request ignored (wrong unit / dropped reply) | `BH_MODBUS_ERR_TIMEOUT`; port stays open | Second poll valid |
+| Delayed reply past deadline | `BH_MODBUS_ERR_TIMEOUT` | Second poll valid after delay drains |
+| Oversized request (> 256 bytes) | Stream rejects as `BAD_LENGTH`, discards until t3.5 | Valid frame after silence accepted |
+| Inter-character gap > t1.5 | `BH_MODBUS_ERR_BAD_FRAME`, timing error counted | Valid frame after silence accepted |
+| Chunked reply with gaps < t1.5 | Reassembled into one valid frame | — |
+
+### Host benchmark results (`bench_modbus --iterations 50`, x86_64 Linux host)
+
+| Measurement | Result | Notes |
+|---|---|---|
+| RTU over PTY, 9600 8N1 | 50/50 success, 0 timeout; mean 8852 us, p95 9026 us, max 12009 us | `t3.5 = 3.65 ms`; PTY does not emulate wire time (theoretical 33-byte frame time at 9600 baud = 34.4 ms) |
+| RTU over PTY, 115200 8N1 | 50/50 success, 0 timeout; mean 4723 us, p95 5615 us, max 6479 us | fixed `t3.5 = 1.75 ms`; theoretical wire time 2.86 ms |
+| TCP loopback (127.0.0.1) | 50/50 success, 0 timeout; mean 92 us, p95 134 us, max 147 us | one persistent connection |
+| RTU idle wait (dropped reply, 100 ms deadline) | wait 101.3 ms, process CPU 0 us (< clock resolution; < 0.1% utilization) | client blocks in `poll()`; no busy-wait |
+| TCP idle wait (100 ms delayed reply) | wait 101.6 ms, process CPU 0 us (< clock resolution; < 0.1% utilization) | client blocks in `poll()` |
+| RTU recovery after dropped reply (20 ms timeout) | timeout then success; total recovery latency 25 ms | same open serial line |
+| Success/timeout counts | RTU 50 successes/0 timeouts per rate; TCP 50/0; recovery scenario 1 expected timeout | — |
+
+Software overhead cannot be separated from PTY scheduling noise at microsecond
+precision, but is far below the theoretical serial wire time. On a real
+9600-baud line the 34.4 ms wire time dominates; the PTY result shows only
+`t3.5` timer wait plus software overhead. RTU and TCP numbers are therefore
+**not** a like-for-like wire-speed comparison.
 
 ### Fault-injection results (real loopback TCP sockets)
 
@@ -464,19 +663,40 @@ does not allocate on the heap.
 |---|---|---|
 | `bh_modbus_pdu_t` | 264 bytes | 1 function + 252 data + length/padding |
 | `bh_modbus_tcp_stream_t` | 552 bytes | fixed 520-byte buffer + indices/counters/fault |
-| `bh_modbus_client_t` | 640 bytes | includes one TCP stream |
+| `bh_modbus_rtu_stream_t` | 1488 bytes | 256-byte frame buffer + 4 events x 272 bytes + timing/counters |
+| `bh_modbus_rtu_event_t` | 272 bytes | status + unit + decoded PDU |
+| `bh_modbus_client_t` | 2144 bytes | includes TCP stream and RTU stream/config |
 | `bh_modbus_transport_t` | 48 bytes | 6 function pointers + ctx |
-| `bh_energy_monitor_t` | 784 bytes | includes client + last sample + counters |
+| `bh_energy_monitor_t` | 2304 bytes | includes client + last sample + counters |
 | `bh_energy_sample_t` | 48 bytes | timestamp, scaled fields, quality/flags |
 | `bh_modbus_meter_sim_t` | 96 bytes | 10 input regs, 4 holding regs, bits, map |
 | `bh_modbus_posix_t` (host only) | 256 bytes | socket/address/state/counters |
 | `bh_modbus_meter_server_t` (host only) | 136 bytes | listener/config/stats |
+| `bh_modbus_serial_posix_t` (host only) | 384 bytes | fd/path/config/counters |
+| `bh_modbus_serial_meter_server_t` (host only) | 1888 bytes | PTY fd/path/stream/config/stats |
+
+Maximum RTU frame-buffer memory: 256 bytes (`BH_MODBUS_RTU_MAX_ADU`) per
+stream; the stream event queue is bounded at `4 x sizeof(bh_modbus_rtu_event_t)`.
+The portable library allocates nothing on the heap.
+
+Code size (`cc -Os -ffreestanding -fno-builtin`, x86_64 host, `size` text bytes):
+
+| Module | Text bytes |
+|---|---|
+| `modbus_crc.o` | 147 |
+| `modbus_frame.o` | 903 |
+| `modbus_stream.o` | 772 |
+| `modbus_rtu_stream.o` | 1782 |
+| `modbus_server.o` | 1322 |
+| `modbus_client.o` | 2511 |
+| `energy_monitor.o` | 1463 |
+| **Total freestanding library** | **8900** |
 
 Temporary stack use: `client_exchange()` uses two 260-byte ADU buffers plus
-request/response PDUs and stream state; the meter server uses one 552-byte
-stream plus 260-byte receive buffer and a 520-byte combined buffer only in the
-extra-response fault path. The collector CLI uses no heap allocations of its
-own; the host `pthread`/C runtime may allocate for thread startup in the demo.
+request/response PDUs and stream state; the RTU path adds no heap use. The
+meter server uses one stream plus 256-byte receive buffer. The collector CLI
+uses no heap allocations of its own; the host demo CLI/benchmark use `pthread`
+and the benchmark uses `calloc` for its latency sample array.
 
 ## Known Limitations
 
@@ -494,8 +714,24 @@ own; the host `pthread`/C runtime may allocate for thread startup in the demo.
 - The host adapter is loopback-only by default; enabling `allow_non_loopback`
   is explicit and unauthenticated Modbus must not be exposed on external
   interfaces.
-- RTU framing still expects a complete ADU from the transport; RTU inter-frame
-  timing is not modelled.
+- The legacy `bh_modbus_client_init()` RTU path still expects one complete ADU
+  per `recv`; RTU framing/timing requires `bh_modbus_client_init_ex()` or
+  `bh_energy_monitor_init_ex()` with an RTU config.
+- The RTU stream event queue is fixed at 4 entries; extreme bursts of invalid
+  frames can drop events (`events_dropped` counter), while the frame buffer is
+  bounded at 256 bytes.
+- RTU frame timing uses the software monotonic clock; with coarse timer
+  resolution a `t3.5` wait may complete slightly late, and byte arrival gaps
+  caused by host scheduling can be classified as inter-character timing errors.
+- A truncated RTU frame of 4 or more bytes has no declared length field and is
+  detected as a CRC error; frames shorter than 4 bytes are `BAD_LENGTH`.
+- Modbus RTU assumes single-master serial operation and serial-line error/timeout
+  recovery per transaction; multi-master or collision behaviour is not modelled.
+- PTY testing does not validate RS-485 electrical behaviour (A/B levels,
+  biasing, termination, common-mode range, isolation) or half-duplex hardware
+  direction control (RTS/DE). Those require physical hardware qualification.
+- No UART kernel driver or native Bharat serial transport exists; only the host
+  POSIX serial adapter is implemented.
 - Corrupt TCP sessions are recovered by reconnect, not by heuristic byte
   resynchronisation.
 - An invalid measurement quality still returns `BH_MODBUS_OK` from
@@ -510,19 +746,45 @@ own; the host `pthread`/C runtime may allocate for thread startup in the demo.
 A native Bharat runtime adapter is a future task and must:
 
 1. Implement `bh_modbus_transport_t` using Bharat native mechanisms (endpoints,
-   netmgr/driver interface) without importing host POSIX socket code into the
-   freestanding library.
+   netmgr/driver interface, UART/serial driver contracts) without importing host
+   POSIX socket/serial code into the freestanding library.
 2. Provide both deadline-bounded send (`send_deadline`) and
    `session_invalidate`, or fail closed with `BH_MODBUS_ERR_SESSION_FAULT`.
-3. Use monotonic Bharat time (`bh_ktime_now()` or equivalent) and never use
+3. Use monotonic Bharat time (`bh_ktime_now()` or equivalent) with enough
+   resolution to measure `t1.5`/`t3.5` character timing, and never use
    spin-count waits.
 4. Keep all buffers bounded and avoid dynamic allocation in the protocol path.
 5. Map transport errors to `BH_MODBUS_ERR_TIMEOUT` / `TRANSPORT` and maintain
    the same reconnect/invalidate contract.
 6. Be capability-mediated, fail closed, and never expose an unauthenticated
    Modbus server on external interfaces.
-7. Be qualified with host/QEMU tests and on-target markers before claiming
+7. Drive the portable `bh_modbus_rtu_stream_t` with serial RX callbacks and
+   monotonic timestamps; do not duplicate RTU framing in a driver.
+8. For RS-485 half-duplex, provide an explicit transmit-enable/direction
+   control mechanism in the driver and configuration; direction switching must
+   be complete before/after the frame per transceiver timing requirements.
+9. Be qualified with host/QEMU tests and on-target markers before claiming
    native runtime qualification.
+
+## Physical RS-485 Hardware Verification Requirements
+
+Before any physical RS-485 claim, verify on real hardware:
+
+1. Transceiver A/B differential levels, biasing, termination and common-mode
+   range for the chosen baud rate and cable length.
+2. Half-duplex direction control (RTS/DE/RE) timing so the first and last
+   character are not corrupted; driver turnaround delay between request and
+   response.
+3. `t1.5`/`t3.5` timing with the actual UART FIFO, interrupt latency and driver
+   buffering; confirm that USB-serial/FTDI latency or buffering does not merge
+   or split frames incorrectly.
+4. Framing/parity/stop-bit generation for each supported serial configuration
+   (for example 9600 8N1 and 19200 8E2) and behaviour on parity/framing errors.
+5. Electromagnetic compatibility and isolation on the target installation.
+6. Physical meter interoperability (read-only FC 04, exceptions, timeout and
+   recovery after cable disconnect/reconnect) with recorded evidence.
+7. No claim of RS-485 qualification from PTY tests. Record PTY, host loopback,
+   native runtime/QEMU and physical hardware evidence separately.
 
 ## Integration Note
 
@@ -531,8 +793,10 @@ This change modifies only `core/stacks/modbus/**`,
 `quality/tests/host/protocols/modbus/**`, and `docs/protocols/modbus.md`.
 It does not modify `core/kernel/`, `core/arch/`, `core/hal/`,
 `core/personalities/`, `core/lib/bharatlibc/`, scheduler/process/VM/TLB/COW
-code, the native syscall ABI, Linux benchmarks, network drivers or the existing
-TCP/IP stack, shared industry pack configuration, global CI workflows,
-`interface/contracts/implementation_maturity.json`, or shared CMake files.
+code, the native syscall ABI, Linux benchmarks, network drivers, UART drivers
+or the existing TCP/IP stack, shared industry pack configuration, global CI
+workflows, `interface/contracts/implementation_maturity.json`, or shared CMake
+files outside `core/stacks/modbus/CMakeLists.txt` (the library's own source
+list, updated to add `modbus_rtu_stream.c`).
 Flipping `protocols.modbus.exists` in `delivery/packs/components.yaml` and
 wiring new tests into shared CMake/Nirmaan remain separate follow-ups.
