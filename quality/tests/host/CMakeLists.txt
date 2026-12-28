@@ -531,6 +531,7 @@ add_executable(host_test_sched_migration
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_wait.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_thread.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_pi.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_policy.c
@@ -1468,6 +1469,8 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_epoll.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_wait.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_procfs.c
         ${CMAKE_SOURCE_DIR}/core/personalities/abi/linux/src/linux_errno.c
     )
@@ -1503,6 +1506,8 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_epoll.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_wait.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_procfs.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/abi/linux/src/linux_errno.c
@@ -1534,6 +1539,8 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_epoll.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_wait.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_procfs.c
         ${CMAKE_SOURCE_DIR}/core/personalities/abi/linux/src/linux_errno.c
     )

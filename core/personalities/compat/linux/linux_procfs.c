@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "linux_procfs.h"
 #include "linux_errno.h"
+#include "linux_wait.h"
 #include "syscall/usercopy.h"
 #include "lib/base/string.h"
 
@@ -10,12 +11,11 @@ static linux_procfs_file_t g_linux_procfs_pool[MAX_LINUX_PROCFS_FILES];
 
 static linux_procfs_file_t *linux_procfs_alloc(void) {
     for (int i = 0; i < MAX_LINUX_PROCFS_FILES; i++) {
-        if (!g_linux_procfs_pool[i].in_use) {
-            memset(&g_linux_procfs_pool[i], 0, sizeof(linux_procfs_file_t));
-            g_linux_procfs_pool[i].in_use = 1;
-            g_linux_procfs_pool[i].ref_count = 1;
-            return &g_linux_procfs_pool[i];
-        }
+        linux_procfs_file_t *pf = &g_linux_procfs_pool[i];
+        if (!linux_object_claim(&pf->in_use)) continue;
+        pf->size = 0U;
+        pf->ref_count = 1;
+        return pf;
     }
     return NULL;
 }
@@ -30,8 +30,8 @@ void linux_procfs_file_unref(linux_procfs_file_t *pf) {
     if (!pf) return;
     pf->ref_count--;
     if (pf->ref_count <= 0) {
-        pf->in_use = 0;
         pf->size = 0;
+        linux_object_release(&pf->in_use);
     }
 }
 

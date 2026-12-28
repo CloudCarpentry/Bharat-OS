@@ -1,151 +1,131 @@
 /* SPDX-License-Identifier: MIT */
 #include "linux_pipe.h"
 #include "linux_errno.h"
+#include "linux_wait.h"
+#include "slab.h"
 #include "syscall/usercopy.h"
-#include "sched/sched.h"
-#include "lib/base/string.h"
 
 #define MAX_LINUX_PIPES 64
+#define COPY_AT_ONCE 4096U /* copies from and to programs are not longer */
 
 static linux_pipe_t g_linux_pipe_pool[MAX_LINUX_PIPES];
 
 linux_pipe_t *linux_pipe_alloc(void) {
     for (int i = 0; i < MAX_LINUX_PIPES; i++) {
-        if (!g_linux_pipe_pool[i].in_use) {
-            memset(&g_linux_pipe_pool[i], 0, sizeof(linux_pipe_t));
-            g_linux_pipe_pool[i].in_use = 1;
-            g_linux_pipe_pool[i].ref_count = 2; // 1 for read end, 1 for write end
-            g_linux_pipe_pool[i].reader_open = true;
-            g_linux_pipe_pool[i].writer_open = true;
-            return &g_linux_pipe_pool[i];
+        linux_pipe_t *pipe = &g_linux_pipe_pool[i];
+        if (!linux_object_claim(&pipe->in_use)) continue;
+        pipe->buffer = kmalloc(LINUX_PIPE_BUF_SIZE);
+        if (!pipe->buffer) {
+            linux_object_release(&pipe->in_use);
+            return NULL;
         }
+        pipe->head = pipe->tail = pipe->count = 0U;
+        pipe->readers = pipe->writers = 1U;
+        ++pipe->age;
+        return pipe;
     }
     return NULL;
 }
 
-void linux_pipe_ref(linux_pipe_t *pipe) {
-    if (pipe) {
-        pipe->ref_count++;
-    }
+void linux_pipe_open_read(linux_pipe_t *pipe) { ++pipe->readers; }
+void linux_pipe_open_write(linux_pipe_t *pipe) { ++pipe->writers; }
+
+static void close_end(linux_pipe_t *pipe, uint32_t *end) {
+    if (--*end == 0U) (void)wait_source_notify(&pipe->changed);
+    if (pipe->readers != 0U || pipe->writers != 0U) return;
+    kfree(pipe->buffer);
+    pipe->buffer = NULL;
+    linux_object_release(&pipe->in_use);
 }
 
-void linux_pipe_unref(linux_pipe_t *pipe) {
-    if (!pipe) return;
-    pipe->ref_count--;
-    if (pipe->ref_count <= 0) {
-        pipe->in_use = 0;
-        pipe->reader_open = false;
-        pipe->writer_open = false;
-        pipe->count = 0;
-    }
+void linux_pipe_close_read(linux_pipe_t *pipe) { close_end(pipe, &pipe->readers); }
+void linux_pipe_close_write(linux_pipe_t *pipe) { close_end(pipe, &pipe->writers); }
+
+bool linux_pipe_has_reader(const linux_pipe_t *pipe) { return pipe->readers != 0U; }
+bool linux_pipe_has_writer(const linux_pipe_t *pipe) { return pipe->writers != 0U; }
+
+/* An end that nobody can fill or empty any more does not wait either */
+bool linux_pipe_is_readable(const linux_pipe_t *pipe) {
+    return pipe->count > 0U || !linux_pipe_has_writer(pipe);
 }
 
-void linux_pipe_close_read(linux_pipe_t *pipe) {
-    if (pipe) {
-        pipe->reader_open = false;
-        linux_pipe_unref(pipe);
-    }
+bool linux_pipe_is_writable(const linux_pipe_t *pipe) {
+    return LINUX_PIPE_BUF_SIZE - pipe->count >= LINUX_PIPE_ATOMIC || !linux_pipe_has_reader(pipe);
 }
 
-void linux_pipe_close_write(linux_pipe_t *pipe) {
-    if (pipe) {
-        pipe->writer_open = false;
-        linux_pipe_unref(pipe);
-    }
-}
-
-bool linux_pipe_is_readable(linux_pipe_t *pipe) {
-    if (!pipe) return false;
-    // Readable if data available or writer has closed (EOF)
-    return (pipe->count > 0) || (!pipe->writer_open);
-}
-
-bool linux_pipe_is_writable(linux_pipe_t *pipe) {
-    if (!pipe) return false;
-    // Writable if buffer space available and reader still open
-    return (pipe->count < LINUX_PIPE_BUF_SIZE) || (!pipe->reader_open);
+/* False if all files of the pipe were closed meanwhile */
+static bool wait_for_change(linux_pipe_t *pipe) {
+    const uint32_t age = pipe->age;
+    linux_wait_for(&pipe->changed, WAIT_NO_END);
+    return pipe->buffer && pipe->age == age;
 }
 
 long linux_pipe_read(linux_pipe_t *pipe, void *buf, size_t count, bool nonblock) {
     if (!pipe || !buf) return -LINUX_EFAULT;
-    if (count == 0) return 0;
+    if (count == 0U) return 0;
 
-    while (pipe->count == 0) {
-        if (!pipe->writer_open) {
-            return 0; // EOF
-        }
-        if (nonblock) {
-            return -LINUX_EAGAIN;
-        }
-        bh_thread_yield();
+    while (!linux_pipe_is_readable(pipe)) {
+        if (nonblock) return -LINUX_EAGAIN;
+        if (!wait_for_change(pipe)) return -LINUX_EBADF;
     }
 
-    size_t to_read = count;
-    if (to_read > pipe->count) {
-        to_read = pipe->count;
-    }
-
-    size_t copied = 0;
-    while (copied < to_read) {
-        size_t chunk = to_read - copied;
-        size_t avail_contiguous = LINUX_PIPE_BUF_SIZE - pipe->head;
-        if (chunk > avail_contiguous) {
-            chunk = avail_contiguous;
+    const bool writers_wait = LINUX_PIPE_BUF_SIZE - pipe->count < LINUX_PIPE_ATOMIC;
+    size_t copied = 0U;
+    long failed = 0;
+    while (copied < count && pipe->count != 0U) {
+        size_t chunk = count - copied;
+        if (chunk > pipe->count) chunk = pipe->count;
+        if (chunk > COPY_AT_ONCE) chunk = COPY_AT_ONCE;
+        if (chunk > LINUX_PIPE_BUF_SIZE - pipe->head) chunk = LINUX_PIPE_BUF_SIZE - pipe->head;
+        if (bh_copy_to_user((uint8_t *)buf + copied, pipe->buffer + pipe->head, chunk) != BH_OK) {
+            failed = -LINUX_EFAULT;
+            break;
         }
-
-        bh_status_t s = bh_copy_to_user((uint8_t *)buf + copied, pipe->buffer + pipe->head, chunk);
-        if (s != BH_OK) {
-            return copied ? (long)copied : -LINUX_EFAULT;
-        }
-
         pipe->head = (pipe->head + chunk) % LINUX_PIPE_BUF_SIZE;
         pipe->count -= chunk;
         copied += chunk;
     }
-
+    if (copied == 0U) return failed;
+    if (writers_wait) (void)wait_source_notify(&pipe->changed);
     return (long)copied;
 }
 
 long linux_pipe_write(linux_pipe_t *pipe, const void *buf, size_t count, bool nonblock) {
     if (!pipe || !buf) return -LINUX_EFAULT;
-    if (count == 0) return 0;
+    if (count == 0U) return 0;
 
-    if (!pipe->reader_open) {
-        return -LINUX_EPIPE;
-    }
-
-    size_t written = 0;
+    const size_t needed = count <= LINUX_PIPE_ATOMIC ? count : 1U;
+    size_t written = 0U;
+    long failed = 0;
     while (written < count) {
-        while (pipe->count == LINUX_PIPE_BUF_SIZE) {
-            if (!pipe->reader_open) {
-                return written ? (long)written : -LINUX_EPIPE;
-            }
+        if (!linux_pipe_has_reader(pipe)) {
+            failed = -LINUX_EPIPE;
+            break;
+        }
+        const size_t room = LINUX_PIPE_BUF_SIZE - pipe->count;
+        /* A small write that has begun has room for all of it */
+        if (written == 0U ? room < needed : room == 0U) {
             if (nonblock) {
-                return written ? (long)written : -LINUX_EAGAIN;
+                failed = -LINUX_EAGAIN;
+                break;
             }
-            bh_thread_yield();
+            if (!wait_for_change(pipe)) return written != 0U ? (long)written : -LINUX_EBADF;
+            continue;
         }
-
-        size_t avail = LINUX_PIPE_BUF_SIZE - pipe->count;
         size_t chunk = count - written;
-        if (chunk > avail) {
-            chunk = avail;
+        if (chunk > room) chunk = room;
+        if (chunk > COPY_AT_ONCE) chunk = COPY_AT_ONCE;
+        if (chunk > LINUX_PIPE_BUF_SIZE - pipe->tail) chunk = LINUX_PIPE_BUF_SIZE - pipe->tail;
+        if (bh_copy_from_user(pipe->buffer + pipe->tail, (const uint8_t *)buf + written,
+                              chunk) != BH_OK) {
+            failed = -LINUX_EFAULT;
+            break;
         }
-
-        size_t avail_contiguous = LINUX_PIPE_BUF_SIZE - pipe->tail;
-        if (chunk > avail_contiguous) {
-            chunk = avail_contiguous;
-        }
-
-        bh_status_t s = bh_copy_from_user(pipe->buffer + pipe->tail, (const uint8_t *)buf + written, chunk);
-        if (s != BH_OK) {
-            return written ? (long)written : -LINUX_EFAULT;
-        }
-
+        const bool was_empty = pipe->count == 0U;
         pipe->tail = (pipe->tail + chunk) % LINUX_PIPE_BUF_SIZE;
         pipe->count += chunk;
         written += chunk;
+        if (was_empty) (void)wait_source_notify(&pipe->changed);
     }
-
-    return (long)written;
+    return written != 0U ? (long)written : failed;
 }

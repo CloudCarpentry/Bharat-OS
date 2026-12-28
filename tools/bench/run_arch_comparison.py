@@ -187,7 +187,10 @@ def format_markdown(report: dict) -> str:
         "mmap_touch_munmap",
         "thread_start_and_join",
         "pipe_round_trip",
+        "mmap_beside_3_reading_threads",
+        "mmap_beside_3_polling_threads",
         "futex_round_trip",
+        "compute_and_call.threads_4",
     ]
     headers = ["Operation (µs)"]
     for arch in ARCHS:

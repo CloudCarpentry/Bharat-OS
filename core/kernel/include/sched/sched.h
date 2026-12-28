@@ -505,6 +505,7 @@ typedef enum {
     THREAD_WAIT_WORD, /* key: the address of a word in the program */
     THREAD_WAIT_END,  /* key: the id of a thread */
     THREAD_WAIT_SHARED_WORD, /* key: the physical address. The program is NULL. */
+    THREAD_WAIT_SOURCE, /* key: the id of the thread itself, see wait_source.h. The program is NULL. */
 } thread_wait_kind_t;
 #define THREAD_WAIT_FOREVER UINT64_MAX
 
@@ -609,6 +610,7 @@ struct bh_thread {
     uint32_t wait_number; /* of this wait, so that a late wake-up does not end another one */
     const void *wait_table; /* for a shared word, the capability that gives the right to wait */
     uint32_t wait_cap;
+    struct wait_set *wait_set; /* on its stack, while it waits for sources */
 
     /* Of the program's personality. Zero when the thread is created. */
     uint64_t personality_data[3];

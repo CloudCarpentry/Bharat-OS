@@ -11,6 +11,7 @@ add_library(bharatos_personality_linux STATIC
     linux_eventfd.c
     linux_timerfd.c
     linux_epoll.c
+    linux_wait.c
     linux_procfs.c
 )
 

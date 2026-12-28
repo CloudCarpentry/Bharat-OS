@@ -20,7 +20,7 @@ This has run in QEMU only. No real hardware has been used, and no speed has been
 
 ## What was tested
 
-`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`).
+`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`), and lets them wait for pipes, events and timers with `read()`, `poll()` and `epoll_wait()` (`files.c`).
 
 `init` runs two of them at once on each CPU in turn, in the targets `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux`, `arm32_edge_headless_linux` and `riscv64_desktop_headless_linux`. The boot contract of each requires the output of all eight. The x86_64 program linked with musl has passed too, outside CI.
 
@@ -88,6 +88,7 @@ The kernel uses some low addresses itself, for its image or for devices. `hal_mm
 | `exit` | Ends the calling thread, and wakes the one that joins it. If the first thread calls it, it ends like the others, and the program goes on until its last thread has ended |
 | `exit_group` | Ends the whole program. `exit()` and the return from `main()` use it |
 | `sched_yield`, `nanosleep`, `clock_nanosleep` | As on Linux. The length of a sleep is rounded up to the next tick |
+| `pipe2`, `eventfd2`, `timerfd_create`, `epoll_*`, `poll`, `ppoll` | A thread that waits sleeps. A pipe holds 8 KiB, and writes of up to 4 KiB are not mixed. An end closes with its last file, also after `dup()`. `poll` takes up to 64 files, and so does an epoll instance. A write to a pipe without a reader fails with `EPIPE`, without `SIGPIPE` |
 | `sched_getaffinity` | Shows the CPUs that are on, for the calling thread and the program only |
 
 A Linux thread is a [native thread](../../kernel/tasks-threads/program-threads.md) that begins in the middle of a system call: `arch_user_entry_copy()` gives it the registers of its parent. On RISC-V 64 the pointer to its data (`tp`) is one of them, so `arch_user_entry_set_thread_pointer()` sets it there. On the other CPUs the kernel keeps it for the thread. The scheduler places it on any CPU.
@@ -136,5 +137,6 @@ The C library makes its stack guard from 16 bytes that the kernel must supply. O
 - A call that does nothing must fail. A program builds on a success.
 - A call marked `BH_SYSCALL_F_FAST` cannot copy the memory of the program. `epoll_ctl` and `timerfd_gettime` had the mark and always failed. A host test now refuses it.
 - What a thread has for itself, such as its signal mask, is in `personality_data` of the thread.
+- Wait with a `wait_source_t` in the object (`linux_wait.h`, ADR-050), never by yielding in a loop. After the wait, look again, and check the age of the object, because another thread may have closed the file.
 - List a call in `linux_runs_on_any_cpu()` only if it uses nothing but the calling thread, the clock and the memory of the program.
-- State of a program is reached from its home CPU only, so it needs no lock. The tables of pipes, eventfds, timerfds and epoll instances are still shared by all programs without one. Fix that before programs on different CPUs use them at the same time.
+- State of a program is reached from its home CPU only, so it needs no lock. The tables of pipes, eventfds, timerfds and epoll instances belong to all programs, so a place in one is taken with `linux_object_claim()`. What is in the place belongs to the programs that share the file, which have the same home CPU. Give the objects a lock before programs with different homes share one.

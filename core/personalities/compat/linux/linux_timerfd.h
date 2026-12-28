@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+
+#include "sched/wait_source.h"
 #include "linux_types.h"
 
 #define LINUX_TFD_TIMER_ABSTIME (1 << 0)
@@ -17,7 +19,9 @@ typedef struct linux_timerfd {
     uint64_t interval_ns;
     uint64_t expiry_ns;
     int ref_count;
+    uint32_t age; /* how often this place was used */
     int in_use;
+    wait_source_t changed;
 } linux_timerfd_t;
 
 linux_timerfd_t *linux_timerfd_alloc(int clockid, int flags);

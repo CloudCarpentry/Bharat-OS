@@ -21,6 +21,7 @@ void sched_handle_ipi(hal_ipi_reason_t reason);
 #include "sched/sched_test_support.h"
 #include "personality/personality_hooks.h"
 #include "time/ktime.h"
+#include "sched/wait_source.h"
 
 #define CPUS 3U
 
@@ -1345,6 +1346,81 @@ static void test_waits_of_a_program(void) {
   assert(thread_wake(other, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 9U) == 1U);
 }
 
+/* As wait_set_finish() does until the switch */
+static void sleep_for_set(bh_thread_t *thread) {
+  thread->wait_asleep = true;
+  sched_block();
+  assert(sched_current_thread() != thread && thread->state == THREAD_STATE_BLOCKED);
+}
+
+static void test_waits_for_sources(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  static wait_source_t sources[3]; /* zero is ready to use */
+  wait_entry_t entries[3][2];
+  wait_set_t sets[3];
+  bh_process_t *program = process_create("sources");
+  bh_process_t *other = process_create("others");
+  bh_thread_t *first = thread_of(program);
+  bh_thread_t *waiting[3];
+  for (uint32_t i = 0; i < 3U; ++i) waiting[i] = thread_of(i < 2U ? program : other);
+
+  assert(wait_source_notify(&sources[0]) == 0U);
+
+  /* 0 waits for two sources, 1 for the first, and 2, of another program, for the second */
+  make_current(waiting[0], 20U);
+  wait_set_begin(&sets[0], entries[0], 2U);
+  assert(wait_set_add(&sets[0], &sources[0]) == K_OK);
+  assert(wait_set_add(&sets[0], &sources[1]) == K_OK);
+  assert(wait_set_add(&sets[0], &sources[2]) == K_ERR_NO_RESOURCES);
+  sleep_for_set(waiting[0]);
+  for (uint32_t i = 1; i < 3U; ++i) {
+    make_current(waiting[i], 20U);
+    wait_set_begin(&sets[i], entries[i], 1U);
+    assert(wait_set_add(&sets[i], &sources[i - 1U]) == K_OK);
+    sleep_for_set(waiting[i]);
+  }
+  make_current(first, 23U);
+  assert(wait_source_notify(&sources[2]) == 0U);
+  assert(wait_source_notify(&sources[1]) == 2U);
+  assert(waiting[0]->state == THREAD_STATE_READY && waiting[2]->state == THREAD_STATE_READY);
+  assert(waiting[1]->state == THREAD_STATE_BLOCKED);
+
+  /* What is left of its wait goes when it runs, and then nobody counts it */
+  waiting[0]->wait_asleep = false;
+  make_current(waiting[0], 24U);
+  assert(sources[0].count == 2U && sources[1].count == 0U);
+  assert(wait_set_finish(&sets[0], WAIT_NO_END) == K_OK);
+  assert(!waiting[0]->wait_set && sources[0].count == 1U);
+
+  /* A change between the look and the sleep is not missed, a late one does no harm */
+  wait_set_begin(&sets[0], entries[0], 2U);
+  assert(wait_set_add(&sets[0], &sources[2]) == K_OK);
+  assert(wait_source_notify(&sources[2]) == 1U);
+  assert(wait_set_finish(&sets[0], WAIT_NO_END) == K_OK);
+  wait_set_begin(&sets[0], entries[0], 2U);
+  assert(wait_set_add(&sets[0], &sources[2]) == K_OK);
+  wait_set_cancel(&sets[0]);
+  assert(!waiting[0]->wait_set && waiting[0]->wait_kind == THREAD_WAIT_NONE);
+  assert(wait_source_notify(&sources[2]) == 0U);
+
+  /* The time ends the wait, and one that is over does not sleep */
+  wait_set_begin(&sets[0], entries[0], 2U);
+  assert(wait_set_add(&sets[0], &sources[2]) == K_OK);
+  assert(wait_set_finish(&sets[0], 0U) == K_ERR_TIMEOUT);
+  assert(sources[2].count == 0U && list_empty(&sources[2].entries));
+
+  /* A thread is ended while it waits. Its stack goes, so nothing may point to it. */
+  const uint64_t id = waiting[1]->thread_id;
+  assert(sources[0].count == 1U);
+  assert(sched_terminate_tid(id) == K_OK);
+  for (uint32_t i = 0; i < 40U && sched_thread_exists(id); ++i) tick(0U);
+  assert(!sched_thread_exists(id));
+  assert(sources[0].count == 0U && list_empty(&sources[0].entries));
+  g_cpu = 0U;
+  assert(wait_source_notify(&sources[0]) == 0U);
+}
+
 /* A thread of the program that waits on that CPU, away from home */
 static bh_thread_t *waits_away(bh_process_t *program, uint32_t cpu, uint64_t key) {
   g_cpu = 0U;
@@ -2136,6 +2212,7 @@ int main(void) {
   test_idle_cpu_stays_in_the_space_for_a_moment();
   test_idle_cpu_leaves_with_the_last_thread();
   test_waits_of_a_program();
+  test_waits_for_sources();
   test_waits_on_other_cpus();
   test_wait_that_is_given_up();
   test_waits_for_a_shared_word();

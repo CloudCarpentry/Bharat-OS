@@ -4,6 +4,7 @@
 #include "ipc_endpoint.h"
 #include "mm/aspace.h"
 #include "sched/sched.h"
+#include "sched/wait_source.h"
 #include "sched_internal.h"
 
 bool process_is_here(const bh_process_t *process, uint64_t process_id) {
@@ -224,6 +225,7 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   }
 
   thread_wait_forget(thread);
+  wait_set_forget(thread);
 
   // Clean up architecture extended state
   arch_ext_state_thread_destroy(thread);

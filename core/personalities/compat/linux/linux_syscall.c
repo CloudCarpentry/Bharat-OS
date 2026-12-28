@@ -10,6 +10,7 @@
 #include "linux_eventfd.h"
 #include "linux_timerfd.h"
 #include "linux_epoll.h"
+#include "linux_wait.h"
 #include "linux_procfs.h"
 #include "linux_start.h"
 #include "linux_time.h"
@@ -828,8 +829,10 @@ static bh_operation_result_t linux_sys_rt_sigreturn(bh_syscall_ctx_t *ctx) {
 
 static void linux_fd_entry_ref(linux_fd_map_t *entry) {
     if (!entry) return;
-    if (entry->type == LINUX_FD_TYPE_PIPE_READ || entry->type == LINUX_FD_TYPE_PIPE_WRITE) {
-        linux_pipe_ref((linux_pipe_t *)entry->priv_data);
+    if (entry->type == LINUX_FD_TYPE_PIPE_READ) {
+        linux_pipe_open_read((linux_pipe_t *)entry->priv_data);
+    } else if (entry->type == LINUX_FD_TYPE_PIPE_WRITE) {
+        linux_pipe_open_write((linux_pipe_t *)entry->priv_data);
     } else if (entry->type == LINUX_FD_TYPE_EVENTFD) {
         linux_eventfd_ref((linux_eventfd_t *)entry->priv_data);
     } else if (entry->type == LINUX_FD_TYPE_TIMERFD) {
@@ -1238,97 +1241,68 @@ static bh_operation_result_t linux_sys_epoll_pwait(bh_syscall_ctx_t *ctx) {
     return linux_sys_epoll_wait(ctx);
 }
 
+_Static_assert(LINUX_POLLIN == LINUX_EPOLLIN && LINUX_POLLOUT == LINUX_EPOLLOUT &&
+               LINUX_POLLERR == LINUX_EPOLLERR && LINUX_POLLHUP == LINUX_EPOLLHUP, "same bits");
+
+#define LINUX_POLL_MAX_FILES 64U
+
+/* How many files are ready. With a set, also waits for the others. */
+static int linux_poll_look(const linux_process_state_t *st, struct linux_pollfd *fds, size_t count,
+                           wait_set_t *set, uint64_t *until_ns) {
+    int ready = 0;
+    for (size_t i = 0; i < count; i++) {
+        const int fd = fds[i].fd;
+        fds[i].revents = 0;
+        if (fd < 0) continue; /* the program does not want to know about this one now */
+        if (fd >= LINUX_MAX_FDS || st->fd_table[fd].type == LINUX_FD_TYPE_NONE) {
+            fds[i].revents = LINUX_POLLNVAL;
+        } else {
+            const uint32_t asked = (uint16_t)fds[i].events | LINUX_POLLERR | LINUX_POLLHUP;
+            if (set) linux_file_wait(&st->fd_table[fd], asked, set, until_ns);
+            fds[i].revents = (short)(linux_file_ready(&st->fd_table[fd]) & asked);
+        }
+        if (fds[i].revents != 0) ready++;
+    }
+    return ready;
+}
+
 static bh_operation_result_t linux_sys_poll(bh_syscall_ctx_t *ctx) {
     struct linux_pollfd *fds = (struct linux_pollfd *)ctx->regs.arg[0];
     uint64_t nfds = ctx->regs.arg[1];
     int timeout = (int)ctx->regs.arg[2];
 
     if (!fds && nfds > 0) return bh_op_result_value(-LINUX_EFAULT);
-    if (nfds > 64) nfds = 64;
+    if (nfds > LINUX_POLL_MAX_FILES) return bh_op_result_value(-LINUX_EINVAL);
 
     linux_process_state_t *st = linux_get_or_create_process_state(ctx->process);
     if (!st) return bh_op_result_value(-LINUX_ENOMEM);
 
-    struct linux_pollfd k_fds[64];
+    struct linux_pollfd k_fds[LINUX_POLL_MAX_FILES];
     /* Without files this is a way to sleep */
     if (nfds > 0 &&
         bh_copy_from_user(k_fds, fds, (size_t)nfds * sizeof(struct linux_pollfd)) != BH_OK)
         return bh_op_result_value(-LINUX_EFAULT);
 
-    uint64_t start_ns = bh_ktime_now();
-    uint64_t timeout_ns = (timeout > 0) ? ((uint64_t)timeout * 1000000ULL) : 0;
-
-    while (1) {
-        int ready = 0;
-        for (uint64_t i = 0; i < nfds; i++) {
-            k_fds[i].revents = 0;
-            int fd = k_fds[i].fd;
-            if (fd < 0 || fd >= LINUX_MAX_FDS || st->fd_table[fd].type == LINUX_FD_TYPE_NONE) {
-                k_fds[i].revents = LINUX_POLLNVAL;
-                ready++;
+    const uint64_t end = timeout < 0 ? WAIT_NO_END
+                                     : bh_ktime_now() + (uint64_t)timeout * 1000000ULL;
+    for (;;) {
+        int ready = linux_poll_look(st, k_fds, (size_t)nfds, NULL, NULL);
+        if (ready == 0 && timeout != 0 && (timeout < 0 || bh_ktime_now() < end)) {
+            wait_entry_t entries[LINUX_POLL_MAX_FILES];
+            wait_set_t set;
+            uint64_t until = end;
+            wait_set_begin(&set, entries, LINUX_POLL_MAX_FILES);
+            ready = linux_poll_look(st, k_fds, (size_t)nfds, &set, &until);
+            if (ready == 0) {
+                (void)wait_set_finish(&set, until);
                 continue;
             }
-
-            short rev = 0;
-            switch (st->fd_table[fd].type) {
-                case LINUX_FD_TYPE_CONSOLE:
-                    rev |= LINUX_POLLOUT;
-                    break;
-                case LINUX_FD_TYPE_DEV_NULL:
-                case LINUX_FD_TYPE_DEV_ZERO:
-                case LINUX_FD_TYPE_DEV_URANDOM:
-                case LINUX_FD_TYPE_PROC:
-                    rev |= (LINUX_POLLIN | LINUX_POLLOUT);
-                    break;
-                case LINUX_FD_TYPE_PIPE_READ: {
-                    linux_pipe_t *p = (linux_pipe_t *)st->fd_table[fd].priv_data;
-                    if (p) {
-                        if (linux_pipe_is_readable(p)) rev |= LINUX_POLLIN;
-                        if (!p->writer_open) rev |= LINUX_POLLHUP;
-                    }
-                    break;
-                }
-                case LINUX_FD_TYPE_PIPE_WRITE: {
-                    linux_pipe_t *p = (linux_pipe_t *)st->fd_table[fd].priv_data;
-                    if (p) {
-                        if (linux_pipe_is_writable(p)) rev |= LINUX_POLLOUT;
-                        if (!p->reader_open) rev |= LINUX_POLLERR;
-                    }
-                    break;
-                }
-                case LINUX_FD_TYPE_EVENTFD: {
-                    linux_eventfd_t *efd = (linux_eventfd_t *)st->fd_table[fd].priv_data;
-                    if (efd && linux_eventfd_is_readable(efd)) rev |= LINUX_POLLIN;
-                    break;
-                }
-                case LINUX_FD_TYPE_TIMERFD: {
-                    linux_timerfd_t *tfd = (linux_timerfd_t *)st->fd_table[fd].priv_data;
-                    if (tfd && linux_timerfd_is_readable(tfd)) rev |= LINUX_POLLIN;
-                    break;
-                }
-                default:
-                    rev |= (LINUX_POLLIN | LINUX_POLLOUT);
-                    break;
-            }
-
-            short matched = rev & k_fds[i].events;
-            if (matched) {
-                k_fds[i].revents = matched;
-                ready++;
-            }
+            wait_set_cancel(&set);
         }
-
-        if (ready > 0 || timeout == 0) {
-            if (nfds > 0) bh_copy_to_user(fds, k_fds, (size_t)nfds * sizeof(struct linux_pollfd));
-            return bh_op_result_value(ready);
-        }
-
-        if (timeout > 0 && (bh_ktime_now() - start_ns) >= timeout_ns) {
-            if (nfds > 0) bh_copy_to_user(fds, k_fds, (size_t)nfds * sizeof(struct linux_pollfd));
-            return bh_op_result_value(0);
-        }
-
-        bh_thread_yield();
+        if (nfds > 0 &&
+            bh_copy_to_user(fds, k_fds, (size_t)nfds * sizeof(struct linux_pollfd)) != BH_OK)
+            return bh_op_result_value(-LINUX_EFAULT);
+        return bh_op_result_value(ready);
     }
 }
 

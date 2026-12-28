@@ -278,7 +278,7 @@ static void wait_begin(const bh_process_t *process, thread_wait_kind_t kind, uin
 }
 
 void thread_wait_begin(thread_wait_kind_t kind, uint64_t key, uint32_t bits) {
-  wait_begin(sched_current_thread()->process, kind, key, bits);
+  wait_begin(kind == THREAD_WAIT_SOURCE ? NULL : sched_current_thread()->process, kind, key, bits);
 }
 
 void thread_wait_begin_shared(uint64_t key, const void *table, uint32_t cap_id) {
