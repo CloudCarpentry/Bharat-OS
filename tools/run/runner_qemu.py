@@ -119,9 +119,13 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
         cmd.extend(["-device", "virtio-gpu-pci"])
         added_display_dev = True
 
+    has_serial_arg = any(str(arg) == "-serial" for arg in extra_args_list)
+
     if display_mode == "headless":
         if is_windows:
-            cmd.extend(['-display', 'none', '-serial', 'stdio'])
+            cmd.extend(['-display', 'none'])
+            if not has_serial_arg:
+                cmd.extend(['-serial', 'stdio'])
         else:
             cmd.append('-nographic')
     else:
