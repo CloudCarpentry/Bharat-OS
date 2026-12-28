@@ -107,6 +107,14 @@ static long add(linux_signals_t *signals, bh_thread_t *thread, const linux_signa
     return 0;
 }
 
+/* What waits for other threads. What waits for the program stays. */
+static void forget_threads_except(linux_signals_t *signals, uint64_t thread_id) {
+    for (uint32_t i = 0U; i < LINUX_SIGNAL_QUEUE; ++i) {
+        linux_signal_info_t *info = &signals->queue[i];
+        if (info->thread_id != 0U && info->thread_id != thread_id) info->number = 0;
+    }
+}
+
 static void forget(linux_signals_t *signals, uint64_t thread_id, int number) {
     linux_signal_info_t *info;
     while ((info = find_info(signals, thread_id, number)) != NULL) info->number = 0;
@@ -141,8 +149,45 @@ static bool take(linux_signals_t *signals, bh_thread_t *thread, uint64_t wanted,
            take_from(signals, &signals->pending, 0U, wanted, out);
 }
 
+/* A thread that takes the signal, the first one of the program if it does. On the home CPU of
+ * the program, as all that looks for its threads. */
+static bh_thread_t *find_taker(const bh_process_t *process, uint64_t bit, uint64_t except) {
+    uint32_t cursor = 0U;
+    bh_thread_t *thread;
+    bh_thread_t *taker = NULL;
+    while ((thread = process_next_thread(process->process_id, &cursor)) != NULL) {
+        if (thread->thread_id == except || read_word(thread, LINUX_THREAD_LEAVES) != 0U ||
+            (wanted_by(thread) & bit) == 0U) continue;
+        if (!taker || thread->thread_id == process->first_thread_id) taker = thread;
+    }
+    return taker;
+}
+
+/* Signals for the program that this thread was told of, but does not take any more. Each may
+ * have another taker. */
+static void pass_on(const bh_process_t *process, linux_signals_t *signals, uint64_t numbers,
+                    uint64_t thread_id) {
+    for (; numbers != 0U; numbers &= numbers - 1U) {
+        const uint64_t bit = numbers & (~numbers + 1U);
+        spin_lock(&signals->lock);
+        bh_thread_t *taker =
+            (signals->pending & bit) != 0U ? find_taker(process, bit, thread_id) : NULL;
+        spin_unlock(&signals->lock);
+        if (taker) thread_notify(taker);
+    }
+}
+
+/* Of the calling thread, that took these until now */
+static void pass_on_blocked(const bh_thread_t *thread, linux_signals_t *signals,
+                            uint64_t numbers) {
+    /* If the home CPU does not answer, none of the others runs a system call either */
+    if (numbers != 0U && sched_begin_kernel_work() == K_OK)
+        pass_on(thread->process, signals, numbers, thread->thread_id);
+}
+
 /* Of the calling thread */
 static void set_mask(bh_thread_t *thread, uint64_t mask) {
+    const uint64_t blocked = mask & ~read_word(thread, LINUX_THREAD_SIGNAL_MASK);
     write_word(thread, LINUX_THREAD_SIGNAL_MASK, mask & ~ALWAYS);
     /* Who sends the first signal of a program makes this first, and then reads the mask */
     linux_signals_t *signals = signals_of(thread->process);
@@ -150,21 +195,9 @@ static void set_mask(bh_thread_t *thread, uint64_t mask) {
     spin_lock(&signals->lock);
     if (((signals->pending | *word_of(thread, LINUX_THREAD_PENDING)) & ~mask) != 0U)
         __atomic_store_n(&thread->notice, true, __ATOMIC_SEQ_CST);
+    const uint64_t left = signals->pending & blocked;
     spin_unlock(&signals->lock);
-}
-
-/* A thread that takes the signal, the first one of the program if it does */
-static bh_thread_t *find_taker(const bh_process_t *process, uint64_t bit,
-                               const bh_thread_t *except) {
-    uint32_t cursor = 0U;
-    bh_thread_t *thread;
-    bh_thread_t *taker = NULL;
-    while ((thread = process_next_thread(process->process_id, &cursor)) != NULL) {
-        if (thread == except || read_word(thread, LINUX_THREAD_LEAVES) != 0U ||
-            (wanted_by(thread) & bit) == 0U) continue;
-        if (!taker || thread->thread_id == process->first_thread_id) taker = thread;
-    }
-    return taker;
+    pass_on_blocked(thread, signals, left);
 }
 
 long linux_signal_send(bh_process_t *process, bh_thread_t *thread,
@@ -173,9 +206,11 @@ long linux_signal_send(bh_process_t *process, bh_thread_t *thread,
     if (!state) return -LINUX_ENOMEM;
     linux_signals_t *signals = &state->signals;
     const uint64_t bit = linux_signal_bit(info->number);
+    /* It does not come back to its program. As on Linux, that is no failure. */
+    if (thread && read_word(thread, LINUX_THREAD_LEAVES) != 0U) return 0;
     spin_lock(&signals->lock);
     const linux_action_t *action = &signals->actions[info->number - 1];
-    bh_thread_t *taker = !thread ? find_taker(process, bit, NULL)
+    bh_thread_t *taker = !thread ? find_taker(process, bit, 0U)
                          : (wanted_by(thread) & bit) != 0U ? thread : NULL;
     const bool awaited = taker && (read_word(taker, LINUX_THREAD_AWAITED) & bit) != 0U;
     long result = 0;
@@ -407,6 +442,8 @@ void linux_signals_replace_thread(bh_thread_t *thread) {
     linux_signals_t *signals = signals_of(caller->process);
     linux_signals_new_thread(thread);
     spin_lock(&signals->lock);
+    /* The kernel ended the other threads, without a call of linux_signals_thread_ends() */
+    forget_threads_except(signals, caller->thread_id);
     *word_of(thread, LINUX_THREAD_PENDING) = *word_of(caller, LINUX_THREAD_PENDING);
     *word_of(caller, LINUX_THREAD_PENDING) = 0U;
     for (uint32_t i = 0U; i < LINUX_SIGNAL_QUEUE; ++i)
@@ -418,16 +455,15 @@ void linux_signals_replace_thread(bh_thread_t *thread) {
     spin_unlock(&signals->lock);
 }
 
-void linux_signals_pass_on(const bh_thread_t *thread) {
-    linux_signals_t *signals = signals_of(thread->process);
+void linux_signals_thread_ends(const bh_process_t *process, uint64_t thread_id) {
+    linux_signals_t *signals = signals_of(process);
     if (!signals) return;
-    bh_thread_t *taker = NULL;
     spin_lock(&signals->lock);
-    for (uint64_t left = signals->pending; left != 0U && !taker; left &= left - 1U)
-        taker = find_taker(thread->process, left & (~left + 1U), thread);
+    for (uint32_t i = 0U; i < LINUX_SIGNAL_QUEUE; ++i)
+        if (signals->queue[i].thread_id == thread_id) signals->queue[i].number = 0;
+    const uint64_t left = signals->pending;
     spin_unlock(&signals->lock);
-    /* If one thread takes only some of them, it does the same when it ends or blocks them */
-    if (taker) thread_notify(taker);
+    pass_on(process, signals, left, thread_id);
 }
 
 bool linux_signal_child_ended(bh_process_t *parent, const linux_signal_info_t *info) {
@@ -633,8 +669,14 @@ static bool take_awaited(bh_thread_t *thread, linux_signals_t *signals, uint64_t
                          uint64_t awaited, linux_signal_info_t *info) {
     spin_lock(&signals->lock);
     const bool taken = take(signals, thread, wanted, info);
-    write_word(thread, LINUX_THREAD_AWAITED, taken ? 0U : awaited);
+    /* It got one, or gives up. The others that it awaited may have another taker. */
+    const bool ends = taken || awaited == 0U;
+    const uint64_t left = ends ? signals->pending & read_word(thread, LINUX_THREAD_AWAITED) &
+                                     read_word(thread, LINUX_THREAD_SIGNAL_MASK)
+                               : 0U;
+    write_word(thread, LINUX_THREAD_AWAITED, ends ? 0U : awaited);
     spin_unlock(&signals->lock);
+    pass_on_blocked(thread, signals, left);
     return taken;
 }
 

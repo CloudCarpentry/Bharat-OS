@@ -525,6 +525,16 @@ if(BHARAT_ACCELERATOR_CLASSES)
 endif()
 
 
+# What the personalities of this build keep about each thread, in words of 64 bits. A build that
+# runs only native programs gives no memory to it. The whole kernel needs the same value.
+if(BHARAT_ENABLE_COMPAT_LINUX OR BHARAT_BUILD_HOST_TESTS)
+    add_compile_definitions(BHARAT_THREAD_PERSONALITY_WORDS=12)
+elseif(BHARAT_ENABLE_SUBSYS_WINDOWS)
+    add_compile_definitions(BHARAT_THREAD_PERSONALITY_WORDS=2)
+else()
+    add_compile_definitions(BHARAT_THREAD_PERSONALITY_WORDS=0)
+endif()
+
 # Add subdirectories
 
 add_subdirectory(core/arch)

@@ -47,8 +47,14 @@ on any CPU. The kernel itself has no signals, and native programs control others
   not notice. A wait with an end keeps that end.
 - On x86_64 a system call that ends in another place than it began returns with `IRETQ` instead of `SYSRET`, because all
   registers have to be loaded.
-- Each thread is 80 bytes larger.
+- Only a build with a Linux layer has room in each thread for its signals (`BHARAT_THREAD_PERSONALITY_WORDS`, 96 bytes).
+  A native build has none, and the notice itself fits into a gap. The handlers and the queue of a program take 3,360
+  bytes, which only a Linux program gets.
 - The kernel now tells apart invalid instructions, arithmetic errors, wrong alignment and breakpoints on each CPU
   (`hal_cpu_program_error()`).
-- Memory that becomes executable with `mprotect()` is now written back from the data cache first. Before, a program on ARM
-  or RISC-V could run old instructions there.
+- Memory that becomes executable with `mprotect()` is written back from the data cache first, and on RISC-V all CPUs drop
+  the instructions that they fetched. Before, a program on ARM or RISC-V could run old instructions there.
+- The place in the queue of signals belongs to the program and not to the thread that the signal is for. So it is freed
+  when that thread ends, and when `execve()` ends all others.
+- A signal for the program goes to one thread. If that thread blocks it before it looked, or ends, another one that
+  accepts the signal gets the notice.

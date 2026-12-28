@@ -519,7 +519,12 @@ typedef struct {
     uint32_t ticks;    /* that came while it ran */
 } sched_usage_t;
 
-#define THREAD_PERSONALITY_WORDS 12U
+/* CMakeLists.txt sets it by the personalities of the build */
+#if defined(BHARAT_THREAD_PERSONALITY_WORDS)
+#define THREAD_PERSONALITY_WORDS BHARAT_THREAD_PERSONALITY_WORDS
+#else
+#define THREAD_PERSONALITY_WORDS 12U /* tests on the build machine */
+#endif
 
 struct bh_thread {
     uint64_t thread_id;
@@ -612,7 +617,8 @@ struct bh_thread {
     uintptr_t thread_pointer; /* of the program; while the thread runs, the CPU has it */
 
     /* What it waits for, see thread_wait_begin(). The lock of the bucket protects all but the
-     * last two, and those change only on the CPU that the thread is on. */
+     * last two, and those change only on the CPU that the thread is on. The notice is for
+     * anybody to set. */
     list_head_t wait_link;
     uint64_t wait_key;
     uint32_t wait_bits;
@@ -620,14 +626,16 @@ struct bh_thread {
     thread_wait_kind_t wait_kind;
     bool wait_interrupted; /* thread_notify() ended this wait */
     bool wait_asleep;     /* it may be woken; before that, it may sleep for another reason */
+    bool notice; /* the personality looks at the thread before it goes back to its program */
     uint32_t wait_number; /* of this wait, so that a late wake-up does not end another one */
     const void *wait_table; /* for a shared word, the capability that gives the right to wait */
     uint32_t wait_cap;
     struct wait_set *wait_set; /* on its stack, while it waits for sources */
 
     /* Of the program's personality. Zero when the thread is created. */
+#if THREAD_PERSONALITY_WORDS > 0
     uint64_t personality_data[THREAD_PERSONALITY_WORDS];
-    bool notice; /* the personality looks at the thread before it goes back to its program */
+#endif
 
     struct {                /* on the monotonic clock, for sched_spread_new_thread() */
         uint64_t released;  /* could run from then on */

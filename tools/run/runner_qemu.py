@@ -126,6 +126,10 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
             cmd.extend(['-display', 'none'])
             if not has_serial_arg:
                 cmd.extend(['-serial', 'stdio'])
+        elif has_serial_arg:
+            # -nographic takes stdio for a serial line of its own, and QEMU then refuses
+            # a target that gives stdio to one of its lines
+            cmd.extend(['-display', 'none'])
         else:
             cmd.append('-nographic')
     else:

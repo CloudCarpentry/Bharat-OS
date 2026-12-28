@@ -205,7 +205,7 @@ kstatus_t demand_copy_memory(address_space_t *to, const address_space_t *from) {
         if (status != K_OK) return status;
         has_code = has_code || (region->prot & VM_PROT_EXEC) != 0U;
     }
-    if (has_code) hal_cpu_publish_code();
+    if (has_code) hal_cpu_publish_code(false);
     return K_OK;
 }
 
@@ -227,7 +227,7 @@ kstatus_t demand_region_protect(address_space_t *aspace, vm_region_t *region, ui
                                                        prot);
         if (status != K_OK) return status;
     }
-    if (becomes_code) hal_cpu_publish_code();
+    if (becomes_code) hal_cpu_publish_code(true);
     /* A right that was taken away must not live on in a TLB */
     return region_flush(aspace, region) ? K_OK : K_ERR_TIMEOUT;
 }

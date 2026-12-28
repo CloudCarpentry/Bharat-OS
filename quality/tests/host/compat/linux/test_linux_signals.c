@@ -27,7 +27,8 @@
 #define BAD_ADDRESS ((uintptr_t)8U)
 #define MASK_SIZE 8U
 #define PROGRAMS 3U /* the last one is of another launcher */
-#define THREADS 2U  /* of each */
+#define THREADS 3U  /* of each */
+#define THIRD 2U
 
 static linux_process_state_t g_states[PROGRAMS];
 static bh_process_t g_programs[PROGRAMS];
@@ -65,8 +66,9 @@ bh_thread_t *sched_current_thread(void) { return g_current; }
 bh_process_t *sched_current_process(void) { return g_current->process; }
 kstatus_t sched_begin_kernel_work(void) { return K_OK; }
 uint64_t bh_ktime_now(void) { return g_now; }
+static bool g_notifies_several;
 void thread_notify(bh_thread_t *thread) {
-    assert(!g_notified);
+    assert(!g_notified || g_notifies_several);
     thread->notice = true;
     g_notified = thread;
 }
@@ -210,6 +212,7 @@ static void reset(void) {
             g_threads[i][j].process = &g_programs[i];
             g_threads[i][j].thread_id = 100U * (i + 1U) + j;
         }
+        g_threads[i][THIRD].personality_data[LINUX_THREAD_LEAVES] = 1U; /* most tests need two */
     }
     for (uint32_t i = 0U; i < sizeof(g_vectors); ++i) g_vectors[i] = (uint8_t)(i * 7U);
     for (uint32_t i = 0U; i < 31U; ++i) g_frame.gpr[i] = 1000U + i;
@@ -307,7 +310,7 @@ static void test_who_takes_it(void) {
     assert(send(g_program, NULL, SIGNAL_USR1) == 0 && g_notified == g_main);
     g_notified = NULL;
     g_main->personality_data[LINUX_THREAD_LEAVES] = 1U;
-    linux_signals_pass_on(g_main);
+    linux_signals_thread_ends(g_program, g_main->thread_id);
     assert(g_notified == g_other);
 }
 
@@ -391,6 +394,123 @@ static void test_queue(void) {
     }
     assert(call(linux_sys_rt_sigtimedwait, (uintptr_t)&wanted, 0U, (uintptr_t)&length,
                 MASK_SIZE) == -LINUX_EAGAIN);
+}
+
+static uint32_t used_places(void) {
+    uint32_t used = 0U;
+    for (uint32_t i = 0U; i < LINUX_SIGNAL_QUEUE; ++i)
+        if (g_states[0].signals.queue[i].number != 0) ++used;
+    return used;
+}
+
+/* What waited for a thread goes with it, or 32 such threads would use up the queue */
+static void test_queue_after_threads(void) {
+    reset();
+    const int signal = LINUX_SIGNAL_REALTIME + 2;
+    *mask_of(g_main) = *mask_of(g_other) = bit(signal);
+    assert(send(g_program, NULL, signal) == 0 && send(g_program, g_main, signal) == 0);
+    for (uint32_t i = 0U; i < 3U * LINUX_SIGNAL_QUEUE; ++i) {
+        g_other->thread_id = 1000U + i;
+        g_other->personality_data[LINUX_THREAD_PENDING] = 0U;
+        g_other->personality_data[LINUX_THREAD_LEAVES] = 0U;
+        assert(send(g_program, g_other, signal) == 0 && send(g_program, g_other, signal) == 0);
+        g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+        linux_signals_thread_ends(g_program, g_other->thread_id);
+        assert(used_places() == 2U); /* those for the program and for the first thread stay */
+    }
+    /* execve(): the kernel ends the other threads, which do not call the Linux layer any more */
+    for (uint32_t i = 0U; i < 3U * LINUX_SIGNAL_QUEUE; ++i) {
+        g_other->thread_id = 2000U + i;
+        g_other->personality_data[LINUX_THREAD_PENDING] = 0U;
+        g_other->personality_data[LINUX_THREAD_LEAVES] = 0U;
+        assert(send(g_program, g_other, signal) == 0);
+        bh_thread_t next = {.process = g_program, .thread_id = 3000U + i};
+        linux_signals_replace_thread(&next);
+        assert(used_places() == 2U);
+        assert(next.personality_data[LINUX_THREAD_PENDING] == bit(signal));
+        *g_main = next;
+    }
+}
+
+/* A thread that was told of a signal for the program, and then does not take it */
+static void test_passed_on(void) {
+    const uint64_t both = bit(SIGNAL_USR1) | bit(SIGNAL_USR2);
+    reset();
+    set_action(SIGNAL_USR1, HANDLER, 0U, 0U);
+    set_action(SIGNAL_USR2, HANDLER, 0U, 0U);
+    /* It blocks the signal */
+    assert(send(g_program, NULL, SIGNAL_USR1) == 0 && g_notified == g_main);
+    g_notified = NULL;
+    uint64_t mask = bit(SIGNAL_USR1);
+    assert(call(linux_sys_rt_sigprocmask, 0U, (uintptr_t)&mask, 0U, MASK_SIZE) == 0);
+    assert(g_notified == g_other && g_other->notice);
+    /* Again: it does not take it from the other one, and nobody is told twice */
+    g_notified = NULL;
+    assert(call(linux_sys_rt_sigprocmask, 0U, (uintptr_t)&mask, 0U, MASK_SIZE) == 0);
+    assert(!g_notified);
+    return_to_program();
+    assert(g_frame.pc == PLACE);
+    g_current = g_other;
+    return_to_program();
+    assert(in_handler(SIGNAL_USR1) && g_states[0].signals.pending == 0U);
+
+    /* The mask of a handler blocks another one that waits as well */
+    reset();
+    set_action(SIGNAL_USR1, HANDLER, 0U, bit(SIGNAL_USR2));
+    set_action(SIGNAL_USR2, HANDLER, 0U, 0U);
+    *mask_of(g_other) = both;
+    assert(send(g_program, NULL, SIGNAL_USR1) == 0);
+    g_notified = NULL;
+    assert(send(g_program, NULL, SIGNAL_USR2) == 0 && g_notified == g_main);
+    *mask_of(g_other) = 0U;
+    g_notified = NULL;
+    return_to_program();
+    assert(in_handler(SIGNAL_USR1) && g_notified == g_other);
+
+    /* Nor does one for a thread go to another one */
+    reset();
+    set_action(SIGNAL_USR1, HANDLER, 0U, 0U);
+    assert(send(g_program, g_main, SIGNAL_USR1) == 0);
+    g_notified = NULL;
+    assert(call(linux_sys_rt_sigprocmask, 0U, (uintptr_t)&mask, 0U, MASK_SIZE) == 0);
+    assert(!g_notified);
+
+    /* Each signal that is left has a taker of its own when a thread ends */
+    bh_thread_t *const third = &g_threads[0][THIRD];
+    reset();
+    third->personality_data[LINUX_THREAD_LEAVES] = 0U;
+    set_action(SIGNAL_USR1, HANDLER, 0U, 0U);
+    set_action(SIGNAL_USR2, HANDLER, 0U, 0U);
+    *mask_of(g_other) = bit(SIGNAL_USR2);
+    *mask_of(third) = bit(SIGNAL_USR1);
+    assert(send(g_program, NULL, SIGNAL_USR1) == 0);
+    g_notified = NULL;
+    assert(send(g_program, NULL, SIGNAL_USR2) == 0);
+    assert(!g_other->notice && !third->notice);
+    g_main->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_notifies_several = true;
+    linux_signals_thread_ends(g_program, g_main->thread_id);
+    g_notifies_several = false;
+    assert(g_other->notice && third->notice);
+
+    /* One that awaits two gets one. The other one is for who takes it. */
+    reset();
+    set_action(SIGNAL_USR1, HANDLER, 0U, 0U);
+    set_action(SIGNAL_USR2, HANDLER, 0U, 0U);
+    *mask_of(g_main) = *mask_of(third) = both;
+    *mask_of(g_other) = both;
+    assert(send(g_program, NULL, SIGNAL_USR1) == 0 && send(g_program, NULL, SIGNAL_USR2) == 0);
+    *mask_of(g_other) = 0U;
+    g_main->personality_data[LINUX_THREAD_AWAITED] = both;
+    uint64_t wanted = both;
+    assert(call(linux_sys_rt_sigtimedwait, (uintptr_t)&wanted, 0U, 0U, MASK_SIZE) == SIGNAL_USR1);
+    assert(g_notified == g_other);
+
+    /* A thread that leaves gets nothing any more, so nothing is left behind for it */
+    reset();
+    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    assert(send(g_program, g_other, LINUX_SIGNAL_REALTIME) == 0 && !g_notified);
+    assert(used_places() == 0U && g_other->personality_data[LINUX_THREAD_PENDING] == 0U);
 }
 
 static void awaited_arrives(void) {
@@ -777,6 +897,8 @@ int main(void) {
     test_without_handler();
     test_ignored();
     test_queue();
+    test_queue_after_threads();
+    test_passed_on();
     test_await();
     test_handler();
     test_own_stack();

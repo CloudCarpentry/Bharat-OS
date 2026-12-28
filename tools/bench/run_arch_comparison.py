@@ -272,9 +272,22 @@ NATIVE_COUNTERPARTS = {
     "pipe_round_trip.programs": "program_on_cpu0.ipc_round_trip.at_home",
 }
 
+# Why there is no native number. Nothing that differs is measured in its place.
+NATIVE_CANNOT = {
+    "signal_to_itself": "unsupported: the native interface has no notification for a program",
+    "signal_round_trip.programs": "unsupported: the native interface has no notification for a "
+                                  "program",
+    **dict.fromkeys(("fork_exit_wait.own_0", "fork_exit_wait.own_1mib",
+                     "fork_exit_wait.own_1mib_written", "fork_exit_wait.own_16mib",
+                     "fork_exit_wait.own_16mib_written"),
+                    "unsupported: a native program does not copy itself"),
+}
+
 COSTS = ("faults", "waits", "preempts", "moves", "flushes")
 COST_RE = re.compile(r"LINUX_BENCH_COST: ([\w.]+) (\d+)((?: -?\d+){%d})\s*$" % len(COSTS))
 MEMORY_RE = re.compile(r"LINUX_BENCH_MEMORY: (\d+)\s*$")
+
+TAIL_RE = re.compile(r"LINUX_BENCH_TAIL: ([\w.]+) (\d+) ([\d.]+) ([\d.]+) ([\d.]+)\s*$")
 
 LINUX_BENCH_RE = re.compile(r"LINUX_BENCH:\s+([\w.]+)\s+([0-9]+(?:\.[0-9]+)?)\s*$")
 RTOS_BENCH_RE = re.compile(r"RTOS_BENCH:\s+([\w.]+)\s+([0-9]+(?:\.[0-9]+)?)\s*$")
@@ -588,6 +601,13 @@ def parse_costs(text: str) -> dict:
     return costs
 
 
+def parse_tails(text: str) -> dict:
+    """Returns {operation: how long single operations took, in µs}."""
+    return {match.group(1): {"samples": int(match.group(2)), "p50": float(match.group(3)),
+                             "p95": float(match.group(4)), "p99": float(match.group(5))}
+            for match in filter(None, map(TAIL_RE.search, text.splitlines()))}
+
+
 def parse_memory_kib(text: str) -> Optional[int]:
     """The most memory that the benchmark had: on Bharat-OS together with its copies, and on
     Linux the largest one of them."""
@@ -598,7 +618,26 @@ def parse_memory_kib(text: str) -> Optional[int]:
 def entry_from_log(log: Path, metrics: dict) -> dict:
     text = log.read_text(encoding="utf-8", errors="replace")
     return {"status": "PASS", "metrics": metrics, "costs": parse_costs(text),
+            "tails": parse_tails(text),
             "most_memory_kib": parse_memory_kib(text)}
+
+
+def tail_table(native: dict, layer: dict, linux: dict, operations: list) -> list[str]:
+    """How long single operations took, for all three systems"""
+    parts = ("p50", "p95", "p99")
+    lines = ["Single operations in µs, p50 / p95 / p99. Each time has one reading of the clock in it.",
+             "", "| Operation | Native | Linux layer | Linux | Samples |", "|---|---:|---:|---:|---:|"]
+    for operation in operations:
+        own = native.get("tails", {}).get(NATIVE_COUNTERPARTS.get(operation))
+        tails = [own and {"samples": own["samples"],
+                          **{part: own[f"{part}_ns"] / 1000 for part in parts}},
+                 *(system.get("tails", {}).get(operation) for system in (layer, linux))]
+        if any(tails):
+            lines.append(f"| `{operation}` | " + " | ".join(
+                " / ".join(f"{tail[part]:.1f}" for part in parts) if tail else "-"
+                for tail in tails) + " | "
+                + " / ".join(str(tail["samples"]) if tail else "-" for tail in tails) + " |")
+    return [*lines, ""] if len(lines) > 4 else []
 
 
 def three_way_tables(report: dict) -> list[str]:
@@ -608,7 +647,8 @@ def three_way_tables(report: dict) -> list[str]:
              "message to a service where it uses two pipes. The counts are for one operation. "
              "Linux does not tell a program about TLB flushes.", ""]
     for key in report_keys_for_display(report):
-        native = report.get("bharat_native", {}).get(key, {}).get("operations", {})
+        native_entry = report.get("bharat_native", {}).get(key, {})
+        native = native_entry.get("operations", {})
         layer = report.get("bharat_linux_personality", {}).get(key, {})
         linux = report.get("actual_linux", {}).get(key, {})
         operations = list(dict.fromkeys([*layer.get("metrics", {}), *linux.get("metrics", {})]))
@@ -620,7 +660,8 @@ def three_way_tables(report: dict) -> list[str]:
                   "|---|" + "---:|" * (3 + len(COSTS))]
         for operation in operations:
             own = native.get(NATIVE_COUNTERPARTS.get(operation))
-            cells = [f"{own['median_ns'] / 1000:.2f}" if own else "-"]
+            cells = [f"{own['median_ns'] / 1000:.2f}" if own
+                     else "unsupported" if operation in NATIVE_CANNOT else "-"]
             for system in (layer, linux):
                 value = system.get("metrics", {}).get(operation)
                 cells.append("-" if value is None else f"{value:.2f}")
@@ -629,6 +670,11 @@ def three_way_tables(report: dict) -> list[str]:
                           for system in (layer, linux)]
                 cells.append(" / ".join("-" if n is None else f"{n:.1f}" for n in counts))
             lines.append(f"| `{operation}` | " + " | ".join(cells) + " |")
+        reasons = {}
+        for operation in filter(NATIVE_CANNOT.get, operations):
+            reasons.setdefault(NATIVE_CANNOT[operation], []).append(f"`{operation}`")
+        lines += ["", *(f"- {', '.join(names)}: {reason}." for reason, names in reasons.items()),
+                  "", *tail_table(native_entry, layer, linux, operations)]
         most = [system.get("most_memory_kib") for system in (layer, linux)]
         layer_kib, linux_kib = ("-" if kib is None else f"{kib} KiB" for kib in most)
         lines += ["", f"Most memory: {layer_kib} on the Linux layer for the benchmark and its "
@@ -1001,6 +1047,7 @@ def main() -> int:
                     "boots": args.boots,
                     "status": "PASS",
                     "operations": res[0]["operations"],
+                    "tails": res[0].get("tails", {}),
                     "sizes": res[0].get("sizes", {}),
                 }
             except Exception as exc:

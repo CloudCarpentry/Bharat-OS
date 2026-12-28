@@ -128,7 +128,11 @@ void *physmap_phys_to_virt(phys_addr_t physical) { return (void *)(uintptr_t)phy
 static size_t g_code_bytes;
 static uint32_t g_code_published;
 void hal_cpu_write_back_code(const void *start, size_t size) { (void)start; g_code_bytes += size; }
-void hal_cpu_publish_code(void) { ++g_code_published; }
+static bool g_code_was_in_use;
+void hal_cpu_publish_code(bool in_use) {
+    ++g_code_published;
+    g_code_was_in_use = in_use;
+}
 
 /* ---- Everything else ---- */
 
@@ -385,6 +389,12 @@ static void test_pages_come_with_the_touch(void) {
     assert((entry_at(AT(2))->prot & VM_PROT_WRITE) == 0U && !g_stale);
     assert(touch(AT(5), VM_FAULT_WRITE) == VM_FAULT_KILL && used_pages() == 2U);
     assert(touch(AT(5), VM_FAULT_READ) == VM_FAULT_RESOLVED && used_pages() == 3U);
+
+    /* Other CPUs may still have older instructions of a running program */
+    g_code_was_in_use = false;
+    assert(demand_region_protect(g_space, region, VM_PROT_USER | VM_PROT_READ | VM_PROT_EXEC) ==
+           K_OK);
+    assert(g_code_was_in_use);
     end();
 }
 
@@ -521,7 +531,8 @@ static void test_copy(void) {
         assert(from->physical != to->physical &&
                memcmp((void *)from->physical, (void *)to->physical, PAGE_SIZE) == 0);
     }
-    assert(g_code_bytes == PAGE_SIZE && g_code_published == 1U);
+    assert(g_code_bytes == PAGE_SIZE && g_code_published == 1U &&
+           !g_code_was_in_use);
 
     /* Each changes on its own, and what is freed there stays here */
     memset((void *)g_copy_table[0].physical, 0xB1, PAGE_SIZE);

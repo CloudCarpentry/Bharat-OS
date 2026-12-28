@@ -484,7 +484,6 @@ uint32_t thread_wait_move(const bh_process_t *process, uint64_t from, uint64_t t
 
 void thread_notify(bh_thread_t *thread) {
   const uint64_t tid = thread->thread_id;
-  const uint32_t owner = __atomic_load_n(&thread->owner_cpu, __ATOMIC_ACQUIRE);
   /* Before the lock: a thread that is about to sleep sees this, or is seen here */
   __atomic_store_n(&thread->notice, true, __ATOMIC_SEQ_CST);
   wait_bucket_t *bucket = wait_bucket_lock_of(thread);
@@ -493,7 +492,12 @@ void thread_notify(bh_thread_t *thread) {
   spin_unlock(&bucket->lock);
   if (wake) {
     wait_wake(tid, wait_number);
-  } else if (owner != sched_current_core_or_panic()) {
+    return;
+  }
+  /* Its CPU is read after the notice is there. A thread that moves in between looks at the
+   * notice when it goes on, wherever that is. */
+  const uint32_t owner = __atomic_load_n(&thread->owner_cpu, __ATOMIC_SEQ_CST);
+  if (owner != sched_current_core_or_panic()) {
     /* It may compute, and looks when it returns from this interrupt */
     hal_send_ipi_payload(owner, MK_MSG_THREAD_ENQUEUE_REQ);
   }

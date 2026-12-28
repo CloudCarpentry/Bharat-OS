@@ -1618,6 +1618,55 @@ static void test_notice(void) {
   assert(thread_wake(program, THREAD_WAIT_END, first->thread_id, UINT32_MAX, 1U) == 1U);
 }
 
+/* A notice reaches a thread in each state of a move, on the CPU where it then is */
+static void test_notice_while_moving(void) {
+  for (uint32_t steps = 0; steps < 24U; ++steps) {
+    reset();
+    memset(&g_table, 0, sizeof(g_table));
+    bh_process_t *program = process_create("moves");
+    bh_thread_t *first = thread_of(program);
+    bh_thread_t *away = waits_away(program, 1U, 0x3000U);
+    const uint64_t id = away->thread_id;
+    make_current(first, 23U);
+    assert(sched_set_affinity(id, 1U << 2U) == 0);
+    for (uint32_t i = 0; i < steps; ++i) tick(i % CPUS);
+    g_cpu = 0U;
+    thread_notify(away);
+    assert(away->notice && away->wait_kind == THREAD_WAIT_NONE && away->wait_interrupted);
+    for (uint32_t i = 0; i < 40U; ++i) tick(i % CPUS);
+    assert(away->state != THREAD_STATE_BLOCKED);
+  }
+}
+
+/* The CPU stops with the thread asleep on it. Nobody waits for that CPU, and the thread is
+ * awake when it goes on. */
+static void test_notice_to_a_stopped_cpu(void) {
+  for (uint32_t noticed = 0; noticed < 2U; ++noticed) {
+    reset();
+    memset(&g_table, 0, sizeof(g_table));
+    bh_process_t *program = process_create("stopped");
+    bh_thread_t *first = thread_of(program);
+    bh_thread_t *away = waits_away(program, 1U, 0x3000U);
+    make_current(first, 23U);
+    if (noticed != 0U) run_without(1U, NOTICE_ROUNDS);
+    g_cpu = 0U;
+    assert(sched_cpu_is_silent(1U) == (noticed != 0U));
+    thread_notify(away);
+    assert(away->state == THREAD_STATE_BLOCKED && away->wait_interrupted);
+    run_without(1U, noticed != 0U ? 10U : NOTICE_ROUNDS);
+    tick(1U);
+    assert(away->state != THREAD_STATE_BLOCKED);
+    /* A thread that ended leaves nothing to which a late notice could go */
+    g_cpu = 0U;
+    const uint64_t id = away->thread_id;
+    assert(sched_terminate_tid(id) == K_OK);
+    run_all(20U);
+    g_cpu = 0U;
+    assert(!sched_thread_exists(id));
+    assert(sched_wake_from_wait(id, away->wait_number) == -1);
+  }
+}
+
 static void test_waits_for_a_shared_word(void) {
   reset();
   memset(&g_table, 0, sizeof(g_table));
@@ -2557,6 +2606,8 @@ int main(void) {
   test_waits_on_other_cpus();
   test_wait_that_is_given_up();
   test_notice();
+  test_notice_while_moving();
+  test_notice_to_a_stopped_cpu();
   test_waits_for_a_shared_word();
   test_waits_move_to_another_word();
   test_ticks_for_a_time();

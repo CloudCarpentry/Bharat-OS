@@ -196,8 +196,17 @@ void hal_cpu_write_back_code(const void *start, size_t size) {
   (void)size; /* fence.i in hal_cpu_publish_code() is enough */
 }
 
-void hal_cpu_publish_code(void) {
+void hal_cpu_publish_code(bool in_use) {
   /* fence.i, which acts on this hart only. The others run it in set_root or when they
    * program an executable region. */
   __asm__ volatile("fence rw, rw\n .word 0x0000100f" ::: "memory");
+#if !defined(BHARAT_RISCV_PRIV_MODE_M)
+  if (in_use) {
+    /* If the firmware cannot do this, neither can it flush the other TLBs. The caller does that
+     * next, and reports it. */
+    (void)sbi_remote_fence_i_all_harts();
+  }
+#else
+  (void)in_use;
+#endif
 }

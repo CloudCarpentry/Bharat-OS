@@ -102,6 +102,11 @@ static inline int sbi_remote_sfence_vma_all_harts(unsigned long start, unsigned 
   return (int)sbi_call(SBI_EXT_RFNC, 1, 0, -1, (long)start, (long)size, 0, 0).error;
 }
 
+// Every running hart executes fence.i, this one included. Returns when all have done it.
+static inline int sbi_remote_fence_i_all_harts(void) {
+  return (int)sbi_call(SBI_EXT_RFNC, 0, 0, -1, 0, 0, 0, 0).error;
+}
+
 // SBI HSM (Hart State Management)
 static inline int sbi_hart_start(unsigned long hartid, unsigned long start_addr, unsigned long opaque) {
     sbi_ret_t ret = sbi_call_simple(SBI_EXT_HSM, 0, hartid, start_addr, opaque);

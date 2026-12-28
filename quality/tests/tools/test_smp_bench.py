@@ -5,7 +5,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
-from tools.bench.run_smp_bench import TARGETS, as_table, parse_output, parse_sizes, summarize, with_cpus
+from tools.bench.run_smp_bench import (
+    TARGETS, as_table, join_tails, parse_output, parse_sizes, parse_tails, summarize, with_cpus)
 
 
 class SmpBenchTest(unittest.TestCase):
@@ -54,6 +55,18 @@ class SmpBenchTest(unittest.TestCase):
         table = as_table([{"target": "t", "cpus": 4, "sizes": sizes,
                            "operations": summarize([{"a": (1, 2, 3)}])}])
         self.assertIn("| `kernel.thread.stack` | 16384 |", table)
+
+    def test_joins_the_times_of_single_operations(self):
+        line = "SMP_BENCH_TAIL: kernel.yield 201 {} 5 9\nSMP_BENCH: kernel.yield 1 3 9\n"
+        boots = [parse_tails(line.format(p50)) for p50 in (2, 4, 3)]
+        self.assertEqual(boots[0], {"kernel.yield": (201, 2, 5, 9)})
+        self.assertEqual(parse_output(line.format(2)), {"kernel.yield": (1, 3, 9)})
+        tails = join_tails(boots)
+        self.assertEqual(tails, {"kernel.yield": {"samples": 201, "p50_ns": 3, "p95_ns": 5,
+                                                  "p99_ns": 9}})
+        table = as_table([{"target": "t", "cpus": 4, "tails": tails,
+                           "operations": summarize([{"kernel.yield": (1, 3, 9)}])}])
+        self.assertIn("| `kernel.yield` | 201 | 0.0 | 0.0 | 0.0 |", table)
 
     def test_sets_the_number_of_cpus(self):
         self.assertEqual(with_cpus(["qemu", "-smp", "4", "-m", "1G"], 1),

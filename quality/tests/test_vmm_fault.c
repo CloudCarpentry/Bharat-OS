@@ -38,7 +38,7 @@ void kfree(void *ptr) { free(ptr); }
 void console_log(console_log_level_t level, const char *fmt, ...) { (void)level; (void)fmt; }
 void arch_cpu_relax(void) {}
 void hal_cpu_write_back_code(const void *start, size_t size) { (void)start; (void)size; }
-void hal_cpu_publish_code(void) {}
+void hal_cpu_publish_code(bool in_use) { (void)in_use; }
 arch_caps_t arch_get_caps(void) { return (arch_caps_t){0}; }
 bh_thread_t *sched_current_thread(void) { return NULL; }
 phys_addr_t vmm_get_kernel_root(void) { return 0x1000; }

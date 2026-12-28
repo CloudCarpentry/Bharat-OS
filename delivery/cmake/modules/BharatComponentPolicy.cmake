@@ -54,7 +54,12 @@ function(bharat_apply_component_policy)
     bharat_component_option(BHARAT_ENABLE_DRIVER_VIRTIO_GPU OFF "Build virtio GPU driver")
 
     bharat_component_option(BHARAT_ENABLE_SUBSYS_LINUX ON "Build Linux personality subsystem")
-    bharat_component_option(BHARAT_ENABLE_SUBSYS_WINDOWS ON "Build Windows personality subsystem")
+    # Without address translation no Windows program runs, so small systems do not carry the code
+    set(_windows_default ON)
+    if(BHARAT_PROFILE_MPU_ONLY OR BHARAT_PROFILE_MMU_LITE)
+        set(_windows_default OFF)
+    endif()
+    bharat_component_option(BHARAT_ENABLE_SUBSYS_WINDOWS ${_windows_default} "Build Windows personality subsystem")
     bharat_component_option(BHARAT_ENABLE_SUBSYS_ANDROID OFF "Build Android personality subsystem")
     bharat_component_option(BHARAT_ENABLE_SUBSYS_AUTOMOTIVE OFF "Build automotive subsystem")
 

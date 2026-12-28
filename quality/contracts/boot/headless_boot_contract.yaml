@@ -120,7 +120,7 @@ targets:
   arm64_desktop_headless_linux:
     description: "ARM64 Desktop Linux personality boot, which runs an unmodified Linux program on every CPU"
     alias_of: arm64_desktop_smp_headless
-    timeout_seconds: 120 # eight programs, each with all checks
+    timeout_seconds: 240 # eight programs, each with all checks; about 45 on a quiet machine
     also_required:
       - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes, fork, exec, signals"
       - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, SIMD kept, threads, pipes, fork, exec, signals"
@@ -135,7 +135,7 @@ targets:
   arm32_edge_headless_linux:
     description: "ARM32 Linux personality boot, which runs an unmodified Linux program on every CPU"
     alias_of: arm32_mmu_lite_smp_headless
-    timeout_seconds: 120 # eight programs, each with all checks
+    timeout_seconds: 240 # eight programs, each with all checks; about 45 on a quiet machine
     also_required:
       - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes, fork, exec, signals"
       - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, VFP kept, threads, pipes, fork, exec, signals"
@@ -176,7 +176,7 @@ targets:
   riscv64_desktop_headless_linux:
     description: "RISC-V 64 Desktop Linux personality boot, which runs an unmodified Linux program on every CPU"
     alias_of: riscv64_desktop_smp_headless
-    timeout_seconds: 120 # eight programs, each with all checks
+    timeout_seconds: 240 # eight programs, each with all checks; about 45 on a quiet machine
     also_required:
       - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes, fork, exec, signals"
       - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, FPU kept, threads, pipes, fork, exec, signals"
@@ -195,7 +195,7 @@ targets:
   x86_64_desktop_headless_linux:
     description: "x86_64 Desktop Linux personality boot, which runs an unmodified Linux program on every CPU"
     alias_of: x86_64_desktop_smp_headless
-    timeout_seconds: 120 # eight programs, each with all checks
+    timeout_seconds: 240 # eight programs, each with all checks; about 45 on a quiet machine
     also_required:
       - "LINUX_PROGRAM: linux_hello_0 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes, fork, exec, signals"
       - "LINUX_PROGRAM: linux_hello_1 OK, 1 argument, 1/8 is 0.125, AVX kept, threads, pipes, fork, exec, signals"

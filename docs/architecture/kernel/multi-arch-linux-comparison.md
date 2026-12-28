@@ -101,6 +101,10 @@ python3 tools/bench/run_bench_diff.py --against origin/developer
 
 `--arch` limits both tools to one architecture. `run_bench_diff.py` ends with status 1 if an operation takes at least 1.3 times as long and no boot of the new version is as fast as a boot of the old one. Run it before a pull request that changes the scheduler, memory, system calls or the Linux layer. PR 1235 and PR 1248 made threads that end at once four times slower, which nobody saw until later.
 
+A difference below 30 percent may come from where code and data lie in memory. `run_bench_diff.py --instructions` boots each version once and lets the emulator count instructions, which hardly differ between boots. It tells whether the kernel does more work, for operations that need one CPU.
+
+Both benchmarks also time single operations and give p50, p95 and p99. The report has them in a table of its own. The p95 and p99 under `metric_stats` are something else: they compare the medians of whole boots. In a batch, one operation that takes long is not seen. "Unsupported" in the native column means that the native interface has no such operation, with the reason below the table.
+
 - Shared Linux benchmark binary source: [`quality/benchmarks/linux/linux_personality_bench.c`](../../../quality/benchmarks/linux/linux_personality_bench.c)
 - Native SMP benchmark runner: [`tools/bench/run_smp_bench.py`](../../../tools/bench/run_smp_bench.py)
 - Comparison orchestrator: [`tools/bench/run_arch_comparison.py`](../../../tools/bench/run_arch_comparison.py)
@@ -145,6 +149,20 @@ What the counts say:
 - **Small system calls take about three times as long as on Linux.** Reading the clock takes 20 times as long, because Linux answers without entering the kernel.
 
 The counts come from the file `/proc/bharat/usage`, which tells a Linux program only about itself and the children that it waited for. It exists for measurements and may change.
+
+## What the Linux Layer Costs a Native Build
+
+Signals (ADR-053) made every thread 80 bytes larger at first, also where no Linux program can run. Since then the room for them exists only in a build with the Linux layer. In bytes, for builds without it:
+
+| Build | Entry of a thread | Text and constants of the kernel |
+|---|---:|---:|
+| x86_64, full MMU | 1,896, then 1,976, now 1,888 | 529,666, then 531,874, now 531,874 |
+| RISC-V 32, MMU-Lite | 1,272, then 1,352, now 1,248 | 550,056, then 551,616, now 538,876 |
+| ARM32, MPU | 1,344, then 1,424, now 1,320 | 523,680, then 525,452, now 512,896 |
+
+The first number is from before signals, the second from the version that brought them. A CPU has 128 of these entries, and 256 with a full MMU. The two small builds also lost the Windows layer, which was in every image although no program could use it there. Memory that is always reserved did not change otherwise.
+
+A Linux program has 13,936 bytes for its files, handlers and signals, 3,360 of them for signals. They are taken when it starts, so a native program never has them. A kernel with the Linux layer has 96 bytes more in each thread, native ones included. That is a fixed place, because a separate one would need a second look into memory at each signal and an allocation that can fail when a thread starts.
 
 ---
 

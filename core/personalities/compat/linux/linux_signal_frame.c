@@ -361,7 +361,7 @@ static bool get_vectors(uintptr_t address) {
         record_t record;
         if (at - address > RESERVED_BYTES - sizeof(record) || !get(&record, at, sizeof(record)))
             return false;
-        if (record.magic == RECORD_VECTORS) break;
+        if (record.magic == RECORD_VECTORS && record.size == VECTORS_BYTES) break;
         if (record.magic == 0U || record.size < 16U || record.size % 16U != 0U ||
             record.size > RESERVED_BYTES)
             return false; /* Linux has no frame without them either */

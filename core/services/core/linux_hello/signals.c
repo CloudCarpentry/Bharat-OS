@@ -1,6 +1,8 @@
+#define _GNU_SOURCE /* ppoll() */
 #include "signals.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -171,27 +173,65 @@ static pid_t disturber(int out) {
     _exit(sent && (out < 0 || write(out, "x", 1) == 1) ? STATUS : 1);
 }
 
+/* The signal may only arrive in this wait, however late the wait begins */
+static int wait_takes_signal(const int *ends) {
+    struct pollfd file = {.fd = ends[0], .events = POLLIN};
+    sigset_t blocked, old;
+    char byte;
+    g_count = 0;
+    if (sigemptyset(&blocked) != 0 || sigaddset(&blocked, SIGUSR1) != 0 ||
+        sigprocmask(SIG_BLOCK, &blocked, &old) != 0) return 0;
+    const pid_t child = disturber(ends[1]);
+    const int ok = ppoll(&file, 1, NULL, &old) == -1 && errno == EINTR && g_count == 1;
+    return read(ends[0], &byte, 1) == 1 && end_of(child) == STATUS &&
+           sigprocmask(SIG_SETMASK, &old, NULL) == 0 && ok;
+}
+
+#define TRIES 10
+
+/* On a busy machine the signal may come before the call. Then the call waits as if there was
+ * none, and it takes another try. */
+static int read_is_interrupted(const int *ends) {
+    char byte;
+    for (int i = 0; i < TRIES; ++i) {
+        g_count = 0;
+        const pid_t child = disturber(ends[1]);
+        const ssize_t length = read(ends[0], &byte, 1);
+        const int ok = length == -1 && errno == EINTR;
+        if ((length != 1 && read(ends[0], &byte, 1) != 1) || end_of(child) != STATUS ||
+            g_count != 1) return 0;
+        if (ok) return 1;
+    }
+    return 0;
+}
+
+/* A sleep never goes on, and tells what is left */
+static int sleep_is_interrupted(void) {
+    const struct timespec length = {.tv_sec = 1};
+    for (int i = 0; i < TRIES; ++i) {
+        struct timespec left = {0};
+        g_count = 0;
+        const pid_t child = disturber(-1);
+        const int ended = nanosleep(&length, &left);
+        const int ok = ended == -1 && errno == EINTR && left.tv_sec == 0 && left.tv_nsec > 0;
+        if (end_of(child) != STATUS || g_count != 1 || (ended != 0 && !ok)) return 0;
+        if (ok) return 1;
+    }
+    return 0;
+}
+
 static int waits_are_interrupted(void) {
     int ends[2];
     char byte;
-    const struct timespec length = {.tv_sec = 5};
-    struct timespec left = {0};
-    if (pipe(ends) != 0) return 0;
-    g_count = 0;
-    if (!set_handler(SIGUSR1, count, 0)) return 0;
-    pid_t child = disturber(ends[1]);
-    int ok = read(ends[0], &byte, 1) == -1 && errno == EINTR && g_count == 1;
-    ok = read(ends[0], &byte, 1) == 1 && end_of(child) == STATUS && ok;
+    if (pipe(ends) != 0 || !set_handler(SIGUSR1, count, 0)) return 0;
+    int ok = wait_takes_signal(ends) && read_is_interrupted(ends) && sleep_is_interrupted();
     /* The same with a handler that lets the call go on */
     if (!set_handler(SIGUSR1, count, SA_RESTART)) return 0;
-    child = disturber(ends[1]);
-    ok = read(ends[0], &byte, 1) == 1 && g_count == 2 && end_of(child) == STATUS && ok;
-    /* A sleep never goes on, and tells what is left */
+    g_count = 0;
+    pid_t child = disturber(ends[1]);
+    ok = read(ends[0], &byte, 1) == 1 && end_of(child) == STATUS && g_count == 1 && ok;
     child = disturber(-1);
-    ok = nanosleep(&length, &left) == -1 && errno == EINTR && g_count == 3 && left.tv_sec == 4 && ok;
-    ok = end_of(child) == STATUS && ok;
-    child = disturber(-1);
-    ok = end_of(child) == STATUS && g_count == 4 && ok; /* wait4() goes on */
+    ok = end_of(child) == STATUS && g_count == 2 && ok; /* wait4() goes on */
     return close(ends[0]) == 0 && close(ends[1]) == 0 && ok;
 }
 
