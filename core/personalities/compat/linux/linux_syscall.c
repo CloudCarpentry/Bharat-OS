@@ -202,14 +202,6 @@ static bh_operation_result_t linux_sys_futex(bh_syscall_ctx_t *ctx) {
     return linux_futex_dispatch(ctx);
 }
 
-extern const bh_personality_syscall_table_t bh_linux_syscall_table;
-
-/* Threads that wait for each other do so where they are. The rest changes what belongs to the
- * home CPU of the program. */
-static bool linux_runs_on_any_cpu(uint32_t nr) {
-    return bh_linux_syscall_table.table[nr].handler == linux_sys_futex;
-}
-
 static bh_operation_result_t linux_sys_clock_gettime(bh_syscall_ctx_t *ctx) {
     uint64_t now_ns;
     linux_timespec_t value;
@@ -815,6 +807,18 @@ static bh_operation_result_t linux_sys_rt_sigprocmask(bh_syscall_ctx_t *ctx) {
     }
 
     return bh_op_result_value(0);
+}
+
+extern const bh_personality_syscall_table_t bh_linux_syscall_table;
+
+/* These use only the calling thread, the clock and memory that is there. The rest uses what
+ * belongs to the home CPU of the program, or tables that have no lock. */
+static bool linux_runs_on_any_cpu(uint32_t nr) {
+    const bh_syscall_handler_t handler = bh_linux_syscall_table.table[nr].handler;
+    return handler == linux_sys_futex || handler == linux_sys_sched_yield ||
+           handler == linux_sys_nanosleep || handler == linux_sys_clock_nanosleep ||
+           handler == linux_sys_clock_gettime || handler == linux_sys_getpid ||
+           handler == linux_sys_gettid || handler == linux_sys_rt_sigprocmask;
 }
 
 static bh_operation_result_t linux_sys_rt_sigreturn(bh_syscall_ctx_t *ctx) {

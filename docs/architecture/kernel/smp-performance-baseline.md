@@ -14,7 +14,7 @@ see_also:
 ---
 # SMP Performance Baseline
 
-What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from seven calls and the waits of threads, every system call still runs on the home CPU of its program.
+What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from a few calls and the waits of threads, every system call still runs on the home CPU of its program.
 
 ## What These Numbers Are
 
@@ -437,6 +437,28 @@ This section explains the baseline.
 
 The trials are not part of the kernel. They ran one or two boots each, one change at a time, only to test the explanation. They were not reviewed for correctness.
 
+## Calls That Go Home in Practice
+
+Counted in a desktop with mouse, keyboard and touch, and in the starts of eight Linux programs:
+
+- Services and desktop programs make almost no capability call away from home: single ones in 30 seconds. Those that do go home come from the checks at the start, which place programs away on purpose. No other capability call was therefore given copies.
+- Every new Linux thread went home at once, because its C library calls `set_robust_list` and `rt_sigprocmask` first. The kernel does not have the former, so the thread went there to be refused.
+- A thread that goes home stays there until the scheduler moves it. A loop of such calls costs one move, so it looks cheap. Threads that also compute then share one CPU.
+
+Eight Linux calls and all calls that do not exist now run where the thread is (`linux_runs_on_any_cpu()`). Four threads that each compute 1,000 times for a moment, with one call after each. Median of three boots in milliseconds, before and after:
+
+| Call | x86_64 | ARM64 |
+|---|---:|---:|
+| `gettid` | 280 to 73 | 370 to 91 |
+| `getpid` | 270 to 76 | 325 to 88 |
+| `clock_gettime` | 294 to 87 | 400 to 102 |
+| `rt_sigprocmask` | 291 to 89 | 378 to 113 |
+| `sched_yield` | 298 to 70 | 363 to 159 |
+| A call that does not exist | 277 to 71 | 358 to 93 |
+| No call | 89 to 73 | 103 to 82 |
+
+The last row did not change in the code and shows how far two versions lie apart. Creating a thread and waiting for its end, one after another, gained nothing: 711 to 832 µs on x86_64 and 1,062 to 1,081 µs on ARM64, with runs of the same version up to 1.6 times apart. The program that measured is not in the repository. RISC-V 64 and ARM32 use the same code and were not measured.
+
 ## Which Operations Get Which Path
 
 | Operation | Recommendation | Order |
@@ -446,7 +468,8 @@ The trials are not part of the kernel. They ran one or two boots each, one chang
 | Revoke with copies on other CPUs | Owner-directed, with lists of the copies that arrived on each CPU | Done |
 | Interrupt from another CPU | Let the running thread keep its turn unless somebody else may have to run | Done |
 | Small allocations | **Local fast path**: a stock for each CPU | Done |
-| System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU | Done |
+| System calls that use nothing of the program's home, such as reading the clock and yielding, also those of Linux programs | Run them on the current CPU | Done |
+| System calls that do not exist | Refuse them on the current CPU | Done |
 | Sending and receiving messages | **Local fast path**: checked copies of endpoint capabilities on each CPU, which a revoke removes before it returns | Done |
 | Waits and wake-ups of a program's threads | **Local fast path**: lists of the waiting threads, and checked copies of the process or memory capability | Done |
 | Other system calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |

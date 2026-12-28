@@ -348,6 +348,21 @@ static void test_fast_calls(void) {
     }
 }
 
+/* Away from the program's home CPU, a call may use the thread, the clock and memory only */
+static void test_calls_on_any_cpu(void) {
+    static const uint32_t anywhere[] = {
+        LINUX_X86_64_SYS_FUTEX, LINUX_X86_64_SYS_SCHED_YIELD, LINUX_X86_64_SYS_NANOSLEEP,
+        LINUX_X86_64_SYS_CLOCK_NANOSLEEP, LINUX_X86_64_SYS_CLOCK_GETTIME,
+        LINUX_X86_64_SYS_GETPID, LINUX_X86_64_SYS_GETTID, LINUX_X86_64_SYS_RT_SIGPROCMASK};
+    for (uint32_t nr = 0; nr < bh_linux_syscall_table.entry_count; ++nr) {
+        if (!bh_linux_syscall_table.table[nr].handler) continue;
+        bool listed = false;
+        for (size_t i = 0; i < sizeof(anywhere) / sizeof(anywhere[0]); ++i)
+            listed = listed || anywhere[i] == nr;
+        assert(bh_linux_syscall_table.runs_on_any_cpu(nr) == listed);
+    }
+}
+
 static void test_end(void) {
     int ends[2];
     assert(g_process.personality_data && g_allocated == 1U);
@@ -375,6 +390,7 @@ int main(void) {
     test_stat();
     test_poll_waits();
     test_fast_calls();
+    test_calls_on_any_cpu();
     test_end();
     printf("test_linux_start passed\n");
     return 0;
