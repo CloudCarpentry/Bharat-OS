@@ -163,7 +163,7 @@ tools:
     machine: mps3-an536
     profiles: [qemu]
     needed_by: arm32_rtos_mpu_headless, arm32_rtos_mpu_smp_headless
-    hint: tools/environment/build_qemu_arm.sh builds QEMU 10 for it (Linux with apt), or install QEMU 9.0 or later
+    hint: tools/environment/build_qemu_arm.sh builds QEMU 11.2 for it (Linux with apt), or install QEMU 9.0 or later
 
   - id: qemu-riscv64
     kind: command
