@@ -331,17 +331,19 @@ kstatus_t thread_wait_finish(uint64_t ticks) {
       sched_sleep(ticks - passed);
     }
     thread->wait_asleep = false;
+    sched_note_wakeup();
   }
 }
 
 int sched_wake_from_wait(uint64_t tid, uint32_t wait_number) {
-  const bh_thread_t *thread = sched_find_thread_by_id(tid);
+  bh_thread_t *thread = sched_find_thread_by_id(tid);
   if (!thread) {
     return -1;
   }
   if (__atomic_load_n(&thread->owner_cpu, __ATOMIC_ACQUIRE) != sched_current_core_or_panic()) {
     return sched_wake_remote(thread, SCHED_MAX_PRIORITY + 1U, wait_number);
   }
+  thread->turns.woken_by = 0U;
   /* It may have woken by itself, and may even wait again */
   return thread->wait_asleep && thread->wait_number == wait_number ? sched_wake_tid(tid) : 0;
 }

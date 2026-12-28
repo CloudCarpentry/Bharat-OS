@@ -166,6 +166,8 @@ void sched_unregister_mutex_owner(void *mutex, bh_thread_t *owner);
 int sched_wake_from_wait(uint64_t tid, uint32_t wait_number);
 #define SCHED_SHARE_LOAD_TICKS 4U /* how often a CPU does it */
 void sched_share_load(void);
+/* The calling thread has slept in a wait and was woken */
+void sched_note_wakeup(void);
 sched_entity_t *sched_find_entity_by_tid_local(sched_rq_t *rq, uint64_t tid);
 bool sched_entity_is_moving(const sched_entity_t *entity);
 bool sched_migration_advance(sched_rq_t *rq, sched_remote_cmd_t *cmd, uint32_t state);

@@ -614,6 +614,20 @@ struct bh_thread {
 
     /* Of the program's personality. Zero when the thread is created. */
     uint64_t personality_data[3];
+
+    struct {                /* on the monotonic clock, for sched_spread_new_thread() */
+        uint64_t released;  /* could run from then on */
+        uint64_t started;   /* entered the program, or 0 */
+        uint64_t left;      /* went home for the kernel call that it is in, or 0 */
+        bool sent;          /* was sent to another CPU before it started */
+    } first_run;
+    struct {                 /* waits that another CPU ended, see sched_note_wakeup() */
+        uint32_t woken_by;   /* that CPU + 1, or 0 */
+        uint32_t cpu;
+        uint32_t count;
+        uint64_t since;      /* tick of the first one */
+        uint32_t join;       /* a CPU + 1 to go to when it leaves the kernel, or 0 */
+    } turns;
 };
 
 #if defined(__cplusplus)
@@ -649,6 +663,8 @@ struct bh_process {
     int32_t end_status;
     uint32_t end_recorded;   /* 1: a CPU writes the two above, 2: they are written */
     uint64_t exit_endpoint;  /* that is notified when the last thread is gone, or 0 */
+    uint32_t thread_run_ns;  /* how long its threads run from their start to their end. 0: unknown */
+    uint32_t thread_send_ns; /* how much later one starts that is sent to another CPU. 0: unknown */
     struct wait_source *exit_source; /* the same for who waits in the kernel, or NULL. Both
                                       * programs have the same home CPU, which changes it. */
     bool unattended;         /* nobody asks how it ended, so the kernel destroys it then */
@@ -824,6 +840,9 @@ kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priori
 /* Lets a thread that was just enqueued here for the first time start on a CPU with less to do,
  * if it may run there. */
 void sched_spread_new_thread(bh_thread_t *thread);
+/* For the calling thread: it enters its program, and it ends by itself, at home */
+void sched_note_thread_start(void);
+void sched_note_thread_end(void);
 
 /* Start the tick on the calling CPU, which runs as its idle thread, and let its
  * runqueue run. Returns nonzero when the architecture has no tick. */

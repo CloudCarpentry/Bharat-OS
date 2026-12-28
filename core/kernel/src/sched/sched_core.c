@@ -205,6 +205,10 @@ static kstatus_t sched_handle_remote_wake(uint32_t current_cpu, sched_rq_t *rq, 
     const int32_t rc = env->flags != 0U
                            ? sched_wake_from_wait(env->thread_id, env->flags)
                            : sched_wake_tid_with_priority(env->thread_id, env->priority);
+    bh_thread_t *thread = env->flags != 0U ? sched_find_thread_by_id(env->thread_id) : NULL;
+    if (thread && sched_find_entity_by_thread(thread)) {
+        thread->turns.woken_by = env->source_cpu + 1U;
+    }
     sched_remote_respond(env, rc >= 0 ? SCHED_COMPLETION_ACK : SCHED_COMPLETION_NACK, rc);
     return K_OK;
 }
