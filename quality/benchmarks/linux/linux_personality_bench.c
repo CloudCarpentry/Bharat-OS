@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <semaphore.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -226,6 +227,60 @@ static void op_compute_and_call_together(void) {
     for (int i = 0; i < MIX_THREADS; ++i) pthread_join(threads[i], NULL);
 }
 
+static volatile sig_atomic_t g_handled;
+
+static void count_signal(int signal) {
+    (void)signal;
+    ++g_handled;
+}
+
+/* Kernel, handler, kernel, and back to where the signal arrived */
+static void op_signal_to_itself(void) {
+    const int before = g_handled;
+    if (kill(getpid(), SIGUSR1) != 0 || g_handled != before + 1) puts("LINUX_BENCH: FAILED signal");
+}
+
+static void measure_signal_to_itself(void) {
+    struct sigaction action = {.sa_handler = count_signal};
+    if (sigaction(SIGUSR1, &action, NULL) != 0) {
+        puts("LINUX_BENCH: FAILED sigaction");
+        return;
+    }
+    measure("signal_to_itself", 300, op_signal_to_itself);
+    (void)signal(SIGUSR1, SIG_DFL);
+}
+
+static pid_t g_partner;
+static sigset_t g_awaited;
+
+static void op_signal_round_trip(void) {
+    if (kill(g_partner, SIGUSR1) != 0 || sigwaitinfo(&g_awaited, NULL) != SIGUSR2)
+        puts("LINUX_BENCH: FAILED signal_answer");
+}
+
+/* Two programs that wait for each other's signals. At the end SIGTERM ends the child. */
+static void measure_signals_between_programs(void) {
+    const pid_t parent = getpid();
+    sigset_t both;
+    int status = 0;
+    sigemptyset(&both);
+    sigaddset(&both, SIGUSR1);
+    sigaddset(&both, SIGUSR2);
+    sigemptyset(&g_awaited);
+    sigaddset(&g_awaited, SIGUSR2);
+    sigprocmask(SIG_BLOCK, &both, NULL);
+    g_partner = fork();
+    if (g_partner == 0) {
+        sigdelset(&both, SIGUSR2);
+        while (sigwaitinfo(&both, NULL) == SIGUSR1 && kill(parent, SIGUSR2) == 0) {}
+        _exit(1);
+    }
+    if (g_partner > 0) measure("signal_round_trip.programs", 300, op_signal_round_trip);
+    if (g_partner < 0 || kill(g_partner, SIGTERM) != 0 ||
+        waitpid(g_partner, &status, 0) != g_partner || !WIFSIGNALED(status))
+        puts("LINUX_BENCH: FAILED signal_programs");
+}
+
 /* A program that copies itself, with this much memory of its own. The child writes to all of
  * it or to none, because a kernel may leave the copying to the writes. */
 #define PAGE 4096
@@ -350,6 +405,7 @@ int main(int argc, char **argv) {
     }
 
     measure("compute_and_call.threads_4", 1, op_compute_and_call_together);
+    measure_signal_to_itself();
 
     measure_fork("fork_exit_wait.own_0", 0, 0);
     measure_fork("fork_exit_wait.own_1mib", 1, 0);
@@ -358,6 +414,7 @@ int main(int argc, char **argv) {
     measure_fork("fork_exit_wait.own_16mib_written", 16, 1);
     measure("fork_exec_exit_wait", 5, op_fork_exec_exit_wait);
     measure_pipe_between_programs();
+    measure_signals_between_programs();
 
     long cost[COSTS];
     read_costs(cost);

@@ -190,6 +190,11 @@ trap_common:
 
     cmpl $0, BH_TF_FROM_USER_OFF(%rsp)
     je .L_gs_restored
+    # A signal may have changed these too. Only CPL3 frames have HW_RSP.
+    movq BH_TF_SP_OFF(%rsp), %rax
+    movq %rax, BH_X86_HW_RSP_OFF(%rsp)
+    movq BH_TF_STATUS_OFF(%rsp), %rax
+    movq %rax, BH_X86_HW_RFLAGS_OFF(%rsp)
     swapgs
 .L_gs_restored:
 

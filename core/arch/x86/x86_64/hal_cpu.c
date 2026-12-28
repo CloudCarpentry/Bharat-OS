@@ -109,10 +109,15 @@ bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
     return (tf->cause == 7 || tf->cause == 16 || tf->cause == 19); // #NM, #MF, #XF
 }
 
-bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
-    if (!trap_frame) return false;
-    const trap_frame_t *tf = (const trap_frame_t *)trap_frame;
-    return (tf->cause == 6); // #UD
+trap_class_t hal_cpu_program_error(const void *trap_frame) {
+    if (!trap_frame) return TRAP_CLASS_GENERAL_FAULT;
+    switch (((const trap_frame_t *)trap_frame)->cause) {
+    case 0: case 16: case 19: return TRAP_CLASS_ARITHMETIC; // #DE, #MF, #XF
+    case 1: case 3: return TRAP_CLASS_BREAKPOINT; // #DB, #BP
+    case 6: return TRAP_CLASS_ILLEGAL_INSTR; // #UD
+    case 17: return TRAP_CLASS_ALIGNMENT; // #AC
+    default: return TRAP_CLASS_GENERAL_FAULT;
+    }
 }
 
 uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {

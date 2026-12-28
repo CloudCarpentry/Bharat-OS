@@ -126,7 +126,7 @@ A program has a [limit for threads](../../memory/memory-limits.md#endpoints-prog
 - Ending one other thread. A thread ends itself, or the whole program ends.
 - `BH_SYS_THREAD_CREATE`. It still answers that it is unsupported, because its request has no stack.
 - Threads from `bharat/thread.h` that outlive `main()`. The program ends when `main()` returns.
-- `fork` for Linux programs, and Linux programs on RISC-V 32. See [Running Linux Programs](../../personalities/linux/running-linux-programs.md#threads).
+- Linux programs on RISC-V 32. See [Running Linux Programs](../../personalities/linux/running-linux-programs.md#threads).
 
 ## Evidence
 

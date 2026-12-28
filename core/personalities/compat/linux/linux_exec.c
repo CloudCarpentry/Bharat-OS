@@ -195,8 +195,8 @@ static long replace(const bh_syscall_ctx_t *ctx, linux_process_state_t *state, u
 
     /* The other threads, which could open or close files, are gone */
     linux_close_files_for_exec(state);
-    process_replace_thread(next)->personality_data[LINUX_THREAD_SIGNAL_MASK] =
-        ctx->thread->personality_data[LINUX_THREAD_SIGNAL_MASK];
+    linux_signals_for_exec(&state->signals);
+    linux_signals_replace_thread(process_replace_thread(next));
     ctx->thread->personality_data[LINUX_THREAD_LEAVES] = 1U;
     return 0;
 }

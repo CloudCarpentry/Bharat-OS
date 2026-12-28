@@ -539,6 +539,18 @@ static bh_operation_result_t linux_sys_getrandom(bh_syscall_ctx_t *ctx) {
     return bh_op_result_value((long)written);
 }
 
+/* Of a call that may have waited for a file */
+static bh_operation_result_t file_result(bh_syscall_ctx_t *ctx, long result) {
+    if (result == -LINUX_EINTR) result = linux_interrupted(ctx, LINUX_REPEAT_BY_ACTION);
+    if (result == -LINUX_EPIPE && ctx->process) {
+        const linux_signal_info_t info = {
+            .number = LINUX_SIGPIPE, .code = LINUX_SI_USER,
+            .sender = (int32_t)linux_program_number(ctx->process)};
+        (void)linux_signal_send(ctx->process, ctx->thread, &info);
+    }
+    return bh_op_result_value(result);
+}
+
 static bh_operation_result_t linux_sys_read(bh_syscall_ctx_t *ctx) {
     if (!ctx) return bh_op_result_value(-LINUX_EINVAL);
     int fd = (int)ctx->regs.arg[0];
@@ -556,17 +568,17 @@ static bh_operation_result_t linux_sys_read(bh_syscall_ctx_t *ctx) {
 
     if (st->fd_table[fd].type == LINUX_FD_TYPE_PIPE_READ) {
         long ret = linux_pipe_read((linux_pipe_t *)st->fd_table[fd].priv_data, buf, count, nonblock);
-        return bh_op_result_value(ret);
+        return file_result(ctx, ret);
     }
 
     if (st->fd_table[fd].type == LINUX_FD_TYPE_EVENTFD) {
         long ret = linux_eventfd_read((linux_eventfd_t *)st->fd_table[fd].priv_data, buf, count, nonblock);
-        return bh_op_result_value(ret);
+        return file_result(ctx, ret);
     }
 
     if (st->fd_table[fd].type == LINUX_FD_TYPE_TIMERFD) {
         long ret = linux_timerfd_read((linux_timerfd_t *)st->fd_table[fd].priv_data, buf, count, nonblock);
-        return bh_op_result_value(ret);
+        return file_result(ctx, ret);
     }
 
     if (st->fd_table[fd].type == LINUX_FD_TYPE_PROC) {
@@ -623,12 +635,12 @@ static bh_operation_result_t linux_sys_write(bh_syscall_ctx_t *ctx) {
 
     if (st->fd_table[fd].type == LINUX_FD_TYPE_PIPE_WRITE) {
         long ret = linux_pipe_write((linux_pipe_t *)st->fd_table[fd].priv_data, buf, count, nonblock);
-        return bh_op_result_value(ret);
+        return file_result(ctx, ret);
     }
 
     if (st->fd_table[fd].type == LINUX_FD_TYPE_EVENTFD) {
         long ret = linux_eventfd_write((linux_eventfd_t *)st->fd_table[fd].priv_data, buf, count, nonblock);
-        return bh_op_result_value(ret);
+        return file_result(ctx, ret);
     }
 
     if (st->fd_table[fd].type == LINUX_FD_TYPE_PROC) {
@@ -675,6 +687,7 @@ static bh_operation_result_t linux_sys_writev(bh_syscall_ctx_t *ctx) {
         bh_operation_result_t result = linux_sys_write(ctx);
         const long done = result.domain == BH_STATUS_DOMAIN_KSTATUS
             ? -linux_errno_from_bh_status((kstatus_t)result.value) : (long)result.value;
+        if (done < 0 && written != 0) linux_not_interrupted(ctx);
         if (done < 0) return bh_op_result_value(written != 0 ? written : done);
         written += done;
         if ((uintptr_t)done < part.length) break;
@@ -761,47 +774,6 @@ static bh_operation_result_t linux_sys_prlimit64(bh_syscall_ctx_t *ctx) {
     return bh_op_result_value(0);
 }
 
-static bh_operation_result_t linux_sys_rt_sigaction(bh_syscall_ctx_t *ctx) {
-    int signum = (int)ctx->regs.arg[0];
-    if (signum < 1 || signum > 64 || signum == 9 || signum == 19) {
-        return bh_op_result_value(-LINUX_EINVAL);
-    }
-    return bh_op_result_value(0);
-}
-
-static bh_operation_result_t linux_sys_rt_sigprocmask(bh_syscall_ctx_t *ctx) {
-    if (!ctx) return bh_op_result_value(-LINUX_EINVAL);
-    int how = (int)ctx->regs.arg[0];
-    const uint64_t *set = (const uint64_t *)ctx->regs.arg[1];
-    uint64_t *oldset = (uint64_t *)ctx->regs.arg[2];
-
-    if (!ctx->thread) return bh_op_result_value(-LINUX_EINVAL);
-    uint64_t *const mask = &ctx->thread->personality_data[LINUX_THREAD_SIGNAL_MASK];
-
-    if (oldset) {
-        bh_status_t s = bh_copy_to_user(oldset, mask, sizeof(uint64_t));
-        if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
-    }
-
-    if (set) {
-        uint64_t newmask = 0;
-        bh_status_t s = bh_copy_from_user(&newmask, set, sizeof(uint64_t));
-        if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
-
-        if (how == 0) {
-            *mask |= newmask;
-        } else if (how == 1) {
-            *mask &= ~newmask;
-        } else if (how == 2) {
-            *mask = newmask;
-        } else {
-            return bh_op_result_value(-LINUX_EINVAL);
-        }
-    }
-
-    return bh_op_result_value(0);
-}
-
 extern const bh_personality_syscall_table_t bh_linux_syscall_table;
 
 /* These use only the calling thread, the clock and memory that is there. The rest uses what
@@ -811,12 +783,8 @@ static bool linux_runs_on_any_cpu(uint32_t nr) {
     return handler == linux_sys_futex || handler == linux_sys_sched_yield ||
            handler == linux_sys_nanosleep || handler == linux_sys_clock_nanosleep ||
            handler == linux_sys_clock_gettime || handler == linux_sys_getpid ||
-           handler == linux_sys_gettid || handler == linux_sys_rt_sigprocmask;
-}
-
-static bh_operation_result_t linux_sys_rt_sigreturn(bh_syscall_ctx_t *ctx) {
-    (void)ctx;
-    return bh_op_result_value(0);
+           handler == linux_sys_gettid || handler == linux_sys_rt_sigprocmask ||
+           handler == linux_sys_rt_sigreturn;
 }
 
 static bh_operation_result_t linux_sys_pipe2(bh_syscall_ctx_t *ctx) {
@@ -1213,7 +1181,9 @@ static bh_operation_result_t linux_sys_epoll_wait(bh_syscall_ctx_t *ctx) {
 }
 
 static bh_operation_result_t linux_sys_epoll_pwait(bh_syscall_ctx_t *ctx) {
-    return linux_sys_epoll_wait(ctx);
+    const long failed = linux_mask_for_call(ctx, ctx->regs.arg[4], ctx->regs.arg[5]);
+    if (failed != 0) return bh_op_result_value(failed);
+    return bh_op_result_value(linux_mask_after_call(ctx, linux_sys_epoll_wait(ctx).value));
 }
 
 _Static_assert(LINUX_POLLIN == LINUX_EPOLLIN && LINUX_POLLOUT == LINUX_EPOLLOUT &&
@@ -1258,10 +1228,12 @@ static bh_operation_result_t linux_sys_poll(bh_syscall_ctx_t *ctx) {
         bh_copy_from_user(k_fds, fds, (size_t)nfds * sizeof(struct linux_pollfd)) != BH_OK)
         return bh_op_result_value(-LINUX_EFAULT);
 
-    const uint64_t end = timeout < 0 ? WAIT_NO_END
-                                     : bh_ktime_now() + (uint64_t)timeout * 1000000ULL;
+    const uint64_t end = linux_call_end(
+        ctx, timeout < 0 ? WAIT_NO_END : bh_ktime_now() + (uint64_t)timeout * 1000000ULL);
+    bool interrupted = false;
     for (;;) {
         int ready = linux_poll_look(st, k_fds, (size_t)nfds, NULL, NULL);
+        if (ready == 0 && interrupted) return bh_op_result_value(linux_interrupted_until(ctx, end));
         if (ready == 0 && timeout != 0 && (timeout < 0 || bh_ktime_now() < end)) {
             wait_entry_t entries[LINUX_POLL_MAX_FILES];
             wait_set_t set;
@@ -1269,7 +1241,8 @@ static bh_operation_result_t linux_sys_poll(bh_syscall_ctx_t *ctx) {
             wait_set_begin(&set, entries, LINUX_POLL_MAX_FILES);
             ready = linux_poll_look(st, k_fds, (size_t)nfds, &set, &until);
             if (ready == 0) {
-                (void)wait_set_finish(&set, until);
+                interrupted = wait_set_finish(&set, until) == K_ERR_INTERRUPTED &&
+                              linux_signal_waits();
                 continue;
             }
             wait_set_cancel(&set);
@@ -1293,8 +1266,10 @@ static bh_operation_result_t linux_sys_ppoll(bh_syscall_ctx_t *ctx) {
         timeout = ts.tv_sec >= INT32_MAX / 1000 ? INT32_MAX
                 : (int)(ts.tv_sec * 1000 + (ts.tv_nsec + 999999) / 1000000);
     }
+    const long failed = linux_mask_for_call(ctx, ctx->regs.arg[3], ctx->regs.arg[4]);
+    if (failed != 0) return bh_op_result_value(failed);
     ctx->regs.arg[2] = (uintptr_t)timeout;
-    return linux_sys_poll(ctx);
+    return bh_op_result_value(linux_mask_after_call(ctx, linux_sys_poll(ctx).value));
 }
 
 static bh_operation_result_t linux_sys_getcwd(bh_syscall_ctx_t *ctx) {
@@ -1585,6 +1560,15 @@ static const bh_syscall_meta_t linux_syscall_table_x86_64[] = {
     [LINUX_X86_64_SYS_RT_SIGACTION]     = { .nr = LINUX_X86_64_SYS_RT_SIGACTION, .name = "rt_sigaction", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .handler = linux_sys_rt_sigaction },
     [LINUX_X86_64_SYS_RT_SIGPROCMASK]   = { .nr = LINUX_X86_64_SYS_RT_SIGPROCMASK, .name = "rt_sigprocmask", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .handler = linux_sys_rt_sigprocmask },
     [LINUX_X86_64_SYS_RT_SIGRETURN]     = { .nr = LINUX_X86_64_SYS_RT_SIGRETURN, .name = "rt_sigreturn", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_rt_sigreturn },
+    [LINUX_X86_64_SYS_PAUSE] = { .nr = LINUX_X86_64_SYS_PAUSE, .name = "pause", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_pause },
+    [LINUX_X86_64_SYS_KILL] = { .nr = LINUX_X86_64_SYS_KILL, .name = "kill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_kill },
+    [LINUX_X86_64_SYS_RT_SIGPENDING] = { .nr = LINUX_X86_64_SYS_RT_SIGPENDING, .name = "rt_sigpending", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigpending },
+    [LINUX_X86_64_SYS_RT_SIGTIMEDWAIT] = { .nr = LINUX_X86_64_SYS_RT_SIGTIMEDWAIT, .name = "rt_sigtimedwait", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigtimedwait },
+    [LINUX_X86_64_SYS_RT_SIGQUEUEINFO] = { .nr = LINUX_X86_64_SYS_RT_SIGQUEUEINFO, .name = "rt_sigqueueinfo", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_USER_READ, .handler = linux_sys_rt_sigqueueinfo },
+    [LINUX_X86_64_SYS_RT_SIGSUSPEND] = { .nr = LINUX_X86_64_SYS_RT_SIGSUSPEND, .name = "rt_sigsuspend", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_rt_sigsuspend },
+    [LINUX_X86_64_SYS_SIGALTSTACK] = { .nr = LINUX_X86_64_SYS_SIGALTSTACK, .name = "sigaltstack", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_sigaltstack },
+    [LINUX_X86_64_SYS_TKILL] = { .nr = LINUX_X86_64_SYS_TKILL, .name = "tkill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_tkill },
+    [LINUX_X86_64_SYS_TGKILL] = { .nr = LINUX_X86_64_SYS_TGKILL, .name = "tgkill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .handler = linux_sys_tgkill },
     [LINUX_X86_64_SYS_IOCTL]            = { .nr = LINUX_X86_64_SYS_IOCTL, .name = "ioctl", .class_id = BH_SYS_CLASS_IO, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_ioctl },
     [LINUX_X86_64_SYS_ACCESS]           = { .nr = LINUX_X86_64_SYS_ACCESS, .name = "access", .class_id = BH_SYS_CLASS_IO, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_access },
     [LINUX_X86_64_SYS_PIPE]             = { .nr = LINUX_X86_64_SYS_PIPE, .name = "pipe", .class_id = BH_SYS_CLASS_IO, .arg_count = 1, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_pipe },
@@ -1672,6 +1656,14 @@ static const bh_syscall_meta_t linux_syscall_table_generic[350] = {
     [LINUX_GENERIC_SYS_RT_SIGACTION]    = { .nr = LINUX_GENERIC_SYS_RT_SIGACTION, .name = "rt_sigaction", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .handler = linux_sys_rt_sigaction },
     [LINUX_GENERIC_SYS_RT_SIGPROCMASK]  = { .nr = LINUX_GENERIC_SYS_RT_SIGPROCMASK, .name = "rt_sigprocmask", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .handler = linux_sys_rt_sigprocmask },
     [LINUX_GENERIC_SYS_RT_SIGRETURN]    = { .nr = LINUX_GENERIC_SYS_RT_SIGRETURN, .name = "rt_sigreturn", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_rt_sigreturn },
+    [LINUX_GENERIC_SYS_KILL] = { .nr = LINUX_GENERIC_SYS_KILL, .name = "kill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_kill },
+    [LINUX_GENERIC_SYS_TKILL] = { .nr = LINUX_GENERIC_SYS_TKILL, .name = "tkill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_tkill },
+    [LINUX_GENERIC_SYS_TGKILL] = { .nr = LINUX_GENERIC_SYS_TGKILL, .name = "tgkill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .handler = linux_sys_tgkill },
+    [LINUX_GENERIC_SYS_SIGALTSTACK] = { .nr = LINUX_GENERIC_SYS_SIGALTSTACK, .name = "sigaltstack", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_sigaltstack },
+    [LINUX_GENERIC_SYS_RT_SIGSUSPEND] = { .nr = LINUX_GENERIC_SYS_RT_SIGSUSPEND, .name = "rt_sigsuspend", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_rt_sigsuspend },
+    [LINUX_GENERIC_SYS_RT_SIGPENDING] = { .nr = LINUX_GENERIC_SYS_RT_SIGPENDING, .name = "rt_sigpending", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigpending },
+    [LINUX_GENERIC_SYS_RT_SIGTIMEDWAIT] = { .nr = LINUX_GENERIC_SYS_RT_SIGTIMEDWAIT, .name = "rt_sigtimedwait", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigtimedwait },
+    [LINUX_GENERIC_SYS_RT_SIGQUEUEINFO] = { .nr = LINUX_GENERIC_SYS_RT_SIGQUEUEINFO, .name = "rt_sigqueueinfo", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_USER_READ, .handler = linux_sys_rt_sigqueueinfo },
     [LINUX_GENERIC_SYS_UNAME]           = { .nr = LINUX_GENERIC_SYS_UNAME, .name = "uname", .class_id = BH_SYS_CLASS_SYSTEM, .arg_count = 1, .handler = linux_sys_uname },
     [LINUX_GENERIC_SYS_GETPID]          = { .nr = LINUX_GENERIC_SYS_GETPID, .name = "getpid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_getpid },
     [LINUX_GENERIC_SYS_GETPPID]         = { .nr = LINUX_GENERIC_SYS_GETPPID, .name = "getppid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_getppid },
@@ -1734,6 +1726,17 @@ static const bh_syscall_meta_t linux_syscall_table_arm32[] = {
     [LINUX_ARM32_SYS_NANOSLEEP]         = { .nr = LINUX_ARM32_SYS_NANOSLEEP, .name = "nanosleep", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_nanosleep },
     [LINUX_ARM32_SYS_POLL]              = { .nr = LINUX_ARM32_SYS_POLL, .name = "poll", .class_id = BH_SYS_CLASS_IO, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_poll },
     [LINUX_ARM32_SYS_RT_SIGRETURN]      = { .nr = LINUX_ARM32_SYS_RT_SIGRETURN, .name = "rt_sigreturn", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_rt_sigreturn },
+    [LINUX_ARM32_SYS_PAUSE] = { .nr = LINUX_ARM32_SYS_PAUSE, .name = "pause", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_pause },
+    [LINUX_ARM32_SYS_KILL] = { .nr = LINUX_ARM32_SYS_KILL, .name = "kill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_kill },
+    [LINUX_ARM32_SYS_SIGRETURN] = { .nr = LINUX_ARM32_SYS_SIGRETURN, .name = "sigreturn", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_sigreturn },
+    [LINUX_ARM32_SYS_RT_SIGPENDING] = { .nr = LINUX_ARM32_SYS_RT_SIGPENDING, .name = "rt_sigpending", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigpending },
+    [LINUX_ARM32_SYS_RT_SIGTIMEDWAIT] = { .nr = LINUX_ARM32_SYS_RT_SIGTIMEDWAIT, .name = "rt_sigtimedwait", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigtimedwait },
+    [LINUX_ARM32_SYS_RT_SIGQUEUEINFO] = { .nr = LINUX_ARM32_SYS_RT_SIGQUEUEINFO, .name = "rt_sigqueueinfo", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_USER_READ, .handler = linux_sys_rt_sigqueueinfo },
+    [LINUX_ARM32_SYS_RT_SIGSUSPEND] = { .nr = LINUX_ARM32_SYS_RT_SIGSUSPEND, .name = "rt_sigsuspend", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_rt_sigsuspend },
+    [LINUX_ARM32_SYS_SIGALTSTACK] = { .nr = LINUX_ARM32_SYS_SIGALTSTACK, .name = "sigaltstack", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_sigaltstack },
+    [LINUX_ARM32_SYS_TKILL] = { .nr = LINUX_ARM32_SYS_TKILL, .name = "tkill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_tkill },
+    [LINUX_ARM32_SYS_TGKILL] = { .nr = LINUX_ARM32_SYS_TGKILL, .name = "tgkill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .handler = linux_sys_tgkill },
+    [LINUX_ARM32_SYS_RT_SIGTIMEDWAIT_TIME64] = { .nr = LINUX_ARM32_SYS_RT_SIGTIMEDWAIT_TIME64, .name = "rt_sigtimedwait_time64", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigtimedwait },
     [LINUX_ARM32_SYS_RT_SIGACTION]      = { .nr = LINUX_ARM32_SYS_RT_SIGACTION, .name = "rt_sigaction", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .handler = linux_sys_rt_sigaction },
     [LINUX_ARM32_SYS_RT_SIGPROCMASK]    = { .nr = LINUX_ARM32_SYS_RT_SIGPROCMASK, .name = "rt_sigprocmask", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .handler = linux_sys_rt_sigprocmask },
     [LINUX_ARM32_SYS_GETCWD]            = { .nr = LINUX_ARM32_SYS_GETCWD, .name = "getcwd", .class_id = BH_SYS_CLASS_IO, .arg_count = 2, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_getcwd },

@@ -519,6 +519,8 @@ typedef struct {
     uint32_t ticks;    /* that came while it ran */
 } sched_usage_t;
 
+#define THREAD_PERSONALITY_WORDS 12U
+
 struct bh_thread {
     uint64_t thread_id;
     uint64_t process_id;
@@ -616,6 +618,7 @@ struct bh_thread {
     uint32_t wait_bits;
     uint32_t wait_bucket; /* the same as long as it waits, except for thread_wait_move() */
     thread_wait_kind_t wait_kind;
+    bool wait_interrupted; /* thread_notify() ended this wait */
     bool wait_asleep;     /* it may be woken; before that, it may sleep for another reason */
     uint32_t wait_number; /* of this wait, so that a late wake-up does not end another one */
     const void *wait_table; /* for a shared word, the capability that gives the right to wait */
@@ -623,7 +626,8 @@ struct bh_thread {
     struct wait_set *wait_set; /* on its stack, while it waits for sources */
 
     /* Of the program's personality. Zero when the thread is created. */
-    uint64_t personality_data[3];
+    uint64_t personality_data[THREAD_PERSONALITY_WORDS];
+    bool notice; /* the personality looks at the thread before it goes back to its program */
 
     struct {                /* on the monotonic clock, for sched_spread_new_thread() */
         uint64_t released;  /* could run from then on */
@@ -756,7 +760,8 @@ bool thread_waits_through(const void *table, uint32_t cap_id);
 bool thread_wait_cancel(void);
 /* For a thread that has ended while it waited */
 void thread_wait_forget(bh_thread_t *thread);
-/* ticks: the longest time to wait, or THREAD_WAIT_FOREVER. K_OK or K_ERR_TIMEOUT. */
+/* ticks: the longest time to wait, or THREAD_WAIT_FOREVER. K_OK, K_ERR_TIMEOUT, or
+ * K_ERR_INTERRUPTED if thread_notify() ended the wait. */
 kstatus_t thread_wait_finish(uint64_t ticks);
 /* Wakes up to max threads of the program, or with NULL of any, that wait for this and share
  * one of the bits, the longest wait first, and returns how many. */
@@ -764,6 +769,10 @@ uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint6
                      uint32_t bits, uint32_t max);
 /* Lets up to max threads that wait for the word at from wait for the one at to instead. */
 uint32_t thread_wait_move(const bh_process_t *process, uint64_t from, uint64_t to, uint32_t max);
+/* Has the personality look at a thread before it goes back to its program, wherever the thread
+ * is. Ends its wait for a word or for sources. The caller makes sure that the thread cannot go
+ * away meanwhile. */
+void thread_notify(bh_thread_t *thread);
 /* Ticks that last at least this long, whatever is left of the present one */
 uint64_t sched_ticks_for_ns(uint64_t ns);
 

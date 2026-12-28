@@ -13,9 +13,6 @@
 #define WAIT_ALL 0x40000000U /* whatever signal a child sends at its end */
 #define WAIT_OPTIONS (WAIT_NO_HANG | WAIT_UNTRACED | WAIT_ALL)
 
-#define SIGNAL_KILL 9
-#define SIGNAL_SEGV 11
-
 long linux_program_number(const bh_process_t *process) {
     return (long)(process->process_id & 0x7FFFFFFFU);
 }
@@ -37,10 +34,14 @@ static bool wait_status(const bh_process_t *child, int32_t *out) {
     int32_t status = 0;
     switch (process_ended_by(child, &status)) {
     case PROCESS_RUNS: return false;
-    case PROCESS_EXITED: *out = (status & 0xFF) << 8; return true;
-    /* The kernel does not tell the kinds of faults apart yet */
-    case PROCESS_FAULTED: *out = SIGNAL_SEGV; return true;
-    default: *out = SIGNAL_KILL; return true;
+    /* See linux_status_of_signal() */
+    case PROCESS_EXITED: *out = status < 0 ? -status : (status & 0xFF) << 8; return true;
+    case PROCESS_FAULTED: {
+        const int32_t fault = state_of(child)->signals.fault;
+        *out = fault != 0 ? fault : LINUX_SIGSEGV;
+        return true;
+    }
+    default: *out = LINUX_SIGKILL; return true;
     }
 }
 
@@ -67,10 +68,11 @@ void linux_family_usage(const bh_process_t *process, sched_usage_t *out) {
     if (state) sched_usage_add(out, &state->children_usage);
 }
 
-static long wait_for_child(const bh_syscall_ctx_t *ctx, long number, uintptr_t status_address,
+static long wait_for_child(bh_syscall_ctx_t *ctx, long number, uintptr_t status_address,
                            uint32_t options) {
     linux_process_state_t *state = linux_get_or_create_process_state(ctx->process);
     if (!state) return -LINUX_ENOMEM;
+    bool interrupted = false;
     for (;;) {
         bh_process_t *child = NULL;
         int32_t status = 0;
@@ -79,11 +81,14 @@ static long wait_for_child(const bh_syscall_ctx_t *ctx, long number, uintptr_t s
         wait_set_begin(&set, &entry, 1U);
         (void)wait_set_add(&set, &state->children);
         const long found = find_ended(ctx->process, number, &child, &status);
-        if (found == 0 && (options & WAIT_NO_HANG) == 0U) {
-            (void)wait_set_finish(&set, WAIT_NO_END);
+        if (found == 0 && (options & WAIT_NO_HANG) == 0U && !interrupted) {
+            /* The end of a child sends a signal too, so look once more */
+            interrupted = wait_set_finish(&set, WAIT_NO_END) == K_ERR_INTERRUPTED &&
+                          linux_signal_waits();
             continue;
         }
         wait_set_cancel(&set);
+        if (found == 0 && interrupted) return linux_interrupted(ctx, LINUX_REPEAT_BY_ACTION);
         if (found <= 0) return found;
         if (status_address != 0U &&
             bh_copy_to_user((void *)status_address, &status, sizeof(status)) != BH_OK)
@@ -157,8 +162,10 @@ long linux_fork(bh_syscall_ctx_t *ctx, uintptr_t flags, uintptr_t stack, uintptr
     const long number = linux_program_number(child);
     const int32_t value = (int32_t)number;
     bh_thread_t *thread = child->main_thread;
-    thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
-        ctx->thread->personality_data[LINUX_THREAD_SIGNAL_MASK];
+    linux_signals_new_thread(thread);
+    thread->personality_data[LINUX_THREAD_STACK] = ctx->thread->personality_data[LINUX_THREAD_STACK];
+    thread->personality_data[LINUX_THREAD_STACK_SIZE] =
+        ctx->thread->personality_data[LINUX_THREAD_STACK_SIZE];
     if ((flags & LINUX_CLONE_CHILD_CLEARTID) != 0U)
         thread->personality_data[LINUX_THREAD_CLEAR_TID] = child_tid;
     if (((flags & LINUX_CLONE_CHILD_SETTID) != 0U &&
@@ -185,11 +192,52 @@ static void leave_alone(bh_process_t *child) {
     child->unattended = true;
 }
 
-void linux_family_leave_children(const bh_process_t *process) {
+bh_process_t *linux_family_next(const bh_process_t *member, uint32_t *cursor) {
+    const linux_process_state_t *own = state_of(member);
+    bh_process_t *process;
+    while ((process = process_next(cursor)) != NULL) {
+        const linux_process_state_t *state = state_of(process);
+        if (own && state && state->first_id == own->first_id) return process;
+    }
+    return NULL;
+}
+
+bh_process_t *linux_family_find(const bh_process_t *member, long number) {
+    uint32_t cursor = 0U;
+    bh_process_t *process;
+    do {
+        process = linux_family_next(member, &cursor);
+    } while (process && linux_program_number(process) != number);
+    return process;
+}
+
+static void tell_parent(bh_process_t *child) {
+    int32_t status = 0;
+    uint32_t cursor = 0U;
+    bh_process_t *parent;
+    const uint64_t parent_id = state_of(child)->parent_id;
+    if (parent_id == 0U || !wait_status(child, &status)) return;
+    while ((parent = process_next(&cursor)) != NULL && parent->process_id != parent_id) {}
+    if (!parent) return;
+    const int32_t signal = status & 0x7F;
+    const linux_signal_info_t info = {
+        .number = LINUX_SIGCHLD,
+        .code = signal != 0 ? LINUX_CLD_KILLED : LINUX_CLD_EXITED,
+        .sender = (int32_t)linux_program_number(child),
+        .status = signal != 0 ? signal : status >> 8,
+    };
+    if (linux_signal_child_ended(parent, &info)) return;
+    /* The parent ignores its children. It may still wait until there is none. */
+    leave_alone(child);
+    (void)wait_source_notify(&state_of(parent)->children);
+}
+
+void linux_family_threads_ended(bh_process_t *process) {
     uint32_t cursor = 0U;
     bh_process_t *child;
     while ((child = process_next(&cursor)) != NULL)
         if (is_wanted(child, process, -1)) leave_alone(child);
+    tell_parent(process);
 }
 
 void linux_family_end(const bh_process_t *process) {

@@ -53,11 +53,12 @@ bool linux_pipe_is_writable(const linux_pipe_t *pipe) {
     return LINUX_PIPE_BUF_SIZE - pipe->count >= LINUX_PIPE_ATOMIC || !linux_pipe_has_reader(pipe);
 }
 
-/* False if all files of the pipe were closed meanwhile */
-static bool wait_for_change(linux_pipe_t *pipe) {
+/* 0, or the error: all files of the pipe were closed meanwhile, or a signal waits */
+static long wait_for_change(linux_pipe_t *pipe) {
     const uint32_t age = pipe->age;
-    linux_wait_for(&pipe->changed, WAIT_NO_END);
-    return pipe->buffer && pipe->age == age;
+    const bool interrupted = !linux_wait_for(&pipe->changed, WAIT_NO_END);
+    if (!pipe->buffer || pipe->age != age) return -LINUX_EBADF;
+    return interrupted ? -LINUX_EINTR : 0;
 }
 
 long linux_pipe_read(linux_pipe_t *pipe, void *buf, size_t count, bool nonblock) {
@@ -66,7 +67,9 @@ long linux_pipe_read(linux_pipe_t *pipe, void *buf, size_t count, bool nonblock)
 
     while (!linux_pipe_is_readable(pipe)) {
         if (nonblock) return -LINUX_EAGAIN;
-        if (!wait_for_change(pipe)) return -LINUX_EBADF;
+        const long ended = wait_for_change(pipe);
+        /* What came at the same time is not left for later */
+        if (ended != 0 && (ended != -LINUX_EINTR || !linux_pipe_is_readable(pipe))) return ended;
     }
 
     const bool writers_wait = LINUX_PIPE_BUF_SIZE - pipe->count < LINUX_PIPE_ATOMIC;
@@ -109,7 +112,8 @@ long linux_pipe_write(linux_pipe_t *pipe, const void *buf, size_t count, bool no
                 failed = -LINUX_EAGAIN;
                 break;
             }
-            if (!wait_for_change(pipe)) return written != 0U ? (long)written : -LINUX_EBADF;
+            failed = wait_for_change(pipe);
+            if (failed != 0) break;
             continue;
         }
         size_t chunk = count - written;

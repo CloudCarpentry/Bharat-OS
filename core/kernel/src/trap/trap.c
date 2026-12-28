@@ -117,13 +117,33 @@ kstatus_t trap_init(void) {
 
 static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info);
 
+/* Another CPU that sets the notice after the last look here sends an interrupt, which arrives
+ * as soon as the program runs. */
+void trap_before_user_return(trap_frame_t *frame) {
+  bh_thread_t *thread = sched_current_thread();
+  while (thread && __atomic_load_n(&thread->notice, __ATOMIC_ACQUIRE)) {
+    const personality_ops_t *ops = thread->process ? thread->process->personality_ops : NULL;
+    if (!ops || !ops->before_user_return) {
+      return;
+    }
+    sched_begin_kernel_work_here();
+    ops->before_user_return(thread, frame);
+    sched_end_kernel_work();
+  }
+}
+
 int trap_dispatch(trap_frame_t *frame, const trap_info_t *info) {
   if (!frame || !info) {
     return (int)TRAP_ERR_INVAL;
   }
-  if (info->origin != TRAP_ORIGIN_USER || info->trap_class == TRAP_CLASS_INTERRUPT ||
-      info->trap_class == TRAP_CLASS_TIMER || info->trap_class == TRAP_CLASS_IPI) {
+  if (info->origin != TRAP_ORIGIN_USER) {
     return trap_dispatch_class(frame, info);
+  }
+  if (info->trap_class == TRAP_CLASS_INTERRUPT || info->trap_class == TRAP_CLASS_TIMER ||
+      info->trap_class == TRAP_CLASS_IPI) {
+    int handled = trap_dispatch_class(frame, info);
+    trap_before_user_return(frame);
+    return handled;
   }
   kstatus_t begun = info->trap_class == TRAP_CLASS_SYSCALL ? bh_syscall_begin_kernel_work(frame)
                                                            : sched_begin_kernel_work();
@@ -133,6 +153,7 @@ int trap_dispatch(trap_frame_t *frame, const trap_info_t *info) {
   }
   int rc = trap_dispatch_class(frame, info);
   sched_end_kernel_work();
+  trap_before_user_return(frame);
   return rc;
 }
 
@@ -211,6 +232,7 @@ static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
     return (int)kstatus_to_sysret(trap_handle_fault(frame, info));
   }
   case TRAP_CLASS_ILLEGAL_INSTR:
+  case TRAP_CLASS_ARITHMETIC:
   case TRAP_CLASS_ALIGNMENT:
   case TRAP_CLASS_BREAKPOINT:
   case TRAP_CLASS_GENERAL_FAULT:
@@ -248,6 +270,8 @@ kstatus_t bh_trap_decode(const trap_frame_t *frame, bh_trap_context_t *out) {
     out->class_id = TRAP_CLASS_INTERRUPT;
   } else if (arch_trap_is_syscall(frame)) {
     out->class_id = TRAP_CLASS_SYSCALL;
+  } else if ((out->class_id = hal_cpu_program_error(frame)) != TRAP_CLASS_GENERAL_FAULT) {
+    out->fault_addr = (uintptr_t)hal_cpu_get_fault_address(frame);
   } else if (hal_cpu_is_page_fault(frame)) {
     out->class_id = TRAP_CLASS_PAGE_FAULT;
     out->access = hal_cpu_get_fault_access(frame);

@@ -87,6 +87,7 @@ Use this minimum structure for all new ADRs:
 | ADR-050 | Waiting for Kernel Objects | [`ADR-050-waiting-for-kernel-objects.md`](ADR-050-waiting-for-kernel-objects.md) |
 | ADR-051 | Copies of Programs | [`ADR-051-copies-of-programs.md`](ADR-051-copies-of-programs.md) |
 | ADR-052 | Executable Images | [`ADR-052-executable-images.md`](ADR-052-executable-images.md) |
+| ADR-053 | Notices and Signals | [`ADR-053-notices-and-signals.md`](ADR-053-notices-and-signals.md) |
 
 ### Functional ADR Extensions
 

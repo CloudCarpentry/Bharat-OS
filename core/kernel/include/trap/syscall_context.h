@@ -17,6 +17,8 @@ typedef enum bh_syscall_return_disposition {
  * Normalized, by-value return state owned by the syscall trap path.  An
  * architecture may restore these fields only when disposition is USER.
  */
+#define BH_SYSCALL_RETURN_ALL_REGISTERS 1U /* in flags: also those that a call may change */
+
 typedef struct bh_syscall_return_context {
     uintptr_t pc;
     uintptr_t sp;

@@ -34,6 +34,29 @@ static void test_return_validation(void) {
     assert(ret.status == original_status);
 }
 
+/* Registers that a program chose must neither fault in the kernel nor give it any right */
+static void test_chosen_registers(void) {
+    trap_frame_t frame = {.type = TRAP_TYPE_SYNC, .pc = 0x400000, .sp = 0x7fffffffe000,
+                          .status = UINTPTR_MAX, .cause = 0x100};
+    assert(arch_trap_accept_registers(&frame));
+    assert(frame.status == 0x40ED7U); /* IOPL, TF, NT, RF, VM and IF are not its own */
+    assert(frame.type == TRAP_TYPE_IRQ);
+    frame.status = 0U;
+    assert(arch_trap_accept_registers(&frame) && frame.status == 0x202U);
+    frame.pc = 0x0000800000000000ULL;
+    assert(!arch_trap_accept_registers(&frame));
+    frame.pc = 0xFFFFFFFF80000000ULL; /* the kernel */
+    assert(!arch_trap_accept_registers(&frame));
+    frame.pc = 0x400000;
+    frame.sp = 0x0000800000000000ULL;
+    assert(!arch_trap_accept_registers(&frame));
+
+    frame.gpr[0] = 17U;
+    assert(arch_trap_get_syscall_return(&frame) == 17U);
+    arch_trap_repeat_syscall(&frame, 230U);
+    assert(frame.gpr[0] == 230U && frame.pc == 0x3FFFFE);
+}
+
 void test_extract_x86_64(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("Testing x86_64 syscall extraction (INT 0x80)...\n");
@@ -81,5 +104,6 @@ void test_extract_x86_64(void) {
 int main(void) {
     test_extract_x86_64();
     test_return_validation();
+    test_chosen_registers();
     return 0;
 }

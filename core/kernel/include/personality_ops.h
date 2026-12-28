@@ -60,6 +60,12 @@ typedef struct personality_ops {
      * under a name whose meaning the personality defines. NULL if its programs cannot. */
     kstatus_t (*offer_executable)(struct bh_process *process, const char *name, uint32_t cap);
 
+    /* After thread_notify(), called by the thread itself in the kernel when it is about to go
+     * back to its program, from a system call, a fault or an interrupt. The frame holds the
+     * registers with which the program continues, and may be changed. May wait, and may end
+     * the thread. NULL if the personality never calls thread_notify(). */
+    void (*before_user_return)(struct bh_thread *thread, trap_frame_t *frame);
+
     /* The last thread of a program is gone. Closes what others may wait for. The program can
      * still be asked how it ended. Interrupts are off. */
     void (*threads_ended)(struct bh_process *process);

@@ -15,6 +15,7 @@ typedef enum {
     TRAP_CLASS_GENERAL_FAULT,
     TRAP_CLASS_TIMER,
     TRAP_CLASS_IPI,
+    TRAP_CLASS_ARITHMETIC, /* such as a division by zero, on CPUs that report it */
 } trap_class_t;
 
 typedef enum {

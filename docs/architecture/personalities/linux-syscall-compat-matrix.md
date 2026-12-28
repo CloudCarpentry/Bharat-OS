@@ -49,6 +49,8 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | `epoll_ctl` / `epoll_wait` / `pwait` | 233 / 232 / 281 | `BH_SYS_CLASS_IO` | Epoll Demuxer | Registers descriptors (ADD/MOD/DEL), queries multi-source readiness |
 | `timerfd_create` / `settime` / `gettime` | 283 / 286 / 287 | `BH_SYS_CLASS_IO` | HAL Monotonic Timer | Armed periodic/one-shot timer expiration tick accumulator |
 | `futex` | 202 | `BH_SYS_CLASS_IPC` | Waits of the scheduler | Wait, wake and requeue between the threads of one program. No timeout at a time of day, no priority inheritance |
+| `rt_sigaction` / `rt_sigprocmask` / `rt_sigreturn` / `rt_sigpending` / `rt_sigtimedwait` / `rt_sigqueueinfo` / `rt_sigsuspend` / `sigaltstack` | 13 / 14 / 15 / 127 / 128 / 129 / 130 / 131 | `BH_SYS_CLASS_PROCESS` | Notices of the scheduler (ADR-053) | See [Signals](linux/running-linux-programs.md#signals) |
+| `kill` / `tkill` / `tgkill` / `pause` | 62 / 200 / 234 / 34 | `BH_SYS_CLASS_PROCESS` | Notices of the scheduler (ADR-053) | Only programs of the same family. Signals that would stop a program give `ENOSYS` |
 
 ## Contract
 - Linux personality uses `normalize_syscall_return` to map `kstatus_t` to `-errno`.

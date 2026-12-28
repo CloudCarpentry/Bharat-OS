@@ -41,7 +41,10 @@ bool hal_cpu_is_syscall(const void *trap_frame);
 bool hal_cpu_is_page_fault(const void *trap_frame);
 bool hal_cpu_is_access_fault(const void *trap_frame);
 bool hal_cpu_is_fp_simd_fault(const void *trap_frame);
-bool hal_cpu_is_illegal_instruction(const void *trap_frame);
+/* An error of the program that has nothing to do with the right to use memory:
+ * TRAP_CLASS_ILLEGAL_INSTR, _ARITHMETIC, _ALIGNMENT or _BREAKPOINT. Otherwise
+ * TRAP_CLASS_GENERAL_FAULT. Like the address, only valid until the next fault. */
+trap_class_t hal_cpu_program_error(const void *trap_frame);
 
 // Optional fast-path IPI payload for small URPC messages
 void hal_send_ipi_payload(uint32_t target_core, uint64_t payload);

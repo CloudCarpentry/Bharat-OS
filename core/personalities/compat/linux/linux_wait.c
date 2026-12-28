@@ -6,12 +6,12 @@
 #include "linux_pipe.h"
 #include "linux_timerfd.h"
 
-void linux_wait_for(wait_source_t *source, uint64_t until_ns) {
+bool linux_wait_for(wait_source_t *source, uint64_t until_ns) {
     wait_entry_t entry;
     wait_set_t set;
     wait_set_begin(&set, &entry, 1U);
     (void)wait_set_add(&set, source);
-    (void)wait_set_finish(&set, until_ns);
+    return wait_set_finish(&set, until_ns) != K_ERR_INTERRUPTED || !linux_signal_waits();
 }
 
 bool linux_object_claim(int *in_use) {

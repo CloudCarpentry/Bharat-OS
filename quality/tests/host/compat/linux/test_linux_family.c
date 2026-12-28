@@ -112,6 +112,26 @@ kstatus_t process_copy_write(const bh_process_t *copy, uintptr_t address, const 
     memcpy(&g_child_word, bytes, size);
     return K_OK;
 }
+/* --- linux_signal.c --- */
+static linux_signal_info_t g_told; /* what the parent got last */
+static const bh_process_t *g_told_parent;
+static bool g_ignores_children, g_signal_waits;
+bool linux_signal_child_ended(bh_process_t *parent, const linux_signal_info_t *info) {
+    g_told_parent = parent;
+    g_told = *info;
+    return !g_ignores_children;
+}
+bool linux_signal_waits(void) { return g_signal_waits; }
+long linux_interrupted(bh_syscall_ctx_t *ctx, linux_repeat_t repeat) {
+    (void)ctx;
+    assert(repeat == LINUX_REPEAT_BY_ACTION);
+    return -LINUX_EINTR;
+}
+void linux_signals_new_thread(bh_thread_t *thread) {
+    thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
+        g_current->personality_data[LINUX_THREAD_SIGNAL_MASK];
+}
+
 kstatus_t user_thread_release(bh_thread_t *thread, uint32_t cpus, uint32_t priority) {
     assert(thread->process && cpus == 0U && priority == 0U);
     return g_release_status;
@@ -139,6 +159,10 @@ bool thread_wait_cancel(void) { return false; }
 kstatus_t thread_wait_finish(uint64_t ticks) {
     assert(ticks == THREAD_WAIT_FOREVER && g_while_waiting); /* or it would never end */
     void (*const change)(void) = g_while_waiting;
+    if (g_signal_waits) {
+        change();
+        return K_ERR_INTERRUPTED;
+    }
     g_while_waiting = NULL;
     change();
     assert(g_woken > 0U);
@@ -170,6 +194,8 @@ static void reset(void) {
     g_states_fail = false;
     g_offers_status = K_OK;
     g_discarded = g_woken = 0U;
+    g_ignores_children = g_signal_waits = false;
+    g_told_parent = NULL;
 }
 
 static bh_syscall_ctx_t call_from(bh_process_t *process) {
@@ -205,6 +231,9 @@ static void test_fork(void) {
     bh_syscall_ctx_t ctx = call_from(g_first);
     int32_t parent_word = 0;
     const uintptr_t pointer = 5U;
+    ctx.thread->personality_data[LINUX_THREAD_STACK] = 0x5000U;
+    ctx.thread->personality_data[LINUX_THREAD_STACK_SIZE] = 0x800U;
+    ctx.thread->personality_data[LINUX_THREAD_PENDING] = 1U;
     ctx.thread->personality_data[LINUX_THREAD_SIGNAL_MASK] = 0xF0U;
     const long number = linux_fork(&ctx, LINUX_CLONE_CHILD_SETTID | LINUX_CLONE_CHILD_CLEARTID |
                                    LINUX_CLONE_PARENT_SETTID, 0U, (uintptr_t)&parent_word,
@@ -213,6 +242,9 @@ static void test_fork(void) {
     assert(number == 0x100 && parent_word == number && g_child_word == number);
     assert(g_sp_given == 0x7000U && g_pointer_given == &pointer);
     assert(child->main_thread->personality_data[LINUX_THREAD_SIGNAL_MASK] == 0xF0U);
+    assert(child->main_thread->personality_data[LINUX_THREAD_STACK] == 0x5000U &&
+           child->main_thread->personality_data[LINUX_THREAD_STACK_SIZE] == 0x800U &&
+           child->main_thread->personality_data[LINUX_THREAD_PENDING] == 0U);
     assert(child->main_thread->personality_data[LINUX_THREAD_CLEAR_TID] == (uintptr_t)&g_child_word);
     assert(child->exit_source == &state(g_first)->children && !child->unattended);
     ctx = call_from(&g_programs[1].process);
@@ -324,6 +356,75 @@ static void test_wait_sleeps(void) {
     assert(wait_from(g_first, -1, &status, 0U) == -LINUX_ECHILD);
 }
 
+static void nothing(void) {}
+
+static void test_wait_is_interrupted(void) {
+    reset();
+    int32_t status = 0;
+    g_ends = fork_from(g_first);
+    g_signal_waits = true;
+    g_while_waiting = nothing;
+    assert(wait_from(g_first, -1, &status, 0U) == -LINUX_EINTR && g_ends->process_id != 0U);
+    /* The signal is the one of the child that ended, so there is a result */
+    g_while_waiting = ends_later;
+    assert(wait_from(g_first, -1, &status, 0U) > 0 && status == 0x300);
+}
+
+static void test_parent_is_told(void) {
+    reset();
+    int32_t status = 0;
+    bh_process_t *child = fork_from(g_first);
+    const int32_t number = (int32_t)linux_program_number(child);
+    end(child, PROCESS_EXITED, 5);
+    linux_family_threads_ended(child);
+    assert(g_told_parent == g_first && g_told.number == LINUX_SIGCHLD && g_told.sender == number &&
+           g_told.code == LINUX_CLD_EXITED && g_told.status == 5);
+    assert(wait_from(g_first, -1, &status, 0U) == number && status == 0x500);
+
+    /* A signal ended it, or a fault that no handler took */
+    child = fork_from(g_first);
+    end(child, PROCESS_EXITED, linux_status_of_signal(15));
+    linux_family_threads_ended(child);
+    assert(g_told.code == LINUX_CLD_KILLED && g_told.status == 15);
+    assert(wait_from(g_first, -1, &status, 0U) > 0 && status == 15);
+    child = fork_from(g_first);
+    state(child)->signals.fault = LINUX_SIGFPE;
+    end(child, PROCESS_FAULTED, THREAD_FAULT_SEGV);
+    linux_family_threads_ended(child);
+    assert(g_told.code == LINUX_CLD_KILLED && g_told.status == LINUX_SIGFPE);
+    assert(wait_from(g_first, -1, &status, 0U) > 0 && status == LINUX_SIGFPE);
+
+    /* Who ignores its children has none, and the kernel takes them away */
+    child = fork_from(g_first);
+    end(child, PROCESS_EXITED, 5);
+    g_ignores_children = true;
+    linux_family_threads_ended(child);
+    assert(child->unattended && !child->exit_source);
+    assert(wait_from(g_first, -1, &status, 0U) == -LINUX_ECHILD);
+
+    /* The first one has no parent */
+    g_told_parent = NULL;
+    linux_family_threads_ended(g_first);
+    assert(!g_told_parent);
+}
+
+static void test_who_belongs(void) {
+    reset();
+    bh_process_t *child = fork_from(g_first);
+    bh_process_t *grandchild = fork_from(child);
+    g_programs[5] = (program_t){.in_use = true, .process = {.process_id = 0x999U}};
+    state(child)->first_id = 1U; /* of another launcher */
+    uint32_t cursor = 0U;
+    assert(linux_family_next(grandchild, &cursor) == g_first);
+    assert(linux_family_next(grandchild, &cursor) == grandchild);
+    assert(!linux_family_next(grandchild, &cursor));
+    assert(linux_family_find(g_first, linux_program_number(grandchild)) == grandchild);
+    assert(!linux_family_find(g_first, linux_program_number(child)));
+    assert(!linux_family_find(g_first, 0x999));
+    cursor = 0U;
+    assert(!linux_family_next(&g_programs[5].process, &cursor));
+}
+
 static void test_programs_without_parent(void) {
     reset();
     bh_process_t *child = fork_from(g_first), *grandchild = fork_from(child);
@@ -340,7 +441,7 @@ static void test_programs_without_parent(void) {
     native->personality.kind = BH_PERSONALITY_NATIVE;
     native->personality_data = (void *)8;
 
-    linux_family_leave_children(child);
+    linux_family_threads_ended(child);
     assert(grandchild->unattended && !grandchild->exit_source && !other->unattended);
     bh_syscall_ctx_t ctx = call_from(grandchild);
     assert(linux_sys_getppid(&ctx).value == 0);
@@ -364,6 +465,9 @@ int main(void) {
     test_fork_that_fails();
     test_wait();
     test_wait_sleeps();
+    test_wait_is_interrupted();
+    test_parent_is_told();
+    test_who_belongs();
     test_usage_of_children();
     test_programs_without_parent();
     reset();

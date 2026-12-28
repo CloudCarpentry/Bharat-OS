@@ -50,6 +50,7 @@ linux_process_state_t *linux_copy_process_state(const linux_process_state_t *fro
     memcpy(copy->fd_table, from->fd_table, sizeof(copy->fd_table));
     memcpy(copy->cwd, from->cwd, sizeof(copy->cwd));
     copy->next_fd = from->next_fd;
+    linux_signals_copy(&copy->signals, &from->signals);
     for (int fd = 0; fd < LINUX_MAX_FDS; ++fd) linux_file_claim(&copy->fd_table[fd]);
     return copy;
 }
@@ -86,7 +87,7 @@ void linux_close_files_for_exec(linux_process_state_t *st) {
 void linux_program_ended(struct bh_process *proc) {
     if (!proc->personality_data) return;
     drop_files(proc->personality_data);
-    linux_family_leave_children(proc);
+    linux_family_threads_ended(proc);
 }
 
 void linux_destroy_process_state(struct bh_process *proc) {

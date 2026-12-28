@@ -13,6 +13,7 @@ see_also:
   - ../../kernel/tasks-threads/program-threads.md
   - ../../../adr/ADR-051-copies-of-programs.md
   - ../../../adr/ADR-052-executable-images.md
+  - ../../../adr/ADR-053-notices-and-signals.md
 ---
 # Running Linux Programs
 
@@ -22,7 +23,7 @@ This has run in QEMU only. No real hardware has been used, and no speed has been
 
 ## What was tested
 
-`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`), and lets them wait for pipes, events and timers with `read()`, `poll()` and `epoll_wait()` (`files.c`). It starts other programs with `fork()` and waits for them (`programs.c`), and replaces itself with `execve()` (`exec.c`), also as three programs that pipes join.
+`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`), and lets them wait for pipes, events and timers with `read()`, `poll()` and `epoll_wait()` (`files.c`). It starts other programs with `fork()` and waits for them (`programs.c`), and replaces itself with `execve()` (`exec.c`), also as three programs that pipes join. It handles signals and ends other programs with them (`signals.c`).
 
 `init` runs two of them at once on each CPU in turn, in the targets `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux`, `arm32_edge_headless_linux` and `riscv64_desktop_headless_linux`. The boot contract of each requires the output of all eight. The x86_64 program linked with musl has passed too, outside CI.
 
@@ -51,7 +52,7 @@ Before it starts the program, the launcher can offer it images with `BH_PROCESS_
 | `posix_spawn` | Runs. If the program cannot be started, the child ends with status 127, which POSIX allows, while on Linux the call itself fails |
 | `system`, `popen` | Need `/bin/sh`, so the launcher has to offer a shell under that path. None has been tried |
 | Reads or writes files | Only `/dev/null`, `/dev/zero`, the console and parts of `/proc` exist |
-| Uses signals | A handler can be set, but no signal is delivered |
+| Uses signals | Runs, see [Signals](#signals). No program can be stopped yet, so there is no job control |
 
 ### 32-bit CPUs
 
@@ -95,7 +96,7 @@ The kernel uses some low addresses itself, for its image or for devices. `hal_mm
 | `exit` | Ends the calling thread, and wakes the one that joins it. If the first thread calls it, it ends like the others, and the program goes on until its last thread has ended |
 | `exit_group` | Ends the whole program. `exit()` and the return from `main()` use it |
 | `sched_yield`, `nanosleep`, `clock_nanosleep` | As on Linux. The length of a sleep is rounded up to the next tick |
-| `pipe2`, `eventfd2`, `timerfd_create`, `epoll_*`, `poll`, `ppoll` | A thread that waits sleeps. A pipe holds 8 KiB, and writes of up to 4 KiB are not mixed. An end closes with its last file, also after `dup()`. `poll` takes up to 64 files, and so does an epoll instance. A write to a pipe without a reader fails with `EPIPE`, without `SIGPIPE` |
+| `pipe2`, `eventfd2`, `timerfd_create`, `epoll_*`, `poll`, `ppoll` | A thread that waits sleeps. A pipe holds 8 KiB, and writes of up to 4 KiB are not mixed. An end closes with its last file, also after `dup()`. `poll` takes up to 64 files, and so does an epoll instance. A write to a pipe without a reader sends `SIGPIPE`, and fails with `EPIPE` if the program ignores or handles that |
 | `sched_getaffinity` | Shows the CPUs that are on, for the calling thread and the program only |
 
 A Linux thread is a [native thread](../../kernel/tasks-threads/program-threads.md) that begins in the middle of a system call: `arch_user_entry_copy()` gives it the registers of its parent. On RISC-V 64 the pointer to its data (`tp`) is one of them, so `arch_user_entry_set_thread_pointer()` sets it there. On the other CPUs the kernel keeps it for the thread. The scheduler places it on any CPU.
@@ -105,10 +106,9 @@ In a static program, one thread must not call `exit()` while another is still in
 Not done:
 
 - RISC-V 32, which runs no Linux programs yet.
-- Signals between threads. `pthread_kill()` and `pthread_cancel()` do not work.
 - Timeouts at a time of day. The kernel does not know the date, so `futex` refuses `CLOCK_REALTIME` with a timeout, which `pthread_mutex_timedlock()` and `sem_timedwait()` use. `pthread_cond_timedwait()` works on `CLOCK_MONOTONIC`.
 - Locks that survive the end of their owner, locks that lend a priority, and locks in memory that two programs share.
-- Most system calls of one program take turns on its home CPU. A thread that goes there stays until the scheduler moves it again, so threads that often make such calls also compute one after the other. `linux_runs_on_any_cpu()` lists the calls that run where the thread is: `futex`, `sched_yield`, `nanosleep`, `clock_nanosleep`, `clock_gettime`, `getpid`, `gettid` and `rt_sigprocmask`. Calls that do not exist here, such as `set_robust_list`, are refused there too. Files, pipes and the address space need the home CPU. This has not been compared with Linux.
+- Most system calls of one program take turns on its home CPU. A thread that goes there stays until the scheduler moves it again, so threads that often make such calls also compute one after the other. `linux_runs_on_any_cpu()` lists the calls that run where the thread is: `futex`, `sched_yield`, `nanosleep`, `clock_nanosleep`, `clock_gettime`, `getpid`, `gettid`, `rt_sigprocmask` and `rt_sigreturn`. Calls that do not exist here, such as `set_robust_list`, are refused there too. Files, pipes and the address space need the home CPU. This has not been compared with Linux.
 - Rounding modes and other settings of the floating-point unit are those of a new program, not those of the parent thread.
 
 ## Programs that start programs
@@ -123,12 +123,33 @@ Not done:
 - **All programs of a family share the limits of the first one**: its memory, 8 programs and its threads. At a limit `fork()` fails with `EAGAIN`, or `ENOMEM` if the machine has no memory, and nothing is left of the child.
 - `vfork()` is a `fork()`. The parent goes on at once.
 - When a program ends, its files close at once. Its memory is freed when its parent has asked how it ended.
-- `wait4` and `waitpid` know `WNOHANG`. `WUNTRACED` is accepted, though nothing stops a program yet. They fail with `ENOSYS` if the program asks what the child used, and with `EINVAL` for other options. Every fault counts as `SIGSEGV`, whatever its kind.
+- `wait4` and `waitpid` know `WNOHANG`. `WUNTRACED` is accepted, though nothing stops a program yet. They fail with `ENOSYS` if the program asks what the child used, and with `EINVAL` for other options.
 - A program whose parent has ended goes on, and `getppid()` returns 0. The kernel cleans up when it ends, within about a second.
 - The launcher knows only the first program. When it releases that one, all others are ended.
 - An MPU build has no `fork()`, because two programs cannot have different memory at one address there. Native programs have none at all: they start others explicitly.
 
-There are no groups of programs, no sessions and no signals yet.
+There are no groups of programs and no sessions yet.
+
+## Signals
+
+Handlers, masks and the signals between programs and threads work with the GNU C library on all four CPUs, also `pthread_kill()`, `pthread_cancel()`, `sigaltstack()` and `siglongjmp()`. The kernel has no signals of its own: it only has a thread look at something before it goes back to its program ([ADR-053](../../../adr/ADR-053-notices-and-signals.md)).
+
+- **A signal arrives wherever the thread is.** If it computes, also on another CPU, an interrupt brings it into the kernel. If it waits, the wait ends.
+- A handler gets `siginfo_t` and `ucontext_t` as on Linux, with the vector registers. All registers come back after it, and the program may change them there. What a program must not choose is corrected, or the program ends with `SIGSEGV`.
+- A call that a signal interrupts goes on if no handler ran, or if the handler has `SA_RESTART` and Linux continues this call too. Otherwise it gives `EINTR`. A wait with an end does not begin anew.
+- **A program can send signals only to its family:** the programs that descend by `fork()` from the same first one. For any other number `kill()` gives `ESRCH`. The launcher controls the first program through its capability, not with signals.
+- `SIGCHLD` tells a parent that a child ended. If the parent ignores it, the kernel cleans up the child. `SIGPIPE` comes from a pipe without a reader.
+- A program that ends by a signal has the status that `WTERMSIG()` reads. Its launcher sees the negative number of the signal.
+- Faults are told apart: `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGTRAP`, and `SIGFPE` on x86_64. The other CPUs do not report a division by zero.
+- Up to 32 signals of a program can wait with their data. Then `sigqueue()` gives `EAGAIN`, and the others arrive without data.
+
+Not done:
+
+- `SIGSTOP`, and `SIGTSTP`, `SIGTTIN` and `SIGTTOU` without a handler, give `ENOSYS`, because no program can be stopped. `SIGCONT` does nothing unless the program handles it.
+- Groups of programs. `kill(0, ...)` reaches the whole family, and a negative number other than -1 gives `ESRCH`.
+- `alarm()`, `setitimer()`, `timer_create()` and `signalfd()`.
+- `SIGINT` from the console.
+- `MINSIGSTKSZ` of older programs is enough on x86_64 for the registers that the kernel saves (AVX). There is no `AT_MINSIGSTKSZ`.
 
 ## Replacing a program
 
@@ -136,7 +157,7 @@ There are no groups of programs, no sessions and no signals yet.
 
 - A path is taken as seen from the working directory, and `.`, `..` and double slashes are resolved. A path that nobody offered gives `ENOENT`, one that the launcher has taken back `EACCES`.
 - The new program gets its arguments and its environment, up to 16 KiB together. More gives `E2BIG`.
-- It keeps the number of the program, its parent, its limits, its working directory and its signal mask. It keeps its files, except those with `O_CLOEXEC`, which close.
+- It keeps the number of the program, its parent, its limits, its working directory, its signal mask, the signals that wait and those that it ignores. Handlers are gone. It keeps its files, except those with `O_CLOEXEC`, which close.
 - Any thread may call it. All others end first, wherever they run or wait. If two call it at once, one of them wins.
 - **If it fails, nothing has changed**, and the call returns an error. For this both programs are in memory for a moment, so both must fit into the limit of the family, or the call gives `ENOMEM`.
 - Scripts that begin with `#!` and dynamically linked programs give `ENOEXEC`.
@@ -171,11 +192,13 @@ The C library makes its stack guard from 16 bytes that the kernel must supply. O
 
 ## Rules for kernel code
 
-- What Linux programs expect belongs in `core/personalities/compat/linux/`. The kernel calls it through `personality_ops_t`: `prepare_start` before the first thread runs, `offer_executable` for an image that the launcher offers, `normalize_syscall_return` for every result, `threads_ended` when its last thread is gone, and `process_ended` when the program is released.
+- What Linux programs expect belongs in `core/personalities/compat/linux/`. The kernel calls it through `personality_ops_t`: `prepare_start` before the first thread runs, `offer_executable` for an image that the launcher offers, `normalize_syscall_return` for every result, `before_user_return` for a thread that got a notice, `threads_ended` when its last thread is gone, and `process_ended` when the program is released.
 - A call that does nothing must fail. A program builds on a success.
 - A call marked `BH_SYSCALL_F_FAST` cannot copy the memory of the program. `epoll_ctl` and `timerfd_gettime` had the mark and always failed. A host test now refuses it.
 - What a thread has for itself, such as its signal mask, is in `personality_data` of the thread.
 - Wait with a `wait_source_t` in the object (`linux_wait.h`, ADR-050), never by yielding in a loop. After the wait, look again, and check the age of the object, because another thread may have closed the file.
+- A wait may end because of a signal. Return what `linux_interrupted()` gives if nothing was done yet, and what was done otherwise. Ask `linux_signal_waits()` first: another thread may have taken the signal, and then the wait goes on.
+- Send a signal with `linux_signal_send()` on the home CPU of the program that gets it. Do it last, because it may end the calling program.
 - List a call in `linux_runs_on_any_cpu()` only if it uses nothing but the calling thread, the clock and the memory of the program.
 - `linux_family.c` alone knows who is the parent of whom. The kernel only knows that somebody waits (`exit_source`) or that nobody will (`unattended`).
 - State of a program is reached from its home CPU only, so it needs no lock. The tables of pipes, eventfds, timerfds and epoll instances belong to all programs, so a place in one is taken with `linux_object_claim()`. What is in the place belongs to the programs that share the file, which have the same home CPU. Give the objects a lock before programs with different homes share one.

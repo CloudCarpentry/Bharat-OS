@@ -6,6 +6,7 @@
 #include "sched/sched.h"
 #include "sched/wait_source.h"
 #include "subsys.h"
+#include "linux_signal.h"
 
 #define LINUX_MAX_FDS 256
 
@@ -49,6 +50,7 @@ typedef struct linux_process_state {
     uint64_t first_id;      /* of the program that the launcher started; see linux_family.h */
     wait_source_t children; /* one was made, ended or taken away */
     struct linux_offers *offers; /* what execve() can start, see linux_exec.h, or NULL */
+    linux_signals_t signals;
     sched_usage_t children_usage; /* of those that it waited for, and of theirs */
 } linux_process_state_t;
 

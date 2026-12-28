@@ -5,6 +5,7 @@
 #include "hal/hal.h"
 #include "personality_ops.h"
 #include "sched/sched.h"
+#include "trap_api.h"
 #include "fault_diag.h"
 #include "kernel/status.h"
 #include "bharat/personality/personality_interface.h"
@@ -64,6 +65,17 @@ kstatus_t bh_syscall_entry_dispatch(trap_frame_t *frame, bh_syscall_return_conte
     sched_end_kernel_work();
 
     ret->result = result;
+    if (frame->type != TRAP_TYPE_SYNC ||
+        (thread && __atomic_load_n(&thread->notice, __ATOMIC_ACQUIRE))) {
+        /* What may change the registers of the program does it in the frame */
+        if (frame->type == TRAP_TYPE_SYNC) arch_trap_set_syscall_return(frame, (uintptr_t)result);
+        trap_before_user_return(frame);
+        ret->pc = frame->pc;
+        ret->sp = frame->sp;
+        ret->status = frame->status;
+        ret->result = arch_trap_get_syscall_return(frame);
+        if (frame->type != TRAP_TYPE_SYNC) ret->flags |= BH_SYSCALL_RETURN_ALL_REGISTERS;
+    }
 
     const personality_ops_t *ops = NULL;
     if (thread && thread->process) {

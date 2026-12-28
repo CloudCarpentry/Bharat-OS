@@ -1564,6 +1564,60 @@ static void test_wait_that_is_given_up(void) {
 }
 
 /* Of two programs, on two CPUs. The table stands for that of the CPU. */
+/* A notice ends the waits that a program asked for, and reaches a thread wherever it is */
+static void test_notice(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  bh_process_t *program = process_create("notice");
+  bh_thread_t *first = thread_of(program);
+  bh_thread_t *waits = thread_of(program);
+  bh_thread_t *joins = thread_of(program);
+
+  fall_asleep(waits, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 20U);
+  fall_asleep(joins, THREAD_WAIT_END, first->thread_id, UINT32_MAX, 20U);
+  make_current(first, 23U);
+  g_rung = 0U;
+  thread_notify(waits);
+  assert(waits->notice && waits->state == THREAD_STATE_READY &&
+         waits->wait_kind == THREAD_WAIT_NONE && waits->wait_interrupted);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 1U) == 0U);
+  /* The kernel does something for this one that has to be completed */
+  thread_notify(joins);
+  assert(joins->notice && joins->state == THREAD_STATE_BLOCKED &&
+         joins->wait_kind == THREAD_WAIT_END);
+  assert(g_rung == 0U); /* both are on this CPU */
+
+  /* Between its look at the word and its sleep */
+  waits->wait_asleep = false;
+  waits->notice = false;
+  make_current(waits, 25U);
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  thread_notify(waits);
+  assert(thread_wait_finish(THREAD_WAIT_FOREVER) == K_ERR_INTERRUPTED);
+  /* It has not looked at the notice yet, so no wait lasts. It was not woken by anybody. */
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  assert(thread_wait_finish(THREAD_WAIT_FOREVER) == K_ERR_INTERRUPTED);
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  assert(!thread_wait_cancel());
+  /* Who was woken before counts as woken */
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 1U) == 1U);
+  assert(thread_wait_finish(THREAD_WAIT_FOREVER) == K_OK);
+  waits->notice = false;
+
+  /* On another CPU: it sleeps there, and then it computes */
+  bh_thread_t *away = waits_away(program, 2U, 0x3000U);
+  thread_notify(away);
+  assert(away->wait_kind == THREAD_WAIT_NONE && away->wait_interrupted);
+  tick(2U);
+  assert(away->state != THREAD_STATE_BLOCKED && away->owner_cpu == 2U);
+  g_cpu = 0U;
+  g_rung = 0U;
+  thread_notify(away);
+  assert(g_rung == 1U << 2U);
+  assert(thread_wake(program, THREAD_WAIT_END, first->thread_id, UINT32_MAX, 1U) == 1U);
+}
+
 static void test_waits_for_a_shared_word(void) {
   reset();
   memset(&g_table, 0, sizeof(g_table));
@@ -2502,6 +2556,7 @@ int main(void) {
   test_waits_for_sources();
   test_waits_on_other_cpus();
   test_wait_that_is_given_up();
+  test_notice();
   test_waits_for_a_shared_word();
   test_waits_move_to_another_word();
   test_ticks_for_a_time();

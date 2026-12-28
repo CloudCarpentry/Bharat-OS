@@ -96,8 +96,10 @@ long linux_timerfd_read(linux_timerfd_t *tfd, void *buf, size_t count, bool nonb
         if (nonblock || (tfd->flags & LINUX_TFD_NONBLOCK)) {
             return -LINUX_EAGAIN;
         }
-        linux_wait_for(&tfd->changed, tfd->expiry_ns != 0U ? tfd->expiry_ns : WAIT_NO_END);
+        const bool interrupted =
+            !linux_wait_for(&tfd->changed, tfd->expiry_ns != 0U ? tfd->expiry_ns : WAIT_NO_END);
         if (tfd->ref_count <= 0 || tfd->age != age) return -LINUX_EBADF;
+        if (interrupted) return -LINUX_EINTR;
         now = bh_ktime_now();
     }
 

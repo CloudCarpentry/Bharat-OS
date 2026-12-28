@@ -31,7 +31,7 @@ bh_thread_t *user_thread_create(bh_process_t *p, const arch_user_entry_t *e) { (
 kstatus_t user_thread_release(bh_thread_t *t, uint32_t c, uint32_t p) { (void)t; (void)c; (void)p; return K_OK; }
 kstatus_t user_thread_wait_for_end(const bh_process_t *p, uint64_t id) { (void)p; (void)id; return K_OK; }
 kstatus_t thread_destroy(bh_thread_t *t) { (void)t; return K_OK; }
-void user_process_exit(bh_process_t *p, int32_t status) { (void)p; (void)status; for (;;) {} }
+void user_process_exit(bh_process_t *p, int32_t status) { (void)p; (void)status; __builtin_trap(); }
 bh_thread_t *process_next_thread(uint64_t id, uint32_t *cursor) { (void)id; (void)cursor; return NULL; }
 uint32_t thread_wait_move(const bh_process_t *p, uint64_t from, uint64_t to, uint32_t max) {
     (void)p; (void)from; (void)to; (void)max;

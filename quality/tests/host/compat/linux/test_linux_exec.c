@@ -111,6 +111,17 @@ bh_thread_t *process_replace_thread(const process_replacement_t *next) {
     assert(next->thread_id == 9U);
     return &g_next;
 }
+/* --- linux_signal.c --- */
+static uint32_t g_signals_reset;
+void linux_signals_for_exec(linux_signals_t *signals) {
+    assert(signals == &g_state.signals);
+    ++g_signals_reset;
+}
+void linux_signals_replace_thread(bh_thread_t *thread) {
+    assert(thread == &g_next && g_signals_reset != 0U);
+    thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
+        g_thread.personality_data[LINUX_THREAD_SIGNAL_MASK];
+}
 void process_replace_finish(process_replacement_t *next) {
     (void)next;
     longjmp(g_new_program, 1);

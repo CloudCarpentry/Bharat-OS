@@ -7,6 +7,7 @@
 #include "linux_errno.h"
 #include "linux_family.h"
 #include "linux_futex.h"
+#include "linux_signal.h"
 #include "linux_thread.h"
 #include "linux_types.h"
 #include "process/user_thread.h"
@@ -159,10 +160,48 @@ kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, ui
 }
 uint64_t sched_ticks_for_ns(uint64_t ns) { return ns / TICK_NS + 1U; }
 uint64_t bh_ktime_now(void) { return g_now; }
-void sched_sleep(uint64_t ticks) {
-    g_slept_ticks += ticks;
-    g_now += ticks * TICK_NS / 2U; /* wakes up too early */
+
+/* --- linux_signal.c --- */
+static bool g_signal_waits;       /* and interrupts every wait */
+static uint64_t g_repeated_end;   /* the call is made again, and waits until then */
+static uint64_t g_kept_end;
+static linux_repeat_t g_repeat;
+bool linux_signal_waits(void) { return g_signal_waits; }
+bool linux_sleep_or_signal(uint64_t until) {
+    if (g_signal_waits) return true;
+    if (until > g_now) {
+        g_slept_ticks += sched_ticks_for_ns(until - g_now);
+        g_now = until;
+    }
+    return false;
 }
+long linux_interrupted(bh_syscall_ctx_t *ctx, linux_repeat_t repeat) {
+    (void)ctx;
+    g_repeat = repeat;
+    return -LINUX_EINTR;
+}
+long linux_interrupted_until(bh_syscall_ctx_t *ctx, uint64_t end) {
+    g_kept_end = end;
+    return linux_interrupted(ctx, LINUX_REPEAT_UNHANDLED);
+}
+uint64_t linux_call_end(const bh_syscall_ctx_t *ctx, uint64_t end) {
+    (void)ctx;
+    return g_repeated_end != 0U ? g_repeated_end : end;
+}
+void linux_not_interrupted(const bh_syscall_ctx_t *ctx) {
+    (void)ctx;
+    g_repeated_end = 0U;
+}
+void linux_signals_new_thread(bh_thread_t *thread) {
+    thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
+        g_current->personality_data[LINUX_THREAD_SIGNAL_MASK];
+}
+void linux_signals_pass_on(const bh_thread_t *thread) {
+    /* Nobody gives it a signal any more */
+    assert(thread == g_current && thread->personality_data[LINUX_THREAD_LEAVES] == 1U);
+    note("pass-on");
+}
+
 void bh_thread_yield(void) { note("yield"); }
 uint32_t sched_allowed_cpus(const bh_thread_t *thread) { return thread->affinity_mask & 0xFU; }
 
@@ -213,6 +252,8 @@ static void reset(void) {
     g_wake_result = 0U;
     g_parent_tid = g_child_tid = -1;
     g_slept_ticks = 0U;
+    g_signal_waits = false;
+    g_repeated_end = 0U;
     g_log[0] = '\0';
 }
 
@@ -329,18 +370,18 @@ static void test_exit(void) {
            linux_thread_number(g_other));
     (void)result_of(linux_sys_exit, 0, 0, 0, 0, 0, 0);
     assert(word == 0 && g_wake_key == (uintptr_t)&word && g_wake_max == 1U);
-    assert(noted("wake exit "));
+    assert(noted("pass-on wake exit "));
 
     /* An address that is gone by now, and none */
     g_other->personality_data[LINUX_THREAD_CLEAR_TID] = BAD_ADDRESS;
     (void)result_of(linux_sys_exit, 0, 0, 0, 0, 0, 0);
     (void)result_of(linux_sys_exit, 0, 0, 0, 0, 0, 0);
-    assert(noted("exit exit "));
+    assert(noted("pass-on exit pass-on exit "));
 
     /* The first thread leaves like any other. The number of the program stays its own. */
     reset();
     (void)result_of(linux_sys_exit, 0x105U, 0, 0, 0, 0, 0);
-    assert(noted("exit ") && g_exit_status == 5 &&
+    assert(noted("pass-on exit ") && g_exit_status == 5 &&
            g_main->personality_data[LINUX_THREAD_LEAVES] == 1U);
     g_exists = 2U;
     g_current = g_other;
@@ -402,6 +443,26 @@ static void test_futex_wait(void) {
     assert(g_wait_ticks == UINT64_MAX / TICK_NS + 1U);
 }
 
+static void test_futex_and_signals(void) {
+    reset();
+    uint32_t word = 1U;
+    const linux_timespec_t time = {.tv_nsec = 4000000};
+    /* A signal that another thread took is as good as a wake-up without a reason */
+    g_wait_status = K_ERR_INTERRUPTED;
+    assert(futex(&word, FUTEX_WAIT, 1U, 0, 0, 0) == 0);
+    g_signal_waits = true;
+    assert(futex(&word, FUTEX_WAIT, 1U, 0, 0, 0) == -LINUX_EINTR);
+    assert(g_repeat == LINUX_REPEAT_BY_ACTION);
+    g_now = 1000U;
+    assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == -LINUX_EINTR);
+    assert(g_repeat == LINUX_REPEAT_UNHANDLED && g_kept_end == 4001000U);
+    /* The repeated call does not wait for the whole time again */
+    g_wait_status = K_OK;
+    g_repeated_end = 4001000U;
+    g_now = 4000999U;
+    assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == 0 && g_wait_ticks == 1U);
+}
+
 static void test_futex_wake(void) {
     reset();
     uint32_t words[2] = {1U, 0U};
@@ -447,6 +508,28 @@ static void test_sleep(void) {
     assert(result_of(linux_sys_nanosleep, BAD_ADDRESS, 0, 0, 0, 0, 0) == -LINUX_EFAULT);
 }
 
+static void test_sleep_and_signals(void) {
+    reset();
+    linux_timespec_t time = {.tv_sec = 3, .tv_nsec = 20};
+    linux_timespec_t left = {0};
+    g_now = 1000U;
+    g_repeated_end = 2500001000ULL; /* the program is told how much is left of the first call */
+    g_signal_waits = true;
+    assert(result_of(linux_sys_nanosleep, (uintptr_t)&time, (uintptr_t)&left, 0, 0, 0, 0) ==
+           -LINUX_EINTR);
+    assert(left.tv_sec == 2 && left.tv_nsec == 500000000 && g_kept_end == 2500001000ULL);
+    assert(result_of(linux_sys_nanosleep, (uintptr_t)&time, BAD_ADDRESS, 0, 0, 0, 0) ==
+           -LINUX_EFAULT);
+    /* There is nothing left of a point in time */
+    left.tv_sec = 77;
+    assert(result_of(linux_sys_clock_nanosleep, 1U, 1U, (uintptr_t)&time, (uintptr_t)&left, 0, 0) ==
+           -LINUX_EINTR && left.tv_sec == 77);
+    /* The time was changed before the call was made again */
+    time.tv_nsec = -1;
+    assert(result_of(linux_sys_nanosleep, (uintptr_t)&time, 0, 0, 0, 0, 0) == -LINUX_EINVAL);
+    assert(g_repeated_end == 0U);
+}
+
 static void test_cpus(void) {
     reset();
     uint64_t cpus = 0U;
@@ -469,8 +552,10 @@ int main(void) {
     test_clone_that_fails();
     test_exit();
     test_futex_wait();
+    test_futex_and_signals();
     test_futex_wake();
     test_sleep();
+    test_sleep_and_signals();
     test_cpus();
     printf("test_linux_threads passed\n");
     return 0;

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE /* pipe2() */
 
 #include "exec.h"
+#include "signals.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -46,7 +47,7 @@ static int arrived(int argc, char **argv) {
     ok = ok && write(number(argv[6]), "k", 1) == 1;
     sigset_t mask;
     ok = ok && sigprocmask(SIG_BLOCK, NULL, &mask) == 0 && sigismember(&mask, SIGUSR1) == 1;
-    return ok ? STATUS : 1;
+    return ok && signals_are_kept_by_exec() ? STATUS : 1;
 }
 
 /* Copies its input to its output, each letter one further */
@@ -103,6 +104,7 @@ static int everything_arrives(void) {
         (void)sigemptyset(&mask);
         (void)sigaddset(&mask, SIGUSR1);
         (void)sigprocmask(SIG_BLOCK, &mask, NULL);
+        signals_prepare_exec();
         (void)execve(SELF, argv, envp);
         _exit(1);
     }

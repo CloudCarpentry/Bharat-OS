@@ -17,8 +17,8 @@
  * Its age tells.
  */
 
-/* Waits for one source, whose object is not ready now */
-void linux_wait_for(wait_source_t *source, uint64_t until_ns);
+/* Waits for one source, whose object is not ready now. False if a signal ended the wait. */
+bool linux_wait_for(wait_source_t *source, uint64_t until_ns);
 
 /* The tables of objects belong to all programs, on all CPUs. Takes a free place in one. */
 bool linux_object_claim(int *in_use);

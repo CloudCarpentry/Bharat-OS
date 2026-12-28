@@ -1,0 +1,54 @@
+---
+title: Notices and Signals
+status: Accepted
+owner: Documentation Working Group
+last_updated: 2026-12-28
+tags:
+  - docs
+  - adr
+see_also:
+  - ADR-050-waiting-for-kernel-objects.md
+  - ADR-051-copies-of-programs.md
+  - ../architecture/personalities/linux/running-linux-programs.md
+date: 2026-12-28
+---
+# Context
+
+Linux programs need signals: a shell ends its commands with them, a parent learns by them that a child ended, and C
+libraries cancel threads with them. A signal reaches a thread that computes, that is inside the kernel or that waits,
+on any CPU. The kernel itself has no signals, and native programs control others through capabilities.
+
+# Decision
+
+1. **The kernel only passes on a notice.** `thread_notify()` says: this thread has to look at something before it goes
+   back to its program. The kernel does not know what. It ends a wait of the thread, or sends an interrupt to the CPU
+   where the thread computes.
+2. **The personality decides** in the hook `before_user_return` of `personality_ops_t`. The thread itself calls it, on
+   the CPU where it is, after a system call, a fault or an interrupt. The hook gets the registers with which the program
+   continues, and may change them. A thread without a notice pays for one comparison.
+3. **Only waits that a program asked for end early:** for a word in its memory and for kernel objects. They return
+   `K_ERR_INTERRUPTED`. Waits inside kernel work are completed first.
+4. **Signals belong to the Linux layer:** `linux_signal.c` has the handlers, the masks and what waits, and
+   `linux_signal_frame.c` what a handler finds on its stack on each CPU.
+5. **The right to send comes from `fork()`.** A Linux program can send signals to the programs that descend from the same
+   first one, and to no others, whatever number it gives. This is no native authority: it gives no right over other
+   programs, and a native capability to control a process gives no right to send signals.
+6. **What a handler returns to is not trusted.** The program can write any registers there. The CPU loads only what a
+   program may choose: no kernel address, no other privilege level, interrupts on, and valid settings of the vector
+   unit. `arch_trap_accept_registers()` and `arch_ext_state_write_user()` see to that. If it is refused, the program gets
+   `SIGSEGV`.
+7. **Who sends a signal that ends a program ends it at once,** without waiting for one of its threads to look.
+8. **Calls that do not work fail.** No program can be stopped yet, so a signal that would stop one gives `ENOSYS`.
+
+# Consequences
+
+- Other personalities can use the same notice for what they need, such as an alert or a request to end.
+- A system call that waits has to handle one more result. If no handler runs, the call is made again and the program does
+  not notice. A wait with an end keeps that end.
+- On x86_64 a system call that ends in another place than it began returns with `IRETQ` instead of `SYSRET`, because all
+  registers have to be loaded.
+- Each thread is 80 bytes larger.
+- The kernel now tells apart invalid instructions, arithmetic errors, wrong alignment and breakpoints on each CPU
+  (`hal_cpu_program_error()`).
+- Memory that becomes executable with `mprotect()` is now written back from the data cache first. Before, a program on ARM
+  or RISC-V could run old instructions there.

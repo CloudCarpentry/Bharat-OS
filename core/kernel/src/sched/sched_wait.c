@@ -270,6 +270,7 @@ static void wait_begin(const bh_process_t *process, thread_wait_kind_t kind, uin
   wait_bucket_t *bucket = wait_bucket_lock(wait_bucket_of(process, key));
   thread->wait_kind = kind;
   thread->wait_bits = bits;
+  thread->wait_interrupted = false;
   if (++thread->wait_number == 0U) {
     thread->wait_number = 1U; /* 0 is any wake-up */
   }
@@ -300,15 +301,36 @@ static bool wait_give_up(bh_thread_t *thread) {
   return waited;
 }
 
-bool thread_wait_cancel(void) { return !wait_give_up(sched_current_thread()); }
+bool thread_wait_cancel(void) {
+  bh_thread_t *thread = sched_current_thread();
+  return !wait_give_up(thread) && !thread->wait_interrupted;
+}
 
 void thread_wait_forget(bh_thread_t *thread) { (void)wait_give_up(thread); }
+
+/* The other waits are parts of kernel work that has to be completed. Call it with the lock of
+ * the bucket held. */
+static bool wait_interrupt(bh_thread_t *thread) {
+  if (thread->wait_kind != THREAD_WAIT_WORD && thread->wait_kind != THREAD_WAIT_SOURCE) {
+    return false;
+  }
+  thread->wait_interrupted = true;
+  wait_end(thread);
+  return true;
+}
+
+static kstatus_t wait_result(const bh_thread_t *thread) {
+  return thread->wait_interrupted ? K_ERR_INTERRUPTED : K_OK;
+}
 
 /* Who wakes the thread sees that it is asleep, or the thread sees here that it was woken. The
  * thread cannot run elsewhere before sched_reschedule() has left it, and a CPU looks at
  * requests from others only there. */
 static bool wait_may_sleep(bh_thread_t *thread) {
   wait_bucket_t *bucket = wait_bucket_lock_of(thread);
+  if (__atomic_load_n(&thread->notice, __ATOMIC_ACQUIRE)) {
+    (void)wait_interrupt(thread);
+  }
   thread->wait_asleep = thread->wait_kind != THREAD_WAIT_NONE;
   spin_unlock(&bucket->lock);
   return thread->wait_asleep;
@@ -320,10 +342,10 @@ kstatus_t thread_wait_finish(uint64_t ticks) {
   for (;;) {
     const uint64_t passed = sched_local_rq()->total_ticks - start;
     if (ticks != THREAD_WAIT_FOREVER && passed >= ticks) {
-      return wait_give_up(thread) ? K_ERR_TIMEOUT : K_OK;
+      return wait_give_up(thread) ? K_ERR_TIMEOUT : wait_result(thread);
     }
     if (!wait_may_sleep(thread)) {
-      return K_OK;
+      return wait_result(thread);
     }
     if (ticks == THREAD_WAIT_FOREVER) {
       sched_block();
@@ -458,6 +480,23 @@ uint32_t thread_wait_move(const bh_process_t *process, uint64_t from, uint64_t t
   }
   spin_unlock(&first->lock);
   return moved;
+}
+
+void thread_notify(bh_thread_t *thread) {
+  const uint64_t tid = thread->thread_id;
+  const uint32_t owner = __atomic_load_n(&thread->owner_cpu, __ATOMIC_ACQUIRE);
+  /* Before the lock: a thread that is about to sleep sees this, or is seen here */
+  __atomic_store_n(&thread->notice, true, __ATOMIC_SEQ_CST);
+  wait_bucket_t *bucket = wait_bucket_lock_of(thread);
+  const uint32_t wait_number = thread->wait_number;
+  const bool wake = thread->wait_asleep && wait_interrupt(thread);
+  spin_unlock(&bucket->lock);
+  if (wake) {
+    wait_wake(tid, wait_number);
+  } else if (owner != sched_current_core_or_panic()) {
+    /* It may compute, and looks when it returns from this interrupt */
+    hal_send_ipi_payload(owner, MK_MSG_THREAD_ENQUEUE_REQ);
+  }
 }
 
 uint64_t sched_ticks_for_ns(uint64_t ns) {

@@ -95,6 +95,8 @@ x86_64_syscall_entry:
     /* Only validated USER contexts may restore state and reach SYSRETQ. */
     cmpl $X86_SYSCALL_RETURN_USER_VALUE, X86_SYSCALL_RET_DISPOSITION_OFFSET(%rsp)
     jne .L_syscall_return_rejected
+    testl $X86_SYSCALL_RETURN_ALL_REGISTERS, X86_SYSCALL_RET_FLAGS_OFFSET(%rsp)
+    jnz .L_syscall_return_all
 
     /* Restore registers from trap_frame_t (which is at +48 from %rsp) */
     mov X86_SYSCALL_RET_CONTEXT_SIZE+8(%rsp), %rdi
@@ -146,6 +148,37 @@ x86_64_syscall_entry:
      * CS/SS from STAR MSR
      */
     sysretq
+
+.L_syscall_return_all:
+    /* The validated context has the same pc, sp and status. The end of the frame becomes what
+     * IRETQ takes: RIP, CS, RFLAGS, RSP and SS. */
+    add $X86_SYSCALL_RET_CONTEXT_SIZE, %rsp
+    mov 256(%rsp), %rax
+    mov 272(%rsp), %rcx
+    mov 248(%rsp), %rdx
+    mov %rax, 248(%rsp)
+    movq $X86_USER_CS, 256(%rsp)
+    mov %rcx, 264(%rsp)
+    mov %rdx, 272(%rsp)
+    movq $X86_USER_DS, 280(%rsp)
+    swapgs
+    mov 0(%rsp), %rax
+    mov 8(%rsp), %rdi
+    mov 16(%rsp), %rsi
+    mov 24(%rsp), %rdx
+    mov 32(%rsp), %r10
+    mov 40(%rsp), %r8
+    mov 48(%rsp), %r9
+    mov 56(%rsp), %rcx
+    mov 64(%rsp), %r11
+    mov 72(%rsp), %rbx
+    mov 80(%rsp), %rbp
+    mov 88(%rsp), %r12
+    mov 96(%rsp), %r13
+    mov 104(%rsp), %r14
+    mov 112(%rsp), %r15
+    add $248, %rsp
+    iretq
 
 .L_syscall_return_rejected:
     /* Still CPL0 with kernel GS active; this call is deliberately noreturn. */
