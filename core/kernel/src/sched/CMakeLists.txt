@@ -9,6 +9,7 @@ add_library(k_sched OBJECT
     sched_runqueue.c
     sched_thread.c
     sched_wait.c
+    wait_source.c
     sched_rt.c
     sched_gp.c
     sched_migrate.c

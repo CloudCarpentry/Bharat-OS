@@ -5,6 +5,7 @@
  *   2. Actual Linux on QEMU (x86_64, arm64, arm32, riscv64)
  */
 #define _GNU_SOURCE
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <semaphore.h>
@@ -107,6 +108,62 @@ static void op_futex_round_trip(void) {
     sem_wait(&g_answer);
 }
 
+/* A program that waits must not take time from one that works */
+#define WAITING 3
+static int g_quiet[2];
+
+static void *wait_for_pipe(void *arg) {
+    char byte;
+    (void)arg;
+    (void)!read(g_quiet[0], &byte, 1);
+    return NULL;
+}
+
+static void *wait_for_poll(void *arg) {
+    struct pollfd file = {.fd = g_quiet[0], .events = POLLIN};
+    (void)arg;
+    (void)poll(&file, 1, -1);
+    return NULL;
+}
+
+static void measure_beside(const char *name, void *(*wait)(void *)) {
+    pthread_t waiting[WAITING];
+    if (pipe(g_quiet) != 0) {
+        puts("LINUX_BENCH: FAILED quiet_pipe");
+        return;
+    }
+    for (int i = 0; i < WAITING; ++i)
+        if (pthread_create(&waiting[i], NULL, wait, NULL) != 0) puts("LINUX_BENCH: FAILED waiting");
+    measure(name, 200, op_mmap_touch_munmap);
+    close(g_quiet[1]);
+    for (int i = 0; i < WAITING; ++i) pthread_join(waiting[i], NULL);
+    close(g_quiet[0]);
+}
+
+/* Threads that mostly compute and now and then ask the kernel for something small. That must
+ * not pull them all onto one CPU. */
+#define MIX_THREADS 4
+#define MIX_PARTS 200
+#define MIX_TURNS 20000
+
+static void *compute_and_call(void *arg) {
+    for (int part = 0; part < MIX_PARTS; ++part) {
+        for (volatile int turn = 0; turn < MIX_TURNS; ++turn) {}
+        (void)syscall(SYS_gettid);
+    }
+    return arg;
+}
+
+static void op_compute_and_call_together(void) {
+    pthread_t threads[MIX_THREADS];
+    for (int i = 0; i < MIX_THREADS; ++i)
+        if (pthread_create(&threads[i], NULL, compute_and_call, NULL) != 0) {
+            puts("LINUX_BENCH: FAILED mix");
+            return;
+        }
+    for (int i = 0; i < MIX_THREADS; ++i) pthread_join(threads[i], NULL);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
 
@@ -134,6 +191,9 @@ int main(void) {
         puts("LINUX_BENCH: SKIPPED pipe_round_trip");
     }
 
+    measure_beside("mmap_beside_3_reading_threads", wait_for_pipe);
+    measure_beside("mmap_beside_3_polling_threads", wait_for_poll);
+
     if (sem_init(&g_ask, 0, 0) == 0 && sem_init(&g_answer, 0, 0) == 0) {
         pthread_t service;
         g_stop = 0;
@@ -150,6 +210,8 @@ int main(void) {
     } else {
         puts("LINUX_BENCH: SKIPPED futex_round_trip");
     }
+
+    measure("compute_and_call.threads_4", 1, op_compute_and_call_together);
 
     puts("LINUX_BENCH: DONE");
     if (getpid() == 1) {

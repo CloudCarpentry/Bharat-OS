@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#include "sched/wait_source.h"
+
 #define LINUX_EPOLLIN        0x0001
 #define LINUX_EPOLLPRI       0x0002
 #define LINUX_EPOLLOUT       0x0004
@@ -56,7 +58,9 @@ typedef struct linux_epoll {
     linux_epoll_watch_t watches[LINUX_EPOLL_MAX_WATCH];
     size_t count;
     int ref_count;
+    uint32_t age; /* how often this place was used */
     int in_use;
+    wait_source_t changed;
 } linux_epoll_t;
 
 struct bh_process;

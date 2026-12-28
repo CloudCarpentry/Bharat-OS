@@ -17,6 +17,13 @@ uint32_t thread_wait_move(const bh_process_t *p, uint64_t from, uint64_t to, uin
     (void)p; (void)from; (void)to; (void)max;
     return 0U;
 }
+void thread_wait_begin(thread_wait_kind_t kind, uint64_t key, uint32_t bits) { (void)kind; (void)key; (void)bits; }
+bool thread_wait_cancel(void) { return false; }
+/* Nobody else runs, so every wait ends with its time */
+kstatus_t thread_wait_finish(uint64_t ticks) {
+    if (ticks == THREAD_WAIT_FOREVER) __builtin_trap();
+    return K_ERR_TIMEOUT;
+}
 kstatus_t sched_give_thread_pointer(bh_thread_t *t, uintptr_t v) { t->thread_pointer = v; return K_OK; }
 uintptr_t sched_thread_pointer(void) { return 0U; }
 uint64_t sched_ticks_for_ns(uint64_t ns) { return ns; }

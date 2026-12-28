@@ -53,6 +53,7 @@ bool arch_random_u64(uint64_t *out) { *out = 0xA5A5A5A5A5A5A5A5ULL; return g_has
 bh_thread_t *sched_current_thread(void) { return &g_thread; }
 bh_process_t *sched_current_process(void) { return &g_process; }
 void bh_thread_yield(void) {}
+void arch_cpu_relax(void) {}
 kstatus_t sched_set_thread_pointer(uintptr_t value) { g_thread.thread_pointer = value; return K_OK; }
 long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info) { (void)frame; (void)info; return 0; }
 bh_status_t bh_copy_from_user(void *dst, const void *src, size_t n) {
