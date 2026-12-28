@@ -280,7 +280,10 @@ NATIVE_CANNOT = {
     **dict.fromkeys(("fork_exit_wait.own_0", "fork_exit_wait.own_1mib",
                      "fork_exit_wait.own_1mib_written", "fork_exit_wait.own_16mib",
                      "fork_exit_wait.own_16mib_quarter_written",
-                     "fork_exit_wait.own_16mib_written"),
+                     "fork_exit_wait.own_16mib_written",
+                     "fork_exit_wait.own_16mib_left_out",
+                     "fork_exit_wait.own_16mib_at_once",
+                     "fork_exit_wait.own_16mib_written_at_once"),
                     "unsupported: a native program does not copy itself"),
 }
 

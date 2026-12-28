@@ -7,6 +7,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "copies.h"
 #include "exec.h"
 #include "files.h"
 #include "programs.h"
@@ -199,7 +200,8 @@ static void *report(void *argument) {
 }
 
 int main(int argc, char **argv) {
-    const int status = exec_started_as(argc, argv);
+    int status = exec_started_as(argc, argv);
+    if (status < 0) status = copies_started_as(argc, argv);
     if (status >= 0) return status;
     if (!sorted_numbers() || !large_memory() || !deep_stack() || !waits_last() ||
         (has_registers() && !registers_kept((unsigned long long)getpid()))) {
@@ -209,6 +211,7 @@ int main(int argc, char **argv) {
     const char *failed = threads_failed_step();
     if (!failed) failed = files_failed_step();
     if (!failed) failed = programs_failed_step();
+    if (!failed) failed = copies_failed_step();
     if (!failed) failed = exec_failed_step();
     if (!failed) failed = signals_failed_step();
     if (!failed) failed = groups_failed_step();

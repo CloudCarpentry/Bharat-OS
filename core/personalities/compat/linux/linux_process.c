@@ -53,6 +53,8 @@ linux_process_state_t *linux_copy_process_state(const linux_process_state_t *fro
     copy->next_fd = from->next_fd;
     copy->group = from->group;
     copy->session = from->session;
+    copy->copy_strategy = from->copy_strategy;
+    copy->copy_choices = from->copy_choices;
     linux_signals_copy(&copy->signals, &from->signals);
     for (int fd = 0; fd < LINUX_MAX_FDS; ++fd) linux_file_claim(&copy->fd_table[fd]);
     return copy;

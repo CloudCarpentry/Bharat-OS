@@ -256,6 +256,17 @@ static kstatus_t offer_executable(const process_op_t *op) {
     return status;
 }
 
+static kstatus_t set_copy_strategy(const process_op_t *op) {
+    const uintptr_t every_way = BH_COPY_MAY(BH_COPY_AUTOMATIC) | BH_COPY_MAY(BH_COPY_SHARED) |
+                                BH_COPY_MAY(BH_COPY_AT_ONCE);
+    if (op->arg0 > BH_COPY_AT_ONCE || (op->arg1 & ~every_way) != 0U) return K_ERR_INVALID_ARG;
+    bh_process_t *child = op->child;
+    const personality_ops_t *ops = child->personality_ops;
+    if (child->personality.kind == BH_PERSONALITY_NATIVE || !ops || !ops->set_copy_strategy)
+        return K_ERR_UNSUPPORTED;
+    return ops->set_copy_strategy(child, (uint32_t)op->arg0, (uint32_t)op->arg1);
+}
+
 /* Runs on the CPU that owns the program. */
 static kstatus_t process_op_here(process_op_t *op) {
     bh_process_t *child = op->child;
@@ -315,6 +326,9 @@ static kstatus_t process_op_here(process_op_t *op) {
     case BH_PROCESS_OP_OFFER_EXECUTABLE:
         if (!thread || thread->owner_state != THREAD_OWNER_NONE) return K_ERR_BAD_STATE;
         return offer_executable(op);
+    case BH_PROCESS_OP_SET_COPY_STRATEGY:
+        if (!thread || thread->owner_state != THREAD_OWNER_NONE) return K_ERR_BAD_STATE;
+        return set_copy_strategy(op);
     case BH_PROCESS_OP_START:
         if (!thread || thread->owner_state != THREAD_OWNER_NONE) return K_ERR_BAD_STATE;
         if (op->arg0 != 0) {
@@ -959,7 +973,8 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
          opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT || opcode == BH_PROCESS_OP_QUERY_MEMORY ||
          opcode == BH_PROCESS_OP_SET_OBJECT_LIMITS || opcode == BH_PROCESS_OP_QUERY_OBJECTS ||
          opcode == BH_PROCESS_OP_QUERY_EXIT || opcode == BH_PROCESS_OP_NOTIFY_EXIT ||
-         opcode == BH_PROCESS_OP_OFFER_EXECUTABLE || opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {
+         opcode == BH_PROCESS_OP_OFFER_EXECUTABLE || opcode == BH_PROCESS_OP_SET_COPY_STRATEGY ||
+         opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {
         return invoke_process(parent, &dispatch_cap, (uint32_t)cap_id, opcode, arg0, arg1);
     }
     capability_entry_t authority;

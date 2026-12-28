@@ -426,7 +426,7 @@ static void test_calls_on_any_cpu(void) {
         LINUX_X86_64_SYS_FUTEX, LINUX_X86_64_SYS_SCHED_YIELD, LINUX_X86_64_SYS_NANOSLEEP,
         LINUX_X86_64_SYS_CLOCK_NANOSLEEP, LINUX_X86_64_SYS_CLOCK_GETTIME,
         LINUX_X86_64_SYS_GETPID, LINUX_X86_64_SYS_GETTID, LINUX_X86_64_SYS_RT_SIGPROCMASK,
-        LINUX_X86_64_SYS_RT_SIGRETURN};
+        LINUX_X86_64_SYS_RT_SIGRETURN, LINUX_X86_64_SYS_MADVISE /* goes home if needed */};
     for (uint32_t nr = 0; nr < bh_linux_syscall_table.entry_count; ++nr) {
         if (!bh_linux_syscall_table.table[nr].handler) continue;
         bool listed = false;

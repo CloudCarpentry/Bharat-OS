@@ -23,6 +23,8 @@ extern "C" {
 #define VM_REGION_FLAG_CLOSING (1 << 5) /* a demand region that gets no page any more */
 #define VM_REGION_FLAG_UNCACHED (1 << 6) /* its capability does not allow caching, ever */
 #define VM_REGION_FLAG_DEVICE (1 << 7) /* its capability is for registers of a device */
+#define VM_REGION_FLAG_NOT_COPIED (1 << 8) /* a copy of the program has nothing there */
+#define VM_REGION_FLAG_COPIED_EMPTY (1 << 9) /* a copy of the program has zeros there */
 
 typedef enum {
     ASPACE_STATE_CREATED = 0,
@@ -146,6 +148,11 @@ kstatus_t vm_unmap_region(address_space_t *aspace, uintptr_t address, size_t len
 /* The highest free range of whole pages with a free page on each side */
 kstatus_t vm_find_free_range(address_space_t *aspace, size_t length, uintptr_t *out_base);
 kstatus_t vm_protect_region(address_space_t *aspace, uintptr_t address, size_t length, uint32_t protection);
+/* What a copy of the program gets of this range: sets and clears VM_REGION_FLAG_NOT_COPIED and
+ * _COPIED_EMPTY. address must be aligned. K_ERR_NOT_FOUND if a part of the range is not mapped; the
+ * rest is done all the same. */
+kstatus_t vm_choose_copied(address_space_t *aspace, uintptr_t address, size_t length, uint32_t set,
+                           uint32_t clear);
 
 int aspace_map_region(vm_address_space_t *aspace, uint64_t vaddr_hint, uint64_t length, uint32_t prot, uint32_t map_flags, vm_object_t *object, uint64_t object_offset, uint64_t *out_vaddr);
 int aspace_unmap_region(vm_address_space_t *aspace, uint64_t base, uint64_t length);

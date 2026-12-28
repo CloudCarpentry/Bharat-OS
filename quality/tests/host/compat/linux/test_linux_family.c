@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <bharat/uapi/bootstrap/service_launch.h>
+
 #include "linux_errno.h"
 #include "linux_family.h"
 #include "linux_group.h"
@@ -31,6 +33,7 @@ static bh_thread_t *g_current;
 static kstatus_t g_copy_status, g_release_status;
 static const uintptr_t *g_pointer_given;
 static uintptr_t g_sp_given;
+static demand_copy_t g_way_given;
 static uint32_t g_discarded;
 static int32_t g_child_word; /* in the memory of the copy */
 static uint32_t g_woken;
@@ -81,8 +84,9 @@ kstatus_t process_destroy(bh_process_t *process) {
     return K_OK;
 }
 kstatus_t process_copy_current(const trap_frame_t *frame, uintptr_t sp, const uintptr_t *pointer,
-                               bh_process_t **out) {
+                               demand_copy_t how, bh_process_t **out) {
     assert(frame->sp == 0x7000U);
+    g_way_given = how;
     if (g_copy_status != K_OK) return g_copy_status;
     g_sp_given = sp;
     g_pointer_given = pointer;
@@ -219,6 +223,14 @@ static void reset(void) {
     g_hung_up = g_continued = 0U;
 }
 
+kstatus_t sched_begin_kernel_work(void) { return K_OK; }
+bool demand_can_copy(const address_space_t *aspace, demand_copy_t how) { (void)aspace; (void)how; return true; }
+kstatus_t vm_choose_copied(address_space_t *aspace, uintptr_t address, size_t length, uint32_t set,
+                           uint32_t clear) {
+    (void)aspace; (void)address; (void)length; (void)set; (void)clear;
+    return K_OK;
+}
+
 static bh_syscall_ctx_t call_from(bh_process_t *process) {
     static trap_frame_t frame = {.sp = 0x7000U};
     return (bh_syscall_ctx_t){.process = process, .thread = &program_of(process)->thread,
@@ -273,6 +285,10 @@ static void test_fork(void) {
     ctx = call_from(g_first);
     assert(linux_sys_getppid(&ctx).value == 0);
     assert(linux_fork(&ctx, 0U, 0x6000U, 0U, 0U, NULL) > 0 && g_sp_given == 0x6000U);
+    assert(g_way_given == DEMAND_COPY_ON_WRITE);
+    state(g_first)->copy_strategy = BH_COPY_AT_ONCE;
+    assert(linux_fork(&ctx, 0U, 0U, 0U, 0U, NULL) > 0 && g_way_given == DEMAND_COPY_NOW);
+    state(g_first)->copy_strategy = BH_COPY_AUTOMATIC;
 }
 
 static void test_fork_that_fails(void) {
@@ -452,13 +468,13 @@ static void test_programs_without_parent(void) {
     bh_process_t *other = fork_from(g_first);
     bh_process_t *stranger = NULL;
     static const trap_frame_t frame = {.sp = 0x7000U};
-    assert(process_copy_current(&frame, 0U, NULL, &stranger) == K_OK); /* of another launcher */
+    assert(process_copy_current(&frame, 0U, NULL, DEMAND_COPY_NOW, &stranger) == K_OK); /* of another launcher */
     stranger->personality_data = calloc(1, sizeof(linux_process_state_t));
     state(stranger)->first_id = stranger->process_id;
 
     /* A native program on this CPU is none of them */
     bh_process_t *native = NULL;
-    assert(process_copy_current(&frame, 0U, NULL, &native) == K_OK);
+    assert(process_copy_current(&frame, 0U, NULL, DEMAND_COPY_NOW, &native) == K_OK);
     native->personality.kind = BH_PERSONALITY_NATIVE;
     native->personality_data = (void *)8;
 

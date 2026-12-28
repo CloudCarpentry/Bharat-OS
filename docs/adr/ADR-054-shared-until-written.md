@@ -34,8 +34,7 @@ on Linux, and most children replace their program or end before they write to mu
    limit. It can still fail if the machine has no memory. Then the program gets `SIGSEGV`, as for any other page.
 6. **The kernel obeys the same rule.** A system call that writes to a shared page gives the program its own page first.
    A thread away from home asks the home CPU.
-7. **Native builds have none of this code.** `BHARAT_ENABLE_COW` counts only together with the Linux layer. There is no
-   native operation for it.
+7. **Native builds have none of this code.** `BHARAT_ENABLE_COW` counts only together with the Linux layer.
 
 # Consequences
 
@@ -43,5 +42,5 @@ on Linux, and most children replace their program or end before they write to mu
 - A child that writes all of its memory takes longer than with a copy at once: one page fault for each page.
 - `BHARAT_ENABLE_COW=OFF` gives the old behaviour, for comparisons and for systems where the time of a write must not
   depend on an earlier `fork()`.
-- A program cannot choose yet how it is copied. That needs an interface, which is to be proposed separately.
+- How a program is copied can be chosen (ADR-055).
 - Programs that start from the same image still have separate copies of its pages (ADR-052).

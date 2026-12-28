@@ -1484,6 +1484,7 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
@@ -1529,6 +1530,7 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
@@ -1572,9 +1574,21 @@ if(BHARAT_BUILD_HOST_TESTS)
     target_link_options(test_linux_exec PRIVATE -fsanitize=address,undefined)
     add_test(NAME host_test_linux_exec COMMAND test_linux_exec)
 
+    add_executable(test_linux_copy
+        compat/linux/test_linux_copy.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_procfs.c
+    )
+    target_include_directories(test_linux_copy PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_copy PRIVATE BHARAT_HOST_TEST=1)
+    target_compile_options(test_linux_copy PRIVATE -fsanitize=address,undefined)
+    target_link_options(test_linux_copy PRIVATE -fsanitize=address,undefined)
+    add_test(NAME host_test_linux_copy COMMAND test_linux_copy)
+
     add_executable(test_linux_family
         compat/linux/test_linux_family.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
     )
@@ -1602,6 +1616,7 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c

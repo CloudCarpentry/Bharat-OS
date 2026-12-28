@@ -1,5 +1,7 @@
-/* What linux_exec.c needs from the kernel, for tests that replace no program */
+/* What linux_exec.c and linux_copy.c need from the kernel, for tests that replace and copy no
+ * program */
 #include "capability.h"
+#include "mm/demand_region.h"
 #include "process/executable_image.h"
 #include "process/process_replace.h"
 
@@ -13,6 +15,12 @@ kstatus_t cap_table_inherit(const capability_table_t *from, uint32_t cap, capabi
                             cap_rights_mask_t rights, uint32_t *out) {
     (void)from; (void)cap; (void)to; (void)rights; (void)out;
     return K_ERR_CAP_STALE;
+}
+bool demand_can_copy(const address_space_t *aspace, demand_copy_t how) { (void)aspace; (void)how; return false; }
+kstatus_t vm_choose_copied(address_space_t *aspace, uintptr_t address, size_t length, uint32_t set,
+                           uint32_t clear) {
+    (void)aspace; (void)address; (void)length; (void)set; (void)clear;
+    return K_ERR_UNSUPPORTED;
 }
 void executable_image_acquire(uint64_t image) { (void)image; }
 void executable_image_release(uint64_t image) { (void)image; }
