@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "linux_stop.h"
 #include "sched/sched.h"
 #include "spinlock.h"
 #include "trap/syscall_context.h"
@@ -23,6 +24,7 @@
 #define LINUX_SIGNALS 64U
 #define LINUX_SIGNAL_QUEUE 32U
 
+#define LINUX_SIGHUP 1
 #define LINUX_SIGILL 4
 #define LINUX_SIGTRAP 5
 #define LINUX_SIGBUS 7
@@ -33,6 +35,8 @@
 #define LINUX_SIGCHLD 17
 #define LINUX_SIGCONT 18
 #define LINUX_SIGSTOP 19
+#define LINUX_SIGTSTP 20
+#define LINUX_SIGTTIN 21
 #define LINUX_SIGTTOU 22
 #define LINUX_SIGURG 23
 #define LINUX_SIGWINCH 28
@@ -44,6 +48,7 @@
 #define LINUX_SIG_IGN 1U
 
 /* Flags of rt_sigaction() */
+#define LINUX_SA_NOCLDSTOP 0x00000001U
 #define LINUX_SA_NOCLDWAIT 0x00000002U
 #define LINUX_SA_SIGINFO 0x00000004U
 #define LINUX_SA_RESTORER 0x04000000U
@@ -59,6 +64,8 @@
 #define LINUX_SI_KERNEL 0x80
 #define LINUX_CLD_EXITED 1
 #define LINUX_CLD_KILLED 2
+#define LINUX_CLD_STOPPED 5
+#define LINUX_CLD_CONTINUED 6
 
 typedef struct linux_action {
     uintptr_t handler;
@@ -86,6 +93,7 @@ typedef struct linux_signals {
     linux_signal_info_t queue[LINUX_SIGNAL_QUEUE];
     uintptr_t trampoline; /* code in the program that calls rt_sigreturn(), or 0 */
     int32_t fault; /* the signal that a fault without a handler was, or 0 */
+    linux_stop_t stop;
 } linux_signals_t;
 
 static inline uint64_t linux_signal_bit(int number) { return 1ULL << (number - 1); }
@@ -126,7 +134,7 @@ void linux_signals_copy(linux_signals_t *to, const linux_signals_t *from);
 void linux_signals_for_exec(linux_signals_t *signals);
 /* The thread takes no signals any more. Those for it are gone, and others get those for the
  * program. */
-void linux_signals_thread_ends(const bh_process_t *process, uint64_t thread_id);
+void linux_signals_thread_ends(bh_process_t *process, uint64_t thread_id);
 /* What a new thread, or the one of a copy, has from the calling one */
 void linux_signals_new_thread(bh_thread_t *thread);
 /* execve(): that thread goes on for the calling one, also with the signals that wait for it */
@@ -134,6 +142,8 @@ void linux_signals_replace_thread(bh_thread_t *thread);
 
 /* Tells the parent that a child ended. False if it does not want to know how. */
 bool linux_signal_child_ended(bh_process_t *parent, const linux_signal_info_t *info);
+/* Tells the parent that a child was stopped or goes on, if it wants to hear that */
+void linux_signal_child_changed(bh_process_t *parent, const linux_signal_info_t *info);
 
 /* The status of a program that a signal ended, for process_record_end() */
 static inline int32_t linux_status_of_signal(int number) { return -number; }

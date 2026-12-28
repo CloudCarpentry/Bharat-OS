@@ -29,6 +29,8 @@ bh_process_t *linux_family_find(const bh_process_t *member, long number);
 /* What the program and the children that it waited for cost */
 void linux_family_usage(const bh_process_t *process, sched_usage_t *out);
 
+/* The program was stopped or goes on: tells its parent. code and status: of SIGCHLD. */
+void linux_family_changed(const bh_process_t *child, int code, int32_t status);
 /* The program has no thread any more. Tells its parent, and leaves its children alone. */
 void linux_family_threads_ended(bh_process_t *process);
 /* The program is being destroyed. If it is the first one, all others end. */

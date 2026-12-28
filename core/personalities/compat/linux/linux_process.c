@@ -27,6 +27,7 @@ linux_process_state_t *linux_get_or_create_process_state(struct bh_process *proc
     st->next_fd = 3;
     st->cwd[0] = '/';
     st->first_id = proc->process_id;
+    st->group = st->session = (int32_t)linux_program_number(proc);
     proc->personality_data = st;
     return st;
 }
@@ -50,6 +51,8 @@ linux_process_state_t *linux_copy_process_state(const linux_process_state_t *fro
     memcpy(copy->fd_table, from->fd_table, sizeof(copy->fd_table));
     memcpy(copy->cwd, from->cwd, sizeof(copy->cwd));
     copy->next_fd = from->next_fd;
+    copy->group = from->group;
+    copy->session = from->session;
     linux_signals_copy(&copy->signals, &from->signals);
     for (int fd = 0; fd < LINUX_MAX_FDS; ++fd) linux_file_claim(&copy->fd_table[fd]);
     return copy;

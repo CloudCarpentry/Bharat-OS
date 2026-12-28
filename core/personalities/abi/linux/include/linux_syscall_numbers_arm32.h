@@ -33,6 +33,11 @@
 #define LINUX_ARM32_SYS_RT_SIGRETURN       173
 #define LINUX_ARM32_SYS_PAUSE              29
 #define LINUX_ARM32_SYS_KILL               37
+#define LINUX_ARM32_SYS_SETPGID            57
+#define LINUX_ARM32_SYS_GETPGRP            65
+#define LINUX_ARM32_SYS_SETSID             66
+#define LINUX_ARM32_SYS_GETPGID            132
+#define LINUX_ARM32_SYS_GETSID             147
 #define LINUX_ARM32_SYS_SIGRETURN          119
 #define LINUX_ARM32_SYS_RT_SIGPENDING      176
 #define LINUX_ARM32_SYS_RT_SIGTIMEDWAIT    177

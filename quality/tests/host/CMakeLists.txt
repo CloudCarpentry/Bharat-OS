@@ -1483,8 +1483,10 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_signal_kernel_stub.c
@@ -1526,8 +1528,10 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_signal_kernel_stub.c
@@ -1567,6 +1571,7 @@ if(BHARAT_BUILD_HOST_TESTS)
     add_executable(test_linux_family
         compat/linux/test_linux_family.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
     )
     target_include_directories(test_linux_family PRIVATE ${LINUX_LAYER_INCLUDES})
@@ -1576,6 +1581,7 @@ if(BHARAT_BUILD_HOST_TESTS)
     add_executable(test_linux_signals
         compat/linux/test_linux_signals.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c
     )
     target_include_directories(test_linux_signals PRIVATE ${LINUX_LAYER_INCLUDES})
@@ -1595,8 +1601,10 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_signal_kernel_stub.c

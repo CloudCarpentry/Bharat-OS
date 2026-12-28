@@ -52,7 +52,7 @@ Before it starts the program, the launcher can offer it images with `BH_PROCESS_
 | `posix_spawn` | Runs. If the program cannot be started, the child ends with status 127, which POSIX allows, while on Linux the call itself fails |
 | `system`, `popen` | Need `/bin/sh`, so the launcher has to offer a shell under that path. None has been tried |
 | Reads or writes files | Only `/dev/null`, `/dev/zero`, the console and parts of `/proc` exist |
-| Uses signals | Runs, see [Signals](#signals). No program can be stopped yet, so there is no job control |
+| Uses signals | Runs, see [Signals](#signals) and [Groups of programs](#groups-of-programs). No terminal belongs to a session, so Ctrl-C and Ctrl-Z do nothing |
 
 ### 32-bit CPUs
 
@@ -123,12 +123,10 @@ Not done:
 - **All programs of a family share the limits of the first one**: its memory, 8 programs and its threads. At a limit `fork()` fails with `EAGAIN`, or `ENOMEM` if the machine has no memory, and nothing is left of the child.
 - `vfork()` is a `fork()`. The parent goes on at once.
 - When a program ends, its files close at once. Its memory is freed when its parent has asked how it ended.
-- `wait4` and `waitpid` know `WNOHANG`. `WUNTRACED` is accepted, though nothing stops a program yet. They fail with `ENOSYS` if the program asks what the child used, and with `EINVAL` for other options.
+- `wait4` and `waitpid` know `WNOHANG`, `WUNTRACED` and `WCONTINUED`, and the numbers of groups. They fail with `ENOSYS` if the program asks what the child used, and with `EINVAL` for other options.
 - A program whose parent has ended goes on, and `getppid()` returns 0. The kernel cleans up when it ends, within about a second.
 - The launcher knows only the first program. When it releases that one, all others are ended.
 - An MPU build has no `fork()`, because two programs cannot have different memory at one address there. Native programs have none at all: they start others explicitly.
-
-There are no groups of programs and no sessions yet.
 
 ## Signals
 
@@ -139,6 +137,7 @@ Handlers, masks and the signals between programs and threads work with the GNU C
 - A call that a signal interrupts goes on if no handler ran, or if the handler has `SA_RESTART` and Linux continues this call too. Otherwise it gives `EINTR`. A wait with an end does not begin anew.
 - **A program can send signals only to its family:** the programs that descend by `fork()` from the same first one. For any other number `kill()` gives `ESRCH`. The launcher controls the first program through its capability, not with signals.
 - `SIGCHLD` tells a parent that a child ended. If the parent ignores it, the kernel cleans up the child. `SIGPIPE` comes from a pipe without a reader.
+- **`SIGSTOP` stops a program, and `SIGCONT` lets it go on.** `SIGTSTP`, `SIGTTIN` and `SIGTTOU` stop it if it has no handler for them. Each thread first completes what it does in the kernel. The parent hears of it when all have stopped. A call that waited goes on afterwards, as on Linux. `SIGKILL` ends a stopped program at once, and all other signals wait until it goes on.
 - A program that ends by a signal has the status that `WTERMSIG()` reads. Its launcher sees the negative number of the signal.
 - Faults are told apart: `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGTRAP`, and `SIGFPE` on x86_64. The other CPUs do not report a division by zero.
 - Up to 32 signals of a program can wait with their data. Then `sigqueue()` gives `EAGAIN`, and the others arrive without data. A thread that ends takes the signals that were only for it along.
@@ -147,11 +146,18 @@ Handlers, masks and the signals between programs and threads work with the GNU C
 
 Not done:
 
-- `SIGSTOP`, and `SIGTSTP`, `SIGTTIN` and `SIGTTOU` without a handler, give `ENOSYS`, because no program can be stopped. `SIGCONT` does nothing unless the program handles it.
-- Groups of programs. `kill(0, ...)` reaches the whole family, and a negative number other than -1 gives `ESRCH`.
 - `alarm()`, `setitimer()`, `timer_create()` and `signalfd()`.
-- `SIGINT` from the console.
+- `SIGINT` and `SIGTSTP` from the console, and `tcsetpgrp()`.
 - `MINSIGSTKSZ` of older programs is enough on x86_64 for the registers that the kernel saves (AVX). There is no `AT_MINSIGSTKSZ`.
+
+## Groups of programs
+
+`setpgid()`, `getpgid()`, `getpgrp()`, `setsid()` and `getsid()` work as on Linux, and `kill()` and `waitpid()` take the number of a group. A shell uses this for the programs of a pipeline.
+
+- The first program of a family leads the first group and session. So `setpgid()` and `setsid()` give `EPERM` for it.
+- Groups exist only inside a family. The number of any other one gives `ESRCH`.
+- In a group that nobody watches, `SIGTSTP`, `SIGTTIN` and `SIGTTOU` stop nothing, because nobody could let it go on. Such a group has no program whose parent is in another group of the same session. The first group is one, since its launcher is no Linux program.
+- If the last program that watches a stopped group ends, the group gets `SIGHUP` and `SIGCONT`.
 
 ## Replacing a program
 

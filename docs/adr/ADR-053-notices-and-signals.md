@@ -38,7 +38,11 @@ on any CPU. The kernel itself has no signals, and native programs control others
    unit. `arch_trap_accept_registers()` and `arch_ext_state_write_user()` see to that. If it is refused, the program gets
    `SIGSEGV`.
 7. **Who sends a signal that ends a program ends it at once,** without waiting for one of its threads to look.
-8. **Calls that do not work fail.** No program can be stopped yet, so a signal that would stop one gives `ENOSYS`.
+8. **Threads stop themselves, at home.** A signal that stops a program is a notice for all its threads. Each completes its
+   kernel work, goes to the home CPU and sleeps there until `SIGCONT`. So a stopped program holds nothing in the kernel,
+   the scheduler needs no new state, and the native capability to end a program works on it. All changes happen on one
+   CPU, so stopping and going on cannot overtake each other. The parent is told when the last thread has stopped.
+9. **Groups and sessions belong to the Linux layer** and exist only inside a family. They give no rights.
 
 # Consequences
 

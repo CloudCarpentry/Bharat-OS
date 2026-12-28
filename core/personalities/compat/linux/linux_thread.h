@@ -22,7 +22,7 @@
 enum {
     LINUX_THREAD_CLEAR_TID = 0, /* address of a word to clear, and to wake, when it ends */
     LINUX_THREAD_SIGNAL_MASK,
-    LINUX_THREAD_LEAVES, /* 1 once the program may take it for ended */
+    LINUX_THREAD_STATE, /* one of the values below */
     /* All of these belong to linux_signal.c. The lock of the program's signals is for the mask
      * and for the next two, because other threads read them. */
     LINUX_THREAD_PENDING,     /* signals for this thread */
@@ -35,6 +35,13 @@ enum {
     LINUX_THREAD_REPEAT_REGISTER,
     LINUX_THREAD_REPEAT_END,
     LINUX_THREAD_WORDS
+};
+
+/* LINUX_THREAD_STATE */
+enum {
+    LINUX_THREAD_RUNS = 0,
+    LINUX_THREAD_LEAVES,  /* the program may take it for ended */
+    LINUX_THREAD_STOPPED, /* see linux_stop.h */
 };
 
 long linux_thread_number(const bh_thread_t *thread);
