@@ -3,7 +3,7 @@ import json
 
 from tools.build.models import ArtifactRecord, BuildOutputs, PackageOutputs, PackagePlan, ResolvedTarget
 from tools.build.paths import get_manifest_dir, get_packaged_dir
-from tools.build.service_graph import MACHINE_PROGRAMS, WINDOW_PROGRAMS
+from tools.build.service_graph import ENERGY_EXECUTABLES, ENERGY_PROGRAMS, MACHINE_PROGRAMS, WINDOW_PROGRAMS
 from tools.pack_resolver import image
 from tools.package.artifact_registry import ArtifactRegistry
 from tools.build.manifest_writer import write_run_manifest, write_flash_manifest, write_debug_manifest
@@ -85,7 +85,8 @@ def _candidate_root_binary_paths(build_dir: Path, binary_name: str) -> list[Path
         paths = [build_dir / "core" / "services" / "device" / "inputmgr" / binary_name] + paths
     elif binary_name == "actuator_manager":
         paths = [build_dir / "core" / "services" / "device" / "actuator_mgr" / binary_name] + paths
-    elif binary_name in ("gui_showcase", *WINDOW_PROGRAMS, "machine_controller", "conveyor_simulator"):
+    elif binary_name in ("gui_showcase", *WINDOW_PROGRAMS, "machine_controller", "conveyor_simulator",
+                         *ENERGY_EXECUTABLES):
         paths = [
             build_dir / "bharat_user" / "apps" / f"{binary_name}_build" / binary_name,
             build_dir / "experience" / "user" / "apps" / f"{binary_name}_build" / binary_name,
@@ -210,7 +211,8 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
             boot_cls = svc_data["info"].get("boot_class")
             if boot_cls in ("CORE", "ON_REQUEST"):
                 try:
-                    service_path = _find_required_root_binary(plan.build_outputs.build_dir, service_name)
+                    executable = svc_data["info"].get("executable", service_name)
+                    service_path = _find_required_root_binary(plan.build_outputs.build_dir, executable)
                     service_bytes = service_path.read_bytes()
                     module_id = svc_data["info"].get("module_id", service_name)
                     encoded_service_name = f"services/{module_id}".encode("utf-8")
@@ -225,7 +227,8 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
                     if svc_data["state"] == "required" and service_name in (
                             "namesvc", "process_manager", "rt_task", "rt_libc", "display_broker", "input_service",
                             "mobile_telephony", "device_power",
-                            "gui_showcase", *WINDOW_PROGRAMS, *MACHINE_PROGRAMS, "linux_hello"):
+                            "gui_showcase", *WINDOW_PROGRAMS, *MACHINE_PROGRAMS, *ENERGY_PROGRAMS,
+                            "linux_hello"):
                          raise RuntimeError(f"Required bootstrap executable '{service_name}' is missing: {e}")
                     print(f"[Package] Warning: Bootstrap executable {service_name} not found, skipping: {e}")
 

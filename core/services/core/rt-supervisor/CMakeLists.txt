@@ -22,6 +22,7 @@ endif()
 target_compile_definitions(rt-supervisor PRIVATE
     BH_RT_HAS_WATCHDOG=$<BOOL:${BHARAT_ENABLE_WATCHDOG}>
     BH_RT_HAS_CONVEYOR=$<BOOL:${BHARAT_BUILD_SVC_CONVEYOR_SIMULATOR}>
+    BH_RT_HAS_ENERGY=$<BOOL:${BHARAT_BUILD_SVC_ENERGY_LOGGER_APP}>
     BH_RT_HAS_SUPERVISION=$<BOOL:${BHARAT_ENABLE_SERVICE_SUPERVISION}>)
 if(BHARAT_ENABLE_WATCHDOG)
     target_sources(rt-supervisor PRIVATE rt_watchdog.c)
@@ -36,6 +37,12 @@ if(BHARAT_BUILD_SVC_CONVEYOR_SIMULATOR)
         message(FATAL_ERROR "The conveyor needs BHARAT_ENABLE_SERVICE_SUPERVISION")
     endif()
     target_sources(rt-supervisor PRIVATE rt_conveyor.c)
+endif()
+if(BHARAT_BUILD_SVC_ENERGY_LOGGER_APP)
+    if(NOT BHARAT_BUILD_SVC_ENERGY_METER_SIMULATOR)
+        message(FATAL_ERROR "The energy logger needs the energy meter simulator")
+    endif()
+    target_sources(rt-supervisor PRIVATE rt_energy.c)
 endif()
 bharat_configure_userspace_binary(rt-supervisor NO_CRT0)
 target_link_options(rt-supervisor PRIVATE -static)
