@@ -15,7 +15,7 @@ bh_modbus_status_t bh_modbus_client_init(bh_modbus_client_t *client,
     client->next_tx_id = 1u;
     client->timeout_ns = timeout_ns;
     client->last_exception_code = 0u;
-    return BH_MODBUS_OK;
+    return bh_modbus_tcp_stream_init(&client->tcp_stream);
 }
 
 static bh_modbus_status_t client_exchange(bh_modbus_client_t *client,
@@ -49,19 +49,18 @@ static bh_modbus_status_t client_exchange(bh_modbus_client_t *client,
         return BH_MODBUS_ERR_TRANSPORT;
     }
 
-    const int rc = client->transport.recv(client->transport.ctx, rx_buf, sizeof(rx_buf), &rx_len, deadline_ns);
-    if (rc < 0) {
-        const uint64_t now_ns = client->transport.now_ns(client->transport.ctx);
-        if (now_ns >= deadline_ns) {
+    if (client->mode == BH_MODBUS_MODE_RTU) {
+        const int rc = client->transport.recv(client->transport.ctx, rx_buf, sizeof(rx_buf), &rx_len, deadline_ns);
+        if (rc < 0) {
+            const uint64_t now_ns = client->transport.now_ns(client->transport.ctx);
+            if (now_ns >= deadline_ns) {
+                return BH_MODBUS_ERR_TIMEOUT;
+            }
+            return BH_MODBUS_ERR_TRANSPORT;
+        }
+        if (client->transport.now_ns(client->transport.ctx) > deadline_ns) {
             return BH_MODBUS_ERR_TIMEOUT;
         }
-        return BH_MODBUS_ERR_TRANSPORT;
-    }
-    if (client->transport.now_ns(client->transport.ctx) > deadline_ns) {
-        return BH_MODBUS_ERR_TIMEOUT;
-    }
-
-    if (client->mode == BH_MODBUS_MODE_RTU) {
         uint8_t rx_unit = 0u;
         st = bh_modbus_rtu_decode(rx_buf, rx_len, &rx_unit, resp);
         if (st != BH_MODBUS_OK) {
@@ -71,10 +70,44 @@ static bh_modbus_status_t client_exchange(bh_modbus_client_t *client,
             return BH_MODBUS_ERR_BAD_UNIT_ID;
         }
     } else {
-        bh_modbus_tcp_header_t hdr;
-        st = bh_modbus_tcp_decode(rx_buf, rx_len, &hdr, resp);
+        /* A TCP transport may deliver partial frames or several frames at once.
+         * Reset per exchange: this client has one outstanding request, so any
+         * bytes left from an earlier exchange are stale. */
+        st = bh_modbus_tcp_stream_reset(&client->tcp_stream);
         if (st != BH_MODBUS_OK) {
             return st;
+        }
+        bh_modbus_tcp_header_t hdr;
+        for (;;) {
+            rx_len = 0u;
+            const int rc = client->transport.recv(client->transport.ctx, rx_buf, sizeof(rx_buf), &rx_len, deadline_ns);
+            if (rc < 0) {
+                const uint64_t now_ns = client->transport.now_ns(client->transport.ctx);
+                if (now_ns >= deadline_ns) {
+                    return BH_MODBUS_ERR_TIMEOUT;
+                }
+                return BH_MODBUS_ERR_TRANSPORT;
+            }
+            if (client->transport.now_ns(client->transport.ctx) > deadline_ns) {
+                return BH_MODBUS_ERR_TIMEOUT;
+            }
+            if (rx_len > sizeof(rx_buf)) {
+                return BH_MODBUS_ERR_TRANSPORT;
+            }
+            st = bh_modbus_tcp_stream_feed(&client->tcp_stream, rx_buf, rx_len);
+            if (st != BH_MODBUS_OK) {
+                return st;
+            }
+            st = bh_modbus_tcp_stream_next(&client->tcp_stream, &hdr, resp);
+            if (st == BH_MODBUS_OK) {
+                break;
+            }
+            if (st != BH_MODBUS_NEED_MORE) {
+                return st;
+            }
+            if (rx_len == 0u) {
+                return BH_MODBUS_ERR_TRANSPORT;
+            }
         }
         if (hdr.transaction_id != tx_id) {
             return BH_MODBUS_ERR_BAD_TX_ID;

@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" role="img" aria-labelledby="title desc">
+  <title id="title">Modbus TCP stream assembler design</title>
+  <desc id="desc">Arbitrary TCP fragments enter a bounded, zero-allocation stream assembler. The assembler validates the MBAP protocol ID and length, waits for a complete frame, decodes it with the existing Modbus TCP decoder, and keeps trailing partial bytes for the next call.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      .title { font: 700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; }
+      .subtitle { font: 400 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #475569; }
+      .label { font: 600 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; }
+      .small { font: 400 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #334155; }
+      .tiny { font: 600 10px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #ffffff; }
+      .mono { font: 500 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #0f172a; }
+      .note { font: 500 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #7c2d12; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="640" fill="#f8fafc"/>
+  <rect x="16" y="16" width="928" height="608" rx="16" fill="#ffffff" stroke="#cbd5e1"/>
+
+  <text x="40" y="52" class="title">Modbus TCP stream assembly (BH-PROTO-001B)</text>
+  <text x="40" y="73" class="subtitle">Transport-independent, bounded, zero-allocation frame reassembly for arbitrary TCP byte fragments.</text>
+
+  <!-- ADU layout -->
+  <text x="40" y="112" class="label">One Modbus TCP ADU: 8 to 260 bytes</text>
+  <rect x="40" y="122" width="880" height="58" rx="8" fill="#eef2ff" stroke="#818cf8"/>
+  <rect x="40" y="122" width="70" height="22" rx="8" fill="#2563eb"/>
+  <text x="52" y="137" class="tiny">tx id (2)</text>
+  <rect x="110" y="122" width="70" height="22" fill="#2563eb"/>
+  <text x="116" y="137" class="tiny">proto = 0 (2)</text>
+  <rect x="180" y="122" width="70" height="22" fill="#2563eb"/>
+  <text x="188" y="137" class="tiny">length (2)</text>
+  <rect x="250" y="122" width="50" height="22" rx="8" fill="#2563eb"/>
+  <text x="258" y="137" class="tiny">unit (1)</text>
+  <rect x="300" y="122" width="80" height="22" fill="#059669"/>
+  <text x="312" y="137" class="tiny">function (1)</text>
+  <rect x="380" y="122" width="540" height="22" rx="8" fill="#059669"/>
+  <text x="450" y="137" class="tiny">PDU data (0 to 252 bytes)</text>
+  <text x="40" y="168" class="small">MBAP header is 7 bytes. The length field counts unit id + function code + PDU data, so the minimum valid value is 2 and the maximum is 254.</text>
+
+  <!-- Fragments -->
+  <text x="40" y="212" class="label">Possible TCP receive boundaries</text>
+  <rect x="40" y="222" width="180" height="42" rx="8" fill="#f59e0b" stroke="#d97706"/>
+  <text x="58" y="247" class="note">Fragment 1: 3 header bytes</text>
+  <rect x="232" y="222" width="300" height="42" rx="8" fill="#fbbf24" stroke="#d97706"/>
+  <text x="262" y="247" class="note">Fragment 2: header end + function + payload</text>
+  <rect x="544" y="222" width="376" height="42" rx="8" fill="#fcd34d" stroke="#d97706"/>
+  <text x="590" y="247" class="note">Fragment 3: next frame or trailing bytes</text>
+
+  <line x1="480" y1="266" x2="480" y2="292" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Assembler -->
+  <rect x="40" y="298" width="880" height="214" rx="14" fill="#0f172a"/>
+  <text x="64" y="328" class="tiny" style="font-size:13px">BH_MODBUS_TCP_STREAM_T: bounded 520-byte buffer, head/tail indexes, fault latch, counters</text>
+
+  <rect x="64" y="344" width="250" height="62" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="78" y="366" class="tiny" style="font-size:12px">bh_modbus_tcp_stream_feed()</text>
+  <text x="78" y="384" class="small" style="fill:#cbd5e1">Append a fragment without consuming bytes.</text>
+  <text x="78" y="398" class="small" style="fill:#cbd5e1">Refuse with BUFFER_TOO_SMALL if full.</text>
+
+  <line x1="314" y1="375" x2="338" y2="375" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="344" y="344" width="270" height="62" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="358" y="366" class="tiny" style="font-size:12px">bh_modbus_tcp_stream_next()</text>
+  <text x="358" y="384" class="small" style="fill:#cbd5e1">Validate proto id and length early.</text>
+  <text x="358" y="398" class="small" style="fill:#cbd5e1">Wait for 6 + length buffered bytes.</text>
+
+  <line x1="614" y1="375" x2="638" y2="375" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="644" y="344" width="252" height="62" rx="8" fill="#064e3b" stroke="#10b981"/>
+  <text x="660" y="366" class="tiny" style="font-size:12px">bh_modbus_tcp_decode()</text>
+  <text x="660" y="384" class="small" style="fill:#d1fae5">Existing decoder validates and</text>
+  <text x="660" y="398" class="small" style="fill:#d1fae5">returns header + PDU.</text>
+
+  <rect x="64" y="420" width="400" height="74" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="78" y="440" class="tiny" style="font-size:12px">Accepted frame</text>
+  <text x="78" y="458" class="small" style="fill:#cbd5e1">BH_MODBUS_OK: one frame consumed and decoded.</text>
+  <text x="78" y="474" class="small" style="fill:#cbd5e1">Trailing partial bytes stay buffered for the next call.</text>
+
+  <rect x="480" y="420" width="416" height="74" rx="8" fill="#3b0a0a" stroke="#ef4444"/>
+  <text x="494" y="440" class="tiny" style="font-size:12px">Rejected frame or incomplete input</text>
+  <text x="494" y="458" class="small" style="fill:#fecaca">BAD_PROTO_ID or BAD_LENGTH: latch fault, discard buffer.</text>
+  <text x="494" y="474" class="small" style="fill:#fecaca">NEED_MORE: keep bytes. Only stream_reset() clears a fault.</text>
+
+  <line x1="480" y1="512" x2="480" y2="540" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Client and meter demonstration -->
+  <rect x="40" y="546" width="428" height="58" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="58" y="568" class="label">TCP client loop (bh_modbus_client_read_regs)</text>
+  <text x="58" y="586" class="small">recv fragment -&gt; feed -&gt; next until OK or deadline. Reset per exchange.</text>
+
+  <line x1="468" y1="575" x2="508" y2="575" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="514" y="546" width="406" height="58" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="532" y="568" class="label">Industrial meter demonstration (simulated, read-only)</text>
+  <text x="532" y="586" class="small">FC 04 reads 8 input registers over five 5-byte TCP fragments in host tests.</text>
+</svg>

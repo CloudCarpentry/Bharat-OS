@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 add_library(bharatos_stack_modbus STATIC
     modbus_crc.c
     modbus_frame.c
+    modbus_stream.c
     modbus_server.c
     modbus_client.c
 )

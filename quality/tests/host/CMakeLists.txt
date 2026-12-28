@@ -2298,6 +2298,7 @@ add_executable(test_modbus
     protocols/modbus/test_modbus.c
     ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_crc.c
     ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_frame.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_stream.c
     ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_server.c
     ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_client.c
 )
