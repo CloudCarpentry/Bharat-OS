@@ -25,6 +25,7 @@ static inline bool linux_call_has_old_time(const bh_syscall_ctx_t *ctx) {
     case LINUX_ARM32_SYS_PPOLL:
     case LINUX_ARM32_SYS_TIMERFD_SETTIME:
     case LINUX_ARM32_SYS_TIMERFD_GETTIME:
+    case LINUX_ARM32_SYS_RT_SIGTIMEDWAIT:
         return true;
     default:
         return false;

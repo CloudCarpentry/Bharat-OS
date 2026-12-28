@@ -128,8 +128,7 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
         (void)thread_destroy(thread);
         return bh_op_result_value(-LINUX_EPERM);
     }
-    thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
-        ctx->thread->personality_data[LINUX_THREAD_SIGNAL_MASK];
+    linux_signals_new_thread(thread);
     if ((flags & LINUX_CLONE_CHILD_CLEARTID) != 0U)
         thread->personality_data[LINUX_THREAD_CLEAR_TID] = child_tid;
 
@@ -150,6 +149,7 @@ static void tell_that_it_ends(const bh_syscall_ctx_t *ctx) {
     const uintptr_t address = (uintptr_t)ctx->thread->personality_data[LINUX_THREAD_CLEAR_TID];
     ctx->thread->personality_data[LINUX_THREAD_CLEAR_TID] = 0U;
     ctx->thread->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    linux_signals_pass_on(ctx->thread);
     if (address != 0U && write_number(address, 0))
         (void)thread_wake(ctx->process, THREAD_WAIT_WORD, address, UINT32_MAX, 1U);
 }
@@ -193,10 +193,13 @@ bh_operation_result_t linux_sys_sched_getaffinity(bh_syscall_ctx_t *ctx) {
 
 long linux_read_time(const bh_syscall_ctx_t *ctx, uintptr_t address, uint64_t *ns) {
     linux_timespec_t time = {0};
-    if (linux_times_from_user(ctx, &time, address, 1U) != BH_OK)
-        return -LINUX_EFAULT;
-    if (time.tv_sec < 0 || time.tv_nsec < 0 || time.tv_nsec >= NS_PER_SECOND)
-        return -LINUX_EINVAL;
+    const bool found = linux_times_from_user(ctx, &time, address, 1U) == BH_OK;
+    if (!found || time.tv_sec < 0 || time.tv_nsec < 0 || time.tv_nsec >= NS_PER_SECOND) {
+        /* Another thread may have changed it since a signal interrupted the call. The next call
+         * must not take over the end of this one. */
+        linux_not_interrupted(ctx);
+        return found ? -LINUX_EINVAL : -LINUX_EFAULT;
+    }
     /* What does not fit is longer than any program runs */
     const uint64_t seconds = (uint64_t)time.tv_sec;
     *ns = seconds >= UINT64_MAX / NS_PER_SECOND
@@ -204,23 +207,27 @@ long linux_read_time(const bh_syscall_ctx_t *ctx, uintptr_t address, uint64_t *n
     return 0;
 }
 
-void linux_sleep_until(uint64_t end) {
-    uint64_t now;
-    while ((now = bh_ktime_now()) < end) sched_sleep(sched_ticks_for_ns(end - now));
-}
-
-static long sleep_for(const bh_syscall_ctx_t *ctx, uintptr_t address, bool absolute) {
+/* rest: where the program wants to know how much is left after a signal, or 0 */
+static long sleep_for(bh_syscall_ctx_t *ctx, uintptr_t address, bool absolute, uintptr_t rest) {
     uint64_t time = 0U;
     const long failed = linux_read_time(ctx, address, &time);
     if (failed != 0) return failed;
-    const uint64_t now = bh_ktime_now();
-    linux_sleep_until(absolute ? time : (time > UINT64_MAX - now ? UINT64_MAX : now + time));
-    return 0;
+    uint64_t now = bh_ktime_now();
+    const uint64_t end = linux_call_end(
+        ctx, absolute ? time : (time > UINT64_MAX - now ? UINT64_MAX : now + time));
+    if (!linux_sleep_or_signal(end)) return 0;
+    now = bh_ktime_now();
+    if (!absolute && rest != 0U) {
+        const uint64_t left = end > now ? end - now : 0U;
+        const linux_timespec_t time_left = {.tv_sec = (int64_t)(left / NS_PER_SECOND),
+                                            .tv_nsec = (int64_t)(left % NS_PER_SECOND)};
+        if (linux_times_to_user(ctx, rest, &time_left, 1U) != BH_OK) return -LINUX_EFAULT;
+    }
+    return linux_interrupted_until(ctx, end);
 }
 
-/* No signal interrupts a sleep, so there is never a rest to report. */
 bh_operation_result_t linux_sys_nanosleep(bh_syscall_ctx_t *ctx) {
-    return bh_op_result_value(sleep_for(ctx, ctx->regs.arg[0], false));
+    return bh_op_result_value(sleep_for(ctx, ctx->regs.arg[0], false, ctx->regs.arg[1]));
 }
 
 bh_operation_result_t linux_sys_clock_nanosleep(bh_syscall_ctx_t *ctx) {
@@ -229,5 +236,5 @@ bh_operation_result_t linux_sys_clock_nanosleep(bh_syscall_ctx_t *ctx) {
     /* A length is the same on both clocks. The time of day is not known. */
     if (clock != CLOCK_MONOTONIC && (clock != CLOCK_REALTIME || absolute))
         return bh_op_result_value(-LINUX_EINVAL);
-    return bh_op_result_value(sleep_for(ctx, ctx->regs.arg[2], absolute));
+    return bh_op_result_value(sleep_for(ctx, ctx->regs.arg[2], absolute, ctx->regs.arg[3]));
 }

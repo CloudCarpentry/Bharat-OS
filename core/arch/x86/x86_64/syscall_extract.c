@@ -24,6 +24,8 @@ _Static_assert(sizeof(bh_syscall_return_context_t) == X86_SYSCALL_RET_CONTEXT_SI
                "x86 syscall return context size drift");
 _Static_assert(BH_SYSCALL_RETURN_USER == X86_SYSCALL_RETURN_USER_VALUE,
                "x86 syscall USER disposition encoding drift");
+_Static_assert(BH_SYSCALL_RETURN_ALL_REGISTERS == X86_SYSCALL_RETURN_ALL_REGISTERS,
+               "x86 syscall return flags encoding drift");
 
 static bool is_canonical(uintptr_t addr) {
     uintptr_t sign_bit = (addr >> 47) & 1;
@@ -107,4 +109,23 @@ kstatus_t arch_trap_extract_syscall(const trap_frame_t *frame, bh_syscall_regs_t
 void arch_trap_set_syscall_return(trap_frame_t *frame, uintptr_t value) {
     if (!frame) return;
     frame->gpr[0] = value; // rax
+}
+
+uintptr_t arch_trap_get_syscall_return(const trap_frame_t *frame) { return frame->gpr[0]; }
+
+void arch_trap_repeat_syscall(trap_frame_t *frame, uintptr_t value) {
+    frame->gpr[0] = value;
+    frame->pc -= 2U; /* SYSCALL and INT 0x80 have the same length */
+}
+
+/* CF, PF, AF, ZF, SF, DF, OF and AC are the program's own */
+#define X86_RFLAGS_PROGRAM 0x40CD5ULL
+#define X86_RFLAGS_IF (1ULL << 9)
+
+bool arch_trap_accept_registers(trap_frame_t *frame) {
+    /* IRETQ would fault in the kernel on an address that is not canonical */
+    if ((frame->pc >> 47) != 0U || (frame->sp >> 47) != 0U) return false;
+    frame->status = (frame->status & X86_RFLAGS_PROGRAM) | X86_RFLAGS_RESERVED_1 | X86_RFLAGS_IF;
+    frame->type = TRAP_TYPE_IRQ; /* SYSRET would lose RCX and R11 */
+    return true;
 }

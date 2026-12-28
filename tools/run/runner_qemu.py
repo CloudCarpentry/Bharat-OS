@@ -211,6 +211,8 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
             if target_config:
                 if "alias_of" in target_config:
                     more = target_config.get("also_required", [])
+                    # An alias that does more may also take longer
+                    TIMEOUT_SEC = max(TIMEOUT_SEC, target_config.get("timeout_seconds", 0))
                     target_config = targets.get(target_config["alias_of"])
                     if target_config:
                         target_config = {**target_config,

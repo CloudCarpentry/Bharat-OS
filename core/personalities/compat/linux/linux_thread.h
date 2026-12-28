@@ -23,6 +23,18 @@ enum {
     LINUX_THREAD_CLEAR_TID = 0, /* address of a word to clear, and to wake, when it ends */
     LINUX_THREAD_SIGNAL_MASK,
     LINUX_THREAD_LEAVES, /* 1 once the program may take it for ended */
+    /* All of these belong to linux_signal.c. The lock of the program's signals is for the mask
+     * and for the next two, because other threads read them. */
+    LINUX_THREAD_PENDING,     /* signals for this thread */
+    LINUX_THREAD_AWAITED,     /* signals that it waits for in rt_sigtimedwait() */
+    LINUX_THREAD_STACK,       /* for handlers */
+    LINUX_THREAD_STACK_SIZE,  /* 0 if there is none */
+    LINUX_THREAD_KEPT_MASK,   /* the mask that comes back after the call */
+    LINUX_THREAD_KEEPS_MASK,  /* 1 while there is one */
+    LINUX_THREAD_REPEAT,      /* a linux_repeat_t */
+    LINUX_THREAD_REPEAT_REGISTER,
+    LINUX_THREAD_REPEAT_END,
+    LINUX_THREAD_WORDS
 };
 
 long linux_thread_number(const bh_thread_t *thread);
@@ -39,8 +51,5 @@ bh_operation_result_t linux_sys_clock_nanosleep(bh_syscall_ctx_t *ctx);
 
 /* The length of a time that a program gives, or -LINUX_EFAULT or -LINUX_EINVAL */
 long linux_read_time(const bh_syscall_ctx_t *ctx, uintptr_t address, uint64_t *ns);
-
-/* Returns at this time of bh_ktime_now(), or later */
-void linux_sleep_until(uint64_t end);
 
 #endif

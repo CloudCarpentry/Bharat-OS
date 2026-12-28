@@ -352,7 +352,7 @@ void init_check_executables(void) {
 #define LINUX_PROGRAMS_AT_ONCE 1U
 #define LINUX_END_TICKS (12U * END_TICKS)
 #else
-#define LINUX_END_TICKS END_TICKS
+#define LINUX_END_TICKS (4U * END_TICKS) /* the program has many checks */
 #define LINUX_ROUNDS 4U
 #define LINUX_HELLO_SUCCESS 42 /* SUCCESS in linux_hello/main.c */
 #define LINUX_PROGRAMS_AT_ONCE 2U /* on one CPU, so that it switches between them */

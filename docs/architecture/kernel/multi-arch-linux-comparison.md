@@ -100,37 +100,35 @@ x86_64, one boot of each system on the same machine, 2026-12-28, Linux 6.17. The
 
 | Operation | Native (µs) | Linux layer (µs) | Linux (µs) | Page faults | Waits | Preempted | Moved to a CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `syscall.getpid` | 1.56 | 1.61 | 0.55 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
-| `syscall.clock_gettime` | 2.36 | 2.57 | 0.13 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
-| `yield` | - | 3.05 | 1.89 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
-| `mmap_touch_munmap` | - | 144.81 | 85.72 | 1.0 / 1.0 | 0.0 / 0.0 | 0.1 / 0.0 | 0.0 / 0.0 |
-| `thread_start_and_join` | 171.62 | 130.96 | 803.07 | 0.0 / 0.0 | 1.0 / 1.0 | 0.1 / 0.1 | 0.0 / 0.0 |
-| `pipe_round_trip` | - | 30.81 | 157.37 | 0.0 / 0.0 | 2.0 / 2.0 | 0.0 / 0.0 | 0.0 / 0.0 |
-| `mmap_beside_3_reading_threads` | - | 144.09 | 85.27 | 1.0 / 1.0 | 0.0 / 0.0 | 0.1 / 0.0 | 0.0 / 0.0 |
-| `mmap_beside_3_polling_threads` | - | 147.68 | 86.64 | 1.0 / 1.0 | 0.0 / 0.0 | 0.1 / 0.0 | 0.0 / 0.0 |
-| `futex_round_trip` | 31.48 | 27.11 | 139.23 | 0.0 / 0.0 | 2.0 / 1.9 | 0.0 / 0.0 | 0.0 / 0.0 |
-| `compute_and_call.threads_4` | - | 15628.33 | 15571.29 | 0.1 / 0.1 | 1.8 / 2.5 | 18.4 / 6.5 | 6.3 / 0.7 |
-| `fork_exit_wait.own_0` | - | 6287.63 | 2522.92 | 0.0 / 16.0 | 1.0 / 2.0 | 3.0 / 0.0 | 2.0 / 0.0 |
-| `fork_exit_wait.own_1mib` | - | 9611.38 | 2709.17 | 0.0 / 18.0 | 1.0 / 2.0 | 3.0 / 0.0 | 2.0 / 0.0 |
-| `fork_exit_wait.own_1mib_written` | - | 9526.53 | 13476.66 | 0.0 / 274.0 | 1.0 / 2.0 | 3.1 / 0.5 | 2.1 / 0.0 |
-| `fork_exit_wait.own_16mib` | - | 83951.30 | 6255.86 | 0.0 / 18.0 | 1.0 / 2.0 | 3.2 / 0.2 | 2.2 / 0.0 |
-| `fork_exit_wait.own_16mib_written` | - | 84630.41 | 158965.00 | 0.0 / 4114.0 | 1.0 / 2.0 | 3.1 / 1.0 | 2.0 / 0.0 |
-| `fork_exec_exit_wait` | 3353.77 | 33276.96 | 17923.26 | 2.0 / 48.8 | 1.0 / 2.0 | 10.1 / 0.4 | 4.1 / 0.0 |
-| `pipe_round_trip.programs` | 124.73 | 92.20 | 140.25 | 0.0 / 0.0 | 1.0 / 1.0 | 0.0 / 0.0 | 0.0 / 0.0 |
-| `x86_64` | PASS | PASS | PASS |
-| `arm64` | PASS | PASS | PASS |
-| `arm32` | PASS | PASS | PASS |
-| `riscv64` | PASS | PASS | PASS |
-| `riscv32` | PASS | PASS | PASS |
+| `syscall.getpid` | 1.54 | 1.74 | 0.55 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+| `syscall.clock_gettime` | 2.45 | 2.80 | 0.12 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+| `yield` | - | 3.30 | 2.08 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+| `mmap_touch_munmap` | - | 148.93 | 82.10 | 1.0 / 1.0 | 0.0 / 0.0 | 0.1 / 0.0 | 0.0 / 0.0 |
+| `thread_start_and_join` | 190.51 | 129.81 | 830.00 | 0.0 / 0.0 | 1.0 / 1.0 | 0.1 / 0.1 | 0.0 / 0.0 |
+| `pipe_round_trip` | - | 36.57 | 158.26 | 0.0 / 0.0 | 2.0 / 2.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+| `mmap_beside_3_reading_threads` | - | 148.23 | 81.04 | 1.0 / 1.0 | 0.0 / 0.0 | 0.1 / 0.0 | 0.0 / 0.0 |
+| `mmap_beside_3_polling_threads` | - | 147.35 | 79.92 | 1.0 / 1.0 | 0.0 / 0.0 | 0.1 / 0.0 | 0.0 / 0.0 |
+| `futex_round_trip` | 33.70 | 30.32 | 142.01 | 0.0 / 0.0 | 2.0 / 1.9 | 0.0 / 0.0 | 0.0 / 0.0 |
+| `compute_and_call.threads_4` | - | 15134.37 | 15660.40 | 0.1 / 0.1 | 2.0 / 2.4 | 17.0 / 7.0 | 6.1 / 0.5 |
+| `signal_to_itself` | - | 37.58 | 64.08 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+| `fork_exit_wait.own_0` | - | 6349.04 | 2522.17 | 0.0 / 18.0 | 1.0 / 2.0 | 3.1 / 0.0 | 2.0 / 0.0 |
+| `fork_exit_wait.own_1mib` | - | 9314.17 | 2710.80 | 0.0 / 18.0 | 1.0 / 2.0 | 3.1 / 0.0 | 2.1 / 0.0 |
+| `fork_exit_wait.own_1mib_written` | - | 9701.16 | 13401.46 | 0.0 / 274.0 | 1.0 / 2.0 | 3.1 / 0.3 | 2.1 / 0.0 |
+| `fork_exit_wait.own_16mib` | - | 82630.01 | 5642.94 | 0.0 / 18.0 | 1.0 / 2.0 | 3.0 / 0.2 | 2.0 / 0.0 |
+| `fork_exit_wait.own_16mib_written` | - | 82939.12 | 158773.40 | 0.0 / 4114.0 | 1.0 / 2.0 | 3.2 / 1.0 | 2.1 / 0.0 |
+| `fork_exec_exit_wait` | 3288.12 | 34360.48 | 17231.88 | 2.0 / 49.8 | 1.0 / 2.0 | 10.1 / 0.4 | 4.0 / 0.1 |
+| `pipe_round_trip.programs` | 118.91 | 94.52 | 146.85 | 0.0 / 0.0 | 1.0 / 1.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+| `signal_round_trip.programs` | - | 136.58 | 173.81 | 0.0 / 0.0 | 1.0 / 1.0 | 0.0 / 0.0 | 0.0 / 0.0 |
 
 A native program starts another, much smaller program where a Linux program forks and calls `execve()`, and sends a message to a service where it uses two pipes. The benchmark and its copies had at most 35 MiB together on the Linux layer. The largest single program on Linux had 17 MiB. TLB flushes that reach other CPUs are counted on Bharat-OS only. On x86_64 none of these operations needed one, because no other CPU used the address space at that moment. On ARM64 each `munmap` makes one, because the CPU itself sends it to all others.
 
 What the counts say:
 
 - **fork copies everything at once on Bharat-OS and nothing on Linux.** The child on Bharat-OS has no page faults at all. On Linux it has one for each page that it writes, 4,114 for 16 MiB. So copying at once is faster if the child writes everything, and copy-on-write if it does not.
-- **A new program takes about twice as long as on Linux.** Of the 33 ms, fork, the end and the wait take 6 and `execve()` in the kernel 4.5, half of which frees the old memory while the new program runs already. The rest is the start of the new program itself. The likely reason is that each start gets new copies of the code pages, which the emulator has to translate again, while on Linux all programs of a file share them. That has not been proven. Sharing them belongs to copy-on-write.
+- **A new program takes about twice as long as on Linux.** Of the 34 ms, fork, the end and the wait take 6 and `execve()` in the kernel 4.5, half of which frees the old memory while the new program runs already. The rest is the start of the new program itself. The likely reason is that each start gets new copies of the code pages, which the emulator has to translate again, while on Linux all programs of a file share them. That has not been proven. Sharing them belongs to copy-on-write.
 - **A copied program moves twice.** It starts on another CPU and goes home to end. Linux leaves such a short program where it is.
 - **Four computing threads move 6 times on Bharat-OS and less than once on Linux.** `sched_share_load()` moves threads that would have had their turn soon. The time is the same.
+- **Signals are faster than on Linux here.** Both numbers are from the emulator, where entering the kernel costs Linux more than on a real CPU.
 - **Small system calls take about three times as long as on Linux.** Reading the clock takes 20 times as long, because Linux answers without entering the kernel.
 
 The counts come from the file `/proc/bharat/usage`, which tells a Linux program only about itself and the children that it waited for. It exists for measurements and may change.

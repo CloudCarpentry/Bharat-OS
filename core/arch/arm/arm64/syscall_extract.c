@@ -42,3 +42,18 @@ void arch_trap_set_syscall_return(trap_frame_t *frame, uintptr_t value) {
     if (!frame) return;
     frame->gpr[0] = value; // x0
 }
+
+uintptr_t arch_trap_get_syscall_return(const trap_frame_t *frame) { return frame->gpr[0]; }
+
+void arch_trap_repeat_syscall(trap_frame_t *frame, uintptr_t value) {
+    frame->gpr[0] = value;
+    frame->pc -= 4U;
+}
+
+/* NZCV, DIT and SSBS. The rest is EL0 with interrupts on. */
+#define ARM64_PSTATE_PROGRAM 0xF1001000ULL
+
+bool arch_trap_accept_registers(trap_frame_t *frame) {
+    frame->status &= ARM64_PSTATE_PROGRAM;
+    return true;
+}

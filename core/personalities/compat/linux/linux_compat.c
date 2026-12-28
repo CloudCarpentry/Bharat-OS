@@ -1,6 +1,7 @@
 void linux_vfs_init(void);
 #include "linux_compat.h"
 #include "linux_errno.h"
+#include "linux_signal.h"
 #include "linux_pipe.h"
 #include "linux_eventfd.h"
 #include "linux_timerfd.h"
@@ -111,11 +112,6 @@ long linux_syscall_handler(long sysno, long arg1, long arg2, long arg3, long arg
 static long linux_handle_syscall(bh_thread_t *thread, trap_frame_t *frame, const trap_info_t *info) {
     (void)thread;
     return bh_syscall_gate(frame, info);
-}
-
-static int linux_handle_user_fault(bh_thread_t *thread, trap_frame_t *frame, const trap_info_t *info) {
-    (void)thread; (void)frame; (void)info;
-    return -1;
 }
 
 static int linux_map_fault_to_signal(const trap_info_t *info) {

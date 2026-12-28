@@ -33,7 +33,7 @@ The Linux Compatibility Personality provides a POSIX-like user space to accelera
 *   **Virtual Procfs & Device Nodes:** In-memory `/proc` synthetic filesystem (`/proc/self/status`, `/proc/self/cmdline`, `/proc/self/maps`, `/proc/cpuinfo`, `/proc/meminfo`, `/proc/version`, `/proc/mounts`) and pseudoterminal stubs (`/dev/ptmx`, `/dev/pts/*`, `/dev/null`, `/dev/zero`, `/dev/urandom`).
 *   **Process & Threading:** `getpid`, `gettid`, `clone` (with TLS, TID pointers), `fork`, `vfork`, `execve`, `futex` (wait/wake buckets), `arch_prctl`, `prlimit64`, `wait4`.
 *   **Memory:** `mmap`, `munmap`, `mprotect`, `brk` (translated to Bharat-OS VM abstractions).
-*   **Signals:** Synchronous signal framework (`rt_sigaction`, `rt_sigprocmask`, `rt_sigreturn`).
+*   **Signals:** `rt_sigaction`, `rt_sigprocmask`, `rt_sigreturn`, `rt_sigpending`, `rt_sigsuspend`, `rt_sigtimedwait`, `rt_sigqueueinfo`, `sigaltstack`, `pause`, `kill`, `tkill`, `tgkill`. No program can be stopped yet. See [Signals](linux/running-linux-programs.md#signals).
 
 ## 4. What is Explicitly NOT Supported
 

@@ -21,11 +21,16 @@ long linux_fork(bh_syscall_ctx_t *ctx, uintptr_t flags, uintptr_t stack, uintptr
 bh_operation_result_t linux_sys_wait4(bh_syscall_ctx_t *ctx);
 bh_operation_result_t linux_sys_getppid(bh_syscall_ctx_t *ctx);
 
+/* All programs that descend from the same first one, the given one too. Start with *cursor = 0. */
+bh_process_t *linux_family_next(const bh_process_t *member, uint32_t *cursor);
+/* The one with this number, or NULL */
+bh_process_t *linux_family_find(const bh_process_t *member, long number);
+
 /* What the program and the children that it waited for cost */
 void linux_family_usage(const bh_process_t *process, sched_usage_t *out);
 
-/* The program has no thread any more, so nobody waits for its children */
-void linux_family_leave_children(const bh_process_t *process);
+/* The program has no thread any more. Tells its parent, and leaves its children alone. */
+void linux_family_threads_ended(bh_process_t *process);
 /* The program is being destroyed. If it is the first one, all others end. */
 void linux_family_end(const bh_process_t *process);
 

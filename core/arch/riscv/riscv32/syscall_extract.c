@@ -41,3 +41,16 @@ void arch_trap_set_syscall_return(trap_frame_t *frame, uintptr_t value) {
     if (!frame) return;
     frame->gpr[9] = value;
 }
+
+uintptr_t arch_trap_get_syscall_return(const trap_frame_t *frame) { return frame->gpr[9]; }
+
+void arch_trap_repeat_syscall(trap_frame_t *frame, uintptr_t value) {
+    frame->gpr[9] = value;
+    frame->pc -= 4U;
+}
+
+bool arch_trap_accept_registers(trap_frame_t *frame) {
+    frame->pc &= ~(uintptr_t)1U;
+    frame->gpr[1] = frame->sp;
+    return true;
+}

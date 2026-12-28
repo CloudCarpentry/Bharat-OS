@@ -122,7 +122,12 @@ long linux_epoll_wait(linux_epoll_t *ep, linux_process_state_t *st, struct linux
             wait_set_cancel(&set);
             return ready;
         }
-        (void)wait_set_finish(&set, until);
+        const bool interrupted =
+            wait_set_finish(&set, until) == K_ERR_INTERRUPTED && linux_signal_waits();
         if (ep->ref_count <= 0 || ep->age != age) return -LINUX_EBADF;
+        if (interrupted) {
+            ready = epoll_look(ep, st, events, maxevents, NULL, NULL);
+            return ready > 0 ? ready : -LINUX_EINTR;
+        }
     }
 }

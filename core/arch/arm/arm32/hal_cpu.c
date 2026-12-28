@@ -43,8 +43,23 @@ bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
     return false;
 }
 
-bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
-    return is_sync_cause(trap_frame, ARM32_UNDEFINED);
+/* The two formats of the fault status registers have other codes for the same thing */
+static bool is_fault_status(uint32_t status, uint32_t short_code, uint32_t long_code) {
+    const bool is_long = (status & (1U << 9)) != 0U;
+    return is_long ? (status & 0x3FU) == long_code : (status & 0x40FU) == short_code;
+}
+
+trap_class_t hal_cpu_program_error(const void *trap_frame) {
+    uint32_t status;
+    if (is_sync_cause(trap_frame, ARM32_UNDEFINED)) return TRAP_CLASS_ILLEGAL_INSTR;
+    if (is_sync_cause(trap_frame, ARM32_DATA_ABORT)) {
+        __asm__ volatile("mrc p15, 0, %0, c5, c0, 0" : "=r"(status)); /* DFSR */
+        if (is_fault_status(status, 0x1U, 0x21U)) return TRAP_CLASS_ALIGNMENT;
+    } else if (is_sync_cause(trap_frame, ARM32_PREFETCH_ABORT)) {
+        __asm__ volatile("mrc p15, 0, %0, c5, c0, 1" : "=r"(status)); /* IFSR */
+        if (is_fault_status(status, 0x2U, 0x22U)) return TRAP_CLASS_BREAKPOINT;
+    }
+    return TRAP_CLASS_GENERAL_FAULT;
 }
 
 uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {

@@ -213,15 +213,21 @@ kstatus_t demand_region_protect(address_space_t *aspace, vm_region_t *region, ui
     if ((prot & WX) == WX) return K_ERR_VM_PROT;
     kstatus_t status = access_check(region, 0U);
     if (status != K_OK) return status;
+    const bool becomes_code = (prot & VM_PROT_EXEC) != 0U && (region->prot & VM_PROT_EXEC) == 0U;
     region->prot = prot;
     if (list_empty(&region->pages)) return K_OK;
     for (list_head_t *node = region->pages.next; node != &region->pages; node = node->next) {
         const uintptr_t address = (uintptr_t)page_of(node)->object_id;
         if ((address & PAGE_UNMAPPED) != 0U) continue;
+        if (becomes_code) {
+            const void *code = physmap_phys_to_virt(page_to_phys(page_of(node)));
+            if (code) hal_cpu_write_back_code(code, PAGE_SIZE);
+        }
         status = (kstatus_t)prot_domain_protect_region(aspace->prot_domain, address, PAGE_SIZE,
                                                        prot);
         if (status != K_OK) return status;
     }
+    if (becomes_code) hal_cpu_publish_code();
     /* A right that was taken away must not live on in a TLB */
     return region_flush(aspace, region) ? K_OK : K_ERR_TIMEOUT;
 }

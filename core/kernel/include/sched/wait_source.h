@@ -53,8 +53,9 @@ struct bh_thread;
 void wait_set_begin(wait_set_t *set, wait_entry_t *entries, uint32_t room);
 /* K_ERR_NO_RESOURCES if there is no room for it. The set can still be used then. */
 kstatus_t wait_set_add(wait_set_t *set, wait_source_t *source);
-/* Sleeps until one of the sources is notified, or until that time on the monotonic clock. K_OK
- * or K_ERR_TIMEOUT. Ends the set in both cases. */
+/* Sleeps until one of the sources is notified, or until that time on the monotonic clock. K_OK,
+ * K_ERR_TIMEOUT, or K_ERR_INTERRUPTED after thread_notify(). Ends the set in all cases. A set
+ * without sources is a way to sleep that thread_notify() can end. */
 kstatus_t wait_set_finish(wait_set_t *set, uint64_t until_ns);
 void wait_set_cancel(wait_set_t *set);
 /* Wakes all threads that wait for this source now, and returns how many entries they had */

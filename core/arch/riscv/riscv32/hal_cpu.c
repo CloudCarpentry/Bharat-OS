@@ -83,10 +83,14 @@ bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
     return false;
 }
 
-bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
-    if (!trap_frame) return false;
-    const trap_frame_t *tf = (const trap_frame_t *)trap_frame;
-    return (tf->cause == 2);
+trap_class_t hal_cpu_program_error(const void *trap_frame) {
+    if (!trap_frame) return TRAP_CLASS_GENERAL_FAULT;
+    switch (((const trap_frame_t *)trap_frame)->cause) {
+    case 0: case 4: case 6: return TRAP_CLASS_ALIGNMENT; // Instruction/Load/Store address
+    case 2: return TRAP_CLASS_ILLEGAL_INSTR;
+    case 3: return TRAP_CLASS_BREAKPOINT;
+    default: return TRAP_CLASS_GENERAL_FAULT;
+    }
 }
 
 uint64_t hal_irq_timer_vector(void) {

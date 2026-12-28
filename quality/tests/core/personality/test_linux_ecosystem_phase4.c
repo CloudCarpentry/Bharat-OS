@@ -150,7 +150,9 @@ int main(void) {
     assert(ret == 0);
     printf("  read after write-end close -> 0 (EOF ok)\n");
 
-    // Close read end -> create another pipe to test EPIPE
+    // Close read end -> create another pipe to test EPIPE, which a program sees if it ignores SIGPIPE
+    const uintptr_t ignore[4] = {LINUX_SIG_IGN};
+    assert(linux_syscall_handler(LINUX_X86_64_SYS_RT_SIGACTION, LINUX_SIGPIPE, (long)ignore, 0, 8, 0, 0) == 0);
     int pipefd2[2];
     assert(linux_syscall_handler(LINUX_X86_64_SYS_PIPE2, (long)pipefd2, 0, 0, 0, 0, 0) == 0);
     assert(linux_syscall_handler(LINUX_X86_64_SYS_CLOSE, pipefd2[0], 0, 0, 0, 0, 0) == 0);

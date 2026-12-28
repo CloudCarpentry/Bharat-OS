@@ -39,3 +39,22 @@ void arch_trap_set_syscall_return(trap_frame_t *frame, uintptr_t value) {
     if (!frame) return;
     frame->gpr[0] = value;
 }
+
+uintptr_t arch_trap_get_syscall_return(const trap_frame_t *frame) { return frame->gpr[0]; }
+
+#define ARM32_CPSR_THUMB (1U << 5)
+#define ARM32_CPSR_USER 0x10U
+/* NZCVQ, IT, GE and T. The rest is user mode with interrupts on. */
+#define ARM32_CPSR_PROGRAM 0xFE0FFC20U
+
+void arch_trap_repeat_syscall(trap_frame_t *frame, uintptr_t value) {
+    frame->gpr[0] = value;
+    frame->pc -= (frame->status & ARM32_CPSR_THUMB) != 0U ? 2U : 4U;
+}
+
+bool arch_trap_accept_registers(trap_frame_t *frame) {
+    frame->status = (frame->status & ARM32_CPSR_PROGRAM) | ARM32_CPSR_USER;
+    frame->pc &= (frame->status & ARM32_CPSR_THUMB) != 0U ? ~(uintptr_t)1U : ~(uintptr_t)3U;
+    frame->gpr[13] = frame->sp; /* trap_entry.S loads this one */
+    return true;
+}

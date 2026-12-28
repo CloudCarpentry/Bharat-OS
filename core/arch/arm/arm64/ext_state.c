@@ -1,5 +1,6 @@
 #include <arch/arch_ext_state.h>
 #include "sched/sched.h"
+#include "trap/user_registers.h"
 #include "bharat/cpu_local.h"
 #include "hal/hal.h"
 #include <slab.h>
@@ -100,6 +101,31 @@ void arch_ext_state_restore(struct bh_thread *t) {
 bool arch_ext_state_copy_current(struct bh_thread *to) {
     arch_ext_state_context_switch_out(to->cpu_context);
     return true;
+}
+
+#define USER_VECTORS 16U /* where they begin */
+#define USER_BYTES (USER_VECTORS + 32U * 16U)
+_Static_assert(USER_BYTES <= ARCH_EXT_USER_BYTES, "the buffers have room");
+
+size_t arch_ext_state_read_user(void *buffer) {
+    arch_ext_state_t state;
+    uint32_t *words = buffer;
+    arm64_fp_state_save(&state);
+    words[0] = state.fpsr;
+    words[1] = state.fpcr;
+    words[2] = words[3] = 0U;
+    __builtin_memcpy((uint8_t *)buffer + USER_VECTORS, state.qregs, sizeof(state.qregs));
+    return USER_BYTES;
+}
+
+void arch_ext_state_write_user(void *buffer, size_t size) {
+    arch_ext_state_t state = {0};
+    const uint32_t *words = buffer;
+    if (size != USER_BYTES) return;
+    state.fpsr = words[0];
+    state.fpcr = words[1]; /* the CPU ignores bits that it does not have */
+    __builtin_memcpy(state.qregs, (const uint8_t *)buffer + USER_VECTORS, sizeof(state.qregs));
+    arm64_fp_state_restore(&state);
 }
 
 void arch_kernel_fpu_begin(void) {

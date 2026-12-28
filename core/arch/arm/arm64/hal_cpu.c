@@ -68,12 +68,22 @@ bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
     return (ec == 0x07); // FP/SIMD trap
 }
 
-bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
-    if (!trap_frame) return false;
+trap_class_t hal_cpu_program_error(const void *trap_frame) {
     const trap_frame_t *tf = (const trap_frame_t *)trap_frame;
-    if (tf->type != TRAP_TYPE_SYNC) return false;
-    uint64_t ec = tf->cause >> 26;
-    return (ec == 0x00); // Unknown reason
+    if (!tf || tf->type != TRAP_TYPE_SYNC) return TRAP_CLASS_GENERAL_FAULT;
+    switch (tf->cause >> 26) {
+    case 0x00: /* unknown reason */
+    case 0x0E: /* illegal execution state */
+    case 0x18: return TRAP_CLASS_ILLEGAL_INSTR; /* a system register */
+    case 0x22: /* PC */
+    case 0x26: return TRAP_CLASS_ALIGNMENT; /* SP */
+    case 0x24: /* data abort */
+        return (tf->cause & 0x3FU) == 0x21U ? TRAP_CLASS_ALIGNMENT : TRAP_CLASS_GENERAL_FAULT;
+    case 0x2C: return TRAP_CLASS_ARITHMETIC; /* floating point */
+    case 0x30: case 0x32: case 0x34: /* debug, from a program */
+    case 0x3C: return TRAP_CLASS_BREAKPOINT; /* BRK */
+    default: return TRAP_CLASS_GENERAL_FAULT;
+    }
 }
 
 uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {

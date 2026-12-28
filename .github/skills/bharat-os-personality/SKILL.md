@@ -21,6 +21,7 @@ Bharat-OS supports ecosystem personalities (Linux, Android, POSIX) to allow runn
      - Linux `epoll` / `eventfd` / `timerfd` -> Native async notification channels and HAL timers.
      - Linux `fork` -> `process_copy_current()`; who is the parent of whom is only in `linux_family.c`. Never copy a capability table: give the child each thing it may use, after a check (ADR-051).
      - Linux `execve` -> an executable image that the launcher offered, and `process_replace_prepare()` / `process_replace_finish()`. A path is a name in `linux_exec.c` and no authority. Whatever can fail comes before the other threads end (ADR-052).
+     - Linux signals -> `thread_notify()` and the hook `before_user_return`. The kernel knows no signals. Send one with `linux_signal_send()`, and only to programs of the same family. Never trust what a handler returns to: pass it through `arch_trap_accept_registers()` and `arch_ext_state_write_user()` (ADR-053).
      - Android `Binder` -> Native microkernel IPC / uRPC capability-delegated endpoints.
      - Linux `procfs` / `sysfs` -> Virtual filesystem service routing.
 3. **Security Invariants**:
@@ -32,9 +33,10 @@ Bharat-OS supports ecosystem personalities (Linux, Android, POSIX) to allow runn
    - A host test of a translated call does not show that a program can run. For Linux the proof is a program built by the normal Linux compiler that runs at boot (`core/services/core/linux_hello`, target `x86_64_desktop_headless_linux`). See `docs/architecture/personalities/linux/running-linux-programs.md`.
 5. **Rules for Translated Calls**:
    - A call that does nothing must fail with the error that Linux programs expect. Never report success for it, and never return random numbers that can be guessed.
-   - The kernel reaches a personality only through `personality_ops_t` (`prepare_start`, `normalize_syscall_return`, `process_ended`). What is kept for a program is used on its home CPU and freed in `process_ended`.
+   - The kernel reaches a personality only through `personality_ops_t` (`prepare_start`, `normalize_syscall_return`, `before_user_return`, `process_ended`). What is kept for a program is used on its home CPU and freed in `process_ended`.
    - Errors of the system call gate itself also go through `normalize_syscall_return`, so an unknown Linux call is `ENOSYS`.
    - A Linux thread is a native thread. Start and end it with the functions in `process/user_thread.h`, wait with `user_word_wait()` for a word and with a `wait_source_t` for an object, and keep what belongs to one thread in its `personality_data`. Never keep a pointer to the stack of a waiting thread.
+   - A call that waits gets `K_ERR_INTERRUPTED` when a signal comes. Return `linux_interrupted()` then, or what was done so far. Never drop work that is half done.
    - Check a change to threads with an ordinary `pthread` program that also runs on Linux (`linux_hello/threads.c`), because C libraries use calls and options that a test of single calls does not think of.
 
 ## Verification Checklist

@@ -10,6 +10,7 @@
 #include "exec.h"
 #include "files.h"
 #include "programs.h"
+#include "signals.h"
 #include "threads.h"
 
 #define SMALL_COUNT 1000
@@ -175,7 +176,7 @@ static int waits_last(void) {
 }
 
 static void print_result(const char *name, int arguments) {
-    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, " REGISTERS " %s, threads, pipes, fork, exec\n", name, arguments,
+    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, " REGISTERS " %s, threads, pipes, fork, exec, signals\n", name, arguments,
            0.125, has_registers() ? "kept" : "not available");
 }
 
@@ -204,6 +205,7 @@ int main(int argc, char **argv) {
     if (!failed) failed = files_failed_step();
     if (!failed) failed = programs_failed_step();
     if (!failed) failed = exec_failed_step();
+    if (!failed) failed = signals_failed_step();
     if (!failed && !programs_leave_child()) failed = "a child that is left";
     if (!failed && !files_wait_forever()) failed = "threads that wait for ever";
     if (failed) {
