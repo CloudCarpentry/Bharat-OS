@@ -58,7 +58,7 @@ In Bharat-OS's microkernel architecture, policy is strictly relegated to userlan
      ```
 4. **Event Loop & Asynchronous Handling**:
    - Service request loops must be event-driven using IPC message queues, epoll-equivalent dispatchers, or bounded poll mechanisms.
-   - An idle service must sleep without a time limit. Do not ask periodically whether something has happened: it keeps CPUs awake. To learn that a started program has ended, use `BH_PROCESS_OP_NOTIFY_EXIT`; the receive then returns `BHARAT_IPC_STATUS_NOTIFIED`. Check with `tools/bench/run_linux_compare.py --idle-of`, see `docs/architecture/kernel/scheduler/idle-cpus.md`.
+   - An idle service must sleep without a time limit. Do not ask periodically whether something has happened: it keeps CPUs awake. To learn that a started program has ended, use `BH_PROCESS_OP_NOTIFY_EXIT`; the receive then returns `BHARAT_IPC_STATUS_NOTIFIED`. A driver learns the same way of an interrupt of its device, with `BH_DEVICE_OP_NOTIFY_INTERRUPT` (ADR-049); it asks again first and reads the device then. Check with `tools/bench/run_linux_compare.py --idle-of`, see `docs/architecture/kernel/scheduler/idle-cpus.md`.
    - Never use busy spin loops in a service. If no requests are pending, yield or block on the IPC endpoint.
 5. **Supervisor Integration & Health**:
    - Respond to periodic supervisor heartbeat pings.

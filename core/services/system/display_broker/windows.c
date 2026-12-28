@@ -341,6 +341,12 @@ static void send_finger(uint32_t finger) {
                   scale(f->y - w->y, w->height));
 }
 
+bool bh_windows_has_events(uint32_t slot) {
+    const window_t *w = &g.windows[slot];
+    return w->count != 0U || (w->close_asked && !w->close_told) || w->theme_new || w->list_new ||
+           w->menu_asked;
+}
+
 uint32_t bh_windows_take(uint32_t slot, event_t *out, uint32_t max) {
     window_t *w = &g.windows[slot];
     uint32_t taken = 0;

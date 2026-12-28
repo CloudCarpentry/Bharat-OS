@@ -1,5 +1,6 @@
 #include "hal/fdt_parser.h"
 #include "hal/hal.h"
+#include "hal/hal_irq.h"
 #include "hal/hal_boot.h"
 #include "boot/boot_info.h"
 #include "bharat/display/boot_video.h"
@@ -346,13 +347,57 @@ typedef struct {
     uint32_t reg_len;
     const void *ranges_data;
     uint32_t ranges_len;
+    const void *irq_map;
+    uint32_t irq_map_len;
+    uint32_t phandle;
+    uint32_t irq_cells;
     uint32_t ac;
     uint32_t sc;
+    uint32_t own_ac; /* 0 if the node does not say it */
     /* simple-framebuffer specific properties */
     uint32_t fb_width;
     uint32_t fb_height;
     uint32_t fb_stride;
 } fdt_node_state_t;
+
+typedef struct {
+    uint32_t phandle;
+    uint32_t address_cells;
+    uint32_t irq_cells;
+} fdt_irq_ctrl_t;
+
+/* 0: not an interrupt that a PCI device can have here */
+static uint32_t fdt_irq_number(const uint32_t *cells, uint32_t count) {
+    if (count == 1U) return HAL_PLIC_IRQ_BASE + fdt32_to_cpu(cells[0]);
+    if (count == 3U && fdt32_to_cpu(cells[0]) == 0U) return 32U + fdt32_to_cpu(cells[1]); /* GIC */
+    return 0U;
+}
+
+/* Each entry of "interrupt-map" has the address of a device (3 cells) and its pin, and then the
+ * controller, an address there, and the interrupt. The lines are usually shared so that they
+ * depend on (slot + pin) % 4 only. Of a machine that does it differently none is known. */
+static void fdt_read_pin_irqs(const uint32_t *cells, uint32_t count, const fdt_irq_ctrl_t *ctrls,
+                              uint32_t ctrl_count, uint32_t out[4]) {
+    uint32_t at = 0;
+    while (at + 5U <= count) {
+        const uint32_t slot = (fdt32_to_cpu(cells[at]) >> 11) & 31U;
+        const uint32_t pin = fdt32_to_cpu(cells[at + 3U]);
+        const fdt_irq_ctrl_t *ctrl = NULL;
+        for (uint32_t i = 0; i < ctrl_count; i++) {
+            if (ctrls[i].phandle == fdt32_to_cpu(cells[at + 4U])) ctrl = &ctrls[i];
+        }
+        if (!ctrl || pin == 0U || pin > 4U || ctrl->address_cells > 2U || ctrl->irq_cells > 3U) break;
+        at += 5U + ctrl->address_cells;
+        if (at + ctrl->irq_cells > count) break;
+        const uint32_t irq = fdt_irq_number(&cells[at], ctrl->irq_cells);
+        at += ctrl->irq_cells;
+        uint32_t *line = &out[(slot + pin - 1U) % 4U];
+        if (irq == 0U || (*line != 0U && *line != irq)) break;
+        *line = irq;
+        if (at == count) return;
+    }
+    hal_memset(out, 0, 4U * sizeof(out[0]));
+}
 
 // New unified function to parse FDT and fill out discovery structs
 int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
@@ -367,6 +412,13 @@ int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
   uint32_t off_dt_struct = fdt32_to_cpu(fdt->off_dt_struct);
   const uint32_t *p = (const uint32_t *)((uintptr_t)fdt + off_dt_struct);
   const uint32_t *end = (const uint32_t *)((uintptr_t)p + fdt32_to_cpu(fdt->size_dt_struct));
+
+  fdt_irq_ctrl_t irq_ctrls[BHARAT_MAX_IRQ_CONTROLLERS];
+  uint32_t irq_ctrl_count = 0;
+  /* The controllers can come after the hosts that use them */
+  const uint32_t *pci_irq_maps[BHARAT_MAX_PCI_HOSTS];
+  uint32_t pci_irq_map_cells[BHARAT_MAX_PCI_HOSTS];
+  uint32_t first_pci_host = discovery->pci_host_count;
 
   int depth = 0;
   fdt_node_state_t stack[MAX_FDT_DEPTH];
@@ -416,6 +468,10 @@ int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
 
     } else if (tag == FDT_END_NODE) {
       fdt_node_state_t *s = &stack[depth];
+      if ((s->is_gic || s->is_plic) && irq_ctrl_count < BHARAT_MAX_IRQ_CONTROLLERS) {
+        irq_ctrls[irq_ctrl_count++] = (fdt_irq_ctrl_t){
+            .phandle = s->phandle, .address_cells = s->own_ac, .irq_cells = s->irq_cells};
+      }
       if (s->reg_data != NULL) {
         const uint32_t *cell = (const uint32_t *)s->reg_data;
         uint64_t base = 0;
@@ -526,6 +582,8 @@ int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
                   }
               }
           }
+          pci_irq_maps[discovery->pci_host_count] = (const uint32_t *)s->irq_map;
+          pci_irq_map_cells[discovery->pci_host_count] = s->irq_map_len / 4U;
           discovery->pci_host_count++;
         } else if (s->is_fb) {
           discovery->boot_video.phys_addr    = base;
@@ -579,6 +637,13 @@ int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
       } else if (str_eq(prop_name, "ranges")) {
         stack[depth].ranges_data = prop_data;
         stack[depth].ranges_len = len;
+      } else if (str_eq(prop_name, "interrupt-map")) {
+        stack[depth].irq_map = prop_data;
+        stack[depth].irq_map_len = len;
+      } else if (str_eq(prop_name, "phandle") && len == 4U) {
+        stack[depth].phandle = fdt32_to_cpu(*(const uint32_t *)prop_data);
+      } else if (str_eq(prop_name, "#interrupt-cells") && len == 4U) {
+        stack[depth].irq_cells = fdt32_to_cpu(*(const uint32_t *)prop_data);
       } else if (str_eq(prop_name, "method")) {
         if (str_eq((const char *)prop_data, "smc")) {
             discovery->psci_method = 1;
@@ -587,6 +652,7 @@ int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
         }
       } else if (str_eq(prop_name, "#address-cells")) {
         stack[depth].ac = fdt32_to_cpu(*(const uint32_t *)prop_data);
+        stack[depth].own_ac = stack[depth].ac;
       } else if (str_eq(prop_name, "#size-cells")) {
         stack[depth].sc = fdt32_to_cpu(*(const uint32_t *)prop_data);
       } else if (str_eq(prop_name, "width")) {
@@ -639,6 +705,13 @@ int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
       }
     } else if (tag == FDT_END) {
       break;
+    }
+  }
+  for (uint32_t i = first_pci_host; i < discovery->pci_host_count; i++) {
+    hal_memset(discovery->pci_hosts[i].pin_irq, 0, sizeof(discovery->pci_hosts[i].pin_irq));
+    if (pci_irq_maps[i]) {
+      fdt_read_pin_irqs(pci_irq_maps[i], pci_irq_map_cells[i], irq_ctrls, irq_ctrl_count,
+                        discovery->pci_hosts[i].pin_irq);
     }
   }
   discovery->fdt_parsed = true;

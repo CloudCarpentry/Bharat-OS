@@ -18,6 +18,8 @@ typedef struct {
 
 typedef struct {
     bool open;
+    bool interrupts; /* otherwise it has to be asked again and again */
+    uint32_t registers_cap;
     bh_virtio_input_t input;
     uint32_t finger; /* the one that the next events of a touch screen are about */
     finger_t now[BH_INPUT_TOUCH_FINGERS];
@@ -29,6 +31,10 @@ static struct {
     device_t devices[MAX_DEVICES];
     uint32_t count;
     bh_virtio_input_place_t waiting; /* registers are set, and the queue memory is missing */
+    uint32_t waiting_cap;            /* of those registers */
+    uint32_t reader_cap; /* 0, or where the reader wants to be told about events */
+    bool has_events;     /* there may be some in the queue */
+    bool reader_told;    /* and it has not emptied the queue since */
     uint64_t provider; /* the program that gives the devices: the first that did */
     uint64_t reader;   /* the program that reads the events: the first that did */
 } g_service;
@@ -53,7 +59,7 @@ static bool has_memory(const bh_ipc_receive_envelope_v1_t *envelope) {
 static bharat_status_t provide_device(const bh_input_service_provide_device_t *device,
                                       const bh_ipc_receive_envelope_v1_t *envelope,
                                       bh_input_answer_t *answer) {
-    if (!has_memory(envelope) || g_service.waiting.registers != NULL || device->reserved != 0U ||
+    if (!has_memory(envelope) || g_service.waiting.registers != NULL ||
         device->dma_length < BH_VIRTIO_INPUT_DMA_BYTES || device->registers_length == 0U || device->registers_length > REGISTERS_MAX ||
         g_service.count == MAX_DEVICES) return BHARAT_IPC_STATUS_ERR_INVALID;
     void *registers = NULL;
@@ -64,7 +70,8 @@ static bharat_status_t provide_device(const bh_input_service_provide_device_t *d
         .registers = registers, .registers_length = device->registers_length,
         .common_offset = device->common_offset, .notify_offset = device->notify_offset,
         .notify_multiplier = device->notify_multiplier, .config_offset = device->config_offset,
-        .dma_address = device->dma_address};
+        .status_offset = device->status_offset, .dma_address = device->dma_address};
+    g_service.waiting_cap = envelope->authority_cap;
     return BHARAT_IPC_STATUS_OK;
 }
 
@@ -81,11 +88,14 @@ static bharat_status_t provide_queue(const bh_ipc_receive_envelope_v1_t *envelop
     g_service.waiting = (bh_virtio_input_place_t){0};
     ++g_service.count;
     device_t *device = &g_service.devices[index];
+    device->registers_cap = g_service.waiting_cap;
     device->open = bh_virtio_input_open(&device->input, &place, bh_input_now);
     if (!device->open) {
         bh_input_log("INPUT: DEVICE_FAILED\n");
         return BHARAT_IPC_STATUS_ERR_INVALID;
     }
+    device->interrupts = place.status_offset != 0U && bh_input_ask_interrupt(device->registers_cap);
+    if (!device->interrupts) bh_input_log("INPUT: DEVICE_WITHOUT_INTERRUPT\n");
     if (device->input.has_pointer) bh_input_log("INPUT: POINTER_READY\n");
     if (device->input.has_touch) bh_input_log("INPUT: TOUCH_READY\n");
     if (device->input.has_keys) bh_input_log("INPUT: KEYBOARD_READY\n");
@@ -179,13 +189,48 @@ static void read_devices(void) {
             }
             (void)bh_inputmgr_enqueue(i, event.type, event.code, event.value);
         }
-        if (taken != 0U) bh_virtio_input_done(&device->input);
+        if (taken != 0U) {
+            bh_virtio_input_done(&device->input);
+            g_service.has_events = true;
+        }
         if (device->input.broken) {
             device->open = false;
             lift_fingers(i);
             bh_input_log("INPUT: DEVICE_FAILED\n");
         }
     }
+}
+
+void bh_input_service_interrupted(void) {
+    for (uint32_t i = 0; i < g_service.count; ++i) {
+        device_t *device = &g_service.devices[i];
+        if (!device->open || !device->interrupts) continue;
+        /* First these two, so that an event that comes while the others are read interrupts again */
+        bh_virtio_input_acknowledge(&device->input);
+        device->interrupts = bh_input_ask_interrupt(device->registers_cap);
+    }
+    read_devices();
+}
+
+bool bh_input_service_tick(void) {
+    if (g_service.reader_cap == 0U) return false; /* the reader asks by itself */
+    bool ask_again = false;
+    for (uint32_t i = 0; i < g_service.count; ++i)
+        ask_again |= g_service.devices[i].open && !g_service.devices[i].interrupts;
+    if (ask_again) read_devices();
+    if (g_service.has_events && !g_service.reader_told)
+        g_service.reader_told = bh_input_tell_reader(g_service.reader_cap);
+    return ask_again || (g_service.has_events && !g_service.reader_told);
+}
+
+static bharat_status_t notify_reader(const bh_ipc_receive_envelope_v1_t *envelope,
+                                     bh_input_answer_t *answer) {
+    if (envelope->authority_cap == 0U || g_service.reader_cap != 0U ||
+        envelope->authority_object_type != BH_IPC_AUTHORITY_TYPE_ENDPOINT)
+        return BHARAT_IPC_STATUS_ERR_INVALID;
+    g_service.reader_cap = envelope->authority_cap;
+    answer->kept_authority = true;
+    return BHARAT_IPC_STATUS_OK;
 }
 
 static bharat_status_t drain(const bh_input_service_drain_request_t *request,
@@ -199,6 +244,7 @@ static bharat_status_t drain(const bh_input_service_drain_request_t *request,
         answer->response.events[i] = (bh_input_service_event_t){
             .type = events[i].type, .code = events[i].code, .value = events[i].value};
     answer->response.event_count = (uint32_t)count;
+    if ((uint32_t)count < request->max_events) g_service.has_events = g_service.reader_told = false;
     answer->size = sizeof(answer->response);
     return BHARAT_IPC_STATUS_OK;
 }
@@ -217,6 +263,10 @@ void bh_input_service_serve(const bharat_ipc_msg_header_t *header,
         if (header->payload_size == sizeof(request->drain) && envelope->authority_cap == 0U &&
             belongs_to(&g_service.reader, client))
             answer->status = drain(&request->drain, answer);
+        break;
+    case BH_INPUT_SERVICE_OP_NOTIFY_READER:
+        if (header->payload_size == 0U && belongs_to(&g_service.reader, client))
+            answer->status = notify_reader(envelope, answer);
         break;
     case BH_INPUT_SERVICE_OP_PROVIDE_DEVICE:
         if (header->payload_size == sizeof(request->device) &&

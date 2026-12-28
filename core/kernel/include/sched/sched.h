@@ -439,6 +439,7 @@ typedef struct sched_rq {
     list_head_t blocked_list;
     list_head_t retired_list; /* terminated threads this CPU has not handed back yet */
     uint64_t total_ticks;
+    struct sched_irq_work *irq_work; /* what handlers of interrupts left to do on this CPU */
     uint32_t deferred_ticks; /* ticks that interrupted kernel code */
     bool tick_running;
     bool tick_stopped;    /* the timer waits for a deadline of the idle CPU instead; read by all */
@@ -837,6 +838,19 @@ int sched_wake_tid(uint64_t tid);
 int sched_wake_tid_with_priority(uint64_t tid, uint32_t priority);
 
 void sched_wakeup(bh_thread_t *thread);
+
+/* What the handler of an interrupt cannot do itself, because the code that it interrupted may
+ * hold any lock. run() is called on the same CPU as soon as it holds none, with interrupts off.
+ * It may take locks and wake threads. */
+typedef struct sched_irq_work {
+    void (*run)(struct sched_irq_work *work);
+    struct sched_irq_work *next; /* these two belong to the scheduler, and start as zero */
+    bool queued;
+} sched_irq_work_t;
+
+/* Only from the handler of an interrupt, and always on the same CPU. Work that has not run yet
+ * runs once. */
+void sched_irq_work_add(sched_irq_work_t *work);
 void sched_wakeup_with_priority(bh_thread_t *thread, uint32_t wakeup_priority);
 
 // AI governor integration helpers

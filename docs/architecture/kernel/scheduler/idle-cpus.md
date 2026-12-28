@@ -48,19 +48,20 @@ Deadlines are still counted in ticks of the own CPU. At the start of each interr
 - Whatever must happen at a certain time needs a deadline that `sched_idle_until()` sees. Work that is left for "the next tick" has to be added to its checks, or an idle CPU does it up to a second late.
 - Do not wait for a tick of another CPU. Send a message through the multikernel fabric, which interrupts it.
 - Work for the whole system must not depend on the tick of CPU 0. Sharing threads between CPUs is an example: each CPU gives away what waits on it, and a CPU on which a thread waits never stops its tick.
+- The handler of a device interrupt must not take the lock of an endpoint or a run queue, because the interrupted code may hold it. Leave the work with `sched_irq_work_add()`. An idle CPU does it before it sleeps again.
 - An idle CPU has to serve its queues more often than every five seconds, or the others call it silent. The limit of one second takes care of that.
 
 ## Rules for services
 
 - **Do not ask again and again whether something has happened.** A program that looks ten times per second wakes its CPU each time, and the CPU of whom it asks. Wait for a message without a time limit instead.
 - **To learn that a program has ended**, its launcher uses `BH_PROCESS_OP_NOTIFY_EXIT` with the endpoint from which it receives anyway. When the last thread is gone, one receive returns `BHARAT_IPC_STATUS_NOTIFIED` without a message. Then ask each program with `BH_PROCESS_OP_QUERY_EXIT`. The notification is a flag in the endpoint. It needs no memory and is not lost if nobody waits at that moment. Several of them count as one.
+- **To learn that a device has something**, its driver uses `BH_DEVICE_OP_NOTIFY_INTERRUPT` on the capability of the registers, with the same kind of endpoint. Ask again before reading the device, so that nothing is missed. See [ADR-049](../../../adr/ADR-049-device-interrupts-wake-programs.md).
+- **To wait for two endpoints**, use a thread for each. The process manager answers questions about the system in a second thread (`system_info_service.c`), and a lock protects what both use.
 - **Measure an idle system after a change to a service** with `python3 tools/bench/run_linux_compare.py --idle-of <build directory>`. On x86_64 with four CPUs it takes 0.4 percent of a host CPU, and took 2.0 while the process manager asked ten times per second.
 
 ## Not done
 
-- The desktop does not rest. With nothing moving it takes 18 percent of a host CPU on x86_64, because every window asks for input all the time, and so does the display broker. When both asked only once per second in a trial, it took 3.4 percent.
-- With a desktop the process manager still looks ten times per second for questions about the system.
-
+- A desktop with nothing moving takes 2.0 percent of a host CPU on x86_64, and took 21.4 before devices, windows and services waited without asking. The rest is its clock and system values, which change once per second, and the display broker, which looks four times per second whether a program has ended.
 - A CPU that runs one thread alone keeps its tick.
 - Nothing selects deeper sleep states or lower clock rates. The CPU only halts.
 - Timers of idle CPUs are not combined into one wake-up.

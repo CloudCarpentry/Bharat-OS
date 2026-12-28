@@ -31,6 +31,8 @@
 #define ARM32_SECTION_SIZE (1U << 20)
 #define ARM32_BOOT_MMIO_START 0x08000000U
 #define ARM32_BOOT_MMIO_END   0x10000000U
+#define ARM32_BOOT_PCI_START  0x3F000000U
+#define ARM32_BOOT_PCI_END    0x40000000U
 #define ARM32_BOOT_RAM_START  0x40000000U
 #define ARM32_BOOT_RAM_END    0x60000000U
 
@@ -168,6 +170,13 @@ static const hal_translate_ops_t arm32_translate_ops = {
     .linear_physmap_limit = arm32_linear_physmap_limit,
 };
 
+static void map_devices(pt_l1_t *table, uint32_t start, uint32_t end) {
+    for (uint32_t base = start; base < end; base += ARM32_SECTION_SIZE) {
+        table->entries[base >> 20] = base | ARM32_PT_L1_TYPE_SECT | ARM32_PT_L1_SECT_XN |
+                                     ARM32_PT_L1_SECT_AP0;
+    }
+}
+
 static phys_addr_t arm32_create_address_space(phys_addr_t kernel_root_table) {
     // ARM32 L1 is 16KB, requires 4 contiguous 4K pages
     pmm_block_t block;
@@ -200,12 +209,10 @@ static phys_addr_t arm32_create_address_space(phys_addr_t kernel_root_table) {
                                    ARM32_PT_L1_SECT_TEX0 |
                                    ARM32_PT_L1_SECT_S |
                                    ARM32_PT_L1_SECT_AP0;
-    for (uint32_t base = ARM32_BOOT_MMIO_START; base < ARM32_BOOT_MMIO_END;
-         base += ARM32_SECTION_SIZE) {
-        l1_table->entries[base >> 20] = base | ARM32_PT_L1_TYPE_SECT |
-                                        ARM32_PT_L1_SECT_XN |
-                                        ARM32_PT_L1_SECT_AP0;
-    }
+    /* hal_mm_kernel_ranges() keeps programs out of these. An interrupt handler uses them in
+     * whatever address space it finds. */
+    map_devices(l1_table, ARM32_BOOT_MMIO_START, ARM32_BOOT_MMIO_END);
+    map_devices(l1_table, ARM32_BOOT_PCI_START, ARM32_BOOT_PCI_END);
     for (uint32_t base = ARM32_BOOT_RAM_START; base < ARM32_BOOT_RAM_END;
          base += ARM32_SECTION_SIZE) {
         l1_table->entries[base >> 20] = base | section_flags;

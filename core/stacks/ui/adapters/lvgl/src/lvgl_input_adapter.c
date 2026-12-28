@@ -91,6 +91,13 @@ bool bh_lvgl_wants_text(void) {
     return focused != NULL && lv_obj_is_editable(focused);
 }
 
+/* True if LVGL has to look at the devices again without a new event: something is pressed, which
+ * can become a long press, or a state is left that it has not seen */
+bool bh_lvgl_input_is_busy(void) {
+    return g_pointer.count != 0U || g_keyboard.count != 0U || g_pointer.last.pressed ||
+           g_keyboard.last.pressed || g_touch.down != 0U;
+}
+
 static uint32_t translate_text(uint16_t code) {
     switch (code) {
     case BH_KEY_BACKSPACE: return LV_KEY_BACKSPACE;

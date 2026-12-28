@@ -83,6 +83,7 @@ Use this minimum structure for all new ADRs:
 | ADR-046 | Read-Only System Information for the GUI | [`ADR-046-read-only-system-information.md`](ADR-046-read-only-system-information.md) |
 | ADR-047 | Displays of Different Devices | [`ADR-047-displays-of-different-devices.md`](ADR-047-displays-of-different-devices.md) |
 | ADR-048 | User-Space Driver for the Virtio GPU | [`ADR-048-user-space-virtio-gpu-driver.md`](ADR-048-user-space-virtio-gpu-driver.md) |
+| ADR-049 | Device Interrupts Wake Programs | [`ADR-049-device-interrupts-wake-programs.md`](ADR-049-device-interrupts-wake-programs.md) |
 
 ### Functional ADR Extensions
 

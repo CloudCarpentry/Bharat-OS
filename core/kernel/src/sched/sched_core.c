@@ -288,6 +288,23 @@ static bool sched_keeps_turn(const sched_rq_t *rq) {
          current->migration_state == SCHED_MIG_NONE && !rq->ready_added && !rq->move_needs_switch;
 }
 
+void sched_irq_work_add(sched_irq_work_t *work) {
+  if (work->queued) return;
+  sched_rq_t *rq = sched_local_rq();
+  work->queued = true;
+  work->next = rq->irq_work;
+  rq->irq_work = work;
+}
+
+static void sched_run_irq_work(sched_rq_t *rq) {
+  while (rq->irq_work != NULL) {
+    sched_irq_work_t *work = rq->irq_work;
+    rq->irq_work = work->next;
+    work->queued = false;
+    work->run(work);
+  }
+}
+
 static void sched_serve_and_choose(bool may_keep_turn) {
   uint32_t core = sched_current_core_or_panic();
   hal_irq_state_t irq_state = hal_irq_save_disable(); // Fast path local lockless
@@ -304,6 +321,7 @@ static void sched_serve_and_choose(bool may_keep_turn) {
   (void)bh_mk_drain_local(SCHED_FABRIC_DRAIN_BUDGET);
 
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
+  sched_run_irq_work(rq);
 
   #define SCHED_REMOTE_DRAIN_BUDGET 64U
   uint32_t drained = 0;

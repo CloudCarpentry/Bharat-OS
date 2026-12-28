@@ -16,6 +16,7 @@ typedef struct {
     uint64_t handle; /* BH_GUI_HANDLE_INVALID: free */
     uint64_t client;
     uint32_t life_cap;
+    bool told; /* about events, and it has not taken them all since */
     uint32_t width, height;
     bool desktop;
     uint32_t *content; /* only the broker can see it */
@@ -302,6 +303,7 @@ static uint32_t next_events(const bh_broker_request_t *request, uint32_t slot,
     if (request->events.reserved != 0U || max == 0U ||
         max > sizeof(events->events) / sizeof(events->events[0])) return BH_DISPLAY_RESULT_INVALID_ARGUMENT;
     events->event_count = bh_windows_take(slot, events->events, max);
+    if (events->event_count < max) g_broker.windows[slot].told = false;
     return BH_DISPLAY_RESULT_OK;
 }
 
@@ -475,6 +477,22 @@ static void log_keyboard(void) {
     if (visible) end = add_number(end, (uint32_t)bh_windows_keyboard_top());
     *add_text(end, "\n") = '\0';
     bh_broker_log(line);
+}
+
+bool bh_broker_has_windows(void) {
+    for (uint32_t i = 0; i < BH_WINDOWS_MAX; ++i)
+        if (g_broker.windows[i].handle != BH_GUI_HANDLE_INVALID) return true;
+    return false;
+}
+
+void bh_broker_tell_clients(void) {
+    for (uint32_t i = 0; i < BH_WINDOWS_MAX; ++i) {
+        window_t *window = &g_broker.windows[i];
+        if (window->handle == BH_GUI_HANDLE_INVALID || window->told || !bh_windows_has_events(i))
+            continue;
+        window->told = true;
+        bh_broker_tell_client(window->life_cap);
+    }
 }
 
 void bh_broker_tick(void) {

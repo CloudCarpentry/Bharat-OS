@@ -30,7 +30,7 @@ not get a right in the kernel only to show a number.
 3. **Nobody waits.** A client sends the right to an endpoint of its own along with a question, and the answer comes there.
    The process manager sends it with timeout 0, so a client that does not read cannot stop it. It looks at this endpoint
    once in each round of its loop, and for one second after a question the rounds are 2 ticks long.
-4. **A library asks for the programs.** `core/lib/system_info` asks one thing at a time, about once a second for
+4. **A library asks for the programs.** `core/lib/system_info` asks one thing after the other, about once a second for
    everything that changes, and keeps the last complete answer. `bharat_lvgl_system_info_start()` runs it as an LVGL timer.
 5. **The load is a difference.** The kernel counts the ticks at which a processor did not idle. The library divides
    what was added since the last answer by the time and the processors.

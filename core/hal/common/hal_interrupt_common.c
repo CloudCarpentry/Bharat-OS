@@ -163,11 +163,35 @@ void hal_interrupt_handle_trap_irq(uint64_t hw_cause,
         return;
     }
 
+    if (!bh_irq_is_registered(virq)) {
+        /* Nobody can make the device stop, so the line has to */
+        (void)hal_irq_disable(hwirq);
+        hal_irq_eoi(hwirq);
+        return;
+    }
     if (dispatch_fn) {
         dispatch_fn(virq, dispatch_ctx);
     } else {
         bh_irq_dispatch(virq);
     }
+    const bh_irq_desc_t* desc = bh_irq_get_descriptor(virq);
+    if (!desc || !desc->controller || !desc->controller->eoi) {
+        hal_irq_eoi(hwirq);
+    }
+    /* The handler may have left work for a thread */
+    if (sched_handle_ipi) {
+        sched_handle_ipi(HAL_IPI_RESCHEDULE);
+    }
+}
+
+/* Where the interrupts of devices do not come as messages */
+__attribute__((weak)) bool hal_irq_message(uint32_t cpu, uint32_t *out_irq, uint64_t *out_address,
+                                           uint32_t *out_data) {
+    (void)cpu;
+    (void)out_irq;
+    (void)out_address;
+    (void)out_data;
+    return false;
 }
 
 /* Right where a pending interrupt ends the halt even while interrupts are off. */

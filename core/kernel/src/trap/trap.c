@@ -66,11 +66,6 @@ static address_space_t *trap_current_aspace(void) {
   return g_syscall_proc.addr_space;
 }
 
-static void trap_device_irq_dispatch(uint32_t irq, void* ctx) {
-  (void)ctx;
-  device_dispatch_irq(irq);
-}
-
 static kstatus_t ipc_status_to_kstatus(int ipc_status) {
     switch (ipc_status) {
         case IPC_OK: return K_OK;
@@ -167,8 +162,7 @@ static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
     if (sched_note_irq_origin) {
       sched_note_irq_origin(info->origin == TRAP_ORIGIN_KERNEL);
     }
-    hal_interrupt_handle_trap_irq(info->arch_code, hal_timer_isr,
-                                  trap_device_irq_dispatch, NULL);
+    hal_interrupt_handle_trap_irq(info->arch_code, hal_timer_isr, NULL, NULL);
     /* sched_handle_ipi() decided whether another thread runs */
     return 0;
   }

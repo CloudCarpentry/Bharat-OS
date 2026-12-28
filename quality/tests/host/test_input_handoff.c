@@ -7,6 +7,7 @@
 #include "device/device_mmio.h"
 #include "device/input_handoff.h"
 #include "device/pci.h"
+#include "device/pci_interrupt.h"
 #include "hal/hal_discovery.h"
 #include "mm.h"
 #include "mm/memory_object.h"
@@ -27,6 +28,22 @@ static uint32_t g_device_cap;
 static uint32_t g_dma_length = PAGE_SIZE, g_no_memory_from = UINT32_MAX;
 static uint64_t g_registers;
 static bool g_copy_fails;
+
+static pci_device_t *g_interrupts[4]; /* what was prepared, in the order of the devices */
+static uint32_t g_interrupt_count;
+static const bh_pci_interrupt_t *g_notified;
+static uint64_t g_endpoint;
+
+void bh_pci_interrupt_init(bh_pci_interrupt_t *interrupt, pci_device_t *device, uint32_t registers_bar) {
+    assert(registers_bar == 4U);
+    interrupt->device = device;
+    g_interrupts[g_interrupt_count++] = device;
+}
+kstatus_t bh_pci_interrupt_notify(bh_pci_interrupt_t *interrupt, uint64_t endpoint) {
+    g_notified = interrupt;
+    g_endpoint = endpoint;
+    return K_OK;
+}
 
 system_discovery_t *hal_get_system_discovery(void) { return &g_discovery; }
 void arch_cpu_relax(void) {}
@@ -106,7 +123,9 @@ static pci_device_t add_device(uint32_t slot, uint32_t common_length) {
     set_bytes(slot, 0x34U, 0x40U);
     add_region(slot, 0x40U, 0x54U, 1U, 0x0000U, common_length);
     add_region(slot, 0x54U, 0x68U, 2U, 0x3000U, 0x1000U);
-    add_region(slot, 0x68U, 0x40U, 4U, 0x2000U, 0x1000U); /* the list has a loop */
+    add_region(slot, 0x68U, 0x7CU, 4U, 0x2000U, 0x1000U);
+    /* The second one does not say where the register is that ends an interrupt */
+    add_region(slot, 0x7CU, 0x40U, slot == 3U ? 9U : 3U, 0x1000U, 1U); /* the list has a loop */
     return (pci_device_t){.slot = (uint8_t)slot, .vendor_id = 0x1AF4U, .device_id = 0x1052U,
         .bar_size = {[1] = 0x1000U, [4] = 0x4000U}, .bar_flags = {[4] = 0xCU},
         .bar = {[4] = 0xCU}};
@@ -151,7 +170,8 @@ int main(void) {
     assert(g_config[1][5] == WINDOW_PCI + WINDOW_LENGTH - 0x1000U);
     assert(g_config[1][8] == WINDOW_PCI + WINDOW_LENGTH - 0x8000U && g_config[1][9] == 0U);
     assert(g_config[3][8] < g_config[1][8] - 0x3FFFU && g_config[3][8] % 0x4000U == 0U);
-    assert((g_config[1][1] & 0xFFFFU) == 0x406U); /* memory, bus master, no interrupt */
+    assert((g_config[1][1] & 0xFFFFU) == 0x006U); /* memory, bus master */
+    assert(g_interrupt_count == 3U && g_interrupts[0] == &g_found[0] && g_interrupts[1] == &g_found[2]);
     assert(g_config[2][1] == 0U && g_config[4][1] == 0U);
 
     g_copy_fails = true;
@@ -163,9 +183,12 @@ int main(void) {
     assert(given.registers_cap == g_device_cap && given.dma_cap != given.registers_cap);
     assert(given.registers_length == 0x4000U && given.dma_length == PAGE_SIZE);
     assert(given.dma_address >= DMA && given.common_offset == 0U && given.notify_offset == 0x3000U &&
-           given.notify_multiplier == 4U && given.config_offset == 0x2000U && given.reserved == 0U);
+           given.notify_multiplier == 4U && given.config_offset == 0x2000U && given.status_offset == 0x1000U);
     const uint64_t first = g_registers;
+    assert(bh_input_device_notify(first, 5U) == K_OK && g_notified->device == &g_found[0] && g_endpoint == 5U);
+    assert(bh_input_device_notify(first + PAGE_SIZE, 5U) == K_ERR_UNSUPPORTED);
     assert(bh_input_device_take(&g_table, (uintptr_t)&given) == K_OK && g_registers != first);
+    assert(given.status_offset == 0U && bh_input_device_notify(g_registers, 5U) == K_ERR_UNSUPPORTED);
     assert(bh_input_device_take(&g_table, (uintptr_t)&given) == K_ERR_NOT_FOUND);
 
     /* The GPU gets room for its picture, or half of that, and is given away once */

@@ -352,6 +352,39 @@ static void test_interrupts_without_work_keep_the_turn(void) {
   assert_settled_on(running, 1U);
 }
 
+static uint32_t g_work_done;
+static bh_thread_t *g_work_wakes;
+static void do_irq_work(sched_irq_work_t *work) {
+  ++g_work_done;
+  if (g_work_done == 1U) sched_irq_work_add(work); /* it can be added again by then */
+  if (g_work_wakes) assert(sched_wake_tid(g_work_wakes->thread_id) == 0);
+}
+
+/* What a handler left to do runs once, on its CPU, and keeps an idle CPU from sleeping */
+static void test_work_of_an_interrupt(void) {
+  reset();
+  sched_rq_t *rq = rq_of(0U);
+  bh_thread_t *t = ready_thread();
+  sched_reschedule();
+  assert(rq->current_thread == t);
+  sched_sleep(1000000U);
+  assert(t->state == THREAD_STATE_SLEEPING && rq->current_thread != t);
+
+  sched_irq_work_t first = {.run = do_irq_work}, second = {.run = do_irq_work};
+  g_work_done = 0U;
+  g_work_wakes = t;
+  sched_irq_work_add(&first);
+  sched_irq_work_add(&second);
+  sched_irq_work_add(&first);
+  assert(g_work_done == 0U && first.queued && second.queued);
+  ring(1U);
+  assert(g_work_done == 0U);
+  ring(0U);
+  assert(g_work_done == 3U && !first.queued && !second.queued && rq->irq_work == NULL);
+  assert(rq->current_thread == t);
+  g_work_wakes = NULL;
+}
+
 static void test_refused_move(void) {
   reset();
   bh_thread_t *t = ready_thread();
@@ -2120,6 +2153,7 @@ int main(void) {
   test_moves_between_all_cpus();
   test_moves_do_not_wait_for_ticks();
   test_interrupts_without_work_keep_the_turn();
+  test_work_of_an_interrupt();
   test_refused_move();
   test_command_pool_runs_dry();
   test_slow_target();

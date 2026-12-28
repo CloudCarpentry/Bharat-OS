@@ -54,6 +54,9 @@ int pci_assign_bars(pci_device_t *dev);
 // Where the CPU finds a memory BAR
 bool pci_bar_address(const pci_device_t *dev, uint32_t bar, uint64_t *out_phys);
 
+// The interrupt that the pin of the device raises, or 0 if the firmware does not say it
+uint32_t pci_pin_irq(pci_device_t *dev);
+
 // Enable MSI/MSI-X
 int pci_enable_msi(pci_device_t* dev, int vectors, void* desc_array);
 void pci_disable_msi(pci_device_t* dev);

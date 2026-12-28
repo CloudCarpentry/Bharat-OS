@@ -318,6 +318,33 @@ static kstatus_t process_op_here(process_op_t *op) {
     }
 }
 
+/* The endpoint that the kernel shall notify. Nobody can disturb an endpoint of someone else. */
+static kstatus_t find_own_endpoint(const capability_table_t *table, uintptr_t cap, uint64_t *out) {
+    capability_entry_t entry;
+    if (cap > UINT32_MAX) return K_ERR_CAP_INVALID;
+    if (cap_table_lookup(table, (uint32_t)cap, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_RECEIVE,
+                         &entry) != 0) return K_ERR_CAP_DENIED;
+    *out = entry.object_ref;
+    return K_OK;
+}
+
+/* registers: a live memory capability of the caller */
+static kstatus_t notify_device_interrupt(const capability_table_t *table,
+                                         const capability_entry_t *registers, uintptr_t cap) {
+#if BHARAT_BOOT_GUI
+    if ((registers->rights & CAP_RIGHT_MEMORY_MAP) == 0U ||
+        !cap_memory_is_device(registers)) return K_ERR_CAP_DENIED;
+    uint64_t endpoint = 0U;
+    const kstatus_t found = cap != 0U ? find_own_endpoint(table, cap, &endpoint) : K_OK;
+    return found == K_OK ? bh_input_device_notify(registers->object_ref, endpoint) : found;
+#else
+    (void)table;
+    (void)registers;
+    (void)cap;
+    return K_ERR_UNSUPPORTED;
+#endif
+}
+
 /* cap is a live process capability of the caller. The program may be at home on another
  * CPU, and then the caller's thread goes there to act on it. */
 static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *cap,
@@ -350,12 +377,8 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
     }
 
     if (opcode == BH_PROCESS_OP_NOTIFY_EXIT && arg0 != 0U) {
-        capability_entry_t entry;
-        if (arg0 > UINT32_MAX) return K_ERR_CAP_INVALID;
-        /* Nobody can disturb an endpoint of someone else */
-        if (cap_table_lookup(table, (uint32_t)arg0, CAP_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_RECEIVE,
-                             &entry) != 0) return K_ERR_CAP_DENIED;
-        op.exit_endpoint = entry.object_ref;
+        const kstatus_t found = find_own_endpoint(table, arg0, &op.exit_endpoint);
+        if (found != K_OK) return found;
     }
     if (opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT) {
         bh_status_t copied = bh_copy_from_user(&op.memory, (const void *)arg0, sizeof(op.memory));
@@ -724,6 +747,8 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         return K_ERR_UNSUPPORTED;
     }
     if (dispatch_cap.type == CAP_TYPE_MEMORY) {
+        if (opcode == BH_DEVICE_OP_NOTIFY_INTERRUPT)
+            return notify_device_interrupt(parent_table, &dispatch_cap, arg0);
         if (opcode == BH_MEMORY_OP_DERIVE)
             return bh_memory_object_derive(parent_table, &dispatch_cap, (uint32_t)cap_id, arg0, arg1);
         if (opcode != BH_CAP_OP_CLOSE) return K_ERR_UNSUPPORTED;

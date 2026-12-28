@@ -9,7 +9,7 @@ enum { REGION_COMMON = 1, REGION_NOTIFY = 2, REGION_ISR = 3, REGION_CONFIG = 4, 
 
 /* The smallest useful length. An input device has 8 + 128 bytes of configuration. */
 static const uint32_t g_least_length[REGION_COUNT] = {
-    [REGION_COMMON] = 56U, [REGION_NOTIFY] = 2U, [REGION_CONFIG] = 136U};
+    [REGION_COMMON] = 56U, [REGION_NOTIFY] = 2U, [REGION_ISR] = 1U, [REGION_CONFIG] = 136U};
 
 bool bh_virtio_pci_find_regions(pci_device_t *dev, bh_virtio_pci_regions_t *out) {
     uint32_t bars[REGION_COUNT] = {0};
@@ -41,6 +41,8 @@ bool bh_virtio_pci_find_regions(pci_device_t *dev, bh_virtio_pci_regions_t *out)
         return false;
     *out = (bh_virtio_pci_regions_t){.bar = bars[REGION_COMMON],
         .common_offset = offsets[REGION_COMMON], .notify_offset = offsets[REGION_NOTIFY],
-        .notify_multiplier = multiplier, .config_offset = offsets[REGION_CONFIG]};
+        .notify_multiplier = multiplier, .config_offset = offsets[REGION_CONFIG],
+        .status_offset = found[REGION_ISR] && bars[REGION_ISR] == bars[REGION_COMMON]
+                             ? offsets[REGION_ISR] : 0U};
     return true;
 }

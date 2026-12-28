@@ -35,6 +35,10 @@ void hal_irq_init_cpu_local(uint32_t cpu_id);
 int hal_irq_enable(uint32_t vector);
 int hal_irq_disable(uint32_t vector);
 
+/* Takes a free interrupt for one device. The device raises it on that CPU by writing data to
+ * address (MSI-X). false: there is none, or this machine has none. */
+bool hal_irq_message(uint32_t cpu, uint32_t *out_irq, uint64_t *out_address, uint32_t *out_data);
+
 // Lifecycle
 uint32_t hal_irq_claim(void);
 void hal_irq_eoi(uint32_t irq);
