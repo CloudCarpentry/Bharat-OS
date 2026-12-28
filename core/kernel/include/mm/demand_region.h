@@ -53,11 +53,13 @@ void demand_region_split(vm_region_t *from, vm_region_t *to);
 /* Gives the new space `to`, which no CPU has used yet, a copy of all private memory of `from`,
  * at the same addresses. The account of `to` pays for all of it. K_ERR_UNSUPPORTED if `from` has
  * memory that belongs to a capability, or if there is no address translation. Destroy `to` after
- * a failure; `from` is as good as before.
+ * a failure; `from` is as good as before. vm_choose_copied() can leave regions out.
  *
  * With DEMAND_COPY_ON_WRITE both use the same pages until one of them writes. A build without
  * BHARAT_COPY_ON_WRITE copies them now. The programs cannot tell the difference. */
 typedef enum { DEMAND_COPY_NOW, DEMAND_COPY_ON_WRITE } demand_copy_t;
 kstatus_t demand_copy_memory(address_space_t *to, address_space_t *from, demand_copy_t how);
+/* Whether the memory of this space can be copied in just this way */
+bool demand_can_copy(const address_space_t *aspace, demand_copy_t how);
 
 #endif

@@ -1092,6 +1092,35 @@ kstatus_t vm_unmap_region(address_space_t *aspace, uintptr_t address, size_t len
     return K_OK;
 }
 
+kstatus_t vm_choose_copied(address_space_t *aspace, uintptr_t address, size_t length, uint32_t set,
+                           uint32_t clear) {
+    const uint32_t choices = VM_REGION_FLAG_NOT_COPIED | VM_REGION_FLAG_COPIED_EMPTY;
+    if (!aspace || length == 0U || (address & (PAGE_SIZE - 1U)) != 0U ||
+        length > (uintptr_t)-1 - address - (PAGE_SIZE - 1U) || ((set | clear) & ~choices) != 0U)
+        return K_ERR_INVALID_ARG;
+    if (aspace->state == ASPACE_STATE_DYING || aspace->state == ASPACE_STATE_DESTROYED || aspace->state == ASPACE_STATE_POISONED) return K_ERR_BAD_STATE;
+    const uintptr_t end = (address + length + PAGE_SIZE - 1U) & ~(uintptr_t)(PAGE_SIZE - 1U);
+    /* What belongs to a capability can be left out, but nothing takes its place */
+    for (const vm_region_t *region = aspace->regions; region; region = region->next)
+        if ((set & VM_REGION_FLAG_COPIED_EMPTY) != 0U && region->object && region->base < end &&
+            address < region->base + region->length) return K_ERR_INVALID_ARG;
+
+    kstatus_t status = aspace_split_at_ends(aspace, address, end);
+    if (status != K_OK) return status;
+    uintptr_t done = address;
+    bool has_gap = false;
+    spin_lock(&aspace->lock);
+    for (vm_region_t *region = aspace->regions; region; region = region->next) {
+        if (!region_is_in(region, address, end) ||
+            (region->region_flags & VM_REGION_FLAG_CLOSING) != 0U) continue;
+        has_gap = has_gap || region->base != done;
+        done = region->base + region->length;
+        region->region_flags = (region->region_flags & ~clear) | set;
+    }
+    spin_unlock(&aspace->lock);
+    return has_gap || done != end ? K_ERR_NOT_FOUND : K_OK;
+}
+
 kstatus_t vm_protect_region(address_space_t *aspace, uintptr_t address, size_t length, uint32_t protection) {
     if (!aspace || length == 0) return K_ERR_INVALID_ARG;
     if (aspace->state == ASPACE_STATE_DYING || aspace->state == ASPACE_STATE_DESTROYED || aspace->state == ASPACE_STATE_POISONED) return K_ERR_BAD_STATE;

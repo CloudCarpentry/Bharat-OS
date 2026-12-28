@@ -614,6 +614,74 @@ static void test_copy(void) {
     end(); /* the page of code goes with the others */
 }
 
+/* What a copy gets of single areas, in both ways of copying */
+static void test_parts_left_out(void) {
+    for (uint32_t way = 0U; way < 2U; ++way) {
+        const demand_copy_t how = way == 0U ? DEMAND_COPY_NOW : DEMAND_COPY_ON_WRITE;
+        begin();
+        (void)reserve(0U, 4U);
+        assert(mm_user_range_validate_current(AT(0), 4U * PAGE_SIZE, BH_USER_ACCESS_WRITE) == K_OK);
+        for (uint32_t page = 0U; page < 4U; ++page)
+            memset((void *)entry_at(AT(page))->physical, 0xA0 + (int)page, PAGE_SIZE);
+        const uint32_t before = used_pages();
+        const size_t paid = g_account->used;
+
+        const uint32_t out = VM_REGION_FLAG_NOT_COPIED;
+        const uint32_t empty = VM_REGION_FLAG_COPIED_EMPTY;
+        assert(vm_choose_copied(g_space, AT(1) + 1U, PAGE_SIZE, out, 0U) == K_ERR_INVALID_ARG);
+        assert(vm_choose_copied(g_space, AT(1), 0U, out, 0U) == K_ERR_INVALID_ARG);
+        assert(vm_choose_copied(g_space, AT(1), (size_t)-1, out, 0U) == K_ERR_INVALID_ARG);
+        assert(vm_choose_copied(g_space, AT(1), PAGE_SIZE, VM_REGION_FLAG_DEMAND, 0U) ==
+               K_ERR_INVALID_ARG);
+        assert(g_space->region_count == 1U);
+        assert(vm_choose_copied(g_space, AT(1), PAGE_SIZE - 1U, out, 0U) == K_OK);
+        /* Behind it there is nothing, but the part that is there has its zeros */
+        assert(vm_choose_copied(g_space, AT(2), 4U * PAGE_SIZE, empty, 0U) == K_ERR_NOT_FOUND);
+        assert(vm_choose_copied(g_space, AT(3), PAGE_SIZE, 0U, empty) == K_OK);
+
+        address_space_t *copy = new_copy();
+        assert(demand_copy_memory(copy, g_space, how) == K_OK);
+        assert(copy->region_count == 3U && !aspace_lookup_region(copy, AT(1)) &&
+               g_copy_table[1].physical == 0U);
+        assert(*(uint8_t *)g_copy_table[0].physical == 0xA0U &&
+               *(uint8_t *)g_copy_table[3].physical == 0xA3U);
+        assert(demand_region_fill(copy, aspace_lookup_region(copy, AT(2)), AT(2), VM_PROT_WRITE) == K_OK);
+        const uint8_t *zeros = (const uint8_t *)g_copy_table[2].physical;
+        assert(zeros[0] == 0U && zeros[PAGE_SIZE - 1U] == 0U);
+        assert(*(uint8_t *)entry_at(AT(2))->physical == 0xA2U &&
+               *(uint8_t *)entry_at(AT(1))->physical == 0xA1U);
+        /* A copy of the copy gets zeros too, and the area that is missing is free */
+        assert((aspace_lookup_region(copy, AT(2))->region_flags & empty) != 0U);
+        assert(demand_region_reserve(copy, AT(1), PAGE_SIZE, RW, VM_MAP_FIXED, VM_INHERIT_NONE, NULL) ==
+               K_OK);
+        drop_copy(copy);
+        assert(used_pages() == before);
+
+        /* Memory of a capability can be left out, and nothing takes its place */
+        vm_object_t object = {0};
+        vm_region_t *lent = aspace_lookup_region(g_space, AT(1));
+        lent->object = &object;
+        assert(vm_choose_copied(g_space, AT(0), 2U * PAGE_SIZE, empty, 0U) == K_ERR_INVALID_ARG);
+        copy = new_copy();
+        assert(demand_copy_memory(copy, g_space, how) == K_OK);
+        drop_copy(copy);
+        assert(vm_choose_copied(g_space, AT(1), PAGE_SIZE, 0U, out) == K_OK);
+        copy = new_copy();
+        assert(demand_copy_memory(copy, g_space, how) == K_ERR_UNSUPPORTED);
+        lent->object = NULL;
+        drop_copy(copy);
+        assert(used_pages() == before && g_account->used >= paid);
+        end();
+    }
+    address_space_t mpu = {0};
+    prot_domain_t domain = {.mode = PROT_MODE_MPU_ONLY};
+    assert(!demand_can_copy(&mpu, DEMAND_COPY_NOW));
+    mpu.prot_domain = &domain;
+    assert(!demand_can_copy(&mpu, DEMAND_COPY_NOW));
+    domain.mode = PROT_MODE_MMU_LITE;
+    assert(demand_can_copy(&mpu, DEMAND_COPY_NOW));
+}
+
 /* ---- Copy-on-write ---- */
 
 static const entry_t *of_copy(uint32_t page) { return &g_copy_table[page]; }
@@ -798,6 +866,7 @@ int main(void) {
     test_close_frees_after_the_flush();
     test_linux_style_parts();
     test_copy();
+    test_parts_left_out();
     test_shared_until_written();
     test_shared_parts();
     test_sharing_fails();

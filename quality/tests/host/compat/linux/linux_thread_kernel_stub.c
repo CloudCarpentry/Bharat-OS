@@ -3,8 +3,8 @@
 #include "process/user_thread.h"
 
 kstatus_t process_copy_current(const trap_frame_t *frame, uintptr_t sp, const uintptr_t *tp,
-                               bh_process_t **out) {
-    (void)frame; (void)sp; (void)tp; (void)out;
+                               demand_copy_t how, bh_process_t **out) {
+    (void)frame; (void)sp; (void)tp; (void)how; (void)out;
     return K_ERR_UNSUPPORTED;
 }
 void process_copy_discard(bh_process_t *copy) { (void)copy; }

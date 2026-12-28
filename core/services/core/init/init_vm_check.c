@@ -398,6 +398,26 @@ static const char *offer_to_linux_program(uint32_t image, uint32_t program) {
     return NULL;
 }
 
+/* Every second program is copied at once and may not change it. The others may choose. */
+static const char *choose_copies(uint32_t program, uint32_t number) {
+    const uint32_t self = (uint32_t)bharat_runtime_get_startup()->bootstrap.self_process_cap;
+    uint32_t choices = BH_COPY_MAY(BH_COPY_AUTOMATIC) | BH_COPY_MAY(BH_COPY_AT_ONCE);
+    EXPECT("LINUX_COPY_VALUE",
+           bh_executable_copied_by(program, 3U, 0U) == BH_ERR_INVALID_ARGUMENT &&
+               bh_executable_copied_by(program, BH_COPY_SHARED, 8U) == BH_ERR_INVALID_ARGUMENT);
+    EXPECT("LINUX_COPY_SELF", bh_executable_copied_by(self, BH_COPY_AT_ONCE, 0U) != 0);
+    /* A build without copy-on-write refuses to share, also as a choice */
+    const long shares = bh_executable_copied_by(program, BH_COPY_SHARED, 0U);
+    EXPECT("LINUX_COPY_SHARED", shares == 0 || shares == BH_ERR_NOT_SUPPORTED);
+    if (shares == 0) choices |= BH_COPY_MAY(BH_COPY_SHARED);
+    EXPECT("LINUX_COPY_CHOICE",
+           bh_executable_copied_by(program, BH_COPY_AUTOMATIC, BH_COPY_MAY(BH_COPY_SHARED)) == shares);
+    EXPECT("LINUX_COPY", number % 2U == 0U
+                             ? bh_executable_copied_by(program, BH_COPY_AUTOMATIC, choices) == 0
+                             : bh_executable_copied_by(program, BH_COPY_AT_ONCE, 0U) == 0);
+    return NULL;
+}
+
 /* on_cpu is BH_BOOTSTRAP_ON_CPU(), or 0 to let the kernel choose */
 static const char *start_linux_program(uint32_t authority, uint32_t image, uint32_t on_cpu,
                                        uint32_t number, bh_process_image_result_t *program) {
@@ -408,9 +428,12 @@ static const char *start_linux_program(uint32_t authority, uint32_t image, uint3
     EXPECT("LINUX_CREATE", invoke_process(authority, BH_BOOTSTRAP_OP_START_EXECUTABLE | on_cpu,
                                           (uintptr_t)&request, program) == 0);
     const char *failed = offer_to_linux_program(image, program->process_cap);
+    if (!failed) failed = choose_copies(program->process_cap, number);
     if (failed) return failed;
     EXPECT("LINUX_START",
            invoke_process(program->process_cap, BH_PROCESS_OP_START, 0U, NULL) == 0);
+    EXPECT("LINUX_COPY_LATE", bh_executable_copied_by(program->process_cap, BH_COPY_AUTOMATIC, 0U) ==
+                                  BH_ERR_BAD_STATE);
     return NULL;
 }
 

@@ -4,6 +4,7 @@
 #include "linux_errno.h"
 #include "linux_compat.h"
 #include "linux_start.h"
+#include "linux_copy.h"
 #include "linux_exec.h"
 #include "linux_signal.h"
 #include "mm/mem_model.h"
@@ -35,6 +36,7 @@ static const personality_ops_t linux_personality_ops = {
     .normalize_syscall_return = linux_normalize_syscall_return,
     .prepare_start = linux_prepare_start,
     .offer_executable = linux_offer_executable,
+    .set_copy_strategy = linux_set_copy_strategy,
     .threads_ended = linux_program_ended,
     .process_ended = linux_destroy_process_state,
 };
@@ -43,8 +45,7 @@ const personality_ops_t *personality_linux_get_ops(void) {
     return &linux_personality_ops;
 }
 
-/* fork() would need copy on write, and mmap() of a file file mappings. There is neither
- * on any CPU yet, and both calls fail. */
+/* mmap() of a file needs file mappings. No CPU has them yet, and the call fails. */
 static const bh_vm_caps_t linux_mmu_requirements = {
     .address_translation = true,
     .per_process_aspace  = true,

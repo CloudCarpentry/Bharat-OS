@@ -32,13 +32,14 @@ static kstatus_t copy_thread(bh_process_t *copy, const trap_frame_t *frame, uint
 }
 
 kstatus_t process_copy_current(const trap_frame_t *frame, uintptr_t user_sp,
-                               const uintptr_t *thread_pointer, bh_process_t **out) {
+                               const uintptr_t *thread_pointer, demand_copy_t how,
+                               bh_process_t **out) {
     const bh_process_t *original = sched_current_thread()->process;
     if (__atomic_load_n(&original->ending, __ATOMIC_ACQUIRE)) return K_ERR_BAD_STATE;
     bh_process_t *copy = NULL;
     kstatus_t status = process_create_copy(original, &copy);
     if (status != K_OK) return status;
-    status = demand_copy_memory(copy->addr_space, original->addr_space, DEMAND_COPY_ON_WRITE);
+    status = demand_copy_memory(copy->addr_space, original->addr_space, how);
     if (status == K_OK) status = copy_thread(copy, frame, user_sp, thread_pointer);
     if (status != K_OK) {
         process_copy_discard(copy);

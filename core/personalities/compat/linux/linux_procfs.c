@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "linux_procfs.h"
+#include "linux_copy.h"
 #include "linux_errno.h"
 #include "linux_family.h"
 #include "linux_wait.h"
@@ -17,6 +18,7 @@ static linux_procfs_file_t *linux_procfs_alloc(void) {
         if (!linux_object_claim(&pf->in_use)) continue;
         pf->size = 0U;
         pf->ref_count = 1;
+        pf->write = NULL;
         return pf;
     }
     return NULL;
@@ -104,6 +106,9 @@ linux_procfs_file_t *linux_procfs_generate(const char *path, struct bh_process *
         }
     } else if (strcmp(path, "/proc/bharat/usage") == 0 && proc) {
         procfs_set_usage(pf, proc);
+    } else if (strcmp(path, "/proc/bharat/copy") == 0 && proc) {
+        procfs_set_content(pf, linux_copy_name(proc));
+        pf->write = linux_copy_choose;
     } else if (strcmp(path, "/proc/cpuinfo") == 0) {
         procfs_set_content(pf,
             "processor\t: 0\n"
@@ -166,4 +171,15 @@ long linux_procfs_read(linux_procfs_file_t *pf, uint64_t *offset, void *buf, siz
 
     *offset += chunk;
     return (long)chunk;
+}
+
+long linux_procfs_write(const linux_procfs_file_t *pf, struct bh_process *proc, const void *buf,
+                        size_t count) {
+    char text[16];
+    if (!pf || !pf->write) return -LINUX_EROFS;
+    if (count == 0U || count >= sizeof(text)) return -LINUX_EINVAL;
+    if (bh_copy_from_user(text, buf, count) != BH_OK) return -LINUX_EFAULT;
+    text[count] = '\0';
+    const long failed = pf->write(proc, text);
+    return failed != 0 ? failed : (long)count;
 }

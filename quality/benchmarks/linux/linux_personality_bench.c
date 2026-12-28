@@ -501,6 +501,34 @@ static void measure_fork(const char *name, int mib, int child_writes) {
     if (mib != 0) munmap(g_memory, (size_t)g_memory_bytes);
 }
 
+/* The same with a child that does not get the memory */
+static void measure_fork_without_memory(void) {
+    const size_t bytes = 16U * MIB;
+    char *memory = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory == MAP_FAILED || madvise(memory, bytes, MADV_DONTFORK) != 0) {
+        puts("LINUX_BENCH: FAILED fork_without_memory");
+        return;
+    }
+    for (size_t i = 0; i < bytes; i += PAGE) memory[i] = 1;
+    g_child_writes = 0;
+    measure("fork_exit_wait.own_16mib_left_out", 5, op_fork_exit_wait);
+    munmap(memory, bytes);
+}
+
+/* Bharat-OS can also copy all memory in fork() itself. Linux has nothing to compare it with. */
+static void measure_fork_at_once(void) {
+    const int file = open("/proc/bharat/copy", O_WRONLY);
+    if (file < 0) return;
+    if (write(file, "at-once", 7) == 7) {
+        measure_fork("fork_exit_wait.own_16mib_at_once", 16, 0);
+        measure_fork("fork_exit_wait.own_16mib_written_at_once", 16, 1);
+        if (write(file, "auto", 4) != 4) puts("LINUX_BENCH: FAILED copy_strategy");
+    } else {
+        puts("LINUX_BENCH: FAILED copy_strategy");
+    }
+    close(file);
+}
+
 static char *g_own_path;
 
 /* What a shell does for each command. The new program is this one, and ends at once. */
@@ -641,6 +669,8 @@ int main(int argc, char **argv) {
     measure_fork("fork_exit_wait.own_16mib", 16, 0);
     measure_fork("fork_exit_wait.own_16mib_quarter_written", 16, 4);
     measure_fork("fork_exit_wait.own_16mib_written", 16, 1);
+    measure_fork_without_memory();
+    measure_fork_at_once();
     measure("fork_exec_exit_wait", 5, op_fork_exec_exit_wait);
     measure_pipe_between_programs();
     measure_signals_between_programs();

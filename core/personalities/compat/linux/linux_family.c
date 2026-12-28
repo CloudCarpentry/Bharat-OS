@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "linux_family.h"
 
+#include "linux_copy.h"
 #include "linux_errno.h"
 #include "linux_exec.h"
 #include "linux_group.h"
@@ -165,7 +166,8 @@ long linux_fork(bh_syscall_ctx_t *ctx, uintptr_t flags, uintptr_t stack, uintptr
     if (!state) return -LINUX_ENOMEM;
     bh_process_t *child = NULL;
     const kstatus_t status = process_copy_current(
-        ctx->frame, stack != 0U ? stack : ctx->frame->sp, thread_pointer, &child);
+        ctx->frame, stack != 0U ? stack : ctx->frame->sp, thread_pointer,
+        linux_copy_way(state), &child);
     if (status != K_OK) return error_of_copy(status);
 
     linux_process_state_t *copy = linux_copy_process_state(state);

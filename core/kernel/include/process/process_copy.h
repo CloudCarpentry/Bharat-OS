@@ -6,6 +6,7 @@
 
 #include "arch/user_entry.h"
 #include "kernel/status.h"
+#include "mm/demand_region.h"
 #include "sched/sched.h"
 
 /*
@@ -21,7 +22,8 @@
  * K_ERR_UNSUPPORTED without address translation, as in MPU builds.
  */
 kstatus_t process_copy_current(const trap_frame_t *frame, uintptr_t user_sp,
-                               const uintptr_t *thread_pointer, bh_process_t **out);
+                               const uintptr_t *thread_pointer, demand_copy_t how,
+                               bh_process_t **out);
 void process_copy_discard(bh_process_t *copy);
 
 /* Writes into the memory of a copy that does not run yet. The bytes must be in one page. */

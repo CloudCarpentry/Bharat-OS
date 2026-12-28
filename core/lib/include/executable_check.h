@@ -95,6 +95,11 @@ static inline long bh_executable_offer(uint32_t program, uint32_t image, const c
     return bh_shared_invoke(program, BH_PROCESS_OP_OFFER_EXECUTABLE, &request, 0);
 }
 
+static inline long bh_executable_copied_by(uint32_t program, uint32_t strategy, uint32_t choices) {
+    return bh_shared_invoke(program, BH_PROCESS_OP_SET_COPY_STRATEGY,
+                            (const void *)(uintptr_t)strategy, (void *)(uintptr_t)choices);
+}
+
 static inline bool bh_executable_remove(uint32_t program) {
     (void)bh_shared_invoke(program, BH_PROCESS_OP_TERMINATE, 0, 0);
     for (uint32_t i = 0; i < BH_EXECUTABLE_CHECK_TICKS; ++i) {
@@ -158,6 +163,9 @@ static inline int32_t bh_executable_check_runs(uint32_t authority, uint32_t imag
     if (bh_executable_start(authority, image, &program) != 0) return 21;
     /* Native programs cannot start images */
     if (bh_executable_offer(program.process_cap, image, "/x") != BH_ERR_NOT_SUPPORTED) return 22;
+    /* and cannot copy themselves */
+    if (bh_executable_copied_by(program.process_cap, BH_COPY_AT_ONCE, 0U) != BH_ERR_NOT_SUPPORTED)
+        return 28;
     if (bh_shared_invoke(program.process_cap, BH_PROCESS_OP_START, 0, 0) != 0) return 23;
     if (bh_executable_offer(program.process_cap, image, "/x") != BH_ERR_BAD_STATE) return 24;
     for (uint32_t i = 0; bh_shared_invoke(program.process_cap, BH_PROCESS_OP_QUERY_EXIT, 0, &end) == 0 &&

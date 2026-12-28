@@ -54,6 +54,8 @@ typedef struct linux_process_state {
     int32_t group;     /* numbers, see linux_group.h */
     int32_t session;
     bool has_replaced; /* execve() has worked, so its parent leaves its group alone */
+    uint8_t copy_strategy; /* these two: see linux_copy.h */
+    uint8_t copy_choices;
     sched_usage_t children_usage; /* of those that it waited for, and of theirs */
 } linux_process_state_t;
 

@@ -113,7 +113,7 @@ Both benchmarks also time single operations and give p50, p95 and p99. The repor
 
 ## Native, Linux Layer and Linux Side by Side
 
-x86_64, one boot of each system on the same machine, 2026-12-28, Linux 6.17. The counts are for one operation, on the Linux layer first and on Linux second.
+x86_64, one boot of each system on the same machine, 2026-12-28, Linux 6.17. The counts are for one operation, on the Linux layer first and on Linux second. The three rows of `left_out` and `at_once` are from a later boot on the same day.
 
 | Operation | Native (µs) | Linux layer (µs) | Linux (µs) | Page faults | Waits | Preempted | Moved to a CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -140,6 +140,9 @@ x86_64, one boot of each system on the same machine, 2026-12-28, Linux 6.17. The
 | `fork_exit_wait.own_16mib` | - | 6478.44 | 5366.45 | 12.0 / 17.0 | 0.9 / 2.0 | 3.4 / 0.2 | 2.1 / 0.0 |
 | `fork_exit_wait.own_16mib_quarter_written` | - | 35320.56 | 43030.24 | 1036.0 / 1041.0 | 1.0 / 2.0 | 28.0 / 0.6 | 2.2 / 0.0 |
 | `fork_exit_wait.own_16mib_written` | - | 117017.13 | 147758.97 | 4108.0 / 4113.0 | 1.0 / 2.0 | 96.1 / 0.9 | 2.0 / 0.0 |
+| `fork_exit_wait.own_16mib_left_out` | - | 3062.92 | 2762.56 | 12.0 / 18.0 | 1.0 / 2.0 | 2.9 / 0.1 | 2.0 / 0.0 |
+| `fork_exit_wait.own_16mib_at_once` | - | 44074.10 | - | 0.0 / - | 1.0 / - | 3.1 / - | 2.1 / - |
+| `fork_exit_wait.own_16mib_written_at_once` | - | 44692.56 | - | 0.0 / - | 1.0 / - | 3.2 / - | 2.1 / - |
 | `fork_exec_exit_wait` | 3183.64 | 29393.48 | 15829.67 | 14.0 / 49.5 | 1.0 / 2.0 | 10.0 / 0.4 | 4.1 / 0.0 |
 | `pipe_round_trip.programs` | 115.04 | 92.41 | 140.57 | 0.0 / 0.0 | 1.0 / 1.0 | 0.0 / 0.0 | 0.0 / 0.0 |
 | `signal_round_trip.programs` | - | 135.22 | 153.25 | 0.0 / 0.0 | 1.0 / 1.0 | 0.0 / 0.0 | 0.0 / 0.0 |
@@ -148,7 +151,7 @@ A native program starts another, much smaller program where a Linux program fork
 
 What the counts say:
 
-- **`fork()` shares the memory until it is written, as on Linux.** The page faults show it: 4,108 against 4,113 if the child writes all 16 MiB. Copying at once, with `BHARAT_ENABLE_COW: OFF`, takes 43 ms on x86_64 whatever the child writes. Sharing takes 6.5 ms if it writes nothing, 35 for a quarter and 117 for everything, so it loses once the child writes more than about a third. Most children write little before they end or call `execve()`.
+- **`fork()` shares the memory until it is written, as on Linux.** The page faults show it: 4,108 against 4,113 if the child writes all 16 MiB. Copying at once, which a program can choose in `/proc/bharat/copy` (ADR-055), takes 44 ms on x86_64 whatever the child writes. Memory that `madvise(MADV_DONTFORK)` leaves out costs nothing. Sharing takes 6.5 ms if it writes nothing, 35 for a quarter and 117 for everything, so it loses once the child writes more than about a third. Most children write little before they end or call `execve()`.
 - **On ARM64 sharing loses earlier.** One boot in ms, sharing and copying at once: 11 and 35 with nothing written, 69 and 35 with a quarter, 239 and 37 with everything. In the emulator each change of a page stops all CPUs. Real CPUs do that in hardware, so this has to be measured there.
 - **A new program takes almost twice as long as on Linux.** The likely reason is that each start gets new copies of the code pages, which the emulator has to translate again, while on Linux all programs of a file share them. That has not been proven.
 - **Changes of memory are faster than on Linux on x86_64.** `mmap`, one write and `munmap` took 148 µs while every change interrupted all CPUs, and take 37 now.

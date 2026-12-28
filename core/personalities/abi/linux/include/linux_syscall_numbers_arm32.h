@@ -26,6 +26,7 @@
 #define LINUX_ARM32_SYS_CLONE              120
 #define LINUX_ARM32_SYS_UNAME              122
 #define LINUX_ARM32_SYS_MPROTECT           125
+#define LINUX_ARM32_SYS_MADVISE            220
 #define LINUX_ARM32_SYS_WRITEV             146
 #define LINUX_ARM32_SYS_SCHED_YIELD        158
 #define LINUX_ARM32_SYS_NANOSLEEP          162

@@ -138,6 +138,17 @@ kstatus_t demand_region_fill_range(address_space_t *aspace, vm_region_t *region,
     return status;
 }
 
+/* The pages of a new region, in a build where no access may wait for one */
+static kstatus_t fill_unless_on_demand(address_space_t *aspace, vm_region_t *region) {
+#ifdef BHARAT_ENABLE_DEMAND_PAGING
+    (void)aspace; (void)region;
+    return K_OK;
+#else
+    return demand_region_fill_range(aspace, region, region->base,
+                                    region->base + (region->length - 1U), 0U);
+#endif
+}
+
 kstatus_t demand_region_reserve(address_space_t *aspace, uintptr_t base, size_t length,
                                 uint32_t prot, uint32_t map_flags, vm_inherit_t inherit,
                                 vm_region_t **out_region) {
@@ -155,16 +166,13 @@ kstatus_t demand_region_reserve(address_space_t *aspace, uintptr_t base, size_t 
                                                         inherit, &region);
     if (status != K_OK) return status;
     region->region_flags |= VM_REGION_FLAG_DEMAND;
-#ifndef BHARAT_ENABLE_DEMAND_PAGING
-    status = demand_region_fill_range(aspace, region, region->base,
-                                      region->base + (region->length - 1U), 0U);
+    status = fill_unless_on_demand(aspace, region);
     if (status != K_OK) {
         /* If a CPU does not answer, the pages stay with the region until the program ends */
         if (demand_region_close(aspace, region) == K_OK)
             (void)aspace_region_detach(aspace, base);
         return status;
     }
-#endif
     if (out_region) *out_region = region;
     return K_OK;
 }
@@ -217,12 +225,14 @@ static kstatus_t copy_now(address_space_t *to, vm_region_t *copy, const address_
 
 static kstatus_t region_copy(address_space_t *to, address_space_t *from, vm_region_t *region,
                              demand_copy_t how) {
+    if ((region->region_flags & VM_REGION_FLAG_NOT_COPIED) != 0U) return K_OK;
     /* Memory that belongs to a capability. The copy of a program gets no capability. */
     if (region->object ||
         (region->region_flags & (VM_REGION_FLAG_DEMAND | VM_REGION_FLAG_OWNS_PAGES)) == 0U)
         return K_ERR_UNSUPPORTED;
+    const bool empty = (region->region_flags & VM_REGION_FLAG_COPIED_EMPTY) != 0U;
     kstatus_t status = K_OK;
-    if ((region->region_flags & VM_REGION_FLAG_DEMAND) == 0U)
+    if ((region->region_flags & VM_REGION_FLAG_DEMAND) == 0U && !empty)
         status = list_loaded_pages(from, region);
     if (status != K_OK) return status;
     vm_region_t *copy = NULL;
@@ -230,7 +240,9 @@ static kstatus_t region_copy(address_space_t *to, address_space_t *from, vm_regi
                                               region->map_flags, region->inherit, &copy);
     if (status != K_OK) return status;
     copy->region_flags |= VM_REGION_FLAG_DEMAND |
-                          (region->region_flags & (VM_REGION_FLAG_STACK | VM_REGION_FLAG_READ_ONLY));
+                          (region->region_flags & (VM_REGION_FLAG_STACK | VM_REGION_FLAG_READ_ONLY |
+                                                   VM_REGION_FLAG_COPIED_EMPTY));
+    if (empty) return fill_unless_on_demand(to, copy);
     if (how == DEMAND_COPY_NOW) return copy_now(to, copy, from, region);
     status = shared_pages_take(from, region);
     return status == K_OK ? shared_pages_copy(to, from, region) : status;
@@ -249,10 +261,17 @@ static kstatus_t end_writing(address_space_t *aspace) {
     return K_OK;
 }
 
+bool demand_can_copy(const address_space_t *aspace, demand_copy_t how) {
+    /* Without translation, two programs cannot use one address */
+    return aspace && aspace->prot_domain &&
+           (aspace->prot_domain->mode == PROT_MODE_MMU_FULL ||
+            aspace->prot_domain->mode == PROT_MODE_MMU_LITE) &&
+           (how == DEMAND_COPY_NOW || SHARED_PAGES_EXIST);
+}
+
 kstatus_t demand_copy_memory(address_space_t *to, address_space_t *from, demand_copy_t how) {
     if (!to || !from || !to->prot_domain || !from->prot_domain) return K_ERR_BAD_STATE;
-    if (to->prot_domain->mode != PROT_MODE_MMU_FULL && to->prot_domain->mode != PROT_MODE_MMU_LITE)
-        return K_ERR_UNSUPPORTED; /* without translation, two programs cannot use one address */
+    if (!demand_can_copy(to, DEMAND_COPY_NOW)) return K_ERR_UNSUPPORTED;
     /* The CPU that owns both changes who holds a page */
     if (!SHARED_PAGES_EXIST || to->owner_core_id != from->owner_core_id) how = DEMAND_COPY_NOW;
     bool has_new_code = false;

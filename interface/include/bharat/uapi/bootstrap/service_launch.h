@@ -164,6 +164,20 @@
 #define BH_BOOTSTRAP_OP_CREATE_EXECUTABLE 49U
 #define BH_PROCESS_OP_OFFER_EXECUTABLE 50U
 #define BH_BOOTSTRAP_OP_START_EXECUTABLE 51U
+/* How fork() copies the memory of a program. Only programs of a kind that can copy themselves,
+ * like Linux ones, have this. It never changes what the programs may use: both pay for every page
+ * at the copy, whichever way it is made.
+ *
+ * SET_COPY_STRATEGY: on the capability to a program that has not started. arg0 is how the program
+ * and its copies are copied, arg1 which ways they may choose themselves, as BH_COPY_MAY(strategy)
+ * values, or 0 for none. Without this call it is BH_COPY_AUTOMATIC and they may not choose. Fails
+ * with BH_ERR_BAD_STATE if the program has started, with BH_ERR_INVALID_ARGUMENT for other values,
+ * and with BH_ERR_NOT_SUPPORTED if this build or this kind of program cannot do one of them. */
+#define BH_PROCESS_OP_SET_COPY_STRATEGY 52U
+#define BH_COPY_AUTOMATIC 0U /* the kernel decides */
+#define BH_COPY_SHARED 1U    /* both use the same pages until one of them writes */
+#define BH_COPY_AT_ONCE 2U   /* no write waits for a copy later */
+#define BH_COPY_MAY(strategy) (1U << (strategy))
 #define BH_EXECUTABLE_ABI_VERSION 1U
 #define BH_EXECUTABLE_FROM_MODULE 1U /* name says which module of the boot image */
 #define BH_EXECUTABLE_FROM_MEMORY 2U /* address and size, in the caller */

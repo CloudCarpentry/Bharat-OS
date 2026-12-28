@@ -23,7 +23,7 @@ This has run in QEMU only. No real hardware has been used, and no speed has been
 
 ## What was tested
 
-`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`), and lets them wait for pipes, events and timers with `read()`, `poll()` and `epoll_wait()` (`files.c`). It starts other programs with `fork()` and waits for them (`programs.c`), and replaces itself with `execve()` (`exec.c`), also as three programs that pipes join. It handles signals and ends other programs with them (`signals.c`).
+`core/services/core/linux_hello/main.c` is an ordinary C program. The Linux `gcc` for that CPU links it with the GNU C library, without any header or flag of Bharat-OS. It sorts numbers on the heap, uses 4 MiB of memory and 1 MiB of stack, keeps values in AVX, SIMD or floating point registers while another program runs, sleeps with `poll()` and `nanosleep()`, prints a floating-point number and returns from `main()`. It also starts threads with `pthread_create()` (`threads.c`), and lets them wait for pipes, events and timers with `read()`, `poll()` and `epoll_wait()` (`files.c`). It starts other programs with `fork()` and waits for them (`programs.c`), and chooses how it is copied (`copies.c`), and replaces itself with `execve()` (`exec.c`), also as three programs that pipes join. It handles signals and ends other programs with them (`signals.c`).
 
 `init` runs two of them at once on each CPU in turn, in the targets `x86_64_desktop_headless_linux`, `arm64_desktop_headless_linux`, `arm32_edge_headless_linux` and `riscv64_desktop_headless_linux`. The boot contract of each requires the output of all eight. The x86_64 program linked with musl has passed too, outside CI.
 
@@ -33,7 +33,7 @@ The ARM and RISC-V compilers come from `tools/environment/setup.sh --profile lin
 
 The launcher makes an executable image with `BH_BOOTSTRAP_OP_CREATE_EXECUTABLE` and the kind `BH_EXECUTABLE_LINUX`, and a program from it with `BH_BOOTSTRAP_OP_START_EXECUTABLE`. It then starts and reaps the program like any other. The name in the request becomes `argv[0]`. The older way still works: `BH_BOOTSTRAP_LINUX_PROGRAM` added to the opcode `BH_BOOTSTRAP_OP_CREATE_IMAGE`.
 
-Before it starts the program, the launcher can offer it images with `BH_PROCESS_OP_OFFER_EXECUTABLE`, each under an absolute path. These are the programs that `execve()` finds, and no others. See [ADR-052](../../../adr/ADR-052-executable-images.md) and `init_vm_check.c`, which does all of this.
+Before it starts the program, the launcher can offer it images with `BH_PROCESS_OP_OFFER_EXECUTABLE`, each under an absolute path. These are the programs that `execve()` finds, and no others. See [ADR-052](../../../adr/ADR-052-executable-images.md) and `init_vm_check.c`, which does all of this. It can also decide how `fork()` copies the program, see [Choosing how a program is copied](#choosing-how-a-program-is-copied).
 
 - The mark belongs to the program for good. All its system calls are then Linux system calls, so it cannot use a native one, and its capabilities are out of its reach.
 - The kernel must be built with `BHARAT_ENABLE_COMPAT_LINUX`. Without it the request fails, and nothing runs the image as a native program instead.
@@ -119,7 +119,7 @@ Not done:
 - **Both use the same memory until one of them writes** (ADR-054). The first write to a page takes a page fault and copies that page. The limit counts every page for both from the start, so a later write cannot fail for the limit. A build with `BHARAT_ENABLE_COW: OFF` copies all memory at once.
 - The home CPU does nothing else during `fork()`, which takes a few milliseconds for each 16 MiB in the emulator.
 - The child has the same home CPU as its parent. Its thread may run on any CPU.
-- **It gets only the right to execute the images that were offered to its parent**, each with a capability of its own that it cannot pass on. What the launcher has taken back is left out. `fork()` fails with `ENOSYS` if the program has memory that belongs to a capability.
+- **It gets only the right to execute the images that were offered to its parent**, each with a capability of its own that it cannot pass on. What the launcher has taken back is left out. `fork()` fails with `ENOSYS` if the program has memory that belongs to a capability and does not leave it out.
 - **All programs of a family share the limits of the first one**: its memory, 8 programs and its threads. At a limit `fork()` fails with `EAGAIN`, or `ENOMEM` if the machine has no memory, and nothing is left of the child.
 - `vfork()` is a `fork()`. The parent goes on at once.
 - When a program ends, its files close at once. Its memory is freed when its parent has asked how it ended.
@@ -127,6 +127,20 @@ Not done:
 - A program whose parent has ended goes on, and `getppid()` returns 0. The kernel cleans up when it ends, within about a second.
 - The launcher knows only the first program. When it releases that one, all others are ended.
 - An MPU build has no `fork()`, because two programs cannot have different memory at one address there. Native programs have none at all: they start others explicitly.
+
+### Choosing how a program is copied
+
+The launcher decides before the start, with `BH_PROCESS_OP_SET_COPY_STRATEGY` ([ADR-055](../../../adr/ADR-055-choosing-how-a-program-is-copied.md)). It also says what the program may choose itself, which is nothing if it does not say. The program reads and writes one word in `/proc/bharat/copy`:
+
+| Word | What `fork()` does | Good for |
+|---|---|---|
+| `auto` | What the build does best: sharing if it can | Programs that do not care |
+| `shared` | Both use the same pages until one writes | Children that write little |
+| `at-once` | Copies everything | Writes that must not wait for a copy later |
+
+A write fails with `EPERM` if the launcher did not allow this way, and with `EINVAL` for another word. Children and the programs that `execve()` starts keep the choice.
+
+Single areas need no permission. `madvise()` knows `MADV_DONTFORK`, `MADV_DOFORK`, `MADV_WIPEONFORK` and `MADV_KEEPONFORK`, which work as on Linux. Any other advice fails with `EINVAL`, and the C library goes on without it.
 
 ## Signals
 

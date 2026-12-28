@@ -60,6 +60,10 @@ typedef struct personality_ops {
      * under a name whose meaning the personality defines. NULL if its programs cannot. */
     kstatus_t (*offer_executable)(struct bh_process *process, const char *name, uint32_t cap);
 
+    /* How a program that has not started is copied, as BH_COPY_*, and which ways it may choose
+     * itself. The values are valid. NULL if its programs cannot copy themselves. */
+    kstatus_t (*set_copy_strategy)(struct bh_process *process, uint32_t strategy, uint32_t choices);
+
     /* After thread_notify(), called by the thread itself in the kernel when it is about to go
      * back to its program, from a system call, a fault or an interrupt. The frame holds the
      * registers with which the program continues, and may be changed. May wait, and may end
