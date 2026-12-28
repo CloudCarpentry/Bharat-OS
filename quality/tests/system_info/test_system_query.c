@@ -21,6 +21,10 @@ void sched_read_cpu_time(uint32_t core, uint32_t *busy_ticks, uint32_t *tick_hz)
     *busy_ticks = 10U + core;
     *tick_hz = 100;
 }
+/* CPU 1 takes only background work */
+bool sched_cpu_runs(uint32_t cpu, uint32_t priority) {
+    return cpu == 0U || priority == BH_PROCESS_PRIORITY_BACKGROUND;
+}
 bh_status_t bh_copy_to_user(void *to, const void *from, size_t size) {
     if (page_is_missing) return BH_ERR_FAULT;
     memcpy(to, from, size);
@@ -48,6 +52,9 @@ int main(void) {
     assert(info.version == BH_SYSTEM_INFO_ABI_VERSION && info.struct_size == sizeof(info));
     assert(info.cpus == 2U && info.busy_ticks == 11U && info.tick_hz == 100U);
     assert(info.total_memory == 1000U * PAGE_SIZE && info.free_memory == 400U * PAGE_SIZE);
+    assert(bh_system_info_cpu_runs(&info) == BH_CPU_RUNS_BACKGROUND);
+    assert(bh_system_query(BH_BOOTSTRAP_OP_QUERY_SYSTEM, 0, (uintptr_t)&info) == K_OK);
+    assert(bh_system_info_cpu_runs(&info) == (BH_CPU_RUNS_SYSTEM | BH_CPU_RUNS_TASK | BH_CPU_RUNS_BACKGROUND));
     assert(bh_system_query(BH_BOOTSTRAP_OP_QUERY_SYSTEM, 2, (uintptr_t)&info) == K_ERR_NOT_FOUND);
 
     assert(bh_system_query(BH_BOOTSTRAP_OP_QUERY_DEVICE, 0, (uintptr_t)&device) == K_OK);
