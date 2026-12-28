@@ -23,6 +23,8 @@ void riscv_hart_map_init(uint64_t boot_hart);
 kstatus_t riscv_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr);
 kstatus_t riscv_tlb_flush_range_broadcast(uint16_t asid, virt_addr_t start, size_t len);
 kstatus_t riscv_tlb_flush_all_broadcast(uint16_t asid);
+/* The same for this CPU and those in the mask */
+kstatus_t riscv_tlb_flush_cpus(uint64_t cpus, virt_addr_t start, size_t len);
 #endif
 
 #endif /* BHARAT_RISCV_HART_SMP_H */

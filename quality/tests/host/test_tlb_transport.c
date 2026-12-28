@@ -107,6 +107,8 @@ static hal_tlb_ops_t mock_ops;
 
 mm_mailbox_slot_t g_mm_mailboxes[MAX_CPUS];
 cpu_local_t g_cpu_locals[MAX_CPUS];
+
+address_space_t kernel_space;
 tlb_cpu_state_t g_tlb_cpu_state[MAX_CPUS];
 
 static bool g_panic_triggered = false;

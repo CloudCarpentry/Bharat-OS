@@ -142,7 +142,7 @@ Handlers, masks and the signals between programs and threads work with the GNU C
 - Faults are told apart: `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGTRAP`, and `SIGFPE` on x86_64. The other CPUs do not report a division by zero.
 - Up to 32 signals of a program can wait with their data. Then `sigqueue()` gives `EAGAIN`, and the others arrive without data. A thread that ends takes the signals that were only for it along.
 - A signal for the program that one thread can no longer take, because it blocks it now or ends, goes to another thread that accepts it.
-- `races.c`, `frames.c` and `code.c` of `linux_hello` test what is hard to hit: threads that end, block, wait, move and are replaced while signals arrive, damaged signal frames, and code that one thread changes and another runs. Each of the eight programs runs one of them. They also pass on Linux.
+- `races.c`, `frames.c`, `code.c` and `pages.c` of `linux_hello` test what is hard to hit: threads that end, block, wait, move and are replaced while signals arrive, damaged signal frames, code that one thread changes and another runs, and pages that lose their rights or are copied while threads on other CPUs write to them. Each of the eight programs runs one of them. They also pass on Linux.
 
 Not done:
 

@@ -15,6 +15,7 @@
 #include "races.h"
 #include "frames.h"
 #include "code.h"
+#include "pages.h"
 #include "threads.h"
 
 #define SMALL_COUNT 1000
@@ -217,6 +218,7 @@ int main(int argc, char **argv) {
     if (!failed && (part == 0 || part == -1)) failed = races_failed_step();
     if (!failed && (part == 1 || part == -1)) failed = frames_failed_step();
     if (!failed && (part == 2 || part == -1)) failed = code_failed_step();
+    if (!failed && (part == 2 || part == -1)) failed = pages_failed_step();
     if (!failed && !programs_leave_child()) failed = "a child that is left";
     if (!failed && !files_wait_forever()) failed = "threads that wait for ever";
     if (failed) {

@@ -357,8 +357,10 @@ static int x86_pt_map_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t pad
 
     if (res.level == 1 && res.entry_va) {
         pte_raw_t* pte = (pte_raw_t*)res.entry_va;
+        const bool was_present = (*pte & X86_PT_PRESENT) != 0U;
         *pte = aligned_paddr | flags_to_x86(flags);
-        x86_tlb_flush_page_local(vaddr);
+        /* An x86 CPU does not remember that there was no page */
+        if (was_present) x86_tlb_flush_page_local(vaddr);
         return 0;
     }
     return -1; // Should not reach here for 4k map unless error
@@ -682,6 +684,10 @@ static kstatus_t x86_tlb_flush_all_broadcast(uint16_t asid) {
     return x86_tlb_flush_all_cpus(0U, UINT64_MAX);
 }
 
+static kstatus_t x86_tlb_flush_these_cpus(uint64_t cpus, virt_addr_t start, size_t len) {
+    return x86_tlb_flush_cpus(cpus, start, len);
+}
+
 static hal_tlb_caps_t x86_tlb_caps = {
     .supports_page_flush = true,
     .supports_range_flush = true,
@@ -705,6 +711,7 @@ hal_tlb_ops_t x86_hal_tlb_ops = {
     .flush_page_broadcast  = x86_tlb_flush_page_broadcast,
     .flush_range_broadcast = x86_tlb_flush_range_broadcast,
     .flush_all_broadcast   = x86_tlb_flush_all_broadcast,
+    .flush_cpus            = x86_tlb_flush_these_cpus,
 };
 
 void x86_pt_caps_init(void) {

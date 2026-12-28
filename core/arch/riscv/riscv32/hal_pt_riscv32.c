@@ -414,6 +414,7 @@ hal_tlb_ops_t riscv32_hal_tlb_ops = {
     .flush_page_broadcast  = riscv_tlb_flush_page_broadcast,
     .flush_range_broadcast = riscv_tlb_flush_range_broadcast,
     .flush_all_broadcast   = riscv_tlb_flush_all_broadcast,
+    .flush_cpus            = riscv_tlb_flush_cpus,
 #endif
 };
 
@@ -439,6 +440,7 @@ static int riscv32_mpa_unmap_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_a
 
 static void riscv32_mpa_set_root(phys_addr_t root) {
     uint32_t satp = (1u << 31) | ((uint32_t)(root >> 12) & 0x003FFFFFu); // Sv32
+    __asm__ volatile("fence rw, rw" ::: "memory"); /* see flush_cpus in hal_tlb.h */
     __asm__ volatile("csrw satp, %0" :: "r"(satp) : "memory");
     __asm__ volatile("sfence.vma zero, zero" ::: "memory");
     __asm__ volatile(".word 0x0000100f" ::: "memory"); /* fence.i, see hal_cpu_publish_code() */
