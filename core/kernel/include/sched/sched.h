@@ -879,6 +879,11 @@ bool sched_cpu_is_silent(uint32_t cpu);
  * one. Call it on the thread's home CPU. */
 kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priority);
 
+/* The home for a program whose launcher names none: this CPU if threads of the priority may run
+ * here, otherwise the next one where they may, among those in mask (0 for all). At a home where
+ * they may not run they would travel there and back for nearly every system call. */
+uint32_t sched_choose_home(uint32_t mask, uint32_t priority);
+
 /* Lets a thread that was just enqueued here for the first time start on a CPU with less to do,
  * if it may run there. */
 void sched_spread_new_thread(bh_thread_t *thread);

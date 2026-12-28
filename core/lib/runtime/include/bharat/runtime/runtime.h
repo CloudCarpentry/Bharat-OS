@@ -38,7 +38,7 @@ bharat_handle_t bharat_runtime_get_bootstrap_cap(void);
 void bharat_runtime_log(const char *msg);
 
 const struct bharat_user_startup *bharat_runtime_get_startup(void);
-/* on_cpu is BH_BOOTSTRAP_ON_CPU(), or 0 for the caller's own CPU */
+/* on_cpu is BH_BOOTSTRAP_ON_CPU(), or 0 for the caller's own, or the next where the program may run */
 int bharat_bootstrap_launch(const char *name, uint32_t service_id,
                            uint32_t namesvc_cap, uint32_t delegate_launch,
                            uint32_t on_cpu, bh_bootstrap_launch_result_t *out);

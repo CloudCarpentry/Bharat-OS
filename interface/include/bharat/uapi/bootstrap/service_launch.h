@@ -173,8 +173,9 @@
 #define BH_WAIT_FOREVER 0U
 #define BH_THREAD_ABI_VERSION 1U
 #define BH_THREAD_STACK_ALIGNMENT 16U
-/* OR this into LAUNCH or CREATE_IMAGE to create the program on that CPU instead of the
- * caller's. The program's system calls and IPC then run there, wherever it computes. */
+/* OR this into LAUNCH or CREATE_IMAGE to create the program on that CPU. The program's system
+ * calls and IPC then run there, wherever it computes. Without it the program is created on the
+ * caller's CPU, or on the next one where its priority may run if that one is reserved. */
 #define BH_BOOTSTRAP_ON_CPU_SHIFT 16U
 #define BH_BOOTSTRAP_ON_CPU(cpu) (((uint32_t)(cpu) + 1U) << BH_BOOTSTRAP_ON_CPU_SHIFT)
 /* OR this into CREATE_IMAGE when the image is an unmodified Linux program. Its system calls

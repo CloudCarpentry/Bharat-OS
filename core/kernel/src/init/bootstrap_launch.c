@@ -485,10 +485,11 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
 /* --- Creating a program --- */
 
 /* The CPU that is to own a new program, from the opcode of the request. */
-static kstatus_t program_home(const bh_process_t *launcher, uintptr_t opcode, uint32_t *out) {
+static kstatus_t program_home(const bh_process_t *launcher, uintptr_t opcode, uint32_t priority,
+                              uint32_t *out) {
     uintptr_t choice = (opcode >> BH_BOOTSTRAP_ON_CPU_SHIFT) & 0xFFU;
     if (choice == 0U) {
-        *out = hal_cpu_get_id();
+        *out = sched_choose_home(launcher->cpu_limit, priority);
         return K_OK;
     }
     if (choice > 32U) return K_ERR_INVALID_CPU; /* the width of a CPU mask */
@@ -569,8 +570,6 @@ static kstatus_t create_image(bh_process_t *parent, uintptr_t opcode, uintptr_t 
     uint32_t cpu = 0;
     const uintptr_t personality = opcode >> BH_BOOTSTRAP_PERSONALITY_SHIFT;
     if (personality > BH_PERSONALITY_MAX) return K_ERR_INVALID_ARG;
-    kstatus_t status = program_home(parent, opcode, &cpu);
-    if (status != K_OK) return status;
     bh_process_image_request_t req;
     bh_status_t copy = bh_copy_from_user(&req, (const void *)arg0, sizeof(req));
     if (copy != BH_OK) return bh_status_to_kstatus(copy);
@@ -579,6 +578,8 @@ static kstatus_t create_image(bh_process_t *parent, uintptr_t opcode, uintptr_t 
         req.image_size > UINTPTR_MAX - req.image_address ||
         req.priority > SCHED_MAX_PRIORITY || req.name[31] != 0)
         return K_ERR_INVALID_ARG;
+    kstatus_t status = program_home(parent, opcode, req.priority, &cpu);
+    if (status != K_OK) return status;
     copy = bh_user_range_validate((void *)arg1, sizeof(bh_process_image_result_t), BH_USER_ACCESS_WRITE);
     if (copy != BH_OK) return bh_status_to_kstatus(copy);
     void *bytes = kmalloc(req.image_size);
@@ -665,8 +666,6 @@ static kstatus_t start_executable(bh_process_t *parent, uintptr_t opcode, uintpt
                                   uintptr_t arg1) {
     uint32_t cpu = 0;
     if ((opcode >> BH_BOOTSTRAP_PERSONALITY_SHIFT) != 0U) return K_ERR_INVALID_ARG;
-    kstatus_t status = program_home(parent, opcode, &cpu);
-    if (status != K_OK) return status;
     bh_executable_start_t req;
     bh_status_t copied = bh_copy_from_user(&req, (const void *)arg0, sizeof(req));
     if (copied == BH_OK)
@@ -676,6 +675,8 @@ static kstatus_t start_executable(bh_process_t *parent, uintptr_t opcode, uintpt
     if (req.version != BH_EXECUTABLE_ABI_VERSION || req.struct_size != sizeof(req) ||
         req.priority > SCHED_MAX_PRIORITY || req.name[sizeof(req.name) - 1U] != 0)
         return K_ERR_INVALID_ARG;
+    kstatus_t status = program_home(parent, opcode, req.priority, &cpu);
+    if (status != K_OK) return status;
     const executable_image_t *image;
     status = find_executable(parent->security_sandbox_ctx, req.executable_cap, CAP_RIGHT_EXECUTE,
                              &image);
@@ -744,7 +745,7 @@ static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *a
                                uintptr_t opcode, uintptr_t arg0, uintptr_t arg1) {
     uint32_t cpu = 0;
     if ((opcode >> BH_BOOTSTRAP_PERSONALITY_SHIFT) != 0U) return K_ERR_INVALID_ARG;
-    kstatus_t status = program_home(parent, opcode, &cpu);
+    kstatus_t status = program_home(parent, opcode, BH_PROCESS_PRIORITY_SYSTEM, &cpu);
     if (status != K_OK) return status;
     bh_bootstrap_launch_request_t req;
     bh_status_t copy = bh_copy_from_user(&req, (const void *)arg0, sizeof(req));

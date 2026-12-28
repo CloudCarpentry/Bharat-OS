@@ -185,7 +185,7 @@ The table was measured on 2026-12-27, before threads started on other CPUs. From
 ### Analysis (Linux Personality vs. Actual Linux)
 1. **Thread creation & synchronization (`thread_start_and_join`, `pipe_round_trip`, `futex_round_trip`)**: On `x86_64`, `arm64`, and `riscv64`, Bharat-OS Linux personality is **4.4x–11.9x faster** than actual Linux under QEMU TCG, because Bharat-OS maps Linux threads, pipes, and futexes directly to lightweight core-local kernel threads and waitqueues without full Linux VFS/POSIX/RCU overhead.
 2. **`clock_gettime` vDSO**: Actual Linux uses userland vDSO (`0.09–0.24 µs`), whereas Bharat-OS Linux personality traps into the kernel (`1.82–4.97 µs`).
-3. **ARM32 Linux Personality Anomaly**: `arm32_edge_headless_linux` uses the debug preset (`arm32-qemu-mmu-lite-headless`) and exhibited ~`685 µs` per syscall and hung in `pipe_round_trip`, highlighting an optimization and debugging target for ARM32 Linux compatibility.
+3. **ARM32 Linux Personality Anomaly**: `arm32_edge_headless_linux` uses the debug preset (`arm32-qemu-mmu-lite-headless`) and showed ~`685 µs` per syscall. The cause was the home of the program: in a mixed-critical build CPU 0 is reserved for system work, so the thread went there and back for nearly every call, four moves for `signal_to_itself`. The benchmark now leaves the home to the kernel, which takes a CPU where the program may run. `signal_to_itself` went from 1,857 to 43 µs and `pipe_round_trip` from about 2,700 to 65. The numbers for arm32 in the table above are older than that. Ordinary programs may use only two of the four CPUs in such a build, so `compute_and_call.threads_4` is not comparable with Linux on four.
 4. **RISC-V 32**: Bharat-OS Linux personality does not support `riscv32` yet (`UNSUPPORTED`), and no `riscv32` Linux kernel/toolchain is packaged on Ubuntu/Debian (`BLOCKED`).
 
 ---
@@ -223,6 +223,6 @@ Measured with `tools/bench/run_smp_bench.py` across all 5 canonical architecture
 |---|---|---|---|
 | `x86_64` | PASS | PASS | PASS |
 | `arm64` | PASS | PASS | PASS |
-| `arm32` | PASS | PARTIAL (`pipe_round_trip` hung) | PASS |
+| `arm32` | PASS | PASS (did not finish before the home of the program was right) | PASS |
 | `riscv64` | PASS | PASS | PASS |
 | `riscv32` | PASS | UNSUPPORTED (no `riscv32` Linux personality) | BLOCKED (no `riscv32` Linux kernel/toolchain) |
