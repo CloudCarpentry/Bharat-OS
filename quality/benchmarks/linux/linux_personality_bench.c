@@ -156,6 +156,159 @@ static void op_mmap_touch_munmap(void) {
     (void)munmap((void *)p, 4096);
 }
 
+static void op_mmap_touch_munmap_64k(void) {
+    const size_t size = 16 * 4096;
+    volatile char *p = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        puts("LINUX_BENCH: FAILED mmap_64k");
+        return;
+    }
+    for (size_t off = 0; off < size; off += 4096) p[off] = 1;
+    (void)munmap((void *)p, size);
+}
+
+static void op_pipe_create_close(void) {
+    int fds[2];
+    if (pipe(fds) != 0) {
+        puts("LINUX_BENCH: FAILED pipe_create_close");
+        return;
+    }
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static int g_ready_pipe[2];
+
+static void op_poll_ready_fd(void) {
+    struct pollfd pfd = {.fd = g_ready_pipe[0], .events = POLLIN};
+    if (poll(&pfd, 1, 0) != 1 || !(pfd.revents & POLLIN)) {
+        puts("LINUX_BENCH: FAILED poll_ready_fd");
+    }
+}
+
+static int write_all(int fd, const void *buf, size_t len) {
+    const char *p = (const char *)buf;
+    while (len > 0) {
+        const ssize_t n = write(fd, p, len);
+        if (n <= 0) return -1;
+        p += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static int read_all(int fd, void *buf, size_t len) {
+    char *p = (char *)buf;
+    while (len > 0) {
+        const ssize_t n = read(fd, p, len);
+        if (n <= 0) return -1;
+        p += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+#define PIPE_4K_SIZE 4096
+static int g_request[2], g_reply[2];
+static char g_pipe_4k_tx[PIPE_4K_SIZE];
+static char g_pipe_4k_rx[PIPE_4K_SIZE];
+
+static void *pipe_4k_service(void *arg) {
+    static char buf[PIPE_4K_SIZE];
+    (void)arg;
+    while (read_all(g_request[0], buf, sizeof(buf)) == 0 && buf[0] != 0 &&
+           write_all(g_reply[1], buf, sizeof(buf)) == 0) {}
+    return NULL;
+}
+
+static void op_pipe_transfer_4k(void) {
+    g_pipe_4k_tx[0] = 1;
+    if (write_all(g_request[1], g_pipe_4k_tx, sizeof(g_pipe_4k_tx)) != 0 ||
+        read_all(g_reply[0], g_pipe_4k_rx, sizeof(g_pipe_4k_rx)) != 0) {
+        puts("LINUX_BENCH: FAILED pipe_transfer_4k");
+    }
+}
+
+static pthread_mutex_t g_cv_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_cv_ask = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_cv_ans = PTHREAD_COND_INITIALIZER;
+static int g_cv_turn;
+static int g_cv_stop;
+
+static void *condvar_service(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&g_cv_lock);
+    for (;;) {
+        while (!g_cv_turn && !g_cv_stop) pthread_cond_wait(&g_cv_ask, &g_cv_lock);
+        if (g_cv_stop) break;
+        g_cv_turn = 0;
+        pthread_cond_signal(&g_cv_ans);
+    }
+    pthread_mutex_unlock(&g_cv_lock);
+    return NULL;
+}
+
+static void op_condvar_round_trip(void) {
+    pthread_mutex_lock(&g_cv_lock);
+    g_cv_turn = 1;
+    pthread_cond_signal(&g_cv_ask);
+    while (g_cv_turn) pthread_cond_wait(&g_cv_ans, &g_cv_lock);
+    pthread_mutex_unlock(&g_cv_lock);
+}
+
+#define PARALLEL_IPC_PAIRS 2
+#define PARALLEL_IPC_TRIPS 50
+
+struct ipc_pair {
+    int req[2];
+    int rep[2];
+};
+
+static void *parallel_ipc_responder(void *arg) {
+    struct ipc_pair *pair = (struct ipc_pair *)arg;
+    char b;
+    for (int i = 0; i < PARALLEL_IPC_TRIPS; ++i) {
+        if (read(pair->req[0], &b, 1) != 1 || write(pair->rep[1], &b, 1) != 1) return NULL;
+    }
+    return NULL;
+}
+
+static void *parallel_ipc_requester(void *arg) {
+    struct ipc_pair *pair = (struct ipc_pair *)arg;
+    char b = 1;
+    for (int i = 0; i < PARALLEL_IPC_TRIPS; ++i) {
+        if (write(pair->req[1], &b, 1) != 1 || read(pair->rep[0], &b, 1) != 1) return NULL;
+    }
+    return NULL;
+}
+
+static void op_parallel_ipc_4cpus(void) {
+    struct ipc_pair pairs[PARALLEL_IPC_PAIRS];
+    pthread_t req_t[PARALLEL_IPC_PAIRS], rep_t[PARALLEL_IPC_PAIRS];
+    for (int i = 0; i < PARALLEL_IPC_PAIRS; ++i) {
+        if (pipe(pairs[i].req) != 0 || pipe(pairs[i].rep) != 0) {
+            puts("LINUX_BENCH: FAILED parallel_ipc_pipe");
+            return;
+        }
+    }
+    for (int i = 0; i < PARALLEL_IPC_PAIRS; ++i) {
+        if (pthread_create(&rep_t[i], NULL, parallel_ipc_responder, &pairs[i]) != 0 ||
+            pthread_create(&req_t[i], NULL, parallel_ipc_requester, &pairs[i]) != 0) {
+            puts("LINUX_BENCH: FAILED parallel_ipc_thread");
+            return;
+        }
+    }
+    for (int i = 0; i < PARALLEL_IPC_PAIRS; ++i) {
+        pthread_join(req_t[i], NULL);
+        pthread_join(rep_t[i], NULL);
+        close(pairs[i].req[0]);
+        close(pairs[i].req[1]);
+        close(pairs[i].rep[0]);
+        close(pairs[i].rep[1]);
+    }
+}
+
 static void *nothing(void *arg) {
     (void)arg;
     return NULL;
@@ -168,8 +321,6 @@ static void op_thread_start_and_join(void) {
         puts("LINUX_BENCH: FAILED thread");
     }
 }
-
-static int g_request[2], g_reply[2];
 
 static void *pipe_service(void *arg) {
     char byte;
@@ -395,7 +546,17 @@ int main(int argc, char **argv) {
     measure("syscall.getpid", 2000, op_syscall_getpid);
     measure("syscall.clock_gettime", 2000, op_clock_gettime);
     measure("yield", 2000, op_yield);
+    measure("pipe_create_close", 500, op_pipe_create_close);
+    if (pipe(g_ready_pipe) == 0) {
+        const char ready = 1;
+        if (write(g_ready_pipe[1], &ready, 1) == 1) {
+            measure("poll_ready_fd", 500, op_poll_ready_fd);
+        }
+        close(g_ready_pipe[0]);
+        close(g_ready_pipe[1]);
+    }
     measure("mmap_touch_munmap", 200, op_mmap_touch_munmap);
+    measure("mmap_touch_munmap_64k", 100, op_mmap_touch_munmap_64k);
     measure("thread_start_and_join", 100, op_thread_start_and_join);
 
     if (pipe(g_request) == 0 && pipe(g_reply) == 0) {
@@ -414,6 +575,23 @@ int main(int argc, char **argv) {
         close(g_reply[1]);
     } else {
         puts("LINUX_BENCH: SKIPPED pipe_round_trip");
+    }
+
+    if (pipe(g_request) == 0 && pipe(g_reply) == 0) {
+        pthread_t service;
+        memset(g_pipe_4k_tx, 0x5a, sizeof(g_pipe_4k_tx));
+        if (pthread_create(&service, NULL, pipe_4k_service, NULL) == 0) {
+            measure("pipe_transfer_4k", 150, op_pipe_transfer_4k);
+            g_pipe_4k_tx[0] = 0;
+            (void)write_all(g_request[1], g_pipe_4k_tx, sizeof(g_pipe_4k_tx));
+            pthread_join(service, NULL);
+        } else {
+            puts("LINUX_BENCH: FAILED pipe_4k_thread");
+        }
+        close(g_request[0]);
+        close(g_request[1]);
+        close(g_reply[0]);
+        close(g_reply[1]);
     }
 
     measure_beside("mmap_beside_3_reading_threads", wait_for_pipe);
@@ -436,6 +614,23 @@ int main(int argc, char **argv) {
         puts("LINUX_BENCH: SKIPPED futex_round_trip");
     }
 
+    {
+        pthread_t service;
+        g_cv_turn = 0;
+        g_cv_stop = 0;
+        if (pthread_create(&service, NULL, condvar_service, NULL) == 0) {
+            measure("condvar_round_trip", 300, op_condvar_round_trip);
+            pthread_mutex_lock(&g_cv_lock);
+            g_cv_stop = 1;
+            pthread_cond_signal(&g_cv_ask);
+            pthread_mutex_unlock(&g_cv_lock);
+            pthread_join(service, NULL);
+        } else {
+            puts("LINUX_BENCH: FAILED condvar_thread");
+        }
+    }
+
+    measure("parallel_ipc.threads_4", 5, op_parallel_ipc_4cpus);
     measure("compute_and_call.threads_4", 1, op_compute_and_call_together);
     measure_signal_to_itself();
 
