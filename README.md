@@ -95,6 +95,16 @@ We distinguish between our **architectural design goals** and the **current impl
 
 The goal is not to write a separate OS fork for every new device. **The goal is one stable architectural foundation from which many distinct products can be composed.** Note: Bharat-OS is in active development; it does not currently replace all vendor BSPs, GPU/NPU runtimes, Linux compatibility stacks, or OTA solutions unless explicitly verified in our evidence matrix.
 
+<p align="center">
+  <img
+    src="docs/assets/architecture/platform-architecture.svg"
+    alt="Bharat-OS Target Architecture: One Kernel, Many Products"
+    width="92%"
+  />
+</p>
+
+See the [Multi-Industry Platform Development Roadmap](docs/roadmap/MASTER-PLATFORM-ROADMAP.md) and the active convergence backlog in [ROADMAP.md](ROADMAP.md) for the complete platform, hardware board, Nirmaan delivery, and industry pack plans.
+
 ---
 
 ## 🛡️ The BHARAT Architecture

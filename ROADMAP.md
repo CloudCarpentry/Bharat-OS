@@ -125,7 +125,22 @@ Eventually, every Bharat-OS release artifact should ship with a matching Softwar
 
 ---
 
-## 3. Mandatory Qualification Matrix
+## 3. Multi-Industry Platform Development Roadmap
+
+Beyond the active P0/P1/P2 convergence backlog above, the long-term **One Kernel, Many Products** platform programme — covering reusable kernel mechanisms, core services, drivers, reference hardware boards, Nirmaan product delivery, and 11 industry verticals — lives under [`docs/roadmap/`](docs/roadmap/MASTER-PLATFORM-ROADMAP.md):
+
+- **Master Platform Programme**: [`docs/roadmap/MASTER-PLATFORM-ROADMAP.md`](docs/roadmap/MASTER-PLATFORM-ROADMAP.md) (Target Architecture, 10 configuration dimensions, L0–L6 qualification ladder, M1–M12 workstreams, parallel agent ownership)
+- **Core Platform Roadmaps**:
+  - [`docs/roadmap/CORE-KERNEL-ROADMAP.md`](docs/roadmap/CORE-KERNEL-ROADMAP.md) (`BH-KRN-001`..`015`, mixed-criticality scheduler)
+  - [`docs/roadmap/CORE-SERVICES-ROADMAP.md`](docs/roadmap/CORE-SERVICES-ROADMAP.md) (20 reusable userland services)
+  - [`docs/roadmap/DRIVER-ROADMAP.md`](docs/roadmap/DRIVER-ROADMAP.md) (16 reusable driver families)
+  - [`docs/roadmap/HARDWARE-BOARD-ROADMAP.md`](docs/roadmap/HARDWARE-BOARD-ROADMAP.md) (`BH-BSP-001`..`010`, reference board candidates)
+  - [`docs/roadmap/PRODUCT-DELIVERY-ROADMAP.md`](docs/roadmap/PRODUCT-DELIVERY-ROADMAP.md) (`BH-DEL-001`..`016`, 8-stage Nirmaan pipeline & image formats)
+- **Industry Verticals** (`docs/roadmap/industries/`): [Desktop & Mobile](docs/roadmap/industries/desktop-mobile.md) · [Android](docs/roadmap/industries/android.md) · [Industrial](docs/roadmap/industries/industrial.md) · [Automotive](docs/roadmap/industries/automotive.md) · [Drone](docs/roadmap/industries/drone.md) · [Robotics](docs/roadmap/industries/robotics.md) · [AI Compute](docs/roadmap/industries/ai-compute.md) · [Cloud Hypervisor](docs/roadmap/industries/cloud-hypervisor.md) · [Networking](docs/roadmap/industries/networking.md) · [Telecom & RAN](docs/roadmap/industries/telecom-ran.md) · [Smart TV & Additional Sectors](docs/roadmap/industries/multimedia-tv.md)
+
+---
+
+## 4. Mandatory Qualification Matrix
 
 Every ticket moving from PLANNED to DONE must pass:
 ```bash

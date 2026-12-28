@@ -26,6 +26,7 @@ This directory is the canonical documentation hub for Bharat-OS.
 flowchart TD
   A[docs/] --> B[architecture/]
   A --> C[adr/]
+  A --> R[roadmap/]
   A --> D[dev/]
   A --> E[testing/]
   A --> F[reviews/]
@@ -33,6 +34,7 @@ flowchart TD
   A --> H[archive/]
   B --> B1[Subsystem + contracts + roadmaps]
   C --> C1[Architecture decisions]
+  R --> R1[Multi-industry platform & vertical roadmaps]
   D --> D1[Contributor + build + policy guides]
   E --> E1[Test matrix + E2E]
   F --> F1[Gap analysis + audit notes]
@@ -53,6 +55,7 @@ flowchart TD
 | Area | Purpose | Entry Point |
 |---|---|---|
 | `architecture/` | Core architecture, contracts, subsystems, profile plans | [`docs/architecture/README.md`](architecture/README.md) |
+| `roadmap/` | Multi-industry platform roadmap, core & vertical work packages | [`docs/roadmap/MASTER-PLATFORM-ROADMAP.md`](roadmap/MASTER-PLATFORM-ROADMAP.md) |
 | `adr/` | Architecture Decision Records lifecycle + index | [`docs/adr/README.md`](adr/README.md) |
 | `dev/` | Developer workflows, tooling, governance docs | [`docs/dev/developer_guidelines.md`](dev/developer_guidelines.md) |
 | `testing/` | E2E and run-matrix guidance | [`docs/testing/run-matrix.md`](testing/run-matrix.md) |
