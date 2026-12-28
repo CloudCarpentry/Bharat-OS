@@ -3,6 +3,7 @@
 #define BHARAT_LINUX_COMPAT_H
 
 #include <stdint.h>
+#include "sched/wait_source.h"
 #include "subsys.h"
 
 #define LINUX_MAX_FDS 256
@@ -42,10 +43,19 @@ typedef struct linux_process_state {
     linux_fd_map_t fd_table[LINUX_MAX_FDS];
     int next_fd;
     char cwd[256];
+    uint64_t parent_id;     /* process_id of the Linux program that waits for this one, or 0 */
+    uint64_t first_id;      /* of the program that the launcher started; see linux_family.h */
+    wait_source_t children; /* one was made, ended or taken away */
 } linux_process_state_t;
 
 linux_process_state_t *linux_get_or_create_process_state(struct bh_process *proc);
 void linux_destroy_process_state(struct bh_process *proc);
+/* The program has no thread any more: closes its files, whose other ends may wait for that */
+void linux_program_ended(struct bh_process *proc);
+/* The same open files and directory for a copy of the program, or NULL */
+linux_process_state_t *linux_copy_process_state(const linux_process_state_t *from);
+/* One more entry of a file table refers to what this one does */
+void linux_file_claim(const linux_fd_map_t *file);
 
 int linux_subsys_init(subsys_instance_t* env);
 int linux_map_fd_to_capability(subsys_instance_t* env, int linux_fd, uint32_t cap, linux_fd_type_t type);

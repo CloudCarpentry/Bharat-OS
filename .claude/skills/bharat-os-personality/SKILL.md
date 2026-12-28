@@ -19,7 +19,7 @@ Bharat-OS supports ecosystem personalities (Linux, Android, POSIX) to allow runn
    - Personalities act as translation shims that map foreign interfaces to native Bharat-OS primitives:
      - Linux `futex` -> Native kernel waitqueue / fast-lock mechanism.
      - Linux `epoll` / `eventfd` / `timerfd` -> Native async notification channels and HAL timers.
-     - Linux `fork` / `execve` -> Native `process_manager` lifecycle + `vm_manager` address space creation.
+     - Linux `fork` -> `process_copy_current()`; who is the parent of whom is only in `linux_family.c`. Never copy a capability table: give the child each thing it may use, after a check (ADR-051).
      - Android `Binder` -> Native microkernel IPC / uRPC capability-delegated endpoints.
      - Linux `procfs` / `sysfs` -> Virtual filesystem service routing.
 3. **Security Invariants**:

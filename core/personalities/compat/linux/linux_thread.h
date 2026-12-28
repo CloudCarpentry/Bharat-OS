@@ -4,6 +4,19 @@
 #include "sched/sched.h"
 #include "trap/syscall_context.h"
 
+/* Flags of clone() */
+#define LINUX_CLONE_VM 0x00000100U
+#define LINUX_CLONE_FS 0x00000200U
+#define LINUX_CLONE_FILES 0x00000400U
+#define LINUX_CLONE_SIGHAND 0x00000800U
+#define LINUX_CLONE_THREAD 0x00010000U
+#define LINUX_CLONE_SYSVSEM 0x00040000U
+#define LINUX_CLONE_SETTLS 0x00080000U
+#define LINUX_CLONE_PARENT_SETTID 0x00100000U
+#define LINUX_CLONE_CHILD_CLEARTID 0x00200000U
+#define LINUX_CLONE_DETACHED 0x00400000U /* Linux ignores it, and musl sets it */
+#define LINUX_CLONE_CHILD_SETTID 0x01000000U
+
 /* What the layer keeps for each thread, in bh_thread_t.personality_data */
 enum {
     LINUX_THREAD_CLEAR_TID = 0, /* address of a word to clear, and to wake, when it ends */

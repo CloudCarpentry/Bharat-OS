@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "linux_errno.h"
+#include "linux_family.h"
 #include "linux_futex.h"
 #include "linux_thread.h"
 #include "linux_types.h"
@@ -165,6 +166,19 @@ void sched_sleep(uint64_t ticks) {
 void bh_thread_yield(void) { note("yield"); }
 uint32_t sched_allowed_cpus(const bh_thread_t *thread) { return thread->affinity_mask & 0xFU; }
 
+long linux_program_number(const bh_process_t *process) { return (long)process->process_id; }
+static uintptr_t g_fork_flags;
+static bool g_fork_has_pointer;
+long linux_fork(bh_syscall_ctx_t *ctx, uintptr_t flags, uintptr_t stack, uintptr_t parent_tid,
+                uintptr_t child_tid, const uintptr_t *thread_pointer) {
+    assert(ctx->process == &g_process && stack == 0U && parent_tid == (uintptr_t)&g_parent_tid &&
+           child_tid == (uintptr_t)&g_child_tid && (!thread_pointer || *thread_pointer == TLS));
+    g_fork_flags = flags;
+    g_fork_has_pointer = thread_pointer != NULL;
+    note("fork");
+    return 77;
+}
+
 static long result_of(bh_operation_result_t (*call)(bh_syscall_ctx_t *), uintptr_t a, uintptr_t b,
                       uintptr_t c, uintptr_t d, uintptr_t e, uintptr_t f) {
     bh_syscall_ctx_t ctx = {.thread = g_current, .process = &g_process, .frame = &g_frame,
@@ -240,8 +254,14 @@ static void test_clone(void) {
     assert(g_child->personality_data[LINUX_THREAD_CLEAR_TID] == 0U);
     assert(clone_with(0x1010F00U, STACK) == g_child_tid);
 
-    /* Another program, a thread that shares less, a new namespace, and a signal at the end */
-    static const uintptr_t refused[] = {17U, 0x4111U, 0x10E00U, 0x10D00U, 0x10B00U, 0x10700U,
+    /* A copy of the program: what glibc gives, and with a new thread pointer */
+    reset();
+    assert(clone_with(0x1200011U, 0U) == 77 && g_fork_flags == 0x1200011U && !g_fork_has_pointer);
+    assert(clone_with(0x80011U, 0U) == 77 && g_fork_has_pointer && noted("fork fork "));
+
+    /* A program that shares memory, one that sends no signal or another one at its end, a thread
+     * that shares less, a new namespace, and a thread with a signal at the end */
+    static const uintptr_t refused[] = {0U, 10U, 0x20000011U, 0x4111U, 0x10E00U, 0x10D00U, 0x10B00U, 0x10700U,
                                         0xF00U, THREAD_FLAGS | 0x20000000U, THREAD_FLAGS | 17U};
     reset();
     for (uint32_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)

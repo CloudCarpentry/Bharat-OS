@@ -47,4 +47,11 @@ void demand_region_free_pages(address_space_t *aspace, vm_region_t *region);
 /* Moves the pages from address `to`->base on. Both regions have their final range. */
 void demand_region_split(vm_region_t *from, vm_region_t *to);
 
+/* Gives the new space `to`, which no CPU has used yet, a copy of all private memory of `from`,
+ * at the same addresses. The account of `to` pays. K_ERR_UNSUPPORTED if `from` has memory that belongs to a capability, or
+ * if there is no address translation. Destroy `to` after a failure.
+ *
+ * All pages are copied here. Sharing them until one side writes has to give the same result. */
+kstatus_t demand_copy_memory(address_space_t *to, const address_space_t *from);
+
 #endif

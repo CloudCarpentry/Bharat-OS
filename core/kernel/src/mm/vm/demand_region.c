@@ -2,6 +2,7 @@
 
 #include "bharat_config.h"
 #include "atomic.h"
+#include "hal/hal.h"
 #include "kernel.h"
 #include "lib/base/string.h"
 #include "mm.h"
@@ -46,7 +47,9 @@ static bool region_flush(address_space_t *aspace, const vm_region_t *region) {
     return tlb_invalidate_all(aspace, region->base, region->length, kind) == 0;
 }
 
-static kstatus_t page_add(address_space_t *aspace, vm_region_t *region, uintptr_t address) {
+/* from: what the page contains, for a space that no CPU has used yet, or NULL for zeros */
+static kstatus_t page_add(address_space_t *aspace, vm_region_t *region, uintptr_t address,
+                          const void *from) {
     kstatus_t status = mem_account_charge(aspace->account, PAGE_SIZE);
     if (status != K_OK) return status;
 
@@ -62,8 +65,10 @@ static kstatus_t page_add(address_space_t *aspace, vm_region_t *region, uintptr_
     void *contents = physmap_phys_to_virt(physical);
     status = K_ERR_NO_MEMORY;
     if (page && contents) {
-        memset(contents, 0, PAGE_SIZE);
-        smp_wmb(); /* another CPU that finds the page finds the zeros */
+        if (from) memcpy(contents, from, PAGE_SIZE);
+        else memset(contents, 0, PAGE_SIZE);
+        if (from && (region->prot & VM_PROT_EXEC) != 0U) hal_cpu_write_back_code(contents, PAGE_SIZE);
+        smp_wmb(); /* another CPU that finds the page finds what is in it */
         status = (kstatus_t)prot_domain_map_region(aspace->prot_domain, address, physical,
                                                    PAGE_SIZE, region->prot);
     }
@@ -75,7 +80,7 @@ static kstatus_t page_add(address_space_t *aspace, vm_region_t *region, uintptr_
     page->object_id = address;
     list_add_tail(&page->list, &region->pages);
     /* A CPU that remembers the kernel's mapping would write to other memory */
-    if (replaces && tlb_invalidate_all(aspace, address, PAGE_SIZE, TLB_INV_PAGE) != 0) {
+    if (replaces && !from && tlb_invalidate_all(aspace, address, PAGE_SIZE, TLB_INV_PAGE) != 0) {
         if (prot_domain_unmap_region(aspace->prot_domain, address, PAGE_SIZE) == K_OK)
             page->object_id |= PAGE_UNMAPPED;
         return K_ERR_TIMEOUT;
@@ -93,7 +98,7 @@ kstatus_t demand_region_fill(address_space_t *aspace, vm_region_t *region, uintp
     kstatus_t status = access_check(region, access);
     if (status != K_OK) return status;
     const uintptr_t page = address & ~(uintptr_t)(PAGE_SIZE - 1U);
-    if (!demand_page_is_present(aspace, page)) return page_add(aspace, region, page);
+    if (!demand_page_is_present(aspace, page)) return page_add(aspace, region, page, NULL);
     /* A CPU may remember that there was no page. If the flush fails, it asks again. */
     (void)tlb_invalidate_all(aspace, page, PAGE_SIZE, TLB_INV_PAGE);
     return K_OK;
@@ -105,7 +110,7 @@ kstatus_t demand_region_fill_range(address_space_t *aspace, vm_region_t *region,
     const uintptr_t last_page = last & ~(uintptr_t)(PAGE_SIZE - 1U);
     for (uintptr_t page = first & ~(uintptr_t)(PAGE_SIZE - 1U); status == K_OK;
          page += PAGE_SIZE) {
-        if (!demand_page_is_present(aspace, page)) status = page_add(aspace, region, page);
+        if (!demand_page_is_present(aspace, page)) status = page_add(aspace, region, page, NULL);
         if (page == last_page) break;
     }
     return status;
@@ -139,6 +144,68 @@ kstatus_t demand_region_reserve(address_space_t *aspace, uintptr_t base, size_t 
     }
 #endif
     if (out_region) *out_region = region;
+    return K_OK;
+}
+
+static kstatus_t page_copy(address_space_t *to, vm_region_t *region, uintptr_t address,
+                           phys_addr_t physical) {
+    const void *contents = physmap_phys_to_virt(physical);
+    return contents ? page_add(to, region, address, contents) : K_ERR_VM_UNMAPPED;
+}
+
+/* What the loader of programs made has all its pages, but no list of them */
+static kstatus_t loaded_region_copy(address_space_t *to, vm_region_t *copy,
+                                    const address_space_t *from) {
+    kstatus_t status = K_OK;
+    for (size_t done = 0U; status == K_OK && done < copy->length; done += PAGE_SIZE) {
+        uintptr_t physical = 0U;
+        uint32_t prot = 0U;
+        /* Without access for the program, the page cannot be told from a mapping of the kernel */
+        if (prot_domain_query_region(from->prot_domain, copy->base + done, &physical,
+                                     &prot) != K_OK || (prot & VM_PROT_USER) == 0U)
+            return K_ERR_UNSUPPORTED;
+        status = page_copy(to, copy, copy->base + done, (phys_addr_t)physical);
+    }
+    return status;
+}
+
+static kstatus_t region_copy(address_space_t *to, const address_space_t *from,
+                             const vm_region_t *region) {
+    /* Memory that belongs to a capability. The copy of a program gets no capability. */
+    if (region->object ||
+        (region->region_flags & (VM_REGION_FLAG_DEMAND | VM_REGION_FLAG_OWNS_PAGES)) == 0U)
+        return K_ERR_UNSUPPORTED;
+    vm_region_t *copy = NULL;
+    kstatus_t status = (kstatus_t)aspace_region_reserve(to, region->base, region->length,
+                                                        region->prot, region->map_flags,
+                                                        region->inherit, &copy);
+    if (status != K_OK) return status;
+    copy->region_flags |= VM_REGION_FLAG_DEMAND |
+                          (region->region_flags & (VM_REGION_FLAG_STACK | VM_REGION_FLAG_READ_ONLY));
+    if ((region->region_flags & VM_REGION_FLAG_DEMAND) == 0U)
+        return loaded_region_copy(to, copy, from);
+    for (list_head_t *node = region->pages.next; status == K_OK && node != &region->pages;
+         node = node->next) {
+        page_t *page = page_of(node);
+        const uintptr_t address = (uintptr_t)page->object_id;
+        if ((address & PAGE_UNMAPPED) == 0U)
+            status = page_copy(to, copy, address, page_to_phys(page));
+    }
+    return status;
+}
+
+kstatus_t demand_copy_memory(address_space_t *to, const address_space_t *from) {
+    if (!to || !from || !to->prot_domain || !from->prot_domain) return K_ERR_BAD_STATE;
+    if (to->prot_domain->mode != PROT_MODE_MMU_FULL && to->prot_domain->mode != PROT_MODE_MMU_LITE)
+        return K_ERR_UNSUPPORTED; /* without translation, two programs cannot use one address */
+    bool has_code = false;
+    for (const vm_region_t *region = from->regions; region; region = region->next) {
+        if ((region->region_flags & VM_REGION_FLAG_CLOSING) != 0U) continue;
+        const kstatus_t status = region_copy(to, from, region);
+        if (status != K_OK) return status;
+        has_code = has_code || (region->prot & VM_PROT_EXEC) != 0U;
+    }
+    if (has_code) hal_cpu_publish_code();
     return K_OK;
 }
 

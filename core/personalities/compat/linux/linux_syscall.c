@@ -1,5 +1,6 @@
 #include "linux_personality.h"
 #include "linux_errno.h"
+#include "linux_family.h"
 #include "linux_syscall_numbers_x86_64.h"
 #include "linux_syscall_numbers_generic.h"
 #include "linux_syscall_numbers_arm32.h"
@@ -189,14 +190,9 @@ static bh_operation_result_t linux_error(kstatus_t status) {
     return bh_op_result_value(-linux_errno_from_bh_status(status));
 }
 
-/* Linux programs keep these numbers in an int, where a negative one is an error. */
-static long linux_id(uint64_t id) {
-    return (long)(id & 0x7FFFFFFFU);
-}
-
 static bh_operation_result_t linux_sys_getpid(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->process) return bh_op_result_value(1);
-    return bh_op_result_value(linux_id(ctx->process->process_id));
+    return bh_op_result_value(linux_program_number(ctx->process));
 }
 
 static bh_operation_result_t linux_sys_futex(bh_syscall_ctx_t *ctx) {
@@ -740,11 +736,6 @@ static bh_operation_result_t linux_sys_uname(bh_syscall_ctx_t *ctx) {
     return bh_op_result_value(0);
 }
 
-static bh_operation_result_t linux_sys_wait4(bh_syscall_ctx_t *ctx) {
-    (void)ctx;
-    return bh_op_result_value(-LINUX_ECHILD);
-}
-
 static linux_rlimit64_t linux_limit_of(int resource) {
     switch (resource) {
         case LINUX_RLIMIT_STACK:
@@ -827,23 +818,6 @@ static bh_operation_result_t linux_sys_rt_sigreturn(bh_syscall_ctx_t *ctx) {
     return bh_op_result_value(0);
 }
 
-static void linux_fd_entry_ref(linux_fd_map_t *entry) {
-    if (!entry) return;
-    if (entry->type == LINUX_FD_TYPE_PIPE_READ) {
-        linux_pipe_open_read((linux_pipe_t *)entry->priv_data);
-    } else if (entry->type == LINUX_FD_TYPE_PIPE_WRITE) {
-        linux_pipe_open_write((linux_pipe_t *)entry->priv_data);
-    } else if (entry->type == LINUX_FD_TYPE_EVENTFD) {
-        linux_eventfd_ref((linux_eventfd_t *)entry->priv_data);
-    } else if (entry->type == LINUX_FD_TYPE_TIMERFD) {
-        linux_timerfd_ref((linux_timerfd_t *)entry->priv_data);
-    } else if (entry->type == LINUX_FD_TYPE_EPOLL) {
-        linux_epoll_ref((linux_epoll_t *)entry->priv_data);
-    } else if (entry->type == LINUX_FD_TYPE_PROC) {
-        linux_procfs_file_ref((linux_procfs_file_t *)entry->priv_data);
-    }
-}
-
 static bh_operation_result_t linux_sys_pipe2(bh_syscall_ctx_t *ctx) {
     if (!ctx) return bh_op_result_value(-LINUX_EINVAL);
     int *pipefd = (int *)ctx->regs.arg[0];
@@ -919,7 +893,7 @@ static bh_operation_result_t linux_sys_dup(bh_syscall_ctx_t *ctx) {
     st->fd_table[newfd].linux_fd = newfd;
     st->fd_table[newfd].ref_count = 1;
     st->fd_table[newfd].open_flags &= ~LINUX_O_CLOEXEC;
-    linux_fd_entry_ref(&st->fd_table[newfd]);
+    linux_file_claim(&st->fd_table[newfd]);
 
     return bh_op_result_value(newfd);
 }
@@ -947,7 +921,7 @@ static bh_operation_result_t linux_sys_dup2(bh_syscall_ctx_t *ctx) {
     st->fd_table[newfd].linux_fd = newfd;
     st->fd_table[newfd].ref_count = 1;
     st->fd_table[newfd].open_flags &= ~LINUX_O_CLOEXEC;
-    linux_fd_entry_ref(&st->fd_table[newfd]);
+    linux_file_claim(&st->fd_table[newfd]);
 
     return bh_op_result_value(newfd);
 }
@@ -999,7 +973,7 @@ static bh_operation_result_t linux_sys_fcntl(bh_syscall_ctx_t *ctx) {
             } else {
                 st->fd_table[newfd].open_flags &= ~LINUX_O_CLOEXEC;
             }
-            linux_fd_entry_ref(&st->fd_table[newfd]);
+            linux_file_claim(&st->fd_table[newfd]);
             return bh_op_result_value(newfd);
         }
 
@@ -1580,6 +1554,8 @@ static bh_operation_result_t linux_sys_fork(bh_syscall_ctx_t *ctx) {
     return linux_sys_clone(ctx);
 }
 
+/* The caller goes on before the child ends. A program cannot tell, except by writing to memory
+ * in the child, which vfork() does not allow. */
 static bh_operation_result_t linux_sys_vfork(bh_syscall_ctx_t *ctx) {
     return linux_sys_fork(ctx);
 }
@@ -1620,6 +1596,7 @@ static const bh_syscall_meta_t linux_syscall_table_x86_64[] = {
     [LINUX_X86_64_SYS_DUP]              = { .nr = LINUX_X86_64_SYS_DUP, .name = "dup", .class_id = BH_SYS_CLASS_IO, .arg_count = 1, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_dup },
     [LINUX_X86_64_SYS_DUP2]             = { .nr = LINUX_X86_64_SYS_DUP2, .name = "dup2", .class_id = BH_SYS_CLASS_IO, .arg_count = 2, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_dup2 },
     [LINUX_X86_64_SYS_GETPID]           = { .nr = LINUX_X86_64_SYS_GETPID, .name = "getpid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_getpid },
+    [LINUX_X86_64_SYS_GETPPID]          = { .nr = LINUX_X86_64_SYS_GETPPID, .name = "getppid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_getppid },
     [LINUX_X86_64_SYS_SOCKETPAIR]       = { .nr = LINUX_X86_64_SYS_SOCKETPAIR, .name = "socketpair", .class_id = BH_SYS_CLASS_IO, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_socketpair },
     [LINUX_X86_64_SYS_CLONE]            = { .nr = LINUX_X86_64_SYS_CLONE, .name = "clone", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 5, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_clone },
     [LINUX_X86_64_SYS_FORK]             = { .nr = LINUX_X86_64_SYS_FORK, .name = "fork", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_fork },
@@ -1702,6 +1679,7 @@ static const bh_syscall_meta_t linux_syscall_table_generic[350] = {
     [LINUX_GENERIC_SYS_RT_SIGRETURN]    = { .nr = LINUX_GENERIC_SYS_RT_SIGRETURN, .name = "rt_sigreturn", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_rt_sigreturn },
     [LINUX_GENERIC_SYS_UNAME]           = { .nr = LINUX_GENERIC_SYS_UNAME, .name = "uname", .class_id = BH_SYS_CLASS_SYSTEM, .arg_count = 1, .handler = linux_sys_uname },
     [LINUX_GENERIC_SYS_GETPID]          = { .nr = LINUX_GENERIC_SYS_GETPID, .name = "getpid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_getpid },
+    [LINUX_GENERIC_SYS_GETPPID]         = { .nr = LINUX_GENERIC_SYS_GETPPID, .name = "getppid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_getppid },
     [LINUX_GENERIC_SYS_GETTID]          = { .nr = LINUX_GENERIC_SYS_GETTID, .name = "gettid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_gettid },
     [LINUX_GENERIC_SYS_SOCKETPAIR]      = { .nr = LINUX_GENERIC_SYS_SOCKETPAIR, .name = "socketpair", .class_id = BH_SYS_CLASS_IO, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_socketpair },
     [LINUX_GENERIC_SYS_BRK]             = { .nr = LINUX_GENERIC_SYS_BRK, .name = "brk", .class_id = BH_SYS_CLASS_MEMORY, .arg_count = 1, .handler = linux_sys_brk },
@@ -1743,6 +1721,7 @@ static const bh_syscall_meta_t linux_syscall_table_arm32[] = {
     [LINUX_ARM32_SYS_EXECVE]            = { .nr = LINUX_ARM32_SYS_EXECVE, .name = "execve", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_execve },
     [LINUX_ARM32_SYS_CHDIR]             = { .nr = LINUX_ARM32_SYS_CHDIR, .name = "chdir", .class_id = BH_SYS_CLASS_IO, .arg_count = 1, .flags = BH_SYSCALL_F_USER_READ, .handler = linux_sys_chdir },
     [LINUX_ARM32_SYS_GETPID]            = { .nr = LINUX_ARM32_SYS_GETPID, .name = "getpid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_getpid },
+    [LINUX_ARM32_SYS_GETPPID]           = { .nr = LINUX_ARM32_SYS_GETPPID, .name = "getppid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_getppid },
     [LINUX_ARM32_SYS_ACCESS]            = { .nr = LINUX_ARM32_SYS_ACCESS, .name = "access", .class_id = BH_SYS_CLASS_IO, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_access },
     [LINUX_ARM32_SYS_DUP]               = { .nr = LINUX_ARM32_SYS_DUP, .name = "dup", .class_id = BH_SYS_CLASS_IO, .arg_count = 1, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_dup },
     [LINUX_ARM32_SYS_PIPE]              = { .nr = LINUX_ARM32_SYS_PIPE, .name = "pipe", .class_id = BH_SYS_CLASS_IO, .arg_count = 1, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_pipe },

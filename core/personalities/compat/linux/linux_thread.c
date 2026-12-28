@@ -1,6 +1,7 @@
 #include "linux_thread.h"
 
 #include "linux_errno.h"
+#include "linux_family.h"
 #include "linux_time.h"
 #include "process/user_thread.h"
 #include "syscall/usercopy.h"
@@ -9,22 +10,16 @@
 /* The threads of a Linux program are those of a native one, see program-threads.md. All
  * these calls run on the home CPU of the program. */
 
-#define CLONE_VM 0x00000100U
-#define CLONE_FS 0x00000200U
-#define CLONE_FILES 0x00000400U
-#define CLONE_SIGHAND 0x00000800U
-#define CLONE_THREAD 0x00010000U
-#define CLONE_SYSVSEM 0x00040000U
-#define CLONE_SETTLS 0x00080000U
-#define CLONE_PARENT_SETTID 0x00100000U
-#define CLONE_CHILD_CLEARTID 0x00200000U
-#define CLONE_DETACHED 0x00400000U /* Linux ignores it, and musl sets it */
-#define CLONE_CHILD_SETTID 0x01000000U
-
 /* A thread shares all of these with the others */
-#define THREAD_SHARES (CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD)
-#define THREAD_OPTIONS (CLONE_SYSVSEM | CLONE_SETTLS | CLONE_PARENT_SETTID | \
-                        CLONE_CHILD_CLEARTID | CLONE_DETACHED | CLONE_CHILD_SETTID)
+#define THREAD_SHARES (LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | \
+                       LINUX_CLONE_SIGHAND | LINUX_CLONE_THREAD)
+#define THREAD_OPTIONS (LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS | LINUX_CLONE_PARENT_SETTID | \
+                        LINUX_CLONE_CHILD_CLEARTID | LINUX_CLONE_DETACHED | \
+                        LINUX_CLONE_CHILD_SETTID)
+/* A copy of the program shares nothing. The lowest byte is the signal at its end. */
+#define SIGNAL_CHILD 17U
+#define COPY_OPTIONS (LINUX_CLONE_SETTLS | LINUX_CLONE_PARENT_SETTID | \
+                      LINUX_CLONE_CHILD_CLEARTID | LINUX_CLONE_CHILD_SETTID)
 
 #define TIMER_ABSTIME 1U
 #define CLOCK_REALTIME 0U
@@ -39,13 +34,9 @@
 #define THREAD_AGE_MASK ((THREAD_NUMBER_BIT >> THREAD_PLACE_BITS) - 1U)
 _Static_assert(THREAD_AGE_MASK >= 0x7FFFU, "thread numbers come back late");
 
-static long program_number(const bh_process_t *process) {
-    return (long)(process->process_id & 0x7FFFFFFFU);
-}
-
 long linux_thread_number(const bh_thread_t *thread) {
     if (thread->process && thread->process->first_thread_id == thread->thread_id)
-        return program_number(thread->process);
+        return linux_program_number(thread->process);
     const uint32_t place = (uint32_t)bh_tid_home_core(thread->thread_id) << SCHED_THREAD_SLOT_BITS |
                            bh_tid_slot(thread->thread_id);
     const uint32_t age = bh_tid_generation(thread->thread_id) & THREAD_AGE_MASK;
@@ -101,8 +92,12 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
     const uintptr_t thread_pointer = ctx->regs.arg[3];
     const uintptr_t child_tid = ctx->regs.arg[4];
 #endif
-    /* A copy of the program is not possible yet, and anything else would be another call than
-     * the program made. The lowest byte is a signal, which a thread does not send. */
+    if ((flags & ~(uintptr_t)COPY_OPTIONS) == SIGNAL_CHILD)
+        return bh_op_result_value(linux_fork(
+            ctx, flags, stack, parent_tid, child_tid,
+            (flags & LINUX_CLONE_SETTLS) != 0U ? &thread_pointer : NULL));
+    /* Anything else would be another call than the program made. The lowest byte is a signal,
+     * which a thread does not send. */
     if ((flags & THREAD_SHARES) != THREAD_SHARES ||
         (flags & ~(uintptr_t)(THREAD_SHARES | THREAD_OPTIONS)) != 0U)
         return bh_op_result_value(-LINUX_ENOSYS);
@@ -114,7 +109,7 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
     if (status == K_ERR_UNSUPPORTED) return bh_op_result_value(-LINUX_ENOSYS);
     if (status != K_OK) return bh_op_result_value(-LINUX_EINVAL);
 
-    const bool new_pointer = (flags & CLONE_SETTLS) != 0U;
+    const bool new_pointer = (flags & LINUX_CLONE_SETTLS) != 0U;
     const bool in_registers =
         arch_user_entry_set_thread_pointer(&entry, new_pointer ? &thread_pointer : NULL);
 
@@ -129,13 +124,13 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
     }
     thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
         ctx->thread->personality_data[LINUX_THREAD_SIGNAL_MASK];
-    if ((flags & CLONE_CHILD_CLEARTID) != 0U)
+    if ((flags & LINUX_CLONE_CHILD_CLEARTID) != 0U)
         thread->personality_data[LINUX_THREAD_CLEAR_TID] = child_tid;
 
     /* Both threads find the number, whichever runs first */
     const long number = linux_thread_number(thread);
-    if (((flags & CLONE_PARENT_SETTID) != 0U && !write_number(parent_tid, number)) ||
-        ((flags & CLONE_CHILD_SETTID) != 0U && !write_number(child_tid, number))) {
+    if (((flags & LINUX_CLONE_PARENT_SETTID) != 0U && !write_number(parent_tid, number)) ||
+        ((flags & LINUX_CLONE_CHILD_SETTID) != 0U && !write_number(child_tid, number))) {
         (void)thread_destroy(thread);
         return bh_op_result_value(-LINUX_EFAULT);
     }
@@ -181,7 +176,7 @@ bh_operation_result_t linux_sys_sched_getaffinity(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->thread) return bh_op_result_value(-LINUX_EINVAL);
     const long number = (long)ctx->regs.arg[0];
     if (number != 0 && number != linux_thread_number(ctx->thread) &&
-        number != program_number(ctx->process))
+        number != linux_program_number(ctx->process))
         return bh_op_result_value(-LINUX_ESRCH);
     const uint64_t cpus = sched_allowed_cpus(ctx->thread);
     if (ctx->regs.arg[1] < sizeof(cpus)) return bh_op_result_value(-LINUX_EINVAL);

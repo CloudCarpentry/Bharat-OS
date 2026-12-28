@@ -13,6 +13,7 @@
 #define LINUX_ARM32_SYS_EXECVE             11
 #define LINUX_ARM32_SYS_CHDIR              12
 #define LINUX_ARM32_SYS_GETPID             20
+#define LINUX_ARM32_SYS_GETPPID            64
 #define LINUX_ARM32_SYS_ACCESS             33
 #define LINUX_ARM32_SYS_DUP                41
 #define LINUX_ARM32_SYS_PIPE               42

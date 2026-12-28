@@ -333,7 +333,7 @@ int main(void) {
     assert(linux_syscall_handler(LINUX_X86_64_SYS_CLOSE, 15, 0, 0, 0, 0, 0) == 0);
     assert(linux_syscall_handler(LINUX_X86_64_SYS_CLOSE, devzero, 0, 0, 0, 0, 0) == 0);
 
-    // The kernel cannot copy a program yet, and the stub of this test starts no thread
+    // The stub of this test copies no program, as an MPU build, and starts no thread
     ret = linux_syscall_handler(LINUX_X86_64_SYS_FORK, 0, 0, 0, 0, 0, 0);
     assert(ret == -38 /* ENOSYS */);
     ret = linux_syscall_handler(LINUX_X86_64_SYS_CLONE, 0x10000 /* CLONE_THREAD */, 0, 0, 0, 0, 0);

@@ -112,6 +112,11 @@ void arch_ext_state_restore(struct bh_thread *t) {
     riscv_set_fs(RISCV_SSTATUS_FS_OFF);
 }
 
+bool arch_ext_state_copy_current(struct bh_thread *to) {
+    arch_ext_state_save(to);
+    return true;
+}
+
 void arch_kernel_fpu_begin(void) {
     // Stub: Handle kernel FPU begin
 }

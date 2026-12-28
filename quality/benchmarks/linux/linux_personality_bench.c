@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -164,6 +165,63 @@ static void op_compute_and_call_together(void) {
     for (int i = 0; i < MIX_THREADS; ++i) pthread_join(threads[i], NULL);
 }
 
+/* A program that copies itself, with this much memory of its own. The child writes to all of
+ * it or to none, because a kernel may leave the copying to the writes. */
+#define PAGE 4096
+#define MIB (1024 * 1024)
+static char *g_memory;
+static int g_memory_bytes;
+static int g_child_writes;
+
+static void op_fork_exit_wait(void) {
+    const pid_t child = fork();
+    if (child == 0) {
+        for (int i = 0; g_child_writes && i < g_memory_bytes; i += PAGE)
+            ((volatile char *)g_memory)[i] = 2;
+        _exit(0);
+    }
+    int status = 1;
+    if (child < 0 || waitpid(child, &status, 0) != child || status != 0)
+        puts("LINUX_BENCH: FAILED fork");
+}
+
+static void measure_fork(const char *name, int mib, int child_writes) {
+    g_memory_bytes = mib * MIB;
+    g_child_writes = child_writes;
+    if (mib != 0) {
+        g_memory = mmap(NULL, (size_t)g_memory_bytes, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (g_memory == MAP_FAILED) {
+            puts("LINUX_BENCH: FAILED fork_memory");
+            return;
+        }
+        for (int i = 0; i < g_memory_bytes; i += PAGE) g_memory[i] = 1;
+    }
+    measure(name, 5, op_fork_exit_wait);
+    if (mib != 0) munmap(g_memory, (size_t)g_memory_bytes);
+}
+
+static void measure_pipe_between_programs(void) {
+    if (pipe(g_request) != 0 || pipe(g_reply) != 0) {
+        puts("LINUX_BENCH: FAILED program_pipes");
+        return;
+    }
+    const pid_t child = fork();
+    if (child == 0) {
+        (void)pipe_service(NULL);
+        _exit(0);
+    }
+    const char end = 0;
+    int status = 1;
+    if (child > 0) measure("pipe_round_trip.programs", 300, op_pipe_round_trip);
+    if (child < 0 || write(g_request[1], &end, 1) != 1 || waitpid(child, &status, 0) != child ||
+        status != 0) puts("LINUX_BENCH: FAILED program_pipe");
+    for (int i = 0; i < 2; ++i) {
+        close(g_request[i]);
+        close(g_reply[i]);
+    }
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
 
@@ -212,6 +270,13 @@ int main(void) {
     }
 
     measure("compute_and_call.threads_4", 1, op_compute_and_call_together);
+
+    measure_fork("fork_exit_wait.own_0", 0, 0);
+    measure_fork("fork_exit_wait.own_1mib", 1, 0);
+    measure_fork("fork_exit_wait.own_1mib_written", 1, 1);
+    measure_fork("fork_exit_wait.own_16mib", 16, 0);
+    measure_fork("fork_exit_wait.own_16mib_written", 16, 1);
+    measure_pipe_between_programs();
 
     puts("LINUX_BENCH: DONE");
     if (getpid() == 1) {

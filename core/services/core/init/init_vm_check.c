@@ -340,7 +340,9 @@ void init_check_libc(uint32_t namesvc_cap) {
 #define LINUX_ROUNDS 1U
 #define LINUX_HELLO_SUCCESS 42
 #define LINUX_PROGRAMS_AT_ONCE 1U
+#define LINUX_END_TICKS (12U * END_TICKS)
 #else
+#define LINUX_END_TICKS END_TICKS
 #define LINUX_ROUNDS 4U
 #define LINUX_HELLO_SUCCESS 42 /* SUCCESS in linux_hello/main.c */
 #define LINUX_PROGRAMS_AT_ONCE 2U /* on one CPU, so that it switches between them */
@@ -375,7 +377,7 @@ static const char *run_linux_programs(uint32_t authority, const bh_bootstrap_mod
         bh_process_exit_t ended = {0};
         while (invoke_process(programs[i].process_cap, BH_PROCESS_OP_QUERY_EXIT, 0U, &ended) == 0 &&
                ended.reason == BH_PROCESS_RUNS) {
-            EXPECT("LINUX_END", ++tick < END_TICKS);
+            EXPECT("LINUX_END", ++tick < LINUX_END_TICKS);
             sleep_ticks(1U);
         }
         EXPECT("LINUX_STATUS", ended.reason == BH_PROCESS_EXITED &&
