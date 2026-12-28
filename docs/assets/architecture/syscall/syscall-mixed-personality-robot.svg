@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" role="img" aria-labelledby="title desc">
+  <title id="title">Mixed-Personality 8-Core Robot Deployment on One Bharat-OS Kernel</title>
+  <desc id="desc">Illustrative future mixed-personality 8-core robot deployment with CPU 0 to CPU 3 running Native RT motor, joint, sensor fusion, and safety supervisor workloads, and CPU 4 to CPU 7 running Linux ROS 2, Linux AI inference, Linux/Native vision and planning, and Native/Android GUI over shared Capability IPC, HMEM, and one Bharat-OS kernel.</desc>
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .outer { fill: #0b1120; stroke: #334155; stroke-width: 1.5; }
+      .title { font: 700 18px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .rt { fill: #dbeafe; stroke: #60a5fa; stroke-width: 1.4; }
+      .lx { fill: #dcfce7; stroke: #4ade80; stroke-width: 1.4; }
+      .mx { fill: #fef3c7; stroke: #fbbf24; stroke-width: 1.4; }
+      .cpu { font: 600 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #475569; }
+      .role { font: 700 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; }
+      .tag-rt { font: 700 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1d4ed8; }
+      .tag-lx { font: 700 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #15803d; }
+      .tag-mx { font: 700 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #b45309; }
+      .bus { fill: #1e293b; stroke: #475569; stroke-width: 1.2; }
+      .krn { fill: #1e3a5f; stroke: #3b82f6; stroke-width: 1.5; }
+      .h-light { font: 700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; text-anchor: middle; }
+      .s-light { font: 400 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cbd5e1; text-anchor: middle; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="470" rx="18" class="bg"/>
+  <rect x="18" y="18" width="924" height="434" rx="14" class="outer"/>
+  <text x="42" y="54" class="title">Illustrative Mixed-Personality 8-Core Robot Deployment</text>
+
+  <!-- Row 1: RT Native CPUs 0-3 -->
+  <rect x="42" y="74" width="208" height="86" rx="10" class="rt"/>
+  <text x="58" y="96" class="cpu">CPU 0</text><text x="58" y="120" class="role">Motor control</text><text x="58" y="144" class="tag-rt">Native RT</text>
+
+  <rect x="264" y="74" width="208" height="86" rx="10" class="rt"/>
+  <text x="280" y="96" class="cpu">CPU 1</text><text x="280" y="120" class="role">Joint control</text><text x="280" y="144" class="tag-rt">Native RT</text>
+
+  <rect x="486" y="74" width="208" height="86" rx="10" class="rt"/>
+  <text x="502" y="96" class="cpu">CPU 2</text><text x="502" y="120" class="role">Sensor fusion</text><text x="502" y="144" class="tag-rt">Native RT</text>
+
+  <rect x="708" y="74" width="210" height="86" rx="10" class="rt"/>
+  <text x="724" y="96" class="cpu">CPU 3</text><text x="724" y="120" class="role">Safety supervisor</text><text x="724" y="144" class="tag-rt">Native RT</text>
+
+  <!-- Row 2: GP Mixed-Personality CPUs 4-7 -->
+  <rect x="42" y="174" width="208" height="86" rx="10" class="lx"/>
+  <text x="58" y="196" class="cpu">CPU 4</text><text x="58" y="220" class="role">ROS 2</text><text x="58" y="244" class="tag-lx">Linux Personality</text>
+
+  <rect x="264" y="174" width="208" height="86" rx="10" class="lx"/>
+  <text x="280" y="196" class="cpu">CPU 5</text><text x="280" y="220" class="role">AI inference</text><text x="280" y="244" class="tag-lx">Linux Personality</text>
+
+  <rect x="486" y="174" width="208" height="86" rx="10" class="mx"/>
+  <text x="502" y="196" class="cpu">CPU 6</text><text x="502" y="220" class="role">Vision &amp; planning</text><text x="502" y="244" class="tag-mx">Linux / Native</text>
+
+  <rect x="708" y="174" width="210" height="86" rx="10" class="mx"/>
+  <text x="724" y="196" class="cpu">CPU 7</text><text x="724" y="220" class="role">GUI &amp; telemetry</text><text x="724" y="244" class="tag-mx">Native / Android</text>
+
+  <!-- Shared Communication Fabric -->
+  <rect x="42" y="278" width="876" height="52" rx="10" class="bus"/>
+  <text x="480" y="309" class="h-light">Capability IPC · Shared Memory · HMEM · Common Synchronization</text>
+
+  <!-- One Kernel -->
+  <rect x="42" y="346" width="876" height="82" rx="12" class="krn"/>
+  <text x="480" y="378" class="h-light">One Bharat-OS Kernel</text>
+  <text x="480" y="405" class="s-light">CPU reservation · Memory protection · IRQ isolation · Explicit object authority</text>
+</svg>

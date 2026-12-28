@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="530" viewBox="0 0 960 530" role="img" aria-labelledby="title desc">
+  <title id="title">Bharat-OS Four-Path Multicore Syscall Execution Model</title>
+  <desc id="desc">Four execution paths for syscalls in Bharat-OS: Path A Userspace (no kernel call), Path B Local CPU kernel execution, Path C Authorized Local Copy capability access, and Path D Owner-Controlled Operation on the authoritative owner CPU.</desc>
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .outer { fill: #0b1120; stroke: #334155; stroke-width: 1.5; }
+      .title { font: 700 18px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .row-line { stroke: #1e293b; stroke-width: 1; }
+      .box-a { fill: #dcfce7; stroke: #4ade80; stroke-width: 1.4; }
+      .box-b { fill: #dbeafe; stroke: #60a5fa; stroke-width: 1.4; }
+      .box-c { fill: #fef3c7; stroke: #fbbf24; stroke-width: 1.4; }
+      .box-d { fill: #f3e8ff; stroke: #c084fc; stroke-width: 1.4; }
+      .let-a { font: 700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #15803d; text-anchor: middle; }
+      .let-b { font: 700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1d4ed8; text-anchor: middle; }
+      .let-c { font: 700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #b45309; text-anchor: middle; }
+      .let-d { font: 700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #7e22ce; text-anchor: middle; }
+      .sub-box { font: 600 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #334155; text-anchor: middle; }
+      .h { font: 700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .p { font: 400 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cbd5e1; }
+      .pill-a { fill: #14532d; } .pill-b { fill: #1e3a8a; } .pill-c { fill: #78350f; } .pill-d { fill: #4c1d95; }
+      .pill-txt { font: 600 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="530" rx="18" class="bg"/>
+  <rect x="18" y="18" width="924" height="494" rx="14" class="outer"/>
+  <text x="42" y="54" class="title">Four-Path Multicore Syscall Execution Model</text>
+
+  <!-- Path A -->
+  <rect x="42" y="76" width="84" height="82" rx="12" class="box-a"/>
+  <text x="84" y="112" class="let-a">A</text><text x="84" y="140" class="sub-box">Userspace</text>
+  <text x="148" y="96" class="h">No kernel call</text>
+  <text x="148" y="119" class="p">Atomic operations, uncontended synchronization, and thread-local information. Future read-only fast info pages extend this path.</text>
+  <rect x="148" y="132" width="176" height="22" rx="11" class="pill-a"/><text x="162" y="147" class="pill-txt">Lowest overhead potential</text>
+  <line x1="42" y1="174" x2="918" y2="174" class="row-line"/>
+
+  <!-- Path B -->
+  <rect x="42" y="188" width="84" height="82" rx="12" class="box-b"/>
+  <text x="84" y="224" class="let-b">B</text><text x="84" y="252" class="sub-box">Local CPU</text>
+  <text x="148" y="208" class="h">Execute in the kernel on the current CPU</text>
+  <text x="148" y="231" class="p">Clock reads, yield, sleep, and eligible synchronization (8 native entries + 9 Linux handlers) run without visiting home CPU.</text>
+  <rect x="148" y="244" width="194" height="22" rx="11" class="pill-b"/><text x="162" y="259" class="pill-txt">No unnecessary CPU migration</text>
+  <line x1="42" y1="286" x2="918" y2="286" class="row-line"/>
+
+  <!-- Path C -->
+  <rect x="42" y="300" width="84" height="82" rx="12" class="box-c"/>
+  <text x="84" y="336" class="let-c">C</text><text x="84" y="364" class="sub-box">Local copy</text>
+  <text x="148" y="320" class="h">Authorized local operation</text>
+  <text x="148" y="343" class="p">Use generation-checked, locally cached capability information when permitted by object ownership and revocation rules.</text>
+  <rect x="148" y="356" width="184" height="22" rx="11" class="pill-c"/><text x="162" y="371" class="pill-txt">Distributed capability access</text>
+  <line x1="42" y1="398" x2="918" y2="398" class="row-line"/>
+
+  <!-- Path D -->
+  <rect x="42" y="412" width="84" height="82" rx="12" class="box-d"/>
+  <text x="84" y="448" class="let-d">D</text><text x="84" y="476" class="sub-box">Owner CPU</text>
+  <text x="148" y="432" class="h">Owner-controlled operation</text>
+  <text x="148" y="455" class="p">Operations mutating authoritative process or resource state execute via owner-core rules (uRPC routing or home-CPU return).</text>
+  <rect x="148" y="468" width="188" height="22" rx="11" class="pill-d"/><text x="162" y="483" class="pill-txt">Ownership and consistency</text>
+</svg>
