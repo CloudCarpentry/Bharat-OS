@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Compare kernel and syscall performance across architectures for:
-1. Bharat-OS Native (x86_64, arm64, arm32, riscv64, riscv32)
-2. Bharat-OS Linux Personality (x86_64, arm64, arm32, riscv64; riscv32 unsupported)
-3. Actual Linux on QEMU (x86_64, arm64, arm32, riscv64; riscv32 blocked without kernel)
+"""Compare thread, IPC, and syscall performance across architectures and memory models:
+1. Bharat-OS Native
+2. Bharat-OS Linux Personality
+3. Actual Linux on QEMU
 
-Outputs JSON and Markdown comparison tables under build/bench-results/.
+Matrix:
+  MMU-Full:  x86_64, arm64, riscv64
+  MMU-Lite:  arm32, riscv32
+  MPU:       arm32 (Cortex-R52, 2 CPUs), riscv32 (4 CPUs)
+
+Runs natively on both Windows and Linux. Outputs JSON and Markdown comparison tables
+under build/bench-results/.
 """
 
 import argparse
@@ -12,11 +18,15 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 import yaml
 
@@ -27,8 +37,181 @@ from tools.bench.run_linux_compare import cpio
 from tools.bench.run_smp_bench import run_target as run_smp_target
 from tools.build.paths import get_manifest_dir
 from tools.build.target_resolver import resolve_yaml_target
+from tools.run.emulator import find_emulator
 from tools.run.runner_qemu import build_qemu_command, load_run_manifest
 
+
+@dataclass(frozen=True)
+class BenchConfig:
+    config_id: str
+    arch: str
+    memory_model: str  # "mmu-full", "mmu-lite", "mpu"
+    cpus: int
+    native_target: str
+    native_has_user: bool
+    linux_personality_target: Optional[str]
+    linux_personality_cc: tuple[str, ...]
+    linux_personality_unsupported_reason: Optional[str]
+    actual_linux_kernel: str
+    actual_linux_cc: Optional[tuple[str, ...]]
+    actual_linux_qemu_bin: str
+    actual_linux_machine: str
+    actual_linux_cpu: Optional[str]
+    actual_linux_memory: str
+    actual_linux_append: str
+    actual_linux_extra_args: tuple[str, ...] = ()
+    native_qemu_bin: str = ""
+    native_machine: str = ""
+
+
+CONFIGS: tuple[BenchConfig, ...] = (
+    BenchConfig(
+        config_id="x86_64-mmu-full",
+        arch="x86_64",
+        memory_model="mmu-full",
+        cpus=4,
+        native_target="x86_64_desktop_smp_bench",
+        native_has_user=True,
+        linux_personality_target="x86_64_desktop_headless_linux",
+        linux_personality_cc=("x86_64-linux-gnu-gcc", "gcc"),
+        linux_personality_unsupported_reason=None,
+        actual_linux_kernel="vmlinuz-x86_64",
+        actual_linux_cc=("gcc", "-O2", "-static-pie", "-pthread"),
+        actual_linux_qemu_bin="qemu-system-x86_64",
+        actual_linux_machine="q35",
+        actual_linux_cpu="max",
+        actual_linux_memory="512M",
+        actual_linux_append="console=ttyS0 quiet mitigations=off",
+        native_qemu_bin="qemu-system-x86_64",
+        native_machine="q35",
+    ),
+    BenchConfig(
+        config_id="arm64-mmu-full",
+        arch="arm64",
+        memory_model="mmu-full",
+        cpus=4,
+        native_target="arm64_desktop_smp_bench",
+        native_has_user=True,
+        linux_personality_target="arm64_desktop_headless_linux",
+        linux_personality_cc=("aarch64-linux-gnu-gcc",),
+        linux_personality_unsupported_reason=None,
+        actual_linux_kernel="vmlinuz-arm64",
+        actual_linux_cc=("aarch64-linux-gnu-gcc", "-O2", "-static-pie", "-pthread"),
+        actual_linux_qemu_bin="qemu-system-aarch64",
+        actual_linux_machine="virt,gic-version=3",
+        actual_linux_cpu="cortex-a72",
+        actual_linux_memory="512M",
+        actual_linux_append="console=ttyAMA0 quiet mitigations=off",
+        native_qemu_bin="qemu-system-aarch64",
+        native_machine="virt",
+    ),
+    BenchConfig(
+        config_id="riscv64-mmu-full",
+        arch="riscv64",
+        memory_model="mmu-full",
+        cpus=4,
+        native_target="riscv64_desktop_smp_bench",
+        native_has_user=True,
+        linux_personality_target="riscv64_desktop_headless_linux",
+        linux_personality_cc=("riscv64-linux-gnu-gcc",),
+        linux_personality_unsupported_reason=None,
+        actual_linux_kernel="vmlinuz-riscv64",
+        actual_linux_cc=("riscv64-linux-gnu-gcc", "-O2", "-static", "-pthread"),
+        actual_linux_qemu_bin="qemu-system-riscv64",
+        actual_linux_machine="virt",
+        actual_linux_cpu="rv64",
+        actual_linux_memory="512M",
+        actual_linux_append="console=ttyS0 quiet",
+        native_qemu_bin="qemu-system-riscv64",
+        native_machine="virt",
+    ),
+    BenchConfig(
+        config_id="arm32-mmu-lite",
+        arch="arm32",
+        memory_model="mmu-lite",
+        cpus=4,
+        native_target="arm32_mmu_lite_smp_bench",
+        native_has_user=False,
+        linux_personality_target="arm32_edge_headless_linux",
+        linux_personality_cc=("arm-linux-gnueabihf-gcc",),
+        linux_personality_unsupported_reason=None,
+        actual_linux_kernel="vmlinuz-arm32",
+        actual_linux_cc=("arm-linux-gnueabihf-gcc", "-O2", "-static", "-pthread"),
+        actual_linux_qemu_bin="qemu-system-arm",
+        actual_linux_machine="virt",
+        actual_linux_cpu="cortex-a15",
+        actual_linux_memory="512M",
+        actual_linux_append="console=ttyAMA0 quiet",
+        native_qemu_bin="qemu-system-arm",
+        native_machine="virt",
+    ),
+    BenchConfig(
+        config_id="arm32-mpu",
+        arch="arm32",
+        memory_model="mpu",
+        cpus=2,
+        native_target="arm32_rtos_mpu_smp_bench",
+        native_has_user=False,
+        linux_personality_target=None,
+        linux_personality_cc=(),
+        linux_personality_unsupported_reason="UNSUPPORTED (no arm32 MPU Linux personality)",
+        actual_linux_kernel="vmlinuz-arm32-mpu",
+        actual_linux_cc=("arm-linux-gnueabihf-gcc", "-O2", "-static", "-pthread"),
+        actual_linux_qemu_bin="qemu-system-arm",
+        actual_linux_machine="mps3-an536",
+        actual_linux_cpu="cortex-r52",
+        actual_linux_memory="256M",
+        actual_linux_append="console=ttyAMA0 quiet",
+        native_qemu_bin="qemu-system-arm",
+        native_machine="mps3-an536",
+    ),
+    BenchConfig(
+        config_id="riscv32-mmu-lite",
+        arch="riscv32",
+        memory_model="mmu-lite",
+        cpus=4,
+        native_target="riscv32_mmu_lite_smp_bench",
+        native_has_user=False,
+        linux_personality_target=None,
+        linux_personality_cc=(),
+        linux_personality_unsupported_reason="UNSUPPORTED (no riscv32 Linux personality)",
+        actual_linux_kernel="vmlinuz-riscv32",
+        actual_linux_cc=("riscv32-linux-gnu-gcc", "-O2", "-static", "-pthread"),
+        actual_linux_qemu_bin="qemu-system-riscv32",
+        actual_linux_machine="virt",
+        actual_linux_cpu="rv32",
+        actual_linux_memory="512M",
+        actual_linux_append="console=ttyS0 quiet",
+        native_qemu_bin="qemu-system-riscv32",
+        native_machine="virt",
+    ),
+    BenchConfig(
+        config_id="riscv32-mpu",
+        arch="riscv32",
+        memory_model="mpu",
+        cpus=4,
+        native_target="riscv32_rtos_mpu_smp_bench",
+        native_has_user=False,
+        linux_personality_target=None,
+        linux_personality_cc=(),
+        linux_personality_unsupported_reason="UNSUPPORTED (no riscv32 MPU Linux personality)",
+        actual_linux_kernel="vmlinuz-riscv32-mpu",
+        actual_linux_cc=("riscv32-linux-gnu-gcc", "-O2", "-static", "-pthread"),
+        actual_linux_qemu_bin="qemu-system-riscv32",
+        actual_linux_machine="virt",
+        actual_linux_cpu="rv32",
+        actual_linux_memory="256M",
+        actual_linux_append="console=ttyS0 quiet",
+        native_qemu_bin="qemu-system-riscv32",
+        native_machine="virt",
+    ),
+)
+
+CONFIG_BY_ID = {cfg.config_id: cfg for cfg in CONFIGS}
+CONFIG_IDS = [cfg.config_id for cfg in CONFIGS]
+MEMORY_MODELS = ("mmu-full", "mmu-lite", "mpu")
+
+# Preserved for backward compatibility with tools/bench/run_bench_diff.py and tests.
 ARCHS = ["x86_64", "arm64", "arm32", "riscv64", "riscv32"]
 
 NATIVE_TARGETS = {
@@ -44,36 +227,27 @@ LINUX_PERSONALITY_TARGETS = {
     "arm64": "arm64_desktop_headless_linux",
     "arm32": "arm32_edge_headless_linux",
     "riscv64": "riscv64_desktop_headless_linux",
-    "riscv32": None,  # UNSUPPORTED: Linux personality not implemented on riscv32 yet
+    "riscv32": None,
 }
 
 ACTUAL_LINUX_SPECS = {
-    "x86_64": {
-        "cc": ["gcc", "-O2", "-static-pie", "-pthread"],
-        "qemu": ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", "512M",
-                 "-smp", "4", "-nographic", "-no-reboot"],
-        "append": "console=ttyS0 quiet mitigations=off",
-    },
-    "arm64": {
-        "cc": ["aarch64-linux-gnu-gcc", "-O2", "-static-pie", "-pthread"],
-        "qemu": ["qemu-system-aarch64", "-machine", "virt,gic-version=3", "-cpu", "cortex-a72",
-                 "-m", "512M", "-smp", "4", "-nographic", "-no-reboot"],
-        "append": "console=ttyAMA0 quiet mitigations=off",
-    },
-    "arm32": {
-        "cc": ["arm-linux-gnueabihf-gcc", "-O2", "-static", "-pthread"],
-        "qemu": ["qemu-system-arm", "-machine", "virt", "-cpu", "cortex-a15", "-m", "512M",
-                 "-smp", "4", "-nographic", "-no-reboot"],
-        "append": "console=ttyAMA0 quiet",
-    },
-    "riscv64": {
-        "cc": ["riscv64-linux-gnu-gcc", "-O2", "-static", "-pthread"],
-        "qemu": ["qemu-system-riscv64", "-machine", "virt", "-cpu", "rv64", "-m", "512M",
-                 "-smp", "4", "-nographic", "-no-reboot"],
-        "append": "console=ttyS0 quiet",
-    },
-    "riscv32": None,
+    cfg.arch: {
+        "cc": list(cfg.actual_linux_cc),
+        "qemu": [
+            cfg.actual_linux_qemu_bin,
+            "-machine", cfg.actual_linux_machine,
+            *(["-cpu", cfg.actual_linux_cpu] if cfg.actual_linux_cpu else []),
+            "-m", cfg.actual_linux_memory,
+            "-smp", str(cfg.cpus),
+            "-nographic",
+            "-no-reboot",
+        ],
+        "append": cfg.actual_linux_append,
+    }
+    for cfg in CONFIGS
+    if cfg.config_id in ("x86_64-mmu-full", "arm64-mmu-full", "riscv64-mmu-full", "arm32-mmu-lite")
 }
+ACTUAL_LINUX_SPECS["riscv32"] = None
 
 # What a native program does for the same purpose. It starts another program instead of copying
 # itself, and asks a service with a message instead of through two pipes.
@@ -91,6 +265,110 @@ COST_RE = re.compile(r"LINUX_BENCH_COST: ([\w.]+) (\d+)((?: -?\d+){%d})\s*$" % l
 MEMORY_RE = re.compile(r"LINUX_BENCH_MEMORY: (\d+)\s*$")
 
 LINUX_BENCH_RE = re.compile(r"LINUX_BENCH:\s+([\w.]+)\s+([0-9]+(?:\.[0-9]+)?)\s*$")
+
+
+class BlockedError(RuntimeError):
+    """Raised when a benchmark phase is blocked by a missing host tool, emulator, or kernel."""
+
+
+def configure_console_encoding() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def is_windows_host() -> bool:
+    return sys.platform.startswith("win")
+
+
+def detect_qemu_version() -> str:
+    for binary in (
+        "qemu-system-x86_64",
+        "qemu-system-aarch64",
+        "qemu-system-riscv64",
+        "qemu-system-arm",
+        "qemu-system-riscv32",
+    ):
+        found = find_emulator(binary, None) or shutil.which(binary)
+        if not found:
+            continue
+        try:
+            proc = subprocess.run([found, "--version"], capture_output=True, text=True, check=False)
+            lines = proc.stdout.splitlines()
+            if lines:
+                return lines[0].strip()
+        except OSError:
+            continue
+    return "QEMU (not found on PATH)"
+
+
+def build_actual_linux_qemu_cmd(
+    cfg: BenchConfig,
+    kernel: Path,
+    initrd: Path,
+    emulator_path: str,
+    windows: Optional[bool] = None,
+) -> list[str]:
+    if windows is None:
+        windows = is_windows_host()
+    cmd = [
+        emulator_path,
+        "-machine", cfg.actual_linux_machine,
+    ]
+    if cfg.actual_linux_cpu:
+        cmd.extend(["-cpu", cfg.actual_linux_cpu])
+    cmd.extend([
+        "-m", cfg.actual_linux_memory,
+        "-smp", str(cfg.cpus),
+    ])
+    if windows:
+        cmd.extend(["-display", "none", "-serial", "stdio"])
+    else:
+        cmd.append("-nographic")
+    cmd.extend([
+        "-no-reboot",
+        "-kernel", str(kernel),
+        "-initrd", str(initrd),
+        "-append", cfg.actual_linux_append,
+        *cfg.actual_linux_extra_args,
+    ])
+    return cmd
+
+
+def select_configs(
+    configs: Optional[list[str]] = None,
+    archs: Optional[list[str]] = None,
+    memory_models: Optional[list[str]] = None,
+) -> list[BenchConfig]:
+    selected = list(CONFIGS)
+    if configs:
+        wanted = set(configs)
+        selected = [c for c in selected if c.config_id in wanted]
+    if archs:
+        wanted_archs = set(archs)
+        selected = [c for c in selected if c.arch in wanted_archs]
+    if memory_models:
+        wanted_models = set(memory_models)
+        selected = [c for c in selected if c.memory_model in wanted_models]
+    return selected
+
+
+def report_keys_for_display(report: dict) -> list[str]:
+    """Return ordered column/section keys present in report (supports 7-config IDs and legacy arch keys)."""
+    present = set()
+    for section in ("bharat_native", "bharat_linux_personality", "actual_linux"):
+        present.update(report.get(section, {}).keys())
+    ordered = [cid for cid in CONFIG_IDS if cid in present]
+    for arch in ARCHS:
+        if arch in present and arch not in ordered:
+            ordered.append(arch)
+    for key in sorted(present):
+        if key not in ordered:
+            ordered.append(key)
+    return ordered or list(CONFIG_IDS)
 
 
 def parse_linux_bench(text: str) -> dict:
@@ -117,7 +395,7 @@ def parse_costs(text: str) -> dict:
     return costs
 
 
-def parse_memory_kib(text: str) -> int | None:
+def parse_memory_kib(text: str) -> Optional[int]:
     """The most memory that the benchmark had: on Bharat-OS together with its copies, and on
     Linux the largest one of them."""
     found = [match.group(1) for match in map(MEMORY_RE.search, text.splitlines()) if match]
@@ -125,25 +403,25 @@ def parse_memory_kib(text: str) -> int | None:
 
 
 def entry_from_log(log: Path, metrics: dict) -> dict:
-    text = log.read_text(errors="replace")
+    text = log.read_text(encoding="utf-8", errors="replace")
     return {"status": "PASS", "metrics": metrics, "costs": parse_costs(text),
             "most_memory_kib": parse_memory_kib(text)}
 
 
-def three_way_tables(report: dict) -> list:
-    """One table for each architecture: native Bharat-OS, its Linux layer, and Linux."""
+def three_way_tables(report: dict) -> list[str]:
+    """One table for each configuration: native Bharat-OS, its Linux layer, and Linux."""
     lines = ["## Native, Linux Layer and Linux Side by Side", "",
              "A native program starts another program where a Linux program forks, and sends a "
              "message to a service where it uses two pipes. The counts are for one operation. "
              "Linux does not tell a program about TLB flushes.", ""]
-    for arch in ARCHS:
-        native = report["bharat_native"].get(arch, {}).get("operations", {})
-        layer = report["bharat_linux_personality"].get(arch, {})
-        linux = report["actual_linux"].get(arch, {})
+    for key in report_keys_for_display(report):
+        native = report.get("bharat_native", {}).get(key, {}).get("operations", {})
+        layer = report.get("bharat_linux_personality", {}).get(key, {})
+        linux = report.get("actual_linux", {}).get(key, {})
         operations = list(dict.fromkeys([*layer.get("metrics", {}), *linux.get("metrics", {})]))
         if not operations:
             continue
-        lines += [f"### {arch}", "",
+        lines += [f"### {key}", "",
                   "| Operation | Native (µs) | Linux layer (µs) | Linux (µs) | "
                   + " | ".join(f"{cost}, layer / Linux" for cost in COSTS) + " |",
                   "|---|" + "---:|" * (3 + len(COSTS))]
@@ -165,29 +443,43 @@ def three_way_tables(report: dict) -> list:
     return lines
 
 
+def check_linux_compiler_available(candidates: tuple[str, ...]) -> Optional[str]:
+    for name in candidates:
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
 def run_bharat_linux_personality(arch: str, target_name: str, timeout: int, log_path: Path) -> dict:
     src_yaml = REPO / "delivery/targets/qemu" / f"{target_name}.yaml"
-    cfg = yaml.safe_load(src_yaml.read_text())
+    cfg = yaml.safe_load(src_yaml.read_text(encoding="utf-8"))
     cfg["name"] = f"{target_name}_bench"
     cfg.setdefault("build", {}).setdefault("cmake_defs", {})["BHARAT_LINUX_BENCHMARK"] = "ON"
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as tf:
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, encoding="utf-8") as tf:
         yaml.safe_dump(cfg, tf)
         tmp_yaml = Path(tf.name)
     try:
         for action in ("build", "package"):
-            subprocess.run([sys.executable, "tools/build.py", action, "--target-yaml", str(tmp_yaml)],
-                           cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(
+                [sys.executable, "tools/build.py", action, "--target-yaml", str(tmp_yaml)],
+                cwd=REPO, check=True, stdout=subprocess.DEVNULL,
+            )
         manifest = get_manifest_dir(resolve_yaml_target(tmp_yaml), REPO) / "run-manifest.json"
         cmd = build_qemu_command(load_run_manifest(manifest), "headless")
     finally:
         tmp_yaml.unlink(missing_ok=True)
 
-    p = subprocess.Popen(cmd, cwd=REPO, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    p = subprocess.Popen(
+        cmd, cwd=REPO, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+    )
+    watchdog = threading.Timer(timeout, p.kill)
+    watchdog.start()
     lines = []
     done = False
-    deadline = time.monotonic() + timeout
     try:
+        assert p.stdout is not None
         for line in p.stdout:
             lines.append(line)
             if "USER_INIT: LINUX_PROGRAM_OK" in line or "LINUX_BENCH: DONE" in line:
@@ -195,35 +487,74 @@ def run_bharat_linux_personality(arch: str, target_name: str, timeout: int, log_
                     done = True
                     if "USER_INIT: LINUX_PROGRAM_OK" in line:
                         break
-            if "PANIC" in line or "VM_CLIENT_FAILED" in line or time.monotonic() > deadline:
+            if "PANIC" in line or "VM_CLIENT_FAILED" in line:
                 break
     finally:
+        watchdog.cancel()
         p.kill()
         p.wait()
-        log_path.write_text("".join(lines))
+        log_path.write_text("".join(lines), encoding="utf-8")
     output = "".join(lines)
     if not done:
         raise ValueError(f"{arch} Bharat-OS Linux personality did not complete within {timeout}s (see {log_path})")
     return parse_linux_bench(output)
 
 
-def run_actual_linux(arch: str, kernel_dir: Path, source: Path, timeout: int, log_path: Path) -> dict:
-    spec = ACTUAL_LINUX_SPECS[arch]
-    kernel = kernel_dir / f"vmlinuz-{arch}"
+def find_precompiled_binary(precompiled_dir: Optional[Path], cfg: BenchConfig) -> Optional[Path]:
+    if not precompiled_dir:
+        return None
+    for candidate_name in (
+        f"linux_personality_bench-{cfg.config_id}",
+        f"linux_personality_bench-{cfg.arch}",
+        f"init-{cfg.config_id}",
+        f"init-{cfg.arch}",
+    ):
+        candidate = precompiled_dir / candidate_name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def run_actual_linux(
+    cfg: BenchConfig,
+    kernel_dir: Path,
+    source: Path,
+    timeout: int,
+    log_path: Path,
+    precompiled_dir: Optional[Path] = None,
+) -> dict:
+    emulator = find_emulator(cfg.actual_linux_qemu_bin, cfg.actual_linux_machine)
+    if not emulator:
+        raise BlockedError(
+            f"missing {cfg.actual_linux_qemu_bin} with machine '{cfg.actual_linux_machine}'"
+        )
+
+    kernel = kernel_dir / cfg.actual_linux_kernel
     if not kernel.exists():
-        raise FileNotFoundError(f"missing Linux kernel: {kernel}")
+        raise BlockedError(f"missing Linux kernel: {kernel}")
+
+    precompiled = find_precompiled_binary(precompiled_dir, cfg)
     with tempfile.TemporaryDirectory() as tmpdir:
-        prog = Path(tmpdir) / "init"
-        subprocess.run([*spec["cc"], str(source), "-o", str(prog)], check=True)
+        if precompiled is not None:
+            prog = precompiled
+        else:
+            if not cfg.actual_linux_cc:
+                raise BlockedError(f"no Linux C compiler configured for {cfg.config_id}")
+            cc_bin = shutil.which(cfg.actual_linux_cc[0])
+            if not cc_bin:
+                hint = " (on Windows, build under WSL/Linux and pass --precompiled-dir)" if is_windows_host() else ""
+                raise BlockedError(f"missing compiler '{cfg.actual_linux_cc[0]}'{hint}")
+            prog = Path(tmpdir) / "init"
+            subprocess.run([cc_bin, *cfg.actual_linux_cc[1:], str(source), "-o", str(prog)], check=True)
+
         initrd = Path(tmpdir) / "initrd"
         initrd.write_bytes(cpio([
             ("dev", 0o40755, b"", 0, 0),
             ("dev/console", 0o20600, b"", 5, 1),
             ("init", 0o100755, prog.read_bytes(), 0, 0),
         ]))
-        cmd = [*spec["qemu"], "-kernel", str(kernel), "-initrd", str(initrd),
-               "-append", spec["append"]]
-        with tempfile.TemporaryFile("w+", errors="replace") as logf:
+        cmd = build_actual_linux_qemu_cmd(cfg, kernel, initrd, emulator)
+        with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as logf:
             p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + timeout
@@ -231,12 +562,12 @@ def run_actual_linux(arch: str, kernel_dir: Path, source: Path, timeout: int, lo
                 while "LINUX_BENCH: DONE" not in text:
                     if p.poll() is not None or time.monotonic() > deadline:
                         logf.seek(0)
-                        log_path.write_text(logf.read())
-                        raise ValueError(f"{arch} actual Linux did not finish within {timeout}s (see {log_path})")
+                        log_path.write_text(logf.read(), encoding="utf-8")
+                        raise ValueError(f"{cfg.config_id} actual Linux did not finish within {timeout}s (see {log_path})")
                     time.sleep(0.5)
                     logf.seek(0)
                     text = logf.read()
-                log_path.write_text(text)
+                log_path.write_text(text, encoding="utf-8")
                 return parse_linux_bench(text)
             finally:
                 p.kill()
@@ -244,15 +575,16 @@ def run_actual_linux(arch: str, kernel_dir: Path, source: Path, timeout: int, lo
 
 
 def format_markdown(report: dict) -> str:
+    keys = report_keys_for_display(report)
     lines = [
         "# Bharat-OS Native vs. Linux Personality vs. Actual Linux (QEMU Comparison)",
         "",
-        f"- **Host**: `{report['host']}` (`{report.get('qemu', 'QEMU')}`, TCG emulation, `-smp 4 -m 512M`)",
+        f"- **Host**: `{report['host']}` (`{report.get('qemu', 'QEMU')}`, TCG emulation)",
         f"- **Commit**: `{report['commit']}`",
-        "- **Note**: QEMU TCG translates instructions without hardware virtualization; compare relative ratios within the same architecture column, not across different ISAs.",
+        "- **Note**: QEMU TCG translates instructions without hardware virtualization; compare relative ratios within the same architecture/memory-model column, not across different ISAs.",
         "",
         *three_way_tables(report),
-        "## Bharat-OS Native Kernel & Userland Syscalls (µs, 4 CPUs)",
+        "## Bharat-OS Native Kernel & Userland Syscalls (µs)",
         "",
     ]
     native_ops = [
@@ -271,15 +603,15 @@ def format_markdown(report: dict) -> str:
         ("Kernel: cap_revoke (same CPU)", "kernel.cap_revoke.same_cpu"),
         ("Kernel: unmap_page_and_flush", "kernel.unmap_page_and_flush"),
     ]
-    lines.append("| Operation (µs) | " + " | ".join(ARCHS) + " |")
-    lines.append("|---|" + "---:|" * len(ARCHS))
-    for label, key in native_ops:
+    lines.append("| Operation (µs) | " + " | ".join(keys) + " |")
+    lines.append("|---|" + "---:|" * len(keys))
+    for label, op_key in native_ops:
         row = [label]
-        for arch in ARCHS:
-            entry = report["bharat_native"].get(arch, {})
+        for key in keys:
+            entry = report.get("bharat_native", {}).get(key, {})
             ops = entry.get("operations", {})
-            if key in ops:
-                row.append(f"{ops[key]['median_ns'] / 1000.0:.2f}")
+            if op_key in ops:
+                row.append(f"{ops[op_key]['median_ns'] / 1000.0:.2f}")
             elif entry.get("status") == "PASS":
                 row.append("-")
             else:
@@ -290,30 +622,62 @@ def format_markdown(report: dict) -> str:
         "",
         "## Execution Status Matrix",
         "",
-        "| Architecture | Bharat-OS Native | Bharat-OS Linux Personality | Actual Linux (QEMU) |",
-        "|---|---|---|---|",
+        "| Configuration | Arch | Memory Model | CPUs | Bharat-OS Native | Bharat-OS Linux Personality | Actual Linux (QEMU) |",
+        "|---|---|---|---:|---|---|---|",
     ]
-    for arch in ARCHS:
-        n_st = report["bharat_native"].get(arch, {}).get("status", "PASS")
-        p_st = report["bharat_linux_personality"].get(arch, {}).get("status", "PASS")
-        l_st = report["actual_linux"].get(arch, {}).get("status", "PASS")
-        lines.append(f"| `{arch}` | {n_st} | {p_st} | {l_st} |")
+    for key in keys:
+        cfg = CONFIG_BY_ID.get(key)
+        arch = cfg.arch if cfg else key
+        mem_model = cfg.memory_model if cfg else "-"
+        cpus = str(cfg.cpus) if cfg else "-"
+        n_st = report.get("bharat_native", {}).get(key, {}).get("status", "SKIPPED")
+        p_st = report.get("bharat_linux_personality", {}).get(key, {}).get("status", "SKIPPED")
+        l_st = report.get("actual_linux", {}).get(key, {}).get("status", "SKIPPED")
+        lines.append(f"| `{key}` | `{arch}` | `{mem_model}` | {cpus} | {n_st} | {p_st} | {l_st} |")
     lines.append("")
     return "\n".join(lines)
 
 
+def print_config_matrix(configs: list[BenchConfig]) -> None:
+    print(f"{'CONFIG':<18} {'ARCH':<8} {'MEM MODEL':<10} {'CPUS':<5} {'NATIVE TARGET':<28} {'LINUX PERSONALITY':<30} {'LINUX KERNEL'}")
+    print("-" * 120)
+    for cfg in configs:
+        lp = cfg.linux_personality_target or "UNSUPPORTED"
+        print(
+            f"{cfg.config_id:<18} {cfg.arch:<8} {cfg.memory_model:<10} {cfg.cpus:<5} "
+            f"{cfg.native_target:<28} {lp:<30} {cfg.actual_linux_kernel}"
+        )
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kernels-dir", type=Path, default=REPO / "build/linux-kernels")
+    configure_console_encoding()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--kernels-dir", type=Path, default=REPO / "build/linux-kernels",
+                        help="directory containing vmlinuz-<arch>[-mpu] Linux kernels")
+    parser.add_argument("--precompiled-dir", type=Path, default=None,
+                        help="optional directory containing prebuilt linux_personality_bench-<arch> static ELFs "
+                             "(useful on Windows without native Linux cross-compilers)")
     parser.add_argument("--output-dir", type=Path, default=REPO / "build/bench-results")
     parser.add_argument("--boots", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("--phase", choices=["all", "native", "bharat-linux", "actual-linux", "report"],
                         default="all")
+    parser.add_argument("--config", action="append", choices=CONFIG_IDS,
+                        help="specific architecture+memory-model config (repeatable); all 7 if omitted")
     parser.add_argument("--arch", action="append", choices=ARCHS,
-                        help="may be given several times; all if left out")
+                        help="filter by architecture (repeatable; e.g. --arch arm32 runs both mmu-lite and mpu)")
+    parser.add_argument("--memory-model", action="append", choices=MEMORY_MODELS,
+                        help="filter by memory protection model (repeatable: mmu-full, mmu-lite, mpu)")
+    parser.add_argument("--list", action="store_true",
+                        help="print the comparison matrix and exit")
     args = parser.parse_args()
-    wanted = args.arch or ARCHS
+
+    wanted_configs = select_configs(args.config, args.arch, args.memory_model)
+    if args.list:
+        print_config_matrix(wanted_configs)
+        return 0
+    if not wanted_configs:
+        parser.error("no benchmark configurations matched the given --config/--arch/--memory-model filters")
 
     out = args.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -321,69 +685,138 @@ def main() -> int:
     json_path = out / "arch_comparison.json"
 
     if json_path.exists():
-        report = json.loads(json_path.read_text())
+        report = json.loads(json_path.read_text(encoding="utf-8"))
     else:
         report = {"bharat_native": {}, "bharat_linux_personality": {}, "actual_linux": {}}
 
     if args.phase in ("all", "native"):
         bharat_native = report.get("bharat_native", {})
-        for arch, (target, _user) in NATIVE_TARGETS.items():
-            if arch not in wanted:
+        for cfg in wanted_configs:
+            key = cfg.config_id
+            print(f"[Native] Running {key} ({cfg.native_target}, {cfg.cpus} CPUs)...", flush=True)
+            emulator = find_emulator(cfg.native_qemu_bin, cfg.native_machine)
+            if not emulator:
+                msg = f"BLOCKED: missing {cfg.native_qemu_bin} with machine '{cfg.native_machine}'"
+                print(f"[Native] {key} {msg}", file=sys.stderr)
+                bharat_native[key] = {"target": cfg.native_target, "cpus": cfg.cpus, "status": msg}
                 continue
-            print(f"[Native] Running {arch} ({target})...", flush=True)
             try:
-                res = run_smp_target(target, [4], args.boots, args.timeout, out)
-                bharat_native[arch] = {"target": target, "status": "PASS",
-                                       "operations": res[0]["operations"], "sizes": res[0].get("sizes", {})}
+                res = run_smp_target(cfg.native_target, [cfg.cpus], args.boots, args.timeout, out)
+                bharat_native[key] = {
+                    "target": cfg.native_target,
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "cpus": cfg.cpus,
+                    "status": "PASS",
+                    "operations": res[0]["operations"],
+                    "sizes": res[0].get("sizes", {}),
+                }
             except Exception as exc:
-                print(f"[Native] {arch} failed: {exc}", file=sys.stderr)
-                bharat_native[arch] = {"target": target, "status": f"FAIL: {exc}"}
+                print(f"[Native] {key} failed: {exc}", file=sys.stderr)
+                bharat_native[key] = {
+                    "target": cfg.native_target,
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "cpus": cfg.cpus,
+                    "status": f"FAIL: {exc}",
+                }
         report["bharat_native"] = bharat_native
 
     if args.phase in ("all", "bharat-linux"):
         bharat_linux = report.get("bharat_linux_personality", {})
-        for arch, target in LINUX_PERSONALITY_TARGETS.items():
-            if arch not in wanted:
+        for cfg in wanted_configs:
+            key = cfg.config_id
+            if cfg.linux_personality_target is None:
+                bharat_linux[key] = {
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "status": cfg.linux_personality_unsupported_reason or "UNSUPPORTED",
+                }
                 continue
-            if target is None:
-                bharat_linux[arch] = {"status": "UNSUPPORTED (no riscv32 Linux personality)"}
+            if not check_linux_compiler_available(cfg.linux_personality_cc):
+                expected = " or ".join(cfg.linux_personality_cc)
+                hint = " (run on Linux/WSL for Linux personality builds)" if is_windows_host() else ""
+                msg = f"BLOCKED: missing Linux compiler ({expected}){hint}"
+                print(f"[Bharat-Linux] {key} {msg}", file=sys.stderr)
+                bharat_linux[key] = {
+                    "target": cfg.linux_personality_target,
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "status": msg,
+                }
                 continue
-            print(f"[Bharat-Linux] Running {arch} ({target})...", flush=True)
+            emulator = find_emulator(cfg.native_qemu_bin, cfg.native_machine)
+            if not emulator:
+                msg = f"BLOCKED: missing {cfg.native_qemu_bin} with machine '{cfg.native_machine}'"
+                print(f"[Bharat-Linux] {key} {msg}", file=sys.stderr)
+                bharat_linux[key] = {
+                    "target": cfg.linux_personality_target,
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "status": msg,
+                }
+                continue
+            print(f"[Bharat-Linux] Running {key} ({cfg.linux_personality_target})...", flush=True)
             try:
-                log = out / f"bharat-linux-{arch}.log"
-                metrics = run_bharat_linux_personality(arch, target, args.timeout, log)
-                bharat_linux[arch] = {"target": target, **entry_from_log(log, metrics)}
+                log = out / f"bharat-linux-{key}.log"
+                metrics = run_bharat_linux_personality(cfg.arch, cfg.linux_personality_target, args.timeout, log)
+                bharat_linux[key] = {
+                    "target": cfg.linux_personality_target,
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    **entry_from_log(log, metrics),
+                }
             except Exception as exc:
-                print(f"[Bharat-Linux] {arch} failed: {exc}", file=sys.stderr)
-                bharat_linux[arch] = {"target": target, "status": f"FAIL: {exc}"}
+                print(f"[Bharat-Linux] {key} failed: {exc}", file=sys.stderr)
+                bharat_linux[key] = {
+                    "target": cfg.linux_personality_target,
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "status": f"FAIL: {exc}",
+                }
         report["bharat_linux_personality"] = bharat_linux
 
     if args.phase in ("all", "actual-linux"):
         actual_linux = report.get("actual_linux", {})
-        for arch, spec in ACTUAL_LINUX_SPECS.items():
-            if arch not in wanted:
-                continue
-            if spec is None:
-                actual_linux[arch] = {"status": "BLOCKED (no riscv32 Linux kernel/toolchain)"}
-                continue
-            print(f"[Actual-Linux] Running {arch}...", flush=True)
+        for cfg in wanted_configs:
+            key = cfg.config_id
+            print(f"[Actual-Linux] Running {key}...", flush=True)
             try:
-                log = out / f"actual-linux-{arch}.log"
-                metrics = run_actual_linux(arch, args.kernels_dir, source, args.timeout, log)
-                actual_linux[arch] = entry_from_log(log, metrics)
+                log = out / f"actual-linux-{key}.log"
+                metrics = run_actual_linux(
+                    cfg, args.kernels_dir, source, args.timeout, log,
+                    precompiled_dir=args.precompiled_dir,
+                )
+                actual_linux[key] = {
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    **entry_from_log(log, metrics),
+                }
+            except BlockedError as exc:
+                print(f"[Actual-Linux] {key} BLOCKED: {exc}", file=sys.stderr)
+                actual_linux[key] = {
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "status": f"BLOCKED: {exc}",
+                }
             except Exception as exc:
-                print(f"[Actual-Linux] {arch} failed: {exc}", file=sys.stderr)
-                actual_linux[arch] = {"status": f"BLOCKED: {exc}"}
+                print(f"[Actual-Linux] {key} failed: {exc}", file=sys.stderr)
+                actual_linux[key] = {
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "status": f"FAIL: {exc}",
+                }
         report["actual_linux"] = actual_linux
 
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=False
+    ).stdout.strip()
     report["commit"] = commit
-    report["host"] = platform.machine()
-    report["qemu"] = subprocess.run(["qemu-system-x86_64", "--version"], capture_output=True,
-                                    text=True).stdout.splitlines()[0]
-    json_path.write_text(json.dumps(report, indent=2) + "\n")
+    report["host"] = f"{platform.system()} {platform.machine()}"
+    report["qemu"] = detect_qemu_version()
+    json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     md = format_markdown(report)
-    (out / "arch_comparison.md").write_text(md)
+    (out / "arch_comparison.md").write_text(md, encoding="utf-8")
     print("\n" + md)
     return 0
 

@@ -25,8 +25,13 @@ TARGETS = {
     "arm64_desktop_smp_bench": True,
     "riscv64_desktop_smp_bench": True,
     "arm32_mmu_lite_smp_bench": False,
+    "arm32_rtos_mpu_smp_bench": False,
     "arm64_rtos_mmu_lite_smp_bench": False,
+    "riscv32_mmu_lite_smp_bench": False,
     "riscv32_rtos_mpu_smp_bench": False,
+}
+TARGET_MAX_CPUS = {
+    "arm32_rtos_mpu_smp_bench": 2,
 }
 SCOPE = "QEMU software paths, same-run comparison only, not hardware performance"
 LINE = re.compile(r"SMP_BENCH: ((?:kernel|program_on_cpu\d)\.[\w.]+) (\d+) (\d+) (\d+)\s*$")
@@ -85,7 +90,10 @@ def summarize(boots: list) -> dict:
 
 def with_cpus(command: list, cpus: int) -> list:
     command = list(command)
-    command[command.index("-smp") + 1] = str(cpus)
+    if "-smp" in command:
+        command[command.index("-smp") + 1] = str(cpus)
+    elif cpus > 1:
+        command.extend(["-smp", str(cpus)])
     return command
 
 
@@ -119,7 +127,7 @@ def boot(command: list, programs: bool, timeout: int, log: Path) -> tuple:
         watchdog.cancel()
         process.kill()
         process.wait()
-        log.write_text("".join(lines))
+        log.write_text("".join(lines), encoding="utf-8")
     output = "".join(lines)
     result = parse_output(output)
     if not done:
@@ -182,6 +190,11 @@ def as_table(results: list) -> str:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", action="append", choices=sorted(TARGETS),
                         help="may be given several times; all targets if left out")
@@ -198,16 +211,17 @@ def main() -> int:
     results = []
     try:
         for name in args.target or TARGETS:
-            results += run_target(name, args.cpus or [1, 4], args.boots, args.timeout, output)
+            default_cpus = [1, TARGET_MAX_CPUS.get(name, 4)]
+            results += run_target(name, args.cpus or default_cpus, args.boots, args.timeout, output)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"SMP benchmark failed: {error}", file=sys.stderr)
         return 1
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True,
                             text=True, check=False).stdout.strip()
     record = {"scope": SCOPE, "commit": commit, "host": platform.machine(), "results": results}
-    (output / "smp_bench.json").write_text(json.dumps(record, indent=2) + "\n")
+    (output / "smp_bench.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     table = as_table(results)
-    (output / "smp_bench.md").write_text(f"{SCOPE}\n\n{table}")
+    (output / "smp_bench.md").write_text(f"{SCOPE}\n\n{table}", encoding="utf-8")
     print(table)
     return 0
 

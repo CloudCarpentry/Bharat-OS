@@ -5,8 +5,17 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
-from tools.bench.run_arch_comparison import (ARCHS, format_markdown, parse_costs, parse_linux_bench,
-                                             parse_memory_kib)
+from tools.bench.run_arch_comparison import (
+    ARCHS,
+    CONFIG_BY_ID,
+    CONFIG_IDS,
+    build_actual_linux_qemu_cmd,
+    format_markdown,
+    parse_costs,
+    parse_linux_bench,
+    parse_memory_kib,
+    select_configs,
+)
 from tools.bench.run_bench_diff import as_table, compare, judge
 
 LOG = """LINUX_BENCH_COST: thread_start_and_join 2100 0 4200 21 2100 -1
@@ -43,6 +52,77 @@ class LinuxBenchCostTest(unittest.TestCase):
         self.assertEqual(text.count("### x86_64"), 1)
         for arch in ARCHS[1:]:
             self.assertNotIn(f"### {arch}\n", text)
+
+    def test_matrix_covers_mmu_full_mmu_lite_and_mpu(self):
+        self.assertEqual(
+            CONFIG_IDS,
+            [
+                "x86_64-mmu-full",
+                "arm64-mmu-full",
+                "riscv64-mmu-full",
+                "arm32-mmu-lite",
+                "arm32-mpu",
+                "riscv32-mmu-lite",
+                "riscv32-mpu",
+            ],
+        )
+        self.assertEqual(
+            [c.config_id for c in select_configs(archs=["arm32"])],
+            ["arm32-mmu-lite", "arm32-mpu"],
+        )
+        self.assertEqual(
+            [c.config_id for c in select_configs(archs=["riscv32"])],
+            ["riscv32-mmu-lite", "riscv32-mpu"],
+        )
+        self.assertEqual(
+            [c.config_id for c in select_configs(memory_models=["mpu"])],
+            ["arm32-mpu", "riscv32-mpu"],
+        )
+        self.assertEqual(CONFIG_BY_ID["arm32-mpu"].cpus, 2)
+        self.assertEqual(CONFIG_BY_ID["riscv32-mmu-lite"].cpus, 4)
+
+    def test_qemu_command_uses_windows_and_linux_headless_flags(self):
+        cfg = CONFIG_BY_ID["x86_64-mmu-full"]
+        win_cmd = build_actual_linux_qemu_cmd(
+            cfg, Path("vmlinuz-x86_64"), Path("initrd"), "qemu-system-x86_64", windows=True
+        )
+        linux_cmd = build_actual_linux_qemu_cmd(
+            cfg, Path("vmlinuz-x86_64"), Path("initrd"), "qemu-system-x86_64", windows=False
+        )
+        self.assertIn("-display", win_cmd)
+        self.assertIn("none", win_cmd)
+        self.assertIn("-serial", win_cmd)
+        self.assertNotIn("-nographic", win_cmd)
+        self.assertIn("-nographic", linux_cmd)
+
+    def test_format_markdown_supports_config_ids(self):
+        report = {
+            "host": "Windows AMD64",
+            "commit": "abc123",
+            "qemu": "QEMU emulator version 11.2.0",
+            "bharat_native": {
+                "arm32-mpu": {
+                    "status": "PASS",
+                    "operations": {"kernel.yield": {"median_ns": 2500}},
+                },
+                "riscv32-mmu-lite": {
+                    "status": "PASS",
+                    "operations": {"kernel.yield": {"median_ns": 3100}},
+                },
+            },
+            "bharat_linux_personality": {
+                "arm32-mpu": {"status": "UNSUPPORTED (no arm32 MPU Linux personality)"},
+                "riscv32-mmu-lite": {"status": "UNSUPPORTED (no riscv32 Linux personality)"},
+            },
+            "actual_linux": {
+                "arm32-mpu": {"status": "BLOCKED: missing Linux kernel"},
+                "riscv32-mmu-lite": {"status": "BLOCKED: missing Linux kernel"},
+            },
+        }
+        md = format_markdown(report)
+        self.assertIn("| `arm32-mpu` | `arm32` | `mpu` | 2 | PASS |", md)
+        self.assertIn("| `riscv32-mmu-lite` | `riscv32` | `mmu-lite` | 4 | PASS |", md)
+        self.assertIn("| Kernel: yield | 2.50 | 3.10 |", md)
 
 
 class BenchDiffTest(unittest.TestCase):

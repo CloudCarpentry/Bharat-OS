@@ -18,20 +18,73 @@ Cross-architecture comparison of **Bharat-OS Native**, **Bharat-OS Linux Persona
 
 > **QEMU Scope Note**: QEMU TCG translates instructions without hardware virtualization. These measurements show software-path costs and relative ratios within the same architecture column; do not compare absolute timings across different ISAs or treat them as physical hardware performance.
 
-## Reproducing
+## Reproducing (PowerShell on Windows & Bash on Linux / WSL)
+
+The orchestrator [`tools/bench/run_arch_comparison.py`](../../../tools/bench/run_arch_comparison.py) covers all **7 architecture + memory-model configurations** across Bharat-OS Native, Bharat-OS Linux Personality, and Actual Linux:
+
+| Config ID | Arch | Memory Model | CPUs | Bharat-OS Native | Bharat-OS Linux Personality | Actual Linux (QEMU) |
+|---|---|---|---:|---|---|---|
+| `x86_64-mmu-full` | `x86_64` | `mmu-full` | 4 | `x86_64_desktop_smp_bench` | `x86_64_desktop_headless_linux` | `vmlinuz-x86_64` |
+| `arm64-mmu-full` | `arm64` | `mmu-full` | 4 | `arm64_desktop_smp_bench` | `arm64_desktop_headless_linux` | `vmlinuz-arm64` |
+| `riscv64-mmu-full` | `riscv64` | `mmu-full` | 4 | `riscv64_desktop_smp_bench` | `riscv64_desktop_headless_linux` | `vmlinuz-riscv64` |
+| `arm32-mmu-lite` | `arm32` | `mmu-lite` | 4 | `arm32_mmu_lite_smp_bench` | `arm32_edge_headless_linux` | `vmlinuz-arm32` |
+| `arm32-mpu` | `arm32` | `mpu` | 2 | `arm32_rtos_mpu_smp_bench` | `UNSUPPORTED` | `vmlinuz-arm32-mpu` |
+| `riscv32-mmu-lite` | `riscv32` | `mmu-lite` | 4 | `riscv32_mmu_lite_smp_bench` | `UNSUPPORTED` | `vmlinuz-riscv32` |
+| `riscv32-mpu` | `riscv32` | `mpu` | 4 | `riscv32_rtos_mpu_smp_bench` | `UNSUPPORTED` | `vmlinuz-riscv32-mpu` |
+
+### PowerShell (Windows)
+
+```powershell
+# Preview the full 7-configuration matrix
+python tools\bench\run_arch_comparison.py --list
+
+# Run ALL 7 configs across ALL 3 phases (Native, Linux Personality, Actual Linux)
+python tools\bench\run_arch_comparison.py --phase all
+
+# Run ALL 7 configs for Bharat-OS Native only (no Linux cross-compilers or kernels required)
+python tools\bench\run_arch_comparison.py --phase native
+
+# Run ALL 7 configs with Linux kernels + prebuilt static ELFs (compiled in WSL/Linux)
+python tools\bench\run_arch_comparison.py --phase all --kernels-dir build\linux-kernels --precompiled-dir build\linux-bench-bins
+
+# Filter by architecture, memory model, or specific config
+python tools\bench\run_arch_comparison.py --arch arm32                  # arm32-mmu-lite + arm32-mpu
+python tools\bench\run_arch_comparison.py --arch riscv32                # riscv32-mmu-lite + riscv32-mpu
+python tools\bench\run_arch_comparison.py --memory-model mpu            # arm32-mpu + riscv32-mpu
+python tools\bench\run_arch_comparison.py --config x86_64-mmu-full
+
+# Compare this branch against another commit boot-by-boot
+python tools\bench\run_bench_diff.py --against origin/developer
+```
+
+### Bash (Linux / WSL)
 
 ```bash
-# Run all three environments (native, Bharat-OS Linux personality, actual Linux)
+# Preview the full 7-configuration matrix
+python3 tools/bench/run_arch_comparison.py --list
+
+# Run ALL 7 configs across ALL 3 phases (Native, Linux Personality, Actual Linux)
 python3 tools/bench/run_arch_comparison.py --phase all
 
-# Or run each phase individually:
+# Run ALL 7 configs with a custom Linux kernels directory (vmlinuz-<arch>[-mpu])
+python3 tools/bench/run_arch_comparison.py --phase all --kernels-dir build/linux-kernels
+
+# Or run each phase individually
 python3 tools/bench/run_arch_comparison.py --phase native
 python3 tools/bench/run_arch_comparison.py --phase bharat-linux
 python3 tools/bench/run_arch_comparison.py --phase actual-linux
 
-# Did this change make something slower? Both versions on this machine, boot by boot
+# Filter by architecture, memory model, or specific config
+python3 tools/bench/run_arch_comparison.py --arch arm32                 # arm32-mmu-lite + arm32-mpu
+python3 tools/bench/run_arch_comparison.py --arch riscv32               # riscv32-mmu-lite + riscv32-mpu
+python3 tools/bench/run_arch_comparison.py --memory-model mpu           # arm32-mpu + riscv32-mpu
+python3 tools/bench/run_arch_comparison.py --config x86_64-mmu-full
+
+# Compare this branch against another commit boot-by-boot
 python3 tools/bench/run_bench_diff.py --against origin/developer
 ```
+
+**Common options (PowerShell & Bash):** `--boots <N>` (default `1`, e.g. `--boots 3` for median of 3 boots), `--timeout <seconds>` (default `120`), and `--output-dir <path>` (default `build/bench-results`, writing `arch_comparison.md` and `arch_comparison.json`). Missing host tools or Linux kernels are reported as `BLOCKED`, and unsupported combinations as `UNSUPPORTED`.
 
 `--arch` limits both tools to one architecture. `run_bench_diff.py` ends with status 1 if an operation takes at least 1.3 times as long and no boot of the new version is as fast as a boot of the old one. Run it before a pull request that changes the scheduler, memory, system calls or the Linux layer. PR 1235 and PR 1248 made threads that end at once four times slower, which nobody saw until later.
 
