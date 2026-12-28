@@ -196,14 +196,14 @@ void linux_signals_new_thread(bh_thread_t *thread) {
     thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
         g_current->personality_data[LINUX_THREAD_SIGNAL_MASK];
 }
-void linux_signals_thread_ends(const bh_process_t *process, uint64_t thread_id) {
+void linux_signals_thread_ends(bh_process_t *process, uint64_t thread_id) {
     assert(process == &g_process);
     if (thread_id != g_current->thread_id) {
         note("forget"); /* a new thread that does not start */
         return;
     }
     /* Nobody gives it a signal any more */
-    assert(g_current->personality_data[LINUX_THREAD_LEAVES] == 1U);
+    assert(g_current->personality_data[LINUX_THREAD_STATE] == LINUX_THREAD_LEAVES);
     note("pass-on");
 }
 
@@ -338,16 +338,16 @@ static void test_clone_that_fails(void) {
     reset();
     /* The program has joined a thread whose place is not free yet */
     g_creates_fail = 1U;
-    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     assert(clone_with(THREAD_FLAGS, STACK) > 0 && noted("wait create release "));
     reset();
     g_creates_fail = 100U;
-    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("wait "));
     /* The program ends while it waits */
     reset();
     g_creates_fail = 100U;
-    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     g_wait_status = K_ERR_BAD_STATE;
     assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("wait "));
     /* No thread leaves, so there is nothing to wait for */
@@ -387,7 +387,7 @@ static void test_exit(void) {
     reset();
     (void)result_of(linux_sys_exit, 0x105U, 0, 0, 0, 0, 0);
     assert(noted("pass-on exit ") && g_exit_status == 5 &&
-           g_main->personality_data[LINUX_THREAD_LEAVES] == 1U);
+           g_main->personality_data[LINUX_THREAD_STATE] == LINUX_THREAD_LEAVES);
     g_exists = 2U;
     g_current = g_other;
     g_other->affinity_mask = 1U;

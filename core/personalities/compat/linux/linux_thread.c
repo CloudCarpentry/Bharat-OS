@@ -64,7 +64,7 @@ static const bh_thread_t *leaving_thread(const bh_process_t *process) {
     const bh_thread_t *thread;
     do {
         thread = process_next_thread(process->process_id, &cursor);
-    } while (thread && thread->personality_data[LINUX_THREAD_LEAVES] == 0U);
+    } while (thread && thread->personality_data[LINUX_THREAD_STATE] != LINUX_THREAD_LEAVES);
     return thread;
 }
 
@@ -153,7 +153,7 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
 static void tell_that_it_ends(const bh_syscall_ctx_t *ctx) {
     const uintptr_t address = (uintptr_t)ctx->thread->personality_data[LINUX_THREAD_CLEAR_TID];
     ctx->thread->personality_data[LINUX_THREAD_CLEAR_TID] = 0U;
-    ctx->thread->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    ctx->thread->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     linux_signals_thread_ends(ctx->process, ctx->thread->thread_id);
     if (address != 0U && write_number(address, 0))
         (void)thread_wake(ctx->process, THREAD_WAIT_WORD, address, UINT32_MAX, 1U);

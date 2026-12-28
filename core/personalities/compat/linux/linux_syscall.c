@@ -2,6 +2,7 @@
 #include "linux_errno.h"
 #include "linux_exec.h"
 #include "linux_family.h"
+#include "linux_group.h"
 #include "linux_syscall_numbers_x86_64.h"
 #include "linux_syscall_numbers_generic.h"
 #include "linux_syscall_numbers_arm32.h"
@@ -1562,6 +1563,11 @@ static const bh_syscall_meta_t linux_syscall_table_x86_64[] = {
     [LINUX_X86_64_SYS_RT_SIGRETURN]     = { .nr = LINUX_X86_64_SYS_RT_SIGRETURN, .name = "rt_sigreturn", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_rt_sigreturn },
     [LINUX_X86_64_SYS_PAUSE] = { .nr = LINUX_X86_64_SYS_PAUSE, .name = "pause", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_pause },
     [LINUX_X86_64_SYS_KILL] = { .nr = LINUX_X86_64_SYS_KILL, .name = "kill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_kill },
+    [LINUX_X86_64_SYS_SETPGID] = { .nr = LINUX_X86_64_SYS_SETPGID, .name = "setpgid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_setpgid },
+    [LINUX_X86_64_SYS_GETPGID] = { .nr = LINUX_X86_64_SYS_GETPGID, .name = "getpgid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_getpgid },
+    [LINUX_X86_64_SYS_GETSID] = { .nr = LINUX_X86_64_SYS_GETSID, .name = "getsid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_getsid },
+    [LINUX_X86_64_SYS_SETSID] = { .nr = LINUX_X86_64_SYS_SETSID, .name = "setsid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_setsid },
+    [LINUX_X86_64_SYS_GETPGRP] = { .nr = LINUX_X86_64_SYS_GETPGRP, .name = "getpgrp", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_getpgrp },
     [LINUX_X86_64_SYS_RT_SIGPENDING] = { .nr = LINUX_X86_64_SYS_RT_SIGPENDING, .name = "rt_sigpending", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigpending },
     [LINUX_X86_64_SYS_RT_SIGTIMEDWAIT] = { .nr = LINUX_X86_64_SYS_RT_SIGTIMEDWAIT, .name = "rt_sigtimedwait", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigtimedwait },
     [LINUX_X86_64_SYS_RT_SIGQUEUEINFO] = { .nr = LINUX_X86_64_SYS_RT_SIGQUEUEINFO, .name = "rt_sigqueueinfo", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_USER_READ, .handler = linux_sys_rt_sigqueueinfo },
@@ -1666,6 +1672,10 @@ static const bh_syscall_meta_t linux_syscall_table_generic[350] = {
     [LINUX_GENERIC_SYS_RT_SIGPROCMASK]  = { .nr = LINUX_GENERIC_SYS_RT_SIGPROCMASK, .name = "rt_sigprocmask", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .handler = linux_sys_rt_sigprocmask },
     [LINUX_GENERIC_SYS_RT_SIGRETURN]    = { .nr = LINUX_GENERIC_SYS_RT_SIGRETURN, .name = "rt_sigreturn", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_rt_sigreturn },
     [LINUX_GENERIC_SYS_KILL] = { .nr = LINUX_GENERIC_SYS_KILL, .name = "kill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_kill },
+    [LINUX_GENERIC_SYS_SETPGID] = { .nr = LINUX_GENERIC_SYS_SETPGID, .name = "setpgid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_setpgid },
+    [LINUX_GENERIC_SYS_GETPGID] = { .nr = LINUX_GENERIC_SYS_GETPGID, .name = "getpgid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_getpgid },
+    [LINUX_GENERIC_SYS_GETSID] = { .nr = LINUX_GENERIC_SYS_GETSID, .name = "getsid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_getsid },
+    [LINUX_GENERIC_SYS_SETSID] = { .nr = LINUX_GENERIC_SYS_SETSID, .name = "setsid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_setsid },
     [LINUX_GENERIC_SYS_TKILL] = { .nr = LINUX_GENERIC_SYS_TKILL, .name = "tkill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_tkill },
     [LINUX_GENERIC_SYS_TGKILL] = { .nr = LINUX_GENERIC_SYS_TGKILL, .name = "tgkill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .handler = linux_sys_tgkill },
     [LINUX_GENERIC_SYS_SIGALTSTACK] = { .nr = LINUX_GENERIC_SYS_SIGALTSTACK, .name = "sigaltstack", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_sigaltstack },
@@ -1740,6 +1750,11 @@ static const bh_syscall_meta_t linux_syscall_table_arm32[] = {
     [LINUX_ARM32_SYS_RT_SIGRETURN]      = { .nr = LINUX_ARM32_SYS_RT_SIGRETURN, .name = "rt_sigreturn", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_rt_sigreturn },
     [LINUX_ARM32_SYS_PAUSE] = { .nr = LINUX_ARM32_SYS_PAUSE, .name = "pause", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_pause },
     [LINUX_ARM32_SYS_KILL] = { .nr = LINUX_ARM32_SYS_KILL, .name = "kill", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_kill },
+    [LINUX_ARM32_SYS_SETPGID] = { .nr = LINUX_ARM32_SYS_SETPGID, .name = "setpgid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .handler = linux_sys_setpgid },
+    [LINUX_ARM32_SYS_GETPGID] = { .nr = LINUX_ARM32_SYS_GETPGID, .name = "getpgid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_getpgid },
+    [LINUX_ARM32_SYS_GETSID] = { .nr = LINUX_ARM32_SYS_GETSID, .name = "getsid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_getsid },
+    [LINUX_ARM32_SYS_SETSID] = { .nr = LINUX_ARM32_SYS_SETSID, .name = "setsid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_setsid },
+    [LINUX_ARM32_SYS_GETPGRP] = { .nr = LINUX_ARM32_SYS_GETPGRP, .name = "getpgrp", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_getpgrp },
     [LINUX_ARM32_SYS_SIGRETURN] = { .nr = LINUX_ARM32_SYS_SIGRETURN, .name = "sigreturn", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .handler = linux_sys_sigreturn },
     [LINUX_ARM32_SYS_RT_SIGPENDING] = { .nr = LINUX_ARM32_SYS_RT_SIGPENDING, .name = "rt_sigpending", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigpending },
     [LINUX_ARM32_SYS_RT_SIGTIMEDWAIT] = { .nr = LINUX_ARM32_SYS_RT_SIGTIMEDWAIT, .name = "rt_sigtimedwait", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ | BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_rt_sigtimedwait },

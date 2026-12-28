@@ -6,6 +6,7 @@
 
 #include "linux_errno.h"
 #include "linux_family.h"
+#include "linux_group.h"
 #include "linux_thread.h"
 #include "process/process_copy.h"
 #include "process/user_thread.h"
@@ -121,6 +122,20 @@ bool linux_signal_child_ended(bh_process_t *parent, const linux_signal_info_t *i
     g_told = *info;
     return !g_ignores_children;
 }
+void linux_signal_child_changed(bh_process_t *parent, const linux_signal_info_t *info) {
+    (void)linux_signal_child_ended(parent, info);
+}
+static uint32_t g_hung_up, g_continued; /* how many got these signals */
+long linux_signal_send(bh_process_t *process, bh_thread_t *thread,
+                       const linux_signal_info_t *info) {
+    assert(!thread && process->personality_data);
+    if (info->number == LINUX_SIGHUP) ++g_hung_up;
+    if (info->number == LINUX_SIGCONT) {
+        assert(g_hung_up > 0U);
+        ++g_continued;
+    }
+    return 0;
+}
 bool linux_signal_waits(void) { return g_signal_waits; }
 long linux_interrupted(bh_syscall_ctx_t *ctx, linux_repeat_t repeat) {
     (void)ctx;
@@ -147,8 +162,12 @@ linux_process_state_t *linux_get_or_create_process_state(struct bh_process *proc
     return process->personality_data;
 }
 linux_process_state_t *linux_copy_process_state(const linux_process_state_t *from) {
-    (void)from;
-    return g_states_fail ? NULL : calloc(1, sizeof(linux_process_state_t));
+    linux_process_state_t *copy = g_states_fail ? NULL : calloc(1, sizeof(*copy));
+    if (copy) {
+        copy->group = from->group;
+        copy->session = from->session;
+    }
+    return copy;
 }
 bh_thread_t *sched_current_thread(void) { return g_current; }
 void arch_cpu_relax(void) {}
@@ -187,6 +206,7 @@ static void reset(void) {
     g_first->personality.kind = BH_PERSONALITY_LINUX;
     g_first->personality_data = calloc(1, sizeof(linux_process_state_t));
     state(g_first)->first_id = 0x70U;
+    state(g_first)->group = state(g_first)->session = 0x70;
     g_programs[0].thread.process = g_first;
     g_programs[0].thread.thread_id = 0x33U;
     g_current = &g_programs[0].thread;
@@ -196,6 +216,7 @@ static void reset(void) {
     g_discarded = g_woken = 0U;
     g_ignores_children = g_signal_waits = false;
     g_told_parent = NULL;
+    g_hung_up = g_continued = 0U;
 }
 
 static bh_syscall_ctx_t call_from(bh_process_t *process) {
@@ -460,6 +481,116 @@ static void test_programs_without_parent(void) {
     native->personality_data = NULL;
 }
 
+static long call(bh_process_t *process, bh_operation_result_t (*function)(bh_syscall_ctx_t *),
+                 long a, long b) {
+    bh_syscall_ctx_t ctx = call_from(process);
+    ctx.regs.arg[0] = (uintptr_t)a;
+    ctx.regs.arg[1] = (uintptr_t)b;
+    return (long)function(&ctx).value;
+}
+
+static void test_groups(void) {
+    reset();
+    bh_process_t *a = fork_from(g_first), *b = fork_from(g_first), *of_a = fork_from(a);
+    const long number_a = linux_program_number(a), number_b = linux_program_number(b);
+    const long number_of_a = linux_program_number(of_a);
+    assert(call(a, linux_sys_getpgrp, 0, 0) == 0x70 && call(a, linux_sys_getsid, 0, 0) == 0x70);
+    assert(call(g_first, linux_sys_getpgid, 0x1234, 0) == -LINUX_ESRCH);
+
+    /* Itself and its children, unless they lead a session or have called execve() */
+    assert(call(g_first, linux_sys_setpgid, 0, 0) == -LINUX_EPERM);
+    assert(call(g_first, linux_sys_setpgid, number_of_a, 0) == -LINUX_ESRCH);
+    assert(call(a, linux_sys_setpgid, 0x70, 0) == -LINUX_ESRCH);
+    assert(call(g_first, linux_sys_setpgid, number_a, -1) == -LINUX_EINVAL);
+    assert(call(g_first, linux_sys_setpgid, number_a, number_b) == -LINUX_EPERM); /* no group yet */
+    assert(call(g_first, linux_sys_setpgid, number_a, 0) == 0);
+    assert(call(b, linux_sys_setpgid, 0, number_a) == 0);
+    assert(call(g_first, linux_sys_getpgid, number_b, 0) == number_a);
+    state(b)->has_replaced = true;
+    assert(call(g_first, linux_sys_setpgid, number_b, 0x70) == -LINUX_EACCES);
+    assert(call(b, linux_sys_setpgid, 0, 0x70) == 0 && call(b, linux_sys_getpgrp, 0, 0) == 0x70);
+
+    /* wait4() by group */
+    assert(wait_from(g_first, 0, NULL, NO_HANG) == 0);
+    end(a, PROCESS_EXITED, 0);
+    assert(wait_from(g_first, 0, NULL, NO_HANG) == 0);
+    assert(wait_from(g_first, INT32_MIN, NULL, NO_HANG) == -LINUX_ESRCH);
+    assert(wait_from(g_first, -number_a, NULL, NO_HANG) == number_a);
+    assert(wait_from(g_first, -number_a, NULL, NO_HANG) == -LINUX_ECHILD);
+
+    /* Sessions */
+    assert(call(b, linux_sys_setsid, 0, 0) == number_b);
+    assert(call(b, linux_sys_getsid, 0, 0) == number_b && call(b, linux_sys_getpgrp, 0, 0) == number_b);
+    assert(call(b, linux_sys_setsid, 0, 0) == -LINUX_EPERM);
+    state(b)->has_replaced = false;
+    assert(call(g_first, linux_sys_setpgid, number_b, 0x70) == -LINUX_EPERM);
+    assert(call(of_a, linux_sys_setpgid, 0, number_b) == -LINUX_EPERM); /* of another session */
+}
+
+static void test_wait_for_changes(void) {
+    enum { UNTRACED = 2, CONTINUED = 8 };
+    reset();
+    int32_t status = 0;
+    bh_process_t *child = fork_from(g_first);
+    const long number = linux_program_number(child);
+    linux_stop_t *stop = &state(child)->signals.stop;
+    stop->number = LINUX_SIGTSTP;
+    stop->change = LINUX_WAS_STOPPED;
+    linux_family_changed(child, LINUX_CLD_STOPPED, LINUX_SIGTSTP);
+    assert(g_told_parent == g_first && g_told.code == LINUX_CLD_STOPPED && g_told.sender == number &&
+           g_told.status == LINUX_SIGTSTP);
+    assert(wait_from(g_first, -1, &status, NO_HANG | CONTINUED) == 0);
+    assert(wait_from(g_first, -1, (int32_t *)BAD_ADDRESS, UNTRACED) == -LINUX_EFAULT);
+    assert(wait_from(g_first, -1, &status, UNTRACED) == number && status == 0x147F);
+    assert(wait_from(g_first, -1, &status, NO_HANG | UNTRACED) == 0); /* once */
+    stop->number = 0;
+    stop->change = LINUX_WAS_CONTINUED;
+    assert(wait_from(g_first, -1, &status, NO_HANG | UNTRACED) == 0);
+    assert(wait_from(g_first, -1, &status, CONTINUED) == number && status == 0xFFFF);
+    /* The end counts more */
+    stop->change = LINUX_WAS_STOPPED;
+    end(child, PROCESS_EXITED, 1);
+    assert(wait_from(g_first, -1, &status, UNTRACED) == number && status == 0x100);
+    /* The first one has no parent that could be told */
+    g_told_parent = NULL;
+    linux_family_changed(g_first, LINUX_CLD_STOPPED, LINUX_SIGSTOP);
+    assert(!g_told_parent);
+}
+
+static void test_orphaned_groups(void) {
+    reset();
+    bh_process_t *shell = fork_from(g_first), *job = fork_from(shell), *part = fork_from(shell);
+    const long number = linux_program_number(job);
+    assert(call(job, linux_sys_setpgid, 0, 0) == 0 && call(part, linux_sys_setpgid, 0, number) == 0);
+    assert(!linux_group_is_orphaned(job) && linux_group_is_orphaned(shell));
+    /* The last one that the shell watches decides, and nobody hears of it if none is stopped */
+    end(shell, PROCESS_EXITED, 0);
+    linux_family_threads_ended(shell);
+    assert(linux_group_is_orphaned(job) && g_hung_up == 0U);
+
+    reset();
+    shell = fork_from(g_first);
+    job = fork_from(shell);
+    part = fork_from(shell);
+    assert(call(job, linux_sys_setpgid, 0, 0) == 0);
+    assert(call(part, linux_sys_setpgid, 0, linux_program_number(job)) == 0);
+    state(part)->signals.stop.number = LINUX_SIGSTOP;
+    end(shell, PROCESS_EXITED, 0);
+    linux_family_threads_ended(shell);
+    assert(g_hung_up == 2U && g_continued == 2U);
+
+    /* The program that ends is itself the one that was watched */
+    reset();
+    job = fork_from(g_first);
+    assert(call(job, linux_sys_setpgid, 0, 0) == 0);
+    part = fork_from(job);
+    state(part)->signals.stop.number = LINUX_SIGSTOP;
+    assert(!linux_group_is_orphaned(part));
+    end(job, PROCESS_EXITED, 0);
+    linux_family_threads_ended(job);
+    assert(g_hung_up == 1U && g_continued == 1U);
+}
+
 int main(void) {
     test_fork();
     test_fork_that_fails();
@@ -470,6 +601,9 @@ int main(void) {
     test_who_belongs();
     test_usage_of_children();
     test_programs_without_parent();
+    test_groups();
+    test_wait_for_changes();
+    test_orphaned_groups();
     reset();
     printf("test_linux_family passed\n");
     return 0;

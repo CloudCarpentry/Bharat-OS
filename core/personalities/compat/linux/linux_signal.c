@@ -5,6 +5,7 @@
 #include "linux_compat.h"
 #include "linux_errno.h"
 #include "linux_family.h"
+#include "linux_group.h"
 #include "linux_signal_frame.h"
 #include "linux_thread.h"
 #include "mm/aspace.h"
@@ -18,6 +19,8 @@ _Static_assert(LINUX_THREAD_WORDS <= THREAD_PERSONALITY_WORDS, "a thread has roo
 
 /* A program can neither handle, ignore nor block these */
 #define ALWAYS ((1ULL << (LINUX_SIGKILL - 1)) | (1ULL << (LINUX_SIGSTOP - 1)))
+#define STOPS ((1ULL << (LINUX_SIGSTOP - 1)) | (1ULL << (LINUX_SIGTSTP - 1)) | \
+               (1ULL << (LINUX_SIGTTIN - 1)) | (1ULL << (LINUX_SIGTTOU - 1)))
 #define MASK_BYTES sizeof(uint64_t)
 
 static uint64_t *word_of(bh_thread_t *thread, uint32_t word) {
@@ -57,7 +60,7 @@ static bool is_ignored_by_default(int number) {
 }
 
 static bool stops_by_default(int number) {
-    return number >= LINUX_SIGSTOP && number <= LINUX_SIGTTOU;
+    return (linux_signal_bit(number) & STOPS) != 0U;
 }
 
 static bool is_ignored(const linux_action_t *action, int number) {
@@ -66,7 +69,12 @@ static bool is_ignored(const linux_action_t *action, int number) {
 }
 
 static bool ends_program(const linux_action_t *action, int number) {
-    return action->handler == LINUX_SIG_DFL && !is_ignored_by_default(number);
+    return action->handler == LINUX_SIG_DFL && !is_ignored_by_default(number) &&
+           !stops_by_default(number);
+}
+
+static bool stops_program(const linux_action_t *action, int number) {
+    return action->handler == LINUX_SIG_DFL && stops_by_default(number);
 }
 
 /* Signals that the thread takes now */
@@ -120,6 +128,19 @@ static void forget(linux_signals_t *signals, uint64_t thread_id, int number) {
     while ((info = find_info(signals, thread_id, number)) != NULL) info->number = 0;
 }
 
+/* Those that wait for the program and for its threads */
+static void forget_all(const bh_process_t *process, linux_signals_t *signals, uint64_t bits) {
+    uint32_t cursor = 0U;
+    bh_thread_t *thread;
+    signals->pending &= ~bits;
+    while ((thread = process_next_thread(process->process_id, &cursor)) != NULL)
+        *word_of(thread, LINUX_THREAD_PENDING) &= ~bits;
+    for (uint32_t i = 0U; i < LINUX_SIGNAL_QUEUE; ++i) {
+        linux_signal_info_t *info = &signals->queue[i];
+        if (info->number != 0 && (linux_signal_bit(info->number) & bits) != 0U) info->number = 0;
+    }
+}
+
 static bool take_from(linux_signals_t *signals, uint64_t *pending, uint64_t thread_id,
                       uint64_t wanted, linux_signal_info_t *out) {
     /* What a fault caused comes first, because the program stands where the fault is */
@@ -156,7 +177,7 @@ static bh_thread_t *find_taker(const bh_process_t *process, uint64_t bit, uint64
     bh_thread_t *thread;
     bh_thread_t *taker = NULL;
     while ((thread = process_next_thread(process->process_id, &cursor)) != NULL) {
-        if (thread->thread_id == except || read_word(thread, LINUX_THREAD_LEAVES) != 0U ||
+        if (thread->thread_id == except || read_word(thread, LINUX_THREAD_STATE) == LINUX_THREAD_LEAVES ||
             (wanted_by(thread) & bit) == 0U) continue;
         if (!taker || thread->thread_id == process->first_thread_id) taker = thread;
     }
@@ -207,17 +228,19 @@ long linux_signal_send(bh_process_t *process, bh_thread_t *thread,
     linux_signals_t *signals = &state->signals;
     const uint64_t bit = linux_signal_bit(info->number);
     /* It does not come back to its program. As on Linux, that is no failure. */
-    if (thread && read_word(thread, LINUX_THREAD_LEAVES) != 0U) return 0;
+    if (thread && read_word(thread, LINUX_THREAD_STATE) == LINUX_THREAD_LEAVES) return 0;
     spin_lock(&signals->lock);
+    /* Whatever the program does with them: to stop and to go on cancel each other */
+    if (info->number == LINUX_SIGCONT) forget_all(process, signals, STOPS);
+    else if (stops_by_default(info->number))
+        forget_all(process, signals, linux_signal_bit(LINUX_SIGCONT));
     const linux_action_t *action = &signals->actions[info->number - 1];
     bh_thread_t *taker = !thread ? find_taker(process, bit, 0U)
                          : (wanted_by(thread) & bit) != 0U ? thread : NULL;
     const bool awaited = taker && (read_word(taker, LINUX_THREAD_AWAITED) & bit) != 0U;
     long result = 0;
     bool ends = false;
-    if (action->handler == LINUX_SIG_DFL && stops_by_default(info->number)) {
-        result = -LINUX_ENOSYS; /* no program can be stopped yet, so do not say that it was */
-    } else if (taker && !awaited && is_ignored(action, info->number)) {
+    if (taker && !awaited && is_ignored(action, info->number)) {
         taker = NULL;
     } else {
         /* A blocked one waits even if it is ignored: that may change */
@@ -225,7 +248,10 @@ long linux_signal_send(bh_process_t *process, bh_thread_t *thread,
         result = add(signals, thread, info);
     }
     spin_unlock(&signals->lock);
+    if (info->number == LINUX_SIGCONT) linux_stop_end(process, &signals->stop);
     if (result != 0 || !taker) return result;
+    /* Its threads look when it goes on. Only this one does not wait for that. */
+    if (signals->stop.number != 0 && info->number != LINUX_SIGKILL) return 0;
 
     if (ends) {
         /* Whatever its threads do now, also in the kernel */
@@ -245,7 +271,8 @@ bool linux_signal_waits(void) {
     if (!signals) return false;
     spin_lock(&signals->lock);
     const bool waits = ((signals->pending | *word_of(thread, LINUX_THREAD_PENDING)) &
-                        ~read_word(thread, LINUX_THREAD_SIGNAL_MASK)) != 0U;
+                        ~read_word(thread, LINUX_THREAD_SIGNAL_MASK)) != 0U ||
+                       linux_stop_is_due(&signals->stop);
     /* Another thread took it. Without this, no wait would last. */
     if (!waits) __atomic_store_n(&thread->notice, false, __ATOMIC_SEQ_CST);
     spin_unlock(&signals->lock);
@@ -366,6 +393,7 @@ void linux_before_user_return(bh_thread_t *thread, trap_frame_t *frame) {
     if (!signals) return;
     linux_signal_info_t info;
     for (;;) {
+        if (linux_stop_is_due(&signals->stop) && !linux_stop_here(thread, &signals->stop)) return;
         spin_lock(&signals->lock);
         if (!take(signals, thread, ~read_word(thread, LINUX_THREAD_SIGNAL_MASK), &info)) {
             spin_unlock(&signals->lock);
@@ -375,8 +403,11 @@ void linux_before_user_return(bh_thread_t *thread, trap_frame_t *frame) {
         const linux_action_t action = *kept;
         if (action.handler > LINUX_SIG_IGN && (action.flags & LINUX_SA_RESETHAND) != 0U)
             kept->handler = LINUX_SIG_DFL;
+        const bool stops = stops_program(&action, info.number);
+        if (stops && signals->stop.wanted != LINUX_SIGSTOP)
+            __atomic_store_n(&signals->stop.wanted, info.number, __ATOMIC_RELEASE);
         spin_unlock(&signals->lock);
-        if (is_ignored(&action, info.number)) continue;
+        if (stops || is_ignored(&action, info.number)) continue;
         if (ends_program(&action, info.number)) end_program(thread, info.number);
         /* Another signal comes back here, and its handler then runs first */
         if (handle(thread, frame, signals, &action, &info)) return;
@@ -451,11 +482,12 @@ void linux_signals_replace_thread(bh_thread_t *thread) {
             signals->queue[i].thread_id = thread->thread_id;
     /* It looks as soon as it is in its program */
     if (((signals->pending | *word_of(thread, LINUX_THREAD_PENDING)) &
-         ~read_word(thread, LINUX_THREAD_SIGNAL_MASK)) != 0U) thread->notice = true;
+         ~read_word(thread, LINUX_THREAD_SIGNAL_MASK)) != 0U ||
+        linux_stop_is_due(&signals->stop)) thread->notice = true;
     spin_unlock(&signals->lock);
 }
 
-void linux_signals_thread_ends(const bh_process_t *process, uint64_t thread_id) {
+void linux_signals_thread_ends(bh_process_t *process, uint64_t thread_id) {
     linux_signals_t *signals = signals_of(process);
     if (!signals) return;
     spin_lock(&signals->lock);
@@ -464,6 +496,7 @@ void linux_signals_thread_ends(const bh_process_t *process, uint64_t thread_id) 
     const uint64_t left = signals->pending;
     spin_unlock(&signals->lock);
     pass_on(process, signals, left, thread_id);
+    linux_stop_without(process, &signals->stop);
 }
 
 bool linux_signal_child_ended(bh_process_t *parent, const linux_signal_info_t *info) {
@@ -473,6 +506,11 @@ bool linux_signal_child_ended(bh_process_t *parent, const linux_signal_info_t *i
                       (action->flags & LINUX_SA_NOCLDWAIT) == 0U;
     (void)linux_signal_send(parent, NULL, info); /* it is no real-time signal, so it arrives */
     return asks;
+}
+
+void linux_signal_child_changed(bh_process_t *parent, const linux_signal_info_t *info) {
+    if ((signals_of(parent)->actions[LINUX_SIGCHLD - 1].flags & LINUX_SA_NOCLDSTOP) == 0U)
+        (void)linux_signal_send(parent, NULL, info);
 }
 
 /* System calls */
@@ -544,14 +582,7 @@ bh_operation_result_t linux_sys_rt_sigaction(bh_syscall_ctx_t *ctx) {
         *action = next;
         if (is_ignored(&next, (int)number)) {
             /* POSIX: this also drops one that waits */
-            uint32_t cursor = 0U;
-            bh_thread_t *thread;
-            signals->pending &= ~bit;
-            forget(signals, 0U, (int)number);
-            while ((thread = process_next_thread(ctx->process->process_id, &cursor)) != NULL) {
-                *word_of(thread, LINUX_THREAD_PENDING) &= ~bit;
-                forget(signals, thread->thread_id, (int)number);
-            }
+            forget_all(ctx->process, signals, bit);
         }
     }
     spin_unlock(&signals->lock);
@@ -762,15 +793,16 @@ bh_operation_result_t linux_sys_kill(bh_syscall_ctx_t *ctx) {
         bh_process_t *process = linux_family_find(ctx->process, target);
         return result_of(process ? send_or_ask(process, NULL, &info) : -LINUX_ESRCH);
     }
-    /* -1: all but the caller. 0: its group, and as there are no groups yet, that is all. Any
-     * other group does not exist. */
+    if (target == INT32_MIN) return result_of(-LINUX_ESRCH); /* it has no opposite */
+    /* -1: all but the caller. 0: its group. Others: the group with that number. */
+    const long group = target == 0 ? linux_group_number(ctx->process) : -target;
     long result = -LINUX_ESRCH;
     uint32_t cursor = 0U;
     bh_process_t *process;
     bool self = false;
     while ((process = linux_family_next(ctx->process, &cursor)) != NULL) {
-        if (target == -1 ? process == ctx->process
-                         : target != 0) continue;
+        if (target == -1 ? process == ctx->process : linux_group_number(process) != group)
+            continue;
         if (process == ctx->process) { /* last, because it may end the caller */
             self = true;
             continue;
@@ -798,7 +830,7 @@ static long send_to_thread(const bh_syscall_ctx_t *ctx, long program, long numbe
         bh_thread_t *thread;
         while ((thread = process_next_thread(process->process_id, &next)) != NULL)
             if (linux_thread_number(thread) == number &&
-                read_word(thread, LINUX_THREAD_LEAVES) == 0U)
+                read_word(thread, LINUX_THREAD_STATE) != LINUX_THREAD_LEAVES)
                 return send_or_ask(process, thread, &info);
     }
     return -LINUX_ESRCH;

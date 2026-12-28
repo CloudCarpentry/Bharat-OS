@@ -10,6 +10,7 @@
 #include "linux_compat.h"
 #include "linux_errno.h"
 #include "linux_family.h"
+#include "linux_group.h"
 #include "linux_signal.h"
 #include "linux_signal_frame.h"
 #include "linux_thread.h"
@@ -40,14 +41,19 @@ static uint8_t g_stack[16384] __attribute__((aligned(64)));
 static uint8_t g_own_stack[8192] __attribute__((aligned(64)));
 static trap_frame_t g_frame;
 
-static bh_thread_t *g_notified;
+static bh_thread_t *g_notified; /* the last one */
 static bh_process_t *g_ended; /* another program that the signal ended */
 static int32_t g_end_status;
 static uint32_t g_threads_ended;
 static jmp_buf g_after_end;
 static uint64_t g_now;
 static void (*g_while_waiting)(void);
-static bool g_region_found, g_refuse_registers;
+static void (*g_on_the_way_home)(void);
+static kstatus_t g_home_answers;
+static uint32_t g_faults_raised;
+static bool g_region_found, g_refuse_registers, g_is_orphaned;
+static int g_change_told; /* CLD_STOPPED or CLD_CONTINUED, or 0 */
+static int32_t g_change_status;
 static uint8_t g_vectors[ARCH_EXT_USER_BYTES];
 
 /* --- The kernel --- */
@@ -64,11 +70,14 @@ bh_status_t bh_copy_to_user(void *to, const void *from, size_t size) {
 void arch_cpu_relax(void) {}
 bh_thread_t *sched_current_thread(void) { return g_current; }
 bh_process_t *sched_current_process(void) { return g_current->process; }
-kstatus_t sched_begin_kernel_work(void) { return K_OK; }
+kstatus_t sched_begin_kernel_work(void) {
+    void (*const change)(void) = g_on_the_way_home;
+    g_on_the_way_home = NULL;
+    if (change) change();
+    return g_home_answers;
+}
 uint64_t bh_ktime_now(void) { return g_now; }
-static bool g_notifies_several;
 void thread_notify(bh_thread_t *thread) {
-    assert(!g_notified || g_notifies_several);
     thread->notice = true;
     g_notified = thread;
 }
@@ -94,8 +103,9 @@ void user_process_exit(bh_process_t *process, int32_t status) {
     longjmp(g_after_end, 1);
 }
 kstatus_t thread_raise_fault(bh_thread_t *thread, thread_fault_t fault) {
-    (void)thread; (void)fault;
-    abort();
+    assert(thread == g_current && fault == THREAD_FAULT_SEGV && g_home_answers != K_OK);
+    ++g_faults_raised;
+    return K_OK;
 }
 vm_region_t *aspace_lookup_region(address_space_t *space, uintptr_t address) {
     static vm_region_t region;
@@ -128,7 +138,21 @@ kstatus_t vm_protect_region(address_space_t *space, uintptr_t address, size_t le
 }
 void wait_set_begin(wait_set_t *set, wait_entry_t *entries, uint32_t room) {
     (void)set; (void)entries;
-    assert(room == 0U);
+    assert(room <= 1U);
+}
+kstatus_t wait_set_add(wait_set_t *set, wait_source_t *source) {
+    (void)set;
+    assert(source == &g_states[0].signals.stop.resumed);
+    return K_OK;
+}
+static uint32_t g_resumed;
+uint32_t wait_source_notify(wait_source_t *source) {
+    (void)source;
+    return ++g_resumed;
+}
+process_end_reason_t process_ended_by(const bh_process_t *process, int32_t *status) {
+    *status = 0;
+    return process == g_ended ? PROCESS_EXITED : PROCESS_RUNS;
 }
 kstatus_t wait_set_finish(wait_set_t *set, uint64_t until) {
     (void)set;
@@ -193,6 +217,16 @@ long linux_read_time(const bh_syscall_ctx_t *ctx, uintptr_t address, uint64_t *n
     return 0;
 }
 
+long linux_group_number(const bh_process_t *process) {
+    return ((linux_process_state_t *)process->personality_data)->group;
+}
+bool linux_group_is_orphaned(const bh_process_t *member) { (void)member; return g_is_orphaned; }
+void linux_family_changed(const bh_process_t *child, int code, int32_t status) {
+    assert(child == g_program);
+    g_change_told = code;
+    g_change_status = status;
+}
+
 /* --- Helpers --- */
 #define HANDLER 0x401000U
 #define RESTORER 0x402000U
@@ -212,7 +246,7 @@ static void reset(void) {
             g_threads[i][j].process = &g_programs[i];
             g_threads[i][j].thread_id = 100U * (i + 1U) + j;
         }
-        g_threads[i][THIRD].personality_data[LINUX_THREAD_LEAVES] = 1U; /* most tests need two */
+        g_threads[i][THIRD].personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES; /* most tests need two */
     }
     for (uint32_t i = 0U; i < sizeof(g_vectors); ++i) g_vectors[i] = (uint8_t)(i * 7U);
     for (uint32_t i = 0U; i < 31U; ++i) g_frame.gpr[i] = 1000U + i;
@@ -225,7 +259,11 @@ static void reset(void) {
     g_threads_ended = 0U;
     g_now = 0U;
     g_while_waiting = NULL;
-    g_region_found = g_refuse_registers = false;
+    g_region_found = g_refuse_registers = g_is_orphaned = false;
+    g_on_the_way_home = NULL;
+    g_home_answers = K_OK;
+    g_faults_raised = g_resumed = 0U;
+    g_change_told = 0;
 }
 
 static long call(bh_operation_result_t (*function)(bh_syscall_ctx_t *), uintptr_t a, uintptr_t b,
@@ -288,7 +326,7 @@ static void test_who_takes_it(void) {
     reset();
     set_action(SIGNAL_USR1, HANDLER, 0U, 0U);
     *mask_of(g_main) = bit(SIGNAL_USR1);
-    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     assert(send(g_program, NULL, SIGNAL_USR1) == 0 && !g_notified);
     uint64_t pending = 0U;
     assert(call(linux_sys_rt_sigpending, (uintptr_t)&pending, MASK_SIZE, 0U, 0U) == 0);
@@ -309,7 +347,7 @@ static void test_who_takes_it(void) {
     set_action(SIGNAL_USR1, HANDLER, 0U, 0U);
     assert(send(g_program, NULL, SIGNAL_USR1) == 0 && g_notified == g_main);
     g_notified = NULL;
-    g_main->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_main->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     linux_signals_thread_ends(g_program, g_main->thread_id);
     assert(g_notified == g_other);
 }
@@ -343,11 +381,136 @@ static void test_without_handler(void) {
     assert(send(&g_programs[1], NULL, LINUX_SIGCHLD) == 0 && !g_notified && !g_ended);
     assert(send(&g_programs[1], NULL, LINUX_SIGWINCH) == 0 && !g_notified && !g_ended);
     assert(g_states[1].signals.pending == 0U);
-    /* No program can be stopped yet */
-    assert(send(&g_programs[1], NULL, SIGNAL_STOP) == -LINUX_ENOSYS);
-    assert(send(&g_programs[1], NULL, SIGNAL_TSTP) == -LINUX_ENOSYS);
+}
+
+static const linux_stop_t *stop_state(void) { return &g_states[0].signals.stop; }
+static bool is_stopped(const bh_thread_t *thread) {
+    return thread->personality_data[LINUX_THREAD_STATE] == LINUX_THREAD_STOPPED;
+}
+
+static void goes_on(void) {
+    assert(is_stopped(g_main) && is_stopped(g_other) && stop_state()->is_complete);
+    assert(g_change_told == LINUX_CLD_STOPPED && g_change_status == SIGNAL_STOP);
+    assert(stop_state()->change == LINUX_WAS_STOPPED);
+    /* Other signals wait, also one that ends the program, and one that stops it again */
+    g_current = &g_threads[1][0];
+    assert(send(g_program, NULL, SIGNAL_USR1) == 0 && !g_notified);
+    assert(send(g_program, NULL, SIGNAL_TERM) == 0 && !g_notified && !g_ended);
+    assert(send(g_program, NULL, SIGNAL_STOP) == 0 && !g_notified);
+    assert(send(g_program, NULL, LINUX_SIGCONT) == 0 && !g_notified && g_resumed == 1U);
+    g_current = g_other;
+    assert(g_change_told == LINUX_CLD_CONTINUED && g_change_status == LINUX_SIGCONT);
+    assert(stop_state()->number == 0 && stop_state()->change == LINUX_WAS_CONTINUED);
+    assert(g_states[0].signals.pending == (bit(SIGNAL_USR1) | bit(SIGNAL_TERM)));
+}
+static void other_stops_too(void) {
+    /* The parent does not hear of it before all have stopped */
+    assert(is_stopped(g_main) && !g_main->notice && g_notified == g_other && g_other->notice);
+    assert(!g_change_told && !stop_state()->is_complete);
+    g_while_waiting = goes_on;
+    g_current = g_other;
+    assert(linux_signal_waits()); /* so what it waits for ends */
+    linux_before_user_return(g_other, &g_frame);
+    assert(in_handler(SIGNAL_USR1) && !is_stopped(g_other));
+    g_current = g_main;
+}
+
+static void test_stop(void) {
+    reset();
+    set_action(SIGNAL_USR1, HANDLER, 0U, 0U);
+    assert(send(g_program, NULL, SIGNAL_STOP) == 0 && g_notified == g_main && !g_ended);
+    g_while_waiting = other_stops_too;
+    assert(ends_in(return_to_program) == -SIGNAL_TERM && !is_stopped(g_main));
+
+    /* One with a handler stops nothing */
+    reset();
     set_action(SIGNAL_TSTP, HANDLER, 0U, 0U);
     assert(send(g_program, NULL, SIGNAL_TSTP) == 0 && g_notified == g_main);
+    return_to_program();
+    assert(in_handler(SIGNAL_TSTP) && !linux_stop_is_due(stop_state()));
+}
+
+static void cont_arrives(void) { assert(send(g_program, NULL, LINUX_SIGCONT) == 0); }
+static void kill_arrives(void) {
+    g_current = &g_threads[1][0];
+    assert(send(g_program, NULL, LINUX_SIGKILL) == 0 && g_ended == g_program);
+    /* Too late, and the parent hears only of the end */
+    g_change_told = 0;
+    assert(send(g_program, NULL, LINUX_SIGCONT) == 0 && !g_change_told);
+    g_current = g_main;
+}
+static void other_leaves(void) {
+    assert(is_stopped(g_main) && !g_change_told);
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
+    linux_signals_thread_ends(g_program, g_other->thread_id);
+    assert(g_change_told == LINUX_CLD_STOPPED);
+    cont_arrives();
+}
+static void new_thread_is_told(void) {
+    /* It was made by a thread that had not stopped yet */
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_RUNS;
+    g_notified = NULL;
+    linux_stop_without(g_program, &g_states[0].signals.stop);
+    assert(g_notified == g_other && !g_change_told);
+    cont_arrives();
+    assert(!g_change_told); /* nobody heard of the stop */
+}
+
+static void test_stop_and_go_on(void) {
+    /* Each drops the other one while it waits */
+    reset();
+    *mask_of(g_main) = *mask_of(g_other) = bit(SIGNAL_TSTP) | bit(LINUX_SIGCONT);
+    assert(send(g_program, g_other, SIGNAL_TSTP) == 0 && send(g_program, NULL, SIGNAL_TSTP) == 0);
+    assert(g_states[0].signals.pending == bit(SIGNAL_TSTP));
+    assert(send(g_program, NULL, LINUX_SIGCONT) == 0);
+    assert(g_states[0].signals.pending == bit(LINUX_SIGCONT) &&
+           g_other->personality_data[LINUX_THREAD_PENDING] == 0U);
+    assert(send(g_program, NULL, SIGNAL_TSTP) == 0 &&
+           g_states[0].signals.pending == bit(SIGNAL_TSTP));
+
+    /* SIGCONT comes while the thread goes home */
+    reset();
+    assert(send(g_program, NULL, SIGNAL_STOP) == 0);
+    g_on_the_way_home = cont_arrives;
+    return_to_program();
+    assert(!is_stopped(g_main) && !linux_stop_is_due(stop_state()) && !g_change_told);
+
+    /* Nobody would continue it */
+    reset();
+    g_is_orphaned = true;
+    assert(send(g_program, NULL, SIGNAL_TSTP) == 0);
+    return_to_program();
+    assert(!g_change_told && !linux_stop_is_due(stop_state()));
+    assert(send(g_program, NULL, SIGNAL_STOP) == 0);
+    g_while_waiting = kill_arrives;
+    /* The kernel would end the thread in its wait. Here it is as if SIGCONT had come. */
+    assert(ends_in(return_to_program) == -LINUX_SIGKILL);
+
+    reset();
+    assert(send(g_program, NULL, SIGNAL_STOP) == 0);
+    g_while_waiting = other_leaves;
+    return_to_program();
+    assert(!is_stopped(g_main));
+    reset();
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
+    assert(send(g_program, NULL, SIGNAL_STOP) == 0);
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_RUNS;
+    g_while_waiting = new_thread_is_told;
+    return_to_program();
+
+    /* execve() by a thread of a program that is being stopped */
+    reset();
+    bh_thread_t next = {.process = g_program, .thread_id = 150U};
+    g_states[0].signals.stop.number = SIGNAL_STOP;
+    linux_signals_replace_thread(&next);
+    assert(next.notice);
+
+    /* The home CPU does not answer */
+    reset();
+    assert(send(g_program, NULL, SIGNAL_STOP) == 0);
+    g_home_answers = K_ERR_TIMEOUT;
+    return_to_program();
+    assert(g_faults_raised == 1U && !is_stopped(g_main));
 }
 
 static void test_ignored(void) {
@@ -412,9 +575,9 @@ static void test_queue_after_threads(void) {
     for (uint32_t i = 0U; i < 3U * LINUX_SIGNAL_QUEUE; ++i) {
         g_other->thread_id = 1000U + i;
         g_other->personality_data[LINUX_THREAD_PENDING] = 0U;
-        g_other->personality_data[LINUX_THREAD_LEAVES] = 0U;
+        g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_RUNS;
         assert(send(g_program, g_other, signal) == 0 && send(g_program, g_other, signal) == 0);
-        g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+        g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
         linux_signals_thread_ends(g_program, g_other->thread_id);
         assert(used_places() == 2U); /* those for the program and for the first thread stay */
     }
@@ -422,7 +585,7 @@ static void test_queue_after_threads(void) {
     for (uint32_t i = 0U; i < 3U * LINUX_SIGNAL_QUEUE; ++i) {
         g_other->thread_id = 2000U + i;
         g_other->personality_data[LINUX_THREAD_PENDING] = 0U;
-        g_other->personality_data[LINUX_THREAD_LEAVES] = 0U;
+        g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_RUNS;
         assert(send(g_program, g_other, signal) == 0);
         bh_thread_t next = {.process = g_program, .thread_id = 3000U + i};
         linux_signals_replace_thread(&next);
@@ -478,7 +641,7 @@ static void test_passed_on(void) {
     /* Each signal that is left has a taker of its own when a thread ends */
     bh_thread_t *const third = &g_threads[0][THIRD];
     reset();
-    third->personality_data[LINUX_THREAD_LEAVES] = 0U;
+    third->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_RUNS;
     set_action(SIGNAL_USR1, HANDLER, 0U, 0U);
     set_action(SIGNAL_USR2, HANDLER, 0U, 0U);
     *mask_of(g_other) = bit(SIGNAL_USR2);
@@ -487,10 +650,8 @@ static void test_passed_on(void) {
     g_notified = NULL;
     assert(send(g_program, NULL, SIGNAL_USR2) == 0);
     assert(!g_other->notice && !third->notice);
-    g_main->personality_data[LINUX_THREAD_LEAVES] = 1U;
-    g_notifies_several = true;
+    g_main->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     linux_signals_thread_ends(g_program, g_main->thread_id);
-    g_notifies_several = false;
     assert(g_other->notice && third->notice);
 
     /* One that awaits two gets one. The other one is for who takes it. */
@@ -508,7 +669,7 @@ static void test_passed_on(void) {
 
     /* A thread that leaves gets nothing any more, so nothing is left behind for it */
     reset();
-    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     assert(send(g_program, g_other, LINUX_SIGNAL_REALTIME) == 0 && !g_notified);
     assert(used_places() == 0U && g_other->personality_data[LINUX_THREAD_PENDING] == 0U);
 }
@@ -801,6 +962,19 @@ static void test_calls_that_send(void) {
     g_ended = NULL;
     assert(call(linux_sys_kill, (uintptr_t)-1, SIGNAL_TERM, 0U, 0U) == 0);
     assert(g_ended == &g_programs[1]); /* and not the caller */
+    /* Groups */
+    reset();
+    g_states[0].group = 100;
+    g_states[1].group = 200;
+    g_states[2].group = 300;
+    assert(call(linux_sys_kill, 0U, 0U, 0U, 0U) == 0);
+    assert(call(linux_sys_kill, (uintptr_t)-300, SIGNAL_TERM, 0U, 0U) == -LINUX_ESRCH && !g_ended);
+    assert(call(linux_sys_kill, (uintptr_t)INT32_MIN, SIGNAL_TERM, 0U, 0U) == -LINUX_ESRCH);
+    assert(call(linux_sys_kill, (uintptr_t)-200, SIGNAL_TERM, 0U, 0U) == 0 &&
+           g_ended == &g_programs[1]);
+    g_ended = NULL;
+    set_action(SIGNAL_TERM, HANDLER, 0U, 0U);
+    assert(call(linux_sys_kill, 0U, SIGNAL_TERM, 0U, 0U) == 0 && !g_ended && g_notified == g_main);
 
     reset();
     set_action(SIGNAL_USR1, HANDLER, 0U, 0U);
@@ -882,6 +1056,14 @@ static void test_other_programs(void) {
     assert(!linux_signal_child_ended(g_program, &info) && g_notified == g_main);
     set_action(LINUX_SIGCHLD, LINUX_SIG_IGN, 0U, 0U);
     assert(!linux_signal_child_ended(g_program, &info));
+    /* It stopped */
+    set_action(LINUX_SIGCHLD, HANDLER, LINUX_SA_NOCLDSTOP, 0U);
+    g_notified = NULL;
+    linux_signal_child_changed(g_program, &info);
+    assert(!g_notified);
+    set_action(LINUX_SIGCHLD, HANDLER, 0U, 0U);
+    linux_signal_child_changed(g_program, &info);
+    assert(g_notified == g_main);
 }
 
 /* Another thread took the signal, so the wait goes on */
@@ -895,6 +1077,8 @@ static void test_signal_is_gone(void) {
 int main(void) {
     test_who_takes_it();
     test_without_handler();
+    test_stop();
+    test_stop_and_go_on();
     test_ignored();
     test_queue();
     test_queue_after_threads();

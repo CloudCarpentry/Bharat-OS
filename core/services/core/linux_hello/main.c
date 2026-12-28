@@ -10,6 +10,7 @@
 #include "exec.h"
 #include "files.h"
 #include "programs.h"
+#include "groups.h"
 #include "signals.h"
 #include "races.h"
 #include "frames.h"
@@ -179,7 +180,7 @@ static int waits_last(void) {
 }
 
 static void print_result(const char *name, int arguments) {
-    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, " REGISTERS " %s, threads, pipes, fork, exec, signals\n", name, arguments,
+    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, " REGISTERS " %s, threads, pipes, fork, exec, signals, groups\n", name, arguments,
            0.125, has_registers() ? "kept" : "not available");
 }
 
@@ -209,6 +210,7 @@ int main(int argc, char **argv) {
     if (!failed) failed = programs_failed_step();
     if (!failed) failed = exec_failed_step();
     if (!failed) failed = signals_failed_step();
+    if (!failed) failed = groups_failed_step();
     /* These take long. Of the programs that init starts, linux_hello_0 and so on, each does one. */
     const char last = argv[0][strlen(argv[0]) - 1U];
     const int part = last >= '0' && last <= '9' ? (last - '0') % 3 : -1;
