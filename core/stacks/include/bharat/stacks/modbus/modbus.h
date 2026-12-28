@@ -20,6 +20,8 @@ extern "C" {
 #define BH_MODBUS_TCP_STREAM_BUF_CAP (BH_MODBUS_TCP_MAX_ADU * 2u)
 
 #define BH_MODBUS_TCP_PROTO_ID     0x0000u
+#define BH_MODBUS_RTU_MAX_BAUD     10000000u
+#define BH_MODBUS_RTU_STREAM_EVENT_CAP 4u
 #define BH_MODBUS_MAX_COILS_READ   2000u
 #define BH_MODBUS_MAX_REGS_READ    125u
 #define BH_MODBUS_MAX_REGS_WRITE   123u
@@ -112,6 +114,60 @@ typedef struct {
     void (*session_invalidate)(void *ctx);
 } bh_modbus_transport_t;
 
+/* Modbus RTU serial configuration and character timing.
+ * Standard t1.5/t3.5 rules: for baud > 19200 bps the fixed values are 750 us
+ * and 1750 us. Otherwise timing derives from the configured character size:
+ * start(1) + data(8) + parity(0/1) + stop bits(1/2). */
+typedef enum {
+    BH_MODBUS_PARITY_NONE = 0,
+    BH_MODBUS_PARITY_ODD = 1,
+    BH_MODBUS_PARITY_EVEN = 2
+} bh_modbus_rtu_parity_t;
+
+typedef struct {
+    uint32_t baud_rate;
+    bh_modbus_rtu_parity_t parity;
+    uint8_t stop_bits;
+} bh_modbus_rtu_config_t;
+
+typedef struct {
+    uint64_t t15_ns;
+    uint64_t t35_ns;
+} bh_modbus_rtu_timing_t;
+
+/* Bounded Modbus RTU stream assembler.
+ * Frames are delimited by t3.5 silence. Inter-character gaps above t1.5 reject
+ * the partial frame. Invalid CRC, truncated, oversized and timing-violating
+ * frames are queued as error events, and the stream recovers for later frames.
+ * Fixed storage only; no dynamic allocation. */
+typedef struct {
+    bh_modbus_status_t status; /* BH_MODBUS_OK or rejection reason */
+    uint8_t unit_id;
+    bh_modbus_pdu_t pdu;
+} bh_modbus_rtu_event_t;
+
+typedef struct {
+    bh_modbus_rtu_config_t config;
+    bh_modbus_rtu_timing_t timing;
+    uint8_t buf[BH_MODBUS_RTU_MAX_ADU];
+    size_t buf_len;
+    uint64_t last_byte_ns;
+    bool have_last_byte;
+    bool discarding;
+    uint64_t frames_emitted;
+    uint64_t frames_rejected;
+    uint64_t crc_errors;
+    uint64_t length_errors;
+    uint64_t timing_errors;
+    uint64_t oversized_errors;
+    uint64_t events_dropped;
+    uint64_t clock_errors;
+    bh_modbus_rtu_event_t events[BH_MODBUS_RTU_STREAM_EVENT_CAP];
+    size_t event_head;
+    size_t event_tail;
+    size_t event_count;
+} bh_modbus_rtu_stream_t;
+
 /* Bounded Modbus TCP stream assembler.
  * Accepts arbitrary byte fragments and emits complete, validated TCP ADUs.
  * No dynamic allocation. On a framing fault the stream latches an error and
@@ -132,6 +188,9 @@ typedef struct {
     uint64_t timeout_ns;
     uint8_t last_exception_code;
     bh_modbus_tcp_stream_t tcp_stream;
+    bh_modbus_rtu_stream_t rtu_stream;
+    bh_modbus_rtu_config_t rtu_config;
+    bool rtu_stream_enabled;
     uint32_t session_faults;
     bool session_faulted;
 } bh_modbus_client_t;
@@ -169,6 +228,22 @@ bh_modbus_status_t bh_modbus_rtu_decode(const uint8_t *buf,
                                         size_t len,
                                         uint8_t *out_unit_id,
                                         bh_modbus_pdu_t *out_pdu);
+
+/* RTU character timing helpers and bounded stream assembly. */
+bh_modbus_status_t bh_modbus_rtu_timing(const bh_modbus_rtu_config_t *config,
+                                        bh_modbus_rtu_timing_t *out_timing);
+bh_modbus_status_t bh_modbus_rtu_stream_init(bh_modbus_rtu_stream_t *stream,
+                                             const bh_modbus_rtu_config_t *config);
+bh_modbus_status_t bh_modbus_rtu_stream_reset(bh_modbus_rtu_stream_t *stream);
+bh_modbus_status_t bh_modbus_rtu_stream_feed(bh_modbus_rtu_stream_t *stream,
+                                             const uint8_t *data,
+                                             size_t len,
+                                             uint64_t now_ns);
+bh_modbus_status_t bh_modbus_rtu_stream_advance(bh_modbus_rtu_stream_t *stream,
+                                                uint64_t now_ns);
+bh_modbus_status_t bh_modbus_rtu_stream_next(bh_modbus_rtu_stream_t *stream,
+                                             uint8_t *out_unit_id,
+                                             bh_modbus_pdu_t *out_pdu);
 
 /* TCP MBAP framing */
 bh_modbus_status_t bh_modbus_tcp_encode(uint16_t transaction_id,
@@ -277,6 +352,15 @@ bh_modbus_status_t bh_modbus_client_init(bh_modbus_client_t *client,
                                          bh_modbus_mode_t mode,
                                          const bh_modbus_transport_t *transport,
                                          uint64_t timeout_ns);
+
+/* Extended initializer. For RTU mode, passing a non-NULL rtu_config enables
+ * the bounded RTU stream path (partial reads, t1.5/t3.5 framing). Passing NULL
+ * preserves the legacy complete-ADU-per-recv RTU behavior. TCP ignores it. */
+bh_modbus_status_t bh_modbus_client_init_ex(bh_modbus_client_t *client,
+                                            bh_modbus_mode_t mode,
+                                            const bh_modbus_transport_t *transport,
+                                            uint64_t timeout_ns,
+                                            const bh_modbus_rtu_config_t *rtu_config);
 
 /* Explicit recovery after a latched TCP session fault. Resets the stream,
  * clears session_faulted, and invokes transport.session_invalidate if set. */

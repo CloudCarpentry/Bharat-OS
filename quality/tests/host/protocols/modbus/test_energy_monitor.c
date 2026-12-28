@@ -223,10 +223,39 @@ static void test_energy_monitor_failures_and_stale(void) {
     assert(sample.valid && mon.successful_polls == 2u);
 }
 
+static void test_energy_monitor_stale_overflow_and_clock_regression(void) {
+    em_loopback_t lb = {0};
+    bh_modbus_meter_sim_init(&lb.sim, 2310u, 5000u, 4998u, 285);
+    lb.clock_ns = 5000000ULL;
+    bh_modbus_transport_t tr = em_transport(&lb);
+
+    /* Saturating stale timeout: 3 x poll interval never wraps. */
+    bh_energy_monitor_t mon;
+    bh_energy_monitor_config_t cfg = {
+        .unit_id = 1u,
+        .poll_interval_ns = UINT64_MAX / 2u,
+        .stale_timeout_ns = 0u,
+        .timeout_ns = 1000000ULL,
+    };
+    assert(bh_energy_monitor_init(&mon, &cfg, &tr) == BH_MODBUS_OK);
+    assert(mon.config.stale_timeout_ns == UINT64_MAX);
+    assert(mon.transport == BH_ENERGY_TRANSPORT_TCP);
+    bh_energy_sample_t sample = {0};
+    assert(bh_energy_monitor_poll(&mon, &sample) == BH_MODBUS_OK && sample.valid);
+
+    /* Backward monotonic clock is reported and does not mark the sample
+     * falsely stale (elapsed clamps to zero). */
+    lb.clock_ns = 1000ULL;
+    assert(bh_energy_monitor_poll(&mon, &sample) == BH_MODBUS_OK && sample.valid);
+    assert(mon.clock_errors == 1u);
+    assert(!bh_energy_monitor_is_stale(&mon, 500ULL));
+}
+
 int main(void) {
     test_energy_monitor_valid_and_conversions();
     test_energy_monitor_bounds_and_status_quality();
     test_energy_monitor_failures_and_stale();
-    printf("PASS: test_energy_monitor (conversion, signed temp, overflow, bounds, stale, counters)\n");
+    test_energy_monitor_stale_overflow_and_clock_regression();
+    printf("PASS: test_energy_monitor (conversion, signed temp, overflow, bounds, stale, clock regression, counters)\n");
     return 0;
 }

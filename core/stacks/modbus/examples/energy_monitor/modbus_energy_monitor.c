@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "bharat/stacks/modbus/energy_monitor.h"
+#include "modbus_serial_posix.h"
 #include "modbus_tcp_posix.h"
 
 static volatile sig_atomic_t g_stop = 0;
@@ -33,6 +34,11 @@ typedef struct {
     uint64_t reconnect_attempts;
     uint64_t retry_ms;
     const char *format;
+    const char *transport;
+    const char *device;
+    uint32_t baud;
+    const char *parity;
+    uint8_t stop_bits;
 } cli_options_t;
 
 static void usage(FILE *out) {
@@ -48,6 +54,11 @@ static void usage(FILE *out) {
             "  --reconnect N         Bounded reconnect attempts (default 2)\n"
             "  --retry-ms MS         Delay between reconnect attempts (default 50)\n"
             "  --format json|csv     Output format (default json, NDJSON lines)\n"
+            "  --transport tcp|rtu   Modbus transport (default tcp)\n"
+            "  --device PATH         Serial device/PTY slave (required for rtu)\n"
+            "  --baud RATE           RTU baud rate (default 9600)\n"
+            "  --parity none|odd|even RTU parity (default none)\n"
+            "  --stop-bits 1|2       RTU stop bits (default 1)\n"
             "  --help                Show this help\n");
 }
 
@@ -184,6 +195,11 @@ int main(int argc, char **argv) {
     opt.reconnect_attempts = 2u;
     opt.retry_ms = 50u;
     opt.format = "json";
+    opt.transport = "tcp";
+    opt.device = NULL;
+    opt.baud = 9600u;
+    opt.parity = "none";
+    opt.stop_bits = 1u;
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -254,6 +270,33 @@ int main(int argc, char **argv) {
                 return 2;
             }
             opt.retry_ms = num;
+        } else if (strcmp(arg, "--transport") == 0) {
+            if (strcmp(val, "tcp") != 0 && strcmp(val, "rtu") != 0) {
+                fprintf(stderr, "error: --transport must be tcp or rtu\n");
+                return 2;
+            }
+            opt.transport = val;
+        } else if (strcmp(arg, "--device") == 0) {
+            opt.device = val;
+        } else if (strcmp(arg, "--baud") == 0) {
+            if (!parse_u64(val, &num) || num == 0u || num > BH_MODBUS_RTU_MAX_BAUD) {
+                fprintf(stderr, "error: --baud must be 1..%u\n", (unsigned)BH_MODBUS_RTU_MAX_BAUD);
+                return 2;
+            }
+            opt.baud = (uint32_t)num;
+        } else if (strcmp(arg, "--parity") == 0) {
+            if (strcmp(val, "none") != 0 && strcmp(val, "odd") != 0 &&
+                strcmp(val, "even") != 0) {
+                fprintf(stderr, "error: --parity must be none, odd or even\n");
+                return 2;
+            }
+            opt.parity = val;
+        } else if (strcmp(arg, "--stop-bits") == 0) {
+            if (!parse_u64(val, &num) || (num != 1u && num != 2u)) {
+                fprintf(stderr, "error: --stop-bits must be 1 or 2\n");
+                return 2;
+            }
+            opt.stop_bits = (uint8_t)num;
         } else {
             fprintf(stderr, "error: unknown option %s\n", arg);
             usage(stderr);
@@ -261,26 +304,56 @@ int main(int argc, char **argv) {
         }
     }
 
-    bh_modbus_posix_config_t pcfg;
-    memset(&pcfg, 0, sizeof(pcfg));
-    pcfg.host = opt.host;
-    pcfg.port = opt.port;
-    pcfg.connect_timeout_ns = opt.timeout_ms * 1000000ULL;
-    pcfg.default_io_timeout_ns = opt.timeout_ms * 1000000ULL;
-    pcfg.max_connect_attempts = 1u;
-    pcfg.max_reconnect_attempts = (uint32_t)opt.reconnect_attempts;
-    pcfg.retry_delay_ns = opt.retry_ms * 1000000ULL;
-    pcfg.allow_non_loopback = false;
-
+    const bool use_rtu = (strcmp(opt.transport, "rtu") == 0);
     bh_modbus_posix_t posix;
-    const bh_modbus_status_t pst = bh_modbus_posix_init(&posix, &pcfg);
-    if (pst != BH_MODBUS_OK) {
-        fprintf(stderr, "error: transport init failed: %s\n",
-                bh_modbus_posix_error_name(bh_modbus_posix_last_error(&posix)));
-        return 2;
-    }
+    bh_modbus_serial_posix_t serial;
     bh_modbus_transport_t tr;
-    bh_modbus_posix_fill_transport(&posix, &tr);
+    bh_modbus_rtu_config_t rtu_cfg;
+    memset(&rtu_cfg, 0, sizeof(rtu_cfg));
+    if (use_rtu) {
+        if (!opt.device || opt.device[0] == '\0') {
+            fprintf(stderr, "error: --device is required for --transport rtu\n");
+            return 2;
+        }
+        rtu_cfg.baud_rate = opt.baud;
+        rtu_cfg.parity = (strcmp(opt.parity, "odd") == 0)
+                             ? BH_MODBUS_PARITY_ODD
+                             : (strcmp(opt.parity, "even") == 0
+                                    ? BH_MODBUS_PARITY_EVEN
+                                    : BH_MODBUS_PARITY_NONE);
+        rtu_cfg.stop_bits = opt.stop_bits;
+        bh_modbus_serial_config_t scfg;
+        memset(&scfg, 0, sizeof(scfg));
+        scfg.device_path = opt.device;
+        scfg.rtu = rtu_cfg;
+        scfg.default_io_timeout_ns = opt.timeout_ms * 1000000ULL;
+        scfg.max_open_attempts = (uint32_t)(1u + opt.reconnect_attempts);
+        scfg.reopen_delay_ns = opt.retry_ms * 1000000ULL;
+        const bh_modbus_status_t sst = bh_modbus_serial_posix_init(&serial, &scfg);
+        if (sst != BH_MODBUS_OK) {
+            fprintf(stderr, "error: serial transport init failed: %s\n", status_name(sst));
+            return 2;
+        }
+        bh_modbus_serial_posix_fill_transport(&serial, &tr);
+    } else {
+        bh_modbus_posix_config_t pcfg;
+        memset(&pcfg, 0, sizeof(pcfg));
+        pcfg.host = opt.host;
+        pcfg.port = opt.port;
+        pcfg.connect_timeout_ns = opt.timeout_ms * 1000000ULL;
+        pcfg.default_io_timeout_ns = opt.timeout_ms * 1000000ULL;
+        pcfg.max_connect_attempts = 1u;
+        pcfg.max_reconnect_attempts = (uint32_t)opt.reconnect_attempts;
+        pcfg.retry_delay_ns = opt.retry_ms * 1000000ULL;
+        pcfg.allow_non_loopback = false;
+        const bh_modbus_status_t pst = bh_modbus_posix_init(&posix, &pcfg);
+        if (pst != BH_MODBUS_OK) {
+            fprintf(stderr, "error: transport init failed: %s\n",
+                    bh_modbus_posix_error_name(bh_modbus_posix_last_error(&posix)));
+            return 2;
+        }
+        bh_modbus_posix_fill_transport(&posix, &tr);
+    }
 
     bh_energy_monitor_config_t mcfg;
     mcfg.unit_id = opt.unit_id;
@@ -288,10 +361,16 @@ int main(int argc, char **argv) {
     mcfg.stale_timeout_ns = opt.stale_ms * 1000000ULL;
     mcfg.timeout_ns = opt.timeout_ms * 1000000ULL;
     bh_energy_monitor_t mon;
-    const bh_modbus_status_t mst = bh_energy_monitor_init(&mon, &mcfg, &tr);
+    const bh_modbus_status_t mst = use_rtu
+        ? bh_energy_monitor_init_ex(&mon, &mcfg, BH_ENERGY_TRANSPORT_RTU, &rtu_cfg, &tr)
+        : bh_energy_monitor_init_ex(&mon, &mcfg, BH_ENERGY_TRANSPORT_TCP, NULL, &tr);
     if (mst != BH_MODBUS_OK) {
         fprintf(stderr, "error: monitor init failed: %s\n", status_name(mst));
-        bh_modbus_posix_close(&posix);
+        if (use_rtu) {
+            bh_modbus_serial_posix_close(&serial);
+        } else {
+            bh_modbus_posix_close(&posix);
+        }
         return 2;
     }
 
@@ -333,6 +412,10 @@ int main(int argc, char **argv) {
         }
     }
 
-    bh_modbus_posix_close(&posix);
+    if (use_rtu) {
+        bh_modbus_serial_posix_close(&serial);
+    } else {
+        bh_modbus_posix_close(&posix);
+    }
     return (failures == 0u) ? 0 : 1;
 }

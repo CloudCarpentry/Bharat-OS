@@ -64,9 +64,16 @@ typedef struct {
     uint64_t timeout_ns;
 } bh_energy_monitor_config_t;
 
+typedef enum {
+    BH_ENERGY_TRANSPORT_TCP = 0, /* default for existing TCP callers */
+    BH_ENERGY_TRANSPORT_RTU = 1
+} bh_energy_transport_t;
+
 typedef struct {
     bh_modbus_client_t client;
     bh_energy_monitor_config_t config;
+    bh_energy_transport_t transport;
+    uint64_t clock_errors;       /* observed monotonic clock regressions */
     uint64_t successful_polls;   /* valid samples produced */
     uint64_t failed_polls;       /* transport, protocol or validation failures */
     uint64_t connection_errors;  /* timeout, transport, session, framing faults */
@@ -99,11 +106,21 @@ static inline uint32_t bh_energy_pf_milli(uint16_t pf_centi) {
     return (uint32_t)pf_centi * 10u;
 }
 
-/* Initialise with transport-independent client state. timeout_ns and
- * poll_interval_ns must be non-zero; stale_timeout_ns=0 selects 3 intervals. */
+/* Initialise with transport-independent client state (Modbus TCP, unchanged
+ * backward-compatible entry point). timeout_ns and poll_interval_ns must be
+ * non-zero; stale_timeout_ns=0 selects 3 intervals (saturating on overflow). */
 bh_modbus_status_t bh_energy_monitor_init(bh_energy_monitor_t *monitor,
                                           const bh_energy_monitor_config_t *config,
                                           const bh_modbus_transport_t *transport);
+
+/* Extended initializer selecting the Modbus transport. For RTU, rtu_config
+ * must be non-NULL and valid; the client uses the bounded RTU stream path
+ * (t1.5/t3.5 framing). For TCP, rtu_config is ignored. */
+bh_modbus_status_t bh_energy_monitor_init_ex(bh_energy_monitor_t *monitor,
+                                             const bh_energy_monitor_config_t *config,
+                                             bh_energy_transport_t transport_kind,
+                                             const bh_modbus_rtu_config_t *rtu_config,
+                                             const bh_modbus_transport_t *transport);
 
 /* Poll the input registers once. Returns BH_MODBUS_OK when the protocol read
  * succeeded, even if the sample is invalid (check sample->valid and quality).

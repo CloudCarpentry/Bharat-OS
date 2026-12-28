@@ -45,9 +45,11 @@ static void energy_mark_failure(bh_energy_monitor_t *monitor,
     }
 }
 
-bh_modbus_status_t bh_energy_monitor_init(bh_energy_monitor_t *monitor,
-                                          const bh_energy_monitor_config_t *config,
-                                          const bh_modbus_transport_t *transport) {
+bh_modbus_status_t bh_energy_monitor_init_ex(bh_energy_monitor_t *monitor,
+                                             const bh_energy_monitor_config_t *config,
+                                             bh_energy_transport_t transport_kind,
+                                             const bh_modbus_rtu_config_t *rtu_config,
+                                             const bh_modbus_transport_t *transport) {
     if (!monitor || !config || !transport) {
         return BH_MODBUS_ERR_INVALID_ARG;
     }
@@ -57,22 +59,40 @@ bh_modbus_status_t bh_energy_monitor_init(bh_energy_monitor_t *monitor,
     if (!transport->send || !transport->recv || !transport->now_ns) {
         return BH_MODBUS_ERR_INVALID_ARG;
     }
+    if (transport_kind != BH_ENERGY_TRANSPORT_TCP && transport_kind != BH_ENERGY_TRANSPORT_RTU) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
+    if (transport_kind == BH_ENERGY_TRANSPORT_RTU && !rtu_config) {
+        return BH_MODBUS_ERR_INVALID_ARG;
+    }
 
-    const bh_modbus_status_t st = bh_modbus_client_init(&monitor->client,
-                                                         BH_MODBUS_MODE_TCP,
-                                                         transport,
-                                                         config->timeout_ns);
+    const bh_modbus_mode_t mode = (transport_kind == BH_ENERGY_TRANSPORT_RTU)
+                                      ? BH_MODBUS_MODE_RTU
+                                      : BH_MODBUS_MODE_TCP;
+    const bh_modbus_status_t st = bh_modbus_client_init_ex(&monitor->client,
+                                                           mode,
+                                                           transport,
+                                                           config->timeout_ns,
+                                                           (transport_kind == BH_ENERGY_TRANSPORT_RTU)
+                                                               ? rtu_config
+                                                               : NULL);
     if (st != BH_MODBUS_OK) {
         return st;
     }
 
     monitor->config = *config;
+    monitor->transport = transport_kind;
     if (monitor->config.unit_id == 0u) {
         monitor->config.unit_id = BH_ENERGY_METER_UNIT_ID_DEFAULT;
     }
     if (monitor->config.stale_timeout_ns == 0u) {
-        monitor->config.stale_timeout_ns = config->poll_interval_ns * 3u;
+        /* Saturating 3 x poll interval: never wrap to a tiny stale window. */
+        monitor->config.stale_timeout_ns =
+            (config->poll_interval_ns > UINT64_MAX / 3u)
+                ? UINT64_MAX
+                : config->poll_interval_ns * 3u;
     }
+    monitor->clock_errors = 0u;
     monitor->successful_polls = 0u;
     monitor->failed_polls = 0u;
     monitor->connection_errors = 0u;
@@ -83,6 +103,12 @@ bh_modbus_status_t bh_energy_monitor_init(bh_energy_monitor_t *monitor,
     monitor->last_sample = (bh_energy_sample_t){0};
     monitor->last_error = BH_MODBUS_OK;
     return BH_MODBUS_OK;
+}
+
+bh_modbus_status_t bh_energy_monitor_init(bh_energy_monitor_t *monitor,
+                                          const bh_energy_monitor_config_t *config,
+                                          const bh_modbus_transport_t *transport) {
+    return bh_energy_monitor_init_ex(monitor, config, BH_ENERGY_TRANSPORT_TCP, NULL, transport);
 }
 
 bool bh_energy_monitor_is_stale(const bh_energy_monitor_t *monitor, uint64_t now_ns) {
@@ -117,6 +143,9 @@ bh_modbus_status_t bh_energy_monitor_poll(bh_energy_monitor_t *monitor,
 
     uint16_t regs[BH_MODBUS_METER_INPUT_COUNT] = {0};
     const uint64_t now_ns = monitor->client.transport.now_ns(monitor->client.transport.ctx);
+    if (monitor->has_sample && now_ns < monitor->last_success_ns) {
+        monitor->clock_errors++;
+    }
     const bh_modbus_status_t st = bh_modbus_client_read_regs(&monitor->client,
                                                              monitor->config.unit_id,
                                                              BH_MODBUS_FC_READ_INPUT_REGS,
