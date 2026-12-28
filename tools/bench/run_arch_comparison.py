@@ -15,10 +15,12 @@ under build/bench-results/.
 
 import argparse
 import json
+import math
 import os
 import platform
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -62,6 +64,8 @@ class BenchConfig:
     actual_linux_extra_args: tuple[str, ...] = ()
     native_qemu_bin: str = ""
     native_machine: str = ""
+    comparison_os: str = "linux"  # "linux" or "rtos"
+    comparison_os_label: str = "Linux"
 
 
 CONFIGS: tuple[BenchConfig, ...] = (
@@ -144,6 +148,8 @@ CONFIGS: tuple[BenchConfig, ...] = (
         actual_linux_append="console=ttyAMA0 quiet",
         native_qemu_bin="qemu-system-arm",
         native_machine="virt",
+        comparison_os="linux",
+        comparison_os_label="Linux (MMU-Lite)",
     ),
     BenchConfig(
         config_id="arm32-mpu",
@@ -164,6 +170,8 @@ CONFIGS: tuple[BenchConfig, ...] = (
         actual_linux_append="console=ttyAMA0 quiet",
         native_qemu_bin="qemu-system-arm",
         native_machine="mps3-an536",
+        comparison_os="rtos",
+        comparison_os_label="RTOS (Zephyr / FreeRTOS / RTEMS)",
     ),
     BenchConfig(
         config_id="riscv32-mmu-lite",
@@ -184,6 +192,8 @@ CONFIGS: tuple[BenchConfig, ...] = (
         actual_linux_append="console=ttyS0 quiet",
         native_qemu_bin="qemu-system-riscv32",
         native_machine="virt",
+        comparison_os="linux",
+        comparison_os_label="Linux (RV32)",
     ),
     BenchConfig(
         config_id="riscv32-mpu",
@@ -204,6 +214,8 @@ CONFIGS: tuple[BenchConfig, ...] = (
         actual_linux_append="console=ttyS0 quiet",
         native_qemu_bin="qemu-system-riscv32",
         native_machine="virt",
+        comparison_os="rtos",
+        comparison_os_label="RTOS (Zephyr / FreeRTOS / RTEMS)",
     ),
 )
 
@@ -265,6 +277,187 @@ COST_RE = re.compile(r"LINUX_BENCH_COST: ([\w.]+) (\d+)((?: -?\d+){%d})\s*$" % l
 MEMORY_RE = re.compile(r"LINUX_BENCH_MEMORY: (\d+)\s*$")
 
 LINUX_BENCH_RE = re.compile(r"LINUX_BENCH:\s+([\w.]+)\s+([0-9]+(?:\.[0-9]+)?)\s*$")
+RTOS_BENCH_RE = re.compile(r"RTOS_BENCH:\s+([\w.]+)\s+([0-9]+(?:\.[0-9]+)?)\s*$")
+RTOS_KINDS = ("zephyr", "freertos", "rtems")
+
+RTOS_NATIVE_COUNTERPARTS = {
+    "yield": "kernel.yield",
+    "thread_run.same_cpu": "kernel.thread_run.same_cpu",
+    "thread_run.other_cpu": "kernel.thread_run.other_cpu",
+    "thread_move.there_and_back": "kernel.thread_move.there_and_back",
+    "thread_start_and_join": "program_on_cpu0.thread_start_and_join.same_cpu",
+    "sem_round_trip": "program_on_cpu0.thread_round_trip.same_cpu",
+    "ipc_round_trip": "program_on_cpu0.ipc_round_trip.at_home",
+}
+
+
+def _percentile(sorted_values: list[float], pct: float) -> float:
+    if not sorted_values:
+        return 0.0
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    rank = (pct / 100.0) * (len(sorted_values) - 1)
+    lo = int(math.floor(rank))
+    hi = min(lo + 1, len(sorted_values) - 1)
+    frac = rank - lo
+    return sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * frac
+
+
+def summarize_boot_metrics(boot_metrics: list[dict[str, float]]) -> tuple[dict[str, float], dict[str, dict]]:
+    """Aggregate repeated boot metrics into median metrics and per-op distribution stats."""
+    if not boot_metrics:
+        return {}, {}
+    ops = list(dict.fromkeys(op for boot in boot_metrics for op in boot))
+    medians: dict[str, float] = {}
+    stats: dict[str, dict] = {}
+    for op in ops:
+        vals = [boot[op] for boot in boot_metrics if op in boot]
+        if not vals:
+            continue
+        ordered = sorted(vals)
+        med = float(statistics.median(ordered))
+        medians[op] = round(med, 4)
+        stats[op] = {
+            "boots": len(vals),
+            "min": round(ordered[0], 4),
+            "median": round(med, 4),
+            "p95": round(_percentile(ordered, 95.0), 4),
+            "p99": round(_percentile(ordered, 99.0), 4),
+            "max": round(ordered[-1], 4),
+            "per_boot": [round(v, 4) for v in vals],
+        }
+    return medians, stats
+
+
+def parse_rtos_bench(text: str) -> dict[str, float]:
+    """Parse standardized RTOS_BENCH: <op> <us> markers emitted by RTOS benchmark images."""
+    results: dict[str, float] = {}
+    for line in text.splitlines():
+        if "RTOS_BENCH: FAILED" in line:
+            raise ValueError(f"RTOS benchmark failed: {line.strip()}")
+        m = RTOS_BENCH_RE.search(line)
+        if m:
+            results[m.group(1)] = float(m.group(2))
+    if not results:
+        raise ValueError("no RTOS_BENCH metrics found")
+    return results
+
+
+def find_rtos_image(
+    rtos_images_dir: Optional[Path],
+    cfg: BenchConfig,
+    rtos_kind: str = "auto",
+) -> Optional[tuple[str, Path]]:
+    """Locate an RTOS benchmark ELF image for an MPU target."""
+    if not rtos_images_dir or not rtos_images_dir.is_dir():
+        return None
+    kinds = RTOS_KINDS if rtos_kind == "auto" else (rtos_kind,)
+    for kind in kinds:
+        for name in (
+            f"{kind}-{cfg.config_id}.elf",
+            f"{kind}-{cfg.arch}-mpu.elf",
+            f"{kind}_{cfg.config_id}.elf",
+        ):
+            candidate = rtos_images_dir / name
+            if candidate.is_file():
+                return kind, candidate
+    if rtos_kind == "auto":
+        generic = rtos_images_dir / f"rtos-{cfg.config_id}.elf"
+        if generic.is_file():
+            return "rtos", generic
+    return None
+
+
+def build_rtos_qemu_cmd(
+    cfg: BenchConfig,
+    image: Path,
+    emulator_path: str,
+    windows: Optional[bool] = None,
+) -> list[str]:
+    """Build QEMU command to boot an RTOS ELF on the exact same machine/CPU/SMP as Bharat-OS."""
+    if windows is None:
+        windows = is_windows_host()
+    cmd = [
+        emulator_path,
+        "-machine", cfg.actual_linux_machine,
+    ]
+    if cfg.actual_linux_cpu:
+        cmd.extend(["-cpu", cfg.actual_linux_cpu])
+    cmd.extend([
+        "-m", cfg.actual_linux_memory,
+        "-smp", str(cfg.cpus),
+    ])
+    if windows:
+        cmd.extend(["-display", "none", "-serial", "stdio"])
+    else:
+        cmd.append("-nographic")
+    cmd.extend([
+        "-no-reboot",
+        "-kernel", str(image),
+        *cfg.actual_linux_extra_args,
+    ])
+    return cmd
+
+
+def run_rtos_benchmark(
+    cfg: BenchConfig,
+    rtos_images_dir: Path,
+    rtos_kind: str,
+    timeout: int,
+    log_path: Path,
+) -> tuple[str, dict[str, float]]:
+    emulator = find_emulator(cfg.native_qemu_bin, cfg.native_machine)
+    if not emulator:
+        raise BlockedError(
+            f"missing {cfg.native_qemu_bin} with machine '{cfg.native_machine}'"
+        )
+    found = find_rtos_image(rtos_images_dir, cfg, rtos_kind=rtos_kind)
+    if found is None:
+        expected = f"{rtos_kind}-{cfg.config_id}.elf" if rtos_kind != "auto" else f"zephyr|freertos|rtems-{cfg.config_id}.elf"
+        raise BlockedError(f"missing RTOS benchmark image in {rtos_images_dir} (expected {expected})")
+    kind, image = found
+    cmd = build_rtos_qemu_cmd(cfg, image, emulator)
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as logf:
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + timeout
+            text = ""
+            while "RTOS_BENCH: DONE" not in text:
+                if p.poll() is not None or time.monotonic() > deadline:
+                    logf.seek(0)
+                    log_path.write_text(logf.read(), encoding="utf-8")
+                    raise ValueError(f"{cfg.config_id} RTOS ({kind}) did not finish within {timeout}s (see {log_path})")
+                time.sleep(0.5)
+                logf.seek(0)
+                text = logf.read()
+            log_path.write_text(text, encoding="utf-8")
+            return kind, parse_rtos_bench(text)
+        finally:
+            p.kill()
+            p.wait()
+
+
+def merge_reports(report_paths: list[Path]) -> dict:
+    """Merge multiple per-config arch_comparison.json reports into one unified report."""
+    merged: dict = {
+        "bharat_native": {},
+        "bharat_linux_personality": {},
+        "actual_linux": {},
+        "rtos_comparison": {},
+        "kernel_manifest": {},
+    }
+    for path in sorted(report_paths):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for section in ("bharat_native", "bharat_linux_personality", "actual_linux", "rtos_comparison"):
+            merged[section].update(data.get(section, {}))
+        if isinstance(data.get("kernel_manifest"), dict):
+            merged["kernel_manifest"].update(data["kernel_manifest"])
+        for meta in ("host", "qemu", "commit"):
+            if data.get(meta) and not merged.get(meta):
+                merged[meta] = data[meta]
+    if not merged["kernel_manifest"]:
+        merged.pop("kernel_manifest", None)
+    return merged
 
 
 class BlockedError(RuntimeError):
@@ -359,7 +552,7 @@ def select_configs(
 def report_keys_for_display(report: dict) -> list[str]:
     """Return ordered column/section keys present in report (supports 7-config IDs and legacy arch keys)."""
     present = set()
-    for section in ("bharat_native", "bharat_linux_personality", "actual_linux"):
+    for section in ("bharat_native", "bharat_linux_personality", "actual_linux", "rtos_comparison"):
         present.update(report.get(section, {}).keys())
     ordered = [cid for cid in CONFIG_IDS if cid in present]
     for arch in ARCHS:
@@ -574,16 +767,59 @@ def run_actual_linux(
                 p.wait()
 
 
+def rtos_comparison_tables(report: dict) -> list[str]:
+    """Side-by-side tables for lower-hardware MPU configurations: Bharat-OS Native vs. RTOS."""
+    rtos_section = report.get("rtos_comparison", {})
+    rows_out: list[str] = []
+    for key in report_keys_for_display(report):
+        rtos_entry = rtos_section.get(key, {})
+        rtos_metrics = rtos_entry.get("metrics", {})
+        if not rtos_metrics:
+            continue
+        native = report.get("bharat_native", {}).get(key, {}).get("operations", {})
+        kind = rtos_entry.get("rtos_kind", "RTOS")
+        rows_out += [
+            f"### {key} (Bharat-OS Native vs. {kind})",
+            "",
+            f"| Operation | Native (µs) | {kind} (µs) | Ratio ({kind} / Native) |",
+            "|---|---:|---:|---:|",
+        ]
+        for op, rtos_us in rtos_metrics.items():
+            native_key = RTOS_NATIVE_COUNTERPARTS.get(op)
+            own = native.get(native_key) if native_key else None
+            if own:
+                native_us = own["median_ns"] / 1000.0
+                ratio = f"{rtos_us / native_us:.2f}×" if native_us > 0 else "-"
+                native_cell = f"{native_us:.2f}"
+            else:
+                native_cell = "-"
+                ratio = "-"
+            rows_out.append(f"| `{op}` | {native_cell} | {rtos_us:.2f} | {ratio} |")
+        rows_out.append("")
+    if not rows_out:
+        return []
+    return [
+        "## Lower-Hardware MPU Comparison (Bharat-OS Native vs. RTOS)",
+        "",
+        "MPU targets (`arm32-mpu`, `riscv32-mpu`) target embedded/industrial controllers where "
+        "RTOS platforms (Zephyr, FreeRTOS, RTEMS) are the relevant comparison peer rather than "
+        "conventional MMU Linux.",
+        "",
+        *rows_out,
+    ]
+
+
 def format_markdown(report: dict) -> str:
     keys = report_keys_for_display(report)
     lines = [
-        "# Bharat-OS Native vs. Linux Personality vs. Actual Linux (QEMU Comparison)",
+        "# Bharat-OS Native vs. Linux Personality vs. Actual Linux / RTOS (QEMU Comparison)",
         "",
         f"- **Host**: `{report['host']}` (`{report.get('qemu', 'QEMU')}`, TCG emulation)",
         f"- **Commit**: `{report['commit']}`",
         "- **Note**: QEMU TCG translates instructions without hardware virtualization; compare relative ratios within the same architecture/memory-model column, not across different ISAs.",
         "",
         *three_way_tables(report),
+        *rtos_comparison_tables(report),
         "## Bharat-OS Native Kernel & Userland Syscalls (µs)",
         "",
     ]
@@ -618,12 +854,14 @@ def format_markdown(report: dict) -> str:
                 row.append(entry.get("status", "-"))
         lines.append("| " + " | ".join(row) + " |")
 
+    has_rtos = bool(report.get("rtos_comparison"))
     lines += [
         "",
         "## Execution Status Matrix",
         "",
-        "| Configuration | Arch | Memory Model | CPUs | Bharat-OS Native | Bharat-OS Linux Personality | Actual Linux (QEMU) |",
-        "|---|---|---|---:|---|---|---|",
+        "| Configuration | Arch | Memory Model | CPUs | Bharat-OS Native | Bharat-OS Linux Personality | Actual Linux (QEMU) |"
+        + (" RTOS Peer (QEMU) |" if has_rtos else ""),
+        "|---|---|---|---:|---|---|---|" + ("---|" if has_rtos else ""),
     ]
     for key in keys:
         cfg = CONFIG_BY_ID.get(key)
@@ -633,19 +871,42 @@ def format_markdown(report: dict) -> str:
         n_st = report.get("bharat_native", {}).get(key, {}).get("status", "SKIPPED")
         p_st = report.get("bharat_linux_personality", {}).get(key, {}).get("status", "SKIPPED")
         l_st = report.get("actual_linux", {}).get(key, {}).get("status", "SKIPPED")
-        lines.append(f"| `{key}` | `{arch}` | `{mem_model}` | {cpus} | {n_st} | {p_st} | {l_st} |")
+        row_str = f"| `{key}` | `{arch}` | `{mem_model}` | {cpus} | {n_st} | {p_st} | {l_st} |"
+        if has_rtos:
+            r_st = report.get("rtos_comparison", {}).get(key, {}).get("status", "SKIPPED")
+            row_str += f" {r_st} |"
+        lines.append(row_str)
+
+    kernel_manifest = report.get("kernel_manifest")
+    if isinstance(kernel_manifest, dict) and kernel_manifest:
+        lines += [
+            "",
+            "## Linux Kernel Provenance",
+            "",
+            "| Arch | Kernel File | Package / Version | Status |",
+            "|---|---|---|---|",
+        ]
+        for arch_key in sorted(kernel_manifest):
+            info = kernel_manifest[arch_key]
+            if not isinstance(info, dict):
+                continue
+            lines.append(
+                f"| `{arch_key}` | `{info.get('kernel_file', '-')}` | "
+                f"`{info.get('package', '-')}` (`{info.get('version', '-')}`) | {info.get('status', '-')} |"
+            )
     lines.append("")
     return "\n".join(lines)
 
 
 def print_config_matrix(configs: list[BenchConfig]) -> None:
-    print(f"{'CONFIG':<18} {'ARCH':<8} {'MEM MODEL':<10} {'CPUS':<5} {'NATIVE TARGET':<28} {'LINUX PERSONALITY':<30} {'LINUX KERNEL'}")
-    print("-" * 120)
+    print(f"{'CONFIG':<18} {'ARCH':<8} {'MEM MODEL':<10} {'CPUS':<5} {'PEER OS':<10} {'NATIVE TARGET':<28} {'LINUX PERSONALITY':<30} {'LINUX KERNEL'}")
+    print("-" * 134)
     for cfg in configs:
         lp = cfg.linux_personality_target or "UNSUPPORTED"
+        lk = cfg.actual_linux_kernel if cfg.comparison_os == "linux" else "RTOS (no MMU Linux)"
         print(
             f"{cfg.config_id:<18} {cfg.arch:<8} {cfg.memory_model:<10} {cfg.cpus:<5} "
-            f"{cfg.native_target:<28} {lp:<30} {cfg.actual_linux_kernel}"
+            f"{cfg.comparison_os:<10} {cfg.native_target:<28} {lp:<30} {lk}"
         )
 
 
@@ -657,10 +918,18 @@ def main() -> int:
     parser.add_argument("--precompiled-dir", type=Path, default=None,
                         help="optional directory containing prebuilt linux_personality_bench-<arch> static ELFs "
                              "(useful on Windows without native Linux cross-compilers)")
+    parser.add_argument("--rtos-images-dir", type=Path, default=REPO / "build/rtos-images",
+                        help="directory containing RTOS benchmark ELFs for MPU targets "
+                             "(e.g. zephyr-arm32-mpu.elf, freertos-riscv32-mpu.elf)")
+    parser.add_argument("--rtos-kind", choices=["auto", *RTOS_KINDS], default="auto",
+                        help="preferred RTOS peer for MPU targets (default: auto)")
+    parser.add_argument("--merge-dir", type=Path, default=None,
+                        help="directory containing per-config arch_comparison.json files to merge "
+                             "(used with --phase report in CI)")
     parser.add_argument("--output-dir", type=Path, default=REPO / "build/bench-results")
     parser.add_argument("--boots", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=120)
-    parser.add_argument("--phase", choices=["all", "native", "bharat-linux", "actual-linux", "report"],
+    parser.add_argument("--phase", choices=["all", "native", "bharat-linux", "actual-linux", "rtos", "report"],
                         default="all")
     parser.add_argument("--config", action="append", choices=CONFIG_IDS,
                         help="specific architecture+memory-model config (repeatable); all 7 if omitted")
@@ -671,6 +940,9 @@ def main() -> int:
     parser.add_argument("--list", action="store_true",
                         help="print the comparison matrix and exit")
     args = parser.parse_args()
+
+    if args.boots <= 0 or args.timeout <= 0:
+        parser.error("--boots and --timeout must be positive")
 
     wanted_configs = select_configs(args.config, args.arch, args.memory_model)
     if args.list:
@@ -684,16 +956,35 @@ def main() -> int:
     source = REPO / "quality/benchmarks/linux/linux_personality_bench.c"
     json_path = out / "arch_comparison.json"
 
-    if json_path.exists():
+    if args.merge_dir is not None:
+        report_files = sorted(args.merge_dir.rglob("arch_comparison.json"))
+        if not report_files:
+            parser.error(f"no arch_comparison.json files found under {args.merge_dir}")
+        report = merge_reports(report_files)
+    elif json_path.exists():
         report = json.loads(json_path.read_text(encoding="utf-8"))
     else:
-        report = {"bharat_native": {}, "bharat_linux_personality": {}, "actual_linux": {}}
+        report = {
+            "bharat_native": {},
+            "bharat_linux_personality": {},
+            "actual_linux": {},
+            "rtos_comparison": {},
+        }
+
+    manifest_file = args.kernels_dir / "manifest.json"
+    if manifest_file.is_file():
+        try:
+            loaded_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            if isinstance(loaded_manifest, dict):
+                report.setdefault("kernel_manifest", {}).update(loaded_manifest)
+        except (OSError, ValueError):
+            pass
 
     if args.phase in ("all", "native"):
         bharat_native = report.get("bharat_native", {})
         for cfg in wanted_configs:
             key = cfg.config_id
-            print(f"[Native] Running {key} ({cfg.native_target}, {cfg.cpus} CPUs)...", flush=True)
+            print(f"[Native] Running {key} ({cfg.native_target}, {cfg.cpus} CPUs, {args.boots} boot(s))...", flush=True)
             emulator = find_emulator(cfg.native_qemu_bin, cfg.native_machine)
             if not emulator:
                 msg = f"BLOCKED: missing {cfg.native_qemu_bin} with machine '{cfg.native_machine}'"
@@ -707,6 +998,7 @@ def main() -> int:
                     "arch": cfg.arch,
                     "memory_model": cfg.memory_model,
                     "cpus": cfg.cpus,
+                    "boots": args.boots,
                     "status": "PASS",
                     "operations": res[0]["operations"],
                     "sizes": res[0].get("sizes", {}),
@@ -756,15 +1048,31 @@ def main() -> int:
                     "status": msg,
                 }
                 continue
-            print(f"[Bharat-Linux] Running {key} ({cfg.linux_personality_target})...", flush=True)
+            print(f"[Bharat-Linux] Running {key} ({cfg.linux_personality_target}, {args.boots} boot(s))...", flush=True)
             try:
-                log = out / f"bharat-linux-{key}.log"
-                metrics = run_bharat_linux_personality(cfg.arch, cfg.linux_personality_target, args.timeout, log)
+                boot_metrics = []
+                last_log = out / f"bharat-linux-{key}.log"
+                for boot_idx in range(args.boots):
+                    started = time.monotonic()
+                    log = out / f"bharat-linux-{key}-boot{boot_idx}.log" if args.boots > 1 else last_log
+                    boot_metrics.append(
+                        run_bharat_linux_personality(cfg.arch, cfg.linux_personality_target, args.timeout, log)
+                    )
+                    last_log = log
+                    print(
+                        f"[Bharat-Linux] {key} boot {boot_idx + 1}/{args.boots}: "
+                        f"{time.monotonic() - started:.0f} s",
+                        flush=True,
+                    )
+                medians, stats = summarize_boot_metrics(boot_metrics)
                 bharat_linux[key] = {
                     "target": cfg.linux_personality_target,
                     "arch": cfg.arch,
                     "memory_model": cfg.memory_model,
-                    **entry_from_log(log, metrics),
+                    "cpus": cfg.cpus,
+                    "boots": args.boots,
+                    "metric_stats": stats,
+                    **entry_from_log(last_log, medians),
                 }
             except Exception as exc:
                 print(f"[Bharat-Linux] {key} failed: {exc}", file=sys.stderr)
@@ -780,17 +1088,40 @@ def main() -> int:
         actual_linux = report.get("actual_linux", {})
         for cfg in wanted_configs:
             key = cfg.config_id
-            print(f"[Actual-Linux] Running {key}...", flush=True)
-            try:
-                log = out / f"actual-linux-{key}.log"
-                metrics = run_actual_linux(
-                    cfg, args.kernels_dir, source, args.timeout, log,
-                    precompiled_dir=args.precompiled_dir,
-                )
+            if cfg.comparison_os == "rtos" and not (args.kernels_dir / cfg.actual_linux_kernel).exists():
                 actual_linux[key] = {
                     "arch": cfg.arch,
                     "memory_model": cfg.memory_model,
-                    **entry_from_log(log, metrics),
+                    "status": f"UNSUPPORTED (MPU target: compare against {cfg.comparison_os_label})",
+                }
+                continue
+            print(f"[Actual-Linux] Running {key} ({args.boots} boot(s))...", flush=True)
+            try:
+                boot_metrics = []
+                last_log = out / f"actual-linux-{key}.log"
+                for boot_idx in range(args.boots):
+                    started = time.monotonic()
+                    log = out / f"actual-linux-{key}-boot{boot_idx}.log" if args.boots > 1 else last_log
+                    boot_metrics.append(
+                        run_actual_linux(
+                            cfg, args.kernels_dir, source, args.timeout, log,
+                            precompiled_dir=args.precompiled_dir,
+                        )
+                    )
+                    last_log = log
+                    print(
+                        f"[Actual-Linux] {key} boot {boot_idx + 1}/{args.boots}: "
+                        f"{time.monotonic() - started:.0f} s",
+                        flush=True,
+                    )
+                medians, stats = summarize_boot_metrics(boot_metrics)
+                actual_linux[key] = {
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "cpus": cfg.cpus,
+                    "boots": args.boots,
+                    "metric_stats": stats,
+                    **entry_from_log(last_log, medians),
                 }
             except BlockedError as exc:
                 print(f"[Actual-Linux] {key} BLOCKED: {exc}", file=sys.stderr)
@@ -808,12 +1139,68 @@ def main() -> int:
                 }
         report["actual_linux"] = actual_linux
 
+    if args.phase in ("all", "rtos"):
+        rtos_comparison = report.get("rtos_comparison", {})
+        for cfg in wanted_configs:
+            key = cfg.config_id
+            if cfg.comparison_os != "rtos":
+                rtos_comparison[key] = {
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "status": "N/A (Linux-class target)",
+                }
+                continue
+            print(f"[RTOS] Running {key} ({args.rtos_kind}, {args.boots} boot(s))...", flush=True)
+            try:
+                boot_metrics = []
+                rtos_kind_used = args.rtos_kind
+                last_log = out / f"rtos-{key}.log"
+                for boot_idx in range(args.boots):
+                    started = time.monotonic()
+                    log = out / f"rtos-{key}-boot{boot_idx}.log" if args.boots > 1 else last_log
+                    rtos_kind_used, metrics = run_rtos_benchmark(
+                        cfg, args.rtos_images_dir, args.rtos_kind, args.timeout, log,
+                    )
+                    boot_metrics.append(metrics)
+                    last_log = log
+                    print(
+                        f"[RTOS] {key} ({rtos_kind_used}) boot {boot_idx + 1}/{args.boots}: "
+                        f"{time.monotonic() - started:.0f} s",
+                        flush=True,
+                    )
+                medians, stats = summarize_boot_metrics(boot_metrics)
+                rtos_comparison[key] = {
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "cpus": cfg.cpus,
+                    "boots": args.boots,
+                    "rtos_kind": rtos_kind_used,
+                    "status": "PASS",
+                    "metrics": medians,
+                    "metric_stats": stats,
+                }
+            except BlockedError as exc:
+                print(f"[RTOS] {key} BLOCKED: {exc}", file=sys.stderr)
+                rtos_comparison[key] = {
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "status": f"BLOCKED: {exc}",
+                }
+            except Exception as exc:
+                print(f"[RTOS] {key} failed: {exc}", file=sys.stderr)
+                rtos_comparison[key] = {
+                    "arch": cfg.arch,
+                    "memory_model": cfg.memory_model,
+                    "status": f"FAIL: {exc}",
+                }
+        report["rtos_comparison"] = rtos_comparison
+
     commit = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=False
     ).stdout.strip()
-    report["commit"] = commit
-    report["host"] = f"{platform.system()} {platform.machine()}"
-    report["qemu"] = detect_qemu_version()
+    report["commit"] = report.get("commit") or commit
+    report["host"] = report.get("host") or f"{platform.system()} {platform.machine()}"
+    report["qemu"] = report.get("qemu") or detect_qemu_version()
     json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     md = format_markdown(report)
     (out / "arch_comparison.md").write_text(md, encoding="utf-8")

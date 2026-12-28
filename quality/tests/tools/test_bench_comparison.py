@@ -1,6 +1,10 @@
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
@@ -10,11 +14,16 @@ from tools.bench.run_arch_comparison import (
     CONFIG_BY_ID,
     CONFIG_IDS,
     build_actual_linux_qemu_cmd,
+    build_rtos_qemu_cmd,
+    find_rtos_image,
     format_markdown,
+    merge_reports,
     parse_costs,
     parse_linux_bench,
     parse_memory_kib,
+    parse_rtos_bench,
     select_configs,
+    summarize_boot_metrics,
 )
 from tools.bench.run_bench_diff import as_table, compare, judge
 
@@ -123,6 +132,108 @@ class LinuxBenchCostTest(unittest.TestCase):
         self.assertIn("| `arm32-mpu` | `arm32` | `mpu` | 2 | PASS |", md)
         self.assertIn("| `riscv32-mmu-lite` | `riscv32` | `mmu-lite` | 4 | PASS |", md)
         self.assertIn("| Kernel: yield | 2.50 | 3.10 |", md)
+
+    def test_mpu_configs_use_rtos_comparison_peer(self):
+        self.assertEqual(CONFIG_BY_ID["arm32-mpu"].comparison_os, "rtos")
+        self.assertEqual(CONFIG_BY_ID["riscv32-mpu"].comparison_os, "rtos")
+        for cid in ("x86_64-mmu-full", "arm64-mmu-full", "riscv64-mmu-full", "arm32-mmu-lite", "riscv32-mmu-lite"):
+            self.assertEqual(CONFIG_BY_ID[cid].comparison_os, "linux")
+
+    def test_rtos_parsing_command_and_markdown_table(self):
+        rtos_log = "RTOS_BENCH: yield 1.40\nRTOS_BENCH: thread_run.same_cpu 120.50\nRTOS_BENCH: DONE\n"
+        parsed = parse_rtos_bench(rtos_log)
+        self.assertEqual(parsed, {"yield": 1.4, "thread_run.same_cpu": 120.5})
+        with self.assertRaises(ValueError):
+            parse_rtos_bench("RTOS_BENCH: FAILED timeout\n")
+
+        cfg = CONFIG_BY_ID["arm32-mpu"]
+        cmd = build_rtos_qemu_cmd(cfg, Path("zephyr-arm32-mpu.elf"), "qemu-system-arm", windows=False)
+        self.assertIn("-kernel", cmd)
+        self.assertNotIn("-initrd", cmd)
+        self.assertIn("mps3-an536", cmd)
+        self.assertIn("cortex-r52", cmd)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / "zephyr-arm32-mpu.elf"
+            img.write_bytes(b"\x7fELF")
+            found = find_rtos_image(Path(tmp), cfg, rtos_kind="auto")
+            self.assertEqual(found, ("zephyr", img))
+
+        report = {
+            "host": "Linux x86_64",
+            "commit": "abc123",
+            "qemu": "QEMU emulator version 10.0.0",
+            "bharat_native": {
+                "arm32-mpu": {
+                    "status": "PASS",
+                    "operations": {"kernel.yield": {"median_ns": 2000}},
+                },
+            },
+            "bharat_linux_personality": {
+                "arm32-mpu": {"status": "UNSUPPORTED (no arm32 MPU Linux personality)"},
+            },
+            "actual_linux": {
+                "arm32-mpu": {"status": "UNSUPPORTED (MPU target: compare against RTOS (Zephyr / FreeRTOS / RTEMS))"},
+            },
+            "rtos_comparison": {
+                "arm32-mpu": {
+                    "status": "PASS",
+                    "rtos_kind": "zephyr",
+                    "metrics": {"yield": 4.0},
+                },
+            },
+        }
+        md = format_markdown(report)
+        self.assertIn("## Lower-Hardware MPU Comparison (Bharat-OS Native vs. RTOS)", md)
+        self.assertIn("| `yield` | 2.00 | 4.00 | 2.00× |", md)
+        self.assertIn("RTOS Peer (QEMU)", md)
+
+    def test_summarize_boot_metrics_and_merge_reports(self):
+        medians, stats = summarize_boot_metrics([
+            {"syscall.getpid": 1.0, "yield": 2.0},
+            {"syscall.getpid": 1.5, "yield": 2.5},
+            {"syscall.getpid": 2.0, "yield": 3.0},
+        ])
+        self.assertEqual(medians["syscall.getpid"], 1.5)
+        self.assertEqual(stats["syscall.getpid"]["boots"], 3)
+        self.assertEqual(stats["syscall.getpid"]["min"], 1.0)
+        self.assertEqual(stats["syscall.getpid"]["max"], 2.0)
+        self.assertGreaterEqual(stats["syscall.getpid"]["p95"], 1.5)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = Path(tmp) / "a.json"
+            p2 = Path(tmp) / "b.json"
+            p1.write_text(json.dumps({
+                "host": "Linux x86_64",
+                "commit": "deadbeef",
+                "qemu": "QEMU 10.0",
+                "bharat_native": {"x86_64-mmu-full": {"status": "PASS"}},
+                "kernel_manifest": {"x86_64": {"kernel_file": "vmlinuz-x86_64", "package": "linux-image", "version": "6.12", "status": "OK"}},
+            }), encoding="utf-8")
+            p2.write_text(json.dumps({
+                "bharat_native": {"arm32-mpu": {"status": "PASS"}},
+                "rtos_comparison": {"arm32-mpu": {"status": "BLOCKED: missing RTOS image"}},
+            }), encoding="utf-8")
+            merged = merge_reports([p1, p2])
+            self.assertIn("x86_64-mmu-full", merged["bharat_native"])
+            self.assertIn("arm32-mpu", merged["bharat_native"])
+            self.assertIn("arm32-mpu", merged["rtos_comparison"])
+            self.assertIn("x86_64", merged["kernel_manifest"])
+
+    def test_manual_benchmark_ci_workflow_is_valid(self):
+        wf_path = REPO / ".github/workflows/benchmark-comparison.yml"
+        self.assertTrue(wf_path.is_file(), "missing manual benchmark CI workflow")
+        wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+        # YAML 1.1 loads bare `on:` as boolean True
+        triggers = wf.get("on", wf.get(True, {}))
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertNotIn("pull_request", triggers)
+        self.assertNotIn("push", triggers)
+        inputs = triggers["workflow_dispatch"]["inputs"]
+        for key in ("phase", "profile", "boots", "timeout", "fetch_linux_kernels", "rtos_kind"):
+            self.assertIn(key, inputs)
+        for job in ("plan-matrix", "benchmark", "aggregate-report"):
+            self.assertIn(job, wf["jobs"])
 
 
 class BenchDiffTest(unittest.TestCase):

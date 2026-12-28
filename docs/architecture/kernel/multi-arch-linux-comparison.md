@@ -22,15 +22,24 @@ Cross-architecture comparison of **Bharat-OS Native**, **Bharat-OS Linux Persona
 
 The orchestrator [`tools/bench/run_arch_comparison.py`](../../../tools/bench/run_arch_comparison.py) covers all **7 architecture + memory-model configurations** across Bharat-OS Native, Bharat-OS Linux Personality, and Actual Linux:
 
-| Config ID | Arch | Memory Model | CPUs | Bharat-OS Native | Bharat-OS Linux Personality | Actual Linux (QEMU) |
+| Config ID | Arch | Memory Model | CPUs | Bharat-OS Native | Bharat-OS Linux Personality | Comparison Peer (QEMU) |
 |---|---|---|---:|---|---|---|
-| `x86_64-mmu-full` | `x86_64` | `mmu-full` | 4 | `x86_64_desktop_smp_bench` | `x86_64_desktop_headless_linux` | `vmlinuz-x86_64` |
-| `arm64-mmu-full` | `arm64` | `mmu-full` | 4 | `arm64_desktop_smp_bench` | `arm64_desktop_headless_linux` | `vmlinuz-arm64` |
-| `riscv64-mmu-full` | `riscv64` | `mmu-full` | 4 | `riscv64_desktop_smp_bench` | `riscv64_desktop_headless_linux` | `vmlinuz-riscv64` |
-| `arm32-mmu-lite` | `arm32` | `mmu-lite` | 4 | `arm32_mmu_lite_smp_bench` | `arm32_edge_headless_linux` | `vmlinuz-arm32` |
-| `arm32-mpu` | `arm32` | `mpu` | 2 | `arm32_rtos_mpu_smp_bench` | `UNSUPPORTED` | `vmlinuz-arm32-mpu` |
-| `riscv32-mmu-lite` | `riscv32` | `mmu-lite` | 4 | `riscv32_mmu_lite_smp_bench` | `UNSUPPORTED` | `vmlinuz-riscv32` |
-| `riscv32-mpu` | `riscv32` | `mpu` | 4 | `riscv32_rtos_mpu_smp_bench` | `UNSUPPORTED` | `vmlinuz-riscv32-mpu` |
+| `x86_64-mmu-full` | `x86_64` | `mmu-full` | 4 | `x86_64_desktop_smp_bench` | `x86_64_desktop_headless_linux` | Linux (`vmlinuz-x86_64`) |
+| `arm64-mmu-full` | `arm64` | `mmu-full` | 4 | `arm64_desktop_smp_bench` | `arm64_desktop_headless_linux` | Linux (`vmlinuz-arm64`) |
+| `riscv64-mmu-full` | `riscv64` | `mmu-full` | 4 | `riscv64_desktop_smp_bench` | `riscv64_desktop_headless_linux` | Linux (`vmlinuz-riscv64`) |
+| `arm32-mmu-lite` | `arm32` | `mmu-lite` | 4 | `arm32_mmu_lite_smp_bench` | `arm32_edge_headless_linux` | Linux (`vmlinuz-arm32`) |
+| `arm32-mpu` | `arm32` | `mpu` | 2 | `arm32_rtos_mpu_smp_bench` | `UNSUPPORTED` | RTOS (Zephyr / FreeRTOS / RTEMS) |
+| `riscv32-mmu-lite` | `riscv32` | `mmu-lite` | 4 | `riscv32_mmu_lite_smp_bench` | `UNSUPPORTED` | Linux (`vmlinuz-riscv32`, custom RV32 kernel) |
+| `riscv32-mpu` | `riscv32` | `mpu` | 4 | `riscv32_rtos_mpu_smp_bench` | `UNSUPPORTED` | RTOS (Zephyr / FreeRTOS / RTEMS) |
+
+> **Lower-Hardware MPU Targets (`arm32-mpu`, `riscv32-mpu`)**: Conventional MMU Linux is not required or expected on MPU-only controllers and is reported as `UNSUPPORTED` in `--phase actual-linux` (unless an explicit no-MMU `vmlinuz-*-mpu` kernel is supplied). Instead, use `--phase rtos` with `--rtos-images-dir build/rtos-images` (supporting `zephyr-<config>.elf`, `freertos-<config>.elf`, or `rtems-<config>.elf` emitting `RTOS_BENCH: <op> <us>` and `RTOS_BENCH: DONE`).
+
+### Manual GitHub Actions Benchmark CI
+
+To run the full multi-architecture comparison on demand without affecting PR CI, trigger **Actions → Benchmark Comparison (Manual)** (`.github/workflows/benchmark-comparison.yml`).
+
+- **Inputs**: `phase` (`all`, `native`, `bharat-linux`, `actual-linux`, `rtos`), `profile` (`all-7`, `mmu-full`, `mmu-lite`, `mpu-rtos`, `x86_64-only`), `boots` (default `3`), `timeout` (default `300`), `fetch_linux_kernels` (default `true`), and `rtos_kind` (`auto`, `zephyr`, `freertos`, `rtems`).
+- **Artifacts & Summary**: Each configuration runs in parallel on `ubuntu-26.04`, acquires Ubuntu Linux kernels via `tools/bench/prepare_linux_kernels.sh` (without touching `/boot`), and the final `aggregate-report` job merges all per-config JSONs into `arch_comparison.md` + `arch_comparison.json` and publishes the full tables directly in the GitHub Actions Step Summary.
 
 ### PowerShell (Windows)
 
@@ -66,13 +75,17 @@ python3 tools/bench/run_arch_comparison.py --list
 # Run ALL 7 configs across ALL 3 phases (Native, Linux Personality, Actual Linux)
 python3 tools/bench/run_arch_comparison.py --phase all
 
-# Run ALL 7 configs with a custom Linux kernels directory (vmlinuz-<arch>[-mpu])
-python3 tools/bench/run_arch_comparison.py --phase all --kernels-dir build/linux-kernels
+# Acquire Ubuntu Linux kernels (x86_64, arm64, riscv64, arm32) without modifying /boot
+bash tools/bench/prepare_linux_kernels.sh --all --output-dir build/linux-kernels
 
-# Or run each phase individually
+# Run ALL 7 configs with a custom Linux kernels directory (vmlinuz-<arch>)
+python3 tools/bench/run_arch_comparison.py --phase all --boots 3 --kernels-dir build/linux-kernels
+
+# Or run each phase individually (including RTOS comparison for lower-hardware MPU targets)
 python3 tools/bench/run_arch_comparison.py --phase native
 python3 tools/bench/run_arch_comparison.py --phase bharat-linux
-python3 tools/bench/run_arch_comparison.py --phase actual-linux
+python3 tools/bench/run_arch_comparison.py --phase actual-linux --kernels-dir build/linux-kernels
+python3 tools/bench/run_arch_comparison.py --phase rtos --memory-model mpu --rtos-images-dir build/rtos-images
 
 # Filter by architecture, memory model, or specific config
 python3 tools/bench/run_arch_comparison.py --arch arm32                 # arm32-mmu-lite + arm32-mpu
