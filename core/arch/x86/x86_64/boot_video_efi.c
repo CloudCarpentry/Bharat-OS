@@ -5,6 +5,7 @@
 #include "boot/multiboot2.h"
 #include "boot/multiboot.h"
 #include "kernel.h"
+#include "bharat_config.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -36,10 +37,17 @@ void x86_64_scan_pci_for_vga(boot_video_handoff_t *out_handoff) {
                 
                 hal_serial_write("PCI: Found VGA framebuffer via BAR0 scan.\n");
                 
-                // Hardware initialization: set Bochs VBE to 1024x768x32 LFB
+#if defined(BHARAT_PROFILE_MOBILE) && BHARAT_PROFILE_MOBILE
+                const uint16_t target_w = 480;
+                const uint16_t target_h = 800;
+#else
+                const uint16_t target_w = 1024;
+                const uint16_t target_h = 768;
+#endif
+                // Hardware initialization: set Bochs VBE to target LFB
                 bochs_vbe_outw(0x4, 0x00); // VBE_DISPI_INDEX_ENABLE = 0 (disabled)
-                bochs_vbe_outw(0x1, 1024); // VBE_DISPI_INDEX_XRES = 1024
-                bochs_vbe_outw(0x2, 768);  // VBE_DISPI_INDEX_YRES = 768
+                bochs_vbe_outw(0x1, target_w);
+                bochs_vbe_outw(0x2, target_h);
                 bochs_vbe_outw(0x3, 32);   // VBE_DISPI_INDEX_BPP = 32
                 bochs_vbe_outw(0x4, 0x41); // VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED
 
@@ -48,9 +56,9 @@ void x86_64_scan_pci_for_vga(boot_video_handoff_t *out_handoff) {
                 h.path = BOOT_VIDEO_PATH_FIRMWARE_FB;
                 h.phys_addr = bar0 & 0xFFFFFFF0;
                 h.virt_addr = h.phys_addr; // Default to identity before remapped
-                h.width = 1024;
-                h.height = 768;
-                h.stride_bytes = 1024 * 4;
+                h.width = target_w;
+                h.height = target_h;
+                h.stride_bytes = (uint32_t)target_w * 4U;
                 h.size = h.height * h.stride_bytes;
                 h.format = PIXEL_FORMAT_ARGB8888;
                 h.source = BOOT_VIDEO_SOURCE_UNKNOWN;

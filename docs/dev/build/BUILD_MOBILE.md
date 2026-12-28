@@ -166,9 +166,18 @@ In graphical mobile builds (`BHARAT_DEFAULT_INIT_PROFILE=MOBILE`), `init` starts
 
 ```bash
 # Linux / WSL / macOS (use `python` on Windows PowerShell)
+python3 tools/test/qemu_mobile_e2e.py --arch all --timeout 90
 python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/x86_64_mobile_gui.yaml --input --click 55 230
 python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/arm64_mobile_gui.yaml --input --click 55 230
 python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/riscv64_mobile_gui.yaml --input --click 55 230
+```
+
+### Host Security & Runtime Tests
+
+```bash
+cmake --preset=host-test
+cmake --build --preset=host-test --target test_mobile_runtime_wp003 test_mobile_security_wp003r
+ctest --test-dir build/host-test -R "host_test_mobile_" --output-on-failure
 ```
 
 ### Profile Smoke Gate

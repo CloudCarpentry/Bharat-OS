@@ -75,11 +75,16 @@ static void test_pid_reuse_and_cross_process_telephony(void) {
     assert(bh_mobile_dial(&c2, "999", &call) == BH_TEL_ERR_UNAUTHORIZED);
     assert(bh_mobile_set_airplane_mode(&c2, 1U) == BH_TEL_ERR_UNAUTHORIZED);
 
-    /* Reused PID 101 with different process_object_id is rejected */
-    assert(bh_mobile_get_call_state(&c_reused, &call) == BH_TEL_ERR_UNAUTHORIZED);
-
-    /* Clean up call */
+    /* Clean up call before PID 101 reuse evicts the old grant */
     assert(bh_mobile_hangup(&c1, &call) == BH_TEL_OK);
+
+    /* Reused PID 101 with different process_object_id is rejected and evicts old grant */
+    assert(bh_mobile_get_call_state(&c_reused, &call) == BH_TEL_ERR_UNAUTHORIZED);
+    assert(bh_mobile_get_call_state(&c1, &call) == BH_TEL_ERR_UNAUTHORIZED);
+
+    /* Re-grant PID 101 for bounded chunked SMS transfer test */
+    assert(bh_tel_server_grant_client_identity(&srv, 101ULL, 1001ULL, 1ULL,
+                                               BH_TEL_CAP_READ_STATE | BH_TEL_CAP_SMS_SEND) == BH_TEL_OK);
 
     /* Bounded chunked SMS transfer (64B wire struct <= 72B IPC limit) */
     assert(sizeof(bh_sms_chunk_t) == 64U);

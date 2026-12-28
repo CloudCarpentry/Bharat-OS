@@ -19,17 +19,7 @@
 #include <string.h>
 
 #define PWR_EVENT_LOOP_TICKS 20U
-#define PWR_DEFAULT_CLIENT_CAPS                                                \
-    (BH_PWR_CAP_READ_TELEMETRY | BH_PWR_CAP_SET_PROFILE |                      \
-     BH_PWR_CAP_CHARGING_POLICY | BH_PWR_CAP_THERMAL_POLICY)
-
-typedef struct pwr_pid_identity {
-    uint32_t pid;
-    uint64_t obj_id;
-    uint64_t sess_id;
-} pwr_pid_identity_t;
-
-static pwr_pid_identity_t g_identities[BH_DEV_PWR_MAX_ACLS];
+#define PWR_TRUSTED_AUTHORITY_MAX_PID 8ULL
 
 static uint64_t native_clock_ns(void *ctx) {
     (void)ctx;
@@ -37,39 +27,23 @@ static uint64_t native_clock_ns(void *ctx) {
     if (bharat_runtime_now_ns(&now_ns) == 0) {
         return now_ns;
     }
-    static uint64_t fallback_ns = 1000000000ULL;
-    fallback_ns += 10000000ULL;
-    return fallback_ns;
+    /* Never fabricate elapsed time when the monotonic clock fails */
+    return 0ULL;
 }
 
-static void register_or_verify_client(bh_dev_pwr_service_t *svc,
-                                      const bh_ipc_receive_envelope_v1_t *env) {
-    uint32_t pid = (uint32_t)env->sender_pid;
-    uint64_t obj = (env->valid_fields & BH_IPC_ENVELOPE_F_SENDER_PROCESS_OBJECT)
-                       ? env->sender_process_object_id
-                       : 0ULL;
-    uint64_t sess = (env->valid_fields & BH_IPC_ENVELOPE_F_BOOT_SESSION)
-                        ? env->boot_session_id
-                        : 0ULL;
-
-    for (uint32_t i = 0U; i < BH_DEV_PWR_MAX_ACLS; ++i) {
-        if (g_identities[i].pid == pid) {
-            if ((obj != 0ULL && g_identities[i].obj_id != obj) ||
-                (sess != 0ULL && g_identities[i].sess_id != sess)) {
-                g_identities[i].obj_id = obj;
-                g_identities[i].sess_id = sess;
-                (void)bh_dev_pwr_acl_grant(svc, pid, PWR_DEFAULT_CLIENT_CAPS);
-            }
-            return;
-        }
-        if (g_identities[i].pid == 0U) {
-            g_identities[i].pid = pid;
-            g_identities[i].obj_id = obj;
-            g_identities[i].sess_id = sess;
-            (void)bh_dev_pwr_acl_grant(svc, pid, PWR_DEFAULT_CLIENT_CAPS);
-            return;
-        }
+static uint8_t is_trusted_authority(const bh_ipc_receive_envelope_v1_t *env) {
+    if (!env || (env->valid_fields & BH_IPC_ENVELOPE_F_SENDER_PID) == 0ULL) {
+        return 0U;
     }
+    if (env->sender_pid >= 1ULL && env->sender_pid <= PWR_TRUSTED_AUTHORITY_MAX_PID) {
+        return 1U;
+    }
+    if ((env->valid_fields & BH_IPC_ENVELOPE_F_AUTHORITY_CAP) != 0ULL &&
+        env->authority_cap != 0U &&
+        env->authority_object_type == BH_IPC_AUTHORITY_TYPE_PROCESS) {
+        return 1U;
+    }
+    return 0U;
 }
 
 static void service_loop(bharat_ipc_endpoint_t endpoint, bh_dev_pwr_service_t *svc) {
@@ -87,12 +61,17 @@ static void service_loop(bharat_ipc_endpoint_t endpoint, bh_dev_pwr_service_t *s
             PWR_EVENT_LOOP_TICKS, &envelope);
         answer = (bharat_ipc_answer_t){0};
 
-        (void)bh_dev_pwr_service_tick(svc, native_clock_ns(NULL));
+        uint64_t now_ns = native_clock_ns(NULL);
+        if (now_ns > 0ULL) {
+            (void)bh_dev_pwr_service_tick(svc, now_ns);
+        }
 
         if (status != BHARAT_IPC_STATUS_OK) {
             bharat_sched_yield();
             continue;
         }
+
+        const uint8_t trusted = is_trusted_authority(&envelope);
         if (envelope.authority_cap != 0U) {
             (void)bharat_ipc_endpoint_close(envelope.authority_cap);
         }
@@ -119,7 +98,44 @@ static void service_loop(bharat_ipc_endpoint_t endpoint, bh_dev_pwr_service_t *s
             continue;
         }
 
-        register_or_verify_client(svc, &envelope);
+        const uint64_t obj = (envelope.valid_fields & BH_IPC_ENVELOPE_F_SENDER_PROCESS_OBJECT)
+                                 ? envelope.sender_process_object_id
+                                 : 0ULL;
+        const uint64_t sess = (envelope.valid_fields & BH_IPC_ENVELOPE_F_BOOT_SESSION)
+                                  ? envelope.boot_session_id
+                                  : 0ULL;
+
+        /* Trusted policy grant / revocation endpoints */
+        if (header.opcode == BH_PWR_OP_GRANT_CLIENT || header.opcode == BH_PWR_OP_REVOKE_CLIENT) {
+            bh_pwr_status_t acl_st = BH_PWR_ERR_UNAUTHORIZED;
+            if (trusted) {
+                if (header.payload_size != sizeof(bh_pwr_acl_grant_req_v1_t)) {
+                    acl_st = BH_PWR_ERR_MALFORMED;
+                } else {
+                    bh_pwr_acl_grant_req_v1_t greq;
+                    memcpy(&greq, req_buf, sizeof(greq));
+                    if (header.opcode == BH_PWR_OP_GRANT_CLIENT) {
+                        acl_st = bh_dev_pwr_acl_grant_identity(
+                            svc, (uint32_t)greq.target_pid, greq.target_process_object_id,
+                            sess, greq.granted_caps);
+                    } else {
+                        bh_dev_pwr_acl_revoke(svc, (uint32_t)greq.target_pid);
+                        acl_st = BH_PWR_OK;
+                    }
+                }
+            }
+            answer = (bharat_ipc_answer_t){
+                .reply_cap = envelope.reply_send_cap,
+                .header = {.header_version = BHARAT_IPC_HEADER_VERSION_V1,
+                           .service_id = BHARAT_SERVICE_DEVICE_POWER_V1,
+                           .interface_version = BH_POWER_ABI_VERSION,
+                           .opcode = header.opcode,
+                           .message_id = header.message_id,
+                           .status = acl_st,
+                           .payload_size = 0U},
+            };
+            continue;
+        }
 
         bh_pwr_msg_header_t pwr_req = {
             .abi_version = (uint16_t)header.interface_version,
@@ -132,8 +148,8 @@ static void service_loop(bharat_ipc_endpoint_t endpoint, bh_dev_pwr_service_t *s
         uint32_t resp_len = 0U;
         memset(resp_buf, 0, sizeof(resp_buf));
 
-        (void)bh_dev_pwr_ipc_dispatch(
-            svc, (uint32_t)envelope.sender_pid,
+        (void)bh_dev_pwr_ipc_dispatch_ex(
+            svc, (uint32_t)envelope.sender_pid, obj, sess,
             &pwr_req, req_buf, header.payload_size,
             &pwr_resp, resp_buf, sizeof(resp_buf), &resp_len);
 
@@ -189,6 +205,7 @@ int main(void) {
         return 1;
     }
 
+    bharat_runtime_log("DEVICE_POWER: LOOP\n");
     service_loop(receive_cap, &svc);
     return 0;
 }

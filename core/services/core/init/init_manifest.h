@@ -144,4 +144,6 @@ void init_program_stop(const init_service_runtime_t *sr);
 extern const init_service_desc_t g_init_manifest[];
 extern const size_t g_init_manifest_count;
 
+void init_grant_mobile_services_for_desktop(void);
+
 #endif // BHARAT_INIT_MANIFEST_H

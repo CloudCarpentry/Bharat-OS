@@ -50,41 +50,57 @@ static bh_tel_status_t raw_call(bh_mobile_native_transport_t *tx,
                                 uint32_t *resp_len,
                                 int32_t *out_status,
                                 uint32_t timeout_ms) {
-    if (req_len > BHARAT_IPC_CONTRACT_PAYLOAD_MAX) {
+    if (!tx || !resp_len || !out_status || req_len > BHARAT_IPC_CONTRACT_PAYLOAD_MAX ||
+        (req_len > 0U && !req_payload)) {
         return BH_TEL_ERR_INVALID_ARG;
     }
-    bh_tel_status_t conn_st = ensure_endpoint(tx);
-    if (conn_st != BH_TEL_OK) {
-        return conn_st;
-    }
-
-    bharat_ipc_msg_header_t ipc_req = {
-        .header_version = BHARAT_IPC_HEADER_VERSION_V1,
-        .service_id = BHARAT_SERVICE_TELEPHONY_V1,
-        .interface_version = BH_TELEPHONY_ABI_VERSION,
-        .opcode = opcode,
-        .payload_size = req_len,
-        .message_id = seq_id,
-    };
-    bharat_ipc_msg_header_t ipc_rep = {0};
-    uint8_t rep_buf[BHARAT_IPC_CONTRACT_PAYLOAD_MAX];
-    memset(rep_buf, 0, sizeof(rep_buf));
 
     const uint64_t ticks = ms_to_sched_ticks(timeout_ms);
-    int32_t rc = bharat_ipc_call_ex(tx->endpoint_cap, &ipc_req, req_payload,
-                                    &ipc_rep, rep_buf, sizeof(rep_buf), ticks);
-    if (rc == BHARAT_IPC_STATUS_ERR_ENDPOINT || rc == BHARAT_IPC_STATUS_ERR_INVALID ||
-        rc == BHARAT_IPC_STATUS_ERR_PERM) {
-        invalidate_endpoint(tx);
-        return BH_TEL_ERR_MODEM_DOWN;
+    uint8_t rep_buf[BHARAT_IPC_CONTRACT_PAYLOAD_MAX];
+    bharat_ipc_msg_header_t ipc_rep = {0};
+    int32_t rc = BHARAT_IPC_STATUS_ERR_ENDPOINT;
+
+    for (uint32_t attempt = 0U; attempt < 2U; ++attempt) {
+        bh_tel_status_t conn_st = ensure_endpoint(tx);
+        if (conn_st != BH_TEL_OK) {
+            return conn_st;
+        }
+
+        bharat_ipc_msg_header_t ipc_req = {
+            .header_version = BHARAT_IPC_HEADER_VERSION_V1,
+            .service_id = BHARAT_SERVICE_TELEPHONY_V1,
+            .interface_version = BH_TELEPHONY_ABI_VERSION,
+            .opcode = opcode,
+            .payload_size = req_len,
+            .message_id = seq_id,
+        };
+        memset(&ipc_rep, 0, sizeof(ipc_rep));
+        memset(rep_buf, 0, sizeof(rep_buf));
+
+        rc = bharat_ipc_call_ex(tx->endpoint_cap, &ipc_req, req_payload,
+                                &ipc_rep, rep_buf, sizeof(rep_buf), ticks);
+        if (rc == BHARAT_IPC_STATUS_ERR_ENDPOINT || rc == BHARAT_IPC_STATUS_ERR_INVALID ||
+            rc == BHARAT_IPC_STATUS_ERR_PERM) {
+            invalidate_endpoint(tx);
+            continue;
+        }
+        break;
     }
+
     if (rc == BHARAT_IPC_STATUS_ERR_TIMEOUT) {
         return BH_TEL_ERR_TIMEOUT;
     }
     if (rc != BHARAT_IPC_STATUS_OK) {
         return BH_TEL_ERR_MODEM_DOWN;
     }
-    if (ipc_rep.payload_size > resp_cap || (ipc_rep.payload_size > 0U && !resp_payload)) {
+    if (ipc_rep.header_version != BHARAT_IPC_HEADER_VERSION_V1 ||
+        ipc_rep.service_id != BHARAT_SERVICE_TELEPHONY_V1 ||
+        ipc_rep.interface_version != BH_TELEPHONY_ABI_VERSION ||
+        ipc_rep.opcode != opcode ||
+        ipc_rep.message_id != seq_id ||
+        ipc_rep.payload_size > sizeof(rep_buf) ||
+        ipc_rep.payload_size > resp_cap ||
+        (ipc_rep.payload_size > 0U && !resp_payload)) {
         return BH_TEL_ERR_MALFORMED;
     }
     if (ipc_rep.payload_size > 0U) {

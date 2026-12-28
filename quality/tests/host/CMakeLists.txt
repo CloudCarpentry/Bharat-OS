@@ -2330,3 +2330,50 @@ target_compile_options(test_conveyor PRIVATE -UNDEBUG -Wall -Wextra)
 target_link_libraries(test_conveyor PRIVATE m)
 add_test(NAME host_test_conveyor COMMAND test_conveyor)
 set_tests_properties(host_test_conveyor PROPERTIES LABELS "sensor;actuator;service")
+
+set(MOBILE_HOST_TEST_SOURCES
+    ${CMAKE_SOURCE_DIR}/core/services/mobile/telephony_service_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/mobile/sim_cellular_service.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/modem_backend.c
+    ${CMAKE_SOURCE_DIR}/interface/sdk/mobile/bharat_mobile_sdk.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/power_backend_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/battery_monitor.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/charging_policy.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/power_events.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/power_state.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/thermal_policy_svc.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/power/power_framework.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/power/simulation/sim_power_backend.c
+    ${CMAKE_SOURCE_DIR}/interface/sdk/power/bharat_power_sdk.c
+    ${CMAKE_SOURCE_DIR}/interface/sdk/power/battery_client.c
+)
+set(MOBILE_HOST_TEST_INCLUDES
+    ${CMAKE_SOURCE_DIR}/interface/contracts/mobile
+    ${CMAKE_SOURCE_DIR}/interface/contracts/power
+    ${CMAKE_SOURCE_DIR}/interface/sdk/mobile
+    ${CMAKE_SOURCE_DIR}/interface/sdk/power
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/services/mobile
+    ${CMAKE_SOURCE_DIR}/core/services/device_power
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem
+    ${CMAKE_SOURCE_DIR}/core/drivers/power
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+)
+
+add_executable(test_mobile_runtime_wp003
+    ${CMAKE_SOURCE_DIR}/quality/tests/mobile/host/test_mobile_runtime_wp003.c
+    ${MOBILE_HOST_TEST_SOURCES}
+)
+target_include_directories(test_mobile_runtime_wp003 PRIVATE ${MOBILE_HOST_TEST_INCLUDES})
+target_compile_options(test_mobile_runtime_wp003 PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_mobile_runtime_wp003 COMMAND test_mobile_runtime_wp003)
+set_tests_properties(host_test_mobile_runtime_wp003 PROPERTIES LABELS "mobile;security;service")
+
+add_executable(test_mobile_security_wp003r
+    ${CMAKE_SOURCE_DIR}/quality/tests/mobile/host/test_mobile_security_wp003r.c
+    ${MOBILE_HOST_TEST_SOURCES}
+)
+target_include_directories(test_mobile_security_wp003r PRIVATE ${MOBILE_HOST_TEST_INCLUDES})
+target_compile_options(test_mobile_security_wp003r PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_mobile_security_wp003r COMMAND test_mobile_security_wp003r)
+set_tests_properties(host_test_mobile_security_wp003r PROPERTIES LABELS "mobile;security;service")
