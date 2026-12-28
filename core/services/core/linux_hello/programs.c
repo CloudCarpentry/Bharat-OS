@@ -110,6 +110,9 @@ static long fork_with_registers(const uint64_t *pattern, uint64_t *values) {
 #elif defined(__arm__)
 static long fork_with_registers(const uint64_t *pattern, uint64_t *values) {
     register long result __asm__("r0") = 0;
+    /* Not left to the compiler, which could choose r7 */
+    register const uint64_t *from __asm__("r4") = pattern;
+    register uint64_t *to __asm__("r5") = values;
     __asm__ volatile("mov r6, r7\n\t" /* the compiler may need r7 */
                      "mov r7, #2\n\t"
                      "vldmia %[pattern], {d0-d3}\n\t"
@@ -117,7 +120,7 @@ static long fork_with_registers(const uint64_t *pattern, uint64_t *values) {
                      "vstmia %[values], {d0-d3}\n\t"
                      "mov r7, r6"
                      : "+r"(result)
-                     : [pattern] "r"(pattern), [values] "r"(values)
+                     : [pattern] "r"(from), [values] "r"(to)
                      : "r6", "d0", "d1", "d2", "d3", "cc", "memory");
     return result;
 }
