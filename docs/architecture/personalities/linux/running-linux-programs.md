@@ -100,7 +100,7 @@ Not done:
 - Signals between threads. `pthread_kill()` and `pthread_cancel()` do not work.
 - Timeouts at a time of day. The kernel does not know the date, so `futex` refuses `CLOCK_REALTIME` with a timeout, which `pthread_mutex_timedlock()` and `sem_timedwait()` use. `pthread_cond_timedwait()` works on `CLOCK_MONOTONIC`.
 - Locks that survive the end of their owner, locks that lend a priority, and locks in memory that two programs share.
-- System calls of one program take turns on its home CPU, except `futex`. Computing is parallel, but a program whose threads mostly make system calls gains little. This has not been compared with Linux.
+- Most system calls of one program take turns on its home CPU. A thread that goes there stays until the scheduler moves it again, so threads that often make such calls also compute one after the other. `linux_runs_on_any_cpu()` lists the calls that run where the thread is: `futex`, `sched_yield`, `nanosleep`, `clock_nanosleep`, `clock_gettime`, `getpid`, `gettid` and `rt_sigprocmask`. Calls that do not exist here, such as `set_robust_list`, are refused there too. Files, pipes and the address space need the home CPU. This has not been compared with Linux.
 - Rounding modes and other settings of the floating-point unit are those of a new program, not those of the parent thread.
 
 ## AVX
@@ -136,4 +136,5 @@ The C library makes its stack guard from 16 bytes that the kernel must supply. O
 - A call that does nothing must fail. A program builds on a success.
 - A call marked `BH_SYSCALL_F_FAST` cannot copy the memory of the program. `epoll_ctl` and `timerfd_gettime` had the mark and always failed. A host test now refuses it.
 - What a thread has for itself, such as its signal mask, is in `personality_data` of the thread.
+- List a call in `linux_runs_on_any_cpu()` only if it uses nothing but the calling thread, the clock and the memory of the program.
 - State of a program is reached from its home CPU only, so it needs no lock. The tables of pipes, eventfds, timerfds and epoll instances are still shared by all programs without one. Fix that before programs on different CPUs use them at the same time.
