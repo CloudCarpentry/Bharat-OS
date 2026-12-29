@@ -134,7 +134,9 @@
 
 /* Security compatibility: production handles always carry a generation. */
 #cmakedefine BHARAT_ENABLE_LEGACY_CAP_TESTS 1
+#ifndef BHARAT_ENABLE_KERNEL_SELFTESTS
 #cmakedefine01 BHARAT_ENABLE_KERNEL_SELFTESTS
+#endif
 
 /* Platform Firmware */
 #cmakedefine BHARAT_PLATFORM_ACPI 1
