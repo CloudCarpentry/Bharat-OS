@@ -1041,6 +1041,7 @@ add_executable(test_can_service_runtime
     ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
     ${CMAKE_SOURCE_DIR}/core/services/can/candiag/diag_service.c
     ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
 )
 target_include_directories(test_can_service_runtime PRIVATE
     ${CMAKE_SOURCE_DIR}/core/services/can
@@ -1048,6 +1049,7 @@ target_include_directories(test_can_service_runtime PRIVATE
     ${CMAKE_SOURCE_DIR}/core/services/common/runtime/include
     ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
     ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
     ${CMAKE_SOURCE_DIR}/core/drivers/include
     ${CMAKE_SOURCE_DIR}/core/stacks/include
     ${CMAKE_SOURCE_DIR}/interface/include

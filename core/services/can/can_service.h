@@ -31,7 +31,7 @@ typedef enum {
 /* Caller identity and granted rights MUST come from the kernel-delivered
  * message envelope, never from fields inside can_ipc_request_t. */
 typedef struct {
-    uint32_t caller_id;
+    uint64_t caller_id;
     uint32_t rights;
 } can_ipc_caller_t;
 
@@ -51,8 +51,8 @@ bool can_service_validate_frame(const can_frame_t *frame);
 /* Client & filter subscription manager */
 void can_subs_reset(void);
 int can_subs_register_client(uint32_t *out_client_id);
-int can_subs_register_client_for(uint32_t owner_id, uint32_t rights, uint32_t *out_client_id);
-bool can_subs_lookup_by_owner(uint32_t owner_id, uint32_t *out_client_id, uint32_t *out_rights);
+int can_subs_register_client_for(uint64_t owner_id, uint32_t rights, uint32_t *out_client_id);
+bool can_subs_lookup_by_owner(uint64_t owner_id, uint32_t *out_client_id, uint32_t *out_rights);
 bool can_subs_client_valid(uint32_t client_id);
 int can_subs_subscribe(uint32_t client_id, const can_filter_t *filter);
 int can_subs_unsubscribe(uint32_t client_id, const can_filter_t *filter);
