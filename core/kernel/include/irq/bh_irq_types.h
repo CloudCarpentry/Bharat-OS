@@ -7,7 +7,11 @@
 #include "sched/sched.h"
 #include "bharat/cpu_local.h"
 
+#ifdef BHARAT_CONFIG_IRQ_MAX_SHARED_ACTIONS
+#define BH_IRQ_MAX_SHARED_ACTIONS ((uint32_t)BHARAT_CONFIG_IRQ_MAX_SHARED_ACTIONS)
+#else
 #define BH_IRQ_MAX_SHARED_ACTIONS 4U
+#endif
 
 typedef enum {
     BH_IRQ_STATE_FREE = 0,
