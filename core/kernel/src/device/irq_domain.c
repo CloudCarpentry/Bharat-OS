@@ -19,8 +19,17 @@ typedef struct irq_map_entry {
     bool in_use;
 } irq_map_entry_t;
 
+#ifdef BHARAT_CONFIG_IRQ_MAX_DOMAINS
+#define IRQ_DOMAIN_MAX_DOMAINS ((uint32_t)BHARAT_CONFIG_IRQ_MAX_DOMAINS)
+#else
 #define IRQ_DOMAIN_MAX_DOMAINS 32U
+#endif
+
+#ifdef BHARAT_CONFIG_IRQ_MAX_MAPPINGS
+#define IRQ_DOMAIN_MAX_MAPPINGS ((uint32_t)BHARAT_CONFIG_IRQ_MAX_MAPPINGS)
+#else
 #define IRQ_DOMAIN_MAX_MAPPINGS 512U
+#endif
 
 static irq_domain_t g_domains[IRQ_DOMAIN_MAX_DOMAINS];
 static irq_map_entry_t g_maps[IRQ_DOMAIN_MAX_MAPPINGS];
@@ -33,7 +42,7 @@ static bool irq_domain_virq_in_range(const irq_domain_t* domain, uint32_t virq) 
     if (virq < domain->irq_base) {
         return false;
     }
-    return virq < (domain->irq_base + domain->irq_count);
+    return (uint32_t)(virq - domain->irq_base) < domain->irq_count;
 }
 
 irq_domain_t* irq_domain_create(const char* name, uint32_t irq_base, uint32_t irq_count, void* host_data) {
@@ -81,7 +90,14 @@ int irq_domain_map(irq_domain_t* domain, uint32_t virq, uint32_t hwirq) {
     g_maps[free_slot].in_use = true;
 
     if (domain->map) {
-        return domain->map(domain, virq, hwirq);
+        int rc = domain->map(domain, virq, hwirq);
+        if (rc < 0) {
+            g_maps[free_slot].in_use = false;
+            g_maps[free_slot].domain = NULL;
+            g_maps[free_slot].virq = 0U;
+            g_maps[free_slot].hwirq = 0U;
+            return rc;
+        }
     }
 
     return 0;

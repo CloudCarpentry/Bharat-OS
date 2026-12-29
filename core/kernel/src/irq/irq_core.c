@@ -5,7 +5,11 @@
 #include "time/ktime.h"
 #include "device/irq_domain.h"
 
+#ifdef BHARAT_CONFIG_IRQ_MAX_DESCRIPTORS
+#define BH_IRQ_MAX_DESCRIPTORS ((uint32_t)BHARAT_CONFIG_IRQ_MAX_DESCRIPTORS)
+#else
 #define BH_IRQ_MAX_DESCRIPTORS 256U
+#endif
 #define BH_IRQ_HANDLER_LIMIT_NS (1ULL * BH_KTIME_NS_PER_SEC)
 
 // --- GCC Atomics Helpers ---
