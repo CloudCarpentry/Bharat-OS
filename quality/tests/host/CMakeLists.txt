@@ -1079,6 +1079,82 @@ target_compile_options(test_can_service_runtime PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_can_service_runtime COMMAND test_can_service_runtime)
 set_tests_properties(host_test_can_service_runtime PROPERTIES LABELS "can;vehicle;runtime")
 
+add_subdirectory(${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu
+                 ${CMAKE_CURRENT_BINARY_DIR}/automotive_multi_ecu)
+
+add_executable(test_can_client_sdk
+    test_can_client_sdk.c
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/src/can_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/src/can_client_native_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/candiag/diag_service.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/class/can/can_controller_core.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/devices/virt_can/virt_can.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+)
+target_include_directories(test_can_client_sdk PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/include
+    ${CMAKE_SOURCE_DIR}/core/services/can
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/services/common/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_can_client_sdk PRIVATE BHARAT_CAN_NO_MAIN=1 BHARAT_CAN_TEST_RUNTIME=1)
+target_compile_options(test_can_client_sdk PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_can_client_sdk COMMAND test_can_client_sdk)
+set_tests_properties(host_test_can_client_sdk PROPERTIES LABELS "can;vehicle;sdk")
+
+add_executable(test_multi_ecu_sim
+    test_multi_ecu_sim.c
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/src/ecu_battery.c
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/src/ecu_motor.c
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/src/ecu_thermal.c
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/src/ecu_diag.c
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/src/central_monitor.c
+    ${CMAKE_CURRENT_BINARY_DIR}/automotive_multi_ecu/generated/vehicle_signal_catalogue.c
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/src/can_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/src/can_client_native_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/isotp/isotp.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/uds/uds.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/signals/bh_vehicle_signals.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/candiag/diag_service.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/class/can/can_controller_core.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/devices/virt_can/virt_can.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+)
+add_dependencies(test_multi_ecu_sim bharat_automotive_multi_ecu_demo)
+target_include_directories(test_multi_ecu_sim PRIVATE
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/include
+    ${CMAKE_CURRENT_BINARY_DIR}/automotive_multi_ecu/generated
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/include
+    ${CMAKE_SOURCE_DIR}/core/services/can
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/services/common/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_multi_ecu_sim PRIVATE BHARAT_CAN_NO_MAIN=1 BHARAT_CAN_TEST_RUNTIME=1)
+target_compile_options(test_multi_ecu_sim PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_multi_ecu_sim COMMAND test_multi_ecu_sim)
+set_tests_properties(host_test_multi_ecu_sim PROPERTIES LABELS "can;vehicle;automotive;demo")
+
 add_executable(test_can_busoff_recovery
     services/test_can_busoff_recovery.c
     ${CMAKE_SOURCE_DIR}/core/drivers/class/can/can_controller_core.c
