@@ -61,7 +61,19 @@ def check_skill_frontmatter() -> List[str]:
 
         frontmatter_text = parts[1]
         try:
-            data = yaml.safe_load(frontmatter_text) if yaml else {}
+            if yaml:
+                data = yaml.safe_load(frontmatter_text)
+            else:
+                # Skill metadata uses simple top-level string scalars. Keep this
+                # check useful in minimal environments without PyYAML.
+                data = {}
+                for line in frontmatter_text.splitlines():
+                    match = re.match(r"^(name|description):\s*(.*?)\s*$", line)
+                    if match:
+                        value = match.group(2)
+                        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                            value = value[1:-1]
+                        data[match.group(1)] = value
         except Exception as e:
             errors.append(f"Failed to parse frontmatter in {skill_path.name}: {e}")
             continue
