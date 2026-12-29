@@ -96,9 +96,10 @@ Use for: scheduler runnable queues, wait queues, timer buckets, object lifecycle
 - `bh_list_push_back`
 - `bh_list_remove`
 
-### 2. Bitmap Allocator (`bh_bitmap.h`)
+### 2. Bitmap Allocator (`bh_bitmap.h`, `bh_id_allocator.h`)
 Use for: small ID allocation, CPU masks, page-frame availability map, capability slot availability.
-- `bh_bitmap_t`
+- `bh_bitmap_t`: native-word (`size_t`) aligned scanning with byte-level prefix/suffix and partial-tail masking, `memset` range operations with boundary masks, overflow-safe range validation, and portable CTZ software fallback (`BHARAT_BITMAP_PORTABLE_FALLBACK`).
+- `bh_id_allocator_t`: circular `next_hint` allocation implemented as two bounded range scans (`[next_hint, capacity)` and `[0, next_hint)`) without per-slot modulo arithmetic. Linear word-level scanning remains $O(N / w)$; hierarchical summary bitmaps are deferred until table sizes exceed 65,536 with sustained high occupancy.
 - `bh_bitmap_find_first_clear`
 - `bh_bitmap_set_range`
 
