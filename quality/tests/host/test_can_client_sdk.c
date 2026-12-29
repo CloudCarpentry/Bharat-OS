@@ -144,6 +144,7 @@ int main(void) {
     assert(g_tx_ctrl != NULL);
     assert(g_tx_ctrl->ops->start(g_tx_ctrl) == 0);
     assert(can_controller_set_state(g_tx_ctrl, CAN_CTRL_ERROR_ACTIVE) == 0);
+    assert(can_controller_set_loopback(g_tx_ctrl, true) == 0);
     can_service_set_tx_handler(test_tx_handler, NULL);
 
     mock_can_bus_ctx_t ctx = {
@@ -165,7 +166,14 @@ int main(void) {
     can_filter_t f = { .id = 0x180U, .mask = 0x7FFU };
     assert(bh_can_client_subscribe(&client, &f) == BH_OK);
 
-    can_frame_t tx = { .controller_id = 0U, .id = 0x180U, .data_len = 4U, .data = {1, 2, 3, 4} };
+    can_frame_t tx = {
+        .controller_id = 0U,
+        .id = 0x180U,
+        .kind = CAN_FRAME_DATA,
+        .dlc = 4U,
+        .data_len = 4U,
+        .data = {1, 2, 3, 4},
+    };
     assert(bh_can_client_send(&client, &tx, BH_CAN_TX_PRIORITY_REALTIME, 25U) == BH_OK);
     assert(g_tx_calls == 1U);
 

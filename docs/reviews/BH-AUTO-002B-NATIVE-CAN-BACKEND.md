@@ -52,9 +52,13 @@ shared runtime and authority blockers recorded in
 2. The production CAN device-capability resolver/policy is unavailable; the
    manager must remain fail-closed rather than synthesizing authority.
 3. No production userland binding connects a device-manager-owned controller
-   to the service backend.
-4. There is no CAN receive IPC endpoint/operation. The receive/release helpers
-   added here are internal service APIs used by the host scenario.
+   to the service backend. The `libcan_client` added by BH-AUTO-002C has a
+   native IPC adapter, but it intentionally returns `BH_ERR_NOT_SUPPORTED`
+   until endpoint capability and approved transport wiring exist.
+4. The CAN request dispatcher has no receive-delivery IPC operation or wire
+   response for queued frames. The receive/release helpers added here are
+   internal service APIs used by the host scenario; the SDK's native adapter
+   does not currently connect them.
 5. Automatic process-exit and capability-revocation notifications do not
    currently drive CAN client cleanup. Explicit owner-checked release and
    service reset are implemented; automatic cleanup remains blocked on shared
@@ -133,7 +137,7 @@ or hard-real-time claim.
 
 | Gate | Command | Status | Evidence / blocker |
 |---|---|---|---|
-| Focused CAN/ISO-TP/UDS/signals host regressions | `cmake --build --preset host-test --target test_can_virtual_pipeline test_can_busoff_recovery test_can_gateway test_can_subscriptions -j2 && ctest --preset host-test -R '^host_test_(can_virtual_pipeline|can_busoff_recovery|can_gateway|can_subscriptions|can_service_runtime|isotp_host|uds_host|vehicle_signals)$' --output-on-failure` | PASS | 8/8 tests passed. |
+| CAN/ISO-TP/UDS/vehicle host regressions | `cmake --build --preset host-test --target test_can_virtual_pipeline test_can_busoff_recovery test_can_gateway test_can_subscriptions test_can_client_sdk test_multi_ecu_sim -j2 && ctest --test-dir build/host-test -R 'can|isotp|uds|vehicle|multi_ecu' --output-on-failure` | PASS | 11/11 tests passed on the rebased tree, including the BH-AUTO-002C SDK and multi-ECU scenarios. |
 | Simulated ECU demonstration | `./build/host-test/bharat_tests/host/test_can_virtual_pipeline` | PASS | Emits `CAN_VIRTUAL_ECU_DEMO: PASS (host simulation; not native IPC or hardware)`; reconstructs the synthetic serial DID response. |
 | Sanitizers | GCC 13 host build of the pipeline target with `-fsanitize=address,undefined`, then run with leak detection and halt-on-error | PASS | The instrumented executable completed without ASan/UBSan diagnostics. The Clang `host-test-asan` preset itself is unavailable because its Clang ASan runtime archives are absent. |
 | DBC generator regression | `python3 -m pytest tools/vehicle/tests/test_dbc_codegen.py -q` | PASS | 24 passed; demo catalogue is generated under `build/`. |
