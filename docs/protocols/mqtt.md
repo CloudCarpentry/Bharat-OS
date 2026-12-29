@@ -1,5 +1,5 @@
 ---
-title: "MQTT 3.1.1 Protocol Stack (`BH-IND-003A`, `BH-IND-003B`)"
+title: "MQTT 3.1.1 Protocol Stack (`BH-IND-003A`, `BH-IND-003B`, `BH-IND-003C`)"
 status: Draft
 owner: Documentation Working Group
 last_updated: 2026-12-29
@@ -13,12 +13,14 @@ see_also:
   - ../../roadmap/industries/industrial.md
 ---
 
-# MQTT 3.1.1 Protocol Stack (`BH-IND-003A`, `BH-IND-003B`)
+# MQTT 3.1.1 Protocol Stack (`BH-IND-003A`, `BH-IND-003B`, `BH-IND-003C`)
 
 Portable, freestanding, memory-bounded MQTT 3.1.1 protocol library for
 Bharat-OS. `BH-IND-003A` provides the codec and byte-stream assembler.
 `BH-IND-003B` adds a bounded, transport-independent client state machine with
-QoS 1 publishing and PUBACK tracking.
+QoS 1 publishing and PUBACK tracking. `BH-IND-003C` adds bounded MQTT 3.1.1
+topic subscriptions, unsubscribe handling and incoming QoS 0/1 message
+dispatch.
 
 This is a standalone protocol library, not a native networking service, MQTT
 client daemon, or MQTT broker. The protocol authority is the OASIS MQTT
@@ -52,7 +54,8 @@ Host qualification and native Bharat-OS support are deliberately separate.
 |---|---|---|
 | Portable codec and bounded stream (C11 freestanding) | Implemented and host-tested | GCC 13.3 host tests, freestanding compile |
 | Client state machine and QoS 1 publishing | Implemented and host-tested | Lifecycle, PUBACK, keepalive, reconnect, partial writes, isolation |
-| Host-only telemetry demonstration | Implemented and host-verified | Loopback fixture receives and acknowledges 3 QoS 1 PUBLISH packets |
+| Subscriptions, wildcard filters and incoming QoS 0/1 dispatch | Implemented and host-tested | SUBSCRIBE/SUBACK, UNSUBSCRIBE/UNSUBACK, callbacks, at-least-once QoS 1, backpressure |
+| Host-only telemetry demonstration | Implemented and host-verified | Loopback fixture receives telemetry, injects simulated QoS 1 config, verifies SUBACK, config PUBACK, UNSUBACK and DISCONNECT |
 | Native Bharat-OS runtime / QEMU | NOT RUN | No native transport, netstack integration or target includes MQTT |
 | Cross-architecture compile (ARM64/ARM32/RISC-V/x86_64) | NOT RUN / BLOCKED | No cross toolchains installed in the host test environment |
 | Public or third-party MQTT broker interoperability | NOT RUN | No broker is installed; only the local loopback host fixture was used |
@@ -69,19 +72,22 @@ Host qualification and native Bharat-OS support are deliberately separate.
 | CONNACK decoding | Server to client | Supported, return codes 0..5 |
 | PUBLISH QoS 0 encoding/decoding | Both | Supported, RETAIN allowed, DUP must be 0 |
 | PUBLISH QoS 1 encoding | Client to server | Supported, non-zero packet ID, DUP and RETAIN flags |
-| PUBACK decoding | Server to client | Supported, exact 4-byte packet, non-zero packet ID |
+| PUBACK decoding and client-side PUBACK encoding | Both | Supported, exact 4-byte packet, non-zero packet ID |
+| SUBSCRIBE encoding and SUBACK decoding | Client to server | Supported for one topic filter per SUBSCRIBE, requested QoS 0/1, return codes 0/1/2/0x80 |
+| UNSUBSCRIBE encoding and UNSUBACK decoding | Client to server | Supported for one topic filter per UNSUBSCRIBE |
+| Incoming QoS 0/1 PUBLISH decoding | Server to client | Supported; DUP and RETAIN flags preserved |
+| Topic-filter validation and wildcards | Client | Supported; `+` single-level and `#` multi-level rules validated separately from PUBLISH topic names |
 | PINGREQ encoding and PINGRESP decoding | Both | Supported |
 | DISCONNECT encoding | Client to server | Supported |
 | Transport-independent byte-stream assembly | Incoming bytes | Supported, server and client modes |
 | Client lifecycle, keepalive, bounded reconnect | Client | Supported |
 | Bounded pending QoS 1 tracking and delivery outcomes | Client | Supported |
-| QoS 2 PUBLISH and QoS 1/2 handshake beyond PUBACK | Both | Not implemented; rejected |
-| PUBREC, PUBREL, PUBCOMP, SUBSCRIBE, SUBACK, UNSUBSCRIBE, UNSUBACK | Both | Rejected with `BH_MQTT_ERR_UNSUPPORTED_PACKET` |
-| Incoming PUBLISH on the client (subscriptions) | Server to client | Rejected with `BH_MQTT_ERR_UNSUPPORTED_QOS` or `BH_MQTT_ERR_UNSUPPORTED_PACKET` |
-| Persistent sessions (`clean_session = false`) | Client | Rejected with `BH_MQTT_ERR_UNSUPPORTED_FEATURE` |
+| Bounded subscription registry and incoming message dispatch | Client | Supported; max 4 entries per client, max 64-byte stored filter |
+| QoS 2 PUBLISH and QoS 1/2 handshake beyond PUBACK | Both | Not implemented; rejected explicitly with `BH_MQTT_ERR_UNSUPPORTED_QOS` |
+| PUBREC, PUBREL, PUBCOMP | Both | Rejected with `BH_MQTT_ERR_UNSUPPORTED_PACKET` |
+| Persistent sessions (`clean_session = false`) | Client | Rejected with `BH_MQTT_ERR_UNSUPPORTED_FEATURE`; clean-session subscriptions are invalidated on connection end |
 | Will, username, password, TLS, authentication, MQTT 5 | Both | Not implemented; rejected or not accepted |
 | CONNECT decoding / server-side codec | - | Not implemented |
-| Wildcard topic filters and subscriptions | - | Not implemented; PUBLISH topic names reject `+` and `#` |
 
 ### Protocol Limits and Validation
 
@@ -94,18 +100,35 @@ Host qualification and native Bharat-OS support are deliberately separate.
   the wire format.
 - Client identifiers must be 1..23 ASCII bytes from `[0-9A-Za-z]`. This is the
   mandatory server-acceptance set from MQTT 3.1.1 section 3.1.3.1.
-- Topic names must be non-empty UTF-8 without U+0000, malformed/overlong
-  encodings, surrogate code points, or `+`/`#` wildcards. Payload bytes are
-  arbitrary and may contain `0x00`.
+- Topic names (PUBLISH) must be non-empty UTF-8 without U+0000, malformed/
+  overlong encodings, surrogate code points, or `+`/`#` wildcards. Payload
+  bytes are arbitrary and may contain `0x00`.
+- Topic filters (SUBSCRIBE/UNSUBSCRIBE) must be non-empty valid UTF-8. `+` must
+  occupy a complete level (`+`, `a/+/b`, `+/+`) and `#` must be the last level
+  on its own (`#`, `a/#`). Filters such as `a+`, `a/+b`, `a/#/b`, `a#` and
+  `#/a` are rejected with `BH_MQTT_ERR_INVALID_TOPIC`; malformed UTF-8 returns
+  `BH_MQTT_ERR_BAD_UTF8`. Topic-name validation and topic-filter validation
+  are separate functions.
 - Packet identifiers are 1..65535. The client allocator skips `0`, wraps from
-  `65535` to `1`, and skips identifiers held by live pending slots.
+  `65535` to `1`, and skips identifiers held by live pending QoS 1 slots and
+  pending SUBSCRIBE/UNSUBSCRIBE transactions. Server-originated incoming
+  PUBLISH packet identifiers are echoed in PUBACK without using the
+  client-originated identifier space.
 - CONNECT requests a clean session (`clean session = 1`). CONNACK with
   `session_present = 1` is rejected as malformed for this clean-session client.
 - Reserved fixed-header flags, reserved CONNACK acknowledge bits, return codes
   above 5, `session_present = 1` with a non-accepted CONNACK return code, zero
-  PUBACK packet identifiers and trailing bytes are rejected as malformed.
-- The client accepts only CONNACK, PUBACK and PINGRESP from the server stream.
-  Any other server packet or protocol sequence error faults the client.
+  PUBACK/SUBACK/UNSUBACK packet identifiers, invalid SUBACK return codes,
+  zero QoS 1 PUBLISH packet identifiers and trailing bytes are rejected as
+  malformed.
+- SUBSCRIBE and UNSUBSCRIBE fixed-header flags must be `0x02`; SUBACK and
+  UNSUBACK flags must be `0x00`. The client sends one topic filter per
+  SUBSCRIBE, so a SUBACK must contain exactly one return code; extra return
+  codes are treated as `BH_MQTT_ERR_UNEXPECTED_SUBACK`.
+- The client accepts only CONNACK, PUBACK, SUBACK, UNSUBACK, PINGRESP and
+  incoming QoS 0/1 PUBLISH from the server stream. Incoming QoS 2 PUBLISH is
+  rejected with `BH_MQTT_ERR_UNSUPPORTED_QOS`; other server packets or protocol
+  sequence errors fault the client.
 
 ## Error Behavior
 
@@ -122,7 +145,7 @@ All error codes are negative and explicit:
 | `BH_MQTT_ERR_PACKET_TOO_LARGE` | Packet total exceeds configured `max_packet_size` |
 | `BH_MQTT_ERR_TRUNCATED` | Complete-buffer decoder received less than the declared packet |
 | `BH_MQTT_ERR_BAD_UTF8` | Ill-formed UTF-8, U+0000 in a string, overlong or surrogate encoding |
-| `BH_MQTT_ERR_INVALID_TOPIC` | Empty, oversized, or wildcard topic name |
+| `BH_MQTT_ERR_INVALID_TOPIC` | Empty, oversized, invalid wildcard placement or wildcard topic name where a topic name is required |
 | `BH_MQTT_ERR_INVALID_CLIENT_ID` | Client ID not 1..23 ASCII alphanumeric bytes |
 | `BH_MQTT_ERR_UNSUPPORTED_PACKET` | Valid MQTT packet type outside this subset |
 | `BH_MQTT_ERR_UNSUPPORTED_QOS` | PUBLISH with an unsupported QoS |
@@ -136,7 +159,9 @@ All error codes are negative and explicit:
 | `BH_MQTT_ERR_TRANSPORT` | Transport closed or failed |
 | `BH_MQTT_ERR_INVALID_STATE` | Operation not allowed in the current client state |
 | `BH_MQTT_ERR_UNEXPECTED_PACKET` | Packet not expected in the current client state |
-| `BH_MQTT_ERR_NOT_FOUND` | Packet identifier is not tracked |
+| `BH_MQTT_ERR_NOT_FOUND` | Packet identifier or subscription filter is not tracked |
+| `BH_MQTT_ERR_UNEXPECTED_SUBACK` | Duplicate, unknown, stray or multi-code SUBACK for a single-filter SUBSCRIBE |
+| `BH_MQTT_ERR_UNEXPECTED_UNSUBACK` | Duplicate, unknown or stray UNSUBACK |
 
 ## Public C API
 
@@ -171,6 +196,28 @@ bh_mqtt_status_t bh_mqtt_encode_publish_qos1(const bh_mqtt_publish_t *publish,
                                               size_t *out_len);
 bh_mqtt_status_t bh_mqtt_decode_puback(const uint8_t *packet, size_t len,
                                         uint16_t *out_packet_id);
+bh_mqtt_status_t bh_mqtt_encode_puback(uint16_t packet_id,
+                                        uint8_t *out, size_t out_cap,
+                                        size_t *out_len);
+bh_mqtt_status_t bh_mqtt_decode_publish(const uint8_t *packet, size_t len,
+                                         bh_mqtt_incoming_publish_t *out);
+bh_mqtt_status_t bh_mqtt_validate_topic_filter(const char *filter, size_t len);
+bh_mqtt_status_t bh_mqtt_encode_subscribe(const char *filter, size_t filter_len,
+                                           uint8_t requested_qos,
+                                           uint16_t packet_id,
+                                           uint8_t *out, size_t out_cap,
+                                           size_t *out_len);
+bh_mqtt_status_t bh_mqtt_decode_suback(const uint8_t *packet, size_t len,
+                                        uint16_t *out_packet_id,
+                                        uint8_t *out_codes, size_t codes_cap,
+                                        size_t *out_code_count);
+bh_mqtt_status_t bh_mqtt_encode_unsubscribe(const char *filter,
+                                             size_t filter_len,
+                                             uint16_t packet_id,
+                                             uint8_t *out, size_t out_cap,
+                                             size_t *out_len);
+bh_mqtt_status_t bh_mqtt_decode_unsuback(const uint8_t *packet, size_t len,
+                                          uint16_t *out_packet_id);
 bh_mqtt_status_t bh_mqtt_encode_pingreq(uint8_t *out, size_t out_cap,
                                          size_t *out_len);
 bh_mqtt_status_t bh_mqtt_decode_pingresp(const uint8_t *packet, size_t len);
@@ -190,6 +237,10 @@ bh_mqtt_status_t bh_mqtt_stream_feed(bh_mqtt_stream_t *stream,
                                       size_t *consumed);
 bh_mqtt_status_t bh_mqtt_stream_next(bh_mqtt_stream_t *stream,
                                       bh_mqtt_stream_packet_t *out_packet);
+bh_mqtt_status_t bh_mqtt_stream_peek(bh_mqtt_stream_t *stream,
+                                      bh_mqtt_stream_packet_t *out_packet);
+bh_mqtt_status_t bh_mqtt_stream_consume(bh_mqtt_stream_t *stream,
+                                         const bh_mqtt_stream_packet_t *packet);
 ```
 
 `bh_mqtt_fixed_header_decode()` validates packet type, fixed flags, Remaining
@@ -198,8 +249,18 @@ until the Remaining Length field is complete.
 
 `bh_mqtt_encode_publish_qos1()` writes a complete QoS 1 PUBLISH with a non-zero
 packet identifier. `bh_mqtt_decode_puback()` requires one exact 4-byte PUBACK
-with a non-zero packet identifier. Decoders return views into the caller's
-input buffer and never allocate.
+with a non-zero packet identifier. `bh_mqtt_encode_puback()` writes the
+client-side acknowledgment for an accepted incoming QoS 1 message.
+`bh_mqtt_decode_publish()` decodes an incoming QoS 0 or QoS 1 PUBLISH into
+`bh_mqtt_incoming_publish_t` and rejects QoS 2 explicitly. Decoders return
+views into the caller's input buffer and never allocate.
+
+`bh_mqtt_validate_topic_filter()` implements MQTT 3.1.1 topic-filter rules,
+including `+` and `#` wildcard placement. `bh_mqtt_encode_subscribe()` writes
+one QoS 0/1 subscription with a non-zero packet identifier;
+`bh_mqtt_decode_suback()` validates return codes (`0x00`, `0x01`, `0x02`,
+`0x80`) and reports the packet identifier plus code list. `bh_mqtt_encode_unsubscribe()`
+and `bh_mqtt_decode_unsuback()` cover one filter per UNSUBSCRIBE.
 
 Stream behavior:
 
@@ -215,9 +276,17 @@ Stream behavior:
   `BH_MQTT_ERR_STREAM_FAULT` until `reset()`.
 - `bh_mqtt_stream_init()` selects `BH_MQTT_STREAM_MODE_SERVER` (the original
   BH-IND-003A subset). `bh_mqtt_stream_init_mode(..., BH_MQTT_STREAM_MODE_CLIENT)`
-  accepts only CONNACK, PUBACK and PINGRESP for the client state machine.
-- The packet view returned by `next()` points into the stream buffer and stays
-  valid until the next `feed()`, `next()` or `reset()` call.
+  accepts CONNACK, PUBACK, SUBACK, UNSUBACK, PINGRESP and incoming QoS 0/1
+  PUBLISH for the client state machine; QoS 2 PUBLISH is rejected with
+  `BH_MQTT_ERR_UNSUPPORTED_QOS`.
+- `peek()` returns a packet without consuming it and `consume()` advances the
+  stream past the most recently peeked packet; `next()` is equivalent to
+  `peek()` followed by `consume()`. The client uses this to hold one unconsumed
+  incoming message in the bounded stream buffer when application receive
+  capacity is temporarily unavailable.
+- The packet view returned by `next()`/`peek()` points into the stream buffer
+  and stays valid until the next `feed()`, `next()`, `consume()` or `reset()`
+  call.
 - The parser never trusts a remote length for allocation: the only storage is
   the caller-provided buffer, and the configured maximum is checked at the
   fixed header.
@@ -240,6 +309,24 @@ typedef enum {
     BH_MQTT_DELIVERY_UNCERTAIN = 3
 } bh_mqtt_delivery_state_t;
 
+typedef enum {
+    BH_MQTT_SUBSCRIPTION_PENDING = 0,
+    BH_MQTT_SUBSCRIPTION_ACTIVE = 1,
+    BH_MQTT_SUBSCRIPTION_REJECTED = 2,
+    BH_MQTT_SUBSCRIPTION_UNSUBSCRIBING = 3,
+    BH_MQTT_SUBSCRIPTION_INTERRUPTED = 4,
+    BH_MQTT_SUBSCRIPTION_STALE = 5
+} bh_mqtt_subscription_state_t;
+
+typedef enum {
+    BH_MQTT_RX_ACCEPTED = 0,
+    BH_MQTT_RX_NO_CAPACITY = 1,
+    BH_MQTT_RX_REJECTED = 2
+} bh_mqtt_rx_result_t;
+
+typedef bh_mqtt_rx_result_t (*bh_mqtt_message_cb_t)(void *ctx,
+                                                    const bh_mqtt_rx_message_t *msg);
+
 bh_mqtt_status_t bh_mqtt_client_init(bh_mqtt_client_t *client,
                                       const bh_mqtt_client_config_t *config);
 bh_mqtt_status_t bh_mqtt_client_reset(bh_mqtt_client_t *client);
@@ -251,6 +338,28 @@ bh_mqtt_status_t bh_mqtt_client_publish_qos0(bh_mqtt_client_t *client,
 bh_mqtt_status_t bh_mqtt_client_publish_qos1(bh_mqtt_client_t *client,
                                               const bh_mqtt_publish_t *publish,
                                               uint16_t *out_packet_id);
+
+bh_mqtt_status_t bh_mqtt_client_subscribe(bh_mqtt_client_t *client,
+                                           const char *filter, size_t filter_len,
+                                           uint8_t requested_qos,
+                                           uint16_t *out_packet_id);
+bh_mqtt_status_t bh_mqtt_client_unsubscribe(bh_mqtt_client_t *client,
+                                             const char *filter, size_t filter_len,
+                                             uint16_t *out_packet_id);
+bh_mqtt_status_t bh_mqtt_client_subscription_state(const bh_mqtt_client_t *client,
+                                                    const char *filter,
+                                                    size_t filter_len,
+                                                    bh_mqtt_subscription_state_t *out_state,
+                                                    uint8_t *out_granted_qos);
+bh_mqtt_status_t bh_mqtt_client_subscription_clear(bh_mqtt_client_t *client,
+                                                    const char *filter,
+                                                    size_t filter_len);
+bh_mqtt_status_t bh_mqtt_client_subscription_counts(const bh_mqtt_client_t *client,
+                                                     uint16_t *out_active,
+                                                     uint16_t *out_pending,
+                                                     uint16_t *out_rejected,
+                                                     uint16_t *out_interrupted,
+                                                     uint16_t *out_stale);
 
 bh_mqtt_status_t bh_mqtt_client_delivery_state(const bh_mqtt_client_t *client,
                                                 uint16_t packet_id,
@@ -267,10 +376,13 @@ bh_mqtt_status_t bh_mqtt_client_get_last_error(const bh_mqtt_client_t *client);
 ```
 
 `bh_mqtt_client_config_t` holds the transport callbacks, client identifier,
-keepalive and timeout values, reconnect policy, pending capacity, packet limit
-and caller-owned RX/TX buffers. `bh_mqtt_client_init()` copies the callbacks,
-client ID and limits; the RX/TX buffers remain caller-owned and are borrowed
-until reset/re-init.
+keepalive and timeout values, reconnect policy, pending capacity, subscription
+capacity, application message callback/context, packet limit and caller-owned
+RX/TX buffers. `bh_mqtt_client_init()` copies the callbacks, client ID and
+limits; the RX/TX buffers remain caller-owned and are borrowed until
+reset/re-init. `max_subscriptions` is 0 (disabled) to
+`BH_MQTT_CLIENT_MAX_SUBSCRIPTIONS` (4); stored filters are copied into a fixed
+64-byte buffer per entry (`BH_MQTT_SUBSCRIPTION_FILTER_MAX`).
 
 #### Transport Callbacks
 
@@ -339,6 +451,66 @@ application decides whether to retry. Terminal entries stay in their slots until
 `bh_mqtt_client_delivery_release()` is called, so packet identifiers are not
 reused while an outcome is unreleased.
 
+Subscriptions and resubscription:
+
+- `subscribe()` validates the topic filter, requires `CONNECTED`, copies the
+  filter into the bounded registry and queues one SUBSCRIBE with a shared
+  client-originated packet identifier. The entry starts as
+  `BH_MQTT_SUBSCRIPTION_PENDING` and becomes `ACTIVE` only after a SUBACK grants
+  QoS 0/1 no higher than requested.
+- A SUBACK return code `0x80` marks the entry `REJECTED`. A return code higher
+  than requested (including `0x02` for this QoS 0/1 client) is a protocol
+  violation and faults the client. Duplicate/stray SUBACKs fault with
+  `BH_MQTT_ERR_UNEXPECTED_SUBACK`.
+- `unsubscribe()` requires an `ACTIVE` entry, queues UNSUBSCRIBE and marks the
+  entry `UNSUBSCRIBING`. A matching UNSUBACK frees the slot. Stray or duplicate
+  UNSUBACKs fault with `BH_MQTT_ERR_UNEXPECTED_UNSUBACK`.
+- Registry capacity is explicit: `subscribe()` returns
+  `BH_MQTT_ERR_EXHAUSTED` when no slot is available and
+  `BH_MQTT_ERR_BUFFER_TOO_SMALL` when the filter exceeds 64 bytes. Terminal
+  entries (`REJECTED`, `INTERRUPTED`, `STALE`) can be cleared with
+  `subscription_clear()` or reused by subscribing the same filter again.
+- When a connection ends (transport loss, timeout, fault, failed CONNACK or
+  graceful DISCONNECT), all broker subscription state is invalidated: active
+  entries become `STALE` and in-flight SUBSCRIBE/UNSUBSCRIBE transactions become
+  `INTERRUPTED`. Packet identifiers for interrupted transactions are released.
+- Reconnect uses the existing bounded backoff. This client requests clean
+  sessions only, so it does not claim persistent sessions and does not claim
+  old subscriptions survived. Resubscription is explicit: the application
+  inspects states/counts after reconnect and calls `subscribe()` again. No
+  subscription is reported active before a new successful SUBACK.
+
+Incoming message dispatch:
+
+- Incoming QoS 0 and QoS 1 PUBLISH packets are decoded and passed to the
+  optional `on_message(app_ctx, &msg)` callback. Fragmented packets and
+  multiple packets in one transport read are supported by the stream layer.
+- Application acceptance is a handoff decision, distinct from durable storage
+  or successful physical action. The callback receives topic/payload views
+  into the client RX buffer, valid only during the callback; it must copy data
+  it needs to keep.
+- `BH_MQTT_RX_ACCEPTED`: the application owns the message. For QoS 1, the
+  client queues a PUBACK (echoing the server-originated packet identifier)
+  before consuming the packet and flushes it on this or a later step.
+- `BH_MQTT_RX_NO_CAPACITY`: temporary receive backpressure. The client leaves
+  the packet unconsumed in the bounded stream buffer, does not PUBACK it, stops
+  reading more RX data and retries the callback on later steps. No acknowledged
+  message is silently discarded; if capacity never frees, RX stays bounded
+  and backpressured.
+- `BH_MQTT_RX_REJECTED`: the packet is consumed without PUBACK, so a broker
+  may redeliver a QoS 1 message later. With no callback configured, QoS 0 is
+  dropped and QoS 1 is not acknowledged.
+- If the TX buffer cannot hold a 4-byte PUBACK (transport backpressure), the
+  client holds the unconsumed QoS 1 packet and retries after TX drains.
+- QoS 1 is at-least-once for the application. Duplicate/DUP messages can invoke
+  the callback more than once and are acknowledged again; the library does not
+  claim exactly-once application execution. Applications that need idempotence
+  must key on message content or use their own deduplication.
+- Callbacks are invoked one packet at a time with no recursion. Mutating client
+  calls (step, publish, subscribe, unsubscribe, disconnect, reset, delivery
+  release, subscription clear) return `BH_MQTT_ERR_INVALID_STATE` while a
+  callback is running. Query calls are allowed. The client is not reentrant.
+
 Partial writes and backpressure:
 
 - Outgoing packets are copied into the caller-owned TX buffer when queued. The
@@ -366,7 +538,11 @@ Partial writes and backpressure:
   bytes. The TX buffer must hold `max_packet_size` and the CONNECT packet (at
   most 37 bytes for a 23-byte client ID).
 - Pending QoS 1 capacity is configurable from 1 to `BH_MQTT_CLIENT_MAX_PENDING`
-  (8) slots per client.
+  (8) slots per client. Subscription capacity is configurable from 0 to
+  `BH_MQTT_CLIENT_MAX_SUBSCRIPTIONS` (4) entries per client; each entry embeds
+  a 64-byte filter buffer (`BH_MQTT_SUBSCRIPTION_FILTER_MAX`). No extra heap or
+  payload queue is allocated: when application capacity is unavailable, the
+  client keeps one unconsumed packet in the caller-owned stream buffer.
 
 Measured object sizes on the x86_64 host with GCC 13.3.0:
 
@@ -376,19 +552,27 @@ Measured object sizes on the x86_64 host with GCC 13.3.0:
 | `bh_mqtt_connect_t` | 24 |
 | `bh_mqtt_connack_t` | 2 |
 | `bh_mqtt_publish_t` | 40 |
+| `bh_mqtt_incoming_publish_t` | 40 |
+| `bh_mqtt_rx_message_t` | 40 |
 | `bh_mqtt_stream_packet_t` | 40 |
 | `bh_mqtt_stream_t` (excluding caller buffer) | 72 |
 | `bh_mqtt_pending_entry_t` | 6 |
-| `bh_mqtt_client_t` (includes stream state and 8 pending slots) | 480 |
+| `bh_mqtt_subscription_entry_t` (64-byte filter buffer) | 72 |
+| `bh_mqtt_client_t` (stream state, 8 pending slots, 4 subscription entries) | 784 |
 
 Session storage for a client with 512-byte RX and TX buffers:
 
 | Item | Bytes |
 |---|---|
-| `bh_mqtt_client_t` (state, stream state, pending table, TX markers) | 480 |
+| `bh_mqtt_client_t` (state, stream state, pending table, TX markers, 4 subscription entries) | 784 |
 | RX byte buffer | 512 |
 | TX byte buffer | 512 |
-| **Total caller-owned storage** | **1504** |
+| **Total caller-owned storage** | **1808** |
+
+Subscriptions increased the client object from 480 bytes (BH-IND-003B) to 784
+bytes (+304 bytes): four 72-byte registry entries plus callback/context and
+flags. No other caller storage is required for subscriptions or incoming
+dispatch.
 
 No heap is used. Stack use is bounded by fixed local objects: one fixed-header
 struct, one 64-byte read chunk in the client step, and small Remaining
@@ -437,12 +621,12 @@ Environment: Linux x86_64, GCC 13.3.0, Python 3.12.3.
 |---|---|---|
 | Codec + stream + client host tests | `CC=gcc bash quality/tests/host/protocols/mqtt/run_host_tests.sh` | PASS (3/3 binaries) |
 | Same with ASan + UBSan | `CC=gcc bash quality/tests/host/protocols/mqtt/run_host_tests.sh --sanitize` | PASS (3/3 binaries) |
-| Host telemetry fixture | `CC=gcc python3 core/stacks/mqtt/examples/telemetry_demo/run_telemetry_demo.py 3` | PASS (3 QoS 1 PUBLISH packets received and acknowledged) |
+| Bidirectional host telemetry fixture | `CC=gcc python3 core/stacks/mqtt/examples/telemetry_demo/run_telemetry_demo.py 3` | PASS (3 QoS 1 telemetry packets acknowledged, config SUBSCRIBE/SUBACK, incoming QoS 1 config PUBLISH/PUBACK, UNSUBSCRIBE/UNSUBACK, DISCONNECT) |
 | Freestanding compile host GCC | `gcc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -Icore/stacks/include -c ...` | PASS (all 3 modules, data/BSS 0) |
-| Cross-compile ARM64/ARM32/RISC-V/x86_64 non-host | - | NOT RUN / BLOCKED (no cross toolchains installed) |
+| Cross-compile ARM64/ARM32/RISC-V 64/RISC-V 32 | Attempted toolchain lookup (`aarch64-*`, `arm-*`, `riscv*-*`, `clang`) | NOT RUN / BLOCKED (no cross toolchains installed; only host GCC 13.3) |
 | Native Bharat-OS runtime / QEMU boot | - | NOT RUN (no native transport or target includes MQTT) |
 | Full repository five-target QEMU matrix | - | NOT RUN for this host-only protocol library |
-| Public broker interoperability | - | NOT RUN (no broker installed; local loopback fixture only) |
+| Public or independent broker interoperability | - | NOT RUN (no Mosquitto or other broker installed; local loopback fixture only) |
 
 Covered test cases:
 
@@ -459,7 +643,30 @@ Covered test cases:
 - Stream fragmentation at every byte boundary, fragmented Remaining Length,
   combined packets, arbitrary chunks, capacity exhaustion, guard bytes,
   malformed framing, oversized declared lengths, unsupported types/QoS,
-  latched faults, reset/recovery, client-mode stream acceptance and rejection.
+  latched faults, reset/recovery, client-mode stream acceptance and rejection,
+  peek/consume lifetime and SUBACK/UNSUBACK/PUBLISH client-mode packets.
+- Codec vectors for SUBSCRIBE/SUBACK and UNSUBSCRIBE/UNSUBACK, PUBACK encoding
+  and incoming QoS 0/1 PUBLISH decoding; topic-filter wildcard rules (`+`,
+  `#`, valid and invalid placements), malformed UTF-8, non-zero packet IDs,
+  invalid SUBACK return codes, truncation and trailing bytes.
+- Subscriptions: successful SUBSCRIBE/SUBACK, rejected subscription `0x80`,
+  valid single/multi-level wildcard filters, invalid filters, capacity
+  exhaustion and slot reuse, successful UNSUBSCRIBE/UNSUBACK, duplicate/stray
+  SUBACK and UNSUBACK, invalid return codes, over-granted QoS, multi-code
+  SUBACK and bad fixed-header flags.
+- Incoming messages: QoS 0 dispatch, QoS 1 dispatch and PUBACK, byte-by-byte
+  fragmentation, multiple packets in one read, duplicate/DUP QoS 1 delivery
+  (at-least-once), application receive backpressure (`NO_CAPACITY`) without
+  PUBACK or silent loss, explicit rejection without PUBACK, callback reentrancy
+  refusal, and pending PUBACK flush after transport backpressure.
+- Identifier coordination and namespaces: shared client-originated IDs across
+  QoS 1 PUBLISH, SUBSCRIBE and UNSUBSCRIBE with live-ID collision skipping;
+  server-originated incoming PUBLISH IDs independent from client transaction
+  IDs.
+- Connection loss while SUBSCRIBE/UNSUBSCRIBE are pending (`INTERRUPTED`),
+  active subscription invalidation (`STALE`), bounded reconnect, explicit
+  resubscription with no automatic replay, and graceful-disconnect
+  invalidation.
 - Client lifecycle: successful connection, rejected CONNACK, clean-session
   `session_present` rejection, connect timeout, CONNACK timeout, graceful
   DISCONNECT, FAULTED and reset recovery.
@@ -479,15 +686,22 @@ Covered test cases:
   random chunking and guard bytes) plus 500 randomized valid PUBLISH round-trips.
 - ASan and UBSan runs of all three test binaries.
 
-### Host Telemetry Demonstration
+### Host Bidirectional Telemetry Demonstration
 
 `mqtt_energy_telemetry_demo` uses the client state machine over a loopback-only
 fixture with client ID `bhmeterm01`. It sends a clean-session CONNECT, receives
-CONNACK, publishes synthetic energy-meter samples at QoS 1 on topic
-`bharat/energy/meter01/telemetry`, waits for each PUBACK, reports
-`DEMO: ACKNOWLEDGED`, then sends DISCONNECT. The fixture uses its own
-independent Python MQTT parser and checks the topic, QoS 1 flag, non-zero
-unique packet identifiers, simulated marker and telemetry fields.
+CONNACK, subscribes to `bharat/energy/meter01/config` at QoS 1 and waits for
+SUBACK, then publishes synthetic energy-meter samples at QoS 1 on topic
+`bharat/energy/meter01/telemetry`, waiting for each PUBACK and reporting
+`DEMO: ACKNOWLEDGED`. The fixture injects one synthetic QoS 1 configuration
+message on the subscribed topic; the client validates that it is simulated and
+carries a reporting interval of 1..60 seconds, acknowledges it with PUBACK,
+reports `DEMO: CONFIG_UPDATED`, then unsubscribes (waiting for UNSUBACK) and
+sends DISCONNECT. The fixture uses its own independent Python MQTT parser and
+checks SUBSCRIBE/UNSUBSCRIBE packets, QoS 1 flags, non-zero unique packet
+identifiers, the config PUBACK, simulated markers and telemetry fields. The
+configuration only updates a simulated reporting interval in the demo; it is
+never connected to hardware control, actuators or privileged operations.
 
 The payload is clearly labelled as simulated and includes source, sample index,
 voltage, current, active/apparent power, power factor, frequency, and
@@ -501,20 +715,23 @@ Observed lines from the passing run (`--count 3`):
 
 ```text
 DEMO: CONNECTED (simulated telemetry, host fixture, QoS 1)
-DEMO: QUEUED sample=1 packet_id=1 bytes=201
-DEMO: ACKNOWLEDGED sample=1 packet_id=1 bytes=201
-DEMO: QUEUED sample=2 packet_id=2 bytes=201
-DEMO: ACKNOWLEDGED sample=2 packet_id=2 bytes=201
-DEMO: QUEUED sample=3 packet_id=3 bytes=201
-DEMO: ACKNOWLEDGED sample=3 packet_id=3 bytes=201
+DEMO: SUBSCRIBED filter=bharat/energy/meter01/config packet_id=1 granted_qos=1
+DEMO: QUEUED sample=1 packet_id=2 bytes=201
+DEMO: ACKNOWLEDGED sample=1 packet_id=2 bytes=201
+DEMO: CONFIG_UPDATED reporting_interval_s=5 source=synthetic_broker
+DEMO: QUEUED sample=2 packet_id=3 bytes=201
+DEMO: ACKNOWLEDGED sample=2 packet_id=3 bytes=201
+DEMO: QUEUED sample=3 packet_id=4 bytes=201
+DEMO: ACKNOWLEDGED sample=3 packet_id=4 bytes=201
+DEMO: UNSUBSCRIBED filter=bharat/energy/meter01/config packet_id=5
 DEMO: DISCONNECT
-PASS: host MQTT fixture received and acknowledged 3 QoS 1 PUBLISH packets on bharat/energy/meter01/telemetry from client bhmeterm01 (synthetic telemetry, packet ids [1, 2, 3])
+PASS: host MQTT fixture received and acknowledged 3 QoS 1 PUBLISH packets on bharat/energy/meter01/telemetry from client bhmeterm01 (synthetic telemetry, packet ids [2, 3, 4]); config subscribed (SUBSCRIBE id 1), config PUBLISH qos1 id 16385 acknowledged and unsubscribed (UNSUBSCRIBE id 5)
 ```
 
-This is simulated host telemetry, not a measurement from physical hardware and
-not a native Bharat-OS network connection. The fixture is a minimal single
-connection test peer, not a production broker; interoperability with an
-independent broker remains NOT RUN.
+This is simulated host telemetry and simulated configuration, not a measurement
+from physical hardware and not a native Bharat-OS network connection. The
+fixture is a minimal single connection test peer, not a production broker;
+interoperability with an independent broker remains NOT RUN.
 
 ## Memory and Code Footprint
 
@@ -523,14 +740,18 @@ Measured on the x86_64 host with GCC 13.3.0:
 
 | Object | Text (bytes) | Data (bytes) | BSS (bytes) |
 |---|---|---|---|
-| `mqtt_codec.o` | 3591 | 0 | 0 |
-| `mqtt_stream.o` | 993 | 0 | 0 |
-| `mqtt_client.o` | 5284 | 0 | 0 |
-| **Total library** | **9868** | **0** | **0** |
+| `mqtt_codec.o` | 5398 | 0 | 0 |
+| `mqtt_stream.o` | 1240 | 0 | 0 |
+| `mqtt_client.o` | 8161 | 0 | 0 |
+| **Total library** | **14799** | **0** | **0** |
 
 The library has no writable static data. Session memory is caller-owned as
-listed in the Buffer Ownership section (480-byte client object plus the
-caller's RX/TX buffers).
+listed in the Buffer Ownership section (784-byte client object plus the
+caller's RX/TX buffers). Compared with the BH-IND-003B build (9868 bytes text,
+480-byte client, 1504-byte session storage), BH-IND-003C adds 4931 bytes of
+text, 304 bytes of client state and 304 bytes of session storage for the
+subscription/dispatch code and four-entry bounded registry. No heap is used
+and no large fixed tables were added.
 
 ### Representative Operation Costs (Host Only)
 
@@ -540,19 +761,41 @@ compiler/libc effects and are not target timings or network latency:
 
 | Operation | Iterations | Measured cost |
 |---|---|---|
-| `bh_mqtt_encode_connect` (10-byte client ID) | 1,000,000 | 27.0 ns/op |
-| `bh_mqtt_encode_publish_qos1` (31-byte topic, 16-byte payload) | 1,000,000 | 78.0 ns/op |
-| `bh_mqtt_decode_puback` | 1,000,000 | 13.3 ns/op |
-| Client QoS 1 queue + send + PUBACK step + release | 200,000 | 259.6 ns/cycle |
+| `bh_mqtt_encode_subscribe` (5-byte filter, QoS 1) | 1,000,000 | 34.2 ns/op |
+| `bh_mqtt_decode_suback` (one return code) | 1,000,000 | 16.3 ns/op |
+| `bh_mqtt_encode_unsubscribe` (5-byte filter) | 1,000,000 | 28.4 ns/op |
+| `bh_mqtt_encode_puback` | 1,000,000 | 2.9 ns/op |
+| `bh_mqtt_decode_publish` (incoming QoS 1, 3-byte topic, 2-byte payload) | 1,000,000 | 27.4 ns/op |
+| Client SUBSCRIBE + SUBACK + UNSUBSCRIBE + UNSUBACK cycle | 200,000 | 488.1 ns/cycle |
+| Client incoming QoS 1 dispatch + callback + PUBACK step | 200,000 | 134.9 ns/cycle |
+
+Earlier BH-IND-003B baseline costs (codec encode/decode and QoS 1 delivery
+cycle) were measured on the earlier build and were not re-benchmarked in this
+pass. The numbers above include host compiler/libc effects and are not target
+timings or network latency.
 
 ## Known Limitations
 
-- Only the MQTT 3.1.1 subset listed above is implemented. QoS 2, subscriptions,
-  incoming PUBLISH, persistent sessions, will, authentication, TLS, and MQTT 5
-  are out of scope.
+- Only the MQTT 3.1.1 subset listed above is implemented. QoS 2, persistent
+  sessions, will, authentication, TLS, and MQTT 5 are out of scope.
 - The client handles clean sessions only and never replays pending QoS 1
   messages automatically after connection loss. Applications must inspect
   `FAILED`/`UNCERTAIN` outcomes and choose their own retry policy.
+- Subscriptions are clean-session only. On connection end, active entries become
+  `STALE` and in-flight transactions become `INTERRUPTED`; the application must
+  explicitly resubscribe after reconnect. The client does not claim persistent
+  sessions or automatic resubscription.
+- QoS 1 delivery to the application is at-least-once. Duplicate/DUP messages
+  can reach the callback more than once and are acknowledged again; the library
+  does not claim exactly-once application execution. Application acceptance
+  means ownership handoff, not durable storage or successful physical action.
+- Incoming message capacity is supplied by the application callback. Returning
+  `BH_MQTT_RX_NO_CAPACITY` holds one unconsumed packet in the bounded stream
+  buffer and stops RX progress until capacity returns; there is no separate
+  payload queue. Callback pointers are valid only during the callback.
+- SUBSCRIBE/UNSUBSCRIBE support one topic filter per packet. The registry holds
+  at most `BH_MQTT_CLIENT_MAX_SUBSCRIPTIONS` (4) entries per client, and stored
+  filters are limited to `BH_MQTT_SUBSCRIPTION_FILTER_MAX` (64) bytes.
 - The pending table size is a compile-time maximum of 8 slots per client, with
   a configurable active limit from 1 to 8. Each client must have its own RX/TX
   buffers and transport context.
@@ -599,16 +842,16 @@ The library is transport-independent. A future native MQTT client service
 
 ## Integration Note
 
-This change adds `core/stacks/include/bharat/stacks/mqtt/mqtt_client.h`,
-`core/stacks/mqtt/mqtt_client.c`, and
-`quality/tests/host/protocols/mqtt/test_mqtt_client.c`. It extends
-`core/stacks/include/bharat/stacks/mqtt/mqtt.h`,
+`BH-IND-003C` extends `core/stacks/include/bharat/stacks/mqtt/mqtt.h`,
+`core/stacks/include/bharat/stacks/mqtt/mqtt_client.h`,
 `core/stacks/mqtt/mqtt_codec.c`, `core/stacks/mqtt/mqtt_stream.c`,
-`core/stacks/mqtt/CMakeLists.txt`, the existing MQTT host tests and runner,
-the host telemetry demo and fixture, and this documentation within the
-`core/stacks/mqtt/**` and `quality/tests/host/protocols/mqtt/**` MQTT areas.
-It does not modify `core/kernel/`, `core/arch/`, `core/hal/`,
-scheduler/process/VM/TLB/capability code, syscall ABI, CAN/ISO-TP, existing
-Modbus code, target YAML, Nirmaan, ELF footprint tooling, embedded linker
-scripts, GUI/personality implementations, product builder, SBOM tooling, pack
-resolution, or shared host CMake files.
+`core/stacks/mqtt/mqtt_client.c`, the existing MQTT host tests and runner, the
+host telemetry demo and fixture, and this documentation within the
+`core/stacks/mqtt/**`, `quality/tests/host/protocols/mqtt/**` and
+`docs/protocols/mqtt.md` MQTT areas. It does not modify `core/kernel/`,
+`core/arch/`, `core/hal/`, scheduler/process/VM/TLB/capability code, syscall
+ABI, CAN/ISO-TP/UDS, existing Modbus code, target YAML, Nirmaan, ELF footprint
+tooling, embedded linker scripts, GUI/personality implementations, product
+builder, SBOM/provenance/vulnerability tooling, pack resolution, or shared host
+CMake files. Native networking integration, TLS, authentication, persistent
+sessions, MQTT 5 and QoS 2 remain future tasks.

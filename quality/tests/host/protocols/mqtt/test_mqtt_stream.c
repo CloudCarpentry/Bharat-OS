@@ -541,16 +541,34 @@ static void test_client_stream_mode(void) {
     assert(bh_mqtt_stream_next(&s, &pkt) == BH_MQTT_ERR_UNSUPPORTED_PACKET);
     assert(s.fault == BH_MQTT_ERR_UNSUPPORTED_PACKET);
 
-    /* Client mode rejects client-to-server and publish packets. */
+    /* Client mode accepts server PUBLISH QoS 0/1, SUBACK and UNSUBACK. */
     assert(bh_mqtt_stream_init_mode(&s, buf, sizeof(buf), 64u,
                                     BH_MQTT_STREAM_MODE_CLIENT) == BH_MQTT_OK);
     const uint8_t publish_qos0[] = {0x30u, 0x03u, 0x00u, 0x01u, 'a'};
     assert(bh_mqtt_stream_feed(&s, publish_qos0, sizeof(publish_qos0), &consumed) ==
            BH_MQTT_OK);
-    assert(bh_mqtt_stream_next(&s, &pkt) == BH_MQTT_ERR_UNSUPPORTED_PACKET);
+    assert(bh_mqtt_stream_next(&s, &pkt) == BH_MQTT_OK &&
+           pkt.type == BH_MQTT_PACKET_PUBLISH && pkt.qos == 0u);
     assert(bh_mqtt_stream_reset(&s) == BH_MQTT_OK);
     const uint8_t publish_qos1[] = {0x32u, 0x05u, 0x00u, 0x01u, 'a', 0x00u, 0x01u};
     assert(bh_mqtt_stream_feed(&s, publish_qos1, sizeof(publish_qos1), &consumed) ==
+           BH_MQTT_OK);
+    assert(bh_mqtt_stream_next(&s, &pkt) == BH_MQTT_OK &&
+           pkt.type == BH_MQTT_PACKET_PUBLISH && pkt.qos == 1u);
+    assert(bh_mqtt_stream_reset(&s) == BH_MQTT_OK);
+    const uint8_t suback[] = {0x90u, 0x03u, 0x00u, 0x07u, 0x01u};
+    assert(bh_mqtt_stream_feed(&s, suback, sizeof(suback), &consumed) == BH_MQTT_OK);
+    assert(bh_mqtt_stream_next(&s, &pkt) == BH_MQTT_OK &&
+           pkt.type == BH_MQTT_PACKET_SUBACK);
+    assert(bh_mqtt_stream_reset(&s) == BH_MQTT_OK);
+    const uint8_t unsuback[] = {0xB0u, 0x02u, 0x00u, 0x07u};
+    assert(bh_mqtt_stream_feed(&s, unsuback, sizeof(unsuback), &consumed) == BH_MQTT_OK);
+    assert(bh_mqtt_stream_next(&s, &pkt) == BH_MQTT_OK &&
+           pkt.type == BH_MQTT_PACKET_UNSUBACK);
+    assert(bh_mqtt_stream_reset(&s) == BH_MQTT_OK);
+    /* QoS 2 PUBLISH is rejected explicitly. */
+    const uint8_t publish_qos2[] = {0x34u, 0x05u, 0x00u, 0x01u, 'a', 0x00u, 0x01u};
+    assert(bh_mqtt_stream_feed(&s, publish_qos2, sizeof(publish_qos2), &consumed) ==
            BH_MQTT_OK);
     assert(bh_mqtt_stream_next(&s, &pkt) == BH_MQTT_ERR_UNSUPPORTED_QOS);
     assert(bh_mqtt_stream_reset(&s) == BH_MQTT_OK);
@@ -565,9 +583,36 @@ static void test_client_stream_mode(void) {
     assert(bh_mqtt_stream_next(&s, &pkt) == BH_MQTT_ERR_BAD_FRAME);
 }
 
+static void test_peek_and_consume(void) {
+    uint8_t buf[64];
+    bh_mqtt_stream_t s;
+    assert(bh_mqtt_stream_init(&s, buf, sizeof(buf), 64u) == BH_MQTT_OK);
+    const uint8_t pkts[] = {
+        0x30u, 0x03u, 0x00u, 0x01u, 'a',
+        0x30u, 0x03u, 0x00u, 0x01u, 'b',
+    };
+    size_t consumed = 0u;
+    assert(bh_mqtt_stream_feed(&s, pkts, sizeof(pkts), &consumed) == BH_MQTT_OK);
+    bh_mqtt_stream_packet_t p1 = {0};
+    bh_mqtt_stream_packet_t p2 = {0};
+    assert(bh_mqtt_stream_peek(&s, &p1) == BH_MQTT_OK);
+    assert(p1.len == 5u && p1.data[4] == 'a');
+    assert(s.bytes_consumed == 0u && s.packets_parsed == 0u);
+    /* Peeking again returns the same packet. */
+    assert(bh_mqtt_stream_peek(&s, &p2) == BH_MQTT_OK);
+    assert(p2.data == p1.data && p2.len == p1.len);
+    assert(bh_mqtt_stream_consume(&s, &p1) == BH_MQTT_OK);
+    assert(s.bytes_consumed == 5u && s.packets_parsed == 1u);
+    assert(bh_mqtt_stream_consume(&s, &p1) == BH_MQTT_ERR_INVALID_ARG);
+    assert(bh_mqtt_stream_peek(&s, &p2) == BH_MQTT_OK && p2.data[4] == 'b');
+    assert(bh_mqtt_stream_consume(&s, &p2) == BH_MQTT_OK);
+    assert(bh_mqtt_stream_peek(&s, &p2) == BH_MQTT_NEED_MORE);
+}
+
 int main(void) {
     test_stream_init_and_reset();
     test_client_stream_mode();
+    test_peek_and_consume();
     test_fragmentation_every_byte();
     test_fragmented_remaining_length_and_multiple_packets();
     test_buffer_capacity_and_consumed();

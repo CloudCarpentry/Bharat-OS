@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Isolated host-test runner for BH-IND-003A/003B MQTT 3.1.1 codec, stream parser
-# and client state machine.
+# Isolated host-test runner for BH-IND-003A/003B/003C MQTT 3.1.1 codec, stream
+# parser and client state machine with subscriptions and incoming dispatch.
 # Keeps the shared quality/tests/host/CMakeLists.txt untouched.
 set -euo pipefail
 

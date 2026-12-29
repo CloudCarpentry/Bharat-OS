@@ -1,10 +1,15 @@
 /*
- * Host-only MQTT 3.1.1 acknowledged telemetry demonstration for BH-IND-003B.
+ * Host-only MQTT 3.1.1 bidirectional telemetry demonstration for
+ * BH-IND-003B/003C.
  *
  * POSIX sockets live here in the example, never in the portable MQTT library.
  * The telemetry values are synthetic (simulated meter), not hardware readings.
  * The demo connects only to 127.0.0.1 so it cannot reach an external network.
  * Each sample is published at QoS 1 and reported only after its PUBACK arrives.
+ * The client also subscribes to a configuration topic, validates a simulated
+ * reporting-interval message, acknowledges it at QoS 1 and unsubscribes before
+ * disconnecting. The received configuration only changes a simulated value in
+ * this demo; it is never connected to hardware control or privileged actions.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -26,11 +31,18 @@
 #define DEMO_TIMEOUT_MS 5000u
 #define DEMO_BUF_CAP 512u
 #define DEMO_TOPIC "bharat/energy/meter01/telemetry"
+#define DEMO_CONFIG_TOPIC "bharat/energy/meter01/config"
 
 typedef struct {
     int fd;
     bool open;
 } demo_transport_t;
+
+typedef struct {
+    bool config_received;
+    bool config_reported;
+    uint32_t reporting_interval_s;
+} demo_app_t;
 
 static uint64_t now_ms(void) {
     struct timespec ts;
@@ -156,6 +168,90 @@ static int connect_loopback(uint16_t port) {
     return fd;
 }
 
+static bool payload_has_literal(const uint8_t *payload,
+                                size_t len,
+                                const char *literal) {
+    const size_t n = strlen(literal);
+    if (!payload || len < n) {
+        return false;
+    }
+    for (size_t i = 0u; i + n <= len; i++) {
+        if (memcmp(payload + i, literal, n) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool parse_reporting_interval(const uint8_t *payload,
+                                     size_t len,
+                                     uint32_t *out_interval) {
+    static const char key[] = "\"reporting_interval_s\":";
+    const size_t key_len = sizeof(key) - 1u;
+    if (!payload || len < key_len) {
+        return false;
+    }
+    size_t pos = len;
+    for (size_t i = 0u; i + key_len <= len; i++) {
+        if (memcmp(payload + i, key, key_len) == 0) {
+            pos = i + key_len;
+            break;
+        }
+    }
+    if (pos == len) {
+        return false;
+    }
+    while (pos < len && (payload[pos] == ' ' || payload[pos] == '\t')) {
+        pos++;
+    }
+    if (pos >= len || payload[pos] < '0' || payload[pos] > '9') {
+        return false;
+    }
+    uint32_t value = 0u;
+    while (pos < len && payload[pos] >= '0' && payload[pos] <= '9') {
+        value = value * 10u + (uint32_t)(payload[pos] - '0');
+        if (value > 60u) {
+            return false;
+        }
+        pos++;
+    }
+    if (value < 1u) {
+        return false;
+    }
+    *out_interval = value;
+    return true;
+}
+
+static bh_mqtt_rx_result_t demo_on_message(void *ctx, const bh_mqtt_rx_message_t *msg) {
+    demo_app_t *app = (demo_app_t *)ctx;
+    const size_t topic_len = strlen(DEMO_CONFIG_TOPIC);
+    if (msg->topic_len != topic_len ||
+        memcmp(msg->topic, DEMO_CONFIG_TOPIC, topic_len) != 0) {
+        return BH_MQTT_RX_REJECTED;
+    }
+    if (msg->qos != 1u ||
+        !payload_has_literal(msg->payload, msg->payload_len, "\"simulated\":true") ||
+        !payload_has_literal(msg->payload, msg->payload_len,
+                             "\"source\":\"synthetic_broker\"")) {
+        return BH_MQTT_RX_REJECTED;
+    }
+    uint32_t interval = 0u;
+    if (!parse_reporting_interval(msg->payload, msg->payload_len, &interval)) {
+        return BH_MQTT_RX_REJECTED;
+    }
+    app->reporting_interval_s = interval;
+    app->config_received = true;
+    return BH_MQTT_RX_ACCEPTED;
+}
+
+static void report_config_if_ready(demo_app_t *app) {
+    if (app->config_received && !app->config_reported) {
+        printf("DEMO: CONFIG_UPDATED reporting_interval_s=%u source=synthetic_broker\n",
+               (unsigned)app->reporting_interval_s);
+        app->config_reported = true;
+    }
+}
+
 static size_t make_telemetry_payload(uint32_t sample, char *out, size_t out_cap) {
     /* Synthetic meter values, intentionally labelled as simulated. */
     const uint32_t voltage_dv = 2310u + (sample - 1u) * 5u; /* 0.1 V/LSB */
@@ -236,6 +332,53 @@ static bool drive_acknowledged(demo_transport_t *t,
     }
 }
 
+static bool drive_subscribed(demo_transport_t *t,
+                             bh_mqtt_client_t *client,
+                             const char *filter,
+                             uint64_t deadline) {
+    for (;;) {
+        const bh_mqtt_status_t st = bh_mqtt_client_step(client);
+        if (st != BH_MQTT_OK) {
+            fprintf(stderr, "client step error: %d\n", (int)st);
+            return false;
+        }
+        bh_mqtt_subscription_state_t sstate = BH_MQTT_SUBSCRIPTION_PENDING;
+        if (bh_mqtt_client_subscription_state(client, filter, strlen(filter),
+                                               &sstate, NULL) == BH_MQTT_OK &&
+            sstate == BH_MQTT_SUBSCRIPTION_ACTIVE) {
+            return true;
+        }
+        if (bh_mqtt_client_get_state(client) != BH_MQTT_CLIENT_CONNECTED ||
+            now_ms() >= deadline) {
+            return false;
+        }
+        wait_io(t, deadline);
+    }
+}
+
+static bool drive_unsubscribed(demo_transport_t *t,
+                               bh_mqtt_client_t *client,
+                               const char *filter,
+                               uint64_t deadline) {
+    for (;;) {
+        const bh_mqtt_status_t st = bh_mqtt_client_step(client);
+        if (st != BH_MQTT_OK) {
+            fprintf(stderr, "client step error: %d\n", (int)st);
+            return false;
+        }
+        bh_mqtt_subscription_state_t sstate = BH_MQTT_SUBSCRIPTION_PENDING;
+        if (bh_mqtt_client_subscription_state(client, filter, strlen(filter),
+                                               &sstate, NULL) == BH_MQTT_ERR_NOT_FOUND) {
+            return true;
+        }
+        if (bh_mqtt_client_get_state(client) != BH_MQTT_CLIENT_CONNECTED ||
+            now_ms() >= deadline) {
+            return false;
+        }
+        wait_io(t, deadline);
+    }
+}
+
 static bool drive_disconnected(demo_transport_t *t,
                                bh_mqtt_client_t *client,
                                uint64_t deadline) {
@@ -290,6 +433,7 @@ int main(int argc, char **argv) {
     };
     uint8_t rx_buf[DEMO_BUF_CAP];
     uint8_t tx_buf[DEMO_BUF_CAP];
+    demo_app_t app = {0};
     const char *client_id = "bhmeterm01";
     const bh_mqtt_client_config_t cfg = {
         .transport = &transport,
@@ -308,6 +452,9 @@ int main(int argc, char **argv) {
         .rx_cap = sizeof(rx_buf),
         .tx_buffer = tx_buf,
         .tx_cap = sizeof(tx_buf),
+        .app_ctx = &app,
+        .on_message = demo_on_message,
+        .max_subscriptions = 2u,
     };
     bh_mqtt_client_t client;
     if (bh_mqtt_client_init(&client, &cfg) != BH_MQTT_OK) {
@@ -321,6 +468,17 @@ int main(int argc, char **argv) {
         return 1;
     }
     printf("DEMO: CONNECTED (simulated telemetry, host fixture, QoS 1)\n");
+
+    uint16_t sub_packet_id = 0u;
+    if (bh_mqtt_client_subscribe(&client, DEMO_CONFIG_TOPIC, strlen(DEMO_CONFIG_TOPIC),
+                                 1u, &sub_packet_id) != BH_MQTT_OK ||
+        !drive_subscribed(&dt, &client, DEMO_CONFIG_TOPIC, now_ms() + DEMO_TIMEOUT_MS)) {
+        fprintf(stderr, "SUBSCRIBE failed\n");
+        bh_mqtt_client_reset(&client);
+        return 1;
+    }
+    printf("DEMO: SUBSCRIBED filter=%s packet_id=%u granted_qos=1\n",
+           DEMO_CONFIG_TOPIC, (unsigned)sub_packet_id);
 
     for (long sample = 1; sample <= count_arg; sample++) {
         char payload[256];
@@ -354,7 +512,26 @@ int main(int argc, char **argv) {
         printf("DEMO: ACKNOWLEDGED sample=%ld packet_id=%u bytes=%zu\n",
                sample, (unsigned)packet_id, payload_len);
         (void)bh_mqtt_client_delivery_release(&client, packet_id);
+        report_config_if_ready(&app);
     }
+    report_config_if_ready(&app);
+    if (!app.config_received) {
+        fprintf(stderr, "simulated configuration was not received\n");
+        bh_mqtt_client_reset(&client);
+        return 1;
+    }
+
+    uint16_t unsub_packet_id = 0u;
+    if (bh_mqtt_client_unsubscribe(&client, DEMO_CONFIG_TOPIC,
+                                    strlen(DEMO_CONFIG_TOPIC),
+                                    &unsub_packet_id) != BH_MQTT_OK ||
+        !drive_unsubscribed(&dt, &client, DEMO_CONFIG_TOPIC, now_ms() + DEMO_TIMEOUT_MS)) {
+        fprintf(stderr, "UNSUBSCRIBE failed\n");
+        bh_mqtt_client_reset(&client);
+        return 1;
+    }
+    printf("DEMO: UNSUBSCRIBED filter=%s packet_id=%u\n",
+           DEMO_CONFIG_TOPIC, (unsigned)unsub_packet_id);
 
     if (bh_mqtt_client_disconnect(&client) != BH_MQTT_OK ||
         !drive_disconnected(&dt, &client, now_ms() + DEMO_TIMEOUT_MS)) {
