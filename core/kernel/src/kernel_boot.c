@@ -355,7 +355,12 @@ void boot_common_platform_services(const boot_info_t *boot) {
     bh_smp_boot_primary_init();
 
     KPRINT("  [SMP] Initializing per-core URPC channels\n");
-    if (mk_init_per_core_channels(cpu_target, 32U) != 0) {
+#ifdef BHARAT_CONFIG_MK_RING_CAPACITY
+    const uint32_t urpc_ring_cap = (uint32_t)BHARAT_CONFIG_MK_RING_CAPACITY;
+#else
+    const uint32_t urpc_ring_cap = 32U;
+#endif
+    if (mk_init_per_core_channels(cpu_target, urpc_ring_cap) != 0) {
       kernel_panic("per-core urpc channel init failed");
     }
     if (bh_mk_fabric_init(cpu_target) != K_OK) {
