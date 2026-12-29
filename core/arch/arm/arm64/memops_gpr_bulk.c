@@ -21,19 +21,16 @@ void *hal_memcpy_gpr_bulk(void *dst, const void *src, size_t n) {
     }
 
     /*
-     * ldp/stp pairs are used below. On some ARM64 configurations with strict
-     * alignment checking enabled, unaligned ldp/stp can trap.
-     *
-     * We can only co-align source and destination by byte-copying if they have
-     * the same low alignment offset. If their offsets differ, they will never
-     * become simultaneously aligned, so fall back to scalar-safe copy.
+     * With strict alignment checking an ldp/stp of X registers traps unless the address is
+     * aligned to one register, which is 8 bytes and not the 16 of the pair. Copying single bytes
+     * first can only align both pointers if they have the same offset. That is so for nearly all
+     * structures. 16 would leave every second one of them to the byte-wise copy.
      */
-    if ((((uintptr_t)d ^ (uintptr_t)s) & 0xF) != 0U) {
+    if ((((uintptr_t)d ^ (uintptr_t)s) & 7U) != 0U) {
         return hal_memcpy_scalar(dst, src, n);
     }
 
-    // Align both pointers to 16-byte boundary before using ldp/stp.
-    while (((uintptr_t)d & 15U) != 0U && n > 0U) {
+    while (((uintptr_t)d & 7U) != 0U && n > 0U) {
         *d++ = *s++;
         n--;
     }
@@ -71,6 +68,11 @@ void *hal_memcpy_gpr_bulk(void *dst, const void *src, size_t n) {
             : "memory"
         );
         n -= 16;
+    }
+
+    if (n >= 8) {
+        *d64++ = *s64++;
+        n -= 8;
     }
 
     // Tail

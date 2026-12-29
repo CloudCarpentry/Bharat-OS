@@ -34,6 +34,25 @@ static int test_memcpy_unaligned(void) {
     return 0;
 }
 
+/* Each way to lie in memory, and sizes around those that a backend treats differently */
+static int test_memcpy_every_offset(void) {
+    static const size_t sizes[] = {0, 1, 7, 8, 9, 15, 16, 17, 24, 31, 33, 63, 64, 65, 79, 95};
+    for (size_t i = 0; i < TEST_BUF_SIZE; i++) buf1[i] = (uint8_t)(i + 1U);
+    for (size_t to = 0; to < 16U; to++) {
+        for (size_t from = 0; from < 16U; from++) {
+            for (size_t k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+                hal_memset_scalar(buf2, 0, TEST_BUF_SIZE);
+                hal_memcpy(buf2 + to, buf1 + from, sizes[k], BH_MEMCTX_F_DEFAULT);
+                for (size_t i = 0; i < TEST_BUF_SIZE; i++) {
+                    const bool copied = i >= to && i < to + sizes[k];
+                    if (buf2[i] != (copied ? (uint8_t)(i - to + from + 1U) : 0U)) return -1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 static int test_memset_aligned(void) {
     hal_memset_scalar(buf1, 0, TEST_BUF_SIZE);
     hal_memset(buf1, 0xAA, 64, BH_MEMCTX_F_DEFAULT);
@@ -96,6 +115,7 @@ static int ktest_memops_run(void) {
     if (test_memmove_overlapping_forward() != 0) return -5;
     if (test_memmove_overlapping_backward() != 0) return -6;
     if (test_memops_zero_length() != 0) return -7;
+    if (test_memcpy_every_offset() != 0) return -8;
     return 0;
 }
 

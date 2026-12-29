@@ -544,10 +544,11 @@ target_compile_definitions(host_test_sched_retire PRIVATE TESTING=1)
 add_test(NAME host_test_sched_retire COMMAND host_test_sched_retire)
 set_tests_properties(host_test_sched_retire PROPERTIES LABELS "scheduler")
 
-# The second one is the same test of a kernel that supports a single CPU
-foreach(sched_test host_test_sched_migration host_test_sched_one_cpu)
+# add_sched_test(name source [cpus profile]): the scheduler's own sources, with the configuration
+# of the build or for that many CPUs and that memory profile
+function(add_sched_test sched_test source)
     add_executable(${sched_test}
-        sched/test_sched_migration.c
+        ${source}
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_core.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_migrate.c
@@ -580,11 +581,23 @@ foreach(sched_test host_test_sched_migration host_test_sched_one_cpu)
     target_compile_definitions(${sched_test} PRIVATE TESTING=1 BHARAT_ENABLE_KERNEL_SELFTESTS=1)
     add_test(NAME ${sched_test} COMMAND ${sched_test})
     set_tests_properties(${sched_test} PROPERTIES LABELS "scheduler")
-endforeach()
-target_include_directories(host_test_sched_one_cpu BEFORE PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/sched/one_cpu)
-# The tests of other CPUs are in the same file, and do not run
-target_compile_options(host_test_sched_one_cpu PRIVATE -Wno-array-bounds)
+    if(ARGC GREATER 2)
+        target_include_directories(${sched_test} BEFORE PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/sched/config)
+        target_compile_definitions(${sched_test} PRIVATE
+            TEST_SUPPORTED_CORES=${ARGV2} TEST_PROFILE_${ARGV3}=1)
+    endif()
+endfunction()
+add_sched_test(host_test_sched_migration sched/test_sched_migration.c)
+add_sched_test(host_test_sched_local sched/test_sched_local.c)
+add_sched_test(host_test_sched_one_cpu_mpu sched/test_sched_local.c 1 MPU_ONLY)
+add_sched_test(host_test_sched_one_cpu_mmu_lite sched/test_sched_local.c 1 MMU_LITE)
+add_sched_test(host_test_sched_one_cpu_mmu_full sched/test_sched_local.c 1 MMU_FULL)
+add_sched_test(host_test_sched_capacity_2_cpus sched/test_sched_capacity.c 2 MMU_FULL)
+add_sched_test(host_test_sched_capacity_2_cpus_mpu sched/test_sched_capacity.c 2 MPU_ONLY)
+add_sched_test(host_test_sched_capacity_4_cpus sched/test_sched_capacity.c 4 MMU_FULL)
+add_sched_test(host_test_sched_capacity_4_cpus_mmu_lite sched/test_sched_capacity.c 4 MMU_LITE)
+add_sched_test(host_test_sched_capacity_32_cpus sched/test_sched_capacity.c 32 MMU_FULL)
 
 add_executable(host_test_x86_tlb_request
     test_x86_tlb_request.c

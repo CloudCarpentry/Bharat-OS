@@ -226,7 +226,7 @@ void sched_validate_rq(sched_rq_t *rq) {
     if (!rq) return;
 
     // Valid count
-    if (rq->runnable_count > SCHED_MAX_THREADS) {
+    if (rq->runnable_count > SCHED_MAX_LOCAL_ENTITIES) { /* with visitors, more than its own threads */
         kernel_panic("Runqueue count invalid/underflow");
     }
 
