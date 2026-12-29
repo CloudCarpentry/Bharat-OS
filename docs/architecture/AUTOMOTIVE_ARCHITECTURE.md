@@ -373,6 +373,15 @@ The first iteration of the Vehicle Network Subsystem for CAN has been implemente
 
 This split keeps the trusted kernel surface small, allows for restartable CAN routing logic, and isolates safety-critical policy from raw register manipulation.
 
+#### Vehicle signal normalization
+
+The vehicle stack also provides a bounded, transport-independent signal
+catalogue and Classical CAN decoder. It consumes the existing `can_frame_t`,
+keeps caller-owned per-device samples with freshness and validity states, and
+does not add signal authorization or physical control policy. See
+[Vehicle Signal Catalogue and Decoder](vehicle-signal-catalogue.md) for bit
+numbering, fixed-point semantics and the synthetic BMS mapping.
+
 ### 18.3 Execution Backlog Priorities
 
 Instead of purely driver-focused execution, implementation priority favors control-plane and safety-plane robustness:
