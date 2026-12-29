@@ -388,3 +388,134 @@ def test_footprint_regression_thresholds():
     assert res_bad["status"] == STATUS_FAIL
     assert len(res_bad["exceeded"]) == 3
 
+
+def test_boot_memory_layout_3m_valid_and_negative_cases():
+    from tools.build.elf_measurement import (
+        PF_R,
+        PF_W,
+        PF_X,
+        STATUS_FAIL,
+        STATUS_PASS,
+        measure_elf_regions,
+        validate_board_memory_regions,
+        validate_boot_memory_layout,
+    )
+
+    # 1. Valid 3 MiB RV32 MPU layout (riscv32_rtos_mpu_3m_headless)
+    ok = validate_boot_memory_layout(
+        ram_origin=0x80000000,
+        ram_size=3072 * 1024,
+        kernel_start=0x80000000,
+        kernel_size=1338404,
+        init_module_start=0x80180000,
+        init_module_size=124864,
+        user_base=0x801C0000,
+        user_size=0x100000,
+        dtb_start=0x802FE000,
+        dtb_size=0x2000,
+        min_user_size=0x100000,
+        min_stack_bytes=16384,
+        available_stack_bytes=32768,
+    )
+    assert ok["status"] == STATUS_PASS
+    assert ok["violations"] == []
+
+    # 2. Overlapping kernel and DTB
+    k_dtb = validate_boot_memory_layout(
+        ram_origin=0x80000000,
+        ram_size=2048 * 1024,
+        kernel_start=0x80000000,
+        kernel_size=0x80000,
+        user_base=0x80100000,
+        user_size=0x80000,
+        dtb_start=0x80000000,
+        dtb_size=0x2000,
+    )
+    assert k_dtb["status"] == STATUS_FAIL
+    assert any("kernel overlaps dtb" in v or "dtb overlaps kernel" in v for v in k_dtb["violations"])
+
+    # 3. Overlapping application (MPU user window) and boot-module
+    app_mod = validate_boot_memory_layout(
+        ram_origin=0x80000000,
+        ram_size=3072 * 1024,
+        kernel_start=0x80000000,
+        kernel_size=0x140000,
+        init_module_start=0x80180000,
+        init_module_size=0x20000,
+        user_base=0x80190000,
+        user_size=0x100000,
+    )
+    assert app_mod["status"] == STATUS_FAIL
+    assert any("init_module" in v and "mpu_user_window" in v for v in app_mod["violations"])
+
+    # 4. User memory outside configured RAM (e.g. 0x80280000 + 1M in 3M RAM)
+    oob = validate_boot_memory_layout(
+        ram_origin=0x80000000,
+        ram_size=3072 * 1024,
+        kernel_start=0x80000000,
+        kernel_size=0x140000,
+        user_base=0x80280000,
+        user_size=0x100000,
+    )
+    assert oob["status"] == STATUS_FAIL
+    assert any("outside RAM" in v for v in oob["violations"])
+
+    # 5. Invalid MPU/PMP alignment
+    align_bad = validate_boot_memory_layout(
+        ram_origin=0x80000000,
+        ram_size=3072 * 1024,
+        kernel_start=0x80000000,
+        kernel_size=0x140000,
+        user_base=0x801C1000,
+        user_size=0x80000,
+    )
+    assert align_bad["status"] == STATUS_FAIL
+    assert any("not aligned to granule" in v for v in align_bad["violations"])
+
+    # 6. Reserved-memory violation + insufficient stack & app memory
+    res_bad_layout = validate_boot_memory_layout(
+        ram_origin=0x80000000,
+        ram_size=3072 * 1024,
+        kernel_start=0x80000000,
+        kernel_size=0x140000,
+        user_base=0x801C0000,
+        user_size=0x40000,
+        min_user_size=0x100000,
+        min_stack_bytes=16384,
+        available_stack_bytes=4096,
+        reserved_regions=[{"name": "opensbi_fw", "origin": 0x80000000, "length": 0x20000}],
+    )
+    assert res_bad_layout["status"] == STATUS_FAIL
+    assert any("reserved region" in v for v in res_bad_layout["violations"])
+    assert any("below required minimum" in v for v in res_bad_layout["violations"])
+    assert any("Available stack" in v for v in res_bad_layout["violations"])
+
+
+def test_elf_segment_outside_executable_or_writable_board_region(tmp_path):
+    from tools.build.elf_measurement import (
+        PF_R,
+        PF_W,
+        PF_X,
+        STATUS_FAIL,
+        measure_elf_regions,
+        validate_board_memory_regions,
+    )
+
+    # Writable segment placed inside read-only flash [0x08000000, +64K]
+    elf_bytes = _build_synthetic_elf(
+        elf_class=1,
+        machine=40,
+        segments=[(0x08000000, 0x08000000, 1024, 1024, PF_R | PF_W, 4)],
+    )
+    elf_path = tmp_path / "writable_in_flash.elf"
+    elf_path.write_bytes(elf_bytes)
+    m = measure_elf_regions(elf_path)
+    regions = [
+        {"name": "flash", "origin": 0x08000000, "length": 64 * 1024, "type": "flash"},
+        {"name": "sram", "origin": 0x20000000, "length": 64 * 1024, "type": "sram"},
+    ]
+    val = validate_board_memory_regions(m, board_regions=regions, strict=True)
+    assert val["status"] == STATUS_FAIL
+    assert any("outside declared RAM" in v or "read-only flash" in v for v in val["violations"])
+
+

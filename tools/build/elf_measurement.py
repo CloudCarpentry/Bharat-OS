@@ -545,3 +545,85 @@ def compare_footprint_measurements(
         "deltas": deltas,
         "exceeded": exceeded,
     }
+
+
+def validate_boot_memory_layout(
+    *,
+    ram_origin: int,
+    ram_size: int,
+    kernel_start: int,
+    kernel_size: int,
+    user_base: int,
+    user_size: int,
+    user_granule: int = 0x10000,
+    min_user_size: int = 0,
+    dtb_start: Optional[int] = None,
+    dtb_size: int = 0,
+    init_module_start: Optional[int] = None,
+    init_module_size: int = 0,
+    reserved_regions: Optional[List[Dict[str, Any]]] = None,
+    min_stack_bytes: int = 0,
+    available_stack_bytes: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Validate physical boot-memory layout for compact embedded/MPU targets."""
+    violations: List[str] = []
+    ram_end = _check_u64_add(ram_origin, ram_size, "ram")
+
+    if user_granule <= 0 or (user_granule & (user_granule - 1)) != 0:
+        violations.append(f"Invalid MPU granule size: {user_granule}")
+    else:
+        if user_base % user_granule != 0:
+            violations.append(
+                f"MPU user_base 0x{user_base:x} is not aligned to granule 0x{user_granule:x}"
+            )
+        if user_size % user_granule != 0:
+            violations.append(
+                f"MPU user_size 0x{user_size:x} is not a multiple of granule 0x{user_granule:x}"
+            )
+
+    if user_size < min_user_size:
+        violations.append(
+            f"MPU user_size {user_size} bytes is below required minimum {min_user_size} bytes"
+        )
+    if available_stack_bytes is not None and available_stack_bytes < min_stack_bytes:
+        violations.append(
+            f"Available stack {available_stack_bytes} bytes is below required {min_stack_bytes} bytes"
+        )
+
+    named_regions: List[Tuple[int, int, str]] = [
+        (kernel_start, _check_u64_add(kernel_start, kernel_size, "kernel"), "kernel"),
+        (user_base, _check_u64_add(user_base, user_size, "mpu_user_window"), "mpu_user_window"),
+    ]
+    if dtb_start is not None and dtb_size > 0:
+        named_regions.append((dtb_start, _check_u64_add(dtb_start, dtb_size, "dtb"), "dtb"))
+    if init_module_start is not None and init_module_size > 0:
+        named_regions.append(
+            (init_module_start, _check_u64_add(init_module_start, init_module_size, "init_module"), "init_module")
+        )
+
+    for start, end, label in named_regions:
+        if start < ram_origin or end > ram_end:
+            violations.append(
+                f"{label} [0x{start:x}, 0x{end:x}) lies outside RAM [0x{ram_origin:x}, 0x{ram_end:x})"
+            )
+
+    for ov in _find_overlapping_intervals(named_regions):
+        violations.append(
+            f"{ov['first']} overlaps {ov['second']} at [0x{ov['overlap_start']:x}, 0x{ov['overlap_end']:x})"
+        )
+
+    for res in reserved_regions or []:
+        r_start = int(res["origin"])
+        r_end = _check_u64_add(r_start, int(res["length"]), f"reserved:{res.get('name', 'unknown')}")
+        for start, end, label in named_regions:
+            if start < r_end and end > r_start:
+                violations.append(
+                    f"{label} [0x{start:x}, 0x{end:x}) overlaps reserved region '{res.get('name', 'unknown')}' [0x{r_start:x}, 0x{r_end:x})"
+                )
+
+    return {
+        "status": STATUS_FAIL if violations else STATUS_PASS,
+        "violations": violations,
+        "ram_origin": ram_origin,
+        "ram_end": ram_end,
+    }

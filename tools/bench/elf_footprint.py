@@ -17,13 +17,18 @@ import struct
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+TOOLS_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = TOOLS_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 # Reuse the existing ELF header identification without modifying the verifier.
-# Not "verify", which may already be tools/agents/verify.py.
-from tools.verify.kernel_verifier import ELFError, check_elf
+try:
+    from tools.verify.kernel_verifier import ELFError, check_elf
+except ImportError:
+    if str(TOOLS_DIR) not in sys.path:
+        sys.path.insert(0, str(TOOLS_DIR))
+    from verify.kernel_verifier import ELFError, check_elf
 
 
 MEASUREMENT_SCOPE = (
