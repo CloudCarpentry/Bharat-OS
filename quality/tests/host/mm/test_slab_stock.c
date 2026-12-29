@@ -175,10 +175,43 @@ static void test_no_memory(void) {
   g_limit = ARENA_PAGES;
 }
 
+/* A cache gives away the lowest free object, every object of a page, and nothing behind it.
+ * The sizes leave the last word of the bitmap full, nearly empty and partly used. */
+static void test_cache_takes_lowest_free(void) {
+  static const size_t sizes[] = {16U, 48U, 64U, 112U, 128U, 240U, 1360U, 2048U, 4096U};
+  static kcache_t cache;
+  static void *objects[2U * KCACHE_MAX_OBJS_PER_PAGE];
+  t_cpu = 0U;
+  for (uint32_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); ++s) {
+    const uint32_t per_page = (uint32_t)(PAGE_SIZE / sizes[s]);
+    memset(&cache, 0, sizeof(cache));
+    cache.object_size = sizes[s];
+    cache.objs_per_page = per_page;
+    for (uint32_t i = 0; i < 2U * per_page; ++i) {
+      objects[i] = kcache_alloc(&cache);
+      assert(cache.num_pages == i / per_page + 1U);
+      assert((uintptr_t)objects[i] == cache.pages[i / per_page] + (i % per_page) * sizes[s]);
+    }
+    /* The last object of the first page, then one before it */
+    void *last = objects[per_page - 1U];
+    void *middle = objects[per_page / 2U];
+    kcache_free(&cache, objects[2U * per_page - 1U]);
+    kcache_free(&cache, last);
+    assert(kcache_alloc(&cache) == last);
+    if (middle != last) {
+      kcache_free(&cache, last);
+      kcache_free(&cache, middle);
+      assert(kcache_alloc(&cache) == middle && kcache_alloc(&cache) == last);
+    }
+    assert(kcache_alloc(&cache) == objects[2U * per_page - 1U] && cache.num_pages == 2U);
+  }
+}
+
 int main(void) {
   test_free_on_another_cpu();
   test_double_free_does_no_harm();
   test_cpus_exchange_objects();
+  test_cache_takes_lowest_free();
   test_nothing_is_lost(32U, 16U);
   test_nothing_is_lost(64U, 16U);
   test_nothing_is_lost(256U, 16U);

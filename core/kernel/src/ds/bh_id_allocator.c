@@ -1,43 +1,7 @@
 #include <bharat/kernel/ds/bh_id_allocator.h>
+#include <bharat/kernel/ds/bh_bitscan.h>
 #include <kernel/status.h>
 #include <lib/base/string.h>
-
-static inline uint32_t bh_id_ctz_u8(uint8_t v) {
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(BHARAT_BITMAP_PORTABLE_FALLBACK)
-    return (uint32_t)__builtin_ctz((unsigned int)v);
-#else
-    uint32_t n = 0;
-    if ((v & 0x0Fu) == 0u) { n += 4u; v >>= 4u; }
-    if ((v & 0x03u) == 0u) { n += 2u; v >>= 2u; }
-    if ((v & 0x01u) == 0u) { n += 1u; }
-    return n;
-#endif
-}
-
-static inline uint32_t bh_id_ctz_word(size_t v) {
-#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
-    for (size_t b = 0; b < sizeof(size_t); b++) {
-        uint8_t byte_val = (uint8_t)(v >> ((sizeof(size_t) - 1u - b) * 8u));
-        if (byte_val != 0u) {
-            return (uint32_t)(b * 8u) + bh_id_ctz_u8(byte_val);
-        }
-    }
-    return 0;
-#elif (defined(__GNUC__) || defined(__clang__)) && !defined(BHARAT_BITMAP_PORTABLE_FALLBACK)
-    if (sizeof(size_t) == 8u) {
-        return (uint32_t)__builtin_ctzll((unsigned long long)v);
-    }
-    return (uint32_t)__builtin_ctzl((unsigned long)v);
-#else
-    uint32_t n = 0;
-    if (sizeof(size_t) == 8u) {
-        if ((v & (size_t)0xFFFFFFFFu) == 0u) { n += 32u; v >>= 32u; }
-    }
-    if ((v & (size_t)0xFFFFu) == 0u) { n += 16u; v >>= 16u; }
-    if ((v & (size_t)0xFFu) == 0u) { n += 8u; v >>= 8u; }
-    return n + bh_id_ctz_u8((uint8_t)(v & 0xFFu));
-#endif
-}
 
 static bool find_clear_in_range(const uint8_t *bitmap, uint32_t lo, uint32_t hi, uint32_t *out_id) {
     if (lo >= hi) {
@@ -52,7 +16,7 @@ static bool find_clear_in_range(const uint8_t *bitmap, uint32_t lo, uint32_t hi,
     if (first_byte == last_byte) {
         uint8_t inv = (uint8_t)(~bitmap[first_byte]) & (uint8_t)(start_mask & end_mask);
         if (inv != 0u) {
-            *out_id = (first_byte << 3u) + bh_id_ctz_u8(inv);
+            *out_id = (first_byte << 3u) + bh_ctz_u32(inv);
             return true;
         }
         return false;
@@ -62,7 +26,7 @@ static bool find_clear_in_range(const uint8_t *bitmap, uint32_t lo, uint32_t hi,
     if ((lo & 7u) != 0u) {
         uint8_t inv = (uint8_t)(~bitmap[cur]) & start_mask;
         if (inv != 0u) {
-            *out_id = (cur << 3u) + bh_id_ctz_u8(inv);
+            *out_id = (cur << 3u) + bh_ctz_u32(inv);
             return true;
         }
         cur++;
@@ -73,17 +37,16 @@ static bool find_clear_in_range(const uint8_t *bitmap, uint32_t lo, uint32_t hi,
     while (cur < full_end && (((uintptr_t)(bitmap + cur) & (sizeof(size_t) - 1u)) != 0u)) {
         uint8_t inv = (uint8_t)~bitmap[cur];
         if (inv != 0u) {
-            *out_id = (cur << 3u) + bh_id_ctz_u8(inv);
+            *out_id = (cur << 3u) + bh_ctz_u32(inv);
             return true;
         }
         cur++;
     }
 
     while (cur + (uint32_t)sizeof(size_t) <= full_end) {
-        size_t word;
-        memcpy(&word, bitmap + cur, sizeof(word));
+        const size_t word = bh_bitmap_load_word(bitmap + cur);
         if (word != ~(size_t)0u) {
-            *out_id = (cur << 3u) + bh_id_ctz_word(~word);
+            *out_id = (cur << 3u) + bh_bitmap_word_first(~word);
             return true;
         }
         cur += (uint32_t)sizeof(size_t);
@@ -92,7 +55,7 @@ static bool find_clear_in_range(const uint8_t *bitmap, uint32_t lo, uint32_t hi,
     while (cur < full_end) {
         uint8_t inv = (uint8_t)~bitmap[cur];
         if (inv != 0u) {
-            *out_id = (cur << 3u) + bh_id_ctz_u8(inv);
+            *out_id = (cur << 3u) + bh_ctz_u32(inv);
             return true;
         }
         cur++;
@@ -101,7 +64,7 @@ static bool find_clear_in_range(const uint8_t *bitmap, uint32_t lo, uint32_t hi,
     if ((hi & 7u) != 0u) {
         uint8_t inv = (uint8_t)(~bitmap[last_byte]) & end_mask;
         if (inv != 0u) {
-            *out_id = (last_byte << 3u) + bh_id_ctz_u8(inv);
+            *out_id = (last_byte << 3u) + bh_ctz_u32(inv);
             return true;
         }
     }

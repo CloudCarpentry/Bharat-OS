@@ -100,6 +100,7 @@ Use for: scheduler runnable queues, wait queues, timer buckets, object lifecycle
 Use for: small ID allocation, CPU masks, page-frame availability map, capability slot availability.
 - `bh_bitmap_t`: native-word (`size_t`) aligned scanning with byte-level prefix/suffix and partial-tail masking, `memset` range operations with boundary masks, overflow-safe range validation, and portable CTZ software fallback (`BHARAT_BITMAP_PORTABLE_FALLBACK`).
 - `bh_id_allocator_t`: circular `next_hint` allocation implemented as two bounded range scans (`[next_hint, capacity)` and `[0, next_hint)`) without per-slot modulo arithmetic. Linear word-level scanning remains $O(N / w)$; hierarchical summary bitmaps are deferred until table sizes exceed 65,536 with sustained high occupancy.
+- `bh_bitscan.h`: the search within one word, shared by both and by the bitmaps of `slab.c`, which are updated with atomic stores and so do not use `bh_bitmap_t`. Words are read with `bh_bitmap_load_word()`, because a plain `memcpy()` is a call in the kernel (`-fno-builtin`).
 - `bh_bitmap_find_first_clear`
 - `bh_bitmap_set_range`
 
