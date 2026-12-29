@@ -1,18 +1,36 @@
 # TCP Feature Status Matrix
 
+Updated by BH-NET-STREAM-001 (native stream reliability). See
+`docs/reviews/BH-NET-STREAM-001.md` for implementation and runtime evidence.
+
 ## Socket Lifecycle
 - **Supported:**
-  - Socket creation (`socket_create`)
-  - Binding to an IP and Port (`socket_bind`)
-  - Listening (`tcp_listen`), active open (`tcp_connect`), graceful close (`tcp_close`), and abort (`tcp_abort`).
-  - Initializing TCP socket state variables (`tcp_state`, `tcp_remote_ip`, `tcp_remote_port`, `tcp_iss`, `tcp_irs`, `tcp_snd_una`, `tcp_seq`, `tcp_ack`, `tcp_window`, `tcp_peer_window`).
+  - Socket creation (`socket_create`), binding (`socket_bind`), listening with a
+    bounded backlog (`tcp_listen` / `tcp_listen_backlog`), active open
+    (`tcp_connect`), graceful close (`tcp_close`), and abort (`tcp_abort`).
+  - Initializing TCP socket state variables (`tcp_state`, `tcp_remote_ip`,
+    `tcp_remote_port`, `tcp_iss`, `tcp_irs`, `tcp_snd_una`, `tcp_seq`,
+    `tcp_ack`, `tcp_window`, `tcp_peer_window`, `tcp_was_established`).
+  - Multiple accept-queued children per listening socket with exact 4-tuple
+    lookup before listener fallback.
+  - IPC connection-progress polling through repeated
+    `NETSTACK_OP_SOCKET_CONNECT`: `AGAIN` while connecting, `OK` when
+    established, and explicit `REFUSED`, `TIMEOUT`, `RESET`, or `STATE` results.
+    No wire layout or opcode change was required.
 - **Missing / Future Milestones:**
-  - Listen backlog queue (multiple concurrent connections on a single listening socket).
+  - Production reachability of the IPC handler, authenticated envelope
+    dispatch, and the service event loop remain runtime follow-up work.
 
 ## TCP States
 - **Supported:**
-  - All 11 RFC 793 states: `TCP_STATE_CLOSED`, `TCP_STATE_LISTEN`, `TCP_STATE_SYN_SENT`, `TCP_STATE_SYN_RECEIVED`, `TCP_STATE_ESTABLISHED`, `TCP_STATE_FIN_WAIT_1`, `TCP_STATE_FIN_WAIT_2`, `TCP_STATE_CLOSE_WAIT`, `TCP_STATE_CLOSING`, `TCP_STATE_LAST_ACK`, `TCP_STATE_TIME_WAIT`.
-  - Three-way handshake, simultaneous open, active/passive close, simultaneous close, half-close (`CLOSE_WAIT` TX), and `RST` handling.
+  - All 11 RFC 793 states: `TCP_STATE_CLOSED`, `TCP_STATE_LISTEN`,
+    `TCP_STATE_SYN_SENT`, `TCP_STATE_SYN_RECEIVED`, `TCP_STATE_ESTABLISHED`,
+    `TCP_STATE_FIN_WAIT_1`, `TCP_STATE_FIN_WAIT_2`, `TCP_STATE_CLOSE_WAIT`,
+    `TCP_STATE_CLOSING`, `TCP_STATE_LAST_ACK`, `TCP_STATE_TIME_WAIT`.
+  - Three-way handshake, simultaneous open, active/passive close, simultaneous
+    close, half-close (`CLOSE_WAIT` TX), and `RST` handling.
+  - `tcp_was_established` distinguishes a connect-phase RST (refused) from a
+    post-establishment peer reset.
 
 ## Transmission Behavior (TX)
 - **Supported:**
@@ -20,21 +38,50 @@
   - Checksum calculation (pseudo-header and TCP payload).
   - Explicit bounds checking and overflow protection for payload length.
   - Advancing `tcp_seq` solely upon successful output transmission.
-  - Permitted payload transmission in `TCP_STATE_ESTABLISHED` and `TCP_STATE_CLOSE_WAIT`.
-  - Bounded static retransmission pool for SYN, SYN+ACK, payload (`<= 1460` bytes), and FIN segments with exponential backoff (capped at `TCP_MAX_RTO_MS`), configurable retry limit (`tcp_set_retx_config`), timeout close (`tcp_timed_out`), and a controllable monotonic millisecond clock (`tcp_set_clock`, `tcp_timer_tick`, `tcp_timer_poll`).
+  - Permitted payload transmission in `TCP_STATE_ESTABLISHED` and
+    `TCP_STATE_CLOSE_WAIT`.
+  - Bounded static retransmission pool for SYN, SYN+ACK, payload (`<= 1460`
+    bytes), and FIN segments with exponential backoff (capped at
+    `TCP_MAX_RTO_MS`), configurable retry limit (`tcp_set_retx_config`),
+    timeout close (`tcp_timed_out`), and a controllable monotonic millisecond
+    clock (`tcp_set_clock`, `tcp_timer_tick`, `tcp_timer_poll`).
+  - Detailed status through `tcp_tx_ex()`: accepted, temporary retransmission
+    backpressure, not-established/local state, invalid destination, refused,
+    peer reset, timeout, and local transport failure. The legacy `tcp_tx()`
+    wrapper keeps its 0/-1 contract.
+  - TCP IPC send validates that the requested destination matches the
+    connected peer tuple and returns explicit `AGAIN` backpressure instead of
+    treating temporary unavailability as success.
 - **Missing / Future Milestones:**
   - Congestion Control (slow start, congestion avoidance, fast retransmit).
-  - Dynamic RTT estimation (SRTT/RTTVAR) and send-window flow-control enforcement.
+  - Dynamic RTT estimation (SRTT/RTTVAR) and send-window flow-control
+    enforcement.
 
 ## Reception Behavior (RX)
 - **Supported:**
-  - Header validation, options length (`doff >= 5`), illegal flag combination rejection (`SYN|RST`, `SYN|FIN`, `FIN|RST`), and truncated packet rejection.
+  - Header validation, options length (`doff >= 5`), illegal flag combination
+    rejection (`SYN|RST`, `SYN|FIN`, `FIN|RST`), and truncated packet rejection.
   - Checksum validation (software and HW offload flags).
-  - RFC 793 sequence acceptability check and modular 32-bit sequence comparisons (wraparound-safe).
+  - RFC 793 sequence acceptability check and modular 32-bit sequence comparisons
+    (wraparound-safe).
   - Socket lookup routing and peer tuple checking.
-  - In-order payload delivery, overlapping retransmission trimming, and duplicate ACKs for out-of-order segments.
+  - In-order payload delivery, overlapping retransmission trimming, and
+    duplicate ACKs for out-of-order segments.
   - Full state transitions on incoming `SYN`, `ACK`, `FIN`, and `RST`.
-  - `RST` responses for unbound/closed ports and unacceptable ACKs (without replying to incoming `RST`).
-  - `TIME_WAIT` expiry timer driven by the controllable monotonic clock (refreshed on duplicate `FIN`).
+  - `RST` responses for unbound/closed ports and unacceptable ACKs (without
+    replying to incoming `RST`).
+  - `TIME_WAIT` expiry timer driven by the controllable monotonic clock
+    (refreshed on duplicate `FIN`).
+  - Bounded TCP IPC receive ring with flow-control feedback:
+    `tcp_rx_deliver` accepts only the prefix that fits, `RCV.NXT` advances only
+    for accepted bytes, unaccepted bytes remain unacknowledged for peer
+    retransmission, and the advertised window reflects remaining capacity.
+    `SOCKET_RECV` advertises newly freed capacity with a window-update ACK.
+  - Buffered bytes are delivered before orderly EOF (`NETSTACK_IPC_ERR_EOF`).
+    Empty receives distinguish `AGAIN`, `EOF`, `RESET`, `REFUSED`, `TIMEOUT`,
+    and `STATE`. UDP keeps bounded datagram-drop behavior.
 - **Missing / Future Milestones:**
   - Out-of-order segment reassembly buffer.
+  - Periodic zero-window persist probing and retransmission of window-update
+    ACKs if a window update is lost.
+  - Real virtio-net packet RX path (current service driver path is stubbed).

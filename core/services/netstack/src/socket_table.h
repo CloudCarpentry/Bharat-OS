@@ -35,6 +35,7 @@ typedef struct {
     uint8_t  tcp_fin_received; // Peer FIN has been received
     uint8_t  tcp_rst_received; // Connection was aborted by peer RST
     uint8_t  tcp_timed_out;    // Connection closed after exhausting retries
+    uint8_t  tcp_was_established; // State reached ESTABLISHED (distinguishes RST phase)
     uint8_t  tcp_max_retries;  // Max retransmission attempts before timeout
     uint8_t  tcp_time_wait_armed; // 1 when TIME_WAIT expiry deadline is active
     uint32_t tcp_rto_ms;       // Initial retransmission timeout (ms)
@@ -49,6 +50,11 @@ typedef struct {
 
     // Callback slot for incoming packets
     void (*rx_callback)(int id, uint32_t src_ip, uint16_t src_port, const uint8_t *data, uint16_t len);
+    // Optional TCP stream callback: accepts a prefix of data, returns accepted bytes,
+    // and reports the new advertised receive window. Enables flow control without drops.
+    uint16_t (*tcp_rx_deliver)(int id, uint32_t src_ip, uint16_t src_port,
+                               const uint8_t *data, uint16_t len,
+                               uint16_t *out_window);
 } socket_t;
 
 /* Initialize the socket table */
@@ -69,6 +75,10 @@ int socket_close(int id);
 
 /* Set the RX callback for a socket */
 int socket_set_rx_callback(int id, void (*callback)(int, uint32_t, uint16_t, const uint8_t *, uint16_t));
+
+/* Set the TCP stream delivery callback for a socket */
+int socket_set_tcp_rx_deliver(int id, uint16_t (*callback)(int, uint32_t, uint16_t,
+                                                            const uint8_t *, uint16_t, uint16_t *));
 
 /* Lookup a bound socket by IP and port */
 socket_t *socket_lookup(uint32_t local_ip, uint16_t local_port);

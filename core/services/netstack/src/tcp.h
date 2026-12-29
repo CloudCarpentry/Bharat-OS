@@ -90,8 +90,27 @@ typedef int (*tcp_output_hook_t)(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip,
 /* Process incoming TCP segment */
 int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip);
 
+/* Detailed TCP transmit result for callers that must distinguish backpressure
+ * and connection state from successful acceptance. */
+typedef enum {
+    TCP_TX_OK = 0,
+    TCP_TX_ERR_INVALID = -1,
+    TCP_TX_ERR_STATE = -2,
+    TCP_TX_ERR_BACKPRESSURE = -3,
+    TCP_TX_ERR_RESET = -4,
+    TCP_TX_ERR_TIMEOUT = -5,
+    TCP_TX_ERR_TRANSPORT = -6,
+    TCP_TX_ERR_REFUSED = -7
+} tcp_tx_status_t;
+
+tcp_tx_status_t tcp_tx_ex(int sock_id, uint32_t dst_ip, uint16_t dst_port,
+                          const uint8_t *data, uint16_t len);
+
 /* Transmit data payload on an established or CLOSE_WAIT TCP socket */
 int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data, uint16_t len);
+
+/* Update advertised receive window and emit a window-update ACK when synchronized. */
+int tcp_advertise_window(int sock_id, uint16_t window);
 
 /* Connection lifecycle operations */
 #define TCP_LISTEN_BACKLOG_MAX 8

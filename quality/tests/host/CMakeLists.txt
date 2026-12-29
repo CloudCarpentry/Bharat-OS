@@ -2103,6 +2103,29 @@ target_compile_options(test_netstack_ipc PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_netstack_ipc COMMAND test_netstack_ipc)
 set_tests_properties(host_test_netstack_ipc PROPERTIES LABELS "netstack;network;ipc;security")
 
+add_executable(test_netstack_stream
+    test_netstack_stream.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_stream PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_stream PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_stream PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_stream COMMAND test_netstack_stream)
+set_tests_properties(host_test_netstack_stream PROPERTIES LABELS "netstack;network;ipc;tcp;security")
+
 add_subdirectory(ipc)
 
 # SPDX-License-Identifier: MIT
