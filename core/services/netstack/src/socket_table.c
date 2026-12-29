@@ -18,6 +18,7 @@ static void socket_reset_tcp(socket_t *s) {
     s->tcp_fin_received = 0;
     s->tcp_rst_received = 0;
     s->tcp_timed_out = 0;
+    s->tcp_was_established = 0;
     s->tcp_max_retries = TCP_MAX_RETRIES;
     s->tcp_time_wait_armed = 0;
     s->tcp_rto_ms = TCP_INITIAL_RTO_MS;
@@ -40,6 +41,7 @@ void socket_table_init(void) {
         sockets[i].local_port = 0;
         sockets[i].flags = 0;
         sockets[i].rx_callback = NULL;
+        sockets[i].tcp_rx_deliver = NULL;
         socket_reset_tcp(&sockets[i]);
     }
 }
@@ -53,6 +55,7 @@ int socket_create(void) {
             sockets[i].local_port = 0;
             sockets[i].flags = 0;
             sockets[i].rx_callback = NULL;
+            sockets[i].tcp_rx_deliver = NULL;
             socket_reset_tcp(&sockets[i]);
             return i;
         }
@@ -79,6 +82,7 @@ int socket_create_child(int parent_id, uint32_t local_ip, uint16_t local_port,
     child->tcp_rto_ms = parent->tcp_rto_ms;
     child->tcp_max_retries = parent->tcp_max_retries;
     child->rx_callback = parent->rx_callback;
+    child->tcp_rx_deliver = parent->tcp_rx_deliver;
     child->tcp_parent_id = parent_id;
     return id;
 }
@@ -146,6 +150,7 @@ int socket_close(int id) {
     s->local_port = 0;
     s->flags = 0;
     s->rx_callback = NULL;
+    s->tcp_rx_deliver = NULL;
     socket_reset_tcp(s);
     return 0;
 }
@@ -153,6 +158,13 @@ int socket_close(int id) {
 int socket_set_rx_callback(int id, void (*callback)(int, uint32_t, uint16_t, const uint8_t *, uint16_t)) {
     if (id < 0 || id >= MAX_SOCKETS || sockets[id].state == SOCK_STATE_CLOSED) return -1;
     sockets[id].rx_callback = callback;
+    return 0;
+}
+
+int socket_set_tcp_rx_deliver(int id, uint16_t (*callback)(int, uint32_t, uint16_t,
+                                                             const uint8_t *, uint16_t, uint16_t *)) {
+    if (id < 0 || id >= MAX_SOCKETS || sockets[id].state == SOCK_STATE_CLOSED) return -1;
+    sockets[id].tcp_rx_deliver = callback;
     return 0;
 }
 

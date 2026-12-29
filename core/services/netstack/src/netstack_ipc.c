@@ -14,6 +14,9 @@ typedef struct {
     uint32_t generation;
     uint32_t last_src_ip;
     uint16_t last_src_port;
+    uint8_t  connect_started;
+    uint32_t connect_addr;
+    uint16_t connect_port;
     uint8_t  rx_buf[NETSTACK_IPC_RX_CAP];
 } ipc_sock_meta_t;
 
@@ -28,6 +31,7 @@ static uint32_t alloc_generation(void) {
     return g;
 }
 
+/* UDP datagram delivery: preserve bounded datagram-drop behavior. */
 static void ipc_rx_callback(int sock_id, uint32_t src_ip, uint16_t src_port,
                             const uint8_t *data, uint16_t len) {
     if (sock_id < 0 || sock_id >= MAX_SOCKETS || !data || len == 0u) {
@@ -42,12 +46,44 @@ static void ipc_rx_callback(int sock_id, uint32_t src_ip, uint16_t src_port,
 
     for (uint16_t i = 0; i < len; i++) {
         if (m->rx_count >= NETSTACK_IPC_RX_CAP) {
-            break; /* Bounded drop on full RX buffer */
+            break; /* Bounded datagram drop; TCP uses ipc_tcp_rx_deliver instead. */
         }
         m->rx_buf[m->rx_tail] = data[i];
         m->rx_tail = (uint16_t)((m->rx_tail + 1u) % NETSTACK_IPC_RX_CAP);
         m->rx_count++;
     }
+}
+
+/* TCP stream delivery: accept as much as fits in the bounded ring and report
+ * remaining receive window. The TCP layer advances RCV.NXT only for accepted
+ * bytes, so unaccepted bytes are retransmitted instead of silently dropped. */
+static uint16_t ipc_tcp_rx_deliver(int sock_id, uint32_t src_ip, uint16_t src_port,
+                                   const uint8_t *data, uint16_t len,
+                                   uint16_t *out_window) {
+    if (out_window) {
+        *out_window = 0u;
+    }
+    if (sock_id < 0 || sock_id >= MAX_SOCKETS || !data || len == 0u) {
+        return 0u;
+    }
+    ipc_sock_meta_t *m = &g_ipc_meta[sock_id];
+    if (!m->in_use) {
+        return 0u;
+    }
+    m->last_src_ip = src_ip;
+    m->last_src_port = src_port;
+
+    uint16_t free_bytes = (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count);
+    uint16_t take = (len < free_bytes) ? len : free_bytes;
+    for (uint16_t i = 0; i < take; i++) {
+        m->rx_buf[m->rx_tail] = data[i];
+        m->rx_tail = (uint16_t)((m->rx_tail + 1u) % NETSTACK_IPC_RX_CAP);
+        m->rx_count++;
+    }
+    if (out_window) {
+        *out_window = (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count);
+    }
+    return take;
 }
 
 static void reset_meta_slot(int sock_id) {
@@ -82,6 +118,67 @@ static int32_t authorize_socket(const netstack_ipc_caller_t *caller,
     }
     *out_meta = m;
     return NETSTACK_IPC_OK;
+}
+
+static int32_t ipc_tcp_closed_status(const socket_t *sock) {
+    if (!sock) {
+        return NETSTACK_IPC_ERR_STATE;
+    }
+    if (sock->tcp_timed_out) {
+        return NETSTACK_IPC_ERR_TIMEOUT;
+    }
+    if (sock->tcp_rst_received) {
+        return sock->tcp_was_established ? NETSTACK_IPC_ERR_RESET
+                                         : NETSTACK_IPC_ERR_REFUSED;
+    }
+    return NETSTACK_IPC_ERR_STATE;
+}
+
+static int ipc_tcp_is_connected_state(tcp_state_t state) {
+    return state == TCP_STATE_ESTABLISHED ||
+           state == TCP_STATE_CLOSE_WAIT ||
+           state == TCP_STATE_FIN_WAIT_1 ||
+           state == TCP_STATE_FIN_WAIT_2 ||
+           state == TCP_STATE_CLOSING ||
+           state == TCP_STATE_LAST_ACK ||
+           state == TCP_STATE_TIME_WAIT;
+}
+
+static int32_t ipc_tcp_recv_empty_status(const socket_t *sock) {
+    if (!sock) {
+        return NETSTACK_IPC_ERR_STATE;
+    }
+    if (sock->tcp_rst_received || sock->tcp_timed_out) {
+        return ipc_tcp_closed_status(sock);
+    }
+    if (sock->tcp_fin_received ||
+        sock->tcp_state == TCP_STATE_CLOSE_WAIT ||
+        sock->tcp_state == TCP_STATE_CLOSING ||
+        sock->tcp_state == TCP_STATE_LAST_ACK ||
+        sock->tcp_state == TCP_STATE_TIME_WAIT ||
+        (sock->tcp_state == TCP_STATE_CLOSED && sock->tcp_was_established)) {
+        return NETSTACK_IPC_ERR_EOF;
+    }
+    if (sock->tcp_state == TCP_STATE_ESTABLISHED ||
+        sock->tcp_state == TCP_STATE_FIN_WAIT_1 ||
+        sock->tcp_state == TCP_STATE_FIN_WAIT_2) {
+        return NETSTACK_IPC_ERR_AGAIN;
+    }
+    return NETSTACK_IPC_ERR_STATE;
+}
+
+static int32_t ipc_tcp_tx_status_to_ipc(tcp_tx_status_t tx) {
+    switch (tx) {
+        case TCP_TX_OK:             return NETSTACK_IPC_OK;
+        case TCP_TX_ERR_INVALID:    return NETSTACK_IPC_ERR_INVALID;
+        case TCP_TX_ERR_STATE:      return NETSTACK_IPC_ERR_STATE;
+        case TCP_TX_ERR_BACKPRESSURE: return NETSTACK_IPC_ERR_AGAIN;
+        case TCP_TX_ERR_RESET:      return NETSTACK_IPC_ERR_RESET;
+        case TCP_TX_ERR_TIMEOUT:    return NETSTACK_IPC_ERR_TIMEOUT;
+        case TCP_TX_ERR_TRANSPORT:  return NETSTACK_IPC_ERR_TRANSPORT;
+        case TCP_TX_ERR_REFUSED:    return NETSTACK_IPC_ERR_REFUSED;
+        default:                    return NETSTACK_IPC_ERR_STATE;
+    }
 }
 
 void netstack_ipc_init(void) {
@@ -126,7 +223,15 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
             g_ipc_meta[sid].proto = (uint8_t)req->proto;
             g_ipc_meta[sid].owner_id = caller->caller_id;
             g_ipc_meta[sid].generation = alloc_generation();
-            (void)socket_set_rx_callback(sid, ipc_rx_callback);
+            if (req->proto == NETSTACK_PROTO_TCP) {
+                socket_t *s = socket_get(sid);
+                if (s) {
+                    s->tcp_window = NETSTACK_IPC_RX_CAP;
+                }
+                (void)socket_set_tcp_rx_deliver(sid, ipc_tcp_rx_deliver);
+            } else {
+                (void)socket_set_rx_callback(sid, ipc_rx_callback);
+            }
 
             resp->status = NETSTACK_IPC_OK;
             resp->sock_id = sid;
@@ -201,7 +306,13 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
             g_ipc_meta[child_id].proto = NETSTACK_PROTO_TCP;
             g_ipc_meta[child_id].owner_id = caller->caller_id;
             g_ipc_meta[child_id].generation = alloc_generation();
-            (void)socket_set_rx_callback(child_id, ipc_rx_callback);
+            (void)socket_set_tcp_rx_deliver(child_id, ipc_tcp_rx_deliver);
+            if (child) {
+                if (child->tcp_window != NETSTACK_IPC_RX_CAP) {
+                    /* Reopen a window that was closed while data arrived before accept. */
+                    (void)tcp_advertise_window(child_id, NETSTACK_IPC_RX_CAP);
+                }
+            }
 
             resp->status = NETSTACK_IPC_OK;
             resp->sock_id = child_id;
@@ -223,13 +334,43 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
                 resp->status = NETSTACK_IPC_ERR_INVALID;
                 break;
             }
-            if (tcp_connect(req->sock_id, req->addr, req->port) != 0) {
+            if (req->addr == 0u || req->port == 0u) {
+                resp->status = NETSTACK_IPC_ERR_INVALID;
+                break;
+            }
+            if (!m->connect_started) {
+                if (tcp_connect(req->sock_id, req->addr, req->port) != 0) {
+                    socket_t *s = socket_get(req->sock_id);
+                    resp->status = ipc_tcp_closed_status(s);
+                    break;
+                }
+                m->connect_started = 1u;
+                m->connect_addr = req->addr;
+                m->connect_port = req->port;
+            } else if (req->addr != m->connect_addr || req->port != m->connect_port) {
+                resp->status = NETSTACK_IPC_ERR_INVALID;
+                break;
+            }
+
+            socket_t *s = socket_get(req->sock_id);
+            if (!s) {
                 resp->status = NETSTACK_IPC_ERR_STATE;
                 break;
             }
-            resp->status = NETSTACK_IPC_OK;
             resp->sock_id = req->sock_id;
             resp->cap_generation = m->generation;
+            if (ipc_tcp_is_connected_state(s->tcp_state)) {
+                resp->status = NETSTACK_IPC_OK;
+                resp->peer_addr = s->tcp_remote_ip;
+                resp->peer_port = s->tcp_remote_port;
+            } else if (s->tcp_state == TCP_STATE_SYN_SENT ||
+                       s->tcp_state == TCP_STATE_SYN_RECEIVED) {
+                resp->status = NETSTACK_IPC_ERR_AGAIN;
+            } else if (s->tcp_state == TCP_STATE_CLOSED) {
+                resp->status = ipc_tcp_closed_status(s);
+            } else {
+                resp->status = NETSTACK_IPC_ERR_STATE;
+            }
             break;
         }
 
@@ -243,15 +384,24 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
                 resp->status = NETSTACK_IPC_ERR_INVALID;
                 break;
             }
-            int rc = -1;
-            if (m->proto == NETSTACK_PROTO_UDP) {
-                rc = udp_tx(req->sock_id, req->addr, req->port, req->data, req->data_len);
-            } else if (m->proto == NETSTACK_PROTO_TCP) {
-                rc = tcp_tx(req->sock_id, req->addr, req->port, req->data, req->data_len);
-            }
-            resp->status = (rc == 0) ? NETSTACK_IPC_OK : NETSTACK_IPC_ERR_STATE;
             resp->sock_id = req->sock_id;
-            resp->data_len = (rc == 0) ? req->data_len : 0u;
+            if (m->proto == NETSTACK_PROTO_UDP) {
+                int rc = udp_tx(req->sock_id, req->addr, req->port, req->data, req->data_len);
+                resp->status = (rc == 0) ? NETSTACK_IPC_OK : NETSTACK_IPC_ERR_STATE;
+                resp->data_len = (rc == 0) ? req->data_len : 0u;
+            } else if (m->proto == NETSTACK_PROTO_TCP) {
+                tcp_tx_status_t tx = tcp_tx_ex(req->sock_id, req->addr, req->port,
+                                               req->data, req->data_len);
+                resp->status = ipc_tcp_tx_status_to_ipc(tx);
+                resp->data_len = (tx == TCP_TX_OK) ? req->data_len : 0u;
+                socket_t *s = socket_get(req->sock_id);
+                if (s) {
+                    resp->peer_addr = s->tcp_remote_ip;
+                    resp->peer_port = s->tcp_remote_port;
+                }
+            } else {
+                resp->status = NETSTACK_IPC_ERR_INVALID;
+            }
             break;
         }
 
@@ -266,7 +416,13 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
                 max_out = NETSTACK_IPC_MAX_PAYLOAD;
             }
             if (m->rx_count == 0u) {
-                resp->status = NETSTACK_IPC_ERR_AGAIN;
+                if (m->proto == NETSTACK_PROTO_TCP) {
+                    resp->status = ipc_tcp_recv_empty_status(socket_get(req->sock_id));
+                    resp->sock_id = req->sock_id;
+                    resp->cap_generation = m->generation;
+                } else {
+                    resp->status = NETSTACK_IPC_ERR_AGAIN;
+                }
                 break;
             }
             uint16_t take = (m->rx_count < max_out) ? m->rx_count : max_out;
@@ -280,6 +436,11 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
             resp->peer_addr = m->last_src_ip;
             resp->peer_port = m->last_src_port;
             resp->data_len = take;
+            if (m->proto == NETSTACK_PROTO_TCP) {
+                /* Advertise newly available receive capacity. */
+                (void)tcp_advertise_window(req->sock_id,
+                                           (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count));
+            }
             break;
         }
 

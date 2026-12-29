@@ -472,6 +472,7 @@ int tcp_listen_backlog(int sock_id, uint8_t backlog) {
     sock->tcp_fin_received = 0;
     sock->tcp_rst_received = 0;
     sock->tcp_timed_out = 0;
+    sock->tcp_was_established = 0;
     sock->tcp_retx_count = 0;
     sock->tcp_time_wait_armed = 0;
     sock->tcp_time_wait_deadline_ms = 0;
@@ -556,6 +557,7 @@ int tcp_connect(int sock_id, uint32_t dst_ip, uint16_t dst_port) {
     sock->tcp_fin_received = 0;
     sock->tcp_rst_received = 0;
     sock->tcp_timed_out = 0;
+    sock->tcp_was_established = 0;
     sock->tcp_retx_count = 0;
     sock->tcp_time_wait_armed = 0;
     sock->tcp_time_wait_deadline_ms = 0;
@@ -731,6 +733,7 @@ static int tcp_rx_listen(socket_t *listener, const tcphdr_t *tcph,
     child->tcp_fin_received = 0;
     child->tcp_rst_received = 0;
     child->tcp_timed_out = 0;
+    child->tcp_was_established = 0;
     child->tcp_retx_count = 0;
     child->tcp_state = TCP_STATE_SYN_RECEIVED;
 
@@ -797,6 +800,7 @@ static int tcp_rx_syn_sent(socket_t *sock, const tcphdr_t *tcph,
         sock->tcp_snd_una = seg_ack;
         tcp_retx_ack(sock->id, sock->tcp_snd_una);
         sock->tcp_state = TCP_STATE_ESTABLISHED;
+        sock->tcp_was_established = 1;
         return tcp_emit_segment(dst_ip, sock->local_port, src_ip, src_port,
                                 sock->tcp_seq, sock->tcp_ack, TCP_FLAG_ACK,
                                 sock->tcp_window, NULL, 0);
@@ -892,6 +896,7 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
             tcp_retx_ack(sock->id, sock->tcp_snd_una);
             sock->tcp_peer_window = seg_wnd;
             sock->tcp_state = TCP_STATE_ESTABLISHED;
+            sock->tcp_was_established = 1;
             return tcp_emit_segment(dst_ip, dst_port, src_ip, src_port,
                                     sock->tcp_seq, sock->tcp_ack, TCP_FLAG_ACK,
                                     sock->tcp_window, NULL, 0);
@@ -939,6 +944,7 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
             tcp_retx_ack(sock->id, sock->tcp_snd_una);
             sock->tcp_peer_window = seg_wnd;
             sock->tcp_state = TCP_STATE_ESTABLISHED;
+            sock->tcp_was_established = 1;
         } else {
             (void)tcp_send_rst(dst_ip, dst_port, src_ip, src_port, seg_ack, 0, 0);
             return 0;
@@ -992,13 +998,28 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
             uint32_t overlap = sock->tcp_ack - seg_seq;
             uint16_t deliver_len = (uint16_t)(payload_len - overlap);
             const uint8_t *deliver_ptr = netbuf_data(nb) + overlap;
+            uint16_t accepted = deliver_len;
 
-            sock->tcp_ack += deliver_len;
-            need_ack = 1;
-
-            if (sock->rx_callback) {
+            if (sock->tcp_rx_deliver) {
+                uint16_t new_window = sock->tcp_window;
+                accepted = sock->tcp_rx_deliver(sock->id, src_ip, src_port,
+                                                deliver_ptr, deliver_len,
+                                                &new_window);
+                if (accepted > deliver_len) {
+                    accepted = deliver_len;
+                }
+                sock->tcp_window = new_window;
+            } else if (sock->rx_callback) {
                 sock->rx_callback(sock->id, src_ip, src_port, deliver_ptr, deliver_len);
             }
+
+            /* Advance only by bytes accepted by the stream consumer. Any remainder
+             * is left unacknowledged and advertised as unavailable window so the
+             * peer retransmits it; accepted bytes are never silently discarded. */
+            if (accepted > 0u) {
+                sock->tcp_ack += accepted;
+            }
+            need_ack = 1;
         } else if (tcp_seq_gt(seg_seq, sock->tcp_ack)) {
             /* Out-of-order segment: do not deliver or advance RCV.NXT; send dup ACK. */
             need_ack = 1;
@@ -1049,25 +1070,43 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
     return 0;
 }
 
-int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data, uint16_t len) {
+tcp_tx_status_t tcp_tx_ex(int sock_id, uint32_t dst_ip, uint16_t dst_port,
+                          const uint8_t *data, uint16_t len) {
     socket_t *sock = socket_get(sock_id);
     if (!sock) {
-        return -1;
+        return TCP_TX_ERR_INVALID;
+    }
+
+    if ((len > 0u && !data) || len > TCP_RETX_MAX_PAYLOAD) {
+        return TCP_TX_ERR_INVALID;
+    }
+    if (dst_ip == 0u || dst_port == 0u) {
+        return TCP_TX_ERR_INVALID;
+    }
+    if (sock->tcp_remote_ip != 0u &&
+        (dst_ip != sock->tcp_remote_ip || dst_port != sock->tcp_remote_port)) {
+        return TCP_TX_ERR_INVALID;
+    }
+
+    if (sock->tcp_state == TCP_STATE_CLOSED) {
+        if (sock->tcp_timed_out) {
+            return TCP_TX_ERR_TIMEOUT;
+        }
+        if (sock->tcp_rst_received) {
+            return sock->tcp_was_established ? TCP_TX_ERR_RESET : TCP_TX_ERR_REFUSED;
+        }
+        return TCP_TX_ERR_STATE;
     }
 
     // Only allow payload transmission in ESTABLISHED or half-closed CLOSE_WAIT
     if (sock->tcp_state != TCP_STATE_ESTABLISHED &&
         sock->tcp_state != TCP_STATE_CLOSE_WAIT) {
-        return -1;
-    }
-
-    if (len > 0 && !data) {
-        return -1;
+        return TCP_TX_ERR_STATE;
     }
 
     uint32_t src_ip = tcp_resolve_src_ip(sock, dst_ip);
     if (src_ip == 0) {
-        return -1;
+        return TCP_TX_ERR_TRANSPORT;
     }
 
     uint8_t flags = TCP_FLAG_ACK | ((len > 0) ? TCP_FLAG_PSH : 0u);
@@ -1078,7 +1117,7 @@ int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data,
         slot = tcp_retx_enqueue(sock, src_ip, sock->local_port, dst_ip, dst_port,
                                 seg_seq, seg_seq + len, flags, data, len);
         if (slot < 0) {
-            return -1;
+            return TCP_TX_ERR_BACKPRESSURE;
         }
     }
 
@@ -1091,9 +1130,48 @@ int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data,
             tcp_retx_cancel_slot(slot, sock->id, seg_seq);
         }
         sock->tcp_seq = seg_seq;
+        return TCP_TX_ERR_TRANSPORT;
     }
 
-    return res;
+    return TCP_TX_OK;
+}
+
+int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data, uint16_t len) {
+    return (tcp_tx_ex(sock_id, dst_ip, dst_port, data, len) == TCP_TX_OK) ? 0 : -1;
+}
+
+int tcp_advertise_window(int sock_id, uint16_t window) {
+    socket_t *sock = socket_get(sock_id);
+    if (!sock) {
+        return -1;
+    }
+
+    sock->tcp_window = window;
+
+    switch (sock->tcp_state) {
+        case TCP_STATE_ESTABLISHED:
+        case TCP_STATE_FIN_WAIT_1:
+        case TCP_STATE_FIN_WAIT_2:
+        case TCP_STATE_CLOSE_WAIT:
+        case TCP_STATE_CLOSING:
+        case TCP_STATE_LAST_ACK:
+        case TCP_STATE_TIME_WAIT:
+            break;
+        default:
+            return 0;
+    }
+
+    if (sock->tcp_remote_ip == 0u || sock->tcp_remote_port == 0u) {
+        return 0;
+    }
+    uint32_t src_ip = tcp_resolve_src_ip(sock, sock->tcp_remote_ip);
+    if (src_ip == 0u) {
+        return 0;
+    }
+    return tcp_emit_segment(src_ip, sock->local_port,
+                            sock->tcp_remote_ip, sock->tcp_remote_port,
+                            sock->tcp_seq, sock->tcp_ack, TCP_FLAG_ACK,
+                            sock->tcp_window, NULL, 0);
 }
 
 int tcp_timer_poll(uint64_t now_ms) {
