@@ -135,7 +135,7 @@ Beyond the active P0/P1/P2 convergence backlog above, the long-term **One Kernel
   - [`docs/roadmap/CORE-SERVICES-ROADMAP.md`](docs/roadmap/CORE-SERVICES-ROADMAP.md) (20 reusable userland services)
   - [`docs/roadmap/DRIVER-ROADMAP.md`](docs/roadmap/DRIVER-ROADMAP.md) (16 reusable driver families)
   - [`docs/roadmap/HARDWARE-BOARD-ROADMAP.md`](docs/roadmap/HARDWARE-BOARD-ROADMAP.md) (`BH-BSP-001`..`010`, reference board candidates)
-  - [`docs/roadmap/PRODUCT-DELIVERY-ROADMAP.md`](docs/roadmap/PRODUCT-DELIVERY-ROADMAP.md) (`BH-DEL-001`..`016`, 8-stage Nirmaan pipeline & image formats)
+  - [`docs/roadmap/PRODUCT-DELIVERY-ROADMAP.md`](docs/roadmap/PRODUCT-DELIVERY-ROADMAP.md) (`BH-DEL-001`..`016`, 8-stage Nirmaan pipeline; `BH-DEL-001` board/pack CLI and `BH-DEL-002` `nirmaan product {plan,build,verify}` implemented)
 - **Industry Verticals** (`docs/roadmap/industries/`): [Desktop & Mobile](docs/roadmap/industries/desktop-mobile.md) · [Android](docs/roadmap/industries/android.md) · [Industrial](docs/roadmap/industries/industrial.md) · [Automotive](docs/roadmap/industries/automotive.md) · [Drone](docs/roadmap/industries/drone.md) · [Robotics](docs/roadmap/industries/robotics.md) · [AI Compute](docs/roadmap/industries/ai-compute.md) · [Cloud Hypervisor](docs/roadmap/industries/cloud-hypervisor.md) · [Networking](docs/roadmap/industries/networking.md) · [Telecom & RAN](docs/roadmap/industries/telecom-ran.md) · [Smart TV & Additional Sectors](docs/roadmap/industries/multimedia-tv.md)
 
 ---

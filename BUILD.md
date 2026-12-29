@@ -882,10 +882,20 @@ The resolver checks it and builds nothing:
 ./nirmaan pack list                                                           # list all product packs & status
 ./nirmaan pack info industrial/monitor                                        # inspect pack components & profiles
 ./nirmaan pack validate industrial/monitor --board qemu-virt-arm64            # board-pack compatibility check
+./nirmaan product plan --pack industrial/monitor --board qemu-virt-arm64       # deterministic product build plan
+./nirmaan product build --pack industrial/monitor --board qemu-virt-arm64 --mode release --smoke
+./nirmaan product verify --manifest build/arm64-edge/manifests/product-manifest.json
 ./nirmaan resolve --pack delivery/packs/industrial/monitor.yaml --output build/monitor.json
 ./nirmaan resolve --target delivery/targets/qemu/arm64_rtos_mmu_lite_headless.yaml  # services of a target
 python3 -m tools.pack_resolver check   # all packs and the list of parts, as in CI
 python3 -m tools.pack_resolver report build/arm64-edge/manifests/pack-report.json   # what a built image has
+```
+
+```powershell
+# Windows PowerShell product workflow
+.\nirmaan.ps1 product plan --pack industrial/monitor --board qemu-virt-arm64
+.\nirmaan.ps1 product build --pack industrial/monitor --board qemu-virt-arm64 --mode release --smoke
+.\nirmaan.ps1 product verify --manifest build/arm64-edge/manifests/product-manifest.json --require-emulator
 ```
 
 A target can name a pack (`pack: industrial/monitor`). Its build then takes the switches

@@ -47,6 +47,11 @@ nirmaan board validate stm32f407_discovery
 nirmaan pack list
 nirmaan pack info industrial/monitor
 nirmaan pack validate industrial/monitor --board qemu-virt-arm64
+
+# Product planning, building, and manifest verification
+nirmaan product plan --pack industrial/monitor --board qemu-virt-arm64
+nirmaan product build --pack industrial/monitor --board qemu-virt-arm64 --mode release --smoke
+nirmaan product verify --manifest build/arm64-edge/manifests/product-manifest.json
 ```
 
 ### Building & Compiling
