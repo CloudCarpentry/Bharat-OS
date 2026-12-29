@@ -389,6 +389,83 @@ static void test_publish_codec(void) {
     assert(bh_mqtt_decode_publish_qos0(out, len, NULL) == BH_MQTT_ERR_INVALID_ARG);
 }
 
+static void test_publish_qos1_and_puback(void) {
+    const uint8_t payload[] = {'h', 'i'};
+    bh_mqtt_publish_t pub = {
+        .topic = "a/b",
+        .topic_len = 3u,
+        .payload = payload,
+        .payload_len = 2u,
+        .retain = false,
+    };
+    const uint8_t expected[] = {
+        0x32u, 0x09u, 0x00u, 0x03u, 'a', '/', 'b', 0x12u, 0x34u, 'h', 'i',
+    };
+    uint8_t out[64];
+    size_t len = 0u;
+    assert(bh_mqtt_encode_publish_qos1(&pub, 0x1234u, false, out, sizeof(out), &len) ==
+           BH_MQTT_OK);
+    assert(len == sizeof(expected));
+    expect_bytes(out, expected, len);
+
+    /* DUP and RETAIN flags with QoS 1. */
+    pub.retain = true;
+    assert(bh_mqtt_encode_publish_qos1(&pub, 1u, true, out, sizeof(out), &len) ==
+           BH_MQTT_OK);
+    assert(out[0] == 0x3Bu);
+    assert(out[7] == 0x00u && out[8] == 0x01u);
+    assert(bh_mqtt_encode_publish_qos1(&pub, 1u, false, out, len - 1u, &len) ==
+           BH_MQTT_ERR_BUFFER_TOO_SMALL);
+    assert(bh_mqtt_encode_publish_qos1(&pub, 1u, false, out, len, &len) == BH_MQTT_OK);
+
+    /* Packet identifier must be non-zero. */
+    assert(bh_mqtt_encode_publish_qos1(&pub, 0u, false, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_INVALID_ARG);
+    pub.topic = "a/+/b";
+    pub.topic_len = 5u;
+    assert(bh_mqtt_encode_publish_qos1(&pub, 1u, false, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_INVALID_TOPIC);
+    pub.topic = "a";
+    pub.topic_len = 1u;
+    pub.payload = NULL;
+    pub.payload_len = 1u;
+    assert(bh_mqtt_encode_publish_qos1(&pub, 1u, false, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_INVALID_ARG);
+    pub.payload = payload;
+    pub.payload_len = BH_MQTT_MAX_REMAINING_LENGTH;
+    assert(bh_mqtt_encode_publish_qos1(&pub, 1u, false, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_OVERFLOW);
+    assert(bh_mqtt_encode_publish_qos1(NULL, 1u, false, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_INVALID_ARG);
+    assert(bh_mqtt_encode_publish_qos1(&pub, 1u, false, out, sizeof(out), NULL) ==
+           BH_MQTT_ERR_INVALID_ARG);
+
+    /* PUBACK decoding. */
+    const uint8_t puback[] = {0x40u, 0x02u, 0x12u, 0x34u};
+    uint16_t packet_id = 0u;
+    assert(bh_mqtt_decode_puback(puback, sizeof(puback), &packet_id) == BH_MQTT_OK);
+    assert(packet_id == 0x1234u);
+    const uint8_t puback_zero_id[] = {0x40u, 0x02u, 0x00u, 0x00u};
+    assert(bh_mqtt_decode_puback(puback_zero_id, sizeof(puback_zero_id), &packet_id) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    const uint8_t puback_bad_flags[] = {0x41u, 0x02u, 0x00u, 0x01u};
+    assert(bh_mqtt_decode_puback(puback_bad_flags, sizeof(puback_bad_flags), &packet_id) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    const uint8_t puback_bad_len[] = {0x40u, 0x03u, 0x00u, 0x01u, 0x00u};
+    assert(bh_mqtt_decode_puback(puback_bad_len, sizeof(puback_bad_len), &packet_id) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    assert(bh_mqtt_decode_puback(puback, sizeof(puback) - 1u, &packet_id) ==
+           BH_MQTT_ERR_TRUNCATED);
+    const uint8_t puback_trailing[] = {0x40u, 0x02u, 0x00u, 0x01u, 0x00u};
+    assert(bh_mqtt_decode_puback(puback_trailing, sizeof(puback_trailing), &packet_id) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    const uint8_t pingresp[] = {0xD0u, 0x00u};
+    assert(bh_mqtt_decode_puback(pingresp, sizeof(pingresp), &packet_id) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    assert(bh_mqtt_decode_puback(NULL, 4u, &packet_id) == BH_MQTT_ERR_INVALID_ARG);
+    assert(bh_mqtt_decode_puback(puback, sizeof(puback), NULL) == BH_MQTT_ERR_INVALID_ARG);
+}
+
 static void test_simple_control_packets(void) {
     uint8_t out[8];
     size_t len = 0u;
@@ -425,7 +502,8 @@ int main(void) {
     test_connect_encode();
     test_connack_decode();
     test_publish_codec();
+    test_publish_qos1_and_puback();
     test_simple_control_packets();
-    printf("PASS: test_mqtt_codec (remaining length, fixed header, CONNECT, CONNACK, PUBLISH QoS0, PING, DISCONNECT)\n");
+    printf("PASS: test_mqtt_codec (remaining length, fixed header, CONNECT, CONNACK, PUBLISH QoS0/QoS1, PUBACK, PING, DISCONNECT)\n");
     return 0;
 }
