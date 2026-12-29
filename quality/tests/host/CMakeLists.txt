@@ -275,6 +275,28 @@ target_include_directories(test_id_allocator PRIVATE
 add_test(NAME host_test_id_allocator COMMAND test_id_allocator)
 set_tests_properties(host_test_id_allocator PROPERTIES LABELS "capability")
 
+add_executable(test_id_allocator_fallback ../core/ds/test_bh_id_allocator.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_id_allocator.c)
+target_include_directories(test_id_allocator_fallback PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_id_allocator_fallback PRIVATE BHARAT_BITMAP_PORTABLE_FALLBACK=1)
+add_test(NAME host_test_id_allocator_fallback COMMAND test_id_allocator_fallback)
+set_tests_properties(host_test_id_allocator_fallback PROPERTIES LABELS "capability;ds")
+
+add_executable(test_bh_bitmap_fallback ../core/ds/test_bh_bitmap.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_bitmap.c)
+target_include_directories(test_bh_bitmap_fallback PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_bh_bitmap_fallback PRIVATE BHARAT_BITMAP_PORTABLE_FALLBACK=1)
+add_test(NAME host_test_bh_bitmap_fallback COMMAND test_bh_bitmap_fallback)
+set_tests_properties(host_test_bh_bitmap_fallback PROPERTIES LABELS "core;ds")
+
 foreach(bh_ds_test
     test_bh_bitmap
     test_bh_cpumask
