@@ -8,7 +8,7 @@
 typedef struct {
     bool in_use;
     uint32_t client_id;
-    uint32_t owner_id;
+    uint64_t owner_id;
     uint32_t rights;
 } can_client_slot_t;
 
@@ -53,7 +53,7 @@ void can_subs_reset(void) {
     g_next_client_id = 1u;
 }
 
-int can_subs_register_client_for(uint32_t owner_id, uint32_t rights, uint32_t *out_client_id) {
+int can_subs_register_client_for(uint64_t owner_id, uint32_t rights, uint32_t *out_client_id) {
     if (!out_client_id || owner_id == 0u) {
         return -1;
     }
@@ -102,7 +102,7 @@ int can_subs_register_client(uint32_t *out_client_id) {
     return -1;
 }
 
-bool can_subs_lookup_by_owner(uint32_t owner_id, uint32_t *out_client_id, uint32_t *out_rights) {
+bool can_subs_lookup_by_owner(uint64_t owner_id, uint32_t *out_client_id, uint32_t *out_rights) {
     if (owner_id == 0u) {
         return false;
     }

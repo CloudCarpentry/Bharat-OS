@@ -33,6 +33,11 @@ Even if classical CAN is the only hardware present, the internal `can_frame_t` u
 ### Virtual CAN Backend
 A `virt_can` backend was introduced alongside the core implementation to provide deterministic testing of routing policies, loopback modes, and FD framing on host systems without requiring physical hardware.
 
+### Native CAN Manager Authority Mapping
+The CAN manager consumes the kernel-delivered IPC receive envelope; payload client IDs and legacy header capability/reply fields are not authority. For device capabilities validated as service-scoped to the CAN manager, it applies an explicit operation policy: generic `READ` grants CAN subscribe and diagnostic-query rights, `WRITE` grants transmit, and `EXECUTE` grants loopback and gateway-rule rights. A registration stores the 64-bit authenticated process-object identity and the granted CAN rights; each later request is authorized against both that owner and the current request's validated capability.
+
+This policy is fail-closed when the capability resolver, required identity fields, or receiver-local reply capability is unavailable. It does not provide per-controller isolation, process-exit cleanup, a production authority resolver, or a userland binding to `virt_can`; those remain integration requirements. The CAN manager must not report readiness until trusted process and service-incarnation identities, authorized service registration, and a working backend are provided by the native launch/runtime path.
+
 ## Consequences
 - **Security:** Errant or malicious user applications cannot directly crash the CAN bus or spoof critical messages. All operations are mediated by the CAN service and backed by IPC capabilities.
 - **Reliability:** If the CAN routing logic panics, the `core/services/can` process can be restarted independently without crashing the entire system or interrupting the underlying hardware controller state machine.
