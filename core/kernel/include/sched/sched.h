@@ -20,6 +20,8 @@
 #include "sched/cpu_context.h"
 #include "trap/syscall_regs.h"
 #include "time/ktime.h"
+#include "bharat/cpu_limits.h"
+#include "process/process_limits.h"
 
 #define BH_TID_SLOT_BITS       16U
 #define BH_TID_CORE_BITS       16U
@@ -54,7 +56,11 @@ typedef struct {
     volatile uint32_t load_seq;
 } sched_load_snapshot_t;
 
-#define SCHED_REMOTE_CMD_CAPACITY 256U
+/* Requests that one CPU can have open with others, and those that can wait for it. A CPU never
+ * sends one to itself, so a kernel for a single CPU has no use for them: it keeps no room, and
+ * sched_allocate_outbound_cmd() finds none. All of it is storage of the CPU's own runqueue. */
+#define SCHED_HAS_OTHER_CPUS (MAX_SUPPORTED_CORES > 1)
+#define SCHED_REMOTE_CMD_CAPACITY (SCHED_HAS_OTHER_CPUS ? 256U : 0U)
 
 typedef enum {
     SCHED_REMOTE_WAKE,
@@ -135,32 +141,8 @@ typedef enum {
 } sched_completion_kind_t;
 
 typedef struct {
-    sched_cmd_handle_t handle;   /* origin_cpu + slot + generation */
-    int32_t result;
-    uint16_t responder_cpu;
-    uint8_t kind;
-    uint8_t reserved;
-} sched_remote_completion_t;
-
-typedef struct {
-    volatile uint32_t seq;
-    sched_remote_completion_t value;
-} sched_completion_slot_t;
-
-typedef struct {
-    sched_completion_slot_t *slots;
-    uint32_t capacity;
-    uint32_t mask;
-    volatile uint32_t head;
-    uint32_t tail;
-} sched_completion_ring_t;
-
-typedef struct {
     sched_cmd_ring_t cmd_ring;
     sched_cmd_slot_t cmd_slots[SCHED_REMOTE_CMD_CAPACITY];
-
-    sched_completion_ring_t completion_ring;
-    sched_completion_slot_t completion_slots[SCHED_REMOTE_CMD_CAPACITY];
 
     volatile uint32_t resched_pending;
 
@@ -216,7 +198,7 @@ typedef bh_personality_id_t personality_type_t;
  * partition admits. Affinity still applies. Never set it for a user thread. */
 #define BH_THREAD_FLAG_KERNEL_PERCPU (1U << 1)
 
-#define SCHED_CMD_BITMAP_WORDS 8
+#define SCHED_CMD_BITMAP_WORDS (SCHED_REMOTE_CMD_CAPACITY / 32U)
 
 typedef enum {
     SCHED_REMOTE_CMD_EMPTY = 0,
@@ -252,7 +234,8 @@ typedef enum {
 #define SCHED_MIGRATION_ROLLBACK_SENT SCHED_MIG_ROLLBACK_SENT
 #define SCHED_MIGRATION_FAILED        SCHED_MIG_FAILED
 
-#define SCHED_RECENT_TXN_COUNT 256
+/* Requests of other CPUs that this one remembers, in case they come again */
+#define SCHED_RECENT_TXN_COUNT (SCHED_HAS_OTHER_CPUS ? 256U : 0U)
 
 typedef struct {
     sched_cmd_handle_t handle;
@@ -309,7 +292,24 @@ typedef struct {
     uint8_t in_use;
 } sched_entity_slot_t;
 
-#define SCHED_MAX_LOCAL_ENTITIES 256U
+/* The threads that the kernel starts on every CPU, in slots of their own */
+enum {
+    SCHED_BOOTSTRAP_IDLE = 0,
+    SCHED_BOOTSTRAP_MONITOR = 1,
+    SCHED_BOOTSTRAP_THREAD_TYPES = 2
+};
+
+/* A thread has one entity on the CPU that owns it, and a second one on the target while it moves.
+ * All threads of one CPU must fit, or the last ones could never run. Those that come from other
+ * CPUs share what is left: a move that finds no room is refused, and the thread stays. */
+#define SCHED_HOME_ENTITIES (THREAD_MAX_PER_CPU + SCHED_BOOTSTRAP_THREAD_TYPES)
+#define SCHED_MIN_SHARED_ENTITIES 256U
+#define SCHED_MAX_LOCAL_ENTITIES                                                   \
+    (SCHED_HAS_OTHER_CPUS && SCHED_HOME_ENTITIES < SCHED_MIN_SHARED_ENTITIES       \
+         ? SCHED_MIN_SHARED_ENTITIES                                               \
+         : SCHED_HOME_ENTITIES)
+_Static_assert(SCHED_MAX_LOCAL_ENTITIES >= SCHED_HOME_ENTITIES, "every thread of a CPU can run");
+_Static_assert(SCHED_MAX_LOCAL_ENTITIES <= UINT16_MAX, "entity slots fit into a locator");
 
 #define COMPLETION_EMPTY     0U
 #define COMPLETION_ARMED     1U
@@ -453,7 +453,7 @@ typedef struct sched_rq {
     struct {
         uint32_t served; /* last seen value of the other CPU's counter */
         uint64_t tick;   /* when it was seen to change */
-    } watched[32]; /* one per CPU, written by the watching CPU */
+    } watched[MAX_SUPPORTED_CORES]; /* written by the watching CPU */
     uint32_t user_ticks; /* ticks that interrupted a program on this CPU */
     uint32_t busy_ticks; /* ticks at which this CPU did not idle */
     bool irq_from_kernel;    /* origin of the interrupt being handled */
@@ -990,10 +990,6 @@ kstatus_t sched_cmd_ring_push(sched_cmd_ring_t *q, const sched_remote_cmd_envelo
 kstatus_t sched_cmd_ring_pop(sched_cmd_ring_t *q, sched_remote_cmd_envelope_t *out_value);
 bool sched_cmd_ring_empty(const sched_cmd_ring_t *q);
 
-kstatus_t sched_completion_ring_init(sched_completion_ring_t *q, sched_completion_slot_t *slots, uint32_t capacity);
-kstatus_t sched_completion_ring_push(sched_completion_ring_t *q, const sched_remote_completion_t *value);
-kstatus_t sched_completion_ring_pop(sched_completion_ring_t *q, sched_remote_completion_t *out_value);
-bool sched_completion_ring_empty(const sched_completion_ring_t *q);
 kstatus_t sched_read_load_snapshot(uint32_t cpu, sched_load_snapshot_t *out);
 bool sched_read_isolated_snapshot(uint32_t cpu);
 void sched_remote_cmd_poll_timeouts(void);

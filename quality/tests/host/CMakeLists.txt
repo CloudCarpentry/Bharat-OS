@@ -544,40 +544,47 @@ target_compile_definitions(host_test_sched_retire PRIVATE TESTING=1)
 add_test(NAME host_test_sched_retire COMMAND host_test_sched_retire)
 set_tests_properties(host_test_sched_retire PROPERTIES LABELS "scheduler")
 
-add_executable(host_test_sched_migration
-    sched/test_sched_migration.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_core.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_migrate.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_cpu_watch.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_idle.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_wait.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_thread.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_pi.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_policy.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_gp.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_rt.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_completion_protocol.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/constraint_apply.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_invariants.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_test_support.c
-    ${CMAKE_SOURCE_DIR}/core/lib/rbtree/rbtree.c)
-target_include_directories(host_test_sched_migration PRIVATE
-    ${CMAKE_SOURCE_DIR}/core/kernel/include
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched
-    ${CMAKE_SOURCE_DIR}/core/hal/include
-    ${CMAKE_SOURCE_DIR}/core/lib/include
-    ${CMAKE_SOURCE_DIR}/core/boot/include
-    ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
-    ${CMAKE_BINARY_DIR}/generated/include
-    ${CMAKE_SOURCE_DIR}/interface/include
-    ${CMAKE_BINARY_DIR}/generated/include)
-target_compile_definitions(host_test_sched_migration PRIVATE TESTING=1 BHARAT_ENABLE_KERNEL_SELFTESTS=1)
-add_test(NAME host_test_sched_migration COMMAND host_test_sched_migration)
-set_tests_properties(host_test_sched_migration PROPERTIES LABELS "scheduler")
+# The second one is the same test of a kernel that supports a single CPU
+foreach(sched_test host_test_sched_migration host_test_sched_one_cpu)
+    add_executable(${sched_test}
+        sched/test_sched_migration.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_core.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_migrate.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_cpu_watch.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_idle.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_wait.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_thread.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_pi.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_policy.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_gp.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_rt.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_completion_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/constraint_apply.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_invariants.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_test_support.c
+        ${CMAKE_SOURCE_DIR}/core/lib/rbtree/rbtree.c)
+    target_include_directories(${sched_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched
+        ${CMAKE_SOURCE_DIR}/core/hal/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/core/boot/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include)
+    target_compile_definitions(${sched_test} PRIVATE TESTING=1 BHARAT_ENABLE_KERNEL_SELFTESTS=1)
+    add_test(NAME ${sched_test} COMMAND ${sched_test})
+    set_tests_properties(${sched_test} PROPERTIES LABELS "scheduler")
+endforeach()
+target_include_directories(host_test_sched_one_cpu BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/sched/one_cpu)
+# The tests of other CPUs are in the same file, and do not run
+target_compile_options(host_test_sched_one_cpu PRIVATE -Wno-array-bounds)
 
 add_executable(host_test_x86_tlb_request
     test_x86_tlb_request.c
