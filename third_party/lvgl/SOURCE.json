@@ -2,10 +2,152 @@
   "name": "LVGL",
   "version": "9.5.0",
   "tag": "v9.5.0",
-  "commit": "a50fc40e83ef724560a6aeb011f0088df63ea24a",
+  "commit": "85aa60d18b3d5e5588d7b247abf90198f07c8a63",
   "repository": "https://github.com/lvgl/lvgl",
   "license": "MIT",
-  "archive_sha256": "placeholder",
-  "vendoring_method": "verified release archive",
-  "local_patches": []
+  "archive_url": "https://github.com/lvgl/lvgl/archive/refs/tags/v9.5.0.tar.gz",
+  "archive_sha256": "34a955cdf3a2d005507b704e87357af669a114523b6d3f77b5344fdc68717bc6",
+  "vendoring_method": "release archive with local modifications and documented exclusions",
+  "source_comparison": {
+    "vendored_root": "upstream",
+    "excluded_paths": [
+      ".devcontainer/**",
+      ".github/**",
+      ".gitignore",
+      ".pre-commit-config.yaml",
+      ".typos.toml",
+      "CMakePresets.json",
+      "COPYRIGHTS.md",
+      "Kconfig",
+      "LICENCE.txt",
+      "README.md",
+      "SConscript",
+      "component.mk",
+      "configs/**",
+      "demos/**",
+      "docs/**",
+      "env_support/**",
+      "examples/**",
+      "idf_component.yml",
+      "library.json",
+      "library.properties",
+      "libs/**",
+      "lv_version.h",
+      "lv_version.h.in",
+      "lvgl.mk",
+      "lvgl.pc.in",
+      "lvgl_private.h",
+      "scripts/**",
+      "src/draw/nxp/**",
+      "src/drivers/opengles/assets/**",
+      "src/drivers/opengles/glad/**",
+      "src/drivers/opengles/lv_opengles_debug.c",
+      "src/drivers/opengles/lv_opengles_debug.h",
+      "src/drivers/opengles/lv_opengles_driver.c",
+      "src/drivers/opengles/lv_opengles_egl.c",
+      "src/drivers/opengles/lv_opengles_egl.h",
+      "src/drivers/opengles/lv_opengles_egl_private.h",
+      "src/drivers/opengles/lv_opengles_glfw.c",
+      "src/drivers/opengles/lv_opengles_glfw.h",
+      "src/drivers/opengles/lv_opengles_private.h",
+      "src/drivers/opengles/lv_opengles_texture.c",
+      "src/drivers/opengles/lv_opengles_texture_private.h",
+      "src/drivers/opengles/opengl_shader/lv_opengl_shader_manager.c",
+      "src/drivers/opengles/opengl_shader/lv_opengl_shader_program.c",
+      "src/libs/freetype/**",
+      "src/libs/thorvg/**",
+      "src/libs/vg_lite_driver/**",
+      "tests/**",
+      "zephyr/**"
+    ]
+  },
+  "local_patches": [
+    {
+      "id": "LVGL-LOCAL-001",
+      "purpose": "Comment out optional LVGL library includes (bin_decoder, freetype, rlottie, ffmpeg, tiny_ttf) that are not built in the Bharat-OS LVGL integration.",
+      "upstream_status": "not-submitted",
+      "modified_files": [
+        "lvgl.h",
+        "src/lv_init.c"
+      ]
+    },
+    {
+      "id": "LVGL-LOCAL-002",
+      "purpose": "Comment out OpenGL ES driver includes in the driver umbrella header because OpenGL ES is not built by Bharat-OS.",
+      "upstream_status": "not-submitted",
+      "modified_files": [
+        "src/drivers/lv_drivers.h"
+      ]
+    },
+    {
+      "id": "LVGL-LOCAL-003",
+      "purpose": "Blank unsupported OpenGL ES and OpenGL shader headers while keeping the expected header paths in the vendored tree.",
+      "upstream_status": "not-submitted",
+      "modified_files": [
+        "src/drivers/opengles/lv_opengles_driver.h",
+        "src/drivers/opengles/lv_opengles_texture.h",
+        "src/drivers/opengles/lv_opengles_window.h",
+        "src/drivers/opengles/opengl_shader/lv_opengl_shader_internal.h"
+      ]
+    },
+    {
+      "id": "LVGL-LOCAL-004",
+      "purpose": "Replace the upstream Arduino compatibility wrapper with a Bharat-OS forward-include wrapper for lvgl.h.",
+      "upstream_status": "not-submitted",
+      "modified_files": [
+        "src/lvgl_private.h"
+      ]
+    },
+    {
+      "id": "LVGL-LOCAL-005",
+      "purpose": "Add a Bharat-OS LVGL version header that identifies the local port while keeping upstream version 9.5.0.",
+      "upstream_status": "not-submitted",
+      "added_files": [
+        "src/lv_version.h"
+      ]
+    },
+    {
+      "id": "LVGL-LOCAL-006",
+      "purpose": "Whitespace and trailing-newline normalization introduced while preparing the vendored tree; no non-whitespace token changes.",
+      "upstream_status": "not-submitted",
+      "modified_files": [
+        "src/core/lv_obj_style_gen.c",
+        "src/debugging/test/lv_test_fs.h",
+        "src/debugging/test/lv_test_indev.h",
+        "src/debugging/test/lv_test_indev_gesture.h",
+        "src/draw/eve/lv_draw_eve_fill.c",
+        "src/draw/eve/lv_draw_eve_letter.c",
+        "src/draw/eve/lv_draw_eve_ram_g.c",
+        "src/draw/eve/lv_draw_eve_triangle.c",
+        "src/draw/nema_gfx/lv_draw_nema_gfx_arc.c",
+        "src/draw/sw/arm2d/lv_draw_sw_arm2d.h",
+        "src/draw/sw/blend/helium/lv_blend_helium.S",
+        "src/draw/vg_lite/lv_draw_vg_lite_vector.c",
+        "src/drivers/nuttx/lv_nuttx_entry.c",
+        "src/drivers/uefi/lv_uefi_context.h",
+        "src/drivers/uefi/lv_uefi_display.h",
+        "src/drivers/uefi/lv_uefi_indev.h",
+        "src/font/lv_font_source_han_sans_sc_14_cjk.c",
+        "src/font/lv_font_source_han_sans_sc_16_cjk.c",
+        "src/libs/FT800-FT813/EVE_commands.c",
+        "src/libs/FT800-FT813/README.md",
+        "src/libs/barcode/LICENSE.txt",
+        "src/libs/gif/LICENSE",
+        "src/libs/gltf/gltf_data/lv_gltf_data_internal.h",
+        "src/libs/gltf/gltf_data/lv_gltf_data_internal.hpp",
+        "src/libs/gltf/gltf_data/lv_gltf_model.h",
+        "src/libs/gltf/gltf_environment/lv_gltf_environment.h",
+        "src/libs/gltf/gltf_environment/lv_gltf_environment_private.h",
+        "src/libs/gltf/gltf_view/assets/lv_gltf_view_shader.c",
+        "src/libs/lodepng/LICENSE.txt",
+        "src/libs/lodepng/lodepng.c",
+        "src/libs/lz4/lz4.c",
+        "src/libs/lz4/lz4.h",
+        "src/libs/nanovg/LICENSE.txt",
+        "src/libs/tjpgd/tjpgdcnf.h",
+        "src/misc/lv_style_gen.c",
+        "src/osal/lv_os.c"
+      ]
+    }
+  ]
 }

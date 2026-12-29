@@ -6,7 +6,7 @@ This library vendors [TF-PSA-Crypto](https://github.com/Mbed-TLS/TF-PSA-Crypto) 
 - **Upstream**: https://github.com/Mbed-TLS/TF-PSA-Crypto
 - **Version**: `v1.2.0` (pinned)
 - **License**: Apache-2.0 or GPL-2.0
-- **Modifications**: None to upstream sources. `bharat_crypto_config.h` restricts the build to a minimal required cryptographic profile (SHA-256, HMAC, HKDF, AES-GCM). Asymmetric algorithms, tests, and standard I/O dependencies are explicitly excluded. `#undef MBEDTLS_HAVE_ASM` is used to ensure portability across all cross-compilation architectures (preventing ARM64 inline asm pointer size failures in freestanding setups).
+- **Modifications**: No non-whitespace token changes to upstream sources. Trailing whitespace and final blank-line normalization exist in 14 files and are recorded in `third_party/tf-psa-crypto/SOURCE.json` and `third_party/tf-psa-crypto/PATCHES.md`. `bharat_crypto_config.h` restricts the build to a minimal required cryptographic profile (SHA-256, HMAC, HKDF, AES-GCM). Asymmetric algorithms, tests, and standard I/O dependencies are explicitly excluded. `#undef MBEDTLS_HAVE_ASM` is used to ensure portability across all cross-compilation architectures (preventing ARM64 inline asm pointer size failures in freestanding setups).
 
 ## Platform Integration
 - **Entropy**: In `bharat_entropy.c`, `mbedtls_psa_external_get_random` fails closed with `PSA_ERROR_INSUFFICIENT_ENTROPY`.

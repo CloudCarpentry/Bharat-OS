@@ -906,7 +906,53 @@ def _build_package_comment(
         )
     lines.append(f"Local patches: {_format_local_patches(component)}")
 
+    source_json = component.get("local_metadata", {}).get("source_json")
+    archive_url = None
+    if isinstance(source_json, dict):
+        raw_url = source_json.get("archive_url")
+        if isinstance(raw_url, str) and raw_url.strip():
+            archive_url = raw_url.strip()
+    if archive_url is None and provenance_component is not None:
+        prov_url = provenance_component.get("provenance", {}).get("archive_url", {})
+        if isinstance(prov_url, dict) and isinstance(prov_url.get("value"), str):
+            value = prov_url["value"]
+            if value != UNKNOWN:
+                archive_url = value
+    lines.append(
+        f"Source artifact URL: {archive_url if archive_url else NOASSERTION}"
+    )
+
     if provenance_component is not None:
+        lines.append(
+            "Provenance verification status: "
+            f"{provenance_component.get('verification_status', UNKNOWN)}"
+        )
+        tree = provenance_component.get("tree_verification", {})
+        if isinstance(tree, dict) and tree.get("vendored_root"):
+            lines.append(
+                "Source tree verification: "
+                f"{tree.get('state', _sp.TREE_STATE_NOT_PERFORMED)} "
+                f"(vendored root: {tree.get('vendored_root')}; "
+                f"upstream files: {tree.get('upstream_file_count')}; "
+                f"vendored files: {tree.get('vendored_file_count')}; "
+                f"identical: {tree.get('identical_file_count')}; "
+                f"modified: {len(tree.get('modified_files', []))}; "
+                f"added: {len(tree.get('added_files', []))}; "
+                f"missing: {len(tree.get('missing_files', []))}; "
+                f"excluded: {len(tree.get('excluded_files', []))})"
+            )
+        patch_records = provenance_component.get("provenance", {}).get(
+            "local_patch_records", []
+        )
+        if patch_records:
+            lines.append(
+                "Structured local patch records: "
+                + ", ".join(
+                    str(record.get("id", UNKNOWN))
+                    for record in patch_records
+                    if isinstance(record, dict)
+                )
+            )
         missing = provenance_component.get("missing_metadata", [])
         invalid = provenance_component.get("invalid_metadata", [])
         lines.append(
@@ -1212,6 +1258,29 @@ def build_sbom(
                 reasons.add(_sp.STATUS_PLACEHOLDER_VALUE)
             if _sp.STATUS_MUTABLE_REVISION_DECLARED in pstatuses:
                 reasons.add(_sp.STATUS_MUTABLE_REVISION_DECLARED)
+            for status_code in (
+                _sp.STATUS_PATCH_HASH_MISMATCH,
+                _sp.STATUS_PATCH_FILE_MISSING,
+                _sp.STATUS_PATCH_CHECKSUM_MISSING,
+                _sp.STATUS_PATCH_RECORD_MISMATCH,
+                _sp.STATUS_TREE_MISMATCH,
+                _sp.STATUS_UNEXPECTED_VENDOR_MODIFICATION,
+                _sp.STATUS_UNEXPECTED_VENDOR_ADDITION,
+                _sp.STATUS_VENDORED_SOURCE_MISSING,
+            ):
+                if status_code in pstatuses:
+                    reasons.add(status_code)
+            tree = prov_comp.get("tree_verification", {})
+            if (
+                isinstance(tree, dict)
+                and tree.get("vendored_root")
+                and tree.get("state")
+                not in (
+                    _sp.TREE_STATE_MATCH,
+                    _sp.TREE_STATE_MATCH_WITH_LOCAL_MODIFICATIONS,
+                )
+            ):
+                reasons.add("SOURCE_TREE_NOT_VERIFIED")
         sorted_reasons = sorted(reasons)
         if sorted_reasons:
             strict_violations.append(
@@ -1309,6 +1378,38 @@ def build_sbom(
             "archive_checksums_expected": archive_checksums_expected,
             "archive_verified": archive_verified,
             "archive_mismatches": archive_mismatches,
+            "source_tree_verified_clean": sum(
+                1
+                for comp in provenance_report.get("components", [])
+                if isinstance(comp, dict)
+                and isinstance(comp.get("tree_verification"), dict)
+                and comp["tree_verification"].get("state") == _sp.TREE_STATE_MATCH
+            ),
+            "source_tree_verified_with_modifications": sum(
+                1
+                for comp in provenance_report.get("components", [])
+                if isinstance(comp, dict)
+                and isinstance(comp.get("tree_verification"), dict)
+                and comp["tree_verification"].get("state")
+                == _sp.TREE_STATE_MATCH_WITH_LOCAL_MODIFICATIONS
+            ),
+            "local_patch_records": sum(
+                len(
+                    (comp.get("provenance") or {}).get("local_patch_records", [])
+                )
+                for comp in provenance_report.get("components", [])
+                if isinstance(comp, dict)
+            ),
+            "modified_vendored_files": sum(
+                len((comp.get("tree_verification") or {}).get("modified_files", []))
+                for comp in provenance_report.get("components", [])
+                if isinstance(comp, dict)
+            ),
+            "added_vendored_files": sum(
+                len((comp.get("tree_verification") or {}).get("added_files", []))
+                for comp in provenance_report.get("components", [])
+                if isinstance(comp, dict)
+            ),
             "license_files_hashed": total_license_files,
         },
         "revision": revision,
@@ -1353,6 +1454,11 @@ def format_summary(
         f"  Components with unknown versions:     {counts['unknown_versions']}",
         f"  Components with known revisions:      {counts['known_revisions']}",
         f"  Components with verified source:      {counts['archive_verified']}",
+        f"  Source trees verified (clean):        {counts['source_tree_verified_clean']}",
+        f"  Source trees verified (local mods):   {counts['source_tree_verified_with_modifications']}",
+        f"  Structured local patch records:       {counts['local_patch_records']}",
+        f"  Modified vendored files (declared):   {counts['modified_vendored_files']}",
+        f"  Added vendored files (declared):      {counts['added_vendored_files']}",
         f"  Valid declared source checksums:      {counts['archive_checksums_expected']}",
         f"  License evidence files hashed:        {counts['license_files_hashed']}",
         f"  SPDX schema validation errors:        {len(result['validation_errors'])}",
