@@ -38,6 +38,15 @@ nirmaan targets
 # Show what a target or an industry pack is made of, without building anything
 nirmaan resolve --target delivery/targets/qemu/arm64_rtos_mmu_lite_headless.yaml
 nirmaan resolve --pack delivery/packs/industrial/monitor.yaml   # 0 resolved, 1 refused, 3 blocked
+
+# Inspect the Unified Board Catalogue and check board-pack compatibility
+nirmaan board list
+nirmaan board list --arch arm64 --format json
+nirmaan board info qemu-virt-arm64
+nirmaan board validate stm32f407_discovery
+nirmaan pack list
+nirmaan pack info industrial/monitor
+nirmaan pack validate industrial/monitor --board qemu-virt-arm64
 ```
 
 ### Building & Compiling

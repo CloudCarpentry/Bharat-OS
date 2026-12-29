@@ -211,4 +211,10 @@ nirmaan build stm32f4-renode
 
 # 4. Generate linker script for a specific board
 python tools/board/linker_generator.py --board stm32f407_discovery
+
+# 5. Query and validate the Unified Board Catalogue (BH-HWP-001D)
+nirmaan board list
+nirmaan board list --arch arm64 --format json
+nirmaan board info stm32f407_discovery
+nirmaan board validate stm32f407_discovery
 ```

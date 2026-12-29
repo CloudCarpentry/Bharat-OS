@@ -379,11 +379,21 @@ def main() -> int:
             return 1
 
         overall_success = True
+        seen_board_ids: Dict[str, str] = {}
         print(f"=== Qualifying {len(board_dirs)} Embedded Board Manifests ===")
         for bdir in sorted(board_dirs):
             print(f"\n--- Board: {bdir.name} ---")
             try:
                 manifest = load_board_manifest(bdir, repo_root=repo_root)
+                if manifest.board in seen_board_ids:
+                    print(
+                        f"[FAIL] Duplicate board identifier '{manifest.board}' "
+                        f"(already defined in '{seen_board_ids[manifest.board]}')",
+                        file=sys.stderr,
+                    )
+                    overall_success = False
+                    continue
+                seen_board_ids[manifest.board] = bdir.name
                 validator = BoardValidator(manifest, profile=args.profile)
                 success = validator.validate_all()
                 if not success:

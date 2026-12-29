@@ -875,6 +875,13 @@ A pack (`delivery/packs/<industry>/<name>.yaml`) says what one product is made o
 The resolver checks it and builds nothing:
 
 ```bash
+./nirmaan board list                                                          # unified board catalogue
+./nirmaan board list --arch arm64 --format json                               # machine-readable board inventory
+./nirmaan board info qemu-virt-arm64                                          # board capabilities & qualification
+./nirmaan board validate stm32f407_discovery                                  # validate board manifest/catalogue entry
+./nirmaan pack list                                                           # list all product packs & status
+./nirmaan pack info industrial/monitor                                        # inspect pack components & profiles
+./nirmaan pack validate industrial/monitor --board qemu-virt-arm64            # board-pack compatibility check
 ./nirmaan resolve --pack delivery/packs/industrial/monitor.yaml --output build/monitor.json
 ./nirmaan resolve --target delivery/targets/qemu/arm64_rtos_mmu_lite_headless.yaml  # services of a target
 python3 -m tools.pack_resolver check   # all packs and the list of parts, as in CI
