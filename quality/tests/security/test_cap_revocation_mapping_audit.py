@@ -42,7 +42,8 @@ def audit_binary(tmp_path_factory):
                "core/kernel/src/ds/bh_id_allocator.c", "core/kernel/src/mm/vmm.c",
                "core/kernel/src/mm/vm/vm_memory_cap.c",
                "core/kernel/src/personality/native/native_syscall_handlers.c",
-               "core/kernel/src/mm/dma/dma.c", "core/kernel/src/mm/dma/dma_grant.c"]
+               "core/kernel/src/mm/dma/dma.c", "core/kernel/src/mm/dma/dma_grant.c",
+               "core/kernel/src/mm/dma/iova.c", "core/kernel/src/ds/bh_bitmap.c"]
     command = [os.environ.get("CC", "clang"), "-std=c11", "-g", "-O0",
                "-DBHARAT_HOST_TEST=1", "-ffunction-sections", "-fdata-sections",
                *UNUSED_CODE_LINK_FLAGS, "-o", str(output)]
@@ -67,7 +68,7 @@ def test_stale_and_reused_capabilities(audit_binary, case):
 
 @pytest.mark.parametrize("case", [
     "cpu", "derived", "derived-remote", "inflight", "cpu-retry", "unmapped-before",
-    "teardown", "hmem", "dma", "dma-retry", "grant-failure"])
+    "teardown", "hmem", "dma", "dma-retry", "dma-map-failure", "grant-failure"])
 def test_revoke_disables_established_access(audit_binary, case):
     result = run_case(audit_binary, case)
     assert result.returncode == 0, result.stdout + result.stderr

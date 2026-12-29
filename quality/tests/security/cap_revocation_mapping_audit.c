@@ -30,6 +30,7 @@ static capability_table_t tables[2];
 static uint32_t cpu;
 static unsigned cpu_unmaps, flushes, dma_unmaps, iommu_unmaps;
 static bool cpu_mapping, device_mapping;
+static int injected_map_error;
 static int injected_unmap_error;
 static int injected_flush_error;
 static uint64_t clock_ns;
@@ -106,6 +107,13 @@ int tlb_invalidate_all(address_space_t *as, uintptr_t va, size_t length, tlb_inv
     flushes++;
     return 0;
 }
+/* The CPUs of this test always answer, and no thread waits through a capability */
+bool sched_cpu_is_silent(uint32_t id) { (void)id; return false; }
+void thread_wait_end_through(const void *table, uint32_t cap_id) { (void)table; (void)cap_id; }
+kstatus_t aspace_find_free_from(address_space_t *as, uintptr_t start, size_t length,
+                                uintptr_t *out) {
+    (void)as; (void)length; *out = start; return K_OK;
+}
 vm_region_t *aspace_lookup_region(address_space_t *as, virt_addr_t va) {
     (void)as; (void)va; return NULL;
 }
@@ -118,7 +126,8 @@ void hal_dma_unmap_buffer(hal_dma_buffer_t *buffer) { (void)buffer; dma_unmaps++
 int hal_iommu_map(hal_iommu_domain_t *domain, uint64_t iova, uint64_t pa,
                   size_t length, uint64_t prot) {
     (void)domain; (void)iova; (void)pa; (void)length; (void)prot;
-    device_mapping = true; return 0;
+    device_mapping = true; /* also if it fails: a part may be mapped */
+    return injected_map_error;
 }
 int hal_iommu_unmap(hal_iommu_domain_t *domain, uint64_t iova, size_t length) {
     (void)domain; (void)iova; (void)length; iommu_unmaps++;
@@ -395,6 +404,33 @@ static int dma_lifetime(bool device_refuses) {
     return 0;
 }
 
+/* A map that fails and cannot be undone: the device may have access, so the grant must be able
+ * to end it, and nothing may be freed before. */
+static int dma_map_failure(void) {
+    uint8_t page[4096];
+    iova_domain_t domain = {.iommu_hw_state = (void *)1};
+    dma_buffer_t buffer = {.cpu_addr = page, .phys_addr = 0x4000,
+        .iova = 0x8000, .size = sizeof(page), .pin_count = 1, .domain = &domain};
+    uint32_t handle = grant(CAP_TYPE_DMA_GRANT, (uint64_t)(uintptr_t)&buffer,
+                           CAP_RIGHT_DMA_MAP | CAP_RIGHT_MEMORY_UNMAP);
+
+    /* Undone: the grant holds nothing, and the same buffer can be mapped later */
+    injected_map_error = K_ERR_NO_RESOURCES;
+    assert(dma_buffer_map_device(handle, &buffer, DMA_MAP_TO_DEVICE) == K_ERR_NO_RESOURCES);
+    assert(!device_mapping && !buffer.mapped_to_device && !buffer.mapped_by_capability);
+
+    injected_unmap_error = K_ERR_TIMEOUT;
+    assert(dma_buffer_map_device(handle, &buffer, DMA_MAP_TO_DEVICE) == K_ERR_NO_RESOURCES);
+    assert(device_mapping && buffer.mapped_to_device && buffer.iova == 0x8000);
+    assert(dma_buffer_unpin(&buffer) != 0);
+    if (cap_table_revoke(&tables[0], handle) == 0) return 1;
+
+    injected_map_error = 0;
+    injected_unmap_error = 0;
+    assert(cap_table_revoke(&tables[0], handle) == 0);
+    return device_mapping || buffer.mapped_to_device || buffer.owned_by_device ? 1 : 0;
+}
+
 static int grant_failure(void) {
     bh_dma_grant_create_args_t args = {.owner_id = 1, .device_id = 2,
         .paddr = 0x4000, .iova = 0x8000, .length = 4096};
@@ -433,6 +469,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "hmem")) return hmem_lifetime();
     if (!strcmp(argv[1], "dma")) return dma_lifetime(false);
     if (!strcmp(argv[1], "dma-retry")) return dma_lifetime(true);
+    if (!strcmp(argv[1], "dma-map-failure")) return dma_map_failure();
     if (!strcmp(argv[1], "grant-failure")) return grant_failure();
     return 2;
 }

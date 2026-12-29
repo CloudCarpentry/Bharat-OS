@@ -36,18 +36,19 @@
       "header": "core/kernel/include/bharat/kernel/ds/bh_bitmap.h",
       "source": "core/kernel/src/ds/bh_bitmap.c",
       "compiled_into_kernel": true,
-      "production_callers": [],
+      "production_callers": ["core/kernel/src/mm/dma/iova.c"],
       "test_callers": [
         "quality/tests/core/ds/test_bh_bitmap.c",
-        "quality/tests/core/ds/bench_bh_bitmap_id.c"
+        "quality/tests/core/ds/bench_bh_bitmap_id.c",
+        "quality/tests/test_dma_lifecycle_host.c"
       ],
       "memory_overhead_bytes": "16B struct + ceil(size_bits/8) caller storage",
-      "time_complexity": "O(N/w) word-level scan; O(N/8) memset range ops",
+      "time_complexity": "O(N/w) word-level scan; O(N/8) memset range ops; aligned range search in one pass, O(N) when the free bits are scattered",
       "ownership_and_sync": "Caller-owned storage; caller-synchronized",
       "arch_requirements": "None; portable C11 with __builtin_ctz* + BHARAT_BITMAP_PORTABLE_FALLBACK",
       "profile_suitability": ["RT", "GP", "MIX"],
       "competing_implementations": ["irq_vector.c custom bitmap", "pmm bitmaps"],
-      "maturity": "TEST_ONLY"
+      "maturity": "PARTIAL"
     },
     {
       "name": "bh_ring",
@@ -221,8 +222,7 @@
       "source": "core/kernel/src/lib/ds/radix_tree.c",
       "compiled_into_kernel": true,
       "production_callers": [
-        "core/kernel/src/mm/zswap.c",
-        "core/kernel/src/mm/dma/dma.c"
+        "core/kernel/src/mm/zswap.c"
       ],
       "test_callers": ["quality/tests/host/ds/test_rbtree_invariants.c"],
       "memory_overhead_bytes": "Dynamic node allocation per radix level",

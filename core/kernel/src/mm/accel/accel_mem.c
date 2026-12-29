@@ -39,15 +39,19 @@ int accel_mem_buffer_create(size_t size, size_t alignment, accel_mem_flags_t fla
     return K_OK;
 }
 
-void accel_mem_buffer_destroy(accel_buffer_t *buf) {
-    if (!buf) return;
+int accel_mem_buffer_destroy(accel_buffer_t *buf) {
+    if (!buf) return K_ERR_INVALID_ARG;
     accel_mem_teardown(buf);
+    if (buf->state != ACCEL_BUF_STATE_DESTROYED) {
+        return K_ERR_BUSY;
+    }
 
     extern void kfree(void*);
     if (buf->phys_pages) {
         kfree(buf->phys_pages);
     }
     kfree(buf);
+    return K_OK;
 }
 
 int accel_mem_pin(accel_buffer_t *buf) {

@@ -370,6 +370,12 @@ kstatus_t bh_edu_dma_self_test(void) {
         hal_serial_write("BH_DMA_HW:TRANSFER_FAILED status=");
         hal_serial_write_hex((uint64_t)xfer_status);
         hal_serial_write("\n");
+        if (xfer_status == K_ERR_TIMEOUT) {
+            /* The device may still be writing, and no IOMMU can stop it. Its buffers must not
+             * be used for anything else, so they stay mapped, and the device is not used again. */
+            dev->initialized = false;
+            return xfer_status;
+        }
         dma_buffer_unmap_device((uint64_t)dst_cap, dst_buf, DMA_MAP_FROM_DEVICE);
         dma_buffer_unmap_device((uint64_t)src_cap, src_buf, DMA_MAP_TO_DEVICE);
         if (ct) {

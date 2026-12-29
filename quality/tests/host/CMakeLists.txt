@@ -1230,6 +1230,26 @@ target_compile_definitions(test_dma_grant PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_dma_grant COMMAND test_dma_grant)
 set_tests_properties(host_test_dma_grant PROPERTIES LABELS "dma;mm;ds")
 
+add_executable(test_dma_lifecycle_host
+    ../test_dma_lifecycle_host.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/dma/dma.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/dma/iova.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/accel/accel_iova.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_bitmap.c
+    ${CMAKE_SOURCE_DIR}/core/hal/common/hal_dma_coherency.c
+)
+target_include_directories(test_dma_lifecycle_host BEFORE PRIVATE
+    ${CMAKE_BINARY_DIR}/generated/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+)
+target_compile_definitions(test_dma_lifecycle_host PRIVATE BHARAT_HOST_TEST=1)
+target_link_libraries(test_dma_lifecycle_host PRIVATE pthread)
+add_test(NAME host_test_dma_lifecycle COMMAND test_dma_lifecycle_host)
+set_tests_properties(host_test_dma_lifecycle PROPERTIES LABELS "dma;mm;ds")
+
 # Denial-path coverage uses real service dispatch; transport is an adversarial fixture.
 add_executable(test_vm_ipc_boundary
     test_vm_ipc_boundary.c
