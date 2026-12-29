@@ -2133,6 +2133,59 @@ target_compile_options(test_netstack_stream PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_netstack_stream COMMAND test_netstack_stream)
 set_tests_properties(host_test_netstack_stream PROPERTIES LABELS "netstack;network;ipc;tcp;security")
 
+# Profile-aware IPC payload ceiling tests. Each profile is compiled with the
+# same contract header the kernel/service uses for that build configuration.
+function(add_netstack_ipc_profile_test target_name endpoint_max compact_fits extra_defs)
+    add_executable(${target_name} test_netstack_ipc_profile.c)
+    target_include_directories(${target_name} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/interface/uapi
+        ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    )
+    target_compile_definitions(${target_name} PRIVATE
+        TEST_EXPECTED_ENDPOINT_MAX=${endpoint_max}
+        TEST_EXPECT_COMPACT_FITS=${compact_fits}
+        ${extra_defs}
+    )
+    target_compile_options(${target_name} PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_test_netstack_ipc_profile_${target_name} COMMAND ${target_name})
+    set_tests_properties(host_test_netstack_ipc_profile_${target_name} PROPERTIES LABELS "netstack;network;ipc;profile")
+endfunction()
+
+add_netstack_ipc_profile_test(test_netstack_ipc_profile_default 128 1 "")
+add_netstack_ipc_profile_test(test_netstack_ipc_profile_rtos 64 0 "Profile_RTOS=1")
+add_netstack_ipc_profile_test(test_netstack_ipc_profile_numa 256 1 "FEATURE_NUMA_AWARE=1")
+
+add_executable(test_netstack_native_service
+    test_netstack_native_service.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_auth.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_runtime.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_transfer.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_transport.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+)
+target_include_directories(test_netstack_native_service PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_native_service PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_native_service PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_native_service COMMAND test_netstack_native_service)
+set_tests_properties(host_test_netstack_native_service PROPERTIES LABELS "netstack;network;ipc;tcp;security;runtime")
+
 add_subdirectory(ipc)
 
 # SPDX-License-Identifier: MIT

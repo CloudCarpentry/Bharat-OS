@@ -153,6 +153,15 @@ void tcp_set_clock(tcp_clock_fn_t clock_fn, void *ctx);
 int tcp_set_retx_config(int sock_id, uint32_t initial_rto_ms, uint8_t max_retries);
 int tcp_timer_tick(void);
 int tcp_timer_poll(uint64_t now_ms);
+
+/* Earliest pending TCP timer deadline (retransmission or TIME_WAIT).
+ * Returns 1 and stores the monotonic millisecond deadline when a timer is
+ * pending, 0 when no timer work is scheduled. */
+int tcp_next_timer_deadline(uint64_t *out_deadline_ms);
+
+/* Milliseconds until the earliest pending timer, 0 if due now, or
+ * UINT64_MAX when no timer is pending or the clock is unavailable. */
+uint64_t tcp_next_wait_ms(void);
 uint32_t tcp_retx_queue_count(int sock_id);
 void tcp_retx_clear_socket(int sock_id);
 void tcp_retx_reset_all(void);

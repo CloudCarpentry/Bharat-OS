@@ -1228,6 +1228,53 @@ int tcp_timer_poll(uint64_t now_ms) {
     return events;
 }
 
+int tcp_next_timer_deadline(uint64_t *out_deadline_ms) {
+    int found = 0;
+    uint64_t earliest = UINT64_MAX;
+
+    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+        const tcp_retx_entry_t *e = &g_retx_pool[i];
+        if (!e->in_use) {
+            continue;
+        }
+        if (!found || e->deadline_ms < earliest) {
+            earliest = e->deadline_ms;
+            found = 1;
+        }
+    }
+
+    for (int id = 0; id < MAX_SOCKETS; id++) {
+        const socket_t *sock = socket_get(id);
+        if (sock && sock->tcp_state == TCP_STATE_TIME_WAIT &&
+            sock->tcp_time_wait_armed) {
+            if (!found || sock->tcp_time_wait_deadline_ms < earliest) {
+                earliest = sock->tcp_time_wait_deadline_ms;
+                found = 1;
+            }
+        }
+    }
+
+    if (found && out_deadline_ms) {
+        *out_deadline_ms = earliest;
+    }
+    return found;
+}
+
+uint64_t tcp_next_wait_ms(void) {
+    if (!g_tcp_clock_fn) {
+        return UINT64_MAX;
+    }
+    uint64_t deadline = 0;
+    if (!tcp_next_timer_deadline(&deadline)) {
+        return UINT64_MAX;
+    }
+    uint64_t now = g_tcp_clock_fn(g_tcp_clock_ctx);
+    if (deadline <= now) {
+        return 0;
+    }
+    return deadline - now;
+}
+
 int tcp_timer_tick(void) {
     if (!g_tcp_clock_fn) {
         return 0;
