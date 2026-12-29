@@ -1,4 +1,5 @@
 #include "mm/dma_grant.h"
+#include "bharat/kernel/ds/bh_id_allocator.h"
 #include "kernel/primitive.h"
 #include "hal/hal_hw_caps.h"
 #include "mm/iommu.h"
@@ -13,12 +14,24 @@ typedef struct {
 } dma_grant_internal_t;
 
 static dma_grant_internal_t g_dma_grants[MAX_DMA_GRANTS];
+static uint8_t g_dma_grant_bitmap[(MAX_DMA_GRANTS + 7) / 8];
+static bh_id_allocator_t g_dma_grant_allocator;
+static bool g_dma_grant_allocator_ready = false;
+
+static void dma_grant_ensure_allocator(void) {
+    if (!g_dma_grant_allocator_ready) {
+        (void)bh_id_allocator_init(&g_dma_grant_allocator, g_dma_grant_bitmap, MAX_DMA_GRANTS);
+        g_dma_grant_allocator_ready = true;
+    }
+}
 
 kstatus_t bh_dma_grant_create(
     const bh_dma_grant_create_args_t *args,
     bh_dma_grant_id_t *out_grant
 ) {
     if (!args || !out_grant) return K_ERR_INVALID_ARG;
+
+    dma_grant_ensure_allocator();
 
     // Check if IOMMU is available
     bool iommu_avail = iommu_available();
@@ -30,17 +43,16 @@ kstatus_t bh_dma_grant_create(
         // For this task, we'll allow creation but it might fail at 'map'
     }
 
-    for (uint32_t i = 0; i < MAX_DMA_GRANTS; i++) {
-        if (!g_dma_grants[i].allocated) {
-            g_dma_grants[i].args = *args;
-            g_dma_grants[i].state = BH_DMA_GRANT_CREATED;
-            g_dma_grants[i].allocated = true;
-            *out_grant = (bh_dma_grant_id_t)i;
-            return K_OK;
-        }
+    uint32_t slot = 0;
+    if (bh_id_allocator_alloc(&g_dma_grant_allocator, &slot) != K_OK) {
+        return K_ERR_NO_MEMORY;
     }
 
-    return K_ERR_NO_MEMORY;
+    g_dma_grants[slot].args = *args;
+    g_dma_grants[slot].state = BH_DMA_GRANT_CREATED;
+    g_dma_grants[slot].allocated = true;
+    *out_grant = (bh_dma_grant_id_t)slot;
+    return K_OK;
 }
 
 kstatus_t bh_dma_grant_map(
@@ -128,6 +140,7 @@ kstatus_t bh_dma_grant_destroy(
     }
 
     g->allocated = false;
+    (void)bh_id_allocator_free(&g_dma_grant_allocator, (uint32_t)grant);
     return K_OK;
 }
 
