@@ -17,9 +17,24 @@ Updated by BH-NET-STREAM-001 (native stream reliability). See
     `NETSTACK_OP_SOCKET_CONNECT`: `AGAIN` while connecting, `OK` when
     established, and explicit `REFUSED`, `TIMEOUT`, `RESET`, or `STATE` results.
     No wire layout or opcode change was required.
+- **Supported (BH-NET-RUNTIME-001A host evidence):**
+  - Authenticated receive-envelope validation and explicit service-right
+    mapping (`netstack_auth`), compact draft control-plane dispatch
+    (`netstack_transport`), bounded transfer slots (`netstack_transfer`), and
+    startup identity/init checks with a bounded event loop and timer-deadline
+    wait (`netstack_runtime`, `main.c`).
+  - Deferred bounded loopback delivery prevents synchronous TCP re-entrancy
+    in the service loop; existing synchronous loopback behavior is unchanged.
 - **Missing / Future Milestones:**
-  - Production reachability of the IPC handler, authenticated envelope
-    dispatch, and the service event loop remain runtime follow-up work.
+  - Native runtime/QEMU execution of service startup, authenticated IPC and
+    loopback remains NOT RUN (host fixture evidence only).
+  - Production capability authority resolver and shared-memory transfer
+    capability adapter are not wired; RTOS 64-byte endpoint profile needs the
+    documented smaller control split and fails closed today.
+  - `netstack_ipc_req_t`/`netstack_ipc_resp_t` remain 280/276 bytes and exceed
+    all profile endpoint payload ceilings. The draft compact transport requires
+    owner approval before becoming a permanent ABI; see
+    `docs/reviews/BH-NET-RUNTIME-001A.md`.
 
 ## TCP States
 - **Supported:**

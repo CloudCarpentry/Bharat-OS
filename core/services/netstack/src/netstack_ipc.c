@@ -10,7 +10,7 @@ typedef struct {
     uint16_t rx_head;
     uint16_t rx_tail;
     uint16_t rx_count;
-    uint32_t owner_id;
+    uint64_t owner_id;
     uint32_t generation;
     uint32_t last_src_ip;
     uint16_t last_src_port;

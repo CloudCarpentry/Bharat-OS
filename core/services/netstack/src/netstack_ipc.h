@@ -78,7 +78,8 @@ _Static_assert(sizeof(netstack_ipc_resp_t) == 276u, "netstack_ipc_resp_t wire si
 /* Caller identity and capability rights MUST come from the kernel-delivered
  * message envelope, never from fields inside req. */
 typedef struct {
-    uint32_t caller_id;
+    /* Full 64-bit kernel-authenticated process identity. Never truncate. */
+    uint64_t caller_id;
     uint32_t cap_rights;
 } netstack_ipc_caller_t;
 

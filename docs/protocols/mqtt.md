@@ -71,11 +71,17 @@ before orderly EOF, and bounded 256-byte IPC payloads. The MQTT callback-to-
 netstack mapping and remaining prerequisites are documented in
 [`docs/reviews/BH-NET-STREAM-001.md`](../reviews/BH-NET-STREAM-001.md).
 
-Native Bharat-OS MQTT integration remains **NOT RUN / BLOCKED** because the
-production netstack daemon does not yet register a reachable IPC endpoint,
-consume a kernel-authenticated caller/rights envelope, or link a real virtio-net
-driver path. Do not report POSIX-socket host demonstrations or direct
-host-handler tests as native MQTT execution.
+Follow-up `BH-NET-RUNTIME-001A` adds host-tested authenticated envelope
+dispatch, a profile-aware compact control-plane draft, bounded transfer slots,
+startup identity checks, a bounded event loop with timer waits, and deferred
+loopback stream tests. See
+[`docs/reviews/BH-NET-RUNTIME-001A.md`](../reviews/BH-NET-RUNTIME-001A.md).
+Native Bharat-OS MQTT integration remains **NOT RUN / BLOCKED** because native
+QEMU service startup and authenticated kernel IPC have not run, the production
+capability authority resolver and shared-memory transfer adapter are not wired,
+and the virtio-net driver path is still stubbed. Do not report POSIX-socket host
+demonstrations, host transport fixtures, or direct host-handler tests as native
+MQTT execution.
 
 ## Supported MQTT 3.1.1 Subset
 
