@@ -1,6 +1,21 @@
 #include "stack/can/isotp.h"
 
-#include <string.h>
+static void bytes_zero(void *destination, size_t length)
+{
+    uint8_t *out = (uint8_t *)destination;
+    for (size_t i = 0U; i < length; i++) {
+        out[i] = 0U;
+    }
+}
+
+static void bytes_copy(void *destination, const void *source, size_t length)
+{
+    uint8_t *out = (uint8_t *)destination;
+    const uint8_t *in = (const uint8_t *)source;
+    for (size_t i = 0U; i < length; i++) {
+        out[i] = in[i];
+    }
+}
 
 static uint64_t deadline_after(uint64_t now_us, uint32_t timeout_us)
 {
@@ -48,7 +63,7 @@ static bh_status_t set_error(bh_isotp_session_t *session,
 static can_frame_t make_frame(uint32_t id, bool is_extended)
 {
     can_frame_t frame;
-    memset(&frame, 0, sizeof(frame));
+    bytes_zero(&frame, sizeof(frame));
     frame.id = id;
     frame.dlc = 8U;
     frame.data_len = 8U;
@@ -144,7 +159,7 @@ bh_status_t bh_isotp_init(bh_isotp_session_t *session,
         rx_buffer_size > BH_ISOTP_MAX_PAYLOAD) {
         return BH_ERR_INVALID_ARGUMENT;
     }
-    memset(session, 0, sizeof(*session));
+    bytes_zero(session, sizeof(*session));
     session->config = *config;
     session->rx_buffer = rx_buffer;
     session->rx_buffer_size = rx_buffer_size;
@@ -161,7 +176,7 @@ void bh_isotp_reset(bh_isotp_session_t *session)
     bh_isotp_config_t config = session->config;
     uint8_t *rx_buffer = session->rx_buffer;
     uint32_t rx_buffer_size = session->rx_buffer_size;
-    memset(session, 0, sizeof(*session));
+    bytes_zero(session, sizeof(*session));
     session->config = config;
     session->rx_buffer = rx_buffer;
     session->rx_buffer_size = rx_buffer_size;
@@ -251,7 +266,7 @@ bh_status_t bh_isotp_tx_poll(bh_isotp_session_t *session, uint64_t now_us)
         can_frame_t frame = make_frame(session->config.tx_can_id,
                                        session->config.tx_is_extended);
         frame.data[0] = (uint8_t)session->tx_length;
-        memcpy(&frame.data[1], session->tx_payload, session->tx_length);
+        bytes_copy(&frame.data[1], session->tx_payload, session->tx_length);
         bh_status_t status = transmit_frame(session, &frame);
         if (status == BH_OK) {
             session->state = BH_ISOTP_STATE_IDLE;
@@ -271,7 +286,7 @@ bh_status_t bh_isotp_tx_poll(bh_isotp_session_t *session, uint64_t now_us)
         frame.data[0] = 0x10U |
                         (uint8_t)((session->tx_length >> 8U) & 0x0FU);
         frame.data[1] = (uint8_t)(session->tx_length & 0xFFU);
-        memcpy(&frame.data[2], &session->tx_payload[0], 6U);
+        bytes_copy(&frame.data[2], &session->tx_payload[0], 6U);
 
         bh_status_t status = transmit_frame(session, &frame);
         if (status == BH_OK) {
@@ -295,7 +310,8 @@ bh_status_t bh_isotp_tx_poll(bh_isotp_session_t *session, uint64_t now_us)
         frame.data[0] = 0x20U | (session->tx_sequence & 0x0FU);
         uint32_t remaining = session->tx_length - session->tx_offset;
         uint32_t count = remaining < 7U ? remaining : 7U;
-        memcpy(&frame.data[1], &session->tx_payload[session->tx_offset], count);
+        bytes_copy(&frame.data[1],
+                   &session->tx_payload[session->tx_offset], count);
         bh_status_t status = transmit_frame(session, &frame);
         if (status != BH_OK) {
             return status;
@@ -414,8 +430,8 @@ bh_status_t bh_isotp_rx_feed(bh_isotp_session_t *session,
                 return set_error(session, BH_ISOTP_ERROR_INVALID_FRAME,
                                  BH_ERR_INVALID_ARGUMENT);
             }
-            memcpy(&session->rx_buffer[session->rx_offset],
-                   &frame->data[1], count);
+            bytes_copy(&session->rx_buffer[session->rx_offset],
+                       &frame->data[1], count);
             session->rx_offset += count;
             session->rx_sequence =
                 (uint8_t)((session->rx_sequence + 1U) & 0x0FU);
@@ -480,7 +496,7 @@ bh_status_t bh_isotp_rx_feed(bh_isotp_session_t *session,
             return set_error(session, BH_ISOTP_ERROR_LENGTH,
                              BH_ERR_INVALID_ARGUMENT);
         }
-        memcpy(session->rx_buffer, &frame->data[1], length);
+        bytes_copy(session->rx_buffer, &frame->data[1], length);
         session->rx_length = length;
         session->rx_offset = length;
         session->rx_complete = true;
@@ -506,7 +522,7 @@ bh_status_t bh_isotp_rx_feed(bh_isotp_session_t *session,
             return set_error(session, BH_ISOTP_ERROR_INVALID_FRAME,
                              BH_ERR_INVALID_ARGUMENT);
         }
-        memcpy(session->rx_buffer, &frame->data[2], 6U);
+        bytes_copy(session->rx_buffer, &frame->data[2], 6U);
         session->rx_length = length;
         session->rx_offset = 6U;
         session->rx_sequence = 1U;
