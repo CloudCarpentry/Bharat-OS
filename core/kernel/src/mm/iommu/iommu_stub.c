@@ -1,4 +1,6 @@
 #include "mm/iommu.h"
+#include "mm/dma.h"
+#include "mm.h"
 #include "hal/hal_iommu.h"
 #include "console/console_core.h"
 #include "kernel/status.h"
@@ -76,4 +78,36 @@ int iommu_get_dma_mode(iommu_device_t *dev, dma_translation_mode_t *mode_out) {
     // IOMMU is absent, so fallback to DIRECT mode.
     *mode_out = DMA_TRANSLATION_DIRECT;
     return K_OK;
+}
+
+/* Without an IOMMU no device has addresses of its own, so there is no domain to work on
+ * (mm/dma/iova.c). */
+int iova_domain_create(uint64_t base, uint64_t limit, iova_domain_t **out_domain) {
+    (void)base; (void)limit; (void)out_domain;
+    return K_ERR_UNSUPPORTED;
+}
+
+int iova_domain_destroy(iova_domain_t *domain) {
+    (void)domain;
+    return K_ERR_UNSUPPORTED;
+}
+
+int iova_domain_reserve(iova_domain_t *domain, uint64_t base, uint64_t size) {
+    (void)domain; (void)base; (void)size;
+    return K_ERR_UNSUPPORTED;
+}
+
+int iova_alloc_aligned(iova_domain_t *domain, size_t size, uint64_t alignment,
+                       uint64_t *out_iova) {
+    (void)domain; (void)size; (void)alignment; (void)out_iova;
+    return K_ERR_UNSUPPORTED;
+}
+
+int iova_alloc(iova_domain_t *domain, size_t size, uint64_t *out_iova) {
+    return iova_alloc_aligned(domain, size, PAGE_SIZE, out_iova);
+}
+
+int iova_free(iova_domain_t *domain, uint64_t iova, size_t size) {
+    (void)domain; (void)iova; (void)size;
+    return K_ERR_UNSUPPORTED;
 }

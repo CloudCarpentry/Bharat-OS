@@ -597,6 +597,10 @@ set(KERNEL_SRCS
     src/tests/ktest_basic_sanity.c
 )
 
+if(BHARAT_ENABLE_IOMMU)
+    list(APPEND KERNEL_SRCS src/mm/dma/iova.c src/tests/ktest_iova.c)
+endif()
+
 if(BHARAT_ENABLE_BENCHMARKS)
     list(APPEND KERNEL_SRCS ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/hmem_bench.c)
 endif()

@@ -44,7 +44,7 @@ typedef struct accel_sg_table {
     size_t total_length;
 } accel_sg_table_t;
 
-struct iommu_domain; // Forward declaration
+struct iova_domain; // Forward declaration
 
 typedef struct accel_buffer {
     size_t size;
@@ -60,7 +60,7 @@ typedef struct accel_buffer {
 
     accel_sg_table_t *sg_table;
 
-    struct iommu_domain *iommu_domain;
+    struct iova_domain *iova_domain;
     uintptr_t iova;
 
     cap_handle_t owner_cap;
@@ -68,7 +68,8 @@ typedef struct accel_buffer {
 } accel_buffer_t;
 
 int accel_mem_buffer_create(size_t size, size_t alignment, accel_mem_flags_t flags, cap_handle_t owner, accel_buffer_t **out_buf);
-void accel_mem_buffer_destroy(accel_buffer_t *buf);
+/* K_ERR_BUSY, and the buffer stays, if the device's access could not be ended. */
+int accel_mem_buffer_destroy(accel_buffer_t *buf);
 
 int accel_mem_pin(accel_buffer_t *buf);
 int accel_mem_unpin(accel_buffer_t *buf);
@@ -76,7 +77,9 @@ int accel_mem_unpin(accel_buffer_t *buf);
 int accel_sg_build(accel_buffer_t *buf);
 void accel_sg_release(accel_buffer_t *buf);
 
-int accel_iova_bind(accel_buffer_t *buf, struct iommu_domain *domain);
+/* Maps the buffer in domain->generic_domain. If that fails and cannot be undone, the error is
+ * returned but the buffer is bound, and accel_iova_unbind() can be called again. */
+int accel_iova_bind(accel_buffer_t *buf, struct iova_domain *domain);
 int accel_iova_unbind(accel_buffer_t *buf);
 
 typedef enum {

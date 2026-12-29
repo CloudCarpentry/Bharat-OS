@@ -228,3 +228,83 @@ kstatus_t bh_bitmap_clear_range(bh_bitmap_t *bitmap, size_t start, size_t count)
 
     return K_OK;
 }
+
+/* The first bit in [pos, end) that is set, or clear if flip is 0xFF. end if there is none. */
+static size_t next_bit(const uint8_t *bits, size_t pos, size_t end, uint8_t flip) {
+    const size_t word_flip = (flip != 0u) ? ~(size_t)0u : 0u;
+
+    while (pos < end) {
+        const uint8_t *byte = bits + (pos / 8u);
+        size_t found;
+        if ((pos % 8u) == 0u && end - pos >= sizeof(size_t) * 8u &&
+            ((uintptr_t)byte & (sizeof(size_t) - 1u)) == 0u) {
+            const size_t word = bh_bitmap_load_word(byte) ^ word_flip;
+            if (word == 0u) {
+                pos += sizeof(size_t) * 8u;
+                continue;
+            }
+            found = pos + bh_bitmap_word_first(word);
+        } else {
+            const uint32_t rest = (uint32_t)(uint8_t)(*byte ^ flip) >> (pos % 8u);
+            if (rest == 0u) {
+                const size_t step = 8u - (pos % 8u);
+                if (step >= end - pos) {
+                    return end;
+                }
+                pos += step;
+                continue;
+            }
+            found = pos + bh_ctz_u32(rest);
+        }
+        return found < end ? found : end;
+    }
+    return end;
+}
+
+kstatus_t bh_bitmap_find_clear_range(const bh_bitmap_t *bitmap, size_t start, size_t count,
+                                     size_t alignment, size_t align_offset, size_t *out_bit) {
+    if (!bitmap || !out_bit || count == 0u || alignment == 0u ||
+        (alignment & (alignment - 1u)) != 0u || (!bitmap->bits && bitmap->size_bits != 0u)) {
+        return K_ERR_INVALID_ARG;
+    }
+
+    const size_t size = bitmap->size_bits;
+    size_t pos = start;
+    while (pos < size) {
+        pos = next_bit(bitmap->bits, pos, size, 0xFFu);
+        const size_t past = (pos + align_offset) & (alignment - 1u);
+        const size_t skip = (past != 0u) ? alignment - past : 0u;
+        if (skip >= size - pos) {
+            break;
+        }
+        pos += skip;
+        if (count > size - pos) {
+            break;
+        }
+        const size_t taken = next_bit(bitmap->bits, pos, pos + count, 0u);
+        if (taken == pos + count) {
+            *out_bit = pos;
+            return K_OK;
+        }
+        pos = taken + 1u;
+    }
+    return K_ERR_NOT_FOUND;
+}
+
+static bool range_is(const bh_bitmap_t *bitmap, size_t start, size_t count, uint8_t flip) {
+    if (!bitmap || start > bitmap->size_bits || count > bitmap->size_bits - start) {
+        return false;
+    }
+    if (count == 0u) {
+        return true;
+    }
+    return bitmap->bits && next_bit(bitmap->bits, start, start + count, flip) == start + count;
+}
+
+bool bh_bitmap_range_is_set(const bh_bitmap_t *bitmap, size_t start, size_t count) {
+    return range_is(bitmap, start, count, 0xFFu);
+}
+
+bool bh_bitmap_range_is_clear(const bh_bitmap_t *bitmap, size_t start, size_t count) {
+    return range_is(bitmap, start, count, 0u);
+}

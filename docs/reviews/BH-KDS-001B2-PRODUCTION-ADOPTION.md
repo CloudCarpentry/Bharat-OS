@@ -4,8 +4,8 @@
 
 Audited all 12 canonical kernel DS primitives (machine-readable authority: `interface/contracts/kernel_ds_inventory.json`):
 - **Production-qualified (`REAL`)**: `bh_id_allocator` (`cap_cspace.c`, `cap_remote.c`, `cap_revoke.c`, and now `dma_grant.c`), `bh_ring` (`bh_core_msgq.c`), `bh_handle_table` (`process_manager.c`, `vm_manager.c`, `accelmgr_broker.c`), `bh_range_tree` (`vm_region_index.c`), `bh_mpsc_queue` (`irq_deferred.c`), `bh_refcount` (`pmm/*`, `shared_pages.c`, `accel_mem.c`).
-- **Compiled but test-only (`TEST_ONLY`)**: `bh_bitmap`, `bh_list`, `bh_registry`, `bh_cpumask`, `bh_seqlock` — none have production callers yet and are explicitly NOT classified as production-qualified.
-- **`PARTIAL`**: `radix_tree.c` (used in `zswap.c` and `dma.c`, relies on dynamic node allocation).
+- **Compiled but test-only (`TEST_ONLY`)**: `bh_list`, `bh_registry`, `bh_cpumask`, `bh_seqlock` — none have production callers yet and are explicitly NOT classified as production-qualified.
+- **`PARTIAL`**: `bh_bitmap` (`iova.c` since BH-DMA-002, but no driver creates an I/O address domain yet), `radix_tree.c` (used in `zswap.c`, relies on dynamic node allocation).
 
 ## 2. Actual Kernel Capability Benchmark (Pre vs Post PR #1276)
 

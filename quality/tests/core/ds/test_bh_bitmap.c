@@ -175,11 +175,85 @@ static void test_bitmap_randomized_reference_model(void) {
     }
 }
 
+static void test_bitmap_find_clear_range(void) {
+    uint8_t backing[40];
+    bh_bitmap_t bm;
+    size_t bit = 0;
+
+    assert(bh_bitmap_init(&bm, backing, 256) == K_OK);
+    assert(bh_bitmap_find_clear_range(NULL, 0, 1, 1, 0, &bit) == K_ERR_INVALID_ARG);
+    assert(bh_bitmap_find_clear_range(&bm, 0, 1, 1, 0, NULL) == K_ERR_INVALID_ARG);
+    assert(bh_bitmap_find_clear_range(&bm, 0, 0, 1, 0, &bit) == K_ERR_INVALID_ARG);
+    assert(bh_bitmap_find_clear_range(&bm, 0, 1, 0, 0, &bit) == K_ERR_INVALID_ARG);
+    assert(bh_bitmap_find_clear_range(&bm, 0, 1, 3, 0, &bit) == K_ERR_INVALID_ARG);
+
+    /* Values near the top of size_t must not wrap */
+    const size_t top = ((size_t)-1 >> 1) + 1u;
+    assert(bh_bitmap_find_clear_range(&bm, 0, (size_t)-1, 1, 0, &bit) == K_ERR_NOT_FOUND);
+    assert(bh_bitmap_find_clear_range(&bm, (size_t)-1, 1, 1, 0, &bit) == K_ERR_NOT_FOUND);
+    assert(bh_bitmap_find_clear_range(&bm, 0, 1, top, 1, &bit) == K_ERR_NOT_FOUND);
+    assert(bh_bitmap_find_clear_range(&bm, 0, 1, top, top - 5u, &bit) == K_OK && bit == 5);
+
+    assert(!bh_bitmap_range_is_clear(&bm, 0, 257) && !bh_bitmap_range_is_set(&bm, 257, 0));
+    assert(!bh_bitmap_range_is_clear(&bm, 8, (size_t)-1));
+    assert(bh_bitmap_range_is_clear(&bm, 256, 0) && bh_bitmap_range_is_set(&bm, 256, 0));
+
+    uint8_t ref[256];
+    uint32_t rng = 7u;
+    for (int round = 0; round < 20000; round++) {
+        rng = rng * 1664525u + 1013904223u;
+        const size_t offset = (rng >> 5) & 7u;
+        const size_t size = 1u + ((rng >> 9) % 256u);
+        assert(bh_bitmap_init(&bm, backing + offset, size) == K_OK);
+        /* Bits behind the end must not count */
+        if ((size % 8u) != 0u) {
+            backing[offset + size / 8u] = (rng & 1u) ? (uint8_t)(0xFFu << (size % 8u)) : 0u;
+        }
+        memset(ref, 0, sizeof(ref));
+        for (uint32_t i = 0; i < (round & 15u); i++) {
+            rng = rng * 1664525u + 1013904223u;
+            const size_t a = (rng >> 8) % size;
+            size_t n = 1u + ((rng >> 20) % 24u);
+            if (n > size - a) n = size - a;
+            assert(bh_bitmap_set_range(&bm, a, n) == K_OK);
+            memset(ref + a, 1, n);
+        }
+        rng = rng * 1664525u + 1013904223u;
+        const size_t start = (rng >> 4) % (size + 1u);
+        const size_t count = 1u + ((rng >> 13) % ((round & 1u) ? 90u : 8u));
+        const size_t align = (size_t)1u << ((rng >> 21) % 6u);
+        const size_t align_offset = (rng >> 25) % 70u;
+
+        size_t expected = size;
+        for (size_t p = start; p < size && expected == size; p++) {
+            if (((p + align_offset) % align) != 0u || count > size - p) continue;
+            size_t k = 0;
+            while (k < count && ref[p + k] == 0) k++;
+            if (k == count) expected = p;
+        }
+        const kstatus_t st = bh_bitmap_find_clear_range(&bm, start, count, align,
+                                                        align_offset, &bit);
+        if (expected == size) {
+            assert(st == K_ERR_NOT_FOUND);
+        } else {
+            assert(st == K_OK && bit == expected);
+        }
+
+        if (count <= size - start) {
+            size_t set = 0;
+            for (size_t k = 0; k < count; k++) set += ref[start + k];
+            assert(bh_bitmap_range_is_set(&bm, start, count) == (set == count));
+            assert(bh_bitmap_range_is_clear(&bm, start, count) == (set == 0));
+        }
+    }
+}
+
 int main(void) {
     test_bitmap_basic();
     test_bitmap_edge_and_overflow();
     test_bitmap_unaligned_and_tail_bits();
     test_bitmap_randomized_reference_model();
+    test_bitmap_find_clear_range();
     printf("All bh_bitmap tests passed.\n");
     return 0;
 }

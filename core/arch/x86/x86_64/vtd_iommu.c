@@ -114,14 +114,14 @@ static int vtd_map(hal_iommu_domain_t *domain, uint64_t iova, uint64_t phys, siz
     (void)phys;
     (void)size;
     (void)prot;
-    return 0;
+    return -1; /* the hardware is not programmed yet */
 }
 
 static int vtd_unmap(hal_iommu_domain_t *domain, uint64_t iova, size_t size) {
     (void)domain;
     (void)iova;
     (void)size;
-    return 0;
+    return -1; /* the hardware is not programmed yet */
 }
 
 static int vtd_block_device(bharat_device_t *dev) {

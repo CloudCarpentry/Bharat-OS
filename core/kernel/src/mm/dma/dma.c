@@ -68,74 +68,14 @@ void dma_account_unpin(uint64_t as_id, size_t bytes) {
     spin_unlock(&global_pin_lock);
 }
 
-// Basic IOVA allocator using a simple bump allocator for demo purposes
-// A production system uses a red-black tree (e.g. Linux IOVA rbtree) or bitmap
-typedef struct {
-    uint64_t next_free;
-} iova_bump_allocator_t;
-
-int iova_domain_create(uint64_t base, uint64_t limit, iova_domain_t **out_domain) {
-    if (!out_domain || limit <= base) return -1;
-
-    iova_domain_t *dom = (iova_domain_t *)kmalloc(sizeof(iova_domain_t));
-    if (!dom) return -2;
-
-    dom->id = 1; // Generic ID
-    dom->base = base;
-    dom->limit = limit;
-    spin_lock_init(&dom->lock);
-
-    iova_bump_allocator_t *alloc = (iova_bump_allocator_t *)kmalloc(sizeof(iova_bump_allocator_t));
-    if (!alloc) {
-        kfree(dom);
-        return -2;
-    }
-    alloc->next_free = base;
-    dom->allocator_data = alloc;
-
-    dom->iommu = NULL;
-    dom->iommu_hw_state = NULL;
-
-    *out_domain = dom;
-    return 0;
+/* Only one call at a time may change a buffer. The others are refused instead of waiting,
+ * because the holder may be waiting for the IOMMU. */
+static bool dma_buffer_enter(dma_buffer_t *buffer) {
+    return __atomic_exchange_n(&buffer->in_call, 1U, __ATOMIC_ACQUIRE) == 0U;
 }
 
-int iova_domain_destroy(iova_domain_t *domain) {
-    if (!domain) return -1;
-
-    if (domain->allocator_data) {
-        kfree(domain->allocator_data);
-    }
-    kfree(domain);
-    return 0;
-}
-
-int iova_alloc(iova_domain_t *domain, size_t size, uint64_t *out_iova) {
-    if (!domain || !out_iova || size == 0) return -1;
-
-    size = (size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1); // Align
-
-    spin_lock(&domain->lock);
-    iova_bump_allocator_t *alloc = (iova_bump_allocator_t *)domain->allocator_data;
-
-    if (alloc->next_free + size > domain->limit) {
-        spin_unlock(&domain->lock);
-        return -3; // OOM in IOVA space
-    }
-
-    *out_iova = alloc->next_free;
-    alloc->next_free += size;
-
-    spin_unlock(&domain->lock);
-    return 0;
-}
-
-void iova_free(iova_domain_t *domain, uint64_t iova, size_t size) {
-    if (!domain) return;
-    // Bump allocator cannot easily free unless it's the last allocation.
-    // Real implementation removes the node from the rbtree.
-    (void)iova;
-    (void)size;
+static void dma_buffer_leave(dma_buffer_t *buffer) {
+    __atomic_store_n(&buffer->in_call, 0U, __ATOMIC_RELEASE);
 }
 
 // DMA Buffer Objects
@@ -184,6 +124,7 @@ int dma_buffer_alloc(size_t size, uint32_t flags, dma_buffer_t **out) {
     buf->mapped_to_device = false;
     buf->owned_by_device = false;
     buf->mapped_by_capability = false;
+    buf->in_call = 0U;
     buf->next = NULL;
 
     // Zero memory if requested
@@ -198,17 +139,21 @@ int dma_buffer_alloc(size_t size, uint32_t flags, dma_buffer_t **out) {
 
 int dma_buffer_free(dma_buffer_t *buffer) {
     if (!buffer) return -1;
-    if (buffer->mapped_to_device) return -2;
+    if (!dma_buffer_enter(buffer)) return K_ERR_BUSY;
 
-    if (buffer->pin_count > 0) {
-        return -3; // Reject freeing pinned pages
+    int ret = 0;
+    if (buffer->mapped_to_device) {
+        ret = -2;
+    } else if (buffer->pin_count > 0) {
+        ret = -3; // Reject freeing pinned pages
+    } else if (buffer->owned_by_device) {
+        ret = -4; // Reject freeing device-owned pages
+    } else if (buffer->domain && buffer->iova != 0) {
+        ret = iova_free(buffer->domain, buffer->iova, buffer->size);
     }
-    if (buffer->owned_by_device) {
-        return -4; // Reject freeing device-owned pages
-    }
-
-    if (buffer->domain && buffer->iova != 0) {
-        iova_free(buffer->domain, buffer->iova, buffer->size);
+    if (ret != 0) {
+        dma_buffer_leave(buffer);
+        return ret;
     }
 
     pmm_free_pages(&buffer->allocation);
@@ -219,60 +164,61 @@ int dma_buffer_free(dma_buffer_t *buffer) {
 
 int dma_buffer_pin(dma_buffer_t *buffer, uint64_t as_id) {
     if (!buffer) return -1;
-    if (buffer->pin_count == UINT64_MAX) return -4; // Overflow
+    if (!dma_buffer_enter(buffer)) return K_ERR_BUSY;
 
-    if (buffer->pin_count == 0) {
-        int ret = dma_account_pin(as_id, buffer->size);
-        if (ret != 0) return ret; // Exceeded pin budget
-        buffer->owner_as_id = as_id;
+    int ret = 0;
+    if (buffer->pin_count == UINT64_MAX) {
+        ret = -4; // Overflow
+    } else if (buffer->pin_count == 0) {
+        ret = dma_account_pin(as_id, buffer->size); // Fails if the pin budget is exceeded
+        if (ret == 0) buffer->owner_as_id = as_id;
     } else if (buffer->owner_as_id != as_id) {
-        return -5; // Ownership mismatch
+        ret = -5; // Ownership mismatch
     }
+    if (ret == 0) buffer->pin_count++;
 
-    buffer->pin_count++;
-    return 0;
+    dma_buffer_leave(buffer);
+    return ret;
 }
 
 int dma_buffer_unpin(dma_buffer_t *buffer) {
-    if (!buffer || buffer->pin_count == 0) return -1;
+    if (!buffer) return -1;
+    if (!dma_buffer_enter(buffer)) return K_ERR_BUSY;
 
-    buffer->pin_count--;
-
+    int ret = 0;
     if (buffer->pin_count == 0) {
+        ret = -1;
+    } else if (buffer->pin_count == 1 && buffer->mapped_to_device) {
+        ret = K_ERR_BAD_STATE; // The device can still reach the memory
+    } else if (--buffer->pin_count == 0) {
         dma_account_unpin(buffer->owner_as_id, buffer->size);
         buffer->owner_as_id = 0;
     }
-    return 0;
+
+    dma_buffer_leave(buffer);
+    return ret;
 }
 
 int dma_buffer_bind_domain(dma_buffer_t *buffer, iova_domain_t *domain) {
     if (!buffer || !domain) return -1;
+    if (!dma_buffer_enter(buffer)) return K_ERR_BUSY;
 
-    if (buffer->iova != 0) return -2; // Already bound
-    if (buffer->mapped_to_device) return -3;
-
-    uint64_t iova = 0;
-    int ret = iova_alloc(domain, buffer->size, &iova);
-    if (ret != 0) return ret;
-
-    buffer->domain = domain;
-    buffer->iova = iova;
-
-    // Map in IOMMU if backend is present
-    if (domain->iommu) {
-         if (domain->iommu_hw_state) {
-            hal_iommu_domain_t *hw_dom = (hal_iommu_domain_t*)domain->iommu_hw_state;
-            int map_ret = hal_iommu_map(hw_dom, iova, buffer->phys_addr, buffer->size, buffer->flags);
-            if (map_ret != 0) {
-                iova_free(domain, iova, buffer->size);
-                buffer->domain = NULL;
-                buffer->iova = 0;
-                return map_ret;
-            }
+    int ret;
+    if (buffer->iova != 0) {
+        ret = -2; // Already bound
+    } else if (buffer->mapped_to_device) {
+        ret = -3;
+    } else {
+        uint64_t iova = 0;
+        ret = iova_alloc(domain, buffer->size, &iova);
+        if (ret == 0) {
+            buffer->domain = domain;
+            buffer->iova = iova;
         }
     }
 
-    return 0;
+    dma_buffer_leave(buffer);
+    return ret;
 }
 
 void dma_sync_for_device(dma_buffer_t *buffer, dma_direction_t dir) {
@@ -328,64 +274,83 @@ static int dma_buffer_can_map(const dma_buffer_t *buffer, dma_direction_t dir) {
     return 0;
 }
 
+/* The IOMMU works in pages, and the buffer owns all of its last page. */
+static size_t dma_buffer_span(const dma_buffer_t *buffer) {
+    return (buffer->size + PAGE_SIZE - 1U) & ~((size_t)PAGE_SIZE - 1U);
+}
+
+static bool dma_buffer_is_bound(const dma_buffer_t *buffer) {
+    return buffer->domain && buffer->iova != 0;
+}
+
+static hal_dma_buffer_t dma_buffer_to_hal(const dma_buffer_t *buffer, dma_direction_t dir) {
+    return (hal_dma_buffer_t){
+        .cpu_addr = buffer->cpu_addr,
+        .phys_addr = buffer->phys_addr,
+        .dma_addr = (buffer->iova != 0) ? buffer->iova : buffer->phys_addr,
+        .size = buffer->size,
+        .dir = dma_to_hal_direction(dir),
+        .flags = buffer->flags,
+        .backend_priv = NULL,
+    };
+}
+
+/* If this fails and the buffer still counts as mapped, the device may reach the memory. */
 static int dma_buffer_setup(dma_buffer_t *buffer, dma_direction_t dir) {
-    hal_dma_buffer_t hbuf;
-    hbuf.cpu_addr = buffer->cpu_addr;
-    hbuf.phys_addr = buffer->phys_addr;
-    hbuf.dma_addr = (buffer->iova != 0) ? buffer->iova : buffer->phys_addr;
-    hbuf.size = buffer->size;
-    hbuf.dir = dma_to_hal_direction(dir);
-    hbuf.flags = buffer->flags;
-    hbuf.backend_priv = NULL;
+    hal_dma_buffer_t hbuf = dma_buffer_to_hal(buffer, dir);
+    hal_iommu_domain_t *hw_dom = NULL;
+    int ret = 0;
 
-    if (buffer->domain && buffer->iova != 0) {
-        hal_iommu_domain_t *hw_dom = (hal_iommu_domain_t *)buffer->domain->iommu_hw_state;
+    if (dma_buffer_is_bound(buffer)) {
+        hw_dom = (hal_iommu_domain_t *)buffer->domain->iommu_hw_state;
         if (!hw_dom) return -5;
-        int map_ret = hal_iommu_map(hw_dom, buffer->iova, buffer->phys_addr, buffer->size, (uint64_t)dir);
-        if (map_ret != 0) return map_ret;
+        ret = hal_iommu_map(hw_dom, buffer->iova, buffer->phys_addr, dma_buffer_span(buffer),
+                            (uint64_t)dir);
     }
-
-    int hal_ret = hal_dma_map_buffer(&hbuf);
-    if (hal_ret != 0) {
-        if (buffer->domain && buffer->iova != 0 && buffer->domain->iommu_hw_state) {
-            hal_iommu_domain_t *hw_dom = (hal_iommu_domain_t *)buffer->domain->iommu_hw_state;
-            (void)hal_iommu_unmap(hw_dom, buffer->iova, buffer->size);
-            iova_free(buffer->domain, buffer->iova, buffer->size);
-            buffer->iova = 0;
-            buffer->domain = NULL;
+    if (ret == 0) {
+        ret = hal_dma_map_buffer(&hbuf);
+    }
+    if (ret != 0) {
+        /* A failed map may have left a part behind. */
+        if (hw_dom && hal_iommu_unmap(hw_dom, buffer->iova, dma_buffer_span(buffer)) != 0) {
+            buffer->mapped_to_device = true;
+            buffer->owned_by_device = true;
+            buffer->active_dir = dir;
         }
-        return hal_ret;
+        return ret;
     }
     dma_sync_for_device(buffer, dir);
     buffer->mapped_to_device = true;
     buffer->owned_by_device = true;
     buffer->active_dir = dir;
-    buffer->iova = hbuf.dma_addr;
+    if (!hw_dom) {
+        /* The backends answer with the physical address, which is right without an IOMMU only. */
+        buffer->iova = hbuf.dma_addr;
+    }
     return 0;
 }
 
-/* Ends the device's access. The buffer counts as mapped until that has succeeded. */
+/* Ends the device's access. The buffer counts as mapped until that has succeeded. Can be called
+ * again after a failure. */
 static int dma_buffer_teardown(dma_buffer_t *buffer) {
     dma_direction_t dir = buffer->active_dir;
-    dma_sync_for_cpu(buffer, dir);
+    const bool bound = dma_buffer_is_bound(buffer);
 
-    hal_dma_buffer_t hbuf;
-    hbuf.cpu_addr = buffer->cpu_addr;
-    hbuf.phys_addr = buffer->phys_addr;
-    hbuf.dma_addr = buffer->iova;
-    hbuf.size = buffer->size;
-    hbuf.dir = dma_to_hal_direction(dir);
-    hbuf.flags = buffer->flags;
-    hbuf.backend_priv = NULL;
-    hal_dma_unmap_buffer(&hbuf);
-
-    if (buffer->domain && buffer->iova != 0) {
+    /* The cache comes last: until the access has ended the device may still write. */
+    if (bound) {
         hal_iommu_domain_t *hw_dom = (hal_iommu_domain_t *)buffer->domain->iommu_hw_state;
         if (!hw_dom) return -4;
-        int unmap_ret = hal_iommu_unmap(hw_dom, buffer->iova, buffer->size);
+        int unmap_ret = hal_iommu_unmap(hw_dom, buffer->iova, dma_buffer_span(buffer));
         if (unmap_ret != 0) return unmap_ret;
     }
 
+    dma_sync_for_cpu(buffer, dir);
+    hal_dma_buffer_t hbuf = dma_buffer_to_hal(buffer, dir);
+    hal_dma_unmap_buffer(&hbuf);
+
+    if (!bound) {
+        buffer->iova = 0; /* was the physical address */
+    }
     buffer->mapped_to_device = false;
     buffer->owned_by_device = false;
     buffer->mapped_by_capability = false;
@@ -393,7 +358,11 @@ static int dma_buffer_teardown(dma_buffer_t *buffer) {
 }
 
 static kstatus_t dma_buffer_end_access(cap_access_t *access) {
-    return (kstatus_t)dma_buffer_teardown(access->object);
+    dma_buffer_t *buffer = access->object;
+    if (!dma_buffer_enter(buffer)) return K_ERR_BUSY;
+    int ret = dma_buffer_teardown(buffer);
+    dma_buffer_leave(buffer);
+    return (kstatus_t)ret;
 }
 
 /* Maps with the grant that authorizes it, so that revoking the grant unmaps again. */
@@ -412,10 +381,16 @@ static int dma_buffer_map_with_grant(capability_table_t *ct, uint32_t cap_id,
         return -100; // Unauthorized
     }
 
-    int ret = -101; // The grant is for another buffer
-    if (entry.object_ref == (uint64_t)(uintptr_t)buffer) {
-        ret = dma_buffer_can_map(buffer, dir);
+    if (entry.object_ref != (uint64_t)(uintptr_t)buffer) {
+        cap_unpin(ct, slot);
+        return -101; // The grant is for another buffer
     }
+    if (!dma_buffer_enter(buffer)) {
+        cap_unpin(ct, slot);
+        return K_ERR_BUSY;
+    }
+
+    int ret = dma_buffer_can_map(buffer, dir);
     if (ret == 0) {
         cap_access_t access = {.end = dma_buffer_end_access, .object = buffer,
                                .length = buffer->size};
@@ -423,12 +398,15 @@ static int dma_buffer_map_with_grant(capability_table_t *ct, uint32_t cap_id,
     }
     if (ret == 0) {
         ret = dma_buffer_setup(buffer, dir);
-        if (ret == 0) {
+        if (buffer->mapped_to_device) {
+            /* Also after a failure that could not be undone: a revoke has to try again. */
             buffer->mapped_by_capability = true;
         } else {
             cap_access_cancel(buffer, 0U, buffer->size);
         }
     }
+    /* Before the unpin, after which a revoke may end the access. */
+    dma_buffer_leave(buffer);
     cap_unpin(ct, slot);
     return ret;
 }
@@ -448,8 +426,11 @@ int dma_buffer_map_device(uint64_t device_id, dma_buffer_t *buffer, dma_directio
     if (curr_p != NULL && curr_p->security_sandbox_ctx != NULL) {
         return -100; // Unauthorized userspace caller
     }
+    if (!dma_buffer_enter(buffer)) return K_ERR_BUSY;
     int ret = dma_buffer_can_map(buffer, dir);
-    return ret != 0 ? ret : dma_buffer_setup(buffer, dir);
+    if (ret == 0) ret = dma_buffer_setup(buffer, dir);
+    dma_buffer_leave(buffer);
+    return ret;
 }
 
 int dma_buffer_unmap_device(uint64_t device_id, dma_buffer_t *buffer, dma_direction_t dir) {
@@ -473,12 +454,21 @@ int dma_buffer_unmap_device(uint64_t device_id, dma_buffer_t *buffer, dma_direct
         }
     }
 
-    if (!buffer->mapped_to_device) return -2;
-    if (dir != buffer->active_dir) return -3;
-
-    if (buffer->mapped_by_capability) {
-        /* K_ERR_NOT_FOUND on a CPU other than the one that mapped it */
-        return cap_access_end(buffer, 0U, buffer->size);
+    if (!dma_buffer_enter(buffer)) return K_ERR_BUSY;
+    int ret = 0;
+    const bool by_capability = buffer->mapped_by_capability;
+    if (!buffer->mapped_to_device) {
+        ret = -2;
+    } else if (dir != buffer->active_dir) {
+        ret = -3;
+    } else if (!by_capability) {
+        ret = dma_buffer_teardown(buffer);
     }
-    return dma_buffer_teardown(buffer);
+    dma_buffer_leave(buffer);
+
+    if (ret == 0 && by_capability) {
+        /* K_ERR_NOT_FOUND on a CPU other than the one that mapped it */
+        ret = cap_access_end(buffer, 0U, buffer->size);
+    }
+    return ret;
 }
