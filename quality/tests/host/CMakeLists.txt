@@ -1178,6 +1178,21 @@ add_executable(test_console_format console/test_console_format.c ${CMAKE_SOURCE_
 target_include_directories(test_console_format PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/src)
 add_test(NAME host_test_console_format COMMAND test_console_format)
 
+add_executable(test_diagnostic_rings
+    console/test_diagnostic_rings.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/console/console_buffer.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trace/trace.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trace/bh_fast_trace.c
+)
+target_include_directories(test_diagnostic_rings PRIVATE
+    ${CMAKE_BINARY_DIR}/generated/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/console
+    ${CMAKE_SOURCE_DIR}/core/lib/base/include
+)
+target_compile_definitions(test_diagnostic_rings PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_diagnostic_rings COMMAND test_diagnostic_rings)
+
 # Denial-path coverage uses real service dispatch; transport is an adversarial fixture.
 add_executable(test_vm_ipc_boundary
     test_vm_ipc_boundary.c

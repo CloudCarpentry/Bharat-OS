@@ -1,7 +1,16 @@
 #include <trace/bh_fast_trace.h>
 #include <lib/base/string.h>
+#include "bharat_config.h"
 
+#ifndef BH_FAST_TRACE_BUFFER_SIZE
+#ifdef BHARAT_FAST_TRACE_BUFFER_SIZE
+#define BH_FAST_TRACE_BUFFER_SIZE BHARAT_FAST_TRACE_BUFFER_SIZE
+#else
 #define BH_FAST_TRACE_BUFFER_SIZE 2048
+#endif
+#endif
+
+_Static_assert(BH_FAST_TRACE_BUFFER_SIZE >= 32, "BH_FAST_TRACE_BUFFER_SIZE must be at least 32");
 
 static bh_trace_record_t g_trace_buffer[BH_FAST_TRACE_BUFFER_SIZE];
 static uint32_t g_trace_head = 0;
