@@ -241,7 +241,54 @@ static void test_every_thread_of_a_cpu_can_run(void) {
   }
 }
 
+/* Whatever happens on the CPU, a thread of lower priority runs only when this one lets it */
+static void test_lower_priority_waits(void) {
+  reset();
+  sched_rq_t *rq = rq_of(0U);
+  bh_thread_t *high = ready_thread();
+  assert(sched_set_priority(high->thread_id, 30U) == 0);
+  sched_reschedule();
+  assert(rq->current_thread == high);
+  bh_thread_t *low = ready_thread();
+  high->affinity_mask = low->affinity_mask = 1U;
+  assert(low->priority < high->priority);
+  sched_note_irq_origin(false);
+  sched_handle_ipi(HAL_IPI_RESCHEDULE); /* low became ready since the last choice */
+  assert(rq->current_thread == high && high->state == THREAD_STATE_RUNNING);
+  for (uint32_t i = 0; i < 10U * high->time_slice_ms; ++i) {
+    g_now += BH_KTIME_NS_PER_MS;
+    sched_on_timer_tick();
+    assert(rq->current_thread == high);
+    sched_handle_ipi(HAL_IPI_RESCHEDULE);
+    assert(rq->current_thread == high);
+  }
+  assert(low->context_switch_count == 0U);
+
+  /* Another one of the same priority has its turns */
+  bh_thread_t *equal = ready_thread();
+  equal->affinity_mask = 1U; /* no other CPU takes it */
+  assert(sched_set_priority(equal->thread_id, 30U) == 0);
+  for (uint32_t i = 0; i < 4U * high->time_slice_ms; ++i) sched_on_timer_tick();
+  assert(equal->context_switch_count >= 1U && high->context_switch_count >= 2U);
+  assert(low->context_switch_count == 0U);
+
+  /* It yields to anyone, and is back at the next tick. When it sleeps the others go on. */
+  assert(sched_terminate_tid(equal->thread_id) == K_OK);
+  run_all(3U);
+  g_cpu = 0U;
+  while (rq->current_thread != high) sched_on_timer_tick();
+  bh_thread_yield();
+  assert(rq->current_thread == low);
+  sched_on_timer_tick();
+  assert(rq->current_thread == high);
+  sched_sleep(3U);
+  assert(rq->current_thread == low);
+  for (uint32_t i = 0; i < 4U; ++i) sched_on_timer_tick();
+  assert(rq->current_thread == high);
+}
+
 int main(void) {
+  test_lower_priority_waits();
   test_every_thread_of_a_cpu_can_run();
 #if MAX_SUPPORTED_CORES == 1
   test_one_cpu_has_no_one_to_ask();
