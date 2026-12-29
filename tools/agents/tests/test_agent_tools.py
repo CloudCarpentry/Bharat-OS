@@ -44,6 +44,35 @@ def test_linter_rejects_invented_tests_and_markers(tmp_path, monkeypatch):
     assert len(check_agent_config.check_context_map_evidence()) == 2
 
 
+def test_skill_frontmatter_without_pyyaml(tmp_path, monkeypatch):
+    skills = tmp_path / "skills"
+    valid = skills / "example-skill"
+    valid.mkdir(parents=True)
+    (valid / "SKILL.md").write_text(
+        "---\nname: example-skill\ndescription: A valid skill description.\n---\n# Example\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(check_agent_config, "SKILLS_DIR", skills)
+    monkeypatch.setattr(check_agent_config, "yaml", None)
+    assert check_agent_config.check_skill_frontmatter() == []
+
+
+def test_skill_frontmatter_without_pyyaml_still_rejects_missing_fields(
+        tmp_path, monkeypatch):
+    skills = tmp_path / "skills"
+    invalid = skills / "example-skill"
+    invalid.mkdir(parents=True)
+    (invalid / "SKILL.md").write_text(
+        "---\nname: wrong-name\ndescription:\n---\n# Example\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(check_agent_config, "SKILLS_DIR", skills)
+    monkeypatch.setattr(check_agent_config, "yaml", None)
+    errors = check_agent_config.check_skill_frontmatter()
+    assert any("name mismatch" in error for error in errors)
+    assert any("missing 'description'" in error for error in errors)
+
+
 def test_undeclared_maturity_is_not_reported_as_verified():
     result = context_pack.find_maturity_for_area("nothing", {"sources": []}, {"implementations": []})
     assert result["maturity"] == "UNDECLARED"
