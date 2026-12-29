@@ -222,6 +222,11 @@ def generate_product_manifest(
     if pack_report_path.is_file():
         pack_report_data = json.loads(pack_report_path.read_text(encoding="utf-8"))
 
+    footprint_report_path = manifest_dir / "footprint-report.json"
+    footprint_report_data: Dict[str, Any] = {}
+    if footprint_report_path.is_file():
+        footprint_report_data = json.loads(footprint_report_path.read_text(encoding="utf-8"))
+
     compat_status = "PASS" if plan["compatibility"]["result"] == RESOLVED else plan["compatibility"]["result"]
     build_status = "PASS" if any(a["kind"] == "kernel_elf" for a in artifacts) else "FAIL"
     package_status = "PASS" if (
@@ -241,6 +246,7 @@ def generate_product_manifest(
 
     simulated = bool(plan["board"].get("simulated", True))
     hardware_status = "NOT_TESTED" if simulated else "NOT_RUN"
+    footprint_status = footprint_report_data.get("status", "NOT_VERIFIED")
 
     included_components = [
         {
@@ -298,11 +304,18 @@ def generate_product_manifest(
         "resource_budgets": {
             "allowed": plan["memory_budget"].get("pack_policy", {}),
             "measured": pack_report_data.get("memory", {}),
+            "footprint": {
+                "status": footprint_status,
+                "elf_measurement": footprint_report_data.get("elf_measurement"),
+                "top_10_consumers": footprint_report_data.get("top_10_consumers", []),
+                "region_validation": footprint_report_data.get("region_validation"),
+            },
         },
         "qualification": {
             "compatibility": compat_status,
             "build": build_status,
             "package": package_status,
+            "footprint": footprint_status,
             "emulator": emulator_status,
             "hardware": hardware_status,
         },
@@ -544,6 +557,9 @@ def verify_product_manifest(
                 )
 
     # 5. Qualification honesty: never equate artifact verification with emulator/hardware execution
+    fp_qual = qual.get("footprint", "NOT_VERIFIED")
+    if fp_qual == "FAIL":
+        record("footprint_qualification", False, "footprint qualification is 'FAIL'")
     emu_qual = qual.get("emulator", "NOT_RUN")
     hw_qual = qual.get("hardware", "NOT_TESTED")
     if require_emulator and emu_qual != "PASS":

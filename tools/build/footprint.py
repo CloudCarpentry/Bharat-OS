@@ -75,3 +75,77 @@ def validate_footprint_contract(target: ResolvedTarget, repo_root: Path) -> None
             f"Target '{target.name}' memory ({run_memory_kb} KB) is below boot minimum "
             f"({required_boot_kb} KB) for profile '{target.footprint_profile}'."
         )
+
+
+def evaluate_target_footprint(
+    target: ResolvedTarget,
+    repo_root: Path,
+    elf_path: Optional[Path] = None,
+    map_path: Optional[Path] = None,
+    board_regions: Optional[list[dict]] = None,
+    mmio_regions: Optional[list[dict]] = None,
+    strict: bool = False,
+) -> dict:
+    """Measure ELF/map footprint and validate against board regions & footprint matrix."""
+    from tools.build.elf_measurement import (
+        STATUS_BLOCKED,
+        STATUS_NOT_VERIFIED,
+        STATUS_REPORT_ONLY,
+        attribute_kernel_memory,
+        measure_elf_regions,
+        validate_board_memory_regions,
+    )
+
+    if elf_path is None or not Path(elf_path).is_file():
+        return {
+            "status": STATUS_BLOCKED,
+            "reason": f"Kernel ELF artifact missing: {elf_path}",
+            "elf_measurement": None,
+            "attribution": None,
+            "region_validation": None,
+        }
+
+    measurement = measure_elf_regions(
+        Path(elf_path),
+        board_regions=board_regions,
+        mmio_regions=mmio_regions,
+    )
+    attribution = attribute_kernel_memory(Path(elf_path), map_path=map_path)
+
+    if board_regions:
+        region_validation = validate_board_memory_regions(
+            measurement,
+            board_regions=board_regions,
+            mmio_regions=mmio_regions,
+            strict=strict,
+        )
+        status = region_validation["status"]
+    else:
+        ram_budget = (
+            _parse_memory_to_kb(target.run.memory) * 1024
+            if (target.run and target.run.memory and _parse_memory_to_kb(target.run.memory))
+            else None
+        )
+        region_validation = {
+            "status": STATUS_REPORT_ONLY if not strict else STATUS_NOT_VERIFIED,
+            "strict": strict,
+            "violations": [],
+            "flash_budget_bytes": None,
+            "ram_budget_bytes": ram_budget,
+            "flash_used_bytes": measurement["flash_storage_bytes"],
+            "ram_used_bytes": measurement["physically_occupied_ram_bytes"],
+            "remaining_flash_bytes": None,
+            "remaining_ram_bytes": (
+                ram_budget - measurement["physically_occupied_ram_bytes"]
+                if ram_budget is not None
+                else None
+            ),
+        }
+        status = region_validation["status"]
+
+    return {
+        "status": status,
+        "elf_measurement": measurement,
+        "attribution": attribution,
+        "region_validation": region_validation,
+    }
