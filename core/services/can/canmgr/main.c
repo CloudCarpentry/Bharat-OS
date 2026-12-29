@@ -1,6 +1,6 @@
 #include "../can_service.h"
+#include <lib/base/string.h>
 #include <stddef.h>
-#include <string.h>
 #include <bharat/cap/cap_validate.h>
 #include <bharat/uapi/capability/rights.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
@@ -10,9 +10,10 @@
 #include <bharat/uapi/init/bootstrap.h>
 #endif
 
-static can_hw_tx_fn_t g_tx_fn = NULL;
-static void *g_tx_ctx = NULL;
+static can_service_backend_ops_t g_backend;
 static bool g_loopback[CAN_CTRL_MAX_CONTROLLERS];
+static uint64_t g_invalid_rx_drops[CAN_CTRL_MAX_CONTROLLERS];
+static uint64_t g_invalid_tx_drops[CAN_CTRL_MAX_CONTROLLERS];
 #define CAN_SVC_MAX_UNRELEASED_CAPS (CAN_SVC_MAX_CLIENTS * 2U)
 static uint32_t g_unreleased_caps[CAN_SVC_MAX_UNRELEASED_CAPS];
 static uint32_t g_unreleased_caps_count;
@@ -77,20 +78,97 @@ static bool can_retry_unreleased_caps(void) {
 }
 #endif
 
+static void can_count_invalid_tx(uint8_t controller_id) {
+    if (controller_id < CAN_CTRL_MAX_CONTROLLERS &&
+        g_invalid_tx_drops[controller_id] != UINT64_MAX) {
+        g_invalid_tx_drops[controller_id]++;
+    }
+}
+
 void can_service_init(void) {
     can_subs_reset();
     can_gateway_reset();
     can_diag_reset();
     memset(g_loopback, 0, sizeof(g_loopback));
+    memset(&g_backend, 0, sizeof(g_backend));
+    memset(g_invalid_rx_drops, 0, sizeof(g_invalid_rx_drops));
+    memset(g_invalid_tx_drops, 0, sizeof(g_invalid_tx_drops));
     memset(g_unreleased_caps, 0, sizeof(g_unreleased_caps));
     g_unreleased_caps_count = 0U;
-    g_tx_fn = NULL;
-    g_tx_ctx = NULL;
 }
 
 void can_service_set_tx_handler(can_hw_tx_fn_t tx_fn, void *ctx) {
-    g_tx_fn = tx_fn;
-    g_tx_ctx = ctx;
+    memset(&g_backend, 0, sizeof(g_backend));
+    g_backend.transmit = tx_fn;
+    g_backend.context = ctx;
+}
+
+int can_service_bind_backend(const can_service_backend_ops_t *ops) {
+    if (!ops || !ops->transmit || !ops->receive || !ops->get_state ||
+        !ops->get_stats || !ops->set_loopback || !ops->context) {
+        return -1;
+    }
+    g_backend = *ops;
+    return 0;
+}
+
+int can_service_poll_backend(void) {
+    if (!g_backend.receive) {
+        return -1;
+    }
+    int received = 0;
+    for (uint32_t i = 0U; i < CAN_SVC_RX_POLL_BUDGET; ++i) {
+        can_frame_t frame;
+        memset(&frame, 0, sizeof(frame));
+        int result = g_backend.receive(&frame, g_backend.context);
+        if (result == 0) {
+            return received;
+        }
+        if (result != 1) {
+            return -1;
+        }
+        if (!can_service_validate_frame(&frame)) {
+            if (frame.controller_id < CAN_CTRL_MAX_CONTROLLERS &&
+                g_invalid_rx_drops[frame.controller_id] != UINT64_MAX) {
+                g_invalid_rx_drops[frame.controller_id]++;
+            }
+            continue;
+        }
+        (void)can_subs_dispatch_rx(&frame, NULL, NULL);
+        received++;
+    }
+    return received;
+}
+
+int can_service_receive(const can_ipc_caller_t *caller,
+                        uint32_t client_id,
+                        can_frame_t *out_frame) {
+    if (!caller || caller->caller_id == 0U || !out_frame ||
+        (caller->rights & CAN_RIGHT_SUBSCRIBE) == 0U) {
+        return -1;
+    }
+    uint32_t owned_client_id = 0U;
+    uint32_t registered_rights = 0U;
+    if (!can_subs_lookup_by_owner(caller->caller_id, &owned_client_id,
+                                  &registered_rights) ||
+        owned_client_id != client_id ||
+        (registered_rights & CAN_RIGHT_SUBSCRIBE) == 0U) {
+        return -1;
+    }
+    return can_subs_receive(caller->caller_id, client_id, out_frame);
+}
+
+int can_service_release_client(const can_ipc_caller_t *caller,
+                               uint32_t client_id) {
+    if (!caller || caller->caller_id == 0U) {
+        return -1;
+    }
+    uint32_t owned_client_id = 0U;
+    if (!can_subs_lookup_by_owner(caller->caller_id, &owned_client_id, NULL) ||
+        owned_client_id != client_id) {
+        return -1;
+    }
+    return can_subs_release_client(caller->caller_id, client_id);
 }
 
 static bool authorize_client(const can_ipc_caller_t *caller,
@@ -303,20 +381,36 @@ int can_service_handle_request(const can_ipc_caller_t *caller,
             resp->status = can_subs_unsubscribe(cid, &req->unsubscribe.filter);
             return resp->status;
         case CAN_IPC_OP_TRANSMIT_FRAME:
-            if (!authorize_client(caller, req, CAN_RIGHT_TX, &cid) ||
-                !can_service_validate_frame(&req->transmit.frame)) {
+            if (!authorize_client(caller, req, CAN_RIGHT_TX, &cid)) {
                 resp->status = -1;
                 return -1;
             }
-            if (!g_tx_fn) {
-                (void)can_diag_record_drop(req->transmit.frame.controller_id);
+            if (!can_service_validate_frame(&req->transmit.frame)) {
+                can_count_invalid_tx(req->transmit.frame.controller_id);
+                if (!g_backend.get_stats) {
+                    (void)can_diag_record_drop(
+                        req->transmit.frame.controller_id);
+                }
                 resp->status = -1;
                 return -1;
             }
-            resp->status = g_tx_fn(&req->transmit.frame, req->transmit.priority, g_tx_ctx);
-            if (resp->status == 0) {
+            if ((unsigned)req->transmit.priority >
+                    (unsigned)CAN_TX_PRIORITY_CRITICAL ||
+                !g_backend.transmit) {
+                can_count_invalid_tx(req->transmit.frame.controller_id);
+                if (!g_backend.get_stats) {
+                    (void)can_diag_record_drop(
+                        req->transmit.frame.controller_id);
+                }
+                resp->status = -1;
+                return -1;
+            }
+            resp->status = g_backend.transmit(&req->transmit.frame,
+                                              req->transmit.priority,
+                                              g_backend.context);
+            if (resp->status == 0 && !g_backend.get_stats) {
                 (void)can_diag_record_tx(req->transmit.frame.controller_id);
-            } else {
+            } else if (resp->status != 0 && !g_backend.get_stats) {
                 (void)can_diag_record_drop(req->transmit.frame.controller_id);
             }
             return resp->status;
@@ -325,20 +419,69 @@ int can_service_handle_request(const can_ipc_caller_t *caller,
                 resp->status = -1;
                 return -1;
             }
-            resp->status = can_diag_get_stats(req->query.controller_id, &resp->stats.stats);
+            if (req->query.controller_id >= CAN_CTRL_MAX_CONTROLLERS) {
+                resp->status = -1;
+                return -1;
+            }
+            if (g_backend.get_stats) {
+                resp->status = g_backend.get_stats(req->query.controller_id,
+                                                   &resp->stats.stats,
+                                                   g_backend.context);
+                if (resp->status == 0) {
+                    uint8_t controller_id = req->query.controller_id;
+                    uint64_t drops =
+                        can_subs_total_receive_drops(controller_id);
+                    if (UINT64_MAX - drops <
+                        g_invalid_rx_drops[controller_id]) {
+                        drops = UINT64_MAX;
+                    } else {
+                        drops += g_invalid_rx_drops[controller_id];
+                    }
+                    if (UINT64_MAX - resp->stats.stats.rx_drops < drops) {
+                        resp->stats.stats.rx_drops = UINT64_MAX;
+                    } else {
+                        resp->stats.stats.rx_drops += drops;
+                    }
+                    if (UINT64_MAX - resp->stats.stats.tx_drops <
+                        g_invalid_tx_drops[controller_id]) {
+                        resp->stats.stats.tx_drops = UINT64_MAX;
+                    } else {
+                        resp->stats.stats.tx_drops +=
+                            g_invalid_tx_drops[controller_id];
+                    }
+                }
+            } else {
+                resp->status = can_diag_get_stats(req->query.controller_id,
+                                                  &resp->stats.stats);
+            }
             return resp->status;
         case CAN_IPC_OP_QUERY_STATE:
             if (!authorize_client(caller, req, CAN_RIGHT_DIAG, &cid)) {
                 resp->status = -1;
                 return -1;
             }
-            resp->status = can_diag_get_state(req->query.controller_id, &resp->state.state);
+            if (req->query.controller_id >= CAN_CTRL_MAX_CONTROLLERS) {
+                resp->status = -1;
+                return -1;
+            }
+            resp->status = g_backend.get_state
+                ? g_backend.get_state(req->query.controller_id,
+                                      &resp->state.state, g_backend.context)
+                : can_diag_get_state(req->query.controller_id,
+                                     &resp->state.state);
             return resp->status;
         case CAN_IPC_OP_SET_LOOPBACK:
             if (!authorize_client(caller, req, CAN_RIGHT_LOOPBACK, &cid) ||
-                req->loopback.controller_id >= CAN_CTRL_MAX_CONTROLLERS) {
+                req->loopback.controller_id >= CAN_CTRL_MAX_CONTROLLERS ||
+                !g_backend.set_loopback) {
                 resp->status = -1;
                 return -1;
+            }
+            resp->status = g_backend.set_loopback(req->loopback.controller_id,
+                                                  req->loopback.enable,
+                                                  g_backend.context);
+            if (resp->status != 0) {
+                return resp->status;
             }
             g_loopback[req->loopback.controller_id] = req->loopback.enable;
             resp->status = 0;

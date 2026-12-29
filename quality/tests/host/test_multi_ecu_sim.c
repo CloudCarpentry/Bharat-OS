@@ -36,14 +36,38 @@ typedef struct {
 } sim_bus_endpoint_t;
 
 static can_controller_t *g_sim_ctrl = NULL;
-static bh_can_client_t *g_subscribers[CAN_SVC_MAX_CLIENTS + 1] = {0};
+typedef struct {
+    uint32_t client_id;
+    bh_can_client_t *client;
+} sim_subscriber_t;
+
+static sim_subscriber_t g_subscribers[CAN_SVC_MAX_CLIENTS];
+static uint32_t g_subscriber_count;
 static uint64_t g_sim_clock_us = 1000000ULL;
 static uint32_t g_total_bus_frames = 0U;
 
+static void add_subscriber(bh_can_client_t *client) {
+    assert(client != NULL && client->client_id != 0U);
+    for (uint32_t i = 0U; i < g_subscriber_count; ++i) {
+        if (g_subscribers[i].client_id == client->client_id) {
+            g_subscribers[i].client = client;
+            return;
+        }
+    }
+    assert(g_subscriber_count < CAN_SVC_MAX_CLIENTS);
+    g_subscribers[g_subscriber_count++] = (sim_subscriber_t) {
+        .client_id = client->client_id,
+        .client = client,
+    };
+}
+
 static void deliver_to_subscriber(uint32_t client_id, const can_frame_t *frame, void *ctx) {
     (void)ctx;
-    if (client_id <= CAN_SVC_MAX_CLIENTS && g_subscribers[client_id] != NULL) {
-        (void)bh_can_client_deliver_rx(g_subscribers[client_id], frame, g_sim_clock_us);
+    for (uint32_t i = 0U; i < g_subscriber_count; ++i) {
+        if (g_subscribers[i].client_id == client_id) {
+            (void)bh_can_client_deliver_rx(g_subscribers[i].client, frame, g_sim_clock_us);
+            return;
+        }
     }
 }
 
@@ -132,6 +156,7 @@ int main(void) {
     assert(g_sim_ctrl != NULL);
     assert(g_sim_ctrl->ops->start(g_sim_ctrl) == 0);
     assert(can_controller_set_state(g_sim_ctrl, CAN_CTRL_ERROR_ACTIVE) == 0);
+    assert(can_controller_set_loopback(g_sim_ctrl, true) == 0);
     can_service_set_tx_handler(sim_bus_tx_handler, NULL);
 
     sim_bus_endpoint_t ep_bat = { .caller = {1U, CAN_TEST_RIGHT_ALL}, .ctrl = g_sim_ctrl };
@@ -150,9 +175,9 @@ int main(void) {
     assert(bh_ev_motor_ecu_init(&mot, &g_sim_ops, &ep_mot, 0U) == BH_OK);
     assert(bh_ev_thermal_ecu_init(&thm, &g_sim_ops, &ep_thm, 0U) == BH_OK);
     assert(bh_ev_diag_ecu_init(&dgn, &g_sim_ops, &ep_dgn, 0U, &bat, &thm) == BH_OK);
-    g_subscribers[dgn.client.client_id] = &dgn.client;
+    add_subscriber(&dgn.client);
     assert(bh_ev_central_monitor_init(&mon, &g_sim_ops, &ep_mon, 0U, 100000ULL) == BH_OK);
-    g_subscribers[mon.client.client_id] = &mon.client;
+    add_subscriber(&mon.client);
 
     /* Nominal multi-ECU telemetry & signal decode */
     enum { LAT_SAMPLES = 100 };
@@ -275,7 +300,7 @@ int main(void) {
     can_service_set_tx_handler(sim_bus_tx_handler, NULL);
     memset(g_subscribers, 0, sizeof(g_subscribers));
     assert(bh_can_client_handle_service_restart(&mon.client, 2U) == BH_OK);
-    g_subscribers[mon.client.client_id] = &mon.client;
+    add_subscriber(&mon.client);
     assert(bh_can_client_handle_service_restart(&bat.client, 2U) == BH_OK);
     assert(mon.client.registered && bat.client.registered);
 

@@ -43,7 +43,9 @@ Modern vehicles contain multiple distinct compute domains with different memory,
 | Work Package | Development Scope |
 |---|---|
 | `BH-AUTO-001` | Complete CAN / CAN-FD controller and service framework |
-| `BH-AUTO-002` | Virtual CAN bus demonstration |
+| `BH-AUTO-002` | Virtual CAN bus demonstration (parent work package; native integration remains blocked) |
+| `BH-AUTO-002A` | Native CAN manager authentication and dispatch; production authority/startup blockers documented |
+| `BH-AUTO-002B` | Bounded virtual CAN receive pipeline and simulated ECU host demo (`TEST_ONLY`; see [maturity inventory](../../../interface/contracts/implementation_maturity.json)) |
 | `BH-AUTO-003` | LIN and Automotive Ethernet |
 | `BH-AUTO-004` | UDS diagnostics and ISO-TP transport |
 | `BH-AUTO-005` | SOME/IP and service discovery |
@@ -53,6 +55,19 @@ Modern vehicles contain multiple distinct compute domains with different memory,
 | `BH-AUTO-009` | Secure firmware update and recovery |
 | `BH-AUTO-010` | Vehicle domain isolation and virtual ECUs |
 | `BH-AUTO-011` | Timing, fault injection, and safety evidence tooling |
+
+### BH-AUTO-002B host evidence
+
+The current host scenario connects the simulated Battery ECU, `virt_can`, the CAN
+manager's bounded client queues, the generated battery DBC catalogue, and the
+existing ISO-TP/UDS read-only path. It covers client isolation, queue overflow,
+timeout and malformed-frame rejection. This is an in-process host test only:
+the automotive QEMU composition does not start `canmgr`, and no native CAN
+receive endpoint or production device-authority binding is available. The CAN
+pipeline therefore remains `TEST_ONLY`, not a native automotive demonstration
+or hardware qualification.
+
+![BH-AUTO-002B virtual CAN host pipeline and native integration blockers](../../diagrams/BH-AUTO-002B-can-virtual-pipeline.svg)
 
 ---
 

@@ -40,6 +40,8 @@ static void test_gateway_forwarding(void) {
     frame.controller_id = 0u;
     frame.id = 0x125u;
     frame.data_len = 8u;
+    frame.dlc = 8u;
+    frame.kind = CAN_FRAME_DATA;
 
     /* Reject malformed classic CAN frame and NULL tx callback */
     assert(can_gateway_forward(&frame, NULL, NULL) == -1);

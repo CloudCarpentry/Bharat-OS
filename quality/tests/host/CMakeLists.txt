@@ -1169,6 +1169,58 @@ target_compile_options(test_can_busoff_recovery PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_can_busoff_recovery COMMAND test_can_busoff_recovery)
 set_tests_properties(host_test_can_busoff_recovery PROPERTIES LABELS "can;vehicle;driver")
 
+set(CAN_VIRTUAL_DEMO_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/can_virtual_ecu_demo")
+set(CAN_VIRTUAL_DEMO_CATALOGUE_H
+    "${CAN_VIRTUAL_DEMO_GENERATED_DIR}/vehicle_signal_catalogue.h")
+set(CAN_VIRTUAL_DEMO_CATALOGUE_C
+    "${CAN_VIRTUAL_DEMO_GENERATED_DIR}/vehicle_signal_catalogue.c")
+add_custom_command(
+    OUTPUT
+        "${CAN_VIRTUAL_DEMO_CATALOGUE_H}"
+        "${CAN_VIRTUAL_DEMO_CATALOGUE_C}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CAN_VIRTUAL_DEMO_GENERATED_DIR}"
+    COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_SOURCE_DIR}/tools/vehicle/dbc_codegen.py"
+        --input "${CMAKE_SOURCE_DIR}/examples/vehicle/battery.dbc"
+        --mapping "${CMAKE_SOURCE_DIR}/examples/vehicle/battery_virtual.mapping.json"
+        --output-dir "${CAN_VIRTUAL_DEMO_GENERATED_DIR}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/vehicle/dbc_codegen.py"
+        "${CMAKE_SOURCE_DIR}/examples/vehicle/battery.dbc"
+        "${CMAKE_SOURCE_DIR}/examples/vehicle/battery_virtual.mapping.json"
+    VERBATIM
+)
+add_executable(test_can_virtual_pipeline
+    services/test_can_virtual_pipeline.c
+    "${CAN_VIRTUAL_DEMO_CATALOGUE_C}"
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/candiag/diag_service.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/class/can/can_controller_core.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/devices/virt_can/virt_can.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/isotp/isotp.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/uds/uds.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/signals/bh_vehicle_signals.c
+)
+target_include_directories(test_can_virtual_pipeline PRIVATE
+    "${CAN_VIRTUAL_DEMO_GENERATED_DIR}"
+    ${CMAKE_SOURCE_DIR}/core/services/can
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_can_virtual_pipeline PRIVATE BHARAT_CAN_NO_MAIN=1)
+target_compile_options(test_can_virtual_pipeline PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_can_virtual_pipeline COMMAND test_can_virtual_pipeline)
+set_tests_properties(host_test_can_virtual_pipeline PROPERTIES LABELS "can;vehicle;transport;diagnostics;driver")
+
 add_executable(test_can_gateway
     services/test_can_gateway.c
     ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
