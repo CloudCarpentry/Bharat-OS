@@ -997,6 +997,19 @@ target_compile_options(test_vehicle_sensor_time PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_vehicle_sensor_time COMMAND test_vehicle_sensor_time)
 set_tests_properties(host_test_vehicle_sensor_time PROPERTIES LABELS "can;sensor;time;vehicle")
 
+add_executable(test_vehicle_signals
+    stacks/can/test_vehicle_signals.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/signals/bh_vehicle_signals.c
+)
+target_include_directories(test_vehicle_signals PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_options(test_vehicle_signals PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_vehicle_signals COMMAND test_vehicle_signals)
+set_tests_properties(host_test_vehicle_signals PROPERTIES LABELS "vehicle;can;signals")
+
 add_executable(test_isotp_host
     stacks/can/test_isotp.c
     ${CMAKE_SOURCE_DIR}/core/stacks/can/isotp/isotp.c
