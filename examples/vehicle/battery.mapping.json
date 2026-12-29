@@ -1,0 +1,30 @@
+{
+  "revision": "synthetic-bms-catalogue-v1",
+  "freshness_us": 100000,
+  "controllers": {
+    "BatteryECU": 1,
+    "VehicleECU": 2,
+    "GoldenSource": 3,
+    "AuxECU": 4
+  },
+  "unit_ids": {
+    "": 0,
+    "V": 1,
+    "A": 2,
+    "degC": 3,
+    "%": 4,
+    "km/h": 5
+  },
+  "signals": {
+    "BatteryMeasurements.Voltage": {"id": 1},
+    "BatteryMeasurements.Current": {"id": 2},
+    "BatteryMeasurements.Temperature": {"id": 3},
+    "VehicleMeasurements.StateOfCharge": {"id": 4},
+    "VehicleMeasurements.StateOfHealth": {"id": 5},
+    "VehicleMeasurements.VehicleSpeed": {"id": 6},
+    "VehicleMeasurements.DeviceStatus": {"id": 7, "freshness_us": 25000},
+    "IntelGolden.IntelCrossByte": {"id": 8},
+    "MotorolaGolden.MotorolaCrossByte": {"id": 9},
+    "ExtendedStatus.ExtendedFlag": {"id": 10}
+  }
+}

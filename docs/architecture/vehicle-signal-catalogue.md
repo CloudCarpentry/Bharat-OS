@@ -108,3 +108,12 @@ Compile the host test and demo using the instructions in
 `docs/reviews/BH-AUTO-006A-VEHICLE-SIGNALS.md`. Executed host tests are not
 cross-compilation, native target runtime qualification, or physical CAN
 hardware verification.
+
+## Static DBC catalogue generation
+
+The build-time DBC importer generates immutable definitions for this same
+runtime API; it does not add a second decoder or link parser code into device
+firmware. See the [DBC generator guide](dbc-signal-catalogue-generator.md)
+for the supported subset, exact conversion rules, mappings, CLI and end-to-end
+demo. The guide includes an SVG flow diagram covering battery, robotics,
+instrument-cluster and gateway consumers.
