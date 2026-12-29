@@ -1,42 +1,6 @@
 #include <bharat/kernel/ds/bh_bitmap.h>
+#include <bharat/kernel/ds/bh_bitscan.h>
 #include <lib/base/string.h>
-
-static inline uint32_t bh_ctz_u8(uint8_t v) {
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(BHARAT_BITMAP_PORTABLE_FALLBACK)
-    return (uint32_t)__builtin_ctz((unsigned int)v);
-#else
-    uint32_t n = 0;
-    if ((v & 0x0Fu) == 0u) { n += 4u; v >>= 4u; }
-    if ((v & 0x03u) == 0u) { n += 2u; v >>= 2u; }
-    if ((v & 0x01u) == 0u) { n += 1u; }
-    return n;
-#endif
-}
-
-static inline uint32_t bh_ctz_word(size_t v) {
-#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
-    for (size_t b = 0; b < sizeof(size_t); b++) {
-        uint8_t byte_val = (uint8_t)(v >> ((sizeof(size_t) - 1u - b) * 8u));
-        if (byte_val != 0u) {
-            return (uint32_t)(b * 8u) + bh_ctz_u8(byte_val);
-        }
-    }
-    return 0;
-#elif (defined(__GNUC__) || defined(__clang__)) && !defined(BHARAT_BITMAP_PORTABLE_FALLBACK)
-    if (sizeof(size_t) == 8u) {
-        return (uint32_t)__builtin_ctzll((unsigned long long)v);
-    }
-    return (uint32_t)__builtin_ctzl((unsigned long)v);
-#else
-    uint32_t n = 0;
-    if (sizeof(size_t) == 8u) {
-        if ((v & (size_t)0xFFFFFFFFu) == 0u) { n += 32u; v >>= 32u; }
-    }
-    if ((v & (size_t)0xFFFFu) == 0u) { n += 16u; v >>= 16u; }
-    if ((v & (size_t)0xFFu) == 0u) { n += 8u; v >>= 8u; }
-    return n + bh_ctz_u8((uint8_t)(v & 0xFFu));
-#endif
-}
 
 kstatus_t bh_bitmap_init(bh_bitmap_t *bitmap, void *storage, size_t size_bits) {
     if (!bitmap || !storage) {
@@ -94,17 +58,16 @@ kstatus_t bh_bitmap_find_first_clear(const bh_bitmap_t *bitmap, size_t *out_bit)
     while (i < full_bytes && (((uintptr_t)(bits + i) & (sizeof(size_t) - 1u)) != 0u)) {
         uint8_t inv = (uint8_t)~bits[i];
         if (inv != 0u) {
-            *out_bit = (i * 8u) + bh_ctz_u8(inv);
+            *out_bit = (i * 8u) + bh_ctz_u32(inv);
             return K_OK;
         }
         i++;
     }
 
     while (i + sizeof(size_t) <= full_bytes) {
-        size_t word;
-        memcpy(&word, bits + i, sizeof(word));
+        const size_t word = bh_bitmap_load_word(bits + i);
         if (word != ~(size_t)0u) {
-            *out_bit = (i * 8u) + bh_ctz_word(~word);
+            *out_bit = (i * 8u) + bh_bitmap_word_first(~word);
             return K_OK;
         }
         i += sizeof(size_t);
@@ -113,7 +76,7 @@ kstatus_t bh_bitmap_find_first_clear(const bh_bitmap_t *bitmap, size_t *out_bit)
     while (i < full_bytes) {
         uint8_t inv = (uint8_t)~bits[i];
         if (inv != 0u) {
-            *out_bit = (i * 8u) + bh_ctz_u8(inv);
+            *out_bit = (i * 8u) + bh_ctz_u32(inv);
             return K_OK;
         }
         i++;
@@ -123,7 +86,7 @@ kstatus_t bh_bitmap_find_first_clear(const bh_bitmap_t *bitmap, size_t *out_bit)
         uint8_t tail_mask = (uint8_t)((1u << tail_bits) - 1u);
         uint8_t inv = (uint8_t)(~bits[full_bytes]) & tail_mask;
         if (inv != 0u) {
-            *out_bit = (full_bytes * 8u) + bh_ctz_u8(inv);
+            *out_bit = (full_bytes * 8u) + bh_ctz_u32(inv);
             return K_OK;
         }
     }
@@ -150,17 +113,16 @@ kstatus_t bh_bitmap_find_first_set(const bh_bitmap_t *bitmap, size_t *out_bit) {
     while (i < full_bytes && (((uintptr_t)(bits + i) & (sizeof(size_t) - 1u)) != 0u)) {
         uint8_t val = bits[i];
         if (val != 0u) {
-            *out_bit = (i * 8u) + bh_ctz_u8(val);
+            *out_bit = (i * 8u) + bh_ctz_u32(val);
             return K_OK;
         }
         i++;
     }
 
     while (i + sizeof(size_t) <= full_bytes) {
-        size_t word;
-        memcpy(&word, bits + i, sizeof(word));
+        const size_t word = bh_bitmap_load_word(bits + i);
         if (word != 0u) {
-            *out_bit = (i * 8u) + bh_ctz_word(word);
+            *out_bit = (i * 8u) + bh_bitmap_word_first(word);
             return K_OK;
         }
         i += sizeof(size_t);
@@ -169,7 +131,7 @@ kstatus_t bh_bitmap_find_first_set(const bh_bitmap_t *bitmap, size_t *out_bit) {
     while (i < full_bytes) {
         uint8_t val = bits[i];
         if (val != 0u) {
-            *out_bit = (i * 8u) + bh_ctz_u8(val);
+            *out_bit = (i * 8u) + bh_ctz_u32(val);
             return K_OK;
         }
         i++;
@@ -179,7 +141,7 @@ kstatus_t bh_bitmap_find_first_set(const bh_bitmap_t *bitmap, size_t *out_bit) {
         uint8_t tail_mask = (uint8_t)((1u << tail_bits) - 1u);
         uint8_t val = bits[full_bytes] & tail_mask;
         if (val != 0u) {
-            *out_bit = (full_bytes * 8u) + bh_ctz_u8(val);
+            *out_bit = (full_bytes * 8u) + bh_ctz_u32(val);
             return K_OK;
         }
     }

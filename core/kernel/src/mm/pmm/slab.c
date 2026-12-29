@@ -5,6 +5,7 @@
 #include "numa.h"
 #include "mm/physmap.h"
 #include "bharat/cpu_local.h"
+#include "bharat/kernel/ds/bh_bitscan.h"
 #include "hal/hal.h"
 #include "spinlock.h"
 #include <stdbool.h>
@@ -97,18 +98,27 @@ static bool kcache_find(const kcache_t *cache, phys_addr_t paddr, slab_ref_t *ou
     return false;
 }
 
-/* Caller holds the allocator lock. */
+/* Caller holds the allocator lock. Takes the lowest free objects. */
 static uint32_t kcache_take_locked(kcache_t *cache, slab_ref_t *out, uint32_t wanted) {
     uint32_t taken = 0;
-    for (uint32_t p = 0; p < cache->num_pages; p++) {
-        for (uint32_t i = 0; i < cache->objs_per_page && taken < wanted; i++) {
-            uint32_t *word = &cache->free_bitmap[p][i / 32u];
-            if ((*word & (1U << (i % 32u))) == 0) {
-                __atomic_store_n(word, *word | (1U << (i % 32u)), __ATOMIC_RELAXED);
-                out[taken++] = (slab_ref_t)((p << 8) | i);
+    for (uint32_t p = 0; p < cache->num_pages && taken < wanted; p++) {
+        for (uint32_t first = 0; first < cache->objs_per_page && taken < wanted; first += 32u) {
+            uint32_t *word = &cache->free_bitmap[p][first / 32u];
+            const uint32_t objects = cache->objs_per_page - first;
+            const uint32_t used = *word;
+            uint32_t free = ~used & (objects < 32u ? (1U << objects) - 1U : UINT32_MAX);
+            if (free == 0U) continue;
+
+            uint32_t took = 0U;
+            while (free != 0U && taken < wanted) {
+                const uint32_t bit = bh_ctz_u32(free);
+                free &= free - 1U;
+                took |= 1U << bit;
+                out[taken++] = (slab_ref_t)((p << 8) | (first + bit));
             }
+            /* stock_free() reads the word without the lock */
+            __atomic_store_n(word, used | took, __ATOMIC_RELAXED);
         }
-        if (taken == wanted) break;
     }
     return taken;
 }
