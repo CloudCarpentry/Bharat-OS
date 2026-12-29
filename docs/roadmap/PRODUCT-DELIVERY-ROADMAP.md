@@ -79,6 +79,9 @@ flowchart TD
 ./nirmaan pack list
 ./nirmaan pack info industrial/monitor
 ./nirmaan pack validate industrial/monitor --board qemu-virt-arm64
+./nirmaan product plan --pack industrial/monitor --board qemu-virt-arm64
+./nirmaan product build --pack industrial/monitor --board qemu-virt-arm64 --mode release --smoke
+./nirmaan product verify --manifest build/arm64-edge/manifests/product-manifest.json
 ./nirmaan resolve --pack delivery/packs/industrial/monitor.yaml
 python3 -m tools.pack_resolver check
 ```
@@ -87,8 +90,6 @@ python3 -m tools.pack_resolver check
 > The commands below are **target CLI designs** (not yet implemented):
 
 ```bash
-./nirmaan product plan --pack industrial/monitor --board qemu-virt-arm64
-./nirmaan product build --pack robotics/mobile_robot --board raspberry_pi_5 --mode release
 ./nirmaan image create --format sdcard
 ./nirmaan image verify
 ./nirmaan flash --dry-run

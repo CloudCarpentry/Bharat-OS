@@ -18,7 +18,7 @@ see_also:
 
 # Board Support and Hardware Enablement Roadmap
 
-Bharat-OS already includes declarative board manifest validation (`platform/boards/`), templated linker script generation (`tools/board/`), MMIO collision checks, and QEMU/Renode simulation runners. This roadmap expands that foundation into a complete physical hardware enablement system without scattering board-specific constants in the kernel.
+Bharat-OS already includes declarative board manifest validation (`platform/boards/`), templated linker script generation (`tools/board/`), MMIO collision checks, unified board catalogue and pack compatibility (`nirmaan board`, `nirmaan pack`), product-oriented build/manifest verification (`nirmaan product`), and QEMU/Renode simulation runners. This roadmap expands that foundation into a complete physical hardware enablement system without scattering board-specific constants in the kernel.
 
 > **Prioritization Rule**: Qualify **one physical ARM64 board** and **one physical 32-bit embedded board** end-to-end before expanding the physical hardware matrix broadly.
 
