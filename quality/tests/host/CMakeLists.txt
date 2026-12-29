@@ -1215,6 +1215,21 @@ target_include_directories(test_diagnostic_rings PRIVATE
 target_compile_definitions(test_diagnostic_rings PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_diagnostic_rings COMMAND test_diagnostic_rings)
 
+add_executable(test_dma_grant
+    test_dma_grant.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/dma/dma_grant.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_id_allocator.c
+)
+target_include_directories(test_dma_grant PRIVATE
+    ${CMAKE_BINARY_DIR}/generated/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_dma_grant PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_dma_grant COMMAND test_dma_grant)
+set_tests_properties(host_test_dma_grant PROPERTIES LABELS "dma;mm;ds")
+
 # Denial-path coverage uses real service dispatch; transport is an adversarial fixture.
 add_executable(test_vm_ipc_boundary
     test_vm_ipc_boundary.c
