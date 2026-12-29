@@ -12,6 +12,7 @@ get_filename_component(
 add_executable(test_devmgr_msg
     test_devmgr_msg.c
     ../devmgr_core.c
+    "${BHARAT_REPO_ROOT}/core/lib/cap/src/cap_validate.c"
 )
 
 target_include_directories(test_devmgr_msg PRIVATE
@@ -27,5 +28,6 @@ target_include_directories(test_devmgr_msg PRIVATE
 )
 
 target_compile_features(test_devmgr_msg PRIVATE c_std_11)
+target_compile_options(test_devmgr_msg PRIVATE -UNDEBUG -Wall -Wextra)
 
 add_test(NAME devmgr_msg COMMAND test_devmgr_msg)

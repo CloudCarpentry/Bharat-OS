@@ -22,8 +22,8 @@
     {
       "id": "devmgr.service",
       "maturity": "PARTIAL",
-      "sources": ["core/services/devmgr/main.c"],
-      "evidence": "The service exits after placeholder initialization and does not process lifecycle events."
+      "sources": ["core/services/devmgr/main.c", "core/services/devmgr/devmgr_core.c", "core/services/devmgr/devmgr_core.h"],
+      "evidence": "Authenticates requests via kernel-delivered bh_ipc_receive_envelope_v1_t and bharat_cap_validate, tracks generation-tagged device inventory, enforces lifecycle/power/fault state transitions, and fails closed when no driver or power backend is installed (devmgr_msg, host_test_devmgr over core/lib/ipc). Production hardware driver backends and QEMU runtime boot qualification are not yet wired."
     },
     {
       "id": "personality.linux_compat",
