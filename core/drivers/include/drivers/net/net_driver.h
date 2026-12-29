@@ -16,6 +16,9 @@
 #define NETDRV_CAP_PROMISC      (1U << 3)
 #define NETDRV_CAP_POLL_FALLBACK (1U << 4)
 
+#define NETDRV_ERR_INVALID (-1)
+#define NETDRV_ERR_BACKPRESSURE (-2)
+
 typedef enum {
     NETDRV_STATE_PROBED = 0,
     NETDRV_STATE_INITIALIZED,

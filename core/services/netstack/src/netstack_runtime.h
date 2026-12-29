@@ -9,26 +9,30 @@
 /* Native netstack service startup and bounded event-loop runtime.
  *
  * Startup reports basic service initialization readiness only. External
- * network readiness is tracked separately and stays false when no real
- * backend is bound (the current virtio-net driver is stubbed). */
+ * network readiness is tracked separately and stays false until a bound real
+ * backend reports initialized link readiness. */
 #define NETSTACK_LOOP_MAX_BUDGET 64u
 
 typedef struct {
     void *ctx;
     void (*poll)(void *ctx, uint32_t budget);
-} netstack_backend_t;
+    /* Optional explicit readiness query. When NULL, a poll callback alone is
+     * treated as ready for legacy host fixtures; production binds a backend
+     * that supplies this callback and verifies its own initialized/link state. */
+    bool (*is_ready)(void *ctx);
+} netstack_runtime_backend_t;
 
 typedef struct {
     netstack_service_identity_t identity;
     bool deferred_loopback;
-    netstack_backend_t external_backend; /* poll == NULL: no external backend */
+    netstack_runtime_backend_t external_backend; /* poll == NULL: no external backend */
 } netstack_runtime_config_t;
 
 typedef struct {
     netstack_service_identity_t identity;
     bool initialized;
     bool external_ready;
-    netstack_backend_t external_backend;
+    netstack_runtime_backend_t external_backend;
     uint32_t step_count;
     uint32_t total_packets;
 } netstack_runtime_t;

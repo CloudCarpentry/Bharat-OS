@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "ipv4.h"
+#include "driver_virtio_adapter.h"
 #include "netstack_runtime.h"
 #include "netstack_transfer.h"
 #include "netstack_transport.h"
@@ -67,7 +68,11 @@ int main(void) {
     memset(&cfg, 0, sizeof(cfg));
     cfg.identity = identity;
     cfg.deferred_loopback = true;
-    cfg.external_backend.poll = NULL; /* stubbed driver: no external backend */
+    /* No authorized device-manager backend has been bound in this service.
+     * Poll and readiness callbacks still fail closed while unbound. */
+    cfg.external_backend.ctx = NULL;
+    cfg.external_backend.poll = virtio_adapter_poll;
+    cfg.external_backend.is_ready = virtio_adapter_is_ready;
 
     netstack_runtime_t runtime;
     if (netstack_runtime_init(&runtime, &cfg) != 0) {
@@ -109,7 +114,9 @@ int main(void) {
     }
 
     bharat_runtime_log("NETSTACK: READY\n");
-    bharat_runtime_log("NETSTACK: EXTERNAL_NETWORK_BLOCKED\n");
+    if (!netstack_runtime_external_ready(&runtime)) {
+        bharat_runtime_log("NETSTACK: EXTERNAL_NETWORK_BLOCKED\n");
+    }
     if (bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) != 0) {
         return 1;
     }
