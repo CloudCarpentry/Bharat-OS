@@ -2478,3 +2478,22 @@ target_include_directories(test_mobile_security_wp003r PRIVATE ${MOBILE_HOST_TES
 target_compile_options(test_mobile_security_wp003r PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_test(NAME host_test_mobile_security_wp003r COMMAND test_mobile_security_wp003r)
 set_tests_properties(host_test_mobile_security_wp003r PROPERTIES LABELS "mobile;security;service")
+
+add_executable(test_devmgr
+    test_devmgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/devmgr/devmgr_core.c
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/src/ipc.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+)
+target_include_directories(test_devmgr PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/devmgr
+    ${CMAKE_SOURCE_DIR}/core/services/common/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+)
+target_compile_definitions(test_devmgr PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_devmgr PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_devmgr COMMAND test_devmgr)
+set_tests_properties(host_test_devmgr PROPERTIES LABELS "devmgr;services;security")

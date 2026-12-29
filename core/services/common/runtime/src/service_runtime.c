@@ -51,16 +51,26 @@ int bh_service_main(const bh_service_start_info_t *info) {
 }
 
 bharat_status_t bh_service_poll_once(bh_service_ctx_t *ctx) {
+    if (!ctx) {
+        return BHARAT_STATUS_ERR_INVALID_ARG;
+    }
+
     bharat_ipc_msg_header_t header;
+    bh_ipc_receive_envelope_v1_t envelope;
     uint8_t buf[1024];
 
-    int32_t ret = bharat_ipc_recv(ctx->endpoint, &header, buf, sizeof(buf));
+    memset(&header, 0, sizeof(header));
+    memset(&envelope, 0, sizeof(envelope));
+
+    int32_t ret = bharat_ipc_recv_envelope_ex(ctx->endpoint, &header, buf, sizeof(buf),
+                                              UINT64_MAX, &envelope);
     if (ret < 0) {
         return BHARAT_STATUS_ERR_INTERNAL;
     }
 
     bh_msg_t msg = {
         .header = header,
+        .envelope = envelope,
         .payload = buf,
         .payload_size = header.payload_size
     };
