@@ -11,8 +11,6 @@
 /* Forward declarations */
 struct sched_rq;
 struct capability_table;
-struct pmm_shard;
-struct urpc_port;
 struct bh_thread;
 
 /* Opaque forward declarations for specific subsystems.
@@ -41,8 +39,6 @@ typedef struct __attribute__((aligned(64))) cpu_local {
     uint32_t          cpu_id;         // Offset 24
     // We will place a pointer for now, or the struct itself if we can refactor sched.h.
     sched_rq_t        runqueue;       // per-core, no lock needed
-    void             *pmm;            // struct pmm_shard *
-    void             *urpc_ports[MAX_CPUS]; // struct urpc_port *
     struct bh_thread   *current;        // currently running thread
     struct bh_thread   *idle;           // per-core idle thread
 
@@ -59,6 +55,13 @@ typedef struct __attribute__((aligned(64))) cpu_local {
     // It is assigned once during CPU initialization and never re-bound.
     void* trace_ring;
 } cpu_local_t;
+
+/* Assembly reads and writes these fields by offset */
+_Static_assert(offsetof(cpu_local_t, self) == 0U &&
+               offsetof(cpu_local_t, kernel_stack) == sizeof(uintptr_t) &&
+               offsetof(cpu_local_t, user_stack) == 2U * sizeof(uintptr_t) &&
+               offsetof(cpu_local_t, cpu_id) == 3U * sizeof(uintptr_t),
+               "offsets of cpu_local_t in assembly");
 
 #define KERNEL_AS_ID 0
 

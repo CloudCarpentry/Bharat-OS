@@ -33,13 +33,23 @@
 #define NETSTACK_RIGHT_CLOSE     (1u << 5)
 #define NETSTACK_RIGHT_PRIV_PORT (1u << 6)
 
-/* Status codes */
-#define NETSTACK_IPC_OK            0
-#define NETSTACK_IPC_ERR_INVALID  (-1)
-#define NETSTACK_IPC_ERR_DENIED   (-2)
-#define NETSTACK_IPC_ERR_NO_MEM   (-3)
-#define NETSTACK_IPC_ERR_AGAIN    (-4)
-#define NETSTACK_IPC_ERR_STATE    (-5)
+/* Status codes. Values below -5 extend the existing status field without
+ * changing any request/response wire layout or opcode. */
+#define NETSTACK_IPC_OK             0
+#define NETSTACK_IPC_ERR_INVALID   (-1)
+#define NETSTACK_IPC_ERR_DENIED    (-2)
+#define NETSTACK_IPC_ERR_NO_MEM    (-3)
+#define NETSTACK_IPC_ERR_AGAIN     (-4) /* would block / connecting / send backpressure */
+#define NETSTACK_IPC_ERR_STATE     (-5) /* closed, not established, or local shutdown */
+#define NETSTACK_IPC_ERR_TIMEOUT   (-6) /* connect or retransmission timed out */
+#define NETSTACK_IPC_ERR_REFUSED   (-7) /* connect failed before establishment */
+#define NETSTACK_IPC_ERR_RESET     (-8) /* peer reset */
+#define NETSTACK_IPC_ERR_EOF       (-9) /* orderly peer FIN after buffered data drained */
+#define NETSTACK_IPC_ERR_TRANSPORT (-10) /* local transmit path failure */
+
+/* Connection progress uses repeated NETSTACK_OP_SOCKET_CONNECT calls:
+ * first call starts the handshake, later calls return AGAIN while connecting,
+ * OK when established, or a failure status (REFUSED/TIMEOUT/RESET/STATE). */
 
 typedef struct {
     uint32_t opcode;
@@ -68,7 +78,8 @@ _Static_assert(sizeof(netstack_ipc_resp_t) == 276u, "netstack_ipc_resp_t wire si
 /* Caller identity and capability rights MUST come from the kernel-delivered
  * message envelope, never from fields inside req. */
 typedef struct {
-    uint32_t caller_id;
+    /* Full 64-bit kernel-authenticated process identity. Never truncate. */
+    uint64_t caller_id;
     uint32_t cap_rights;
 } netstack_ipc_caller_t;
 

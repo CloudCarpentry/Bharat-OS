@@ -330,7 +330,8 @@ static void sched_serve_and_choose(bool may_keep_turn) {
   #define SCHED_REMOTE_DRAIN_BUDGET 64U
   uint32_t drained = 0;
 
-  if (rq->remote.resched_pending != 0U || !sched_cmd_ring_empty(&rq->remote.cmd_ring)) {
+  if (SCHED_HAS_OTHER_CPUS &&
+      (rq->remote.resched_pending != 0U || !sched_cmd_ring_empty(&rq->remote.cmd_ring))) {
       rq->remote.resched_pending = 0U;
 
       sched_remote_cmd_envelope_t envelope;
@@ -730,7 +731,7 @@ void sched_remote_cmd_release(sched_remote_cmd_t *cmd) {
 }
 
 kstatus_t sched_remote_submit(uint32_t target_cpu, const sched_remote_cmd_t *cmd) {
-  if (!sched_core_id_valid(target_cpu)) {
+  if (!SCHED_HAS_OTHER_CPUS || !sched_core_id_valid(target_cpu)) {
     return K_ERR_INVALID_CPU;
   }
   uint32_t current_core = sched_current_core_or_panic();
@@ -901,76 +902,6 @@ kstatus_t sched_cmd_ring_pop(sched_cmd_ring_t *q, sched_remote_cmd_envelope_t *o
 }
 
 bool sched_cmd_ring_empty(const sched_cmd_ring_t *q) {
-    if (!q) return true;
-    uint32_t head = __atomic_load_n(&q->head, __ATOMIC_RELAXED);
-    return q->tail == head;
-}
-
-kstatus_t sched_completion_ring_init(sched_completion_ring_t *q, sched_completion_slot_t *slots, uint32_t capacity) {
-    if (!q || !slots || capacity < 2 || capacity >= (1U << 31) ||
-        (capacity & (capacity - 1U)) != 0U) {
-        return K_ERR_INVALID_ARG;
-    }
-    q->slots = slots;
-    q->capacity = capacity;
-    q->mask = capacity - 1;
-    q->head = 0;
-    q->tail = 0;
-
-    for (uint32_t i = 0; i < capacity; i++) {
-        q->slots[i].seq = i;
-        __builtin_memset(&q->slots[i].value, 0, sizeof(sched_remote_completion_t));
-    }
-    return K_OK;
-}
-
-kstatus_t sched_completion_ring_push(sched_completion_ring_t *q, const sched_remote_completion_t *value) {
-    if (!q || !value) return K_ERR_INVALID_ARG;
-    sched_completion_slot_t *slot;
-    uint32_t pos = q->head;
-
-    while (true) {
-        slot = &q->slots[pos & q->mask];
-        uint32_t seq = __atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE);
-        int32_t diff = (int32_t)(seq - pos);
-
-        if (diff == 0) {
-            if (__atomic_compare_exchange_n(&q->head, &pos, pos + 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-                break;
-            }
-        } else if (diff < 0) {
-            return K_ERR_AGAIN;
-        } else {
-            pos = __atomic_load_n(&q->head, __ATOMIC_RELAXED);
-        }
-    }
-
-    slot->value = *value;
-    __atomic_store_n(&slot->seq, pos + 1, __ATOMIC_RELEASE);
-    return K_OK;
-}
-
-kstatus_t sched_completion_ring_pop(sched_completion_ring_t *q, sched_remote_completion_t *out_value) {
-    if (!q) return K_ERR_INVALID_ARG;
-    sched_completion_slot_t *slot;
-    uint32_t pos = q->tail;
-
-    slot = &q->slots[pos & q->mask];
-    uint32_t seq = __atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE);
-    int32_t diff = (int32_t)(seq - (pos + 1U));
-
-    if (diff == 0) {
-        q->tail = pos + 1;
-        if (out_value) {
-            *out_value = slot->value;
-        }
-        __atomic_store_n(&slot->seq, pos + q->mask + 1, __ATOMIC_RELEASE);
-        return K_OK;
-    }
-    return K_ERR_AGAIN;
-}
-
-bool sched_completion_ring_empty(const sched_completion_ring_t *q) {
     if (!q) return true;
     uint32_t head = __atomic_load_n(&q->head, __ATOMIC_RELAXED);
     return q->tail == head;

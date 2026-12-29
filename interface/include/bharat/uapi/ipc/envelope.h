@@ -33,6 +33,9 @@ enum {
 #define BH_IPC_AUTHORITY_TYPE_ENDPOINT 1U
 #define BH_IPC_AUTHORITY_TYPE_MEMORY 2U
 #define BH_IPC_AUTHORITY_TYPE_PROCESS 4U
+/* Kernel CAP_TYPE_ACCEL_DEVICE; this adds a recognized type value, not a
+ * receive-envelope layout change. */
+#define BH_IPC_AUTHORITY_TYPE_DEVICE 14U
 
 typedef struct bh_ipc_receive_envelope_v1 {
     uint32_t version;                  /* offset 0 */

@@ -49,7 +49,7 @@ SECTIONS
         *(.data.*)
     }
 
-    .bss ALIGN(65536) :
+    .bss ALIGN(4096) :
     {
         bss_start = .;
         *(.bss)

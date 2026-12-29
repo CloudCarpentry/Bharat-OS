@@ -1,15 +1,54 @@
 #include "loopback.h"
 #include "ipv4.h"
-//#include <stdio.h>
+
+#define LOOPBACK_QUEUE_CAP 8u
+
+static netbuf_t g_loopback_q[LOOPBACK_QUEUE_CAP];
+static unsigned int g_loopback_head;
+static unsigned int g_loopback_tail;
+static unsigned int g_loopback_count;
+static int g_loopback_deferred;
+
+void loopback_set_deferred(int enable) {
+    g_loopback_deferred = enable ? 1 : 0;
+    g_loopback_head = 0u;
+    g_loopback_tail = 0u;
+    g_loopback_count = 0u;
+}
+
+unsigned int loopback_pending(void) {
+    return g_loopback_count;
+}
 
 int loopback_tx(netbuf_t *nb) {
-    // In a real system, we might enqueue this into a loopback queue or softirq.
-    // For Phase 2, we can just synchronously feed it back into the IPv4 receive path,
-    // as loopback bypasses Ethernet encapsulation.
+    if (!nb) {
+        return -1;
+    }
+    if (!g_loopback_deferred) {
+        return ipv4_rx(nb);
+    }
+    if (g_loopback_count >= LOOPBACK_QUEUE_CAP) {
+        /* Explicit bounded failure; TCP reports it instead of dropping silently. */
+        return -1;
+    }
+    g_loopback_q[g_loopback_tail] = *nb;
+    g_loopback_tail = (g_loopback_tail + 1u) % LOOPBACK_QUEUE_CAP;
+    g_loopback_count++;
+    return 0;
+}
 
-    // Deep copy the netbuf so the caller's buffer isn't mutilated by the RX path,
-    // though in many network stacks the buffer ownership is simply passed.
-    // We'll pass ownership here (which effectively destroys the TX buffer, which is fine for Phase 2).
-
-    return ipv4_rx(nb);
+int loopback_drain(unsigned int budget) {
+    if (!g_loopback_deferred) {
+        return 0;
+    }
+    int delivered = 0;
+    while (budget > 0u && g_loopback_count > 0u) {
+        netbuf_t nb = g_loopback_q[g_loopback_head];
+        g_loopback_head = (g_loopback_head + 1u) % LOOPBACK_QUEUE_CAP;
+        g_loopback_count--;
+        budget--;
+        (void)ipv4_rx(&nb);
+        delivered++;
+    }
+    return delivered;
 }

@@ -90,8 +90,27 @@ typedef int (*tcp_output_hook_t)(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip,
 /* Process incoming TCP segment */
 int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip);
 
+/* Detailed TCP transmit result for callers that must distinguish backpressure
+ * and connection state from successful acceptance. */
+typedef enum {
+    TCP_TX_OK = 0,
+    TCP_TX_ERR_INVALID = -1,
+    TCP_TX_ERR_STATE = -2,
+    TCP_TX_ERR_BACKPRESSURE = -3,
+    TCP_TX_ERR_RESET = -4,
+    TCP_TX_ERR_TIMEOUT = -5,
+    TCP_TX_ERR_TRANSPORT = -6,
+    TCP_TX_ERR_REFUSED = -7
+} tcp_tx_status_t;
+
+tcp_tx_status_t tcp_tx_ex(int sock_id, uint32_t dst_ip, uint16_t dst_port,
+                          const uint8_t *data, uint16_t len);
+
 /* Transmit data payload on an established or CLOSE_WAIT TCP socket */
 int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data, uint16_t len);
+
+/* Update advertised receive window and emit a window-update ACK when synchronized. */
+int tcp_advertise_window(int sock_id, uint16_t window);
 
 /* Connection lifecycle operations */
 #define TCP_LISTEN_BACKLOG_MAX 8
@@ -134,6 +153,15 @@ void tcp_set_clock(tcp_clock_fn_t clock_fn, void *ctx);
 int tcp_set_retx_config(int sock_id, uint32_t initial_rto_ms, uint8_t max_retries);
 int tcp_timer_tick(void);
 int tcp_timer_poll(uint64_t now_ms);
+
+/* Earliest pending TCP timer deadline (retransmission or TIME_WAIT).
+ * Returns 1 and stores the monotonic millisecond deadline when a timer is
+ * pending, 0 when no timer work is scheduled. */
+int tcp_next_timer_deadline(uint64_t *out_deadline_ms);
+
+/* Milliseconds until the earliest pending timer, 0 if due now, or
+ * UINT64_MAX when no timer is pending or the clock is unavailable. */
+uint64_t tcp_next_wait_ms(void);
 uint32_t tcp_retx_queue_count(int sock_id);
 void tcp_retx_clear_socket(int sock_id);
 void tcp_retx_reset_all(void);

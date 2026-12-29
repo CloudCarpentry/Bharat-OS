@@ -97,6 +97,7 @@ add_subdirectory(packet)
 add_subdirectory(rbtree)
 add_subdirectory(string)
 add_subdirectory(diag)
+add_subdirectory(can_client)
 
 # ---------------------------------------------------------
 # bharat_libmsg (Wire/Validation/Encoding)

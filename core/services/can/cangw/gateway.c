@@ -1,6 +1,6 @@
 #include "../can_service.h"
+#include <lib/base/string.h>
 #include <stddef.h>
-#include <string.h>
 
 typedef struct {
     bool in_use;

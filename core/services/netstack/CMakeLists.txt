@@ -12,8 +12,12 @@ set(NETSTACK_SRC
     src/main.c
     src/netbuf.c
     src/netstack_services.c
+    src/netstack_auth.c
     src/netstack_ipc.c
+    src/netstack_runtime.c
     src/netstack_stubs.c
+    src/netstack_transfer.c
+    src/netstack_transport.c
     src/socket_table.c
     src/tcp.c
     src/udp.c
@@ -36,7 +40,7 @@ bharat_register_component(
     CHANNEL "${BHARAT_SVC_NETSTACK_CHANNEL}"
 )
 
-target_include_directories(netstack PRIVATE ../../lib/packet/include ../../lib/net/include ../../include ${CMAKE_SOURCE_DIR}/interface/include)
+target_include_directories(netstack PRIVATE ../../lib/packet/include ../../lib/net/include ../../include ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/cap/include ${CMAKE_SOURCE_DIR}/core/lib/ipc/include ${CMAKE_SOURCE_DIR}/core/lib/runtime/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_SOURCE_DIR}/core/lib/namesvc/include)
 target_compile_options(netstack PRIVATE -Wall -ffreestanding -nostdlib )
 target_link_options(netstack PRIVATE -nostdlib)
 # Link against necessary system primitives/stubs here in the future
