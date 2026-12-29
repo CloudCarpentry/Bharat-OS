@@ -50,12 +50,6 @@ uint32_t g_active_core_count = 1U;
 uint32_t g_sched_test_core_count = 1U;
 #endif
 
-enum {
-  SCHED_BOOTSTRAP_IDLE = 0,
-  SCHED_BOOTSTRAP_MONITOR = 1,
-  SCHED_BOOTSTRAP_THREAD_TYPES = 2
-};
-
 void fv_secure_context_switch(void *next_thread_frame) __attribute__((weak));
 void sched_ready_bitmap_set(sched_rq_t *rq, uint32_t prio);
 void sched_ready_bitmap_clear_if_empty(sched_rq_t *rq, uint32_t prio);
@@ -247,8 +241,9 @@ void sched_reset_core_runqueues(void) {
     list_init(&rq->blocked_list);
     list_init(&rq->retired_list);
 
-    sched_cmd_ring_init(&rq->remote.cmd_ring, rq->remote.cmd_slots, SCHED_REMOTE_CMD_CAPACITY);
-    sched_completion_ring_init(&rq->remote.completion_ring, rq->remote.completion_slots, SCHED_REMOTE_CMD_CAPACITY);
+    if (SCHED_HAS_OTHER_CPUS) {
+        sched_cmd_ring_init(&rq->remote.cmd_ring, rq->remote.cmd_slots, SCHED_REMOTE_CMD_CAPACITY);
+    }
     rq->remote.resched_pending = 0U;
     rq->remote.submitted = 0U;
     rq->remote.consumed = 0U;
@@ -1281,7 +1276,7 @@ kstatus_t sched_completion_publish(uint16_t origin_cpu, uint16_t slot, uint32_t 
 }
 
 void sched_log_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint64_t tid, uint32_t epoch, uint16_t cmd_type, uint16_t outcome, int32_t result) {
-  if (!rq) return;
+  if (!rq || SCHED_RECENT_TXN_COUNT == 0U) return;
   uint32_t head = rq->recent_txn_head;
   sched_recent_txn_t *txn = &rq->recent_txns[head];
 
@@ -1293,7 +1288,7 @@ void sched_log_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint64_t tid, uint
   txn->result = result;
   txn->completed_tick = rq->total_ticks;
 
-  rq->recent_txn_head = (head + 1) % SCHED_RECENT_TXN_COUNT;
+  rq->recent_txn_head = (head + 1U < SCHED_RECENT_TXN_COUNT) ? head + 1U : 0U;
 }
 
 bool sched_find_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint16_t *out_outcome, int32_t *out_result) {

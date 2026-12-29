@@ -2,6 +2,9 @@
  * Thread movement (ADR-016) through the real scheduler sources. One host thread
  * plays three CPUs in turn: context switches return at once, and commands travel
  * through the real rings and completion cells.
+ *
+ * host_test_sched_one_cpu is the same file and the same sources, built for a kernel that
+ * supports one CPU. It has no room for commands, and runs the tests that need none.
  */
 #include "console/console_core.h"
 #include <assert.h>
@@ -23,7 +26,7 @@ void sched_handle_ipi(hal_ipi_reason_t reason);
 #include "time/ktime.h"
 #include "sched/wait_source.h"
 
-#define CPUS 3U
+#define CPUS (MAX_SUPPORTED_CORES > 1 ? 3U : 1U)
 
 cpu_local_t g_cpu_locals[MAX_CPUS];
 static uint32_t g_cpu;
@@ -2590,7 +2593,73 @@ static void test_start_of_a_prepared_thread(void) {
   assert(thread_destroy(never) == K_OK && entities_of(id) == 0U);
 }
 
+/* All thread slots of a CPU in use, with those that the kernel starts itself: each has an entity */
+static void test_every_thread_of_a_cpu_can_run(void) {
+  reset();
+  bh_process_t *root = process_create("root");
+  root->account->limit = (size_t)-1;
+  bh_thread_t *last = NULL;
+  uint32_t threads = 0U;
+  for (bh_thread_t *t = NULL; (t = thread_create_detached(root, entry)) != NULL; ++threads) {
+    t->affinity_mask = 1U;
+    assert(sched_enqueue(t, 0U) == 0);
+    last = t;
+  }
+  assert(threads == SCHED_MAX_THREADS && entities_of(last->thread_id) == 1U);
+  for (uint32_t kind = 0; kind < SCHED_BOOTSTRAP_THREAD_TYPES; ++kind) {
+    assert(sched_allocate_entity(0U));
+  }
+  if (CPUS == 1U) {
+    assert(!sched_allocate_entity(0U)); /* and no room is left unused */
+  }
+}
+
+static void test_one_cpu_has_no_one_to_ask(void) {
+  _Static_assert(MAX_SUPPORTED_CORES > 1 ||
+                     sizeof(cpu_local_t) < sizeof(((sched_rq_t *)0)->entities) + 2048U,
+                 "storage for other CPUs in a kernel without them");
+  reset();
+  assert(!sched_allocate_outbound_cmd());
+  const sched_remote_cmd_t cmd = {.type = SCHED_REMOTE_WAKE};
+  assert(sched_remote_submit(0U, &cmd) != K_OK && sched_remote_submit(1U, &cmd) != K_OK);
+  const sched_cmd_handle_t handle = {.generation = 1U};
+  uint16_t outcome;
+  int32_t result;
+  sched_log_txn(rq_of(0U), handle, 1U, 0U, SCHED_REMOTE_REAP, SCHED_COMPLETION_ACK, 0);
+  assert(!sched_find_txn(rq_of(0U), handle, &outcome, &result));
+  assert(sched_remote_respond_cell(0U, 0U, 1U, SCHED_COMPLETION_ACK, 0) != K_OK);
+
+  /* What another CPU could be asked for happens here at once */
+  bh_thread_t *t = ready_thread();
+  run_all(3U);
+  assert_settled_on(t, 0U);
+  assert(sched_set_priority(t->thread_id, 7U) == 0 && t->priority == 7U);
+  assert(sched_set_affinity(t->thread_id, 1U) == 0);
+  assert(sched_migrate_tid(t->thread_id, 1U) != 0 && sched_enqueue(t, 1U) != 0);
+  assert_settled_on(t, 0U);
+  const uint64_t tid = t->thread_id;
+  assert(sched_terminate_tid(tid) == K_OK);
+  run_all(5U);
+  assert(entities_of(tid) == 0U && !sched_find_thread_by_id(tid));
+}
+
+static void test_one_cpu(void) {
+  test_one_cpu_has_no_one_to_ask();
+  test_most_memory_of_an_account();
+  test_process_cleanup_is_retried();
+  test_started_processes_are_limited();
+  test_copies_of_a_program();
+  test_ticks_for_a_time();
+  test_threads_are_limited();
+}
+
 int main(void) {
+  test_every_thread_of_a_cpu_can_run();
+  if (CPUS == 1U) {
+    test_one_cpu();
+    printf("test_sched_one_cpu passed\n");
+    return 0;
+  }
   test_start_of_a_prepared_thread();
   test_home_is_where_the_program_may_run();
   test_waiting_threads_go_where_less_is();

@@ -56,7 +56,6 @@ typedef struct thread_slot {
   uint8_t is_sleeping;
   uint8_t is_blocked;
   uint32_t creation_core_id;
-  sched_remote_cmd_t remote_cmd;
 } thread_slot_t;
 
 typedef struct process_slot {
