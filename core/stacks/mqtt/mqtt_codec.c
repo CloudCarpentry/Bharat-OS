@@ -120,6 +120,36 @@ static bh_mqtt_status_t mqtt_validate_topic(const uint8_t *topic, size_t len) {
     return BH_MQTT_OK;
 }
 
+bh_mqtt_status_t bh_mqtt_validate_topic_filter(const char *filter, size_t len) {
+    if (!filter || len == 0u || len > BH_MQTT_MAX_STRING_LEN) {
+        return BH_MQTT_ERR_INVALID_TOPIC;
+    }
+    const uint8_t *bytes = (const uint8_t *)filter;
+    if (!mqtt_utf8_valid(bytes, len)) {
+        return BH_MQTT_ERR_BAD_UTF8;
+    }
+    for (size_t i = 0u; i < len; i++) {
+        const uint8_t c = bytes[i];
+        if (c == '#') {
+            /* '#' must be the final character and occupy a whole level. */
+            if (i + 1u != len) {
+                return BH_MQTT_ERR_INVALID_TOPIC;
+            }
+            if (i > 0u && bytes[i - 1u] != '/') {
+                return BH_MQTT_ERR_INVALID_TOPIC;
+            }
+        } else if (c == '+') {
+            /* '+' must occupy a whole level. */
+            const bool prev_ok = (i == 0u) || (bytes[i - 1u] == '/');
+            const bool next_ok = (i + 1u == len) || (bytes[i + 1u] == '/');
+            if (!prev_ok || !next_ok) {
+                return BH_MQTT_ERR_INVALID_TOPIC;
+            }
+        }
+    }
+    return BH_MQTT_OK;
+}
+
 static bh_mqtt_status_t mqtt_validate_client_id(const char *id, size_t len) {
     if (!id || len == 0u || len > BH_MQTT_CLIENT_ID_MAX_LEN) {
         return BH_MQTT_ERR_INVALID_CLIENT_ID;
@@ -544,6 +574,259 @@ bh_mqtt_status_t bh_mqtt_decode_puback(const uint8_t *packet,
         return st;
     }
     if (hdr.type != BH_MQTT_PACKET_PUBACK || hdr.remaining_length != 2u) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    const size_t total = hdr.header_len + 2u;
+    if (len < total) {
+        return BH_MQTT_ERR_TRUNCATED;
+    }
+    if (len > total) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    const uint16_t packet_id = mqtt_get_be16(packet + hdr.header_len);
+    if (packet_id < BH_MQTT_PACKET_ID_MIN) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    *out_packet_id = packet_id;
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_encode_puback(uint16_t packet_id,
+                                        uint8_t *out,
+                                        size_t out_cap,
+                                        size_t *out_len) {
+    if (!out || !out_len) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (packet_id == 0u) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (out_cap < 4u) {
+        return BH_MQTT_ERR_BUFFER_TOO_SMALL;
+    }
+    out[0] = (uint8_t)((uint8_t)BH_MQTT_PACKET_PUBACK << 4);
+    out[1] = 0x02u;
+    mqtt_put_be16(out + 2u, packet_id);
+    *out_len = 4u;
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_decode_publish(const uint8_t *packet,
+                                         size_t len,
+                                         bh_mqtt_incoming_publish_t *out) {
+    if (!packet || !out) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    bh_mqtt_fixed_header_t hdr;
+    bh_mqtt_status_t st = bh_mqtt_fixed_header_decode(packet, len, BH_MQTT_MAX_PACKET_SIZE, &hdr);
+    if (st == BH_MQTT_NEED_MORE) {
+        return BH_MQTT_ERR_TRUNCATED;
+    }
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    if (hdr.type != BH_MQTT_PACKET_PUBLISH) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    if (hdr.qos == 2u) {
+        return BH_MQTT_ERR_UNSUPPORTED_QOS;
+    }
+    if (hdr.qos > 1u) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    if (hdr.remaining_length < 2u) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    const size_t total = hdr.header_len + (size_t)hdr.remaining_length;
+    if (len < total) {
+        return BH_MQTT_ERR_TRUNCATED;
+    }
+    if (len > total) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    const uint8_t *body = packet + hdr.header_len;
+    const uint16_t topic_len = mqtt_get_be16(body);
+    if (topic_len == 0u) {
+        return BH_MQTT_ERR_INVALID_TOPIC;
+    }
+    const size_t id_bytes = (hdr.qos == 1u) ? 2u : 0u;
+    if ((uint32_t)topic_len > hdr.remaining_length - 2u ||
+        (size_t)topic_len + 2u + id_bytes > (size_t)hdr.remaining_length) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    const uint8_t *topic = body + 2u;
+    st = mqtt_validate_topic(topic, topic_len);
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    uint16_t packet_id = 0u;
+    size_t offset = 2u + (size_t)topic_len;
+    if (hdr.qos == 1u) {
+        packet_id = mqtt_get_be16(body + offset);
+        if (packet_id < BH_MQTT_PACKET_ID_MIN) {
+            return BH_MQTT_ERR_BAD_FRAME;
+        }
+        offset += 2u;
+    }
+    out->topic = (const char *)topic;
+    out->topic_len = (size_t)topic_len;
+    out->payload = body + offset;
+    out->payload_len = (size_t)hdr.remaining_length - offset;
+    out->qos = hdr.qos;
+    out->dup = hdr.dup;
+    out->retain = hdr.retain;
+    out->packet_id = packet_id;
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_encode_subscribe(const char *filter,
+                                           size_t filter_len,
+                                           uint8_t requested_qos,
+                                           uint16_t packet_id,
+                                           uint8_t *out,
+                                           size_t out_cap,
+                                           size_t *out_len) {
+    if (!filter || !out || !out_len) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (requested_qos > 1u) {
+        return BH_MQTT_ERR_UNSUPPORTED_QOS;
+    }
+    if (packet_id < BH_MQTT_PACKET_ID_MIN) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    bh_mqtt_status_t st = bh_mqtt_validate_topic_filter(filter, filter_len);
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    if (filter_len > (size_t)BH_MQTT_MAX_REMAINING_LENGTH - 5u) {
+        return BH_MQTT_ERR_OVERFLOW;
+    }
+    const uint32_t remaining = (uint32_t)(2u + 2u + filter_len + 1u);
+    size_t header_len = 0u;
+    st = mqtt_write_header((uint8_t)BH_MQTT_PACKET_SUBSCRIBE, 0x02u, remaining,
+                           out, out_cap, &header_len);
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    if (out_cap < header_len + (size_t)remaining) {
+        return BH_MQTT_ERR_BUFFER_TOO_SMALL;
+    }
+    uint8_t *p = out + header_len;
+    mqtt_put_be16(p, packet_id);
+    p += 2u;
+    mqtt_put_be16(p, (uint16_t)filter_len);
+    p += 2u;
+    mqtt_copy(p, (const uint8_t *)filter, filter_len);
+    p += filter_len;
+    p[0] = requested_qos;
+    *out_len = header_len + (size_t)remaining;
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_decode_suback(const uint8_t *packet,
+                                        size_t len,
+                                        uint16_t *out_packet_id,
+                                        uint8_t *out_codes,
+                                        size_t codes_cap,
+                                        size_t *out_code_count) {
+    if (!packet || !out_packet_id || !out_code_count) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    *out_code_count = 0u;
+    bh_mqtt_fixed_header_t hdr;
+    bh_mqtt_status_t st = bh_mqtt_fixed_header_decode(packet, len, BH_MQTT_MAX_PACKET_SIZE, &hdr);
+    if (st == BH_MQTT_NEED_MORE) {
+        return BH_MQTT_ERR_TRUNCATED;
+    }
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    if (hdr.type != BH_MQTT_PACKET_SUBACK || hdr.remaining_length < 3u) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    const size_t total = hdr.header_len + (size_t)hdr.remaining_length;
+    if (len < total) {
+        return BH_MQTT_ERR_TRUNCATED;
+    }
+    if (len > total) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    const uint8_t *body = packet + hdr.header_len;
+    const uint16_t packet_id = mqtt_get_be16(body);
+    if (packet_id < BH_MQTT_PACKET_ID_MIN) {
+        return BH_MQTT_ERR_BAD_FRAME;
+    }
+    const size_t count = (size_t)hdr.remaining_length - 2u;
+    if (count > 0u && (!out_codes || codes_cap < count)) {
+        return BH_MQTT_ERR_BUFFER_TOO_SMALL;
+    }
+    for (size_t i = 0u; i < count; i++) {
+        const uint8_t code = body[2u + i];
+        if (code != 0x00u && code != 0x01u && code != 0x02u && code != 0x80u) {
+            return BH_MQTT_ERR_BAD_FRAME;
+        }
+        out_codes[i] = code;
+    }
+    *out_packet_id = packet_id;
+    *out_code_count = count;
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_encode_unsubscribe(const char *filter,
+                                             size_t filter_len,
+                                             uint16_t packet_id,
+                                             uint8_t *out,
+                                             size_t out_cap,
+                                             size_t *out_len) {
+    if (!filter || !out || !out_len) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (packet_id < BH_MQTT_PACKET_ID_MIN) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    bh_mqtt_status_t st = bh_mqtt_validate_topic_filter(filter, filter_len);
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    if (filter_len > (size_t)BH_MQTT_MAX_REMAINING_LENGTH - 4u) {
+        return BH_MQTT_ERR_OVERFLOW;
+    }
+    const uint32_t remaining = (uint32_t)(2u + 2u + filter_len);
+    size_t header_len = 0u;
+    st = mqtt_write_header((uint8_t)BH_MQTT_PACKET_UNSUBSCRIBE, 0x02u, remaining,
+                           out, out_cap, &header_len);
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    if (out_cap < header_len + (size_t)remaining) {
+        return BH_MQTT_ERR_BUFFER_TOO_SMALL;
+    }
+    uint8_t *p = out + header_len;
+    mqtt_put_be16(p, packet_id);
+    p += 2u;
+    mqtt_put_be16(p, (uint16_t)filter_len);
+    p += 2u;
+    mqtt_copy(p, (const uint8_t *)filter, filter_len);
+    *out_len = header_len + (size_t)remaining;
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_decode_unsuback(const uint8_t *packet,
+                                          size_t len,
+                                          uint16_t *out_packet_id) {
+    if (!packet || !out_packet_id) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    bh_mqtt_fixed_header_t hdr;
+    bh_mqtt_status_t st = bh_mqtt_fixed_header_decode(packet, len, BH_MQTT_MAX_PACKET_SIZE, &hdr);
+    if (st == BH_MQTT_NEED_MORE) {
+        return BH_MQTT_ERR_TRUNCATED;
+    }
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    if (hdr.type != BH_MQTT_PACKET_UNSUBACK || hdr.remaining_length != 2u) {
         return BH_MQTT_ERR_BAD_FRAME;
     }
     const size_t total = hdr.header_len + 2u;

@@ -29,12 +29,62 @@ typedef struct {
 } fake_transport_t;
 
 typedef struct {
+    bh_mqtt_client_t *client;
+    unsigned callback_calls;
+    unsigned messages;
+    unsigned busy_remaining;
+    bool reject_next;
+    bool try_reentrant;
+    bh_mqtt_status_t reentrant_status;
+    char last_topic[128];
+    size_t last_topic_len;
+    uint8_t last_payload[512];
+    size_t last_payload_len;
+    uint8_t last_qos;
+    bool last_dup;
+    bool last_retain;
+    uint16_t last_packet_id;
+} test_app_t;
+
+typedef struct {
     fake_transport_t ft;
     bh_mqtt_transport_t transport;
     bh_mqtt_client_t client;
     uint8_t rx_buf[CLIENT_BUF_CAP];
     uint8_t tx_buf[CLIENT_BUF_CAP];
+    test_app_t app;
 } test_client_t;
+
+static bh_mqtt_rx_result_t test_on_message(void *ctx, const bh_mqtt_rx_message_t *msg) {
+    test_app_t *a = (test_app_t *)ctx;
+    a->callback_calls++;
+    if (a->busy_remaining > 0u) {
+        a->busy_remaining--;
+        return BH_MQTT_RX_NO_CAPACITY;
+    }
+    if (a->try_reentrant) {
+        a->try_reentrant = false;
+        a->reentrant_status = bh_mqtt_client_step(a->client);
+    }
+    if (a->reject_next) {
+        a->reject_next = false;
+        return BH_MQTT_RX_REJECTED;
+    }
+    assert(msg->topic_len <= sizeof(a->last_topic));
+    assert(msg->payload_len <= sizeof(a->last_payload));
+    memcpy(a->last_topic, msg->topic, msg->topic_len);
+    a->last_topic_len = msg->topic_len;
+    if (msg->payload_len > 0u) {
+        memcpy(a->last_payload, msg->payload, msg->payload_len);
+    }
+    a->last_payload_len = msg->payload_len;
+    a->last_qos = msg->qos;
+    a->last_dup = msg->dup;
+    a->last_retain = msg->retain;
+    a->last_packet_id = msg->packet_id;
+    a->messages++;
+    return BH_MQTT_RX_ACCEPTED;
+}
 
 static bh_mqtt_io_status_t fake_connect(void *ctx) {
     fake_transport_t *f = (fake_transport_t *)ctx;
@@ -123,6 +173,75 @@ static void fake_push_puback(fake_transport_t *f, uint16_t packet_id) {
     fake_push_rx(f, ack, sizeof(ack));
 }
 
+static void fake_push_suback(fake_transport_t *f, uint16_t packet_id, uint8_t code) {
+    const uint8_t ack[5] = {
+        0x90u, 0x03u,
+        (uint8_t)((packet_id >> 8) & 0xFFu),
+        (uint8_t)(packet_id & 0xFFu),
+        code,
+    };
+    fake_push_rx(f, ack, sizeof(ack));
+}
+
+static void fake_push_unsuback(fake_transport_t *f, uint16_t packet_id) {
+    const uint8_t ack[4] = {
+        0xB0u, 0x02u,
+        (uint8_t)((packet_id >> 8) & 0xFFu),
+        (uint8_t)(packet_id & 0xFFu),
+    };
+    fake_push_rx(f, ack, sizeof(ack));
+}
+
+static void fake_push_publish_qos0(fake_transport_t *f,
+                                   const char *topic,
+                                   const char *payload,
+                                   bool retain) {
+    const bh_mqtt_publish_t pub = {
+        .topic = topic,
+        .topic_len = strlen(topic),
+        .payload = (const uint8_t *)payload,
+        .payload_len = strlen(payload),
+        .retain = retain,
+    };
+    uint8_t packet[256];
+    size_t len = 0u;
+    assert(bh_mqtt_encode_publish_qos0(&pub, packet, sizeof(packet), &len) == BH_MQTT_OK);
+    fake_push_rx(f, packet, len);
+}
+
+static void fake_push_publish_qos1(fake_transport_t *f,
+                                   const char *topic,
+                                   const char *payload,
+                                   uint16_t packet_id,
+                                   bool dup) {
+    const bh_mqtt_publish_t pub = {
+        .topic = topic,
+        .topic_len = strlen(topic),
+        .payload = (const uint8_t *)payload,
+        .payload_len = strlen(payload),
+        .retain = false,
+    };
+    uint8_t packet[256];
+    size_t len = 0u;
+    assert(bh_mqtt_encode_publish_qos1(&pub, packet_id, dup, packet,
+                                       sizeof(packet), &len) == BH_MQTT_OK);
+    fake_push_rx(f, packet, len);
+}
+
+static bool output_contains_puback(const fake_transport_t *f, uint16_t packet_id) {
+    const uint8_t bytes[4] = {
+        0x40u, 0x02u,
+        (uint8_t)((packet_id >> 8) & 0xFFu),
+        (uint8_t)(packet_id & 0xFFu),
+    };
+    for (size_t i = 0u; i + sizeof(bytes) <= f->out_len; i++) {
+        if (memcmp(f->out + i, bytes, sizeof(bytes)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void wire_transport(test_client_t *tc) {
     tc->transport.ctx = &tc->ft;
     tc->transport.connect = fake_connect;
@@ -165,7 +284,11 @@ static void setup_client(test_client_t *tc,
         .rx_cap = sizeof(tc->rx_buf),
         .tx_buffer = tc->tx_buf,
         .tx_cap = (tx_cap == 0u) ? sizeof(tc->tx_buf) : tx_cap,
+        .app_ctx = &tc->app,
+        .on_message = test_on_message,
+        .max_subscriptions = (max_pending >= 4u) ? 4u : max_pending,
     };
+    tc->app.client = &tc->client;
     assert(bh_mqtt_client_init(&tc->client, &cfg) == BH_MQTT_OK);
 }
 
@@ -255,6 +378,9 @@ static void test_init_validation(void) {
     cfg.transport = &bad;
     assert(bh_mqtt_client_init(&c, &cfg) == BH_MQTT_ERR_INVALID_ARG);
     cfg.transport = &tr;
+    cfg.max_subscriptions = BH_MQTT_CLIENT_MAX_SUBSCRIPTIONS + 1u;
+    assert(bh_mqtt_client_init(&c, &cfg) == BH_MQTT_ERR_INVALID_ARG);
+    cfg.max_subscriptions = 0u;
 
     cfg.client_id = "bad_id";
     cfg.client_id_len = 6u;
@@ -969,20 +1095,23 @@ static void test_malformed_packets_and_reset(void) {
     assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_FAULTED);
     assert(bh_mqtt_client_get_last_error(&tc.client) == BH_MQTT_ERR_PACKET_TOO_LARGE);
 
-    /* Server QoS 1 PUBLISH is rejected (no subscriptions in this client). */
+    /* Incoming QoS 1 PUBLISH is decoded, delivered and acknowledged. */
     setup_default(&tc);
     start_and_connect(&tc);
     const uint8_t publish_qos1[] = {0x32u, 0x06u, 0x00u, 0x01u, 'a', 0x00u, 0x01u, 'x'};
     fake_push_rx(&tc.ft, publish_qos1, sizeof(publish_qos1));
-    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_UNSUPPORTED_QOS);
-    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_FAULTED);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_CONNECTED);
+    assert(tc.app.messages == 1u && tc.app.last_payload_len == 1u &&
+           tc.app.last_payload[0] == 'x' && tc.app.last_packet_id == 1u);
+    assert(output_contains_puback(&tc.ft, 1u));
 
-    /* Server QoS 0 PUBLISH is rejected as an unsupported packet. */
+    /* Server QoS 2 PUBLISH is rejected explicitly. */
     setup_default(&tc);
     start_and_connect(&tc);
-    const uint8_t publish_qos0[] = {0x30u, 0x03u, 0x00u, 0x01u, 'a'};
-    fake_push_rx(&tc.ft, publish_qos0, sizeof(publish_qos0));
-    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_UNSUPPORTED_PACKET);
+    const uint8_t publish_qos2[] = {0x34u, 0x05u, 0x00u, 0x01u, 'a', 0x00u, 0x01u};
+    fake_push_rx(&tc.ft, publish_qos2, sizeof(publish_qos2));
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_UNSUPPORTED_QOS);
     assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_FAULTED);
 
     /* Bad CONNACK fixed flags. */
@@ -1062,6 +1191,548 @@ static void test_independent_clients(void) {
     assert(bh_mqtt_client_get_state(&b.client) == BH_MQTT_CLIENT_CONNECTED);
 }
 
+static void subscribe_and_ack(test_client_t *tc,
+                               const char *filter,
+                               uint8_t qos,
+                               uint16_t *out_id) {
+    uint16_t id = 0u;
+    assert(bh_mqtt_client_subscribe(&tc->client, filter, strlen(filter), qos, &id) ==
+           BH_MQTT_OK);
+    assert(id != 0u);
+    assert(bh_mqtt_client_step(&tc->client) == BH_MQTT_OK);
+    fake_push_suback(&tc->ft, id, qos);
+    assert(bh_mqtt_client_step(&tc->client) == BH_MQTT_OK);
+    if (out_id) {
+        *out_id = id;
+    }
+}
+
+static void test_subscriptions_lifecycle(void) {
+    test_client_t tc;
+    setup_default(&tc);
+    assert(bh_mqtt_client_subscribe(&tc.client, "a/+", 3u, 1u, &(uint16_t){0}) ==
+           BH_MQTT_ERR_INVALID_STATE);
+    start_and_connect(&tc);
+
+    bh_mqtt_subscription_state_t st = BH_MQTT_SUBSCRIPTION_ACTIVE;
+    uint8_t granted = 0xFFu;
+    assert(bh_mqtt_client_subscription_state(&tc.client, "a/+", 3u, &st, &granted) ==
+           BH_MQTT_ERR_NOT_FOUND);
+
+    uint16_t id = 0u;
+    assert(bh_mqtt_client_subscribe(&tc.client, "factory/+/cfg", 13u, 1u, &id) ==
+           BH_MQTT_OK);
+    assert(id == 1u);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "factory/+/cfg", 13u,
+                                              &st, &granted) == BH_MQTT_OK);
+    assert(st == BH_MQTT_SUBSCRIPTION_PENDING && granted == 0u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    fake_push_suback(&tc.ft, id, 1u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "factory/+/cfg", 13u,
+                                              &st, &granted) == BH_MQTT_OK);
+    assert(st == BH_MQTT_SUBSCRIPTION_ACTIVE && granted == 1u);
+
+    /* Duplicate active subscription is refused. */
+    uint16_t dup_id = 0u;
+    assert(bh_mqtt_client_subscribe(&tc.client, "factory/+/cfg", 13u, 1u, &dup_id) ==
+           BH_MQTT_ERR_INVALID_STATE);
+
+    /* Valid multi-level wildcard filter. */
+    uint16_t id2 = 0u;
+    assert(bh_mqtt_client_subscribe(&tc.client, "a/#", 3u, 0u, &id2) == BH_MQTT_OK);
+    assert(id2 == 2u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    fake_push_suback(&tc.ft, id2, 0u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "a/#", 3u, &st, &granted) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_ACTIVE && granted == 0u);
+
+    /* Invalid filters and requested QoS are refused by the bounded API. */
+    uint16_t bad_id = 0u;
+    assert(bh_mqtt_client_subscribe(&tc.client, "a/#/b", 5u, 0u, &bad_id) ==
+           BH_MQTT_ERR_INVALID_TOPIC);
+    assert(bh_mqtt_client_subscribe(&tc.client, "a+", 2u, 0u, &bad_id) ==
+           BH_MQTT_ERR_INVALID_TOPIC);
+    char long_filter[BH_MQTT_SUBSCRIPTION_FILTER_MAX + 2u];
+    memset(long_filter, 'x', sizeof(long_filter));
+    assert(bh_mqtt_client_subscribe(&tc.client, long_filter, sizeof(long_filter), 0u,
+                                    &bad_id) == BH_MQTT_ERR_BUFFER_TOO_SMALL);
+    assert(bh_mqtt_client_subscribe(&tc.client, "ok", 2u, 2u, &bad_id) ==
+           BH_MQTT_ERR_UNSUPPORTED_QOS);
+
+    /* Rejected subscription. */
+    uint16_t id3 = 0u;
+    assert(bh_mqtt_client_subscribe(&tc.client, "reject/+", 8u, 1u, &id3) ==
+           BH_MQTT_OK && id3 == 3u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    fake_push_suback(&tc.ft, id3, 0x80u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "reject/+", 8u,
+                                              &st, &granted) == BH_MQTT_OK);
+    assert(st == BH_MQTT_SUBSCRIPTION_REJECTED && granted == 0u);
+    uint16_t uid = 0u;
+    assert(bh_mqtt_client_unsubscribe(&tc.client, "reject/+", 8u, &uid) ==
+           BH_MQTT_ERR_INVALID_STATE);
+
+    /* Successful unsubscribe frees the slot. */
+    assert(bh_mqtt_client_unsubscribe(&tc.client, "a/#", 3u, &uid) == BH_MQTT_OK);
+    assert(uid == 4u);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "a/#", 3u, &st, &granted) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_UNSUBSCRIBING);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    fake_push_unsuback(&tc.ft, uid);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "a/#", 3u, &st, &granted) ==
+           BH_MQTT_ERR_NOT_FOUND);
+
+    uint16_t active = 0u, pending = 0u, rejected = 0u, interrupted = 0u, stale = 0u;
+    assert(bh_mqtt_client_subscription_counts(&tc.client, &active, &pending, &rejected,
+                                               &interrupted, &stale) == BH_MQTT_OK);
+    assert(active == 1u && pending == 0u && rejected == 1u &&
+           interrupted == 0u && stale == 0u);
+
+    /* Terminal entries can be cleared; active entries cannot. */
+    assert(bh_mqtt_client_subscription_clear(&tc.client, "reject/+", 8u) == BH_MQTT_OK);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "reject/+", 8u,
+                                              &st, &granted) == BH_MQTT_ERR_NOT_FOUND);
+    assert(bh_mqtt_client_subscription_clear(&tc.client, "factory/+/cfg", 13u) ==
+           BH_MQTT_ERR_INVALID_STATE);
+    assert(bh_mqtt_client_unsubscribe(&tc.client, "missing", 7u, &uid) ==
+           BH_MQTT_ERR_NOT_FOUND);
+    assert(bh_mqtt_client_unsubscribe(&tc.client, "a/#/b", 5u, &uid) ==
+           BH_MQTT_ERR_INVALID_TOPIC);
+}
+
+static void test_subscription_capacity_exhaustion(void) {
+    test_client_t tc;
+    setup_client(&tc, 0u, 0u, 0u, 0u, 0u, 2u, 512u, 0u, 0u);
+    start_and_connect(&tc);
+    uint16_t id = 0u;
+    subscribe_and_ack(&tc, "f/1", 1u, &id);
+    subscribe_and_ack(&tc, "f/2", 1u, &id);
+    assert(bh_mqtt_client_subscribe(&tc.client, "f/3", 3u, 1u, &id) ==
+           BH_MQTT_ERR_EXHAUSTED);
+    uint16_t uid = 0u;
+    assert(bh_mqtt_client_unsubscribe(&tc.client, "f/1", 3u, &uid) == BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    fake_push_unsuback(&tc.ft, uid);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    subscribe_and_ack(&tc, "f/3", 0u, &id);
+    bh_mqtt_subscription_state_t st = BH_MQTT_SUBSCRIPTION_PENDING;
+    assert(bh_mqtt_client_subscription_state(&tc.client, "f/3", 3u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_ACTIVE);
+}
+
+static void test_subscription_ack_errors(void) {
+    test_client_t tc;
+    bh_mqtt_subscription_state_t st = BH_MQTT_SUBSCRIPTION_PENDING;
+    uint16_t id = 0u;
+
+    /* Duplicate SUBACK after the subscription is active. */
+    setup_default(&tc);
+    start_and_connect(&tc);
+    subscribe_and_ack(&tc, "x", 1u, &id);
+    fake_push_suback(&tc.ft, id, 1u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_UNEXPECTED_SUBACK);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_FAULTED);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "x", 1u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_STALE);
+
+    /* Invalid SUBACK return code. */
+    setup_default(&tc);
+    start_and_connect(&tc);
+    assert(bh_mqtt_client_subscribe(&tc.client, "x", 1u, 1u, &id) == BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    const uint8_t bad_code[5] = {
+        0x90u, 0x03u, (uint8_t)(id >> 8), (uint8_t)(id & 0xFFu), 0x03u,
+    };
+    fake_push_rx(&tc.ft, bad_code, sizeof(bad_code));
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_BAD_FRAME);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_FAULTED);
+
+    /* Broker grants a higher QoS than requested. */
+    setup_default(&tc);
+    start_and_connect(&tc);
+    assert(bh_mqtt_client_subscribe(&tc.client, "x", 1u, 0u, &id) == BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    fake_push_suback(&tc.ft, id, 1u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_BAD_FRAME);
+
+    /* Stray SUBACK with no pending subscription. */
+    setup_default(&tc);
+    start_and_connect(&tc);
+    fake_push_suback(&tc.ft, 99u, 0u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_UNEXPECTED_SUBACK);
+
+    /* SUBACK with more than one return code for a single-filter SUBSCRIBE. */
+    setup_default(&tc);
+    start_and_connect(&tc);
+    assert(bh_mqtt_client_subscribe(&tc.client, "x", 1u, 1u, &id) == BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    const uint8_t two_codes[6] = {
+        0x90u, 0x04u, (uint8_t)(id >> 8), (uint8_t)(id & 0xFFu), 0x00u, 0x01u,
+    };
+    fake_push_rx(&tc.ft, two_codes, sizeof(two_codes));
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_UNEXPECTED_SUBACK);
+
+    /* SUBACK with bad fixed-header flags. */
+    setup_default(&tc);
+    start_and_connect(&tc);
+    const uint8_t bad_flags[5] = {0x91u, 0x03u, 0x00u, 0x01u, 0x00u};
+    fake_push_rx(&tc.ft, bad_flags, sizeof(bad_flags));
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_BAD_FRAME);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_FAULTED);
+
+    /* Stray UNSUBACK. */
+    setup_default(&tc);
+    start_and_connect(&tc);
+    fake_push_unsuback(&tc.ft, 42u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_UNEXPECTED_UNSUBACK);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_FAULTED);
+
+    /* Duplicate UNSUBACK after the slot was freed. */
+    setup_default(&tc);
+    start_and_connect(&tc);
+    subscribe_and_ack(&tc, "x", 1u, &id);
+    uint16_t uid = 0u;
+    assert(bh_mqtt_client_unsubscribe(&tc.client, "x", 1u, &uid) == BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    fake_push_unsuback(&tc.ft, uid);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    fake_push_unsuback(&tc.ft, uid);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_UNEXPECTED_UNSUBACK);
+}
+
+static void test_incoming_publish_dispatch(void) {
+    test_client_t tc;
+    setup_default(&tc);
+    start_and_connect(&tc);
+
+    /* Incoming QoS 0 message. */
+    tc.ft.out_len = 0u;
+    fake_push_publish_qos0(&tc.ft, "cfg/a", "hello", true);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.messages == 1u);
+    assert(tc.app.last_topic_len == 5u && memcmp(tc.app.last_topic, "cfg/a", 5u) == 0);
+    assert(tc.app.last_payload_len == 5u &&
+           memcmp(tc.app.last_payload, "hello", 5u) == 0);
+    assert(tc.app.last_qos == 0u && tc.app.last_packet_id == 0u &&
+           tc.app.last_retain && !tc.app.last_dup);
+
+    /* Incoming QoS 1 message with PUBACK. */
+    tc.ft.out_len = 0u;
+    fake_push_publish_qos1(&tc.ft, "cfg/b", "world", 0x0102u, false);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.messages == 2u && tc.app.last_qos == 1u &&
+           tc.app.last_packet_id == 0x0102u && !tc.app.last_dup);
+    assert(output_contains_puback(&tc.ft, 0x0102u));
+
+    /* Duplicate QoS 1 is delivered again and acknowledged (at-least-once). */
+    tc.ft.out_len = 0u;
+    fake_push_publish_qos1(&tc.ft, "cfg/b", "world", 0x0102u, true);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.messages == 3u && tc.app.last_dup);
+    assert(output_contains_puback(&tc.ft, 0x0102u));
+
+    /* Byte-by-byte fragmented incoming QoS 1 message. */
+    const bh_mqtt_publish_t frag_pub = {
+        .topic = "frag/topic",
+        .topic_len = 10u,
+        .payload = (const uint8_t *)"fragmented",
+        .payload_len = 10u,
+        .retain = false,
+    };
+    uint8_t frag_pkt[64];
+    size_t frag_len = 0u;
+    assert(bh_mqtt_encode_publish_qos1(&frag_pub, 0x2222u, false, frag_pkt,
+                                       sizeof(frag_pkt), &frag_len) == BH_MQTT_OK);
+    tc.ft.out_len = 0u;
+    for (size_t i = 0u; i < frag_len; i++) {
+        fake_push_rx(&tc.ft, &frag_pkt[i], 1u);
+        assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+        if (i + 1u < frag_len) {
+            assert(tc.app.messages == 3u);
+        }
+    }
+    assert(tc.app.messages == 4u && tc.app.last_packet_id == 0x2222u &&
+           tc.app.last_payload_len == 10u &&
+           memcmp(tc.app.last_payload, "fragmented", 10u) == 0);
+    assert(output_contains_puback(&tc.ft, 0x2222u));
+
+    /* Multiple packets in one transport read. */
+    tc.ft.out_len = 0u;
+    fake_push_publish_qos0(&tc.ft, "m/1", "a", false);
+    fake_push_publish_qos1(&tc.ft, "m/2", "b", 0x3333u, false);
+    fake_push_publish_qos0(&tc.ft, "m/3", "c", false);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.messages == 7u);
+    assert(tc.app.last_topic_len == 3u && memcmp(tc.app.last_topic, "m/3", 3u) == 0 &&
+           tc.app.last_payload_len == 1u && tc.app.last_payload[0] == 'c');
+    assert(output_contains_puback(&tc.ft, 0x3333u));
+
+    /* Application receive backpressure: packet is held and not acknowledged. */
+    tc.ft.out_len = 0u;
+    const unsigned calls_before = tc.app.callback_calls;
+    const unsigned msgs_before = tc.app.messages;
+    tc.app.busy_remaining = 2u;
+    fake_push_publish_qos1(&tc.ft, "bp/topic", "bp", 0x4444u, false);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.callback_calls == calls_before + 1u);
+    assert(tc.app.messages == msgs_before);
+    assert(!output_contains_puback(&tc.ft, 0x4444u));
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.callback_calls == calls_before + 2u);
+    assert(tc.app.messages == msgs_before);
+    assert(!output_contains_puback(&tc.ft, 0x4444u));
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.callback_calls == calls_before + 3u);
+    assert(tc.app.messages == msgs_before + 1u);
+    assert(tc.app.last_packet_id == 0x4444u);
+    assert(output_contains_puback(&tc.ft, 0x4444u));
+
+    /* Rejected message is consumed but not PUBACKed. */
+    tc.ft.out_len = 0u;
+    const unsigned msgs_before_reject = tc.app.messages;
+    tc.app.reject_next = true;
+    fake_push_publish_qos1(&tc.ft, "reject/topic", "no", 0x5555u, false);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.messages == msgs_before_reject);
+    assert(!output_contains_puback(&tc.ft, 0x5555u));
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_CONNECTED);
+
+    /* Mutating client calls from within the callback are refused. */
+    tc.app.try_reentrant = true;
+    tc.app.reentrant_status = BH_MQTT_OK;
+    fake_push_publish_qos0(&tc.ft, "re/enter", "x", false);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.reentrant_status == BH_MQTT_ERR_INVALID_STATE);
+    assert(tc.app.messages == msgs_before_reject + 1u);
+
+    /* Pending PUBACK is flushed after transport backpressure clears. */
+    tc.ft.out_len = 0u;
+    tc.ft.write_stall = true;
+    const unsigned msgs_before_stall = tc.app.messages;
+    fake_push_publish_qos1(&tc.ft, "stall/topic", "stall", 0x6666u, false);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.messages == msgs_before_stall + 1u);
+    assert(!output_contains_puback(&tc.ft, 0x6666u));
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_CONNECTED);
+    tc.ft.write_stall = false;
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(output_contains_puback(&tc.ft, 0x6666u));
+}
+
+static void test_packet_id_coordination_and_namespaces(void) {
+    test_client_t tc;
+    setup_default(&tc);
+    start_and_connect(&tc);
+    const bh_mqtt_publish_t pub = {
+        .topic = "up",
+        .topic_len = 2u,
+        .payload = (const uint8_t *)"x",
+        .payload_len = 1u,
+        .retain = false,
+    };
+    uint16_t pub_id = 0u;
+    assert(bh_mqtt_client_publish_qos1(&tc.client, &pub, &pub_id) == BH_MQTT_OK);
+    assert(pub_id == 1u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+
+    uint16_t sub1 = 0u, sub2 = 0u;
+    assert(bh_mqtt_client_subscribe(&tc.client, "s/1", 3u, 1u, &sub1) == BH_MQTT_OK);
+    assert(sub1 == 2u); /* skips live QoS 1 id 1 */
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_subscribe(&tc.client, "s/2", 3u, 1u, &sub2) == BH_MQTT_OK);
+    assert(sub2 == 3u); /* skips live ids 1 and 2 */
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    fake_push_suback(&tc.ft, sub1, 1u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+
+    uint16_t uid = 0u;
+    assert(bh_mqtt_client_unsubscribe(&tc.client, "s/1", 3u, &uid) == BH_MQTT_OK);
+    assert(uid == 4u); /* skips ids 1 and 3 */
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+
+    /* Server-originated PUBLISH id 1 reuses the same number as client PUBLISH
+     * id 1; the two namespaces remain independent. */
+    tc.ft.out_len = 0u;
+    fake_push_publish_qos1(&tc.ft, "down", "srv", 1u, false);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(tc.app.messages == 1u && tc.app.last_packet_id == 1u);
+    assert(output_contains_puback(&tc.ft, 1u));
+    bh_mqtt_delivery_state_t dstate = BH_MQTT_DELIVERY_PENDING;
+    assert(bh_mqtt_client_delivery_state(&tc.client, pub_id, &dstate) == BH_MQTT_OK);
+    assert(dstate == BH_MQTT_DELIVERY_PENDING);
+
+    fake_push_puback(&tc.ft, pub_id);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_delivery_state(&tc.client, pub_id, &dstate) == BH_MQTT_OK);
+    assert(dstate == BH_MQTT_DELIVERY_ACKNOWLEDGED);
+    assert(bh_mqtt_client_delivery_release(&tc.client, pub_id) == BH_MQTT_OK);
+
+    uint16_t next_id = 0u;
+    assert(bh_mqtt_client_publish_qos1(&tc.client, &pub, &next_id) == BH_MQTT_OK);
+    assert(next_id == 5u);
+}
+
+static void test_connection_loss_subscriptions_and_resubscribe(void) {
+    test_client_t tc;
+    setup_client(&tc, 0u, 0u, 2u, 100u, 100u, 4u, 512u, 0u, 0u);
+    start_and_connect(&tc);
+
+    uint16_t pending_id = 0u, active_id = 0u, active2_id = 0u;
+    assert(bh_mqtt_client_subscribe(&tc.client, "a/+", 3u, 1u, &pending_id) ==
+           BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    subscribe_and_ack(&tc, "b/#", 1u, &active_id);
+    subscribe_and_ack(&tc, "c/+", 0u, &active2_id);
+    uint16_t unsub_id = 0u;
+    assert(bh_mqtt_client_unsubscribe(&tc.client, "c/+", 3u, &unsub_id) == BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+
+    /* Connection loss while SUBSCRIBE/UNSUBSCRIBE are pending. */
+    tc.ft.read_status = BH_MQTT_IO_CLOSED;
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_DISCONNECTED);
+    assert(bh_mqtt_client_get_last_error(&tc.client) == BH_MQTT_ERR_TRANSPORT);
+
+    bh_mqtt_subscription_state_t st = BH_MQTT_SUBSCRIPTION_ACTIVE;
+    assert(bh_mqtt_client_subscription_state(&tc.client, "a/+", 3u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_INTERRUPTED);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "b/#", 3u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_STALE);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "c/+", 3u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_INTERRUPTED);
+    uint16_t active = 0u, pending = 0u, rejected = 0u, interrupted = 0u, stale = 0u;
+    assert(bh_mqtt_client_subscription_counts(&tc.client, &active, &pending, &rejected,
+                                               &interrupted, &stale) == BH_MQTT_OK);
+    assert(active == 0u && pending == 0u && interrupted == 2u && stale == 1u);
+
+    /* Bounded reconnect completes, but no subscription is auto-resubscribed
+     * and no old ANS remains active under clean-session semantics. */
+    tc.ft.read_status = BH_MQTT_IO_WOULD_BLOCK;
+    const uint8_t connack[4] = {0x20u, 0x02u, 0x00u, 0x00u};
+    fake_push_rx(&tc.ft, connack, sizeof(connack));
+    tc.ft.now_ms += 100u;
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_CONNECTED);
+    assert(bh_mqtt_client_subscription_counts(&tc.client, &active, &pending, &rejected,
+                                               &interrupted, &stale) == BH_MQTT_OK);
+    assert(active == 0u && interrupted == 2u && stale == 1u);
+
+    /* Explicit resubscription reuses terminal entries for the same filter. */
+    uint16_t new_id = 0u;
+    assert(bh_mqtt_client_subscribe(&tc.client, "a/+", 3u, 1u, &new_id) == BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    fake_push_suback(&tc.ft, new_id, 1u);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "a/+", 3u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_ACTIVE);
+    subscribe_and_ack(&tc, "b/#", 1u, &new_id);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "b/#", 3u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_ACTIVE);
+
+    /* Graceful disconnect invalidates active subscriptions too. */
+    assert(bh_mqtt_client_disconnect(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_DISCONNECTED);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "a/+", 3u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_STALE);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "b/#", 3u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_STALE);
+}
+
+static void test_independent_clients_subscriptions(void) {
+    test_client_t a;
+    test_client_t b;
+    setup_default(&a);
+    setup_default(&b);
+    const uint8_t connack[4] = {0x20u, 0x02u, 0x00u, 0x00u};
+    assert(bh_mqtt_client_start(&a.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_start(&b.client) == BH_MQTT_OK);
+    fake_push_rx(&a.ft, connack, sizeof(connack));
+    fake_push_rx(&b.ft, connack, sizeof(connack));
+    assert(bh_mqtt_client_step(&a.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&b.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_get_state(&a.client) == BH_MQTT_CLIENT_CONNECTED);
+    assert(bh_mqtt_client_get_state(&b.client) == BH_MQTT_CLIENT_CONNECTED);
+    a.ft.out_len = 0u;
+    b.ft.out_len = 0u;
+
+    uint16_t ida = 0u, idb = 0u;
+    assert(bh_mqtt_client_subscribe(&a.client, "a/+", 3u, 1u, &ida) == BH_MQTT_OK);
+    assert(bh_mqtt_client_subscribe(&b.client, "b/#", 3u, 1u, &idb) == BH_MQTT_OK);
+    assert(ida == 1u && idb == 1u);
+    assert(bh_mqtt_client_step(&a.client) == BH_MQTT_OK);
+    assert(bh_mqtt_client_step(&b.client) == BH_MQTT_OK);
+    fake_push_suback(&a.ft, ida, 1u);
+    assert(bh_mqtt_client_step(&a.client) == BH_MQTT_OK);
+    bh_mqtt_subscription_state_t st = BH_MQTT_SUBSCRIPTION_PENDING;
+    assert(bh_mqtt_client_subscription_state(&a.client, "a/+", 3u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_ACTIVE);
+    assert(bh_mqtt_client_subscription_state(&b.client, "b/#", 3u, &st, NULL) ==
+           BH_MQTT_OK && st == BH_MQTT_SUBSCRIPTION_PENDING);
+
+    a.ft.out_len = 0u;
+    fake_push_publish_qos1(&a.ft, "a/x", "only-a", 0x7777u, false);
+    assert(bh_mqtt_client_step(&a.client) == BH_MQTT_OK);
+    assert(a.app.messages == 1u && b.app.messages == 0u);
+    assert(output_contains_puback(&a.ft, 0x7777u));
+    assert(!output_contains_puback(&b.ft, 0x7777u));
+}
+
+static void test_subscription_malformed_input(void) {
+    test_client_t tc;
+    bh_mqtt_subscription_state_t st = BH_MQTT_SUBSCRIPTION_PENDING;
+    setup_default(&tc);
+    start_and_connect(&tc);
+    subscribe_and_ack(&tc, "ok/+", 1u, NULL);
+    assert(bh_mqtt_client_subscription_state(&tc.client, "ok/+", 4u, &st, NULL) ==
+           BH_MQTT_OK);
+
+    /* Incoming PUBLISH with a wildcard topic name is malformed. */
+    const uint8_t wildcard_pub[7] = {
+        0x30u, 0x05u, 0x00u, 0x03u, 'a', '/', '#',
+    };
+    fake_push_rx(&tc.ft, wildcard_pub, sizeof(wildcard_pub));
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_INVALID_TOPIC);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_FAULTED);
+
+    /* Server-to-client SUBSCRIBE is not accepted by the client stream mode. */
+    setup_default(&tc);
+    start_and_connect(&tc);
+    const uint8_t server_sub[10] = {
+        0x82u, 0x08u, 0x00u, 0x01u, 0x00u, 0x03u, 'a', '/', '+', 0x01u,
+    };
+    fake_push_rx(&tc.ft, server_sub, sizeof(server_sub));
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_UNSUPPORTED_PACKET);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_FAULTED);
+
+    /* Truncated incoming PUBLISH followed by clean close is a transport loss. */
+    setup_default(&tc);
+    start_and_connect(&tc);
+    const uint8_t truncated[4] = {0x30u, 0x05u, 0x00u, 0x01u};
+    fake_push_rx(&tc.ft, truncated, sizeof(truncated));
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_OK);
+    tc.ft.read_status = BH_MQTT_IO_CLOSED;
+    assert(bh_mqtt_client_step(&tc.client) == BH_MQTT_ERR_TRANSPORT);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_FAULTED);
+
+    /* SUBSCRIBE that does not fit the bounded TX buffer is refused cleanly. */
+    setup_client(&tc, 0u, 0u, 0u, 0u, 0u, 2u, 64u, 64u, 0u);
+    start_and_connect(&tc);
+    char long_filter[BH_MQTT_SUBSCRIPTION_FILTER_MAX];
+    memset(long_filter, 'a', sizeof(long_filter));
+    uint16_t sub_id = 0u;
+    assert(bh_mqtt_client_subscribe(&tc.client, long_filter, sizeof(long_filter),
+                                    1u, &sub_id) == BH_MQTT_ERR_BUFFER_TOO_SMALL);
+    assert(bh_mqtt_client_get_state(&tc.client) == BH_MQTT_CLIENT_CONNECTED);
+    assert(bh_mqtt_client_subscription_state(&tc.client, long_filter,
+                                              sizeof(long_filter), &st, NULL) ==
+           BH_MQTT_ERR_NOT_FOUND);
+}
+
 int main(void) {
     test_init_validation();
     test_connect_success_and_graceful_disconnect();
@@ -1077,6 +1748,14 @@ int main(void) {
     test_reconnect_policy_and_recovery();
     test_malformed_packets_and_reset();
     test_independent_clients();
-    printf("PASS: test_mqtt_client (lifecycle, CONNACK, QoS0/QoS1, PUBACK, rollover, keepalive, reconnect, partial writes, malformed, isolation)\n");
+    test_subscriptions_lifecycle();
+    test_subscription_capacity_exhaustion();
+    test_subscription_ack_errors();
+    test_incoming_publish_dispatch();
+    test_packet_id_coordination_and_namespaces();
+    test_connection_loss_subscriptions_and_resubscribe();
+    test_independent_clients_subscriptions();
+    test_subscription_malformed_input();
+    printf("PASS: test_mqtt_client (lifecycle, CONNACK, QoS0/QoS1, PUBACK, subscriptions, incoming dispatch, rollover, keepalive, reconnect, partial writes, malformed, isolation)\n");
     return 0;
 }

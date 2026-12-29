@@ -23,6 +23,54 @@ static void client_settle_pending(bh_mqtt_client_t *c) {
     }
 }
 
+static bool client_filter_equal(const bh_mqtt_subscription_entry_t *e,
+                                 const char *filter,
+                                 size_t filter_len) {
+    if (!e->used || (size_t)e->filter_len != filter_len) {
+        return false;
+    }
+    for (size_t i = 0u; i < filter_len; i++) {
+        if (e->filter[i] != filter[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static size_t client_find_subscription(const bh_mqtt_client_t *c,
+                                       const char *filter,
+                                       size_t filter_len) {
+    for (size_t i = 0u; i < c->max_subscriptions; i++) {
+        if (client_filter_equal(&c->subscriptions[i], filter, filter_len)) {
+            return i;
+        }
+    }
+    return c->max_subscriptions;
+}
+
+static bool client_sub_terminal(uint8_t state) {
+    return state == (uint8_t)BH_MQTT_SUBSCRIPTION_REJECTED ||
+           state == (uint8_t)BH_MQTT_SUBSCRIPTION_INTERRUPTED ||
+           state == (uint8_t)BH_MQTT_SUBSCRIPTION_STALE;
+}
+
+static void client_invalidate_subscriptions(bh_mqtt_client_t *c) {
+    for (size_t i = 0u; i < c->max_subscriptions; i++) {
+        bh_mqtt_subscription_entry_t *e = &c->subscriptions[i];
+        if (!e->used) {
+            continue;
+        }
+        if (e->state == (uint8_t)BH_MQTT_SUBSCRIPTION_PENDING ||
+            e->state == (uint8_t)BH_MQTT_SUBSCRIPTION_UNSUBSCRIBING) {
+            e->state = (uint8_t)BH_MQTT_SUBSCRIPTION_INTERRUPTED;
+            e->packet_id = 0u;
+        } else if (e->state == (uint8_t)BH_MQTT_SUBSCRIPTION_ACTIVE) {
+            e->state = (uint8_t)BH_MQTT_SUBSCRIPTION_STALE;
+            e->packet_id = 0u;
+        }
+    }
+}
+
 static void client_reset_io(bh_mqtt_client_t *c) {
     c->tx_head = 0u;
     c->tx_tail = 0u;
@@ -32,6 +80,7 @@ static void client_reset_io(bh_mqtt_client_t *c) {
     c->connect_sent = false;
     c->ping_pending = false;
     c->ping_deadline_ms = 0u;
+    c->rx_blocked = false;
     bh_mqtt_stream_reset(&c->stream);
 }
 
@@ -47,6 +96,7 @@ static void client_close_transport(bh_mqtt_client_t *c) {
 static bh_mqtt_status_t client_fault(bh_mqtt_client_t *c, bh_mqtt_status_t err) {
     c->last_error = (err != BH_MQTT_OK) ? err : BH_MQTT_ERR_BAD_FRAME;
     client_settle_pending(c);
+    client_invalidate_subscriptions(c);
     client_close_transport(c);
     client_reset_io(c);
     c->state = (uint8_t)BH_MQTT_CLIENT_FAULTED;
@@ -61,6 +111,7 @@ static bh_mqtt_status_t client_connection_lost(bh_mqtt_client_t *c,
                                                bool allow_reconnect) {
     c->last_error = (err != BH_MQTT_OK) ? err : BH_MQTT_ERR_TRANSPORT;
     client_settle_pending(c);
+    client_invalidate_subscriptions(c);
     client_close_transport(c);
     client_reset_io(c);
     c->deadline_ms = 0u;
@@ -91,6 +142,11 @@ static bh_mqtt_status_t client_connection_lost(bh_mqtt_client_t *c,
 static bool client_packet_id_in_use(const bh_mqtt_client_t *c, uint16_t id) {
     for (size_t i = 0u; i < c->max_pending; i++) {
         if (c->pending[i].used && c->pending[i].packet_id == id) {
+            return true;
+        }
+    }
+    for (size_t i = 0u; i < c->max_subscriptions; i++) {
+        if (c->subscriptions[i].used && c->subscriptions[i].packet_id == id) {
             return true;
         }
     }
@@ -243,6 +299,68 @@ static bh_mqtt_status_t client_handle_packet(bh_mqtt_client_t *c,
             }
             return client_fault(c, BH_MQTT_ERR_UNEXPECTED_PUBACK);
         }
+        if (pkt->type == BH_MQTT_PACKET_SUBACK) {
+            uint16_t id = 0u;
+            uint8_t codes[4];
+            size_t count = 0u;
+            bh_mqtt_status_t st = bh_mqtt_decode_suback(
+                pkt->data, pkt->len, &id, codes, sizeof(codes), &count);
+            if (st == BH_MQTT_ERR_BUFFER_TOO_SMALL) {
+                return client_fault(c, BH_MQTT_ERR_UNEXPECTED_SUBACK);
+            }
+            if (st != BH_MQTT_OK) {
+                return client_fault(c, st);
+            }
+            if (count != 1u) {
+                return client_fault(c, BH_MQTT_ERR_UNEXPECTED_SUBACK);
+            }
+            size_t slot = c->max_subscriptions;
+            for (size_t i = 0u; i < c->max_subscriptions; i++) {
+                const bh_mqtt_subscription_entry_t *e = &c->subscriptions[i];
+                if (e->used && e->packet_id == id &&
+                    e->state == (uint8_t)BH_MQTT_SUBSCRIPTION_PENDING) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot == c->max_subscriptions) {
+                return client_fault(c, BH_MQTT_ERR_UNEXPECTED_SUBACK);
+            }
+            bh_mqtt_subscription_entry_t *e = &c->subscriptions[slot];
+            e->packet_id = 0u;
+            if (codes[0] == 0x80u) {
+                e->state = (uint8_t)BH_MQTT_SUBSCRIPTION_REJECTED;
+                e->granted_qos = 0u;
+                return BH_MQTT_OK;
+            }
+            if (codes[0] > e->requested_qos || codes[0] > 1u) {
+                return client_fault(c, BH_MQTT_ERR_BAD_FRAME);
+            }
+            e->state = (uint8_t)BH_MQTT_SUBSCRIPTION_ACTIVE;
+            e->granted_qos = codes[0];
+            return BH_MQTT_OK;
+        }
+        if (pkt->type == BH_MQTT_PACKET_UNSUBACK) {
+            uint16_t id = 0u;
+            bh_mqtt_status_t st = bh_mqtt_decode_unsuback(pkt->data, pkt->len, &id);
+            if (st != BH_MQTT_OK) {
+                return client_fault(c, st);
+            }
+            size_t slot = c->max_subscriptions;
+            for (size_t i = 0u; i < c->max_subscriptions; i++) {
+                const bh_mqtt_subscription_entry_t *e = &c->subscriptions[i];
+                if (e->used && e->packet_id == id &&
+                    e->state == (uint8_t)BH_MQTT_SUBSCRIPTION_UNSUBSCRIBING) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot == c->max_subscriptions) {
+                return client_fault(c, BH_MQTT_ERR_UNEXPECTED_UNSUBACK);
+            }
+            client_zero(&c->subscriptions[slot], sizeof(c->subscriptions[slot]));
+            return BH_MQTT_OK;
+        }
         if (pkt->type == BH_MQTT_PACKET_PINGRESP) {
             const bh_mqtt_status_t st = bh_mqtt_decode_pingresp(pkt->data, pkt->len);
             if (st != BH_MQTT_OK) {
@@ -260,13 +378,84 @@ static bh_mqtt_status_t client_handle_packet(bh_mqtt_client_t *c,
     return BH_MQTT_ERR_UNEXPECTED_PACKET;
 }
 
+static bh_mqtt_status_t client_handle_publish(bh_mqtt_client_t *c,
+                                              const bh_mqtt_stream_packet_t *pkt) {
+    if (c->state != (uint8_t)BH_MQTT_CLIENT_CONNECTED) {
+        return client_fault(c, BH_MQTT_ERR_UNEXPECTED_PACKET);
+    }
+    bh_mqtt_incoming_publish_t in;
+    bh_mqtt_status_t st = bh_mqtt_decode_publish(pkt->data, pkt->len, &in);
+    if (st != BH_MQTT_OK) {
+        return client_fault(c, st);
+    }
+    if (in.qos == 1u && c->on_message) {
+        client_tx_compact(c);
+        if (c->tx_cap - c->tx_tail < 4u) {
+            c->rx_blocked = true;
+            return BH_MQTT_OK;
+        }
+    }
+    bh_mqtt_rx_result_t result = BH_MQTT_RX_REJECTED;
+    if (c->on_message) {
+        bh_mqtt_rx_message_t msg = {
+            .topic = in.topic,
+            .topic_len = in.topic_len,
+            .payload = in.payload,
+            .payload_len = in.payload_len,
+            .qos = in.qos,
+            .dup = in.dup,
+            .retain = in.retain,
+            .packet_id = in.packet_id,
+        };
+        c->in_callback = true;
+        result = c->on_message(c->app_ctx, &msg);
+        c->in_callback = false;
+        if (result == BH_MQTT_RX_NO_CAPACITY) {
+            c->rx_blocked = true;
+            return BH_MQTT_OK;
+        }
+    }
+    if (result == BH_MQTT_RX_ACCEPTED && in.qos == 1u) {
+        size_t len = 0u;
+        const size_t free_space = c->tx_cap - c->tx_tail;
+        st = bh_mqtt_encode_puback(in.packet_id,
+                                   c->tx_buffer + c->tx_tail,
+                                   free_space, &len);
+        if (st != BH_MQTT_OK) {
+            return client_fault(c, st);
+        }
+        c->tx_tail += len;
+        c->tx_enqueued_total += (uint64_t)len;
+    }
+    st = bh_mqtt_stream_consume(&c->stream, pkt);
+    if (st != BH_MQTT_OK) {
+        return client_fault(c, st);
+    }
+    return BH_MQTT_OK;
+}
+
 static bh_mqtt_status_t client_drain_packets(bh_mqtt_client_t *c, uint64_t now) {
+    c->rx_blocked = false;
     for (;;) {
         bh_mqtt_stream_packet_t pkt;
-        bh_mqtt_status_t st = bh_mqtt_stream_next(&c->stream, &pkt);
+        bh_mqtt_status_t st = bh_mqtt_stream_peek(&c->stream, &pkt);
         if (st == BH_MQTT_NEED_MORE) {
             return BH_MQTT_OK;
         }
+        if (st != BH_MQTT_OK) {
+            return client_fault(c, st);
+        }
+        if (pkt.type == BH_MQTT_PACKET_PUBLISH) {
+            st = client_handle_publish(c, &pkt);
+            if (st != BH_MQTT_OK) {
+                return st;
+            }
+            if (c->rx_blocked) {
+                return BH_MQTT_OK;
+            }
+            continue;
+        }
+        st = bh_mqtt_stream_consume(&c->stream, &pkt);
         if (st != BH_MQTT_OK) {
             return client_fault(c, st);
         }
@@ -290,6 +479,9 @@ static bh_mqtt_status_t client_read_io(bh_mqtt_client_t *c, uint64_t now) {
         bh_mqtt_status_t st = client_drain_packets(c, now);
         if (st != BH_MQTT_OK) {
             return st;
+        }
+        if (c->rx_blocked) {
+            return BH_MQTT_OK;
         }
         if (c->state != start_state) {
             return BH_MQTT_OK;
@@ -326,6 +518,9 @@ static bh_mqtt_status_t client_read_io(bh_mqtt_client_t *c, uint64_t now) {
             st = client_drain_packets(c, now);
             if (st != BH_MQTT_OK) {
                 return st;
+            }
+            if (c->rx_blocked) {
+                return BH_MQTT_OK;
             }
             if (c->state != start_state) {
                 return BH_MQTT_OK;
@@ -382,6 +577,9 @@ bh_mqtt_status_t bh_mqtt_client_init(bh_mqtt_client_t *client,
         config->max_pending > BH_MQTT_CLIENT_MAX_PENDING) {
         return BH_MQTT_ERR_INVALID_ARG;
     }
+    if (config->max_subscriptions > BH_MQTT_CLIENT_MAX_SUBSCRIPTIONS) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
     if (config->max_reconnect_attempts > 0u &&
         (config->reconnect_initial_ms == 0u ||
          config->reconnect_max_ms < config->reconnect_initial_ms)) {
@@ -404,6 +602,9 @@ bh_mqtt_status_t bh_mqtt_client_init(bh_mqtt_client_t *client,
     client->reconnect_max_ms = config->reconnect_max_ms;
     client->max_reconnect_attempts = config->max_reconnect_attempts;
     client->max_pending = config->max_pending;
+    client->max_subscriptions = config->max_subscriptions;
+    client->app_ctx = config->app_ctx;
+    client->on_message = config->on_message;
     client->rx_buffer = config->rx_buffer;
     client->rx_cap = config->rx_cap;
     client->tx_buffer = config->tx_buffer;
@@ -439,10 +640,14 @@ bh_mqtt_status_t bh_mqtt_client_reset(bh_mqtt_client_t *client) {
     if (!client || !client->initialized) {
         return BH_MQTT_ERR_INVALID_ARG;
     }
+    if (client->in_callback) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
     client_close_transport(client);
     client_reset_io(client);
     client_zero(client->pending, sizeof(client->pending));
     client_zero(client->markers, sizeof(client->markers));
+    client_zero(client->subscriptions, sizeof(client->subscriptions));
     client->state = (uint8_t)BH_MQTT_CLIENT_DISCONNECTED;
     client->last_error = BH_MQTT_OK;
     client->reconnect_pending = false;
@@ -457,6 +662,9 @@ bh_mqtt_status_t bh_mqtt_client_reset(bh_mqtt_client_t *client) {
 bh_mqtt_status_t bh_mqtt_client_start(bh_mqtt_client_t *client) {
     if (!client || !client->initialized) {
         return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (client->in_callback) {
+        return BH_MQTT_ERR_INVALID_STATE;
     }
     if (client->state != (uint8_t)BH_MQTT_CLIENT_DISCONNECTED &&
         client->state != (uint8_t)BH_MQTT_CLIENT_FAULTED) {
@@ -477,6 +685,9 @@ bh_mqtt_status_t bh_mqtt_client_start(bh_mqtt_client_t *client) {
 bh_mqtt_status_t bh_mqtt_client_step(bh_mqtt_client_t *client) {
     if (!client || !client->initialized) {
         return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (client->in_callback) {
+        return BH_MQTT_ERR_INVALID_STATE;
     }
     bh_mqtt_client_t *c = client;
     const uint64_t now = c->transport.now_ms(c->transport.ctx);
@@ -588,6 +799,7 @@ bh_mqtt_status_t bh_mqtt_client_step(bh_mqtt_client_t *client) {
         if (st != BH_MQTT_OK) {
             c->last_error = BH_MQTT_ERR_TRANSPORT;
             client_settle_pending(c);
+            client_invalidate_subscriptions(c);
             client_close_transport(c);
             client_reset_io(c);
             c->state = (uint8_t)BH_MQTT_CLIENT_DISCONNECTED;
@@ -596,6 +808,7 @@ bh_mqtt_status_t bh_mqtt_client_step(bh_mqtt_client_t *client) {
         }
         if (c->tx_head == c->tx_tail) {
             client_settle_pending(c);
+            client_invalidate_subscriptions(c);
             client_close_transport(c);
             client_reset_io(c);
             c->state = (uint8_t)BH_MQTT_CLIENT_DISCONNECTED;
@@ -612,6 +825,9 @@ bh_mqtt_status_t bh_mqtt_client_disconnect(bh_mqtt_client_t *client) {
     if (!client || !client->initialized) {
         return BH_MQTT_ERR_INVALID_ARG;
     }
+    if (client->in_callback) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
     bh_mqtt_client_t *c = client;
     if (c->state == (uint8_t)BH_MQTT_CLIENT_DISCONNECTED ||
         c->state == (uint8_t)BH_MQTT_CLIENT_DISCONNECTING) {
@@ -622,6 +838,7 @@ bh_mqtt_status_t bh_mqtt_client_disconnect(bh_mqtt_client_t *client) {
     }
     if (c->state == (uint8_t)BH_MQTT_CLIENT_CONNECTING) {
         client_settle_pending(c);
+        client_invalidate_subscriptions(c);
         client_close_transport(c);
         client_reset_io(c);
         c->state = (uint8_t)BH_MQTT_CLIENT_DISCONNECTED;
@@ -654,6 +871,9 @@ bh_mqtt_status_t bh_mqtt_client_publish_qos0(bh_mqtt_client_t *client,
     if (!client || !client->initialized || !publish) {
         return BH_MQTT_ERR_INVALID_ARG;
     }
+    if (client->in_callback) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
     if (client->state != (uint8_t)BH_MQTT_CLIENT_CONNECTED) {
         return BH_MQTT_ERR_INVALID_STATE;
     }
@@ -678,6 +898,9 @@ bh_mqtt_status_t bh_mqtt_client_publish_qos1(bh_mqtt_client_t *client,
                                               uint16_t *out_packet_id) {
     if (!client || !client->initialized || !publish || !out_packet_id) {
         return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (client->in_callback) {
+        return BH_MQTT_ERR_INVALID_STATE;
     }
     if (client->state != (uint8_t)BH_MQTT_CLIENT_CONNECTED) {
         return BH_MQTT_ERR_INVALID_STATE;
@@ -753,6 +976,9 @@ bh_mqtt_status_t bh_mqtt_client_delivery_release(bh_mqtt_client_t *client,
     if (!client || !client->initialized) {
         return BH_MQTT_ERR_INVALID_ARG;
     }
+    if (client->in_callback) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
     for (size_t i = 0u; i < client->max_pending; i++) {
         bh_mqtt_pending_entry_t *p = &client->pending[i];
         if (p->used && p->packet_id == packet_id) {
@@ -814,6 +1040,250 @@ bh_mqtt_status_t bh_mqtt_client_delivery_counts(const bh_mqtt_client_t *client,
     }
     if (out_uncertain) {
         *out_uncertain = uncertain;
+    }
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_client_subscribe(bh_mqtt_client_t *client,
+                                           const char *filter,
+                                           size_t filter_len,
+                                           uint8_t requested_qos,
+                                           uint16_t *out_packet_id) {
+    if (!client || !client->initialized || !filter || !out_packet_id) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (client->in_callback) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
+    if (client->state != (uint8_t)BH_MQTT_CLIENT_CONNECTED) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
+    if (requested_qos > 1u) {
+        return BH_MQTT_ERR_UNSUPPORTED_QOS;
+    }
+    if (filter_len > BH_MQTT_SUBSCRIPTION_FILTER_MAX) {
+        return BH_MQTT_ERR_BUFFER_TOO_SMALL;
+    }
+    bh_mqtt_status_t st = bh_mqtt_validate_topic_filter(filter, filter_len);
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    if (client->max_subscriptions == 0u) {
+        return BH_MQTT_ERR_EXHAUSTED;
+    }
+
+    size_t slot = client->max_subscriptions;
+    const size_t existing = client_find_subscription(client, filter, filter_len);
+    if (existing < client->max_subscriptions) {
+        const bh_mqtt_subscription_entry_t *e = &client->subscriptions[existing];
+        if (!client_sub_terminal(e->state)) {
+            return BH_MQTT_ERR_INVALID_STATE;
+        }
+        slot = existing;
+    } else {
+        for (size_t i = 0u; i < client->max_subscriptions; i++) {
+            if (!client->subscriptions[i].used) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot == client->max_subscriptions) {
+        return BH_MQTT_ERR_EXHAUSTED;
+    }
+
+    client_tx_compact(client);
+    const uint16_t saved_next = client->next_packet_id;
+    const uint16_t packet_id = client_allocate_packet_id(client);
+    if (packet_id < BH_MQTT_PACKET_ID_MIN) {
+        client->next_packet_id = saved_next;
+        return BH_MQTT_ERR_EXHAUSTED;
+    }
+    const size_t free_space = client->tx_cap - client->tx_tail;
+    size_t len = 0u;
+    st = bh_mqtt_encode_subscribe(filter, filter_len, requested_qos, packet_id,
+                                  client->tx_buffer + client->tx_tail,
+                                  free_space, &len);
+    if (st != BH_MQTT_OK) {
+        client->next_packet_id = saved_next;
+        return st;
+    }
+    if (len > (size_t)client->max_packet_size) {
+        client->next_packet_id = saved_next;
+        return BH_MQTT_ERR_PACKET_TOO_LARGE;
+    }
+
+    bh_mqtt_subscription_entry_t *e = &client->subscriptions[slot];
+    client_zero(e, sizeof(*e));
+    e->used = true;
+    e->state = (uint8_t)BH_MQTT_SUBSCRIPTION_PENDING;
+    e->requested_qos = requested_qos;
+    e->granted_qos = 0u;
+    e->packet_id = packet_id;
+    e->filter_len = (uint16_t)filter_len;
+    client_copy((uint8_t *)e->filter, (const uint8_t *)filter, filter_len);
+
+    client->tx_tail += len;
+    client->tx_enqueued_total += (uint64_t)len;
+    *out_packet_id = packet_id;
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_client_unsubscribe(bh_mqtt_client_t *client,
+                                             const char *filter,
+                                             size_t filter_len,
+                                             uint16_t *out_packet_id) {
+    if (!client || !client->initialized || !filter || !out_packet_id) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (client->in_callback) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
+    if (client->state != (uint8_t)BH_MQTT_CLIENT_CONNECTED) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
+    if (filter_len > BH_MQTT_SUBSCRIPTION_FILTER_MAX) {
+        return BH_MQTT_ERR_NOT_FOUND;
+    }
+    bh_mqtt_status_t st = bh_mqtt_validate_topic_filter(filter, filter_len);
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    if (client->max_subscriptions == 0u) {
+        return BH_MQTT_ERR_NOT_FOUND;
+    }
+    const size_t slot = client_find_subscription(client, filter, filter_len);
+    if (slot == client->max_subscriptions) {
+        return BH_MQTT_ERR_NOT_FOUND;
+    }
+    if (client->subscriptions[slot].state != (uint8_t)BH_MQTT_SUBSCRIPTION_ACTIVE) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
+
+    client_tx_compact(client);
+    const uint16_t saved_next = client->next_packet_id;
+    const uint16_t packet_id = client_allocate_packet_id(client);
+    if (packet_id < BH_MQTT_PACKET_ID_MIN) {
+        client->next_packet_id = saved_next;
+        return BH_MQTT_ERR_EXHAUSTED;
+    }
+    const size_t free_space = client->tx_cap - client->tx_tail;
+    size_t len = 0u;
+    st = bh_mqtt_encode_unsubscribe(filter, filter_len, packet_id,
+                                    client->tx_buffer + client->tx_tail,
+                                    free_space, &len);
+    if (st != BH_MQTT_OK) {
+        client->next_packet_id = saved_next;
+        return st;
+    }
+    if (len > (size_t)client->max_packet_size) {
+        client->next_packet_id = saved_next;
+        return BH_MQTT_ERR_PACKET_TOO_LARGE;
+    }
+
+    client->subscriptions[slot].state =
+        (uint8_t)BH_MQTT_SUBSCRIPTION_UNSUBSCRIBING;
+    client->subscriptions[slot].packet_id = packet_id;
+    client->tx_tail += len;
+    client->tx_enqueued_total += (uint64_t)len;
+    *out_packet_id = packet_id;
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_client_subscription_state(const bh_mqtt_client_t *client,
+                                                    const char *filter,
+                                                    size_t filter_len,
+                                                    bh_mqtt_subscription_state_t *out_state,
+                                                    uint8_t *out_granted_qos) {
+    if (!client || !client->initialized || !filter || filter_len == 0u || !out_state) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    const size_t slot = client_find_subscription(client, filter, filter_len);
+    if (slot == client->max_subscriptions) {
+        return BH_MQTT_ERR_NOT_FOUND;
+    }
+    const bh_mqtt_subscription_entry_t *e = &client->subscriptions[slot];
+    *out_state = (bh_mqtt_subscription_state_t)e->state;
+    if (out_granted_qos) {
+        *out_granted_qos = e->granted_qos;
+    }
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_client_subscription_clear(bh_mqtt_client_t *client,
+                                                    const char *filter,
+                                                    size_t filter_len) {
+    if (!client || !client->initialized || !filter || filter_len == 0u) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (client->in_callback) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
+    const size_t slot = client_find_subscription(client, filter, filter_len);
+    if (slot == client->max_subscriptions) {
+        return BH_MQTT_ERR_NOT_FOUND;
+    }
+    if (!client_sub_terminal(client->subscriptions[slot].state)) {
+        return BH_MQTT_ERR_INVALID_STATE;
+    }
+    client_zero(&client->subscriptions[slot], sizeof(client->subscriptions[slot]));
+    return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_client_subscription_counts(const bh_mqtt_client_t *client,
+                                                     uint16_t *out_active,
+                                                     uint16_t *out_pending,
+                                                     uint16_t *out_rejected,
+                                                     uint16_t *out_interrupted,
+                                                     uint16_t *out_stale) {
+    if (!client || !client->initialized) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    uint16_t active = 0u;
+    uint16_t pending = 0u;
+    uint16_t rejected = 0u;
+    uint16_t interrupted = 0u;
+    uint16_t stale = 0u;
+    for (size_t i = 0u; i < client->max_subscriptions; i++) {
+        const bh_mqtt_subscription_entry_t *e = &client->subscriptions[i];
+        if (!e->used) {
+            continue;
+        }
+        switch ((bh_mqtt_subscription_state_t)e->state) {
+            case BH_MQTT_SUBSCRIPTION_PENDING:
+            case BH_MQTT_SUBSCRIPTION_UNSUBSCRIBING:
+                pending++;
+                break;
+            case BH_MQTT_SUBSCRIPTION_ACTIVE:
+                active++;
+                break;
+            case BH_MQTT_SUBSCRIPTION_REJECTED:
+                rejected++;
+                break;
+            case BH_MQTT_SUBSCRIPTION_INTERRUPTED:
+                interrupted++;
+                break;
+            case BH_MQTT_SUBSCRIPTION_STALE:
+                stale++;
+                break;
+            default:
+                break;
+        }
+    }
+    if (out_active) {
+        *out_active = active;
+    }
+    if (out_pending) {
+        *out_pending = pending;
+    }
+    if (out_rejected) {
+        *out_rejected = rejected;
+    }
+    if (out_interrupted) {
+        *out_interrupted = interrupted;
+    }
+    if (out_stale) {
+        *out_stale = stale;
     }
     return BH_MQTT_OK;
 }

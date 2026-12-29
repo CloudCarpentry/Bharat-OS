@@ -495,6 +495,166 @@ static void test_simple_control_packets(void) {
     assert(bh_mqtt_decode_pingresp(NULL, 2u) == BH_MQTT_ERR_INVALID_ARG);
 }
 
+static void test_subscription_and_incoming_codec(void) {
+    /* Topic-filter validation with single- and multi-level wildcards. */
+    static const char *valid_filters[] = {
+        "#", "+", "a/#", "a/+/b", "/+", "a//b", "sport/tennis/#", "+/+/+",
+    };
+    for (size_t i = 0u; i < sizeof(valid_filters) / sizeof(valid_filters[0]); i++) {
+        const char *f = valid_filters[i];
+        assert(bh_mqtt_validate_topic_filter(f, strlen(f)) == BH_MQTT_OK);
+    }
+    static const char *invalid_filters[] = {
+        "", "a#", "#/a", "a/#/b", "a+", "a/+b", "a/b+", "a/#b", "a/++",
+    };
+    for (size_t i = 0u; i < sizeof(invalid_filters) / sizeof(invalid_filters[0]); i++) {
+        const char *f = invalid_filters[i];
+        assert(bh_mqtt_validate_topic_filter(f, strlen(f)) == BH_MQTT_ERR_INVALID_TOPIC);
+    }
+    assert(bh_mqtt_validate_topic_filter(NULL, 3u) == BH_MQTT_ERR_INVALID_TOPIC);
+    const char bad_utf8[] = "a/\xC0\xAF";
+    assert(bh_mqtt_validate_topic_filter(bad_utf8, sizeof(bad_utf8) - 1u) ==
+           BH_MQTT_ERR_BAD_UTF8);
+
+    /* SUBSCRIBE encoding for one filter. */
+    uint8_t out[64];
+    size_t len = 0u;
+    const uint8_t sub_expected[] = {
+        0x82u, 0x08u, 0x12u, 0x34u, 0x00u, 0x03u, 'a', '/', '+', 0x01u,
+    };
+    assert(bh_mqtt_encode_subscribe("a/+", 3u, 1u, 0x1234u, out, sizeof(out), &len) ==
+           BH_MQTT_OK);
+    assert(len == sizeof(sub_expected));
+    expect_bytes(out, sub_expected, len);
+    assert(bh_mqtt_encode_subscribe("a/+", 3u, 1u, 0x1234u, out, len - 1u, &len) ==
+           BH_MQTT_ERR_BUFFER_TOO_SMALL);
+    assert(bh_mqtt_encode_subscribe("a/+", 3u, 2u, 1u, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_UNSUPPORTED_QOS);
+    assert(bh_mqtt_encode_subscribe("a/+", 3u, 1u, 0u, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_INVALID_ARG);
+    assert(bh_mqtt_encode_subscribe("a/#/b", 5u, 1u, 1u, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_INVALID_TOPIC);
+    assert(bh_mqtt_encode_subscribe(NULL, 1u, 0u, 1u, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_INVALID_ARG);
+
+    /* SUBACK decoding: packet id and return codes. */
+    const uint8_t suback[] = {0x90u, 0x04u, 0x12u, 0x34u, 0x01u, 0x80u};
+    uint16_t id = 0u;
+    uint8_t codes[4] = {0};
+    size_t count = 0u;
+    assert(bh_mqtt_decode_suback(suback, sizeof(suback), &id, codes, sizeof(codes),
+                                 &count) == BH_MQTT_OK);
+    assert(id == 0x1234u && count == 2u && codes[0] == 0x01u && codes[1] == 0x80u);
+    assert(bh_mqtt_decode_suback(suback, sizeof(suback), &id, codes, 1u, &count) ==
+           BH_MQTT_ERR_BUFFER_TOO_SMALL);
+    const uint8_t suback_bad_code[] = {0x90u, 0x03u, 0x00u, 0x01u, 0x03u};
+    assert(bh_mqtt_decode_suback(suback_bad_code, sizeof(suback_bad_code),
+                                 &id, codes, sizeof(codes), &count) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    const uint8_t suback_zero_id[] = {0x90u, 0x03u, 0x00u, 0x00u, 0x00u};
+    assert(bh_mqtt_decode_suback(suback_zero_id, sizeof(suback_zero_id),
+                                 &id, codes, sizeof(codes), &count) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    const uint8_t suback_short[] = {0x90u, 0x02u, 0x00u, 0x01u};
+    assert(bh_mqtt_decode_suback(suback_short, sizeof(suback_short),
+                                 &id, codes, sizeof(codes), &count) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    const uint8_t suback_bad_flags[] = {0x91u, 0x03u, 0x00u, 0x01u, 0x00u};
+    assert(bh_mqtt_decode_suback(suback_bad_flags, sizeof(suback_bad_flags),
+                                 &id, codes, sizeof(codes), &count) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    assert(bh_mqtt_decode_suback(suback, sizeof(suback) - 1u,
+                                 &id, codes, sizeof(codes), &count) ==
+           BH_MQTT_ERR_TRUNCATED);
+    const uint8_t suback_trailing[] = {0x90u, 0x03u, 0x00u, 0x01u, 0x00u, 0x00u};
+    assert(bh_mqtt_decode_suback(suback_trailing, sizeof(suback_trailing),
+                                 &id, codes, sizeof(codes), &count) ==
+           BH_MQTT_ERR_BAD_FRAME);
+
+    /* UNSUBSCRIBE encoding and UNSUBACK decoding. */
+    const uint8_t unsub_expected[] = {
+        0xA2u, 0x07u, 0x00u, 0x01u, 0x00u, 0x03u, 'a', '/', '#',
+    };
+    assert(bh_mqtt_encode_unsubscribe("a/#", 3u, 1u, out, sizeof(out), &len) ==
+           BH_MQTT_OK);
+    assert(len == sizeof(unsub_expected));
+    expect_bytes(out, unsub_expected, len);
+    assert(bh_mqtt_encode_unsubscribe("a/#", 3u, 0u, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_INVALID_ARG);
+    assert(bh_mqtt_encode_unsubscribe("a/#/b", 5u, 1u, out, sizeof(out), &len) ==
+           BH_MQTT_ERR_INVALID_TOPIC);
+    const uint8_t unsuback[] = {0xB0u, 0x02u, 0x00u, 0x09u};
+    assert(bh_mqtt_decode_unsuback(unsuback, sizeof(unsuback), &id) == BH_MQTT_OK);
+    assert(id == 9u);
+    const uint8_t unsuback_zero_id[] = {0xB0u, 0x02u, 0x00u, 0x00u};
+    assert(bh_mqtt_decode_unsuback(unsuback_zero_id, sizeof(unsuback_zero_id), &id) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    const uint8_t unsuback_bad_flags[] = {0xB2u, 0x02u, 0x00u, 0x01u};
+    assert(bh_mqtt_decode_unsuback(unsuback_bad_flags, sizeof(unsuback_bad_flags), &id) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    assert(bh_mqtt_decode_unsuback(unsuback, sizeof(unsuback) - 1u, &id) ==
+           BH_MQTT_ERR_TRUNCATED);
+    const uint8_t unsuback_trailing[] = {0xB0u, 0x02u, 0x00u, 0x01u, 0x00u};
+    assert(bh_mqtt_decode_unsuback(unsuback_trailing, sizeof(unsuback_trailing), &id) ==
+           BH_MQTT_ERR_BAD_FRAME);
+
+    /* Client PUBACK encoding. */
+    const uint8_t puback_expected[] = {0x40u, 0x02u, 0x12u, 0x34u};
+    assert(bh_mqtt_encode_puback(0x1234u, out, sizeof(out), &len) == BH_MQTT_OK);
+    assert(len == 4u);
+    expect_bytes(out, puback_expected, len);
+    assert(bh_mqtt_encode_puback(0u, out, sizeof(out), &len) == BH_MQTT_ERR_INVALID_ARG);
+    assert(bh_mqtt_encode_puback(1u, out, 3u, &len) == BH_MQTT_ERR_BUFFER_TOO_SMALL);
+    assert(bh_mqtt_encode_puback(1u, NULL, 4u, &len) == BH_MQTT_ERR_INVALID_ARG);
+
+    /* Incoming QoS 0 and QoS 1 PUBLISH decoding. */
+    bh_mqtt_incoming_publish_t in = {0};
+    const uint8_t in_qos0[] = {
+        0x30u, 0x07u, 0x00u, 0x03u, 'a', '/', 'b', 'x', 'y',
+    };
+    assert(bh_mqtt_decode_publish(in_qos0, sizeof(in_qos0), &in) == BH_MQTT_OK);
+    assert(in.qos == 0u && in.packet_id == 0u && in.topic_len == 3u &&
+           memcmp(in.topic, "a/b", 3u) == 0 && in.payload_len == 2u &&
+           memcmp(in.payload, "xy", 2u) == 0 && !in.dup && !in.retain);
+    const uint8_t in_qos1[] = {
+        0x3Au, 0x09u, 0x00u, 0x03u, 'a', '/', 'b', 0x12u, 0x34u, 'x', 'y',
+    };
+    assert(bh_mqtt_decode_publish(in_qos1, sizeof(in_qos1), &in) == BH_MQTT_OK);
+    assert(in.qos == 1u && in.packet_id == 0x1234u && in.dup && !in.retain &&
+           in.topic_len == 3u && in.payload_len == 2u &&
+           memcmp(in.payload, "xy", 2u) == 0);
+    const uint8_t in_qos1_zero_id[] = {
+        0x32u, 0x09u, 0x00u, 0x03u, 'a', '/', 'b', 0x00u, 0x00u, 'x', 'y',
+    };
+    assert(bh_mqtt_decode_publish(in_qos1_zero_id, sizeof(in_qos1_zero_id), &in) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    const uint8_t in_qos2[] = {
+        0x34u, 0x09u, 0x00u, 0x03u, 'a', '/', 'b', 0x00u, 0x01u, 'x', 'y',
+    };
+    assert(bh_mqtt_decode_publish(in_qos2, sizeof(in_qos2), &in) ==
+           BH_MQTT_ERR_UNSUPPORTED_QOS);
+    const uint8_t in_wildcard_topic[] = {
+        0x30u, 0x05u, 0x00u, 0x03u, 'a', '/', '#',
+    };
+    assert(bh_mqtt_decode_publish(in_wildcard_topic, sizeof(in_wildcard_topic), &in) ==
+           BH_MQTT_ERR_INVALID_TOPIC);
+    const uint8_t in_qos1_short[] = {
+        0x32u, 0x04u, 0x00u, 0x01u, 'a', 0x00u,
+    };
+    assert(bh_mqtt_decode_publish(in_qos1_short, sizeof(in_qos1_short), &in) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    assert(bh_mqtt_decode_publish(in_qos1, sizeof(in_qos1) - 1u, &in) ==
+           BH_MQTT_ERR_TRUNCATED);
+    const uint8_t in_trailing[] = {
+        0x30u, 0x03u, 0x00u, 0x01u, 'a', 0x00u,
+    };
+    assert(bh_mqtt_decode_publish(in_trailing, sizeof(in_trailing), &in) ==
+           BH_MQTT_ERR_BAD_FRAME);
+    assert(bh_mqtt_decode_publish(NULL, 0u, &in) == BH_MQTT_ERR_INVALID_ARG);
+    assert(bh_mqtt_decode_publish(in_qos0, sizeof(in_qos0), NULL) ==
+           BH_MQTT_ERR_INVALID_ARG);
+}
+
 int main(void) {
     test_remaining_length();
     test_fixed_header();
@@ -504,6 +664,7 @@ int main(void) {
     test_publish_codec();
     test_publish_qos1_and_puback();
     test_simple_control_packets();
-    printf("PASS: test_mqtt_codec (remaining length, fixed header, CONNECT, CONNACK, PUBLISH QoS0/QoS1, PUBACK, PING, DISCONNECT)\n");
+    test_subscription_and_incoming_codec();
+    printf("PASS: test_mqtt_codec (remaining length, fixed header, CONNECT, CONNACK, PUBLISH QoS0/QoS1, PUBACK, SUBSCRIBE/SUBACK, UNSUBSCRIBE/UNSUBACK, topic filters, PING, DISCONNECT)\n");
     return 0;
 }
