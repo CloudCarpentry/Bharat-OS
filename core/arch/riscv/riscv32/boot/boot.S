@@ -60,7 +60,7 @@ boot_hart_taken:
     .word 0
 
 .section .bss, "aw", @nobits
-.align 16
+.balign 16
 stack_bottom:
     .skip 16384     /* 16 KiB stack for primary hart */
 stack_top:
