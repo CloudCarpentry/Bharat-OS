@@ -1,0 +1,30 @@
+VERSION "1.0"
+
+NS_ :
+    CM_
+    BA_DEF_
+    BA_
+
+BS_:
+
+BU_: BatteryECU VehicleECU GoldenSource AuxECU Dashboard RobotController
+
+BO_ 384 BatteryMeasurements: 8 BatteryECU
+ SG_ Voltage : 0|16@1+ (0.1,0) [0|600] "V" Dashboard
+ SG_ Current : 16|16@1- (0.1,0) [-500|500] "A" Dashboard
+ SG_ Temperature : 32|16@1- (0.1,-20) [-40|125] "degC" Dashboard
+
+BO_ 385 VehicleMeasurements: 8 VehicleECU
+ SG_ StateOfCharge : 0|8@1+ (1,0) [0|100] "%" Dashboard
+ SG_ StateOfHealth : 8|8@1+ (1,0) [0|100] "%" Dashboard
+ SG_ VehicleSpeed : 16|16@1+ (0.5,0) [0|240] "km/h" Dashboard
+ SG_ DeviceStatus : 32|8@1+ (1,0) [0|255] "" Dashboard
+
+BO_ 512 IntelGolden: 2 GoldenSource
+ SG_ IntelCrossByte : 4|12@1+ (1,0) [0|4095] "" Dashboard
+
+BO_ 513 MotorolaGolden: 2 GoldenSource
+ SG_ MotorolaCrossByte : 7|12@0+ (1,0) [0|4095] "" Dashboard
+
+BO_ 2147483939 ExtendedStatus: 1 AuxECU
+ SG_ ExtendedFlag : 0|8@1+ (1,0) [0|255] "" Dashboard

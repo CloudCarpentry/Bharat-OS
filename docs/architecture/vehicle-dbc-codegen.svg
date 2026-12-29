@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-labelledby="title description">
+  <title id="title">DBC import and static vehicle signal catalogue generation</title>
+  <desc id="description">Two synthetic DBC files flow through the bounded offline generator into immutable C and JSON metadata. The generated C catalogue is consumed by the existing decoder and four read-only automotive and robotics applications.</desc>
+  <defs>
+    <style>
+      .canvas { fill: #0b1118; }
+      .panel { fill: #111b24; stroke: #314252; stroke-width: 2; }
+      .source { fill: #121b24; stroke: #435364; stroke-width: 2; }
+      .generator { fill: #09271d; stroke: #1b9b66; stroke-width: 2; }
+      .artifact { fill: #10222c; stroke: #3b8299; stroke-width: 2; }
+      .runtime { fill: #151e29; stroke: #617287; stroke-width: 2; }
+      .consumer { fill: #131d27; stroke: #34485a; stroke-width: 2; }
+      .title { fill: #f1f5f9; font: 700 27px sans-serif; }
+      .heading { fill: #e4edf5; font: 700 20px sans-serif; }
+      .body { fill: #b9c6d2; font: 16px sans-serif; }
+      .small { fill: #93a6b7; font: 14px sans-serif; }
+      .badge { fill: #063d2a; }
+      .badge-text { fill: #54dfa1; font: 700 13px sans-serif; }
+      .arrow { fill: none; stroke: #72b8ca; stroke-width: 3; }
+      .arrow-head { fill: #72b8ca; }
+    </style>
+    <marker id="arrowhead" markerWidth="10" markerHeight="8" refX="8" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 Z" class="arrow-head"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="900" rx="24" class="canvas"/>
+  <text x="600" y="48" text-anchor="middle" class="title">BH-AUTO-006B: DBC to Static Signal Catalogue</text>
+  <text x="600" y="77" text-anchor="middle" class="small">Offline build-time conversion; select one DBC per invocation, link generated C only</text>
+
+  <rect x="62" y="110" width="500" height="100" rx="15" class="source"/>
+  <text x="312" y="147" text-anchor="middle" class="heading">Battery and vehicle DBC</text>
+  <text x="312" y="175" text-anchor="middle" class="body">Synthetic BMS signals, byte order, scaling and bounds</text>
+
+  <rect x="638" y="110" width="500" height="100" rx="15" class="source"/>
+  <text x="888" y="147" text-anchor="middle" class="heading">Robotics equipment DBC</text>
+  <text x="888" y="175" text-anchor="middle" class="body">Independent controller and signal-ID mapping</text>
+
+  <path d="M312 210 V242 H600 V263" class="arrow" marker-end="url(#arrowhead)"/>
+  <path d="M888 210 V242 H600" class="arrow"/>
+
+  <rect x="112" y="270" width="976" height="170" rx="18" class="generator"/>
+  <text x="600" y="309" text-anchor="middle" class="heading">Bounded Offline DBC Importer</text>
+  <rect x="472" y="323" width="256" height="27" rx="13" class="badge"/>
+  <text x="600" y="342" text-anchor="middle" class="badge-text">Python build-time tool</text>
+  <text x="600" y="378" text-anchor="middle" class="body">Parse supported Classical CAN subset · validate IDs and payload layouts</text>
+  <text x="600" y="405" text-anchor="middle" class="body">Exact rational scaling · reject multiplexing, CAN-FD and unrepresentable values</text>
+
+  <path d="M600 440 V474 H326 V493" class="arrow" marker-end="url(#arrowhead)"/>
+  <path d="M600 474 H874 V493" class="arrow" marker-end="url(#arrowhead)"/>
+
+  <rect x="92" y="500" width="468" height="104" rx="15" class="artifact"/>
+  <text x="326" y="540" text-anchor="middle" class="heading">Generated immutable C catalogue</text>
+  <text x="326" y="572" text-anchor="middle" class="body">Static definitions, stable IDs, controller and freshness</text>
+
+  <rect x="640" y="500" width="468" height="104" rx="15" class="artifact"/>
+  <text x="874" y="540" text-anchor="middle" class="heading">Optional JSON metadata</text>
+  <text x="874" y="572" text-anchor="middle" class="body">Names, exact values, ranges, units and input fingerprints</text>
+
+  <path d="M326 604 V631 H600 V649" class="arrow" marker-end="url(#arrowhead)"/>
+  <path d="M874 604 V631 H600" class="arrow"/>
+
+  <rect x="192" y="657" width="816" height="89" rx="16" class="runtime"/>
+  <text x="600" y="694" text-anchor="middle" class="heading">Existing Bharat-OS Vehicle Signal Decoder</text>
+  <text x="600" y="722" text-anchor="middle" class="body">Generated C is decoded with the existing can_frame_t runtime API</text>
+
+  <path d="M600 746 V772" class="arrow"/>
+  <path d="M165 772 H1035" class="arrow"/>
+  <path d="M165 772 V784" class="arrow" marker-end="url(#arrowhead)"/>
+  <path d="M455 772 V784" class="arrow" marker-end="url(#arrowhead)"/>
+  <path d="M745 772 V784" class="arrow" marker-end="url(#arrowhead)"/>
+  <path d="M1035 772 V784" class="arrow" marker-end="url(#arrowhead)"/>
+  <rect x="28" y="790" width="274" height="72" rx="14" class="consumer"/>
+  <rect x="318" y="790" width="274" height="72" rx="14" class="consumer"/>
+  <rect x="608" y="790" width="274" height="72" rx="14" class="consumer"/>
+  <rect x="898" y="790" width="274" height="72" rx="14" class="consumer"/>
+  <text x="165" y="821" text-anchor="middle" class="heading">BMS monitor</text>
+  <text x="165" y="844" text-anchor="middle" class="small">Read-only telemetry</text>
+  <text x="455" y="821" text-anchor="middle" class="heading">Robotics</text>
+  <text x="455" y="844" text-anchor="middle" class="small">Equipment signals</text>
+  <text x="745" y="821" text-anchor="middle" class="heading">Instrument cluster</text>
+  <text x="745" y="844" text-anchor="middle" class="small">Dashboard values</text>
+  <text x="1035" y="821" text-anchor="middle" class="heading">Vehicle gateway</text>
+  <text x="1035" y="844" text-anchor="middle" class="small">Integration metadata</text>
+</svg>
