@@ -11,12 +11,20 @@ static bh_mqtt_status_t stream_check_subset(uint8_t mode, const bh_mqtt_fixed_he
         switch (hdr->type) {
             case BH_MQTT_PACKET_CONNACK:
             case BH_MQTT_PACKET_PUBACK:
+            case BH_MQTT_PACKET_UNSUBACK:
                 return (hdr->remaining_length == 2u) ? BH_MQTT_OK : BH_MQTT_ERR_BAD_FRAME;
+            case BH_MQTT_PACKET_SUBACK:
+                return (hdr->remaining_length >= 3u) ? BH_MQTT_OK : BH_MQTT_ERR_BAD_FRAME;
             case BH_MQTT_PACKET_PINGRESP:
                 return (hdr->remaining_length == 0u) ? BH_MQTT_OK : BH_MQTT_ERR_BAD_FRAME;
             case BH_MQTT_PACKET_PUBLISH:
-                return (hdr->qos != 0u) ? BH_MQTT_ERR_UNSUPPORTED_QOS
-                                       : BH_MQTT_ERR_UNSUPPORTED_PACKET;
+                if (hdr->qos > 1u) {
+                    return BH_MQTT_ERR_UNSUPPORTED_QOS;
+                }
+                if (hdr->qos == 1u) {
+                    return (hdr->remaining_length >= 4u) ? BH_MQTT_OK : BH_MQTT_ERR_BAD_FRAME;
+                }
+                return (hdr->remaining_length >= 2u) ? BH_MQTT_OK : BH_MQTT_ERR_BAD_FRAME;
             default:
                 return BH_MQTT_ERR_UNSUPPORTED_PACKET;
         }
@@ -147,7 +155,7 @@ bh_mqtt_status_t bh_mqtt_stream_feed(bh_mqtt_stream_t *stream,
     return (take == len) ? BH_MQTT_OK : BH_MQTT_ERR_BUFFER_TOO_SMALL;
 }
 
-bh_mqtt_status_t bh_mqtt_stream_next(bh_mqtt_stream_t *stream,
+bh_mqtt_status_t bh_mqtt_stream_peek(bh_mqtt_stream_t *stream,
                                       bh_mqtt_stream_packet_t *out_packet) {
     if (!stream || !stream->buffer || !out_packet) {
         return BH_MQTT_ERR_INVALID_ARG;
@@ -188,7 +196,23 @@ bh_mqtt_status_t bh_mqtt_stream_next(bh_mqtt_stream_t *stream,
     out_packet->data = frame;
     out_packet->len = total;
     out_packet->header_len = hdr.header_len;
+    return BH_MQTT_OK;
+}
 
+bh_mqtt_status_t bh_mqtt_stream_consume(bh_mqtt_stream_t *stream,
+                                         const bh_mqtt_stream_packet_t *packet) {
+    if (!stream || !stream->buffer || !packet || !packet->data) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    if (stream->fault != BH_MQTT_OK) {
+        return BH_MQTT_ERR_STREAM_FAULT;
+    }
+    const size_t available = stream->tail - stream->head;
+    if (packet->data != stream->buffer + stream->head ||
+        packet->len == 0u || packet->len > available) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
+    const size_t total = packet->len;
     stream->head += total;
     if (stream->head == stream->tail) {
         stream->head = 0u;
@@ -197,4 +221,13 @@ bh_mqtt_status_t bh_mqtt_stream_next(bh_mqtt_stream_t *stream,
     stream->bytes_consumed += (uint64_t)total;
     stream->packets_parsed++;
     return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_stream_next(bh_mqtt_stream_t *stream,
+                                      bh_mqtt_stream_packet_t *out_packet) {
+    bh_mqtt_status_t st = bh_mqtt_stream_peek(stream, out_packet);
+    if (st != BH_MQTT_OK) {
+        return st;
+    }
+    return bh_mqtt_stream_consume(stream, out_packet);
 }
