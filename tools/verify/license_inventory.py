@@ -529,7 +529,18 @@ def parse_source_json(
     check_str_field(("repository", "url", "source"), "repository_url")
     check_str_field(("license", "spdx_license"), "license")
     check_str_field(("archive_sha256",), "archive_sha256")
+    check_str_field(("archive_url",), "archive_url")
     check_str_field(("vendoring_method",), "vendoring_method")
+
+    if "source_comparison" in data:
+        sc = data["source_comparison"]
+        if isinstance(sc, dict):
+            parsed["source_comparison"] = sc
+        else:
+            errors.append(
+                f"{rel_path}: field 'source_comparison' must be object, got {type(sc).__name__}"
+            )
+            parsed["valid"] = False
 
     if "local_patches" in data:
         lp = data["local_patches"]

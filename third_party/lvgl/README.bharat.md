@@ -1,9 +1,11 @@
 # LVGL for Bharat-OS
 
-This directory contains a vendored, immutable snapshot of LVGL (Light and Versatile Graphics Library).
+This directory contains a vendored snapshot of LVGL (Light and Versatile Graphics Library) with documented local modifications and exclusions.
 
 *   **Upstream:** https://github.com/lvgl/lvgl
+*   **Version:** 9.5.0
 *   **License:** MIT
+*   **Local modifications and exclusions:** See `SOURCE.json` and `PATCHES.md`.
 
 ## Rules for this directory
 1. Do not modify files in `upstream/`.

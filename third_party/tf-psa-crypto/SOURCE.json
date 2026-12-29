@@ -1,0 +1,42 @@
+{
+  "name": "TF-PSA-Crypto",
+  "version": "1.2.0",
+  "tag": "v1.2.0",
+  "commit": "73c5da561c8e5253db7b1fb440eda86fde8d8024",
+  "repository": "https://github.com/Mbed-TLS/TF-PSA-Crypto",
+  "license": "Apache-2.0 or GPL-2.0",
+  "archive_url": "https://github.com/Mbed-TLS/TF-PSA-Crypto/archive/refs/tags/v1.2.0.tar.gz",
+  "archive_sha256": "5aa1b0f75a2508d5e68368be65f8c194deec7cf148134c24f38b61e2db270808",
+  "vendoring_method": "release archive with documented exclusions and whitespace normalization",
+  "source_comparison": {
+    "vendored_root": "upstream",
+    "excluded_paths": [
+      "programs/**",
+      "scripts/**",
+      "tests/**"
+    ]
+  },
+  "local_patches": [
+    {
+      "id": "TF-PSA-LOCAL-001",
+      "purpose": "Trailing whitespace removal and final blank-line normalization introduced while vendoring; whitespace-only differences with no token-level changes.",
+      "upstream_status": "not-submitted",
+      "modified_files": [
+        ".github/ISSUE_TEMPLATE/bug_report.md",
+        ".github/ISSUE_TEMPLATE/feature_request.md",
+        ".github/pull_request_template.md",
+        ".globalrc",
+        "docs/architecture/psa-crypto-implementation-structure.md",
+        "docs/driver-only-builds.md",
+        "docs/proposed/psa-driver-developer-guide.md",
+        "docs/proposed/psa-driver-interface.md",
+        "docs/psa-transition.md",
+        "drivers/everest/library/Hacl_Curve25519.c",
+        "drivers/everest/library/kremlib/FStar_UInt128_extracted.c",
+        "drivers/everest/library/kremlib/FStar_UInt64_FStar_UInt32_FStar_UInt16_FStar_UInt8.c",
+        "drivers/everest/library/legacy/Hacl_Curve25519.c",
+        "drivers/pqcp/Makefile.inc"
+      ]
+    }
+  ]
+}
