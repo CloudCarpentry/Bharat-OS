@@ -4,6 +4,7 @@ add_library(bharatos_stack_can STATIC
     core/can_route.c
     core/can_filter.c
     isotp/isotp.c
+    uds/uds.c
 )
 target_include_directories(bharatos_stack_can PUBLIC
     ${CMAKE_SOURCE_DIR}/core/stacks/include

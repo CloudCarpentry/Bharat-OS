@@ -997,6 +997,30 @@ target_compile_options(test_vehicle_sensor_time PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_vehicle_sensor_time COMMAND test_vehicle_sensor_time)
 set_tests_properties(host_test_vehicle_sensor_time PROPERTIES LABELS "can;sensor;time;vehicle")
 
+add_executable(test_isotp_host
+    stacks/can/test_isotp.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/isotp/isotp.c
+)
+target_include_directories(test_isotp_host PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_options(test_isotp_host PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_isotp_host COMMAND test_isotp_host)
+set_tests_properties(host_test_isotp_host PROPERTIES LABELS "can;isotp;transport")
+
+add_executable(test_uds_host
+    stacks/can/test_uds.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/uds/uds.c
+)
+target_include_directories(test_uds_host PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_options(test_uds_host PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_uds_host COMMAND test_uds_host)
+set_tests_properties(host_test_uds_host PROPERTIES LABELS "can;uds;diagnostics")
+
 add_executable(test_can_service_runtime
     test_can_service_runtime.c
     ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
