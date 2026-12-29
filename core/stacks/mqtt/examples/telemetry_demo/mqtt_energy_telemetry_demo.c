@@ -1,9 +1,10 @@
 /*
- * Host-only MQTT 3.1.1 telemetry demonstration for BH-IND-003A.
+ * Host-only MQTT 3.1.1 acknowledged telemetry demonstration for BH-IND-003B.
  *
  * POSIX sockets live here in the example, never in the portable MQTT library.
  * The telemetry values are synthetic (simulated meter), not hardware readings.
  * The demo connects only to 127.0.0.1 so it cannot reach an external network.
+ * Each sample is published at QoS 1 and reported only after its PUBACK arrives.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -20,11 +21,16 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "bharat/stacks/mqtt/mqtt.h"
+#include "bharat/stacks/mqtt/mqtt_client.h"
 
 #define DEMO_TIMEOUT_MS 5000u
-#define DEMO_STREAM_CAP 512u
+#define DEMO_BUF_CAP 512u
 #define DEMO_TOPIC "bharat/energy/meter01/telemetry"
+
+typedef struct {
+    int fd;
+    bool open;
+} demo_transport_t;
 
 static uint64_t now_ms(void) {
     struct timespec ts;
@@ -34,94 +40,70 @@ static uint64_t now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
-static int remaining_ms(uint64_t deadline_ms) {
-    const uint64_t now = now_ms();
-    if (now >= deadline_ms) {
-        return 0;
-    }
-    const uint64_t diff = deadline_ms - now;
-    return (diff > 1000000u) ? 1000000 : (int)diff;
+static bh_mqtt_io_status_t demo_connect(void *ctx) {
+    demo_transport_t *t = (demo_transport_t *)ctx;
+    t->open = true;
+    return BH_MQTT_IO_OK;
 }
 
-static bool send_all(int fd, const uint8_t *buf, size_t len, uint64_t deadline_ms) {
-    size_t sent = 0u;
-    while (sent < len) {
-        struct pollfd pfd = {.fd = fd, .events = POLLOUT};
-        const int timeout = remaining_ms(deadline_ms);
-        if (timeout <= 0) {
-            return false;
-        }
-        const int pr = poll(&pfd, 1, timeout);
-        if (pr < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        if (pr == 0) {
-            return false;
-        }
-        const ssize_t n = send(fd, buf + sent, len - sent, 0);
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
-                continue;
-            }
-            return false;
-        }
-        sent += (size_t)n;
+static void demo_close(void *ctx) {
+    demo_transport_t *t = (demo_transport_t *)ctx;
+    if (t->fd >= 0) {
+        close(t->fd);
+        t->fd = -1;
     }
-    return true;
+    t->open = false;
 }
 
-static bool read_next_packet(int fd,
-                             bh_mqtt_stream_t *stream,
-                             bh_mqtt_stream_packet_t *out,
-                             uint64_t deadline_ms) {
-    for (;;) {
-        const bh_mqtt_status_t st = bh_mqtt_stream_next(stream, out);
-        if (st == BH_MQTT_OK) {
-            return true;
-        }
-        if (st != BH_MQTT_NEED_MORE) {
-            fprintf(stderr, "stream error: %d\n", (int)st);
-            return false;
-        }
-        const int timeout = remaining_ms(deadline_ms);
-        if (timeout <= 0) {
-            fprintf(stderr, "timeout waiting for MQTT packet\n");
-            return false;
-        }
-        struct pollfd pfd = {.fd = fd, .events = POLLIN};
-        const int pr = poll(&pfd, 1, timeout);
-        if (pr < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-        if (pr == 0) {
-            fprintf(stderr, "timeout waiting for MQTT packet\n");
-            return false;
-        }
-        uint8_t tmp[256];
-        const ssize_t n = recv(fd, tmp, sizeof(tmp), 0);
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
-                continue;
-            }
-            return false;
-        }
-        if (n == 0) {
-            fprintf(stderr, "peer closed connection\n");
-            return false;
-        }
-        size_t consumed = 0u;
-        const bh_mqtt_status_t feed = bh_mqtt_stream_feed(stream, tmp, (size_t)n, &consumed);
-        if (feed != BH_MQTT_OK || consumed != (size_t)n) {
-            fprintf(stderr, "stream feed error: %d\n", (int)feed);
-            return false;
-        }
+static bh_mqtt_io_status_t demo_write(void *ctx,
+                                      const uint8_t *data,
+                                      size_t len,
+                                      size_t *written) {
+    demo_transport_t *t = (demo_transport_t *)ctx;
+    *written = 0u;
+    if (t->fd < 0) {
+        return BH_MQTT_IO_CLOSED;
     }
+    const ssize_t n = send(t->fd, data, len, 0);
+    if (n > 0) {
+        *written = (size_t)n;
+        return BH_MQTT_IO_OK;
+    }
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+        return BH_MQTT_IO_WOULD_BLOCK;
+    }
+    if (n == 0) {
+        return BH_MQTT_IO_CLOSED;
+    }
+    return BH_MQTT_IO_ERROR;
+}
+
+static bh_mqtt_io_status_t demo_read(void *ctx,
+                                     uint8_t *data,
+                                     size_t cap,
+                                     size_t *read_len) {
+    demo_transport_t *t = (demo_transport_t *)ctx;
+    *read_len = 0u;
+    if (t->fd < 0) {
+        return BH_MQTT_IO_CLOSED;
+    }
+    const ssize_t n = recv(t->fd, data, cap, 0);
+    if (n > 0) {
+        *read_len = (size_t)n;
+        return BH_MQTT_IO_OK;
+    }
+    if (n == 0) {
+        return BH_MQTT_IO_CLOSED;
+    }
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+        return BH_MQTT_IO_WOULD_BLOCK;
+    }
+    return BH_MQTT_IO_ERROR;
+}
+
+static uint64_t demo_now_ms(void *ctx) {
+    (void)ctx;
+    return now_ms();
 }
 
 static int connect_loopback(uint16_t port) {
@@ -147,12 +129,11 @@ static int connect_loopback(uint16_t port) {
         }
         for (;;) {
             struct pollfd pfd = {.fd = fd, .events = POLLOUT};
-            const int timeout = remaining_ms(deadline);
-            if (timeout <= 0) {
+            if (now_ms() >= deadline) {
                 close(fd);
                 return -1;
             }
-            const int pr = poll(&pfd, 1, timeout);
+            const int pr = poll(&pfd, 1, 10);
             if (pr < 0) {
                 if (errno == EINTR) {
                     continue;
@@ -161,8 +142,7 @@ static int connect_loopback(uint16_t port) {
                 return -1;
             }
             if (pr == 0) {
-                close(fd);
-                return -1;
+                continue;
             }
             break;
         }
@@ -205,6 +185,77 @@ static size_t make_telemetry_payload(uint32_t sample, char *out, size_t out_cap)
     return (size_t)n;
 }
 
+static void wait_io(const demo_transport_t *t, uint64_t deadline) {
+    if (t->fd < 0 || now_ms() >= deadline) {
+        return;
+    }
+    struct pollfd pfd = {.fd = t->fd, .events = POLLIN | POLLOUT};
+    (void)poll(&pfd, 1, 10);
+}
+
+static bool drive_connected(demo_transport_t *t,
+                            bh_mqtt_client_t *client,
+                            uint64_t deadline) {
+    for (;;) {
+        const bh_mqtt_status_t st = bh_mqtt_client_step(client);
+        if (st != BH_MQTT_OK) {
+            fprintf(stderr, "client step error: %d\n", (int)st);
+            return false;
+        }
+        if (bh_mqtt_client_get_state(client) == BH_MQTT_CLIENT_CONNECTED) {
+            return true;
+        }
+        if (bh_mqtt_client_get_state(client) == BH_MQTT_CLIENT_FAULTED ||
+            now_ms() >= deadline) {
+            return false;
+        }
+        wait_io(t, deadline);
+    }
+}
+
+static bool drive_acknowledged(demo_transport_t *t,
+                               bh_mqtt_client_t *client,
+                               uint16_t packet_id,
+                               uint64_t deadline) {
+    for (;;) {
+        const bh_mqtt_status_t st = bh_mqtt_client_step(client);
+        if (st != BH_MQTT_OK) {
+            fprintf(stderr, "client step error: %d\n", (int)st);
+            return false;
+        }
+        bh_mqtt_delivery_state_t dstate = BH_MQTT_DELIVERY_PENDING;
+        if (bh_mqtt_client_delivery_state(client, packet_id, &dstate) == BH_MQTT_OK &&
+            dstate == BH_MQTT_DELIVERY_ACKNOWLEDGED) {
+            return true;
+        }
+        if (bh_mqtt_client_get_state(client) != BH_MQTT_CLIENT_CONNECTED ||
+            now_ms() >= deadline) {
+            return false;
+        }
+        wait_io(t, deadline);
+    }
+}
+
+static bool drive_disconnected(demo_transport_t *t,
+                               bh_mqtt_client_t *client,
+                               uint64_t deadline) {
+    for (;;) {
+        const bh_mqtt_status_t st = bh_mqtt_client_step(client);
+        if (st != BH_MQTT_OK) {
+            fprintf(stderr, "client step error: %d\n", (int)st);
+            return false;
+        }
+        if (bh_mqtt_client_get_state(client) == BH_MQTT_CLIENT_DISCONNECTED) {
+            return true;
+        }
+        if (bh_mqtt_client_get_state(client) == BH_MQTT_CLIENT_FAULTED ||
+            now_ms() >= deadline) {
+            return false;
+        }
+        wait_io(t, deadline);
+    }
+}
+
 int main(int argc, char **argv) {
     long port_arg = 0;
     long count_arg = 3;
@@ -223,54 +274,61 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    const int fd = connect_loopback((uint16_t)port_arg);
-    if (fd < 0) {
+    demo_transport_t dt = {.fd = connect_loopback((uint16_t)port_arg), .open = false};
+    if (dt.fd < 0) {
         fprintf(stderr, "cannot connect to 127.0.0.1:%ld\n", port_arg);
         return 1;
     }
 
-    uint8_t stream_buf[DEMO_STREAM_CAP];
-    bh_mqtt_stream_t stream;
-    if (bh_mqtt_stream_init(&stream, stream_buf, sizeof(stream_buf), sizeof(stream_buf)) !=
-        BH_MQTT_OK) {
-        close(fd);
-        return 1;
-    }
-
+    const bh_mqtt_transport_t transport = {
+        .ctx = &dt,
+        .connect = demo_connect,
+        .close = demo_close,
+        .write = demo_write,
+        .read = demo_read,
+        .now_ms = demo_now_ms,
+    };
+    uint8_t rx_buf[DEMO_BUF_CAP];
+    uint8_t tx_buf[DEMO_BUF_CAP];
     const char *client_id = "bhmeterm01";
-    const bh_mqtt_connect_t conn = {
+    const bh_mqtt_client_config_t cfg = {
+        .transport = &transport,
         .client_id = client_id,
         .client_id_len = strlen(client_id),
         .keep_alive_s = 30u,
-        .clean_session = true,
+        .initial_packet_id = 0u,
+        .max_packet_size = DEMO_BUF_CAP,
+        .connect_timeout_ms = DEMO_TIMEOUT_MS,
+        .pingresp_timeout_ms = DEMO_TIMEOUT_MS,
+        .reconnect_initial_ms = 0u,
+        .reconnect_max_ms = 0u,
+        .max_reconnect_attempts = 0u,
+        .max_pending = 4u,
+        .rx_buffer = rx_buf,
+        .rx_cap = sizeof(rx_buf),
+        .tx_buffer = tx_buf,
+        .tx_cap = sizeof(tx_buf),
     };
-    uint8_t packet[DEMO_STREAM_CAP];
-    size_t packet_len = 0u;
-    if (bh_mqtt_encode_connect(&conn, packet, sizeof(packet), &packet_len) != BH_MQTT_OK ||
-        !send_all(fd, packet, packet_len, now_ms() + DEMO_TIMEOUT_MS)) {
-        fprintf(stderr, "CONNECT send failed\n");
-        close(fd);
+    bh_mqtt_client_t client;
+    if (bh_mqtt_client_init(&client, &cfg) != BH_MQTT_OK) {
+        fprintf(stderr, "client init failed\n");
         return 1;
     }
-
-    bh_mqtt_stream_packet_t view;
-    bh_mqtt_connack_t connack;
-    if (!read_next_packet(fd, &stream, &view, now_ms() + DEMO_TIMEOUT_MS) ||
-        view.type != BH_MQTT_PACKET_CONNACK ||
-        bh_mqtt_decode_connack(view.data, view.len, &connack) != BH_MQTT_OK ||
-        connack.return_code != BH_MQTT_CONNACK_ACCEPTED) {
-        fprintf(stderr, "CONNACK not accepted\n");
-        close(fd);
+    if (bh_mqtt_client_start(&client) != BH_MQTT_OK ||
+        !drive_connected(&dt, &client, now_ms() + DEMO_TIMEOUT_MS)) {
+        fprintf(stderr, "CONNECT failed\n");
+        bh_mqtt_client_reset(&client);
         return 1;
     }
-    printf("DEMO: CONNECTED (simulated telemetry, host fixture)\n");
+    printf("DEMO: CONNECTED (simulated telemetry, host fixture, QoS 1)\n");
 
     for (long sample = 1; sample <= count_arg; sample++) {
         char payload[256];
-        const size_t payload_len = make_telemetry_payload((uint32_t)sample, payload, sizeof(payload));
+        const size_t payload_len =
+            make_telemetry_payload((uint32_t)sample, payload, sizeof(payload));
         if (payload_len == 0u) {
             fprintf(stderr, "payload formatting failed\n");
-            close(fd);
+            bh_mqtt_client_reset(&client);
             return 1;
         }
         const bh_mqtt_publish_t pub = {
@@ -280,34 +338,31 @@ int main(int argc, char **argv) {
             .payload_len = payload_len,
             .retain = false,
         };
-        if (bh_mqtt_encode_publish_qos0(&pub, packet, sizeof(packet), &packet_len) != BH_MQTT_OK ||
-            !send_all(fd, packet, packet_len, now_ms() + DEMO_TIMEOUT_MS)) {
-            fprintf(stderr, "PUBLISH send failed\n");
-            close(fd);
+        uint16_t packet_id = 0u;
+        if (bh_mqtt_client_publish_qos1(&client, &pub, &packet_id) != BH_MQTT_OK) {
+            fprintf(stderr, "PUBLISH queue failed\n");
+            bh_mqtt_client_reset(&client);
             return 1;
         }
-        printf("DEMO: PUBLISHED topic=%s sample=%ld bytes=%zu\n",
-               DEMO_TOPIC, sample, payload_len);
+        printf("DEMO: QUEUED sample=%ld packet_id=%u bytes=%zu\n",
+               sample, (unsigned)packet_id, payload_len);
+        if (!drive_acknowledged(&dt, &client, packet_id, now_ms() + DEMO_TIMEOUT_MS)) {
+            fprintf(stderr, "PUBACK not received for sample %ld\n", sample);
+            bh_mqtt_client_reset(&client);
+            return 1;
+        }
+        printf("DEMO: ACKNOWLEDGED sample=%ld packet_id=%u bytes=%zu\n",
+               sample, (unsigned)packet_id, payload_len);
+        (void)bh_mqtt_client_delivery_release(&client, packet_id);
     }
 
-    if (bh_mqtt_encode_pingreq(packet, sizeof(packet), &packet_len) != BH_MQTT_OK ||
-        !send_all(fd, packet, packet_len, now_ms() + DEMO_TIMEOUT_MS) ||
-        !read_next_packet(fd, &stream, &view, now_ms() + DEMO_TIMEOUT_MS) ||
-        view.type != BH_MQTT_PACKET_PINGRESP ||
-        bh_mqtt_decode_pingresp(view.data, view.len) != BH_MQTT_OK) {
-        fprintf(stderr, "PINGREQ/PINGRESP failed\n");
-        close(fd);
-        return 1;
-    }
-    printf("DEMO: PINGRESP\n");
-
-    if (bh_mqtt_encode_disconnect(packet, sizeof(packet), &packet_len) != BH_MQTT_OK ||
-        !send_all(fd, packet, packet_len, now_ms() + DEMO_TIMEOUT_MS)) {
-        fprintf(stderr, "DISCONNECT send failed\n");
-        close(fd);
+    if (bh_mqtt_client_disconnect(&client) != BH_MQTT_OK ||
+        !drive_disconnected(&dt, &client, now_ms() + DEMO_TIMEOUT_MS)) {
+        fprintf(stderr, "DISCONNECT failed\n");
+        bh_mqtt_client_reset(&client);
         return 1;
     }
     printf("DEMO: DISCONNECT\n");
-    close(fd);
+    (void)bh_mqtt_client_reset(&client);
     return 0;
 }

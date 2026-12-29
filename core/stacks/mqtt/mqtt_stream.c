@@ -6,7 +6,21 @@ static void stream_copy(uint8_t *dst, const uint8_t *src, size_t n) {
     }
 }
 
-static bh_mqtt_status_t stream_check_subset(const bh_mqtt_fixed_header_t *hdr) {
+static bh_mqtt_status_t stream_check_subset(uint8_t mode, const bh_mqtt_fixed_header_t *hdr) {
+    if (mode == (uint8_t)BH_MQTT_STREAM_MODE_CLIENT) {
+        switch (hdr->type) {
+            case BH_MQTT_PACKET_CONNACK:
+            case BH_MQTT_PACKET_PUBACK:
+                return (hdr->remaining_length == 2u) ? BH_MQTT_OK : BH_MQTT_ERR_BAD_FRAME;
+            case BH_MQTT_PACKET_PINGRESP:
+                return (hdr->remaining_length == 0u) ? BH_MQTT_OK : BH_MQTT_ERR_BAD_FRAME;
+            case BH_MQTT_PACKET_PUBLISH:
+                return (hdr->qos != 0u) ? BH_MQTT_ERR_UNSUPPORTED_QOS
+                                       : BH_MQTT_ERR_UNSUPPORTED_PACKET;
+            default:
+                return BH_MQTT_ERR_UNSUPPORTED_PACKET;
+        }
+    }
     switch (hdr->type) {
         case BH_MQTT_PACKET_CONNECT:
             /* Variable header is 10 bytes and the payload needs a 2-byte
@@ -45,10 +59,11 @@ static bh_mqtt_status_t stream_latch_fault(bh_mqtt_stream_t *stream, bh_mqtt_sta
     return stream->fault;
 }
 
-bh_mqtt_status_t bh_mqtt_stream_init(bh_mqtt_stream_t *stream,
-                                      uint8_t *buffer,
-                                      size_t buffer_cap,
-                                      size_t max_packet_size) {
+bh_mqtt_status_t bh_mqtt_stream_init_mode(bh_mqtt_stream_t *stream,
+                                           uint8_t *buffer,
+                                           size_t buffer_cap,
+                                           size_t max_packet_size,
+                                           bh_mqtt_stream_mode_t mode) {
     if (!stream || !buffer) {
         return BH_MQTT_ERR_INVALID_ARG;
     }
@@ -58,11 +73,23 @@ bh_mqtt_status_t bh_mqtt_stream_init(bh_mqtt_stream_t *stream,
         max_packet_size > BH_MQTT_MAX_PACKET_SIZE) {
         return BH_MQTT_ERR_INVALID_ARG;
     }
+    if (mode != BH_MQTT_STREAM_MODE_SERVER && mode != BH_MQTT_STREAM_MODE_CLIENT) {
+        return BH_MQTT_ERR_INVALID_ARG;
+    }
     stream->buffer = buffer;
     stream->buffer_cap = buffer_cap;
     stream->max_packet_size = max_packet_size;
+    stream->mode = (uint8_t)mode;
     stream_clear(stream);
     return BH_MQTT_OK;
+}
+
+bh_mqtt_status_t bh_mqtt_stream_init(bh_mqtt_stream_t *stream,
+                                      uint8_t *buffer,
+                                      size_t buffer_cap,
+                                      size_t max_packet_size) {
+    return bh_mqtt_stream_init_mode(stream, buffer, buffer_cap, max_packet_size,
+                                    BH_MQTT_STREAM_MODE_SERVER);
 }
 
 bh_mqtt_status_t bh_mqtt_stream_reset(bh_mqtt_stream_t *stream) {
@@ -143,7 +170,7 @@ bh_mqtt_status_t bh_mqtt_stream_next(bh_mqtt_stream_t *stream,
     if (st != BH_MQTT_OK) {
         return stream_latch_fault(stream, st);
     }
-    st = stream_check_subset(&hdr);
+    st = stream_check_subset(stream->mode, &hdr);
     if (st != BH_MQTT_OK) {
         return stream_latch_fault(stream, st);
     }

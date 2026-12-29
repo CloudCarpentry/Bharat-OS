@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-/* Portable MQTT 3.1.1 protocol subset (BH-IND-003A).
+/* Portable MQTT 3.1.1 protocol subset (BH-IND-003A, extended by BH-IND-003B).
  *
  * This library is freestanding C11: no POSIX, no dynamic allocation, no
  * global mutable state. Callers own all buffers and stream state.
@@ -19,11 +19,17 @@ extern "C" {
  * - CONNECT encoding (clean session only, no will/username/password).
  * - CONNACK decoding.
  * - QoS 0 PUBLISH encoding and decoding (RETAIN supported).
+ * - QoS 1 PUBLISH encoding and PUBACK decoding.
  * - PINGREQ encoding, PINGRESP decoding, DISCONNECT encoding.
- * - Bounded, transport-independent byte-stream assembly.
+ * - Bounded, transport-independent byte-stream assembly (server and client
+ *   modes).
  *
- * Unsupported features fail explicitly: QoS 1/2, all other packet types,
- * persistent sessions, will, username/password, TLS, MQTT 5. */
+ * The client state machine (CONNECT/CONNACK, QoS 0/1, keepalive, reconnect and
+ * pending QoS 1 tracking) is declared in mqtt_client.h.
+ *
+ * Unsupported features fail explicitly: QoS 2, subscriptions, incoming
+ * PUBLISH on the client, persistent sessions, will, username/password, TLS,
+ * MQTT 5. */
 
 #define BH_MQTT_PROTOCOL_NAME          "MQTT"
 #define BH_MQTT_PROTOCOL_NAME_LEN      4u
@@ -33,6 +39,8 @@ extern "C" {
 #define BH_MQTT_MAX_STRING_LEN         65535u
 #define BH_MQTT_CLIENT_ID_MAX_LEN      23u
 #define BH_MQTT_STREAM_MIN_CAPACITY    5u
+#define BH_MQTT_PACKET_ID_MIN          1u
+#define BH_MQTT_PACKET_ID_MAX          65535u
 
 /* CONNACK return codes (MQTT 3.1.1 section 3.2.2.3). */
 #define BH_MQTT_CONNACK_ACCEPTED                   0u
@@ -59,7 +67,15 @@ typedef enum {
     BH_MQTT_ERR_UNSUPPORTED_QOS = -11,
     BH_MQTT_ERR_UNSUPPORTED_FEATURE = -12,  /* persistent session, will, auth */
     BH_MQTT_ERR_STREAM_FAULT = -13,         /* stream latched; call reset */
-    BH_MQTT_ERR_OVERFLOW = -14              /* length exceeds protocol max */
+    BH_MQTT_ERR_OVERFLOW = -14,             /* length exceeds protocol max */
+    BH_MQTT_ERR_EXHAUSTED = -15,            /* pending QoS 1 slot table full */
+    BH_MQTT_ERR_UNEXPECTED_PUBACK = -16,    /* duplicate, unknown or stray PUBACK */
+    BH_MQTT_ERR_CONNACK_REJECTED = -17,     /* server refused the connection */
+    BH_MQTT_ERR_TIMEOUT = -18,              /* connect or PINGRESP deadline expired */
+    BH_MQTT_ERR_TRANSPORT = -19,            /* transport closed or failed */
+    BH_MQTT_ERR_INVALID_STATE = -20,        /* operation not allowed in this state */
+    BH_MQTT_ERR_UNEXPECTED_PACKET = -21,    /* packet not expected in this state */
+    BH_MQTT_ERR_NOT_FOUND = -22             /* packet id is not tracked */
 } bh_mqtt_status_t;
 
 typedef enum {
@@ -127,6 +143,16 @@ typedef struct {
  * buffer of buffer_cap bytes). max_packet_size is the largest accepted total
  * packet size (fixed header + Remaining Length body) and must be at least
  * BH_MQTT_STREAM_MIN_CAPACITY and at most buffer_cap. */
+/* Stream protocol mode.
+ * BH_MQTT_STREAM_MODE_SERVER keeps the BH-IND-003A subset (CONNECT, CONNACK,
+ * QoS 0 PUBLISH, PINGREQ, PINGRESP, DISCONNECT).
+ * BH_MQTT_STREAM_MODE_CLIENT accepts only server responses needed by the
+ * client state machine: CONNACK, PUBACK and PINGRESP. */
+typedef enum {
+    BH_MQTT_STREAM_MODE_SERVER = 0,
+    BH_MQTT_STREAM_MODE_CLIENT = 1
+} bh_mqtt_stream_mode_t;
+
 typedef struct {
     uint8_t *buffer;
     size_t buffer_cap;
@@ -137,6 +163,7 @@ typedef struct {
     uint64_t packets_rejected;
     uint64_t bytes_consumed;
     bh_mqtt_status_t fault;
+    uint8_t mode; /* bh_mqtt_stream_mode_t */
 } bh_mqtt_stream_t;
 
 /* Remaining Length field (MQTT 3.1.1 section 2.2.3), 1..4 bytes.
@@ -183,6 +210,19 @@ bh_mqtt_status_t bh_mqtt_decode_publish_qos0(const uint8_t *packet,
                                               size_t len,
                                               bh_mqtt_publish_t *out);
 
+/* QoS 1 PUBLISH encode (packet identifier 1..65535, DUP and RETAIN flags). */
+bh_mqtt_status_t bh_mqtt_encode_publish_qos1(const bh_mqtt_publish_t *publish,
+                                              uint16_t packet_id,
+                                              bool dup,
+                                              uint8_t *out,
+                                              size_t out_cap,
+                                              size_t *out_len);
+
+/* PUBACK decode: exact 4-byte packet, non-zero packet identifier. */
+bh_mqtt_status_t bh_mqtt_decode_puback(const uint8_t *packet,
+                                        size_t len,
+                                        uint16_t *out_packet_id);
+
 bh_mqtt_status_t bh_mqtt_encode_pingreq(uint8_t *out,
                                          size_t out_cap,
                                          size_t *out_len);
@@ -211,6 +251,11 @@ bh_mqtt_status_t bh_mqtt_stream_init(bh_mqtt_stream_t *stream,
                                       uint8_t *buffer,
                                       size_t buffer_cap,
                                       size_t max_packet_size);
+bh_mqtt_status_t bh_mqtt_stream_init_mode(bh_mqtt_stream_t *stream,
+                                           uint8_t *buffer,
+                                           size_t buffer_cap,
+                                           size_t max_packet_size,
+                                           bh_mqtt_stream_mode_t mode);
 bh_mqtt_status_t bh_mqtt_stream_reset(bh_mqtt_stream_t *stream);
 bh_mqtt_status_t bh_mqtt_stream_feed(bh_mqtt_stream_t *stream,
                                       const uint8_t *data,

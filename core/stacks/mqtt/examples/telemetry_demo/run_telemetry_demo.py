@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Host-only MQTT 3.1.1 telemetry fixture for BH-IND-003A.
+"""Host-only MQTT 3.1.1 telemetry fixture for BH-IND-003B.
 
 This is a small loopback test fixture, not a production broker. It uses its own
 Python MQTT parser (not Bharat C code) to verify the packets encoded by the C
-demo, then checks the topic and synthetic telemetry JSON payload.
+demo, then checks the topic and synthetic telemetry JSON payload. The demo
+publishes at QoS 1 and the fixture sends a PUBACK for each PUBLISH; the demo
+reports each sample only after its PUBACK is processed.
 """
 import json
 import os
@@ -11,7 +13,6 @@ import socket
 import struct
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -29,6 +30,7 @@ def build_demo() -> None:
         f"-I{ROOT / 'core/stacks/include'}",
         str(ROOT / "core/stacks/mqtt/mqtt_codec.c"),
         str(ROOT / "core/stacks/mqtt/mqtt_stream.c"),
+        str(ROOT / "core/stacks/mqtt/mqtt_client.c"),
         str(SRC_DIR / "mqtt_energy_telemetry_demo.c"),
         "-o", str(BIN),
     ]
@@ -56,7 +58,7 @@ class MqttReader:
         flags = first & 0x0F
         multiplier = 1
         remaining = 0
-        for i in range(4):
+        for _ in range(4):
             byte = self.read_exact(1)[0]
             remaining += (byte & 0x7F) * multiplier
             if not (byte & 0x80):
@@ -92,13 +94,16 @@ def parse_publish(flags: int, body: bytes):
     qos = (flags >> 1) & 0x03
     dup = bool(flags & 0x08)
     retain = bool(flags & 0x01)
-    assert qos == 0 and not dup, "fixture only accepts QoS 0 PUBLISH"
-    assert len(body) >= 2, "short PUBLISH"
+    assert qos == 1, "demo must publish at QoS 1"
+    assert not dup, "demo must not set DUP on first transmission"
+    assert len(body) >= 4, "short PUBLISH"
     topic_len = struct.unpack("!H", body[0:2])[0]
-    assert topic_len > 0 and 2 + topic_len <= len(body)
+    assert topic_len > 0 and 4 + topic_len <= len(body)
     topic = body[2:2 + topic_len]
-    payload = body[2 + topic_len:]
-    return topic, payload, retain
+    packet_id = struct.unpack("!H", body[2 + topic_len:4 + topic_len])[0]
+    assert packet_id != 0, "packet identifier must be non-zero"
+    payload = body[4 + topic_len:]
+    return topic, payload, retain, packet_id
 
 
 def run_fixture(expected_count: int) -> None:
@@ -116,11 +121,10 @@ def run_fixture(expected_count: int) -> None:
         text=True,
     )
     conn = None
-    subscribed = False
     session_present = 0
     client_id = None
     received = []
-    pinged = False
+    seen_ids = set()
     disconnected = False
     try:
         conn, _ = listener.accept()
@@ -133,9 +137,11 @@ def run_fixture(expected_count: int) -> None:
                 assert keepalive > 0
                 conn.sendall(bytes([0x20, 0x02, session_present, 0x00]))
             elif ptype == 3:
-                topic, payload, retain = parse_publish(flags, body)
+                topic, payload, retain, packet_id = parse_publish(flags, body)
                 assert topic == TOPIC, f"unexpected topic {topic!r}"
                 assert not retain, "demo should not set RETAIN"
+                assert packet_id not in seen_ids, f"duplicate packet id {packet_id}"
+                seen_ids.add(packet_id)
                 record = json.loads(payload.decode("utf-8"))
                 assert record.get("simulated") is True, "telemetry must be labelled simulated"
                 assert record.get("source") == "synthetic_meter"
@@ -146,11 +152,15 @@ def run_fixture(expected_count: int) -> None:
                     "temperature_c",
                 ):
                     assert field in record, f"missing {field}"
-                received.append((topic, payload))
+                received.append((topic, payload, packet_id))
+                conn.sendall(bytes([
+                    0x40, 0x02,
+                    (packet_id >> 8) & 0xFF,
+                    packet_id & 0xFF,
+                ]))
             elif ptype == 12:
                 assert flags == 0 and body == b"", "PINGREQ must have no body"
                 conn.sendall(bytes([0xD0, 0x00]))
-                pinged = True
             elif ptype == 14:
                 assert flags == 0 and body == b"", "DISCONNECT must have no body"
                 disconnected = True
@@ -163,12 +173,14 @@ def run_fixture(expected_count: int) -> None:
         if proc.returncode != 0:
             raise RuntimeError(f"demo exited {proc.returncode}: {stderr.strip()}")
         assert client_id is not None and len(received) == expected_count
-        assert pinged and disconnected
+        assert disconnected
         assert "simulated" in stdout
+        assert stdout.count("DEMO: ACKNOWLEDGED") == expected_count
         print(stdout.strip())
         print(
-            f"PASS: host MQTT fixture received {len(received)} PUBLISH packets on "
-            f"{TOPIC.decode()} from client {client_id.decode()} (synthetic telemetry)"
+            f"PASS: host MQTT fixture received and acknowledged {len(received)} QoS 1 "
+            f"PUBLISH packets on {TOPIC.decode()} from client {client_id.decode()} "
+            f"(synthetic telemetry, packet ids {sorted(seen_ids)})"
         )
     finally:
         if conn is not None:
