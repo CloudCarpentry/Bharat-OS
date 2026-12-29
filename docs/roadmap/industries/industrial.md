@@ -14,6 +14,7 @@ see_also:
   - ../MASTER-PLATFORM-ROADMAP.md
   - ../PRODUCT-DELIVERY-ROADMAP.md
   - ../../protocols/modbus.md
+  - ../../protocols/mqtt.md
   - ../../protocols/scpi.md
 ---
 
