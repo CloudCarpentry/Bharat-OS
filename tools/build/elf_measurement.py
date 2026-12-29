@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""Accurate ELF, linker-map, and board-region footprint measurement (BH-KDS-001C).
+
+Reuses ``tools/bench/elf_footprint.py`` for ELF32/ELF64 parsing and
+``tools/pack_resolver/artifacts.py`` for LLD linker-map parsing. Never creates
+a competing ELF parser or silently estimates unknown runtime allocations.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tools.bench.elf_footprint import (  # noqa: E402
+    FootprintError,
+    SHF_ALLOC,
+    SHF_EXECINSTR,
+    SHF_WRITE,
+    SHT_NOBITS,
+    analyze_artifact,
+)
+from tools.pack_resolver.artifacts import ImageProblem, read_elf, read_map_sizes  # noqa: E402
+
+# Explicit qualification & budget status constants
+STATUS_PASS = "PASS"
+STATUS_FAIL = "FAIL"
+STATUS_BLOCKED = "BLOCKED"
+STATUS_NOT_RUN = "NOT_RUN"
+STATUS_NOT_VERIFIED = "NOT_VERIFIED"
+STATUS_REPORT_ONLY = "REPORT_ONLY"
+
+VALID_STATUSES = (
+    STATUS_PASS,
+    STATUS_FAIL,
+    STATUS_BLOCKED,
+    STATUS_NOT_RUN,
+    STATUS_NOT_VERIFIED,
+    STATUS_REPORT_ONLY,
+)
+
+PF_X = 0x1
+PF_W = 0x2
+PF_R = 0x4
+
+UINT64_MAX = (1 << 64) - 1
+
+# Ordered attribution rules for kernel memory-consumer inventory.
+# Each tuple: (category_id, path_substrings, symbol_prefixes)
+_CONSUMER_RULES: List[Tuple[str, Tuple[str, ...], Tuple[str, ...]]] = [
+    ("per_cpu_storage", ("cpu_local.c",), ("g_cpu_locals",)),
+    ("capability_metadata", ("core/kernel/src/cap/", "/cap/"), ("cap_", "cspace_")),
+    ("process_tables", ("core/kernel/src/process/", "/process/"), ("proc_", "process_")),
+    ("thread_tables", ("core/kernel/src/sched/thread", "thread.c"), ("thread_", "kthread_")),
+    ("scheduler_structures", ("core/kernel/src/sched/", "/sched/"), ("sched_", "runqueue", "bh_sched")),
+    ("interrupt_descriptors", ("/irq", "hal_interrupt", "gic", "plic", "apic", "nvic"), ("irq_", "intr_", "bh_irq")),
+    ("kernel_stacks", ("multicore.c",), ("cpu_stacks", "kstack", "boot_stack", "irq_stack", "_stack", "g_per_core_stacks")),
+    ("ipc_endpoints", ("core/kernel/src/ipc/", "/ipc/", "/urpc/"), ("ipc_", "urpc_", "endpoint_")),
+    ("console_buffers", ("core/kernel/src/console/", "/console/"), ("console_", "klog_", "g_console")),
+    ("trace_buffers", ("core/kernel/src/trace/", "/trace/"), ("trace_", "bh_fast_trace", "g_trace")),
+    ("pmm_vmm_metadata", ("core/kernel/src/mm/", "/mm/", "slab", "mon_vm_state"), ("pmm_", "vmm_", "aspace_", "slab_", "mmu_", "g_mon_vm")),
+    ("heap_reservations", (), ("kheap", "heap_")),
+    ("personality_structures", ("core/personalities/", "/personalities/"), ("linux_", "android_", "posix_", "win_")),
+    ("dma_hmem_structures", ("/dma", "/hmem", "iommu", "device_dma"), ("dma_", "hmem_", "iommu_")),
+    ("drivers_and_services", ("core/drivers/", "core/services/", "/drivers/", "/services/"), ("drv_", "svc_", "devmgr_")),
+    ("boot_and_fdt", ("boot.s", "boot_mode", "boot_events", "boot_psci", "bootstrap_launch", "fdt_parser", "discovery.c"), ("boot_", "fdt_")),
+    ("test_support", ("k_test_support", "ktest_"), ("ktest_",)),
+]
+
+
+def _check_u64_add(base: int, size: int, label: str) -> int:
+    if base < 0 or size < 0:
+        raise FootprintError(f"{label}: negative address or size ({base}, {size})")
+    total = base + size
+    if total > UINT64_MAX:
+        raise FootprintError(f"{label}: integer overflow ({base} + {size})")
+    return total
+
+
+def _merge_intervals(intervals: List[Tuple[int, int]]) -> int:
+    """Return total unique bytes covered by non-negative [start, end) intervals."""
+    non_empty = sorted((s, e) for s, e in intervals if e > s)
+    if not non_empty:
+        return 0
+    total = 0
+    cur_start, cur_end = non_empty[0]
+    for start, end in non_empty[1:]:
+        if start <= cur_end:
+            if end > cur_end:
+                cur_end = end
+        else:
+            total += cur_end - cur_start
+            cur_start, cur_end = start, end
+    total += cur_end - cur_start
+    return total
+
+
+def _find_overlapping_intervals(
+    items: List[Tuple[int, int, str]],
+) -> List[Dict[str, Any]]:
+    """Detect overlapping [start, end) intervals and return diagnostic entries."""
+    overlaps: List[Dict[str, Any]] = []
+    ordered = sorted((s, e, label) for s, e, label in items if e > s)
+    for idx in range(len(ordered) - 1):
+        s1, e1, l1 = ordered[idx]
+        for jdx in range(idx + 1, len(ordered)):
+            s2, e2, l2 = ordered[jdx]
+            if s2 >= e1:
+                break
+            overlaps.append(
+                {
+                    "first": l1,
+                    "second": l2,
+                    "overlap_start": s2,
+                    "overlap_end": min(e1, e2),
+                    "overlap_bytes": min(e1, e2) - s2,
+                }
+            )
+    return overlaps
+
+
+def _classify_region_for_addr(
+    addr: int,
+    size: int,
+    regions: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    if size <= 0:
+        return None
+    end = addr + size
+    for reg in regions:
+        r_start = int(reg["origin"])
+        r_end = r_start + int(reg["length"])
+        if addr >= r_start and end <= r_end:
+            return reg
+    return None
+
+
+def measure_elf_regions(
+    elf_path: Path,
+    board_regions: Optional[List[Dict[str, Any]]] = None,
+    mmio_regions: Optional[List[Dict[str, Any]]] = None,
+    per_cpu_bytes: Optional[int] = None,
+    kernel_stack_bytes: Optional[int] = None,
+    heap_reservation_bytes: Optional[int] = None,
+    boot_modules_bytes: Optional[int] = None,
+    dma_reserved_bytes: Optional[int] = None,
+    firmware_reserved_bytes: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Measure ELF sections, PT_LOAD segments, XIP vs RAM, and padding.
+
+    Distinguishes:
+      1. packaged_file_bytes (actual ELF file size)
+      2. flash_storage_bytes (non-volatile load image bytes)
+      3. physically_occupied_ram_bytes (unique RAM bytes occupied by PT_LOAD)
+      4. static_lower_bound_ram_bytes (RAM + boot modules if known)
+      5. configured_reservations (explicitly measured/configured reservations)
+      6. observed_runtime_allocations (always None in static measurement)
+      7. unknown_requirements (list of unmeasured runtime categories)
+    """
+    elf_path = Path(elf_path)
+    if not elf_path.exists():
+        raise FootprintError(f"ELF artifact not found: {elf_path}")
+
+    analysis = analyze_artifact(elf_path)
+    load_segments = analysis["load_segments"]
+    sections = analysis["sections"]
+    metrics = analysis["metrics"]
+
+    vaddr_items: List[Tuple[int, int, str]] = []
+    paddr_items: List[Tuple[int, int, str]] = []
+    for seg in load_segments:
+        idx = seg["index"]
+        _check_u64_add(seg["vaddr"], seg["memory_bytes"], f"PT_LOAD[{idx}].vaddr")
+        _check_u64_add(seg["paddr"], seg["memory_bytes"], f"PT_LOAD[{idx}].paddr")
+        if seg["memory_bytes"] > 0:
+            vaddr_items.append((seg["vaddr"], seg["vaddr"] + seg["memory_bytes"], f"PT_LOAD[{idx}]"))
+            paddr_items.append((seg["paddr"], seg["paddr"] + seg["memory_bytes"], f"PT_LOAD[{idx}]"))
+
+    vaddr_overlaps = _find_overlapping_intervals(vaddr_items)
+    paddr_overlaps = _find_overlapping_intervals(paddr_items)
+
+    # Compute section totals without double-counting, including non-.bss NOBITS
+    noload_other_bytes = 0
+    rodata_all_bytes = 0
+    text_all_bytes = 0
+    data_all_bytes = 0
+    bss_all_bytes = 0
+    for sec in sections:
+        if not sec["alloc"]:
+            continue
+        name = sec["name"]
+        _check_u64_add(sec["addr"], sec["memory_bytes"], f"section {name}")
+        if sec["nobits"]:
+            if name == ".bss":
+                bss_all_bytes += sec["memory_bytes"]
+            else:
+                noload_other_bytes += sec["memory_bytes"]
+        elif sec["executable"]:
+            text_all_bytes += sec["memory_bytes"]
+        elif not sec["writable"]:
+            rodata_all_bytes += sec["memory_bytes"]
+        else:
+            data_all_bytes += sec["memory_bytes"]
+
+    # Unique deduplicated PT_LOAD memory & file spans
+    dedup_vaddr_mem_bytes = _merge_intervals([(s, e) for s, e, _ in vaddr_items])
+    dedup_paddr_file_bytes = _merge_intervals(
+        [(seg["paddr"], seg["paddr"] + seg["file_bytes"]) for seg in load_segments if seg["file_bytes"] > 0]
+    )
+
+    # Linker padding inside PT_LOAD segments = unique PT_LOAD memory - alloc sections memory
+    # (clamped at 0 if overlapping segments exist)
+    alloc_mem = metrics["alloc_section_memory_bytes"]
+    linker_padding_bytes = max(0, dedup_vaddr_mem_bytes - alloc_mem)
+
+    # XIP vs RAM-loaded accounting
+    flash_intervals: List[Tuple[int, int]] = []
+    ram_intervals: List[Tuple[int, int]] = []
+    xip_detected = False
+
+    if board_regions:
+        flash_regs = [r for r in board_regions if str(r.get("type", "")).lower() in ("flash", "rom", "xip")]
+        ram_regs = [r for r in board_regions if str(r.get("type", "")).lower() in ("sram", "ram", "dram", "ocram")]
+        for seg in load_segments:
+            if seg["file_bytes"] > 0:
+                f_reg = _classify_region_for_addr(seg["paddr"], seg["file_bytes"], flash_regs)
+                if f_reg is not None:
+                    flash_intervals.append((seg["paddr"], seg["paddr"] + seg["file_bytes"]))
+            if seg["memory_bytes"] > 0:
+                v_in_flash = _classify_region_for_addr(seg["vaddr"], seg["memory_bytes"], flash_regs)
+                v_in_ram = _classify_region_for_addr(seg["vaddr"], seg["memory_bytes"], ram_regs)
+                if v_in_flash is not None and not (seg["flags"] & PF_W):
+                    xip_detected = True
+                elif v_in_ram is not None or v_in_flash is None:
+                    ram_intervals.append((seg["vaddr"], seg["vaddr"] + seg["memory_bytes"]))
+        flash_storage_bytes = _merge_intervals(flash_intervals) if flash_intervals else dedup_paddr_file_bytes
+        physically_occupied_ram_bytes = _merge_intervals(ram_intervals)
+    else:
+        flash_storage_bytes = dedup_paddr_file_bytes
+        physically_occupied_ram_bytes = dedup_vaddr_mem_bytes
+
+    static_lower_bound_ram_bytes = physically_occupied_ram_bytes + (boot_modules_bytes or 0)
+
+    configured_reservations = {
+        "per_cpu_storage_bytes": per_cpu_bytes,
+        "kernel_stack_bytes": kernel_stack_bytes,
+        "heap_reservation_bytes": heap_reservation_bytes,
+        "boot_modules_bytes": boot_modules_bytes,
+        "dma_reserved_bytes": dma_reserved_bytes,
+        "firmware_reserved_bytes": firmware_reserved_bytes,
+    }
+    unknown_requirements = [
+        k for k, v in configured_reservations.items() if v is None
+    ]
+    unknown_requirements.append("observed_runtime_allocations")
+
+    return {
+        "artifact": str(elf_path),
+        "sha256": analysis["sha256"],
+        "architecture": analysis["architecture"],
+        "elf_class": analysis["elf_class_name"],
+        "entry_point": analysis["entry_point"],
+        "xip_detected": xip_detected,
+        "packaged_file_bytes": analysis["file_size_bytes"],
+        "flash_storage_bytes": flash_storage_bytes,
+        "physically_occupied_ram_bytes": physically_occupied_ram_bytes,
+        "static_lower_bound_ram_bytes": static_lower_bound_ram_bytes,
+        "linker_padding_bytes": linker_padding_bytes,
+        "sections_breakdown": {
+            "text_bytes": text_all_bytes,
+            "rodata_bytes": rodata_all_bytes,
+            "data_bytes": data_all_bytes,
+            "bss_bytes": bss_all_bytes,
+            "noload_other_bytes": noload_other_bytes,
+            "alloc_section_file_bytes": metrics["alloc_section_file_bytes"],
+            "alloc_section_memory_bytes": alloc_mem,
+        },
+        "load_segments": load_segments,
+        "overlapping_vaddr_segments": vaddr_overlaps,
+        "overlapping_paddr_segments": paddr_overlaps,
+        "configured_reservations": configured_reservations,
+        "observed_runtime_allocations": None,
+        "unknown_requirements": unknown_requirements,
+        "warnings": analysis["warnings"],
+    }
+
+
+def _classify_consumer(object_label: str, symbol_name: Optional[str] = None) -> str:
+    low_obj = object_label.lower()
+    low_sym = (symbol_name or "").lower()
+    for category, path_hints, sym_prefixes in _CONSUMER_RULES:
+        if any(hint in low_obj for hint in path_hints):
+            return category
+        if low_sym and any(low_sym.startswith(pref) or pref in low_sym for pref in sym_prefixes):
+            return category
+    return "unattributed"
+
+
+def attribute_kernel_memory(
+    elf_path: Path,
+    map_path: Optional[Path] = None,
+    top_n: int = 10,
+) -> Dict[str, Any]:
+    """Attribute kernel static file and RAM consumption to kernel subsystems.
+
+    Uses ``tools/pack_resolver/artifacts.py`` ELF & LLD map parsers.
+    """
+    elf_path = Path(elf_path)
+    if not elf_path.exists():
+        raise FootprintError(f"ELF artifact not found: {elf_path}")
+
+    try:
+        elf = read_elf(elf_path.read_bytes(), str(elf_path))
+    except ImageProblem as exc:
+        raise FootprintError(str(exc)) from exc
+
+    total_file = sum(stored for stored, _ in elf.sections.values())
+    total_ram = sum(stored + cleared for stored, cleared in elf.sections.values())
+
+    categories: Dict[str, Dict[str, int]] = {
+        cat: {"file_bytes": 0, "ram_bytes": 0}
+        for cat, _, _ in _CONSUMER_RULES
+    }
+    categories["unattributed"] = {"file_bytes": 0, "ram_bytes": 0}
+
+    map_used = False
+    symbol_count = 0
+    if map_path is not None and Path(map_path).exists():
+        map_text = Path(map_path).read_text(encoding="utf-8", errors="replace")
+        objects, symbols = read_map_sizes(map_text, elf.sections)
+        map_used = True
+        symbol_count = len(symbols)
+        attributed_file = 0
+        attributed_ram = 0
+        for obj_label, (in_file, in_ram) in objects.items():
+            cat = _classify_consumer(obj_label)
+            categories[cat]["file_bytes"] += in_file
+            categories[cat]["ram_bytes"] += in_ram
+            attributed_file += in_file
+            attributed_ram += in_ram
+        # Remainder (linker-generated sections/padding) goes to unattributed
+        rem_file = max(0, total_file - attributed_file)
+        rem_ram = max(0, total_ram - attributed_ram)
+        categories["unattributed"]["file_bytes"] += rem_file
+        categories["unattributed"]["ram_bytes"] += rem_ram
+    else:
+        categories["unattributed"]["file_bytes"] = total_file
+        categories["unattributed"]["ram_bytes"] = total_ram
+
+    ranked = []
+    for cat, vals in categories.items():
+        ram_b = vals["ram_bytes"]
+        file_b = vals["file_bytes"]
+        if ram_b == 0 and file_b == 0:
+            continue
+        ranked.append(
+            {
+                "category": cat,
+                "ram_bytes": ram_b,
+                "file_bytes": file_b,
+                "ram_percent": round(ram_b * 100.0 / total_ram, 2) if total_ram > 0 else 0.0,
+                "file_percent": round(file_b * 100.0 / total_file, 2) if total_file > 0 else 0.0,
+            }
+        )
+    ranked.sort(key=lambda item: (-item["ram_bytes"], -item["file_bytes"], item["category"]))
+
+    return {
+        "map_path": str(map_path) if map_used else None,
+        "map_used": map_used,
+        "symbol_count": symbol_count,
+        "total_section_file_bytes": total_file,
+        "total_section_ram_bytes": total_ram,
+        "top_consumers": ranked[:top_n],
+        "all_consumers": ranked,
+    }
+
+
+def validate_board_memory_regions(
+    measurement: Dict[str, Any],
+    board_regions: List[Dict[str, Any]],
+    mmio_regions: Optional[List[Dict[str, Any]]] = None,
+    strict: bool = True,
+) -> Dict[str, Any]:
+    """Validate measured ELF PT_LOAD segments against physical board memory regions."""
+    if not board_regions:
+        return {
+            "status": STATUS_NOT_VERIFIED,
+            "strict": strict,
+            "violations": ["No board memory regions provided for validation."],
+            "flash_budget_bytes": None,
+            "ram_budget_bytes": None,
+            "flash_used_bytes": measurement["flash_storage_bytes"],
+            "ram_used_bytes": measurement["physically_occupied_ram_bytes"],
+            "remaining_flash_bytes": None,
+            "remaining_ram_bytes": None,
+        }
+
+    violations: List[str] = []
+    if measurement.get("overlapping_vaddr_segments"):
+        violations.append("ELF contains overlapping virtual PT_LOAD segments.")
+    if measurement.get("overlapping_paddr_segments"):
+        violations.append("ELF contains overlapping physical PT_LOAD segments.")
+
+    flash_regs = [r for r in board_regions if str(r.get("type", "")).lower() in ("flash", "rom", "xip")]
+    ram_regs = [r for r in board_regions if str(r.get("type", "")).lower() in ("sram", "ram", "dram", "ocram")]
+    reserved_regs = [r for r in board_regions if str(r.get("type", "")).lower() in ("reserved", "forbidden")]
+
+    flash_budget = sum(int(r["length"]) for r in flash_regs) if flash_regs else None
+    ram_budget = sum(int(r["length"]) for r in ram_regs) if ram_regs else None
+
+    forbidden = list(reserved_regs)
+    if mmio_regions:
+        forbidden.extend(mmio_regions)
+
+    for seg in measurement["load_segments"]:
+        idx = seg["index"]
+        if seg["memory_bytes"] <= 0:
+            continue
+        v_start = seg["vaddr"]
+        v_end = v_start + seg["memory_bytes"]
+        p_start = seg["paddr"]
+        p_end = p_start + seg["file_bytes"]
+
+        # Check MMIO / forbidden overlaps
+        for forb in forbidden:
+            f_start = int(forb["origin"])
+            f_end = f_start + int(forb["length"])
+            if v_start < f_end and v_end > f_start:
+                violations.append(
+                    f"PT_LOAD[{idx}] vaddr [0x{v_start:x}, 0x{v_end:x}) overlaps forbidden/MMIO region "
+                    f"'{forb.get('name', 'unknown')}' [0x{f_start:x}, 0x{f_end:x})"
+                )
+            if seg["file_bytes"] > 0 and p_start < f_end and p_end > f_start:
+                violations.append(
+                    f"PT_LOAD[{idx}] paddr [0x{p_start:x}, 0x{p_end:x}) overlaps forbidden/MMIO region "
+                    f"'{forb.get('name', 'unknown')}' [0x{f_start:x}, 0x{f_end:x})"
+                )
+
+        # Check segment containment in declared RAM or Flash regions
+        v_in_ram = _classify_region_for_addr(v_start, seg["memory_bytes"], ram_regs)
+        v_in_flash = _classify_region_for_addr(v_start, seg["memory_bytes"], flash_regs)
+        if v_in_ram is None and (v_in_flash is None or (seg["flags"] & PF_W)):
+            violations.append(
+                f"PT_LOAD[{idx}] vaddr [0x{v_start:x}, 0x{v_end:x}) is outside declared RAM regions "
+                f"(or writable segment in read-only flash)."
+            )
+
+        if seg["file_bytes"] > 0 and flash_regs:
+            p_in_flash = _classify_region_for_addr(p_start, seg["file_bytes"], flash_regs)
+            p_in_ram = _classify_region_for_addr(p_start, seg["file_bytes"], ram_regs)
+            if p_in_flash is None and p_in_ram is None:
+                violations.append(
+                    f"PT_LOAD[{idx}] paddr [0x{p_start:x}, 0x{p_end:x}) is outside declared flash/RAM regions."
+                )
+
+    flash_used = measurement["flash_storage_bytes"]
+    ram_used = measurement["physically_occupied_ram_bytes"]
+
+    if flash_budget is not None and flash_used > flash_budget:
+        violations.append(
+            f"Flash usage {flash_used} bytes exceeds board flash budget {flash_budget} bytes."
+        )
+    if ram_budget is not None and ram_used > ram_budget:
+        violations.append(
+            f"Static RAM usage {ram_used} bytes exceeds board RAM budget {ram_budget} bytes."
+        )
+
+    if violations:
+        status = STATUS_FAIL if strict else STATUS_REPORT_ONLY
+    else:
+        status = STATUS_PASS if strict else STATUS_REPORT_ONLY
+
+    return {
+        "status": status,
+        "strict": strict,
+        "violations": violations,
+        "flash_budget_bytes": flash_budget,
+        "ram_budget_bytes": ram_budget,
+        "flash_used_bytes": flash_used,
+        "ram_used_bytes": ram_used,
+        "remaining_flash_bytes": (flash_budget - flash_used) if flash_budget is not None else None,
+        "remaining_ram_bytes": (ram_budget - ram_used) if ram_budget is not None else None,
+    }
+
+
+def compare_footprint_measurements(
+    baseline: Dict[str, Any],
+    candidate: Dict[str, Any],
+    max_text_growth: Optional[int] = None,
+    max_bss_growth: Optional[int] = None,
+    max_per_cpu_growth: Optional[int] = None,
+    max_packaged_growth: Optional[int] = None,
+    max_ram_growth: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Compare two ``measure_elf_regions`` payloads and enforce regression thresholds."""
+    b_sec = baseline.get("sections_breakdown", {})
+    c_sec = candidate.get("sections_breakdown", {})
+    b_res = baseline.get("configured_reservations", {})
+    c_res = candidate.get("configured_reservations", {})
+
+    deltas = {
+        "text_bytes": c_sec.get("text_bytes", 0) - b_sec.get("text_bytes", 0),
+        "bss_bytes": c_sec.get("bss_bytes", 0) - b_sec.get("bss_bytes", 0),
+        "packaged_file_bytes": candidate.get("packaged_file_bytes", 0) - baseline.get("packaged_file_bytes", 0),
+        "flash_storage_bytes": candidate.get("flash_storage_bytes", 0) - baseline.get("flash_storage_bytes", 0),
+        "physically_occupied_ram_bytes": (
+            candidate.get("physically_occupied_ram_bytes", 0)
+            - baseline.get("physically_occupied_ram_bytes", 0)
+        ),
+        "static_lower_bound_ram_bytes": (
+            candidate.get("static_lower_bound_ram_bytes", 0)
+            - baseline.get("static_lower_bound_ram_bytes", 0)
+        ),
+    }
+
+    b_cpu = b_res.get("per_cpu_storage_bytes")
+    c_cpu = c_res.get("per_cpu_storage_bytes")
+    if b_cpu is not None and c_cpu is not None:
+        deltas["per_cpu_storage_bytes"] = c_cpu - b_cpu
+    else:
+        deltas["per_cpu_storage_bytes"] = None
+
+    exceeded: List[str] = []
+    if max_text_growth is not None and deltas["text_bytes"] > max_text_growth:
+        exceeded.append(f"text_bytes growth {deltas['text_bytes']} > {max_text_growth}")
+    if max_bss_growth is not None and deltas["bss_bytes"] > max_bss_growth:
+        exceeded.append(f"bss_bytes growth {deltas['bss_bytes']} > {max_bss_growth}")
+    if max_packaged_growth is not None and deltas["packaged_file_bytes"] > max_packaged_growth:
+        exceeded.append(f"packaged_file_bytes growth {deltas['packaged_file_bytes']} > {max_packaged_growth}")
+    if max_ram_growth is not None and deltas["static_lower_bound_ram_bytes"] > max_ram_growth:
+        exceeded.append(f"static_lower_bound_ram_bytes growth {deltas['static_lower_bound_ram_bytes']} > {max_ram_growth}")
+    if max_per_cpu_growth is not None:
+        if deltas["per_cpu_storage_bytes"] is None:
+            exceeded.append("per_cpu_storage_bytes not measured")
+        elif deltas["per_cpu_storage_bytes"] > max_per_cpu_growth:
+            exceeded.append(f"per_cpu_storage_bytes growth {deltas['per_cpu_storage_bytes']} > {max_per_cpu_growth}")
+
+    return {
+        "status": STATUS_FAIL if exceeded else STATUS_PASS,
+        "deltas": deltas,
+        "exceeded": exceeded,
+    }

@@ -321,19 +321,46 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
 
 
 def _write_footprint_report(plan: PackagePlan, artifacts: list[ArtifactRecord]) -> Path:
+    from tools.build.footprint import evaluate_target_footprint
+
     report_path = plan.manifest_dir / "footprint-report.json"
     by_kind = {}
+    elf_path = None
     for artifact in artifacts:
         size = artifact.path.stat().st_size if artifact.path.exists() else 0
         by_kind.setdefault(artifact.kind, 0)
         by_kind[artifact.kind] += size
+        if artifact.kind in ("kernel_elf", "elf") and elf_path is None and artifact.path.exists():
+            elf_path = artifact.path
+
+    map_path = None
+    if elf_path is not None:
+        candidate_map = elf_path.with_suffix(".map")
+        if candidate_map.is_file():
+            map_path = candidate_map
+        else:
+            maps = sorted(plan.build_dir.glob("*.map"))
+            if maps:
+                map_path = maps[0]
+
+    eval_result = evaluate_target_footprint(
+        plan.target,
+        Path(__file__).resolve().parents[2],
+        elf_path=elf_path,
+        map_path=map_path,
+        strict=False,
+    )
 
     payload = {
         "target": plan.target.name,
         "arch": plan.target.arch,
         "footprint_profile": plan.target.footprint_profile,
+        "status": eval_result["status"],
         "binary_size_breakdown_bytes": by_kind,
         "total_artifact_size_bytes": sum(by_kind.values()),
+        "elf_measurement": eval_result.get("elf_measurement"),
+        "top_10_consumers": (eval_result.get("attribution") or {}).get("top_consumers", []),
+        "region_validation": eval_result.get("region_validation"),
     }
     with open(report_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)

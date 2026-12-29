@@ -122,3 +122,269 @@ def test_the_matrix_of_the_repository_is_found_and_enforced():
     small.run.memory = "128K"
     with pytest.raises(ValueError, match="is below boot minimum"):
         validate_footprint_contract(small, repo_root)
+
+
+def _build_synthetic_elf(
+    *,
+    elf_class: int = 1,  # 1=ELF32, 2=ELF64
+    machine: int = 243,  # EM_RISCV
+    segments: list[tuple[int, int, int, int, int, int]] | None = None,  # (vaddr, paddr, filesz, memsz, flags, align)
+    sections: list[tuple[str, int, int, int, int, int]] | None = None,  # (name, sh_type, sh_flags, addr, size, align)
+) -> bytes:
+    import struct
+
+    segments = segments or []
+    sections = sections or []
+
+    # Build .shstrtab
+    shstrtab = bytearray(b"\x00")
+    name_offsets = {}
+    for name, *_ in sections:
+        if name not in name_offsets:
+            name_offsets[name] = len(shstrtab)
+            shstrtab.extend(name.encode("ascii") + b"\x00")
+    shstr_name_off = len(shstrtab)
+    shstrtab.extend(b".shstrtab\x00")
+
+    ehdr_size = 52 if elf_class == 1 else 64
+    phdr_size = 32 if elf_class == 1 else 56
+    shdr_size = 40 if elf_class == 1 else 64
+
+    phoff = ehdr_size if segments else 0
+    data_start = ehdr_size + len(segments) * phdr_size
+
+    # Reserve file payload for segments
+    payload = bytearray()
+    seg_offsets = []
+    for _, _, filesz, _, _, _ in segments:
+        seg_offsets.append(data_start + len(payload))
+        payload.extend(b"\x00" * filesz)
+
+    shstr_offset = data_start + len(payload)
+    payload.extend(shstrtab)
+
+    shnum = 1 + len(sections) + 1  # NULL + sections + .shstrtab
+    shoff = data_start + len(payload)
+    shstrndx = shnum - 1
+
+    e_ident = bytearray(16)
+    e_ident[0:4] = b"\x7fELF"
+    e_ident[4] = elf_class
+    e_ident[5] = 1  # ELFDATA2LSB
+    e_ident[6] = 1  # EV_CURRENT
+
+    if elf_class == 1:
+        ehdr = struct.pack(
+            "<16sHHIIIIIHHHHHH",
+            bytes(e_ident),
+            2,  # ET_EXEC
+            machine,
+            1,  # EV_CURRENT
+            segments[0][0] if segments else 0,
+            phoff,
+            shoff,
+            0,
+            ehdr_size,
+            phdr_size,
+            len(segments),
+            shdr_size,
+            shnum,
+            shstrndx,
+        )
+    else:
+        ehdr = struct.pack(
+            "<16sHHIQQQIHHHHHH",
+            bytes(e_ident),
+            2,
+            machine,
+            1,
+            segments[0][0] if segments else 0,
+            phoff,
+            shoff,
+            0,
+            ehdr_size,
+            phdr_size,
+            len(segments),
+            shdr_size,
+            shnum,
+            shstrndx,
+        )
+
+    phdrs = bytearray()
+    for (vaddr, paddr, filesz, memsz, flags, align), f_off in zip(segments, seg_offsets):
+        if elf_class == 1:
+            phdrs.extend(struct.pack("<IIIIIIII", 1, f_off, vaddr, paddr, filesz, memsz, flags, align))
+        else:
+            phdrs.extend(struct.pack("<IIQQQQQQ", 1, flags, f_off, vaddr, paddr, filesz, memsz, align))
+
+    shdrs = bytearray()
+    # SHT_NULL
+    shdrs.extend(b"\x00" * shdr_size)
+    for name, sh_type, sh_flags, addr, size, align in sections:
+        off = data_start if sh_type != 8 else 0
+        if elf_class == 1:
+            shdrs.extend(struct.pack("<IIIIIIIIII", name_offsets[name], sh_type, sh_flags, addr, off, size, 0, 0, align, 0))
+        else:
+            shdrs.extend(struct.pack("<IIQQQQIIQQ", name_offsets[name], sh_type, sh_flags, addr, off, size, 0, 0, align, 0))
+    # .shstrtab
+    if elf_class == 1:
+        shdrs.extend(struct.pack("<IIIIIIIIII", shstr_name_off, 3, 0, 0, shstr_offset, len(shstrtab), 0, 0, 1, 0))
+    else:
+        shdrs.extend(struct.pack("<IIQQQQIIQQ", shstr_name_off, 3, 0, 0, shstr_offset, len(shstrtab), 0, 0, 1, 0))
+
+    return bytes(ehdr) + bytes(phdrs) + bytes(payload) + bytes(shdrs)
+
+
+def test_elf32_xip_and_bss_noload_measurement(tmp_path):
+    from tools.build.elf_measurement import (
+        PF_R,
+        PF_W,
+        PF_X,
+        SHF_ALLOC,
+        SHF_EXECINSTR,
+        SHF_WRITE,
+        SHT_NOBITS,
+        STATUS_FAIL,
+        STATUS_PASS,
+        measure_elf_regions,
+        validate_board_memory_regions,
+    )
+
+    # XIP flash [0x08000000, +128K], SRAM [0x20000000, +64K]
+    # Segment 0: .text (4096B) + .rodata (1024B) in flash XIP, with 256B linker padding
+    # Segment 1: .data (512B) LMA in flash, VMA in SRAM; .bss (2048B) + .noload_stack (4096B) in SRAM
+    elf_bytes = _build_synthetic_elf(
+        elf_class=1,
+        machine=40,  # EM_ARM
+        segments=[
+            (0x08000000, 0x08000000, 5376, 5376, PF_R | PF_X, 4096),
+            (0x20000000, 0x08001500, 512, 6656, PF_R | PF_W, 16),
+        ],
+        sections=[
+            (".text", 1, SHF_ALLOC | SHF_EXECINSTR, 0x08000000, 4096, 4),
+            (".rodata", 1, SHF_ALLOC, 0x08001000, 1024, 4),
+            (".data", 1, SHF_ALLOC | SHF_WRITE, 0x20000000, 512, 4),
+            (".bss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE, 0x20000200, 2048, 4),
+            (".kstack", SHT_NOBITS, SHF_ALLOC | SHF_WRITE, 0x20000A00, 4096, 16),
+        ],
+    )
+    elf_path = tmp_path / "kernel_xip.elf"
+    elf_path.write_bytes(elf_bytes)
+
+    regions = [
+        {"name": "flash", "origin": 0x08000000, "length": 128 * 1024, "type": "flash"},
+        {"name": "sram", "origin": 0x20000000, "length": 64 * 1024, "type": "sram"},
+    ]
+    mmio = [{"name": "uart", "origin": 0x40000000, "length": 0x1000}]
+
+    m = measure_elf_regions(elf_path, board_regions=regions, mmio_regions=mmio)
+    assert m["elf_class"] == "ELF32"
+    assert m["xip_detected"] is True
+    assert m["flash_storage_bytes"] == 5376 + 512
+    assert m["physically_occupied_ram_bytes"] == 6656
+    assert m["linker_padding_bytes"] == 256
+    assert m["sections_breakdown"]["bss_bytes"] == 2048
+    assert m["sections_breakdown"]["noload_other_bytes"] == 4096
+    assert "observed_runtime_allocations" in m["unknown_requirements"]
+
+    val = validate_board_memory_regions(m, board_regions=regions, mmio_regions=mmio, strict=True)
+    assert val["status"] == STATUS_PASS
+    assert val["remaining_flash_bytes"] == 128 * 1024 - (5376 + 512)
+    assert val["remaining_ram_bytes"] == 64 * 1024 - 6656
+
+    # Shrunk SRAM fails strictly
+    tiny_regions = [
+        {"name": "flash", "origin": 0x08000000, "length": 128 * 1024, "type": "flash"},
+        {"name": "sram", "origin": 0x20000000, "length": 4096, "type": "sram"},
+    ]
+    val_fail = validate_board_memory_regions(m, board_regions=tiny_regions, mmio_regions=mmio, strict=True)
+    assert val_fail["status"] == STATUS_FAIL
+    assert any("exceeds board RAM budget" in v or "outside declared RAM" in v for v in val_fail["violations"])
+
+
+def test_elf64_negative_and_overlap_cases(tmp_path):
+    from tools.bench.elf_footprint import FootprintError
+    from tools.build.elf_measurement import (
+        PF_R,
+        PF_W,
+        PF_X,
+        STATUS_BLOCKED,
+        STATUS_FAIL,
+        measure_elf_regions,
+        validate_board_memory_regions,
+    )
+    from tools.build.footprint import evaluate_target_footprint
+
+    # 1. Missing / truncated ELF
+    missing = tmp_path / "missing.elf"
+    with pytest.raises(FootprintError):
+        measure_elf_regions(missing)
+
+    target = create_mock_target(arch="x86_64", memory="64M", footprint_profile=None)
+    blocked = evaluate_target_footprint(target, tmp_path, elf_path=missing)
+    assert blocked["status"] == STATUS_BLOCKED
+
+    trunc = tmp_path / "trunc.elf"
+    trunc.write_bytes(b"\x7fELF\x02\x01\x01")
+    with pytest.raises(FootprintError):
+        measure_elf_regions(trunc)
+
+    # 2. Overlapping PT_LOAD segments & MMIO overlap on ELF64
+    overlap_elf = _build_synthetic_elf(
+        elf_class=2,
+        machine=62,  # EM_X86_64
+        segments=[
+            (0x100000, 0x100000, 4096, 4096, PF_R | PF_X, 4096),
+            (0x100800, 0x100800, 4096, 4096, PF_R | PF_W, 4096),
+        ],
+    )
+    overlap_path = tmp_path / "overlap.elf"
+    overlap_path.write_bytes(overlap_elf)
+    m = measure_elf_regions(overlap_path)
+    assert len(m["overlapping_vaddr_segments"]) == 1
+    regions = [{"name": "ram", "origin": 0x100000, "length": 0x10000, "type": "ram"}]
+    mmio = [{"name": "lapic", "origin": 0x101000, "length": 0x1000}]
+    val = validate_board_memory_regions(m, board_regions=regions, mmio_regions=mmio, strict=True)
+    assert val["status"] == STATUS_FAIL
+    assert any("overlapping virtual" in v for v in val["violations"])
+    assert any("overlaps forbidden/MMIO" in v for v in val["violations"])
+
+
+def test_footprint_regression_thresholds():
+    from tools.build.elf_measurement import (
+        STATUS_FAIL,
+        STATUS_PASS,
+        compare_footprint_measurements,
+    )
+
+    base = {
+        "packaged_file_bytes": 10000,
+        "flash_storage_bytes": 8000,
+        "physically_occupied_ram_bytes": 12000,
+        "static_lower_bound_ram_bytes": 12000,
+        "sections_breakdown": {"text_bytes": 6000, "bss_bytes": 4000},
+        "configured_reservations": {"per_cpu_storage_bytes": 4096},
+    }
+    cand_ok = {
+        "packaged_file_bytes": 10100,
+        "flash_storage_bytes": 8050,
+        "physically_occupied_ram_bytes": 12064,
+        "static_lower_bound_ram_bytes": 12064,
+        "sections_breakdown": {"text_bytes": 6064, "bss_bytes": 4000},
+        "configured_reservations": {"per_cpu_storage_bytes": 4096},
+    }
+    res_ok = compare_footprint_measurements(base, cand_ok, max_text_growth=128, max_bss_growth=0, max_per_cpu_growth=0)
+    assert res_ok["status"] == STATUS_PASS
+
+    cand_bad = {
+        "packaged_file_bytes": 12000,
+        "flash_storage_bytes": 9000,
+        "physically_occupied_ram_bytes": 16000,
+        "static_lower_bound_ram_bytes": 16000,
+        "sections_breakdown": {"text_bytes": 7000, "bss_bytes": 6000},
+        "configured_reservations": {"per_cpu_storage_bytes": 8192},
+    }
+    res_bad = compare_footprint_measurements(base, cand_bad, max_text_growth=128, max_bss_growth=512, max_per_cpu_growth=0)
+    assert res_bad["status"] == STATUS_FAIL
+    assert len(res_bad["exceeded"]) == 3
+
