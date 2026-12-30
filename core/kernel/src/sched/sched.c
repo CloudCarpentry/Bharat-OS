@@ -19,6 +19,7 @@
 #include "ipc_async.h"
 #include "ipc_endpoint.h"
 #include "mm/mm_aspace_switch.h"
+#include "mm/rt_pool.h"
 #include "personality/personality_hooks.h"
 
 #include <stddef.h>
@@ -470,6 +471,7 @@ int sched_system_enable(void) {
 }
 
 int sched_start_local(uint32_t tick_hz) {
+  rt_pool_reserve();
   sched_rq_t *rq = sched_local_rq();
   hal_irq_state_t irq_state = hal_irq_save_disable();
   int rc = hal_timer_tick_start(tick_hz);

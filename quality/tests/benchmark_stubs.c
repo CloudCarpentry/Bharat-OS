@@ -301,7 +301,7 @@ __attribute__((weak)) void rb_insert_color(struct rb_node* node, struct rb_root*
 
 
 __attribute__((weak)) void pmm_pcache_init_all(void) {}
-__attribute__((weak)) void pmm_drain_remote_frees(uint32_t core) { (void)core; }
+__attribute__((weak)) uint32_t pmm_drain_remote_frees(uint32_t core) { (void)core; return 0U; }
 
 
 __attribute__((weak)) void* g_pmm_cores[64] = {0}; // Add mock for pmm_core_t* array

@@ -14,6 +14,7 @@ userspace:
 build:
   cmake_preset: riscv32-qemu-mmu-lite-headless
   cmake_defs:
+    BHARAT_KMEM_ALLOCATOR: RT_POOL
     BHARAT_SMP_BENCHMARK: ON
     BHARAT_ARCH_FAMILY: RISCV32
     BHARAT_DEVICE_PROFILE: RTOS

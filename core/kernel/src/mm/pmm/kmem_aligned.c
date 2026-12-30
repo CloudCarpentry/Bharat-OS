@@ -15,6 +15,9 @@ void *kmem_aligned_alloc(size_t align, size_t size) {
     }
 
     size_t total = size + align - 1 + sizeof(void *);
+    if (total < size) {
+        return NULL;
+    }
     void *raw = kmalloc(total);
     if (!raw) {
         return NULL;

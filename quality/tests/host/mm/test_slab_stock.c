@@ -15,7 +15,9 @@
 #define CLASS_PAGES KCACHE_MAX_PAGES
 
 static uint8_t g_arena[ARENA_PAGES][PAGE_SIZE] __attribute__((aligned(4096)));
+static page_t g_page[ARENA_PAGES];
 static uint32_t g_pages;
+static int g_order; /* of the last block of pages */
 static uint32_t g_page_frees;
 static uint32_t g_limit = ARENA_PAGES;
 static _Thread_local uint32_t t_cpu;
@@ -39,15 +41,18 @@ phys_addr_t mm_alloc_page(uint32_t node) {
   return page < g_limit ? (phys_addr_t)(uintptr_t)g_arena[page] : 0U;
 }
 phys_addr_t mm_alloc_pages_order(int order, uint32_t node, uint32_t flags) {
-  (void)order; (void)node; (void)flags;
+  (void)node; (void)flags;
+  g_order = order;
   return 0U;
 }
 void mm_free_page(phys_addr_t page) { (void)page; __atomic_add_fetch(&g_page_frees, 1U, __ATOMIC_RELAXED); }
-page_t *phys_to_page(phys_addr_t page) { (void)page; return NULL; }
+page_t *phys_to_page(phys_addr_t page) {
+  const uintptr_t offset = (uintptr_t)page - (uintptr_t)g_arena;
+  return offset < sizeof(g_arena) ? &g_page[offset / PAGE_SIZE] : NULL;
+}
 void *physmap_phys_to_virt(phys_addr_t phys) { return (void *)(uintptr_t)phys; }
 phys_addr_t physmap_virt_to_phys(const void *virt) { return (phys_addr_t)(uintptr_t)virt; }
 void bh_refcount_init(bh_refcount_t *count, uint32_t value) { (void)count; (void)value; }
-address_space_t *mm_create_address_space(void) { return NULL; }
 
 static void test_free_on_another_cpu(void) {
   /* Whoever frees an object keeps it, and the first CPU does not get it back. */
@@ -178,7 +183,7 @@ static void test_no_memory(void) {
 /* A cache gives away the lowest free object, every object of a page, and nothing behind it.
  * The sizes leave the last word of the bitmap full, nearly empty and partly used. */
 static void test_cache_takes_lowest_free(void) {
-  static const size_t sizes[] = {16U, 48U, 64U, 112U, 128U, 240U, 1360U, 2048U, 4096U};
+  static const size_t sizes[] = {32U, 48U, 64U, 112U, 128U, 240U, 1360U, 2048U, 4096U};
   static kcache_t cache;
   static void *objects[2U * KCACHE_MAX_OBJS_PER_PAGE];
   t_cpu = 0U;
@@ -207,7 +212,24 @@ static void test_cache_takes_lowest_free(void) {
   }
 }
 
+/* A size that no block can have fails, and does not count up to it. */
+static void test_sizes(void) {
+  t_cpu = 0U;
+  g_order = -1;
+  assert(kmalloc(2049U) == NULL && g_order == 0);
+  assert(kmalloc(PAGE_SIZE) == NULL && g_order == 0);
+  assert(kmalloc(PAGE_SIZE + 1U) == NULL && g_order == 1);
+  assert(kmalloc((size_t)PAGE_SIZE << (KMALLOC_MAX_ORDER - 1)) == NULL && g_order == KMALLOC_MAX_ORDER - 1);
+  g_order = -1;
+  assert(kmalloc(((size_t)PAGE_SIZE << (KMALLOC_MAX_ORDER - 1)) + 1U) == NULL && g_order == -1);
+  assert(kmalloc((size_t)-1) == NULL && kzalloc((size_t)-1 / 2U + 2U) == NULL && g_order == -1);
+  void *none = kmalloc(0U);
+  assert(none != NULL);
+  kfree(none);
+}
+
 int main(void) {
+  test_sizes();
   test_free_on_another_cpu();
   test_double_free_does_no_harm();
   test_cpus_exchange_objects();

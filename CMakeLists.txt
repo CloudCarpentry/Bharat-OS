@@ -240,7 +240,9 @@ if(BHARAT_KMEM_ALLOCATOR STREQUAL "AUTO")
     # the existing SLAB implementation for every profile.  In particular, RT
     # must never silently resolve to the latency-unbounded SLOB backend.
     set(BHARAT_KMEM_ALLOCATOR_RESOLVED "SLAB")
-elseif(BHARAT_KMEM_ALLOCATOR MATCHES "^(SLAB|SLUB|SLOB|RT_POOL)$")
+elseif(BHARAT_KMEM_ALLOCATOR MATCHES "^(SLUB|SLOB)$")
+    message(FATAL_ERROR "BHARAT_KMEM_ALLOCATOR=${BHARAT_KMEM_ALLOCATOR} is not implemented (ADR-023). Use SLAB or RT_POOL.")
+elseif(BHARAT_KMEM_ALLOCATOR MATCHES "^(SLAB|RT_POOL)$")
     set(BHARAT_KMEM_ALLOCATOR_RESOLVED "${BHARAT_KMEM_ALLOCATOR}")
 else()
     message(FATAL_ERROR "Invalid BHARAT_KMEM_ALLOCATOR='${BHARAT_KMEM_ALLOCATOR}'")

@@ -70,36 +70,21 @@ void pmm_core_local_init(uint32_t core_id) {
     }
 }
 
-void pmm_drain_remote_frees(uint32_t core_id) {
-    if (!pmm_core_id_valid(core_id)) return;
-
-    pmm_core_state_t *core_state = &g_pmm_cores[core_id];
-    if (!core_state->active) return;
-
-    pmm_remote_inbox_t *inbox = &core_state->inbox;
-    uint32_t drained = 0;
+uint32_t pmm_pcache_take_remote_frees(uint32_t core_id, phys_addr_t pages[PMM_REMOTE_BATCH]) {
+    pmm_remote_inbox_t *inbox = &g_pmm_cores[core_id].inbox;
+    uint32_t count = 0;
 
     spin_lock(&inbox->lock);
-
-    while (inbox->head != inbox->tail && drained < PMM_REMOTE_BATCH) {
-        phys_addr_t page_addr = inbox->pages[inbox->tail];
+    while (inbox->head != inbox->tail && count < PMM_REMOTE_BATCH) {
+        pages[count++] = inbox->pages[inbox->tail];
         inbox->tail = (inbox->tail + 1) % PMM_INBOX_SIZE;
-        drained++;
-
-        spin_unlock(&inbox->lock);
-
-        // This acts like a local free since we are the owner core
-        mm_free_page(page_addr);
-
-        spin_lock(&inbox->lock);
     }
-
-    if (drained > 0) {
+    if (count > 0) {
         inbox->drain_batches++;
-        inbox->drain_pages += drained;
+        inbox->drain_pages += count;
     }
-
     spin_unlock(&inbox->lock);
+    return count;
 }
 
 kstatus_t pmm_pcache_remote_free_enqueue(uint32_t core_id, phys_addr_t page_addr) {

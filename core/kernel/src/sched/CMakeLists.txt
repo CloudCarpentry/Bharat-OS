@@ -33,6 +33,7 @@ if(BHARAT_SMP_BENCHMARK)
     target_sources(k_sched PRIVATE
         ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/smp_bench.c
         ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/smp_load.c
+        ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/kmem_bench.c
         ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/rt_bench.c)
     target_include_directories(k_sched PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 endif()

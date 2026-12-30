@@ -6,7 +6,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
 from tools.bench.run_smp_bench import (
-    TARGETS, as_table, join_tails, parse_output, parse_sizes, parse_tails, summarize, with_cpus)
+    TARGETS, as_table, counting_instructions, join_tails, parse_output, parse_sizes, parse_tails, summarize, with_cpus)
 
 
 class SmpBenchTest(unittest.TestCase):
@@ -66,11 +66,15 @@ class SmpBenchTest(unittest.TestCase):
                                                   "p99_ns": 9}})
         table = as_table([{"target": "t", "cpus": 4, "tails": tails,
                            "operations": summarize([{"kernel.yield": (1, 3, 9)}])}])
-        self.assertIn("| `kernel.yield` | 201 | 0.0 | 0.0 | 0.0 |", table)
+        self.assertIn("| `kernel.yield` | 201 | 0.0 | 0.0 | 0.0 | 0.0 |", table)
 
     def test_sets_the_number_of_cpus(self):
         self.assertEqual(with_cpus(["qemu", "-smp", "4", "-m", "1G"], 1),
                          ["qemu", "-smp", "1", "-m", "1G"])
+
+    def test_counts_instructions_without_an_accelerator(self):
+        self.assertEqual(counting_instructions(["qemu", "-accel", "tcg,thread=multi", "-m", "1G"]),
+                         ["qemu", "-m", "1G", "-icount", "shift=0,sleep=off"])
 
     def test_targets_exist(self):
         for name in TARGETS:
