@@ -31,6 +31,10 @@ and nobody else gets reserved objects. Only the start of a thread is marked as
 setup and uses shared memory. An inherited priority does not count here,
 because otherwise the holder of a lock could fail, or could use up the pools.
 
+How much a CPU reserves is a decision of the product, `BHARAT_KMEM_RT_OBJECTS`,
+with its own numbers for each CPU. It is fixed when the kernel is built: a
+reservation that could change at run time could also fail at run time.
+
 `kfree()` stops the kernel for everything that it can recognise as wrong: a
 second release, a pointer that is not the start of an allocation, and memory
 that `kmalloc()` did not give out. Ignoring a second release would hide an error

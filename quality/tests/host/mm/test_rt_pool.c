@@ -100,7 +100,7 @@ static void expect_bad_free(void *pointer) {
 }
 
 static void test_every_size(void) {
-  static uint8_t *objects[128];
+  static uint8_t *objects[256];
   t_real_time = true;
   for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
     t_cpu = cpu;
@@ -109,7 +109,9 @@ static void test_every_size(void) {
     for (uint32_t index = 0; index < RT_POOL_SIZES; ++index) {
       const uint32_t size = 32U << index;
       const uint32_t count = rt_pool_state(cpu, index).objects;
-      assert(count >= 4U && count <= 128U);
+      static const uint16_t expected[][RT_POOL_SIZES] = BHARAT_CONFIG_KMEM_RT_OBJECTS;
+      const uint32_t groups = sizeof(expected) / sizeof(expected[0]);
+      assert(count == expected[cpu < groups ? cpu : groups - 1U][index]);
       const uint32_t calls = g_page_calls;
       for (uint32_t i = 0; i < count; ++i) {
         objects[i] = kmalloc(i % 2U == 0U ? size : size / 2U + 1U);
@@ -165,6 +167,9 @@ static void test_others_cannot_take_it(void) {
   t_real_time = true;
   const uint32_t calls = g_page_calls;
   for (size_t size = 32U; size <= PAGE_SIZE; size *= 2U) {
+    uint32_t index = 0U;
+    while ((32U << index) < size) ++index;
+    if (rt_pool_state(0U, index).objects == 0U) continue;
     void *object = kmalloc(size);
     assert(object != NULL && is_reserved(object));
     kfree(object);
@@ -180,6 +185,49 @@ static void test_others_cannot_take_it(void) {
   while (count != 0U) kfree(objects[--count]);
 }
 
+#if defined(BHARAT_KMEM_RT_REPORT)
+static char g_console[4096];
+static size_t g_printed;
+
+void console_write_raw(const char *text, size_t length) {
+  assert(g_printed + length < sizeof(g_console));
+  memcpy(&g_console[g_printed], text, length);
+  g_printed += length;
+  g_console[g_printed] = '\0';
+}
+
+static void expect_report(const char *text) {
+  g_printed = 0U;
+  g_console[0] = '\0';
+  rt_pool_report();
+  assert(strcmp(g_console, text) == 0);
+}
+
+/* The line tells the peak, and comes again only if something has changed. */
+static void test_report(void) {
+  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) rt_pool_restart_counts(cpu);
+  expect_report("KMEM_RT: cpu 0 used 0/128 0/0 0/32 0/256 0/8 0/4 0/2 0/1 refused 0\n"
+                "KMEM_RT: cpu 1 used 0/256 0/64 0/64 0/0 0/16 0/8 0/4 0/8 refused 0\n"
+                "KMEM_RT: cpu 2 used 0/256 0/64 0/64 0/0 0/16 0/8 0/4 0/8 refused 0\n"
+                "KMEM_RT: cpu 3 used 0/256 0/64 0/64 0/0 0/16 0/8 0/4 0/8 refused 0\n");
+  expect_report("");
+  t_real_time = true;
+  void *first = kmalloc(200U);
+  void *second = kmalloc(256U);
+  void *third = kmalloc(PAGE_SIZE);
+  assert(first != NULL && second != NULL && third != NULL && kmalloc(PAGE_SIZE) == NULL);
+  assert(kmalloc(64U) == NULL && kmalloc(PAGE_SIZE + 1U) == NULL);
+  kfree(first);
+  kfree(second);
+  kfree(third);
+  t_real_time = false;
+  const char *line = "KMEM_RT: cpu 0 used 0/128 0/0+1 0/32 2/256 0/8 0/4 0/2 1/1+1 refused 3\n";
+  expect_report(line);
+  expect_report("");
+  rt_pool_restart_counts(0U);
+}
+#endif
+
 #if defined(BHARAT_KMEM_RT_STRICT)
 /* A real-time thread gets nothing of the shared memory, unless it sets something up. */
 static void test_strict(void) {
@@ -194,11 +242,11 @@ static void test_strict(void) {
   rt_pool_setup_begin();
   rt_pool_setup_end();
   void *block = kmalloc(4U * PAGE_SIZE);
-  void *object = kmalloc(64U);
+  void *object = kmalloc(32U);
   rt_pool_setup_end();
   assert(block != NULL && object != NULL && !is_reserved(object));
   assert(rt_pool_refused(0U) == refused + 2U);
-  void *reserved = kmalloc(64U);
+  void *reserved = kmalloc(32U);
   assert(is_reserved(reserved));
   kfree(reserved);
   kfree(object);
@@ -256,6 +304,9 @@ int main(void) {
   test_every_size();
 #if defined(BHARAT_KMEM_RT_STRICT)
   test_strict();
+#endif
+#if defined(BHARAT_KMEM_RT_REPORT)
+  test_report();
 #endif
   test_others_cannot_take_it();
   test_cpus_exchange_objects();

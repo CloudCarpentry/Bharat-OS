@@ -14,6 +14,9 @@ build:
   cmake_preset: riscv32-qemu-mmu-lite-headless
   cmake_defs:
     BHARAT_KMEM_ALLOCATOR: RT_POOL_STRICT
+    # 32 to 4096 bytes. CPU 0 runs the system programs, the others the real-time programs.
+    BHARAT_KMEM_RT_OBJECTS: "0,64,32,16,8,0,0,0/0,64,32,16,8,0,0,4"
+    BHARAT_KMEM_RT_REPORT: ON
     BHARAT_ARCH_FAMILY: RISCV32
     BHARAT_DEVICE_PROFILE: RTOS
     BHARAT_PERSONALITY_PROFILE: NATIVE
