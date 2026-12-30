@@ -597,4 +597,73 @@ def test_complete_physical_memory_accounting_and_negative_cases(tmp_path):
         assert "overflow" in str(exc)
 
 
+def test_xip_application_image_validation_and_negative_cases(tmp_path):
+    from tools.build.elf_measurement import (
+        PF_R,
+        PF_W,
+        PF_X,
+        STATUS_FAIL,
+        STATUS_PASS,
+        measure_elf_regions,
+        validate_xip_application_image,
+    )
+
+    # Valid XIP app: .text/.rodata in Flash (0x20000000), .data/.bss in SRAM (0x80000000) with Flash LMA
+    ok_elf = _build_synthetic_elf(
+        elf_class=1,
+        machine=243,
+        segments=[
+            (0x20000000, 0x20000000, 0x2000, 0x2000, PF_R | PF_X, 4),
+            (0x20002000, 0x20002000, 0x400, 0x400, PF_R, 4),
+            (0x80000000, 0x20002400, 0x100, 0x800, PF_R | PF_W, 4),
+        ],
+    )
+    ok_path = tmp_path / "xip_app_ok.elf"
+    ok_path.write_bytes(ok_elf)
+    m_ok = measure_elf_regions(ok_path)
+    m_ok["entry_point"] = 0x20000000
+    res_ok = validate_xip_application_image(
+        m_ok,
+        flash_origin=0x20000000,
+        flash_size=0x400000,
+        sram_origin=0x80000000,
+        sram_size=0x4000,
+        max_mpu_regions=8,
+        stack_bytes=4096,
+    )
+    assert res_ok["status"] == STATUS_PASS
+    assert res_ok["copy_bytes"] == 0x100
+    assert res_ok["sram_total_bytes"] == 0x800 + 4096
+    assert res_ok["mpu_regions_required"] == 4
+
+    # Negative: W^X violation + entry outside Flash + SRAM overflow + MPU region limit exceeded
+    bad_elf = _build_synthetic_elf(
+        elf_class=1,
+        machine=243,
+        segments=[
+            (0x20000000, 0x20000000, 0x1000, 0x1000, PF_R | PF_W | PF_X, 0x1000),
+            (0x80000000, 0x20001000, 0x2000, 0x8000, PF_R | PF_W, 0x1000),
+        ],
+    )
+    bad_path = tmp_path / "xip_app_bad.elf"
+    bad_path.write_bytes(bad_elf)
+    m_bad = measure_elf_regions(bad_path)
+    m_bad["entry_point"] = 0x80000000
+    res_bad = validate_xip_application_image(
+        m_bad,
+        flash_origin=0x20000000,
+        flash_size=0x400000,
+        sram_origin=0x80000000,
+        sram_size=0x4000,
+        max_mpu_regions=2,
+        stack_bytes=4096,
+    )
+    assert res_bad["status"] == STATUS_FAIL
+    assert any("W^X" in v for v in res_bad["violations"])
+    assert any("Entry point" in v for v in res_bad["violations"])
+    assert any("SRAM demand" in v for v in res_bad["violations"])
+    assert any("MPU/PMP regions" in v for v in res_bad["violations"])
+
+
+
 

@@ -814,3 +814,131 @@ def format_physical_memory_report(report: Dict[str, Any]) -> str:
         lines.append(f"  VIOLATION: {v}")
     return "\n".join(lines)
 
+
+def validate_xip_application_image(
+    elf_report: Dict[str, Any],
+    *,
+    flash_origin: int,
+    flash_size: int,
+    sram_origin: int,
+    sram_size: int,
+    max_mpu_regions: int = 8,
+    stack_bytes: int = 4096,
+    min_region_align: int = 32,
+) -> Dict[str, Any]:
+    """Validate a native Flash/XIP application ELF against Flash, SRAM, W^X, and MPU/PMP constraints."""
+    violations: List[str] = []
+    flash_end = _check_u64_add(flash_origin, flash_size, "flash")
+    sram_end = _check_u64_add(sram_origin, sram_size, "sram")
+
+    if stack_bytes < 0:
+        violations.append(f"Negative stack_bytes: {stack_bytes}")
+    if min_region_align <= 0 or (min_region_align & (min_region_align - 1)) != 0:
+        violations.append(f"Invalid min_region_align: {min_region_align}")
+
+    entry_point = int(elf_report.get("entry_point", 0))
+    load_segments = elf_report.get("load_segments", [])
+    if not load_segments:
+        violations.append("No PT_LOAD segments present in XIP application image")
+
+    entry_in_exec_flash = False
+    flash_bytes = 0
+    sram_data_bytes = 0
+    sram_bss_bytes = 0
+    copy_bytes = 0
+    mpu_regions_required = 1 if stack_bytes > 0 else 0
+    vma_intervals: List[Tuple[int, int, str]] = []
+    lma_intervals: List[Tuple[int, int, str]] = []
+
+    for idx, seg in enumerate(load_segments):
+        vaddr = int(seg.get("vaddr", 0))
+        paddr = int(seg.get("paddr", 0))
+        fsize = int(seg.get("file_bytes", 0))
+        msize = int(seg.get("memory_bytes", 0))
+        flags = int(seg.get("flags", 0))
+        align = int(seg.get("align", 1))
+
+        if fsize > msize:
+            violations.append(f"Segment {idx}: file_bytes ({fsize}) exceeds memory_bytes ({msize})")
+
+        v_end = _check_u64_add(vaddr, msize, f"seg{idx}_vaddr")
+        p_end = _check_u64_add(paddr, fsize, f"seg{idx}_paddr")
+        vma_intervals.append((vaddr, v_end, f"seg{idx}(flags=0x{flags:x})"))
+        if fsize > 0:
+            lma_intervals.append((paddr, p_end, f"seg{idx}_lma"))
+
+        offset = int(seg.get("offset", 0))
+        if align > 1 and ((align & (align - 1)) != 0 or (vaddr % align) != (offset % align)):
+            violations.append(f"Segment {idx}: vaddr 0x{vaddr:x} / offset 0x{offset:x} not aligned to 0x{align:x}")
+        if min_region_align > 1 and (min_region_align & (min_region_align - 1)) == 0:
+            if (vaddr % min_region_align) != 0:
+                violations.append(f"Segment {idx}: vaddr 0x{vaddr:x} not aligned to min_region_align 0x{min_region_align:x}")
+
+        is_write = (flags & PF_W) != 0
+        is_exec = (flags & PF_X) != 0
+
+        if is_write and is_exec:
+            violations.append(f"Segment {idx}: W^X violation (writable and executable)")
+
+        if is_write:
+            # Writable data/BSS must live in SRAM VMA; initialized file bytes must have Flash LMA
+            if vaddr < sram_origin or v_end > sram_end:
+                violations.append(
+                    f"Segment {idx}: writable VMA [0x{vaddr:x}, 0x{v_end:x}) outside SRAM [0x{sram_origin:x}, 0x{sram_end:x})"
+                )
+            if fsize > 0 and (paddr < flash_origin or p_end > flash_end):
+                violations.append(
+                    f"Segment {idx}: initialized data LMA [0x{paddr:x}, 0x{p_end:x}) outside Flash [0x{flash_origin:x}, 0x{flash_end:x})"
+                )
+            sram_data_bytes += fsize
+            sram_bss_bytes += max(0, msize - fsize)
+            copy_bytes += fsize
+            flash_bytes += fsize
+        else:
+            # Immutable code/rodata must execute/reside in Flash
+            if vaddr < flash_origin or v_end > flash_end:
+                violations.append(
+                    f"Segment {idx}: immutable segment [0x{vaddr:x}, 0x{v_end:x}) outside Flash [0x{flash_origin:x}, 0x{flash_end:x})"
+                )
+            flash_bytes += fsize
+            if is_exec and vaddr <= entry_point < v_end:
+                entry_in_exec_flash = True
+
+        mpu_regions_required += 1
+
+    if not entry_in_exec_flash:
+        violations.append(f"Entry point 0x{entry_point:x} is outside executable Flash segments")
+
+    for ov in _find_overlapping_intervals(vma_intervals):
+        violations.append(
+            f"Overlapping VMA regions {ov['first']} and {ov['second']} at [0x{ov['overlap_start']:x}, 0x{ov['overlap_end']:x})"
+        )
+    for ov in _find_overlapping_intervals(lma_intervals):
+        violations.append(
+            f"Overlapping Flash LMA regions {ov['first']} and {ov['second']} at [0x{ov['overlap_start']:x}, 0x{ov['overlap_end']:x})"
+        )
+
+    sram_total_bytes = sram_data_bytes + sram_bss_bytes + max(0, stack_bytes)
+    if sram_total_bytes > sram_size:
+        violations.append(f"Total SRAM demand ({sram_total_bytes} B) exceeds SRAM size ({sram_size} B)")
+    if flash_bytes > flash_size:
+        violations.append(f"Total Flash demand ({flash_bytes} B) exceeds Flash size ({flash_size} B)")
+    if mpu_regions_required > max_mpu_regions:
+        violations.append(
+            f"Required MPU/PMP regions ({mpu_regions_required}) exceed hardware limit ({max_mpu_regions})"
+        )
+
+    return {
+        "status": STATUS_FAIL if violations else STATUS_PASS,
+        "violations": violations,
+        "entry_point": entry_point,
+        "flash_bytes": flash_bytes,
+        "sram_data_bytes": sram_data_bytes,
+        "sram_bss_bytes": sram_bss_bytes,
+        "stack_bytes": stack_bytes,
+        "sram_total_bytes": sram_total_bytes,
+        "copy_bytes": copy_bytes,
+        "mpu_regions_required": mpu_regions_required,
+    }
+
+
