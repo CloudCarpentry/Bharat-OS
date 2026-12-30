@@ -32,6 +32,10 @@ def listing(*instructions: str, function: str = "some_function") -> str:
     ("arm32", "vmov\ts31, r0"),
     ("arm32", "vst1.64\t{d16, d17}, [r1]"),
     ("arm32", "vmov.i32\tq8, #0x0"),
+    ("riscv64", "vsetvli\tt0, a0, e64, m1, ta, ma"),
+    ("riscv64", "vs1r.v\tv31, (a0)"),
+    ("riscv64", "vl1re64.v\tv31, (a0)"),
+    ("riscv64", "fsd\tf31, 264(a0)"),
 ])
 def test_finds_a_use(arch, instruction):
     count, uses = find_uses(listing("nop", instruction), arch)
@@ -56,6 +60,14 @@ def test_only_the_thread_switch_may_use_them():
     text = listing("stp\tq0, q1, [x1]", function="arm64_fp_state_save")
     assert find_uses(text, "arm64")[1] == {}
     assert find_uses(text.replace("arm64_fp_state_save", "memcpy"), "arm64")[1] != {}
+
+
+def test_riscv_save_restore_allowlist():
+    text = listing("vs1r.v\tv0, (a0)", function="riscv_rvv_context_save")
+    assert find_uses(text, "riscv64")[1] == {}
+    assert find_uses(
+        text.replace("riscv_rvv_context_save", "memcpy"), "riscv64"
+    )[1] != {}
 
 
 def test_skips_data_between_instructions():
