@@ -9,11 +9,13 @@ tags:
   - memory
 see_also:
   - README.md
+  - kernel-memory-allocators.md
 ---
 # PMM Per-Core Ownership
 
 ## Overview
 Bharat-OS PMM uses per-core magazines for order-0 pages to reduce lock contention and improve performance.
+[Kernel Memory Allocators](kernel-memory-allocators.md) shows where it stands below `kmalloc()`.
 
 ## Ownership Rules
 - Each page has an `owner_core_id`: the CPU that allocated it last.

@@ -39,7 +39,7 @@ This index maps Bharat-OS architecture documentation to the current repository s
 - **Boot:** `boot/`
 - **Core runtime model:** `core/`
 - **Kernel internals:** `core/kernel/`, `interrupt/`
-- **Memory:** `memory/`
+- **Memory:** `memory/`, with [`memory/kernel-memory-allocators.md`](memory/kernel-memory-allocators.md) (SLAB, RT_POOL and the page allocator, with diagrams)
 - **Storage:** `storage/`
 - **Security & crypto:** `security/`
 - **IPC & Capability Verification:** [`ipc-receive-envelope-architecture.md`](ipc-receive-envelope-architecture.md), [`p0-ipc-envelope-proposal.md`](p0-ipc-envelope-proposal.md)

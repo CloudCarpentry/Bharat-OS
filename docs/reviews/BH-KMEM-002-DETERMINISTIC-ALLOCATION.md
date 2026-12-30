@@ -1,7 +1,8 @@
 # BH-KMEM-002: Deterministic memory allocation
 
 Compared with `developer` at `9a8ac81a`. The decisions are in
-[ADR-023](../adr/ADR-023-kernel-heap-and-numa-fault-policy.md).
+[ADR-023](../adr/ADR-023-kernel-heap-and-numa-fault-policy.md), and an introduction with diagrams in
+[Kernel Memory Allocators](../architecture/memory/kernel-memory-allocators.md).
 
 ## What the backends were
 
@@ -138,6 +139,8 @@ again and again. The pool's lock is only wanted by its own CPU and by those that
 CPU, and 3.5 KiB of tables on RISC-V 32 with 8 CPUs. The small targets therefore stay on `SLAB`.
 
 ## What is not solved
+
+The guide has the [whole list with priorities](../architecture/memory/kernel-memory-allocators.md#what-the-allocators-do-not-do).
 
 - SLAB never gives pages back, and a size ends at 64 pages. A program can use up a size for other
   programs with many mappings. With `RT_POOL` real-time threads do not depend on it any more.

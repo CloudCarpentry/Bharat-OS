@@ -67,6 +67,11 @@ Capability CSpace ownership is unchanged. Its transitional global table pool is
 a separate P0: owner cores must mutate their own CSpaces and cross-core
 grant/revoke must use the typed capability command path.
 
+## Guide
+
+[Kernel Memory Allocators](../architecture/memory/kernel-memory-allocators.md) explains the allocators with
+diagrams, and says which one suits which product.
+
 ## Backends
 
 The policy compiles for MMU, MMU-Lite, and MPU builds. Profiles without demand
