@@ -63,6 +63,21 @@ def _resolve_revision(repo: Path, revision: str) -> str:
     return _git(repo, "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}")
 
 
+def _build_failure_is_blocked(output: str) -> bool:
+    lowered = output.lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "not found",
+            "no such file or directory",
+            "cannot find",
+            "missing tool",
+            "no cmake_c_compiler could be found",
+            "is not able to compile a simple test program",
+        )
+    )
+
+
 def _write_json(path: Path, result: dict[str, Any]) -> None:
     path.write_text(
         json.dumps(result, indent=2, sort_keys=True, ensure_ascii=True) + "\n",
@@ -95,6 +110,38 @@ def _normalized_evidence_sha256(path: Path, worktree: Path) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _validate_smoke_evidence(path: Path, revision: str, target: str) -> dict[str, Any]:
+    try:
+        evidence = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise QualificationBlocked(f"QEMU smoke evidence is unavailable: {exc}") from exc
+    if not isinstance(evidence, dict):
+        raise QualificationBlocked("QEMU smoke evidence must be a JSON object")
+    if evidence.get("git_sha") != revision or evidence.get("target_name") != target:
+        raise QualificationBlocked("QEMU smoke evidence revision or target does not match this build")
+    for key in ("build_result", "package_result", "runtime_result", "final_classification"):
+        value = evidence.get(key)
+        if value != "PASS":
+            raise RuntimeError(f"QEMU smoke evidence reports {key}={value!r}")
+    required = evidence.get("required_markers")
+    observed = evidence.get("observed_markers")
+    if not isinstance(required, list) or not required or not isinstance(observed, list):
+        raise QualificationBlocked("QEMU smoke evidence lacks required or observed boot markers")
+    missing = sorted(set(required) - set(observed))
+    if missing:
+        raise RuntimeError("QEMU smoke evidence is missing required markers: " + ", ".join(missing))
+    log_path = evidence.get("log_artifact_path")
+    if not isinstance(log_path, str) or not Path(log_path).is_file():
+        raise QualificationBlocked("QEMU smoke log artifact is missing")
+    return {
+        "status": "PASS",
+        "qemu_version": evidence.get("qemu_version"),
+        "required_marker_count": len(required),
+        "observed_required_marker_count": len(required),
+        "online_cpu_count": evidence.get("online_cpu_count"),
+    }
+
+
 def _markdown(result: dict[str, Any]) -> str:
     lines = [
         "# Build footprint comparison",
@@ -106,6 +153,14 @@ def _markdown(result: dict[str, Any]) -> str:
         f"- **Smoke verification:** {result.get('smoke_status', 'NOT_RUN')}",
         "",
     ]
+    for label in ("baseline", "candidate"):
+        evidence = result.get(f"{label}_run_evidence")
+        if isinstance(evidence, dict):
+            lines.append(
+                f"- **{label.title()} QEMU evidence:** {evidence.get('status')}; "
+                f"{evidence.get('required_marker_count')} required markers; "
+                f"{evidence.get('qemu_version') or 'QEMU version unavailable'}"
+            )
     comparison = result.get("comparison")
     if isinstance(comparison, dict):
         lines.extend(
@@ -206,14 +261,21 @@ def _markdown(result: dict[str, Any]) -> str:
             ("Candidate", candidate_resources),
         ):
             boot = (report.get("artifacts") or {}).get("boot_program") or {}
+            boot_values = [
+                boot.get(key) if boot.get(key) is not None else "unknown"
+                for key in (
+                    "artifact_size_bytes",
+                    "aligned_artifact_bytes",
+                    "slot_capacity_bytes",
+                    "remaining_headroom_bytes",
+                )
+            ]
             lines.extend(
                 [
                     "",
                     f"**{label} boot image:** {boot.get('status', 'BLOCKED')}; "
-                    f"{boot.get('artifact_size_bytes', 'unknown')} bytes file size, "
-                    f"{boot.get('aligned_artifact_bytes', 'unknown')} bytes aligned, "
-                    f"{boot.get('slot_capacity_bytes', 'unknown')} bytes capacity, "
-                    f"{boot.get('remaining_headroom_bytes', 'unknown')} bytes headroom.",
+                    f"{boot_values[0]} bytes file size, {boot_values[1]} bytes aligned, "
+                    f"{boot_values[2]} bytes capacity, {boot_values[3]} bytes headroom.",
                 ]
             )
             for warning in report.get("warnings", []):
@@ -281,18 +343,8 @@ def _build_one(
             log_path.write_text("".join(log_parts), encoding="utf-8")
             tail = (completed.stderr or completed.stdout or "").strip().splitlines()[-8:]
             message = "\n".join(tail) or f"build command exited with {completed.returncode}"
-            full_output = "\n".join(log_parts).lower()
-            if any(
-                marker in full_output
-                for marker in (
-                    "not found",
-                    "no such file or directory",
-                    "cannot find",
-                    "missing tool",
-                    "no cmake_c_compiler could be found",
-                    "is not able to compile a simple test program",
-                )
-            ):
+            full_output = "\n".join(log_parts)
+            if _build_failure_is_blocked(full_output):
                 raise QualificationBlocked(f"Build toolchain unavailable for {commit}: {message}")
             raise RuntimeError(f"Build failed for {commit}: {message}")
     log_path.write_text("".join(log_parts), encoding="utf-8")
@@ -344,6 +396,10 @@ def _build_one(
     dirty = _git(worktree, "status", "--porcelain", "--untracked-files=no")
     if dirty:
         raise QualificationBlocked(f"Build modified tracked files at {commit}")
+    run_evidence = None
+    if smoke:
+        evidence_path = worktree / "build" / "evidence" / f"{target}_evidence.json"
+        run_evidence = _validate_smoke_evidence(evidence_path, commit, str(target_name))
 
     return {
         "revision": commit,
@@ -361,6 +417,7 @@ def _build_one(
         "normalized_run_manifest_sha256": _normalized_evidence_sha256(
             run_manifest_path, worktree
         ),
+        "run_evidence": run_evidence,
         "smoke_status": "PASS" if smoke else "NOT_RUN",
     }
 
@@ -526,6 +583,7 @@ def main(argv: list[str] | None = None) -> int:
                     "kernel_elf": run["kernel_elf"],
                     "boot_program": resources["artifacts"]["boot_program"],
                 }
+                result[f"{label}_run_evidence"] = run["run_evidence"]
                 if resources["status"] == "BLOCKED":
                     result["blocked"].append(
                         f"{label} product resource report is BLOCKED"
