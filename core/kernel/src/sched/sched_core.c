@@ -627,6 +627,10 @@ static void sched_serve_tick(void) {
     sched_serve_and_choose(SCHED_TURN_OVER);
     return;
   }
+  if (SCHED_HAS_BUDGETS && rq->irq_work != NULL) { /* somebody is to be told about a deadline */
+    sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
+    return;
+  }
   rq->idle_for_a_tick = current == rq->idle_thread;
   if (rq->idle_for_a_tick) {
     sched_idle_leave_space(core);

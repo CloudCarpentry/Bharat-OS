@@ -274,8 +274,8 @@ static bool rt_check_memory(const bharat_bootstrap_info_t *boot, uint32_t role,
 }
 
 /* Runs a check with two programs on each other CPU, or on the only one, twice: what a program was
- * given is there again after its end. */
-static bool rt_check_pairs(const bharat_bootstrap_info_t *boot, const uint32_t roles[2],
+ * given is there again after its end. The second time the programs may have another home. */
+static bool rt_check_pairs(const bharat_bootstrap_info_t *boot, const uint32_t roles[2], bool other_home,
                            int32_t (*run_parent)(const bh_share_parent_t *, const bh_share_parent_t *)) {
     const uint64_t others = boot->online_core_mask & ~(1ULL << boot->home_core_id);
     const uint64_t cpus = others != 0U ? others : boot->online_core_mask;
@@ -285,7 +285,8 @@ static bool rt_check_pairs(const bharat_bootstrap_info_t *boot, const uint32_t r
         rt_program_t programs[2];
         bh_share_parent_t parents[2];
         for (uint32_t k = 0; k < 2U; ++k) {
-            if (!rt_launch(roles[k], BH_BOOTSTRAP_ON_CPU(cpu), &programs[k])) return false;
+            const uint32_t home = i < 32U || !other_home ? cpu : boot->home_core_id;
+            if (!rt_launch(roles[k], BH_BOOTSTRAP_ON_CPU(home), &programs[k])) return false;
             parents[k] = (bh_share_parent_t){.self_process_cap = g_self_process_cap,
                 .process_cap = programs[k].process_cap, .event_cap = programs[k].event_cap,
                 .send_cap = programs[k].send_cap, .child_home = cpu};
@@ -363,13 +364,13 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     }
     rt_log("RT_PROGRAMS: EXECUTABLES\n");
     static const uint32_t budget_roles[] = {BH_RT_TASK_ROLE_RUNAWAY, BH_RT_TASK_ROLE_PERIODIC};
-    if (!rt_check_pairs(boot, budget_roles, bh_budget_run_parent)) {
+    if (!rt_check_pairs(boot, budget_roles, true, bh_budget_run_parent)) {
         rt_fail("RT_SUPERVISOR_ERROR: a program was not kept to its time\n", 21);
     }
     rt_log("RT_PROGRAMS: TIME_BUDGETS\n");
 #if BH_RT_HAS_RESERVED_OBJECTS
     static const uint32_t reserve_roles[] = {BH_RT_TASK_ROLE_CAPABILITIES, BH_RT_TASK_ROLE_CAPABILITIES};
-    if (!rt_check_pairs(boot, reserve_roles, bh_reserved_run_parent)) {
+    if (!rt_check_pairs(boot, reserve_roles, false, bh_reserved_run_parent)) {
         rt_fail("RT_SUPERVISOR_ERROR: a program lost what was reserved for it\n", 20);
     }
     rt_log("RT_PROGRAMS: RESERVED_OBJECTS\n");

@@ -778,20 +778,39 @@ void process_usage(const bh_process_t *process, sched_usage_t *out);
  *    the first program from what is promised to nobody, any other one from its own budget there.
  *    K_ERR_NO_RESOURCES: not so much is left, or SCHED_BUDGETS programs have a budget on the CPU.
  * 2. sched_budget_attach() on the home CPU of the program gives it that. Once for each CPU.
- * If the second step fails, sched_budget_give_back() undoes the first one, from any CPU. */
+ * If the second step fails, sched_budget_give_back() undoes the first one, from any CPU.
+ *
+ * sched_end_period(): the calling thread has done the work of its program for this period, and
+ * sleeps until the next one of the first CPU where it may compute and has a budget. From the first
+ * such call on, a period that ends without one is a missed deadline. The next call then returns
+ * K_ERR_TIMEOUT at once, because the work of the new period waits already. K_ERR_BAD_STATE: no
+ * budget. Call with the kernel work at home.
+ *
+ * sched_budget_watch(), on the CPU of the budget: how many deadlines the program has missed, and
+ * in how many periods it used up its budget. endpoint is notified when one of them grows, or 0 to
+ * leave that as it is. K_ERR_NOT_FOUND: the program has no budget there. */
 #define SCHED_BUDGETS 7U
 #define SCHED_BUDGET_PERIOD_MAX_US 10000000U
 #if SCHED_HAS_BUDGETS
-kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint32_t budget_us, uint32_t period_us,
-                               uint8_t *out);
+kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint64_t program_id,
+                               uint32_t budget_us, uint32_t period_us, uint8_t *out);
 kstatus_t sched_budget_attach(bh_process_t *program, uint32_t cpu, uint8_t which);
 void sched_budget_give_back(uint32_t cpu, uint8_t which);
 /* When it has no threads any more */
 void sched_budget_end_program(bh_process_t *program);
+kstatus_t sched_end_period(void);
+kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint, uint32_t *missed,
+                             uint32_t *used_up);
 #else
-static inline kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint32_t budget_us,
-                                             uint32_t period_us, uint8_t *out) {
-    (void)launcher; (void)budget_us; (void)period_us; (void)out;
+static inline kstatus_t sched_end_period(void) { return K_ERR_UNSUPPORTED; }
+static inline kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint, uint32_t *missed,
+                                           uint32_t *used_up) {
+    (void)program_id; (void)endpoint; (void)missed; (void)used_up;
+    return K_ERR_UNSUPPORTED;
+}
+static inline kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint64_t program_id,
+                                             uint32_t budget_us, uint32_t period_us, uint8_t *out) {
+    (void)launcher; (void)program_id; (void)budget_us; (void)period_us; (void)out;
     return K_ERR_UNSUPPORTED;
 }
 static inline kstatus_t sched_budget_attach(bh_process_t *program, uint32_t cpu, uint8_t which) {
@@ -982,8 +1001,8 @@ typedef struct sched_irq_work {
     bool queued;
 } sched_irq_work_t;
 
-/* Only from the handler of an interrupt, and always on the same CPU. Work that has not run yet
- * runs once. */
+/* Only from the handler of an interrupt or with interrupts off, and always on the same CPU. Work
+ * that has not run yet runs once. */
 void sched_irq_work_add(sched_irq_work_t *work);
 void sched_wakeup_with_priority(bh_thread_t *thread, uint32_t wakeup_priority);
 

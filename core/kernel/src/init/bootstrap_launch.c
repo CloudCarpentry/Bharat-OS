@@ -436,6 +436,33 @@ static kstatus_t read_offer(capability_table_t *table, process_op_t *op) {
     return bh_cap_transfer_capture(table, offer->executable_cap, CAP_RIGHT_EXECUTE, &op->offer);
 }
 
+/* END_PERIOD of the launcher */
+static kstatus_t watch_periods(const bh_process_t *caller, const process_op_t *op) {
+    bh_process_periods_t periods;
+    kstatus_t status = bh_status_to_kstatus(
+        bh_copy_from_user(&periods, (const void *)op->arg0, sizeof(periods)));
+    if (status != K_OK) return status;
+    if (periods.version != BH_PROCESS_PERIODS_ABI_VERSION ||
+        periods.struct_size != sizeof(periods) || op->arg1 != 0U || periods.cpu >= MAX_CPUS)
+        return K_ERR_INVALID_ARG;
+    if (caller->cpu_limit != 0U &&
+        (periods.cpu >= 32U || (caller->cpu_limit & (1U << periods.cpu)) == 0U))
+        return K_ERR_CAP_DENIED;
+    uint64_t endpoint = 0U;
+    if (periods.notify_cap != 0U) {
+        status = find_own_endpoint(caller->security_sandbox_ctx, periods.notify_cap, &endpoint);
+        if (status != K_OK) return status;
+    }
+    const uint32_t home = hal_cpu_get_id();
+    status = go_to_cpu(periods.cpu);
+    if (status != K_OK) return status;
+    status = sched_budget_watch(op->child_id, endpoint, &periods.missed_deadlines,
+                                &periods.budgets_used_up);
+    (void)go_to_cpu(home);
+    if (status != K_OK) return status;
+    return bh_status_to_kstatus(bh_copy_to_user((void *)op->arg0, &periods, sizeof(periods)));
+}
+
 static kstatus_t read_budget(const bh_process_t *caller, process_op_t *op, uintptr_t arg1) {
     bh_process_budget_t *budget = &op->budget;
     const bh_status_t copied = bh_copy_from_user(budget, (const void *)op->arg0, sizeof(*budget));
@@ -468,6 +495,9 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
         /* Nobody may leave the CPUs that its own launcher chose. */
         if (caller->cpu_limit != 0U && ((uint32_t)arg0 & ~caller->cpu_limit) != 0U)
             return K_ERR_CAP_DENIED;
+    } else if (opcode == BH_PROCESS_OP_END_PERIOD) {
+        if (!op.is_caller) return watch_periods(caller, &op);
+        return arg0 == 0U && arg1 == 0U ? sched_end_period() : K_ERR_INVALID_ARG;
     } else if (op.is_caller && opcode != BH_PROCESS_OP_QUERY_MEMORY &&
                opcode != BH_PROCESS_OP_QUERY_OBJECTS) {
         return K_ERR_CAP_OWNERSHIP;
@@ -528,8 +558,8 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
         /* The CPU that the budget is for decides whether it has the time */
         status = go_to_cpu(op.budget.cpu);
         if (status != K_OK) return status;
-        status = sched_budget_reserve(caller, op.budget.budget_us, op.budget.period_us,
-                                      &op.budget_number);
+        status = sched_budget_reserve(caller, op.child_id, op.budget.budget_us,
+                                      op.budget.period_us, &op.budget_number);
         if (status != K_OK) {
             (void)go_to_cpu(home);
             return status;
@@ -1047,6 +1077,7 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
          opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT || opcode == BH_PROCESS_OP_QUERY_MEMORY ||
          opcode == BH_PROCESS_OP_SET_OBJECT_LIMITS || opcode == BH_PROCESS_OP_QUERY_OBJECTS ||
          opcode == BH_PROCESS_OP_RESERVE_OBJECTS || opcode == BH_PROCESS_OP_SET_BUDGET ||
+         opcode == BH_PROCESS_OP_END_PERIOD ||
          opcode == BH_PROCESS_OP_QUERY_EXIT || opcode == BH_PROCESS_OP_NOTIFY_EXIT ||
          opcode == BH_PROCESS_OP_OFFER_EXECUTABLE || opcode == BH_PROCESS_OP_SET_COPY_STRATEGY ||
          opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {

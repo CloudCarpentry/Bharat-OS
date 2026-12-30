@@ -55,16 +55,39 @@ What to take care of in a product:
 - **A service that works for a program uses its own time.**
 - Budgets exist in kernels with the execution profile RT or MIX. Others answer `BH_ERR_NOT_SUPPORTED`.
 
+### Work in every period
+
+![A controller ends its work before the end of the first period and sleeps. In the second period it is late, and the supervisor is woken](../../../assets/architecture/scheduler/period-ends.svg)
+
+A program that has a budget and work in every period calls `BH_PROCESS_OP_END_PERIOD`, operation 55, on its own
+capability when the work is done. It then sleeps until the next period.
+
+- **The end of the period is the deadline.** From the first call on, the kernel counts each period that ends without
+  one. The next call then fails at once with `BH_ERR_TIMEOUT`, and the program can go on with the new period.
+- **The launcher can read the counts** with the same operation on its capability to the program: missed deadlines, and
+  periods in which the budget was used up. It can also name an endpoint, and is woken when a count grows.
+- **The kernel does nothing else about it.** To end the program, start it again or go to a safe state is a decision of
+  the supervisor.
+- **A period begins at a tick**, so a program can wake up to one tick late.
+
+### Whether all programs are in time
+
+`bharat/rt_response.h` has a calculation for a supervisor, to use before it starts the programs of a CPU. It takes the
+priority, budget, period and deadline of each program, and a time for the kernel, and returns the longest time until a
+program has done its work, or that this is later than its deadline. **It proves nothing by itself**: the time for the
+kernel has to be measured on the board, and waiting for other programs is not in it.
+
 At its start `rt-supervisor` runs a program that never stops above one with work in every period, twice on each
-real-time CPU, and prints `RT_PROGRAMS: TIME_BUDGETS` if the second one was in time.
+real-time CPU. It prints `RT_PROGRAMS: TIME_BUDGETS` if the second program got its time, the calculation refused a set
+that is too large, and both a used-up budget and a missed deadline were reported.
 
 ## What does not work yet
 
 - **A program without a budget is not limited.** If it never stops computing, it keeps its CPU, and every program
   of lower priority there gets nothing, whatever budget that one has.
-- **Nobody is told** that a program used up its budget or was late. That comes with the next step of
-  [#1326](https://github.com/CloudCarpentry/Bharat-OS/issues/1326).
-- **Deadlines are not watched.** `SCHED_POLICY_EDF`, `sched_admission_edf()` and `sched_admission_rms()` exist, but
+- **`rt-supervisor` only checks the budgets.** Its other programs have none yet, and it has no reaction to a missed
+  deadline, because that depends on the product.
+- **A deadline before the end of the period is not watched.** `SCHED_POLICY_EDF`, `sched_admission_edf()` and `sched_admission_rms()` exist, but
   only kernel self-tests use them. They never give the time of an ended thread back.
 - **Priority inheritance is not used.** `sched_pi.c` has no caller. A real-time thread that waits for a lock of a
   thread of lower priority can wait longer than expected.

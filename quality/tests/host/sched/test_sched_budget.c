@@ -22,7 +22,7 @@ static bh_thread_t *add_thread(bh_process_t *program, uint32_t priority) {
 static kstatus_t give(const bh_process_t *launcher, bh_process_t *program, uint32_t budget_us,
                       uint32_t period_us) {
   uint8_t which = 0U;
-  kstatus_t status = sched_budget_reserve(launcher, budget_us, period_us, &which);
+  kstatus_t status = sched_budget_reserve(launcher, program->process_id, budget_us, period_us, &which);
   if (status != K_OK) return status;
   status = sched_budget_attach(program, g_cpu, which);
   if (status != K_OK) sched_budget_give_back(g_cpu, which);
@@ -256,6 +256,127 @@ static void test_resting_thread_moves(void) {
   assert(rq_of(1U)->current_thread == a);
 }
 
+static void read_counts(const bh_process_t *program, uint32_t missed, uint32_t used_up) {
+  uint32_t is_missed = 0U;
+  uint32_t is_used_up = 0U;
+  assert(sched_budget_watch(program->process_id, 0U, &is_missed, &is_used_up) == K_OK);
+  assert(is_missed == missed && is_used_up == used_up);
+}
+
+/* A program does its work, sleeps until the next period, and is late when it computes too long */
+/* A CPU that never sleeps does not notice that ticks were lost. It must not sleep longer then. */
+static void test_end_of_a_period_after_lost_ticks(void) {
+  begin();
+  bh_process_t *program = process_create("periodic");
+  bh_process_t *other = process_create("other");
+  bh_thread_t *a = add_thread(program, 20U);
+  bh_thread_t *b = add_thread(other, 10U);
+  sched_reschedule();
+  assert(give(&g_first, program, 10000U, 10000U) == K_OK); /* so that it never has to rest */
+  const uint64_t start = g_now;
+  for (uint32_t period = 1U; period < 5U; ++period) {
+    assert(sched_current_thread() == a);
+    g_now += 50U * MS; /* without a tick */
+    compute_for(1U);
+    if (sched_end_period() == K_ERR_TIMEOUT) (void)sched_end_period();
+    assert(sched_current_thread() == b);
+    const uint64_t slept = g_now;
+    while (sched_current_thread() == b) compute_for(1U);
+    assert(g_now - slept == 9U * MS && (g_now - start) % (10U * MS) == 0U);
+  }
+}
+
+static void test_end_of_a_period(void) {
+  begin();
+  bh_process_t *program = process_create("periodic");
+  bh_process_t *other = process_create("other");
+  bh_thread_t *a = add_thread(program, 20U);
+  bh_thread_t *b = add_thread(other, 10U);
+  sched_reschedule();
+  assert(sched_current_thread() == a && sched_end_period() == K_ERR_BAD_STATE);
+  uint32_t n = 0U;
+  assert(sched_budget_watch(program->process_id, 0U, &n, &n) == K_ERR_NOT_FOUND);
+  assert(give(&g_first, program, 8000U, 10000U) == K_OK);
+  const uint64_t start = g_now;
+  assert(sched_budget_watch(program->process_id, 77U, &n, &n) == K_OK);
+  g_notifications = 0U;
+
+  /* A program that never says so has no deadlines */
+  compute_for(25U);
+  read_counts(program, 0U, 2U);
+  assert(g_notifications == 2U && g_notified == 77U);
+  g_notifications = 0U;
+
+  assert(sched_current_thread() == a);
+  for (uint32_t period = 3U; period < 8U; ++period) {
+    /* The host cannot switch stacks, so the call returns at once, and the thread sleeps */
+    (void)sched_end_period();
+    assert(sched_current_thread() == b && a->state == THREAD_STATE_SLEEPING);
+    while (sched_current_thread() == b) compute_for(1U);
+    assert(sched_current_thread() == a && g_now == start + period * 10U * MS);
+    compute_for(3U);
+  }
+  read_counts(program, 0U, 2U);
+  assert(g_notifications == 0U);
+
+  /* It works until 2 ms after the deadline, and does what the new period brought at once */
+  compute_for(9U); /* rests for the last 2 of the first 10 */
+  read_counts(program, 1U, 3U);
+  assert(sched_current_thread() == a && g_notifications == 2U);
+  assert(sched_end_period() == K_ERR_TIMEOUT && sched_current_thread() == a);
+  compute_for(1U);
+  (void)sched_end_period();
+  assert(sched_current_thread() == b);
+  compute_for(10U);
+  read_counts(program, 1U, 3U);
+
+  /* Several periods that it never ends */
+  assert(sched_current_thread() == a);
+  compute_for(30U);
+  read_counts(program, 4U, 6U);
+  assert(sched_end_period() == K_ERR_TIMEOUT); /* once, and not for each of them */
+  (void)sched_end_period();
+  assert(a->state == THREAD_STATE_SLEEPING);
+
+  /* Nobody is told about the next program with this budget */
+  sched_budget_end_program(program);
+  g_notifications = 0U;
+  assert(give(&g_first, other, 1000U, 10000U) == K_OK);
+  assert(sched_budget_watch(program->process_id, 0U, &n, &n) == K_ERR_NOT_FOUND);
+  compute_for(30U);
+  assert(g_notifications == 0U);
+}
+
+/* A deadline counts also when the program waits for something and the CPU sleeps */
+static void test_deadline_on_an_idle_cpu(void) {
+  begin();
+  bh_process_t *program = process_create("waits");
+  bh_thread_t *a = add_thread(program, 20U);
+  assert(give(&g_first, program, 2000U, 50000U) == K_OK);
+  uint32_t n = 0U;
+  assert(sched_budget_watch(program->process_id, 5U, &n, &n) == K_OK);
+  const uint64_t start = g_now;
+  sched_reschedule();
+  (void)sched_end_period();
+  while (sched_current_thread() != a) {
+    g_now += MS;
+    timer_interrupt();
+  }
+  assert(g_now == start + 50U * MS);
+  sched_block();
+  g_notifications = 0U;
+  for (uint32_t i = 0; i < 3U; ++i) {
+    g_now += MS;
+    timer_interrupt();
+  }
+  sched_tick_prepare_idle();
+  assert(rq_of(0U)->tick_stopped && g_timer_ns[0] == 47U * MS);
+  g_now = start + 100U * MS;
+  timer_interrupt();
+  read_counts(program, 1U, 0U);
+  assert(g_notifications == 1U && g_notified == 5U);
+}
+
 int main(void) {
   test_runaway_program_rests();
   test_threads_share_the_budget();
@@ -265,6 +386,9 @@ int main(void) {
   test_end_of_a_program_returns_its_time();
   test_idle_cpu_wakes_for_the_next_period();
   test_resting_thread_moves();
+  test_end_of_a_period();
+  test_end_of_a_period_after_lost_ticks();
+  test_deadline_on_an_idle_cpu();
   printf("sched budget: ok\n");
   return 0;
 }
