@@ -5,6 +5,21 @@
 #include <bharat/runtime/freestanding_string.h>
 
 typedef struct {
+    uint16_t len;
+    uint32_t src_ip;
+    uint16_t src_port;
+    uint8_t  data[NETSTACK_IPC_MAX_PAYLOAD];
+} ipc_udp_dgram_t;
+
+typedef struct {
+    ipc_udp_dgram_t items[NETSTACK_IPC_UDP_QUEUE_DEPTH];
+    uint16_t head;
+    uint16_t tail;
+    uint16_t count;
+    uint32_t dropped;
+} ipc_udp_rx_queue_t;
+
+typedef struct {
     uint8_t  in_use;
     uint8_t  proto;
     uint16_t rx_head;
@@ -17,7 +32,10 @@ typedef struct {
     uint8_t  connect_started;
     uint32_t connect_addr;
     uint16_t connect_port;
-    uint8_t  rx_buf[NETSTACK_IPC_RX_CAP];
+    union {
+        uint8_t stream[NETSTACK_IPC_RX_CAP];
+        ipc_udp_rx_queue_t udp;
+    } rx;
 } ipc_sock_meta_t;
 
 static ipc_sock_meta_t g_ipc_meta[MAX_SOCKETS];
@@ -31,27 +49,43 @@ static uint32_t alloc_generation(void) {
     return g;
 }
 
-/* UDP datagram delivery: preserve bounded datagram-drop behavior. */
+static void udp_queue_drop(ipc_sock_meta_t *m) {
+    if (m->rx.udp.dropped != UINT32_MAX) {
+        m->rx.udp.dropped++;
+    }
+}
+
+/* UDP datagram delivery: one bounded queue entry per datagram, keeping the
+ * sender IP/port with that datagram. Oversized datagrams and queue overflow
+ * are dropped whole (tail drop), never partially copied or merged. */
 static void ipc_rx_callback(int sock_id, uint32_t src_ip, uint16_t src_port,
                             const uint8_t *data, uint16_t len) {
-    if (sock_id < 0 || sock_id >= MAX_SOCKETS || !data || len == 0u) {
+    if (sock_id < 0 || sock_id >= MAX_SOCKETS) {
         return;
     }
     ipc_sock_meta_t *m = &g_ipc_meta[sock_id];
-    if (!m->in_use) {
+    if (!m->in_use || m->proto != NETSTACK_PROTO_UDP) {
         return;
     }
-    m->last_src_ip = src_ip;
-    m->last_src_port = src_port;
-
-    for (uint16_t i = 0; i < len; i++) {
-        if (m->rx_count >= NETSTACK_IPC_RX_CAP) {
-            break; /* Bounded datagram drop; TCP uses ipc_tcp_rx_deliver instead. */
-        }
-        m->rx_buf[m->rx_tail] = data[i];
-        m->rx_tail = (uint16_t)((m->rx_tail + 1u) % NETSTACK_IPC_RX_CAP);
-        m->rx_count++;
+    if (len > 0u && !data) {
+        udp_queue_drop(m);
+        return;
     }
+    if (len > NETSTACK_IPC_MAX_PAYLOAD ||
+        m->rx.udp.count >= NETSTACK_IPC_UDP_QUEUE_DEPTH) {
+        udp_queue_drop(m);
+        return;
+    }
+
+    ipc_udp_dgram_t *d = &m->rx.udp.items[m->rx.udp.tail];
+    d->len = len;
+    d->src_ip = src_ip;
+    d->src_port = src_port;
+    if (len > 0u) {
+        memcpy(d->data, data, len);
+    }
+    m->rx.udp.tail = (uint16_t)((m->rx.udp.tail + 1u) % NETSTACK_IPC_UDP_QUEUE_DEPTH);
+    m->rx.udp.count++;
 }
 
 /* TCP stream delivery: accept as much as fits in the bounded ring and report
@@ -76,7 +110,7 @@ static uint16_t ipc_tcp_rx_deliver(int sock_id, uint32_t src_ip, uint16_t src_po
     uint16_t free_bytes = (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count);
     uint16_t take = (len < free_bytes) ? len : free_bytes;
     for (uint16_t i = 0; i < take; i++) {
-        m->rx_buf[m->rx_tail] = data[i];
+        m->rx.stream[m->rx_tail] = data[i];
         m->rx_tail = (uint16_t)((m->rx_tail + 1u) % NETSTACK_IPC_RX_CAP);
         m->rx_count++;
     }
@@ -415,32 +449,51 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
             if (max_out == 0u || max_out > NETSTACK_IPC_MAX_PAYLOAD) {
                 max_out = NETSTACK_IPC_MAX_PAYLOAD;
             }
-            if (m->rx_count == 0u) {
-                if (m->proto == NETSTACK_PROTO_TCP) {
-                    resp->status = ipc_tcp_recv_empty_status(socket_get(req->sock_id));
+            if (m->proto == NETSTACK_PROTO_UDP) {
+                if (m->rx.udp.count == 0u) {
+                    resp->status = NETSTACK_IPC_ERR_AGAIN;
                     resp->sock_id = req->sock_id;
                     resp->cap_generation = m->generation;
-                } else {
-                    resp->status = NETSTACK_IPC_ERR_AGAIN;
+                    break;
                 }
+                ipc_udp_dgram_t *d = &m->rx.udp.items[m->rx.udp.head];
+                uint16_t take = (d->len < max_out) ? d->len : max_out;
+                if (take > 0u) {
+                    memcpy(resp->data, d->data, take);
+                }
+                resp->status = NETSTACK_IPC_OK;
+                resp->sock_id = req->sock_id;
+                resp->cap_generation = m->generation;
+                resp->peer_addr = d->src_ip;
+                resp->peer_port = d->src_port;
+                resp->data_len = take;
+                /* A short receive buffer truncates and discards the rest of
+                 * this datagram; the next RECV starts at the next datagram. */
+                m->rx.udp.head = (uint16_t)((m->rx.udp.head + 1u) % NETSTACK_IPC_UDP_QUEUE_DEPTH);
+                m->rx.udp.count--;
+                break;
+            }
+            if (m->rx_count == 0u) {
+                resp->status = ipc_tcp_recv_empty_status(socket_get(req->sock_id));
+                resp->sock_id = req->sock_id;
+                resp->cap_generation = m->generation;
                 break;
             }
             uint16_t take = (m->rx_count < max_out) ? m->rx_count : max_out;
             for (uint16_t i = 0; i < take; i++) {
-                resp->data[i] = m->rx_buf[m->rx_head];
+                resp->data[i] = m->rx.stream[m->rx_head];
                 m->rx_head = (uint16_t)((m->rx_head + 1u) % NETSTACK_IPC_RX_CAP);
                 m->rx_count--;
             }
             resp->status = NETSTACK_IPC_OK;
             resp->sock_id = req->sock_id;
+            resp->cap_generation = m->generation;
             resp->peer_addr = m->last_src_ip;
             resp->peer_port = m->last_src_port;
             resp->data_len = take;
-            if (m->proto == NETSTACK_PROTO_TCP) {
-                /* Advertise newly available receive capacity. */
-                (void)tcp_advertise_window(req->sock_id,
-                                           (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count));
-            }
+            /* Advertise newly available receive capacity. */
+            (void)tcp_advertise_window(req->sock_id,
+                                       (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count));
             break;
         }
 
