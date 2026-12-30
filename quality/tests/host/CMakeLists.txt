@@ -2906,6 +2906,17 @@ target_compile_options(test_mobile_security_wp003r PRIVATE -UNDEBUG -Wall -Wextr
 add_test(NAME host_test_mobile_security_wp003r COMMAND test_mobile_security_wp003r)
 set_tests_properties(host_test_mobile_security_wp003r PROPERTIES LABELS "mobile;security;service")
 
+add_executable(test_at_response_parser
+    ${CMAKE_SOURCE_DIR}/quality/tests/mobile/host/test_at_response_parser.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/at_response_parser.c
+)
+target_include_directories(test_at_response_parser PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem
+)
+target_compile_options(test_at_response_parser PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_at_response_parser COMMAND test_at_response_parser)
+set_tests_properties(host_test_at_response_parser PROPERTIES LABELS "mobile;driver")
+
 add_executable(test_devmgr
     test_devmgr.c
     ${CMAKE_SOURCE_DIR}/core/services/devmgr/devmgr_core.c
