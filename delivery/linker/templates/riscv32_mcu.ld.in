@@ -15,19 +15,22 @@ MEMORY
 }
 
 __stack_size = {{ board.runtime.kernel_stack }};
+__app_stack_size = {{ board.runtime.application_stack }};
+__heap_size = {{ board.runtime.heap }};
 __stack_top = ORIGIN({{ ram_region_name | upper }}) + LENGTH({{ ram_region_name | upper }});
 __stack_limit = __stack_top - __stack_size;
 
 SECTIONS
 {
-  /* ── Entry Point & Traps ───────────────────────────────────────── */
+  /* ── Entry Point & Traps (Flash/ROM) ───────────────────────────── */
   .init : ALIGN({{ board.boot.vector_alignment }})
   {
+    __flash_start = .;
     KEEP(*(.text.init))
     KEEP(*(.text.boot))
   } > {{ flash_region_name | upper }}
 
-  /* ── Read-only code & data (Flash) ─────────────────────────────── */
+  /* ── Read-only code & data (Flash/ROM) ─────────────────────────── */
   .text : ALIGN(4)
   {
     *(.text)
@@ -61,29 +64,61 @@ SECTIONS
     __subsys_tests_end = .;
   } > {{ flash_region_name | upper }}
 
+  /* ── Immutable Flash-resident application images (read/exec only) ─ */
+  .app_images : ALIGN(16)
+  {
+    __app_images_start = .;
+    KEEP(*(.app_images))
+    KEEP(*(.app_images.*))
+    __app_images_end = .;
+  } > {{ flash_region_name | upper }}
+
   /* ── Initialized data (Runtime in DTIM/SRAM, LMA in Flash) ───────── */
   .data : ALIGN(4)
   {
     __data_start = .;
     *(.data)
     *(.data.*)
+    *(.sdata)
+    *(.sdata.*)
     . = ALIGN(4);
     __data_end = .;
   } > {{ ram_region_name | upper }} AT > {{ flash_region_name | upper }}
 
   __data_load = LOADADDR(.data);
+  __flash_end = __data_load + SIZEOF(.data);
+  PROVIDE(__global_pointer$ = __data_start + 0x800);
 
   /* ── Zero-initialized data (BSS in DTIM/SRAM) ──────────────────── */
   .bss (NOLOAD) : ALIGN(4)
   {
     bss_start = .;
     __bss_start = .;
+    *(.sbss)
+    *(.sbss.*)
     *(.bss)
     *(.bss.*)
     *(COMMON)
     . = ALIGN(4);
     bss_end = .;
     __bss_end = .;
+  } > {{ ram_region_name | upper }}
+
+  /* ── Persistent storage (preserved across warm reset) ──────────── */
+  .pstore (NOLOAD) : ALIGN(4)
+  {
+    _pstore_start = .;
+    KEEP(*(.pstore))
+    . = ALIGN(4);
+    _pstore_end = .;
+  } > {{ ram_region_name | upper }}
+
+  /* ── Optional static heap reservation ──────────────────────────── */
+  .heap (NOLOAD) : ALIGN(8)
+  {
+    __heap_start = .;
+    . = . + __heap_size;
+    __heap_end = .;
   } > {{ ram_region_name | upper }}
 
   . = ALIGN(8);
@@ -93,7 +128,13 @@ SECTIONS
 
   /* ── Link-time Verification Assertions ─────────────────────────── */
   ASSERT(__static_end <= __stack_limit,
-         "ERROR: Bharat-OS DTIM/SRAM overflow: .data + .bss exceeds available memory")
+         "ERROR: Bharat-OS DTIM/SRAM overflow: .data + .bss + .pstore + .heap exceeds available memory")
+  ASSERT(__flash_end <= ORIGIN({{ flash_region_name | upper }}) + LENGTH({{ flash_region_name | upper }}),
+         "ERROR: Bharat-OS Flash overflow: .init + .text + .rodata + .app_images + .data LMA exceeds available Flash")
+{% if flash_region_name != ram_region_name %}
+  ASSERT(__data_load >= __data_end || __flash_end <= __data_start,
+         "ERROR: Bharat-OS LMA/VMA overlap between Flash .data load image and SRAM .data")
+{% endif %}
 
   /DISCARD/ :
   {

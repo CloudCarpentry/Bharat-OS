@@ -286,10 +286,31 @@ void sched_note_irq_origin(bool from_kernel) {
 /* Most interrupts from other CPUs bring a request or an answer, and no thread to run. If
  * each of them ended the turn, a service that was just woken would lose its CPU to a program
  * that computes, and wait for that one's whole time slice. */
-static bool sched_keeps_turn(const sched_rq_t *rq) {
+static bool sched_may_go_on(const sched_rq_t *rq) {
   const bh_thread_t *current = rq->current_thread;
   return current && current != rq->idle_thread && current->state == THREAD_STATE_RUNNING &&
-         current->migration_state == SCHED_MIG_NONE && !rq->ready_added && !rq->move_needs_switch;
+         current->migration_state == SCHED_MIG_NONE && !rq->move_needs_switch;
+}
+
+static bool sched_keeps_turn(const sched_rq_t *rq) {
+  return !rq->ready_added && sched_may_go_on(rq);
+}
+
+/* The running thread is not in the queue, so the best one there may be worse than it. Only a
+ * thread that gives up its turn itself lets such a one run. Fair scheduling has no such order. */
+static bool sched_outranks_waiting(sched_rq_t *rq) {
+  const bh_thread_t *current = rq->current_thread;
+  if (rq->policy == SCHED_POLICY_CLOUD_FAIR || !sched_may_go_on(rq)) {
+    return false;
+  }
+  if (rq->policy == SCHED_POLICY_EDF) {
+    const bh_thread_t *next = sched_edf_pick_next(rq);
+    return !next || current->absolute_deadline_ms < next->absolute_deadline_ms;
+  }
+  const bool highest = rq->policy != SCHED_POLICY_ROUND_ROBIN;
+  const int best = sched_pick_priority_from_bitmap(rq, highest);
+  return best < 0 || (highest ? current->priority > (uint32_t)best
+                              : current->priority < (uint32_t)best);
 }
 
 void sched_irq_work_add(sched_irq_work_t *work) {
@@ -309,7 +330,14 @@ static void sched_run_irq_work(sched_rq_t *rq) {
   }
 }
 
-static void sched_serve_and_choose(bool may_keep_turn) {
+typedef enum {
+  SCHED_TURN_GIVEN_UP, /* the thread yields, sleeps or ends */
+  SCHED_TURN_OVER,     /* its time is over, or a better one is ready */
+  SCHED_TURN_INTERRUPTED,
+} sched_turn_t;
+
+static void sched_serve_and_choose(sched_turn_t turn) {
+  bool may_keep_turn = turn == SCHED_TURN_INTERRUPTED;
   uint32_t core = sched_current_core_or_panic();
   hal_irq_state_t irq_state = hal_irq_save_disable(); // Fast path local lockless
 
@@ -407,7 +435,9 @@ static void sched_serve_and_choose(bool may_keep_turn) {
     return;
   }
 
-  if (may_keep_turn && sched_keeps_turn(rq)) {
+  if ((may_keep_turn && sched_keeps_turn(rq)) ||
+      (turn != SCHED_TURN_GIVEN_UP && sched_outranks_waiting(rq))) {
+    rq->ready_added = false;
     sched_publish_load(rq);
     hal_irq_restore(irq_state);
     return;
@@ -422,7 +452,7 @@ static void sched_serve_and_choose(bool may_keep_turn) {
   sched_switch_to(next, core, irq_state);
 }
 
-void sched_reschedule(void) { sched_serve_and_choose(false); }
+void sched_reschedule(void) { sched_serve_and_choose(SCHED_TURN_GIVEN_UP); }
 
 
 
@@ -518,7 +548,7 @@ void sched_handle_ipi(hal_ipi_reason_t reason) {
       return;
     }
     bool idle = sched_idle_irq_begin(rq);
-    sched_serve_and_choose(true);
+    sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
     sched_idle_irq_end(rq, idle);
   }
 }
@@ -614,7 +644,7 @@ static void sched_serve_tick(void) {
   } else {
       if (current->cpu_time_consumed >= current->time_slice_ms) {
         current->cpu_time_consumed = 0U;
-        sched_reschedule();
+        sched_serve_and_choose(SCHED_TURN_OVER);
         return;
       }
 
@@ -629,7 +659,7 @@ static void sched_serve_tick(void) {
                                      ? 0U
                                      : ((~0U) << (current->priority + 1U));
           if ((rq->ready_bitmap & higher_mask) != 0U) {
-            sched_reschedule();
+            sched_serve_and_choose(SCHED_TURN_OVER);
             return;
           }
       }
