@@ -28,6 +28,8 @@
 void sched_tick_init(sched_rq_t *rq) {
   rq->tick_length = rq->tick_hz != 0U ? hal_timer_read_freq() / rq->tick_hz : 0U;
   rq->tick_time = hal_timer_read_counter();
+  rq->charged_until = rq->tick_time;
+  rq->ms_length = (uint32_t)(hal_timer_read_freq() / 1000U);
 }
 
 /* Runs in every interrupt of a sleeping CPU, so it divides only if a tick has passed. */

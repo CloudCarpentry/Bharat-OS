@@ -45,6 +45,7 @@ kstatus_t sched_begin_kernel_work(void) {
 }
 bool linux_object_claim(int *in_use) { return *in_use ? false : (*in_use = 1, true); }
 void linux_object_release(int *in_use) { *in_use = 0; }
+uint64_t sched_usage_time_us(const sched_usage_t *usage) { return (uint64_t)usage->time_ms * 1000U; }
 void linux_family_usage(const bh_process_t *process, sched_usage_t *out) { (void)process; (void)out; }
 bh_status_t bh_copy_from_user(void *to, const void *from, size_t size) {
     if (g_bad_buffer) return BH_ERR_FAULT;

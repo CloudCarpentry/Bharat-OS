@@ -447,6 +447,8 @@ typedef struct sched_rq {
     bool idle_for_a_tick; /* no other thread ran since the last tick */
     uint64_t tick_time;   /* counter of the clock when total_ticks last changed */
     uint64_t tick_length; /* counter steps per tick */
+    uint32_t ms_length;   /* counter steps per millisecond, 0 before the CPU has its clock */
+    uint64_t charged_until; /* counter up to which the threads have their time, see sched_charge_time() */
     uint64_t tick_stopped_until;
     uint32_t tick_hz;
     uint32_t served; /* times this CPU served its queues; see sched_cpu_is_silent() */
@@ -516,7 +518,8 @@ typedef struct {
     uint32_t preempts; /* had to give its CPU to another thread */
     uint32_t moves;    /* arrived on another CPU, also for a system call at home */
     uint32_t flushes;  /* made other CPUs forget addresses */
-    uint32_t ticks;    /* that came while it ran */
+    uint32_t time_ms;   /* that it ran, by the clock, with the interrupts that arrived meanwhile */
+    uint32_t time_rest; /* less than a millisecond more, in steps of the clock */
 } sched_usage_t;
 
 /* CMakeLists.txt sets it by the personalities of the build */
@@ -752,7 +755,9 @@ bh_process_t *process_next(uint32_t *cursor);
  * threads of a program have one home, but each may run on another CPU. */
 bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor);
 void sched_usage_add(sched_usage_t *sum, const sched_usage_t *more);
-/* Of all threads that a process at home on this CPU has and had */
+uint64_t sched_usage_time_us(const sched_usage_t *usage);
+/* Of all threads that a process at home on this CPU has and had. What runs on another CPU was
+ * charged there up to the last tick or switch. */
 void process_usage(const bh_process_t *process, sched_usage_t *out);
 
 /* Lets a thread wait for another one of the same program, on any CPU:

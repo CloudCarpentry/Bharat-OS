@@ -605,7 +605,7 @@ static void sched_serve_tick(void) {
   }
 
   current->cpu_time_consumed++;
-  current->usage.ticks++;
+  sched_charge_time(rq);
   rq->idle_for_a_tick = current == rq->idle_thread;
   if (rq->idle_for_a_tick) {
     sched_idle_leave_space(core);
