@@ -3,7 +3,8 @@
 Status: Implemented (host-tested client only; no runtime integration yet)
 Owner: Mobile Working Group
 Related: [Native Bharat Mobile OS Architecture](README.md),
-[AT_RESPONSE_PARSER.md](AT_RESPONSE_PARSER.md), BH-TEL-001B (#1373)
+[AT_RESPONSE_PARSER.md](AT_RESPONSE_PARSER.md),
+[MODEM_STATUS_MONITOR.md](MODEM_STATUS_MONITOR.md), BH-TEL-001B (#1373)
 
 ## Purpose
 
