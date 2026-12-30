@@ -49,6 +49,23 @@ every free object fits every request for its size.
 - **Shared caches.** Each size has its own lock. One bit says whether a page has a free object, and one bit
   says whether an object is free.
 - **Release.** The description of the page (`page_t`) names the cache. Nothing is searched.
+- **Empty pages** go back to the page allocator, see below.
+
+### Return of empty pages
+
+A burst can leave a cache with up to 64 pages, 256 KiB for each size, that nobody uses. `kfree()` does not
+return them: it would then sometimes take much longer, and an interrupt handler may not free pages at all.
+The monitor threads do it instead, with background priority, every 1,000 ticks:
+
+1. Each CPU gives its stocks back, because one object in a stock holds back a whole page. A size with a single
+   page is left alone.
+2. CPU 0 returns each page that has no object in use and had none 1,000 ticks before. A page that is only
+   empty for a moment therefore stays.
+3. Every cache keeps one empty page, so that the next allocation is quick, also in an interrupt handler.
+
+The lock of a cache is held for one page at a time. Two limits follow from this design: if threads of higher
+priority never leave CPU 0 idle, nothing is returned, and one object in use holds back its whole page, because the
+kernel cannot move objects.
 
 ## RT_POOL
 
@@ -171,7 +188,8 @@ sizes, 112 KiB for four CPUs instead of 208, and prints how many are used.
 ## Rules for kernel code
 
 - An interrupt handler gets only what its CPU keeps or a cache holds, and `kmalloc()` can return `NULL`. It
-  must not free whole pages.
+  must not free whole pages. After a quiet time a cache may hold one page only, so a handler that needs many
+  objects at once must have them before.
 - Real-time code allocates when it starts, not in its loop.
 - `kfree()` takes only what `kmalloc()` or `kzalloc()` returned, and only once. Everything else stops the
   kernel with `KMEM: bad free of <address> from PC: <caller>`: a second release, a pointer into the middle of
@@ -188,7 +206,7 @@ A fixed number of steps is not a fixed time. Waiting for a lock, caches, the mem
 |---|---|---|
 | P1 | Detection of a second release after somebody else got the object | not possible with a pointer alone |
 | P1 | Reservation for admitted programs | only the priority counts |
-| P1 | Return of empty pages from SLAB | a cache keeps every page, up to 64 |
+| P2 | Return of empty pages at once when memory runs out | only every 1,000 ticks |
 | P1 | Measured times of locks and disabled interrupts | bounds in steps, in the report |
 | P1 | Use and exhaustion of the pools in a running product | the log of a build with `BHARAT_KMEM_RT_REPORT`. Programs cannot ask for them, because that needs a new kernel interface |
 | P2 | Bounded blocks of any size, such as TLSF | no path that has to be bounded needs one |
@@ -199,7 +217,7 @@ A fixed number of steps is not a fixed time. Waiting for a lock, caches, the mem
 | Test | What it checks |
 |---|---|
 | `quality/tests/host/mm/test_page_allocator.c` | joining, bounded release, misuse, remote frees with threads |
-| `quality/tests/host/mm/test_slab_stock.c` | stocks, exhaustion, wrong pointers and second releases |
+| `quality/tests/host/mm/test_slab_stock.c` | stocks, exhaustion, wrong pointers and second releases, the return of empty pages while others allocate |
 | `quality/tests/host/mm/test_rt_pool.c` | who gets reserved objects, the fallback or its absence, frees by other CPUs. Built for both modes |
 | `tools/build/tests/test_rt_pool_config.py` | sizes for each CPU, wrong settings, the suggested sizes |
 | `quality/benchmarks/kernel/kmem_bench.c` | instructions and times on four CPUs |

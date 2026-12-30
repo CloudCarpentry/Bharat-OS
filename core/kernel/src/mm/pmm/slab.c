@@ -20,6 +20,7 @@
 
 static kcache_t slab_caches[NUM_SLAB_SIZES];
 static int slab_initialized = 0;
+static kcache_t *g_created; /* by kcache_create(), which nothing undoes */
 
 /* The caches are shared by all CPUs, and every CPU keeps some free kmalloc() objects of its
  * own in front of them. An object belongs to whoever frees it, wherever it was allocated, so
@@ -72,7 +73,12 @@ kcache_t* kcache_create(const char* name, size_t size) {
     }
 
     kcache_t* c = (kcache_t*)kmalloc(sizeof(kcache_t));
-    if (c) kcache_init(c, name, size);
+    if (!c) return NULL;
+    kcache_init(c, name, size);
+    c->next = __atomic_load_n(&g_created, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n(&g_created, &c->next, c, false, __ATOMIC_RELEASE,
+                                        __ATOMIC_RELAXED)) {
+    }
     return c;
 }
 
@@ -82,8 +88,8 @@ static void *slab_object(const kcache_t *cache, slab_ref_t ref) {
     return vptr ? vptr : (void *)(uintptr_t)paddr;
 }
 
-/* The cache of the object that starts here, or NULL if none does. Pages are only ever added, so
- * this needs no lock. */
+/* The cache of the object that starts here, or NULL if none does. A page stays
+ * with its cache as long as one of its objects is in use, so this needs no lock. */
 static kcache_t *kcache_find(phys_addr_t paddr, slab_ref_t *out) {
     const page_t *page = phys_to_page(paddr);
     if (!page || (page->flags & PAGE_FLAG_SLAB) == 0U) return NULL;
@@ -156,7 +162,12 @@ static uint32_t kcache_take(kcache_t *cache, slab_ref_t *out, uint32_t wanted) {
     spin_lock_irqsave(&cache->lock, &irq_state);
     bool added = cache->num_pages < KCACHE_MAX_PAGES;
     if (added) {
-        uint32_t p = cache->num_pages++;
+        uint32_t w = 0U;
+        while (cache->pages_used[w] == UINT32_MAX) w++;
+        const uint32_t p = w * 32U + bh_ctz_u32(~cache->pages_used[w]);
+        cache->pages_used[w] |= 1U << (p % 32U);
+        cache->pages_empty[w] &= ~(1U << (p % 32U));
+        __atomic_store_n(&cache->num_pages, cache->num_pages + 1U, __ATOMIC_RELAXED);
         cache->pages[p] = paddr;
         cache->pages_with_free[p / 32U] |= 1U << (p % 32U);
         page->object_id = (uintptr_t)cache;
@@ -180,7 +191,10 @@ static bool kcache_put(kcache_t *cache, const slab_ref_t *refs, uint32_t count) 
         const uint32_t p = refs[k] >> 8;
         const uint32_t bit = 1U << (i % 32u);
         uint32_t *word = &cache->free_bitmap[p][i / 32u];
-        ok = ok && (*word & bit) != 0U;
+        if ((*word & bit) == 0U) {
+            ok = false;
+            continue;
+        }
         __atomic_store_n(word, *word & ~bit, __ATOMIC_RELAXED);
         cache->pages_with_free[p / 32U] |= 1U << (p % 32U);
     }
@@ -272,6 +286,80 @@ static bool stock_free(uint32_t size, slab_ref_t ref) {
     hal_irq_restore(irq_state);
     if (count != 0U) (void)kcache_put(cache, surplus, count);
     return ok;
+}
+
+void kmem_return_stock(void) {
+    for (uint32_t size = 0; size < STOCK_SIZES; ++size) {
+        kcache_t *cache = &slab_caches[size];
+        /* An object in a stock holds its whole page back, but a single page stays anyway */
+        if (__atomic_load_n(&cache->num_pages, __ATOMIC_RELAXED) < 2U) continue;
+
+        slab_ref_t refs[STOCK_MAX];
+        uint32_t count = 0U;
+        hal_irq_state_t irq_state = hal_irq_save_disable();
+        slab_stock_t *stock = &g_stock[hal_cpu_get_id()];
+        while (stock->count[size] != 0U) {
+            refs[count] = stock->objects[size][--stock->count[size]];
+            unmark_stocked(size, refs[count++]);
+        }
+        hal_irq_restore(irq_state);
+        if (count != 0U) (void)kcache_put(cache, refs, count);
+    }
+}
+
+/* Takes the page from the cache if it is empty now and was so before. Looks at one page only, so
+ * that nobody waits long for the lock. */
+static phys_addr_t kcache_remove_page(kcache_t *cache, uint32_t p, bool *kept) {
+    const uint32_t w = p / 32U;
+    const uint32_t bit = 1U << (p % 32U);
+    phys_addr_t paddr = 0U;
+    hal_irq_state_t irq_state;
+    spin_lock_irqsave(&cache->lock, &irq_state);
+    uint32_t in_use = (cache->pages_used[w] & bit) == 0U ? 1U : 0U;
+    for (uint32_t i = 0; i < KCACHE_BITMAP_WORDS_PER_PAGE; ++i) in_use |= cache->free_bitmap[p][i];
+    if (in_use != 0U) {
+        cache->pages_empty[w] &= ~bit;
+    } else if (!*kept) {
+        *kept = true; /* for the next allocation, also in an interrupt handler */
+    } else if ((cache->pages_empty[w] & bit) == 0U) {
+        cache->pages_empty[w] |= bit;
+    } else {
+        paddr = cache->pages[p];
+        page_t *page = phys_to_page(paddr);
+        page->flags &= ~PAGE_FLAG_SLAB;
+        page->object_id = 0U;
+        page->reserved = 0U;
+        cache->pages[p] = 0U;
+        cache->pages_used[w] &= ~bit;
+        cache->pages_with_free[w] &= ~bit;
+        cache->pages_empty[w] &= ~bit;
+        __atomic_store_n(&cache->num_pages, cache->num_pages - 1U, __ATOMIC_RELAXED);
+    }
+    spin_unlock_irqrestore(&cache->lock, irq_state);
+    return paddr;
+}
+
+static uint32_t kcache_return_pages(kcache_t *cache) {
+    uint32_t returned = 0U;
+    bool kept = false;
+    if (__atomic_load_n(&cache->num_pages, __ATOMIC_RELAXED) < 2U) return 0U;
+    for (uint32_t p = 0; p < KCACHE_MAX_PAGES; ++p) {
+        const phys_addr_t paddr = kcache_remove_page(cache, p, &kept);
+        if (paddr == 0U) continue;
+        mm_free_page(paddr); /* not under the lock, as it takes others and clears the page */
+        ++returned;
+    }
+    return returned;
+}
+
+uint32_t kmem_return_pages(void) {
+    uint32_t returned = 0U;
+    if (!slab_initialized) return 0U;
+    for (uint32_t i = 0; i < NUM_SLAB_SIZES; ++i) returned += kcache_return_pages(&slab_caches[i]);
+    for (kcache_t *cache = __atomic_load_n(&g_created, __ATOMIC_ACQUIRE); cache; cache = cache->next) {
+        returned += kcache_return_pages(cache);
+    }
+    return returned;
 }
 
 /* Blocks of whole pages. The page allocator only has powers of two. */

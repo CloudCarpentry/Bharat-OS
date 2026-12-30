@@ -44,6 +44,10 @@ This fail-closed resolver is intentional. SLOB is not a hard-real-time or
 safety allocator: first-fit search and fragmentation make its latency
 unbounded.
 
+A SLAB cache gives empty pages back to the page allocator, but only from a
+background thread and never in `kfree()`, whose length must not depend on
+whether an object was the last one of its page. Each cache keeps one page.
+
 An interrupt handler may allocate only what its CPU keeps or what a cache holds,
 and may not free pages beyond that. The page allocator refuses the rest.
 

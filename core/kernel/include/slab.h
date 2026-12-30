@@ -19,6 +19,7 @@ typedef struct kcache {
     const char* name;
     size_t object_size;
     phys_addr_t pages[KCACHE_MAX_PAGES];
+    uint32_t pages_used[KCACHE_PAGE_WORDS]; // which of pages[] there are (1 = yes)
     uint32_t num_pages;
     uint32_t objs_per_page;
 
@@ -26,6 +27,9 @@ typedef struct kcache {
     uint32_t pages_with_free[KCACHE_PAGE_WORDS];
     // Bitmap for allocated items (1 = allocated)
     uint32_t free_bitmap[KCACHE_MAX_PAGES][KCACHE_BITMAP_WORDS_PER_PAGE];
+    // Pages without any object in use when kmem_return_pages() looked last
+    uint32_t pages_empty[KCACHE_PAGE_WORDS];
+    struct kcache* next; // of those from kcache_create()
     spinlock_t lock;
     bool has_stock; // each CPU keeps some of its objects
 } kcache_t;
@@ -37,6 +41,13 @@ void* kzalloc(size_t size);
 /* Takes only what these two returned, and only once. Everything else stops the kernel, as far as
  * it can be seen: not a second release after somebody else has got the object in between. */
 void kfree(void* ptr);
+
+/* Housekeeping, for a background thread and never for an interrupt handler: kfree() itself keeps
+ * all pages, so that it stays short. The first call gives the free objects that this CPU keeps
+ * back to the shared caches. The second gives pages back to the page allocator that had no object
+ * in use now and at the call before, except one for each cache, and returns how many. */
+void kmem_return_stock(void);
+uint32_t kmem_return_pages(void);
 
 // Aligned kernel memory allocator
 void *kmem_aligned_alloc(size_t align, size_t size);

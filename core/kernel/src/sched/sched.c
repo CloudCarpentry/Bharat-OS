@@ -186,7 +186,11 @@ static void sched_monitor_task(void) {
       sched_finish_ended_processes();
       cap_remote_retry();
       sched_report_silence();
-      if (core_id == 0U) rt_pool_report();
+      kmem_return_stock();
+      if (core_id == 0U) {
+        (void)kmem_return_pages();
+        rt_pool_report();
+      }
       sched_sleep(1000U);
     } else {
       bh_thread_yield(); /* nothing would end a sleep */

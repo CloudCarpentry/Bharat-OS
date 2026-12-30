@@ -237,6 +237,27 @@ static bool while_all_allocate(uint32_t online) {
   return ok;
 }
 
+/* What the monitor thread does once a second, when there is nothing to return */
+static bool housekeeping(void) {
+  uint32_t returned = 0U;
+  for (uint32_t i = 0; i < 2U; ++i) {
+    kmem_return_stock();
+    returned += kmem_return_pages();
+  }
+  if (returned < BLOCKS / 16U) { /* nearly_full() has just left many more */
+    smp_bench_not_measured("kmem.housekeeping");
+    return false;
+  }
+  for (uint32_t i = 0; i < SAMPLES; ++i) {
+    const uint64_t begin = bh_ktime_now();
+    kmem_return_stock();
+    (void)kmem_return_pages();
+    g_took[i] = since(begin);
+  }
+  smp_bench_report("kmem.housekeeping", g_took, SAMPLES);
+  return true;
+}
+
 bool smp_bench_run_kmem(uint32_t online) {
   bool ok = series("kmem.alloc.64", 64U, false);
   ok = series("kmem.free.64", 64U, true) && ok;
@@ -253,5 +274,6 @@ bool smp_bench_run_kmem(uint32_t online) {
     ok = freed_on_another_cpu("kmem.free.4096.other_cpu", PAGE_SIZE) && ok;
     ok = while_all_allocate(online) && ok;
   }
-  return nearly_full() && ok; /* last, as the cache keeps its pages */
+  ok = nearly_full() && ok; /* last, as the cache then has all its pages */
+  return housekeeping() && ok;
 }

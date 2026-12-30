@@ -18,6 +18,9 @@
 static uint8_t g_arena[ARENA_PAGES][PAGE_SIZE] __attribute__((aligned(4096)));
 static page_t g_page[ARENA_PAGES];
 static uint32_t g_pages;
+static pthread_mutex_t g_page_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t *g_free_pages[ARENA_PAGES];
+static uint32_t g_returned; /* how many there are of them */
 static int g_order; /* of the last block of pages */
 static uint8_t *g_block; /* the next one, or NULL: there is none */
 static uint32_t g_page_frees;
@@ -43,8 +46,14 @@ void kernel_panic(const char *text) { (void)text; assert(t_irqs_off == 0U); long
 phys_addr_t mm_alloc_page(uint32_t node) {
   (void)node;
   assert(t_irqs_off == 0U); /* it may take long */
-  uint32_t page = __atomic_fetch_add(&g_pages, 1U, __ATOMIC_RELAXED);
-  return page < g_limit ? (phys_addr_t)(uintptr_t)g_arena[page] : 0U;
+  if (g_limit == 0U) return 0U;
+  pthread_mutex_lock(&g_page_lock);
+  uint8_t *page = g_returned != 0U ? g_free_pages[--g_returned]
+                  : g_pages < g_limit ? g_arena[g_pages++] : NULL;
+  pthread_mutex_unlock(&g_page_lock);
+  if (page == NULL) return 0U;
+  phys_to_page((phys_addr_t)(uintptr_t)page)->flags = PAGE_FLAG_KERNEL;
+  return (phys_addr_t)(uintptr_t)page;
 }
 phys_addr_t mm_alloc_pages_order(int order, uint32_t node, uint32_t flags) {
   (void)node;
@@ -54,7 +63,15 @@ phys_addr_t mm_alloc_pages_order(int order, uint32_t node, uint32_t flags) {
   phys_to_page(block)->flags = flags;
   return block;
 }
-void mm_free_page(phys_addr_t page) { (void)page; __atomic_add_fetch(&g_page_frees, 1U, __ATOMIC_RELAXED); }
+void mm_free_page(phys_addr_t page) {
+  assert(t_irqs_off == 0U && (phys_to_page(page)->flags & PAGE_FLAG_SLAB) == 0U);
+  phys_to_page(page)->flags = 0U;
+  memset((void *)(uintptr_t)page, 0xAA, PAGE_SIZE); /* nobody may use it any more */
+  pthread_mutex_lock(&g_page_lock);
+  g_free_pages[g_returned++] = (uint8_t *)(uintptr_t)page;
+  ++g_page_frees;
+  pthread_mutex_unlock(&g_page_lock);
+}
 page_t *phys_to_page(phys_addr_t page) {
   const uintptr_t offset = (uintptr_t)page - (uintptr_t)g_arena;
   return offset < sizeof(g_arena) ? &g_page[offset / PAGE_SIZE] : NULL;
@@ -207,6 +224,12 @@ static void *worker(void *arg) {
   uint32_t random = 12345U + t_cpu;
   for (uint32_t i = 0; i < ROUNDS; ++i) {
     random = random * 1664525U + 1013904223U;
+    if (i % 512U == 0U) { /* now and then nearly everything is free */
+      for (uint32_t k = 0; k < SLOTS; ++k) {
+        kfree(__atomic_exchange_n(&g_exchange[k], NULL, __ATOMIC_ACQ_REL));
+      }
+      kmem_return_stock();
+    }
     size_t size = 32U << ((random >> 8) % 5U);
     uintptr_t *object = kmalloc(size);
     if (object != NULL) {
@@ -224,17 +247,121 @@ static void *worker(void *arg) {
   return NULL;
 }
 
+static uint32_t g_stop;
+static uint32_t g_returned_meanwhile;
+
+/* The housekeeping of each CPU runs on that CPU, between other work. Here it has one of its own,
+ * whose stock is always empty, and the workers return their stocks themselves. */
+static void *housekeeper(void *arg) {
+  (void)arg;
+  t_cpu = CPUS;
+  while (__atomic_load_n(&g_stop, __ATOMIC_RELAXED) == 0U) {
+    g_returned_meanwhile += kmem_return_pages();
+  }
+  return NULL;
+}
+
 static void test_cpus_exchange_objects(void) {
   pthread_t threads[CPUS];
+  pthread_t keeper;
+  assert(pthread_create(&keeper, NULL, housekeeper, NULL) == 0);
   for (uint32_t i = 0; i < CPUS; ++i) {
     assert(pthread_create(&threads[i], NULL, worker, (void *)(uintptr_t)i) == 0);
   }
   for (uint32_t i = 0; i < CPUS; ++i) {
     assert(pthread_join(threads[i], NULL) == 0);
   }
+  __atomic_store_n(&g_stop, 1U, __ATOMIC_RELAXED);
+  assert(pthread_join(keeper, NULL) == 0);
+  assert(g_returned_meanwhile != 0U);
   for (uint32_t i = 0; i < SLOTS; ++i) {
     kfree(g_exchange[i]);
   }
+}
+
+static uint32_t pages_out(void) { return g_pages - g_returned; }
+
+/* After a burst each cache keeps one empty page. A page goes only if it was empty twice in a row,
+ * and never while somebody has one of its objects, or a CPU keeps one. */
+static void test_empty_pages_go_back(void) {
+  static void *objects[CLASS_PAGES * 128U];
+  for (t_cpu = 0U; t_cpu < CPUS; ++t_cpu) kmem_return_stock();
+  t_cpu = 0U;
+  (void)kmem_return_pages();
+  (void)kmem_return_pages();
+  assert(kmem_return_pages() == 0U);
+  const uint32_t before = pages_out();
+
+  for (size_t size = 32U; size <= 2048U; size *= 2U) {
+    const uint32_t per_page = (uint32_t)(PAGE_SIZE / size);
+    const uint32_t count = 8U * per_page;
+    for (uint32_t i = 0; i < count; ++i) {
+      objects[i] = kmalloc(size);
+      assert(objects[i] != NULL);
+      memset(objects[i], 0x5A, size);
+    }
+    assert(pages_out() >= before + 7U);
+    for (uint32_t i = 1U; i < count; ++i) {
+      if (i != count / 2U) kfree(objects[i]);
+    }
+    kmem_return_stock();
+    assert(kmem_return_pages() == 0U); /* seen empty for the first time */
+    const uint32_t gone = kmem_return_pages();
+    assert(gone >= 5U && kmem_return_pages() == 0U);
+    for (size_t b = 0; b < size; ++b) {
+      assert(((uint8_t *)objects[0])[b] == 0x5A && ((uint8_t *)objects[count / 2U])[b] == 0x5A);
+    }
+
+    /* A second release is still seen after the page has gone */
+    uint32_t seen = 0U;
+    for (uint32_t i = 1U; i < count; ++i) {
+      const page_t *page = phys_to_page((phys_addr_t)(uintptr_t)objects[i]);
+      if ((page->flags & PAGE_FLAG_SLAB) != 0U) continue;
+      expect_bad_free(objects[i]);
+      ++seen;
+    }
+    assert(seen == gone * per_page);
+    kfree(objects[0]);
+    kfree(objects[count / 2U]);
+
+    /* A page in use again in between stays */
+    kmem_return_stock();
+    (void)kmem_return_pages();
+    for (uint32_t i = 0; i < count; ++i) objects[i] = kmalloc(size);
+    assert(kmem_return_pages() == 0U);
+    for (uint32_t i = 0; i < count; ++i) kfree(objects[i]);
+    kmem_return_stock();
+    assert(kmem_return_pages() == 0U);
+    (void)kmem_return_pages();
+    assert(pages_out() <= before + 1U && kmem_return_pages() == 0U);
+  }
+
+  /* What another CPU keeps holds its page, until that CPU returns it */
+  for (uint32_t i = 0; i < 128U; ++i) objects[i] = kmalloc(256U);
+  t_cpu = 1U;
+  for (uint32_t i = 0; i < 128U; i += 16U) kfree(objects[i]); /* 8 pages, one of each */
+  t_cpu = 0U;
+  for (uint32_t i = 0; i < 128U; ++i) {
+    if (i % 16U != 0U) kfree(objects[i]);
+  }
+  kmem_return_stock();
+  (void)kmem_return_pages();
+  assert(kmem_return_pages() == 0U);
+  t_cpu = 1U;
+  kmem_return_stock();
+  t_cpu = 0U;
+  (void)kmem_return_pages();
+  assert(kmem_return_pages() >= 6U);
+
+  /* Also the pages of a cache with a size of its own */
+  kcache_t *cache = kcache_create("test", 240U);
+  assert(cache != NULL);
+  for (uint32_t i = 0; i < 5U * 17U; ++i) objects[i] = kcache_alloc(cache);
+  assert(cache->num_pages == 5U);
+  for (uint32_t i = 0; i < 5U * 17U; ++i) kcache_free(cache, objects[i]);
+  (void)kmem_return_pages();
+  assert(kmem_return_pages() == 4U && cache->num_pages == 1U);
+  assert(kcache_alloc(cache) == objects[0]);
 }
 
 static void test_no_memory(void) {
@@ -305,6 +432,7 @@ int main(void) {
   test_nothing_is_lost(64U, 16U);
   test_nothing_is_lost(256U, 16U);
   test_nothing_is_lost(512U, 0U);
+  test_empty_pages_go_back();
   test_no_memory();
   printf("test_slab_stock passed\n");
   return 0;
