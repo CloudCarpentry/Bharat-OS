@@ -152,6 +152,53 @@ Without thresholds the result is labeled `REPORT_ONLY`; incompatible or
 incomplete reports are `BLOCKED`, and exceeded limits are `FAIL`. This is a
 developer-invoked workflow, not a mandatory build matrix or PR gate.
 
+### Compare isolated baseline and candidate builds
+
+For a genuine revision-to-revision comparison, the build helper creates
+detached worktrees and separate build directories; it does not reset or build
+inside the active checkout. It writes deterministic JSON and Markdown plus
+per-revision build logs to a new or empty output directory:
+
+```bash
+python3 -m tools.build.compare_build_revisions \
+  --baseline-revision <BASE_COMMIT> \
+  --candidate-revision <CANDIDATE_COMMIT> \
+  --target riscv32_rtos_mpu_small_headless \
+  --output-dir build/product-regression-report \
+  --smoke
+```
+
+The initially supported targets are `riscv32_rtos_mpu_small_headless` and
+`x86_64_desktop_gui`. Omit `--smoke` to build and package both revisions
+without launching QEMU; that result explicitly says `NOT_RUN`. Optional
+`--max-*-growth` arguments pass approved thresholds to the existing comparator.
+Omitting them keeps growth informational (`REPORT_ONLY`). The command rejects
+identical revisions, missing/stale ELF evidence, mismatched configurations,
+and incomplete reports. It records exact revisions, report and run-manifest
+digests normalized to ignore temporary worktree paths, plus artifact SHA-256.
+
+The `tools/build/product_resource_report.py` command can also summarize an
+already generated footprint report and run manifest without building:
+
+```bash
+python3 -m tools.build.product_resource_report \
+  --footprint-report build/<preset>/manifests/footprint-report.json \
+  --run-manifest build/<preset>/manifests/run-manifest.json \
+  --target-yaml delivery/targets/qemu/riscv32_rtos_mpu_small_headless.yaml \
+  --format json
+```
+
+Use `--format markdown` for a readable report. Optional
+`--low-ram-headroom-bytes`, `--low-flash-headroom-bytes`, and
+`--low-boot-headroom-bytes` values emit warnings only; no warning budget is
+assumed. Missing capacity and runtime-allocation evidence remains unknown.
+
+The manual **Product footprint regression report** workflow is an opt-in
+`workflow_dispatch` job. It accepts a baseline revision, candidate revision,
+one supported target, optional explicit growth/headroom thresholds, and an
+optional existing QEMU smoke run. It uploads the JSON/Markdown report and logs;
+it does not run on `pull_request` and does not add mandatory PR build cost.
+
 ## Comprehensive Verification & Test Suite
 
 Run these 4 verification steps to ensure environment readiness, headless targets, layer contracts, and host unit tests all pass:
