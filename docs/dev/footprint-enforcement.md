@@ -39,10 +39,22 @@ In addition to the profile admission check above, [`tools/build/elf_measurement.
    - Enforces configurable growth thresholds on `.text`, `.bss`, `per_cpu_storage_bytes`, `packaged_file_bytes`, and `static_lower_bound_ram_bytes`.
    - Requires matching ELF architecture and complete `configuration` metadata in both reports. It compares board, target, memory profile, personality, CPU count, compiler, toolchain, and build options; missing or conflicting metadata returns `BLOCKED`. Git revision is intentionally not a compatibility key.
 
-The comparison helper currently has no production caller; its only in-repository
-call is its unit test. Packaging produces individual footprint reports but
-does not yet run a baseline-versus-candidate regression comparison. Integrating
-this helper into a PR baseline/candidate gate is follow-up work.
+Packaging now adds normalized `configuration` metadata to each measured ELF
+report using the resolved target, CMake cache, generated compiler metadata, and
+generated configuration header. Git revision and tracked-worktree state are
+recorded separately as provenance and are not compatibility keys. If required
+build evidence is absent or contradictory, the package report records an
+unavailable configuration rather than inventing values.
+
+Developers can compare two package reports with
+`python3 -m tools.build.footprint_comparison --baseline <report> --candidate
+<report>`. The command invokes `compare_footprint_measurements()` directly,
+prints text or deterministic JSON, and accepts explicit per-metric growth
+limits. Without limits its result is `REPORT_ONLY`; incomplete or incompatible
+evidence exits non-zero as `BLOCKED`, and exceeded configured limits exit
+non-zero as `FAIL`. This opt-in command is not a mandatory build matrix or PR
+gate. See the [BH-QA-016B review](../reviews/BH-QA-016B-FOOTPRINT-INTEGRATION.md)
+for the integration evidence and current qualification status.
 
 ## Rejection rules
 
