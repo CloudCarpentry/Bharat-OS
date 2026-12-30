@@ -15,7 +15,6 @@ set(NETSTACK_SRC
     src/netstack_auth.c
     src/netstack_ipc.c
     src/netstack_runtime.c
-    src/netstack_stubs.c
     src/netstack_transfer.c
     src/netstack_transport.c
     src/socket_table.c

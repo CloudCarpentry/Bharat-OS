@@ -33,7 +33,8 @@ int netstack_runtime_init(netstack_runtime_t *rt,
         config->identity.boot_session_id == 0ULL) {
         return -1;
     }
-    if (config->external_backend.poll == NULL && config->external_backend.ctx != NULL) {
+    if (config->external_backend.poll == NULL &&
+        (config->external_backend.ctx != NULL || config->external_backend.is_ready != NULL)) {
         return -1;
     }
 
@@ -44,7 +45,9 @@ int netstack_runtime_init(netstack_runtime_t *rt,
 
     rt->identity = config->identity;
     rt->external_backend = config->external_backend;
-    rt->external_ready = (config->external_backend.poll != NULL);
+    rt->external_ready = config->external_backend.poll != NULL &&
+                         (config->external_backend.is_ready == NULL ||
+                          config->external_backend.is_ready(config->external_backend.ctx));
     rt->initialized = true;
     return 0;
 }
@@ -70,6 +73,8 @@ int32_t netstack_runtime_step(netstack_runtime_t *rt, uint32_t packet_budget) {
      * when no real backend is bound. */
     if (rt->external_backend.poll) {
         rt->external_backend.poll(rt->external_backend.ctx, packet_budget);
+        rt->external_ready = rt->external_backend.is_ready == NULL ||
+                             rt->external_backend.is_ready(rt->external_backend.ctx);
     }
 
     /* Run due TCP retransmission and TIME_WAIT timers. */
@@ -86,7 +91,16 @@ uint64_t netstack_runtime_next_wait_ms(const netstack_runtime_t *rt) {
     if (!rt || !rt->initialized) {
         return UINT64_MAX;
     }
-    return tcp_next_wait_ms();
+    uint64_t timer_wait = tcp_next_wait_ms();
+    if (rt->external_ready) {
+        /* Poll an active network backend on a finite cadence instead of blocking
+         * forever on IPC, without busy-spinning. */
+        const uint64_t backend_poll_ms = 1ULL;
+        if (timer_wait == UINT64_MAX || timer_wait > backend_poll_ms) {
+            timer_wait = backend_poll_ms;
+        }
+    }
+    return timer_wait;
 }
 
 bool netstack_runtime_external_ready(const netstack_runtime_t *rt) {

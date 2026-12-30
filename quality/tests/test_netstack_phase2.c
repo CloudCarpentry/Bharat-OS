@@ -14,12 +14,8 @@
 #include "loopback.h"
 #include "driver_virtio_adapter.h"
 
-// Expose internal mocked function
-extern void virtio_net_mock_rx(const void *buffer, size_t length);
-
-// The adapter scans PCI for a NIC. No bus exists on the host, so report none.
-int pci_enumerate(void) { return 0; }
-struct pci_device *pci_get_device_list(void) { return NULL; }
+/* No authorized network backend is bound in this test. External TX must
+ * fail closed instead of reporting success through a no-op stub. */
 
 int rx_callback_called = 0;
 uint16_t last_rx_len = 0;
@@ -81,7 +77,7 @@ void test_ethernet() {
 
     uint8_t dest_mac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
     int res = ethernet_tx(&nb, dest_mac, 0x0800);
-    assert(res == 0);
+    assert(res != 0); /* unbound backend: explicit failure, no silent mock */
     assert(netbuf_len(&nb) == 14);
 
     ethhdr_t *eth = (ethhdr_t *)netbuf_data(&nb);
@@ -93,7 +89,6 @@ void test_ethernet() {
 
 void test_loopback_and_udp() {
     socket_table_init();
-    virtio_adapter_init();
 
     int sock = socket_create();
     assert(sock >= 0);
@@ -120,7 +115,6 @@ void test_loopback_and_udp() {
 
 void test_custom_ip_udp() {
     socket_table_init();
-    virtio_adapter_init();
 
     // Change local IP
     uint32_t new_ip = IPV4_ADDR(4, 3, 2, 1); // 4.3.2.1
@@ -180,7 +174,6 @@ void test_ipv4_loopback_still_selects_loopback_when_unconfigured() {
 
 void test_udp_uses_configured_ipv4_source_selection() {
     socket_table_init();
-    virtio_adapter_init();
     ipv4_set_local_ip(IPV4_ADDR(10, 0, 0, 1)); // 10.0.0.1
 
     int sock = socket_create();

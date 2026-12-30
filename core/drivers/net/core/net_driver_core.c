@@ -96,9 +96,13 @@ int netdrv_submit_tx(netdrv_device_t* dev, packet_buf_t* pkt, uint8_t queue_id) 
         return -1;
     }
 
-    if (dev->ops->tx(dev, pkt, queue_id) != 0) {
+    int tx_rc = dev->ops->tx(dev, pkt, queue_id);
+    if (tx_rc != 0) {
         dev->stats.tx_errors++;
-        return -1;
+        if (tx_rc == NETDRV_ERR_BACKPRESSURE) {
+            dev->stats.tx_drops++;
+        }
+        return tx_rc;
     }
 
     dev->stats.tx_packets++;
