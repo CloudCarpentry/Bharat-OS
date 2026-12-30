@@ -590,8 +590,11 @@ set(KERNEL_SRCS
     src/lib/base/status.c
     src/mm/dma/dma.c
     src/mm/dma/dma_grant.c
-    src/mm/zswap.c
 )
+
+if(BHARAT_ENABLE_DEMAND_PAGING)
+    list(APPEND KERNEL_SRCS src/mm/zswap.c)
+endif()
 
 if(BHARAT_ENABLE_IOMMU)
     list(APPEND KERNEL_SRCS src/mm/dma/iova.c src/tests/ktest_iova.c)
@@ -828,7 +831,11 @@ elseif(ARCH MATCHES "arm.*64" OR ARCH MATCHES "aarch64")
 elseif(ARCH STREQUAL "riscv32")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,elf32lriscv")
     if(BHARAT_PROFILE_MPU_ONLY)
-        target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=0x80000000")
+        if(DEFINED BHARAT_KERNEL_LOAD_BASE AND NOT BHARAT_KERNEL_LOAD_BASE STREQUAL "")
+            target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=${BHARAT_KERNEL_LOAD_BASE}")
+        else()
+            target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=0x80000000")
+        endif()
     endif()
 elseif(ARCH STREQUAL "arm32")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,armelf")

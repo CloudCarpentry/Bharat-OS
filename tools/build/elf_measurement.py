@@ -627,3 +627,190 @@ def validate_boot_memory_layout(
         "ram_origin": ram_origin,
         "ram_end": ram_end,
     }
+
+
+def account_physical_memory(
+    *,
+    ram_origin: int,
+    ram_size: int,
+    elf_report: Dict[str, Any],
+    boot_stack_bytes: int = 0,
+    pmm_metadata_bytes: int = 0,
+    kernel_heap_bytes: int = 0,
+    user_base: Optional[int] = None,
+    user_size: int = 0,
+    user_granule: int = 0x4000,
+    dtb_start: Optional[int] = None,
+    dtb_size: int = 0,
+    dtb_reclaimable: bool = True,
+    init_module_start: Optional[int] = None,
+    init_module_size: int = 0,
+    boot_module_reclaimable: bool = False,
+    min_free_headroom_bytes: int = 0,
+    reserved_regions: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Produce complete physical RAM accounting from an ELF report and boot layout."""
+    violations: List[str] = []
+    ram_end = _check_u64_add(ram_origin, ram_size, "ram")
+
+    sections = elf_report.get("sections", {})
+    load_segments = elf_report.get("load_segments", [])
+    ram_segments = [
+        seg for seg in load_segments
+        if seg.get("paddr", 0) >= ram_origin and seg.get("paddr", 0) < ram_end
+    ]
+    if ram_segments:
+        kernel_start = min(int(seg["paddr"]) for seg in ram_segments)
+        kernel_end = max(_check_u64_add(int(seg["paddr"]), int(seg["memory_bytes"]), "kernel_seg") for seg in ram_segments)
+    else:
+        kernel_start = ram_origin
+        kernel_end = ram_origin
+
+    kernel_span_bytes = max(0, kernel_end - kernel_start)
+    text_bytes = int(sections.get("text_bytes", 0))
+    rodata_bytes = int(sections.get("rodata_bytes", 0))
+    data_bytes = int(sections.get("data_bytes", 0))
+    bss_bytes = int(sections.get("bss_bytes", 0))
+    pstore_bytes = int(sections.get("pstore_bytes", 0))
+    padding_bytes = int(elf_report.get("alignment_padding_bytes", 0))
+
+    for label, val in [
+        ("boot_stack_bytes", boot_stack_bytes),
+        ("pmm_metadata_bytes", pmm_metadata_bytes),
+        ("kernel_heap_bytes", kernel_heap_bytes),
+        ("user_size", user_size),
+        ("dtb_size", dtb_size),
+        ("init_module_size", init_module_size),
+        ("min_free_headroom_bytes", min_free_headroom_bytes),
+    ]:
+        if val < 0:
+            violations.append(f"Negative size for {label}: {val}")
+
+    named_regions: List[Tuple[int, int, str]] = []
+    if kernel_span_bytes > 0:
+        named_regions.append((kernel_start, kernel_end, "kernel"))
+    if user_base is not None and user_size > 0:
+        if user_granule <= 0 or (user_granule & (user_granule - 1)) != 0:
+            violations.append(f"Invalid MPU granule size: {user_granule}")
+        else:
+            if user_base % user_granule != 0:
+                violations.append(f"MPU user_base 0x{user_base:x} not aligned to 0x{user_granule:x}")
+            if user_size % user_granule != 0:
+                violations.append(f"MPU user_size 0x{user_size:x} not a multiple of 0x{user_granule:x}")
+        named_regions.append((user_base, _check_u64_add(user_base, user_size, "mpu_user_window"), "mpu_user_window"))
+    if dtb_start is not None and dtb_size > 0:
+        named_regions.append((dtb_start, _check_u64_add(dtb_start, dtb_size, "dtb"), "dtb"))
+    if init_module_start is not None and init_module_size > 0:
+        named_regions.append((init_module_start, _check_u64_add(init_module_start, init_module_size, "init_module"), "init_module"))
+
+    for start, end, label in named_regions:
+        if start < ram_origin or end > ram_end:
+            violations.append(f"{label} [0x{start:x}, 0x{end:x}) lies outside RAM [0x{ram_origin:x}, 0x{ram_end:x})")
+
+    for ov in _find_overlapping_intervals(named_regions):
+        violations.append(f"{ov['first']} overlaps {ov['second']} at [0x{ov['overlap_start']:x}, 0x{ov['overlap_end']:x})")
+
+    for res in reserved_regions or []:
+        r_start = int(res["origin"])
+        r_end = _check_u64_add(r_start, int(res["length"]), f"reserved:{res.get('name', 'unknown')}")
+        for start, end, label in named_regions:
+            if start < r_end and end > r_start:
+                violations.append(
+                    f"{label} [0x{start:x}, 0x{end:x}) overlaps reserved '{res.get('name', 'unknown')}' [0x{r_start:x}, 0x{r_end:x})"
+                )
+
+    reclaimable_boot_bytes = 0
+    if dtb_size > 0 and dtb_reclaimable:
+        reclaimable_boot_bytes += dtb_size
+    if init_module_size > 0 and boot_module_reclaimable:
+        reclaimable_boot_bytes += init_module_size
+
+    non_reclaimable_boot_bytes = (dtb_size if not dtb_reclaimable else 0) + (
+        init_module_size if not boot_module_reclaimable else 0
+    )
+
+    static_reserved_bytes = (
+        kernel_span_bytes
+        + boot_stack_bytes
+        + pmm_metadata_bytes
+        + kernel_heap_bytes
+        + user_size
+        + non_reclaimable_boot_bytes
+    )
+    peak_simultaneous_ram_bytes = static_reserved_bytes + reclaimable_boot_bytes
+    free_ram_after_boot_bytes = ram_size - static_reserved_bytes
+    free_ram_peak_bytes = ram_size - peak_simultaneous_ram_bytes
+
+    accounted_kernel_sections = text_bytes + rodata_bytes + data_bytes + bss_bytes + pstore_bytes + padding_bytes
+    unaccounted_bytes = max(0, kernel_span_bytes - accounted_kernel_sections)
+
+    if free_ram_peak_bytes < min_free_headroom_bytes:
+        violations.append(
+            f"Peak free RAM {free_ram_peak_bytes} bytes is below required headroom {min_free_headroom_bytes} bytes"
+        )
+
+    return {
+        "status": STATUS_FAIL if violations else STATUS_PASS,
+        "violations": violations,
+        "ram_origin": ram_origin,
+        "ram_end": ram_end,
+        "ram_size_bytes": ram_size,
+        "kernel": {
+            "start": kernel_start,
+            "end": kernel_end,
+            "span_bytes": kernel_span_bytes,
+            "load_segment_count": len(ram_segments),
+            "text_bytes": text_bytes,
+            "rodata_bytes": rodata_bytes,
+            "data_bytes": data_bytes,
+            "bss_bytes": bss_bytes,
+            "pstore_bytes": pstore_bytes,
+            "alignment_padding_bytes": padding_bytes,
+            "boot_stack_bytes": boot_stack_bytes,
+        },
+        "runtime_reservations": {
+            "pmm_metadata_bytes": pmm_metadata_bytes,
+            "kernel_heap_bytes": kernel_heap_bytes,
+            "mpu_user_window": {
+                "base": user_base,
+                "end": (user_base + user_size) if user_base is not None else None,
+                "size_bytes": user_size,
+            },
+        },
+        "boot_artifacts": {
+            "dtb": {"start": dtb_start, "size_bytes": dtb_size, "reclaimable": dtb_reclaimable},
+            "init_module": {
+                "start": init_module_start,
+                "size_bytes": init_module_size,
+                "reclaimable": boot_module_reclaimable,
+            },
+        },
+        "summary": {
+            "static_reserved_bytes": static_reserved_bytes,
+            "reclaimable_boot_bytes": reclaimable_boot_bytes,
+            "peak_simultaneous_ram_bytes": peak_simultaneous_ram_bytes,
+            "free_ram_after_boot_bytes": free_ram_after_boot_bytes,
+            "free_ram_peak_bytes": free_ram_peak_bytes,
+            "unaccounted_bytes": unaccounted_bytes,
+        },
+    }
+
+
+def format_physical_memory_report(report: Dict[str, Any]) -> str:
+    """Format an account_physical_memory() report as a human-readable summary."""
+    k = report["kernel"]
+    r = report["runtime_reservations"]
+    b = report["boot_artifacts"]
+    s = report["summary"]
+    lines = [
+        f"Physical RAM: [0x{report['ram_origin']:08x}, 0x{report['ram_end']:08x}) ({report['ram_size_bytes']} B)",
+        f"Kernel Span : [0x{k['start']:08x}, 0x{k['end']:08x}) ({k['span_bytes']} B; text={k['text_bytes']}, rodata={k['rodata_bytes']}, data={k['data_bytes']}, bss={k['bss_bytes']}, pstore={k['pstore_bytes']}, pad={k['alignment_padding_bytes']})",
+        f"Runtime Res : boot_stack={k['boot_stack_bytes']} B, pmm_meta={r['pmm_metadata_bytes']} B, kheap={r['kernel_heap_bytes']} B, mpu_user={r['mpu_user_window']['size_bytes']} B",
+        f"Boot Artif. : dtb={b['dtb']['size_bytes']} B (reclaim={b['dtb']['reclaimable']}), init_module={b['init_module']['size_bytes']} B (reclaim={b['init_module']['reclaimable']})",
+        f"Totals      : static={s['static_reserved_bytes']} B, reclaimable={s['reclaimable_boot_bytes']} B, peak={s['peak_simultaneous_ram_bytes']} B, free_after_boot={s['free_ram_after_boot_bytes']} B, free_peak={s['free_ram_peak_bytes']} B",
+        f"Status      : {report['status']}",
+    ]
+    for v in report.get("violations", []):
+        lines.append(f"  VIOLATION: {v}")
+    return "\n".join(lines)
+
