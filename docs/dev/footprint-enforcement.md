@@ -34,7 +34,15 @@ In addition to the profile admission check above, [`tools/build/elf_measurement.
    - Checks `PT_LOAD` physical/virtual spans against declared RAM/Flash regions and forbidden/MMIO regions.
    - Emits explicit statuses: `PASS`, `FAIL`, `BLOCKED`, `NOT_RUN`, `NOT_VERIFIED`, and `REPORT_ONLY` (for aspirational budgets without strict board region enforcement).
 4. **Regression comparison** (`compare_footprint_measurements`):
+   - Requires valid, non-negative integer section and storage measurements; missing or malformed required metrics return `BLOCKED`, never a zero-valued comparison.
+   - Reports deltas for `.text`, `.rodata`, `.data`, `.bss`, per-CPU storage, Flash, physical RAM, static lower-bound RAM, and packaged file size.
    - Enforces configurable growth thresholds on `.text`, `.bss`, `per_cpu_storage_bytes`, `packaged_file_bytes`, and `static_lower_bound_ram_bytes`.
+   - Requires matching ELF architecture and complete `configuration` metadata in both reports. It compares board, target, memory profile, personality, CPU count, compiler, toolchain, and build options; missing or conflicting metadata returns `BLOCKED`. Git revision is intentionally not a compatibility key.
+
+The comparison helper currently has no production caller; its only in-repository
+call is its unit test. Packaging produces individual footprint reports but
+does not yet run a baseline-versus-candidate regression comparison. Integrating
+this helper into a PR baseline/candidate gate is follow-up work.
 
 ## Rejection rules
 

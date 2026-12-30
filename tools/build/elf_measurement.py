@@ -497,33 +497,186 @@ def compare_footprint_measurements(
     max_packaged_growth: Optional[int] = None,
     max_ram_growth: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Compare two ``measure_elf_regions`` payloads and enforce regression thresholds."""
-    b_sec = baseline.get("sections_breakdown", {})
-    c_sec = candidate.get("sections_breakdown", {})
-    b_res = baseline.get("configured_reservations", {})
-    c_res = candidate.get("configured_reservations", {})
+    """Compare measured footprints; incomplete or incomparable evidence is BLOCKED."""
+    metric_fields = {
+        "text_bytes": ("sections_breakdown", "text_bytes"),
+        "rodata_bytes": ("sections_breakdown", "rodata_bytes"),
+        "data_bytes": ("sections_breakdown", "data_bytes"),
+        "bss_bytes": ("sections_breakdown", "bss_bytes"),
+        "packaged_file_bytes": (None, "packaged_file_bytes"),
+        "flash_storage_bytes": (None, "flash_storage_bytes"),
+        "physically_occupied_ram_bytes": (None, "physically_occupied_ram_bytes"),
+        "static_lower_bound_ram_bytes": (None, "static_lower_bound_ram_bytes"),
+    }
+    blocked: List[str] = []
+    measurements = {"baseline": baseline, "candidate": candidate}
+
+    def read_size(report_name: str, report: Dict[str, Any], section: Optional[str], field: str):
+        source = report
+        if section is not None:
+            source = report.get(section)
+            if not isinstance(source, dict):
+                blocked.append(f"{report_name}.{section} is missing or malformed")
+                return None
+        if field not in source:
+            blocked.append(f"{report_name}.{section + '.' if section else ''}{field} is missing")
+            return None
+        value = source[field]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            blocked.append(
+                f"{report_name}.{section + '.' if section else ''}{field} "
+                "must be a non-negative integer"
+            )
+            return None
+        return value
+
+    for report_name, report in measurements.items():
+        if not isinstance(report, dict):
+            blocked.append(f"{report_name} measurement must be an object")
+            continue
+        architecture = report.get("architecture")
+        if not isinstance(architecture, str) or not architecture.strip():
+            blocked.append(f"{report_name}.architecture is missing or malformed")
+        for section, field in metric_fields.values():
+            read_size(report_name, report, section, field)
+
+        reservations = report.get("configured_reservations")
+        if not isinstance(reservations, dict):
+            blocked.append(f"{report_name}.configured_reservations is missing or malformed")
+        elif "per_cpu_storage_bytes" in reservations:
+            cpu_bytes = reservations["per_cpu_storage_bytes"]
+            if cpu_bytes is not None and (
+                isinstance(cpu_bytes, bool) or not isinstance(cpu_bytes, int) or cpu_bytes < 0
+            ):
+                blocked.append(
+                    f"{report_name}.configured_reservations.per_cpu_storage_bytes "
+                    "must be null or a non-negative integer"
+                )
+
+    if isinstance(baseline, dict) and isinstance(candidate, dict):
+        baseline_arch = baseline.get("architecture")
+        candidate_arch = candidate.get("architecture")
+        if (
+            isinstance(baseline_arch, str)
+            and isinstance(candidate_arch, str)
+            and baseline_arch.strip().casefold() != candidate_arch.strip().casefold()
+        ):
+            blocked.append(
+                f"architecture mismatch: {baseline_arch!r} != {candidate_arch!r}"
+            )
+
+        baseline_config = baseline.get("configuration")
+        candidate_config = candidate.get("configuration")
+        if not isinstance(baseline_config, dict) or not isinstance(candidate_config, dict):
+            blocked.append("configuration metadata must be present as an object in both reports")
+        else:
+            compatible_fields = (
+                "board",
+                "target",
+                "memory_profile",
+                "personality_profile",
+                "cpu_count",
+                "compiler",
+                "toolchain",
+                "build_options",
+            )
+            for field in compatible_fields:
+                baseline_has = field in baseline_config
+                candidate_has = field in candidate_config
+                if not baseline_has or not candidate_has:
+                    blocked.append(f"configuration.{field} is missing from one or both reports")
+                    continue
+                baseline_value = baseline_config[field]
+                candidate_value = candidate_config[field]
+                if baseline_value is None or candidate_value is None:
+                    blocked.append(f"configuration.{field} is unavailable")
+                elif field in (
+                    "board",
+                    "target",
+                    "memory_profile",
+                    "personality_profile",
+                    "compiler",
+                    "toolchain",
+                ) and any(
+                    not isinstance(value, str) or not value.strip()
+                    for value in (baseline_value, candidate_value)
+                ):
+                    blocked.append(f"configuration.{field} is unavailable")
+                elif field == "cpu_count" and any(
+                    isinstance(value, bool) or not isinstance(value, int) or value < 1
+                    for value in (baseline_value, candidate_value)
+                ):
+                    blocked.append("configuration.cpu_count must be a positive integer")
+                elif field == "build_options" and (
+                    not isinstance(baseline_value, dict)
+                    or not isinstance(candidate_value, dict)
+                ):
+                    blocked.append("configuration.build_options must be an object")
+                elif baseline_value != candidate_value:
+                    blocked.append(
+                        f"configuration.{field} mismatch: "
+                        f"{baseline_value!r} != {candidate_value!r}"
+                    )
+
+    thresholds = {
+        "max_text_growth": max_text_growth,
+        "max_bss_growth": max_bss_growth,
+        "max_per_cpu_growth": max_per_cpu_growth,
+        "max_packaged_growth": max_packaged_growth,
+        "max_ram_growth": max_ram_growth,
+    }
+    for name, value in thresholds.items():
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+        ):
+            blocked.append(f"{name} must be a non-negative integer")
+
+    per_cpu_values = []
+    for report_name, report in measurements.items():
+        reservations = report.get("configured_reservations") if isinstance(report, dict) else None
+        value = reservations.get("per_cpu_storage_bytes") if isinstance(reservations, dict) else None
+        per_cpu_values.append(value)
+    if max_per_cpu_growth is not None and any(value is None for value in per_cpu_values):
+        blocked.append("per_cpu_storage_bytes is unavailable with a configured growth limit")
+
+    if blocked:
+        return {
+            "status": STATUS_BLOCKED,
+            "deltas": {
+                "text_bytes": None,
+                "rodata_bytes": None,
+                "data_bytes": None,
+                "bss_bytes": None,
+                "per_cpu_storage_bytes": None,
+                "flash_storage_bytes": None,
+                "physically_occupied_ram_bytes": None,
+                "static_lower_bound_ram_bytes": None,
+                "packaged_file_bytes": None,
+            },
+            "exceeded": [],
+            "blocked": blocked,
+        }
+
+    base_values = {}
+    candidate_values = {}
+    for metric, (section, field) in metric_fields.items():
+        base_values[metric] = (
+            baseline[section][field] if section is not None else baseline[field]
+        )
+        candidate_values[metric] = (
+            candidate[section][field] if section is not None else candidate[field]
+        )
+    base_values["per_cpu_storage_bytes"], candidate_values["per_cpu_storage_bytes"] = per_cpu_values
 
     deltas = {
-        "text_bytes": c_sec.get("text_bytes", 0) - b_sec.get("text_bytes", 0),
-        "bss_bytes": c_sec.get("bss_bytes", 0) - b_sec.get("bss_bytes", 0),
-        "packaged_file_bytes": candidate.get("packaged_file_bytes", 0) - baseline.get("packaged_file_bytes", 0),
-        "flash_storage_bytes": candidate.get("flash_storage_bytes", 0) - baseline.get("flash_storage_bytes", 0),
-        "physically_occupied_ram_bytes": (
-            candidate.get("physically_occupied_ram_bytes", 0)
-            - baseline.get("physically_occupied_ram_bytes", 0)
-        ),
-        "static_lower_bound_ram_bytes": (
-            candidate.get("static_lower_bound_ram_bytes", 0)
-            - baseline.get("static_lower_bound_ram_bytes", 0)
-        ),
+        metric: candidate_values[metric] - base_values[metric]
+        for metric in metric_fields
     }
-
-    b_cpu = b_res.get("per_cpu_storage_bytes")
-    c_cpu = c_res.get("per_cpu_storage_bytes")
-    if b_cpu is not None and c_cpu is not None:
-        deltas["per_cpu_storage_bytes"] = c_cpu - b_cpu
-    else:
-        deltas["per_cpu_storage_bytes"] = None
+    deltas["per_cpu_storage_bytes"] = (
+        candidate_values["per_cpu_storage_bytes"] - base_values["per_cpu_storage_bytes"]
+        if candidate_values["per_cpu_storage_bytes"] is not None
+        else None
+    )
 
     exceeded: List[str] = []
     if max_text_growth is not None and deltas["text_bytes"] > max_text_growth:
@@ -544,6 +697,7 @@ def compare_footprint_measurements(
         "status": STATUS_FAIL if exceeded else STATUS_PASS,
         "deltas": deltas,
         "exceeded": exceeded,
+        "blocked": [],
     }
 
 
