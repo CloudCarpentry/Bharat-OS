@@ -214,6 +214,18 @@ target_include_directories(host_test_cap_format PRIVATE
     "${CMAKE_SOURCE_DIR}/interface/include")
 add_test(NAME host_test_cap_format COMMAND host_test_cap_format)
 
+add_executable(host_test_cap_validate_incomplete_config
+    test_cap_validate_incomplete_config.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_authz.c
+)
+target_include_directories(host_test_cap_validate_incomplete_config PRIVATE
+    "${CMAKE_SOURCE_DIR}/core/lib/cap/include"
+    "${CMAKE_SOURCE_DIR}/interface/include")
+target_compile_options(host_test_cap_validate_incomplete_config PRIVATE -UNDEBUG)
+add_test(NAME host_test_cap_validate_incomplete_config COMMAND host_test_cap_validate_incomplete_config)
+set_tests_properties(host_test_cap_validate_incomplete_config PROPERTIES LABELS "capability;security")
+
 add_executable(host_test_cap_generation_production test_cap_generation_policy.c)
 target_include_directories(host_test_cap_generation_production PRIVATE
     "${CMAKE_SOURCE_DIR}/core/kernel/include")
