@@ -182,13 +182,13 @@ at the next tick after its time. The following is **not** given, and was not bef
    entities. A thread can be admitted, and then find no place because GP threads of other CPUs
    have them all. Only tests call the two functions today, and nothing gives admitted time back when a
    thread ends.
-2. **A ready thread of lower priority can take the CPU for up to one tick.** When the turn of a thread
-   ends, or an interrupt makes any thread ready, `sched_serve_and_choose()` takes the best *waiting* thread
-   without comparing it with the running one. The next tick corrects it. In a host test, a thread of
-   priority 30 lost 9 of 100 ticks to one of priority 1 that was ready all the time.
+2. **A ready thread of lower priority could take the CPU for up to one tick.** Corrected since: see
+   "Who runs next" in the [scheduler model](../architecture/kernel/scheduler_model.md). When the turn of a thread
+   ended, or an interrupt made any thread ready, the scheduler took the best *waiting* thread without
+   comparing it with the running one. In a host test, a thread of priority 30 lost 9 of 100 ticks to one of
+   priority 1 that was ready all the time.
 
-Both need a decision, and are not part of this change. Proposed order: first item 2, which is
-small but changes who runs. Then a policy for places in RT and Mixed builds: a number that only admitted
+Item 1 needs a decision. Proposed policy for places in RT and Mixed builds: a number that only admitted
 threads and returning home threads may use, checked where the target reserves an entity and where a
 thread is created, and set from the build's configuration. Admission then takes time and place together
 and gives both back. How many places is a product decision.
@@ -211,7 +211,7 @@ are observations of an emulator: neither hardware speed nor a bound for the wors
 | period of 2 ticks, error, busy CPU | 219.2 | 384.8 | 518.6 | 175.7 | 412.0 | 608.9 |
 
 The last five are new (`quality/benchmarks/kernel/rt_bench.c`), so there is nothing to compare them with.
-The other thread on the busy CPU is a kernel thread that yields every few microseconds, so they do not
+The other thread on the busy CPU is a kernel thread that yields every few microseconds, so they did not
 show item 2 above.
 
 ### 2 MiB is still not qualified
