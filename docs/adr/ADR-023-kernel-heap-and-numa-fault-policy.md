@@ -2,7 +2,7 @@
 title: 'ADR-023: Explicit Kernel Heap and NUMA Fault Policy'
 status: Accepted
 owner: Memory Working Group
-last_updated: 2026-08-12
+last_updated: 2026-12-30
 tags:
 - doc
 see_also:
@@ -15,12 +15,21 @@ see_also:
 Kernel heap selection is an orthogonal generated build capability named
 `BHARAT_KMEM_ALLOCATOR`; kernel code must not infer it from a scheduler enum.
 `AUTO` currently resolves to the existing SLAB backend for every profile.
-Explicit `SLUB`, `SLOB`, and `RT_POOL` selections fail during configuration
-until their implementations and qualification suites are present.
+`SLUB` and `SLOB` fail during configuration, because they do not exist.
+
+`RT_POOL` (since BH-KMEM-002) is the SLAB backend with objects in front of it
+that each CPU reserves when it starts. Only threads above background priority
+get them, which is the class rule of the scheduler. Such an allocation asks
+neither the page allocator nor a shared cache, whatever other threads used up.
+An empty pool is counted, and the thread is then served like any other. A CPU
+that cannot reserve its objects stops the boot.
 
 This fail-closed resolver is intentional. SLOB is not a hard-real-time or
 safety allocator: first-fit search and fragmentation make its latency
-unbounded. RT profiles require a separately reviewed bounded pool backend.
+unbounded.
+
+An interrupt handler may allocate only what its CPU keeps or what a cache holds,
+and may not free pages beyond that. The page allocator refuses the rest.
 
 Threads retain the complete `numa_affinity_t`, including `LOCAL_PREFERRED`,
 `BIND`, and `INTERLEAVE`. Demand faults pass the policy and fault virtual
@@ -48,12 +57,11 @@ complete. Enabling an advanced heap requires, in the same change:
   reclaim, corruption detection, NUMA creation, and 2/4-CPU SMP stress.
 * SLOB: overflow-safe alignment, split/coalesce, invalid-free rejection,
   exhaustion/reuse and fragmentation tests; only for constrained non-hard-RT.
-* RT_POOL: bounded allocation/free latency and pre-reserved fixed pools.
 * VM objects: synchronized resident-page indexing, same-page reuse,
   destruction reclamation, shared backing, and PTE access translation.
 * MEM-P0 kernel VA authority: one kernel address space, an SMP-safe VA arena,
   physical-page tracking, complete rollback, overlap protection, and `kvfree`
-  reclamation. The current bump/list `kvmalloc` is not that authority.
+  reclamation. The former `kvmalloc` was not that authority and is gone.
 
 Capability CSpace ownership is unchanged. Its transitional global table pool is
 a separate P0: owner cores must mutate their own CSpaces and cross-core
