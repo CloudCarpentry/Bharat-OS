@@ -8,6 +8,8 @@ tags:
   - architecture
   - mobile
   - telephony
+see_also:
+  - AT_RESPONSE_PARSER.md
 ---
 # Native Bharat Mobile OS Architecture
 
@@ -35,6 +37,7 @@ Native Telephony Service (core/services/mobile/sim_cellular_service.c)
 
 - **No Android RIL / Linux Daemon**: Modem transport is abstracted behind `bh_modem_backend_ops_t` (`core/drivers/modem/modem_backend.h`) with explicit monotonic timeouts and bounded event queues.
 - **Fail-Closed Physical Path**: Until real USB/UART/PCIe QMI/MBIM/AT hardware drivers are integrated, `bh_modem_phys_backend_ops()` returns `BH_TEL_ERR_UNSUPPORTED` on every operation.
+- **Bounded AT Parsing**: The freestanding streaming AT response parser (`core/drivers/modem/at_response_parser.c`) classifies final codes and URCs with caller-owned fixed buffers. See [AT_RESPONSE_PARSER.md](AT_RESPONSE_PARSER.md). It is host-tested only and not wired into the runtime yet.
 
 ## 3. SIM Security Model
 
