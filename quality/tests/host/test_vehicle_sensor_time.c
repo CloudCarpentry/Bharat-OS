@@ -153,6 +153,7 @@ static void test_can_service(void) {
     assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
     req.transmit.frame.data_len = 8u;
+    req.transmit.frame.dlc = 8u;
     req.transmit.frame.id = 0x900u; /* exceeds 11-bit standard CAN ID */
     assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
@@ -191,12 +192,12 @@ static void test_can_service(void) {
     assert(can_gateway_forward(&fwd, on_can_tx, NULL) == 1);
     assert(g_tx_count == 1 && g_last_tx_ctrl == 1u);
 
-    /* Authorized loopback succeeds */
+    /* Loopback fails closed when this test has no loopback backend. */
     memset(&req, 0, sizeof(req));
     req.op = CAN_IPC_OP_SET_LOOPBACK;
     req.loopback.controller_id = 0u;
     req.loopback.enable = true;
-    assert(can_service_handle_request(&admin, &req, &resp) == 0);
+    assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
     /* Query stats reflects recorded TX frame */
     memset(&req, 0, sizeof(req));
