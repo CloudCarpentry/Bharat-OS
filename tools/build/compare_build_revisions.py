@@ -140,15 +140,43 @@ def _markdown(result: dict[str, Any]) -> str:
             ("BSS bytes", baseline_metrics.get("bss_bytes"), candidate_metrics.get("bss_bytes")),
             ("Per-CPU storage bytes", baseline_metrics.get("per_cpu_storage_bytes"),
              candidate_metrics.get("per_cpu_storage_bytes")),
+            ("CPU count", baseline_metrics.get("cpu_count"), candidate_metrics.get("cpu_count")),
+            (
+                "Configured static reservation total bytes",
+                (baseline_metrics.get("configured_static_reservations") or {}).get("total_bytes"),
+                (candidate_metrics.get("configured_static_reservations") or {}).get("total_bytes"),
+            ),
             ("Static lower-bound RAM bytes", baseline_metrics.get("static_lower_bound_ram_bytes"),
              candidate_metrics.get("static_lower_bound_ram_bytes")),
             ("Physically occupied RAM bytes", baseline_metrics.get("physically_occupied_ram_bytes"),
              candidate_metrics.get("physically_occupied_ram_bytes")),
+            ("Physically occupied RAM utilization percent",
+             baseline_metrics.get("physically_occupied_ram_utilization_percent"),
+             candidate_metrics.get("physically_occupied_ram_utilization_percent")),
+            ("RAM headroom bytes", baseline_metrics.get("ram_headroom_bytes"),
+             candidate_metrics.get("ram_headroom_bytes")),
             ("Flash storage bytes", baseline_metrics.get("flash_storage_bytes"),
              candidate_metrics.get("flash_storage_bytes")),
+            ("Flash utilization percent", baseline_metrics.get("flash_utilization_percent"),
+             candidate_metrics.get("flash_utilization_percent")),
+            ("Flash headroom bytes", baseline_metrics.get("flash_headroom_bytes"),
+             candidate_metrics.get("flash_headroom_bytes")),
             ("Configured run RAM bytes", baseline_metrics.get("configured_run_ram_bytes"),
              candidate_metrics.get("configured_run_ram_bytes")),
         )
+        for key, label in (
+            ("artifact_size_bytes", "Boot-program image file bytes"),
+            ("aligned_artifact_bytes", "Aligned boot-program occupancy bytes"),
+            ("slot_capacity_bytes", "Boot-image slot capacity bytes"),
+            ("remaining_headroom_bytes", "Boot-image headroom bytes"),
+        ):
+            baseline_boot = (
+                (baseline_resources.get("artifacts") or {}).get("boot_program") or {}
+            )
+            candidate_boot = (
+                (candidate_resources.get("artifacts") or {}).get("boot_program") or {}
+            )
+            resource_rows += ((label, baseline_boot.get(key), candidate_boot.get(key)),)
         lines.extend(
             [
                 "",

@@ -96,7 +96,7 @@ def _write_fixture(tmp_path: Path, *, boot_region: dict | None = None):
 
 
 def test_resource_report_preserves_unknown_runtime_and_reservations(tmp_path):
-    footprint, manifest, target, _module = _write_fixture(tmp_path)
+    footprint, manifest, target, module = _write_fixture(tmp_path)
 
     report = build_product_resource_report(footprint, manifest, target)
 
@@ -112,6 +112,10 @@ def test_resource_report_preserves_unknown_runtime_and_reservations(tmp_path):
         "heap_reservation_bytes",
         "per_cpu_storage_bytes",
     ]
+    boot = report["artifacts"]["boot_program"]
+    assert boot["status"] == "NOT_CONFIGURED"
+    assert boot["artifact_size_bytes"] == module.stat().st_size
+    assert boot["artifact_sha256"] == hashlib.sha256(module.read_bytes()).hexdigest()
     assert report["metrics"]["configured_run_ram_bytes"] == 3840 * 1024
     assert report["metrics"]["flash_capacity_bytes"] is None
     assert report["metrics"]["flash_utilization_percent"] is None
@@ -134,6 +138,7 @@ def test_boot_alignment_and_capacity_headroom_are_reported(tmp_path):
     assert boot["slot_capacity_bytes"] == 131072
     assert boot["remaining_headroom_bytes"] == 126976
     assert report["metrics"]["boot_image_slot_utilization_percent"] == 3.12
+    assert report["metrics"]["boot_image_alignment_overhead_bytes"] == 4090
     assert report["warnings"] == [
         "Boot-image headroom is 126976 bytes (warning threshold 126976)"
     ]

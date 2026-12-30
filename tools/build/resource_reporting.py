@@ -81,6 +81,38 @@ def _artifact_identity(measurement: dict[str, Any]) -> dict[str, Any]:
     return identity
 
 
+def _unqualified_boot_artifact(manifest: dict[str, Any]) -> dict[str, Any]:
+    artifacts = manifest.get("artifacts")
+    path_value = artifacts.get("init_module") if isinstance(artifacts, dict) else None
+    result: dict[str, Any] = {
+        "status": "NOT_CONFIGURED",
+        "target": manifest.get("target_name"),
+        "artifact_name": None,
+        "artifact_size_bytes": None,
+        "aligned_artifact_bytes": None,
+        "slot_capacity_bytes": None,
+        "remaining_headroom_bytes": None,
+        "artifact_sha256": None,
+        "reason": "No boot image slot validation was recorded",
+        "violations": [],
+    }
+    if not isinstance(path_value, str) or not path_value:
+        return result
+    path = Path(path_value)
+    if not path.is_file():
+        result["status"] = "BLOCKED"
+        result["reason"] = "Packaged init_module artifact is missing"
+        return result
+    result.update(
+        {
+            "artifact_name": path.name,
+            "artifact_size_bytes": path.stat().st_size,
+            "artifact_sha256": _sha256(path),
+        }
+    )
+    return result
+
+
 def build_product_resource_report(
     footprint_path: Path,
     run_manifest_path: Path,
@@ -208,7 +240,7 @@ def build_product_resource_report(
     if isinstance(region_validation.get("ram_budget_bytes"), int) and region_validation.get(
         "ram_budget_bytes"
     ) > 0:
-        ram_capacity_source = "footprint region validation"
+        ram_capacity_source = "canonical target/region RAM capacity"
     flash_capacity = flash_capacity if isinstance(flash_capacity, int) and flash_capacity > 0 else None
 
     configured_values = {
@@ -227,14 +259,16 @@ def build_product_resource_report(
     boot_layout_expected = bool((target.get("boot") or {}).get("init_module_region"))
     boot_validation = validate_run_manifest_boot_image(run_manifest)
     if boot_validation is None:
-        boot = {
-            "status": "BLOCKED" if boot_layout_expected else "NOT_CONFIGURED",
-            "reason": (
+        boot = _unqualified_boot_artifact(run_manifest)
+        if boot_layout_expected:
+            boot["status"] = "BLOCKED"
+            boot["reason"] = (
                 "Target declares a boot image region but the run manifest has no validation evidence"
-                if boot_layout_expected
-                else "Target does not declare a boot image slot"
-            ),
-        }
+            )
+        elif boot["status"] != "BLOCKED":
+            boot["reason"] = (
+                "Target does not declare a boot image slot; artifact identity only"
+            )
     else:
         boot = {
             "status": boot_validation.get("status", "BLOCKED"),
@@ -389,6 +423,18 @@ def build_product_resource_report(
 def format_resource_markdown(report: dict[str, Any]) -> str:
     metrics = report["metrics"]
     configuration = report.get("configuration") or {}
+    build_options = report.get("resolved_build_options") or {}
+    key_build_options = {
+        key: build_options[key]
+        for key in (
+            "CMAKE_BUILD_TYPE",
+            "CMAKE_C_FLAGS",
+            "CMAKE_CXX_FLAGS",
+            "CMAKE_ASM_FLAGS",
+            "CMAKE_EXE_LINKER_FLAGS",
+        )
+        if key in build_options
+    }
     lines = [
         f"# Product resource report: {report.get('target', 'unknown')}",
         "",
@@ -405,8 +451,8 @@ def format_resource_markdown(report: dict[str, Any]) -> str:
         f"- **CPU count:** {configuration.get('cpu_count')}",
         f"- **Compiler:** {configuration.get('compiler')}",
         f"- **Toolchain:** {configuration.get('toolchain')}",
-        f"- **Resolved build options:** "
-        f"`{json.dumps(report.get('resolved_build_options', {}), sort_keys=True)}`",
+        f"- **Footprint-affecting flags:** `{json.dumps(key_build_options, sort_keys=True)}`",
+        f"- **Resolved build options:** {len(build_options)} recorded in JSON",
         "",
         "| Resource | Measured / configured value |",
         "|---|---:|",
