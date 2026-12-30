@@ -414,6 +414,16 @@ target_include_directories(host_test_display_handoff PRIVATE
 target_compile_definitions(host_test_display_handoff PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_display_handoff COMMAND host_test_display_handoff)
 
+add_test(NAME host_test_personality_component_policy
+    COMMAND ${CMAKE_COMMAND}
+        -DREPO_ROOT=${CMAKE_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/personality_component_policy
+        -P ${CMAKE_SOURCE_DIR}/quality/tests/host/cmake/test_component_policy.cmake
+)
+set_tests_properties(host_test_personality_component_policy PROPERTIES
+    LABELS "cmake;config"
+)
+
 add_executable(host_test_media_player
     test_media_player.c
     ${CMAKE_SOURCE_DIR}/core/stacks/media/player/native_player.c
