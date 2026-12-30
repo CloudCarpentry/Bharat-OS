@@ -58,6 +58,10 @@ int prot_domain_unmap_region(prot_domain_t* domain, uintptr_t vaddr, size_t size
 int prot_domain_protect_region(prot_domain_t* domain, uintptr_t vaddr, size_t size, uint32_t flags);
 int prot_domain_query_region(prot_domain_t* domain, uintptr_t vaddr, uintptr_t* paddr, uint32_t* flags);
 
+/* Whether the protection regions of this hardware must have the length of a power of two and
+ * begin at a multiple of it. One of any other range then needs several of the few regions. */
+bool prot_domain_needs_powers_of_two(void);
+
 /* Called on a CPU that another one asked to load the regions of its domain again. */
 void prot_domain_serve_reload(void);
 

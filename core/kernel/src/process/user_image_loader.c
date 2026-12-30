@@ -155,6 +155,7 @@ static kstatus_t loader_place_image(address_space_t *aspace, bh_user_image_plan_
 
 /* The size of the piece at start that gets its own region */
 static size_t loader_piece(uintptr_t start, size_t size) {
+    if (!prot_domain_needs_powers_of_two()) return size;
     size_t piece = start & (~start + 1U); /* alignment of start */
     if (piece == 0U) piece = (size_t)1 << (sizeof(size_t) * 8U - 1U);
     while (piece > size) piece /= 2U;
@@ -268,7 +269,7 @@ static kstatus_t loader_place_xip_image(address_space_t *aspace, const bh_user_i
 }
 
 /* Backs a page range with the RAM of the same address (or maps Flash directly for XIP),
- * in as few regions as the power-of-two sizes allow. */
+ * in as few regions as the hardware allows. */
 static kstatus_t loader_back_piece(loader_txn_t *txn, uintptr_t start, size_t size, uint32_t prot,
                                    const loader_content_t *content) {
     if (content && content->is_xip_flash) {
