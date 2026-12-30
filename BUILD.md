@@ -126,6 +126,32 @@ python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/arm64_mobile
 python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/riscv64_mobile_gui.yaml --input --click 55 230
 ```
 
+## Footprint Report Comparison
+
+The package stage writes a `manifests/footprint-report.json` containing the
+measured ELF plus normalized build configuration metadata. Compare two reports
+without thresholds to inspect deltas, or provide explicit growth limits to
+enforce them:
+
+```bash
+# Report-only comparison (no budget is implied)
+python3 -m tools.build.footprint_comparison \
+  --baseline path/to/baseline/footprint-report.json \
+  --candidate path/to/candidate/footprint-report.json
+
+# Use only product-approved limits; no defaults or production budgets are set here
+python3 -m tools.build.footprint_comparison \
+  --baseline path/to/baseline/footprint-report.json \
+  --candidate path/to/candidate/footprint-report.json \
+  --max-text-growth "$APPROVED_TEXT_GROWTH_BYTES" \
+  --max-bss-growth "$APPROVED_BSS_GROWTH_BYTES" --format json
+```
+
+The comparison checks the target configuration before measuring deltas.
+Without thresholds the result is labeled `REPORT_ONLY`; incompatible or
+incomplete reports are `BLOCKED`, and exceeded limits are `FAIL`. This is a
+developer-invoked workflow, not a mandatory build matrix or PR gate.
+
 ## Comprehensive Verification & Test Suite
 
 Run these 4 verification steps to ensure environment readiness, headless targets, layer contracts, and host unit tests all pass:
