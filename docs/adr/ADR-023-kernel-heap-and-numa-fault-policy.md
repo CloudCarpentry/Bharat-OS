@@ -27,13 +27,23 @@ that cannot reserve its objects stops the boot.
 `RT_POOL_STRICT` is the same backend for products in which a real-time thread
 must never depend on shared memory. There a thread whose own priority is above
 background and below system gets a reserved object or `NULL`, for every size,
-and nobody else gets reserved objects. Only the start of a thread is marked as
-setup and uses shared memory. An inherited priority does not count here,
+and nobody else gets reserved objects. Setup uses shared memory in both modes:
+the start of a thread, and a table that a CPU creates once and keeps. An inherited priority does not count here,
 because otherwise the holder of a lock could fail, or could use up the pools.
 
 How much a CPU reserves is a decision of the product, `BHARAT_KMEM_RT_OBJECTS`,
 with its own numbers for each CPU. It is fixed when the kernel is built: a
 reservation that could change at run time could also fail at run time.
+
+A priority says who may use reserved objects, but not that there are enough for
+each program. So the launcher can admit a program: operation 53 of
+`CAPABILITY_INVOKE`, `BH_PROCESS_OP_RESERVE_OBJECTS`, divides what the CPU has
+reserved already. It needs `PROCESS_MANAGE` on the program. It takes all objects
+or none, and an admitted program never uses the common ones, so its part is also
+its limit. The first program gives from what is common, and every other launcher
+only from its own part. The kernel knows no deadlines and no roles here: which
+program gets how much is the decision of the service that starts it. The number
+and the 32 bytes of `bh_process_reserve_t` are part of the native ABI.
 
 `kfree()` stops the kernel for everything that it can recognise as wrong: a
 second release, a pointer that is not the start of an allocation, and memory

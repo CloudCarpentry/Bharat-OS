@@ -95,16 +95,51 @@ shared memory. The calling operation then fails with "no memory", and `rt_pool_r
 | Such a thread, and the pool is empty | SLAB or the page allocator | `NULL`, counted |
 | Such a thread wants more than 4,096 bytes | the page allocator | `NULL`, counted |
 | System threads (24 and more) | reserved objects first | SLAB or the page allocator |
-| Start of a thread, by any thread | reserved objects first, the page allocator for the stack | SLAB or the page allocator |
+| Setup, such as the start of a thread | SLAB or the page allocator | SLAB or the page allocator |
 
 - System threads and threads with an inherited priority get no reserved objects here, so that they cannot
   use up what a real-time thread needs.
-- The start of a thread is setup and not real-time work, so it uses shared memory. The kernel marks such
-  work with `rt_pool_setup_begin()` and `rt_pool_setup_end()`. This is the only exception.
+- Setup is not real-time work, so it uses shared memory. The kernel marks it with `rt_pool_setup_begin()` and
+  `rt_pool_setup_end()`. There are two such places: the start of a thread, and the table for copies of
+  capabilities that each CPU creates once and keeps for good.
 - A real-time thread can therefore not start a *program*, whose image is larger than any reserved object.
   That is the task of a system thread such as `init` or `rt-supervisor`.
 - It covers the kernel's own objects. Memory that a program maps for itself, and page tables, come from the
   page allocator in every mode, so a real-time program maps its memory before its loop starts.
+
+### A part for one program
+
+![Eight objects of a CPU: four for one program, one for another, three common](../../assets/architecture/memory/rt-pool-programs.svg)
+
+All real-time threads of a CPU share its objects, so one of them can use up what another one needs. Whoever
+starts a program can prevent that and *admit* it: `BH_PROCESS_OP_RESERVE_OBJECTS` (53) on the capability to the
+program, with `PROCESS_MANAGE`, gives it a part of its own on one CPU.
+
+```c
+bh_process_reserve_t request = {
+    .version = BH_PROCESS_RESERVE_ABI_VERSION, .struct_size = sizeof(request), .cpu = 1,
+    .objects = {0, 8, 4, 0, 0, 0, 0, 2},   /* of 32, 64, 128 ... 4,096 bytes */
+};
+```
+
+- **All or nothing.** If the CPU has too few unpromised objects, the call fails and changes nothing. The
+  launcher then knows it before the program does any real-time work.
+- **It is also a limit.** The program gets no common objects on this CPU. With `RT_POOL` it is served by
+  shared memory when its part is empty, and with `RT_POOL_STRICT` the request fails.
+- **Only the first program can give what is common.** Each other launcher can give only from its own part, so
+  a program cannot promise what was not promised to it.
+- A program gets one part for each CPU, once. At most seven programs have a part on a CPU at the same time.
+- The part goes back when the program is reaped. If somebody still uses one of its objects, that one follows
+  later, and until then the CPU cannot use the part's number for a new program.
+- System calls run mostly on the home CPU of a program, and some on the CPU that it computes on. A program
+  that computes away from home may need a part on both.
+- What others allocate for the program does not count, for example its first capability table, which its
+  launcher creates.
+
+The tables for this take 1.5 to 3 KiB for each CPU, depending on the largest number of
+objects, only in kernels with `RT_POOL` or `RT_POOL_STRICT`.
+
+This keeps memory for a program, and not CPU time. It is no proof that the numbers are large enough.
 
 ### Sizes for a product
 
@@ -129,8 +164,11 @@ To find the numbers, measure the real workload under its highest load:
    `KMEM_RT: cpu 1 used 0/0 2/64 2/32 0/16 0/8 0/0 0/0 4/4+2 refused 2`. This is the most that was used at once,
    of how many, for each size. `+2` means that a thread found none twice, and `refused` counts the failures in
    the strict mode.
+   An admitted program has a line of its own: `KMEM_RT: cpu 1 program 12 used 0/0 1/8 ...`. The line of the
+   CPU counts its objects as well.
 3. `python3 tools/bench/rt_pool_sizes.py boot.log` shows a table and suggests the setting, with 50 % on top
    (`--margin`). If a pool was empty, its real need is unknown, so use the suggestion and measure again.
+   The suggestion does not add up the parts of admitted programs, so compare it with their sum.
 4. Turn the report off in the product. Printing takes time on CPU 0.
 
 This shows what one workload needed. It does not prove that another one never needs more.
@@ -182,7 +220,8 @@ A target chooses the reservation in its YAML file:
 
 At present `riscv32_rtos_mpu_smp_headless`, `arm64_rtos_mmu_lite_smp_headless` and their benchmark targets
 use `RT_POOL`. `riscv32_rtos_mpu_smp_strict_headless` tests the strict mode: on each of four CPUs a real-time
-thread takes all blocks of 4 KiB, is refused one more, and another thread still gets memory. It has its own
+thread takes all blocks of 4 KiB, is refused one more, and another thread still gets memory. `rt-supervisor`
+then starts two programs on each CPU, one with a part of its own and one that takes all it can get. It has its own
 sizes, 112 KiB for four CPUs instead of 208, and prints how many are used.
 
 ## Rules for kernel code
@@ -205,7 +244,6 @@ A fixed number of steps is not a fixed time. Waiting for a lock, caches, the mem
 | Priority | Open | Today |
 |---|---|---|
 | P1 | Detection of a second release after somebody else got the object | not possible with a pointer alone |
-| P1 | Reservation for admitted programs | only the priority counts |
 | P2 | Return of empty pages at once when memory runs out | only every 1,000 ticks |
 | P1 | Measured times of locks and disabled interrupts | bounds in steps, in the report |
 | P1 | Use and exhaustion of the pools in a running product | the log of a build with `BHARAT_KMEM_RT_REPORT`. Programs cannot ask for them, because that needs a new kernel interface |
@@ -218,6 +256,7 @@ A fixed number of steps is not a fixed time. Waiting for a lock, caches, the mem
 |---|---|
 | `quality/tests/host/mm/test_page_allocator.c` | joining, bounded release, misuse, remote frees with threads |
 | `quality/tests/host/mm/test_slab_stock.c` | stocks, exhaustion, wrong pointers and second releases, the return of empty pages while others allocate |
-| `quality/tests/host/mm/test_rt_pool.c` | who gets reserved objects, the fallback or its absence, frees by other CPUs. Built for both modes |
+| `quality/tests/host/mm/test_rt_pool.c` | who gets reserved objects, the fallback or its absence, frees by other CPUs, the parts of programs. Built for both modes |
+| `core/lib/include/reserved_objects_check.h` | both sides of the boot check with two programs (`RT_PROGRAMS: RESERVED_OBJECTS`) |
 | `tools/build/tests/test_rt_pool_config.py` | sizes for each CPU, wrong settings, the suggested sizes |
 | `quality/benchmarks/kernel/kmem_bench.c` | instructions and times on four CPUs |

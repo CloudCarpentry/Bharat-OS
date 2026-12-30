@@ -3,6 +3,7 @@
 #include "capability/cap_access.h"
 #include "ipc_endpoint.h"
 #include "mm/aspace.h"
+#include "mm/rt_pool.h"
 #include "sched/sched.h"
 #include "sched/wait_source.h"
 #include "sched_internal.h"
@@ -68,6 +69,7 @@ static kstatus_t process_finish(process_slot_t *slot) {
     if (status != K_OK) return status;
     slot->process.security_sandbox_ctx = NULL;
   }
+  rt_pool_end_program(&slot->process);
   mem_account_put(slot->process.account);
   slot->process.account = NULL;
   mem_account_give_object(slot->process.starter, MEM_ACCOUNT_PROCESSES);

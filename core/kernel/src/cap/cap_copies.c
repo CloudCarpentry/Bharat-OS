@@ -1,4 +1,5 @@
 #include "cap_internal.h"
+#include "mm/rt_pool.h"
 #include "sched/sched.h"
 
 /*
@@ -72,7 +73,9 @@ static cap_copy_t *cap_copy_make_room(cap_copies_t *here, uint32_t set) {
 static const cap_copy_t *cap_copy_fetch(cap_copies_t *here, const capability_table_t *home,
                                         uint32_t cap_id) {
     if (here->table == NULL) {
+        rt_pool_setup_begin();
         here->table = cap_table_create();
+        rt_pool_setup_end();
     }
     if (here->table == NULL || !bh_cap_is_valid_encoding(cap_id) || bh_cap_index(cap_id) == 0U) {
         return NULL;
@@ -84,7 +87,12 @@ static const cap_copy_t *cap_copy_fetch(cap_copies_t *here, const capability_tab
     copy->cspace_id = 0U;
     bh_cap_locator_t entry = cap_locator_make(home, bh_cap_index(cap_id) - 1U,
                                               bh_cap_generation(cap_id), 0U);
-    if (cap_remote_fetch_copy(&entry, here->table, &copy->copy_id) != K_OK) {
+    /* The table and its blocks stay with this CPU, so no program pays for them with the objects
+     * that are reserved for it. */
+    rt_pool_setup_begin();
+    const kstatus_t status = cap_remote_fetch_copy(&entry, here->table, &copy->copy_id);
+    rt_pool_setup_end();
+    if (status != K_OK) {
         return NULL;
     }
     copy->cap_id = cap_id;

@@ -27,7 +27,7 @@ static _Thread_local uint32_t t_cpu;
 static _Thread_local uint32_t t_irqs_off;
 static _Thread_local bool t_real_time;
 static bool g_in_handler;
-static bh_thread_t g_thread;
+static _Thread_local bh_thread_t g_thread;
 
 uint32_t hal_cpu_get_id(void) { return t_cpu; }
 void hal_cpu_disable_interrupts(void) { t_irqs_off = 1U; }
@@ -225,6 +225,31 @@ static void test_report(void) {
   expect_report(line);
   expect_report("");
   rt_pool_restart_counts(0U);
+  expect_report("KMEM_RT: cpu 0 used 0/128 0/0 0/32 0/256 0/8 0/4 0/2 0/1 refused 0\n");
+
+  /* An admitted program has a line of its own */
+  bh_process_t launcher = {.process_id = 1U};
+  bh_process_t program = {.process_id = 12U, .starter = (struct mem_account *)&g_ram};
+  const uint16_t objects[RT_POOL_SIZES] = {[3] = 10U, [7] = 1U};
+  assert(rt_pool_admit(&launcher, &program, 0U, objects) == K_OK);
+  expect_report("KMEM_RT: cpu 0 program 12 used 0/0 0/0 0/0 0/10 0/0 0/0 0/0 0/1\n");
+  t_real_time = true;
+  g_thread.process = &program;
+  first = kmalloc(PAGE_SIZE);
+  assert(is_reserved(first));
+  second = kmalloc(PAGE_SIZE);
+  assert(second == NULL || !is_reserved(second));
+  kfree(first);
+  kfree(second);
+  g_thread.process = NULL;
+  t_real_time = false;
+  g_printed = 0U;
+  rt_pool_report();
+  assert(strstr(g_console, "KMEM_RT: cpu 0 program 12 used 0/0 0/0 0/0 0/10 0/0 0/0 0/0 1/1+1\n") != NULL);
+  rt_pool_end_program(&program);
+  rt_pool_restart_counts(0U);
+  rt_pool_report();
+  expect_report("");
 }
 #endif
 
@@ -262,6 +287,132 @@ static void test_strict(void) {
 }
 #endif
 
+static uint32_t common_of(uint32_t index) { return rt_pool_state(t_cpu, index).common; }
+
+static void expect_nothing_promised(void) {
+  for (uint32_t index = 0; index < RT_POOL_SIZES; ++index) {
+    const rt_pool_state_t state = rt_pool_state(t_cpu, index);
+    assert(state.free == state.objects && state.common == state.objects);
+  }
+}
+
+/* The thread that asks belongs to the program from now on. Takes until there is no more. */
+static uint32_t take_all(bh_process_t *program, size_t size, void **objects) {
+  uint32_t count = 0U;
+  void *object;
+  g_thread.process = program;
+  while ((object = kmalloc(size)) != NULL && is_reserved(object)) objects[count++] = object;
+  kfree(object);
+  return count;
+}
+
+/* A program that was admitted gets all that it was promised, and only that. */
+static void test_admission(void) {
+  enum { SIZE = 1024U, INDEX = 5U };
+  static struct mem_account *const somebody = (struct mem_account *)&g_ram;
+  static void *a_has[256], *b_has[256], *others_have[256];
+  bh_process_t first = {.process_id = 1U};
+  bh_process_t a = {.process_id = 2U, .starter = somebody};
+  bh_process_t b = {.process_id = 3U, .starter = somebody};
+  bh_process_t other = {.process_id = 4U, .starter = somebody};
+  const uint16_t two[RT_POOL_SIZES] = {[INDEX] = 2U};
+  const uint16_t one[RT_POOL_SIZES] = {[INDEX] = 1U};
+  const uint16_t none[RT_POOL_SIZES] = {0};
+  uint16_t too_many[RT_POOL_SIZES] = {[0] = 5U, [INDEX] = 500U};
+  t_cpu = 1U;
+  t_real_time = true;
+  expect_nothing_promised();
+  const uint32_t all = common_of(INDEX);
+
+  /* What is refused changes nothing */
+  assert(rt_pool_admit(&first, &a, 1U, none) == K_ERR_INVALID_ARG);
+  assert(rt_pool_admit(&first, &a, MAX_CPUS, two) == K_ERR_INVALID_ARG);
+  assert(rt_pool_admit(&first, &a, 1U, too_many) == K_ERR_NO_RESOURCES);
+  assert(rt_pool_admit(&b, &a, 1U, two) == K_ERR_DENIED);
+  expect_nothing_promised();
+
+  assert(rt_pool_admit(&first, &a, 1U, two) == K_OK);
+  assert(rt_pool_admit(&first, &a, 1U, two) == K_ERR_BAD_STATE);
+  assert(common_of(INDEX) == all - 2U && rt_pool_state(1U, INDEX).free == all);
+
+  /* The others take everything, and it still has its two */
+  const uint32_t taken = take_all(&other, SIZE, others_have);
+  assert(taken == all - 2U && rt_pool_state(1U, INDEX).went_empty != 0U);
+  assert(rt_pool_admit(&first, &b, 1U, one) == K_ERR_NO_RESOURCES);
+  assert(take_all(&a, SIZE, a_has) == 2U);
+  /* Its own part has none of the other sizes, and it does not get the common ones */
+  void *small = kmalloc(32U);
+  assert(small == NULL || !is_reserved(small));
+  kfree(small);
+  /* On another CPU it is like all others */
+  t_cpu = 2U;
+  void *there = kmalloc(32U);
+  assert(is_reserved(there));
+  kfree(there);
+  t_cpu = 1U;
+
+  /* Whoever frees it, an object goes back to its part */
+  g_thread.process = &other;
+  t_cpu = 3U;
+  kfree(a_has[0]);
+  t_cpu = 1U;
+  assert(take_all(&other, SIZE, b_has) == 0U && common_of(INDEX) == 0U);
+  assert(take_all(&a, SIZE, a_has) == 1U && rt_pool_state(1U, INDEX).free == 0U);
+  for (uint32_t i = 0; i < taken; ++i) kfree(others_have[i]);
+  assert(common_of(INDEX) == all - 2U);
+
+  /* It gives one of its two to another program. After its end, that one keeps it. */
+  kfree(a_has[0]);
+  assert(rt_pool_admit(&a, &b, 1U, two) == K_ERR_NO_RESOURCES);
+  assert(rt_pool_admit(&a, &b, 1U, one) == K_OK);
+  assert(take_all(&b, SIZE, b_has) == 1U && take_all(&a, SIZE, a_has) == 0U);
+  rt_pool_end_program(&a); /* somebody still uses its other object */
+  assert(common_of(INDEX) == all - 2U && a.rt_part[1] == 0U);
+  rt_pool_end_program(&a); /* does nothing */
+  rt_pool_end_program(&b);
+  assert(common_of(INDEX) == all - 2U);
+  kfree(b_has[0]);
+  assert(common_of(INDEX) == all - 1U);
+  kfree(a_has[1]);
+  expect_nothing_promised();
+  g_thread.process = NULL;
+}
+
+/* A part whose objects are still in use is not given to the next program. */
+static void test_all_parts(void) {
+  static struct mem_account *const somebody = (struct mem_account *)&g_ram;
+  bh_process_t first = {.process_id = 1U};
+  bh_process_t programs[RT_POOL_PROGRAMS + 1U];
+  const uint16_t one[RT_POOL_SIZES] = {[0] = 1U};
+  void *objects[RT_POOL_PROGRAMS][2];
+  t_cpu = 1U;
+  t_real_time = true;
+  const uint32_t all = common_of(0U);
+  for (uint32_t round = 0; round < 3U; ++round) {
+    for (uint32_t i = 0; i <= RT_POOL_PROGRAMS; ++i) {
+      programs[i] = (bh_process_t){.process_id = 10U + i, .starter = somebody};
+      const kstatus_t status = rt_pool_admit(&first, &programs[i], 1U, one);
+      assert(status == (i < RT_POOL_PROGRAMS ? K_OK : K_ERR_NO_RESOURCES));
+      if (status == K_OK) assert(take_all(&programs[i], 32U, objects[i]) == 1U);
+    }
+    rt_pool_end_program(&programs[3]);
+    assert(rt_pool_admit(&first, &programs[RT_POOL_PROGRAMS], 1U, one) == K_ERR_NO_RESOURCES);
+    kfree(objects[3][0]);
+    assert(rt_pool_admit(&first, &programs[RT_POOL_PROGRAMS], 1U, one) == K_OK);
+    rt_pool_end_program(&programs[RT_POOL_PROGRAMS]);
+    for (uint32_t i = 0; i < RT_POOL_PROGRAMS; ++i) {
+      if (i == 3U) continue;
+      rt_pool_end_program(&programs[i]);
+      kfree(objects[i][0]);
+    }
+    assert(common_of(0U) == all);
+  }
+  expect_nothing_promised();
+  g_thread.process = NULL;
+  t_real_time = false;
+  t_cpu = 0U;
+}
+
 #define SLOTS 64U
 static uintptr_t *g_exchange[SLOTS];
 
@@ -269,7 +420,17 @@ static void *worker(void *arg) {
   t_cpu = (uint32_t)(uintptr_t)arg;
   t_real_time = true;
   uint32_t random = 12345U + t_cpu;
+  static struct mem_account *const somebody = (struct mem_account *)&g_ram;
+  bh_process_t first = {.process_id = 1U};
+  bh_process_t program = {.process_id = 100U + t_cpu, .starter = somebody};
+  const uint16_t some[RT_POOL_SIZES] = {1U};
+  g_thread.process = &program;
   for (uint32_t i = 0; i < 100000U; ++i) {
+    if (i % 64U == 0U) { /* it ends while others use its objects, and starts again */
+      rt_pool_end_program(&program);
+      (void)rt_pool_admit(&first, &program, t_cpu, some);
+      (void)rt_pool_admit(&first, &program, (t_cpu + 1U) % CPUS, some);
+    }
     random = random * 1664525U + 1013904223U;
     uintptr_t *object = kmalloc(32U << ((random >> 8) % 6U));
     if (object != NULL) object[0] = (uintptr_t)object;
@@ -280,6 +441,7 @@ static void *worker(void *arg) {
       kfree(object);
     }
   }
+  rt_pool_end_program(&program);
   return NULL;
 }
 
@@ -293,7 +455,7 @@ static void test_cpus_exchange_objects(void) {
   for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
     for (uint32_t index = 0; index < RT_POOL_SIZES; ++index) {
       const rt_pool_state_t state = rt_pool_state(cpu, index);
-      assert(state.free == state.objects);
+      assert(state.free == state.objects && state.common == state.objects);
     }
   }
 }
@@ -309,6 +471,8 @@ int main(void) {
   test_report();
 #endif
   test_others_cannot_take_it();
+  test_admission();
+  test_all_parts();
   test_cpus_exchange_objects();
   printf("test_rt_pool passed\n");
   return 0;

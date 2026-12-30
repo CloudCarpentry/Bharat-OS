@@ -555,7 +555,7 @@ struct bh_thread {
     // Priority Inheritance (Hard-RT / OpenRAN profile)
     uint32_t base_priority;
     void* waiting_on_lock; // Mutex the thread is waiting for
-    uint32_t memory_setup; /* not 0: may use shared memory in the strict mode (mm/rt_pool.h) */
+    uint32_t memory_setup; /* not 0: uses the shared memory, not the reserved objects (mm/rt_pool.h) */
 
     // Personality tagging for subsystems (e.g., Linux, Android, Windows)
     personality_type_t personality;
@@ -678,6 +678,9 @@ struct bh_process {
     struct mem_account *account; /* its memory and kernel objects, and the most of them */
     struct mem_account *starter; /* of the program that started it, which counts it */
     uint32_t priority_limit; /* highest priority that it may choose for itself */
+#if defined(BHARAT_KMEM_ALLOCATOR_RT_POOL)
+    uint8_t rt_part[MAX_CPUS]; /* of the reserved objects of a CPU, for mm/pmm/rt_pool.c. 0: none */
+#endif
     bool launching;          /* its launcher still works on it, so nobody may manage it yet */
     bool ending;             /* all its threads are to end, and it gets no new ones */
     uint32_t threads;        /* that exist. Only its home CPU changes this */
