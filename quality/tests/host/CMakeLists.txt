@@ -414,6 +414,16 @@ target_include_directories(host_test_display_handoff PRIVATE
 target_compile_definitions(host_test_display_handoff PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_display_handoff COMMAND host_test_display_handoff)
 
+add_test(NAME host_test_personality_component_policy
+    COMMAND ${CMAKE_COMMAND}
+        -DREPO_ROOT=${CMAKE_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/personality_component_policy
+        -P ${CMAKE_SOURCE_DIR}/quality/tests/host/cmake/test_component_policy.cmake
+)
+set_tests_properties(host_test_personality_component_policy PROPERTIES
+    LABELS "cmake;config"
+)
+
 add_executable(host_test_media_player
     test_media_player.c
     ${CMAKE_SOURCE_DIR}/core/stacks/media/player/native_player.c
@@ -2932,6 +2942,18 @@ target_include_directories(test_at_response_parser PRIVATE
 target_compile_options(test_at_response_parser PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_test(NAME host_test_at_response_parser COMMAND test_at_response_parser)
 set_tests_properties(host_test_at_response_parser PROPERTIES LABELS "mobile;driver")
+
+add_executable(test_at_transaction_client
+    ${CMAKE_SOURCE_DIR}/quality/tests/mobile/host/test_at_transaction_client.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/at_response_parser.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/at_transaction_client.c
+)
+target_include_directories(test_at_transaction_client PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem
+)
+target_compile_options(test_at_transaction_client PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_at_transaction_client COMMAND test_at_transaction_client)
+set_tests_properties(host_test_at_transaction_client PROPERTIES LABELS "mobile;driver")
 
 add_executable(test_devmgr
     test_devmgr.c
