@@ -92,7 +92,7 @@ This document provides a deep implementation-status and gap-analysis review of t
 2. **IOMMU / DMA Isolation (Arch/Core):** `iommu_stub.c` must be replaced with real ACPI/FDT discovered backends to enable untrusted device blocking.
 3. **Lightweight VFS (Core):** `vfs.c` is just a string matcher; it needs real compact inode cache and layer 2/3 storage bindings.
 4. **Networking Stack (Core/Services):** No TCP/UDP stack exists for Edge/Appliance targets.
-5. **Static Memory Pools (Core):** `RT_POOL_STRICT` gives real-time threads reserved objects and never falls back, on QEMU only. `BHARAT_KMEM_RT_OBJECTS` sets the sizes, and no real workload has been measured yet ([guide](../memory/kernel-memory-allocators.md)).
+5. **Static Memory Pools (Core):** `RT_POOL_STRICT` gives real-time threads reserved objects and never falls back, on QEMU only. `BHARAT_KMEM_RT_OBJECTS` sets the sizes, a launcher can reserve a part for one program (`BH_PROCESS_OP_RESERVE_OBJECTS`), and no real workload has been measured yet ([guide](../memory/kernel-memory-allocators.md)).
 6. **Safety Bus Drivers (Core/Arch):** Deterministic initialization and real polling/interrupt drivers for CAN/SPI/I2C.
 7. **Strict Preemption / Critical Sections (Core):** The scheduler needs hard boundaries for deterministic RT execution.
 8. **Watchdog Hardware Linkage (Arch/Personality):** The kernel has a watchdog interface with one device (`docs/architecture/kernel/watchdog-and-supervision.md`), which `rt-supervisor` uses. The automotive profile does not use it yet.

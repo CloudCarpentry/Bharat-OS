@@ -19,6 +19,7 @@
 #include "mm/vm_cap_dispatch.h"
 #include "mm/memory_object.h"
 #include "mm/mem_account.h"
+#include "mm/rt_pool.h"
 #include "device/input_handoff.h"
 #include "device/watchdog.h"
 #include "display/display_handoff.h"
@@ -219,6 +220,8 @@ typedef struct {
     uint32_t launch_event_cap;      /* REAP */
     bh_process_memory_t memory;     /* SET_MEMORY_LIMIT, QUERY_MEMORY */
     bh_process_objects_t objects;   /* SET_OBJECT_LIMITS, QUERY_OBJECTS */
+    bh_process_reserve_t reserve;   /* RESERVE_OBJECTS */
+    const bh_process_t *caller;     /* RESERVE_OBJECTS */
     bh_process_exit_t exit;         /* QUERY_EXIT */
     uint64_t exit_endpoint;         /* NOTIFY_EXIT */
 } process_op_t;
@@ -318,6 +321,10 @@ static kstatus_t process_op_here(process_op_t *op) {
             .thread_limit = object_limit_of(child, MEM_ACCOUNT_THREADS),
             .threads = objects_of(child, MEM_ACCOUNT_THREADS)};
         return K_OK;
+    case BH_PROCESS_OP_RESERVE_OBJECTS:
+        if (child->threads == 0U || __atomic_load_n(&child->ending, __ATOMIC_ACQUIRE))
+            return K_ERR_BAD_STATE;
+        return rt_pool_admit(op->caller, child, op->reserve.cpu, op->reserve.objects);
     case BH_PROCESS_OP_BIND_NAMESVC:
         if (!thread || thread->owner_state != THREAD_OWNER_NONE) return K_ERR_BAD_STATE;
         status = give_endpoint(child, &op->offer, CAP_RIGHT_ENDPOINT_SEND, &received, &startup);
@@ -428,6 +435,7 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
         /* The process exists as long as the capability, so its id can be read here. */
         .child = child, .child_id = child->process_id, .cap = cap_id,
         .opcode = opcode, .arg0 = arg0, .arg1 = arg1, .is_caller = child == caller,
+        .caller = caller,
     };
     if (opcode == BH_PROCESS_OP_PLACE) {
         if (op.is_caller && arg1 > caller->priority_limit) return K_ERR_CAP_DENIED;
@@ -474,6 +482,17 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
         if (op.objects.endpoint_limit > object_limit_of(caller, MEM_ACCOUNT_ENDPOINTS) ||
             op.objects.process_limit > object_limit_of(caller, MEM_ACCOUNT_PROCESSES) ||
             op.objects.thread_limit > object_limit_of(caller, MEM_ACCOUNT_THREADS))
+            return K_ERR_CAP_DENIED;
+    }
+
+    if (opcode == BH_PROCESS_OP_RESERVE_OBJECTS) {
+        bh_status_t copied = bh_copy_from_user(&op.reserve, (const void *)arg0, sizeof(op.reserve));
+        if (copied != BH_OK) return bh_status_to_kstatus(copied);
+        if (op.reserve.version != BH_PROCESS_RESERVE_ABI_VERSION ||
+            op.reserve.struct_size != sizeof(op.reserve) || op.reserve.reserved != 0U ||
+            op.reserve.cpu >= 32U || arg1 != 0U)
+            return K_ERR_INVALID_ARG;
+        if (caller->cpu_limit != 0U && (caller->cpu_limit & (1U << op.reserve.cpu)) == 0U)
             return K_ERR_CAP_DENIED;
     }
 
@@ -972,6 +991,7 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         ((opcode >= BH_PROCESS_OP_START && opcode <= BH_PROCESS_OP_TERMINATE) ||
          opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT || opcode == BH_PROCESS_OP_QUERY_MEMORY ||
          opcode == BH_PROCESS_OP_SET_OBJECT_LIMITS || opcode == BH_PROCESS_OP_QUERY_OBJECTS ||
+         opcode == BH_PROCESS_OP_RESERVE_OBJECTS ||
          opcode == BH_PROCESS_OP_QUERY_EXIT || opcode == BH_PROCESS_OP_NOTIFY_EXIT ||
          opcode == BH_PROCESS_OP_OFFER_EXECUTABLE || opcode == BH_PROCESS_OP_SET_COPY_STRATEGY ||
          opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {

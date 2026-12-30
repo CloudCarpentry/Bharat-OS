@@ -10,6 +10,9 @@
 #include <thread_check.h>
 #include "rt_programs.h"
 #include "rt_watchdog.h"
+#if BH_RT_HAS_RESERVED_OBJECTS
+#include <reserved_objects_check.h>
+#endif
 #if BH_RT_HAS_SUPERVISION
 #include "rt_services.h"
 #endif
@@ -269,6 +272,31 @@ static bool rt_check_memory(const bharat_bootstrap_info_t *boot, uint32_t role,
     return true;
 }
 
+#if BH_RT_HAS_RESERVED_OBJECTS
+/* On each CPU for real-time programs, twice: what a program had is there again after its end. */
+static bool rt_check_reserved_objects(const bharat_bootstrap_info_t *boot) {
+    for (uint32_t i = 0; i < 64U; ++i) {
+        const uint32_t cpu = i % 32U;
+        if ((boot->online_core_mask & (1ULL << cpu)) == 0U || cpu == boot->home_core_id) continue;
+        rt_program_t programs[2];
+        bh_share_parent_t parents[2];
+        for (uint32_t k = 0; k < 2U; ++k) {
+            if (!rt_launch(BH_RT_TASK_ROLE_CAPABILITIES, BH_BOOTSTRAP_ON_CPU(cpu), &programs[k])) return false;
+            parents[k] = (bh_share_parent_t){.self_process_cap = g_self_process_cap,
+                .process_cap = programs[k].process_cap, .event_cap = programs[k].event_cap,
+                .send_cap = programs[k].send_cap, .child_home = cpu};
+        }
+        const int32_t step = bh_reserved_run_parent(&parents[0], &parents[1]);
+        if (step != 0) {
+            rt_log_step(step);
+            return false;
+        }
+        if (!rt_end(&programs[0]) || !rt_end(&programs[1])) return false;
+    }
+    return true;
+}
+#endif
+
 static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     rt_program_t workers[WORKERS];
     uint32_t type = 0;
@@ -331,6 +359,12 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         rt_fail("RT_SUPERVISOR_ERROR: executable images did not work\n", 19);
     }
     rt_log("RT_PROGRAMS: EXECUTABLES\n");
+#if BH_RT_HAS_RESERVED_OBJECTS
+    if (!rt_check_reserved_objects(boot)) {
+        rt_fail("RT_SUPERVISOR_ERROR: a program lost what was reserved for it\n", 20);
+    }
+    rt_log("RT_PROGRAMS: RESERVED_OBJECTS\n");
+#endif
 #if BH_RT_IMAGE_HAS_LIBC_CHECK
     if (!rt_check_memory(boot, BH_RT_TASK_ROLE_LIBC, bh_libc_run_parent)) {
         rt_fail("RT_SUPERVISOR_ERROR: the C library did not work\n", 14);

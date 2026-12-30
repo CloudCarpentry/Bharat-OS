@@ -71,6 +71,8 @@ LOG = """noise
 KMEM_RT: cpu 0 used 0/128 0/64 0/32 0/16 0/8 0/8 0/4 0/4 refused 0
 KMEM_RT: cpu 1 used 0/128 1/64 0/32 0/16 0/8 0/8 0/4 1/4 refused 0
 KMEM_RT: cpu 1 used 0/128 50/64 1/32 0/16 0/8 0/8 0/4 4/4+7 refused 7\r
+KMEM_RT: cpu 1 program 12 used 0/0 1/8 0/0 0/0 0/0 0/0 0/0 1/2
+KMEM_RT: cpu 1 program 12 used 0/0 3/8 0/0 0/0 0/0 0/0 0/0 2/2+5
 KMEM_RT: cpu 2 used 0/128 50/64 1/32 0/16 0/8 0/8 0/4 4/4+1 refused 1
 """
 
@@ -82,6 +84,7 @@ def test_suggestion(tmp_path, capsys, monkeypatch):
     assert rt_pool_sizes.main() == 0
     out = capsys.readouterr().out
     assert 'BHARAT_KMEM_RT_OBJECTS: "0,0,0,0,0,0,0,0/0,128,32,0,0,0,0,8"' in out
+    assert re.search(r"Program 12 on CPU 1\n +0/0 +3/8 .* 2/2 \(5\) +8\n", out) and "needs at least the sum" in out
     assert "real need is unknown" in out and "8 requests failed" in out
 
 

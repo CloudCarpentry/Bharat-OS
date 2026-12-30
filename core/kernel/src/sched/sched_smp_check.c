@@ -214,7 +214,7 @@ static void check_rt_memory(uint32_t core) {
   bh_thread_t *self = sched_current_thread();
   const uint32_t priority = self->base_priority;
   const uint32_t refused = rt_pool_refused(core);
-  const uint32_t reserved = rt_pool_state(core, RT_POOL_SIZES - 1U).free; /* may be configured as 0 */
+  const uint32_t reserved = rt_pool_state(core, RT_POOL_SIZES - 1U).common; /* may be configured as 0 */
   void *first = NULL; /* each block points to the one before it */
   void **block;
   uint32_t count = 0U;
@@ -235,7 +235,7 @@ static void check_rt_memory(uint32_t core) {
     first = *block;
     kfree(block);
   }
-  if (ok && rt_pool_state(core, RT_POOL_SIZES - 1U).free == reserved) {
+  if (ok && rt_pool_state(core, RT_POOL_SIZES - 1U).common == reserved) {
     rt_pool_restart_counts(core);
     __atomic_fetch_or(&g_rt_memory_mask, 1U << core, __ATOMIC_RELEASE);
   }

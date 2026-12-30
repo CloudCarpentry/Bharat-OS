@@ -178,6 +178,23 @@
 #define BH_COPY_SHARED 1U    /* both use the same pages until one of them writes */
 #define BH_COPY_AT_ONCE 2U   /* no write waits for a copy later */
 #define BH_COPY_MAY(strategy) (1U << (strategy))
+/* Real-time kernels can keep objects of 32, 64 ... 4096 bytes on each CPU for their own use, so
+ * that the calls of real-time programs do not fail when others have used up the memory. All such
+ * programs of a CPU share them, except those that got a part of their own.
+ *
+ * RESERVE_OBJECTS: on the capability to another program, best before it gets its priority. arg0
+ * points to a bh_process_reserve_t. The calls that the program makes on that CPU then use its own
+ * part, and nobody else can. If that is used up, a call that needs more fails, or, in kernels that
+ * allow it, uses memory that all share. The calls run on the home CPU of the program, and some on
+ * the CPU that it computes on. The first program can give what no program has. Each other one can
+ * give only from its own part. The part goes back when the program is reaped.
+ * Fails with BH_ERR_RESOURCE_EXHAUSTED if there are not so many free objects, and then changes
+ * nothing, with BH_ERR_BAD_STATE if the program has a part on this CPU already, with
+ * BH_ERR_ACCESS_DENIED if the caller has none to give from, and with BH_ERR_NOT_SUPPORTED if
+ * the kernel keeps no such objects. */
+#define BH_PROCESS_OP_RESERVE_OBJECTS 53U
+#define BH_PROCESS_RESERVE_ABI_VERSION 1U
+#define BH_PROCESS_RESERVE_SIZES 8U
 #define BH_EXECUTABLE_ABI_VERSION 1U
 #define BH_EXECUTABLE_FROM_MODULE 1U /* name says which module of the boot image */
 #define BH_EXECUTABLE_FROM_MEMORY 2U /* address and size, in the caller */
@@ -351,6 +368,14 @@ typedef struct {
 typedef struct {
     uint32_t version;
     uint32_t struct_size;
+    uint32_t cpu;
+    uint32_t reserved; /* 0 */
+    uint16_t objects[BH_PROCESS_RESERVE_SIZES]; /* how many of 32, 64, 128 ... 4096 bytes */
+} bh_process_reserve_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
     uint32_t reason;  /* BH_PROCESS_RUNS and so on */
     int32_t status;
     uint32_t threads; /* that still exist */
@@ -466,6 +491,8 @@ _Static_assert(offsetof(bh_boot_display_t, length) == 24, "boot display length o
 _Static_assert(offsetof(bh_boot_display_t, memory_cap) == 32, "boot display cap offset");
 _Static_assert(sizeof(bh_process_memory_t) == 24, "process memory ABI size");
 _Static_assert(sizeof(bh_process_objects_t) == 32, "process objects ABI size");
+_Static_assert(sizeof(bh_process_reserve_t) == 32, "process reserve ABI size");
+_Static_assert(offsetof(bh_process_reserve_t, objects) == 16, "process reserve objects offset");
 _Static_assert(sizeof(bh_process_exit_t) == 24, "process exit ABI size");
 _Static_assert(offsetof(bh_process_exit_t, status) == 12, "process exit status offset");
 _Static_assert(sizeof(bh_thread_request_t) == 40, "thread request ABI size");

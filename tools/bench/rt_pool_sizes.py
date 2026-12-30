@@ -18,15 +18,23 @@ SIZES = [32 << i for i in range(8)]
 PAGE = 4096
 MOST = 256
 LINE = re.compile(r"KMEM_RT: cpu (\d+) used ((?:\d+/\d+(?:\+\d+)? ){8})refused (\d+)")
+PROGRAM = re.compile(r"KMEM_RT: cpu (\d+) program (\d+) used ((?:\d+/\d+(?:\+\d+)? ?){8})")
+
+
+def read_sizes(pairs: str) -> list[tuple[int, int, int]]:
+    return [tuple(int(n or 0) for n in re.fullmatch(r"(\d+)/(\d+)(?:\+(\d+))?", p).groups()) for p in pairs.split()]
+
+
+def read_programs(text: str) -> dict[tuple[int, int], list[tuple[int, int, int]]]:
+    """The last line of each admitted program on each CPU."""
+    return {(int(cpu), int(program)): read_sizes(pairs) for cpu, program, pairs in PROGRAM.findall(text)}
 
 
 def read_log(text: str) -> dict[int, dict]:
     """The last line of each CPU: the counts only ever grow."""
     cpus = {}
     for cpu, pairs, refused in LINE.findall(text):
-        sizes = [tuple(int(n or 0) for n in re.fullmatch(r"(\d+)/(\d+)(?:\+(\d+))?", p).groups())
-                 for p in pairs.split()]
-        cpus[int(cpu)] = {"sizes": sizes, "refused": int(refused)}
+        cpus[int(cpu)] = {"sizes": read_sizes(pairs), "refused": int(refused)}
     return cpus
 
 
@@ -48,6 +56,11 @@ def kib(counts: list[int]) -> int:
     return sum(n * size for n, size in zip(counts, SIZES)) // 1024
 
 
+def print_sizes(name: str, sizes: list[tuple[int, int, int]]) -> None:
+    cells = [f"{used}/{objects}" + (f" ({empty})" if empty else "") for used, objects, empty in sizes]
+    print(f"{name:<4}" + "".join(f"{cell:>12}" for cell in cells) + f"{kib([s[1] for s in sizes]):>5}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("log", type=Path)
@@ -55,7 +68,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.margin < 0:
         parser.error("the margin cannot be negative")
-    cpus = read_log(args.log.read_text(encoding="utf-8", errors="replace"))
+    text = args.log.read_text(encoding="utf-8", errors="replace")
+    cpus = read_log(text)
     if not cpus:
         print("No KMEM_RT lines. Build with BHARAT_KMEM_RT_REPORT: ON.", file=sys.stderr)
         return 1
@@ -68,9 +82,16 @@ def main() -> int:
     groups = []
     for cpu in sorted(cpus):
         sizes = cpus[cpu]["sizes"]
-        cells = [f"{used}/{objects}" + (f" ({empty})" if empty else "") for used, objects, empty in sizes]
-        print(f"{cpu:<4}" + "".join(f"{cell:>12}" for cell in cells) + f"{kib([s[1] for s in sizes]):>5}")
+        print_sizes(f"{cpu}", sizes)
         groups.append(suggest(sizes, args.margin))
+    programs = read_programs(text)
+    if programs:
+        print("\nPrograms with a part of their own, and what was reserved for them (BH_PROCESS_OP_RESERVE_OBJECTS)")
+        for (cpu, program), sizes in sorted(programs.items()):
+            print(f"Program {program} on CPU {cpu}")
+            print_sizes("", sizes)
+        print("The suggestion does not count these parts: each CPU needs at least the sum of the programs that "
+              "run at the same time.")
     print("\nSuggested KiB for each CPU: " + ", ".join(str(kib(group)) for group in groups))
     while len(groups) > 1 and groups[-1] == groups[-2]:
         groups.pop()  # the last group is also for all further CPUs

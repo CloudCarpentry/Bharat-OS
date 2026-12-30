@@ -4,6 +4,9 @@
 #include <compute_check.h>
 #include <ipc_user.h>
 #include <thread_check.h>
+#if BH_RT_HAS_RESERVED_OBJECTS
+#include <reserved_objects_check.h>
+#endif
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -72,6 +75,9 @@ static int run_shared_check(const void *argument) {
     case BH_RT_TASK_ROLE_SHARE: return bh_share_run_child(&self);
     case BH_RT_TASK_ROLE_GREEDY: return bh_limit_run_child(&self, &starts);
     case BH_RT_TASK_ROLE_PRIVATE: return bh_private_run_child(&self);
+#if BH_RT_HAS_RESERVED_OBJECTS
+    case BH_RT_TASK_ROLE_CAPABILITIES: return bh_reserved_run_child(&self);
+#endif
     default: return bh_thread_run_child(&self, startup->bootstrap.online_core_mask,
                                         startup->bootstrap.home_core_id);
     }
@@ -86,7 +92,8 @@ void _start(const bharat_user_startup_t *startup) {
     g_process_cap = (uint32_t)startup->bootstrap.self_process_cap;
 
     if (g_role == BH_RT_TASK_ROLE_SHARE || g_role == BH_RT_TASK_ROLE_GREEDY ||
-        g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS) {
+        g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS ||
+        (BH_RT_HAS_RESERVED_OBJECTS && g_role == BH_RT_TASK_ROLE_CAPABILITIES)) {
         /* This program has no crt0, which does it for others */
         stop(bh_thread_storage_run(g_process_cap, run_shared_check, startup));
     }

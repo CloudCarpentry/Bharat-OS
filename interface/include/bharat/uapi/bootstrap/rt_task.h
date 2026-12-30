@@ -26,5 +26,7 @@
 /* Tries to use the watchdog, which must be refused, reports for a while and then goes on
  * without a report, as a service that hangs does. */
 #define BH_RT_TASK_ROLE_SILENT 10U
+/* Takes all the capabilities that it can get, see reserved_objects_check.h. */
+#define BH_RT_TASK_ROLE_CAPABILITIES 11U
 
 #endif

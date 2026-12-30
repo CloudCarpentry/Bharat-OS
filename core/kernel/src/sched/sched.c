@@ -508,6 +508,9 @@ static bh_process_t *process_create_with(const char *name, struct mem_account *a
   slot->process.launch_event_cap = 0U;
   slot->process.cpu_limit = 0U;
   slot->process.priority_limit = 0U;
+#if defined(BHARAT_KMEM_ALLOCATOR_RT_POOL)
+  memset(slot->process.rt_part, 0, sizeof(slot->process.rt_part));
+#endif
   slot->process.launching = false;
   slot->process.ending = false;
   slot->process.threads = 0U;
