@@ -133,6 +133,7 @@ static void test_can_service(void) {
     req.transmit.frame.id = 0x123u;
     req.transmit.frame.controller_id = 0u;
     req.transmit.frame.data_len = 8u;
+    req.transmit.frame.dlc = 8u;
     assert(can_service_handle_request(&sub_only, &req, &resp) == -1);
 
     /* Admin subscribes to 0x120..0x12F (client_id=0 uses envelope-bound identity) */
@@ -150,9 +151,11 @@ static void test_can_service(void) {
     req.transmit.frame.controller_id = 0u;
     req.transmit.frame.is_fd = false;
     req.transmit.frame.data_len = 12u;
+    req.transmit.frame.dlc = 12u;
     assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
     req.transmit.frame.data_len = 8u;
+    req.transmit.frame.dlc = 8u;
     req.transmit.frame.id = 0x900u; /* exceeds 11-bit standard CAN ID */
     assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
@@ -191,12 +194,13 @@ static void test_can_service(void) {
     assert(can_gateway_forward(&fwd, on_can_tx, NULL) == 1);
     assert(g_tx_count == 1 && g_last_tx_ctrl == 1u);
 
-    /* Authorized loopback succeeds */
+    /* Also an authorized client gets no loopback from a backend that has none. With one that
+     * has it, test_can_virtual_pipeline.c switches it on and off. */
     memset(&req, 0, sizeof(req));
     req.op = CAN_IPC_OP_SET_LOOPBACK;
     req.loopback.controller_id = 0u;
     req.loopback.enable = true;
-    assert(can_service_handle_request(&admin, &req, &resp) == 0);
+    assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
     /* Query stats reflects recorded TX frame */
     memset(&req, 0, sizeof(req));
