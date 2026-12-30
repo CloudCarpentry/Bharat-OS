@@ -37,3 +37,6 @@ On MPU-only embedded targets with executable Flash, immutable application `.text
 
 ![Current MPU execution vs Proposed XIP execution](../../assets/architecture/memory/app-xip-vs-ram-execution.svg)
 
+![Native Flash/XIP Application Loader Architecture](../../assets/architecture/memory/native-xip-loader-architecture.svg)
+
+
