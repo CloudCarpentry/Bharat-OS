@@ -41,6 +41,11 @@ from tools.build.paths import get_manifest_dir
 from tools.build.target_resolver import resolve_yaml_target
 from tools.run.emulator import find_emulator
 from tools.run.runner_qemu import build_qemu_command, load_run_manifest
+from tools.bench.riscv_linux_toolchain import (
+    ToolchainError,
+    compiler_provenance,
+    resolve_compiler,
+)
 
 
 @dataclass(frozen=True)
@@ -120,7 +125,14 @@ CONFIGS: tuple[BenchConfig, ...] = (
         linux_personality_cc=("riscv64-linux-gnu-gcc",),
         linux_personality_unsupported_reason=None,
         actual_linux_kernel="vmlinuz-riscv64",
-        actual_linux_cc=("riscv64-linux-gnu-gcc", "-O2", "-static", "-pthread"),
+        actual_linux_cc=(
+            "riscv64-linux-gnu-gcc",
+            "-O2",
+            "-static",
+            "-pthread",
+            "-march=rv64gc",
+            "-mabi=lp64d",
+        ),
         actual_linux_qemu_bin="qemu-system-riscv64",
         actual_linux_machine="virt",
         actual_linux_cpu="rv64",
@@ -694,7 +706,13 @@ def check_linux_compiler_available(candidates: tuple[str, ...]) -> Optional[str]
     return None
 
 
-def run_bharat_linux_personality(arch: str, target_name: str, timeout: int, log_path: Path) -> dict:
+def run_bharat_linux_personality(
+    arch: str,
+    target_name: str,
+    timeout: int,
+    log_path: Path,
+    risc_v64_compiler: str | None = None,
+) -> dict:
     src_yaml = REPO / "delivery/targets/qemu" / f"{target_name}.yaml"
     cfg = yaml.safe_load(src_yaml.read_text(encoding="utf-8"))
     cfg["name"] = f"{target_name}_bench"
@@ -704,9 +722,12 @@ def run_bharat_linux_personality(arch: str, target_name: str, timeout: int, log_
         tmp_yaml = Path(tf.name)
     try:
         for action in ("build", "package"):
+            env = os.environ.copy()
+            if risc_v64_compiler:
+                env["BHARAT_RISCV64_LINUX_CC"] = risc_v64_compiler
             subprocess.run(
                 [sys.executable, "tools/build.py", action, "--target-yaml", str(tmp_yaml)],
-                cwd=REPO, check=True, stdout=subprocess.DEVNULL,
+                cwd=REPO, check=True, stdout=subprocess.DEVNULL, env=env,
             )
         manifest = get_manifest_dir(resolve_yaml_target(tmp_yaml), REPO) / "run-manifest.json"
         cmd = build_qemu_command(load_run_manifest(manifest), "headless")
@@ -944,6 +965,32 @@ def format_markdown(report: dict) -> str:
                 f"| `{arch_key}` | `{info.get('kernel_file', '-')}` | "
                 f"`{info.get('package', '-')}` (`{info.get('version', '-')}`) | {info.get('status', '-')} |"
             )
+    toolchain_rows = []
+    for key in keys:
+        for label, entry_name in (
+            ("Bharat Linux", "bharat_linux_personality"),
+            ("Actual Linux", "actual_linux"),
+        ):
+            entry = report.get(entry_name, {}).get(key)
+            toolchain = entry.get("toolchain") if isinstance(entry, dict) else None
+            if isinstance(toolchain, dict) and toolchain:
+                toolchain_rows.append(
+                    f"| `{key}` | {label} | "
+                    f"`{toolchain.get('compiler', '-')}` | "
+                    f"`{toolchain.get('version', '-')}` | "
+                    f"`{toolchain.get('target', '-')}` | "
+                    f"`{toolchain.get('isa', '-')}` / `{toolchain.get('abi', '-')}` | "
+                    f"`{toolchain.get('libc', '-')}` |"
+                )
+    if toolchain_rows:
+        lines += [
+            "",
+            "## RISC-V Linux Toolchain Provenance",
+            "",
+            "| Configuration | Measurement | Compiler | Version | Target | ISA / ABI | Libc |",
+            "|---|---|---|---|---|---|---|",
+            *toolchain_rows,
+        ]
     lines.append("")
     return "\n".join(lines)
 
@@ -1088,6 +1135,23 @@ def main() -> int:
                     "status": msg,
                 }
                 continue
+            riscv64_toolchain = None
+            if cfg.arch == "riscv64":
+                try:
+                    riscv64_toolchain = resolve_compiler(
+                        check_linux_compiler_available(cfg.linux_personality_cc)
+                    )
+                    riscv64_toolchain_provenance = compiler_provenance(riscv64_toolchain)
+                except ToolchainError as exc:
+                    msg = f"BLOCKED: {exc}"
+                    print(f"[Bharat-Linux] {key} {msg}", file=sys.stderr)
+                    bharat_linux[key] = {
+                        "target": cfg.linux_personality_target,
+                        "arch": cfg.arch,
+                        "memory_model": cfg.memory_model,
+                        "status": msg,
+                    }
+                    continue
             emulator = find_emulator(cfg.native_qemu_bin, cfg.native_machine)
             if not emulator:
                 msg = f"BLOCKED: missing {cfg.native_qemu_bin} with machine '{cfg.native_machine}'"
@@ -1107,7 +1171,13 @@ def main() -> int:
                     started = time.monotonic()
                     log = out / f"bharat-linux-{key}-boot{boot_idx}.log" if args.boots > 1 else last_log
                     boot_metrics.append(
-                        run_bharat_linux_personality(cfg.arch, cfg.linux_personality_target, args.timeout, log)
+                        run_bharat_linux_personality(
+                            cfg.arch,
+                            cfg.linux_personality_target,
+                            args.timeout,
+                            log,
+                            riscv64_toolchain,
+                        )
                     )
                     last_log = log
                     print(
@@ -1125,6 +1195,8 @@ def main() -> int:
                     "metric_stats": stats,
                     **entry_from_log(last_log, medians),
                 }
+                if cfg.arch == "riscv64":
+                    bharat_linux[key]["toolchain"] = riscv64_toolchain_provenance
             except Exception as exc:
                 print(f"[Bharat-Linux] {key} failed: {exc}", file=sys.stderr)
                 bharat_linux[key] = {
@@ -1174,6 +1246,12 @@ def main() -> int:
                     "metric_stats": stats,
                     **entry_from_log(last_log, medians),
                 }
+                if cfg.arch == "riscv64" and cfg.actual_linux_cc:
+                    try:
+                        actual_compiler = resolve_compiler(cfg.actual_linux_cc[0])
+                        actual_linux[key]["toolchain"] = compiler_provenance(actual_compiler)
+                    except ToolchainError as exc:
+                        actual_linux[key]["toolchain"] = {"status": "BLOCKED", "reason": str(exc)}
             except BlockedError as exc:
                 print(f"[Actual-Linux] {key} BLOCKED: {exc}", file=sys.stderr)
                 actual_linux[key] = {
