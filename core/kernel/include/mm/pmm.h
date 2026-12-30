@@ -30,6 +30,7 @@ typedef enum {
     PMM_PAGE_STATE_BAD,
     PMM_PAGE_STATE_DEVICE,
     PMM_PAGE_STATE_OFFLINE,
+    PMM_PAGE_STATE_CACHED, /* free, and kept by one CPU for itself */
 } pmm_page_state_t;
 
 typedef enum {
