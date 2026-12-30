@@ -2,7 +2,7 @@
 title: Priority & Priority Inversion
 status: Proposed
 owner: Documentation Working Group
-last_updated: 2026-04-25
+last_updated: 2026-12-30
 tags:
   - docs
   - architecture
@@ -41,15 +41,15 @@ sequenceDiagram
 ## Solutions in Bharat-OS
 
 ### 1. Priority Inheritance (PI) Protocol (Real-Time Profile)
-For RT-profile tasks using kernel-managed synchronization primitives (e.g., a PI-Mutex), Bharat-OS implements the Priority Inheritance Protocol.
+`bh_rt_mutex_t` of the SDK implements the Priority Inheritance Protocol for the threads of one program, see [Locks with priority inheritance](realtime.md#locks-with-priority-inheritance).
 
 -   **Mechanism:** When Thread H blocks on a mutex held by Thread L, the kernel temporarily *boosts* Thread L's effective priority to match Thread H's priority.
 -   **Effect:** Thread L now runs at priority H, preventing Thread M from preempting it. Thread L quickly finishes its critical section, unlocks the mutex, and its priority is immediately returned to its original low value. Thread H is then unblocked and acquires the mutex.
--   **Chain of Inheritance:** If Thread L was blocked on a second mutex held by Thread X, Thread X would also be boosted to priority H (transitive inheritance). This is complex to manage locklessly and is typically restricted to the RT profile.
+-   **Chain of Inheritance:** If Thread L was blocked on a second mutex held by Thread X, Thread X would also be boosted to priority H (transitive inheritance).
 
 ### 2. Fast User-Space Mutexes (Futex-like)
-For GP-profile tasks using the standard user-space fast-path mutexes (futexes), priority inheritance is *not* enabled by default because it requires a system call on every lock acquisition, defeating the purpose of the fast path.
--   **Alternative:** The user-space library must explicitly use a "PI-Aware" futex variant (requiring kernel involvement on contention) if priority inversion is a concern for that specific workload.
+For GP-profile tasks using the standard user-space fast-path mutexes (futexes), there is *no* priority inheritance, because the kernel does not know who has the lock. That includes the locks of Linux programs.
+-   **Alternative:** Native programs use `bh_rt_mutex_t` where priority inversion is a concern. It also needs the kernel only if a thread has to wait.
 
 ### 3. AI Governor Monitoring
 The AI Governor service monitors context switches and thread blocking states (`ai_sched_update_telemetry()`). If it detects a long-running priority inversion scenario (a high-priority thread blocked for an excessive duration), it can issue an `AI_ACTION_ADJUST_PRIORITY` IPC message to manually boost the blocking thread, acting as a coarse-grained, asynchronous PI mechanism for non-RT tasks.

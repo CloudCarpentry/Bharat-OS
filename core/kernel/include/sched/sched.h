@@ -51,6 +51,20 @@ static inline uint32_t bh_tid_generation(uint64_t tid)
     return (uint32_t)(tid >> 32);
 }
 
+/* A shorter number for programs that keep it in 30 bits of a lock. It is never 0. The rest of the
+ * bits says how often the place was used: a number comes back after 32768 threads there. */
+#define SCHED_THREAD_NUMBER_BIT 0x10000000U
+#define SCHED_THREAD_PLACE_BITS (SCHED_THREAD_SLOT_BITS + SCHED_CPU_BITS)
+#define SCHED_THREAD_AGE_MASK ((SCHED_THREAD_NUMBER_BIT >> SCHED_THREAD_PLACE_BITS) - 1U)
+_Static_assert(SCHED_THREAD_AGE_MASK >= 0x7FFFU, "thread numbers come back late");
+
+static inline uint32_t sched_thread_number(uint64_t tid)
+{
+    return SCHED_THREAD_NUMBER_BIT |
+           ((bh_tid_generation(tid) & SCHED_THREAD_AGE_MASK) << SCHED_THREAD_PLACE_BITS) |
+           ((uint32_t)bh_tid_home_core(tid) << SCHED_THREAD_SLOT_BITS) | bh_tid_slot(tid);
+}
+
 typedef struct {
     volatile uint32_t runnable_count;
     volatile uint32_t load_seq;
@@ -85,7 +99,8 @@ typedef enum {
     SCHED_REMOTE_MIGRATE_STAGE,
     SCHED_REMOTE_MIGRATE_ACTIVATE,
     SCHED_REMOTE_MIGRATE_RETIRE,
-    SCHED_REMOTE_QUERY_STATE
+    SCHED_REMOTE_QUERY_STATE,
+    SCHED_REMOTE_LOCK_PRIORITY /* carries no value: the owner looks at the thread */
 } sched_remote_cmd_type_t;
 
 typedef struct {
@@ -479,7 +494,6 @@ typedef struct sched_rq {
     struct thread_slot *threads;
     struct process_slot *processes;
     struct thread_slot *bootstrap_threads;
-    void *mutex_owners;
     void *pending_suggestions;
     uint8_t *bootstrap_stacks;
 
@@ -508,6 +522,7 @@ typedef enum {
     THREAD_WAIT_END,  /* key: the id of a thread */
     THREAD_WAIT_SHARED_WORD, /* key: the physical address. The program is NULL. */
     THREAD_WAIT_SOURCE, /* key: the id of the thread itself, see wait_source.h. The program is NULL. */
+    THREAD_WAIT_LOCK, /* key: the address of the lock in the program, see thread_lock_wait_begin() */
 } thread_wait_kind_t;
 #define THREAD_WAIT_FOREVER UINT64_MAX
 
@@ -555,9 +570,8 @@ struct bh_thread {
     thread_state_t state;
     uint32_t priority;
 
-    // Priority Inheritance (Hard-RT / OpenRAN profile)
     uint32_t base_priority;
-    void* waiting_on_lock; // Mutex the thread is waiting for
+    uint32_t lock_raise; /* the highest priority that waits for its locks, or 0; see sched_pi.c */
     uint32_t memory_setup; /* not 0: uses the shared memory, not the reserved objects (mm/rt_pool.h) */
 
     // Personality tagging for subsystems (e.g., Linux, Android, Windows)
@@ -634,6 +648,10 @@ struct bh_thread {
     uint32_t wait_number; /* of this wait, so that a late wake-up does not end another one */
     const void *wait_table; /* for a shared word, the capability that gives the right to wait */
     uint32_t wait_cap;
+    uint64_t wait_holder;  /* for a lock, the thread that has it */
+    bool wait_sure;        /* it has looked at the lock, so its priority counts for the holder */
+    bool wait_given;       /* it is about to get the lock, so nothing else may end the wait */
+    kstatus_t wait_status; /* what ended the wait for a lock */
     struct wait_set *wait_set; /* on its stack, while it waits for sources */
 
     /* Of the program's personality. Zero when the thread is created. */
@@ -847,6 +865,33 @@ uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint6
                      uint32_t bits, uint32_t max);
 /* Lets up to max threads that wait for the word at from wait for the one at to instead. */
 uint32_t thread_wait_move(const bh_process_t *process, uint64_t from, uint64_t to, uint32_t max);
+/* Waits for a lock of the program: a word that says which thread holds it, and which only the
+ * program and the calls below change. The priority of who waits counts for the holder as well,
+ * see sched_pi.c. A new priority counts for that from the thread's next wait on. begin(), look at
+ * the word, and then finish() or cancel(), as above.
+ *
+ * finish(): K_OK if the caller has the lock now, and the word says so. K_ERR_AGAIN if the lock was
+ * released, K_ERR_BAD_STATE if the holder has ended, and K_ERR_INVALID_ARG if the holder waits for
+ * the caller. cancel(): true if the wait has ended already, or is about to. Then call finish(). */
+void thread_lock_wait_begin(uint64_t address, uint64_t holder);
+kstatus_t thread_lock_wait_finish(uint64_t ticks);
+bool thread_lock_wait_cancel(void);
+/* For the holder that gives up the lock:
+ * 1. choose() names the thread that gets it, or 0 if nobody waits.
+ * 2. Write that thread into the word, or that the lock is free.
+ * 3. give() lets the thread go on, with K_OK or an error. False if it has ended: choose again.
+ *    release() lets all look again who came to wait since.
+ * 4. released() takes back what the caller's priority was raised for this lock. */
+uint64_t thread_lock_choose(const bh_process_t *process, uint64_t address);
+bool thread_lock_give(const bh_process_t *process, uint64_t address, uint64_t tid,
+                      kstatus_t status);
+void thread_lock_release(const bh_process_t *process, uint64_t address);
+void thread_lock_released(void);
+/* For threads that have ended: one that others may wait for, and one that waited */
+void thread_lock_holder_ended(const bh_process_t *process, uint64_t tid);
+void thread_lock_waiter_ended(const bh_thread_t *thread);
+/* The thread of the program with this sched_thread_number(), or 0. It may end at any time. */
+uint64_t sched_find_thread_number(const bh_process_t *process, uint32_t number);
 /* Has the personality look at a thread before it goes back to its program, wherever the thread
  * is. Ends its wait for a word or for sources. The caller makes sure that the thread cannot go
  * away meanwhile. */
@@ -1041,11 +1086,6 @@ kstatus_t sched_sys_intent_set(uint64_t tid, const void* intent);
 kstatus_t sched_sys_intent_get(uint64_t tid, void* intent);
 
 // Priority Inheritance support
-void sched_inherit_priority(bh_thread_t* thread, uint32_t new_priority);
-void sched_restore_priority(bh_thread_t* thread);
-void sched_on_mutex_wait(bh_thread_t* waiter, void* mutex);
-void sched_on_mutex_acquire(bh_thread_t* owner, void* mutex);
-void sched_on_mutex_release(bh_thread_t* owner, void* mutex);
 
 // Multikernel IPC integration stub
 void sched_notify_ipc_ready(uint32_t core_id, uint32_t msg_type);

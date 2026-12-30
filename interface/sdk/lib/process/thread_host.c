@@ -86,3 +86,19 @@ int bh_thread_backend_wake(const uint32_t *word, uint32_t threads) {
     (void)pthread_mutex_unlock(&g_lock);
     return BH_THREAD_BACKEND_OK;
 }
+
+/* The threads of the computer have no priorities here, so the lock is only a lock */
+uint32_t bh_thread_backend_number(void) {
+    static uint32_t numbers;
+    return __atomic_add_fetch(&numbers, 1u, __ATOMIC_RELAXED);
+}
+
+int bh_thread_backend_lock(uint32_t *word, uint32_t expected, uint64_t timeout_ns) {
+    const int waited = bh_thread_backend_wait(word, expected, timeout_ns);
+    return waited == BH_THREAD_BACKEND_OK ? BH_THREAD_BACKEND_AGAIN : waited;
+}
+
+int bh_thread_backend_unlock(uint32_t *word) {
+    __atomic_store_n(word, 0u, __ATOMIC_SEQ_CST);
+    return bh_thread_backend_wake(word, UINT32_MAX);
+}

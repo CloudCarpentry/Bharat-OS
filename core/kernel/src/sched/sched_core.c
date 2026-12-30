@@ -233,6 +233,11 @@ static kstatus_t sched_handle_set_priority(uint32_t current_cpu, sched_rq_t *rq,
     return sched_finish_thread_cmd(rq, env, sched_set_priority(env->thread_id, env->priority));
 }
 
+static kstatus_t sched_handle_lock_priority(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
+    (void)current_cpu;
+    return sched_finish_thread_cmd(rq, env, sched_take_lock_priority(env->thread_id));
+}
+
 static kstatus_t sched_handle_set_affinity(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
     return sched_finish_thread_cmd(rq, env, sched_set_affinity(env->thread_id, env->flags));
@@ -398,6 +403,8 @@ static void sched_serve_and_choose(sched_turn_t turn) {
               sched_handle_remote_wake(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_SET_PRIORITY) {
               sched_handle_set_priority(core, rq, &envelope);
+          } else if (envelope.type == SCHED_REMOTE_LOCK_PRIORITY) {
+              sched_handle_lock_priority(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_SET_AFFINITY) {
               sched_handle_set_affinity(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_SET_CONSTRAINTS) {
@@ -457,6 +464,14 @@ static void sched_serve_and_choose(sched_turn_t turn) {
 }
 
 void sched_reschedule(void) { sched_serve_and_choose(SCHED_TURN_GIVEN_UP); }
+
+void sched_give_way(void) {
+  const sched_rq_t *rq = sched_local_rq();
+  if (rq->policy != SCHED_POLICY_ROUND_ROBIN && rq->current_thread &&
+      sched_pick_priority_from_bitmap(rq, 1) > (int)rq->current_thread->priority) {
+    sched_serve_and_choose(SCHED_TURN_OVER);
+  }
+}
 
 #if SCHED_HAS_BUDGETS
 void sched_budget_leave_kernel(const bh_thread_t *thread) {

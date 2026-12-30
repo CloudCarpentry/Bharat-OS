@@ -6,8 +6,8 @@
 
 static void test_known_sets(void) {
     /* A common example from textbooks: 3, 6 and 20 */
-    const bh_rt_program_t set[] = {{30U, 3U, 7U, 7U, 0U}, {20U, 3U, 12U, 12U, 0U},
-                                   {10U, 5U, 20U, 20U, 0U}};
+    const bh_rt_program_t set[] = {{30U, 3U, 7U, 7U, 0U, 0U}, {20U, 3U, 12U, 12U, 0U, 0U},
+                                   {10U, 5U, 20U, 20U, 0U, 0U}};
     assert(bh_rt_response_us(set, 3U, 0U, 0U) == 3U);
     assert(bh_rt_response_us(set, 3U, 1U, 0U) == 6U);
     assert(bh_rt_response_us(set, 3U, 2U, 0U) == 20U);
@@ -19,9 +19,14 @@ static void test_known_sets(void) {
 }
 
 static void test_limits(void) {
-    bh_rt_program_t set[] = {{11U, 6000U, 10000U, 10000U, 0U}, {10U, 3000U, 10000U, 10000U, 0U}};
+    bh_rt_program_t set[] = {{11U, 6000U, 10000U, 10000U, 0U, 0U}, {10U, 3000U, 10000U, 10000U, 0U, 0U}};
     assert(bh_rt_response_us(set, 2U, 1U, 1000U) == 10000U);
     assert(bh_rt_response_us(set, 2U, 1U, 1001U) == BH_RT_NEVER);
+    set[1].lock_us = 700U; /* a wait for a lock takes from the same time */
+    assert(bh_rt_response_us(set, 2U, 1U, 300U) == 10000U);
+    assert(bh_rt_response_us(set, 2U, 1U, 301U) == BH_RT_NEVER);
+    assert(bh_rt_response_us(set, 2U, 0U, 300U) == 6300U); /* and concerns nobody else */
+    set[1].lock_us = 0U;
     set[0].late_us = 4000U; /* the end of one budget and the next one can come together */
     assert(bh_rt_response_us(set, 2U, 1U, 0U) == BH_RT_NEVER);
     set[0].late_us = 0U;
@@ -37,8 +42,8 @@ static void test_limits(void) {
     set[1].budget_us = 1U;
     set[0].period_us = 0U;
     assert(bh_rt_response_us(set, 2U, 1U, 0U) == BH_RT_NEVER);
-    const bh_rt_program_t huge[] = {{2U, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX},
-                                    {1U, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX}};
+    const bh_rt_program_t huge[] = {{2U, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX},
+                                    {1U, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX}};
     assert(bh_rt_response_us(huge, 2U, 1U, UINT32_MAX) == BH_RT_NEVER);
 }
 

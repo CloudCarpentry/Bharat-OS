@@ -348,6 +348,7 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   if (process) {
     /* Whoever waits for its end may now use its stack */
     (void)thread_wake(process, THREAD_WAIT_END, thread_id, UINT32_MAX, UINT32_MAX);
+    thread_lock_holder_ended(process, thread_id);
     if (process->threads == 0U) {
       const personality_ops_t *personality = process->personality_ops;
       if (personality && personality->threads_ended) personality->threads_ended(process);

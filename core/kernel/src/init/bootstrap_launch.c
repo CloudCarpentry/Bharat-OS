@@ -952,6 +952,7 @@ static kstatus_t invoke_own_threads(bh_process_t *self, uint32_t opcode, uintptr
  * the most frequent, and setting its own register */
 static bool is_local_operation(uintptr_t opcode) {
     return opcode == BH_PROCESS_OP_WAIT_WORD || opcode == BH_PROCESS_OP_WAKE_WORD ||
+           opcode == BH_PROCESS_OP_LOCK_WORD || opcode == BH_PROCESS_OP_UNLOCK_WORD ||
            opcode == BH_PROCESS_OP_SET_THREAD_POINTER;
 }
 
@@ -975,7 +976,10 @@ static kstatus_t invoke_local_operation(bh_process_t *self, uintptr_t opcode, ui
                                         uintptr_t arg1) {
     if (opcode == BH_PROCESS_OP_SET_THREAD_POINTER) return sched_set_thread_pointer(arg0);
     if (opcode == BH_PROCESS_OP_WAIT_WORD) return user_thread_wait_word(arg0);
+    if (opcode == BH_PROCESS_OP_LOCK_WORD) return user_thread_lock_word(self, arg0);
     if (arg0 % sizeof(uint32_t) != 0U) return K_ERR_INVALID_ARG;
+    if (opcode == BH_PROCESS_OP_UNLOCK_WORD)
+        return arg1 == 0U ? user_thread_unlock_word(self, arg0) : K_ERR_INVALID_ARG;
     (void)thread_wake(self, THREAD_WAIT_WORD, arg0, UINT32_MAX, (uint32_t)arg1);
     return K_OK;
 }

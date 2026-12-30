@@ -625,6 +625,13 @@ add_sched_test(host_test_sched_migration sched/test_sched_migration.c)
 add_sched_test(host_test_sched_local sched/test_sched_local.c)
 add_sched_test(host_test_sched_budget sched/test_sched_budget.c)
 target_compile_definitions(host_test_sched_budget PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+add_sched_test(host_test_sched_locks sched/test_sched_locks.c)
+add_sched_test(host_test_sched_locks_one_cpu sched/test_sched_locks.c 1 MPU_ONLY)
+foreach(lock_test host_test_sched_locks host_test_sched_locks_one_cpu)
+    target_sources(${lock_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
+endforeach()
 add_executable(host_test_rt_response sched/test_rt_response.c)
 target_include_directories(host_test_rt_response PRIVATE ${CMAKE_SOURCE_DIR}/core/lib/include)
 target_compile_options(host_test_rt_response PRIVATE -UNDEBUG)

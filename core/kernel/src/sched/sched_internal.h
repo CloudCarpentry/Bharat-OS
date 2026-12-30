@@ -35,11 +35,6 @@ typedef struct {
   uint32_t tail;
 } suggestion_queue_t;
 
-typedef struct {
-  void *mutex;
-  bh_thread_t *owner;
-} mutex_owner_entry_t;
-
 typedef struct thread_slot {
   uint8_t in_use;
   uint8_t is_bootstrap;
@@ -191,9 +186,28 @@ void sched_cfs_update_vruntime(sched_rq_t *rq, bh_thread_t *thread, uint64_t del
 void sched_edf_enqueue(sched_rq_t *rq, bh_thread_t *thread);
 void sched_edf_dequeue(sched_rq_t *rq, bh_thread_t *thread);
 bh_thread_t *sched_edf_pick_next(sched_rq_t *rq);
-bh_thread_t *sched_find_mutex_owner(void *mutex);
-void sched_register_mutex_owner(void *mutex, bh_thread_t *owner);
-void sched_unregister_mutex_owner(void *mutex, bh_thread_t *owner);
+/* The threads that wait, on all CPUs, by what they wait for. As with an endpoint, the lock is
+ * held only for a few steps, and never while something waits. A bucket is in the order in
+ * which the waits began. */
+typedef struct {
+  spinlock_t lock;
+  list_head_t threads; /* zero until the first use */
+} wait_bucket_t;
+uint32_t wait_bucket_of(const bh_process_t *process, uint64_t key);
+wait_bucket_t *wait_bucket_lock(uint32_t number);
+/* Call the next three with the lock of the bucket held. */
+void wait_begin_in(wait_bucket_t *bucket, bh_thread_t *thread, thread_wait_kind_t kind,
+                   uint64_t key, uint32_t bits);
+void wait_end(bh_thread_t *thread);
+/* The thread after link, or NULL */
+bh_thread_t *wait_next(const wait_bucket_t *bucket, const list_head_t *link);
+/* A wake-up must not get lost, because nobody repeats it. */
+void wait_wake(uint64_t tid, uint32_t wait_number);
+/* Gives the thread the priority that it has by the locks others wait for. On another CPU it asks
+ * for that. */
+int sched_take_lock_priority(uint64_t tid);
+/* Lets a thread run now that is better than the caller */
+void sched_give_way(void);
 /* Wakes the thread if it still sleeps in the wait with that number, see thread_wait_begin(). */
 int sched_wake_from_wait(uint64_t tid, uint32_t wait_number);
 #define SCHED_SHARE_LOAD_TICKS 4U /* how often a CPU does it */

@@ -183,22 +183,14 @@ void sched_wakeup(bh_thread_t *thread) {
   }
 }
 
-/* The threads that wait, on all CPUs, by what they wait for. As with an endpoint, the lock is
- * held only for a few steps, and never while something waits. A bucket is in the order in
- * which the waits began. */
 #define WAIT_BUCKETS 64U
-
-typedef struct {
-  spinlock_t lock;
-  list_head_t threads; /* zero until the first use */
-} wait_bucket_t;
 
 static wait_bucket_t g_wait_buckets[WAIT_BUCKETS];
 /* How many wait for a shared word, because the end of a capability has to look for them. The
  * CPU on which that happens sees its own threads, and no others are meant. */
 static uint32_t g_shared_waits;
 
-static uint32_t wait_bucket_of(const bh_process_t *process, uint64_t key) {
+uint32_t wait_bucket_of(const bh_process_t *process, uint64_t key) {
   /* Words are next to each other, and a program has its stacks far apart */
   const uint32_t low = (uint32_t)(key >> 2U) ^ (uint32_t)(key >> 12U);
   const uint32_t program = process ? (uint32_t)process->process_id * 0x9E3779B1U : 0U;
@@ -206,7 +198,7 @@ static uint32_t wait_bucket_of(const bh_process_t *process, uint64_t key) {
 }
 _Static_assert(WAIT_BUCKETS == 1U << (32U - 26U), "the hash gives a bucket");
 
-static wait_bucket_t *wait_bucket_lock(uint32_t number) {
+wait_bucket_t *wait_bucket_lock(uint32_t number) {
   wait_bucket_t *bucket = &g_wait_buckets[number];
   spin_lock(&bucket->lock);
   if (!bucket->threads.next) {
@@ -227,14 +219,14 @@ static wait_bucket_t *wait_bucket_lock_of(const bh_thread_t *thread) {
   }
 }
 
-/* Call this and the next two with the lock of the bucket held. */
+/* With the lock of the bucket held */
 static void wait_add(wait_bucket_t *bucket, bh_thread_t *thread, uint64_t key) {
   thread->wait_key = key;
   __atomic_store_n(&thread->wait_bucket, (uint32_t)(bucket - g_wait_buckets), __ATOMIC_RELAXED);
   list_add_tail(&thread->wait_link, &bucket->threads);
 }
 
-static void wait_end(bh_thread_t *thread) {
+void wait_end(bh_thread_t *thread) {
   list_del(&thread->wait_link);
   if (thread->wait_kind == THREAD_WAIT_SHARED_WORD) {
     (void)__atomic_fetch_sub(&g_shared_waits, 1U, __ATOMIC_RELAXED);
@@ -242,8 +234,7 @@ static void wait_end(bh_thread_t *thread) {
   thread->wait_kind = THREAD_WAIT_NONE;
 }
 
-/* The thread after link, or NULL */
-static bh_thread_t *wait_next(const wait_bucket_t *bucket, const list_head_t *link) {
+bh_thread_t *wait_next(const wait_bucket_t *bucket, const list_head_t *link) {
   link = link->next;
   return link == &bucket->threads
              ? NULL
@@ -264,10 +255,8 @@ static bh_thread_t *wait_find(const wait_bucket_t *bucket, const list_head_t *li
   return NULL;
 }
 
-static void wait_begin(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
-                       uint32_t bits) {
-  bh_thread_t *thread = sched_current_thread();
-  wait_bucket_t *bucket = wait_bucket_lock(wait_bucket_of(process, key));
+void wait_begin_in(wait_bucket_t *bucket, bh_thread_t *thread, thread_wait_kind_t kind,
+                   uint64_t key, uint32_t bits) {
   thread->wait_kind = kind;
   thread->wait_bits = bits;
   thread->wait_interrupted = false;
@@ -275,6 +264,12 @@ static void wait_begin(const bh_process_t *process, thread_wait_kind_t kind, uin
     thread->wait_number = 1U; /* 0 is any wake-up */
   }
   wait_add(bucket, thread, key);
+}
+
+static void wait_begin(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
+                       uint32_t bits) {
+  wait_bucket_t *bucket = wait_bucket_lock(wait_bucket_of(process, key));
+  wait_begin_in(bucket, sched_current_thread(), kind, key, bits);
   spin_unlock(&bucket->lock);
 }
 
@@ -290,10 +285,15 @@ void thread_wait_begin_shared(uint64_t key, const void *table, uint32_t cap_id) 
   wait_begin(NULL, THREAD_WAIT_SHARED_WORD, key, UINT32_MAX);
 }
 
-/* Returns whether the thread still waited */
-static bool wait_give_up(bh_thread_t *thread) {
+static bool is_given_lock(const bh_thread_t *thread) {
+  return thread->wait_kind == THREAD_WAIT_LOCK && thread->wait_given;
+}
+
+/* Returns whether the thread still waited, and for nothing that it is about to get */
+static bool wait_give_up(bh_thread_t *thread, bool has_ended) {
   wait_bucket_t *bucket = wait_bucket_lock_of(thread);
-  const bool waited = thread->wait_kind != THREAD_WAIT_NONE;
+  const bool waited =
+      thread->wait_kind != THREAD_WAIT_NONE && (has_ended || !is_given_lock(thread));
   if (waited) {
     wait_end(thread);
   }
@@ -303,15 +303,21 @@ static bool wait_give_up(bh_thread_t *thread) {
 
 bool thread_wait_cancel(void) {
   bh_thread_t *thread = sched_current_thread();
-  return !wait_give_up(thread) && !thread->wait_interrupted;
+  return !wait_give_up(thread, false) && !thread->wait_interrupted;
 }
 
-void thread_wait_forget(bh_thread_t *thread) { (void)wait_give_up(thread); }
+void thread_wait_forget(bh_thread_t *thread) {
+  const bool for_lock = thread->wait_kind == THREAD_WAIT_LOCK;
+  if (wait_give_up(thread, true) && for_lock) {
+    thread_lock_waiter_ended(thread);
+  }
+}
 
 /* The other waits are parts of kernel work that has to be completed. Call it with the lock of
  * the bucket held. */
 static bool wait_interrupt(bh_thread_t *thread) {
-  if (thread->wait_kind != THREAD_WAIT_WORD && thread->wait_kind != THREAD_WAIT_SOURCE) {
+  if (thread->wait_kind != THREAD_WAIT_WORD && thread->wait_kind != THREAD_WAIT_SOURCE &&
+      (thread->wait_kind != THREAD_WAIT_LOCK || thread->wait_given)) {
     return false;
   }
   thread->wait_interrupted = true;
@@ -342,7 +348,10 @@ kstatus_t thread_wait_finish(uint64_t ticks) {
   for (;;) {
     const uint64_t passed = sched_local_rq()->total_ticks - start;
     if (ticks != THREAD_WAIT_FOREVER && passed >= ticks) {
-      return wait_give_up(thread) ? K_ERR_TIMEOUT : wait_result(thread);
+      if (wait_give_up(thread, false)) {
+        return K_ERR_TIMEOUT;
+      }
+      ticks = THREAD_WAIT_FOREVER; /* it has ended, or does so in a moment */
     }
     if (!wait_may_sleep(thread)) {
       return wait_result(thread);
@@ -370,8 +379,7 @@ int sched_wake_from_wait(uint64_t tid, uint32_t wait_number) {
   return thread->wait_asleep && thread->wait_number == wait_number ? sched_wake_tid(tid) : 0;
 }
 
-/* A wake-up must not get lost, because nobody repeats it. */
-static void wait_wake(uint64_t tid, uint32_t wait_number) {
+void wait_wake(uint64_t tid, uint32_t wait_number) {
   const bh_thread_t *thread;
   while (sched_wake_from_wait(tid, wait_number) == K_ERR_NO_RESOURCES &&
          (thread = sched_find_thread_by_id(tid)) != NULL && !sched_cpu_is_silent(thread->owner_cpu)) {
