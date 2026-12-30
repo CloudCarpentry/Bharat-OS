@@ -106,6 +106,9 @@ static inline uint32_t sched_next_outbound_cmd(const sched_rq_t *rq, uint32_t sl
   }
   return SCHED_REMOTE_CMD_CAPACITY;
 }
+/* Gives the running thread the time since the last call. At each tick and each switch, with
+ * interrupts disabled. */
+void sched_charge_time(sched_rq_t *rq);
 /* The tick of an idle CPU (sched_idle.c). All of these act on the current CPU. */
 void sched_tick_init(sched_rq_t *rq);
 void sched_tick_catch_up(sched_rq_t *rq);

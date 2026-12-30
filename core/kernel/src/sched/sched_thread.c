@@ -1,6 +1,7 @@
 #include <bharat/uapi/system/intent.h>
 #include "lib/base/string.h"
 #include "capability/cap_access.h"
+#include "hal/hal_timer.h"
 #include "ipc_endpoint.h"
 #include "mm/aspace.h"
 #include "mm/rt_pool.h"
@@ -122,6 +123,38 @@ kstatus_t process_destroy(bh_process_t *process) {
   return K_OK;
 }
 
+/* All CPUs have the same clock, so a rest keeps its meaning on every one. */
+static void usage_add_time(sched_usage_t *usage, uint32_t ms, uint64_t steps, uint32_t ms_length) {
+  steps += usage->time_rest;
+  /* A tick brings a few milliseconds. A 32-bit CPU subtracts them much faster than it divides. */
+  for (int i = 0; i < 8 && steps >= ms_length && ms_length != 0U; ++i) {
+    steps -= ms_length;
+    ++ms;
+  }
+  if (steps >= ms_length) {
+    const uint64_t whole = ms_length != 0U ? steps / ms_length : 0U;
+    ms += (uint32_t)whole;
+    steps -= whole * ms_length;
+  }
+  if (ms != 0U) __atomic_store_n(&usage->time_ms, usage->time_ms + ms, __ATOMIC_RELAXED);
+  __atomic_store_n(&usage->time_rest, (uint32_t)steps, __ATOMIC_RELAXED);
+}
+
+void sched_charge_time(sched_rq_t *rq) {
+  if (rq->ms_length == 0U) return;
+  const uint64_t now = hal_timer_read_counter();
+  if (rq->current_thread && now > rq->charged_until) {
+    usage_add_time(&rq->current_thread->usage, 0U, now - rq->charged_until, rq->ms_length);
+  }
+  rq->charged_until = now;
+}
+
+uint64_t sched_usage_time_us(const sched_usage_t *usage) {
+  const uint32_t ms_length = sched_local_rq()->ms_length;
+  return (uint64_t)usage->time_ms * 1000U +
+         (ms_length != 0U ? (uint64_t)usage->time_rest * 1000U / ms_length : 0U);
+}
+
 void sched_usage_add(sched_usage_t *sum, const sched_usage_t *more) {
   /* A thread may be on another CPU, which goes on counting */
   sum->faults += __atomic_load_n(&more->faults, __ATOMIC_RELAXED);
@@ -129,10 +162,15 @@ void sched_usage_add(sched_usage_t *sum, const sched_usage_t *more) {
   sum->preempts += __atomic_load_n(&more->preempts, __ATOMIC_RELAXED);
   sum->moves += __atomic_load_n(&more->moves, __ATOMIC_RELAXED);
   sum->flushes += __atomic_load_n(&more->flushes, __ATOMIC_RELAXED);
-  sum->ticks += __atomic_load_n(&more->ticks, __ATOMIC_RELAXED);
+  /* If it does so between these two, the sum is less than a millisecond off until the next time */
+  usage_add_time(sum, __atomic_load_n(&more->time_ms, __ATOMIC_RELAXED),
+                 __atomic_load_n(&more->time_rest, __ATOMIC_RELAXED), sched_local_rq()->ms_length);
 }
 
 void process_usage(const bh_process_t *process, sched_usage_t *out) {
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  sched_charge_time(sched_local_rq()); /* the caller may ask about itself */
+  hal_irq_restore(irq_state);
   *out = process->ended_usage;
   uint32_t cursor = 0U;
   const bh_thread_t *thread;

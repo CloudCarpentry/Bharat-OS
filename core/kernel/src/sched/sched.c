@@ -901,6 +901,7 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
   }
 
   sched_rq_t* rq = &g_cpu_locals[core_id].runqueue;
+  sched_charge_time(rq);
 
   if (current && current != rq->idle_thread &&
       current->state == THREAD_STATE_RUNNING) {
