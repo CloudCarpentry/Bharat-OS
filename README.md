@@ -33,85 +33,34 @@
 
 ## 🧭 Why Bharat-OS?
 
-Computing at the edge is changing. Modern systems increasingly combine CPUs, GPUs, NPUs, high-speed networking, sensors, real-time workloads, and continuously updated software.
+Modern devices combine CPUs, accelerators, sensors, connectivity, real-time control and software updates. Integrating these capabilities repeatedly for different products can increase engineering and maintenance costs.
 
-Building these products today often requires stitching together a legacy OS or RTOS, proprietary vendor BSPs, separate accelerator runtimes, security components, isolated networking stacks, telemetry agents, update systems, and hundreds of product-specific patches:
+**Bharat-OS takes a platform-first approach:** reuse common kernel mechanisms and select the drivers, services, personalities and policies needed by each product.
 
-```text
-Linux / RTOS
-   +
-vendor BSP
-   +
-vendor GPU runtime
-   +
-vendor NPU runtime
-   +
-security daemon
-   +
-network services
-   +
-OTA mechanism
-   +
-custom process supervisor
-   +
-custom telemetry
-   +
-product-specific scheduler tuning
-   +
-hundreds of device-specific patches
-```
+![Comparison of typical product-specific system integration with Bharat-OS reusable platform composition: common kernel, HAL, reusable components, profiles, industry packs and validated product images](docs/assets/architecture/why-bharat-os.svg)
 
-Bharat-OS explores a different model: **make the operating platform itself reusable.**
+### What makes the architecture different?
 
-Instead of creating separate, unrelated device-specific forks, Bharat-OS aims to reduce integration complexity through a strict capability-based architecture.
+| Design principle | Engineering value |
+|---|---|
+| **Capability-mediated, per-core kernel** | Explicit resource rights, core-local ownership and bounded cross-core coordination aim to improve isolation and scalability. |
+| **Architecture-independent mechanisms** | Common kernel logic, HAL and hardware capability discovery support multiple ISAs and memory protection models without making separate kernel forks. |
+| **Composable execution** | GP, RT and MIX policies, Native and compatibility personalities, and profile-selected facilities adapt the platform to different workloads and resource limits. |
+| **Reusable device and service stack** | Device/accelerator abstractions, userspace services, protocol stacks, manifest-driven startup, observability and lifecycle management reduce repeated integration work. |
+| **Contract-driven delivery** | Metadata-defined native syscalls, explicit target configuration, capability packs and Nirmaan build tools aim to make composition and qualification reproducible. |
 
-We distinguish between our **architectural design goals** and the **current implementation state** today:
+### What exists today, and what is still being developed?
 
-- **Architecture-specific code separated from HAL and common kernel logic**
-  - *Goal:* Clean boundaries for multi-arch portability.
-  - *Reality:* Strong alignment implemented today across x86_64, ARM64, and RISC-V 64/32 platforms in `core/arch/` and `core/hal/`.
-- **Hardware-adaptive capability discovery**
-  - *Goal:* Unified discovery of CPU features without hardcoded assumptions.
-  - *Reality:* Implemented and runtime-verified across architectures to populate feature matrices.
-- **Capability-based security**
-  - *Goal:* Complete, system-wide, fail-closed capability enforcement across all async IPC and system calls.
-  - *Reality:* The foundational capability model (c-nodes, capabilities, revocation) is implemented and test-verified, but strict end-to-end enforcement across all service boundaries remains in active hardening (currently partial).
-- **Per-core kernel architecture and cross-core communication**
-  - *Goal:* No cross-core mutable locks. State manipulated via lockless URPC channels.
-  - *Reality:* The primitive URPC messaging foundations and per-CPU state structures are implemented and baseline verified; reliability hardening is ongoing.
-- **Configurable GP, RT and MIX execution profiles**
-  - *Goal:* A single codebase adapting scheduler/mode policies per product profile.
-  - *Reality:* Foundation for profiles exists, but dynamic tuning/RT strictness is still in development.
-- **Native system calls and userspace service contracts**
-  - *Goal:* All system calls defined through generated metadata contracts.
-  - *Reality:* The unified metadata-driven syscall dispatch (`native_syscalls.json`) and cross-arch trap handlers are fully implemented and act as the baseline security perimeter.
-- **Device and accelerator abstraction**
-  - *Goal:* Unified capability-safe queues for PCIe devices, NPUs, and GPUs.
-  - *Reality:* The baseline control plane and `accelmgr` event loop exist, but physical end-to-end hardware acceleration pipelines are scaffolds awaiting production drivers.
-- **Manifest-driven service initialization**
-  - *Goal:* Declarative, unprivileged dependency startup without hardcoded init sequences.
-  - *Reality:* The foundational `init` process loading modules via declarative payloads is implemented; full supervisory and lifecycle recovery depths are partially implemented.
-- **Platform and device profiles**
-  - *Goal:* Explicit profiles determining boot-time capabilities.
-  - *Reality:* Baseline implemented; configurations dynamically choose isolation rules (e.g. MMU-FULL vs MMU-LITE).
-- **Multi-architecture build and delivery tooling**
-  - *Goal:* Simple one-command developer workflow.
-  - *Reality:* Implemented. The `nirmaan` build CLI successfully orchestrates 5-architecture builds and emulations today.
-- **Unified observability and diagnostics**
-  - *Goal:* Integrated telemetry without disjoint agents.
-  - *Reality:* Baseline shell and text-logging exists; comprehensive distributed tracing is partial.
+| Area | Current implementation boundary |
+|---|---|
+| Kernel and hardware | Architecture-specific code and HAL separation, hardware capability discovery, per-core scheduling and capability primitives have implemented and tested paths. Cross-core reliability and system-wide authority enforcement remain under hardening. |
+| Execution and interfaces | GP/RT/MIX profile foundations and metadata-driven native syscall dispatch exist. Strict RT guarantees and broader personality compatibility require further qualification. |
+| Services and devices | Baseline service startup, device and accelerator control-plane infrastructure and logging exist. Comprehensive supervision, physical accelerator pipelines and distributed tracing remain incomplete. |
+| Build and delivery | Nirmaan orchestrates five-architecture builds and emulation; profiles select supported memory backends. Per-product composition, updates and physical hardware qualification depend on the specific target. |
 
-The goal is not to write a separate OS fork for every new device. **The goal is one stable architectural foundation from which many distinct products can be composed.** Note: Bharat-OS is in active development; it does not currently replace all vendor BSPs, GPU/NPU runtimes, Linux compatibility stacks, or OTA solutions unless explicitly verified in our evidence matrix.
+> **Design direction, not a production-readiness claim.** Bharat-OS is in active development. Vendor BSPs, accelerator runtimes, physical drivers, compatibility layers and update mechanisms still require product-specific integration and verification where appropriate. See the [implementation maturity registry](interface/contracts/implementation_maturity.json) for authoritative evidence and limitations.
 
-<p align="center">
-  <img
-    src="docs/assets/architecture/platform-architecture.svg"
-    alt="Bharat-OS Target Architecture: One Kernel, Many Products"
-    width="92%"
-  />
-</p>
-
-See the [Multi-Industry Platform Development Roadmap](docs/roadmap/MASTER-PLATFORM-ROADMAP.md) and the active convergence backlog in [ROADMAP.md](ROADMAP.md) for the complete platform, hardware board, Nirmaan delivery, and industry pack plans.
+Explore the [visual architecture guide](docs/architecture/visual-guide.md), [full platform architecture diagram](docs/assets/architecture/platform-architecture.svg), [multi-industry platform roadmap](docs/roadmap/MASTER-PLATFORM-ROADMAP.md) and [active convergence backlog](ROADMAP.md).
 
 ---
 
