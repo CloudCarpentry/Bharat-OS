@@ -264,7 +264,8 @@ bh_at_tx_status_t bh_at_tx_poll(bh_at_tx_client_t *client, uint64_t now_ms) {
         int32_t got = client->ops->read(client->io_ctx, tail,
                                         (uint16_t)sizeof(tail));
         if (got < 0 || got > (int32_t)sizeof(tail)) {
-            return BH_AT_TX_STATUS_IO;
+            return fail_transaction(client, BH_AT_TX_RESULT_IO_ERROR,
+                                    BH_AT_TX_STATUS_IO);
         }
         for (int32_t i = 0; i < got; ++i) {
             bh_at_event_t evt;
