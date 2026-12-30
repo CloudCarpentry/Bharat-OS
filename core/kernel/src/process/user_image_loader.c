@@ -16,6 +16,7 @@
 #include "capability.h"
 #include "ipc_endpoint.h"
 #include "bharat_config.h"
+#include "bharat/xip_layout.h"
 
 // Temporarily undefine __KERNEL__ so we can include the UAPI header
 // The build system adds both __KERNEL__ and __USER__ when compiling this object for some reason (or just __KERNEL__)
@@ -36,7 +37,22 @@
 #define __KERNEL__ 1
 #endif
 
+#if defined(BHARAT_CONFIG_NATIVE_USER_STACK_SIZE)
+#define BH_USER_STACK_DEFAULT_SIZE BHARAT_CONFIG_NATIVE_USER_STACK_SIZE
+#else
 #define BH_USER_STACK_DEFAULT_SIZE (64U * 1024U)
+#endif
+
+_Static_assert(BH_USER_STACK_DEFAULT_SIZE >= 8192U &&
+               BH_USER_STACK_DEFAULT_SIZE <= (64U * 1024U),
+               "Native initial user stack size must be in [8 KiB, 64 KiB]");
+_Static_assert((BH_USER_STACK_DEFAULT_SIZE & (PAGE_SIZE - 1U)) == 0U,
+               "Native initial user stack size must be page-aligned");
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+_Static_assert((BH_USER_STACK_DEFAULT_SIZE & (BH_USER_STACK_DEFAULT_SIZE - 1U)) == 0U,
+               "MPU initial user stack size must be a power of two for single-region protection");
+#endif
+
 /* What programs of another personality may count on. Beyond the default size a page takes
  * memory when the program first uses it. */
 #if defined(BHARAT_ENABLE_DEMAND_PAGING)
@@ -218,7 +234,7 @@ static kstatus_t loader_place_xip_image(address_space_t *aspace, const bh_user_i
     uint64_t sram_span = has_sram ? ((sram_max - sram_aligned_min + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL)) : 0ULL;
     /* Rebased static ET_EXEC XIP images use gp-relative addressing over a single 4 KiB SRAM window. */
     if (has_sram && sram_aligned_min == 0ULL && sram_span > 4096ULL) return K_ERR_UNSUPPORTED;
-    size_t sram_claim = (size_t)sram_span + 3U * PAGE_SIZE + BH_USER_STACK_DEFAULT_SIZE;
+    size_t sram_claim = BH_XIP_SRAM_CLAIM_BYTES(sram_span, BH_USER_STACK_DEFAULT_SIZE);
 
     if (aspace->account) {
         kstatus_t acc = mem_account_charge(aspace->account, sram_claim);
@@ -579,6 +595,77 @@ kstatus_t bh_user_image_check(bh_personality_kind_t personality, const address_s
     return status;
 }
 
+#if defined(BHARAT_ENABLE_STACK_WATERMARK) && defined(BHARAT_PROFILE_MPU_ONLY)
+#define BH_DIAG_WATERMARK_MAGIC 0x5A5A5A5AU
+#define BH_DIAG_WATERMARK_SLOTS 16U
+typedef struct {
+    uint64_t pid;
+    uintptr_t stack_base;
+    uintptr_t stack_top;
+    bool active;
+} bh_diag_wm_slot_t;
+static bh_diag_wm_slot_t g_diag_wm[BH_DIAG_WATERMARK_SLOTS];
+
+static void bh_diag_wm_dec(size_t val) {
+    char buf[24];
+    size_t n = 0U;
+    if (val == 0U) {
+        loader_write("0");
+        return;
+    }
+    while (val > 0U && n < sizeof(buf)) {
+        buf[n++] = (char)('0' + (val % 10U));
+        val /= 10U;
+    }
+    char out[24];
+    for (size_t i = 0U; i < n; ++i) out[i] = buf[n - 1U - i];
+    out[n] = '\0';
+    loader_write(out);
+}
+
+static void bh_diag_stack_watermark_arm(uint64_t pid, uintptr_t s_base, uintptr_t s_top, uintptr_t u_sp) {
+    if (s_base >= u_sp || (u_sp - s_base) <= 128U) return;
+    uintptr_t fill_end = (u_sp - 64U) & ~(uintptr_t)3U;
+    for (volatile uint32_t *p = (volatile uint32_t *)s_base; (uintptr_t)p < fill_end; ++p) {
+        *p = BH_DIAG_WATERMARK_MAGIC;
+    }
+    for (uint32_t i = 0U; i < BH_DIAG_WATERMARK_SLOTS; ++i) {
+        if (!g_diag_wm[i].active) {
+            g_diag_wm[i] = (bh_diag_wm_slot_t){.pid = pid, .stack_base = s_base, .stack_top = s_top, .active = true};
+            break;
+        }
+    }
+}
+
+void bh_diag_stack_watermark_report(uint64_t pid) {
+    for (uint32_t i = 0U; i < BH_DIAG_WATERMARK_SLOTS; ++i) {
+        if (!g_diag_wm[i].active || g_diag_wm[i].pid != pid) continue;
+        uintptr_t s_base = g_diag_wm[i].stack_base;
+        uintptr_t s_top = g_diag_wm[i].stack_top;
+        g_diag_wm[i].active = false;
+        uintptr_t first_dirty = s_top;
+        for (const volatile uint32_t *p = (const volatile uint32_t *)s_base; (uintptr_t)p < s_top; ++p) {
+            if (*p != BH_DIAG_WATERMARK_MAGIC) {
+                first_dirty = (uintptr_t)p;
+                break;
+            }
+        }
+        size_t reserved = s_top - s_base;
+        size_t used = s_top - first_dirty;
+        loader_write("STACK_WATERMARK: pid=");
+        bh_diag_wm_dec((size_t)pid);
+        loader_write(" reserved=");
+        bh_diag_wm_dec(reserved);
+        loader_write(" used=");
+        bh_diag_wm_dec(used);
+        loader_write(" headroom=");
+        bh_diag_wm_dec(reserved - used);
+        loader_write("\n");
+        break;
+    }
+}
+#endif
+
 kstatus_t bh_user_image_load(
     bh_process_t *process,
     address_space_t *aspace,
@@ -806,6 +893,9 @@ kstatus_t bh_user_image_load(
 #endif
     process->brk_start = out->brk_start;
     process->brk_current = out->brk_start;
+#if defined(BHARAT_ENABLE_STACK_WATERMARK) && defined(BHARAT_PROFILE_MPU_ONLY)
+    bh_diag_stack_watermark_arm(process->process_id, stack_base, stack_top, out->user_stack_top);
+#endif
     return K_OK;
 
 fail:

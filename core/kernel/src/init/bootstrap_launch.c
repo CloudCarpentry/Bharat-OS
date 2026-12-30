@@ -365,6 +365,12 @@ static kstatus_t process_op_here(process_op_t *op) {
          * can succeed; its live-thread check provides bounded retry behavior. */
         if (child->threads != 0U && !__atomic_load_n(&child->ending, __ATOMIC_ACQUIRE))
             return K_ERR_BAD_STATE;
+#if defined(BHARAT_ENABLE_STACK_WATERMARK) && defined(BHARAT_PROFILE_MPU_ONLY)
+        {
+            extern void bh_diag_stack_watermark_report(uint64_t pid);
+            bh_diag_stack_watermark_report(child->process_id);
+        }
+#endif
         op->launch_event_cap = child->launch_event_cap;
         return process_destroy(child);
     default:

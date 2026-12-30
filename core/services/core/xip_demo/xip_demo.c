@@ -1,13 +1,14 @@
 #include <bharat/uapi/bootstrap/rt_task.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/init/bootstrap.h>
+#include <bharat/xip_layout.h>
 #include <ipc_user.h>
 #include <thread_check.h>
+#include "bharat_config.h"
 
 #include <stdint.h>
 
-/* 4 KiB SRAM window + 3 guard/startup pages + 64 KiB user stack = 0x14000 */
-#define XIP_SRAM_CLAIM_BYTES (0x1000U + 3U * 0x1000U + (64U * 1024U))
+#define XIP_SRAM_CLAIM_BYTES BH_XIP_SRAM_CLAIM_BYTES(0x1000U, BHARAT_CONFIG_NATIVE_USER_STACK_SIZE)
 
 typedef struct {
     uint32_t init_val;
