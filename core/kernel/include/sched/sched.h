@@ -897,6 +897,8 @@ void sched_note_thread_end(void);
  * runqueue run. Returns nonzero when the architecture has no tick. */
 int sched_start_local(uint32_t tick_hz);
 bh_thread_t* sched_current_thread(void);
+/* True for real-time and system threads: neither idle nor of background priority */
+bool sched_is_above_background(const bh_thread_t *thread);
 uint64_t sched_get_ticks(void);
 /* How many ticks an online CPU has not idled, and how many it has in a second */
 void sched_read_cpu_time(uint32_t core, uint32_t *busy_ticks, uint32_t *tick_hz);

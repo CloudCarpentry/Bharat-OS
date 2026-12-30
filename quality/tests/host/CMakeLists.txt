@@ -2753,6 +2753,30 @@ target_link_libraries(test_slab_stock PRIVATE pthread)
 add_test(NAME host_test_slab_stock COMMAND test_slab_stock)
 set_tests_properties(host_test_slab_stock PROPERTIES LABELS "pmm")
 
+# The same allocator with objects that each CPU reserves for real-time threads
+add_executable(test_rt_pool mm/test_rt_pool.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/rt_pool.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/slab.c
+)
+target_include_directories(test_rt_pool BEFORE PRIVATE mm/rt_pool ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_SOURCE_DIR}/core/hal/include ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include)
+target_compile_options(test_rt_pool PRIVATE -UNDEBUG)
+target_link_libraries(test_rt_pool PRIVATE pthread)
+add_test(NAME host_test_rt_pool COMMAND test_rt_pool)
+set_tests_properties(host_test_rt_pool PROPERTIES LABELS "pmm")
+
+add_executable(test_page_allocator mm/test_page_allocator.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_buddy.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_pcache.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_lifecycle.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_refcount.c
+)
+target_include_directories(test_page_allocator PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_SOURCE_DIR}/core/hal/include ${CMAKE_SOURCE_DIR}/core/boot/include ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include)
+target_compile_options(test_page_allocator PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+target_link_options(test_page_allocator PRIVATE -Wl,--gc-sections)
+target_link_libraries(test_page_allocator PRIVATE pthread)
+add_test(NAME host_test_page_allocator COMMAND test_page_allocator)
+set_tests_properties(host_test_page_allocator PROPERTIES LABELS "pmm")
+
 add_executable(test_scpi
     protocols/scpi/test_scpi.c
     ${CMAKE_SOURCE_DIR}/core/stacks/scpi/scpi_core.c

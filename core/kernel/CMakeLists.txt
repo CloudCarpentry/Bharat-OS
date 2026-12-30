@@ -320,12 +320,10 @@ endif()
 # ── Memory Subsystem Targets ──────────────────────────────────────────────
 
 # Minimal Core: PMM and basic allocation (Always Included)
-if(BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "SLUB")
-    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slub.c)
-elseif(BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "SLOB")
-    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slob.c)
-else()
-    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slab.c)
+list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slab.c)
+if(BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "RT_POOL")
+    # In front of the caches: objects that every CPU reserves for real-time threads
+    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/rt_pool.c)
 endif()
 
 add_library(bharat_mm_pmm OBJECT
