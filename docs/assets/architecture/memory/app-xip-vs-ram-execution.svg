@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 520" width="860" height="520">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .panel { fill: #14181f; stroke: #30363d; stroke-width: 1.5; }
+      .sram-box { fill: #14181f; stroke: #30363d; stroke-width: 1; }
+      .panel-title { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 16px; font-weight: 700; fill: #f0f6fc; }
+      .sram-title { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 13px; font-weight: 700; fill: #e6edf3; }
+      .arrow-lbl { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 13px; fill: #c9d1d9; }
+      .card-blue { fill: #e6eefb; stroke: #9ec5fe; stroke-width: 1; }
+      .card-green { fill: #def2e6; stroke: #8fd1a8; stroke-width: 1; }
+      .card-amber { fill: #fdefd8; stroke: #f2c98a; stroke-width: 1; }
+      .card-saved { fill: #0f1d17; stroke: #2ea043; stroke-width: 1.2; stroke-dasharray: 4 3; }
+      .lbl-dark { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 14px; font-weight: 600; fill: #111827; }
+      .sub-dark { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 12px; fill: #4b5563; }
+      .lbl-saved { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 14px; font-weight: 600; fill: #3fb950; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="860" height="520" rx="12" class="bg" />
+
+  <!-- Left Panel: Current MPU execution -->
+  <rect x="20" y="20" width="398" height="480" rx="12" class="panel" />
+  <text x="38" y="50" class="panel-title">Current MPU execution</text>
+
+  <rect x="38" y="68" width="362" height="86" rx="8" class="card-blue" />
+  <text x="219" y="104" text-anchor="middle" class="lbl-dark">Boot image</text>
+  <text x="219" y="126" text-anchor="middle" class="sub-dark">Application executable</text>
+
+  <text x="219" y="176" text-anchor="middle" class="arrow-lbl">&#x2193;</text>
+  <text x="219" y="198" text-anchor="middle" class="arrow-lbl">Copy executable into RAM</text>
+
+  <rect x="38" y="214" width="362" height="268" rx="10" class="sram-box" />
+  <text x="52" y="238" class="sram-title">SRAM</text>
+
+  <rect x="50" y="250" width="338" height="48" rx="6" class="card-blue" />
+  <text x="219" y="279" text-anchor="middle" class="lbl-dark">Executable code</text>
+
+  <rect x="50" y="306" width="338" height="44" rx="6" class="card-green" />
+  <text x="219" y="333" text-anchor="middle" class="lbl-dark">Writable data</text>
+
+  <rect x="50" y="358" width="338" height="44" rx="6" class="card-green" />
+  <text x="219" y="385" text-anchor="middle" class="lbl-dark">BSS</text>
+
+  <rect x="50" y="410" width="338" height="56" rx="6" class="card-amber" />
+  <text x="219" y="443" text-anchor="middle" class="lbl-dark">Stack</text>
+
+  <!-- Right Panel: Proposed XIP execution -->
+  <rect x="442" y="20" width="398" height="480" rx="12" class="panel" />
+  <text x="460" y="50" class="panel-title">Proposed XIP execution</text>
+
+  <rect x="460" y="68" width="362" height="86" rx="8" class="card-blue" />
+  <text x="641" y="104" text-anchor="middle" class="lbl-dark">Executable Flash</text>
+  <text x="641" y="126" text-anchor="middle" class="sub-dark">Read-only code and constants</text>
+
+  <text x="641" y="176" text-anchor="middle" class="arrow-lbl">&#x2193;</text>
+  <text x="641" y="198" text-anchor="middle" class="arrow-lbl">Copy initialized writable data only</text>
+
+  <rect x="460" y="214" width="362" height="268" rx="10" class="sram-box" />
+  <text x="474" y="238" class="sram-title">SRAM</text>
+
+  <rect x="472" y="250" width="338" height="44" rx="6" class="card-green" />
+  <text x="641" y="277" text-anchor="middle" class="lbl-dark">Writable data</text>
+
+  <rect x="472" y="302" width="338" height="44" rx="6" class="card-green" />
+  <text x="641" y="329" text-anchor="middle" class="lbl-dark">BSS</text>
+
+  <rect x="472" y="354" width="338" height="58" rx="6" class="card-amber" />
+  <text x="641" y="388" text-anchor="middle" class="lbl-dark">Stack</text>
+
+  <rect x="472" y="420" width="338" height="46" rx="6" class="card-saved" />
+  <text x="641" y="448" text-anchor="middle" class="lbl-saved">RAM saved</text>
+</svg>
