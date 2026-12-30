@@ -30,7 +30,8 @@ The scheduler implementation lives primarily in:
 - Multiple policies selectable via `sched_set_policy(...)`: round-robin, cloud-fair, priority, EDF, RMS.
 - Runnable ownership accounting (`runnable_count`, `ready_bitmap`, per-priority queues, CFS and EDF trees).
 - Timer-tick driven preemption and wakeups (`sched_on_timer_tick`).
-- RT admissions (`sched_admission_edf`, `sched_admission_rms`) with utilization budgets.
+- RT admissions (`sched_admission_edf`, `sched_admission_rms`), used by kernel self-tests only.
+- CPU time of each thread by the clock (`sched_charge_time`).
 - AI suggestion ingestion and bounded application path (`sched_enqueue_ai_suggestion`, `sched_process_pending_ai_suggestions`).
 - Cross-core migration and balancing primitives (`sched_migrate_task`, `sched_spread_new_thread` when a program starts a thread, periodic `sched_share_load`).
 

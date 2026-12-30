@@ -1422,6 +1422,48 @@ static void test_thread_pointers(void) {
   assert(g_thread_pointer[0] == 0xC0U);
 }
 
+static uint64_t time_of(const bh_process_t *program) {
+  sched_usage_t usage;
+  process_usage(program, &usage);
+  return sched_usage_time_us(&usage);
+}
+
+/* The clock decides, so a program cannot hide by leaving the CPU before each tick */
+static void test_time_is_charged_by_the_clock(void) {
+  reset();
+  sched_tick_init(rq_of(0U));
+  assert(rq_of(0U)->ms_length != 0U);
+  bh_process_t *program = process_create("hides");
+  bh_process_t *other = process_create("other");
+  bh_thread_t *a = thread_of(program);
+  bh_thread_t *b = thread_of(other);
+  make_current(b, 20U);
+  const uint64_t before = time_of(program);
+  const uint64_t others = time_of(other);
+  for (uint32_t i = 0; i < 100U; ++i) {
+    make_current(a, 20U);
+    g_now += 900000U;
+    make_current(b, 20U);
+    g_now += 100000U;
+    sched_on_timer_tick(); /* never finds the first one */
+  }
+  assert(time_of(program) - before == 90000U && time_of(other) - others == 10000U);
+
+  /* Also in the middle of its turn, and once only */
+  make_current(a, 20U);
+  g_now += 2345000U;
+  assert(time_of(program) - before == 92345U && time_of(program) - before == 92345U);
+  g_now += 5U * BH_KTIME_NS_PER_MS;
+  sched_on_timer_tick();
+  assert(time_of(program) - before == 97345U);
+
+  /* What several short threads leave over adds up */
+  sched_usage_t sum = {0};
+  const sched_usage_t each = {.time_rest = rq_of(0U)->ms_length / 4U};
+  for (uint32_t i = 0; i < 10U; ++i) sched_usage_add(&sum, &each);
+  assert(sum.time_ms == 2U && sched_usage_time_us(&sum) == 2500U);
+}
+
 static void test_affinity_waits_for_a_silent_cpu(void) {
   reset();
   bh_thread_t *t = ready_thread();
@@ -2098,8 +2140,10 @@ static void test_usage_is_counted(void) {
   bh_thread_t *runs = sched_current_thread();
   bh_thread_t *other = runs == a ? b : a;
   assert(runs == a || runs == b);
+  sched_tick_init(rq_of(0U));
+  g_now += 3U * BH_KTIME_NS_PER_MS;
   sched_on_timer_tick();
-  assert(runs->usage.ticks == 1U && other->usage.ticks == 0U);
+  assert(runs->usage.time_ms == 3U && other->usage.time_ms == 0U);
   bh_thread_yield();
   assert(sched_current_thread() == other && runs->usage.preempts == 1U && runs->usage.waits == 0U);
   sched_block();
@@ -2118,7 +2162,7 @@ static void test_usage_is_counted(void) {
   other->usage.flushes = 4U;
   process_usage(program, &before);
   assert(before.faults == 3U && before.flushes == 4U && before.waits == 1U);
-  assert(before.ticks == a->usage.ticks + b->usage.ticks);
+  assert(before.time_ms == a->usage.time_ms + b->usage.time_ms && before.time_ms >= 3U);
   assert(thread_destroy(other) == K_OK);
   process_usage(program, &after);
   assert(memcmp(&before, &after, sizeof(before)) == 0);
@@ -2202,6 +2246,7 @@ int main(void) {
   test_waits_for_a_shared_word();
   test_waits_move_to_another_word();
   test_thread_pointers();
+  test_time_is_charged_by_the_clock();
   test_affinity_waits_for_a_silent_cpu();
   test_terminate_a_thread_that_was_taken_back();
   test_program_without_a_home();
