@@ -216,6 +216,8 @@ static kstatus_t loader_place_xip_image(address_space_t *aspace, const bh_user_i
 
     uint64_t sram_aligned_min = has_sram ? (sram_min & ~(PAGE_SIZE - 1ULL)) : 0ULL;
     uint64_t sram_span = has_sram ? ((sram_max - sram_aligned_min + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL)) : 0ULL;
+    /* Rebased static ET_EXEC XIP images use gp-relative addressing over a single 4 KiB SRAM window. */
+    if (has_sram && sram_aligned_min == 0ULL && sram_span > 4096ULL) return K_ERR_UNSUPPORTED;
     size_t sram_claim = (size_t)sram_span + 3U * PAGE_SIZE + BH_USER_STACK_DEFAULT_SIZE;
 
     if (aspace->account) {

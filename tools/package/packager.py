@@ -320,6 +320,40 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
     return outputs
 
 
+def package_flash_xip_modules(
+    plan: PackagePlan,
+    *,
+    flash_origin: int,
+    flash_size: int,
+    sram_origin: int,
+    sram_size: int,
+    modules: list[tuple[str, Path]],
+    max_mpu_regions: int = 8,
+    stack_bytes: int = 4096,
+    min_region_align: int = 4,
+    pad_to_flash_size: bool = False,
+) -> tuple[Path, Path, dict]:
+    """Package board-authorized native XIP ELF modules using flash_xip_packager."""
+    from tools.package.flash_xip_packager import package_flash_xip_images
+
+    out_bin = plan.packaged_dir / "flash_xip.bin"
+    out_manifest = plan.manifest_dir / "flash-xip-manifest.json"
+    manifest = package_flash_xip_images(
+        flash_origin=flash_origin,
+        flash_size=flash_size,
+        sram_origin=sram_origin,
+        sram_size=sram_size,
+        modules=modules,
+        output_bin=out_bin,
+        output_manifest=out_manifest,
+        max_mpu_regions=max_mpu_regions,
+        stack_bytes=stack_bytes,
+        min_region_align=min_region_align,
+        pad_to_flash_size=pad_to_flash_size,
+    )
+    return out_bin, out_manifest, manifest
+
+
 def _write_footprint_report(plan: PackagePlan, artifacts: list[ArtifactRecord]) -> Path:
     from tools.build.footprint import evaluate_target_footprint
 

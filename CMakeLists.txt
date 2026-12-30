@@ -816,6 +816,16 @@ else()
 endif()
 message(STATUS "IRQ capacities: descriptors=${BHARAT_IRQ_MAX_DESCRIPTORS_RESOLVED}, shared_actions=${BHARAT_IRQ_MAX_SHARED_ACTIONS_RESOLVED}, domains=${BHARAT_IRQ_MAX_DOMAINS_RESOLVED}, mappings=${BHARAT_IRQ_MAX_MAPPINGS_RESOLVED}, deferred=${BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY_RESOLVED}")
 
+# Board-authorized Flash/XIP region (0 = disabled)
+set(BHARAT_FLASH_XIP_BASE "0" CACHE STRING "Board-authorized Flash XIP base physical address (0 = disabled)")
+set(BHARAT_FLASH_XIP_SIZE "0" CACHE STRING "Board-authorized Flash XIP region size in bytes (0 = disabled)")
+if(NOT BHARAT_FLASH_XIP_BASE MATCHES "^(0|0[xX][0-9a-fA-F]+|[1-9][0-9]*)$")
+    message(FATAL_ERROR "BHARAT_FLASH_XIP_BASE must be 0 or an integer/hex literal (got '${BHARAT_FLASH_XIP_BASE}')")
+endif()
+if(NOT BHARAT_FLASH_XIP_SIZE MATCHES "^(0|0[xX][0-9a-fA-F]+|[1-9][0-9]*)$")
+    message(FATAL_ERROR "BHARAT_FLASH_XIP_SIZE must be 0 or an integer/hex literal (got '${BHARAT_FLASH_XIP_SIZE}')")
+endif()
+
 # Personality Profile
 bharat_set_profile_flag(BHARAT_PERSONALITY_NATIVE "NATIVE" "${BHARAT_PERSONALITY_PROFILE}")
 bharat_set_profile_flag(BHARAT_PERSONALITY_LINUX "LINUX" "${BHARAT_PERSONALITY_PROFILE}")
