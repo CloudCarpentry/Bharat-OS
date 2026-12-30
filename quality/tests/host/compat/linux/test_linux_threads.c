@@ -7,6 +7,7 @@
 #include "linux_errno.h"
 #include "linux_family.h"
 #include "linux_futex.h"
+#include "linux_schedule.h"
 #include "linux_signal.h"
 #include "linux_thread.h"
 #include "linux_types.h"
@@ -160,6 +161,19 @@ kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, ui
 }
 uint64_t sched_ticks_for_ns(uint64_t ns) { return ns / TICK_NS + 1U; }
 uint64_t bh_ktime_now(void) { return g_now; }
+
+bh_thread_t *sched_current_thread(void) { return g_current; }
+void sched_sleep(uint64_t ms) { assert(ms == 1U); note("sleep"); }
+static uint32_t g_no_room; /* for so many requests to another CPU */
+int sched_set_priority(uint64_t tid, uint32_t priority) {
+    if (g_no_room != 0U) {
+        --g_no_room;
+        return K_ERR_NO_RESOURCES;
+    }
+    sched_find_thread_by_id(tid)->base_priority = priority;
+    note("priority");
+    return 0;
+}
 
 /* --- linux_signal.c --- */
 static bool g_signal_waits;       /* and interrupts every wait */
@@ -422,6 +436,77 @@ static void test_exit(void) {
     assert(noted("end-all ") && g_exit_status == 0xFF);
 }
 
+static long set_policy(long number, uintptr_t policy, int32_t level) {
+    return result_of(linux_sys_sched_setscheduler, (uintptr_t)number, policy, (uintptr_t)&level, 0, 0, 0);
+}
+static long policy_of(long number) {
+    return result_of(linux_sys_sched_getscheduler, (uintptr_t)number, 0, 0, 0, 0, 0);
+}
+static int32_t level_of(long number) {
+    int32_t level = -1;
+    assert(result_of(linux_sys_sched_getparam, (uintptr_t)number, (uintptr_t)&level, 0, 0, 0, 0) == 0);
+    return level;
+}
+
+static void test_priorities(void) {
+    reset();
+    g_process.priority_limit = LINUX_NORMAL_PRIORITY + 3U;
+    assert(linux_schedule_limit(&g_process) == 3U);
+    assert(policy_of(0) == LINUX_SCHED_OTHER && level_of(0) == 0);
+    assert(set_policy(0, LINUX_SCHED_FIFO, 2) == 0 && noted("priority yield "));
+    assert(g_main->base_priority == LINUX_NORMAL_PRIORITY + 2U && g_main->time_slice_ms == UINT32_MAX);
+    assert(policy_of(0x70) == LINUX_SCHED_FIFO && level_of(0x70) == 2);
+
+    /* Another thread, perhaps on another CPU, which has no place for the request yet */
+    const long other = linux_thread_number(g_other);
+    g_no_room = 2U;
+    assert(set_policy(other, LINUX_SCHED_RR, 3) == 0 && noted("sleep sleep priority "));
+    assert(g_other->base_priority == LINUX_NORMAL_PRIORITY + 3U &&
+           g_other->time_slice_ms == SCHED_DEFAULT_SLICE_MS);
+    int32_t level = 1;
+    assert(result_of(linux_sys_sched_setparam, (uintptr_t)other, (uintptr_t)&level, 0, 0, 0, 0) == 0);
+    assert(policy_of(other) == LINUX_SCHED_RR && level_of(other) == 1);
+    assert(noted("priority "));
+
+    /* A new thread has what its parent has */
+    assert(clone_with(THREAD_FLAGS, STACK) > 0 && noted("create release "));
+    assert(g_child->personality_data[LINUX_THREAD_SCHEDULE] ==
+               g_main->personality_data[LINUX_THREAD_SCHEDULE] && g_child->time_slice_ms == UINT32_MAX);
+
+    /* What the launcher does not allow, what does not exist, and what makes no sense */
+    assert(set_policy(0, LINUX_SCHED_FIFO, 4) == -LINUX_EPERM);
+    assert(set_policy(0, LINUX_SCHED_FIFO, (int32_t)LINUX_RT_LEVELS + 1) == -LINUX_EINVAL);
+    assert(set_policy(0, LINUX_SCHED_FIFO, 0) == -LINUX_EINVAL);
+    assert(set_policy(0, LINUX_SCHED_FIFO, -1) == -LINUX_EINVAL);
+    assert(set_policy(0, LINUX_SCHED_OTHER, 1) == -LINUX_EINVAL);
+    assert(set_policy(0, 3U, 0) == -LINUX_EINVAL && set_policy(0, 6U, 1) == -LINUX_EINVAL);
+    assert(set_policy(-1, LINUX_SCHED_FIFO, 1) == -LINUX_EINVAL);
+    assert(set_policy(0x99, LINUX_SCHED_FIFO, 1) == -LINUX_ESRCH && policy_of(0x99) == -LINUX_ESRCH);
+    assert(result_of(linux_sys_sched_setscheduler, 0, 1U, 0, 0, 0, 0) == -LINUX_EINVAL);
+    assert(result_of(linux_sys_sched_setscheduler, 0, 1U, BAD_ADDRESS, 0, 0, 0) == -LINUX_EFAULT);
+    assert(result_of(linux_sys_sched_getparam, 0, 0, 0, 0, 0, 0) == -LINUX_EINVAL);
+    assert(result_of(linux_sys_sched_getparam, 0, BAD_ADDRESS, 0, 0, 0, 0) == -LINUX_EFAULT);
+    assert(noted("") && policy_of(0) == LINUX_SCHED_FIFO && level_of(0) == 2);
+    assert(set_policy(0, LINUX_SCHED_OTHER, 0) == 0 && g_main->base_priority == LINUX_NORMAL_PRIORITY);
+    assert(g_main->time_slice_ms == SCHED_DEFAULT_SLICE_MS && noted("priority yield "));
+
+    /* A program for the background stays there, and none reaches the system services */
+    g_process.priority_limit = BH_PROCESS_PRIORITY_BACKGROUND;
+    assert(linux_schedule_limit(&g_process) == 0U);
+    assert(set_policy(0, LINUX_SCHED_RR, 1) == -LINUX_EPERM && set_policy(0, LINUX_SCHED_OTHER, 0) == 0);
+    assert(g_main->base_priority == BH_PROCESS_PRIORITY_BACKGROUND);
+    g_process.priority_limit = SCHED_MAX_PRIORITY;
+    assert(linux_schedule_limit(&g_process) == LINUX_RT_LEVELS);
+    assert(set_policy(0, LINUX_SCHED_RR, (int32_t)LINUX_RT_LEVELS) == 0);
+    assert(g_main->base_priority == BH_PROCESS_PRIORITY_SYSTEM - 1U);
+    g_process.priority_limit = 0U;
+
+    assert(result_of(linux_sys_sched_get_priority_max, LINUX_SCHED_RR, 0, 0, 0, 0, 0) == (long)LINUX_RT_LEVELS);
+    assert(result_of(linux_sys_sched_get_priority_min, LINUX_SCHED_FIFO, 0, 0, 0, 0, 0) == 1);
+    assert(result_of(linux_sys_sched_get_priority_max, LINUX_SCHED_OTHER, 0, 0, 0, 0, 0) == 0);
+    assert(result_of(linux_sys_sched_get_priority_min, 9U, 0, 0, 0, 0, 0) == -LINUX_EINVAL);
+}
+
 static long futex(uint32_t *word, uint32_t operation, uint32_t value, uintptr_t fourth,
                   uintptr_t second, uint32_t last) {
     return result_of(linux_futex_dispatch, (uintptr_t)word, operation, value, fourth, second, last);
@@ -580,6 +665,7 @@ int main(void) {
     test_thread_pointer_in_registers();
     test_clone_that_fails();
     test_exit();
+    test_priorities();
     test_futex_wait();
     test_futex_and_signals();
     test_futex_wake();

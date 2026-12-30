@@ -56,6 +56,10 @@ typedef struct personality_ops {
      * do not fit. */
     kstatus_t (*prepare_start)(const personality_start_t *start, uintptr_t *out_sp);
 
+    /* A program with a higher limit for its priority still starts with this one, and raises its
+     * threads itself. 0: it starts with its limit. */
+    uint32_t start_priority;
+
     /* Lets a program that has not started begin the image of this capability, in its own CSpace,
      * under a name whose meaning the personality defines. NULL if its programs cannot. */
     kstatus_t (*offer_executable)(struct bh_process *process, const char *name, uint32_t cap);

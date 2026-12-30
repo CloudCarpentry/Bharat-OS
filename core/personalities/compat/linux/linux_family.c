@@ -5,6 +5,7 @@
 #include "linux_errno.h"
 #include "linux_exec.h"
 #include "linux_group.h"
+#include "linux_schedule.h"
 #include "linux_thread.h"
 #include "process/process_copy.h"
 #include "process/user_thread.h"
@@ -191,6 +192,7 @@ long linux_fork(bh_syscall_ctx_t *ctx, uintptr_t flags, uintptr_t stack, uintptr
     const int32_t value = (int32_t)number;
     bh_thread_t *thread = child->main_thread;
     linux_signals_new_thread(thread);
+    linux_schedule_new_thread(thread);
     thread->personality_data[LINUX_THREAD_STACK] = ctx->thread->personality_data[LINUX_THREAD_STACK];
     thread->personality_data[LINUX_THREAD_STACK_SIZE] =
         ctx->thread->personality_data[LINUX_THREAD_STACK_SIZE];

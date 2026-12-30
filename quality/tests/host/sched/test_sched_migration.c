@@ -168,6 +168,44 @@ static void test_work_of_an_interrupt(void) {
   g_work_wakes = NULL;
 }
 
+/* The interrupt of another CPU comes while a thread is in the kernel, which then goes on to
+ * compute. With SCHED_FIFO of a Linux program its turn has no end. */
+static void test_a_turn_without_end_does_not_keep_others_out(void) {
+  reset();
+  sched_rq_t *rq = rq_of(0U);
+  bh_thread_t *urgent = ready_thread();
+  sched_reschedule();
+  assert(rq->current_thread == urgent && sched_set_priority(urgent->thread_id, 20U) == 0);
+  sched_sleep(1000000U);
+  bh_thread_t *computes = ready_thread();
+  computes->time_slice_ms = UINT32_MAX;
+  sched_reschedule();
+  assert(rq->current_thread == computes && urgent->state == THREAD_STATE_SLEEPING);
+
+  g_cpu = 1U;
+  assert(sched_wake_tid(urgent->thread_id) == 0);
+  g_cpu = 0U;
+  sched_note_irq_origin(true);
+  sched_handle_ipi(HAL_IPI_RESCHEDULE);
+  assert(rq->current_thread == computes && urgent->state == THREAD_STATE_SLEEPING);
+  sched_note_irq_origin(false);
+  sched_on_timer_tick();
+  assert(rq->current_thread == urgent);
+
+  /* Nor does it stop the time: ticks that came in its kernel work are counted */
+  sched_sleep(1000000U);
+  assert(rq->current_thread == computes);
+  const uint64_t before = rq->total_ticks;
+  for (uint32_t i = 0; i < 2U * SCHED_DEFAULT_SLICE_MS; ++i) {
+    sched_note_irq_origin(true);
+    sched_on_timer_tick();
+  }
+  sched_note_irq_origin(false);
+  sched_on_timer_tick();
+  assert(rq->total_ticks == before + 2U * SCHED_DEFAULT_SLICE_MS + 1U);
+  assert(rq->current_thread == computes);
+}
+
 static void test_refused_move(void) {
   reset();
   bh_thread_t *t = ready_thread();
@@ -2258,6 +2296,7 @@ int main(void) {
   test_moves_do_not_wait_for_ticks();
   test_interrupts_without_work_keep_the_turn();
   test_work_of_an_interrupt();
+  test_a_turn_without_end_does_not_keep_others_out();
   test_refused_move();
   test_command_pool_runs_dry();
   test_slow_target();

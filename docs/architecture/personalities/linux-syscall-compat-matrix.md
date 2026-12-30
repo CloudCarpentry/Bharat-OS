@@ -38,6 +38,7 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | `clone` | 56 | `BH_SYS_CLASS_PROCESS` | Process/Thread | Threads, and copies of the program that share nothing. Other requests get `ENOSYS` |
 | `exit` / `exit_group` | 60 / 231 | `BH_SYS_CLASS_PROCESS` | Process/Thread | End one thread, or the program with all its threads |
 | `sched_yield` / `sched_getaffinity` | 24 / 204 | `BH_SYS_CLASS_PROCESS` | Scheduler | The CPUs that are on, for the calling thread and the program only |
+| `sched_setparam` / `getparam` / `setscheduler` / `getscheduler` / `get_priority_max` / `get_priority_min` | 142 to 147 | `BH_SYS_CLASS_PROCESS` | Scheduler | `SCHED_OTHER`, `SCHED_FIFO` and `SCHED_RR` with 1 to 13, as far as the launcher allows (ADR-059) |
 | `nanosleep` / `clock_nanosleep` | 35 / 230 | `BH_SYS_CLASS_PROCESS` | Scheduler | A length of time, or a point on `CLOCK_MONOTONIC` |
 | `fcntl` | 72 | `BH_SYS_CLASS_IO` | FD Table | Handles `F_DUPFD`, `F_GETFD`, `F_SETFD`, `F_GETFL`, `F_SETFL` |
 | `getcwd` / `chdir` | 79 / 80 | `BH_SYS_CLASS_IO` | VFS Path Resolver | Maintains per-process current working directory string |

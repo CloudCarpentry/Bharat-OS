@@ -642,6 +642,13 @@ static void sched_serve_tick(void) {
     sched_serve_and_choose(SCHED_TURN_OVER);
     return;
   }
+  /* What came while the thread was in the kernel has waited for the end of its turn, and a turn
+   * may have no end */
+  if ((SCHED_HAS_OTHER_CPUS && !sched_cmd_ring_empty(&rq->remote.cmd_ring)) ||
+      rq->deferred_ticks >= SCHED_DEFAULT_SLICE_MS) {
+    sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
+    return;
+  }
   if (SCHED_HAS_BUDGETS && rq->irq_work != NULL) { /* somebody is to be told about a deadline */
     sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
     return;

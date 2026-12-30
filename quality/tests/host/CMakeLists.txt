@@ -1800,6 +1800,7 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_schedule.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c
@@ -1847,6 +1848,7 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_schedule.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c
@@ -1869,6 +1871,7 @@ if(BHARAT_BUILD_HOST_TESTS)
     add_executable(test_linux_threads
         compat/linux/test_linux_threads.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_schedule.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
     )
@@ -1944,6 +1947,7 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_schedule.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c

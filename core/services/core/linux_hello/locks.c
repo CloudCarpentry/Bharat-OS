@@ -13,8 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
-/* All threads have the same priority here, because programs cannot change it yet. So this shows
- * that the locks work, and not that anybody runs earlier. */
+/* All threads have the same priority here. schedule.c shows that the holder is raised. */
 
 #define WORKERS 4
 #define ROUNDS 2000

@@ -93,6 +93,7 @@ Use this minimum structure for all new ADRs:
 | ADR-056 | Native Service Identity and Authority | [`ADR-056-native-service-identity-and-authority.md`](ADR-056-native-service-identity-and-authority.md) |
 | ADR-057 | Time Budgets for Real-Time Programs | [`ADR-057-time-budgets.md`](ADR-057-time-budgets.md) |
 | ADR-058 | Locks with Priority Inheritance | [`ADR-058-priority-inheritance.md`](ADR-058-priority-inheritance.md) |
+| ADR-059 | Real-Time Priorities of Linux Programs | [`ADR-059-priorities-of-linux-threads.md`](ADR-059-priorities-of-linux-threads.md) |
 
 ### Functional ADR Extensions
 

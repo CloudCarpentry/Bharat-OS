@@ -206,6 +206,7 @@ typedef bh_personality_id_t personality_type_t;
 
 
 #define SCHED_MAX_PRIORITY 31U
+#define SCHED_DEFAULT_SLICE_MS 10U /* then others of the same priority have their turn */
 #define MAX_PRIORITY_LEVELS (SCHED_MAX_PRIORITY + 1U)
 
 #define BH_THREAD_FLAG_IDLE (1U << 0)
