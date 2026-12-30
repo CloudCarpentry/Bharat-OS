@@ -196,7 +196,7 @@ static int bootstrap_launch_first_service(void) {
     console_write_raw("[BOOTSTRAP] INIT_ASPACE: READY\n", 31);
     init_boot_stage("ASPACE_READY");
 
-    bh_user_image_t image;
+    bh_user_image_t image = {0};
     image.bytes = physmap_phys_to_virt(init_mod->phys_start);
     image.size = init_mod->size;
     image.image_id = 1;
