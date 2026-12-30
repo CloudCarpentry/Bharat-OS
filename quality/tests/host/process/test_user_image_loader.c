@@ -336,6 +336,123 @@ static void test_check(uintptr_t base) {
     make_file(base);
 }
 
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+static uint8_t g_xip_flash[16U * PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
+
+static void make_xip_file(uint16_t type, uint32_t seg0_flags, uint64_t entry, uint64_t seg0_vaddr) {
+    for (size_t i = 0; i < sizeof(g_xip_flash); ++i) {
+        g_xip_flash[i] = (uint8_t)(0x40U + (i % 100U));
+    }
+    const uintptr_t flash_addr = (uintptr_t)g_xip_flash;
+    const file_header_t header = {
+        .ident = {0x7F, 'E', 'L', 'F', 2, 1, 1},
+        .type = type,
+        .machine = 62U,
+        .version = 1U,
+        .entry = entry,
+        .phoff = sizeof(header),
+        .ehsize = sizeof(header),
+        .phentsize = sizeof(segment_header_t),
+        .phnum = 2U,
+    };
+    const segment_header_t segments[2] = {
+        {.type = 1U, .flags = seg0_flags, .offset = PAGE_SIZE,
+         .vaddr = seg0_vaddr, .paddr = seg0_vaddr,
+         .filesz = PAGE_SIZE, .memsz = PAGE_SIZE, .align = PAGE_SIZE},
+        {.type = 1U, .flags = 6U, .offset = 2U * PAGE_SIZE,
+         .vaddr = 0x1000U, .paddr = flash_addr + 2U * PAGE_SIZE,
+         .filesz = DATA_FILE, .memsz = DATA_MEMORY, .align = PAGE_SIZE},
+    };
+    memcpy(g_xip_flash, &header, sizeof(header));
+    memcpy(g_xip_flash + sizeof(header), segments, sizeof(segments));
+}
+
+static void test_flash_xip_loader(bh_process_t *process) {
+    const uintptr_t flash_addr = (uintptr_t)g_xip_flash;
+    bh_user_image_result_t res;
+
+    /* 1. Valid trusted Flash/XIP load */
+    unload();
+    g_account = (mem_account_t){.limit = ~(size_t)0U};
+    make_xip_file(2U, 5U, flash_addr + PAGE_SIZE, flash_addr + PAGE_SIZE);
+    bh_user_image_t xip_img = {
+        .bytes = g_xip_flash,
+        .size = sizeof(g_xip_flash),
+        .image_id = 10U,
+        .flags = BH_USER_IMAGE_XIP_TRUSTED,
+        .name = "xip-app",
+        .backing = BH_IMAGE_BACKING_FLASH_XIP,
+        .flash_base = flash_addr,
+        .flash_size = sizeof(g_xip_flash),
+    };
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) == K_OK);
+    assert(res.entry_point == flash_addr + PAGE_SIZE);
+    const mapping_t *code_map = mapping_of(res.entry_point);
+    assert(code_map != NULL);
+    assert(code_map->pa == res.entry_point);
+    assert(code_map->prot == (VM_PROT_USER | VM_PROT_READ | VM_PROT_EXEC));
+    /* Private SRAM writable segment is inside g_memory, never executable */
+    const mapping_t *data_map = mapping_of(g_aspace.user_base);
+    assert(data_map != NULL);
+    assert(data_map->prot == (VM_PROT_USER | VM_PROT_READ | VM_PROT_WRITE));
+    for (size_t i = 0; i < DATA_FILE; ++i) {
+        assert(byte_at(g_aspace.user_base + i) == g_xip_flash[2U * PAGE_SIZE + i]);
+    }
+    for (size_t i = DATA_FILE; i < DATA_MEMORY; ++i) {
+        assert(byte_at(g_aspace.user_base + i) == 0U);
+    }
+    const size_t expected_sram_charge = g_account.used;
+    assert(expected_sram_charge > 0U);
+
+    /* 2. Repeated launch & exit preserves quota and isolation */
+    unload();
+    g_account = (mem_account_t){.limit = expected_sram_charge};
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) == K_OK);
+    assert(g_account.used == expected_sram_charge);
+
+    /* 3. Quota below SRAM demand fails cleanly with zero leaked quota */
+    unload();
+    g_account = (mem_account_t){.limit = expected_sram_charge - 1U};
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) != K_OK);
+    assert(g_account.used == 0U);
+
+    /* 4. Untrusted XIP backing (missing BH_USER_IMAGE_XIP_TRUSTED) fails closed */
+    unload();
+    g_account = (mem_account_t){.limit = ~(size_t)0U};
+    bh_user_image_t untrusted = xip_img;
+    untrusted.flags = 0ULL;
+    assert(bh_user_image_load(process, &g_aspace, &untrusted, &res) == K_ERR_DENIED);
+
+    /* 5. Out-of-bounds Flash range rejected */
+    bh_user_image_t bad_flash = xip_img;
+    bad_flash.flash_base = flash_addr + PAGE_SIZE;
+    assert(bh_user_image_load(process, &g_aspace, &bad_flash, &res) == K_ERR_INVALID_ARG);
+
+    /* 6. W^X Flash segment rejected */
+    make_xip_file(2U, 7U, flash_addr + PAGE_SIZE, flash_addr + PAGE_SIZE);
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) != K_OK);
+
+    /* 7. Unsupported ET_DYN relocation model rejected for static XIP */
+    make_xip_file(3U, 5U, flash_addr + PAGE_SIZE, flash_addr + PAGE_SIZE);
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) == K_ERR_UNSUPPORTED);
+
+    /* 8. Entry point outside Flash rejected */
+    make_xip_file(2U, 5U, 0x1000U, flash_addr + PAGE_SIZE);
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) == K_ERR_INVALID_ARG);
+
+    /* 9. Transactional rollback on map failure uncharges SRAM quota */
+    unload();
+    g_account = (mem_account_t){.limit = ~(size_t)0U};
+    make_xip_file(2U, 5U, flash_addr + PAGE_SIZE, flash_addr + PAGE_SIZE);
+    g_steps_left = 1U;
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) != K_OK);
+    g_steps_left = 0U;
+    assert(g_account.used == 0U);
+    for (uint32_t m = 0; m < PAGES; ++m) assert(g_mappings[m].size == 0U);
+    unload();
+}
+#endif
+
 int main(void) {
 #if defined(BHARAT_PROFILE_MPU_ONLY)
     const uintptr_t base = 0U;
@@ -381,6 +498,8 @@ int main(void) {
     }
 #if !defined(BHARAT_PROFILE_MPU_ONLY)
     test_replacement();
+#else
+    test_flash_xip_loader(&process);
 #endif
     printf("user image loader: %u failing steps, OK\n", failures);
     return 0;

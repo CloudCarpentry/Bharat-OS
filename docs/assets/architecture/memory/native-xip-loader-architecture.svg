@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 660" width="860" height="660">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; stroke: #30363d; stroke-width: 1.5; }
+      .box-dark { fill: #0b0e14; stroke: #30363d; stroke-width: 1.2; }
+      .box-mode { fill: #1c2128; stroke: #30363d; stroke-width: 1; }
+      .box-blue { fill: #e6eefb; stroke: #9ec5fe; stroke-width: 1; }
+      .box-green { fill: #def2e6; stroke: #8fd1a8; stroke-width: 1; }
+      .box-amber { fill: #fdefd8; stroke: #f2c98a; stroke-width: 1; }
+      .lbl-light { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 14px; font-weight: 700; fill: #f0f6fc; }
+      .sub-light { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 12px; fill: #8b949e; }
+      .lbl-dark { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 14px; font-weight: 700; fill: #111827; }
+      .sub-dark { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 12px; fill: #4b5563; }
+      .arrow { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 14px; fill: #8b949e; }
+      .footer { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 12px; fill: #c9d1d9; }
+    </style>
+  </defs>
+
+  <rect x="8" y="8" width="844" height="644" rx="14" class="bg" />
+
+  <!-- Top: Native launcher / Process manager -->
+  <rect x="28" y="26" width="804" height="58" rx="8" class="box-dark" />
+  <text x="430" y="50" text-anchor="middle" class="lbl-light">Native launcher / Process manager</text>
+  <text x="430" y="70" text-anchor="middle" class="sub-light">Starts an authorized executable image</text>
+
+  <text x="430" y="102" text-anchor="middle" class="arrow">&#x2193;</text>
+
+  <!-- Executable image capability -->
+  <rect x="28" y="112" width="804" height="58" rx="8" class="box-blue" />
+  <text x="430" y="136" text-anchor="middle" class="lbl-dark">Executable image capability</text>
+  <text x="430" y="156" text-anchor="middle" class="sub-dark">Validated immutable application (BH_USER_IMAGE_XIP_TRUSTED)</text>
+
+  <text x="430" y="188" text-anchor="middle" class="arrow">&#x2193;</text>
+
+  <!-- Native application loader -->
+  <rect x="28" y="198" width="804" height="58" rx="8" class="box-dark" />
+  <text x="430" y="222" text-anchor="middle" class="lbl-light">Bharat-OS native application loader</text>
+  <text x="430" y="242" text-anchor="middle" class="sub-light">Image validation &#xB7; Memory accounting &#xB7; Protection &#xB7; Rollback</text>
+
+  <text x="224" y="274" text-anchor="middle" class="arrow">&#x2193;</text>
+  <text x="636" y="274" text-anchor="middle" class="arrow">&#x2193;</text>
+
+  <!-- Two modes -->
+  <rect x="28" y="284" width="394" height="56" rx="8" class="box-mode" />
+  <text x="225" y="308" text-anchor="middle" class="lbl-light">RAM-Copied mode</text>
+  <text x="225" y="328" text-anchor="middle" class="sub-light">Existing execution model, retained (default)</text>
+
+  <rect x="438" y="284" width="394" height="56" rx="8" class="box-green" />
+  <text x="635" y="308" text-anchor="middle" class="lbl-dark">Flash/XIP mode</text>
+  <text x="635" y="328" text-anchor="middle" class="sub-dark">New embedded two-window execution model</text>
+
+  <line x1="28" y1="358" x2="832" y2="358" stroke="#30363d" stroke-width="1" />
+
+  <!-- Shared immutable Flash code -->
+  <rect x="28" y="374" width="804" height="58" rx="8" class="box-blue" />
+  <text x="430" y="398" text-anchor="middle" class="lbl-dark">Shared immutable Flash code</text>
+  <text x="430" y="418" text-anchor="middle" class="sub-dark">Read-only and executable (R+X), never writable by applications</text>
+
+  <text x="155" y="452" text-anchor="middle" class="arrow">&#x2191;</text>
+  <text x="430" y="452" text-anchor="middle" class="arrow">&#x2191;</text>
+  <text x="705" y="452" text-anchor="middle" class="arrow">&#x2191;</text>
+
+  <!-- Process 1, 2, 3 -->
+  <rect x="28" y="464" width="256" height="122" rx="8" class="box-dark" />
+  <text x="156" y="488" text-anchor="middle" class="lbl-light">Process 1</text>
+  <rect x="40" y="500" width="232" height="34" rx="6" class="box-green" />
+  <text x="52" y="522" class="lbl-dark">Private data (R+W)</text>
+  <rect x="40" y="542" width="232" height="34" rx="6" class="box-amber" />
+  <text x="52" y="564" class="lbl-dark">Private stack (R+W)</text>
+
+  <rect x="302" y="464" width="256" height="122" rx="8" class="box-dark" />
+  <text x="430" y="488" text-anchor="middle" class="lbl-light">Process 2</text>
+  <rect x="314" y="500" width="232" height="34" rx="6" class="box-green" />
+  <text x="326" y="522" class="lbl-dark">Private data (R+W)</text>
+  <rect x="314" y="542" width="232" height="34" rx="6" class="box-amber" />
+  <text x="326" y="564" class="lbl-dark">Private stack (R+W)</text>
+
+  <rect x="576" y="464" width="256" height="122" rx="8" class="box-dark" />
+  <text x="704" y="488" text-anchor="middle" class="lbl-light">Process 3</text>
+  <rect x="588" y="500" width="232" height="34" rx="6" class="box-green" />
+  <text x="600" y="522" class="lbl-dark">Private data (R+W)</text>
+  <rect x="588" y="542" width="232" height="34" rx="6" class="box-amber" />
+  <text x="600" y="564" class="lbl-dark">Private stack (R+W)</text>
+
+  <text x="28" y="616" class="footer">Proposed architecture: multiple native application instances share immutable Flash code while retaining</text>
+  <text x="28" y="634" class="footer">independent private SRAM writable memory and capability-controlled authority.</text>
+</svg>
