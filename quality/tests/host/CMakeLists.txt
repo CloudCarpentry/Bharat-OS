@@ -414,6 +414,16 @@ target_include_directories(host_test_display_handoff PRIVATE
 target_compile_definitions(host_test_display_handoff PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_display_handoff COMMAND host_test_display_handoff)
 
+add_executable(host_test_media_player
+    test_media_player.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/media/player/native_player.c
+)
+target_include_directories(host_test_media_player PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+add_test(NAME host_test_media_player COMMAND host_test_media_player)
+set_tests_properties(host_test_media_player PROPERTIES LABELS "media;core")
+
 add_executable(host_test_edid test_edid.c ${CMAKE_SOURCE_DIR}/core/kernel/src/display/edid.c)
 target_include_directories(host_test_edid PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
 add_test(NAME host_test_edid COMMAND host_test_edid)
