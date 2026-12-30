@@ -232,8 +232,8 @@ option(BHARAT_LINUX_BENCHMARK "Run Linux personality syscall benchmark instead o
 # Kernel heap backend is an explicit memory capability.  AUTO is only a
 # profile resolver; kernel code consumes exactly one generated selector.
 set(BHARAT_KMEM_ALLOCATOR "AUTO" CACHE STRING
-    "Kernel heap allocator (AUTO, SLAB, SLUB, SLOB, RT_POOL)")
-set_property(CACHE BHARAT_KMEM_ALLOCATOR PROPERTY STRINGS AUTO SLAB SLUB SLOB RT_POOL)
+    "Kernel heap allocator (AUTO, SLAB, SLUB, SLOB, RT_POOL, RT_POOL_STRICT)")
+set_property(CACHE BHARAT_KMEM_ALLOCATOR PROPERTY STRINGS AUTO SLAB SLUB SLOB RT_POOL RT_POOL_STRICT)
 string(TOUPPER "${BHARAT_KMEM_ALLOCATOR}" BHARAT_KMEM_ALLOCATOR)
 if(BHARAT_KMEM_ALLOCATOR STREQUAL "AUTO")
     # Until each advanced backend passes its qualification contract, preserve
@@ -241,13 +241,17 @@ if(BHARAT_KMEM_ALLOCATOR STREQUAL "AUTO")
     # must never silently resolve to the latency-unbounded SLOB backend.
     set(BHARAT_KMEM_ALLOCATOR_RESOLVED "SLAB")
 elseif(BHARAT_KMEM_ALLOCATOR MATCHES "^(SLUB|SLOB)$")
-    message(FATAL_ERROR "BHARAT_KMEM_ALLOCATOR=${BHARAT_KMEM_ALLOCATOR} is not implemented (ADR-023). Use SLAB or RT_POOL.")
+    message(FATAL_ERROR "BHARAT_KMEM_ALLOCATOR=${BHARAT_KMEM_ALLOCATOR} is not implemented (ADR-023). Use SLAB, RT_POOL or RT_POOL_STRICT.")
+elseif(BHARAT_KMEM_ALLOCATOR STREQUAL "RT_POOL_STRICT")
+    # The same backend, but a real-time thread gets a reserved object or nothing.
+    set(BHARAT_KMEM_ALLOCATOR_RESOLVED "RT_POOL")
+    set(BHARAT_KMEM_RT_STRICT 1)
 elseif(BHARAT_KMEM_ALLOCATOR MATCHES "^(SLAB|RT_POOL)$")
     set(BHARAT_KMEM_ALLOCATOR_RESOLVED "${BHARAT_KMEM_ALLOCATOR}")
 else()
     message(FATAL_ERROR "Invalid BHARAT_KMEM_ALLOCATOR='${BHARAT_KMEM_ALLOCATOR}'")
 endif()
-message(STATUS "Kernel heap allocator: ${BHARAT_KMEM_ALLOCATOR_RESOLVED}")
+message(STATUS "Kernel heap allocator: ${BHARAT_KMEM_ALLOCATOR_RESOLVED} (${BHARAT_KMEM_ALLOCATOR})")
 
 # Platform Firmware
 set(BHARAT_PLATFORM_FIRMWARE "" CACHE STRING "Target platform firmware (e.g., ACPI, FDT)")

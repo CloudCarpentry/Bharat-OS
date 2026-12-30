@@ -24,6 +24,18 @@ neither the page allocator nor a shared cache, whatever other threads used up.
 An empty pool is counted, and the thread is then served like any other. A CPU
 that cannot reserve its objects stops the boot.
 
+`RT_POOL_STRICT` is the same backend for products in which a real-time thread
+must never depend on shared memory. There a thread whose own priority is above
+background and below system gets a reserved object or `NULL`, for every size,
+and nobody else gets reserved objects. Only the start of a thread is marked as
+setup and uses shared memory. An inherited priority does not count here,
+because otherwise the holder of a lock could fail, or could use up the pools.
+
+`kfree()` stops the kernel for everything that it can recognise as wrong: a
+second release, a pointer that is not the start of an allocation, and memory
+that `kmalloc()` did not give out. Ignoring a second release would hide an error
+that hands one object to two owners as soon as the timing changes.
+
 This fail-closed resolver is intentional. SLOB is not a hard-real-time or
 safety allocator: first-fit search and fragmentation make its latency
 unbounded.

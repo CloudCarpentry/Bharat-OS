@@ -35,6 +35,13 @@ bool sched_is_above_background(const bh_thread_t *thread)
            thread->priority > SCHED_PRIORITY_BACKGROUND_MAX;
 }
 
+bool sched_is_real_time(const bh_thread_t *thread)
+{
+    return thread && (thread->flags & BH_THREAD_FLAG_IDLE) == 0U &&
+           thread->base_priority > SCHED_PRIORITY_BACKGROUND_MAX &&
+           thread->base_priority < SCHED_PRIORITY_SYSTEM_MIN;
+}
+
 bool sched_is_core_admissible(bh_thread_t *t, int cpu_id)
 {
     /* A program's placement restricts the program, not the kernel's work for it. */

@@ -34,6 +34,8 @@ typedef struct kcache {
  * device interrupt it only hands out what the kernel has reserved or kept already. */
 void* kmalloc(size_t size);
 void* kzalloc(size_t size);
+/* Takes only what these two returned, and only once. Everything else stops the kernel, as far as
+ * it can be seen: not a second release after somebody else has got the object in between. */
 void kfree(void* ptr);
 
 // Aligned kernel memory allocator

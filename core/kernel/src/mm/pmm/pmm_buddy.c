@@ -65,6 +65,20 @@ static void pmm_set_state(page_t *page, pmm_page_state_t state) {
   __atomic_store_n(&page->state, (uint16_t)state, __ATOMIC_RELEASE);
 }
 
+/* How many pages a node has left. It only says where to look first: what the free lists hold is
+ * decided under the lock of the zone. So it needs no order with anything else. */
+static size_t pmm_free_estimate(uint32_t node_id) {
+  return __atomic_load_n(&numa_nodes[node_id].free_pages, __ATOMIC_RELAXED);
+}
+
+static void pmm_count_freed(uint32_t node_id, size_t pages) {
+  (void)__atomic_fetch_add(&numa_nodes[node_id].free_pages, pages, __ATOMIC_RELAXED);
+}
+
+static void pmm_count_taken(uint32_t node_id, size_t pages) {
+  (void)__atomic_fetch_sub(&numa_nodes[node_id].free_pages, pages, __ATOMIC_RELAXED);
+}
+
 static bool pmm_page_is_free(const page_t *page) {
   uint32_t state = __atomic_load_n(&page->state, __ATOMIC_ACQUIRE);
   return state == PMM_PAGE_STATE_FREE || state == PMM_PAGE_STATE_CACHED ||
@@ -101,7 +115,7 @@ static void *pmm_alloc_pages_order_colored(int order, uint32_t numa_node,
   pmm_pcache_t *pcache = NULL;
 
   if (current_core < BHARAT_MAX_CPUS) {
-      g_pmm_cores[current_core].active = true;
+      if (!pmm_core_is_active(current_core)) pmm_core_set_active(current_core, true);
       if (numa_node < 4) pcache = &g_pmm_cores[current_core].node_caches[numa_node];
   }
 
@@ -388,16 +402,15 @@ static phys_addr_t pmm_alloc_pages_colored_in_zone(int order, uint32_t preferred
   for (uint32_t attempt = 0; attempt < node_attempts; ++attempt) {
     uint32_t node_id = (home + attempt) % active_numa_nodes;
 
-    if (numa_nodes[node_id].free_pages < (1ULL << order)) {
+    if (pmm_free_estimate(node_id) < ((size_t)1U << order)) {
       pmm_reclaim_one_node(node_id);
-      if (numa_nodes[node_id].free_pages < (1ULL << order))
+      if (pmm_free_estimate(node_id) < ((size_t)1U << order))
         continue;
     }
 
     void *addr = pmm_alloc_pages_order_colored(order, node_id, color_config, zone_filter);
     if (addr) {
-      atomic64_fetch_and_sub_ptr(&numa_nodes[node_id].free_pages,
-                                 (1ULL << order));
+      pmm_count_taken(node_id, (size_t)1U << order);
       page_t *page = phys_to_page((phys_addr_t)(uintptr_t)addr);
       if (page) {
         page->flags = flags;
@@ -429,8 +442,7 @@ static phys_addr_t pmm_alloc_pages_colored_in_zone(int order, uint32_t preferred
       void *addr =
           pmm_alloc_pages_order_colored(order, node_id, &no_color_config, zone_filter);
       if (addr) {
-        atomic64_fetch_and_sub_ptr(&numa_nodes[node_id].free_pages,
-                                   (1ULL << order));
+        pmm_count_taken(node_id, (size_t)1U << order);
         page_t *page = phys_to_page((phys_addr_t)(uintptr_t)addr);
         if (page) {
           page->flags = flags;
@@ -462,8 +474,7 @@ static phys_addr_t pmm_alloc_pages_colored_in_zone(int order, uint32_t preferred
     uint32_t node_id = (home + attempt) % active_numa_nodes;
     void *addr = pmm_alloc_pages_order_colored(order, node_id, color_config, zone_filter);
     if (addr) {
-      atomic64_fetch_and_sub_ptr(&numa_nodes[node_id].free_pages,
-                                 (1ULL << order));
+      pmm_count_taken(node_id, (size_t)1U << order);
       page_t *page = phys_to_page((phys_addr_t)(uintptr_t)addr);
       if (page) {
         page->flags = flags;
@@ -666,11 +677,11 @@ static void pmm_put_here(page_t *page, phys_addr_t phys, uint32_t core) {
     pcache->drain_to_zone_count++;
     pmm_put_in_zone(page);
   }
-  atomic64_fetch_and_add_ptr(&numa_nodes[node_id].free_pages, 1ULL);
+  pmm_count_freed(node_id, 1U);
 }
 
 uint32_t pmm_drain_remote_frees(uint32_t core_id) {
-  if (!pmm_core_id_valid(core_id) || !g_pmm_cores[core_id].active) return 0U;
+  if (!pmm_core_id_valid(core_id) || !pmm_core_is_active(core_id)) return 0U;
 
   phys_addr_t pages[PMM_REMOTE_BATCH];
   uint32_t count = pmm_pcache_take_remote_frees(core_id, pages);
@@ -728,7 +739,7 @@ void mm_free_page(phys_addr_t page_addr) {
   if (page->order < 0) page->order = 0;
   uint32_t node_id = page->numa_node;
   uint32_t core = hal_cpu_get_id();
-  bool active = core < BHARAT_MAX_CPUS && g_pmm_cores[core].active;
+  bool active = core < BHARAT_MAX_CPUS && pmm_core_is_active(core);
 
   if (page->order == 0 && active && pmm_numa_node_valid(node_id) &&
       pmm_page_can_enter_pcache(page)) {
@@ -737,7 +748,7 @@ void mm_free_page(phys_addr_t page_addr) {
           pmm_put_here(page, page_addr, core);
           return;
       }
-      if (pmm_core_id_valid(owner) && g_pmm_cores[owner].active) {
+      if (pmm_core_id_valid(owner) && pmm_core_is_active(owner)) {
           pmm_check_not_in_handler();
           /* Before the owner sees the page: it may give it to somebody at once */
           bh_refcount_init(&page->ref_count, 0);
@@ -753,9 +764,9 @@ void mm_free_page(phys_addr_t page_addr) {
   if (active && node_id < 4) {
       g_pmm_cores[core].node_caches[node_id].direct_zone_frees++;
   }
-  uint64_t pages = 1ULL << page->order;
+  const size_t pages = (size_t)1U << page->order;
   pmm_put_in_zone(page);
-  atomic64_fetch_and_add_ptr(&numa_nodes[node_id].free_pages, pages);
+  pmm_count_freed(node_id, pages);
 }
 
 static int32_t g_pt_pages[BHARAT_MAX_CPUS]; /* only the CPU itself uses its entry */
@@ -788,7 +799,7 @@ uint64_t mm_total_pages(void) {
 uint64_t mm_free_page_count(void) {
     uint64_t pages = 0U;
     for (uint32_t i = 0; i < active_numa_nodes; ++i)
-        pages += atomic64_fetch_and_add_ptr(&numa_nodes[i].free_pages, 0U);
+        pages += pmm_free_estimate(i);
     return pages;
 }
 

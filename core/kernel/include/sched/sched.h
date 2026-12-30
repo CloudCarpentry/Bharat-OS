@@ -555,6 +555,7 @@ struct bh_thread {
     // Priority Inheritance (Hard-RT / OpenRAN profile)
     uint32_t base_priority;
     void* waiting_on_lock; // Mutex the thread is waiting for
+    uint32_t memory_setup; /* not 0: may use shared memory in the strict mode (mm/rt_pool.h) */
 
     // Personality tagging for subsystems (e.g., Linux, Android, Windows)
     personality_type_t personality;
@@ -899,6 +900,9 @@ int sched_start_local(uint32_t tick_hz);
 bh_thread_t* sched_current_thread(void);
 /* True for real-time and system threads: neither idle nor of background priority */
 bool sched_is_above_background(const bh_thread_t *thread);
+/* True for real-time threads, by their own priority and not by an inherited one: above background
+ * and below system */
+bool sched_is_real_time(const bh_thread_t *thread);
 uint64_t sched_get_ticks(void);
 /* How many ticks an online CPU has not idled, and how many it has in a second */
 void sched_read_cpu_time(uint32_t core, uint32_t *busy_ticks, uint32_t *tick_hz);

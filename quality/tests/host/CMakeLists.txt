@@ -2764,6 +2764,18 @@ target_link_libraries(test_rt_pool PRIVATE pthread)
 add_test(NAME host_test_rt_pool COMMAND test_rt_pool)
 set_tests_properties(host_test_rt_pool PROPERTIES LABELS "pmm")
 
+# The same with BHARAT_KMEM_ALLOCATOR=RT_POOL_STRICT
+add_executable(test_rt_pool_strict mm/test_rt_pool.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/rt_pool.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/slab.c
+)
+target_include_directories(test_rt_pool_strict BEFORE PRIVATE mm/rt_pool ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_SOURCE_DIR}/core/hal/include ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include)
+target_compile_definitions(test_rt_pool_strict PRIVATE BHARAT_KMEM_RT_STRICT=1)
+target_compile_options(test_rt_pool_strict PRIVATE -UNDEBUG)
+target_link_libraries(test_rt_pool_strict PRIVATE pthread)
+add_test(NAME host_test_rt_pool_strict COMMAND test_rt_pool_strict)
+set_tests_properties(host_test_rt_pool_strict PROPERTIES LABELS "pmm")
+
 add_executable(test_page_allocator mm/test_page_allocator.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_buddy.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_pcache.c

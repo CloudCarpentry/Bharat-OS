@@ -38,6 +38,9 @@ void arch_cpu_relax(void) {}
 bool bh_irq_in_hardirq(void) { return g_in_handler; }
 bh_thread_t *sched_current_thread(void) { return &g_thread; }
 bool sched_is_above_background(const bh_thread_t *thread) { return thread != NULL && t_real_time; }
+bool sched_is_real_time(const bh_thread_t *thread) { return thread != NULL && t_real_time; }
+void hal_serial_write(const char *text) { (void)text; }
+void hal_serial_write_hex(uint64_t value) { (void)value; }
 void kernel_panic(const char *text) { (void)text; longjmp(g_panic, 1); }
 
 phys_addr_t mm_alloc_pages_order(int order, uint32_t node, uint32_t flags) {
@@ -69,8 +72,12 @@ static bool is_reserved(const void *object) {
 static void test_before_the_cpu_starts(void) {
   t_real_time = true;
   void *early = kmalloc(64U);
+#if defined(BHARAT_KMEM_RT_STRICT)
+  assert(early == NULL); /* rather nothing than shared memory */
+#else
   assert(early != NULL && !is_reserved(early));
   kfree(early);
+#endif
   t_real_time = false;
 }
 
@@ -82,6 +89,14 @@ static void test_reserve(void) {
     assert(!"no panic");
   }
   g_no_pages = false;
+}
+
+/* What must not be freed stops the kernel, and changes nothing. */
+static void expect_bad_free(void *pointer) {
+  if (setjmp(g_panic) == 0) {
+    kfree(pointer);
+    assert(!"no panic");
+  }
 }
 
 static void test_every_size(void) {
@@ -105,10 +120,16 @@ static void test_every_size(void) {
       assert(g_page_calls == calls); /* nothing depends on the page allocator */
       assert(rt_pool_state(cpu, index).free == 0U && rt_pool_state(cpu, index).went_empty == 0U);
 
-      /* One more comes from the shared caches, and the pool counts it */
+      /* The pool counts that there is no more. Only the strict mode refuses it. */
+      const uint32_t refused = rt_pool_refused(cpu);
       void *more = kmalloc(size);
-      assert(more != NULL && !is_reserved(more) && rt_pool_state(cpu, index).went_empty == 1U);
+      assert(rt_pool_state(cpu, index).went_empty == 1U);
+#if defined(BHARAT_KMEM_RT_STRICT)
+      assert(more == NULL && rt_pool_refused(cpu) == refused + 1U && g_page_calls == calls);
+#else
+      assert(more != NULL && !is_reserved(more) && rt_pool_refused(cpu) == refused);
       kfree(more);
+#endif
 
       for (uint32_t i = 0; i < count; ++i) {
         for (uint32_t k = 0; k < size; ++k) assert(objects[i][k] == (uint8_t)i);
@@ -116,8 +137,10 @@ static void test_every_size(void) {
       /* Another CPU frees, and it goes back to where it was */
       t_cpu = (cpu + 1U) % CPUS;
       for (uint32_t i = 0; i < count; ++i) {
+        expect_bad_free(objects[i] + 1);
+        expect_bad_free(objects[i] + size / 2U);
         kfree(objects[i]);
-        kfree(objects[i]); /* twice does no harm */
+        expect_bad_free(objects[i]);
       }
       t_cpu = cpu;
       const rt_pool_state_t state = rt_pool_state(cpu, index);
@@ -156,6 +179,40 @@ static void test_others_cannot_take_it(void) {
   t_real_time = false;
   while (count != 0U) kfree(objects[--count]);
 }
+
+#if defined(BHARAT_KMEM_RT_STRICT)
+/* A real-time thread gets nothing of the shared memory, unless it sets something up. */
+static void test_strict(void) {
+  t_real_time = true;
+  const uint32_t refused = rt_pool_refused(0U);
+  const uint32_t calls = g_page_calls;
+  assert(kmalloc(PAGE_SIZE + 1U) == NULL && rt_pool_refused(0U) == refused + 1U);
+  assert(kmalloc(~(size_t)0) == NULL && rt_pool_refused(0U) == refused + 2U);
+  assert(g_page_calls == calls);
+
+  rt_pool_setup_begin();
+  rt_pool_setup_begin();
+  rt_pool_setup_end();
+  void *block = kmalloc(4U * PAGE_SIZE);
+  void *object = kmalloc(64U);
+  rt_pool_setup_end();
+  assert(block != NULL && object != NULL && !is_reserved(object));
+  assert(rt_pool_refused(0U) == refused + 2U);
+  void *reserved = kmalloc(64U);
+  assert(is_reserved(reserved));
+  kfree(reserved);
+  kfree(object);
+  kfree(block);
+
+  /* A handler is not the thread that it interrupted */
+  g_in_handler = true;
+  object = kmalloc(64U);
+  g_in_handler = false;
+  assert(object != NULL && !is_reserved(object));
+  kfree(object);
+  t_real_time = false;
+}
+#endif
 
 #define SLOTS 64U
 static uintptr_t *g_exchange[SLOTS];
@@ -197,6 +254,9 @@ int main(void) {
   test_before_the_cpu_starts();
   test_reserve();
   test_every_size();
+#if defined(BHARAT_KMEM_RT_STRICT)
+  test_strict();
+#endif
   test_others_cannot_take_it();
   test_cpus_exchange_objects();
   printf("test_rt_pool passed\n");

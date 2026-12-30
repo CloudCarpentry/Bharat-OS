@@ -57,6 +57,15 @@ typedef struct {
 
 extern pmm_core_state_t g_pmm_cores[BHARAT_MAX_CPUS];
 
+/* Whether the CPU allocates and takes its freed pages back. Only the CPU itself says so, and all
+ * may ask. The inbox of every CPU is ready before, so nothing else has to be visible with it. */
+static inline bool pmm_core_is_active(uint32_t core_id) {
+    return __atomic_load_n(&g_pmm_cores[core_id].active, __ATOMIC_RELAXED);
+}
+static inline void pmm_core_set_active(uint32_t core_id, bool active) {
+    __atomic_store_n(&g_pmm_cores[core_id].active, active, __ATOMIC_RELAXED);
+}
+
 void pmm_pcache_init_all(void);
 void pmm_core_local_init(uint32_t core_id);
 /* Takes back pages that other cores freed, at most PMM_REMOTE_BATCH, and returns how many. */

@@ -29,6 +29,7 @@ typedef struct {
 
 typedef struct {
     rt_pool_t of[RT_POOL_SIZES];
+    uint32_t refused; /* what real-time threads of this CPU asked for in vain, strict mode only */
 } __attribute__((aligned(64))) rt_pool_cpu_t;
 
 static rt_pool_cpu_t g_pools[MAX_CPUS];
@@ -57,14 +58,43 @@ void rt_pool_reserve(void) {
     }
 }
 
-/* An interrupt handler has no priority of its own and gets nothing. A thread that lends its
- * priority to the one that holds a lock lends it this right as well. */
+#if defined(BHARAT_KMEM_RT_STRICT)
+#define STRICT true
+#else
+#define STRICT false
+#endif
+
+/* An interrupt handler has no priority of its own and gets nothing. Usually a thread that lends
+ * its priority to the one that holds a lock lends it this right as well. In the strict mode only
+ * a thread's own class counts, so that nobody else can empty the pools of real-time threads. */
 static bool may_take(void) {
-    return sched_is_above_background(sched_current_thread()) && !bh_irq_in_hardirq();
+    const bh_thread_t *thread = sched_current_thread();
+    if (bh_irq_in_hardirq()) return false;
+    if (!STRICT) return sched_is_above_background(thread);
+    return sched_is_real_time(thread) && thread->memory_setup == 0U;
 }
 
-void *rt_pool_alloc(size_t size) {
-    if (size > PAGE_SIZE || !may_take()) return NULL;
+void rt_pool_setup_begin(void) {
+    bh_thread_t *thread = sched_current_thread();
+    if (thread != NULL) thread->memory_setup++;
+}
+
+void rt_pool_setup_end(void) {
+    bh_thread_t *thread = sched_current_thread();
+    if (thread != NULL) thread->memory_setup--;
+}
+
+/* Returns whether that is the last word */
+static bool none_reserved(void) {
+    if (!STRICT) return false;
+    __atomic_fetch_add(&g_pools[hal_cpu_get_id()].refused, 1U, __ATOMIC_RELAXED);
+    return true;
+}
+
+bool rt_pool_serve(size_t size, void **out) {
+    *out = NULL;
+    if ((!STRICT && size > PAGE_SIZE) || !may_take()) return false;
+    if (size > PAGE_SIZE) return none_reserved();
     uint32_t index = 0;
     while ((SMALLEST << index) < size) ++index;
 
@@ -72,7 +102,7 @@ void *rt_pool_alloc(size_t size) {
     rt_pool_t *pool = &g_pools[hal_cpu_get_id()].of[index];
     if (pool->base == 0U) {
         hal_irq_restore(irq_state);
-        return NULL;
+        return none_reserved();
     }
     phys_addr_t paddr = 0U;
     spin_lock(&pool->lock);
@@ -89,22 +119,25 @@ void *rt_pool_alloc(size_t size) {
     }
     spin_unlock(&pool->lock);
     hal_irq_restore(irq_state);
-    if (paddr == 0U) return NULL;
+    if (paddr == 0U) return none_reserved();
 
     void *object = physmap_phys_to_virt(paddr);
-    return object ? object : (void *)(uintptr_t)paddr;
+    *out = object ? object : (void *)(uintptr_t)paddr;
+    return true;
 }
 
-bool rt_pool_free(phys_addr_t paddr) {
+bool rt_pool_free(phys_addr_t paddr, bool *ok) {
     const page_t *page = phys_to_page(paddr);
     if (page == NULL || (page->flags & PAGE_FLAG_RT_POOL) == 0U) return false;
 
     rt_pool_t *pool = (rt_pool_t *)(uintptr_t)page->object_id;
-    const uint32_t n = (uint32_t)((paddr - pool->base) / pool->size);
+    const uint32_t offset = (uint32_t)(paddr - pool->base);
+    const uint32_t n = offset / pool->size;
     const uint32_t bit = 1U << (n % 32U);
     hal_irq_state_t irq_state;
     spin_lock_irqsave(&pool->lock, &irq_state);
-    if ((pool->free[n / 32U] & bit) == 0U) { /* freeing twice does no harm */
+    *ok = n * pool->size == offset && (pool->free[n / 32U] & bit) == 0U;
+    if (*ok) {
         pool->free[n / 32U] |= bit;
         pool->state.free++;
     }
@@ -119,4 +152,8 @@ rt_pool_state_t rt_pool_state(uint32_t cpu, uint32_t index) {
     rt_pool_state_t state = pool->state;
     spin_unlock_irqrestore(&pool->lock, irq_state);
     return state;
+}
+
+uint32_t rt_pool_refused(uint32_t cpu) {
+    return __atomic_load_n(&g_pools[cpu].refused, __ATOMIC_RELAXED);
 }

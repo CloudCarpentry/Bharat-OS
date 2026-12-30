@@ -1,6 +1,7 @@
 /* kmalloc() with a stock of free objects on each CPU, on the real slab.c */
 #include <assert.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,8 +19,10 @@ static uint8_t g_arena[ARENA_PAGES][PAGE_SIZE] __attribute__((aligned(4096)));
 static page_t g_page[ARENA_PAGES];
 static uint32_t g_pages;
 static int g_order; /* of the last block of pages */
+static uint8_t *g_block; /* the next one, or NULL: there is none */
 static uint32_t g_page_frees;
 static uint32_t g_limit = ARENA_PAGES;
+static jmp_buf g_panic;
 static _Thread_local uint32_t t_cpu;
 static _Thread_local uint32_t t_irqs_off;
 
@@ -33,6 +36,9 @@ hal_irq_state_t hal_irq_save_disable(void) {
 }
 void hal_irq_restore(hal_irq_state_t state) { t_irqs_off = (uint32_t)state; }
 void arch_cpu_relax(void) {}
+void hal_serial_write(const char *text) { (void)text; }
+void hal_serial_write_hex(uint64_t value) { (void)value; }
+void kernel_panic(const char *text) { (void)text; assert(t_irqs_off == 0U); longjmp(g_panic, 1); }
 
 phys_addr_t mm_alloc_page(uint32_t node) {
   (void)node;
@@ -41,9 +47,12 @@ phys_addr_t mm_alloc_page(uint32_t node) {
   return page < g_limit ? (phys_addr_t)(uintptr_t)g_arena[page] : 0U;
 }
 phys_addr_t mm_alloc_pages_order(int order, uint32_t node, uint32_t flags) {
-  (void)node; (void)flags;
+  (void)node;
   g_order = order;
-  return 0U;
+  if (g_block == NULL) return 0U;
+  phys_addr_t block = (phys_addr_t)(uintptr_t)g_block;
+  phys_to_page(block)->flags = flags;
+  return block;
 }
 void mm_free_page(phys_addr_t page) { (void)page; __atomic_add_fetch(&g_page_frees, 1U, __ATOMIC_RELAXED); }
 page_t *phys_to_page(phys_addr_t page) {
@@ -69,13 +78,28 @@ static void test_free_on_another_cpu(void) {
   kfree(b);
 }
 
-static void test_double_free_does_no_harm(void) {
+static void expect_bad_free(void *pointer) {
+  if (setjmp(g_panic) == 0) {
+    kfree(pointer);
+    assert(!"no panic");
+  }
+}
+
+static void expect_bad_cache_free(kcache_t *cache, void *pointer) {
+  if (setjmp(g_panic) == 0) {
+    kcache_free(cache, pointer);
+    assert(!"no panic");
+  }
+}
+
+/* A second release stops the kernel, and nothing has changed before */
+static void test_double_free(void) {
   t_cpu = 0U;
   void *a = kmalloc(32U);
   kfree(a);
-  kfree(a);
+  expect_bad_free(a);
   t_cpu = 1U;
-  kfree(a); /* also not on another CPU */
+  expect_bad_free(a); /* also on another CPU */
   void *there = kmalloc(32U);
   t_cpu = 0U;
   void *b = kmalloc(32U);
@@ -95,7 +119,7 @@ static void test_double_free_does_no_harm(void) {
     kfree(many[i]);
   }
   for (uint32_t i = 0; i < 64U; ++i) {
-    kfree(many[i]);
+    expect_bad_free(many[i]);
   }
   for (uint32_t i = 0; i < 64U; ++i) {
     many[i] = kmalloc(32U);
@@ -106,6 +130,48 @@ static void test_double_free_does_no_harm(void) {
   for (uint32_t i = 0; i < 64U; ++i) {
     kfree(many[i]);
   }
+}
+
+/* Only the start of what kmalloc() gave out may be freed. */
+static void test_wrong_pointers(void) {
+  t_cpu = 0U;
+  for (size_t size = 32U; size <= 2048U; size *= 2U) {
+    uint8_t *object = kmalloc(size);
+    assert(object != NULL);
+    expect_bad_free(object + 1);
+    expect_bad_free(object + size / 2U);
+    expect_bad_free(object + size - 1U);
+    kfree(object);
+    expect_bad_free(object);
+  }
+  static uint8_t outside[64];
+  expect_bad_free(outside);
+  expect_bad_free(g_arena[ARENA_PAGES - 1U]); /* a page of somebody else */
+
+  g_block = g_arena[ARENA_PAGES - 4U];
+  uint8_t *block = kmalloc(3U * PAGE_SIZE);
+  assert(block == g_block);
+  g_block = NULL;
+  const uint32_t frees = g_page_frees;
+  expect_bad_free(block + 16);
+  expect_bad_free(block + PAGE_SIZE);
+  assert(g_page_frees == frees);
+  kfree(block);
+  assert(g_page_frees == frees + 1U);
+  expect_bad_free(block);
+  assert(g_page_frees == frees + 1U);
+
+  static kcache_t cache;
+  cache.object_size = 48U;
+  cache.objs_per_page = PAGE_SIZE / 48U;
+  uint8_t *object = kcache_alloc(&cache);
+  void *other = kmalloc(1024U);
+  expect_bad_cache_free(&cache, object + 16);
+  expect_bad_cache_free(&cache, object + 85U * 48U); /* behind the last one of the page */
+  expect_bad_cache_free(&cache, other);
+  kcache_free(&cache, object);
+  expect_bad_cache_free(&cache, object);
+  kfree(other);
 }
 
 /* Everything can be allocated, freed on another CPU, and allocated again. A stock may hold
@@ -231,7 +297,8 @@ static void test_sizes(void) {
 int main(void) {
   test_sizes();
   test_free_on_another_cpu();
-  test_double_free_does_no_harm();
+  test_double_free();
+  test_wrong_pointers();
   test_cpus_exchange_objects();
   test_cache_takes_lowest_free();
   test_nothing_is_lost(32U, 16U);

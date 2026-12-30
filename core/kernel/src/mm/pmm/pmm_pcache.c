@@ -41,7 +41,7 @@ void pmm_pcache_init_all(void) {
     g_pmm_active_cpu_count = BHARAT_MAX_CPUS;
 
     for (int i = 0; i < BHARAT_MAX_CPUS; i++) {
-        g_pmm_cores[i].active = false;
+        pmm_core_set_active((uint32_t)i, false);
         spin_lock_init(&g_pmm_cores[i].inbox.lock);
         g_pmm_cores[i].inbox.head = 0;
         g_pmm_cores[i].inbox.tail = 0;
@@ -66,7 +66,7 @@ void pmm_pcache_init_all(void) {
 
 void pmm_core_local_init(uint32_t core_id) {
     if (pmm_core_id_valid(core_id)) {
-        g_pmm_cores[core_id].active = true;
+        pmm_core_set_active(core_id, true);
     }
 }
 
@@ -91,7 +91,7 @@ kstatus_t pmm_pcache_remote_free_enqueue(uint32_t core_id, phys_addr_t page_addr
     if (!pmm_core_id_valid(core_id)) return K_ERR_INVALID_ARG;
 
     pmm_core_state_t *core_state = &g_pmm_cores[core_id];
-    if (!core_state->active) return K_ERR_BAD_STATE;
+    if (!pmm_core_is_active(core_id)) return K_ERR_BAD_STATE;
 
     pmm_remote_inbox_t *inbox = &core_state->inbox;
 
