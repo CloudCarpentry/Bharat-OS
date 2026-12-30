@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1120" height="620" fill="url(#bgGrad)" rx="12"/>
+
+  <!-- Header -->
+  <text x="40" y="42" fill="#f8fafc" font-size="20" font-weight="700">Bharat-OS Profile-Aware Application Stack &amp; XIP Memory Layout (BH-MICRO-006A)</text>
+  <text x="40" y="64" fill="#94a3b8" font-size="12">Comparing fixed 64 KiB baseline vs opt-in 16 KiB native embedded stack with shared Flash/XIP layout contract</text>
+
+  <!-- Left Column: Flash (Shared Immutable) -->
+  <rect x="40" y="92" width="260" height="480" rx="10" fill="#1e293b" stroke="#fbbf24" stroke-width="1.5"/>
+  <text x="58" y="120" fill="#fbbf24" font-size="14" font-weight="700">Flash (Immutable XIP)</text>
+  <text x="58" y="138" fill="#94a3b8" font-size="11">0x22000000+ (R-X / R--, 0 B RAM copy)</text>
+
+  <rect x="58" y="160" width="224" height="120" rx="6" fill="#0f172a" stroke="#fbbf24"/>
+  <text x="72" y="184" fill="#fde68a" font-size="12" font-weight="700">Application Code (.text)</text>
+  <text x="72" y="204" fill="#cbd5e1" font-size="11">• PMP/MPU: R-X (no write)</text>
+  <text x="72" y="222" fill="#cbd5e1" font-size="11">• Shared across all instances</text>
+  <text x="72" y="240" fill="#cbd5e1" font-size="11">• Entry: _start sets gp from sp</text>
+  <text x="72" y="258" fill="#94a3b8" font-size="10">via BH_XIP_SRAM_CLAIM_BYTES</text>
+
+  <rect x="58" y="296" width="224" height="96" rx="6" fill="#0f172a" stroke="#f59e0b"/>
+  <text x="72" y="320" fill="#fef3c7" font-size="12" font-weight="700">Read-Only Data (.rodata)</text>
+  <text x="72" y="340" fill="#cbd5e1" font-size="11">• PMP/MPU: R-- (no W, no X)</text>
+  <text x="72" y="358" fill="#cbd5e1" font-size="11">• Separate 4 KiB page</text>
+  <text x="72" y="376" fill="#f87171" font-size="10">Write trap verified (pid=333 code=0x7)</text>
+
+  <rect x="58" y="408" width="224" height="80" rx="6" fill="#0f172a" stroke="#475569" stroke-dasharray="4 2"/>
+  <text x="72" y="432" fill="#e2e8f0" font-size="12" font-weight="600">.sdata LMA Source</text>
+  <text x="72" y="450" fill="#94a3b8" font-size="11">Copied to each instance's</text>
+  <text x="72" y="466" fill="#94a3b8" font-size="11">private SRAM at load time</text>
+
+  <text x="58" y="530" fill="#cbd5e1" font-size="11" font-weight="600">Measured Static Frames (-fstack-usage):</text>
+  <text x="58" y="548" fill="#94a3b8" font-size="10">xip_demo: 80 B | rt_libc: 720 B | rt_task: ~1.4 KiB</text>
+
+  <!-- Middle Column: Existing 64 KiB Baseline SRAM -->
+  <rect x="330" y="92" width="355" height="480" rx="10" fill="#1e293b" stroke="#f87171" stroke-width="1.5"/>
+  <text x="348" y="120" fill="#f87171" font-size="14" font-weight="700">Existing SRAM Layout (64 KiB Stack)</text>
+  <text x="348" y="138" fill="#cbd5e1" font-size="11">Total per XIP app: 80 KiB (0x14000 B) | Desktop/MMU default</text>
+
+  <rect x="348" y="156" width="319" height="52" rx="6" fill="#0f172a" stroke="#38bdf8"/>
+  <text x="362" y="177" fill="#7dd3fc" font-size="12" font-weight="600">Private Writable Data (.sdata / .sbss)</text>
+  <text x="362" y="195" fill="#94a3b8" font-size="11">4 KiB (R-W, NX) | Rebased at user_base</text>
+
+  <rect x="348" y="216" width="319" height="48" rx="6" fill="#0f172a" stroke="#a78bfa"/>
+  <text x="362" y="236" fill="#c4b5fd" font-size="12" font-weight="600">Startup Info + Guard Pages (3 × 4 KiB)</text>
+  <text x="362" y="253" fill="#94a3b8" font-size="11">12 KiB (1 page R-- startup + unmapped guard below stack)</text>
+
+  <rect x="348" y="274" width="319" height="226" rx="6" fill="#450a0a" stroke="#f87171"/>
+  <text x="362" y="298" fill="#fecaca" font-size="13" font-weight="700">Protected Stack: 65,536 B (64 KiB)</text>
+  <text x="362" y="318" fill="#fca5a5" font-size="11">PMP/MPU: R-W (NX), single 64 KiB region</text>
+  <rect x="362" y="334" width="291" height="106" rx="4" fill="#0f172a" stroke="#475569" stroke-dasharray="4 2"/>
+  <text x="376" y="358" fill="#94a3b8" font-size="11" font-weight="600">Unused Headroom: 63,144 – 65,456 B (96.3% – 99.9%)</text>
+  <text x="376" y="380" fill="#cbd5e1" font-size="10">• xip_demo measured high-water: 80 B</text>
+  <text x="376" y="398" fill="#cbd5e1" font-size="10">• rt_task measured high-water: 192 – 1,272 B</text>
+  <text x="376" y="416" fill="#cbd5e1" font-size="10">• rt_libc measured high-water: 2,392 B (peak)</text>
+  <rect x="362" y="448" width="291" height="36" rx="4" fill="#064e3b" stroke="#34d399"/>
+  <text x="376" y="470" fill="#a7f3d0" font-size="11" font-weight="600">Observed Used: 64 – 2,392 B</text>
+
+  <text x="348" y="528" fill="#fca5a5" font-size="12" font-weight="600">8 apps × 64 KiB = 512 KiB nominal stack</text>
+  <text x="348" y="548" fill="#94a3b8" font-size="10">xip_demo previously hardcoded 64 KiB in XIP_SRAM_CLAIM_BYTES</text>
+
+  <!-- Right Column: Proposed Opt-In 16 KiB Embedded SRAM -->
+  <rect x="715" y="92" width="365" height="480" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="1.5"/>
+  <text x="733" y="120" fill="#34d399" font-size="14" font-weight="700">Proposed Opt-In Embedded (16 KiB Stack)</text>
+  <text x="733" y="138" fill="#cbd5e1" font-size="11">Total per XIP app: 32 KiB (0x8000 B) | -60% total SRAM</text>
+
+  <rect x="733" y="156" width="329" height="52" rx="6" fill="#0f172a" stroke="#38bdf8"/>
+  <text x="747" y="177" fill="#7dd3fc" font-size="12" font-weight="600">Private Writable Data (.sdata / .sbss)</text>
+  <text x="747" y="195" fill="#94a3b8" font-size="11">4 KiB (R-W, NX) | gp = sp - BH_XIP_SRAM_CLAIM_BYTES</text>
+
+  <rect x="733" y="216" width="329" height="48" rx="6" fill="#0f172a" stroke="#a78bfa"/>
+  <text x="747" y="236" fill="#c4b5fd" font-size="12" font-weight="600">Startup Info + Guard Pages (3 × 4 KiB)</text>
+  <text x="747" y="253" fill="#94a3b8" font-size="11">12 KiB (Unmapped guard page below stack_base preserved)</text>
+
+  <rect x="733" y="274" width="329" height="114" rx="6" fill="#064e3b" stroke="#34d399"/>
+  <text x="747" y="298" fill="#d1fae5" font-size="13" font-weight="700">Protected Stack: 16,384 B (16 KiB)</text>
+  <text x="747" y="318" fill="#a7f3d0" font-size="11">Power-of-two: 1 PMP/MPU region (R-W, NX)</text>
+  <text x="747" y="340" fill="#6ee7b7" font-size="11">• Peak observed (rt_libc): 2,392 B (14.6%)</text>
+  <text x="747" y="358" fill="#6ee7b7" font-size="11">• Remaining headroom: 13,992 B (6.8× peak)</text>
+  <text x="747" y="376" fill="#a7f3d0" font-size="10">RT_FLASH_XIP: PASS &amp; RT_RUNTIME: STABLE verified</text>
+
+  <!-- Savings Box -->
+  <rect x="733" y="402" width="329" height="110" rx="8" fill="#0f172a" stroke="#38bdf8"/>
+  <text x="747" y="424" fill="#38bdf8" font-size="12" font-weight="700">Measured Savings &amp; Policy Guardrails</text>
+  <text x="747" y="444" fill="#e2e8f0" font-size="11">• Stack reservation: 64 KiB -&gt; 16 KiB (-75.0%)</text>
+  <text x="747" y="462" fill="#e2e8f0" font-size="11">• 8 apps stack: 512 KiB -&gt; 128 KiB (-384 KiB)</text>
+  <text x="747" y="480" fill="#cbd5e1" font-size="10">• Opt-in: BHARAT_NATIVE_EMBEDDED_STACK_SIZE</text>
+  <text x="747" y="496" fill="#cbd5e1" font-size="10">• Desktop/Linux/MMU remain 64 KiB (unchanged)</text>
+
+  <text x="733" y="534" fill="#6ee7b7" font-size="11" font-weight="600">2.5 MiB RV32 + ARM32 MPU: PASS (20/20 markers)</text>
+  <text x="733" y="552" fill="#fbbf24" font-size="10">2 MiB QEMU virt blocker: kernel/FDT overlap at 0x80000000</text>
+</svg>

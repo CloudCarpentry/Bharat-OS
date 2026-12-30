@@ -32,6 +32,7 @@
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/syscall_args.h>
+#include "bharat_config.h"
 
 extern boot_info_t *g_boot_info;
 extern void generic_user_init_trampoline(void *arg);
@@ -364,6 +365,12 @@ static kstatus_t process_op_here(process_op_t *op) {
          * can succeed; its live-thread check provides bounded retry behavior. */
         if (child->threads != 0U && !__atomic_load_n(&child->ending, __ATOMIC_ACQUIRE))
             return K_ERR_BAD_STATE;
+#if defined(BHARAT_ENABLE_STACK_WATERMARK) && defined(BHARAT_PROFILE_MPU_ONLY)
+        {
+            extern void bh_diag_stack_watermark_report(uint64_t pid);
+            bh_diag_stack_watermark_report(child->process_id);
+        }
+#endif
         op->launch_event_cap = child->launch_event_cap;
         return process_destroy(child);
     default:
@@ -801,12 +808,28 @@ static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *a
     const boot_module_t *module = find_module(req.module_name);
     if (!module) return K_ERR_NOT_FOUND;
 
+    bool is_flash_xip = false;
+    if ((module->flags & BH_BOOT_MOD_FLAG_FLASH_XIP) != 0U &&
+        BHARAT_CONFIG_FLASH_XIP_BASE != 0ULL &&
+        BHARAT_CONFIG_FLASH_XIP_SIZE != 0ULL &&
+        module->phys_start >= BHARAT_CONFIG_FLASH_XIP_BASE &&
+        module->size > 0ULL &&
+        module->size <= BHARAT_CONFIG_FLASH_XIP_SIZE &&
+        (module->phys_start - BHARAT_CONFIG_FLASH_XIP_BASE) <=
+            (BHARAT_CONFIG_FLASH_XIP_SIZE - module->size)) {
+        is_flash_xip = true;
+    }
+
     capability_table_t *table = parent->security_sandbox_ctx;
     launch_t launch = {
         .spec = {.name = req.module_name,
                  .image = {.bytes = physmap_phys_to_virt(module->phys_start),
                            .size = module->size, .image_id = req.service_id,
-                           .flags = req.delegate_launch ? BH_USER_IMAGE_BOOTSTRAP_AUTHORITY : 0},
+                           .flags = (req.delegate_launch ? BH_USER_IMAGE_BOOTSTRAP_AUTHORITY : 0) |
+                                    (is_flash_xip ? BH_USER_IMAGE_XIP_TRUSTED : 0),
+                           .backing = is_flash_xip ? BH_IMAGE_BACKING_FLASH_XIP : BH_IMAGE_BACKING_RAM_COPIED,
+                           .flash_base = is_flash_xip ? (uintptr_t)module->phys_start : 0U,
+                           .flash_size = is_flash_xip ? (size_t)module->size : 0U},
                  .priority = BH_PROCESS_PRIORITY_SYSTEM, .cpu_limit = parent->cpu_limit,
                  .starter = parent->account},
         .launcher = table,

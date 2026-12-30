@@ -334,7 +334,6 @@ run_policy_case(linux_profile_selects_linux_abi PASS
         -DBHARAT_PROFILE_MMU_LITE=OFF
         -DBHARAT_PROFILE_MPU_ONLY=OFF
 )
-
 set(windows_switch_dir "${WORK_DIR}/switch_windows")
 file(REMOVE_RECURSE "${windows_switch_dir}")
 run_switch_step(windows_enabled "${windows_switch_dir}" ON OFF

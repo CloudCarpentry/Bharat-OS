@@ -2,7 +2,8 @@
 
 Status: Implemented (host-tested parser only; no runtime integration yet)
 Owner: Mobile Working Group
-Related: [Native Bharat Mobile OS Architecture](README.md), BH-TEL-001A (#1359)
+Related: [Native Bharat Mobile OS Architecture](README.md), BH-TEL-001A (#1359),
+[AT_TRANSACTION_CLIENT.md](AT_TRANSACTION_CLIENT.md)
 
 ## Purpose
 
@@ -72,7 +73,9 @@ Other complete printable lines are reported as `BH_AT_EVENT_INFO` (for example
 ## Limitations
 
 - The parser does not correlate responses to commands, manage command
-  lifecycles, timeouts, cancellation, or state machines. Those remain pending.
+  lifecycles, timeouts, cancellation, or state machines. Those are provided
+  separately by [AT_TRANSACTION_CLIENT.md](AT_TRANSACTION_CLIENT.md), which
+  reuses this parser.
 - It does not parse URC payload fields or info-line payload fields. Callers
   parse fields from the returned line text.
 - Recognized URC prefixes are a fixed documented set. Unknown `+XXX:` lines

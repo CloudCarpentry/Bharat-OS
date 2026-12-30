@@ -450,6 +450,25 @@ static void test_flash_xip_loader(bh_process_t *process) {
     assert(g_account.used == 0U);
     for (uint32_t m = 0; m < PAGES; ++m) assert(g_mappings[m].size == 0U);
     unload();
+
+    /* 10. Static ET_EXEC XIP image exceeding 4 KiB gp-relative SRAM window is rejected */
+    make_xip_file(2U, 5U, flash_addr + PAGE_SIZE, flash_addr + PAGE_SIZE);
+    segment_header_t *seg1 = (segment_header_t *)(g_xip_flash + sizeof(file_header_t) + sizeof(segment_header_t));
+    seg1->vaddr = 0U;
+    seg1->memsz = 2U * PAGE_SIZE;
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) == K_ERR_UNSUPPORTED);
+    unload();
+
+    /* 11. Guard page below stack_base is unmapped and stack is RW (never EXEC) */
+    make_xip_file(2U, 5U, flash_addr + PAGE_SIZE, flash_addr + PAGE_SIZE);
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) == K_OK);
+    const mapping_t *stack_map = mapping_of(res.user_stack_top - PAGE_SIZE);
+    assert(stack_map != NULL);
+    assert(stack_map->prot == (VM_PROT_USER | VM_PROT_READ | VM_PROT_WRITE));
+    const uintptr_t stack_bottom = res.user_stack_top - BHARAT_CONFIG_NATIVE_USER_STACK_SIZE;
+    const mapping_t *guard_map = mapping_of(stack_bottom - PAGE_SIZE);
+    assert(guard_map == NULL || (guard_map->prot & VM_PROT_WRITE) == 0U);
+    unload();
 }
 #endif
 
