@@ -124,11 +124,54 @@ static void test_signals(void) {
     CHECK(bh_thread_join(thread, BH_TIMEOUT_INFINITE) == BH_OK);
 }
 
+/* A lock that knows its holder */
+static bh_rt_mutex_t g_rt = BH_RT_MUTEX_INIT;
+static uint32_t g_counter;
+
+static void count_with_lock(void *context) {
+    for (uint32_t i = 0u; i < 20000u; ++i) {
+        CHECK(bh_rt_mutex_lock(&g_rt, BH_TIMEOUT_INFINITE) == BH_OK);
+        g_counter++;
+        CHECK(bh_rt_mutex_unlock(&g_rt) == BH_OK);
+    }
+    (void)context;
+}
+
+static void find_it_taken(void *context) {
+    uint64_t before = 0u, after = 0u;
+    (void)context;
+    CHECK(bh_rt_mutex_try_lock(&g_rt) == BH_ERR_BUSY);
+    CHECK(bh_rt_mutex_unlock(&g_rt) == BH_ERR_BAD_STATE);
+    CHECK(bh_rt_mutex_lock(&g_rt, 0u) == BH_ERR_TIMEOUT);
+    CHECK(bh_time_now(&before) == BH_OK);
+    CHECK(bh_rt_mutex_lock(&g_rt, 20u * MS) == BH_ERR_TIMEOUT);
+    CHECK(bh_time_now(&after) == BH_OK && after - before >= 20u * MS);
+}
+
+static void test_rt_mutex(void) {
+    bh_handle_t threads[4];
+    CHECK(bh_rt_mutex_lock(NULL, 0u) == BH_ERR_INVALID_ARGUMENT);
+    CHECK(bh_rt_mutex_unlock(NULL) == BH_ERR_INVALID_ARGUMENT);
+    CHECK(bh_rt_mutex_unlock(&g_rt) == BH_ERR_BAD_STATE);
+    CHECK(bh_rt_mutex_lock(&g_rt, BH_TIMEOUT_INFINITE) == BH_OK);
+    CHECK(bh_rt_mutex_lock(&g_rt, BH_TIMEOUT_INFINITE) == BH_ERR_BUSY);
+    CHECK(bh_thread_create(find_it_taken, NULL, NULL, &threads[0]) == BH_OK);
+    CHECK(bh_thread_join(threads[0], BH_TIMEOUT_INFINITE) == BH_OK);
+    CHECK(bh_rt_mutex_unlock(&g_rt) == BH_OK && g_rt.state == 0u);
+
+    for (uint32_t i = 0u; i < 4u; ++i)
+        CHECK(bh_thread_create(count_with_lock, NULL, NULL, &threads[i]) == BH_OK);
+    for (uint32_t i = 0u; i < 4u; ++i)
+        CHECK(bh_thread_join(threads[i], BH_TIMEOUT_INFINITE) == BH_OK);
+    CHECK(g_counter == 80000u && g_rt.state == 0u);
+}
+
 int main(void) {
     test_bad_requests();
     test_timeouts();
     test_as_many_as_there_are_places();
     test_signals();
+    test_rt_mutex();
     puts("SDK threads: OK");
     return 0;
 }

@@ -75,11 +75,34 @@ capability when the work is done. It then sleeps until the next period.
 `bharat/rt_response.h` has a calculation for a supervisor, to use before it starts the programs of a CPU. It takes the
 priority, budget, period and deadline of each program, and a time for the kernel, and returns the longest time until a
 program has done its work, or that this is later than its deadline. **It proves nothing by itself**: the time for the
-kernel has to be measured on the board, and waiting for other programs is not in it.
+kernel has to be measured on the board, and waiting for other programs is not in it. The longest wait for a lock that
+a thread on another CPU has is `lock_us`, and has to be measured as well.
 
 At its start `rt-supervisor` runs a program that never stops above one with work in every period, twice on each
 real-time CPU. It prints `RT_PROGRAMS: TIME_BUDGETS` if the second program got its time, the calculation refused a set
 that is too large, and both a used-up budget and a missed deadline were reported.
+
+## Locks with priority inheritance
+
+![Without inheritance a thread of medium priority keeps the holder of a lock from running, and the urgent thread waits without a limit. With inheritance the holder runs first](../../../assets/architecture/scheduler/priority-inheritance.svg)
+
+While a thread waits for a `bh_rt_mutex_t` of the SDK, the thread that has it runs with at least the same priority. The
+reasons are in [ADR-058](../../../adr/ADR-058-priority-inheritance.md), and the code is in
+`core/kernel/src/sched/sched_pi.c`.
+
+- **Use it wherever threads of different priority share a lock.** `bh_mutex_t` stays as it is.
+- **A free lock needs no system call.** Only the first use by a thread needs one, to ask for its own number.
+- **The next one is the waiting thread of the highest priority**, or the longest wait among equals.
+- **It works for several locks and for chains**, also if the threads are on different CPUs. A thread that would wait for
+  itself in this way gets `BH_ERR_BUSY`.
+- **The wait can have a time limit.** After that the holder has only the priority that it still needs.
+- **If the holder ends without unlocking**, the others get `BH_ERR_BAD_STATE`, now and later. What the lock protects may
+  be half changed.
+- **Keep the work under a lock short.** That time still delays the urgent thread, and the budget of the program stays in
+  force: when it is used up, the holder rests too.
+
+The check of threads that runs at every start has the three threads of the picture. If the medium one kept the low one
+from running, the urgent one would never get the lock, and the start would fail.
 
 ## What does not work yet
 
@@ -89,7 +112,8 @@ that is too large, and both a used-up budget and a missed deadline were reported
   deadline, because that depends on the product.
 - **A deadline before the end of the period is not watched.** `SCHED_POLICY_EDF`, `sched_admission_edf()` and `sched_admission_rms()` exist, but
   only kernel self-tests use them. They never give the time of an ended thread back.
-- **Priority inheritance is not used.** `sched_pi.c` has no caller. A real-time thread that waits for a lock of a
-  thread of lower priority can wait longer than expected.
+- **Only `bh_rt_mutex_t` has priority inheritance.** Other locks, those of Linux programs, locks between two programs
+  and requests to a service do not have it.
+- **The end of an asynchronous IPC request can raise a thread's priority**, and nothing lowers it again.
 - **The kernel itself is not interrupted by another thread.** The longest system call delays every other thread of
   that CPU, and its length is not proven.

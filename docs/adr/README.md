@@ -92,6 +92,7 @@ Use this minimum structure for all new ADRs:
 | ADR-055 | Choosing How a Program Is Copied | [`ADR-055-choosing-how-a-program-is-copied.md`](ADR-055-choosing-how-a-program-is-copied.md) |
 | ADR-056 | Native Service Identity and Authority | [`ADR-056-native-service-identity-and-authority.md`](ADR-056-native-service-identity-and-authority.md) |
 | ADR-057 | Time Budgets for Real-Time Programs | [`ADR-057-time-budgets.md`](ADR-057-time-budgets.md) |
+| ADR-058 | Locks with Priority Inheritance | [`ADR-058-priority-inheritance.md`](ADR-058-priority-inheritance.md) |
 
 ### Functional ADR Extensions
 

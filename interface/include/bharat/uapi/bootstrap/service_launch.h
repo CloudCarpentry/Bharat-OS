@@ -228,6 +228,26 @@
  * was. Fails with BH_ERR_NOT_FOUND if the program has no budget there. */
 #define BH_PROCESS_OP_END_PERIOD 55U
 #define BH_PROCESS_PERIODS_ABI_VERSION 1U
+/* A lock that says who holds it, so that the priority of a thread that waits for it counts for the
+ * holder as well, and for whom that one waits. It is a word of the program: 0 while it is free, and
+ * otherwise the number of the holder, with BH_LOCK_WAITERS if others wait. Without a wait, a thread
+ * takes and frees it by itself, by exchanging 0 and its own number. Both are on the program's own
+ * capability.
+ *
+ * LOCK_WORD: arg0 points to a bh_lock_request_t. With address 0 it writes the number of the calling
+ * thread there. Otherwise it waits for the word at address: first set BH_LOCK_WAITERS in it, and
+ * give the value it then has as expected. After BH_OK the caller holds the lock, and the word says
+ * so. Fails with BH_ERR_TRY_AGAIN if the word has another value or the lock was freed, so look
+ * again, with BH_ERR_TIMEOUT after so many ticks, with BH_ERR_BAD_STATE if the holder has ended
+ * without freeing it, and with BH_ERR_INVALID_ARGUMENT if the holder is the caller or waits for it.
+ *
+ * UNLOCK_WORD: frees the word at arg0 if others wait, by giving it to the one of the highest
+ * priority. arg1 is 0. Fails with BH_ERR_BAD_STATE if the caller does not hold it. */
+#define BH_PROCESS_OP_LOCK_WORD 56U
+#define BH_PROCESS_OP_UNLOCK_WORD 57U
+#define BH_LOCK_ABI_VERSION 1U
+#define BH_LOCK_WAITERS 0x80000000U
+#define BH_LOCK_HOLDER 0x3FFFFFFFU /* the bits with the number, which is never 0 */
 #define BH_EXECUTABLE_ABI_VERSION 1U
 #define BH_EXECUTABLE_FROM_MODULE 1U /* name says which module of the boot image */
 #define BH_EXECUTABLE_FROM_MEMORY 2U /* address and size, in the caller */
@@ -454,6 +474,16 @@ typedef struct {
 typedef struct {
     uint32_t version;
     uint32_t struct_size;
+    uint64_t address;  /* of a 32-bit word, or 0 to ask for the number */
+    uint32_t expected; /* with BH_LOCK_WAITERS */
+    uint32_t ticks;    /* the longest time to wait, or BH_WAIT_FOREVER */
+    uint32_t number;   /* out, if address is 0 */
+    uint32_t reserved; /* 0 */
+} bh_lock_request_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
     uint64_t thread_id;
 } bh_thread_result_t;
 
@@ -548,6 +578,8 @@ _Static_assert(sizeof(bh_process_budget_t) == 24, "process budget ABI size");
 _Static_assert(offsetof(bh_process_budget_t, budget_us) == 16, "process budget time offset");
 _Static_assert(sizeof(bh_process_periods_t) == 24, "process periods ABI size");
 _Static_assert(offsetof(bh_process_periods_t, missed_deadlines) == 16, "process periods count offset");
+_Static_assert(sizeof(bh_lock_request_t) == 32, "lock request ABI size");
+_Static_assert(offsetof(bh_lock_request_t, number) == 24, "lock request number offset");
 _Static_assert(sizeof(bh_process_exit_t) == 24, "process exit ABI size");
 _Static_assert(offsetof(bh_process_exit_t, status) == 12, "process exit status offset");
 _Static_assert(sizeof(bh_thread_request_t) == 40, "thread request ABI size");

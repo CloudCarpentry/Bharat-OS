@@ -564,24 +564,6 @@ kstatus_t sched_sys_thread_destroy(uint64_t tid) {
     return thread_destroy(&slot->thread);
 }
 
-void sched_inherit_priority(bh_thread_t* thread, uint32_t new_priority) {
-    if (!thread) {
-        return;
-    }
-
-    if (new_priority > thread->priority) {
-        thread->priority = new_priority;
-    }
-}
-
-void sched_restore_priority(bh_thread_t* thread) {
-    if (!thread) {
-        return;
-    }
-
-    thread->priority = thread->base_priority;
-}
-
 bh_thread_t* sched_find_thread_by_id(uint64_t tid) {
     thread_slot_t* slot = sched_find_thread_slot_by_tid(tid);
     return slot ? &slot->thread : NULL;

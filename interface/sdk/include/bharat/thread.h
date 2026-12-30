@@ -40,6 +40,23 @@ bh_status_t bh_mutex_lock(bh_mutex_t *mutex);
 bh_status_t bh_mutex_try_lock(bh_mutex_t *mutex); /* BH_ERR_BUSY if it is taken */
 bh_status_t bh_mutex_unlock(bh_mutex_t *mutex);
 
+/* The same for threads of different priority, on Bharat-OS: while a thread waits for the lock, the
+ * one that has it runs with at least the same priority, and so does the one that this one waits
+ * for. So threads of a priority in between cannot make the wait longer. The next one to get the
+ * lock is the one with the highest priority. Start with BH_RT_MUTEX_INIT, or all zero.
+ *
+ * bh_rt_mutex_lock(): BH_ERR_BUSY if the caller has the lock already, or if whoever has it waits
+ * for the caller. BH_ERR_BAD_STATE if a thread ended while it had the lock: what the lock
+ * protects may be half changed, and nobody gets the lock any more. */
+typedef struct bh_rt_mutex {
+    uint32_t state;
+} bh_rt_mutex_t;
+#define BH_RT_MUTEX_INIT {0u}
+
+bh_status_t bh_rt_mutex_lock(bh_rt_mutex_t *mutex, uint64_t timeout_ns);
+bh_status_t bh_rt_mutex_try_lock(bh_rt_mutex_t *mutex); /* BH_ERR_BUSY if it is taken */
+bh_status_t bh_rt_mutex_unlock(bh_rt_mutex_t *mutex);   /* BH_ERR_BAD_STATE if others have it */
+
 /* Where threads wait for a change of what a mutex protects. Start with BH_CONDITION_INIT, or
  * all zero.
  *

@@ -555,6 +555,7 @@ static bool sched_mask_runs(uint32_t mask, uint32_t cpu, uint32_t priority) {
   const bh_thread_t wanted = {
       .first_user_entry_valid = true,
       .priority = priority,
+      .base_priority = priority,
       .affinity_mask = mask,
       .constraints = {.cpu_mask = UINT32_MAX},
   };
@@ -584,7 +585,7 @@ kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priori
   /* The owner applies the change later, so refuse here what it could not do. */
   bh_thread_t wanted = {
       .first_user_entry_valid = thread->first_user_entry_valid,
-      .priority = (priority != 0U) ? priority : thread->priority,
+      .base_priority = (priority != 0U) ? priority : thread->base_priority,
       .affinity_mask = mask,
       .constraints = thread->constraints,
   };

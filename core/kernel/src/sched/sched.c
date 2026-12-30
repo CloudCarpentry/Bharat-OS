@@ -285,10 +285,9 @@ void sched_reset_core_runqueues(void) {
     if (!rq->processes) rq->processes = (struct process_slot*)kmalloc(sizeof(process_slot_t) * SCHED_MAX_PROCESSES);
     if (!rq->bootstrap_threads) rq->bootstrap_threads = (struct thread_slot*)kmalloc(sizeof(thread_slot_t) * SCHED_BOOTSTRAP_THREAD_TYPES);
     if (!rq->bootstrap_stacks) rq->bootstrap_stacks = (uint8_t*)kmalloc(KERNEL_STACK_SIZE * SCHED_BOOTSTRAP_THREAD_TYPES);
-    if (!rq->mutex_owners) rq->mutex_owners = kmalloc(sizeof(mutex_owner_entry_t) * SCHED_MAX_THREADS);
     if (!rq->pending_suggestions) rq->pending_suggestions = kmalloc(sizeof(suggestion_queue_t));
 
-    if (!rq->threads || !rq->processes || !rq->bootstrap_threads || !rq->bootstrap_stacks || !rq->mutex_owners || !rq->pending_suggestions) {
+    if (!rq->threads || !rq->processes || !rq->bootstrap_threads || !rq->bootstrap_stacks || !rq->pending_suggestions) {
         kernel_panic("sched_reset_core_runqueues kmalloc failed");
     }
 
@@ -309,7 +308,6 @@ void sched_reset_core_runqueues(void) {
     }
 
     memset(rq->bootstrap_threads, 0, sizeof(thread_slot_t) * SCHED_BOOTSTRAP_THREAD_TYPES);
-    memset(rq->mutex_owners, 0, sizeof(mutex_owner_entry_t) * SCHED_MAX_THREADS);
     memset(rq->pending_suggestions, 0, sizeof(suggestion_queue_t));
 
     rq->free_entity_head = 0U;
@@ -752,60 +750,6 @@ bh_thread_t *thread_create(bh_process_t *parent, void (*entry_point)(void)) {
     return NULL;
   }
   return thread;
-}
-
-
-
-bh_thread_t *sched_find_mutex_owner(void *mutex) {
-  if (!mutex) {
-    return NULL;
-  }
-  uint32_t current_core = sched_current_core_or_panic();
-  sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
-  mutex_owner_entry_t *owners = (mutex_owner_entry_t *)rq->mutex_owners;
-
-  for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
-    if (owners[i].mutex == mutex) {
-      return owners[i].owner;
-    }
-  }
-
-  return NULL;
-}
-
-void sched_register_mutex_owner(void *mutex, bh_thread_t *owner) {
-  if (!mutex) {
-    return;
-  }
-  uint32_t current_core = sched_current_core_or_panic();
-  sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
-  mutex_owner_entry_t *owners = (mutex_owner_entry_t *)rq->mutex_owners;
-
-  for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
-    if (owners[i].mutex == mutex || owners[i].mutex == NULL) {
-      owners[i].mutex = mutex;
-      owners[i].owner = owner;
-      return;
-    }
-  }
-}
-
-void sched_unregister_mutex_owner(void *mutex, bh_thread_t *owner) {
-  if (!mutex) {
-    return;
-  }
-  uint32_t current_core = sched_current_core_or_panic();
-  sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
-  mutex_owner_entry_t *owners = (mutex_owner_entry_t *)rq->mutex_owners;
-
-  for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
-    if (owners[i].mutex == mutex &&
-        (owner == NULL || owners[i].owner == owner)) {
-      owners[i].mutex = NULL;
-      owners[i].owner = NULL;
-      return;
-    }
-  }
 }
 
 

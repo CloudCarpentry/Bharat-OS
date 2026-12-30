@@ -33,6 +33,20 @@ thread_slot_t *sched_find_thread_slot_by_tid(uint64_t tid) {
   return sched_find_thread_slot_by_tid_local(rq, tid);
 }
 
+uint64_t sched_find_thread_number(const bh_process_t *process, uint32_t number) {
+  const uint32_t slot = number & ((1U << SCHED_THREAD_SLOT_BITS) - 1U);
+  const uint32_t core = (number >> SCHED_THREAD_SLOT_BITS) & ((1U << SCHED_CPU_BITS) - 1U);
+  if (!sched_core_id_valid(core) || slot >= SCHED_MAX_THREADS) {
+    return 0U;
+  }
+  const thread_slot_t *slots = (const thread_slot_t *)g_cpu_locals[core].runqueue.threads;
+  if (!slots || slots[slot].in_use == 0U || slots[slot].thread.process != process) {
+    return 0U;
+  }
+  const uint64_t tid = slots[slot].thread.thread_id;
+  return sched_thread_number(tid) == number ? tid : 0U;
+}
+
 thread_slot_t *sched_find_free_thread_slot(void) {
   uint32_t current_core = sched_current_core_or_panic();
   sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;

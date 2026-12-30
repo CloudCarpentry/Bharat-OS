@@ -33,19 +33,10 @@
 
 /* C libraries keep these in 30 bits of a lock. A thread's own bit keeps it apart from the
  * number of the program, which its first thread has. */
-#define THREAD_NUMBER_BIT 0x10000000U
-#define THREAD_PLACE_BITS (SCHED_THREAD_SLOT_BITS + SCHED_CPU_BITS)
-/* The rest says how often the place was used: a number comes back after 32768 threads there */
-#define THREAD_AGE_MASK ((THREAD_NUMBER_BIT >> THREAD_PLACE_BITS) - 1U)
-_Static_assert(THREAD_AGE_MASK >= 0x7FFFU, "thread numbers come back late");
-
 long linux_thread_number(const bh_thread_t *thread) {
     if (thread->process && thread->process->first_thread_id == thread->thread_id)
         return linux_program_number(thread->process);
-    const uint32_t place = (uint32_t)bh_tid_home_core(thread->thread_id) << SCHED_THREAD_SLOT_BITS |
-                           bh_tid_slot(thread->thread_id);
-    const uint32_t age = bh_tid_generation(thread->thread_id) & THREAD_AGE_MASK;
-    return (long)(THREAD_NUMBER_BIT | (age << THREAD_PLACE_BITS) | place);
+    return (long)sched_thread_number(thread->thread_id);
 }
 
 bh_operation_result_t linux_sys_gettid(bh_syscall_ctx_t *ctx) {
