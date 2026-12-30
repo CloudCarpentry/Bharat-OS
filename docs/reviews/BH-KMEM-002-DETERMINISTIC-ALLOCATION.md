@@ -140,7 +140,7 @@ CPU, and 3.5 KiB of tables on RISC-V 32 with 8 CPUs. The small targets therefore
 
 ## What is not solved
 
-The guide has the [whole list with priorities](../architecture/memory/kernel-memory-allocators.md#what-the-allocators-do-not-do).
+This is the state at the end of BH-KMEM-002. The guide has the [whole list with priorities](../architecture/memory/kernel-memory-allocators.md#what-the-allocators-do-not-do).
 
 - SLAB never gives pages back, and a size ends at 64 pages. A program can use up a size for other
   programs with many mappings. With `RT_POOL` real-time threads do not depend on it any more.

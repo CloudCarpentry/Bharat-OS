@@ -173,7 +173,7 @@ static void test_remote_pages_are_found(void) {
   for (uint32_t i = 0; i < PAGES; ++i) assert((blocks[i] = take(0)) != 0U);
   assert(take(0) == 0U);
   t_cpu = 1U;
-  g_pmm_cores[1].active = true;
+  pmm_core_set_active(1U, true);
   for (uint32_t i = 0; i < 100U; ++i) give(blocks[i], 0);
   t_cpu = 0U;
   for (uint32_t i = 0; i < 100U; ++i) assert(take(0) != 0U);

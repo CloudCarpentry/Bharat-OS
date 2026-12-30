@@ -607,7 +607,7 @@ kstatus_t process_create_copy(const bh_process_t *original, bh_process_t **out) 
 
 
 
-bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(void)) {
+static bh_thread_t *create_thread(bh_process_t *parent, void (*entry_point)(void)) {
   struct mem_account *account = parent ? parent->account : NULL;
   if (mem_account_take_object(account, MEM_ACCOUNT_THREADS) != K_OK) {
     return NULL;
@@ -723,6 +723,14 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
   }
 
   return &slot->thread;
+}
+
+/* The stack alone is larger than any reserved object. */
+bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(void)) {
+  rt_pool_setup_begin();
+  bh_thread_t *thread = create_thread(parent, entry_point);
+  rt_pool_setup_end();
+  return thread;
 }
 
 bh_thread_t *thread_create(bh_process_t *parent, void (*entry_point)(void)) {

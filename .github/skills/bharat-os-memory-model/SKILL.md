@@ -35,7 +35,7 @@ Bharat-OS targets diverse hardware profiles using three distinct protection mode
    - Enforced by `python3 tools/lint/check_no_recursive_memops.py`.
 4. **Physical Memory Management (PMM)**:
    - Core-local caching via `pmm_pcache` (magazines/slabs) avoids global lock contention.
-   - Allocate and free in a fixed number of steps: no search of a list, no batch with interrupts disabled. Not in the handler of a device interrupt. `BHARAT_KMEM_ALLOCATOR=RT_POOL` reserves objects for threads above background priority. See `docs/architecture/memory/pmm-per-core-ownership.md` and ADR-023.
+   - Allocate and free in a fixed number of steps: no search of a list, no batch with interrupts disabled. Not in the handler of a device interrupt. `BHARAT_KMEM_ALLOCATOR=RT_POOL` reserves objects for threads above background priority, and `RT_POOL_STRICT` gives a real-time thread nothing else. `kfree()` stops the kernel for a second release or a pointer that is not the start of an allocation. See `docs/architecture/memory/kernel-memory-allocators.md` and ADR-023.
    - Remote page frees must use bounded remote-free queues or messages, never direct remote lock acquisition.
    - HMEM/NUMA nodes must be respected during allocation passes.
 5. **Fault-Safe Usercopy**:

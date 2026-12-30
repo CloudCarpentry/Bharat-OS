@@ -8,6 +8,7 @@
 #include "bharat/kernel/ds/bh_bitscan.h"
 #include "hal/hal.h"
 #include "mm/rt_pool.h"
+#include "panic.h"
 #include "spinlock.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -81,15 +82,29 @@ static void *slab_object(const kcache_t *cache, slab_ref_t ref) {
     return vptr ? vptr : (void *)(uintptr_t)paddr;
 }
 
-/* The cache that the object is in, or NULL if it is in none. Pages are only ever added, so this
- * needs no lock. */
+/* The cache of the object that starts here, or NULL if none does. Pages are only ever added, so
+ * this needs no lock. */
 static kcache_t *kcache_find(phys_addr_t paddr, slab_ref_t *out) {
     const page_t *page = phys_to_page(paddr);
     if (!page || (page->flags & PAGE_FLAG_SLAB) == 0U) return NULL;
     kcache_t *cache = (kcache_t *)(uintptr_t)page->object_id;
-    *out = (slab_ref_t)((page->reserved << 8) |
-                        (uint32_t)((paddr & (PAGE_SIZE - 1U)) / cache->object_size));
+    const uint32_t offset = (uint32_t)(paddr & (PAGE_SIZE - 1U));
+    const uint32_t size = (uint32_t)cache->object_size;
+    const uint32_t index = offset / size;
+    if (index * size != offset || index >= cache->objs_per_page) return NULL;
+    *out = (slab_ref_t)((page->reserved << 8) | index);
     return cache;
+}
+
+/* Somebody still uses what is freed here, or will be given it twice. To go on would let one
+ * program change the kernel's objects of another. */
+static void bad_free(const void *ptr, const void *caller) {
+    hal_serial_write("KMEM: bad free of ");
+    hal_serial_write_hex((uintptr_t)ptr);
+    hal_serial_write(" from PC: ");
+    hal_serial_write_hex((uintptr_t)caller);
+    hal_serial_write("\n");
+    kernel_panic("KMEM: freed twice, or not the start of an allocation\n");
 }
 
 /* Caller holds the lock of the cache. Takes the lowest free objects. */
@@ -155,19 +170,22 @@ static uint32_t kcache_take(kcache_t *cache, slab_ref_t *out, uint32_t wanted) {
     return taken;
 }
 
-static void kcache_put(kcache_t *cache, const slab_ref_t *refs, uint32_t count) {
+/* False if one of them was free already */
+static bool kcache_put(kcache_t *cache, const slab_ref_t *refs, uint32_t count) {
+    bool ok = true;
     hal_irq_state_t irq_state;
     spin_lock_irqsave(&cache->lock, &irq_state);
     for (uint32_t k = 0; k < count; k++) {
         const uint32_t i = refs[k] & 0xFFU;
         const uint32_t p = refs[k] >> 8;
-        if (i < cache->objs_per_page) {
-            uint32_t *word = &cache->free_bitmap[p][i / 32u];
-            __atomic_store_n(word, *word & ~(1U << (i % 32u)), __ATOMIC_RELAXED);
-            cache->pages_with_free[p / 32U] |= 1U << (p % 32U);
-        }
+        const uint32_t bit = 1U << (i % 32u);
+        uint32_t *word = &cache->free_bitmap[p][i / 32u];
+        ok = ok && (*word & bit) != 0U;
+        __atomic_store_n(word, *word & ~bit, __ATOMIC_RELAXED);
+        cache->pages_with_free[p / 32U] |= 1U << (p % 32U);
     }
     spin_unlock_irqrestore(&cache->lock, irq_state);
+    return ok;
 }
 
 void* kcache_alloc(kcache_t* cache) {
@@ -182,8 +200,8 @@ void kcache_free(kcache_t* cache, void* obj) {
     if (!paddr) paddr = (phys_addr_t)(uintptr_t)obj;
 
     slab_ref_t ref;
-    if (kcache_find(paddr, &ref) == cache) {
-        kcache_put(cache, &ref, 1U);
+    if (kcache_find(paddr, &ref) != cache || !kcache_put(cache, &ref, 1U)) {
+        bad_free(obj, __builtin_return_address(0));
     }
 }
 
@@ -227,21 +245,21 @@ static void *stock_alloc(uint32_t size) {
         stock->objects[size][stock->count[size]++] = ref;
     }
     hal_irq_restore(irq_state);
-    if (left > 1U) kcache_put(cache, &refs[1], left - 1U);
+    if (left > 1U) (void)kcache_put(cache, &refs[1], left - 1U);
     return slab_object(cache, refs[0]);
 }
 
-static void stock_free(uint32_t size, slab_ref_t ref) {
+/* False if the object is free already */
+static bool stock_free(uint32_t size, slab_ref_t ref) {
     kcache_t *cache = &slab_caches[size];
     slab_ref_t surplus[STOCK_BATCH];
     uint32_t count = 0U;
 
     hal_irq_state_t irq_state = hal_irq_save_disable();
-    /* Freeing twice did no harm with the shared bitmap alone. In a stock it would hand out
-     * the object twice. */
     uint32_t allocated = __atomic_load_n(&cache->free_bitmap[ref >> 8][(ref & 0xFFU) / 32u],
                                          __ATOMIC_RELAXED);
-    if ((allocated & (1U << (ref % 32u))) != 0U && mark_stocked(size, ref)) {
+    const bool ok = (allocated & (1U << (ref % 32u))) != 0U && mark_stocked(size, ref);
+    if (ok) {
         slab_stock_t *stock = &g_stock[hal_cpu_get_id()];
         if (stock->count[size] == STOCK_MAX) {
             while (count < STOCK_BATCH) {
@@ -252,7 +270,8 @@ static void stock_free(uint32_t size, slab_ref_t ref) {
         stock->objects[size][stock->count[size]++] = ref;
     }
     hal_irq_restore(irq_state);
-    if (count != 0U) kcache_put(cache, surplus, count);
+    if (count != 0U) (void)kcache_put(cache, surplus, count);
+    return ok;
 }
 
 /* Blocks of whole pages. The page allocator only has powers of two. */
@@ -262,7 +281,8 @@ static void *kmalloc_pages(size_t size) {
     while (((size_t)1U << order) < pages) {
         if (++order >= KMALLOC_MAX_ORDER) return NULL;
     }
-    phys_addr_t p = mm_alloc_pages_order(order, NUMA_NODE_ANY, PAGE_FLAG_KERNEL);
+    phys_addr_t p = mm_alloc_pages_order(order, NUMA_NODE_ANY,
+                                         PAGE_FLAG_KERNEL | PAGE_FLAG_KMALLOC);
     if (!p) return NULL;
     void *vptr = physmap_phys_to_virt(p);
     return vptr ? vptr : (void *)(uintptr_t)p;
@@ -271,8 +291,8 @@ static void *kmalloc_pages(size_t size) {
 void* kmalloc(size_t size) {
     if (!slab_initialized) init_slab();
 
-    void *reserved = rt_pool_alloc(size);
-    if (reserved) return reserved;
+    void *reserved = NULL;
+    if (rt_pool_serve(size, &reserved)) return reserved;
     if (size > SLAB_MAX_SIZE) return kmalloc_pages(size);
 
     uint32_t i = 0;
@@ -292,23 +312,29 @@ void* kzalloc(size_t size) {
 void kfree(void* ptr) {
     if (!ptr) return;
     phys_addr_t paddr = physmap_virt_to_phys(ptr);
-    if (rt_pool_free(paddr)) return;
+    bool ok = false;
+    if (rt_pool_free(paddr, &ok)) {
+        if (!ok) bad_free(ptr, __builtin_return_address(0));
+        return;
+    }
 
     slab_ref_t ref;
     kcache_t *cache = kcache_find(paddr, &ref);
     if (cache) {
-        if (cache->has_stock) {
-            stock_free((uint32_t)(cache - slab_caches), ref);
-        } else {
-            kcache_put(cache, &ref, 1U);
-        }
+        ok = cache->has_stock ? stock_free((uint32_t)(cache - slab_caches), ref)
+                              : kcache_put(cache, &ref, 1U);
+        if (!ok) bad_free(ptr, __builtin_return_address(0));
         return;
     }
 
-    // Otherwise it's a direct page allocation
+    /* A block of whole pages. Only one of two who free it at the same time finds the mark. */
     page_t *page = phys_to_page(paddr);
-    if (page) {
-        bh_refcount_init(&page->ref_count, 1); // Prepare for mm_free_page
-        mm_free_page(paddr);
+    if (!page || (paddr & (PAGE_SIZE - 1U)) != 0U ||
+        (__atomic_fetch_and(&page->flags, ~PAGE_FLAG_KMALLOC, __ATOMIC_ACQ_REL) &
+         PAGE_FLAG_KMALLOC) == 0U) {
+        bad_free(ptr, __builtin_return_address(0));
+        return;
     }
+    bh_refcount_init(&page->ref_count, 1); // Prepare for mm_free_page
+    mm_free_page(paddr);
 }

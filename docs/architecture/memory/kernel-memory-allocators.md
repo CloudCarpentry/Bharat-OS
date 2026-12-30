@@ -64,8 +64,30 @@ therefore reserves 52 KiB when it starts.
 - `rt_pool_state()` tells how many objects are free, the fewest that were ever free, and how often a pool
   was empty.
 - **An empty pool is no failure.** The thread is then served like any other, without the independence that
-  RT_POOL gives. There is no strict mode yet.
+  RT_POOL gives. The strict mode below is for products that cannot accept this.
 - Kernel stacks are larger than a page, so starting a thread does not use reserved objects for them.
+
+### Strict mode
+
+With `BHARAT_KMEM_ALLOCATOR=RT_POOL_STRICT` a real-time thread gets a reserved object or `NULL`, and never
+shared memory. The calling operation then fails with "no memory", and `rt_pool_refused()` counts it.
+
+| | `RT_POOL` | `RT_POOL_STRICT` |
+|---|---|---|
+| Who gets reserved objects | priority 8 and more, also inherited | the thread's own priority is 8 to 23 |
+| Such a thread, and the pool is empty | SLAB or the page allocator | `NULL`, counted |
+| Such a thread wants more than 4,096 bytes | the page allocator | `NULL`, counted |
+| System threads (24 and more) | reserved objects first | SLAB or the page allocator |
+| Start of a thread, by any thread | reserved objects first, the page allocator for the stack | SLAB or the page allocator |
+
+- System threads and threads with an inherited priority get no reserved objects here, so that they cannot
+  use up what a real-time thread needs.
+- The start of a thread is setup and not real-time work, so it uses shared memory. The kernel marks such
+  work with `rt_pool_setup_begin()` and `rt_pool_setup_end()`. This is the only exception.
+- A real-time thread can therefore not start a *program*, whose image is larger than any reserved object.
+  That is the task of a system thread such as `init` or `rt-supervisor`.
+- It covers the kernel's own objects. Memory that a program maps for itself, and page tables, come from the
+  page allocator in every mode, so a real-time program maps its memory before its loop starts.
 
 ## Page allocator
 
@@ -100,7 +122,7 @@ The allocator is a setting of its own and does not follow from the scheduler. `A
 A target chooses the reservation in its YAML file:
 
 ```yaml
-    BHARAT_KMEM_ALLOCATOR: RT_POOL
+    BHARAT_KMEM_ALLOCATOR: RT_POOL   # or RT_POOL_STRICT
 ```
 
 | Product | Recommended | Today |
@@ -110,17 +132,22 @@ A target chooses the reservation in its YAML file:
 | Small device with an MPU | `SLAB` | available. 52 KiB for each CPU is too much for 2.5 MiB |
 | Automotive control unit, industrial controller | `RT_POOL` with sizes for the workload | the sizes are the same for all products |
 | Infotainment together with control, robotics | `RT_POOL`, which contains `SLAB` | available |
-| Hard real-time product with safety requirements | reserved objects only, without a fallback | **not available** |
+| Hard real-time product with safety requirements | `RT_POOL_STRICT` | the mode is available. The sizes are the same for all products, and nothing is qualified for safety |
 
 At present `riscv32_rtos_mpu_smp_headless`, `arm64_rtos_mmu_lite_smp_headless` and their benchmark targets
-use `RT_POOL`.
+use `RT_POOL`. `riscv32_rtos_mpu_smp_strict_headless` tests the strict mode: on each of four CPUs a real-time
+thread takes all blocks of 4 KiB, is refused one more, and another thread still gets memory.
 
 ## Rules for kernel code
 
 - An interrupt handler gets only what its CPU keeps or a cache holds, and `kmalloc()` can return `NULL`. It
   must not free whole pages.
 - Real-time code allocates when it starts, not in its loop.
-- `kfree()` takes only what `kmalloc()` or `kzalloc()` returned.
+- `kfree()` takes only what `kmalloc()` or `kzalloc()` returned, and only once. Everything else stops the
+  kernel with `KMEM: bad free of <address> from PC: <caller>`: a second release, a pointer into the middle of
+  an object or block, and memory from elsewhere. To go on could give one object to two owners.
+- **One case cannot be seen.** If somebody else got the object between the two releases, the second one
+  frees it for them, because a pointer does not say whose it was. So set a pointer to `NULL` after `kfree()`.
 
 ## What the allocators do not do
 
@@ -129,14 +156,12 @@ A fixed number of steps is not a fixed time. Waiting for a lock, caches, the mem
 
 | Priority | Open | Today |
 |---|---|---|
-| P0 | A strict mode for real-time threads | an empty pool falls back to SLAB and is counted |
-| P0 | Two values that CPUs read without a lock while others change them | the number of free pages, which only says where to try first while the lists under the lock decide, and the mark that a CPU is active. The thread sanitizer reports both |
-| P0 | Wrong pointers in `kfree()` | a second release does no harm to an object and stops the kernel for a page. A pointer into the middle of an object frees that object. A second release after somebody else got the object frees it for them |
+| P1 | Detection of a second release after somebody else got the object | not possible with a pointer alone |
 | P1 | Sizes of the reservation for each product and CPU | one table in `rt_pool.c` |
 | P1 | Reservation for admitted programs | only the priority counts |
 | P1 | Return of empty pages from SLAB | a cache keeps every page, up to 64 |
 | P1 | Measured times of locks and disabled interrupts | bounds in steps, in the report |
-| P1 | Display of use, peak and exhaustion | `rt_pool_state()` for the kernel only |
+| P1 | Display of use, peak and exhaustion | `rt_pool_state()` and `rt_pool_refused()` for the kernel only |
 | P2 | Bounded blocks of any size, such as TLSF | no path that has to be bounded needs one |
 | P2 | Placement of caches by NUMA node | none |
 
@@ -145,6 +170,6 @@ A fixed number of steps is not a fixed time. Waiting for a lock, caches, the mem
 | Test | What it checks |
 |---|---|
 | `quality/tests/host/mm/test_page_allocator.c` | joining, bounded release, misuse, remote frees with threads |
-| `quality/tests/host/mm/test_slab_stock.c` | stocks, second release, exhaustion |
-| `quality/tests/host/mm/test_rt_pool.c` | who gets reserved objects, the fallback, frees by other CPUs |
+| `quality/tests/host/mm/test_slab_stock.c` | stocks, exhaustion, wrong pointers and second releases |
+| `quality/tests/host/mm/test_rt_pool.c` | who gets reserved objects, the fallback or its absence, frees by other CPUs. Built for both modes |
 | `quality/benchmarks/kernel/kmem_bench.c` | instructions and times on four CPUs |
