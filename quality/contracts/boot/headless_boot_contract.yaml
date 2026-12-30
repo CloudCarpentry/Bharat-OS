@@ -765,6 +765,10 @@ targets:
     description: "RISC-V 32 RT MPU-only headless boot, one CPU and 3 MiB of RAM"
     alias_of: riscv32_rtos_mpu_headless
 
+  riscv32_rtos_mpu_2p5m_headless:
+    description: "RISC-V 32 RT MPU-only headless boot, one CPU and 2.5 MiB (2560 KiB) of RAM"
+    alias_of: riscv32_rtos_mpu_headless
+
   x86_64_desktop_smp_headless:
     description: "x86_64 SMP MMU-Full headless boot"
     required:

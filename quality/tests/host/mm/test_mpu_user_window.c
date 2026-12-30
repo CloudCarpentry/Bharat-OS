@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +41,32 @@ static int cmp_u64(const void *a, const void *b) {
 
 void *kmalloc(size_t size) { return malloc(size); }
 void kfree(void *p) { free(p); }
+
+typedef struct {
+    uint32_t tid;
+    mem_account_t *acct;
+} smp_worker_arg_t;
+
+static void *smp_worker(void *raw) {
+    smp_worker_arg_t *arg = (smp_worker_arg_t *)raw;
+    for (int iter = 0; iter < 500; ++iter) {
+        address_space_t local_as;
+        memset(&local_as, 0, sizeof(local_as));
+        local_as.account = arg->acct;
+        if (mpu_user_window_claim(&local_as, 32U * KIB) == K_OK) {
+            assert(local_as.user_base >= BHARAT_USER_IMAGE_BASE);
+            assert(local_as.user_limit - local_as.user_base + 1U == 32U * KIB);
+            mpu_user_window_release(&local_as);
+        }
+        uintptr_t sh = 0;
+        if (mpu_user_window_alloc_shared(arg->acct, 16U * KIB, &sh) == K_OK) {
+            mpu_user_window_get_shared(sh);
+            mpu_user_window_put_shared(sh);
+            mpu_user_window_put_shared(sh);
+        }
+    }
+    return NULL;
+}
 
 int main(void) {
     address_space_t as[65];
@@ -163,6 +190,22 @@ int main(void) {
            (unsigned long long)lat[(N_BENCH * 95) / 100],
            (unsigned long long)lat[(N_BENCH * 99) / 100],
            (unsigned long long)lat[N_BENCH - 1]);
+
+    /* 4-thread SMP concurrent claim/release + shared refcount stress test */
+    mem_account_t *smp_acct = mem_account_create(BHARAT_MPU_USER_SIZE);
+    pthread_t threads[4];
+    smp_worker_arg_t args[4];
+    for (uint32_t t = 0; t < 4U; ++t) {
+        args[t].tid = t;
+        args[t].acct = smp_acct;
+        assert(pthread_create(&threads[t], NULL, smp_worker, &args[t]) == 0);
+    }
+    for (uint32_t t = 0; t < 4U; ++t) {
+        assert(pthread_join(threads[t], NULL) == 0);
+    }
+    assert(smp_acct->used == 0U && smp_acct->refs == 1U);
+    assert(g_window_used == 0ULL);
+    mem_account_put(smp_acct);
 
     printf("MPU user window tests passed\n");
     return 0;

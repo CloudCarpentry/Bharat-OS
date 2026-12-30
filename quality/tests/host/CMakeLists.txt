@@ -2573,6 +2573,8 @@ target_include_directories(host_test_mpu_user_window PRIVATE
     ${CMAKE_BINARY_DIR}/generated/include
 )
 target_compile_definitions(host_test_mpu_user_window PRIVATE BHARAT_HOST_TEST=1)
+find_package(Threads REQUIRED)
+target_link_libraries(host_test_mpu_user_window PRIVATE Threads::Threads)
 add_test(NAME host_test_mpu_user_window COMMAND host_test_mpu_user_window)
 set_tests_properties(host_test_mpu_user_window PROPERTIES LABELS "mm;protection")
 
