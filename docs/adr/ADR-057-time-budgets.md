@@ -24,8 +24,12 @@ and programs of lower priority there get nothing. Issue #1326 asks for a limit.
 Priorities stay, and a program can get a budget for a CPU: so much time in every period. When the budget is used up,
 its threads on that CPU rest until the next period.
 
-- **The interface is one operation**, `BH_PROCESS_OP_SET_BUDGET` (54) on the capability to the program. It is all or
-  nothing, and once for each program and CPU. Its `flags` are 0 and leave room for other reactions than to rest.
+- **A budget is given with one operation**, `BH_PROCESS_OP_SET_BUDGET` (54) on the capability to the program. It is all
+  or nothing, and once for each program and CPU. Its `flags` are 0 and leave room for other reactions than to rest.
+- **A program says when its work is done**, with `BH_PROCESS_OP_END_PERIOD` (55) on its own capability, and sleeps until
+  the next period. The end of a period is the deadline. A program that never says so has no deadlines.
+- **The launcher learns about trouble with the same operation**, on its capability to the program. The kernel counts
+  missed deadlines and used-up budgets, and wakes the launcher. What to do then is not decided in the kernel.
 - **The kernel only enforces.** It charges the time, stops the program, and never promises more than the whole CPU.
   Which program gets how much, and whether all of them meet their deadlines, the launcher decides.
 - **Time is passed on like authority.** The first program gives what nobody has, and any other launcher only a part of
@@ -45,7 +49,9 @@ its threads on that CPU rest until the next period.
 ## Consequences
 
 - Programs without a budget run as before, and nothing limits them.
-- The number 54 and the layout of `bh_process_budget_t` are part of the interface now.
+- The numbers 54 and 55 and the layouts of `bh_process_budget_t` and `bh_process_periods_t` are part of the interface now.
 - A period ends at a tick, so a budget is as exact as the tick over one period, and exact over several.
 - When a budget is used up, the CPU moves the ready threads of the program once, one step for each ready thread.
-- No longest response time is proven. That needs the calculation in the supervisor and measurements on hardware.
+- A deadline before the end of the period is not watched. The calculation of a supervisor can use one.
+- No longest response time is proven. `bharat/rt_response.h` calculates one, but it is only as good as the times that go
+  into it, and these need measurements on hardware.

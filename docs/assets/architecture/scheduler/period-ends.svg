@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 400" role="img" aria-labelledby="title desc">
+<title id="title">The end of a period is the deadline of its work</title>
+<desc id="desc">Two periods of 10 ms and the start of a third. In the first one the controller ends its work after 3 ms with operation 55 and sleeps until 10 ms. In the second one its work takes until 21 ms. At 20 ms the kernel counts a missed deadline and wakes the supervisor. When the controller calls operation 55 at 21 ms, it is told that it was late and begins the work of the third period at once.</desc>
+<style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.m{text-anchor:middle}</style>
+<rect width="1040" height="400" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">The end of a period is the deadline of its work</text>
+<text x="40" y="74" class="b">One controller, periods of 10 ms. Example numbers.</text>
+<text x="40" y="150" class="h">Controller</text>
+<rect x="150" y="122" width="850" height="48" rx="6" fill="#1e293b"/>
+<rect x="150" y="122" width="105" height="48" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/><text x="202.5" y="152" class="d m">work 1</text>
+<text x="378" y="152" class="b m">sleeps</text>
+<rect x="500" y="122" width="385" height="48" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/><text x="692.5" y="152" class="d m">work 2 takes too long</text>
+<rect x="885" y="122" width="105" height="48" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/><text x="937.5" y="152" class="d m">work 3</text>
+<line x1="150" y1="104" x2="150" y2="262" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="150" y="98" class="b m">0 ms</text>
+<line x1="500" y1="104" x2="500" y2="262" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="500" y="98" class="b m">10 ms</text>
+<line x1="850" y1="104" x2="850" y2="262" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="850" y="98" class="b m">20 ms</text>
+<path d="M255 200V178M250 185l5-8 5 8" fill="none" stroke="#60a5fa" stroke-width="2"/><text x="255" y="219" class="b m">operation 55: done</text>
+<path d="M885 200V178M880 185l5-8 5 8" fill="none" stroke="#f59e0b" stroke-width="2"/><text x="880" y="219" class="b">operation 55: late</text>
+<text x="40" y="288" class="h">Supervisor</text>
+<rect x="150" y="262" width="850" height="42" rx="6" fill="#1e293b"/><rect x="850" y="262" width="140" height="42" rx="6" fill="#dcefe3" stroke="#34d399" stroke-width="2"/><text x="920" y="288" class="d m">woken: 1 missed</text>
+<text x="40" y="344" class="b">The kernel counts missed deadlines and used-up budgets, and wakes the supervisor. What happens then is its decision.</text>
+<text x="40" y="370" class="b">A controller that was late is told so, and begins the work of the new period at once.</text></svg>

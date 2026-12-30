@@ -120,7 +120,7 @@ void sched_budget_charge(sched_rq_t *rq, uint64_t steps);
 /* Before somebody decides who runs next: does the running program still have time? */
 void sched_budget_look(sched_rq_t *rq);
 void sched_budget_tick(sched_rq_t *rq); /* starts new periods */
-/* The tick at which a resting thread may go on, or UINT64_MAX */
+/* The tick at which a resting thread may go on or a deadline ends, or UINT64_MAX */
 uint64_t sched_budget_next_tick(const sched_rq_t *rq);
 /* A program with a budget goes back to its own code: serves the ticks of its system call. */
 void sched_budget_leave_kernel(const bh_thread_t *thread);

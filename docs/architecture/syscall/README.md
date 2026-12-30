@@ -200,6 +200,7 @@ sequenceDiagram
 | `51` | `START_EXECUTABLE` | Launch program from reusable executable |
 | `53` | `RESERVE_OBJECTS` | Part of a CPU's reserved kernel objects for one real-time program |
 | `54` | `SET_BUDGET` | How long a program may use a CPU in every period |
+| `55` | `END_PERIOD` | A program's work of this period is done; its launcher reads missed deadlines and used-up budgets |
 
 > **Maintainability Guardrail**: The capability dispatcher must remain partitioned by object type, operation-specific rights, and bounded execution time so concentrating operations behind Syscall #6 does not erode verifiability.
 

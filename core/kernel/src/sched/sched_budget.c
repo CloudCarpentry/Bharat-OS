@@ -3,6 +3,7 @@
 #if SCHED_HAS_BUDGETS
 
 #include "hal/hal_timer.h"
+#include "ipc_endpoint.h"
 #include "sched/sched_invariants.h"
 
 /*
@@ -13,6 +14,9 @@
  * Only the CPU itself reads and changes its budgets. Other CPUs only set a bit in `over` when a
  * program has ended, and the CPU then takes back what it gave.
  *
+ * A program with work in every period says when that is done, and sleeps until the next one. From
+ * its first such call on, a period that ends without one is a missed deadline.
+ *
  * Budget 0 stands for the time that is promised to nobody.
  */
 #define SLOTS (SCHED_BUDGETS + 1U)
@@ -22,6 +26,9 @@
 typedef struct {
     bool used;
     bool resting;
+    bool periodic;      /* it says when its work is done */
+    bool done;          /* for this period */
+    bool late;          /* it still does the work of a period that is over */
     uint8_t giver;      /* whose share its own came from */
     uint32_t share;     /* of the CPU, without what it gave to others */
     uint32_t period_us;
@@ -30,12 +37,23 @@ typedef struct {
     int64_t full;       /* what each period brings */
     int64_t left;       /* below 0 if it ran for longer, which the next period pays */
     list_head_t waiting; /* threads that could run, first the one that came last */
+    uint64_t program_id;
+    uint32_t missed;    /* deadlines */
+    uint32_t used_up;   /* in how many periods it had to rest */
 } budget_t;
+
+/* Who wants to know when one of the last two changes. A queue holds the first member, so this stays
+ * when the budget gets another program. */
+typedef struct {
+    sched_irq_work_t work;
+    uint64_t endpoint; /* 0: nobody */
+} watcher_t;
 
 typedef struct {
     uint32_t over; /* set by any CPU: these budgets have no program any more */
     uint32_t used; /* how many programs have one */
     budget_t of[SLOTS];
+    watcher_t watchers[SLOTS];
 } __attribute__((aligned(64))) cpu_budgets_t;
 
 static cpu_budgets_t g_budgets[MAX_CPUS];
@@ -62,10 +80,25 @@ static void put_to_rest(budget_t *budget, sched_entity_t *entity) {
     entity->is_on_runqueue = SCHED_ON_REST;
 }
 
+static void notify_watcher(sched_irq_work_t *work) {
+    const uint64_t endpoint = ((watcher_t *)work)->endpoint;
+    if (endpoint != 0U) ipc_endpoint_notify(endpoint); /* nothing if it was closed */
+}
+
+/* Later, because this may be in the middle of a choice who runs next */
+static void tell_watcher(uint32_t cpu, uint32_t which) {
+    watcher_t *watcher = &g_budgets[cpu].watchers[which];
+    if (watcher->endpoint == 0U) return;
+    watcher->work.run = notify_watcher;
+    sched_irq_work_add(&watcher->work);
+}
+
 /* Once in a period, and at most as many steps as threads can run on this CPU */
 static void begin_rest(sched_rq_t *rq, uint32_t cpu, uint32_t which) {
     budget_t *budget = &g_budgets[cpu].of[which];
     budget->resting = true;
+    budget->used_up++;
+    tell_watcher(cpu, which);
     for (uint32_t ready = rq->ready_bitmap; ready != 0U; ready &= ready - 1U) {
         const uint32_t priority = (uint32_t)__builtin_ctz(ready);
         list_head_t *head = &rq->ready_queue[priority];
@@ -116,6 +149,7 @@ static void take_back(sched_rq_t *rq, cpu_budgets_t *budgets) {
             if (budgets->of[k].giver == i) budgets->of[k].giver = budget->giver;
         }
         budget->used = false;
+        budgets->watchers[i].endpoint = 0U;
         budgets->used--;
     }
 }
@@ -147,7 +181,8 @@ void sched_budget_look(sched_rq_t *rq) {
 }
 
 void sched_budget_tick(sched_rq_t *rq) {
-    cpu_budgets_t *budgets = &g_budgets[hal_cpu_get_id()];
+    const uint32_t cpu = hal_cpu_get_id();
+    cpu_budgets_t *budgets = &g_budgets[cpu];
     if (budgets->used == 0U) return;
     take_back(rq, budgets);
     sched_charge_time(rq); /* so that time before the start of a period counts for the last one */
@@ -159,10 +194,29 @@ void sched_budget_tick(sched_rq_t *rq) {
         const uint64_t late = now - budget->next;
         const uint64_t periods = late < budget->period ? 1U : 1U + late / budget->period;
         budget->next += periods * budget->period;
+        const uint32_t missed = budget->periodic ? (uint32_t)periods - (budget->done ? 1U : 0U) : 0U;
+        if (missed != 0U) {
+            budget->missed += missed;
+            tell_watcher(cpu, i);
+        }
+        budget->late = budget->periodic && !budget->done;
+        budget->done = false;
         budget->left += budget->full * (int64_t)(periods < 1000U ? periods : 1000U);
         if (budget->left > budget->full) budget->left = budget->full;
         if (budget->resting && budget->left > 0) end_rest(rq, budget);
     }
+}
+
+/* From rq->total_ticks on, the first tick at `time` or later. tick_time is behind the clock by the
+ * ticks that were lost, which can be many on a CPU that never sleeps, and by the deferred ones,
+ * which still come. */
+static uint64_t ticks_until(const sched_rq_t *rq, uint64_t time) {
+    if (rq->tick_length == 0U) return 1U;
+    const uint64_t now = hal_timer_read_counter();
+    uint64_t last = rq->tick_time;
+    if (now > last) last += (now - last) / rq->tick_length * rq->tick_length;
+    if (time <= last) return rq->deferred_ticks;
+    return rq->deferred_ticks + (time - last + rq->tick_length - 1U) / rq->tick_length;
 }
 
 uint64_t sched_budget_next_tick(const sched_rq_t *rq) {
@@ -170,16 +224,15 @@ uint64_t sched_budget_next_tick(const sched_rq_t *rq) {
     uint64_t next = UINT64_MAX;
     for (uint32_t i = 1U; budgets->used != 0U && i < SLOTS; ++i) {
         const budget_t *budget = &budgets->of[i];
-        if (budget->used && budget->resting && !list_empty(&budget->waiting) && budget->next < next)
-            next = budget->next;
+        const bool rest_ends = budget->resting && !list_empty(&budget->waiting);
+        const bool has_deadline = budget->periodic && !budget->done;
+        if (budget->used && (rest_ends || has_deadline) && budget->next < next) next = budget->next;
     }
-    if (next == UINT64_MAX) return next;
-    if (next <= rq->tick_time) return rq->total_ticks;
-    return rq->total_ticks + (next - rq->tick_time + rq->tick_length - 1U) / rq->tick_length;
+    return next == UINT64_MAX ? next : rq->total_ticks + ticks_until(rq, next);
 }
 
-static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint32_t budget_us,
-                              uint32_t period_us, uint8_t *out) {
+static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint64_t program_id,
+                              uint32_t budget_us, uint32_t period_us, uint8_t *out) {
     if (budgets->of[NONE].used == false) {
         budgets->of[NONE] = (budget_t){.used = true, .share = WHOLE_CPU};
     }
@@ -198,6 +251,7 @@ static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint32_t b
 
     budget_t *budget = &budgets->of[mine];
     *budget = (budget_t){.used = true, .giver = (uint8_t)giver, .period_us = period_us,
+                         .program_id = program_id,
                          .period = (uint64_t)period_us * hal_timer_read_freq() / 1000000U};
     list_init(&budget->waiting);
     give_share(from, budget, share);
@@ -208,8 +262,8 @@ static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint32_t b
     return K_OK;
 }
 
-kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint32_t budget_us, uint32_t period_us,
-                               uint8_t *out) {
+kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint64_t program_id,
+                               uint32_t budget_us, uint32_t period_us, uint8_t *out) {
     hal_irq_state_t irq_state = hal_irq_save_disable(); /* so that the thread stays here */
     const uint32_t cpu = hal_cpu_get_id();
     const sched_rq_t *rq = sched_local_rq();
@@ -223,7 +277,7 @@ kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint32_t budget_us,
     } else if (giver == NONE && launcher->starter != NULL) {
         status = K_ERR_DENIED;
     } else {
-        status = reserve_here(&g_budgets[cpu], giver, budget_us, period_us, out);
+        status = reserve_here(&g_budgets[cpu], giver, program_id, budget_us, period_us, out);
     }
     hal_irq_restore(irq_state);
     return status;
@@ -246,6 +300,85 @@ void sched_budget_end_program(bh_process_t *program) {
         __atomic_store_n(&program->budget_on[cpu], NONE, __ATOMIC_RELAXED);
         sched_budget_give_back(cpu, which);
     }
+}
+
+/* On the CPU of the budget. Sets *until to the start of the next period, on the clock, or to 0 if
+ * the thread need not wait. */
+static kstatus_t end_period_here(const bh_process_t *program, uint64_t *until) {
+    hal_irq_state_t irq_state = hal_irq_save_disable();
+    const uint32_t cpu = hal_cpu_get_id();
+    budget_t *budget = &g_budgets[cpu].of[__atomic_load_n(&program->budget_on[cpu], __ATOMIC_ACQUIRE)];
+    sched_budget_tick(sched_local_rq()); /* the period may have ended since the last tick */
+    const bool late = budget->late;
+    budget->late = false;
+    if (!late) {
+        budget->periodic = true;
+        budget->done = true;
+    }
+    *until = late ? 0U : budget->next;
+    hal_irq_restore(irq_state);
+    return late ? K_ERR_TIMEOUT : K_OK;
+}
+
+static void sleep_until(uint64_t time) {
+    hal_irq_state_t irq_state = hal_irq_save_disable();
+    const bh_thread_t *thread = sched_current_thread();
+    const uint64_t ticks = ticks_until(sched_local_rq(), time);
+    sched_sleep(ticks != 0U ? ticks : 1U);
+    /* Ticks need not come at the same moments as before some were lost. Only a host test, which
+     * cannot switch stacks, comes back here as another thread. */
+    if (hal_timer_read_counter() < time && sched_current_thread() == thread) sched_sleep(1U);
+    hal_irq_restore(irq_state);
+}
+
+/* From now on the thread can be ended while it sleeps */
+static void visit_ends(bh_thread_t *thread, uint32_t home) {
+    (void)sched_visit_cpu(home);
+    thread->visiting = false;
+    if (__atomic_load_n(&thread->terminate_pending, __ATOMIC_ACQUIRE)) sched_leave_kernel_work_and_end();
+}
+
+kstatus_t sched_end_period(void) {
+    bh_thread_t *thread = sched_current_thread();
+    const bh_process_t *program = thread->process;
+    const uint32_t home = hal_cpu_get_id();
+    uint32_t cpu = 0U;
+    while (cpu < MAX_CPUS && (__atomic_load_n(&program->budget_on[cpu], __ATOMIC_ACQUIRE) == NONE ||
+                              !sched_placement_allows(thread, (int)cpu))) ++cpu;
+    if (cpu == MAX_CPUS) return K_ERR_BAD_STATE;
+    kstatus_t status = cpu == home ? K_OK : sched_visit_cpu(cpu);
+    if (status != K_OK) return status;
+    uint64_t until = 0U;
+    status = end_period_here(program, &until);
+    if (cpu != home) visit_ends(thread, home);
+    if (until == 0U) return status;
+    sleep_until(until); /* at home, where the end of the program finds it */
+    if (cpu != home && sched_visit_cpu(cpu) == K_OK) {
+        /* The tick of that CPU may come later than the one here */
+        hal_irq_state_t irq_state = hal_irq_save_disable();
+        sched_budget_tick(sched_local_rq());
+        hal_irq_restore(irq_state);
+        visit_ends(thread, home);
+    }
+    return K_OK;
+}
+
+kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint, uint32_t *missed,
+                             uint32_t *used_up) {
+    hal_irq_state_t irq_state = hal_irq_save_disable();
+    cpu_budgets_t *budgets = &g_budgets[hal_cpu_get_id()];
+    sched_budget_tick(sched_local_rq()); /* takes back the time of programs that are gone */
+    kstatus_t status = K_ERR_NOT_FOUND;
+    for (uint32_t i = 1U; i < SLOTS; ++i) {
+        const budget_t *budget = &budgets->of[i];
+        if (!budget->used || budget->program_id != program_id) continue;
+        *missed = budget->missed;
+        *used_up = budget->used_up;
+        if (endpoint != 0U) budgets->watchers[i].endpoint = endpoint;
+        status = K_OK;
+    }
+    hal_irq_restore(irq_state);
+    return status;
 }
 
 #if defined(BHARAT_ENABLE_KERNEL_SELFTESTS)

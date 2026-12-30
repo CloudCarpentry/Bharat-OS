@@ -211,6 +211,23 @@
  * BH_ERR_NOT_SUPPORTED if the kernel is not built for real-time programs. */
 #define BH_PROCESS_OP_SET_BUDGET 54U
 #define BH_PROCESS_BUDGET_ABI_VERSION 1U
+/* END_PERIOD: for programs with a budget, and work that each period brings again.
+ *
+ * On the program's own capability, with arg0 and arg1 0: the work of this period is done, and the
+ * calling thread sleeps until the next one. The end of a period is the deadline of its work. From
+ * the first such call on, the kernel counts each period that ends without one. If that happened
+ * since the last call, this one fails at once with BH_ERR_TIMEOUT: the new period runs already, and
+ * its work can begin. One thread does this for the whole program. Where the program has a budget on
+ * several CPUs, the first one where the thread may compute counts, so place it on one of them.
+ * Fails with BH_ERR_BAD_STATE if there is none.
+ *
+ * On the capability to another program: arg0 points to a bh_process_periods_t, arg1 is 0. The
+ * kernel fills in how often the program was late on that CPU, and how often it used up its budget.
+ * If notify_cap is an endpoint from which the caller may receive, one receive from it fails with
+ * BH_ERR_INTERRUPTED when one of the numbers grows, as with NOTIFY_EXIT. With 0 that stays as it
+ * was. Fails with BH_ERR_NOT_FOUND if the program has no budget there. */
+#define BH_PROCESS_OP_END_PERIOD 55U
+#define BH_PROCESS_PERIODS_ABI_VERSION 1U
 #define BH_EXECUTABLE_ABI_VERSION 1U
 #define BH_EXECUTABLE_FROM_MODULE 1U /* name says which module of the boot image */
 #define BH_EXECUTABLE_FROM_MEMORY 2U /* address and size, in the caller */
@@ -401,6 +418,15 @@ typedef struct {
 typedef struct {
     uint32_t version;
     uint32_t struct_size;
+    uint32_t cpu;
+    uint32_t notify_cap;       /* or 0 */
+    uint32_t missed_deadlines; /* these two are set by the kernel */
+    uint32_t budgets_used_up;
+} bh_process_periods_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
     uint32_t reason;  /* BH_PROCESS_RUNS and so on */
     int32_t status;
     uint32_t threads; /* that still exist */
@@ -520,6 +546,8 @@ _Static_assert(sizeof(bh_process_reserve_t) == 32, "process reserve ABI size");
 _Static_assert(offsetof(bh_process_reserve_t, objects) == 16, "process reserve objects offset");
 _Static_assert(sizeof(bh_process_budget_t) == 24, "process budget ABI size");
 _Static_assert(offsetof(bh_process_budget_t, budget_us) == 16, "process budget time offset");
+_Static_assert(sizeof(bh_process_periods_t) == 24, "process periods ABI size");
+_Static_assert(offsetof(bh_process_periods_t, missed_deadlines) == 16, "process periods count offset");
 _Static_assert(sizeof(bh_process_exit_t) == 24, "process exit ABI size");
 _Static_assert(offsetof(bh_process_exit_t, status) == 12, "process exit status offset");
 _Static_assert(sizeof(bh_thread_request_t) == 40, "thread request ABI size");
