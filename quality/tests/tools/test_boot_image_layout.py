@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 
-from tools.build.boot_image_layout import validate_run_manifest_boot_image
+from tools.build.boot_image_layout import boot_image_summary, main, validate_run_manifest_boot_image
 from tools.build.boot_image_layout import validate_boot_program_image
 from tools.build.manifest_writer import write_run_manifest
 from tools.build.models import ArtifactRecord, PackageOutputs
@@ -241,3 +242,67 @@ def test_run_manifest_with_missing_expected_hash_is_blocked() -> None:
     assert result is not None
     assert result["status"] == "BLOCKED"
     assert "evidence is incomplete or invalid" in result["violations"][0]
+
+
+ROOT = Path(__file__).resolve().parents[3]
+RV32_RAM_START = 0x80000000
+SMALL_RAM = 4 * 1024 * 1024
+
+
+def _ram_bytes(target: dict) -> int:
+    memory = str(target["run"]["memory"])
+    return int(memory[:-1]) * {"K": 1024, "M": 1024**2, "G": 1024**3}[memory[-1]]
+
+
+def _small_rv32_targets() -> list[Path]:
+    """QEMU puts the boot programs in the middle of a small RAM, whatever lies behind them there."""
+    found = []
+    for path in sorted((ROOT / "delivery/targets/qemu").glob("*.yaml")):
+        target = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if target.get("arch") == "riscv32" and "memory" in target.get("run", {}):
+            if _ram_bytes(target) < SMALL_RAM:
+                found.append(path)
+    return found
+
+
+def test_small_targets_are_found() -> None:
+    assert len(_small_rv32_targets()) >= 3
+
+
+@pytest.mark.parametrize("path", _small_rv32_targets(), ids=lambda path: path.stem)
+def test_small_target_declares_a_slot_that_touches_nothing_else(path: Path) -> None:
+    target = yaml.safe_load(path.read_text(encoding="utf-8"))
+    region = target["boot"].get("init_module_region")
+    assert region, "without it nothing notices when the boot programs grow into what follows"
+    ram = _ram_bytes(target)
+    start, end = region["origin"], region["origin"] + region["length"]
+    defs = target["build"]["cmake_defs"]
+    window = int(defs["BHARAT_USER_IMAGE_BASE"], 0)
+    window_end = window + int(defs["BHARAT_MPU_USER_SIZE"], 0)
+
+    assert start == RV32_RAM_START + ram // 2
+    assert end <= window or window_end <= start
+    assert end <= RV32_RAM_START + ram and window_end <= RV32_RAM_START + ram
+
+
+@pytest.mark.parametrize("path", _small_rv32_targets(), ids=lambda path: path.stem)
+def test_small_target_is_qualified(path: Path) -> None:
+    listed = yaml.safe_load((ROOT / "quality/ci/nightly-qualification-targets.yaml").read_text())
+    assert path.relative_to(ROOT).as_posix() in listed["targets"]
+
+
+def test_summary_names_the_room_that_is_left(tmp_path: Path, capsys) -> None:
+    artifact = _write_image(tmp_path / "init_module.bin", 128296)
+    evidence = validate_boot_program_image(
+        target_name="compact", artifact_path=artifact, region=REGION
+    )
+    manifest = tmp_path / "run-manifest.json"
+    manifest.write_text(json.dumps({"boot_image_validation": evidence}))
+
+    assert main([str(manifest), str(tmp_path / "missing.json")]) == 0
+    assert capsys.readouterr().out == (
+        "- compact: boot image 128,296 of 131,072 bytes, 2,776 left (less than one aligned block)\n"
+    )
+    assert boot_image_summary({"target_name": "large"}) is None
+    evidence["remaining_headroom_bytes"] = 4096
+    assert boot_image_summary({"boot_image_validation": evidence}).endswith("left")

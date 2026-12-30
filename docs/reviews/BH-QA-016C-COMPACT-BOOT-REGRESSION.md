@@ -80,3 +80,18 @@ no separate marker set or weaker success criterion was added.
 - A real before/after regression comparison is not available from this
   checkout; only synthetic negative tests and the current target build/boot can
   qualify the integration.
+
+## Follow-up: all targets with less than 4 MiB
+
+QEMU puts the boot programs in the middle of a small RAM. On
+`riscv32_rtos_mpu_2p5m_headless` the memory of running programs begins right
+behind their 128 KiB, and on `riscv32_rtos_mpu_3m_headless` behind 256 KiB.
+Both targets now declare that slot, so an image that is too large stops the
+build instead of being overwritten later.
+
+- `quality/tests/tools/test_boot_image_layout.py` reads the target files: each
+  RISC-V 32 target with less than 4 MiB has to declare a slot that starts in the
+  middle of the RAM, stays inside it, does not reach into the memory of running
+  programs, and has to be in the nightly list.
+- PR Fast starts the 2.5 MiB target as well, and writes the size of the boot
+  image and the room that is left into its summary.
