@@ -71,6 +71,7 @@ static kstatus_t process_finish(process_slot_t *slot) {
     slot->process.security_sandbox_ctx = NULL;
   }
   rt_pool_end_program(&slot->process);
+  sched_budget_end_program(&slot->process);
   mem_account_put(slot->process.account);
   slot->process.account = NULL;
   mem_account_give_object(slot->process.starter, MEM_ACCOUNT_PROCESSES);
@@ -144,7 +145,9 @@ void sched_charge_time(sched_rq_t *rq) {
   if (rq->ms_length == 0U) return;
   const uint64_t now = hal_timer_read_counter();
   if (rq->current_thread && now > rq->charged_until) {
-    usage_add_time(&rq->current_thread->usage, 0U, now - rq->charged_until, rq->ms_length);
+    const uint64_t steps = now - rq->charged_until;
+    usage_add_time(&rq->current_thread->usage, 0U, steps, rq->ms_length);
+    sched_budget_charge(rq, steps);
   }
   rq->charged_until = now;
 }

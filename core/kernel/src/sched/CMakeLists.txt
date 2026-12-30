@@ -15,6 +15,7 @@ add_library(k_sched OBJECT
     sched_migrate.c
     sched_cpu_watch.c
     sched_idle.c
+    sched_budget.c
     sched_pi.c
     sched_router.c
     sched_deg.c

@@ -45,10 +45,18 @@ static uint32_t g_published;
 static size_t g_written_back;
 
 #if defined(BHARAT_PROFILE_MPU_ONLY)
+#define GRANULE 0x4000U
+static size_t g_other_programs; /* what others have in front of the block */
+
 kstatus_t mpu_user_window_claim(address_space_t *aspace, size_t size) {
     assert(size <= sizeof(g_memory));
     aspace->user_base = (uintptr_t)g_memory;
     aspace->user_limit = (uintptr_t)g_memory + sizeof(g_memory) - 1U;
+    if (g_other_programs != 0U) {
+        aspace->user_base += g_other_programs;
+        aspace->user_limit = aspace->user_base + ((size + GRANULE - 1U) & ~(size_t)(GRANULE - 1U)) - 1U;
+        assert(aspace->user_limit < (uintptr_t)g_memory + sizeof(g_memory));
+    }
     return K_OK;
 }
 #else
@@ -93,6 +101,11 @@ int prot_domain_map_region(prot_domain_t *domain, uintptr_t va, uintptr_t pa, si
     assert(false);
     return K_ERR_NO_RESOURCES;
 }
+
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+static bool g_any_length; /* ARMv8-R, and not the PMP of RISC-V */
+bool prot_domain_needs_powers_of_two(void) { return !g_any_length; }
+#endif
 
 static mapping_t *mapping_of(uintptr_t va) {
     for (uint32_t i = 0; i < PAGES; ++i)
@@ -472,6 +485,24 @@ static void test_flash_xip_loader(bh_process_t *process) {
 }
 #endif
 
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+/* Hardware that takes any length needs one region for each part of a program, wherever it lies.
+ * What is left is for the memory that the program asks for. */
+static void test_any_length(const bh_process_t *process) {
+    bh_user_image_result_t result;
+    g_any_length = true;
+    for (g_other_programs = 0U; g_other_programs < 4U * GRANULE; g_other_programs += GRANULE) {
+        unload();
+        assert(load((bh_process_t *)process, 0U, ~(size_t)0U, &result));
+        uint32_t regions = 0U;
+        for (uint32_t i = 0U; i < PAGES; ++i) regions += g_mappings[i].size != 0U;
+        assert(regions == 4U); /* code, data, startup page and stack */
+    }
+    g_other_programs = 0U;
+    g_any_length = false;
+}
+#endif
+
 int main(void) {
 #if defined(BHARAT_PROFILE_MPU_ONLY)
     const uintptr_t base = 0U;
@@ -519,6 +550,7 @@ int main(void) {
     test_replacement();
 #else
     test_flash_xip_loader(&process);
+    test_any_length(&process);
 #endif
     printf("user image loader: %u failing steps, OK\n", failures);
     return 0;

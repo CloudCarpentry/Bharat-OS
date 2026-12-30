@@ -24,6 +24,7 @@ void sched_test_reset(void) {
     return;
   }
 
+  sched_budget_reset();
   // Use a simple spin lock or just disable interrupts for test reset
   // Since this is a test environment reset, we can afford to be heavy-handed.
 

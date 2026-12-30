@@ -586,6 +586,7 @@ function(add_sched_test sched_test source)
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_migrate.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_cpu_watch.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_idle.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_budget.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_wait.c
@@ -622,6 +623,11 @@ function(add_sched_test sched_test source)
 endfunction()
 add_sched_test(host_test_sched_migration sched/test_sched_migration.c)
 add_sched_test(host_test_sched_local sched/test_sched_local.c)
+add_sched_test(host_test_sched_budget sched/test_sched_budget.c)
+target_compile_definitions(host_test_sched_budget PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+# The same as without budgets, for programs that have none
+add_sched_test(host_test_sched_migration_with_budgets sched/test_sched_migration.c)
+target_compile_definitions(host_test_sched_migration_with_budgets PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
 add_sched_test(host_test_sched_one_cpu_mpu sched/test_sched_local.c 1 MPU_ONLY)
 add_sched_test(host_test_sched_one_cpu_mmu_lite sched/test_sched_local.c 1 MMU_LITE)
 add_sched_test(host_test_sched_one_cpu_mmu_full sched/test_sched_local.c 1 MMU_FULL)

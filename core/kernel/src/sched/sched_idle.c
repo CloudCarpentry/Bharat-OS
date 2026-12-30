@@ -93,6 +93,7 @@ static uint64_t sched_idle_until(sched_rq_t *rq) {
       sched_note_deadline(&next, slot->thread.ipc_deadline_ticks);
     }
   }
+  sched_note_deadline(&next, sched_budget_next_tick(rq));
 #if defined(BHARAT_ENABLE_SW_WATCHDOG)
   const uint64_t watchdog_ns = bh_virtual_watchdog_remaining_ns();
   if (watchdog_ns != UINT64_MAX) {

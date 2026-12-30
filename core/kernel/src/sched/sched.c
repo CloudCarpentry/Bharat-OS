@@ -511,6 +511,9 @@ static bh_process_t *process_create_with(const char *name, struct mem_account *a
 #if defined(BHARAT_KMEM_ALLOCATOR_RT_POOL)
   memset(slot->process.rt_part, 0, sizeof(slot->process.rt_part));
 #endif
+#if SCHED_HAS_BUDGETS
+  memset(slot->process.budget_on, 0, sizeof(slot->process.budget_on));
+#endif
   slot->process.launching = false;
   slot->process.ending = false;
   slot->process.threads = 0U;
@@ -911,17 +914,23 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
         current->state = THREAD_STATE_READY;
         curr_entity->state = THREAD_STATE_READY;
         sched_invariant_on_enqueue(current, core_id);
+        bool rests = false;
         if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
             sched_cfs_enqueue(rq, current);
         } else if (rq->policy == SCHED_POLICY_EDF) {
             sched_edf_enqueue(rq, current);
         } else {
             curr_entity->priority = current->priority;
-            list_add(&curr_entity->run_node, &rq->ready_queue[current->priority]);
-            sched_ready_bitmap_set(rq, current->priority);
+            rests = sched_budget_makes_wait(current, curr_entity);
+            if (!rests) {
+                list_add(&curr_entity->run_node, &rq->ready_queue[current->priority]);
+                sched_ready_bitmap_set(rq, current->priority);
+            }
         }
-        curr_entity->is_on_runqueue = 1U;
-        rq->runnable_count++;
+        if (!rests) {
+            curr_entity->is_on_runqueue = SCHED_ON_READY_QUEUE;
+            rq->runnable_count++;
+        }
         sched_validate_rq(rq);
     }
   }

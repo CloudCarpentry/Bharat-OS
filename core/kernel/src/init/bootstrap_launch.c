@@ -223,6 +223,8 @@ typedef struct {
     bh_process_objects_t objects;   /* SET_OBJECT_LIMITS, QUERY_OBJECTS */
     bh_process_reserve_t reserve;   /* RESERVE_OBJECTS */
     const bh_process_t *caller;     /* RESERVE_OBJECTS */
+    bh_process_budget_t budget;     /* SET_BUDGET */
+    uint8_t budget_number;          /* SET_BUDGET */
     bh_process_exit_t exit;         /* QUERY_EXIT */
     uint64_t exit_endpoint;         /* NOTIFY_EXIT */
 } process_op_t;
@@ -326,6 +328,10 @@ static kstatus_t process_op_here(process_op_t *op) {
         if (child->threads == 0U || __atomic_load_n(&child->ending, __ATOMIC_ACQUIRE))
             return K_ERR_BAD_STATE;
         return rt_pool_admit(op->caller, child, op->reserve.cpu, op->reserve.objects);
+    case BH_PROCESS_OP_SET_BUDGET:
+        if (child->threads == 0U || __atomic_load_n(&child->ending, __ATOMIC_ACQUIRE))
+            return K_ERR_BAD_STATE;
+        return sched_budget_attach(child, op->budget.cpu, op->budget_number);
     case BH_PROCESS_OP_BIND_NAMESVC:
         if (!thread || thread->owner_state != THREAD_OWNER_NONE) return K_ERR_BAD_STATE;
         status = give_endpoint(child, &op->offer, CAP_RIGHT_ENDPOINT_SEND, &received, &startup);
@@ -430,6 +436,18 @@ static kstatus_t read_offer(capability_table_t *table, process_op_t *op) {
     return bh_cap_transfer_capture(table, offer->executable_cap, CAP_RIGHT_EXECUTE, &op->offer);
 }
 
+static kstatus_t read_budget(const bh_process_t *caller, process_op_t *op, uintptr_t arg1) {
+    bh_process_budget_t *budget = &op->budget;
+    const bh_status_t copied = bh_copy_from_user(budget, (const void *)op->arg0, sizeof(*budget));
+    if (copied != BH_OK) return bh_status_to_kstatus(copied);
+    if (budget->version != BH_PROCESS_BUDGET_ABI_VERSION ||
+        budget->struct_size != sizeof(*budget) || budget->flags != 0U || arg1 != 0U ||
+        budget->cpu >= MAX_CPUS) return K_ERR_INVALID_ARG;
+    if (caller->cpu_limit != 0U && (budget->cpu >= 32U || (caller->cpu_limit & (1U << budget->cpu)) == 0U))
+        return K_ERR_CAP_DENIED;
+    return K_OK;
+}
+
 /* cap is a live process capability of the caller. The program may be at home on another
  * CPU, and then the caller's thread goes there to act on it. */
 static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *cap,
@@ -504,9 +522,23 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
     }
 
     uint32_t home = hal_cpu_get_id();
+    if (opcode == BH_PROCESS_OP_SET_BUDGET) {
+        status = read_budget(caller, &op, arg1);
+        if (status != K_OK) return status;
+        /* The CPU that the budget is for decides whether it has the time */
+        status = go_to_cpu(op.budget.cpu);
+        if (status != K_OK) return status;
+        status = sched_budget_reserve(caller, op.budget.budget_us, op.budget.period_us,
+                                      &op.budget_number);
+        if (status != K_OK) {
+            (void)go_to_cpu(home);
+            return status;
+        }
+    }
     status = go_to_cpu(cap->owner_core);
-    if (status != K_OK) return status;
-    status = process_op_here(&op);
+    if (status == K_OK) status = process_op_here(&op);
+    if (status != K_OK && opcode == BH_PROCESS_OP_SET_BUDGET)
+        sched_budget_give_back(op.budget.cpu, op.budget_number);
     (void)go_to_cpu(home);
 
     if (status == K_OK && opcode == BH_PROCESS_OP_QUERY)
@@ -1014,7 +1046,7 @@ int cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg
         ((opcode >= BH_PROCESS_OP_START && opcode <= BH_PROCESS_OP_TERMINATE) ||
          opcode == BH_PROCESS_OP_SET_MEMORY_LIMIT || opcode == BH_PROCESS_OP_QUERY_MEMORY ||
          opcode == BH_PROCESS_OP_SET_OBJECT_LIMITS || opcode == BH_PROCESS_OP_QUERY_OBJECTS ||
-         opcode == BH_PROCESS_OP_RESERVE_OBJECTS ||
+         opcode == BH_PROCESS_OP_RESERVE_OBJECTS || opcode == BH_PROCESS_OP_SET_BUDGET ||
          opcode == BH_PROCESS_OP_QUERY_EXIT || opcode == BH_PROCESS_OP_NOTIFY_EXIT ||
          opcode == BH_PROCESS_OP_OFFER_EXECUTABLE || opcode == BH_PROCESS_OP_SET_COPY_STRATEGY ||
          opcode == BH_PROCESS_OP_PLACE || opcode == BH_PROCESS_OP_BIND_NAMESVC)) {

@@ -42,6 +42,8 @@ are added up. The milliseconds start again at 0 after 49 days.
 
 A Linux program can read its own time as `time_us` in `/proc/bharat/usage`. That file is for measurements only.
 
+[Time budgets](realtime.md#time-budgets) use the same steps of the clock.
+
 ## Time slices and deadlines
 
 These are still counted in ticks of 1 to 4 ms, depending on the product:
@@ -51,6 +53,4 @@ These are still counted in ticks of 1 to 4 ms, depending on the product:
 
 ## Not done
 
-- A budget for the time of a program. It is the next step of
-  [#1326](https://github.com/CloudCarpentry/Bharat-OS/issues/1326) and will use these numbers.
 - Interrupts charged separately from the thread that they interrupt.

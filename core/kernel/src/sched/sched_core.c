@@ -289,7 +289,8 @@ void sched_note_irq_origin(bool from_kernel) {
 static bool sched_may_go_on(const sched_rq_t *rq) {
   const bh_thread_t *current = rq->current_thread;
   return current && current != rq->idle_thread && current->state == THREAD_STATE_RUNNING &&
-         current->migration_state == SCHED_MIG_NONE && !rq->move_needs_switch;
+         current->migration_state == SCHED_MIG_NONE && !rq->move_needs_switch &&
+         !sched_budget_rests(current);
 }
 
 static bool sched_keeps_turn(const sched_rq_t *rq) {
@@ -428,6 +429,7 @@ static void sched_serve_and_choose(sched_turn_t turn) {
   }
 
   sched_note_served();
+  sched_budget_look(rq);
 
   if (g_cpu_locals[core].runqueue.throttled != 0U && g_cpu_locals[core].runqueue.idle_thread) {
     sched_publish_load(rq);
@@ -445,7 +447,9 @@ static void sched_serve_and_choose(sched_turn_t turn) {
 
   rq->ready_added = false;
   bh_thread_t *next = sched_pick_next_ready(core);
-  next = sched_prefer_running_over_idle(rq->current_thread, next, rq->idle_thread, core);
+  if (!sched_budget_rests(rq->current_thread)) {
+    next = sched_prefer_running_over_idle(rq->current_thread, next, rq->idle_thread, core);
+  }
   if (next == rq->current_thread) {
     sched_publish_load(rq); /* otherwise the switch does it */
   }
@@ -453,6 +457,18 @@ static void sched_serve_and_choose(sched_turn_t turn) {
 }
 
 void sched_reschedule(void) { sched_serve_and_choose(SCHED_TURN_GIVEN_UP); }
+
+#if SCHED_HAS_BUDGETS
+void sched_budget_leave_kernel(const bh_thread_t *thread) {
+  hal_irq_state_t irq_state = hal_irq_save_disable(); /* so that it stays here */
+  const uint32_t core = sched_current_core_or_panic();
+  if (thread->process && __atomic_load_n(&thread->process->budget_on[core], __ATOMIC_RELAXED) != 0U &&
+      (g_cpu_locals[core].runqueue.deferred_ticks != 0U || sched_budget_rests(thread))) {
+    sched_serve_and_choose(SCHED_TURN_OVER);
+  }
+  hal_irq_restore(irq_state);
+}
+#endif
 
 
 
@@ -465,6 +481,7 @@ static void sched_account_tick(uint32_t core) {
     rq->total_ticks++;
     rq->tick_time += rq->tick_length;
   }
+  sched_budget_tick(rq);
 
   sched_publish_load(&g_cpu_locals[core].runqueue);
 
@@ -606,6 +623,10 @@ static void sched_serve_tick(void) {
 
   current->cpu_time_consumed++;
   sched_charge_time(rq);
+  if (sched_budget_rests(current)) {
+    sched_serve_and_choose(SCHED_TURN_OVER);
+    return;
+  }
   rq->idle_for_a_tick = current == rq->idle_thread;
   if (rq->idle_for_a_tick) {
     sched_idle_leave_space(core);

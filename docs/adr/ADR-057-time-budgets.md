@@ -1,0 +1,51 @@
+---
+title: Time budgets for real-time programs
+status: Accepted
+owner: Kernel Working Group
+last_updated: 2026-12-30
+tags:
+  - architecture
+  - scheduler
+  - real-time
+see_also:
+  - ../architecture/kernel/scheduler/realtime.md
+  - ADR-023-kernel-heap-and-numa-fault-policy.md
+---
+
+# ADR-057: Time budgets for real-time programs
+
+## Context
+
+Priorities alone decide which thread runs. A real-time program that never stops computing therefore keeps its CPU,
+and programs of lower priority there get nothing. Issue #1326 asks for a limit.
+
+## Decision
+
+Priorities stay, and a program can get a budget for a CPU: so much time in every period. When the budget is used up,
+its threads on that CPU rest until the next period.
+
+- **The interface is one operation**, `BH_PROCESS_OP_SET_BUDGET` (54) on the capability to the program. It is all or
+  nothing, and once for each program and CPU. Its `flags` are 0 and leave room for other reactions than to rest.
+- **The kernel only enforces.** It charges the time, stops the program, and never promises more than the whole CPU.
+  Which program gets how much, and whether all of them meet their deadlines, the launcher decides.
+- **Time is passed on like authority.** The first program gives what nobody has, and any other launcher only a part of
+  its own budget.
+- **Each CPU owns its budgets.** The launcher's thread goes to that CPU to ask for the time. When a program ends, its
+  home CPU leaves a note, and the CPU that gave the time takes it back. No lock is needed.
+- **A resting thread leaves the ready queue.** So choosing the next thread takes as long as without budgets.
+
+## Alternatives
+
+- **Earliest deadline first** can load a CPU more fully, but an overload can make any program late, and it would change
+  the order of all real-time programs.
+- **Only measuring** does not stop a runaway program.
+- **Ending the program** at the end of its budget can be dangerous for a machine. That stays a decision of the
+  supervisor.
+
+## Consequences
+
+- Programs without a budget run as before, and nothing limits them.
+- The number 54 and the layout of `bh_process_budget_t` are part of the interface now.
+- A period ends at a tick, so a budget is as exact as the tick over one period, and exact over several.
+- When a budget is used up, the CPU moves the ready threads of the program once, one step for each ready thread.
+- No longest response time is proven. That needs the calculation in the supervisor and measurements on hardware.

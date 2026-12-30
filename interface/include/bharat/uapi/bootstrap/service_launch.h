@@ -195,6 +195,22 @@
 #define BH_PROCESS_OP_RESERVE_OBJECTS 53U
 #define BH_PROCESS_RESERVE_ABI_VERSION 1U
 #define BH_PROCESS_RESERVE_SIZES 8U
+/* SET_BUDGET: on the capability to another program, best before it gets its priority. arg0 points
+ * to a bh_process_budget_t. The program then runs on that CPU for at most budget_us in every
+ * period_us, all its threads there together. When it has used that up, it rests until the next
+ * period, and programs of lower priority run. Time that it does not use is not saved. The kernel
+ * looks at each tick and when a system call ends, so the program can run for a little longer, and
+ * the next period then has less for it. On CPUs without a budget nothing limits it: choose its CPUs
+ * with PLACE.
+ * The first program can give what no program has. Each other one can give only from its own budget
+ * on that CPU, which gets smaller by that. The time goes back when the program is reaped.
+ * Fails with BH_ERR_RESOURCE_EXHAUSTED if the CPU has not so much time left or too many programs
+ * have a budget there, and then changes nothing, with BH_ERR_BAD_STATE if the program has a budget
+ * on this CPU already, with BH_ERR_ACCESS_DENIED if the caller has none to give from, with
+ * BH_ERR_INVALID_ARGUMENT if the period is shorter than a tick or longer than 10 seconds, and with
+ * BH_ERR_NOT_SUPPORTED if the kernel is not built for real-time programs. */
+#define BH_PROCESS_OP_SET_BUDGET 54U
+#define BH_PROCESS_BUDGET_ABI_VERSION 1U
 #define BH_EXECUTABLE_ABI_VERSION 1U
 #define BH_EXECUTABLE_FROM_MODULE 1U /* name says which module of the boot image */
 #define BH_EXECUTABLE_FROM_MEMORY 2U /* address and size, in the caller */
@@ -376,6 +392,15 @@ typedef struct {
 typedef struct {
     uint32_t version;
     uint32_t struct_size;
+    uint32_t cpu;
+    uint32_t flags; /* 0 */
+    uint32_t budget_us;
+    uint32_t period_us;
+} bh_process_budget_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
     uint32_t reason;  /* BH_PROCESS_RUNS and so on */
     int32_t status;
     uint32_t threads; /* that still exist */
@@ -493,6 +518,8 @@ _Static_assert(sizeof(bh_process_memory_t) == 24, "process memory ABI size");
 _Static_assert(sizeof(bh_process_objects_t) == 32, "process objects ABI size");
 _Static_assert(sizeof(bh_process_reserve_t) == 32, "process reserve ABI size");
 _Static_assert(offsetof(bh_process_reserve_t, objects) == 16, "process reserve objects offset");
+_Static_assert(sizeof(bh_process_budget_t) == 24, "process budget ABI size");
+_Static_assert(offsetof(bh_process_budget_t, budget_us) == 16, "process budget time offset");
 _Static_assert(sizeof(bh_process_exit_t) == 24, "process exit ABI size");
 _Static_assert(offsetof(bh_process_exit_t, status) == 12, "process exit status offset");
 _Static_assert(sizeof(bh_thread_request_t) == 40, "thread request ABI size");
