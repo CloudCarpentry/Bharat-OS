@@ -104,6 +104,10 @@ reasons are in [ADR-058](../../../adr/ADR-058-priority-inheritance.md), and the 
 The check of threads that runs at every start has the three threads of the picture. If the medium one kept the low one
 from running, the urgent one would never get the lock, and the start would fail.
 
+**Linux programs** get the same with `pthread_mutexattr_setprotocol(PTHREAD_PRIO_INHERIT)`, which uses the futex
+operations 6, 7 and 8. If the holder ends, one of the waiting threads gets the lock, as on Linux. So far all threads of
+a Linux program have the same priority, because there is no call to change it. Such a lock works, but raises nobody yet.
+
 ## What does not work yet
 
 - **A program without a budget is not limited.** If it never stops computing, it keeps its CPU, and every program
@@ -112,8 +116,9 @@ from running, the urgent one would never get the lock, and the start would fail.
   deadline, because that depends on the product.
 - **A deadline before the end of the period is not watched.** `SCHED_POLICY_EDF`, `sched_admission_edf()` and `sched_admission_rms()` exist, but
   only kernel self-tests use them. They never give the time of an ended thread back.
-- **Only `bh_rt_mutex_t` has priority inheritance.** Other locks, those of Linux programs, locks between two programs
-  and requests to a service do not have it.
+- **Only `bh_rt_mutex_t` and `PTHREAD_PRIO_INHERIT` locks have priority inheritance.** Other locks, locks between two
+  programs and requests to a service do not have it.
+- **Linux programs cannot set the priority of a thread.**
 - **The end of an asynchronous IPC request can raise a thread's priority**, and nothing lowers it again.
 - **The kernel itself is not interrupted by another thread.** The longest system call delays every other thread of
   that CPU, and its length is not proven.

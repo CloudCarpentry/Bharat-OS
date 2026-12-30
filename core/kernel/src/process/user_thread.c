@@ -152,7 +152,7 @@ kstatus_t user_thread_wait_word(uintptr_t request) {
                           req.ticks == BH_WAIT_FOREVER ? THREAD_WAIT_FOREVER : req.ticks);
 }
 
-static kstatus_t lock_wait(uintptr_t address, uint32_t expected, uint64_t holder, uint64_t ticks) {
+kstatus_t user_lock_wait(uintptr_t address, uint32_t expected, uint64_t holder, uint64_t ticks) {
     /* As in user_word_wait(): the holder finds us, or we see here that it changed the word */
     thread_lock_wait_begin(address, holder);
     uint32_t value = 0U;
@@ -177,8 +177,8 @@ kstatus_t user_thread_lock_word(const bh_process_t *process, uintptr_t request) 
     if (req.number != 0U || (req.expected & BH_LOCK_WAITERS) == 0U) return K_ERR_INVALID_ARG;
     /* 0 is no thread. The wait then ends at once, but only if the word still says this. */
     const uint64_t holder = sched_find_thread_number(process, req.expected & BH_LOCK_HOLDER);
-    return lock_wait((uintptr_t)req.address, req.expected, holder,
-                     req.ticks == BH_WAIT_FOREVER ? THREAD_WAIT_FOREVER : req.ticks);
+    return user_lock_wait((uintptr_t)req.address, req.expected, holder,
+                          req.ticks == BH_WAIT_FOREVER ? THREAD_WAIT_FOREVER : req.ticks);
 }
 
 static kstatus_t write_lock(uintptr_t address, uint32_t value) {

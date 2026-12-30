@@ -41,6 +41,11 @@ A new kind of lock says who has it, and the holder runs with at least the priori
   half changed.
 - **Budgets stay in force.** A raised thread uses the budget of its program.
 
+- **Linux programs use the same mechanism** through the futex operations 6, 7 and 8. The kernel then also takes free
+  locks, while the program does the same on another CPU, so it changes the word in one step (`user_word_replace()`).
+  Only builds with Linux programs contain that. If the holder ends, a waiting thread gets the lock with
+  `FUTEX_OWNER_DIED` set, because that is what Linux does.
+
 ## Alternatives
 
 - **A fixed priority for each lock** needs two system calls for each use, and somebody has to know the highest priority

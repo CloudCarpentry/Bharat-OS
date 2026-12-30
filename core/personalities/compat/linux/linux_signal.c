@@ -324,7 +324,7 @@ static void repeat_call(bh_thread_t *thread, trap_frame_t *frame) {
 
 static void repeat_unhandled(bh_thread_t *thread, trap_frame_t *frame) {
     uint64_t *repeat = word_of(thread, LINUX_THREAD_REPEAT);
-    if (*repeat != LINUX_REPEAT_BY_ACTION && *repeat != LINUX_REPEAT_UNHANDLED) return;
+    if (*repeat == LINUX_REPEAT_NOT || *repeat == LINUX_REPEAT_CONTINUED) return;
     repeat_call(thread, frame);
     *repeat = *word_of(thread, LINUX_THREAD_REPEAT_END) != 0U ? LINUX_REPEAT_CONTINUED
                                                              : LINUX_REPEAT_NOT;
@@ -332,7 +332,8 @@ static void repeat_unhandled(bh_thread_t *thread, trap_frame_t *frame) {
 
 static void repeat_handled(bh_thread_t *thread, trap_frame_t *frame, const linux_action_t *action) {
     uint64_t *repeat = word_of(thread, LINUX_THREAD_REPEAT);
-    if (*repeat == LINUX_REPEAT_BY_ACTION && (action->flags & LINUX_SA_RESTART) != 0U)
+    if (*repeat == LINUX_REPEAT_ALWAYS ||
+        (*repeat == LINUX_REPEAT_BY_ACTION && (action->flags & LINUX_SA_RESTART) != 0U))
         repeat_call(thread, frame);
     *repeat = LINUX_REPEAT_NOT;
 }

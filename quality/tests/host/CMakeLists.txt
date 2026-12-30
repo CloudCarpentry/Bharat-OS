@@ -1793,6 +1793,7 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
@@ -1839,6 +1840,7 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
@@ -1868,10 +1870,20 @@ if(BHARAT_BUILD_HOST_TESTS)
         compat/linux/test_linux_threads.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
     )
     target_include_directories(test_linux_threads PRIVATE ${LINUX_LAYER_INCLUDES})
     target_compile_definitions(test_linux_threads PRIVATE BHARAT_HOST_TEST=1)
     add_test(NAME host_test_linux_threads COMMAND test_linux_threads)
+
+    add_sched_test(host_test_linux_locks compat/linux/test_linux_locks.c)
+    target_sources(host_test_linux_locks PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/user_word.c)
+    target_include_directories(host_test_linux_locks PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/sched ${LINUX_LAYER_INCLUDES})
 
     add_executable(test_linux_exec
         compat/linux/test_linux_exec.c
@@ -1925,6 +1937,7 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
