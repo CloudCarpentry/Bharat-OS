@@ -2937,6 +2937,18 @@ target_compile_options(test_at_response_parser PRIVATE -UNDEBUG -Wall -Wextra -W
 add_test(NAME host_test_at_response_parser COMMAND test_at_response_parser)
 set_tests_properties(host_test_at_response_parser PROPERTIES LABELS "mobile;driver")
 
+add_executable(test_at_transaction_client
+    ${CMAKE_SOURCE_DIR}/quality/tests/mobile/host/test_at_transaction_client.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/at_response_parser.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/at_transaction_client.c
+)
+target_include_directories(test_at_transaction_client PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem
+)
+target_compile_options(test_at_transaction_client PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_at_transaction_client COMMAND test_at_transaction_client)
+set_tests_properties(host_test_at_transaction_client PROPERTIES LABELS "mobile;driver")
+
 add_executable(test_devmgr
     test_devmgr.c
     ${CMAKE_SOURCE_DIR}/core/services/devmgr/devmgr_core.c
