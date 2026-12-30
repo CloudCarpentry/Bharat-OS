@@ -2,9 +2,16 @@ name: Gate 4 / Nightly Qualification
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_pages:
+        description: Publish the generated static qualification dashboard to configured GitHub Pages
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   prepare-matrix:
@@ -18,7 +25,19 @@ jobs:
       - name: Generate matrix
         id: set-matrix
         run: |
-          RUN_TARGETS=$(python3 -c 'import yaml, json; targets = yaml.safe_load(open("quality/ci/nightly-qualification-targets.yaml"))["targets"]; print(json.dumps(targets))')
+          RUN_TARGETS=$(python3 - <<'PY'
+          import json, re, yaml
+          from pathlib import Path
+          paths = yaml.safe_load(Path("quality/ci/nightly-qualification-targets.yaml").read_text())["targets"]
+          targets = []
+          for target_path in paths:
+              name = yaml.safe_load(Path(target_path).read_text())["name"]
+              if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+                  raise SystemExit(f"unsafe or invalid target name: {name!r}")
+              targets.append({"target_yaml": target_path, "name": name})
+          print(json.dumps(targets))
+          PY
+          )
           echo "run_targets=$RUN_TARGETS" >> $GITHUB_OUTPUT
 
   qualification-qemu:
@@ -27,28 +46,42 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target_yaml: ${{ fromJson(needs.prepare-matrix.outputs.run_targets) }}
+        target: ${{ fromJson(needs.prepare-matrix.outputs.run_targets) }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Dependencies
         run: tools/environment/setup.sh --profile build --profile qemu
       - name: Build and Run Tests
+        id: qemu
+        env:
+          TARGET_YAML: ${{ matrix.target.target_yaml }}
+          TARGET_NAME: ${{ matrix.target.name }}
         run: |
-          python3 tools/build.py all --target-yaml ${{ matrix.target_yaml }} --smoke
+          mkdir -p build/qualification-logs
+          set -o pipefail
+          python3 tools/build.py all --target-yaml "$TARGET_YAML" --smoke 2>&1 | tee "build/qualification-logs/$TARGET_NAME.log"
         timeout-minutes: 20
-      - name: Upload QEMU Logs on Failure
-        if: failure()
+      - name: Stage target evidence
+        if: always()
+        env:
+          JOB_RESULT: ${{ job.status }}
+          TARGET_YAML: ${{ matrix.target.target_yaml }}
+          TARGET_NAME: ${{ matrix.target.name }}
+        run: |
+          python3 tools/qualification/report.py stage-target \
+            --output "build/qualification-evidence/$TARGET_NAME" \
+            --target-yaml "$TARGET_YAML" \
+            --result "$JOB_RESULT" \
+            --revision "$GITHUB_SHA" \
+            --log "build/qualification-logs/$TARGET_NAME.log"
+      - name: Upload target evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gate4-qualification-qemu-logs-${{ strategy.job-index }}
-          path: |
-            build/
-            !build/**/*.o
-            !build/**/*.a
-            !build/**/*.d
-            build/**/*.log
-            build/**/*.json
-            build/**/Testing/
+          name: gate4-evidence-qemu-${{ matrix.target.name }}
+          path: build/qualification-evidence/${{ matrix.target.name }}/
+          if-no-files-found: warn
+          retention-days: 90
 
   reproducibility-check:
     runs-on: ubuntu-latest
@@ -60,16 +93,21 @@ jobs:
           tools/environment/setup.sh --profile build
           sudo apt-get install -y --no-install-recommends diffoscope
       - name: Build A
+        id: build_a
         timeout-minutes: 10
         run: |
-          python3 tools/build.py build --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml
+          set -o pipefail
+          python3 tools/build.py build --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml 2>&1 | tee build-a.log
           mv build build_A
       - name: Build B
+        id: build_b
         timeout-minutes: 10
         run: |
-          python3 tools/build.py build --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml
+          set -o pipefail
+          python3 tools/build.py build --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml 2>&1 | tee build-b.log
           mv build build_B
       - name: Compare Artifacts
+        id: compare
         timeout-minutes: 5
         run: |
           ELF_A="build_A/x86_64-qemu-desktop-release/kernel/kernel.elf"
@@ -78,17 +116,32 @@ jobs:
           test -f "$ELF_B" || { echo "Missing artifact: $ELF_B"; exit 1; }
           sha256sum "$ELF_A" "$ELF_B"
           diffoscope "$ELF_A" "$ELF_B"
-      - name: Upload Logs on Failure
-        if: failure()
+      - name: Record reproducibility evidence
+        if: always()
+        env:
+          JOB_RESULT: ${{ job.status }}
+          COMPARE_OUTCOME: ${{ steps.compare.outcome || 'skipped' }}
+        run: |
+          mkdir -p build/qualification-evidence
+          python3 tools/qualification/report.py record-job \
+            --output build/qualification-evidence/job-evidence.json \
+            --job reproducibility-check --result "$JOB_RESULT" --revision "$GITHUB_SHA" \
+            --step "reproducibility=$COMPARE_OUTCOME"
+          python3 tools/qualification/report.py record-reproducibility \
+            --output build/qualification-evidence/reproducibility.json \
+            --artifact-a build_A/x86_64-qemu-desktop-release/kernel/kernel.elf \
+            --artifact-b build_B/x86_64-qemu-desktop-release/kernel/kernel.elf
+          for file in build-a.log build-b.log; do
+            if [ -f "$file" ]; then cp "$file" build/qualification-evidence/; fi
+          done
+      - name: Upload reproducibility evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gate4-reproducibility-logs
-          path: |
-            build_A/
-            build_B/
-            !**/*.o
-            !**/*.a
-            !**/*.d
+          name: gate4-evidence-reproducibility
+          path: build/qualification-evidence/
+          if-no-files-found: warn
+          retention-days: 90
 
   performance-gate:
     runs-on: ubuntu-26.04
@@ -97,11 +150,45 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Dependencies
         run: tools/environment/setup.sh --profile build --profile qemu
-      - name: Run Performance Benchmarks
+      - name: Run HMEM benchmarks
+        id: hmem
         run: |
-          python3 tools/bench/run_hmem_bench.py --matrix
-          # Checks that every measurement completes. The times are not judged.
-          python3 tools/bench/run_smp_bench.py --boots 1 --timeout 300
+          mkdir -p build/bench-results build/qualification-evidence
+          set -o pipefail
+          python3 tools/bench/run_hmem_bench.py --matrix --output build/bench-results 2>&1 | tee build/qualification-evidence/hmem.log
+      - name: Run SMP benchmarks
+        id: smp
+        run: |
+          mkdir -p build/bench-results
+          set -o pipefail
+          python3 tools/bench/run_smp_bench.py --boots 1 --timeout 300 --output build/bench-results 2>&1 | tee build/qualification-evidence/smp.log
+      - name: Record benchmark evidence
+        if: always()
+        env:
+          JOB_RESULT: ${{ job.status }}
+          HMEM_OUTCOME: ${{ steps.hmem.outcome || 'skipped' }}
+          SMP_OUTCOME: ${{ steps.smp.outcome || 'skipped' }}
+        run: |
+          mkdir -p build/qualification-evidence
+          python3 tools/qualification/report.py record-job \
+            --output build/qualification-evidence/job-evidence.json \
+            --job performance-gate --result "$JOB_RESULT" --revision "$GITHUB_SHA" \
+            --step "hmem=$HMEM_OUTCOME" --step "smp=$SMP_OUTCOME"
+          python3 tools/qualification/report.py record-emulators \
+            --output build/qualification-evidence/emulator-versions.json
+          for file in build/bench-results/hmem_bench.json build/bench-results/hmem_bench.csv \
+                      build/bench-results/smp_bench.json build/bench-results/smp_bench.md \
+                      build/bench-results/*.log; do
+            if [ -f "$file" ]; then cp "$file" build/qualification-evidence/; fi
+          done
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate4-evidence-performance
+          path: build/qualification-evidence/
+          if-no-files-found: warn
+          retention-days: 90
 
   host-sanitizers-and-valgrind:
     runs-on: ubuntu-latest
@@ -110,38 +197,200 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build clang libclang-rt-dev valgrind
-      - name: Configure CMake (Sanitizers)
-        run: cmake --preset host-test-asan
+      - name: Configure CMake (ASan and UBSan)
+        id: configure_asan
+        run: |
+          mkdir -p build/qualification-evidence
+          set -o pipefail
+          cmake --preset host-test-asan 2>&1 | tee build/qualification-evidence/asan-configure.log
       - name: Build Host Tests (Sanitizers)
-        run: cmake --build --preset host-test-asan
+        id: build_asan
+        run: |
+          set -o pipefail
+          cmake --build --preset host-test-asan 2>&1 | tee build/qualification-evidence/asan-build.log
       - name: Run Host Tests (Sanitizers)
-        run: ctest --preset host-test-asan -j 4 --output-on-failure
+        id: asan
+        run: |
+          set -o pipefail
+          ctest --preset host-test-asan -j 4 --output-on-failure --output-junit build/qualification-evidence/asan-results.xml 2>&1 | tee build/qualification-evidence/asan-tests.log
       - name: Configure CMake (Valgrind)
-        run: cmake --preset host-test-valgrind
+        id: configure_valgrind
+        run: |
+          set -o pipefail
+          cmake --preset host-test-valgrind 2>&1 | tee build/qualification-evidence/valgrind-configure.log
       - name: Build Host Tests (Valgrind)
-        run: cmake --build --preset host-test-valgrind
+        id: build_valgrind
+        run: |
+          set -o pipefail
+          cmake --build --preset host-test-valgrind 2>&1 | tee build/qualification-evidence/valgrind-build.log
       - name: Run Host Tests (Valgrind)
-        run: ctest --preset host-test-valgrind --output-on-failure -j 4
-      - name: Upload Test Results on Failure
-        if: failure()
+        id: valgrind
+        run: |
+          set -o pipefail
+          ctest --preset host-test-valgrind --output-on-failure -j 4 --output-junit build/qualification-evidence/valgrind-results.xml 2>&1 | tee build/qualification-evidence/valgrind-tests.log
+      - name: Record host test evidence
+        if: always()
+        env:
+          JOB_RESULT: ${{ job.status }}
+          ASAN_OUTCOME: ${{ steps.asan.outcome || 'skipped' }}
+          VALGRIND_OUTCOME: ${{ steps.valgrind.outcome || 'skipped' }}
+          CONFIGURE_ASAN: ${{ steps.configure_asan.outcome || 'skipped' }}
+          BUILD_ASAN: ${{ steps.build_asan.outcome || 'skipped' }}
+          CONFIGURE_VALGRIND: ${{ steps.configure_valgrind.outcome || 'skipped' }}
+          BUILD_VALGRIND: ${{ steps.build_valgrind.outcome || 'skipped' }}
+        run: |
+          python3 tools/qualification/report.py record-job \
+            --output build/qualification-evidence/job-evidence.json \
+            --job host-sanitizers-and-valgrind --result "$JOB_RESULT" --revision "$GITHUB_SHA" \
+            --step "asan=$ASAN_OUTCOME" --step "valgrind=$VALGRIND_OUTCOME" \
+            --step "configure_asan=$CONFIGURE_ASAN" --step "build_asan=$BUILD_ASAN" \
+            --step "configure_valgrind=$CONFIGURE_VALGRIND" --step "build_valgrind=$BUILD_VALGRIND"
+          for test_dir in build/host-test-asan/Testing build/host-test-valgrind/Testing; do
+            if [ -d "$test_dir" ]; then
+              name="$(basename "$(dirname "$test_dir")")"
+              cp -R "$test_dir" "build/qualification-evidence/$name-Testing"
+            fi
+          done
+      - name: Upload host test evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gate4-sanitizer-valgrind-results
-          path: |
-            build/host-test-asan/Testing/
-            build/host-test-valgrind/Testing/
+          name: gate4-evidence-host-tests
+          path: build/qualification-evidence/
+          if-no-files-found: warn
+          retention-days: 90
 
   gate4-summary:
-    name: Gate 4 / Nightly Qualification Summary
+    name: Gate 4 / Qualification Reports
     runs-on: ubuntu-latest
     if: always()
-    needs: [qualification-qemu, reproducibility-check, performance-gate, host-sanitizers-and-valgrind]
+    needs: [prepare-matrix, qualification-qemu, reproducibility-check, performance-gate, host-sanitizers-and-valgrind]
+    outputs:
+      report_ready: ${{ steps.generate.outputs.report_ready }}
     steps:
-      - name: Check Status
+      - uses: actions/checkout@v4
+      - name: Install report dependencies
         run: |
-          if [ "${{ needs.qualification-qemu.result }}" != "success" ] || \
-             [ "${{ needs.reproducibility-check.result }}" != "success" ] || \
-             [ "${{ needs.performance-gate.result }}" != "success" ] || \
-             [ "${{ needs.host-sanitizers-and-valgrind.result }}" != "success" ]; then
-            /bin/false
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-yaml
+      - name: Prepare evidence directories
+        run: mkdir -p build/qualification-artifacts build/qualification-history build/qualification-report
+      - name: Download current-run evidence
+        if: always()
+        uses: actions/download-artifact@v4
+        with:
+          pattern: gate4-evidence-*
+          path: build/qualification-artifacts
+          merge-multiple: false
+          if-no-artifact-found: warn
+      - name: Download recent qualification history
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/qualification/report.py download-history \
+            --output build/qualification-history \
+            --current-run-id "$GITHUB_RUN_ID" \
+            --repository "$GITHUB_REPOSITORY" \
+            --limit 10
+          if [ -f build/qualification-history/history-index.json ]; then
+            cp build/qualification-history/history-index.json build/qualification-artifacts/history-index.json
           fi
+      - name: Generate JSON, Markdown, HTML, and dashboard
+        id: generate
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARE_RESULT: ${{ needs.prepare-matrix.result }}
+          QEMU_RESULT: ${{ needs.qualification-qemu.result }}
+          REPRODUCIBILITY_RESULT: ${{ needs.reproducibility-check.result }}
+          PERFORMANCE_RESULT: ${{ needs.performance-gate.result }}
+          HOST_TEST_RESULT: ${{ needs.host-sanitizers-and-valgrind.result }}
+        run: |
+          RUN_STARTED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)"
+          python3 tools/qualification/report.py generate \
+            --repo-root . \
+            --artifacts build/qualification-artifacts \
+            --history-dir build/qualification-history \
+            --output build/qualification-report \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --branch "$GITHUB_REF_NAME" \
+            --revision "$GITHUB_SHA" \
+            --started-at "$RUN_STARTED_AT" \
+            --workflow-result "prepare-matrix=$PREPARE_RESULT" \
+            --workflow-result "qualification-qemu=$QEMU_RESULT" \
+            --workflow-result "reproducibility-check=$REPRODUCIBILITY_RESULT" \
+            --workflow-result "performance-gate=$PERFORMANCE_RESULT" \
+            --workflow-result "host-sanitizers-and-valgrind=$HOST_TEST_RESULT" \
+            --summary-path "$GITHUB_STEP_SUMMARY"
+      - name: Note report-generation failure
+        if: always() && steps.generate.outcome != 'success'
+        run: |
+          echo "## Qualification reporting" >> "$GITHUB_STEP_SUMMARY"
+          echo "**BLOCKED:** report generation did not complete successfully. See this job's logs." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload qualification report and selected evidence
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate4-qualification-report-${{ github.run_id }}-${{ github.sha }}
+          path: build/qualification-report/
+          if-no-files-found: warn
+          retention-days: 90
+          overwrite: true
+      - name: Link retained report artifact
+        if: always() && steps.upload.outputs.artifact-url != ''
+        env:
+          REPORT_ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          echo "[Download JSON, Markdown, HTML, dashboard, and selected raw evidence]($REPORT_ARTIFACT_URL)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve mandatory Gate 4 failure status
+        if: always() && steps.generate.outcome == 'success' && steps.generate.outputs.overall_status != 'PASS'
+        run: |
+          echo "Qualification status is ${{ steps.generate.outputs.overall_status }}; retaining a failing workflow conclusion."
+          exit 1
+
+  publish-pages:
+    name: Optional GitHub Pages qualification dashboard
+    runs-on: ubuntu-latest
+    if: always() && inputs.publish_pages && needs.gate4-summary.outputs.report_ready == 'true'
+    needs: [gate4-summary]
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check GitHub Pages configuration
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" >/dev/null 2>&1; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::GitHub Pages configuration could not be confirmed; no Pages deployment was attempted."
+            echo "Pages was requested, but its configuration could not be confirmed. Ensure Pages is enabled with GitHub Actions as the build and deployment source, and that the workflow token can read Pages settings, then rerun Gate 4 with publishing enabled." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Download this run's report artifact
+        if: steps.pages.outputs.configured == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: gate4-qualification-report-${{ github.run_id }}-${{ github.sha }}
+          path: build/published
+      - name: Configure GitHub Pages
+        if: steps.pages.outputs.configured == 'true'
+        uses: actions/configure-pages@v5
+      - name: Prepare Pages artifact
+        if: steps.pages.outputs.configured == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/published/site
+      - name: Deploy qualification dashboard
+        id: deployment
+        if: steps.pages.outputs.configured == 'true'
+        uses: actions/deploy-pages@v4
