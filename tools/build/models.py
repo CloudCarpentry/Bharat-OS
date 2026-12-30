@@ -50,12 +50,22 @@ class DtbConfig:
     handoff_register: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class BootImageRegion:
+    name: str
+    origin: int
+    length: int
+    alignment: int
+    next_region: Optional[str] = None
+
+
 @dataclass
 class BootConfig:
     protocol: str             # linux_arm64 | multiboot2 | opensbi_payload | raw_entry | uefi | ...
     artifact_format: str      # elf | raw_bin | boot_image | efi | flash_image
     dtb: DtbConfig
     cmdline: Optional[str] = None
+    init_module_region: Optional[BootImageRegion] = None
 
 
 @dataclass
