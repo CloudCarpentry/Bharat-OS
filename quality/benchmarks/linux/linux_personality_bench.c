@@ -18,6 +18,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -565,11 +566,29 @@ static void measure_pipe_between_programs(void) {
     }
 }
 
+static void report_boot_evidence(void) {
+    struct utsname info;
+    const char *release = "unknown";
+    const char *machine = "unknown";
+    if (uname(&info) == 0) {
+        release = info.release;
+        machine = info.machine;
+    }
+    long cpus_online = sysconf(_SC_NPROCESSORS_ONLN);
+    if (cpus_online < 0) cpus_online = 0;
+    printf("LINUX_BENCH_BOOT: start\n");
+    printf("LINUX_BENCH_SYS: kernel=%s machine=%s cpus_online=%ld batches=%d "
+           "singles=%d slow_batch_ops=%d\n",
+           release, machine, cpus_online, BATCHES, SINGLES, BATCH_OF_SLOW_ONES);
+    fflush(stdout);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--exit") == 0) return 0;
     /* The launcher offers the program under this path. Linux started it from a file. */
     g_own_path = argv[0][0] == '/' ? argv[0] : "/bin/linux_hello";
     setvbuf(stdout, NULL, _IOLBF, 0);
+    report_boot_evidence();
     count_moves();
 
     measure("syscall.getpid", 2000, op_syscall_getpid);

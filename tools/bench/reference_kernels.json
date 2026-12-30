@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "description": "Pinned reference Linux kernels for historical and cross-host comparison. Do not change versions or hashes silently; update this file deliberately with reviewed evidence.",
+  "reference_environment": {
+    "ubuntu": "24.04 (noble)",
+    "ubuntu_reference_run": "26.04",
+    "qemu": "8.2.2 (verified in workspace); CI reference QEMU 10.2.1",
+    "cross_gcc": "13.3.0 (verified non-vector riscv64 toolchain); reference GCC 15.2.0 requires non-vector toolchain selection",
+    "cpus": 4
+  },
+  "kernels": {
+    "x86_64": {
+      "suite": "noble",
+      "dpkg_arch": "amd64",
+      "package": "linux-image-6.8.0-163-generic",
+      "version": "6.8.0-163.163",
+      "sha256": "fd1bce36d1f445baf7e5c93bf05c0eb33ae48889dddc099401f7c7f3a90ceb65"
+    },
+    "arm64": {
+      "suite": "noble",
+      "dpkg_arch": "arm64",
+      "package": "linux-image-6.8.0-163-generic",
+      "version": "6.8.0-163.163",
+      "sha256": "ee556360297b33ae5b6f5bcd730a5e6ddebdf7090d9543ad89ae2b85cb716ab2"
+    },
+    "riscv64": {
+      "suite": "noble",
+      "dpkg_arch": "riscv64",
+      "package": "linux-image-7.0.0-43-generic",
+      "version": "7.0.0-43.43.1~24.04.2",
+      "sha256": "ceedf027817015defc6236d377b390b0404bb2c4503c7e0e59a1b67a809a25fa"
+    },
+    "arm32": {
+      "suite": "noble",
+      "dpkg_arch": "armhf",
+      "package": "linux-image-6.8.0-163-generic",
+      "version": "6.8.0-163.163",
+      "sha256": "ac15d212f7510adc4215615c6a5fccf4049c3ca7d37d348b87834e1646a91569"
+    }
+  }
+}

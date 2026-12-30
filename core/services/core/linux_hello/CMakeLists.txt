@@ -23,20 +23,81 @@ elseif(LINUX_CPU STREQUAL "RISCV-64")
         set(BHARAT_RISCV64_LINUX_CC "" CACHE FILEPATH
             "Explicit riscv64 Linux C compiler; required to be a scalar rv64gc/lp64d toolchain")
     endif()
-    if(BHARAT_RISCV64_LINUX_CC)
-        set(LINUX_CC_NAMES ${BHARAT_RISCV64_LINUX_CC})
-    else()
-        set(LINUX_CC_NAMES riscv64-linux-gnu-gcc)
-    endif()
-    set(LINUX_CC_PACKAGE "gcc-riscv64-linux-gnu")
+    # Ubuntu 24.04's GCC 13 cross compiler and static libc avoid RISC-V vector
+    # instructions. Newer toolchains can define __riscv_vector and may pull
+    # vector routines into static libc even with -march=rv64gc, which the
+    # current userspace does not enable. Probe candidates and select the first
+    # verified non-vector compiler with a static libc; the mandatory
+    # __riscv_vector check below is retained.
+    set(LINUX_CC_NAMES
+        riscv64-linux-gnu-gcc-13
+        riscv64-linux-gnu-gcc-12
+        riscv64-linux-gnu-gcc-14
+        riscv64-linux-gnu-gcc-11
+        riscv64-linux-gnu-gcc)
+    set(LINUX_CC_PACKAGE "gcc-13-riscv64-linux-gnu libc6-dev-riscv64-cross (Ubuntu 24.04) or gcc-riscv64-linux-gnu with a compatible non-vector static libc")
     set(LINUX_CC_FLAGS -static -march=rv64gc -mabi=lp64d) # Ubuntu 24.04 has no static-pie start files for it
 else()
     message(FATAL_ERROR "Linux programs do not run on ${LINUX_CPU} yet")
 endif()
-find_program(BHARAT_LINUX_PROGRAM_CC NAMES ${LINUX_CC_NAMES}
-             DOC "C compiler for Linux programs of the target CPU, with a static C library")
-if(NOT BHARAT_LINUX_PROGRAM_CC)
-    message(FATAL_ERROR "BHARAT_ENABLE_COMPAT_LINUX needs gcc for ${LINUX_CPU} Linux and its static C library (Ubuntu: ${LINUX_CC_PACKAGE})")
+
+function(_bharat_linux_program_cc_usable cc out_var)
+    set(${out_var} FALSE PARENT_SCOPE)
+    if(NOT cc)
+        return()
+    endif()
+    # The static C library must exist for this compiler, and a RISC-V toolchain
+    # must not define __riscv_vector. The vector check is mandatory.
+    execute_process(COMMAND "${cc}" -print-file-name=libc.a
+                    OUTPUT_VARIABLE _libc_a OUTPUT_STRIP_TRAILING_WHITESPACE
+                    RESULT_VARIABLE _libc_rc ERROR_QUIET)
+    if(NOT _libc_rc EQUAL 0 OR NOT EXISTS "${_libc_a}")
+        return()
+    endif()
+    if(LINUX_CPU STREQUAL "RISCV-64")
+        execute_process(COMMAND "${cc}" -dM -E -x c /dev/null
+                        OUTPUT_VARIABLE _macros RESULT_VARIABLE _macro_rc
+                        ERROR_QUIET)
+        if(NOT _macro_rc EQUAL 0)
+            return()
+        endif()
+        if(_macros MATCHES "__riscv_vector")
+            message(STATUS "${cc} and its static libc define __riscv_vector; skipping it (Ubuntu 24.04 has a compatible compiler)")
+            return()
+        endif()
+    endif()
+    set(${out_var} TRUE PARENT_SCOPE)
+endfunction()
+
+set(_bharat_explicit_cc "${BHARAT_LINUX_PROGRAM_CC}")
+if(LINUX_CPU STREQUAL "RISCV-64" AND NOT _bharat_explicit_cc AND BHARAT_RISCV64_LINUX_CC)
+    set(_bharat_explicit_cc "${BHARAT_RISCV64_LINUX_CC}")
+endif()
+if(_bharat_explicit_cc)
+    _bharat_linux_program_cc_usable("${_bharat_explicit_cc}" _usable)
+    if(NOT _usable)
+        message(FATAL_ERROR "${_bharat_explicit_cc} cannot build ${LINUX_CPU} Linux programs: missing static libc or (for RISC-V 64) it and its C library define __riscv_vector and use vector instructions, which the kernel does not turn on for programs yet. Use the Ubuntu 24.04 non-vector toolchain.")
+    endif()
+    set(BHARAT_LINUX_PROGRAM_CC "${_bharat_explicit_cc}" CACHE FILEPATH
+        "C compiler for Linux programs of the target CPU, with a static C library" FORCE)
+else()
+    set(_bharat_selected_cc "")
+    foreach(_candidate IN LISTS LINUX_CC_NAMES)
+        unset(_found_cc CACHE)
+        find_program(_found_cc NAMES ${_candidate})
+        if(_found_cc)
+            _bharat_linux_program_cc_usable("${_found_cc}" _usable)
+            if(_usable)
+                set(_bharat_selected_cc "${_found_cc}")
+                break()
+            endif()
+        endif()
+    endforeach()
+    if(NOT _bharat_selected_cc)
+        message(FATAL_ERROR "BHARAT_ENABLE_COMPAT_LINUX needs gcc for ${LINUX_CPU} Linux and a compatible static C library (Ubuntu: ${LINUX_CC_PACKAGE}); for RISC-V 64 the compiler and static libc must not define __riscv_vector. Use the Ubuntu 24.04 non-vector toolchain.")
+    endif()
+    set(BHARAT_LINUX_PROGRAM_CC "${_bharat_selected_cc}" CACHE FILEPATH
+        "C compiler for Linux programs of the target CPU, with a static C library" FORCE)
 endif()
 
 if(LINUX_CPU STREQUAL "RISCV-64")
