@@ -458,6 +458,17 @@ static void test_flash_xip_loader(bh_process_t *process) {
     seg1->memsz = 2U * PAGE_SIZE;
     assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) == K_ERR_UNSUPPORTED);
     unload();
+
+    /* 11. Guard page below stack_base is unmapped and stack is RW (never EXEC) */
+    make_xip_file(2U, 5U, flash_addr + PAGE_SIZE, flash_addr + PAGE_SIZE);
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) == K_OK);
+    const mapping_t *stack_map = mapping_of(res.user_stack_top - PAGE_SIZE);
+    assert(stack_map != NULL);
+    assert(stack_map->prot == (VM_PROT_USER | VM_PROT_READ | VM_PROT_WRITE));
+    const uintptr_t stack_bottom = res.user_stack_top - BHARAT_CONFIG_NATIVE_USER_STACK_SIZE;
+    const mapping_t *guard_map = mapping_of(stack_bottom - PAGE_SIZE);
+    assert(guard_map == NULL || (guard_map->prot & VM_PROT_WRITE) == 0U);
+    unload();
 }
 #endif
 
