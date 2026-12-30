@@ -450,6 +450,14 @@ static void test_flash_xip_loader(bh_process_t *process) {
     assert(g_account.used == 0U);
     for (uint32_t m = 0; m < PAGES; ++m) assert(g_mappings[m].size == 0U);
     unload();
+
+    /* 10. Static ET_EXEC XIP image exceeding 4 KiB gp-relative SRAM window is rejected */
+    make_xip_file(2U, 5U, flash_addr + PAGE_SIZE, flash_addr + PAGE_SIZE);
+    segment_header_t *seg1 = (segment_header_t *)(g_xip_flash + sizeof(file_header_t) + sizeof(segment_header_t));
+    seg1->vaddr = 0U;
+    seg1->memsz = 2U * PAGE_SIZE;
+    assert(bh_user_image_load(process, &g_aspace, &xip_img, &res) == K_ERR_UNSUPPORTED);
+    unload();
 }
 #endif
 

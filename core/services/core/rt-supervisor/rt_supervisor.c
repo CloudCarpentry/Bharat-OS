@@ -394,6 +394,57 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
 #endif
 }
 
+static void rt_verify_flash_xip(void) {
+    rt_program_t xip_a = {0};
+    if (!rt_launch_module("apps/xip_demo", 1001U, false, 0U, &xip_a)) {
+        return; /* Flash XIP module not attached on this target; skip cleanly */
+    }
+    rt_program_t xip_b = {0};
+    if (!rt_launch_module("apps/xip_demo", 1002U, false, 0U, &xip_b)) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP second instance failed launch\n", 101);
+    }
+
+    uint32_t type_a = 0U, type_b = 0U;
+    int32_t status_a = -1, status_b = -1;
+    if (!rt_report_status(&xip_a, REPORT_TICKS, &type_a, &status_a) ||
+        type_a != BH_BOOTSTRAP_EVENT_READY || status_a != 0) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP instance A failed\n", 102);
+    }
+    if (!rt_report_status(&xip_b, REPORT_TICKS, &type_b, &status_b) ||
+        type_b != BH_BOOTSTRAP_EVENT_READY || status_b != 0) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP instance B failed\n", 103);
+    }
+    if (!rt_end(&xip_a) || !rt_end(&xip_b)) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP instance cleanup failed\n", 104);
+    }
+
+    /* Probe unauthorized Flash write rejection (role 1009 attempts store to .rodata in Flash) */
+    rt_program_t xip_fault = {0};
+    if (!rt_launch_module("apps/xip_demo", 1009U, false, 0U, &xip_fault)) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP fault-probe launch failed\n", 105);
+    }
+    uint32_t type_f = 0U;
+    int32_t status_f = 0;
+    if (rt_report_status(&xip_fault, REPORT_TICKS, &type_f, &status_f) &&
+        type_f == BH_BOOTSTRAP_EVENT_READY) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP Flash write was NOT rejected\n", 106);
+    }
+    (void)rt_end(&xip_fault);
+
+    /* Launch third instance after reap to prove SRAM quota reclamation */
+    rt_program_t xip_c = {0};
+    uint32_t type_c = 0U;
+    int32_t status_c = -1;
+    if (!rt_launch_module("apps/xip_demo", 1003U, false, 0U, &xip_c) ||
+        !rt_report_status(&xip_c, REPORT_TICKS, &type_c, &status_c) ||
+        type_c != BH_BOOTSTRAP_EVENT_READY || status_c != 0 ||
+        !rt_end(&xip_c)) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP quota reuse failed\n", 107);
+    }
+
+    rt_log("RT_FLASH_XIP: PASS\n");
+}
+
 void _start(const bharat_user_startup_t *startup) {
     rt_log("RT_SUPERVISOR: ENTERED\n");
 
@@ -419,6 +470,7 @@ void _start(const bharat_user_startup_t *startup) {
     g_bootstrap_cap = (uint32_t)startup->bootstrap.bootstrap_cap;
     g_self_process_cap = (uint32_t)startup->bootstrap.self_process_cap;
     rt_run_programs(&startup->bootstrap);
+    rt_verify_flash_xip();
 
     rt_log("RT_RUNTIME: STABLE\n");
 
