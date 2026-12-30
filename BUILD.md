@@ -975,8 +975,10 @@ python3 tools/check_implementation_maturity.py --profile RELEASE
 ## Architecture dependency linting
 
 The layer-reference and CMake target-dependency gates apply the repository's
-checked-in technical-debt baselines by default, so the standard commands fail
-only for new architecture-boundary regressions:
+checked-in technical-debt baselines by default. The CMake verifier reads the
+latest File API reply index and analyzes every codemodel configuration; a
+missing or inconsistent graph fails regardless of `--strict`. With `--strict`,
+unbaselined architecture violations also return non-zero:
 
 ```bash
 python3 tools/lint/check_layer_references.py --strict
