@@ -4,6 +4,33 @@ import subprocess
 from tools.build import compare_build_revisions as revisions
 
 
+def test_normalized_evidence_digest_ignores_temporary_worktree_path(tmp_path):
+    report_digests = []
+    for name in ("worktree-a", "worktree-b"):
+        worktree = tmp_path / name
+        worktree.mkdir()
+        report = tmp_path / f"{name}.json"
+        report.write_text(
+            json.dumps(
+                {
+                    "artifact": str(worktree / "build/kernel.elf"),
+                    "revision": "a" * 40,
+                }
+            ),
+            encoding="utf-8",
+        )
+        report_digests.append(revisions._normalized_evidence_sha256(report, worktree))
+
+    assert report_digests[0] == report_digests[1]
+
+
+def test_qualification_exit_codes_keep_report_only_non_failing():
+    assert revisions._exit_code("REPORT_ONLY") == 0
+    assert revisions._exit_code("PASS") == 0
+    assert revisions._exit_code("FAIL") == 1
+    assert revisions._exit_code("BLOCKED") == 2
+
+
 def _repository(path):
     subprocess.run(["git", "init", "-q", str(path)], check=True)
     subprocess.run(

@@ -12,8 +12,17 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tools.build.resource_reporting import (
+    ResourceReportError,
+    build_product_resource_report,
+    format_resource_markdown,
+)
+
+
 TARGETS = {
     "x86_64_desktop_gui": Path("delivery/targets/qemu/x86_64_desktop_gui.yaml"),
     "riscv32_rtos_mpu_small_headless": Path(
@@ -26,6 +35,11 @@ THRESHOLD_FLAGS = {
     "max_per_cpu_growth": "--max-per-cpu-growth",
     "max_packaged_growth": "--max-packaged-growth",
     "max_ram_growth": "--max-ram-growth",
+}
+RESOURCE_WARNING_FLAGS = {
+    "low_ram_headroom_bytes": "--low-ram-headroom-bytes",
+    "low_flash_headroom_bytes": "--low-flash-headroom-bytes",
+    "low_boot_headroom_bytes": "--low-boot-headroom-bytes",
 }
 
 
@@ -56,6 +70,31 @@ def _write_json(path: Path, result: dict[str, Any]) -> None:
     )
 
 
+def _normalized_evidence_sha256(path: Path, worktree: Path) -> str:
+    try:
+        evidence = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise QualificationBlocked(f"Cannot hash build evidence {path}: {exc}") from exc
+    worktree_prefix = str(worktree.resolve())
+
+    def normalize(value: Any) -> Any:
+        if isinstance(value, str):
+            return value.replace(worktree_prefix, "<WORKTREE>")
+        if isinstance(value, list):
+            return [normalize(item) for item in value]
+        if isinstance(value, dict):
+            return {key: normalize(item) for key, item in value.items()}
+        return value
+
+    canonical = json.dumps(
+        normalize(evidence),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _markdown(result: dict[str, Any]) -> str:
     lines = [
         "# Build footprint comparison",
@@ -84,6 +123,73 @@ def _markdown(result: dict[str, Any]) -> str:
             lines.append(f"\n- **BLOCKED:** {reason}")
         for reason in comparison.get("exceeded", []):
             lines.append(f"\n- **Threshold exceeded:** {reason}")
+    baseline_resources = result.get("baseline_resources")
+    candidate_resources = result.get("candidate_resources")
+    if isinstance(baseline_resources, dict) and isinstance(candidate_resources, dict):
+        baseline_metrics = baseline_resources.get("metrics") or {}
+        candidate_metrics = candidate_resources.get("metrics") or {}
+        resource_rows = (
+            ("Kernel ELF file bytes", baseline_metrics.get("kernel_elf_file_bytes"),
+             candidate_metrics.get("kernel_elf_file_bytes")),
+            ("Executable code bytes", baseline_metrics.get("executable_code_bytes"),
+             candidate_metrics.get("executable_code_bytes")),
+            ("Read-only data bytes", baseline_metrics.get("read_only_data_bytes"),
+             candidate_metrics.get("read_only_data_bytes")),
+            ("Initialized data bytes", baseline_metrics.get("initialized_data_bytes"),
+             candidate_metrics.get("initialized_data_bytes")),
+            ("BSS bytes", baseline_metrics.get("bss_bytes"), candidate_metrics.get("bss_bytes")),
+            ("Per-CPU storage bytes", baseline_metrics.get("per_cpu_storage_bytes"),
+             candidate_metrics.get("per_cpu_storage_bytes")),
+            ("Static lower-bound RAM bytes", baseline_metrics.get("static_lower_bound_ram_bytes"),
+             candidate_metrics.get("static_lower_bound_ram_bytes")),
+            ("Physically occupied RAM bytes", baseline_metrics.get("physically_occupied_ram_bytes"),
+             candidate_metrics.get("physically_occupied_ram_bytes")),
+            ("Flash storage bytes", baseline_metrics.get("flash_storage_bytes"),
+             candidate_metrics.get("flash_storage_bytes")),
+            ("Configured run RAM bytes", baseline_metrics.get("configured_run_ram_bytes"),
+             candidate_metrics.get("configured_run_ram_bytes")),
+        )
+        lines.extend(
+            [
+                "",
+                "## Product resource comparison",
+                "",
+                "| Resource | Baseline | Candidate | Delta |",
+                "|---|---:|---:|---:|",
+            ]
+        )
+        for label, baseline_value, candidate_value in resource_rows:
+            delta = (
+                candidate_value - baseline_value
+                if isinstance(baseline_value, (int, float))
+                and not isinstance(baseline_value, bool)
+                and isinstance(candidate_value, (int, float))
+                and not isinstance(candidate_value, bool)
+                else None
+            )
+            values = (
+                baseline_value if baseline_value is not None else "unknown",
+                candidate_value if candidate_value is not None else "unknown",
+                delta if delta is not None else "unknown",
+            )
+            lines.append(f"| {label} | {values[0]} | {values[1]} | {values[2]} |")
+        for label, report in (
+            ("Baseline", baseline_resources),
+            ("Candidate", candidate_resources),
+        ):
+            boot = (report.get("artifacts") or {}).get("boot_program") or {}
+            lines.extend(
+                [
+                    "",
+                    f"**{label} boot image:** {boot.get('status', 'BLOCKED')}; "
+                    f"{boot.get('artifact_size_bytes', 'unknown')} bytes file size, "
+                    f"{boot.get('aligned_artifact_bytes', 'unknown')} bytes aligned, "
+                    f"{boot.get('slot_capacity_bytes', 'unknown')} bytes capacity, "
+                    f"{boot.get('remaining_headroom_bytes', 'unknown')} bytes headroom.",
+                ]
+            )
+            for warning in report.get("warnings", []):
+                lines.append(f"- **{label} warning:** {warning}")
     if result.get("blocked"):
         lines.extend(["", "## Qualification blockers", ""])
         lines.extend(f"- {reason}" for reason in result["blocked"])
@@ -221,7 +327,12 @@ def _build_one(
             "sha256": expected_hash,
             "size_bytes": expected_size,
         },
-        "run_manifest_sha256": _sha256(run_manifest_path),
+        "normalized_report_sha256": _normalized_evidence_sha256(
+            footprint_path, worktree
+        ),
+        "normalized_run_manifest_sha256": _normalized_evidence_sha256(
+            run_manifest_path, worktree
+        ),
         "smoke_status": "PASS" if smoke else "NOT_RUN",
     }
 
@@ -254,7 +365,16 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--smoke", action="store_true", help="Run the target's normal smoke test")
     for argument, option in THRESHOLD_FLAGS.items():
         parser.add_argument(option, dest=argument, type=int)
+    for argument, option in RESOURCE_WARNING_FLAGS.items():
+        parser.add_argument(option, dest=argument, type=_nonnegative)
     return parser
+
+
+def _nonnegative(value: str) -> int:
+    parsed = int(value)
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("warning threshold must be non-negative")
+    return parsed
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -273,6 +393,11 @@ def main(argv: list[str] | None = None) -> int:
             key: value
             for key, value in vars(args).items()
             if key in THRESHOLD_FLAGS and value is not None
+        },
+        "warning_thresholds_bytes": {
+            key: value
+            for key, value in vars(args).items()
+            if key in RESOURCE_WARNING_FLAGS and value is not None
         },
         "blocked": [],
     }
@@ -347,12 +472,48 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 result["status"] = comparison.get("status", "BLOCKED")
             for label, run in zip(("baseline", "candidate"), runs):
+                try:
+                    resources = build_product_resource_report(
+                        run["footprint_report"],
+                        run["run_manifest"],
+                        run["target_yaml"],
+                        low_ram_headroom_bytes=args.low_ram_headroom_bytes,
+                        low_flash_headroom_bytes=args.low_flash_headroom_bytes,
+                        low_boot_headroom_bytes=args.low_boot_headroom_bytes,
+                    )
+                except ResourceReportError as exc:
+                    raise QualificationBlocked(
+                        f"{label} product resource evidence is unavailable: {exc}"
+                    ) from exc
+                result[f"{label}_resources"] = resources
+                _write_json(output_dir / f"{label}-resources.json", resources)
+                (output_dir / f"{label}-resources.md").write_text(
+                    format_resource_markdown(resources),
+                    encoding="utf-8",
+                )
                 result[f"{label}_artifact_provenance"] = {
                     "report_revision": run["revision"],
-                    "footprint_report_sha256": _sha256(run["footprint_report"]),
-                    "run_manifest_sha256": run["run_manifest_sha256"],
+                    "footprint_report_sha256": run["normalized_report_sha256"],
+                    "run_manifest_sha256": run["normalized_run_manifest_sha256"],
                     "kernel_elf": run["kernel_elf"],
+                    "boot_program": resources["artifacts"]["boot_program"],
                 }
+                if resources["status"] == "BLOCKED":
+                    result["blocked"].append(
+                        f"{label} product resource report is BLOCKED"
+                    )
+                elif resources["status"] == "FAIL":
+                    result["blocked"].append(
+                        f"{label} boot-image artifact verification failed"
+                    )
+            resource_statuses = [
+                result.get(f"{label}_resources", {}).get("status")
+                for label in ("baseline", "candidate")
+            ]
+            if "BLOCKED" in resource_statuses:
+                result["status"] = "BLOCKED"
+            elif "FAIL" in resource_statuses:
+                result["status"] = "FAIL"
         finally:
             for worktree in reversed(worktrees):
                 if worktree.exists():
@@ -382,7 +543,13 @@ def main(argv: list[str] | None = None) -> int:
     _write_json(output_dir / "comparison.json", result)
     (output_dir / "comparison.md").write_text(_markdown(result), encoding="utf-8")
     print((output_dir / "comparison.md").read_text(encoding="utf-8"))
-    return 0 if result["status"] in ("PASS", "REPORT_ONLY") else (1 if result["status"] == "FAIL" else 2)
+    return _exit_code(result["status"])
+
+
+def _exit_code(status: str) -> int:
+    if status in ("PASS", "REPORT_ONLY"):
+        return 0
+    return 1 if status == "FAIL" else 2
 
 
 def _sha256(path: Path) -> str:
