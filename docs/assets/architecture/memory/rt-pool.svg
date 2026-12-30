@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 676" role="img" aria-labelledby="title desc">
 <title id="title">RT_POOL: objects that wait for real-time threads</title>
-<desc id="desc">A thread of priority 8 or more takes a reserved object of its CPU. If none is left, this is counted and the thread is served by SLAB or the page allocator like all other threads. With RT_POOL_STRICT the request fails instead. Interrupt handlers never get reserved objects. Each CPU reserves 52 KiB: 128 objects of 32 bytes, 64 of 64, 32 of 128, 16 of 256, 8 of 512, 8 of 1024, 4 of 2048 and 4 of 4096.</desc>
+<desc id="desc">A thread of priority 8 or more takes a reserved object of its CPU. If none is left, this is counted and the thread is served by SLAB or the page allocator like all other threads. With RT_POOL_STRICT the request fails instead. Interrupt handlers never get reserved objects. By default each CPU reserves 52 KiB: 128 objects of 32 bytes, 64 of 64, 32 of 128, 16 of 256, 8 of 512, 8 of 1024, 4 of 2048 and 4 of 4096.</desc>
 <defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0,0L8,4L0,8z" fill="#94a3b8"/></marker><style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.e{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#334155}.c{font:600 13px ui-monospace,Consolas,monospace;fill:#f1f5f9}.m{text-anchor:middle}.r{text-anchor:end}</style></defs>
 <rect width="1040" height="676" rx="16" fill="#0f172a"/>
 <text x="40" y="46" class="t">RT_POOL: objects that wait for real-time threads</text>
@@ -14,7 +14,7 @@
 <path d="M770 142L770 186" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
 <rect x="40" y="190" width="460" height="92" rx="10" fill="#fde8cf" stroke="#f59e0b"/>
 <text x="270.0" y="221.0" class="d m">Reserved objects of this CPU</text>
-<text x="270.0" y="242.0" class="e m">52 KiB, taken when the CPU starts.</text>
+<text x="270.0" y="242.0" class="e m">Taken when the CPU starts, 52 KiB by default.</text>
 <text x="270.0" y="263.0" class="e m">No page allocator, no shared cache</text>
 <rect x="540" y="190" width="460" height="92" rx="10" fill="#dcefe3" stroke="#34d399"/>
 <text x="770.0" y="231.0" class="d m">SLAB and page allocator</text>
@@ -22,7 +22,7 @@
 <path d="M502 236L536 236" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
 <text x="40" y="308" class="b">Arrow to the right: if the pool for this size is empty, the pool counts it and the thread is served like any other.</text>
 <text x="40" y="327" class="b">RT_POOL_STRICT has no such arrow: the request fails, and only priorities 8 to 23 get reserved objects.</text>
-<text x="40" y="366" class="h">What each CPU reserves</text>
+<text x="40" y="366" class="h">What each CPU reserves by default (BHARAT_KMEM_RT_OBJECTS changes it)</text>
 <text x="150" y="398" class="b r">Size</text>
 <text x="270" y="398" class="b r">Objects</text>
 <text x="300" y="398" class="b">Memory</text>

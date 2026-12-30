@@ -100,6 +100,12 @@
 #cmakedefine BHARAT_KMEM_ALLOCATOR_SLOB 1
 #cmakedefine BHARAT_KMEM_ALLOCATOR_RT_POOL 1
 #cmakedefine BHARAT_KMEM_RT_STRICT 1
+#cmakedefine BHARAT_KMEM_RT_REPORT 1
+/* Objects that a CPU reserves for real-time threads, for each size, in whole pages. The last
+ * group is also for all further CPUs. */
+#define BHARAT_CONFIG_KMEM_RT_GROUPS @BHARAT_KMEM_RT_GROUPS_RESOLVED@
+#define BHARAT_CONFIG_KMEM_RT_OBJECTS { @BHARAT_KMEM_RT_OBJECTS_RESOLVED@}
+#define BHARAT_CONFIG_KMEM_RT_WORDS @BHARAT_KMEM_RT_WORDS_RESOLVED@
 
 #if (defined(BHARAT_KMEM_ALLOCATOR_SLAB) + \
      defined(BHARAT_KMEM_ALLOCATOR_SLUB) + \

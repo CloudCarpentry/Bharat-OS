@@ -56,7 +56,7 @@ every free object fits every request for its size.
 
 A robot runs motor control next to camera processing and a user interface. If the camera program uses up a
 size of SLAB, the motor control must still get its objects. With `BHARAT_KMEM_ALLOCATOR=RT_POOL` each CPU
-therefore reserves 52 KiB when it starts.
+therefore reserves objects when it starts, 52 KiB if the product does not choose [sizes](#sizes-for-a-product).
 
 - The threads that get them are those above background priority (8 and more). That is the rule by which the
   scheduler places real-time and system threads.
@@ -88,6 +88,35 @@ shared memory. The calling operation then fails with "no memory", and `rt_pool_r
   That is the task of a system thread such as `init` or `rt-supervisor`.
 - It covers the kernel's own objects. Memory that a program maps for itself, and page tables, come from the
   page allocator in every mode, so a real-time program maps its memory before its loop starts.
+
+### Sizes for a product
+
+`BHARAT_KMEM_RT_OBJECTS` in the YAML file of the target says how many objects of 32, 64, 128, 256, 512, 1,024,
+2,048 and 4,096 bytes a CPU reserves. `/` separates CPUs: the first group is for CPU 0, and the last also for
+all CPUs after it.
+
+```yaml
+    BHARAT_KMEM_ALLOCATOR: RT_POOL_STRICT
+    BHARAT_KMEM_RT_OBJECTS: "0,64,32,16,8,0,0,0/0,64,32,16,8,0,0,4"   # CPU 0: 16 KiB, the others: 32 KiB
+```
+
+- `AUTO`, the default, is `128,64,32,16,8,8,4,4` for every CPU.
+- Each number is rounded up to fill 1, 2, 4 or more whole pages, and may be 0 to 256. The build prints the KiB
+  for each CPU, and stops for a list that is wrong.
+- A size with 0 serves nobody. Then SLAB takes over, or with `RT_POOL_STRICT` the request fails.
+
+To find the numbers, measure the real workload under its highest load:
+
+1. Build with `BHARAT_KMEM_RT_REPORT: ON` and sizes that are too large rather than too small.
+2. Run the workload. When a number has changed, CPU 0 prints a line, at most once in 1,000 ticks:
+   `KMEM_RT: cpu 1 used 0/0 2/64 2/32 0/16 0/8 0/0 0/0 4/4+2 refused 2`. This is the most that was used at once,
+   of how many, for each size. `+2` means that a thread found none twice, and `refused` counts the failures in
+   the strict mode.
+3. `python3 tools/bench/rt_pool_sizes.py boot.log` shows a table and suggests the setting, with 50 % on top
+   (`--margin`). If a pool was empty, its real need is unknown, so use the suggestion and measure again.
+4. Turn the report off in the product. Printing takes time on CPU 0.
+
+This shows what one workload needed. It does not prove that another one never needs more.
 
 ## Page allocator
 
@@ -130,13 +159,14 @@ A target chooses the reservation in its YAML file:
 | Desktop, Linux desktop or server, Android and mobile, AI workstation | `SLAB` | available |
 | Data centre | `SLAB` | available. Placement by NUMA node is open |
 | Small device with an MPU | `SLAB` | available. 52 KiB for each CPU is too much for 2.5 MiB |
-| Automotive control unit, industrial controller | `RT_POOL` with sizes for the workload | the sizes are the same for all products |
+| Automotive control unit, industrial controller | `RT_POOL` with sizes for the workload | available. The sizes must be measured with the real workload |
 | Infotainment together with control, robotics | `RT_POOL`, which contains `SLAB` | available |
-| Hard real-time product with safety requirements | `RT_POOL_STRICT` | the mode is available. The sizes are the same for all products, and nothing is qualified for safety |
+| Hard real-time product with safety requirements | `RT_POOL_STRICT` | available, with sizes for each CPU. Nothing is qualified for safety |
 
 At present `riscv32_rtos_mpu_smp_headless`, `arm64_rtos_mmu_lite_smp_headless` and their benchmark targets
 use `RT_POOL`. `riscv32_rtos_mpu_smp_strict_headless` tests the strict mode: on each of four CPUs a real-time
-thread takes all blocks of 4 KiB, is refused one more, and another thread still gets memory.
+thread takes all blocks of 4 KiB, is refused one more, and another thread still gets memory. It has its own
+sizes, 112 KiB for four CPUs instead of 208, and prints how many are used.
 
 ## Rules for kernel code
 
@@ -157,11 +187,10 @@ A fixed number of steps is not a fixed time. Waiting for a lock, caches, the mem
 | Priority | Open | Today |
 |---|---|---|
 | P1 | Detection of a second release after somebody else got the object | not possible with a pointer alone |
-| P1 | Sizes of the reservation for each product and CPU | one table in `rt_pool.c` |
 | P1 | Reservation for admitted programs | only the priority counts |
 | P1 | Return of empty pages from SLAB | a cache keeps every page, up to 64 |
 | P1 | Measured times of locks and disabled interrupts | bounds in steps, in the report |
-| P1 | Display of use, peak and exhaustion | `rt_pool_state()` and `rt_pool_refused()` for the kernel only |
+| P1 | Use and exhaustion of the pools in a running product | the log of a build with `BHARAT_KMEM_RT_REPORT`. Programs cannot ask for them, because that needs a new kernel interface |
 | P2 | Bounded blocks of any size, such as TLSF | no path that has to be bounded needs one |
 | P2 | Placement of caches by NUMA node | none |
 
@@ -172,4 +201,5 @@ A fixed number of steps is not a fixed time. Waiting for a lock, caches, the mem
 | `quality/tests/host/mm/test_page_allocator.c` | joining, bounded release, misuse, remote frees with threads |
 | `quality/tests/host/mm/test_slab_stock.c` | stocks, exhaustion, wrong pointers and second releases |
 | `quality/tests/host/mm/test_rt_pool.c` | who gets reserved objects, the fallback or its absence, frees by other CPUs. Built for both modes |
+| `tools/build/tests/test_rt_pool_config.py` | sizes for each CPU, wrong settings, the suggested sizes |
 | `quality/benchmarks/kernel/kmem_bench.c` | instructions and times on four CPUs |

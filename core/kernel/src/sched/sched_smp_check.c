@@ -214,7 +214,7 @@ static void check_rt_memory(uint32_t core) {
   bh_thread_t *self = sched_current_thread();
   const uint32_t priority = self->base_priority;
   const uint32_t refused = rt_pool_refused(core);
-  const uint32_t reserved = rt_pool_state(core, RT_POOL_SIZES - 1U).free;
+  const uint32_t reserved = rt_pool_state(core, RT_POOL_SIZES - 1U).free; /* may be configured as 0 */
   void *first = NULL; /* each block points to the one before it */
   void **block;
   uint32_t count = 0U;
@@ -227,7 +227,7 @@ static void check_rt_memory(uint32_t core) {
   void *large = kmalloc(2U * PAGE_SIZE);
   self->base_priority = priority;
   void *shared = kmalloc(PAGE_SIZE); /* others still get memory */
-  const bool ok = count == reserved && count != 0U && large == NULL && shared != NULL &&
+  const bool ok = count == reserved && large == NULL && shared != NULL &&
                   rt_pool_refused(core) == refused + 2U;
   kfree(shared);
   kfree(large);
@@ -236,6 +236,7 @@ static void check_rt_memory(uint32_t core) {
     kfree(block);
   }
   if (ok && rt_pool_state(core, RT_POOL_SIZES - 1U).free == reserved) {
+    rt_pool_restart_counts(core);
     __atomic_fetch_or(&g_rt_memory_mask, 1U << core, __ATOMIC_RELEASE);
   }
 }
