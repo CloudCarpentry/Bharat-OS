@@ -144,6 +144,30 @@ def test_boot_alignment_and_capacity_headroom_are_reported(tmp_path):
     ]
 
 
+def test_exact_boot_slot_capacity_reports_exhausted_headroom(tmp_path):
+    footprint_path, manifest_path, target_path, module = _write_fixture(
+        tmp_path, boot_region=REGION
+    )
+    module.write_bytes(b"x" * REGION["length"])
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["boot_image_validation"] = {
+        **validate_boot_program_image(
+            target_name="compact",
+            artifact_path=module,
+            region=REGION,
+        ),
+        "region": REGION,
+    }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    report = build_product_resource_report(footprint_path, manifest_path, target_path)
+
+    assert report["artifacts"]["boot_program"]["status"] == "PASS"
+    assert report["artifacts"]["boot_program"]["remaining_headroom_bytes"] == 0
+    assert report["metrics"]["boot_image_slot_utilization_percent"] == 100.0
+    assert report["warnings"] == []
+
+
 def test_stale_boot_artifact_is_reported_as_failure(tmp_path):
     footprint, manifest, target, module = _write_fixture(
         tmp_path, boot_region=REGION
@@ -199,6 +223,20 @@ def test_missing_build_configuration_blocks_resource_report(tmp_path):
         assert "configuration evidence is missing" in str(exc)
     else:
         raise AssertionError("Missing configuration metadata was accepted")
+
+
+def test_missing_section_measurement_blocks_resource_report(tmp_path):
+    footprint_path, manifest_path, target_path, _module = _write_fixture(tmp_path)
+    footprint = json.loads(footprint_path.read_text(encoding="utf-8"))
+    footprint["elf_measurement"]["sections_breakdown"].pop("bss_bytes")
+    footprint_path.write_text(json.dumps(footprint), encoding="utf-8")
+
+    try:
+        build_product_resource_report(footprint_path, manifest_path, target_path)
+    except ValueError as exc:
+        assert "sections_breakdown.bss_bytes" in str(exc)
+    else:
+        raise AssertionError("Missing section measurement was accepted")
 
 
 def test_resource_cli_is_deterministic_and_returns_blocked_exit_status(
