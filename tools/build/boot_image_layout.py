@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Optional
 
@@ -204,3 +206,32 @@ def validate_run_manifest_boot_image(manifest: dict[str, Any]) -> Optional[dict[
         expected_sha256=expected_sha256,
     )
     return result
+
+
+def boot_image_summary(manifest: dict[str, Any]) -> Optional[str]:
+    """One line for a CI summary, or None if the target has no fixed slot."""
+    evidence = manifest.get("boot_image_validation")
+    if not isinstance(evidence, dict):
+        return None
+    size = evidence.get("artifact_size_bytes")
+    length = evidence.get("available_region_bytes")
+    if not isinstance(size, int) or not isinstance(length, int):
+        return f"- {evidence.get('target')}: boot image size is unknown"
+    line = f"- {evidence.get('target')}: boot image {size:,} of {length:,} bytes, {length - size:,} left"
+    if evidence.get("remaining_headroom_bytes") == 0:
+        line += " (less than one aligned block)"
+    return line
+
+
+def main(paths: list[str]) -> int:
+    for path in paths:
+        if not Path(path).is_file():
+            continue  # the build failed before it wrote one
+        line = boot_image_summary(json.loads(Path(path).read_text(encoding="utf-8")))
+        if line:
+            print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
