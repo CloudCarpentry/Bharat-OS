@@ -1,0 +1,141 @@
+p
+OpenSBI v1.3
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|___/_____|
+        | |
+        |_|
+
+Platform Name             : riscv-virtio,qemu
+Platform Features         : medeleg
+Platform HART Count       : 4
+Platform IPI Device       : aclint-mswi
+Platform Timer Device     : aclint-mtimer @ 10000000Hz
+Platform Console Device   : uart8250
+Platform HSM Device       : ---
+Platform PMU Device       : ---
+Platform Reboot Device    : sifive_test
+Platform Shutdown Device  : sifive_test
+Platform Suspend Device   : ---
+Platform CPPC Device      : ---
+Firmware Base             : 0x80000000
+Firmware Size             : 352 KB
+Firmware RW Offset        : 0x40000
+Firmware RW Size          : 96 KB
+Firmware Heap Offset      : 0x4e000
+Firmware Heap Size        : 40 KB (total), 2 KB (reserved), 9 KB (used), 28 KB (free)
+Firmware Scratch Size     : 4096 B (total), 760 B (used), 3336 B (free)
+Runtime SBI Version       : 1.0
+
+Domain0 Name              : root
+Domain0 Boot HART         : 1
+Domain0 HARTs             : 0*,1*,2*,3*
+Domain0 Region00          : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region01          : 0x0000000080040000-0x000000008005ffff M: (R,W) S/U: ()
+Domain0 Region02          : 0x0000000080000000-0x000000008003ffff M: (R,X) S/U: ()
+Domain0 Region03          : 0x0000000000000000-0xffffffffffffffff M: (R,W,X) S/U: (R,W,X)
+Domain0 Next Address      : 0x0000000080200000
+Domain0 Next Arg1         : 0x000000009fe00000
+Domain0 Next Mode         : S-mode
+Domain0 SysReset          : yes
+Domain0 SysSuspend        : yes
+
+Boot HART ID              : 1
+Boot HART Domain          : root
+Boot HART Priv Version    : v1.12
+Boot HART Base ISA        : rv64imafdch
+Boot HART ISA Extensions  : time,sstc
+Boot HART PMP Count       : 16
+Boot HART PMP Granularity : 4
+Boot HART PMP Address Bits: 54
+Boot HART MHPM Count      : 16
+Boot HART MIDELEG         : 0x0000000000001666
+Boot HART MEDELEG         : 0x0000000000f0b509
+LINUX_BENCH_BOOT: start
+LINUX_BENCH_SYS: kernel=7.0.0-43-generic machine=riscv64 cpus_online=4 batches=21 singles=1000 slow_batch_ops=100
+LINUX_BENCH_COST: syscall.getpid 42000 1 0 0 0 -1
+LINUX_BENCH_TAIL: syscall.getpid 1000 4.70 6.90 22.10
+LINUX_BENCH: syscall.getpid 2.32
+LINUX_BENCH_COST: syscall.clock_gettime 42000 0 0 0 0 -1
+LINUX_BENCH_TAIL: syscall.clock_gettime 1000 0.70 0.90 0.90
+LINUX_BENCH: syscall.clock_gettime 0.33
+LINUX_BENCH_COST: yield 42000 0 0 0 0 -1
+LINUX_BENCH_TAIL: yield 1000 4.70 6.90 14.70
+LINUX_BENCH: yield 5.76
+LINUX_BENCH_COST: pipe_create_close 10500 0 0 53 0 -1
+LINUX_BENCH_TAIL: pipe_create_close 1000 61.20 81.30 410.30
+LINUX_BENCH: pipe_create_close 68.32
+LINUX_BENCH_COST: poll_ready_fd 10500 0 0 3 0 -1
+LINUX_BENCH_TAIL: poll_ready_fd 1000 6.20 6.70 13.00
+LINUX_BENCH: poll_ready_fd 5.12
+LINUX_BENCH_COST: mmap_touch_munmap 4200 4200 0 4 0 -1
+LINUX_BENCH_TAIL: mmap_touch_munmap 1000 390.70 1157.10 3260.80
+LINUX_BENCH: mmap_touch_munmap 559.64
+LINUX_BENCH_COST: mmap_touch_munmap_64k 2100 33600 0 13 0 -1
+LINUX_BENCH_TAIL: mmap_touch_munmap_64k 1000 1593.50 3035.90 24925.40
+LINUX_BENCH: mmap_touch_munmap_64k 2213.00
+LINUX_BENCH_COST: thread_start_and_join 2100 2 2081 115 17 -1
+LINUX_BENCH_TAIL: thread_start_and_join 1000 747.40 1788.80 40000.60
+LINUX_BENCH: thread_start_and_join 1352.06
+LINUX_BENCH_COST: pipe_round_trip 6300 0 12549 3 6 -1
+LINUX_BENCH_TAIL: pipe_round_trip 1000 297.70 699.90 2058.80
+LINUX_BENCH: pipe_round_trip 589.44
+LINUX_BENCH_COST: pipe_transfer_4k 3150 2 6264 1 1 -1
+LINUX_BENCH_TAIL: pipe_transfer_4k 1000 262.00 472.10 765.10
+LINUX_BENCH: pipe_transfer_4k 560.85
+LINUX_BENCH_COST: mmap_beside_3_reading_threads 4200 4201 1 7 0 -1
+LINUX_BENCH_TAIL: mmap_beside_3_reading_threads 1000 518.50 1110.20 30443.90
+LINUX_BENCH: mmap_beside_3_reading_threads 915.03
+LINUX_BENCH_COST: mmap_beside_3_polling_threads 4200 4200 0 7 0 -1
+LINUX_BENCH_TAIL: mmap_beside_3_polling_threads 1000 495.10 912.80 1365.80
+LINUX_BENCH: mmap_beside_3_polling_threads 971.35
+LINUX_BENCH_COST: futex_round_trip 6300 0 12489 2 2 -1
+LINUX_BENCH_TAIL: futex_round_trip 1000 275.30 509.40 1103.80
+LINUX_BENCH: futex_round_trip 595.01
+LINUX_BENCH_COST: condvar_round_trip 6300 0 12577 2 0 -1
+LINUX_BENCH_TAIL: condvar_round_trip 1000 295.70 786.40 2637.10
+LINUX_BENCH: condvar_round_trip 588.63
+LINUX_BENCH_COST: arallel_ipc.threads_4 105 2 18980 1518 753 -1
+LINUX_BENCH_TAIL: parallel_ipc.threads_4 105 81488.40 109461.00 181761.60
+LINUX_BENCH: parallel_ipc.threads_4 75181.46
+LINUX_BENCH_COST: compute_and_call.threads_4 21 0 43 271 10 -1
+LINUX_BENCH_TAIL: compute_and_call.threads_4 21 618645.50 790710.50 806841.80
+LINUX_BENCH: compute_and_call.threads_4 618651.70
+LINUX_BENCH_COST: signal_to_itself 6300 0 0 1 0 -1
+LINUX_BENCH_TAIL: signal_to_itself 1000 29.50 40.20 144.70
+LINUX_BENCH: signal_to_itself 34.10
+LINUX_BENCH_COST: fork_exit_wait.own_0 105 1575 107 6 0 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_0 105 5158.00 58621.70 60797.90
+LINUX_BENCH: fork_exit_wait.own_0 15380.12
+LINUX_BENCH_COST: fork_exit_wait.own_1mib 105 1575 109 6 0 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_1mib 105 6707.50 55827.60 60070.10
+LINUX_BENCH: fork_exit_wait.own_1mib 16127.18
+LINUX_BENCH_COST: fork_exit_wait.own_1mib_written 105 28455 204 63 1 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_1mib_written 105 71212.40 86066.20 93975.90
+LINUX_BENCH: fork_exit_wait.own_1mib_written 59674.32
+LINUX_BENCH_COST: fork_exit_wait.own_16mib 105 1575 114 8 0 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_16mib 105 9874.40 61992.80 66037.70
+LINUX_BENCH: fork_exit_wait.own_16mib 19830.12
+LINUX_BENCH_COST: fork_exit_wait.own_16mib_quarter_written 105 109095 209 99 3 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_16mib_quarter_written 105 188578.00 217742.50 287124.90
+LINUX_BENCH: fork_exit_wait.own_16mib_quarter_written 181247.42
+LINUX_BENCH_COST: fork_exit_wait.own_16mib_written 105 431655 206 210 3 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_16mib_written 105 623603.70 766860.10 850314.00
+LINUX_BENCH: fork_exit_wait.own_16mib_written 643785.02
+LINUX_BENCH_COST: fork_exit_wait.own_16mib_left_out 105 1575 113 9 0 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_16mib_left_out 105 5070.80 58959.80 61689.90
+LINUX_BENCH: fork_exit_wait.own_16mib_left_out 13894.12
+LINUX_BENCH_COST: fork_exec_exit_wait 105 4029 121 17 3 -1
+LINUX_BENCH_TAIL: fork_exec_exit_wait 105 12274.90 69364.40 81757.40
+LINUX_BENCH: fork_exec_exit_wait 23244.84
+LINUX_BENCH_COST: pipe_round_trip.programs 6300 0 6246 1 1 -1
+LINUX_BENCH_TAIL: pipe_round_trip.programs 1000 386.10 1120.60 22297.00
+LINUX_BENCH: pipe_round_trip.programs 936.64
+LINUX_BENCH_COST: signal_round_trip.programs 6300 0 6248 1 5 -1
+LINUX_BENCH_TAIL: signal_round_trip.programs 1000 367.50 1061.60 12459.20
+LINUX_BENCH: signal_round_trip.programs 992.82
+LINUX_BENCH_MEMORY: 16864
+LINUX_BENCH: DONE

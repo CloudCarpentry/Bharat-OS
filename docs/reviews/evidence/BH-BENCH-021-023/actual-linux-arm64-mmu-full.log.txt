@@ -1,0 +1,92 @@
+0    0.000000] Booting Linux on physical CPU 0x0000000000 [0x410fd083]
+[    0.000000] Linux version 6.8.0-163-generic (buildd@bos03-arm64-116) (aarch64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #163-Ubuntu SMP PREEMPT_DYNAMIC Mon Dec  7 15:30:16 UTC 2026 (Ubuntu 6.8.0-163.163-generic 6.8.12)
+[    0.000000] KASLR enabled
+[    0.000000] random: crng init done
+[    0.000000] Machine model: linux,dummy-virt
+[    0.000000] earlycon: pl11 at MMIO 0x0000000009000000 (options '')
+[    0.000000] printk: legacy bootconsole [pl11] enabled
+LINUX_BENCH_BOOT: start
+LINUX_BENCH_SYS: kernel=6.8.0-163-generic machine=aarch64 cpus_online=4 batches=21 singles=1000 slow_batch_ops=100
+LINUX_BENCH_COST: syscall.getpid 42000 1 0 4 1 -1
+LINUX_BENCH_TAIL: syscall.getpid 1000 51.31 259.92 529.22
+LINUX_BENCH: syscall.getpid 98.64
+LINUX_BENCH_COST: syscall.clock_gettime 42000 0 0 0 0 -1
+LINUX_BENCH_TAIL: syscall.clock_gettime 1000 0.50 0.72 0.83
+LINUX_BENCH: syscall.clock_gettime 0.46
+LINUX_BENCH_COST: yield 42000 0 0 9 1 -1
+LINUX_BENCH_TAIL: yield 1000 72.10 312.21 612.58
+LINUX_BENCH: yield 127.46
+LINUX_BENCH_COST: pipe_create_close 10500 0 0 5 1 -1
+LINUX_BENCH_TAIL: pipe_create_close 1000 456.00 884.02 1707.84
+LINUX_BENCH: pipe_create_close 935.80
+LINUX_BENCH_COST: poll_ready_fd 10500 0 0 4 0 -1
+LINUX_BENCH_TAIL: poll_ready_fd 1000 132.13 486.35 731.78
+LINUX_BENCH: poll_ready_fd 230.27
+LINUX_BENCH_COST: mmap_touch_munmap 4200 4200 0 39 3 -1
+LINUX_BENCH_TAIL: mmap_touch_munmap 1000 766.77 1514.11 42845.89
+LINUX_BENCH: mmap_touch_munmap 1360.40
+LINUX_BENCH_COST: mmap_touch_munmap_64k 2100 33600 0 45 2 -1
+LINUX_BENCH_TAIL: mmap_touch_munmap_64k 1000 4312.58 55274.64 70115.89
+LINUX_BENCH: mmap_touch_munmap_64k 9191.32
+LINUX_BENCH_COST: thread_start_and_join 2100 2 2071 161 23 -1
+LINUX_BENCH_TAIL: thread_start_and_join 1000 3259.81 46327.42 57705.22
+LINUX_BENCH: thread_start_and_join 8752.71
+LINUX_BENCH_COST: pipe_round_trip 6300 0 12418 1 7 -1
+LINUX_BENCH_TAIL: pipe_round_trip 1000 1391.71 2941.04 42906.96
+LINUX_BENCH: pipe_round_trip 2381.84
+LINUX_BENCH_COST: pipe_transfer_4k 3150 2 6206 2 6 -1
+LINUX_BENCH_TAIL: pipe_transfer_4k 1000 1220.02 2258.69 42775.62
+LINUX_BENCH: pipe_transfer_4k 2382.98
+LINUX_BENCH_COST: mmap_beside_3_reading_threads 4200 4200 0 38 2 -1
+LINUX_BENCH_TAIL: mmap_beside_3_reading_threads 1000 599.81 1065.70 3013.20
+LINUX_BENCH: mmap_beside_3_reading_threads 1408.55
+LINUX_BENCH_COST: mmap_beside_3_polling_threads 4200 4200 1 40 0 -1
+LINUX_BENCH_TAIL: mmap_beside_3_polling_threads 1000 766.96 1645.38 27358.74
+LINUX_BENCH: mmap_beside_3_polling_threads 1100.80
+LINUX_BENCH_COST: futex_round_trip 6300 0 10238 3 9 -1
+LINUX_BENCH_TAIL: futex_round_trip 1000 961.20 1744.93 43229.23
+LINUX_BENCH: futex_round_trip 1606.96
+LINUX_BENCH_COST: condvar_round_trip 6300 0 12110 3 6 -1
+LINUX_BENCH_TAIL: condvar_round_trip 1000 1136.21 2580.64 44083.90
+LINUX_BENCH: condvar_round_trip 2038.44
+LINUX_BENCH_COST: parallel_ipc.threads_4 105 2 18782 240 705 -1
+LINUX_BENCH_TAIL: parallel_ipc.threads_4 105 250479.41 415694.50 482322.10
+LINUX_BENCH: parallel_ipc.threads_4 262085.25
+LINUX_BENCH_COST: compute_and_call.threads_4 21 0 45 76 13 -1
+LINUX_BENCH_TAIL: compute_and_call.threads_4 21 89975.22 124583.92 156755.26
+LINUX_BENCH: compute_and_call.threads_4 8998.00
+LINUX_BENCH_COST: signal_to_itself 6300 0 0 6 0 -1
+LINUX_BENCH_TAIL: signal_to_itself 1000 2174.02 3423.39 4262.22
+LINUX_BENCH: signal_to_itself 2338.71
+LINUX_BENCH_COST: fork_exit_wait.own_0 105 2310 209 28 3 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_0 105 8656.64 40771.04 58580.56
+LINUX_BENCH: fork_exit_wait.own_0 13247.64
+LINUX_BENCH_COST: fork_exit_wait.own_1mib 105 2310 207 28 5 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_1mib 105 7844.05 18534.45 40303.47
+LINUX_BENCH: fork_exit_wait.own_1mib 8536.99
+LINUX_BENCH_COST: fork_exit_wait.own_1mib_written 105 29190 209 65 0 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_1mib_written 105 65852.98 101892.80 117005.14
+LINUX_BENCH: fork_exit_wait.own_1mib_written 68531.87
+LINUX_BENCH_COST: fork_exit_wait.own_16mib 105 2310 205 35 0 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_16mib 105 12488.69 22219.34 54201.23
+LINUX_BENCH: fork_exit_wait.own_16mib 13295.35
+LINUX_BENCH_COST: fork_exit_wait.own_16mib_quarter_written 105 109830 204 139 2 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_16mib_quarter_written 105 252305.18 320766.88 343122.78
+LINUX_BENCH: fork_exit_wait.own_16mib_quarter_written 263179.59
+LINUX_BENCH_COST: fork_exit_wait.own_16mib_written 105 432390 207 223 5 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_16mib_written 105 963846.66 1412960.13 1678533.55
+LINUX_BENCH: fork_exit_wait.own_16mib_written 960772.77
+LINUX_BENCH_COST: fork_exit_wait.own_16mib_left_out 105 2310 203 35 0 -1
+LINUX_BENCH_TAIL: fork_exit_wait.own_16mib_left_out 105 9251.52 29916.00 44474.30
+LINUX_BENCH: fork_exit_wait.own_16mib_left_out 10244.98
+LINUX_BENCH_COST: fork_exec_exit_wait 105 5168 202 64 7 -1
+LINUX_BENCH_TAIL: fork_exec_exit_wait 105 36103.18 58696.90 68485.87
+LINUX_BENCH: fork_exec_exit_wait 36843.01
+LINUX_BENCH_COST: pipe_round_trip.programs 6300 0 6217 1 4 -1
+LINUX_BENCH_TAIL: pipe_round_trip.programs 1000 1200.66 2429.15 3693.01
+LINUX_BENCH: pipe_round_trip.programs 1269.19
+LINUX_BENCH_COST: signal_round_trip.programs 6300 0 6142 0 11 -1
+LINUX_BENCH_TAIL: signal_round_trip.programs 1000 1060.83 1861.84 3231.60
+LINUX_BENCH: signal_round_trip.programs 1468.42
+LINUX_BENCH_MEMORY: 17012
+LINUX_BENCH: DONE
