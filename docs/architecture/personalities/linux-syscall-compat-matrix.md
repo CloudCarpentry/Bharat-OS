@@ -48,7 +48,7 @@ Mapping between Linux syscalls and Bharat-OS kernel primitives.
 | `epoll_create` / `epoll_create1` | 213 / 291 | `BH_SYS_CLASS_IO` | Epoll Demuxer | Creates epoll instance with wait list table |
 | `epoll_ctl` / `epoll_wait` / `pwait` | 233 / 232 / 281 | `BH_SYS_CLASS_IO` | Epoll Demuxer | Registers descriptors (ADD/MOD/DEL), queries multi-source readiness |
 | `timerfd_create` / `settime` / `gettime` | 283 / 286 / 287 | `BH_SYS_CLASS_IO` | HAL Monotonic Timer | Armed periodic/one-shot timer expiration tick accumulator |
-| `futex` | 202 | `BH_SYS_CLASS_IPC` | Waits of the scheduler | Wait, wake and requeue between the threads of one program. No timeout at a time of day, no priority inheritance |
+| `futex` | 202 | `BH_SYS_CLASS_IPC` | Waits of the scheduler | Wait, wake and requeue between the threads of one program. Locks with priority inheritance (6, 7, 8), without a time limit. No timeout at a time of day |
 | `rt_sigaction` / `rt_sigprocmask` / `rt_sigreturn` / `rt_sigpending` / `rt_sigtimedwait` / `rt_sigqueueinfo` / `rt_sigsuspend` / `sigaltstack` | 13 / 14 / 15 / 127 / 128 / 129 / 130 / 131 | `BH_SYS_CLASS_PROCESS` | Notices of the scheduler (ADR-053) | See [Signals](linux/running-linux-programs.md#signals) |
 | `kill` / `tkill` / `tgkill` / `pause` | 62 / 200 / 234 / 34 | `BH_SYS_CLASS_PROCESS` | Notices of the scheduler (ADR-053) | Only programs of the same family, or a group of them |
 | `setpgid` / `getpgrp` / `setsid` / `getpgid` / `getsid` | 109 / 111 / 112 / 121 / 124 | `BH_SYS_CLASS_PROCESS` | Linux layer only | See [Groups of programs](linux/running-linux-programs.md#groups-of-programs) |

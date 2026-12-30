@@ -34,9 +34,22 @@
 /* C libraries keep these in 30 bits of a lock. A thread's own bit keeps it apart from the
  * number of the program, which its first thread has. */
 long linux_thread_number(const bh_thread_t *thread) {
-    if (thread->process && thread->process->first_thread_id == thread->thread_id)
-        return linux_program_number(thread->process);
-    return (long)sched_thread_number(thread->thread_id);
+    return linux_number_of(thread->process, thread->thread_id);
+}
+
+long linux_number_of(const bh_process_t *process, uint64_t thread_id) {
+    if (process && process->first_thread_id == thread_id) return linux_program_number(process);
+    return (long)sched_thread_number(thread_id);
+}
+
+uint64_t linux_find_thread(const bh_process_t *process, long number) {
+    const uint64_t thread_id = number == linux_program_number(process)
+                                   ? process->first_thread_id
+                                   : sched_find_thread_number(process, (uint32_t)number);
+    const bh_thread_t *thread = sched_find_thread_by_id(thread_id);
+    /* A joined thread is there for another moment */
+    return thread && __atomic_load_n(&thread->personality_data[LINUX_THREAD_STATE],
+                                     __ATOMIC_ACQUIRE) != LINUX_THREAD_LEAVES ? thread_id : 0U;
 }
 
 bh_operation_result_t linux_sys_gettid(bh_syscall_ctx_t *ctx) {

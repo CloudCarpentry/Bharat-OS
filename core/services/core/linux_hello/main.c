@@ -13,6 +13,7 @@
 #include "programs.h"
 #include "groups.h"
 #include "signals.h"
+#include "locks.h"
 #include "races.h"
 #include "frames.h"
 #include "code.h"
@@ -209,6 +210,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     const char *failed = threads_failed_step();
+    if (!failed) failed = locks_failed_step();
     if (!failed) failed = files_failed_step();
     if (!failed) failed = programs_failed_step();
     if (!failed) failed = copies_failed_step();

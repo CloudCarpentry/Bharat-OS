@@ -20,6 +20,11 @@
 #define FUTEX_WAIT_REQUEUE_PI   11
 #define FUTEX_CMP_REQUEUE_PI    12
 
+/* The word of a lock with priority inheritance, as C libraries use it too */
+#define FUTEX_WAITERS           0x80000000U
+#define FUTEX_OWNER_DIED        0x40000000U
+#define FUTEX_TID_MASK          0x3FFFFFFFU
+
 #define FUTEX_PRIVATE_FLAG      128
 #define FUTEX_CLOCK_REALTIME    256
 #define FUTEX_CMD_MASK          ~(FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME)

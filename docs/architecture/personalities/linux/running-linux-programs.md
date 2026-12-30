@@ -92,7 +92,7 @@ The kernel uses some low addresses itself, for its image or for devices. `hal_mm
 |---|---|
 | `clone` | Starts a thread that shares everything with the others, or a copy of the program that shares nothing. C libraries ask for these two. `posix_spawn()` asks for a child that uses the memory of its parent for a moment, and gets a copy. Any other request fails with `ENOSYS`. If no more threads fit it fails with `EAGAIN` |
 | `clone3`, `rseq`, `set_robust_list` | Fail with `ENOSYS`. The C library then does without them |
-| `futex` | Wait, wake, both with a bit set, and requeue |
+| `futex` | Wait, wake, both with a bit set, and requeue. Lock, try and unlock for `PTHREAD_PRIO_INHERIT` |
 | `exit` | Ends the calling thread, and wakes the one that joins it. If the first thread calls it, it ends like the others, and the program goes on until its last thread has ended |
 | `exit_group` | Ends the whole program. `exit()` and the return from `main()` use it |
 | `sched_yield`, `nanosleep`, `clock_nanosleep` | As on Linux. The length of a sleep is rounded up to the next tick |
@@ -107,7 +107,8 @@ Not done:
 
 - RISC-V 32, which runs no Linux programs yet.
 - Timeouts at a time of day. The kernel does not know the date, so `futex` refuses `CLOCK_REALTIME` with a timeout, which `pthread_mutex_timedlock()` and `sem_timedwait()` use. `pthread_cond_timedwait()` works on `CLOCK_MONOTONIC`.
-- Locks that survive the end of their owner, locks that lend a priority, and locks in memory that two programs share.
+- Locks that survive the end of their owner, and locks in memory that two programs share.
+- Priorities of threads. `sched_setscheduler()` and the like do not exist, so all threads of a program have the same one. A lock with `PTHREAD_PRIO_INHERIT` works, see [Locks with priority inheritance](../../kernel/scheduler/realtime.md#locks-with-priority-inheritance), but raises nobody yet. It has no time limit, and `FUTEX_LOCK_PI2` and the requeue to such a lock are refused with `ENOSYS`.
 - Most system calls of one program take turns on its home CPU. A thread that goes there stays until the scheduler moves it again, so threads that often make such calls also compute one after the other. `linux_runs_on_any_cpu()` lists the calls that run where the thread is: `futex`, `sched_yield`, `nanosleep`, `clock_nanosleep`, `clock_gettime`, `getpid`, `gettid`, `rt_sigprocmask` and `rt_sigreturn`. Calls that do not exist here, such as `set_robust_list`, are refused there too. Files, pipes and the address space need the home CPU. This has not been compared with Linux.
 - Rounding modes and other settings of the floating-point unit are those of a new program, not those of the parent thread.
 

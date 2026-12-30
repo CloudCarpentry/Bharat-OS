@@ -27,4 +27,8 @@ kstatus_t user_thread_unlock_word(const bh_process_t *process, uintptr_t address
  * many ticks. K_ERR_AGAIN if the word does not have the expected value. */
 kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks);
 
+/* The same for a lock that this thread holds, see thread_lock_wait_finish(). The word has to say
+ * already that somebody waits. */
+kstatus_t user_lock_wait(uintptr_t address, uint32_t expected, uint64_t holder, uint64_t ticks);
+
 #endif

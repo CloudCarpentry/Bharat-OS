@@ -208,6 +208,15 @@ void linux_signals_thread_ends(bh_process_t *process, uint64_t thread_id) {
 }
 
 void bh_thread_yield(void) { note("yield"); }
+bh_thread_t *sched_find_thread_by_id(uint64_t tid) {
+    for (uint32_t i = 0U; i < 4U; ++i)
+        if ((g_exists & (1U << i)) != 0U && g_threads[i].thread_id == tid) return &g_threads[i];
+    return NULL;
+}
+uint64_t sched_find_thread_number(const bh_process_t *process, uint32_t number) {
+    assert(process == &g_process);
+    return number == sched_thread_number(g_other->thread_id) ? g_other->thread_id : 0U;
+}
 uint32_t sched_allowed_cpus(const bh_thread_t *thread) { return thread->affinity_mask & 0xFU; }
 
 long linux_program_number(const bh_process_t *process) { return (long)process->process_id; }
@@ -280,6 +289,20 @@ static void test_numbers(void) {
         g_other->thread_id = 0x2001F007FULL + (age << 32);
         assert(linux_thread_number(g_other) != last && linux_thread_number(g_other) < 0x20000000L);
     }
+}
+
+/* The holder of a lock */
+static void test_who_has_a_number(void) {
+    reset();
+    const long other = linux_thread_number(g_other);
+    assert(linux_find_thread(&g_process, 0x70) == g_main->thread_id);
+    assert(linux_find_thread(&g_process, other) == g_other->thread_id);
+    assert(linux_find_thread(&g_process, other + 1) == 0U && linux_find_thread(&g_process, 0) == 0U);
+    /* The program may have joined it already */
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
+    assert(linux_find_thread(&g_process, other) == 0U);
+    g_exists = 2U; /* the first thread has ended, and the program goes on */
+    assert(linux_find_thread(&g_process, 0x70) == 0U);
 }
 
 static void test_clone(void) {
@@ -552,6 +575,7 @@ static void test_cpus(void) {
 
 int main(void) {
     test_numbers();
+    test_who_has_a_number();
     test_clone();
     test_thread_pointer_in_registers();
     test_clone_that_fails();
