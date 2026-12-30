@@ -327,6 +327,7 @@ static bool run_all(void) {
     ok = measure("cap_revoke.all_cpus", grant_and_share_everywhere, revoke_root, NULL) && ok;
     ok = measure("cap_fetch.other_cpu", NULL, fetch, revoke_copy) && ok;
   }
+  ok = smp_bench_run_kmem(g_online) && ok;
   ok = smp_bench_run_rt(g_online) && ok;
   return smp_bench_run_load(g_online) && ok;
 }

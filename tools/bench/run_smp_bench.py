@@ -112,6 +112,15 @@ def with_cpus(command: list, cpus: int) -> list:
     return command
 
 
+def counting_instructions(command: list) -> list:
+    """One nanosecond passes for each instruction, and the CPUs of the guest run in turn."""
+    command = list(command)
+    while "-accel" in command:
+        at = command.index("-accel")
+        del command[at:at + 2]
+    return [*command, "-icount", "shift=0,sleep=off"]
+
+
 def cpu_text(cpus: int) -> str:
     return "1 CPU" if cpus == 1 else f"{cpus} CPUs"
 
@@ -150,7 +159,8 @@ def boot(command: list, programs: bool, timeout: int, log: Path) -> tuple:
     return result, parse_sizes(output), parse_tails(output)
 
 
-def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Path) -> list:
+def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Path,
+               instructions: bool = False) -> list:
     from tools.build.paths import get_manifest_dir
     from tools.build.target_resolver import resolve_yaml_target
     from tools.run.runner_qemu import build_qemu_command, load_run_manifest
@@ -161,6 +171,8 @@ def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Pa
                        cwd=REPO, check=True, stdout=subprocess.DEVNULL)
     manifest = get_manifest_dir(resolve_yaml_target(target), REPO) / "run-manifest.json"
     command = build_qemu_command(load_run_manifest(manifest), "headless")
+    if instructions:
+        command = counting_instructions(command)
     results = []
     for cpus in cpu_counts:
         runs, tails = [], []
@@ -202,10 +214,12 @@ def as_table(results: list) -> str:
         if tails:
             text += ["", f"Single operations with {cpu_text(columns[-1]['cpus'])}, each with one "
                      "reading of the clock:", "",
-                     "| Operation (µs) | Samples | p50 | p95 | p99 |", "|---|---:|---:|---:|---:|",
+                     "| Operation (µs) | Samples | p50 | p95 | p99 | Largest of all boots |",
+                     "|---|---:|---:|---:|---:|---:|",
                      *(f"| `{operation}` | {tail['samples']} | " + " | ".join(
                          f"{tail[part] / 1000:.1f}" for part in ("p50_ns", "p95_ns", "p99_ns"))
-                       + " |" for operation, tail in tails.items())]
+                       + f" | {columns[-1]['operations'][operation]['max_ns'] / 1000:.1f} |"
+                       for operation, tail in tails.items())]
         sizes = columns[-1].get("sizes")
         if sizes:
             text += ["", "| Memory | Bytes |", "|---|---:|",
@@ -226,6 +240,9 @@ def main() -> int:
     parser.add_argument("--cpus", type=int, action="append",
                         help="number of CPUs, may be given several times; 1 and 4 if left out")
     parser.add_argument("--boots", type=int, default=3)
+    parser.add_argument("--instructions", action="store_true",
+                        help="let one nanosecond pass for each instruction, so that the numbers "
+                             "are 1000 instructions instead of µs")
     parser.add_argument("--timeout", type=int, default=180, help="seconds for each boot")
     parser.add_argument("--output", type=Path, default=Path("build/bench-results"))
     args = parser.parse_args()
@@ -237,15 +254,19 @@ def main() -> int:
     try:
         for name in args.target or TARGETS:
             default_cpus = [1, TARGET_MAX_CPUS.get(name, 4)]
-            results += run_target(name, args.cpus or default_cpus, args.boots, args.timeout, output)
+            results += run_target(name, args.cpus or default_cpus, args.boots, args.timeout, output,
+                                  args.instructions)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"SMP benchmark failed: {error}", file=sys.stderr)
         return 1
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True,
                             text=True, check=False).stdout.strip()
-    record = {"scope": SCOPE, "commit": commit, "host": platform.machine(), "results": results}
+    record = {"scope": SCOPE, "commit": commit, "host": platform.machine(),
+              "instructions": args.instructions, "results": results}
     (output / "smp_bench.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     table = as_table(results)
+    if args.instructions:
+        table = table.replace("(µs)", "(1000 instructions)")
     (output / "smp_bench.md").write_text(f"{SCOPE}\n\n{table}", encoding="utf-8")
     print(table)
     return 0

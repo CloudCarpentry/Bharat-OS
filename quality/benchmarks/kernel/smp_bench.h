@@ -21,6 +21,9 @@ void smp_bench_not_measured(const char *name);
 /* How soon a real-time thread runs, and how even its periods are (rt_bench.c) */
 bool smp_bench_run_rt(uint32_t online);
 
+/* What allocations cost (kmem_bench.c) */
+bool smp_bench_run_kmem(uint32_t online);
+
 /* From a kernel thread on CPU 0, with online CPUs that are otherwise idle */
 bool smp_bench_run_load(uint32_t online);
 
