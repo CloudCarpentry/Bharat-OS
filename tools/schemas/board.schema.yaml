@@ -143,4 +143,70 @@ properties:
           - type: integer
           - type: string
 
+  image_layouts:
+    description: >-
+      Optional board-declared dry-run image layouts (BH-DEL-003A). Offsets and
+      sizes are relative to the declared storage bound. A board without a
+      declaration has no planner-invented boot offsets.
+    type: object
+    additionalProperties: false
+    properties:
+      raw:
+        $ref: "#/definitions/image_layout"
+      sd_card:
+        $ref: "#/definitions/image_layout"
+
+definitions:
+  image_region:
+    type: object
+    additionalProperties: false
+    required:
+      - name
+      - artifact
+      - offset
+      - size
+    properties:
+      name:
+        type: string
+        pattern: "^[a-z0-9_]+$"
+      artifact:
+        type: string
+        minLength: 1
+      offset:
+        oneOf:
+          - type: integer
+          - type: string
+      size:
+        oneOf:
+          - type: integer
+          - type: string
+      alignment:
+        type: integer
+        minimum: 1
+      description:
+        type: string
+  image_layout:
+    type: object
+    additionalProperties: false
+    required:
+      - regions
+    oneOf:
+      - required: [memory_region]
+      - required: [size]
+    properties:
+      memory_region:
+        type: string
+      size:
+        oneOf:
+          - type: integer
+          - type: string
+      alignment:
+        type: integer
+        minimum: 1
+      regions:
+        type: array
+        minItems: 1
+        items:
+          $ref: "#/definitions/image_region"
+
 additionalProperties: false

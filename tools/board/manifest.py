@@ -19,6 +19,27 @@ import yaml
 import jsonschema
 
 
+@dataclass
+class ImageRegion:
+    """One board-declared placed artifact region inside an image layout."""
+    name: str
+    artifact: str
+    offset: int
+    size: int
+    alignment: Optional[int] = None
+    description: str = ""
+
+
+@dataclass
+class ImageLayout:
+    """A board-declared RAW or SD-card image layout (BH-DEL-003A)."""
+    layout: str
+    regions: List[ImageRegion]
+    memory_region: Optional[str] = None
+    size: Optional[int] = None
+    alignment: int = 1
+
+
 def parse_size(val: int | str) -> int:
     """Parse integer or human-readable size string (e.g., '1M', '128K', '4K', '0x20000')."""
     if isinstance(val, int):
@@ -122,6 +143,7 @@ class BoardManifest:
     protection: ProtectionConfig
     boot: BootConfig
     devices: DeviceConfig
+    image_layouts: Dict[str, ImageLayout] = field(default_factory=dict)
     raw_data: Dict[str, Any] = field(default_factory=dict)
     manifest_path: Optional[Path] = None
 
@@ -224,6 +246,26 @@ def load_board_manifest(path_or_name: str | Path, repo_root: Optional[Path] = No
         uart_base=uart_base,
     )
 
+    image_layouts: Dict[str, ImageLayout] = {}
+    for layout_name, ldata in (data.get("image_layouts") or {}).items():
+        regions = []
+        for rdata in ldata.get("regions", []):
+            regions.append(ImageRegion(
+                name=str(rdata["name"]),
+                artifact=str(rdata["artifact"]),
+                offset=parse_address(rdata["offset"]),
+                size=parse_size(rdata["size"]),
+                alignment=int(rdata["alignment"]) if "alignment" in rdata else None,
+                description=str(rdata.get("description", "")),
+            ))
+        image_layouts[layout_name] = ImageLayout(
+            layout=layout_name,
+            regions=regions,
+            memory_region=ldata.get("memory_region"),
+            size=parse_size(ldata["size"]) if "size" in ldata else None,
+            alignment=int(ldata.get("alignment", 1)),
+        )
+
     return BoardManifest(
         board=data["board"],
         soc=data["soc"],
@@ -236,6 +278,7 @@ def load_board_manifest(path_or_name: str | Path, repo_root: Optional[Path] = No
         protection=protection,
         boot=boot,
         devices=devices,
+        image_layouts=image_layouts,
         raw_data=data,
         manifest_path=path,
     )
