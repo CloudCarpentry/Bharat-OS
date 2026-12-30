@@ -4,6 +4,7 @@
 #include <compute_check.h>
 #include <ipc_user.h>
 #include <thread_check.h>
+#include <time_budget_check.h>
 #if BH_RT_HAS_RESERVED_OBJECTS
 #include <reserved_objects_check.h>
 #endif
@@ -78,6 +79,8 @@ static int run_shared_check(const void *argument) {
 #if BH_RT_HAS_RESERVED_OBJECTS
     case BH_RT_TASK_ROLE_CAPABILITIES: return bh_reserved_run_child(&self);
 #endif
+    case BH_RT_TASK_ROLE_RUNAWAY: return bh_budget_run_child(&self, true);
+    case BH_RT_TASK_ROLE_PERIODIC: return bh_budget_run_child(&self, false);
     default: return bh_thread_run_child(&self, startup->bootstrap.online_core_mask,
                                         startup->bootstrap.home_core_id);
     }
@@ -93,6 +96,7 @@ void _start(const bharat_user_startup_t *startup) {
 
     if (g_role == BH_RT_TASK_ROLE_SHARE || g_role == BH_RT_TASK_ROLE_GREEDY ||
         g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS ||
+        g_role == BH_RT_TASK_ROLE_RUNAWAY || g_role == BH_RT_TASK_ROLE_PERIODIC ||
         (BH_RT_HAS_RESERVED_OBJECTS && g_role == BH_RT_TASK_ROLE_CAPABILITIES)) {
         /* This program has no crt0, which does it for others */
         stop(bh_thread_storage_run(g_process_cap, run_shared_check, startup));

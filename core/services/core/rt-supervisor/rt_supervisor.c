@@ -8,6 +8,7 @@
 #include <ipc_user.h>
 #include <libc_check.h>
 #include <thread_check.h>
+#include <time_budget_check.h>
 #include "rt_programs.h"
 #include "rt_watchdog.h"
 #if BH_RT_HAS_RESERVED_OBJECTS
@@ -272,21 +273,24 @@ static bool rt_check_memory(const bharat_bootstrap_info_t *boot, uint32_t role,
     return true;
 }
 
-#if BH_RT_HAS_RESERVED_OBJECTS
-/* On each CPU for real-time programs, twice: what a program had is there again after its end. */
-static bool rt_check_reserved_objects(const bharat_bootstrap_info_t *boot) {
+/* Runs a check with two programs on each other CPU, or on the only one, twice: what a program was
+ * given is there again after its end. */
+static bool rt_check_pairs(const bharat_bootstrap_info_t *boot, const uint32_t roles[2],
+                           int32_t (*run_parent)(const bh_share_parent_t *, const bh_share_parent_t *)) {
+    const uint64_t others = boot->online_core_mask & ~(1ULL << boot->home_core_id);
+    const uint64_t cpus = others != 0U ? others : boot->online_core_mask;
     for (uint32_t i = 0; i < 64U; ++i) {
         const uint32_t cpu = i % 32U;
-        if ((boot->online_core_mask & (1ULL << cpu)) == 0U || cpu == boot->home_core_id) continue;
+        if ((cpus & (1ULL << cpu)) == 0U) continue;
         rt_program_t programs[2];
         bh_share_parent_t parents[2];
         for (uint32_t k = 0; k < 2U; ++k) {
-            if (!rt_launch(BH_RT_TASK_ROLE_CAPABILITIES, BH_BOOTSTRAP_ON_CPU(cpu), &programs[k])) return false;
+            if (!rt_launch(roles[k], BH_BOOTSTRAP_ON_CPU(cpu), &programs[k])) return false;
             parents[k] = (bh_share_parent_t){.self_process_cap = g_self_process_cap,
                 .process_cap = programs[k].process_cap, .event_cap = programs[k].event_cap,
                 .send_cap = programs[k].send_cap, .child_home = cpu};
         }
-        const int32_t step = bh_reserved_run_parent(&parents[0], &parents[1]);
+        const int32_t step = run_parent(&parents[0], &parents[1]);
         if (step != 0) {
             rt_log_step(step);
             return false;
@@ -295,7 +299,6 @@ static bool rt_check_reserved_objects(const bharat_bootstrap_info_t *boot) {
     }
     return true;
 }
-#endif
 
 static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     rt_program_t workers[WORKERS];
@@ -359,8 +362,14 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         rt_fail("RT_SUPERVISOR_ERROR: executable images did not work\n", 19);
     }
     rt_log("RT_PROGRAMS: EXECUTABLES\n");
+    static const uint32_t budget_roles[] = {BH_RT_TASK_ROLE_RUNAWAY, BH_RT_TASK_ROLE_PERIODIC};
+    if (!rt_check_pairs(boot, budget_roles, bh_budget_run_parent)) {
+        rt_fail("RT_SUPERVISOR_ERROR: a program was not kept to its time\n", 21);
+    }
+    rt_log("RT_PROGRAMS: TIME_BUDGETS\n");
 #if BH_RT_HAS_RESERVED_OBJECTS
-    if (!rt_check_reserved_objects(boot)) {
+    static const uint32_t reserve_roles[] = {BH_RT_TASK_ROLE_CAPABILITIES, BH_RT_TASK_ROLE_CAPABILITIES};
+    if (!rt_check_pairs(boot, reserve_roles, bh_reserved_run_parent)) {
         rt_fail("RT_SUPERVISOR_ERROR: a program lost what was reserved for it\n", 20);
     }
     rt_log("RT_PROGRAMS: RESERVED_OBJECTS\n");

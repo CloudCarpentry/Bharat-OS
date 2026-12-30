@@ -28,5 +28,8 @@
 #define BH_RT_TASK_ROLE_SILENT 10U
 /* Takes all the capabilities that it can get, see reserved_objects_check.h. */
 #define BH_RT_TASK_ROLE_CAPABILITIES 11U
+/* Computes and never stops, and one with work in every period, see time_budget_check.h. */
+#define BH_RT_TASK_ROLE_RUNAWAY 12U
+#define BH_RT_TASK_ROLE_PERIODIC 13U
 
 #endif

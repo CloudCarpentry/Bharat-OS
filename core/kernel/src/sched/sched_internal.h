@@ -52,11 +52,13 @@ typedef struct thread_slot {
   list_head_t wait_node; // Used for both sleeping_list and blocked_list
   uint32_t reap_next;
   uint8_t reap_pending;
-  uint8_t is_on_runqueue;
+  uint8_t is_on_runqueue; /* 0, or one of the next two */
   uint8_t is_sleeping;
   uint8_t is_blocked;
   uint32_t creation_core_id;
 } thread_slot_t;
+#define SCHED_ON_READY_QUEUE 1U
+#define SCHED_ON_REST 2U /* could run, but its program has used up its time (sched_budget.c) */
 
 typedef struct process_slot {
   uint8_t in_use;
@@ -109,6 +111,33 @@ static inline uint32_t sched_next_outbound_cmd(const sched_rq_t *rq, uint32_t sl
 /* Gives the running thread the time since the last call. At each tick and each switch, with
  * interrupts disabled. */
 void sched_charge_time(sched_rq_t *rq);
+/* Time budgets on this CPU. All with interrupts disabled. */
+#if SCHED_HAS_BUDGETS
+bool sched_budget_rests(const bh_thread_t *thread);
+/* Instead of the ready queue. False if the thread may run. */
+bool sched_budget_makes_wait(const bh_thread_t *thread, sched_entity_t *entity);
+void sched_budget_charge(sched_rq_t *rq, uint64_t steps);
+/* Before somebody decides who runs next: does the running program still have time? */
+void sched_budget_look(sched_rq_t *rq);
+void sched_budget_tick(sched_rq_t *rq); /* starts new periods */
+/* The tick at which a resting thread may go on, or UINT64_MAX */
+uint64_t sched_budget_next_tick(const sched_rq_t *rq);
+/* A program with a budget goes back to its own code: serves the ticks of its system call. */
+void sched_budget_leave_kernel(const bh_thread_t *thread);
+void sched_budget_reset(void); /* for tests */
+#else
+static inline bool sched_budget_rests(const bh_thread_t *thread) { (void)thread; return false; }
+static inline bool sched_budget_makes_wait(const bh_thread_t *thread, sched_entity_t *entity) {
+  (void)thread; (void)entity;
+  return false;
+}
+static inline void sched_budget_charge(sched_rq_t *rq, uint64_t steps) { (void)rq; (void)steps; }
+static inline void sched_budget_look(sched_rq_t *rq) { (void)rq; }
+static inline void sched_budget_tick(sched_rq_t *rq) { (void)rq; }
+static inline uint64_t sched_budget_next_tick(const sched_rq_t *rq) { (void)rq; return UINT64_MAX; }
+static inline void sched_budget_leave_kernel(const bh_thread_t *thread) { (void)thread; }
+static inline void sched_budget_reset(void) {}
+#endif
 /* The tick of an idle CPU (sched_idle.c). All of these act on the current CPU. */
 void sched_tick_init(sched_rq_t *rq);
 void sched_tick_catch_up(sched_rq_t *rq);

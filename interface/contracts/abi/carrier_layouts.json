@@ -775,6 +775,34 @@
       }
     ]
   },
+  "bh_process_budget_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "cpu",
+        "type": "uint32_t"
+      },
+      {
+        "name": "flags",
+        "type": "uint32_t"
+      },
+      {
+        "name": "budget_us",
+        "type": "uint32_t"
+      },
+      {
+        "name": "period_us",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bh_process_exit_t": {
     "fields": [
       {

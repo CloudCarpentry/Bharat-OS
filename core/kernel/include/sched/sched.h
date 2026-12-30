@@ -671,6 +671,14 @@ kstatus_t thread_raise_fault(bh_thread_t *thread, thread_fault_t fault);
 int sched_mark_thread_terminated(bh_thread_t *thread);
 int sched_quarantine_thread(bh_thread_t *thread, uint32_t reason);
 
+/* Products for real-time programs can limit how long a program runs, see sched_budget_reserve() */
+#if defined(BHARAT_KERNEL_PROFILE_RT) || defined(BHARAT_KERNEL_PROFILE_MIX) || \
+    defined(BHARAT_SCHED_BUDGETS_TEST)
+#define SCHED_HAS_BUDGETS 1
+#else
+#define SCHED_HAS_BUDGETS 0
+#endif
+
 struct bh_process {
     uint64_t process_id;
     address_space_t* addr_space;
@@ -683,6 +691,9 @@ struct bh_process {
     uint32_t priority_limit; /* highest priority that it may choose for itself */
 #if defined(BHARAT_KMEM_ALLOCATOR_RT_POOL)
     uint8_t rt_part[MAX_CPUS]; /* of the reserved objects of a CPU, for mm/pmm/rt_pool.c. 0: none */
+#endif
+#if SCHED_HAS_BUDGETS
+    uint8_t budget_on[MAX_CPUS]; /* its time budget on a CPU, for sched/sched_budget.c. 0: none */
 #endif
     bool launching;          /* its launcher still works on it, so nobody may manage it yet */
     bool ending;             /* all its threads are to end, and it gets no new ones */
@@ -759,6 +770,37 @@ uint64_t sched_usage_time_us(const sched_usage_t *usage);
 /* Of all threads that a process at home on this CPU has and had. What runs on another CPU was
  * charged there up to the last tick or switch. */
 void process_usage(const bh_process_t *process, sched_usage_t *out);
+
+/* A program with a time budget on a CPU runs there for at most budget_us in every period_us, all
+ * its threads together, and then rests until the next period (sched/sched_budget.c).
+ *
+ * 1. sched_budget_reserve() on that CPU takes the share of it from what the launcher may give:
+ *    the first program from what is promised to nobody, any other one from its own budget there.
+ *    K_ERR_NO_RESOURCES: not so much is left, or SCHED_BUDGETS programs have a budget on the CPU.
+ * 2. sched_budget_attach() on the home CPU of the program gives it that. Once for each CPU.
+ * If the second step fails, sched_budget_give_back() undoes the first one, from any CPU. */
+#define SCHED_BUDGETS 7U
+#define SCHED_BUDGET_PERIOD_MAX_US 10000000U
+#if SCHED_HAS_BUDGETS
+kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint32_t budget_us, uint32_t period_us,
+                               uint8_t *out);
+kstatus_t sched_budget_attach(bh_process_t *program, uint32_t cpu, uint8_t which);
+void sched_budget_give_back(uint32_t cpu, uint8_t which);
+/* When it has no threads any more */
+void sched_budget_end_program(bh_process_t *program);
+#else
+static inline kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint32_t budget_us,
+                                             uint32_t period_us, uint8_t *out) {
+    (void)launcher; (void)budget_us; (void)period_us; (void)out;
+    return K_ERR_UNSUPPORTED;
+}
+static inline kstatus_t sched_budget_attach(bh_process_t *program, uint32_t cpu, uint8_t which) {
+    (void)program; (void)cpu; (void)which;
+    return K_ERR_UNSUPPORTED;
+}
+static inline void sched_budget_give_back(uint32_t cpu, uint8_t which) { (void)cpu; (void)which; }
+static inline void sched_budget_end_program(bh_process_t *program) { (void)program; }
+#endif
 
 /* Lets a thread wait for another one of the same program, on any CPU:
  *   thread_wait_begin(), look whether there is still a reason to wait, and then

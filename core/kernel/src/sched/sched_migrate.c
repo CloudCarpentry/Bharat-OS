@@ -535,6 +535,7 @@ void sched_end_kernel_work(void) {
       sched_thread_exit_trampoline();
     }
   }
+  sched_budget_leave_kernel(thread);
   thread->kernel_work = false;
   if (thread->turns.join != 0U) {
     sched_join_waker(thread);

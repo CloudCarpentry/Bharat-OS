@@ -104,6 +104,7 @@ STATIC_ASSERT(BH_PROCESS_OP_OFFER_EXECUTABLE == 50U, "executable operation drift
 STATIC_ASSERT(BH_BOOTSTRAP_OP_START_EXECUTABLE == 51U, "executable operation drift");
 STATIC_ASSERT(BH_PROCESS_OP_SET_COPY_STRATEGY == 52U, "copy operation drift");
 STATIC_ASSERT(BH_PROCESS_OP_RESERVE_OBJECTS == 53U, "reserve operation drift");
+STATIC_ASSERT(BH_PROCESS_OP_SET_BUDGET == 54U, "budget operation drift");
 STATIC_ASSERT(BH_COPY_AUTOMATIC == 0U && BH_COPY_SHARED == 1U && BH_COPY_AT_ONCE == 2U, "copy strategy drift");
 STATIC_ASSERT(BH_COPY_MAY(BH_COPY_AT_ONCE) == 4U, "copy choice drift");
 STATIC_ASSERT(BH_EXECUTABLE_FROM_MODULE == 1U && BH_EXECUTABLE_FROM_MEMORY == 2U, "executable source drift");
