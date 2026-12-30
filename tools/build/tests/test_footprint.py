@@ -519,3 +519,82 @@ def test_elf_segment_outside_executable_or_writable_board_region(tmp_path):
     assert any("outside declared RAM" in v or "read-only flash" in v for v in val["violations"])
 
 
+def test_complete_physical_memory_accounting_and_negative_cases(tmp_path):
+    from tools.build.elf_measurement import (
+        PF_R,
+        PF_W,
+        PF_X,
+        STATUS_FAIL,
+        STATUS_PASS,
+        account_physical_memory,
+        format_physical_memory_report,
+        measure_elf_regions,
+    )
+
+    elf_bytes = _build_synthetic_elf(
+        elf_class=1,
+        machine=243,
+        segments=[
+            (0x80000000, 0x80000000, 0x70000, 0x70000, PF_R | PF_X, 0x1000),
+            (0x80070000, 0x80070000, 0x1000, 0x60000, PF_R | PF_W, 0x1000),
+        ],
+    )
+    elf_path = tmp_path / "rv32_kernel.elf"
+    elf_path.write_bytes(elf_bytes)
+    m = measure_elf_regions(elf_path)
+
+    # Valid 2.5 MiB layout
+    ok = account_physical_memory(
+        ram_origin=0x80000000,
+        ram_size=2560 * 1024,
+        elf_report=m,
+        boot_stack_bytes=16384,
+        pmm_metadata_bytes=16384,
+        kernel_heap_bytes=65536,
+        user_base=0x80160000,
+        user_size=0xE0000,
+        user_granule=0x4000,
+        dtb_start=0x8027E000,
+        dtb_size=0x1200,
+        dtb_reclaimable=True,
+        init_module_start=0x80140000,
+        init_module_size=0x1F000,
+        boot_module_reclaimable=False,
+        min_free_headroom_bytes=64 * 1024,
+    )
+    assert ok["status"] == STATUS_PASS
+    assert ok["summary"]["reclaimable_boot_bytes"] == 0x1200
+    assert ok["summary"]["free_ram_after_boot_bytes"] > ok["summary"]["free_ram_peak_bytes"]
+    text = format_physical_memory_report(ok)
+    assert "Physical RAM:" in text and "Status      : PASS" in text
+
+    # Negative: 2 MiB overlap + insufficient headroom
+    bad = account_physical_memory(
+        ram_origin=0x80000000,
+        ram_size=2048 * 1024,
+        elf_report=m,
+        user_base=0x80120000,
+        user_size=0xE0000,
+        user_granule=0x4000,
+        dtb_start=0x80000000,
+        dtb_size=0x1200,
+        min_free_headroom_bytes=512 * 1024,
+    )
+    assert bad["status"] == STATUS_FAIL
+    assert any("overlaps" in v for v in bad["violations"])
+    assert any("below required headroom" in v for v in bad["violations"])
+
+    # Negative: integer overflow
+    from tools.bench.elf_footprint import FootprintError
+    try:
+        account_physical_memory(
+            ram_origin=(1 << 64) - 0x1000,
+            ram_size=0x2000,
+            elf_report=m,
+        )
+        assert False, "Expected FootprintError on u64 overflow"
+    except FootprintError as exc:
+        assert "overflow" in str(exc)
+
+
+
