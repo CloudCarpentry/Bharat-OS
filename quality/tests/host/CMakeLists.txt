@@ -2333,6 +2333,34 @@ target_compile_options(test_netstack_ipc PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_netstack_ipc COMMAND test_netstack_ipc)
 set_tests_properties(host_test_netstack_ipc PROPERTIES LABELS "netstack;network;ipc;security")
 
+add_executable(test_netstack_udp_dns
+    test_netstack_udp_dns.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_services.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dhcp_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dns_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/netif.c
+)
+target_include_directories(test_netstack_udp_dns PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/net/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_udp_dns PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_udp_dns PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_udp_dns COMMAND test_netstack_udp_dns)
+set_tests_properties(host_test_netstack_udp_dns PROPERTIES LABELS "netstack;network;udp;dns;security")
+
 add_executable(test_netstack_stream
     test_netstack_stream.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c

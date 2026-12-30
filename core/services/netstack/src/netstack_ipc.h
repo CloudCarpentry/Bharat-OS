@@ -8,6 +8,8 @@
 
 #define NETSTACK_IPC_MAX_PAYLOAD 256u
 #define NETSTACK_IPC_RX_CAP      512u
+/* Bounded UDP receive queue: whole datagrams, never byte streams. */
+#define NETSTACK_IPC_UDP_QUEUE_DEPTH 4u
 #define NETSTACK_PRIV_PORT_LIMIT 1024u
 
 /* Operations */

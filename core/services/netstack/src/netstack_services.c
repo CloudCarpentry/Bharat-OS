@@ -58,18 +58,18 @@ static int dns_udp_tx(const uint8_t *pkt, uint16_t len, ipv4_addr_t server_ip, v
 static void dns_udp_rx_cb(int id, uint32_t src_ip, uint16_t src_port,
                           const uint8_t *data, uint16_t len) {
     (void)id;
-    (void)src_ip;
     if (src_port != DNS_SERVER_PORT || !g_services_ready) {
         return;
     }
-    (void)dns_client_input(data, len);
+    ipv4_addr_t source = { .addr = src_ip };
+    (void)dns_client_input_from(data, len, source, src_port);
 }
 
 int netstack_services_init(netif_t *ni,
                            dhcp_rng_fn_t dhcp_rng, void *dhcp_rng_ctx,
                            dns_rng_fn_t dns_rng, void *dns_rng_ctx) {
-    if (!ni) {
-        return -1;
+    if (!ni || !dns_rng) {
+        return -1; /* Fail closed: DNS transaction ID and port need entropy */
     }
     netstack_services_shutdown();
 
@@ -88,7 +88,21 @@ int netstack_services_init(netif_t *ni,
         netstack_services_shutdown();
         return -1;
     }
-    if (socket_bind(g_dns_sock, SOCK_ANY_IP, NETSTACK_DNS_LOCAL_PORT) != 0) {
+    int dns_port_bound = 0;
+    for (uint32_t attempt = 0; attempt < NETSTACK_DNS_PORT_ATTEMPTS; attempt++) {
+        uint16_t entropy = 0u;
+        if (dns_rng(&entropy, dns_rng_ctx) != 0) {
+            netstack_services_shutdown();
+            return -1; /* Entropy unavailable: fail closed */
+        }
+        uint16_t candidate = (uint16_t)(NETSTACK_DNS_PORT_MIN +
+                                        (uint16_t)(entropy % NETSTACK_DNS_PORT_RANGE));
+        if (socket_bind(g_dns_sock, SOCK_ANY_IP, candidate) == 0) {
+            dns_port_bound = 1;
+            break;
+        }
+    }
+    if (!dns_port_bound) {
         netstack_services_shutdown();
         return -1;
     }
@@ -145,5 +159,9 @@ void netstack_services_shutdown(void) {
         g_dns_sock = -1;
     }
     dhcp_client_set_tx(&g_dhcp_client, NULL, NULL);
+    dhcp_client_set_rng(&g_dhcp_client, NULL, NULL);
     dns_client_set_tx(NULL, NULL);
+    dns_client_set_rng(NULL, NULL);
+    ipv4_addr_t zero = {0};
+    (void)dns_client_init(zero);
 }
