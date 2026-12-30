@@ -4,6 +4,7 @@ from pathlib import Path
 from tools.build.path_aliases import resolve_target_yaml_alias
 from tools.build.models import (
     BootConfig,
+    BootImageRegion,
     BuildConfig,
     DebugConfig,
     DtbConfig,
@@ -173,6 +174,15 @@ def resolve_yaml_target(path: Path) -> ResolvedTarget:
         ),
         cmdline=boot_raw.get("cmdline")
     )
+    module_region = boot_raw.get("init_module_region")
+    if module_region is not None:
+        boot_cfg.init_module_region = BootImageRegion(
+            name=module_region.get("name", "init_module"),
+            origin=int(module_region["origin"]),
+            length=int(module_region["length"]),
+            alignment=int(module_region["alignment"]),
+            next_region=module_region.get("next_region"),
+        )
 
     package_raw = raw.get("package", {})
     transforms_list = []
