@@ -23,6 +23,14 @@
 
 ---
 
+## Architecture at a glance
+
+- [Visual architecture guide](docs/architecture/visual-guide.md) — the per-core kernel, personalities, GP/RT/MIX profiles, services and product recipes.
+- [Engineering maturity](interface/contracts/implementation_maturity.json) — machine-readable implementation evidence.
+- [Development backlog and roadmap](https://github.com/CloudCarpentry/Bharat-OS/issues/1364) — active work packages and dependencies.
+
+---
+
 ## 🧭 Why Bharat-OS?
 
 Computing at the edge is changing. Modern systems increasingly combine CPUs, GPUs, NPUs, high-speed networking, sensors, real-time workloads, and continuously updated software.
@@ -195,13 +203,9 @@ Unlike monolithic kernels that run massive driver and networking frameworks in s
 
 Bharat-OS is designed for efficient, profile-driven composition. Different unprivileged policies, protocol stacks, and services are composed over a stable, unified kernel mechanism foundation:
 
-<p align="center">
-  <img
-    src="delivery/assets/branding/bharat-os-product-composition.svg"
-    alt="Bharat-OS product composition model"
-    width="100%"
-  />
-</p>
+![Illustrative industry product recipes: recommended profile choices and example driver/service dependencies for twelve product classes](docs/assets/architecture/industry-product-recipes.svg)
+
+These are illustrative recipes, **not validated pack manifests**. Actual component selection and availability are checked by the pack resolver and target qualification. See the [product composition walkthrough](docs/architecture/visual-guide.md#5-product-recipes-and-industry-stacks).
 
 | Profile | Focus & Initial Emphasis |
 |---|---|
@@ -229,10 +233,10 @@ Bharat-OS defines a strict, layered architectural model where policies move upwa
 </p>
 
 1. **Applications & Domain Workloads:** Unprivileged, isolated domain applications and user services.
-2. **Personalities:** Expose compatibility or domain interfaces (such as Native, Linux, or Android runtimes) unprivileged in user space, isolating guest environments from kernel internals.
+2. **Personalities:** Expose native and foreign ABI interfaces to unprivileged applications. Enabled personality handlers can currently be linked into the privileged kernel image; the architecture separates their translation logic from common mechanisms. This is not guest-OS virtualization.
 3. **Stacks:** Reusable platform middleware and protocol stacks (Network, Storage, Vehicle, Media, AI).
 4. **Services:** Core unprivileged platform services managing system-wide policy, security, devices, telemetry, and power decisions.
-5. **Minimal Kernel:** Ring-0 core strictly containing mechanism-focused scheduling, memory isolation, capability validation, and IPC/uRPC primitives.
+5. **Minimal Kernel:** Privileged common mechanisms for scheduling, memory isolation, capability validation, and IPC/uRPC. Some enabled components remain transitional; the target is a small trusted computing base.
 6. **HAL & Hardware Contracts:** Clean abstractions separating common kernel execution from ISA and platform differences (RISC-V, ARM64, x86_64).
 
 ---
@@ -270,102 +274,21 @@ We enforce strict, evidence-based governance to ensure that code, build graphs, 
 
 ## 🎨 Architecture Reality: Current, Transitional and Target
 
-To maintain complete architectural honesty, our engineering layers are explicitly mapped across our transitional state, target state, and native syscall boundaries.
-
 ### 1. Current Implementation (TRANSITIONAL)
-*This represents today's runtime reality. High-level subsystems are statically linked into the kernel executable for bring-up, but remain modular to prepare for full unprivileged separation.*
 
-```mermaid
-graph TD
-    classDef baseline fill:#311b92,stroke:#7c4dff,stroke-width:2px,color:#fff;
-    classDef transitional fill:#ff6f00,stroke:#ffb300,stroke-width:2px,color:#fff;
-    classDef userspace fill:#01579b,stroke:#03a9f4,stroke-width:2px,color:#fff;
+![Per-core Bharat-OS execution: unprivileged programs, syscall gate and personality dispatch, CPU-local queues and owners, bounded cross-core requests, common mechanisms and hardware adaptation](docs/assets/architecture/per-core-execution.svg)
 
-    subgraph Userspace ["User Space (Applications)"]
-        App1["App / Shell"]:::userspace
-        App2["Diag App"]:::userspace
-    end
-
-    subgraph TrapGate ["Syscall Trap / IPC Boundary"]
-        Trap["Architecture Trap Handler"]:::baseline
-        Gate["Syscall Gate & Policy Check"]:::baseline
-    end
-
-    subgraph KernelImage ["Transitional Bharat-OS Kernel (kernel.elf)"]
-        direction TB
-        subgraph CoreMech ["Core Mechanisms [BASELINE]"]
-            Sched["Scheduler (RMS/EDF/GP)"]:::baseline
-            MM["VMM & PMM Memory Protection"]:::baseline
-            CapTable["Capability Model & CNodes"]:::baseline
-            IPCMsg["Async IPC & Messaging"]:::baseline
-        end
-        subgraph TransServices ["Transitional In-Kernel Services [TRANSITIONAL]"]
-            SubsysMgr["Subsystem Manager"]:::transitional
-            Drivers["In-Kernel Drivers (Serial, VirtIO)"]:::transitional
-        end
-    end
-
-    Userspace -->|Software Interrupt / Syscall Trap| Trap
-    Trap --> Gate
-    Gate --> CoreMech
-    Gate --> TransServices
-```
+**Current / transitional:** eligible work runs locally; owner-controlled operations use the applicable authority path. Four-CPU QEMU evidence exists (two CPUs on Cortex-R52 MPU), but physical hardware qualification remains separate. Some enabled personality handlers and transitional drivers are linked into `kernel.elf`. Not all remote operations use one transport: TLB invalidation is architecture-specific, and the uRPC fabric has documented limitations.
 
 ### 2. Target Architecture (TARGET)
-*This represents our production architectural goal: a minimal microkernel with unprivileged user-space driver isolation and capability-mediated services.*
 
-```mermaid
-graph TD
-    classDef target fill:#004d40,stroke:#00bfa5,stroke-width:2px,color:#fff;
-    classDef boundary fill:#455a64,stroke:#90a4ae,stroke-width:2px,color:#fff;
-    classDef unpriv fill:#01579b,stroke:#03a9f4,stroke-width:2px,color:#fff;
-
-    subgraph Userspace ["Unprivileged User Domains"]
-        App["Applications / Personalities"]:::unpriv
-        Pol["Policy Managers"]:::unpriv
-        subgraph UnprivDrivers ["User-Space Drivers [TARGET]"]
-            UD1["Network Drivers"]:::target
-            UD2["Storage Drivers"]:::target
-        end
-    end
-
-    subgraph CapBoundary ["Capability + IPC Mediated Boundary"]
-        CapIPC["Capability Checks & IPC Messages"]:::boundary
-    end
-
-    subgraph Microkernel ["Minimal Bharat-OS Microkernel [TARGET]"]
-        direction LR
-        S["Scheduling Mechanisms"]:::target
-        M["Memory Isolation (MMU/MPU)"]:::target
-        C["Central Capability Validation"]:::target
-        I["IPC & uRPC Primitives"]:::target
-    end
-
-    Userspace --> CapBoundary
-    CapBoundary --> Microkernel
-```
+A minimal capability-secure kernel with explicit core-local ownership and isolated user-space policy services and drivers where feasible.
 
 ### 3. Syscall Trust Boundary (NATIVE SYSCALL BOUNDARY)
-*Our metadata-driven syscall dispatch enforces a strict security perimeter, incorporating contract verification and fault-safe user-copying.*
 
-```mermaid
-flowchart LR
-    classDef step fill:#311b92,stroke:#7c4dff,stroke-width:2px,color:#fff;
-    classDef authority fill:#004d40,stroke:#00bfa5,stroke-width:2px,color:#fff;
+The trap and syscall gate dispatch an enabled ABI handler. Fault-safe usercopy is required before trusting userspace structures; embedded capability handles are validated using the kernel copy. Protected operations must fail closed when authority is absent. Exact ordering and error paths depend on the syscall contract.
 
-    A["User / SDK"]:::step --> B["Arch Trap"]:::step
-    B --> C["Register Extraction"]:::step
-    C --> D["Generated ABI Metadata"]:::step
-    D --> E["Profile / Personality Gate"]:::step
-    E --> F["Argument Marshalling"]:::step
-    F --> G["Capability Validation"]:::step
-    G --> H["Fault-safe Usercopy"]:::step
-    H --> I["Kernel Handler"]:::step
-    I --> J["Stable ABI Status"]:::step
-
-    D -. "native_syscalls.json" .-> K["ABI Authority"]:::authority
-    K -. "lock + CI" .-> D
-```
+Read the [visual architecture guide](docs/architecture/visual-guide.md#2-inside-the-common-kernel), [Unified Execution Core](docs/architecture/kernel/buec-unified-execution-core.md) and [syscall and personality architecture](docs/architecture/syscall/README.md) for the detailed paths, including Native, Linux, Android and Windows. The [maturity registry](interface/contracts/implementation_maturity.json) records the evidence and limitations.
 
 ---
 

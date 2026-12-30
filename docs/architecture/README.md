@@ -17,6 +17,8 @@ This index maps Bharat-OS architecture documentation to the current repository s
 
 ## Recommended reading order
 
+Start with the [visual architecture guide](visual-guide.md) for the platform, per-core kernel, personalities, services, and product composition. It distinguishes implementation evidence from the target architecture.
+
 1. [`folder_structure.md`](folder_structure.md) – repository boundaries and structural intent.
 2. [`repository-code-map.md`](repository-code-map.md) – architecture docs mapped to live code folders.
 3. [`core/README.md`](core/README.md) – core runtime/control-plane architecture.
