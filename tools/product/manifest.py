@@ -205,6 +205,8 @@ def generate_product_manifest(
     smoke_executed: bool = False,
     smoke_passed: bool = False,
     output_path: Optional[Path] = None,
+    pack_report_required: bool = True,
+    emulator_status: Optional[str] = None,
 ) -> Path:
     """Generate a reproducible product-manifest.json from real build & package outputs."""
     root = repo_root.resolve()
@@ -229,20 +231,31 @@ def generate_product_manifest(
 
     compat_status = "PASS" if plan["compatibility"]["result"] == RESOLVED else plan["compatibility"]["result"]
     build_status = "PASS" if any(a["kind"] == "kernel_elf" for a in artifacts) else "FAIL"
-    package_status = "PASS" if (
-        any(a["kind"] == "init_module" for a in artifacts)
-        and pack_report_data
-        and not pack_report_data.get("problems")
-    ) else "FAIL"
+    has_init_module = any(a["kind"] == "init_module" for a in artifacts)
+    has_run_manifest = any(a["kind"] == "run_manifest" for a in artifacts)
+    if pack_report_required:
+        package_status = "PASS" if (
+            has_init_module
+            and pack_report_data
+            and not pack_report_data.get("problems")
+        ) else "FAIL"
+    else:
+        package_status = "PASS" if (
+            has_init_module
+            and has_run_manifest
+            and not pack_report_data.get("problems")
+        ) else "FAIL"
 
-    if smoke_executed:
+    if emulator_status is not None:
+        emulator_status_value = emulator_status
+    elif smoke_executed:
         sim_status = pack_report_data.get("simulation_status")
         if smoke_passed and (not pack_report_data or sim_status == "PASSED"):
-            emulator_status = "PASS"
+            emulator_status_value = "PASS"
         else:
-            emulator_status = "FAIL"
+            emulator_status_value = "FAIL"
     else:
-        emulator_status = "NOT_RUN"
+        emulator_status_value = "NOT_RUN"
 
     simulated = bool(plan["board"].get("simulated", True))
     hardware_status = "NOT_TESTED" if simulated else "NOT_RUN"
@@ -271,6 +284,8 @@ def generate_product_manifest(
         "target_name": plan["target_selection"]["target_name"],
         "build_mode": build_mode,
     }
+    if plan["product"].get("version"):
+        product_block["version"] = str(plan["product"]["version"])
 
     provenance_block = {
         "commit": git_info["commit"],
@@ -316,7 +331,7 @@ def generate_product_manifest(
             "build": build_status,
             "package": package_status,
             "footprint": footprint_status,
-            "emulator": emulator_status,
+            "emulator": emulator_status_value,
             "hardware": hardware_status,
         },
         "product_identity_sha256": _sha256_json(identity_payload),
@@ -331,6 +346,160 @@ def generate_product_manifest(
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(manifest_data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return dest
+
+
+def _config_define_enabled(header_text: str, name: str) -> bool:
+    import re
+
+    values = re.findall(rf"^\s*#\s*define\s+{name}\b[ \t]*(\S*)", header_text, re.MULTILINE)
+    return bool(values) and values[-1] != "0"
+
+
+def _derive_target_memory_model(build_dir: Path, raw_target: Dict[str, Any]) -> str:
+    header_path = build_dir / image.CONFIG_HEADER
+    header_text = header_path.read_text(encoding="utf-8", errors="replace") if header_path.is_file() else ""
+    if header_text:
+        if _config_define_enabled(header_text, "BHARAT_PROFILE_MPU_ONLY") or (
+            _config_define_enabled(header_text, "BHARAT_ENABLE_MPU")
+            and not _config_define_enabled(header_text, "BHARAT_ENABLE_MMU")
+        ):
+            return "MPU_ONLY"
+        if _config_define_enabled(header_text, "BHARAT_PROFILE_MMU_LITE"):
+            return "MMU_LITE"
+        if _config_define_enabled(header_text, "BHARAT_PROFILE_MMU_FULL") or _config_define_enabled(
+            header_text, "BHARAT_ENABLE_MMU"
+        ):
+            return "MMU_FULL"
+
+    defs = raw_target.get("build", {}).get("cmake_defs", {})
+    if isinstance(defs, dict):
+        for name, model in (
+            ("BHARAT_PROFILE_MPU_ONLY", "MPU_ONLY"),
+            ("BHARAT_PROFILE_MMU_LITE", "MMU_LITE"),
+            ("BHARAT_PROFILE_MMU_FULL", "MMU_FULL"),
+        ):
+            if str(defs.get(name, "")).strip().upper() in ("ON", "TRUE", "1"):
+                return model
+    raise ValueError(f"cannot derive memory model for target from {header_path}")
+
+
+def _repository_release_version(repo_root: Path) -> Optional[str]:
+    release_manifest = repo_root / "delivery" / "release" / "manifest" / "os-release.json"
+    if not release_manifest.is_file():
+        return None
+    try:
+        data = json.loads(release_manifest.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    version = data.get("product", {}).get("version") if isinstance(data, dict) else None
+    return str(version) if isinstance(version, str) and version.strip() else None
+
+
+def generate_target_product_manifest(
+    target_yaml: str | Path,
+    repo_root: Optional[Path] = None,
+    build_mode: str = "release",
+    output_path: Optional[Path] = None,
+    smoke_status: Optional[str] = None,
+) -> Path:
+    """Generate a product manifest for a direct target profile that has no industry pack."""
+    import yaml
+
+    root = (repo_root or Path(__file__).resolve().parents[2]).resolve()
+    target_path = Path(target_yaml)
+    if not target_path.is_absolute():
+        target_path = (root / target_path).resolve()
+    else:
+        target_path = target_path.resolve()
+    try:
+        target_rel = target_path.relative_to(root).as_posix()
+    except ValueError as exc:
+        raise ValueError(f"target YAML must be inside repository root: {target_yaml}") from exc
+    if not target_path.is_file():
+        raise FileNotFoundError(f"Target YAML not found: {target_rel}")
+
+    raw = yaml.safe_load(target_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"invalid target YAML structure: {target_rel}")
+    for required in ("name", "arch", "board"):
+        if not isinstance(raw.get(required), str) or not raw[required].strip():
+            raise ValueError(f"target YAML {target_rel} is missing {required}")
+    preset = raw.get("build", {}).get("cmake_preset")
+    if not isinstance(preset, str) or not preset.strip():
+        raise ValueError(f"target YAML {target_rel} is missing build.cmake_preset")
+
+    build_dir = root / "build" / preset
+    manifest_dir = build_dir / "manifests"
+    if not build_dir.is_dir():
+        raise FileNotFoundError(f"build output directory not found: {build_dir.relative_to(root).as_posix()}")
+
+    build_config_path = build_dir / "generated" / "build-configuration.json"
+    build_config: Dict[str, Any] = {}
+    if build_config_path.is_file():
+        loaded = json.loads(build_config_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            build_config = loaded
+    functional = build_config.get("functional", {}) if isinstance(build_config.get("functional"), dict) else {}
+
+    target_name = raw["name"]
+    memory_model = _derive_target_memory_model(build_dir, raw)
+    execution_profile = str(raw.get("execution_profile") or functional.get("scheduler_profile") or "gp").upper()
+    personality = str(raw.get("personality_profile") or functional.get("personality") or "native").upper()
+    runtime_model = str(
+        raw.get("userspace", {}).get("runtime_model")
+        or functional.get("userspace_runtime_model")
+        or "full"
+    ).lower()
+    simulated = str(raw.get("run", {}).get("backend", "")).lower() == "qemu"
+
+    product: Dict[str, Any] = {
+        "name": str(raw.get("display_name") or f"Bharat-OS target profile: {target_name}"),
+        "pack": target_rel,
+        "board": raw["board"],
+        "architecture": raw["arch"],
+        "memory_model": memory_model,
+        "execution_profile": execution_profile,
+        "personality": personality,
+        "runtime_model": runtime_model,
+        "target_yaml": target_rel,
+        "target_name": target_name,
+        "build_mode": build_mode,
+    }
+    version = _repository_release_version(root)
+    if version:
+        product["version"] = version
+
+    plan: Dict[str, Any] = {
+        "product": product,
+        "board": {"board_id": raw["board"], "simulated": simulated},
+        "architecture": raw["arch"],
+        "memory_model": memory_model,
+        "execution_profile": execution_profile,
+        "personality": personality,
+        "runtime_model": runtime_model,
+        "target_selection": {"selected_target": target_rel, "target_name": target_name},
+        "compatibility": {"result": "NOT_APPLICABLE_TARGET_ONLY", "result_sha256": None},
+        "component_maturity": {},
+        "excluded_components": [],
+        "memory_budget": {"pack_policy": {}},
+    }
+    plan["plan_sha256"] = _sha256_json(
+        {
+            "schema_version": 1,
+            "product": product,
+            "target_sha256": sha256_file(target_path),
+        }
+    )
+    return generate_product_manifest(
+        plan=plan,
+        build_dir=build_dir,
+        manifest_dir=manifest_dir,
+        build_mode=build_mode,
+        repo_root=root,
+        output_path=output_path,
+        pack_report_required=False,
+        emulator_status=smoke_status,
+    )
 
 
 def verify_product_manifest(

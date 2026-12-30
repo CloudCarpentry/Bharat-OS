@@ -2,7 +2,7 @@
 title: Bharat-OS Product Delivery, Packaging & Nirmaan Roadmap
 status: Proposed
 owner: Build & Delivery Working Group
-last_updated: 2026-12-28
+last_updated: 2026-12-30
 tags:
   - roadmap
   - nirmaan
@@ -141,7 +141,7 @@ Every pack declares supported architectures/boards, memory & execution profiles,
 | `BH-DEL-008` | Headless industrial provisioning tool | P1 |
 | `BH-DEL-009` | Cloud VM image generation | P2 |
 | `BH-DEL-010` | Signed manifest and artifact verification | P1 |
-| `BH-DEL-011` | SBOM and dependency/license reports | P1 |
+| `BH-DEL-011` | SBOM and dependency/license reports (FB-007E/F/G implemented; real-target qualification run on x86_64 GUI and RV32 MPU headless, strict release gates still PARTIAL/BLOCKED — see [FB-007G review](../reviews/FB-007G-REAL-PRODUCT-EVIDENCE.md)) | P1 |
 | `BH-DEL-012` | OTA updates and rollback | P1 |
 | `BH-DEL-013` | Recovery firmware and recovery partition | P1 |
 | `BH-DEL-014` | CI release publishing pipeline | P1 |
