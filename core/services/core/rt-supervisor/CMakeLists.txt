@@ -13,6 +13,9 @@ target_include_directories(rt-supervisor PRIVATE
     ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
     ${CMAKE_SOURCE_DIR}/core/lib/vm/include
 )
+# Its checks run once at the start, so size counts more than speed: the programs of a small device
+# have 128 KiB between the middle of its RAM and the device tree
+target_compile_options(rt-supervisor PRIVATE -Os)
 # An industry pack can leave out the program that checks the C library
 if(DEFINED BHARAT_BUILD_SVC_RT_LIBC AND NOT BHARAT_BUILD_SVC_RT_LIBC)
     target_compile_definitions(rt-supervisor PRIVATE BH_RT_IMAGE_HAS_LIBC_CHECK=0)
