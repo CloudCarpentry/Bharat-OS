@@ -274,13 +274,19 @@ We enforce strict, evidence-based governance to ensure that code, build graphs, 
 
 ## 🎨 Architecture Reality: Current, Transitional and Target
 
+### 1. Current Implementation (TRANSITIONAL)
+
 ![Per-core Bharat-OS execution: unprivileged programs, syscall gate and personality dispatch, CPU-local queues and owners, bounded cross-core requests, common mechanisms and hardware adaptation](docs/assets/architecture/per-core-execution.svg)
 
 **Current / transitional:** eligible work runs locally; owner-controlled operations use the applicable authority path. Four-CPU QEMU evidence exists (two CPUs on Cortex-R52 MPU), but physical hardware qualification remains separate. Some enabled personality handlers and transitional drivers are linked into `kernel.elf`. Not all remote operations use one transport: TLB invalidation is architecture-specific, and the uRPC fabric has documented limitations.
 
-**Target:** a minimal capability-secure kernel with explicit core-local ownership and isolated user-space policy services and drivers where feasible.
+### 2. Target Architecture (TARGET)
 
-**Native syscall trust boundary:** the trap and syscall gate dispatch an enabled ABI handler. Fault-safe usercopy is required before trusting userspace structures; embedded capability handles are validated using the kernel copy. Protected operations must fail closed when authority is absent. Exact ordering and error paths depend on the syscall contract.
+A minimal capability-secure kernel with explicit core-local ownership and isolated user-space policy services and drivers where feasible.
+
+### 3. Syscall Trust Boundary (NATIVE SYSCALL BOUNDARY)
+
+The trap and syscall gate dispatch an enabled ABI handler. Fault-safe usercopy is required before trusting userspace structures; embedded capability handles are validated using the kernel copy. Protected operations must fail closed when authority is absent. Exact ordering and error paths depend on the syscall contract.
 
 Read the [visual architecture guide](docs/architecture/visual-guide.md#2-inside-the-common-kernel), [Unified Execution Core](docs/architecture/kernel/buec-unified-execution-core.md) and [syscall and personality architecture](docs/architecture/syscall/README.md) for the detailed paths, including Native, Linux, Android and Windows. The [maturity registry](interface/contracts/implementation_maturity.json) records the evidence and limitations.
 
