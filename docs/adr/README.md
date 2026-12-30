@@ -90,6 +90,7 @@ Use this minimum structure for all new ADRs:
 | ADR-053 | Notices and Signals | [`ADR-053-notices-and-signals.md`](ADR-053-notices-and-signals.md) |
 | ADR-054 | Pages That Are Shared Until Written | [`ADR-054-shared-until-written.md`](ADR-054-shared-until-written.md) |
 | ADR-055 | Choosing How a Program Is Copied | [`ADR-055-choosing-how-a-program-is-copied.md`](ADR-055-choosing-how-a-program-is-copied.md) |
+| ADR-056 | Native Service Identity and Authority | [`ADR-056-native-service-identity-and-authority.md`](ADR-056-native-service-identity-and-authority.md) |
 
 ### Functional ADR Extensions
 

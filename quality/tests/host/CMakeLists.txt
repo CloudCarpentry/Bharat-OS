@@ -214,6 +214,18 @@ target_include_directories(host_test_cap_format PRIVATE
     "${CMAKE_SOURCE_DIR}/interface/include")
 add_test(NAME host_test_cap_format COMMAND host_test_cap_format)
 
+add_executable(host_test_cap_validate_incomplete_config
+    test_cap_validate_incomplete_config.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_authz.c
+)
+target_include_directories(host_test_cap_validate_incomplete_config PRIVATE
+    "${CMAKE_SOURCE_DIR}/core/lib/cap/include"
+    "${CMAKE_SOURCE_DIR}/interface/include")
+target_compile_options(host_test_cap_validate_incomplete_config PRIVATE -UNDEBUG)
+add_test(NAME host_test_cap_validate_incomplete_config COMMAND host_test_cap_validate_incomplete_config)
+set_tests_properties(host_test_cap_validate_incomplete_config PROPERTIES LABELS "capability;security")
+
 add_executable(host_test_cap_generation_production test_cap_generation_policy.c)
 target_include_directories(host_test_cap_generation_production PRIVATE
     "${CMAKE_SOURCE_DIR}/core/kernel/include")
@@ -2127,7 +2139,6 @@ add_executable(test_netstack_phase2
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
-    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_stubs.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
@@ -2142,6 +2153,49 @@ target_include_directories(test_netstack_phase2 PRIVATE
 )
 target_compile_definitions(test_netstack_phase2 PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_netstack_phase2 COMMAND test_netstack_phase2)
+
+# BH-NET-RUNTIME-001C1: VirtIO-Net driver hardening and explicit netstack backend
+add_executable(test_virtio_net
+    drivers/test_virtio_net.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/net/virtio_net/virtio_net.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/net/core/net_driver_core.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/virtio/core/virtqueue.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/virtio/pci/virtio_pci.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/arp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ethernet.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_virtio_net PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/core/drivers/net/virtio_net
+    ${CMAKE_SOURCE_DIR}/core/drivers/net
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/virtio/core
+    ${CMAKE_SOURCE_DIR}/core/drivers/virtio/pci
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/boot/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+    ${CMAKE_SOURCE_DIR}/interface
+    ${CMAKE_BINARY_DIR}/generated/include
+)
+target_compile_definitions(test_virtio_net PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_virtio_net PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_virtio_net COMMAND test_virtio_net)
+set_tests_properties(host_test_virtio_net PROPERTIES LABELS "drivers;virtio;netstack")
 
 add_executable(test_netstack_boundary
     ${CMAKE_SOURCE_DIR}/quality/tests/test_netstack_boundary.c
