@@ -153,11 +153,11 @@ The guide has the [whole list with priorities](../architecture/memory/kernel-mem
 **Another allocator such as TLSF** would add bounded blocks of any size. No path that has to be bounded
 needs one: they use fixed sizes of at most 4 KiB. So it was not added.
 
-## Decision for the owner
+## Decision of the owner
 
 `RT_POOL` is on in `riscv32_rtos_mpu_smp_headless`, `arm64_rtos_mmu_lite_smp_headless` and their
-benchmark targets. `AUTO` still means `SLAB` everywhere. Whether real-time products should get it by
-default is a question of 52 KiB for each CPU.
+benchmark targets. `AUTO` still means `SLAB` everywhere. The owner decided on 2026-12-30 that
+it stays opt-in, because it costs 52 KiB for each CPU.
 
 These are counts and times of an emulator. They compare two versions, and are no bounds for the worst case
 on any hardware.
