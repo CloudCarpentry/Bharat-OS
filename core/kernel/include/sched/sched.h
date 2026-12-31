@@ -846,6 +846,22 @@ static inline void sched_budget_give_back(uint32_t cpu, uint8_t which) { (void)c
 static inline void sched_budget_end_program(bh_process_t *program) { (void)program; }
 #endif
 
+/* Time that the product keeps for the system on each CPU, BHARAT_SCHED_SYSTEM_BUDGET_US in every
+ * BHARAT_SCHED_SYSTEM_PERIOD_US. The kernel and programs with a system priority and no budget use
+ * it. Nobody can give it to a program, and once it is used up in a period, real-time programs with
+ * a budget run before those programs. It counts only while a program has a budget on that CPU.
+ * sched_system_time(): what such work used on a CPU, for tests and measurements. */
+#if SCHED_HAS_BUDGETS && defined(BHARAT_SCHED_KEEPS_SYSTEM_TIME)
+#define SCHED_KEEPS_SYSTEM_TIME 1
+typedef struct {
+    uint64_t steps;   /* of the clock */
+    uint32_t used_up; /* in how many periods it wanted more */
+} sched_system_time_t;
+void sched_system_time(uint32_t cpu, sched_system_time_t *out);
+#else
+#define SCHED_KEEPS_SYSTEM_TIME 0
+#endif
+
 /* With BHARAT_SCHED_BUDGET_REQUIRED a thread of a program gets a real-time priority (8 to 23) only
  * if the program has a budget on each CPU that takes such threads, of those where the thread may
  * run and the home of the program. Whoever sets a priority or an affinity for a program asks this

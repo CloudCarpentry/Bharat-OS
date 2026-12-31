@@ -42,7 +42,8 @@ are added up. The milliseconds start again at 0 after 49 days.
 
 A Linux program can read its own time as `time_us` in `/proc/bharat/usage`. That file is for measurements only.
 
-[Time budgets](realtime.md#time-budgets) use the same steps of the clock.
+[Time budgets](realtime.md#time-budgets) and the [time for the system](realtime.md#time-for-the-system) use the same
+steps of the clock.
 
 ## Time slices and deadlines
 

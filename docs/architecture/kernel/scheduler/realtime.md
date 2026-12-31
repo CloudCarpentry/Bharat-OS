@@ -82,6 +82,32 @@ its home there and computes on CPU 1 needs a budget on both. With four CPUs, CPU
 The [targets with `_smp_budget`](../../../testing/run-matrix.md) in their name boot with the option on all five
 architectures.
 
+### Time for the system
+
+![Without a limit, a busy system program takes the time of the controller. With 2 ms of every 10 kept for the system, it runs first for 2 ms, then the controller gets its 6 ms, and the system program gets what is left](../../../assets/architecture/scheduler/system-time.svg)
+
+System programs have the highest priorities and no budget. So a product can say how much time they get for sure, and from
+where on they wait. The reasons are in [ADR-057](../../../adr/ADR-057-time-budgets.md#time-that-a-product-keeps-for-the-system).
+
+```yaml
+  cmake_defs:
+    BHARAT_SCHED_SYSTEM_BUDGET_US: "0;1000"   # CPU 0 keeps nothing, all others 1 ms
+    BHARAT_SCHED_SYSTEM_PERIOD_US: "10000"    # in every 10 ms, which is the default
+```
+
+- **The last number counts for all further CPUs.** The default is 0 for all, and then nothing changes.
+- **Programs can only get the rest**, here 9 of 10 ms. More fails with `BH_ERR_RESOURCE_EXHAUSTED`.
+- **It counts for threads of the kernel and for programs with a priority from 24 on** that have no budget on that CPU.
+- **When it is used up**, real-time programs with a budget run before such programs until the next period. Kernel threads
+  still go first, and the system programs still get all time that the others leave.
+- **Leave out CPUs without real-time programs**, like CPU 0 in the profile RT with four CPUs.
+- **It does not help against a program without a budget.** Use it together with `BHARAT_SCHED_BUDGET_REQUIRED`.
+- **Choose it by measuring.** Too little lets requests to services wait, and too much is missing for the programs.
+
+In such a build `rt-supervisor` starts a program that never stops, with all time that it can get. On its own CPU it then
+computes too, for 20 periods in its code and 20 in system calls. It prints `RT_PROGRAMS: SYSTEM_TIME` if it could not
+give the kept time away, went on itself, and the program got its budget in at least half of the periods.
+
 ### Work in every period
 
 ![A controller ends its work before the end of the first period and sleeps. In the second period it is late, and the supervisor is woken](../../../assets/architecture/scheduler/period-ends.svg)
@@ -159,7 +185,7 @@ that has a [time budget](#time-budgets) on that CPU still runs first at the next
 - **Without a budget nothing changes.** Such a program could compute forever, and the supervisor that is to end it would
   wait forever too. So the work also goes on if a program without a budget is the most urgent of those that wait.
 - **The work takes longer.** It gets the time that the budgets leave. If all budgets of a CPU together are the whole CPU,
-  and the programs use it, nothing can be started or ended there. Leave some time.
+  and the programs use it, nothing can be started or ended there. Keep some [time for the system](#time-for-the-system).
 - **Only the marked work waits.** The rest of a supervisor, and other system services, keep their priority.
 - **A launcher that has a budget there itself** keeps its priority too.
 - **The new program** has the priority that its launcher gives it. A boot module starts with 24, like a system service,
@@ -281,6 +307,8 @@ for programs.
 - **That option leaves two ways without a limit.** A trusted program with a system priority needs no budget. And the system calls
   of a real-time program whose home CPU takes no real-time programs, as CPU 0 in the profile RT with several CPUs, run
   there without one.
+- **System programs have a limit only in a product that sets [`BHARAT_SCHED_SYSTEM_BUDGET_US`](#time-for-the-system).**
+  It is one limit for all of them on a CPU, and a program cannot read how much of it was used.
 - **`rt-supervisor` only checks the budgets.** Its other programs have none yet, and it has no reaction to a missed
   deadline, because that depends on the product.
 - **A deadline before the end of the period is not watched.** `SCHED_POLICY_EDF`, `sched_admission_edf()` and `sched_admission_rms()` exist, but

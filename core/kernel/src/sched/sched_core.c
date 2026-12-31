@@ -318,7 +318,8 @@ static bool sched_outranks_waiting(sched_rq_t *rq) {
     const int best = sched_pick_priority_from_bitmap(rq, 0);
     return best < 0 || current->priority < (uint32_t)best;
   }
-  return (sched_budget_rivals(rq) >> current->priority) == 0U;
+  return (!SCHED_KEEPS_SYSTEM_TIME || !sched_budget_before_work(rq, current)) &&
+         (sched_budget_rivals(rq) >> current->priority) == 0U;
 }
 
 /* Is no waiting thread better than the running one? */
@@ -533,8 +534,11 @@ void sched_pause_long_work(void) {
 void sched_budget_leave_kernel(const bh_thread_t *thread) {
   hal_irq_state_t irq_state = hal_irq_save_disable(); /* so that it stays here */
   const uint32_t core = sched_current_core_or_panic();
-  if (thread->process && __atomic_load_n(&thread->process->budget_on[core], __ATOMIC_RELAXED) != 0U &&
-      (g_cpu_locals[core].runqueue.deferred_ticks != 0U || sched_budget_rests(thread))) {
+  const sched_rq_t *rq = &g_cpu_locals[core].runqueue;
+  if (thread->process && __atomic_load_n(&thread->process->budget_on[core], __ATOMIC_RELAXED) != 0U) {
+    if (rq->deferred_ticks != 0U || sched_budget_rests(thread)) sched_serve_and_choose(SCHED_TURN_OVER);
+  } else if (SCHED_KEEPS_SYSTEM_TIME && thread->priority >= SCHED_PRIORITY_SYSTEM_MIN &&
+             (rq->deferred_ticks != 0U || sched_budget_before_work(rq, thread))) {
     sched_serve_and_choose(SCHED_TURN_OVER);
   }
   hal_irq_restore(irq_state);
@@ -698,7 +702,8 @@ static void sched_serve_tick(void) {
 
   current->cpu_time_consumed++;
   sched_charge_time(rq);
-  if (sched_budget_rests(current)) {
+  if (sched_budget_rests(current) ||
+      (SCHED_KEEPS_SYSTEM_TIME && sched_budget_before_work(rq, current))) {
     sched_serve_and_choose(SCHED_TURN_OVER);
     return;
   }

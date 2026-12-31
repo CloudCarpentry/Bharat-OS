@@ -418,6 +418,28 @@ endif()
 # With the option, only these boot modules start with a system priority, which needs no budget
 set(BHARAT_SCHED_SYSTEM_MODULES "services/namesvc;services/process_manager" CACHE STRING
     "Boot modules that are trusted system components")
+# Time in every period that no program gets as a budget, so that the kernel and the services go on.
+# One number for each CPU from CPU 0 on, and the last one also for all others. 0 keeps nothing.
+set(BHARAT_SCHED_SYSTEM_BUDGET_US "0" CACHE STRING "Microseconds kept for the system on each CPU (RT and MIX)")
+set(BHARAT_SCHED_SYSTEM_PERIOD_US "10000" CACHE STRING "The period of that time in microseconds")
+if(NOT BHARAT_SCHED_SYSTEM_PERIOD_US MATCHES "^[1-9][0-9]*$" OR BHARAT_SCHED_SYSTEM_PERIOD_US GREATER 10000000
+   OR BHARAT_SCHED_SYSTEM_PERIOD_US LESS 4000)
+    message(FATAL_ERROR "BHARAT_SCHED_SYSTEM_PERIOD_US has to be from 4000, the longest tick, to 10000000")
+endif()
+set(BHARAT_SCHED_KEEPS_SYSTEM_TIME OFF)
+foreach(kept_us IN LISTS BHARAT_SCHED_SYSTEM_BUDGET_US)
+    if(NOT kept_us MATCHES "^[0-9]+$" OR NOT kept_us LESS BHARAT_SCHED_SYSTEM_PERIOD_US)
+        message(FATAL_ERROR "BHARAT_SCHED_SYSTEM_BUDGET_US: ${kept_us} is no number below the period")
+    endif()
+    if(kept_us GREATER 0)
+        set(BHARAT_SCHED_KEEPS_SYSTEM_TIME ON)
+    endif()
+endforeach()
+if(BHARAT_SCHED_KEEPS_SYSTEM_TIME AND BHARAT_KERNEL_PROFILE_RESOLVED STREQUAL "GP")
+    message(FATAL_ERROR "BHARAT_SCHED_SYSTEM_BUDGET_US needs a kernel with time budgets, so the execution profile RT or MIX")
+endif()
+list(JOIN BHARAT_SCHED_SYSTEM_BUDGET_US "U, " BHARAT_SCHED_SYSTEM_BUDGET_LIST)
+string(APPEND BHARAT_SCHED_SYSTEM_BUDGET_LIST "U")
 message(STATUS "Configuring for Device Profile: ${BHARAT_DEVICE_PROFILE}")
 message(STATUS "Configuring for Personality Profile: ${BHARAT_PERSONALITY_PROFILE}")
 message(STATUS "Architecture: ${BHARAT_ARCH_FAMILY}-${BHARAT_ARCH_BITS} (${BHARAT_ARCH_VARIANT})")

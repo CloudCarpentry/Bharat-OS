@@ -16,6 +16,12 @@ target_include_directories(rt-supervisor PRIVATE
 # Its checks run once at the start, so size counts more than speed: the programs of a small device
 # have 128 KiB between the middle of its RAM and the device tree
 target_compile_options(rt-supervisor PRIVATE -Os)
+# Its check of the time that the product keeps for the system needs the numbers
+if(BHARAT_SCHED_KEEPS_SYSTEM_TIME)
+    string(REPLACE ";" "," kept_us "${BHARAT_SCHED_SYSTEM_BUDGET_US}")
+    target_compile_definitions(rt-supervisor PRIVATE
+        "BH_SYSTEM_BUDGETS_US=${kept_us}" BH_SYSTEM_PERIOD_US=${BHARAT_SCHED_SYSTEM_PERIOD_US})
+endif()
 # An industry pack can leave out the program that checks the C library
 if(DEFINED BHARAT_BUILD_SVC_RT_LIBC AND NOT BHARAT_BUILD_SVC_RT_LIBC)
     target_compile_definitions(rt-supervisor PRIVATE BH_RT_IMAGE_HAS_LIBC_CHECK=0)

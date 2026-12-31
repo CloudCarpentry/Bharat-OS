@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 500" role="img" aria-labelledby="title desc">
+<title id="title">Time for the system is kept, and is a limit</title>
+<desc id="desc">Two periods of 10 ms on one CPU, twice. Without kept time, a system program that never stops takes the whole CPU, and the controller with a budget of 6 ms gets nothing. With 2 ms kept for the system, the system program runs for the first 2 ms of each period, then the controller runs for its 6 ms, and the system program gets the last 2 ms.</desc>
+<style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.m{text-anchor:middle}</style>
+<rect width="1040" height="500" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">Neither side can take the time of the other</text>
+<text x="40" y="74" class="b">One CPU, two periods of 10 ms. The system program is busy all the time. Example numbers.</text>
+<text x="40" y="116" class="h">Nothing kept, as before</text>
+<text x="40" y="148" class="h">System program</text><text x="40" y="167" class="b">priority 24</text>
+<rect x="190" y="130" width="800" height="44" rx="6" fill="#1e293b"/>
+<rect x="190" y="130" width="800" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="590" y="157" class="d m">the whole CPU</text>
+<text x="40" y="204" class="h">Controller</text><text x="40" y="223" class="b">budget 6 ms</text>
+<rect x="190" y="186" width="800" height="44" rx="6" fill="#1e293b"/>
+<text x="590" y="213" class="b m">waits, whatever budget it has</text>
+<text x="40" y="276" class="h">2 of 10 ms kept for the system</text>
+<text x="40" y="308" class="h">System program</text><text x="40" y="327" class="b">priority 24</text>
+<rect x="190" y="290" width="800" height="44" rx="6" fill="#1e293b"/>
+<text x="40" y="364" class="h">Controller</text><text x="40" y="383" class="b">budget 6 ms</text>
+<rect x="190" y="346" width="800" height="44" rx="6" fill="#1e293b"/>
+<rect x="190" y="290" width="80" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="230" y="317" class="d m">2 ms</text>
+<rect x="510" y="290" width="80" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="550" y="317" class="d m">rest</text>
+<rect x="270" y="346" width="240" height="44" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="390" y="373" class="d m">6 of 10 ms</text>
+<rect x="590" y="290" width="80" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="630" y="317" class="d m">2 ms</text>
+<rect x="910" y="290" width="80" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="950" y="317" class="d m">rest</text>
+<rect x="670" y="346" width="240" height="44" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="790" y="373" class="d m">6 of 10 ms</text>
+<line x1="190" y1="284" x2="190" y2="400" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="190" y="420" class="b" text-anchor="middle">0 ms</text>
+<line x1="590" y1="284" x2="590" y2="400" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="590" y="420" class="b" text-anchor="middle">10 ms</text>
+<line x1="990" y1="284" x2="990" y2="400" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="990" y="420" class="b" text-anchor="end">20 ms</text>
+<text x="40" y="454" class="b">The system program first gets its 2 ms by its priority. Then programs with a budget go before it until the next period.</text>
+<text x="40" y="478" class="b">What they leave costs it nothing. No program can get the 2 ms as a budget.</text></svg>

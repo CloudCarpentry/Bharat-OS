@@ -625,6 +625,10 @@ add_sched_test(host_test_sched_migration sched/test_sched_migration.c)
 add_sched_test(host_test_sched_local sched/test_sched_local.c)
 add_sched_test(host_test_sched_budget sched/test_sched_budget.c)
 target_compile_definitions(host_test_sched_budget PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+# 2 ms of 10 on CPU 0, nothing on CPU 1, and 1 ms on all others
+add_sched_test(host_test_sched_system_time sched/test_sched_system_time.c 4 MMU_LITE)
+target_compile_definitions(host_test_sched_system_time PRIVATE
+    BHARAT_SCHED_BUDGETS_TEST=1 "TEST_SYSTEM_BUDGET_US=2000U,0U,1000U")
 add_sched_test(host_test_sched_budget_required sched/test_sched_budget_required.c)
 target_sources(host_test_sched_budget_required PRIVATE
     ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
