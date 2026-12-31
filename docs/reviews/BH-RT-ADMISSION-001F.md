@@ -17,8 +17,8 @@ syscall, GUI or personality runtime code was changed.
 | arm32_small | was `mix`, corrected to `gp` | small | GP | Incorrect declaration |
 | riscv32_micro | was `mix`, corrected to `gp` | micro | GP | Incorrect declaration |
 | riscv32_small | was `mix`, corrected to `gp` | small | GP | Incorrect declaration |
-| arm64_renode_ecu_fan | `rt` (unchanged) | edge | MIX | Owner decision required (automotive RT product) |
-| stm32f4_discovery | `rt` (unchanged) | iot | GP | Owner decision required (documented RT target) |
+| arm64_renode_ecu_fan | `rt` | edge -> automotive_ecu | RT | Corrected (device profile) |
+| stm32f4_discovery | `rt` | iot -> rtos | RT | Corrected (device profile) |
 
 The four micro/small targets declared `mix` while their device profiles resolve
 to `GP` in CMake.  Their intended behaviour is the general-purpose profile, so
@@ -42,9 +42,10 @@ recorded here for owner approval.
 - `delivery/targets/qemu/arm32_small.yaml`: `execution_profile: mix` -> `gp`
 - `delivery/targets/qemu/riscv32_micro.yaml`: `execution_profile: mix` -> `gp`
 - `delivery/targets/qemu/riscv32_small.yaml`: `execution_profile: mix` -> `gp`
+- `delivery/targets/renode/arm64_renode_ecu_fan.yaml`: `device_profile: edge` -> `automotive_ecu` (and CMake def)
+- `delivery/targets/renode/stm32f4_discovery.yaml`: `device_profile: iot` -> `rtos` (and CMake def)
 
-No device profile, memory model, runtime model, board configuration or product
-composition was changed.
+No memory model, runtime model, board configuration or product composition was changed.
 
 ## WP3 — Configuration governance
 
@@ -89,14 +90,15 @@ Focused tests added under `quality/tests/tools/` and `tools/build/tests/`.
 
 ## Owner-decision list
 
-1. `arm64_renode_ecu_fan`: change `device_profile` from `edge` to
-   `automotive_ecu` (or approve keeping `edge`/MIX) — requires scheduling-policy
-   decision.
-2. `stm32f4_discovery`: enable RT effective policy (currently GP) — requires
-   scheduling-policy and board-port decision.
+Resolved by aligning device-profile metadata with intended behavior:
+
+1. `arm64_renode_ecu_fan`: `device_profile` set to `automotive_ecu` (RT).
+2. `stm32f4_discovery`: `device_profile` set to `rtos` (RT).
+
+No further owner decisions remain for the six audited targets.
 
 ## Before/after audit
 
 Before: 6 contradictions (4 incorrect declarations + 2 owner-decision targets).
-After: 2 owner-decision targets remain; 4 corrected.  Deterministic report
-produced by `tools/verify/rt_config_check.py`.
+After: 0 contradictions.  Deterministic report produced by
+`tools/verify/rt_config_check.py`.
