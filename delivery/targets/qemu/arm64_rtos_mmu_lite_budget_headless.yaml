@@ -15,8 +15,9 @@ build:
   cmake_defs:
     # No program gets a real-time priority without a time budget, see ADR-057
     BHARAT_SCHED_BUDGET_REQUIRED: ON
-    # 1 ms in every 10 is for the system
-    BHARAT_SCHED_SYSTEM_BUDGET_US: "1000"
+    # Of every 10 ms, 0.5 ms are for the system and 0.5 ms for threads that others wait for
+    BHARAT_SCHED_SYSTEM_BUDGET_US: "500"
+    BHARAT_SCHED_LOCK_BUDGET_US: "500"
     BHARAT_ARCH_FAMILY: ARM64
     BHARAT_DEVICE_PROFILE: RTOS
     BHARAT_PERSONALITY_PROFILE: NATIVE

@@ -74,7 +74,9 @@ Set it with `cmake_defs` in the YAML file of a target. With the option:
   priority 10 without the option.
 - **Boot modules start with priority 7**, unless the product names them in `BHARAT_SCHED_SYSTEM_MODULES`, a list like
   `services/namesvc;services/process_manager`. Their launcher raises the others once they have a budget.
-- **Priorities from 24 on need no budget**, and a thread that has a lock still inherits the priority of one that waits.
+- **Priorities from 24 on need no budget.**
+- **A thread that has a lock gets the priority of one that waits only within a limit**: the budget of its program, and
+  after that the [time for locks](#time-for-locks).
 
 **The home needs a budget even if that CPU takes no real-time programs**, like CPU 0 in the profile RT with four CPUs. The
 system calls run there with the priority of the program, and without a limit they could keep services in the background from
@@ -113,6 +115,38 @@ In such a build `rt-supervisor` starts a program that never stops, with all time
 computes too, for 20 periods in its code and 20 in system calls. It prints `RT_PROGRAMS: SYSTEM_TIME` if it could not
 give the kept time away, went on itself, and the program used up its budget in at least half of the periods. There the program has
 2 ms less than it could get, because of such a late tick.
+
+### Time for locks
+
+![Without kept time, the holder of a lock rests when its budget of 2 ms is used up, and frees the lock after 11 ms. With 1 ms kept for locks it goes on and frees the lock after 3 ms. The other program gets its 7 ms both times](../../../assets/architecture/scheduler/lock-time.svg)
+
+A thread that has a lock can use up the budget of its program. It would then rest with the lock, while a more urgent thread
+waits on another CPU. So a product can keep a little time for such threads on each CPU. The reasons are in
+[ADR-057](../../../adr/ADR-057-time-budgets.md#time-that-a-product-keeps-for-locks).
+
+```yaml
+  cmake_defs:
+    BHARAT_SCHED_BUDGET_REQUIRED: ON
+    BHARAT_SCHED_LOCK_BUDGET_US: "0;500"   # CPU 0 keeps nothing, all others 0.5 ms of each period
+```
+
+- **The period is `BHARAT_SCHED_SYSTEM_PERIOD_US`**, 10 ms by default. The last number counts for all further CPUs, and the
+  default is 0. The option needs `BHARAT_SCHED_BUDGET_REQUIRED`.
+- **Only a thread with a lent real-time priority uses it**: a more urgent one waits for its lock, and its own budget is used
+  up, or its program has none on this CPU. The budget always comes first.
+- **All such threads on the CPU share it.** So one program can use up the time for locks of all others there. It cannot
+  take anything from their budgets.
+- **When it is used up**, the holder rests until the next period. Without a budget on this CPU it goes on with its own
+  priority, in the background.
+- **With 0, a holder rests as before**, and without a budget on this CPU it gets no real-time priority from a lock. If
+  threads of a program share locks between a real-time CPU and one for background work, keep some time on that second CPU.
+- **Programs can only get the rest**, as with the time for the system. Both together must be less than the period.
+- **It also holds on average**, and the kernel notices the end at a tick.
+- **Choose it from the longest work under a lock**, measured on the board. What a holder needs beyond its budget has to fit.
+
+In such a build `rt-supervisor` starts a program whose holder gets nothing of the budget, because a more urgent thread of
+the same program uses it up. Another program computes on that CPU. It prints `RT_PROGRAMS: LOCK_TIME` if the holder finished
+20 periods of work and freed the lock, and the other program used up its budget in at least half of the periods.
 
 ### Work in every period
 
@@ -159,7 +193,7 @@ reasons are in [ADR-058](../../../adr/ADR-058-priority-inheritance.md), and the 
 - **If the holder ends without unlocking**, the others get `BH_ERR_BAD_STATE`, now and later. What the lock protects may
   be half changed.
 - **Keep the work under a lock short.** That time still delays the urgent thread, and the budget of the program stays in
-  force: when it is used up, the holder rests too.
+  force: when it is used up, the holder rests too, unless the product keeps [time for locks](#time-for-locks).
 
 The check of threads that runs at every start has the three threads of the picture. If the medium one kept the low one
 from running, the urgent one would never get the lock, and the start would fail.

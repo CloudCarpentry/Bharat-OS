@@ -103,11 +103,23 @@ def _candidate_root_binary_paths(build_dir: Path, binary_name: str) -> list[Path
 
 
 def _find_required_root_binary(build_dir: Path, binary_name: str) -> Path:
+    build_dir_resolved = Path(build_dir).resolve()
     for path in _candidate_root_binary_paths(build_dir, binary_name):
         if path.is_file():
+            # Reject symlink escapes outside the build directory.
+            if path.is_symlink():
+                try:
+                    path.resolve().relative_to(build_dir_resolved)
+                except ValueError:
+                    continue
             return path
         exe_path = path.with_suffix(".exe")
         if exe_path.is_file():
+            if exe_path.is_symlink():
+                try:
+                    exe_path.resolve().relative_to(build_dir_resolved)
+                except ValueError:
+                    continue
             return exe_path
 
     candidates = ", ".join(str(path) for path in _candidate_root_binary_paths(build_dir, binary_name))
@@ -124,6 +136,13 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
     plan.manifest_dir.mkdir(parents=True, exist_ok=True)
 
     registry = ArtifactRegistry()
+
+    # Fail-closed validation of transforms before invoking them.
+    try:
+        registry.validate_transforms(plan.target.package.transforms, plan.build_outputs.build_dir)
+    except ValueError as e:
+        print(f"Error validating transforms: {e}")
+        raise RuntimeError(str(e))
 
     packaged_artifacts = list(plan.build_outputs.artifacts)
 

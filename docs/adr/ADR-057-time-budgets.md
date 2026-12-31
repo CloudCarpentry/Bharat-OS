@@ -82,8 +82,7 @@ each has to give its real-time programs budgets first.
 - **Only RT and MIX.** The profile GP has no budgets, and a build with both does not configure.
 - **A used-up budget only makes the program rest**, as above. Restart, a safe state and the end of a program stay
   decisions of the product.
-- **Locks still lend their priority.** That must not bypass a budget and not last. A thread that is raised on a CPU where
-  its program has no budget is a gap that is still open.
+- **Locks still lend their priority**, within the budget of the program and the [time for locks](#time-that-a-product-keeps-for-locks).
 - **System priorities need no budget for now.** They are for trusted system components, and must not be a way around
   this rule, see below.
 
@@ -121,6 +120,27 @@ kernel and the trusted system programs.
 
 The time is charged with the same steps of the clock as a budget, on the CPU that uses it, and only while some program
 has a budget there. Nothing is shared between CPUs.
+
+### Time that a product keeps for locks
+
+Chosen by the architecture owner on 2026-12-31 as the way to treat a holder that has no budget left. A product sets with
+`BHARAT_SCHED_LOCK_BUDGET_US` how much time of every period each CPU keeps for threads that have a lock for which a more
+urgent thread waits.
+
+- **The holder goes on after its budget**, so that whoever waits does not have to wait for the next period.
+- **Nobody else pays.** No program can get that time as a budget, and when it is used up, the holder rests again. Before,
+  a holder on a CPU without a budget for its program had no limit at all: in a test it kept 99 of 100 ms from a program with
+  8 of 10 ms.
+- **The own budget comes first**, so a program cannot save it with a lock.
+- **One share for all holders on a CPU, and not one for each program.** A share for each would have to be promised to each,
+  also if it never has a lock. The price is that one program can use up the time of the others for locks.
+- **The CPU that runs the holder decides**, from the priority that it already has. No message, no lock and no operation is
+  new.
+- **Only with `BHARAT_SCHED_BUDGET_REQUIRED`.** All other builds keep their behaviour and their size. The default is 0.
+
+Other ways: the holder goes on without a limit, which breaks the promise to others; it rests, as before,
+which can make an urgent thread wait for a period; or the one that waits pays from its own budget, which needs a message
+between the CPUs for each change and can use up the budget of the urgent thread.
 
 ## Alternatives
 
