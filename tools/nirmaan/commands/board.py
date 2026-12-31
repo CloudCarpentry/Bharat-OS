@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from tools.board import qualify as qualify_cmd
 from tools.board.catalogue import QUALIFICATION_STATUSES, DuplicateBoardError, load_board_catalogue
 from tools.board.validate import STATUS_TAGS
 
@@ -132,7 +133,16 @@ def run(args) -> int:
     p_val.add_argument("--profile", help="Optional target profile")
     p_val.add_argument("--format", choices=["text", "json"], default="text")
 
+    p_qual = sub.add_parser(
+        "qualify",
+        help="Run bounded board qualification and emit deterministic JSON evidence",
+    )
+    qualify_cmd.add_cli_arguments(p_qual)
+
     parsed = parser.parse_args(args)
+    if parsed.subcommand == "qualify":
+        return qualify_cmd.run_cli(parsed, REPO_ROOT)
+
     try:
         catalogue = load_board_catalogue(REPO_ROOT)
     except (DuplicateBoardError, OSError, ValueError) as exc:
