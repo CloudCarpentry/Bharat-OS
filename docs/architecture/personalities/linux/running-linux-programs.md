@@ -123,7 +123,7 @@ Not done:
 | `SCHED_RR` | 1 to 13 | 11 to 23 | As above |
 | `SCHED_FIFO` | 1 to 13 | 11 to 23 | Until it waits, or a more urgent one is ready |
 
-- **The launcher has to allow it**, with a `priority` above 10 in its request. `RLIMIT_RTPRIO` shows how far the program may go. Without it the program gets `EPERM`, also as user 0. The program still starts with `SCHED_OTHER`.
+- **The launcher has to allow it**, with a `priority` above 10 in its request. `RLIMIT_RTPRIO` shows how far the program may go. A build with [`BHARAT_SCHED_BUDGET_REQUIRED`](../../kernel/scheduler/realtime.md#a-budget-as-a-condition) also wants a time budget, for 10 as well, and gives the child of `fork()` 7. Without it the program gets `EPERM`, also as user 0. The program still starts with `SCHED_OTHER`.
 - **A new thread and a child of `fork()` have the policy and priority of the one that created them.** They stay after `execve()`.
 - **A program should ask for the range.** Numbers above 13 get `EINVAL`, and Linux has 99.
 - **A real-time thread that never waits keeps its CPU from every less urgent thread there**, normal programs included. There is no limit like the 95 % of Linux. The launcher can give the program a [time budget](../../kernel/scheduler/realtime.md).

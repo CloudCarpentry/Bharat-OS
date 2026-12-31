@@ -10,6 +10,7 @@
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <compute_check.h>
+#include <bharat/program_priority.h>
 #include <bharat/uapi/syscall/bh_syscall_numbers.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <bharat/uapi/syscall_args.h>
@@ -37,7 +38,9 @@ static bool visit_cpu(uint32_t self_cap, uint32_t cpu) {
       BH_PROCESS_PRIORITY_BACKGROUND, BH_PROCESS_PRIORITY_TASK, BH_PROCESS_PRIORITY_SYSTEM};
   bool placed = false;
   for (uint32_t i = 0; i < 3U; ++i) {
-    const bool runs = bharat_bootstrap_cpus_that_run(1U << cpu, priorities[i]) != 0U;
+    /* init has no time budget */
+    const bool refused = BH_BUDGET_REQUIRED && priorities[i] == BH_PROCESS_PRIORITY_TASK;
+    const bool runs = !refused && bharat_bootstrap_cpus_that_run(1U << cpu, priorities[i]) != 0U;
     if ((place_self(self_cap, 1U << cpu, priorities[i]) == 0) != runs) return false;
     placed = placed || runs;
   }

@@ -846,6 +846,21 @@ static inline void sched_budget_give_back(uint32_t cpu, uint8_t which) { (void)c
 static inline void sched_budget_end_program(bh_process_t *program) { (void)program; }
 #endif
 
+/* With BHARAT_SCHED_BUDGET_REQUIRED a thread of a program gets a real-time priority (8 to 23) only
+ * if the program has a budget on each CPU that takes such threads, of those where the thread may
+ * run and the home of the program. Whoever sets a priority or an affinity for a program asks this
+ * first. System priorities need none. Locks may still raise a thread for a while. */
+#if SCHED_HAS_BUDGETS && defined(BHARAT_SCHED_BUDGET_REQUIRED)
+bool sched_budget_permits(const bh_process_t *program, uint32_t cpus, uint32_t priority);
+#else
+static inline bool sched_budget_permits(const bh_process_t *program, uint32_t cpus,
+                                        uint32_t priority) {
+    (void)program; (void)cpus; (void)priority;
+    return true;
+}
+#endif
+#define SCHED_PRIORITY_WITHOUT_BUDGET 7U /* the highest one that needs none */
+
 /* Lets a thread wait for another one of the same program, on any CPU:
  *   thread_wait_begin(), look whether there is still a reason to wait, and then
  *   thread_wait_finish() or thread_wait_cancel().

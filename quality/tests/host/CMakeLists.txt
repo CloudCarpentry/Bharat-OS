@@ -625,6 +625,12 @@ add_sched_test(host_test_sched_migration sched/test_sched_migration.c)
 add_sched_test(host_test_sched_local sched/test_sched_local.c)
 add_sched_test(host_test_sched_budget sched/test_sched_budget.c)
 target_compile_definitions(host_test_sched_budget PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+add_sched_test(host_test_sched_budget_required sched/test_sched_budget_required.c)
+target_sources(host_test_sched_budget_required PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
+target_compile_definitions(host_test_sched_budget_required PRIVATE
+    BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_SCHED_BUDGET_REQUIRED=1)
 add_sched_test(host_test_sched_long_work sched/test_sched_long_work.c)
 add_sched_test(host_test_sched_long_work_with_budgets sched/test_sched_long_work.c)
 target_compile_definitions(host_test_sched_long_work_with_budgets PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
@@ -1893,6 +1899,17 @@ if(BHARAT_BUILD_HOST_TESTS)
     target_include_directories(test_linux_threads PRIVATE ${LINUX_LAYER_INCLUDES})
     target_compile_definitions(test_linux_threads PRIVATE BHARAT_HOST_TEST=1)
     add_test(NAME host_test_linux_threads COMMAND test_linux_threads)
+    add_executable(test_linux_threads_budget_required
+        compat/linux/test_linux_threads.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_schedule.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
+    )
+    target_include_directories(test_linux_threads_budget_required PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_threads_budget_required PRIVATE BHARAT_HOST_TEST=1
+        BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_SCHED_BUDGET_REQUIRED=1)
+    add_test(NAME host_test_linux_threads_budget_required COMMAND test_linux_threads_budget_required)
 
     add_sched_test(host_test_linux_locks compat/linux/test_linux_locks.c)
     target_sources(host_test_linux_locks PRIVATE

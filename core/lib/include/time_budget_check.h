@@ -89,6 +89,10 @@ static inline int32_t bh_budget_run_parent(const bh_share_parent_t *runaway,
     if (bh_budget_watch(runaway, cpu, 0U, &periods) != BH_ERR_NOT_FOUND) return 14;
     if (bh_shared_invoke(runaway->self_process_cap, BH_PROCESS_OP_END_PERIOD, 0, 0) !=
         BH_ERR_BAD_STATE) return 15;
+#if BH_BUDGET_REQUIRED
+    if (bh_shared_invoke(runaway->process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1UL << cpu),
+                         (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != BH_ERR_ACCESS_DENIED) return 20;
+#endif
     if (bh_budget_give(runaway->process_cap, cpu, BH_BUDGET_RUNAWAY_US) != 0) return 5;
     if (bh_budget_watch(runaway, cpu, runaway->event_cap, &periods) != 0 ||
         periods.missed_deadlines != 0U || periods.budgets_used_up != 0U) return 16;

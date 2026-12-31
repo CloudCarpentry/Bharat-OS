@@ -426,10 +426,10 @@ static const char *start_linux_program(uint32_t authority, uint32_t image, uint3
                                        uint32_t number, bh_process_image_result_t *program) {
     bh_executable_start_t request = {
         .version = BH_EXECUTABLE_ABI_VERSION, .struct_size = sizeof(request),
-        .executable_cap = image, .priority = BH_PROCESS_PRIORITY_TASK, .name = "linux_hello_0"};
+        .executable_cap = image, .priority = BH_PROGRAM_PRIORITY, .name = "linux_hello_0"};
     request.name[sizeof("linux_hello_0") - 2U] = (char)('0' + number);
     /* More than for a normal program is what it may choose itself: here SCHED_FIFO 1 to 3 */
-    if (number % 2U != 0U) request.priority += 3U;
+    if (number % 2U != 0U && !BH_BUDGET_REQUIRED) request.priority += 3U;
     EXPECT("LINUX_CREATE", invoke_process(authority, BH_BOOTSTRAP_OP_START_EXECUTABLE | on_cpu,
                                           (uintptr_t)&request, program) == 0);
     const char *failed = offer_to_linux_program(image, program->process_cap);

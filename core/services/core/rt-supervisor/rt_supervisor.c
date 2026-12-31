@@ -210,7 +210,7 @@ static bool rt_visit_all_cpus(uint64_t online, uint32_t home) {
     for (uint32_t cpu = 0; cpu < 32U; ++cpu) {
         if ((online & (1ULL << cpu)) == 0U || cpu == home) continue;
         if (rt_invoke(program.process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1U << cpu),
-                      (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0 ||
+                      (void *)(uintptr_t)BH_PROGRAM_PRIORITY) != 0 ||
             !rt_progress(&program)) {
             return false;
         }
@@ -227,7 +227,7 @@ static bool rt_live_on_all_cpus(uint64_t online, uint32_t home) {
         bh_process_image_result_t info = {0};
         if (!rt_launch(BH_RT_TASK_ROLE_COMPUTE, BH_BOOTSTRAP_ON_CPU(cpu), &program) ||
             rt_invoke(program.process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1U << cpu),
-                      (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0 ||
+                      (void *)(uintptr_t)BH_PROGRAM_PRIORITY) != 0 ||
             rt_invoke(program.process_cap, BH_PROCESS_OP_QUERY, NULL, &info) != 0 ||
             bh_process_image_home_cpu(&info) != cpu || !rt_progress(&program) || !rt_end(&program)) {
             return false;

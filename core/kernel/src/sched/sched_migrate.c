@@ -626,6 +626,17 @@ kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priori
   if (cpu == g_active_core_count) {
     return K_ERR_NOT_FOUND;
   }
+  if (!sched_budget_permits(thread->process, mask, wanted.base_priority)) {
+    return K_ERR_DENIED;
+  }
+  /* With budgets on some CPUs only, the priority needs the new CPUs, and each CPU of these takes
+   * background work. What the thread has now is not known here if its owner is another CPU. */
+  if (!sched_budget_permits(thread->process, UINT32_MAX, wanted.base_priority)) {
+    return sched_set_priority(thread->thread_id, SCHED_PRIORITY_WITHOUT_BUDGET) == 0 &&
+                   sched_set_affinity(thread->thread_id, mask) == 0 &&
+                   sched_set_priority(thread->thread_id, wanted.base_priority) == 0
+               ? K_OK : K_ERR_NO_RESOURCES;
+  }
   if (priority != 0U && sched_set_priority(thread->thread_id, priority) != 0) {
     return K_ERR_NO_RESOURCES;
   }
@@ -861,6 +872,10 @@ int sched_set_affinity(uint64_t tid, uint32_t mask) {
                  ? 0
                  : K_ERR_NO_RESOURCES;
   }
+  /* Only here, because somebody else may have changed the priority in the meantime */
+  if (!sched_budget_permits(thread->process, mask, thread->base_priority)) {
+    return K_ERR_DENIED;
+  }
 
   uint32_t previous = thread->affinity_mask;
   thread->affinity_mask = mask;
@@ -872,6 +887,12 @@ int sched_set_affinity(uint64_t tid, uint32_t mask) {
 }
 
 int sched_sys_set_affinity(uint64_t tid, uint32_t affinity_mask) {
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+  const bh_thread_t *thread = sched_find_thread_by_id(tid);
+  if (thread && !sched_budget_permits(thread->process, affinity_mask, thread->base_priority)) {
+    return K_ERR_DENIED;
+  }
+#endif
   return sched_set_affinity(tid, affinity_mask);
 }
 

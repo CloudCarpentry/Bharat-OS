@@ -55,6 +55,25 @@ What to take care of in a product:
 - **A service that works for a program uses its own time.**
 - Budgets exist in kernels with the execution profile RT or MIX. Others answer `BH_ERR_NOT_SUPPORTED`.
 
+### A budget as a condition
+
+The build option `BHARAT_SCHED_BUDGET_REQUIRED` closes the gap that a program without a budget is not limited. It is off
+in every product, and the reasons are in [ADR-057](../../../adr/ADR-057-time-budgets.md#a-budget-as-a-condition).
+Set it with `cmake_defs` in the YAML file of a target. With the option:
+
+- **A thread of a program gets a real-time priority, 8 to 23, only where the program has a budget.** It needs one on each
+  CPU where the thread may run and which takes real-time programs, and on such a home CPU too. So launchers give the
+  budget first, then choose the CPUs and the priority with `BH_PROCESS_OP_PLACE`, and then start the program.
+- **Otherwise the request fails** with `BH_ERR_ACCESS_DENIED` and changes nothing. That counts for the start of a program,
+  its placement, new threads, and changes of the priority or the CPUs. In a Linux program `sched_setscheduler()` fails
+  with `EPERM`.
+- **A program that copies itself** starts its copy with priority 7, in the background, because a copy has no budget.
+- **Services that `init` starts through the process manager** do background work, unless they get a budget. They have
+  priority 10 without the option.
+- **Priorities from 24 on need no budget**, and a thread that has a lock still inherits the priority of one that waits.
+
+`arm64_rtos_mmu_lite_smp_budget_headless` boots four CPUs with the option.
+
 ### Work in every period
 
 ![A controller ends its work before the end of the first period and sleeps. In the second period it is late, and the supervisor is woken](../../../assets/architecture/scheduler/period-ends.svg)
@@ -249,7 +268,11 @@ for programs.
 ## What does not work yet
 
 - **A program without a budget is not limited.** If it never stops computing, it keeps its CPU, and every program
-  of lower priority there gets nothing, whatever budget that one has.
+  of lower priority there gets nothing, whatever budget that one has. Only with
+  [`BHARAT_SCHED_BUDGET_REQUIRED`](#a-budget-as-a-condition) it cannot have a real-time priority.
+- **That option leaves two ways without a limit.** A program with a system priority needs no budget. And the system calls
+  of a real-time program whose home CPU takes no real-time programs, as CPU 0 in the profile RT with several CPUs, run
+  there without one.
 - **`rt-supervisor` only checks the budgets.** Its other programs have none yet, and it has no reaction to a missed
   deadline, because that depends on the product.
 - **A deadline before the end of the period is not watched.** `SCHED_POLICY_EDF`, `sched_admission_edf()` and `sched_admission_rms()` exist, but

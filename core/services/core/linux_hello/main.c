@@ -212,9 +212,12 @@ int main(int argc, char **argv) {
     }
     const char *failed = threads_failed_step();
     if (!failed) failed = locks_failed_step();
-    /* init allows real-time priorities to every second program */
+    /* init allows real-time priorities to every second program, or to none */
+#ifndef BH_BUDGET_REQUIRED
+#define BH_BUDGET_REQUIRED 0
+#endif
     const char last = argv[0][strlen(argv[0]) - 1U];
-    if (!failed) failed = schedule_failed_step(last >= '0' && last <= '9' && (last - '0') % 2 != 0);
+    if (!failed) failed = schedule_failed_step(!BH_BUDGET_REQUIRED && last >= '0' && last <= '9' && (last - '0') % 2 != 0);
     if (!failed) failed = files_failed_step();
     if (!failed) failed = programs_failed_step();
     if (!failed) failed = copies_failed_step();

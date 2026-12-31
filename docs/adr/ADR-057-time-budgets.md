@@ -50,6 +50,20 @@ counts as more urgent than that work, whatever its priority.
   because the priority also decides where a thread may run.
 - **No interface changes.** Whoever admits a program with `BH_PROCESS_OP_SET_BUDGET` gets this too.
 
+### A budget as a condition
+
+Proposed on 2026-12-31. **The owner has not confirmed this policy yet.** So the build option
+`BHARAT_SCHED_BUDGET_REQUIRED` is off, and no product changes. With it, a program gets a real-time priority only on CPUs
+where it has a budget.
+
+- **An option of the build, not a right.** A capability for "real-time without a budget" would be a new part of the
+  interface, and a product could give it by mistake. An option can become the default, or be removed.
+- **The request fails** and is not lowered in silence, so that a launcher notices the missing budget. Only a copy of a
+  Linux program is lowered, because `fork()` cannot say why it failed.
+- **The CPU that owns a thread decides.** Two threads can change the priority and the CPUs of a third one at the same
+  time, and each change alone would be allowed.
+- **Only RT and MIX.** The profile GP has no budgets, and a build with both does not configure.
+
 ## Alternatives
 
 - **Earliest deadline first** can load a CPU more fully, but an overload can make any program late, and it would change
@@ -60,7 +74,8 @@ counts as more urgent than that work, whatever its priority.
 
 ## Consequences
 
-- Programs without a budget run as before, and nothing limits them.
+- Programs without a budget run as before, and nothing limits them, unless a product sets
+  `BHARAT_SCHED_BUDGET_REQUIRED`.
 - The numbers 54 and 55 and the layouts of `bh_process_budget_t` and `bh_process_periods_t` are part of the interface now.
 - A period ends at a tick, so a budget is as exact as the tick over one period, and exact over several.
 - When a budget is used up, the CPU moves the ready threads of the program once, one step for each ready thread.

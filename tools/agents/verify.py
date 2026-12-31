@@ -64,6 +64,7 @@ SMP_TARGETS = [
     ("RISC-V 64 MMU", "delivery/targets/qemu/riscv64_desktop_smp_headless.yaml", "qemu-system-riscv64"),
     ("x86_64 MMU-Lite", "delivery/targets/qemu/x86_64_rtos_mmu_lite_smp_headless.yaml", "qemu-system-x86_64"),
     ("ARM64 MMU-Lite", "delivery/targets/qemu/arm64_rtos_mmu_lite_smp_headless.yaml", "qemu-system-aarch64"),
+    ("ARM64 MMU-Lite, budgets required", "delivery/targets/qemu/arm64_rtos_mmu_lite_smp_budget_headless.yaml", "qemu-system-aarch64"),
     ("RISC-V 64 MMU-Lite", "delivery/targets/qemu/riscv64_rtos_mmu_lite_smp_headless.yaml", "qemu-system-riscv64"),
     ("RISC-V 32 MMU-Lite", "delivery/targets/qemu/riscv32_mmu_lite_smp_headless.yaml", "qemu-system-riscv32"),
     ("ARM32 MMU-Lite", "delivery/targets/qemu/arm32_mmu_lite_smp_headless.yaml", "qemu-system-arm"),

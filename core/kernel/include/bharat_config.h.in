@@ -37,6 +37,9 @@
 #cmakedefine BHARAT_KERNEL_PROFILE_GP 1
 #cmakedefine BHARAT_KERNEL_PROFILE_MIX 1
 
+/* Real-time priority only for programs with a time budget, see sched_budget_permits() */
+#cmakedefine BHARAT_SCHED_BUDGET_REQUIRED 1
+
 /* Orthogonal userspace lifecycle model (BH_USERSPACE_RUNTIME_* numeric value). */
 #define BHARAT_USERSPACE_RUNTIME_MODEL @BHARAT_USERSPACE_RUNTIME_MODEL_ID@
 #define BHARAT_USER_IMAGE_BASE @BHARAT_USER_IMAGE_BASE@

@@ -356,7 +356,7 @@ static inline long bh_thread_start_worker(bh_thread_state_t *state, uint32_t ind
     worker->index = index;
     worker->failed = 100U;
     uint8_t *stack = (uint8_t *)state + 0x1000U + index * BH_THREAD_STACK;
-    const uint32_t priority = BH_PROCESS_PRIORITY_TASK - below;
+    const uint32_t priority = BH_PROGRAM_PRIORITY - below;
     long status = bh_thread_run(state->process_cap, function, worker, stack, BH_THREAD_STACK,
                                 bh_thread_cpu(online, home, index), priority,
                                 &worker->id);
@@ -603,7 +603,7 @@ static inline int32_t bh_thread_run_parent(const bh_share_parent_t *p) {
     /* While it starts its threads: they can still go everywhere */
     if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
                          (const void *)(uintptr_t)(uint32_t)p->online,
-                         (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0) return 86;
+                         (void *)(uintptr_t)BH_PROGRAM_PRIORITY) != 0) return 86;
     if (!bh_share_child_says(p, BH_THREAD_MSG_ENDING)) return 87;
     if (end == BH_THREAD_MSG_LEAVE) {
         if (!bh_share_child_says(p, BH_THREAD_MSG_WITHOUT_FIRST)) return 90;

@@ -215,6 +215,19 @@ static bool is_real_time_with_budget(const bh_thread_t *thread, uint32_t cpu) {
     return is_real_time_level(thread->priority) && budget_of(thread, cpu) != NONE;
 }
 
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+bool sched_budget_permits(const bh_process_t *program, uint32_t cpus, uint32_t priority) {
+    if (!program || !is_real_time_level(priority)) return true;
+    /* Its system calls run at home, with the same priority */
+    cpus |= 1U << program->owner_core_id;
+    for (uint32_t cpu = 0; cpu < g_active_core_count; ++cpu) {
+        if ((cpus & (1U << cpu)) != 0U && sched_cpu_runs(cpu, priority) &&
+            __atomic_load_n(&program->budget_on[cpu], __ATOMIC_ACQUIRE) == NONE) return false;
+    }
+    return true;
+}
+#endif
+
 /* The first in the queue that is not in a pause */
 static bh_thread_t *first_active(const sched_rq_t *rq, uint32_t priority) {
     const list_head_t *head = &rq->ready_queue[priority];
