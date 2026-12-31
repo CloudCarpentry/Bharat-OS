@@ -479,6 +479,18 @@ static bh_operation_result_t linux_sys_close(bh_syscall_ctx_t *ctx) {
 #define BINDER_THREAD_EXIT      0x40046208UL
 #define BINDER_VERSION          0xc0046209UL
 
+/*
+ * Binder ioctl boundary status (BH-ANDROID-P1-007B):
+ * The host-testable protocol engine lives in android_binder_protocol.c and is
+ * entered through android_binder_protocol_ioctl(). Native wiring is kept
+ * fail-closed here until the Linux personality can supply a trusted Android
+ * caller SID, a per-open binder protocol context with its device domain, and
+ * process-death handling. Returning false success is not allowed.
+ */
+static bh_operation_result_t linux_binder_ioctl_unsupported(void) {
+    return bh_op_result_value(-LINUX_ENOSYS);
+}
+
 static bh_operation_result_t linux_sys_ioctl(bh_syscall_ctx_t *ctx) {
     int fd = (int)ctx->regs.arg[0];
     unsigned long cmd = (unsigned long)ctx->regs.arg[1];
@@ -494,18 +506,10 @@ static bh_operation_result_t linux_sys_ioctl(bh_syscall_ctx_t *ctx) {
     }
 
     if (st->fd_table[fd].type == LINUX_FD_TYPE_DEV_BINDER) {
-        if (cmd == BINDER_VERSION) {
-            int ver = 8;
-            if (arg && bh_copy_to_user((void *)arg, &ver, sizeof(ver)) == BH_OK) {
-                return bh_op_result_value(0);
-            }
-            return bh_op_result_value(-LINUX_EFAULT);
-        }
-        if (cmd == BINDER_SET_MAX_THREADS || cmd == BINDER_SET_CONTEXT_MGR || cmd == BINDER_THREAD_EXIT) {
-            return bh_op_result_value(0);
-        }
-        if (cmd == BINDER_WRITE_READ) {
-            return bh_op_result_value(0);
+        if (cmd == BINDER_VERSION || cmd == BINDER_SET_MAX_THREADS ||
+            cmd == BINDER_SET_CONTEXT_MGR || cmd == BINDER_THREAD_EXIT ||
+            cmd == BINDER_WRITE_READ) {
+            return linux_binder_ioctl_unsupported();
         }
         return bh_op_result_value(-LINUX_EINVAL);
     }

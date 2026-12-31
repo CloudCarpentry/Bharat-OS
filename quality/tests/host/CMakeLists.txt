@@ -2105,6 +2105,48 @@ if(BHARAT_BUILD_HOST_TESTS)
     add_test(NAME host_test_android_binder COMMAND test_android_binder)
     set_tests_properties(host_test_android_binder PROPERTIES LABELS "personality;android")
 
+    add_executable(test_android_binder_protocol
+        compat/android/test_android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_dist.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
+    )
+    target_include_directories(test_android_binder_protocol PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(test_android_binder_protocol PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_test_android_binder_protocol COMMAND test_android_binder_protocol)
+    set_tests_properties(host_test_android_binder_protocol PROPERTIES LABELS "personality;android")
+
+    add_executable(demo_android_binder_protocol
+        compat/android/demo_android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_dist.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
+    )
+    target_include_directories(demo_android_binder_protocol PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(demo_android_binder_protocol PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_demo_android_binder_protocol COMMAND demo_android_binder_protocol)
+    set_tests_properties(host_demo_android_binder_protocol PROPERTIES LABELS "personality;android")
+
     add_executable(test_android_security
         compat/android/test_android_security.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c

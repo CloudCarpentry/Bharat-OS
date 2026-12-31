@@ -180,6 +180,16 @@ int android_binder_dequeue(uint32_t core_id, int is_reply,
                            void* payload_buf, uint32_t payload_cap);
 
 /**
+ * @brief Inspect the next queued transaction or reply without removing it.
+ *
+ * Used by the protocol layer so a failed user-copy out does not lose a
+ * pending transaction. The entry stays queued until android_binder_dequeue().
+ */
+int android_binder_peek(uint32_t core_id, int is_reply,
+                        android_binder_transaction_t* out_txn,
+                        void* payload_buf, uint32_t payload_cap);
+
+/**
  * @brief Pop one bounded host-side death notification, if present.
  */
 int android_binder_death_notification_pop(android_binder_death_notification_t* out);
