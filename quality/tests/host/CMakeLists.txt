@@ -2296,6 +2296,18 @@ target_compile_options(test_virtio_net PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_virtio_net COMMAND test_virtio_net)
 set_tests_properties(host_test_virtio_net PROPERTIES LABELS "drivers;virtio;netstack")
 
+# BH-NET-P0-002A: packet buffer lifetime/ownership host tests
+add_executable(test_packet
+    net/test_packet.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_packet PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+)
+target_compile_options(test_packet PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_packet COMMAND test_packet)
+set_tests_properties(host_test_packet PROPERTIES LABELS "net;packet")
+
 add_executable(test_netstack_boundary
     ${CMAKE_SOURCE_DIR}/quality/tests/test_netstack_boundary.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
