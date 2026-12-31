@@ -53,6 +53,8 @@ These are target compositions, not shipping product claims. Linux guest evidence
 
 ## 4. Interface families and target mappings
 
+For a more concrete engineering map, see [Syscall family implementation map](syscall-family-implementation-map.md): native raw IDs, capability operation selectors, SDK/service paths, missing work and acceptance tests for each family, including device I/O.
+
 The following lists are **planned scope**, not uniform current support. The [catalogue](personality-syscall-catalogue.md) distinguishes registrations; [maturity registry](../../../interface/contracts/implementation_maturity.json) records runtime evidence. Slash-separated APIs are alternatives or related operations, not necessarily identical.
 
 | Family | Linux syscall targets (selected named surface) | Native mechanism / service | Android additions | Windows NT targets (local adapter by name) | POSIX source targets |

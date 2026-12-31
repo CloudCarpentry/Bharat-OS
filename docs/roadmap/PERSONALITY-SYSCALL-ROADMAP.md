@@ -15,6 +15,8 @@ Use the [support architecture](../architecture/syscall/personality-syscall-suppo
 
 ![Dependency-oriented compatibility roadmap](../assets/architecture/syscall/personality-delivery-roadmap.svg)
 
+For task-level API and mechanism mappings, use the [syscall family implementation map](../architecture/syscall/syscall-family-implementation-map.md), especially its native ID/operation table and per-family acceptance criteria.
+
 ## P0 — establish trustworthy coverage and complete the common foundation
 
 | Work package | Scope and dependencies | Acceptance |
