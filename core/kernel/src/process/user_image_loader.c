@@ -9,6 +9,7 @@
 #include "mm/mem_account.h"
 #include "mm/mpu_user_window.h"
 #include "mm/demand_region.h"
+#include "sched/sched.h"
 #include "lib/base/string.h"
 #include "console/console_core.h"
 #include "hal/hal.h"
@@ -337,6 +338,7 @@ static kstatus_t loader_back_region(loader_txn_t *txn, size_t size, uint32_t pro
         if (status != K_OK) return status;
         region->backed += piece;
         txn->page_count++;
+        sched_pause_long_work();
     }
     return K_OK;
 }

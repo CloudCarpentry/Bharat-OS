@@ -625,6 +625,7 @@ add_sched_test(host_test_sched_migration sched/test_sched_migration.c)
 add_sched_test(host_test_sched_local sched/test_sched_local.c)
 add_sched_test(host_test_sched_budget sched/test_sched_budget.c)
 target_compile_definitions(host_test_sched_budget PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+add_sched_test(host_test_sched_long_work sched/test_sched_long_work.c)
 add_sched_test(host_test_sched_locks sched/test_sched_locks.c)
 add_sched_test(host_test_sched_locks_one_cpu sched/test_sched_locks.c 1 MPU_ONLY)
 foreach(lock_test host_test_sched_locks host_test_sched_locks_one_cpu)
@@ -3056,3 +3057,14 @@ target_compile_definitions(test_devmgr PRIVATE BHARAT_HOST_TEST=1)
 target_compile_options(test_devmgr PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_test(NAME host_test_devmgr COMMAND test_devmgr)
 set_tests_properties(host_test_devmgr PROPERTIES LABELS "devmgr;services;security")
+
+# What starts and ends programs, in tests without the scheduler
+foreach(long_work_test test_capability_ownership test_demand_region test_no_demand_paging
+        test_process_replace test_user_image_loader_mmu test_user_image_loader_mpu
+        host_test_vmm_fault test_linux_syscalls test_linux_start test_linux_family
+        test_linux_ecosystem_phase4 test_ipc_transfer_lifetime test_cap_copies)
+    if(TARGET ${long_work_test})
+        target_sources(${long_work_test} PRIVATE sched/long_work_stub.c)
+        target_include_directories(${long_work_test} PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
+    endif()
+endforeach()

@@ -97,7 +97,9 @@ static address_space_t *g_next_space = &g_aspace; /* the space of the next progr
 address_space_t *mm_create_address_space(void) { return g_next_space; }
 static uint32_t g_fail_in; /* the clean-up step that another CPU does not confirm, or 0 */
 static uint32_t g_cleanups;
+static void (*g_in_cleanup)(void); /* what another thread does during a step */
 static int cleanup_step(void) {
+  if (g_in_cleanup) g_in_cleanup();
   if (g_fail_in != 0U && --g_fail_in == 0U) {
     return K_ERR_TIMEOUT;
   }

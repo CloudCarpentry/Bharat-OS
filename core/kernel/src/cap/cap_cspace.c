@@ -1,4 +1,5 @@
 #include "cap_internal.h"
+#include "sched/sched.h"
 #include "capability/cap_access.h"
 #include "mm/mem_account.h"
 
@@ -263,6 +264,7 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
         if (e->in_use != 0U && cap_access_end_capability(&node) != K_OK) {
             return K_ERR_TIMEOUT; /* Its mappings are still in use, so they must stay findable */
         }
+        if (e->in_use != 0U) sched_pause_long_work();
     }
     for (uint32_t i = 0U; i < cap_table_slots(table); ++i) {
         const capability_entry_t *e = cap_table_entry(table, i);
@@ -272,6 +274,7 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
             cap_entry_release_children(&node, &parent);
             cap_tree_unlink(&node);
             cap_arrival_remove(table, i);
+            sched_pause_long_work();
         }
     }
     hal_irq_state_t irq_state;
@@ -296,6 +299,7 @@ kstatus_t cap_table_destroy(capability_table_t* table) {
             cap_object_ref_release(e->type, e->object_ref, e->rights);
             e->state = CAP_STATE_FREE;
             e->in_use = 0U;
+            sched_pause_long_work(); /* nobody else finds the table any more */
         }
     }
 

@@ -518,6 +518,36 @@ void sched_finish_kernel_work_first(void) {
   }
 }
 
+#define BEGAN 1U        /* it was no part of other long work */
+#define MAY_END_AGAIN 2U /* before, the thread could end in the middle of its kernel work */
+
+uint32_t sched_begin_long_work(void) {
+  bh_thread_t *thread = sched_current_thread();
+  if (!thread || thread->long_work) {
+    return 0U;
+  }
+  uint32_t begun = BEGAN;
+  if (sched_is_program(thread) && !thread->visiting) {
+    thread->visiting = true;
+    begun |= MAY_END_AGAIN;
+  }
+  thread->long_work = true;
+  return begun;
+}
+
+void sched_end_long_work(uint32_t begun) {
+  bh_thread_t *thread = sched_current_thread();
+  if ((begun & BEGAN) == 0U) {
+    return;
+  }
+  thread->long_work = false;
+  /* If somebody ended the thread meanwhile, that waits for the end of its kernel work */
+  if ((begun & MAY_END_AGAIN) != 0U &&
+      !__atomic_load_n(&thread->terminate_pending, __ATOMIC_ACQUIRE)) {
+    thread->visiting = false;
+  }
+}
+
 void sched_leave_kernel_work_and_end(void) {
   sched_current_thread()->visiting = false;
   sched_thread_exit_trampoline();

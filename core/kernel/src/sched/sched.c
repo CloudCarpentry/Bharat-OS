@@ -181,7 +181,9 @@ static void sched_monitor_task(void) {
 #if defined(BHARAT_SMP_BENCHMARK)
       smp_bench_start(core_id);
 #endif
+      const uint32_t begun = sched_begin_long_work();
       sched_finish_ended_processes();
+      sched_end_long_work(begun);
       cap_remote_retry();
       sched_report_silence();
       kmem_return_stock();
@@ -497,6 +499,7 @@ static bh_process_t *process_create_with(const char *name, struct mem_account *a
 
   slot->in_use = 1U;
   slot->ended = false;
+  slot->finishing = false;
   slot->process.process_id = atomic64_fetch_and_add_ptr(&g_next_process_id, 1);
   slot->process.addr_space = mm_create_address_space();
   slot->process.old_space = NULL;

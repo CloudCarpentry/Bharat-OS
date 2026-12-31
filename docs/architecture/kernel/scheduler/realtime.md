@@ -110,6 +110,24 @@ operations 6, 7 and 8. If the holder ends, one of the waiting threads gets the l
 priority with `sched_setscheduler()` or `pthread_setschedparam()`, from 1 to 13, if the launcher allows it, see
 [Priorities of threads](../../personalities/linux/running-linux-programs.md#priorities-of-threads).
 
+## Long work in the kernel
+
+No other thread interrupts the kernel. So long work makes pauses itself: `sched_pause_long_work()` between two steps lets
+a thread of **higher** priority run, or in the fair policy one that has had less time. Afterwards the work goes on, on the
+same CPU. The start of a program pauses after each page that is loaded, and the end after each page and each capability
+that is given back.
+
+- **It pauses only in work that is marked** with `sched_begin_long_work()`. The same functions run in places where no
+  other thread may, for example in the scheduler, and there the call does nothing.
+- **A thread that is ended meanwhile completes the work first**, so nothing stays half built.
+- **Others see no half-built program.** A new one counts as being launched until it is complete, and an ended one cannot
+  be found any more. Of two threads that would remove the same program, one does it.
+- **No lock is held in a pause.** Whoever adds one must also check what the other threads of that CPU may change.
+
+**The priority of the launcher decides.** `init`, `rt-supervisor` and other system services have a higher priority than
+real-time programs, so the programs that they start and end still delay those. Start programs while real-time work runs
+from a program of lower priority.
+
 ## Measured response times
 
 ![While the kernel works for an ordinary program, an urgent one that is woken has to wait. The recorder measures the time in the kernel, with interrupts off, and with a spinlock held](../../../assets/architecture/scheduler/response-time.svg)
@@ -130,30 +148,31 @@ Response of the urgent program in µs, median of three boots, and the largest of
 
 | Profile | What | Other programs | p50 | p95 | p99 | Largest |
 |---|---|---|---:|---:|---:|---:|
-| General purpose | Woken by another CPU | none | 113 | 207 | 256 | 461 |
-| General purpose | Woken by another CPU | on CPUs 0, 1, 2, 3 | 577 | 1,519 | 1,915 | 3,208 |
-| Mixed | Woken by another CPU | none | 116 | 217 | 279 | 631 |
-| Mixed | Woken by another CPU | on CPUs 1, 2, 3 | 304 | 1,078 | 1,497 | 2,450 |
-| Mixed | Start of a period | none | 105 | 219 | 299 | 743 |
-| Mixed | Start of a period | on CPUs 1, 2, 3 | 875 | 1,964 | 2,378 | 4,710 |
-| Real time | Woken by another CPU | none | 121 | 224 | 266 | 661 |
-| Real time | Woken by another CPU | on CPUs 1, 2, 3 | 386 | 1,219 | 1,631 | 2,170 |
-| Real time | Start of a period | none | 122 | 248 | 318 | 540 |
-| Real time | Start of a period | on CPUs 1, 2, 3 | 1,064 | 2,233 | 3,259 | 4,875 |
+| General purpose | Woken by another CPU | none | 114 | 226 | 284 | 552 |
+| General purpose | Woken by another CPU | on CPUs 0, 1, 2, 3 | 607 | 1,577 | 2,036 | 2,884 |
+| Mixed | Woken by another CPU | none | 113 | 213 | 269 | 424 |
+| Mixed | Woken by another CPU | on CPUs 1, 2, 3 | 297 | 1,072 | 1,379 | 2,292 |
+| Mixed | Start of a period | none | 79.4 | 219 | 274 | 819 |
+| Mixed | Start of a period | on CPUs 1, 2, 3 | 690 | 1,645 | 2,302 | 4,364 |
+| Real time | Woken by another CPU | none | 118 | 223 | 279 | 2,087 |
+| Real time | Woken by another CPU | on CPUs 1, 2, 3 | 367 | 1,259 | 1,636 | 2,437 |
+| Real time | Start of a period | none | 124 | 225 | 285 | 581 |
+| Real time | Start of a period | on CPUs 1, 2, 3 | 860 | 2,112 | 2,959 | 5,023 |
 
-What kept a thread waiting beside other programs, in µs, on all CPUs together:
+What kept a thread waiting beside other programs, in µs, on all CPUs together. A pause in long work counts as a chance
+for another thread:
 
 | Profile | What | Times | p50 | p95 | p99 | Longest | Longest in |
 |---|---|---:|---:|---:|---:|---:|---|
-| General purpose | Interrupts off | 295,641 | 11.3 | 492 | 983 | 3,244 | a whole visit to the kernel |
-| General purpose | Spinlock held | 122,951 | 1.3 | 26.6 | 147 | 1,631 | aspace_destroy |
-| General purpose | In the kernel without a thread switch | 304,965 | 10.2 | 492 | 983 | 9,326 | a thread that had waited in the kernel |
-| Mixed | Interrupts off | 826,121 | 9.2 | 360 | 918 | 3,457 | a whole visit to the kernel |
-| Mixed | Spinlock held | 271,506 | 1.4 | 24.6 | 98.3 | 1,127 | cap_validate_ex |
-| Mixed | In the kernel without a thread switch | 839,067 | 7.7 | 328 | 918 | 8,945 | a thread that had waited in the kernel |
-| Real time | Interrupts off | 254,632 | 73.7 | 1,049 | 1,442 | 3,042 | a whole visit to the kernel |
-| Real time | Spinlock held | 326,017 | 1.3 | 30.7 | 147 | 1,519 | aspace_activate_on_cpu |
-| Real time | In the kernel without a thread switch | 259,929 | 65.5 | 1,049 | 1,442 | 7,706 | a thread that had waited in the kernel |
+| General purpose | Interrupts off | 293,093 | 11.3 | 524 | 1,049 | 3,883 | sched_pause_long_work |
+| General purpose | Spinlock held | 122,673 | 1.2 | 26.6 | 147 | 974 | aspace_region_reserve |
+| General purpose | In the kernel without a thread switch | 302,318 | 10.2 | 492 | 1,049 | 3,881 | a thread that had waited in the kernel |
+| Mixed | Interrupts off | 820,006 | 9.2 | 360 | 983 | 3,315 | a whole visit to the kernel |
+| Mixed | Spinlock held | 269,004 | 1.2 | 22.5 | 90.1 | 1,139 | aspace_region_reserve |
+| Mixed | In the kernel without a thread switch | 832,515 | 7.7 | 328 | 983 | 3,299 | system call 6 |
+| Real time | Interrupts off | 256,252 | 73.7 | 1,049 | 1,442 | 4,548 | a whole visit to the kernel |
+| Real time | Spinlock held | 328,813 | 1.2 | 28.7 | 147 | 925 | aspace_activate_on_cpu |
+| Real time | In the kernel without a thread switch | 261,004 | 65.5 | 1,049 | 1,442 | 4,547 | system call 6 |
 
 ### A newer ARM processor
 
@@ -173,15 +192,29 @@ In the emulator each such instruction stops all CPUs, so 16 pages took about 570
 processor needs far less for either, so do not expect this factor there. On the Cortex-A72 the kernel now waits once
 for all pages instead of once for each, and the numbers differ no more than boots do.
 
+### While programs start and end
+
+An experiment with a changed benchmark, which is not in the repository: in the mixed profile a launcher of priority 12
+started and ended about 90 programs on the CPU of the urgent one during its 500 periods, beside the ordinary programs.
+Start of a period in µs, three boots each, before and after the kernel paused in this work:
+
+| | p50 | p95 | p99 | Largest |
+|---|---:|---:|---:|---:|
+| Before | 1,153 to 1,599 | 4,808 to 5,932 | 6,133 to 7,128 | 8,168 |
+| After | 920 to 1,036 | 2,612 to 2,729 | 3,338 to 3,732 | 5,481 |
+
+It started as many programs as before. One period of 1,500 was too late, before and after.
+
 ### What follows
 
 - **An urgent program waits for the kernel, not for ordinary programs.** Its response time beside them has the size of the
   time in the kernel. Of 3,000 periods beside them it finished none
   too late in these boots. In earlier ones it was one or two.
-- **Periods start 0.9 to 1.1 ms late beside ordinary programs, in the median**, on the Cortex-A72. Other boots gave 0.7
+- **Periods start 0.7 to 0.9 ms late beside ordinary programs, in the median**, on the Cortex-A72. Other boots gave up
   to 1.3 ms. It was 3.0 to 3.6 ms before the kernel [counted lost ticks](idle-cpus.md#lost-ticks) and kept them on schedule.
-- **The longest times are the start and the end of a program.** Each is one piece of kernel work of several milliseconds,
-  and no other thread runs on that CPU meanwhile. Start urgent programs before their work matters.
+- **One piece of kernel work took up to 3 to 5 ms.** It was 7 to 10 ms before the start and the end of a program
+  [paused](#long-work-in-the-kernel). A long piece that is left takes back a right that went to a program on another CPU:
+  the kernel waits until that CPU has answered.
 - **The longest time in the kernel is many times the 99th percentile.** Do not use a percentile as `kernel_us` of
   `bharat/rt_response.h`. That needs the longest time on the real board, and a margin.
 - **The general-purpose profile has no periods**, because its fair policy has no budgets.
@@ -204,7 +237,9 @@ for programs.
   another, until the scheduler moves one of them. Most system calls of a Linux program bring its thread to the home CPU.
 - **A new priority of a thread that already waits for a lock** counts for the holder only from its next wait on.
 - **The end of an asynchronous IPC request can raise a thread's priority**, and nothing lowers it again.
-- **The kernel itself is not interrupted by another thread.** The longest system call delays every other thread of
-  that CPU. Its length is measured in an emulator only, and not proven.
+- **The kernel itself is not interrupted by another thread.** The longest system call, or the longest step of
+  [work that pauses](#long-work-in-the-kernel), delays every other thread of that CPU. Its length is
+  measured in an emulator only, and not proven.
+- **A copy of a program (`fork()`) is made in one piece**, because other threads may change its memory meanwhile.
 - **Nothing wakes while a CPU has its interrupts off.** What is due then comes at the next tick after that, although no
   tick is lost any more.

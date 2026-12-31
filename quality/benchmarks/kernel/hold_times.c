@@ -236,6 +236,18 @@ kstatus_t __wrap_bh_syscall_entry_dispatch(trap_frame_t *frame, bh_syscall_retur
   return status;
 }
 
+/* Between two steps of long work a more urgent thread may run, whether there is one or not. So
+ * the time that it would have to wait starts again. */
+void __real_sched_pause_long_work(void);
+void __wrap_sched_pause_long_work(void);
+void __wrap_sched_pause_long_work(void) {
+  hold_cpu_t *cpu = sched_current_thread() && sched_current_thread()->long_work ? my_records() : NULL;
+  const uintptr_t reason = cpu ? cpu->reason : 0U;
+  if (cpu) leave_kernel();
+  __real_sched_pause_long_work();
+  if (cpu) enter_kernel(reason);
+}
+
 /* A new program or thread leaves the kernel here */
 void __real_arch_enter_user(const arch_user_entry_t *entry);
 void __wrap_arch_enter_user(const arch_user_entry_t *entry);

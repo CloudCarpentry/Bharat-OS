@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../sched/long_work_stub.h"
 #include "bharat_config.h"
 #undef BHARAT_MPU_USER_SIZE
 #define BHARAT_MPU_USER_SIZE (512U * 1024U)
@@ -528,7 +529,13 @@ int main(void) {
         assert(!load(&process, 0U, limit * PAGE_SIZE, &result));
     }
     unload();
+    g_long_work_pauses = 0U;
     assert(load(&process, 0U, (size_t)pages * PAGE_SIZE, &result));
+#if !defined(BHARAT_PROFILE_MPU_ONLY)
+    assert(g_long_work_pauses == pages); /* a more urgent thread waits for one page only */
+#else
+    assert(g_long_work_pauses != 0U);
+#endif
 
     const uintptr_t at = base == 0U ? g_aspace.user_base : 0U;
     assert(result.entry_point == at + base + CODE_AT && result.aspace == &g_aspace);
