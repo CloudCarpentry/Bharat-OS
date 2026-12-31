@@ -14,6 +14,9 @@
 #if BH_RT_HAS_RESERVED_OBJECTS
 #include <reserved_objects_check.h>
 #endif
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+#include "response_bench.h"
+#endif
 #if BH_RT_HAS_SUPERVISION
 #include "rt_services.h"
 #endif
@@ -301,6 +304,23 @@ static bool rt_check_pairs(const bharat_bootstrap_info_t *boot, const uint32_t r
     return true;
 }
 
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+static bool rt_launch_response(uint32_t cpu, bh_share_parent_t *out) {
+    rt_program_t program;
+    if (!rt_launch(BH_RT_TASK_ROLE_RESPONSE, BH_BOOTSTRAP_ON_CPU(cpu), &program)) return false;
+    *out = (bh_share_parent_t){.self_process_cap = g_self_process_cap,
+        .process_cap = program.process_cap, .event_cap = program.event_cap,
+        .send_cap = program.send_cap, .child_home = cpu};
+    return true;
+}
+
+static bool rt_end_response(const bh_share_parent_t *parent) {
+    const rt_program_t program = {.process_cap = parent->process_cap,
+        .event_cap = parent->event_cap, .send_cap = parent->send_cap};
+    return rt_end(&program);
+}
+#endif
+
 static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     rt_program_t workers[WORKERS];
     uint32_t type = 0;
@@ -483,6 +503,12 @@ void _start(const bharat_user_startup_t *startup) {
     rt_verify_flash_xip();
 
     rt_log("RT_RUNTIME: STABLE\n");
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    const response_parent_t response = {.self_process_cap = g_self_process_cap,
+        .bootstrap_cap = g_bootstrap_cap, .online = startup->bootstrap.online_core_mask,
+        .launch = rt_launch_response, .end = rt_end_response};
+    response_run_parent(&response);
+#endif
 
     /* Sleep, do not yield: this thread outranks the kernel's per-core threads,
      * so a yield loop would keep them off the boot CPU for ever. */

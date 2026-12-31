@@ -42,4 +42,9 @@ void init_check_linux_program(void);
 void init_run_benchmark(uint32_t namesvc_cap);
 #endif
 
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+/* Measures how soon a real-time program runs, see quality/benchmarks/user/response_bench.h */
+void init_run_response_benchmark(void);
+#endif
+
 #endif /* BHARAT_INIT_VM_CHECK_H */

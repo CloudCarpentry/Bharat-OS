@@ -68,7 +68,8 @@ capability when the work is done. It then sleeps until the next period.
   periods in which the budget was used up. It can also name an endpoint, and is woken when a count grows.
 - **The kernel does nothing else about it.** To end the program, start it again or go to a safe state is a decision of
   the supervisor.
-- **A period begins at a tick**, so a program can wake up to one tick late.
+- **A period begins at a tick**, so a program can wake up to one tick late, and later beside programs that keep the
+  kernel busy, see [Measured response times](#measured-response-times).
 
 ### Whether all programs are in time
 
@@ -109,6 +110,65 @@ operations 6, 7 and 8. If the holder ends, one of the waiting threads gets the l
 priority with `sched_setscheduler()` or `pthread_setschedparam()`, from 1 to 13, if the launcher allows it, see
 [Priorities of threads](../../personalities/linux/running-linux-programs.md#priorities-of-threads).
 
+## Measured response times
+
+![While the kernel works for an ordinary program, an urgent one that is woken has to wait. The recorder measures the time in the kernel, with interrupts off, and with a spinlock held](../../../assets/architecture/scheduler/response-time.svg)
+
+```bash
+python3 tools/bench/run_response_bench.py            # three profiles, four CPUs, three boots each
+```
+
+A program with priority 20 is woken 1,000 times by a program on another CPU, and then works in 500 periods of 10 ms with
+a budget. This runs alone and then beside ordinary programs that compute, take memory, use it and give it back, one on
+each CPU that the profile allows. A third pass records what the kernel keeps waiting.
+
+**These are emulator measurements, no guaranteed worst case and no hardware performance.** QEMU translated the
+instructions of an ARM64 machine with four CPUs on a host with four. The host may stop a CPU of the guest at any time.
+
+Response of the urgent program in µs, median of three boots, and the largest of all three:
+
+| Profile | What | Other programs | p50 | p95 | p99 | Largest |
+|---|---|---|---:|---:|---:|---:|
+| General purpose | Woken by another CPU | none | 149 | 286 | 359 | 573 |
+| General purpose | Woken by another CPU | on CPUs 0, 1, 2, 3 | 691 | 1,836 | 2,384 | 3,126 |
+| Mixed | Woken by another CPU | none | 178 | 360 | 459 | 1,123 |
+| Mixed | Woken by another CPU | on CPUs 1, 2, 3 | 361 | 1,195 | 1,617 | 2,592 |
+| Mixed | Start of a period | none | 160 | 358 | 721 | 3,162 |
+| Mixed | Start of a period | on CPUs 1, 2, 3 | 2,970 | 5,405 | 6,860 | 8,329 |
+| Real time | Woken by another CPU | none | 124 | 251 | 318 | 1,045 |
+| Real time | Woken by another CPU | on CPUs 1, 2, 3 | 476 | 1,414 | 1,756 | 2,484 |
+| Real time | Start of a period | none | 131 | 257 | 362 | 1,200 |
+| Real time | Start of a period | on CPUs 1, 2, 3 | 3,579 | 6,308 | 7,450 | 8,868 |
+
+What kept a thread waiting beside other programs, in µs, on all CPUs together:
+
+| Profile | What | Times | p50 | p95 | p99 | Longest | Longest in |
+|---|---|---:|---:|---:|---:|---:|---|
+| General purpose | Interrupts off | 295,644 | 12.3 | 492 | 1,180 | 2,642 | a whole visit to the kernel |
+| General purpose | Spinlock held | 117,557 | 1.4 | 41.0 | 147 | 1,242 | aspace_destroy |
+| General purpose | In the kernel without a thread switch | 305,776 | 10.2 | 459 | 1,180 | 7,818 | a thread that had waited in the kernel |
+| Mixed | Interrupts off | 745,568 | 11.3 | 393 | 1,180 | 3,050 | a whole visit to the kernel |
+| Mixed | Spinlock held | 245,027 | 1.4 | 28.7 | 90.1 | 867 | aspace_activate_on_cpu |
+| Mixed | In the kernel without a thread switch | 754,438 | 10.2 | 360 | 1,180 | 9,129 | a thread that had waited in the kernel |
+| Real time | Interrupts off | 241,109 | 73.7 | 1,180 | 1,442 | 3,820 | a whole visit to the kernel |
+| Real time | Spinlock held | 308,622 | 1.3 | 41.0 | 123 | 1,376 | aspace_destroy |
+| Real time | In the kernel without a thread switch | 246,007 | 73.7 | 1,049 | 1,442 | 8,620 | a thread that had waited in the kernel |
+
+What follows from them:
+
+- **An urgent program waits for the kernel, not for ordinary programs.** Its response time beside them has the size of the
+  time in the kernel. Of 3,000 periods beside them it finished one too late.
+- **Periods start 3 to 3.6 ms late beside ordinary programs, in the median.** While interrupts are off for
+  longer than a tick, ticks are lost, and a sleep counts ticks. In a trial of one boot each that counted the lost ticks
+  the median was 1.2 and 1.5 ms. That change is not made yet.
+- **The longest time in the kernel is many times the 99th percentile.** Do not use a percentile as `kernel_us` of
+  `bharat/rt_response.h`. That needs the longest time on the real board, and a margin.
+- **The general-purpose profile has no periods**, because its fair policy has no budgets.
+
+The recorder is only in builds with `BHARAT_RESPONSE_BENCHMARK`. It leads calls of the kernel to its own functions with
+the linker, so other builds do not change. The operations that start and stop it exist only there and are no interface
+for programs.
+
 ## What does not work yet
 
 - **A program without a budget is not limited.** If it never stops computing, it keeps its CPU, and every program
@@ -124,4 +184,6 @@ priority with `sched_setscheduler()` or `pthread_setschedparam()`, from 1 to 13,
 - **A new priority of a thread that already waits for a lock** counts for the holder only from its next wait on.
 - **The end of an asynchronous IPC request can raise a thread's priority**, and nothing lowers it again.
 - **The kernel itself is not interrupted by another thread.** The longest system call delays every other thread of
-  that CPU, and its length is not proven.
+  that CPU. Its length is measured in an emulator only, and not proven.
+- **A CPU loses ticks while its interrupts are off for longer than one.** Sleeps, time limits and starts of periods then
+  come later.

@@ -31,5 +31,7 @@
 /* Computes and never stops, and one with work in every period, see time_budget_check.h. */
 #define BH_RT_TASK_ROLE_RUNAWAY 12U
 #define BH_RT_TASK_ROLE_PERIODIC 13U
+/* Benchmark builds: see quality/benchmarks/user/response_bench.h */
+#define BH_RT_TASK_ROLE_RESPONSE 14U
 
 #endif

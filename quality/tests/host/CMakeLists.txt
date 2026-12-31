@@ -637,6 +637,12 @@ target_include_directories(host_test_rt_response PRIVATE ${CMAKE_SOURCE_DIR}/cor
 target_compile_options(host_test_rt_response PRIVATE -UNDEBUG)
 add_test(NAME host_test_rt_response COMMAND host_test_rt_response)
 set_tests_properties(host_test_rt_response PROPERTIES LABELS "scheduler")
+
+add_executable(host_test_hold_histogram sched/test_hold_histogram.c)
+target_include_directories(host_test_hold_histogram PRIVATE ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel)
+target_compile_options(host_test_hold_histogram PRIVATE -UNDEBUG)
+add_test(NAME host_test_hold_histogram COMMAND host_test_hold_histogram)
+set_tests_properties(host_test_hold_histogram PROPERTIES LABELS "scheduler")
 # The same as without budgets, for programs that have none
 add_sched_test(host_test_sched_migration_with_budgets sched/test_sched_migration.c)
 target_compile_definitions(host_test_sched_migration_with_budgets PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
