@@ -55,7 +55,7 @@ layer-reference|core/services/device/accelmgr/main.c|4|services|kernel|kernel/st
 layer-reference|core/services/device/actuator_mgr/actuator_mgr.h|6|services|drivers|../../../drivers/actuator/virtual/virtual_motors.h
 layer-reference|core/services/device/actuator_mgr/safe_state.c|1|services|drivers|drivers/actuator/actuator_device.h
 layer-reference|core/services/device/devmgr/device_manager.c|3|services|hal|hal/hal_pt.h
-layer-reference|core/services/device/sensormgr/sensormgr.h|6|services|drivers|../../../drivers/sensor/virtual/virtual_sensors.h
+layer-reference|core/services/device/sensormgr/sensormgr.h|8|services|drivers|../../../drivers/sensor/virtual/virtual_sensors.h
 layer-reference|core/services/include/services/actuator_mgr/actuator_mgr_protocol.h|2|services|drivers|drivers/actuator/actuator_device.h
 layer-reference|core/services/include/services/can/can_service_protocol.h|6|services|drivers|drivers/can/can_controller.h
 layer-reference|core/services/include/services/sensor_hub/sensor_hub_protocol.h|2|services|drivers|drivers/sensor/sensor_sample.h
