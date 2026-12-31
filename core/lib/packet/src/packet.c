@@ -1,6 +1,5 @@
 #include <bharat/packet/packet.h>
 #include <stdbool.h>
-#include <string.h>
 #include <stdint.h>
 
 static const uint32_t PACKET_MAGIC = 0x504B5442u; // 'PKTB'
@@ -80,7 +79,7 @@ packet_buf_t *packet_alloc(void) {
                                         false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             packet_buf_t *pkt = &pkt_pool[i];
             /* Descriptor reset before reuse. */
-            memset(pkt, 0, sizeof(*pkt));
+            __builtin_memset(pkt, 0, sizeof(*pkt));
             pkt->data = pkt_data_pool[i] + DEFAULT_HEADROOM;
             pkt->head_len = DEFAULT_HEADROOM;
             pkt->tail_len = PACKET_BUFFER_SIZE - DEFAULT_HEADROOM;
