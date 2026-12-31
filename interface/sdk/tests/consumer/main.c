@@ -47,6 +47,33 @@ int main(void) {
         return 8;
     if (bh_hmem_destroy(hmem) != BH_OK)
         return 9;
+#elif defined(BHARAT_SDK_BACKEND_NATIVE)
+    /* Native consumer is compile/link-only in this host test. Reference the
+     * public entry points so every NATIVE SDK library takes part in the link. */
+    uint64_t now = 0u;
+    (void)bh_time_now(&now);
+    (void)bh_sleep(0u);
+    bh_endpoint_t endpoint = 0u;
+    (void)bh_endpoint_open("consumer", &endpoint);
+    bh_cap_info_t cap_info = {.struct_size = sizeof(cap_info)};
+    (void)bh_cap_query(1u, &cap_info);
+    bh_handle_t thread = 0u;
+    (void)bh_thread_create(0, 0, 0, &thread);
+    (void)bh_thread_join(thread, 0u);
+    bharat_hmem_desc_v1_t desc = {
+        .version = BH_HMEM_DESC_VERSION_1,
+        .struct_size = sizeof(desc),
+        .size = 32u,
+        .alignment = 8u,
+        .usage_flags = BH_HMEM_USAGE_CPU_READ | BH_HMEM_USAGE_CPU_WRITE,
+        .property_flags = 0u,
+        .preferred_domain = BH_HMEM_DOMAIN_SYSTEM,
+    };
+    bharat_hmem_handle_t hmem = 0u;
+    (void)bh_hmem_create(&desc, &hmem);
+    bharat_hmem_info_v1_t hmem_info;
+    (void)bh_hmem_get_info(hmem, &hmem_info);
+    (void)bh_hmem_destroy(hmem);
 #endif
 
     return bh_console_write("BharatSDK consumer ok\n") == BH_OK ? 0 : 10;

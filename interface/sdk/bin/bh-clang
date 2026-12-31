@@ -108,6 +108,8 @@ arch_of_machine() {
 }
 
 TARGET_FLAG=""
+NATIVE_CFLAGS=""
+NATIVE_LDFLAGS=""
 CC=""
 HOST_ARCH=""
 
@@ -177,6 +179,25 @@ if [ "$BHARAT_SDK_BACKEND" = "NATIVE" ]; then
         echo "Error: Compiler '$CC' target '$MACHINE' is not compatible with NATIVE architecture '$BHARAT_SDK_ARCH'" >&2
         exit 1
     fi
+
+    # Same freestanding compile/link contract as interface/sdk/CMakeLists.txt.
+    NATIVE_CFLAGS="-ffreestanding -fno-builtin -fno-stack-protector"
+    case "$BHARAT_SDK_ARCH" in
+        x86_64) NATIVE_CFLAGS="$NATIVE_CFLAGS -m64 -mno-red-zone" ;;
+        arm64) NATIVE_CFLAGS="$NATIVE_CFLAGS -mcmodel=small" ;;
+        riscv64) NATIVE_CFLAGS="$NATIVE_CFLAGS -march=rv64gc -mabi=lp64d -mcmodel=medany" ;;
+        arm32) NATIVE_CFLAGS="$NATIVE_CFLAGS -march=armv7-a -mfloat-abi=soft" ;;
+        riscv32) NATIVE_CFLAGS="$NATIVE_CFLAGS -march=rv32g -mabi=ilp32d -mcmodel=medany" ;;
+    esac
+    NATIVE_CFLAGS="$NATIVE_CFLAGS -fno-pie -fno-PIC"
+    NATIVE_LDFLAGS="-nostdlib -no-pie -Wl,-z,noexecstack -Wl,-u,_start"
+    if [ "$BHARAT_SDK_ARCH" = "x86_64" ]; then
+        if printf '%s' "$CC" | grep -qi clang || "$CC" --version 2>/dev/null | grep -qi clang; then
+            NATIVE_LDFLAGS="$NATIVE_LDFLAGS -Wl,--image-base=0x40000000"
+        else
+            NATIVE_LDFLAGS="$NATIVE_LDFLAGS -Wl,-Ttext-segment=0x40000000"
+        fi
+    fi
 else
     CC=${BHARAT_SDK_CC:-cc}
     if ! command -v "$CC" >/dev/null 2>&1; then
@@ -195,12 +216,19 @@ else
     BUILD_DIR="$BHARAT_SDK_BUILD_DIR"
 fi
 
+# Prefer the installed SDK include tree when using an installed prefix; keep
+# the source-tree include fallback for in-tree wrapper builds.
+INCLUDE_DIR="$SDK_ROOT/include"
+if [ -f "$BUILD_DIR/include/bharat/os.h" ]; then
+    INCLUDE_DIR="$BUILD_DIR/include"
+fi
+
 # Compile-only operations never validate or link SDK archives.
 if [ $COMPILE_ONLY -eq 1 ]; then
     if [ -n "$TARGET_FLAG" ]; then
-        exec "$CC" "$TARGET_FLAG" -I"$SDK_ROOT/include" "$@"
+        exec "$CC" "$TARGET_FLAG" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@"
     else
-        exec "$CC" -I"$SDK_ROOT/include" "$@"
+        exec "$CC" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@"
     fi
 fi
 
@@ -222,8 +250,15 @@ if [ $COMPUTE_REQ -eq 1 ]; then
     REQUIRED_LIBS="$REQUIRED_LIBS compute"
 fi
 
+LIB_DIR="$BUILD_DIR"
+if [ ! -f "$BUILD_DIR/libbharat_core.a" ] && [ -f "$BUILD_DIR/lib/libbharat_core.a" ]; then
+    LIB_DIR="$BUILD_DIR/lib"
+elif [ ! -f "$BUILD_DIR/libbharat_core.a" ] && [ -f "$BUILD_DIR/lib64/libbharat_core.a" ]; then
+    LIB_DIR="$BUILD_DIR/lib64"
+fi
+
 if [ "$BHARAT_SDK_BACKEND" = "NATIVE" ]; then
-    if [ ! -f "$BUILD_DIR/libbharat_core.a" ]; then
+    if [ ! -f "$LIB_DIR/libbharat_core.a" ]; then
         echo "Error: Native SDK libraries not found in $BUILD_DIR" >&2
         echo "Please build them explicitly using the appropriate toolchain." >&2
         exit 1
@@ -272,16 +307,16 @@ fi
 
 if [ $COMPUTE_REQ -eq 1 ]; then
     if [ -n "$TARGET_FLAG" ]; then
-        exec "$CC" "$TARGET_FLAG" -I"$SDK_ROOT/include" "$@" "$BUILD_DIR/libbharat_compute.a" "$BUILD_DIR/libbharat_process.a" "$BUILD_DIR/libbharat_ipc.a" "$BUILD_DIR/libbharat_device.a" "$BUILD_DIR/libbharat_cap.a" "$BUILD_DIR/libbharat_core.a"
+        exec "$CC" "$TARGET_FLAG" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@" $NATIVE_LDFLAGS "$LIB_DIR/libbharat_compute.a" "$LIB_DIR/libbharat_process.a" "$LIB_DIR/libbharat_ipc.a" "$LIB_DIR/libbharat_device.a" "$LIB_DIR/libbharat_cap.a" "$LIB_DIR/libbharat_core.a"
     else
-        exec "$CC" -I"$SDK_ROOT/include" "$@" "$BUILD_DIR/libbharat_compute.a" "$BUILD_DIR/libbharat_process.a" "$BUILD_DIR/libbharat_ipc.a" "$BUILD_DIR/libbharat_device.a" "$BUILD_DIR/libbharat_cap.a" "$BUILD_DIR/libbharat_core.a"
+        exec "$CC" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@" $NATIVE_LDFLAGS "$LIB_DIR/libbharat_compute.a" "$LIB_DIR/libbharat_process.a" "$LIB_DIR/libbharat_ipc.a" "$LIB_DIR/libbharat_device.a" "$LIB_DIR/libbharat_cap.a" "$LIB_DIR/libbharat_core.a"
     fi
 else
     THREADS=""
     if [ "$BHARAT_SDK_BACKEND" = "HOST" ]; then THREADS=-pthread; fi
     if [ -n "$TARGET_FLAG" ]; then
-        exec "$CC" "$TARGET_FLAG" -I"$SDK_ROOT/include" "$@" "$BUILD_DIR/libbharat_process.a" "$BUILD_DIR/libbharat_ipc.a" "$BUILD_DIR/libbharat_device.a" "$BUILD_DIR/libbharat_cap.a" "$BUILD_DIR/libbharat_core.a" $THREADS
+        exec "$CC" "$TARGET_FLAG" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@" $NATIVE_LDFLAGS "$LIB_DIR/libbharat_process.a" "$LIB_DIR/libbharat_ipc.a" "$LIB_DIR/libbharat_device.a" "$LIB_DIR/libbharat_cap.a" "$LIB_DIR/libbharat_core.a" $THREADS
     else
-        exec "$CC" -I"$SDK_ROOT/include" "$@" "$BUILD_DIR/libbharat_process.a" "$BUILD_DIR/libbharat_ipc.a" "$BUILD_DIR/libbharat_device.a" "$BUILD_DIR/libbharat_cap.a" "$BUILD_DIR/libbharat_core.a" $THREADS
+        exec "$CC" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@" $NATIVE_LDFLAGS "$LIB_DIR/libbharat_process.a" "$LIB_DIR/libbharat_ipc.a" "$LIB_DIR/libbharat_device.a" "$LIB_DIR/libbharat_cap.a" "$LIB_DIR/libbharat_core.a" $THREADS
     fi
 fi

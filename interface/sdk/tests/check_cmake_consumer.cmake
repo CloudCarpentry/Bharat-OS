@@ -3,6 +3,9 @@ if(NOT DEFINED SDK_BINARY_DIR OR NOT DEFINED TEST_ROOT OR NOT DEFINED CONSUMER_S
    OR NOT DEFINED C_COMPILER OR NOT DEFINED CONSUMER_EXECUTABLE_NAME)
     message(FATAL_ERROR "check_cmake_consumer requires SDK_BINARY_DIR, TEST_ROOT, CONSUMER_SOURCE, C_COMPILER and CONSUMER_EXECUTABLE_NAME")
 endif()
+if(NOT DEFINED RUN_CONSUMER)
+    set(RUN_CONSUMER TRUE)
+endif()
 
 set(_prefix_a "${TEST_ROOT}/prefix-a")
 set(_prefix_b "${TEST_ROOT}/prefix-b")
@@ -10,6 +13,7 @@ set(_build_a "${TEST_ROOT}/consumer-a")
 set(_build_b "${TEST_ROOT}/consumer-b")
 set(_build_bad_a "${TEST_ROOT}/consumer-bad-backend")
 set(_build_bad_b "${TEST_ROOT}/consumer-bad-env-backend")
+set(_build_bad_arch "${TEST_ROOT}/consumer-bad-arch")
 file(REMOVE_RECURSE "${TEST_ROOT}")
 file(MAKE_DIRECTORY "${TEST_ROOT}")
 
@@ -38,24 +42,51 @@ foreach(_file IN LISTS _installed_cmake)
     endif()
 endforeach()
 
-function(run_consumer build_dir prefix)
-    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${build_dir}"
+function(configure_consumer build_dir prefix)
+    set(_cfg_cmd "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${build_dir}"
         "-DCMAKE_PREFIX_PATH=${prefix}"
-        "-DCMAKE_C_COMPILER=${C_COMPILER}"
+        "-DCMAKE_C_COMPILER=${C_COMPILER}")
+    if(DEFINED TOOLCHAIN_FILE AND NOT "${TOOLCHAIN_FILE}" STREQUAL "")
+        list(APPEND _cfg_cmd "-DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN_FILE}")
+    endif()
+    execute_process(COMMAND ${_cfg_cmd}
         RESULT_VARIABLE _cfg_result OUTPUT_VARIABLE _cfg_out ERROR_VARIABLE _cfg_err)
     if(NOT _cfg_result EQUAL 0)
         message(FATAL_ERROR "Consumer configure failed with prefix ${prefix}:\n${_cfg_out}\n${_cfg_err}")
     endif()
+endfunction()
+
+function(run_consumer build_dir prefix)
+    configure_consumer("${build_dir}" "${prefix}")
     execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build_dir}"
         RESULT_VARIABLE _build_result OUTPUT_VARIABLE _build_out ERROR_VARIABLE _build_err)
     if(NOT _build_result EQUAL 0)
         message(FATAL_ERROR "Consumer build failed with prefix ${prefix}:\n${_build_out}\n${_build_err}")
     endif()
-    execute_process(COMMAND "${build_dir}/${CONSUMER_EXECUTABLE_NAME}"
-        WORKING_DIRECTORY "${build_dir}"
-        RESULT_VARIABLE _run_result OUTPUT_VARIABLE _run_out ERROR_VARIABLE _run_err)
-    if(NOT _run_result EQUAL 0)
-        message(FATAL_ERROR "Consumer run failed with prefix ${prefix} (code ${_run_result}):\n${_run_out}\n${_run_err}")
+    set(_exe "${build_dir}/${CONSUMER_EXECUTABLE_NAME}")
+    if(RUN_CONSUMER)
+        execute_process(COMMAND "${_exe}"
+            WORKING_DIRECTORY "${build_dir}"
+            RESULT_VARIABLE _run_result OUTPUT_VARIABLE _run_out ERROR_VARIABLE _run_err)
+        if(NOT _run_result EQUAL 0)
+            message(FATAL_ERROR "Consumer run failed with prefix ${prefix} (code ${_run_result}):\n${_run_out}\n${_run_err}")
+        endif()
+    else()
+        if(NOT EXISTS "${_exe}")
+            message(FATAL_ERROR "Native consumer executable was not produced: ${_exe}")
+        endif()
+        if(DEFINED EXPECTED_ARCH AND NOT "${EXPECTED_ARCH}" STREQUAL "")
+            if(NOT DEFINED PYTHON_EXECUTABLE OR NOT DEFINED REPO_ROOT)
+                message(FATAL_ERROR "Native ELF identity check requires PYTHON_EXECUTABLE and REPO_ROOT")
+            endif()
+            execute_process(COMMAND "${PYTHON_EXECUTABLE}" -c
+                "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from tools.sdk.sdk_checks import inspect_elf_identity_bytes; result = inspect_elf_identity_bytes(Path(sys.argv[2]).read_bytes()); assert result['valid'] and result['architecture'] == sys.argv[3], result"
+                "${REPO_ROOT}" "${_exe}" "${EXPECTED_ARCH}"
+                RESULT_VARIABLE _elf_result OUTPUT_VARIABLE _elf_out ERROR_VARIABLE _elf_err)
+            if(NOT _elf_result EQUAL 0)
+                message(FATAL_ERROR "Native consumer ELF identity check failed for ${_exe}:\n${_elf_out}\n${_elf_err}")
+            endif()
+        endif()
     endif()
 endfunction()
 
@@ -72,28 +103,36 @@ if(DEFINED BACKEND AND "${BACKEND}" STREQUAL "HOST")
 else()
     set(_other_backend "HOST")
 endif()
-execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${_build_bad_a}"
-    "-DCMAKE_PREFIX_PATH=${_prefix_b}"
-    "-DCMAKE_C_COMPILER=${C_COMPILER}"
-    "-DBharatSDK_BACKEND=${_other_backend}"
-    RESULT_VARIABLE _bad_result OUTPUT_VARIABLE _bad_out ERROR_VARIABLE _bad_err)
-if(_bad_result EQUAL 0)
-    message(FATAL_ERROR "Consumer accepted mismatched BharatSDK_BACKEND=${_other_backend}")
-endif()
-if(NOT "${_bad_out}${_bad_err}" MATCHES "backend")
-    message(FATAL_ERROR "Backend mismatch failed without a clear message:\n${_bad_out}\n${_bad_err}")
-endif()
+function(expect_configure_failure build_dir prefix expected_message)
+    set(_cfg_cmd "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${build_dir}"
+        "-DCMAKE_PREFIX_PATH=${prefix}"
+        "-DCMAKE_C_COMPILER=${C_COMPILER}" ${ARGN})
+    if(DEFINED TOOLCHAIN_FILE AND NOT "${TOOLCHAIN_FILE}" STREQUAL "")
+        list(APPEND _cfg_cmd "-DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN_FILE}")
+    endif()
+    execute_process(COMMAND ${_cfg_cmd}
+        RESULT_VARIABLE _bad_result OUTPUT_VARIABLE _bad_out ERROR_VARIABLE _bad_err)
+    if(_bad_result EQUAL 0)
+        message(FATAL_ERROR "Consumer accepted invalid configuration: ${ARGN}")
+    endif()
+    if(NOT "${_bad_out}${_bad_err}" MATCHES "${expected_message}")
+        message(FATAL_ERROR "Invalid configuration failed without a clear '${expected_message}' message:\n${_bad_out}\n${_bad_err}")
+    endif()
+endfunction()
 
-execute_process(COMMAND "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${_build_bad_b}"
-    "-DCMAKE_PREFIX_PATH=${_prefix_b}"
-    "-DCMAKE_C_COMPILER=${C_COMPILER}"
-    "-DBHARAT_SDK_BACKEND=${_other_backend}"
-    RESULT_VARIABLE _bad_env_result OUTPUT_VARIABLE _bad_env_out ERROR_VARIABLE _bad_env_err)
-if(_bad_env_result EQUAL 0)
-    message(FATAL_ERROR "Consumer accepted mismatched BHARAT_SDK_BACKEND=${_other_backend}")
-endif()
-if(NOT "${_bad_env_out}${_bad_env_err}" MATCHES "backend")
-    message(FATAL_ERROR "BHARAT_SDK_BACKEND mismatch failed without a clear message:\n${_bad_env_out}\n${_bad_env_err}")
+expect_configure_failure("${_build_bad_a}" "${_prefix_b}" "backend"
+    "-DBharatSDK_BACKEND=${_other_backend}")
+expect_configure_failure("${_build_bad_b}" "${_prefix_b}" "backend"
+    "-DBHARAT_SDK_BACKEND=${_other_backend}")
+
+if(DEFINED BACKEND AND "${BACKEND}" STREQUAL "NATIVE" AND DEFINED EXPECTED_ARCH AND NOT "${EXPECTED_ARCH}" STREQUAL "")
+    if("${EXPECTED_ARCH}" STREQUAL "arm64")
+        set(_other_arch "x86_64")
+    else()
+        set(_other_arch "arm64")
+    endif()
+    expect_configure_failure("${_build_bad_arch}" "${_prefix_b}" "architecture"
+        "-DBharatSDK_ARCH=${_other_arch}")
 endif()
 
 message(STATUS "BharatSDK consumer and relocation checks passed")

@@ -254,7 +254,12 @@ function(bharat_configure_userspace_binary TARGET_NAME)
         if(BHARAT_ARCH_FAMILY STREQUAL "X86")
             # The low identity range contains the kernel and boot modules.
             # User ELF segments must not replace those supervisor mappings.
-            target_link_options(${TARGET_NAME} PRIVATE "LINKER:--image-base=0x40000000")
+            # --image-base is an lld option; GNU ld uses -Ttext-segment.
+            if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+                target_link_options(${TARGET_NAME} PRIVATE "LINKER:--image-base=0x40000000")
+            else()
+                target_link_options(${TARGET_NAME} PRIVATE "LINKER:-Ttext-segment=0x40000000")
+            endif()
         endif()
     endif()
 endfunction()

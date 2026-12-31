@@ -402,6 +402,33 @@ def test_manifest_scans_nested_lib_and_include_directories(tmp_path):
     assert [e["path"] for e in manifest["public_headers"]] == ["include/bharat/compute/tensor.h"]
 
 
+
+
+def test_sdk_project_plan_uses_interface_sdk_and_identity():
+    plan = sdk.resolve_sysroot_plan(
+        preset="x86_64-qemu-desktop-debug", build_type="Debug", backend="NATIVE",
+        sdk_project=True, toolchain_file="delivery/cmake/toolchains/x86_64-gcc.cmake",
+        out_dir="build/x", repo_root=REPO_ROOT,
+    )
+    assert plan["build_system"] == "interface/sdk"
+    assert plan["memory_model"] == "MMU_FULL"
+    configure = plan["commands"]["configure"]
+    assert configure[1:3] == ["-S", "interface/sdk"]
+    assert "-DCMAKE_TOOLCHAIN_FILE=../../delivery/cmake/toolchains/x86_64-gcc.cmake" in configure
+    assert "-DBHARAT_SDK_ARCH=x86_64" in configure
+    assert "-DBHARAT_SDK_PROFILE=DESKTOP" in configure
+
+
+def test_sdk_project_plan_rejects_32bit_mmu_full():
+    with pytest.raises(sdk.SdkToolError) as err:
+        sdk.resolve_sysroot_plan(
+            arch="arm32", profile="edge", build_type="Release", backend="NATIVE",
+            sdk_project=True, memory_model="MMU_FULL",
+            out_dir="build/x", repo_root=REPO_ROOT,
+        )
+    assert err.value.code == "invalid_memory_model"
+
+
 # ---------------------------------------------------------------------------
 # Path handling (Linux/Windows syntax)
 # ---------------------------------------------------------------------------
@@ -677,10 +704,13 @@ def test_repo_native_backend_private_header_dependencies_classified(repo_header_
     # The three stale includes were corrected and must no longer be reported.
     assert not ({"bharat/system.h", "bharat/core/status.h", "bharat/syscall.h"} & set(native))
     assert {"bharat/runtime/runtime.h", "thread_user.h"}.issubset(native)
-    for include in ("bharat/runtime/runtime.h", "thread_user.h", "bharat/uapi/init/bootstrap.h", "bharat/syscalls.h"):
+    for include in ("bharat/runtime/runtime.h", "thread_user.h", "bharat/uapi/init/bootstrap.h", "bharat/uapi/syscall/bh_syscall_numbers.h"):
         assert include in native
         assert native[include].get("classification")
-    assert native["bharat/uapi/syscall/bh_syscall.h"]["classification"] == "requires_architecture_or_authority_work"
+    # Resolved native closure defects: the old includes must not come back.
+    assert "bharat/uapi/syscall/bh_syscall.h" not in native
+    assert "bharat/syscalls.h" not in native
+    assert native["bharat/uapi/syscall/bh_syscall_numbers.h"]["classification"] == "valid_private_implementation_dependency"
 
 
 def test_repo_header_audit_records_authority_and_limits(repo_header_audit):

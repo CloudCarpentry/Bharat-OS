@@ -1,13 +1,39 @@
 # Bharat SDK v0.1 examples
 
-Build all examples with the standalone SDK project:
+Build all examples with the standalone SDK project.
+
+## HOST examples (runnable on the developer machine)
 
 ```sh
 cmake -S interface/sdk -B build/sdk -DBHARAT_SDK_BACKEND=HOST
 cmake --build build/sdk
 ```
 
-## Runnable on HOST
+## NATIVE examples (Bharat-OS target ELF, x86_64 GCC example)
+
+```sh
+cmake -S interface/sdk -B build/sdk-native-x86_64 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=../../delivery/cmake/toolchains/x86_64-gcc.cmake \
+  -DBHARAT_SDK_BACKEND=NATIVE \
+  -DBHARAT_SDK_ARCH=x86_64 \
+  -DBHARAT_SDK_PROFILE=DESKTOP \
+  -DBHARAT_SDK_MEMORY_MODEL=MMU_FULL \
+  -DBHARAT_SDK_BUILD_TESTS=ON \
+  -DBHARAT_SDK_BUILD_EXAMPLES=ON
+cmake --build build/sdk-native-x86_64
+ctest --test-dir build/sdk-native-x86_64 --output-on-failure
+```
+
+The NATIVE build uses the authoritative Bharat-OS runtime and syscall sources,
+the generated syscall ABI numbers (`tools/abi/syscall_abi.py --generate`), and
+freestanding link flags (`-nostdlib`, entry `_start`). HOST and NATIVE
+libraries and compile definitions cannot be mixed; see
+[`../../docs/dev/sdk_guide.md`](../../docs/dev/sdk_guide.md).
+
+The examples are built as genuine freestanding ELF executables for the selected
+architecture. They are not run on the build host.
+
+### HOST behavior
 
 | Example | Interface | Behavior on HOST |
 |---|---|---|
@@ -26,6 +52,27 @@ cmake --build build/sdk
 These examples do not emulate a native Bharat-OS runtime. An example that prints
 "unavailable on hosted v0.1 backend" is a link/run check for the SDK API; it is
 not native execution.
+
+### NATIVE acceptance evidence (x86_64 GCC, 2026-12-31)
+
+Status vocabulary: **PASS** means the stated command ran successfully in the
+recorded environment; **BLOCKED** means the required guest tooling is absent.
+Compile is compiler-only, link is ELF production, package is clean install plus
+manifest validation, and guest execution is running the ELF on Bharat-OS in
+QEMU. Compile/link/package do not prove guest execution.
+
+| Example | Compile | Link | Package | Guest execution |
+|---|---|---|---|---|
+| `hello` | PASS (GCC freestanding) | PASS (CMake `Bharat::sdk`, external consumer, `bh-clang`) | PASS (installed sysroot + manifest) | BLOCKED (QEMU not installed; ELF not run) |
+| `timer` | PASS | PASS (CMake + `bh-clang`) | PASS | BLOCKED (QEMU not installed; ELF not run) |
+| `threads` (create/join, mutex, condition) | PASS | PASS (CMake + `bh-clang`, links native runtime/syscall closure) | PASS | BLOCKED (QEMU not installed; ELF not run) |
+| `ipc_pingpong` | PASS | PASS (CMake + `bh-clang`; SDK IPC entry point currently returns `BH_ERR_UNSUPPORTED`) | PASS | BLOCKED (QEMU not installed; guest run not claimed) |
+| `hmem_buffer` (`-lbharat_compute` in wrapper) | PASS | PASS (CMake + `bh-clang`; links HMEM wrapper) | PASS | BLOCKED (QEMU not installed; MMU HMEM syscall execution not run) |
+
+The other examples (`device_enum`, `gui_hello`, `sensor_reader`,
+`actuator_control`, `capability_query`, `accelerator_relu`) also compile and
+link in the NATIVE build because all SDK libraries take part in the closure.
+Their guest behavior is not proven.
 
 ## Compile-only checks
 

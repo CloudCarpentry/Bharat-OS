@@ -71,13 +71,17 @@ PUBLIC_BUILD_INCLUDE_ROOTS = (
 PUBLIC_HEADER_AUTHORITY = "interface/sdk/tests/check_public_headers.cmake"
 
 NATIVE_IMPLEMENTATION_CLASSIFICATIONS = {
+    "bharat/uapi/syscall/bh_syscall_numbers.h": (
+        "valid_private_implementation_dependency",
+        "native SDK consumes build-generated syscall numbers through a private include path; generated headers are not installed in the public SDK",
+    ),
     "bharat/uapi/syscall/bh_syscall.h": (
-        "requires_architecture_or_authority_work",
-        "native syscall numbers come from the generated ABI header; exporting them requires an ABI packaging decision",
+        "valid_private_implementation_dependency",
+        "native syscall bridge consumes the authoritative syscall declaration; generated numbers are wired by the NATIVE SDK build and not exported",
     ),
     "bharat/syscalls.h": (
         "valid_private_implementation_dependency",
-        "native backend uses the in-tree syscall wrapper declarations; not installed in the public SDK",
+        "in-tree syscall wrapper declarations; not installed in the public SDK",
     ),
     "bharat/uapi/init/bootstrap.h": (
         "valid_private_implementation_dependency",
@@ -439,6 +443,9 @@ def resolve_sysroot_plan(
     out_dir: Optional[str] = None,
     repo_root: Optional[Path] = None,
     presets_file: Optional[Path] = None,
+    sdk_project: bool = False,
+    memory_model: Optional[str] = None,
+    toolchain_file: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Resolve and validate an existing CMake preset into a deterministic plan."""
     root = (repo_root or REPO_ROOT).resolve()
@@ -545,20 +552,63 @@ def resolve_sysroot_plan(
             raise SdkToolError("invalid_backend", f"resolved preset declares invalid backend: {resolved_backend}")
 
     out_path = validate_output_directory(out_dir, root)
+    requested_memory_model = memory_model.strip().upper() if memory_model else None
+    if requested_memory_model and requested_memory_model not in ("MMU_FULL", "MMU_LITE", "MPU_ONLY"):
+        raise SdkToolError(
+            "invalid_memory_model",
+            f"memory_model must be MMU_FULL, MMU_LITE or MPU_ONLY, got '{memory_model}'",
+        )
+    if requested_memory_model is None:
+        if resolved_arch in ("arm32", "riscv32"):
+            requested_memory_model = "MPU_ONLY" if resolved_profile in ("RTOS", "DRONE", "ROBOT") else "MMU_LITE"
+        else:
+            requested_memory_model = "MMU_FULL"
+    if resolved_arch in ("arm32", "riscv32") and requested_memory_model == "MMU_FULL":
+        raise SdkToolError("invalid_memory_model", f"architecture {resolved_arch} does not support MMU_FULL")
+
+    selected_toolchain = chosen.get("toolchain_file")
+    if toolchain_file and str(toolchain_file).strip():
+        selected_toolchain = to_posix_path(str(toolchain_file).strip())
     build_dir = root / "build" / f"sdk-sysroot-{resolved_arch}-{resolved_profile.lower()}-{resolved_type.lower()}"
     build_dir_display = display_path(build_dir, root)
     out_display = display_path(out_path, root)
-    configure_cmd = [
-        "cmake",
-        "--preset",
-        chosen["name"],
-        "-S",
-        ".",
-        "-B",
-        build_dir_display,
-        f"-DCMAKE_INSTALL_PREFIX={out_display}",
-        f"-DBHARAT_SDK_BACKEND={resolved_backend}",
-    ]
+    if sdk_project:
+        configure_cmd = [
+            "cmake",
+            "-S",
+            "interface/sdk",
+            "-B",
+            build_dir_display,
+            f"-DCMAKE_INSTALL_PREFIX={out_display}",
+            f"-DBHARAT_SDK_BACKEND={resolved_backend}",
+            f"-DBHARAT_SDK_ARCH={resolved_arch}",
+            f"-DBHARAT_SDK_PROFILE={resolved_profile}",
+            f"-DBHARAT_SDK_MEMORY_MODEL={requested_memory_model}",
+            "-DBHARAT_SDK_BUILD_TESTS=OFF",
+            "-DBHARAT_SDK_BUILD_EXAMPLES=OFF",
+        ]
+        if selected_toolchain:
+            toolchain_arg = selected_toolchain
+            if "${sourceDir}/" in toolchain_arg:
+                toolchain_arg = toolchain_arg.replace("${sourceDir}/", "")
+            if not toolchain_arg.startswith("/") and not re.match(r"^[A-Za-z]:", toolchain_arg):
+                # CMake resolves CMAKE_TOOLCHAIN_FILE relative to interface/sdk.
+                if toolchain_arg.startswith("./"):
+                    toolchain_arg = toolchain_arg[2:]
+                toolchain_arg = f"../../{toolchain_arg}"
+            configure_cmd.append(f"-DCMAKE_TOOLCHAIN_FILE={toolchain_arg}")
+    else:
+        configure_cmd = [
+            "cmake",
+            "--preset",
+            chosen["name"],
+            "-S",
+            ".",
+            "-B",
+            build_dir_display,
+            f"-DCMAKE_INSTALL_PREFIX={out_display}",
+            f"-DBHARAT_SDK_BACKEND={resolved_backend}",
+        ]
     build_cmd = ["cmake", "--build", build_dir_display]
     install_cmd = ["cmake", "--install", build_dir_display]
     return {
@@ -574,10 +624,13 @@ def resolve_sysroot_plan(
         "profile": resolved_profile,
         "build_type": resolved_type,
         "backend": resolved_backend,
+        "memory_model": requested_memory_model,
+        "personality": "NATIVE" if resolved_backend == "NATIVE" else "HOST",
+        "build_system": "interface/sdk" if sdk_project else "root-preset",
         "preset": {
             "name": chosen["name"],
             "generator": chosen["generator"],
-            "toolchain_file": chosen["toolchain_file"],
+            "toolchain_file": selected_toolchain,
             "binary_dir": chosen["binary_dir"],
             "cache_variables": chosen["cache_variables"],
         },
@@ -672,6 +725,8 @@ def write_sysroot_manifest(out_dir: Path, plan: Dict[str, Any], repo_root: Optio
         "profile": plan["profile"],
         "build_type": plan["build_type"],
         "backend": plan["backend"],
+        "memory_model": plan.get("memory_model"),
+        "personality": plan.get("personality", "NATIVE" if plan.get("backend") == "NATIVE" else "HOST"),
         "source_preset": plan["preset"]["name"],
         "preset": plan["preset"]["name"],
         "source_revision": revision,
@@ -838,6 +893,7 @@ def validate_artifact_set(
     expected_backend: Optional[str] = None,
     expected_version: Optional[str] = None,
     expected_profile: Optional[str] = None,
+    expected_memory_model: Optional[str] = None,
     expected_build_type: Optional[str] = None,
     expected_preset: Optional[str] = None,
     required_libraries: Sequence[str] = ALL_LIBRARIES,
@@ -943,6 +999,12 @@ def validate_artifact_set(
             want = canonical_profile(expected_profile)
             if manifest_profile and manifest_profile != want:
                 findings.append(_finding("ERROR", "profile_mismatch", f"manifest profile {manifest_profile} != expected {want}"))
+        manifest_memory_model = str(manifest.get("memory_model")).strip().upper() if manifest.get("memory_model") else None
+        if expected_memory_model and manifest_memory_model and manifest_memory_model != str(expected_memory_model).strip().upper():
+            findings.append(_finding(
+                "ERROR", "memory_model_mismatch",
+                f"manifest memory_model {manifest_memory_model} != expected {str(expected_memory_model).upper()}",
+            ))
         manifest_type = canonical_build_type(str(manifest.get("build_type"))) if manifest.get("build_type") else None
         if expected_build_type:
             want = canonical_build_type(expected_build_type)
