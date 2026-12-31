@@ -535,7 +535,8 @@ void sched_budget_leave_kernel(const bh_thread_t *thread) {
   hal_irq_state_t irq_state = hal_irq_save_disable(); /* so that it stays here */
   const uint32_t core = sched_current_core_or_panic();
   const sched_rq_t *rq = &g_cpu_locals[core].runqueue;
-  if (thread->process && __atomic_load_n(&thread->process->budget_on[core], __ATOMIC_RELAXED) != 0U) {
+  if (thread->process && (__atomic_load_n(&thread->process->budget_on[core], __ATOMIC_RELAXED) != 0U ||
+                          (SCHED_LIMITS_LENT && thread->priority > thread->base_priority))) {
     if (rq->deferred_ticks != 0U || sched_budget_rests(thread)) sched_serve_and_choose(SCHED_TURN_OVER);
   } else if (SCHED_KEEPS_SYSTEM_TIME && thread->priority >= SCHED_PRIORITY_SYSTEM_MIN &&
              (rq->deferred_ticks != 0U || sched_budget_before_work(rq, thread))) {

@@ -32,8 +32,8 @@ CPUs that take real-time programs, from `core/kernel/src/sched/cpu_partition.c`:
 | 3 | A system call runs on the home CPU. If that takes no real-time programs, the program needs no budget there, so its calls have no limit | **B, done**. It now needs one there |
 | 4 | Messages from other CPUs and interrupts are charged to the program that they interrupt. Nobody counts them | **B, written down** in [Time Accounting](../architecture/kernel/scheduler/time-accounting.md#who-pays-for-work-that-is-done-for-somebody). Measured in D |
 | 5 | A service that works for a program uses its own time and its own priority | B looks at it, C decides for the chosen products |
-| 6 | A holder of a lock is raised also on a CPU where its program has no budget. There it has no limit | B, second change |
-| 7 | A holder whose budget is used up rests with the lock. Whoever waits for it waits until the next period | B, second change |
+| 6 | A holder of a lock is raised also on a CPU where its program has no budget. There it had no limit. It now has the time that the product keeps for locks | B, done |
+| 7 | A holder whose budget is used up rests with the lock. Whoever waits for it waited until the next period. The holder now goes on in the time for locks | B, done |
 | 8 | `rt-supervisor` and the services of the RT and MIX products give no budgets to their own programs, apart from the checks | C |
 | 9 | Budgets end at a tick of 1 to 4 ms, and a wake-up comes at a tick | D |
 | 10 | A longest time with interrupts off, in the kernel or under a lock is measured in an emulator only | D |
@@ -67,9 +67,9 @@ that the checks of `init` still pass with time kept.
 
 | Target | CPUs | Kept |
 |---|---:|---|
-| `arm64_rtos_mmu_lite_budget_headless`, new | 1 | 1 of 10 ms |
-| `arm32_rtos_mpu_smp_budget_headless` | 2 | 1 of 10 ms on both |
-| `riscv32_rtos_mpu_smp_budget_headless` | 4 | 1 of 10 ms on CPUs 1 to 3 |
+| `arm64_rtos_mmu_lite_budget_headless`, new | 1 | 1 of 10 ms, since part B half of it for locks |
+| `arm32_rtos_mpu_smp_budget_headless` | 2 | 1 of 10 ms on both, since part B on CPU 1 for locks |
+| `riscv32_rtos_mpu_smp_budget_headless` | 4 | 1 of 10 ms on CPUs 1 to 3, since part B half of it for locks |
 | `riscv32_mmu_lite_smp_budget_headless`, MIX | 4 | 1 of 10 ms on CPUs 1 to 3 |
 
 The other four targets with required budgets keep nothing, so both ways are built.
@@ -131,7 +131,7 @@ The JSON files, logs, commits, targets and the environment of these runs are kep
 
 Each is a change of its own, and starts when the one before is merged.
 
-**B. Home and remote work, and locks.** Two changes.
+**B. Home and remote work, and locks.** Two changes, both done.
 
 1. *System calls and messages*, done. A real-time program needs a budget on its home CPU, whatever else that CPU takes. In a host
    test a program with 1 of 10 ms at home makes one system call of 8 ms after the other from another CPU. A background program at
@@ -140,7 +140,25 @@ Each is a change of its own, and starts when the one before is merged.
 2. *Locks.* Only threads of one program share such locks, and on one CPU they share the budget. So the gap is a holder on another
    CPU than the waiting thread. In a host test, one without a budget there kept 99 of 100 ms from a program with a budget of 8 of
    10 ms. The owner chose on 2026-12-31: each product reserves a small amount of time for such holders on each CPU, so that they
-   always finish and take no budget from others.
+   always finish and take no budget from others. [ADR-057](../adr/ADR-057-time-budgets.md#time-that-a-product-keeps-for-locks) has
+   the rules. In the host test the same holder now gets 2 of 10 ms, as configured, and the other program its 8 ms. With real
+   programs, a launcher places all threads of a program together, so on a CPU for real-time work a holder normally has a budget.
+   There the second case counts: the budget is used up. `RT_PROGRAMS: LOCK_TIME` shows that one with one, two and four CPUs, and fails if
+   the kernel gives such holders no time, or time without a limit.
+
+   *What it costs.* Kernels without `BHARAT_SCHED_BUDGET_REQUIRED` are the same as before, byte for byte in their code. With it, the
+   code grows by 3,000 bytes on RISC-V 32, also if a product keeps no time for locks, and no static memory is added. Before is
+   `f4e78e49`, after keeps 1 of 10 ms, both with required budgets. ARM64 with four CPUs, four boots each in turn, median of the
+   boots in µs. An emulator on a shared computer: no guaranteed worst case and no hardware performance.
+
+   | | p50 | p95 | p99 | Largest |
+   |---|---:|---:|---:|---:|
+   | RT, wake-up under load | 532 → 510 | 1744 → 1615 | 5112 → 4761 | 8102 → 9316 |
+   | RT, start of a period under load | 1100 → 1152 | 2546 → 2648 | 3659 → 3687 | 5571 → 5883 |
+   | MIX, wake-up under load | 456 → 416 | 1585 → 1475 | 4720 → 4091 | 8954 → 8485 |
+   | MIX, start of a period under load | 1011 → 868 | 2369 → 1990 | 3232 → 2672 | 5119 → 6383 |
+
+   The boots of one side differ more than the two sides do, so this shows no difference and proves none.
 
 **C. One RT and one MIX product with required budgets.** Each service gets a class: trusted system, real-time with a budget,
 or background. Then start, requests, failure, restart and overload are tested. The default of the build does not change. Whether a

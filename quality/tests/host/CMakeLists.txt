@@ -629,6 +629,13 @@ target_compile_definitions(host_test_sched_budget PRIVATE BHARAT_SCHED_BUDGETS_T
 add_sched_test(host_test_sched_system_time sched/test_sched_system_time.c 4 MMU_LITE)
 target_compile_definitions(host_test_sched_system_time PRIVATE
     BHARAT_SCHED_BUDGETS_TEST=1 "TEST_SYSTEM_BUDGET_US=2000U,0U,1000U")
+# Lock time: 1 ms of 10 on CPU 0, 2 ms on CPU 1, and none on all others
+add_sched_test(host_test_sched_lock_time sched/test_sched_lock_time.c 4 MMU_LITE)
+target_sources(host_test_sched_lock_time PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
+target_compile_definitions(host_test_sched_lock_time PRIVATE
+    BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_SCHED_BUDGET_REQUIRED=1 "TEST_LOCK_BUDGET_US=1000U,2000U,0U")
 add_sched_test(host_test_sched_budget_required sched/test_sched_budget_required.c)
 target_sources(host_test_sched_budget_required PRIVATE
     ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c

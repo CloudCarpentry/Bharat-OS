@@ -128,7 +128,15 @@ bh_thread_t *sched_budget_before_work(const sched_rq_t *rq, const bh_thread_t *w
 /* The ready_bitmap without the paused work that the running thread need not make room for */
 uint32_t sched_budget_rivals(const sched_rq_t *rq);
 void sched_budget_reset(void); /* for tests */
+/* May a thread of a program without a budget here have the priority that a waiting thread lends it?
+ * Sets the priority that counts now. For a thread of this CPU that is in no queue. */
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+void sched_budget_settle_priority(bh_thread_t *thread);
 #else
+static inline void sched_budget_settle_priority(bh_thread_t *thread) { (void)thread; }
+#endif
+#else
+static inline void sched_budget_settle_priority(bh_thread_t *thread) { (void)thread; }
 static inline bh_thread_t *sched_budget_before_work(const sched_rq_t *rq, const bh_thread_t *work) {
   (void)rq; (void)work;
   return NULL;

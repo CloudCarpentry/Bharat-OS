@@ -57,8 +57,8 @@ static void begin(void) {
 static bh_thread_t *add_thread(uint32_t priority) {
   bh_thread_t *t = thread_of(g_program);
   t->kernel_work = false;
-  assert(sched_set_priority(t->thread_id, priority) == 0);
   assert(sched_set_affinity(t->thread_id, 1U) == 0); /* only this CPU */
+  assert(sched_set_priority(t->thread_id, priority) == 0);
   return t;
 }
 
