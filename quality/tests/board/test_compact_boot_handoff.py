@@ -152,6 +152,10 @@ def test_rv32_compact_boot_handoff_invalid_fdt_fails_closed(tmp_path: Path) -> N
     assert "HANDOFF_FIXTURE: ENTRY_RELOCATED_OK" not in out
 
 
+@pytest.mark.skipif(
+    shutil.which("clang") is None,
+    reason="clang not installed",
+)
 def test_compact_boot_handoff_layout_accounting(tmp_path: Path) -> None:
     target_elf = _build_target_elf(tmp_path)
     m = measure_elf_regions(target_elf)
