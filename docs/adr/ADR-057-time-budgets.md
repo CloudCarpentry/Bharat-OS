@@ -137,6 +137,8 @@ has a budget there. Nothing is shared between CPUs.
   `BHARAT_SCHED_BUDGET_REQUIRED`.
 - The numbers 54 and 55 and the layouts of `bh_process_budget_t` and `bh_process_periods_t` are part of the interface now.
 - Time that is kept for the system is missing for budgets. A product that gave its programs a whole CPU has to give less.
+- The time for the system is as exact as a budget: exact over several periods, but in one period it can be a tick or more too
+  long. A program that got all of the rest then misses that much in this period.
 - A system program whose time is used up waits for real-time programs. A request to it can take longer then, so the share
   has to be measured for the product.
 - A period ends at a tick, so a budget is as exact as the tick over one period, and exact over several.

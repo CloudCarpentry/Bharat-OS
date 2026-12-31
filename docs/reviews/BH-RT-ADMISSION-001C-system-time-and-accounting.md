@@ -60,7 +60,8 @@ programs with a budget. See [Time for the system](../architecture/kernel/schedul
 Each rule was then broken in the code on purpose, and the test failed every time.
 
 In QEMU, `RT_PROGRAMS: SYSTEM_TIME` shows the same with real programs. With one CPU and on CPU 0 of two, `rt-supervisor` and a
-program that never stops compute on the same CPU. With the limit taken out of the kernel, that check fails. With four CPUs it
+program that never stops compute on the same CPU. With the limit taken out of the kernel, that check fails. The program gets 2 ms less than all of the rest: a first version gave
+it everything, and failed when the supervisor ran a tick too long in too many periods. That lateness is gap 9. With four CPUs it
 only checks what can be given away, because the supervisor has CPU 0 for itself. The MIX target has no such check: it shows
 that the checks of `init` still pass with time kept.
 

@@ -100,13 +100,17 @@ where on they wait. The reasons are in [ADR-057](../../../adr/ADR-057-time-budge
 - **It counts for threads of the kernel and for programs with a priority from 24 on** that have no budget on that CPU.
 - **When it is used up**, real-time programs with a budget run before such programs until the next period. Kernel threads
   still go first, and the system programs still get all time that the others leave.
+- **It holds on average, not in each single period.** The kernel notices at a tick that the time is used up, or later if it
+  is busy, and takes the difference from the next period. So do not give programs all of the rest if they need their whole
+  budget in every period.
 - **Leave out CPUs without real-time programs**, like CPU 0 in the profile RT with four CPUs.
 - **It does not help against a program without a budget.** Use it together with `BHARAT_SCHED_BUDGET_REQUIRED`.
 - **Choose it by measuring.** Too little lets requests to services wait, and too much is missing for the programs.
 
 In such a build `rt-supervisor` starts a program that never stops, with all time that it can get. On its own CPU it then
 computes too, for 20 periods in its code and 20 in system calls. It prints `RT_PROGRAMS: SYSTEM_TIME` if it could not
-give the kept time away, went on itself, and the program got its budget in at least half of the periods.
+give the kept time away, went on itself, and the program used up its budget in at least half of the periods. There the program has
+2 ms less than it could get, because of such a late tick.
 
 ### Work in every period
 
