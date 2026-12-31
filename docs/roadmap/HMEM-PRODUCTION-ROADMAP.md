@@ -57,3 +57,9 @@ This roadmap defines the path to evolve Bharat-OS's Heterogeneous Memory (HMEM) 
 *   **Fault injection**: Introduce errors during mappings, memory starvation, and process crashing, verifying deterministic cleanup.
 *   **Long-duration stress testing**: Ensure system stability under heavy concurrency and memory load over hours or days.
 *   **Reproducible release evidence**: Emit exact validation JSONs (`hmem-results.json`) per build architecture.
+
+## Profile-specific acceptance
+
+![HMEM lifecycle](../assets/architecture/hmem-lifecycle.svg)
+
+The [H0–H4 compute tiers](../architecture/compute/heterogeneous-compute-architecture.md) are compositions, not new mandatory switches. H0/H1 should remain bounded and avoid allocating unused accelerator metadata; H2/H3 require authorized DMA, real completion and fault containment; H4 adds topology-aware isolation and accounting. A failed DMA unmap or reset must quarantine backing rather than release it. Each phase needs negative authority, exhaustion, rollback, cancellation and physical-device tests before claiming production readiness.

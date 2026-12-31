@@ -49,3 +49,9 @@ Bharat-OS provides a deterministic, capability-secured execution platform for AI
 ## 3. First Milestone & Proposed Packs
 - **First Demonstration**: Run a small native AI inference model on CPU (`BH-AI-005`), then benchmark the identical model across Native Bharat-OS, Bharat-OS Linux Personality, and Actual Linux before adding vendor GPU/NPU backends.
 - **Proposed Packs**: `ai_compute/edge_inference`, `ai_compute/vision`, `ai_compute/local_llm`, `ai_compute/workstation`, `ai_compute/inference_server`, `ai_compute/node`.
+
+## Compute capability tiers
+
+![H0–H4](../../assets/architecture/heterogeneous-compute-tiers.svg)
+
+Use the [heterogeneous compute architecture](../../architecture/compute/heterogeneous-compute-architecture.md) to select qualified components rather than assume every platform includes an NPU. The first physical accelerator milestone is a checked job with isolated buffers, completion, error recovery and comparison to a CPU backend. Larger multi-device and server products depend on that evidence.

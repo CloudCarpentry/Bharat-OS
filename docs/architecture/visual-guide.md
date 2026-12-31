@@ -86,7 +86,7 @@ Native applications use Bharat-OS contracts directly. Foreign ABI handlers trans
 | Interface | Example | Qualification boundary |
 |---|---|---|
 | Native | Capability-mediated IPC, process/thread start, memory objects | Native kernel mechanisms and service authority paths vary by profile. |
-| Linux | Static programs, threads, fork/wait, offered-image exec, pipes, futexes, signals and groups | The registry records partial compatibility; ordinary files, shared libraries and copy-on-write are not established there. |
+| Linux | Static programs, threads, fork/wait, offered-image exec, pipes, futexes, signals and groups | The registry records partial compatibility; ordinary files and shared libraries remain unsupported; copy-on-write is limited to enabled full-MMU targets. |
 | Android | Linux-derived syscall translation and Binder-related contracts | Guarded subset; not a complete Android application/runtime environment. |
 | Windows | NT status, handle and thread/wait translation | Partial; not full Win32 compatibility. |
 
@@ -173,3 +173,15 @@ These are repository commands, not new execution evidence. See the [pack resolve
 | Select an active development issue | [GitHub master backlog #1364](https://github.com/CloudCarpentry/Bharat-OS/issues/1364) (live planning; not an architectural authority) |
 
 The SVGs in this guide are editable source diagrams. Keep their text alternatives, distinction between current and target, and profile qualifiers when updating them. No new ABI, ownership or policy decisions are introduced here.
+
+## 8. Heterogeneous compute and HMEM
+
+![Compute architecture](../assets/architecture/heterogeneous-compute-stack.svg)
+
+![Compute capability tiers](../assets/architecture/heterogeneous-compute-tiers.svg)
+
+![HMEM memory fabric](../assets/architecture/hmem-fabric.svg)
+
+![Mixed-criticality robot example](../assets/architecture/heterogeneous-robot-scheduling.svg)
+
+These diagrams describe proposed compositions. CPU instruction acceleration is separate from managed device jobs; advanced device DMA and GPU/NPU execution require real drivers and hardware evidence. See [compute architecture](compute/heterogeneous-compute-architecture.md) and [HMEM](compute/BHCF-001-heterogeneous-memory.md).
