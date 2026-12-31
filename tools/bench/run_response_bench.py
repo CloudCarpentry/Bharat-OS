@@ -25,8 +25,8 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from tools.bench.run_smp_bench import (  # noqa: E402
-    FAILURES, build_command, join_tails, parse_output, parse_tails, read_until, summarize,
-    with_cpu_model, with_cpus)
+    FAILURES, build_command, counting_instructions, join_tails, parse_output, parse_tails, read_until,
+    summarize, with_cpu_model, with_cpus)
 
 TARGETS = {
     "arm64_desktop_response_bench": "General purpose",
@@ -38,11 +38,16 @@ WITHOUT_PERIODS = {"arm64_desktop_response_bench"}
 CPUS = 4
 SCOPE = ("Emulator measurements (QEMU without hardware virtualization): observed values of these "
          "boots, no guaranteed worst case and no hardware performance")
+COUNTED = ("Counted instructions (QEMU, one nanosecond for each, the CPUs of the guest in turn): shows how "
+           "much work something is, and is no time of any processor")
 PHASES = ("quiet", "loaded", "recorded")
 WAITS = {"wake": "Woken by another CPU",
          "period": "Start of a period"}
 HOLDS = {"interrupts_off": "Interrupts off", "lock_held": "Spinlock held",
          "in_kernel": "In the kernel without a thread switch"}
+# What a program with a real-time priority pays for although it did not ask for it
+TAKEN = {"tick": "A tick", "message": "A message of another CPU", "device": "A device",
+         "window": "All of these in 10 ms", "over_budget": "Ran on after its budget was used up"}
 HOLD = re.compile(r"RESPONSE_BENCH_HOLD: (\w+) (\d+) (\d+) (\d+) (\d+) (\d+) ([0-9a-f]+)\s*$")
 MISSED = re.compile(r"RESPONSE_BENCH_MISSED: (\w+) (\d+)\s*$")
 LOAD = re.compile(r"RESPONSE_BENCH_LOAD: cpus (\d+)\s*$")
@@ -71,7 +76,9 @@ def parse_response(output: str, periods: bool) -> dict:
             result["loaded_cpus"] = [cpu for cpu in range(32) if mask >> cpu & 1]
         elif match := HOLD.search(line):
             samples, *times = (int(match.group(i)) for i in range(2, 7))
-            if samples == 0 or times != sorted(times):
+            # No device interrupts these CPUs today, and without budgets nobody uses one up
+            may_be_none = {"device"} if periods else {"device", "over_budget"}
+            if (samples == 0 and match.group(1) not in may_be_none) or times != sorted(times):
                 raise ValueError(f"not possible: {line.strip()}")
             result["holds"][match.group(1)] = {
                 "samples": samples, "p50_ns": times[0], "p95_ns": times[1], "p99_ns": times[2],
@@ -82,7 +89,7 @@ def parse_response(output: str, periods: bool) -> dict:
     for part, found, wanted in (
             ("times", result["operations"].keys(), expected),
             ("tails", result["tails"].keys(), expected),
-            ("holds", result["holds"].keys(), set(HOLDS)),
+            ("holds", result["holds"].keys(), {*HOLDS, *TAKEN}),
             ("missed periods", result["missed"].keys(), set(PHASES) if periods else set())):
         if set(found) != wanted:
             raise ValueError(f"{part}: expected {sorted(wanted)}, got {sorted(found)}")
@@ -117,7 +124,7 @@ def place(kind: str, where: int, symbols: list) -> str:
 
 def join_holds(boots: list, symbols: list) -> dict:
     joined = {}
-    for kind in HOLDS:
+    for kind in (*HOLDS, *TAKEN):
         found = [boot["holds"][kind] for boot in boots]
         longest = max(found, key=lambda hold: hold["longest_ns"])
         joined[kind] = {
@@ -129,11 +136,14 @@ def join_holds(boots: list, symbols: list) -> dict:
     return joined
 
 
-def run_profile(name: str, boots: int, timeout: int, output: Path, cpu_model: str = "") -> dict:
+def run_profile(name: str, boots: int, timeout: int, output: Path, cpu_model: str = "",
+                counts: bool = False) -> dict:
     command, directory = build_command(name)
     command = with_cpus(command, CPUS)
     if cpu_model:
         command = with_cpu_model(command, cpu_model)
+    if counts:
+        command = counting_instructions(command)
     results = []
     for number in range(boots):
         log = output / f"{name}-{number}.log"
@@ -182,6 +192,14 @@ def as_table(results: list) -> str:
             cells = [hold["p50_ns"], hold["p95_ns"], hold["p99_ns"], hold["longest_ns"]]
             text.append(f"| {result['profile']} | {title} | {hold['samples']:,} | "
                         + " | ".join(map(microseconds, cells)) + f" | {hold['longest_in']} |")
+    text += ["", "### What is taken from programs with a real-time priority, in µs", "",
+             "| Profile | What | Times | p50 | p95 | p99 | Longest |", "|---|---|---:|---:|---:|---:|---:|"]
+    for result in results:
+        for kind, title in TAKEN.items():
+            hold = result["holds"][kind]
+            cells = [microseconds(hold[part]) for part in ("p50_ns", "p95_ns", "p99_ns", "longest_ns")]
+            text.append(f"| {result['profile']} | {title} | {hold['samples']:,} | "
+                        + (" | ".join(cells) if hold["samples"] else "none | none | none | none") + " |")
     missed = [f"{result['profile']}: {result['missed']['quiet']} alone, {result['missed']['loaded']} "
               "beside other programs"
               for result in results if result["target"] not in WITHOUT_PERIODS]
@@ -201,6 +219,8 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=300, help="seconds for each boot")
     parser.add_argument("--cpu-model", default="",
                         help="another processor for QEMU than that of the targets, such as neoverse-v1")
+    parser.add_argument("--count-instructions", action="store_true",
+                        help="one nanosecond for each instruction, so the host does not matter")
     parser.add_argument("--output", type=Path, default=Path("build/response-results"))
     args = parser.parse_args()
     if args.boots <= 0 or args.timeout <= 0:
@@ -208,17 +228,19 @@ def main() -> int:
     output = (REPO / args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     try:
-        results = [run_profile(name, args.boots, args.timeout, output, args.cpu_model)
+        results = [run_profile(name, args.boots, args.timeout, output, args.cpu_model,
+                               args.count_instructions)
                    for name in args.target or TARGETS]
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Response benchmark failed: {error}", file=sys.stderr)
         return 1
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True,
                             text=True, check=False).stdout.strip()
-    record = {"scope": SCOPE, "commit": commit, "host": platform.machine(),
+    scope = COUNTED if args.count_instructions else SCOPE
+    record = {"scope": scope, "commit": commit, "host": platform.machine(),
               "cpu_model": args.cpu_model or "of the targets", "results": results}
     (output / "response_bench.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    table = f"{SCOPE}. Median of {args.boots} boots; the last time is the largest of all boots.\n\n" \
+    table = f"{scope}. Median of {args.boots} boots; the last time is the largest of all boots.\n\n" \
             + as_table(results)
     (output / "response_bench.md").write_text(table, encoding="utf-8")
     print(table)

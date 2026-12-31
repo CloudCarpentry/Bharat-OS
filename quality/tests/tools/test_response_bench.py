@@ -6,7 +6,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
 from tools.bench.run_response_bench import (
-    HOLDS, PHASES, TARGETS, WITHOUT_PERIODS, as_table, join_holds, parse_response, place)
+    HOLDS, PHASES, TAKEN, TARGETS, WITHOUT_PERIODS, as_table, join_holds, parse_response, place)
 from tools.bench.run_smp_bench import join_tails, summarize
 
 
@@ -20,6 +20,7 @@ def guest(periods=True, largest=900, longest=5000):
         if periods:
             lines.append(f"RESPONSE_BENCH_MISSED: {phase} 2")
     lines += [f"RESPONSE_BENCH_HOLD: {kind} 100 1 2 3 {longest} 1010" for kind in HOLDS]
+    lines += [f"RESPONSE_BENCH_HOLD: {kind} 100 1 2 3 4000 0" for kind in TAKEN]
     return "\r\n".join([*lines, "RESPONSE_BENCH: COMPLETE", ""])
 
 
@@ -44,6 +45,8 @@ class ResponseBenchTest(unittest.TestCase):
             "no recorder": whole.replace("RESPONSE_BENCH_HOLD: lock_held", "x"),
             "nothing recorded": whole.replace("lock_held 100 1 2 3 5000", "lock_held 0 0 0 0 0"),
             "times out of order": whole.replace("lock_held 100 1 2 3 5000", "lock_held 100 1 9 3 5000"),
+            "no tick recorded": whole.replace("tick 100 1 2 3 4000", "tick 0 0 0 0 0"),
+            "nobody used up a budget": whole.replace("over_budget 100 1 2 3 4000", "over_budget 0 0 0 0 0"),
             "missed periods not counted": whole.replace("MISSED: quiet", "x"),
         }
         for reason, output in broken.items():
@@ -51,6 +54,11 @@ class ResponseBenchTest(unittest.TestCase):
                 parse_response(output, periods=True)
         with self.assertRaises(ValueError):
             parse_response(guest(periods=False), periods=True)
+
+    def test_no_device_and_no_budgets_are_no_failure(self):
+        none = guest(periods=False).replace("device 100 1 2 3 4000", "device 0 0 0 0 0").replace(
+            "over_budget 100 1 2 3 4000", "over_budget 0 0 0 0 0")
+        self.assertEqual(parse_response(none, periods=False)["holds"]["over_budget"]["samples"], 0)
 
     def test_keeps_the_longest_of_all_boots_and_where_it_was(self):
         first = parse_response(guest(longest=7000).replace("7000 1010", "7000 1024"), periods=True)

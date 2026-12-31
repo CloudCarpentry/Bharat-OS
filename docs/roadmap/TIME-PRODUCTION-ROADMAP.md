@@ -38,6 +38,8 @@ Subdivide existing BH-KRN-007 (P0) rather than introduce a second timer subsyste
 | BH-KRN-007F | P0 | 007B/C | Sleep, wait-set, IPC, futex timer, time-slice and budget release/exhaustion; same semantics across CPU migration, no early wake, deadline miss evidence |
 | BH-KRN-007G | P1 | 007F | Strict RT admission including IRQ and nonpreemptible cost; MIX isolation, priority inversion and contention, physical latency qualification |
 
+Proposed order, from the measurements of [BH-RT-ADMISSION-001D](../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#the-steps): 007A, then 007C under the existing tick, then 007B, then 007F with budgets first.
+
 Keep B/C/F coordinated in separate scoped PRs. Do not race a scheduler agent. A timing wheel is optional only after capacity/throughput measurements; small devices must not allocate unused timers. Require one-CPU and applicable SMP matrix, including failure cases; validate ARM32 and RV32 MPU/PMP and MMU-Lite; actual online CPUs in evidence.
 
 ![Local deadline mechanism](../assets/architecture/timing/per-core-deadline-engine.svg)
