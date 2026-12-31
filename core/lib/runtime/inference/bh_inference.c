@@ -20,7 +20,7 @@
 #define BH_AI_MAX_WORKSPACE (64U * 1024U)
 
 static bool checked_mul_size(size_t a, size_t b, size_t *out) {
-  if (a != 0U && b > SIZE_MAX / a)
+  if (a != 0U && b > (size_t)-1 / a)
     return false;
   *out = a * b;
   return true;
