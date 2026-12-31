@@ -35,6 +35,9 @@ static void *g_tcp_output_ctx = NULL;
 static tcp_clock_fn_t g_tcp_clock_fn = NULL;
 static void *g_tcp_clock_ctx = NULL;
 static tcp_retx_entry_t g_retx_pool[TCP_RETX_POOL_SIZE];
+static uint32_t g_tcp_retx_exhausted = 0u;
+static uint32_t g_tcp_close_backpressure = 0u;
+static uint32_t g_tcp_deferred_frees = 0u;
 
 static uint64_t sip_rotl64(uint64_t x, int b) {
     return (x << b) | (x >> (64 - b));
@@ -202,6 +205,53 @@ int tcp_set_retx_config(int sock_id, uint32_t initial_rto_ms, uint8_t max_retrie
 
 void tcp_retx_reset_all(void) {
     memset(g_retx_pool, 0, sizeof(g_retx_pool));
+    g_tcp_retx_exhausted = 0u;
+    g_tcp_close_backpressure = 0u;
+    g_tcp_deferred_frees = 0u;
+}
+
+void tcp_diagnostics_reset(void) {
+    g_tcp_retx_exhausted = 0u;
+    g_tcp_close_backpressure = 0u;
+    g_tcp_deferred_frees = 0u;
+}
+
+void tcp_get_diagnostics(tcp_diagnostics_t *out) {
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    for (int id = 0; id < MAX_SOCKETS; id++) {
+        const socket_t *s = socket_get(id);
+        if (!s) {
+            continue;
+        }
+        out->sockets_bound++;
+        if (s->tcp_app_closed) {
+            out->app_closed_closing++;
+        }
+        if (s->tcp_state == TCP_STATE_FIN_WAIT_1 ||
+            s->tcp_state == TCP_STATE_FIN_WAIT_2 ||
+            s->tcp_state == TCP_STATE_CLOSING ||
+            s->tcp_state == TCP_STATE_LAST_ACK ||
+            s->tcp_state == TCP_STATE_TIME_WAIT) {
+            out->closing_total++;
+        }
+        if (s->tcp_state == TCP_STATE_FIN_WAIT_2) {
+            out->fin_wait_2++;
+        }
+        if (s->tcp_state == TCP_STATE_TIME_WAIT) {
+            out->time_wait++;
+        }
+    }
+    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+        if (g_retx_pool[i].in_use) {
+            out->retx_in_use++;
+        }
+    }
+    out->retx_exhausted = g_tcp_retx_exhausted;
+    out->close_backpressure = g_tcp_close_backpressure;
+    out->deferred_frees = g_tcp_deferred_frees;
 }
 
 void tcp_retx_clear_socket(int sock_id) {
@@ -427,6 +477,13 @@ static void tcp_enter_closed(socket_t *sock, uint8_t rst_received) {
     sock->tcp_rst_received = rst_received;
     sock->tcp_time_wait_armed = 0;
     sock->tcp_time_wait_deadline_ms = 0;
+    sock->tcp_fin_wait_2_armed = 0;
+    sock->tcp_fin_wait_2_deadline_ms = 0;
+    if (sock->tcp_app_closed) {
+        /* Release the retained socket slot now that protocol teardown is done. */
+        g_tcp_deferred_frees++;
+        (void)socket_close(sock->id);
+    }
 }
 
 static void tcp_enter_time_wait(socket_t *sock) {
@@ -593,14 +650,19 @@ int tcp_close(int sock_id) {
         return -1;
     }
 
+    if (sock->tcp_app_closed) {
+        /* Already closing from the application side; do not re-initiate. */
+        return 0;
+    }
+
     switch (sock->tcp_state) {
         case TCP_STATE_CLOSED:
             return 0;
         case TCP_STATE_LISTEN:
         case TCP_STATE_SYN_SENT:
+        case TCP_STATE_SYN_RECEIVED:
             tcp_enter_closed(sock, 0);
             return 0;
-        case TCP_STATE_SYN_RECEIVED:
         case TCP_STATE_ESTABLISHED:
         case TCP_STATE_CLOSE_WAIT: {
             tcp_state_t prev_state = sock->tcp_state;
@@ -614,6 +676,7 @@ int tcp_close(int sock_id) {
                                         sock->tcp_remote_ip, sock->tcp_remote_port,
                                         fin_seq, fin_seq + 1u, flags, NULL, 0);
             if (slot < 0) {
+                g_tcp_close_backpressure++;
                 return -1;
             }
             sock->tcp_seq = fin_seq + 1u;
@@ -976,6 +1039,13 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
         if (sock->tcp_fin_sent && sock->tcp_snd_una == sock->tcp_seq) {
             if (sock->tcp_state == TCP_STATE_FIN_WAIT_1) {
                 sock->tcp_state = TCP_STATE_FIN_WAIT_2;
+                if (g_tcp_clock_fn) {
+                    sock->tcp_fin_wait_2_deadline_ms = tcp_now_ms() + TCP_FIN_WAIT_2_MS;
+                    sock->tcp_fin_wait_2_armed = 1;
+                } else {
+                    sock->tcp_fin_wait_2_deadline_ms = 0;
+                    sock->tcp_fin_wait_2_armed = 0;
+                }
             } else if (sock->tcp_state == TCP_STATE_CLOSING) {
                 tcp_enter_time_wait(sock);
             } else if (sock->tcp_state == TCP_STATE_LAST_ACK) {
@@ -1088,6 +1158,10 @@ tcp_tx_status_t tcp_tx_ex(int sock_id, uint32_t dst_ip, uint16_t dst_port,
         return TCP_TX_ERR_INVALID;
     }
 
+    if (sock->tcp_app_closed) {
+        return TCP_TX_ERR_STATE;
+    }
+
     if (sock->tcp_state == TCP_STATE_CLOSED) {
         if (sock->tcp_timed_out) {
             return TCP_TX_ERR_TIMEOUT;
@@ -1195,6 +1269,7 @@ int tcp_timer_poll(uint64_t now_ms) {
 
         if (e->retries >= sock->tcp_max_retries) {
             sock->tcp_timed_out = 1;
+            g_tcp_retx_exhausted++;
             tcp_enter_closed(sock, 0);
             events++;
             continue;
@@ -1225,6 +1300,26 @@ int tcp_timer_poll(uint64_t now_ms) {
         }
     }
 
+    /* 2b. Expire FIN_WAIT_2 sockets whose peer never completes the handshake. */
+    for (int id = 0; id < MAX_SOCKETS; id++) {
+        socket_t *sock = socket_get(id);
+        if (sock && sock->tcp_state == TCP_STATE_FIN_WAIT_2 &&
+            sock->tcp_fin_wait_2_armed && now_ms >= sock->tcp_fin_wait_2_deadline_ms) {
+            tcp_enter_closed(sock, 0);
+            events++;
+        }
+    }
+
+    /* 3. Release retained slots for application-closed connections that are now fully terminated. */
+    for (int id = 0; id < MAX_SOCKETS; id++) {
+        socket_t *sock = socket_get(id);
+        if (sock && sock->tcp_app_closed && sock->tcp_state == TCP_STATE_CLOSED) {
+            g_tcp_deferred_frees++;
+            (void)socket_close(id);
+            events++;
+        }
+    }
+
     return events;
 }
 
@@ -1249,6 +1344,13 @@ int tcp_next_timer_deadline(uint64_t *out_deadline_ms) {
             sock->tcp_time_wait_armed) {
             if (!found || sock->tcp_time_wait_deadline_ms < earliest) {
                 earliest = sock->tcp_time_wait_deadline_ms;
+                found = 1;
+            }
+        }
+        if (sock && sock->tcp_state == TCP_STATE_FIN_WAIT_2 &&
+            sock->tcp_fin_wait_2_armed) {
+            if (!found || sock->tcp_fin_wait_2_deadline_ms < earliest) {
+                earliest = sock->tcp_fin_wait_2_deadline_ms;
                 found = 1;
             }
         }

@@ -38,6 +38,9 @@ typedef struct {
     uint8_t  tcp_was_established; // State reached ESTABLISHED (distinguishes RST phase)
     uint8_t  tcp_max_retries;  // Max retransmission attempts before timeout
     uint8_t  tcp_time_wait_armed; // 1 when TIME_WAIT expiry deadline is active
+    uint8_t  tcp_fin_wait_2_armed; // 1 when FIN_WAIT_2 expiry deadline is active
+    uint64_t tcp_fin_wait_2_deadline_ms; // Monotonic deadline for FIN_WAIT_2 -> CLOSED
+    uint8_t  tcp_app_closed;   // 1 when application closed; slot retained for protocol teardown
     uint32_t tcp_rto_ms;       // Initial retransmission timeout (ms)
     uint32_t tcp_retx_count;   // Count of retransmissions emitted on this socket
     uint64_t tcp_time_wait_deadline_ms; // Monotonic deadline for TIME_WAIT -> CLOSED

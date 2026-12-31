@@ -135,6 +135,7 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 #define TCP_RETX_MAX_PAYLOAD  1460u
 #define TCP_RETX_POOL_SIZE    32u
 #define TCP_TIME_WAIT_MS      2000u
+#define TCP_FIN_WAIT_2_MS     2000u
 
 /* Controllable monotonic millisecond clock callback for timers and tests */
 typedef uint64_t (*tcp_clock_fn_t)(void *ctx);
@@ -165,5 +166,22 @@ uint64_t tcp_next_wait_ms(void);
 uint32_t tcp_retx_queue_count(int sock_id);
 void tcp_retx_clear_socket(int sock_id);
 void tcp_retx_reset_all(void);
+
+/* Lightweight lifecycle and resource diagnostics. Read-only snapshot; no
+ * dynamic allocation and no effect on protocol state. */
+typedef struct {
+    uint32_t sockets_bound;        /* sockets currently allocated */
+    uint32_t app_closed_closing;   /* app handle closed, protocol teardown active */
+    uint32_t closing_total;        /* sockets in FIN_WAIT_1..TIME_WAIT */
+    uint32_t fin_wait_2;           /* sockets in FIN_WAIT_2 */
+    uint32_t time_wait;            /* sockets in TIME_WAIT */
+    uint32_t retx_in_use;          /* occupied retransmission pool entries */
+    uint32_t retx_exhausted;       /* cumulative retry-limit exhaustions */
+    uint32_t close_backpressure;   /* cumulative tcp_close pool-full failures */
+    uint32_t deferred_frees;       /* cumulative slots released after protocol close */
+} tcp_diagnostics_t;
+
+void tcp_get_diagnostics(tcp_diagnostics_t *out);
+void tcp_diagnostics_reset(void);
 
 #endif // NETSTACK_TCP_H

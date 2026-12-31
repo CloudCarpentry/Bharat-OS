@@ -21,9 +21,12 @@ static void socket_reset_tcp(socket_t *s) {
     s->tcp_was_established = 0;
     s->tcp_max_retries = TCP_MAX_RETRIES;
     s->tcp_time_wait_armed = 0;
+    s->tcp_time_wait_deadline_ms = 0;
+    s->tcp_fin_wait_2_armed = 0;
+    s->tcp_fin_wait_2_deadline_ms = 0;
+    s->tcp_app_closed = 0;
     s->tcp_rto_ms = TCP_INITIAL_RTO_MS;
     s->tcp_retx_count = 0;
-    s->tcp_time_wait_deadline_ms = 0;
     s->tcp_parent_id = -1;
     s->tcp_backlog = 0;
     s->tcp_accept_count = 0;

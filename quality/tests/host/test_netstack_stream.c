@@ -435,6 +435,10 @@ static void test_send_semantics(void) {
     assert(ipc_send(&alice, c.sid, c.gen, PEER_IP, 1883u, &byte, 1u, &resp) == NETSTACK_IPC_ERR_AGAIN);
     assert(resp.data_len == 0u);
     assert(socket_get(c.sid)->tcp_seq == seq_before);
+    /* Graceful close cannot be initiated while the retransmission pool is full. */
+    assert(ipc_close(&alice, c.sid, c.gen) == NETSTACK_IPC_ERR_AGAIN);
+    /* Recovery: drain the pool, then close succeeds. */
+    tcp_retx_reset_all();
     assert(ipc_close(&alice, c.sid, c.gen) == NETSTACK_IPC_OK);
 
     /* Local transmit failure must not report success. */
