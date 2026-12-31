@@ -42,3 +42,33 @@ see_also:
 
 **Error Propagation & Backpressure:**
 - If the TX virtqueue is full, `virtio_net_tx` returns an error, and the packet is dropped (with a counter incremented). No complex queueing yet.
+
+## Socket Lifecycle Contract (BH-NET-P0-003A)
+
+Closing a socket through IPC does not immediately destroy the underlying TCP
+connection. The application handle is revoked at once, but the protocol socket
+is retained until TCP reaches CLOSED.
+
+States:
+
+- Application-owned active socket: normal send/recv/control allowed.
+- Application handle closed or revoked: no further application send/recv/control;
+  IPC returns NETSTACK_IPC_ERR_STATE for all operations on the handle.
+- Protocol connection still closing: TCP continues FIN/ACK, retransmission,
+  TIME_WAIT and FIN_WAIT_2 handling using the retained slot.
+- Protocol connection fully terminated: TCP enters CLOSED.
+- Socket slot available for reuse: freed only after protocol termination (or
+  bounded timeout) by tcp_timer_poll/tcp_enter_closed.
+
+Rules:
+
+- tcp_close initiates graceful close; on retransmission-pool exhaustion it
+  returns failure and IPC reports NETSTACK_IPC_ERR_AGAIN without destroying
+  the connection or freeing the slot.
+- UDP close behavior is unchanged (immediate release).
+- TCP half-close behavior is preserved.
+- Capability ownership and generation checks are preserved; a closing handle is
+  rejected immediately.
+- A closing slot is never reused until protocol teardown completes.
+- FIN_WAIT_2 is bounded by TCP_FIN_WAIT_2_MS (2000 ms).
+- TIME_WAIT is bounded by TCP_TIME_WAIT_MS (2000 ms).
