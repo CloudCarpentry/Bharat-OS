@@ -8,6 +8,9 @@
 #if BH_RT_HAS_RESERVED_OBJECTS
 #include <reserved_objects_check.h>
 #endif
+#if defined(BH_RT_HAS_LOCK_TIME)
+#include <lock_time_check.h>
+#endif
 #if defined(BHARAT_RESPONSE_BENCHMARK)
 #include "response_bench.h"
 #endif
@@ -85,7 +88,13 @@ static int run_shared_check(const void *argument) {
 #if defined(BHARAT_RESPONSE_BENCHMARK)
     case BH_RT_TASK_ROLE_RESPONSE: return response_run_child(&self, startup->bootstrap.home_core_id);
 #endif
+#if defined(BH_RT_HAS_LOCK_TIME)
+    case BH_RT_TASK_ROLE_LOCK: return bh_lock_time_run_child(&self, startup->bootstrap.home_core_id);
+#endif
     case BH_RT_TASK_ROLE_RUNAWAY: return bh_budget_run_child(&self, true);
+#if BH_BUDGET_REQUIRED
+    case BH_RT_TASK_ROLE_CALLS: return bh_budget_run_calls(&self);
+#endif
     case BH_RT_TASK_ROLE_PERIODIC: return bh_budget_run_child(&self, false);
     default: return bh_thread_run_child(&self, startup->bootstrap.online_core_mask,
                                         startup->bootstrap.home_core_id);
@@ -103,6 +112,10 @@ void _start(const bharat_user_startup_t *startup) {
     if (g_role == BH_RT_TASK_ROLE_SHARE || g_role == BH_RT_TASK_ROLE_GREEDY ||
         g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS ||
         g_role == BH_RT_TASK_ROLE_RUNAWAY || g_role == BH_RT_TASK_ROLE_PERIODIC ||
+        (BH_BUDGET_REQUIRED && g_role == BH_RT_TASK_ROLE_CALLS) ||
+#if defined(BH_RT_HAS_LOCK_TIME)
+        g_role == BH_RT_TASK_ROLE_LOCK ||
+#endif
 #if defined(BHARAT_RESPONSE_BENCHMARK)
         g_role == BH_RT_TASK_ROLE_RESPONSE ||
 #endif

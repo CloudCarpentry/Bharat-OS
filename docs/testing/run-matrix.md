@@ -35,13 +35,13 @@ Four more targets stop one of the four CPUs on purpose: `x86_64_desktop_smp_faul
 `riscv32_rtos_mpu_smp_fault_headless`. See `docs/architecture/kernel/cpu-failure-handling.md`.
 
 Eight targets are built with `BHARAT_SCHED_BUDGET_REQUIRED`: programs get a real-time priority only with
-a time budget. Four of them, marked with *, also keep time for the system on each CPU that takes real-time
-programs. See `docs/architecture/kernel/scheduler/realtime.md`.
+a time budget. Four of them, marked with *, also keep time for the system, and four, marked with †, keep time
+for threads that have a lock. See `docs/architecture/kernel/scheduler/realtime.md`.
 
 | Profile | Targets | When |
 | ------- | ------- | ---- |
-| RT      | `arm64_rtos_mmu_lite_smp_budget_headless`, `arm64_rtos_mmu_lite_budget_headless`* with one CPU | Every pull request |
-| RT      | `x86_64_rtos_mmu_lite_smp_budget_headless`, `riscv64_rtos_mmu_lite_smp_budget_headless`, `riscv32_rtos_mpu_smp_budget_headless`*, `arm32_rtos_mpu_smp_budget_headless`* | Gate 4, which is started by hand today |
+| RT      | `arm64_rtos_mmu_lite_smp_budget_headless`†, `arm64_rtos_mmu_lite_budget_headless`*† with one CPU | Every pull request |
+| RT      | `x86_64_rtos_mmu_lite_smp_budget_headless`, `riscv64_rtos_mmu_lite_smp_budget_headless`, `riscv32_rtos_mpu_smp_budget_headless`*†, `arm32_rtos_mpu_smp_budget_headless`*† | Gate 4, which is started by hand today |
 | MIX     | `riscv32_mmu_lite_smp_budget_headless`* | Every pull request |
 | MIX     | `arm32_mmu_lite_smp_budget_headless` | Gate 4, which is started by hand today |
 
@@ -51,7 +51,7 @@ and `x86_64_rtos_mmu_lite_watchdog_headless` shows the virtual one. See
 `docs/architecture/kernel/watchdog-and-supervision.md`.
 
 `arm64_rtos_mmu_lite_conveyor_headless` runs a simulated conveyor belt and breaks its sensor and its
-programs one after the other. `arm64_industrial_conveyor_headless` does it with the image of a
+programs one after the other, and lets other programs overload the CPU, with required time budgets. `arm64_industrial_conveyor_headless` does it with the image of a
 pack. See `docs/architecture/services/sensor-to-actuator.md`.
 
 ## Usage

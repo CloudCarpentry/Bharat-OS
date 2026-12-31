@@ -39,7 +39,9 @@ A new kind of lock says who has it, and the holder runs with at least the priori
   It looks at what counts when it reads the message, so the order of messages does not matter.
 - **A holder that ends** without freeing the lock leaves an error to those who wait, because what the lock protects may be
   half changed.
-- **Budgets stay in force.** A raised thread uses the budget of its program.
+- **Budgets stay in force.** A raised thread uses the budget of its program. Where budgets are required, it can go on after
+  that only within the time that the product keeps for locks, see
+  [ADR-057](ADR-057-time-budgets.md#time-that-a-product-keeps-for-locks).
 
 - **Linux programs use the same mechanism** through the futex operations 6, 7 and 8. The kernel then also takes free
   locks, while the program does the same on another CPU, so it changes the word in one step (`user_word_replace()`).

@@ -23,6 +23,11 @@
  * the system without one goes on whatever the programs do. In each period such work comes first,
  * as its priority says, until it has used that time. Then real-time programs with a budget run
  * before it, until the next period. It never rests, because it may use what they leave.
+ *
+ * Where budgets are required, a thread that has a lock and got its priority from one that waits
+ * could still run without a limit, or rest with the lock. It then uses the time that the product
+ * keeps for locks on this CPU, all such threads together. Without a budget here it has that
+ * priority only as long as there is such time, and otherwise its own.
  */
 #define SLOTS (SCHED_BUDGETS + 1U)
 #define WHOLE_CPU 1000000000U /* shares are in billionths of a CPU */
@@ -56,23 +61,47 @@ typedef struct {
     uint64_t endpoint; /* 0: nobody */
 } watcher_t;
 
-#if SCHED_KEEPS_SYSTEM_TIME
+#if SCHED_KEEPS_SYSTEM_TIME || SCHED_LIMITS_LENT
+/* Time that a CPU keeps, in periods of BHARAT_SCHED_SYSTEM_PERIOD_US */
 typedef struct {
     uint64_t period;
     uint64_t next; /* start of the next period */
     int64_t full;  /* 0: this CPU keeps nothing */
     int64_t left;
-    bool behind;   /* it has used its time, so programs with a budget come first */
-    sched_system_time_t sum;
-} system_time_t;
+    bool started;
+    bool used_up;  /* in this period */
+} kept_time_t;
 
-static const uint32_t g_system_us[] = {BHARAT_SCHED_SYSTEM_BUDGET_US};
-
-/* What a CPU keeps. The last number is for all CPUs from there on. */
-static uint32_t system_us(uint32_t cpu) {
-    const uint32_t last = sizeof(g_system_us) / sizeof(g_system_us[0]) - 1U;
-    return g_system_us[cpu < last ? cpu : last];
+/* Returns whether there is time again after it was used up */
+static __attribute__((noinline)) bool renew(kept_time_t *kept, uint64_t now) {
+    if (kept->full == 0 || now < kept->next) return false;
+    const uint64_t periods = 1U + (now - kept->next) / kept->period;
+    kept->next += periods * kept->period;
+    kept->left = periods > 1U ? kept->full : kept->left + kept->full;
+    if (kept->left > kept->full) kept->left = kept->full;
+    if (!kept->used_up || kept->left <= 0) return false;
+    kept->used_up = false;
+    return true;
 }
+
+static __attribute__((noinline)) void start(kept_time_t *kept, uint32_t us) {
+    const uint64_t freq = hal_timer_read_freq();
+    const uint64_t period = (uint64_t)BHARAT_SCHED_SYSTEM_PERIOD_US * freq / 1000000U;
+    const int64_t full = (int64_t)((uint64_t)us * freq / 1000000U);
+    *kept = (kept_time_t){.period = period, .full = full, .left = full, .started = true,
+                          .next = hal_timer_read_counter() + period};
+}
+
+/* The last number is for all CPUs from there on */
+#define OF_CPU(list, cpu)                                                                          \
+    (list)[(cpu) < sizeof(list) / sizeof((list)[0]) ? (cpu) : sizeof(list) / sizeof((list)[0]) - 1U]
+#endif
+
+#if SCHED_KEEPS_SYSTEM_TIME
+static const uint32_t g_system_us[] = {BHARAT_SCHED_SYSTEM_BUDGET_US};
+#endif
+#if SCHED_LIMITS_LENT
+static const uint32_t g_lock_us[] = {BHARAT_SCHED_LOCK_BUDGET_US};
 #endif
 
 typedef struct {
@@ -81,7 +110,11 @@ typedef struct {
     budget_t of[SLOTS];
     watcher_t watchers[SLOTS];
 #if SCHED_KEEPS_SYSTEM_TIME
-    system_time_t system;
+    kept_time_t system; /* when it is used up, programs with a budget come first */
+    sched_system_time_t system_sum;
+#endif
+#if SCHED_LIMITS_LENT
+    kept_time_t lock;
 #endif
 } __attribute__((aligned(64))) cpu_budgets_t;
 
@@ -100,48 +133,29 @@ static bool is_system_work(const bh_thread_t *thread, uint32_t cpu) {
 }
 
 static void charge_system(sched_rq_t *rq, uint32_t cpu, uint64_t steps) {
-    system_time_t *system = &g_budgets[cpu].system;
+    kept_time_t *system = &g_budgets[cpu].system;
     if (system->full == 0 || g_budgets[cpu].used == 0U || rq->current_thread == NULL ||
         rq->current_thread == rq->idle_thread || !is_system_work(rq->current_thread, cpu)) return;
-    system->sum.steps += steps;
-    if (system->behind) return; /* what the programs leave costs nothing */
+    g_budgets[cpu].system_sum.steps += steps;
+    if (system->used_up) return; /* what the programs leave costs nothing */
     system->left -= (int64_t)steps;
     if (system->left > 0) return;
-    system->behind = true;
-    system->sum.used_up++;
+    system->used_up = true;
+    g_budgets[cpu].system_sum.used_up++;
     rq->ready_added = true; /* somebody who waits may now be better */
-}
-
-static void renew_system(sched_rq_t *rq, system_time_t *system, uint64_t now) {
-    if (system->full == 0 || now < system->next) return;
-    const uint64_t periods = 1U + (now - system->next) / system->period;
-    system->next += periods * system->period;
-    system->left = periods > 1U ? system->full : system->left + system->full;
-    if (system->left > system->full) system->left = system->full;
-    if (!system->behind || system->left <= 0) return;
-    system->behind = false;
-    rq->ready_added = true;
-}
-
-static void start_system(cpu_budgets_t *budgets, uint32_t cpu) {
-    const uint64_t freq = hal_timer_read_freq();
-    const uint64_t period = (uint64_t)BHARAT_SCHED_SYSTEM_PERIOD_US * freq / 1000000U;
-    const int64_t full = (int64_t)((uint64_t)system_us(cpu) * freq / 1000000U);
-    budgets->system = (system_time_t){.period = period, .full = full, .left = full,
-                                      .next = hal_timer_read_counter() + period};
 }
 
 /* Does this waiting or running thread let real-time programs with a budget go first? */
 static bool gives_way(const bh_thread_t *thread, uint32_t cpu) {
-    return thread->paused || (g_budgets[cpu].system.behind && thread->first_user_entry_valid != 0U &&
+    return thread->paused || (g_budgets[cpu].system.used_up && thread->first_user_entry_valid != 0U &&
                               is_system_work(thread, cpu));
 }
 
 static bool somebody_gives_way(const sched_rq_t *rq, uint32_t cpu) {
-    return rq->paused_work != 0U || g_budgets[cpu].system.behind;
+    return rq->paused_work != 0U || g_budgets[cpu].system.used_up;
 }
 
-void sched_system_time(uint32_t cpu, sched_system_time_t *out) { *out = g_budgets[cpu].system.sum; }
+void sched_system_time(uint32_t cpu, sched_system_time_t *out) { *out = g_budgets[cpu].system_sum; }
 #else
 static void charge_system(sched_rq_t *rq, uint32_t cpu, uint64_t steps) {
     (void)rq; (void)cpu; (void)steps;
@@ -151,6 +165,45 @@ static bool somebody_gives_way(const sched_rq_t *rq, uint32_t cpu) {
     (void)cpu;
     return rq->paused_work != 0U;
 }
+#endif
+
+static bool is_real_time_level(uint32_t priority) {
+    return priority > SCHED_PRIORITY_BACKGROUND_MAX && priority < SCHED_PRIORITY_SYSTEM_MIN;
+}
+
+#if SCHED_LIMITS_LENT
+static __attribute__((noinline)) bool has_lock_time(uint32_t cpu) {
+    kept_time_t *lock = &g_budgets[cpu].lock;
+    if (!lock->started) start(lock, OF_CPU(g_lock_us, cpu));
+    return lock->full != 0 && !lock->used_up;
+}
+
+/* Has it a real-time priority only because a more urgent thread waits for it? */
+static bool is_lent(const bh_thread_t *thread) {
+    return thread && thread->first_user_entry_valid != 0U && thread->priority > thread->base_priority &&
+           is_real_time_level(thread->priority);
+}
+
+static __attribute__((noinline)) bool lent_uses_lock_time(const bh_thread_t *thread, uint32_t cpu) {
+    if (!is_lent(thread)) return false;
+    const uint32_t which = budget_of(thread, cpu);
+    return (which == NONE || g_budgets[cpu].of[which].resting) && has_lock_time(cpu);
+}
+
+static bool uses_lock_time(const bh_thread_t *thread, uint32_t cpu) {
+    return thread && thread->priority > thread->base_priority && lent_uses_lock_time(thread, cpu);
+}
+
+void sched_budget_settle_priority(bh_thread_t *thread) {
+    const uint32_t cpu = hal_cpu_get_id();
+    if (thread->first_user_entry_valid == 0U || budget_of(thread, cpu) != NONE) return;
+    const uint32_t raise = __atomic_load_n(&thread->lock_raise, __ATOMIC_ACQUIRE);
+    if (raise > thread->priority) thread->priority = raise;
+    if (is_lent(thread) && !has_lock_time(cpu)) thread->priority = thread->base_priority;
+}
+#else
+static bool is_lent(const bh_thread_t *thread) { (void)thread; return false; }
+static bool uses_lock_time(const bh_thread_t *thread, uint32_t cpu) { (void)thread; (void)cpu; return false; }
 #endif
 
 static sched_entity_t *entity_at(list_head_t *node) {
@@ -195,7 +248,8 @@ static void begin_rest(sched_rq_t *rq, uint32_t cpu, uint32_t which) {
         for (list_head_t *node = head->prev; node != head;) { /* the first in the queue first */
             sched_entity_t *entity = entity_at(node);
             node = node->prev;
-            if (budget_of(sched_find_thread_by_id(entity->tid), cpu) != which) continue;
+            const bh_thread_t *thread = sched_find_thread_by_id(entity->tid);
+            if (budget_of(thread, cpu) != which || uses_lock_time(thread, cpu)) continue;
             list_del(&entity->run_node);
             rq->runnable_count--;
             put_to_rest(budget, entity);
@@ -212,6 +266,65 @@ static void end_rest(sched_rq_t *rq, budget_t *budget) {
         put_ready(rq, entity);
     }
 }
+
+#if SCHED_LIMITS_LENT
+/* Takes the thread out of the ready queue and puts it back with the priority that it has now */
+static void put_again(sched_rq_t *rq, sched_entity_t *entity, uint32_t priority) {
+    const uint32_t before = entity->priority;
+    list_del(&entity->run_node);
+    sched_ready_bitmap_clear_if_empty(rq, before);
+    rq->runnable_count--;
+    entity->priority = priority;
+    put_ready(rq, entity);
+}
+
+/* After the lock time was used up, or is there again. At most as many steps as threads can run on
+ * this CPU, and at most twice in a period. */
+static __attribute__((noinline)) void settle_all(sched_rq_t *rq, uint32_t cpu) {
+    cpu_budgets_t *budgets = &g_budgets[cpu];
+    for (uint32_t ready = rq->ready_bitmap; ready != 0U; ready &= ready - 1U) {
+        const uint32_t priority = (uint32_t)__builtin_ctz(ready);
+        list_head_t *head = &rq->ready_queue[priority];
+        for (list_head_t *node = head->prev; node != head;) {
+            sched_entity_t *entity = entity_at(node);
+            node = node->prev;
+            bh_thread_t *thread = sched_find_thread_by_id(entity->tid);
+            if (!thread) continue;
+            sched_budget_settle_priority(thread);
+            const uint32_t which = budget_of(thread, cpu);
+            if (thread->priority != priority) {
+                put_again(rq, entity, thread->priority);
+            } else if (which != NONE && budgets->of[which].resting && !uses_lock_time(thread, cpu)) {
+                list_del(&entity->run_node);
+                rq->runnable_count--;
+                put_to_rest(&budgets->of[which], entity);
+            }
+        }
+        sched_ready_bitmap_clear_if_empty(rq, priority);
+    }
+    for (uint32_t i = 1U; i < SLOTS; ++i) {
+        list_head_t *head = &budgets->of[i].waiting;
+        if (!budgets->of[i].resting) continue;
+        for (list_head_t *node = head->prev; node != head;) {
+            sched_entity_t *entity = entity_at(node);
+            node = node->prev;
+            if (!uses_lock_time(sched_find_thread_by_id(entity->tid), cpu)) continue;
+            list_del(&entity->run_node);
+            put_ready(rq, entity);
+        }
+    }
+    if (rq->current_thread) sched_budget_settle_priority(rq->current_thread);
+    rq->ready_added = true;
+}
+
+static void charge_lock(sched_rq_t *rq, uint32_t cpu, uint64_t steps) {
+    kept_time_t *lock = &g_budgets[cpu].lock;
+    lock->left -= (int64_t)steps;
+    if (lock->left > 0) return;
+    lock->used_up = true;
+    settle_all(rq, cpu);
+}
+#endif
 
 static void set_full(budget_t *budget) {
     const uint64_t us = (uint64_t)budget->share * budget->period_us / WHOLE_CPU;
@@ -247,7 +360,7 @@ static void take_back(sched_rq_t *rq, cpu_budgets_t *budgets) {
 bool sched_budget_rests(const bh_thread_t *thread) {
     const uint32_t cpu = hal_cpu_get_id();
     const uint32_t which = budget_of(thread, cpu);
-    return which != NONE && g_budgets[cpu].of[which].resting;
+    return which != NONE && g_budgets[cpu].of[which].resting && !uses_lock_time(thread, cpu);
 }
 
 bool sched_budget_makes_wait(const bh_thread_t *thread, sched_entity_t *entity) {
@@ -259,6 +372,12 @@ bool sched_budget_makes_wait(const bh_thread_t *thread, sched_entity_t *entity) 
 
 void sched_budget_charge(sched_rq_t *rq, uint64_t steps) {
     const uint32_t cpu = hal_cpu_get_id();
+#if SCHED_LIMITS_LENT
+    if (uses_lock_time(rq->current_thread, cpu)) {
+        charge_lock(rq, cpu, steps);
+        return;
+    }
+#endif
     const uint32_t which = budget_of(rq->current_thread, cpu);
     if (which == NONE) {
         charge_system(rq, cpu, steps);
@@ -270,18 +389,22 @@ void sched_budget_charge(sched_rq_t *rq, uint64_t steps) {
 }
 
 void sched_budget_look(sched_rq_t *rq) {
-    if (budget_of(rq->current_thread, hal_cpu_get_id()) != NONE) sched_charge_time(rq);
+    if (budget_of(rq->current_thread, hal_cpu_get_id()) != NONE || is_lent(rq->current_thread)) sched_charge_time(rq);
 }
 
 void sched_budget_tick(sched_rq_t *rq) {
     const uint32_t cpu = hal_cpu_get_id();
     cpu_budgets_t *budgets = &g_budgets[cpu];
+#if SCHED_LIMITS_LENT
+    if (budgets->used == 0U && !budgets->lock.started) return;
+#else
     if (budgets->used == 0U) return;
+#endif
     take_back(rq, budgets);
     sched_charge_time(rq); /* so that time before the start of a period counts for the last one */
     const uint64_t now = hal_timer_read_counter();
 #if SCHED_KEEPS_SYSTEM_TIME
-    renew_system(rq, &budgets->system, now);
+    if (renew(&budgets->system, now)) rq->ready_added = true;
 #endif
     for (uint32_t i = 1U; i < SLOTS; ++i) {
         budget_t *budget = &budgets->of[i];
@@ -301,14 +424,14 @@ void sched_budget_tick(sched_rq_t *rq) {
         if (budget->left > budget->full) budget->left = budget->full;
         if (budget->resting && budget->left > 0) end_rest(rq, budget);
     }
-}
-
-static bool is_real_time_level(uint32_t priority) {
-    return priority > SCHED_PRIORITY_BACKGROUND_MAX && priority < SCHED_PRIORITY_SYSTEM_MIN;
+#if SCHED_LIMITS_LENT
+    if (renew(&budgets->lock, now)) settle_all(rq, cpu);
+#endif
 }
 
 static bool is_real_time_with_budget(const bh_thread_t *thread, uint32_t cpu) {
-    return is_real_time_level(thread->priority) && budget_of(thread, cpu) != NONE;
+    return is_real_time_level(thread->priority) &&
+           (budget_of(thread, cpu) != NONE || uses_lock_time(thread, cpu));
 }
 
 #if defined(BHARAT_SCHED_BUDGET_REQUIRED)
@@ -383,12 +506,20 @@ static uint64_t ticks_until(const sched_rq_t *rq, uint64_t time) {
 uint64_t sched_budget_next_tick(const sched_rq_t *rq) {
     const cpu_budgets_t *budgets = &g_budgets[hal_cpu_get_id()];
     uint64_t next = UINT64_MAX;
+    bool rests = false;
     for (uint32_t i = 1U; budgets->used != 0U && i < SLOTS; ++i) {
         const budget_t *budget = &budgets->of[i];
         const bool rest_ends = budget->resting && !list_empty(&budget->waiting);
         const bool has_deadline = budget->periodic && !budget->done;
         if (budget->used && (rest_ends || has_deadline) && budget->next < next) next = budget->next;
+        rests = rests || rest_ends;
     }
+#if SCHED_LIMITS_LENT
+    /* One of those that rest may have a lock */
+    if (rests && budgets->lock.used_up && budgets->lock.next < next) next = budgets->lock.next;
+#else
+    (void)rests;
+#endif
     return next == UINT64_MAX ? next : sched_tick_now(rq) + ticks_until(rq, next);
 }
 
@@ -397,9 +528,12 @@ static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint64_t p
     if (budgets->of[NONE].used == false) {
         budgets->of[NONE] = (budget_t){.used = true, .share = WHOLE_CPU};
 #if SCHED_KEEPS_SYSTEM_TIME
-        const uint32_t kept_us = system_us(hal_cpu_get_id());
+        const uint32_t kept_us = OF_CPU(g_system_us, hal_cpu_get_id());
         budgets->of[NONE].share -= SHARE_OF(kept_us, BHARAT_SCHED_SYSTEM_PERIOD_US);
-        start_system(budgets, hal_cpu_get_id());
+        start(&budgets->system, kept_us);
+#endif
+#if SCHED_LIMITS_LENT
+        budgets->of[NONE].share -= SHARE_OF(OF_CPU(g_lock_us, hal_cpu_get_id()), BHARAT_SCHED_SYSTEM_PERIOD_US);
 #endif
     }
     take_back(sched_local_rq(), budgets);

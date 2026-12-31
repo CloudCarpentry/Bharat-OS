@@ -546,6 +546,7 @@ def _target_evidence(
     nightly: bool,
     matches: list[tuple[Path, dict[str, Any]]],
     revision: str,
+    ci_run: str | None = None,
 ) -> dict[str, Any]:
     row = dict(target)
     row.update(
@@ -561,6 +562,20 @@ def _target_evidence(
             "resource_usage": None,
             "evidence_files": [],
             "limitations": [],
+            "boot_outcome": None,
+            "runtime_outcome": None,
+            "evidence_quality": None,
+            "first_observed_failure": None,
+            "first_failure": None,
+            "failure_category": None,
+            "panic_count": 0,
+            "crash_fingerprint": None,
+            "last_successful_stage": None,
+            "expected_fault_injection_status": "NOT_RUN" if not nightly else "BLOCKED",
+            "expected_fault_injection": "NOT_RUN" if not nightly else "BLOCKED",
+            "fault_injection_status": "NOT_RUN" if not nightly else "BLOCKED",
+            "fault_diagnostics_state": None,
+            "fault_diagnostics": None,
         }
     )
     if not nightly:
@@ -667,25 +682,150 @@ def _target_evidence(
         row["cpu_status"] = "BLOCKED"
         row["limitations"].append("Canonical QEMU evidence is missing")
 
+    # Offline fault diagnostics from the retained boot log. This is the same
+    # diagnostic engine used by the fault-diagnostics CLI; no second parser.
+    boot_log_path = directory / "boot.log"
+    diagnostic = None
+    if boot_log_path.is_file():
+        try:
+            from tools.testing import fault_diagnostics as _fault_diagnostics
+
+            diagnostic = _fault_diagnostics.analyze_log(
+                boot_log_path,
+                target=row.get("target_name"),
+                arch=row.get("architecture"),
+                profile=row.get("personality_profile")
+                or row.get("device_profile"),
+                commit=revision,
+                ci_run=ci_run,
+            )
+        except (OSError, RuntimeError, ValueError, TypeError, ReportError) as exc:
+            row["limitations"].append(f"Fault diagnostics unavailable: {exc}")
+    else:
+        row["limitations"].append("Retained boot log is missing")
+
+    if diagnostic is None:
+        if row["status"] == "PASS":
+            row["status"] = "BLOCKED"
+        row["boot_status"] = "BLOCKED" if row["boot_status"] != "FAIL" else "FAIL"
+        row["boot_outcome"] = "unknown"
+        row["runtime_outcome"] = "unknown"
+        row["evidence_quality"] = "incomplete"
+        row["failure_category"] = "INSUFFICIENT_EVIDENCE"
+        row["panic_count"] = 0
+        row["crash_fingerprint"] = None
+        row["last_successful_stage"] = None
+        row["expected_fault_injection_status"] = "BLOCKED"
+        row["expected_fault_injection"] = "BLOCKED"
+        row["fault_injection_status"] = "BLOCKED"
+    else:
+        row["fault_diagnostics_state"] = diagnostic.get("state")
+        row["boot_outcome"] = diagnostic.get("boot_outcome")
+        row["runtime_outcome"] = diagnostic.get("runtime_outcome")
+        row["evidence_quality"] = diagnostic.get("evidence_quality")
+        row["failure_category"] = diagnostic.get("failure_category")
+        row["panic_count"] = diagnostic.get("panic_count", 0)
+        crash_records = diagnostic.get("crash_records") or []
+        row["crash_fingerprint"] = (
+            crash_records[0].get("fingerprint") if crash_records else None
+        )
+        boot_evidence = diagnostic.get("boot_evidence") or {}
+        last_stage = boot_evidence.get("last_successful_stage")
+        if last_stage is None:
+            sessions = (diagnostic.get("timeline") or {}).get("sessions") or []
+            if sessions:
+                session_stage = sessions[0].get("last_successful_boot_stage")
+                if isinstance(session_stage, dict):
+                    last_stage = session_stage.get("stage")
+                else:
+                    last_stage = session_stage
+        row["last_successful_stage"] = last_stage
+        sessions = (diagnostic.get("timeline") or {}).get("sessions") or []
+        first_failure = sessions[0].get("first_observed_failure") if sessions else None
+        if first_failure is None:
+            events = diagnostic.get("failure_events") or []
+            if events:
+                first_failure = {
+                    "line": events[0].get("line"),
+                    "category": events[0].get("category"),
+                    "text": events[0].get("text"),
+                }
+        row["first_observed_failure"] = first_failure
+        row["first_failure"] = first_failure
+        expected_events = diagnostic.get("expected_events") or []
+        failure_events = diagnostic.get("failure_events") or []
+        if failure_events:
+            injection_class = "FAIL"
+            injection_label = "UNEXPECTED"
+        elif expected_events:
+            injection_class = "PASS"
+            injection_label = "EXPECTED"
+        else:
+            injection_class = "NOT_RUN"
+            injection_label = "NONE"
+        row["expected_fault_injection_status"] = injection_class
+        row["expected_fault_injection"] = injection_label
+        row["fault_injection_status"] = injection_class
+        row["fault_diagnostics"] = diagnostic
+        state = diagnostic.get("state")
+        # Propagate positive or malformed diagnostics. Expected fault injection
+        # alone is not an unexpected production failure.
+        if state == "FAILURE_OBSERVED" or failure_events:
+            row["status"] = "FAIL"
+            if diagnostic.get("boot_outcome") == "failed":
+                row["boot_status"] = "FAIL"
+            if diagnostic.get("runtime_outcome") == "failed":
+                row["runtime_outcome"] = "failed"
+        elif state == "MALFORMED_EVIDENCE":
+            if row["status"] == "PASS":
+                row["status"] = "BLOCKED"
+            if row["boot_status"] != "FAIL":
+                row["boot_status"] = "BLOCKED"
+        elif state == "MALFORMED_EVIDENCE" or bool(
+            (diagnostic.get("input") or {}).get("truncated")
+        ):
+            if row["status"] == "PASS":
+                row["status"] = "BLOCKED"
+            if row["boot_status"] not in ("FAIL",):
+                row["boot_status"] = "BLOCKED" if row["boot_status"] != "FAIL" else "FAIL"
+        if diagnostic.get("runtime_outcome") == "failed":
+            row["status"] = "FAIL"
+        if diagnostic.get("boot_outcome") == "failed" and row["status"] != "FAIL":
+            row["status"] = "FAIL"
+            row["boot_status"] = "FAIL"
+
     requested = row["requested_cpu_count"]
     if isinstance(requested, int) and requested > 1:
         log_path = directory / "boot.log"
-        mask = None
+        masks = []
         if log_path.is_file():
             text = log_path.read_text(encoding="utf-8", errors="replace")
-            match = re.search(r"SMP_FAILED_MASK:\s*((?:0[xX])?[0-9a-fA-F]+)", text)
-            if match:
+            for match in re.finditer(r"SMP_FAILED_MASK:\s*((?:0[xX])?[0-9a-fA-F]+)", text):
                 value = match.group(1)
-                mask = int(value, 0) if value.lower().startswith("0x") else int(value, 16)
-        if mask == 0:
-            row["smp_failure_status"] = "PASS"
-        elif mask is not None:
-            row["smp_failure_status"] = "FAIL"
-            row["status"] = "FAIL"
-            row["limitations"].append(f"SMP failed CPU mask is 0x{mask:x}")
-        else:
+                try:
+                    mask = (
+                        int(value, 0)
+                        if value.lower().startswith("0x")
+                        else int(value, 16)
+                    )
+                except ValueError:
+                    mask = None
+                masks.append(mask)
+        if not masks:
             row["smp_failure_status"] = "BLOCKED"
             row["limitations"].append("SMP_FAILED_MASK evidence is unavailable")
+        elif any(mask is None for mask in masks):
+            row["smp_failure_status"] = "BLOCKED"
+            row["limitations"].append("SMP_FAILED_MASK evidence is malformed")
+        elif any(mask != 0 for mask in masks):
+            row["smp_failure_status"] = "FAIL"
+            row["status"] = "FAIL"
+            row["limitations"].append(
+                "SMP failed CPU mask is 0x"
+                + ", 0x".join(f"{mask:x}" for mask in masks if mask != 0)
+            )
+        else:
+            row["smp_failure_status"] = "PASS"
     elif isinstance(requested, int) and requested <= 1:
         row["smp_failure_status"] = "NOT_RUN"
 
@@ -990,7 +1130,12 @@ def _footprint_comparisons(
             newly[{"PASS": "passed", "FAIL": "failed", "BLOCKED": "blocked"}[new_status]].append(name)
         before = old.get("resource_usage")
         after = target.get("resource_usage")
-        row: dict[str, Any] = {"target": name, "status": "BLOCKED", "reason": None}
+        row: dict[str, Any] = {
+            "target": name,
+            "status": "BLOCKED",
+            "reason": None,
+            "blocked": [],
+        }
         old_boot = old.get("qemu_version")
         new_boot = target.get("qemu_version")
         config_fields = (
@@ -1007,12 +1152,42 @@ def _footprint_comparisons(
             if old.get(field) != target.get(field)
         ]
         if mismatch:
-            row["reason"] = "Target configuration differs: " + ", ".join(mismatch)
+            reason = "Target configuration differs: " + ", ".join(mismatch)
+            row["reason"] = reason
+            row["blocked"].append(reason)
         elif not isinstance(before, dict) or not isinstance(after, dict):
-            row["reason"] = "Footprint evidence is missing from one or both runs"
+            reason = "Footprint evidence is missing from one or both runs"
+            row["reason"] = reason
+            row["blocked"].append(reason)
         elif not isinstance(old_boot, str) or not isinstance(new_boot, str) or old_boot != new_boot:
-            row["reason"] = "QEMU versions differ or are unavailable"
+            reason = "QEMU versions differ or are unavailable"
+            row["reason"] = reason
+            row["blocked"].append(reason)
         else:
+            before_config = before.get("configuration") if isinstance(before, dict) else None
+            after_config = after.get("configuration") if isinstance(after, dict) else None
+            if not isinstance(before_config, dict) or not isinstance(after_config, dict):
+                row["blocked"].append("configuration is missing")
+            else:
+                if before_config.get("compiler") != after_config.get("compiler"):
+                    row["blocked"].append(
+                        "compiler mismatch: "
+                        + str(before_config.get("compiler"))
+                        + " vs "
+                        + str(after_config.get("compiler"))
+                    )
+                if before_config.get("toolchain") != after_config.get("toolchain"):
+                    row["blocked"].append(
+                        "toolchain mismatch: "
+                        + str(before_config.get("toolchain"))
+                        + " vs "
+                        + str(after_config.get("toolchain"))
+                    )
+            if row["blocked"]:
+                row["reason"] = "; ".join(row["blocked"])
+                row["status"] = "BLOCKED"
+                items.append(row)
+                continue
             try:
                 from tools.build.elf_measurement import compare_footprint_measurements
 
@@ -1024,7 +1199,8 @@ def _footprint_comparisons(
                     if comparison.get("status") in ("PASS", "FAIL")
                     else "BLOCKED"
                 )
-                row["reason"] = "; ".join(comparison.get("blocked", [])) or None
+                row["blocked"] = list(comparison.get("blocked", comparison.get("exceeded", [])))
+                row["reason"] = "; ".join(row["blocked"]) or None
                 row["baseline_configuration"] = before.get("configuration")
                 row["candidate_configuration"] = after.get("configuration")
                 before_boot = before.get("boot_image")
@@ -1794,6 +1970,7 @@ def generate(
             name in nightly_names,
             per_target.get(name, []),
             current_sha,
+            str(metadata.get("run_id")) if metadata.get("run_id") is not None else None,
         )
         for name, config in sorted(expected.items())
     ]
@@ -1807,14 +1984,24 @@ def generate(
     mandatory_job_statuses = []
     for job_name in GATE_JOBS:
         matches = [job for job in jobs if job.get("job") == job_name]
-        evidence_status = matches[0].get("result") if len(matches) == 1 else "BLOCKED"
+        if not matches:
+            evidence_status = "BLOCKED"
+        elif len(matches) > 1:
+            evidence_status = "BLOCKED"
+        elif any(job.get("result") == "FAIL" for job in matches):
+            evidence_status = "FAIL"
+        else:
+            evidence_status = matches[0].get("result")
+            if evidence_status not in STATUS_NAMES:
+                evidence_status = "BLOCKED"
         workflow_status = _status(str(workflow_results[job_name])) if job_name in workflow_results else None
         mandatory_job_statuses.append(
             "FAIL"
-            if workflow_status == "FAIL"
+            if workflow_status == "FAIL" or evidence_status == "FAIL"
             else "BLOCKED"
-            if workflow_status and workflow_status != "PASS"
-            else evidence_status
+            if (workflow_status and workflow_status not in ("PASS", None))
+            or evidence_status != "PASS"
+            else "PASS"
         )
     if artifact_errors:
         checks.append(

@@ -22,6 +22,10 @@ services:
 build:
   cmake_preset: arm64-edge
   cmake_defs:
+    # The programs of the machine have time budgets, see docs/architecture/services/sensor-to-actuator.md
+    BHARAT_SCHED_BUDGET_REQUIRED: ON
+    # 1 ms in every 10 is for the supervisor and the kernel
+    BHARAT_SCHED_SYSTEM_BUDGET_US: "1000"
     BHARAT_ENABLE_WATCHDOG: ON
     BHARAT_ENABLE_HW_WATCHDOG: ON
     BHARAT_ENABLE_SERVICE_SUPERVISION: ON
