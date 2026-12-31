@@ -33,5 +33,8 @@
 #define BH_RT_TASK_ROLE_PERIODIC 13U
 /* Benchmark builds: see quality/benchmarks/user/response_bench.h */
 #define BH_RT_TASK_ROLE_RESPONSE 14U
+/* Has a lock for which it waits itself, see lock_time_check.h. Only where the product keeps time
+ * for locks. */
+#define BH_RT_TASK_ROLE_LOCK 15U
 
 #endif

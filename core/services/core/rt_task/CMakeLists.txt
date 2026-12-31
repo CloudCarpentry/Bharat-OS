@@ -16,6 +16,9 @@ target_include_directories(rt_task PRIVATE
 target_compile_options(rt_task PRIVATE -Os)
 target_compile_definitions(rt_task PRIVATE
     BH_RT_HAS_RESERVED_OBJECTS=$<STREQUAL:${BHARAT_KMEM_ALLOCATOR},RT_POOL_STRICT>)
+if(BHARAT_SCHED_KEEPS_LOCK_TIME)
+    target_compile_definitions(rt_task PRIVATE BH_RT_HAS_LOCK_TIME=1)
+endif()
 if(BHARAT_RESPONSE_BENCHMARK)
     target_include_directories(rt_task PRIVATE ${CMAKE_SOURCE_DIR}/quality/benchmarks/user)
 endif()

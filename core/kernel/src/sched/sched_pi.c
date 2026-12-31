@@ -63,8 +63,9 @@ static void put_priority(bh_thread_t *thread, uint32_t priority) {
     sched_rq_remove(thread);
   }
   thread->priority = priority;
+  sched_budget_settle_priority(thread);
   if (entity) {
-    entity->priority = priority;
+    entity->priority = thread->priority;
     entity->base_priority = thread->base_priority;
   }
   if (queued) {

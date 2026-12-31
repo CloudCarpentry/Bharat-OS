@@ -862,6 +862,15 @@ void sched_system_time(uint32_t cpu, sched_system_time_t *out);
 #define SCHED_KEEPS_SYSTEM_TIME 0
 #endif
 
+/* Where budgets are required, a thread that has a lock may use the priority of one that waits only
+ * within its budget, or within BHARAT_SCHED_LOCK_BUDGET_US in every BHARAT_SCHED_SYSTEM_PERIOD_US,
+ * which each CPU keeps for all such threads together. See sched_budget.c. */
+#if SCHED_HAS_BUDGETS && defined(BHARAT_SCHED_BUDGET_REQUIRED)
+#define SCHED_LIMITS_LENT 1
+#else
+#define SCHED_LIMITS_LENT 0
+#endif
+
 /* With BHARAT_SCHED_BUDGET_REQUIRED a thread of a program gets a real-time priority (8 to 23) only
  * if the program has a budget at its home, where its system calls run, and on each other CPU where
  * the thread may run and that takes such threads. Whoever sets a priority or an affinity for a program asks this

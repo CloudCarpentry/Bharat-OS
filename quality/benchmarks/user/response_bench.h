@@ -205,12 +205,19 @@ static inline bool response_place(const bh_share_parent_t *p, uint32_t priority)
                             (void *)(uintptr_t)priority) == 0;
 }
 
+static inline long response_give_budget(const bh_share_parent_t *p) {
+    const bh_process_budget_t budget = {.version = BH_PROCESS_BUDGET_ABI_VERSION,
+        .struct_size = sizeof(budget), .cpu = p->child_home, .budget_us = RESPONSE_BUDGET_US,
+        .period_us = RESPONSE_PERIOD_US};
+    return bh_shared_invoke(p->process_cap, BH_PROCESS_OP_SET_BUDGET, &budget, 0);
+}
+
 /* A program with a real-time priority. It gets that before anything else, because one that computes
- * at the same priority may never let it run. */
+ * at the same priority may never let it run. Where the priority needs a budget, that comes first. */
 static inline bool response_start(const response_parent_t *parent, uint32_t cpu,
                                   bh_share_parent_t *out) {
-    return parent->launch(cpu, out) && response_place(out, RESPONSE_PRIORITY) &&
-           bh_share_child_says(out, 0U);
+    return parent->launch(cpu, out) && (!BH_BUDGET_REQUIRED || response_give_budget(out) == 0) &&
+           response_place(out, RESPONSE_PRIORITY) && bh_share_child_says(out, 0U);
 }
 
 static inline bool response_done(const bh_share_parent_t *p, uint32_t message) {
@@ -243,12 +250,9 @@ static inline int32_t response_measure_wake(const response_parent_t *parent, uin
 
 static inline int32_t response_measure_periods(const response_parent_t *parent, uint32_t phase) {
     const uint32_t message = RESPONSE_IN_PHASE(RESPONSE_MSG_PERIODIC, phase);
-    const bh_process_budget_t budget = {.version = BH_PROCESS_BUDGET_ABI_VERSION,
-        .struct_size = sizeof(budget), .cpu = RESPONSE_CPU, .budget_us = RESPONSE_BUDGET_US,
-        .period_us = RESPONSE_PERIOD_US};
     bh_share_parent_t program;
     if (!response_start(parent, RESPONSE_CPU, &program)) return 11;
-    const long reserved = bh_shared_invoke(program.process_cap, BH_PROCESS_OP_SET_BUDGET, &budget, 0);
+    const long reserved = BH_BUDGET_REQUIRED ? 0 : response_give_budget(&program);
     /* The fair policy of a general-purpose system has no time budgets, and so no periods */
     if (reserved != 0 && reserved != BH_ERR_NOT_SUPPORTED) return 12;
     if (reserved == 0 && (!bh_share_tell(&program, message, 0U) || !response_done(&program, message)))
