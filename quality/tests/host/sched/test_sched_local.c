@@ -149,6 +149,17 @@ static void test_ticks_for_a_time(void) {
   assert(sched_ticks_for_ns(4000000U) == 2U);
   assert(sched_ticks_for_ns(4000001U) == 3U);
   assert(sched_ticks_for_ns(UINT64_MAX) == UINT64_MAX / 4000000U + 2U);
+  /* On each board: never too short, at most two ticks more */
+  static const uint32_t rates[] = {100U, 250U, 500U, 1000U};
+  static const uint64_t times[] = {1U, 999999U, 1000000U, 1000001U, 10000000U, 123456789U};
+  for (uint32_t r = 0; r < 4U; ++r) {
+    const uint64_t tick_ns = 1000000000U / rates[r];
+    sched_local_rq()->tick_hz = rates[r];
+    for (uint32_t t = 0; t < 6U; ++t) {
+      const uint64_t ns = sched_ticks_for_ns(times[t]) * tick_ns;
+      assert(ns >= times[t] + tick_ns && ns < times[t] + 2U * tick_ns);
+    }
+  }
   sched_local_rq()->tick_hz = 0U;
   assert(sched_ticks_for_ns(UINT64_MAX) == 1U);
 }

@@ -21,6 +21,7 @@ extern uint32_t* g_lapic_base; // from hal_irq.c
 static uint64_t g_tsc_freq = 0;
 static uint64_t g_apic_timer_hz = 0; /* after the divider; 0 when not measured */
 static bool g_has_invariant_tsc = false;
+static hal_timer_rate_t g_tsc_rate = HAL_TIMER_RATE_GUESSED;
 
 static inline void lapic_write(uint32_t offset, uint32_t value) {
     *(volatile uint32_t*)((uint64_t)g_lapic_base + offset) = value;
@@ -96,6 +97,7 @@ void hal_timer_init(void) {
         x86_cpuid(0x15, 0, &eax, &ebx, &ecx, &edx);
         if (eax != 0 && ebx != 0 && ecx != 0) {
             g_tsc_freq = ((uint64_t)ecx * ebx) / eax;
+            g_tsc_rate = HAL_TIMER_RATE_STATED;
         }
     }
 
@@ -104,13 +106,14 @@ void hal_timer_init(void) {
         g_apic_timer_hz = 0U; /* no rate, no tick */
     }
     if (g_tsc_freq == 0) {
-        g_tsc_freq = measured_tsc != 0U ? measured_tsc : 1000000000ULL; /* 1 GHz nominal */
-        g_has_invariant_tsc = true; /* QEMU does not set the flag */
+        g_tsc_freq = measured_tsc != 0U ? measured_tsc : 1000000000ULL;
+        g_tsc_rate = measured_tsc != 0U ? HAL_TIMER_RATE_MEASURED : HAL_TIMER_RATE_GUESSED;
     }
 }
 
 static uint32_t ns_to_apic_count(uint64_t ns) {
-    uint64_t count = g_apic_timer_hz * (ns / 1000U) / 1000000U;
+    uint64_t count = 0U; /* rounded up, so that it never comes too early */
+    (void)hal_timer_ns_to_ticks_ceil(ns, g_apic_timer_hz, &count);
     return count == 0U ? 1U : (count > UINT32_MAX ? UINT32_MAX : (uint32_t)count);
 }
 
@@ -173,7 +176,9 @@ uint64_t hal_timer_monotonic_ticks_arch(void) {
 
 void hal_timer_arch_get_caps(hal_timer_caps_t *caps) {
     caps->has_counter = true;
-    caps->has_monotonic_ns = (g_tsc_freq > 0) && g_has_invariant_tsc;
+    caps->has_monotonic_ns = g_tsc_freq > 0;
+    caps->may_change_rate = !g_has_invariant_tsc; /* QEMU does not set the flag either */
+    caps->rate = g_tsc_rate;
     caps->has_precise_oneshot = false; // Rounded to the APIC timer rate.
     caps->has_native_absolute_deadline = false;
     caps->is_per_cpu = true;

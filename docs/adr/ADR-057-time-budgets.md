@@ -171,6 +171,7 @@ between the CPUs for each change and can use up the budget of the urgent thread.
 - No longest response time is proven. `bharat/rt_response.h` calculates one, but it is only as good as the times that go
   into it, and these need measurements on hardware.
 
-## Proposed follow-up (not yet accepted)
+## Follow-up
 
-[ADR-060](ADR-060-hardware-adaptive-time-and-deadlines.md) proposes programming actual budget exhaustion/replenishment deadlines where hardware permits, preserving existing operation numbers and resource authority. This historical decision remains authoritative until a follow-up is accepted and implemented.
+Since the first step of ADR-060 a budget is refused with `K_ERR_UNSUPPORTED` if the rate of the clock is only a guess.
+[ADR-060](ADR-060-hardware-adaptive-time-and-deadlines.md) also plans programming actual budget exhaustion/replenishment deadlines where hardware permits, preserving existing operation numbers and resource authority. This historical decision remains authoritative until a follow-up is accepted and implemented.

@@ -14,7 +14,7 @@ int bharat_get_subsystem_caps(uint32_t* storage_caps, uint32_t* network_caps);
 int bharat_sched_thread_create(void (*entry)(void), uint64_t* out_tid);
 int bharat_sched_thread_destroy(uint64_t tid);
 int bharat_sched_yield(void);
-/* In scheduler ticks, 1 or 2 ms each, as the board decides. They always were ticks. */
+/* In ticks of the scheduler, whose length the board decides, not in milliseconds */
 int bharat_sched_sleep(uint64_t ticks);
 int bharat_sched_set_priority(uint64_t tid, uint32_t priority);
 int bharat_sched_set_affinity(uint64_t tid, uint32_t affinity_mask);

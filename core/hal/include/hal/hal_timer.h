@@ -43,6 +43,13 @@ static inline uint32_t hal_timer_next_tick(uint32_t interval, uint32_t late) {
 
 bool hal_timer_is_per_cpu(void);
 
+/* Where the rate of the counter comes from. Ports that do not say it have guessed. */
+typedef enum {
+    HAL_TIMER_RATE_GUESSED = 0, /* times can be wrong by any factor */
+    HAL_TIMER_RATE_MEASURED,    /* against another timer at boot */
+    HAL_TIMER_RATE_STATED       /* by the hardware, the firmware or the board */
+} hal_timer_rate_t;
+
 // Timer Capabilities
 typedef struct {
     bool has_counter;
@@ -50,11 +57,13 @@ typedef struct {
     bool has_precise_oneshot;
     bool has_native_absolute_deadline;
     bool is_per_cpu;
+    bool may_change_rate; /* the hardware does not promise one rate in all power states */
+    hal_timer_rate_t rate;
 } hal_timer_caps_t;
 
 const hal_timer_caps_t* hal_timer_get_capabilities(void);
 
-// Common helper for overflow-safe ceiling conversion
+/* Counter steps that last at least ns, UINT64_MAX if there are too many. False without a rate. */
 bool hal_timer_ns_to_ticks_ceil(uint64_t ns, uint64_t hz, uint64_t *out_ticks);
 
 #endif // BHARAT_HAL_TIMER_H
