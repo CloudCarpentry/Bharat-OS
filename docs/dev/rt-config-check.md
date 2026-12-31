@@ -96,17 +96,18 @@ mapping with the strict loader from `tools.pack_resolver.facts`. It records:
 - strict budget policy from `BHARAT_SCHED_BUDGET_REQUIRED`;
 - system period from `BHARAT_SCHED_SYSTEM_PERIOD_US`;
 - per-CPU system reservation list from `BHARAT_SCHED_SYSTEM_BUDGET_US`;
+- per-CPU time for threads that hold a lock from `BHARAT_SCHED_LOCK_BUDGET_US`;
 - trusted boot modules from `BHARAT_SCHED_SYSTEM_MODULES`;
 - userspace runtime model, root component and resolved service graph.
 
 Each value carries a source: `explicit`, `pack`, `inherited_default`,
 `derived_from_device_profile`, `not_configured`, or `unknown`. The tool uses
 the documented defaults from CMake for strict policy (`OFF`), system period
-(`10000` us), system reservations (`0` for all CPUs), trusted modules
+(`10000` us), system and lock reservations (`0` for all CPUs), trusted modules
 (`services/namesvc;services/process_manager`), and `BHARAT_MAX_CORES` (`8`).
 It does not guess a board CPU count when the target provides none.
 
-The reservation list follows the kernel rule: the last entry applies to all
+Both reservation lists follow the kernel rule: the last entry applies to all
 later CPUs. For example, `"0;1000"` with four CPUs gives CPU 0 `0` and CPU 1
 to CPU 3 `1000` us.
 
@@ -127,6 +128,10 @@ Confirmed violations are checked against the current kernel and CMake rules:
 | `system_period_out_of_range` | Period is outside 4000 to 10000000 microseconds. |
 | `malformed_reservation_list` | Empty list, empty entry, negative value, or non-integer entry. |
 | `reservation_not_below_period` | A reservation value is equal to or above the period. |
+| `malformed_lock_reservation_list` | The same for the list of lock reservations. |
+| `lock_reservation_not_below_period` | A lock reservation is equal to or above the period. |
+| `lock_reservation_without_strict_policy` | Nonzero lock reservation while `BHARAT_SCHED_BUDGET_REQUIRED` is off. |
+| `reservations_leave_no_time` | System and lock reservations of one CPU together reach the period. |
 | `invalid_cpu_count` | Invalid `run.smp`, `required_online_cpus`, `BHARAT_MAX_CORES`, or logical CPU count. |
 | `cpu_count_inconsistent` | Requested CPUs exceed `BHARAT_MAX_CORES`, required online CPUs exceed `run.smp`, or logical count exceeds the maximum. |
 | `conflicting_memory_model` | More than one memory model switch is ON. |
@@ -150,6 +155,7 @@ Advisory warnings and unsupported evidence are reported separately:
   module is not in the resolved service graph of the target.
 - `unused_reservation_entries`: the reservation list has more entries than the
   effective CPU count.
+- `unused_lock_reservation_entries`: the same for the lock reservation list.
 - `logical_cpu_count_differs_from_requested`: explicit logical CPU count
   differs from `run.smp`.
 - `device_profile_mismatch`: YAML device profile and effective CMake device
@@ -183,11 +189,11 @@ otherwise (advisory warnings may still be present).
 ## Per-CPU capacity report and interpretation limits
 
 Each per-CPU row contains CPU role and applicable partition, allowed scheduler
-classes, configured reservation, unreserved capacity, reservation percentage,
+classes, configured system and lock reservations, unreserved capacity, reservation percentage,
 reservation source, applicable warnings and missing evidence.
 
-Unreserved capacity is the configured period minus the configured system
-reservation. It is **not** guaranteed real-time application execution time.
+Unreserved capacity is the configured period minus the configured system and
+lock reservations. The percentage counts both. It is **not** guaranteed real-time application execution time.
 The report does not invent application demand, deadlines, interrupt
 interference, or schedulability results.
 

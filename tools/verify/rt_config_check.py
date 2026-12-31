@@ -87,6 +87,7 @@ DEFAULT_SYSTEM_PERIOD_US = 10000
 MIN_SYSTEM_PERIOD_US = 4000
 MAX_SYSTEM_PERIOD_US = 10000000
 DEFAULT_SYSTEM_BUDGET_US = "0"
+DEFAULT_LOCK_BUDGET_US = "0"
 DEFAULT_SYSTEM_MODULES = "services/namesvc;services/process_manager"
 DEFAULT_STRICT_BUDGET_REQUIRED = False
 
@@ -108,7 +109,8 @@ INIT_MANIFEST = Path("core/services/core/init/init_manifest.c")
 DISCLAIMER = (
     "Offline static configuration preflight only. It does not prove real-time "
     "schedulability, worst-case timing, or production qualification. Unreserved "
-    "capacity is the configured period minus the configured system reservation; "
+    "capacity is the configured period minus the configured system and lock "
+    "reservations; "
     "it is not guaranteed real-time application execution time. The tool does "
     "not invent application demand, deadlines, interrupt interference, or "
     "schedulability results."
@@ -319,7 +321,7 @@ def _parse_system_period(value: Any) -> Tuple[Optional[int], Optional[str]]:
 
 
 def _parse_reservation_list(value: Any) -> Dict[str, Any]:
-    """Parse BHARAT_SCHED_SYSTEM_BUDGET_US like the CMake list loop."""
+    """Parse BHARAT_SCHED_{SYSTEM,LOCK}_BUDGET_US like the CMake list loop."""
     if isinstance(value, (list, dict)):
         return {
             "raw": _text(value),
@@ -440,6 +442,11 @@ def _cpu_partitions(cpu_count: int, execution_profile: Optional[str]) -> Tuple[s
         for i in range(1, cpu_count):
             add(i, "REALTIME", RT_CLASSES)
     return strategy, rows
+
+
+def _entry_for_cpu(entries: Sequence[int], cpu: int) -> Optional[int]:
+    """The kernel rule: the last entry also counts for all later CPUs."""
+    return entries[min(cpu, len(entries) - 1)] if entries else None
 
 
 def _reservation_source(
@@ -937,6 +944,59 @@ def evaluate_target(
             cpu_ids=range(effective_cpu_count) if effective_cpu_count else None,
         )
 
+    # Time kept for threads that hold a lock, in the same period and with the same list rule.
+    if has_def("BHARAT_SCHED_LOCK_BUDGET_US"):
+        lock_raw = effective_defs.get("BHARAT_SCHED_LOCK_BUDGET_US")
+        lock_source_name = def_source("BHARAT_SCHED_LOCK_BUDGET_US")
+    else:
+        lock_raw = DEFAULT_LOCK_BUDGET_US
+        lock_source_name = "inherited_default"
+    lock_field = "build.cmake_defs.BHARAT_SCHED_LOCK_BUDGET_US"
+    lock_reservation = _parse_reservation_list(lock_raw)
+    lock_entries: List[int] = lock_reservation["entries"] if lock_reservation["valid"] else []
+    if not lock_reservation["valid"]:
+        findings.violation(
+            "malformed_lock_reservation_list",
+            "BHARAT_SCHED_LOCK_BUDGET_US is malformed: " + "; ".join(lock_reservation["errors"]),
+            field=lock_field,
+        )
+        missing_evidence.add("lock_reservation")
+    if any(v > 0 for v in lock_entries) and strict_value is False:
+        findings.violation(
+            "lock_reservation_without_strict_policy",
+            "BHARAT_SCHED_LOCK_BUDGET_US needs BHARAT_SCHED_BUDGET_REQUIRED",
+            field=lock_field,
+        )
+    if lock_entries and period_valid and period_value is not None:
+        lock_too_large = [v for v in lock_entries if v >= period_value]
+        if lock_too_large:
+            findings.violation(
+                "lock_reservation_not_below_period",
+                f"lock reservation value(s) {sorted(set(lock_too_large))} are equal to or "
+                f"above the period {period_value} microseconds",
+                field=lock_field,
+            )
+        elif entries and all(v < period_value for v in entries):
+            # As in CMake, for every list entry, whether or not the target has that CPU.
+            no_time = [
+                cpu for cpu in range(max(len(entries), len(lock_entries)))
+                if (_entry_for_cpu(entries, cpu) or 0) + (_entry_for_cpu(lock_entries, cpu) or 0)
+                >= period_value
+            ]
+            if no_time:
+                findings.violation(
+                    "reservations_leave_no_time",
+                    f"system and lock reservations together leave no time for programs at "
+                    f"list index {no_time}",
+                    field=lock_field,
+                )
+    if effective_cpu_count is not None and len(lock_entries) > effective_cpu_count:
+        findings.advisory(
+            "unused_lock_reservation_entries",
+            f"lock reservation list has {len(lock_entries)} entries for {effective_cpu_count} CPUs",
+            field=lock_field,
+        )
+
     # Trusted system modules.
     if known_boot_modules is None:
         known_boot_modules = discover_known_boot_modules(repo_root)
@@ -999,6 +1059,7 @@ def evaluate_target(
     strategy, partition_rows = _cpu_partitions(effective_cpu_count or 0, execution_resolved)
     cpus: List[Dict[str, Any]] = []
     expanded_entries: List[Optional[int]] = []
+    expanded_lock_entries: List[Optional[int]] = []
     if effective_cpu_count is not None:
         for cpu in range(effective_cpu_count):
             row = partition_rows[cpu]
@@ -1018,18 +1079,24 @@ def evaluate_target(
                 # Valid list with no entries cannot happen (empty is invalid).
                 source_desc = f"{reservation_source_name}:BHARAT_SCHED_SYSTEM_BUDGET_US"
             expanded_entries.append(reservation_value)
+            lock_value = _entry_for_cpu(lock_entries, cpu)
+            expanded_lock_entries.append(lock_value)
             unreserved: Optional[int] = None
             percent: Optional[float] = None
             if (
                 reservation_value is not None
+                and lock_value is not None
                 and period_valid
                 and period_value is not None
             ):
-                unreserved = period_value - reservation_value
-                percent = round((reservation_value * 100.0) / period_value, 4)
+                reserved = reservation_value + lock_value
+                unreserved = period_value - reserved
+                percent = round((reserved * 100.0) / period_value, 4)
             cpu_missing: List[str] = []
             if reservation_value is None:
                 cpu_missing.append("system_reservation")
+            if lock_value is None:
+                cpu_missing.append("lock_reservation")
             if not period_valid:
                 cpu_missing.append("system_reservation_period")
             takes_rt = any(c in RT_CLASSES for c in row["allowed_sched_classes"])
@@ -1040,6 +1107,7 @@ def evaluate_target(
                 "allowed_sched_classes": list(row["allowed_sched_classes"]),
                 "takes_real_time_programs": takes_rt,
                 "configured_system_reservation_us": reservation_value,
+                "configured_lock_reservation_us": lock_value,
                 "reservation_source": source_desc,
                 "system_reservation_period_us": period_value if period_valid else None,
                 "unreserved_capacity_us": unreserved,
@@ -1167,6 +1235,14 @@ def evaluate_target(
             "errors": reservation["errors"],
             "expanded": expanded_entries,
         },
+        "lock_reservations_us": {
+            "entries": lock_entries,
+            "raw": lock_reservation["raw"],
+            "source": lock_source_name,
+            "valid": lock_reservation["valid"],
+            "errors": lock_reservation["errors"],
+            "expanded": expanded_lock_entries,
+        },
         "trusted_system_modules": {
             "entries": modules["entries"] if modules["valid"] else [],
             "raw": modules["raw"],
@@ -1245,6 +1321,10 @@ def evaluate_target_file(
             "strict_budget_enforcement": _source_value(None, "unknown", valid=False),
             "system_reservation_period_us": _source_value(None, "unknown", valid=False),
             "system_reservations_us": {
+                "entries": [], "raw": None, "source": "unknown", "valid": False,
+                "errors": ["target YAML could not be parsed"], "expanded": [],
+            },
+            "lock_reservations_us": {
                 "entries": [], "raw": None, "source": "unknown", "valid": False,
                 "errors": ["target YAML could not be parsed"], "expanded": [],
             },
@@ -1545,7 +1625,7 @@ TARGET_CSV_COLUMNS = [
 CPU_CSV_COLUMNS = [
     "path", "target", "cpu_id", "partition", "role", "allowed_sched_classes",
     "takes_real_time_programs", "configured_system_reservation_us",
-    "reservation_source", "system_reservation_period_us",
+    "configured_lock_reservation_us", "reservation_source", "system_reservation_period_us",
     "unreserved_capacity_us", "reservation_percent", "warnings", "missing_evidence",
 ]
 
@@ -1575,6 +1655,7 @@ def render_cpu_csv(report: Dict[str, Any]) -> str:
                 "allowed_sched_classes": ";".join(row.get("allowed_sched_classes", [])),
                 "takes_real_time_programs": str(row.get("takes_real_time_programs", False)).lower(),
                 "configured_system_reservation_us": "" if row.get("configured_system_reservation_us") is None else str(row["configured_system_reservation_us"]),
+                "configured_lock_reservation_us": "" if row.get("configured_lock_reservation_us") is None else str(row["configured_lock_reservation_us"]),
                 "reservation_source": row.get("reservation_source", ""),
                 "system_reservation_period_us": "" if row.get("system_reservation_period_us") is None else str(row["system_reservation_period_us"]),
                 "unreserved_capacity_us": "" if row.get("unreserved_capacity_us") is None else str(row["unreserved_capacity_us"]),
@@ -1766,6 +1847,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
                 row.get("role", ""),
                 ";".join(row.get("allowed_sched_classes", [])),
                 "" if row.get("configured_system_reservation_us") is None else row["configured_system_reservation_us"],
+                "" if row.get("configured_lock_reservation_us") is None else row["configured_lock_reservation_us"],
                 "" if row.get("unreserved_capacity_us") is None else row["unreserved_capacity_us"],
                 "" if row.get("reservation_percent") is None else row["reservation_percent"],
                 row.get("reservation_source", ""),
@@ -1773,7 +1855,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
                 ";".join(row.get("missing_evidence", [])),
             ))
     lines.extend(_md_table(
-        ["Target", "CPU", "Partition", "Role", "Allowed classes", "Reserved us",
+        ["Target", "CPU", "Partition", "Role", "Allowed classes", "System us", "Lock us",
          "Unreserved us", "Reserved %", "Reservation source", "Warnings", "Missing evidence"],
         cpu_rows,
     ))

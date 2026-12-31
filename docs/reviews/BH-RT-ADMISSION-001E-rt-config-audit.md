@@ -33,7 +33,7 @@ Renode, hardware, or network services. It does not prove real-time
 schedulability or production qualification.
 
 > Offline static configuration preflight only. Unreserved capacity is the
-> configured period minus the configured system reservation; it is not
+> configured period minus the configured system and lock reservations; it is not
 > guaranteed real-time application execution time. The tool does not invent
 > application demand, deadlines, interrupt interference, or schedulability
 > results.
@@ -132,19 +132,20 @@ Targets with `BHARAT_SCHED_BUDGET_REQUIRED` enabled (8):
 - `riscv64_rtos_mmu_lite_smp_budget_headless`
 - `x86_64_rtos_mmu_lite_smp_budget_headless`
 
-Targets with a nonzero system reservation (4), period 10000 us:
+Targets with a nonzero system or lock reservation (5), period 10000 us. The
+numbers are those after PR #1425, which added the lock reservation:
 
-| Target | Profile | Reservation list | CPUs and reservation |
-| --- | --- | --- | --- |
-| `arm32_rtos_mpu_smp_budget_headless` | RT | `1000` | CPU 0 SYSTEM 1000 us (10%), CPU 1 REALTIME 1000 us (10%) |
-| `arm64_rtos_mmu_lite_budget_headless` | RT | `1000` | CPU 0 SYSTEM 1000 us (10%) |
-| `riscv32_mmu_lite_smp_budget_headless` | MIX | `0;1000` | CPU 0 SYSTEM 0 us, CPU 1-2 REALTIME 1000 us (10%), CPU 3 BEST_EFFORT 1000 us (10%) |
-| `riscv32_rtos_mpu_smp_budget_headless` | RT | `0;1000` | CPU 0 SYSTEM 0 us, CPU 1-3 REALTIME 1000 us (10%) |
+| Target | Profile | System list | Lock list | Kept for both, per CPU |
+| --- | --- | --- | --- | --- |
+| `arm32_rtos_mpu_smp_budget_headless` | RT | `1000;0` | `0;1000` | CPU 0 SYSTEM 1000 us, CPU 1 REALTIME 1000 us |
+| `arm64_rtos_mmu_lite_budget_headless` | RT | `500` | `500` | CPU 0 SYSTEM 1000 us |
+| `arm64_rtos_mmu_lite_smp_budget_headless` | RT | `0` | `0;1000` | CPU 0 SYSTEM 0 us, CPU 1-3 REALTIME 1000 us |
+| `riscv32_mmu_lite_smp_budget_headless` | MIX | `0;1000` | `0` | CPU 0 SYSTEM 0 us, CPU 1-2 REALTIME 1000 us, CPU 3 BEST_EFFORT 1000 us |
+| `riscv32_rtos_mpu_smp_budget_headless` | RT | `0;500` | `0;500` | CPU 0 SYSTEM 0 us, CPU 1-3 REALTIME 1000 us |
 
-In these four targets, unreserved capacity is 9000 us of 10000 us where a
-1000 us reservation applies, and 10000 us where no reservation applies. This
-is a configured remainder, not guaranteed real-time application execution
-time.
+In these targets, unreserved capacity is 9000 us of 10000 us where 1000 us are
+kept, and 10000 us where nothing is kept. This is a configured remainder, not
+guaranteed real-time application execution time.
 
 ## Advisory warnings and rollout candidates
 

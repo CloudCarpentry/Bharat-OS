@@ -674,6 +674,7 @@ def test_cli_advisory_only_target_passes_strict(tmp_path):
     defs = raw["build"]["cmake_defs"]
     defs["BHARAT_SCHED_BUDGET_REQUIRED"] = "OFF"
     defs["BHARAT_SCHED_SYSTEM_BUDGET_US"] = "0"
+    defs["BHARAT_SCHED_LOCK_BUDGET_US"] = "0"
     path = tmp_path / "synthetic_rt_advisory_only.yaml"
     path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
     out = tmp_path / "advisory-out"
@@ -731,37 +732,72 @@ def test_real_repo_audit_discovers_all_targets_and_groups(repo_report):
     assert groups["native_linux"]["linux"] > 0
 
 
-def test_real_repo_budget_targets_are_valid_with_expected_reservations(repo_report):
+def reservation_list(defs: dict, kind: str) -> list[int]:
+    return [int(v) for v in str(defs.get(f"BHARAT_SCHED_{kind}_BUDGET_US", "0")).split(";")]
+
+
+def test_real_repo_budget_targets_report_what_their_yaml_says(repo_report):
+    """A product may change its numbers. The report has to follow the target, not this test."""
+    checked = 0
+    for target in repo_report["targets"]:
+        if target["strict_budget_enforcement"]["value"] is not True:
+            continue
+        raw = yaml.safe_load((REPO_ROOT / target["path"]).read_text(encoding="utf-8"))
+        defs = raw["build"]["cmake_defs"]
+        system, lock = reservation_list(defs, "SYSTEM"), reservation_list(defs, "LOCK")
+        assert target["status"] == rt.STATUS_VALID, target["name"]
+        assert target["system_reservations_us"]["entries"] == system, target["name"]
+        assert target["lock_reservations_us"]["entries"] == lock, target["name"]
+        period = target["system_reservation_period_us"]["value"]
+        assert period == int(defs.get("BHARAT_SCHED_SYSTEM_PERIOD_US", 10000))
+        for cpu, row in enumerate(target["partition"]["cpus"]):
+            kept = (system[min(cpu, len(system) - 1)], lock[min(cpu, len(lock) - 1)])
+            assert (row["configured_system_reservation_us"],
+                    row["configured_lock_reservation_us"]) == kept, (target["name"], cpu)
+            assert row["unreserved_capacity_us"] == period - sum(kept), (target["name"], cpu)
+        checked += 1
+    assert checked >= 8
+
+
+def test_real_repo_budget_targets_have_expected_partitions(repo_report):
     by_name = {t["name"]: t for t in repo_report["targets"]}
-    one_cpu = by_name["arm64_rtos_mmu_lite_budget_headless"]
-    assert one_cpu["status"] == rt.STATUS_VALID
-    assert one_cpu["violation_count"] == 0
-    assert one_cpu["strict_budget_enforcement"]["value"] is True
-    assert one_cpu["system_reservation_period_us"]["value"] == 10000
-    assert one_cpu["system_reservations_us"]["entries"] == [1000]
-    assert len(one_cpu["partition"]["cpus"]) == 1
-    cpu0 = one_cpu["partition"]["cpus"][0]
-    assert cpu0["configured_system_reservation_us"] == 1000
-    assert cpu0["unreserved_capacity_us"] == 9000
-    assert cpu0["reservation_percent"] == 10.0
-    assert cpu0["role"] == "SYSTEM"
-    assert cpu0["allowed_sched_classes"] == ["SYSTEM", "FIFO_RT", "DEADLINE_RT", "FAIR"]
+    one_cpu = by_name["arm64_rtos_mmu_lite_budget_headless"]["partition"]["cpus"]
+    assert [c["role"] for c in one_cpu] == ["SYSTEM"]
+    assert one_cpu[0]["allowed_sched_classes"] == ["SYSTEM", "FIFO_RT", "DEADLINE_RT", "FAIR"]
+    mix = by_name["riscv32_mmu_lite_smp_budget_headless"]["partition"]["cpus"]
+    assert [c["role"] for c in mix] == ["SYSTEM", "REALTIME", "REALTIME", "BEST_EFFORT"]
 
-    four_cpu = by_name["riscv32_rtos_mpu_smp_budget_headless"]
-    assert four_cpu["status"] == rt.STATUS_VALID
-    assert four_cpu["system_reservations_us"]["entries"] == [0, 1000]
-    assert [c["configured_system_reservation_us"] for c in four_cpu["partition"]["cpus"]] == [
-        0, 1000, 1000, 1000,
-    ]
 
-    mix = by_name["riscv32_mmu_lite_smp_budget_headless"]
-    assert mix["status"] == rt.STATUS_VALID
-    assert [c["role"] for c in mix["partition"]["cpus"]] == [
-        "SYSTEM", "REALTIME", "REALTIME", "BEST_EFFORT",
-    ]
-    assert [c["configured_system_reservation_us"] for c in mix["partition"]["cpus"]] == [
-        0, 1000, 1000, 1000,
-    ]
+def lock_target(lock: object, **options) -> dict:
+    return evaluate(make_target(defs={"BHARAT_SCHED_LOCK_BUDGET_US": lock}, **options))
+
+
+def test_lock_reservation_reduces_unreserved_capacity():
+    target = lock_target("0;500", reservation="1000;250")
+    assert target["status"] == rt.STATUS_VALID
+    cpus = target["partition"]["cpus"]
+    assert [c["configured_lock_reservation_us"] for c in cpus] == [0, 500, 500, 500]
+    assert [c["unreserved_capacity_us"] for c in cpus] == [9000, 9250, 9250, 9250]
+    assert [c["reservation_percent"] for c in cpus] == [10.0, 7.5, 7.5, 7.5]
+
+
+@pytest.mark.parametrize("lock, options, code", [
+    ("", {}, "malformed_lock_reservation_list"),
+    ("500;-1", {}, "malformed_lock_reservation_list"),
+    ("10000", {}, "lock_reservation_not_below_period"),
+    ("500", {"strict": False}, "lock_reservation_without_strict_policy"),
+    ("4000", {"reservation": "0;6000"}, "reservations_leave_no_time"),
+])
+def test_lock_reservation_rules_of_cmake_are_violations(lock, options, code):
+    target = lock_target(lock, **options)
+    assert target["status"] == rt.STATUS_INVALID
+    assert has_finding(target, code, rt.SEVERITY_VIOLATION)
+
+
+def test_unused_lock_reservation_entries_are_advisory():
+    target = lock_target("0;500", smp=1)
+    assert target["status"] == rt.STATUS_VALID
+    assert has_finding(target, "unused_lock_reservation_entries", rt.SEVERITY_ADVISORY)
 
 
 def test_real_repo_audit_finds_execution_profile_mismatches(repo_report):
