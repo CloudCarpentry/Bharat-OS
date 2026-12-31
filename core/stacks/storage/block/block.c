@@ -617,6 +617,14 @@ int block_queue_request(uint32_t device_id, block_request_t* req) {
         opcode = IO_OP_WRITE;
     } else if (req->type == BLOCK_REQ_FLUSH) {
         opcode = IO_OP_FLUSH;
+    } else if (req->type != BLOCK_REQ_READ) {
+        req->status = -1;
+        return -1;
+    }
+
+    if (opcode != IO_OP_FLUSH && (req->num_blocks == 0U || req->buffer == NULL)) {
+        req->status = -1;
+        return -1;
     }
 
     io_channel_config_t config = {
@@ -671,7 +679,12 @@ int block_queue_request(uint32_t device_id, block_request_t* req) {
         if (block_poll_completions(device_id, channel, completions, 4, &comp_count) == IO_STATUS_OK) {
             for (uint32_t c = 0; c < comp_count; ++c) {
                 if (completions[c].id == io_req.id) {
-                    req->status = (completions[c].status == IO_STATUS_OK) ? 0 : -1;
+                    bool complete_ok = (completions[c].status == IO_STATUS_OK);
+                    if (complete_ok && opcode != IO_OP_FLUSH &&
+                        completions[c].transferred_blocks != req->num_blocks) {
+                        complete_ok = false;
+                    }
+                    req->status = complete_ok ? 0 : -1;
                     completed = true;
                     break;
                 }
@@ -689,6 +702,10 @@ int block_get_info(uint32_t device_id, block_device_info_t* info) {
 
     block_device_t *dev = block_device_get(device_id);
     if (!dev) return -1;
+
+    if (dev->caps.logical_block_size == 0U) {
+        return -1;
+    }
 
     info->device_id = device_id;
     info->block_size = dev->caps.logical_block_size;
