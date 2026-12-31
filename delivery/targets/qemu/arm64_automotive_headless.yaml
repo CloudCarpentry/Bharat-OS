@@ -3,8 +3,8 @@ kind: qemu_target
 
 arch: arm64
 board: qemu-virt-arm64
-device_profile: rtos
-personality_profile: automotive
+device_profile: automotive_ecu
+personality_profile: native
 execution_profile: rt
 
 build:
