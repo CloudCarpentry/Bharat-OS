@@ -344,6 +344,9 @@ static uint32_t kcache_return_pages(kcache_t *cache) {
     bool kept = false;
     if (__atomic_load_n(&cache->num_pages, __ATOMIC_RELAXED) < 2U) return 0U;
     for (uint32_t p = 0; p < KCACHE_MAX_PAGES; ++p) {
+        /* Most places are empty. One that gets its page now has nothing to return yet. */
+        if ((__atomic_load_n(&cache->pages_used[p / 32U], __ATOMIC_RELAXED) & (1U << (p % 32U))) == 0U)
+            continue;
         const phys_addr_t paddr = kcache_remove_page(cache, p, &kept);
         if (paddr == 0U) continue;
         mm_free_page(paddr); /* not under the lock, as it takes others and clears the page */

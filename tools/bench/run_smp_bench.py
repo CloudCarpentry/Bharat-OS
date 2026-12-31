@@ -112,6 +112,12 @@ def with_cpus(command: list, cpus: int) -> list:
     return command
 
 
+def with_cpu_model(command: list, model: str) -> list:
+    command = list(command)
+    command[command.index("-cpu") + 1] = model
+    return command
+
+
 def counting_instructions(command: list) -> list:
     """One nanosecond passes for each instruction, and the CPUs of the guest run in turn."""
     command = list(command)

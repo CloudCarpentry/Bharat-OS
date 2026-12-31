@@ -64,6 +64,7 @@ static const prot_domain_t *g_copy_domain;
 static bool g_map_fails;
 static bool g_flush_fails;
 static uint32_t g_flushes;
+static uint32_t g_unmaps; /* each of them may wait for all CPUs */
 static bool g_stale; /* a CPU may still use an entry that has been taken away */
 static bool g_stale_page[PAGES]; /* the page that it leads to */
 static bool g_has_contents; /* new pages take the place of others */
@@ -87,10 +88,14 @@ int prot_domain_map_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t pad
     return K_OK;
 }
 int prot_domain_unmap_region(prot_domain_t *domain, uintptr_t vaddr, size_t size) {
-    assert(size == PAGE_SIZE);
-    if (entry_of(domain, vaddr)->physical == 0U) return K_ERR_VM_UNMAPPED;
-    g_stale_page[index_of(entry_of(domain, vaddr)->physical)] = true;
-    *entry_of(domain, vaddr) = (entry_t){0};
+    assert(size != 0U && size % PAGE_SIZE == 0U);
+    for (size_t at = 0U; at < size; at += PAGE_SIZE)
+        if (entry_of(domain, vaddr + at)->physical == 0U) return K_ERR_VM_UNMAPPED;
+    for (size_t at = 0U; at < size; at += PAGE_SIZE) {
+        g_stale_page[index_of(entry_of(domain, vaddr + at)->physical)] = true;
+        *entry_of(domain, vaddr + at) = (entry_t){0};
+    }
+    ++g_unmaps;
     g_stale = true;
     return K_OK;
 }
@@ -392,6 +397,22 @@ static void test_linux_style_parts(void) {
 
     assert(vm_unmap_region(g_space, AT(0), 6U * PAGE_SIZE) == K_OK);
     assert(used_pages() == 0U && g_space->region_count == 0U && g_account->used == g_idle);
+    end();
+}
+
+/* Pages that follow each other are taken away together */
+static void test_pages_go_together(void) {
+    begin();
+    vm_region_t *region = NULL;
+    assert(demand_region_reserve(g_space, AT(0), 6U * PAGE_SIZE, RW, 0U, VM_INHERIT_NONE,
+                                 &region) == K_OK);
+    for (uint32_t i = 0; i < 6U; ++i)
+        assert(touch(AT(i), VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    g_unmaps = 0U;
+    assert(vm_unmap_region(g_space, AT(2), PAGE_SIZE) == K_OK && g_unmaps == 1U);
+    g_unmaps = 0U;
+    assert(vm_unmap_region(g_space, AT(0), 6U * PAGE_SIZE) == K_OK && g_unmaps == 2U);
+    assert(used_pages() == 0U && g_account->used == g_idle);
     end();
 }
 
@@ -865,6 +886,7 @@ int main(void) {
     test_kernel_ranges();
     test_close_frees_after_the_flush();
     test_linux_style_parts();
+    test_pages_go_together();
     test_copy();
     test_parts_left_out();
     test_shared_until_written();

@@ -324,13 +324,23 @@ void demand_region_free_pages(address_space_t *aspace, vm_region_t *region) {
 kstatus_t demand_region_close(address_space_t *aspace, vm_region_t *region) {
     region->region_flags |= VM_REGION_FLAG_CLOSING;
     if (!has_pages(aspace, region)) return K_OK;
-    for (list_head_t *node = region->pages.next; node != &region->pages; node = node->next) {
+    for (list_head_t *node = region->pages.next; node != &region->pages;) {
         page_t *page = page_of(node);
-        if ((page->object_id & PAGE_UNMAPPED) != 0U) continue;
-        kstatus_t status = (kstatus_t)prot_domain_unmap_region(
-            aspace->prot_domain, (uintptr_t)page->object_id, PAGE_SIZE);
+        if ((page->object_id & PAGE_UNMAPPED) != 0U) {
+            node = node->next;
+            continue;
+        }
+        /* Pages that follow each other go together, because each change may wait for all CPUs */
+        const uintptr_t base = (uintptr_t)page->object_id;
+        size_t length = 0U;
+        list_head_t *end = node;
+        while (end != &region->pages && page_of(end)->object_id == base + length) {
+            length += PAGE_SIZE;
+            end = end->next;
+        }
+        kstatus_t status = (kstatus_t)prot_domain_unmap_region(aspace->prot_domain, base, length);
         if (status != K_OK) return status;
-        page->object_id |= PAGE_UNMAPPED;
+        for (; node != end; node = node->next) page_of(node)->object_id |= PAGE_UNMAPPED;
     }
     const kstatus_t status = shared_pages_unmap(aspace, region);
     if (status != K_OK) return status;
