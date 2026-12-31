@@ -1,7 +1,47 @@
 @PACKAGE_INIT@
-if("@BHARAT_SDK_BACKEND@" STREQUAL "HOST")
+
+set(_BharatSDK_package_backend "@BHARAT_SDK_BACKEND@")
+
+# Reject an explicitly requested or previously selected backend that does not
+# match this installed package. This prevents accidental HOST/NATIVE mixing.
+foreach(_BharatSDK_requested_var IN ITEMS BharatSDK_BACKEND BHARAT_SDK_BACKEND)
+    if(DEFINED ${_BharatSDK_requested_var} AND NOT "${${_BharatSDK_requested_var}}" STREQUAL ""
+       AND NOT "${${_BharatSDK_requested_var}}" STREQUAL "${_BharatSDK_package_backend}")
+        set(BharatSDK_FOUND FALSE)
+        set(BharatSDK_NOT_FOUND_MESSAGE
+            "BharatSDK package backend is ${_BharatSDK_package_backend}, but ${_BharatSDK_requested_var}=${${_BharatSDK_requested_var}}. "
+            "Use a BharatSDK installation with the requested backend; HOST and NATIVE libraries must not be mixed.")
+        unset(_BharatSDK_package_backend)
+        unset(_BharatSDK_requested_var)
+        return()
+    endif()
+endforeach()
+unset(_BharatSDK_requested_var)
+
+set(BharatSDK_BACKEND "${_BharatSDK_package_backend}" CACHE STRING "BharatSDK package backend" FORCE)
+set_property(CACHE BharatSDK_BACKEND PROPERTY STRINGS HOST NATIVE)
+unset(_BharatSDK_package_backend)
+
+if("${BharatSDK_BACKEND}" STREQUAL "HOST")
     include(CMakeFindDependencyMacro)
     find_dependency(Threads)
 endif()
+
+set_and_check(BharatSDK_INCLUDE_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@")
 include("${CMAKE_CURRENT_LIST_DIR}/BharatSDKTargets.cmake")
+
+if(TARGET Bharat::sdk)
+    get_target_property(_BharatSDK_defs Bharat::sdk INTERFACE_COMPILE_DEFINITIONS)
+    list(FIND _BharatSDK_defs "BHARAT_SDK_BACKEND_${BharatSDK_BACKEND}=1" _BharatSDK_def_index)
+    if(_BharatSDK_def_index EQUAL -1)
+        set(BharatSDK_FOUND FALSE)
+        set(BharatSDK_NOT_FOUND_MESSAGE
+            "BharatSDK exported targets do not match package backend ${BharatSDK_BACKEND}.")
+        unset(_BharatSDK_defs)
+        unset(_BharatSDK_def_index)
+        return()
+    endif()
+    unset(_BharatSDK_defs)
+    unset(_BharatSDK_def_index)
+endif()
 check_required_components(BharatSDK)

@@ -27,6 +27,7 @@ add_library(bharat_core STATIC lib/runtime/core.c ${BHARAT_CORE_BACKEND_SOURCE})
 add_library(Bharat::core ALIAS bharat_core)
 set_target_properties(bharat_core PROPERTIES EXPORT_NAME core)
 target_compile_features(bharat_core PUBLIC c_std_11)
+target_compile_definitions(bharat_core PUBLIC BHARAT_SDK_BACKEND_${BHARAT_SDK_BACKEND}=1)
 target_include_directories(bharat_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../uapi>
@@ -45,7 +46,7 @@ set_target_properties(bharat_process PROPERTIES EXPORT_NAME process)
 add_library(bharat_ipc STATIC lib/ipc/ipc.c)
 add_library(Bharat::ipc ALIAS bharat_ipc)
 set_target_properties(bharat_ipc PROPERTIES EXPORT_NAME ipc)
-add_library(bharat_device STATIC lib/device/device.c)
+add_library(bharat_device STATIC lib/device/device.c lib/device/sensor.c lib/device/actuator.c)
 add_library(Bharat::device ALIAS bharat_device)
 set_target_properties(bharat_device PROPERTIES EXPORT_NAME device)
 add_library(bharat_cap STATIC lib/capability/capability.c)
@@ -72,6 +73,7 @@ add_library(bharat_compute STATIC ${BHARAT_HMEM_BACKEND_SOURCE} lib/compute/tens
 add_library(Bharat::compute ALIAS bharat_compute)
 set_target_properties(bharat_compute PROPERTIES EXPORT_NAME compute)
 target_compile_features(bharat_compute PUBLIC c_std_11)
+target_compile_definitions(bharat_compute PUBLIC BHARAT_SDK_BACKEND_${BHARAT_SDK_BACKEND}=1)
 target_include_directories(bharat_compute PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../uapi>
@@ -80,6 +82,7 @@ target_include_directories(bharat_compute PUBLIC
 add_library(bharat_sdk INTERFACE)
 add_library(Bharat::sdk ALIAS bharat_sdk)
 set_target_properties(bharat_sdk PROPERTIES EXPORT_NAME sdk)
+target_compile_definitions(bharat_sdk INTERFACE BHARAT_SDK_BACKEND_${BHARAT_SDK_BACKEND}=1)
 target_link_libraries(bharat_sdk INTERFACE
     bharat_core bharat_process bharat_ipc bharat_device bharat_cap bharat_compute)
 
@@ -96,7 +99,12 @@ if(BHARAT_SDK_BUILD_BENCHMARKS)
 endif()
 
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+# Approved public UAPI dependencies only; do not install the interface tree.
 install(FILES ../uapi/bharat/memory/hmem.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/bharat/memory)
+install(FILES
+    ../include/bharat/uapi/device/sensor.h
+    ../include/bharat/uapi/device/actuator.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/bharat/uapi/device)
 install(TARGETS bharat_core bharat_process bharat_ipc bharat_device bharat_cap bharat_compute bharat_sdk
     EXPORT BharatSDKTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(EXPORT BharatSDKTargets NAMESPACE Bharat:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/BharatSDK)
