@@ -25,6 +25,14 @@ see_also:
 **NIC-to-service notification:**
 - Currently achieved via polling (or driver IRQ). In Phase 3, we will use `bh_virtio_pci_notify_queue`.
 
+**Packet Buffer Lifecycle (BH-NET-P0-002A):**
+- States: FREE -> ALLOCATED -> REFERENCED -> RELEASED -> FREE.
+- `packet_alloc()` returns a descriptor with refcount 1.
+- `packet_ref()` / `packet_unref()` manage shared ownership; `packet_unref()` frees only when refcount reaches zero.
+- `packet_free()` releases one reference and frees only when refcount reaches zero; it does not force-free a shared buffer.
+- Pool membership, alignment, and state are validated before descriptor access; foreign, misaligned, double-released, and refcount-overflow/underflow cases are counted in lightweight diagnostics.
+- Raw pointers cannot detect stale ownership after a descriptor is reallocated; callers must not reuse released pointers.
+
 **Packet Size and Bounds Validation:**
 - Drivers enforce `packet_buf_t->tail_len` bounds.
 - VirtIO limits descriptor len to MTU.
