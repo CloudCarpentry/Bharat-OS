@@ -52,6 +52,7 @@ A CPU that is busy can lose ticks too. While interrupts are off, the timer inter
 - **Sleeps, time limits and starts of periods are not late by the lost ticks.**
 - **A deadline that starts before they are counted is not early.** `sched_get_ticks()` includes them. Use it for deadlines, not `total_ticks`.
 - **A CPU never adds more than two seconds at once.** If the whole machine stood still, all CPUs go on, and none of them calls another one silent for that time (after five seconds, see [CPU failure handling](../cpu-failure-handling.md#2-silence)). Deadlines are later then by the rest.
+- **A late tick does not move the next ones.** ARM and RISC-V set the timer anew for each tick. `hal_timer_next_tick()` counts from the time at which the last one was due, not from the time at which it was served. The timer of x86_64 repeats by itself.
 - **Time slices still count interrupts of the timer.** A thread that shares its CPU gets a longer turn if ticks are lost in it. The CPU time of programs and the budgets come from the clock.
 
 ## Rules for kernel code
