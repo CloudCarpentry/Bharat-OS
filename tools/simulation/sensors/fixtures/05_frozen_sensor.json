@@ -1,0 +1,247 @@
+{
+  "duration_ms": 500.0,
+  "events": [
+    {
+      "event": {
+        "at_ms": 100,
+        "faults": {
+          "frozen": true
+        },
+        "sensor": "temp1",
+        "type": "fault"
+      },
+      "time_ns": 50000000
+    }
+  ],
+  "faults": {},
+  "final_time_ms": 500.0,
+  "final_time_ns": 500000000,
+  "name": "Frozen sensor",
+  "observations": [
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 2.0,
+        "sample_count": 1,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "temp1",
+      "sensor_id": "temp1",
+      "sensor_type": "temperature",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 3,
+      "valid": true,
+      "value_count": 1,
+      "values": [
+        31.5
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "frozen": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 2.0,
+        "sample_count": 2,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "temp1",
+      "sensor_id": "temp1",
+      "sensor_type": "temperature",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 500000000,
+      "type": 3,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        31.5
+      ]
+    }
+  ],
+  "samples": [
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 2.0,
+        "sample_count": 1,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "temp1",
+      "sensor_id": "temp1",
+      "sensor_type": "temperature",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 3,
+      "valid": true,
+      "value_count": 1,
+      "values": [
+        31.5
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "frozen": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 2.0,
+        "sample_count": 2,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "temp1",
+      "sensor_id": "temp1",
+      "sensor_type": "temperature",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 500000000,
+      "type": 3,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        31.5
+      ]
+    }
+  ],
+  "scenario": "frozen_sensor",
+  "seed": 5,
+  "sensor_faults": {
+    "temp1": {
+      "frozen": true
+    }
+  },
+  "sensors": [
+    "temp1"
+  ],
+  "simulated": true,
+  "step_ms": 50.0,
+  "true_state": {
+    "orientation": {
+      "pitch": 0.0,
+      "roll": 0.0,
+      "yaw": 0.0
+    },
+    "position": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "simulated": true,
+    "stationary": true,
+    "velocity": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    }
+  }
+}

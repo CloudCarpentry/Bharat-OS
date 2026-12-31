@@ -1,0 +1,5550 @@
+{
+  "duration_ms": 500.0,
+  "events": [
+    {
+      "event": {
+        "at_ms": 100,
+        "faults": {
+          "out_of_order": true
+        },
+        "sensor": "imu1",
+        "type": "fault"
+      },
+      "time_ns": 50000000
+    },
+    {
+      "event": {
+        "at_ms": 200,
+        "faults": {
+          "duplicate": true
+        },
+        "sensor": "gps1",
+        "type": "fault"
+      },
+      "time_ns": 150000000
+    }
+  ],
+  "faults": {},
+  "final_time_ms": 500.0,
+  "final_time_ns": 500000000,
+  "name": "Multiple-sensor timing inconsistency",
+  "observations": [
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 1,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 5.0,
+        "sample_count": 1,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "gps1",
+      "sensor_id": "gps1",
+      "sensor_type": "gps",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 2,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        28.6139,
+        77.209,
+        28.0
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 2,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 10000000,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 3,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 20000000,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 4,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 30000000,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 5,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 40000000,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 6,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 50000000,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 7,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49999000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 8,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49998000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 9,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49997000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 10,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49996000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 11,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49995000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 12,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49994000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 13,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49993000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 14,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49992000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 15,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49991000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 16,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49990000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 17,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49989000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 18,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49988000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 19,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49987000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 20,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49986000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 21,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49985000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": true,
+        "faults": {
+          "duplicate": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 5.0,
+        "sample_count": 2,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "gps1",
+      "sensor_id": "gps1",
+      "sensor_type": "gps",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 2,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        28.6139,
+        77.209,
+        28.0
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 22,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49984000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 23,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49983000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 24,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49982000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 25,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49981000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 26,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49980000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 27,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49979000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 28,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49978000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 29,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49977000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 30,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49976000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 31,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49975000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 32,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49974000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 33,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49973000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 34,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49972000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 35,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49971000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 36,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49970000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 37,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49969000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 38,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49968000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 39,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49967000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 40,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49966000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 41,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49965000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": true,
+        "faults": {
+          "duplicate": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 5.0,
+        "sample_count": 3,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "gps1",
+      "sensor_id": "gps1",
+      "sensor_type": "gps",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 2,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        28.6139,
+        77.209,
+        28.0
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 42,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49964000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 43,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49963000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 44,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49962000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 45,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49961000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 46,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49960000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 47,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49959000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 48,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49958000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 49,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49957000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 50,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49956000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 51,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49955000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    }
+  ],
+  "samples": [
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 1,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 5.0,
+        "sample_count": 1,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "gps1",
+      "sensor_id": "gps1",
+      "sensor_type": "gps",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 2,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        28.6139,
+        77.209,
+        28.0
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 2,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 10000000,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 3,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 20000000,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 4,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 30000000,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 5,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 40000000,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 100.0,
+        "sample_count": 6,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 50000000,
+      "type": 1,
+      "valid": true,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 7,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49999000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 8,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49998000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 9,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49997000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 10,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49996000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 11,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49995000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 12,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49994000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 13,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49993000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 14,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49992000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 15,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49991000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 16,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49990000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 17,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49989000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 18,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49988000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 19,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49987000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 20,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49986000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 21,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49985000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": true,
+        "faults": {
+          "duplicate": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 5.0,
+        "sample_count": 2,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "gps1",
+      "sensor_id": "gps1",
+      "sensor_type": "gps",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 2,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        28.6139,
+        77.209,
+        28.0
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 22,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49984000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 23,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49983000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 24,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49982000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 25,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49981000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 26,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49980000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 27,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49979000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 28,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49978000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 29,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49977000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 30,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49976000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 31,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49975000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 32,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49974000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 33,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49973000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 34,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49972000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 35,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49971000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 36,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49970000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 37,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49969000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 38,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49968000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 39,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49967000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 40,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49966000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 41,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49965000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": true,
+        "faults": {
+          "duplicate": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 5.0,
+        "sample_count": 3,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "gps1",
+      "sensor_id": "gps1",
+      "sensor_type": "gps",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 2,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        28.6139,
+        77.209,
+        28.0
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 42,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49964000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 43,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49963000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 44,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49962000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 45,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49961000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 46,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49960000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 47,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49959000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 48,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49958000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 49,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49957000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 50,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49956000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 5,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "out_of_order": true
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": true,
+        "rate_hz": 100.0,
+        "sample_count": 51,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "imu1",
+      "sensor_id": "imu1",
+      "sensor_type": "imu",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 49955000,
+      "type": 1,
+      "valid": false,
+      "value_count": 3,
+      "values": [
+        3.2,
+        -1.8,
+        128.4
+      ]
+    }
+  ],
+  "scenario": "timing_inconsistency",
+  "seed": 10,
+  "sensor_faults": {
+    "gps1": {
+      "duplicate": true
+    },
+    "imu1": {
+      "out_of_order": true
+    }
+  },
+  "sensors": [
+    "imu1",
+    "gps1"
+  ],
+  "simulated": true,
+  "step_ms": 50.0,
+  "true_state": {
+    "orientation": {
+      "pitch": 0.0,
+      "roll": 0.0,
+      "yaw": 0.0
+    },
+    "position": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "simulated": true,
+    "stationary": true,
+    "velocity": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    }
+  }
+}
