@@ -4,6 +4,12 @@ All outputs are explicitly simulated. No physical sensors, native drivers,
 or hardware are required.
 """
 
+from .trace_converter import (  # noqa: F401
+    trace_to_compact,
+    write_compact,
+    compact_to_samples,
+    sample_to_record,
+)
 from .sensor_simulator import (  # noqa: F401
     VirtualSensorSimulator,
     VirtualMultiSensorSimulator,
