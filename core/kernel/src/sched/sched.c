@@ -1013,7 +1013,7 @@ struct capability_table *sched_current_cap_table(void) {
   return p ? (struct capability_table *)p->security_sandbox_ctx : NULL;
 }
 
-uint64_t sched_get_ticks(void) { return g_cpu_locals[sched_current_core_or_panic()].runqueue.total_ticks; }
+uint64_t sched_get_ticks(void) { return sched_tick_now(sched_local_rq()); }
 
 
 
