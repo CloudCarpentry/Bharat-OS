@@ -334,6 +334,25 @@ int fdt_parse(const void *fdt_ptr, void *boot_info_ptr,
   return 0;
 }
 
+/* ARM has no such lists, and a kernel in machine mode uses the comparator of that mode */
+#if !defined(__arm__) && !defined(__aarch64__) && !defined(BHARAT_RISCV_PRIV_MODE_M)
+#define FDT_READS_EXTENSIONS 1
+
+/* In a list like "rv64imac_zba_sstc" or one of strings: "zba", "sstc" */
+static bool fdt_names_extension(const char *list, uint32_t len, const char *name) {
+    uint32_t at = 0;
+    while (at < len) {
+        uint32_t same = 0;
+        while (at + same < len && name[same] != '\0' && list[at + same] == name[same]) ++same;
+        const uint32_t end = at + same;
+        if (name[same] == '\0' && (end == len || list[end] == '\0' || list[end] == '_')) return true;
+        while (at < len && list[at] != '\0' && list[at] != '_') ++at;
+        ++at;
+    }
+    return false;
+}
+#endif
+
 typedef struct {
     int is_memory;
     int is_cpu;
@@ -667,6 +686,14 @@ int fdt_parse_discovery(const void *fdt_ptr, system_discovery_t *discovery) {
       } else if (str_eq(prop_name, "format")) {
         /* e.g. "a8r8g8b8" — we just accept any, default to XRGB8888 */
         (void)prop_data;
+#if defined(FDT_READS_EXTENSIONS)
+      } else if (str_eq(prop_name, "riscv,isa") || str_eq(prop_name, "riscv,isa-extensions")) {
+        if (!fdt_names_extension((const char *)prop_data, len, "sstc")) {
+            discovery->riscv_sstc = RISCV_SSTC_NOT_ALL;
+        } else if (discovery->riscv_sstc == RISCV_SSTC_UNKNOWN) {
+            discovery->riscv_sstc = RISCV_SSTC_ALL;
+        }
+#endif
       } else if (str_eq(prop_name, "timebase-frequency")) {
         if (len == 4) {
             discovery->timers[0].type = TIMER_RISCV_SBI;

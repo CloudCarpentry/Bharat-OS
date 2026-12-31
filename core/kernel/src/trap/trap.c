@@ -14,6 +14,7 @@ int sys_fault_domain_attach(uint64_t domain, uint64_t tid);
 #include "device.h"
 #include "hal/hal.h"
 #include "hal/hal_irq.h"
+#include "hal/hal_timer.h"
 #include "ipc_endpoint.h"
 #include "kernel.h"
 #include "kernel/status.h"
@@ -178,7 +179,6 @@ static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
   case TRAP_CLASS_INTERRUPT:
   case TRAP_CLASS_TIMER:
   case TRAP_CLASS_IPI: {
-    void hal_timer_isr(void);
     extern void sched_note_irq_origin(bool from_kernel) __attribute__((weak));
     if (sched_note_irq_origin) {
       sched_note_irq_origin(info->origin == TRAP_ORIGIN_KERNEL);

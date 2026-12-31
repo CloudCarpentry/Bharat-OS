@@ -10,9 +10,14 @@ void hal_timer_init(void);
 // Initialize per-core timer event source
 void hal_timer_init_cpu_local(uint32_t cpu_id);
 
-// Set mode
-void hal_timer_program_periodic(uint64_t ns);
-void hal_timer_program_oneshot(uint64_t ns);
+/* Offered by a port that has a timer for each CPU. */
+
+/* Interrupts this CPU once hal_timer_read_counter() has reached `when`, at once if it has already.
+ * UINT64_MAX is never. There is one such time, the last one counts, and setting it takes back an
+ * interrupt that has not been served. A port that has only a countdown may interrupt too early. */
+void hal_timer_set_deadline(uint64_t when);
+/* Lets the timer interrupt this CPU. Nonzero if that is not possible. */
+int hal_timer_event_start(void);
 
 // Read time
 uint64_t hal_timer_read_counter(void);
@@ -23,11 +28,9 @@ uint64_t hal_timer_monotonic_ticks(void);
 
 // Absolute Monotonic Time
 bool hal_timer_monotonic_ns(uint64_t *out_ns);
-bool hal_timer_program_deadline_ns(uint64_t absolute_deadline_ns);
 
 // Legacy compatibility
 uint64_t hal_timer_read_ns(void);
-void hal_timer_program_oneshot_ns(uint64_t ns_from_now);
 
 // Trigger timer tick processing
 void hal_timer_tick(void);
@@ -36,12 +39,11 @@ void hal_timer_tick(void);
  * architecture does not provide one; scheduling is then cooperative only. */
 int hal_timer_tick_start(uint32_t tick_hz);
 
-/* Counter steps from now to the next tick, if the current one is served `late` steps after it was
- * due. Ticks stay on schedule by that. Counted from now instead, each delay would move all later
- * ticks too. Those that passed meanwhile do not interrupt any more, the scheduler counts them. */
-static inline uint32_t hal_timer_next_tick(uint32_t interval, uint32_t late) {
-    return interval - (late < interval ? late : late % interval);
-}
+/* The next tick of this CPU, as a value of the counter. The ones after it follow at whole ticks. */
+void hal_timer_set_next_tick(uint64_t when);
+
+/* The interrupt of the timer */
+void hal_timer_isr(void);
 
 bool hal_timer_is_per_cpu(void);
 
@@ -57,7 +59,7 @@ typedef struct {
     bool has_counter;
     bool has_monotonic_ns;
     bool has_precise_oneshot;
-    bool has_native_absolute_deadline;
+    bool has_native_absolute_deadline; /* the hardware compares the counter with a time */
     bool is_per_cpu;
     bool may_change_rate; /* the hardware does not promise one rate in all power states */
     hal_timer_rate_t rate;

@@ -247,45 +247,6 @@ void hal_tlb_flush(unsigned long long vaddr) {
                    : "memory");
 }
 
-static uint64_t g_timer_interval;
-
-int hal_timer_source_init(uint32_t tick_hz) {
-  if (tick_hz == 0U)
-    return -1;
-
-  const uint64_t freq = hal_timer_read_freq();
-  if (freq == 0)
-    return -1;
-
-  g_timer_interval = freq / tick_hz;
-
-  // Set timer value
-  __asm__ volatile("msr cntp_tval_el0, %0" : : "r"(g_timer_interval));
-
-  // Enable timer and unmask interrupt
-  // cntp_ctl_el0: bit 0 = ENABLE, bit 1 = IMASK (0 means unmasked)
-  uint64_t ctl = 1;
-  __asm__ volatile("msr cntp_ctl_el0, %0\n\tisb" : : "r"(ctl));
-
-  return hal_interrupt_route((uint32_t)hal_irq_timer_vector(), 0);
-}
-
-int hal_timer_tick_start(uint32_t tick_hz) {
-  return hal_timer_source_init(tick_hz);
-}
-
-void hal_timer_isr(void) {
-  // The countdown goes on below zero, so it tells how late this is. Writing to it re-arms the
-  // timer and clears the interrupt condition.
-  uint64_t left;
-  __asm__ volatile("mrs %0, cntp_tval_el0" : "=r"(left));
-  uint32_t late = (int32_t)(uint32_t)left < 0 ? 0U - (uint32_t)left : 0U;
-  uint64_t next = hal_timer_next_tick((uint32_t)g_timer_interval, late);
-  __asm__ volatile("msr cntp_tval_el0, %0" : : "r"(next));
-
-  hal_timer_tick();
-}
-
 uint32_t hal_cpu_get_id(void) {
   uint64_t mpidr;
   __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));

@@ -1931,7 +1931,7 @@ static void run_with_timers(uint32_t ms) {
         ring(cpu);
       }
       if (was_stopped && !rq_of(cpu)->tick_stopped) {
-        due[cpu] = g_now + MS;
+        due[cpu] = g_timer_due[cpu];
       }
       if (g_now >= due[cpu]) {
         timer_interrupt();
@@ -1941,7 +1941,7 @@ static void run_with_timers(uint32_t ms) {
         uint32_t programmed = g_timer_programmed;
         sched_tick_prepare_idle();
         if (programmed != g_timer_programmed) {
-          due[cpu] = g_now + (rq_of(cpu)->tick_stopped ? g_timer_ns[cpu] : MS);
+          due[cpu] = g_timer_due[cpu];
         }
       }
       for (uint32_t other = 0; other < CPUS; ++other) {
