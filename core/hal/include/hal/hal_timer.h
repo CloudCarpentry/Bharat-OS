@@ -17,6 +17,8 @@ void hal_timer_program_oneshot(uint64_t ns);
 // Read time
 uint64_t hal_timer_read_counter(void);
 uint64_t hal_timer_read_freq(void);
+/* Milliseconds since the counter was 0, whatever the name says. Neither ticks of the scheduler nor
+ * steps of the counter. */
 uint64_t hal_timer_monotonic_ticks(void);
 
 // Absolute Monotonic Time

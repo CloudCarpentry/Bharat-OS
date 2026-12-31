@@ -28,7 +28,7 @@ Accepted by the owner on 2026-12-31, with the order of work and the answers of [
 
 | Step | State |
 |---|---|
-| 007A | Built: names, one checked conversion, source of the rate, refusal |
+| 007A | Built: names, one checked conversion, source of the rate, refusal. A wait of the mapping messages mixed milliseconds with counter steps and is 10 ms now |
 | 007C, 007B, 007F | Not started. The scheduler still works in ticks |
 
 ## Decision

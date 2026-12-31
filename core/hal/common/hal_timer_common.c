@@ -63,7 +63,10 @@ bool hal_timer_ns_to_ticks_ceil(uint64_t ns, uint64_t hz, uint64_t *out_ticks) {
     uint64_t frac_ns = ns % 1000000000ULL;
     /* Whole and rest each fit for every rate below 18 GHz */
     uint64_t rest = (frac_ns * hz + 999999999ULL) / 1000000000ULL;
-    *out_ticks = sec > (UINT64_MAX - rest) / hz ? UINT64_MAX : sec * hz + rest;
+    uint64_t whole;
+    if (__builtin_mul_overflow(sec, hz, &whole) || __builtin_add_overflow(whole, rest, out_ticks)) {
+        *out_ticks = UINT64_MAX;
+    }
     return true;
 }
 
