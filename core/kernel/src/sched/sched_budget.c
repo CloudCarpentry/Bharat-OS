@@ -207,6 +207,58 @@ void sched_budget_tick(sched_rq_t *rq) {
     }
 }
 
+static bool is_real_time_level(uint32_t priority) {
+    return priority > SCHED_PRIORITY_BACKGROUND_MAX && priority < SCHED_PRIORITY_SYSTEM_MIN;
+}
+
+static bool is_real_time_with_budget(const bh_thread_t *thread, uint32_t cpu) {
+    return is_real_time_level(thread->priority) && budget_of(thread, cpu) != NONE;
+}
+
+/* The first in the queue that is not in a pause */
+static bh_thread_t *first_active(const sched_rq_t *rq, uint32_t priority) {
+    const list_head_t *head = &rq->ready_queue[priority];
+    for (list_head_t *node = head->prev; node != head; node = node->prev) {
+        bh_thread_t *thread = sched_find_thread_by_id(entity_at(node)->tid);
+        if (thread && !thread->paused) return thread;
+    }
+    return NULL;
+}
+
+bh_thread_t *sched_budget_before_work(const sched_rq_t *rq, const bh_thread_t *work) {
+    const uint32_t cpu = hal_cpu_get_id();
+    if (!work->paused || g_budgets[cpu].used == 0U || budget_of(work, cpu) != NONE ||
+        rq->policy == SCHED_POLICY_ROUND_ROBIN) return NULL;
+    const bh_thread_t *current = rq->current_thread; /* is in no queue */
+    const bool runs = current && current->state == THREAD_STATE_RUNNING &&
+                      is_real_time_with_budget(current, cpu) && !sched_budget_rests(current);
+    bh_thread_t *service = NULL; /* of the system, and so before the real-time program */
+    for (uint32_t ready = rq->ready_bitmap; ready != 0U;) {
+        const uint32_t priority = 31U - (uint32_t)__builtin_clz(ready);
+        ready &= ~(1U << priority);
+        bh_thread_t *thread = first_active(rq, priority);
+        if (!thread) continue;
+        if (priority < SCHED_PRIORITY_SYSTEM_MIN) {
+            if (!is_real_time_with_budget(thread, cpu)) break;
+            return service ? service : thread;
+        }
+        if (!service) service = thread;
+    }
+    return runs ? service : NULL;
+}
+
+uint32_t sched_budget_rivals(const sched_rq_t *rq) {
+    const bh_thread_t *current = rq->current_thread;
+    uint32_t rivals = rq->ready_bitmap;
+    if (rq->paused_work == 0U || rq->policy == SCHED_POLICY_ROUND_ROBIN ||
+        !is_real_time_with_budget(current, hal_cpu_get_id())) return rivals;
+    for (uint32_t ready = rivals; ready != 0U; ready &= ready - 1U) {
+        const uint32_t priority = (uint32_t)__builtin_ctz(ready);
+        if (!first_active(rq, priority)) rivals &= ~(1U << priority);
+    }
+    return rivals;
+}
+
 /* From sched_tick_now() on, the first tick at `time` or later. tick_time is behind the clock by the
  * ticks that this CPU has not counted yet. */
 static uint64_t ticks_until(const sched_rq_t *rq, uint64_t time) {

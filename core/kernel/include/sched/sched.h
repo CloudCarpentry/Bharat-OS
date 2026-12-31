@@ -411,6 +411,14 @@ typedef enum {
     THREAD_FAULT_MIGRATION_ROLLBACK_FAILED,
 } thread_fault_t;
 
+/* Products for real-time programs can limit how long a program runs, see sched_budget_reserve() */
+#if defined(BHARAT_KERNEL_PROFILE_RT) || defined(BHARAT_KERNEL_PROFILE_MIX) || \
+    defined(BHARAT_SCHED_BUDGETS_TEST)
+#define SCHED_HAS_BUDGETS 1
+#else
+#define SCHED_HAS_BUDGETS 0
+#endif
+
 typedef struct sched_rq {
     /* Owner-core policy: only this runqueue's CPU may change this field. */
     sched_policy_t policy;
@@ -427,6 +435,10 @@ typedef struct sched_rq {
 
     // EDF Scheduler
     struct rb_root edf_runqueue;
+
+#if SCHED_HAS_BUDGETS
+    uint32_t paused_work; /* how many threads wait here in a pause of long work */
+#endif
 
     // RT Admissions
     uint64_t rt_budget_used;
@@ -633,6 +645,7 @@ struct bh_thread {
     uint32_t kernel_cpu;    /* its home, except during a visit or a call that runs anywhere */
     bool visiting;          /* since then it ends only when its kernel work is complete */
     bool long_work;         /* see sched_begin_long_work() */
+    bool paused;            /* it waits between two steps of such work */
     uint64_t last_clock_ns; /* what it last read, so that its clock never goes back */
     uintptr_t thread_pointer; /* of the program; while the thread runs, the CPU has it */
 
@@ -690,14 +703,6 @@ _Static_assert(sizeof(((bh_thread_t *)0)->numa_affinity.target_node) ==
 kstatus_t thread_raise_fault(bh_thread_t *thread, thread_fault_t fault);
 int sched_mark_thread_terminated(bh_thread_t *thread);
 int sched_quarantine_thread(bh_thread_t *thread, uint32_t reason);
-
-/* Products for real-time programs can limit how long a program runs, see sched_budget_reserve() */
-#if defined(BHARAT_KERNEL_PROFILE_RT) || defined(BHARAT_KERNEL_PROFILE_MIX) || \
-    defined(BHARAT_SCHED_BUDGETS_TEST)
-#define SCHED_HAS_BUDGETS 1
-#else
-#define SCHED_HAS_BUDGETS 0
-#endif
 
 struct bh_process {
     uint64_t process_id;
@@ -991,8 +996,9 @@ void sched_finish_kernel_work_first(void);
 uint32_t sched_begin_long_work(void);
 void sched_end_long_work(uint32_t begun);
 /* Between two steps of such work: a thread that is more urgent runs now, and the caller goes on
- * afterwards on the same CPU. Outside such work it does nothing. The caller holds no lock, and
- * others may change what it does not own. */
+ * afterwards on the same CPU. A real-time program with a time budget there is more urgent than
+ * such work of any priority, unless the caller has a budget itself. Outside such work it does
+ * nothing. The caller holds no lock, and others may change what it does not own. */
 void sched_pause_long_work(void);
 /* Ends the calling thread, also after the above */
 void sched_leave_kernel_work_and_end(void) __attribute__((noreturn));
