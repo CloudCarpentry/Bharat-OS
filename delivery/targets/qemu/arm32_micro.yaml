@@ -4,7 +4,7 @@ arch: arm32
 board: qemu-virt-arm32
 device_profile: micro
 personality_profile: native
-execution_profile: mix
+execution_profile: gp
 footprint_profile: micro_arm32
 userspace:
   runtime_model: direct

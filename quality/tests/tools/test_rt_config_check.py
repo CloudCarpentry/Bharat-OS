@@ -801,18 +801,13 @@ def test_unused_lock_reservation_entries_are_advisory():
 
 
 def test_real_repo_audit_finds_execution_profile_mismatches(repo_report):
-    assert repo_report["invalid_targets"] == [
-        "arm32_micro",
-        "arm32_small",
-        "arm64_renode_ecu_fan",
-        "riscv32_micro",
-        "riscv32_small",
-        "stm32f4_discovery",
-    ]
+    # After BH-RT-ADMISSION-001F corrections, no target has a confirmed
+    # execution-profile contradiction.
+    assert repo_report["invalid_targets"] == []
     by_name = {t["name"]: t for t in repo_report["targets"]}
-    for name in repo_report["invalid_targets"]:
-        assert by_name[name]["status"] == rt.STATUS_INVALID
-        assert has_finding(by_name[name], "execution_profile_mismatch", rt.SEVERITY_VIOLATION)
+    for name in ("arm32_micro", "arm32_small", "arm64_renode_ecu_fan",
+                 "riscv32_micro", "riscv32_small", "stm32f4_discovery"):
+        assert not has_finding(by_name[name], "execution_profile_mismatch", rt.SEVERITY_VIOLATION)
 
 
 def test_real_repo_audit_migration_candidates(repo_report):
