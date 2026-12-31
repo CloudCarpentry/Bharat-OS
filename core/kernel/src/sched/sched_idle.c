@@ -122,7 +122,7 @@ static uint64_t sched_idle_until(sched_rq_t *rq) {
        node = node->next) {
     const thread_slot_t *slot =
         (thread_slot_t *)(void *)((char *)node - offsetof(thread_slot_t, wait_node));
-    sched_note_deadline(&next, slot->thread.wake_deadline_ms);
+    sched_note_deadline(&next, slot->thread.wake_deadline_ticks);
   }
   for (list_head_t *node = rq->blocked_list.next; node != &rq->blocked_list;
        node = node->next) {

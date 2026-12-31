@@ -84,7 +84,7 @@ static bh_thread_t *sched_find_waiting_for(uint32_t target_cpu) {
       if (t->owner_state == THREAD_OWNER_QUARANTINED) continue;
       if (!sched_thread_is_movable(t, target_cpu)) continue;
       if (!sched_is_core_admissible(t, (int)target_cpu)) continue;
-      if (t->rt_attr.period_ms > 0 || t->rt_attr.deadline_ms > 0) continue;
+      if (t->rt_attr.period_ticks > 0 || t->rt_attr.deadline_ticks > 0) continue;
 
       return t;
     }

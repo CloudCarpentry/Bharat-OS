@@ -78,7 +78,7 @@ void sched_block(void) {
   }
 }
 
-void sched_sleep(uint64_t millis) {
+void sched_sleep(uint64_t ticks) {
   uint32_t core = sched_current_core_or_panic();
   sched_rq_t *rq = sched_local_rq();
   bh_thread_t *current = rq->current_thread;
@@ -92,7 +92,7 @@ void sched_sleep(uint64_t millis) {
     return;
   }
 
-  current->wake_deadline_ms = sched_tick_now(rq) + millis;
+  current->wake_deadline_ticks = sched_tick_now(rq) + ticks;
   current->state = THREAD_STATE_SLEEPING;
   sched_sleep_enqueue(slot, core);
   /* As in sched_block(): stay current until sched_switch_to() saves the context,
@@ -148,7 +148,7 @@ int sched_wake_tid_with_priority(uint64_t tid, uint32_t priority) {
 
   if (thread->state == THREAD_STATE_SLEEPING || thread->state == THREAD_STATE_BLOCKED) {
     thread->state = THREAD_STATE_READY;
-    thread->wake_deadline_ms = 0U;
+    thread->wake_deadline_ticks = 0U;
     if (slot->is_sleeping != 0U) {
       sched_sleep_dequeue(slot);
     }
