@@ -21,6 +21,41 @@ It covers:
 
 ---
 
+## First run and evidence
+
+On Linux/WSL, use the maintained environment setup script, which includes architecture-specific tools (including ARM QEMU and OpenSBI):
+
+```bash
+bash tools/environment/setup.sh
+./nirmaan doctor
+./nirmaan build desktop-x86_64 --interactive --gui
+```
+
+The `desktop-x86_64` shortcut is the GUI target. For headless smoke use `./nirmaan build --target-yaml delivery/targets/qemu/x86_64_desktop_headless.yaml --smoke`. On Windows use the PowerShell wrapper and prerequisites below.
+
+### Verification coverage
+
+| Gate | Scope |
+|---|---|
+| [PR-fast targets](quality/ci/pr-fast-targets.yaml) | Five standard architecture targets, x86_64/ARM64/ARM32 Linux targets, compact RV32, x86_64 GUI |
+| [Gate 1 workflow](.github/workflows/gate1-pr-fast.yml) | Host/contract checks and guest screen/input acceptance |
+| Wider qualification | SMP, failed CPU, MMU-Lite (including 64-bit), MPU/PMP and feature-specific gates |
+
+Check individual gate evidence rather than claiming all profiles passed from a single build. Emulation does not qualify physical timing or hardware isolation.
+
+### Compose a product
+
+![Compute capability tiers](docs/assets/architecture/heterogeneous-compute-tiers.svg)
+
+The H0–H4 tiers in the [compute architecture](docs/architecture/compute/heterogeneous-compute-architecture.md) are design categories, not CLI flags. Choose target YAML, board, memory protection, GP/RT/MIX, personality and supported pack components independently; only qualified accelerator backends may be enabled. Smaller profiles must not carry unused service and memory overhead.
+
+Regenerate documentation from the maturity registry after changing its evidence or status:
+
+```bash
+python3 tools/docs/render_maturity.py --write
+python3 tools/docs/render_maturity.py --check
+```
+
 ## Nirmaan CLI
 
 We provide the `nirmaan` Developer CLI as the primary, high-productivity interface for managing builds, environment configurations, and target verification.
@@ -385,40 +420,19 @@ python tools/board/linker_generator.py --board stm32f407_discovery
 
 > [!NOTE] The `nirmaan` CLI mirrors the functionality of the legacy `build` wrappers; it forwards to `tools/build.py` internally.
 
-> **Tip:** `--interactive` is a flag for the `run` subcommand only. When using `build`, omit `--interactive`.
+The `build` command also accepts `--interactive --gui` to build and launch an interactive GUI target.
 
-### Running the HMEM demo
+### HMEM development and benchmark targets
 
-After building the demo image, you can launch it interactively for a specific architecture:
+These narrow targets demonstrate bootstrap or benchmark mechanisms, not a complete userspace or hardware accelerator path.
 
-```powershell
-# x86_64
-.\\nirmaan.ps1 run --target-yaml delivery/targets/qemu/x86_64_hmem_demo.yaml --interactive
-# arm64
-.\\nirmaan.ps1 run --target-yaml delivery/targets/qemu/arm64_hmem_demo.yaml --interactive
-# riscv64
-.\\nirmaan.ps1 run --target-yaml delivery/targets/qemu/riscv64_hmem_demo.yaml --interactive
+```bash
+./nirmaan build --target-yaml delivery/targets/qemu/x86_64_hmem_demo.yaml --smoke
+./nirmaan build --target-yaml delivery/targets/qemu/arm64_hmem_demo.yaml --smoke
+python3 tools/bench/run_hmem_bench.py --help
 ```
 
-Use `--headless` instead of `--interactive` for a non‑GUI execution.
-
-### HMEM base demo
-
-The HMEM demo showcases heterogeneous memory support in QEMU. It builds a minimal kernel+userspace image and runs a benchmark that allocates memory from both DRAM and simulated HBM.
-
-```powershell
-# Build the demo image for each architecture
-.\nirmaan.ps1 build --target-yaml delivery/targets/qemu/x86_64_hmem_demo.yaml --smoke
-.\nirmaan.ps1 build --target-yaml delivery/targets/qemu/arm64_hmem_demo.yaml --smoke
-.\nirmaan.ps1 build --target-yaml delivery/targets/qemu/riscv64_hmem_demo.yaml --smoke
-
-# Run the demo (interactive QEMU window) for each architecture
-.\nirmaan.ps1 run --target-yaml delivery/targets/qemu/x86_64_hmem_demo.yaml --interactive
-.\nirmaan.ps1 run --target-yaml delivery/targets/qemu/arm64_hmem_demo.yaml --interactive
-.\nirmaan.ps1 run --target-yaml delivery/targets/qemu/riscv64_hmem_demo.yaml --interactive
-```
-
-> **Note:** The demo requires QEMU version ≥ 8.0 with `-machine memdev` support and the `hmem` device enabled. Ensure the `examples/hmem_demo/` directory is present in the repository (added by this change).
+The dedicated HMEM benchmark targets cover x86_64, ARM64 and RISC-V 64. Inspect the benchmark runner options and report actual execution, checksums and operation counts. Do not interpret a successful bootstrap as a real GPU/NPU job, HBM allocation or IOMMU isolation test. See the [HMEM contract](docs/architecture/compute/BHCF-001-heterogeneous-memory.md) and [production roadmap](docs/roadmap/HMEM-PRODUCTION-ROADMAP.md).
 
 ## 1) Legacy tool entrypoints and command model
 
@@ -1096,8 +1110,7 @@ the kernel ELF remains the debugging artifact.
 SMP bootstrap uses the normalized HAL CPU inventory used by scheduler
 partitioning. When firmware provides no CPU inventory, only the BSP is confirmed;
 bootstrap does not invent APs from the board policy's maximum. A known AP that
-fails to come online still causes strict RT boot failure. This does not implement
-x86 INIT/SIPI or qualify x86 multi-CPU boot.
+fails to come online still causes strict RT boot failure. The current x86 INIT/SIPI path is exercised by the SMP smoke target; physical-board qualification remains separate.
 
 `python3 tools/agents/verify.py --smp-smoke` boots the x86_64, ARM64 and RISC-V 64
 `*_desktop_smp_headless` targets with four CPUs. The runner reads `SMP_ONLINE_MASK` from
