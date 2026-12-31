@@ -31,6 +31,7 @@
 #define BH_MACHINE_ID_ACTUATOR_MANAGER 22U
 #define BH_MACHINE_ID_CONTROLLER 23U
 #define BH_MACHINE_ID_CONVEYOR 24U
+#define BH_MACHINE_ID_SUPERVISOR 25U
 
 /* One time budget, used by all of them. A command counts for as long as the sample that led
  * to it is not older than this. */
@@ -44,6 +45,7 @@ typedef enum {
     BH_MACHINE_LINK_SEND_TO = 2,   /* with a send capability */
     BH_MACHINE_LINK_CONTROLLER = 3, /* value: the process that may send commands */
     BH_MACHINE_LINK_START = 4,     /* a person released the machine */
+    BH_MACHINE_LINK_END = 5,       /* to machine_supervisor: end all programs and then yourself */
 } bh_machine_link_kind_t;
 
 typedef struct {
@@ -53,6 +55,18 @@ typedef struct {
 } bh_machine_link_t;
 
 #define BH_MACHINE_LINK_VERSION 1U
+
+/* The value of START for machine_supervisor, which gets it from init, once it has its budget */
+#define BH_MACHINE_START_ONLY 0U
+#define BH_MACHINE_START_AND_CHECK 1U /* breaks each part once */
+
+/* What machine_supervisor says with READY, as the status */
+#define BH_MACHINE_WAITS 0
+#define BH_MACHINE_BELT_RUNS 1
+#define BH_MACHINE_BELT_STANDS 2
+#define BH_MACHINE_ENDED 3
+#define BH_MACHINE_HELD_UP 4 /* a program used up its budget or the CPU was late, and the belt had to be
+                                * released again */
 _Static_assert(sizeof(bh_machine_link_t) == 16U, "machine link wire size");
 _Static_assert(offsetof(bh_machine_link_t, value) == 8U, "machine link value offset");
 /* The length of a message tells what it is */
