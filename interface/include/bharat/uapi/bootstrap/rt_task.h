@@ -36,5 +36,7 @@
 /* Has a lock for which it waits itself, see lock_time_check.h. Only where the product keeps time
  * for locks. */
 #define BH_RT_TASK_ROLE_LOCK 15U
+/* As RUNAWAY, but makes one system call after the other */
+#define BH_RT_TASK_ROLE_CALLS 16U
 
 #endif

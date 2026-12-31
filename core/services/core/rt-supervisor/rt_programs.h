@@ -27,6 +27,11 @@ bool rt_launch(uint32_t role, uint32_t on_cpu, rt_program_t *out);
 /* id: what the program finds as its service id */
 bool rt_launch_module(const char *module, uint32_t id, bool can_launch, uint32_t on_cpu, rt_program_t *out);
 uint32_t rt_self_process_cap(void);
+/* The CPU on which the supervisor and the programs that it launches with on_cpu 0 live */
+uint32_t rt_home_cpu(void);
+/* Gives a program of this CPU a time budget and then a real-time priority. Changes nothing where the
+ * product does not require budgets. False if the CPU has not so much left. */
+bool rt_admit(const rt_program_t *program, uint32_t priority, uint32_t budget_us, uint32_t period_us);
 /* False when the program does not report in time. */
 bool rt_report_status(const rt_program_t *program, uint64_t ticks, uint32_t *out_type, int32_t *out_status);
 bool rt_report(const rt_program_t *program, uint64_t ticks, uint32_t *out_type);

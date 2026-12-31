@@ -51,7 +51,7 @@ and `x86_64_rtos_mmu_lite_watchdog_headless` shows the virtual one. See
 `docs/architecture/kernel/watchdog-and-supervision.md`.
 
 `arm64_rtos_mmu_lite_conveyor_headless` runs a simulated conveyor belt and breaks its sensor and its
-programs one after the other. `arm64_industrial_conveyor_headless` does it with the image of a
+programs one after the other, and lets other programs overload the CPU, with required time budgets. `arm64_industrial_conveyor_headless` does it with the image of a
 pack. See `docs/architecture/services/sensor-to-actuator.md`.
 
 ## Usage
