@@ -79,7 +79,7 @@ static void bench_sched_on_timer_tick_with_n_threads(int num_threads, int should
     // Actually we can't easily switch current thread context in pure unit test without a real stack setup.
     // We'll just manually transition them for the test to avoid context switch overhead in the setup.
     threads[i]->state = THREAD_STATE_SLEEPING;
-    threads[i]->wake_deadline_ms = should_wakeup ? 0 : UINT64_MAX; // if 0, it wakes up immediately.
+    threads[i]->wake_deadline_ticks = should_wakeup ? 0 : UINT64_MAX; // if 0, it wakes up immediately.
 
     // We will cheat and enqueue them directly using sleep API which requires them to be current,
     // but the test environment won't complain if we just hack the state.

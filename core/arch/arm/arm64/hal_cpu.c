@@ -253,9 +253,7 @@ int hal_timer_source_init(uint32_t tick_hz) {
   if (tick_hz == 0U)
     return -1;
 
-  uint64_t freq;
-  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
-
+  const uint64_t freq = hal_timer_read_freq();
   if (freq == 0)
     return -1;
 

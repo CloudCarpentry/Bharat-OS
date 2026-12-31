@@ -149,6 +149,57 @@ void storage_health_inc_rollback_rejection(io_device_id_t device_id) {
     }
 }
 
+void storage_health_inc_accepted(io_device_id_t device_id) {
+    device_health_entry_t *entry = get_or_create_entry(device_id);
+    if (entry) {
+        entry->counters.requests_accepted++;
+    }
+}
+
+void storage_health_inc_rejected(io_device_id_t device_id) {
+    device_health_entry_t *entry = get_or_create_entry(device_id);
+    if (entry) {
+        entry->counters.requests_rejected++;
+    }
+}
+
+void storage_health_inc_active(io_device_id_t device_id) {
+    device_health_entry_t *entry = get_or_create_entry(device_id);
+    if (entry) {
+        entry->counters.requests_active++;
+    }
+}
+
+void storage_health_dec_active(io_device_id_t device_id) {
+    device_health_entry_t *entry = get_or_create_entry(device_id);
+    if (entry) {
+        if (entry->counters.requests_active > 0U) {
+            entry->counters.requests_active--;
+        }
+    }
+}
+
+void storage_health_inc_short_io(io_device_id_t device_id) {
+    device_health_entry_t *entry = get_or_create_entry(device_id);
+    if (entry) {
+        entry->counters.short_io_count++;
+    }
+}
+
+void storage_health_inc_invalid_completion(io_device_id_t device_id) {
+    device_health_entry_t *entry = get_or_create_entry(device_id);
+    if (entry) {
+        entry->counters.invalid_completion_count++;
+    }
+}
+
+void storage_health_inc_tracking_exhausted(io_device_id_t device_id) {
+    device_health_entry_t *entry = get_or_create_entry(device_id);
+    if (entry) {
+        entry->counters.tracking_exhaustion_events++;
+    }
+}
+
 void storage_health_set_native_health(io_device_id_t device_id, const io_device_native_health_t *native) {
     device_health_entry_t *entry = get_or_create_entry(device_id);
     if (entry && native) {

@@ -156,8 +156,8 @@ static bh_thread_t* sched_pick_next_ready(void) {
             return &((thread_slot_t*)g_cores[0].threads)[idx].thread;
         }
 
-        if (g_cores[0].policy == SCHED_POLICY_EDF && ((thread_slot_t*)g_cores[0].threads)[idx].thread.rt_attr.deadline_ms > 0U) {
-            if (!best || ((thread_slot_t*)g_cores[0].threads)[idx].thread.rt_attr.deadline_ms < best->rt_attr.deadline_ms) {
+        if (g_cores[0].policy == SCHED_POLICY_EDF && ((thread_slot_t*)g_cores[0].threads)[idx].thread.rt_attr.deadline_ticks > 0U) {
+            if (!best || ((thread_slot_t*)g_cores[0].threads)[idx].thread.rt_attr.deadline_ticks < best->rt_attr.deadline_ticks) {
                 best = &((thread_slot_t*)g_cores[0].threads)[idx].thread;
             }
             continue;
@@ -177,7 +177,7 @@ static void sched_update_telemetry(bh_thread_t* thread) {
     }
 
     ai_sched_collect_sample(thread->ai_sched_ctx,
-                            thread->time_slice_ms,
+                            thread->time_slice_ticks,
                             thread->cpu_time_consumed,
                             sched_run_queue_depth(),
                             (uint32_t)thread->context_switch_count);
@@ -360,7 +360,7 @@ bh_thread_t* thread_create(bh_process_t* parent, void (*entry_point)(void)) {
     slot->thread.priority = 1U;
     slot->thread.base_priority = 1U;
     slot->thread.cpu_time_consumed = 0U;
-    slot->thread.time_slice_ms = SCHED_DEFAULT_SLICE_MS;
+    slot->thread.time_slice_ticks = SCHED_DEFAULT_SLICE_TICKS;
     slot->thread.numa_affinity.policy = NUMA_POLICY_LOCAL_PREFERRED;
     slot->thread.numa_affinity.target_node = NUMA_NODE_LOCAL;
     slot->thread.numa_affinity.interleave_mask = 0U;
@@ -395,12 +395,12 @@ void bh_thread_yield(void) {
     }
 }
 
-void sched_sleep(uint64_t millis) {
+void sched_sleep(uint64_t ticks) {
     if (!g_current) {
         return;
     }
 
-    g_current->wake_deadline_ms = g_sched_ticks + millis;
+    g_current->wake_deadline_ticks = g_sched_ticks + ticks;
     g_current->state = THREAD_STATE_SLEEPING;
     bh_thread_yield();
 }
@@ -412,7 +412,7 @@ void sched_wakeup(bh_thread_t* thread) {
 
     if (thread->state == THREAD_STATE_SLEEPING || thread->state == THREAD_STATE_BLOCKED) {
         thread->state = THREAD_STATE_READY;
-        thread->wake_deadline_ms = 0U;
+        thread->wake_deadline_ticks = 0U;
     }
 }
 
@@ -423,7 +423,7 @@ void sched_on_timer_tick(void) {
 
     for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
         if (((thread_slot_t*)g_cores[0].threads)[i].in_use != 0U && ((thread_slot_t*)g_cores[0].threads)[i].thread.state == THREAD_STATE_SLEEPING &&
-            ((thread_slot_t*)g_cores[0].threads)[i].thread.wake_deadline_ms <= g_sched_ticks) {
+            ((thread_slot_t*)g_cores[0].threads)[i].thread.wake_deadline_ticks <= g_sched_ticks) {
             sched_wakeup(&((thread_slot_t*)g_cores[0].threads)[i].thread);
         }
     }
@@ -440,7 +440,7 @@ void sched_on_timer_tick(void) {
             return;
         }
 
-        if (g_current->cpu_time_consumed >= g_current->time_slice_ms) {
+        if (g_current->cpu_time_consumed >= g_current->time_slice_ticks) {
             g_current->cpu_time_consumed = 0U;
             bh_thread_yield();
         }
@@ -524,8 +524,8 @@ kstatus_t thread_raise_fault(bh_thread_t *thread, thread_fault_t fault) {
     return K_OK;
 }
 
-int sched_sys_sleep(uint64_t millis) {
-    sched_sleep(millis);
+int sched_sys_sleep(uint64_t ticks) {
+    sched_sleep(ticks);
     return 0;
 }
 

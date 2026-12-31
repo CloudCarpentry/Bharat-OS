@@ -21,6 +21,7 @@ typedef struct {
 
 typedef struct {
     uint8_t  in_use;
+    uint8_t  closing;
     uint8_t  proto;
     uint16_t rx_head;
     uint16_t rx_tail;
@@ -40,6 +41,10 @@ typedef struct {
 
 static ipc_sock_meta_t g_ipc_meta[MAX_SOCKETS];
 static uint32_t g_next_gen = 1u;
+static uint32_t g_ipc_close_ok = 0u;
+static uint32_t g_ipc_close_deferred = 0u;
+static uint32_t g_ipc_close_backpressure = 0u;
+static uint32_t g_ipc_close_denied = 0u;
 
 static uint32_t alloc_generation(void) {
     uint32_t g = g_next_gen++;
@@ -144,6 +149,9 @@ static int32_t authorize_socket(const netstack_ipc_caller_t *caller,
     if (!m->in_use) {
         return NETSTACK_IPC_ERR_STATE;
     }
+    if (m->closing) {
+        return NETSTACK_IPC_ERR_STATE;
+    }
     if (m->owner_id != caller->caller_id) {
         return NETSTACK_IPC_ERR_DENIED;
     }
@@ -218,6 +226,29 @@ static int32_t ipc_tcp_tx_status_to_ipc(tcp_tx_status_t tx) {
 void netstack_ipc_init(void) {
     memset(g_ipc_meta, 0, sizeof(g_ipc_meta));
     g_next_gen = 1u;
+    g_ipc_close_ok = 0u;
+    g_ipc_close_deferred = 0u;
+    g_ipc_close_backpressure = 0u;
+    g_ipc_close_denied = 0u;
+}
+
+void netstack_ipc_get_diagnostics(netstack_ipc_diagnostics_t *out) {
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    for (int i = 0; i < MAX_SOCKETS; i++) {
+        if (g_ipc_meta[i].in_use) {
+            out->sockets_active++;
+        }
+        if (g_ipc_meta[i].closing) {
+            out->sockets_closing++;
+        }
+    }
+    out->close_ok = g_ipc_close_ok;
+    out->close_deferred = g_ipc_close_deferred;
+    out->close_backpressure = g_ipc_close_backpressure;
+    out->close_denied = g_ipc_close_denied;
 }
 
 int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
@@ -500,14 +531,47 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
         case NETSTACK_OP_SOCKET_CLOSE: {
             auth = authorize_socket(caller, req, NETSTACK_RIGHT_CLOSE, &m);
             if (auth != NETSTACK_IPC_OK) {
+                g_ipc_close_denied++;
                 resp->status = auth;
                 break;
             }
-            if (m->proto == NETSTACK_PROTO_TCP) {
-                (void)tcp_close(req->sock_id);
+            if (m->proto == NETSTACK_PROTO_UDP) {
+                (void)socket_close(req->sock_id);
+                reset_meta_slot(req->sock_id);
+                g_ipc_close_ok++;
+                resp->status = NETSTACK_IPC_OK;
+                resp->sock_id = req->sock_id;
+                break;
             }
-            (void)socket_close(req->sock_id);
-            reset_meta_slot(req->sock_id);
+
+            /* TCP: initiate graceful close without destroying protocol state. */
+            int tcp_rc = tcp_close(req->sock_id);
+            socket_t *s = socket_get(req->sock_id);
+            if (tcp_rc != 0 && !(s && s->tcp_state == TCP_STATE_CLOSED)) {
+                /* Graceful-close initiation failed (e.g. retransmission pool full).
+                 * Do not report success or destroy the connection. */
+                g_ipc_close_backpressure++;
+                resp->status = NETSTACK_IPC_ERR_AGAIN;
+                break;
+            }
+
+            s = socket_get(req->sock_id);
+            if (!s || s->tcp_state == TCP_STATE_CLOSED) {
+                /* Protocol already terminated (or never established): release slot now. */
+                (void)socket_close(req->sock_id);
+                reset_meta_slot(req->sock_id);
+                g_ipc_close_ok++;
+                resp->status = NETSTACK_IPC_OK;
+                resp->sock_id = req->sock_id;
+                break;
+            }
+
+            /* Defer slot release until TCP teardown completes. */
+            s->tcp_app_closed = 1;
+            m->closing = 1u;
+            m->in_use = 0u;
+            g_ipc_close_ok++;
+            g_ipc_close_deferred++;
             resp->status = NETSTACK_IPC_OK;
             resp->sock_id = req->sock_id;
             break;

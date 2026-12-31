@@ -464,7 +464,7 @@ static void test_priorities(void) {
     assert(linux_schedule_limit(&g_process) == 3U);
     assert(policy_of(0) == LINUX_SCHED_OTHER && level_of(0) == 0);
     assert(set_policy(0, LINUX_SCHED_FIFO, 2) == 0 && noted("priority yield "));
-    assert(g_main->base_priority == LINUX_NORMAL_PRIORITY + 2U && g_main->time_slice_ms == UINT32_MAX);
+    assert(g_main->base_priority == LINUX_NORMAL_PRIORITY + 2U && g_main->time_slice_ticks == UINT32_MAX);
     assert(policy_of(0x70) == LINUX_SCHED_FIFO && level_of(0x70) == 2);
 
     /* Another thread, perhaps on another CPU, which has no place for the request yet */
@@ -472,7 +472,7 @@ static void test_priorities(void) {
     g_no_room = 2U;
     assert(set_policy(other, LINUX_SCHED_RR, 3) == 0 && noted("sleep sleep priority "));
     assert(g_other->base_priority == LINUX_NORMAL_PRIORITY + 3U &&
-           g_other->time_slice_ms == SCHED_DEFAULT_SLICE_MS);
+           g_other->time_slice_ticks == SCHED_DEFAULT_SLICE_TICKS);
     int32_t level = 1;
     assert(result_of(linux_sys_sched_setparam, (uintptr_t)other, (uintptr_t)&level, 0, 0, 0, 0) == 0);
     assert(policy_of(other) == LINUX_SCHED_RR && level_of(other) == 1);
@@ -481,7 +481,7 @@ static void test_priorities(void) {
     /* A new thread has what its parent has */
     assert(clone_with(THREAD_FLAGS, STACK) > 0 && noted("create release "));
     assert(g_child->personality_data[LINUX_THREAD_SCHEDULE] ==
-               g_main->personality_data[LINUX_THREAD_SCHEDULE] && g_child->time_slice_ms == UINT32_MAX);
+               g_main->personality_data[LINUX_THREAD_SCHEDULE] && g_child->time_slice_ticks == UINT32_MAX);
 
     /* What the launcher does not allow, what does not exist, and what makes no sense */
     assert(set_policy(0, LINUX_SCHED_FIFO, 4) == -LINUX_EPERM);
@@ -498,7 +498,7 @@ static void test_priorities(void) {
     assert(result_of(linux_sys_sched_getparam, 0, BAD_ADDRESS, 0, 0, 0, 0) == -LINUX_EFAULT);
     assert(noted("") && policy_of(0) == LINUX_SCHED_FIFO && level_of(0) == 2);
     assert(set_policy(0, LINUX_SCHED_OTHER, 0) == 0 && g_main->base_priority == LINUX_NORMAL_PRIORITY);
-    assert(g_main->time_slice_ms == SCHED_DEFAULT_SLICE_MS && noted("priority yield "));
+    assert(g_main->time_slice_ticks == SCHED_DEFAULT_SLICE_TICKS && noted("priority yield "));
 
     /* A program for the background stays there, and none reaches the system services */
     g_process.priority_limit = BH_PROCESS_PRIORITY_BACKGROUND;
@@ -536,7 +536,7 @@ static void test_priorities_need_a_budget(void) {
     g_child->base_priority = SCHED_PRIORITY_WITHOUT_BUDGET;
     linux_schedule_new_thread(g_child);
     assert(g_child->personality_data[LINUX_THREAD_SCHEDULE] == LINUX_SCHED_OTHER &&
-           g_child->time_slice_ms == SCHED_DEFAULT_SLICE_MS);
+           g_child->time_slice_ticks == SCHED_DEFAULT_SLICE_TICKS);
     g_process.priority_limit = 0U;
 }
 #endif

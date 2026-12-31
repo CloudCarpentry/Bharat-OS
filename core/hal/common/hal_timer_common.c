@@ -33,6 +33,7 @@ const hal_timer_caps_t* hal_timer_get_capabilities(void) {
         g_timer_caps.has_monotonic_ns = false;
         g_timer_caps.has_precise_oneshot = false;
         g_timer_caps.has_native_absolute_deadline = false;
+        g_timer_caps.rate = HAL_TIMER_RATE_GUESSED;
         g_timer_caps.is_per_cpu = hal_timer_is_per_cpu();
 
         if (hal_timer_arch_get_caps) {
@@ -60,12 +61,12 @@ bool hal_timer_ns_to_ticks_ceil(uint64_t ns, uint64_t hz, uint64_t *out_ticks) {
 
     uint64_t sec = ns / 1000000000ULL;
     uint64_t frac_ns = ns % 1000000000ULL;
-    uint64_t ticks = (sec * hz) + ((frac_ns * hz + 999999999ULL) / 1000000000ULL);
-
-    if (ticks == 0) {
-        ticks = 1;
+    /* Whole and rest each fit for every rate below 18 GHz */
+    uint64_t rest = (frac_ns * hz + 999999999ULL) / 1000000000ULL;
+    uint64_t whole;
+    if (__builtin_mul_overflow(sec, hz, &whole) || __builtin_add_overflow(whole, rest, out_ticks)) {
+        *out_ticks = UINT64_MAX;
     }
-    *out_ticks = ticks;
     return true;
 }
 

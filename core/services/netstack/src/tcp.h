@@ -135,6 +135,11 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 #define TCP_RETX_MAX_PAYLOAD  1460u
 #define TCP_RETX_POOL_SIZE    32u
 #define TCP_TIME_WAIT_MS      2000u
+#define TCP_FIN_WAIT_2_MS     2000u
+#define TCP_PERSIST_INTERVAL_MS 250u
+#define TCP_PERSIST_MAX_INTERVAL_MS 4000u
+#define TCP_PERSIST_MAX_PROBES 8u
+#define TCP_PERSIST_MAX_PROBES_LIMIT 32u
 
 /* Controllable monotonic millisecond clock callback for timers and tests */
 typedef uint64_t (*tcp_clock_fn_t)(void *ctx);
@@ -151,10 +156,11 @@ void tcp_set_output_hook(tcp_output_hook_t hook, void *ctx);
 /* Retransmission timer & controllable clock API */
 void tcp_set_clock(tcp_clock_fn_t clock_fn, void *ctx);
 int tcp_set_retx_config(int sock_id, uint32_t initial_rto_ms, uint8_t max_retries);
+int tcp_set_persist_config(int sock_id, uint32_t interval_ms, uint8_t max_probes);
 int tcp_timer_tick(void);
 int tcp_timer_poll(uint64_t now_ms);
 
-/* Earliest pending TCP timer deadline (retransmission or TIME_WAIT).
+/* Earliest pending TCP timer deadline (retransmission, persist, or TIME_WAIT).
  * Returns 1 and stores the monotonic millisecond deadline when a timer is
  * pending, 0 when no timer work is scheduled. */
 int tcp_next_timer_deadline(uint64_t *out_deadline_ms);
@@ -165,5 +171,28 @@ uint64_t tcp_next_wait_ms(void);
 uint32_t tcp_retx_queue_count(int sock_id);
 void tcp_retx_clear_socket(int sock_id);
 void tcp_retx_reset_all(void);
+
+/* Lightweight lifecycle and resource diagnostics. Read-only snapshot; no
+ * dynamic allocation and no effect on protocol state. */
+typedef struct {
+    uint32_t sockets_bound;        /* sockets currently allocated */
+    uint32_t app_closed_closing;   /* app handle closed, protocol teardown active */
+    uint32_t closing_total;        /* sockets in FIN_WAIT_1..TIME_WAIT */
+    uint32_t fin_wait_2;           /* sockets in FIN_WAIT_2 */
+    uint32_t time_wait;            /* sockets in TIME_WAIT */
+    uint32_t retx_in_use;          /* occupied retransmission pool entries */
+    uint32_t retx_exhausted;       /* cumulative retry-limit exhaustions */
+    uint32_t close_backpressure;   /* cumulative tcp_close pool-full failures */
+    uint32_t deferred_frees;       /* cumulative slots released after protocol close */
+    uint32_t flow_control_backpressure; /* sends rejected by peer receive window */
+    uint32_t zero_window_events;   /* transitions to/advertisements of zero window */
+    uint32_t persist_probes;       /* zero-window persist probes emitted */
+    uint32_t window_reopenings;    /* zero-window -> non-zero transitions */
+    uint32_t stale_window_updates; /* rejected stale/reordered/invalid updates */
+    uint32_t tx_after_recovery;    /* payload sends accepted after window reopening */
+} tcp_diagnostics_t;
+
+void tcp_get_diagnostics(tcp_diagnostics_t *out);
+void tcp_diagnostics_reset(void);
 
 #endif // NETSTACK_TCP_H

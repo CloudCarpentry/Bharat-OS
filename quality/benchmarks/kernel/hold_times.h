@@ -1,6 +1,8 @@
 #ifndef BHARAT_HOLD_TIMES_H
 #define BHARAT_HOLD_TIMES_H
 
+#include <stdint.h>
+
 /*
  * Response benchmark builds only (BHARAT_RESPONSE_BENCHMARK). hold_times.c records how long each
  * CPU keeps interrupts off, holds a spinlock, and stays in the kernel without a point where
@@ -8,6 +10,8 @@
  */
 void bh_hold_locked(const void *lock) __attribute__((weak));
 void bh_hold_unlocked(const void *lock) __attribute__((weak));
+/* A period starts, and in the last one a program ran for so many steps of the clock too long */
+void bh_hold_ran_over(uint64_t steps) __attribute__((weak));
 
 /* Operations on the bootstrap capability, which only this build knows. Far away from those of
  * service_launch.h, and no part of what programs may rely on. */

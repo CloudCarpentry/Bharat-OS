@@ -24,8 +24,10 @@ See `docs/architecture/kernel/smp-performance-baseline.md` and
 
 `tools/bench/run_response_bench.py` boots the `arm64_*_response_bench` targets, one for each execution mode, with four
 CPUs. It measures how soon a program with a real-time priority runs, alone and beside ordinary programs, and how long
-the kernel keeps interrupts off, holds spinlocks and stays in the kernel without a thread switch. The results are in
-`docs/architecture/kernel/scheduler/realtime.md`. They are emulator measurements and no guaranteed worst case.
+the kernel keeps interrupts off, holds spinlocks and stays in the kernel without a thread switch. It also measures what
+ticks and messages of other CPUs take from such a program, and how long a program runs on after its budget is used up.
+`--count-instructions` repeats it without the noise of the host. The results are in
+`docs/architecture/kernel/scheduler/realtime.md` and `docs/reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md`. They are emulator measurements and no guaranteed worst case.
 
 # HMEM and Tensor benchmark suite
 

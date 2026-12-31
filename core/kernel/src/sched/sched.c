@@ -361,7 +361,7 @@ static bh_thread_t *sched_create_bootstrap_thread(bh_process_t *parent,
   slot->thread.state = THREAD_STATE_READY;
   slot->thread.priority = priority;
   slot->thread.base_priority = priority;
-  slot->thread.time_slice_ms = SCHED_DEFAULT_SLICE_MS;
+  slot->thread.time_slice_ticks = SCHED_DEFAULT_SLICE_TICKS;
   slot->thread.bound_core_id = core;
   slot->thread.affinity_mask = (1U << core);
   slot->thread.cpu_context = &slot->context;
@@ -657,7 +657,7 @@ static bh_thread_t *create_thread(bh_process_t *parent, void (*entry_point)(void
   slot->thread.priority = 1U;
   slot->thread.base_priority = 1U;
   slot->thread.cpu_time_consumed = 0U;
-  slot->thread.time_slice_ms = SCHED_DEFAULT_SLICE_MS;
+  slot->thread.time_slice_ticks = SCHED_DEFAULT_SLICE_TICKS;
   slot->thread.numa_affinity.policy = NUMA_POLICY_LOCAL_PREFERRED;
   slot->thread.numa_affinity.target_node = NUMA_NODE_LOCAL;
   slot->thread.numa_affinity.interleave_mask = 0U;
@@ -672,14 +672,14 @@ static bh_thread_t *create_thread(bh_process_t *parent, void (*entry_point)(void
 
   slot->thread.priority = 1U; // Default priority
   slot->thread.base_priority = 1U;
-  slot->thread.absolute_deadline_ms = 0; // 0 indicates no absolute deadline set yet
+  slot->thread.absolute_deadline_ticks = 0; // 0 indicates no absolute deadline set yet
 
   // RT attributes defaults
-  slot->thread.rt_attr.wcet_ms = 0;
-  slot->thread.rt_attr.period_ms = 0;
-  slot->thread.rt_attr.deadline_ms = 0;
+  slot->thread.rt_attr.wcet_ticks = 0;
+  slot->thread.rt_attr.period_ticks = 0;
+  slot->thread.rt_attr.deadline_ticks = 0;
 
-  slot->thread.wake_deadline_ms = 0U;
+  slot->thread.wake_deadline_ticks = 0U;
   slot->thread.context_switch_count = 0U;
   slot->creation_core_id = current_core;
 
@@ -770,7 +770,7 @@ void sched_update_telemetry(bh_thread_t *thread) {
     return;
   }
   uint32_t core = sched_current_core_or_panic();
-  ai_sched_collect_sample(thread->ai_sched_ctx, thread->time_slice_ms,
+  ai_sched_collect_sample(thread->ai_sched_ctx, thread->time_slice_ticks,
                           thread->cpu_time_consumed,
                           sched_run_queue_depth(core),
                           (uint32_t)thread->context_switch_count);
@@ -1023,8 +1023,8 @@ uint64_t sched_get_ticks(void) { return sched_tick_now(sched_local_rq()); }
 
 
 
-int sched_sys_sleep(uint64_t millis) {
-  sched_sleep(millis);
+int sched_sys_sleep(uint64_t ticks) {
+  sched_sleep(ticks);
   return 0;
 }
 

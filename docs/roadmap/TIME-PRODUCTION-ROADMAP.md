@@ -24,7 +24,7 @@ Subdivide existing BH-KRN-007 (P0) rather than introduce a second timer subsyste
 
 | ID | Priority | Scope / ownership | Acceptance |
 |---|---|---|---|
-| BH-KRN-007A | P0 | Kernel/HAL unit audit; frequency provenance, wrap, overflow, min/max, 500/1000 Hz conversions | Real conversion tests at multiple rates, rejection on unusable source, preserve public units |
+| BH-KRN-007A (built, QEMU only) | P0 | Kernel/HAL unit audit; frequency provenance, wrap, overflow, min/max, 500/1000 Hz conversions | Real conversion tests at multiple rates, rejection on unusable source, preserve public units |
 | BH-KRN-007D | P0 | Benchmark agent only: extend existing RT and architecture benchmarks | Counter delta, read cost, 10/100/1000 µs and long waits, IRQ/dispatch separation, load/skew, raw data; explicit unsupported |
 | BH-KRN-007E | P1 | Diagnostic service agent; real timer info/test providers via existing report | Capabilities, observed values, unavailable sentinel and negative authority tests; no fake zeros |
 | BH-TIME-001A | P0 | Independent PTP driver truthfulness and service scaffold audit | Unsupported without backend; mock only under test; valid quality states and tests |
@@ -37,6 +37,8 @@ Subdivide existing BH-KRN-007 (P0) rather than introduce a second timer subsyste
 | BH-KRN-007C | P0 | 007A and agreed HAL semantics | Actual absolute comparator where supported: x86 feature detection, ARM absolute compare, RISC-V Sstc/SBI/local; mask, wake, failure and long-arm tests |
 | BH-KRN-007F | P0 | 007B/C | Sleep, wait-set, IPC, futex timer, time-slice and budget release/exhaustion; same semantics across CPU migration, no early wake, deadline miss evidence |
 | BH-KRN-007G | P1 | 007F | Strict RT admission including IRQ and nonpreemptible cost; MIX isolation, priority inversion and contention, physical latency qualification |
+
+Proposed order, from the measurements of [BH-RT-ADMISSION-001D](../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#the-steps): 007A, then 007C under the existing tick, then 007B, then 007F with budgets first.
 
 Keep B/C/F coordinated in separate scoped PRs. Do not race a scheduler agent. A timing wheel is optional only after capacity/throughput measurements; small devices must not allocate unused timers. Require one-CPU and applicable SMP matrix, including failure cases; validate ARM32 and RV32 MPU/PMP and MMU-Lite; actual online CPUs in evidence.
 

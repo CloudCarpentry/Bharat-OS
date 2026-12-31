@@ -170,7 +170,32 @@ static void test_late_ticks_stay_on_schedule(void) {
     assert(hal_timer_next_tick(interval, UINT32_MAX) <= interval);
 }
 
+/* Against the exact quotient, at the rates of real counters and up to the largest time */
+static void test_conversion_rounds_up_and_saturates(void) {
+    static const uint64_t rates[] = {1, 32768, 10000000, 19200000, 24000000, 25000000, 54000000,
+                                     62500000, 1000000000, 2494140625, 5000000000};
+    static const uint64_t times[] = {0, 1, 15, 16, 17, 999, 1000, 999999, 1000000, 2000000, 4000000,
+                                     10000000, 999999999, 1000000000, 1000000001, 86400000000000,
+                                     UINT32_MAX, INT64_MAX, UINT64_MAX - 1, UINT64_MAX};
+    uint64_t steps = 7;
+    assert(!hal_timer_ns_to_ticks_ceil(1, 0, &steps) && steps == 7);
+    for (size_t r = 0; r < sizeof(rates) / sizeof(rates[0]); ++r) {
+        for (size_t t = 0; t < sizeof(times) / sizeof(times[0]); ++t) {
+            unsigned __int128 exact =
+                ((unsigned __int128)times[t] * rates[r] + 999999999U) / 1000000000U;
+            assert(hal_timer_ns_to_ticks_ceil(times[t], rates[r], &steps));
+            assert(steps == (exact > UINT64_MAX ? UINT64_MAX : (uint64_t)exact));
+        }
+    }
+}
+
+static void test_a_port_that_says_nothing_has_guessed(void) {
+    assert(hal_timer_get_capabilities()->rate == HAL_TIMER_RATE_GUESSED);
+}
+
 int main() {
+    test_conversion_rounds_up_and_saturates();
+    test_a_port_that_says_nothing_has_guessed();
     test_global_ticks_follow_the_clock();
     test_monotonicity();
     test_zero_duration();

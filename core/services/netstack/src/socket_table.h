@@ -31,6 +31,16 @@ typedef struct {
     uint32_t tcp_ack;          // Next expected receive sequence number (RCV.NXT)
     uint16_t tcp_window;       // Local advertised receive window
     uint16_t tcp_peer_window;  // Last advertised peer receive window
+    uint32_t tcp_peer_wl1;     // Sequence number of last accepted window update
+    uint32_t tcp_peer_wl2;     // Acknowledgement of last accepted window update
+    uint8_t  tcp_peer_wl_valid; // 1 when window-update ordering is initialized
+    uint8_t  tcp_zero_window_active; // 1 while peer window is known to be zero
+    uint8_t  tcp_persist_armed; // 1 when zero-window persist timer is armed
+    uint8_t  tcp_persist_probes; // Persist probes emitted in current zero-window episode
+    uint8_t  tcp_persist_max_probes; // Bound on persist probes per zero-window episode
+    uint8_t  tcp_tx_recovery_pending; // 1 after window reopening until next payload send
+    uint32_t tcp_persist_interval_ms; // Configurable persist probe interval
+    uint64_t tcp_persist_deadline_ms; // Monotonic deadline for next persist probe
     uint8_t  tcp_fin_sent;     // Local FIN has been transmitted
     uint8_t  tcp_fin_received; // Peer FIN has been received
     uint8_t  tcp_rst_received; // Connection was aborted by peer RST
@@ -38,6 +48,9 @@ typedef struct {
     uint8_t  tcp_was_established; // State reached ESTABLISHED (distinguishes RST phase)
     uint8_t  tcp_max_retries;  // Max retransmission attempts before timeout
     uint8_t  tcp_time_wait_armed; // 1 when TIME_WAIT expiry deadline is active
+    uint8_t  tcp_fin_wait_2_armed; // 1 when FIN_WAIT_2 expiry deadline is active
+    uint64_t tcp_fin_wait_2_deadline_ms; // Monotonic deadline for FIN_WAIT_2 -> CLOSED
+    uint8_t  tcp_app_closed;   // 1 when application closed; slot retained for protocol teardown
     uint32_t tcp_rto_ms;       // Initial retransmission timeout (ms)
     uint32_t tcp_retx_count;   // Count of retransmissions emitted on this socket
     uint64_t tcp_time_wait_deadline_ms; // Monotonic deadline for TIME_WAIT -> CLOSED

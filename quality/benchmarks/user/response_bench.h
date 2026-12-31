@@ -25,6 +25,7 @@ static inline void response_log(const char *line) {
 #define RESPONSE_PERIODS 500U
 #define RESPONSE_PERIOD_US 10000U
 #define RESPONSE_BUDGET_US 3000U
+#define RESPONSE_OVER_PERIODS 200U /* in which a program uses up its budget */
 #define RESPONSE_PRIORITY (BH_PROCESS_PRIORITY_TASK + 10U)
 /* Below the program that starts the others, which could otherwise not visit a CPU that computes */
 #define RESPONSE_LOAD_PRIORITY (BH_PROCESS_PRIORITY_TASK - 2U)
@@ -37,7 +38,8 @@ static inline void response_log(const char *line) {
 
 /* What the parent sends, together with the phase. The waiter creates the memory that both use, and
  * the waker gets a capability to it. */
-enum { RESPONSE_MSG_LOAD = 1, RESPONSE_MSG_WAKER, RESPONSE_MSG_WAITER, RESPONSE_MSG_PERIODIC };
+enum { RESPONSE_MSG_LOAD = 1, RESPONSE_MSG_WAKER, RESPONSE_MSG_WAITER, RESPONSE_MSG_PERIODIC,
+       RESPONSE_MSG_NEVER_STOPS };
 #define RESPONSE_IN_PHASE(message, phase) ((message) | (phase) << 8)
 
 typedef struct {
@@ -162,6 +164,9 @@ static inline int32_t response_run_child(const bh_share_child_t *self, uint32_t 
     const uint32_t phase = message >> 8;
     const uint32_t task = message & 0xFFU;
     if (task == RESPONSE_MSG_LOAD) return response_load(self);
+    if (task == RESPONSE_MSG_NEVER_STOPS) {
+        for (volatile uint32_t count = 0;; ++count) {}
+    }
     if (task == RESPONSE_MSG_PERIODIC) {
         const int32_t failed = response_periodic(self, phase, home);
         if (failed != 0) return failed;
@@ -260,6 +265,20 @@ static inline int32_t response_measure_periods(const response_parent_t *parent, 
     return parent->end(&program) ? 0 : 14;
 }
 
+/* For the recorder: in each period this program is stopped a little after its budget is used up */
+static inline int32_t response_use_up_budget(const response_parent_t *parent) {
+    bh_share_parent_t program;
+    if (!response_start(parent, RESPONSE_CPU, &program)) return 21;
+    const long reserved = BH_BUDGET_REQUIRED ? 0 : response_give_budget(&program);
+    if (reserved != 0 && reserved != BH_ERR_NOT_SUPPORTED) return 22;
+    if (reserved == 0) {
+        const uint64_t until = response_now() + RESPONSE_OVER_PERIODS * RESPONSE_PERIOD_US * 1000ULL;
+        if (!bh_share_tell(&program, RESPONSE_MSG_NEVER_STOPS, 0U)) return 23;
+        while (response_now() < until) bh_share_sleep();
+    }
+    return parent->end(&program) ? 0 : 24;
+}
+
 static inline int32_t response_measure(const response_parent_t *parent, uint32_t phase) {
     const int32_t step = response_measure_wake(parent, phase);
     return step != 0 ? step : response_measure_periods(parent, phase);
@@ -294,6 +313,7 @@ static inline int32_t response_run_phases(const response_parent_t *parent) {
     /* Once more while the kernel records how long it keeps others waiting */
     if (bh_shared_invoke(parent->bootstrap_cap, BH_HOLD_OP_START, 0, 0) != 0) return 34;
     step = response_measure(parent, 2U);
+    if (step == 0) step = response_use_up_budget(parent);
     if (step != 0) return step + 200;
     if (bh_shared_invoke(parent->bootstrap_cap, BH_HOLD_OP_REPORT, 0, 0) != 0) return 35;
 

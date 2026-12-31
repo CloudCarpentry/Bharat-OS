@@ -18,7 +18,7 @@ static uint32_t schedule_of(const bh_thread_t *thread) {
 }
 
 static uint32_t slice_of(uint32_t schedule) {
-    return (schedule & POLICY_MASK) == LINUX_SCHED_FIFO ? NO_SLICE : SCHED_DEFAULT_SLICE_MS;
+    return (schedule & POLICY_MASK) == LINUX_SCHED_FIFO ? NO_SLICE : SCHED_DEFAULT_SLICE_TICKS;
 }
 
 uint32_t linux_schedule_limit(const bh_process_t *process) {
@@ -59,7 +59,7 @@ static long set_schedule(const bh_syscall_ctx_t *ctx, bh_thread_t *thread, uint3
     }
     const uint32_t schedule = policy | (uint32_t)level << POLICY_BITS;
     thread->personality_data[LINUX_THREAD_SCHEDULE] = schedule;
-    thread->time_slice_ms = slice_of(schedule);
+    thread->time_slice_ticks = slice_of(schedule);
     set_priority(thread, priority);
     if (thread == ctx->thread) bh_thread_yield(); /* others may be more urgent now */
     return 0;
@@ -128,5 +128,5 @@ void linux_schedule_new_thread(bh_thread_t *thread) {
     const uint32_t schedule = thread->base_priority == creator->base_priority
                                   ? schedule_of(creator) : LINUX_SCHED_OTHER;
     thread->personality_data[LINUX_THREAD_SCHEDULE] = schedule;
-    thread->time_slice_ms = slice_of(schedule);
+    thread->time_slice_ticks = slice_of(schedule);
 }

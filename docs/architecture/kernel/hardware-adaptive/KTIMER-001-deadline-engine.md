@@ -15,7 +15,7 @@ see_also:
 ---
 # KTIMER-001: Hardware-adaptive deadline engine
 
-**Proposed**, not an implemented high-resolution scheduling guarantee. Source snapshot: [developer c8643c22](https://github.com/CloudCarpentry/Bharat-OS/tree/c8643c2258ea1998cb1e1b21cafc1c86914af5b9). Preserve [ADR-026](../../../adr/ADR-026-native-monotonic-time-path.md) and [ADR-057](../../../adr/ADR-057-time-budgets.md); the proposed changes are tracked by [ADR-060](../../../adr/ADR-060-hardware-adaptive-time-and-deadlines.md).
+**Accepted, and only its first step is built** ([what a port says about its clock](#what-a-port-says-about-its-clock)). It is not an implemented high-resolution scheduling guarantee. Source snapshot: [developer c8643c22](https://github.com/CloudCarpentry/Bharat-OS/tree/c8643c2258ea1998cb1e1b21cafc1c86914af5b9). Preserve [ADR-026](../../../adr/ADR-026-native-monotonic-time-path.md) and [ADR-057](../../../adr/ADR-057-time-budgets.md); the proposed changes are tracked by [ADR-060](../../../adr/ADR-060-hardware-adaptive-time-and-deadlines.md).
 
 ## 1. Clock resolution is not deadline latency
 
@@ -44,9 +44,29 @@ A common nanosecond representation does not imply nanosecond wakeup. For example
 | Compatibility | Native monotonic API, Linux monotonic time and timerfd | Shared coarse timeout path; complete clock resolution API and realtime absent |
 | Diagnostics | Timer report contract and RT benchmark | Real provider, hardware qualification and complete distributions required |
 
-See [HAL](../../../../core/hal/common/hal_timer_common.c), [ktime](../../../../core/kernel/src/time/ktime.c), [idle scheduler](../../../../core/kernel/src/sched/sched_idle.c), [waits](../../../../core/kernel/src/sched/sched_wait.c), [budget](../../../../core/kernel/src/sched/sched_budget.c), [wait sets](../../../../core/kernel/src/sched/wait_source.c), and [RT benchmark](../../../../quality/benchmarks/kernel/rt_bench.c). The `sched_sleep` parameter named millis is added to local ticks; callers must be audited before changing semantics. Tick-to-ns conversions add guard ticks. The budget period floor is tied to tick frequency. This does not establish a measured regression or hard bound.
+See [HAL](../../../../core/hal/common/hal_timer_common.c), [ktime](../../../../core/kernel/src/time/ktime.c), [idle scheduler](../../../../core/kernel/src/sched/sched_idle.c), [waits](../../../../core/kernel/src/sched/sched_wait.c), [budget](../../../../core/kernel/src/sched/sched_budget.c), [wait sets](../../../../core/kernel/src/sched/wait_source.c), and [RT benchmark](../../../../quality/benchmarks/kernel/rt_bench.c). `sched_sleep()` takes ticks, and so does its system call. Tick-to-ns conversions add guard ticks. The budget period floor is tied to tick frequency. This does not establish a measured regression or hard bound.
 
 ![Conceptual periodic versus deadline wakeup](../../../assets/architecture/timing/tick-vs-deadline.svg)
+
+### What a port says about its clock
+
+`hal_timer_get_capabilities()->rate` tells where the rate of the counter comes from:
+
+| Rate | Meaning | Where |
+|---|---|---|
+| `STATED` | By the hardware, the firmware or the board | ARM: the frequency register, else the board. RISC-V: the device tree. x86_64: CPUID leaf 0x15 |
+| `MEASURED` | At boot, against a timer with a known rate | x86_64: the interval timer, for 10 ms |
+| `GUESSED` | Nobody said it. Times can be wrong by any factor | What is left. Also ports that say nothing |
+
+With a guessed rate the kernel prints `CLOCK_RATE_GUESSED` and runs programs as usual, but refuses every budget of CPU time with
+`K_ERR_UNSUPPORTED`. A program that must have a budget then does not start. A firmware that states a wrong rate is not found out.
+
+`may_change_rate` is set on x86_64 if the processor does not promise a constant rate. QEMU does not promise it. Nothing depends on
+it yet.
+
+Times become counter steps with `hal_timer_ns_to_ticks_ceil()`, which rounds up, and the largest number stands for all that do not
+fit. The ARM countdown is a signed number of 32 bits, so a longer time ends early there, after 2^31 - 1 steps, and who waits
+has to look again. Only an idle CPU sets such times, and never more than a second.
 
 ## 3. Hardware capabilities and fallback
 

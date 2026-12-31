@@ -91,4 +91,16 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
                             const netstack_ipc_req_t *req,
                             netstack_ipc_resp_t *resp);
 
+/* Lightweight bounded close-lifecycle diagnostics, read-only snapshot. */
+typedef struct {
+    uint32_t sockets_active;      /* IPC metadata slots in use */
+    uint32_t sockets_closing;     /* handles closed, protocol teardown active */
+    uint32_t close_ok;            /* cumulative successful close requests */
+    uint32_t close_deferred;      /* cumulative closes that retained the slot */
+    uint32_t close_backpressure;  /* cumulative close failures (retx pool full) */
+    uint32_t close_denied;        /* cumulative denied/stale close requests */
+} netstack_ipc_diagnostics_t;
+
+void netstack_ipc_get_diagnostics(netstack_ipc_diagnostics_t *out);
+
 #endif /* NETSTACK_IPC_H */

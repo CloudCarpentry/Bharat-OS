@@ -5,7 +5,8 @@
 #include "bharat/cpu_limits.h"
 #include "hal/hal.h"
 
-static uint32_t g_timer_timebase_freq_lo = 0;
+static uint32_t g_timer_timebase_freq_lo = 10000000U; /* a guess, until the device tree says it */
+static hal_timer_rate_t g_timer_rate = HAL_TIMER_RATE_GUESSED;
 static uint32_t g_timer_interval; /* time counter steps per tick */
 static uint32_t g_deadline_lo[MAX_CPUS]; /* the comparator cannot be read back */
 
@@ -24,6 +25,7 @@ void hal_timer_init(void) {
     system_discovery_t* discovery = hal_get_system_discovery();
     if (discovery && discovery->timers[0].frequency > 0) {
         g_timer_timebase_freq_lo = discovery->timers[0].frequency;
+        g_timer_rate = HAL_TIMER_RATE_STATED;
     }
 }
 
@@ -55,8 +57,7 @@ int hal_timer_tick_start(uint32_t tick_hz) {
 }
 
 void hal_timer_program_periodic(uint64_t ns) {
-    uint64_t ticks = (hal_timer_read_freq() * ns) / 1000000000ULL;
-    rv32_set_deadline(hal_timer_read_counter() + ticks);
+    hal_timer_program_oneshot(ns); /* each interrupt sets the next one */
 }
 
 void hal_timer_program_oneshot(uint64_t ns) {
@@ -78,9 +79,6 @@ uint64_t hal_timer_read_counter(void) {
 }
 
 uint64_t hal_timer_read_freq(void) {
-    if (g_timer_timebase_freq_lo == 0) {
-        return 10000000ULL; /* 10 MHz standard fallback */
-    }
     return (uint64_t)g_timer_timebase_freq_lo;
 }
 
@@ -94,8 +92,9 @@ bool hal_timer_is_per_cpu(void) {
 
 void hal_timer_arch_get_caps(hal_timer_caps_t *caps) {
     caps->has_counter = true;
-    caps->has_monotonic_ns = (g_timer_timebase_freq_lo > 0); // Degraded: currently uses 10MHz generic guess unless FDT parses it. Follow-up: Platform-Discovered RISC-V Timebase. // Degraded: currently uses 10MHz generic guess. Follow-up: Platform-Discovered RISC-V Timebase.
+    caps->has_monotonic_ns = true;
     caps->has_precise_oneshot = false; // Degraded: untested precision due to missing calibration.
     caps->has_native_absolute_deadline = false;
     caps->is_per_cpu = true;
+    caps->rate = g_timer_rate;
 }

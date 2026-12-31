@@ -42,7 +42,8 @@ A launcher gives a program a budget on a CPU with `BH_PROCESS_OP_SET_BUDGET`, op
   has. Any other launcher gives a part of its own budget. The time goes back when the program is reaped.
 - **At most 7 programs** have a budget on a CPU, and a period lasts from one tick to 10 seconds.
 - **A program can run for a little too long**, until the next tick or the end of its system call. The next period
-  then has less for it.
+  then has less for it. [How long](../../../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#what-was-measured), and what
+  else delays a program, is in the review of part D.
 
 What to take care of in a product:
 
@@ -238,6 +239,7 @@ that has a [time budget](#time-budgets) on that CPU still runs first at the next
 ```bash
 python3 tools/bench/run_response_bench.py            # three profiles, four CPUs, three boots each
 python3 tools/bench/run_response_bench.py --cpu-model max   # the same with a newer processor
+python3 tools/bench/run_response_bench.py --count-instructions --boots 1   # without the noise of the host
 ```
 
 A program with priority 20 is woken 1,000 times by a program on another CPU, and then works in 500 periods of 10 ms with

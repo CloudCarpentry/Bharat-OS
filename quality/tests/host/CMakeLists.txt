@@ -19,6 +19,19 @@ include_directories(
     ${CMAKE_SOURCE_DIR}
 )
 
+# BH-AI-005A bounded native CPU inference host test
+add_executable(test_native_inference
+    test_native_inference.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_inference.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_model_demo.c
+)
+target_include_directories(test_native_inference PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference
+)
+target_compile_options(test_native_inference PRIVATE -Wall -Wextra)
+add_test(NAME host_test_native_inference COMMAND test_native_inference)
+set_tests_properties(host_test_native_inference PROPERTIES LABELS "ai;inference")
+
 option(BHARAT_HOST_TESTS_TLB_ONLY "Build only focused TLB shootdown host tests" OFF)
 
 # ── Bounded TLB Shootdown Host Tests (Epic #796) ───────────────────────────
@@ -819,6 +832,24 @@ target_compile_options(test_storage_integrity_e5s1 PRIVATE -UNDEBUG -Wall -Wextr
 add_test(NAME host_test_storage_integrity_e5s1 COMMAND test_storage_integrity_e5s1)
 set_tests_properties(host_test_storage_integrity_e5s1 PROPERTIES LABELS "storage;persistent;security")
 
+add_executable(test_storage_lifecycle
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_storage_lifecycle.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/block/memblk/memblk.c
+)
+target_include_directories(test_storage_lifecycle PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_options(test_storage_lifecycle PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_storage_lifecycle COMMAND test_storage_lifecycle)
+set_tests_properties(host_test_storage_lifecycle PROPERTIES LABELS "storage;lifecycle")
+
 add_executable(test_storage_power_loss
     test_storage_power_loss.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
@@ -1075,6 +1106,17 @@ target_include_directories(host_test_robotics_demo PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/interface/include)
 add_test(NAME host_test_robotics_demo COMMAND host_test_robotics_demo)
+
+add_executable(host_test_sensor_acquisition
+    services/test_sensor_acquisition.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c)
+target_include_directories(host_test_sensor_acquisition PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+target_compile_definitions(host_test_sensor_acquisition PRIVATE BHARAT_HOST_TEST BH_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME host_test_sensor_acquisition COMMAND host_test_sensor_acquisition)
 
 add_executable(test_vehicle_sensor_time
     test_vehicle_sensor_time.c
@@ -2296,6 +2338,18 @@ target_compile_options(test_virtio_net PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_virtio_net COMMAND test_virtio_net)
 set_tests_properties(host_test_virtio_net PROPERTIES LABELS "drivers;virtio;netstack")
 
+# BH-NET-P0-002A: packet buffer lifetime/ownership host tests
+add_executable(test_packet
+    net/test_packet.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_packet PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+)
+target_compile_options(test_packet PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_packet COMMAND test_packet)
+set_tests_properties(host_test_packet PROPERTIES LABELS "net;packet")
+
 add_executable(test_netstack_boundary
     ${CMAKE_SOURCE_DIR}/quality/tests/test_netstack_boundary.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
@@ -2405,6 +2459,52 @@ target_compile_definitions(test_netstack_ipc PRIVATE BHARAT_HOST_TEST=1)
 target_compile_options(test_netstack_ipc PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_netstack_ipc COMMAND test_netstack_ipc)
 set_tests_properties(host_test_netstack_ipc PROPERTIES LABELS "netstack;network;ipc;security")
+
+add_executable(test_netstack_tcp_lifecycle
+    test_netstack_tcp_lifecycle.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_tcp_lifecycle PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_tcp_lifecycle PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_tcp_lifecycle PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_tcp_lifecycle COMMAND test_netstack_tcp_lifecycle)
+set_tests_properties(host_test_netstack_tcp_lifecycle PROPERTIES LABELS "netstack;network;ipc;tcp;lifecycle")
+
+add_executable(test_netstack_tcp_flow_control
+    test_netstack_tcp_flow_control.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_tcp_flow_control PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_tcp_flow_control PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_tcp_flow_control PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_tcp_flow_control COMMAND test_netstack_tcp_flow_control)
+set_tests_properties(host_test_netstack_tcp_flow_control PROPERTIES LABELS "netstack;network;ipc;tcp;flowcontrol")
 
 add_executable(test_netstack_udp_dns
     test_netstack_udp_dns.c

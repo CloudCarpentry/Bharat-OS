@@ -50,6 +50,8 @@ void hal_send_ipi_payload(uint32_t cpu, uint64_t payload) { (void)payload; g_run
 int hal_timer_tick_start(uint32_t hz) { (void)hz; return 0; }
 uint64_t hal_timer_read_counter(void) { return g_now; }
 uint64_t hal_timer_read_freq(void) { return BH_KTIME_NS_PER_SEC; }
+static hal_timer_caps_t g_timer_caps = {.rate = HAL_TIMER_RATE_STATED};
+const hal_timer_caps_t *hal_timer_get_capabilities(void) { return &g_timer_caps; }
 void hal_cpu_wait_for_interrupt(void) { hal_cpu_halt(); }
 static uint64_t g_timer_ns[MAX_CPUS]; /* the one-shot time of each CPU's timer, or 0 for the tick */
 static uint32_t g_timer_programmed;
