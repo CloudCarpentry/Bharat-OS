@@ -11,6 +11,8 @@ see_also:
 ---
 # POSIX Compatibility Matrix
 
+See the [syscall support architecture](syscall/personality-syscall-support.md) and [delivery roadmap](../roadmap/PERSONALITY-SYSCALL-ROADMAP.md) for POSIX source API scope, shared service dependencies and guest evidence. POSIX has no separate raw syscall number space.
+
 ## HMEM-driven delivery phases
 
 Near-term POSIX maturity is driven by runnable demonstrations rather than a

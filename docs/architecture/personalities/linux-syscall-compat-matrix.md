@@ -12,6 +12,8 @@ see_also:
 ---
 # Linux Syscall Compatibility Matrix
 
+This document describes selected x86_64 semantic examples. For a newer exact list of registered entries on x86_64, ARM64, RV64 and ARM32, see [personality syscall catalogue](../syscall/personality-syscall-catalogue.md). Registration is not full compatibility.
+
 ## Status
 Partial. A static program starts, prints and ends on x86_64, ARM64, ARM32 and RISC-V 64, see [Running Linux Programs](linux/running-linux-programs.md). The boot test uses only the calls that the C library makes for that. The others have host tests only.
 

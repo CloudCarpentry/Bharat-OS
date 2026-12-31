@@ -26,6 +26,8 @@ Milestones require the **Three-Part Truth Standard** defined in [`bharat-os-runt
 
 ## 2. Active Engineering Backlog
 
+For the detailed Native/Linux/Android/Windows/POSIX syscall compatibility backlog, see the [multi-personality syscall delivery roadmap](docs/roadmap/PERSONALITY-SYSCALL-ROADMAP.md). It adds proposed work packages without changing the status of existing tasks.
+
 ### P0 Wave: Runtime Blockers & Architectural Invariants
 
 | Ticket ID | Priority | Subsystem | Description & Acceptance Criteria | Status |

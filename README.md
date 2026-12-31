@@ -145,6 +145,9 @@ The [maturity registry](interface/contracts/implementation_maturity.json) is aut
 | Generated syscall ABI | Consistent numbers, arguments and validation | Compatibility review for changes |
 | Fail closed for unsupported functions | No fabricated success | Profiles may refuse operations |
 
+**Application interfaces:** [Native, Linux, Android, Windows and POSIX syscall architecture](docs/architecture/syscall/personality-syscall-support.md) · [current ABI catalogue](docs/architecture/syscall/personality-syscall-catalogue.md) · [planned compatibility work](docs/roadmap/PERSONALITY-SYSCALL-ROADMAP.md). Registered calls are not necessarily fully supported.
+
+
 See the [ADRs](docs/adr/) for rationale, including [time budgets](docs/adr/ADR-057-time-budgets.md) and [priority inheritance](docs/adr/ADR-058-priority-inheritance.md).
 
 ## Status and planned product directions
