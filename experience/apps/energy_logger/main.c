@@ -198,7 +198,77 @@ void _start(const bharat_user_startup_t *startup) {
     log_text("ENERGY: RECOVERY PASS\n");
     log_u64("ENERGY: RECOVERY_LATENCY_NS ", recovery_elapsed_ns);
 
-    /* 7. The fixed history keeps the newest samples and never grows. */
+    /* 7. Wrong unit id with valid CRC is rejected. */
+    const uint64_t sequence_before_wrong_unit = monitor.sequence;
+    const uint64_t conn_before_wrong_unit = monitor.connection_errors;
+    if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_WRONG_UNIT) != 0) fail(&self, 12);
+    const bh_modbus_status_t wrong_unit_status = bh_energy_monitor_poll(&monitor, &sample);
+    if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_NONE) != 0) fail(&self, 12);
+    if (wrong_unit_status != BH_MODBUS_ERR_BAD_UNIT_ID || monitor.sequence != sequence_before_wrong_unit ||
+        monitor.connection_errors <= conn_before_wrong_unit || sample.valid) {
+        fail(&self, 12);
+    }
+    log_text("ENERGY: WRONG UNIT REJECTION PASS\n");
+
+    /* 8. Malformed payload with valid CRC is rejected. */
+    const uint64_t sequence_before_malformed = monitor.sequence;
+    if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_MALFORMED_PAYLOAD) != 0) fail(&self, 13);
+    const bh_modbus_status_t malformed_status = bh_energy_monitor_poll(&monitor, &sample);
+    if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_NONE) != 0) fail(&self, 13);
+    if (malformed_status != BH_MODBUS_ERR_BAD_LENGTH || monitor.sequence != sequence_before_malformed || sample.valid) {
+        fail(&self, 13);
+    }
+    log_text("ENERGY: MALFORMED PAYLOAD REJECTION PASS\n");
+
+    /* 9. Out-of-range measurement with valid CRC is rejected. */
+    const uint64_t sequence_before_invalid = monitor.sequence;
+    const uint64_t validation_before_invalid = monitor.validation_failures;
+    if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_INVALID_MEASUREMENT) != 0) fail(&self, 14);
+    const bh_modbus_status_t invalid_status = bh_energy_monitor_poll(&monitor, &sample);
+    if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_NONE) != 0) fail(&self, 14);
+    if (invalid_status != BH_MODBUS_OK || sample.valid || monitor.sequence != sequence_before_invalid ||
+        monitor.validation_failures <= validation_before_invalid) {
+        fail(&self, 14);
+    }
+    log_text("ENERGY: INVALID MEASUREMENT REJECTION PASS\n");
+
+    /* 10. Repeated failures drive DEGRADED then OFFLINE. */
+    bool degraded_seen = false;
+    bool offline_seen = false;
+    for (uint32_t i = 0; i < 6U; ++i) {
+        if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_DROP_REPLY) != 0) fail(&self, 15);
+        const uint64_t t0 = now_ns();
+        (void)t0;
+        (void)bh_energy_monitor_poll(&monitor, &sample);
+        if (bh_energy_native_transport_set_fault(&transport, BH_ENERGY_FAULT_NONE) != 0) fail(&self, 15);
+        bh_energy_health_state_t st = bh_energy_monitor_health_state(&monitor);
+        if (st == BH_ENERGY_HEALTH_DEGRADED) degraded_seen = true;
+        if (st == BH_ENERGY_HEALTH_OFFLINE) offline_seen = true;
+    }
+    if (!degraded_seen || !offline_seen) fail(&self, 15);
+    log_text("ENERGY: HEALTH DEGRADED PASS\n");
+    log_text("ENERGY: HEALTH OFFLINE PASS\n");
+
+    /* 11. Recovery after repeated failures. */
+    const uint64_t seq_before_recovery2 = monitor.sequence;
+    const bh_modbus_status_t rec_status = bh_energy_monitor_poll(&monitor, &sample);
+    if (rec_status != BH_MODBUS_OK || !sample_matches(&sample) ||
+        !bh_energy_monitor_should_poll(&monitor, now_ns())) {
+        fail(&self, 16);
+    }
+    bh_energy_health_state_t after = bh_energy_monitor_health_state(&monitor);
+    if (after != BH_ENERGY_HEALTH_RECOVERING && after != BH_ENERGY_HEALTH_HEALTHY) fail(&self, 16);
+    /* one more successful poll to complete hysteresis */
+    (void)bh_energy_monitor_poll(&monitor, &sample);
+    if (bh_energy_monitor_health_state(&monitor) != BH_ENERGY_HEALTH_HEALTHY) fail(&self, 16);
+    log_text("ENERGY: HEALTH RECOVERY PASS\n");
+
+    /* 12. Bounded polling accounting. */
+    bh_energy_monitor_note_missed_poll(&monitor, 3U);
+    if (monitor.missed_poll_intervals < 3U) fail(&self, 17);
+    log_text("ENERGY: BOUNDED POLLING PASS\n");
+
+    /* 13. The fixed history keeps the newest samples and never grows. */
     bh_energy_log_t history;
     bh_energy_log_init(&history);
     for (uint32_t i = 0; i < LOG_HISTORY_ROUNDS; ++i) {

@@ -11,8 +11,9 @@ VM_MANAGER_PROFILES = ("desktop", "mobile", "automotive_infotainment")
 DESKTOP_SERVICES = ("display_broker", "input_service", "gui_showcase")
 MOBILE_SERVICES = ("mobile_telephony", "device_power")
 WINDOW_PROGRAMS = ("notes", "uptime", "pictures", "monitor", "terminal")
-# Only where a pack asks for them. rt-supervisor connects them.
-MACHINE_PROGRAMS = ("sensor_hub", "actuator_manager", "machine_controller", "conveyor_simulator")
+# Only where a pack or a target asks for them. rt-supervisor or machine_supervisor connects them.
+MACHINE_PROGRAMS = ("sensor_hub", "actuator_manager", "machine_controller", "conveyor_simulator",
+                    "machine_supervisor", "machine_load")
 # Native energy demo: catalog keys, separate from MACHINE_PROGRAMS because the
 # logger is not a machine program. rt-supervisor connects them.
 ENERGY_PROGRAMS = ("energy_meter_simulator", "energy_logger_app")

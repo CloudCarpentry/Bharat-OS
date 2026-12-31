@@ -16,6 +16,7 @@ targets:
   - delivery/targets/qemu/arm64_industrial_conveyor_headless.yaml
   - delivery/targets/qemu/arm64_rtos_mmu_lite_watchdog_headless.yaml
   - delivery/targets/qemu/arm64_rtos_mmu_lite_conveyor_headless.yaml
+  - delivery/targets/qemu/arm64_edge_smp_conveyor_headless.yaml
   - delivery/targets/qemu/x86_64_rtos_mmu_lite_watchdog_headless.yaml
   - delivery/targets/qemu/riscv32_rtos_mpu_watchdog_headless.yaml
   - delivery/targets/qemu/arm64_rtos_mmu_lite_smp_headless.yaml

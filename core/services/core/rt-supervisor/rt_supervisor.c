@@ -58,145 +58,15 @@
 /* On an MPU build, more than the RAM for programs could hold if any memory stayed behind */
 #define MEMORY_ROUNDS 20U
 
-static uint32_t g_bootstrap_cap;
-static uint32_t g_self_process_cap;
-static uint32_t g_home_cpu;
-
-static size_t rt_strlen(const char *s) {
-    size_t len = 0;
-    while (s && s[len]) len++;
-    return len;
-}
-
-void rt_log(const char *msg) {
-    bharat_syscall(SYSCALL_WRITE, 1, (uintptr_t)msg, rt_strlen(msg), 0, 0, 0);
-}
-
-void rt_log_number(char *text, uint32_t number) {
-    static const char zeros[] = "0000";
-    for (char *at = text; *at != 0; ++at) {
-        uint32_t found = 0;
-        while (found < 4U && at[found] == zeros[found]) ++found;
-        if (found < 4U) continue;
-        for (uint32_t i = 4U, rest = number > 9999U ? 9999U : number; i > 0U; --i, rest /= 10U)
-            at[i - 1U] = (char)('0' + rest % 10U);
-        break;
-    }
-    rt_log(text);
-}
-
-uint64_t rt_now_ns(void) {
-    uint64_t now = 0;
-    (void)bh_syscall(SYSCALL_TIME_GET, 1, (long)(uintptr_t)&now, 0, 0, 0, 0);
-    return now;
-}
-
-uint32_t rt_ns_to_ms(uint64_t ns) { return ns > UINT32_MAX ? 4294U : (uint32_t)ns / 1000000U; }
-
-void rt_sleep(uint32_t ticks) { (void)bh_syscall(SYSCALL_SCHED_SLEEP, (long)ticks, 0, 0, 0, 0, 0); }
-
 static __attribute__((noreturn)) void rt_fail(const char *msg, long status) {
     rt_log(msg);
     bharat_syscall(SYSCALL_THREAD_EXIT, status, 0, 0, 0, 0, 0);
     while (1) {}
 }
 
-static long rt_invoke(uint32_t cap, uint32_t opcode, const void *arg0, void *arg1) {
-    bharat_sys_cap_invoke_args_t args = {
-        .cap_id = cap,
-        .opcode = opcode,
-        .arg0 = (uintptr_t)arg0,
-        .arg1 = (uintptr_t)arg1,
-    };
-    return bh_syscall(SYSCALL_CAPABILITY_INVOKE, (long)(uintptr_t)&args, 0, 0, 0, 0, 0);
-}
-
-long rt_bootstrap(uint32_t opcode, uintptr_t arg0, void *arg1) {
-    return rt_invoke(g_bootstrap_cap, opcode, (const void *)arg0, arg1);
-}
-
-uint32_t rt_self_process_cap(void) { return g_self_process_cap; }
-
-uint32_t rt_home_cpu(void) { return g_home_cpu; }
-
-bool rt_admit(const rt_program_t *program, uint32_t priority, uint32_t budget_us, uint32_t period_us) {
-#if BH_BUDGET_REQUIRED
-    const bh_process_budget_t request = {.version = BH_PROCESS_BUDGET_ABI_VERSION,
-        .struct_size = sizeof(request), .cpu = g_home_cpu, .budget_us = budget_us, .period_us = period_us};
-    return rt_invoke(program->process_cap, BH_PROCESS_OP_SET_BUDGET, &request, NULL) == 0 &&
-           rt_invoke(program->process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1UL << g_home_cpu),
-                     (void *)(uintptr_t)priority) == 0;
-#else
-    (void)program; (void)priority; (void)budget_us; (void)period_us;
-    return true;
-#endif
-}
-
-bool rt_launch_module(const char *module, uint32_t id, bool can_launch, uint32_t on_cpu, rt_program_t *out) {
-    bh_bootstrap_launch_request_t request = {
-        .version = BH_BOOTSTRAP_SERVICE_ABI,
-        .service_id = id,
-        .delegate_launch = can_launch,
-    };
-    bh_bootstrap_launch_result_t result = {0};
-    for (size_t i = 0; module[i] != 0; ++i) request.module_name[i] = module[i];
-    if (rt_invoke(g_bootstrap_cap, BH_BOOTSTRAP_OP_LAUNCH | on_cpu, &request, &result) != 0) return false;
-    *out = (rt_program_t){.process_id = result.process_id,
-                          .process_cap = result.process_cap,
-                          .event_cap = result.event_receive_cap,
-                          .send_cap = result.service_send_cap};
-    return true;
-}
-
-bool rt_launch(uint32_t role, uint32_t on_cpu, rt_program_t *out) {
-    return rt_launch_module(role == BH_RT_TASK_ROLE_LIBC ? BH_RT_LIBC_MODULE : BH_RT_TASK_MODULE, role,
-                            role == BH_RT_TASK_ROLE_GREEDY ||   /* it starts programs itself */
-                                role == BH_RT_TASK_ROLE_SILENT, /* it tries what that allows */
-                            on_cpu, out);
-}
-
-bool rt_report_status(const rt_program_t *program, uint64_t ticks, uint32_t *out_type, int32_t *out_status) {
-    bh_bootstrap_service_event_t event = {0};
-    uint32_t len = 0;
-    if (ipc_endpoint_receive(program->event_cap, &event, sizeof(event), &len, ticks, NULL) != 0 ||
-        len != sizeof(event) || event.version != BH_BOOTSTRAP_SERVICE_ABI) {
-        return false;
-    }
-    *out_type = event.type;
-    *out_status = event.status;
-    return true;
-}
-
-bool rt_report(const rt_program_t *program, uint64_t ticks, uint32_t *out_type) {
-    int32_t status = 0;
-    return rt_report_status(program, ticks, out_type, &status);
-}
-
 static bool rt_start(uint32_t role, uint32_t expected, rt_program_t *out) {
     uint32_t type = 0;
     return rt_launch(role, 0U, out) && rt_report(out, REPORT_TICKS, &type) && type == expected;
-}
-
-bool rt_is_running(const rt_program_t *program) {
-    bh_process_image_result_t info;
-    return rt_invoke(program->process_cap, BH_PROCESS_OP_QUERY, NULL, &info) == 0;
-}
-
-bool rt_kill(const rt_program_t *program) {
-    return rt_invoke(program->process_cap, BH_PROCESS_OP_TERMINATE, NULL, NULL) == 0;
-}
-
-bool rt_end(const rt_program_t *program) {
-    /* Closed first: what a program on another CPU shared ends with the program */
-    if (ipc_endpoint_close(program->send_cap) != 0 ||
-        rt_invoke(program->process_cap, BH_PROCESS_OP_TERMINATE, NULL, NULL) != 0) return false;
-    for (uint32_t i = 0; i < END_POLLS; ++i) {
-        if (rt_invoke(program->process_cap, BH_PROCESS_OP_REAP, NULL, NULL) == 0) {
-            return ipc_endpoint_close(program->event_cap) == 0;
-        }
-        bharat_syscall(SYSCALL_SCHED_SLEEP, 1, 0, 0, 0, 0, 0);
-    }
-    return false;
 }
 
 /* The kernel must end a program that reads outside its own memory. */
@@ -303,7 +173,7 @@ _Static_assert(BH_KEPT_PERIOD_US == BH_BUDGET_PERIOD_US, "the checks compare the
 
 static bool rt_cpu_runs_tasks(uint32_t cpu) {
     bh_system_info_t info = {0};
-    return bh_shared_invoke(g_bootstrap_cap, BH_BOOTSTRAP_OP_QUERY_SYSTEM, (const void *)(uintptr_t)cpu,
+    return bh_shared_invoke(rt_bootstrap_cap(), BH_BOOTSTRAP_OP_QUERY_SYSTEM, (const void *)(uintptr_t)cpu,
                             &info) == 0 && (bh_system_info_cpu_runs(&info) & BH_CPU_RUNS_TASK) != 0U;
 }
 
@@ -317,7 +187,7 @@ static uint32_t rt_kept_us(uint32_t cpu) { return RT_OF_CPU(g_system_us, cpu) + 
 static bool rt_launch_for_check(uint32_t role, uint32_t cpu, bh_share_parent_t *out) {
     rt_program_t program;
     if (!rt_launch(role, BH_BOOTSTRAP_ON_CPU(cpu), &program)) return false;
-    *out = (bh_share_parent_t){.self_process_cap = g_self_process_cap,
+    *out = (bh_share_parent_t){.self_process_cap = rt_self_process_cap(),
         .process_cap = program.process_cap, .event_cap = program.event_cap,
         .send_cap = program.send_cap, .child_home = cpu};
     return true;
@@ -344,7 +214,7 @@ static bool rt_check_pairs(const bharat_bootstrap_info_t *boot, const uint32_t r
         for (uint32_t k = 0; k < 2U; ++k) {
             const uint32_t home = i < 32U || !other_home ? cpu : boot->home_core_id;
             if (!rt_launch(roles[k], BH_BOOTSTRAP_ON_CPU(home), &programs[k])) return false;
-            parents[k] = (bh_share_parent_t){.self_process_cap = g_self_process_cap,
+            parents[k] = (bh_share_parent_t){.self_process_cap = rt_self_process_cap(),
                 .process_cap = programs[k].process_cap, .event_cap = programs[k].event_cap,
                 .send_cap = programs[k].send_cap, .child_home = cpu,
                 .other_home = home != cpu ? 1U << home : 0U};
@@ -363,7 +233,7 @@ static bool rt_check_pairs(const bharat_bootstrap_info_t *boot, const uint32_t r
 static bool rt_launch_response(uint32_t cpu, bh_share_parent_t *out) {
     rt_program_t program;
     if (!rt_launch(BH_RT_TASK_ROLE_RESPONSE, BH_BOOTSTRAP_ON_CPU(cpu), &program)) return false;
-    *out = (bh_share_parent_t){.self_process_cap = g_self_process_cap,
+    *out = (bh_share_parent_t){.self_process_cap = rt_self_process_cap(),
         .process_cap = program.process_cap, .event_cap = program.event_cap,
         .send_cap = program.send_cap, .child_home = cpu};
     return true;
@@ -478,7 +348,7 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         rt_fail("RT_SUPERVISOR_ERROR: threads of a program did not work or did not end\n", 13);
     }
     rt_log("RT_PROGRAMS: THREADS\n");
-    const int32_t step = bh_executable_check(g_bootstrap_cap, g_self_process_cap, BH_RT_TASK_MODULE);
+    const int32_t step = bh_executable_check(rt_bootstrap_cap(), rt_self_process_cap(), BH_RT_TASK_MODULE);
     if (step != 0) {
         rt_log_step(step);
         rt_fail("RT_SUPERVISOR_ERROR: executable images did not work\n", 19);
@@ -610,16 +480,14 @@ void _start(const bharat_user_startup_t *startup) {
         rt_fail("RT_SUPERVISOR_ERROR: Invalid root launch contract\n", 3);
     }
 
-    g_bootstrap_cap = (uint32_t)startup->bootstrap.bootstrap_cap;
-    g_self_process_cap = (uint32_t)startup->bootstrap.self_process_cap;
-    g_home_cpu = startup->bootstrap.home_core_id;
+    rt_programs_begin(&startup->bootstrap);
     rt_run_programs(&startup->bootstrap);
     rt_verify_flash_xip();
 
     rt_log("RT_RUNTIME: STABLE\n");
 #if defined(BHARAT_RESPONSE_BENCHMARK)
-    const response_parent_t response = {.self_process_cap = g_self_process_cap,
-        .bootstrap_cap = g_bootstrap_cap, .online = startup->bootstrap.online_core_mask,
+    const response_parent_t response = {.self_process_cap = rt_self_process_cap(),
+        .bootstrap_cap = rt_bootstrap_cap(), .online = startup->bootstrap.online_core_mask,
         .launch = rt_launch_response, .end = rt_end_response};
     response_run_parent(&response);
 #endif

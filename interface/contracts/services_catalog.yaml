@@ -23,28 +23,45 @@ services:
     module_id: sensor_hub
     boot_class: CORE
     dependencies: []
-    supported_runtime_models: [STATIC]
+    supported_runtime_models: [STATIC, FULL]
 
   actuator_manager:
     executable: actuator_manager
     module_id: actuator_manager
     boot_class: CORE
     dependencies: []
-    supported_runtime_models: [STATIC]
+    supported_runtime_models: [STATIC, FULL]
 
   machine_controller:
     executable: machine_controller
     module_id: machine_controller
     boot_class: CORE
     dependencies: [sensor_hub, actuator_manager]
-    supported_runtime_models: [STATIC]
+    supported_runtime_models: [STATIC, FULL]
 
   conveyor_simulator:
     executable: conveyor_simulator
     module_id: conveyor_simulator
     boot_class: CORE
     dependencies: [machine_controller]
-    supported_runtime_models: [STATIC]
+    supported_runtime_models: [STATIC, FULL]
+
+  # Does for init what rt-supervisor does alone: looks after the machine programs, with a time budget
+  machine_supervisor:
+    executable: machine_supervisor
+    module_id: machine_supervisor
+    boot_class: CORE
+    dependencies: [conveyor_simulator, machine_load, process_manager]
+    supported_runtime_models: [FULL]
+
+  # Not a service: the programs that try to disturb the machine. A name of its own, because every
+  # static image has rt_task by default, and no other image shall
+  machine_load:
+    executable: rt_task
+    module_id: rt_task
+    boot_class: CORE
+    dependencies: []
+    supported_runtime_models: [FULL]
 
   energy_meter_simulator:
     executable: energy_meter_simulator
