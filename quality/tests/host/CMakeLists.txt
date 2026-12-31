@@ -1076,6 +1076,17 @@ target_include_directories(host_test_robotics_demo PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include)
 add_test(NAME host_test_robotics_demo COMMAND host_test_robotics_demo)
 
+add_executable(host_test_sensor_acquisition
+    services/test_sensor_acquisition.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c)
+target_include_directories(host_test_sensor_acquisition PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+target_compile_definitions(host_test_sensor_acquisition PRIVATE BHARAT_HOST_TEST BH_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME host_test_sensor_acquisition COMMAND host_test_sensor_acquisition)
+
 add_executable(test_vehicle_sensor_time
     test_vehicle_sensor_time.c
     ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
