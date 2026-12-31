@@ -51,8 +51,10 @@ kstatus_t process_copy_current(const trap_frame_t *frame, uintptr_t user_sp,
 
 void process_copy_discard(bh_process_t *copy) {
     copy->unattended = true; /* if a CPU does not answer now, it is destroyed later */
+    const uint32_t begun = sched_begin_long_work();
     if (copy->main_thread) (void)thread_destroy(copy->main_thread);
     (void)process_destroy(copy);
+    sched_end_long_work(begun);
 }
 
 kstatus_t process_copy_write(const bh_process_t *copy, uintptr_t address, const void *bytes,

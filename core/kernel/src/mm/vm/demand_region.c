@@ -317,6 +317,7 @@ void demand_region_free_pages(address_space_t *aspace, vm_region_t *region) {
         page->object_id = 0U;
         mm_free_page(page_to_phys(page));
         mem_account_uncharge(aspace->account, PAGE_SIZE);
+        sched_pause_long_work();
     }
     shared_pages_free(aspace, region);
 }

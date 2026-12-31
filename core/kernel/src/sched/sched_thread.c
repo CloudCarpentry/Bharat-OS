@@ -21,13 +21,16 @@ bool process_is_here(const bh_process_t *process, uint64_t process_id) {
 
 kstatus_t process_free_old_space(bh_process_t *process) {
   if (!process->old_space) return K_OK;
+  const uint32_t begun = sched_begin_long_work();
   const kstatus_t status = (kstatus_t)aspace_destroy(process->old_space);
+  sched_end_long_work(begun);
   if (status == K_OK) process->old_space = NULL;
   return status;
 }
 
-/* Every step may be repeated, and the slot stays in use until all are done. */
-static kstatus_t process_finish(process_slot_t *slot) {
+/* Every step may be repeated, and the slot stays in use until all are done. More urgent threads
+ * may run between two steps. */
+static kstatus_t process_finish_steps(process_slot_t *slot) {
   const personality_ops_t *personality = slot->process.personality_ops;
   if (personality && personality->process_ended) personality->process_ended(&slot->process);
 
@@ -38,6 +41,7 @@ static kstatus_t process_finish(process_slot_t *slot) {
   if (table) {
     for (uint32_t i = 0; i < cap_table_slots(table); ++i) {
       capability_entry_t *entry = cap_table_entry(table, i);
+      if (entry->in_use) sched_pause_long_work();
       uint32_t handle = entry->id | (entry->generation << 16);
       if (entry->in_use && entry->type == CAP_TYPE_PROCESS &&
           entry->object_ref == (uint64_t)(uintptr_t)&slot->process) {
@@ -87,6 +91,13 @@ static kstatus_t process_finish(process_slot_t *slot) {
   return K_OK;
 }
 
+static void process_finish(process_slot_t *slot) {
+  if (slot->finishing) return; /* the thread that does it only pauses */
+  slot->finishing = true;
+  (void)process_finish_steps(slot);
+  slot->finishing = false;
+}
+
 kstatus_t process_destroy(bh_process_t *process) {
   if (!process) {
     return K_ERR_INVALID_ARG;
@@ -120,7 +131,7 @@ kstatus_t process_destroy(bh_process_t *process) {
   /* The caller may lose its own capability to the process in the first step, so it could
    * not ask again if a later one fails. */
   slot->ended = true;
-  (void)process_finish(slot);
+  process_finish(slot);
   return K_OK;
 }
 
@@ -186,7 +197,7 @@ void sched_finish_ended_processes(void) {
   process_slot_t *slots = (process_slot_t *)sched_local_rq()->processes;
   for (size_t i = 0; i < SCHED_MAX_PROCESSES; ++i) {
     if (slots[i].in_use != 0U && slots[i].ended) {
-      (void)process_finish(&slots[i]);
+      process_finish(&slots[i]);
     } else if (slots[i].in_use != 0U &&
                __atomic_load_n(&slots[i].process.ending, __ATOMIC_ACQUIRE)) {
       if (slots[i].process.threads != 0U) (void)process_end_threads(&slots[i].process);

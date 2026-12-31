@@ -2,6 +2,7 @@
 #include "sched_internal.h"
 #include "sched_completion_protocol.h"
 #include "hal/hal_ipi.h"
+#include "arch/cpu_relax.h"
 #include "mm/prot_domain.h"
 #include "ipc/mk_proto.h"
 #include "panic.h"
@@ -319,6 +320,25 @@ static bool sched_outranks_waiting(sched_rq_t *rq) {
                               : current->priority < (uint32_t)best);
 }
 
+/* Is no waiting thread better than the running one? */
+static bool sched_nobody_is_better(sched_rq_t *rq) {
+  const bh_thread_t *current = rq->current_thread;
+  if (!sched_may_go_on(rq)) {
+    return false;
+  }
+  if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
+    const bh_thread_t *next = sched_cfs_pick_next(rq);
+    return !next || next->vruntime >= current->vruntime;
+  }
+  if (rq->policy == SCHED_POLICY_EDF) {
+    return sched_outranks_waiting(rq);
+  }
+  const bool highest = rq->policy != SCHED_POLICY_ROUND_ROBIN;
+  const int best = sched_pick_priority_from_bitmap(rq, highest);
+  return best < 0 || (highest ? current->priority >= (uint32_t)best
+                              : current->priority <= (uint32_t)best);
+}
+
 void sched_irq_work_add(sched_irq_work_t *work) {
   if (work->queued) return;
   sched_rq_t *rq = sched_local_rq();
@@ -340,6 +360,7 @@ typedef enum {
   SCHED_TURN_GIVEN_UP, /* the thread yields, sleeps or ends */
   SCHED_TURN_OVER,     /* its time is over, or a better one is ready */
   SCHED_TURN_INTERRUPTED,
+  SCHED_TURN_PAUSED, /* only a better one may run */
 } sched_turn_t;
 
 static void sched_serve_and_choose(sched_turn_t turn) {
@@ -444,8 +465,9 @@ static void sched_serve_and_choose(sched_turn_t turn) {
     return;
   }
 
-  if ((may_keep_turn && sched_keeps_turn(rq)) ||
-      (turn != SCHED_TURN_GIVEN_UP && sched_outranks_waiting(rq))) {
+  if (turn == SCHED_TURN_PAUSED ? sched_nobody_is_better(rq)
+                                : (may_keep_turn && sched_keeps_turn(rq)) ||
+                                      (turn != SCHED_TURN_GIVEN_UP && sched_outranks_waiting(rq))) {
     rq->ready_added = false;
     sched_publish_load(rq);
     hal_irq_restore(irq_state);
@@ -471,6 +493,28 @@ void sched_give_way(void) {
       sched_pick_priority_from_bitmap(rq, 1) > (int)rq->current_thread->priority) {
     sched_serve_and_choose(SCHED_TURN_OVER);
   }
+}
+
+void sched_pause_long_work(void) {
+  bh_thread_t *thread = sched_current_thread();
+  if (!thread || !thread->long_work) {
+    return;
+  }
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  /* Some CPUs have interrupts off during a whole system call. The handlers note what came. */
+  hal_cpu_enable_interrupts();
+  arch_cpu_relax();
+  (void)hal_irq_save_disable();
+  sched_rq_t *rq = sched_local_rq();
+  if (rq->deferred_ticks != 0U || rq->irq_work != NULL || rq->remote.resched_pending != 0U ||
+      (SCHED_HAS_OTHER_CPUS && !sched_cmd_ring_empty(&rq->remote.cmd_ring)) ||
+      !sched_nobody_is_better(rq)) {
+    /* What the scheduler itself cleans up is no part of this work */
+    thread->long_work = false;
+    sched_serve_and_choose(SCHED_TURN_PAUSED);
+    thread->long_work = true;
+  }
+  hal_irq_restore(irq_state);
 }
 
 #if SCHED_HAS_BUDGETS

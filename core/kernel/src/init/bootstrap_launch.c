@@ -133,8 +133,10 @@ static uint32_t objects_of(const bh_process_t *process, mem_account_object_t kin
 }
 
 static void destroy_program(bh_process_t *child) {
+    const uint32_t begun = sched_begin_long_work();
     if (child->main_thread) (void)thread_destroy(child->main_thread);
     (void)process_destroy(child);
+    sched_end_long_work(begun);
 }
 
 /* From now on the program's system calls mean what they mean in that personality. */
@@ -154,9 +156,13 @@ static kstatus_t create_program(const program_spec_t *spec, bh_process_t **out,
     bh_process_t *child = NULL;
     kstatus_t status = process_create_for(spec->name, spec->starter, &child);
     if (status != K_OK) return status;
+    child->launching = true; /* others may look at it before it is complete */
     status = set_personality(child, spec->personality);
-    if (status == K_OK)
+    if (status == K_OK) {
+        const uint32_t begun = sched_begin_long_work();
         status = bh_user_image_load(child, child->addr_space, &spec->image, loaded);
+        sched_end_long_work(begun);
+    }
     if (status == K_OK) {
         arch_user_entry_t entry = {.flags = 0x42554855454e5452ULL};
         status = arch_user_entry_prepare(&entry, child->addr_space, loaded->entry_point,
@@ -175,7 +181,6 @@ static kstatus_t create_program(const program_spec_t *spec, bh_process_t **out,
         destroy_program(child);
         return status;
     }
-    child->launching = true;
     child->entry_point = loaded->entry_point;
     const personality_ops_t *ops = child->personality_ops;
     const uint32_t priority = ops && ops->start_priority != 0U && ops->start_priority < spec->priority
@@ -381,7 +386,12 @@ static kstatus_t process_op_here(process_op_t *op) {
         }
 #endif
         op->launch_event_cap = child->launch_event_cap;
-        return process_destroy(child);
+        {
+            const uint32_t begun = sched_begin_long_work();
+            status = process_destroy(child);
+            sched_end_long_work(begun);
+        }
+        return status;
     default:
         return K_ERR_UNSUPPORTED;
     }
@@ -636,13 +646,16 @@ static kstatus_t create_image_here(const program_spec_t *spec, capability_table_
 static kstatus_t copy_image(uint8_t *bytes, uint64_t address, size_t size) {
     /* Each fault-safe copy is page-bounded; usercopy deliberately rejects
      * a single copy exceeding its small-buffer limit. */
-    for (size_t offset = 0; offset < size; offset += PAGE_SIZE) {
+    const uint32_t begun = sched_begin_long_work();
+    bh_status_t copied = BH_OK;
+    for (size_t offset = 0; offset < size && copied == BH_OK; offset += PAGE_SIZE) {
         const size_t amount = size - offset < PAGE_SIZE ? size - offset : PAGE_SIZE;
-        const bh_status_t copied =
-            bh_copy_from_user(bytes + offset, (const void *)(uintptr_t)(address + offset), amount);
-        if (copied != BH_OK) return bh_status_to_kstatus(copied);
+        copied = bh_copy_from_user(bytes + offset,
+                                   (const void *)(uintptr_t)(address + offset), amount);
+        sched_pause_long_work();
     }
-    return K_OK;
+    sched_end_long_work(begun);
+    return copied == BH_OK ? K_OK : bh_status_to_kstatus(copied);
 }
 
 /* Creates the program on this CPU, and tells the launcher at result about it. */

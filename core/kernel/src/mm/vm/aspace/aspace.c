@@ -14,6 +14,7 @@
 #include "../../../../include/mm/vm_mapping.h"
 #include "../../../../include/mm/mpu_user_window.h"
 #include "../../../../include/mm/demand_region.h"
+#include "sched/sched.h"
 #include "../../../../include/capability/cap_access.h"
 #include "vm_region_index.h"
 #include "hal/hal_boot.h"
@@ -190,6 +191,7 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
     as->tlb_gen = 1;
     as->active_mask = 0;
     as->state = ASPACE_STATE_CREATED;
+    as->being_freed = false;
     as->regions_tree_root = NULL;
     as->regions = NULL;
     as->region_count = 0;
@@ -226,21 +228,29 @@ static void aspace_free_owned_pages(address_space_t *aspace, const vm_region_t *
             pmm_free_page((void *)page);
             mem_account_uncharge(aspace->account, PAGE_SIZE);
         }
+        sched_pause_long_work();
     }
 }
 
 int aspace_destroy(address_space_t *aspace) {
     if (!aspace) return K_ERR_INVALID_ARG;
-    if (aspace_get_active_mask(aspace) != 0U) return K_ERR_BUSY;
+    if (aspace->being_freed || aspace_get_active_mask(aspace) != 0U) return K_ERR_BUSY;
 
     /* Capabilities must not keep a record of a mapping in a freed address space */
     kstatus_t ended = cap_access_end_object(aspace);
     if (ended != K_OK) return ended;
 
+    /* From here on nobody else finds a region. The lock is not held while they are freed,
+     * because more urgent threads may run in between. */
     spin_lock(&aspace->lock);
+    aspace->being_freed = true;
     aspace->state = ASPACE_STATE_DYING;
-
     vm_region_t *curr = aspace->regions;
+    aspace->regions_tree_root = NULL;
+    aspace->regions = NULL;
+    aspace->region_count = 0;
+    spin_unlock(&aspace->lock);
+
     while (curr) {
         vm_region_t *next = curr->next;
 
@@ -259,11 +269,10 @@ int aspace_destroy(address_space_t *aspace) {
 
         region_free(aspace, curr);
         curr = next;
+        sched_pause_long_work();
     }
-    aspace->regions_tree_root = NULL;
-    aspace->regions = NULL;
-    aspace->region_count = 0;
 
+    spin_lock(&aspace->lock);
     if (aspace->prot_domain && aspace->prot_domain->backend_state == (void*)(uintptr_t)aspace->root_pt) {
         // Handled by prot_domain_destroy
     } else if (active_hal_pt) {

@@ -58,6 +58,7 @@ typedef struct thread_slot {
 typedef struct process_slot {
   uint8_t in_use;
   bool ended; /* only its clean-up is left */
+  bool finishing; /* a thread is at that */
   uint32_t next_free;
   bh_process_t process;
 } process_slot_t;

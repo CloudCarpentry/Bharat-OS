@@ -632,6 +632,7 @@ struct bh_thread {
     bool kernel_work;       /* a program's thread is in the kernel, so it stays on kernel_cpu */
     uint32_t kernel_cpu;    /* its home, except during a visit or a call that runs anywhere */
     bool visiting;          /* since then it ends only when its kernel work is complete */
+    bool long_work;         /* see sched_begin_long_work() */
     uint64_t last_clock_ns; /* what it last read, so that its clock never goes back */
     uintptr_t thread_pointer; /* of the program; while the thread runs, the CPU has it */
 
@@ -984,6 +985,15 @@ kstatus_t sched_visit_cpu(uint32_t cpu);
 /* From now on the calling thread, which is at home, ends only when its kernel work does, so that
  * it can give back what it holds. It has to look at terminate_pending and process->ending. */
 void sched_finish_kernel_work_first(void);
+/* Around long kernel work of the calling thread, such as the start or the end of a program. In it
+ * the thread ends only when the work is complete, as above. begin returns what end needs, so such
+ * work may be part of other such work. */
+uint32_t sched_begin_long_work(void);
+void sched_end_long_work(uint32_t begun);
+/* Between two steps of such work: a thread that is more urgent runs now, and the caller goes on
+ * afterwards on the same CPU. Outside such work it does nothing. The caller holds no lock, and
+ * others may change what it does not own. */
+void sched_pause_long_work(void);
 /* Ends the calling thread, also after the above */
 void sched_leave_kernel_work_and_end(void) __attribute__((noreturn));
 

@@ -125,7 +125,10 @@ static long wait_for_child(bh_syscall_ctx_t *ctx, long number, uintptr_t status_
         linux_family_usage(child, &usage);
         /* From now on nobody finds it. If a CPU does not answer, the kernel frees the rest
          * later. */
-        if (process_destroy(child) != K_OK) continue;
+        const uint32_t begun = sched_begin_long_work();
+        const kstatus_t destroyed = process_destroy(child);
+        sched_end_long_work(begun);
+        if (destroyed != K_OK) continue;
         sched_usage_add(&state->children_usage, &usage);
         /* Another thread may wait for the same child, which is gone now */
         (void)wait_source_notify(&state->children);

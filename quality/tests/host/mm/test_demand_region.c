@@ -10,6 +10,7 @@
 #include "debug/mm_invariants.h"
 #include "hal/hal.h"
 #include "hal/hal_pt.h"
+#include "../sched/long_work_stub.h"
 #include "mm/aspace.h"
 #include "mm/demand_region.h"
 #include "hal/hal_mm.h"
@@ -414,6 +415,26 @@ static void test_pages_go_together(void) {
     assert(vm_unmap_region(g_space, AT(0), 6U * PAGE_SIZE) == K_OK && g_unmaps == 2U);
     assert(used_pages() == 0U && g_account->used == g_idle);
     end();
+}
+
+/* While the thread that removes a program lets others run, they find nothing to use or to free */
+static void others_find_nothing(void) {
+    assert(aspace_lookup_region(g_space, AT(0)) == NULL);
+    assert(aspace_destroy(g_space) == K_ERR_BUSY);
+}
+
+static void test_removal_pauses(void) {
+    begin();
+    vm_region_t *region = NULL;
+    assert(demand_region_reserve(g_space, AT(0), 6U * PAGE_SIZE, RW, 0U, VM_INHERIT_NONE,
+                                 &region) == K_OK);
+    for (uint32_t i = 0; i < 6U; ++i)
+        assert(touch(AT(i), VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    g_long_work_pauses = 0U;
+    g_in_long_work_pause = others_find_nothing;
+    end();
+    g_in_long_work_pause = NULL;
+    assert(g_long_work_pauses >= 6U); /* one for each page */
 }
 
 #ifdef BHARAT_ENABLE_DEMAND_PAGING
@@ -887,6 +908,7 @@ int main(void) {
     test_close_frees_after_the_flush();
     test_linux_style_parts();
     test_pages_go_together();
+    test_removal_pauses();
     test_copy();
     test_parts_left_out();
     test_shared_until_written();
