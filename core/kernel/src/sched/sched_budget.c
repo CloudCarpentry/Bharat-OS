@@ -314,10 +314,9 @@ static bool is_real_time_with_budget(const bh_thread_t *thread, uint32_t cpu) {
 #if defined(BHARAT_SCHED_BUDGET_REQUIRED)
 bool sched_budget_permits(const bh_process_t *program, uint32_t cpus, uint32_t priority) {
     if (!program || !is_real_time_level(priority)) return true;
-    /* Its system calls run at home, with the same priority */
-    cpus |= 1U << program->owner_core_id;
     for (uint32_t cpu = 0; cpu < g_active_core_count; ++cpu) {
-        if ((cpus & (1U << cpu)) != 0U && sched_cpu_runs(cpu, priority) &&
+        /* Its system calls run at home with the same priority, whatever else that CPU takes */
+        if ((cpu == program->owner_core_id || ((cpus & (1U << cpu)) != 0U && sched_cpu_runs(cpu, priority))) &&
             __atomic_load_n(&program->budget_on[cpu], __ATOMIC_ACQUIRE) == NONE) return false;
     }
     return true;

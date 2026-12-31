@@ -863,8 +863,8 @@ void sched_system_time(uint32_t cpu, sched_system_time_t *out);
 #endif
 
 /* With BHARAT_SCHED_BUDGET_REQUIRED a thread of a program gets a real-time priority (8 to 23) only
- * if the program has a budget on each CPU that takes such threads, of those where the thread may
- * run and the home of the program. Whoever sets a priority or an affinity for a program asks this
+ * if the program has a budget at its home, where its system calls run, and on each other CPU where
+ * the thread may run and that takes such threads. Whoever sets a priority or an affinity for a program asks this
  * first. System priorities need none. Locks may still raise a thread for a while. */
 #if SCHED_HAS_BUDGETS && defined(BHARAT_SCHED_BUDGET_REQUIRED)
 bool sched_budget_permits(const bh_process_t *program, uint32_t cpus, uint32_t priority);

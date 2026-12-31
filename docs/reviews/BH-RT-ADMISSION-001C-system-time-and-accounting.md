@@ -29,11 +29,11 @@ CPUs that take real-time programs, from `core/kernel/src/sched/cpu_partition.c`:
 |---|---|---|
 | 1 | The first program could give away 100% of a CPU. Work that the kernel does in [pauses](../architecture/kernel/scheduler/realtime.md#long-work-in-the-kernel), like ending a program, then never went on | **A, this change** |
 | 2 | A program with a system priority had no limit, and could keep every budget on its CPU from being used | **A, this change** |
-| 3 | A system call runs on the home CPU. If that takes no real-time programs, the program needs no budget there, so its calls have no limit | B |
-| 4 | Messages from other CPUs and interrupts are charged to the program that they interrupt. Nobody counts them | B, measured in D |
+| 3 | A system call runs on the home CPU. If that takes no real-time programs, the program needs no budget there, so its calls have no limit | **B, done**. It now needs one there |
+| 4 | Messages from other CPUs and interrupts are charged to the program that they interrupt. Nobody counts them | **B, written down** in [Time Accounting](../architecture/kernel/scheduler/time-accounting.md#who-pays-for-work-that-is-done-for-somebody). Measured in D |
 | 5 | A service that works for a program uses its own time and its own priority | B looks at it, C decides for the chosen products |
-| 6 | A holder of a lock is raised also on a CPU where its program has no budget. There it has no limit | B |
-| 7 | A holder whose budget is used up rests with the lock. Whoever waits for it waits until the next period | B |
+| 6 | A holder of a lock is raised also on a CPU where its program has no budget. There it has no limit | B, second change |
+| 7 | A holder whose budget is used up rests with the lock. Whoever waits for it waits until the next period | B, second change |
 | 8 | `rt-supervisor` and the services of the RT and MIX products give no budgets to their own programs, apart from the checks | C |
 | 9 | Budgets end at a tick of 1 to 4 ms, and a wake-up comes at a tick | D |
 | 10 | A longest time with interrupts off, in the kernel or under a lock is measured in an emulator only | D |
@@ -133,13 +133,14 @@ Each is a change of its own, and starts when the one before is merged.
 
 **B. Home and remote work, and locks.** Two changes.
 
-1. *System calls and messages.* Today every place that uses time charges the thread that runs. What is missing is a limit on a
-   home CPU without a budget, and a count of the time that messages and interrupts take from a program. The first idea is to
-   ask for a budget on such a home CPU too, which needs no new interface. It is to be compared with a limit that all such
-   system calls share, like the one for the system.
-2. *Locks.* Three ways are to be compared for a holder without a budget or with a used-up one: it uses the budget of the thread
-   that waits, it gets a small fixed amount, or it goes on until it frees the lock and pays later. The first is the most exact and
-   needs the most code, and it has to cross CPUs. **The choice goes to the owner before anything is built.**
+1. *System calls and messages*, done. A real-time program needs a budget on its home CPU, whatever else that CPU takes. In a host
+   test a program with 1 of 10 ms at home makes one system call of 8 ms after the other from another CPU. A background program at
+   home gets 379 of 400 ms, and 155 of 400 ms if the kernel does not limit the calls. No interface changes. Interrupts and messages
+   from other CPUs are still charged to the program that they interrupt, and only described.
+2. *Locks.* Only threads of one program share such locks, and on one CPU they share the budget. So the gap is a holder on another
+   CPU than the waiting thread. In a host test, one without a budget there kept 99 of 100 ms from a program with a budget of 8 of
+   10 ms. The owner chose on 2026-12-31: each product reserves a small amount of time for such holders on each CPU, so that they
+   always finish and take no budget from others.
 
 **C. One RT and one MIX product with required budgets.** Each service gets a class: trusted system, real-time with a budget,
 or background. Then start, requests, failure, restart and overload are tested. The default of the build does not change. Whether a
