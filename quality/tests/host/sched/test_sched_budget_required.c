@@ -48,8 +48,73 @@ static void test_rule(void) {
 
   g_best_effort_cpu = 2U; /* takes no real-time threads, so nobody needs a budget there */
   assert(sched_budget_permits(g_program, ALL, TASK));
+  g_best_effort_cpu = 0U; /* but at home always, because its system calls run there */
   sched_budget_end_program(g_program);
   assert(!sched_budget_permits(g_program, 1U, TASK));
+  give(g_program, 1U);
+  assert(!sched_budget_permits(g_program, 2U, TASK));
+  give(g_program, 0U);
+  assert(sched_budget_permits(g_program, 2U, TASK));
+}
+
+static uint32_t time_us(const bh_process_t *program) {
+  sched_usage_t usage;
+  process_usage(program, &usage);
+  return (uint32_t)sched_usage_time_us(&usage);
+}
+
+/* Nobody gives up a turn, only interrupts switch */
+static void compute_for_a_tick(void) {
+  g_now += BH_KTIME_NS_PER_MS;
+  for (g_cpu = 0U; g_cpu < CPUS; ++g_cpu) {
+    const bool rung = (g_rung & (1U << g_cpu)) != 0U;
+    g_rung &= ~(1U << g_cpu);
+    if (rung) sched_handle_ipi(HAL_IPI_RESCHEDULE);
+    sched_on_timer_tick();
+  }
+  g_cpu = 0U;
+}
+
+/* A program computes on CPU 1 and makes one system call of 8 ms after the other. They run on CPU 0, which
+ * takes no real-time programs, and where a background program has work too. */
+static void test_a_flood_of_system_calls_from_another_cpu(void) {
+  bh_thread_t *t = start();
+  for (g_cpu = 0U; g_cpu < CPUS; ++g_cpu) sched_tick_init(rq_of(g_cpu));
+  g_cpu = 0U;
+  bh_process_t *other = process_create("background");
+  bh_thread_t *background = thread_of(other);
+  background->kernel_work = false;
+  assert(sched_set_priority(background->thread_id, BACKGROUND) == 0);
+  assert(sched_set_affinity(background->thread_id, 1U) == 0);
+  g_best_effort_cpu = 0U;
+  give(g_program, 1U);
+  assert(sched_place_thread(t, 2U, TASK) == K_ERR_DENIED);
+  give(g_program, 0U);
+  assert(sched_place_thread(t, 2U, TASK) == K_OK);
+  run_all(20U);
+  assert(t->owner_cpu == 1U && t->priority == TASK);
+
+  const uint32_t before = time_us(other);
+  uint32_t calls = 0U;
+  uint32_t work_ms = 0U;
+  for (uint32_t i = 0; i < 400U; ++i) {
+    g_cpu = t->owner_cpu;
+    if (t->migration_state == SCHED_MIG_NONE && sched_current_thread() == t) {
+      if (g_cpu == 1U) { /* a call begins, and needs its home */
+        ++calls;
+        work_ms = 0U;
+        sched_begin_kernel_work_here();
+        t->kernel_cpu = 0U;
+        (void)sched_migrate_tid(t->thread_id, 0U);
+      } else if (work_ms++ == 8U) {
+        t->kernel_work = false;
+        (void)sched_migrate_tid(t->thread_id, 1U);
+      }
+    }
+    compute_for_a_tick();
+  }
+  /* It keeps coming, and gets 1 ms of 10 there. Without the limit the other one gets less than half. */
+  assert(calls >= 3U && time_us(other) - before >= 350000U);
 }
 
 static void test_thread_calls(void) {
@@ -160,6 +225,7 @@ static void test_copy_of_a_program_starts_without(void) {
 
 int main(void) {
   test_rule();
+  test_a_flood_of_system_calls_from_another_cpu();
   test_thread_calls();
   test_place_goes_to_the_budget_first();
   test_place_of_a_system_thread();

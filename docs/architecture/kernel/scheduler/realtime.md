@@ -63,8 +63,8 @@ The build option `BHARAT_SCHED_BUDGET_REQUIRED` closes the gap that a program wi
 in every product, and the reasons are in [ADR-057](../../../adr/ADR-057-time-budgets.md#a-budget-as-a-condition).
 Set it with `cmake_defs` in the YAML file of a target. With the option:
 
-- **A thread of a program gets a real-time priority, 8 to 23, only where the program has a budget.** It needs one on each
-  CPU where the thread may run and which takes real-time programs, and on such a home CPU too. So launchers give the
+- **A thread of a program gets a real-time priority, 8 to 23, only where the program has a budget.** It needs one on its
+  home CPU, where its system calls run, and on each other CPU where the thread may run and which takes real-time programs. So launchers give the
   budget first, then choose the CPUs and the priority with `BH_PROCESS_OP_PLACE`, and then start the program.
 - **Otherwise the request fails** with `BH_ERR_ACCESS_DENIED` and changes nothing. That counts for the start of a program,
   its placement, new threads, and changes of the priority or the CPUs. In a Linux program `sched_setscheduler()` fails
@@ -76,8 +76,10 @@ Set it with `cmake_defs` in the YAML file of a target. With the option:
   `services/namesvc;services/process_manager`. Their launcher raises the others once they have a budget.
 - **Priorities from 24 on need no budget**, and a thread that has a lock still inherits the priority of one that waits.
 
-**A CPU for the system can take real-time programs too.** In the profile RT with two CPUs, CPU 0 does. A program that has
-its home there and computes on CPU 1 needs a budget on both. With four CPUs, CPU 0 takes none, and one budget is enough.
+**The home needs a budget even if that CPU takes no real-time programs**, like CPU 0 in the profile RT with four CPUs. The
+system calls run there with the priority of the program, and without a limit they could keep services in the background from
+running. A program whose home is the CPU where it computes needs only one budget. A launcher chooses the home at the start.
+At most 7 programs have a budget on a CPU, so do not give many real-time programs their home on the same one.
 
 The [targets with `_smp_budget`](../../../testing/run-matrix.md) in their name boot with the option on all five
 architectures.
@@ -308,9 +310,8 @@ for programs.
 - **A program without a budget is not limited.** If it never stops computing, it keeps its CPU, and every program
   of lower priority there gets nothing, whatever budget that one has. Only with
   [`BHARAT_SCHED_BUDGET_REQUIRED`](#a-budget-as-a-condition) it cannot have a real-time priority.
-- **That option leaves two ways without a limit.** A trusted program with a system priority needs no budget. And the system calls
-  of a real-time program whose home CPU takes no real-time programs, as CPU 0 in the profile RT with several CPUs, run
-  there without one.
+- **That option leaves two ways without a limit.** A trusted program with a system priority needs no budget. And a thread that
+  has a lock can get a real-time priority from one that waits, on a CPU where its program has no budget.
 - **System programs have a limit only in a product that sets [`BHARAT_SCHED_SYSTEM_BUDGET_US`](#time-for-the-system).**
   It is one limit for all of them on a CPU, and a program cannot read how much of it was used.
 - **`rt-supervisor` only checks the budgets.** Its other programs have none yet, and it has no reaction to a missed

@@ -279,16 +279,13 @@ static bool rt_check_memory(const bharat_bootstrap_info_t *boot, uint32_t role,
     return true;
 }
 
+#if defined(BH_SYSTEM_BUDGETS_US)
 static bool rt_cpu_runs_tasks(uint32_t cpu) {
-#if BH_BUDGET_REQUIRED || defined(BH_SYSTEM_BUDGETS_US)
     bh_system_info_t info = {0};
     return bh_shared_invoke(g_bootstrap_cap, BH_BOOTSTRAP_OP_QUERY_SYSTEM, (const void *)(uintptr_t)cpu,
                             &info) == 0 && (bh_system_info_cpu_runs(&info) & BH_CPU_RUNS_TASK) != 0U;
-#else
-    (void)cpu;
-    return false; /* nobody needs to know */
-#endif
 }
+#endif
 
 /* Runs a check with two programs on each other CPU, or on the only one, twice: what a program was
  * given is there again after its end. The second time the programs may have another home. */
@@ -307,7 +304,7 @@ static bool rt_check_pairs(const bharat_bootstrap_info_t *boot, const uint32_t r
             parents[k] = (bh_share_parent_t){.self_process_cap = g_self_process_cap,
                 .process_cap = programs[k].process_cap, .event_cap = programs[k].event_cap,
                 .send_cap = programs[k].send_cap, .child_home = cpu,
-                .real_time_home = home != cpu && rt_cpu_runs_tasks(home) ? 1U << home : 0U};
+                .other_home = home != cpu ? 1U << home : 0U};
         }
         const int32_t step = run_parent(&parents[0], &parents[1]);
         if (step != 0) {

@@ -34,6 +34,24 @@ like any other. Before, a thread was charged one tick if it happened to run when
 - **The idle thread** is charged like the others.
 - What a thread on another CPU has used since its last tick or switch is missing until the next one.
 
+## Who pays for work that is done for somebody
+
+| Work | Who pays | What limits it |
+|---|---|---|
+| A program's own code, faults and system calls on the CPU where it is | the program, there | its budget there |
+| System calls that need the home CPU | the program, at home. Its thread goes there | its budget there, which a real-time program must have with `BHARAT_SCHED_BUDGET_REQUIRED` |
+| Start and end of a program, and memory that is given back then | who starts or ends it | the priority and [the pauses](realtime.md#long-work-in-the-kernel) |
+| Work of a service after a request | the service | the budget of the service, or the [time for the system](realtime.md#time-for-the-system) |
+| Threads of the kernel itself | nobody else | nothing, but it counts as time for the system |
+| Moving a thread, waking it, or changing its priority on another CPU | the sender for sending. The program that runs there for the rest | the sender's budget, and at most 256 commands of each CPU at a time |
+| Taking pages out of the TLB of other CPUs | the same | the sender's budget. It waits for the answers |
+| Clean-up of an ended thread, and other work in a tick | the program that the tick interrupts | a few steps in each tick |
+| Interrupts of devices | the program that they interrupt | nothing in the kernel |
+
+In the last four rows somebody pays for work that is not theirs. This is **interference that is known and not measured for
+each program**. Include it in `kernel_us` of `bharat/rt_response.h`, from a measurement on the board. A separate count for
+interrupts belongs to the work on [exact deadlines](#proposed-deadline-migration).
+
 ## How it is stored
 
 `sched_usage_t` holds whole milliseconds and the rest in steps of the clock, both in 32 bits. A CPU with 32 bits

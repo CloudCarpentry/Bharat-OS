@@ -73,6 +73,10 @@ each has to give its real-time programs budgets first.
 - **A copy of a Linux program gets no CPU time of its own**, and starts in the background. Linux programs may expect that a
   child keeps the priority, so this is a restriction of such builds, to be reviewed with the rest of the compatibility.
   An authorized launcher can admit the child.
+- **The home CPU always needs a budget**, also if it takes no real-time programs. System calls run there with the priority of
+  the program, so a flood of them could keep the background programs of that CPU from running. Charging the budget of the CPU
+  where the program computes would need a message for each call, and would promise time that this CPU does not have. A limit
+  that all programs share would let one of them stop the calls of the others.
 - **The CPU that owns a thread decides.** Two threads can change the priority and the CPUs of a third one at the same
   time, and each change alone would be allowed.
 - **Only RT and MIX.** The profile GP has no budgets, and a build with both does not configure.

@@ -15,7 +15,7 @@
 #define BH_BUDGET_RUNAWAY_US 6000U
 /* Together 90 %. So a second run fails if the first one did not give its time back. */
 #define BH_BUDGET_PERIODIC_US 3000U
-#define BH_BUDGET_HOME_US 1000U /* for system calls, if these run on another real-time CPU */
+#define BH_BUDGET_HOME_US 1000U /* for system calls, if these run on another CPU */
 #define BH_BUDGET_ROUNDS 20U
 #define BH_BUDGET_MSG_GO 42U
 #define BH_BUDGET_KERNEL_US 1000U /* for the calculation. A guess, not measured */
@@ -104,9 +104,9 @@ static inline int32_t bh_budget_run_parent(const bh_share_parent_t *runaway,
     if (bh_budget_give(periodic->process_cap, cpu, BH_BUDGET_PERIODIC_US) != 0) return 8;
 
 #if BH_BUDGET_REQUIRED
-    /* Their system calls run on another CPU, and it takes real-time programs too */
-    if (runaway->real_time_home != 0U) {
-        const uint32_t home = (uint32_t)__builtin_ctz(runaway->real_time_home);
+    /* Their system calls run on another CPU, with the same priority */
+    if (runaway->other_home != 0U) {
+        const uint32_t home = (uint32_t)__builtin_ctz(runaway->other_home);
         if (bh_shared_invoke(runaway->process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1UL << cpu),
                              (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != BH_ERR_ACCESS_DENIED) return 21;
         if (bh_budget_give(runaway->process_cap, home, BH_BUDGET_HOME_US) != 0 ||
