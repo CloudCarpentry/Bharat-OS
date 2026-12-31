@@ -34,6 +34,13 @@ void hal_timer_tick(void);
  * architecture does not provide one; scheduling is then cooperative only. */
 int hal_timer_tick_start(uint32_t tick_hz);
 
+/* Counter steps from now to the next tick, if the current one is served `late` steps after it was
+ * due. Ticks stay on schedule by that. Counted from now instead, each delay would move all later
+ * ticks too. Those that passed meanwhile do not interrupt any more, the scheduler counts them. */
+static inline uint32_t hal_timer_next_tick(uint32_t interval, uint32_t late) {
+    return interval - (late < interval ? late : late % interval);
+}
+
 bool hal_timer_is_per_cpu(void);
 
 // Timer Capabilities

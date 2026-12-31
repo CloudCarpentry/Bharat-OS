@@ -2,11 +2,15 @@
 #include "hal/hal_discovery.h"
 #include "../include/riscv_priv.h"
 #include "../../arch/riscv/boot/sbi.h"
+#include "bharat/cpu_limits.h"
+#include "hal/hal.h"
 
 static uint32_t g_timer_timebase_freq_lo = 0;
 static uint32_t g_timer_interval; /* time counter steps per tick */
+static uint32_t g_deadline_lo[MAX_CPUS]; /* the comparator cannot be read back */
 
 static void rv32_set_deadline(uint64_t deadline) {
+    g_deadline_lo[hal_cpu_get_id()] = (uint32_t)deadline;
 #if defined(BHARAT_RISCV_PRIV_MODE_M)
     sbi_set_timer(deadline);
 #else
@@ -31,7 +35,9 @@ void hal_timer_init_cpu_local(uint32_t cpu_id) {
 
 // hal_timer_isr: called by trap dispatcher on timer interrupt
 void hal_timer_isr(void) {
-    rv32_set_deadline(hal_timer_read_counter() + g_timer_interval);
+    uint64_t now = hal_timer_read_counter();
+    uint32_t late = (uint32_t)now - g_deadline_lo[hal_cpu_get_id()];
+    rv32_set_deadline(now + hal_timer_next_tick(g_timer_interval, late));
     hal_timer_tick();
 }
 

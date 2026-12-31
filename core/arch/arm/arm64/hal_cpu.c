@@ -277,9 +277,13 @@ int hal_timer_tick_start(uint32_t tick_hz) {
 }
 
 void hal_timer_isr(void) {
-  // Acknowledge and re-arm timer (cntp_tval_el0 is a countdown timer, writing
-  // to it re-arms it and clears the interrupt condition)
-  __asm__ volatile("msr cntp_tval_el0, %0" : : "r"(g_timer_interval));
+  // The countdown goes on below zero, so it tells how late this is. Writing to it re-arms the
+  // timer and clears the interrupt condition.
+  uint64_t left;
+  __asm__ volatile("mrs %0, cntp_tval_el0" : "=r"(left));
+  uint32_t late = (int32_t)(uint32_t)left < 0 ? 0U - (uint32_t)left : 0U;
+  uint64_t next = hal_timer_next_tick((uint32_t)g_timer_interval, late);
+  __asm__ volatile("msr cntp_tval_el0, %0" : : "r"(next));
 
   hal_timer_tick();
 }

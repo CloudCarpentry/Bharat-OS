@@ -129,40 +129,39 @@ Response of the urgent program in µs, median of three boots, and the largest of
 
 | Profile | What | Other programs | p50 | p95 | p99 | Largest |
 |---|---|---|---:|---:|---:|---:|
-| General purpose | Woken by another CPU | none | 187 | 315 | 423 | 701 |
-| General purpose | Woken by another CPU | on CPUs 0, 1, 2, 3 | 662 | 1,727 | 2,192 | 3,856 |
-| Mixed | Woken by another CPU | none | 184 | 334 | 422 | 945 |
-| Mixed | Woken by another CPU | on CPUs 1, 2, 3 | 469 | 1,341 | 1,911 | 2,754 |
-| Mixed | Start of a period | none | 202 | 381 | 530 | 1,095 |
-| Mixed | Start of a period | on CPUs 1, 2, 3 | 925 | 1,986 | 3,696 | 8,009 |
-| Real time | Woken by another CPU | none | 166 | 304 | 423 | 685 |
-| Real time | Woken by another CPU | on CPUs 1, 2, 3 | 521 | 1,524 | 2,027 | 3,007 |
-| Real time | Start of a period | none | 140 | 279 | 543 | 1,092 |
-| Real time | Start of a period | on CPUs 1, 2, 3 | 2,101 | 3,501 | 7,364 | 8,825 |
+| General purpose | Woken by another CPU | none | 108 | 204 | 263 | 745 |
+| General purpose | Woken by another CPU | on CPUs 0, 1, 2, 3 | 650 | 1,659 | 2,102 | 3,495 |
+| Mixed | Woken by another CPU | none | 112 | 202 | 252 | 555 |
+| Mixed | Woken by another CPU | on CPUs 1, 2, 3 | 373 | 1,131 | 1,511 | 2,185 |
+| Mixed | Start of a period | none | 92.9 | 234 | 345 | 807 |
+| Mixed | Start of a period | on CPUs 1, 2, 3 | 710 | 1,715 | 2,256 | 4,866 |
+| Real time | Woken by another CPU | none | 106 | 177 | 242 | 572 |
+| Real time | Woken by another CPU | on CPUs 1, 2, 3 | 434 | 1,331 | 1,667 | 2,307 |
+| Real time | Start of a period | none | 62.8 | 157 | 212 | 526 |
+| Real time | Start of a period | on CPUs 1, 2, 3 | 925 | 2,361 | 3,393 | 6,607 |
 
 What kept a thread waiting beside other programs, in µs, on all CPUs together:
 
 | Profile | What | Times | p50 | p95 | p99 | Longest | Longest in |
 |---|---|---:|---:|---:|---:|---:|---|
-| General purpose | Interrupts off | 316,239 | 12.3 | 590 | 1,180 | 3,167 | a whole visit to the kernel |
-| General purpose | Spinlock held | 125,291 | 1.3 | 45.1 | 147 | 1,421 | aspace_destroy |
-| General purpose | In the kernel without a thread switch | 326,130 | 10.2 | 524 | 1,180 | 10,582 | a thread that had waited in the kernel |
-| Mixed | Interrupts off | 787,635 | 11.3 | 393 | 1,049 | 4,581 | a whole visit to the kernel |
-| Mixed | Spinlock held | 254,612 | 1.4 | 30.7 | 98.3 | 926 | aspace_region_reserve |
-| Mixed | In the kernel without a thread switch | 795,974 | 10.2 | 360 | 1,049 | 8,141 | a thread that had waited in the kernel |
-| Real time | Interrupts off | 244,882 | 81.9 | 1,180 | 1,573 | 3,558 | arch_context_switch |
-| Real time | Spinlock held | 314,471 | 1.4 | 45.1 | 147 | 1,448 | aspace_region_reserve |
-| Real time | In the kernel without a thread switch | 246,052 | 81.9 | 1,180 | 1,573 | 7,602 | a thread that had waited in the kernel |
+| General purpose | Interrupts off | 280,535 | 12.3 | 524 | 1,180 | 2,939 | a whole visit to the kernel |
+| General purpose | Spinlock held | 121,361 | 1.2 | 41.0 | 147 | 1,879 | aspace_region_reserve |
+| General purpose | In the kernel without a thread switch | 289,658 | 10.2 | 492 | 1,180 | 10,481 | a thread that had waited in the kernel |
+| Mixed | Interrupts off | 767,602 | 11.3 | 360 | 1,049 | 2,522 | a whole visit to the kernel |
+| Mixed | Spinlock held | 261,244 | 1.3 | 28.7 | 90.1 | 1,417 | aspace_region_detach |
+| Mixed | In the kernel without a thread switch | 775,849 | 10.2 | 328 | 1,049 | 7,248 | a thread that had waited in the kernel |
+| Real time | Interrupts off | 249,701 | 73.7 | 1,180 | 1,442 | 3,701 | a whole visit to the kernel |
+| Real time | Spinlock held | 319,607 | 1.3 | 45.1 | 131 | 1,141 | aspace_destroy |
+| Real time | In the kernel without a thread switch | 250,379 | 73.7 | 1,180 | 1,442 | 7,915 | a thread that had waited in the kernel |
 
 What follows from them:
 
 - **An urgent program waits for the kernel, not for ordinary programs.** Its response time beside them has the size of the
-  time in the kernel. Of 3,000 periods beside them it finished two too late, and one of 3,000 before the
-  ticks were counted.
-- **Periods start 0.9 to 2.1 ms late beside ordinary programs, in the median.** It was 3.0 to 3.6 ms until the kernel
-  counted the ticks that it loses while interrupts are off (see [Lost ticks](idle-cpus.md#lost-ticks)). The boots differ
-  much: 1.9, 2.1 and 3.9 ms in the real-time profile. A part of the rest is that the timer of ARM64 starts each
-  tick only when it has served the last one. A trial that kept it on time gave 0.9, 1.0 and 1.5 ms. That change is not made.
+  time in the kernel. Of 3,000 periods beside them it finished none
+  too late in these boots. In earlier ones it was one or two.
+- **Periods start 0.7 to 0.9 ms late beside ordinary programs, in the median.** It was 3.0 to 3.6 ms before the kernel
+  [counted lost ticks](idle-cpus.md#lost-ticks), and 0.9 to 2.1 ms before ticks stayed on schedule. The boots differ
+  much: 0.7, 0.9 and 1.3 ms in the real-time profile.
 - **The longest time in the kernel is many times the 99th percentile.** Do not use a percentile as `kernel_us` of
   `bharat/rt_response.h`. That needs the longest time on the real board, and a margin.
 - **The general-purpose profile has no periods**, because its fair policy has no budgets.
