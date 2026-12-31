@@ -199,9 +199,16 @@ class BootLogParser:
             match = parse_boot_evt(line)
             if match:
                 session, service, incarnation, event = match
-                session = int(session)
-                if incarnation is not None:
-                    incarnation = int(incarnation)
+                try:
+                    session = int(session)
+                    if incarnation is not None:
+                        incarnation = int(incarnation)
+                except (TypeError, ValueError):
+                    results["forbidden_found"].append({
+                        "line": line,
+                        "marker": {"marker": "Malformed BOOT_EVT session/incarnation", "type": "string"},
+                    })
+                    continue
 
                 # Check single session
                 if current_session is None:
