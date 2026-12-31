@@ -1,0 +1,417 @@
+{
+  "boards_discovered": [
+    {
+      "architectures": [
+        "riscv32"
+      ],
+      "board_id": "hifive1_rev_b",
+      "manifest_path": "platform/boards/hifive1_rev_b/board.yaml",
+      "memory_models": [
+        "PMP_ONLY"
+      ],
+      "qualification_status": "MANIFEST_VALIDATED",
+      "simulators": [
+        "renode"
+      ]
+    },
+    {
+      "architectures": [
+        "arm32"
+      ],
+      "board_id": "mps3-an536",
+      "manifest_path": null,
+      "memory_models": [
+        "MPU_ONLY"
+      ],
+      "qualification_status": "EMULATOR_VERIFIED",
+      "simulators": [
+        "qemu"
+      ]
+    },
+    {
+      "architectures": [
+        "arm32"
+      ],
+      "board_id": "qemu-virt-arm32",
+      "manifest_path": "platform/boards/qemu_virt_arm32/board.yaml",
+      "memory_models": [
+        "MMU_LITE",
+        "MPU_ONLY"
+      ],
+      "qualification_status": "EMULATOR_VERIFIED",
+      "simulators": [
+        "qemu"
+      ]
+    },
+    {
+      "architectures": [
+        "arm64"
+      ],
+      "board_id": "qemu-virt-arm64",
+      "manifest_path": null,
+      "memory_models": [
+        "MMU_FULL",
+        "MMU_LITE"
+      ],
+      "qualification_status": "EMULATOR_VERIFIED",
+      "simulators": [
+        "qemu"
+      ]
+    },
+    {
+      "architectures": [
+        "riscv32"
+      ],
+      "board_id": "qemu-virt-riscv32",
+      "manifest_path": "platform/boards/rv32_virt/board.yaml",
+      "memory_models": [
+        "MMU_LITE",
+        "MPU_ONLY"
+      ],
+      "qualification_status": "EMULATOR_VERIFIED",
+      "simulators": [
+        "qemu",
+        "renode"
+      ]
+    },
+    {
+      "architectures": [
+        "x86_64"
+      ],
+      "board_id": "qemu-virt-x86_64",
+      "manifest_path": null,
+      "memory_models": [
+        "MMU_FULL",
+        "MMU_LITE"
+      ],
+      "qualification_status": "EMULATOR_VERIFIED",
+      "simulators": [
+        "qemu"
+      ]
+    },
+    {
+      "architectures": [
+        "arm64"
+      ],
+      "board_id": "renode-cortex-a53",
+      "manifest_path": null,
+      "memory_models": [
+        "MMU_FULL"
+      ],
+      "qualification_status": "PLANNED",
+      "simulators": [
+        "renode"
+      ]
+    },
+    {
+      "architectures": [
+        "arm32"
+      ],
+      "board_id": "stm32f407_discovery",
+      "manifest_path": "platform/boards/stm32f407_discovery/board.yaml",
+      "memory_models": [
+        "MPU_ONLY"
+      ],
+      "qualification_status": "MANIFEST_VALIDATED",
+      "simulators": [
+        "renode"
+      ]
+    },
+    {
+      "architectures": [
+        "riscv32",
+        "riscv64"
+      ],
+      "board_id": "virt",
+      "manifest_path": null,
+      "memory_models": [
+        "MMU_FULL",
+        "MMU_LITE",
+        "MPU_ONLY"
+      ],
+      "qualification_status": "EMULATOR_VERIFIED",
+      "simulators": [
+        "qemu"
+      ]
+    }
+  ],
+  "discovered_board_count": 9,
+  "filters": {
+    "all": false,
+    "arch": null,
+    "board": [],
+    "simulator": null,
+    "target_yaml": [
+      "delivery/targets/qemu/arm32_rtos_mpu_headless.yaml",
+      "delivery/targets/qemu/riscv32_rtos_mpu_headless.yaml"
+    ]
+  },
+  "git_sha": "cfe542abaa880a18c90b0d5e1cbc826dc9a30976",
+  "hardware_qualification": "NOT_RUN",
+  "hardware_qualified": false,
+  "notes": [
+    "Emulator evidence is not physical hardware qualification.",
+    "An unexecuted check is reported as NOT_RUN or BLOCKED, never PASS.",
+    "A boot marker is not proof of unrelated peripheral functionality."
+  ],
+  "results": [
+    {
+      "architecture": "arm32",
+      "artifact": {
+        "architecture_status": "NOT_RUN",
+        "detected_architecture": null,
+        "elf_class": null,
+        "elf_machine": null,
+        "elf_machine_name": null,
+        "exists": false,
+        "expected_architecture": "arm32",
+        "expected_sha256": null,
+        "path": "build/arm32-qemu-mpu-headless/kernel/kernel.elf",
+        "sha256": null,
+        "sha256_status": "NOT_RUN",
+        "size_bytes": null
+      },
+      "board_id": "mps3-an536",
+      "checks": [
+        {
+          "detail": "board 'mps3-an536' is target-backed only; no platform/boards manifest is present",
+          "id": "manifest_validation",
+          "status": "NOT_RUN"
+        },
+        {
+          "detail": "resolved arm32_rtos_mpu_headless (qemu_target, arch=arm32, board=mps3-an536, backend=qemu)",
+          "id": "target_composition",
+          "status": "PASS"
+        },
+        {
+          "detail": "build artifact not found: build/arm32-qemu-mpu-headless/kernel/kernel.elf (target 'arm32_rtos_mpu_headless'; build the target before qualification)",
+          "id": "build_verification",
+          "status": "BLOCKED"
+        },
+        {
+          "detail": "build artifact not found: build/arm32-qemu-mpu-headless/kernel/kernel.elf (target 'arm32_rtos_mpu_headless'; build the target before qualification)",
+          "id": "artifact_verification",
+          "status": "BLOCKED"
+        },
+        {
+          "detail": "build artifact not found: build/arm32-qemu-mpu-headless/kernel/kernel.elf (target 'arm32_rtos_mpu_headless'; build the target before qualification); qemu-system-arm not found on PATH or BHARAT_QEMU_DIR",
+          "id": "emulator_launch",
+          "status": "BLOCKED"
+        },
+        {
+          "detail": "not executed: emulator launch was blocked",
+          "id": "kernel_boot",
+          "status": "NOT_RUN"
+        },
+        {
+          "detail": "not executed: emulator launch was blocked",
+          "id": "console_readiness",
+          "status": "NOT_RUN"
+        },
+        {
+          "detail": "not executed: emulator launch was blocked",
+          "id": "timer_evidence",
+          "status": "NOT_RUN"
+        },
+        {
+          "detail": "not executed: emulator launch was blocked",
+          "id": "interrupt_evidence",
+          "status": "NOT_RUN"
+        },
+        {
+          "detail": "not executed: emulator launch was blocked",
+          "id": "device_runtime_evidence",
+          "status": "NOT_RUN"
+        }
+      ],
+      "console_log": null,
+      "contract": {},
+      "firmware": {
+        "checks": [
+          {
+            "detail": "no external firmware file required (protocol 'elf_direct')",
+            "name": "Firmware",
+            "status": "PASS"
+          }
+        ],
+        "required": false,
+        "status": "PASS"
+      },
+      "hardware_qualified": false,
+      "overall": "BLOCKED",
+      "partial": false,
+      "simulator": "qemu",
+      "simulator_executable": null,
+      "simulator_version": null,
+      "target_name": "arm32_rtos_mpu_headless",
+      "target_yaml": "delivery/targets/qemu/arm32_rtos_mpu_headless.yaml",
+      "timeout_seconds": null,
+      "toolchains": {
+        "clang": {
+          "found": false,
+          "path": null,
+          "version": null
+        },
+        "cmake": {
+          "found": false,
+          "path": null,
+          "version": null
+        },
+        "ld": {
+          "found": true,
+          "path": "/usr/bin/x86_64-linux-gnu-ld.bfd",
+          "version": "GNU ld (GNU Binutils for Ubuntu) 2.42"
+        },
+        "ld.lld": {
+          "found": false,
+          "path": null,
+          "version": null
+        },
+        "make": {
+          "found": true,
+          "path": "/usr/bin/make",
+          "version": "GNU Make 4.3"
+        },
+        "ninja": {
+          "found": false,
+          "path": null,
+          "version": null
+        }
+      }
+    },
+    {
+      "architecture": "riscv32",
+      "artifact": {
+        "architecture_status": "NOT_RUN",
+        "detected_architecture": null,
+        "elf_class": null,
+        "elf_machine": null,
+        "elf_machine_name": null,
+        "exists": false,
+        "expected_architecture": "riscv32",
+        "expected_sha256": null,
+        "path": "build/riscv32-qemu-mmu-lite-headless/kernel/kernel.elf",
+        "sha256": null,
+        "sha256_status": "NOT_RUN",
+        "size_bytes": null
+      },
+      "board_id": "virt",
+      "checks": [
+        {
+          "detail": "board 'virt' is target-backed only; no platform/boards manifest is present",
+          "id": "manifest_validation",
+          "status": "NOT_RUN"
+        },
+        {
+          "detail": "resolved riscv32_rtos_mpu_headless (qemu_target, arch=riscv32, board=virt, backend=qemu)",
+          "id": "target_composition",
+          "status": "PASS"
+        },
+        {
+          "detail": "build artifact not found: build/riscv32-qemu-mmu-lite-headless/kernel/kernel.elf (target 'riscv32_rtos_mpu_headless'; build the target before qualification)",
+          "id": "build_verification",
+          "status": "BLOCKED"
+        },
+        {
+          "detail": "build artifact not found: build/riscv32-qemu-mmu-lite-headless/kernel/kernel.elf (target 'riscv32_rtos_mpu_headless'; build the target before qualification)",
+          "id": "artifact_verification",
+          "status": "BLOCKED"
+        },
+        {
+          "detail": "build artifact not found: build/riscv32-qemu-mmu-lite-headless/kernel/kernel.elf (target 'riscv32_rtos_mpu_headless'; build the target before qualification); qemu-system-riscv32 not found on PATH or BHARAT_QEMU_DIR",
+          "id": "emulator_launch",
+          "status": "BLOCKED"
+        },
+        {
+          "detail": "not executed: emulator launch was blocked",
+          "id": "kernel_boot",
+          "status": "NOT_RUN"
+        },
+        {
+          "detail": "not executed: emulator launch was blocked",
+          "id": "console_readiness",
+          "status": "NOT_RUN"
+        },
+        {
+          "detail": "not executed: emulator launch was blocked",
+          "id": "timer_evidence",
+          "status": "NOT_RUN"
+        },
+        {
+          "detail": "not executed: emulator launch was blocked",
+          "id": "interrupt_evidence",
+          "status": "NOT_RUN"
+        },
+        {
+          "detail": "not executed: emulator launch was blocked",
+          "id": "device_runtime_evidence",
+          "status": "NOT_RUN"
+        }
+      ],
+      "console_log": null,
+      "contract": {},
+      "firmware": {
+        "checks": [
+          {
+            "detail": "no firmware required (-bios none)",
+            "name": "OpenSBI firmware",
+            "status": "PASS"
+          }
+        ],
+        "required": false,
+        "status": "PASS"
+      },
+      "hardware_qualified": false,
+      "overall": "BLOCKED",
+      "partial": false,
+      "simulator": "qemu",
+      "simulator_executable": null,
+      "simulator_version": null,
+      "target_name": "riscv32_rtos_mpu_headless",
+      "target_yaml": "delivery/targets/qemu/riscv32_rtos_mpu_headless.yaml",
+      "timeout_seconds": null,
+      "toolchains": {
+        "clang": {
+          "found": false,
+          "path": null,
+          "version": null
+        },
+        "cmake": {
+          "found": false,
+          "path": null,
+          "version": null
+        },
+        "ld": {
+          "found": true,
+          "path": "/usr/bin/x86_64-linux-gnu-ld.bfd",
+          "version": "GNU ld (GNU Binutils for Ubuntu) 2.42"
+        },
+        "ld.lld": {
+          "found": false,
+          "path": null,
+          "version": null
+        },
+        "make": {
+          "found": true,
+          "path": "/usr/bin/make",
+          "version": "GNU Make 4.3"
+        },
+        "ninja": {
+          "found": false,
+          "path": null,
+          "version": null
+        }
+      }
+    }
+  ],
+  "schema_version": "1.0.0",
+  "scope": "emulator",
+  "summary": {
+    "attempted": 2,
+    "blocked": 2,
+    "fail": 0,
+    "not_run": 0,
+    "pass": 0
+  },
+  "tool": "bharat-board-qualifier"
+}
