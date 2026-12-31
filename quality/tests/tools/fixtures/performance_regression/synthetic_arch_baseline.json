@@ -1,0 +1,137 @@
+{
+  "_fixture_note": "SYNTHETIC FIXTURE: invented values for offline tests only. Not Bharat-OS benchmark evidence.",
+  "schema_version": 2,
+  "generated_at": "2026-01-01T00:00:00Z",
+  "commit": "1111111111111111111111111111111111111111",
+  "host": "Linux x86_64",
+  "qemu": "QEMU emulator version 9.2.0 (synthetic fixture)",
+  "environment": {"toolchains": []},
+  "bharat_native": {
+    "x86_64-mmu-full": {
+      "target": "x86_64_desktop_smp_bench",
+      "arch": "x86_64",
+      "memory_model": "mmu-full",
+      "cpus": 4,
+      "status": "PASS",
+      "detail": "",
+      "boots": 3,
+      "operations": {
+        "kernel.yield": {
+          "min_ns": 900,
+          "median_ns": 1000,
+          "median_of_boots_ns": [1000, 1000, 1000],
+          "max_ns": 1100
+        }
+      },
+      "tails": {
+        "kernel.yield": {"samples": 201, "p50_ns": 1000, "p95_ns": 1100, "p99_ns": 1200}
+      },
+      "sizes": {"kernel.thread.stack": 16384},
+      "stages": {
+        "image": {"status": "NOT_RUN", "detail": "native kernel built from source tree"},
+        "build": {"status": "PASS", "detail": ""},
+        "boot": {"status": "PASS", "detail": ""},
+        "benchmark": {"status": "PASS", "detail": ""}
+      },
+      "metadata": {
+        "metadata_version": 1,
+        "phase": "native",
+        "architecture": "x86_64",
+        "memory_model": {"bharat": "mmu-full", "peer": null},
+        "execution_profile": "gp",
+        "board": "qemu-virt-x86_64",
+        "qemu_machine": "q35",
+        "cpu_model": "qemu64",
+        "cpus_requested": 4,
+        "cpus_observed": 4,
+        "guest_ram": "512M",
+        "qemu_version": "QEMU emulator version 9.2.0 (synthetic fixture)",
+        "compiler": {"name": "bharat-os target build", "version": null},
+        "workload": {"name": "smp_bench", "batches": 21, "singles": 1000, "slow_batch_ops": 100},
+        "configuration_alignment": {"aligned": true}
+      }
+    }
+  },
+  "bharat_linux_personality": {},
+  "actual_linux": {
+    "x86_64-mmu-full": {
+      "arch": "x86_64",
+      "memory_model": "mmu-full",
+      "cpus": 4,
+      "status": "PASS",
+      "detail": "",
+      "boots": 3,
+      "metrics": {
+        "syscall.getpid": 10.0,
+        "thread_start_and_join": 100.0
+      },
+      "metric_stats": {
+        "syscall.getpid": {
+          "boots": 3,
+          "min": 10.0,
+          "median": 10.0,
+          "p95": 10.0,
+          "p99": 10.0,
+          "max": 10.0,
+          "per_boot": [10.0, 10.0, 10.0]
+        },
+        "thread_start_and_join": {
+          "boots": 3,
+          "min": 100.0,
+          "median": 100.0,
+          "p95": 100.0,
+          "p99": 100.0,
+          "max": 100.0,
+          "per_boot": [100.0, 100.0, 100.0]
+        }
+      },
+      "costs": {},
+      "tails": {
+        "thread_start_and_join": {"samples": 1000, "p50": 90.0, "p95": 100.0, "p99": 120.0}
+      },
+      "most_memory_kib": 2048,
+      "stages": {
+        "image": {"status": "PASS", "detail": ""},
+        "build": {"status": "PASS", "detail": ""},
+        "boot": {"status": "PASS", "detail": ""},
+        "benchmark": {"status": "PASS", "detail": ""}
+      },
+      "runtime": {
+        "kernel": "6.8.0-1-generic",
+        "machine": "x86_64",
+        "cpus_online": 4,
+        "batches": 21,
+        "singles": 1000,
+        "slow_batch_ops": 100
+      },
+      "metadata": {
+        "metadata_version": 1,
+        "phase": "actual-linux",
+        "architecture": "x86_64",
+        "memory_model": {"bharat": "mmu-full", "peer": "linux-mmu"},
+        "execution_profile": "gp",
+        "board": "qemu-virt-x86_64",
+        "qemu_machine": "q35",
+        "cpu_model": "qemu64",
+        "cpus_requested": 4,
+        "cpus_observed": 4,
+        "guest_ram": "512M",
+        "qemu_version": "QEMU emulator version 9.2.0 (synthetic fixture)",
+        "compiler": {
+          "name": "gcc",
+          "version": "13.3.0",
+          "target": "x86_64-linux-gnu",
+          "libc_version": "glibc 2.39"
+        },
+        "workload": {
+          "name": "linux_personality_bench",
+          "batches": 21,
+          "singles": 1000,
+          "slow_batch_ops": 100
+        },
+        "configuration_alignment": {"aligned": true}
+      }
+    }
+  },
+  "rtos_comparison": {}
+}

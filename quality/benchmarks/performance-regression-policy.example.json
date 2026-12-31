@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "name": "example-only-regression-policy",
+  "description": "EXAMPLE ONLY - illustrative thresholds, not approved Bharat-OS production requirements. All values must be reviewed and tuned for each target and workload before use.",
+  "default": {
+    "direction": "lower_is_better",
+    "max_regression_pct": 10.0,
+    "min_boots": 2
+  },
+  "metrics": {
+    "syscall.getpid": {
+      "direction": "lower_is_better",
+      "max_regression_pct": 10.0,
+      "min_samples": 1000
+    },
+    "thread_start_and_join": {
+      "direction": "lower_is_better",
+      "max_regression_pct": 10.0,
+      "min_samples": 1000
+    },
+    "most_memory_kib": {
+      "direction": "lower_is_better",
+      "max_regression_pct": 10.0
+    },
+    "kernel_image_bytes": {
+      "direction": "lower_is_better",
+      "max_regression_pct": 5.0
+    },
+    "throughput.ops_per_second": {
+      "direction": "higher_is_better",
+      "max_regression_pct": 5.0
+    }
+  },
+  "targets": {
+    "x86_64-mmu-full": {
+      "metrics": {
+        "syscall.getpid": {"max_regression_pct": 8.0}
+      }
+    }
+  },
+  "budgets": {
+    "kernel_image_bytes": {
+      "max_value": 33554432,
+      "max_absolute_change": 1048576,
+      "max_regression_pct": 5.0
+    },
+    "most_memory_kib": {
+      "max_value": 65536,
+      "max_absolute_change": 2048,
+      "max_regression_pct": 10.0
+    }
+  },
+  "required_operations": [
+    {"target": "*", "phase": "actual-linux", "metric": "syscall.getpid", "min_samples": 1000},
+    {"target": "*", "phase": "actual-linux", "metric": "thread_start_and_join"},
+    {"target": "*", "phase": "native", "metric": "kernel.yield"}
+  ],
+  "deadline_misses": {
+    "required": false,
+    "metrics": ["missed", "missed.*", "deadline_misses"],
+    "max_regression_pct": 0.0,
+    "max_absolute_change": 0.0
+  }
+}
