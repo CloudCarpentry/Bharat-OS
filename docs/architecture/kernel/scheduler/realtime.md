@@ -2,7 +2,7 @@
 title: Real-Time Support
 status: Accepted
 owner: Documentation Working Group
-last_updated: 2026-12-30
+last_updated: 2026-12-31
 tags:
   - docs
   - architecture
@@ -124,9 +124,19 @@ that is given back.
   be found any more. Of two threads that would remove the same program, one does it.
 - **No lock is held in a pause.** Whoever adds one must also check what the other threads of that CPU may change.
 
-**The priority of the launcher decides.** `init`, `rt-supervisor` and other system services have a higher priority than
-real-time programs, so the programs that they start and end still delay those. Start programs while real-time work runs
-from a program of lower priority.
+**A real-time program with a budget goes before such work of any priority.** `init`, `rt-supervisor` and the process
+manager have a higher priority than real-time programs. When they start or end a program, a program of priority 8 to 23
+that has a [time budget](#time-budgets) on that CPU still runs first at the next pause. The reasons are in
+[ADR-057](../../../adr/ADR-057-time-budgets.md#long-work-of-a-supervisor).
+
+- **Without a budget nothing changes.** Such a program could compute forever, and the supervisor that is to end it would
+  wait forever too. So the work also goes on if a program without a budget is the most urgent of those that wait.
+- **The work takes longer.** It gets the time that the budgets leave. If all budgets of a CPU together are the whole CPU,
+  and the programs use it, nothing can be started or ended there. Leave some time.
+- **Only the marked work waits.** The rest of a supervisor, and other system services, keep their priority.
+- **A launcher that has a budget there itself** keeps its priority too.
+- **The new program** has the priority that its launcher gives it. A boot module starts with 24, like a system service,
+  until the launcher places it.
 
 ## Measured response times
 
@@ -204,6 +214,19 @@ Start of a period in µs, three boots each, before and after the kernel paused i
 | After | 920 to 1,036 | 2,612 to 2,729 | 3,338 to 3,732 | 5,481 |
 
 It started as many programs as before. One period of 1,500 was too late, before and after.
+
+The same with a launcher of priority 24, like `init`, before and after such work [waited for programs with a
+budget](#long-work-in-the-kernel). About 150 programs in 500 periods, eight boots before and seven after, median and
+range of the boots in µs:
+
+| | p50 | p95 | p99 | Largest |
+|---|---:|---:|---:|---:|
+| Before | 1,856 (1,489 to 2,530) | 5,724 (5,091 to 6,762) | 7,462 (6,732 to 8,311) | 9,301 |
+| After | 1,266 (942 to 3,549) | 3,044 (2,896 to 5,764) | 4,035 (3,704 to 6,311) | 7,551 |
+
+In one of the boots after the change every period started about 2 ms later than in the others. That also happened before
+the change, in another part of the benchmark. The cause is not known. 13 of 4,000 periods were too late before, and
+4 of 3,500 after. The launcher started about 7% fewer programs.
 
 ### What follows
 

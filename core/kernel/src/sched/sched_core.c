@@ -314,10 +314,11 @@ static bool sched_outranks_waiting(sched_rq_t *rq) {
     const bh_thread_t *next = sched_edf_pick_next(rq);
     return !next || current->absolute_deadline_ms < next->absolute_deadline_ms;
   }
-  const bool highest = rq->policy != SCHED_POLICY_ROUND_ROBIN;
-  const int best = sched_pick_priority_from_bitmap(rq, highest);
-  return best < 0 || (highest ? current->priority > (uint32_t)best
-                              : current->priority < (uint32_t)best);
+  if (rq->policy == SCHED_POLICY_ROUND_ROBIN) {
+    const int best = sched_pick_priority_from_bitmap(rq, 0);
+    return best < 0 || current->priority < (uint32_t)best;
+  }
+  return (sched_budget_rivals(rq) >> current->priority) == 0U;
 }
 
 /* Is no waiting thread better than the running one? */
@@ -332,6 +333,9 @@ static bool sched_nobody_is_better(sched_rq_t *rq) {
   }
   if (rq->policy == SCHED_POLICY_EDF) {
     return sched_outranks_waiting(rq);
+  }
+  if (sched_budget_before_work(rq, current)) {
+    return false;
   }
   const bool highest = rq->policy != SCHED_POLICY_ROUND_ROBIN;
   const int best = sched_pick_priority_from_bitmap(rq, highest);
@@ -506,6 +510,10 @@ void sched_pause_long_work(void) {
   arch_cpu_relax();
   (void)hal_irq_save_disable();
   sched_rq_t *rq = sched_local_rq();
+  thread->paused = true;
+#if SCHED_HAS_BUDGETS
+  rq->paused_work++;
+#endif
   if (rq->deferred_ticks != 0U || rq->irq_work != NULL || rq->remote.resched_pending != 0U ||
       (SCHED_HAS_OTHER_CPUS && !sched_cmd_ring_empty(&rq->remote.cmd_ring)) ||
       !sched_nobody_is_better(rq)) {
@@ -514,6 +522,10 @@ void sched_pause_long_work(void) {
     sched_serve_and_choose(SCHED_TURN_PAUSED);
     thread->long_work = true;
   }
+#if SCHED_HAS_BUDGETS
+  rq->paused_work--;
+#endif
+  thread->paused = false;
   hal_irq_restore(irq_state);
 }
 

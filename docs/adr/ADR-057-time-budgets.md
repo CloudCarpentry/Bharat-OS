@@ -2,7 +2,7 @@
 title: Time budgets for real-time programs
 status: Accepted
 owner: Kernel Working Group
-last_updated: 2026-12-30
+last_updated: 2026-12-31
 tags:
   - architecture
   - scheduler
@@ -37,6 +37,18 @@ its threads on that CPU rest until the next period.
 - **Each CPU owns its budgets.** The launcher's thread goes to that CPU to ask for the time. When a program ends, its
   home CPU leaves a note, and the CPU that gave the time takes it back. No lock is needed.
 - **A resting thread leaves the ready queue.** So choosing the next thread takes as long as without budgets.
+
+### Long work of a supervisor
+
+Decided on 2026-12-31. To start or end a program takes long, and supervisors do it with a priority above all real-time
+programs. The kernel already lets more urgent threads run between two steps. There a real-time program with a budget now
+counts as more urgent than that work, whatever its priority.
+
+- **Only with a budget**, because it ends. The work gets the time that is promised to nobody, so a supervisor can always
+  end a program that never stops. With a lower priority instead, one such program could hold up the supervisor.
+- **In the kernel, not in each supervisor.** One that lowered its own priority for the call could be moved to another CPU,
+  because the priority also decides where a thread may run.
+- **No interface changes.** Whoever admits a program with `BH_PROCESS_OP_SET_BUDGET` gets this too.
 
 ## Alternatives
 

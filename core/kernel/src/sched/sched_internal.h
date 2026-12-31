@@ -120,8 +120,20 @@ void sched_budget_tick(sched_rq_t *rq); /* starts new periods */
 uint64_t sched_budget_next_tick(const sched_rq_t *rq);
 /* A program with a budget goes back to its own code: serves the ticks of its system call. */
 void sched_budget_leave_kernel(const bh_thread_t *thread);
+/* Long work that pauses lets real-time programs with a budget run first, whatever its priority.
+ * Their time is limited, so the work goes on. One without a budget could stop it forever, and with
+ * it a supervisor that is to end that program.
+ * Returns the waiting thread that runs before this one, or NULL if priorities decide. */
+bh_thread_t *sched_budget_before_work(const sched_rq_t *rq, const bh_thread_t *work);
+/* The ready_bitmap without the paused work that the running thread need not make room for */
+uint32_t sched_budget_rivals(const sched_rq_t *rq);
 void sched_budget_reset(void); /* for tests */
 #else
+static inline bh_thread_t *sched_budget_before_work(const sched_rq_t *rq, const bh_thread_t *work) {
+  (void)rq; (void)work;
+  return NULL;
+}
+static inline uint32_t sched_budget_rivals(const sched_rq_t *rq) { return rq->ready_bitmap; }
 static inline bool sched_budget_rests(const bh_thread_t *thread) { (void)thread; return false; }
 static inline bool sched_budget_makes_wait(const bh_thread_t *thread, sched_entity_t *entity) {
   (void)thread; (void)entity;
