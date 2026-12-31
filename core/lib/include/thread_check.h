@@ -401,7 +401,8 @@ static inline int32_t bh_thread_check_priorities(bh_thread_state_t *state, uint6
     for (uint32_t i = 0; i < BH_THREADS; ++i) {
         if (bh_thread_start_worker(state, i, bh_thread_priority_worker, one_cpu, home, below[i]) != 0)
             return 145;
-        while (__atomic_load_n(&state->holder, __ATOMIC_ACQUIRE) == 0U) bh_share_sleep();
+        /* Until it has the lock. After the third start all may be over, and the lock free again. */
+        while (i == 0U && __atomic_load_n(&state->holder, __ATOMIC_ACQUIRE) == 0U) bh_share_sleep();
     }
     return bh_thread_join_all(state, BH_THREADS, 146);
 }
