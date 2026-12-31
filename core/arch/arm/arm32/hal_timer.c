@@ -19,6 +19,12 @@ static inline void arm32_write_cntp_tval(uint32_t val) {
   __asm__ volatile("mcr p15, 0, %0, c14, c2, 0" : : "r"(val));
 }
 
+static inline int32_t arm32_read_cntp_tval(void) {
+  int32_t val;
+  __asm__ volatile("mrc p15, 0, %0, c14, c2, 0" : "=r"(val));
+  return val;
+}
+
 static inline void arm32_write_cntp_ctl(uint32_t val) {
   __asm__ volatile("mcr p15, 0, %0, c14, c2, 1" : : "r"(val));
 }
@@ -80,8 +86,10 @@ int hal_timer_tick_start(uint32_t tick_hz) {
 }
 
 void hal_timer_isr(void) {
-  /* A new countdown also withdraws the interrupt. */
-  arm32_write_cntp_tval(g_tick_interval);
+  /* The countdown goes on below zero, so it tells how late this is. A new one also withdraws the
+   * interrupt. */
+  int32_t left = arm32_read_cntp_tval();
+  arm32_write_cntp_tval(hal_timer_next_tick(g_tick_interval, left < 0 ? 0U - (uint32_t)left : 0U));
   __asm__ volatile("isb");
   hal_timer_tick();
 }

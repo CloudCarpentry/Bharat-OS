@@ -37,6 +37,7 @@ Bharat-OS supports ecosystem personalities (Linux, Android, POSIX) to allow runn
    - The kernel reaches a personality only through `personality_ops_t` (`prepare_start`, `normalize_syscall_return`, `before_user_return`, `process_ended`). What is kept for a program is used on its home CPU and freed in `process_ended`.
    - Errors of the system call gate itself also go through `normalize_syscall_return`, so an unknown Linux call is `ENOSYS`.
    - A Linux thread is a native thread. Start and end it with the functions in `process/user_thread.h`, wait with `user_word_wait()` for a word and with a `wait_source_t` for an object, and keep what belongs to one thread in its `personality_data`, whose size is set per build (`BHARAT_THREAD_PERSONALITY_WORDS`), so that native builds pay nothing for it. Never keep a pointer to the stack of a waiting thread.
+   - A word that the program changes too, on any CPU, needs `user_word_replace()`. A copy to the program writes byte by byte.
    - A call that waits gets `K_ERR_INTERRUPTED` when a signal comes. Return `linux_interrupted()` then, or what was done so far. Never drop work that is half done.
    - Check a change to threads with an ordinary `pthread` program that also runs on Linux (`linux_hello/threads.c`), because C libraries use calls and options that a test of single calls does not think of.
 

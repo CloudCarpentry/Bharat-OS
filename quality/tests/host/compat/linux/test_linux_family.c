@@ -6,6 +6,7 @@
 
 #include <bharat/uapi/bootstrap/service_launch.h>
 
+#include "linux_schedule.h"
 #include "linux_errno.h"
 #include "linux_family.h"
 #include "linux_group.h"
@@ -146,6 +147,7 @@ long linux_interrupted(bh_syscall_ctx_t *ctx, linux_repeat_t repeat) {
     assert(repeat == LINUX_REPEAT_BY_ACTION);
     return -LINUX_EINTR;
 }
+void linux_schedule_new_thread(bh_thread_t *thread) { assert(thread); }
 void linux_signals_new_thread(bh_thread_t *thread) {
     thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
         g_current->personality_data[LINUX_THREAD_SIGNAL_MASK];

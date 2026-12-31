@@ -1,4 +1,5 @@
 #include "boot/boot_info.h"
+#include "bharat_config.h"
 #include "kernel.h"
 #include "hal/fdt_parser.h"
 #include "hal/hal.h"
@@ -47,6 +48,12 @@ void kernel_main(uint32_t hart_id, uint32_t fdt_ptr) {
     if (fdt_ptr != 0 && fdt_is_valid((void*)fdt_ptr)) {
         extern void riscv_fdt_parse_common(boot_info_t *boot, const void *fdt_ptr);
         riscv_fdt_parse_common(&boot, (const void*)fdt_ptr);
+    }
+
+    if (BHARAT_CONFIG_FLASH_XIP_BASE != 0ULL && BHARAT_CONFIG_FLASH_XIP_SIZE != 0ULL) {
+        (void)boot_info_discover_flash_xip(&boot,
+                                           BHARAT_CONFIG_FLASH_XIP_BASE,
+                                           BHARAT_CONFIG_FLASH_XIP_SIZE);
     }
 
     /* The parser starts from an empty record, so these come last. */

@@ -2,6 +2,7 @@
 
 #include "linux_errno.h"
 #include "linux_family.h"
+#include "linux_schedule.h"
 #include "linux_time.h"
 #include "process/user_thread.h"
 #include "syscall/usercopy.h"
@@ -33,19 +34,23 @@
 
 /* C libraries keep these in 30 bits of a lock. A thread's own bit keeps it apart from the
  * number of the program, which its first thread has. */
-#define THREAD_NUMBER_BIT 0x10000000U
-#define THREAD_PLACE_BITS (SCHED_THREAD_SLOT_BITS + SCHED_CPU_BITS)
-/* The rest says how often the place was used: a number comes back after 32768 threads there */
-#define THREAD_AGE_MASK ((THREAD_NUMBER_BIT >> THREAD_PLACE_BITS) - 1U)
-_Static_assert(THREAD_AGE_MASK >= 0x7FFFU, "thread numbers come back late");
-
 long linux_thread_number(const bh_thread_t *thread) {
-    if (thread->process && thread->process->first_thread_id == thread->thread_id)
-        return linux_program_number(thread->process);
-    const uint32_t place = (uint32_t)bh_tid_home_core(thread->thread_id) << SCHED_THREAD_SLOT_BITS |
-                           bh_tid_slot(thread->thread_id);
-    const uint32_t age = bh_tid_generation(thread->thread_id) & THREAD_AGE_MASK;
-    return (long)(THREAD_NUMBER_BIT | (age << THREAD_PLACE_BITS) | place);
+    return linux_number_of(thread->process, thread->thread_id);
+}
+
+long linux_number_of(const bh_process_t *process, uint64_t thread_id) {
+    if (process && process->first_thread_id == thread_id) return linux_program_number(process);
+    return (long)sched_thread_number(thread_id);
+}
+
+uint64_t linux_find_thread(const bh_process_t *process, long number) {
+    const uint64_t thread_id = number == linux_program_number(process)
+                                   ? process->first_thread_id
+                                   : sched_find_thread_number(process, (uint32_t)number);
+    const bh_thread_t *thread = sched_find_thread_by_id(thread_id);
+    /* A joined thread is there for another moment */
+    return thread && __atomic_load_n(&thread->personality_data[LINUX_THREAD_STATE],
+                                     __ATOMIC_ACQUIRE) != LINUX_THREAD_LEAVES ? thread_id : 0U;
 }
 
 bh_operation_result_t linux_sys_gettid(bh_syscall_ctx_t *ctx) {
@@ -129,6 +134,7 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
         return bh_op_result_value(-LINUX_EPERM);
     }
     linux_signals_new_thread(thread);
+    linux_schedule_new_thread(thread);
     if ((flags & LINUX_CLONE_CHILD_CLEARTID) != 0U)
         thread->personality_data[LINUX_THREAD_CLEAR_TID] = child_tid;
 

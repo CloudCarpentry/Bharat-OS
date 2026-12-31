@@ -13,6 +13,7 @@ userspace:
 build:
   cmake_preset: arm64-edge
   cmake_defs:
+    BHARAT_KMEM_ALLOCATOR: RT_POOL
     BHARAT_ARCH_FAMILY: ARM64
     BHARAT_DEVICE_PROFILE: RTOS
     BHARAT_PERSONALITY_PROFILE: NATIVE

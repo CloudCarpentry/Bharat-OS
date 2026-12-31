@@ -156,6 +156,20 @@ static void test_global_ticks_follow_the_clock(void) {
     mock_cpu_id = 0U;
 }
 
+/* However late each tick is served, the next one is due at a whole number of ticks. */
+static void test_late_ticks_stay_on_schedule(void) {
+    const uint32_t interval = 1000U;
+    const uint32_t late[] = {0U, 1U, 400U, 999U, 1000U, 1001U, 3400U, 0U, 12U};
+    uint64_t due = 5000U;
+    for (uint32_t i = 0U; i < sizeof(late) / sizeof(late[0]); ++i) {
+        const uint64_t served = due + late[i];
+        due = served + hal_timer_next_tick(interval, late[i]);
+        assert(due % interval == 0U && due > served && due - served <= interval);
+    }
+    assert(hal_timer_next_tick(interval, UINT32_MAX) >= 1U);
+    assert(hal_timer_next_tick(interval, UINT32_MAX) <= interval);
+}
+
 int main() {
     test_global_ticks_follow_the_clock();
     test_monotonicity();
@@ -165,6 +179,7 @@ int main() {
     test_remaining_time();
     test_counter_conversion();
     test_fallback_logic();
+    test_late_ticks_stay_on_schedule();
     printf("All ktime tests passed.\n");
     return 0;
 }

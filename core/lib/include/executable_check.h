@@ -80,12 +80,17 @@ static inline long bh_executable_create(uint32_t authority,
     return status;
 }
 
-static inline long bh_executable_start(uint32_t authority, uint32_t image,
-                                       bh_process_image_result_t *program) {
+static inline long bh_executable_start_as(uint32_t authority, uint32_t image, uint32_t priority,
+                                          bh_process_image_result_t *program) {
     const bh_executable_start_t request = {.version = BH_EXECUTABLE_ABI_VERSION,
         .struct_size = sizeof(request), .executable_cap = image,
-        .priority = BH_PROCESS_PRIORITY_TASK, .name = "executable"};
+        .priority = priority, .name = "executable"};
     return bh_shared_invoke(authority, BH_BOOTSTRAP_OP_START_EXECUTABLE, &request, program);
+}
+
+static inline long bh_executable_start(uint32_t authority, uint32_t image,
+                                       bh_process_image_result_t *program) {
+    return bh_executable_start_as(authority, image, BH_PROGRAM_PRIORITY, program);
 }
 
 static inline long bh_executable_offer(uint32_t program, uint32_t image, const char *path) {
@@ -161,6 +166,19 @@ static inline int32_t bh_executable_check_runs(uint32_t authority, uint32_t imag
     bh_process_exit_t end = {0};
     if (bh_executable_start(authority, authority, &program) != BH_ERR_INSUFFICIENT_RIGHTS) return 20;
     if (bh_executable_start(authority, image, &program) != 0) return 21;
+#if BH_BUDGET_REQUIRED
+    bh_process_image_result_t urgent = {0};
+    if (bh_executable_start_as(authority, image, BH_PROCESS_PRIORITY_TASK, &urgent) != 0 ||
+        bh_shared_invoke(urgent.process_cap, BH_PROCESS_OP_START, 0, 0) != BH_ERR_ACCESS_DENIED ||
+        !bh_executable_remove(urgent.process_cap)) return 29;
+#endif
+    /* More than this program has itself */
+    bh_process_image_result_t higher = {0};
+    if (bh_executable_start_as(authority, image, BH_PROCESS_PRIORITY_SYSTEM + 1U, &higher) !=
+            BH_ERR_INSUFFICIENT_RIGHTS ||
+        bh_shared_invoke(program.process_cap, BH_PROCESS_OP_PLACE, (const void *)1,
+                         (void *)(uintptr_t)(BH_PROCESS_PRIORITY_SYSTEM + 1U)) !=
+            BH_ERR_INSUFFICIENT_RIGHTS) return 40;
     /* Native programs cannot start images */
     if (bh_executable_offer(program.process_cap, image, "/x") != BH_ERR_NOT_SUPPORTED) return 22;
     /* and cannot copy themselves */

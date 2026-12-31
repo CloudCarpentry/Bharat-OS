@@ -34,6 +34,7 @@ enum {
     LINUX_THREAD_REPEAT,      /* a linux_repeat_t */
     LINUX_THREAD_REPEAT_REGISTER,
     LINUX_THREAD_REPEAT_END,
+    LINUX_THREAD_SCHEDULE,    /* see linux_schedule.c */
     LINUX_THREAD_WORDS
 };
 
@@ -45,6 +46,9 @@ enum {
 };
 
 long linux_thread_number(const bh_thread_t *thread);
+/* The same for a thread that may have ended, and back: the thread with this number, or 0 */
+long linux_number_of(const bh_process_t *process, uint64_t thread_id);
+uint64_t linux_find_thread(const bh_process_t *process, long number);
 
 bh_operation_result_t linux_sys_gettid(bh_syscall_ctx_t *ctx);
 bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx);

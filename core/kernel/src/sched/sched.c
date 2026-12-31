@@ -19,6 +19,7 @@
 #include "ipc_async.h"
 #include "ipc_endpoint.h"
 #include "mm/mm_aspace_switch.h"
+#include "mm/rt_pool.h"
 #include "personality/personality_hooks.h"
 
 #include <stddef.h>
@@ -26,8 +27,6 @@
 #include "lib/base/string.h"
 
 #include "sched_internal.h"
-
-#define SCHED_DEFAULT_SLICE_MS 10U
 
 // Removed core_runqueue_t definition from here as it's now in sched.h as sched_rq_t
 // Removed static core_runqueue_t g_runqueues
@@ -49,12 +48,6 @@ uint32_t g_active_core_count = 1U;
 #if defined(BHARAT_ENABLE_KERNEL_SELFTESTS)
 uint32_t g_sched_test_core_count = 1U;
 #endif
-
-enum {
-  SCHED_BOOTSTRAP_IDLE = 0,
-  SCHED_BOOTSTRAP_MONITOR = 1,
-  SCHED_BOOTSTRAP_THREAD_TYPES = 2
-};
 
 void fv_secure_context_switch(void *next_thread_frame) __attribute__((weak));
 void sched_ready_bitmap_set(sched_rq_t *rq, uint32_t prio);
@@ -188,9 +181,16 @@ static void sched_monitor_task(void) {
 #if defined(BHARAT_SMP_BENCHMARK)
       smp_bench_start(core_id);
 #endif
+      const uint32_t begun = sched_begin_long_work();
       sched_finish_ended_processes();
+      sched_end_long_work(begun);
       cap_remote_retry();
       sched_report_silence();
+      kmem_return_stock();
+      if (core_id == 0U) {
+        (void)kmem_return_pages();
+        rt_pool_report();
+      }
       sched_sleep(1000U);
     } else {
       bh_thread_yield(); /* nothing would end a sleep */
@@ -247,8 +247,9 @@ void sched_reset_core_runqueues(void) {
     list_init(&rq->blocked_list);
     list_init(&rq->retired_list);
 
-    sched_cmd_ring_init(&rq->remote.cmd_ring, rq->remote.cmd_slots, SCHED_REMOTE_CMD_CAPACITY);
-    sched_completion_ring_init(&rq->remote.completion_ring, rq->remote.completion_slots, SCHED_REMOTE_CMD_CAPACITY);
+    if (SCHED_HAS_OTHER_CPUS) {
+        sched_cmd_ring_init(&rq->remote.cmd_ring, rq->remote.cmd_slots, SCHED_REMOTE_CMD_CAPACITY);
+    }
     rq->remote.resched_pending = 0U;
     rq->remote.submitted = 0U;
     rq->remote.consumed = 0U;
@@ -284,10 +285,9 @@ void sched_reset_core_runqueues(void) {
     if (!rq->processes) rq->processes = (struct process_slot*)kmalloc(sizeof(process_slot_t) * SCHED_MAX_PROCESSES);
     if (!rq->bootstrap_threads) rq->bootstrap_threads = (struct thread_slot*)kmalloc(sizeof(thread_slot_t) * SCHED_BOOTSTRAP_THREAD_TYPES);
     if (!rq->bootstrap_stacks) rq->bootstrap_stacks = (uint8_t*)kmalloc(KERNEL_STACK_SIZE * SCHED_BOOTSTRAP_THREAD_TYPES);
-    if (!rq->mutex_owners) rq->mutex_owners = kmalloc(sizeof(mutex_owner_entry_t) * SCHED_MAX_THREADS);
     if (!rq->pending_suggestions) rq->pending_suggestions = kmalloc(sizeof(suggestion_queue_t));
 
-    if (!rq->threads || !rq->processes || !rq->bootstrap_threads || !rq->bootstrap_stacks || !rq->mutex_owners || !rq->pending_suggestions) {
+    if (!rq->threads || !rq->processes || !rq->bootstrap_threads || !rq->bootstrap_stacks || !rq->pending_suggestions) {
         kernel_panic("sched_reset_core_runqueues kmalloc failed");
     }
 
@@ -308,7 +308,6 @@ void sched_reset_core_runqueues(void) {
     }
 
     memset(rq->bootstrap_threads, 0, sizeof(thread_slot_t) * SCHED_BOOTSTRAP_THREAD_TYPES);
-    memset(rq->mutex_owners, 0, sizeof(mutex_owner_entry_t) * SCHED_MAX_THREADS);
     memset(rq->pending_suggestions, 0, sizeof(suggestion_queue_t));
 
     rq->free_entity_head = 0U;
@@ -475,6 +474,7 @@ int sched_system_enable(void) {
 }
 
 int sched_start_local(uint32_t tick_hz) {
+  rt_pool_reserve();
   sched_rq_t *rq = sched_local_rq();
   hal_irq_state_t irq_state = hal_irq_save_disable();
   int rc = hal_timer_tick_start(tick_hz);
@@ -499,6 +499,7 @@ static bh_process_t *process_create_with(const char *name, struct mem_account *a
 
   slot->in_use = 1U;
   slot->ended = false;
+  slot->finishing = false;
   slot->process.process_id = atomic64_fetch_and_add_ptr(&g_next_process_id, 1);
   slot->process.addr_space = mm_create_address_space();
   slot->process.old_space = NULL;
@@ -506,6 +507,12 @@ static bh_process_t *process_create_with(const char *name, struct mem_account *a
   slot->process.launch_event_cap = 0U;
   slot->process.cpu_limit = 0U;
   slot->process.priority_limit = 0U;
+#if defined(BHARAT_KMEM_ALLOCATOR_RT_POOL)
+  memset(slot->process.rt_part, 0, sizeof(slot->process.rt_part));
+#endif
+#if SCHED_HAS_BUDGETS
+  memset(slot->process.budget_on, 0, sizeof(slot->process.budget_on));
+#endif
   slot->process.launching = false;
   slot->process.ending = false;
   slot->process.threads = 0U;
@@ -610,7 +617,7 @@ kstatus_t process_create_copy(const bh_process_t *original, bh_process_t **out) 
 
 
 
-bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(void)) {
+static bh_thread_t *create_thread(bh_process_t *parent, void (*entry_point)(void)) {
   struct mem_account *account = parent ? parent->account : NULL;
   if (mem_account_take_object(account, MEM_ACCOUNT_THREADS) != K_OK) {
     return NULL;
@@ -728,6 +735,14 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
   return &slot->thread;
 }
 
+/* The stack alone is larger than any reserved object. */
+bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(void)) {
+  rt_pool_setup_begin();
+  bh_thread_t *thread = create_thread(parent, entry_point);
+  rt_pool_setup_end();
+  return thread;
+}
+
 bh_thread_t *thread_create(bh_process_t *parent, void (*entry_point)(void)) {
   bh_thread_t *thread = thread_create_detached(parent, entry_point);
   if (thread && entry_point != (void (*)(void))sched_idle_task &&
@@ -736,60 +751,6 @@ bh_thread_t *thread_create(bh_process_t *parent, void (*entry_point)(void)) {
     return NULL;
   }
   return thread;
-}
-
-
-
-bh_thread_t *sched_find_mutex_owner(void *mutex) {
-  if (!mutex) {
-    return NULL;
-  }
-  uint32_t current_core = sched_current_core_or_panic();
-  sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
-  mutex_owner_entry_t *owners = (mutex_owner_entry_t *)rq->mutex_owners;
-
-  for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
-    if (owners[i].mutex == mutex) {
-      return owners[i].owner;
-    }
-  }
-
-  return NULL;
-}
-
-void sched_register_mutex_owner(void *mutex, bh_thread_t *owner) {
-  if (!mutex) {
-    return;
-  }
-  uint32_t current_core = sched_current_core_or_panic();
-  sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
-  mutex_owner_entry_t *owners = (mutex_owner_entry_t *)rq->mutex_owners;
-
-  for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
-    if (owners[i].mutex == mutex || owners[i].mutex == NULL) {
-      owners[i].mutex = mutex;
-      owners[i].owner = owner;
-      return;
-    }
-  }
-}
-
-void sched_unregister_mutex_owner(void *mutex, bh_thread_t *owner) {
-  if (!mutex) {
-    return;
-  }
-  uint32_t current_core = sched_current_core_or_panic();
-  sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
-  mutex_owner_entry_t *owners = (mutex_owner_entry_t *)rq->mutex_owners;
-
-  for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
-    if (owners[i].mutex == mutex &&
-        (owner == NULL || owners[i].owner == owner)) {
-      owners[i].mutex = NULL;
-      owners[i].owner = NULL;
-      return;
-    }
-  }
 }
 
 
@@ -888,6 +849,7 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
   }
 
   sched_rq_t* rq = &g_cpu_locals[core_id].runqueue;
+  sched_charge_time(rq);
 
   if (current && current != rq->idle_thread &&
       current->state == THREAD_STATE_RUNNING) {
@@ -897,17 +859,23 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
         current->state = THREAD_STATE_READY;
         curr_entity->state = THREAD_STATE_READY;
         sched_invariant_on_enqueue(current, core_id);
+        bool rests = false;
         if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
             sched_cfs_enqueue(rq, current);
         } else if (rq->policy == SCHED_POLICY_EDF) {
             sched_edf_enqueue(rq, current);
         } else {
             curr_entity->priority = current->priority;
-            list_add(&curr_entity->run_node, &rq->ready_queue[current->priority]);
-            sched_ready_bitmap_set(rq, current->priority);
+            rests = sched_budget_makes_wait(current, curr_entity);
+            if (!rests) {
+                list_add(&curr_entity->run_node, &rq->ready_queue[current->priority]);
+                sched_ready_bitmap_set(rq, current->priority);
+            }
         }
-        curr_entity->is_on_runqueue = 1U;
-        rq->runnable_count++;
+        if (!rests) {
+            curr_entity->is_on_runqueue = SCHED_ON_READY_QUEUE;
+            rq->runnable_count++;
+        }
         sched_validate_rq(rq);
     }
   }
@@ -1048,7 +1016,7 @@ struct capability_table *sched_current_cap_table(void) {
   return p ? (struct capability_table *)p->security_sandbox_ctx : NULL;
 }
 
-uint64_t sched_get_ticks(void) { return g_cpu_locals[sched_current_core_or_panic()].runqueue.total_ticks; }
+uint64_t sched_get_ticks(void) { return sched_tick_now(sched_local_rq()); }
 
 
 
@@ -1281,7 +1249,7 @@ kstatus_t sched_completion_publish(uint16_t origin_cpu, uint16_t slot, uint32_t 
 }
 
 void sched_log_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint64_t tid, uint32_t epoch, uint16_t cmd_type, uint16_t outcome, int32_t result) {
-  if (!rq) return;
+  if (!rq || SCHED_RECENT_TXN_COUNT == 0U) return;
   uint32_t head = rq->recent_txn_head;
   sched_recent_txn_t *txn = &rq->recent_txns[head];
 
@@ -1293,7 +1261,7 @@ void sched_log_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint64_t tid, uint
   txn->result = result;
   txn->completed_tick = rq->total_ticks;
 
-  rq->recent_txn_head = (head + 1) % SCHED_RECENT_TXN_COUNT;
+  rq->recent_txn_head = (head + 1U < SCHED_RECENT_TXN_COUNT) ? head + 1U : 0U;
 }
 
 bool sched_find_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint16_t *out_outcome, int32_t *out_result) {

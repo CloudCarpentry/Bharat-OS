@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "capability.h"
+#include "linux_schedule.h"
 #include "linux_errno.h"
 #include "linux_exec.h"
 #include "linux_thread.h"
@@ -113,6 +114,7 @@ bh_thread_t *process_replace_thread(const process_replacement_t *next) {
 }
 /* --- linux_signal.c --- */
 static uint32_t g_signals_reset;
+void linux_schedule_new_thread(bh_thread_t *thread) { assert(thread); }
 void linux_signals_for_exec(linux_signals_t *signals) {
     assert(signals == &g_state.signals);
     ++g_signals_reset;

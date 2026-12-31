@@ -1,6 +1,6 @@
 #include "../can_service.h"
+#include <lib/base/string.h>
 #include <stddef.h>
-#include <string.h>
 
 static can_controller_state_t g_states[CAN_CTRL_MAX_CONTROLLERS];
 static can_controller_stats_t g_stats[CAN_CTRL_MAX_CONTROLLERS];

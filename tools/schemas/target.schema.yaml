@@ -127,6 +127,30 @@ properties:
         - elf_direct
       artifact_format:
         type: string
+      init_module_region:
+        type: object
+        additionalProperties: false
+        required:
+        - name
+        - origin
+        - length
+        - alignment
+        properties:
+          name:
+            type: string
+            minLength: 1
+          origin:
+            type: integer
+            minimum: 0
+          length:
+            type: integer
+            minimum: 1
+          alignment:
+            type: integer
+            minimum: 1
+          next_region:
+            type: string
+            minLength: 1
       cmdline:
         type: string
       dtb:

@@ -21,7 +21,7 @@ int pmm_fault_verify_page(phys_addr_t phys, uint32_t access_flags) {
     if (!page) {
         return -1;
     }
-    if (page->state == PMM_PAGE_STATE_FREE) {
+    if (page->state == PMM_PAGE_STATE_FREE || page->state == PMM_PAGE_STATE_CACHED) {
         return -2;
     }
     return 0;

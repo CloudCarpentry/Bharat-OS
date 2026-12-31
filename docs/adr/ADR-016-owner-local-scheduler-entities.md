@@ -78,6 +78,8 @@ To prevent ring congestion and lost completions, we replace completion FIFOs wit
 *   The origin CPU arms the cell, publishes the remote command, and polls the cell.
 *   The responder writes the ACK/NACK directly to the origin's cell with generation checks, preventing late ACKs from overwriting slot reuses.
 *   This design guarantees zero-drop, ABA-safe completion delivery with bounded memory.
+*   A core never sends itself a command. A kernel built for one core (`BHARAT_MAX_CORES=1`) therefore has a capacity of zero: no command slots, no inbox, no completion cells and no record of transactions.
+*   The entity pool always has room for every thread slot of the core and for the threads that the kernel starts on it. With several cores it has at least 256 entries, and threads from other cores use what is left. A move that finds no room is refused in RESERVE.
 
 ### 6. Timeout and Reconciliation
 

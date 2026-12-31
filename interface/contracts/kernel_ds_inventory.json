@@ -179,8 +179,6 @@
         "core/kernel/src/mm/pmm/pmm_init.c",
         "core/kernel/src/mm/pmm/pmm_buddy.c",
         "core/kernel/src/mm/pmm/slab.c",
-        "core/kernel/src/mm/pmm/slub.c",
-        "core/kernel/src/mm/pmm/slob.c",
         "core/kernel/src/mm/pmm/pmm_lifecycle.c",
         "core/kernel/src/mm/accel/accel_mem.c"
       ],

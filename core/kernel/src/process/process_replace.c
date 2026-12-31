@@ -81,7 +81,9 @@ kstatus_t process_replace_prepare(const bh_user_image_t *image, process_replacem
     if (status == K_OK) {
         bh_user_image_t replaces = *image;
         replaces.flags = BH_USER_IMAGE_REPLACES;
+        const uint32_t begun = sched_begin_long_work();
         status = bh_user_image_load(process, out->aspace, &replaces, &out->loaded);
+        sched_end_long_work(begun);
     }
     if (status == K_OK) status = new_thread(process, out);
     if (status == K_OK) status = end_other_threads(process, self, out->thread_id);
@@ -105,7 +107,11 @@ void process_replace_cancel(process_replacement_t *next) {
     /* It is gone already if the whole program was ended */
     bh_thread_t *thread = next->thread_id != 0U ? process_replace_thread(next) : NULL;
     if (thread) (void)thread_destroy(thread);
-    if (next->aspace) (void)aspace_destroy(next->aspace); /* no CPU has used it */
+    if (next->aspace) {
+        const uint32_t begun = sched_begin_long_work();
+        (void)aspace_destroy(next->aspace); /* no CPU has used it */
+        sched_end_long_work(begun);
+    }
     *next = (process_replacement_t){0};
 }
 

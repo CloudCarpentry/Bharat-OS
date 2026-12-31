@@ -1,60 +1,67 @@
-# BH-BSP-006A Implementation Report: Automated Reference Board Qualification
+# BH-BSP-006A — Board Qualification Runner Review
 
-## 1. Scope
+**Issue:** #1355 (reference: #1320, #1374)  
+**Branch:** `freebuff/bh-bsp-006a-board-qualification`  
+**Scope:** board qualification tooling and documentation only. No kernel, arch, driver, bootloader, benchmark or board definition files changed.
 
-Added a focused board qualification runner and CLI integration without modifying kernel, architecture, memory management, drivers, bootloaders, board hardware definitions, or benchmark runners.
+## Deliverables
 
-Changed files:
+- `tools/board/qualify.py` — bounded qualification runner over existing board catalogue, target resolver, boot contract, QEMU command builder, Renode helpers and artifact layout.
+- `tools/nirmaan/commands/board.py` — adds `nirmaan board qualify`; existing `list`, `info` and `validate` commands are unchanged.
+- `quality/tests/board/test_board_qualify.py` — synthetic-fixture regression tests (labelled synthetic).
+- `docs/dev/board-qualification-runner.md` — Linux/WSL and PowerShell usage, options, report example and limitations.
+- `docs/reviews/BH-BSP-006A-board-qualification.json` — actual deterministic JSON evidence produced by the runner in this environment.
 
-- `tools/board/qualify.py` (new): bounded qualification pipeline, dynamic board/target discovery, architecture/simulator filtering, manifest/target/build/artifact checks, QEMU/Renode detection and version recording, firmware checks, serial capture, canonical boot-contract marker classification, deterministic JSON report and readable summary.
-- `tools/nirmaan/commands/board.py`: added `nirmaan board qualify` subcommand using `tools/board/qualify.py`.
-- `quality/tests/board/test_board_qualify.py` (new): 21 synthetic-fixture regression tests covering discovery, unsupported boards, unknown simulators, missing firmware, missing/stale artifacts, wrong architecture, checksum mismatch, missing boot markers, timeout, unexpected exit, successful partial qualification, deterministic JSON, and failure/blocked status propagation.
-- `docs/boards/BOARD-QUALIFICATION.md` (new): Linux/WSL and Windows PowerShell usage, prerequisites, options, check semantics, report example, observed host evidence and limitations.
-- `docs/boards/examples/qualification-report-blocked.json` (new): actual machine-readable report generated on the development host.
-- `docs/reviews/BH-BSP-006A-BOARD-QUALIFICATION.md` (new): this report.
+## Check separation
 
-Related issues/references: #1355, #1320, #1374. Issue claiming could not be performed from this environment because the `gh` CLI and GitHub token are not available; no repository or issue state was modified outside this PR.
+The runner records separate statuses for manifest validation, target composition,
+build verification, artifact verification, emulator launch, kernel boot,
+console readiness, timer evidence, interrupt evidence and device/runtime
+evidence. Unexecuted checks stay `NOT_RUN` or `BLOCKED`. The report always has
+`scope: "emulator"` and `hardware_qualified: false`.
 
-## 2. Architecture
+## Representative board acceptance (actual run)
 
-- Reuses existing authorities: `tools/board/catalogue.py` for board discovery/aliases, `tools/board/validate.py` for board manifests, `tools/build/target_resolver.py` + `tools/build/validators.py` for target composition, `tools/build/paths.py` for build directories, `tools/product/manifest.py` for ELF architecture/SHA-256 expectations and toolchain versions, `tools/run/emulator.py` for QEMU candidate discovery, `tools/run/runner_qemu.py::build_qemu_command` for the QEMU command line, `tools/runners/runner_renode.py` for Renode detection/execution, and `quality/contracts/boot/headless_boot_contract.yaml` for canonical markers.
-- Does not create a competing board catalogue, build system, or emulator runner.
-- Records ten independent checks with explicit `PASS`, `FAIL`, `BLOCKED`, and `NOT_RUN` statuses. Missing prerequisites never produce `PASS`; downstream checks are `NOT_RUN` with the blocking reason.
-- JSON reports omit timestamps and durations, sort keys/lists deterministically, and keep serial logs as separate relative-path artifacts.
-- Emulator evidence is labelled `EMULATOR_ONLY_NOT_PHYSICAL_HARDWARE` at the report and target level. No emulator result is promoted to physical hardware qualification.
+Command:
 
-## 3. Security and trust boundaries
+```bash
+python3 tools/board/qualify.py \
+  --target-yaml delivery/targets/qemu/arm32_rtos_mpu_headless.yaml \
+  --target-yaml delivery/targets/qemu/riscv32_rtos_mpu_headless.yaml \
+  --report docs/reviews/BH-BSP-006A-board-qualification.json --format text
+```
 
-- No kernel, capability, syscall, memory-management, DMA, or driver code was modified.
-- No permanent OS configuration options or mandatory CI gates were added.
-- Reports are evidence-only: a PASS requires the specific check to have executed against real manifests/artifacts or observed canonical markers; boot markers are not interpreted as proof of timer, interrupt, or device-specific functionality.
-- Synthetic unit fixtures are clearly labelled and test runner logic only; they do not qualify real boards.
+Observed summary: `attempted=2 pass=0 fail=0 blocked=2 not_run=0`, exit code `2`.
 
-## 4. Verification Evidence
+| Board | Target | Result | Exact blocker |
+|---|---|---|---|
+| `mps3-an536` | `arm32_rtos_mpu_headless` | BLOCKED | `build/arm32-qemu-mpu-headless/kernel/kernel.elf` missing; `qemu-system-arm` not found on PATH or `BHARAT_QEMU_DIR` |
+| `virt` | `riscv32_rtos_mpu_headless` | BLOCKED | `build/riscv32-qemu-mmu-lite-headless/kernel/kernel.elf` missing; `qemu-system-riscv32` not found on PATH or `BHARAT_QEMU_DIR` |
 
-| Gate / Command | Result | Evidence / Blocker |
+Both targets passed target composition. Kernel boot, console readiness, timer,
+interrupt and device checks are `NOT_RUN`; no boot log or runtime evidence was
+manufactured.
+
+All discovered boards (`python3 tools/board/qualify.py --all --format json`):
+9 boards attempted, 9 `BLOCKED`, 0 `PASS`, 0 `FAIL`; exit code `2`.
+This environment also lacks `clang`, `cmake`, `ninja` and build artifacts, so
+building the two representative targets was not possible here.
+
+## Tests and checks
+
+| Check | Command | Result |
 |---|---|---|
-| `python3 -m pytest -q quality/tests/board` | PASS | 39 passed (18 existing + 21 new qualification tests) |
-| `python3 tools/nirmaan/cli.py board qualify --all --format json` | BLOCKED | 9 boards and 91 targets discovered; all 91 `BLOCKED` at `build_verification` because no build outputs existed |
-| `python3 tools/nirmaan/cli.py board qualify --arch arm32 --simulator qemu --target arm32_rtos_mpu_headless` | BLOCKED | `target_composition` PASS; `build_verification` BLOCKED: missing `build/arm32-qemu-mpu-headless/manifests/build-manifest.json`; downstream `NOT_RUN` |
-| `python3 tools/nirmaan/cli.py board qualify --arch riscv32 --simulator qemu --target riscv32_rtos_mpu_headless` | BLOCKED | `target_composition` PASS; `build_verification` BLOCKED: missing `build/riscv32-qemu-mmu-lite-headless/manifests/build-manifest.json`; downstream `NOT_RUN` |
-| `python3 tools/build.py build --target-yaml delivery/targets/qemu/arm32_rtos_mpu_headless.yaml` | FAIL | CMake configure failed: `clang` not found as C/ASM compiler on this host |
-| `qemu-system-arm --version` | BLOCKED | Wrapper at `~/.local/bin/qemu-system-arm` points to missing `/tmp/rootfs/usr/bin/qemu-system-arm` |
-| `which clang ld.lld` / Renode detection | BLOCKED | `clang` and `ld.lld` absent; Renode executable not found |
-| Emulator boot / timer / interrupt / device runtime evidence | NOT_RUN | Blocked by missing toolchain/build outputs and unusable QEMU wrapper; no boot log or runtime evidence is claimed |
-| `python3 tools/agents/verify.py --changed-files <files> --linters-only` | see completion run | Executed before final report |
-| `python3 tools/abi/syscall_abi.py --check` | PASS | No syscall/ABI files changed; run reported success |
+| Board qualification tests | `python3 -m pytest quality/tests/board/test_board_qualify.py -q` | PASS (16 passed) |
+| Existing board tests | `python3 -m pytest quality/tests/board/test_board_catalogue.py quality/tests/board/test_board_validate.py -q` | PASS (11 passed) |
+| Nirmaan CLI path | `python3 tools/nirmaan/cli.py board qualify --target-yaml delivery/targets/qemu/arm32_rtos_mpu_headless.yaml --format json` | PASS dispatch; report `BLOCKED`, exit code 2 |
+| Real emulator boot of either representative target | `qemu-system-arm` / `qemu-system-riscv32` + built artifacts | BLOCKED (tools and artifacts absent) |
 
-Physical hardware qualification remains `NOT_RUN` for all boards.
+## Limitations and follow-up
 
-## 5. Documentation
-
-- Added user-facing usage and prerequisites for Linux/WSL/macOS and Windows PowerShell in `docs/boards/BOARD-QUALIFICATION.md`.
-- Added a deterministic JSON report format section and a real blocked example at `docs/boards/examples/qualification-report-blocked.json`.
-- Documented known limitations, especially the distinction between manifest validity, build/artifact validity, emulator launch, kernel boot, console readiness, timer/interrupt evidence, and device-specific runtime evidence.
-
-## 6. Diff Hygiene
-
-- No generated headers, generated syscall tables, third-party files, kernel/arch/driver/bootloader files, or unrelated source files were modified.
-- Build directories and serial/evidence outputs under `build/` are ignored by repository rules and are not committed.
-- Tests use `tmp_path` synthetic fixtures only.
+- A host with QEMU/Renode and built artifacts must run the same commands to
+  collect actual `PASS` runtime evidence.
+- Cortex-R52 `mps3-an536` needs QEMU 9.0 or later (or `tools/environment/build_qemu_arm.sh`).
+- Artifact freshness uses target/manifest modification times; source-level build
+  provenance is not modelled.
+- Physical hardware qualification and safety certification are out of scope and
+  are never claimed.

@@ -1,94 +1,214 @@
 #include "driver_virtio_adapter.h"
 #include "ethernet.h"
 #include <stddef.h>
-#include <bharat/runtime/freestanding_string.h>
+#include <string.h>
 
-#include <bharat/packet/packet.h>
-#include <device/pci.h>
+#define VIRTIO_ADAPTER_POLL_MAX 64u
 
-// Forward declare the driver entry points for Phase 2 integration
-extern int virtio_net_init(void);
-extern int virtio_net_probe(void *device);
-extern int virtio_net_bind(void *device);
-extern int virtio_net_start(void *device, void (*rx_callback)(packet_buf_t *));
-extern int virtio_net_tx(void *device, packet_buf_t *pkt);
+typedef struct {
+    bool bound;
+    netstack_backend_t backend;
+    bool discovered;
+    bool initialized;
+    bool link_available;
+    uint64_t tx_frames;
+    uint64_t rx_frames;
+    uint64_t rx_dropped;
+} adapter_state_t;
 
+static adapter_state_t g_adapter;
 
+static bool adapter_ops_valid(const netstack_backend_ops_t *ops) {
+    return ops != NULL && ops->probe != NULL && ops->start != NULL &&
+           ops->stop != NULL && ops->tx != NULL && ops->poll != NULL &&
+           ops->set_rx != NULL && ops->link_up != NULL;
+}
 
-// For simplicity, we assume a single device instance bound in the mock
-static void *mock_virtio_device = NULL;
+int virtio_adapter_bind(const netstack_backend_t *backend) {
+    if (backend == NULL || backend->ops == NULL ||
+        !adapter_ops_valid(backend->ops)) {
+        return -1;
+    }
+    if (g_adapter.initialized) {
+        return -1;
+    }
+    g_adapter.backend = *backend;
+    g_adapter.bound = true;
+    g_adapter.discovered = false;
+    g_adapter.initialized = false;
+    g_adapter.link_available = false;
+    g_adapter.tx_frames = 0u;
+    g_adapter.rx_frames = 0u;
+    g_adapter.rx_dropped = 0u;
+    return 0;
+}
 
-void virtio_adapter_rx(packet_buf_t *pkt) {
-    size_t len = pkt->data_len;
-    if (len > NETBUF_MAX_SIZE - NETBUF_DEFAULT_HEADROOM * 2) {
-        packet_unref(pkt);
-        return; // Dropped, too large
+void virtio_adapter_unbind(void) {
+    if (g_adapter.bound && g_adapter.initialized) {
+        g_adapter.backend.ops->stop(g_adapter.backend.ctx);
+    }
+    g_adapter = (adapter_state_t){0};
+}
+
+int virtio_adapter_probe(void) {
+    if (!g_adapter.bound || g_adapter.initialized) {
+        return -1;
+    }
+    int rc = g_adapter.backend.ops->probe(g_adapter.backend.ctx);
+    if (rc != 0) {
+        g_adapter.discovered = false;
+        g_adapter.link_available = false;
+        return -1;
+    }
+    g_adapter.discovered = true;
+    return 0;
+}
+
+static void adapter_frame_rx(void *ctx, const uint8_t *frame, size_t len) {
+    (void)ctx;
+    if (!g_adapter.initialized || frame == NULL || len == 0u ||
+        len > (size_t)NETBUF_MAX_SIZE - (size_t)NETBUF_DEFAULT_HEADROOM) {
+        g_adapter.rx_dropped++;
+        return;
     }
 
     netbuf_t nb;
     netbuf_init(&nb);
-
-    uint8_t *buf = netbuf_put(&nb, len);
-    if (!buf) {
-        packet_unref(pkt);
+    uint8_t *buf = netbuf_put(&nb, (uint16_t)len);
+    if (buf == NULL) {
+        g_adapter.rx_dropped++;
         return;
     }
-    memcpy(buf, pkt->data, len);
-
-    // Propagate hardware checksum metadata from driver to stack.
-    // NOTE: PACKET_FLAG_RX_CSUM_VALID implies hardware validated the relevant
-    // checksums for this packet type (e.g., IPv4/TCP/UDP). The stack layer must
-    // only trust this for unmodified originally-received headers.
-    // In a real driver, the NIC provides fine-grained flags.
-    if (pkt->flags & PACKET_FLAG_RX_CSUM_VALID) {
-        nb.flags |= NETBUF_F_RX_IP_CSUM_OK;
-        nb.flags |= NETBUF_F_RX_L4_CSUM_OK;
-    }
-
-    packet_unref(pkt);
-
-    // Enter the network stack
-    ethernet_rx(&nb);
+    memcpy(buf, frame, len);
+    /* No hardware checksum metadata is accepted from the backend. Every
+     * packet remains subject to software checksum verification in the stack. */
+    g_adapter.rx_frames++;
+    (void)ethernet_rx(&nb);
 }
 
-int virtio_adapter_init(void) {
-    // Make sure libpacket is initialized before driver
-    libpacket_init();
-
-    pci_enumerate();
-    pci_device_t *pci = pci_get_device_list();
-    while (pci) {
-        if (pci->vendor_id == 0x1AF4 && (pci->device_id == 0x1000 || pci->device_id == 0x1041)) {
-            mock_virtio_device = pci;
-            break;
-        }
-        pci = pci->next;
+int virtio_adapter_start(void) {
+    if (!g_adapter.bound || !g_adapter.discovered || g_adapter.initialized) {
+        return -1;
     }
-
-    if (virtio_net_init() != 0) return -1;
-    if (virtio_net_probe(mock_virtio_device) != 0) return -1;
-    if (virtio_net_bind(mock_virtio_device) != 0) return -1;
-    if (virtio_net_start(mock_virtio_device, virtio_adapter_rx) != 0) return -1;
+    g_adapter.backend.ops->set_rx(g_adapter.backend.ctx, adapter_frame_rx, NULL);
+    int rc = g_adapter.backend.ops->start(g_adapter.backend.ctx);
+    if (rc != 0) {
+        g_adapter.initialized = false;
+        g_adapter.link_available = false;
+        return -1;
+    }
+    g_adapter.initialized = true;
+    g_adapter.link_available = g_adapter.backend.ops->link_up(g_adapter.backend.ctx);
     return 0;
 }
 
-int virtio_adapter_tx(netbuf_t *nb) {
-    packet_buf_t *pkt = packet_alloc();
-    if (!pkt) return -1;
-
-    size_t len = netbuf_len(nb);
-    if (len > pkt->tail_len) {
-        packet_free(pkt);
+int virtio_adapter_init(void) {
+    if (!g_adapter.bound) {
         return -1;
     }
+    if (virtio_adapter_probe() != 0) {
+        return -1;
+    }
+    return virtio_adapter_start();
+}
 
-    memcpy(pkt->data, netbuf_data(nb), len);
-    pkt->data_len = len;
+int virtio_adapter_stop(void) {
+    if (!g_adapter.bound || !g_adapter.initialized) {
+        return g_adapter.bound ? 0 : -1;
+    }
+    g_adapter.backend.ops->stop(g_adapter.backend.ctx);
+    g_adapter.initialized = false;
+    g_adapter.link_available = false;
+    return 0;
+}
 
-    // Translate stack-level TX offload intent to driver packet flags
-    if ((nb->flags & NETBUF_F_TX_IP_CSUM_PARTIAL) || (nb->flags & NETBUF_F_TX_L4_CSUM_PARTIAL)) {
-        pkt->flags |= PACKET_FLAG_TX_CSUM_REQ;
+void virtio_adapter_poll(void *ctx, uint32_t budget) {
+    (void)ctx;
+    if (!g_adapter.bound || !g_adapter.initialized) {
+        return;
+    }
+    if (budget == 0u) {
+        return;
+    }
+    if (budget > VIRTIO_ADAPTER_POLL_MAX) {
+        budget = VIRTIO_ADAPTER_POLL_MAX;
+    }
+    g_adapter.backend.ops->poll(g_adapter.backend.ctx, budget);
+    g_adapter.link_available = g_adapter.backend.ops->link_up(g_adapter.backend.ctx);
+}
+
+bool virtio_adapter_is_ready(void *ctx) {
+    (void)ctx;
+    return g_adapter.bound && g_adapter.discovered &&
+           g_adapter.initialized && g_adapter.link_available;
+}
+
+int virtio_adapter_tx(netbuf_t *nb) {
+    if (nb == NULL) {
+        return -1;
+    }
+    if (!virtio_adapter_is_ready(NULL)) {
+        return -1;
+    }
+    size_t len = netbuf_len(nb);
+    if (len == 0u) {
+        return -1;
+    }
+    const uint8_t *data = netbuf_data(nb);
+    int rc = g_adapter.backend.ops->tx(g_adapter.backend.ctx, data, len);
+    if (rc != 0) {
+        return rc;
+    }
+    g_adapter.tx_frames++;
+    return 0;
+}
+
+void virtio_adapter_rx(packet_buf_t *pkt) {
+    if (pkt == NULL) {
+        g_adapter.rx_dropped++;
+        return;
+    }
+    if (!g_adapter.initialized || pkt->data_len == 0u ||
+        pkt->data_len > (uint32_t)NETBUF_MAX_SIZE - (uint32_t)NETBUF_DEFAULT_HEADROOM) {
+        g_adapter.rx_dropped++;
+        packet_unref(pkt);
+        return;
     }
 
-    return virtio_net_tx(mock_virtio_device, pkt);
+    netbuf_t nb;
+    netbuf_init(&nb);
+    uint8_t *buf = netbuf_put(&nb, (uint16_t)pkt->data_len);
+    if (buf == NULL) {
+        g_adapter.rx_dropped++;
+        packet_unref(pkt);
+        return;
+    }
+    memcpy(buf, pkt->data, pkt->data_len);
+    packet_unref(pkt);
+    g_adapter.rx_frames++;
+    (void)ethernet_rx(&nb);
+}
+
+bool virtio_adapter_loopback_available(void) {
+    return true;
+}
+
+bool virtio_adapter_device_discovered(void) {
+    return g_adapter.bound && g_adapter.discovered;
+}
+
+bool virtio_adapter_driver_initialized(void) {
+    return g_adapter.bound && g_adapter.initialized;
+}
+
+bool virtio_adapter_link_available(void) {
+    return g_adapter.bound && g_adapter.initialized && g_adapter.link_available;
+}
+
+uint64_t virtio_adapter_tx_frames(void) {
+    return g_adapter.tx_frames;
+}
+
+uint64_t virtio_adapter_rx_frames(void) {
+    return g_adapter.rx_frames;
 }

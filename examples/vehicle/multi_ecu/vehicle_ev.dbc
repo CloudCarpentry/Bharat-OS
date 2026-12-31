@@ -1,0 +1,27 @@
+VERSION "1.0"
+
+NS_ :
+    CM_
+    BA_DEF_
+    BA_
+
+BS_:
+
+BU_: BatteryECU MotorECU ThermalECU DiagnosticECU CentralMonitor
+
+BO_ 384 BatteryTelemetry: 8 BatteryECU
+ SG_ PackVoltage : 0|16@1+ (0.1,0) [0|800] "V" CentralMonitor
+ SG_ PackCurrent : 16|16@1- (0.1,0) [-500|500] "A" CentralMonitor
+ SG_ StateOfCharge : 32|8@1+ (1,0) [0|100] "%" CentralMonitor
+ SG_ CellTemperature : 40|16@1- (0.1,-40) [-40|125] "degC" CentralMonitor
+ SG_ BatteryDiagStatus : 56|8@1+ (1,0) [0|255] "" CentralMonitor
+
+BO_ 640 MotorTelemetry: 8 MotorECU
+ SG_ MotorSpeed : 0|16@1- (1,0) [-15000|15000] "rpm" CentralMonitor
+ SG_ MotorTemperature : 16|16@1- (0.1,-40) [-40|200] "degC" CentralMonitor
+ SG_ MotorOpStatus : 32|8@1+ (1,0) [0|255] "" CentralMonitor
+
+BO_ 896 ThermalTelemetry: 8 ThermalECU
+ SG_ CoolantTemperature : 0|16@1- (0.1,-40) [-40|150] "degC" CentralMonitor
+ SG_ ThermalMonitorStatus : 16|8@1+ (1,0) [0|255] "" CentralMonitor
+ SG_ OverTempDiagEvent : 24|8@1+ (1,0) [0|255] "" CentralMonitor

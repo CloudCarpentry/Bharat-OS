@@ -41,7 +41,7 @@ void pmm_pcache_init_all(void) {
     g_pmm_active_cpu_count = BHARAT_MAX_CPUS;
 
     for (int i = 0; i < BHARAT_MAX_CPUS; i++) {
-        g_pmm_cores[i].active = false;
+        pmm_core_set_active((uint32_t)i, false);
         spin_lock_init(&g_pmm_cores[i].inbox.lock);
         g_pmm_cores[i].inbox.head = 0;
         g_pmm_cores[i].inbox.tail = 0;
@@ -66,47 +66,32 @@ void pmm_pcache_init_all(void) {
 
 void pmm_core_local_init(uint32_t core_id) {
     if (pmm_core_id_valid(core_id)) {
-        g_pmm_cores[core_id].active = true;
+        pmm_core_set_active(core_id, true);
     }
 }
 
-void pmm_drain_remote_frees(uint32_t core_id) {
-    if (!pmm_core_id_valid(core_id)) return;
-
-    pmm_core_state_t *core_state = &g_pmm_cores[core_id];
-    if (!core_state->active) return;
-
-    pmm_remote_inbox_t *inbox = &core_state->inbox;
-    uint32_t drained = 0;
+uint32_t pmm_pcache_take_remote_frees(uint32_t core_id, phys_addr_t pages[PMM_REMOTE_BATCH]) {
+    pmm_remote_inbox_t *inbox = &g_pmm_cores[core_id].inbox;
+    uint32_t count = 0;
 
     spin_lock(&inbox->lock);
-
-    while (inbox->head != inbox->tail && drained < PMM_REMOTE_BATCH) {
-        phys_addr_t page_addr = inbox->pages[inbox->tail];
+    while (inbox->head != inbox->tail && count < PMM_REMOTE_BATCH) {
+        pages[count++] = inbox->pages[inbox->tail];
         inbox->tail = (inbox->tail + 1) % PMM_INBOX_SIZE;
-        drained++;
-
-        spin_unlock(&inbox->lock);
-
-        // This acts like a local free since we are the owner core
-        mm_free_page(page_addr);
-
-        spin_lock(&inbox->lock);
     }
-
-    if (drained > 0) {
+    if (count > 0) {
         inbox->drain_batches++;
-        inbox->drain_pages += drained;
+        inbox->drain_pages += count;
     }
-
     spin_unlock(&inbox->lock);
+    return count;
 }
 
 kstatus_t pmm_pcache_remote_free_enqueue(uint32_t core_id, phys_addr_t page_addr) {
     if (!pmm_core_id_valid(core_id)) return K_ERR_INVALID_ARG;
 
     pmm_core_state_t *core_state = &g_pmm_cores[core_id];
-    if (!core_state->active) return K_ERR_BAD_STATE;
+    if (!pmm_core_is_active(core_id)) return K_ERR_BAD_STATE;
 
     pmm_remote_inbox_t *inbox = &core_state->inbox;
 

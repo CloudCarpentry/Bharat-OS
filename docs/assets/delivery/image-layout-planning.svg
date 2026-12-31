@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" role="img" aria-labelledby="title desc">
+  <title id="title">Bharat-OS dry-run image layout planner (BH-DEL-003A)</title>
+  <desc id="desc">A board manifest with declared RAW and SD card layout regions and storage bounds, plus supplied artifacts, feeds a read-only planner. The planner validates overlaps, alignment, overflow, stale hashes and storage bounds, then writes a deterministic JSON plan and a human-readable dry-run report. No image file is created and no disk is touched.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0,1 L7,4 L0,7 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .bg { fill: #0f172a; }
+      .panel { fill: #0b1120; stroke: #334155; stroke-width: 1.5; }
+      .card { fill: #111827; stroke: #334155; stroke-width: 1.2; }
+      .card-ok { fill: #052e2b; stroke: #14b8a6; stroke-width: 1.2; }
+      .card-no { fill: #2a1215; stroke: #ef4444; stroke-width: 1.2; }
+      .h { font: 700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .s { font: 400 12.5px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cbd5e1; }
+      .mono { font: 400 11.5px ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; fill: #93c5fd; }
+      .tag { font: 700 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; }
+      .ok { font: 700 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #5eead4; }
+      .no { font: 700 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #fca5a5; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="560" rx="18" class="bg"/>
+  <rect x="16" y="16" width="928" height="528" rx="14" class="panel"/>
+
+  <text x="40" y="52" class="h" style="font-size:20px">BH-DEL-003A — Dry-run RAW and SD-card image layout planner</text>
+  <text x="40" y="76" class="s">Read-only planning. No image is written. No disk, partition, format or flash operation runs.</text>
+
+  <!-- Inputs -->
+  <rect x="40" y="104" width="250" height="128" rx="10" class="card"/>
+  <text x="58" y="130" class="h">Board manifest (authority)</text>
+  <text x="58" y="152" class="mono">platform/boards/&lt;board&gt;/board.yaml</text>
+  <text x="58" y="174" class="s">image_layouts:</text>
+  <text x="58" y="194" class="s">regions: offset, size, alignment</text>
+  <text x="58" y="214" class="s">storage bound: memory_region or size</text>
+
+  <rect x="40" y="252" width="250" height="112" rx="10" class="card"/>
+  <text x="58" y="278" class="h">Supplied artifacts</text>
+  <text x="58" y="300" class="s">Existing product-manifest.json</text>
+  <text x="58" y="320" class="s">Artifact descriptor JSON</text>
+  <text x="58" y="340" class="s">--artifact NAME=PATH (+ hash)</text>
+
+  <line x1="290" y1="168" x2="344" y2="168" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="290" y1="308" x2="344" y2="308" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="344" y1="308" x2="344" y2="196" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Planner -->
+  <rect x="352" y="104" width="232" height="260" rx="10" class="card"/>
+  <text x="370" y="130" class="h">Planner (Python stdlib)</text>
+  <text x="370" y="150" class="mono">tools/image/layout.py</text>
+  <text x="370" y="180" class="s">1. Load board layout declaration</text>
+  <text x="370" y="202" class="s">2. Resolve artifact hashes and sizes</text>
+  <text x="370" y="224" class="s">3. Validate placement</text>
+  <text x="370" y="252" class="ok">PASS — fits bounds and aligns</text>
+  <text x="370" y="274" class="no">FAIL — overlap / stale / overflow</text>
+  <text x="370" y="296" class="no">BLOCKED — board declares no layout</text>
+  <text x="370" y="330" class="s">Deterministic, no timestamps</text>
+
+  <line x1="584" y1="168" x2="638" y2="168" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="584" y1="300" x2="638" y2="300" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Outputs -->
+  <rect x="646" y="104" width="280" height="112" rx="10" class="card-ok"/>
+  <text x="664" y="130" class="h">JSON plan (machine-readable)</text>
+  <text x="664" y="152" class="mono">bharat_image_layout_plan</text>
+  <text x="664" y="173" class="s">artifact, offset, length, alignment,</text>
+  <text x="664" y="193" class="s">SHA-256, required_image_size_bytes</text>
+
+  <rect x="646" y="236" width="280" height="112" rx="10" class="card-ok"/>
+  <text x="664" y="262" class="h">Human dry-run report</text>
+  <text x="664" y="284" class="s">Region table with hex offsets,</text>
+  <text x="664" y="304" class="s">lengths, alignment and hashes</text>
+  <text x="664" y="326" class="mono">qualification: DRY_RUN_ONLY</text>
+
+  <!-- Raw vs SD layout illustration -->
+  <text x="40" y="404" class="h">Declared layout examples (synthetic fixture)</text>
+
+  <rect x="40" y="424" width="412" height="92" rx="10" class="card"/>
+  <text x="58" y="448" class="h">RAW — bounded by board memory region</text>
+  <text x="58" y="470" class="mono">flash [0x08000000, 4 MiB): boot @ 0x0, init_module @ 0x200000</text>
+  <text x="58" y="492" class="s">required size = last placed byte, aligned to layout alignment</text>
+
+  <rect x="476" y="424" width="420" height="92" rx="10" class="card"/>
+  <text x="494" y="448" class="h">SD card — bounded by declared size</text>
+  <text x="494" y="470" class="mono">64 MiB bound: boot @ 0x100000, init_module @ 0x1100000</text>
+  <text x="494" y="492" class="s">offsets come from the board manifest, never guessed</text>
+
+  <text x="40" y="536" class="s">Next delivery steps (not part of this planner): image writer, then flashing backends (BH-DEL-005 / BH-DEL-006).</text>
+</svg>

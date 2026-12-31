@@ -12,6 +12,11 @@
 extern "C" {
 #endif
 
+typedef enum {
+    BH_IMAGE_BACKING_RAM_COPIED = 0,
+    BH_IMAGE_BACKING_FLASH_XIP  = 1,
+} bh_image_backing_t;
+
 typedef struct {
     const void *bytes;
     size_t size;
@@ -19,6 +24,9 @@ typedef struct {
     uint64_t flags;
     const char *name;
     const personality_arguments_t *arguments; /* or NULL: only its name */
+    bh_image_backing_t backing;
+    uintptr_t flash_base;
+    size_t flash_size;
 } bh_user_image_t;
 
 #define BH_USER_IMAGE_BOOTSTRAP_AUTHORITY (1ULL << 0)
@@ -29,6 +37,8 @@ typedef struct {
 /* For a program that runs and gets other memory. It has its capabilities already, so it gets no
  * startup information, and a failure is told to the program and not to the console. */
 #define BH_USER_IMAGE_REPLACES (1ULL << 3)
+/* Trusted immutable Flash/XIP backing verified by kernel/board authority. */
+#define BH_USER_IMAGE_XIP_TRUSTED (1ULL << 4)
 
 typedef struct {
     uintptr_t entry_point;

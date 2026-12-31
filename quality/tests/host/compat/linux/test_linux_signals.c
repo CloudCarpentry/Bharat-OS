@@ -844,6 +844,8 @@ static void test_calls_go_on(void) {
     } cases[] = {
         {LINUX_REPEAT_BY_ACTION, LINUX_SA_RESTART, true, true},
         {LINUX_REPEAT_BY_ACTION, 0U, true, false},
+        {LINUX_REPEAT_ALWAYS, 0U, true, true},
+        {LINUX_REPEAT_ALWAYS, 0U, false, true},
         {LINUX_REPEAT_UNHANDLED, LINUX_SA_RESTART, true, false},
         {LINUX_REPEAT_NOT, LINUX_SA_RESTART, true, false},
         {LINUX_REPEAT_BY_ACTION, 0U, false, true},

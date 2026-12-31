@@ -504,7 +504,7 @@ About one in four x86_64 boots of the benchmark ended in a kernel panic. The idl
 ## Not Measured
 
 - More than four CPUs, and more programs than CPUs.
-- Load on the real-time images from programs. Only their kernel operations are measured.
+- Load on the real-time images from programs. Here only their kernel operations are measured. For the response of a real-time program beside others see [Measured response times](scheduler/realtime.md#measured-response-times).
 - Real hardware.
 - System calls and IPC on the real-time images, and anything on ARM32. So the start of threads and programs is measured from a program only on the three 64-bit targets with an MMU. On the real-time images only the kernel's part is.
 - How much of its kernel stack a thread uses.

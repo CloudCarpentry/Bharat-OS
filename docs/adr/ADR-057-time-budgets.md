@@ -1,0 +1,122 @@
+---
+title: Time budgets for real-time programs
+status: Accepted
+owner: Kernel Working Group
+last_updated: 2026-12-31
+tags:
+  - architecture
+  - scheduler
+  - real-time
+see_also:
+  - ../architecture/kernel/scheduler/realtime.md
+  - ADR-023-kernel-heap-and-numa-fault-policy.md
+---
+
+# ADR-057: Time budgets for real-time programs
+
+## Context
+
+Priorities alone decide which thread runs. A real-time program that never stops computing therefore keeps its CPU,
+and programs of lower priority there get nothing. Issue #1326 asks for a limit.
+
+## Decision
+
+Priorities stay, and a program can get a budget for a CPU: so much time in every period. When the budget is used up,
+its threads on that CPU rest until the next period.
+
+- **A budget is given with one operation**, `BH_PROCESS_OP_SET_BUDGET` (54) on the capability to the program. It is all
+  or nothing, and once for each program and CPU. Its `flags` are 0 and leave room for other reactions than to rest.
+- **A program says when its work is done**, with `BH_PROCESS_OP_END_PERIOD` (55) on its own capability, and sleeps until
+  the next period. The end of a period is the deadline. A program that never says so has no deadlines.
+- **The launcher learns about trouble with the same operation**, on its capability to the program. The kernel counts
+  missed deadlines and used-up budgets, and wakes the launcher. What to do then is not decided in the kernel.
+- **The kernel only enforces.** It charges the time, stops the program, and never promises more than the whole CPU.
+  Which program gets how much, and whether all of them meet their deadlines, the launcher decides.
+- **Time is passed on like authority.** The first program gives what nobody has, and any other launcher only a part of
+  its own budget.
+- **Each CPU owns its budgets.** The launcher's thread goes to that CPU to ask for the time. When a program ends, its
+  home CPU leaves a note, and the CPU that gave the time takes it back. No lock is needed.
+- **A resting thread leaves the ready queue.** So choosing the next thread takes as long as without budgets.
+
+### Long work of a supervisor
+
+Decided on 2026-12-31. To start or end a program takes long, and supervisors do it with a priority above all real-time
+programs. The kernel already lets more urgent threads run between two steps. There a real-time program with a budget now
+counts as more urgent than that work, whatever its priority.
+
+- **Only with a budget**, because it ends. The work gets the time that is promised to nobody, so a supervisor can always
+  end a program that never stops. With a lower priority instead, one such program could hold up the supervisor.
+- **In the kernel, not in each supervisor.** One that lowered its own priority for the call could be moved to another CPU,
+  because the priority also decides where a thread may run.
+- **No interface changes.** Whoever admits a program with `BH_PROCESS_OP_SET_BUDGET` gets this too.
+
+### A budget as a condition
+
+Approved by the architecture owner on 2026-12-31. A real-time priority is access to CPU time that somebody has granted,
+not permission to run before all others for ever. **An ordinary program must not get one without a budget that is
+authorized and enforced.** The build option `BHARAT_SCHED_BUDGET_REQUIRED` enforces that: with it, a program gets a
+real-time priority only on CPUs where it has a budget.
+
+| Execution profile | Intended for production | Today |
+|---|---|---|
+| RT | On | Off, except in the target `arm64_rtos_mmu_lite_smp_budget_headless` |
+| MIX | On, for the real-time programs | Off |
+| GP | Not available, the fair policy stays | Not available |
+| Development and debug builds of RT and MIX | The product chooses | Off |
+
+The default of the build stays off. Products move one by one, each in a change of its own with its own checks, because
+each has to give its real-time programs budgets first.
+
+- **An option of the build, not a right.** A capability for "real-time without a budget" would be a new part of the
+  interface, and a product could give it by mistake. An option can become the default, or be removed.
+- **The request fails** and is not lowered in silence, so that a launcher notices the missing budget.
+- **A copy of a Linux program gets no CPU time of its own**, and starts in the background. Linux programs may expect that a
+  child keeps the priority, so this is a restriction of such builds, to be reviewed with the rest of the compatibility.
+  An authorized launcher can admit the child.
+- **The CPU that owns a thread decides.** Two threads can change the priority and the CPUs of a third one at the same
+  time, and each change alone would be allowed.
+- **Only RT and MIX.** The profile GP has no budgets, and a build with both does not configure.
+- **A used-up budget only makes the program rest**, as above. Restart, a safe state and the end of a program stay
+  decisions of the product.
+- **Locks still lend their priority.** That must not bypass a budget and not last. A thread that is raised on a CPU where
+  its program has no budget is a gap that is still open.
+- **System priorities need no budget for now.** They are for trusted system components, and must not be a way around
+  this rule, see below.
+
+This is no strict isolation in time and no hard real-time guarantee.
+
+### Who gets a system priority
+
+- **In every build, nobody gives more than it has.** A program with the right to start others gives them at most the
+  highest priority that its own launcher allowed. The process manager refuses system priorities for the programs of its
+  clients, because it does not know which client it could trust.
+- **With `BHARAT_SCHED_BUDGET_REQUIRED`, the product names the trusted boot modules** in `BHARAT_SCHED_SYSTEM_MODULES`,
+  by default the name service and the process manager. All others start in the background, and cannot raise themselves.
+  Their launcher gives them a budget and then a real-time priority. The first program, `init` or `rt-supervisor`, always
+  has a system priority.
+- **The list is part of the kernel's configuration** and not of the boot image, so a changed image cannot add to it.
+  It goes by the name of a module and does not check what is in it. That needs a verified boot image.
+- **Without the option, boot modules keep their system priority**, because existing products rely on it.
+
+## Alternatives
+
+- **Earliest deadline first** can load a CPU more fully, but an overload can make any program late, and it would change
+  the order of all real-time programs.
+- **Only measuring** does not stop a runaway program.
+- **Ending the program** at the end of its budget can be dangerous for a machine. That stays a decision of the
+  supervisor.
+
+## Consequences
+
+- Programs without a budget run as before, and nothing limits them, unless a product sets
+  `BHARAT_SCHED_BUDGET_REQUIRED`.
+- The numbers 54 and 55 and the layouts of `bh_process_budget_t` and `bh_process_periods_t` are part of the interface now.
+- A period ends at a tick, so a budget is as exact as the tick over one period, and exact over several.
+- When a budget is used up, the CPU moves the ready threads of the program once, one step for each ready thread.
+- A deadline before the end of the period is not watched. The calculation of a supervisor can use one.
+- No longest response time is proven. `bharat/rt_response.h` calculates one, but it is only as good as the times that go
+  into it, and these need measurements on hardware.
+
+## Proposed follow-up (not yet accepted)
+
+[ADR-060](ADR-060-hardware-adaptive-time-and-deadlines.md) proposes programming actual budget exhaustion/replenishment deadlines where hardware permits, preserving existing operation numbers and resource authority. This historical decision remains authoritative until a follow-up is accepted and implemented.

@@ -1,26 +1,39 @@
 #!/usr/bin/env python3
-"""Bharat-OS board qualification runner (BH-BSP-006A).
+"""
+Bharat-OS Reference Board Qualification Runner (BH-BSP-006A).
 
-Runs a bounded, reproducible qualification pipeline on top of the existing
-board catalogue, target resolver, build manifests, boot contract and emulator
-discovery helpers.  It never promotes a manifest, build or emulator result to
-physical hardware qualification and never turns an unexecuted check into PASS.
+Runs a bounded, reproducible qualification flow over the boards, target YAMLs,
+build artifacts and QEMU/Renode commands that already exist in this repository.
+It does not create a second board catalogue, build system or emulator runner.
+
+The report keeps these results separate:
+  manifest validation, target composition, build verification, artifact
+  verification, emulator launch, kernel boot, console readiness, timer
+  evidence, interrupt evidence and device/runtime evidence.
+
+Allowed statuses are PASS, FAIL, BLOCKED and NOT_RUN. A check that did not
+execute is never reported as PASS. Emulator evidence never qualifies physical
+hardware.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import io
 import json
 import os
 import queue
+import re
+import shutil
+import socket
 import struct
 import subprocess
 import sys
 import threading
 import time
-from contextlib import redirect_stdout
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -30,25 +43,22 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tools.board.catalogue import MANIFEST_ARCH_TO_CANONICAL, DuplicateBoardError, load_board_catalogue
+from tools.board.catalogue import BoardCatalogue, BoardEntry, load_board_catalogue
 from tools.board.manifest import load_board_manifest
 from tools.board.validate import BoardValidator
-from tools.build.paths import get_manifest_dir, get_output_root
-from tools.build.target_resolver import resolve_yaml_target
-from tools.build.validators import validate_resolved_target
-from tools.pack_resolver import facts
-from tools.product.manifest import ELF_ARCH_EXPECTATIONS, _toolchain_versions, sha256_file
-from tools.run.emulator import candidates as emulator_candidates
+from tools.run.emulator import candidates as qemu_candidates
+from tools.run.emulator import machines as qemu_machines
 from tools.run.runner_qemu import build_qemu_command
-from tools.runners.runner_renode import find_renode_executable, run_renode
 
 SCHEMA_VERSION = "1.0.0"
+TOOL_NAME = "bharat-board-qualifier"
+BOOT_MARKER = "BOOT: kernel_main reached"
 
-STATUS_PASS = "PASS"
-STATUS_FAIL = "FAIL"
-STATUS_BLOCKED = "BLOCKED"
-STATUS_NOT_RUN = "NOT_RUN"
-STATUSES = (STATUS_PASS, STATUS_FAIL, STATUS_BLOCKED, STATUS_NOT_RUN)
+PASS = "PASS"
+FAIL = "FAIL"
+BLOCKED = "BLOCKED"
+NOT_RUN = "NOT_RUN"
+STATUSES = (PASS, FAIL, BLOCKED, NOT_RUN)
 
 CHECK_ORDER = (
     "manifest_validation",
@@ -71,1555 +81,1594 @@ QEMU_BY_ARCH = {
     "riscv32": "qemu-system-riscv32",
 }
 
-OPENSBI_DEFAULT_PATHS: Dict[str, List[Path]] = {
-    "riscv32": [Path("/usr/lib/riscv32-linux-gnu/opensbi/generic/fw_dynamic.bin")],
-    "riscv64": [Path("/usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin")],
+ELF_MACHINES = {
+    40: ("ARM", "arm32"),
+    183: ("AARCH64", "arm64"),
+    243: ("RISCV", "riscv"),
+    62: ("X86_64", "x86_64"),
 }
 
-DEFAULT_REQUIRED_MARKERS = ("BOOT: kernel_main reached",)
-DEFAULT_FORBIDDEN_MARKERS = (
-    "PANIC",
-    "ASSERT",
-    "FAULT",
-    "triple fault",
-    "Unhandled exception",
-    "BOOT_FAIL:",
-)
+EXPECTED_ELF = {
+    "arm32": ("ARM", 32),
+    "arm64": ("AARCH64", 64),
+    "riscv32": ("RISCV", 32),
+    "riscv64": ("RISCV", 64),
+    "x86_64": ("X86_64", 64),
+}
 
-BOOT_MARKER_PREFIXES = (
-    "BOOT:",
-    "BOOT_HANDOFF:",
-    "BOOT_MEMORY",
-    "BOOT_PROFILE:",
-    "INIT_MODULE:",
-    "INIT_ELF:",
-    "INIT_ASPACE:",
-    "INIT_THREAD:",
-    "RT_IMAGE:",
-    "RT_REGIONS:",
-    "RT_SUPERVISOR:",
-)
-TIMER_MARKER_HINTS = ("RT_TIMER:", "TIMER:", "SLEEP_WAKE_OK")
-IRQ_MARKER_HINTS = ("RT_IRQ:", "IRQ:")
-DEVICE_MARKER_HINTS = (
-    "ECU_FAN",
-    "CONVEYOR:",
-    "ENERGY:",
-    "MODBUS",
-    "LINUX_PROGRAM:",
-    "[WATCHDOG]",
-    "RT_WATCHDOG:",
-)
+RISCV32_OPENSBI = Path("/usr/lib/riscv32-linux-gnu/opensbi/generic/fw_dynamic.bin")
+DEFAULT_FORBIDDEN = ["PANIC", "ASSERT", "FAULT", "Unhandled exception", "BOOT_FAIL:"]
 
-EVIDENCE_SCOPE = "EMULATOR_ONLY_NOT_PHYSICAL_HARDWARE"
-
-
-class QualificationError(RuntimeError):
-    """Raised when the qualification selection or CLI input is invalid."""
+TOOLCHAIN_NAMES = ("clang", "ld.lld", "ld", "cmake", "ninja", "make")
 
 
 @dataclass
-class ExecutionResult:
-    launched: bool = False
-    launch_error: Optional[str] = None
-    lines: List[str] = field(default_factory=list)
-    exit_code: Optional[int] = None
-    timed_out: bool = False
-    forbidden_hit: Optional[str] = None
-    failure_reason: Optional[str] = None
-    observed_markers: List[str] = field(default_factory=list)
+class ToolInfo:
+    found: bool
+    executable: Optional[str]
+    version: Optional[str]
+    reason: str
 
 
-def _rel(path: Path, repo_root: Path) -> str:
+@dataclass
+class RunOutcome:
+    launched: bool
+    launch_error: Optional[str]
+    returncode: Optional[int]
+    timed_out: bool
+    lines: List[str]
+    console_bytes: int
+    observed_required: List[str]
+    forbidden_observed: List[str]
+    terminal_state: str  # complete | forbidden | timeout | exited | launch_error
+
+
+def _check(check_id: str, status: str, detail: str) -> Dict[str, str]:
+    return {"id": check_id, "status": status, "detail": detail}
+
+
+def _rel(repo_root: Path, path: Optional[Path]) -> Optional[str]:
+    if path is None:
+        return None
     try:
         return path.resolve().relative_to(repo_root.resolve()).as_posix()
-    except ValueError:
-        return str(path.resolve())
+    except (ValueError, OSError):
+        return Path(path).as_posix()
 
 
-def _resolve_path(raw: str | Path, repo_root: Path) -> Path:
-    path = Path(raw)
-    if path.is_absolute():
-        return path
-    return (repo_root / path).resolve()
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
-def _check(name: str, status: str, detail: str) -> Dict[str, str]:
-    return {"name": name, "status": status, "detail": detail}
-
-
-def _finalize_checks(checks: Dict[str, Dict[str, str]]) -> List[Dict[str, str]]:
-    return [checks[name] for name in CHECK_ORDER]
-
-
-def _not_run_remaining(checks: Dict[str, Dict[str, str]], reason: str) -> None:
-    for name in CHECK_ORDER:
-        if name not in checks:
-            checks[name] = _check(name, STATUS_NOT_RUN, f"not attempted: {reason}")
-
-
-def _overall_status(checks: Sequence[Dict[str, str]]) -> str:
-    statuses = [c["status"] for c in checks]
-    if STATUS_FAIL in statuses:
-        return STATUS_FAIL
-    if STATUS_BLOCKED in statuses:
-        return STATUS_BLOCKED
-    if STATUS_PASS in statuses:
-        return STATUS_PASS
-    return STATUS_NOT_RUN
-
-
-# ---------------------------------------------------------------------------
-# Discovery and selection
-# ---------------------------------------------------------------------------
-
-def discover_board_targets(repo_root: Path, catalogue=None) -> List[Dict[str, Any]]:
-    """Dynamically discover simulator-backed target YAMLs and their boards."""
-    root = Path(repo_root).resolve()
-    if catalogue is None:
-        catalogue = load_board_catalogue(root)
-    found: List[Dict[str, Any]] = []
-    targets_root = root / "delivery" / "targets"
-    if not targets_root.is_dir():
-        return found
-    for path in sorted(targets_root.rglob("*.yaml")):
-        if path.name == "arch_maturity.yaml":
-            continue
-        try:
-            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if not isinstance(raw, dict) or not raw.get("name") or not raw.get("arch"):
-            continue
-        board_raw = str(raw.get("board", ""))
-        canonical = catalogue.resolve_id(board_raw) or board_raw
-        run = raw.get("run") if isinstance(raw.get("run"), dict) else {}
-        backend = str(run.get("backend") or "")
-        try:
-            memory_model = facts.target_memory_model(raw)
-        except Exception:
-            memory_model = "UNKNOWN"
-        found.append(
-            {
-                "name": str(raw["name"]),
-                "arch": str(raw["arch"]),
-                "board_raw": board_raw,
-                "board": canonical,
-                "simulator": backend,
-                "machine": run.get("machine"),
-                "memory_model": memory_model,
-                "path": path,
-                "rel": _rel(path, root),
-            }
+def _tool_version(executable: str) -> str:
+    try:
+        proc = subprocess.run(
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
         )
-    return sorted(found, key=lambda item: (item["name"], item["rel"]))
+    except Exception:
+        return "unknown"
+    text = (proc.stdout or proc.stderr or "").strip()
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    return first or "unknown"
 
 
-def discovered_boards_summary(catalogue) -> List[Dict[str, Any]]:
-    rows = []
-    for entry in catalogue.list_boards():
-        rows.append(
-            {
-                "board_id": entry.board_id,
-                "display_name": entry.display_name,
-                "architectures": sorted(entry.architectures),
-                "supported_memory_models": list(entry.supported_memory_models),
-                "supported_simulators": sorted(entry.supported_simulators),
-                "manifest_path": entry.manifest_path,
-                "simulated": bool(entry.simulated),
-                "qualification_status": entry.qualification_status,
-                "target_configs": sorted(entry.target_configs),
-            }
-        )
-    return sorted(rows, key=lambda row: row["board_id"])
-
-
-def select_targets(
-    repo_root: Path,
-    catalogue,
-    *,
+def discover_boards(
+    catalogue: BoardCatalogue,
     arch: Optional[str] = None,
     simulator: Optional[str] = None,
-    board: Optional[str] = None,
-    target_names: Optional[Sequence[str]] = None,
-    all_targets: bool = False,
-) -> List[Dict[str, Any]]:
-    candidates = discover_board_targets(repo_root, catalogue)
-    if target_names:
-        by_name = {c["name"]: c for c in candidates}
-        by_rel = {c["rel"]: c for c in candidates}
-        selected: List[Dict[str, Any]] = []
-        for name in target_names:
-            normalized = str(name).replace("\\", "/")
-            candidate = by_name.get(str(name)) or by_rel.get(normalized)
-            if candidate is None:
-                candidate = by_rel.get(Path(normalized).as_posix().lstrip("./"))
-            if candidate is None:
-                path = _resolve_path(name, repo_root)
-                if path.is_file():
-                    try:
-                        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-                    except Exception as exc:
-                        raise QualificationError(f"Cannot read target '{name}': {exc}") from exc
-                    if not isinstance(raw, dict) or not raw.get("name"):
-                        raise QualificationError(f"Target '{name}' is not a valid target YAML")
-                    board_raw = str(raw.get("board", ""))
-                    run = raw.get("run") if isinstance(raw.get("run"), dict) else {}
-                    candidate = {
-                        "name": str(raw["name"]),
-                        "arch": str(raw.get("arch", "")),
-                        "board_raw": board_raw,
-                        "board": catalogue.resolve_id(board_raw) or board_raw,
-                        "simulator": str(run.get("backend") or ""),
-                        "machine": run.get("machine"),
-                        "memory_model": "UNKNOWN",
-                        "path": path,
-                        "rel": _rel(path, repo_root),
-                    }
-            if candidate is None:
-                raise QualificationError(f"Unknown qualification target '{name}'.")
-            selected.append(candidate)
-        return selected
-
-    if not (all_targets or board or arch or simulator):
-        raise QualificationError(
-            "No qualification selector given: use --board, --arch, --simulator, --target, or --all."
-        )
-
-    selected = list(candidates)
-    if board:
-        canonical = catalogue.resolve_id(board)
-        if canonical is None:
-            raise QualificationError(
-                f"Unsupported or unknown board '{board}'. Run 'nirmaan board list' to see discovered boards."
-            )
-        selected = [c for c in selected if c["board"] == canonical]
-    if arch:
-        normalized_arch = MANIFEST_ARCH_TO_CANONICAL.get(arch, arch)
-        selected = [
-            c
-            for c in selected
-            if c["arch"] == normalized_arch or c["arch"] == arch
-        ]
-    if simulator:
-        selected = [c for c in selected if c["simulator"] == simulator]
-    if not selected:
-        filters = []
-        if board:
-            filters.append(f"board={board}")
-        if arch:
-            filters.append(f"arch={arch}")
-        if simulator:
-            filters.append(f"simulator={simulator}")
-        detail = ", ".join(filters) or "no filter"
-        raise QualificationError(f"No supported qualification targets matched ({detail}).")
-    return selected
+) -> List[BoardEntry]:
+    """Return board entries from the existing unified catalogue, with filters."""
+    return catalogue.list_boards(arch=arch, simulator=simulator)
 
 
-# ---------------------------------------------------------------------------
-# Boot contract and marker classification
-# ---------------------------------------------------------------------------
-
-def _extract_markers(items: Any) -> List[str]:
-    markers: List[str] = []
-    if not isinstance(items, list):
-        return markers
-    for item in items:
-        if isinstance(item, str):
-            marker = item
-        elif isinstance(item, dict):
-            marker = item.get("marker") or item.get("pattern")
-        else:
-            marker = None
-        if isinstance(marker, str) and marker not in markers:
-            markers.append(marker)
-    return markers
+def _discovered_board_rows(catalogue: BoardCatalogue) -> List[Dict[str, Any]]:
+    rows = []
+    for entry in sorted(catalogue.list_boards(), key=lambda item: item.board_id):
+        rows.append({
+            "board_id": entry.board_id,
+            "architectures": list(entry.architectures),
+            "simulators": list(entry.supported_simulators),
+            "memory_models": list(entry.supported_memory_models),
+            "manifest_path": entry.manifest_path,
+            "qualification_status": entry.qualification_status,
+        })
+    return rows
 
 
-def load_boot_contract(repo_root: Path, target_name: str) -> Dict[str, Any]:
-    """Load the canonical boot contract for a target, following alias_of."""
-    contract_path = repo_root / "quality" / "contracts" / "boot" / "headless_boot_contract.yaml"
-    required = list(DEFAULT_REQUIRED_MARKERS)
-    forbidden = list(DEFAULT_FORBIDDEN_MARKERS)
-    timeout = 60.0
-    if not contract_path.is_file():
-        return {"required": required, "forbidden": forbidden, "timeout_seconds": timeout}
+def select_target_yaml(
+    repo_root: Path,
+    entry: BoardEntry,
+    simulator: Optional[str] = None,
+) -> Optional[Path]:
+    """Pick one deterministic headless target YAML from a board's target configs."""
+    candidates: List[Tuple[Tuple[int, int, str], Path]] = []
+    for rel in entry.target_configs:
+        path = repo_root / rel
+        if not path.is_file():
+            continue
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            continue
+        if raw.get("kind") not in ("qemu_target", "renode_target"):
+            continue
+        backend = str((raw.get("run") or {}).get("backend") or "")
+        if simulator and backend != simulator:
+            continue
+        name = str(raw.get("name") or path.stem)
+        is_gui = "_gui" in name or name.endswith("gui")
+        is_headless = "headless" in name
+        rank = (0 if is_headless and not is_gui else 1 if not is_gui else 2, 0 if backend == "qemu" else 1, rel)
+        candidates.append((rank, path))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
 
+
+def parse_elf_identity(path: Path) -> Dict[str, Any]:
+    """Read the ELF header enough to identify architecture and size class."""
+    with open(path, "rb") as handle:
+        header = handle.read(64)
+    if len(header) < 52 or header[0:4] != b"\x7fELF":
+        raise ValueError("missing ELF magic")
+    ei_class = header[4]
+    ei_data = header[5]
+    if ei_class not in (1, 2):
+        raise ValueError(f"unsupported ELF class {ei_class}")
+    if ei_data not in (1, 2):
+        raise ValueError(f"unsupported ELF data encoding {ei_data}")
+    endian = "<" if ei_data == 1 else ">"
+    bits = 32 if ei_class == 1 else 64
+    machine = struct.unpack_from(endian + "H", header, 18)[0]
+    entry = struct.unpack_from(endian + ("I" if bits == 32 else "Q"), header, 24)[0]
+    machine_name, base_arch = ELF_MACHINES.get(machine, (f"UNKNOWN({machine})", None))
+    detected = None
+    if base_arch == "riscv":
+        detected = "riscv32" if bits == 32 else "riscv64"
+    else:
+        detected = base_arch
+    return {
+        "elf_class": bits,
+        "elf_machine": machine,
+        "elf_machine_name": machine_name,
+        "detected_architecture": detected,
+        "entry_point": f"0x{entry:0{bits // 4}X}",
+        "endianness": "little" if ei_data == 1 else "big",
+    }
+
+
+def _contract_marker_text(marker: Any) -> str:
+    if isinstance(marker, str):
+        return marker
+    if isinstance(marker, dict):
+        return str(marker.get("marker") or marker.get("pattern") or "")
+    return ""
+
+
+def load_boot_contract(
+    repo_root: Path,
+    target_name: str,
+    contract_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Read the existing headless boot contract for a target name."""
+    path = contract_path or (repo_root / "quality" / "contracts" / "boot" / "headless_boot_contract.yaml")
+    if not path.is_file():
+        return {
+            "source": _rel(repo_root, path),
+            "found": False,
+            "required": [BOOT_MARKER],
+            "forbidden": list(DEFAULT_FORBIDDEN),
+            "timeout_seconds": 60.0,
+            "detail": "boot contract file not found; using the canonical BOOT marker fallback",
+        }
     try:
-        data = yaml.safe_load(contract_path.read_text(encoding="utf-8")) or {}
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except Exception as exc:
-        raise QualificationError(f"Cannot parse boot contract {contract_path.name}: {exc}") from exc
+        return {
+            "source": _rel(repo_root, path),
+            "found": False,
+            "required": [BOOT_MARKER],
+            "forbidden": list(DEFAULT_FORBIDDEN),
+            "timeout_seconds": 60.0,
+            "detail": f"boot contract could not be parsed ({exc}); using fallback",
+        }
+
     targets = data.get("targets") or {}
     cfg = targets.get(target_name)
     if not isinstance(cfg, dict):
-        return {"required": required, "forbidden": forbidden, "timeout_seconds": timeout}
+        return {
+            "source": _rel(repo_root, path),
+            "found": False,
+            "required": [BOOT_MARKER],
+            "forbidden": list(DEFAULT_FORBIDDEN),
+            "timeout_seconds": 60.0,
+            "detail": f"target '{target_name}' has no named contract entry; using canonical BOOT marker fallback",
+        }
 
-    chain: List[Dict[str, Any]] = []
-    visited: set = set()
-    node = cfg
-    while isinstance(node, dict):
-        chain.append(node)
-        alias = node.get("alias_of")
-        if not alias or alias in visited:
-            break
-        visited.add(alias)
-        node = targets.get(alias)
-
-    base = chain[-1]
-    reqs: List[str] = []
-    for marker in _extract_markers(base.get("required", [])):
-        if marker not in reqs:
-            reqs.append(marker)
-    for node in chain:
-        for marker in _extract_markers(node.get("also_required", [])):
-            if marker not in reqs:
-                reqs.append(marker)
-    if reqs:
-        required = reqs
-
-    common_forbidden = _extract_markers((data.get("common") or {}).get("forbidden", []))
-    forbidden_list = _extract_markers(base.get("forbidden", [])) or common_forbidden or list(DEFAULT_FORBIDDEN_MARKERS)
-    if "BOOT_FAIL:" not in forbidden_list:
-        forbidden_list.append("BOOT_FAIL:")
-    forbidden = forbidden_list
-    if isinstance(base.get("timeout_seconds"), (int, float)) and base["timeout_seconds"] > 0:
-        timeout = float(base["timeout_seconds"])
-    return {"required": required, "forbidden": forbidden, "timeout_seconds": timeout}
-
-
-def classify_required_markers(required: Sequence[str]) -> Dict[str, List[str]]:
-    buckets: Dict[str, List[str]] = {
-        "kernel_boot": [],
-        "console_readiness": [],
-        "timer_evidence": [],
-        "interrupt_evidence": [],
-        "device_runtime_evidence": [],
-    }
-    for marker in required:
-        if any(hint in marker for hint in DEVICE_MARKER_HINTS):
-            buckets["device_runtime_evidence"].append(marker)
-        elif any(hint in marker for hint in TIMER_MARKER_HINTS):
-            buckets["timer_evidence"].append(marker)
-        elif any(hint in marker for hint in IRQ_MARKER_HINTS):
-            buckets["interrupt_evidence"].append(marker)
-        elif any(marker.startswith(prefix) or prefix in marker for prefix in BOOT_MARKER_PREFIXES):
-            buckets["kernel_boot"].append(marker)
+    required_raw: List[Any] = []
+    timeout = 60.0
+    if "alias_of" in cfg:
+        base = targets.get(cfg["alias_of"])
+        if isinstance(base, dict):
+            required_raw.extend(base.get("required", []))
+            timeout = max(timeout, float(base.get("timeout_seconds", 0) or 0))
+            forbidden_raw = list(base.get("forbidden", []))
         else:
-            buckets["console_readiness"].append(marker)
-    return buckets
-
-
-# ---------------------------------------------------------------------------
-# Manifest, target, build and artifact checks
-# ---------------------------------------------------------------------------
-
-def _manifest_check(candidate: Dict[str, Any], catalogue, repo_root: Path) -> Dict[str, str]:
-    entry = catalogue.get(candidate["board"])
-    if entry is None or not entry.manifest_path:
-        return _check(
-            "manifest_validation",
-            STATUS_NOT_RUN,
-            f"Board '{candidate['board']}' has no platform/boards manifest (target-backed virtual board).",
-        )
-    manifest_file = repo_root / entry.manifest_path
-    try:
-        manifest = load_board_manifest(manifest_file, repo_root=repo_root)
-        validator = BoardValidator(manifest)
-        ok = validator.validate_all()
-    except Exception as exc:
-        return _check(
-            "manifest_validation",
-            STATUS_FAIL,
-            f"Failed to validate {entry.manifest_path}: {exc}",
-        )
-    if ok:
-        return _check(
-            "manifest_validation",
-            STATUS_PASS,
-            f"{entry.manifest_path}: all board manifest checks passed.",
-        )
-    failed = [
-        f"{name} ({detail})"
-        for name, passed, detail in validator.results
-        if passed is False
-    ]
-    return _check(
-        "manifest_validation",
-        STATUS_FAIL,
-        f"{entry.manifest_path} failed checks: " + "; ".join(failed),
-    )
-
-
-def _resolve_target(candidate: Dict[str, Any], repo_root: Path) -> Tuple[Any, Optional[Dict[str, str]]]:
-    target_path = candidate["path"]
-    buf = io.StringIO()
-    try:
-        with redirect_stdout(buf):
-            target = resolve_yaml_target(target_path)
-            validate_resolved_target(target, repo_root)
-    except SystemExit as exc:
-        message = buf.getvalue().strip() or f"target validation exited with code {exc.code}"
-        return None, _check("target_composition", STATUS_FAIL, message)
-    except Exception as exc:
-        message = buf.getvalue().strip()
-        detail = f"{message} ({exc})" if message else str(exc)
-        return None, _check("target_composition", STATUS_FAIL, detail)
-    detail = (
-        f"{target.name}: arch={target.arch} board={target.board} "
-        f"boot={target.boot.protocol}/{target.boot.artifact_format} "
-        f"simulator={target.run.backend if target.run else 'none'}"
-    )
-    return target, _check("target_composition", STATUS_PASS, detail)
-
-
-def _build_check(
-    target,
-    candidate: Dict[str, Any],
-    repo_root: Path,
-) -> Tuple[Dict[str, str], Optional[Dict[str, Any]]]:
-    build_dir = get_output_root(target, repo_root)
-    manifest_dir = get_manifest_dir(target, repo_root)
-    build_manifest_path = manifest_dir / "build-manifest.json"
-    run_manifest_path = manifest_dir / "run-manifest.json"
-    rel_bm = _rel(build_manifest_path, repo_root)
-    rel_rm = _rel(run_manifest_path, repo_root)
-
-    if not build_manifest_path.is_file():
-        return (
-            _check(
-                "build_verification",
-                STATUS_BLOCKED,
-                f"Missing build outputs: {rel_bm} does not exist; run build for {candidate['rel']} first.",
-            ),
-            None,
-        )
-    try:
-        build_manifest = json.loads(build_manifest_path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        return (
-            _check("build_verification", STATUS_FAIL, f"Invalid {rel_bm}: {exc}"),
-            None,
-        )
-    if build_manifest.get("target_name") and build_manifest.get("target_name") != target.name:
-        return (
-            _check(
-                "build_verification",
-                STATUS_FAIL,
-                f"Stale build outputs: {rel_bm} target_name "
-                f"'{build_manifest.get('target_name')}' does not match '{target.name}'.",
-            ),
-            None,
-        )
-
-    if build_manifest_path.stat().st_mtime < candidate["path"].stat().st_mtime:
-        return (
-            _check(
-                "build_verification",
-                STATUS_FAIL,
-                f"Stale build outputs: {rel_bm} is older than target YAML {candidate['rel']}.",
-            ),
-            None,
-        )
-
-    if not run_manifest_path.is_file():
-        return (
-            _check(
-                "build_verification",
-                STATUS_BLOCKED,
-                f"Missing packaged run manifest: {rel_rm} does not exist; package the target first.",
-            ),
-            None,
-        )
-    try:
-        run_manifest = json.loads(run_manifest_path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        return (
-            _check("build_verification", STATUS_FAIL, f"Invalid {rel_rm}: {exc}"),
-            None,
-        )
-
-    mismatches = []
-    if run_manifest.get("target_name") != target.name:
-        mismatches.append(
-            f"target_name '{run_manifest.get('target_name')}' != '{target.name}'"
-        )
-    if run_manifest.get("arch") != target.arch:
-        mismatches.append(f"arch '{run_manifest.get('arch')}' != '{target.arch}'")
-    if str(run_manifest.get("board", "")) not in (target.board, candidate.get("board_raw")):
-        mismatches.append(f"board '{run_manifest.get('board')}' != '{target.board}'")
-    if mismatches:
-        return (
-            _check(
-                "build_verification",
-                STATUS_FAIL,
-                f"Stale run manifest {rel_rm}: " + "; ".join(mismatches),
-            ),
-            None,
-        )
-
-    artifacts = run_manifest.get("artifacts") or {}
-    boot_raw = artifacts.get("boot_artifact")
-    if not boot_raw:
-        return (
-            _check(
-                "build_verification",
-                STATUS_FAIL,
-                f"Run manifest {rel_rm} does not declare a boot_artifact.",
-            ),
-            None,
-        )
-    boot_path = _resolve_path(boot_raw, repo_root)
-    if boot_path.is_file() and boot_path.stat().st_mtime < candidate["path"].stat().st_mtime:
-        return (
-            _check(
-                "build_verification",
-                STATUS_FAIL,
-                f"Stale artifact: {_rel(boot_path, repo_root)} is older than target YAML {candidate['rel']}.",
-            ),
-            None,
-        )
-
-    return (
-        _check(
-            "build_verification",
-            STATUS_PASS,
-            f"Build outputs present: {rel_bm} and {rel_rm} for target {target.name}.",
-        ),
-        run_manifest,
-    )
-
-
-def _expected_artifact_record(
-    manifest_dir: Path,
-    artifact_path: Path,
-    repo_root: Path,
-) -> Tuple[Optional[str], Optional[int]]:
-    product_manifest = manifest_dir / "product-manifest.json"
-    if not product_manifest.is_file():
-        return None, None
-    try:
-        data = json.loads(product_manifest.read_text(encoding="utf-8"))
-    except Exception:
-        return None, None
-    target_rel = _rel(artifact_path, repo_root)
-    for record in data.get("artifacts", []):
-        if not isinstance(record, dict):
-            continue
-        raw_path = record.get("path")
-        if not isinstance(raw_path, str):
-            continue
-        candidate = _resolve_path(raw_path, repo_root)
-        if candidate == artifact_path.resolve() or raw_path == target_rel:
-            sha = record.get("sha256")
-            size = record.get("size_bytes")
-            return (
-                str(sha) if sha else None,
-                int(size) if isinstance(size, int) else None,
-            )
-    return None, None
-
-
-def _elf_arch_check(elf_path: Path, expected_arch: str) -> Tuple[bool, str]:
-    expected = ELF_ARCH_EXPECTATIONS.get(expected_arch)
-    if expected is None:
-        return False, f"no ELF architecture expectation defined for '{expected_arch}'"
-    try:
-        data = elf_path.read_bytes()[:20]
-    except OSError as exc:
-        return False, f"cannot read {elf_path.name}: {exc}"
-    if len(data) < 20 or data[:4] != b"\x7fELF":
-        return False, f"{elf_path.name} is not a valid ELF binary"
-    ei_class = data[4]
-    ei_data = data[5]
-    endian = "<" if ei_data == 1 else ">"
-    e_machine = struct.unpack(endian + "H", data[18:20])[0]
-    exp_class, exp_machine = expected
-    if ei_class != exp_class or e_machine != exp_machine:
-        return (
-            False,
-            f"{elf_path.name} ELF class={ei_class}, machine={e_machine} does not match "
-            f"{expected_arch} (expected class={exp_class}, machine={exp_machine})",
-        )
-    return True, f"ELF class={ei_class}, machine={e_machine} matches {expected_arch}"
-
-
-def _artifact_check(
-    target,
-    candidate: Dict[str, Any],
-    run_manifest: Dict[str, Any],
-    catalogue,
-    repo_root: Path,
-    artifact_override: Optional[str],
-    expected_sha256: Optional[str],
-) -> Tuple[Dict[str, str], List[Dict[str, Any]]]:
-    if run_manifest is None:
-        return _check("artifact_verification", STATUS_NOT_RUN, "not attempted: build outputs are unavailable."), []
-
-    artifacts_map = run_manifest.get("artifacts") or {}
-    raw_boot = artifact_override or artifacts_map.get("boot_artifact")
-    if not raw_boot:
-        return _check("artifact_verification", STATUS_FAIL, "No boot artifact path is declared."), []
-    artifact_path = _resolve_path(raw_boot, repo_root)
-    rel_artifact = _rel(artifact_path, repo_root)
-
-    if not artifact_path.exists():
-        return (
-            _check("artifact_verification", STATUS_FAIL, f"Artifact missing: {rel_artifact}"),
-            [{"path": rel_artifact, "exists": False}],
-        )
-    if not artifact_path.is_file():
-        return (
-            _check("artifact_verification", STATUS_FAIL, f"Artifact is not a file: {rel_artifact}"),
-            [{"path": rel_artifact, "exists": True}],
-        )
-
-    size = artifact_path.stat().st_size
-    if size <= 0:
-        return (
-            _check("artifact_verification", STATUS_FAIL, f"Artifact is empty: {rel_artifact}"),
-            [{"path": rel_artifact, "size_bytes": size}],
-        )
-
-    sha = sha256_file(artifact_path)
-    record: Dict[str, Any] = {
-        "path": rel_artifact,
-        "size_bytes": size,
-        "sha256": sha,
-        "expected_sha256": None,
-        "architecture": target.arch,
-    }
-
-    header = artifact_path.read_bytes()[:4]
-    if header == b"\x7fELF":
-        elf_path = artifact_path
+            forbidden_raw = list(cfg.get("forbidden", []))
+        required_raw.extend(cfg.get("also_required", []))
+        timeout = max(timeout, float(cfg.get("timeout_seconds", 0) or 0))
     else:
-        canonical_raw = artifacts_map.get("canonical_elf")
-        elf_path = _resolve_path(canonical_raw, repo_root) if canonical_raw else None
-        if elf_path is None or not elf_path.is_file():
-            return (
-                _check(
-                    "artifact_verification",
-                    STATUS_FAIL,
-                    f"Cannot verify architecture of {rel_artifact}: artifact is not ELF and no canonical ELF is available.",
-                ),
-                [record],
-            )
-    ok, arch_detail = _elf_arch_check(elf_path, target.arch)
-    if not ok:
-        record["elf_architecture"] = arch_detail
-        return _check("artifact_verification", STATUS_FAIL, arch_detail), [record]
-    record["elf_architecture"] = arch_detail
+        required_raw = list(cfg.get("required", []))
+        forbidden_raw = list(cfg.get("forbidden", []))
+        timeout = max(timeout, float(cfg.get("timeout_seconds", 0) or 0))
 
-    # Optional board flash capacity check for non-ELF boot images.
-    entry = catalogue.get(candidate["board"]) if catalogue else None
-    if header != b"\x7fELF" and entry is not None and entry.manifest_path:
-        try:
-            manifest = load_board_manifest(repo_root / entry.manifest_path, repo_root=repo_root)
-            flash = manifest.get_flash_region()
-            if flash is not None and size > flash.length:
-                return (
-                    _check(
-                        "artifact_verification",
-                        STATUS_FAIL,
-                        f"Artifact {rel_artifact} size ({size} bytes) exceeds flash capacity "
-                        f"({flash.length} bytes) for board '{candidate['board']}'.",
-                    ),
-                    [record],
-                )
-        except Exception:
-            pass
-
-    expected_size = None
-    expected = expected_sha256 or artifacts_map.get("boot_artifact_sha256")
-    if expected is None:
-        expected, expected_size = _expected_artifact_record(
-            get_manifest_dir(target, repo_root), artifact_path, repo_root
-        )
-    if expected:
-        record["expected_sha256"] = str(expected).lower()
-    if expected and str(expected).lower() != sha.lower():
-        return (
-            _check(
-                "artifact_verification",
-                STATUS_FAIL,
-                f"Artifact checksum mismatch for {rel_artifact}: expected {str(expected).lower()}, got {sha}.",
-            ),
-            [record],
-        )
-    if expected_size is not None and expected_size != size:
-        return (
-            _check(
-                "artifact_verification",
-                STATUS_FAIL,
-                f"Artifact size mismatch for {rel_artifact}: expected {expected_size} bytes, got {size}.",
-            ),
-            [record],
-        )
-
-    verified = "checksum matches expected SHA-256" if expected else "SHA-256 recorded (no expected digest supplied)"
-    return (
-        _check(
-            "artifact_verification",
-            STATUS_PASS,
-            f"{rel_artifact}: {size} bytes, {verified}, {arch_detail}.",
-        ),
-        [record],
-    )
-
-
-# ---------------------------------------------------------------------------
-# Emulator probe
-# ---------------------------------------------------------------------------
-
-def _probe_qemu(qemu_name: str, machine: Optional[str]) -> Dict[str, Any]:
-    tried: List[str] = []
-    for exe in emulator_candidates(qemu_name):
-        try:
-            version_run = subprocess.run(
-                [exe, "--version"], capture_output=True, text=True, timeout=5
-            )
-        except Exception as exc:
-            tried.append(f"{exe} --version failed ({exc})")
-            continue
-        if version_run.returncode != 0:
-            err = (version_run.stderr or version_run.stdout or "").strip().splitlines()
-            reason = err[0] if err else f"exit code {version_run.returncode}"
-            tried.append(f"{exe} --version failed ({reason})")
-            continue
-        version_lines = (version_run.stdout or version_run.stderr or "").strip().splitlines()
-        version = version_lines[0].strip() if version_lines else "unknown"
-        board = (machine or "").split(",")[0]
-        if board:
-            try:
-                machine_run = subprocess.run(
-                    [exe, "-machine", "help"], capture_output=True, text=True, timeout=10
-                )
-            except Exception as exc:
-                tried.append(f"{exe} -machine help failed ({exc})")
-                continue
-            listing = machine_run.stdout or ""
-            machines = frozenset(
-                line.split(" ")[0] for line in listing.splitlines()[1:] if line.strip()
-            )
-            if board not in machines:
-                tried.append(f"{exe} does not support machine '{board}'")
-                continue
-        return {"ok": True, "executable": exe, "version": version, "machine": machine}
-    if not tried:
-        tried.append(f"{qemu_name} not found on PATH or BHARAT_QEMU_DIR")
-    return {"ok": False, "reason": "; ".join(tried)}
-
-
-def _probe_renode() -> Dict[str, Any]:
-    exe = find_renode_executable()
-    if exe is None:
-        return {
-            "ok": False,
-            "reason": "Renode executable not found (checked RENODE_PATH, PATH and standard install locations)",
-        }
-    version = "unknown"
-    try:
-        res = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=5)
-        lines = (res.stdout or res.stderr or "").strip().splitlines()
-        if lines:
-            version = lines[0].strip()
-    except Exception:
-        pass
-    return {"ok": True, "executable": str(exe), "version": version}
-
-
-def _firmware_check(
-    target,
-    firmware_override: Optional[str],
-) -> Dict[str, Any]:
-    bootstrap = getattr(target.boot, "protocol", "")
-    if bootstrap != "opensbi_payload":
-        return {"required": False, "ok": True, "detail": "no external firmware required by boot protocol"}
-    extra = [str(arg) for arg in (target.run.extra_args if target.run else [])]
-    if any(arg == "-bios" or arg.startswith("-bios=") for arg in extra):
-        return {
-            "required": False,
-            "ok": True,
-            "detail": "firmware handled by target extra_args (-bios)",
-        }
-    if firmware_override:
-        checked = [Path(firmware_override)]
-    else:
-        checked = list(OPENSBI_DEFAULT_PATHS.get(target.arch, []))
-    for path in checked:
-        if path.is_file():
-            return {
-                "required": True,
-                "ok": True,
-                "path": str(path),
-                "firmware_flag": ["-bios", str(path)],
-                "detail": f"OpenSBI firmware found at {path}",
-            }
-    checked_text = ", ".join(str(p) for p in checked) or f"no default OpenSBI path for {target.arch}"
+    required = [text for text in (_contract_marker_text(item) for item in required_raw) if text]
+    forbidden = [text for text in (_contract_marker_text(item) for item in forbidden_raw) if text]
+    if not required:
+        required = [BOOT_MARKER]
+    if "BOOT_FAIL:" not in forbidden:
+        forbidden.append("BOOT_FAIL:")
     return {
-        "required": True,
-        "ok": False,
-        "detail": (
-            f"Missing OpenSBI firmware for {target.arch}; checked: {checked_text}. "
-            "Install the firmware or pass --firmware PATH."
-        ),
+        "source": _rel(repo_root, path),
+        "found": True,
+        "required": required,
+        "forbidden": forbidden,
+        "timeout_seconds": timeout,
+        "detail": f"contract entry '{target_name}' loaded",
     }
 
 
-# ---------------------------------------------------------------------------
-# Bounded execution
-# ---------------------------------------------------------------------------
+def classify_markers(required: Sequence[str]) -> Dict[str, List[str]]:
+    """Split required contract markers into boot, timer, interrupt and runtime groups."""
+    boot: List[str] = []
+    timer: List[str] = []
+    interrupt: List[str] = []
+    other: List[str] = []
+    for marker in required:
+        if marker.startswith(("BOOT:", "BOOT_HANDOFF", "BOOT_PROFILE", "BOOT_MEMORY", "BOOT_CLASS")):
+            boot.append(marker)
+        elif re.search(r"(?:^|[^A-Za-z0-9])TIMER(?:[^A-Za-z0-9]|$)", marker):
+            timer.append(marker)
+        elif re.search(r"(?:^|[^A-Za-z0-9])(?:IRQ|INTERRUPT)(?:[^A-Za-z0-9]|$)", marker):
+            interrupt.append(marker)
+        else:
+            other.append(marker)
+    if not boot:
+        boot = [BOOT_MARKER]
+    return {"boot": boot, "timer": timer, "interrupt": interrupt, "device": other}
 
-def _terminate_process(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
-    try:
-        proc.terminate()
-        proc.wait(timeout=1.0)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        try:
-            proc.wait(timeout=1.0)
-        except subprocess.TimeoutExpired:
-            pass
-    except Exception:
-        pass
+
+def _marker_observed(lines: Sequence[str], marker: str) -> bool:
+    return any(marker in line for line in lines)
 
 
-def _run_qemu_bounded(
-    manifest: Dict[str, Any],
+def _tool_version_row(name: str) -> Dict[str, Any]:
+    found = shutil.which(name)
+    if not found:
+        return {"found": False, "path": None, "version": None}
+    return {"found": True, "path": str(Path(found).resolve()), "version": _tool_version(found)}
+
+
+def collect_toolchains() -> Dict[str, Any]:
+    return {name: _tool_version_row(name) for name in TOOLCHAIN_NAMES}
+
+
+def detect_simulator(backend: str, arch: str, machine: Optional[str]) -> ToolInfo:
+    """Locate the simulator for a target and record its version."""
+    if backend == "qemu":
+        qemu_name = QEMU_BY_ARCH.get(arch)
+        if not qemu_name:
+            return ToolInfo(False, None, None, f"no QEMU executable is mapped for architecture '{arch}'")
+        candidates = qemu_candidates(qemu_name)
+        if not candidates:
+            return ToolInfo(False, None, None, f"{qemu_name} not found on PATH or BHARAT_QEMU_DIR")
+        board_machine = (machine or "").split(",")[0]
+        chosen = None
+        supported_seen: List[str] = []
+        for candidate in candidates:
+            try:
+                supported = qemu_machines(candidate)
+            except Exception:
+                supported = frozenset()
+            supported_seen.append(candidate)
+            if not board_machine or board_machine in supported:
+                chosen = candidate
+                break
+        if chosen is None:
+            version = _tool_version(candidates[0])
+            detail = (
+                f"{qemu_name} found at {candidates[0]} (version {version}) but machine "
+                f"'{board_machine}' is not supported"
+            )
+            if board_machine == "mps3-an536":
+                detail += "; Cortex-R52 mps3-an536 needs QEMU 9.0 or later"
+            return ToolInfo(False, candidates[0], version, detail)
+        version = _tool_version(chosen)
+        return ToolInfo(True, str(Path(chosen).resolve()), version, f"{qemu_name} ready for machine '{board_machine}'")
+
+    if backend == "renode":
+        from tools.runners.runner_renode import find_renode_executable
+
+        executable = find_renode_executable()
+        if executable is None:
+            return ToolInfo(False, None, None, "Renode executable not found (set RENODE_PATH or install Renode)")
+        version = _tool_version(str(executable))
+        return ToolInfo(True, str(executable.resolve()), version, "Renode executable found")
+
+    return ToolInfo(False, None, None, f"unsupported simulator backend '{backend}'")
+
+
+def check_firmware(
+    target_raw: Dict[str, Any],
+    arch: str,
+    run: Any,
+    backend: str,
+) -> Dict[str, Any]:
+    """Check external firmware availability where the target needs it."""
+    result: Dict[str, Any] = {"required": False, "status": PASS, "checks": []}
+    if backend == "renode":
+        result["checks"].append({
+            "name": "Renode platform firmware",
+            "status": NOT_RUN,
+            "detail": "Renode loads the platform description; no external firmware file is required by this check",
+        })
+        result["status"] = NOT_RUN
+        return result
+
+    boot = target_raw.get("boot") or {}
+    protocol = str(boot.get("protocol") or "")
+    extra_args = list(getattr(run, "extra_args", None) or [])
+    img_format = str(boot.get("artifact_format") or "")
+
+    if arch == "riscv32":
+        if "-bios" in extra_args:
+            index = extra_args.index("-bios")
+            value = extra_args[index + 1] if index + 1 < len(extra_args) else ""
+            if value == "none":
+                result["checks"].append({
+                    "name": "OpenSBI firmware",
+                    "status": PASS,
+                    "detail": "no firmware required (-bios none)",
+                })
+                return result
+            fw_path = Path(value)
+            required = True
+            result["required"] = required
+            if fw_path.is_file():
+                result["checks"].append({"name": "OpenSBI firmware", "status": PASS, "detail": f"found {fw_path}"})
+                return result
+            result["checks"].append({"name": "OpenSBI firmware", "status": BLOCKED, "detail": f"required firmware missing: {fw_path}"})
+            result["status"] = BLOCKED
+            return result
+
+        if protocol == "elf_direct" or img_format == "elf" and protocol == "elf_direct":
+            result["checks"].append({"name": "OpenSBI firmware", "status": PASS, "detail": "direct ELF boot needs no firmware"})
+            return result
+
+        result["required"] = True
+        if RISCV32_OPENSBI.is_file():
+            result["checks"].append({"name": "OpenSBI firmware", "status": PASS, "detail": f"found {RISCV32_OPENSBI}"})
+            return result
+        result["checks"].append({
+            "name": "OpenSBI firmware",
+            "status": BLOCKED,
+            "detail": f"required firmware missing: {RISCV32_OPENSBI}",
+        })
+        result["status"] = BLOCKED
+        return result
+
+    if "-bios" in extra_args:
+        index = extra_args.index("-bios")
+        value = extra_args[index + 1] if index + 1 < len(extra_args) else ""
+        if value and value != "none" and value.startswith("/") and not Path(value).is_file():
+            result["required"] = True
+            result["status"] = BLOCKED
+            result["checks"].append({"name": "Firmware", "status": BLOCKED, "detail": f"required firmware missing: {value}"})
+            return result
+
+    result["checks"].append({
+        "name": "Firmware",
+        "status": PASS,
+        "detail": f"no external firmware file required (protocol '{protocol or 'unspecified'}')",
+    })
+    return result
+
+
+def _write_log(path: Path, lines: Sequence[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(lines), encoding="utf-8")
+
+
+def _run_qemu_process(
+    cmd: Sequence[str],
+    timeout: float,
+    log_path: Path,
     required: Sequence[str],
     forbidden: Sequence[str],
-    timeout: float,
-    repo_root: Path,
-) -> ExecutionResult:
-    result = ExecutionResult()
-    prepared = json.loads(json.dumps(manifest))
-    artifacts = prepared.setdefault("artifacts", {})
-    for key in ("boot_artifact", "canonical_elf", "init_module", "dtb_path", "dtb_artifact"):
-        if artifacts.get(key):
-            artifacts[key] = str(_resolve_path(artifacts[key], repo_root))
-    command = build_qemu_command(prepared, mode_override="smoke", display_override="headless")
+) -> RunOutcome:
+    lines: List[str] = []
+    observed: List[str] = []
+    forbidden_observed: List[str] = []
+    timed_out = False
+    terminal_state = "exited"
+    launch_error: Optional[str] = None
+    returncode: Optional[int] = None
+    console_bytes = 0
 
     try:
         proc = subprocess.Popen(
-            command,
-            stdin=subprocess.DEVNULL,
+            list(cmd),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-            start_new_session=os.name == "posix",
         )
-    except Exception as exc:
-        result.launch_error = f"failed to start emulator: {exc}"
-        return result
+    except OSError as exc:
+        return RunOutcome(False, f"failed to start emulator: {exc}", None, False, [], 0, [], [], "launch_error")
 
-    result.launched = True
-    lines_q: "queue.Queue[str]" = queue.Queue()
+    out_q: "queue.Queue[Optional[str]]" = queue.Queue()
 
     def reader(pipe):
         try:
             for line in pipe:
-                lines_q.put(line)
-        except Exception:
+                out_q.put(line)
+        except OSError:
             pass
         finally:
-            try:
-                pipe.close()
-            except Exception:
-                pass
+            out_q.put(None)
 
     thread = threading.Thread(target=reader, args=(proc.stdout,), daemon=True)
     thread.start()
-
-    observed: List[str] = []
-    lines: List[str] = []
     start = time.monotonic()
-    deadline = start + timeout
-    timed_out = False
-    forbidden_hit = None
-    failure_reason = None
+    deadline = start + max(0.01, float(timeout))
+    reader_done = False
 
-    def absorb(new_lines: List[str]) -> None:
-        nonlocal forbidden_hit, failure_reason
-        for line in new_lines:
-            lines.append(line)
-            for marker in required:
-                if marker not in observed and marker in line:
-                    observed.append(marker)
-            for marker in forbidden:
-                if forbidden_hit is None and marker in line:
-                    forbidden_hit = marker
-                    failure_reason = f"Forbidden marker '{marker}' observed: {line.strip()}"
+    def consume(line: str) -> None:
+        nonlocal console_bytes
+        lines.append(line)
+        console_bytes += len(line.encode("utf-8", errors="replace"))
+        for marker in forbidden:
+            if marker not in forbidden_observed and marker in line:
+                forbidden_observed.append(marker)
+        for marker in required:
+            if marker not in observed and marker in line:
+                observed.append(marker)
 
-    while True:
-        drained = False
-        try:
-            while True:
-                batch = [lines_q.get_nowait()]
-                while True:
-                    try:
-                        batch.append(lines_q.get_nowait())
-                    except queue.Empty:
-                        break
-                absorb(batch)
-                drained = True
-                if forbidden_hit:
-                    break
-        except queue.Empty:
-            pass
-        if forbidden_hit:
-            break
-        if required and all(marker in observed for marker in required):
-            break
-        code = proc.poll()
-        if code is not None:
-            thread.join(timeout=0.5)
-            tail: List[str] = []
-            while True:
-                try:
-                    tail.append(lines_q.get_nowait())
-                except queue.Empty:
-                    break
-            if tail:
-                absorb(tail)
-            result.exit_code = code
-            if forbidden_hit is None and not (required and all(m in observed for m in required)):
-                if code != 0:
-                    failure_reason = (
-                        f"Emulator exited unexpectedly with code {code} before all required markers were observed."
-                    )
-                else:
-                    failure_reason = "Emulator exited before all required markers were observed."
-            elif forbidden_hit is None and code != 0:
-                failure_reason = f"Emulator exited with non-zero code {code}."
-            break
-        if time.monotonic() >= deadline:
-            timed_out = True
-            failure_reason = (
-                f"Emulator timeout after {timeout:g}s before all required markers were observed."
-            )
-            break
-        if not drained:
-            time.sleep(0.02)
-
-    _terminate_process(proc)
-    thread.join(timeout=0.5)
-    while True:
-        try:
-            absorb([lines_q.get_nowait()])
-        except queue.Empty:
-            break
-
-    result.lines = lines
-    result.timed_out = timed_out
-    result.forbidden_hit = forbidden_hit
-    result.failure_reason = failure_reason
-    result.observed_markers = list(observed)
-    return result
-
-
-def _run_renode_bounded(
-    manifest: Dict[str, Any],
-    required: Sequence[str],
-    forbidden: Sequence[str],
-    timeout: float,
-    log_dir: Path,
-    repo_root: Path,
-) -> ExecutionResult:
-    result = ExecutionResult()
-    prepared = json.loads(json.dumps(manifest))
-    artifacts = prepared.setdefault("artifacts", {})
-    for key in ("boot_artifact", "canonical_elf", "init_module", "dtb_path", "dtb_artifact"):
-        if artifacts.get(key):
-            artifacts[key] = str(_resolve_path(artifacts[key], repo_root))
-    log_dir.mkdir(parents=True, exist_ok=True)
-    manifest_path = log_dir / f"{prepared.get('target_name', 'target')}.run-manifest.json"
-    manifest_path.write_text(json.dumps(prepared, indent=2), encoding="utf-8")
     try:
-        with redirect_stdout(io.StringIO()):
-            rc = run_renode(
-                manifest_path,
-                mode_override="smoke",
-                display_override="headless",
-                timeout_sec=int(max(1, round(timeout))),
-            )
-    except Exception as exc:
-        result.launch_error = f"failed to start Renode: {exc}"
-        return result
-    result.launched = True
-    log_path = manifest_path.parent / "boot.log"
-    lines = []
-    if log_path.is_file():
-        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-    observed, forbidden_hit, forbidden_line = _marker_state(lines, required, forbidden)
-    result.lines = lines
-    result.observed_markers = observed
-    result.forbidden_hit = forbidden_hit
-    if forbidden_hit:
-        result.failure_reason = f"Forbidden marker '{forbidden_hit}' observed: {forbidden_line}"
-    elif required and not all(marker in observed for marker in required):
-        missing = [marker for marker in required if marker not in observed]
-        result.failure_reason = (
-            f"Missing required boot markers: {', '.join(missing)} (Renode exit code {rc})."
-        )
-    return result
+        while True:
+            try:
+                line = out_q.get(timeout=0.05)
+            except queue.Empty:
+                line = ""
+            if line is None:
+                reader_done = True
+            elif line:
+                consume(line)
 
+            if forbidden_observed:
+                terminal_state = "forbidden"
+                break
+            if len(observed) == len(required):
+                terminal_state = "complete"
+                break
+            if proc.poll() is not None and (reader_done or out_q.empty()):
+                terminal_state = "exited"
+                break
+            if time.monotonic() >= deadline:
+                timed_out = True
+                terminal_state = "timeout"
+                break
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+        thread.join(timeout=1.0)
+        while True:
+            try:
+                line = out_q.get_nowait()
+            except queue.Empty:
+                break
+            if line is not None and line:
+                consume(line)
+        returncode = proc.returncode
 
-# ---------------------------------------------------------------------------
-# Target qualification
-# ---------------------------------------------------------------------------
-
-def _marker_bucket_check(
-    name: str,
-    markers: Sequence[str],
-    contract_label: str,
-    result: Optional[ExecutionResult],
-    not_attempted_reason: str,
-    forbidden: Sequence[str],
-) -> Dict[str, str]:
-    if result is None:
-        return _check(name, STATUS_NOT_RUN, f"not attempted: {not_attempted_reason}")
-    if not markers:
-        return _check(
-            name,
-            STATUS_NOT_RUN,
-            f"no canonical {contract_label} markers in boot contract for this target.",
-        )
-    observed = set(result.observed_markers)
-    missing = [marker for marker in markers if marker not in observed]
-    if missing:
-        detail = f"Missing canonical markers: {', '.join(missing)}"
-        if result.timed_out:
-            detail += " (emulator timeout)"
-        elif result.exit_code is not None:
-            detail += f" (emulator exit code {result.exit_code})"
-        return _check(name, STATUS_FAIL, detail)
-    if forbidden and any(marker in (result.failure_reason or "") for marker in forbidden) and name == "kernel_boot":
-        return _check(name, STATUS_FAIL, result.failure_reason or "forbidden marker observed")
-    return _check(
-        name,
-        STATUS_PASS,
-        f"Observed {len(markers)}/{len(markers)} canonical markers: {', '.join(markers)}",
+    _write_log(log_path, lines)
+    return RunOutcome(
+        launched=True,
+        launch_error=launch_error,
+        returncode=returncode,
+        timed_out=timed_out,
+        lines=lines,
+        console_bytes=console_bytes,
+        observed_required=observed,
+        forbidden_observed=forbidden_observed,
+        terminal_state=terminal_state,
     )
 
 
-def _emulator_launch_detail(
-    simulator: str,
-    emulator_info: Dict[str, Any],
-    timeout: float,
-    firmware: Dict[str, Any],
-) -> str:
-    parts = [f"{simulator} launched ({emulator_info.get('version', 'unknown')})"]
-    machine = emulator_info.get("machine")
-    if machine:
-        parts.append(f"machine={machine}")
-    parts.append(f"firmware={firmware.get('detail')}")
-    parts.append(f"timeout={timeout:g}s")
-    return "; ".join(parts)
-
-
-def qualify_target(
-    candidate: Dict[str, Any],
-    catalogue,
+def _run_renode_process(
     repo_root: Path,
-    *,
-    artifact: Optional[str] = None,
-    expected_sha256: Optional[str] = None,
-    firmware: Optional[str] = None,
-    timeout: Optional[float] = None,
-    log_dir: Optional[Path] = None,
+    simulator_path: str,
+    manifest: Dict[str, Any],
+    timeout: float,
+    log_path: Path,
+    required: Sequence[str],
+    forbidden: Sequence[str],
+) -> RunOutcome:
+    from tools.runners.runner_renode import build_resc_script, find_free_port
+
+    lines: List[str] = []
+    observed: List[str] = []
+    forbidden_observed: List[str] = []
+    timed_out = False
+    terminal_state = "exited"
+    console_bytes = 0
+    port = find_free_port()
+    resc_path = log_path.with_suffix(".resc")
+    resc_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        build_resc_script(manifest, port, repo_root, resc_path)
+    except Exception as exc:
+        return RunOutcome(False, f"failed to generate Renode script: {exc}", None, False, [], 0, [], [], "launch_error")
+
+    cmd = [simulator_path, "--plain", "--disable-gui", "--console", str(resc_path)]
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+    except OSError as exc:
+        return RunOutcome(False, f"failed to start emulator: {exc}", None, False, [], 0, [], [], "launch_error")
+
+    out_q: "queue.Queue[Optional[str]]" = queue.Queue()
+    client_sock: Optional[socket.socket] = None
+
+    def renode_reader(pipe):
+        try:
+            for line in pipe:
+                out_q.put(line)
+        except OSError:
+            pass
+        finally:
+            out_q.put(None)
+
+    def socket_reader(sock):
+        buf = ""
+        try:
+            while True:
+                data = sock.recv(1024)
+                if not data:
+                    break
+                buf += data.decode("latin1", errors="replace")
+                while "\n" in buf:
+                    line, buf = buf.split("\n", 1)
+                    out_q.put(line + "\n")
+        except OSError:
+            pass
+
+    threading.Thread(target=renode_reader, args=(proc.stdout,), daemon=True).start()
+
+    connect_deadline = time.monotonic() + 10.0
+    while time.monotonic() < connect_deadline and proc.poll() is None:
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.connect(("127.0.0.1", port))
+            sock.settimeout(0.5)
+            client_sock = sock
+            break
+        except OSError:
+            time.sleep(0.2)
+    if client_sock is not None:
+        threading.Thread(target=socket_reader, args=(client_sock,), daemon=True).start()
+
+    deadline = time.monotonic() + max(0.01, float(timeout))
+
+    def consume(line: str) -> None:
+        nonlocal console_bytes
+        lines.append(line)
+        if not line.startswith("[Renode"):
+            console_bytes += len(line.encode("utf-8", errors="replace"))
+        for marker in forbidden:
+            if marker not in forbidden_observed and marker in line:
+                forbidden_observed.append(marker)
+        for marker in required:
+            if marker not in observed and marker in line:
+                observed.append(marker)
+
+    try:
+        while True:
+            try:
+                line = out_q.get(timeout=0.05)
+            except queue.Empty:
+                line = ""
+            if line:
+                consume(line)
+            if forbidden_observed:
+                terminal_state = "forbidden"
+                break
+            if len(observed) == len(required):
+                terminal_state = "complete"
+                break
+            if proc.poll() is not None and out_q.empty():
+                terminal_state = "exited"
+                break
+            if time.monotonic() >= deadline:
+                timed_out = True
+                terminal_state = "timeout"
+                break
+    finally:
+        if client_sock is not None:
+            try:
+                client_sock.close()
+            except OSError:
+                pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+        while True:
+            try:
+                line = out_q.get_nowait()
+            except queue.Empty:
+                break
+            if line:
+                consume(line)
+
+    _write_log(log_path, lines)
+    return RunOutcome(
+        launched=True,
+        launch_error=None,
+        returncode=proc.returncode,
+        timed_out=timed_out,
+        lines=lines,
+        console_bytes=console_bytes,
+        observed_required=observed,
+        forbidden_observed=forbidden_observed,
+        terminal_state=terminal_state,
+    )
+
+
+def _build_expected_run_manifest(
+    repo_root: Path,
+    resolved: Any,
+    artifact_path: Path,
+    init_module_path: Optional[Path],
+    dtb_path: Optional[Path],
 ) -> Dict[str, Any]:
-    checks: Dict[str, Dict[str, str]] = {}
-    runtime_reason = "prerequisite check failed or was blocked"
-    report: Dict[str, Any] = {
-        "target_name": candidate["name"],
-        "target_yaml": candidate["rel"],
-        "board_id": candidate["board"],
-        "architecture": candidate["arch"],
-        "memory_model": candidate.get("memory_model", "UNKNOWN"),
-        "simulator": candidate.get("simulator", ""),
-        "evidence_scope": EVIDENCE_SCOPE,
-        "emulator": {"name": None, "path": None, "version": None, "machine": None},
-        "status": STATUS_NOT_RUN,
-        "partial": False,
-        "artifacts": [],
-        "serial_capture": None,
-        "required_markers": [],
-        "observed_markers": [],
-        "forbidden_markers": [],
-        "checks": [],
-        "failure_reason": None,
+    run = resolved.run
+    return {
+        "target_name": resolved.name,
+        "arch": resolved.arch,
+        "board": resolved.board,
+        "runner_type": run.backend,
+        "run_config": {
+            "machine": run.machine,
+            "cpu": run.cpu,
+            "memory": run.memory,
+            "smp": run.smp if run.smp is not None else 1,
+            "required_online_cpus": run.required_online_cpus,
+            "ap_boot_timeout_ms": run.ap_boot_timeout_ms,
+            "serial": list(run.serial or []),
+            "display": run.display,
+            "nographic": bool(run.nographic),
+            "extra_args": list(run.extra_args or []),
+            "reboot_policy": run.reboot_policy or "stop",
+        },
+        "artifacts": {
+            "boot_artifact": str(artifact_path),
+            "canonical_elf": str(repo_root / "build" / resolved.build.cmake_preset / resolved.kernel.canonical_elf),
+            "init_module": str(init_module_path) if init_module_path else "",
+            "dtb_artifact": str(dtb_path) if dtb_path else "",
+        },
+        "boot_contract": {
+            "protocol": resolved.boot.protocol,
+            "cmdline": resolved.boot.cmdline or "",
+            "dtb": {
+                "mode": resolved.boot.dtb.mode,
+                "required": bool(resolved.boot.dtb.required),
+                "path": str(dtb_path) if dtb_path else "",
+            },
+        },
     }
 
-    checks["manifest_validation"] = _manifest_check(candidate, catalogue, repo_root)
 
-    target, composition_check = _resolve_target(candidate, repo_root)
-    checks["target_composition"] = composition_check
-    if target is None:
-        _not_run_remaining(checks, runtime_reason)
-        checks_list = _finalize_checks(checks)
-        report["checks"] = checks_list
-        report["status"] = _overall_status(checks_list)
-        return report
+def _evaluate_build_and_artifact(
+    repo_root: Path,
+    target_yaml_path: Path,
+    resolved: Any,
+    entry: Optional[BoardEntry],
+    explicit_artifact: Optional[Path],
+    expected_sha256: Optional[str],
+) -> Tuple[Dict[str, str], Dict[str, str], Dict[str, Any], Dict[str, Any], Optional[Path], Optional[Path]]:
+    build_dir = repo_root / "build" / resolved.build.cmake_preset
+    run_manifest_path = build_dir / "manifests" / "run-manifest.json"
+    expected_artifact_default = build_dir / (resolved.run.boot_artifact or resolved.kernel.canonical_elf)
+    packaged_init = build_dir / "packaged" / "init_module.bin"
+    run_manifest: Optional[Dict[str, Any]] = None
+    run_manifest_problem: Optional[str] = None
 
-    # Use resolved values for deterministic identity in the report.
-    report["target_name"] = target.name
-    report["architecture"] = target.arch
-    report["board_id"] = candidate["board"] or target.board
-    report["memory_model"] = candidate.get("memory_model", "UNKNOWN")
+    if run_manifest_path.is_file():
+        try:
+            loaded = json.loads(run_manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                run_manifest = loaded
+            else:
+                run_manifest_problem = "run manifest is not a JSON object"
+        except Exception as exc:
+            run_manifest_problem = f"run manifest is not valid JSON: {exc}"
 
-    build_check, run_manifest = _build_check(target, candidate, repo_root)
-    checks["build_verification"] = build_check
-    if run_manifest is None:
-        runtime_reason = "build outputs are missing or stale"
-        _not_run_remaining(checks, runtime_reason)
-        checks_list = _finalize_checks(checks)
-        report["checks"] = checks_list
-        report["status"] = _overall_status(checks_list)
-        return report
+    if explicit_artifact is not None:
+        artifact_path = explicit_artifact if explicit_artifact.is_absolute() else (repo_root / explicit_artifact)
+    elif run_manifest and isinstance(run_manifest.get("artifacts"), dict):
+        boot = run_manifest["artifacts"].get("boot_artifact")
+        artifact_path = Path(boot) if boot else expected_artifact_default
+        if not artifact_path.is_absolute():
+            artifact_path = repo_root / artifact_path
+    else:
+        artifact_path = expected_artifact_default
 
-    artifact_check, artifact_records = _artifact_check(
-        target,
-        candidate,
-        run_manifest,
-        catalogue,
+    build_artifact_rel = _rel(repo_root, artifact_path)
+    sources = [target_yaml_path]
+    if entry and entry.manifest_path:
+        sources.append(repo_root / entry.manifest_path)
+
+    artifact_info: Dict[str, Any] = {
+        "path": build_artifact_rel,
+        "exists": False,
+        "size_bytes": None,
+        "sha256": None,
+        "expected_architecture": resolved.arch,
+        "detected_architecture": None,
+        "elf_class": None,
+        "elf_machine": None,
+        "elf_machine_name": None,
+        "architecture_status": NOT_RUN,
+        "expected_sha256": expected_sha256,
+        "sha256_status": NOT_RUN,
+    }
+
+    if run_manifest_problem:
+        build_check = _check("build_verification", FAIL, f"build run manifest problem: {run_manifest_problem}")
+        artifact_check = _check("artifact_verification", NOT_RUN, "not checked: build verification failed")
+        return build_check, artifact_check, artifact_info, {}, None, None
+
+    if run_manifest and run_manifest.get("target_name") not in (None, resolved.name) and explicit_artifact is None:
+        reason = (
+            f"build directory holds a run manifest for target "
+            f"'{run_manifest.get('target_name')}', not '{resolved.name}'"
+        )
+        build_check = _check("build_verification", FAIL, reason)
+        artifact_check = _check("artifact_verification", NOT_RUN, "not checked: build verification failed")
+        return build_check, artifact_check, artifact_info, run_manifest, artifact_path, packaged_init
+
+    if not artifact_path.is_file():
+        reason = (
+            f"build artifact not found: {build_artifact_rel} "
+            f"(target '{resolved.name}'; build the target before qualification)"
+        )
+        build_check = _check("build_verification", BLOCKED, reason)
+        artifact_check = _check("artifact_verification", BLOCKED, reason)
+        return build_check, artifact_check, artifact_info, run_manifest or {}, None, None
+
+    size = artifact_path.stat().st_size
+    artifact_info["exists"] = True
+    artifact_info["size_bytes"] = size
+
+    if size == 0:
+        build_check = _check("build_verification", FAIL, f"build artifact is empty: {build_artifact_rel}")
+    else:
+        artifact_mtime = artifact_path.stat().st_mtime
+        stale_ref = None
+        for source in sources:
+            try:
+                if source.is_file() and source.stat().st_mtime > artifact_mtime:
+                    stale_ref = source
+                    break
+            except OSError:
+                continue
+        if stale_ref is not None:
+            build_check = _check(
+                "build_verification",
+                FAIL,
+                f"build artifact is stale: {build_artifact_rel} is older than {_rel(repo_root, stale_ref)}",
+            )
+        else:
+            build_check = _check(
+                "build_verification",
+                PASS,
+                f"build artifact present and newer than target/manifest definitions ({size} bytes): {build_artifact_rel}",
+            )
+
+    # Optional packaged prerequisites referenced by the run target.
+    extra_args = list(getattr(resolved.run, "extra_args", None) or [])
+    requires_init_module = any("{init_module}" in str(arg) for arg in extra_args)
+    init_module_path: Optional[Path] = None
+    if run_manifest and isinstance(run_manifest.get("artifacts"), dict):
+        raw_init = run_manifest["artifacts"].get("init_module")
+        if raw_init:
+            candidate = Path(raw_init)
+            init_module_path = candidate if candidate.is_absolute() else (repo_root / candidate)
+    if init_module_path is None and packaged_init.is_file():
+        init_module_path = packaged_init
+    if requires_init_module and (init_module_path is None or not init_module_path.is_file()):
+        missing = _rel(repo_root, init_module_path or packaged_init)
+        if build_check["status"] == PASS:
+            build_check = _check("build_verification", BLOCKED, f"required init_module is missing: {missing}")
+    if init_module_path is not None and isinstance(run_manifest, dict) and run_manifest.get("artifacts", {}).get("init_module"):
+        if not init_module_path.is_file() and build_check["status"] == PASS:
+            build_check = _check(
+                "build_verification",
+                BLOCKED,
+                f"run manifest init_module is missing: {_rel(repo_root, init_module_path)}",
+            )
+
+    dtb_path: Optional[Path] = None
+    if run_manifest and isinstance(run_manifest.get("artifacts"), dict):
+        raw_dtb = run_manifest["artifacts"].get("dtb_artifact") or run_manifest["artifacts"].get("dtb_path")
+        if raw_dtb:
+            candidate = Path(raw_dtb)
+            dtb_path = candidate if candidate.is_absolute() else (repo_root / candidate)
+
+    # Artifact identity: path, size, SHA-256 and architecture.
+    sha = _sha256(artifact_path)
+    artifact_info["sha256"] = sha
+    sha_ok = True
+    if expected_sha256:
+        if sha.lower() == expected_sha256.lower():
+            artifact_info["sha256_status"] = PASS
+        else:
+            artifact_info["sha256_status"] = FAIL
+            sha_ok = False
+
+    try:
+        identity = parse_elf_identity(artifact_path)
+        artifact_info.update({
+            "detected_architecture": identity["detected_architecture"],
+            "elf_class": identity["elf_class"],
+            "elf_machine": identity["elf_machine"],
+            "elf_machine_name": identity["elf_machine_name"],
+        })
+        expected = EXPECTED_ELF.get(resolved.arch)
+        if expected is None:
+            artifact_info["architecture_status"] = NOT_RUN
+            arch_ok = None
+            arch_detail = f"architecture '{resolved.arch}' has no ELF expectation"
+        elif (
+            identity["elf_machine_name"] == expected[0]
+            and identity["elf_class"] == expected[1]
+        ):
+            artifact_info["architecture_status"] = PASS
+            arch_ok = True
+            arch_detail = f"ELF{identity['elf_class']} {identity['elf_machine_name']} matches {resolved.arch}"
+        else:
+            artifact_info["architecture_status"] = FAIL
+            arch_ok = False
+            arch_detail = (
+                f"expected {resolved.arch} (ELF{expected[1]} {expected[0]}), "
+                f"detected {identity['detected_architecture'] or 'unknown'} "
+                f"(ELF{identity['elf_class']} {identity['elf_machine_name']})"
+            )
+        is_elf = True
+    except ValueError as exc:
+        is_elf = False
+        identity = None
+        arch_ok = None
+        artifact_format = resolved.boot.artifact_format
+        if artifact_format == "raw_bin":
+            artifact_info["architecture_status"] = NOT_RUN
+            arch_detail = f"raw binary artifact: SHA-256 and size recorded, ELF architecture check NOT_RUN ({exc})"
+        else:
+            artifact_info["architecture_status"] = FAIL
+            arch_ok = False
+            arch_detail = f"invalid ELF artifact for artifact_format '{artifact_format}': {exc}"
+
+    if not sha_ok:
+        artifact_check = _check(
+            "artifact_verification",
+            FAIL,
+            f"SHA-256 mismatch: expected {expected_sha256}, got {sha} ({build_artifact_rel})",
+        )
+    elif not is_elf:
+        if arch_ok is False:
+            artifact_check = _check("artifact_verification", FAIL, arch_detail)
+        else:
+            artifact_check = _check(
+                "artifact_verification",
+                NOT_RUN,
+                f"{arch_detail}; size={size} sha256={sha}",
+            )
+    elif arch_ok is False:
+        artifact_check = _check("artifact_verification", FAIL, f"artifact architecture mismatch: {arch_detail}")
+    elif arch_ok is None:
+        artifact_check = _check(
+            "artifact_verification",
+            NOT_RUN,
+            f"{arch_detail}; size={size} sha256={sha}",
+        )
+    else:
+        artifact_check = _check(
+            "artifact_verification",
+            PASS,
+            f"{arch_detail}; size={size} bytes; sha256={sha}; path={build_artifact_rel}",
+        )
+
+    return build_check, artifact_check, artifact_info, run_manifest or {}, artifact_path, init_module_path
+
+
+def _empty_checks(manifest_check: Optional[Dict[str, str]] = None, composition: Optional[Dict[str, str]] = None) -> Dict[str, Dict[str, str]]:
+    checks: Dict[str, Dict[str, str]] = {}
+    for check_id in CHECK_ORDER:
+        if check_id == "manifest_validation" and manifest_check is not None:
+            checks[check_id] = manifest_check
+        elif check_id == "target_composition" and composition is not None:
+            checks[check_id] = composition
+        else:
+            checks[check_id] = _check(check_id, NOT_RUN, "not executed")
+    return checks
+
+
+def _overall(checks: Sequence[Dict[str, str]]) -> Tuple[str, bool]:
+    statuses = [item["status"] for item in checks]
+    if FAIL in statuses:
+        return FAIL, False
+    if BLOCKED in statuses:
+        return BLOCKED, False
+    if all(status == NOT_RUN for status in statuses):
+        return NOT_RUN, False
+    partial = any(status == NOT_RUN for status in statuses)
+    return PASS, partial
+
+
+def _result_skeleton(
+    repo_root: Path,
+    board_id: str,
+    target_yaml: Optional[Path],
+    architecture: str,
+    simulator: Optional[str],
+) -> Dict[str, Any]:
+    return {
+        "board_id": board_id,
+        "architecture": architecture,
+        "target_yaml": _rel(repo_root, target_yaml),
+        "target_name": target_yaml.stem if target_yaml else None,
+        "simulator": simulator,
+        "simulator_executable": None,
+        "simulator_version": None,
+        "toolchains": {},
+        "firmware": {"required": False, "status": NOT_RUN, "checks": []},
+        "artifact": {},
+        "timeout_seconds": None,
+        "contract": {},
+        "console_log": None,
+        "checks": [],
+        "overall": NOT_RUN,
+        "partial": False,
+        "hardware_qualified": False,
+    }
+
+
+def _unknown_board_result(repo_root: Path, board_id: str) -> Dict[str, Any]:
+    checks = _empty_checks(
+        _check("manifest_validation", FAIL, f"unsupported or unknown board '{board_id}' (not in discovered board catalogue)")
+    )
+    result = _result_skeleton(repo_root, board_id, None, "unknown", None)
+    result["checks"] = [checks[check_id] for check_id in CHECK_ORDER]
+    result["overall"] = FAIL
+    return result
+
+
+def qualify_board(
+    repo_root: Optional[Path] = None,
+    board_id: Optional[str] = None,
+    target_yaml: Optional[Path] = None,
+    artifact: Optional[Path] = None,
+    timeout: Optional[float] = None,
+    simulator: Optional[str] = None,
+    contract_path: Optional[Path] = None,
+    expected_sha256: Optional[str] = None,
+    log_dir: Optional[Path] = None,
+    catalogue: Optional[BoardCatalogue] = None,
+) -> Dict[str, Any]:
+    """Qualify one board/target pair and return a deterministic evidence dict."""
+    root = (repo_root or REPO_ROOT).resolve()
+    if catalogue is None:
+        catalogue = load_board_catalogue(root)
+
+    target_path: Optional[Path] = None
+    raw_target: Optional[Dict[str, Any]] = None
+    entry: Optional[BoardEntry] = None
+
+    if target_yaml is not None:
+        target_path = Path(target_yaml)
+        if not target_path.is_absolute():
+            target_path = root / target_path
+        if not target_path.is_file():
+            checks = _empty_checks(
+                _check("manifest_validation", NOT_RUN, "not checked: target YAML was not found"),
+                _check("target_composition", FAIL, f"target YAML not found: {target_yaml}"),
+            )
+            result = _result_skeleton(root, board_id or "unknown", target_path, "unknown", simulator)
+            result["checks"] = [checks[cid] for cid in CHECK_ORDER]
+            result["overall"] = FAIL
+            return result
+        try:
+            raw_target = yaml.safe_load(target_path.read_text(encoding="utf-8")) or {}
+        except Exception as exc:
+            checks = _empty_checks(
+                _check("manifest_validation", NOT_RUN, "not checked: target YAML could not be parsed"),
+                _check("target_composition", FAIL, f"target YAML could not be parsed: {exc}"),
+            )
+            result = _result_skeleton(root, board_id or target_path.stem, target_path, "unknown", simulator)
+            result["checks"] = [checks[cid] for cid in CHECK_ORDER]
+            result["overall"] = FAIL
+            return result
+        if not isinstance(raw_target, dict):
+            raw_target = {}
+        lookup_id = board_id or str(raw_target.get("board") or "")
+        entry = catalogue.get(lookup_id) if lookup_id else None
+        if board_id is None:
+            board_id = entry.board_id if entry else (lookup_id or target_path.stem)
+    else:
+        if not board_id:
+            raise ValueError("qualify_board requires board_id or target_yaml")
+        entry = catalogue.get(board_id)
+        if entry is None:
+            return _unknown_board_result(root, board_id)
+        board_id = entry.board_id
+        target_path = select_target_yaml(root, entry, simulator=simulator)
+        if target_path is None:
+            checks = _empty_checks(
+                None,
+                _check(
+                    "target_composition",
+                    BLOCKED,
+                    f"no supported target YAML found for board '{board_id}'"
+                    + (f" with simulator '{simulator}'" if simulator else ""),
+                ),
+            )
+            result = _result_skeleton(root, board_id, None, entry.architecture, simulator)
+            result["checks"] = [checks[cid] for cid in CHECK_ORDER]
+            result["overall"] = BLOCKED
+            return result
+        raw_target = yaml.safe_load(target_path.read_text(encoding="utf-8")) or {}
+
+    return _qualify_target(
+        root,
+        entry,
+        board_id or (entry.board_id if entry else "unknown"),
+        target_path,
+        raw_target or {},
+        artifact=artifact,
+        timeout=timeout,
+        contract_path=contract_path,
+        expected_sha256=expected_sha256,
+        log_dir=log_dir,
+    )
+
+
+def _qualify_target(
+    repo_root: Path,
+    entry: Optional[BoardEntry],
+    board_id: str,
+    target_yaml_path: Path,
+    raw_target: Dict[str, Any],
+    artifact: Optional[Path],
+    timeout: Optional[float],
+    contract_path: Optional[Path],
+    expected_sha256: Optional[str],
+    log_dir: Optional[Path],
+) -> Dict[str, Any]:
+    target_name = str(raw_target.get("name") or target_yaml_path.stem)
+    raw_arch = str(raw_target.get("arch") or (entry.architecture if entry else "unknown"))
+    raw_run = raw_target.get("run") or {}
+    raw_backend = str(raw_run.get("backend") or "unknown")
+
+    result = _result_skeleton(repo_root, board_id, target_yaml_path, raw_arch, raw_backend)
+    result["target_name"] = target_name
+    result["toolchains"] = collect_toolchains()
+
+    checks: Dict[str, Dict[str, str]] = {}
+
+    # 1. Manifest validation (only manifest-backed boards have one).
+    if entry is not None and entry.manifest_path:
+        try:
+            manifest_file = repo_root / entry.manifest_path
+            manifest = load_board_manifest(manifest_file, repo_root=repo_root)
+            validator = BoardValidator(manifest, elf_path=None)
+            passed = validator.validate_all()
+            failures = [f"{name}: {detail}" for name, state, detail in validator.results if state is False]
+            if passed:
+                checks["manifest_validation"] = _check(
+                    "manifest_validation",
+                    PASS,
+                    f"board manifest validated: {entry.manifest_path}",
+                )
+            else:
+                checks["manifest_validation"] = _check(
+                    "manifest_validation",
+                    FAIL,
+                    "board manifest failed validation: " + "; ".join(failures),
+                )
+        except Exception as exc:
+            checks["manifest_validation"] = _check(
+                "manifest_validation",
+                FAIL,
+                f"board manifest could not be loaded: {exc}",
+            )
+    else:
+        checks["manifest_validation"] = _check(
+            "manifest_validation",
+            NOT_RUN,
+            f"board '{board_id}' is target-backed only; no platform/boards manifest is present",
+        )
+
+    # 2. Target composition using the existing resolver and validators.
+    composition_buffer = io.StringIO()
+    resolved = None
+    composition_error: Optional[str] = None
+    try:
+        with contextlib.redirect_stdout(composition_buffer), contextlib.redirect_stderr(composition_buffer):
+            from tools.build.target_resolver import resolve_yaml_target
+            from tools.build.validators import validate_resolved_target
+
+            resolved = resolve_yaml_target(target_yaml_path)
+            validate_resolved_target(resolved, repo_root)
+    except SystemExit as exc:
+        resolved = None
+        captured = composition_buffer.getvalue().strip()
+        composition_error = captured or f"target validation exited with code {exc.code}"
+    except Exception as exc:
+        resolved = None
+        captured = composition_buffer.getvalue().strip()
+        composition_error = f"{type(exc).__name__}: {exc}"
+        if captured:
+            composition_error = f"{composition_error} ({captured})"
+
+    if resolved is None:
+        checks["target_composition"] = _check("target_composition", FAIL, composition_error or "target composition failed")
+        for cid in CHECK_ORDER:
+            checks.setdefault(cid, _check(cid, NOT_RUN, "not executed: target composition failed"))
+        result["checks"] = [checks[cid] for cid in CHECK_ORDER]
+        result["overall"] = FAIL
+        return result
+
+    result["architecture"] = resolved.arch
+    result["simulator"] = str(resolved.run.backend) if resolved.run else "none"
+    checks["target_composition"] = _check(
+        "target_composition",
+        PASS,
+        f"resolved {resolved.name} ({resolved.kind}, arch={resolved.arch}, board={resolved.board}, backend={result['simulator']})",
+    )
+
+    sim = detect_simulator(result["simulator"], resolved.arch, getattr(resolved.run, "machine", None))
+    result["simulator_executable"] = sim.executable
+    result["simulator_version"] = sim.version
+
+    firmware = check_firmware(raw_target, resolved.arch, resolved.run, result["simulator"])
+    result["firmware"] = firmware
+
+    # 3/4. Build artifact and artifact verification.
+    build_check, artifact_check, artifact_info, run_manifest, artifact_path, init_module_path = _evaluate_build_and_artifact(
         repo_root,
+        target_yaml_path,
+        resolved,
+        entry,
         artifact,
         expected_sha256,
     )
+    checks["build_verification"] = build_check
     checks["artifact_verification"] = artifact_check
-    report["artifacts"] = artifact_records
-    if artifact_check["status"] != STATUS_PASS:
-        runtime_reason = "artifact verification failed"
-        _not_run_remaining(checks, runtime_reason)
-        checks_list = _finalize_checks(checks)
-        report["checks"] = checks_list
-        report["status"] = _overall_status(checks_list)
-        return report
+    result["artifact"] = artifact_info
 
-    simulator = target.run.backend if target.run else candidate.get("simulator", "")
-    report["simulator"] = simulator
-    if simulator not in ("qemu", "renode"):
-        checks["emulator_launch"] = _check(
-            "emulator_launch",
-            STATUS_FAIL,
-            f"Unsupported simulator backend '{simulator}' for target {target.name}; "
-            "supported backends are qemu and renode.",
-        )
-        _not_run_remaining(checks, "emulator launch failed")
-        checks_list = _finalize_checks(checks)
-        report["checks"] = checks_list
-        report["status"] = _overall_status(checks_list)
-        return report
+    # 5. Emulator launch preconditions.
+    launch_blockers: List[str] = []
+    if build_check["status"] == BLOCKED:
+        launch_blockers.append(build_check["detail"])
+    elif build_check["status"] == FAIL:
+        checks["emulator_launch"] = _check("emulator_launch", NOT_RUN, "not attempted: build verification failed")
+    if not sim.found:
+        launch_blockers.append(sim.reason)
+    if firmware.get("status") == BLOCKED:
+        details = [item["detail"] for item in firmware.get("checks", []) if item.get("status") == BLOCKED]
+        launch_blockers.extend(details or ["required firmware is missing"])
 
-    firmware_info = _firmware_check(target, firmware)
-    if simulator == "qemu":
-        qemu_name = QEMU_BY_ARCH.get(target.arch)
-        if not qemu_name:
-            checks["emulator_launch"] = _check(
-                "emulator_launch",
-                STATUS_FAIL,
-                f"No QEMU binary mapping for architecture '{target.arch}'.",
-            )
-            _not_run_remaining(checks, "emulator launch failed")
-            checks_list = _finalize_checks(checks)
-            report["checks"] = checks_list
-            report["status"] = _overall_status(checks_list)
-            return report
-        probe = _probe_qemu(qemu_name, target.run.machine if target.run else None)
-        if not probe.get("ok"):
-            checks["emulator_launch"] = _check(
-                "emulator_launch",
-                STATUS_BLOCKED,
-                f"QEMU unavailable or not runnable: {probe.get('reason')}",
-            )
-            _not_run_remaining(checks, "emulator launch was blocked")
-            checks_list = _finalize_checks(checks)
-            report["checks"] = checks_list
-            report["status"] = _overall_status(checks_list)
-            return report
-        emulator_info = {
-            "name": qemu_name,
-            "path": probe["executable"],
-            "version": probe["version"],
-            "machine": probe.get("machine"),
-            "firmware": firmware_info.get("detail"),
-        }
-    else:
-        probe = _probe_renode()
-        if not probe.get("ok"):
-            checks["emulator_launch"] = _check(
-                "emulator_launch", STATUS_BLOCKED, f"Renode unavailable: {probe.get('reason')}"
-            )
-            _not_run_remaining(checks, "emulator launch was blocked")
-            checks_list = _finalize_checks(checks)
-            report["checks"] = checks_list
-            report["status"] = _overall_status(checks_list)
-            return report
-        emulator_info = {
-            "name": "renode",
-            "path": probe["executable"],
-            "version": probe["version"],
-            "machine": target.run.machine if target.run else None,
-            "firmware": firmware_info.get("detail"),
-        }
+    if launch_blockers:
+        checks["emulator_launch"] = _check("emulator_launch", BLOCKED, "; ".join(launch_blockers))
+        for cid in ("kernel_boot", "console_readiness", "timer_evidence", "interrupt_evidence", "device_runtime_evidence"):
+            checks[cid] = _check(cid, NOT_RUN, "not executed: emulator launch was blocked")
+        result["checks"] = [checks[cid] for cid in CHECK_ORDER]
+        result["overall"], result["partial"] = _overall(result["checks"])
+        return result
 
-    report["emulator"] = {
-        "name": emulator_info.get("name"),
-        "path": emulator_info.get("path"),
-        "version": emulator_info.get("version"),
-        "machine": emulator_info.get("machine"),
-        "firmware": emulator_info.get("firmware"),
+    if "emulator_launch" in checks and checks["emulator_launch"]["status"] == NOT_RUN:
+        for cid in ("kernel_boot", "console_readiness", "timer_evidence", "interrupt_evidence", "device_runtime_evidence"):
+            checks[cid] = _check(cid, NOT_RUN, "not attempted: build verification failed")
+        result["checks"] = [checks[cid] for cid in CHECK_ORDER]
+        result["overall"], result["partial"] = _overall(result["checks"])
+        return result
+
+    if checks["artifact_verification"]["status"] == FAIL:
+        checks["emulator_launch"] = _check("emulator_launch", NOT_RUN, "not attempted: artifact verification failed")
+        for cid in ("kernel_boot", "console_readiness", "timer_evidence", "interrupt_evidence", "device_runtime_evidence"):
+            checks[cid] = _check(cid, NOT_RUN, "not attempted: artifact verification failed")
+        result["checks"] = [checks[cid] for cid in CHECK_ORDER]
+        result["overall"], result["partial"] = _overall(result["checks"])
+        return result
+
+    # Contract and marker classification.
+    contract = load_boot_contract(repo_root, resolved.name, contract_path=contract_path)
+    result["contract"] = {
+        "source": contract["source"],
+        "found": contract["found"],
+        "required": contract["required"],
+        "forbidden": contract["forbidden"],
+        "detail": contract["detail"],
     }
-
-    if firmware_info.get("required") and not firmware_info.get("ok"):
-        checks["emulator_launch"] = _check("emulator_launch", STATUS_BLOCKED, firmware_info["detail"])
-        _not_run_remaining(checks, "emulator launch was blocked")
-        checks_list = _finalize_checks(checks)
-        report["checks"] = checks_list
-        report["status"] = _overall_status(checks_list)
-        return report
-
-    try:
-        contract = load_boot_contract(repo_root, target.name)
-    except QualificationError as exc:
-        checks["emulator_launch"] = _check("emulator_launch", STATUS_FAIL, str(exc))
-        _not_run_remaining(checks, "boot contract could not be loaded")
-        checks_list = _finalize_checks(checks)
-        report["checks"] = checks_list
-        report["status"] = _overall_status(checks_list)
-        return report
-
+    groups = classify_markers(contract["required"])
+    effective_timeout = float(timeout) if timeout is not None else float(contract["timeout_seconds"])
+    result["timeout_seconds"] = effective_timeout
     required = contract["required"]
     forbidden = contract["forbidden"]
-    effective_timeout = float(timeout if timeout is not None else contract["timeout_seconds"])
-    report["required_markers"] = list(required)
-    report["forbidden_markers"] = list(forbidden)
-
-    execution_manifest = json.loads(json.dumps(run_manifest))
-    run_config = execution_manifest.setdefault("run_config", {})
-    if firmware_info.get("firmware_flag"):
-        extra = list(run_config.get("extra_args") or [])
-        if not any(str(arg) == "-bios" or str(arg).startswith("-bios=") for arg in extra):
-            extra = list(firmware_info["firmware_flag"]) + extra
-        run_config["extra_args"] = extra
 
     if log_dir is None:
-        log_dir = repo_root / "build" / "evidence" / "board-qualification"
+        log_dir = repo_root / "build" / "board-qualification" / "logs"
     log_dir = Path(log_dir)
-    serial_path = log_dir / f"{target.name}.serial.log"
+    if not log_dir.is_absolute():
+        log_dir = repo_root / log_dir
+    log_path = log_dir / f"{resolved.name}.log"
+    result["console_log"] = _rel(repo_root, log_path)
 
-    if simulator == "qemu":
-        result = _run_qemu_bounded(execution_manifest, required, forbidden, effective_timeout, repo_root)
+    # Make sure the run manifest points at the verified artifact when synthesizing.
+    if run_manifest and isinstance(run_manifest.get("artifacts"), dict) and artifact_path is not None:
+        run_manifest["artifacts"]["boot_artifact"] = str(artifact_path)
+        if init_module_path is not None and init_module_path.is_file():
+            run_manifest["artifacts"]["init_module"] = str(init_module_path)
     else:
-        result = _run_renode_bounded(
-            execution_manifest, required, forbidden, effective_timeout, log_dir, repo_root
+        run_manifest = _build_expected_run_manifest(
+            repo_root,
+            resolved,
+            artifact_path or Path(""),
+            init_module_path,
+            None,
         )
+    run_manifest.setdefault("boot_contract", {
+        "protocol": resolved.boot.protocol,
+        "cmdline": resolved.boot.cmdline or "",
+        "dtb": {"mode": resolved.boot.dtb.mode, "required": bool(resolved.boot.dtb.required), "path": ""},
+    })
+    run_manifest.setdefault("run_config", {})
+    run_manifest.setdefault("artifacts", {})
+    if isinstance(run_manifest.get("artifacts"), dict) and artifact_path is not None:
+        run_manifest["artifacts"]["boot_artifact"] = str(artifact_path)
+    if run_manifest.get("runner_type") is None:
+        run_manifest["runner_type"] = resolved.run.backend
 
-    if not result.launched:
+    outcome: Optional[RunOutcome]
+    if result["simulator"] == "qemu":
+        try:
+            cmd = build_qemu_command(run_manifest, mode_override="smoke", display_override="headless")
+        except Exception as exc:
+            outcome = RunOutcome(False, f"failed to build QEMU command: {exc}", None, False, [], 0, [], [], "launch_error")
+        else:
+            if sim.executable:
+                cmd[0] = sim.executable
+            outcome = _run_qemu_process(cmd, effective_timeout, log_path, required, forbidden)
+    elif result["simulator"] == "renode":
+        manifest_path = log_dir / f"{resolved.name}.run-manifest.json"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(json.dumps(run_manifest, indent=2, sort_keys=True), encoding="utf-8")
+        outcome = _run_renode_process(
+            repo_root,
+            sim.executable or "",
+            run_manifest,
+            effective_timeout,
+            log_path,
+            required,
+            forbidden,
+        )
+    else:
+        outcome = RunOutcome(False, f"unsupported simulator backend '{result['simulator']}'", None, False, [], 0, [], [], "launch_error")
+
+    # 5. Emulator launch result.
+    if not outcome.launched:
+        checks["emulator_launch"] = _check("emulator_launch", FAIL, outcome.launch_error or "emulator failed to launch")
+        for cid in ("kernel_boot", "console_readiness", "timer_evidence", "interrupt_evidence", "device_runtime_evidence"):
+            checks[cid] = _check(cid, NOT_RUN, "not executed: emulator did not start")
+        result["checks"] = [checks[cid] for cid in CHECK_ORDER]
+        result["overall"], result["partial"] = _overall(result["checks"])
+        return result
+
+    required_count = len(required)
+    observed = set(outcome.observed_required)
+    if outcome.terminal_state == "exited" and outcome.returncode not in (0, None) and len(observed) < required_count:
         checks["emulator_launch"] = _check(
             "emulator_launch",
-            STATUS_BLOCKED,
-            result.launch_error or "emulator did not start",
+            FAIL,
+            f"emulator exited unexpectedly with code {outcome.returncode} before all required markers were observed",
         )
-        _not_run_remaining(checks, "emulator launch was blocked")
-        checks_list = _finalize_checks(checks)
-        report["checks"] = checks_list
-        report["status"] = _overall_status(checks_list)
-        return report
+    elif outcome.timed_out:
+        checks["emulator_launch"] = _check(
+            "emulator_launch",
+            PASS,
+            f"emulator started and was stopped at the {effective_timeout:g}s timeout",
+        )
+    elif outcome.terminal_state == "forbidden":
+        checks["emulator_launch"] = _check(
+            "emulator_launch",
+            PASS,
+            "emulator started; a forbidden marker stopped the run",
+        )
+    elif outcome.terminal_state == "complete":
+        checks["emulator_launch"] = _check(
+            "emulator_launch",
+            PASS,
+            f"emulator started and emitted all {required_count} required contract markers",
+        )
+    else:
+        checks["emulator_launch"] = _check(
+            "emulator_launch",
+            PASS,
+            f"emulator started and exited with code {outcome.returncode}",
+        )
 
-    # Emulator launch succeeded; record the command summary and bounded wait.
-    checks["emulator_launch"] = _check(
-        "emulator_launch",
-        STATUS_PASS,
-        _emulator_launch_detail(simulator, emulator_info, effective_timeout, firmware_info),
-    )
+    executed = True
+    forbidden_note = ""
+    if outcome.forbidden_observed:
+        forbidden_note = f"forbidden marker(s) observed: {', '.join(sorted(outcome.forbidden_observed))}"
 
-    log_text = "".join(result.lines)
-    try:
-        log_dir.mkdir(parents=True, exist_ok=True)
-        serial_path.write_text(log_text, encoding="utf-8")
-        report["serial_capture"] = {
-            "path": _rel(serial_path, repo_root),
-            "bytes": len(log_text.encode("utf-8")),
-            "lines": len(result.lines),
-        }
-    except Exception as exc:
-        report["serial_capture"] = {"path": _rel(serial_path, repo_root), "error": str(exc)}
+    # 6. Kernel boot.
+    boot_required = groups["boot"]
+    missing_boot = [marker for marker in boot_required if marker not in observed]
+    if outcome.forbidden_observed:
+        checks["kernel_boot"] = _check("kernel_boot", FAIL, forbidden_note)
+    elif missing_boot:
+        suffix = f" (emulator timeout after {effective_timeout:g}s)" if outcome.timed_out else ""
+        checks["kernel_boot"] = _check(
+            "kernel_boot",
+            FAIL,
+            f"missing required kernel boot marker(s): {', '.join(missing_boot)}{suffix}",
+        )
+    else:
+        checks["kernel_boot"] = _check(
+            "kernel_boot",
+            PASS,
+            f"observed {len(boot_required)}/{len(boot_required)} kernel boot marker(s)",
+        )
 
-    buckets = classify_required_markers(required)
-    observed = list(result.observed_markers)
-    report["observed_markers"] = observed
-    report["failure_reason"] = result.failure_reason
+    # 7. Console readiness.
+    if outcome.console_bytes > 0:
+        checks["console_readiness"] = _check(
+            "console_readiness",
+            PASS,
+            f"serial console captured {outcome.console_bytes} bytes in {len(outcome.lines)} line(s)",
+        )
+    else:
+        checks["console_readiness"] = _check(
+            "console_readiness",
+            FAIL,
+            "serial console produced no output",
+        )
 
-    checks["kernel_boot"] = _marker_bucket_check(
-        "kernel_boot", buckets["kernel_boot"], "kernel boot", result, "", forbidden
-    )
-    checks["console_readiness"] = _marker_bucket_check(
-        "console_readiness", buckets["console_readiness"], "console readiness", result, "", forbidden
-    )
-    checks["timer_evidence"] = _marker_bucket_check(
-        "timer_evidence", buckets["timer_evidence"], "timer evidence", result, "", forbidden
-    )
-    checks["interrupt_evidence"] = _marker_bucket_check(
-        "interrupt_evidence", buckets["interrupt_evidence"], "interrupt evidence", result, "", forbidden
-    )
-    checks["device_runtime_evidence"] = _marker_bucket_check(
-        "device_runtime_evidence",
-        buckets["device_runtime_evidence"],
-        "device-specific runtime evidence",
-        result,
-        "",
-        forbidden,
-    )
+    # 8/9/10. Timer, interrupt and device/runtime evidence.
+    def marker_group_check(check_id: str, markers: List[str], label: str) -> Dict[str, str]:
+        if not markers:
+            return _check(check_id, NOT_RUN, f"target boot contract defines no {label} markers")
+        missing = [marker for marker in markers if marker not in observed]
+        if missing:
+            suffix = f" (emulator timeout after {effective_timeout:g}s)" if outcome.timed_out else ""
+            return _check(check_id, FAIL, f"missing required {label} marker(s): {', '.join(missing)}{suffix}")
+        return _check(check_id, PASS, f"observed {len(markers)}/{len(markers)} {label} marker(s)")
 
-    # A forbidden marker or unexpected exit must always fail the target even
-    # when every required marker happened to be observed earlier.
-    if result.forbidden_hit or (result.exit_code is not None and result.exit_code != 0):
-        if checks["kernel_boot"]["status"] == STATUS_PASS:
-            checks["kernel_boot"] = _check(
-                "kernel_boot",
-                STATUS_FAIL,
-                result.failure_reason or "emulator failed after boot markers",
-            )
-        if not report["failure_reason"]:
-            report["failure_reason"] = result.failure_reason
+    checks["timer_evidence"] = marker_group_check("timer_evidence", groups["timer"], "timer")
+    checks["interrupt_evidence"] = marker_group_check("interrupt_evidence", groups["interrupt"], "interrupt")
+    device_check = marker_group_check("device_runtime_evidence", groups["device"], "runtime/device")
+    if device_check["status"] == PASS:
+        device_check["detail"] += " (emulator evidence only; not physical peripheral qualification)"
+    checks["device_runtime_evidence"] = device_check
 
-    checks_list = _finalize_checks(checks)
-    report["checks"] = checks_list
-    report["status"] = _overall_status(checks_list)
-    report["partial"] = report["status"] == STATUS_PASS and any(
-        c["status"] == STATUS_NOT_RUN for c in checks_list
-    )
-    return report
+    result["checks"] = [checks[cid] for cid in CHECK_ORDER]
+    result["overall"], result["partial"] = _overall(result["checks"])
+    return result
 
 
-# ---------------------------------------------------------------------------
-# Report assembly and CLI
-# ---------------------------------------------------------------------------
-
-def _renode_version_summary() -> Dict[str, Any]:
-    probe = _probe_renode()
-    if probe.get("ok"):
-        return {"detected": True, "path": probe["executable"], "version": probe["version"]}
-    return {"detected": False, "path": None, "version": None, "reason": probe.get("reason")}
-
-
-def run_qualification(
-    repo_root: Path = REPO_ROOT,
-    *,
-    arch: Optional[str] = None,
-    simulator: Optional[str] = None,
-    board: Optional[str] = None,
-    target_names: Optional[Sequence[str]] = None,
-    all_targets: bool = False,
-    artifact: Optional[str] = None,
-    expected_sha256: Optional[str] = None,
-    firmware: Optional[str] = None,
-    timeout: Optional[float] = None,
-    log_dir: Optional[str] = None,
+def build_report(
+    repo_root: Path,
+    catalogue: BoardCatalogue,
+    results: Sequence[Dict[str, Any]],
+    filters: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    root = Path(repo_root).resolve()
-    if timeout is not None and (timeout <= 0 or timeout > 300):
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "kind": "board_qualification",
-            "evidence_scope": EVIDENCE_SCOPE,
-            "error": "timeout must be greater than 0 and at most 300 seconds.",
-            "discovered_boards": [],
-            "tools": _toolchain_versions(),
-            "targets": [],
-        }
+    summary = {PASS: 0, FAIL: 0, BLOCKED: 0, NOT_RUN: 0}
+    for item in results:
+        summary[item["overall"]] = summary.get(item["overall"], 0) + 1
+    git_sha = "unknown"
     try:
-        catalogue = load_board_catalogue(root)
-    except (DuplicateBoardError, OSError, ValueError) as exc:
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "kind": "board_qualification",
-            "evidence_scope": EVIDENCE_SCOPE,
-            "error": f"Failed to load board catalogue: {exc}",
-            "discovered_boards": [],
-            "tools": _toolchain_versions(),
-            "targets": [],
-        }
-
-    discovered = discovered_boards_summary(catalogue)
-    try:
-        selected = select_targets(
-            root,
-            catalogue,
-            arch=arch,
-            simulator=simulator,
-            board=board,
-            target_names=target_names,
-            all_targets=all_targets,
-        )
-    except QualificationError as exc:
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "kind": "board_qualification",
-            "evidence_scope": EVIDENCE_SCOPE,
-            "error": str(exc),
-            "discovered_boards": discovered,
-            "tools": _toolchain_versions(),
-            "targets": [],
-        }
-
-    resolved_log_dir = Path(log_dir) if log_dir else None
-    if resolved_log_dir is not None and not resolved_log_dir.is_absolute():
-        resolved_log_dir = root / resolved_log_dir
-
-    target_reports = []
-    for candidate in selected:
-        target_reports.append(
-            qualify_target(
-                candidate,
-                catalogue,
-                root,
-                artifact=artifact,
-                expected_sha256=expected_sha256,
-                firmware=firmware,
-                timeout=timeout,
-                log_dir=resolved_log_dir,
-            )
-        )
-
-    summary = {status: 0 for status in STATUSES}
-    for target_report in target_reports:
-        summary[target_report["status"]] = summary.get(target_report["status"], 0) + 1
-
-    tools = dict(_toolchain_versions())
-    tools["renode"] = _renode_version_summary()
-
+        git_sha = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+    except Exception:
+        pass
     return {
         "schema_version": SCHEMA_VERSION,
-        "kind": "board_qualification",
-        "evidence_scope": EVIDENCE_SCOPE,
-        "discovered_boards": discovered,
-        "tools": tools,
-        "selection": {
-            "arch": arch,
-            "simulator": simulator,
-            "board": board,
-            "targets": list(target_names or []),
-            "all": bool(all_targets),
+        "tool": TOOL_NAME,
+        "scope": "emulator",
+        "hardware_qualified": False,
+        "hardware_qualification": NOT_RUN,
+        "git_sha": git_sha,
+        "filters": filters or {},
+        "boards_discovered": _discovered_board_rows(catalogue),
+        "discovered_board_count": len(catalogue.list_boards()),
+        "results": list(results),
+        "summary": {
+            "attempted": len(results),
+            "pass": summary[PASS],
+            "fail": summary[FAIL],
+            "blocked": summary[BLOCKED],
+            "not_run": summary[NOT_RUN],
         },
-        "summary": summary,
-        "targets": target_reports,
+        "notes": [
+            "Emulator evidence is not physical hardware qualification.",
+            "An unexecuted check is reported as NOT_RUN or BLOCKED, never PASS.",
+            "A boot marker is not proof of unrelated peripheral functionality.",
+        ],
     }
 
 
-def format_summary(report: Dict[str, Any]) -> str:
-    lines: List[str] = []
-    lines.append(f"Bharat-OS board qualification report (schema {report.get('schema_version', SCHEMA_VERSION)})")
-    lines.append(f"Evidence scope: {report.get('evidence_scope', EVIDENCE_SCOPE)}")
-    lines.append(f"Discovered boards: {len(report.get('discovered_boards', []))}")
-    if report.get("error"):
-        lines.append(f"ERROR: {report['error']}")
-    for target in report.get("targets", []):
-        lines.append("")
+def _format_text_report(report: Dict[str, Any]) -> str:
+    lines = [
+        "Board qualification (emulator scope; NOT physical hardware qualification)",
+        f"Discovered boards: {report['discovered_board_count']}",
+    ]
+    for result in report["results"]:
         lines.append(
-            f"Target: {target.get('target_name')} "
-            f"(arch={target.get('architecture')}, simulator={target.get('simulator')}, "
-            f"board={target.get('board_id')})"
+            f"[{result['overall']}] board={result['board_id']} target={result['target_name']} "
+            f"arch={result['architecture']} simulator={result['simulator']} partial={result['partial']}"
         )
-        lines.append(
-            f"Overall: {target.get('status')}" + (" (partial)" if target.get("partial") else "")
-        )
-        for check in target.get("checks", []):
-            lines.append(f"  [{check['status']:<7}] {check['name']}: {check['detail']}")
-        if target.get("failure_reason"):
-            lines.append(f"  Failure: {target['failure_reason']}")
-        capture = target.get("serial_capture")
-        if capture:
-            lines.append(f"  Serial capture: {capture.get('path')}")
-    summary = report.get("summary")
-    if summary:
-        lines.append("")
-        lines.append(
-            "Summary: " + ", ".join(f"{status}={summary.get(status, 0)}" for status in STATUSES)
-        )
+        for check in result["checks"]:
+            lines.append(f"    [{check['status']}] {check['id']}: {check['detail']}")
+    summary = report["summary"]
+    lines.append(
+        f"Summary: attempted={summary['attempted']} pass={summary['pass']} fail={summary['fail']} "
+        f"blocked={summary['blocked']} not_run={summary['not_run']}"
+    )
     return "\n".join(lines)
 
 
-def exit_code_for_report(report: Dict[str, Any]) -> int:
-    if report.get("error"):
+def run_qualification(
+    args: Any,
+    catalogue: Optional[BoardCatalogue] = None,
+    repo_root: Optional[Path] = None,
+) -> int:
+    root = (repo_root or REPO_ROOT).resolve()
+    if catalogue is None:
+        try:
+            catalogue = load_board_catalogue(root)
+        except Exception as exc:
+            print(f"ERROR: Failed to load board catalogue: {exc}", file=sys.stderr)
+            return 2
+
+    boards: List[str] = list(getattr(args, "board", None) or [])
+    target_yamls: List[str] = list(getattr(args, "target_yaml", None) or [])
+    select_all = bool(getattr(args, "all", False))
+    simulator = getattr(args, "simulator", None)
+    arch = getattr(args, "arch", None)
+    timeout = getattr(args, "timeout", None)
+    artifact = getattr(args, "artifact", None)
+    contract_path = getattr(args, "contract_path", None)
+    expected_sha = getattr(args, "expected_sha256", None)
+    log_dir = getattr(args, "log_dir", None)
+    report_path = getattr(args, "report", None)
+    output_format = getattr(args, "format", "text")
+
+    if not boards and not target_yamls and not select_all:
+        print("ERROR: Specify --board, --target-yaml, or --all.", file=sys.stderr)
+        return 2
+
+    results: List[Dict[str, Any]] = []
+    common_kwargs = {
+        "repo_root": root,
+        "artifact": Path(artifact) if artifact else None,
+        "timeout": timeout,
+        "simulator": simulator,
+        "contract_path": Path(contract_path) if contract_path else None,
+        "expected_sha256": expected_sha,
+        "log_dir": Path(log_dir) if log_dir else None,
+        "catalogue": catalogue,
+    }
+
+    for board in boards:
+        entry = catalogue.get(board)
+        if entry is None:
+            results.append(_unknown_board_result(root, board))
+            continue
+        if arch and arch not in entry.architectures:
+            continue
+        results.append(qualify_board(board_id=board, **common_kwargs))
+
+    for target in target_yamls:
+        result = qualify_board(target_yaml=Path(target), **common_kwargs)
+        if arch and result.get("architecture") not in (None, "unknown", arch):
+            continue
+        results.append(result)
+
+    if select_all:
+        for entry in discover_boards(catalogue, arch=arch, simulator=simulator):
+            if target_yamls and any(
+                (Path(path).stem == entry.board_id) for path in target_yamls
+            ):
+                continue
+            results.append(qualify_board(board_id=entry.board_id, **common_kwargs))
+
+    report = build_report(
+        root,
+        catalogue,
+        results,
+        filters={"arch": arch, "simulator": simulator, "board": boards, "target_yaml": target_yamls, "all": select_all},
+    )
+
+    if report_path:
+        path = Path(report_path)
+        if not path.is_absolute():
+            path = root / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    if output_format == "json":
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(_format_text_report(report))
+
+    statuses = [result["overall"] for result in results]
+    if FAIL in statuses:
         return 1
-    targets = report.get("targets", [])
-    if not targets:
-        return 1
-    statuses = [t["status"] for t in targets]
-    if STATUS_FAIL in statuses:
-        return 1
-    if STATUS_BLOCKED in statuses:
-        return 3
-    if all(status == STATUS_NOT_RUN for status in statuses):
-        return 1
+    if BLOCKED in statuses:
+        return 2
     return 0
 
 
 def add_cli_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--arch", help="Filter discovered targets by architecture (e.g. arm32, riscv32, arm64)")
-    parser.add_argument("--simulator", help="Filter discovered targets by simulator backend (qemu or renode)")
-    parser.add_argument("--board", help="Qualify targets for a board id or alias from the unified board catalogue")
-    parser.add_argument("--target", action="append", default=[], help="Qualify an explicit target name or YAML path (repeatable)")
-    parser.add_argument("--all", action="store_true", help="Qualify every dynamically discovered simulator target")
-    parser.add_argument("--artifact", help="Verify an explicit artifact path instead of the run manifest boot_artifact")
-    parser.add_argument("--expected-sha256", help="Expected SHA-256 digest for the verified artifact")
-    parser.add_argument("--firmware", help="Explicit firmware path for OpenSBI boot targets")
-    parser.add_argument("--timeout", type=float, help="Bounded emulator timeout in seconds (1-300)")
-    parser.add_argument("--report", help="Write the deterministic JSON evidence report to this path")
-    parser.add_argument("--log-dir", help="Directory for captured serial console logs")
-    parser.add_argument("--format", choices=["text", "json"], default="text", help="Output format")
-
-
-def run_cli(args: argparse.Namespace, repo_root: Path = REPO_ROOT) -> int:
-    report = run_qualification(
-        repo_root,
-        arch=getattr(args, "arch", None),
-        simulator=getattr(args, "simulator", None),
-        board=getattr(args, "board", None),
-        target_names=getattr(args, "target", None) or None,
-        all_targets=getattr(args, "all", False),
-        artifact=getattr(args, "artifact", None),
-        expected_sha256=getattr(args, "expected_sha256", None),
-        firmware=getattr(args, "firmware", None),
-        timeout=getattr(args, "timeout", None),
-        log_dir=getattr(args, "log_dir", None),
-    )
-    payload = json.dumps(report, indent=2, sort_keys=True) + "\n"
-    report_path = getattr(args, "report", None)
-    if report_path:
-        path = Path(report_path)
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(payload, encoding="utf-8")
-        except OSError as exc:
-            if getattr(args, "format", "text") == "json":
-                print(json.dumps(report, indent=2, sort_keys=True))
-            else:
-                print(format_summary(report))
-            print(f"ERROR: failed to write report {path}: {exc}", file=sys.stderr)
-            return 1
-    if getattr(args, "format", "text") == "json":
-        sys.stdout.write(payload)
-    else:
-        print(format_summary(report))
-        if report_path:
-            print(f"Report written to: {report_path}")
-    return exit_code_for_report(report)
+    parser.add_argument("--board", action="append", help="Board identifier or alias from the catalogue")
+    parser.add_argument("--target-yaml", action="append", dest="target_yaml", help="Target YAML path")
+    parser.add_argument("--all", action="store_true", help="Qualify one headless target for every discovered board")
+    parser.add_argument("--arch", help="Filter discovered boards by architecture")
+    parser.add_argument("--simulator", help="Filter by simulator backend (qemu or renode)")
+    parser.add_argument("--timeout", type=float, help="Bounded execution timeout in seconds")
+    parser.add_argument("--artifact", help="Explicit build artifact path")
+    parser.add_argument("--expected-sha256", dest="expected_sha256", help="Expected artifact SHA-256")
+    parser.add_argument("--contract-path", dest="contract_path", help="Override the boot contract YAML")
+    parser.add_argument("--log-dir", dest="log_dir", help="Directory for serial console logs")
+    parser.add_argument("--report", help="Write deterministic JSON evidence to this path")
+    parser.add_argument("--format", choices=["text", "json"], default="text")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="qualify.py",
-        description="Run bounded board qualification and emit deterministic JSON evidence.",
+        prog="python3 tools/board/qualify.py",
+        description="Bharat-OS reference board qualification runner (emulator scope).",
     )
     add_cli_arguments(parser)
-    parsed = parser.parse_args(argv)
-    return run_cli(parsed, REPO_ROOT)
+    args = parser.parse_args(argv)
+    return run_qualification(args)
 
 
 if __name__ == "__main__":

@@ -264,6 +264,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
@@ -365,6 +366,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
@@ -389,6 +391,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -412,6 +415,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_WATCHDOG: ARMED_HARDWARE"
       - "RT_SUPERVISION: WORKS"
@@ -446,6 +450,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "ENERGY: NATIVE APPLICATION STARTED"
       - "ENERGY: MODBUS TRANSACTION PASS"
@@ -493,6 +498,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_WATCHDOG: ARMED_HARDWARE"
       - "RT_SUPERVISION: WORKS"
       - "CONVEYOR: RUNNING"
@@ -528,6 +534,42 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
+      - "RT_PROGRAMS: LIBC"
+      - "RT_RUNTIME: STABLE"
+      - "SMP_ONLINE_MASK:    000000000000000F"
+      - "SMP_SCHED_MASK: 0000000F"
+      - "SMP_IPI_MASK: 0000000F"
+      - "SMP_EXIT_MASK: 0000000F"
+      - "SMP_MOVE_MASK: 0000000F"
+      - "SMP_TLB_MASK: 0000000F"
+      - "SMP_CAP_MASK: 0000000F"
+      - "SMP_USER_MASK: 0000000F"
+    forbidden: *common_forbidden
+    timeout_seconds: 45
+
+  arm64_rtos_mmu_lite_smp_budget_headless:
+    description: "ARM64 four-CPU RT MMU-Lite boot, real-time priority only with a time budget"
+    required:
+      - "BOOT_HANDOFF: NORMALIZED"
+      - "BOOT_HANDOFF: VALIDATED"
+      - "BOOT_MEMORY: MODULES_RESERVED"
+      - "INIT_MODULE: services/init FOUND"
+      - "INIT_ELF: VALIDATED"
+      - "INIT_ASPACE: READY"
+      - "INIT_THREAD: SCHEDULED"
+      - "RT_SUPERVISOR: ENTERED"
+      - "RT_PROGRAMS: RUNNING"
+      - "RT_PROGRAMS: ISOLATED"
+      - "RT_PROGRAMS: RESTARTED"
+      - "RT_PROGRAMS: ON_ALL_CPUS"
+      - "RT_PROGRAMS: AT_HOME_ON_ALL_CPUS"
+      - "RT_PROGRAMS: SHARED_MEMORY"
+      - "RT_PROGRAMS: MEMORY_LIMIT"
+      - "RT_PROGRAMS: PRIVATE_MEMORY"
+      - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
@@ -562,6 +604,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
@@ -630,6 +673,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
@@ -693,6 +737,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
@@ -752,6 +797,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
@@ -763,6 +809,10 @@ targets:
 
   riscv32_rtos_mpu_3m_headless:
     description: "RISC-V 32 RT MPU-only headless boot, one CPU and 3 MiB of RAM"
+    alias_of: riscv32_rtos_mpu_headless
+
+  riscv32_rtos_mpu_2p5m_headless:
+    description: "RISC-V 32 RT MPU-only headless boot, one CPU and 2.5 MiB (2560 KiB) of RAM"
     alias_of: riscv32_rtos_mpu_headless
 
   x86_64_desktop_smp_headless:
@@ -906,6 +956,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
@@ -914,6 +965,46 @@ targets:
       - "SMP_EXIT_MASK: 0000000F"
       - "SMP_MOVE_MASK: 0000000F"
       - "SMP_CAP_MASK: 0000000F"
+      - "SMP_USER_MASK: 0000000F"
+    forbidden: *common_forbidden
+    timeout_seconds: 45
+
+  riscv32_rtos_mpu_smp_strict_headless:
+    description: "RISC-V 32 four-CPU RT MPU boot in which real-time threads get only reserved memory"
+    required:
+      - "BOOT_HANDOFF: NORMALIZED"
+      - "BOOT_HANDOFF: VALIDATED"
+      - "BOOT_PROFILE: RT"
+      - "BOOT_MEMORY_MODEL: MPU"
+      - "RT_IMAGE: VALIDATED"
+      - "RT_REGIONS: INSTALLED"
+      - "RT_TIMER: ACTIVE"
+      - "RT_IRQ: ACTIVE"
+      - "RT_SCHEDULER: ACTIVE"
+      - "RT_SUPERVISOR: ENTERED"
+      - "RT_PROGRAMS: RUNNING"
+      - "RT_PROGRAMS: ISOLATED"
+      - "RT_PROGRAMS: RESTARTED"
+      - "RT_PROGRAMS: ON_ALL_CPUS"
+      - "RT_PROGRAMS: AT_HOME_ON_ALL_CPUS"
+      - "RT_PROGRAMS: SHARED_MEMORY"
+      - "RT_PROGRAMS: MEMORY_LIMIT"
+      - "RT_PROGRAMS: PRIVATE_MEMORY"
+      - "RT_PROGRAMS: THREADS"
+      - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
+      - "RT_PROGRAMS: LIBC"
+      - "RT_RUNTIME: STABLE"
+      - "SMP_ONLINE_MASK:    000000000000000F"
+      - "SMP_SCHED_MASK: 0000000F"
+      - "SMP_IPI_MASK: 0000000F"
+      - "SMP_EXIT_MASK: 0000000F"
+      - "SMP_MOVE_MASK: 0000000F"
+      - "SMP_CAP_MASK: 0000000F"
+      - "SMP_RT_MEMORY_MASK: 0000000F"
+      - "RT_PROGRAMS: RESERVED_OBJECTS"
+      - "KMEM_RT: cpu 0 used 0/0 "
+      - "KMEM_RT: cpu 3 used 0/0 "
       - "SMP_USER_MASK: 0000000F"
     forbidden: *common_forbidden
     timeout_seconds: 45
@@ -941,6 +1032,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
@@ -979,6 +1071,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    0000000000000003"
@@ -1090,6 +1183,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"
@@ -1124,6 +1218,7 @@ targets:
       - "RT_PROGRAMS: PRIVATE_MEMORY"
       - "RT_PROGRAMS: THREADS"
       - "RT_PROGRAMS: EXECUTABLES"
+      - "RT_PROGRAMS: TIME_BUDGETS"
       - "RT_PROGRAMS: LIBC"
       - "RT_RUNTIME: STABLE"
       - "SMP_ONLINE_MASK:    000000000000000F"

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "note": "SYNTHETIC TEST FIXTURE FOR BH-DEL-003A. Not a real build output or release artifact.",
+  "artifacts": [
+    {
+      "name": "kernel_bin",
+      "path": "quality/tests/fixtures/image_layout/artifacts/synthetic_kernel.dat",
+      "size_bytes": 115,
+      "sha256": "e42ac392116181c0a721dd759caf6cf64106c3d47cb80b18e2882d5a3d962ec3"
+    },
+    {
+      "name": "init_module",
+      "path": "quality/tests/fixtures/image_layout/artifacts/synthetic_init_module.dat",
+      "size_bytes": 120,
+      "sha256": "4123bd43707732599ca5fff23a07d10db206d9ad5bb9d6f4f2b62b4bbec3d5bd"
+    }
+  ]
+}

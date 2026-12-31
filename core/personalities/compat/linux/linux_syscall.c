@@ -8,6 +8,7 @@
 #include "linux_syscall_numbers_generic.h"
 #include "linux_syscall_numbers_arm32.h"
 #include "linux_compat.h"
+#include "linux_schedule.h"
 #include "linux_futex.h"
 #include "linux_thread.h"
 #include "linux_pipe.h"
@@ -174,6 +175,7 @@ struct linux_pollfd {
 
 #define LINUX_RLIMIT_STACK  3
 #define LINUX_RLIMIT_NOFILE 7
+#define LINUX_RLIMIT_RTPRIO 14
 
 #include "linux_types.h"
 
@@ -753,12 +755,16 @@ static bh_operation_result_t linux_sys_uname(bh_syscall_ctx_t *ctx) {
     return bh_op_result_value(0);
 }
 
-static linux_rlimit64_t linux_limit_of(int resource) {
+static linux_rlimit64_t linux_limit_of(const bh_process_t *process, int resource) {
     switch (resource) {
         case LINUX_RLIMIT_STACK:
             return (linux_rlimit64_t){ .rlim_cur = 8ULL * 1024ULL * 1024ULL, .rlim_max = 8ULL * 1024ULL * 1024ULL };
         case LINUX_RLIMIT_NOFILE:
             return (linux_rlimit64_t){ .rlim_cur = 1024ULL, .rlim_max = 4096ULL };
+        case LINUX_RLIMIT_RTPRIO: {
+            const uint64_t limit = linux_schedule_limit(process);
+            return (linux_rlimit64_t){ .rlim_cur = limit, .rlim_max = limit };
+        }
         default:
             return (linux_rlimit64_t){ .rlim_cur = UINT64_MAX, .rlim_max = UINT64_MAX };
     }
@@ -770,7 +776,7 @@ static bh_operation_result_t linux_sys_prlimit64(bh_syscall_ctx_t *ctx) {
     void *old_lim = (void *)ctx->regs.arg[3];
 
     if (old_lim) {
-        const linux_rlimit64_t lim = linux_limit_of(resource);
+        const linux_rlimit64_t lim = linux_limit_of(ctx->process, resource);
         bh_status_t s = bh_copy_to_user(old_lim, &lim, sizeof(lim));
         if (s != BH_OK) return bh_op_result_value(-LINUX_EFAULT);
     }
@@ -1603,6 +1609,12 @@ static const bh_syscall_meta_t linux_syscall_table_x86_64[] = {
     [LINUX_X86_64_SYS_FUTEX]            = { .nr = LINUX_X86_64_SYS_FUTEX, .name = "futex", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 6, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_futex },
     [LINUX_X86_64_SYS_SCHED_YIELD]      = { .nr = LINUX_X86_64_SYS_SCHED_YIELD, .name = "sched_yield", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_sched_yield },
     [LINUX_X86_64_SYS_SCHED_GETAFFINITY] = { .nr = LINUX_X86_64_SYS_SCHED_GETAFFINITY, .name = "sched_getaffinity", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_sched_getaffinity },
+    [LINUX_X86_64_SYS_SCHED_SETPARAM] = { .nr = LINUX_X86_64_SYS_SCHED_SETPARAM, .name = "sched_setparam", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_sched_setparam },
+    [LINUX_X86_64_SYS_SCHED_GETPARAM] = { .nr = LINUX_X86_64_SYS_SCHED_GETPARAM, .name = "sched_getparam", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_sched_getparam },
+    [LINUX_X86_64_SYS_SCHED_SETSCHEDULER] = { .nr = LINUX_X86_64_SYS_SCHED_SETSCHEDULER, .name = "sched_setscheduler", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_sched_setscheduler },
+    [LINUX_X86_64_SYS_SCHED_GETSCHEDULER] = { .nr = LINUX_X86_64_SYS_SCHED_GETSCHEDULER, .name = "sched_getscheduler", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_sched_getscheduler },
+    [LINUX_X86_64_SYS_SCHED_GET_PRIORITY_MAX] = { .nr = LINUX_X86_64_SYS_SCHED_GET_PRIORITY_MAX, .name = "sched_get_priority_max", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_sched_get_priority_max },
+    [LINUX_X86_64_SYS_SCHED_GET_PRIORITY_MIN] = { .nr = LINUX_X86_64_SYS_SCHED_GET_PRIORITY_MIN, .name = "sched_get_priority_min", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_sched_get_priority_min },
     [LINUX_X86_64_SYS_NANOSLEEP]        = { .nr = LINUX_X86_64_SYS_NANOSLEEP, .name = "nanosleep", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_nanosleep },
     [LINUX_X86_64_SYS_CLOCK_NANOSLEEP]  = { .nr = LINUX_X86_64_SYS_CLOCK_NANOSLEEP, .name = "clock_nanosleep", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_clock_nanosleep },
     [LINUX_X86_64_SYS_EPOLL_CREATE]     = { .nr = LINUX_X86_64_SYS_EPOLL_CREATE, .name = "epoll_create", .class_id = BH_SYS_CLASS_IO, .arg_count = 1, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_epoll_create },
@@ -1669,6 +1681,12 @@ static const bh_syscall_meta_t linux_syscall_table_generic[350] = {
     [LINUX_GENERIC_SYS_FUTEX]           = { .nr = LINUX_GENERIC_SYS_FUTEX, .name = "futex", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 6, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_futex },
     [LINUX_GENERIC_SYS_SCHED_YIELD]     = { .nr = LINUX_GENERIC_SYS_SCHED_YIELD, .name = "sched_yield", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_sched_yield },
     [LINUX_GENERIC_SYS_SCHED_GETAFFINITY] = { .nr = LINUX_GENERIC_SYS_SCHED_GETAFFINITY, .name = "sched_getaffinity", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_sched_getaffinity },
+    [LINUX_GENERIC_SYS_SCHED_SETPARAM] = { .nr = LINUX_GENERIC_SYS_SCHED_SETPARAM, .name = "sched_setparam", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_sched_setparam },
+    [LINUX_GENERIC_SYS_SCHED_GETPARAM] = { .nr = LINUX_GENERIC_SYS_SCHED_GETPARAM, .name = "sched_getparam", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_sched_getparam },
+    [LINUX_GENERIC_SYS_SCHED_SETSCHEDULER] = { .nr = LINUX_GENERIC_SYS_SCHED_SETSCHEDULER, .name = "sched_setscheduler", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_sched_setscheduler },
+    [LINUX_GENERIC_SYS_SCHED_GETSCHEDULER] = { .nr = LINUX_GENERIC_SYS_SCHED_GETSCHEDULER, .name = "sched_getscheduler", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_sched_getscheduler },
+    [LINUX_GENERIC_SYS_SCHED_GET_PRIORITY_MAX] = { .nr = LINUX_GENERIC_SYS_SCHED_GET_PRIORITY_MAX, .name = "sched_get_priority_max", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_sched_get_priority_max },
+    [LINUX_GENERIC_SYS_SCHED_GET_PRIORITY_MIN] = { .nr = LINUX_GENERIC_SYS_SCHED_GET_PRIORITY_MIN, .name = "sched_get_priority_min", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_sched_get_priority_min },
     [LINUX_GENERIC_SYS_NANOSLEEP]       = { .nr = LINUX_GENERIC_SYS_NANOSLEEP, .name = "nanosleep", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_nanosleep },
     [LINUX_GENERIC_SYS_CLOCK_NANOSLEEP] = { .nr = LINUX_GENERIC_SYS_CLOCK_NANOSLEEP, .name = "clock_nanosleep", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 4, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_clock_nanosleep },
     [LINUX_GENERIC_SYS_CLOCK_GETTIME]   = { .nr = LINUX_GENERIC_SYS_CLOCK_GETTIME, .name = "clock_gettime", .class_id = BH_SYS_CLASS_SYSTEM, .arg_count = 2, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_clock_gettime },
@@ -1718,7 +1736,7 @@ static uint32_t linux_limit32(uint64_t limit) {
 }
 
 static bh_operation_result_t linux_sys_ugetrlimit(bh_syscall_ctx_t *ctx) {
-    const linux_rlimit64_t limit = linux_limit_of((int)ctx->regs.arg[0]);
+    const linux_rlimit64_t limit = linux_limit_of(ctx->process, (int)ctx->regs.arg[0]);
     const uint32_t value[2] = { linux_limit32(limit.rlim_cur), linux_limit32(limit.rlim_max) };
     const bh_status_t copied = bh_copy_to_user((void *)ctx->regs.arg[1], value, sizeof(value));
     return bh_op_result_value(copied == BH_OK ? 0 : -LINUX_EFAULT);
@@ -1783,6 +1801,12 @@ static const bh_syscall_meta_t linux_syscall_table_arm32[] = {
     [LINUX_ARM32_SYS_GETTID]            = { .nr = LINUX_ARM32_SYS_GETTID, .name = "gettid", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 0, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_gettid },
     [LINUX_ARM32_SYS_FUTEX]             = { .nr = LINUX_ARM32_SYS_FUTEX, .name = "futex", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 6, .flags = BH_SYSCALL_F_BLOCKING, .handler = linux_sys_futex },
     [LINUX_ARM32_SYS_SCHED_GETAFFINITY] = { .nr = LINUX_ARM32_SYS_SCHED_GETAFFINITY, .name = "sched_getaffinity", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_sched_getaffinity },
+    [LINUX_ARM32_SYS_SCHED_SETPARAM] = { .nr = LINUX_ARM32_SYS_SCHED_SETPARAM, .name = "sched_setparam", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_sched_setparam },
+    [LINUX_ARM32_SYS_SCHED_GETPARAM] = { .nr = LINUX_ARM32_SYS_SCHED_GETPARAM, .name = "sched_getparam", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 2, .flags = BH_SYSCALL_F_USER_WRITE, .handler = linux_sys_sched_getparam },
+    [LINUX_ARM32_SYS_SCHED_SETSCHEDULER] = { .nr = LINUX_ARM32_SYS_SCHED_SETSCHEDULER, .name = "sched_setscheduler", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 3, .flags = BH_SYSCALL_F_BLOCKING | BH_SYSCALL_F_USER_READ, .handler = linux_sys_sched_setscheduler },
+    [LINUX_ARM32_SYS_SCHED_GETSCHEDULER] = { .nr = LINUX_ARM32_SYS_SCHED_GETSCHEDULER, .name = "sched_getscheduler", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_sched_getscheduler },
+    [LINUX_ARM32_SYS_SCHED_GET_PRIORITY_MAX] = { .nr = LINUX_ARM32_SYS_SCHED_GET_PRIORITY_MAX, .name = "sched_get_priority_max", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_sched_get_priority_max },
+    [LINUX_ARM32_SYS_SCHED_GET_PRIORITY_MIN] = { .nr = LINUX_ARM32_SYS_SCHED_GET_PRIORITY_MIN, .name = "sched_get_priority_min", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_sched_get_priority_min },
     [LINUX_ARM32_SYS_EXIT_GROUP]        = { .nr = LINUX_ARM32_SYS_EXIT_GROUP, .name = "exit_group", .class_id = BH_SYS_CLASS_PROCESS, .arg_count = 1, .handler = linux_sys_exit_group },
     [LINUX_ARM32_SYS_EPOLL_CREATE]      = { .nr = LINUX_ARM32_SYS_EPOLL_CREATE, .name = "epoll_create", .class_id = BH_SYS_CLASS_IO, .arg_count = 1, .flags = BH_SYSCALL_F_FAST, .handler = linux_sys_epoll_create },
     [LINUX_ARM32_SYS_EPOLL_CTL]         = { .nr = LINUX_ARM32_SYS_EPOLL_CTL, .name = "epoll_ctl", .class_id = BH_SYS_CLASS_IO, .arg_count = 4, .flags = BH_SYSCALL_F_USER_READ, .handler = linux_sys_epoll_ctl },

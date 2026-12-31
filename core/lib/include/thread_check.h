@@ -62,7 +62,8 @@ typedef struct bh_thread_state {
     uint32_t go;
     uint32_t turn;     /* whose turn it is, counted on */
     uint32_t *late; /* memory that did not exist when the threads started */
-    uint32_t turns[2]; /* see bh_thread_register_worker() */
+    uint32_t turns[2]; /* see bh_thread_register_worker() and bh_thread_priority_worker() */
+    uint32_t holder;   /* a lock that says who has it */
     bh_thread_worker_t workers[BH_THREADS + 1U];
 } bh_thread_state_t;
 
@@ -257,6 +258,37 @@ static __attribute__((unused)) void bh_thread_register_worker(void *argument) {
     self->failed = a == first && b == first + 1 && c == first + 2 && d == first + 3 ? 0U : 1U;
 }
 
+/* Three on one CPU, with rising priority: the first one has a lock, the second one waits for it,
+ * and the third one is between them. It computes until the second one had the lock, which can only
+ * be if the first one got its priority. */
+static __attribute__((unused)) void bh_thread_priority_worker(void *argument) {
+    bh_thread_worker_t *self = argument;
+    bh_thread_state_t *state = self->state;
+    uint32_t *const computes = &state->turns[0], *const done = &state->turns[1];
+    if (self->index == 2U) {
+        __atomic_store_n(computes, 1U, __ATOMIC_RELEASE);
+        while (__atomic_load_n(done, __ATOMIC_ACQUIRE) == 0U) {}
+        self->failed = 0U;
+        return;
+    }
+    const uint32_t number = bh_thread_number(state->process_cap);
+    long status = 0;
+    if (self->index == 0U) {
+        __atomic_store_n(&state->holder, number, __ATOMIC_RELEASE);
+        while (__atomic_load_n(&state->holder, __ATOMIC_ACQUIRE) == number ||
+               __atomic_load_n(computes, __ATOMIC_ACQUIRE) == 0U) bh_share_sleep();
+        bh_share_sleep();
+    } else {
+        const uint32_t word = __atomic_or_fetch(&state->holder, BH_LOCK_WAITERS, __ATOMIC_RELAXED);
+        status = bh_thread_wait_lock(state->process_cap, &state->holder, word, BH_SHARE_TICKS);
+    }
+    if (status == 0 && (__atomic_load_n(&state->holder, __ATOMIC_ACQUIRE) & BH_LOCK_HOLDER) != number)
+        status = 1;
+    if (status == 0) status = bh_thread_pass_lock(state->process_cap, &state->holder);
+    if (self->index == 1U) __atomic_store_n(done, 1U, __ATOMIC_RELEASE);
+    self->failed = status == 0 ? 0U : 1U;
+}
+
 /* The first thread has left. The others use the kernel, and end one after the other. */
 static __attribute__((unused)) void bh_thread_worker_without_first(void *argument) {
     bh_thread_worker_t *self = argument;
@@ -318,34 +350,39 @@ static inline uint32_t bh_thread_cpu(uint64_t online, uint32_t home, uint32_t n)
 
 static inline long bh_thread_start_worker(bh_thread_state_t *state, uint32_t index,
                                           bh_thread_function_t function, uint64_t online,
-                                          uint32_t home) {
+                                          uint32_t home, uint32_t below) {
     bh_thread_worker_t *worker = &state->workers[index];
     worker->state = state;
     worker->index = index;
     worker->failed = 100U;
     uint8_t *stack = (uint8_t *)state + 0x1000U + index * BH_THREAD_STACK;
+    const uint32_t priority = BH_PROGRAM_PRIORITY - below;
     long status = bh_thread_run(state->process_cap, function, worker, stack, BH_THREAD_STACK,
-                                bh_thread_cpu(online, home, index), BH_PROCESS_PRIORITY_TASK,
+                                bh_thread_cpu(online, home, index), priority,
                                 &worker->id);
     /* Where CPUs are partitioned, some refuse the thread */
     if (status != 0)
         status = bh_thread_run(state->process_cap, function, worker, stack, BH_THREAD_STACK, 0U,
-                               BH_PROCESS_PRIORITY_TASK, &worker->id);
+                               priority, &worker->id);
     return status;
+}
+
+static inline int32_t bh_thread_join_all(bh_thread_state_t *state, uint32_t threads, int32_t step) {
+    for (uint32_t i = 0; i < threads; ++i) {
+        if (bh_thread_join(state->process_cap, state->workers[i].id) != 0) return step;
+        if (state->workers[i].failed != 0U) return step + 1;
+    }
+    return 0;
 }
 
 static inline int32_t bh_thread_check_registers(bh_thread_state_t *state, uint64_t online,
                                                 uint32_t home) {
     const uint64_t one_cpu = bh_thread_cpu(online, home, 0U);
     for (uint32_t i = 0; i < 2U; ++i) {
-        if (bh_thread_start_worker(state, i, bh_thread_register_worker, one_cpu, home) != 0)
+        if (bh_thread_start_worker(state, i, bh_thread_register_worker, one_cpu, home, 0U) != 0)
             return 128;
     }
-    for (uint32_t i = 0; i < 2U; ++i) {
-        if (bh_thread_join(state->process_cap, state->workers[i].id) != 0) return 129;
-        if (state->workers[i].failed != 0U) return 130;
-    }
-    return 0;
+    return bh_thread_join_all(state, 2U, 129);
 }
 
 static inline bool bh_thread_reaches(const uint32_t *word, uint32_t value) {
@@ -354,6 +391,19 @@ static inline bool bh_thread_reaches(const uint32_t *word, uint32_t value) {
         bh_share_sleep();
     }
     return false;
+}
+
+static inline int32_t bh_thread_check_priorities(bh_thread_state_t *state, uint64_t online,
+                                                 uint32_t home) {
+    const uint64_t one_cpu = bh_thread_cpu(online, home, 0U);
+    static const uint8_t below[BH_THREADS] = {2U, 0U, 1U};
+    state->turns[0] = state->turns[1] = state->holder = 0U;
+    for (uint32_t i = 0; i < BH_THREADS; ++i) {
+        if (bh_thread_start_worker(state, i, bh_thread_priority_worker, one_cpu, home, below[i]) != 0)
+            return 145;
+        while (__atomic_load_n(&state->holder, __ATOMIC_ACQUIRE) == 0U) bh_share_sleep();
+    }
+    return bh_thread_join_all(state, BH_THREADS, 146);
 }
 
 static inline bool bh_thread_count_is(uint32_t me, uint32_t threads) {
@@ -399,10 +449,10 @@ static inline int32_t bh_thread_round(bh_thread_state_t *state, uint64_t online,
     state->locked = state->go = state->turn = 0U;
     state->late = 0;
     for (uint32_t i = 0; i < BH_THREADS; ++i) {
-        if (bh_thread_start_worker(state, i, bh_thread_worker, online, home) != 0) return 111;
+        if (bh_thread_start_worker(state, i, bh_thread_worker, online, home, 0U) != 0) return 111;
     }
     if (!bh_thread_count_is(me, BH_THREADS + 1U)) return 112;
-    if (bh_thread_start_worker(state, BH_THREADS, bh_thread_worker, online, home) == 0) return 113;
+    if (bh_thread_start_worker(state, BH_THREADS, bh_thread_worker, online, home, 0U) == 0) return 113;
 
     if (!bh_thread_reaches(&state->waiting, BH_THREADS)) return 114;
     if (state->calls != BH_THREADS * BH_THREAD_CALLS || state->locked != state->calls ||
@@ -465,6 +515,8 @@ static inline int32_t bh_thread_run_child(const bh_share_child_t *self, uint64_t
 
     const int32_t registers = bh_thread_check_registers(state, online, home);
     if (registers != 0) return registers;
+    const int32_t priorities = bh_thread_check_priorities(state, online, home);
+    if (priorities != 0) return priorities;
 
     for (uint32_t round = 0; round < BH_THREAD_ROUNDS; ++round) {
         const int32_t step = bh_thread_round(state, online, home);
@@ -482,7 +534,7 @@ static inline int32_t bh_thread_run_child(const bh_share_child_t *self, uint64_t
     for (uint32_t i = 0; i < BH_THREADS; ++i) {
         if (bh_thread_start_worker(state, i, end == BH_THREAD_MSG_LEAVE
                                                  ? bh_thread_worker_without_first
-                                                 : bh_thread_last_worker, online, home) != 0) return 124;
+                                                 : bh_thread_last_worker, online, home, 0U) != 0) return 124;
     }
     if (!bh_thread_reaches(&state->waiting, BH_THREADS)) return 125;
     if (!bh_thread_own_is(first_thread)) return 110; /* the others have their own */
@@ -551,7 +603,7 @@ static inline int32_t bh_thread_run_parent(const bh_share_parent_t *p) {
     /* While it starts its threads: they can still go everywhere */
     if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
                          (const void *)(uintptr_t)(uint32_t)p->online,
-                         (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0) return 86;
+                         (void *)(uintptr_t)BH_PROGRAM_PRIORITY) != 0) return 86;
     if (!bh_share_child_says(p, BH_THREAD_MSG_ENDING)) return 87;
     if (end == BH_THREAD_MSG_LEAVE) {
         if (!bh_share_child_says(p, BH_THREAD_MSG_WITHOUT_FIRST)) return 90;

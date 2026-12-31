@@ -8,7 +8,6 @@ and enforce architecture-boundary policies.
 import os
 import sys
 import json
-import glob
 import argparse
 import subprocess
 from pathlib import Path
@@ -22,6 +21,10 @@ FORBIDDEN_RULES = [
 ]
 DEFAULT_BASELINE = "tools/lint/baselines/cmake_dependencies.json"
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class DependencyAnalysisError(Exception):
+    """Raised when the CMake File API graph is missing or inconsistent."""
 
 
 def validate_hal_common_definition():
@@ -72,81 +75,191 @@ def get_layer(source_dir):
         return "interface"
     return "other"
 
+
+def _load_json_object(path, description):
+    try:
+        with path.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise DependencyAnalysisError(f"Cannot read {description} '{path}': {exc}") from exc
+    if not isinstance(data, dict):
+        raise DependencyAnalysisError(f"Malformed {description} '{path}': expected a JSON object")
+    return data
+
+
+def _reply_file(reply_dir, json_file, description):
+    if not isinstance(json_file, str) or not json_file:
+        raise DependencyAnalysisError(f"Malformed {description}: missing jsonFile")
+    path = (reply_dir / json_file).resolve()
+    try:
+        path.relative_to(reply_dir.resolve())
+    except ValueError as exc:
+        raise DependencyAnalysisError(
+            f"Malformed {description}: jsonFile escapes the reply directory"
+        ) from exc
+    return path
+
+
+def _current_codemodel(reply_dir):
+    indexes = list(reply_dir.glob("index-*.json"))
+    if not indexes:
+        raise DependencyAnalysisError(
+            f"No CMake File API reply index found in '{reply_dir}'"
+        )
+
+    # The newest index identifies the replies for the most recent configure.
+    # Do not fall back to an older index if this one is incomplete.
+    index_path = max(indexes, key=lambda path: (path.stat().st_mtime_ns, path.name))
+    index_data = _load_json_object(index_path, "CMake File API reply index")
+    reply = index_data.get("reply")
+    client_reply = reply.get("client-linter") if isinstance(reply, dict) else None
+    query_reply = client_reply.get("query.json") if isinstance(client_reply, dict) else None
+    responses = query_reply.get("responses") if isinstance(query_reply, dict) else None
+    if not isinstance(responses, list):
+        raise DependencyAnalysisError(
+            f"Current reply index '{index_path}' has no client-linter query responses"
+        )
+
+    codemodel_responses = [
+        response for response in responses
+        if isinstance(response, dict) and response.get("kind") == "codemodel"
+    ]
+    if len(codemodel_responses) != 1:
+        raise DependencyAnalysisError(
+            f"Current reply index '{index_path}' must contain exactly one codemodel response"
+        )
+    response = codemodel_responses[0]
+    version = response.get("version")
+    if not isinstance(version, dict) or version.get("major") != 2:
+        raise DependencyAnalysisError(
+            f"Current reply index '{index_path}' has an invalid codemodel version"
+        )
+    codemodel_path = _reply_file(reply_dir, response.get("jsonFile"), "codemodel response")
+    return codemodel_path, _load_json_object(codemodel_path, "CMake codemodel")
+
+
 def analyze_dependencies(build_dir, baseline=None):
-    reply_dir = os.path.join(build_dir, ".cmake", "api", "v1", "reply")
-    codemodels = glob.glob(os.path.join(reply_dir, "codemodel-v2-*.json"))
-    if not codemodels:
-        print("Error: No codemodel-v2 reply found. Make sure CMake configure succeeded.")
-        return None
-
-    # Load the latest reply
-    codemodel_path = sorted(codemodels)[-1]
-    with open(codemodel_path, "r") as f:
-        data = json.load(f)
-
-    targets_by_name = {}
-
-    # Resolve all target files
-    configurations = data.get("configurations", [])
-    if not configurations:
-        return None
-
-    targets = configurations[0].get("targets", [])
-
-    # Read each target JSON file to classify it and get its dependencies
-    for t_ref in targets:
-        target_json_name = t_ref.get("jsonFile")
-        if not target_json_name:
-            continue
-        target_path = os.path.join(reply_dir, target_json_name)
-        if not os.path.exists(target_path):
-            continue
-        with open(target_path, "r") as f:
-            t_data = json.load(f)
-            name = t_data.get("name")
-            paths = t_data.get("paths", {})
-            source_dir = paths.get("source", "")
-            layer = get_layer(source_dir)
-
-            # Extract dependencies
-            deps = []
-            for dep in t_data.get("dependencies", []):
-                dep_id = dep.get("id", "")
-                # Extract target name from ID (e.g. "subsys_manager::@abc")
-                dep_name = dep_id.split("::")[0]
-                deps.append(dep_name)
-
-            targets_by_name[name] = {
-                "name": name,
-                "layer": layer,
-                "source_dir": source_dir,
-                "dependencies": deps
-            }
+    reply_dir = Path(build_dir) / ".cmake" / "api" / "v1" / "reply"
+    codemodel_path, data = _current_codemodel(reply_dir)
+    configurations = data.get("configurations")
+    if not isinstance(configurations, list) or not configurations:
+        raise DependencyAnalysisError(
+            f"CMake codemodel '{codemodel_path}' has no configurations"
+        )
 
     violations = []
+    for config_index, configuration in enumerate(configurations):
+        if not isinstance(configuration, dict):
+            raise DependencyAnalysisError(
+                f"Malformed configuration at index {config_index}: expected a JSON object"
+            )
+        config_name = configuration.get("name", f"configuration-{config_index + 1}")
+        if not isinstance(config_name, str):
+            raise DependencyAnalysisError(
+                f"Malformed configuration at index {config_index}: name must be a string"
+            )
+        target_refs = configuration.get("targets")
+        if not isinstance(target_refs, list):
+            raise DependencyAnalysisError(
+                f"Malformed configuration '{config_name}': targets must be a JSON array"
+            )
 
-    # Enforce rules
-    for name, info in targets_by_name.items():
-        src_layer = info["layer"]
-        for dep_name in info["dependencies"]:
-            dep_info = targets_by_name.get(dep_name)
-            if not dep_info:
-                continue
-            dst_layer = dep_info["layer"]
+        targets_by_id = {}
+        for target_ref in target_refs:
+            if not isinstance(target_ref, dict):
+                raise DependencyAnalysisError(
+                    f"Malformed target reference in configuration '{config_name}'"
+                )
+            target_id = target_ref.get("id")
+            if not isinstance(target_id, str) or not target_id:
+                raise DependencyAnalysisError(
+                    f"Target reference in configuration '{config_name}' has no identifier"
+                )
+            target_name = target_ref.get("name")
+            if not isinstance(target_name, str) or not target_name:
+                raise DependencyAnalysisError(
+                    f"Target reference '{target_id}' in configuration "
+                    f"'{config_name}' has no name"
+                )
+            target_path = _reply_file(
+                reply_dir, target_ref.get("jsonFile"),
+                f"target reference '{target_id}'",
+            )
+            target_data = _load_json_object(target_path, "CMake target")
+            name = target_data.get("name")
+            if not isinstance(name, str) or not name:
+                raise DependencyAnalysisError(
+                    f"Malformed target '{target_path}': missing target name"
+                )
+            if target_data.get("id") != target_id:
+                raise DependencyAnalysisError(
+                    f"Target identifier mismatch in '{target_path}': "
+                    f"expected '{target_id}', got '{target_data.get('id')}'"
+                )
+            if target_name != name:
+                raise DependencyAnalysisError(
+                    f"Target name mismatch for identifier '{target_id}' "
+                    f"in configuration '{config_name}'"
+                )
+            if target_id in targets_by_id:
+                raise DependencyAnalysisError(
+                    f"Duplicate target identifier '{target_id}' in configuration '{config_name}'"
+                )
+            paths = target_data.get("paths")
+            if (
+                not isinstance(paths, dict)
+                or not isinstance(paths.get("source"), str)
+                or not paths.get("source")
+            ):
+                raise DependencyAnalysisError(
+                    f"Malformed target '{target_path}': paths.source must be a non-empty string"
+                )
+            source_dir = paths["source"]
+            dependencies = target_data.get("dependencies", [])
+            if not isinstance(dependencies, list):
+                raise DependencyAnalysisError(
+                    f"Malformed target '{target_path}': dependencies must be a JSON array"
+                )
+            targets_by_id[target_id] = {
+                "name": name,
+                "layer": get_layer(source_dir),
+                "dependencies": dependencies,
+            }
 
-            # Check rules
-            for rule_src, rule_dst, err_msg in FORBIDDEN_RULES:
-                if src_layer == rule_src and dst_layer == rule_dst:
-                    violation_key = f"{name} -> {dep_name}"
-                    if baseline and violation_key in baseline:
-                        continue
-                    violations.append({
-                        "source_target": name,
-                        "source_layer": src_layer,
-                        "target_target": dep_name,
-                        "target_layer": dst_layer,
-                        "message": err_msg
-                    })
+        for info in targets_by_id.values():
+            for dependency in info["dependencies"]:
+                if not isinstance(dependency, dict):
+                    raise DependencyAnalysisError(
+                        f"Malformed dependency of target '{info['name']}' "
+                        f"in configuration '{config_name}'"
+                    )
+                dep_id = dependency.get("id")
+                if not isinstance(dep_id, str) or not dep_id:
+                    raise DependencyAnalysisError(
+                        f"Dependency of target '{info['name']}' in configuration "
+                        f"'{config_name}' has no identifier"
+                    )
+                # Imported/external link items are not target-ID dependencies in
+                # the CMake File API and therefore do not appear in this array.
+                dep_info = targets_by_id.get(dep_id)
+                if dep_info is None:
+                    raise DependencyAnalysisError(
+                        f"Unresolved dependency identifier '{dep_id}' from target "
+                        f"'{info['name']}' in configuration '{config_name}'"
+                    )
+                for rule_src, rule_dst, err_msg in FORBIDDEN_RULES:
+                    if info["layer"] == rule_src and dep_info["layer"] == rule_dst:
+                        violation_key = f"{info['name']} -> {dep_info['name']}"
+                        if baseline and violation_key in baseline:
+                            continue
+                        violations.append({
+                            "configuration": config_name,
+                            "source_target": info["name"],
+                            "source_layer": info["layer"],
+                            "target_target": dep_info["name"],
+                            "target_layer": dep_info["layer"],
+                            "message": err_msg,
+                        })
 
     return violations
 
@@ -191,15 +304,16 @@ def main():
             baseline_set = set(json.load(f))
 
     # Analyze
-    violations = analyze_dependencies(args.build_dir, baseline_set)
-    if violations is None:
-        print("Analysis failed.")
+    try:
+        violations = analyze_dependencies(args.build_dir, baseline_set)
+    except DependencyAnalysisError as exc:
+        print(f"Analysis failed: {exc}", file=sys.stderr)
         sys.exit(1)
 
     print(f"\n--- CMake Dependency Linter Results ({args.preset}) ---")
     print(f"Violations found: {len(violations)}")
     for v in violations:
-        print(f"  [VIOLATION] {v['source_target']} ({v['source_layer']}) -> {v['target_target']} ({v['target_layer']})")
+        print(f"  [VIOLATION] [{v['configuration']}] {v['source_target']} ({v['source_layer']}) -> {v['target_target']} ({v['target_layer']})")
         print(f"    Reason: {v['message']}")
 
     # Write report if requested
@@ -209,10 +323,10 @@ def main():
             f.write(f"- Build Preset analyzed: **{args.preset}**\n")
             f.write(f"- Violations found: **{len(violations)}**\n\n")
             if violations:
-                f.write("| Source Target | Source Layer | Dependency | Target Layer | Error Message |\n")
-                f.write("|---|---|---|---|---|\n")
+                f.write("| Configuration | Source Target | Source Layer | Dependency | Target Layer | Error Message |\n")
+                f.write("|---|---|---|---|---|---|\n")
                 for v in violations:
-                    f.write(f"| `{v['source_target']}` | `{v['source_layer']}` | `{v['target_target']}` | `{v['target_layer']}` | {v['message']} |\n")
+                    f.write(f"| `{v['configuration']}` | `{v['source_target']}` | `{v['source_layer']}` | `{v['target_target']}` | `{v['target_layer']}` | {v['message']} |\n")
             else:
                 f.write("No dependency violations detected. Architecture boundaries are clean!\n")
         print(f"Report written to {args.report}")

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 420" role="img" aria-labelledby="title desc">
+<title id="title">Why there is no SLOB: a free list needs a search</title>
+<desc id="desc">A list of blocks of any size. A request for 200 bytes takes the first block that is large enough, 512 bytes, and leaves 312. Afterwards 696 bytes are free, but a request for 400 bytes fails because no single block is large enough.</desc>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0,0L8,4L0,8z" fill="#94a3b8"/></marker><style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.e{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#334155}.c{font:600 13px ui-monospace,Consolas,monospace;fill:#f1f5f9}.m{text-anchor:middle}.r{text-anchor:end}</style></defs>
+<rect width="1040" height="420" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">Why there is no SLOB: a free list needs a search</text>
+<text x="40" y="84" class="b">Before: a request for 200 bytes searches from the left</text>
+<rect x="40" y="98" width="98.4" height="56" rx="6" fill="#475569"/>
+<text x="89.2" y="132" class="h m">In use</text>
+<rect x="142.4" y="98" width="405.6" height="56" rx="6" fill="#dcefe3"/>
+<text x="345.20000000000005" y="132" class="d m">512 bytes free</text>
+<rect x="552.0" y="98" width="136.8" height="56" rx="6" fill="#475569"/>
+<text x="620.4" y="132" class="h m">In use</text>
+<rect x="692.8" y="98" width="303.20000000000005" height="56" rx="6" fill="#dcefe3"/>
+<text x="844.4" y="132" class="d m">384 bytes free</text>
+<path d="M520 164L520 192" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<text x="40" y="214" class="b">After: the first block that is large enough has been split</text>
+<rect x="40" y="228" width="98.4" height="56" rx="6" fill="#475569"/>
+<text x="89.2" y="262" class="h m">In use</text>
+<rect x="142.4" y="228" width="156.0" height="56" rx="6" fill="#60a5fa"/>
+<text x="220.4" y="262" class="d m">200 bytes</text>
+<rect x="302.4" y="228" width="245.60000000000002" height="56" rx="6" fill="#dcefe3"/>
+<text x="425.2" y="262" class="d m">312 free</text>
+<rect x="552.0" y="228" width="136.8" height="56" rx="6" fill="#475569"/>
+<text x="620.4" y="262" class="h m">In use</text>
+<rect x="692.8" y="228" width="303.20000000000005" height="56" rx="6" fill="#dcefe3"/>
+<text x="844.4" y="262" class="d m">384 bytes free</text>
+<text x="40" y="322" class="b">696 bytes are free now, but a request for 400 bytes fails, because no single block is large enough.</text>
+<text x="40" y="346" class="b">The longer the list, the longer the search. So its time has no limit, and SLOB does not suit real-time work.</text>
+<text x="40" y="386" class="b">Example of the algorithm. Block headers and alignment are left out. Bharat-OS does not contain SLOB.</text>
+</svg>

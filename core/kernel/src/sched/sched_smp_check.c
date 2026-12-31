@@ -5,7 +5,9 @@
 #include "hal/hal_memops.h"
 #include "console/console_core.h"
 #include "capability/cap_smp_check.h"
+#include "mm/rt_pool.h"
 #include "mm/tlb_smp_check.h"
+#include "slab.h"
 
 /*
  * Boot-time proof that every online CPU schedules threads and exchanges
@@ -27,6 +29,9 @@ static uint32_t g_exit_mask; /* threads created here exited here and next door *
 static uint32_t g_move_mask; /* threads created here moved through every CPU */
 static uint32_t g_tlb_mask;  /* never used a mapping that another CPU removed */
 static uint32_t g_cap_mask;  /* shared capabilities, and none outlived a revoke */
+#if defined(BHARAT_KMEM_RT_STRICT)
+static uint32_t g_rt_memory_mask; /* a real-time thread got what is reserved, and then nothing */
+#endif
 static uint32_t g_move_laps[MAX_SUPPORTED_CORES];
 static uint32_t g_move_errors;
 static uint32_t g_exit_runs[MAX_SUPPORTED_CORES];
@@ -203,6 +208,42 @@ static void check_cap(uint32_t core, uint32_t online) {
   }
 }
 
+#if defined(BHARAT_KMEM_RT_STRICT)
+/* This thread becomes a real-time thread for a moment. The kernel does not preempt it. */
+static void check_rt_memory(uint32_t core) {
+  bh_thread_t *self = sched_current_thread();
+  const uint32_t priority = self->base_priority;
+  const uint32_t refused = rt_pool_refused(core);
+  const uint32_t reserved = rt_pool_state(core, RT_POOL_SIZES - 1U).common; /* may be configured as 0 */
+  void *first = NULL; /* each block points to the one before it */
+  void **block;
+  uint32_t count = 0U;
+  self->base_priority = SCHED_PRIORITY_BACKGROUND_MAX + 1U;
+  while ((block = kmalloc(PAGE_SIZE)) != NULL) {
+    *block = first;
+    first = block;
+    ++count;
+  }
+  void *large = kmalloc(2U * PAGE_SIZE);
+  self->base_priority = priority;
+  void *shared = kmalloc(PAGE_SIZE); /* others still get memory */
+  const bool ok = count == reserved && large == NULL && shared != NULL &&
+                  rt_pool_refused(core) == refused + 2U;
+  kfree(shared);
+  kfree(large);
+  while ((block = first) != NULL) {
+    first = *block;
+    kfree(block);
+  }
+  if (ok && rt_pool_state(core, RT_POOL_SIZES - 1U).common == reserved) {
+    rt_pool_restart_counts(core);
+    __atomic_fetch_or(&g_rt_memory_mask, 1U << core, __ATOMIC_RELEASE);
+  }
+}
+#else
+static void check_rt_memory(uint32_t core) { (void)core; }
+#endif
+
 /* Every CPU was interrupted while it ran a program. Init or rt-supervisor visits all,
  * one after the other and after its other checks, so this takes longest. */
 static void check_user(uint32_t online) {
@@ -253,6 +294,7 @@ void sched_smp_check_run(uint32_t core) {
     check_move(core);
     check_tlb(core, online);
     check_cap(core, online);
+    check_rt_memory(core);
     return;
   }
 
@@ -283,6 +325,12 @@ void sched_smp_check_run(uint32_t core) {
   check_cap(core, online);
   (void)wait_for_mask(&g_cap_mask, expected);
   print_mask("SMP_CAP_MASK: ", __atomic_load_n(&g_cap_mask, __ATOMIC_ACQUIRE));
+
+  check_rt_memory(core);
+#if defined(BHARAT_KMEM_RT_STRICT)
+  (void)wait_for_mask(&g_rt_memory_mask, expected);
+  print_mask("SMP_RT_MEMORY_MASK: ", __atomic_load_n(&g_rt_memory_mask, __ATOMIC_ACQUIRE));
+#endif
 
   check_user(online);
 }

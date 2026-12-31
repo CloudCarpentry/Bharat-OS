@@ -1,4 +1,5 @@
 #include "init_handoff.h"
+#include <bharat/program_priority.h>
 #include "init_contract.h"
 #include <bharat/runtime/runtime.h>
 #include <bharat/namesvc/client.h>
@@ -98,7 +99,7 @@ int init_handoff_to_supervisor(const init_boot_context_t *ctx, struct init_runti
         svc_req.executable_id = (uint16_t)sr->desc->executable_desc.executable_handle;
         svc_req.start_deadline_ms = (uint16_t)sr->desc->start_deadline_ms;
         svc_req.ready_deadline_ms = (uint16_t)sr->desc->ready_deadline_ms;
-        svc_req.priority = 10U;
+        svc_req.priority = BH_PROGRAM_PRIORITY;
         svc_req.boot_class = (uint8_t)sr->desc->boot_class;
         svc_req.restart_policy = sr->desc->retry_limit > 0U
             ? (uint8_t)SM_RESTART_POLICY_BOUNDED_RETRY

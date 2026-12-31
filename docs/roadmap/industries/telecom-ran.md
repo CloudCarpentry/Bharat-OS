@@ -61,3 +61,7 @@ IP networking/switching, SIP/RTP services, voice gateway, virtual network functi
 
 ## 4. Proposed Capability Packs
 `telecom/cellular_modem`, `telecom/voice_gateway`, `telecom/core_network`, `telecom/ran_du`, `telecom/ran_cu`, `telecom/ran_edge`, `telecom/sdr_lab`.
+
+## Timing qualification dependency
+
+BH-RAN-001 depends on real PHC/timestamp support, PTP domain/profile, holdover and independent reference evidence. Local RT deadlines must remain monotonic and independent of wall-clock correction. See [time synchronization architecture](../../architecture/services/time-synchronization.md) and [timing roadmap](../TIME-PRODUCTION-ROADMAP.md).

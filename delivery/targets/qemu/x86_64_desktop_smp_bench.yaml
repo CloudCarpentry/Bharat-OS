@@ -37,6 +37,7 @@ package:
 run:
   backend: qemu
   machine: q35
+  cpu: max
   memory: 512M
   smp: 4
   required_online_cpus: 4

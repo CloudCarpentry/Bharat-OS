@@ -20,6 +20,13 @@ machine and fails if an operation became slower.
 See `docs/architecture/kernel/smp-performance-baseline.md` and
 `docs/architecture/kernel/multi-arch-linux-comparison.md` for the results and what follows from them.
 
+## Response times of real-time programs
+
+`tools/bench/run_response_bench.py` boots the `arm64_*_response_bench` targets, one for each execution mode, with four
+CPUs. It measures how soon a program with a real-time priority runs, alone and beside ordinary programs, and how long
+the kernel keeps interrupts off, holds spinlocks and stays in the kernel without a thread switch. The results are in
+`docs/architecture/kernel/scheduler/realtime.md`. They are emulator measurements and no guaranteed worst case.
+
 # HMEM and Tensor benchmark suite
 
 This suite demonstrates reduced **software data movement and object-management

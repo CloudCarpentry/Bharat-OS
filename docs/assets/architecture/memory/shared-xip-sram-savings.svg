@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 360" width="860" height="360">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; stroke: #30363d; stroke-width: 1.5; }
+      .title { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 16px; font-weight: 700; fill: #f0f6fc; }
+      .lbl { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 13px; fill: #c9d1d9; }
+      .big-white { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 24px; font-weight: 700; fill: #f0f6fc; }
+      .big-green { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 24px; font-weight: 700; fill: #2ea043; }
+      .val-green { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 16px; font-weight: 700; fill: #2ea043; }
+      .val-white { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 15px; font-weight: 700; fill: #f0f6fc; }
+      .bar-code { fill: #2563eb; }
+      .bar-sram { fill: #22a04b; }
+      .bar-saved { fill: #0f1d17; stroke: #2ea043; stroke-width: 1.2; stroke-dasharray: 4 3; }
+      .bar-txt { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 12px; font-weight: 600; fill: #f0f6fc; }
+      .saved-txt { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 12px; font-weight: 600; fill: #3fb950; }
+      .note { font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 12px; fill: #8b949e; }
+    </style>
+  </defs>
+
+  <rect x="8" y="8" width="844" height="344" rx="14" class="bg" />
+  <text x="28" y="38" class="title">Illustrative SRAM Savings from Shared XIP Code (5 Instances &#xD7; 32 KiB Code + 16 KiB Private RAM)</text>
+
+  <text x="28" y="72" class="lbl">RAM-Copied</text>
+  <text x="28" y="102" class="big-white">240 KiB</text>
+
+  <text x="440" y="72" class="lbl">Flash/XIP SRAM</text>
+  <text x="440" y="102" class="big-green">80 KiB</text>
+
+  <text x="28" y="136" class="lbl">RAM-Copied model</text>
+  <rect x="28" y="146" width="536" height="24" rx="6" class="bar-code" />
+  <text x="296" y="162" text-anchor="middle" class="bar-txt">Code 160 KiB</text>
+  <rect x="568" y="146" width="264" height="24" rx="6" class="bar-sram" />
+  <text x="700" y="162" text-anchor="middle" class="bar-txt">Private RAM 80 KiB</text>
+
+  <text x="28" y="196" class="lbl">Flash/XIP model</text>
+  <rect x="28" y="206" width="264" height="24" rx="6" class="bar-sram" />
+  <text x="160" y="222" text-anchor="middle" class="bar-txt">Private RAM 80 KiB</text>
+  <rect x="296" y="206" width="536" height="24" rx="6" class="bar-saved" />
+  <text x="564" y="222" text-anchor="middle" class="saved-txt">RAM saved (160 KiB)</text>
+
+  <line x1="28" y1="248" x2="832" y2="248" stroke="#30363d" stroke-width="1" />
+
+  <text x="28" y="274" class="lbl">Total SRAM saving</text>
+  <text x="832" y="274" text-anchor="end" class="val-green">160 KiB</text>
+
+  <text x="28" y="300" class="lbl">Shared executable Flash requirement</text>
+  <text x="832" y="300" text-anchor="end" class="val-white">32 KiB</text>
+
+  <text x="28" y="330" class="note">Illustrative calculation assuming 5 instances share one immutable 32 KiB Flash image. Excludes kernel metadata and alignment.</text>
+</svg>

@@ -1,3 +1,4 @@
+#include "linux_schedule.h"
 #include "linux_personality.h"
 #include "bh_personality_registry.h"
 #include "bh_personality.h"
@@ -35,6 +36,7 @@ static const personality_ops_t linux_personality_ops = {
     .before_user_return = linux_before_user_return,
     .normalize_syscall_return = linux_normalize_syscall_return,
     .prepare_start = linux_prepare_start,
+    .start_priority = LINUX_NORMAL_PRIORITY,
     .offer_executable = linux_offer_executable,
     .set_copy_strategy = linux_set_copy_strategy,
     .threads_ended = linux_program_ended,

@@ -185,3 +185,9 @@ HAL:
     Who owns this capability?
 ```
 Some existing accelerator HAL code currently mixes capability authorization into HAL. HMEM establishes a cleaner model where capability authorization logic remains purely in the Kernel, and HAL strictly concerns itself with portable hardware semantics.
+
+## Visual overview
+
+See the [canonical HMEM contract and lifecycle](BHCF-001-heterogeneous-memory.md) and [heterogeneous compute tiers](heterogeneous-compute-architecture.md). The proposed data path below requires real device mappings, synchronization and completion.
+
+![HMEM data path](../../assets/architecture/hmem-data-pipeline.svg)

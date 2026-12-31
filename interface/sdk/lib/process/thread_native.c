@@ -144,15 +144,36 @@ int bh_thread_backend_join(uint32_t place) {
 
 void bh_thread_backend_exit(void) { bh_thread_exit(0); }
 
+static uint32_t ticks_of(uint64_t timeout_ns) {
+    if (timeout_ns == BH_THREAD_BACKEND_FOREVER) return BH_WAIT_FOREVER;
+    /* Without a 64-bit division. A long wait ends early, and the caller looks at the clock. */
+    return timeout_ns >= 4000000000U ? 4000U
+                                     : ((uint32_t)timeout_ns + NS_PER_TICK - 1U) / NS_PER_TICK;
+}
+
 int bh_thread_backend_wait(const uint32_t *word, uint32_t expected, uint64_t timeout_ns) {
-    uint32_t ticks = BH_WAIT_FOREVER;
-    if (timeout_ns != BH_THREAD_BACKEND_FOREVER) {
-        /* Without a 64-bit division. A long wait ends early, and the caller looks at the clock. */
-        ticks = timeout_ns >= 4000000000U ? 4000U
-                                          : ((uint32_t)timeout_ns + NS_PER_TICK - 1U) / NS_PER_TICK;
-    }
-    const long status = bh_thread_wait(self_cap(), word, expected, ticks);
+    const long status = bh_thread_wait(self_cap(), word, expected, ticks_of(timeout_ns));
     return status == BH_ERR_TRY_AGAIN ? BH_THREAD_BACKEND_OK : result_of(status);
+}
+
+_Static_assert(BH_THREAD_BACKEND_WAITERS == BH_LOCK_WAITERS &&
+               BH_THREAD_BACKEND_HOLDER == BH_LOCK_HOLDER, "the lock word is the kernel's");
+
+uint32_t bh_thread_backend_number(void) { return bh_thread_number(self_cap()); }
+
+int bh_thread_backend_lock(uint32_t *word, uint32_t expected, uint64_t timeout_ns) {
+    const long status = bh_thread_wait_lock(self_cap(), word, expected, ticks_of(timeout_ns));
+    switch (status) {
+    case BH_ERR_TRY_AGAIN:
+    case BH_ERR_INTERRUPTED: return BH_THREAD_BACKEND_AGAIN;
+    case BH_ERR_BAD_STATE: return BH_THREAD_BACKEND_ABANDONED;
+    case BH_ERR_INVALID_ARGUMENT: return BH_THREAD_BACKEND_CIRCLE;
+    default: return result_of(status);
+    }
+}
+
+int bh_thread_backend_unlock(uint32_t *word) {
+    return result_of(bh_thread_pass_lock(self_cap(), word));
 }
 
 int bh_thread_backend_wake(const uint32_t *word, uint32_t threads) {

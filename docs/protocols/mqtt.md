@@ -62,6 +62,27 @@ Host qualification and native Bharat-OS support are deliberately separate.
 | Physical hardware / devices | NOT APPLICABLE yet | The library has no device transport |
 | Industry pack qualification | Not changed | `delivery/packs/components.yaml` keeps `mqtt.exists: false`; no pack resolver change |
 
+## Native Transport Readiness (`BH-NET-STREAM-001`)
+
+The native TCP socket IPC contract now provides non-blocking connection
+progress (`AGAIN`/`OK`/`REFUSED`/`TIMEOUT`/`RESET`/`STATE`), explicit send
+backpressure, receive-window flow control without silent drops, buffered data
+before orderly EOF, and bounded 256-byte IPC payloads. The MQTT callback-to-
+netstack mapping and remaining prerequisites are documented in
+[`docs/reviews/BH-NET-STREAM-001.md`](../reviews/BH-NET-STREAM-001.md).
+
+Follow-up `BH-NET-RUNTIME-001A` adds host-tested authenticated envelope
+dispatch, a profile-aware compact control-plane draft, bounded transfer slots,
+startup identity checks, a bounded event loop with timer waits, and deferred
+loopback stream tests. See
+[`docs/reviews/BH-NET-RUNTIME-001A.md`](../reviews/BH-NET-RUNTIME-001A.md).
+Native Bharat-OS MQTT integration remains **NOT RUN / BLOCKED** because native
+QEMU service startup and authenticated kernel IPC have not run, the production
+capability authority resolver and shared-memory transfer adapter are not wired,
+and the virtio-net driver path is still stubbed. Do not report POSIX-socket host
+demonstrations, host transport fixtures, or direct host-handler tests as native
+MQTT execution.
+
 ## Supported MQTT 3.1.1 Subset
 
 | Feature | Direction | Status |

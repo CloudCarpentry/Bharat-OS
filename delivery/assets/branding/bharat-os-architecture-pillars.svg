@@ -6,7 +6,7 @@
   </filter>
 </defs>
 <text x="70" y="82" fill="#FFFFFF" font-family="Inter, Arial, sans-serif" font-size="44" font-weight="700">The BHARAT Architecture</text>
-<text x="70" y="122" fill="#8A9BB0" font-family="Inter, Arial, sans-serif" font-size="22">Six principles that turn a kernel into a reusable product platform</text>
+<text x="70" y="122" fill="#8A9BB0" font-family="Inter, Arial, sans-serif" font-size="22">Six design principles for a reusable product platform</text>
 
 <g filter="url(#shadow)">
   <rect x="70" y="175" width="190" height="350" rx="22" fill="#121A2B" stroke="#FF9933" stroke-width="2"/>
@@ -37,23 +37,23 @@
   <text x="1225" y="305" text-anchor="middle" fill="#FFFFFF" font-size="20" font-weight="700">Trusted</text>
   <text x="1225" y="332" text-anchor="middle" fill="#FFFFFF" font-size="20" font-weight="700">Lifecycle</text>
 
-  <text x="165" y="380" text-anchor="middle" fill="#8A9BB0" font-size="16">Capabilities make</text>
-  <text x="165" y="402" text-anchor="middle" fill="#8A9BB0" font-size="16">authority explicit.</text>
+  <text x="165" y="380" text-anchor="middle" fill="#B0BED0" font-size="16">Capabilities make</text>
+  <text x="165" y="402" text-anchor="middle" fill="#B0BED0" font-size="16">authority explicit.</text>
 
-  <text x="375" y="380" text-anchor="middle" fill="#8A9BB0" font-size="16">CPU • GPU • NPU</text>
-  <text x="375" y="402" text-anchor="middle" fill="#8A9BB0" font-size="16">as managed resources.</text>
+  <text x="375" y="380" text-anchor="middle" fill="#B0BED0" font-size="16">CPU • GPU • NPU</text>
+  <text x="375" y="402" text-anchor="middle" fill="#B0BED0" font-size="16">as a design goal.</text>
 
-  <text x="585" y="380" text-anchor="middle" fill="#8A9BB0" font-size="16">RISC-V • ARM • x86</text>
-  <text x="585" y="402" text-anchor="middle" fill="#8A9BB0" font-size="16">behind stable contracts.</text>
+  <text x="585" y="380" text-anchor="middle" fill="#B0BED0" font-size="16">RISC-V • ARM • x86</text>
+  <text x="585" y="402" text-anchor="middle" fill="#B0BED0" font-size="16">behind stable contracts.</text>
 
-  <text x="795" y="380" text-anchor="middle" fill="#8A9BB0" font-size="16">Per-core ownership;</text>
-  <text x="795" y="402" text-anchor="middle" fill="#8A9BB0" font-size="16">message-based coordination.</text>
+  <text x="795" y="380" text-anchor="middle" fill="#B0BED0" font-size="16">Per-core ownership;</text>
+  <text x="795" y="402" text-anchor="middle" fill="#B0BED0" font-size="16">message coordination.</text>
 
-  <text x="1005" y="380" text-anchor="middle" fill="#8A9BB0" font-size="16">One foundation,</text>
-  <text x="1005" y="402" text-anchor="middle" fill="#8A9BB0" font-size="16">many product profiles.</text>
+  <text x="1005" y="380" text-anchor="middle" fill="#B0BED0" font-size="16">One foundation,</text>
+  <text x="1005" y="402" text-anchor="middle" fill="#B0BED0" font-size="16">many product profiles.</text>
 
-  <text x="1225" y="380" text-anchor="middle" fill="#8A9BB0" font-size="16">Telemetry • updates</text>
-  <text x="1225" y="402" text-anchor="middle" fill="#8A9BB0" font-size="16">fault containment.</text>
+  <text x="1225" y="380" text-anchor="middle" fill="#B0BED0" font-size="16">Telemetry • updates</text>
+  <text x="1225" y="402" text-anchor="middle" fill="#B0BED0" font-size="16">fault containment.</text>
 
   <text x="700" y="595" text-anchor="middle" fill="#FFFFFF" font-size="24" font-weight="700">Verified. Sovereign. Open.</text>
   <text x="700" y="626" text-anchor="middle" fill="#8A9BB0" font-size="17">Build the operating platform once. Compose the product many times.</text>

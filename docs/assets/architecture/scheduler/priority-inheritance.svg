@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 610" role="img" aria-labelledby="title desc">
+<title id="title">A lock with priority inheritance</title>
+<desc id="desc">Three threads on one CPU, twice. Without inheritance the thread of low priority has a lock from 1 ms on, the urgent one asks for it at 3 ms, and the thread of medium priority computes from 4 ms on and never stops, so the urgent one waits without a limit. With inheritance the low one runs with the priority of the urgent one until it unlocks at 6 ms. The urgent one gets the lock at once, and the medium one runs after it at 8 ms.</desc>
+<style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.m{text-anchor:middle}</style>
+<rect width="1040" height="610" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">A lock with priority inheritance</text>
+<text x="40" y="72" class="b">Three threads on one CPU. Example times. The low one has the lock while its bar has an orange edge.</text>
+<text x="40" y="112" class="h">bh_mutex_t: no inheritance</text>
+<text x="40" y="155" class="b">urgent, 20</text><rect x="170" y="130" width="830" height="38" rx="6" fill="#1e293b"/>
+<rect x="340.0" y="130" width="34.0" height="38" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="40" y="205" class="b">medium, 12</text><rect x="170" y="180" width="830" height="38" rx="6" fill="#1e293b"/>
+<rect x="442" y="180" width="558" height="38" rx="6" fill="#dcefe3" stroke="#34d399" stroke-width="2"/>
+<text x="721.0" y="204" class="d m">computes and never stops</text>
+<text x="40" y="255" class="b">low, 8</text><rect x="170" y="230" width="830" height="38" rx="6" fill="#1e293b"/>
+<rect x="170" y="230" width="68" height="38" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>
+<rect x="238" y="230" width="102.0" height="38" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="289.0" y="254" class="d m">has it</text>
+<rect x="374" y="230" width="68" height="38" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<path d="M374 149H1000" stroke="#f87171" stroke-width="2" stroke-dasharray="5 4"/><rect x="547.0" y="138" width="280" height="22" fill="#1e293b"/><text x="687.0" y="154" class="b m">waits for the lock, without a limit</text>
+<text x="40" y="310" class="h">bh_rt_mutex_t: inheritance</text>
+<text x="40" y="353" class="b">urgent, 20</text><rect x="170" y="328" width="830" height="38" rx="6" fill="#1e293b"/>
+<rect x="340.0" y="328" width="34.0" height="38" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<rect x="578" y="328" width="136" height="38" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="646.0" y="352" class="d m">has the lock</text>
+<text x="40" y="403" class="b">medium, 12</text><rect x="170" y="378" width="830" height="38" rx="6" fill="#1e293b"/>
+<rect x="714" y="378" width="286" height="38" rx="6" fill="#dcefe3" stroke="#34d399" stroke-width="2"/>
+<text x="857.0" y="402" class="d m">computes</text>
+<text x="40" y="453" class="b">low, 8</text><rect x="170" y="428" width="830" height="38" rx="6" fill="#1e293b"/>
+<rect x="170" y="428" width="68" height="38" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>
+<rect x="238" y="428" width="102.0" height="38" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="289.0" y="452" class="d m">has it</text>
+<rect x="374" y="428" width="204" height="38" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="476.0" y="452" class="d m">runs with priority 20</text>
+<path d="M374 347H578" stroke="#f87171" stroke-width="2" stroke-dasharray="5 4"/><rect x="456.0" y="336" width="40" height="22" fill="#1e293b"/><text x="476.0" y="352" class="b m">waits</text>
+<path d="M442 124V282" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/>
+<path d="M442 322V480" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="442" y="505" class="b m">4 ms: the medium one wants to run</text>
+<text x="40" y="546" class="b">The kernel gives the lock to the waiting thread of the highest priority, and the low one gets its own priority back.</text>
+<text x="40" y="572" class="b">The urgent thread now waits only as long as the low one needs the lock. A lock that is free needs no system call.</text></svg>

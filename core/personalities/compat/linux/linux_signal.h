@@ -112,6 +112,7 @@ bool linux_sleep_or_signal(uint64_t until_ns);
 typedef enum {
     LINUX_REPEAT_NOT = 0,
     LINUX_REPEAT_BY_ACTION,  /* also if the handler has SA_RESTART */
+    LINUX_REPEAT_ALWAYS,     /* also after any handler: the program never sees -LINUX_EINTR */
     LINUX_REPEAT_UNHANDLED,  /* only if there was no handler */
     LINUX_REPEAT_CONTINUED,  /* internal: it was made again, and keeps the end of its wait */
 } linux_repeat_t;

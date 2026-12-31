@@ -8,8 +8,15 @@
 #include <ipc_user.h>
 #include <libc_check.h>
 #include <thread_check.h>
+#include <time_budget_check.h>
 #include "rt_programs.h"
 #include "rt_watchdog.h"
+#if BH_RT_HAS_RESERVED_OBJECTS
+#include <reserved_objects_check.h>
+#endif
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+#include "response_bench.h"
+#endif
 #if BH_RT_HAS_SUPERVISION
 #include "rt_services.h"
 #endif
@@ -203,7 +210,7 @@ static bool rt_visit_all_cpus(uint64_t online, uint32_t home) {
     for (uint32_t cpu = 0; cpu < 32U; ++cpu) {
         if ((online & (1ULL << cpu)) == 0U || cpu == home) continue;
         if (rt_invoke(program.process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1U << cpu),
-                      (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0 ||
+                      (void *)(uintptr_t)BH_PROGRAM_PRIORITY) != 0 ||
             !rt_progress(&program)) {
             return false;
         }
@@ -220,7 +227,7 @@ static bool rt_live_on_all_cpus(uint64_t online, uint32_t home) {
         bh_process_image_result_t info = {0};
         if (!rt_launch(BH_RT_TASK_ROLE_COMPUTE, BH_BOOTSTRAP_ON_CPU(cpu), &program) ||
             rt_invoke(program.process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1U << cpu),
-                      (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0 ||
+                      (void *)(uintptr_t)BH_PROGRAM_PRIORITY) != 0 ||
             rt_invoke(program.process_cap, BH_PROCESS_OP_QUERY, NULL, &info) != 0 ||
             bh_process_image_home_cpu(&info) != cpu || !rt_progress(&program) || !rt_end(&program)) {
             return false;
@@ -268,6 +275,51 @@ static bool rt_check_memory(const bharat_bootstrap_info_t *boot, uint32_t role,
     }
     return true;
 }
+
+/* Runs a check with two programs on each other CPU, or on the only one, twice: what a program was
+ * given is there again after its end. The second time the programs may have another home. */
+static bool rt_check_pairs(const bharat_bootstrap_info_t *boot, const uint32_t roles[2], bool other_home,
+                           int32_t (*run_parent)(const bh_share_parent_t *, const bh_share_parent_t *)) {
+    const uint64_t others = boot->online_core_mask & ~(1ULL << boot->home_core_id);
+    const uint64_t cpus = others != 0U ? others : boot->online_core_mask;
+    for (uint32_t i = 0; i < 64U; ++i) {
+        const uint32_t cpu = i % 32U;
+        if ((cpus & (1ULL << cpu)) == 0U) continue;
+        rt_program_t programs[2];
+        bh_share_parent_t parents[2];
+        for (uint32_t k = 0; k < 2U; ++k) {
+            const uint32_t home = i < 32U || !other_home ? cpu : boot->home_core_id;
+            if (!rt_launch(roles[k], BH_BOOTSTRAP_ON_CPU(home), &programs[k])) return false;
+            parents[k] = (bh_share_parent_t){.self_process_cap = g_self_process_cap,
+                .process_cap = programs[k].process_cap, .event_cap = programs[k].event_cap,
+                .send_cap = programs[k].send_cap, .child_home = cpu};
+        }
+        const int32_t step = run_parent(&parents[0], &parents[1]);
+        if (step != 0) {
+            rt_log_step(step);
+            return false;
+        }
+        if (!rt_end(&programs[0]) || !rt_end(&programs[1])) return false;
+    }
+    return true;
+}
+
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+static bool rt_launch_response(uint32_t cpu, bh_share_parent_t *out) {
+    rt_program_t program;
+    if (!rt_launch(BH_RT_TASK_ROLE_RESPONSE, BH_BOOTSTRAP_ON_CPU(cpu), &program)) return false;
+    *out = (bh_share_parent_t){.self_process_cap = g_self_process_cap,
+        .process_cap = program.process_cap, .event_cap = program.event_cap,
+        .send_cap = program.send_cap, .child_home = cpu};
+    return true;
+}
+
+static bool rt_end_response(const bh_share_parent_t *parent) {
+    const rt_program_t program = {.process_cap = parent->process_cap,
+        .event_cap = parent->event_cap, .send_cap = parent->send_cap};
+    return rt_end(&program);
+}
+#endif
 
 static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
     rt_program_t workers[WORKERS];
@@ -331,6 +383,18 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         rt_fail("RT_SUPERVISOR_ERROR: executable images did not work\n", 19);
     }
     rt_log("RT_PROGRAMS: EXECUTABLES\n");
+    static const uint32_t budget_roles[] = {BH_RT_TASK_ROLE_RUNAWAY, BH_RT_TASK_ROLE_PERIODIC};
+    if (!rt_check_pairs(boot, budget_roles, true, bh_budget_run_parent)) {
+        rt_fail("RT_SUPERVISOR_ERROR: a program was not kept to its time\n", 21);
+    }
+    rt_log("RT_PROGRAMS: TIME_BUDGETS\n");
+#if BH_RT_HAS_RESERVED_OBJECTS
+    static const uint32_t reserve_roles[] = {BH_RT_TASK_ROLE_CAPABILITIES, BH_RT_TASK_ROLE_CAPABILITIES};
+    if (!rt_check_pairs(boot, reserve_roles, false, bh_reserved_run_parent)) {
+        rt_fail("RT_SUPERVISOR_ERROR: a program lost what was reserved for it\n", 20);
+    }
+    rt_log("RT_PROGRAMS: RESERVED_OBJECTS\n");
+#endif
 #if BH_RT_IMAGE_HAS_LIBC_CHECK
     if (!rt_check_memory(boot, BH_RT_TASK_ROLE_LIBC, bh_libc_run_parent)) {
         rt_fail("RT_SUPERVISOR_ERROR: the C library did not work\n", 14);
@@ -360,6 +424,57 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
 #endif
 }
 
+static void rt_verify_flash_xip(void) {
+    rt_program_t xip_a = {0};
+    if (!rt_launch_module("apps/xip_demo", 1001U, false, 0U, &xip_a)) {
+        return; /* Flash XIP module not attached on this target; skip cleanly */
+    }
+    rt_program_t xip_b = {0};
+    if (!rt_launch_module("apps/xip_demo", 1002U, false, 0U, &xip_b)) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP second instance failed launch\n", 101);
+    }
+
+    uint32_t type_a = 0U, type_b = 0U;
+    int32_t status_a = -1, status_b = -1;
+    if (!rt_report_status(&xip_a, REPORT_TICKS, &type_a, &status_a) ||
+        type_a != BH_BOOTSTRAP_EVENT_READY || status_a != 0) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP instance A failed\n", 102);
+    }
+    if (!rt_report_status(&xip_b, REPORT_TICKS, &type_b, &status_b) ||
+        type_b != BH_BOOTSTRAP_EVENT_READY || status_b != 0) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP instance B failed\n", 103);
+    }
+    if (!rt_end(&xip_a) || !rt_end(&xip_b)) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP instance cleanup failed\n", 104);
+    }
+
+    /* Probe unauthorized Flash write rejection (role 1009 attempts store to .rodata in Flash) */
+    rt_program_t xip_fault = {0};
+    if (!rt_launch_module("apps/xip_demo", 1009U, false, 0U, &xip_fault)) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP fault-probe launch failed\n", 105);
+    }
+    uint32_t type_f = 0U;
+    int32_t status_f = 0;
+    if (rt_report_status(&xip_fault, REPORT_TICKS, &type_f, &status_f) &&
+        type_f == BH_BOOTSTRAP_EVENT_READY) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP Flash write was NOT rejected\n", 106);
+    }
+    (void)rt_end(&xip_fault);
+
+    /* Launch third instance after reap to prove SRAM quota reclamation */
+    rt_program_t xip_c = {0};
+    uint32_t type_c = 0U;
+    int32_t status_c = -1;
+    if (!rt_launch_module("apps/xip_demo", 1003U, false, 0U, &xip_c) ||
+        !rt_report_status(&xip_c, REPORT_TICKS, &type_c, &status_c) ||
+        type_c != BH_BOOTSTRAP_EVENT_READY || status_c != 0 ||
+        !rt_end(&xip_c)) {
+        rt_fail("RT_SUPERVISOR_ERROR: XIP quota reuse failed\n", 107);
+    }
+
+    rt_log("RT_FLASH_XIP: PASS\n");
+}
+
 void _start(const bharat_user_startup_t *startup) {
     rt_log("RT_SUPERVISOR: ENTERED\n");
 
@@ -385,8 +500,15 @@ void _start(const bharat_user_startup_t *startup) {
     g_bootstrap_cap = (uint32_t)startup->bootstrap.bootstrap_cap;
     g_self_process_cap = (uint32_t)startup->bootstrap.self_process_cap;
     rt_run_programs(&startup->bootstrap);
+    rt_verify_flash_xip();
 
     rt_log("RT_RUNTIME: STABLE\n");
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    const response_parent_t response = {.self_process_cap = g_self_process_cap,
+        .bootstrap_cap = g_bootstrap_cap, .online = startup->bootstrap.online_core_mask,
+        .launch = rt_launch_response, .end = rt_end_response};
+    response_run_parent(&response);
+#endif
 
     /* Sleep, do not yield: this thread outranks the kernel's per-core threads,
      * so a yield loop would keep them off the boot CPU for ever. */
