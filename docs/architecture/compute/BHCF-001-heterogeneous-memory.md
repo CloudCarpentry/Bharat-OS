@@ -113,3 +113,13 @@ that HMEM/view handoffs avoid software copies and repeated allocation, and that 
 establish real GPU/NPU/DMA acceleration or hardware cache performance. Current
 release-style benchmark profiles cover x86_64, ARM64, and RISC-V 64. They use
 virtual CPUs and RAM and intentionally make no physical accelerator claim.
+
+## HMEM vision and lifecycle
+
+![HMEM fabric](../../assets/architecture/hmem-fabric.svg)
+
+HMEM is a logical object and authority layer over different physical memory domains. CPU and device mappings are distinct; neither grants a device job capability. Small devices can use bounded static backing without advanced memory domains, while edge and server systems may add qualified device-local and NUMA backends. See [compute tiers](heterogeneous-compute-architecture.md).
+
+![HMEM safe retirement lifecycle](../../assets/architecture/hmem-lifecycle.svg)
+
+The figure is the proposed production lifecycle, not a claim that all steps are implemented. Failed mapping must roll back; failed quiesce or invalidation must prevent reclamation. No zero-copy guarantee without proved compatible mappings and coherency. The [production roadmap](../../roadmap/HMEM-PRODUCTION-ROADMAP.md) tracks hardware qualification.

@@ -2,7 +2,7 @@
 title: Bharat-OS Product Delivery, Packaging & Nirmaan Roadmap
 status: Proposed
 owner: Build & Delivery Working Group
-last_updated: 2026-12-28
+last_updated: 2026-12-30
 tags:
   - roadmap
   - nirmaan
@@ -133,6 +133,7 @@ Every pack declares supported architectures/boards, memory & execution profiles,
 | `BH-DEL-001` | Board catalogue and board-pack compatibility checker | P0 |
 | `BH-DEL-002` | Reproducible output and image manifests | P0 |
 | `BH-DEL-003` | RAW, SD card, and embedded image generators | P1 |
+| `BH-DEL-003A` | Deterministic dry-run RAW and SD-card image layout planner and validator (implemented; no image writer and no real board layout declarations yet, so real hardware plans are BLOCKED). See [image layout guide](../guides/image-layout-planning.md). | P1 |
 | `BH-DEL-004` | x86 bootable ISO generation | P1 |
 | `BH-DEL-005` | Flashing backend framework and dry-run | P1 |
 | `BH-DEL-006` | OpenOCD, DFU, fastboot, and SD imaging backends | P1 |
@@ -140,7 +141,7 @@ Every pack declares supported architectures/boards, memory & execution profiles,
 | `BH-DEL-008` | Headless industrial provisioning tool | P1 |
 | `BH-DEL-009` | Cloud VM image generation | P2 |
 | `BH-DEL-010` | Signed manifest and artifact verification | P1 |
-| `BH-DEL-011` | SBOM and dependency/license reports | P1 |
+| `BH-DEL-011` | SBOM and dependency/license reports (FB-007E/F/G implemented; real-target qualification run on x86_64 GUI and RV32 MPU headless, strict release gates still PARTIAL/BLOCKED — see [FB-007G review](../reviews/FB-007G-REAL-PRODUCT-EVIDENCE.md)) | P1 |
 | `BH-DEL-012` | OTA updates and rollback | P1 |
 | `BH-DEL-013` | Recovery firmware and recovery partition | P1 |
 | `BH-DEL-014` | CI release publishing pipeline | P1 |

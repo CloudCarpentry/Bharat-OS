@@ -41,7 +41,7 @@ jobs:
       - name: Industry packs and their list of parts
         run: python3 -m tools.pack_resolver check
       - name: Tests of the build, packaging and check tools
-        run: python3 -m pytest -q quality/tests/pack_resolver quality/tests/tools tools/build/tests
+        run: python3 -m pytest -q quality/tests/pack_resolver quality/tests/tools tools/build/tests tools/lint/tests/test_check_cmake_dependencies.py
       - name: Architecture boundaries check
         run: python3 tools/lint/check_placement.py
       - name: Canonical include check
@@ -147,6 +147,9 @@ jobs:
         run: |
           python3 tools/build.py all --target-yaml ${{ matrix.target_yaml }} --smoke
         timeout-minutes: 10
+      - name: Report the room left for boot programs
+        if: always()
+        run: python3 -m tools.build.boot_image_layout build/*/manifests/run-manifest.json >> "$GITHUB_STEP_SUMMARY"
       - name: Upload QEMU Logs on Failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -226,13 +229,14 @@ jobs:
     name: Gate 1 / PR Fast Summary
     runs-on: ubuntu-latest
     if: always()
-    needs: [repository-contracts, abi, host-unit-debug, smoke-qemu, smoke-qemu-gui, smoke-qemu-x86-release]
+    needs: [repository-contracts, abi, host-unit-debug, ui-simulator, smoke-qemu, smoke-qemu-gui, smoke-qemu-x86-release]
     steps:
       - name: Check Status
         run: |
           if [ "${{ needs.repository-contracts.result }}" != "success" ] || \
              [ "${{ needs.abi.result }}" != "success" ] || \
              [ "${{ needs.host-unit-debug.result }}" != "success" ] || \
+             [ "${{ needs.ui-simulator.result }}" != "success" ] || \
              [ "${{ needs.smoke-qemu.result }}" != "success" ] || \
              [ "${{ needs.smoke-qemu-gui.result }}" != "success" ] || \
              [ "${{ needs.smoke-qemu-x86-release.result }}" != "success" ]; then

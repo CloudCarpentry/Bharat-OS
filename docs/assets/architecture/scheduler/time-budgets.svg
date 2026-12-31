@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 400" role="img" aria-labelledby="title desc">
+<title id="title">A time budget keeps a runaway program from taking the whole CPU</title>
+<desc id="desc">Two periods of 10 ms on one CPU. The runaway program has the higher priority and a budget of 6 ms. It runs for the first 6 ms of each period and then rests. The controller has the lower priority and a budget of 3 ms. It runs after the runaway program in every period. In the last millisecond of each period, programs without a budget or the idle CPU get the time.</desc>
+<style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.m{text-anchor:middle}</style>
+<rect width="1040" height="400" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">A program that never stops keeps to its budget</text>
+<text x="40" y="74" class="b">One CPU, two periods of 10 ms. Example numbers.</text>
+<text x="40" y="130" class="h">Runaway</text><text x="40" y="149" class="b">priority 11</text>
+<rect x="150" y="110" width="800" height="48" rx="6" fill="#1e293b"/>
+<rect x="150" y="110" width="240" height="48" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="270" y="140" class="d m">6 of 10 ms</text>
+<text x="470" y="140" class="b m">rests</text>
+<rect x="550" y="110" width="240" height="48" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="670" y="140" class="d m">6 of 10 ms</text>
+<text x="870" y="140" class="b m">rests</text>
+<text x="40" y="200" class="h">Controller</text><text x="40" y="219" class="b">priority 10</text>
+<rect x="150" y="180" width="800" height="48" rx="6" fill="#1e293b"/>
+<rect x="390" y="180" width="120" height="48" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="450" y="210" class="d m">3 of 10 ms</text>
+<rect x="790" y="180" width="120" height="48" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="850" y="210" class="d m">3 of 10 ms</text>
+<text x="40" y="270" class="h">Others</text><text x="40" y="289" class="b">no budget</text>
+<rect x="150" y="250" width="800" height="48" rx="6" fill="#1e293b"/>
+<rect x="510" y="250" width="40" height="48" rx="6" fill="#dcefe3" stroke="#34d399" stroke-width="2"/>
+<rect x="910" y="250" width="40" height="48" rx="6" fill="#dcefe3" stroke="#34d399" stroke-width="2"/>
+<line x1="150" y1="100" x2="150" y2="308" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="150" y="328" class="b m">0 ms</text>
+<line x1="550" y1="100" x2="550" y2="308" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="550" y="328" class="b m">10 ms</text>
+<line x1="950" y1="100" x2="950" y2="308" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="950" y="328" class="b m">20 ms</text>
+<text x="40" y="358" class="b">At the start of a period every budget is full again. Time that was not used is not saved.</text><text x="40" y="382" class="b">Without the budget, the runaway program would keep the CPU, and the two rows below would stay empty.</text></svg>

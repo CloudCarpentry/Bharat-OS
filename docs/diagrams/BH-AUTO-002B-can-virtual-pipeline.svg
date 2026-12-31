@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="650" viewBox="0 0 1100 650" role="img" aria-labelledby="title description">
+  <title id="title">BH-AUTO-002B virtual CAN pipeline and native integration blockers</title>
+  <desc id="description">A host-only simulated battery ECU sends frames through the CAN manager and virtual CAN loopback into bounded per-client receive queues. Dashboard and diagnostic clients consume frames. Native service startup and device delivery remain blocked.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#315b7d"/>
+    </marker>
+    <style>
+      .bg { fill: #f7f9fc; }
+      .title { font: 700 24px sans-serif; fill: #15283d; }
+      .subtitle { font: 14px sans-serif; fill: #40566b; }
+      .label { font: 700 15px sans-serif; fill: #15283d; }
+      .text { font: 13px sans-serif; fill: #243b53; }
+      .small { font: 12px sans-serif; fill: #40566b; }
+      .box { fill: #fff; stroke: #52718e; stroke-width: 2; rx: 12; }
+      .host { fill: #e8f3ff; stroke: #2874a6; stroke-width: 2; rx: 12; }
+      .queue { fill: #eaf7ef; stroke: #31824b; stroke-width: 2; rx: 12; }
+      .blocked { fill: #fff2e8; stroke: #bf5b12; stroke-width: 2; stroke-dasharray: 8 5; rx: 12; }
+      .arrow { fill: none; stroke: #315b7d; stroke-width: 2.5; marker-end: url(#arrow); }
+      .divider { stroke: #b8c4d0; stroke-width: 1.5; stroke-dasharray: 5 5; }
+    </style>
+  </defs>
+  <rect class="bg" width="1100" height="650"/>
+  <text class="title" x="38" y="42">BH-AUTO-002B · Virtual CAN receive pipeline</text>
+  <text class="subtitle" x="38" y="68">TEST_ONLY host demonstration · service/backend callbacks are in-process, not native IPC or physical CAN</text>
+
+  <rect class="host" x="38" y="112" width="205" height="108"/>
+  <text class="label" x="58" y="143">Battery ECU</text>
+  <text class="text" x="58" y="168">Synthetic voltage,</text>
+  <text class="text" x="58" y="188">temperature and charge</text>
+  <text class="small" x="58" y="207">host test participant</text>
+
+  <rect class="host" x="300" y="102" width="265" height="128"/>
+  <text class="label" x="320" y="133">CAN manager</text>
+  <text class="text" x="320" y="157">Validates frame and client owner</text>
+  <text class="text" x="320" y="178">Poll budget: 16 frames / call</text>
+  <text class="small" x="320" y="204">No permanent IPC operation added</text>
+
+  <rect class="host" x="625" y="112" width="205" height="108"/>
+  <text class="label" x="645" y="143">virt_can0</text>
+  <text class="text" x="645" y="168">Loopback RX ring</text>
+  <text class="text" x="645" y="188">128 × can_frame_t</text>
+  <text class="small" x="645" y="207">explicit full / bus-off</text>
+
+  <path class="arrow" d="M243 166H292"/>
+  <text class="small" x="248" y="153">transmit</text>
+  <path class="arrow" d="M625 190H573"/>
+  <text class="small" x="573" y="211">poll / validate</text>
+  <path class="arrow" d="M565 135H617"/>
+  <text class="small" x="567" y="121">TX callback</text>
+
+  <rect class="queue" x="300" y="278" width="530" height="116"/>
+  <text class="label" x="322" y="310">Owner-isolated subscription queues</text>
+  <text class="text" x="322" y="336">16 client slots × 4 frames each · 352 B per client queue · bounded filter scan</text>
+  <text class="text" x="322" y="359">Overlapping filters deliver once; a full client queue drops only for that client</text>
+  <text class="small" x="322" y="381">Client identity is the 64-bit authenticated owner in the service path</text>
+  <path class="arrow" d="M432 230V270"/>
+
+  <rect class="box" x="38" y="450" width="300" height="104"/>
+  <text class="label" x="58" y="480">Dashboard / monitor</text>
+  <text class="text" x="58" y="505">DBC-generated signal catalogue</text>
+  <text class="small" x="58" y="530">filtered receive · stale signal check</text>
+  <rect class="box" x="400" y="450" width="300" height="104"/>
+  <text class="label" x="420" y="480">Read-only diagnostics</text>
+  <text class="text" x="420" y="505">ISO-TP reassembly · UDS DID read</text>
+  <text class="small" x="420" y="530">synthetic multi-frame serial response</text>
+  <rect class="box" x="762" y="450" width="300" height="104"/>
+  <text class="label" x="782" y="480">Slow client / regression checks</text>
+  <text class="text" x="782" y="505">queue overflow · release / stale handle</text>
+  <text class="small" x="782" y="530">timeout · malformed frame · recovery</text>
+  <path class="arrow" d="M400 394L210 442"/>
+  <path class="arrow" d="M565 394V442"/>
+  <path class="arrow" d="M730 394L910 442"/>
+
+  <line class="divider" x1="38" y1="586" x2="1062" y2="586"/>
+  <rect class="blocked" x="38" y="600" width="1024" height="36"/>
+  <text class="label" x="54" y="624">Native integration BLOCKED:</text>
+  <text class="text" x="263" y="624">trusted service identity · device capability resolver/binding · CAN receive IPC endpoint · automotive composition excludes canmgr</text>
+</svg>

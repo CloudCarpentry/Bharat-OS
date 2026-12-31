@@ -1,0 +1,16 @@
+VERSION "1.0"
+
+NS_ :
+    CM_
+    BA_DEF_
+    BA_
+
+BS_:
+
+BU_: RobotController Monitor
+
+BO_ 1024 RobotTelemetry: 8 RobotController
+ SG_ JointPosition : 0|16@1- (0.01,0) [-180|180] "deg" Monitor
+ SG_ MotorCurrent : 16|16@1- (0.1,0) [-200|200] "A" Monitor
+ SG_ ControllerTemperature : 32|8@1+ (1,-40) [-40|215] "degC" Monitor
+ SG_ HealthFlags : 40|8@1+ (1,0) [0|255] "" Monitor

@@ -14,7 +14,7 @@
 #define BH_BOOTSTRAP_OP_GET_MODULE 8U
 /* Restricts a program to the CPUs in the mask arg0. arg1 is its new priority, or 0 to
  * keep it. A program may place its calling thread within the CPUs and the priority that its
- * launcher gave it. */
+ * launcher gave it, and gives no other program a higher priority than that one. */
 #define BH_PROCESS_OP_PLACE 9U
 /* Before START: gives the program arg0, an endpoint capability of the caller, as the
  * bootstrap.namesvc_endpoint of its startup information. */
@@ -178,6 +178,76 @@
 #define BH_COPY_SHARED 1U    /* both use the same pages until one of them writes */
 #define BH_COPY_AT_ONCE 2U   /* no write waits for a copy later */
 #define BH_COPY_MAY(strategy) (1U << (strategy))
+/* Real-time kernels can keep objects of 32, 64 ... 4096 bytes on each CPU for their own use, so
+ * that the calls of real-time programs do not fail when others have used up the memory. All such
+ * programs of a CPU share them, except those that got a part of their own.
+ *
+ * RESERVE_OBJECTS: on the capability to another program, best before it gets its priority. arg0
+ * points to a bh_process_reserve_t. The calls that the program makes on that CPU then use its own
+ * part, and nobody else can. If that is used up, a call that needs more fails, or, in kernels that
+ * allow it, uses memory that all share. The calls run on the home CPU of the program, and some on
+ * the CPU that it computes on. The first program can give what no program has. Each other one can
+ * give only from its own part. The part goes back when the program is reaped.
+ * Fails with BH_ERR_RESOURCE_EXHAUSTED if there are not so many free objects, and then changes
+ * nothing, with BH_ERR_BAD_STATE if the program has a part on this CPU already, with
+ * BH_ERR_ACCESS_DENIED if the caller has none to give from, and with BH_ERR_NOT_SUPPORTED if
+ * the kernel keeps no such objects. */
+#define BH_PROCESS_OP_RESERVE_OBJECTS 53U
+#define BH_PROCESS_RESERVE_ABI_VERSION 1U
+#define BH_PROCESS_RESERVE_SIZES 8U
+/* SET_BUDGET: on the capability to another program, best before it gets its priority. arg0 points
+ * to a bh_process_budget_t. The program then runs on that CPU for at most budget_us in every
+ * period_us, all its threads there together. When it has used that up, it rests until the next
+ * period, and programs of lower priority run. Time that it does not use is not saved. The kernel
+ * looks at each tick and when a system call ends, so the program can run for a little longer, and
+ * the next period then has less for it. On CPUs without a budget nothing limits it: choose its CPUs
+ * with PLACE.
+ * The first program can give what no program has. Each other one can give only from its own budget
+ * on that CPU, which gets smaller by that. The time goes back when the program is reaped.
+ * Fails with BH_ERR_RESOURCE_EXHAUSTED if the CPU has not so much time left or too many programs
+ * have a budget there, and then changes nothing, with BH_ERR_BAD_STATE if the program has a budget
+ * on this CPU already, with BH_ERR_ACCESS_DENIED if the caller has none to give from, with
+ * BH_ERR_INVALID_ARGUMENT if the period is shorter than a tick or longer than 10 seconds, and with
+ * BH_ERR_NOT_SUPPORTED if the kernel is not built for real-time programs. */
+#define BH_PROCESS_OP_SET_BUDGET 54U
+#define BH_PROCESS_BUDGET_ABI_VERSION 1U
+/* END_PERIOD: for programs with a budget, and work that each period brings again.
+ *
+ * On the program's own capability, with arg0 and arg1 0: the work of this period is done, and the
+ * calling thread sleeps until the next one. The end of a period is the deadline of its work. From
+ * the first such call on, the kernel counts each period that ends without one. If that happened
+ * since the last call, this one fails at once with BH_ERR_TIMEOUT: the new period runs already, and
+ * its work can begin. One thread does this for the whole program. Where the program has a budget on
+ * several CPUs, the first one where the thread may compute counts, so place it on one of them.
+ * Fails with BH_ERR_BAD_STATE if there is none.
+ *
+ * On the capability to another program: arg0 points to a bh_process_periods_t, arg1 is 0. The
+ * kernel fills in how often the program was late on that CPU, and how often it used up its budget.
+ * If notify_cap is an endpoint from which the caller may receive, one receive from it fails with
+ * BH_ERR_INTERRUPTED when one of the numbers grows, as with NOTIFY_EXIT. With 0 that stays as it
+ * was. Fails with BH_ERR_NOT_FOUND if the program has no budget there. */
+#define BH_PROCESS_OP_END_PERIOD 55U
+#define BH_PROCESS_PERIODS_ABI_VERSION 1U
+/* A lock that says who holds it, so that the priority of a thread that waits for it counts for the
+ * holder as well, and for whom that one waits. It is a word of the program: 0 while it is free, and
+ * otherwise the number of the holder, with BH_LOCK_WAITERS if others wait. Without a wait, a thread
+ * takes and frees it by itself, by exchanging 0 and its own number. Both are on the program's own
+ * capability.
+ *
+ * LOCK_WORD: arg0 points to a bh_lock_request_t. With address 0 it writes the number of the calling
+ * thread there. Otherwise it waits for the word at address: first set BH_LOCK_WAITERS in it, and
+ * give the value it then has as expected. After BH_OK the caller holds the lock, and the word says
+ * so. Fails with BH_ERR_TRY_AGAIN if the word has another value or the lock was freed, so look
+ * again, with BH_ERR_TIMEOUT after so many ticks, with BH_ERR_BAD_STATE if the holder has ended
+ * without freeing it, and with BH_ERR_INVALID_ARGUMENT if the holder is the caller or waits for it.
+ *
+ * UNLOCK_WORD: frees the word at arg0 if others wait, by giving it to the one of the highest
+ * priority. arg1 is 0. Fails with BH_ERR_BAD_STATE if the caller does not hold it. */
+#define BH_PROCESS_OP_LOCK_WORD 56U
+#define BH_PROCESS_OP_UNLOCK_WORD 57U
+#define BH_LOCK_ABI_VERSION 1U
+#define BH_LOCK_WAITERS 0x80000000U
+#define BH_LOCK_HOLDER 0x3FFFFFFFU /* the bits with the number, which is never 0 */
 #define BH_EXECUTABLE_ABI_VERSION 1U
 #define BH_EXECUTABLE_FROM_MODULE 1U /* name says which module of the boot image */
 #define BH_EXECUTABLE_FROM_MEMORY 2U /* address and size, in the caller */
@@ -197,7 +267,8 @@
  * BH_ERR_NOT_SUPPORTED if the kernel was built without the Linux layer. */
 #define BH_BOOTSTRAP_PERSONALITY_SHIFT 24U
 #define BH_BOOTSTRAP_LINUX_PROGRAM (1U << BH_BOOTSTRAP_PERSONALITY_SHIFT)
-/* LAUNCH gives the first. Where CPUs are partitioned, system programs run on the first
+/* LAUNCH gives the first, or less if the caller may not have it itself or the product does not name
+ * the module as a system component (BHARAT_SCHED_SYSTEM_MODULES). Where CPUs are partitioned, system programs run on the first
  * CPU, tasks on the real-time CPUs, and background work also on best-effort CPUs. */
 #define BH_PROCESS_PRIORITY_SYSTEM 24U
 #define BH_PROCESS_PRIORITY_TASK 10U
@@ -351,6 +422,32 @@ typedef struct {
 typedef struct {
     uint32_t version;
     uint32_t struct_size;
+    uint32_t cpu;
+    uint32_t reserved; /* 0 */
+    uint16_t objects[BH_PROCESS_RESERVE_SIZES]; /* how many of 32, 64, 128 ... 4096 bytes */
+} bh_process_reserve_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t cpu;
+    uint32_t flags; /* 0 */
+    uint32_t budget_us;
+    uint32_t period_us;
+} bh_process_budget_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t cpu;
+    uint32_t notify_cap;       /* or 0 */
+    uint32_t missed_deadlines; /* these two are set by the kernel */
+    uint32_t budgets_used_up;
+} bh_process_periods_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
     uint32_t reason;  /* BH_PROCESS_RUNS and so on */
     int32_t status;
     uint32_t threads; /* that still exist */
@@ -374,6 +471,16 @@ typedef struct {
     uint32_t expected; /* do not wait if it has another value */
     uint32_t ticks;    /* the longest time to wait, or BH_WAIT_FOREVER */
 } bh_wait_request_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
+    uint64_t address;  /* of a 32-bit word, or 0 to ask for the number */
+    uint32_t expected; /* with BH_LOCK_WAITERS */
+    uint32_t ticks;    /* the longest time to wait, or BH_WAIT_FOREVER */
+    uint32_t number;   /* out, if address is 0 */
+    uint32_t reserved; /* 0 */
+} bh_lock_request_t;
 
 typedef struct {
     uint32_t version;
@@ -466,6 +573,14 @@ _Static_assert(offsetof(bh_boot_display_t, length) == 24, "boot display length o
 _Static_assert(offsetof(bh_boot_display_t, memory_cap) == 32, "boot display cap offset");
 _Static_assert(sizeof(bh_process_memory_t) == 24, "process memory ABI size");
 _Static_assert(sizeof(bh_process_objects_t) == 32, "process objects ABI size");
+_Static_assert(sizeof(bh_process_reserve_t) == 32, "process reserve ABI size");
+_Static_assert(offsetof(bh_process_reserve_t, objects) == 16, "process reserve objects offset");
+_Static_assert(sizeof(bh_process_budget_t) == 24, "process budget ABI size");
+_Static_assert(offsetof(bh_process_budget_t, budget_us) == 16, "process budget time offset");
+_Static_assert(sizeof(bh_process_periods_t) == 24, "process periods ABI size");
+_Static_assert(offsetof(bh_process_periods_t, missed_deadlines) == 16, "process periods count offset");
+_Static_assert(sizeof(bh_lock_request_t) == 32, "lock request ABI size");
+_Static_assert(offsetof(bh_lock_request_t, number) == 24, "lock request number offset");
 _Static_assert(sizeof(bh_process_exit_t) == 24, "process exit ABI size");
 _Static_assert(offsetof(bh_process_exit_t, status) == 12, "process exit status offset");
 _Static_assert(sizeof(bh_thread_request_t) == 40, "thread request ABI size");

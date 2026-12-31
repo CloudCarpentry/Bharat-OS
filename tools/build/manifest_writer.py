@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from tools.build.boot_image_layout import validate_boot_program_image
 from tools.build.models import BuildOutputs, PackageOutputs, ResolvedTarget
 
 
@@ -49,6 +50,38 @@ def write_run_manifest(target: ResolvedTarget, package_outputs: PackageOutputs, 
         artifacts["boot_artifact"] = artifacts.get("canonical_elf", "")
 
     run_cfg = target.run
+    boot_image_validation = None
+    if target.boot.init_module_region is not None:
+        init_module = artifacts.get("init_module")
+        if not init_module:
+            raise RuntimeError(
+                f"{target.name}: target declares an init-module RAM slot but the "
+                "package has no init_module artifact"
+            )
+        region = target.boot.init_module_region
+        boot_image_validation = validate_boot_program_image(
+            target_name=target.name,
+            artifact_path=init_module,
+            region=region,
+        )
+        boot_image_validation["region"] = {
+            "name": region.name,
+            "origin": region.origin,
+            "length": region.length,
+            "alignment": region.alignment,
+            "next_region": region.next_region,
+        }
+        print(
+            f"[Package] Boot image validation {boot_image_validation['status']}: "
+            f"target={target.name} artifact={boot_image_validation['artifact']} "
+            f"size={boot_image_validation['artifact_size_bytes']} bytes "
+            f"available={boot_image_validation['available_region_bytes']} bytes "
+            f"headroom={boot_image_validation['remaining_headroom_bytes']} bytes"
+        )
+        if boot_image_validation["status"] != "PASS":
+            reasons = "; ".join(boot_image_validation["violations"])
+            raise RuntimeError(f"Boot image validation failed: {reasons}")
+
     data = {
         "target_name": target.name,
         "arch": target.arch,
@@ -68,6 +101,7 @@ def write_run_manifest(target: ResolvedTarget, package_outputs: PackageOutputs, 
             "reboot_policy": run_cfg.reboot_policy
         },
         "artifacts": artifacts,
+        "boot_image_validation": boot_image_validation,
         "boot_contract": {
             "protocol": target.boot.protocol,
             "cmdline": target.boot.cmdline,

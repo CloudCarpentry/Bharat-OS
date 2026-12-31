@@ -12,6 +12,9 @@
 #include <libc_check.h>
 #include <thread_check.h>
 #include <ipc_user.h>
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+#include "response_bench.h"
+#endif
 #if defined(BHARAT_SMP_BENCHMARK)
 #include "program_bench.h"
 #endif
@@ -423,8 +426,10 @@ static const char *start_linux_program(uint32_t authority, uint32_t image, uint3
                                        uint32_t number, bh_process_image_result_t *program) {
     bh_executable_start_t request = {
         .version = BH_EXECUTABLE_ABI_VERSION, .struct_size = sizeof(request),
-        .executable_cap = image, .priority = BH_PROCESS_PRIORITY_TASK, .name = "linux_hello_0"};
+        .executable_cap = image, .priority = BH_PROGRAM_PRIORITY, .name = "linux_hello_0"};
     request.name[sizeof("linux_hello_0") - 2U] = (char)('0' + number);
+    /* More than for a normal program is what it may choose itself: here SCHED_FIFO 1 to 3 */
+    if (number % 2U != 0U && !BH_BUDGET_REQUIRED) request.priority += 3U;
     EXPECT("LINUX_CREATE", invoke_process(authority, BH_BOOTSTRAP_OP_START_EXECUTABLE | on_cpu,
                                           (uintptr_t)&request, program) == 0);
     const char *failed = offer_to_linux_program(image, program->process_cap);
@@ -558,6 +563,32 @@ void init_run_benchmark(uint32_t namesvc_cap) {
             failed = measure_shared_word(namesvc_cap, i, &last_id);
     }
     report(failed, "USER_INIT: BENCHMARK_OK\n");
+}
+#endif
+
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+static bool launch_response(uint32_t cpu, bh_share_parent_t *out) {
+    bh_bootstrap_launch_result_t program = {0};
+    if (bharat_bootstrap_launch(BH_VM_TEST_CLIENT_MODULE, BH_VM_TEST_CLIENT_RESPONSE, 0U, 0U,
+                                BH_BOOTSTRAP_ON_CPU(cpu), &program) != 0) return false;
+    *out = (bh_share_parent_t){.process_cap = program.process_cap,
+        .event_cap = program.event_receive_cap, .send_cap = program.service_send_cap,
+        .child_home = cpu};
+    return true;
+}
+
+static bool end_response(const bh_share_parent_t *parent) {
+    const bh_bootstrap_launch_result_t program = {.process_cap = parent->process_cap,
+        .event_receive_cap = parent->event_cap, .service_send_cap = parent->send_cap};
+    return end_program(&program, BH_VM_TEST_CLIENT_RESPONSE, 0U) == NULL;
+}
+
+void init_run_response_benchmark(void) {
+    const bharat_bootstrap_info_t *boot = &bharat_runtime_get_startup()->bootstrap;
+    const response_parent_t parent = {.self_process_cap = (uint32_t)boot->self_process_cap,
+        .bootstrap_cap = (uint32_t)boot->bootstrap_cap, .online = boot->online_core_mask,
+        .launch = launch_response, .end = end_response};
+    response_run_parent(&parent);
 }
 #endif
 

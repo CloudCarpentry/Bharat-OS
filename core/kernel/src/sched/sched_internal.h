@@ -35,11 +35,6 @@ typedef struct {
   uint32_t tail;
 } suggestion_queue_t;
 
-typedef struct {
-  void *mutex;
-  bh_thread_t *owner;
-} mutex_owner_entry_t;
-
 typedef struct thread_slot {
   uint8_t in_use;
   uint8_t is_bootstrap;
@@ -52,16 +47,18 @@ typedef struct thread_slot {
   list_head_t wait_node; // Used for both sleeping_list and blocked_list
   uint32_t reap_next;
   uint8_t reap_pending;
-  uint8_t is_on_runqueue;
+  uint8_t is_on_runqueue; /* 0, or one of the next two */
   uint8_t is_sleeping;
   uint8_t is_blocked;
   uint32_t creation_core_id;
-  sched_remote_cmd_t remote_cmd;
 } thread_slot_t;
+#define SCHED_ON_READY_QUEUE 1U
+#define SCHED_ON_REST 2U /* could run, but its program has used up its time (sched_budget.c) */
 
 typedef struct process_slot {
   uint8_t in_use;
   bool ended; /* only its clean-up is left */
+  bool finishing; /* a thread is at that */
   uint32_t next_free;
   bh_process_t process;
 } process_slot_t;
@@ -107,9 +104,53 @@ static inline uint32_t sched_next_outbound_cmd(const sched_rq_t *rq, uint32_t sl
   }
   return SCHED_REMOTE_CMD_CAPACITY;
 }
+/* Gives the running thread the time since the last call. At each tick and each switch, with
+ * interrupts disabled. */
+void sched_charge_time(sched_rq_t *rq);
+/* Time budgets on this CPU. All with interrupts disabled. */
+#if SCHED_HAS_BUDGETS
+bool sched_budget_rests(const bh_thread_t *thread);
+/* Instead of the ready queue. False if the thread may run. */
+bool sched_budget_makes_wait(const bh_thread_t *thread, sched_entity_t *entity);
+void sched_budget_charge(sched_rq_t *rq, uint64_t steps);
+/* Before somebody decides who runs next: does the running program still have time? */
+void sched_budget_look(sched_rq_t *rq);
+void sched_budget_tick(sched_rq_t *rq); /* starts new periods */
+/* The tick at which a resting thread may go on or a deadline ends, or UINT64_MAX */
+uint64_t sched_budget_next_tick(const sched_rq_t *rq);
+/* A program with a budget goes back to its own code: serves the ticks of its system call. */
+void sched_budget_leave_kernel(const bh_thread_t *thread);
+/* Long work that pauses lets real-time programs with a budget run first, whatever its priority.
+ * Their time is limited, so the work goes on. One without a budget could stop it forever, and with
+ * it a supervisor that is to end that program.
+ * Returns the waiting thread that runs before this one, or NULL if priorities decide. */
+bh_thread_t *sched_budget_before_work(const sched_rq_t *rq, const bh_thread_t *work);
+/* The ready_bitmap without the paused work that the running thread need not make room for */
+uint32_t sched_budget_rivals(const sched_rq_t *rq);
+void sched_budget_reset(void); /* for tests */
+#else
+static inline bh_thread_t *sched_budget_before_work(const sched_rq_t *rq, const bh_thread_t *work) {
+  (void)rq; (void)work;
+  return NULL;
+}
+static inline uint32_t sched_budget_rivals(const sched_rq_t *rq) { return rq->ready_bitmap; }
+static inline bool sched_budget_rests(const bh_thread_t *thread) { (void)thread; return false; }
+static inline bool sched_budget_makes_wait(const bh_thread_t *thread, sched_entity_t *entity) {
+  (void)thread; (void)entity;
+  return false;
+}
+static inline void sched_budget_charge(sched_rq_t *rq, uint64_t steps) { (void)rq; (void)steps; }
+static inline void sched_budget_look(sched_rq_t *rq) { (void)rq; }
+static inline void sched_budget_tick(sched_rq_t *rq) { (void)rq; }
+static inline uint64_t sched_budget_next_tick(const sched_rq_t *rq) { (void)rq; return UINT64_MAX; }
+static inline void sched_budget_leave_kernel(const bh_thread_t *thread) { (void)thread; }
+static inline void sched_budget_reset(void) {}
+#endif
 /* The tick of an idle CPU (sched_idle.c). All of these act on the current CPU. */
 void sched_tick_init(sched_rq_t *rq);
 void sched_tick_catch_up(sched_rq_t *rq);
+void sched_tick_count(sched_rq_t *rq);
+uint64_t sched_tick_now(const sched_rq_t *rq);
 void sched_tick_restart(sched_rq_t *rq);
 void sched_tick_prepare_idle(void);
 uint64_t sched_processes_created(void);
@@ -160,9 +201,28 @@ void sched_cfs_update_vruntime(sched_rq_t *rq, bh_thread_t *thread, uint64_t del
 void sched_edf_enqueue(sched_rq_t *rq, bh_thread_t *thread);
 void sched_edf_dequeue(sched_rq_t *rq, bh_thread_t *thread);
 bh_thread_t *sched_edf_pick_next(sched_rq_t *rq);
-bh_thread_t *sched_find_mutex_owner(void *mutex);
-void sched_register_mutex_owner(void *mutex, bh_thread_t *owner);
-void sched_unregister_mutex_owner(void *mutex, bh_thread_t *owner);
+/* The threads that wait, on all CPUs, by what they wait for. As with an endpoint, the lock is
+ * held only for a few steps, and never while something waits. A bucket is in the order in
+ * which the waits began. */
+typedef struct {
+  spinlock_t lock;
+  list_head_t threads; /* zero until the first use */
+} wait_bucket_t;
+uint32_t wait_bucket_of(const bh_process_t *process, uint64_t key);
+wait_bucket_t *wait_bucket_lock(uint32_t number);
+/* Call the next three with the lock of the bucket held. */
+void wait_begin_in(wait_bucket_t *bucket, bh_thread_t *thread, thread_wait_kind_t kind,
+                   uint64_t key, uint32_t bits);
+void wait_end(bh_thread_t *thread);
+/* The thread after link, or NULL */
+bh_thread_t *wait_next(const wait_bucket_t *bucket, const list_head_t *link);
+/* A wake-up must not get lost, because nobody repeats it. */
+void wait_wake(uint64_t tid, uint32_t wait_number);
+/* Gives the thread the priority that it has by the locks others wait for. On another CPU it asks
+ * for that. */
+int sched_take_lock_priority(uint64_t tid);
+/* Lets a thread run now that is better than the caller */
+void sched_give_way(void);
 /* Wakes the thread if it still sleeps in the wait with that number, see thread_wait_begin(). */
 int sched_wake_from_wait(uint64_t tid, uint32_t wait_number);
 #define SCHED_SHARE_LOAD_TICKS 4U /* how often a CPU does it */

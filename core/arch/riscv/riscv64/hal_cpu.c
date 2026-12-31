@@ -282,47 +282,6 @@ void hal_tlb_flush(unsigned long long vaddr) {
   __asm__ volatile("sfence.vma %0, x0" ::"r"(vaddr) : "memory");
 }
 
-static uint64_t g_timer_interval;
-
-int hal_timer_source_init(uint32_t tick_hz) {
-  if (tick_hz == 0U) {
-    return -1;
-  }
-
-  uint64_t interval = hal_timer_read_freq() / (uint64_t)tick_hz;
-  if (interval == 0U) {
-    return -1;
-  }
-  g_timer_interval = interval; // every CPU stores the same value
-
-  uint64_t current_time;
-  __asm__ volatile("csrr %0, time" : "=r"(current_time));
-  sbi_set_timer(current_time + g_timer_interval);
-
-  // Enable Supervisor Timer Interrupt (STIE) in sie CSR
-#ifdef CONFIG_RISCV_M_MODE
-  __asm__ volatile("csrs mie, %0" : : "r"(32)); // MTIE is bit 5
-#else
-  __asm__ volatile("csrs sie, %0" : : "r"(32)); // STIE is bit 5
-#endif
-
-  return 0;
-}
-
-int hal_timer_tick_start(uint32_t tick_hz) {
-  return hal_timer_source_init(tick_hz);
-}
-
-void hal_timer_isr(void) {
-  uint64_t current_time;
-  __asm__ volatile("csrr %0, time" : "=r"(current_time));
-
-  // Set next timer interrupt
-  sbi_set_timer(current_time + g_timer_interval);
-
-  hal_timer_tick();
-}
-
 #define SCHED_MAX_THREADS 64U
 
 typedef struct {

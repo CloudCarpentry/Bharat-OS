@@ -79,10 +79,13 @@ typedef struct {
     boot_mem_type_t type;
 } boot_memory_region_t;
 
+#define BH_BOOT_MOD_FLAG_FLASH_XIP (1U << 0)
+
 typedef struct {
     uint64_t phys_start;
     uint64_t size;
     const char *name; // Points to a string inside the module or bootloader allocation
+    uint32_t flags;   // Kernel-populated boot authority flags (e.g. BH_BOOT_MOD_FLAG_FLASH_XIP)
 } boot_module_t;
 
 // Console types

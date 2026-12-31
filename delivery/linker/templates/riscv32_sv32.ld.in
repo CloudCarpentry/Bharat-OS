@@ -48,11 +48,16 @@ SECTIONS
 
     .data ALIGN(4096) :
     {
+        __data_start = .;
         *(.data)
         *(.data.*)
+        . = ALIGN(4);
+        __data_end = .;
     }
 
-    .bss ALIGN(65536) :
+    __data_load = LOADADDR(.data);
+
+    .bss ALIGN(4096) :
     {
         bss_start = .;
         __bss_start = .;

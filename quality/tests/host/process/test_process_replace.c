@@ -11,6 +11,7 @@
 #include "mm/mm_aspace_switch.h"
 #include "process/process_replace.h"
 #include "process/user_thread.h"
+#include "../sched/long_work_stub.h"
 
 #define THREADS 6U
 #define NEW_THREAD 5U /* its place */
@@ -55,6 +56,7 @@ kstatus_t bh_user_image_load(bh_process_t *process, address_space_t *space,
                              const bh_user_image_t *image, bh_user_image_result_t *out) {
     assert(process == &g_process && space == &g_new && image->flags == BH_USER_IMAGE_REPLACES);
     assert(process->addr_space == &g_old); /* the program still has its memory */
+    assert(g_long_work == 1U); /* more urgent threads may run meanwhile */
     if (step_fails()) return K_ERR_NO_MEMORY;
     *out = (bh_user_image_result_t){.entry_point = 0x100U, .user_stack_top = 0x9000U,
                                     .aspace = space, .brk_start = 0x5000U};
@@ -159,7 +161,7 @@ static void reset(uint32_t others) {
 static const bh_user_image_t g_image = {.name = "next"};
 
 static void check_unchanged(void) {
-    assert(g_spaces == 1U && !g_exists[NEW_THREAD] && !g_released);
+    assert(g_spaces == 1U && !g_exists[NEW_THREAD] && !g_released && g_long_work == 0U);
     assert(g_process.addr_space == &g_old && g_process.main_thread == &g_threads[0]);
     assert(g_process.brk_start == 0x77000U && g_process.brk_current == 0x77000U);
 }

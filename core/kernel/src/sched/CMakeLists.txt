@@ -15,6 +15,7 @@ add_library(k_sched OBJECT
     sched_migrate.c
     sched_cpu_watch.c
     sched_idle.c
+    sched_budget.c
     sched_pi.c
     sched_router.c
     sched_deg.c
@@ -32,7 +33,13 @@ endif()
 if(BHARAT_SMP_BENCHMARK)
     target_sources(k_sched PRIVATE
         ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/smp_bench.c
-        ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/smp_load.c)
+        ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/smp_load.c
+        ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/kmem_bench.c
+        ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/rt_bench.c)
+    target_include_directories(k_sched PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
+if(BHARAT_RESPONSE_BENCHMARK)
+    target_sources(k_sched PRIVATE ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/hold_times.c)
     target_include_directories(k_sched PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 endif()
 

@@ -131,6 +131,10 @@ function(bharat_apply_arch_flags)
         set(BHARAT_KERNEL_NO_VECTOR_FLAGS -mno-mmx -mno-sse -mno-sse2 -mno-avx)
     elseif(BHARAT_ARCH_FAMILY STREQUAL "ARM" AND BHARAT_ARCH_BITS EQUAL 64)
         set(BHARAT_KERNEL_NO_VECTOR_FLAGS -mgeneral-regs-only)
+    elseif(BHARAT_ARCH_FAMILY STREQUAL "RISCV" AND BHARAT_ARCH_BITS EQUAL 64)
+        set(BHARAT_KERNEL_NO_VECTOR_FLAGS -march=rv64gc -mabi=lp64d)
+    elseif(BHARAT_ARCH_FAMILY STREQUAL "RISCV" AND BHARAT_ARCH_BITS EQUAL 32)
+        set(BHARAT_KERNEL_NO_VECTOR_FLAGS -march=rv32g -mabi=ilp32d)
     endif()
     foreach(flag IN LISTS BHARAT_KERNEL_NO_VECTOR_FLAGS)
         target_compile_options(bharat_kernel_registers INTERFACE $<$<COMPILE_LANGUAGE:C>:${flag}>)
@@ -195,6 +199,7 @@ target_compile_definitions(bharat_user_buildopts INTERFACE
     $<$<BOOL:${BHARAT_PROFILE_MMU_FULL}>:BHARAT_PROFILE_MMU_FULL=1>
     $<$<BOOL:${BHARAT_PROFILE_MMU_LITE}>:BHARAT_PROFILE_MMU_LITE=1>
     $<$<BOOL:${BHARAT_PROFILE_MPU_ONLY}>:BHARAT_PROFILE_MPU_ONLY=1>
+    $<$<BOOL:${BHARAT_SCHED_BUDGET_REQUIRED}>:BH_BUDGET_REQUIRED=1>
 )
 
 # Implements per-target userspace PIE policy to avoid conflicting compiler/linker flags

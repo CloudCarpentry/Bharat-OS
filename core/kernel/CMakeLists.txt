@@ -320,12 +320,10 @@ endif()
 # ── Memory Subsystem Targets ──────────────────────────────────────────────
 
 # Minimal Core: PMM and basic allocation (Always Included)
-if(BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "SLUB")
-    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slub.c)
-elseif(BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "SLOB")
-    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slob.c)
-else()
-    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slab.c)
+list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slab.c)
+if(BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "RT_POOL")
+    # In front of the caches: objects that every CPU reserves for real-time threads
+    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/rt_pool.c)
 endif()
 
 add_library(bharat_mm_pmm OBJECT
@@ -590,15 +588,23 @@ set(KERNEL_SRCS
     src/lib/base/status.c
     src/mm/dma/dma.c
     src/mm/dma/dma_grant.c
-    src/mm/zswap.c
-    src/tests/ktest_sched.c
-    src/tests/sched/test_sched_invariants.c
-    src/tests/ktest_prot_domain.c
-    src/tests/ktest_basic_sanity.c
 )
+
+if(BHARAT_ENABLE_DEMAND_PAGING)
+    list(APPEND KERNEL_SRCS src/mm/zswap.c)
+endif()
 
 if(BHARAT_ENABLE_IOMMU)
     list(APPEND KERNEL_SRCS src/mm/dma/iova.c src/tests/ktest_iova.c)
+endif()
+
+if(BHARAT_ENABLE_KERNEL_SELFTESTS)
+    list(APPEND KERNEL_SRCS
+        src/tests/ktest_sched.c
+        src/tests/sched/test_sched_invariants.c
+        src/tests/ktest_prot_domain.c
+        src/tests/ktest_basic_sanity.c
+    )
 endif()
 
 if(BHARAT_ENABLE_BENCHMARKS)
@@ -732,6 +738,15 @@ add_executable(kernel.elf
     $<TARGET_OBJECTS:k_monitor>
 )
 bharat_skip_with_sanitizer(kernel.elf)
+if(BHARAT_RESPONSE_BENCHMARK)
+    # hold_times.c looks at these calls, and the kernel has no code for it
+    foreach(name hal_irq_save_disable hal_irq_restore hal_cpu_disable_interrupts
+            hal_cpu_enable_interrupts hal_cpu_wait_for_interrupt trap_handle
+            bh_syscall_entry_dispatch arch_enter_user arch_context_switch cap_invoke
+            sched_pause_long_work)
+        target_link_options(kernel.elf PRIVATE "LINKER:--wrap=${name}")
+    endforeach()
+endif()
 
 # Always enable kernel selftests for test builds
 set(BHARAT_ENABLE_KERNEL_SELFTESTS ON CACHE BOOL "Enable kernel self-tests")
@@ -823,7 +838,11 @@ elseif(ARCH MATCHES "arm.*64" OR ARCH MATCHES "aarch64")
 elseif(ARCH STREQUAL "riscv32")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,elf32lriscv")
     if(BHARAT_PROFILE_MPU_ONLY)
-        target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=0x80000000")
+        if(DEFINED BHARAT_KERNEL_LOAD_BASE AND NOT BHARAT_KERNEL_LOAD_BASE STREQUAL "")
+            target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=${BHARAT_KERNEL_LOAD_BASE}")
+        else()
+            target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=0x80000000")
+        endif()
     endif()
 elseif(ARCH STREQUAL "arm32")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,armelf")

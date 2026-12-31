@@ -5,6 +5,7 @@
 #include "linux_errno.h"
 #include "linux_exec.h"
 #include "linux_group.h"
+#include "linux_schedule.h"
 #include "linux_thread.h"
 #include "process/process_copy.h"
 #include "process/user_thread.h"
@@ -124,7 +125,10 @@ static long wait_for_child(bh_syscall_ctx_t *ctx, long number, uintptr_t status_
         linux_family_usage(child, &usage);
         /* From now on nobody finds it. If a CPU does not answer, the kernel frees the rest
          * later. */
-        if (process_destroy(child) != K_OK) continue;
+        const uint32_t begun = sched_begin_long_work();
+        const kstatus_t destroyed = process_destroy(child);
+        sched_end_long_work(begun);
+        if (destroyed != K_OK) continue;
         sched_usage_add(&state->children_usage, &usage);
         /* Another thread may wait for the same child, which is gone now */
         (void)wait_source_notify(&state->children);
@@ -191,6 +195,7 @@ long linux_fork(bh_syscall_ctx_t *ctx, uintptr_t flags, uintptr_t stack, uintptr
     const int32_t value = (int32_t)number;
     bh_thread_t *thread = child->main_thread;
     linux_signals_new_thread(thread);
+    linux_schedule_new_thread(thread);
     thread->personality_data[LINUX_THREAD_STACK] = ctx->thread->personality_data[LINUX_THREAD_STACK];
     thread->personality_data[LINUX_THREAD_STACK_SIZE] =
         ctx->thread->personality_data[LINUX_THREAD_STACK_SIZE];

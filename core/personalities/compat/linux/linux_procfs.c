@@ -76,7 +76,7 @@ static void procfs_set_usage(linux_procfs_file_t *pf, const struct bh_process *p
     procfs_add_line(pf, "preempts", usage.preempts);
     procfs_add_line(pf, "moves", usage.moves);
     procfs_add_line(pf, "flushes", usage.flushes);
-    procfs_add_line(pf, "ticks", usage.ticks);
+    procfs_add_line(pf, "time_us", sched_usage_time_us(&usage));
     /* A copy made by fork() pays from the same account, so this is for all together */
     if (proc->account) procfs_add_line(pf, "most_memory_kib", proc->account->most / 1024U);
 }

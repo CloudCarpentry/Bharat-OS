@@ -39,7 +39,7 @@ This document reflects the scheduler/threading baseline from current kernel code
   - periodic balancing,
   - preemption decision.
 - Cross-core handoff/migration paths.
-- Priority inheritance helper hooks.
+- Priority inheritance for the locks of one program.
 - Reaper queue for terminated threads.
 
 ## Real-time behavior (implemented)

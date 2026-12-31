@@ -100,6 +100,26 @@ static inline long bh_thread_wake(uint32_t process_cap, const uint32_t *word, ui
     return bh_shared_invoke(process_cap, BH_PROCESS_OP_WAKE_WORD, word, (void *)(uintptr_t)threads);
 }
 
+/* The number that says in a lock with BH_LOCK_WAITERS who holds it, or 0 */
+static inline uint32_t bh_thread_number(uint32_t process_cap) {
+    bh_lock_request_t request = {.version = BH_LOCK_ABI_VERSION, .struct_size = sizeof(request)};
+    return bh_shared_invoke(process_cap, BH_PROCESS_OP_LOCK_WORD, &request, 0) == 0
+               ? request.number : 0U;
+}
+
+/* Waits for a lock in which the caller has set BH_LOCK_WAITERS, see BH_PROCESS_OP_LOCK_WORD */
+static inline long bh_thread_wait_lock(uint32_t process_cap, uint32_t *word, uint32_t expected,
+                                       uint32_t ticks) {
+    const bh_lock_request_t request = {.version = BH_LOCK_ABI_VERSION,
+        .struct_size = sizeof(request), .address = (uintptr_t)word, .expected = expected,
+        .ticks = ticks};
+    return bh_shared_invoke(process_cap, BH_PROCESS_OP_LOCK_WORD, &request, 0);
+}
+
+static inline long bh_thread_pass_lock(uint32_t process_cap, uint32_t *word) {
+    return bh_shared_invoke(process_cap, BH_PROCESS_OP_UNLOCK_WORD, word, 0);
+}
+
 /* A lock that needs the kernel only if a thread has to wait. Starts as {0}. */
 typedef struct {
     uint32_t state; /* 0: free, 1: taken, 2: taken, and others may wait */

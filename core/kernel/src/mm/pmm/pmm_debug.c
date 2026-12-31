@@ -26,7 +26,7 @@ void pmm_dump_stats(void) {
         while (curr < end) {
             page_t *p = phys_to_page(curr);
             if (p) {
-                if (p->state == PMM_PAGE_STATE_FREE) free++;
+                if (p->state == PMM_PAGE_STATE_FREE || p->state == PMM_PAGE_STATE_CACHED) free++;
                 else if (p->state == PMM_PAGE_STATE_ALLOCATED) alloc++;
                 else if (p->state == PMM_PAGE_STATE_RESERVED) resv++;
 

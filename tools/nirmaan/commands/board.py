@@ -132,6 +132,11 @@ def run(args) -> int:
     p_val.add_argument("--profile", help="Optional target profile")
     p_val.add_argument("--format", choices=["text", "json"], default="text")
 
+    p_qual = sub.add_parser("qualify", help="Run bounded board qualification with emulator evidence")
+    from tools.board.qualify import add_cli_arguments
+
+    add_cli_arguments(p_qual)
+
     parsed = parser.parse_args(args)
     try:
         catalogue = load_board_catalogue(REPO_ROOT)
@@ -143,4 +148,8 @@ def run(args) -> int:
         return _cmd_list(parsed, catalogue)
     if parsed.subcommand == "info":
         return _cmd_info(parsed, catalogue)
+    if parsed.subcommand == "qualify":
+        from tools.board.qualify import run_qualification
+
+        return run_qualification(parsed, catalogue)
     return _cmd_validate(parsed, catalogue)

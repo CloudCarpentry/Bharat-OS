@@ -51,7 +51,7 @@ typedef struct {
   uint32_t node_id;
   phys_addr_t start_addr;
   uint64_t total_pages;
-  uint64_t free_pages;
+  size_t free_pages; /* about: only with atomic operations, and without a lock */
   // Implementation specific bitmap or buddy allocator metadata here
   void *allocator_metadata;
 } numa_node_t;
@@ -64,6 +64,9 @@ typedef struct {
 #define PAGE_FLAG_RESERVED (1 << 0)
 #define PAGE_FLAG_KERNEL (1 << 1)
 #define PAGE_FLAG_USER (1 << 2)
+#define PAGE_FLAG_SLAB (1U << 3)    /* object_id: the kcache_t, reserved: which page of it */
+#define PAGE_FLAG_RT_POOL (1U << 4) /* object_id: the pool (mm/pmm/rt_pool.c) */
+#define PAGE_FLAG_KMALLOC (1U << 5) /* first page of a block that kmalloc() gave out */
 #define PAGE_FLAG_MEMORY_OBJECT (1U << 31) /* freed by mm/memory_object.h */
 
 // Initialize physical memory allocator natively using normalized boot_info

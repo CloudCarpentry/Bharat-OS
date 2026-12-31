@@ -155,7 +155,7 @@ static inline int32_t bh_private_run_parent(const bh_share_parent_t *p) {
         if ((p->online & (1ULL << cpu)) != 0U &&
             bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
                              (const void *)(uintptr_t)(1UL << cpu),
-                             (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) == 0) break;
+                             (void *)(uintptr_t)BH_PROGRAM_PRIORITY) == 0) break;
     }
     if (!bh_share_tell(p, BH_PRIVATE_MSG_GO, 0U)) return 75;
     if (!bh_share_child_says(p, BH_PRIVATE_MSG_FULL)) return 76;

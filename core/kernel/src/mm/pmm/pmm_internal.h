@@ -13,6 +13,7 @@
 #include "numa.h"
 #include "profile/profile.h"
 #include "panic.h"
+#include "irq/bh_irq.h"
 #include "sched/sched.h"
 #include "early_alloc.h"
 #include "boot/boot_info.h"
@@ -35,6 +36,7 @@
 
 #define MAX_ORDER 12
 #define MAX_NUMA_NODES 4
+#define PMM_ORDER_INSIDE_BLOCK (-1) /* a free page behind the first one of its block */
 #define PMM_RECLAIM_BATCH 32U
 #define PMM_LOW_WATERMARK_PAGES 128U
 #define MAX_PMM_BOOT_RESERVATIONS 16

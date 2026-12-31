@@ -23,6 +23,8 @@ see_also:
 
 # Bharat-OS Syscall & Multi-Personality Architecture
 
+For the exact registered syscall IDs across Native, Linux, Android, Windows and the POSIX API subset, see the [personality syscall catalogue](personality-syscall-catalogue.md). The [support architecture](personality-syscall-support.md) defines target families, mappings and exclusions, and the [delivery roadmap](../../roadmap/PERSONALITY-SYSCALL-ROADMAP.md) tracks proposed work packages.
+
 This document is the canonical overview of how **Native, Linux, Android, and Windows** userland programs enter the Bharat-OS kernel, how capability validation and multicore execution work across all five supported architectures (`x86_64`, `ARM64`, `ARM32`, `RISC-V 64`, `RISC-V 32`), what is implemented today versus partial/mock/experimental, and the prioritized `BH-SYS-*` hardening roadmap.
 
 > **Evidence Honesty Notice**: Status notes below reflect direct inspection of `interface/contracts/abi/native_syscalls.json`, `core/personalities/`, and `core/kernel/`. "Implemented" means handler code exists for the mechanism; it does not imply complete production or physical-hardware qualification. Authoritative subsystem maturity remains governed by [`interface/contracts/implementation_maturity.json`](../../../interface/contracts/implementation_maturity.json).
@@ -198,6 +200,11 @@ sequenceDiagram
 | `49` | `CREATE_EXECUTABLE` | Create immutable executable image |
 | `50` | `OFFER_EXECUTABLE` | Authorize executable for a program |
 | `51` | `START_EXECUTABLE` | Launch program from reusable executable |
+| `53` | `RESERVE_OBJECTS` | Part of a CPU's reserved kernel objects for one real-time program |
+| `54` | `SET_BUDGET` | How long a program may use a CPU in every period |
+| `55` | `END_PERIOD` | A program's work of this period is done; its launcher reads missed deadlines and used-up budgets |
+| `56` | `LOCK_WORD` | Waits for a lock that says who has it, and gives that thread the priority of the caller |
+| `57` | `UNLOCK_WORD` | Passes such a lock on to the waiting thread of the highest priority |
 
 > **Maintainability Guardrail**: The capability dispatcher must remain partitioned by object type, operation-specific rights, and bounded execution time so concentrating operations behind Syscall #6 does not erode verifiability.
 

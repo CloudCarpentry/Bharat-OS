@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <bharat/cap/cap_validate.h>
 #include <bharat/cap/cap_authz.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/ipc/status.h>
 
 // Handle library includes
@@ -376,6 +377,12 @@ bharat_status_t bh_pm_handle_spawn_with_cap_v1(const bh_pm_spawn_request_v1_t *r
         (capability_transfer == 0 && req->reserved != 0)) {
         resp->status = BHARAT_IPC_STATUS_ERR_INVALID;
         return BHARAT_IPC_STATUS_ERR_INVALID;
+    }
+
+    // Any client may ask, so none of them gets a system priority for its program
+    if (req->priority >= BH_PROCESS_PRIORITY_SYSTEM) {
+        resp->status = BHARAT_IPC_STATUS_ERR_PERM;
+        return BHARAT_IPC_STATUS_ERR_PERM;
     }
 
     // Phase 0: Locate ELF executable image

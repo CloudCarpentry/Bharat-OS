@@ -227,25 +227,104 @@ if(NOT BHARAT_ENABLE_WATCHDOG AND
     message(FATAL_ERROR "A watchdog switch is on, but BHARAT_ENABLE_WATCHDOG is off")
 endif()
 option(BHARAT_SMP_BENCHMARK "Measure operations between CPUs after boot (benchmark images only)" OFF)
+option(BHARAT_RESPONSE_BENCHMARK "Measure how soon real-time programs run, and how long the kernel keeps them waiting (benchmark images only)" OFF)
+if(BHARAT_RESPONSE_BENCHMARK)
+    # Everywhere, because every user of spinlock.h has to call the recorder
+    add_compile_definitions(BHARAT_RESPONSE_BENCHMARK=1)
+    include_directories(${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel)
+endif()
 option(BHARAT_LINUX_BENCHMARK "Run Linux personality syscall benchmark instead of linux_hello (benchmark images only)" OFF)
 
 # Kernel heap backend is an explicit memory capability.  AUTO is only a
 # profile resolver; kernel code consumes exactly one generated selector.
 set(BHARAT_KMEM_ALLOCATOR "AUTO" CACHE STRING
-    "Kernel heap allocator (AUTO, SLAB, SLUB, SLOB, RT_POOL)")
-set_property(CACHE BHARAT_KMEM_ALLOCATOR PROPERTY STRINGS AUTO SLAB SLUB SLOB RT_POOL)
+    "Kernel heap allocator (AUTO, SLAB, SLUB, SLOB, RT_POOL, RT_POOL_STRICT)")
+set_property(CACHE BHARAT_KMEM_ALLOCATOR PROPERTY STRINGS AUTO SLAB SLUB SLOB RT_POOL RT_POOL_STRICT)
 string(TOUPPER "${BHARAT_KMEM_ALLOCATOR}" BHARAT_KMEM_ALLOCATOR)
 if(BHARAT_KMEM_ALLOCATOR STREQUAL "AUTO")
     # Until each advanced backend passes its qualification contract, preserve
     # the existing SLAB implementation for every profile.  In particular, RT
     # must never silently resolve to the latency-unbounded SLOB backend.
     set(BHARAT_KMEM_ALLOCATOR_RESOLVED "SLAB")
-elseif(BHARAT_KMEM_ALLOCATOR MATCHES "^(SLAB|SLUB|SLOB|RT_POOL)$")
+elseif(BHARAT_KMEM_ALLOCATOR MATCHES "^(SLUB|SLOB)$")
+    message(FATAL_ERROR "BHARAT_KMEM_ALLOCATOR=${BHARAT_KMEM_ALLOCATOR} is not implemented (ADR-023). Use SLAB, RT_POOL or RT_POOL_STRICT.")
+elseif(BHARAT_KMEM_ALLOCATOR STREQUAL "RT_POOL_STRICT")
+    # The same backend, but a real-time thread gets a reserved object or nothing.
+    set(BHARAT_KMEM_ALLOCATOR_RESOLVED "RT_POOL")
+    set(BHARAT_KMEM_RT_STRICT 1)
+elseif(BHARAT_KMEM_ALLOCATOR MATCHES "^(SLAB|RT_POOL)$")
     set(BHARAT_KMEM_ALLOCATOR_RESOLVED "${BHARAT_KMEM_ALLOCATOR}")
 else()
     message(FATAL_ERROR "Invalid BHARAT_KMEM_ALLOCATOR='${BHARAT_KMEM_ALLOCATOR}'")
 endif()
-message(STATUS "Kernel heap allocator: ${BHARAT_KMEM_ALLOCATOR_RESOLVED}")
+message(STATUS "Kernel heap allocator: ${BHARAT_KMEM_ALLOCATOR_RESOLVED} (${BHARAT_KMEM_ALLOCATOR})")
+
+# What each CPU reserves for real-time threads: how many objects of 32, 64, 128, 256, 512, 1024,
+# 2048 and 4096 bytes. "/" separates CPUs: the first group is for CPU 0, the next for CPU 1, and
+# the last also for all further CPUs. A size gets 1, 2, 4 ... whole pages, and all objects in them.
+set(BHARAT_KMEM_RT_OBJECTS "AUTO" CACHE STRING
+    "Reserved objects for each CPU (AUTO, or eight numbers 0..256 such as 128,64,32,16,8,8,4,4 with / between CPUs)")
+option(BHARAT_KMEM_RT_REPORT "Print how many reserved objects are used (to choose the sizes, not for products)" OFF)
+if(NOT BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "RT_POOL"
+   AND (BHARAT_KMEM_RT_REPORT OR NOT BHARAT_KMEM_RT_OBJECTS STREQUAL "AUTO"))
+    message(FATAL_ERROR "BHARAT_KMEM_RT_OBJECTS and BHARAT_KMEM_RT_REPORT need BHARAT_KMEM_ALLOCATOR=RT_POOL or RT_POOL_STRICT")
+endif()
+set(_bharat_rt_objects "${BHARAT_KMEM_RT_OBJECTS}")
+if(_bharat_rt_objects STREQUAL "AUTO")
+    set(_bharat_rt_objects "128,64,32,16,8,8,4,4")
+endif()
+if(NOT _bharat_rt_objects MATCHES "^[0-9,/]+$" OR _bharat_rt_objects MATCHES "^/|//|/$")
+    message(FATAL_ERROR "BHARAT_KMEM_RT_OBJECTS must be AUTO or groups of eight numbers (got '${BHARAT_KMEM_RT_OBJECTS}')")
+endif()
+string(REPLACE "/" ";" _bharat_rt_groups "${_bharat_rt_objects}")
+list(LENGTH _bharat_rt_groups BHARAT_KMEM_RT_GROUPS_RESOLVED)
+if(BHARAT_KMEM_RT_GROUPS_RESOLVED GREATER 32)
+    message(FATAL_ERROR "BHARAT_KMEM_RT_OBJECTS has groups for more than 32 CPUs")
+endif()
+set(BHARAT_KMEM_RT_OBJECTS_RESOLVED "")
+set(_bharat_rt_most 32)
+set(_bharat_rt_kib "")
+foreach(_group IN LISTS _bharat_rt_groups)
+    if(NOT _group MATCHES "^(0|[1-9][0-9]*)(,(0|[1-9][0-9]*))*$")
+        message(FATAL_ERROR "BHARAT_KMEM_RT_OBJECTS: '${_group}' is not a list of numbers")
+    endif()
+    string(REPLACE "," ";" _counts "${_group}")
+    list(LENGTH _counts _count_of_sizes)
+    if(NOT _count_of_sizes EQUAL 8)
+        message(FATAL_ERROR "BHARAT_KMEM_RT_OBJECTS: '${_group}' must have eight numbers, for 32 to 4096 bytes")
+    endif()
+    set(_size 32)
+    set(_pages_of_cpu 0)
+    set(_rounded "")
+    foreach(_count IN LISTS _counts)
+        if(_count GREATER 256)
+            message(FATAL_ERROR "BHARAT_KMEM_RT_OBJECTS: at most 256 objects of a size (got ${_count})")
+        endif()
+        if(_count GREATER 0)
+            set(_pages 1)
+            math(EXPR _bytes "${_count} * ${_size}")
+            while(_bytes GREATER 4096)
+                math(EXPR _pages "${_pages} * 2")
+                math(EXPR _bytes "(${_bytes} + 1) / 2")
+            endwhile()
+            math(EXPR _count "${_pages} * 4096 / ${_size}")
+            math(EXPR _pages_of_cpu "${_pages_of_cpu} + ${_pages}")
+        endif()
+        if(_count GREATER _bharat_rt_most)
+            set(_bharat_rt_most ${_count})
+        endif()
+        list(APPEND _rounded ${_count})
+        math(EXPR _size "${_size} * 2")
+    endforeach()
+    list(JOIN _rounded ", " _rounded)
+    string(APPEND BHARAT_KMEM_RT_OBJECTS_RESOLVED "{${_rounded}}, ")
+    math(EXPR _kib "${_pages_of_cpu} * 4")
+    list(APPEND _bharat_rt_kib ${_kib})
+endforeach()
+math(EXPR BHARAT_KMEM_RT_WORDS_RESOLVED "(${_bharat_rt_most} + 31) / 32")
+if(BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "RT_POOL")
+    message(STATUS "Reserved for real-time threads, KiB for each CPU from 0, the last also for further ones: ${_bharat_rt_kib}")
+endif()
 
 # Platform Firmware
 set(BHARAT_PLATFORM_FIRMWARE "" CACHE STRING "Target platform firmware (e.g., ACPI, FDT)")
@@ -330,6 +409,37 @@ else()
     set(BHARAT_KERNEL_PROFILE_RESOLVED "GP")
 endif()
 message(STATUS "Configuring for Kernel Execution Profile: ${BHARAT_KERNEL_PROFILE_RESOLVED}")
+
+# For products in which no program may take a whole CPU, see ADR-057
+option(BHARAT_SCHED_BUDGET_REQUIRED "Real-time priority only for programs with a time budget (RT and MIX)" OFF)
+if(BHARAT_SCHED_BUDGET_REQUIRED AND BHARAT_KERNEL_PROFILE_RESOLVED STREQUAL "GP")
+    message(FATAL_ERROR "BHARAT_SCHED_BUDGET_REQUIRED needs a kernel with time budgets, so the execution profile RT or MIX")
+endif()
+# With the option, only these boot modules start with a system priority, which needs no budget
+set(BHARAT_SCHED_SYSTEM_MODULES "services/namesvc;services/process_manager" CACHE STRING
+    "Boot modules that are trusted system components")
+# Time in every period that no program gets as a budget, so that the kernel and the services go on.
+# One number for each CPU from CPU 0 on, and the last one also for all others. 0 keeps nothing.
+set(BHARAT_SCHED_SYSTEM_BUDGET_US "0" CACHE STRING "Microseconds kept for the system on each CPU (RT and MIX)")
+set(BHARAT_SCHED_SYSTEM_PERIOD_US "10000" CACHE STRING "The period of that time in microseconds")
+if(NOT BHARAT_SCHED_SYSTEM_PERIOD_US MATCHES "^[1-9][0-9]*$" OR BHARAT_SCHED_SYSTEM_PERIOD_US GREATER 10000000
+   OR BHARAT_SCHED_SYSTEM_PERIOD_US LESS 4000)
+    message(FATAL_ERROR "BHARAT_SCHED_SYSTEM_PERIOD_US has to be from 4000, the longest tick, to 10000000")
+endif()
+set(BHARAT_SCHED_KEEPS_SYSTEM_TIME OFF)
+foreach(kept_us IN LISTS BHARAT_SCHED_SYSTEM_BUDGET_US)
+    if(NOT kept_us MATCHES "^[0-9]+$" OR NOT kept_us LESS BHARAT_SCHED_SYSTEM_PERIOD_US)
+        message(FATAL_ERROR "BHARAT_SCHED_SYSTEM_BUDGET_US: ${kept_us} is no number below the period")
+    endif()
+    if(kept_us GREATER 0)
+        set(BHARAT_SCHED_KEEPS_SYSTEM_TIME ON)
+    endif()
+endforeach()
+if(BHARAT_SCHED_KEEPS_SYSTEM_TIME AND BHARAT_KERNEL_PROFILE_RESOLVED STREQUAL "GP")
+    message(FATAL_ERROR "BHARAT_SCHED_SYSTEM_BUDGET_US needs a kernel with time budgets, so the execution profile RT or MIX")
+endif()
+list(JOIN BHARAT_SCHED_SYSTEM_BUDGET_US "U, " BHARAT_SCHED_SYSTEM_BUDGET_LIST)
+string(APPEND BHARAT_SCHED_SYSTEM_BUDGET_LIST "U")
 message(STATUS "Configuring for Device Profile: ${BHARAT_DEVICE_PROFILE}")
 message(STATUS "Configuring for Personality Profile: ${BHARAT_PERSONALITY_PROFILE}")
 message(STATUS "Architecture: ${BHARAT_ARCH_FAMILY}-${BHARAT_ARCH_BITS} (${BHARAT_ARCH_VARIANT})")
@@ -555,6 +665,223 @@ else()
 endif()
 message(STATUS "Diagnostic capacities: console=${BHARAT_CONSOLE_RING_CAPACITY_RESOLVED}, trace=${BHARAT_TRACE_BUFFER_SIZE_RESOLVED}, fast_trace=${BHARAT_FAST_TRACE_BUFFER_SIZE_RESOLVED}")
 
+set(BHARAT_IPC_ENDPOINTS_PER_CORE "AUTO" CACHE STRING "Per-core IPC endpoint table capacity (AUTO or integer 4..256)")
+set(BHARAT_MK_AUX_CHANNELS "AUTO" CACHE STRING "Auxiliary multikernel channel slots (AUTO or integer 1..64)")
+set(BHARAT_MK_RING_CAPACITY "AUTO" CACHE STRING "Default multikernel URPC ring capacity (AUTO or integer 2..128)")
+
+if(BHARAT_IPC_ENDPOINTS_PER_CORE STREQUAL "AUTO")
+    if((BHARAT_DEVICE_PROFILE STREQUAL "RTOS"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "DRONE"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "ROBOT"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_ECU") AND BHARAT_PROFILE_MPU_ONLY)
+        set(BHARAT_IPC_ENDPOINTS_PER_CORE_RESOLVED 8)
+    elseif(BHARAT_DEVICE_PROFILE STREQUAL "RTOS"
+           OR BHARAT_DEVICE_PROFILE STREQUAL "DRONE"
+           OR BHARAT_DEVICE_PROFILE STREQUAL "ROBOT"
+           OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_ECU")
+        set(BHARAT_IPC_ENDPOINTS_PER_CORE_RESOLVED 16)
+    elseif(BHARAT_PROFILE_MMU_LITE)
+        set(BHARAT_IPC_ENDPOINTS_PER_CORE_RESOLVED 32)
+    else()
+        set(BHARAT_IPC_ENDPOINTS_PER_CORE_RESOLVED 64)
+    endif()
+else()
+    if(NOT BHARAT_IPC_ENDPOINTS_PER_CORE MATCHES "^[1-9][0-9]*$"
+       OR BHARAT_IPC_ENDPOINTS_PER_CORE LESS 4
+       OR BHARAT_IPC_ENDPOINTS_PER_CORE GREATER 256)
+        message(FATAL_ERROR "BHARAT_IPC_ENDPOINTS_PER_CORE must be AUTO or an integer in 4..256 without leading zeros (got '${BHARAT_IPC_ENDPOINTS_PER_CORE}')")
+    endif()
+    set(BHARAT_IPC_ENDPOINTS_PER_CORE_RESOLVED ${BHARAT_IPC_ENDPOINTS_PER_CORE})
+endif()
+
+if(BHARAT_MK_AUX_CHANNELS STREQUAL "AUTO")
+    if((BHARAT_DEVICE_PROFILE STREQUAL "RTOS"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "DRONE"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "ROBOT"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_ECU") AND BHARAT_MAX_CORES EQUAL 1)
+        set(BHARAT_MK_AUX_CHANNELS_RESOLVED 2)
+    elseif((BHARAT_DEVICE_PROFILE STREQUAL "EDGE"
+            OR BHARAT_DEVICE_PROFILE STREQUAL "MOBILE"
+            OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_INFOTAINMENT") AND BHARAT_MAX_CORES LESS_EQUAL 4)
+        set(BHARAT_MK_AUX_CHANNELS_RESOLVED 4)
+    else()
+        set(BHARAT_MK_AUX_CHANNELS_RESOLVED 8)
+    endif()
+else()
+    if(NOT BHARAT_MK_AUX_CHANNELS MATCHES "^[1-9][0-9]*$"
+       OR BHARAT_MK_AUX_CHANNELS LESS 1
+       OR BHARAT_MK_AUX_CHANNELS GREATER 64)
+        message(FATAL_ERROR "BHARAT_MK_AUX_CHANNELS must be AUTO or an integer in 1..64 without leading zeros (got '${BHARAT_MK_AUX_CHANNELS}')")
+    endif()
+    set(BHARAT_MK_AUX_CHANNELS_RESOLVED ${BHARAT_MK_AUX_CHANNELS})
+endif()
+
+if(BHARAT_MK_RING_CAPACITY STREQUAL "AUTO")
+    if(BHARAT_DEVICE_PROFILE STREQUAL "RTOS"
+       OR BHARAT_DEVICE_PROFILE STREQUAL "DRONE"
+       OR BHARAT_DEVICE_PROFILE STREQUAL "ROBOT"
+       OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_ECU")
+        set(BHARAT_MK_RING_CAPACITY_RESOLVED 8)
+    elseif(BHARAT_DEVICE_PROFILE STREQUAL "EDGE"
+           OR BHARAT_DEVICE_PROFILE STREQUAL "MOBILE"
+           OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_INFOTAINMENT")
+        set(BHARAT_MK_RING_CAPACITY_RESOLVED 16)
+    else()
+        set(BHARAT_MK_RING_CAPACITY_RESOLVED 32)
+    endif()
+else()
+    if(NOT BHARAT_MK_RING_CAPACITY MATCHES "^[1-9][0-9]*$"
+       OR BHARAT_MK_RING_CAPACITY LESS 2
+       OR BHARAT_MK_RING_CAPACITY GREATER 128)
+        message(FATAL_ERROR "BHARAT_MK_RING_CAPACITY must be AUTO or an integer in 2..128 without leading zeros (got '${BHARAT_MK_RING_CAPACITY}')")
+    endif()
+    set(BHARAT_MK_RING_CAPACITY_RESOLVED ${BHARAT_MK_RING_CAPACITY})
+endif()
+message(STATUS "IPC/MK capacities: endpoints_per_core=${BHARAT_IPC_ENDPOINTS_PER_CORE_RESOLVED}, mk_aux_channels=${BHARAT_MK_AUX_CHANNELS_RESOLVED}, mk_ring_capacity=${BHARAT_MK_RING_CAPACITY_RESOLVED}")
+
+set(BHARAT_IRQ_MAX_DESCRIPTORS "AUTO" CACHE STRING "Maximum virtual IRQ descriptors (AUTO or integer 16..1024)")
+set(BHARAT_IRQ_MAX_SHARED_ACTIONS "AUTO" CACHE STRING "Maximum shared handlers per IRQ descriptor (AUTO or integer 1..8)")
+set(BHARAT_IRQ_MAX_DOMAINS "AUTO" CACHE STRING "Maximum IRQ domains (AUTO or integer 1..64)")
+set(BHARAT_IRQ_MAX_MAPPINGS "AUTO" CACHE STRING "Maximum IRQ domain mappings (AUTO or integer 16..2048)")
+set(BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY "AUTO" CACHE STRING "Per-CPU IRQ deferred work queue capacity (AUTO or integer 8..512)")
+
+if(BHARAT_IRQ_MAX_DESCRIPTORS STREQUAL "AUTO")
+    if((BHARAT_DEVICE_PROFILE STREQUAL "RTOS"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "DRONE"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "ROBOT"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_ECU")
+       AND BHARAT_PROFILE_MPU_ONLY
+       AND BHARAT_MAX_CORES EQUAL 1)
+        set(BHARAT_IRQ_MAX_DESCRIPTORS_RESOLVED 128)
+    else()
+        set(BHARAT_IRQ_MAX_DESCRIPTORS_RESOLVED 256)
+    endif()
+else()
+    if(NOT BHARAT_IRQ_MAX_DESCRIPTORS MATCHES "^[1-9][0-9]*$"
+       OR BHARAT_IRQ_MAX_DESCRIPTORS LESS 16
+       OR BHARAT_IRQ_MAX_DESCRIPTORS GREATER 1024)
+        message(FATAL_ERROR "BHARAT_IRQ_MAX_DESCRIPTORS must be AUTO or an integer in 16..1024 without leading zeros (got '${BHARAT_IRQ_MAX_DESCRIPTORS}')")
+    endif()
+    set(BHARAT_IRQ_MAX_DESCRIPTORS_RESOLVED ${BHARAT_IRQ_MAX_DESCRIPTORS})
+endif()
+
+if(BHARAT_IRQ_MAX_SHARED_ACTIONS STREQUAL "AUTO")
+    if((BHARAT_DEVICE_PROFILE STREQUAL "RTOS"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "DRONE"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "ROBOT"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_ECU")
+       AND BHARAT_PROFILE_MPU_ONLY
+       AND BHARAT_MAX_CORES EQUAL 1)
+        set(BHARAT_IRQ_MAX_SHARED_ACTIONS_RESOLVED 2)
+    else()
+        set(BHARAT_IRQ_MAX_SHARED_ACTIONS_RESOLVED 4)
+    endif()
+else()
+    if(NOT BHARAT_IRQ_MAX_SHARED_ACTIONS MATCHES "^[1-9][0-9]*$"
+       OR BHARAT_IRQ_MAX_SHARED_ACTIONS LESS 1
+       OR BHARAT_IRQ_MAX_SHARED_ACTIONS GREATER 8)
+        message(FATAL_ERROR "BHARAT_IRQ_MAX_SHARED_ACTIONS must be AUTO or an integer in 1..8 without leading zeros (got '${BHARAT_IRQ_MAX_SHARED_ACTIONS}')")
+    endif()
+    set(BHARAT_IRQ_MAX_SHARED_ACTIONS_RESOLVED ${BHARAT_IRQ_MAX_SHARED_ACTIONS})
+endif()
+
+if(BHARAT_IRQ_MAX_DOMAINS STREQUAL "AUTO")
+    if((BHARAT_DEVICE_PROFILE STREQUAL "RTOS"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "DRONE"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "ROBOT"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_ECU") AND BHARAT_MAX_CORES EQUAL 1)
+        set(BHARAT_IRQ_MAX_DOMAINS_RESOLVED 8)
+    elseif(BHARAT_DEVICE_PROFILE STREQUAL "EDGE"
+           OR BHARAT_DEVICE_PROFILE STREQUAL "MOBILE"
+           OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_INFOTAINMENT")
+        set(BHARAT_IRQ_MAX_DOMAINS_RESOLVED 16)
+    else()
+        set(BHARAT_IRQ_MAX_DOMAINS_RESOLVED 32)
+    endif()
+else()
+    if(NOT BHARAT_IRQ_MAX_DOMAINS MATCHES "^[1-9][0-9]*$"
+       OR BHARAT_IRQ_MAX_DOMAINS LESS 1
+       OR BHARAT_IRQ_MAX_DOMAINS GREATER 64)
+        message(FATAL_ERROR "BHARAT_IRQ_MAX_DOMAINS must be AUTO or an integer in 1..64 without leading zeros (got '${BHARAT_IRQ_MAX_DOMAINS}')")
+    endif()
+    set(BHARAT_IRQ_MAX_DOMAINS_RESOLVED ${BHARAT_IRQ_MAX_DOMAINS})
+endif()
+
+if(BHARAT_IRQ_MAX_MAPPINGS STREQUAL "AUTO")
+    if((BHARAT_DEVICE_PROFILE STREQUAL "RTOS"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "DRONE"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "ROBOT"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_ECU")
+       AND BHARAT_PROFILE_MPU_ONLY
+       AND BHARAT_MAX_CORES EQUAL 1
+       AND ARCH STREQUAL "riscv32")
+        set(BHARAT_IRQ_MAX_MAPPINGS_RESOLVED 160)
+    elseif(ARCH STREQUAL "arm32" OR ARCH STREQUAL "riscv32")
+        set(BHARAT_IRQ_MAX_MAPPINGS_RESOLVED 288)
+    else()
+        set(BHARAT_IRQ_MAX_MAPPINGS_RESOLVED 512)
+    endif()
+else()
+    if(NOT BHARAT_IRQ_MAX_MAPPINGS MATCHES "^[1-9][0-9]*$"
+       OR BHARAT_IRQ_MAX_MAPPINGS LESS 16
+       OR BHARAT_IRQ_MAX_MAPPINGS GREATER 2048)
+        message(FATAL_ERROR "BHARAT_IRQ_MAX_MAPPINGS must be AUTO or an integer in 16..2048 without leading zeros (got '${BHARAT_IRQ_MAX_MAPPINGS}')")
+    endif()
+    set(BHARAT_IRQ_MAX_MAPPINGS_RESOLVED ${BHARAT_IRQ_MAX_MAPPINGS})
+endif()
+
+if(BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY STREQUAL "AUTO")
+    if((BHARAT_DEVICE_PROFILE STREQUAL "RTOS"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "DRONE"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "ROBOT"
+        OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_ECU") AND BHARAT_MAX_CORES EQUAL 1)
+        set(BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY_RESOLVED 32)
+    elseif(BHARAT_DEVICE_PROFILE STREQUAL "EDGE"
+           OR BHARAT_DEVICE_PROFILE STREQUAL "MOBILE"
+           OR BHARAT_DEVICE_PROFILE STREQUAL "AUTOMOTIVE_INFOTAINMENT")
+        set(BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY_RESOLVED 64)
+    else()
+        set(BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY_RESOLVED 128)
+    endif()
+else()
+    if(NOT BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY MATCHES "^[1-9][0-9]*$"
+       OR BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY LESS 8
+       OR BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY GREATER 512)
+        message(FATAL_ERROR "BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY must be AUTO or an integer in 8..512 without leading zeros (got '${BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY}')")
+    endif()
+    set(BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY_RESOLVED ${BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY})
+endif()
+message(STATUS "IRQ capacities: descriptors=${BHARAT_IRQ_MAX_DESCRIPTORS_RESOLVED}, shared_actions=${BHARAT_IRQ_MAX_SHARED_ACTIONS_RESOLVED}, domains=${BHARAT_IRQ_MAX_DOMAINS_RESOLVED}, mappings=${BHARAT_IRQ_MAX_MAPPINGS_RESOLVED}, deferred=${BHARAT_IRQ_DEFERRED_QUEUE_CAPACITY_RESOLVED}")
+
+# Board-authorized Flash/XIP region (0 = disabled)
+set(BHARAT_FLASH_XIP_BASE "0" CACHE STRING "Board-authorized Flash XIP base physical address (0 = disabled)")
+set(BHARAT_FLASH_XIP_SIZE "0" CACHE STRING "Board-authorized Flash XIP region size in bytes (0 = disabled)")
+if(NOT BHARAT_FLASH_XIP_BASE MATCHES "^(0|0[xX][0-9a-fA-F]+|[1-9][0-9]*)$")
+    message(FATAL_ERROR "BHARAT_FLASH_XIP_BASE must be 0 or an integer/hex literal (got '${BHARAT_FLASH_XIP_BASE}')")
+endif()
+if(NOT BHARAT_FLASH_XIP_SIZE MATCHES "^(0|0[xX][0-9a-fA-F]+|[1-9][0-9]*)$")
+    message(FATAL_ERROR "BHARAT_FLASH_XIP_SIZE must be 0 or an integer/hex literal (got '${BHARAT_FLASH_XIP_SIZE}')")
+endif()
+
+# Opt-in native embedded initial application stack size (0 = canonical 64 KiB default)
+set(BHARAT_NATIVE_EMBEDDED_STACK_SIZE "0" CACHE STRING "Opt-in native embedded user stack size in bytes (0 = 65536 default, or 8192/16384/32768/65536)")
+option(BHARAT_ENABLE_STACK_WATERMARK "Enable diagnostic-only user stack high-water mark instrumentation" OFF)
+if(BHARAT_NATIVE_EMBEDDED_STACK_SIZE STREQUAL "0")
+    set(BHARAT_NATIVE_USER_STACK_SIZE_RESOLVED 65536)
+else()
+    if(NOT BHARAT_NATIVE_EMBEDDED_STACK_SIZE MATCHES "^(8192|16384|32768|65536)$")
+        message(FATAL_ERROR "BHARAT_NATIVE_EMBEDDED_STACK_SIZE must be 0, 8192, 16384, 32768, or 65536 (got '${BHARAT_NATIVE_EMBEDDED_STACK_SIZE}')")
+    endif()
+    if(NOT BHARAT_PERSONALITY_PROFILE STREQUAL "NATIVE")
+        message(FATAL_ERROR "BHARAT_NATIVE_EMBEDDED_STACK_SIZE requires NATIVE personality (got '${BHARAT_PERSONALITY_PROFILE}')")
+    endif()
+    if(NOT BHARAT_PROFILE_MPU_ONLY AND NOT BHARAT_PROFILE_MMU_LITE AND NOT BHARAT_DEVICE_PROFILE STREQUAL "RTOS")
+        message(FATAL_ERROR "BHARAT_NATIVE_EMBEDDED_STACK_SIZE requires MPU, MMU-Lite, or RTOS profile")
+    endif()
+    set(BHARAT_NATIVE_USER_STACK_SIZE_RESOLVED ${BHARAT_NATIVE_EMBEDDED_STACK_SIZE})
+endif()
+message(STATUS "Native user initial stack size: ${BHARAT_NATIVE_USER_STACK_SIZE_RESOLVED} bytes (opt-in=${BHARAT_NATIVE_EMBEDDED_STACK_SIZE}, watermark=${BHARAT_ENABLE_STACK_WATERMARK})")
+
 # Personality Profile
 bharat_set_profile_flag(BHARAT_PERSONALITY_NATIVE "NATIVE" "${BHARAT_PERSONALITY_PROFILE}")
 bharat_set_profile_flag(BHARAT_PERSONALITY_LINUX "LINUX" "${BHARAT_PERSONALITY_PROFILE}")
@@ -594,7 +921,7 @@ endif()
 # What the personalities of this build keep about each thread, in words of 64 bits. A build that
 # runs only native programs gives no memory to it. The whole kernel needs the same value.
 if(BHARAT_ENABLE_COMPAT_LINUX OR BHARAT_BUILD_HOST_TESTS)
-    add_compile_definitions(BHARAT_THREAD_PERSONALITY_WORDS=12)
+    add_compile_definitions(BHARAT_THREAD_PERSONALITY_WORDS=13)
 elseif(BHARAT_ENABLE_SUBSYS_WINDOWS)
     add_compile_definitions(BHARAT_THREAD_PERSONALITY_WORDS=2)
 else()

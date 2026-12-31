@@ -18,6 +18,8 @@ version: 1.0
 
 # Bharat-OS Windows / NT Compatibility Personality (`BH-PT-014`)
 
+See the [syscall catalogue](../syscall/personality-syscall-catalogue.md) for the exact local ABI v1 indices (not Microsoft system service numbers) and the [delivery roadmap](../../roadmap/PERSONALITY-SYSCALL-ROADMAP.md) for the unimplemented PE loader and runtime stages.
+
 ## Overview
 
 The Bharat-OS Windows/NT compatibility personality provides an NT-compatible execution, handle, thread lifecycle, TEB/PEB, and synchronization boundary layered strictly on top of Bharat-OS's native microkernel mechanisms.

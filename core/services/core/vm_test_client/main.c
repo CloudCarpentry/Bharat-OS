@@ -7,6 +7,9 @@
 #include <bharat/vm/client.h>
 #include <libc_check.h>
 #include <thread_check.h>
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+#include "response_bench.h"
+#endif
 
 /* Inside the user range of every build with address translation */
 #define FIRST_ADDRESS 0x60000000ULL
@@ -58,6 +61,15 @@ static int32_t run_many(void) {
 
 /* Returns 0, or the step that failed. */
 static int32_t run(uint32_t mode) {
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    if (mode == BH_VM_TEST_CLIENT_RESPONSE) {
+        const bharat_bootstrap_info_t *own = &bharat_runtime_get_startup()->bootstrap;
+        const bh_share_child_t child = {.process_cap = (uint32_t)own->self_process_cap,
+            .receive_cap = (uint32_t)own->service_receive_endpoint,
+            .event_cap = (uint32_t)own->system_control_endpoint};
+        return response_run_child(&child, own->home_core_id);
+    }
+#endif
 #if defined(BHARAT_SMP_BENCHMARK)
     if (mode >= BH_VM_TEST_CLIENT_BENCHMARK && mode != BH_VM_TEST_CLIENT_MANY &&
         mode != BH_VM_TEST_CLIENT_SHARE && mode != BH_VM_TEST_CLIENT_GREEDY &&

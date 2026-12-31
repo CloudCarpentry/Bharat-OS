@@ -1,0 +1,133 @@
+name: Product footprint regression report
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_revision:
+        description: Git revision to use as the baseline
+        required: true
+        type: string
+      candidate_revision:
+        description: Git revision to use as the candidate (defaults to this workflow run's revision)
+        required: false
+        type: string
+      target:
+        description: Representative product target to build
+        required: true
+        type: choice
+        options:
+          - riscv32_rtos_mpu_small_headless
+          - x86_64_desktop_gui
+      run_smoke:
+        description: Run the existing QEMU smoke test for both revisions
+        required: true
+        default: false
+        type: boolean
+      max_text_growth:
+        description: Optional approved .text growth threshold in bytes
+        required: false
+        type: string
+      max_bss_growth:
+        description: Optional approved .bss growth threshold in bytes
+        required: false
+        type: string
+      max_per_cpu_growth:
+        description: Optional approved per-CPU storage growth threshold in bytes
+        required: false
+        type: string
+      max_packaged_growth:
+        description: Optional approved packaged ELF growth threshold in bytes
+        required: false
+        type: string
+      max_ram_growth:
+        description: Optional approved static lower-bound RAM growth threshold in bytes
+        required: false
+        type: string
+      low_ram_headroom:
+        description: Optional RAM headroom warning threshold in bytes
+        required: false
+        type: string
+      low_flash_headroom:
+        description: Optional Flash headroom warning threshold in bytes
+        required: false
+        type: string
+      low_boot_headroom:
+        description: Optional boot-slot headroom warning threshold in bytes
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out workflow tooling
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install build and QEMU dependencies
+        run: tools/environment/setup.sh --profile build --profile qemu
+      - name: Build and compare isolated revisions
+        env:
+          BASELINE_REVISION: ${{ inputs.baseline_revision }}
+          CANDIDATE_REVISION: ${{ inputs.candidate_revision || github.sha }}
+          TARGET: ${{ inputs.target }}
+          RUN_SMOKE: ${{ inputs.run_smoke }}
+          MAX_TEXT_GROWTH: ${{ inputs.max_text_growth }}
+          MAX_BSS_GROWTH: ${{ inputs.max_bss_growth }}
+          MAX_PER_CPU_GROWTH: ${{ inputs.max_per_cpu_growth }}
+          MAX_PACKAGED_GROWTH: ${{ inputs.max_packaged_growth }}
+          MAX_RAM_GROWTH: ${{ inputs.max_ram_growth }}
+          LOW_RAM_HEADROOM: ${{ inputs.low_ram_headroom }}
+          LOW_FLASH_HEADROOM: ${{ inputs.low_flash_headroom }}
+          LOW_BOOT_HEADROOM: ${{ inputs.low_boot_headroom }}
+        run: |
+          args=(
+            --baseline-revision "$BASELINE_REVISION"
+            --candidate-revision "$CANDIDATE_REVISION"
+            --target "$TARGET"
+            --output-dir build/product-regression-report
+          )
+          if [[ "$RUN_SMOKE" == "true" ]]; then
+            args+=(--smoke)
+          fi
+          if [[ -n "$MAX_TEXT_GROWTH" ]]; then
+            args+=(--max-text-growth "$MAX_TEXT_GROWTH")
+          fi
+          if [[ -n "$MAX_BSS_GROWTH" ]]; then
+            args+=(--max-bss-growth "$MAX_BSS_GROWTH")
+          fi
+          if [[ -n "$MAX_PER_CPU_GROWTH" ]]; then
+            args+=(--max-per-cpu-growth "$MAX_PER_CPU_GROWTH")
+          fi
+          if [[ -n "$MAX_PACKAGED_GROWTH" ]]; then
+            args+=(--max-packaged-growth "$MAX_PACKAGED_GROWTH")
+          fi
+          if [[ -n "$MAX_RAM_GROWTH" ]]; then
+            args+=(--max-ram-growth "$MAX_RAM_GROWTH")
+          fi
+          if [[ -n "$LOW_RAM_HEADROOM" ]]; then
+            args+=(--low-ram-headroom-bytes "$LOW_RAM_HEADROOM")
+          fi
+          if [[ -n "$LOW_FLASH_HEADROOM" ]]; then
+            args+=(--low-flash-headroom-bytes "$LOW_FLASH_HEADROOM")
+          fi
+          if [[ -n "$LOW_BOOT_HEADROOM" ]]; then
+            args+=(--low-boot-headroom-bytes "$LOW_BOOT_HEADROOM")
+          fi
+          python3 tools/build/compare_build_revisions.py "${args[@]}"
+      - name: Add comparison summary
+        if: always() && hashFiles('build/product-regression-report/comparison.md') != ''
+        run: cat build/product-regression-report/comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-footprint-regression-${{ inputs.target }}
+          path: build/product-regression-report/
+          if-no-files-found: ignore
+          retention-days: 30

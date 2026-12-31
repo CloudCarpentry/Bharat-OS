@@ -1,7 +1,9 @@
 from pathlib import Path
 import json
+import subprocess
 
 from tools.build.models import ArtifactRecord, BuildOutputs, PackageOutputs, PackagePlan, ResolvedTarget
+from tools.build.footprint_comparison import FootprintReportError, build_configuration
 from tools.build.paths import get_manifest_dir, get_packaged_dir
 from tools.build.service_graph import ENERGY_EXECUTABLES, ENERGY_PROGRAMS, MACHINE_PROGRAMS, WINDOW_PROGRAMS
 from tools.pack_resolver import image
@@ -339,9 +341,44 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
     return outputs
 
 
+def package_flash_xip_modules(
+    plan: PackagePlan,
+    *,
+    flash_origin: int,
+    flash_size: int,
+    sram_origin: int,
+    sram_size: int,
+    modules: list[tuple[str, Path]],
+    max_mpu_regions: int = 8,
+    stack_bytes: int = 4096,
+    min_region_align: int = 4,
+    pad_to_flash_size: bool = False,
+) -> tuple[Path, Path, dict]:
+    """Package board-authorized native XIP ELF modules using flash_xip_packager."""
+    from tools.package.flash_xip_packager import package_flash_xip_images
+
+    out_bin = plan.packaged_dir / "flash_xip.bin"
+    out_manifest = plan.manifest_dir / "flash-xip-manifest.json"
+    manifest = package_flash_xip_images(
+        flash_origin=flash_origin,
+        flash_size=flash_size,
+        sram_origin=sram_origin,
+        sram_size=sram_size,
+        modules=modules,
+        output_bin=out_bin,
+        output_manifest=out_manifest,
+        max_mpu_regions=max_mpu_regions,
+        stack_bytes=stack_bytes,
+        min_region_align=min_region_align,
+        pad_to_flash_size=pad_to_flash_size,
+    )
+    return out_bin, out_manifest, manifest
+
+
 def _write_footprint_report(plan: PackagePlan, artifacts: list[ArtifactRecord]) -> Path:
     from tools.build.footprint import evaluate_target_footprint
 
+    repo_root = Path(__file__).resolve().parents[2]
     report_path = plan.manifest_dir / "footprint-report.json"
     by_kind = {}
     elf_path = None
@@ -364,17 +401,31 @@ def _write_footprint_report(plan: PackagePlan, artifacts: list[ArtifactRecord]) 
 
     eval_result = evaluate_target_footprint(
         plan.target,
-        Path(__file__).resolve().parents[2],
+        repo_root,
         elf_path=elf_path,
         map_path=map_path,
         strict=False,
     )
+
+    configuration = None
+    configuration_error = None
+    if eval_result.get("elf_measurement") is not None:
+        try:
+            if plan.build_outputs.build_dir is None:
+                raise FootprintReportError("Package plan does not identify its build directory")
+            configuration = build_configuration(plan.target, plan.build_outputs.build_dir)
+            eval_result["elf_measurement"]["configuration"] = configuration
+        except FootprintReportError as exc:
+            configuration_error = str(exc)
 
     payload = {
         "target": plan.target.name,
         "arch": plan.target.arch,
         "footprint_profile": plan.target.footprint_profile,
         "status": eval_result["status"],
+        "configuration": configuration,
+        "configuration_error": configuration_error,
+        "provenance": _footprint_provenance(repo_root),
         "binary_size_breakdown_bytes": by_kind,
         "total_artifact_size_bytes": sum(by_kind.values()),
         "elf_measurement": eval_result.get("elf_measurement"),
@@ -382,5 +433,33 @@ def _write_footprint_report(plan: PackagePlan, artifacts: list[ArtifactRecord]) 
         "region_validation": eval_result.get("region_validation"),
     }
     with open(report_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
+        json.dump(payload, f, indent=2, sort_keys=True)
     return report_path
+
+
+def _footprint_provenance(repo_root: Path) -> dict[str, object]:
+    """Record Git provenance without using it as a comparison compatibility key."""
+    try:
+        revision = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "--verify", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if revision.returncode != 0:
+            return {}
+        dirty = subprocess.run(
+            ["git", "-C", str(repo_root), "diff-index", "--quiet", "HEAD", "--"],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        if dirty.returncode not in (0, 1):
+            return {"revision": revision.stdout.strip()}
+        return {
+            "revision": revision.stdout.strip(),
+            "dirty_tracked_files": dirty.returncode == 1,
+        }
+    except (OSError, subprocess.TimeoutExpired):
+        return {}

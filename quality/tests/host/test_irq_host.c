@@ -286,6 +286,47 @@ void test_msi_and_remaining_conformance(void) {
     printf("  [TEST] test_msi_and_remaining_conformance: PASS\n");
 }
 
+static int failing_domain_map(irq_domain_t* domain, uint32_t virq, uint32_t hwirq) {
+    (void)domain; (void)virq; (void)hwirq;
+    return -1;
+}
+
+void test_irq_domain_rollback_and_overflow(void) {
+    // 1. Overflowing range (irq_base near UINT32_MAX) must not falsely accept virq=0
+    irq_domain_t* high = irq_domain_create("high-wrap", 0xFFFFFFF8U, 16U, NULL);
+    assert(high != NULL);
+    assert(irq_domain_map(high, 0U, 1U) < 0);
+
+    // 2. Failed controller map callback must roll back g_maps slot so it can be reused
+    irq_domain_t* rb = irq_domain_create("rollback-dom", 500U, 8U, NULL);
+    assert(rb != NULL);
+    rb->map = failing_domain_map;
+    assert(irq_domain_map(rb, 501U, 11U) < 0);
+    rb->map = NULL;
+    assert(irq_domain_map(rb, 501U, 11U) == 0);
+    assert(irq_domain_translate(rb, 11U) == 501U);
+    assert(irq_domain_unmap(rb, 501U) == 0);
+
+    printf("  [TEST] test_irq_domain_rollback_and_overflow: PASS\n");
+}
+
+void test_irq_boundary_and_latency(void) {
+    hal_irq_generic_init_boot();
+
+    // Out-of-bounds virq must fail cleanly
+    bh_irq_handle_t bad_h = 0;
+    assert(bh_irq_register(0xFFFFU, test_handler_a, NULL, 0, "oob", &dev_a, &bad_h) == K_ERR_INVALID_ARG);
+
+    // Valid registration + dispatch + unregistration loop
+    for (int i = 0; i < 100; i++) {
+        bh_irq_handle_t h = 0;
+        assert(bh_irq_register(10, test_handler_a, NULL, 0, "bench", &dev_a, &h) == K_OK);
+        assert(bh_irq_dispatch(10) == K_OK);
+        assert(bh_irq_unregister(h, &dev_a) == K_OK);
+    }
+    printf("  [TEST] test_irq_boundary_and_latency: PASS\n");
+}
+
 int main(void) {
     printf("[HOST TEST] Starting Core IRQ Suite...\n");
 
@@ -299,7 +340,9 @@ int main(void) {
     test_spurious_and_storm_quarantine();
     test_vector_allocation_and_reservations();
     test_msi_and_remaining_conformance();
+    test_irq_domain_rollback_and_overflow();
+    test_irq_boundary_and_latency();
 
-    printf("[HOST TEST] All 20 IRQ scenarios completed successfully!\n");
+    printf("[HOST TEST] All 22 IRQ scenarios completed successfully!\n");
     return 0;
 }

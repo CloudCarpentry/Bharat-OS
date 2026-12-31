@@ -50,6 +50,14 @@ kernel:
 boot:
   protocol: opensbi_payload
   artifact_format: elf
+  # QEMU places this initrd immediately before the DTB. Include the 4 KiB
+  # loader alignment in the declared 128 KiB slot.
+  init_module_region:
+    name: qemu-initrd-boot-programs
+    origin: 0x801E0000
+    length: 0x20000
+    alignment: 0x1000
+    next_region: device-tree
   dtb:
     mode: qemu_generated
 

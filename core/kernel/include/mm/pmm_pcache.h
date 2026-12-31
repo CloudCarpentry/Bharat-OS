@@ -12,10 +12,8 @@
 // Scoped to order-0 only for Phase 1
 #define PMM_PCACHE_ORDER 0
 #define PMM_PCACHE_HIGH 128U
-#define PMM_PCACHE_LOW  64U
 #define PMM_REFILL_BATCH 32U
-#define PMM_DRAIN_BATCH 32U
-#define PMM_REMOTE_BATCH 32U
+#define PMM_REMOTE_BATCH 8U // An allocation takes back at most this many
 #define PMM_INBOX_SIZE 256U // Max remote frees pending per core
 
 // Remote Free Inbox (MPSC bounded queue)
@@ -59,9 +57,20 @@ typedef struct {
 
 extern pmm_core_state_t g_pmm_cores[BHARAT_MAX_CPUS];
 
+/* Whether the CPU allocates and takes its freed pages back. Only the CPU itself says so, and all
+ * may ask. The inbox of every CPU is ready before, so nothing else has to be visible with it. */
+static inline bool pmm_core_is_active(uint32_t core_id) {
+    return __atomic_load_n(&g_pmm_cores[core_id].active, __ATOMIC_RELAXED);
+}
+static inline void pmm_core_set_active(uint32_t core_id, bool active) {
+    __atomic_store_n(&g_pmm_cores[core_id].active, active, __ATOMIC_RELAXED);
+}
+
 void pmm_pcache_init_all(void);
 void pmm_core_local_init(uint32_t core_id);
-void pmm_drain_remote_frees(uint32_t core_id);
+/* Takes back pages that other cores freed, at most PMM_REMOTE_BATCH, and returns how many. */
+uint32_t pmm_drain_remote_frees(uint32_t core_id);
+uint32_t pmm_pcache_take_remote_frees(uint32_t core_id, phys_addr_t pages[PMM_REMOTE_BATCH]);
 
 /**
  * @brief Enqueue a page for remote free to its owner core.

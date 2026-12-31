@@ -84,6 +84,7 @@ void boot_info_init(boot_info_t *bi);
 int boot_info_add_mem_region(boot_info_t *bi, uint64_t phys_start, uint64_t size, boot_mem_type_t type);
 
 int boot_info_add_module(boot_info_t *bi, uint64_t phys_start, uint64_t size, const char *name);
+int boot_info_discover_flash_xip(boot_info_t *bi, uint64_t flash_base, uint64_t flash_size);
 
 int boot_info_set_cmdline(boot_info_t *bi, const char *cmdline, size_t len);
 

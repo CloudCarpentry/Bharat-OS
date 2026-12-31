@@ -10,6 +10,7 @@
 #include "debug/mm_invariants.h"
 #include "hal/hal.h"
 #include "hal/hal_pt.h"
+#include "../sched/long_work_stub.h"
 #include "mm/aspace.h"
 #include "mm/demand_region.h"
 #include "hal/hal_mm.h"
@@ -64,6 +65,7 @@ static const prot_domain_t *g_copy_domain;
 static bool g_map_fails;
 static bool g_flush_fails;
 static uint32_t g_flushes;
+static uint32_t g_unmaps; /* each of them may wait for all CPUs */
 static bool g_stale; /* a CPU may still use an entry that has been taken away */
 static bool g_stale_page[PAGES]; /* the page that it leads to */
 static bool g_has_contents; /* new pages take the place of others */
@@ -87,10 +89,14 @@ int prot_domain_map_region(prot_domain_t *domain, uintptr_t vaddr, uintptr_t pad
     return K_OK;
 }
 int prot_domain_unmap_region(prot_domain_t *domain, uintptr_t vaddr, size_t size) {
-    assert(size == PAGE_SIZE);
-    if (entry_of(domain, vaddr)->physical == 0U) return K_ERR_VM_UNMAPPED;
-    g_stale_page[index_of(entry_of(domain, vaddr)->physical)] = true;
-    *entry_of(domain, vaddr) = (entry_t){0};
+    assert(size != 0U && size % PAGE_SIZE == 0U);
+    for (size_t at = 0U; at < size; at += PAGE_SIZE)
+        if (entry_of(domain, vaddr + at)->physical == 0U) return K_ERR_VM_UNMAPPED;
+    for (size_t at = 0U; at < size; at += PAGE_SIZE) {
+        g_stale_page[index_of(entry_of(domain, vaddr + at)->physical)] = true;
+        *entry_of(domain, vaddr + at) = (entry_t){0};
+    }
+    ++g_unmaps;
     g_stale = true;
     return K_OK;
 }
@@ -393,6 +399,42 @@ static void test_linux_style_parts(void) {
     assert(vm_unmap_region(g_space, AT(0), 6U * PAGE_SIZE) == K_OK);
     assert(used_pages() == 0U && g_space->region_count == 0U && g_account->used == g_idle);
     end();
+}
+
+/* Pages that follow each other are taken away together */
+static void test_pages_go_together(void) {
+    begin();
+    vm_region_t *region = NULL;
+    assert(demand_region_reserve(g_space, AT(0), 6U * PAGE_SIZE, RW, 0U, VM_INHERIT_NONE,
+                                 &region) == K_OK);
+    for (uint32_t i = 0; i < 6U; ++i)
+        assert(touch(AT(i), VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    g_unmaps = 0U;
+    assert(vm_unmap_region(g_space, AT(2), PAGE_SIZE) == K_OK && g_unmaps == 1U);
+    g_unmaps = 0U;
+    assert(vm_unmap_region(g_space, AT(0), 6U * PAGE_SIZE) == K_OK && g_unmaps == 2U);
+    assert(used_pages() == 0U && g_account->used == g_idle);
+    end();
+}
+
+/* While the thread that removes a program lets others run, they find nothing to use or to free */
+static void others_find_nothing(void) {
+    assert(aspace_lookup_region(g_space, AT(0)) == NULL);
+    assert(aspace_destroy(g_space) == K_ERR_BUSY);
+}
+
+static void test_removal_pauses(void) {
+    begin();
+    vm_region_t *region = NULL;
+    assert(demand_region_reserve(g_space, AT(0), 6U * PAGE_SIZE, RW, 0U, VM_INHERIT_NONE,
+                                 &region) == K_OK);
+    for (uint32_t i = 0; i < 6U; ++i)
+        assert(touch(AT(i), VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    g_long_work_pauses = 0U;
+    g_in_long_work_pause = others_find_nothing;
+    end();
+    g_in_long_work_pause = NULL;
+    assert(g_long_work_pauses >= 6U); /* one for each page */
 }
 
 #ifdef BHARAT_ENABLE_DEMAND_PAGING
@@ -865,6 +907,8 @@ int main(void) {
     test_kernel_ranges();
     test_close_frees_after_the_flush();
     test_linux_style_parts();
+    test_pages_go_together();
+    test_removal_pauses();
     test_copy();
     test_parts_left_out();
     test_shared_until_written();

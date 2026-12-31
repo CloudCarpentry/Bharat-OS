@@ -1,0 +1,82 @@
+# SYNTHETIC TEST FIXTURE FOR BH-DEL-003A.
+# This is NOT a real board. Its offsets, sizes and storage bounds exist only to
+# test the dry-run image layout planner. Do not use it for hardware delivery.
+board: synthetic_del003a_board
+soc: synthetic_soc
+architecture: armv7e-m
+cpu: cortex-m4
+fpu_abi: soft
+
+memory:
+  flash:
+    origin: 0x08000000
+    length: 4M
+    executable: true
+    writable: false
+    type: flash
+  sram:
+    origin: 0x20000000
+    length: 128K
+    executable: false
+    writable: true
+    type: sram
+
+mmio:
+  - name: uart
+    origin: 0x40000000
+    length: 0x1000
+    description: "SYNTHETIC test peripheral"
+
+runtime:
+  kernel_stack: 8K
+  application_stack: 4K
+  heap: 0K
+  mode: static
+
+protection:
+  model: MPU_ONLY
+
+boot:
+  entry: _start
+  vector_location: flash
+  vector_alignment: 4
+
+devices:
+  console: uart
+  timer: systick
+  interrupt_controller: nvic
+  uart_base: 0x40000000
+
+image_layouts:
+  raw:
+    memory_region: flash
+    alignment: 512
+    regions:
+      - name: boot
+        artifact: kernel_bin
+        offset: 0x00000000
+        size: 2M
+        alignment: 4096
+        description: "SYNTHETIC raw boot region"
+      - name: init_module
+        artifact: init_module
+        offset: 0x00200000
+        size: 1M
+        alignment: 4096
+        description: "SYNTHETIC raw boot-module region"
+  sd_card:
+    size: 64M
+    alignment: 512
+    regions:
+      - name: boot
+        artifact: kernel_bin
+        offset: 0x00100000
+        size: 16M
+        alignment: 4096
+        description: "SYNTHETIC SD boot region"
+      - name: init_module
+        artifact: init_module
+        offset: 0x01100000
+        size: 16M
+        alignment: 4096
+        description: "SYNTHETIC SD boot-module region"

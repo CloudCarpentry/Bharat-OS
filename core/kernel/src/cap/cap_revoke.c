@@ -198,7 +198,7 @@ static void cap_node_free(const bh_cap_locator_t *node) {
     entry->next_sibling = cap_locator_null();
     entry->remote_child_cores = 0U;
     entry->remote_depth = 0U;
-    entry->generation++;
+    entry->generation = bh_cap_generation_next(entry->generation);
     entry->state = CAP_STATE_FREE;
     entry->in_use = 0U;
     bh_id_allocator_free(&table->id_allocator, node->slot);

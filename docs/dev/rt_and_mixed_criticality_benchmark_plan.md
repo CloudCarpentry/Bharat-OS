@@ -106,6 +106,7 @@ These are the immediate targets to implement.
 ### BM-2: Scheduler Latency Under Load
 *   **Setup:** One high-priority RT task, several medium GP tasks, background memory churn.
 *   **Metrics:** Dispatch delay, deadline miss count, worst-case jitter.
+*   **State:** Runs in QEMU on ARM64 with `tools/bench/run_response_bench.py`, also for lock hold times and the time with interrupts off. Not yet on a physical board, so there is no worst case.
 
 ### BM-3: IPC Critical-Channel Benchmark
 *   **Setup:** RT producer to RT consumer, then inject GP IPC traffic.

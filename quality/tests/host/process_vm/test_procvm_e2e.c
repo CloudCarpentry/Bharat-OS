@@ -78,10 +78,14 @@ void test_procvm_e2e_lifecycle(void) {
     spawn_req.struct_size = sizeof(spawn_req);
     spawn_req.executable_handle = 0xABCD;
     strcpy(spawn_req.process_name, "e2e_test");
-    spawn_req.priority = 15;
-
     bh_pm_spawn_response_v1_t spawn_resp;
+    /* A system priority is not for the programs of clients */
+    spawn_req.priority = 24;
     int status = bh_pm_handle_spawn_v1(&spawn_req, &spawn_resp);
+    assert(status == BHARAT_IPC_STATUS_ERR_PERM && spawn_resp.status == status);
+    assert(spawn_resp.process_handle == 0);
+    spawn_req.priority = 23;
+    status = bh_pm_handle_spawn_v1(&spawn_req, &spawn_resp);
     assert(status == BHARAT_IPC_STATUS_OK);
     assert(spawn_resp.process_handle != 0);
 

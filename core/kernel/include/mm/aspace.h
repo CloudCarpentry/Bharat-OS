@@ -106,6 +106,7 @@ typedef struct vm_address_space {
 
     uint32_t flags;
     aspace_state_t state;
+    bool being_freed;        // a thread is at that, and may pause
     void *owner;             // process/container owner pointer
 
     uint32_t timing_class;   // From vm_timing_class_t

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 520" role="img" aria-labelledby="title desc">
+<title id="title">Releasing one of 401 pages</title>
+<desc id="desc">Largest of 401 samples in thousands of instructions, before and after BH-KMEM-002. ARM64 12.4 and 0.8. x86_64 34.6 and 1.5. RISC-V 64 47.5 and 2.5. RISC-V 32 MPU 265.1 and 13.0.</desc>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0,0L8,4L0,8z" fill="#94a3b8"/></marker><style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.e{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#334155}.c{font:600 13px ui-monospace,Consolas,monospace;fill:#f1f5f9}.m{text-anchor:middle}.r{text-anchor:end}</style></defs>
+<rect width="1040" height="520" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">Releasing one of 401 pages</text>
+<text x="40" y="74" class="b">Largest of 401 samples, in thousands of instructions. Shorter is better.</text>
+<rect x="40" y="92" width="14" height="14" rx="3" fill="#94a3b8"/>
+<text x="62" y="104" class="b">Before</text>
+<rect x="130" y="92" width="14" height="14" rx="3" fill="#34d399"/>
+<text x="152" y="104" class="b">After</text>
+<text x="40" y="162" class="h">ARM64</text>
+<rect x="190" y="132" width="680" height="20" rx="4" fill="#94a3b8"/>
+<text x="880" y="148" class="h">12.4</text>
+<rect x="190" y="154" width="43.9" height="20" rx="4" fill="#34d399"/>
+<text x="243.9" y="170" class="h">0.8</text>
+<text x="40" y="246" class="h">x86_64</text>
+<rect x="190" y="216" width="680" height="20" rx="4" fill="#94a3b8"/>
+<text x="880" y="232" class="h">34.6</text>
+<rect x="190" y="238" width="29.5" height="20" rx="4" fill="#34d399"/>
+<text x="229.5" y="254" class="h">1.5</text>
+<text x="40" y="330" class="h">RISC-V 64</text>
+<rect x="190" y="300" width="680" height="20" rx="4" fill="#94a3b8"/>
+<text x="880" y="316" class="h">47.5</text>
+<rect x="190" y="322" width="35.8" height="20" rx="4" fill="#34d399"/>
+<text x="235.8" y="338" class="h">2.5</text>
+<text x="40" y="414" class="h">RISC-V 32 MPU</text>
+<rect x="190" y="384" width="680" height="20" rx="4" fill="#94a3b8"/>
+<text x="880" y="400" class="h">265.1</text>
+<rect x="190" y="406" width="33.3" height="20" rx="4" fill="#34d399"/>
+<text x="233.3" y="422" class="h">13.0</text>
+<text x="40" y="482" class="b">Each architecture has its own scale, so compare bars only within a pair.</text>
+<text x="40" y="503" class="b">Counted by the QEMU emulator with four CPUs. These are neither times on hardware nor bounds for the worst case.</text>
+</svg>

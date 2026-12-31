@@ -55,6 +55,8 @@ static void test_mixed_subscriptions(void) {
     memset(&frame, 0, sizeof(frame));
     frame.controller_id = 0u;
     frame.data_len = 8u;
+    frame.dlc = 8u;
+    frame.kind = CAN_FRAME_DATA;
 
     /* Match client 1 only (single delivery despite duplicate subscribe call) */
     frame.id = 0x105u;

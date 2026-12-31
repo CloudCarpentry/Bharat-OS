@@ -1,0 +1,3145 @@
+{
+  "dependency_graph_summary": {
+    "components": 88,
+    "cycles": [],
+    "missing_component_implementations": [
+      {
+        "component": "energy_logger",
+        "required_by_products": [
+          "energy/monitoring"
+        ],
+        "section": "applications"
+      },
+      {
+        "component": "field_gateway",
+        "required_by_products": [
+          "agriculture/gateway"
+        ],
+        "section": "applications"
+      },
+      {
+        "component": "guaranteed_execution_time",
+        "required_by_products": [
+          "industrial/automation"
+        ],
+        "section": "kernel_facilities"
+      },
+      {
+        "component": "inference_server",
+        "required_by_products": [
+          "ai_compute/node"
+        ],
+        "section": "applications"
+      },
+      {
+        "component": "instrument_sequencer",
+        "required_by_products": [
+          "semiconductor/validation"
+        ],
+        "section": "applications"
+      },
+      {
+        "component": "modbus",
+        "required_by_products": [
+          "energy/monitoring",
+          "industrial/automation"
+        ],
+        "section": "protocols"
+      },
+      {
+        "component": "mqtt",
+        "required_by_products": [
+          "agriculture/gateway"
+        ],
+        "section": "protocols"
+      },
+      {
+        "component": "opc_ua",
+        "required_by_products": [],
+        "section": "protocols"
+      },
+      {
+        "component": "scpi",
+        "required_by_products": [
+          "semiconductor/validation"
+        ],
+        "section": "protocols"
+      },
+      {
+        "component": "someip",
+        "required_by_products": [],
+        "section": "protocols"
+      },
+      {
+        "component": "trusted_boot",
+        "required_by_products": [
+          "automotive/gateway"
+        ],
+        "section": "kernel_facilities"
+      },
+      {
+        "component": "uds",
+        "required_by_products": [
+          "automotive/gateway"
+        ],
+        "section": "protocols"
+      },
+      {
+        "component": "vehicle_gateway",
+        "required_by_products": [
+          "automotive/gateway"
+        ],
+        "section": "applications"
+      }
+    ],
+    "product_dependencies": {
+      "agriculture/gateway": {
+        "excluded": [
+          "android_layer",
+          "cpu_stop_test",
+          "kernel_benchmarks",
+          "linux_layer",
+          "screen_output",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "kernel_benchmarks",
+            "linux_layer",
+            "screen_output",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "agriculture",
+        "optional": [
+          "i2c_core",
+          "time_sync"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [
+            "i2c_core"
+          ],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": [
+            "time_sync"
+          ]
+        },
+        "required": [
+          "capability_checks",
+          "field_gateway",
+          "memory_protection",
+          "mqtt",
+          "network_stack",
+          "privilege_checks",
+          "program_restart",
+          "rt_task",
+          "sensor_hub",
+          "virtio_net",
+          "watchdog"
+        ],
+        "required_by_section": {
+          "applications": [
+            "field_gateway"
+          ],
+          "drivers": [
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "memory_protection",
+            "privilege_checks",
+            "program_restart",
+            "watchdog"
+          ],
+          "protocols": [
+            "mqtt"
+          ],
+          "services": [
+            "network_stack",
+            "rt_task",
+            "sensor_hub"
+          ]
+        }
+      },
+      "ai_compute/node": {
+        "excluded": [
+          "android_layer",
+          "cpu_stop_test",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "ai_compute",
+        "optional": [
+          "network_stack",
+          "numa",
+          "telemetrymgr"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [
+            "numa"
+          ],
+          "protocols": [],
+          "services": [
+            "network_stack",
+            "telemetrymgr"
+          ]
+        },
+        "required": [
+          "accelmgr",
+          "capability_checks",
+          "demand_paging",
+          "inference_server",
+          "iommu",
+          "memory_protection",
+          "namesvc",
+          "nvme",
+          "privilege_checks",
+          "process_manager",
+          "several_cpus",
+          "shared_memory",
+          "virtio_net",
+          "vm_manager"
+        ],
+        "required_by_section": {
+          "applications": [
+            "inference_server"
+          ],
+          "drivers": [
+            "nvme",
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "demand_paging",
+            "iommu",
+            "memory_protection",
+            "privilege_checks",
+            "several_cpus",
+            "shared_memory"
+          ],
+          "protocols": [],
+          "services": [
+            "accelmgr",
+            "namesvc",
+            "process_manager",
+            "vm_manager"
+          ]
+        }
+      },
+      "automotive/gateway": {
+        "excluded": [
+          "android_layer",
+          "cpu_stop_test",
+          "kernel_benchmarks",
+          "linux_layer",
+          "screen_output",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "kernel_benchmarks",
+            "linux_layer",
+            "screen_output",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "automotive",
+        "optional": [
+          "can_loopback",
+          "network_stack",
+          "someip",
+          "virtio_net"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_loopback",
+            "virtio_net"
+          ],
+          "kernel_facilities": [],
+          "protocols": [
+            "someip"
+          ],
+          "services": [
+            "network_stack"
+          ]
+        },
+        "required": [
+          "can_core",
+          "can_manager",
+          "capability_checks",
+          "memory_protection",
+          "privilege_checks",
+          "program_restart",
+          "rt_task",
+          "trusted_boot",
+          "uds",
+          "vehicle_gateway",
+          "virt_can",
+          "watchdog"
+        ],
+        "required_by_section": {
+          "applications": [
+            "vehicle_gateway"
+          ],
+          "drivers": [
+            "can_core",
+            "virt_can"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "memory_protection",
+            "privilege_checks",
+            "program_restart",
+            "trusted_boot",
+            "watchdog"
+          ],
+          "protocols": [
+            "uds"
+          ],
+          "services": [
+            "can_manager",
+            "rt_task"
+          ]
+        }
+      },
+      "energy/monitoring": {
+        "excluded": [
+          "can_core",
+          "cpu_stop_test",
+          "kernel_benchmarks",
+          "nvme",
+          "screen_output",
+          "virtio_net",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "nvme",
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "cpu_stop_test",
+            "kernel_benchmarks",
+            "screen_output",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "energy",
+        "optional": [
+          "time_sync"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": [
+            "time_sync"
+          ]
+        },
+        "required": [
+          "capability_checks",
+          "energy_logger",
+          "memory_protection",
+          "modbus",
+          "monotonic_time",
+          "privilege_checks",
+          "program_restart",
+          "rt_task",
+          "serial_ns16550",
+          "watchdog"
+        ],
+        "required_by_section": {
+          "applications": [
+            "energy_logger"
+          ],
+          "drivers": [
+            "serial_ns16550"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "memory_protection",
+            "monotonic_time",
+            "privilege_checks",
+            "program_restart",
+            "watchdog"
+          ],
+          "protocols": [
+            "modbus"
+          ],
+          "services": [
+            "rt_task"
+          ]
+        }
+      },
+      "industrial/automation": {
+        "excluded": [
+          "android_layer",
+          "cpu_stop_test",
+          "kernel_benchmarks",
+          "linux_layer",
+          "screen_output",
+          "virtio_input",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "virtio_input"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "kernel_benchmarks",
+            "linux_layer",
+            "screen_output",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "industrial",
+        "optional": [
+          "i2c_core",
+          "opc_ua",
+          "spi_core",
+          "time_sync"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [
+            "i2c_core",
+            "spi_core"
+          ],
+          "kernel_facilities": [],
+          "protocols": [
+            "opc_ua"
+          ],
+          "services": [
+            "time_sync"
+          ]
+        },
+        "required": [
+          "actuator_manager",
+          "capability_checks",
+          "gpio_core",
+          "guaranteed_execution_time",
+          "machine_controller",
+          "memory_protection",
+          "modbus",
+          "monotonic_time",
+          "privilege_checks",
+          "program_restart",
+          "rt_task",
+          "sensor_hub",
+          "serial_pl011",
+          "watchdog"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "gpio_core",
+            "serial_pl011"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "guaranteed_execution_time",
+            "memory_protection",
+            "monotonic_time",
+            "privilege_checks",
+            "program_restart",
+            "watchdog"
+          ],
+          "protocols": [
+            "modbus"
+          ],
+          "services": [
+            "actuator_manager",
+            "machine_controller",
+            "rt_task",
+            "sensor_hub"
+          ]
+        }
+      },
+      "industrial/conveyor": {
+        "excluded": [
+          "android_layer",
+          "can_core",
+          "can_loopback",
+          "cpu_stop_test",
+          "gpio_core",
+          "i2c_core",
+          "iommu",
+          "kernel_benchmarks",
+          "linux_layer",
+          "nvme",
+          "rt_libc",
+          "screen_output",
+          "spi_core",
+          "virt_can",
+          "virtio_input",
+          "virtio_net",
+          "virtual_watchdog",
+          "watchdog_stall_test",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "can_loopback",
+            "gpio_core",
+            "i2c_core",
+            "nvme",
+            "spi_core",
+            "virt_can",
+            "virtio_input",
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "iommu",
+            "kernel_benchmarks",
+            "linux_layer",
+            "screen_output",
+            "virtual_watchdog",
+            "watchdog_stall_test",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": [
+            "rt_libc"
+          ]
+        },
+        "industry": "industrial",
+        "optional": [],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": []
+        },
+        "required": [
+          "actuator_manager",
+          "capability_checks",
+          "conveyor_simulator",
+          "machine_controller",
+          "memory_protection",
+          "monotonic_time",
+          "privilege_checks",
+          "program_limits",
+          "program_restart",
+          "rt_task",
+          "sensor_hub",
+          "serial_pl011",
+          "service_supervision",
+          "watchdog",
+          "watchdog_6300esb"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "serial_pl011",
+            "watchdog_6300esb"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "memory_protection",
+            "monotonic_time",
+            "privilege_checks",
+            "program_limits",
+            "program_restart",
+            "service_supervision",
+            "watchdog"
+          ],
+          "protocols": [],
+          "services": [
+            "actuator_manager",
+            "conveyor_simulator",
+            "machine_controller",
+            "rt_task",
+            "sensor_hub"
+          ]
+        }
+      },
+      "industrial/monitor": {
+        "excluded": [
+          "android_layer",
+          "can_core",
+          "can_loopback",
+          "cpu_stop_test",
+          "gpio_core",
+          "i2c_core",
+          "iommu",
+          "kernel_benchmarks",
+          "linux_layer",
+          "nvme",
+          "rt_libc",
+          "screen_output",
+          "spi_core",
+          "virt_can",
+          "virtio_input",
+          "virtio_net",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "can_loopback",
+            "gpio_core",
+            "i2c_core",
+            "nvme",
+            "spi_core",
+            "virt_can",
+            "virtio_input",
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "iommu",
+            "kernel_benchmarks",
+            "linux_layer",
+            "screen_output",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": [
+            "rt_libc"
+          ]
+        },
+        "industry": "industrial",
+        "optional": [],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": []
+        },
+        "required": [
+          "capability_checks",
+          "memory_protection",
+          "monotonic_time",
+          "privilege_checks",
+          "program_limits",
+          "program_restart",
+          "rt_task",
+          "serial_pl011"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "serial_pl011"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "memory_protection",
+            "monotonic_time",
+            "privilege_checks",
+            "program_limits",
+            "program_restart"
+          ],
+          "protocols": [],
+          "services": [
+            "rt_task"
+          ]
+        }
+      },
+      "mobile/smartphone_arm64": {
+        "excluded": [
+          "android_layer",
+          "can_core",
+          "can_loopback",
+          "kernel_benchmarks",
+          "linux_hello",
+          "linux_layer",
+          "virt_can",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "can_loopback",
+            "virt_can"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "kernel_benchmarks",
+            "linux_layer",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": [
+            "linux_hello"
+          ]
+        },
+        "industry": "mobile",
+        "optional": [],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": []
+        },
+        "required": [
+          "capability_checks",
+          "ipc_endpoints",
+          "monotonic_time",
+          "namesvc",
+          "per_core_scheduler",
+          "process_manager",
+          "program_limits",
+          "program_threads",
+          "serial_pl011",
+          "shared_memory",
+          "vm_manager"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "serial_pl011"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "ipc_endpoints",
+            "monotonic_time",
+            "per_core_scheduler",
+            "program_limits",
+            "program_threads",
+            "shared_memory"
+          ],
+          "protocols": [],
+          "services": [
+            "namesvc",
+            "process_manager",
+            "vm_manager"
+          ]
+        }
+      },
+      "mobile/smartphone_riscv64": {
+        "excluded": [
+          "android_layer",
+          "can_core",
+          "can_loopback",
+          "kernel_benchmarks",
+          "linux_hello",
+          "linux_layer",
+          "virt_can",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "can_loopback",
+            "virt_can"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "kernel_benchmarks",
+            "linux_layer",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": [
+            "linux_hello"
+          ]
+        },
+        "industry": "mobile",
+        "optional": [],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": []
+        },
+        "required": [
+          "capability_checks",
+          "ipc_endpoints",
+          "monotonic_time",
+          "namesvc",
+          "per_core_scheduler",
+          "process_manager",
+          "program_limits",
+          "program_threads",
+          "serial_ns16550",
+          "shared_memory",
+          "vm_manager"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "serial_ns16550"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "ipc_endpoints",
+            "monotonic_time",
+            "per_core_scheduler",
+            "program_limits",
+            "program_threads",
+            "shared_memory"
+          ],
+          "protocols": [],
+          "services": [
+            "namesvc",
+            "process_manager",
+            "vm_manager"
+          ]
+        }
+      },
+      "mobile/smartphone_x86_64": {
+        "excluded": [
+          "android_layer",
+          "can_core",
+          "can_loopback",
+          "kernel_benchmarks",
+          "linux_hello",
+          "linux_layer",
+          "virt_can",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "can_loopback",
+            "virt_can"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "kernel_benchmarks",
+            "linux_layer",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": [
+            "linux_hello"
+          ]
+        },
+        "industry": "mobile",
+        "optional": [],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": []
+        },
+        "required": [
+          "capability_checks",
+          "ipc_endpoints",
+          "monotonic_time",
+          "namesvc",
+          "per_core_scheduler",
+          "process_manager",
+          "program_limits",
+          "program_threads",
+          "serial_ns16550",
+          "shared_memory",
+          "vm_manager"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "serial_ns16550"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "ipc_endpoints",
+            "monotonic_time",
+            "per_core_scheduler",
+            "program_limits",
+            "program_threads",
+            "shared_memory"
+          ],
+          "protocols": [],
+          "services": [
+            "namesvc",
+            "process_manager",
+            "vm_manager"
+          ]
+        }
+      },
+      "semiconductor/validation": {
+        "excluded": [
+          "android_layer",
+          "cpu_stop_test",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "semiconductor",
+        "optional": [
+          "fpga_manager",
+          "iommu",
+          "nvme",
+          "storagemgr",
+          "telemetrymgr"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [
+            "fpga_manager",
+            "nvme"
+          ],
+          "kernel_facilities": [
+            "iommu"
+          ],
+          "protocols": [],
+          "services": [
+            "storagemgr",
+            "telemetrymgr"
+          ]
+        },
+        "required": [
+          "capability_checks",
+          "demand_paging",
+          "instrument_sequencer",
+          "memory_protection",
+          "namesvc",
+          "privilege_checks",
+          "process_manager",
+          "program_threads",
+          "scpi",
+          "virtio_net",
+          "vm_manager"
+        ],
+        "required_by_section": {
+          "applications": [
+            "instrument_sequencer"
+          ],
+          "drivers": [
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "demand_paging",
+            "memory_protection",
+            "privilege_checks",
+            "program_threads"
+          ],
+          "protocols": [
+            "scpi"
+          ],
+          "services": [
+            "namesvc",
+            "process_manager",
+            "vm_manager"
+          ]
+        }
+      }
+    },
+    "security_components": [
+      {
+        "always_on": true,
+        "component": "capability_checks",
+        "excluded_by_products": [],
+        "included_in_products": [
+          "agriculture/gateway",
+          "ai_compute/node",
+          "automotive/gateway",
+          "energy/monitoring",
+          "industrial/automation",
+          "industrial/conveyor",
+          "industrial/monitor",
+          "mobile/smartphone_arm64",
+          "mobile/smartphone_riscv64",
+          "mobile/smartphone_x86_64",
+          "semiconductor/validation"
+        ],
+        "refused_products": []
+      },
+      {
+        "always_on": true,
+        "component": "memory_protection",
+        "excluded_by_products": [],
+        "included_in_products": [
+          "agriculture/gateway",
+          "ai_compute/node",
+          "automotive/gateway",
+          "energy/monitoring",
+          "industrial/automation",
+          "industrial/conveyor",
+          "industrial/monitor",
+          "mobile/smartphone_arm64",
+          "mobile/smartphone_riscv64",
+          "mobile/smartphone_x86_64",
+          "semiconductor/validation"
+        ],
+        "refused_products": []
+      },
+      {
+        "always_on": true,
+        "component": "privilege_checks",
+        "excluded_by_products": [],
+        "included_in_products": [
+          "agriculture/gateway",
+          "ai_compute/node",
+          "automotive/gateway",
+          "energy/monitoring",
+          "industrial/automation",
+          "industrial/conveyor",
+          "industrial/monitor",
+          "mobile/smartphone_arm64",
+          "mobile/smartphone_riscv64",
+          "mobile/smartphone_x86_64",
+          "semiconductor/validation"
+        ],
+        "refused_products": []
+      }
+    ]
+  },
+  "dependency_summary": {
+    "dependency_cycles": [],
+    "dependency_graph": {
+      "accelmgr": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "actuator_manager": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "service_supervision"
+        ],
+        "exists": true,
+        "requires": [
+          "service_supervision"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "android_layer": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "app_payload": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "boot_displayd": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "can_core": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "can_loopback": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "can_core"
+        ],
+        "exists": true,
+        "requires": [
+          "can_core"
+        ],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "can_manager": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "can_core"
+        ],
+        "exists": true,
+        "requires": [
+          "can_core"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "capability_checks": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "conveyor_simulator": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "machine_controller"
+        ],
+        "exists": true,
+        "requires": [
+          "machine_controller"
+        ],
+        "section": "services",
+        "transitive_dependencies": [
+          "actuator_manager",
+          "sensor_hub",
+          "service_supervision"
+        ]
+      },
+      "cpu_stop_test": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "several_cpus"
+        ],
+        "exists": true,
+        "requires": [
+          "several_cpus"
+        ],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "demand_paging": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "device_power": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc",
+          "process_manager"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc",
+          "process_manager"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "devmgr": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "display_broker": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc",
+          "process_manager"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc",
+          "process_manager"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "energy_logger": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": false,
+        "requires": [],
+        "section": "applications",
+        "transitive_dependencies": []
+      },
+      "energy_logger_app": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "energy_meter_simulator"
+        ],
+        "exists": true,
+        "requires": [
+          "energy_meter_simulator"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "energy_meter_simulator": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "faultmgr": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "field_gateway": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "sensor_hub"
+        ],
+        "exists": false,
+        "requires": [
+          "sensor_hub"
+        ],
+        "section": "applications",
+        "transitive_dependencies": [
+          "service_supervision"
+        ]
+      },
+      "fpga_manager": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "gpio_core": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "guaranteed_execution_time": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": false,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "gui_showcase": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "display_broker",
+          "input_service"
+        ],
+        "exists": true,
+        "requires": [
+          "display_broker",
+          "input_service"
+        ],
+        "section": "services",
+        "transitive_dependencies": [
+          "namesvc",
+          "process_manager"
+        ]
+      },
+      "i2c_core": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "inference_server": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "accelmgr"
+        ],
+        "exists": false,
+        "requires": [
+          "accelmgr"
+        ],
+        "section": "applications",
+        "transitive_dependencies": [
+          "namesvc"
+        ]
+      },
+      "input_service": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc",
+          "process_manager"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc",
+          "process_manager"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "instrument_sequencer": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": false,
+        "requires": [],
+        "section": "applications",
+        "transitive_dependencies": []
+      },
+      "iommu": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "ipc_endpoints": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "kernel_benchmarks": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "linux_hello": {
+        "comes_with": [
+          "linux_layer"
+        ],
+        "conflicts": [],
+        "direct_dependencies": [
+          "linux_layer"
+        ],
+        "exists": true,
+        "requires": [],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "linux_layer": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "machine_controller": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "actuator_manager",
+          "sensor_hub"
+        ],
+        "exists": true,
+        "requires": [
+          "actuator_manager",
+          "sensor_hub"
+        ],
+        "section": "services",
+        "transitive_dependencies": [
+          "service_supervision"
+        ]
+      },
+      "memory_protection": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "mobile_telephony": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc",
+          "process_manager"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc",
+          "process_manager"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "modbus": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": false,
+        "requires": [],
+        "section": "protocols",
+        "transitive_dependencies": []
+      },
+      "monitor": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "gui_showcase"
+        ],
+        "exists": true,
+        "requires": [
+          "gui_showcase"
+        ],
+        "section": "services",
+        "transitive_dependencies": [
+          "display_broker",
+          "input_service",
+          "namesvc",
+          "process_manager"
+        ]
+      },
+      "monotonic_time": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "mqtt": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "network_stack"
+        ],
+        "exists": false,
+        "requires": [
+          "network_stack"
+        ],
+        "section": "protocols",
+        "transitive_dependencies": []
+      },
+      "namesvc": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "network_manager": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "network_stack": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "notes": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "gui_showcase"
+        ],
+        "exists": true,
+        "requires": [
+          "gui_showcase"
+        ],
+        "section": "services",
+        "transitive_dependencies": [
+          "display_broker",
+          "input_service",
+          "namesvc",
+          "process_manager"
+        ]
+      },
+      "numa": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "nvme": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "opc_ua": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "network_stack"
+        ],
+        "exists": false,
+        "requires": [
+          "network_stack"
+        ],
+        "section": "protocols",
+        "transitive_dependencies": []
+      },
+      "per_core_scheduler": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "pictures": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "gui_showcase"
+        ],
+        "exists": true,
+        "requires": [
+          "gui_showcase"
+        ],
+        "section": "services",
+        "transitive_dependencies": [
+          "display_broker",
+          "input_service",
+          "namesvc",
+          "process_manager"
+        ]
+      },
+      "privilege_checks": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "process_manager": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "program_limits": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "program_restart": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "program_threads": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "ptp_clock": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "rt_libc": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "rt_task": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "scpi": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": false,
+        "requires": [],
+        "section": "protocols",
+        "transitive_dependencies": []
+      },
+      "screen_output": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "sensor_hub": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "service_supervision"
+        ],
+        "exists": true,
+        "requires": [
+          "service_supervision"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "serial_cmsdk": {
+        "comes_with": [
+          "board:mps3-an536"
+        ],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "serial_ns16550": {
+        "comes_with": [
+          "arch:riscv32",
+          "arch:riscv64",
+          "arch:x86_64"
+        ],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "serial_pl011": {
+        "comes_with": [
+          "board:qemu-virt-arm32",
+          "board:qemu-virt-arm64"
+        ],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "serial_sifive": {
+        "comes_with": [
+          "arch:riscv32",
+          "arch:riscv64"
+        ],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "service_supervision": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "servicemgr": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "several_cpus": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "shared_memory": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "someip": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "network_stack"
+        ],
+        "exists": false,
+        "requires": [
+          "network_stack"
+        ],
+        "section": "protocols",
+        "transitive_dependencies": []
+      },
+      "spi_core": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "storagemgr": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "devmgr",
+          "namesvc"
+        ],
+        "exists": true,
+        "requires": [
+          "devmgr",
+          "namesvc"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "telemetrymgr": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "faultmgr",
+          "namesvc"
+        ],
+        "exists": true,
+        "requires": [
+          "faultmgr",
+          "namesvc"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "terminal": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "gui_showcase"
+        ],
+        "exists": true,
+        "requires": [
+          "gui_showcase"
+        ],
+        "section": "services",
+        "transitive_dependencies": [
+          "display_broker",
+          "input_service",
+          "namesvc",
+          "process_manager"
+        ]
+      },
+      "time_sync": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "trusted_boot": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": false,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "uds": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "can_manager"
+        ],
+        "exists": false,
+        "requires": [
+          "can_manager"
+        ],
+        "section": "protocols",
+        "transitive_dependencies": [
+          "can_core"
+        ]
+      },
+      "uptime": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "gui_showcase"
+        ],
+        "exists": true,
+        "requires": [
+          "gui_showcase"
+        ],
+        "section": "services",
+        "transitive_dependencies": [
+          "display_broker",
+          "input_service",
+          "namesvc",
+          "process_manager"
+        ]
+      },
+      "vehicle_gateway": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "can_manager"
+        ],
+        "exists": false,
+        "requires": [
+          "can_manager"
+        ],
+        "section": "applications",
+        "transitive_dependencies": [
+          "can_core"
+        ]
+      },
+      "virt_can": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "can_core"
+        ],
+        "exists": true,
+        "requires": [
+          "can_core"
+        ],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "virtio_input": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "virtio_net": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "virtual_watchdog": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "watchdog"
+        ],
+        "exists": true,
+        "requires": [
+          "watchdog"
+        ],
+        "section": "kernel_facilities",
+        "transitive_dependencies": [
+          "watchdog_6300esb"
+        ]
+      },
+      "vm_manager": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc",
+          "process_manager"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc",
+          "process_manager"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "vm_test_client": {
+        "comes_with": [
+          "namesvc"
+        ],
+        "conflicts": [],
+        "direct_dependencies": [
+          "namesvc"
+        ],
+        "exists": true,
+        "requires": [
+          "namesvc"
+        ],
+        "section": "services",
+        "transitive_dependencies": []
+      },
+      "watchdog": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "watchdog_6300esb"
+        ],
+        "exists": true,
+        "requires": [
+          "watchdog_6300esb"
+        ],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      },
+      "watchdog_6300esb": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "drivers",
+        "transitive_dependencies": []
+      },
+      "watchdog_stall_test": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [
+          "watchdog"
+        ],
+        "exists": true,
+        "requires": [
+          "watchdog"
+        ],
+        "section": "kernel_facilities",
+        "transitive_dependencies": [
+          "watchdog_6300esb"
+        ]
+      },
+      "windows_layer": {
+        "comes_with": [],
+        "conflicts": [],
+        "direct_dependencies": [],
+        "exists": true,
+        "requires": [],
+        "section": "kernel_facilities",
+        "transitive_dependencies": []
+      }
+    },
+    "missing_component_implementations": [
+      {
+        "component": "energy_logger",
+        "required_by_products": [
+          "energy/monitoring"
+        ],
+        "section": "applications"
+      },
+      {
+        "component": "field_gateway",
+        "required_by_products": [
+          "agriculture/gateway"
+        ],
+        "section": "applications"
+      },
+      {
+        "component": "guaranteed_execution_time",
+        "required_by_products": [
+          "industrial/automation"
+        ],
+        "section": "kernel_facilities"
+      },
+      {
+        "component": "inference_server",
+        "required_by_products": [
+          "ai_compute/node"
+        ],
+        "section": "applications"
+      },
+      {
+        "component": "instrument_sequencer",
+        "required_by_products": [
+          "semiconductor/validation"
+        ],
+        "section": "applications"
+      },
+      {
+        "component": "modbus",
+        "required_by_products": [
+          "energy/monitoring",
+          "industrial/automation"
+        ],
+        "section": "protocols"
+      },
+      {
+        "component": "mqtt",
+        "required_by_products": [
+          "agriculture/gateway"
+        ],
+        "section": "protocols"
+      },
+      {
+        "component": "opc_ua",
+        "required_by_products": [],
+        "section": "protocols"
+      },
+      {
+        "component": "scpi",
+        "required_by_products": [
+          "semiconductor/validation"
+        ],
+        "section": "protocols"
+      },
+      {
+        "component": "someip",
+        "required_by_products": [],
+        "section": "protocols"
+      },
+      {
+        "component": "trusted_boot",
+        "required_by_products": [
+          "automotive/gateway"
+        ],
+        "section": "kernel_facilities"
+      },
+      {
+        "component": "uds",
+        "required_by_products": [
+          "automotive/gateway"
+        ],
+        "section": "protocols"
+      },
+      {
+        "component": "vehicle_gateway",
+        "required_by_products": [
+          "automotive/gateway"
+        ],
+        "section": "applications"
+      }
+    ],
+    "product_dependencies": {
+      "agriculture/gateway": {
+        "excluded": [
+          "android_layer",
+          "cpu_stop_test",
+          "kernel_benchmarks",
+          "linux_layer",
+          "screen_output",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "kernel_benchmarks",
+            "linux_layer",
+            "screen_output",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "agriculture",
+        "optional": [
+          "i2c_core",
+          "time_sync"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [
+            "i2c_core"
+          ],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": [
+            "time_sync"
+          ]
+        },
+        "required": [
+          "capability_checks",
+          "field_gateway",
+          "memory_protection",
+          "mqtt",
+          "network_stack",
+          "privilege_checks",
+          "program_restart",
+          "rt_task",
+          "sensor_hub",
+          "virtio_net",
+          "watchdog"
+        ],
+        "required_by_section": {
+          "applications": [
+            "field_gateway"
+          ],
+          "drivers": [
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "memory_protection",
+            "privilege_checks",
+            "program_restart",
+            "watchdog"
+          ],
+          "protocols": [
+            "mqtt"
+          ],
+          "services": [
+            "network_stack",
+            "rt_task",
+            "sensor_hub"
+          ]
+        }
+      },
+      "ai_compute/node": {
+        "excluded": [
+          "android_layer",
+          "cpu_stop_test",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "ai_compute",
+        "optional": [
+          "network_stack",
+          "numa",
+          "telemetrymgr"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [
+            "numa"
+          ],
+          "protocols": [],
+          "services": [
+            "network_stack",
+            "telemetrymgr"
+          ]
+        },
+        "required": [
+          "accelmgr",
+          "capability_checks",
+          "demand_paging",
+          "inference_server",
+          "iommu",
+          "memory_protection",
+          "namesvc",
+          "nvme",
+          "privilege_checks",
+          "process_manager",
+          "several_cpus",
+          "shared_memory",
+          "virtio_net",
+          "vm_manager"
+        ],
+        "required_by_section": {
+          "applications": [
+            "inference_server"
+          ],
+          "drivers": [
+            "nvme",
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "demand_paging",
+            "iommu",
+            "memory_protection",
+            "privilege_checks",
+            "several_cpus",
+            "shared_memory"
+          ],
+          "protocols": [],
+          "services": [
+            "accelmgr",
+            "namesvc",
+            "process_manager",
+            "vm_manager"
+          ]
+        }
+      },
+      "automotive/gateway": {
+        "excluded": [
+          "android_layer",
+          "cpu_stop_test",
+          "kernel_benchmarks",
+          "linux_layer",
+          "screen_output",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "kernel_benchmarks",
+            "linux_layer",
+            "screen_output",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "automotive",
+        "optional": [
+          "can_loopback",
+          "network_stack",
+          "someip",
+          "virtio_net"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_loopback",
+            "virtio_net"
+          ],
+          "kernel_facilities": [],
+          "protocols": [
+            "someip"
+          ],
+          "services": [
+            "network_stack"
+          ]
+        },
+        "required": [
+          "can_core",
+          "can_manager",
+          "capability_checks",
+          "memory_protection",
+          "privilege_checks",
+          "program_restart",
+          "rt_task",
+          "trusted_boot",
+          "uds",
+          "vehicle_gateway",
+          "virt_can",
+          "watchdog"
+        ],
+        "required_by_section": {
+          "applications": [
+            "vehicle_gateway"
+          ],
+          "drivers": [
+            "can_core",
+            "virt_can"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "memory_protection",
+            "privilege_checks",
+            "program_restart",
+            "trusted_boot",
+            "watchdog"
+          ],
+          "protocols": [
+            "uds"
+          ],
+          "services": [
+            "can_manager",
+            "rt_task"
+          ]
+        }
+      },
+      "energy/monitoring": {
+        "excluded": [
+          "can_core",
+          "cpu_stop_test",
+          "kernel_benchmarks",
+          "nvme",
+          "screen_output",
+          "virtio_net",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "nvme",
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "cpu_stop_test",
+            "kernel_benchmarks",
+            "screen_output",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "energy",
+        "optional": [
+          "time_sync"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": [
+            "time_sync"
+          ]
+        },
+        "required": [
+          "capability_checks",
+          "energy_logger",
+          "memory_protection",
+          "modbus",
+          "monotonic_time",
+          "privilege_checks",
+          "program_restart",
+          "rt_task",
+          "serial_ns16550",
+          "watchdog"
+        ],
+        "required_by_section": {
+          "applications": [
+            "energy_logger"
+          ],
+          "drivers": [
+            "serial_ns16550"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "memory_protection",
+            "monotonic_time",
+            "privilege_checks",
+            "program_restart",
+            "watchdog"
+          ],
+          "protocols": [
+            "modbus"
+          ],
+          "services": [
+            "rt_task"
+          ]
+        }
+      },
+      "industrial/automation": {
+        "excluded": [
+          "android_layer",
+          "cpu_stop_test",
+          "kernel_benchmarks",
+          "linux_layer",
+          "screen_output",
+          "virtio_input",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "virtio_input"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "kernel_benchmarks",
+            "linux_layer",
+            "screen_output",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "industrial",
+        "optional": [
+          "i2c_core",
+          "opc_ua",
+          "spi_core",
+          "time_sync"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [
+            "i2c_core",
+            "spi_core"
+          ],
+          "kernel_facilities": [],
+          "protocols": [
+            "opc_ua"
+          ],
+          "services": [
+            "time_sync"
+          ]
+        },
+        "required": [
+          "actuator_manager",
+          "capability_checks",
+          "gpio_core",
+          "guaranteed_execution_time",
+          "machine_controller",
+          "memory_protection",
+          "modbus",
+          "monotonic_time",
+          "privilege_checks",
+          "program_restart",
+          "rt_task",
+          "sensor_hub",
+          "serial_pl011",
+          "watchdog"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "gpio_core",
+            "serial_pl011"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "guaranteed_execution_time",
+            "memory_protection",
+            "monotonic_time",
+            "privilege_checks",
+            "program_restart",
+            "watchdog"
+          ],
+          "protocols": [
+            "modbus"
+          ],
+          "services": [
+            "actuator_manager",
+            "machine_controller",
+            "rt_task",
+            "sensor_hub"
+          ]
+        }
+      },
+      "industrial/conveyor": {
+        "excluded": [
+          "android_layer",
+          "can_core",
+          "can_loopback",
+          "cpu_stop_test",
+          "gpio_core",
+          "i2c_core",
+          "iommu",
+          "kernel_benchmarks",
+          "linux_layer",
+          "nvme",
+          "rt_libc",
+          "screen_output",
+          "spi_core",
+          "virt_can",
+          "virtio_input",
+          "virtio_net",
+          "virtual_watchdog",
+          "watchdog_stall_test",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "can_loopback",
+            "gpio_core",
+            "i2c_core",
+            "nvme",
+            "spi_core",
+            "virt_can",
+            "virtio_input",
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "iommu",
+            "kernel_benchmarks",
+            "linux_layer",
+            "screen_output",
+            "virtual_watchdog",
+            "watchdog_stall_test",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": [
+            "rt_libc"
+          ]
+        },
+        "industry": "industrial",
+        "optional": [],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": []
+        },
+        "required": [
+          "actuator_manager",
+          "capability_checks",
+          "conveyor_simulator",
+          "machine_controller",
+          "memory_protection",
+          "monotonic_time",
+          "privilege_checks",
+          "program_limits",
+          "program_restart",
+          "rt_task",
+          "sensor_hub",
+          "serial_pl011",
+          "service_supervision",
+          "watchdog",
+          "watchdog_6300esb"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "serial_pl011",
+            "watchdog_6300esb"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "memory_protection",
+            "monotonic_time",
+            "privilege_checks",
+            "program_limits",
+            "program_restart",
+            "service_supervision",
+            "watchdog"
+          ],
+          "protocols": [],
+          "services": [
+            "actuator_manager",
+            "conveyor_simulator",
+            "machine_controller",
+            "rt_task",
+            "sensor_hub"
+          ]
+        }
+      },
+      "industrial/monitor": {
+        "excluded": [
+          "android_layer",
+          "can_core",
+          "can_loopback",
+          "cpu_stop_test",
+          "gpio_core",
+          "i2c_core",
+          "iommu",
+          "kernel_benchmarks",
+          "linux_layer",
+          "nvme",
+          "rt_libc",
+          "screen_output",
+          "spi_core",
+          "virt_can",
+          "virtio_input",
+          "virtio_net",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "can_loopback",
+            "gpio_core",
+            "i2c_core",
+            "nvme",
+            "spi_core",
+            "virt_can",
+            "virtio_input",
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "iommu",
+            "kernel_benchmarks",
+            "linux_layer",
+            "screen_output",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": [
+            "rt_libc"
+          ]
+        },
+        "industry": "industrial",
+        "optional": [],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": []
+        },
+        "required": [
+          "capability_checks",
+          "memory_protection",
+          "monotonic_time",
+          "privilege_checks",
+          "program_limits",
+          "program_restart",
+          "rt_task",
+          "serial_pl011"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "serial_pl011"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "memory_protection",
+            "monotonic_time",
+            "privilege_checks",
+            "program_limits",
+            "program_restart"
+          ],
+          "protocols": [],
+          "services": [
+            "rt_task"
+          ]
+        }
+      },
+      "mobile/smartphone_arm64": {
+        "excluded": [
+          "android_layer",
+          "can_core",
+          "can_loopback",
+          "kernel_benchmarks",
+          "linux_hello",
+          "linux_layer",
+          "virt_can",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "can_loopback",
+            "virt_can"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "kernel_benchmarks",
+            "linux_layer",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": [
+            "linux_hello"
+          ]
+        },
+        "industry": "mobile",
+        "optional": [],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": []
+        },
+        "required": [
+          "capability_checks",
+          "ipc_endpoints",
+          "monotonic_time",
+          "namesvc",
+          "per_core_scheduler",
+          "process_manager",
+          "program_limits",
+          "program_threads",
+          "serial_pl011",
+          "shared_memory",
+          "vm_manager"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "serial_pl011"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "ipc_endpoints",
+            "monotonic_time",
+            "per_core_scheduler",
+            "program_limits",
+            "program_threads",
+            "shared_memory"
+          ],
+          "protocols": [],
+          "services": [
+            "namesvc",
+            "process_manager",
+            "vm_manager"
+          ]
+        }
+      },
+      "mobile/smartphone_riscv64": {
+        "excluded": [
+          "android_layer",
+          "can_core",
+          "can_loopback",
+          "kernel_benchmarks",
+          "linux_hello",
+          "linux_layer",
+          "virt_can",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "can_loopback",
+            "virt_can"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "kernel_benchmarks",
+            "linux_layer",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": [
+            "linux_hello"
+          ]
+        },
+        "industry": "mobile",
+        "optional": [],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": []
+        },
+        "required": [
+          "capability_checks",
+          "ipc_endpoints",
+          "monotonic_time",
+          "namesvc",
+          "per_core_scheduler",
+          "process_manager",
+          "program_limits",
+          "program_threads",
+          "serial_ns16550",
+          "shared_memory",
+          "vm_manager"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "serial_ns16550"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "ipc_endpoints",
+            "monotonic_time",
+            "per_core_scheduler",
+            "program_limits",
+            "program_threads",
+            "shared_memory"
+          ],
+          "protocols": [],
+          "services": [
+            "namesvc",
+            "process_manager",
+            "vm_manager"
+          ]
+        }
+      },
+      "mobile/smartphone_x86_64": {
+        "excluded": [
+          "android_layer",
+          "can_core",
+          "can_loopback",
+          "kernel_benchmarks",
+          "linux_hello",
+          "linux_layer",
+          "virt_can",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [
+            "can_core",
+            "can_loopback",
+            "virt_can"
+          ],
+          "kernel_facilities": [
+            "android_layer",
+            "kernel_benchmarks",
+            "linux_layer",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": [
+            "linux_hello"
+          ]
+        },
+        "industry": "mobile",
+        "optional": [],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [],
+          "protocols": [],
+          "services": []
+        },
+        "required": [
+          "capability_checks",
+          "ipc_endpoints",
+          "monotonic_time",
+          "namesvc",
+          "per_core_scheduler",
+          "process_manager",
+          "program_limits",
+          "program_threads",
+          "serial_ns16550",
+          "shared_memory",
+          "vm_manager"
+        ],
+        "required_by_section": {
+          "applications": [],
+          "drivers": [
+            "serial_ns16550"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "ipc_endpoints",
+            "monotonic_time",
+            "per_core_scheduler",
+            "program_limits",
+            "program_threads",
+            "shared_memory"
+          ],
+          "protocols": [],
+          "services": [
+            "namesvc",
+            "process_manager",
+            "vm_manager"
+          ]
+        }
+      },
+      "semiconductor/validation": {
+        "excluded": [
+          "android_layer",
+          "cpu_stop_test",
+          "windows_layer"
+        ],
+        "excluded_by_section": {
+          "applications": [],
+          "drivers": [],
+          "kernel_facilities": [
+            "android_layer",
+            "cpu_stop_test",
+            "windows_layer"
+          ],
+          "protocols": [],
+          "services": []
+        },
+        "industry": "semiconductor",
+        "optional": [
+          "fpga_manager",
+          "iommu",
+          "nvme",
+          "storagemgr",
+          "telemetrymgr"
+        ],
+        "optional_by_section": {
+          "applications": [],
+          "drivers": [
+            "fpga_manager",
+            "nvme"
+          ],
+          "kernel_facilities": [
+            "iommu"
+          ],
+          "protocols": [],
+          "services": [
+            "storagemgr",
+            "telemetrymgr"
+          ]
+        },
+        "required": [
+          "capability_checks",
+          "demand_paging",
+          "instrument_sequencer",
+          "memory_protection",
+          "namesvc",
+          "privilege_checks",
+          "process_manager",
+          "program_threads",
+          "scpi",
+          "virtio_net",
+          "vm_manager"
+        ],
+        "required_by_section": {
+          "applications": [
+            "instrument_sequencer"
+          ],
+          "drivers": [
+            "virtio_net"
+          ],
+          "kernel_facilities": [
+            "capability_checks",
+            "demand_paging",
+            "memory_protection",
+            "privilege_checks",
+            "program_threads"
+          ],
+          "protocols": [
+            "scpi"
+          ],
+          "services": [
+            "namesvc",
+            "process_manager",
+            "vm_manager"
+          ]
+        }
+      }
+    },
+    "security_components": [
+      {
+        "always_on": true,
+        "component": "capability_checks",
+        "excluded_by_products": [],
+        "included_in_products": [
+          "agriculture/gateway",
+          "ai_compute/node",
+          "automotive/gateway",
+          "energy/monitoring",
+          "industrial/automation",
+          "industrial/conveyor",
+          "industrial/monitor",
+          "mobile/smartphone_arm64",
+          "mobile/smartphone_riscv64",
+          "mobile/smartphone_x86_64",
+          "semiconductor/validation"
+        ],
+        "refused_products": []
+      },
+      {
+        "always_on": true,
+        "component": "memory_protection",
+        "excluded_by_products": [],
+        "included_in_products": [
+          "agriculture/gateway",
+          "ai_compute/node",
+          "automotive/gateway",
+          "energy/monitoring",
+          "industrial/automation",
+          "industrial/conveyor",
+          "industrial/monitor",
+          "mobile/smartphone_arm64",
+          "mobile/smartphone_riscv64",
+          "mobile/smartphone_x86_64",
+          "semiconductor/validation"
+        ],
+        "refused_products": []
+      },
+      {
+        "always_on": true,
+        "component": "privilege_checks",
+        "excluded_by_products": [],
+        "included_in_products": [
+          "agriculture/gateway",
+          "ai_compute/node",
+          "automotive/gateway",
+          "energy/monitoring",
+          "industrial/automation",
+          "industrial/conveyor",
+          "industrial/monitor",
+          "mobile/smartphone_arm64",
+          "mobile/smartphone_riscv64",
+          "mobile/smartphone_x86_64",
+          "semiconductor/validation"
+        ],
+        "refused_products": []
+      }
+    ]
+  },
+  "disclaimer": "This report is analytical evidence derived from repository configuration only. RESOLVED proves component resolution for the declared board and profiles; it does not prove the product was built, booted, emulator-qualified, hardware-qualified or is production-ready. No build, emulator or hardware test was executed to produce this report.",
+  "inputs_sha256": "93e87cd346ad8ee7cc4fbffa191e3af4674ee2879a5389cb477643593edb998f",
+  "kind": "product_dependency_summary",
+  "result_sha256": "8f2c2d27729b4839c2b66315b0fa3aaea65e42776086b5f7966233f0f6ca5a5f",
+  "schema_version": "1.0.0",
+  "selection": {
+    "all": false,
+    "arch": null,
+    "board": null,
+    "boards": [
+      "hifive1_rev_b",
+      "mps3-an536",
+      "qemu-virt-arm32",
+      "qemu-virt-arm64",
+      "qemu-virt-riscv32",
+      "qemu-virt-x86_64",
+      "renode-cortex-a53",
+      "stm32f407_discovery",
+      "virt"
+    ],
+    "industry": null,
+    "products": [
+      "agriculture/gateway",
+      "ai_compute/node",
+      "automotive/gateway",
+      "energy/monitoring",
+      "industrial/automation",
+      "industrial/conveyor",
+      "industrial/monitor",
+      "mobile/smartphone_arm64",
+      "mobile/smartphone_riscv64",
+      "mobile/smartphone_x86_64",
+      "semiconductor/validation"
+    ]
+  },
+  "source_revision": "b08be5c8fc1f8d633bbfc269fee20192c0661469"
+}

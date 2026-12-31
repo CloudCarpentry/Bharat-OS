@@ -92,3 +92,9 @@ flowchart TB
 </details>
 
 Bharat-OS prevents background GP workloads from consuming CPU capacity reserved for critical RT control tasks. Interrupts, shared locks, memory bandwidth, and DMA interference must be bounded alongside CPU scheduling.
+
+## 3. Timing and deterministic delivery (BH-KRN-007)
+
+![Deadline engine](../assets/architecture/timing/per-core-deadline-engine.svg)
+
+See [timing production roadmap](TIME-PRODUCTION-ROADMAP.md) for the P0 conversion/clock validation, per-core queue, hardware comparator, scheduler integration and qualification work. The proposal preserves memory-profile and GP/RT/MIX selection; a hardware counter with ns representation does not establish ns scheduling or hard RT.

@@ -6,6 +6,7 @@
 #include "process/user_thread.h"
 #include "sched/sched.h"
 #include "syscall/usercopy.h"
+#include "trap/user_word.h"
 #include "time/ktime.h"
 
 /* Only between the threads of one program, whatever FUTEX_PRIVATE_FLAG says. */
@@ -55,6 +56,103 @@ static long futex_requeue(const bh_process_t *process, uintptr_t from, uintptr_t
     return (long)(woken + thread_wait_move(process, from, to, move));
 }
 
+/* Locks with priority inheritance: see thread_lock_wait_begin(). The program takes and frees such a
+ * lock without the kernel while nobody waits, so the kernel changes the word in one step too. */
+
+#define TRIES 16U
+
+/* A program that changes the word all the time must not keep this CPU to itself */
+static bool gives_way(uint32_t *tries) {
+    if (++*tries % TRIES != 0U) return true;
+    bh_thread_yield();
+    return !linux_signal_waits();
+}
+
+static long futex_lock(bh_syscall_ctx_t *ctx, bool waits) {
+    const uintptr_t address = ctx->regs.arg[0];
+    const uint32_t own = (uint32_t)linux_thread_number(ctx->thread);
+    uint32_t value = 0U;
+    uint32_t tries = 0U;
+    /* A point in time of the day, which the kernel does not know */
+    if (waits && ctx->regs.arg[3] != 0U) return -LINUX_ENOSYS;
+    if (bh_copy_from_user(&value, (const void *)address, sizeof(value)) != BH_OK)
+        return -LINUX_EFAULT;
+    do {
+        const uint32_t holder = value & FUTEX_TID_MASK;
+        if (holder == own) return -LINUX_EDEADLK;
+        const uint64_t thread_id = linux_find_thread(ctx->process, (long)holder);
+        if (holder != 0U && !waits) {
+            if (thread_id != 0U) return -LINUX_EAGAIN;
+            /* It may have freed the lock before it ended */
+            const uint32_t before = value;
+            if (bh_copy_from_user(&value, (const void *)address, sizeof(value)) != BH_OK)
+                return -LINUX_EFAULT;
+            if (value == before) return -LINUX_ESRCH;
+            continue;
+        }
+        const uint32_t next = holder == 0U ? (value & FUTEX_OWNER_DIED) | own : value | FUTEX_WAITERS;
+        kstatus_t status = next == value ? K_OK : user_word_replace(address, &value, next);
+        if (status == K_OK) {
+            if (holder == 0U) return 0;
+            status = user_lock_wait(address, next, thread_id, THREAD_WAIT_FOREVER);
+            if (status == K_OK) return 0;
+            if (status == K_ERR_BAD_STATE) {
+                if (thread_id == 0U) return -LINUX_ESRCH;
+                /* It ended meanwhile. One of those that waited gets the lock, as on Linux. */
+                value = next;
+                status = user_word_replace(address, &value, FUTEX_OWNER_DIED | FUTEX_WAITERS | own);
+                if (status == K_OK) return 0;
+            }
+            if (status == K_ERR_INVALID_ARG) return -LINUX_EDEADLK;
+            if (status == K_ERR_INTERRUPTED && linux_signal_waits()) break;
+            if ((status == K_ERR_AGAIN || status == K_ERR_INTERRUPTED) &&
+                bh_copy_from_user(&value, (const void *)address, sizeof(value)) == BH_OK) continue;
+            return -LINUX_EFAULT;
+        }
+        if (status != K_ERR_AGAIN) return -LINUX_EFAULT;
+    } while (gives_way(&tries));
+    /* C libraries do not expect that a signal ends this call */
+    return linux_interrupted(ctx, LINUX_REPEAT_ALWAYS);
+}
+
+/* Only the holder may do this. Others can still set FUTEX_WAITERS. K_ERR_AGAIN: the program has
+ * changed more than that. */
+static kstatus_t pass_lock(uintptr_t address, uint32_t own, uint32_t *value, uint32_t next) {
+    kstatus_t status = K_ERR_AGAIN;
+    for (uint32_t i = 0U; status == K_ERR_AGAIN && i < TRIES; ++i) {
+        if ((*value & FUTEX_TID_MASK) != own) return K_ERR_AGAIN;
+        status = user_word_replace(address, value, next);
+    }
+    if (status == K_OK) *value = next;
+    return status;
+}
+
+static long futex_unlock(const bh_syscall_ctx_t *ctx) {
+    const bh_process_t *process = ctx->process;
+    const uintptr_t address = ctx->regs.arg[0];
+    uint32_t own = (uint32_t)linux_thread_number(ctx->thread);
+    uint32_t value = 0U;
+    if (bh_copy_from_user(&value, (const void *)address, sizeof(value)) != BH_OK)
+        return -LINUX_EFAULT;
+    if ((value & FUTEX_TID_MASK) != own) return -LINUX_EPERM;
+
+    kstatus_t status;
+    uint64_t next;
+    do {
+        next = thread_lock_choose(process, address);
+        const uint32_t number = next != 0U ? (uint32_t)linux_number_of(process, next) : 0U;
+        status = pass_lock(address, own, &value, number != 0U ? number | FUTEX_WAITERS : 0U);
+        if (next == 0U) {
+            if (status == K_OK) thread_lock_release(process, address);
+            break;
+        }
+        own = number;
+        /* If the word cannot be written, nobody gets the lock, and the chosen one is told */
+    } while (!thread_lock_give(process, address, next, status) && status == K_OK);
+    thread_lock_released();
+    return status == K_OK ? 0 : status == K_ERR_AGAIN ? -LINUX_EINVAL : -LINUX_EFAULT;
+}
+
 bh_operation_result_t linux_futex_dispatch(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->process) return bh_op_result_value(-LINUX_EINVAL);
     const uintptr_t address = ctx->regs.arg[0];
@@ -88,6 +186,12 @@ bh_operation_result_t linux_futex_dispatch(bh_syscall_ctx_t *ctx) {
     case FUTEX_REQUEUE:
         return bh_op_result_value(futex_requeue(ctx->process, address, ctx->regs.arg[4], value,
                                                 (uint32_t)ctx->regs.arg[3]));
+    case FUTEX_LOCK_PI:
+        return bh_op_result_value(futex_lock(ctx, true));
+    case FUTEX_TRYLOCK_PI:
+        return bh_op_result_value(futex_lock(ctx, false));
+    case FUTEX_UNLOCK_PI:
+        return bh_op_result_value(futex_unlock(ctx));
     default:
         return bh_op_result_value(-LINUX_ENOSYS);
     }

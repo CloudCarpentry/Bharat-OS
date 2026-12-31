@@ -70,10 +70,29 @@ bool test_kmalloc_multiple_same_size(void) {
   return true;
 }
 
+/* What a burst of objects needed goes back to the page allocator, except one page */
+bool test_kmalloc_returns_pages(void) {
+  void *objects[32];
+  for (int i = 0; i < 32; i++) {
+    objects[i] = kmalloc(2048);
+    KTEST_ASSERT(objects[i] != NULL, "kmalloc(2048) failed in loop");
+  }
+  for (int i = 0; i < 32; i++) {
+    kfree(objects[i]);
+  }
+  uint32_t returned = 0U;
+  for (int i = 0; i < 2; i++) {
+    returned += kmem_return_pages();
+  }
+  KTEST_ASSERT(returned >= 14U, "empty pages were kept");
+  return true;
+}
+
 static ktest_case_t slab_tests[] = {
     {"kmalloc Basic", test_kmalloc_basic},
     {"kmalloc Large", test_kmalloc_large},
     {"kmalloc Multiple", test_kmalloc_multiple_same_size},
+    {"kmalloc returns pages", test_kmalloc_returns_pages},
 };
 
-void ktest_heap_run(void) { ktest_run_suite("Kernel Heap Allocator Tests", slab_tests, 3); }
+void ktest_heap_run(void) { ktest_run_suite("Kernel Heap Allocator Tests", slab_tests, 4); }

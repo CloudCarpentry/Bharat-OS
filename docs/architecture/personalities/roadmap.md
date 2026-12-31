@@ -15,6 +15,8 @@ version: 1.1
 ---
 # Bharat-OS Personalities Roadmap
 
+For the newer detailed syscall work packages and dependencies across all five interfaces, see the [multi-personality syscall delivery roadmap](../../roadmap/PERSONALITY-SYSCALL-ROADMAP.md). Its [registration catalogue](../syscall/personality-syscall-catalogue.md) records a dated source snapshot; milestones below remain historical planning context.
+
 This document outlines the phased development roadmap for Bharat-OS personalities, enabling application compatibility for POSIX, Linux, and Android environments on top of the capability-based multikernel architecture.
 
 ## Overview
