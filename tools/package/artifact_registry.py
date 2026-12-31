@@ -17,7 +17,7 @@ class ArtifactRegistry:
         return self.transforms[transform_name]
 
     @staticmethod
-    def _is_unsafe_path(path) -> bool:
+    def _is_unsafe_path(path, allow_absolute: bool = False) -> bool:
         if path is None:
             return True
         try:
@@ -27,12 +27,13 @@ class ArtifactRegistry:
         if not text:
             return True
         posix = text.replace("\\", "/")
-        if posix.startswith("/") or posix.startswith("//"):
-            return True
-        if len(posix) >= 2 and posix[1] == ":" and posix[0].isalpha():
-            return True
         if ".." in posix.split("/"):
             return True
+        if not allow_absolute:
+            if posix.startswith("/") or posix.startswith("//"):
+                return True
+            if len(posix) >= 2 and posix[1] == ":" and posix[0].isalpha():
+                return True
         return False
 
     def validate_transforms(self, transforms, build_dir) -> None:
@@ -77,7 +78,7 @@ class ArtifactRegistry:
 
     def apply_transform(self, transform_name, input_path, output_path):
         transform_func = self.get_transform(transform_name)
-        if self._is_unsafe_path(input_path) or self._is_unsafe_path(output_path):
+        if self._is_unsafe_path(input_path, allow_absolute=True) or self._is_unsafe_path(output_path, allow_absolute=True):
             raise ValueError(f"Unsafe transform path: {input_path!r} -> {output_path!r}")
         if str(input_path) == str(output_path):
             raise ValueError(f"Conflicting transform input/output path: {input_path!r}")
