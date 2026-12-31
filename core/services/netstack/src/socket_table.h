@@ -62,6 +62,22 @@ typedef struct {
     uint32_t tcp_retx_count;   // Count of retransmissions emitted on this socket
     uint64_t tcp_time_wait_deadline_ms; // Monotonic deadline for TIME_WAIT -> CLOSED
 
+    // Congestion control state (fixed-size, byte-counted)
+    uint32_t tcp_cwnd;                 // Congestion window (bytes)
+    uint32_t tcp_ssthresh;             // Slow-start threshold (bytes)
+    uint32_t tcp_cc_acked_bytes;       // Cumulative acknowledged payload bytes
+    uint32_t tcp_dup_acks;             // Duplicate ACK counter
+    uint32_t tcp_recover_seq;          // Recovery boundary (SND.NXT at entry)
+    uint32_t tcp_cc_fast_retx;         // Fast retransmissions emitted
+    uint32_t tcp_cc_recovery_episodes; // Fast recovery episodes entered
+    uint32_t tcp_cc_timeout_reductions;// Timeout-induced cwnd reductions
+    uint32_t tcp_cc_backpressure;      // Sends rejected by cwnd
+    uint32_t tcp_cc_peak_inflight;     // Peak in-flight bytes observed
+    uint64_t tcp_cc_last_tx_ms;        // Monotonic time of last accepted send
+    uint8_t  tcp_cc_state;             // tcp_cc_state_t
+    uint8_t  tcp_cc_in_recovery;       // 1 while fast recovery is active
+    uint8_t  tcp_cc_last_tx_valid;     // 1 when tcp_cc_last_tx_ms is set
+
     // Listener backlog queue (zero dynamic allocation)
     int      tcp_parent_id;    // Listener socket ID, or -1 if standalone/accepted
     uint8_t  tcp_backlog;      // Maximum pending unaccepted connections
