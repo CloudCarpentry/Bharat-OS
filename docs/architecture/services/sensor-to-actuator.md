@@ -77,6 +77,39 @@ presses the emergency stop, ends all three programs and starts them again
 The safe state is latched. Neither a new command nor a restart leaves it. The supervisor clears
 it with the message that stands for the release button.
 
+## Time budgets
+
+`arm64_rtos_mmu_lite_conveyor_headless` is built with `BHARAT_SCHED_BUDGET_REQUIRED`
+([rules](../kernel/scheduler/realtime.md#a-budget-as-a-condition)), so nothing gets a real-time priority without a budget. Each
+program belongs to one of three classes:
+
+| Class | Program | Priority | Time in every 10 ms |
+|---|---|---:|---:|
+| Trusted system service | `rt-supervisor`, with the kernel | 24 | 1 ms kept, `BHARAT_SCHED_SYSTEM_BUDGET_US` |
+| Real-time with a budget | `conveyor_simulator`, stands for the hardware | 13 | 1.5 ms |
+| Real-time with a budget | `actuator_manager` | 12 | 1 ms |
+| Real-time with a budget | `machine_controller` | 11 | 1 ms |
+| Real-time with a budget | `sensor_hub` | 10 | 1 ms |
+| Background | all others | up to 7 | what is left |
+
+The one that can switch the drive off goes first. The supervisor gives the budget and then the priority, before the program gets
+its first message, and does the same at every restart. The numbers are chosen for this test and not measured on a board.
+
+**Overload.** While the belt runs, the supervisor starts a program that never stops computing, with priority 14 and a budget of
+4 ms, and one in the background that never stops computing or, in a second round, making system calls. The test checks that
+
+- the background program gets no real-time priority, and the first one no budget that others already have;
+- the belt runs for two seconds with them, no program of the machine fails, and the supervisor comes back in time;
+- the load was there: it used up its budget in at least half of the periods;
+- in the second round the controller ends, the drive goes off within the limit, and the controller gets its budget again;
+- the second round finds the time that the first one had, so an ended program gives it back.
+
+If the kernel does not hold the first program to its budget, the test fails. An emulator can be held up by its host. If the belt
+stops and the supervisor was late too, the test tries again, at most three times.
+
+Without required budgets, as in the image of the pack, the programs run with the priority of the supervisor, and nothing limits
+another program with a high priority.
+
 ## Rules of the two services
 
 The checks are plain C without a kernel (`policy.c`, `hub_core.c`), so host tests cover them:
@@ -93,7 +126,7 @@ The checks are plain C without a kernel (`policy.c`, `hub_core.c`), so host test
 
 | What | Shows |
 |---|---|
-| `arm64_rtos_mmu_lite_conveyor_headless` | the belt runs, each of the five failures switches the drive off, it stays off when everything works again, and a release starts it |
+| `arm64_rtos_mmu_lite_conveyor_headless` | the belt runs, each of the five failures switches the drive off, it stays off when everything works again, and a release starts it. With required [time budgets](#time-budgets), also under overload |
 | `arm64_industrial_conveyor_headless` | the same with an image that is built from the pack `industrial/conveyor` |
 | `host_test_conveyor` | controller and belt together in simulated time |
 | `host_test_actuator_mgr_universal`, `host_test_sensor_hub_universal` | the rules above |
@@ -103,6 +136,7 @@ The checks are plain C without a kernel (`policy.c`, `hub_core.c`), so host test
 - Real sensors and drives, and times on real hardware.
 - Other architectures and the MPU. An RTOS kernel has 16 endpoints for each CPU, which is just
   enough for these programs.
-- Guaranteed CPU time (`BH-DOM-002`). Until then a busy program with a high priority can delay
-  the others. The drive then goes off, because every limit works towards the safe state.
+- Proven times. The [budgets](#time-budgets) limit what others can take, but interrupts are not limited, and the longest
+  time of each program is not known. If a program is late, the drive goes off, because every limit works towards the safe state.
+- Required budgets in the image of the pack. That product is a change of its own.
 - Several machines or sensors at once.

@@ -60,6 +60,7 @@
 
 static uint32_t g_bootstrap_cap;
 static uint32_t g_self_process_cap;
+static uint32_t g_home_cpu;
 
 static size_t rt_strlen(const char *s) {
     size_t len = 0;
@@ -115,6 +116,21 @@ long rt_bootstrap(uint32_t opcode, uintptr_t arg0, void *arg1) {
 }
 
 uint32_t rt_self_process_cap(void) { return g_self_process_cap; }
+
+uint32_t rt_home_cpu(void) { return g_home_cpu; }
+
+bool rt_admit(const rt_program_t *program, uint32_t priority, uint32_t budget_us, uint32_t period_us) {
+#if BH_BUDGET_REQUIRED
+    const bh_process_budget_t request = {.version = BH_PROCESS_BUDGET_ABI_VERSION,
+        .struct_size = sizeof(request), .cpu = g_home_cpu, .budget_us = budget_us, .period_us = period_us};
+    return rt_invoke(program->process_cap, BH_PROCESS_OP_SET_BUDGET, &request, NULL) == 0 &&
+           rt_invoke(program->process_cap, BH_PROCESS_OP_PLACE, (const void *)(uintptr_t)(1UL << g_home_cpu),
+                     (void *)(uintptr_t)priority) == 0;
+#else
+    (void)program; (void)priority; (void)budget_us; (void)period_us;
+    return true;
+#endif
+}
 
 bool rt_launch_module(const char *module, uint32_t id, bool can_launch, uint32_t on_cpu, rt_program_t *out) {
     bh_bootstrap_launch_request_t request = {
@@ -596,6 +612,7 @@ void _start(const bharat_user_startup_t *startup) {
 
     g_bootstrap_cap = (uint32_t)startup->bootstrap.bootstrap_cap;
     g_self_process_cap = (uint32_t)startup->bootstrap.self_process_cap;
+    g_home_cpu = startup->bootstrap.home_core_id;
     rt_run_programs(&startup->bootstrap);
     rt_verify_flash_xip();
 

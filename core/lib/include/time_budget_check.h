@@ -49,6 +49,19 @@ static inline int32_t bh_budget_run_child(const bh_share_child_t *self, bool run
     for (;;) bh_share_sleep();
 }
 
+/* The same start as for the runaway. Then system calls without a pause, short ones and ones that look
+ * through the objects of the program. */
+static inline int32_t bh_budget_run_calls(const bh_share_child_t *self) {
+    uint32_t cap = 0;
+    bh_process_objects_t objects = {0};
+    if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, 0)) return 101;
+    if (!bh_share_receive(self, BH_BUDGET_MSG_GO, &cap)) return 102;
+    for (;;) {
+        (void)bh_budget_now_ns();
+        (void)bh_shared_invoke(self->process_cap, BH_PROCESS_OP_QUERY_OBJECTS, 0, &objects);
+    }
+}
+
 static inline long bh_budget_give(uint32_t process_cap, uint32_t cpu, uint32_t budget_us) {
     const bh_process_budget_t request = {.version = BH_PROCESS_BUDGET_ABI_VERSION,
         .struct_size = sizeof(request), .cpu = cpu, .budget_us = budget_us,

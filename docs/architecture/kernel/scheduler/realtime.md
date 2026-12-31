@@ -60,7 +60,7 @@ What to take care of in a product:
 ### A budget as a condition
 
 The build option `BHARAT_SCHED_BUDGET_REQUIRED` closes the gap that a program without a budget is not limited. It is off
-in every product, and the reasons are in [ADR-057](../../../adr/ADR-057-time-budgets.md#a-budget-as-a-condition).
+by default. The first product with it is the simulated [conveyor](../../services/sensor-to-actuator.md#time-budgets). The reasons are in [ADR-057](../../../adr/ADR-057-time-budgets.md#a-budget-as-a-condition).
 Set it with `cmake_defs` in the YAML file of a target. With the option:
 
 - **A thread of a program gets a real-time priority, 8 to 23, only where the program has a budget.** It needs one on its

@@ -125,7 +125,7 @@ The JSON files, logs, commits, targets and the environment of these runs are kep
 - It does not limit interrupts and messages from other CPUs, and does not charge them to the system. That is gap 4.
 - It does not help against a real-time program without a budget. That needs `BHARAT_SCHED_BUDGET_REQUIRED`.
 - It is one limit for all system programs of a CPU. One of them can still take the part of another one.
-- No product keeps time yet, only the test targets. That is part C.
+- Only the first product of part C keeps time, besides the test targets.
 
 ## Next parts
 
@@ -162,7 +162,28 @@ Each is a change of its own, and starts when the one before is merged.
 
 **C. One RT and one MIX product with required budgets.** Each service gets a class: trusted system, real-time with a budget,
 or background. Then start, requests, failure, restart and overload are tested. The default of the build does not change. Whether a
-request to a service should use the time of the caller needs a decision record of its own.
+request to a service should use the time of the caller needs a decision record of its own. Two changes:
+
+1. *RT*, done: the simulated conveyor, `arm64_rtos_mmu_lite_conveyor_headless`.
+   [From Sensor to Actuator](../architecture/services/sensor-to-actuator.md#time-budgets) has the classes, the budgets and the test.
+   Ten boots each before (`1c17228a`) and after, in turn, in QEMU. Time in ms until the drive was off:
+
+   | Failure | p50 | Largest |
+   |---|---:|---:|
+   | The sensor stops | 52 → 54 | 59 → 58 |
+   | The sensor says nonsense | 52 → 48 | 54 → 54 |
+   | The sensor hub ends | 47 → 46 | 54 → 50 |
+   | The controller ends | 101 → 101 | 111 → 111 |
+   | The actuator manager ends | 100 → 100 | 106 → 105 |
+   | The controller ends under overload | new: 108 | new: 113 |
+
+   Required budgets cost this kernel 2,208 bytes of code and no static memory. The supervisor grows by 4,616 bytes, mostly for the
+   test. Twelve more boots on an overloaded computer passed too.
+
+   *Found on the way.* Ending a program waits until its threads have run once more. If a real-time program could take the whole CPU,
+   its supervisor would wait there without an end. The kept time and the limits of the budgets prevent it. A kernel changed to
+   ignore the budget of the load got stuck there, and so failed the test.
+2. *MIX*, next: services for real-time and background work on four CPUs.
 
 **D. Exact times.** What the tick costs today, measured, and the order for the work that
 [ADR-060](../adr/ADR-060-hardware-adaptive-time-and-deadlines.md) proposes: BH-KRN-007A (units and sources of the clock), 007C

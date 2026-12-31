@@ -824,10 +824,17 @@ def test_real_repo_audit_migration_candidates(repo_report):
         and target["strict_budget_enforcement"]["value"] is False
     )
     assert candidates == expected
-    assert len(repo_report["strict_budget_enabled_targets"]) == 8
+    # How many there are changes with every product that moves
+    strict = [n for n, t in by_name.items() if t["strict_budget_enforcement"]["value"] is True]
+    assert sorted(repo_report["strict_budget_enabled_targets"]) == sorted(strict)
+    assert len(strict) >= 8
     assert "arm64_rtos_mmu_lite_smp_budget_headless" not in candidates
     assert "riscv32_mmu_lite_smp_budget_headless" not in candidates
-    assert len(repo_report["system_reservation_enabled_targets"]) == 4
+    keeps_time = [
+        n for n, t in by_name.items() if any(v > 0 for v in t["system_reservations_us"]["entries"])
+    ]
+    assert sorted(repo_report["system_reservation_enabled_targets"]) == sorted(keeps_time)
+    assert len(keeps_time) >= 4
 
 
 def test_real_repo_unresolved_metadata_is_reported(repo_report):
