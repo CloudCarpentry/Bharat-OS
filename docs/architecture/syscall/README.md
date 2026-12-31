@@ -23,6 +23,8 @@ see_also:
 
 # Bharat-OS Syscall & Multi-Personality Architecture
 
+For the exact registered syscall IDs across Native, Linux, Android, Windows and the POSIX API subset, see the [personality syscall catalogue](personality-syscall-catalogue.md). The [support architecture](personality-syscall-support.md) defines target families, mappings and exclusions, and the [delivery roadmap](../../roadmap/PERSONALITY-SYSCALL-ROADMAP.md) tracks proposed work packages.
+
 This document is the canonical overview of how **Native, Linux, Android, and Windows** userland programs enter the Bharat-OS kernel, how capability validation and multicore execution work across all five supported architectures (`x86_64`, `ARM64`, `ARM32`, `RISC-V 64`, `RISC-V 32`), what is implemented today versus partial/mock/experimental, and the prioritized `BH-SYS-*` hardening roadmap.
 
 > **Evidence Honesty Notice**: Status notes below reflect direct inspection of `interface/contracts/abi/native_syscalls.json`, `core/personalities/`, and `core/kernel/`. "Implemented" means handler code exists for the mechanism; it does not imply complete production or physical-hardware qualification. Authoritative subsystem maturity remains governed by [`interface/contracts/implementation_maturity.json`](../../../interface/contracts/implementation_maturity.json).

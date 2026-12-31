@@ -13,6 +13,8 @@ version: 1.0
 ---
 # Android Compatibility Personality
 
+**Current boundary:** Android's dispatcher returns the Linux table; Bionic/ART guest execution, complete Binder semantics and the HAL/service adapters below are target architecture, not established runtime support. See the [current syscall catalogue](../syscall/personality-syscall-catalogue.md) and [delivery roadmap](../../roadmap/PERSONALITY-SYSCALL-ROADMAP.md).
+
 The Android Compatibility Personality is designed to provide application ecosystem leverage for mobile, embedded, and consumer profile use cases. It aims to host Android application frameworks and runtimes above the Bharat-OS native core.
 
 ## 1. Scope and Purpose

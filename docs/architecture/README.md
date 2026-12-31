@@ -17,6 +17,8 @@ This index maps Bharat-OS architecture documentation to the current repository s
 
 ## Recommended reading order
 
+For application compatibility, start with the [syscall support architecture](syscall/personality-syscall-support.md), [current catalogue](syscall/personality-syscall-catalogue.md) and [delivery roadmap](../roadmap/PERSONALITY-SYSCALL-ROADMAP.md).
+
 Start with the [visual architecture guide](visual-guide.md) for the platform, per-core kernel, personalities, services, and product composition. It distinguishes implementation evidence from the target architecture.
 
 1. [`folder_structure.md`](folder_structure.md) – repository boundaries and structural intent.
