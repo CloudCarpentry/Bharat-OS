@@ -103,10 +103,11 @@ typedef enum {
     SCHED_REMOTE_LOCK_PRIORITY /* carries no value: the owner looks at the thread */
 } sched_remote_cmd_type_t;
 
+/* In ticks, like all times of the scheduler that do not name another unit */
 typedef struct {
-    uint64_t deadline_ms;
-    uint64_t period_ms;
-    uint64_t wcet_ms;
+    uint64_t deadline_ticks;
+    uint64_t period_ticks;
+    uint64_t wcet_ticks;
 } bh_thread_attr_t;
 
 typedef struct {
@@ -206,7 +207,7 @@ typedef bh_personality_id_t personality_type_t;
 
 
 #define SCHED_MAX_PRIORITY 31U
-#define SCHED_DEFAULT_SLICE_MS 10U /* then others of the same priority have their turn */
+#define SCHED_DEFAULT_SLICE_TICKS 10U /* then others of the same priority have their turn */
 #define MAX_PRIORITY_LEVELS (SCHED_MAX_PRIORITY + 1U)
 
 #define BH_THREAD_FLAG_IDLE (1U << 0)
@@ -593,7 +594,7 @@ struct bh_thread {
     // Capability and accounting metadata
     void* capability_list;
     mm_color_config_t mm_color_policy;
-    uint64_t time_slice_ms;
+    uint64_t time_slice_ticks;
     uint64_t cpu_time_consumed;
 
     // CFS Scheduler metadata
@@ -601,14 +602,14 @@ struct bh_thread {
     uint32_t weight;
 
     // EDF Scheduler metadata
-    uint64_t absolute_deadline_ms;
+    uint64_t absolute_deadline_ticks;
 
     /* Owner-local scheduling state; copied only by the migration protocol. */
     numa_affinity_t numa_affinity;
     ai_sched_context_t* ai_sched_ctx;
     uint64_t context_switch_count;
     bh_thread_attr_t rt_attr;
-    uint64_t wake_deadline_ms;
+    uint64_t wake_deadline_ticks;
     uint32_t bound_core_id;
     uint32_t affinity_mask;
 
@@ -1087,7 +1088,8 @@ int sched_enqueue(bh_thread_t* thread, uint32_t core_id);
 kstatus_t sched_prepare(bh_thread_t *thread);
 /* Starts such a thread, from any CPU. */
 kstatus_t sched_start_prepared(const bh_thread_t *thread);
-void sched_sleep(uint64_t millis);
+/* In ticks of this CPU, whose length the board decides. sched_ticks_for_ns() for a time. */
+void sched_sleep(uint64_t ticks);
 bh_thread_t *sched_find_thread_by_id(uint64_t tid);
 int sched_wake_tid(uint64_t tid);
 int sched_wake_tid_with_priority(uint64_t tid, uint32_t priority);
@@ -1126,8 +1128,8 @@ int sched_request_handoff_tid(uint64_t tid, uint32_t target_cpu, uint32_t auth_t
 kstatus_t sched_get_thread_snapshot(uint64_t tid, sched_thread_snapshot_t *out);
 
 // RT Scheduler Admissions
-int sched_admission_edf(bh_thread_t* thread, uint64_t wcet_ms, uint64_t period_ms, uint64_t deadline_ms);
-int sched_admission_rms(bh_thread_t* thread, uint64_t wcet_ms, uint64_t period_ms);
+int sched_admission_edf(bh_thread_t* thread, uint64_t wcet_ticks, uint64_t period_ticks, uint64_t deadline_ticks);
+int sched_admission_rms(bh_thread_t* thread, uint64_t wcet_ticks, uint64_t period_ticks);
 
 int sched_set_constraints(uint64_t tid, const bh_exec_constraints_k_t *c);
 int sched_get_constraints(uint64_t tid, bh_exec_constraints_k_t *c);
@@ -1136,7 +1138,7 @@ bool sched_thread_exists(uint64_t tid);
 // System-call style entry points used by trap/syscall layer
 kstatus_t sched_sys_thread_create(bh_process_t* parent, void (*entry_point)(void), uint64_t* out_tid);
 kstatus_t sched_sys_thread_destroy(uint64_t tid);
-int sched_sys_sleep(uint64_t millis);
+int sched_sys_sleep(uint64_t ticks);
 int sched_sys_set_priority(uint64_t tid, uint32_t new_priority);
 int sched_sys_set_affinity(uint64_t tid, uint32_t affinity_mask);
 kstatus_t sched_sys_intent_set(uint64_t tid, const void* intent);

@@ -5,13 +5,13 @@
 
 void sched_edf_enqueue(sched_rq_t *rq, bh_thread_t *thread) {
     if (!thread) return;
-    if (thread->absolute_deadline_ms == 0 && thread->rt_attr.deadline_ms > 0) {
-        thread->absolute_deadline_ms = rq->total_ticks + thread->rt_attr.deadline_ms;
+    if (thread->absolute_deadline_ticks == 0 && thread->rt_attr.deadline_ticks > 0) {
+        thread->absolute_deadline_ticks = rq->total_ticks + thread->rt_attr.deadline_ticks;
     }
     sched_entity_t *entity = sched_find_entity_by_thread(thread);
     if (!entity) return;
 
-    entity->absolute_deadline = thread->absolute_deadline_ms;
+    entity->absolute_deadline = thread->absolute_deadline_ticks;
 
     struct rb_node **link = &rq->edf_runqueue.rb_node;
     struct rb_node *parent = NULL;
@@ -54,19 +54,19 @@ void sched_edf_dequeue(sched_rq_t *rq, bh_thread_t *thread) {
     rb_erase(&entity->edf_node, &rq->edf_runqueue);
 }
 
-int sched_admission_edf(bh_thread_t *thread, uint64_t wcet_ms, uint64_t period_ms, uint64_t deadline_ms) {
-    if (!thread || period_ms == 0 || wcet_ms == 0 || wcet_ms > deadline_ms || deadline_ms > period_ms) {
+int sched_admission_edf(bh_thread_t *thread, uint64_t wcet_ticks, uint64_t period_ticks, uint64_t deadline_ticks) {
+    if (!thread || period_ticks == 0 || wcet_ticks == 0 || wcet_ticks > deadline_ticks || deadline_ticks > period_ticks) {
         return -1;
     }
 
     // Assign RT attributes
-    thread->rt_attr.wcet_ms = wcet_ms;
-    thread->rt_attr.period_ms = period_ms;
-    thread->rt_attr.deadline_ms = deadline_ms;
-    thread->absolute_deadline_ms = 0; // calculated on enqueue
+    thread->rt_attr.wcet_ticks = wcet_ticks;
+    thread->rt_attr.period_ticks = period_ticks;
+    thread->rt_attr.deadline_ticks = deadline_ticks;
+    thread->absolute_deadline_ticks = 0; // calculated on enqueue
 
     // Calculate bandwidth contribution (utilization * 1000)
-    uint64_t bandwidth_needed = (wcet_ms * 1000) / period_ms;
+    uint64_t bandwidth_needed = (wcet_ticks * 1000) / period_ticks;
 
     sched_rq_t *rq = sched_local_rq();
 
@@ -86,24 +86,24 @@ int sched_admission_edf(bh_thread_t *thread, uint64_t wcet_ms, uint64_t period_m
     return 0;
 }
 
-int sched_admission_rms(bh_thread_t *thread, uint64_t wcet_ms, uint64_t period_ms) {
-    if (!thread || period_ms == 0 || wcet_ms > period_ms) {
+int sched_admission_rms(bh_thread_t *thread, uint64_t wcet_ticks, uint64_t period_ticks) {
+    if (!thread || period_ticks == 0 || wcet_ticks > period_ticks) {
         return -1;
     }
 
     // Rate Monotonic assigns static priorities based on period:
     // shorter period -> higher priority.
     // In our system, max priority is 31.
-    // Let's create a simple mapping: e.g. base = 10, prio = min(31, 31 - period_ms/10 + constant)
+    // Let's create a simple mapping: e.g. base = 10, prio = min(31, 31 - period_ticks/10 + constant)
     // For simplicity, we assign priority manually but ensure basic bounds.
     uint32_t new_prio = 10; // Default fallback
-    if (period_ms <= 10) new_prio = 30;
-    else if (period_ms <= 50) new_prio = 25;
-    else if (period_ms <= 100) new_prio = 20;
+    if (period_ticks <= 10) new_prio = 30;
+    else if (period_ticks <= 50) new_prio = 25;
+    else if (period_ticks <= 100) new_prio = 20;
     else new_prio = 15;
 
     // Optional bounds checking for n tasks: U <= n(2^(1/n) - 1). Simplified to 0.69 bound.
-    uint64_t bandwidth_needed = (wcet_ms * 1000) / period_ms;
+    uint64_t bandwidth_needed = (wcet_ticks * 1000) / period_ticks;
 
     sched_rq_t *rq = sched_local_rq();
 
@@ -122,9 +122,9 @@ int sched_admission_rms(bh_thread_t *thread, uint64_t wcet_ms, uint64_t period_m
 
     thread->priority = new_prio;
     thread->base_priority = new_prio;
-    thread->rt_attr.wcet_ms = wcet_ms;
-    thread->rt_attr.period_ms = period_ms;
-    thread->rt_attr.deadline_ms = period_ms; // implicit deadline
+    thread->rt_attr.wcet_ticks = wcet_ticks;
+    thread->rt_attr.period_ticks = period_ticks;
+    thread->rt_attr.deadline_ticks = period_ticks; // implicit deadline
 
     return 0;
 }

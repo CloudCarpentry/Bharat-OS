@@ -91,8 +91,8 @@ static bool test_edf_admission_and_queue(void) {
     // runtime ticks may already be non-zero and can advance between enqueues
     // on slower architectures, which makes "ticks + relative deadline"
     // timing-sensitive. Pre-setting non-zero absolute deadlines avoids that.
-    t1->absolute_deadline_ms = 100;
-    t2->absolute_deadline_ms = 50;
+    t1->absolute_deadline_ticks = 100;
+    t2->absolute_deadline_ticks = 50;
 
     // Enqueue T1 and T2
     sched_enqueue(t1, 0);

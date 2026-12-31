@@ -14,9 +14,7 @@ void *memcpy(void *dest, const void *src, size_t n);
 void *memset(void *s, int c, size_t n);
 #endif
 
-// Forward declarations of conversions
-extern uint64_t mon_vm_ticks_to_ms(uint64_t ticks);
-extern uint64_t mon_vm_ms_to_ticks(uint64_t ms);
+#define MON_VM_ANSWER_MS 10U /* for each attempt */
 
 static spinlock_t g_init_lock = {0};
 
@@ -148,7 +146,7 @@ int mon_vm_send_txn_async(mon_vm_pending_txn_t *txn, const mon_vm_msg_t *msg_tem
     mon_vm_core_state_t *state = &g_mon_vm_core_states[my_core];
 
     txn->attempt_count++;
-    txn->deadline_ticks = hal_timer_monotonic_ticks() + mon_vm_ms_to_ticks(10); // 10ms per attempt
+    txn->deadline_ticks = hal_timer_monotonic_ticks() + MON_VM_ANSWER_MS;
     txn->phase = MON_VM_TX_PHASE_SENT;
 
     uint64_t missing_cores = txn->target_mask & ~txn->ack_mask & ~txn->nack_mask;
@@ -237,7 +235,7 @@ int mon_vm_wait_for_acks(mon_vm_tx_handle_t handle, const mon_vm_msg_t *msg_temp
         int send_res = mon_vm_send_txn_async(txn, msg_template);
         if (send_res != MON_VM_STATUS_SUCCESS) {
             // If we fail to send (e.g. queue full), we still consume attempts/time
-            txn->deadline_ticks = hal_timer_monotonic_ticks() + mon_vm_ms_to_ticks(10);
+            txn->deadline_ticks = hal_timer_monotonic_ticks() + MON_VM_ANSWER_MS;
         }
     }
 

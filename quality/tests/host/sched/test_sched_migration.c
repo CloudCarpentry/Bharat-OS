@@ -178,7 +178,7 @@ static void test_a_turn_without_end_does_not_keep_others_out(void) {
   assert(rq->current_thread == urgent && sched_set_priority(urgent->thread_id, 20U) == 0);
   sched_sleep(1000000U);
   bh_thread_t *computes = ready_thread();
-  computes->time_slice_ms = UINT32_MAX;
+  computes->time_slice_ticks = UINT32_MAX;
   sched_reschedule();
   assert(rq->current_thread == computes && urgent->state == THREAD_STATE_SLEEPING);
 
@@ -196,13 +196,13 @@ static void test_a_turn_without_end_does_not_keep_others_out(void) {
   sched_sleep(1000000U);
   assert(rq->current_thread == computes);
   const uint64_t before = rq->total_ticks;
-  for (uint32_t i = 0; i < 2U * SCHED_DEFAULT_SLICE_MS; ++i) {
+  for (uint32_t i = 0; i < 2U * SCHED_DEFAULT_SLICE_TICKS; ++i) {
     sched_note_irq_origin(true);
     sched_on_timer_tick();
   }
   sched_note_irq_origin(false);
   sched_on_timer_tick();
-  assert(rq->total_ticks == before + 2U * SCHED_DEFAULT_SLICE_MS + 1U);
+  assert(rq->total_ticks == before + 2U * SCHED_DEFAULT_SLICE_TICKS + 1U);
   assert(rq->current_thread == computes);
 }
 
@@ -1741,7 +1741,7 @@ static void test_lost_ticks_are_counted(void) {
   sched_rq_t *rq = rq_of(1U);
   bh_thread_t *t = thread_create_detached(NULL, entry);
   assert(t && sched_enqueue(t, 1U) == 0);
-  t->wake_deadline_ms = 0U;
+  t->wake_deadline_ticks = 0U;
   while (sched_current_thread() != t) {
     g_now += MS;
     timer_interrupt();
@@ -1761,7 +1761,7 @@ static void test_lost_ticks_are_counted(void) {
   g_now += 5U * MS;
   assert(sched_get_ticks() == start + 5U && rq->total_ticks == start);
   sched_sleep(10U);
-  assert(busy->wake_deadline_ms == start + 15U);
+  assert(busy->wake_deadline_ticks == start + 15U);
 
   /* The one that interrupted the kernel is not counted twice */
   (void)busy_cpu();

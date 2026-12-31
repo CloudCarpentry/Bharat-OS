@@ -310,6 +310,9 @@ void boot_common_platform_services(const boot_info_t *boot) {
 
     KPRINT("  [TMR] Initializing global timer source\n");
     hal_timer_init();
+    if (hal_timer_get_capabilities()->rate == HAL_TIMER_RATE_GUESSED) {
+      KPRINT("  [TMR] CLOCK_RATE_GUESSED: no budgets of CPU time\n");
+    }
     KPRINT("TIMER_GLOBAL_READY\n");
 
     KPRINT("  [DMA] Initializing HAL DMA backend\n");

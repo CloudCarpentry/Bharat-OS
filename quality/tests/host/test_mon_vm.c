@@ -18,7 +18,7 @@
 // --- Global Mocks and Globals ---
 static uint32_t g_current_cpu_id = 0;
 uint64_t g_fake_ticks = 0;
-static uint64_t g_fake_freq = 1000; // 1 tick = 1 ms
+static uint64_t g_fake_freq = 62500000; /* must not matter, the waits are in milliseconds */
 
 // Active spaces database inside the monitor
 extern vm_space_t* g_active_spaces[128];
@@ -536,8 +536,10 @@ void test_unmap_timeout_poisons_space(void) {
     g_inject_failure_core = 2;
     g_inject_nack = false;
 
+    const uint64_t begin = g_fake_ticks;
     int unmap_res = vm_unmap(space, 0x1000, 4096);
     assert(unmap_res == MON_VM_STATUS_TIMEOUT);
+    assert(g_fake_ticks - begin >= 20U && g_fake_ticks - begin < 40U); /* twice 10 ms */
 
     // Space state must transition directly to POISONED
     assert(space->aspace->state == ASPACE_STATE_POISONED);

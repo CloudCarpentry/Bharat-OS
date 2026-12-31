@@ -117,9 +117,11 @@ piece. A product that needs proof has two ways today: give away less of the CPU,
 
 ## The plan for ADR-060
 
-ADR-060 is **proposed**. Nothing of this is built, and each step is a pull request of its own, after the ADR is accepted.
+ADR-060 was **accepted** on 2026-12-31, with the answers below. Step 1 is built. Each other step is a pull request of its own.
 
-### What the code does today
+### What the code did before step 1
+
+Step 1 changed the rows about names, clocks, the x86_64 event and the ARM countdown.
 
 | Part | Found | Where |
 |---|---|---|
@@ -174,7 +176,9 @@ These come from the model and need no exact timer. Each is a change of its own:
 4. **Times on a real board.** The same benchmark, with a pin and an oscilloscope beside it. Without that no number here becomes a
    promise.
 
-### What the owner decides
+### What the owner decided
+
+On 2026-12-31: all as proposed.
 
 | Question | Proposal |
 |---|---|

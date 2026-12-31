@@ -577,7 +577,8 @@ kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint64_t program_id
     if (budget_us == 0U || budget_us > period_us || period_us > SCHED_BUDGET_PERIOD_MAX_US ||
         rq->tick_hz == 0U || period_us < 1000000U / rq->tick_hz) {
         status = K_ERR_INVALID_ARG;
-    } else if (rq->policy == SCHED_POLICY_CLOUD_FAIR || rq->policy == SCHED_POLICY_EDF) {
+    } else if (rq->policy == SCHED_POLICY_CLOUD_FAIR || rq->policy == SCHED_POLICY_EDF ||
+               hal_timer_get_capabilities()->rate == HAL_TIMER_RATE_GUESSED) {
         status = K_ERR_UNSUPPORTED;
     } else if (giver == NONE && launcher->starter != NULL) {
         status = K_ERR_DENIED;

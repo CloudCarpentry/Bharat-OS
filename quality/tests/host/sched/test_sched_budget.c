@@ -62,6 +62,23 @@ static void test_runaway_program_rests(void) {
   assert(time_us(runaway) - before == 20000U && time_us(other) == 80000U);
 }
 
+/* Limits of time mean nothing on a clock whose rate nobody knows. Other programs run on. */
+static void test_a_guessed_clock_gives_no_budgets(void) {
+  begin();
+  bh_process_t *program = process_create("budget");
+  bh_process_t *other = process_create("other");
+  (void)add_thread(program, 20U);
+  bh_thread_t *b = add_thread(other, 22U);
+  g_timer_caps.rate = HAL_TIMER_RATE_GUESSED;
+  assert(give(&g_first, program, 2000U, 10000U) == K_ERR_UNSUPPORTED);
+  sched_reschedule();
+  compute_for(10U);
+  assert(sched_current_thread() == b && time_us(other) == 10000U);
+  g_timer_caps.rate = HAL_TIMER_RATE_MEASURED;
+  assert(give(&g_first, program, 2000U, 10000U) == K_OK);
+  g_timer_caps.rate = HAL_TIMER_RATE_STATED;
+}
+
 /* Several threads get no more time than one, and share what there is */
 static void test_threads_share_the_budget(void) {
   begin();
@@ -379,6 +396,7 @@ static void test_deadline_on_an_idle_cpu(void) {
 
 int main(void) {
   test_runaway_program_rests();
+  test_a_guessed_clock_gives_no_budgets();
   test_threads_share_the_budget();
   test_time_between_ticks_counts();
   test_overrun_is_paid();

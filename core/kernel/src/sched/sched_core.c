@@ -312,7 +312,7 @@ static bool sched_outranks_waiting(sched_rq_t *rq) {
   }
   if (rq->policy == SCHED_POLICY_EDF) {
     const bh_thread_t *next = sched_edf_pick_next(rq);
-    return !next || current->absolute_deadline_ms < next->absolute_deadline_ms;
+    return !next || current->absolute_deadline_ticks < next->absolute_deadline_ticks;
   }
   if (rq->policy == SCHED_POLICY_ROUND_ROBIN) {
     const int best = sched_pick_priority_from_bitmap(rq, 0);
@@ -570,7 +570,7 @@ static void sched_account_tick(uint32_t core) {
     thread_slot_t *slot = (thread_slot_t *)(void *)((char *)curr - offsetof(thread_slot_t, wait_node));
     curr = curr->next;
     if (slot->thread.state == THREAD_STATE_SLEEPING &&
-        slot->thread.wake_deadline_ms <= g_cpu_locals[core].runqueue.total_ticks) {
+        slot->thread.wake_deadline_ticks <= g_cpu_locals[core].runqueue.total_ticks) {
       sched_wake_tid(slot->thread.thread_id);
     }
   }
@@ -711,7 +711,7 @@ static void sched_serve_tick(void) {
   /* What came while the thread was in the kernel has waited for the end of its turn, and a turn
    * may have no end */
   if ((SCHED_HAS_OTHER_CPUS && !sched_cmd_ring_empty(&rq->remote.cmd_ring)) ||
-      rq->deferred_ticks >= SCHED_DEFAULT_SLICE_MS) {
+      rq->deferred_ticks >= SCHED_DEFAULT_SLICE_TICKS) {
     sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
     return;
   }
@@ -733,15 +733,15 @@ static void sched_serve_tick(void) {
   sched_update_telemetry(current);
 
   if (rq->policy == SCHED_POLICY_EDF && current != rq->idle_thread) {
-      if (current->cpu_time_consumed >= current->rt_attr.wcet_ms) {
+      if (current->cpu_time_consumed >= current->rt_attr.wcet_ticks) {
           // Task exhausted budget for this period, wait for next period
-          current->absolute_deadline_ms += current->rt_attr.period_ms;
+          current->absolute_deadline_ticks += current->rt_attr.period_ticks;
           current->cpu_time_consumed = 0U;
 
           thread_slot_t *slot = sched_find_thread_slot_by_tid(current->thread_id);
           if (slot) {
               // Suspend the thread until the start of the next period
-              current->wake_deadline_ms = current->absolute_deadline_ms - current->rt_attr.deadline_ms;
+              current->wake_deadline_ticks = current->absolute_deadline_ticks - current->rt_attr.deadline_ticks;
               current->state = THREAD_STATE_SLEEPING;
               sched_sleep_enqueue(slot, core);
           }
@@ -750,12 +750,12 @@ static void sched_serve_tick(void) {
       }
 
       bh_thread_t *next = sched_edf_pick_next(rq);
-      if (next && next->absolute_deadline_ms < current->absolute_deadline_ms) {
+      if (next && next->absolute_deadline_ticks < current->absolute_deadline_ticks) {
           sched_reschedule();
           return;
       }
   } else {
-      if (current->cpu_time_consumed >= current->time_slice_ms) {
+      if (current->cpu_time_consumed >= current->time_slice_ticks) {
         current->cpu_time_consumed = 0U;
         sched_serve_and_choose(SCHED_TURN_OVER);
         return;

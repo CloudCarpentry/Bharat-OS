@@ -80,7 +80,7 @@ int sched_enqueue(bh_thread_t *thread, uint32_t core_id) {
     entity->base_priority = thread->base_priority;
     entity->affinity_mask = thread->affinity_mask;
     entity->vruntime = thread->vruntime;
-    entity->absolute_deadline = thread->absolute_deadline_ms;
+    entity->absolute_deadline = thread->absolute_deadline_ticks;
     entity->rt_attr = thread->rt_attr;
     if (thread->cpu_context && thread->cpu_context != &entity->context) {
       entity->context = *(cpu_context_t *)thread->cpu_context;
@@ -106,16 +106,16 @@ int sched_enqueue(bh_thread_t *thread, uint32_t core_id) {
   /* The thread may have got another priority while it was asleep or on its way here.
    * sched_rq_remove() finds the queue by the entity's. */
   entity->priority = thread->priority;
-  entity->absolute_deadline = thread->absolute_deadline_ms;
+  entity->absolute_deadline = thread->absolute_deadline_ticks;
   entity->rt_attr = thread->rt_attr;
 
   if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
     sched_cfs_enqueue(rq, thread);
   } else if (rq->policy == SCHED_POLICY_EDF) {
-    if (thread->rt_attr.period_ms > 0 && thread->rt_attr.deadline_ms > 0) {
-        if (thread->absolute_deadline_ms == 0) {
-            thread->absolute_deadline_ms = rq->total_ticks + thread->rt_attr.deadline_ms;
-            entity->absolute_deadline = thread->absolute_deadline_ms;
+    if (thread->rt_attr.period_ticks > 0 && thread->rt_attr.deadline_ticks > 0) {
+        if (thread->absolute_deadline_ticks == 0) {
+            thread->absolute_deadline_ticks = rq->total_ticks + thread->rt_attr.deadline_ticks;
+            entity->absolute_deadline = thread->absolute_deadline_ticks;
         }
     }
     sched_edf_enqueue(rq, thread);

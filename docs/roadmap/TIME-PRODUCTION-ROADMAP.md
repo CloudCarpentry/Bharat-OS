@@ -24,7 +24,7 @@ Subdivide existing BH-KRN-007 (P0) rather than introduce a second timer subsyste
 
 | ID | Priority | Scope / ownership | Acceptance |
 |---|---|---|---|
-| BH-KRN-007A | P0 | Kernel/HAL unit audit; frequency provenance, wrap, overflow, min/max, 500/1000 Hz conversions | Real conversion tests at multiple rates, rejection on unusable source, preserve public units |
+| BH-KRN-007A (built, QEMU only) | P0 | Kernel/HAL unit audit; frequency provenance, wrap, overflow, min/max, 500/1000 Hz conversions | Real conversion tests at multiple rates, rejection on unusable source, preserve public units |
 | BH-KRN-007D | P0 | Benchmark agent only: extend existing RT and architecture benchmarks | Counter delta, read cost, 10/100/1000 µs and long waits, IRQ/dispatch separation, load/skew, raw data; explicit unsupported |
 | BH-KRN-007E | P1 | Diagnostic service agent; real timer info/test providers via existing report | Capabilities, observed values, unavailable sentinel and negative authority tests; no fake zeros |
 | BH-TIME-001A | P0 | Independent PTP driver truthfulness and service scaffold audit | Unsupported without backend; mock only under test; valid quality states and tests |
