@@ -139,9 +139,9 @@ static int nobody_in_between_delays_the_urgent_one(void) {
         !start(&low, SCHED_FIFO, LOW, has_the_lock)) return 0;
     while (!get(&g_has_lock)) nap();
     int count = 0;
-    while (count < MAX_THREADS && !stands_still())
+    int ok; /* Looks only once: threads of another program may help, and end right afterwards */
+    while (!(ok = stands_still()) && count < MAX_THREADS)
         if (!start(&medium[count++], SCHED_RR, MEDIUM, never_stops)) return 0;
-    int ok = stands_still();
     if (!start(&watchdog, SCHED_FIFO, HIGH, ends_it_at_last)) return 0;
     set(&g_go, 1);
     ok = pthread_mutex_lock(&g_lock) == 0 && !get(&g_too_late) && !get(&g_has_lock) && ok;
