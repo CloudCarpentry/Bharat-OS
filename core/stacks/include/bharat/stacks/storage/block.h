@@ -60,6 +60,17 @@ block_device_t *block_device_get(io_device_id_t device_id);
 io_status_t block_device_enumerate(io_device_id_t *out_ids, uint32_t capacity, uint32_t *out_count);
 io_status_t block_device_find_by_role(io_device_role_t role, io_device_id_t *out_device_id);
 
+// Concurrency model: the device registry, channel lifecycle calls, request
+// tracker and completion path are single-owner. Call them from one serialized
+// execution context (one core or under a single caller lock). Driver ops are
+// invoked synchronously and must return a terminal completion for every
+// accepted request, including cancelled requests.
+//
+// Active request identity is scoped by (device id, channel, request id).
+// Duplicate active ids within that scope are rejected with
+// IO_STATUS_INVALID_ARGUMENT. Tracking capacity is reserved before driver
+// submission; exhaustion is reported as IO_STATUS_QUEUE_FULL.
+
 // Channel and I/O submission/completion functions
 io_status_t block_channel_open(io_device_id_t device_id, const io_channel_config_t *config, void **out_channel);
 io_status_t block_channel_close(io_device_id_t device_id, void *channel);
