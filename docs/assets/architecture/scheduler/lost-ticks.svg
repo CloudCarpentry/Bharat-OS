@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 400" role="img" aria-labelledby="title desc">
+<title id="title">Ticks that are lost while interrupts are off</title>
+<desc id="desc">One CPU over eight milliseconds. A thread sleeps for six ticks. From the middle of the second to the start of the fifth millisecond interrupts are off, so the timer interrupts only once for three ticks. Before, the kernel counted one tick for that, and the sleep ended two milliseconds late. Now it counts three, and the sleep ends on time.</desc>
+<style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.m{text-anchor:middle}</style>
+<rect width="1040" height="400" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">Ticks that are lost while interrupts are off</text>
+<text x="40" y="74" class="b">A thread sleeps for six ticks of 1 ms, from time 0 on.</text>
+<path d="M200 110V340M300 110V340M400 110V340M500 110V340M600 110V340M700 110V340M800 110V340M900 110V340M1000 110V340" stroke="#334155" stroke-width="1.5"/>
+<g class="b m"><text x="200" y="102">0</text><text x="300" y="102">1</text><text x="400" y="102">2</text><text x="500" y="102">3</text><text x="600" y="102">4</text><text x="700" y="102">5</text><text x="800" y="102">6 ms</text><text x="900" y="102">7</text><text x="1000" y="102">8</text></g>
+<text x="40" y="146" class="h">Interrupts</text>
+<rect x="350" y="122" width="255" height="38" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/><text x="477" y="146" class="d m">off for three ticks</text>
+<text x="40" y="204" class="h">Before</text>
+<g class="d m"><circle cx="300" cy="199" r="15" fill="#dfe8f8"/><text x="300" y="204">1</text><circle cx="605" cy="199" r="15" fill="#dfe8f8"/><text x="605" y="204">2</text><circle cx="700" cy="199" r="15" fill="#dfe8f8"/><text x="700" y="204">3</text><circle cx="800" cy="199" r="15" fill="#dfe8f8"/><text x="800" y="204">4</text><circle cx="900" cy="199" r="15" fill="#dfe8f8"/><text x="900" y="204">5</text><circle cx="1000" cy="199" r="15" fill="#fde8cf"/><text x="1000" y="204">6</text></g>
+<text x="1012" y="238" class="b" text-anchor="end">awake 2 ms late</text>
+<text x="40" y="284" class="h">Now</text>
+<g class="d m"><circle cx="300" cy="279" r="15" fill="#dcefe3"/><text x="300" y="284">1</text><circle cx="605" cy="279" r="15" fill="#dcefe3"/><text x="605" y="284">4</text><circle cx="700" cy="279" r="15" fill="#dcefe3"/><text x="700" y="284">5</text><circle cx="800" cy="279" r="15" fill="#34d399"/><text x="800" y="284">6</text></g>
+<text x="800" y="318" class="b m">awake on time</text>
+<text x="605" y="318" class="b m">counts 2, 3 and 4</text>
+<text x="40" y="376" class="b">The numbers in the circles are the ticks that the kernel has counted after each interrupt of the timer.</text></svg>

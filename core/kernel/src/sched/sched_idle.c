@@ -22,8 +22,9 @@
 /* A stop and a restart program the timer twice, so one tick has to be saved at least */
 #define SCHED_IDLE_MIN_TICKS 2U
 
-/* The clock and the tick may drift apart by this much before the difference is dropped */
-#define SCHED_TICK_MAX_LAG 4U
+/* More ticks than this are never added at once. A machine that stood still as a whole goes on
+ * with all its CPUs, and none of them may call another one silent for that time. */
+#define SCHED_MAX_LOST_SECONDS 2U
 
 void sched_tick_init(sched_rq_t *rq) {
   rq->tick_length = rq->tick_hz != 0U ? hal_timer_read_freq() / rq->tick_hz : 0U;
@@ -32,13 +33,51 @@ void sched_tick_init(sched_rq_t *rq) {
   rq->ms_length = (uint32_t)(hal_timer_read_freq() / 1000U);
 }
 
-/* Runs in every interrupt of a sleeping CPU, so it divides only if a tick has passed. */
+/* The whole ticks since total_ticks last changed. Runs in every tick and in every interrupt of a
+ * sleeping CPU, so it divides only if one has passed. */
+static uint64_t sched_tick_passed(const sched_rq_t *rq, uint64_t now) {
+  if (rq->tick_length == 0U || now <= rq->tick_time || now - rq->tick_time < rq->tick_length) {
+    return 0U;
+  }
+  return (now - rq->tick_time) / rq->tick_length;
+}
+
 static void sched_tick_add_passed(sched_rq_t *rq, uint64_t now) {
-  if (now > rq->tick_time && now - rq->tick_time >= rq->tick_length) {
-    uint64_t passed = (now - rq->tick_time) / rq->tick_length;
+  const uint64_t passed = sched_tick_passed(rq, now);
+  const uint64_t most = (uint64_t)SCHED_MAX_LOST_SECONDS * rq->tick_hz;
+  if (passed > most) {
+    rq->total_ticks += most;
+    rq->tick_time = now;
+  } else if (passed != 0U) {
     rq->total_ticks += passed;
     rq->tick_time += passed * rq->tick_length;
   }
+}
+
+/* One interrupt of the timer. It comes once, however many ticks passed while interrupts were off. */
+void sched_tick_count(sched_rq_t *rq) {
+  const uint64_t before = rq->total_ticks;
+  if (rq->deferred_ticks == 0U) { /* those are still to come, one by one */
+    sched_tick_add_passed(rq, hal_timer_read_counter());
+  }
+  if (rq->total_ticks == before) { /* the timer was a little early */
+    rq->total_ticks++;
+    rq->tick_time += rq->tick_length;
+  }
+}
+
+/* With the ticks that this CPU has not counted yet. A deadline that starts from total_ticks
+ * instead ends too early by those. */
+uint64_t sched_tick_now(const sched_rq_t *rq) {
+  if (!rq->tick_running) {
+    return rq->total_ticks;
+  }
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  const uint64_t passed = sched_tick_passed(rq, hal_timer_read_counter());
+  const uint64_t most = (uint64_t)SCHED_MAX_LOST_SECONDS * rq->tick_hz;
+  const uint64_t ticks = rq->total_ticks + (passed < most ? passed : most);
+  hal_irq_restore(irq_state);
+  return ticks;
 }
 
 void sched_tick_catch_up(sched_rq_t *rq) {
@@ -121,8 +160,7 @@ void sched_tick_prepare_idle(void) {
   }
 
   uint64_t now = hal_timer_read_counter();
-  if (!rq->tick_stopped && (now < rq->tick_time ||
-                            now - rq->tick_time > SCHED_TICK_MAX_LAG * rq->tick_length)) {
+  if (!rq->tick_stopped && now < rq->tick_time) {
     rq->tick_time = now;
   }
   uint64_t wake_time = rq->tick_time + (until - rq->total_ticks) * rq->tick_length;

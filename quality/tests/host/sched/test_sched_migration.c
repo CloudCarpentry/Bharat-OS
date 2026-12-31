@@ -1720,13 +1720,93 @@ static void test_timer_and_clock_differ(void) {
   timer_interrupt();
   assert(rq->total_ticks == start + 50U && sched_current_thread() == t);
 
-  /* Ticks that were lost long ago do not come back at once */
-  rq = idle_cpu();
-  start = rq->total_ticks;
-  g_now += 100U * MS;
+}
+
+/* CPU 1 runs a thread and took a tick just now. */
+static bh_thread_t *busy_cpu(void) {
+  (void)idle_cpu();
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t && sched_enqueue(t, 1U) == 0);
+  sched_reschedule();
+  assert(sched_current_thread() == t);
   timer_interrupt();
-  sched_tick_prepare_idle();
-  assert(rq->tick_stopped && rq->total_ticks == start + 1U);
+  rq_of(1U)->tick_time = g_now;
+  return t;
+}
+
+/* While interrupts are off, the timer interrupts only once */
+static void test_lost_ticks_are_counted(void) {
+  /* A sleep is over on time, although each interrupt comes for three ticks */
+  bh_thread_t *busy = busy_cpu();
+  sched_rq_t *rq = rq_of(1U);
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t && sched_enqueue(t, 1U) == 0);
+  t->wake_deadline_ms = 0U;
+  while (sched_current_thread() != t) {
+    g_now += MS;
+    timer_interrupt();
+  }
+  uint64_t slept = g_now;
+  sched_sleep(12U);
+  assert(sched_current_thread() == busy);
+  while (t->state == THREAD_STATE_SLEEPING) {
+    g_now += 3U * MS;
+    timer_interrupt();
+  }
+  assert(g_now - slept == 12U * MS);
+
+  /* A sleep that begins before they are counted is not shorter by them */
+  busy = busy_cpu();
+  uint64_t start = rq->total_ticks;
+  g_now += 5U * MS;
+  assert(sched_get_ticks() == start + 5U && rq->total_ticks == start);
+  sched_sleep(10U);
+  assert(busy->wake_deadline_ms == start + 15U);
+
+  /* The one that interrupted the kernel is not counted twice */
+  (void)busy_cpu();
+  start = rq->total_ticks;
+  g_now += 4U * MS;
+  sched_note_irq_origin(true);
+  sched_on_timer_tick();
+  assert(rq->deferred_ticks == 1U && rq->total_ticks == start && sched_get_ticks() == start + 4U);
+  sched_reschedule();
+  assert(rq->deferred_ticks == 0U && rq->total_ticks == start + 4U);
+  g_now += MS;
+  timer_interrupt();
+  assert(rq->total_ticks == start + 5U);
+
+  /* After a stop of the whole machine nobody calls the others silent */
+  (void)busy_cpu();
+  start = rq->total_ticks;
+  g_now += 60000U * MS;
+  assert(sched_get_ticks() == start + 2000U);
+  timer_interrupt();
+  assert(rq->total_ticks == start + 2000U && rq->tick_time == g_now);
+  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+    assert(!sched_cpu_is_silent(cpu));
+  }
+}
+
+/* A CPU gives threads away at every fourth tick, also if that one was lost */
+static void test_load_is_shared_despite_lost_ticks(void) {
+  (void)busy_cpu();
+  bh_thread_t *waiting = ready_thread();
+  if (rq_of(1U)->total_ticks % 2U == 0U) {
+    g_now += MS;
+    timer_interrupt();
+  }
+  for (uint32_t i = 0; i < 20U && waiting->owner_cpu == 1U; ++i) {
+    for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+      g_cpu = cpu;
+      if (cpu == 0U) g_now += 2U * MS;
+      timer_interrupt();
+    }
+  }
+  g_cpu = 1U;
+  assert(rq_of(1U)->total_ticks % 2U == 1U);
+  assert(waiting->owner_cpu != 1U || rq_of(1U)->current_thread != waiting);
+  assert(rq_of(1U)->runnable_count == 0U);
 }
 
 static void test_deadlines_end_the_idle_sleep(void) {
@@ -2259,6 +2339,8 @@ int main(void) {
   test_usage_is_counted();
   test_idle_cpu_stops_its_tick();
   test_timer_and_clock_differ();
+  test_lost_ticks_are_counted();
+  test_load_is_shared_despite_lost_ticks();
   test_deadlines_end_the_idle_sleep();
   test_work_keeps_the_tick();
   test_timer_during_an_idle_interrupt();

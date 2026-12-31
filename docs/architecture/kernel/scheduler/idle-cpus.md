@@ -43,6 +43,17 @@ Deadlines are still counted in ticks of the own CPU. At the start of each interr
 
 `hal_timer_monotonic_ticks()` is for times that several CPUs compare. It comes from the clock and no longer counts interrupts of CPU 0, which may be asleep. It counts milliseconds, to about one in a thousand.
 
+### Lost ticks
+
+![Three ticks pass while interrupts are off, and the timer interrupts once. The kernel now adds all three, so that a sleep ends on time](../../../assets/architecture/scheduler/lost-ticks.svg)
+
+A CPU that is busy can lose ticks too. While interrupts are off, the timer interrupts only once, however many ticks pass. `sched_tick_count()` therefore adds all ticks that passed according to the clock:
+
+- **Sleeps, time limits and starts of periods are not late by the lost ticks.**
+- **A deadline that starts before they are counted is not early.** `sched_get_ticks()` includes them. Use it for deadlines, not `total_ticks`.
+- **A CPU never adds more than two seconds at once.** If the whole machine stood still, all CPUs go on, and none of them calls another one silent for that time (after five seconds, see [CPU failure handling](../cpu-failure-handling.md#2-silence)). Deadlines are later then by the rest.
+- **Time slices still count interrupts of the timer.** A thread that shares its CPU gets a longer turn if ticks are lost in it. The CPU time of programs and the budgets come from the clock.
+
 ## Rules for kernel code
 
 - Whatever must happen at a certain time needs a deadline that `sched_idle_until()` sees. Work that is left for "the next tick" has to be added to its checks, or an idle CPU does it up to a second late.

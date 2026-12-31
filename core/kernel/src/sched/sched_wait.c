@@ -92,7 +92,7 @@ void sched_sleep(uint64_t millis) {
     return;
   }
 
-  current->wake_deadline_ms = rq->total_ticks + millis;
+  current->wake_deadline_ms = sched_tick_now(rq) + millis;
   current->state = THREAD_STATE_SLEEPING;
   sched_sleep_enqueue(slot, core);
   /* As in sched_block(): stay current until sched_switch_to() saves the context,
@@ -344,9 +344,9 @@ static bool wait_may_sleep(bh_thread_t *thread) {
 
 kstatus_t thread_wait_finish(uint64_t ticks) {
   bh_thread_t *thread = sched_current_thread();
-  const uint64_t start = sched_local_rq()->total_ticks;
+  const uint64_t start = sched_get_ticks();
   for (;;) {
-    const uint64_t passed = sched_local_rq()->total_ticks - start;
+    const uint64_t passed = sched_get_ticks() - start;
     if (ticks != THREAD_WAIT_FOREVER && passed >= ticks) {
       if (wait_give_up(thread, false)) {
         return K_ERR_TIMEOUT;

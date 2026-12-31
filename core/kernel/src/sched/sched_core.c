@@ -487,14 +487,13 @@ void sched_budget_leave_kernel(const bh_thread_t *thread) {
 
 
 
-/* Advance time by one tick and wake threads whose deadline has passed. */
+/* Advance time by one tick, and by those that were lost before it, and wake threads whose deadline has passed. */
 static void sched_account_tick(uint32_t core) {
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
   if (rq->tick_counted) {
     rq->tick_counted = false;
   } else {
-    rq->total_ticks++;
-    rq->tick_time += rq->tick_length;
+    sched_tick_count(rq);
   }
   sched_budget_tick(rq);
 
@@ -619,7 +618,12 @@ static void sched_serve_tick(void) {
 
   sched_remote_cmd_poll_timeouts();
   /* Before threads wake in this tick: what waits now has waited for some time */
-  if (local_rq->total_ticks % SCHED_SHARE_LOAD_TICKS == 0U) {
+  const uint64_t counted = local_rq->total_ticks;
+  uint64_t now = sched_tick_now(local_rq);
+  if (now == counted) now++; /* the timer is a little early */
+  const uint64_t left = (SCHED_SHARE_LOAD_TICKS - counted % SCHED_SHARE_LOAD_TICKS) %
+                        SCHED_SHARE_LOAD_TICKS;
+  if (now - counted > left) { /* one of the ticks may have been lost */
     sched_share_load();
   }
   sched_account_tick(core);

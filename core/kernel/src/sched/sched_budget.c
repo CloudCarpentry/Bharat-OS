@@ -207,16 +207,15 @@ void sched_budget_tick(sched_rq_t *rq) {
     }
 }
 
-/* From rq->total_ticks on, the first tick at `time` or later. tick_time is behind the clock by the
- * ticks that were lost, which can be many on a CPU that never sleeps, and by the deferred ones,
- * which still come. */
+/* From sched_tick_now() on, the first tick at `time` or later. tick_time is behind the clock by the
+ * ticks that this CPU has not counted yet. */
 static uint64_t ticks_until(const sched_rq_t *rq, uint64_t time) {
     if (rq->tick_length == 0U) return 1U;
     const uint64_t now = hal_timer_read_counter();
     uint64_t last = rq->tick_time;
     if (now > last) last += (now - last) / rq->tick_length * rq->tick_length;
-    if (time <= last) return rq->deferred_ticks;
-    return rq->deferred_ticks + (time - last + rq->tick_length - 1U) / rq->tick_length;
+    if (time <= last) return 0U;
+    return (time - last + rq->tick_length - 1U) / rq->tick_length;
 }
 
 uint64_t sched_budget_next_tick(const sched_rq_t *rq) {
@@ -228,7 +227,7 @@ uint64_t sched_budget_next_tick(const sched_rq_t *rq) {
         const bool has_deadline = budget->periodic && !budget->done;
         if (budget->used && (rest_ends || has_deadline) && budget->next < next) next = budget->next;
     }
-    return next == UINT64_MAX ? next : rq->total_ticks + ticks_until(rq, next);
+    return next == UINT64_MAX ? next : sched_tick_now(rq) + ticks_until(rq, next);
 }
 
 static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint64_t program_id,

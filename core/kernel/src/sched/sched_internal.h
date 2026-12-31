@@ -136,6 +136,8 @@ static inline void sched_budget_reset(void) {}
 /* The tick of an idle CPU (sched_idle.c). All of these act on the current CPU. */
 void sched_tick_init(sched_rq_t *rq);
 void sched_tick_catch_up(sched_rq_t *rq);
+void sched_tick_count(sched_rq_t *rq);
+uint64_t sched_tick_now(const sched_rq_t *rq);
 void sched_tick_restart(sched_rq_t *rq);
 void sched_tick_prepare_idle(void);
 uint64_t sched_processes_created(void);
