@@ -37,6 +37,28 @@ static void answer_request(const uint8_t *request, size_t len) {
     }
     if (g_fault == BH_ENERGY_FAULT_BAD_CRC && reply_len >= 2U) {
         reply[reply_len - 1U] ^= 0xFFU; /* a frame that the receiver must reject */
+    } else if (g_fault == BH_ENERGY_FAULT_WRONG_UNIT && reply_len >= 3U) {
+        /* Valid CRC, wrong unit id. */
+        reply[0] ^= 0xFFU;
+        if (reply[0] == unit_id) reply[0] ^= 0x01U;
+        /* recompute CRC */
+        uint16_t crc = bh_modbus_crc16(reply, reply_len - 2U);
+        reply[reply_len - 2U] = (uint8_t)(crc & 0xFFU);
+        reply[reply_len - 1U] = (uint8_t)((crc >> 8) & 0xFFU);
+    } else if (g_fault == BH_ENERGY_FAULT_MALFORMED_PAYLOAD && reply_len >= 4U) {
+        /* Valid CRC, but byte count does not match the payload. */
+        reply[2] = 1U;
+        uint16_t crc = bh_modbus_crc16(reply, reply_len - 2U);
+        reply[reply_len - 2U] = (uint8_t)(crc & 0xFFU);
+        reply[reply_len - 1U] = (uint8_t)((crc >> 8) & 0xFFU);
+    } else if (g_fault == BH_ENERGY_FAULT_INVALID_MEASUREMENT && reply_len >= 6U) {
+        /* Valid CRC, but voltage register out of range. */
+        /* voltage register is first data register: offset 3..4 */
+        reply[3] = 0x17U; /* 6001 >> 8 */
+        reply[4] = 0x71U; /* 6001 & 0xFF */
+        uint16_t crc = bh_modbus_crc16(reply, reply_len - 2U);
+        reply[reply_len - 2U] = (uint8_t)(crc & 0xFFU);
+        reply[reply_len - 1U] = (uint8_t)((crc >> 8) & 0xFFU);
     }
     send_reply(reply, reply_len);
 }
@@ -65,7 +87,7 @@ void _start(const bharat_user_startup_t *startup) {
         if (envelope.sender_pid != g_peer || length != sizeof(message)) continue;
 
         if (message.kind == BH_ENERGY_IPC_CONTROL) {
-            if (message.len == 1U && message.data[0] <= BH_ENERGY_FAULT_DROP_REPLY) {
+            if (message.len == 1U && message.data[0] <= BH_ENERGY_FAULT_INVALID_MEASUREMENT) {
                 g_fault = message.data[0];
             }
         } else if (message.kind == BH_ENERGY_IPC_MODBUS_ADU) {

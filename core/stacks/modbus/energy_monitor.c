@@ -85,6 +85,15 @@ bh_modbus_status_t bh_energy_monitor_init_ex(bh_energy_monitor_t *monitor,
     if (monitor->config.unit_id == 0u) {
         monitor->config.unit_id = BH_ENERGY_METER_UNIT_ID_DEFAULT;
     }
+    if (monitor->config.failure_threshold == 0u) monitor->config.failure_threshold = 2u;
+    if (monitor->config.offline_threshold == 0u) monitor->config.offline_threshold = 5u;
+    if (monitor->config.recovery_threshold == 0u) monitor->config.recovery_threshold = 2u;
+    if (monitor->config.recovery_interval_ns == 0u) {
+        monitor->config.recovery_interval_ns =
+            (monitor->config.poll_interval_ns > UINT64_MAX / 2u)
+                ? UINT64_MAX
+                : monitor->config.poll_interval_ns * 2u;
+    }
     if (monitor->config.stale_timeout_ns == 0u) {
         /* Saturating 3 x poll interval: never wrap to a tiny stale window. */
         monitor->config.stale_timeout_ns =
@@ -97,11 +106,24 @@ bh_modbus_status_t bh_energy_monitor_init_ex(bh_energy_monitor_t *monitor,
     monitor->failed_polls = 0u;
     monitor->connection_errors = 0u;
     monitor->validation_failures = 0u;
+    monitor->crc_failures = 0u;
+    monitor->timeout_events = 0u;
+    monitor->poll_attempts = 0u;
+    monitor->invalid_measurements = 0u;
+    monitor->recovery_events = 0u;
+    monitor->missed_poll_intervals = 0u;
     monitor->last_success_ns = 0u;
     monitor->sequence = 0u;
     monitor->has_sample = false;
     monitor->last_sample = (bh_energy_sample_t){0};
     monitor->last_error = BH_MODBUS_OK;
+    bh_device_health_config_t dhcfg = {
+        .failure_threshold = monitor->config.failure_threshold,
+        .offline_threshold = monitor->config.offline_threshold,
+        .recovery_threshold = monitor->config.recovery_threshold,
+        .recovery_interval_ns = monitor->config.recovery_interval_ns,
+    };
+    bh_device_health_init(&monitor->health, &dhcfg, 0u);
     return BH_MODBUS_OK;
 }
 
@@ -146,6 +168,8 @@ bh_modbus_status_t bh_energy_monitor_poll(bh_energy_monitor_t *monitor,
     if (monitor->has_sample && now_ns < monitor->last_success_ns) {
         monitor->clock_errors++;
     }
+    monitor->poll_attempts++;
+    bh_device_health_record_poll(&monitor->health);
     const bh_modbus_status_t st = bh_modbus_client_read_regs(&monitor->client,
                                                              monitor->config.unit_id,
                                                              BH_MODBUS_FC_READ_INPUT_REGS,
@@ -154,6 +178,18 @@ bh_modbus_status_t bh_energy_monitor_poll(bh_energy_monitor_t *monitor,
                                                              regs);
     if (st != BH_MODBUS_OK) {
         energy_mark_failure(monitor, st, now_ns, out);
+        if (st == BH_MODBUS_ERR_BAD_CRC) monitor->crc_failures++;
+        if (st == BH_MODBUS_ERR_TIMEOUT) monitor->timeout_events++;
+        bh_device_health_reason_t hr = BH_DEVICE_HEALTH_REASON_TRANSPORT;
+        if (st == BH_MODBUS_ERR_BAD_CRC) hr = BH_DEVICE_HEALTH_REASON_CRC;
+        else if (st == BH_MODBUS_ERR_TIMEOUT) hr = BH_DEVICE_HEALTH_REASON_TIMEOUT;
+        else if (st == BH_MODBUS_ERR_BAD_UNIT_ID) hr = BH_DEVICE_HEALTH_REASON_BAD_UNIT;
+        else if (st == BH_MODBUS_ERR_BAD_LENGTH) hr = BH_DEVICE_HEALTH_REASON_BAD_LENGTH;
+        else if (st == BH_MODBUS_ERR_BAD_FRAME) hr = BH_DEVICE_HEALTH_REASON_BAD_FRAME;
+        bh_device_health_record_failure(&monitor->health, now_ns, hr, false,
+                                       st == BH_MODBUS_ERR_BAD_CRC,
+                                       st == BH_MODBUS_ERR_TIMEOUT);
+        monitor->recovery_events = monitor->health.recovery_events;
         return st;
     }
 
@@ -217,7 +253,12 @@ bh_modbus_status_t bh_energy_monitor_poll(bh_energy_monitor_t *monitor,
     if (!valid) {
         monitor->failed_polls++;
         monitor->validation_failures++;
+        monitor->invalid_measurements++;
         monitor->last_error = BH_MODBUS_OK;
+        bh_device_health_record_failure(&monitor->health, now_ns,
+                                       BH_DEVICE_HEALTH_REASON_INVALID_MEASUREMENT,
+                                       true, false, false);
+        monitor->recovery_events = monitor->health.recovery_events;
         quality &= ~BH_ENERGY_QUALITY_VALID;
         sample.quality = quality;
         sample.valid = false;
@@ -231,8 +272,38 @@ bh_modbus_status_t bh_energy_monitor_poll(bh_energy_monitor_t *monitor,
     monitor->last_success_ns = now_ns;
     monitor->has_sample = true;
     monitor->last_error = BH_MODBUS_OK;
+    bh_device_health_record_success(&monitor->health, now_ns);
+    monitor->recovery_events = monitor->health.recovery_events;
     sample.sequence = monitor->sequence;
     monitor->last_sample = sample;
     *out = sample;
     return BH_MODBUS_OK;
+}
+
+bh_energy_health_state_t bh_energy_monitor_health_state(const bh_energy_monitor_t *monitor) {
+    if (!monitor) return BH_ENERGY_HEALTH_INITIALIZING;
+    return (bh_energy_health_state_t)monitor->health.state;
+}
+
+bool bh_energy_monitor_should_poll(const bh_energy_monitor_t *monitor, uint64_t now_ns) {
+    if (!monitor) return true;
+    return bh_device_health_should_poll(&monitor->health, now_ns);
+}
+
+uint64_t bh_energy_monitor_account_missed(bh_energy_monitor_t *monitor,
+                                          uint64_t last_scheduled_ns,
+                                          uint64_t now_ns) {
+    if (!monitor) return 0u;
+    uint64_t missed = bh_device_health_account_missed(&monitor->health,
+                                                      last_scheduled_ns,
+                                                      now_ns,
+                                                      monitor->config.poll_interval_ns);
+    monitor->missed_poll_intervals = monitor->health.missed_poll_intervals;
+    return missed;
+}
+
+void bh_energy_monitor_note_missed_poll(bh_energy_monitor_t *monitor, uint64_t count) {
+    if (!monitor) return;
+    monitor->missed_poll_intervals += count;
+    monitor->health.missed_poll_intervals += count;
 }

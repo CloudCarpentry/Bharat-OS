@@ -5,6 +5,14 @@
 #include <stdint.h>
 
 #include "bharat/stacks/modbus/modbus.h"
+#include "bharat/stacks/modbus/device_health.h"
+
+typedef bh_device_health_state_t bh_energy_health_state_t;
+#define BH_ENERGY_HEALTH_INITIALIZING BH_DEVICE_HEALTH_STATE_INITIALIZING
+#define BH_ENERGY_HEALTH_HEALTHY BH_DEVICE_HEALTH_STATE_HEALTHY
+#define BH_ENERGY_HEALTH_DEGRADED BH_DEVICE_HEALTH_STATE_DEGRADED
+#define BH_ENERGY_HEALTH_OFFLINE BH_DEVICE_HEALTH_STATE_OFFLINE
+#define BH_ENERGY_HEALTH_RECOVERING BH_DEVICE_HEALTH_STATE_RECOVERING
 
 #ifdef __cplusplus
 extern "C" {
@@ -62,6 +70,10 @@ typedef struct {
     uint64_t poll_interval_ns;
     uint64_t stale_timeout_ns;
     uint64_t timeout_ns;
+    uint32_t failure_threshold;   /* 0 -> default */
+    uint32_t offline_threshold;   /* 0 -> default */
+    uint32_t recovery_threshold;  /* 0 -> default */
+    uint64_t recovery_interval_ns; /* 0 -> default */
 } bh_energy_monitor_config_t;
 
 typedef enum {
@@ -78,11 +90,18 @@ typedef struct {
     uint64_t failed_polls;       /* transport, protocol or validation failures */
     uint64_t connection_errors;  /* timeout, transport, session, framing faults */
     uint64_t validation_failures;/* protocol read OK but sample invalid */
+    uint64_t crc_failures;       /* CRC failures observed */
+    uint64_t timeout_events;     /* timeout events observed */
+    uint64_t poll_attempts;      /* total poll attempts */
+    uint64_t invalid_measurements; /* alias counter for invalid data */
+    uint64_t recovery_events;   /* recovery events */
+    uint64_t missed_poll_intervals; /* bounded polling accounting */
     uint64_t last_success_ns;
     uint64_t sequence;
     bool has_sample;
     bh_energy_sample_t last_sample;
     bh_modbus_status_t last_error;
+    bh_device_health_t health;
 } bh_energy_monitor_t;
 
 /* Scaled integer helper conversions for structured output and telemetry. */
@@ -140,6 +159,14 @@ bool bh_energy_monitor_is_stale(const bh_energy_monitor_t *monitor, uint64_t now
 bool bh_energy_monitor_last_sample(const bh_energy_monitor_t *monitor,
                                    uint64_t now_ns,
                                    bh_energy_sample_t *out);
+
+/* Device health helpers. */
+bh_energy_health_state_t bh_energy_monitor_health_state(const bh_energy_monitor_t *monitor);
+bool bh_energy_monitor_should_poll(const bh_energy_monitor_t *monitor, uint64_t now_ns);
+uint64_t bh_energy_monitor_account_missed(bh_energy_monitor_t *monitor,
+                                          uint64_t last_scheduled_ns,
+                                          uint64_t now_ns);
+void bh_energy_monitor_note_missed_poll(bh_energy_monitor_t *monitor, uint64_t count);
 
 #ifdef __cplusplus
 }

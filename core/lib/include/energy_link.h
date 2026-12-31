@@ -60,9 +60,12 @@ typedef enum {
 } bh_energy_ipc_kind_t;
 
 typedef enum {
-    BH_ENERGY_FAULT_NONE       = 0U,
-    BH_ENERGY_FAULT_BAD_CRC    = 1U,
-    BH_ENERGY_FAULT_DROP_REPLY = 2U,
+    BH_ENERGY_FAULT_NONE               = 0U,
+    BH_ENERGY_FAULT_BAD_CRC            = 1U,
+    BH_ENERGY_FAULT_DROP_REPLY         = 2U,
+    BH_ENERGY_FAULT_WRONG_UNIT         = 3U,
+    BH_ENERGY_FAULT_MALFORMED_PAYLOAD  = 4U,
+    BH_ENERGY_FAULT_INVALID_MEASUREMENT = 5U,
 } bh_energy_fault_t;
 
 typedef struct {
