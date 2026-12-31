@@ -51,11 +51,16 @@ static long set_schedule(const bh_syscall_ctx_t *ctx, bh_thread_t *thread, uint3
     if ((uint32_t)level > linux_schedule_limit(ctx->process)) return -LINUX_EPERM;
 
     const uint32_t limit = ctx->process->priority_limit;
+    uint32_t priority = normal && limit < LINUX_NORMAL_PRIORITY
+                            ? limit : LINUX_NORMAL_PRIORITY + (uint32_t)level;
+    if (!sched_budget_permits(ctx->process, thread->affinity_mask, priority)) {
+        if (!normal) return -LINUX_EPERM;
+        priority = SCHED_PRIORITY_WITHOUT_BUDGET;
+    }
     const uint32_t schedule = policy | (uint32_t)level << POLICY_BITS;
     thread->personality_data[LINUX_THREAD_SCHEDULE] = schedule;
     thread->time_slice_ms = slice_of(schedule);
-    set_priority(thread, normal && limit < LINUX_NORMAL_PRIORITY
-                             ? limit : LINUX_NORMAL_PRIORITY + (uint32_t)level);
+    set_priority(thread, priority);
     if (thread == ctx->thread) bh_thread_yield(); /* others may be more urgent now */
     return 0;
 }
@@ -118,7 +123,10 @@ bh_operation_result_t linux_sys_sched_get_priority_min(bh_syscall_ctx_t *ctx) {
 }
 
 void linux_schedule_new_thread(bh_thread_t *thread) {
-    const uint32_t schedule = schedule_of(sched_current_thread());
+    /* One that got a lower priority, because its program has no time budget, is a normal one */
+    const bh_thread_t *creator = sched_current_thread();
+    const uint32_t schedule = thread->base_priority == creator->base_priority
+                                  ? schedule_of(creator) : LINUX_SCHED_OTHER;
     thread->personality_data[LINUX_THREAD_SCHEDULE] = schedule;
     thread->time_slice_ms = slice_of(schedule);
 }

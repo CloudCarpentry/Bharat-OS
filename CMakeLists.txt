@@ -409,6 +409,12 @@ else()
     set(BHARAT_KERNEL_PROFILE_RESOLVED "GP")
 endif()
 message(STATUS "Configuring for Kernel Execution Profile: ${BHARAT_KERNEL_PROFILE_RESOLVED}")
+
+# For products in which no program may take a whole CPU, see ADR-057
+option(BHARAT_SCHED_BUDGET_REQUIRED "Real-time priority only for programs with a time budget (RT and MIX)" OFF)
+if(BHARAT_SCHED_BUDGET_REQUIRED AND BHARAT_KERNEL_PROFILE_RESOLVED STREQUAL "GP")
+    message(FATAL_ERROR "BHARAT_SCHED_BUDGET_REQUIRED needs a kernel with time budgets, so the execution profile RT or MIX")
+endif()
 message(STATUS "Configuring for Device Profile: ${BHARAT_DEVICE_PROFILE}")
 message(STATUS "Configuring for Personality Profile: ${BHARAT_PERSONALITY_PROFILE}")
 message(STATUS "Architecture: ${BHARAT_ARCH_FAMILY}-${BHARAT_ARCH_BITS} (${BHARAT_ARCH_VARIANT})")

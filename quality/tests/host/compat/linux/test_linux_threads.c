@@ -83,6 +83,7 @@ bh_thread_t *user_thread_create(bh_process_t *process, const arch_user_entry_t *
     memset(g_child, 0, sizeof(*g_child));
     g_child->process = process;
     g_child->thread_id = 0x900020003ULL;
+    g_child->base_priority = g_current->base_priority;
     g_exists |= 4U;
     note("create");
     return g_child;
@@ -174,6 +175,15 @@ int sched_set_priority(uint64_t tid, uint32_t priority) {
     note("priority");
     return 0;
 }
+
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+static bool g_has_budget = true;
+bool sched_budget_permits(const bh_process_t *program, uint32_t cpus, uint32_t priority) {
+    assert(program == &g_process && cpus == g_main->affinity_mask);
+    return g_has_budget || priority <= SCHED_PRIORITY_WITHOUT_BUDGET ||
+           priority >= BH_PROCESS_PRIORITY_SYSTEM;
+}
+#endif
 
 /* --- linux_signal.c --- */
 static bool g_signal_waits;       /* and interrupts every wait */
@@ -507,6 +517,30 @@ static void test_priorities(void) {
     assert(result_of(linux_sys_sched_get_priority_min, 9U, 0, 0, 0, 0, 0) == -LINUX_EINVAL);
 }
 
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+static void test_priorities_need_a_budget(void) {
+    reset();
+    g_has_budget = false;
+    g_process.priority_limit = LINUX_NORMAL_PRIORITY + 3U;
+    assert(set_policy(0, LINUX_SCHED_FIFO, 1) == -LINUX_EPERM && noted(""));
+    assert(policy_of(0) == LINUX_SCHED_OTHER && level_of(0) == 0);
+    /* Without one it is still a normal program for itself */
+    assert(set_policy(0, LINUX_SCHED_OTHER, 0) == 0 && noted("priority yield "));
+    assert(g_main->base_priority == SCHED_PRIORITY_WITHOUT_BUDGET);
+
+    g_has_budget = true;
+    assert(set_policy(0, LINUX_SCHED_FIFO, 2) == 0 && noted("priority yield "));
+    assert(g_main->base_priority == LINUX_NORMAL_PRIORITY + 2U);
+    /* The first thread of a copy got a lower priority from the kernel */
+    memset(g_child, 0, sizeof(*g_child));
+    g_child->base_priority = SCHED_PRIORITY_WITHOUT_BUDGET;
+    linux_schedule_new_thread(g_child);
+    assert(g_child->personality_data[LINUX_THREAD_SCHEDULE] == LINUX_SCHED_OTHER &&
+           g_child->time_slice_ms == SCHED_DEFAULT_SLICE_MS);
+    g_process.priority_limit = 0U;
+}
+#endif
+
 static long futex(uint32_t *word, uint32_t operation, uint32_t value, uintptr_t fourth,
                   uintptr_t second, uint32_t last) {
     return result_of(linux_futex_dispatch, (uintptr_t)word, operation, value, fourth, second, last);
@@ -666,6 +700,9 @@ int main(void) {
     test_clone_that_fails();
     test_exit();
     test_priorities();
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+    test_priorities_need_a_budget();
+#endif
     test_futex_wait();
     test_futex_and_signals();
     test_futex_wake();

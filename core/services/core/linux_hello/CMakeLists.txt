@@ -139,6 +139,10 @@ else()
         ${CMAKE_CURRENT_SOURCE_DIR}/code.h ${CMAKE_CURRENT_SOURCE_DIR}/pages.h ${CMAKE_CURRENT_SOURCE_DIR}/groups.h
         ${CMAKE_CURRENT_SOURCE_DIR}/copies.h)
 endif()
+# init gives none of them a time budget, so none may have a real-time priority
+if(BHARAT_SCHED_BUDGET_REQUIRED)
+    list(APPEND LINUX_CC_FLAGS -DBH_BUDGET_REQUIRED=1)
+endif()
 set(LINUX_HELLO ${CMAKE_CURRENT_BINARY_DIR}/linux_hello)
 if(LINUX_CPU STREQUAL "RISCV-64")
     add_custom_command(

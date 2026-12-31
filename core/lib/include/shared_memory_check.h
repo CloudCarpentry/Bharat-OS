@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <bharat/program_priority.h>
 #include <bharat/vm/memory.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
 
@@ -248,7 +249,7 @@ static inline void bh_share_send_away(const bh_share_parent_t *p) {
         if ((p->online & (1ULL << cpu)) != 0U &&
             bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
                              (const void *)(uintptr_t)(1UL << cpu),
-                             (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) == 0) break;
+                             (void *)(uintptr_t)BH_PROGRAM_PRIORITY) == 0) break;
     }
 }
 
@@ -300,7 +301,7 @@ static inline int32_t bh_share_run_parent(const bh_share_parent_t *p) {
     /* Back home, unless that CPU is kept for programs of another priority */
     (void)bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
                            (const void *)(uintptr_t)(1UL << p->child_home),
-                           (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK);
+                           (void *)(uintptr_t)BH_PROGRAM_PRIORITY);
 
     /* Taken away in the middle of an access, also on a CPU that is not the program's home */
     if (bh_shared_derive(memory, 0U, &lent) != 0) return 17;

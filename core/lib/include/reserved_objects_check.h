@@ -1,7 +1,7 @@
 #ifndef BHARAT_RESERVED_OBJECTS_CHECK_H
 #define BHARAT_RESERVED_OBJECTS_CHECK_H
 
-#include <shared_memory_check.h>
+#include <time_budget_check.h>
 
 /*
  * For kernels in which a real-time program gets only objects that its CPU keeps
@@ -43,6 +43,9 @@ static inline long bh_reserved_give(uint32_t process_cap, uint32_t cpu, uint32_t
 static inline uint32_t bh_reserved_let_take(const bh_share_parent_t *p) {
     bh_bootstrap_service_event_t event = {0};
     uint32_t length = 0;
+#if BH_BUDGET_REQUIRED
+    if (bh_budget_give(p->process_cap, p->child_home, BH_BUDGET_PERIODIC_US) != 0) return 0U;
+#endif
     if (bh_shared_invoke(p->process_cap, BH_PROCESS_OP_PLACE,
                          (const void *)(uintptr_t)(1UL << p->child_home),
                          (void *)(uintptr_t)BH_PROCESS_PRIORITY_TASK) != 0 ||

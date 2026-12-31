@@ -50,6 +50,42 @@ counts as more urgent than that work, whatever its priority.
   because the priority also decides where a thread may run.
 - **No interface changes.** Whoever admits a program with `BH_PROCESS_OP_SET_BUDGET` gets this too.
 
+### A budget as a condition
+
+Approved by the architecture owner on 2026-12-31. A real-time priority is access to CPU time that somebody has granted,
+not permission to run before all others for ever. **An ordinary program must not get one without a budget that is
+authorized and enforced.** The build option `BHARAT_SCHED_BUDGET_REQUIRED` enforces that: with it, a program gets a
+real-time priority only on CPUs where it has a budget.
+
+| Execution profile | Intended for production | Today |
+|---|---|---|
+| RT | On | Off, except in the target `arm64_rtos_mmu_lite_smp_budget_headless` |
+| MIX | On, for the real-time programs | Off |
+| GP | Not available, the fair policy stays | Not available |
+| Development and debug builds of RT and MIX | The product chooses | Off |
+
+The default of the build stays off. Products move one by one, each in a change of its own with its own checks, because
+each has to give its real-time programs budgets first.
+
+- **An option of the build, not a right.** A capability for "real-time without a budget" would be a new part of the
+  interface, and a product could give it by mistake. An option can become the default, or be removed.
+- **The request fails** and is not lowered in silence, so that a launcher notices the missing budget.
+- **A copy of a Linux program gets no CPU time of its own**, and starts in the background. Linux programs may expect that a
+  child keeps the priority, so this is a restriction of such builds, to be reviewed with the rest of the compatibility.
+  An authorized launcher can admit the child.
+- **The CPU that owns a thread decides.** Two threads can change the priority and the CPUs of a third one at the same
+  time, and each change alone would be allowed.
+- **Only RT and MIX.** The profile GP has no budgets, and a build with both does not configure.
+- **A used-up budget only makes the program rest**, as above. Restart, a safe state and the end of a program stay
+  decisions of the product.
+- **Locks still lend their priority.** That must not bypass a budget and not last. A thread that is raised on a CPU where
+  its program has no budget is a gap that is still open.
+- **System priorities need no budget for now.** They are for trusted system components, and must not be a way around
+  this rule. The kernel does not enforce that yet: whoever has the right to start programs can give any priority, and a
+  boot module starts with a system priority until its launcher lowers it.
+
+This is no strict isolation in time and no hard real-time guarantee.
+
 ## Alternatives
 
 - **Earliest deadline first** can load a CPU more fully, but an overload can make any program late, and it would change
@@ -60,7 +96,8 @@ counts as more urgent than that work, whatever its priority.
 
 ## Consequences
 
-- Programs without a budget run as before, and nothing limits them.
+- Programs without a budget run as before, and nothing limits them, unless a product sets
+  `BHARAT_SCHED_BUDGET_REQUIRED`.
 - The numbers 54 and 55 and the layouts of `bh_process_budget_t` and `bh_process_periods_t` are part of the interface now.
 - A period ends at a tick, so a budget is as exact as the tick over one period, and exact over several.
 - When a budget is used up, the CPU moves the ready threads of the program once, one step for each ready thread.

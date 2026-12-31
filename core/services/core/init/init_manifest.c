@@ -1,4 +1,5 @@
 #include "init_manifest.h"
+#include <bharat/program_priority.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -117,7 +118,7 @@ static int spawn_service(void *ctx) {
         .abi_version = BH_PM_INTERFACE_VERSION_V1,
         .struct_size = sizeof(bh_pm_spawn_request_v1_t),
         .executable_handle = exec_handle,
-        .priority = 10,
+        .priority = BH_PROGRAM_PRIORITY,
         .affinity_mask = 0xFFFFFFFF,
         .memory_profile = 0,
         .reserved = (uint32_t)sr->desc->id,

@@ -353,6 +353,8 @@ static kstatus_t process_op_here(process_op_t *op) {
         return set_copy_strategy(op);
     case BH_PROCESS_OP_START:
         if (!thread || thread->owner_state != THREAD_OWNER_NONE) return K_ERR_BAD_STATE;
+        if (!sched_budget_permits(child, thread->affinity_mask, thread->base_priority))
+            return K_ERR_DENIED;
         if (op->arg0 != 0) {
             /* Without this endpoint nobody would hear from the child, so do not start it. */
             status = give_endpoint(child, &op->offer, CAP_RIGHT_ENDPOINT_SEND, &received, &startup);

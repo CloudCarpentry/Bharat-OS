@@ -60,9 +60,13 @@ bh_thread_t *user_thread_create(bh_process_t *process, const arch_user_entry_t *
     bh_thread_t *thread = thread_create_detached_arg(process, user_thread_enter, entry);
     if (!thread) return NULL;
     const bh_thread_t *creator = sched_current_thread();
-    thread->priority = creator->base_priority;
-    thread->base_priority = creator->base_priority;
     thread->affinity_mask = creator->affinity_mask;
+    /* A copy of a program has no budget of its own yet */
+    const uint32_t priority =
+        sched_budget_permits(process, thread->affinity_mask, creator->base_priority)
+            ? creator->base_priority : SCHED_PRIORITY_WITHOUT_BUDGET;
+    thread->priority = priority;
+    thread->base_priority = priority;
     return thread;
 }
 

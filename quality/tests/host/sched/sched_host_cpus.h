@@ -162,7 +162,11 @@ kstatus_t bh_mk_drain_local(uint32_t budget) { (void)budget; return K_OK; }
 void sched_process_pending_ai_suggestions(void) {}
 void deg_block_member(struct bh_thread *t, uint32_t reason) { (void)t; (void)reason; }
 static uint32_t g_best_effort_cpu = UINT32_MAX;
+static uint32_t g_real_time_cpu = UINT32_MAX;
 bool cpu_partition_allows_class(uint32_t cpu, bharat_sched_class_mask_t mask) {
+  if (cpu == g_real_time_cpu) {
+    return (mask & (BHARAT_SCHED_CLASS_FIFO_RT | BHARAT_SCHED_CLASS_DEADLINE_RT)) != 0;
+  }
   return cpu != g_best_effort_cpu || (mask & BHARAT_SCHED_CLASS_FAIR) != 0;
 }
 uint64_t hal_timer_monotonic_ticks(void) { return g_now / BH_KTIME_NS_PER_MS; }

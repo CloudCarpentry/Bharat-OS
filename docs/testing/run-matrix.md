@@ -34,6 +34,9 @@ Four more targets stop one of the four CPUs on purpose: `x86_64_desktop_smp_faul
 `riscv64_desktop_smp_fault_headless`, `arm64_rtos_mmu_lite_smp_fault_headless` and
 `riscv32_rtos_mpu_smp_fault_headless`. See `docs/architecture/kernel/cpu-failure-handling.md`.
 
+`arm64_rtos_mmu_lite_smp_budget_headless` is built with `BHARAT_SCHED_BUDGET_REQUIRED`: programs get a
+real-time priority only with a time budget. See `docs/architecture/kernel/scheduler/realtime.md`.
+
 Three targets show the watchdog: `arm64_rtos_mmu_lite_watchdog_headless` and
 `riscv32_rtos_mpu_watchdog_headless` hang on purpose and are restarted by a watchdog device,
 and `x86_64_rtos_mmu_lite_watchdog_headless` shows the virtual one. See

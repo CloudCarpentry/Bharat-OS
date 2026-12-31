@@ -293,6 +293,10 @@ int sched_set_priority(uint64_t tid, uint32_t priority) {
   if (owner != sched_current_core_or_panic()) {
     return send_to_owner(thread, owner, SCHED_REMOTE_SET_PRIORITY, priority);
   }
+  /* Only here, because somebody else may have changed the affinity in the meantime */
+  if (!sched_budget_permits(thread->process, thread->affinity_mask, priority)) {
+    return K_ERR_DENIED;
+  }
   return sched_adjust_priority_local(thread, priority);
 }
 
@@ -301,6 +305,12 @@ int sched_set_thread_priority(uint64_t tid, uint32_t new_priority) {
 }
 
 int sched_sys_set_priority(uint64_t tid, uint32_t new_priority) {
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+  const bh_thread_t *thread = sched_find_thread_by_id(tid);
+  if (thread && !sched_budget_permits(thread->process, thread->affinity_mask, new_priority)) {
+    return K_ERR_DENIED;
+  }
+#endif
   return sched_set_priority(tid, new_priority);
 }
 
