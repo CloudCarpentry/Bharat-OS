@@ -1,0 +1,99 @@
+{
+  "commands": [
+    {
+      "at_ms": 0,
+      "command": "AT",
+      "command_bytes": {
+        "bytes": "AT\r\n",
+        "hex": "41540d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT\r\nOK\r\n",
+        "hex": "41540d0a4f4b0d0a"
+      }
+    },
+    {
+      "at_ms": 2,
+      "command": "AT+CPIN?",
+      "command_bytes": {
+        "bytes": "AT+CPIN?\r\n",
+        "hex": "41542b4350494e3f0d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+CPIN?\r\n+CPIN: READY\r\nOK\r\n",
+        "hex": "41542b4350494e3f0d0a2b4350494e3a2052454144590d0a4f4b0d0a"
+      }
+    },
+    {
+      "at_ms": 4,
+      "command": "AT+CREG?",
+      "command_bytes": {
+        "bytes": "AT+CREG?\r\n",
+        "hex": "41542b435245473f0d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+CREG?\r\n+CREG: 0,1,\"0001\",\"0002\",7\r\nOK\r\n",
+        "hex": "41542b435245473f0d0a2b435245473a20302c312c2230303031222c2230303032222c370d0a4f4b0d0a"
+      }
+    },
+    {
+      "at_ms": 6,
+      "command": "AT+COPS?",
+      "command_bytes": {
+        "bytes": "AT+COPS?\r\n",
+        "hex": "41542b434f50533f0d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+COPS?\r\n+COPS: 0,0,\"BharatSim\",7\r\nOK\r\n",
+        "hex": "41542b434f50533f0d0a2b434f50533a20302c302c2242686172617453696d222c370d0a4f4b0d0a"
+      }
+    },
+    {
+      "at_ms": 8,
+      "command": "AT+CSQ",
+      "command_bytes": {
+        "bytes": "AT+CSQ\r\n",
+        "hex": "41542b4353510d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+CSQ\r\n+CSQ: 20,99\r\nOK\r\n",
+        "hex": "41542b4353510d0a2b4353513a2032302c39390d0a4f4b0d0a"
+      }
+    }
+  ],
+  "events": [],
+  "faults": {},
+  "final_state": {
+    "ber": 99,
+    "echo_enabled": true,
+    "is_simulated": true,
+    "mcc": 0,
+    "mnc": 0,
+    "modem_state": "ready",
+    "operator_name": "BharatSim",
+    "pin_retries_left": 3,
+    "puk_retries_left": 10,
+    "rat": "lte",
+    "reg_state": "home",
+    "restart_count": 0,
+    "roaming": false,
+    "rssi": 20,
+    "rssi_dbm": -73,
+    "signal_bars": 4,
+    "sim_state": "ready"
+  },
+  "final_time_ms": 10,
+  "name": "Healthy registered modem",
+  "remaining_output_bytes": {
+    "bytes": "",
+    "hex": ""
+  },
+  "scenario": "healthy_registered",
+  "seed": 101,
+  "simulated": true
+}

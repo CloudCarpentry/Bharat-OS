@@ -1,0 +1,18 @@
+{
+  "id": "network_searching",
+  "name": "Network searching",
+  "description": "Simulated modem searching for network registration.",
+  "seed": 105,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "ready",
+    "reg_state": "searching",
+    "rat": "gsm",
+    "operator_name": "",
+    "rssi": 12,
+    "ber": 99
+  },
+  "commands": [
+    {"at_ms": 0, "command": "AT+CREG?", "read_bytes": 64}
+  ]
+}

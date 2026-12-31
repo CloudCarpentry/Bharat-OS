@@ -1,0 +1,49 @@
+{
+  "commands": [
+    {
+      "at_ms": 0,
+      "command": "AT+CSQ",
+      "command_bytes": {
+        "bytes": "AT+CSQ\r\n",
+        "hex": "41542b4353510d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+CSQ\r\n+CSQ: 20,99\r\nO\u0001K\r\n",
+        "hex": "41542b4353510d0a2b4353513a2032302c39390d0a4f014b0d0a"
+      }
+    }
+  ],
+  "events": [],
+  "faults": {
+    "malformed_ascii": true
+  },
+  "final_state": {
+    "ber": 99,
+    "echo_enabled": true,
+    "is_simulated": true,
+    "mcc": 0,
+    "mnc": 0,
+    "modem_state": "ready",
+    "operator_name": "BharatSim",
+    "pin_retries_left": 3,
+    "puk_retries_left": 10,
+    "rat": "lte",
+    "reg_state": "home",
+    "restart_count": 0,
+    "roaming": false,
+    "rssi": 20,
+    "rssi_dbm": -73,
+    "signal_bars": 4,
+    "sim_state": "ready"
+  },
+  "final_time_ms": 2,
+  "name": "Malformed query response",
+  "remaining_output_bytes": {
+    "bytes": "",
+    "hex": ""
+  },
+  "scenario": "malformed_query_response",
+  "seed": 111,
+  "simulated": true
+}
