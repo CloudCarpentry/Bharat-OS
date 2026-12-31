@@ -1,6 +1,8 @@
 # TCP Feature Status Matrix
 
-Updated by BH-NET-STREAM-001 (native stream reliability). See
+Updated by BH-NET-STREAM-001 (native stream reliability), BH-NET-P0-004A
+(TCP sender flow control and zero-window persist), and BH-NET-P0-005A
+(adaptive RTT/RTO and retransmission reliability). See
 `docs/reviews/BH-NET-STREAM-001.md` for implementation and runtime evidence.
 
 ## Socket Lifecycle
@@ -60,6 +62,16 @@ Updated by BH-NET-STREAM-001 (native stream reliability). See
     `TCP_MAX_RTO_MS`), configurable retry limit (`tcp_set_retx_config`),
     timeout close (`tcp_timed_out`), and a controllable monotonic millisecond
     clock (`tcp_set_clock`, `tcp_timer_tick`, `tcp_timer_poll`).
+  - Adaptive retransmission timing (BH-NET-P0-005A): each connection keeps
+    fixed-point SRTT and RTTVAR and derives a bounded RTO with the RFC 6298
+    formula `RTO = SRTT + max(G, 4*RTTVAR)`, clamped to
+    `[TCP_MIN_RTO_MS, TCP_MAX_RTO_MS]`. RTT samples are measured against the
+    existing monotonic clock with saturating deadline arithmetic. Karn's
+    algorithm rejects samples from retransmitted segments (and retained-byte
+    persist probes) so ambiguous timing never corrupts the estimate. Timeouts
+    apply exponential backoff, and a valid ACK or connection reset restores
+    the estimator/base RTO. Zero-window persist state and probing from
+    BH-NET-P0-004A are preserved.
   - Detailed status through `tcp_tx_ex()`: accepted, temporary retransmission
     backpressure, not-established/local state, invalid destination, refused,
     peer reset, timeout, and local transport failure. The legacy `tcp_tx()`
@@ -86,10 +98,18 @@ Updated by BH-NET-STREAM-001 (native stream reliability). See
   - Flow-control diagnostics: `tcp_diagnostics_t` reports backpressure,
     zero-window events, persist probes, window reopenings, rejected stale
     window updates, and successful sends after recovery.
+  - Retransmission diagnostics: `tcp_diagnostics_t` reports accepted and
+    rejected RTT samples, largest current RTO across active sockets,
+    retransmissions, and timeout terminations. `tcp_get_rtt_diagnostics()`
+    exposes per-socket SRTT, RTTVAR, current RTO, sample counts,
+    retransmissions, and timeout events.
+  - Deterministic host simulation (`test_netstack_tcp_reliability.c`) models
+    delay, jitter/reordering, data loss, ACK loss, and duplication. A
+    10,000-byte native TCP transfer completes with exact in-order, exactly-once
+    delivery and no duplicate application bytes.
 - **Missing / Future Milestones:**
   - Congestion Control (slow start, congestion avoidance, fast retransmit).
-  - Dynamic RTT estimation (SRTT/RTTVAR), window scaling, and selective
-    acknowledgement.
+  - Window scaling and selective acknowledgement.
 
 ## Reception Behavior (RX)
 - **Supported:**
@@ -115,7 +135,6 @@ Updated by BH-NET-STREAM-001 (native stream reliability). See
     Empty receives distinguish `AGAIN`, `EOF`, `RESET`, `REFUSED`, `TIMEOUT`,
     and `STATE`. UDP keeps bounded datagram-drop behavior.
 - **Missing / Future Milestones:**
-  - Out-of-order segment reassembly buffer.
-  - Periodic zero-window persist probing and retransmission of window-update
-    ACKs if a window update is lost.
+  - Out-of-order segment reassembly buffer (host simulation uses cumulative
+    ACK recovery and drops out-of-order payload until retransmitted).
   - Real virtio-net packet RX path (current service driver path is stubbed).

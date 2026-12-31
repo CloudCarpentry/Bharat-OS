@@ -51,7 +51,14 @@ typedef struct {
     uint8_t  tcp_fin_wait_2_armed; // 1 when FIN_WAIT_2 expiry deadline is active
     uint64_t tcp_fin_wait_2_deadline_ms; // Monotonic deadline for FIN_WAIT_2 -> CLOSED
     uint8_t  tcp_app_closed;   // 1 when application closed; slot retained for protocol teardown
-    uint32_t tcp_rto_ms;       // Initial retransmission timeout (ms)
+    uint32_t tcp_rto_ms;       // Current retransmission timeout (ms), adaptive
+    uint32_t tcp_initial_rto_ms; // Configured base RTO restored on reset
+    uint32_t tcp_srtt_q8;      // Smoothed RTT estimate (1/8 ms units)
+    uint32_t tcp_rttvar_q8;    // RTT variance estimate (1/8 ms units)
+    uint32_t tcp_rtt_samples;  // Accepted RTT samples on this connection
+    uint32_t tcp_rtt_rejected; // Rejected (Karn/invalid) RTT samples
+    uint32_t tcp_timeout_events; // Retry-limit timeout terminations
+    uint8_t  tcp_rtt_valid;    // 1 after the first accepted RTT sample
     uint32_t tcp_retx_count;   // Count of retransmissions emitted on this socket
     uint64_t tcp_time_wait_deadline_ms; // Monotonic deadline for TIME_WAIT -> CLOSED
 

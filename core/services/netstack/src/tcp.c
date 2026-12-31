@@ -18,7 +18,10 @@ typedef struct {
     uint8_t  flags;
     uint16_t len;
     uint8_t  retries;
+    uint8_t  retransmitted;
+    uint8_t  tx_time_valid;
     uint32_t rto_ms;
+    uint64_t tx_time_ms;
     uint64_t deadline_ms;
     uint8_t  data[TCP_RETX_MAX_PAYLOAD];
 } tcp_retx_entry_t;
@@ -44,6 +47,10 @@ static uint32_t g_tcp_persist_probes = 0u;
 static uint32_t g_tcp_window_reopenings = 0u;
 static uint32_t g_tcp_stale_window_updates = 0u;
 static uint32_t g_tcp_tx_after_recovery = 0u;
+static uint32_t g_tcp_rtt_samples = 0u;
+static uint32_t g_tcp_rtt_rejected = 0u;
+static uint32_t g_tcp_retransmissions = 0u;
+static uint32_t g_tcp_timeout_events = 0u;
 
 static void tcp_persist_clear(socket_t *sock);
 static void tcp_persist_sync(socket_t *sock);
@@ -125,6 +132,99 @@ static uint64_t tcp_now_ms(void) {
         return 0;
     }
     return g_tcp_clock_fn(g_tcp_clock_ctx);
+}
+
+/* Overflow-safe monotonic deadline arithmetic. */
+static uint64_t tcp_deadline_from(uint64_t now, uint32_t delta_ms) {
+    if (UINT64_MAX - now < (uint64_t)delta_ms) {
+        return UINT64_MAX;
+    }
+    return now + (uint64_t)delta_ms;
+}
+
+static uint32_t tcp_rto_clamp(uint64_t rto_ms) {
+    if (rto_ms < TCP_MIN_RTO_MS) {
+        return TCP_MIN_RTO_MS;
+    }
+    if (rto_ms > TCP_MAX_RTO_MS) {
+        return TCP_MAX_RTO_MS;
+    }
+    return (uint32_t)rto_ms;
+}
+
+/* RFC 6298 RTO = SRTT + max(G, 4*RTTVAR), bounded. SRTT and RTTVAR are
+ * stored in 1/8 ms units so repeated fractional updates do not drift. */
+static uint32_t tcp_rto_from_estimator(const socket_t *sock) {
+    uint64_t rttvar_term_q8 = 4ull * (uint64_t)sock->tcp_rttvar_q8;
+    uint64_t granularity_q8 = (uint64_t)TCP_RTO_GRANULARITY_MS * 8ull;
+    if (rttvar_term_q8 < granularity_q8) {
+        rttvar_term_q8 = granularity_q8;
+    }
+    uint64_t rto_q8 = (uint64_t)sock->tcp_srtt_q8 + rttvar_term_q8;
+    uint64_t rto_ms = (rto_q8 + 7ull) / 8ull;
+    return tcp_rto_clamp(rto_ms);
+}
+
+static uint32_t tcp_initial_rto(const socket_t *sock) {
+    return (sock && sock->tcp_initial_rto_ms > 0u)
+               ? sock->tcp_initial_rto_ms
+               : TCP_INITIAL_RTO_MS;
+}
+
+static void tcp_rtt_reset_estimator(socket_t *sock) {
+    if (!sock) {
+        return;
+    }
+    sock->tcp_srtt_q8 = 0u;
+    sock->tcp_rttvar_q8 = 0u;
+    sock->tcp_rtt_valid = 0u;
+    sock->tcp_rto_ms = tcp_initial_rto(sock);
+}
+
+static void tcp_rtt_reset_connection(socket_t *sock) {
+    if (!sock) {
+        return;
+    }
+    tcp_rtt_reset_estimator(sock);
+    sock->tcp_rtt_samples = 0u;
+    sock->tcp_rtt_rejected = 0u;
+    sock->tcp_timeout_events = 0u;
+}
+
+static void tcp_rtt_apply_sample(socket_t *sock, uint32_t sample_ms) {
+    uint32_t r = (sample_ms > TCP_MAX_RTO_MS) ? TCP_MAX_RTO_MS : sample_ms;
+    uint32_t r_q8 = r * 8u;
+    if (!sock->tcp_rtt_valid) {
+        sock->tcp_srtt_q8 = r_q8;
+        sock->tcp_rttvar_q8 = r * 4u; /* R/2 in 1/8 ms units */
+        sock->tcp_rtt_valid = 1u;
+    } else {
+        uint32_t diff_q8 = (sock->tcp_srtt_q8 >= r_q8)
+                               ? (sock->tcp_srtt_q8 - r_q8)
+                               : (r_q8 - sock->tcp_srtt_q8);
+        uint64_t new_var = (3ull * (uint64_t)sock->tcp_rttvar_q8 +
+                            (uint64_t)diff_q8 + 2ull) / 4ull;
+        uint64_t new_srtt = (7ull * (uint64_t)sock->tcp_srtt_q8 +
+                             (uint64_t)r_q8 + 4ull) / 8ull;
+        sock->tcp_rttvar_q8 = (uint32_t)new_var;
+        sock->tcp_srtt_q8 = (uint32_t)new_srtt;
+    }
+    sock->tcp_rto_ms = tcp_rto_from_estimator(sock);
+    sock->tcp_rtt_samples++;
+    g_tcp_rtt_samples++;
+}
+
+/* A valid ACK clears timeout backoff for future sends while preserving any
+ * unacknowledged retransmission entries and their existing deadlines. */
+static void tcp_rto_recover_after_ack(socket_t *sock) {
+    if (!sock) {
+        return;
+    }
+    if (sock->tcp_rtt_valid) {
+        sock->tcp_rto_ms = tcp_rto_from_estimator(sock);
+    } else {
+        sock->tcp_rto_ms = tcp_initial_rto(sock);
+    }
 }
 
 static int tcp_isn_ready(void) {
@@ -212,8 +312,9 @@ int tcp_set_retx_config(int sock_id, uint32_t initial_rto_ms, uint8_t max_retrie
     if (!sock || initial_rto_ms == 0 || initial_rto_ms > TCP_MAX_RTO_MS) {
         return -1;
     }
-    sock->tcp_rto_ms = initial_rto_ms;
+    sock->tcp_initial_rto_ms = initial_rto_ms;
     sock->tcp_max_retries = max_retries;
+    tcp_rtt_reset_connection(sock);
     return 0;
 }
 
@@ -243,6 +344,10 @@ void tcp_retx_reset_all(void) {
     g_tcp_window_reopenings = 0u;
     g_tcp_stale_window_updates = 0u;
     g_tcp_tx_after_recovery = 0u;
+    g_tcp_rtt_samples = 0u;
+    g_tcp_rtt_rejected = 0u;
+    g_tcp_retransmissions = 0u;
+    g_tcp_timeout_events = 0u;
 }
 
 void tcp_diagnostics_reset(void) {
@@ -255,6 +360,10 @@ void tcp_diagnostics_reset(void) {
     g_tcp_window_reopenings = 0u;
     g_tcp_stale_window_updates = 0u;
     g_tcp_tx_after_recovery = 0u;
+    g_tcp_rtt_samples = 0u;
+    g_tcp_rtt_rejected = 0u;
+    g_tcp_retransmissions = 0u;
+    g_tcp_timeout_events = 0u;
 }
 
 void tcp_get_diagnostics(tcp_diagnostics_t *out) {
@@ -262,12 +371,16 @@ void tcp_get_diagnostics(tcp_diagnostics_t *out) {
         return;
     }
     memset(out, 0, sizeof(*out));
+    uint32_t max_rto = 0u;
     for (int id = 0; id < MAX_SOCKETS; id++) {
         const socket_t *s = socket_get(id);
         if (!s) {
             continue;
         }
         out->sockets_bound++;
+        if (s->tcp_state != TCP_STATE_CLOSED && s->tcp_rto_ms > max_rto) {
+            max_rto = s->tcp_rto_ms;
+        }
         if (s->tcp_app_closed) {
             out->app_closed_closing++;
         }
@@ -299,6 +412,27 @@ void tcp_get_diagnostics(tcp_diagnostics_t *out) {
     out->window_reopenings = g_tcp_window_reopenings;
     out->stale_window_updates = g_tcp_stale_window_updates;
     out->tx_after_recovery = g_tcp_tx_after_recovery;
+    out->rtt_samples = g_tcp_rtt_samples;
+    out->rtt_samples_rejected = g_tcp_rtt_rejected;
+    out->current_rto_ms = max_rto;
+    out->retransmissions = g_tcp_retransmissions;
+    out->timeout_events = g_tcp_timeout_events;
+}
+
+int tcp_get_rtt_diagnostics(int sock_id, tcp_rtt_diagnostics_t *out) {
+    socket_t *sock = socket_get(sock_id);
+    if (!sock || !out) {
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    out->srtt_ms = (sock->tcp_srtt_q8 + 4u) / 8u;
+    out->rttvar_ms = (sock->tcp_rttvar_q8 + 4u) / 8u;
+    out->rto_ms = sock->tcp_rto_ms;
+    out->samples = sock->tcp_rtt_samples;
+    out->rejected_samples = sock->tcp_rtt_rejected;
+    out->retransmissions = sock->tcp_retx_count;
+    out->timeout_events = sock->tcp_timeout_events;
+    return 0;
 }
 
 void tcp_retx_clear_socket(int sock_id) {
@@ -345,8 +479,16 @@ static int tcp_retx_enqueue(socket_t *sock,
             e->flags = flags;
             e->len = len;
             e->retries = 0;
+            e->retransmitted = 0u;
             e->rto_ms = (sock->tcp_rto_ms > 0) ? sock->tcp_rto_ms : TCP_INITIAL_RTO_MS;
-            e->deadline_ms = tcp_now_ms() + e->rto_ms;
+            if (g_tcp_clock_fn) {
+                e->tx_time_ms = tcp_now_ms();
+                e->tx_time_valid = 1u;
+            } else {
+                e->tx_time_ms = 0;
+                e->tx_time_valid = 0u;
+            }
+            e->deadline_ms = tcp_deadline_from(tcp_now_ms(), e->rto_ms);
             if (len > 0) {
                 memcpy(e->data, data, len);
             }
@@ -366,16 +508,62 @@ static void tcp_retx_cancel_slot(int slot, int sock_id, uint32_t seq) {
     }
 }
 
-static void tcp_retx_ack(int sock_id, uint32_t snd_una) {
+/* Release acknowledged retransmission entries and take at most one RTT
+ * sample per cumulative ACK. Karn's algorithm: if any newly acknowledged
+ * segment was retransmitted, the sample is ambiguous and is rejected. */
+static void tcp_retx_ack(socket_t *sock, uint32_t snd_una) {
+    if (!sock) {
+        return;
+    }
+    int newly_acked = 0;
+    int ambiguous = 0;
+    int have_candidate = 0;
+    uint32_t candidate_seq_end = 0u;
+    uint64_t candidate_tx_time = 0;
+    uint8_t candidate_time_valid = 0u;
+
     for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
         tcp_retx_entry_t *e = &g_retx_pool[i];
-        if (e->in_use && e->sock_id == sock_id && tcp_seq_le(e->seq_end, snd_una)) {
-            e->in_use = 0;
+        if (!e->in_use || e->sock_id != sock->id || !tcp_seq_le(e->seq_end, snd_una)) {
+            continue;
+        }
+        if (e->retransmitted) {
+            ambiguous = 1;
+        }
+        if (!have_candidate || tcp_seq_gt(e->seq_end, candidate_seq_end) ||
+            (e->seq_end == candidate_seq_end && e->tx_time_ms > candidate_tx_time)) {
+            have_candidate = 1;
+            candidate_seq_end = e->seq_end;
+            candidate_tx_time = e->tx_time_ms;
+            candidate_time_valid = e->tx_time_valid;
+        }
+        e->in_use = 0;
+        newly_acked = 1;
+    }
+
+    if (newly_acked) {
+        if (ambiguous || !have_candidate || !candidate_time_valid || !g_tcp_clock_fn) {
+            g_tcp_rtt_rejected++;
+            sock->tcp_rtt_rejected++;
+        } else {
+            uint64_t now = tcp_now_ms();
+            if (now < candidate_tx_time) {
+                g_tcp_rtt_rejected++;
+                sock->tcp_rtt_rejected++;
+            } else {
+                uint64_t delta = now - candidate_tx_time;
+                uint32_t sample = (delta > TCP_MAX_RTO_MS)
+                                      ? TCP_MAX_RTO_MS
+                                      : (uint32_t)delta;
+                tcp_rtt_apply_sample(sock, sample);
+            }
         }
     }
+    tcp_rto_recover_after_ack(sock);
 }
 
-static int tcp_retx_find_byte(int sock_id, uint32_t seq, uint8_t *out_byte) {
+static int tcp_retx_find_byte(int sock_id, uint32_t seq, uint8_t *out_byte,
+                              int mark_retransmitted) {
     if (!out_byte) {
         return 0;
     }
@@ -387,6 +575,9 @@ static int tcp_retx_find_byte(int sock_id, uint32_t seq, uint8_t *out_byte) {
         uint32_t offset = seq - e->seq;
         if (offset < (uint32_t)e->len) {
             *out_byte = e->data[offset];
+            if (mark_retransmitted) {
+                e->retransmitted = 1u;
+            }
             return 1;
         }
     }
@@ -537,6 +728,7 @@ static void tcp_enter_closed(socket_t *sock, uint8_t rst_received) {
     tcp_retx_clear_socket(sock->id);
     tcp_detach_child_from_parent(sock);
     tcp_persist_clear(sock);
+    tcp_rtt_reset_estimator(sock);
     sock->tcp_tx_recovery_pending = 0u;
     sock->tcp_state = TCP_STATE_CLOSED;
     sock->tcp_fin_sent = 0;
@@ -557,7 +749,7 @@ static void tcp_enter_time_wait(socket_t *sock) {
     tcp_persist_clear(sock);
     sock->tcp_state = TCP_STATE_TIME_WAIT;
     if (g_tcp_clock_fn) {
-        sock->tcp_time_wait_deadline_ms = tcp_now_ms() + TCP_TIME_WAIT_MS;
+        sock->tcp_time_wait_deadline_ms = tcp_deadline_from(tcp_now_ms(), TCP_TIME_WAIT_MS);
         sock->tcp_time_wait_armed = 1;
     } else {
         sock->tcp_time_wait_deadline_ms = 0;
@@ -593,7 +785,7 @@ static void tcp_persist_sync(socket_t *sock) {
         sock->tcp_persist_probes < sock->tcp_persist_max_probes) {
         if (!sock->tcp_persist_armed) {
             sock->tcp_persist_armed = 1u;
-            sock->tcp_persist_deadline_ms = tcp_now_ms() + sock->tcp_persist_interval_ms;
+            sock->tcp_persist_deadline_ms = tcp_deadline_from(tcp_now_ms(), sock->tcp_persist_interval_ms);
         }
     } else {
         sock->tcp_persist_armed = 0u;
@@ -808,6 +1000,7 @@ int tcp_connect(int sock_id, uint32_t dst_ip, uint16_t dst_port) {
     sock->tcp_retx_count = 0;
     sock->tcp_time_wait_armed = 0;
     sock->tcp_time_wait_deadline_ms = 0;
+    tcp_rtt_reset_connection(sock);
     sock->tcp_state = TCP_STATE_SYN_SENT;
 
     int slot = tcp_retx_enqueue(sock, src_ip, sock->local_port, dst_ip, dst_port,
@@ -1051,7 +1244,7 @@ static int tcp_rx_syn_sent(socket_t *sock, const tcphdr_t *tcph,
 
     if (ack_ok) {
         sock->tcp_snd_una = seg_ack;
-        tcp_retx_ack(sock->id, sock->tcp_snd_una);
+        tcp_retx_ack(sock, sock->tcp_snd_una);
         sock->tcp_state = TCP_STATE_ESTABLISHED;
         sock->tcp_was_established = 1;
         tcp_set_initial_peer_window(sock, seg_wnd, seg_seq, seg_ack);
@@ -1148,7 +1341,7 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
         seg_seq == sock->tcp_irs && payload_len == 0 && !tcph->fin) {
         if (tcp_seq_gt(seg_ack, sock->tcp_snd_una) && tcp_seq_le(seg_ack, sock->tcp_seq)) {
             sock->tcp_snd_una = seg_ack;
-            tcp_retx_ack(sock->id, sock->tcp_snd_una);
+            tcp_retx_ack(sock, sock->tcp_snd_una);
             sock->tcp_state = TCP_STATE_ESTABLISHED;
             sock->tcp_was_established = 1;
             tcp_update_peer_window(sock, seg_wnd, seg_seq, seg_ack, 1);
@@ -1196,7 +1389,7 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
     if (sock->tcp_state == TCP_STATE_SYN_RECEIVED) {
         if (tcp_seq_gt(seg_ack, sock->tcp_snd_una) && tcp_seq_le(seg_ack, sock->tcp_seq)) {
             sock->tcp_snd_una = seg_ack;
-            tcp_retx_ack(sock->id, sock->tcp_snd_una);
+            tcp_retx_ack(sock, sock->tcp_snd_una);
             sock->tcp_state = TCP_STATE_ESTABLISHED;
             sock->tcp_was_established = 1;
             tcp_update_peer_window(sock, seg_wnd, seg_seq, seg_ack, 1);
@@ -1224,7 +1417,7 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
         }
         if (tcp_seq_gt(seg_ack, sock->tcp_snd_una)) {
             sock->tcp_snd_una = seg_ack;
-            tcp_retx_ack(sock->id, sock->tcp_snd_una);
+            tcp_retx_ack(sock, sock->tcp_snd_una);
             tcp_update_peer_window(sock, seg_wnd, seg_seq, seg_ack, 1);
         } else if (seg_ack == sock->tcp_snd_una) {
             tcp_update_peer_window(sock, seg_wnd, seg_seq, seg_ack, 0);
@@ -1236,7 +1429,7 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
             if (sock->tcp_state == TCP_STATE_FIN_WAIT_1) {
                 sock->tcp_state = TCP_STATE_FIN_WAIT_2;
                 if (g_tcp_clock_fn) {
-                    sock->tcp_fin_wait_2_deadline_ms = tcp_now_ms() + TCP_FIN_WAIT_2_MS;
+                    sock->tcp_fin_wait_2_deadline_ms = tcp_deadline_from(tcp_now_ms(), TCP_FIN_WAIT_2_MS);
                     sock->tcp_fin_wait_2_armed = 1;
                 } else {
                     sock->tcp_fin_wait_2_deadline_ms = 0;
@@ -1482,7 +1675,9 @@ int tcp_timer_poll(uint64_t now_ms) {
 
         if (e->retries >= sock->tcp_max_retries) {
             sock->tcp_timed_out = 1;
+            sock->tcp_timeout_events++;
             g_tcp_retx_exhausted++;
+            g_tcp_timeout_events++;
             tcp_enter_closed(sock, 0);
             events++;
             continue;
@@ -1490,11 +1685,16 @@ int tcp_timer_poll(uint64_t now_ms) {
 
         /* Exponential backoff with upper cap before re-emitting. */
         e->retries++;
+        e->retransmitted = 1u;
         e->rto_ms = (e->rto_ms >= (TCP_MAX_RTO_MS / 2u))
                         ? TCP_MAX_RTO_MS
                         : (e->rto_ms * 2u);
-        e->deadline_ms = now_ms + e->rto_ms;
+        if (sock->tcp_rto_ms < e->rto_ms) {
+            sock->tcp_rto_ms = e->rto_ms;
+        }
+        e->deadline_ms = tcp_deadline_from(now_ms, e->rto_ms);
         sock->tcp_retx_count++;
+        g_tcp_retransmissions++;
         events++;
 
         uint32_t ack = (e->flags & TCP_FLAG_ACK) ? sock->tcp_ack : 0u;
@@ -1533,7 +1733,7 @@ int tcp_timer_poll(uint64_t now_ms) {
         uint8_t probe_byte = 0u;
         const uint8_t *probe_data = NULL;
         uint16_t probe_len = 0u;
-        if (tcp_retx_find_byte(sock->id, probe_seq, &probe_byte)) {
+        if (tcp_retx_find_byte(sock->id, probe_seq, &probe_byte, 1)) {
             probe_data = &probe_byte;
             probe_len = 1u;
         }
@@ -1550,7 +1750,7 @@ int tcp_timer_poll(uint64_t now_ms) {
             sock->tcp_persist_armed = 0u;
             sock->tcp_persist_deadline_ms = 0u;
         } else {
-            sock->tcp_persist_deadline_ms = now_ms + sock->tcp_persist_interval_ms;
+            sock->tcp_persist_deadline_ms = tcp_deadline_from(now_ms, sock->tcp_persist_interval_ms);
         }
     }
 

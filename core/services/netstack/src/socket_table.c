@@ -36,6 +36,13 @@ static void socket_reset_tcp(socket_t *s) {
     s->tcp_fin_wait_2_deadline_ms = 0;
     s->tcp_app_closed = 0;
     s->tcp_rto_ms = TCP_INITIAL_RTO_MS;
+    s->tcp_initial_rto_ms = TCP_INITIAL_RTO_MS;
+    s->tcp_srtt_q8 = 0;
+    s->tcp_rttvar_q8 = 0;
+    s->tcp_rtt_samples = 0;
+    s->tcp_rtt_rejected = 0;
+    s->tcp_timeout_events = 0;
+    s->tcp_rtt_valid = 0;
     s->tcp_retx_count = 0;
     s->tcp_parent_id = -1;
     s->tcp_backlog = 0;
@@ -92,7 +99,8 @@ int socket_create_child(int parent_id, uint32_t local_ip, uint16_t local_port,
     child->tcp_remote_ip = remote_ip;
     child->tcp_remote_port = remote_port;
     child->tcp_window = parent->tcp_window;
-    child->tcp_rto_ms = parent->tcp_rto_ms;
+    child->tcp_initial_rto_ms = parent->tcp_initial_rto_ms;
+    child->tcp_rto_ms = child->tcp_initial_rto_ms;
     child->tcp_max_retries = parent->tcp_max_retries;
     child->rx_callback = parent->rx_callback;
     child->tcp_rx_deliver = parent->tcp_rx_deliver;
