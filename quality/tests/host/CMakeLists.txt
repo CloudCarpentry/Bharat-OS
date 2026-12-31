@@ -19,6 +19,19 @@ include_directories(
     ${CMAKE_SOURCE_DIR}
 )
 
+# BH-AI-005A bounded native CPU inference host test
+add_executable(test_native_inference
+    test_native_inference.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_inference.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_model_demo.c
+)
+target_include_directories(test_native_inference PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference
+)
+target_compile_options(test_native_inference PRIVATE -Wall -Wextra)
+add_test(NAME host_test_native_inference COMMAND test_native_inference)
+set_tests_properties(host_test_native_inference PROPERTIES LABELS "ai;inference")
+
 option(BHARAT_HOST_TESTS_TLB_ONLY "Build only focused TLB shootdown host tests" OFF)
 
 # ── Bounded TLB Shootdown Host Tests (Epic #796) ───────────────────────────
