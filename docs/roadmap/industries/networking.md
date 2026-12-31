@@ -52,3 +52,7 @@ Compare Native Bharat-OS networking, Bharat-OS Linux Personality networking, and
 
 ## 3. Proposed Capability Packs
 `network/router`, `network/firewall`, `network/industrial_gateway`, `network/managed_switch`, `network/vpn_gateway`, `network/sdn_node`.
+
+## Timing qualification dependency
+
+BH-NET-013 requires real NIC hardware timestamps and explicit clock quality, not mock success. The [time synchronization architecture](../../architecture/services/time-synchronization.md) and [timing roadmap](../TIME-PRODUCTION-ROADMAP.md) also define NTP/NTS and PHC/PTP integration.

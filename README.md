@@ -84,6 +84,12 @@ Instead of maintaining separate OS stacks for every product, compose a common ke
 
 ![Per-core execution and coordination](docs/assets/architecture/per-core-execution.svg)
 
+### Timekeeping and hardware-adaptive scheduling
+
+![Hardware-adaptive timing tiers](docs/assets/architecture/timing/timing-capability-tiers.svg)
+
+Current monotonic time, per-core timer ticks, counter-based accounting and tickless idle are foundations. Sub-tick deadline scheduling, clock quality, RTC/NTP/PTP and physical timing guarantees are **planned**, not implied by nanosecond timestamps. See [timing architecture](docs/architecture/kernel/timing/README.md), [OS comparison](docs/architecture/kernel/timing/os-timer-comparison.md) and [timing roadmap](docs/roadmap/TIME-PRODUCTION-ROADMAP.md).
+
 ### Heterogeneous compute and HMEM — design direction
 
 ![Compute tiers H0 to H4](docs/assets/architecture/heterogeneous-compute-tiers.svg)

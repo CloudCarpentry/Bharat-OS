@@ -66,3 +66,7 @@ call `sched_edf_dequeue()` and never apply `list_del()` to its priority-list nod
 - [Real-time](realtime.md)
 - [Roadmap](roadmap.md)
 - [Invariants and Router Contract](invariants-and-router-contract.md)
+
+## Proposed high-resolution timing
+
+See [hardware-adaptive deadline engine](../hardware-adaptive/KTIMER-001-deadline-engine.md), which preserves per-core ownership and GP/RT/MIX while separating counter granularity from wakeup latency. Existing tick semantics and accepted budget interfaces remain unchanged.
