@@ -30,6 +30,10 @@ __attribute__((weak)) uint64_t sched_find_thread_number(const bh_process_t *proc
     (void)process; (void)number;
     abort();
 }
+__attribute__((weak)) int sched_set_priority(uint64_t tid, uint32_t priority) {
+    (void)tid; (void)priority;
+    abort();
+}
 __attribute__((weak)) bh_thread_t *sched_find_thread_by_id(uint64_t tid) {
     (void)tid;
     abort();

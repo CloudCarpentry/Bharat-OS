@@ -15,6 +15,7 @@
 #include "signals.h"
 #include "locks.h"
 #include "races.h"
+#include "schedule.h"
 #include "frames.h"
 #include "code.h"
 #include "pages.h"
@@ -211,6 +212,9 @@ int main(int argc, char **argv) {
     }
     const char *failed = threads_failed_step();
     if (!failed) failed = locks_failed_step();
+    /* init allows real-time priorities to every second program */
+    const char last = argv[0][strlen(argv[0]) - 1U];
+    if (!failed) failed = schedule_failed_step(last >= '0' && last <= '9' && (last - '0') % 2 != 0);
     if (!failed) failed = files_failed_step();
     if (!failed) failed = programs_failed_step();
     if (!failed) failed = copies_failed_step();
@@ -218,7 +222,6 @@ int main(int argc, char **argv) {
     if (!failed) failed = signals_failed_step();
     if (!failed) failed = groups_failed_step();
     /* These take long. Of the programs that init starts, linux_hello_0 and so on, each does one. */
-    const char last = argv[0][strlen(argv[0]) - 1U];
     const int part = last >= '0' && last <= '9' ? (last - '0') % 3 : -1;
     if (!failed && (part == 0 || part == -1)) failed = races_failed_step();
     if (!failed && (part == 1 || part == -1)) failed = frames_failed_step();

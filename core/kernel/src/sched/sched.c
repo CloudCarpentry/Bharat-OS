@@ -28,8 +28,6 @@
 
 #include "sched_internal.h"
 
-#define SCHED_DEFAULT_SLICE_MS 10U
-
 // Removed core_runqueue_t definition from here as it's now in sched.h as sched_rq_t
 // Removed static core_runqueue_t g_runqueues
 

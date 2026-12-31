@@ -177,8 +177,11 @@ static kstatus_t create_program(const program_spec_t *spec, bh_process_t **out,
     }
     child->launching = true;
     child->entry_point = loaded->entry_point;
-    child->main_thread->priority = spec->priority;
-    child->main_thread->base_priority = spec->priority;
+    const personality_ops_t *ops = child->personality_ops;
+    const uint32_t priority = ops && ops->start_priority != 0U && ops->start_priority < spec->priority
+                                  ? ops->start_priority : spec->priority;
+    child->main_thread->priority = priority;
+    child->main_thread->base_priority = priority;
     child->priority_limit = spec->priority;
     child->cpu_limit = spec->cpu_limit;
     if (spec->cpu_limit != 0U) child->main_thread->affinity_mask = spec->cpu_limit;

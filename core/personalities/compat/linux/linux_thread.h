@@ -34,6 +34,7 @@ enum {
     LINUX_THREAD_REPEAT,      /* a linux_repeat_t */
     LINUX_THREAD_REPEAT_REGISTER,
     LINUX_THREAD_REPEAT_END,
+    LINUX_THREAD_SCHEDULE,    /* see linux_schedule.c */
     LINUX_THREAD_WORDS
 };
 

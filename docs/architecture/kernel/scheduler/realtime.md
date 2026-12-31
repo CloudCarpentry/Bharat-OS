@@ -105,8 +105,9 @@ The check of threads that runs at every start has the three threads of the pictu
 from running, the urgent one would never get the lock, and the start would fail.
 
 **Linux programs** get the same with `pthread_mutexattr_setprotocol(PTHREAD_PRIO_INHERIT)`, which uses the futex
-operations 6, 7 and 8. If the holder ends, one of the waiting threads gets the lock, as on Linux. So far all threads of
-a Linux program have the same priority, because there is no call to change it. Such a lock works, but raises nobody yet.
+operations 6, 7 and 8. If the holder ends, one of the waiting threads gets the lock, as on Linux. A thread gets its
+priority with `sched_setscheduler()` or `pthread_setschedparam()`, from 1 to 13, if the launcher allows it, see
+[Priorities of threads](../../personalities/linux/running-linux-programs.md#priorities-of-threads).
 
 ## What does not work yet
 
@@ -118,7 +119,9 @@ a Linux program have the same priority, because there is no call to change it. S
   only kernel self-tests use them. They never give the time of an ended thread back.
 - **Only `bh_rt_mutex_t` and `PTHREAD_PRIO_INHERIT` locks have priority inheritance.** Other locks, locks between two
   programs and requests to a service do not have it.
-- **Linux programs cannot set the priority of a thread.**
+- **Priorities are kept on each CPU, not over all CPUs.** A thread can wait on one CPU while a less urgent one runs on
+  another, until the scheduler moves one of them. Most system calls of a Linux program bring its thread to the home CPU.
+- **A new priority of a thread that already waits for a lock** counts for the holder only from its next wait on.
 - **The end of an asynchronous IPC request can raise a thread's priority**, and nothing lowers it again.
 - **The kernel itself is not interrupted by another thread.** The longest system call delays every other thread of
   that CPU, and its length is not proven.

@@ -98,6 +98,7 @@ The kernel uses some low addresses itself, for its image or for devices. `hal_mm
 | `sched_yield`, `nanosleep`, `clock_nanosleep` | As on Linux. The length of a sleep is rounded up to the next tick |
 | `pipe2`, `eventfd2`, `timerfd_create`, `epoll_*`, `poll`, `ppoll` | A thread that waits sleeps. A pipe holds 8 KiB, and writes of up to 4 KiB are not mixed. An end closes with its last file, also after `dup()`. `poll` takes up to 64 files, and so does an epoll instance. A write to a pipe without a reader sends `SIGPIPE`, and fails with `EPIPE` if the program ignores or handles that |
 | `sched_getaffinity` | Shows the CPUs that are on, for the calling thread and the program only |
+| `sched_setscheduler`, `sched_setparam` and their questions | See [Priorities of threads](#priorities-of-threads) |
 
 A Linux thread is a [native thread](../../kernel/tasks-threads/program-threads.md) that begins in the middle of a system call: `arch_user_entry_copy()` gives it the registers of its parent. On RISC-V 64 the pointer to its data (`tp`) is one of them, so `arch_user_entry_set_thread_pointer()` sets it there. On the other CPUs the kernel keeps it for the thread. The scheduler places it on any CPU.
 
@@ -108,9 +109,26 @@ Not done:
 - RISC-V 32, which runs no Linux programs yet.
 - Timeouts at a time of day. The kernel does not know the date, so `futex` refuses `CLOCK_REALTIME` with a timeout, which `pthread_mutex_timedlock()` and `sem_timedwait()` use. `pthread_cond_timedwait()` works on `CLOCK_MONOTONIC`.
 - Locks that survive the end of their owner, and locks in memory that two programs share.
-- Priorities of threads. `sched_setscheduler()` and the like do not exist, so all threads of a program have the same one. A lock with `PTHREAD_PRIO_INHERIT` works, see [Locks with priority inheritance](../../kernel/scheduler/realtime.md#locks-with-priority-inheritance), but raises nobody yet. It has no time limit, and `FUTEX_LOCK_PI2` and the requeue to such a lock are refused with `ENOSYS`.
+- A lock with `PTHREAD_PRIO_INHERIT`, see [Locks with priority inheritance](../../kernel/scheduler/realtime.md#locks-with-priority-inheritance), has no time limit, and `FUTEX_LOCK_PI2` and the requeue to such a lock are refused with `ENOSYS`.
 - Most system calls of one program take turns on its home CPU. A thread that goes there stays until the scheduler moves it again, so threads that often make such calls also compute one after the other. `linux_runs_on_any_cpu()` lists the calls that run where the thread is: `futex`, `sched_yield`, `nanosleep`, `clock_nanosleep`, `clock_gettime`, `getpid`, `gettid`, `rt_sigprocmask` and `rt_sigreturn`. Calls that do not exist here, such as `set_robust_list`, are refused there too. Files, pipes and the address space need the home CPU. This has not been compared with Linux.
 - Rounding modes and other settings of the floating-point unit are those of a new program, not those of the parent thread.
+
+## Priorities of threads
+
+`sched_setscheduler()`, `sched_setparam()`, `sched_getscheduler()`, `sched_getparam()`, `sched_get_priority_max()`, `sched_get_priority_min()` and the functions of the C library that use them, such as `pthread_setschedparam()` and `pthread_attr_setschedparam()`, work for the threads of the same program. The reasons are in [ADR-059](../../../adr/ADR-059-priorities-of-linux-threads.md).
+
+| Policy | Priority | In the kernel | Turns |
+|---|---|---|---|
+| `SCHED_OTHER` | 0 | 10, or less if the launcher says so | 10 ms, then another thread of the same priority |
+| `SCHED_RR` | 1 to 13 | 11 to 23 | As above |
+| `SCHED_FIFO` | 1 to 13 | 11 to 23 | Until it waits, or a more urgent one is ready |
+
+- **The launcher has to allow it**, with a `priority` above 10 in its request. `RLIMIT_RTPRIO` shows how far the program may go. Without it the program gets `EPERM`, also as user 0. The program still starts with `SCHED_OTHER`.
+- **A new thread and a child of `fork()` have the policy and priority of the one that created them.** They stay after `execve()`.
+- **A program should ask for the range.** Numbers above 13 get `EINVAL`, and Linux has 99.
+- **A real-time thread that never waits keeps its CPU from every less urgent thread there**, normal programs included. There is no limit like the 95 % of Linux. The launcher can give the program a [time budget](../../kernel/scheduler/realtime.md).
+
+What differs from Linux: `SCHED_BATCH`, `SCHED_IDLE`, `SCHED_DEADLINE`, `SCHED_RESET_ON_FORK`, `sched_setattr()`, `sched_setaffinity()`, `nice()` and `setpriority()` do not exist. A `SCHED_FIFO` thread that a more urgent one interrupted may go behind others of its priority. The launcher can still set the priority of all threads with `BH_PROCESS_OP_PLACE`, and the questions above do not show that. A program cannot ask about other programs (`ESRCH`).
 
 ## Programs that start programs
 

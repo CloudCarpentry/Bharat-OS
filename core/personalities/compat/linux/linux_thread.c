@@ -2,6 +2,7 @@
 
 #include "linux_errno.h"
 #include "linux_family.h"
+#include "linux_schedule.h"
 #include "linux_time.h"
 #include "process/user_thread.h"
 #include "syscall/usercopy.h"
@@ -133,6 +134,7 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
         return bh_op_result_value(-LINUX_EPERM);
     }
     linux_signals_new_thread(thread);
+    linux_schedule_new_thread(thread);
     if ((flags & LINUX_CLONE_CHILD_CLEARTID) != 0U)
         thread->personality_data[LINUX_THREAD_CLEAR_TID] = child_tid;
 
