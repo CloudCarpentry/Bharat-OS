@@ -564,34 +564,21 @@ static void sched_account_tick(uint32_t core) {
     ipc_async_check_timeouts(g_cpu_locals[core].runqueue.total_ticks);
   }
 
-  list_head_t *sleep_head = &g_cpu_locals[core].runqueue.sleeping_list;
-  list_head_t *curr = sleep_head->next;
-  while (curr != sleep_head) {
-    thread_slot_t *slot = (thread_slot_t *)(void *)((char *)curr - offsetof(thread_slot_t, wait_node));
-    curr = curr->next;
-    if (slot->thread.state == THREAD_STATE_SLEEPING &&
-        slot->thread.wake_deadline_ticks <= g_cpu_locals[core].runqueue.total_ticks) {
+  sched_deadline_t *next;
+  while ((next = sched_deadline_first(&rq->deadlines)) != NULL && next->when <= rq->total_ticks) {
+    thread_slot_t *slot = list_entry(next, thread_slot_t, deadline);
+    sched_deadline_end(slot);
+    if (slot->thread.state == THREAD_STATE_SLEEPING) {
       sched_wake_tid(slot->thread.thread_id);
-    }
-  }
-
-  list_head_t *block_head = &g_cpu_locals[core].runqueue.blocked_list;
-  curr = block_head->next;
-  while (curr != block_head) {
-    thread_slot_t *slot = (thread_slot_t *)(void *)((char *)curr - offsetof(thread_slot_t, wait_node));
-    curr = curr->next;
-    if (slot->thread.state == THREAD_STATE_BLOCKED &&
-        slot->thread.ipc_deadline_ticks > 0 &&
-        slot->thread.ipc_deadline_ticks <= g_cpu_locals[core].runqueue.total_ticks) {
+    } else if (slot->thread.state == THREAD_STATE_BLOCKED && slot->thread.ipc_deadline_ticks > 0) {
       slot->thread.ipc_wakeup_reason = -3; // IPC_ERR_WOULD_BLOCK or TIMEOUT
       slot->thread.ipc_deadline_ticks = 0;
 
       /* It stays linked in its wait queue, which another CPU may be walking, and
        * unlinks itself under the queue's lock when it runs. */
       sched_wake_tid(slot->thread.thread_id);
-    }
+    } /* else another CPU gave it a message, and its request to wake it is on its way */
   }
-
 }
 
 /* Kernel code may hold any spinlock, so an interrupt that arrives in it must neither
@@ -741,9 +728,8 @@ static void sched_serve_tick(void) {
           thread_slot_t *slot = sched_find_thread_slot_by_tid(current->thread_id);
           if (slot) {
               // Suspend the thread until the start of the next period
-              current->wake_deadline_ticks = current->absolute_deadline_ticks - current->rt_attr.deadline_ticks;
               current->state = THREAD_STATE_SLEEPING;
-              sched_sleep_enqueue(slot, core);
+              sched_deadline_begin(slot, current->absolute_deadline_ticks - current->rt_attr.deadline_ticks);
           }
           sched_reschedule();
           return;

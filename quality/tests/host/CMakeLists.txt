@@ -574,7 +574,9 @@ set_tests_properties(host_test_sched_selection PROPERTIES LABELS "scheduler")
 add_executable(host_test_sched_retire
     sched/test_sched_retire.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c)
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_deadline.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
+    ${CMAKE_SOURCE_DIR}/core/lib/rbtree/rbtree.c)
 target_include_directories(host_test_sched_retire PRIVATE
     ${CMAKE_SOURCE_DIR}/core/kernel/include
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched
@@ -589,6 +591,26 @@ target_compile_definitions(host_test_sched_retire PRIVATE TESTING=1)
 add_test(NAME host_test_sched_retire COMMAND host_test_sched_retire)
 set_tests_properties(host_test_sched_retire PROPERTIES LABELS "scheduler")
 
+# The queue of deadlines in both forms, against a simple model
+foreach(form IN ITEMS list tree)
+    add_executable(host_test_sched_deadline_${form}
+        sched/test_sched_deadline.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_deadline.c
+        ${CMAKE_SOURCE_DIR}/core/lib/rbtree/rbtree.c)
+    target_include_directories(host_test_sched_deadline_${form} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/hal/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/core/boot/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include)
+    target_compile_definitions(host_test_sched_deadline_${form} PRIVATE
+        SCHED_DEADLINE_LIST=$<STREQUAL:${form},list>)
+    add_test(NAME host_test_sched_deadline_${form} COMMAND host_test_sched_deadline_${form})
+    set_tests_properties(host_test_sched_deadline_${form} PROPERTIES LABELS "scheduler")
+endforeach()
+
 # add_sched_test(name source [cpus profile]): the scheduler's own sources, with the configuration
 # of the build or for that many CPUs and that memory profile
 function(add_sched_test sched_test source)
@@ -601,6 +623,7 @@ function(add_sched_test sched_test source)
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_idle.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_budget.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_deadline.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_wait.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c

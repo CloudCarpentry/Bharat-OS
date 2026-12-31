@@ -39,7 +39,7 @@ A common nanosecond representation does not imply nanosecond wakeup. For example
 | Clock | Common HAL and monotonic time API | Frequency provenance, wrap, cross-core skew, suspend, failure |
 | Events | One absolute time for each CPU, in steps of the counter | x86_64 counts down, TSC-deadline is not used |
 | Idle | Tick suppression and catch-up; capped at one second | Active-core deadline scheduling not established |
-| Waits | Wait sets, sleeping lists and timeouts | Absolute ns often converted to ticks; audit millisecond/tick assumptions |
+| Waits | Wait sets, one queue of deadlines for each CPU, and timeouts | Absolute ns often converted to ticks; audit millisecond/tick assumptions |
 | RT | Counter-based accounting, priority inheritance, budget ticks | Period floor and budget exhaustion detection still tick-influenced; no worst-case bound |
 | Compatibility | Native monotonic API, Linux monotonic time and timerfd | Shared coarse timeout path; complete clock resolution API and realtime absent |
 | Diagnostics | Timer report contract and RT benchmark | Real provider, hardware qualification and complete distributions required |
@@ -88,6 +88,24 @@ to the end of its sleep. When the CPU has work again, the tick returns to the sc
 
 `SMP_TIMER_MASK` in the boot log shows the CPUs whose timer came for a time that is near, far and past, not before it, and
 not for an endless one. Every four-CPU target needs it. How late the interrupt comes is not checked.
+
+### How a CPU keeps its deadlines
+
+Each CPU has one queue for the threads that sleep or wait for a message with a limit (`sched_deadline.h`). Only that CPU touches it, so
+it has no lock. Another CPU that wants to wake a thread sends a request, as before. A thread cannot move while it waits, so its
+entry is always in the queue of the CPU that has it.
+
+- **It cannot be full.** The entry is a part of the thread.
+- **A tick looks at the first entry only.** If its time has not come, that is all. Before, each tick went through all threads that
+  sleep or wait.
+- **Equal times wake in the order in which the waits began.**
+- **Small kernels** (MPU and MMU-Lite) have an ordered list, others the balanced tree of the kernel. In the list, a new time is
+  compared with those after it, beginning at the last one, so at most with 127 others. The tree needs at most 16 steps.
+- **A message that comes in time wins.** The CPU that sends it takes the limit away. If the limit ends before the request to
+  wake arrives, the entry goes, and the thread wakes with the message.
+
+The times are ticks of that CPU. All threads whose time has come wake in the same tick, however many they are. Budgets, the
+requests that CPU 0 serves for all, and the watchdog have their own ways still.
 
 ## 3. Hardware capabilities and fallback
 

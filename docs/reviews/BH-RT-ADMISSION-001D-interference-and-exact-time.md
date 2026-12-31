@@ -33,7 +33,7 @@ All numbers are from QEMU. Nothing here is a proven longest time, a time of a re
 | 4 | System programs, and threads of the kernel | Enforced, on average | `BHARAT_SCHED_SYSTEM_BUDGET_US`, only if the product sets it. The kernel notices the end at a tick |
 | 5 | A more urgent program without a budget | Enforced | `BHARAT_SCHED_BUDGET_REQUIRED` refuses the priority. Without the option: not limited |
 | 6 | Programs of lower priority, while the program wants to run | Enforced | They do not run, except for lines 9 to 11 |
-| 7 | The tick | Measured | It is charged to the program. Its rate is fixed, but each one looks at every sleeping thread of the CPU |
+| 7 | The tick | Measured | It is charged to the program. Its rate is fixed, but before step 3 of the plan each one looked at every sleeping thread of the CPU |
 | 8 | Messages of other CPUs | Measured | Charged to the program. At most 64 commands of the scheduler in one go. How often they come is not limited |
 | 9 | Kernel work of others in one piece | Measured | No other thread interrupts the kernel. Long work [pauses](../architecture/kernel/scheduler/realtime.md#long-work-in-the-kernel), but not everywhere |
 | 10 | Waiting for the answer of another CPU, inside such work | Measured, as part of 9 | It depends on what that CPU does with its interrupts off |
@@ -117,11 +117,13 @@ piece. A product that needs proof has two ways today: give away less of the CPU,
 
 ## The plan for ADR-060
 
-ADR-060 was **accepted** on 2026-12-31, with the answers below. Steps 1 and 2 are built. Each other step is a pull request of its own.
+ADR-060 was **accepted** on 2026-12-31, with the answers below. Steps 1 to 3 are built. Each other step is a pull request of its own.
 
 ### What the code did before step 1
 
-Step 1 changed the rows about names, clocks, the x86_64 event and the ARM countdown. Step 2 changed the one about absolute times.
+Step 1 changed the rows about names, clocks, the x86_64 event and the ARM countdown. Step 2 changed the one about absolute times, and step 3 the one
+about lists. As the "heap" of step 3 the kernel uses its balanced tree, which was there already and needs a bounded number of steps for
+each change.
 
 | Part | Found | Where |
 |---|---|---|

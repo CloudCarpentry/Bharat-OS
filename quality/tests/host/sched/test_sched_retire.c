@@ -26,7 +26,6 @@ void kernel_panic(const char *msg) {
 }
 
 void arch_cpu_relax(void) {}
-struct rb_node *rb_first(const struct rb_root *root) { (void)root; return NULL; }
 
 sched_rq_t *sched_local_rq(void) { return &g_cpu_locals[g_cpu].runqueue; }
 void sched_assert_local_rq(sched_rq_t *rq) { assert(rq == sched_local_rq()); }
@@ -97,8 +96,7 @@ static thread_slot_t *reset_with_thread(uint32_t home) {
     rq->policy = SCHED_POLICY_PRIORITY;
     rq->threads = g_threads[cpu];
     rq->reap_head = rq->reap_tail = UINT32_MAX;
-    list_init(&rq->sleeping_list);
-    list_init(&rq->blocked_list);
+    sched_deadline_queue_init(&rq->deadlines);
     list_init(&rq->retired_list);
     for (uint32_t p = 0; p < MAX_PRIORITY_LEVELS; ++p) {
       list_init(&rq->ready_queue[p]);
@@ -111,7 +109,6 @@ static thread_slot_t *reset_with_thread(uint32_t home) {
   slot->thread.owner_cpu = home;
   slot->thread.priority = 1U;
   slot->thread.cpu_context = &slot->context;
-  list_init(&slot->wait_node);
   return slot;
 }
 

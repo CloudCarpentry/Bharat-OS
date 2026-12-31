@@ -30,7 +30,8 @@ Accepted by the owner on 2026-12-31, with the order of work and the answers of [
 |---|---|
 | 007A | Built: names, one checked conversion, source of the rate, refusal. A wait of the mapping messages mixed milliseconds with counter steps and is 10 ms now |
 | 007C | Built: `hal_timer_set_deadline()` on five ports, the tick and the idle sleep on top of it. x86_64 still counts down |
-| 007B, 007F | Not started. The scheduler still works in ticks |
+| 007B | Built for sleeps and for waits with a limit, still in ticks: one queue for each CPU. Budgets join it with 007F |
+| 007F | Not started. The scheduler still works in ticks |
 
 ## Decision
 
