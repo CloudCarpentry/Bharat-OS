@@ -94,3 +94,13 @@ Install the repository's normal Python tooling dependencies first; the GitHub-ho
 - Historical comparisons are limited to retained report artifacts; the workflow does not create GitHub Releases or publish installation images.
 - Pages deployment requires repository configuration and explicit opt-in for each run. No live dashboard is claimed until a deployment succeeds.
 - Test fixtures are synthetic host-test data and are not represented as a real qualification result.
+
+## BH-QA-023A — Unified Production Qualification Evidence Integration
+
+Gate 4 target rows now retain offline fault-diagnostics evidence from the same retained `boot.log` used for QEMU and SMP evidence. The report adds separate fields for boot outcome, runtime outcome, evidence quality, first observed failure, failure category, panic count, crash fingerprint, last successful stage, and expected fault-injection status.
+
+A retained unexpected panic overrides a successful QEMU classification. A boot that succeeds followed by a runtime failure is reported as a target failure while preserving the successful boot status. Missing CPU-count evidence, malformed QEMU evidence, stale or mismatched target/commit identity, duplicate evidence, and failed mandatory checks are reconciled to `BLOCKED` or `FAIL`; they are not promoted to `PASS`. Multiple SMP failed-mask observations are evaluated together, so a later nonzero mask is not hidden by an earlier zero mask.
+
+Expected fault-injection markers are retained separately and do not become unexpected production crashes. Synthetic host fixtures remain clearly distinguished from real qualification evidence. Raw panic dumps and unrestricted logs are not published in dashboard outputs.
+
+Performance regression evidence continues to use the offline regression checker where the retained benchmark format is supported. Unsupported legacy SMP reports remain reported as unavailable or incomparable evidence rather than being forced through an incompatible schema. WP4 performance-threshold policy integration remains documented as a follow-up where an approved policy is not supplied.
