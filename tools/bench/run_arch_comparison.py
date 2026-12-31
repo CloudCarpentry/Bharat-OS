@@ -2061,6 +2061,7 @@ def merge_reports(
     reference_signature: Optional[dict] = None
     latest_stamp: Optional[datetime.datetime] = None
     config_identity: dict[str, dict] = {}
+    peer_identity: dict[str, Optional[str]] = {}
     seen_sources: dict[tuple[str, str], Path] = {}
     toolchain_versions: dict[tuple, str] = {}
     merged_toolchains: list[dict] = []
@@ -2186,7 +2187,6 @@ def merge_reports(
                         identity = {
                             "architecture": metadata.get("architecture"),
                             "bharat_memory_model": (metadata.get("memory_model") or {}).get("bharat"),
-                            "peer_memory_model": (metadata.get("memory_model") or {}).get("peer"),
                             "cpus_requested": metadata.get("cpus_requested"),
                         }
                         previous_identity = config_identity.get(key)
@@ -2197,6 +2197,15 @@ def merge_reports(
                                 f"incompatible configuration metadata for {key} in {path}: "
                                 f"{previous_identity!r} vs {identity!r}"
                             )
+                        if section in ("actual_linux", "rtos_comparison"):
+                            peer_model = (metadata.get("memory_model") or {}).get("peer")
+                            if key not in peer_identity:
+                                peer_identity[key] = peer_model
+                            elif peer_identity[key] != peer_model:
+                                raise ValueError(
+                                    f"incompatible peer memory model for {key} in {path}: "
+                                    f"{peer_identity[key]!r} vs {peer_model!r}"
+                                )
                 merged[section][key] = entry
     if not merged["kernel_manifest"]:
         merged.pop("kernel_manifest", None)

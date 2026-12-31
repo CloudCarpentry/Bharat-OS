@@ -35,6 +35,7 @@ from tools.bench.run_arch_comparison import (
     build_actual_linux_qemu_cmd,
     build_rtos_qemu_cmd,
     classify_error,
+    collect_phase_metadata,
     exit_code_for_mode,
     find_rtos_image,
     format_markdown,
@@ -566,6 +567,91 @@ class StatusAndReportingTest(unittest.TestCase):
             merged = merge_reports([p1, p_ok], now=now)
             self.assertIn("arm64-mmu-full", merged["actual_linux"])
             self.assertIn("riscv64-mmu-full", merged["actual_linux"])
+
+    def test_merge_allows_none_peer_memory_model_for_bharat_phases(self):
+        now = datetime.datetime(2026, 12, 30, 12, 0, tzinfo=datetime.timezone.utc)
+        fresh = {
+            "schema_version": 2, "generated_at": "2026-12-30T11:00:00Z",
+            "commit": "abc", "qemu": "QEMU 10.2.1", "host": "Linux",
+            "environment": {"toolchains": []},
+        }
+        arm32_cfg = CONFIG_BY_ID["arm32-mmu-lite"]
+        arm32_mpu_cfg = CONFIG_BY_ID["arm32-mpu"]
+        with tempfile.TemporaryDirectory() as tmp:
+            p_lite = write_report(tmp, "arm32-mmu-lite.json", {
+                **fresh,
+                "bharat_native": {
+                    "arm32-mmu-lite": {
+                        "status": PASS,
+                        "metadata": collect_phase_metadata(arm32_cfg, "native", qemu_version="QEMU 10.2.1"),
+                    }
+                },
+                "bharat_linux_personality": {
+                    "arm32-mmu-lite": {
+                        "status": PASS,
+                        "metadata": collect_phase_metadata(arm32_cfg, "bharat-linux", qemu_version="QEMU 10.2.1"),
+                    }
+                },
+                "actual_linux": {
+                    "arm32-mmu-lite": {
+                        "status": PASS,
+                        "metadata": collect_phase_metadata(arm32_cfg, "actual-linux", qemu_version="QEMU 10.2.1"),
+                    }
+                },
+                "rtos_comparison": {
+                    "arm32-mmu-lite": {
+                        "status": UNSUPPORTED,
+                        "metadata": collect_phase_metadata(arm32_cfg, "rtos", qemu_version="QEMU 10.2.1"),
+                    }
+                },
+            })
+            p_mpu = write_report(tmp, "arm32-mpu.json", {
+                **fresh,
+                "bharat_native": {
+                    "arm32-mpu": {
+                        "status": PASS,
+                        "metadata": collect_phase_metadata(arm32_mpu_cfg, "native", qemu_version="QEMU 10.2.1"),
+                    }
+                },
+                "actual_linux": {
+                    "arm32-mpu": {
+                        "status": UNSUPPORTED,
+                        "metadata": collect_phase_metadata(arm32_mpu_cfg, "actual-linux", qemu_version="QEMU 10.2.1"),
+                    }
+                },
+                "rtos_comparison": {
+                    "arm32-mpu": {
+                        "status": BLOCKED_IMAGE,
+                        "metadata": collect_phase_metadata(arm32_mpu_cfg, "rtos", qemu_version="QEMU 10.2.1"),
+                    }
+                },
+            })
+            merged = merge_reports([p_lite, p_mpu], now=now)
+            self.assertEqual(merged["bharat_native"]["arm32-mmu-lite"]["status"], PASS)
+            self.assertEqual(merged["actual_linux"]["arm32-mmu-lite"]["status"], PASS)
+            self.assertEqual(merged["rtos_comparison"]["arm32-mpu"]["status"], BLOCKED_IMAGE)
+
+            # Peer memory model mismatch between peer sections is still rejected.
+            bad_peer_meta = collect_phase_metadata(arm32_cfg, "rtos", qemu_version="QEMU 10.2.1")
+            bad_peer_meta["memory_model"]["peer"] = "rtos-native"
+            p_bad_peer = write_report(tmp, "bad-peer.json", {
+                **fresh,
+                "actual_linux": {
+                    "arm32-mmu-lite": {
+                        "status": PASS,
+                        "metadata": collect_phase_metadata(arm32_cfg, "actual-linux", qemu_version="QEMU 10.2.1"),
+                    }
+                },
+                "rtos_comparison": {
+                    "arm32-mmu-lite": {
+                        "status": UNSUPPORTED,
+                        "metadata": bad_peer_meta,
+                    }
+                },
+            })
+            with self.assertRaises(ValueError) as ctx:
+                merge_reports([p_bad_peer], now=now)
+            self.assertIn("incompatible peer memory model", str(ctx.exception))
 
     def test_strict_and_report_only_exit_codes(self):
         good = base_report(
