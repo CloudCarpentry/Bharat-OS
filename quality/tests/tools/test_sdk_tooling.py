@@ -654,20 +654,33 @@ def repo_header_audit():
     return sdk.audit_public_headers(repo_root=REPO_ROOT)
 
 
-def test_repo_audit_finds_missing_exported_uapi_headers(repo_header_audit):
+def test_repo_audit_exports_approved_uapi_headers(repo_header_audit):
     findings = repo_header_audit["findings"]
     missing = {(f.get("header"), f.get("include")) for f in findings if f["code"] == "missing_exported_uapi_header"}
-    assert ("bharat/sensor.h", "bharat/uapi/device/sensor.h") in missing
-    assert ("bharat/actuator.h", "bharat/uapi/device/actuator.h") in missing
+    assert ("bharat/sensor.h", "bharat/uapi/device/sensor.h") not in missing
+    assert ("bharat/actuator.h", "bharat/uapi/device/actuator.h") not in missing
+    installed = set(repo_header_audit["installed_public_headers"])
+    assert "bharat/uapi/device/sensor.h" in installed
+    assert "bharat/uapi/device/actuator.h" in installed
+    assert "bharat/memory/hmem.h" in installed
+    assert not any(f["severity"] == "ERROR" for f in findings)
+    assert repo_header_audit["status"] == "VALID"
 
 
 def test_repo_public_headers_have_no_kernel_private_dependency(repo_header_audit):
     assert not any(f["code"] == "kernel_private_header_dependency" for f in repo_header_audit["findings"])
 
 
-def test_repo_native_backend_private_header_dependencies_reported(repo_header_audit):
-    native = {f.get("include") for f in repo_header_audit["findings"] if f["code"] == "native_backend_header_not_public"}
-    assert {"bharat/system.h", "bharat/core/status.h", "bharat/syscall.h"}.issubset(native)
+def test_repo_native_backend_private_header_dependencies_classified(repo_header_audit):
+    native_findings = [f for f in repo_header_audit["findings"] if f["code"] == "native_backend_header_not_public"]
+    native = {f.get("include"): f for f in native_findings}
+    # The three stale includes were corrected and must no longer be reported.
+    assert not ({"bharat/system.h", "bharat/core/status.h", "bharat/syscall.h"} & set(native))
+    assert {"bharat/runtime/runtime.h", "thread_user.h"}.issubset(native)
+    for include in ("bharat/runtime/runtime.h", "thread_user.h", "bharat/uapi/init/bootstrap.h", "bharat/syscalls.h"):
+        assert include in native
+        assert native[include].get("classification")
+    assert native["bharat/uapi/syscall/bh_syscall.h"]["classification"] == "requires_architecture_or_authority_work"
 
 
 def test_repo_header_audit_records_authority_and_limits(repo_header_audit):

@@ -183,9 +183,25 @@ request to a service should use the time of the caller needs a decision record o
    *Found on the way.* Ending a program waits until its threads have run once more. If a real-time program could take the whole CPU,
    its supervisor would wait there without an end. The kept time and the limits of the budgets prevent it. A kernel changed to
    ignore the budget of the load got stuck there, and so failed the test.
-2. *MIX*, next: services for real-time and background work on four CPUs.
+2. *MIX*, done: the same machine on one of four CPUs, beside services and background work, `arm64_edge_smp_conveyor_headless`.
+   [Beside other programs](../architecture/services/sensor-to-actuator.md#beside-other-programs-on-four-cpus) has the classes, the
+   test and what it does not limit. The supervisor of the machine is an ordinary program with a budget, and its programs share
+   that budget.
 
-**D. Exact times.** What the tick costs today, measured, and the order for the work that
+   *Measured* in QEMU, with five boots one after the other. The longest answer of the name service and the process manager
+   together was 5 ms without and 7 ms with four programs that never pause. The drive went off after 36 to 56 ms when the sensor or
+   its hub failed, after 91 to 102 ms when the controller or the actuator manager ended, and after 97 to 113 ms when the
+   controller ended under overload. Twenty more boots, four at a time on a computer with four CPUs, passed too, with answers after
+   up to 186 ms. In eleven of them the emulator was held up, and the test repeated its two seconds.
+
+   The kernel does not change. `init` grows by 12 bytes in other images and by 5,612 in this one, and the supervisor of the RT
+   conveyor by 452 bytes. The new supervisor has 19,760 bytes. Three versions broken on purpose fail the test: a machine that leaves
+   one program behind, a kernel that gives real-time priority without a budget, and one that never takes budgets back.
+
+   *Found on the way.* The sensor hub read the clock before the sensor. A sample taken in between looked as if it came from the
+   future and was refused, which cost one sample. It reads the clock again now.
+
+**D. Exact times.** [Measured and planned](BH-RT-ADMISSION-001D-interference-and-exact-time.md), nothing is built. What the tick costs today, measured, and the order for the work that
 [ADR-060](../adr/ADR-060-hardware-adaptive-time-and-deadlines.md) proposes: BH-KRN-007A (units and sources of the clock), 007C
 (absolute timers of the hardware) and 007B (one queue of deadlines for each CPU), then 007F (sleeps, budgets and their periods use
 it). For budgets, and for the time that is kept here, 007F replaces the tick as the moment when a budget is empty or full

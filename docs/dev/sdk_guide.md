@@ -12,6 +12,7 @@ see_also:
   - ../../interface/sdk/README.md
   - toolchain_guide.md
   - ../reviews/BH-SDK-006A.md
+  - ../reviews/BH-SDK-006B.md
 ---
 
 # Bharat-OS SDK developer guide
@@ -74,6 +75,46 @@ POSIX paths.
 python tools/sdk/build_sysroot.py --arch x86_64 --profile desktop --build-type Release --out-dir build/sysroot --dry-run
 python tools/sdk/check_sdk.py audit-headers --repo-root . --json
 ```
+
+## Installed SDK and external consumer
+
+The installed SDK is self-contained. It installs the public headers under
+`include/bharat/`, plus only the approved UAPI dependencies:
+`bharat/memory/hmem.h`, `bharat/uapi/device/sensor.h` and
+`bharat/uapi/device/actuator.h`. It does not copy the kernel or the full
+`interface/include` tree.
+
+```sh
+cmake -S interface/sdk -B build/sdk -DBHARAT_SDK_BACKEND=HOST
+cmake --build build/sdk
+cmake --install build/sdk --prefix "$PWD/bharat-sdk"
+```
+
+A separate consumer project can use the existing package mechanism:
+
+```cmake
+find_package(BharatSDK CONFIG REQUIRED)
+add_executable(app main.c)
+target_link_libraries(app PRIVATE Bharat::sdk)
+```
+
+```sh
+cmake -S my-app -B my-app-build -DCMAKE_PREFIX_PATH="$PWD/bharat-sdk"
+cmake --build my-app-build
+```
+
+The package exports `BharatSDK_BACKEND` and `BharatSDK_INCLUDE_DIR` and keeps
+installed includes relative to the package prefix, so the installation can be
+moved to another directory. `find_package` rejects a mismatched
+`BharatSDK_BACKEND` or `BHARAT_SDK_BACKEND` request. Public headers also reject
+both backend macros in one translation unit, preventing accidental HOST/NATIVE
+mixing.
+
+An installed-header check compiles every installed header using only the
+installed include directory and standard compiler headers. It also tests
+repeated includes, forward and reverse include orders, dependency isolation
+and existing ABI structure sizes. The CTest suite includes a separate consumer
+project with relocation and backend mismatch checks.
 
 ## Host quick start (HOST backend)
 
@@ -198,19 +239,25 @@ search paths as the existing checker
 
 It reports:
 
-- Missing exported UAPI headers (public headers include files that the SDK
-  install rules do not install).
+- Missing exported UAPI headers, including transitive dependencies of installed
+  headers.
+- Source-tree or absolute include paths that leak into public headers.
 - Kernel-private header dependencies.
 - Unresolved generated headers.
 - Private include-path dependencies.
 - Native backend implementation headers that are not in the installed public
-  header set.
+  header set. These findings carry a classification such as valid private
+  implementation dependency or architecture/authority work.
+
+BH-SDK-006B fixed the sensor and actuator UAPI packaging errors. The audit
+reports no errors for the current tree; five native implementation warnings
+remain classified and documented in `docs/reviews/BH-SDK-006B.md`.
 
 This is a static dependency audit. It is not proof that all headers compile.
-Run the compile-based CMake header test on a host with a compiler when needed.
-Native backend headers that are missing from the installed public surface need
-a subsequent native SDK build investigation; this tool does not change public
-header semantics.
+The clean-install `check_public_headers.cmake` test is the compile check for
+installed headers. Native backend headers outside the installed public set
+need separate native build work; this tool does not change public header
+semantics.
 
 ## Tests
 
@@ -218,8 +265,16 @@ header semantics.
 PYTHONPATH=build/host-tools/pylib:$PWD python3 -m pytest \
   quality/tests/tools/test_sdk_tooling.py -q
 bash interface/sdk/tests/test_bh_clang.sh
+cmake -S interface/sdk -B build/sdk -DBHARAT_SDK_BACKEND=HOST \
+  -DBHARAT_SDK_BUILD_TESTS=ON -DBHARAT_SDK_BUILD_EXAMPLES=ON
+cmake --build build/sdk
+ctest --test-dir build/sdk --output-on-failure
+python3 tools/sdk/check_sdk.py audit-headers --repo-root . --json
 ```
 
-The tests use mocked compilers, synthetic ELF/ar archives and temporary
-directories. Real native compile, link and execution remain `NOT_RUN` where
-Clang, LLD or cross compilers are unavailable.
+The CTest suite installs to a clean prefix, compiles every installed header
+with each available compiler in test scope, and builds/runs the separate CMake
+consumer before and after relocating the SDK install. The tests use mocked
+compilers, synthetic ELF/ar archives and temporary directories. Real native
+compile, link and execution remain `BLOCKED`/`NOT_RUN` where Clang, LLD or
+cross compilers are unavailable.

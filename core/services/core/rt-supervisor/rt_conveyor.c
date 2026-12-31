@@ -279,17 +279,19 @@ static bool stops_after(fault_t fault, uint32_t failures, uint32_t *out_ms) {
 #define STEP_HELD_UP 11U
 /* More urgent than all programs of the machine */
 #define LOAD_PRIORITY (BH_PROCESS_PRIORITY_TASK + 4U)
-#define LOAD_BUDGET_US 4000U
+#ifndef BH_CONVEYOR_LOAD_US
+#define BH_CONVEYOR_LOAD_US 4000U
+#endif
 /* The supervisor sleeps for POLL_TICKS between two rounds. It must not be kept from its work. */
 #define SUPERVISOR_LIMIT_NS (200U * NS_PER_MS)
 
 typedef struct { rt_program_t program; bh_share_parent_t as_parent; } load_t;
 
-static bool launch_load(uint32_t role, load_t *out) {
-    if (!rt_launch(role, 0U, &out->program)) return false;
+static bool launch_load(uint32_t role, uint32_t cpu, load_t *out) {
+    if (!rt_launch(role, BH_BOOTSTRAP_ON_CPU(cpu), &out->program)) return false;
     out->as_parent = (bh_share_parent_t){.self_process_cap = rt_self_process_cap(),
         .process_cap = out->program.process_cap, .event_cap = out->program.event_cap,
-        .send_cap = out->program.send_cap, .child_home = rt_home_cpu()};
+        .send_cap = out->program.send_cap, .child_home = cpu};
     return bh_share_child_says(&out->as_parent, 0U);
 }
 
@@ -297,13 +299,14 @@ static bool launch_load(uint32_t role, load_t *out) {
  * or makes system calls. Returns the step that failed, or 0. */
 static uint32_t start_loads(load_t loads[LOADS], bool with_calls) {
     const uint32_t cpu = rt_home_cpu();
-    if (!launch_load(BH_RT_TASK_ROLE_RUNAWAY, &loads[0]) ||
-        !launch_load(with_calls ? BH_RT_TASK_ROLE_CALLS : BH_RT_TASK_ROLE_RUNAWAY, &loads[1])) return 1U;
+    if (!launch_load(BH_RT_TASK_ROLE_RUNAWAY, cpu, &loads[0]) ||
+        !launch_load(with_calls ? BH_RT_TASK_ROLE_CALLS : BH_RT_TASK_ROLE_RUNAWAY,
+                     rt_background_cpu(), &loads[1])) return 1U;
     const uint32_t urgent = loads[0].program.process_cap;
     /* Nobody gets a real-time priority without a budget, or a budget that others already have */
     if (bh_budget_start(&loads[1].as_parent, LOAD_PRIORITY) ||
         bh_budget_give(urgent, cpu, BH_BUDGET_PERIOD_US / 2U + 1000U) != BH_ERR_RESOURCE_EXHAUSTED) return 2U;
-    if (bh_budget_give(urgent, cpu, LOAD_BUDGET_US) != 0) return 3U;
+    if (bh_budget_give(urgent, cpu, BH_CONVEYOR_LOAD_US) != 0) return 3U;
     if (!bh_budget_start(&loads[1].as_parent, BH_PROGRAM_PRIORITY) ||
         !bh_budget_start(&loads[0].as_parent, LOAD_PRIORITY)) return 4U;
     return 0U;
@@ -360,19 +363,45 @@ static bool withstands_loads(uint32_t failures) {
 }
 #endif
 
-bool rt_conveyor_check(void) {
+static bool begin(void) {
     static const bh_service_policy_t policy = {
         .service_class = BH_SERVICE_CRITICAL, .escalation = BH_ESCALATE_SAFE_STATE,
         .start_ns = 10000U * NS_PER_MS, .heartbeat_ns = 100U * NS_PER_MS, .allowed_misses = 9U,
         .max_restarts = 4U, .window_ns = 60000U * NS_PER_MS,
         .first_backoff_ns = 10U * NS_PER_MS, .max_backoff_ns = 1000U * NS_PER_MS};
+    return bh_supervision_init(&g_group, 1U, &policy) && start_simulator() && run_belt();
+}
+
+bool rt_conveyor_runs(void) { return look().drive_is_on != 0U; }
+
+bool rt_conveyor_start(void) { return begin(); }
+
+bool rt_conveyor_run(void) { return run_belt(); }
+
+uint32_t rt_conveyor_budgets_used_up(void) {
+    uint32_t sum = rt_budget_used_up(&g_simulator);
+    for (uint32_t i = 0; i < PROGRAMS; ++i)
+        if (g_parts[i].is_running) sum += rt_budget_used_up(&g_parts[i].program);
+    return sum;
+}
+
+bool rt_conveyor_end(void) {
+    stop_belt();
+    for (uint32_t tick = 0; rt_conveyor_runs(); ++tick) {
+        if (tick > LOOK_TRIES) return false;
+        rt_sleep(1U);
+    }
+    return end_group() && rt_end(&g_simulator);
+}
+
+bool rt_conveyor_check(void) {
     static char texts[FAULTS][64] = {
         [SENSOR_STOPS] = "CONVEYOR: SENSOR_STOPS, drive off after 0000 ms\n",
         [SENSOR_LIES] = "CONVEYOR: SENSOR_LIES, drive off after 0000 ms\n",
         [HUB_ENDS] = "CONVEYOR: SENSOR_HUB_ENDS, drive off after 0000 ms\n",
         [CONTROLLER_ENDS] = "CONVEYOR: CONTROLLER_ENDS, drive off after 0000 ms\n",
         [ACTUATOR_ENDS] = "CONVEYOR: ACTUATOR_MANAGER_ENDS, drive off after 0000 ms\n"};
-    if (!bh_supervision_init(&g_group, 1U, &policy) || !start_simulator() || !run_belt()) return false;
+    if (!begin()) return false;
     rt_log("CONVEYOR: RUNNING\n");
     for (uint32_t fault = 0; fault < FAULTS; ++fault) {
         uint32_t ms = 0;

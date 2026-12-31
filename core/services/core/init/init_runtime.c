@@ -292,6 +292,10 @@ uint32_t init_runtime_namesvc_cap(void) {
 
 static init_runtime_t rt;
 
+uint32_t init_runtime_process_manager_cap(void) {
+    return rt.services[INIT_SVC_PROCESS_MANAGER].launch.service_send_cap;
+}
+
 int init_runtime_run(init_boot_context_t *ctx) {
     __builtin_memset(&rt, 0, sizeof(rt));
     rt.boot_ctx = *ctx;

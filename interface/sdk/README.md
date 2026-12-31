@@ -27,11 +27,30 @@ For installed CMake consumption, configure and install the SDK, then use
 `find_package(BharatSDK CONFIG REQUIRED)` and link `Bharat::sdk`:
 
 ```sh
-cmake -S interface/sdk -B build/sdk -DBHARAT_SDK_BUILD_TESTS=ON
+cmake -S interface/sdk -B build/sdk -DBHARAT_SDK_BACKEND=HOST -DBHARAT_SDK_BUILD_TESTS=ON
 cmake --build build/sdk
 ctest --test-dir build/sdk --output-on-failure
 cmake --install build/sdk --prefix "$PWD/bharat-sdk"
 ```
+
+The installation is self-contained: it exports `include/bharat/**`,
+`bharat/memory/hmem.h`, `bharat/uapi/device/sensor.h` and
+`bharat/uapi/device/actuator.h`. It does not copy the kernel or the full
+`interface/include` tree. Installed targets point only at the installed
+`include` directory.
+
+The package records `BharatSDK_BACKEND` (`HOST` or `NATIVE`) and rejects a
+`BharatSDK_BACKEND`/`BHARAT_SDK_BACKEND` request for the other backend.
+Public headers also reject both backend macros in one translation unit, so
+HOST and NATIVE libraries cannot be mixed by accident. The install directory
+can be relocated after installation.
+
+The installed-header CTest compiles every installed header with only the
+installed include directory and standard compiler headers. It also tests
+repeated and reordered includes, ABI sizes, and a separate consumer project
+with relocation and backend-mismatch checks. See
+[`examples/README.md`](examples/README.md) for runnable HOST examples versus
+compile-only checks.
 
 ### Compiler Wrapper Toolchain Isolation
 
@@ -73,11 +92,11 @@ python3 tools/sdk/check_sdk.py audit-headers --repo-root . --json
 See [`docs/dev/sdk_guide.md`](../../docs/dev/sdk_guide.md) for Linux, WSL and
 Windows instructions, manifest fields and the static audit limits.
 
-SDK v0.1 provides working hosted implementations of console output, logging,
-monotonic time, sleep, exit, system information and threads. Process, IPC,
-device, sensor, accelerator, and capability APIs are the initial narrow source
-surface but return `BH_ERR_UNSUPPORTED` on the hosted backend. Examples report
-that limitation rather than simulating native Bharat-OS behavior.
+SDK v0.1 provides working hosted implementations of console output, logging,monotonic time, sleep, exit, system information, threads and HMEM memory.
+Process, IPC, device, sensor, actuator, accelerator and capability APIs are
+the initial narrow source surface and return `BH_ERR_UNSUPPORTED` on the hosted
+backend. Examples report that limitation rather than simulating native
+Bharat-OS behavior.
 
 ### Threads
 
