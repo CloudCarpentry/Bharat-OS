@@ -357,7 +357,7 @@ int cap_table_grant_scoped(capability_table_t *table, cap_type_t type, uint64_t 
             e->parent = cap_locator_null();
             e->first_child = cap_locator_null();
             e->next_sibling = cap_locator_null();
-            e->generation++;
+            e->generation = bh_cap_generation_next(e->generation);
 
             e->owner_core = hal_cpu_get_id();
 
@@ -485,7 +485,7 @@ static int cap_table_delegate_local(capability_table_t* src,
 
                 dst_entry->first_child = cap_locator_null();
 
-                dst_entry->generation++;
+                dst_entry->generation = bh_cap_generation_next(dst_entry->generation);
                 dst_entry->owner_core = src_entry->owner_core;
 
                 dst_entry->instance_id = src_entry->instance_id;
