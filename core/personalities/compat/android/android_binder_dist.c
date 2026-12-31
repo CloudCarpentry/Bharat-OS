@@ -632,6 +632,48 @@ int android_binder_link_to_death(android_binder_handle_t handle, void* cookie) {
     return ANDROID_BINDER_ERR_NO_SPACE;
 }
 
+static int binder_ring_copy_head(bh_binder_core_ring_t* ring,
+                                 android_binder_transaction_t* out_txn,
+                                 void* payload_buf, uint32_t payload_cap) {
+    if (ring->count == 0U) {
+        return ANDROID_BINDER_ERR_EMPTY;
+    }
+
+    bh_binder_queue_entry_t* entry = &ring->queue[ring->head];
+    if (entry->txn.payload_size > 0U) {
+        if (!payload_buf || payload_cap < entry->txn.payload_size) {
+            binder_counter_inc(&g_binder_diag.invalid_payload_rejections);
+            return ANDROID_BINDER_ERR_INVALID_PAYLOAD;
+        }
+        memcpy(payload_buf, entry->payload, entry->txn.payload_size);
+        *out_txn = entry->txn;
+        out_txn->payload_ptr = payload_buf;
+    } else {
+        *out_txn = entry->txn;
+        out_txn->payload_ptr = NULL;
+    }
+    return 0;
+}
+
+int android_binder_peek(uint32_t core_id, int is_reply,
+                        android_binder_transaction_t* out_txn,
+                        void* payload_buf, uint32_t payload_cap) {
+    if (!out_txn) {
+        return ANDROID_BINDER_ERR_INVALID_PARAM;
+    }
+
+    android_binder_dist_ensure_init();
+
+    if (core_id >= BINDER_MAX_CORES) {
+        binder_counter_inc(&g_binder_diag.invalid_core_rejections);
+        return ANDROID_BINDER_ERR_INVALID_CORE;
+    }
+
+    bh_binder_core_ring_t* ring = is_reply ? &g_binder_reply_rings[core_id]
+                                           : &g_binder_tx_rings[core_id];
+    return binder_ring_copy_head(ring, out_txn, payload_buf, payload_cap);
+}
+
 int android_binder_dequeue(uint32_t core_id, int is_reply,
                            android_binder_transaction_t* out_txn,
                            void* payload_buf, uint32_t payload_cap) {
@@ -652,18 +694,9 @@ int android_binder_dequeue(uint32_t core_id, int is_reply,
         return ANDROID_BINDER_ERR_EMPTY;
     }
 
-    bh_binder_queue_entry_t* entry = &ring->queue[ring->head];
-    if (entry->txn.payload_size > 0U) {
-        if (!payload_buf || payload_cap < entry->txn.payload_size) {
-            binder_counter_inc(&g_binder_diag.invalid_payload_rejections);
-            return ANDROID_BINDER_ERR_INVALID_PAYLOAD;
-        }
-        memcpy(payload_buf, entry->payload, entry->txn.payload_size);
-        *out_txn = entry->txn;
-        out_txn->payload_ptr = payload_buf;
-    } else {
-        *out_txn = entry->txn;
-        out_txn->payload_ptr = NULL;
+    int rc = binder_ring_copy_head(ring, out_txn, payload_buf, payload_cap);
+    if (rc < 0) {
+        return rc;
     }
 
     ring->head = (ring->head + 1U) % BINDER_QUEUE_CAPACITY;
