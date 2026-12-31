@@ -79,11 +79,93 @@ static void test_fixed_repeated_and_fp32(void) {
          BH_AI_BACKEND_SCALAR);
 }
 
+static void test_adaptive_small_and_large(void) {
+  bh_ai_result_t small, large;
+  assert(bh_ai_infer(&bh_ai_demo_model, bh_ai_demo_samples[0].input, 8U,
+                     workspace, sizeof(workspace),
+                     BH_AI_BACKEND_AUTO, &small) == BH_AI_OK);
+  assert(small.backend == BH_AI_BACKEND_SCALAR);
+
+  static int8_t weights32[32U * 32U];
+  static int32_t bias32[32];
+  static bh_ai_layer_t layer32 =
+      {32U, 32U, weights32, bias32, 0U, false};
+  static bh_ai_model_t model32 =
+      {"adaptive-32", 32U, 1U, &layer32, 0U};
+  int8_t input32[32];
+  memset(weights32, 1, sizeof(weights32));
+  memset(bias32, 0, sizeof(bias32));
+  memset(input32, 1, sizeof(input32));
+  assert(bh_ai_infer(&model32, input32, 32U,
+                     workspace, sizeof(workspace),
+                     BH_AI_BACKEND_AUTO, &large) == BH_AI_OK);
+  assert(large.operations == 1056U);
+  assert(large.backend == BH_AI_BACKEND_SCALAR);
+
+  static int8_t weights64[64U * 64U];
+  static int32_t bias64[64];
+  static bh_ai_layer_t layer64 =
+      {64U, 64U, weights64, bias64, 0U, false};
+  static bh_ai_model_t model64 =
+      {"adaptive-64", 64U, 1U, &layer64, 0U};
+  int8_t input64[64];
+  memset(weights64, 1, sizeof(weights64));
+  memset(bias64, 0, sizeof(bias64));
+  memset(input64, 1, sizeof(input64));
+  assert(bh_ai_infer(&model64, input64, 64U,
+                     workspace, sizeof(workspace),
+                     BH_AI_BACKEND_AUTO, &large) == BH_AI_OK);
+#if defined(__x86_64__) || defined(_M_X64)
+  assert(large.backend == BH_AI_BACKEND_AVX2 ||
+         large.backend == BH_AI_BACKEND_SCALAR);
+#else
+  assert(large.backend == BH_AI_BACKEND_SCALAR);
+#endif
+
+  static int8_t weights128[128U * 128U];
+  static int32_t bias128[128];
+  static bh_ai_layer_t layer128 =
+      {128U, 128U, weights128, bias128, 0U, false};
+  static bh_ai_model_t model128 =
+      {"adaptive-128", 128U, 1U, &layer128, 0U};
+  int8_t input128[128];
+  memset(weights128, 1, sizeof(weights128));
+  memset(bias128, 0, sizeof(bias128));
+  memset(input128, 1, sizeof(input128));
+  assert(bh_ai_infer(&model128, input128, 128U,
+                     workspace, sizeof(workspace),
+                     BH_AI_BACKEND_AUTO, &large) == BH_AI_OK);
+#if defined(__x86_64__) || defined(_M_X64)
+  assert(large.backend == BH_AI_BACKEND_AVX2 ||
+         large.backend == BH_AI_BACKEND_SCALAR);
+#else
+  assert(large.backend == BH_AI_BACKEND_SCALAR);
+#endif
+}
+
+static void test_alignment_and_repeated(void) {
+  bh_ai_result_t result;
+  uint8_t misaligned[65536 + 1U];
+  assert(bh_ai_infer(&bh_ai_demo_model, bh_ai_demo_samples[0].input, 8U,
+                     misaligned + 1U, sizeof(misaligned) - 1U,
+                     BH_AI_BACKEND_SCALAR, &result) == BH_AI_INVALID_ARGUMENT);
+  assert(bh_ai_infer(&bh_ai_demo_model, bh_ai_demo_samples[0].input, 8U,
+                     workspace, sizeof(workspace),
+                     BH_AI_BACKEND_SCALAR, &result) == BH_AI_OK);
+  bh_ai_result_t repeated;
+  assert(bh_ai_infer(&bh_ai_demo_model, bh_ai_demo_samples[0].input, 8U,
+                     workspace, sizeof(workspace),
+                     BH_AI_BACKEND_SCALAR, &repeated) == BH_AI_OK);
+  assert(repeated.predicted_class == result.predicted_class);
+}
+
 int main(void) {
   test_demo_vectors();
   test_validation_and_workspace();
   test_invalid_quant_and_overflow();
   test_fixed_repeated_and_fp32();
+  test_adaptive_small_and_large();
+  test_alignment_and_repeated();
   puts("native inference host tests: PASS");
   return 0;
 }

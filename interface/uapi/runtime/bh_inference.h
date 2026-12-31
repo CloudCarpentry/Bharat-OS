@@ -10,7 +10,8 @@ extern "C" {
 #endif
 
 typedef enum bh_ai_backend {
-  BH_AI_BACKEND_SCALAR = 0,
+  BH_AI_BACKEND_AUTO = 0,
+  BH_AI_BACKEND_SCALAR,
   BH_AI_BACKEND_AVX2,
   BH_AI_BACKEND_NEON
 } bh_ai_backend_t;
@@ -38,7 +39,7 @@ typedef struct bh_ai_workspace_info {
 } bh_ai_workspace_info_t;
 
 typedef struct bh_ai_result {
-  int32_t class_score[32];
+  int32_t class_score[4096];
   uint32_t class_count;
   uint32_t predicted_class;
   uint64_t operations;

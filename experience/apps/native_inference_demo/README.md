@@ -30,6 +30,30 @@ The demo prints scalar and AVX2 measurements only after all three model
 vectors and scalar/optimized outputs pass. AVX2 is selected only after CPUID
 and OSXSAVE state checks; unsupported hosts stay on scalar.
 
+## Adaptive and architecture behavior
+
+The runtime caches x86 CPUID/OSXSAVE/AVX2 capability state once. Forced AVX2
+is retained for testing, while `BH_AI_BACKEND_AUTO` uses scalar below 4096
+dot-product elements and AVX2 or ARM64 NEON above that threshold.
+
+ARM64 NEON is a real 8-wide int32 accumulation path. ARM32 and RISC-V remain
+scalar until a separately qualified backend is added.
+
+## Native Bharat-OS target
+
+```sh
+cmake --preset x86_64-native-ai-demo
+cmake --build --preset x86_64-native-ai-demo --target native_inference_demo
+python3 tools/build.py all \
+  --target-yaml delivery/targets/qemu/x86_64_native_ai_demo.yaml --smoke
+```
+
+The native target is opt-in and does not change default product
+configurations. Native launch was added to the init/package graph, but this
+environment's process-manager returned `SPAWN_CALL_FAILED` after packaging:
+the remaining QEMU blocker is process-manager executable acquisition, not
+host inference correctness.
+
 ## Host evidence
 
 Recorded on the development Linux host with GCC 13 and 100,000 timed

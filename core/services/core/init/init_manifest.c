@@ -93,7 +93,7 @@ static int spawn_service(void *ctx) {
 
         int32_t reg_status = bharat_ipc_send(pm_ep, &reg_req_hdr, &reg_req);
         if (reg_status != BHARAT_IPC_STATUS_OK) {
-            bharat_runtime_log("SPAWN_FAIL: REG_FAILED\n");
+            bharat_runtime_log("SPAWN_FAIL: REG_FAILED");
             return -1;
         }
     } else if (sr->desc->name != NULL) {
@@ -139,7 +139,9 @@ static int spawn_service(void *ctx) {
     bharat_ipc_msg_header_t rep_hdr = {0};
     bh_pm_spawn_response_v1_t rep = {0};
 
-    int32_t call_status = bharat_ipc_call_ex(pm_ep, &req_hdr, &req, &rep_hdr, &rep, sizeof(rep), 1000);
+    int32_t call_status =
+        bharat_ipc_call_ex(pm_ep, &req_hdr, &req, &rep_hdr,
+                           &rep, sizeof(rep), 1000);
     if (call_status != BHARAT_IPC_STATUS_OK || rep.status != 0) {
         (void)ipc_endpoint_close(event_send);
         (void)ipc_endpoint_close(event_recv);
@@ -944,6 +946,27 @@ const init_service_desc_t g_init_manifest[] = {
         .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
         .required_caps = BHARAT_INIT_CAP_NONE,
         .executable_desc = { .executable_handle = 0x54450001ULL, .module_name = "services/terminal" },
+    },
+    {
+        .id = INIT_SVC_NATIVE_AI_DEMO,
+        .name = "native_ai_demo",
+        .boot_class = BOOT_CLASS_CORE,
+        .start_deadline_ms = 1000,
+        .ready_deadline_ms = 10000,
+        .start_fn = spawn_service,
+        .probe_fn = NULL,
+        .bootstrap_hint_fn = NULL,
+        .rollback_fn = NULL,
+        .deps = deps_process_manager,
+        .dep_count = 1,
+        .retry_limit = 0,
+        .policy = INIT_SERVICE_OPTIONAL,
+        .profile_mask = BHARAT_INIT_PROFILE_DESKTOP,
+        .board_mask = BHARAT_INIT_BOARD_ANY,
+        .personality_mask = BHARAT_INIT_PERSONALITY_NATIVE,
+        .required_caps = BHARAT_INIT_CAP_NONE,
+        .executable_desc = { .executable_handle = 0x41490001ULL,
+                             .module_name = "native_ai_demo" },
     },
 };
 

@@ -5,7 +5,8 @@ import subprocess
 from tools.build.models import ArtifactRecord, BuildOutputs, PackageOutputs, PackagePlan, ResolvedTarget
 from tools.build.footprint_comparison import FootprintReportError, build_configuration
 from tools.build.paths import get_manifest_dir, get_packaged_dir
-from tools.build.service_graph import ENERGY_EXECUTABLES, ENERGY_PROGRAMS, MACHINE_PROGRAMS, WINDOW_PROGRAMS
+from tools.build.service_graph import (AI_EXECUTABLES, ENERGY_EXECUTABLES, ENERGY_PROGRAMS,
+                                       MACHINE_PROGRAMS, WINDOW_PROGRAMS)
 from tools.pack_resolver import image
 from tools.package.artifact_registry import ArtifactRegistry
 from tools.build.manifest_writer import write_run_manifest, write_flash_manifest, write_debug_manifest
@@ -88,7 +89,7 @@ def _candidate_root_binary_paths(build_dir: Path, binary_name: str) -> list[Path
     elif binary_name == "actuator_manager":
         paths = [build_dir / "core" / "services" / "device" / "actuator_mgr" / binary_name] + paths
     elif binary_name in ("gui_showcase", *WINDOW_PROGRAMS, "machine_controller", "conveyor_simulator",
-                         *ENERGY_EXECUTABLES):
+                         *AI_EXECUTABLES, *ENERGY_EXECUTABLES):
         paths = [
             build_dir / "bharat_user" / "apps" / f"{binary_name}_build" / binary_name,
             build_dir / "experience" / "user" / "apps" / f"{binary_name}_build" / binary_name,

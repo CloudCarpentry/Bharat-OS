@@ -212,6 +212,16 @@ targets:
     alias_of: x86_64_desktop_headless
     also_required: *windows_shown
 
+  x86_64_native_ai_demo:
+    description: "x86_64 native Bharat-OS CPU inference demonstration"
+    alias_of: x86_64_desktop_headless
+    also_required:
+      - "BH_AI_RUNTIME_READY"
+      - "BH_AI_MODEL_VALIDATED=PASS"
+      - "BH_AI_BACKEND_SELECTED"
+      - "BH_AI_INFERENCE_PASS"
+      - "BH_AI_DEMO_COMPLETE"
+
   x86_64_desktop_headless:
     description: "x86_64 MMU-Full headless boot"
     required:

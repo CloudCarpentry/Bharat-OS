@@ -18,6 +18,21 @@
 #define BH_AI_MAX_LAYERS 64U
 #define BH_AI_MAX_DIMENSION 4096U
 #define BH_AI_MAX_WORKSPACE (64U * 1024U)
+#define BH_AI_ADAPTIVE_MIN_DOT_ELEMENTS 4096U
+
+static int g_avx2_initialized;
+static bool g_avx2_available;
+
+static bool avx2_supported(void);
+
+static bool cached_avx2_supported(void) {
+  if (!__atomic_load_n(&g_avx2_initialized, __ATOMIC_ACQUIRE)) {
+    bool available = avx2_supported();
+    __atomic_store_n(&g_avx2_available, available, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_avx2_initialized, 1, __ATOMIC_RELEASE);
+  }
+  return __atomic_load_n(&g_avx2_available, __ATOMIC_ACQUIRE);
+}
 
 static bool checked_mul_size(size_t a, size_t b, size_t *out) {
   if (a != 0U && b > (size_t)-1 / a)
@@ -175,6 +190,63 @@ static bh_ai_status_t avx2_dot(const int32_t *input, const int8_t *weights,
 }
 #endif
 
+#if defined(__aarch64__) || defined(_M_ARM64)
+static bh_ai_status_t neon_dot(const int32_t *input, const int8_t *weights,
+                               const int32_t *bias,
+                               uint32_t input_count, uint32_t output_count,
+                               uint32_t right_shift, bool relu,
+                               int32_t *output) {
+  for (uint32_t out = 0U; out < output_count; ++out) {
+    int32_t accumulator = bias == NULL ? 0 : bias[out];
+    uint32_t in = 0U;
+    int64_t vector_sum = 0;
+    for (; in + 8U <= input_count; in += 8U) {
+      int32x4x2_t activation = vld1q_s32_x2(input + in);
+      int8x8_t weight8 = vld1_s8(weights + out * input_count + in);
+      int16x8_t weight16 = vmovl_s8(weight8);
+      int32x4_t weight_lo =
+          vmovl_s16(vget_low_s16(weight16));
+      int32x4_t weight_hi =
+          vmovl_s16(vget_high_s16(weight16));
+      int32x4_t product_lo =
+          vmulq_s32(activation.val[0], weight_lo);
+      int32x4_t product_hi =
+          vmulq_s32(activation.val[1], weight_hi);
+      int32_t lanes[8];
+      vst1q_s32(lanes, product_lo);
+      vst1q_s32(lanes + 4, product_hi);
+      for (uint32_t lane = 0U; lane < 8U; ++lane)
+        vector_sum += lanes[lane];
+    }
+    if (vector_sum > INT32_MAX || vector_sum < INT32_MIN)
+      return BH_AI_OVERFLOW;
+    int32_t sum32;
+    if (!checked_add_i32(accumulator, (int32_t)vector_sum, &sum32))
+      return BH_AI_OVERFLOW;
+    accumulator = sum32;
+    for (; in < input_count; ++in) {
+      int32_t product;
+      if (!checked_mul_i32(input[in], weights[out * input_count + in],
+                           &product))
+        return BH_AI_OVERFLOW;
+      int32_t sum_i32;
+      if (!checked_add_i32(accumulator, product, &sum_i32))
+        return BH_AI_OVERFLOW;
+      accumulator = sum_i32;
+    }
+    int32_t value = rescale_i32(accumulator, right_shift);
+    if (relu && value < 0)
+      value = 0;
+    if (value < -128)
+      value = -128;
+    if (value > 127)
+      value = 127;
+    output[out] = value;
+  }
+  return BH_AI_OK;
+}
+#endif
+
 bh_ai_status_t bh_ai_validate_model(const bh_ai_model_t *model) {
   if (model == NULL || model->identity == NULL || model->identity[0] == '\0')
     return BH_AI_INVALID_ARGUMENT;
@@ -200,8 +272,6 @@ bh_ai_status_t bh_ai_validate_model(const bh_ai_model_t *model) {
     (void)bytes;
     previous = layer->output_count;
   }
-  if (previous > 32U)
-    return BH_AI_INVALID_MODEL;
   return BH_AI_OK;
 }
 
@@ -229,10 +299,15 @@ bh_ai_status_t bh_ai_workspace_query(const bh_ai_model_t *model,
 }
 
 bh_ai_backend_t bh_ai_select_backend(bh_ai_backend_t requested) {
-  if (requested == BH_AI_BACKEND_AVX2 && avx2_supported())
+  if (requested == BH_AI_BACKEND_AVX2 && cached_avx2_supported())
     return BH_AI_BACKEND_AVX2;
+#if defined(__aarch64__) || defined(_M_ARM64)
+  if (requested == BH_AI_BACKEND_NEON)
+    return BH_AI_BACKEND_NEON;
+#else
   if (requested == BH_AI_BACKEND_NEON)
     return BH_AI_BACKEND_SCALAR;
+#endif
   return BH_AI_BACKEND_SCALAR;
 }
 
@@ -267,6 +342,8 @@ bh_ai_status_t bh_ai_infer(const bh_ai_model_t *model,
     return status;
   if (workspace_size < info.required_bytes)
     return BH_AI_BUFFER_TOO_SMALL;
+  if (((uintptr_t)workspace & (sizeof(int32_t) - 1U)) != 0U)
+    return BH_AI_INVALID_ARGUMENT;
 
   int32_t *a = (int32_t *)workspace;
   int32_t *b =
@@ -275,6 +352,26 @@ bh_ai_status_t bh_ai_infer(const bh_ai_model_t *model,
     a[i] = (int32_t)input[i];
 
   bh_ai_backend_t backend = bh_ai_select_backend(requested_backend);
+  if (requested_backend == BH_AI_BACKEND_AUTO) {
+    uint64_t dot_elements = 0U;
+    for (uint32_t layer_index = 0U;
+         layer_index < model->layer_count; ++layer_index) {
+      const bh_ai_layer_t *layer = &model->layers[layer_index];
+      dot_elements += (uint64_t)layer->input_count *
+                      (uint64_t)layer->output_count;
+    }
+    if (dot_elements >= BH_AI_ADAPTIVE_MIN_DOT_ELEMENTS) {
+#if (defined(__x86_64__) || defined(_M_X64)) && \
+    (defined(__GNUC__) || defined(__clang__))
+      if (cached_avx2_supported())
+        backend = BH_AI_BACKEND_AVX2;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+      backend = BH_AI_BACKEND_NEON;
+#endif
+    } else {
+      backend = BH_AI_BACKEND_SCALAR;
+    }
+  }
   uint64_t operations = 0U;
   uint32_t current_count = input_count;
   int32_t *source = a;
@@ -287,6 +384,13 @@ bh_ai_status_t bh_ai_infer(const bh_ai_model_t *model,
     (defined(__GNUC__) || defined(__clang__))
     if (backend == BH_AI_BACKEND_AVX2)
       layer_status = avx2_dot(source, layer->weights, layer->bias,
+                              layer->input_count, layer->output_count,
+                              layer->right_shift, layer->relu, destination);
+    else
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+    if (backend == BH_AI_BACKEND_NEON)
+      layer_status = neon_dot(source, layer->weights, layer->bias,
                               layer->input_count, layer->output_count,
                               layer->right_shift, layer->relu, destination);
     else
@@ -308,7 +412,7 @@ bh_ai_status_t bh_ai_infer(const bh_ai_model_t *model,
 
   memset(out, 0, sizeof(*out));
   out->class_count = current_count;
-  if (out->class_count > 32U)
+  if (out->class_count > 4096U)
     return BH_AI_INVALID_MODEL;
   int32_t best = INT32_MIN;
   out->predicted_class = 0U;

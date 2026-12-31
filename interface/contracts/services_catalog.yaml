@@ -1,6 +1,13 @@
 catalog_version: 1
 
 services:
+  native_ai_demo:
+    executable: native_inference_demo
+    module_id: native_ai_demo
+    boot_class: CORE
+    dependencies: [namesvc, process_manager]
+    supported_runtime_models: [FULL]
+
   rt_task:
     executable: rt_task
     module_id: rt_task
