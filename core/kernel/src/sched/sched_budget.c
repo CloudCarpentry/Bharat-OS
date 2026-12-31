@@ -5,6 +5,9 @@
 #include "hal/hal_timer.h"
 #include "ipc_endpoint.h"
 #include "sched/sched_invariants.h"
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+#include "hold_times.h"
+#endif
 
 /*
  * Time budgets. A program with one may use a CPU for so much time in every period, all its threads
@@ -418,6 +421,9 @@ void sched_budget_tick(sched_rq_t *rq) {
             budget->missed += missed;
             tell_watcher(cpu, i);
         }
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+        if (budget->resting && bh_hold_ran_over) bh_hold_ran_over((uint64_t)-budget->left);
+#endif
         budget->late = budget->periodic && !budget->done;
         budget->done = false;
         budget->left += budget->full * (int64_t)(periods < 1000U ? periods : 1000U);

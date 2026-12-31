@@ -48,8 +48,8 @@ like any other. Before, a thread was charged one tick if it happened to run when
 | Clean-up of an ended thread, and other work in a tick | the program that the tick interrupts | a few steps in each tick |
 | Interrupts of devices | the program that they interrupt | nothing in the kernel |
 
-In the last four rows somebody pays for work that is not theirs. This is **interference that is known and not measured for
-each program**. Include it in `kernel_us` of `bharat/rt_response.h`, from a measurement on the board. A separate count for
+In the last four rows somebody pays for work that is not theirs. This is **interference that is known and not counted for
+each program**. The response benchmark [measures it](../../../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#what-was-measured) in QEMU. Include it in `kernel_us` of `bharat/rt_response.h`, from a measurement on the board. A separate count for
 interrupts belongs to the work on [exact deadlines](#proposed-deadline-migration).
 
 ## How it is stored

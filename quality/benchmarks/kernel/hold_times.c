@@ -7,6 +7,8 @@
 #include "console/console_core.h"
 #include "hal/hal.h"
 #include "hal/hal_cpu.h"
+#include "hal/hal_ipi.h"
+#include "hal/hal_timer.h"
 #include "sched/sched.h"
 #include "sched_internal.h"
 #include "time/ktime.h"
@@ -26,7 +28,21 @@
  */
 #define LOCKS 12U /* held at the same time by one CPU */
 
-enum { HOLD_INTERRUPTS, HOLD_LOCK, HOLD_KERNEL, HOLD_KINDS };
+enum {
+  HOLD_INTERRUPTS,
+  HOLD_LOCK,
+  HOLD_KERNEL,
+  /* What an interrupt takes from a program with a real-time priority, until the program goes on or
+   * another thread does. It is charged to that program. */
+  HOLD_TICK,
+  HOLD_MESSAGE, /* of another CPU */
+  HOLD_DEVICE,
+  HOLD_WINDOW, /* all three together in HOLD_WINDOW_NS, where anything was taken */
+  HOLD_OVER,   /* how much longer than its budget a program ran in one period */
+  HOLD_KINDS
+};
+
+#define HOLD_WINDOW_NS 10000000U
 
 typedef struct {
   uint32_t samples[HOLD_PLACES];
@@ -45,6 +61,10 @@ typedef struct {
   uint64_t interrupts_off; /* since when, or 0 */
   uint64_t in_kernel;      /* the same */
   uintptr_t reason;
+  uint64_t taken_since; /* from a program with a real-time priority, or 0 */
+  uint32_t taken_by;    /* HOLD_TICK, HOLD_MESSAGE or HOLD_DEVICE */
+  uint64_t window;      /* number of the current one */
+  uint64_t taken_in_window;
   uint32_t locks;
   struct {
     const void *lock;
@@ -193,6 +213,61 @@ static void leave_kernel(void) {
   cpu->in_kernel = 0U;
 }
 
+/* ---- Time that interrupts take ---- */
+
+static void record_window(hold_cpu_t *cpu) {
+  if (cpu->taken_in_window != 0U) record(cpu, HOLD_WINDOW, 0U, cpu->taken_in_window, 0U);
+  cpu->taken_in_window = 0U;
+}
+
+static void interrupt_takes_time(void) {
+  hold_cpu_t *cpu = my_records();
+  const bh_thread_t *thread = g_cpu_locals[hal_cpu_get_id()].runqueue.current_thread;
+  if (!cpu || !thread || thread->first_user_entry_valid == 0U ||
+      thread->priority <= SCHED_PRIORITY_BACKGROUND_MAX || thread->priority >= SCHED_PRIORITY_SYSTEM_MIN) return;
+  cpu->taken_by = HOLD_DEVICE;
+  cpu->taken_since = bh_ktime_now();
+}
+
+static void interrupt_took_time(void) {
+  hold_cpu_t *cpu = my_records();
+  if (!cpu || cpu->taken_since == 0U) return;
+  const uint64_t now = bh_ktime_now();
+  const uint64_t window = cpu->taken_since / HOLD_WINDOW_NS;
+  if (window != cpu->window) {
+    record_window(cpu);
+    cpu->window = window;
+  }
+  record(cpu, cpu->taken_by, cpu->taken_since, now, 0U);
+  cpu->taken_in_window += now - cpu->taken_since;
+  cpu->taken_since = 0U;
+}
+
+static void interrupt_is(uint32_t kind) {
+  hold_cpu_t *cpu = my_records();
+  if (cpu && cpu->taken_since != 0U) cpu->taken_by = kind;
+}
+
+void __real_sched_on_timer_tick(void);
+void __wrap_sched_on_timer_tick(void);
+void __wrap_sched_on_timer_tick(void) {
+  interrupt_is(HOLD_TICK);
+  __real_sched_on_timer_tick();
+}
+
+void __real_sched_handle_ipi(hal_ipi_reason_t reason);
+void __wrap_sched_handle_ipi(hal_ipi_reason_t reason);
+void __wrap_sched_handle_ipi(hal_ipi_reason_t reason) {
+  interrupt_is(HOLD_MESSAGE);
+  __real_sched_handle_ipi(reason);
+}
+
+void bh_hold_ran_over(uint64_t steps) {
+  hold_cpu_t *cpu = my_records();
+  const uint64_t freq = hal_timer_read_freq();
+  if (cpu && freq != 0U) record(cpu, HOLD_OVER, 0U, steps * 1000000U / freq * 1000U, 0U);
+}
+
 static bool is_idle(void) {
   const sched_rq_t *rq = &g_cpu_locals[hal_cpu_get_id()].runqueue;
   return rq->current_thread == rq->idle_thread;
@@ -216,7 +291,9 @@ long __wrap_trap_handle(trap_frame_t *frame) {
   /* The hardware switched interrupts off just now */
   if (from_program || interrupt) interrupts_went_off();
   if (from_program || is_idle()) enter_kernel(reason);
+  if (from_program && interrupt) interrupt_takes_time();
   const long result = __real_trap_handle(frame);
+  interrupt_took_time();
   if (from_program || is_idle()) leave_kernel();
   if (from_program || interrupt) interrupts_go_on((uintptr_t)__wrap_trap_handle);
   return result;
@@ -261,6 +338,7 @@ void __wrap_arch_enter_user(const arch_user_entry_t *entry) {
 void __real_arch_context_switch(cpu_context_t *prev, cpu_context_t *next);
 void __wrap_arch_context_switch(cpu_context_t *prev, cpu_context_t *next);
 void __wrap_arch_context_switch(cpu_context_t *prev, cpu_context_t *next) {
+  interrupt_took_time();
   leave_kernel();
   if (!is_idle()) enter_kernel(FOR_THREAD);
   __real_arch_context_switch(prev, next);
@@ -287,7 +365,8 @@ static size_t put_number(char *line, size_t n, uint64_t value, uint32_t base) {
 
 /* Name, samples, p50, p95, p99 and the longest in nanoseconds, and where in hexadecimal */
 static void report(uint32_t kind, uint32_t round) {
-  static const char *const names[HOLD_KINDS] = {"interrupts_off", "lock_held", "in_kernel"};
+  static const char *const names[HOLD_KINDS] = {"interrupts_off", "lock_held", "in_kernel", "tick",
+                                                 "message", "device", "window", "over_budget"};
   static const uint32_t percents[] = {50U, 95U, 99U};
   static uint64_t samples[HOLD_PLACES];
   uint64_t count = 0U, longest = 0U;
@@ -311,7 +390,7 @@ static void report(uint32_t kind, uint32_t round) {
   n = put_text(line, n, names[kind]);
   n = put_number(line, n, count, 10U);
   for (uint32_t i = 0; i < 3U; ++i) {
-    const uint64_t ns = hold_percentile(samples, count, percents[i]);
+    const uint64_t ns = count != 0U ? hold_percentile(samples, count, percents[i]) : 0U;
     n = put_number(line, n, ns < longest ? ns : longest, 10U);
   }
   n = put_number(line, n, longest, 10U);

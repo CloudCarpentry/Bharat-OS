@@ -201,7 +201,7 @@ request to a service should use the time of the caller needs a decision record o
    *Found on the way.* The sensor hub read the clock before the sensor. A sample taken in between looked as if it came from the
    future and was refused, which cost one sample. It reads the clock again now.
 
-**D. Exact times.** What the tick costs today, measured, and the order for the work that
+**D. Exact times.** [Measured and planned](BH-RT-ADMISSION-001D-interference-and-exact-time.md), nothing is built. What the tick costs today, measured, and the order for the work that
 [ADR-060](../adr/ADR-060-hardware-adaptive-time-and-deadlines.md) proposes: BH-KRN-007A (units and sources of the clock), 007C
 (absolute timers of the hardware) and 007B (one queue of deadlines for each CPU), then 007F (sleeps, budgets and their periods use
 it). For budgets, and for the time that is kept here, 007F replaces the tick as the moment when a budget is empty or full
