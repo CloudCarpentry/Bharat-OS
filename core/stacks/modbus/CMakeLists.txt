@@ -8,6 +8,7 @@ add_library(bharatos_stack_modbus STATIC
     modbus_server.c
     modbus_client.c
     energy_monitor.c
+    device_health.c
 )
 target_include_directories(bharatos_stack_modbus PUBLIC
     ${CMAKE_SOURCE_DIR}/core/stacks/include

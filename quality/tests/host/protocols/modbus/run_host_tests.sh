@@ -29,7 +29,7 @@ LIB=(
     "${ROOT}/core/stacks/modbus/modbus_server.c"
     "${ROOT}/core/stacks/modbus/modbus_client.c"
 )
-ENERGY_LIB=("${LIB[@]}" "${ROOT}/core/stacks/modbus/energy_monitor.c")
+ENERGY_LIB=("${LIB[@]}" "${ROOT}/core/stacks/modbus/energy_monitor.c" "${ROOT}/core/stacks/modbus/device_health.c")
 HOST=(
     "${ROOT}/core/stacks/modbus/host/modbus_tcp_posix.c"
     "${ROOT}/core/stacks/modbus/host/modbus_meter_server_posix.c"
