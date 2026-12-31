@@ -14,6 +14,16 @@ static void socket_reset_tcp(socket_t *s) {
     s->tcp_ack = 0;
     s->tcp_window = 8192;
     s->tcp_peer_window = 0;
+    s->tcp_peer_wl1 = 0;
+    s->tcp_peer_wl2 = 0;
+    s->tcp_peer_wl_valid = 0;
+    s->tcp_zero_window_active = 0;
+    s->tcp_persist_armed = 0;
+    s->tcp_persist_probes = 0;
+    s->tcp_persist_max_probes = TCP_PERSIST_MAX_PROBES;
+    s->tcp_tx_recovery_pending = 0;
+    s->tcp_persist_interval_ms = TCP_PERSIST_INTERVAL_MS;
+    s->tcp_persist_deadline_ms = 0;
     s->tcp_fin_sent = 0;
     s->tcp_fin_received = 0;
     s->tcp_rst_received = 0;

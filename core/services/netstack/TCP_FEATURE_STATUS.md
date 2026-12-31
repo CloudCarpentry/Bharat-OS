@@ -67,10 +67,29 @@ Updated by BH-NET-STREAM-001 (native stream reliability). See
   - TCP IPC send validates that the requested destination matches the
     connected peer tuple and returns explicit `AGAIN` backpressure instead of
     treating temporary unavailability as success.
+  - Sender-side receive-window flow control (BH-NET-P0-004A): available
+    capacity is `max(0, peer_window - (SND.NXT - SND.UNA))` with modular
+    sequence arithmetic. A payload larger than the available window is
+    rejected as a whole (`TCP_TX_ERR_BACKPRESSURE` / IPC `AGAIN`) without
+    advancing `SND.NXT`, consuming a retransmission slot, or reporting success.
+  - Window-update ordering tracks the sequence and acknowledgement of the last
+    accepted update (`tcp_peer_wl1`/`tcp_peer_wl2`). Window expansion,
+    contraction, zero-window advertisement, reopening, and wraparound are
+    supported. Old or invalid acknowledgements do not update the window; an
+    already accepted outstanding segment is never dropped when the peer
+    contracts its window.
+  - Bounded zero-window persist recovery (`tcp_set_persist_config`, default
+    250 ms, 8 probes): probes reuse a retained unacknowledged byte at
+    `SND.NXT-1` when one exists, otherwise send a zero-length ACK probe. They
+    never advance `SND.NXT` or consume a retransmission slot. Reopening the
+    peer window disarms persist and allows the next send to succeed.
+  - Flow-control diagnostics: `tcp_diagnostics_t` reports backpressure,
+    zero-window events, persist probes, window reopenings, rejected stale
+    window updates, and successful sends after recovery.
 - **Missing / Future Milestones:**
   - Congestion Control (slow start, congestion avoidance, fast retransmit).
-  - Dynamic RTT estimation (SRTT/RTTVAR) and send-window flow-control
-    enforcement.
+  - Dynamic RTT estimation (SRTT/RTTVAR), window scaling, and selective
+    acknowledgement.
 
 ## Reception Behavior (RX)
 - **Supported:**

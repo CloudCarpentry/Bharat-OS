@@ -43,6 +43,15 @@ see_also:
 **Error Propagation & Backpressure:**
 - If the TX virtqueue is full, `virtio_net_tx` returns an error, and the packet is dropped (with a counter incremented). No complex queueing yet.
 
+**TCP Sender Flow Control (BH-NET-P0-004A):**
+- Sender capacity is derived from the peer advertised window minus outstanding bytes: `max(0, tcp_peer_window - (SND.NXT - SND.UNA))`. Sequence arithmetic is modular and wraparound-safe.
+- The send contract remains all-or-nothing. A payload larger than available capacity returns `TCP_TX_ERR_BACKPRESSURE` and maps to `NETSTACK_IPC_ERR_AGAIN`. It does not advance `SND.NXT`, consume a retransmission slot, or alter the retained data.
+- Window updates are ordered by the sequence number and acknowledgement of the last accepted update (`tcp_peer_wl1`/`tcp_peer_wl2`). Old, duplicate, reordered, or invalid acknowledgements cannot move the sender window. Contractions keep already accepted outstanding data for retransmission.
+- Zero-window persist uses the existing monotonic timer and TCP poll loop. Each socket keeps a fixed configurable interval and bounded probe count. A probe reuses one retained unacknowledged byte at `SND.NXT-1` when present; with no retained data it sends a zero-length ACK probe. Probes do not fabricate payload, advance `SND.NXT`, or allocate retransmission slots. Reopening the window disarms persist. Closing, reset, or retry timeout clears all persist state.
+- `tcp_next_timer_deadline()` includes persist deadlines, so the network service loop can sleep until the next protocol event without polling threads.
+- Resource bounds: fixed fields per `socket_t` only; no dynamic allocation. On 64-bit host builds the added per-socket state is 32 bytes (32 sockets = 1,024 bytes static). Six global diagnostics counters add 24 bytes. Probe count and interval are bounded per zero-window episode.
+- Limitations: no window scaling, selective acknowledgement, congestion control, out-of-order reassembly, or retained application send queue. Applications must retry rejected sends. Window updates with the same sequence and acknowledgement are accepted as fresh advertisements, as RFC 793 cannot order them without timestamps.
+
 ## Socket Lifecycle Contract (BH-NET-P0-003A)
 
 Closing a socket through IPC does not immediately destroy the underlying TCP
