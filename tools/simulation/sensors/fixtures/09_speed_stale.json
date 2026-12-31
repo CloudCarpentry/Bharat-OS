@@ -1,0 +1,1145 @@
+{
+  "duration_ms": 500.0,
+  "events": [
+    {
+      "event": {
+        "at_ms": 100,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "sensor": "speed1",
+        "type": "fault"
+      },
+      "time_ns": 50000000
+    }
+  ],
+  "faults": {},
+  "final_time_ms": 500.0,
+  "final_time_ns": 500000000,
+  "name": "Speed sensor stale data",
+  "observations": [
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 1,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": true,
+      "value_count": 1,
+      "values": [
+        0.0
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 2,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 50000000,
+      "type": 6,
+      "valid": true,
+      "value_count": 1,
+      "values": [
+        0.1
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 3,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.2
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 4,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.3
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 5,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 6,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.5
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 7,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.6
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 8,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.7
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 9,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.8
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 10,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.9
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 11,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        1.0
+      ]
+    }
+  ],
+  "samples": [
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 1,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": true,
+      "value_count": 1,
+      "values": [
+        0.0
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": false,
+      "flags": 1,
+      "metadata": {
+        "duplicate": false,
+        "faults": {},
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 2,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": false,
+      "timestamp_ns": 50000000,
+      "type": 6,
+      "valid": true,
+      "value_count": 1,
+      "values": [
+        0.1
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 3,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.2
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 4,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.3
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 5,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.4
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 6,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.5
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 7,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.6
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 8,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.7
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 9,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.8
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 10,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        0.9
+      ]
+    },
+    {
+      "experimental": false,
+      "fault": true,
+      "flags": 7,
+      "metadata": {
+        "duplicate": false,
+        "faults": {
+          "stale": true,
+          "stale_ms": 5000
+        },
+        "noise_std": 0.0,
+        "offset": 0.0,
+        "out_of_order": false,
+        "rate_hz": 20.0,
+        "sample_count": 11,
+        "scale": 1.0,
+        "simulated": true,
+        "true_state": {
+          "orientation": {
+            "pitch": 0.0,
+            "roll": 0.0,
+            "yaw": 0.0
+          },
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "simulated": true,
+          "stationary": true,
+          "velocity": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      },
+      "sensor": "speed1",
+      "sensor_id": "speed1",
+      "sensor_type": "speed",
+      "simulated": true,
+      "stale": true,
+      "timestamp_ns": 0,
+      "type": 6,
+      "valid": false,
+      "value_count": 1,
+      "values": [
+        1.0
+      ]
+    }
+  ],
+  "scenario": "speed_stale",
+  "seed": 9,
+  "sensor_faults": {
+    "speed1": {
+      "stale": true,
+      "stale_ms": 5000
+    }
+  },
+  "sensors": [
+    "speed1"
+  ],
+  "simulated": true,
+  "step_ms": 50.0,
+  "true_state": {
+    "orientation": {
+      "pitch": 0.0,
+      "roll": 0.0,
+      "yaw": 0.0
+    },
+    "position": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "simulated": true,
+    "stationary": true,
+    "velocity": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    }
+  }
+}

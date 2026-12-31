@@ -1,0 +1,15 @@
+{
+  "id": "mobile_movement",
+  "name": "Simulated mobile platform movement",
+  "description": "Platform moves; speed and distance change. Synthetic data only.",
+  "seed": 2,
+  "duration_ms": 1000,
+  "step_ms": 50,
+  "true_state": {"stationary": false},
+  "sensors": [
+    {"id": "imu1", "type": "imu", "rate_hz": 100, "noise_std": 0.5},
+    {"id": "gps1", "type": "gps", "rate_hz": 5},
+    {"id": "speed1", "type": "speed", "rate_hz": 20},
+    {"id": "dist1", "type": "distance", "rate_hz": 20}
+  ]
+}

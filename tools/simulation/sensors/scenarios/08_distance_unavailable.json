@@ -1,0 +1,14 @@
+{
+  "id": "distance_unavailable",
+  "name": "Distance sensor unavailable",
+  "description": "Distance sensor disconnected/unavailable. Synthetic data only.",
+  "seed": 8,
+  "duration_ms": 500,
+  "step_ms": 50,
+  "sensors": [
+    {"id": "dist1", "type": "distance", "rate_hz": 20}
+  ],
+  "events": [
+    {"at_ms": 0, "type": "disconnect", "sensor": "dist1"}
+  ]
+}

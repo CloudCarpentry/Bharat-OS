@@ -1,0 +1,14 @@
+{
+  "id": "imu_dropout",
+  "name": "IMU sample dropout",
+  "description": "IMU misses samples due to dropout fault. Synthetic data only.",
+  "seed": 4,
+  "duration_ms": 500,
+  "step_ms": 25,
+  "sensors": [
+    {"id": "imu1", "type": "imu", "rate_hz": 100}
+  ],
+  "faults": {
+    "imu1": {"dropout": true, "dropout_probability": 0.3}
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "id": "battery_discharge",
+  "name": "Battery discharge",
+  "description": "Battery level decreases over time. Synthetic data only.",
+  "seed": 7,
+  "duration_ms": 2000,
+  "step_ms": 100,
+  "sensors": [
+    {"id": "bat1", "type": "battery", "rate_hz": 1}
+  ]
+}
