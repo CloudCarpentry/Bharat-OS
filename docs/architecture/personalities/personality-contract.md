@@ -68,6 +68,6 @@ priority. The reasons are in [ADR-057](../../adr/ADR-057-time-budgets.md).
 | Native | At most what the launcher allowed | A real-time priority needs a time budget, or the call fails with `BH_ERR_ACCESS_DENIED` |
 | Linux | `SCHED_FIFO` and `SCHED_RR` up to 13, which is priority 23. Never a system priority | Without a budget `EPERM`. The child of `fork()` has no budget and starts in the background, unlike on Linux |
 | Android | No priorities of its own yet | It has to follow the same rules once it offers them |
-| Windows | No priorities of its own yet | It has to follow the same rules once it offers them |
+| Windows | A program cannot set priorities yet, and is always told that it has the normal one | It has to follow the same rules once it offers them |
 
 A program cannot give itself a budget. Its launcher, or another program with the right to manage it, does that.
