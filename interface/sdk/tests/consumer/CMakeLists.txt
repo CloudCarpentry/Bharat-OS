@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.20)
+project(BharatSDKConsumer LANGUAGES C)
+
+find_package(BharatSDK CONFIG REQUIRED)
+
+if(NOT DEFINED BharatSDK_BACKEND OR NOT BharatSDK_BACKEND MATCHES "^(HOST|NATIVE)$")
+    message(FATAL_ERROR "BharatSDK_BACKEND is missing or invalid: '${BharatSDK_BACKEND}'")
+endif()
+if(NOT DEFINED BharatSDK_INCLUDE_DIR OR NOT IS_DIRECTORY "${BharatSDK_INCLUDE_DIR}")
+    message(FATAL_ERROR "BharatSDK_INCLUDE_DIR is missing: '${BharatSDK_INCLUDE_DIR}'")
+endif()
+
+get_target_property(_sdk_includes Bharat::core INTERFACE_INCLUDE_DIRECTORIES)
+foreach(_dir IN LISTS _sdk_includes)
+    if(NOT "${_dir}" STREQUAL "${BharatSDK_INCLUDE_DIR}")
+        message(FATAL_ERROR "Unexpected Bharat::core include path: ${_dir}")
+    endif()
+    if(_dir MATCHES "interface[/\\\\](sdk[/\\\\]include|uapi|include)")
+        message(FATAL_ERROR "Source-tree include path leaked into installed target: ${_dir}")
+    endif()
+endforeach()
+
+get_target_property(_sdk_defs Bharat::sdk INTERFACE_COMPILE_DEFINITIONS)
+list(FIND _sdk_defs "BHARAT_SDK_BACKEND_${BharatSDK_BACKEND}=1" _backend_def_index)
+if(_backend_def_index EQUAL -1)
+    message(FATAL_ERROR "Bharat::sdk is missing backend definition for ${BharatSDK_BACKEND}")
+endif()
+
+add_executable(bharat_sdk_consumer main.c)
+target_link_libraries(bharat_sdk_consumer PRIVATE Bharat::sdk)

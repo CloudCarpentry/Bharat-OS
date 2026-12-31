@@ -70,6 +70,29 @@ PUBLIC_BUILD_INCLUDE_ROOTS = (
 )
 PUBLIC_HEADER_AUTHORITY = "interface/sdk/tests/check_public_headers.cmake"
 
+NATIVE_IMPLEMENTATION_CLASSIFICATIONS = {
+    "bharat/uapi/syscall/bh_syscall.h": (
+        "requires_architecture_or_authority_work",
+        "native syscall numbers come from the generated ABI header; exporting them requires an ABI packaging decision",
+    ),
+    "bharat/syscalls.h": (
+        "valid_private_implementation_dependency",
+        "native backend uses the in-tree syscall wrapper declarations; not installed in the public SDK",
+    ),
+    "bharat/uapi/init/bootstrap.h": (
+        "valid_private_implementation_dependency",
+        "native runtime implementation reads startup data through in-tree UAPI headers; public SDK headers do not expose it",
+    ),
+    "bharat/runtime/runtime.h": (
+        "valid_private_implementation_dependency",
+        "native thread backend links the in-tree bharat_libruntime and uses its private runtime header",
+    ),
+    "thread_user.h": (
+        "valid_private_implementation_dependency",
+        "native thread backend uses private core/lib thread helpers supplied by the in-tree native build",
+    ),
+}
+
 SYSTEM_HEADERS = {
     "assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h",
     "inttypes.h", "iso646.h", "limits.h", "locale.h", "math.h", "setjmp.h",
@@ -1207,12 +1230,17 @@ def _installed_header_map(repo_root: Path) -> Dict[str, str]:
                 for path in sorted(source_dir.rglob("*.h")):
                     rel = path.relative_to(source_dir).as_posix()
                     mapping[rel] = path.relative_to(repo_root).as_posix()
-    for match in re.finditer(r"install\s*\(\s*FILES\s+([^\s]+)\s+DESTINATION\s+([^\s)]+)", text):
-        source, destination = match.group(1), match.group(2)
-        if destination.endswith("CMAKE_INSTALL_INCLUDEDIR}/bharat/memory"):
+    for match in re.finditer(r"install\s*\(\s*FILES\s+([^)]*?)\s+DESTINATION\s+([^\s)]+)", text, re.S):
+        sources = match.group(1).split()
+        destination = match.group(2).strip()
+        if "CMAKE_INSTALL_INCLUDEDIR}" not in destination:
+            continue
+        suffix = destination.split("CMAKE_INSTALL_INCLUDEDIR}", 1)[1].strip("/")
+        for source in sources:
             source_path = (repo_root / "interface" / "sdk" / source).resolve()
             if source_path.is_file():
-                mapping["bharat/memory/" + source_path.name] = source_path.relative_to(repo_root).as_posix()
+                installed_rel = f"{suffix}/{source_path.name}" if suffix else source_path.name
+                mapping[installed_rel] = source_path.relative_to(repo_root).as_posix()
     return mapping
 
 
@@ -1259,6 +1287,12 @@ def _classify_include(
         return {"kind": "system", "resolved": None, "installed": False}
     if any(ch in include for ch in ("<", ">")) or include.strip() == "":
         return {"kind": "malformed", "resolved": None, "installed": False, "reason": "malformed include directive"}
+    raw_include = include.replace("\\", "/")
+    raw_parts = [part for part in raw_include.split("/") if part]
+    if (raw_include.startswith("/") or WINDOWS_DRIVE_RE.match(raw_include) or ".." in raw_parts
+            or raw_include.startswith(("interface/", "delivery/", "build/"))):
+        return {"kind": "source_tree_include_path", "resolved": None, "installed": False,
+                "reason": f"include {include} leaks a source-tree or absolute path"}
     try:
         normalize_manifest_relpath(include, "include")
     except SdkToolError as exc:
@@ -1368,11 +1402,20 @@ def audit_public_headers(
         if not installed_map:
             findings.append(_finding("ERROR", "install_rules_unparseable", "cannot determine installed public header set from interface/sdk/CMakeLists.txt"))
 
+    queue: List[Tuple[Path, str]] = []
     for header in headers:
         if sysroot is not None:
             rel = header.relative_to(sysroot / "include").as_posix()
         else:
             rel = header.relative_to(root / "interface" / "sdk" / "include").as_posix()
+        queue.append((header, rel))
+    seen_headers = set()
+    while queue:
+        header, rel = queue.pop(0)
+        header_key = str(header.resolve())
+        if header_key in seen_headers:
+            continue
+        seen_headers.add(header_key)
         text = header.read_text(encoding="utf-8", errors="replace")
         includes = INCLUDE_RE.findall(text)
         headers_scanned.append({"header": rel, "includes": includes})
@@ -1387,12 +1430,35 @@ def audit_public_headers(
             )
             kind = classification["kind"]
             if kind in ("system", "ok"):
+                if kind == "ok" and classification.get("resolved"):
+                    resolved_next = Path(classification["resolved"])
+                    next_rel = None
+                    if sysroot is not None:
+                        try:
+                            next_rel = resolved_next.resolve().relative_to((sysroot / "include").resolve()).as_posix()
+                        except (OSError, ValueError):
+                            next_rel = None
+                    else:
+                        for root_dir in build_roots:
+                            try:
+                                next_rel = resolved_next.resolve().relative_to(root_dir.resolve()).as_posix()
+                                break
+                            except (OSError, ValueError):
+                                continue
+                    if next_rel:
+                        queue.append((resolved_next, next_rel))
                 continue
             extra = {
                 "header": rel,
                 "include": include,
             }
-            if kind == "kernel_private":
+            if kind == "source_tree_include_path":
+                findings.append(_finding(
+                    "ERROR", "source_tree_include_path",
+                    f"public header {rel} includes a source-tree or absolute path {include}: {classification['reason']}",
+                    **extra,
+                ))
+            elif kind == "kernel_private":
                 findings.append(_finding(
                     "ERROR", "kernel_private_header_dependency",
                     f"public header {rel} includes kernel-private header {include}: {classification['reason']}",
@@ -1468,11 +1534,16 @@ def audit_public_headers(
                     pass
             if kind == "missing_export" or kind == "private_path" or kind == "unresolved" or kind == "kernel_private":
                 if is_native:
-                    implementation_findings.append(_finding(
+                    finding = _finding(
                         "WARNING", "native_backend_header_not_public",
                         f"native backend source {rel_source} depends on {include} outside installed public headers: {classification['reason']}",
                         source=rel_source, include=include,
-                    ))
+                    )
+                    classified = NATIVE_IMPLEMENTATION_CLASSIFICATIONS.get(include)
+                    if classified:
+                        finding["classification"] = classified[0]
+                        finding["classification_reason"] = classified[1]
+                    implementation_findings.append(finding)
                 else:
                     implementation_findings.append(_finding(
                         "WARNING", "host_backend_header_dependency",
@@ -1503,7 +1574,8 @@ def audit_public_headers(
         "headers_scanned": sorted(headers_scanned, key=lambda h: h["header"]),
         "limits": [
             "Static dependency audit only; it is not proof that all headers compile.",
-            "The existing compile-based header checker remains interface/sdk/tests/check_public_headers.cmake.",
+            "The compile-based installed-header checker is interface/sdk/tests/check_public_headers.cmake.",
+            "Native implementation include warnings are classified separately and are not installed public headers.",
             "Native implementation build/link verification requires a native toolchain and was not run.",
         ],
     }
