@@ -18,6 +18,8 @@
 #define BH_AI_MAX_LAYERS 64U
 #define BH_AI_MAX_DIMENSION 4096U
 #define BH_AI_MAX_WORKSPACE (64U * 1024U)
+#define BH_AI_MAX_CLASSES \
+  (sizeof(((bh_ai_result_t *)0)->class_score) / sizeof(int32_t))
 #define BH_AI_ADAPTIVE_MIN_DOT_ELEMENTS 4096U
 
 static int g_avx2_initialized;
@@ -38,21 +40,6 @@ static bool checked_mul_size(size_t a, size_t b, size_t *out) {
   if (a != 0U && b > (size_t)-1 / a)
     return false;
   *out = a * b;
-  return true;
-}
-
-static bool checked_add_i32(int32_t a, int32_t b, int32_t *out) {
-  if ((b > 0 && a > INT32_MAX - b) || (b < 0 && a < INT32_MIN - b))
-    return false;
-  *out = a + b;
-  return true;
-}
-
-static bool checked_mul_i32(int32_t a, int32_t b, int32_t *out) {
-  int64_t value = (int64_t)a * (int64_t)b;
-  if (value < INT32_MIN || value > INT32_MAX)
-    return false;
-  *out = (int32_t)value;
   return true;
 }
 
@@ -102,32 +89,39 @@ static bool avx2_supported(void) {
 #endif
 }
 
+/* One output, from the sum of its products and its bias. Activations have the range of int8_t,
+ * so that a sum of BH_AI_MAX_DIMENSION products has room in 32 bits. Only the bias can bring it out of
+ * them. All backends look at that here and once, so that they agree. */
+static bh_ai_status_t finish_output(int64_t sum, uint32_t right_shift,
+                                    bool relu, int32_t *output) {
+  if (sum > INT32_MAX || sum < INT32_MIN)
+    return BH_AI_OVERFLOW;
+  int32_t value = rescale_i32(sum, right_shift);
+  if (relu && value < 0)
+    value = 0;
+  if (value < -128)
+    value = -128;
+  if (value > 127)
+    value = 127;
+  *output = value;
+  return BH_AI_OK;
+}
+_Static_assert(BH_AI_MAX_DIMENSION * 128ULL * 128ULL <= INT32_MAX,
+               "vector units add in 32 bits");
+
 static bh_ai_status_t scalar_dot(const int32_t *input, const int8_t *weights,
                                  const int32_t *bias,
                                  uint32_t input_count, uint32_t output_count,
                                  uint32_t right_shift, bool relu,
                                  int32_t *output) {
   for (uint32_t out = 0U; out < output_count; ++out) {
-    int32_t accumulator = bias == NULL ? 0 : bias[out];
-    for (uint32_t in = 0U; in < input_count; ++in) {
-      int32_t product;
-      if (!checked_mul_i32((int32_t)input[in],
-                           (int32_t)weights[out * input_count + in],
-                           &product))
-        return BH_AI_OVERFLOW;
-      int32_t sum;
-      if (!checked_add_i32(accumulator, product, &sum))
-        return BH_AI_OVERFLOW;
-      accumulator = sum;
-    }
-    int32_t value = rescale_i32(accumulator, right_shift);
-    if (relu && value < 0)
-      value = 0;
-    if (value < -128)
-      value = -128;
-    if (value > 127)
-      value = 127;
-    output[out] = value;
+    int64_t accumulator = bias == NULL ? 0 : bias[out];
+    for (uint32_t in = 0U; in < input_count; ++in)
+      accumulator += input[in] * weights[out * input_count + in];
+    bh_ai_status_t status =
+        finish_output(accumulator, right_shift, relu, &output[out]);
+    if (status != BH_AI_OK)
+      return status;
   }
   return BH_AI_OK;
 }
@@ -141,7 +135,7 @@ static bh_ai_status_t avx2_dot(const int32_t *input, const int8_t *weights,
                                uint32_t right_shift, bool relu,
                                int32_t *output) {
   for (uint32_t out = 0U; out < output_count; ++out) {
-                                 int32_t accumulator = bias == NULL ? 0 : bias[out];
+    int64_t accumulator = bias == NULL ? 0 : bias[out];
     uint32_t in = 0U;
     __m256i sum = _mm256_setzero_si256();
     for (; in + 8U <= input_count; in += 8U) {
@@ -160,31 +154,13 @@ static bh_ai_status_t avx2_dot(const int32_t *input, const int8_t *weights,
     int64_t vector_sum = 0;
     for (uint32_t lane = 0U; lane < 8U; ++lane)
       vector_sum += lanes[lane];
-    if (vector_sum > INT32_MAX || vector_sum < INT32_MIN)
-      return BH_AI_OVERFLOW;
-    int32_t sum32;
-    if (!checked_add_i32(accumulator, (int32_t)vector_sum, &sum32))
-      return BH_AI_OVERFLOW;
-    accumulator = sum32;
-    for (; in < input_count; ++in) {
-      int32_t product;
-      if (!checked_mul_i32((int32_t)input[in],
-                           (int32_t)weights[out * input_count + in],
-                           &product))
-        return BH_AI_OVERFLOW;
-      int32_t sum_i32;
-      if (!checked_add_i32(accumulator, product, &sum_i32))
-        return BH_AI_OVERFLOW;
-      accumulator = sum_i32;
-    }
-    int32_t value = rescale_i32(accumulator, right_shift);
-    if (relu && value < 0)
-      value = 0;
-    if (value < -128)
-      value = -128;
-    if (value > 127)
-      value = 127;
-    output[out] = value;
+    accumulator += vector_sum;
+    for (; in < input_count; ++in)
+      accumulator += input[in] * weights[out * input_count + in];
+    bh_ai_status_t status =
+        finish_output(accumulator, right_shift, relu, &output[out]);
+    if (status != BH_AI_OK)
+      return status;
   }
   return BH_AI_OK;
 }
@@ -197,7 +173,7 @@ static bh_ai_status_t neon_dot(const int32_t *input, const int8_t *weights,
                                uint32_t right_shift, bool relu,
                                int32_t *output) {
   for (uint32_t out = 0U; out < output_count; ++out) {
-    int32_t accumulator = bias == NULL ? 0 : bias[out];
+    int64_t accumulator = bias == NULL ? 0 : bias[out];
     uint32_t in = 0U;
     int64_t vector_sum = 0;
     for (; in + 8U <= input_count; in += 8U) {
@@ -218,30 +194,13 @@ static bh_ai_status_t neon_dot(const int32_t *input, const int8_t *weights,
       for (uint32_t lane = 0U; lane < 8U; ++lane)
         vector_sum += lanes[lane];
     }
-    if (vector_sum > INT32_MAX || vector_sum < INT32_MIN)
-      return BH_AI_OVERFLOW;
-    int32_t sum32;
-    if (!checked_add_i32(accumulator, (int32_t)vector_sum, &sum32))
-      return BH_AI_OVERFLOW;
-    accumulator = sum32;
-    for (; in < input_count; ++in) {
-      int32_t product;
-      if (!checked_mul_i32(input[in], weights[out * input_count + in],
-                           &product))
-        return BH_AI_OVERFLOW;
-      int32_t sum_i32;
-      if (!checked_add_i32(accumulator, product, &sum_i32))
-        return BH_AI_OVERFLOW;
-      accumulator = sum_i32;
-    }
-    int32_t value = rescale_i32(accumulator, right_shift);
-    if (relu && value < 0)
-      value = 0;
-    if (value < -128)
-      value = -128;
-    if (value > 127)
-      value = 127;
-    output[out] = value;
+    accumulator += vector_sum;
+    for (; in < input_count; ++in)
+      accumulator += input[in] * weights[out * input_count + in];
+    bh_ai_status_t status =
+        finish_output(accumulator, right_shift, relu, &output[out]);
+    if (status != BH_AI_OK)
+      return status;
   }
   return BH_AI_OK;
 }
@@ -272,6 +231,8 @@ bh_ai_status_t bh_ai_validate_model(const bh_ai_model_t *model) {
     (void)bytes;
     previous = layer->output_count;
   }
+  if (previous > BH_AI_MAX_CLASSES)
+    return BH_AI_INVALID_MODEL;
   return BH_AI_OK;
 }
 
@@ -412,7 +373,7 @@ bh_ai_status_t bh_ai_infer(const bh_ai_model_t *model,
 
   memset(out, 0, sizeof(*out));
   out->class_count = current_count;
-  if (out->class_count > 4096U)
+  if (out->class_count > BH_AI_MAX_CLASSES)
     return BH_AI_INVALID_MODEL;
   int32_t best = INT32_MIN;
   out->predicted_class = 0U;

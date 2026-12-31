@@ -1,3 +1,6 @@
+#ifndef BHARAT_NATIVE_AI_DEMO
+#define _POSIX_C_SOURCE 200809L /* before the first header, or it has no effect */
+#endif
 #include "bh_model_demo.h"
 
 #include <inttypes.h>
@@ -13,11 +16,12 @@ int main(void) {
   bh_ai_workspace_info_t info;
   if (bh_ai_workspace_query(&bh_ai_demo_model, &info) != BH_AI_OK) {
     puts("BH_AI_MODEL_VALIDATED=FAIL");
+    (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_FAILED, -1);
     return 1;
   }
 
-  static uint8_t workspace[65536];
-  bh_ai_result_t result;
+  static _Alignas(int32_t) uint8_t workspace[65536];
+  bh_ai_result_t result = {0};
   int reference_pass = 1;
   for (uint32_t i = 0U; i < 3U; ++i) {
     if (bh_ai_infer(&bh_ai_demo_model, bh_ai_demo_samples[i].input, 8U,
@@ -46,7 +50,6 @@ int main(void) {
 }
 
 #else
-#define _POSIX_C_SOURCE 200809L
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -80,7 +83,7 @@ int main(int argc, char **argv) {
   bh_ai_workspace_info_t info;
   if (bh_ai_workspace_query(&bh_ai_demo_model, &info) != BH_AI_OK)
     return 1;
-  static uint8_t workspace[65536];
+  static _Alignas(int32_t) uint8_t workspace[65536];
   if (info.required_bytes > sizeof(workspace))
     return 1;
 
@@ -107,6 +110,8 @@ int main(int argc, char **argv) {
   bh_ai_backend_t forced =
 #if defined(__x86_64__) || defined(_M_X64)
       BH_AI_BACKEND_AVX2;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+      BH_AI_BACKEND_NEON;
 #else
       BH_AI_BACKEND_SCALAR;
 #endif

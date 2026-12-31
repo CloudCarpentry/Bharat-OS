@@ -93,7 +93,7 @@ static int spawn_service(void *ctx) {
 
         int32_t reg_status = bharat_ipc_send(pm_ep, &reg_req_hdr, &reg_req);
         if (reg_status != BHARAT_IPC_STATUS_OK) {
-            bharat_runtime_log("SPAWN_FAIL: REG_FAILED");
+            bharat_runtime_log("SPAWN_FAIL: REG_FAILED\n");
             return -1;
         }
     } else if (sr->desc->name != NULL) {
@@ -139,9 +139,7 @@ static int spawn_service(void *ctx) {
     bharat_ipc_msg_header_t rep_hdr = {0};
     bh_pm_spawn_response_v1_t rep = {0};
 
-    int32_t call_status =
-        bharat_ipc_call_ex(pm_ep, &req_hdr, &req, &rep_hdr,
-                           &rep, sizeof(rep), 1000);
+    int32_t call_status = bharat_ipc_call_ex(pm_ep, &req_hdr, &req, &rep_hdr, &rep, sizeof(rep), 1000);
     if (call_status != BHARAT_IPC_STATUS_OK || rep.status != 0) {
         (void)ipc_endpoint_close(event_send);
         (void)ipc_endpoint_close(event_recv);
@@ -484,6 +482,7 @@ static const init_service_id_t deps_namesvc[] = { INIT_SVC_NONE };
 static const init_service_id_t deps_devmgr[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_process_manager[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_vm_manager[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
+static const init_service_id_t deps_native_ai_demo[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
 static const init_service_id_t deps_servicemgr[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_faultmgr[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_boot_displayd[] = { INIT_SVC_NAMESVC };
@@ -957,8 +956,8 @@ const init_service_desc_t g_init_manifest[] = {
         .probe_fn = NULL,
         .bootstrap_hint_fn = NULL,
         .rollback_fn = NULL,
-        .deps = deps_process_manager,
-        .dep_count = 1,
+        .deps = deps_native_ai_demo,
+        .dep_count = 2,
         .retry_limit = 0,
         .policy = INIT_SERVICE_OPTIONAL,
         .profile_mask = BHARAT_INIT_PROFILE_DESKTOP,
@@ -966,7 +965,7 @@ const init_service_desc_t g_init_manifest[] = {
         .personality_mask = BHARAT_INIT_PERSONALITY_NATIVE,
         .required_caps = BHARAT_INIT_CAP_NONE,
         .executable_desc = { .executable_handle = 0x41490001ULL,
-                             .module_name = "native_ai_demo" },
+                             .module_name = "services/native_ai_demo" },
     },
 };
 

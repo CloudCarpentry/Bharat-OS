@@ -18,6 +18,8 @@ MACHINE_PROGRAMS = ("sensor_hub", "actuator_manager", "machine_controller", "con
 # logger is not a machine program. rt-supervisor connects them.
 ENERGY_PROGRAMS = ("energy_meter_simulator", "energy_logger_app")
 ENERGY_EXECUTABLES = ("energy_meter_simulator", "energy_logger")
+# Only in the image of the demo
+AI_PROGRAMS = ("native_ai_demo",)
 AI_EXECUTABLES = ("native_inference_demo",)
 # How much GUI a device gets, and the programs that its image has for it. A target can choose
 # with the field gui_level.

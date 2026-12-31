@@ -308,6 +308,20 @@ void test_desktop_needs_the_screen(void) {
     mock_startup = NULL;
 }
 
+/* The process manager starts it, by its name in the package. */
+void test_native_ai_demo_entry(void) {
+    printf("Running %s...\n", __func__);
+    const init_service_desc_t *demo = NULL;
+    for (size_t i = 0; i < g_init_manifest_count; ++i)
+        if (g_init_manifest[i].id == INIT_SVC_NATIVE_AI_DEMO) demo = &g_init_manifest[i];
+    assert(demo && demo->policy == INIT_SERVICE_OPTIONAL);
+    assert(strcmp(demo->executable_desc.module_name, "services/native_ai_demo") == 0);
+    bool waits = false;
+    for (uint8_t i = 0; i < demo->dep_count; ++i)
+        waits = waits || demo->deps[i] == INIT_SVC_PROCESS_MANAGER;
+    assert(waits);
+}
+
 int main(void) {
     /* Kernel launch errors must propagate instead of claiming a successful child. */
     for (size_t i = 0; i < 2; ++i) {
@@ -323,6 +337,7 @@ int main(void) {
     test_valid_readiness_confirmation_transitions_to_ready();
     test_optional_service_fails();
     test_desktop_needs_the_screen();
+    test_native_ai_demo_entry();
     printf("All init tests passed.\n");
     return 0;
 }

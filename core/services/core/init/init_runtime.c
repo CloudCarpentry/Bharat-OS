@@ -29,12 +29,15 @@ static bool filter_service(const init_service_desc_t *desc, const init_boot_cont
 #ifndef BHARAT_INIT_START_WINDOW_PROGRAMS
         return false; /* the shell has the whole screen, as on a phone */
 #endif
+    } else if (desc->id == INIT_SVC_NATIVE_AI_DEMO) {
+#ifndef BHARAT_INIT_START_NATIVE_AI_DEMO
+        return false; /* only the image of the demo has the program */
+#endif
     } else {
 #ifdef BHARAT_INIT_CORE_BOOTSTRAP_ONLY
     /* The target declares the P0 package/graph: real bootstrap and core services. */
     if (desc->id != INIT_SVC_NAMESVC && desc->id != INIT_SVC_PROCESS_MANAGER &&
-        desc->id != INIT_SVC_VM_MANAGER &&
-        desc->id != INIT_SVC_NATIVE_AI_DEMO) return false;
+        desc->id != INIT_SVC_VM_MANAGER) return false;
 #endif
     }
     if (!(desc->profile_mask & (uint64_t)ctx->profile)) {

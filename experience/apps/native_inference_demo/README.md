@@ -48,11 +48,10 @@ python3 tools/build.py all \
   --target-yaml delivery/targets/qemu/x86_64_native_ai_demo.yaml --smoke
 ```
 
-The native target is opt-in and does not change default product
-configurations. Native launch was added to the init/package graph, but this
-environment's process-manager returned `SPAWN_CALL_FAILED` after packaging:
-the remaining QEMU blocker is process-manager executable acquisition, not
-host inference correctness.
+The program is only in the image of this target. init starts it only there
+(`BHARAT_INIT_START_NATIVE_AI_DEMO`), once the process manager is ready. The
+boot passes in QEMU and prints `BH_AI_INFERENCE_PASS`. The demo model is small,
+so it runs on the scalar backend there.
 
 ## Host evidence
 
@@ -71,6 +70,5 @@ AVX2 to outperform scalar execution; these timings are host evidence, not a
 claim of physical Bharat-OS hardware performance.
 
 Status: host PASS, ASan/UBSan PASS, reference PASS, workspace PASS.
-Native Bharat-OS serial/QEMU execution is BLOCKED until a repository-native
-QEMU disk image or boot artifact is available. No HMEM/DMA/kernel changes
-were made.
+Native Bharat-OS boot in QEMU: PASS on x86_64. No physical hardware was used.
+No HMEM/DMA/kernel changes were made.

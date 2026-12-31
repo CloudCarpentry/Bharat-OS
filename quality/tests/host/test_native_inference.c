@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static uint8_t workspace[65536];
+static _Alignas(int32_t) uint8_t workspace[65536];
 
 static void test_demo_vectors(void) {
   for (uint32_t i = 0U; i < 3U; ++i) {
@@ -75,8 +75,52 @@ static void test_fixed_repeated_and_fp32(void) {
   assert(scores[2] > scores[0] && scores[2] >= scores[1]);
   assert(bh_ai_select_backend(BH_AI_BACKEND_AVX2) ==
          (bh_ai_select_backend(BH_AI_BACKEND_AVX2)));
-  assert(bh_ai_select_backend(BH_AI_BACKEND_NEON) ==
-         BH_AI_BACKEND_SCALAR);
+#if defined(__aarch64__) || defined(_M_ARM64)
+  assert(bh_ai_select_backend(BH_AI_BACKEND_NEON) == BH_AI_BACKEND_NEON);
+#else
+  assert(bh_ai_select_backend(BH_AI_BACKEND_NEON) == BH_AI_BACKEND_SCALAR);
+#endif
+}
+
+/* Programs may have these numbers in them */
+_Static_assert(BH_AI_BACKEND_SCALAR == 0 && BH_AI_BACKEND_AVX2 == 1 &&
+                   BH_AI_BACKEND_NEON == 2 && BH_AI_BACKEND_AUTO == 3,
+               "the numbers of the backends stay");
+
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define VECTOR_BACKEND BH_AI_BACKEND_NEON
+#else
+#define VECTOR_BACKEND BH_AI_BACKEND_AVX2 /* scalar where there is none */
+#endif
+
+/* The vector unit gives the same scores as the plain code */
+static void check_vector_result(const bh_ai_model_t *model, const int8_t *input) {
+  bh_ai_result_t scalar, vector;
+  assert(bh_ai_infer(model, input, model->input_count, workspace, sizeof(workspace),
+                     BH_AI_BACKEND_SCALAR, &scalar) == BH_AI_OK);
+  assert(bh_ai_infer(model, input, model->input_count, workspace, sizeof(workspace),
+                     VECTOR_BACKEND, &vector) == BH_AI_OK);
+  assert(scalar.predicted_class == vector.predicted_class);
+  assert(memcmp(scalar.class_score, vector.class_score, sizeof(scalar.class_score)) == 0);
+}
+
+/* A bias near the limit: only the whole sum counts, whatever a backend adds first */
+static void test_overflow_is_the_same_everywhere(void) {
+  static int8_t weights[19];
+  static int8_t input[19];
+  static int32_t bias = INT32_MAX - 1000;
+  static const bh_ai_layer_t layer = {19U, 1U, weights, &bias, 24U, false};
+  static const bh_ai_model_t model = {"overflow-order", 19U, 1U, &layer, 0U};
+  memset(input, 127, sizeof(input));
+  for (uint32_t i = 0U; i < 16U; ++i)
+    weights[i] = i < 8U ? 127 : -127;
+  check_vector_result(&model, input);
+  weights[18] = 127; /* now the sum itself is too large */
+  static const bh_ai_backend_t backends[] = {BH_AI_BACKEND_SCALAR, VECTOR_BACKEND};
+  bh_ai_result_t result;
+  for (uint32_t i = 0U; i < 2U; ++i)
+    assert(bh_ai_infer(&model, input, 19U, workspace, sizeof(workspace), backends[i],
+                       &result) == BH_AI_OVERFLOW);
 }
 
 static void test_adaptive_small_and_large(void) {
@@ -102,50 +146,38 @@ static void test_adaptive_small_and_large(void) {
   assert(large.operations == 1056U);
   assert(large.backend == BH_AI_BACKEND_SCALAR);
 
-  static int8_t weights64[64U * 64U];
-  static int32_t bias64[64];
-  static bh_ai_layer_t layer64 =
-      {64U, 64U, weights64, bias64, 0U, false};
-  static bh_ai_model_t model64 =
-      {"adaptive-64", 64U, 1U, &layer64, 0U};
-  int8_t input64[64];
-  memset(weights64, 1, sizeof(weights64));
-  memset(bias64, 0, sizeof(bias64));
-  memset(input64, 1, sizeof(input64));
-  assert(bh_ai_infer(&model64, input64, 64U,
-                     workspace, sizeof(workspace),
+  /* Just below the size from which on AUTO takes a vector unit, and just at it */
+  static int8_t weights[128U * 32U];
+  static int32_t bias[32];
+  static const bh_ai_layer_t layer127 = {127U, 32U, weights, bias, 4U, false};
+  static const bh_ai_layer_t layer128 = {128U, 32U, weights, bias, 4U, false};
+  static const bh_ai_model_t model127 = {"adaptive-127", 127U, 1U, &layer127, 0U};
+  static const bh_ai_model_t model128 = {"adaptive-128", 128U, 1U, &layer128, 0U};
+  int8_t input[128];
+  for (uint32_t i = 0U; i < sizeof(weights); ++i)
+    weights[i] = (int8_t)((i * 37U) % 7U) - 3;
+  for (uint32_t i = 0U; i < 32U; ++i)
+    bias[i] = (int32_t)i * 9 - 100;
+  for (uint32_t i = 0U; i < sizeof(input); ++i)
+    input[i] = (int8_t)((i * 11U) % 13U) - 6;
+  assert(bh_ai_infer(&model127, input, 127U, workspace, sizeof(workspace),
                      BH_AI_BACKEND_AUTO, &large) == BH_AI_OK);
-#if defined(__x86_64__) || defined(_M_X64)
-  assert(large.backend == BH_AI_BACKEND_AVX2 ||
-         large.backend == BH_AI_BACKEND_SCALAR);
-#else
   assert(large.backend == BH_AI_BACKEND_SCALAR);
-#endif
+  check_vector_result(&model127, input);
+  assert(bh_ai_infer(&model128, input, 128U, workspace, sizeof(workspace),
+                     BH_AI_BACKEND_AUTO, &large) == BH_AI_OK);
+  assert(large.backend == bh_ai_select_backend(VECTOR_BACKEND));
+  check_vector_result(&model128, input);
 
-  static int8_t weights128[128U * 128U];
-  static int32_t bias128[128];
-  static bh_ai_layer_t layer128 =
-      {128U, 128U, weights128, bias128, 0U, false};
-  static bh_ai_model_t model128 =
-      {"adaptive-128", 128U, 1U, &layer128, 0U};
-  int8_t input128[128];
-  memset(weights128, 1, sizeof(weights128));
-  memset(bias128, 0, sizeof(bias128));
-  memset(input128, 1, sizeof(input128));
-  assert(bh_ai_infer(&model128, input128, 128U,
-                     workspace, sizeof(workspace),
-                     BH_AI_BACKEND_AUTO, &large) == BH_AI_OK);
-#if defined(__x86_64__) || defined(_M_X64)
-  assert(large.backend == BH_AI_BACKEND_AVX2 ||
-         large.backend == BH_AI_BACKEND_SCALAR);
-#else
-  assert(large.backend == BH_AI_BACKEND_SCALAR);
-#endif
+  /* A result has room for 32 classes */
+  static const bh_ai_layer_t layer33 = {32U, 33U, weights, NULL, 0U, false};
+  static const bh_ai_model_t model33 = {"classes-33", 32U, 1U, &layer33, 0U};
+  assert(bh_ai_validate_model(&model33) == BH_AI_INVALID_MODEL);
 }
 
 static void test_alignment_and_repeated(void) {
   bh_ai_result_t result;
-  uint8_t misaligned[65536 + 1U];
+  static _Alignas(int32_t) uint8_t misaligned[65536 + 1U];
   assert(bh_ai_infer(&bh_ai_demo_model, bh_ai_demo_samples[0].input, 8U,
                      misaligned + 1U, sizeof(misaligned) - 1U,
                      BH_AI_BACKEND_SCALAR, &result) == BH_AI_INVALID_ARGUMENT);
@@ -164,6 +196,7 @@ int main(void) {
   test_validation_and_workspace();
   test_invalid_quant_and_overflow();
   test_fixed_repeated_and_fp32();
+  test_overflow_is_the_same_everywhere();
   test_adaptive_small_and_large();
   test_alignment_and_repeated();
   puts("native inference host tests: PASS");

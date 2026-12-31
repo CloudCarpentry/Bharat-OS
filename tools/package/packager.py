@@ -5,8 +5,8 @@ import subprocess
 from tools.build.models import ArtifactRecord, BuildOutputs, PackageOutputs, PackagePlan, ResolvedTarget
 from tools.build.footprint_comparison import FootprintReportError, build_configuration
 from tools.build.paths import get_manifest_dir, get_packaged_dir
-from tools.build.service_graph import (AI_EXECUTABLES, ENERGY_EXECUTABLES, ENERGY_PROGRAMS,
-                                       MACHINE_PROGRAMS, WINDOW_PROGRAMS)
+from tools.build.service_graph import (AI_EXECUTABLES, AI_PROGRAMS, ENERGY_EXECUTABLES,
+                                       ENERGY_PROGRAMS, MACHINE_PROGRAMS, WINDOW_PROGRAMS)
 from tools.pack_resolver import image
 from tools.package.artifact_registry import ArtifactRegistry
 from tools.build.manifest_writer import write_run_manifest, write_flash_manifest, write_debug_manifest
@@ -249,7 +249,7 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
                     if svc_data["state"] == "required" and service_name in (
                             "namesvc", "process_manager", "rt_task", "rt_libc", "display_broker", "input_service",
                             "mobile_telephony", "device_power",
-                            "gui_showcase", *WINDOW_PROGRAMS, *MACHINE_PROGRAMS, *ENERGY_PROGRAMS,
+                            "gui_showcase", *WINDOW_PROGRAMS, *MACHINE_PROGRAMS, *ENERGY_PROGRAMS, *AI_PROGRAMS,
                             "linux_hello"):
                          raise RuntimeError(f"Required bootstrap executable '{service_name}' is missing: {e}")
                     print(f"[Package] Warning: Bootstrap executable {service_name} not found, skipping: {e}")

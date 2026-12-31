@@ -70,7 +70,7 @@ typedef uint64_t bharat_init_personality_mask_t;
 #define BHARAT_INIT_PERSONALITY_ANDROID     (1ULL << BH_PERSONALITY_ANDROID)
 #define BHARAT_INIT_PERSONALITY_POSIX_LITE  (1ULL << BH_PERSONALITY_POSIX_LITE)
 #define BHARAT_INIT_PERSONALITY_AUTOMOTIVE  (1ULL << BH_PERSONALITY_AUTOMOTIVE)
-#define BHARAT_INIT_PERSONALITY_ROBOTICS    (1 << BHARAT_PERSONALITY_ROBOTICS)
+#define BHARAT_INIT_PERSONALITY_ROBOTICS    (1ULL << BH_PERSONALITY_ROBOTICS)
 
 // Platform mask placeholders (example)
 #define BHARAT_INIT_BOARD_ANY           (0xFFFFFFFFU)
@@ -100,7 +100,7 @@ typedef enum {
     INIT_SVC_PICTURES = BH_PROGRAM_PICTURES,
     INIT_SVC_MONITOR = BH_PROGRAM_MONITOR,
     INIT_SVC_TERMINAL = BH_PROGRAM_TERMINAL,
-    INIT_SVC_NATIVE_AI_DEMO = 20,
+    INIT_SVC_NATIVE_AI_DEMO = 32, /* not next to the programs, which get the numbers after the last one */
     // Add more as needed
 } init_service_id_t;
 
