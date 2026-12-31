@@ -97,7 +97,7 @@ Missing component implementations reported by the dependency summary: `energy_lo
 | Repository verifier linters | `python3 tools/agents/verify.py --changed-files <task files> --linters-only` | PASS (all applicable gates; syscall ABI skipped: no ABI change) |
 | Actual developer matrix | `python3 -m tools.product.portfolio_matrix --format json` | PASS (analysis completed) |
 | Determinism | two consecutive JSON generations compared with `cmp`, and compared with committed report | PASS (byte-identical) |
-| Unrelated board tests needing optional Jinja2 fixtures | `quality/tests/board/test_linker_generator.py`, `test_user_xip_fixture.py`, `test_xip_layout.py` | BLOCKED (host lacks `jinja2`; not installed per task constraints; unrelated to this change) |
+| Full board test folder (after installing `jinja2`; `clang` unavailable, fixed missing skip guard in layout-accounting test) | `python3 -m pytest quality/tests/board -q` | PASS (36 passed, 7 skipped) |
 
 The new test suite covers: dynamic discovery, valid combination, architecture
 mismatch, wrong memory model, insufficient RAM, insufficient CPU count, missing
