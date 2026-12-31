@@ -15,7 +15,7 @@ see_also:
 ---
 # KTIMER-001: Hardware-adaptive deadline engine
 
-**Accepted, and only its first step is built** ([what a port says about its clock](#what-a-port-says-about-its-clock)). It is not an implemented high-resolution scheduling guarantee. Source snapshot: [developer c8643c22](https://github.com/CloudCarpentry/Bharat-OS/tree/c8643c2258ea1998cb1e1b21cafc1c86914af5b9). Preserve [ADR-026](../../../adr/ADR-026-native-monotonic-time-path.md) and [ADR-057](../../../adr/ADR-057-time-budgets.md); the proposed changes are tracked by [ADR-060](../../../adr/ADR-060-hardware-adaptive-time-and-deadlines.md).
+**Accepted, and its first two steps are built** ([what a port says about its clock](#what-a-port-says-about-its-clock) and [how the timer is set](#how-the-timer-is-set)). It is not an implemented high-resolution scheduling guarantee. Source snapshot: [developer c8643c22](https://github.com/CloudCarpentry/Bharat-OS/tree/c8643c2258ea1998cb1e1b21cafc1c86914af5b9). Preserve [ADR-026](../../../adr/ADR-026-native-monotonic-time-path.md) and [ADR-057](../../../adr/ADR-057-time-budgets.md); the proposed changes are tracked by [ADR-060](../../../adr/ADR-060-hardware-adaptive-time-and-deadlines.md).
 
 ## 1. Clock resolution is not deadline latency
 
@@ -37,7 +37,7 @@ A common nanosecond representation does not imply nanosecond wakeup. For example
 | Area | Baseline (not a new maturity classification) | Gap |
 |---|---|---|
 | Clock | Common HAL and monotonic time API | Frequency provenance, wrap, cross-core skew, suspend, failure |
-| Events | Per-core periodic and relative one-shot paths | Native absolute comparator not advertised by five primary backends |
+| Events | One absolute time for each CPU, in steps of the counter | x86_64 counts down, TSC-deadline is not used |
 | Idle | Tick suppression and catch-up; capped at one second | Active-core deadline scheduling not established |
 | Waits | Wait sets, sleeping lists and timeouts | Absolute ns often converted to ticks; audit millisecond/tick assumptions |
 | RT | Counter-based accounting, priority inheritance, budget ticks | Period floor and budget exhaustion detection still tick-influenced; no worst-case bound |
@@ -65,17 +65,38 @@ With a guessed rate the kernel prints `CLOCK_RATE_GUESSED` and runs programs as 
 it yet.
 
 Times become counter steps with `hal_timer_ns_to_ticks_ceil()`, which rounds up, and the largest number stands for all that do not
-fit. The ARM countdown is a signed number of 32 bits, so a longer time ends early there, after 2^31 - 1 steps, and who waits
-has to look again. Only an idle CPU sets such times, and never more than a second.
+fit.
+
+### How the timer is set
+
+`hal_timer_set_deadline(when)` interrupts the own CPU once its counter has reached `when`. A time in the past interrupts at once,
+and `UINT64_MAX` never does. There is one such time for each CPU, and a new one replaces it.
+
+| Port | How | Too early? |
+|---|---|---|
+| ARM64, ARM32 | The 64-bit comparator of the generic timer | No |
+| RISC-V, supervisor mode | The comparator `stimecmp`, if the device tree names `sstc` for every CPU. Otherwise the firmware is asked, which also takes an absolute time | No |
+| RISC-V 32, machine mode | The comparator of the CLINT | No |
+| x86_64 | The countdown of the local APIC. The distance is converted with the measured ratio of both clocks, plus 60 of a million | Possible, if the measured ratio is wrong by more, or the time too far for 32 bits. Then it is set again |
+
+`has_native_absolute_deadline` is true for all but x86_64. TSC-deadline is not used there: QEMU offers it only with the
+virtualization of the host, and here nothing could test it.
+
+The tick stands on top of that, in one place for all ports. `hal_timer_set_next_tick(when)` sets the next one, and
+`hal_timer_isr()` the ones after it, at whole ticks from there. An interrupt before its time is no tick. An idle CPU sets its next tick
+to the end of its sleep. When the CPU has work again, the tick returns to the schedule that it had, and does not start a new one.
+
+`SMP_TIMER_MASK` in the boot log shows the CPUs whose timer came for a time that is near, far and past, not before it, and
+not for an endless one. Every four-CPU target needs it. How late the interrupt comes is not checked.
 
 ## 3. Hardware capabilities and fallback
 
 | Target family | Current backend / nominal QEMU board tick policy | Candidate fast path | Fallback / limitations |
 |---|---|---|---|
-| x86_64 | TSC + LAPIC countdown; 1000 Hz (1 ms) | Verified invariant and synchronized TSC + TSC-deadline | Calibrated APIC, qualified reference clock (e.g. HPET/PIT where available); never assume nominal TSC |
-| ARM64 | Generic Timer relative countdown; 1000 Hz | Absolute physical/virtual comparator as permitted | Qualified relative compare; validate frequency and interrupt routing |
+| x86_64 | TSC + LAPIC countdown, set from an absolute time; 1000 Hz (1 ms) | Verified invariant and synchronized TSC + TSC-deadline | Calibrated APIC, qualified reference clock (e.g. HPET/PIT where available); never assume nominal TSC |
+| ARM64 | Generic Timer comparator; 1000 Hz | Absolute physical/virtual comparator as permitted | Qualified relative compare; validate frequency and interrupt routing |
 | ARM32 / Cortex-R52 | Generic Timer; 500 Hz (2 ms) on named QEMU boards | Absolute comparator where present; board-specific MCU compare/capture | SysTick/general-purpose timer where applicable; no assumed Generic Timer on all ARM32 parts |
-| RISC-V 64 | Time counter + SBI; 1000 Hz | Sstc where discovered, or firmware absolute timer | SBI time extension; check result and timebase |
+| RISC-V 64 | Time counter + Sstc, else SBI; 1000 Hz | Sstc where discovered, or firmware absolute timer | SBI time extension; check result and timebase |
 | RISC-V 32 | Split counter and SBI/machine path; 500 Hz | Qualified local timer or Sstc when available | Atomic split reads/writes; board-specific compare and frequency |
 | Other MCU/SoC | Not qualified by these five backends | AON timer, PWM/capture/compare or independent watchdog | Static tick/relative timing with explicit limited capability |
 

@@ -21,12 +21,16 @@ bool hal_timer_is_per_cpu(void) {
     return true;
 }
 
-void hal_timer_program_oneshot(uint64_t ns) {
-    uint64_t freq = hal_timer_read_freq();
-    uint64_t ticks;
-    if (hal_timer_ns_to_ticks_ceil(ns, freq, &ticks)) {
-        mock_programmed_oneshot = ticks;
-    }
+static uint64_t mock_deadline;
+static uint32_t mock_deadlines_set, mock_ticks;
+void hal_timer_set_deadline(uint64_t when) {
+    mock_deadline = when;
+    mock_deadlines_set++;
+}
+
+static int mock_start_status;
+int hal_timer_event_start(void) {
+    return mock_start_status;
 }
 
 void arch_cpu_local_set(cpu_local_t *cl) { (void)cl; }
@@ -111,32 +115,6 @@ static void test_counter_conversion(void) {
     printf("test_counter_conversion passed\n");
 }
 
-static void test_fallback_logic(void) {
-    mock_timer_freq = 1000000000;
-    mock_timer_counter = 50000; // 50 us
-
-    bh_kdeadline_t deadline = bh_deadline_after_ns(20000); // 70 us
-    bool result = hal_timer_program_deadline_ns(deadline);
-    assert(result == true);
-    assert(mock_programmed_oneshot == 20000); // 1 GHz = 1 tick per ns
-
-    mock_timer_counter = 80000; // 80 us (already expired)
-    result = hal_timer_program_deadline_ns(deadline);
-    assert(result == false);
-
-    mock_timer_freq = 24000000; // 24 MHz
-    mock_timer_counter = 0; // 0 ns
-    bh_kdeadline_t deadline2 = bh_deadline_after_ns(50); // 50 ns * 24MHz = 1.2 ticks -> 2
-    hal_timer_program_deadline_ns(deadline2);
-    assert(mock_programmed_oneshot == 2);
-
-    bh_kdeadline_t deadline3 = bh_deadline_after_ns(1); // 1 ns * 24MHz = 0.024 ticks -> 1
-    hal_timer_program_deadline_ns(deadline3);
-    assert(mock_programmed_oneshot == 1);
-
-    printf("test_fallback_logic passed\n");
-}
-
 static uint32_t mock_cpu_id;
 uint32_t hal_cpu_get_id(void) { return mock_cpu_id; }
 
@@ -157,17 +135,56 @@ static void test_global_ticks_follow_the_clock(void) {
 }
 
 /* However late each tick is served, the next one is due at a whole number of ticks. */
-static void test_late_ticks_stay_on_schedule(void) {
-    const uint32_t interval = 1000U;
-    const uint32_t late[] = {0U, 1U, 400U, 999U, 1000U, 1001U, 3400U, 0U, 12U};
-    uint64_t due = 5000U;
+static void test_ticks_stay_on_schedule(void) {
+    static const uint64_t late[] = {0U, 1U, 400U, 999U, 1000U, 1001U, 3400U, 0U, 12U, 1ULL << 40};
+    mock_timer_freq = 1000000;
+    mock_timer_counter = 5000;
+    mock_ticks = 0;
+    hal_timer_isr(); /* before anybody asked for ticks */
+    assert(mock_deadline == UINT64_MAX && mock_ticks == 0U);
+    assert(hal_timer_tick_start(0) != 0 && hal_timer_tick_start(1000001) != 0);
+    mock_start_status = -1;
+    assert(hal_timer_tick_start(1000) == -1 && mock_deadline == UINT64_MAX);
+    mock_start_status = 0;
+    assert(hal_timer_tick_start(1000) == 0 && mock_deadline == 6000);
     for (uint32_t i = 0U; i < sizeof(late) / sizeof(late[0]); ++i) {
-        const uint64_t served = due + late[i];
-        due = served + hal_timer_next_tick(interval, late[i]);
-        assert(due % interval == 0U && due > served && due - served <= interval);
+        const uint64_t due = mock_deadline;
+        mock_timer_counter = due + late[i];
+        const uint32_t before = mock_ticks;
+        hal_timer_isr();
+        assert(mock_ticks == before + 1U && mock_deadline % 1000U == 0U);
+        assert(mock_deadline > mock_timer_counter && mock_deadline - mock_timer_counter <= 1000U);
     }
-    assert(hal_timer_next_tick(interval, UINT32_MAX) >= 1U);
-    assert(hal_timer_next_tick(interval, UINT32_MAX) <= interval);
+}
+
+/* A countdown that ends too early is no tick */
+static void test_early_interrupt_sets_the_time_again(void) {
+    const uint64_t due = mock_timer_counter + 100000U;
+    const uint32_t before = mock_ticks;
+    hal_timer_set_next_tick(due);
+    mock_timer_counter = due - 1U;
+    mock_deadline = 0U;
+    hal_timer_isr();
+    assert(mock_ticks == before && mock_deadline == due);
+    mock_timer_counter = due;
+    hal_timer_isr();
+    assert(mock_ticks == before + 1U && mock_deadline == due + 1000U);
+}
+
+/* Each CPU has its own next tick */
+static void test_cpus_do_not_share_a_deadline(void) {
+    const uint64_t now = mock_timer_counter;
+    mock_cpu_id = 1U;
+    hal_timer_set_next_tick(now + 5000U);
+    mock_cpu_id = 0U;
+    hal_timer_set_next_tick(now + 100U);
+    mock_timer_counter = now + 100U;
+    hal_timer_isr();
+    assert(mock_deadline == now + 1100U);
+    mock_cpu_id = 1U;
+    hal_timer_isr();
+    assert(mock_deadline == now + 5000U);
+    mock_cpu_id = 0U;
 }
 
 /* Against the exact quotient, at the rates of real counters and up to the largest time */
@@ -203,12 +220,13 @@ int main() {
     test_overflow_saturation();
     test_remaining_time();
     test_counter_conversion();
-    test_fallback_logic();
-    test_late_ticks_stay_on_schedule();
+    test_ticks_stay_on_schedule();
+    test_early_interrupt_sets_the_time_again();
+    test_cpus_do_not_share_a_deadline();
     printf("All ktime tests passed.\n");
     return 0;
 }
-void sched_on_timer_tick(void) {}
+void sched_on_timer_tick(void) { mock_ticks++; }
 void hal_timer_arch_get_caps(hal_timer_caps_t *caps) {
     caps->has_counter = true;
     caps->has_monotonic_ns = true;

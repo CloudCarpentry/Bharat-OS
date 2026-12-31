@@ -184,6 +184,12 @@ typedef struct {
 
 // --- Global System Discovery State ---
 
+typedef enum {
+    RISCV_SSTC_UNKNOWN = 0,
+    RISCV_SSTC_ALL,
+    RISCV_SSTC_NOT_ALL
+} riscv_sstc_t;
+
 typedef struct {
     system_topology_t topology;
 
@@ -209,6 +215,7 @@ typedef struct {
 
     uint32_t psci_method;  // 1 = SMC, 2 = HVC
     uint32_t psci_version; // Standard PSCI version
+    uint32_t riscv_sstc;   // riscv_sstc_t: do the CPUs have a comparator of their own
 } system_discovery_t;
 
 

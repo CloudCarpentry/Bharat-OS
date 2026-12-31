@@ -117,11 +117,11 @@ piece. A product that needs proof has two ways today: give away less of the CPU,
 
 ## The plan for ADR-060
 
-ADR-060 was **accepted** on 2026-12-31, with the answers below. Step 1 is built. Each other step is a pull request of its own.
+ADR-060 was **accepted** on 2026-12-31, with the answers below. Steps 1 and 2 are built. Each other step is a pull request of its own.
 
 ### What the code did before step 1
 
-Step 1 changed the rows about names, clocks, the x86_64 event and the ARM countdown.
+Step 1 changed the rows about names, clocks, the x86_64 event and the ARM countdown. Step 2 changed the one about absolute times.
 
 | Part | Found | Where |
 |---|---|---|

@@ -481,6 +481,7 @@ int sched_start_local(uint32_t tick_hz) {
   rq->tick_hz = tick_hz;
   sched_tick_init(rq);
   rq->tick_running = (rc == 0);
+  if (rc == 0) hal_timer_set_next_tick(rq->tick_time + rq->tick_length);
   hal_irq_restore(irq_state);
   return rc;
 }
