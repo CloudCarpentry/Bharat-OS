@@ -202,6 +202,7 @@ typedef struct {
     uint32_t send_cap;
     uint64_t online;     /* CPUs that run programs */
     uint32_t child_home; /* the CPU of the other program */
+    uint32_t real_time_home; /* the other CPU of its system calls, if that takes real-time programs */
 } bh_share_parent_t;
 
 /* The step at which the other program gave up, or 0 */

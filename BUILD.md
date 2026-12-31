@@ -37,7 +37,7 @@ The `desktop-x86_64` shortcut is the GUI target. For headless smoke use `./nirma
 
 | Gate | Scope |
 |---|---|
-| [PR-fast targets](quality/ci/pr-fast-targets.yaml) | Five standard architecture targets, x86_64/ARM64/ARM32 Linux targets, compact RV32, x86_64 GUI |
+| [PR-fast targets](quality/ci/pr-fast-targets.yaml) | Five standard architecture targets, x86_64/ARM64/ARM32 Linux targets, compact RV32, required time budgets on ARM64 (RT) and RV32 (MIX), x86_64 GUI |
 | [Gate 1 workflow](.github/workflows/gate1-pr-fast.yml) | Host/contract checks and guest screen/input acceptance |
 | Wider qualification | SMP, failed CPU, MMU-Lite (including 64-bit), MPU/PMP and feature-specific gates |
 

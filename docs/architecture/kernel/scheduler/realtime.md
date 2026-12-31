@@ -76,7 +76,11 @@ Set it with `cmake_defs` in the YAML file of a target. With the option:
   `services/namesvc;services/process_manager`. Their launcher raises the others once they have a budget.
 - **Priorities from 24 on need no budget**, and a thread that has a lock still inherits the priority of one that waits.
 
-`arm64_rtos_mmu_lite_smp_budget_headless` boots four CPUs with the option.
+**A CPU for the system can take real-time programs too.** In the profile RT with two CPUs, CPU 0 does. A program that has
+its home there and computes on CPU 1 needs a budget on both. With four CPUs, CPU 0 takes none, and one budget is enough.
+
+The [targets with `_smp_budget`](../../../testing/run-matrix.md) in their name boot with the option on all five
+architectures.
 
 ### Work in every period
 
