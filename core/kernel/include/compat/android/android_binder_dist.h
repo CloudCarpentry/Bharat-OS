@@ -135,6 +135,7 @@ typedef struct {
     uint32_t payload_copy_bytes;
     uint32_t queue_depth_tx;
     uint32_t queue_depth_reply;
+    uint32_t transactions_cancelled_on_context_exit;
 } android_binder_diagnostics_t;
 
 /**
@@ -188,6 +189,17 @@ int android_binder_dequeue(uint32_t core_id, int is_reply,
 int android_binder_peek(uint32_t core_id, int is_reply,
                         android_binder_transaction_t* out_txn,
                         void* payload_buf, uint32_t payload_cap);
+
+/**
+ * @brief Cancel queued transactions sent by an exited client context.
+ *
+ * Matches the sender PID and SID metadata on queued transactions and purges
+ * them from all core transaction rings. Replies are owned by the protocol
+ * layer and are not touched here. Returns 0 or a core status code.
+ */
+int android_binder_cancel_transactions_by_sender(uint32_t sender_pid,
+                                                 uint32_t sender_sid,
+                                                 uint32_t* out_cancelled);
 
 /**
  * @brief Pop one bounded host-side death notification, if present.

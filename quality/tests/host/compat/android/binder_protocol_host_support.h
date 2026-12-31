@@ -288,9 +288,12 @@ static inline int bp_writer_add_txn(bp_writer_t* w, int is_reply,
     return 0;
 }
 
-static inline int bp_ioctl_write_read(bp_ctx_t* c, const bp_writer_t* w,
-                                      uint32_t read_size, bp_bwr_t* out_bwr) {
-    bp_user_t* u = c->user;
+static inline int bp_ctx_user_ioctl_write_read_thread(bp_ctx_t* c,
+                                                       bp_user_t* u,
+                                                       uint32_t thread_id,
+                                                       const bp_writer_t* w,
+                                                       uint32_t read_size,
+                                                       bp_bwr_t* out_bwr) {
     memset(out_bwr, 0, sizeof(*out_bwr));
     uint32_t write_size = w ? w->len : 0U;
     if (write_size > 0U) {
@@ -308,45 +311,87 @@ static inline int bp_ioctl_write_read(bp_ctx_t* c, const bp_writer_t* w,
     bp_put_bwr(c->abi, raw_bwr, &bwr);
     memcpy(u->mem + BP_BWR_OFF, raw_bwr, bp_bwr_size(c->abi));
 
-    int rc = android_binder_protocol_ioctl(&c->proto, bp_wr_cmd(c->abi),
-                                           u->base + BP_BWR_OFF);
+    int rc = android_binder_protocol_ioctl_thread(&c->proto, thread_id,
+                                                  bp_wr_cmd(c->abi),
+                                                  u->base + BP_BWR_OFF);
     bp_get_bwr(c->abi, u->mem + BP_BWR_OFF, out_bwr);
     return rc;
 }
 
-static inline int bp_ctx_send(bp_ctx_t* c, uint32_t handle, uint32_t code,
-                              uint32_t flags, const void* payload,
-                              uint32_t payload_size, uint32_t read_size,
-                              bp_bwr_t* out_bwr) {
+static inline int bp_ioctl_write_read_thread(bp_ctx_t* c, uint32_t thread_id,
+                                             const bp_writer_t* w,
+                                             uint32_t read_size,
+                                             bp_bwr_t* out_bwr) {
+    return bp_ctx_user_ioctl_write_read_thread(c, c->user, thread_id, w,
+                                               read_size, out_bwr);
+}
+
+static inline int bp_ioctl_write_read(bp_ctx_t* c, const bp_writer_t* w,
+                                      uint32_t read_size, bp_bwr_t* out_bwr) {
+    return bp_ioctl_write_read_thread(c, ANDROID_BINDER_PROTO_PRIMARY_THREAD_ID,
+                                      w, read_size, out_bwr);
+}
+
+static inline int bp_ctx_send_thread(bp_ctx_t* c, uint32_t thread_id,
+                                     uint32_t handle, uint32_t code,
+                                     uint32_t flags, const void* payload,
+                                     uint32_t payload_size, uint32_t read_size,
+                                     bp_bwr_t* out_bwr) {
     bp_writer_t w;
     bp_writer_init(&w, c->user, c->abi);
     if (bp_writer_add_txn(&w, 0, handle, code, flags, 0x7777U, 0x8888U,
                           payload, payload_size) != 0) {
         return -1000;
     }
-    return bp_ioctl_write_read(c, &w, read_size, out_bwr);
+    return bp_ioctl_write_read_thread(c, thread_id, &w, read_size, out_bwr);
 }
 
-static inline int bp_ctx_reply(bp_ctx_t* c, uint32_t code,
-                               const void* payload, uint32_t payload_size,
-                               uint32_t read_size, bp_bwr_t* out_bwr) {
+static inline int bp_ctx_send(bp_ctx_t* c, uint32_t handle, uint32_t code,
+                              uint32_t flags, const void* payload,
+                              uint32_t payload_size, uint32_t read_size,
+                              bp_bwr_t* out_bwr) {
+    return bp_ctx_send_thread(c, ANDROID_BINDER_PROTO_PRIMARY_THREAD_ID,
+                              handle, code, flags, payload, payload_size,
+                              read_size, out_bwr);
+}
+
+static inline int bp_ctx_reply_thread(bp_ctx_t* c, uint32_t thread_id,
+                                      uint32_t code, const void* payload,
+                                      uint32_t payload_size,
+                                      uint32_t read_size, bp_bwr_t* out_bwr) {
     bp_writer_t w;
     bp_writer_init(&w, c->user, c->abi);
     if (bp_writer_add_txn(&w, 1, 0U, code, 0U, 0U, 0U,
                           payload, payload_size) != 0) {
         return -1000;
     }
-    return bp_ioctl_write_read(c, &w, read_size, out_bwr);
+    return bp_ioctl_write_read_thread(c, thread_id, &w, read_size, out_bwr);
+}
+
+static inline int bp_ctx_reply(bp_ctx_t* c, uint32_t code,
+                               const void* payload, uint32_t payload_size,
+                               uint32_t read_size, bp_bwr_t* out_bwr) {
+    return bp_ctx_reply_thread(c, ANDROID_BINDER_PROTO_PRIMARY_THREAD_ID,
+                               code, payload, payload_size, read_size, out_bwr);
+}
+
+static inline int bp_ctx_read_thread(bp_ctx_t* c, uint32_t thread_id,
+                                     uint32_t read_size, bp_bwr_t* out_bwr) {
+    return bp_ioctl_write_read_thread(c, thread_id, NULL, read_size, out_bwr);
 }
 
 static inline int bp_ctx_read(bp_ctx_t* c, uint32_t read_size, bp_bwr_t* out_bwr) {
-    return bp_ioctl_write_read(c, NULL, read_size, out_bwr);
+    return bp_ctx_read_thread(c, ANDROID_BINDER_PROTO_PRIMARY_THREAD_ID,
+                              read_size, out_bwr);
 }
 
-static inline int bp_parse_events(bp_ctx_t* c, uint32_t read_consumed,
-                                  bp_event_t* events, uint32_t max_events) {
-    const uint8_t* buf = c->user->mem + BP_READ_OFF;
-    uint64_t read_base = c->user->base + BP_READ_OFF;
+static inline int bp_user_parse_events(const bp_user_t* user,
+                                       android_binder_abi_t abi,
+                                       uint32_t read_consumed,
+                                       bp_event_t* events,
+                                       uint32_t max_events) {
+    const uint8_t* buf = user->mem + BP_READ_OFF;
+    uint64_t read_base = user->base + BP_READ_OFF;
     (void)read_base;
     uint32_t off = 0U;
     uint32_t count = 0U;
@@ -360,14 +405,16 @@ static inline int bp_parse_events(bp_ctx_t* c, uint32_t read_consumed,
         memset(ev, 0, sizeof(*ev));
         ev->cmd = cmd;
 
-        if (cmd == ANDROID_BINDER_BR_TRANSACTION_COMPLETE) {
+        if (cmd == ANDROID_BINDER_BR_TRANSACTION_COMPLETE ||
+            cmd == ANDROID_BINDER_BR_DEAD_REPLY ||
+            cmd == ANDROID_BINDER_BR_FAILED_REPLY) {
             off += 4U;
             ev->raw_size = 4U;
             count++;
             continue;
         }
-        if (cmd == bp_br_transaction(c->abi) || cmd == bp_br_reply(c->abi)) {
-            uint32_t txn_size = bp_txn_size(c->abi);
+        if (cmd == bp_br_transaction(abi) || cmd == bp_br_reply(abi)) {
+            uint32_t txn_size = bp_txn_size(abi);
             if (read_consumed - off < 4U + txn_size) {
                 return -1;
             }
@@ -375,7 +422,7 @@ static inline int bp_parse_events(bp_ctx_t* c, uint32_t read_consumed,
             uint64_t data_size;
             uint64_t data_buffer;
             uint64_t offsets_size;
-            if (bp_abi_is64(c->abi)) {
+            if (bp_abi_is64(abi)) {
                 ev->code = bp_get32(t + 16);
                 ev->flags = bp_get32(t + 20);
                 ev->sender_pid = bp_get32(t + 24);
@@ -397,10 +444,10 @@ static inline int bp_parse_events(bp_ctx_t* c, uint32_t read_consumed,
             }
             ev->payload_size = (uint32_t)data_size;
             if (data_size > 0U) {
-                if (!bp_in_range(c->user, data_buffer, (size_t)data_size)) {
+                if (!bp_in_range(user, data_buffer, (size_t)data_size)) {
                     return -1;
                 }
-                memcpy(ev->payload, c->user->mem + (data_buffer - c->user->base),
+                memcpy(ev->payload, user->mem + (data_buffer - user->base),
                        (size_t)data_size);
             }
             uint32_t payload_off = off + 4U + txn_size;
@@ -416,6 +463,12 @@ static inline int bp_parse_events(bp_ctx_t* c, uint32_t read_consumed,
         return -1;
     }
     return (int)count;
+}
+
+static inline int bp_parse_events(bp_ctx_t* c, uint32_t read_consumed,
+                                  bp_event_t* events, uint32_t max_events) {
+    return bp_user_parse_events(c->user, c->abi, read_consumed, events,
+                                max_events);
 }
 
 #endif /* BHARAT_BINDER_PROTOCOL_HOST_SUPPORT_H */

@@ -4,6 +4,7 @@ add_library(bharatos_personality_android STATIC
     android_personality.c
     android_binder_dist.c
     android_binder_protocol.c
+    android_binder_fd.c
     android_security.c
     android_process.c
     android_boot.c

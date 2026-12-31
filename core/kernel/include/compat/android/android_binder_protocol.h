@@ -5,7 +5,7 @@
 #include "compat/android/android_security.h"
 
 /*
- * Bounded Android Binder IOCTL protocol engine (BH-ANDROID-P1-007B).
+ * Bounded Android Binder IOCTL protocol engine (BH-ANDROID-P1-007B/007C).
  *
  * This layer decodes a small, explicit subset of the Binder UAPI command
  * stream and translates it into the hardened distributed Binder core in
@@ -16,8 +16,15 @@
  * trusted adapter through android_binder_protocol_config_t. Host test
  * identities are fixtures, not production-authenticated identities.
  *
- * Contexts are NOT thread-safe. The caller must serialize operations on each
- * context and avoid concurrent access to shared nodes.
+ * Context lifetime (BH-ANDROID-P1-007C):
+ * - A context is registered in a bounded global table at init and gets a
+ *   generation-checked context identity.
+ * - Global deferred state refers to a context by identity token, never by a
+ *   raw pointer. A closed or reused context rejects stale identities.
+ * - Callers must serialize operations on one context. Concurrent API calls
+ *   are additionally guarded by a bounded non-blocking protocol try-lock; a
+ *   caller that collides receives ANDROID_BINDER_PROTO_ERR_BUSY. This is a
+ *   host-testable serialization contract, not a production SMP lock claim.
  */
 
 /* Supported emulated userspace ABIs (little-endian Binder UAPI layouts). */
@@ -46,6 +53,12 @@ typedef enum {
 #define ANDROID_BINDER_PROTO_MAX_THREADS                64U
 #define ANDROID_BINDER_PROTO_MAX_SERVICE_DOMAINS        64U
 #define ANDROID_BINDER_PROTO_MAX_WRITE_COMMANDS         32U
+#define ANDROID_BINDER_PROTO_MAX_CONTEXTS               32U
+#define ANDROID_BINDER_PROTO_MAX_THREAD_RECORDS          8U
+#define ANDROID_BINDER_PROTO_MAX_PENDING_FAILURES        8U
+
+/* Primary thread identity used by the single-thread API entry points. */
+#define ANDROID_BINDER_PROTO_PRIMARY_THREAD_ID           1U
 
 /* Protocol error codes (distinct from core status codes and Linux errno). */
 #define ANDROID_BINDER_PROTO_OK                       0
@@ -73,6 +86,7 @@ typedef enum {
 #define ANDROID_BINDER_PROTO_ERR_CORE               (-22)
 #define ANDROID_BINDER_PROTO_ERR_LIMIT              (-23)
 #define ANDROID_BINDER_PROTO_ERR_NOT_CONFIGURED     (-24)
+#define ANDROID_BINDER_PROTO_ERR_STALE_CONTEXT      (-25)
 
 /* Authoritative Binder UAPI ioctl command numbers (32-bit and 64-bit ABIs). */
 #define ANDROID_BINDER_CMD_WRITE_READ_64         0xc0306201UL
@@ -93,6 +107,8 @@ typedef enum {
 #define ANDROID_BINDER_BR_TRANSACTION_32         0x80287202U
 #define ANDROID_BINDER_BR_REPLY_64               0x80407203U
 #define ANDROID_BINDER_BR_REPLY_32               0x80287203U
+#define ANDROID_BINDER_BR_DEAD_REPLY             0x00007204U
+#define ANDROID_BINDER_BR_FAILED_REPLY           0x00007205U
 #define ANDROID_BINDER_BR_TRANSACTION_COMPLETE   0x00007206U
 #define ANDROID_BINDER_TRANSACTION_TF_ONE_WAY    0x01U
 
@@ -140,11 +156,18 @@ typedef struct {
     uint8_t payload[ANDROID_BINDER_INLINE_PAYLOAD_MAX];
 } android_binder_protocol_reply_entry_t;
 
+typedef struct {
+    int in_use;
+    uint32_t thread_id;
+    int exited;
+} android_binder_protocol_thread_t;
+
 struct android_binder_protocol;
 
 typedef struct {
-    struct android_binder_protocol* client;
+    uint32_t client_context_id;
     uint32_t call_token;
+    uint32_t thread_id;
     int active;
 } android_binder_protocol_reply_frame_t;
 
@@ -175,10 +198,34 @@ typedef struct {
     uint32_t pending_completions;
     uint32_t pending_replies;
     uint32_t reply_stack_depth;
+    /* BH-ANDROID-P1-007C lifecycle and concurrency counters. */
+    uint32_t context_closes;
+    uint32_t process_exits;
+    uint32_t stale_context_rejections;
+    uint32_t context_limit_rejections;
+    uint32_t thread_registrations;
+    uint32_t thread_exits;
+    uint32_t thread_limit_rejections;
+    uint32_t pending_calls_cancelled;
+    uint32_t pending_replies_cancelled;
+    uint32_t dead_replies_delivered;
+    uint32_t failed_replies_delivered;
+    uint32_t failure_delivery_dropped;
+    uint32_t late_replies_rejected;
+    uint32_t duplicate_replies_rejected;
+    uint32_t busy_rejections;
+    uint32_t active_threads;
+    uint32_t active_contexts;
 } android_binder_protocol_diagnostics_t;
 
 typedef struct android_binder_protocol {
     uint32_t magic;
+    uint32_t context_id;
+    uint32_t context_generation;
+    uint32_t registry_slot;
+    int closed;
+    int process_exited;
+
     android_binder_abi_t abi;
     uint32_t domain;
     android_sec_sid_t caller_sid;
@@ -188,7 +235,6 @@ typedef struct android_binder_protocol {
     android_binder_copy_ops_t copy;
 
     uint32_t max_threads;
-    int thread_exited;
     int is_context_manager;
     int has_service;
     android_binder_handle_t self_handle;
@@ -202,6 +248,10 @@ typedef struct android_binder_protocol {
     android_binder_protocol_reply_frame_t reply_stack[ANDROID_BINDER_PROTO_MAX_REPLY_STACK];
     uint32_t reply_stack_count;
     uint32_t pending_completions;
+    uint32_t pending_dead_replies;
+    uint32_t pending_failed_replies;
+
+    android_binder_protocol_thread_t threads[ANDROID_BINDER_PROTO_MAX_THREAD_RECORDS];
 
     uint8_t write_buf[ANDROID_BINDER_PROTO_MAX_BUFFER];
     uint8_t read_buf[ANDROID_BINDER_PROTO_MAX_BUFFER];
@@ -216,14 +266,72 @@ int android_binder_protocol_init(android_binder_protocol_t* ctx,
                                  const android_binder_protocol_config_t* cfg);
 
 /**
- * @brief Dispatch one Binder ioctl for this context.
- *
- * This is the integration entry point for the Linux/Android IOCTL boundary.
- * The native boundary must supply a trusted identity and real user-copy
- * callbacks through android_binder_protocol_init().
+ * @brief Dispatch one Binder ioctl for the primary thread of this context.
  */
 int android_binder_protocol_ioctl(android_binder_protocol_t* ctx,
                                   uint64_t cmd, uint64_t arg);
+
+/**
+ * @brief Dispatch one Binder ioctl for an explicit registered thread.
+ */
+int android_binder_protocol_ioctl_thread(android_binder_protocol_t* ctx,
+                                         uint32_t thread_id,
+                                         uint64_t cmd, uint64_t arg);
+
+/**
+ * @brief Register a bounded worker thread identity in this context.
+ */
+int android_binder_protocol_thread_register(android_binder_protocol_t* ctx,
+                                            uint32_t thread_id,
+                                            uint32_t* out_token);
+
+/**
+ * @brief Exit one worker thread and cancel reply frames owned by it.
+ */
+int android_binder_protocol_thread_exit(android_binder_protocol_t* ctx,
+                                        uint32_t thread_id);
+
+/**
+ * @brief Shut down and destroy a context. Repeated calls are idempotent.
+ */
+int android_binder_protocol_close(android_binder_protocol_t* ctx);
+
+/**
+ * @brief Alias of android_binder_protocol_close().
+ */
+int android_binder_protocol_destroy(android_binder_protocol_t* ctx);
+
+/**
+ * @brief Notify that the process owning this context exited.
+ */
+int android_binder_protocol_process_exit(android_binder_protocol_t* ctx);
+
+/**
+ * @brief Close all active contexts whose trusted fixture PID matches pid.
+ *
+ * Returns the number of contexts closed, or a negative protocol error.
+ */
+int android_binder_protocol_notify_process_exit(uint32_t pid);
+
+/**
+ * @brief Check whether a context pointer still refers to an active context.
+ */
+int android_binder_protocol_is_active(const android_binder_protocol_t* ctx);
+
+/**
+ * @brief Return this context's generation-checked identity, or 0.
+ */
+uint32_t android_binder_protocol_context_id(const android_binder_protocol_t* ctx);
+
+/**
+ * @brief Look up an active context by identity token, or NULL.
+ */
+android_binder_protocol_t* android_binder_protocol_context_lookup(uint32_t context_id);
+
+/**
+ * @brief Return the number of active protocol contexts.
+ */
+uint32_t android_binder_protocol_active_context_count(void);
 
 /**
  * @brief Bind a wire handle to a validated core Binder handle in this domain.
