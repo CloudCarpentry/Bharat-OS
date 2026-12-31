@@ -1,8 +1,9 @@
 # TCP Feature Status Matrix
 
 Updated by BH-NET-STREAM-001 (native stream reliability), BH-NET-P0-004A
-(TCP sender flow control and zero-window persist), and BH-NET-P0-005A
-(adaptive RTT/RTO and retransmission reliability). See
+(TCP sender flow control and zero-window persist), BH-NET-P0-005A
+(adaptive RTT/RTO and retransmission reliability), and BH-NET-P0-006A
+(Reno-style congestion control and bounded fast recovery). See
 `docs/reviews/BH-NET-STREAM-001.md` for implementation and runtime evidence.
 
 ## Socket Lifecycle
@@ -72,6 +73,25 @@ Updated by BH-NET-STREAM-001 (native stream reliability), BH-NET-P0-004A
     apply exponential backoff, and a valid ACK or connection reset restores
     the estimator/base RTO. Zero-window persist state and probing from
     BH-NET-P0-004A are preserved.
+  - Congestion control (BH-NET-P0-006A): each connection keeps a byte-counted
+    congestion window (`cwnd`) and slow-start threshold (`ssthresh`) with
+    conservative initial `cwnd = min(4*MSS, max(2*MSS, 4380)) = 4380` bytes
+    and `MSS = 1460` bytes. Usable send capacity is the minimum of the peer
+    advertised window and `cwnd`, minus in-flight bytes (`SND.NXT - SND.UNA`).
+    Slow start grows `cwnd` by at most one MSS per valid cumulative ACK;
+    congestion avoidance grows it by `acked*MSS/cwnd` (at least 1 byte).
+    Three qualifying duplicate ACKs (no payload, no SYN/FIN/RST, unchanged
+    advertised window, same SND.UNA, outstanding data) trigger one fast
+    retransmit of the earliest outstanding retransmission entry, reuse its
+    pool slot, set `ssthresh = max(flight/2, 2*MSS)`, and set `cwnd = ssthresh`.
+    New payload sends are refused with explicit backpressure during recovery;
+    partial ACKs retransmit the next hole and the full recovery boundary ACK
+    exits recovery at `ssthresh`. Duplicate ACKs never inflate `cwnd`.
+    Retransmission timeouts set `cwnd = 1*MSS`, reduce `ssthresh`, exit
+    recovery, and preserve exponential RTO backoff. Idle periods longer than
+    the current RTO restore the initial window before the next send.
+    Zero-window persist probes and window updates do not start congestion
+    recovery, and window reopening does not bypass the congestion window.
   - Detailed status through `tcp_tx_ex()`: accepted, temporary retransmission
     backpressure, not-established/local state, invalid destination, refused,
     peer reset, timeout, and local transport failure. The legacy `tcp_tx()`
@@ -103,12 +123,25 @@ Updated by BH-NET-STREAM-001 (native stream reliability), BH-NET-P0-004A
     retransmissions, and timeout terminations. `tcp_get_rtt_diagnostics()`
     exposes per-socket SRTT, RTTVAR, current RTO, sample counts,
     retransmissions, and timeout events.
+  - Congestion-control diagnostics: `tcp_diagnostics_t` adds fast
+    retransmissions, recovery episodes, timeout-induced reductions,
+    congestion-window backpressure, and maximum peak in-flight bytes.
+    `tcp_get_cc_diagnostics()` returns per-socket cwnd, ssthresh, in-flight,
+    acknowledged bytes, duplicate ACK count, fast retransmits, recovery
+    episodes, timeout reductions, backpressure events, peak in-flight bytes,
+    state, and recovery flag.
   - Deterministic host simulation (`test_netstack_tcp_reliability.c`) models
-    delay, jitter/reordering, data loss, ACK loss, and duplication. A
-    10,000-byte native TCP transfer completes with exact in-order, exactly-once
-    delivery and no duplicate application bytes.
+    delay, jitter/reordering, data loss, ACK loss, duplication, scripted drop
+    targets, latency shifts, receiver-window limits, competing connections,
+    teardown, sequence wraparound, and a 1 MiB transfer. All scenarios verify
+    exact in-order, exactly-once delivery. The 10,000-byte regression remains
+    mandatory.
 - **Missing / Future Milestones:**
-  - Congestion Control (slow start, congestion avoidance, fast retransmit).
+  - Congestion control is a conservative Reno-style subset: duplicate ACKs do
+    not inflate cwnd, new data is blocked during fast recovery, and there is
+    no SACK, CUBIC, or BBR. Because out-of-order receive reassembly is still
+    absent, recovery can fall back to timers and retransmit multiple segments
+    (observable under heavy loss or sudden latency increases).
   - Window scaling and selective acknowledgement.
 
 ## Reception Behavior (RX)

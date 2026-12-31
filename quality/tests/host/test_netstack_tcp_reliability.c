@@ -793,12 +793,1217 @@ static void test_deterministic_network_simulation(void) {
     tcp_set_output_hook(NULL, NULL);
 }
 
+/* ------------------------------------------------------------------------- */
+/* Generalized deterministic simulator for congestion-control scenarios.     */
+/* ------------------------------------------------------------------------- */
+
+#define NSIM_MAX_EVENTS 512u
+#define NSIM_MAX_PAIRS 4u
+#define NSIM_MAX_DROP 4u
+
+typedef struct {
+    netbuf_t nb;
+    uint32_t src_ip;
+    uint32_t dst_ip;
+    uint64_t deliver_at;
+    uint32_t order;
+} nsim_event_t;
+
+typedef struct {
+    uint16_t cport;
+    uint16_t sport;
+    uint32_t max_sched[2];
+    int impair;
+    uint32_t delay_ms;
+    uint32_t jitter_ms;
+    uint32_t delay2_ms;
+    uint32_t jitter2_ms;
+    uint32_t delay_switch_after;
+    uint32_t data_segments;
+    int delay2_active;
+    uint32_t data_loss_pct;
+    uint32_t ack_loss_pct;
+    uint32_t dup_pct;
+    uint32_t drop_target[NSIM_MAX_DROP];
+    uint8_t drop_used[NSIM_MAX_DROP];
+    uint32_t drop_count;
+    uint32_t dropped_data;
+    uint32_t dropped_ack;
+    uint32_t duplicated;
+    uint32_t reordered;
+} nsim_pair_t;
+
+typedef struct {
+    nsim_pair_t pairs[NSIM_MAX_PAIRS];
+    uint32_t pair_count;
+    nsim_event_t events[NSIM_MAX_EVENTS];
+    uint32_t event_count;
+    uint32_t order_counter;
+    uint32_t rng;
+    int tolerate_rejects;
+} nsim_t;
+
+static nsim_t g_ns;
+
+static uint8_t g_ns_rx_a[131072u];
+static uint8_t g_ns_rx_b[131072u];
+static uint8_t g_ns_rx_big[1048576u + 64u];
+
+typedef struct {
+    uint8_t *buf;
+    uint32_t cap;
+    uint32_t len;
+    uint16_t window;
+    uint8_t salt;
+    int enabled;
+} nsim_stream_t;
+static nsim_stream_t g_ns_streams[MAX_SOCKETS];
+
+static uint8_t nsim_pattern(uint32_t index, uint8_t salt) {
+    return (uint8_t)((index * 37u + 11u + (uint32_t)salt) & 0xffu);
+}
+
+static uint32_t nsim_rand(nsim_t *s) {
+    uint32_t x = s->rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    s->rng = x;
+    return x;
+}
+
+static void nsim_reset(uint32_t seed) {
+    memset(&g_ns, 0, sizeof(g_ns));
+    memset(g_ns_streams, 0, sizeof(g_ns_streams));
+    g_ns.rng = seed ? seed : 1u;
+}
+
+static int nsim_add_pair(nsim_t *s, uint16_t cport, uint16_t sport) {
+    assert(s->pair_count < NSIM_MAX_PAIRS);
+    int idx = (int)s->pair_count++;
+    memset(&s->pairs[idx], 0, sizeof(s->pairs[idx]));
+    s->pairs[idx].cport = cport;
+    s->pairs[idx].sport = sport;
+    s->pairs[idx].delay_ms = 1u;
+    return idx;
+}
+
+static int nsim_schedule(nsim_t *s, const netbuf_t *nb, uint32_t src_ip,
+                         uint32_t dst_ip, uint64_t deliver_at) {
+    if (s->event_count >= NSIM_MAX_EVENTS) {
+        return -1;
+    }
+    nsim_event_t *ev = &s->events[s->event_count++];
+    ev->nb = *nb;
+    ev->src_ip = src_ip;
+    ev->dst_ip = dst_ip;
+    ev->deliver_at = deliver_at;
+    ev->order = ++s->order_counter;
+    return 0;
+}
+
+static int nsim_hook(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip, void *ctx) {
+    nsim_t *s = (nsim_t *)ctx;
+    if (!nb || netbuf_len(nb) < sizeof(tcphdr_t)) {
+        return -1;
+    }
+    tcphdr_t *h = (tcphdr_t *)netbuf_data(nb);
+    if (h->doff < 5u) {
+        return -1;
+    }
+    uint16_t hdr_len = (uint16_t)(h->doff * 4u);
+    if (netbuf_len(nb) < hdr_len) {
+        return -1;
+    }
+    uint16_t src_port = bnet_ntohs(h->source);
+    uint16_t dst_port = bnet_ntohs(h->dest);
+    uint16_t payload_len = (uint16_t)(netbuf_len(nb) - hdr_len);
+
+    int pi = -1;
+    int dir = -1;
+    for (uint32_t i = 0; i < s->pair_count; i++) {
+        if (src_port == s->pairs[i].cport && dst_port == s->pairs[i].sport) {
+            pi = (int)i;
+            dir = 0;
+            break;
+        }
+        if (src_port == s->pairs[i].sport && dst_port == s->pairs[i].cport) {
+            pi = (int)i;
+            dir = 1;
+            break;
+        }
+    }
+    if (pi < 0) {
+        return -1;
+    }
+    nsim_pair_t *p = &s->pairs[pi];
+    int ack_only = (payload_len == 0u && h->ack && !h->syn && !h->fin && !h->rst);
+
+    if (dir == 0 && payload_len > 0u) {
+        p->data_segments++;
+        if (p->delay_switch_after > 0u && p->data_segments > p->delay_switch_after) {
+            p->delay2_active = 1;
+        }
+    }
+
+    if (p->impair) {
+        if (ack_only) {
+            if (p->ack_loss_pct > 0u && (nsim_rand(s) % 100u) < p->ack_loss_pct) {
+                p->dropped_ack++;
+                return 0;
+            }
+        } else if (payload_len > 0u) {
+            uint32_t seg_seq = bnet_ntohl(h->seq);
+            int dropped = 0;
+            for (uint32_t j = 0; j < p->drop_count; j++) {
+                if (p->drop_used[j]) {
+                    continue;
+                }
+                uint32_t target = p->drop_target[j];
+                if (tcp_seq_le(seg_seq, target) &&
+                    tcp_seq_gt(seg_seq + (uint32_t)payload_len, target)) {
+                    p->drop_used[j] = 1u;
+                    dropped = 1;
+                    p->dropped_data++;
+                    break;
+                }
+            }
+            if (!dropped && p->data_loss_pct > 0u &&
+                (nsim_rand(s) % 100u) < p->data_loss_pct) {
+                dropped = 1;
+                p->dropped_data++;
+            }
+            if (dropped) {
+                return 0;
+            }
+        }
+    }
+
+    uint32_t delay = p->delay2_active ? p->delay2_ms : p->delay_ms;
+    uint32_t jitter = p->delay2_active ? p->jitter2_ms : p->jitter_ms;
+    if (jitter > 0u) {
+        delay += nsim_rand(s) % (jitter + 1u);
+    }
+    uint64_t deliver_at = g_now_ms + delay;
+    if (p->impair && deliver_at < (uint64_t)p->max_sched[dir]) {
+        p->reordered++;
+    } else {
+        p->max_sched[dir] = (uint32_t)deliver_at;
+    }
+    if (nsim_schedule(s, nb, src_ip, dst_ip, deliver_at) != 0) {
+        return -1;
+    }
+    if (p->impair && p->dup_pct > 0u && (nsim_rand(s) % 100u) < p->dup_pct) {
+        uint32_t dup_delay = 5u + (nsim_rand(s) % 15u);
+        if (nsim_schedule(s, nb, src_ip, dst_ip, deliver_at + dup_delay) != 0) {
+            return -1;
+        }
+        p->duplicated++;
+    }
+    return 0;
+}
+
+static uint16_t nsim_deliver(int id, uint32_t src_ip, uint16_t src_port,
+                             const uint8_t *data, uint16_t len,
+                             uint16_t *out_window) {
+    (void)src_ip;
+    (void)src_port;
+    assert(id >= 0 && id < MAX_SOCKETS);
+    nsim_stream_t *st = &g_ns_streams[id];
+    assert(st->enabled && st->buf != NULL);
+    for (uint32_t i = 0; i < (uint32_t)len; i++) {
+        assert(st->len < st->cap);
+        assert(data[i] == nsim_pattern(st->len, st->salt));
+        st->buf[st->len++] = data[i];
+    }
+    *out_window = st->window;
+    return len;
+}
+
+static int nsim_deliver_due(nsim_t *s, uint64_t now_ms) {
+    int delivered = 0;
+    for (;;) {
+        int idx = -1;
+        uint64_t best_time = UINT64_MAX;
+        uint32_t best_order = UINT32_MAX;
+        for (uint32_t i = 0; i < s->event_count; i++) {
+            const nsim_event_t *ev = &s->events[i];
+            if (ev->deliver_at > now_ms) {
+                continue;
+            }
+            if (ev->deliver_at < best_time ||
+                (ev->deliver_at == best_time && ev->order < best_order)) {
+                idx = (int)i;
+                best_time = ev->deliver_at;
+                best_order = ev->order;
+            }
+        }
+        if (idx < 0) {
+            break;
+        }
+        nsim_event_t ev = s->events[idx];
+        s->event_count--;
+        s->events[idx] = s->events[s->event_count];
+        int rc = tcp_rx(&ev.nb, ev.src_ip, ev.dst_ip);
+        if (rc != 0) {
+            assert(s->tolerate_rejects);
+        }
+        delivered++;
+    }
+    return delivered;
+}
+
+static int nsim_next_time(nsim_t *s, uint64_t now_ms, uint64_t *out) {
+    uint64_t next = UINT64_MAX;
+    for (uint32_t i = 0; i < s->event_count; i++) {
+        if (s->events[i].deliver_at < next) {
+            next = s->events[i].deliver_at;
+        }
+    }
+    uint64_t timer_deadline = 0;
+    if (tcp_next_timer_deadline(&timer_deadline) && timer_deadline < next) {
+        next = timer_deadline;
+    }
+    if (next == UINT64_MAX) {
+        return 0;
+    }
+    if (next <= now_ms) {
+        next = now_ms + 1u;
+    }
+    *out = next;
+    return 1;
+}
+
+static void nsim_setup(uint32_t isn_seed, uint32_t rng_seed) {
+    socket_table_init();
+    g_now_ms = 1000ULL;
+    tcp_set_clock(fake_clock_ms, NULL);
+    tcp_set_isn_secret(TEST_SECRET);
+    tcp_set_isn_seed(isn_seed);
+    nsim_reset(rng_seed);
+    tcp_set_output_hook(nsim_hook, &g_ns);
+    ipv4_set_local_ip(LOCAL_IP);
+    netstack_ipc_init();
+}
+
+typedef struct {
+    int client;
+    int server;
+    uint16_t cport;
+    uint16_t sport;
+    int pair_index;
+    uint8_t salt;
+} ns_conn_t;
+
+static void nsim_open_conn(ns_conn_t *c, uint16_t cport, uint16_t sport,
+                           uint16_t client_wnd, uint16_t server_wnd,
+                           uint8_t salt, uint8_t *rxbuf, uint32_t rxcap) {
+    memset(c, 0, sizeof(*c));
+    int srv = socket_create();
+    int cli = socket_create();
+    assert(srv >= 0 && cli >= 0);
+    assert(socket_bind(srv, LOOP_IP, sport) == 0);
+    assert(socket_bind(cli, LOOP_IP, cport) == 0);
+    socket_t *srs = socket_get(srv);
+    socket_t *scl = socket_get(cli);
+    assert(srs && scl);
+    srs->tcp_window = server_wnd;
+    scl->tcp_window = client_wnd;
+    assert(socket_set_tcp_rx_deliver(srv, nsim_deliver) == 0);
+    assert(tcp_listen(srv) == 0);
+
+    int pidx = nsim_add_pair(&g_ns, cport, sport);
+    g_ns.pairs[pidx].delay_ms = 1u;
+    assert(tcp_connect(cli, LOOP_IP, sport) == 0);
+
+    int conn = -1;
+    for (int steps = 0; steps < 200; steps++) {
+        (void)nsim_deliver_due(&g_ns, g_now_ms);
+        (void)tcp_timer_poll(g_now_ms);
+        if (tcp_get_state(cli) == TCP_STATE_ESTABLISHED &&
+            tcp_accept_pending(srv) > 0u) {
+            conn = tcp_accept(srv);
+            if (conn >= 0) {
+                break;
+            }
+        }
+        uint64_t next = 0;
+        assert(nsim_next_time(&g_ns, g_now_ms, &next));
+        g_now_ms = next;
+    }
+    assert(tcp_get_state(cli) == TCP_STATE_ESTABLISHED);
+    assert(conn >= 0 && tcp_get_state(conn) == TCP_STATE_ESTABLISHED);
+
+    nsim_stream_t *st = &g_ns_streams[conn];
+    memset(st, 0, sizeof(*st));
+    st->buf = rxbuf;
+    st->cap = rxcap;
+    st->len = 0u;
+    st->window = server_wnd;
+    st->salt = salt;
+    st->enabled = 1;
+
+    c->client = cli;
+    c->server = conn;
+    c->cport = cport;
+    c->sport = sport;
+    c->pair_index = pidx;
+    c->salt = salt;
+
+    assert(tcp_set_retx_config(cli, TCP_INITIAL_RTO_MS, 8u) == 0);
+    assert(tcp_set_retx_config(conn, TCP_INITIAL_RTO_MS, 8u) == 0);
+}
+
+static int nsim_pump(ns_conn_t *c, uint32_t *sent, uint32_t total, uint16_t chunk) {
+    socket_t *sock = socket_get(c->client);
+    if (!sock || sock->tcp_state != TCP_STATE_ESTABLISHED) {
+        return 0;
+    }
+    int progress = 0;
+    while (*sent < total) {
+        uint32_t unacked = sock->tcp_seq - sock->tcp_snd_una;
+        uint32_t eff = sock->tcp_peer_window;
+        if (sock->tcp_cwnd < eff) {
+            eff = sock->tcp_cwnd;
+        }
+        uint32_t avail = (eff > unacked) ? (eff - unacked) : 0u;
+        if (avail == 0u) {
+            break;
+        }
+        uint16_t n = chunk;
+        if ((uint32_t)n > avail) {
+            n = (uint16_t)avail;
+        }
+        if ((uint32_t)n > total - *sent) {
+            n = (uint16_t)(total - *sent);
+        }
+        if (n > TCP_RETX_MAX_PAYLOAD) {
+            n = TCP_RETX_MAX_PAYLOAD;
+        }
+        if (n == 0u) {
+            break;
+        }
+        uint8_t buf[TCP_RETX_MAX_PAYLOAD];
+        for (uint32_t i = 0; i < (uint32_t)n; i++) {
+            buf[i] = nsim_pattern(*sent + i, c->salt);
+        }
+        tcp_tx_status_t st = tcp_tx_ex(c->client, LOOP_IP, c->sport, buf, n);
+        if (st == TCP_TX_OK) {
+            *sent += n;
+            progress = 1;
+        } else if (st == TCP_TX_ERR_BACKPRESSURE) {
+            break;
+        } else {
+            assert(0 && "unexpected TCP send status during congestion simulation");
+        }
+        sock = socket_get(c->client);
+        if (!sock || sock->tcp_state != TCP_STATE_ESTABLISHED) {
+            break;
+        }
+    }
+    return progress;
+}
+
+static void nsim_run(ns_conn_t *conns, int count, uint32_t total, uint16_t chunk,
+                     uint32_t max_steps, uint64_t *out_start, uint64_t *out_end) {
+    uint32_t sent[NSIM_MAX_PAIRS];
+    memset(sent, 0, sizeof(sent));
+    uint64_t start = g_now_ms;
+    uint64_t end = start;
+    int steps = 0;
+    for (; steps < (int)max_steps; steps++) {
+        int all_done = 1;
+        for (int i = 0; i < count; i++) {
+            if (g_ns_streams[conns[i].server].len < total) {
+                all_done = 0;
+            }
+        }
+        if (all_done) {
+            end = g_now_ms;
+            break;
+        }
+        (void)nsim_deliver_due(&g_ns, g_now_ms);
+        for (int i = 0; i < count; i++) {
+            (void)nsim_pump(&conns[i], &sent[i], total, chunk);
+        }
+        (void)tcp_timer_poll(g_now_ms);
+        all_done = 1;
+        for (int i = 0; i < count; i++) {
+            if (g_ns_streams[conns[i].server].len < total) {
+                all_done = 0;
+            }
+        }
+        if (all_done) {
+            end = g_now_ms;
+            break;
+        }
+        uint64_t next = 0;
+        if (!nsim_next_time(&g_ns, g_now_ms, &next)) {
+            break;
+        }
+        g_now_ms = next;
+    }
+    for (int i = 0; i < count; i++) {
+        assert(sent[i] == total);
+        assert(g_ns_streams[conns[i].server].len == total);
+    }
+    assert(steps < (int)max_steps);
+    if (out_start) {
+        *out_start = start;
+    }
+    if (out_end) {
+        *out_end = end;
+    }
+
+    /* Drain the final acknowledgements so diagnostics reflect a settled
+     * connection, without counting drain time in completion metrics. */
+    for (int drain = 0; drain < 200; drain++) {
+        (void)nsim_deliver_due(&g_ns, g_now_ms);
+        (void)tcp_timer_poll(g_now_ms);
+        int settled = (g_ns.event_count == 0u);
+        for (int i = 0; i < count && settled; i++) {
+            socket_t *cs = socket_get(conns[i].client);
+            if (cs && cs->tcp_seq != cs->tcp_snd_una) {
+                settled = 0;
+            }
+            if (tcp_retx_queue_count(conns[i].client) != 0u) {
+                settled = 0;
+            }
+        }
+        if (settled) {
+            break;
+        }
+        uint64_t next = 0;
+        if (!nsim_next_time(&g_ns, g_now_ms, &next)) {
+            break;
+        }
+        g_now_ms = next;
+    }
+}
+
+static void cc_print_metric(const char *label, uint32_t bytes, uint64_t start,
+                            uint64_t end, uint32_t retx,
+                            const tcp_cc_diagnostics_t *cc) {
+    uint64_t dt = (end > start) ? (end - start) : 1ull;
+    uint64_t goodput = ((uint64_t)bytes * 1000ull) / dt;
+    printf("METRIC %s: bytes=%u sim_ms=%llu goodput_Bps=%llu retx=%u "
+           "fast_retx=%u recoveries=%u timeout_red=%u peak_inflight=%u "
+           "cwnd=%u ssthresh=%u\n",
+           label, bytes, (unsigned long long)dt,
+           (unsigned long long)goodput, retx, cc->fast_retransmits,
+           cc->recovery_episodes, cc->timeout_reductions,
+           cc->peak_inflight_bytes, cc->cwnd_bytes, cc->ssthresh_bytes);
+}
+
+/* 6. Congestion-window enforcement and negative ACK/window signals. */
+static void test_cc_enforcement_and_negative_signals(void) {
+    setup_with_clock(5000ULL);
+    pair_t p;
+    establish_pair_ex(&p, 40101u, 8101u, 8192u, 8192u);
+    fresh_estimator(&p, TCP_INITIAL_RTO_MS, 8u);
+
+    socket_t *c = socket_get(p.client);
+    assert(c != NULL);
+    tcp_cc_diagnostics_t cc;
+    assert(tcp_get_cc_diagnostics(p.client, &cc) == 0);
+    assert(cc.cwnd_bytes == TCP_CC_INITIAL_CWND);
+    assert(cc.ssthresh_bytes == TCP_CC_MAX_CWND);
+    assert(cc.state == TCP_CC_SLOW_START);
+    assert(cc.in_recovery == 0u);
+
+    /* Oversized payload fails closed without side effects. */
+    uint8_t big[TCP_RETX_MAX_PAYLOAD + 1u];
+    memset(big, 'C', sizeof(big));
+    uint32_t seq_before = c->tcp_seq;
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, big, sizeof(big)) ==
+           TCP_TX_ERR_INVALID);
+    assert(c->tcp_seq == seq_before);
+    assert(tcp_retx_queue_count(p.client) == 0u);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.cc_backpressure == 0u);
+    assert(td.flow_control_backpressure == 0u);
+    assert(tcp_get_cc_diagnostics(p.client, &cc) == 0);
+    assert(cc.backpressure_events == 0u);
+
+    /* Filling cwnd exactly works; the next byte is congestion backpressure
+     * and is rejected as a whole without advancing SND.NXT or using a slot. */
+    uint8_t seg[TCP_RETX_MAX_PAYLOAD];
+    memset(seg, 'D', sizeof(seg));
+    assert(TCP_CC_INITIAL_CWND == 3u * TCP_RETX_MAX_PAYLOAD);
+    for (int i = 0; i < 3; i++) {
+        assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, seg, TCP_RETX_MAX_PAYLOAD) == TCP_TX_OK);
+        cap_pop();
+    }
+    assert(c->tcp_seq - c->tcp_snd_una == TCP_CC_INITIAL_CWND);
+    uint8_t one = 'E';
+    uint32_t seq_full = c->tcp_seq;
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, &one, 1u) == TCP_TX_ERR_BACKPRESSURE);
+    assert(c->tcp_seq == seq_full);
+    assert(tcp_retx_queue_count(p.client) == 3u);
+    tcp_get_diagnostics(&td);
+    assert(td.cc_backpressure == 1u);
+    assert(td.flow_control_backpressure == 0u);
+    assert(tcp_get_cc_diagnostics(p.client, &cc) == 0);
+    assert(cc.backpressure_events == 1u);
+
+    /* Duplicate ACKs below the threshold do not change cwnd or enter recovery. */
+    uint32_t snd_una = c->tcp_snd_una;
+    uint32_t cwnd_before = c->tcp_cwnd;
+    peer_ack(&p, snd_una, 8192u);
+    assert(c->tcp_dup_acks == 1u && c->tcp_cwnd == cwnd_before);
+    assert(c->tcp_cc_in_recovery == 0u);
+    peer_ack(&p, snd_una, 8192u);
+    assert(c->tcp_dup_acks == 2u && c->tcp_cwnd == cwnd_before);
+    assert(c->tcp_cc_in_recovery == 0u);
+
+    /* A pure advertised-window update is not a congestion signal. */
+    peer_ack(&p, snd_una, 8000u);
+    assert(c->tcp_dup_acks == 2u && c->tcp_cwnd == cwnd_before);
+    assert(c->tcp_cc_in_recovery == 0u);
+
+    /* Third qualifying duplicate ACK triggers one fast retransmit episode. */
+    peer_ack(&p, snd_una, 8000u);
+    assert(c->tcp_cc_in_recovery == 1u);
+    assert(c->tcp_cc_recovery_episodes == 1u);
+    assert(c->tcp_cc_fast_retx == 1u);
+    assert(c->tcp_cwnd == c->tcp_ssthresh);
+    assert(c->tcp_cwnd == 2u * TCP_CC_MSS);
+    assert(g_q.count == 1u);
+    captured_seg_t fr = cap_pop();
+    assert(seg_payload_len(&fr) == TCP_RETX_MAX_PAYLOAD);
+    assert(seg_hdr(&fr)->seq == bnet_htonl(snd_una));
+
+    /* More duplicate ACKs in the same recovery do not reduce cwnd again. */
+    peer_ack(&p, snd_una, 8000u);
+    peer_ack(&p, snd_una, 8000u);
+    assert(c->tcp_cc_recovery_episodes == 1u);
+    assert(c->tcp_cc_fast_retx == 1u);
+    assert(c->tcp_cwnd == 2u * TCP_CC_MSS);
+    assert(g_q.count == 0u);
+
+    /* Stale and beyond-SND.NXT ACKs cannot increase cwnd. */
+    peer_ack(&p, snd_una - 1u, 8000u);
+    assert(c->tcp_cwnd == 2u * TCP_CC_MSS);
+    peer_ack(&p, c->tcp_seq + 100u, 8000u);
+    assert(c->tcp_cwnd == 2u * TCP_CC_MSS);
+    (void)cap_pop(); /* Reject ACK emits a dup ACK. */
+
+    /* Partial ACK keeps recovery active and retransmits the next hole. */
+    peer_ack(&p, snd_una + TCP_RETX_MAX_PAYLOAD, 8000u);
+    assert(c->tcp_cc_in_recovery == 1u);
+    assert(c->tcp_cc_fast_retx == 2u);
+    assert(c->tcp_cc_recovery_episodes == 1u);
+    assert(g_q.count == 1u);
+    captured_seg_t fr2 = cap_pop();
+    assert(seg_hdr(&fr2)->seq == bnet_htonl(snd_una + TCP_RETX_MAX_PAYLOAD));
+
+    /* ACK covering the recovery boundary exits recovery at ssthresh. */
+    peer_ack(&p, snd_una + TCP_CC_INITIAL_CWND, 8000u);
+    assert(c->tcp_cc_in_recovery == 0u);
+    assert(c->tcp_cc_state == TCP_CC_CONGESTION_AVOIDANCE);
+    assert(c->tcp_cwnd == 2u * TCP_CC_MSS);
+
+    /* Timeout during/after recovery reduces cwnd once, keeps backoff bounded. */
+    uint8_t hundred[100];
+    memset(hundred, 'T', sizeof(hundred));
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, hundred, 100u) == TCP_TX_OK);
+    cap_pop();
+    uint32_t rto_before = c->tcp_rto_ms;
+    g_now_ms += 200u;
+    assert(tcp_timer_tick() == 1);
+    cap_pop();
+    assert(c->tcp_cwnd == TCP_CC_MSS);
+    assert(c->tcp_cc_state == TCP_CC_SLOW_START);
+    assert(c->tcp_cc_in_recovery == 0u);
+    assert(c->tcp_cc_timeout_reductions == 1u);
+    assert(c->tcp_rto_ms == rto_before * 2u);
+    tcp_get_diagnostics(&td);
+    assert(td.timeout_reductions == 1u);
+    assert(td.fast_retransmits == 2u);
+    assert(td.recovery_episodes == 1u);
+    printf("PASS: test_cc_enforcement_and_negative_signals\n");
+}
+
+/* 7. Retransmission-pool exhaustion remains backpressure, not cwnd bypass. */
+static void test_cc_retransmission_pool_exhaustion(void) {
+    setup_with_clock(6000ULL);
+    pair_t p;
+    establish_pair_ex(&p, 40102u, 8102u, 8192u, 8192u);
+    fresh_estimator(&p, TCP_INITIAL_RTO_MS, 8u);
+    uint8_t one = 'P';
+    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+        assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, &one, 1u) == TCP_TX_OK);
+    }
+    cap_reset();
+    socket_t *c = socket_get(p.client);
+    uint32_t seq_before = c->tcp_seq;
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    uint32_t cc_bp_before = td.cc_backpressure;
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, &one, 1u) == TCP_TX_ERR_BACKPRESSURE);
+    assert(c->tcp_seq == seq_before);
+    assert(tcp_retx_queue_count(p.client) == TCP_RETX_POOL_SIZE);
+    tcp_get_diagnostics(&td);
+    assert(td.retx_in_use == TCP_RETX_POOL_SIZE);
+    assert(td.cc_backpressure == cc_bp_before);
+    assert(c->tcp_cwnd == TCP_CC_INITIAL_CWND);
+
+    peer_ack(&p, seq_before, 8192u);
+    assert(tcp_retx_queue_count(p.client) == 0u);
+    assert(c->tcp_cwnd > TCP_CC_INITIAL_CWND);
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, &one, 1u) == TCP_TX_OK);
+    printf("PASS: test_cc_retransmission_pool_exhaustion\n");
+}
+
+/* 8. Zero-window persist probes do not trigger congestion recovery; window
+ * reopening does not bypass congestion-window limits. */
+static void test_cc_zero_window_persist_and_reopen(void) {
+    setup_with_clock(7000ULL);
+    pair_t p;
+    establish_pair_ex(&p, 40103u, 8103u, 8192u, 8192u);
+    fresh_estimator(&p, TCP_INITIAL_RTO_MS, 8u);
+    assert(tcp_set_persist_config(p.client, 100u, 4u) == 0);
+    uint8_t hundred[100];
+    memset(hundred, 'Z', sizeof(hundred));
+    uint32_t snd_una = socket_get(p.client)->tcp_seq;
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, hundred, 100u) == TCP_TX_OK);
+    cap_pop();
+
+    peer_ack(&p, snd_una, 0u);
+    socket_t *c = socket_get(p.client);
+    assert(c->tcp_peer_window == 0u);
+    assert(c->tcp_persist_armed == 1u);
+    tcp_cc_diagnostics_t cc;
+    assert(tcp_get_cc_diagnostics(p.client, &cc) == 0);
+    assert(cc.cwnd_bytes == TCP_CC_INITIAL_CWND);
+    assert(cc.dup_acks == 0u);
+    assert(cc.recovery_episodes == 0u);
+    assert(cc.timeout_reductions == 0u);
+
+    /* One persist probe before the retransmission deadline. */
+    g_now_ms += 100u;
+    assert(tcp_timer_tick() >= 1);
+    assert(g_q.count == 1u);
+    captured_seg_t probe = cap_pop();
+    assert(seg_payload_len(&probe) == 1u);
+    assert(seg_hdr(&probe)->seq == bnet_htonl(snd_una + 99u));
+    assert(c->tcp_cwnd == TCP_CC_INITIAL_CWND);
+    assert(c->tcp_cc_in_recovery == 0u);
+    assert(c->tcp_cc_recovery_episodes == 0u);
+    assert(c->tcp_cc_timeout_reductions == 0u);
+    assert(c->tcp_dup_acks == 0u);
+    assert(c->tcp_rto_ms == TCP_INITIAL_RTO_MS);
+    assert(tcp_get_cc_diagnostics(p.client, &cc) == 0);
+    assert(cc.acked_bytes == 0u);
+
+    /* Reopening the window preserves cwnd and does not count as a dup ACK. */
+    g_now_ms += 10u;
+    peer_ack(&p, snd_una, 8192u);
+    assert(c->tcp_peer_window == 8192u);
+    assert(c->tcp_persist_armed == 0u);
+    assert(c->tcp_cwnd == TCP_CC_INITIAL_CWND);
+    assert(c->tcp_dup_acks == 0u);
+    assert(c->tcp_cc_in_recovery == 0u);
+
+    /* After reopening, only cwnd (not the large peer window) caps the burst. */
+    uint8_t seg[TCP_RETX_MAX_PAYLOAD];
+    memset(seg, 'R', sizeof(seg));
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, seg, TCP_RETX_MAX_PAYLOAD) == TCP_TX_OK);
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, seg, TCP_RETX_MAX_PAYLOAD) == TCP_TX_OK);
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, seg, TCP_RETX_MAX_PAYLOAD - 100u) == TCP_TX_OK);
+    uint8_t extra = 'X';
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    uint32_t cc_bp = td.cc_backpressure;
+    uint32_t fc_bp = td.flow_control_backpressure;
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, &extra, 1u) == TCP_TX_ERR_BACKPRESSURE);
+    tcp_get_diagnostics(&td);
+    assert(td.cc_backpressure == cc_bp + 1u);
+    assert(td.flow_control_backpressure == fc_bp);
+    printf("PASS: test_cc_zero_window_persist_and_reopen\n");
+}
+
+/* 9. Idle restart caps a burst after a long idle period. */
+static void test_cc_idle_restart(void) {
+    setup_with_clock(8000ULL);
+    pair_t p;
+    establish_pair_ex(&p, 40104u, 8104u, 8192u, 8192u);
+    fresh_estimator(&p, TCP_INITIAL_RTO_MS, 8u);
+    uint8_t seg[TCP_RETX_MAX_PAYLOAD];
+    memset(seg, 'I', sizeof(seg));
+    uint32_t seq0 = socket_get(p.client)->tcp_seq;
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, seg, TCP_RETX_MAX_PAYLOAD) == TCP_TX_OK);
+    cap_pop();
+    g_now_ms += 50u;
+    peer_ack(&p, seq0 + TCP_RETX_MAX_PAYLOAD, 8192u);
+    socket_t *c = socket_get(p.client);
+    assert(c->tcp_cwnd == TCP_CC_INITIAL_CWND + TCP_RETX_MAX_PAYLOAD);
+
+    g_now_ms += 5000u; /* Long idle: larger than the current RTO. */
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, seg, TCP_RETX_MAX_PAYLOAD) == TCP_TX_OK);
+    assert(c->tcp_cwnd == TCP_CC_INITIAL_CWND);
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, seg, TCP_RETX_MAX_PAYLOAD) == TCP_TX_OK);
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, seg, TCP_RETX_MAX_PAYLOAD) == TCP_TX_OK);
+    uint8_t one = 'Y';
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, &one, 1u) == TCP_TX_ERR_BACKPRESSURE);
+    printf("PASS: test_cc_idle_restart\n");
+}
+
+/* 10. Low-latency network without loss: slow-start growth and exact delivery. */
+static void test_cc_sim_low_latency_no_loss(void) {
+    nsim_setup(0x10000000u, 0x1111u);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41001u, 8101u, 8192u, 8192u, 0x11u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    p->delay_ms = 1u;
+    p->jitter_ms = 0u;
+    tcp_cc_diagnostics_t pre;
+    assert(tcp_get_cc_diagnostics(c.client, &pre) == 0);
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 60000u, 1000u, 50000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 60000u);
+    tcp_cc_diagnostics_t post;
+    assert(tcp_get_cc_diagnostics(c.client, &post) == 0);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(post.cwnd_bytes > pre.cwnd_bytes);
+    assert(post.recovery_episodes == 0u && post.timeout_reductions == 0u);
+    assert(td.recovery_episodes == 0u && td.timeout_reductions == 0u);
+    assert(td.retransmissions == 0u);
+    assert(post.acked_bytes >= 60000u);
+    assert(post.peak_inflight_bytes <= 8192u);
+    cc_print_metric("low_latency_no_loss", 60000u, st, en, td.retransmissions, &post);
+    printf("PASS: test_cc_sim_low_latency_no_loss\n");
+}
+
+/* 11. High-latency network without loss. */
+static void test_cc_sim_high_latency(void) {
+    nsim_setup(0x20000000u, 0x2222u);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41002u, 8102u, 8192u, 8192u, 0x22u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    p->delay_ms = 150u;
+    p->jitter_ms = 0u;
+    assert(tcp_set_retx_config(c.client, 1000u, 8u) == 0);
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 30000u, 1000u, 50000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 30000u);
+    tcp_cc_diagnostics_t post;
+    assert(tcp_get_cc_diagnostics(c.client, &post) == 0);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.rtt_samples > 0u);
+    assert(post.recovery_episodes == 0u && td.retransmissions == 0u);
+    assert(en > st);
+    cc_print_metric("high_latency", 30000u, st, en, td.retransmissions, &post);
+    printf("PASS: test_cc_sim_high_latency\n");
+}
+
+/* 12. Sudden latency change during the transfer. */
+static void test_cc_sim_sudden_latency_change(void) {
+    nsim_setup(0x30000000u, 0x3333u);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41003u, 8103u, 8192u, 8192u, 0x33u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    p->delay_ms = 5u;
+    p->jitter_ms = 0u;
+    p->delay2_ms = 150u;
+    p->jitter2_ms = 10u;
+    p->delay_switch_after = 10u;
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 40000u, 1000u, 60000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 40000u);
+    assert(p->delay2_active == 1);
+    assert(p->data_segments > p->delay_switch_after);
+    tcp_cc_diagnostics_t post;
+    assert(tcp_get_cc_diagnostics(c.client, &post) == 0);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.rtt_samples > 0u);
+    assert(post.in_recovery == 0u);
+    cc_print_metric("sudden_latency_change", 40000u, st, en, td.retransmissions, &post);
+    printf("PASS: test_cc_sim_sudden_latency_change\n");
+}
+
+/* 13. Single packet loss with enough following packets for fast retransmit. */
+static void test_cc_sim_single_loss_fast_retransmit(void) {
+    nsim_setup(0x40000000u, 0x4444u);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41004u, 8104u, 8192u, 8192u, 0x44u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    uint32_t start_seq = socket_get(c.client)->tcp_seq;
+    p->delay_ms = 10u;
+    p->jitter_ms = 0u;
+    p->impair = 1;
+    p->drop_count = 1u;
+    p->drop_target[0] = start_seq;
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 20000u, 1000u, 50000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 20000u);
+    assert(p->dropped_data == 1u);
+    tcp_cc_diagnostics_t post;
+    assert(tcp_get_cc_diagnostics(c.client, &post) == 0);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(post.recovery_episodes >= 1u);
+    assert(post.fast_retransmits >= 1u);
+    assert(td.fast_retransmits >= 1u);
+    assert(td.retransmissions >= 1u);
+    assert(td.timeout_reductions == 0u);
+    assert(post.in_recovery == 0u);
+    assert(post.ssthresh_bytes == 2u * TCP_CC_MSS);
+    cc_print_metric("single_loss_fast_retx", 20000u, st, en, td.retransmissions, &post);
+    printf("PASS: test_cc_sim_single_loss_fast_retransmit\n");
+}
+
+/* 14. Multiple packet losses in one transfer. */
+static void test_cc_sim_multiple_losses(void) {
+    nsim_setup(0x50000000u, 0x5555u);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41005u, 8105u, 8192u, 8192u, 0x55u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    uint32_t start_seq = socket_get(c.client)->tcp_seq;
+    p->delay_ms = 10u;
+    p->impair = 1;
+    p->drop_count = 2u;
+    p->drop_target[0] = start_seq;
+    p->drop_target[1] = start_seq + 6000u;
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 30000u, 1000u, 60000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 30000u);
+    assert(p->dropped_data == 2u);
+    tcp_cc_diagnostics_t post;
+    assert(tcp_get_cc_diagnostics(c.client, &post) == 0);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.retransmissions >= 2u);
+    assert(post.recovery_episodes >= 1u);
+    assert(post.in_recovery == 0u);
+    cc_print_metric("multiple_losses", 30000u, st, en, td.retransmissions, &post);
+    printf("PASS: test_cc_sim_multiple_losses\n");
+}
+
+/* 15. Duplicate ACKs from the network do not corrupt delivery. */
+static void test_cc_sim_duplicate_acks(void) {
+    nsim_setup(0x60000000u, 0x6666u);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41006u, 8106u, 8192u, 8192u, 0x66u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    p->delay_ms = 10u;
+    p->jitter_ms = 5u;
+    p->impair = 1;
+    p->dup_pct = 60u;
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 30000u, 1000u, 60000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 30000u);
+    assert(p->duplicated > 0u);
+    tcp_cc_diagnostics_t post;
+    assert(tcp_get_cc_diagnostics(c.client, &post) == 0);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.timeout_reductions == 0u);
+    assert(post.in_recovery == 0u);
+    cc_print_metric("duplicate_acks", 30000u, st, en, td.retransmissions, &post);
+    printf("PASS: test_cc_sim_duplicate_acks\n");
+}
+
+/* 16. Packet reordering without loss. */
+static void test_cc_sim_reordering(void) {
+    nsim_setup(0x70000000u, 0x7777u);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41007u, 8107u, 8192u, 8192u, 0x77u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    p->delay_ms = 20u;
+    p->jitter_ms = 30u;
+    p->impair = 1;
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 30000u, 1000u, 60000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 30000u);
+    assert(p->reordered > 0u);
+    tcp_cc_diagnostics_t post;
+    assert(tcp_get_cc_diagnostics(c.client, &post) == 0);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(post.in_recovery == 0u);
+    cc_print_metric("reordering", 30000u, st, en, td.retransmissions, &post);
+    printf("PASS: test_cc_sim_reordering\n");
+}
+
+/* 17. Receiver window exhaustion: peer window caps in-flight data below cwnd. */
+static void test_cc_sim_receiver_window_exhaustion(void) {
+    nsim_setup(0x80000000u, 0x8888u);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41008u, 8108u, 8192u, 1000u, 0x88u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    socket_t *cli = socket_get(c.client);
+    assert(cli->tcp_peer_window == 1000u);
+    uint8_t over[1200];
+    memset(over, 'W', sizeof(over));
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    uint32_t fc_before = td.flow_control_backpressure;
+    uint32_t cc_before = td.cc_backpressure;
+    assert(tcp_tx_ex(c.client, LOOP_IP, c.sport, over, sizeof(over)) ==
+           TCP_TX_ERR_BACKPRESSURE);
+    assert(cli->tcp_seq - cli->tcp_snd_una == 0u);
+    tcp_get_diagnostics(&td);
+    assert(td.flow_control_backpressure == fc_before + 1u);
+    assert(td.cc_backpressure == cc_before);
+    p->delay_ms = 5u;
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 10000u, 1000u, 60000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 10000u);
+    tcp_cc_diagnostics_t post;
+    assert(tcp_get_cc_diagnostics(c.client, &post) == 0);
+    assert(post.peak_inflight_bytes <= 1000u);
+    assert(post.cwnd_bytes >= TCP_CC_INITIAL_CWND);
+    tcp_get_diagnostics(&td);
+    cc_print_metric("receiver_window", 10000u, st, en, td.retransmissions, &post);
+    printf("PASS: test_cc_sim_receiver_window_exhaustion\n");
+}
+
+/* 18. Multiple competing connections sharing the impaired channel. */
+static void test_cc_sim_multiple_connections(void) {
+    nsim_setup(0x90000000u, 0x9999u);
+    ns_conn_t c[2];
+    nsim_open_conn(&c[0], 41011u, 8111u, 8192u, 8192u, 0x91u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_open_conn(&c[1], 41012u, 8112u, 8192u, 8192u, 0x92u, g_ns_rx_b, sizeof(g_ns_rx_b));
+    uint32_t s0 = socket_get(c[0].client)->tcp_seq;
+    uint32_t s1 = socket_get(c[1].client)->tcp_seq;
+    for (int i = 0; i < 2; i++) {
+        nsim_pair_t *p = &g_ns.pairs[c[i].pair_index];
+        p->delay_ms = 15u;
+        p->jitter_ms = 10u;
+        p->impair = 1;
+        p->data_loss_pct = 6u;
+        p->ack_loss_pct = 6u;
+        p->dup_pct = 6u;
+        p->drop_count = 1u;
+        p->drop_target[0] = (i == 0) ? s0 : s1;
+    }
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(c, 2, 20000u, 1000u, 100000u, &st, &en);
+    assert(g_ns_streams[c[0].server].len == 20000u);
+    assert(g_ns_streams[c[1].server].len == 20000u);
+    tcp_cc_diagnostics_t cc0, cc1;
+    assert(tcp_get_cc_diagnostics(c[0].client, &cc0) == 0);
+    assert(tcp_get_cc_diagnostics(c[1].client, &cc1) == 0);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.sockets_bound >= 4u);
+    assert(td.recovery_episodes >= 1u);
+    assert(cc0.in_recovery == 0u && cc1.in_recovery == 0u);
+    cc_print_metric("competing_conn_a", 20000u, st, en, td.retransmissions, &cc0);
+    cc_print_metric("competing_conn_b", 20000u, st, en, td.retransmissions, &cc1);
+    printf("PASS: test_cc_sim_multiple_connections\n");
+}
+
+/* 19. Congestion recovery followed by reliable connection teardown. */
+static void nsim_step_once(void) {
+    uint64_t next = 0;
+    if (nsim_next_time(&g_ns, g_now_ms, &next)) {
+        g_now_ms = next;
+    }
+    (void)nsim_deliver_due(&g_ns, g_now_ms);
+    (void)tcp_timer_poll(g_now_ms);
+}
+
+static void test_cc_sim_recovery_then_teardown(void) {
+    nsim_setup(0xA0000000u, 0xAAAAu);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41013u, 8113u, 8192u, 8192u, 0xA1u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    uint32_t start_seq = socket_get(c.client)->tcp_seq;
+    p->delay_ms = 10u;
+    p->impair = 1;
+    p->drop_count = 1u;
+    p->drop_target[0] = start_seq;
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 10000u, 1000u, 50000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 10000u);
+    tcp_cc_diagnostics_t before_close;
+    assert(tcp_get_cc_diagnostics(c.client, &before_close) == 0);
+    assert(before_close.recovery_episodes >= 1u);
+
+    /* Clean channel for teardown (FIN/ACK/FIN/ACK and TIME_WAIT). */
+    p->impair = 0;
+    p->delay_ms = 5u;
+    g_ns.tolerate_rejects = 1; /* Stale final ACKs to a closed socket are refused. */
+    assert(tcp_close(c.client) == 0);
+    assert(tcp_get_state(c.client) == TCP_STATE_FIN_WAIT_1);
+    int steps = 0;
+    while (steps++ < 500 &&
+           !(tcp_get_state(c.client) == TCP_STATE_FIN_WAIT_2 &&
+             tcp_get_state(c.server) == TCP_STATE_CLOSE_WAIT)) {
+        nsim_step_once();
+    }
+    assert(tcp_get_state(c.client) == TCP_STATE_FIN_WAIT_2);
+    assert(tcp_get_state(c.server) == TCP_STATE_CLOSE_WAIT);
+
+    assert(tcp_close(c.server) == 0);
+    assert(tcp_get_state(c.server) == TCP_STATE_LAST_ACK);
+    steps = 0;
+    while (steps++ < 500 &&
+           !(tcp_get_state(c.client) == TCP_STATE_TIME_WAIT &&
+             tcp_get_state(c.server) == TCP_STATE_CLOSED)) {
+        nsim_step_once();
+    }
+    assert(tcp_get_state(c.client) == TCP_STATE_TIME_WAIT);
+    assert(tcp_get_state(c.server) == TCP_STATE_CLOSED);
+
+    steps = 0;
+    while (steps++ < 500 && tcp_get_state(c.client) != TCP_STATE_CLOSED) {
+        nsim_step_once();
+    }
+    assert(tcp_get_state(c.client) == TCP_STATE_CLOSED);
+    assert(tcp_get_state(c.server) == TCP_STATE_CLOSED);
+    assert(tcp_retx_queue_count(c.client) == 0u);
+    assert(tcp_retx_queue_count(c.server) == 0u);
+
+    tcp_cc_diagnostics_t after_close;
+    assert(tcp_get_cc_diagnostics(c.client, &after_close) == 0);
+    assert(after_close.cwnd_bytes == TCP_CC_INITIAL_CWND);
+    assert(after_close.state == TCP_CC_SLOW_START);
+    assert(after_close.in_recovery == 0u);
+    assert(after_close.recovery_episodes == before_close.recovery_episodes);
+    assert(g_ns_streams[c.server].len == 10000u);
+    printf("PASS: test_cc_sim_recovery_then_teardown\n");
+}
+
+/* 20. Sequence-number wraparound during a lossy transfer. */
+static void test_cc_sim_sequence_wraparound(void) {
+    nsim_setup(0xFFFFF000u, 0xBBBBu);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41014u, 8114u, 8192u, 8192u, 0xB1u, g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    socket_t *cli = socket_get(c.client);
+    uint32_t start_seq = cli->tcp_seq;
+    assert(start_seq == 0xFFFFF001u);
+    p->delay_ms = 10u;
+    p->impair = 1;
+    p->data_loss_pct = 5u;
+    p->ack_loss_pct = 3u;
+    p->drop_count = 1u;
+    p->drop_target[0] = start_seq;
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 25000u, 1000u, 60000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 25000u);
+    assert(cli->tcp_seq == start_seq + 25000u);
+    assert(cli->tcp_seq < start_seq); /* wrapped */
+    assert(p->dropped_data >= 1u);
+    tcp_cc_diagnostics_t post;
+    assert(tcp_get_cc_diagnostics(c.client, &post) == 0);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(post.acked_bytes >= 25000u);
+    assert(post.in_recovery == 0u);
+    cc_print_metric("sequence_wraparound", 25000u, st, en, td.retransmissions, &post);
+    printf("PASS: test_cc_sim_sequence_wraparound\n");
+}
+
+/* 21. Measurements: emulated flow-only baseline vs congestion control, and a
+ * 1 MiB host-simulated transfer. */
+static void test_cc_sim_metrics_and_1mib(void) {
+    /* Emulated pre-CC baseline: test sets cwnd to the maximum to model a
+     * sender limited only by peer window and retransmission-pool capacity. */
+    nsim_setup(0xC0000000u, 0xCCCCu);
+    ns_conn_t base;
+    nsim_open_conn(&base, 41021u, 8121u, 8192u, 8192u, 0xC1u, g_ns_rx_big, sizeof(g_ns_rx_big));
+    socket_t *bcli = socket_get(base.client);
+    bcli->tcp_cwnd = TCP_CC_MAX_CWND;
+    bcli->tcp_ssthresh = TCP_CC_MAX_CWND;
+    bcli->tcp_cc_state = TCP_CC_CONGESTION_AVOIDANCE;
+    nsim_pair_t *bp = &g_ns.pairs[base.pair_index];
+    bp->delay_ms = 10u;
+    tcp_diagnostics_reset();
+    uint64_t bst = 0, ben = 0;
+    nsim_run(&base, 1, 100000u, 1000u, 200000u, &bst, &ben);
+    assert(g_ns_streams[base.server].len == 100000u);
+    tcp_cc_diagnostics_t bcc;
+    assert(tcp_get_cc_diagnostics(base.client, &bcc) == 0);
+    tcp_diagnostics_t btd;
+    tcp_get_diagnostics(&btd);
+    cc_print_metric("baseline_emulated_no_cc", 100000u, bst, ben, btd.retransmissions, &bcc);
+
+    /* Same loss-free transfer with congestion control enabled. */
+    nsim_setup(0xC0000000u, 0xCCCCu);
+    ns_conn_t cc;
+    nsim_open_conn(&cc, 41021u, 8121u, 8192u, 8192u, 0xC1u, g_ns_rx_big, sizeof(g_ns_rx_big));
+    nsim_pair_t *cp = &g_ns.pairs[cc.pair_index];
+    cp->delay_ms = 10u;
+    tcp_diagnostics_reset();
+    uint64_t cst = 0, cen = 0;
+    nsim_run(&cc, 1, 100000u, 1000u, 200000u, &cst, &cen);
+    assert(g_ns_streams[cc.server].len == 100000u);
+    tcp_cc_diagnostics_t ccc;
+    assert(tcp_get_cc_diagnostics(cc.client, &ccc) == 0);
+    tcp_diagnostics_t ctd;
+    tcp_get_diagnostics(&ctd);
+    assert(ctd.recovery_episodes == 0u && ctd.retransmissions == 0u);
+    cc_print_metric("cc_loss_free", 100000u, cst, cen, ctd.retransmissions, &ccc);
+
+    /* 1 MiB transfer with bounded loss, ACK loss, duplication and jitter. */
+    nsim_setup(0xD0000000u, 0xDDDDu);
+    ns_conn_t big;
+    nsim_open_conn(&big, 41022u, 8122u, 8192u, 8192u, 0xD1u, g_ns_rx_big, sizeof(g_ns_rx_big));
+    nsim_pair_t *gp = &g_ns.pairs[big.pair_index];
+    uint32_t big_seq = socket_get(big.client)->tcp_seq;
+    gp->delay_ms = 10u;
+    gp->jitter_ms = 5u;
+    gp->impair = 1;
+    gp->drop_count = 1u;
+    gp->drop_target[0] = big_seq;
+    gp->data_loss_pct = 2u;
+    gp->ack_loss_pct = 2u;
+    gp->dup_pct = 2u;
+    tcp_diagnostics_reset();
+    uint64_t gst = 0, gen = 0;
+    nsim_run(&big, 1, 1048576u, 1460u, 300000u, &gst, &gen);
+    assert(g_ns_streams[big.server].len == 1048576u);
+    tcp_cc_diagnostics_t gcc;
+    assert(tcp_get_cc_diagnostics(big.client, &gcc) == 0);
+    tcp_diagnostics_t gtd;
+    tcp_get_diagnostics(&gtd);
+    assert(gcc.in_recovery == 0u);
+    assert(gtd.timeout_events == 0u);
+    cc_print_metric("cc_1mib_lossy", 1048576u, gst, gen, gtd.retransmissions, &gcc);
+    printf("PASS: test_cc_sim_metrics_and_1mib\n");
+}
+
 int main(void) {
     test_rtt_estimator_across_latency_changes();
     test_karn_rejects_retransmitted_sample();
     test_backoff_recovery_and_reset();
     test_rto_bounds_and_deadline_overflow();
     test_deterministic_network_simulation();
+    test_cc_enforcement_and_negative_signals();
+    test_cc_retransmission_pool_exhaustion();
+    test_cc_zero_window_persist_and_reopen();
+    test_cc_idle_restart();
+    test_cc_sim_low_latency_no_loss();
+    test_cc_sim_high_latency();
+    test_cc_sim_sudden_latency_change();
+    test_cc_sim_single_loss_fast_retransmit();
+    test_cc_sim_multiple_losses();
+    test_cc_sim_duplicate_acks();
+    test_cc_sim_reordering();
+    test_cc_sim_receiver_window_exhaustion();
+    test_cc_sim_multiple_connections();
+    test_cc_sim_recovery_then_teardown();
+    test_cc_sim_sequence_wraparound();
+    test_cc_sim_metrics_and_1mib();
     printf("ALL test_netstack_tcp_reliability tests PASSED\n");
     return 0;
 }
