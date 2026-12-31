@@ -116,6 +116,7 @@ priority with `sched_setscheduler()` or `pthread_setschedparam()`, from 1 to 13,
 
 ```bash
 python3 tools/bench/run_response_bench.py            # three profiles, four CPUs, three boots each
+python3 tools/bench/run_response_bench.py --cpu-model max   # the same with a newer processor
 ```
 
 A program with priority 20 is woken 1,000 times by a program on another CPU, and then works in 500 periods of 10 ms with
@@ -129,39 +130,58 @@ Response of the urgent program in µs, median of three boots, and the largest of
 
 | Profile | What | Other programs | p50 | p95 | p99 | Largest |
 |---|---|---|---:|---:|---:|---:|
-| General purpose | Woken by another CPU | none | 108 | 204 | 263 | 745 |
-| General purpose | Woken by another CPU | on CPUs 0, 1, 2, 3 | 650 | 1,659 | 2,102 | 3,495 |
-| Mixed | Woken by another CPU | none | 112 | 202 | 252 | 555 |
-| Mixed | Woken by another CPU | on CPUs 1, 2, 3 | 373 | 1,131 | 1,511 | 2,185 |
-| Mixed | Start of a period | none | 92.9 | 234 | 345 | 807 |
-| Mixed | Start of a period | on CPUs 1, 2, 3 | 710 | 1,715 | 2,256 | 4,866 |
-| Real time | Woken by another CPU | none | 106 | 177 | 242 | 572 |
-| Real time | Woken by another CPU | on CPUs 1, 2, 3 | 434 | 1,331 | 1,667 | 2,307 |
-| Real time | Start of a period | none | 62.8 | 157 | 212 | 526 |
-| Real time | Start of a period | on CPUs 1, 2, 3 | 925 | 2,361 | 3,393 | 6,607 |
+| General purpose | Woken by another CPU | none | 113 | 207 | 256 | 461 |
+| General purpose | Woken by another CPU | on CPUs 0, 1, 2, 3 | 577 | 1,519 | 1,915 | 3,208 |
+| Mixed | Woken by another CPU | none | 116 | 217 | 279 | 631 |
+| Mixed | Woken by another CPU | on CPUs 1, 2, 3 | 304 | 1,078 | 1,497 | 2,450 |
+| Mixed | Start of a period | none | 105 | 219 | 299 | 743 |
+| Mixed | Start of a period | on CPUs 1, 2, 3 | 875 | 1,964 | 2,378 | 4,710 |
+| Real time | Woken by another CPU | none | 121 | 224 | 266 | 661 |
+| Real time | Woken by another CPU | on CPUs 1, 2, 3 | 386 | 1,219 | 1,631 | 2,170 |
+| Real time | Start of a period | none | 122 | 248 | 318 | 540 |
+| Real time | Start of a period | on CPUs 1, 2, 3 | 1,064 | 2,233 | 3,259 | 4,875 |
 
 What kept a thread waiting beside other programs, in µs, on all CPUs together:
 
 | Profile | What | Times | p50 | p95 | p99 | Longest | Longest in |
 |---|---|---:|---:|---:|---:|---:|---|
-| General purpose | Interrupts off | 280,535 | 12.3 | 524 | 1,180 | 2,939 | a whole visit to the kernel |
-| General purpose | Spinlock held | 121,361 | 1.2 | 41.0 | 147 | 1,879 | aspace_region_reserve |
-| General purpose | In the kernel without a thread switch | 289,658 | 10.2 | 492 | 1,180 | 10,481 | a thread that had waited in the kernel |
-| Mixed | Interrupts off | 767,602 | 11.3 | 360 | 1,049 | 2,522 | a whole visit to the kernel |
-| Mixed | Spinlock held | 261,244 | 1.3 | 28.7 | 90.1 | 1,417 | aspace_region_detach |
-| Mixed | In the kernel without a thread switch | 775,849 | 10.2 | 328 | 1,049 | 7,248 | a thread that had waited in the kernel |
-| Real time | Interrupts off | 249,701 | 73.7 | 1,180 | 1,442 | 3,701 | a whole visit to the kernel |
-| Real time | Spinlock held | 319,607 | 1.3 | 45.1 | 131 | 1,141 | aspace_destroy |
-| Real time | In the kernel without a thread switch | 250,379 | 73.7 | 1,180 | 1,442 | 7,915 | a thread that had waited in the kernel |
+| General purpose | Interrupts off | 295,641 | 11.3 | 492 | 983 | 3,244 | a whole visit to the kernel |
+| General purpose | Spinlock held | 122,951 | 1.3 | 26.6 | 147 | 1,631 | aspace_destroy |
+| General purpose | In the kernel without a thread switch | 304,965 | 10.2 | 492 | 983 | 9,326 | a thread that had waited in the kernel |
+| Mixed | Interrupts off | 826,121 | 9.2 | 360 | 918 | 3,457 | a whole visit to the kernel |
+| Mixed | Spinlock held | 271,506 | 1.4 | 24.6 | 98.3 | 1,127 | cap_validate_ex |
+| Mixed | In the kernel without a thread switch | 839,067 | 7.7 | 328 | 918 | 8,945 | a thread that had waited in the kernel |
+| Real time | Interrupts off | 254,632 | 73.7 | 1,049 | 1,442 | 3,042 | a whole visit to the kernel |
+| Real time | Spinlock held | 326,017 | 1.3 | 30.7 | 147 | 1,519 | aspace_activate_on_cpu |
+| Real time | In the kernel without a thread switch | 259,929 | 65.5 | 1,049 | 1,442 | 7,706 | a thread that had waited in the kernel |
 
-What follows from them:
+### A newer ARM processor
+
+The targets use a Cortex-A72. Processors from ARMv8.4 on have an instruction that takes many pages out of the TLBs of all
+CPUs at once (`FEAT_TLBIRANGE`), and the kernel uses it when a program gives memory back. Beside ordinary programs, in µs,
+before and after that change, with `--cpu-model max`:
+
+| Profile | What | p50 | p95 | p99 | Largest |
+|---|---|---:|---:|---:|---:|
+| General purpose | Woken by another CPU | 679 → 171 | 1,822 → 320 | 2,375 → 393 | 4,244 → 2,452 |
+| Mixed | Woken by another CPU | 392 → 137 | 1,213 → 275 | 1,574 → 357 | 3,275 → 618 |
+| Mixed | Start of a period | 1,113 → 827 | 2,260 → 1,271 | 3,442 → 1,357 | 6,188 → 2,014 |
+| Real time | Woken by another CPU | 460 → 148 | 1,451 → 268 | 1,833 → 350 | 3,286 → 2,124 |
+| Real time | Start of a period | 1,389 → 550 | 2,698 → 1,040 | 4,022 → 1,183 | 5,685 → 2,078 |
+
+In the emulator each such instruction stops all CPUs, so 16 pages took about 570 µs one by one and 47 µs together. A real
+processor needs far less for either, so do not expect this factor there. On the Cortex-A72 the kernel now waits once
+for all pages instead of once for each, and the numbers differ no more than boots do.
+
+### What follows
 
 - **An urgent program waits for the kernel, not for ordinary programs.** Its response time beside them has the size of the
   time in the kernel. Of 3,000 periods beside them it finished none
   too late in these boots. In earlier ones it was one or two.
-- **Periods start 0.7 to 0.9 ms late beside ordinary programs, in the median.** It was 3.0 to 3.6 ms before the kernel
-  [counted lost ticks](idle-cpus.md#lost-ticks), and 0.9 to 2.1 ms before ticks stayed on schedule. The boots differ
-  much: 0.7, 0.9 and 1.3 ms in the real-time profile.
+- **Periods start 0.9 to 1.1 ms late beside ordinary programs, in the median**, on the Cortex-A72. Other boots gave 0.7
+  to 1.3 ms. It was 3.0 to 3.6 ms before the kernel [counted lost ticks](idle-cpus.md#lost-ticks) and kept them on schedule.
+- **The longest times are the start and the end of a program.** Each is one piece of kernel work of several milliseconds,
+  and no other thread runs on that CPU meanwhile. Start urgent programs before their work matters.
 - **The longest time in the kernel is many times the 99th percentile.** Do not use a percentile as `kernel_us` of
   `bharat/rt_response.h`. That needs the longest time on the real board, and a margin.
 - **The general-purpose profile has no periods**, because its fair policy has no budgets.

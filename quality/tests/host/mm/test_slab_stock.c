@@ -32,7 +32,9 @@ static _Thread_local uint32_t t_irqs_off;
 uint32_t hal_cpu_get_id(void) { return t_cpu; }
 void hal_cpu_disable_interrupts(void) { t_irqs_off = 1U; }
 void hal_cpu_enable_interrupts(void) { t_irqs_off = 0U; }
+static uint32_t g_locks; /* more or less, and only of one CPU */
 hal_irq_state_t hal_irq_save_disable(void) {
+  ++g_locks;
   hal_irq_state_t state = t_irqs_off;
   t_irqs_off = 1U;
   return state;
@@ -362,6 +364,13 @@ static void test_empty_pages_go_back(void) {
   (void)kmem_return_pages();
   assert(kmem_return_pages() == 4U && cache->num_pages == 1U);
   assert(kcache_alloc(cache) == objects[0]);
+
+  /* It is asked for every second, so it must not look at places without a page */
+  for (uint32_t i = 0; i < 17U; ++i) objects[i] = kcache_alloc(cache);
+  assert(cache->num_pages == 2U);
+  g_locks = 0U;
+  (void)kmem_return_pages();
+  assert(g_locks == 2U); /* the other caches have one page at most */
 }
 
 static void test_no_memory(void) {

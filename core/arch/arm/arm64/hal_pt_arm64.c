@@ -7,6 +7,7 @@
 #include "hal/hal_memops.h"
 #include "hal/hal_discovery.h"
 #include "hal/hal_boot.h"
+#include "tlb_range.h"
 #include <stdbool.h>
 
 // Direct-Map Subsystem Configuration
@@ -81,6 +82,7 @@ static inline void arm64_pt_zero_table(void *tbl, size_t sz) {
 
 /* Above this many pages one full invalidation is cheaper than one per page. */
 #define ARM64_TLBI_MAX_PAGES 64U
+_Static_assert(ARM64_TLBI_MAX_PAGES <= ARM64_TLB_RANGE_PAGES_MAX, "one range instruction is enough");
 
 /*
  * Every invalidation below reaches all CPUs: the "is" forms are broadcast by the
@@ -109,6 +111,34 @@ static void arm64_tlbi_all(void) {
         "isb\n"
         ::: "memory"
     );
+}
+
+/* FEAT_TLBIRANGE, of the CPU that runs this */
+static bool arm64_has_tlb_range(void) {
+    uint64_t isar0;
+    asm volatile("mrs %0, id_aa64isar0_el1" : "=r"(isar0));
+    return ((isar0 >> 56) & 0xFU) >= 2U;
+}
+
+/* With one wait for all pages, because "dsb ish" stops until every CPU has answered. */
+static void arm64_tlbi_pages(virt_addr_t first, size_t count) {
+    if (count > ARM64_TLBI_MAX_PAGES) {
+        arm64_tlbi_all();
+        return;
+    }
+    asm volatile("dsb ishst" ::: "memory");
+    if (count > 1U && arm64_has_tlb_range()) {
+        const uint32_t pages = (uint32_t)count & ~1U;
+        /* tlbi rvaae1is, which not every assembler setting knows */
+        asm volatile("sys #0, c8, c2, #3, %0" :: "r"(arm64_tlb_range_operand(first, pages)) : "memory");
+        first += (virt_addr_t)pages * PAGE_SIZE;
+        count -= pages;
+    }
+    for (; count != 0U; --count, first += PAGE_SIZE) {
+        const uint64_t arg = (first >> 12) & ((1ULL << 44) - 1U);
+        asm volatile("tlbi vaae1is, %0" :: "r"(arg) : "memory");
+    }
+    asm volatile("dsb ish\n isb" ::: "memory");
 }
 
 /* Other CPUs may walk the tables at any time, so a new table must be filled in
@@ -449,6 +479,19 @@ static int arm64_pt_unmap_4k(phys_addr_t root_pt, virt_addr_t vaddr, phys_addr_t
     return 0;
 }
 
+/* All or nothing, so that the caller knows what is still mapped. */
+static int arm64_pt_unmap_range(phys_addr_t root_pt, virt_addr_t vaddr, size_t size) {
+    if (root_pt == 0U) return -1;
+    uint64_t span = 0U;
+    for (size_t off = 0U; off < size; off += PAGE_SIZE) {
+        if (!arm64_pt_find(root_pt, vaddr + off, &span) || span != PAGE_SIZE) return -2;
+    }
+    for (size_t off = 0U; off < size; off += PAGE_SIZE)
+        arm64_pt_publish(arm64_pt_find(root_pt, vaddr + off, &span), 0U);
+    arm64_tlbi_pages(vaddr, size / PAGE_SIZE);
+    return 0;
+}
+
 static int arm64_pt_protect_4k(phys_addr_t root_pt, virt_addr_t vaddr, uint32_t new_flags) {
     if (root_pt == 0U) return -1;
 
@@ -720,7 +763,7 @@ hal_pt_ops_t arm64_hal_pt_ops = {
     .protect_page          = arm64_pt_protect_page,
     .query_page            = arm64_pt_query_page,
     .map_range             = NULL,
-    .unmap_range           = NULL,
+    .unmap_range           = arm64_pt_unmap_range,
     .protect_range         = NULL,
     .query_mapping         = arm64_pt_query_mapping,
 };
@@ -745,17 +788,8 @@ static void arm64_tlb_flush_range(virt_addr_t start, size_t len) {
     if (len == 0U) {
         return;
     }
-    if (len > ARM64_TLBI_MAX_PAGES * PAGE_SIZE) {
-        arm64_tlbi_all();
-        return;
-    }
-    virt_addr_t va = align_down(start);
-    virt_addr_t last = align_down(start + len - 1U);
-    arm64_tlbi_page(va);
-    while (va != last) {
-        va += PAGE_SIZE;
-        arm64_tlbi_page(va);
-    }
+    virt_addr_t first = align_down(start);
+    arm64_tlbi_pages(first, (align_down(start + len - 1U) - first) / PAGE_SIZE + 1U);
 }
 
 /* TTBR0 is loaded without an ASID, so every entry carries ASID 0 and one address

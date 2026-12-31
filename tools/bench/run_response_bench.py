@@ -25,7 +25,8 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from tools.bench.run_smp_bench import (  # noqa: E402
-    FAILURES, build_command, join_tails, parse_output, parse_tails, read_until, summarize, with_cpus)
+    FAILURES, build_command, join_tails, parse_output, parse_tails, read_until, summarize,
+    with_cpu_model, with_cpus)
 
 TARGETS = {
     "arm64_desktop_response_bench": "General purpose",
@@ -128,9 +129,11 @@ def join_holds(boots: list, symbols: list) -> dict:
     return joined
 
 
-def run_profile(name: str, boots: int, timeout: int, output: Path) -> dict:
+def run_profile(name: str, boots: int, timeout: int, output: Path, cpu_model: str = "") -> dict:
     command, directory = build_command(name)
     command = with_cpus(command, CPUS)
+    if cpu_model:
+        command = with_cpu_model(command, cpu_model)
     results = []
     for number in range(boots):
         log = output / f"{name}-{number}.log"
@@ -196,6 +199,8 @@ def main() -> int:
                         help="may be given several times; all targets if left out")
     parser.add_argument("--boots", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=300, help="seconds for each boot")
+    parser.add_argument("--cpu-model", default="",
+                        help="another processor for QEMU than that of the targets, such as neoverse-v1")
     parser.add_argument("--output", type=Path, default=Path("build/response-results"))
     args = parser.parse_args()
     if args.boots <= 0 or args.timeout <= 0:
@@ -203,14 +208,15 @@ def main() -> int:
     output = (REPO / args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     try:
-        results = [run_profile(name, args.boots, args.timeout, output)
+        results = [run_profile(name, args.boots, args.timeout, output, args.cpu_model)
                    for name in args.target or TARGETS]
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Response benchmark failed: {error}", file=sys.stderr)
         return 1
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True,
                             text=True, check=False).stdout.strip()
-    record = {"scope": SCOPE, "commit": commit, "host": platform.machine(), "results": results}
+    record = {"scope": SCOPE, "commit": commit, "host": platform.machine(),
+              "cpu_model": args.cpu_model or "of the targets", "results": results}
     (output / "response_bench.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     table = f"{SCOPE}. Median of {args.boots} boots; the last time is the largest of all boots.\n\n" \
             + as_table(results)

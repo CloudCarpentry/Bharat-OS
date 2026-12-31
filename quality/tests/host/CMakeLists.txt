@@ -638,6 +638,12 @@ target_compile_options(host_test_rt_response PRIVATE -UNDEBUG)
 add_test(NAME host_test_rt_response COMMAND host_test_rt_response)
 set_tests_properties(host_test_rt_response PROPERTIES LABELS "scheduler")
 
+add_executable(host_test_arm64_tlb_range mm/test_arm64_tlb_range.c)
+target_include_directories(host_test_arm64_tlb_range PRIVATE ${CMAKE_SOURCE_DIR}/core/arch/arm/arm64)
+target_compile_options(host_test_arm64_tlb_range PRIVATE -UNDEBUG)
+add_test(NAME host_test_arm64_tlb_range COMMAND host_test_arm64_tlb_range)
+set_tests_properties(host_test_arm64_tlb_range PROPERTIES LABELS "vm")
+
 add_executable(host_test_hold_histogram sched/test_hold_histogram.c)
 target_include_directories(host_test_hold_histogram PRIVATE ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel)
 target_compile_options(host_test_hold_histogram PRIVATE -UNDEBUG)
