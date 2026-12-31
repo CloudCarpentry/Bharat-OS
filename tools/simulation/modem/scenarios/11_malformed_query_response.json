@@ -1,0 +1,19 @@
+{
+  "id": "malformed_query_response",
+  "name": "Malformed query response",
+  "description": "Simulated malformed response bytes for a query.",
+  "seed": 111,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "ready",
+    "reg_state": "home",
+    "rat": "lte",
+    "operator_name": "BharatSim",
+    "rssi": 20,
+    "ber": 99
+  },
+  "faults": {"malformed_ascii": true},
+  "commands": [
+    {"at_ms": 0, "command": "AT+CSQ", "read_bytes": 64}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "id": "network_denied",
+  "name": "Network denied",
+  "description": "Simulated network registration denied.",
+  "seed": 106,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "ready",
+    "reg_state": "denied",
+    "rat": "lte",
+    "operator_name": "",
+    "rssi": 18,
+    "ber": 99
+  },
+  "commands": [
+    {"at_ms": 0, "command": "AT+CREG?", "read_bytes": 64}
+  ]
+}

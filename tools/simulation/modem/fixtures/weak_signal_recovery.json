@@ -1,0 +1,79 @@
+{
+  "commands": [
+    {
+      "at_ms": 0,
+      "command": "AT+CSQ",
+      "command_bytes": {
+        "bytes": "AT+CSQ\r\n",
+        "hex": "41542b4353510d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+CSQ\r\n+CSQ: 3,99\r\nOK\r\n",
+        "hex": "41542b4353510d0a2b4353513a20332c39390d0a4f4b0d0a"
+      }
+    },
+    {
+      "at_ms": 7,
+      "command": "AT+CSQ",
+      "command_bytes": {
+        "bytes": "AT+CSQ\r\n",
+        "hex": "41542b4353510d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "+CSQ: 25,2\r\nAT+CSQ\r\n+CSQ: 25,2\r\nOK\r\n",
+        "hex": "2b4353513a2032352c320d0a41542b4353510d0a2b4353513a2032352c320d0a4f4b0d0a"
+      }
+    }
+  ],
+  "events": [
+    {
+      "event": {
+        "at_ms": 5,
+        "ber": 2,
+        "rssi": 25,
+        "type": "signal_change"
+      },
+      "time_ms": 5
+    },
+    {
+      "event": {
+        "at_ms": 5,
+        "ber": 2,
+        "rssi": 25,
+        "type": "signal_change"
+      },
+      "time_ms": 5
+    }
+  ],
+  "faults": {},
+  "final_state": {
+    "ber": 2,
+    "echo_enabled": true,
+    "is_simulated": true,
+    "mcc": 0,
+    "mnc": 0,
+    "modem_state": "ready",
+    "operator_name": "BharatSim",
+    "pin_retries_left": 3,
+    "puk_retries_left": 10,
+    "rat": "lte",
+    "reg_state": "home",
+    "restart_count": 0,
+    "roaming": false,
+    "rssi": 25,
+    "rssi_dbm": -63,
+    "signal_bars": 4,
+    "sim_state": "ready"
+  },
+  "final_time_ms": 9,
+  "name": "Weak signal and recovery",
+  "remaining_output_bytes": {
+    "bytes": "",
+    "hex": ""
+  },
+  "scenario": "weak_signal_recovery",
+  "seed": 108,
+  "simulated": true
+}

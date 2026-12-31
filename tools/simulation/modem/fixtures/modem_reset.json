@@ -1,0 +1,67 @@
+{
+  "commands": [
+    {
+      "at_ms": 0,
+      "command": "AT",
+      "command_bytes": {
+        "bytes": "AT\r\n",
+        "hex": "41540d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT\r\nOK\r\n",
+        "hex": "41540d0a4f4b0d0a"
+      }
+    },
+    {
+      "at_ms": 5,
+      "command": "AT",
+      "command_bytes": {
+        "bytes": "AT\r\n",
+        "hex": "41540d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT\r\nOK\r\n",
+        "hex": "41540d0a4f4b0d0a"
+      }
+    }
+  ],
+  "events": [
+    {
+      "event": {
+        "type": "reset"
+      },
+      "time_ms": 3
+    }
+  ],
+  "faults": {},
+  "final_state": {
+    "ber": 99,
+    "echo_enabled": true,
+    "is_simulated": true,
+    "mcc": 0,
+    "mnc": 0,
+    "modem_state": "ready",
+    "operator_name": "BharatSim",
+    "pin_retries_left": 3,
+    "puk_retries_left": 10,
+    "rat": "lte",
+    "reg_state": "home",
+    "restart_count": 1,
+    "roaming": false,
+    "rssi": 20,
+    "rssi_dbm": -73,
+    "signal_bars": 4,
+    "sim_state": "ready"
+  },
+  "final_time_ms": 7,
+  "name": "Modem reset",
+  "remaining_output_bytes": {
+    "bytes": "",
+    "hex": ""
+  },
+  "scenario": "modem_reset",
+  "seed": 112,
+  "simulated": true
+}

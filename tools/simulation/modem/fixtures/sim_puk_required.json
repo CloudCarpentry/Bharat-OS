@@ -1,0 +1,47 @@
+{
+  "commands": [
+    {
+      "at_ms": 0,
+      "command": "AT+CPIN?",
+      "command_bytes": {
+        "bytes": "AT+CPIN?\r\n",
+        "hex": "41542b4350494e3f0d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+CPIN?\r\n+CPIN: SIM PUK\r\nOK\r\n",
+        "hex": "41542b4350494e3f0d0a2b4350494e3a2053494d2050554b0d0a4f4b0d0a"
+      }
+    }
+  ],
+  "events": [],
+  "faults": {},
+  "final_state": {
+    "ber": 99,
+    "echo_enabled": true,
+    "is_simulated": true,
+    "mcc": 0,
+    "mnc": 0,
+    "modem_state": "ready",
+    "operator_name": "BharatSim",
+    "pin_retries_left": 3,
+    "puk_retries_left": 10,
+    "rat": "none",
+    "reg_state": "not_registered",
+    "restart_count": 0,
+    "roaming": false,
+    "rssi": 99,
+    "rssi_dbm": -32768,
+    "signal_bars": 0,
+    "sim_state": "puk_required"
+  },
+  "final_time_ms": 2,
+  "name": "SIM PUK required",
+  "remaining_output_bytes": {
+    "bytes": "",
+    "hex": ""
+  },
+  "scenario": "sim_puk_required",
+  "seed": 104,
+  "simulated": true
+}

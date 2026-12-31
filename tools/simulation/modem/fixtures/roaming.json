@@ -1,0 +1,73 @@
+{
+  "commands": [
+    {
+      "at_ms": 0,
+      "command": "AT+CREG?",
+      "command_bytes": {
+        "bytes": "AT+CREG?\r\n",
+        "hex": "41542b435245473f0d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+CREG?\r\n+CREG: 0,5,\"0001\",\"0002\",7\r\nOK\r\n",
+        "hex": "41542b435245473f0d0a2b435245473a20302c352c2230303031222c2230303032222c370d0a4f4b0d0a"
+      }
+    },
+    {
+      "at_ms": 2,
+      "command": "AT+COPS?",
+      "command_bytes": {
+        "bytes": "AT+COPS?\r\n",
+        "hex": "41542b434f50533f0d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+COPS?\r\n+COPS: 0,2,\"405854\",7\r\nOK\r\n",
+        "hex": "41542b434f50533f0d0a2b434f50533a20302c322c22343035383534222c370d0a4f4b0d0a"
+      }
+    },
+    {
+      "at_ms": 4,
+      "command": "AT+CSQ",
+      "command_bytes": {
+        "bytes": "AT+CSQ\r\n",
+        "hex": "41542b4353510d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+CSQ\r\n+CSQ: 31,7\r\nOK\r\n",
+        "hex": "41542b4353510d0a2b4353513a2033312c370d0a4f4b0d0a"
+      }
+    }
+  ],
+  "events": [],
+  "faults": {},
+  "final_state": {
+    "ber": 7,
+    "echo_enabled": true,
+    "is_simulated": true,
+    "mcc": 405,
+    "mnc": 854,
+    "modem_state": "ready",
+    "operator_name": "",
+    "pin_retries_left": 3,
+    "puk_retries_left": 10,
+    "rat": "lte",
+    "reg_state": "roaming",
+    "restart_count": 0,
+    "roaming": true,
+    "rssi": 31,
+    "rssi_dbm": -51,
+    "signal_bars": 4,
+    "sim_state": "ready"
+  },
+  "final_time_ms": 6,
+  "name": "Roaming",
+  "remaining_output_bytes": {
+    "bytes": "",
+    "hex": ""
+  },
+  "scenario": "roaming",
+  "seed": 107,
+  "simulated": true
+}
