@@ -1117,6 +1117,7 @@ set_tests_properties(host_test_hmem_lifecycle PROPERTIES LABELS "mm;hmem")
 add_executable(host_test_robotics_demo
     robotics/test_robotics_demo.c
     ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
     ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
     ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c
     ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
@@ -1128,10 +1129,27 @@ target_include_directories(host_test_robotics_demo PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include)
 add_test(NAME host_test_robotics_demo COMMAND host_test_robotics_demo)
 
+add_executable(host_test_robotics_control
+    robotics/test_robotics_control.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/actuator_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/robotics_demo.c)
+target_include_directories(host_test_robotics_control PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_test_robotics_control COMMAND host_test_robotics_control)
+set_tests_properties(host_test_robotics_control PROPERTIES LABELS "robotics;simulation")
+
 add_executable(host_test_sensor_acquisition
     services/test_sensor_acquisition.c
     ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
     ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
     ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c)
 target_include_directories(host_test_sensor_acquisition PRIVATE
     ${CMAKE_SOURCE_DIR}
@@ -2108,6 +2126,48 @@ if(BHARAT_BUILD_HOST_TESTS)
     add_test(NAME host_test_android_binder COMMAND test_android_binder)
     set_tests_properties(host_test_android_binder PROPERTIES LABELS "personality;android")
 
+    add_executable(test_android_binder_protocol
+        compat/android/test_android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_dist.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
+    )
+    target_include_directories(test_android_binder_protocol PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(test_android_binder_protocol PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_test_android_binder_protocol COMMAND test_android_binder_protocol)
+    set_tests_properties(host_test_android_binder_protocol PROPERTIES LABELS "personality;android")
+
+    add_executable(demo_android_binder_protocol
+        compat/android/demo_android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_dist.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
+    )
+    target_include_directories(demo_android_binder_protocol PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(demo_android_binder_protocol PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_demo_android_binder_protocol COMMAND demo_android_binder_protocol)
+    set_tests_properties(host_demo_android_binder_protocol PROPERTIES LABELS "personality;android")
+
     add_executable(test_android_security
         compat/android/test_android_security.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
@@ -2527,6 +2587,29 @@ target_compile_options(test_netstack_tcp_flow_control PRIVATE -UNDEBUG -Wall -We
 add_test(NAME host_test_netstack_tcp_flow_control COMMAND test_netstack_tcp_flow_control)
 set_tests_properties(host_test_netstack_tcp_flow_control PROPERTIES LABELS "netstack;network;ipc;tcp;flowcontrol")
 
+add_executable(test_netstack_tcp_reliability
+    test_netstack_tcp_reliability.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_tcp_reliability PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_tcp_reliability PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_tcp_reliability PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_tcp_reliability COMMAND test_netstack_tcp_reliability)
+set_tests_properties(host_test_netstack_tcp_reliability PROPERTIES LABELS "netstack;network;ipc;tcp;reliability")
+
 add_executable(test_netstack_udp_dns
     test_netstack_udp_dns.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
@@ -2719,6 +2802,7 @@ add_executable(host_test_robot_platform
     platform/qemu/robot/test_robot_platform.c
     ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
     ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
     ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
     ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c)
 target_include_directories(host_test_robot_platform PRIVATE
@@ -3226,6 +3310,7 @@ add_executable(host_test_sensor_trace_replay
     drivers/test_sensor_trace_replay.c
     ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
     ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
 )
 target_include_directories(host_test_sensor_trace_replay PRIVATE
     ${CMAKE_SOURCE_DIR}

@@ -2,19 +2,23 @@
 #include "hal/hal_discovery.h"
 #include "../include/riscv_priv.h"
 #include "../../arch/riscv/boot/sbi.h"
-#include "bharat/cpu_limits.h"
+#include "../include/riscv_sstc.h"
 #include "hal/hal.h"
 
 static uint32_t g_timer_timebase_freq_lo = 10000000U; /* a guess, until the device tree says it */
 static hal_timer_rate_t g_timer_rate = HAL_TIMER_RATE_GUESSED;
-static uint32_t g_timer_interval; /* time counter steps per tick */
-static uint32_t g_deadline_lo[MAX_CPUS]; /* the comparator cannot be read back */
+#if !defined(BHARAT_RISCV_PRIV_MODE_M)
+static bool g_has_sstc;
+#endif
 
-static void rv32_set_deadline(uint64_t deadline) {
-    g_deadline_lo[hal_cpu_get_id()] = (uint32_t)deadline;
+void hal_timer_set_deadline(uint64_t deadline) {
 #if defined(BHARAT_RISCV_PRIV_MODE_M)
     sbi_set_timer(deadline);
 #else
+    if (g_has_sstc) {
+        riscv_write_stimecmp(deadline);
+        return;
+    }
     /* RV32 passes a 64-bit argument in two registers. */
     sbi_call_simple(SBI_EXT_TIME, 0, (long)(uint32_t)deadline, (long)(uint32_t)(deadline >> 32), 0);
 #endif
@@ -27,44 +31,20 @@ void hal_timer_init(void) {
         g_timer_timebase_freq_lo = discovery->timers[0].frequency;
         g_timer_rate = HAL_TIMER_RATE_STATED;
     }
+#if !defined(BHARAT_RISCV_PRIV_MODE_M)
+    g_has_sstc = discovery && discovery->riscv_sstc == RISCV_SSTC_ALL;
+#endif
 }
 
 void hal_timer_init_cpu_local(uint32_t cpu_id) {
     (void)cpu_id;
-    rv32_set_deadline(UINT64_MAX); /* silent until a tick or a deadline is set */
+    hal_timer_set_deadline(UINT64_MAX); /* silent until a tick or a deadline is set */
     __asm__ volatile("csrs " RV_IE ", %0" : : "r"(1U << RV_IRQ_TIMER));
 }
 
-// hal_timer_isr: called by trap dispatcher on timer interrupt
-void hal_timer_isr(void) {
-    uint64_t now = hal_timer_read_counter();
-    uint32_t late = (uint32_t)now - g_deadline_lo[hal_cpu_get_id()];
-    rv32_set_deadline(now + hal_timer_next_tick(g_timer_interval, late));
-    hal_timer_tick();
-}
-
-int hal_timer_source_init(uint32_t tick_hz) {
-    if (tick_hz == 0U) return -1;
-    g_timer_interval = (uint32_t)hal_timer_read_freq() / tick_hz;
-    if (g_timer_interval == 0U) return -1;
-    rv32_set_deadline(hal_timer_read_counter() + g_timer_interval);
-    __asm__ volatile("csrs " RV_IE ", %0" : : "r"(1U << RV_IRQ_TIMER));
+int hal_timer_event_start(void) {
+    hal_timer_init_cpu_local(0U); /* the boot CPU comes only here */
     return 0;
-}
-
-int hal_timer_tick_start(uint32_t tick_hz) {
-    return hal_timer_source_init(tick_hz);
-}
-
-void hal_timer_program_periodic(uint64_t ns) {
-    hal_timer_program_oneshot(ns); /* each interrupt sets the next one */
-}
-
-void hal_timer_program_oneshot(uint64_t ns) {
-    uint64_t ticks;
-    if (hal_timer_ns_to_ticks_ceil(ns, (uint64_t)g_timer_timebase_freq_lo, &ticks)) {
-        rv32_set_deadline(hal_timer_read_counter() + ticks);
-    }
 }
 
 uint64_t hal_timer_read_counter(void) {
@@ -82,10 +62,6 @@ uint64_t hal_timer_read_freq(void) {
     return (uint64_t)g_timer_timebase_freq_lo;
 }
 
-uint64_t hal_timer_monotonic_ticks_arch(void) {
-    return hal_timer_read_counter();
-}
-
 bool hal_timer_is_per_cpu(void) {
     return true;
 }
@@ -94,7 +70,7 @@ void hal_timer_arch_get_caps(hal_timer_caps_t *caps) {
     caps->has_counter = true;
     caps->has_monotonic_ns = true;
     caps->has_precise_oneshot = false; // Degraded: untested precision due to missing calibration.
-    caps->has_native_absolute_deadline = false;
+    caps->has_native_absolute_deadline = true;
     caps->is_per_cpu = true;
     caps->rate = g_timer_rate;
 }

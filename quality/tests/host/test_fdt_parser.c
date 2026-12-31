@@ -30,7 +30,7 @@ typedef struct {
     uint8_t bytes[2048];
     uint32_t used; /* cells after the header */
 } tree_t;
-static const char tree_names[] = "compatible\0reg\0interrupt-map\0phandle\0#interrupt-cells\0#address-cells";
+static const char tree_names[] = "compatible\0reg\0interrupt-map\0phandle\0#interrupt-cells\0#address-cells\0riscv,isa";
 
 static void add(tree_t *t, uint32_t value) {
     ((uint32_t *)(void *)(t->bytes + sizeof(struct fdt_header)))[t->used++] = cpu_to_fdt32(value);
@@ -112,7 +112,51 @@ static bool test_pins(void) {
     return pins_are(pins_of(gic, 10U, true, 2U), 0U, 0U, 0U, 0U);
 }
 
+/* The comparator of supervisor mode counts only if every CPU has it */
+static bool test_sstc(void) {
+    static const struct { const char *isa[2]; uint32_t expected; } cases[] = {
+        {{NULL, NULL}, RISCV_SSTC_UNKNOWN},
+        {{"rv64imac_zba_sstc_svadu", "rv64imac_sstc"}, RISCV_SSTC_ALL},
+        {{"rv64imac_sstc", "rv64imac"}, RISCV_SSTC_NOT_ALL},
+        {{"rv64imac", "rv64imac_sstc"}, RISCV_SSTC_NOT_ALL},
+        {{"rv64imac_sstcx", NULL}, RISCV_SSTC_NOT_ALL},
+        {{"rv64imac_xsstc", NULL}, RISCV_SSTC_NOT_ALL},
+        {{"rv64imac_sst", NULL}, RISCV_SSTC_NOT_ALL},
+    };
+    for (uint32_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        tree_t t;
+        system_discovery_t found;
+        memset(&t, 0, sizeof(t));
+        memset(&found, 0, sizeof(found));
+        for (uint32_t cpu = 0; cpu < 2U && cases[i].isa[cpu]; ++cpu) {
+            const char *isa = cases[i].isa[cpu];
+            add(&t, FDT_BEGIN_NODE);
+            add_text(&t, "cpu@0");
+            add(&t, FDT_PROP);
+            add(&t, (uint32_t)strlen(isa) + 1U);
+            add(&t, (uint32_t)sizeof(tree_names) - (uint32_t)sizeof("riscv,isa"));
+            add_text(&t, isa);
+            add(&t, FDT_END_NODE);
+        }
+        add(&t, FDT_END);
+        struct fdt_header *header = (struct fdt_header *)(void *)t.bytes;
+        header->magic = cpu_to_fdt32(FDT_MAGIC);
+        header->totalsize = cpu_to_fdt32(sizeof(t.bytes));
+        header->off_dt_struct = cpu_to_fdt32(sizeof(*header));
+        header->size_dt_struct = cpu_to_fdt32(4U * t.used);
+        header->off_dt_strings = cpu_to_fdt32(1900U);
+        header->size_dt_strings = cpu_to_fdt32(sizeof(tree_names));
+        memcpy(t.bytes + 1900U, tree_names, sizeof(tree_names));
+        if (fdt_parse_discovery(t.bytes, &found) != 0 || found.riscv_sstc != cases[i].expected) {
+            printf("sstc case %u: %u\n", i, found.riscv_sstc);
+            return false;
+        }
+    }
+    return true;
+}
+
 int main() {
+    if (!test_sstc()) return 1;
     printf("Starting FDT Parser advanced bounds tests\n");
 
     uint8_t buffer[512];

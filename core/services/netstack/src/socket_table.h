@@ -51,9 +51,32 @@ typedef struct {
     uint8_t  tcp_fin_wait_2_armed; // 1 when FIN_WAIT_2 expiry deadline is active
     uint64_t tcp_fin_wait_2_deadline_ms; // Monotonic deadline for FIN_WAIT_2 -> CLOSED
     uint8_t  tcp_app_closed;   // 1 when application closed; slot retained for protocol teardown
-    uint32_t tcp_rto_ms;       // Initial retransmission timeout (ms)
+    uint32_t tcp_rto_ms;       // Current retransmission timeout (ms), adaptive
+    uint32_t tcp_initial_rto_ms; // Configured base RTO restored on reset
+    uint32_t tcp_srtt_q8;      // Smoothed RTT estimate (1/8 ms units)
+    uint32_t tcp_rttvar_q8;    // RTT variance estimate (1/8 ms units)
+    uint32_t tcp_rtt_samples;  // Accepted RTT samples on this connection
+    uint32_t tcp_rtt_rejected; // Rejected (Karn/invalid) RTT samples
+    uint32_t tcp_timeout_events; // Retry-limit timeout terminations
+    uint8_t  tcp_rtt_valid;    // 1 after the first accepted RTT sample
     uint32_t tcp_retx_count;   // Count of retransmissions emitted on this socket
     uint64_t tcp_time_wait_deadline_ms; // Monotonic deadline for TIME_WAIT -> CLOSED
+
+    // Congestion control state (fixed-size, byte-counted)
+    uint32_t tcp_cwnd;                 // Congestion window (bytes)
+    uint32_t tcp_ssthresh;             // Slow-start threshold (bytes)
+    uint32_t tcp_cc_acked_bytes;       // Cumulative acknowledged payload bytes
+    uint32_t tcp_dup_acks;             // Duplicate ACK counter
+    uint32_t tcp_recover_seq;          // Recovery boundary (SND.NXT at entry)
+    uint32_t tcp_cc_fast_retx;         // Fast retransmissions emitted
+    uint32_t tcp_cc_recovery_episodes; // Fast recovery episodes entered
+    uint32_t tcp_cc_timeout_reductions;// Timeout-induced cwnd reductions
+    uint32_t tcp_cc_backpressure;      // Sends rejected by cwnd
+    uint32_t tcp_cc_peak_inflight;     // Peak in-flight bytes observed
+    uint64_t tcp_cc_last_tx_ms;        // Monotonic time of last accepted send
+    uint8_t  tcp_cc_state;             // tcp_cc_state_t
+    uint8_t  tcp_cc_in_recovery;       // 1 while fast recovery is active
+    uint8_t  tcp_cc_last_tx_valid;     // 1 when tcp_cc_last_tx_ms is set
 
     // Listener backlog queue (zero dynamic allocation)
     int      tcp_parent_id;    // Listener socket ID, or -1 if standalone/accepted

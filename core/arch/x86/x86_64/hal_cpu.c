@@ -363,10 +363,6 @@ void isr204(void);
 void isr205(void);
 void isr_ignore(void);
 
-void hal_timer_isr(void) {
-  hal_timer_tick();
-}
-
 // --- APIC Definitions ---
 #define APIC_BASE 0xFEE00000
 #define APIC_SIVR 0xFEE000F0

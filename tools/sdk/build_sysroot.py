@@ -38,6 +38,9 @@ def make_plan(args: argparse.Namespace) -> Dict[str, Any]:
         out_dir=args.out_dir,
         repo_root=root,
         presets_file=presets_file,
+        sdk_project=bool(getattr(args, "sdk_project", False)),
+        memory_model=getattr(args, "memory_model", None),
+        toolchain_file=getattr(args, "toolchain_file", None),
     )
 
 
@@ -80,6 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--build-type", default=None, help="CMake build type (Debug/Release/RelWithDebInfo/MinSizeRel)")
     parser.add_argument("--out-dir", required=True, help="Safe output directory for the sysroot")
     parser.add_argument("--dry-run", action="store_true", help="Print the deterministic plan without executing or writing")
+    parser.add_argument("--sdk-project", action="store_true", help="Plan/build the standalone interface/sdk project instead of the root preset build")
+    parser.add_argument("--memory-model", default=None, help="NATIVE memory model (MMU_FULL, MMU_LITE, MPU_ONLY)")
+    parser.add_argument("--toolchain-file", default=None, help="Toolchain file override (for example delivery/cmake/toolchains/x86_64-gcc.cmake)")
     parser.add_argument("--repo-root", default=None, help="Repository root containing CMakePresets.json")
     parser.add_argument("--presets-file", default=None, help="Alternative CMakePresets.json for the plan")
     return parser

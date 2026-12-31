@@ -55,10 +55,12 @@ const hal_timer_caps_t *hal_timer_get_capabilities(void) { return &g_timer_caps;
 void hal_cpu_wait_for_interrupt(void) { hal_cpu_halt(); }
 static uint64_t g_timer_ns[MAX_CPUS]; /* the one-shot time of each CPU's timer, or 0 for the tick */
 static uint32_t g_timer_programmed;
-void hal_timer_program_oneshot(uint64_t ns) { g_timer_ns[g_cpu] = ns; g_timer_programmed++; }
-void hal_timer_program_periodic(uint64_t ns) {
-  assert(ns == 1000000U);
-  g_timer_ns[g_cpu] = 0U;
+static uint64_t g_timer_due[MAX_CPUS];
+void hal_timer_set_next_tick(uint64_t when) {
+  const bool stopped = g_cpu_locals[g_cpu].runqueue.tick_stopped;
+  assert(when > g_now && (stopped || when - g_now <= 1000000U));
+  g_timer_ns[g_cpu] = stopped ? when - g_now : 0U;
+  g_timer_due[g_cpu] = when;
   g_timer_programmed++;
 }
 void arch_cpu_relax(void) {}

@@ -90,7 +90,7 @@ void sched_tick_restart(sched_rq_t *rq) {
   if (rq->tick_stopped) {
     sched_tick_catch_up(rq);
     __atomic_store_n(&rq->tick_stopped, false, __ATOMIC_RELEASE);
-    hal_timer_program_periodic(BH_KTIME_NS_PER_SEC / rq->tick_hz);
+    hal_timer_set_next_tick(rq->tick_time + rq->tick_length);
   }
 }
 
@@ -171,8 +171,7 @@ void sched_tick_prepare_idle(void) {
   sched_tick_add_passed(rq, now);
   rq->tick_stopped_until = until;
   __atomic_store_n(&rq->tick_stopped, true, __ATOMIC_RELEASE);
-  hal_timer_program_oneshot((wake_time - now) * (BH_KTIME_NS_PER_SEC / rq->tick_hz) /
-                            rq->tick_length);
+  hal_timer_set_next_tick(wake_time);
 }
 
 void sched_idle_loop(void) {

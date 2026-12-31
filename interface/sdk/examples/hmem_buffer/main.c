@@ -1,9 +1,9 @@
 #include <bharat/hmem.h>
 #include <bharat/os.h>
 #include <stdint.h>
-#include <string.h>
 
-/* HOST-runnable example using the SDK HOST HMEM implementation. */
+/* HMEM example using the SDK public API. It has no hosted libc dependency so it
+ * builds unchanged for both the HOST and NATIVE SDK backends. */
 int main(void) {
     bharat_hmem_desc_v1_t desc = {
         .version = BH_HMEM_DESC_VERSION_1,
@@ -24,7 +24,8 @@ int main(void) {
         if (((const unsigned char *)mapped)[i] != 0u)
             return 3;
     }
-    memset(mapped, 0x5a, 64u);
+    for (size_t i = 0u; i < 64u; ++i)
+        ((volatile unsigned char *)mapped)[i] = 0x5au;
     if (bh_hmem_sync_for_device(handle, 0u, 64u) != BH_OK)
         return 4;
     if (bh_hmem_unmap_cpu(handle) != BH_OK)

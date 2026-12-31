@@ -50,6 +50,7 @@ def _cmd_check_artifacts(args: argparse.Namespace) -> int:
         expected_backend=args.expected_backend,
         expected_version=args.expected_version,
         expected_profile=args.expected_profile,
+        expected_memory_model=args.expected_memory_model,
         expected_build_type=args.expected_build_type,
         expected_preset=args.expected_preset,
         required_libraries=args.required_libraries,
@@ -81,6 +82,7 @@ def _cmd_check_sysroot(args: argparse.Namespace) -> int:
         expected_backend=args.expected_backend,
         expected_version=args.expected_version,
         expected_profile=args.expected_profile,
+        expected_memory_model=args.expected_memory_model,
         expected_build_type=args.expected_build_type,
         expected_preset=args.expected_preset,
         required_libraries=args.required_libraries,
@@ -140,6 +142,7 @@ def _add_artifact_options(parser: argparse.ArgumentParser, include_sdk_dir: bool
     parser.add_argument("--expected-backend", help="Expected backend (HOST or NATIVE)")
     parser.add_argument("--expected-version", help="Expected SDK version")
     parser.add_argument("--expected-profile", help="Expected device profile")
+    parser.add_argument("--expected-memory-model", help="Expected NATIVE memory model (MMU_FULL, MMU_LITE, MPU_ONLY)")
     parser.add_argument("--expected-build-type", help="Expected CMake build type")
     parser.add_argument("--expected-preset", help="Expected configure preset")
     parser.add_argument(
@@ -172,6 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sys.add_argument("--expected-backend")
     p_sys.add_argument("--expected-version")
     p_sys.add_argument("--expected-profile")
+    p_sys.add_argument("--expected-memory-model")
     p_sys.add_argument("--expected-build-type")
     p_sys.add_argument("--expected-preset")
     p_sys.add_argument("--required-libraries", nargs="*", default=list(ALL_LIBRARIES))

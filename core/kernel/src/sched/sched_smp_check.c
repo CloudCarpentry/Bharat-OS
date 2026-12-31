@@ -3,6 +3,7 @@
 #include "hal/hal_boot.h"
 #include "hal/hal_ipi.h"
 #include "hal/hal_memops.h"
+#include "hal/hal_timer.h"
 #include "console/console_core.h"
 #include "capability/cap_smp_check.h"
 #include "mm/rt_pool.h"
@@ -32,6 +33,8 @@ static uint32_t g_cap_mask;  /* shared capabilities, and none outlived a revoke 
 #if defined(BHARAT_KMEM_RT_STRICT)
 static uint32_t g_rt_memory_mask; /* a real-time thread got what is reserved, and then nothing */
 #endif
+static uint32_t g_timer_mask; /* the timer kept to near, far, past and endless times */
+
 static uint32_t g_move_laps[MAX_SUPPORTED_CORES];
 static uint32_t g_move_errors;
 static uint32_t g_exit_runs[MAX_SUPPORTED_CORES];
@@ -116,6 +119,38 @@ static bool run_exit_probe(uint32_t target, bool terminate) {
 }
 
 /* All CPUs run this at once, so creation, exit and freeing also overlap. */
+/* Sets a time and waits for its interrupt. True if it came, and not before the time. */
+static bool timer_comes(uint64_t when, uint64_t limit) {
+  sched_rq_t *rq = sched_local_rq();
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  /* An interrupt of kernel code leaves its tick for later */
+  const uint32_t before = __atomic_load_n(&rq->deferred_ticks, __ATOMIC_RELAXED);
+  hal_timer_set_next_tick(when);
+  hal_irq_restore(irq_state);
+  while (__atomic_load_n(&rq->deferred_ticks, __ATOMIC_RELAXED) == before) {
+    if (hal_timer_read_counter() >= limit) return false;
+  }
+  return hal_timer_read_counter() >= when;
+}
+
+static void check_timer(uint32_t core) {
+  sched_rq_t *rq = sched_local_rq();
+  const uint64_t tick = rq->tick_length;
+  const uint64_t second = tick * rq->tick_hz;
+  uint64_t now = hal_timer_read_counter();
+  bool good = timer_comes(now + 1U, now + second) && timer_comes(now, now + second) &&
+              timer_comes(0U, now + second);
+  now = hal_timer_read_counter();
+  good = good && timer_comes(now + 5U * tick, now + second);
+  now = hal_timer_read_counter();
+  good = good && !timer_comes(UINT64_MAX, now + 3U * tick);
+
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  hal_timer_set_next_tick(rq->tick_time + tick);
+  hal_irq_restore(irq_state);
+  if (good) __atomic_fetch_or(&g_timer_mask, 1U << core, __ATOMIC_RELEASE);
+}
+
 static void check_exit(uint32_t core, uint32_t online) {
   for (uint32_t i = 0; i < SMP_CHECK_EXIT_ROUNDS; ++i) {
     bool terminate = (i % 2U) != 0U;
@@ -280,7 +315,7 @@ static void print_mask(const char *name, uint32_t mask) {
 void sched_smp_check_run(uint32_t core) {
   static bool done[MAX_SUPPORTED_CORES];
   uint32_t online = bh_smp_get_online_core_count();
-  if (done[core] || online < 2U || online > 32U) {
+  if (!SCHED_HAS_OTHER_CPUS || done[core] || online < 2U || online > 32U) {
     return;
   }
   done[core] = true;
@@ -289,6 +324,7 @@ void sched_smp_check_run(uint32_t core) {
   if (hal_memops_is_registered(sched_current_core_or_panic())) {
     __atomic_fetch_or(&g_ran_mask, 1U << sched_current_core_or_panic(), __ATOMIC_RELEASE);
   }
+  check_timer(core);
   if (core != 0U) {
     check_exit(core, online);
     check_move(core);
@@ -307,6 +343,9 @@ void sched_smp_check_run(uint32_t core) {
   }
   (void)wait_for_mask(&g_ping_mask, expected);
   print_mask("SMP_IPI_MASK: ", __atomic_load_n(&g_ping_mask, __ATOMIC_ACQUIRE));
+
+  (void)wait_for_mask(&g_timer_mask, expected);
+  print_mask("SMP_TIMER_MASK: ", __atomic_load_n(&g_timer_mask, __ATOMIC_ACQUIRE));
 
   check_exit(core, online);
   (void)wait_for_mask(&g_exit_mask, expected);

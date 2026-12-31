@@ -13,6 +13,7 @@ see_also:
   - toolchain_guide.md
   - ../reviews/BH-SDK-006A.md
   - ../reviews/BH-SDK-006B.md
+  - ../reviews/BH-SDK-006C.md
 ---
 
 # Bharat-OS SDK developer guide
@@ -44,12 +45,104 @@ Run commands from the repository root.
 interface/sdk/bin/bh-clang interface/sdk/examples/hello/main.c -o hello.bh
 ./hello.bh
 
-# Standalone SDK build, tests and install.
+# Standalone SDK build, tests and install (HOST).
 cmake -S interface/sdk -B build/sdk -DBHARAT_SDK_BUILD_TESTS=ON
 cmake --build build/sdk
 ctest --test-dir build/sdk --output-on-failure
 cmake --install build/sdk --prefix "$PWD/bharat-sdk"
 ```
+
+## NATIVE SDK build and packaging
+
+The NATIVE build compiles the authoritative Bharat-OS runtime and syscall
+sources into the existing SDK libraries and generates syscall numbers with
+`tools/abi/syscall_abi.py --generate`. It requires an explicit toolchain file,
+`BHARAT_SDK_ARCH` and `BHARAT_SDK_PROFILE` (or `BHARAT_DEVICE_PROFILE`). The
+memory model is derived from the architecture/profile unless
+`BHARAT_SDK_MEMORY_MODEL` is set explicitly. HOST and NATIVE builds and
+packages cannot be mixed.
+
+For x86_64 with the available GCC cross toolchain (from the repository root):
+
+```sh
+# NATIVE SDK build with tests and examples.
+cmake -S interface/sdk -B build/sdk-native-x86_64 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=../../delivery/cmake/toolchains/x86_64-gcc.cmake \
+  -DBHARAT_SDK_BACKEND=NATIVE \
+  -DBHARAT_SDK_ARCH=x86_64 \
+  -DBHARAT_SDK_PROFILE=DESKTOP \
+  -DBHARAT_SDK_MEMORY_MODEL=MMU_FULL \
+  -DBHARAT_SDK_BUILD_TESTS=ON \
+  -DBHARAT_SDK_BUILD_EXAMPLES=ON
+cmake --build build/sdk-native-x86_64
+ctest --test-dir build/sdk-native-x86_64 --output-on-failure
+
+# Clean installed sysroot plus manifest (required by bh-clang NATIVE links).
+python3 tools/sdk/build_sysroot.py \
+  --preset x86_64-qemu-desktop-debug --build-type Debug \
+  --backend NATIVE --sdk-project \
+  --toolchain-file delivery/cmake/toolchains/x86_64-gcc.cmake \
+  --out-dir build/sysroot-native-x86_64-gcc
+
+python3 tools/sdk/check_sdk.py check-sysroot \
+  --sysroot build/sysroot-native-x86_64-gcc --headers \
+  --expected-backend NATIVE --expected-arch x86_64 \
+  --expected-memory-model MMU_FULL --json
+```
+
+For ARM64, use a matching `aarch64-*` toolchain and
+`-DBHARAT_SDK_ARCH=arm64`; RISC-V, ARM32 and PIE/MPU paths use the same build
+system and identity checks. Use `--preset arm64-edge --build-type Release
+--backend NATIVE --sdk-project --toolchain-file <arm64-toolchain>` for an
+ARM64 package.
+
+### Native application compile and link commands
+
+External CMake consumers use the installed package (the toolchain file must be
+an absolute path or relative to the consumer source directory):
+
+```sh
+cmake -S /path/to/app -B /tmp/app-build -G Ninja \
+  -DCMAKE_PREFIX_PATH="$PWD/build/sysroot-native-x86_64-gcc" \
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/delivery/cmake/toolchains/x86_64-gcc.cmake"
+cmake --build /tmp/app-build
+```
+
+The installed `Bharat::sdk` target supplies freestanding compile definitions,
+architecture/memory-model definitions, `-nostdlib`, entry selection and the
+required SDK libraries. The package rejects a consumer requesting another
+backend, architecture, profile or memory model.
+
+`bh-clang` produces the same deterministic command and validates the manifest:
+
+```sh
+export BHARAT_SDK_BACKEND=NATIVE
+export BHARAT_SDK_ARCH=x86_64
+export BHARAT_SDK_TOOLCHAIN="$PWD/delivery/cmake/toolchains/x86_64-gcc.cmake"
+export BHARAT_SDK_BUILD_DIR="$PWD/build/sysroot-native-x86_64-gcc"
+interface/sdk/bin/bh-clang interface/sdk/examples/hello/main.c -o hello.bh
+interface/sdk/bin/bh-clang interface/sdk/examples/hmem_buffer/main.c \
+  -lbharat_compute -o hmem_buffer.bh
+```
+
+The wrapper uses freestanding flags, the target architecture flags, the
+kernel's low identity base on x86_64 (`-Ttext-segment` for GNU ld, `--image-base`
+for Clang/LLD), `-nostdlib -no-pie -Wl,-z,noexecstack -Wl,-u,_start` and never
+adds HOST `-pthread`. With an installed prefix it reads headers from
+`<prefix>/include` and archives from `<prefix>/lib` (or the flat build
+output directory).
+
+Missing-toolchain, missing-architecture and compiler-target mismatch
+configurations fail with clear messages. Missing authoritative runtime sources
+or generated syscall output also fail configure.
+
+### Guest execution
+
+QEMU is not installed in the current verification environment, so guest
+execution is **BLOCKED**. Once QEMU and a matching Bharat-OS image are
+available, boot the image with the generated `bharat_example_*` or external
+ELF and capture the guest console. Until that runs, only compile, link and
+package evidence is claimed for the NATIVE examples.
 
 WSL uses the same Linux commands from the WSL shell. Keep the repository in
 the Linux filesystem (for example `~/src/Bharat-OS`) for predictable file
@@ -249,9 +342,12 @@ It reports:
   header set. These findings carry a classification such as valid private
   implementation dependency or architecture/authority work.
 
-BH-SDK-006B fixed the sensor and actuator UAPI packaging errors. The audit
-reports no errors for the current tree; five native implementation warnings
-remain classified and documented in `docs/reviews/BH-SDK-006B.md`.
+BH-SDK-006B fixed the sensor and actuator UAPI packaging errors. BH-SDK-006C
+resolved the two native build-integration defects (the direct `bh_syscall.h`
+and `bharat/syscalls.h` dependencies). The audit reports no errors for the
+current tree; four native implementation warnings remain classified as
+explicit private build-closure dependencies and are documented in
+`docs/reviews/BH-SDK-006C.md`.
 
 This is a static dependency audit. It is not proof that all headers compile.
 The clean-install `check_public_headers.cmake` test is the compile check for
@@ -272,9 +368,23 @@ ctest --test-dir build/sdk --output-on-failure
 python3 tools/sdk/check_sdk.py audit-headers --repo-root . --json
 ```
 
+# NATIVE compile/link/package tests (no host execution of bare-metal ELFs).
+cmake -S interface/sdk -B build/sdk-native-x86_64 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=../../delivery/cmake/toolchains/x86_64-gcc.cmake \
+  -DBHARAT_SDK_BACKEND=NATIVE -DBHARAT_SDK_ARCH=x86_64 \
+  -DBHARAT_SDK_PROFILE=DESKTOP -DBHARAT_SDK_MEMORY_MODEL=MMU_FULL \
+  -DBHARAT_SDK_BUILD_TESTS=ON -DBHARAT_SDK_BUILD_EXAMPLES=ON
+cmake --build build/sdk-native-x86_64
+ctest --test-dir build/sdk-native-x86_64 --output-on-failure
+```
+
 The CTest suite installs to a clean prefix, compiles every installed header
 with each available compiler in test scope, and builds/runs the separate CMake
-consumer before and after relocating the SDK install. The tests use mocked
-compilers, synthetic ELF/ar archives and temporary directories. Real native
-compile, link and execution remain `BLOCKED`/`NOT_RUN` where Clang, LLD or
-cross compilers are unavailable.
+consumer before and after relocating the SDK install on HOST. For NATIVE it
+builds and relocates the consumer, verifies its ELF architecture, links the
+acceptance examples with `Bharat::sdk`, and does not execute bare-metal ELFs on
+the host. The wrapper/Python tests use mocked compilers and synthetic ELF/ar
+archives for validation logic, while the x86_64 GCC NATIVE build links real
+generated headers and authoritative runtime artifacts. Guest execution and
+ARM64/RISC-V/Clang/LLD runs remain `BLOCKED`/`NOT_RUN` until those toolchains
+and QEMU are available.

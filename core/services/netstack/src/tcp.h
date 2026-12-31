@@ -130,7 +130,9 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 
 /* Retransmission & timer defaults (monotonic milliseconds) */
 #define TCP_INITIAL_RTO_MS    200u
+#define TCP_MIN_RTO_MS        200u
 #define TCP_MAX_RTO_MS        4000u
+#define TCP_RTO_GRANULARITY_MS 1u
 #define TCP_MAX_RETRIES       5u
 #define TCP_RETX_MAX_PAYLOAD  1460u
 #define TCP_RETX_POOL_SIZE    32u
@@ -140,6 +142,12 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 #define TCP_PERSIST_MAX_INTERVAL_MS 4000u
 #define TCP_PERSIST_MAX_PROBES 8u
 #define TCP_PERSIST_MAX_PROBES_LIMIT 32u
+
+/* Congestion control bounds (RFC 5681 baseline). Fixed-size, no allocation. */
+#define TCP_CC_MSS              1460u
+#define TCP_CC_INITIAL_CWND     4380u /* min(4*MSS, max(2*MSS, 4380)) */
+#define TCP_CC_MAX_CWND         65535u
+#define TCP_CC_DUP_ACK_THRESHOLD 3u
 
 /* Controllable monotonic millisecond clock callback for timers and tests */
 typedef uint64_t (*tcp_clock_fn_t)(void *ctx);
@@ -156,6 +164,45 @@ void tcp_set_output_hook(tcp_output_hook_t hook, void *ctx);
 /* Retransmission timer & controllable clock API */
 void tcp_set_clock(tcp_clock_fn_t clock_fn, void *ctx);
 int tcp_set_retx_config(int sock_id, uint32_t initial_rto_ms, uint8_t max_retries);
+
+/* Per-connection adaptive RTT estimate (RFC 6298, bounded to
+ * [TCP_MIN_RTO_MS, TCP_MAX_RTO_MS]). Values are read-only snapshots. */
+typedef struct {
+    uint32_t srtt_ms;              /* smoothed RTT (rounded ms) */
+    uint32_t rttvar_ms;            /* RTT variance (rounded ms) */
+    uint32_t rto_ms;               /* current retransmission timeout */
+    uint32_t samples;              /* accepted RTT samples on this socket */
+    uint32_t rejected_samples;     /* Karn/invalid RTT samples rejected */
+    uint32_t retransmissions;      /* retransmitted segments emitted */
+    uint32_t timeout_events;       /* retry-limit timeout terminations */
+} tcp_rtt_diagnostics_t;
+
+int tcp_get_rtt_diagnostics(int sock_id, tcp_rtt_diagnostics_t *out);
+
+/* Congestion-control state (lightweight Reno-style subset). */
+typedef enum {
+    TCP_CC_SLOW_START = 0,
+    TCP_CC_CONGESTION_AVOIDANCE,
+    TCP_CC_RECOVERY
+} tcp_cc_state_t;
+
+/* Per-connection congestion-control diagnostic snapshot. Read-only. */
+typedef struct {
+    uint32_t cwnd_bytes;             /* current congestion window */
+    uint32_t ssthresh_bytes;         /* slow-start threshold */
+    uint32_t in_flight_bytes;        /* SND.NXT - SND.UNA */
+    uint32_t acked_bytes;            /* cumulative acknowledged payload bytes */
+    uint32_t dup_acks;               /* duplicate ACKs in current episode */
+    uint32_t fast_retransmits;       /* fast retransmissions emitted */
+    uint32_t recovery_episodes;      /* fast recovery episodes entered */
+    uint32_t timeout_reductions;     /* timeout-induced cwnd reductions */
+    uint32_t backpressure_events;    /* sends rejected by cwnd */
+    uint32_t peak_inflight_bytes;    /* peak in-flight bytes observed */
+    uint8_t  state;                  /* tcp_cc_state_t */
+    uint8_t  in_recovery;            /* 1 while fast recovery is active */
+} tcp_cc_diagnostics_t;
+
+int tcp_get_cc_diagnostics(int sock_id, tcp_cc_diagnostics_t *out);
 int tcp_set_persist_config(int sock_id, uint32_t interval_ms, uint8_t max_probes);
 int tcp_timer_tick(void);
 int tcp_timer_poll(uint64_t now_ms);
@@ -190,6 +237,16 @@ typedef struct {
     uint32_t window_reopenings;    /* zero-window -> non-zero transitions */
     uint32_t stale_window_updates; /* rejected stale/reordered/invalid updates */
     uint32_t tx_after_recovery;    /* payload sends accepted after window reopening */
+    uint32_t rtt_samples;          /* accepted RTT samples */
+    uint32_t rtt_samples_rejected; /* Karn/invalid RTT samples rejected */
+    uint32_t current_rto_ms;       /* largest current RTO across active sockets */
+    uint32_t retransmissions;      /* retransmitted segments emitted */
+    uint32_t timeout_events;       /* retry-limit timeout terminations */
+    uint32_t fast_retransmits;     /* fast retransmissions emitted */
+    uint32_t recovery_episodes;    /* fast recovery episodes entered */
+    uint32_t timeout_reductions;   /* timeout-induced cwnd reductions */
+    uint32_t cc_backpressure;      /* sends rejected by congestion window */
+    uint32_t peak_inflight_bytes;  /* largest peak in-flight per socket */
 } tcp_diagnostics_t;
 
 void tcp_get_diagnostics(tcp_diagnostics_t *out);
