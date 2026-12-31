@@ -59,8 +59,8 @@ real-time priority only on CPUs where it has a budget.
 
 | Execution profile | Intended for production | Today |
 |---|---|---|
-| RT | On | Off, except in the target `arm64_rtos_mmu_lite_smp_budget_headless` |
-| MIX | On, for the real-time programs | Off |
+| RT | On | Off, except in test targets for all five architectures |
+| MIX | On, for the real-time programs | Off, except in test targets for ARM32 and RISC-V 32 |
 | GP | Not available, the fair policy stays | Not available |
 | Development and debug builds of RT and MIX | The product chooses | Off |
 
