@@ -738,6 +738,14 @@ add_executable(kernel.elf
     $<TARGET_OBJECTS:k_monitor>
 )
 bharat_skip_with_sanitizer(kernel.elf)
+if(BHARAT_RESPONSE_BENCHMARK)
+    # hold_times.c looks at these calls, and the kernel has no code for it
+    foreach(name hal_irq_save_disable hal_irq_restore hal_cpu_disable_interrupts
+            hal_cpu_enable_interrupts hal_cpu_wait_for_interrupt trap_handle
+            bh_syscall_entry_dispatch arch_enter_user arch_context_switch cap_invoke)
+        target_link_options(kernel.elf PRIVATE "LINKER:--wrap=${name}")
+    endforeach()
+endif()
 
 # Always enable kernel selftests for test builds
 set(BHARAT_ENABLE_KERNEL_SELFTESTS ON CACHE BOOL "Enable kernel self-tests")

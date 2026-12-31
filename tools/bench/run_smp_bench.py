@@ -125,7 +125,8 @@ def cpu_text(cpus: int) -> str:
     return "1 CPU" if cpus == 1 else f"{cpus} CPUs"
 
 
-def boot(command: list, programs: bool, timeout: int, log: Path) -> tuple:
+def read_until(command: list, finished, failures: tuple, timeout: int, log: Path) -> tuple:
+    """Boots until finished(output) is true. Returns what the guest wrote, and whether it was."""
     process = subprocess.Popen(command, cwd=REPO, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                errors="replace")
@@ -136,31 +137,34 @@ def boot(command: list, programs: bool, timeout: int, log: Path) -> tuple:
     try:
         for line in process.stdout:
             lines.append(line)
-            if any(mark in line for mark in FAILURES):
+            if any(mark in line for mark in failures):
                 # Keep what the guest still says about it
                 watchdog.cancel()
                 watchdog = threading.Timer(FAILURE_DRAIN_SECONDS, process.kill)
                 watchdog.start()
-            if "SMP_BENCH: COMPLETE" in line or "USER_INIT: BENCHMARK_OK" in line:
-                output = "".join(lines)
-                done = ("SMP_BENCH: COMPLETE" in output
-                        and (not programs or "USER_INIT: BENCHMARK_OK" in output))
-                if done:
-                    break
+            if "BENCH" in line and finished("".join(lines)):
+                done = True
+                break
     finally:
         watchdog.cancel()
         process.kill()
         process.wait()
         log.write_text("".join(lines), encoding="utf-8")
-    output = "".join(lines)
+    return "".join(lines), done
+
+
+def boot(command: list, programs: bool, timeout: int, log: Path) -> tuple:
+    output, done = read_until(
+        command, lambda text: "SMP_BENCH: COMPLETE" in text
+        and (not programs or "USER_INIT: BENCHMARK_OK" in text), FAILURES, timeout, log)
     result = parse_output(output)
     if not done:
         raise ValueError(f"the benchmark did not finish within {timeout} s, see {log}")
     return result, parse_sizes(output), parse_tails(output)
 
 
-def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Path,
-               instructions: bool = False) -> list:
+def build_command(name: str) -> tuple:
+    """Builds a target. Returns the command that boots it, and the directory of the build."""
     from tools.build.paths import get_manifest_dir
     from tools.build.target_resolver import resolve_yaml_target
     from tools.run.runner_qemu import build_qemu_command, load_run_manifest
@@ -169,8 +173,14 @@ def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Pa
     for action in ("build", "package"):
         subprocess.run([sys.executable, "tools/build.py", action, "--target-yaml", str(target)],
                        cwd=REPO, check=True, stdout=subprocess.DEVNULL)
-    manifest = get_manifest_dir(resolve_yaml_target(target), REPO) / "run-manifest.json"
-    command = build_qemu_command(load_run_manifest(manifest), "headless")
+    directory = get_manifest_dir(resolve_yaml_target(target), REPO)
+    manifest = load_run_manifest(directory / "run-manifest.json")
+    return build_qemu_command(manifest, "headless"), directory
+
+
+def run_target(name: str, cpu_counts: list, boots: int, timeout: int, output: Path,
+               instructions: bool = False) -> list:
+    command, _ = build_command(name)
     if instructions:
         command = counting_instructions(command)
     results = []

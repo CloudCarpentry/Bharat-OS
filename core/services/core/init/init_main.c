@@ -207,6 +207,9 @@ int services_init_main(void) {
 #if defined(BHARAT_SMP_BENCHMARK)
     if (init_runtime_vm_manager_ready()) init_run_benchmark(init_runtime_namesvc_cap());
 #endif
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    init_run_response_benchmark();
+#endif
     /* Remain the bootstrap authority until a supervisor accepts handoff. */
     while (1) {
       bharat_syscall(BH_SYS_SCHED_SLEEP, init_runtime_serve_desktop(), 0, 0, 0, 0, 0);

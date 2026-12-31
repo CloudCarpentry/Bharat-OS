@@ -6,6 +6,9 @@
 #include "arch/cpu_relax.h"
 #include "lock_watch.h"
 #include <hal/hal_cpu.h>
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+#include "hold_times.h"
+#endif
 
 typedef struct {
     atomic_t locked;
@@ -23,13 +26,25 @@ static inline void spin_lock(spinlock_t* lock) {
         // Architecture-specific wait hint to reduce contention/power.
         arch_cpu_relax();
     }
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    if (bh_hold_locked) bh_hold_locked(lock);
+#endif
 }
 
 static inline bool spin_trylock(spinlock_t* lock) {
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    if (__atomic_test_and_set(&lock->locked.value, __ATOMIC_ACQUIRE)) return false;
+    if (bh_hold_locked) bh_hold_locked(lock);
+    return true;
+#else
     return !__atomic_test_and_set(&lock->locked.value, __ATOMIC_ACQUIRE);
+#endif
 }
 
 static inline void spin_unlock(spinlock_t* lock) {
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    if (bh_hold_unlocked) bh_hold_unlocked(lock);
+#endif
     __atomic_clear(&lock->locked.value, __ATOMIC_RELEASE);
 }
 

@@ -1,9 +1,13 @@
 #ifndef BHARAT_BENCH_REPORT_H
 #define BHARAT_BENCH_REPORT_H
 
-#include <bharat/runtime/runtime.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#if !defined(BENCH_LOG) /* a program without the runtime library brings its own */
+#include <bharat/runtime/runtime.h>
+#define BENCH_LOG(line) bharat_runtime_log(line)
+#endif
 
 /* The lines that tools/bench/run_smp_bench.py reads, written by programs */
 
@@ -51,7 +55,7 @@ static inline void bench_report(const char *name, uint32_t home, uint64_t *sampl
     n = put_number(line, n, samples[count - 1U]);
     line[n++] = '\n';
     line[n] = '\0';
-    bharat_runtime_log(line);
+    BENCH_LOG(line);
 }
 
 /* How many samples of single operations, and what 50, 95 and 99 percent of them do not exceed */
@@ -66,7 +70,7 @@ static inline void bench_report_tail(const char *name, uint32_t home, uint64_t *
         n = put_number(line, n, samples[(count * percents[i] + 99U) / 100U - 1U]);
     line[n++] = '\n';
     line[n] = '\0';
-    bharat_runtime_log(line);
+    BENCH_LOG(line);
 }
 
 #endif

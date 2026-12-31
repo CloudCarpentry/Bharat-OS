@@ -227,6 +227,12 @@ if(NOT BHARAT_ENABLE_WATCHDOG AND
     message(FATAL_ERROR "A watchdog switch is on, but BHARAT_ENABLE_WATCHDOG is off")
 endif()
 option(BHARAT_SMP_BENCHMARK "Measure operations between CPUs after boot (benchmark images only)" OFF)
+option(BHARAT_RESPONSE_BENCHMARK "Measure how soon real-time programs run, and how long the kernel keeps them waiting (benchmark images only)" OFF)
+if(BHARAT_RESPONSE_BENCHMARK)
+    # Everywhere, because every user of spinlock.h has to call the recorder
+    add_compile_definitions(BHARAT_RESPONSE_BENCHMARK=1)
+    include_directories(${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel)
+endif()
 option(BHARAT_LINUX_BENCHMARK "Run Linux personality syscall benchmark instead of linux_hello (benchmark images only)" OFF)
 
 # Kernel heap backend is an explicit memory capability.  AUTO is only a
