@@ -218,6 +218,8 @@ Assign independent contributors/agents at the **subsystem level** to avoid merge
 - [Hardware Board Roadmap](HARDWARE-BOARD-ROADMAP.md) (`BH-BSP-001`..`010`, reference boards)
 - [Product Delivery & Nirmaan Roadmap](PRODUCT-DELIVERY-ROADMAP.md) (`BH-DEL-001`..`016`, image formats, pack structure)
 
+- [Time and timer production roadmap](TIME-PRODUCTION-ROADMAP.md) — BH-KRN-007, clock quality, RTC/NTP/NTS/PTP, hardware-adaptive scheduling and physical qualification.
+
 ### Industry Vertical Roadmaps
 - [Desktop, Mobile & AI Workstation](industries/desktop-mobile.md) (`BH-GUI-001`..`012`)
 - [Android Compatibility](industries/android.md) (`BH-AND-001`..`012`)

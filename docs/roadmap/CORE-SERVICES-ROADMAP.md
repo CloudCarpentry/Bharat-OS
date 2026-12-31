@@ -61,3 +61,9 @@ A single production-grade **Network Manager**, for example, simultaneously unloc
 ## 3. Architectural Constraints
 - Every service interface must be backed by a capability-checked IPC contract registered in `interface/contracts/services_catalog.yaml`.
 - Services that are excluded by a product capability pack (e.g., `Display Service` or `Telephony Service` on an industrial BMS) must not be compiled into or launched in that product image.
+
+## 4. Time synchronization service
+
+![Clock synchronization](../assets/architecture/timing/time-synchronization-plane.svg)
+
+RTC, NTP/NTS, PTP, PPS/GNSS and civil-clock policy are planned composable providers; the kernel owns monotonic time. See [service design](../architecture/services/time-synchronization.md) and [timing roadmap](TIME-PRODUCTION-ROADMAP.md). Keep synchronization outside the privileged scheduler; unqualified or unavailable clocks explicitly report their state.

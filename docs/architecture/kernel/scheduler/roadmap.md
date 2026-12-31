@@ -43,3 +43,7 @@ see_also:
 - Stronger mixed-criticality validation with explicit partition contracts.
 - Profile-tuned scheduling presets and conformance suites.
 - Multikernel domain-level scheduling coordination contracts.
+
+## Timing workstream
+
+The [timing production roadmap](../../../roadmap/TIME-PRODUCTION-ROADMAP.md) subdivides BH-KRN-007: conversion/clock truth, local deadline ownership, comparator acceleration, scheduler/RT integration, and physical timing qualification. Existing periodic and tickless idle code is the baseline; no maturity upgrade is implied.

@@ -95,6 +95,13 @@ Use this minimum structure for all new ADRs:
 | ADR-058 | Locks with Priority Inheritance | [`ADR-058-priority-inheritance.md`](ADR-058-priority-inheritance.md) |
 | ADR-059 | Real-Time Priorities of Linux Programs | [`ADR-059-priorities-of-linux-threads.md`](ADR-059-priorities-of-linux-threads.md) |
 
+Proposed timing decisions (not yet accepted):
+
+| ADR | Title | File |
+|---|---|---|
+| ADR-060 | Hardware-adaptive monotonic time and deadlines | [ADR-060](ADR-060-hardware-adaptive-time-and-deadlines.md) |
+| ADR-061 | Separate civil and synchronized time from kernel deadlines | [ADR-061](ADR-061-time-synchronization-policy.md) |
+
 ### Functional ADR Extensions
 
 | Topic | File |

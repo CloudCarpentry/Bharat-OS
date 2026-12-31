@@ -54,3 +54,7 @@ These are still counted in ticks of 1 to 4 ms, depending on the product:
 ## Not done
 
 - Interrupts charged separately from the thread that they interrupt.
+
+## Proposed deadline migration
+
+Counter-based accounting is distinct from the tick-based wakeup and budget-enforcement path. The [deadline-engine proposal](../hardware-adaptive/KTIMER-001-deadline-engine.md) audits tick/ms/ns units, selects earliest deadlines and preserves current accounting. [Timing comparison](../timing/os-timer-comparison.md) defines measurements.

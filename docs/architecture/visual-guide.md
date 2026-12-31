@@ -185,3 +185,17 @@ The SVGs in this guide are editable source diagrams. Keep their text alternative
 ![Mixed-criticality robot example](../assets/architecture/heterogeneous-robot-scheduling.svg)
 
 These diagrams describe proposed compositions. CPU instruction acceleration is separate from managed device jobs; advanced device DMA and GPU/NPU execution require real drivers and hardware evidence. See [compute architecture](compute/heterogeneous-compute-architecture.md) and [HMEM](compute/BHCF-001-heterogeneous-memory.md).
+
+## 9. Timing and real-time event delivery
+
+![Clock resolution is not response time](../assets/architecture/timing/clock-resolution-vs-latency.svg)
+
+![Periodic tick versus deadline](../assets/architecture/timing/tick-vs-deadline.svg)
+
+![Per-core timer engine](../assets/architecture/timing/per-core-deadline-engine.svg)
+
+![Mixed-criticality timing](../assets/architecture/timing/mixed-criticality-timing.svg)
+
+![Clock synchronization plane](../assets/architecture/timing/time-synchronization-plane.svg)
+
+These are proposed deadline and synchronization designs; existing monotonic time and tickless idle are foundations, not guarantees. [Timing platform](kernel/timing/README.md) · [OS comparison](kernel/timing/os-timer-comparison.md) · [Time synchronization](services/time-synchronization.md) · [Roadmap](../roadmap/TIME-PRODUCTION-ROADMAP.md).

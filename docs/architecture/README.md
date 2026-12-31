@@ -52,6 +52,8 @@ Start with the [visual architecture guide](visual-guide.md) for the platform, pe
 - **Hardware capability packs:** [`hardware-capability-packs.md`](hardware-capability-packs.md)
 - **Formal contracts/specs:** `contracts/`
 
+- **Timing:** [Time and timing platform](kernel/timing/README.md), [hardware-adaptive deadline engine](kernel/hardware-adaptive/KTIMER-001-deadline-engine.md), [OS timer comparison](kernel/timing/os-timer-comparison.md) and [clock synchronization service](services/time-synchronization.md).
+
 ## Documentation cleanup status
 
 As part of the April 2026 consolidation:

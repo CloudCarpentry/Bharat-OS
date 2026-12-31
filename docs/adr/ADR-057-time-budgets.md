@@ -55,3 +55,7 @@ its threads on that CPU rest until the next period.
 - A deadline before the end of the period is not watched. The calculation of a supervisor can use one.
 - No longest response time is proven. `bharat/rt_response.h` calculates one, but it is only as good as the times that go
   into it, and these need measurements on hardware.
+
+## Proposed follow-up (not yet accepted)
+
+[ADR-060](ADR-060-hardware-adaptive-time-and-deadlines.md) proposes programming actual budget exhaustion/replenishment deadlines where hardware permits, preserving existing operation numbers and resource authority. This historical decision remains authoritative until a follow-up is accepted and implemented.
