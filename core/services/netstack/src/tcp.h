@@ -130,7 +130,9 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 
 /* Retransmission & timer defaults (monotonic milliseconds) */
 #define TCP_INITIAL_RTO_MS    200u
+#define TCP_MIN_RTO_MS        200u
 #define TCP_MAX_RTO_MS        4000u
+#define TCP_RTO_GRANULARITY_MS 1u
 #define TCP_MAX_RETRIES       5u
 #define TCP_RETX_MAX_PAYLOAD  1460u
 #define TCP_RETX_POOL_SIZE    32u
@@ -156,6 +158,20 @@ void tcp_set_output_hook(tcp_output_hook_t hook, void *ctx);
 /* Retransmission timer & controllable clock API */
 void tcp_set_clock(tcp_clock_fn_t clock_fn, void *ctx);
 int tcp_set_retx_config(int sock_id, uint32_t initial_rto_ms, uint8_t max_retries);
+
+/* Per-connection adaptive RTT estimate (RFC 6298, bounded to
+ * [TCP_MIN_RTO_MS, TCP_MAX_RTO_MS]). Values are read-only snapshots. */
+typedef struct {
+    uint32_t srtt_ms;              /* smoothed RTT (rounded ms) */
+    uint32_t rttvar_ms;            /* RTT variance (rounded ms) */
+    uint32_t rto_ms;               /* current retransmission timeout */
+    uint32_t samples;              /* accepted RTT samples on this socket */
+    uint32_t rejected_samples;     /* Karn/invalid RTT samples rejected */
+    uint32_t retransmissions;      /* retransmitted segments emitted */
+    uint32_t timeout_events;       /* retry-limit timeout terminations */
+} tcp_rtt_diagnostics_t;
+
+int tcp_get_rtt_diagnostics(int sock_id, tcp_rtt_diagnostics_t *out);
 int tcp_set_persist_config(int sock_id, uint32_t interval_ms, uint8_t max_probes);
 int tcp_timer_tick(void);
 int tcp_timer_poll(uint64_t now_ms);
@@ -190,6 +206,11 @@ typedef struct {
     uint32_t window_reopenings;    /* zero-window -> non-zero transitions */
     uint32_t stale_window_updates; /* rejected stale/reordered/invalid updates */
     uint32_t tx_after_recovery;    /* payload sends accepted after window reopening */
+    uint32_t rtt_samples;          /* accepted RTT samples */
+    uint32_t rtt_samples_rejected; /* Karn/invalid RTT samples rejected */
+    uint32_t current_rto_ms;       /* largest current RTO across active sockets */
+    uint32_t retransmissions;      /* retransmitted segments emitted */
+    uint32_t timeout_events;       /* retry-limit timeout terminations */
 } tcp_diagnostics_t;
 
 void tcp_get_diagnostics(tcp_diagnostics_t *out);
