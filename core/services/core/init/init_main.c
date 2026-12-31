@@ -1,6 +1,9 @@
 #include "init_profile.h"
 #include "init_runtime.h"
 #include "init_vm_check.h"
+#if defined(BHARAT_INIT_START_MACHINE)
+#include "init_machine.h"
+#endif
 #include <bharat/cap/cap.h>
 #include <bharat/namesvc/client.h>
 #include <bharat/runtime/runtime.h>
@@ -204,6 +207,9 @@ int services_init_main(void) {
     init_check_libc(init_runtime_namesvc_cap());
     init_check_executables();
     visit_all_cpus(startup);
+#if defined(BHARAT_INIT_START_MACHINE)
+    init_start_machine(init_runtime_namesvc_cap(), init_runtime_process_manager_cap());
+#endif
 #if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)
     init_check_linux_program();
 #endif

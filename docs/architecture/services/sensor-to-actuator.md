@@ -107,7 +107,46 @@ its first message, and does the same at every restart. The numbers are chosen fo
 If the kernel does not hold the first program to its budget, the test fails. An emulator can be held up by its host. If the belt
 stops and the supervisor was late too, the test tries again, at most three times.
 
-Without required budgets, as in the image of the pack, the programs run with the priority of the supervisor, and nothing limits
+### Beside other programs, on four CPUs
+
+`arm64_edge_smp_conveyor_headless` is a MIX product with required budgets. The machine is one part of it:
+
+| CPU | What runs there | Class |
+|---|---|---|
+| 0 | `init`, `namesvc`, `process_manager`, `vm_manager` | Trusted system services, priority 24 and higher |
+| 1 | `machine_supervisor` and the four programs of the machine | Real-time with a budget |
+| 2 | nothing here, for further real-time programs | |
+| 3 | all other programs | Background |
+
+`init` starts `machine_supervisor` as an ordinary program. It is not trusted: the kernel refuses it a real-time priority until
+it has a budget. `init` then gives it 8.8 ms in every 10 ms of CPU 1 and priority 15. The supervisor takes the budgets of the four
+programs, 4.5 ms together, out of its own, and so the machine never gets more than was given to it, whatever the supervisor
+does. 1 ms stays with the kernel. No time is kept for threads that have a lock, because these programs share none with others.
+
+The supervisor breaks each part once, as in the table above, with the same overload on CPU 1 but 3 ms for the urgent program.
+Then `init` tests the product as a whole:
+
+- For two seconds nothing else runs. Then four programs without a pause run on CPU 3 for two seconds: two compute, one makes system
+  calls and one sends requests to the name service. The kernel refuses each of them a real-time priority.
+- The belt runs all the time, and the name service and the process manager answer `init` within 500 ms. In QEMU the longest
+  answer took 3 to 5 ms without the load and 3 to 7 ms with it.
+- `init` ends the four programs and the machine and starts the machine again with the same budget. That fails if any program kept
+  a part of it.
+
+*What this does not limit.* A service works with its own priority and on its own CPU for whoever asks, and nobody is charged for
+it. A program in the background that asks without a pause can therefore keep CPU 0 busy. One thread asks once
+at a time and waits for the answer, so others get their turn, but they wait longer the more of them there are. The machine is not affected, because it uses no service while the belt runs.
+If the machine supervisor itself crashes, its programs go on without it and keep their budgets, and nobody restarts the machine.
+The belt still stops when one of them fails.
+
+*A crowded computer.* The kernel charges by the clock, so time that the host takes away from the emulator counts as used by the
+program that was running. That program then rests, sometimes for several periods, and the belt stops, as it should. The supervisor
+sees that a budget was used up, says so and releases the belt again, and the test repeats the two seconds, at most five times
+(`USER_INIT: MACHINE_WAS_HELD_UP`). A belt that stops for another reason fails the test.
+
+### Without required budgets
+
+As in the image of the pack, the programs run with the priority of the supervisor, and nothing limits
 another program with a high priority.
 
 ## Rules of the two services
@@ -127,7 +166,8 @@ The checks are plain C without a kernel (`policy.c`, `hub_core.c`), so host test
 | What | Shows |
 |---|---|
 | `arm64_rtos_mmu_lite_conveyor_headless` | the belt runs, each of the five failures switches the drive off, it stays off when everything works again, and a release starts it. With required [time budgets](#time-budgets), also under overload |
-| `arm64_industrial_conveyor_headless` | the same with an image that is built from the pack `industrial/conveyor` |
+| `arm64_edge_smp_conveyor_headless` | the same on one of four CPUs, [beside services and programs in the background](#beside-other-programs-on-four-cpus) |
+| `arm64_industrial_conveyor_headless` | the same as the first with an image that is built from the pack `industrial/conveyor` |
 | `host_test_conveyor` | controller and belt together in simulated time |
 | `host_test_actuator_mgr_universal`, `host_test_sensor_hub_universal` | the rules above |
 
@@ -140,3 +180,4 @@ The checks are plain C without a kernel (`policy.c`, `hub_core.c`), so host test
   time of each program is not known. If a program is late, the drive goes off, because every limit works towards the safe state.
 - Required budgets in the image of the pack. That product is a change of its own.
 - Several machines or sensors at once.
+- A restart of `machine_supervisor`, and an end for its programs when it crashes.

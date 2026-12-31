@@ -163,7 +163,7 @@
         "core/services/device/actuator_mgr",
         "experience/apps/machine_controller"
       ],
-      "evidence": "QEMU only, with a simulated conveyor belt on ARM64 MMU-Lite. The drive goes off when the sensor stops or lies and when the sensor hub, the controller or the actuator manager ends, and stays off until it is released (arm64_rtos_mmu_lite_conveyor_headless, arm64_industrial_conveyor_headless). No real sensor or drive, no MPU, no guaranteed CPU time."
+      "evidence": "QEMU only, with a simulated conveyor belt on ARM64 MMU-Lite. The drive goes off when the sensor stops or lies and when the sensor hub, the controller or the actuator manager ends, and stays off until it is released (arm64_rtos_mmu_lite_conveyor_headless, arm64_edge_smp_conveyor_headless, arm64_industrial_conveyor_headless). The first two require time budgets and run it under overload, the second one beside services on four CPUs. No real sensor or drive, no MPU, no guaranteed CPU time."
     }
   ]
 }

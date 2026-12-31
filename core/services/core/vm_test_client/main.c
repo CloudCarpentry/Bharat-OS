@@ -6,6 +6,10 @@
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/vm/client.h>
 #include <libc_check.h>
+#if defined(BH_VM_TEST_CLIENT_ASKS)
+#include <bharat/namesvc/client.h>
+#include <ipc_user.h>
+#endif
 #include <thread_check.h>
 #if defined(BHARAT_RESPONSE_BENCHMARK)
 #include "response_bench.h"
@@ -59,6 +63,20 @@ static int32_t run_many(void) {
     return bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) == 0 ? 0 : 29;
 }
 
+#if defined(BH_VM_TEST_CLIENT_ASKS)
+/* Asks the name service without a pause */
+static int32_t run_asking(void) {
+    if (bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) != 0) return 41;
+    for (;;) {
+        bharat_service_id_t id = 0;
+        bharat_ipc_endpoint_t endpoint = 0;
+        uint32_t version = 0;
+        if (namesvc_lookup("no.such.service", &id, &endpoint, &version) == NAMESVC_STATUS_OK)
+            (void)ipc_endpoint_close((uint32_t)endpoint);
+    }
+}
+#endif
+
 /* Returns 0, or the step that failed. */
 static int32_t run(uint32_t mode) {
 #if defined(BHARAT_RESPONSE_BENCHMARK)
@@ -76,6 +94,9 @@ static int32_t run(uint32_t mode) {
         mode != BH_VM_TEST_CLIENT_PRIVATE && mode != BH_VM_TEST_CLIENT_THREADS &&
         mode != BH_VM_TEST_CLIENT_LIBC)
         return run_benchmark(mode);
+#endif
+#if defined(BH_VM_TEST_CLIENT_ASKS)
+    if (mode == BH_VM_TEST_CLIENT_LOAD_ASK) return run_asking();
 #endif
     if (mode == BH_VM_TEST_CLIENT_MANY) return run_many();
     if (mode == BH_VM_TEST_CLIENT_SHARE || mode == BH_VM_TEST_CLIENT_GREEDY ||

@@ -69,8 +69,9 @@ void _start(const bharat_user_startup_t *startup) {
             if (bh_conveyor_copy(&device->sequence, device, &measured, sizeof(measured) / 4U) &&
                 measured.time_ns != last_time_ns) {
                 last_time_ns = measured.time_ns;
+                /* The device can have measured after `now`, and nobody trusts a sample from the future */
                 (void)bh_sensor_hub_publish(&g_hub, &me, sensor, (float)measured.speed_um_s,
-                                            measured.time_ns, now, NULL);
+                                            measured.time_ns, bh_machine_now(), NULL);
             }
             (void)bh_sensor_hub_check_silence(&g_hub, now);
         }

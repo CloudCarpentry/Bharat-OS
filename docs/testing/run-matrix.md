@@ -34,9 +34,9 @@ Four more targets stop one of the four CPUs on purpose: `x86_64_desktop_smp_faul
 `riscv64_desktop_smp_fault_headless`, `arm64_rtos_mmu_lite_smp_fault_headless` and
 `riscv32_rtos_mpu_smp_fault_headless`. See `docs/architecture/kernel/cpu-failure-handling.md`.
 
-Eight targets are built with `BHARAT_SCHED_BUDGET_REQUIRED`: programs get a real-time priority only with
-a time budget. Four of them, marked with *, also keep time for the system, and four, marked with †, keep time
-for threads that have a lock. See `docs/architecture/kernel/scheduler/realtime.md`.
+Ten targets are built with `BHARAT_SCHED_BUDGET_REQUIRED`: programs get a real-time priority only with
+a time budget. Two of them run a conveyor belt, see below. Of the eight in the table, those with * also keep time
+for the system, and those with † keep time for threads that have a lock. See `docs/architecture/kernel/scheduler/realtime.md`.
 
 | Profile | Targets | When |
 | ------- | ------- | ---- |
@@ -51,8 +51,9 @@ and `x86_64_rtos_mmu_lite_watchdog_headless` shows the virtual one. See
 `docs/architecture/kernel/watchdog-and-supervision.md`.
 
 `arm64_rtos_mmu_lite_conveyor_headless` runs a simulated conveyor belt and breaks its sensor and its
-programs one after the other, and lets other programs overload the CPU, with required time budgets. `arm64_industrial_conveyor_headless` does it with the image of a
-pack. See `docs/architecture/services/sensor-to-actuator.md`.
+programs one after the other, and lets other programs overload the CPU, with required time budgets. `arm64_edge_smp_conveyor_headless` does it on one of four
+CPUs, beside services and programs in the background (MIX). `arm64_industrial_conveyor_headless` runs
+the belt with the image of a pack. See `docs/architecture/services/sensor-to-actuator.md`.
 
 ## Usage
 
