@@ -2,7 +2,7 @@
 title: Capability Space (CSpace)
 status: Proposed
 owner: Documentation Working Group
-last_updated: 2026-12-26
+last_updated: 2026-12-31
 tags:
   - docs
   - architecture
@@ -55,6 +55,7 @@ A process has one table of slots (`capability_table_t`), not yet a tree of CNode
 - The CPU that owns the table adds the page when a grant, a delegation or a received message needs a slot. This is also the case when another CPU asks for it. At the limit, or without memory, the operation fails as it did with a full table before. The pages count towards the memory limit of the process, see [memory-limits.md](../../memory/memory-limits.md).
 - An entry never moves, so locators and links stay valid when the table grows. The table keeps its pages until the process ends.
 - A capability id holds the slot number + 1 in its low 16 bits, and the kernel goes straight to that slot. The format did not change.
+- The high 16 bits are the low half of the slot's generation, which rises when the slot is filled and when it is freed. 0 is left out, because it means no capability. The kernel counts in 32 bits, and locators compare all of them. A handle therefore comes back after its slot was used 65,535 times. A program must drop a handle that it closed or that fails, and not keep it for later.
 - An entry knows its neighbours in the list of its siblings, so it leaves the list without a search. With up to 1,020 children in one table, searches would add up when a process ends.
 - Use `cap_table_entry()` and `cap_table_slots()`. `entries[]` is only the first page.
 

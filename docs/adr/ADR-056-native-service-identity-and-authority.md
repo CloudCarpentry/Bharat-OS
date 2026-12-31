@@ -185,9 +185,9 @@ change another contributor's shared interfaces.
   shared-memory transport; the changes that need one bring it to review.
 - Each kind of resource needs its own kernel operation and negative tests. A
   missing operation means denial.
-- Capability slots must not wear out before services receive a capability with
-  every request. A handle holds 16 bits of its slot's generation, but the kernel
-  counts in 32 bits, so a slot gives out unusable handles after 32,768 uses.
+- Services receive a capability with every request, so slots are reused often. A
+  handle comes back after its slot was used 65,535 times. A service must drop a
+  handle that it closed or that fails a check, and not keep it for later.
 - Until the design is implemented, the current permissive service
   resolvers are blockers, not production adapters; native CAN registration,
   controller binding, authenticated frame exchange, and unauthorized-client

@@ -17,6 +17,7 @@ typedef uint64_t phys_addr_t;
 #define BH_CAP_SLOT_MASK        0xFFFFU
 #define BH_CAP_GEN_SHIFT        16U
 #define BH_CAP_GEN_MASK         0xFFFF0000U
+#define BH_CAP_HANDLE_GEN_MASK  (BH_CAP_GEN_MASK >> BH_CAP_GEN_SHIFT)
 
 static inline uint32_t bh_cap_index(uint32_t cap_id) {
     return cap_id & BH_CAP_SLOT_MASK;
@@ -30,9 +31,18 @@ static inline bool bh_cap_is_valid_encoding(uint32_t cap_id) {
     return cap_id != 0 && bh_cap_generation(cap_id) != 0;
 }
 
+/* The generation of an entry when it is filled or freed. An entry counts in 32 bits, which
+ * locators compare in full. A handle has room for the low 16 only, where 0 means no handle, so
+ * that value is left out. A handle comes back after its slot was used 65,535 times. */
+static inline uint32_t bh_cap_generation_next(uint32_t entry_generation) {
+    const uint32_t next = entry_generation + 1U;
+    return (next & BH_CAP_HANDLE_GEN_MASK) != 0U ? next : next + 1U;
+}
+
 /* Generation-zero acceptance is isolated to explicitly compiled compatibility tests. */
 static inline bool bh_cap_generation_matches(uint32_t entry_generation,
                                              uint32_t handle_generation) {
+    entry_generation &= BH_CAP_HANDLE_GEN_MASK;
 #if defined(BHARAT_ENABLE_LEGACY_CAP_TESTS) && BHARAT_ENABLE_LEGACY_CAP_TESTS
     return handle_generation == 0U || handle_generation == entry_generation;
 #else
