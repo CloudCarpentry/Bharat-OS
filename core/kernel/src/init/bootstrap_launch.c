@@ -505,8 +505,9 @@ static kstatus_t invoke_process(bh_process_t *caller, const capability_entry_t *
         .caller = caller,
     };
     if (opcode == BH_PROCESS_OP_PLACE) {
-        if (op.is_caller && arg1 > caller->priority_limit) return K_ERR_CAP_DENIED;
         if (arg0 > UINT32_MAX || arg1 > UINT32_MAX) return K_ERR_INVALID_ARG;
+        /* Nobody gives more than it has, also not to a program that it started */
+        if (arg1 > caller->priority_limit) return K_ERR_CAP_DENIED;
         /* Nobody may leave the CPUs that its own launcher chose. */
         if (caller->cpu_limit != 0U && ((uint32_t)arg0 & ~caller->cpu_limit) != 0U)
             return K_ERR_CAP_DENIED;
@@ -698,6 +699,7 @@ static kstatus_t create_image(bh_process_t *parent, uintptr_t opcode, uintptr_t 
         req.image_size > UINTPTR_MAX - req.image_address ||
         req.priority > SCHED_MAX_PRIORITY || req.name[31] != 0)
         return K_ERR_INVALID_ARG;
+    if (req.priority > parent->priority_limit) return K_ERR_CAP_DENIED;
     kstatus_t status = program_home(parent, opcode, req.priority, &cpu);
     if (status != K_OK) return status;
     copy = bh_user_range_validate((void *)arg1, sizeof(bh_process_image_result_t), BH_USER_ACCESS_WRITE);
@@ -795,6 +797,7 @@ static kstatus_t start_executable(bh_process_t *parent, uintptr_t opcode, uintpt
     if (req.version != BH_EXECUTABLE_ABI_VERSION || req.struct_size != sizeof(req) ||
         req.priority > SCHED_MAX_PRIORITY || req.name[sizeof(req.name) - 1U] != 0)
         return K_ERR_INVALID_ARG;
+    if (req.priority > parent->priority_limit) return K_ERR_CAP_DENIED;
     kstatus_t status = program_home(parent, opcode, req.priority, &cpu);
     if (status != K_OK) return status;
     const executable_image_t *image;
@@ -861,12 +864,36 @@ static kstatus_t launch_here(launch_t *launch) {
     return status == K_OK ? sched_prepare(child->main_thread) : status;
 }
 
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+/* Whether the product trusts this boot module with a priority that needs no budget */
+static bool is_system_module(const char *name) {
+    const char *at = BHARAT_SCHED_SYSTEM_MODULES;
+    while (*at != 0) {
+        uint32_t i = 0U;
+        while (name[i] != 0 && name[i] == at[i]) ++i;
+        if (name[i] == 0 && (at[i] == 0 || at[i] == ';')) return true;
+        while (*at != 0 && *at++ != ';') {}
+    }
+    return false;
+}
+#endif
+
+/* What a boot module starts with. It is also the most that the module may choose or give. */
+static uint32_t module_priority(const bh_process_t *launcher, const char *name) {
+    uint32_t most = BH_PROCESS_PRIORITY_SYSTEM;
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+    if (launcher->priority_limit < most || !is_system_module(name))
+        most = SCHED_PRIORITY_WITHOUT_BUDGET;
+#else
+    (void)name;
+#endif
+    return launcher->priority_limit < most ? launcher->priority_limit : most;
+}
+
 static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *authority,
                                uintptr_t opcode, uintptr_t arg0, uintptr_t arg1) {
     uint32_t cpu = 0;
     if ((opcode >> BH_BOOTSTRAP_PERSONALITY_SHIFT) != 0U) return K_ERR_INVALID_ARG;
-    kstatus_t status = program_home(parent, opcode, BH_PROCESS_PRIORITY_SYSTEM, &cpu);
-    if (status != K_OK) return status;
     bh_bootstrap_launch_request_t req;
     bh_status_t copy = bh_copy_from_user(&req, (const void *)arg0, sizeof(req));
     if (copy != BH_OK) return bh_status_to_kstatus(copy);
@@ -875,6 +902,9 @@ static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *a
     if (req.version != BH_BOOTSTRAP_SERVICE_ABI || req.service_id == 0 ||
         req.delegate_launch > 1 || req.module_name[0] == 0 || req.module_name[31] != 0)
         return K_ERR_INVALID_ARG;
+    const uint32_t priority = module_priority(parent, req.module_name);
+    kstatus_t status = program_home(parent, opcode, priority, &cpu);
+    if (status != K_OK) return status;
     /* The loader gives an authorized launcher LAUNCH/BIND/DELEGATE. Never
      * amplify the caller's bootstrap authority when creating that child. */
     const cap_rights_mask_t delegated_authority = CAP_RIGHT_BOOTSTRAP_BIND | CAP_RIGHT_DELEGATE;
@@ -910,7 +940,7 @@ static kstatus_t launch_module(bh_process_t *parent, const capability_entry_t *a
                            .backing = is_flash_xip ? BH_IMAGE_BACKING_FLASH_XIP : BH_IMAGE_BACKING_RAM_COPIED,
                            .flash_base = is_flash_xip ? (uintptr_t)module->phys_start : 0U,
                            .flash_size = is_flash_xip ? (size_t)module->size : 0U},
-                 .priority = BH_PROCESS_PRIORITY_SYSTEM, .cpu_limit = parent->cpu_limit,
+                 .priority = priority, .cpu_limit = parent->cpu_limit,
                  .starter = parent->account},
         .launcher = table,
         .service_id = req.service_id,

@@ -52,6 +52,8 @@ What to take care of in a product:
   Linux program that copies itself. Do not give a real-time program that right without need.
 - **System calls run on the home CPU of the program** and count there. If it computes on another CPU, it may need a
   budget on both.
+- **A launcher gives at most the priority that it may have itself.** Lower a program with the right to start others, and
+  it cannot start more urgent ones.
 - **A service that works for a program uses its own time.**
 - Budgets exist in kernels with the execution profile RT or MIX. Others answer `BH_ERR_NOT_SUPPORTED`.
 
@@ -70,6 +72,8 @@ Set it with `cmake_defs` in the YAML file of a target. With the option:
 - **A program that copies itself** starts its copy with priority 7, in the background, because a copy has no budget.
 - **Services that `init` starts through the process manager** do background work, unless they get a budget. They have
   priority 10 without the option.
+- **Boot modules start with priority 7**, unless the product names them in `BHARAT_SCHED_SYSTEM_MODULES`, a list like
+  `services/namesvc;services/process_manager`. Their launcher raises the others once they have a budget.
 - **Priorities from 24 on need no budget**, and a thread that has a lock still inherits the priority of one that waits.
 
 `arm64_rtos_mmu_lite_smp_budget_headless` boots four CPUs with the option.
@@ -270,7 +274,7 @@ for programs.
 - **A program without a budget is not limited.** If it never stops computing, it keeps its CPU, and every program
   of lower priority there gets nothing, whatever budget that one has. Only with
   [`BHARAT_SCHED_BUDGET_REQUIRED`](#a-budget-as-a-condition) it cannot have a real-time priority.
-- **That option leaves two ways without a limit.** A program with a system priority needs no budget. And the system calls
+- **That option leaves two ways without a limit.** A trusted program with a system priority needs no budget. And the system calls
   of a real-time program whose home CPU takes no real-time programs, as CPU 0 in the profile RT with several CPUs, run
   there without one.
 - **`rt-supervisor` only checks the budgets.** Its other programs have none yet, and it has no reaction to a missed

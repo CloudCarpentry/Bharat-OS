@@ -108,6 +108,12 @@ static inline int32_t bh_limit_use_objects(uint32_t me, const bh_limit_starts_t 
         before.endpoint_limit != before.endpoints + BH_LIMIT_ENDPOINTS ||
         before.process_limit != BH_LIMIT_PROCESSES) return 115;
     if (bh_limit_set_objects(me, before.endpoint_limit, before.process_limit, 1U)) return 116;
+#if BH_BUDGET_REQUIRED
+    /* The product does not name this module as a system component */
+    if (bh_shared_invoke(me, BH_PROCESS_OP_PLACE, (const void *)1,
+                         (void *)(uintptr_t)BH_PROCESS_PRIORITY_SYSTEM) !=
+        BH_ERR_INSUFFICIENT_RIGHTS) return 128;
+#endif
 
     for (uint32_t round = 0; round < 3U; ++round) {
         if (bh_limit_take_endpoints(endpoints) != BH_LIMIT_ENDPOINTS) return 117;

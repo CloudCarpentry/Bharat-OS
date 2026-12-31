@@ -415,6 +415,9 @@ option(BHARAT_SCHED_BUDGET_REQUIRED "Real-time priority only for programs with a
 if(BHARAT_SCHED_BUDGET_REQUIRED AND BHARAT_KERNEL_PROFILE_RESOLVED STREQUAL "GP")
     message(FATAL_ERROR "BHARAT_SCHED_BUDGET_REQUIRED needs a kernel with time budgets, so the execution profile RT or MIX")
 endif()
+# With the option, only these boot modules start with a system priority, which needs no budget
+set(BHARAT_SCHED_SYSTEM_MODULES "services/namesvc;services/process_manager" CACHE STRING
+    "Boot modules that are trusted system components")
 message(STATUS "Configuring for Device Profile: ${BHARAT_DEVICE_PROFILE}")
 message(STATUS "Configuring for Personality Profile: ${BHARAT_PERSONALITY_PROFILE}")
 message(STATUS "Architecture: ${BHARAT_ARCH_FAMILY}-${BHARAT_ARCH_BITS} (${BHARAT_ARCH_VARIANT})")

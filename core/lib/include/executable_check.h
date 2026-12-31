@@ -172,6 +172,13 @@ static inline int32_t bh_executable_check_runs(uint32_t authority, uint32_t imag
         bh_shared_invoke(urgent.process_cap, BH_PROCESS_OP_START, 0, 0) != BH_ERR_ACCESS_DENIED ||
         !bh_executable_remove(urgent.process_cap)) return 29;
 #endif
+    /* More than this program has itself */
+    bh_process_image_result_t higher = {0};
+    if (bh_executable_start_as(authority, image, BH_PROCESS_PRIORITY_SYSTEM + 1U, &higher) !=
+            BH_ERR_INSUFFICIENT_RIGHTS ||
+        bh_shared_invoke(program.process_cap, BH_PROCESS_OP_PLACE, (const void *)1,
+                         (void *)(uintptr_t)(BH_PROCESS_PRIORITY_SYSTEM + 1U)) !=
+            BH_ERR_INSUFFICIENT_RIGHTS) return 40;
     /* Native programs cannot start images */
     if (bh_executable_offer(program.process_cap, image, "/x") != BH_ERR_NOT_SUPPORTED) return 22;
     /* and cannot copy themselves */
