@@ -98,6 +98,26 @@ This is no strict isolation in time and no hard real-time guarantee.
   It goes by the name of a module and does not check what is in it. That needs a verified boot image.
 - **Without the option, boot modules keep their system priority**, because existing products rely on it.
 
+### Time that a product keeps for the system
+
+Ordered by the architecture owner on 2026-12-31 as part of BH-RT-ADMISSION-001C. A product sets with
+`BHARAT_SCHED_SYSTEM_BUDGET_US` how much time of every period of `BHARAT_SCHED_SYSTEM_PERIOD_US` each CPU keeps for the
+kernel and the trusted system programs.
+
+- **No program can get that time.** The first program finds only the rest of the CPU to give away, and every other
+  launcher has a part of that. A request for more fails with `BH_ERR_RESOURCE_EXHAUSTED` and changes nothing.
+- **It is also a limit.** Within it, system programs run by their priority as before. When they have used it up, real-time
+  programs with a budget run first until the next period. So neither side can take the time of the other.
+- **System programs do not rest.** They use what the programs leave, which costs them nothing. An unused share is not saved.
+- **Threads of the kernel itself never wait for a program.** They take back memory and end threads, and others wait
+  for that. Their time counts, so it leaves less for the system programs.
+- **A number for each CPU, and no rule for all products.** The default is 0. That is the behaviour from before, and the
+  compiler leaves the code out. A CPU that takes no real-time programs needs nothing.
+- **It is part of the build and not of an interface.** No operation, number or layout changes.
+
+The time is charged with the same steps of the clock as a budget, on the CPU that uses it, and only while some program
+has a budget there. Nothing is shared between CPUs.
+
 ## Alternatives
 
 - **Earliest deadline first** can load a CPU more fully, but an overload can make any program late, and it would change
@@ -105,12 +125,22 @@ This is no strict isolation in time and no hard real-time guarantee.
 - **Only measuring** does not stop a runaway program.
 - **Ending the program** at the end of its budget can be dangerous for a machine. That stays a decision of the
   supervisor.
+- **Only not giving away the last part of a CPU** instead of keeping time with a limit. System programs could then still
+  use the whole CPU, and the budgets would be a promise that nobody keeps.
+- **A budget for each system program** needs somebody who gives it to the first ones, and a program that would rest while
+  others wait for its answer. Which services can have one is a later step of the same order.
+- **A fixed percentage in the kernel** is too much for one product and too little for another.
 
 ## Consequences
 
 - Programs without a budget run as before, and nothing limits them, unless a product sets
   `BHARAT_SCHED_BUDGET_REQUIRED`.
 - The numbers 54 and 55 and the layouts of `bh_process_budget_t` and `bh_process_periods_t` are part of the interface now.
+- Time that is kept for the system is missing for budgets. A product that gave its programs a whole CPU has to give less.
+- The time for the system is as exact as a budget: exact over several periods, but in one period it can be a tick or more too
+  long. A program that got all of the rest then misses that much in this period.
+- A system program whose time is used up waits for real-time programs. A request to it can take longer then, so the share
+  has to be measured for the product.
 - A period ends at a tick, so a budget is as exact as the tick over one period, and exact over several.
 - When a budget is used up, the CPU moves the ready threads of the program once, one step for each ready thread.
 - A deadline before the end of the period is not watched. The calculation of a supervisor can use one.

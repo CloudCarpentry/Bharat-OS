@@ -9,6 +9,9 @@
 #include <libc_check.h>
 #include <thread_check.h>
 #include <time_budget_check.h>
+#if defined(BH_SYSTEM_BUDGETS_US)
+#include <system_time_check.h>
+#endif
 #include "rt_programs.h"
 #include "rt_watchdog.h"
 #if BH_RT_HAS_RESERVED_OBJECTS
@@ -277,7 +280,7 @@ static bool rt_check_memory(const bharat_bootstrap_info_t *boot, uint32_t role,
 }
 
 static bool rt_cpu_runs_tasks(uint32_t cpu) {
-#if BH_BUDGET_REQUIRED
+#if BH_BUDGET_REQUIRED || defined(BH_SYSTEM_BUDGETS_US)
     bh_system_info_t info = {0};
     return bh_shared_invoke(g_bootstrap_cap, BH_BOOTSTRAP_OP_QUERY_SYSTEM, (const void *)(uintptr_t)cpu,
                             &info) == 0 && (bh_system_info_cpu_runs(&info) & BH_CPU_RUNS_TASK) != 0U;
@@ -330,6 +333,32 @@ static bool rt_end_response(const bh_share_parent_t *parent) {
     const rt_program_t program = {.process_cap = parent->process_cap,
         .event_cap = parent->event_cap, .send_cap = parent->send_cap};
     return rt_end(&program);
+}
+#endif
+
+#if defined(BH_SYSTEM_BUDGETS_US)
+/* On each CPU for real-time programs, twice: what a program was given is there again after its end */
+static bool rt_check_system_time(const bharat_bootstrap_info_t *boot) {
+    static const uint32_t kept_us[] = {BH_SYSTEM_BUDGETS_US}; /* the last one is for all others too */
+    const uint32_t last = sizeof(kept_us) / sizeof(kept_us[0]) - 1U;
+    _Static_assert(BH_SYSTEM_PERIOD_US == BH_BUDGET_PERIOD_US, "the check compares the two");
+    for (uint32_t i = 0; i < 64U; ++i) {
+        const uint32_t cpu = i % 32U;
+        if ((boot->online_core_mask & (1ULL << cpu)) == 0U || !rt_cpu_runs_tasks(cpu)) continue;
+        rt_program_t program;
+        if (!rt_launch(BH_RT_TASK_ROLE_RUNAWAY, BH_BOOTSTRAP_ON_CPU(cpu), &program)) return false;
+        const bh_share_parent_t parent = {.self_process_cap = g_self_process_cap,
+            .process_cap = program.process_cap, .event_cap = program.event_cap,
+            .send_cap = program.send_cap, .child_home = cpu};
+        const int32_t step = bh_system_time_run_parent(&parent, kept_us[cpu < last ? cpu : last],
+                                                       cpu == boot->home_core_id);
+        if (step != 0) {
+            rt_log_step(step);
+            return false;
+        }
+        if (!rt_end(&program)) return false;
+    }
+    return true;
 }
 #endif
 
@@ -400,6 +429,12 @@ static void rt_run_programs(const bharat_bootstrap_info_t *boot) {
         rt_fail("RT_SUPERVISOR_ERROR: a program was not kept to its time\n", 21);
     }
     rt_log("RT_PROGRAMS: TIME_BUDGETS\n");
+#if defined(BH_SYSTEM_BUDGETS_US)
+    if (!rt_check_system_time(boot)) {
+        rt_fail("RT_SUPERVISOR_ERROR: the system and a program did not both get their time\n", 22);
+    }
+    rt_log("RT_PROGRAMS: SYSTEM_TIME\n");
+#endif
 #if BH_RT_HAS_RESERVED_OBJECTS
     static const uint32_t reserve_roles[] = {BH_RT_TASK_ROLE_CAPABILITIES, BH_RT_TASK_ROLE_CAPABILITIES};
     if (!rt_check_pairs(boot, reserve_roles, false, bh_reserved_run_parent)) {

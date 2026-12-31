@@ -11,5 +11,6 @@ targets:
   - delivery/targets/qemu/riscv32_rtos_mpu_2p5m_headless.yaml
   # Real-time priority only with a time budget: one RT and one MIX target
   - delivery/targets/qemu/arm64_rtos_mmu_lite_smp_budget_headless.yaml
+  - delivery/targets/qemu/arm64_rtos_mmu_lite_budget_headless.yaml
   - delivery/targets/qemu/riscv32_mmu_lite_smp_budget_headless.yaml
   - delivery/targets/qemu/x86_64_desktop_gui.yaml

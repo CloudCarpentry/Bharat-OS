@@ -85,8 +85,8 @@ def test_the_monitor_has_what_its_file_says(pack, registry):
     assert "BHARAT_ENABLE_SHARED_MEMORY" not in switches, "nothing reads this switch"
     assert answer["resource_budgets"]["least_use"] == {"processes": 2, "threads": 2, "ipc_endpoints": 2}
     assert answer["included_components"]["memory_protection"]["shown_by"] == [
-        "arm64_rtos_mmu_lite_conveyor_headless", "arm64_rtos_mmu_lite_headless",
-        "arm64_rtos_mmu_lite_smp_budget_headless",
+        "arm64_rtos_mmu_lite_budget_headless", "arm64_rtos_mmu_lite_conveyor_headless",
+        "arm64_rtos_mmu_lite_headless", "arm64_rtos_mmu_lite_smp_budget_headless",
         "arm64_rtos_mmu_lite_smp_fault_headless", "arm64_rtos_mmu_lite_smp_headless",
         "arm64_rtos_mmu_lite_watchdog_headless"]
 
