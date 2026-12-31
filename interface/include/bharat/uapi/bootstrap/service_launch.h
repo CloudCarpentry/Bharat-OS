@@ -14,7 +14,7 @@
 #define BH_BOOTSTRAP_OP_GET_MODULE 8U
 /* Restricts a program to the CPUs in the mask arg0. arg1 is its new priority, or 0 to
  * keep it. A program may place its calling thread within the CPUs and the priority that its
- * launcher gave it. */
+ * launcher gave it, and gives no other program a higher priority than that one. */
 #define BH_PROCESS_OP_PLACE 9U
 /* Before START: gives the program arg0, an endpoint capability of the caller, as the
  * bootstrap.namesvc_endpoint of its startup information. */
@@ -267,7 +267,8 @@
  * BH_ERR_NOT_SUPPORTED if the kernel was built without the Linux layer. */
 #define BH_BOOTSTRAP_PERSONALITY_SHIFT 24U
 #define BH_BOOTSTRAP_LINUX_PROGRAM (1U << BH_BOOTSTRAP_PERSONALITY_SHIFT)
-/* LAUNCH gives the first. Where CPUs are partitioned, system programs run on the first
+/* LAUNCH gives the first, or less if the caller may not have it itself or the product does not name
+ * the module as a system component (BHARAT_SCHED_SYSTEM_MODULES). Where CPUs are partitioned, system programs run on the first
  * CPU, tasks on the real-time CPUs, and background work also on best-effort CPUs. */
 #define BH_PROCESS_PRIORITY_SYSTEM 24U
 #define BH_PROCESS_PRIORITY_TASK 10U

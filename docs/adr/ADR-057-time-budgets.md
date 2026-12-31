@@ -81,10 +81,22 @@ each has to give its real-time programs budgets first.
 - **Locks still lend their priority.** That must not bypass a budget and not last. A thread that is raised on a CPU where
   its program has no budget is a gap that is still open.
 - **System priorities need no budget for now.** They are for trusted system components, and must not be a way around
-  this rule. The kernel does not enforce that yet: whoever has the right to start programs can give any priority, and a
-  boot module starts with a system priority until its launcher lowers it.
+  this rule, see below.
 
 This is no strict isolation in time and no hard real-time guarantee.
+
+### Who gets a system priority
+
+- **In every build, nobody gives more than it has.** A program with the right to start others gives them at most the
+  highest priority that its own launcher allowed. The process manager refuses system priorities for the programs of its
+  clients, because it does not know which client it could trust.
+- **With `BHARAT_SCHED_BUDGET_REQUIRED`, the product names the trusted boot modules** in `BHARAT_SCHED_SYSTEM_MODULES`,
+  by default the name service and the process manager. All others start in the background, and cannot raise themselves.
+  Their launcher gives them a budget and then a real-time priority. The first program, `init` or `rt-supervisor`, always
+  has a system priority.
+- **The list is part of the kernel's configuration** and not of the boot image, so a changed image cannot add to it.
+  It goes by the name of a module and does not check what is in it. That needs a verified boot image.
+- **Without the option, boot modules keep their system priority**, because existing products rely on it.
 
 ## Alternatives
 

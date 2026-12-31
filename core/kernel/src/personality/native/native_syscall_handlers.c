@@ -77,6 +77,7 @@ bh_operation_result_t bh_sys_sched_set_priority(bh_syscall_ctx_t *ctx) {
     kstatus_t kst = bh_syscall_cap_lookup_thread(ctx, args.thread_cap, CAP_RIGHT_SCHEDULE, &target);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
+    if (args.value > ctx->process->priority_limit) return bh_op_result_kstatus(K_ERR_CAP_DENIED);
     return bh_op_result_kstatus((kstatus_t)sched_sys_set_priority(target.tid, (uint32_t)args.value));
 }
 
