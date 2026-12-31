@@ -57,6 +57,10 @@ if("${BHARAT_GUI_LEVEL}" STREQUAL "windows")
     target_compile_definitions(init PRIVATE BHARAT_INIT_START_WINDOW_PROGRAMS)
 endif()
 
+if(BHARAT_BUILD_SVC_NATIVE_AI_DEMO)
+    target_compile_definitions(init PRIVATE BHARAT_INIT_START_NATIVE_AI_DEMO)
+endif()
+
 # Link against the foundational Phase 1 user-space libraries
 target_link_libraries(init PUBLIC runtime ipc cap bharat_libnamesvc bharat_libvm)
 

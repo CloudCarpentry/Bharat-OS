@@ -30,6 +30,29 @@ The demo prints scalar and AVX2 measurements only after all three model
 vectors and scalar/optimized outputs pass. AVX2 is selected only after CPUID
 and OSXSAVE state checks; unsupported hosts stay on scalar.
 
+## Adaptive and architecture behavior
+
+The runtime caches x86 CPUID/OSXSAVE/AVX2 capability state once. Forced AVX2
+is retained for testing, while `BH_AI_BACKEND_AUTO` uses scalar below 4096
+dot-product elements and AVX2 or ARM64 NEON above that threshold.
+
+ARM64 NEON is a real 8-wide int32 accumulation path. ARM32 and RISC-V remain
+scalar until a separately qualified backend is added.
+
+## Native Bharat-OS target
+
+```sh
+cmake --preset x86_64-native-ai-demo
+cmake --build --preset x86_64-native-ai-demo --target native_inference_demo
+python3 tools/build.py all \
+  --target-yaml delivery/targets/qemu/x86_64_native_ai_demo.yaml --smoke
+```
+
+The program is only in the image of this target. init starts it only there
+(`BHARAT_INIT_START_NATIVE_AI_DEMO`), once the process manager is ready. The
+boot passes in QEMU and prints `BH_AI_INFERENCE_PASS`. The demo model is small,
+so it runs on the scalar backend there.
+
 ## Host evidence
 
 Recorded on the development Linux host with GCC 13 and 100,000 timed
@@ -47,6 +70,5 @@ AVX2 to outperform scalar execution; these timings are host evidence, not a
 claim of physical Bharat-OS hardware performance.
 
 Status: host PASS, ASan/UBSan PASS, reference PASS, workspace PASS.
-Native Bharat-OS serial/QEMU execution is BLOCKED until a repository-native
-QEMU disk image or boot artifact is available. No HMEM/DMA/kernel changes
-were made.
+Native Bharat-OS boot in QEMU: PASS on x86_64. No physical hardware was used.
+No HMEM/DMA/kernel changes were made.

@@ -205,3 +205,15 @@ def test_resolve_yaml_target_deterministic(mock_resolve_path, mock_load, mock_va
     resolved_2 = resolve_yaml_target(Path("dummy"))
 
     assert resolved_1 == resolved_2
+
+
+@pytest.mark.parametrize("name, switch", [
+    ("x86_64_native_ai_demo", "ON"),
+    ("x86_64_desktop_headless", "OFF"),
+    ("riscv32_mmu_lite_headless", "OFF"),
+])
+def test_only_its_own_image_starts_the_ai_demo(name, switch):
+    """init asks for the program only with this switch, and others do not have it in the image."""
+    root = Path(__file__).resolve().parents[3]
+    target = resolve_yaml_target(root / "delivery/targets/qemu" / f"{name}.yaml")
+    assert target.build.cmake_defs["BHARAT_BUILD_SVC_NATIVE_AI_DEMO"] == switch
