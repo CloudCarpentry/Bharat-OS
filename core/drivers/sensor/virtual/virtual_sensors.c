@@ -1,4 +1,5 @@
 #include "virtual_sensors.h"
+#include "../replay/sensor_trace_replay.h"
 
 #define BH_VIRTUAL_SAMPLE_PERIOD_NS 10000000ull
 
@@ -7,7 +8,31 @@ void bh_virtual_sensors_init(bh_virtual_sensor_bank_t *bank)
     if (bank != 0) {
         bank->timestamp_ns = 0u;
         bank->sequence = 0u;
+        bank->replay = 0;
+        bank->replay_enabled = 0u;
     }
+}
+
+void bh_virtual_sensors_init_with_trace(bh_virtual_sensor_bank_t *bank,
+                                       struct bh_sensor_trace_replay *replay)
+{
+    bh_virtual_sensors_init(bank);
+    bh_virtual_sensors_set_trace(bank, replay);
+}
+
+void bh_virtual_sensors_set_trace(bh_virtual_sensor_bank_t *bank,
+                                  struct bh_sensor_trace_replay *replay)
+{
+    if (bank == 0) {
+        return;
+    }
+    bank->replay = replay;
+    bank->replay_enabled = (replay != 0) ? 1u : 0u;
+}
+
+int bh_virtual_sensors_trace_enabled(const bh_virtual_sensor_bank_t *bank)
+{
+    return (bank != 0 && bank->replay_enabled && bank->replay != 0) ? 1 : 0;
 }
 
 bh_status_t bh_virtual_sensor_read(bh_virtual_sensor_bank_t *bank,
@@ -19,8 +44,12 @@ bh_status_t bh_virtual_sensor_read(bh_virtual_sensor_bank_t *bank,
     if (bank == 0 || sample == 0) {
         return BH_ERR_INVALID_ARGUMENT;
     }
-    if (type < BH_SENSOR_IMU || type > BH_SENSOR_DISTANCE) {
+    if (type < BH_SENSOR_IMU || type > BH_SENSOR_SPEED) {
         return BH_ERR_NOT_FOUND;
+    }
+
+    if (bank->replay_enabled && bank->replay != 0) {
+        return bh_sensor_trace_replay_read_type(bank->replay, type, sample);
     }
 
     bank->timestamp_ns += BH_VIRTUAL_SAMPLE_PERIOD_NS;
@@ -59,8 +88,17 @@ bh_status_t bh_virtual_sensor_read(bh_virtual_sensor_bank_t *bank,
         sample->value_count = 1u;
         sample->values[0] = 12.0f + ((float)phase * 0.05f);
         break;
+    case BH_SENSOR_SPEED:
+        sample->value_count = 1u;
+        sample->values[0] = ((float)phase) * 0.5f;
+        break;
     default:
         return BH_ERR_NOT_FOUND;
     }
     return BH_OK;
+}
+void bh_virtual_sensors_bind_trace(struct bh_virtual_sensor_bank *bank,
+                                  struct bh_sensor_trace_replay *replay)
+{
+    bh_virtual_sensors_set_trace(bank, replay);
 }

@@ -10,6 +10,7 @@ from typing import List, Optional
 
 from .sensor_simulator import VirtualSensorSimulator, VirtualSensorError
 from .scenarios import list_scenarios, load_scenario, run_scenario
+from .trace_converter import trace_to_compact, write_compact
 
 DEFAULT_SCENARIOS_DIR = Path(__file__).resolve().parent / "scenarios"
 DEFAULT_FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -107,6 +108,32 @@ def cmd_demo(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def cmd_convert(args: argparse.Namespace) -> int:
+    try:
+        from .sensor_simulator import VirtualSensorSimulator
+        path = Path(args.trace) if args.trace else None
+        if path is not None and path.suffix.lower() in (".json",):
+            trace = json.loads(path.read_text(encoding="utf-8"))
+        elif args.scenario:
+            scenario = load_scenario(args.scenario)
+            from .scenarios import run_scenario
+            trace = run_scenario(scenario)
+        else:
+            print("error: provide trace or scenario", file=sys.stderr)
+            return 2
+        max_records = getattr(args, "max_records", None)
+        if args.output:
+            write_compact(trace, args.output, max_records=max_records)
+            print(f"wrote {args.output}")
+        else:
+            data = trace_to_compact(trace, max_records=max_records)
+            sys.stdout.buffer.write(data)
+        return 0
+    except Exception as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="virtual-sensors", description="Deterministic virtual sensor simulator (simulated only)")
     sub = p.add_subparsers(dest="command")
@@ -128,6 +155,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     pd = sub.add_parser("demo", help="run a short simulated demo")
     pd.set_defaults(func=cmd_demo)
+
+    pc = sub.add_parser("convert", help="convert a JSON trace or scenario to compact native format")
+    pc.add_argument("trace", nargs="?")
+    pc.add_argument("--scenario", default=None)
+    pc.add_argument("--output", "-o", default=None)
+    pc.add_argument("--max-records", type=int, default=None)
+    pc.set_defaults(func=cmd_convert)
 
     # allow `python -m tools.simulation.sensors.cli` with no subcommand -> help
     return p

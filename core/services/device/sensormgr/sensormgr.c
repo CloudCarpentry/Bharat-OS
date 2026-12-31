@@ -44,7 +44,7 @@ bh_status_t bh_sensormgr_open(bh_sensormgr_t *manager,
     if (manager == 0 || manager->devices == 0 || sensor == 0) {
         return BH_ERR_INVALID_ARGUMENT;
     }
-    if (type < BH_SENSOR_IMU || type > BH_SENSOR_DISTANCE) {
+    if (type < BH_SENSOR_IMU || type > BH_SENSOR_SPEED) {
         return BH_ERR_NOT_FOUND;
     }
     *sensor = (bh_sensor_handle_t)type;
@@ -57,7 +57,7 @@ bh_status_t bh_sensormgr_subscribe(bh_sensormgr_t *manager,
                                 bh_sensor_stream_t *stream)
 {
     uint32_t index;
-    if (manager == 0 || stream == 0 || sensor < BH_SENSOR_IMU || sensor > BH_SENSOR_DISTANCE ||
+    if (manager == 0 || stream == 0 || sensor < BH_SENSOR_IMU || sensor > BH_SENSOR_SPEED ||
         rate_hz < BH_SENSORMGR_MIN_RATE_HZ || rate_hz > BH_SENSORMGR_MAX_RATE_HZ) {
         return BH_ERR_INVALID_ARGUMENT;
     }

@@ -3087,3 +3087,16 @@ foreach(long_work_test test_capability_ownership test_demand_region test_no_dema
         target_include_directories(${long_work_test} PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
     endif()
 endforeach()
+
+add_executable(host_test_sensor_trace_replay
+    drivers/test_sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+)
+target_include_directories(host_test_sensor_trace_replay PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_options(host_test_sensor_trace_replay PRIVATE -Wall -Wextra -Werror)
+add_test(NAME host_test_sensor_trace_replay COMMAND host_test_sensor_trace_replay)
+set_tests_properties(host_test_sensor_trace_replay PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
