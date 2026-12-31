@@ -35,18 +35,43 @@ cmake --install build/sdk --prefix "$PWD/bharat-sdk"
 
 ### Compiler Wrapper Toolchain Isolation
 
-The `bh-clang` compiler wrapper provides strict separation between HOST and NATIVE builds to prevent accidental mixing of binaries.
-By default, it uses the `HOST` backend.
+The `bh-clang` compiler wrapper separates `HOST` and `NATIVE` builds.
+By default, it uses the `HOST` backend and `cc`. The hosted quick start still
+builds `interface/sdk/build-host` when `libbharat_core.a` is missing.
 
-For `NATIVE` backend compilation, you must provide the `--bh-backend=NATIVE` and specify an architecture using `--bh-arch=<arch>` (e.g., `x86_64`, `arm64`, `riscv64`, `arm32`, `riscv32`).
-NATIVE libraries will not be built silently. You must pre-build the native SDK before linking.
+For `NATIVE`, select the architecture and an explicit compatible compiler or
+an authoritative CMake toolchain file:
 
-Example native compile:
 ```sh
 export BHARAT_SDK_BACKEND=NATIVE
 export BHARAT_SDK_ARCH=x86_64
+export BHARAT_SDK_CC=/path/to/compatible/compiler
+# Alternative:
+# export BHARAT_SDK_TOOLCHAIN="$PWD/delivery/cmake/toolchains/x86_64-elf-clang.cmake"
 interface/sdk/bin/bh-clang interface/sdk/examples/hello/main.c -o hello.bh
 ```
+
+The wrapper probes compiler target information and rejects a compiler target
+that does not match `BHARAT_SDK_ARCH`. It has no default host compiler for
+`NATIVE`. If `NATIVE` libraries are missing, the wrapper fails; it never
+rebuilds them with the `HOST` backend. Native links require a manifest with
+matching backend and architecture, required libraries and current file
+hashes. Compile-only flags (`-c`, `-E`, `-S`, `-M`, `-MM`, `-fsyntax-only`) do
+not link or require SDK libraries.
+
+### Offline SDK checks
+
+```sh
+python3 tools/sdk/build_sysroot.py \
+  --arch x86_64 --profile desktop --build-type Release \
+  --out-dir build/sysroot --dry-run
+python3 tools/sdk/check_sdk.py check-artifacts \
+  --sdk-dir build/sdk --expected-backend NATIVE --expected-arch x86_64 --json
+python3 tools/sdk/check_sdk.py audit-headers --repo-root . --json
+```
+
+See [`docs/dev/sdk_guide.md`](../../docs/dev/sdk_guide.md) for Linux, WSL and
+Windows instructions, manifest fields and the static audit limits.
 
 SDK v0.1 provides working hosted implementations of console output, logging,
 monotonic time, sleep, exit, system information and threads. Process, IPC,

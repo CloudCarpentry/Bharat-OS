@@ -39,11 +39,16 @@ The toolchain files ensure that CMake correctly identifies `CMAKE_SYSTEM_NAME` (
 *Behind the scenes: Calls CMake using `delivery/cmake/toolchains/x86_64-elf.cmake` (or legacy-compatible `cmake/toolchains/x86_64-elf.cmake`).*
 
 ### 2. Building the SDK
-```bash
-cd user/interface/sdk/
-./build.sh build --target arm64
+
+Use the current standalone SDK project in `interface/sdk/`:
+
+```sh
+cmake -S interface/sdk -B build/sdk -DBHARAT_SDK_BUILD_TESTS=ON
+cmake --build build/sdk
 ```
-*Behind the scenes: Leverages the exact same toolchain files to ensure ABI consistency.*
+
+For the compiler wrapper, offline sysroot planning and artifact checks, see
+[`sdk_guide.md`](sdk_guide.md). Windows, WSL and Linux instructions are there.
 
 ## Environment Validation
 The build scripts in `tools/` and `user/interface/sdk/` have been enhanced to perform basic environment validation, verifying that CMake and Ninja/Make exist before proceeding, which prevents cryptic linker errors later.
