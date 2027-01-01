@@ -9,8 +9,11 @@ add_library(bharatos_stack_modbus STATIC
     modbus_client.c
     energy_monitor.c
     device_health.c
+    polling.c
 )
 target_include_directories(bharatos_stack_modbus PUBLIC
     ${CMAKE_SOURCE_DIR}/core/stacks/include
 )
+target_link_libraries(bharatos_stack_modbus PUBLIC bharat_user_buildopts)
 target_compile_options(bharatos_stack_modbus PRIVATE -ffreestanding -fno-builtin)
+bharat_configure_userspace_library(bharatos_stack_modbus)

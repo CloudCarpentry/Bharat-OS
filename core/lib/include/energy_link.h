@@ -66,6 +66,7 @@ typedef enum {
     BH_ENERGY_FAULT_WRONG_UNIT         = 3U,
     BH_ENERGY_FAULT_MALFORMED_PAYLOAD  = 4U,
     BH_ENERGY_FAULT_INVALID_MEASUREMENT = 5U,
+    BH_ENERGY_FAULT_DISCONNECTED        = 6U,
 } bh_energy_fault_t;
 
 typedef struct {

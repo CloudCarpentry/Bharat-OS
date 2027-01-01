@@ -1,8 +1,8 @@
 ---
-title: "Native Energy Monitoring Service (BH-ENERGY-001A)"
+title: "Native Energy Monitoring Service (BH-ENERGY-001C)"
 status: Draft
 owner: Documentation Working Group
-last_updated: 2026-12-28
+last_updated: 2027-01-01
 tags:
   - docs
   - architecture
@@ -14,20 +14,22 @@ see_also:
   - ../../protocols/modbus.md
 ---
 
-# Native Energy Monitoring Service (BH-ENERGY-001A)
+# Native Energy Monitoring Service (BH-ENERGY-001C)
 
 ## Scope
 
-`arm64_energy_monitor_headless` is a native Bharat-OS ARM64 QEMU demo of an
-industrial energy monitor. Two native user-space processes run under
-`rt-supervisor`:
+`arm64_energy_monitor_headless` and `riscv32_energy_monitor_headless` are native
+Bharat-OS QEMU demos of an industrial energy monitor. In each, two native
+user-space processes run under `rt-supervisor`:
 
 - `energy_meter_simulator` is a read-only Modbus meter with the portable
   `bh_modbus_meter_sim_t` register map. It answers function code 04 requests.
 - `energy_logger` polls the meter through `bh_energy_monitor_t` and the portable
   Modbus RTU client. It keeps a fixed-size local history, verifies quality,
   rejects bad CRC, bounds timeouts, detects stale data, recovers, and sleeps
-  between polls.
+  between polls. Its caller-owned scheduler uses monotonic absolute deadlines,
+  skips overdue polls instead of bursting catch-up requests, and gates offline
+  probes through the device-health recovery deadline.
 
 The measurement is never passed directly from the simulator. The logger receives
 encoded Modbus RTU response bytes and decodes them. Fault injection changes what
@@ -35,6 +37,23 @@ the meter sends, or withholds its reply, so the logger's own error paths run.
 
 This is a simulation of the serial link, not an RS-485 implementation. It does
 not prove electrical behaviour, UART timing, or physical-meter interoperability.
+
+## Polling and recovery
+
+`bh_energy_polling_t` is caller-owned state in the Modbus stack. Each call to
+`bh_energy_polling_step()` performs no more than one poll. When execution misses
+one or more deadlines, the engine records the misses and advances to the next
+future deadline; it never sends a burst of stale requests. Deadlines saturate
+instead of wrapping, and a regressing caller clock rebases the schedule.
+
+The logger uses `bh_energy_monitor_should_poll()` for the actual continuous
+path. While the meter is offline, ordinary polling is suppressed until the
+health state's next recovery deadline. The simulated fault sequence exercises
+CRC failures, disconnection, bounded recovery probes, reconnection, the
+configured successful-measurement threshold, and delayed execution. Only valid,
+fresh measurements enter the fixed-capacity history.
+
+<img src="energy-monitoring.svg" alt="Energy monitor polling, offline recovery gating, and bounded measurement history" width="760" />
 
 ## Architecture
 
@@ -120,75 +139,88 @@ python3 tools/build.py build \
 python3 tools/build.py run \
   --target-yaml delivery/targets/qemu/arm64_energy_monitor_headless.yaml \
   --smoke
+
+python3 tools/build.py build \
+  --target-yaml delivery/targets/qemu/riscv32_energy_monitor_headless.yaml
+
+python3 tools/build.py run \
+  --target-yaml delivery/targets/qemu/riscv32_energy_monitor_headless.yaml \
+  --smoke
 ```
 
-Expected QEMU result: `PASS: All 28 required boot contract markers observed
+Expected QEMU result: `PASS: All 37 required boot contract markers observed
 successfully, and no forbidden markers found.`
 
-## QEMU evidence (2026-12-28)
+## QEMU evidence (2027-01-01)
 
-Platform: QEMU 8.2.2 `virt`, Cortex-A72, 1 CPU, 64 MiB, TCG (no KVM), static
-native runtime, MMU-Lite. This is simulation evidence only.
+Platform: QEMU 8.2.2, TCG (no KVM), native static runtime, one CPU per target.
+Both tests use separate logger and meter processes exchanging encoded RTU
+messages through native IPC. This is simulation evidence only.
 
-| Item | Observed |
-| --- | --- |
-| Contract markers | 28/28 required, no forbidden |
-| Sample | 231.0 V, 5000 mA, 499.8 Hz, 28.5 °C, PF 0.98 |
-| Apparent / active power | 1155 VA / 1131 W |
-| Boot to first measurement, host wall clock | 10.6 s |
-| Guest monotonic time at first sample | 9.1–9.8 s across runs |
-| First Modbus transaction | 16–19 ms |
-| Drop-reply timeout | 379–399 ms (configured deadline 200 ms; QEMU TCG scheduling) |
-| Recovery after timeout/stale | 7–11 ms |
-| Poll interval after tests | 1 s |
-| Idle host CPU after `RT_RUNTIME: STABLE` | 0.40 % over 5 s |
-| History capacity | 8 samples, 8 retained after 12 appends, 4 dropped |
+| Observation | ARM64 MMU-Lite, 64 MiB | RISC-V 32 MPU, 256 MiB |
+| --- | --- | --- |
+| Contract markers | 37/37, no forbidden | 37/37, no forbidden |
+| Configured poll interval | 100 ms | 100 ms |
+| CRC fault to OFFLINE | 499.9 ms | 407.9 ms |
+| Minimum observed recovery-probe gap | 100.186 ms | 100.138 ms |
+| OFFLINE to HEALTHY | 401.0 ms | 578.0 ms |
+| Continuous poll attempts | 13 | 13 |
+| Valid / invalid observations | 6 / 7 | 6 / 7 |
+| Total missed periods (including deliberate delay) | 5 | 9 |
+| Missed periods during delayed-execution scenario | 2 | 5 |
+| Health-state transitions | 4 | 4 |
+| History drops | 10 | 10 |
+| Observed span of poll completions | 1.402 s | 1.794 s |
+| Idle host CPU | Not measured | Not measured |
 
-## Footprint (ARM64, static, 64 MiB guest)
+Both serial logs and structured evidence are retained in the generated build
+tree:
 
-| Artifact | Size |
-| --- | --- |
-| `energy_logger` executable | 38,376 bytes (load segments 34,092 B) |
-| `energy_meter_simulator` executable | 17,160 bytes (load segments 14,672 B) |
-| Linked Modbus + energy-monitor text in logger | 16,308 bytes |
-| Linked Modbus + energy-monitor text in simulator | 8,312 bytes |
-| `rt-supervisor` | 33,720 bytes |
-| Packaged `init_module.bin` (supervisor + rt_task + rt_libc + both apps) | 183,656 bytes |
-| `kernel.bin` | 496,800 bytes |
+| Target | Serial log | Structured evidence |
+| --- | --- | --- |
+| ARM64 | `build/arm64-edge/manifests/boot.log` | `build/evidence/arm64_energy_monitor_headless_evidence.json` |
+| RISC-V 32 | `build/riscv32-qemu-mmu-lite-headless/manifests/boot.log` | `build/evidence/riscv32_energy_monitor_headless_evidence.json` |
 
-Approximate runtime virtual memory per program: logger about 108 KiB and
-simulator about 88 KiB, including page-rounded image, a 64 KiB user stack, a
-4 KiB startup page and a 4 KiB guard page. This excludes kernel process,
-capability and thread objects. The 64 MiB guest is the target memory bound; the
-applications add no dynamic allocation and keep no files.
+## Footprint
 
-The logger history is `8 * sizeof(bh_energy_sample_t)` plus 32 bytes of indexes
-and counters. It is a fixed array; overflow drops the oldest sample and increments
-`dropped`.
+| Artifact | ARM64 | RISC-V 32 |
+| --- | ---: | ---: |
+| `energy_logger` ELF file | 45,208 B | 36,848 B |
+| Logger text / data / BSS (`size`) | 39,360 / 0 / 0 B | 30,841 / 124 / 0 B |
+| `energy_meter_simulator` ELF file | 17,336 B | 8,912 B |
+| Simulator text / data / BSS (`size`) | 14,380 / 0 / 112 B | 5,849 / 72 / 81 B |
+| Packaged `init_module.bin` | 184,504 B | 175,076 B |
+| Kernel artifact | `kernel.bin`, 496,784 B | `kernel.elf`, 648,268 B |
+
+Caller-owned state measured on the host ABI: monitor 2,528 B, polling scheduler
+56 B, sample 48 B, and bounded history 408 B total (384 B of sample entries
+plus indexes/counters). The library and applications do not allocate
+dynamically. These ELF sizes exclude process stacks, startup regions, and kernel
+process/capability/thread objects. The target RAM sizes are bounds, not measured
+peak resident-memory figures. Summing page-rounded `PT_LOAD` segments and the
+existing per-process 64 KiB stack, 4 KiB startup page, and 4 KiB guard gives
+static virtual-memory estimates of about 116 / 96 KiB for the ARM64 logger /
+simulator and 112 / 88 KiB for the RISC-V 32 logger / simulator. These are
+layout estimates, not runtime peak measurements.
 
 ## Smaller profiles
 
-Only the 64 MiB guest profile was built and run. For a smaller device, the only
-application-level memory knob without changing behaviour is
-`BH_ENERGY_LOG_CAPACITY` (default 8). Setting it to 4 removes four samples from
-both binaries' static data. The IPC transport adds no queue or heap: one 64-byte
-message and the bounded monitor state. The 64 KiB user stack and 4 KiB startup
-page are kernel loader constants, not application settings.
-
-ARM32 and RISC-V 32 MPU profiles are smaller in RAM but need position-independent
-native images and MPU region validation. Those variants, and any guest below
-64 MiB, were **NOT RUN**. Do not claim a measured MCU footprint from this demo.
+`BH_ENERGY_LOG_CAPACITY` (default 8) controls static history capacity. The IPC
+transport adds no queue or heap: one 64-byte message and bounded monitor state.
+The RISC-V 32 MPU variant was built and run using its native static-runtime
+target. ARM32 energy-monitor execution was not attempted; neither 32-bit result
+is an MCU footprint or hardware qualification.
 
 ## Supported architectures and gaps
 
-Only ARM64 was built and run for this task. The Modbus stack, energy monitor and
-native transport are portable C and do not use architecture-specific code.
+The Modbus stack, polling engine, energy monitor and native transport are
+portable C and contain no architecture-specific code.
 
 | Architecture | Static runtime target | Energy demo status | Main gap |
 | --- | --- | --- | --- |
-| ARM64 MMU-Lite | Yes | **Verified in QEMU** | None for the simulated demo |
-| ARM32 MPU-only | Yes | Not built or run | MPU loader requires a position-independent native image; verify PIE/link layout and MPU regions before adding a target |
-| RISC-V 32 MPU-only | Yes | Not built or run | Same MPU/PIE constraint; no energy target exists and its toolchain/QEMU run is not qualified |
+| ARM64 MMU-Lite | Yes | **Verified in QEMU** | Simulated serial transport only |
+| ARM32 MPU-only | Yes | Not attempted | Energy-specific target and runtime qualification remain |
+| RISC-V 32 MPU-only | Yes | **Verified in QEMU** | Simulated serial transport only |
 | RISC-V 64 MMU-Lite | Yes | Not built or run | No energy target or QEMU evidence; expected work is target/CMake wiring and a contract run |
 | x86_64 MMU-Lite | Yes | Not built or run | No energy target or QEMU evidence; expected work is target/CMake wiring and a contract run |
 
@@ -200,8 +232,8 @@ Modbus library still contains no POSIX host transport.
 
 - IPC simulation: no RS-485 transceiver, direction control, termination,
   common-mode range, isolation, or electrical timing.
-- QEMU TCG timing is not real-time. The 16 ms transaction and 379 ms timeout are
-  emulator observations, not hardware latency guarantees.
+- QEMU TCG timing is not real-time. Observed fault-detection and recovery
+  durations are emulator results, not hardware latency guarantees.
 - One outstanding Modbus request; no pipelining or multiple masters.
 - Fixed history of 8 samples and no persistence.
 - Fault injection is deliberate control traffic, not physical noise.

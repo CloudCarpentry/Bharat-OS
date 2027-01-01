@@ -1,5 +1,13 @@
 #include "bharat/stacks/modbus/energy_monitor.h"
 
+static void energy_saturating_increment(uint64_t *value) {
+    if (*value != UINT64_MAX) (*value)++;
+}
+
+static uint64_t energy_saturating_add(uint64_t a, uint64_t b) {
+    return a > UINT64_MAX - b ? UINT64_MAX : a + b;
+}
+
 static uint64_t energy_elapsed(uint64_t now_ns, uint64_t then_ns) {
     return (now_ns >= then_ns) ? (now_ns - then_ns) : 0u;
 }
@@ -26,10 +34,10 @@ static void energy_mark_failure(bh_energy_monitor_t *monitor,
                                 bh_modbus_status_t error,
                                 uint64_t now_ns,
                                 bh_energy_sample_t *out) {
-    monitor->failed_polls++;
+    energy_saturating_increment(&monitor->failed_polls);
     monitor->last_error = error;
     if (energy_connection_status(error)) {
-        monitor->connection_errors++;
+        energy_saturating_increment(&monitor->connection_errors);
     }
     if (monitor->has_sample) {
         *out = monitor->last_sample;
@@ -123,7 +131,7 @@ bh_modbus_status_t bh_energy_monitor_init_ex(bh_energy_monitor_t *monitor,
         .recovery_threshold = monitor->config.recovery_threshold,
         .recovery_interval_ns = monitor->config.recovery_interval_ns,
     };
-    bh_device_health_init(&monitor->health, &dhcfg, 0u);
+    bh_device_health_init(&monitor->health, &dhcfg, transport->now_ns(transport->ctx));
     return BH_MODBUS_OK;
 }
 
@@ -166,9 +174,9 @@ bh_modbus_status_t bh_energy_monitor_poll(bh_energy_monitor_t *monitor,
     uint16_t regs[BH_MODBUS_METER_INPUT_COUNT] = {0};
     const uint64_t now_ns = monitor->client.transport.now_ns(monitor->client.transport.ctx);
     if (monitor->has_sample && now_ns < monitor->last_success_ns) {
-        monitor->clock_errors++;
+        energy_saturating_increment(&monitor->clock_errors);
     }
-    monitor->poll_attempts++;
+    energy_saturating_increment(&monitor->poll_attempts);
     bh_device_health_record_poll(&monitor->health);
     const bh_modbus_status_t st = bh_modbus_client_read_regs(&monitor->client,
                                                              monitor->config.unit_id,
@@ -178,8 +186,8 @@ bh_modbus_status_t bh_energy_monitor_poll(bh_energy_monitor_t *monitor,
                                                              regs);
     if (st != BH_MODBUS_OK) {
         energy_mark_failure(monitor, st, now_ns, out);
-        if (st == BH_MODBUS_ERR_BAD_CRC) monitor->crc_failures++;
-        if (st == BH_MODBUS_ERR_TIMEOUT) monitor->timeout_events++;
+        if (st == BH_MODBUS_ERR_BAD_CRC) energy_saturating_increment(&monitor->crc_failures);
+        if (st == BH_MODBUS_ERR_TIMEOUT) energy_saturating_increment(&monitor->timeout_events);
         bh_device_health_reason_t hr = BH_DEVICE_HEALTH_REASON_TRANSPORT;
         if (st == BH_MODBUS_ERR_BAD_CRC) hr = BH_DEVICE_HEALTH_REASON_CRC;
         else if (st == BH_MODBUS_ERR_TIMEOUT) hr = BH_DEVICE_HEALTH_REASON_TIMEOUT;
@@ -251,9 +259,9 @@ bh_modbus_status_t bh_energy_monitor_poll(bh_energy_monitor_t *monitor,
     sample.stale = false;
 
     if (!valid) {
-        monitor->failed_polls++;
-        monitor->validation_failures++;
-        monitor->invalid_measurements++;
+        energy_saturating_increment(&monitor->failed_polls);
+        energy_saturating_increment(&monitor->validation_failures);
+        energy_saturating_increment(&monitor->invalid_measurements);
         monitor->last_error = BH_MODBUS_OK;
         bh_device_health_record_failure(&monitor->health, now_ns,
                                        BH_DEVICE_HEALTH_REASON_INVALID_MEASUREMENT,
@@ -267,8 +275,8 @@ bh_modbus_status_t bh_energy_monitor_poll(bh_energy_monitor_t *monitor,
         return BH_MODBUS_OK;
     }
 
-    monitor->successful_polls++;
-    monitor->sequence++;
+    energy_saturating_increment(&monitor->successful_polls);
+    energy_saturating_increment(&monitor->sequence);
     monitor->last_success_ns = now_ns;
     monitor->has_sample = true;
     monitor->last_error = BH_MODBUS_OK;
@@ -304,6 +312,7 @@ uint64_t bh_energy_monitor_account_missed(bh_energy_monitor_t *monitor,
 
 void bh_energy_monitor_note_missed_poll(bh_energy_monitor_t *monitor, uint64_t count) {
     if (!monitor) return;
-    monitor->missed_poll_intervals += count;
-    monitor->health.missed_poll_intervals += count;
+    monitor->missed_poll_intervals = energy_saturating_add(monitor->missed_poll_intervals, count);
+    monitor->health.missed_poll_intervals =
+        energy_saturating_add(monitor->health.missed_poll_intervals, count);
 }

@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "bharat/stacks/modbus/energy_monitor.h"
+#include "bharat/stacks/modbus/polling.h"
 #include "energy_link.h"
 #include "energy_log.h"
 #include "energy_native_transport.h"
@@ -25,10 +26,29 @@
 #define EXPECTED_FREQ_CHZ 4998u
 #define EXPECTED_TEMP_DC 285
 
-#define LOG_POLL_INTERVAL_NS 1000000000ULL /* 1 s */
+#ifndef BH_ENERGY_LOG_POLL_INTERVAL_NS
+#define BH_ENERGY_LOG_POLL_INTERVAL_NS 1000000000ULL /* 1 s */
+#endif
+#ifndef BH_ENERGY_LOG_RECOVERY_INTERVAL_NS
+#define BH_ENERGY_LOG_RECOVERY_INTERVAL_NS BH_ENERGY_LOG_POLL_INTERVAL_NS
+#endif
 #define LOG_STALE_TIMEOUT_NS 300000000ULL  /* 300 ms */
-#define LOG_TIMEOUT_NS       200000000ULL  /* 200 ms */
+#ifndef BH_ENERGY_LOG_TIMEOUT_NS
+#define BH_ENERGY_LOG_TIMEOUT_NS 200000000ULL /* 200 ms */
+#endif
+#define LOG_TIMEOUT_NS       BH_ENERGY_LOG_TIMEOUT_NS
 #define LOG_HISTORY_ROUNDS   12u
+
+typedef enum {
+    LOG_PHASE_NORMAL = 0,
+    LOG_PHASE_CRC_FAILURE,
+    LOG_PHASE_DISCONNECTED,
+    LOG_PHASE_RECONNECTING,
+    LOG_PHASE_RECOVERING,
+    LOG_PHASE_DELAYED,
+    LOG_PHASE_COLLECTING,
+    LOG_PHASE_QUALIFIED
+} log_phase_t;
 
 static uint64_t now_ns(void) { return bh_machine_now(); }
 
@@ -36,6 +56,41 @@ static void sleep_ms(uint64_t ms) {
     if (ms == 0U) return;
     if (ms > UINT32_MAX) ms = UINT32_MAX;
     (void)bh_syscall(SYSCALL_SCHED_SLEEP, (long)ms, 0, 0, 0, 0, 0);
+}
+
+static void sleep_until_ns(uint64_t deadline_ns) {
+    for (;;) {
+        const uint64_t now = now_ns();
+        if (now >= deadline_ns) return;
+        const uint64_t remaining_ns = deadline_ns - now;
+        uint64_t remaining_ms = remaining_ns / 1000000ULL;
+        if ((remaining_ns % 1000000ULL) != 0U) remaining_ms++;
+        if (remaining_ms > UINT32_MAX) remaining_ms = UINT32_MAX;
+        sleep_ms(remaining_ms);
+    }
+}
+
+static uint64_t saturating_add_u64(uint64_t a, uint64_t b) {
+    return a > UINT64_MAX - b ? UINT64_MAX : a + b;
+}
+
+static uint64_t saturating_multiply_u64(uint64_t a, uint64_t b) {
+    return b != 0U && a > UINT64_MAX / b ? UINT64_MAX : a * b;
+}
+
+static void saturating_increment_u64(uint64_t *value) {
+    if (*value != UINT64_MAX) (*value)++;
+}
+
+static const char *health_state_name(bh_energy_health_state_t state) {
+    switch (state) {
+        case BH_ENERGY_HEALTH_INITIALIZING: return "INITIALIZING";
+        case BH_ENERGY_HEALTH_HEALTHY: return "HEALTHY";
+        case BH_ENERGY_HEALTH_DEGRADED: return "DEGRADED";
+        case BH_ENERGY_HEALTH_OFFLINE: return "OFFLINE";
+        case BH_ENERGY_HEALTH_RECOVERING: return "RECOVERING";
+        default: return "UNKNOWN";
+    }
 }
 
 static size_t text_len(const char *text) {
@@ -109,9 +164,10 @@ void _start(const bharat_user_startup_t *startup) {
 
     const bh_energy_monitor_config_t config = {
         .unit_id = 1u,
-        .poll_interval_ns = LOG_POLL_INTERVAL_NS,
+        .poll_interval_ns = BH_ENERGY_LOG_POLL_INTERVAL_NS,
         .stale_timeout_ns = LOG_STALE_TIMEOUT_NS,
         .timeout_ns = LOG_TIMEOUT_NS,
+        .recovery_interval_ns = BH_ENERGY_LOG_RECOVERY_INTERVAL_NS,
     };
     const bh_modbus_rtu_config_t rtu = {
         .baud_rate = 9600u,
@@ -119,7 +175,8 @@ void _start(const bharat_user_startup_t *startup) {
         .stop_bits = 1u,
     };
     bh_energy_monitor_t monitor;
-    if (bh_energy_monitor_init_ex(&monitor, &config, BH_ENERGY_TRANSPORT_RTU, &rtu,
+    if (config.poll_interval_ns == 0U || config.poll_interval_ns > UINT64_MAX / 3U ||
+        bh_energy_monitor_init_ex(&monitor, &config, BH_ENERGY_TRANSPORT_RTU, &rtu,
                                   &transport.transport) != BH_MODBUS_OK) {
         fail(&self, 3);
     }
@@ -298,16 +355,190 @@ void _start(const bharat_user_startup_t *startup) {
 
     bh_machine_report(&self, BH_BOOTSTRAP_EVENT_READY, 99);
 
-    /* Keep the logger running: read once per interval and sleep in between. */
-    uint64_t next_ns = now_ns() + LOG_POLL_INTERVAL_NS;
+    /* Keep polling through the same health-gated, no-catch-up step tested on host. */
+    const uint64_t continuous_started_ns = now_ns();
+    bh_energy_polling_t polling;
+    if (!bh_energy_polling_init(&polling, config.poll_interval_ns, continuous_started_ns)) {
+        fail(&self, 18);
+    }
+    log_u64("ENERGY: CONTINUOUS POLL_INTERVAL_NS=", config.poll_interval_ns);
+
+    log_phase_t phase = LOG_PHASE_NORMAL;
+    uint64_t continuous_valid = 0U;
+    uint64_t continuous_invalid = 0U;
+    uint64_t continuous_polls = 0U;
+    uint64_t first_poll_ns = 0U;
+    uint64_t last_poll_ns = 0U;
+    uint64_t crc_injected_ns = 0U;
+    uint64_t offline_detected_ns = 0U;
+    uint64_t recovery_attempts = 0U;
+    uint64_t last_recovery_attempt_ns = 0U;
+    uint64_t minimum_recovery_gap_ns = UINT64_MAX;
+    uint64_t missed_before_delay = 0U;
+    uint64_t transitions_at_start = monitor.health.state_transitions;
+    bool stale_reported = false;
+
     for (;;) {
         now = now_ns();
-        if (now < next_ns) {
-            sleep_ms((next_ns - now) / 1000000ULL + 1U);
+        bh_machine_alive(&self, now);
+        bh_modbus_status_t poll_status = BH_MODBUS_OK;
+        const bh_energy_health_state_t before_state = bh_energy_monitor_health_state(&monitor);
+        const log_phase_t phase_before_poll = phase;
+        const uint64_t attempts_before = monitor.poll_attempts;
+        const bh_energy_poll_step_result_t step =
+            bh_energy_polling_step(&polling, &monitor, now, &sample, &poll_status);
+        if (step == BH_ENERGY_POLL_STEP_ERROR) fail(&self, 19);
+        if (step == BH_ENERGY_POLL_STEP_WAIT ||
+            step == BH_ENERGY_POLL_STEP_RECOVERY_WAIT) {
+            sleep_until_ns(bh_energy_polling_next_deadline(&polling));
             continue;
         }
-        (void)bh_energy_monitor_poll(&monitor, &sample);
-        if (sample.valid) (void)bh_energy_log_append(&history, &sample);
-        next_ns += LOG_POLL_INTERVAL_NS;
+        if (step == BH_ENERGY_POLL_STEP_CLOCK_RESET) {
+            log_u64("ENERGY: CLOCK REGRESSION count=", polling.clock_regressions);
+            continue;
+        }
+        if (step != BH_ENERGY_POLL_STEP_COMPLETED || monitor.poll_attempts == attempts_before) {
+            fail(&self, 20);
+        }
+
+        const uint64_t poll_ns = now_ns();
+        if (continuous_polls == 0U) first_poll_ns = poll_ns;
+        last_poll_ns = poll_ns;
+        saturating_increment_u64(&continuous_polls);
+        if (sample.valid && !sample.stale &&
+            (sample.quality & BH_ENERGY_QUALITY_VALID) != 0U) {
+            if (!bh_energy_log_append(&history, &sample)) fail(&self, 21);
+            saturating_increment_u64(&continuous_valid);
+        } else {
+            saturating_increment_u64(&continuous_invalid);
+        }
+
+        const bh_energy_health_state_t after_state = bh_energy_monitor_health_state(&monitor);
+        if (before_state == BH_ENERGY_HEALTH_OFFLINE &&
+            (phase_before_poll == LOG_PHASE_DISCONNECTED ||
+             phase_before_poll == LOG_PHASE_RECONNECTING)) {
+            if (last_recovery_attempt_ns != 0U) {
+                const uint64_t gap = now - last_recovery_attempt_ns;
+                if (gap < config.recovery_interval_ns) fail(&self, 22);
+                if (gap < minimum_recovery_gap_ns) minimum_recovery_gap_ns = gap;
+            }
+            last_recovery_attempt_ns = now;
+            saturating_increment_u64(&recovery_attempts);
+        }
+        if (after_state != before_state) {
+            log_text("ENERGY: HEALTH TRANSITION ");
+            log_text(health_state_name(before_state));
+            log_text(" -> ");
+            log_text(health_state_name(after_state));
+            log_text("\n");
+            if (phase == LOG_PHASE_RECONNECTING &&
+                before_state == BH_ENERGY_HEALTH_OFFLINE &&
+                after_state == BH_ENERGY_HEALTH_RECOVERING &&
+                sample.valid) {
+                phase = LOG_PHASE_RECOVERING;
+                log_text("ENERGY: CONTINUOUS RECONNECTION DETECTED\n");
+                log_text("ENERGY: CONTINUOUS RECOVERING PASS\n");
+            }
+        }
+
+        switch (phase) {
+            case LOG_PHASE_NORMAL:
+                if (continuous_valid >= 2U) {
+                    if (bh_energy_native_transport_set_fault(
+                            &transport, BH_ENERGY_FAULT_BAD_CRC) != 0) {
+                        fail(&self, 23);
+                    }
+                    crc_injected_ns = now_ns();
+                    phase = LOG_PHASE_CRC_FAILURE;
+                    log_text("ENERGY: CONTINUOUS NORMAL PASS\n");
+                    log_text("ENERGY: CONTINUOUS CRC INJECTED\n");
+                }
+                break;
+            case LOG_PHASE_CRC_FAILURE:
+                if (after_state == BH_ENERGY_HEALTH_OFFLINE) {
+                    offline_detected_ns = poll_ns;
+                    if (bh_energy_native_transport_set_fault(
+                            &transport, BH_ENERGY_FAULT_DISCONNECTED) != 0) {
+                        fail(&self, 24);
+                    }
+                    phase = LOG_PHASE_DISCONNECTED;
+                    log_u64("ENERGY: CONTINUOUS CRC DETECTION_NS ",
+                            offline_detected_ns >= crc_injected_ns
+                                ? offline_detected_ns - crc_injected_ns
+                                : 0U);
+                    log_text("ENERGY: CONTINUOUS CRC OFFLINE PASS\n");
+                    bh_energy_sample_t last_good = {0};
+                    if (bh_energy_monitor_last_sample(&monitor, poll_ns, &last_good) &&
+                        last_good.stale && !last_good.valid) {
+                        log_u64("ENERGY: LAST GOOD STALE age_ns=",
+                                poll_ns >= last_good.timestamp_ns
+                                    ? poll_ns - last_good.timestamp_ns
+                                    : 0U);
+                        stale_reported = true;
+                    }
+                }
+                break;
+            case LOG_PHASE_DISCONNECTED:
+                if (recovery_attempts >= 2U) {
+                    if (bh_energy_native_transport_set_fault(
+                            &transport, BH_ENERGY_FAULT_NONE) != 0) {
+                        fail(&self, 25);
+                    }
+                    phase = LOG_PHASE_RECONNECTING;
+                    log_u64("ENERGY: CONTINUOUS RECOVERY PROBES=", recovery_attempts);
+                    log_u64("ENERGY: CONTINUOUS RECOVERY MIN_GAP_NS=",
+                            minimum_recovery_gap_ns);
+                    log_text("ENERGY: CONTINUOUS RECOVERY BOUNDED PASS\n");
+                }
+                break;
+            case LOG_PHASE_RECONNECTING:
+                break;
+            case LOG_PHASE_RECOVERING:
+                if (sample.valid && after_state == BH_ENERGY_HEALTH_HEALTHY) {
+                    phase = LOG_PHASE_DELAYED;
+                    log_u64("ENERGY: CONTINUOUS RECOVERY_DURATION_NS ",
+                            poll_ns >= offline_detected_ns
+                                ? poll_ns - offline_detected_ns
+                                : 0U);
+                    log_text("ENERGY: CONTINUOUS HEALTHY AGAIN PASS\n");
+                    missed_before_delay = monitor.missed_poll_intervals;
+                    const uint64_t delay_ns =
+                        saturating_multiply_u64(config.poll_interval_ns, 3U);
+                    sleep_until_ns(saturating_add_u64(poll_ns, delay_ns));
+                }
+                break;
+            case LOG_PHASE_DELAYED:
+                if (monitor.missed_poll_intervals <= missed_before_delay) fail(&self, 26);
+                log_u64("ENERGY: CONTINUOUS MISSED_PERIODS=",
+                        monitor.missed_poll_intervals - missed_before_delay);
+                log_text("ENERGY: CONTINUOUS CATCHUP PREVENTED PASS\n");
+                phase = LOG_PHASE_COLLECTING;
+                break;
+            case LOG_PHASE_COLLECTING:
+                if (sample.valid && continuous_valid >= 4U) {
+                    const uint64_t elapsed =
+                        last_poll_ns >= first_poll_ns ? last_poll_ns - first_poll_ns : 0U;
+                    log_u64("ENERGY: CONTINUOUS POLLS=", continuous_polls);
+                    log_u64("ENERGY: CONTINUOUS VALID=", continuous_valid);
+                    log_u64("ENERGY: CONTINUOUS INVALID=", continuous_invalid);
+                    log_u64("ENERGY: CONTINUOUS MISSED=", monitor.missed_poll_intervals);
+                    log_u64("ENERGY: CONTINUOUS TRANSITIONS=",
+                            monitor.health.state_transitions - transitions_at_start);
+                    log_u64("ENERGY: CONTINUOUS HISTORY_DROPPED=", history.dropped);
+                    log_u64("ENERGY: CONTINUOUS OBSERVED_SPAN_NS=", elapsed);
+                    log_u64("ENERGY: CONTINUOUS RECOVERY_ATTEMPTS=", recovery_attempts);
+                    if (!stale_reported || continuous_valid < 4U ||
+                        monitor.health.state != BH_ENERGY_HEALTH_HEALTHY) {
+                        fail(&self, 27);
+                    }
+                    log_text("ENERGY: CONTINUOUS QUALIFICATION PASS\n");
+                    phase = LOG_PHASE_QUALIFIED;
+                }
+                break;
+            case LOG_PHASE_QUALIFIED:
+                break;
+        }
+
+        (void)poll_status;
     }
 }

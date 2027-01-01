@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "bharat/stacks/modbus/energy_monitor.h"
+#include "bharat/stacks/modbus/polling.h"
+#include "energy_log.h"
 
 typedef struct {
     bh_modbus_meter_sim_t sim;
@@ -251,11 +253,243 @@ static void test_energy_monitor_stale_overflow_and_clock_regression(void) {
     assert(!bh_energy_monitor_is_stale(&mon, 500ULL));
 }
 
+static void test_polling_deadlines_health_gating_and_recovery(void) {
+    em_loopback_t lb = {0};
+    bh_modbus_meter_sim_init(&lb.sim, 2310u, 5000u, 4998u, 285);
+    lb.clock_ns = 100u;
+    bh_modbus_transport_t tr = em_transport(&lb);
+    bh_energy_monitor_t mon;
+    bh_energy_monitor_config_t cfg = {
+        .unit_id = 1u,
+        .poll_interval_ns = 10u,
+        .stale_timeout_ns = 100u,
+        .timeout_ns = 1u,
+        .failure_threshold = 1u,
+        .offline_threshold = 2u,
+        .recovery_threshold = 2u,
+        .recovery_interval_ns = 30u,
+    };
+    assert(bh_energy_monitor_init(&mon, &cfg, &tr) == BH_MODBUS_OK);
+
+    bh_energy_polling_t polling;
+    assert(!bh_energy_polling_init(&polling, 0u, lb.clock_ns));
+    assert(bh_energy_polling_init(&polling, cfg.poll_interval_ns, lb.clock_ns));
+    assert(bh_energy_polling_next_deadline(&polling) == 110u);
+    bh_energy_sample_t sample = {0};
+    bh_modbus_status_t poll_status = BH_MODBUS_OK;
+
+    assert(bh_energy_polling_step(&polling, &mon, 109u, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_WAIT);
+    lb.clock_ns = 110u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_COMPLETED);
+    assert(poll_status == BH_MODBUS_OK && sample.valid);
+    assert(bh_energy_monitor_health_state(&mon) == BH_ENERGY_HEALTH_HEALTHY);
+
+    lb.drop_response = true;
+    lb.clock_ns = 120u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_COMPLETED);
+    assert(poll_status != BH_MODBUS_OK);
+    assert(bh_energy_monitor_health_state(&mon) == BH_ENERGY_HEALTH_DEGRADED);
+    lb.clock_ns = 130u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_COMPLETED);
+    assert(bh_energy_monitor_health_state(&mon) == BH_ENERGY_HEALTH_OFFLINE);
+    assert(mon.health.next_recovery_ns == 160u);
+
+    const uint64_t attempts_offline = mon.poll_attempts;
+    lb.clock_ns = 140u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_RECOVERY_WAIT);
+    assert(bh_energy_polling_next_deadline(&polling) == 160u);
+    assert(mon.poll_attempts == attempts_offline);
+    assert(bh_energy_polling_step(&polling, &mon, 150u, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_WAIT);
+    assert(mon.poll_attempts == attempts_offline);
+
+    lb.clock_ns = 160u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_COMPLETED);
+    assert(bh_energy_monitor_health_state(&mon) == BH_ENERGY_HEALTH_OFFLINE);
+    assert(mon.health.next_recovery_ns == 190u);
+    assert(bh_energy_polling_step(&polling, &mon, 170u, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_RECOVERY_WAIT);
+    lb.drop_response = false;
+
+    lb.clock_ns = 190u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_COMPLETED);
+    assert(poll_status == BH_MODBUS_OK && sample.valid);
+    assert(bh_energy_monitor_health_state(&mon) == BH_ENERGY_HEALTH_RECOVERING);
+    lb.clock_ns = 200u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_COMPLETED);
+    assert(bh_energy_monitor_health_state(&mon) == BH_ENERGY_HEALTH_HEALTHY);
+    assert(mon.health.recovery_events == 1u);
+
+    /* A delayed caller polls once, accounts skipped periods, and never catches up. */
+    const uint64_t attempts_before_delay = mon.poll_attempts;
+    lb.clock_ns = 255u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_COMPLETED);
+    assert(mon.poll_attempts == attempts_before_delay + 1u);
+    assert(mon.missed_poll_intervals == 4u);
+    assert(bh_energy_polling_next_deadline(&polling) == 260u);
+    assert(bh_energy_polling_step(&polling, &mon, 256u, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_WAIT);
+    assert(mon.poll_attempts == attempts_before_delay + 1u);
+    lb.clock_ns = 260u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_COMPLETED);
+    assert(mon.poll_attempts == attempts_before_delay + 2u);
+
+    /* Clock regression rebases the next deadline rather than wrapping or polling early. */
+    lb.clock_ns = 240u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_CLOCK_RESET);
+    assert(polling.clock_regressions == 1u);
+    assert(bh_energy_polling_next_deadline(&polling) == 250u);
+    assert(bh_energy_polling_step(&polling, &mon, 249u, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_WAIT);
+    lb.clock_ns = 250u;
+    assert(bh_energy_polling_step(&polling, &mon, lb.clock_ns, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_COMPLETED);
+}
+
+static void test_polling_overflow_counters_and_history_quality(void) {
+    em_loopback_t lb = {0};
+    bh_modbus_meter_sim_init(&lb.sim, 2310u, 5000u, 4998u, 285);
+    lb.clock_ns = UINT64_MAX - 100u;
+    bh_modbus_transport_t tr = em_transport(&lb);
+    bh_energy_monitor_t mon;
+    bh_energy_monitor_config_t cfg = {
+        .unit_id = 1u,
+        .poll_interval_ns = 10u,
+        .stale_timeout_ns = UINT64_MAX,
+        .timeout_ns = 1u,
+    };
+    assert(bh_energy_monitor_init(&mon, &cfg, &tr) == BH_MODBUS_OK);
+
+    bh_energy_polling_t polling;
+    assert(bh_energy_polling_init(&polling, 10u, UINT64_MAX - 5u));
+    assert(bh_energy_polling_next_deadline(&polling) == UINT64_MAX);
+    bh_energy_sample_t sample = {0};
+    bh_modbus_status_t poll_status = BH_MODBUS_OK;
+    lb.clock_ns = UINT64_MAX - 1u;
+    assert(bh_energy_polling_step(&polling, &mon, UINT64_MAX - 1u, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_WAIT);
+    assert(bh_energy_polling_step(&polling, &mon, UINT64_MAX, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_COMPLETED);
+    assert(polling.exhausted);
+    assert(bh_energy_polling_step(&polling, &mon, UINT64_MAX, &sample, &poll_status) ==
+           BH_ENERGY_POLL_STEP_ERROR);
+    assert(bh_energy_polling_init(&polling, UINT64_MAX, 1u));
+    assert(bh_energy_polling_next_deadline(&polling) == UINT64_MAX);
+
+    bh_device_health_t health;
+    const bh_device_health_config_t health_cfg = {
+        .failure_threshold = 1u,
+        .offline_threshold = 1u,
+        .recovery_threshold = 1u,
+        .recovery_interval_ns = 10u,
+    };
+    bh_device_health_init(&health, &health_cfg, UINT64_MAX - 5u);
+    health.state = BH_DEVICE_HEALTH_STATE_DEGRADED;
+    bh_device_health_record_failure(&health, UINT64_MAX - 5u,
+                                    BH_DEVICE_HEALTH_REASON_TIMEOUT,
+                                    false, false, true);
+    assert(health.next_recovery_ns == UINT64_MAX);
+    health.poll_attempts = UINT64_MAX;
+    health.timeout_events = UINT64_MAX;
+    health.state_transitions = UINT64_MAX;
+    bh_device_health_observe(&health, false, BH_DEVICE_HEALTH_REASON_TIMEOUT,
+                             false, false, true, UINT64_MAX);
+    assert(health.poll_attempts == UINT64_MAX);
+    assert(health.timeout_events == UINT64_MAX);
+    assert(health.state_transitions == UINT64_MAX);
+
+    bh_energy_log_t history;
+    bh_energy_log_init(&history);
+    assert(sample.valid && bh_energy_log_append(&history, &sample));
+    bh_energy_sample_t rejected = sample;
+    rejected.valid = false;
+    assert(!bh_energy_log_append(&history, &rejected));
+    rejected = sample;
+    rejected.stale = true;
+    assert(!bh_energy_log_append(&history, &rejected));
+    rejected = sample;
+    rejected.quality &= ~BH_ENERGY_QUALITY_VALID;
+    assert(!bh_energy_log_append(&history, &rejected));
+
+    const uint32_t capacity = bh_energy_log_capacity(&history);
+    for (uint32_t i = 1u; i < capacity + 3u; ++i) {
+        sample.sequence = i + 1u;
+        assert(bh_energy_log_append(&history, &sample));
+    }
+    assert(bh_energy_log_count(&history) == capacity);
+    assert(history.appended == (uint64_t)capacity + 3u);
+    assert(history.dropped == 3u);
+    assert(bh_energy_log_get(&history, capacity - 1u, &rejected));
+    assert(rejected.sequence == (uint64_t)capacity + 3u);
+
+    history.appended = UINT64_MAX;
+    history.dropped = UINT64_MAX;
+    assert(bh_energy_log_append(&history, &sample));
+    assert(history.appended == UINT64_MAX && history.dropped == UINT64_MAX);
+}
+
+static void test_energy_polling_long_deterministic_run(void) {
+    em_loopback_t lb = {0};
+    bh_modbus_meter_sim_init(&lb.sim, 2310u, 5000u, 4998u, 285);
+    lb.clock_ns = 100u;
+    bh_modbus_transport_t tr = em_transport(&lb);
+    bh_energy_monitor_t mon;
+    bh_energy_monitor_config_t cfg = {
+        .unit_id = 1u,
+        .poll_interval_ns = 10u,
+        .stale_timeout_ns = 100u,
+        .timeout_ns = 1u,
+        .failure_threshold = 2u,
+        .offline_threshold = 5u,
+        .recovery_threshold = 2u,
+        .recovery_interval_ns = 30u,
+    };
+    assert(bh_energy_monitor_init(&mon, &cfg, &tr) == BH_MODBUS_OK);
+    bh_energy_polling_t polling;
+    assert(bh_energy_polling_init(&polling, cfg.poll_interval_ns, lb.clock_ns));
+    bh_energy_sample_t sample = {0};
+    bh_modbus_status_t poll_status = BH_MODBUS_OK;
+    uint64_t completed = 0u;
+
+    for (uint64_t i = 1u; i <= 1000u; ++i) {
+        uint64_t now = bh_energy_polling_next_deadline(&polling);
+        if (i % 137u == 0u) now += 60u;
+        lb.clock_ns = now;
+        const uint64_t before = mon.poll_attempts;
+        const bh_energy_poll_step_result_t step =
+            bh_energy_polling_step(&polling, &mon, now, &sample, &poll_status);
+        if (step == BH_ENERGY_POLL_STEP_RECOVERY_WAIT) {
+            assert(mon.poll_attempts == before);
+            continue;
+        }
+        assert(step == BH_ENERGY_POLL_STEP_COMPLETED);
+        assert(mon.poll_attempts == before + 1u);
+        completed++;
+    }
+    assert(completed == 1000u);
+    assert(mon.successful_polls == 1000u);
+    assert(mon.missed_poll_intervals >= 4u * 7u);
+}
+
 int main(void) {
     test_energy_monitor_valid_and_conversions();
     test_energy_monitor_bounds_and_status_quality();
     test_energy_monitor_failures_and_stale();
     test_energy_monitor_stale_overflow_and_clock_regression();
-    printf("PASS: test_energy_monitor (conversion, signed temp, overflow, bounds, stale, clock regression, counters)\n");
+    test_polling_deadlines_health_gating_and_recovery();
+    test_polling_overflow_counters_and_history_quality();
+    test_energy_polling_long_deterministic_run();
+    printf("PASS: test_energy_monitor (poll scheduling, health gating, recovery, overflow, history, 1000-step run)\n");
     return 0;
 }

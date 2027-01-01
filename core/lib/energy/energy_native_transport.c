@@ -96,7 +96,7 @@ int bh_energy_native_transport_init(bh_energy_native_transport_t *self,
 }
 
 int bh_energy_native_transport_set_fault(bh_energy_native_transport_t *self, uint8_t fault) {
-    if (!self) return -1;
+    if (!self || fault > BH_ENERGY_FAULT_DISCONNECTED) return -1;
     bh_energy_ipc_msg_t message = {.kind = BH_ENERGY_IPC_CONTROL, .len = 1U};
     message.data[0] = fault;
     if (ipc_endpoint_send(self->send_cap, &message, sizeof(message), BH_ENERGY_SEND_TICKS,
