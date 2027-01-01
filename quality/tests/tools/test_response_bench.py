@@ -10,7 +10,7 @@ sys.path.insert(0, str(REPO))
 
 from tools.bench.run_response_bench import (
     HOLDS, PHASES, REQUESTS, TAKEN, TARGETS, WITHOUT_PERIODS, as_table, join_holds, parse_response, place,
-    with_load)
+    with_changes)
 from tools.bench.run_smp_bench import join_tails, summarize
 
 
@@ -90,8 +90,10 @@ class ResponseBenchTest(unittest.TestCase):
     def test_another_load_is_another_target(self):
         name = "arm64_rtos_response_bench"
         with tempfile.TemporaryDirectory() as output:
-            path = with_load(name, [1, 3], 16384, Path(output))
+            path = with_changes(name, Path(output), ([1, 3], 16384))
             changed = yaml.safe_load(path.read_text(encoding="utf-8"))
+            path = with_changes(name, Path(output), urgent_requests=True)
+            urgent = yaml.safe_load(path.read_text(encoding="utf-8"))
         original = yaml.safe_load(
             (REPO / f"delivery/targets/qemu/{name}.yaml").read_text(encoding="utf-8"))
         self.assertNotEqual(changed["name"], original["name"])  # and so another build directory
@@ -99,6 +101,9 @@ class ResponseBenchTest(unittest.TestCase):
         self.assertEqual(switches.pop("BHARAT_RESPONSE_LOAD_CPUS"), "10")
         self.assertEqual(switches.pop("BHARAT_RESPONSE_LOAD_KIB"), "16384")
         self.assertEqual({**changed, "name": name}, original)
+        self.assertNotIn(urgent["name"], (name, changed["name"]))
+        self.assertEqual(urgent["build"]["cmake_defs"].pop("BHARAT_IPC_URGENT_REQUESTS"), "ON")
+        self.assertEqual({**urgent, "name": name}, original)
 
     def test_table_shows_every_profile_and_not_the_disturbed_times(self):
         results = []

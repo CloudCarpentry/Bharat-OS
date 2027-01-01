@@ -39,6 +39,7 @@
 
 /* Real-time priority only for programs with a time budget, see sched_budget_permits() */
 #cmakedefine BHARAT_SCHED_BUDGET_REQUIRED 1
+#cmakedefine BHARAT_IPC_URGENT_REQUESTS 1
 #define BHARAT_SCHED_SYSTEM_MODULES "@BHARAT_SCHED_SYSTEM_MODULES@"
 /* Time that no program gets, on CPU 0, 1 and so on, see sched_budget.c */
 #cmakedefine BHARAT_SCHED_KEEPS_SYSTEM_TIME 1

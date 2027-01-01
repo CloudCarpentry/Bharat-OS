@@ -117,6 +117,9 @@ kstatus_t ipc_endpoint_probe(uint64_t endpoint_obj_ref);
 int ipc_endpoint_owner_close(capability_table_t *table, uint32_t cap_id);
 int ipc_endpoint_cancel_waiter(uint64_t endpoint_obj_ref, bh_thread_t *thread, int cancel_reason);
 void ipc_endpoint_cancel_all_for_thread(bh_thread_t *thread, int cancel_reason);
+/* If an endpoint keeps its place for a message for this thread, the next sender gets it. Only with
+ * BHARAT_IPC_URGENT_REQUESTS. */
+void ipc_endpoint_give_place_on(bh_thread_t *thread);
 uint32_t ipc_endpoint_active_count_for_core(uint32_t core_id);
 
 #endif // BHARAT_IPC_ENDPOINT_H

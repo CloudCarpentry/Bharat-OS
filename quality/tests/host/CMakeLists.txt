@@ -3326,6 +3326,14 @@ target_compile_definitions(host_test_sched_deadline_protocol PRIVATE BHARAT_HOST
 add_test(NAME host_test_sched_deadline_protocol COMMAND host_test_sched_deadline_protocol)
 set_tests_properties(host_test_sched_deadline_protocol PROPERTIES LABELS "scheduler")
 
+add_executable(host_test_ipc_urgent_requests ipc/test_ipc_urgent_requests.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/endpoint_ipc.c)
+target_include_directories(host_test_ipc_urgent_requests PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(host_test_ipc_urgent_requests PRIVATE BHARAT_HOST_TEST=1 BHARAT_IPC_URGENT_REQUESTS=1)
+target_compile_options(host_test_ipc_urgent_requests PRIVATE -UNDEBUG)
+add_test(NAME host_test_ipc_urgent_requests COMMAND host_test_ipc_urgent_requests)
+set_tests_properties(host_test_ipc_urgent_requests PROPERTIES LABELS "ipc")
+
 # Pending endpoint transfers exercise the actual CSpace/revocation boundary.
 add_executable(test_ipc_transfer_lifetime
     test_ipc_transfer_lifetime.c

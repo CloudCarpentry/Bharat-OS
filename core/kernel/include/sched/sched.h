@@ -621,6 +621,9 @@ struct bh_thread {
     // IPC blocking state
     uint64_t ipc_deadline_ticks;
     int ipc_wakeup_reason;
+#if defined(BHARAT_IPC_URGENT_REQUESTS)
+    uint64_t ipc_place; /* the endpoint that keeps its place for a message for this thread, or 0 */
+#endif
 
     // Fault state
     thread_fault_t pending_fault;

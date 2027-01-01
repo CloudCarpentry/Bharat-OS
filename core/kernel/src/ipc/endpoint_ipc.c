@@ -52,6 +52,10 @@ typedef struct {
     spinlock_t lock;
     wait_queue_t senders;
     wait_queue_t receivers;
+#if defined(BHARAT_IPC_URGENT_REQUESTS)
+    uint64_t place_for; /* the sender that was woken to put its message here, or 0 */
+    uint32_t place_priority;
+#endif
 } ipc_endpoint_t;
 
 /* Per-core partitioned endpoint pool. Lifecycle state changes are owned by owner_core. */
@@ -154,6 +158,63 @@ static bool ipc_wait_queue_remove(wait_queue_t *queue, bh_thread_t *target) {
     return false;
 }
 
+/*
+ * Who puts the next message into the endpoint, with its lock held. By default the first that waited is
+ * woken, and any sender that comes before it takes the place.
+ *
+ * With BHARAT_IPC_URGENT_REQUESTS senders wait in the order of their priority, and by arrival among
+ * equals. The place is kept for the one that is woken, because others could otherwise take it again and
+ * again. Only a more urgent sender still takes it: the one that is woken may have to wait for its CPU.
+ */
+#if defined(BHARAT_IPC_URGENT_REQUESTS)
+static bool ipc_may_put(ipc_endpoint_t *ep) {
+    const bh_thread_t *self = sched_current_thread();
+    if (ep->has_msg != 0U) return false;
+    return ep->place_for == 0U ||
+           (self && (self->thread_id == ep->place_for || self->priority > ep->place_priority));
+}
+
+static void ipc_put_done(ipc_endpoint_t *ep) {
+    bh_thread_t *self = sched_current_thread();
+    ep->place_for = 0U;
+    if (self) self->ipc_place = 0U;
+}
+
+static void ipc_add_sender(ipc_endpoint_t *ep, bh_thread_t *thread) {
+    /* One that lost the place was there before its equals */
+    const bool was_next = thread->ipc_place != 0U;
+    bh_thread_t *before = NULL;
+    bh_thread_t *next = ep->senders.head;
+    while (next && (next->priority > thread->priority ||
+                    (next->priority == thread->priority && !was_next))) {
+        before = next;
+        next = next->next_waiter;
+    }
+    thread->ipc_place = 0U;
+    thread->state = THREAD_STATE_BLOCKED;
+    thread->next_waiter = next;
+    if (before) before->next_waiter = thread;
+    else ep->senders.head = thread;
+    if (!next) ep->senders.tail = thread;
+}
+
+static bh_thread_t *ipc_next_sender(ipc_endpoint_t *ep) {
+    bh_thread_t *sender = sched_wait_queue_dequeue(&ep->senders);
+    ep->place_for = sender ? sender->thread_id : 0U;
+    if (sender) {
+        ep->place_priority = sender->priority;
+        sender->ipc_place = endpoint_make_ref(
+            ep->owner_core, (uint32_t)(ep - g_endpoints[ep->owner_core]), ep->generation);
+    }
+    return sender;
+}
+#else
+static bool ipc_may_put(const ipc_endpoint_t *ep) { return ep->has_msg == 0U; }
+static void ipc_put_done(ipc_endpoint_t *ep) { (void)ep; }
+static void ipc_add_sender(ipc_endpoint_t *ep, bh_thread_t *thread) { ipc_wait_queue_add(&ep->senders, thread); }
+static bh_thread_t *ipc_next_sender(ipc_endpoint_t *ep) { return sched_wait_queue_dequeue(&ep->senders); }
+#endif
+
 static void ipc_endpoint_clear_msg_locked(ipc_endpoint_t *ep) {
     ep->msg.msg_len = 0U;
     ep->msg.cap_transfer_id = 0U;
@@ -166,6 +227,9 @@ static void ipc_endpoint_clear_msg_locked(ipc_endpoint_t *ep) {
     ep->reply_cap_offer = (bh_cap_offer_t){0};
     ep->provenance = (ipc_provenance_t){0};
     ep->has_msg = 0U;
+#if defined(BHARAT_IPC_URGENT_REQUESTS)
+    ep->place_for = 0U;
+#endif
 }
 
 /* Call with ep->lock held. Any CPU can do this. */
@@ -521,7 +585,7 @@ static bool ipc_is_at_home(const capability_table_t *table) {
     return table->owner_core == hal_cpu_get_id();
 }
 
-int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const void* payload, uint32_t payload_len, uint64_t timeout_ticks, uint32_t cap_to_send, uint64_t cap_send_rights, const ipc_provenance_t* provenance) {
+static inline int ipc_send(capability_table_t* table, uint32_t send_cap, const void* payload, uint32_t payload_len, uint64_t timeout_ticks, uint32_t cap_to_send, uint64_t cap_send_rights, const ipc_provenance_t* provenance) {
     if (!table || !payload || payload_len == 0U) {
         return IPC_ERR_INVALID;
     }
@@ -624,7 +688,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
             return IPC_ERR_CLOSED;
         }
 
-        if (ep->has_msg == 0U) {
+        if (ipc_may_put(ep)) {
             break;
         }
         if (timeout_ticks == 0) {
@@ -649,7 +713,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
         } else {
             cur->ipc_deadline_ticks = 0;
         }
-        ipc_wait_queue_add(&ep->senders, cur);
+        ipc_add_sender(ep, cur);
         ep->queued_msgs++;
         spin_unlock(&ep->lock);
         sched_block();
@@ -719,6 +783,7 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
     }
 
     ep->has_msg = 1U;
+    ipc_put_done(ep);
 
     bh_thread_t* recv = sched_wait_queue_dequeue(&ep->receivers);
     spin_unlock(&ep->lock);
@@ -730,6 +795,33 @@ int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const voi
     }
 
     return IPC_OK;
+}
+
+#if defined(BHARAT_IPC_URGENT_REQUESTS)
+void ipc_endpoint_give_place_on(bh_thread_t *thread) {
+    if (!thread || thread->ipc_place == 0U) return;
+    ipc_endpoint_t *ep = endpoint_lock_ref(thread->ipc_place);
+    thread->ipc_place = 0U;
+    if (!ep) return;
+    bh_thread_t *sender = NULL;
+    if (ep->place_for == thread->thread_id) sender = ipc_next_sender(ep);
+    spin_unlock(&ep->lock);
+    if (sender) {
+        sender->ipc_wakeup_reason = IPC_OK;
+        sender->ipc_deadline_ticks = 0U;
+        sched_wakeup(sender);
+    }
+}
+#endif
+
+int ipc_endpoint_send_ex(capability_table_t* table, uint32_t send_cap, const void* payload, uint32_t payload_len, uint64_t timeout_ticks, uint32_t cap_to_send, uint64_t cap_send_rights, const ipc_provenance_t* provenance) {
+    const int status = ipc_send(table, send_cap, payload, payload_len, timeout_ticks, cap_to_send,
+                                cap_send_rights, provenance);
+#if defined(BHARAT_IPC_URGENT_REQUESTS)
+    /* It may have been woken to send, and then given up */
+    if (status != IPC_OK) ipc_endpoint_give_place_on(sched_current_thread());
+#endif
+    return status;
 }
 
 int ipc_endpoint_send(capability_table_t* table, uint32_t send_cap, const void* payload, uint32_t payload_len, uint64_t timeout_ticks, uint32_t cap_to_send, uint64_t cap_send_rights) {
@@ -891,7 +983,7 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
     }
     if (install_ret != K_OK) {
         ipc_endpoint_clear_msg_locked(ep);
-        bh_thread_t *sender = sched_wait_queue_dequeue(&ep->senders);
+        bh_thread_t *sender = ipc_next_sender(ep);
         spin_unlock(&ep->lock);
         if (sender != NULL) {
             sender->ipc_wakeup_reason = IPC_OK;
@@ -911,7 +1003,7 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
 
     ipc_endpoint_clear_msg_locked(ep);
 
-    bh_thread_t* sender = sched_wait_queue_dequeue(&ep->senders);
+    bh_thread_t* sender = ipc_next_sender(ep);
     spin_unlock(&ep->lock);
 
     if (sender != NULL) {
@@ -1102,7 +1194,7 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
     }
     if (install_ret != K_OK) {
         ipc_endpoint_clear_msg_locked(ep);
-        bh_thread_t *sender = sched_wait_queue_dequeue(&ep->senders);
+        bh_thread_t *sender = ipc_next_sender(ep);
         spin_unlock(&ep->lock);
         if (sender != NULL) {
             sender->ipc_wakeup_reason = IPC_OK;
@@ -1197,7 +1289,7 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
 
     ipc_endpoint_clear_msg_locked(ep);
 
-    bh_thread_t* sender = sched_wait_queue_dequeue(&ep->senders);
+    bh_thread_t* sender = ipc_next_sender(ep);
     spin_unlock(&ep->lock);
 
     if (sender != NULL) {
