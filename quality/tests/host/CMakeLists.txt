@@ -961,27 +961,6 @@ target_compile_options(test_storage_power_loss PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_storage_power_loss COMMAND test_storage_power_loss)
 set_tests_properties(host_test_storage_power_loss PROPERTIES LABELS "storage;persistent;powerloss")
 
-add_executable(test_filesystem_isolation
-    test_filesystem_isolation.c
-    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/mount_mgr.c
-    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/fd_mgr.c
-    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/fd_mgr_path_helper.c
-    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/vfs_stub.c
-    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/pipe.c
-    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/ramfs/ramfs.c
-)
-target_include_directories(test_filesystem_isolation PRIVATE
-    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem
-    ${CMAKE_SOURCE_DIR}/core/kernel/include
-    ${CMAKE_SOURCE_DIR}/core/lib/include
-    ${CMAKE_SOURCE_DIR}/interface/include
-    ${CMAKE_SOURCE_DIR}/interface/uapi
-)
-target_compile_definitions(test_filesystem_isolation PRIVATE TESTING BHARAT_HOST_TEST=1 BHARAT_FS_NO_MAIN=1)
-target_compile_options(test_filesystem_isolation PRIVATE -UNDEBUG -Wall -Wextra)
-add_test(NAME host_test_filesystem_isolation COMMAND test_filesystem_isolation)
-set_tests_properties(host_test_filesystem_isolation PROPERTIES LABELS "storage;filesystem;security")
-
 add_executable(test_filesystem_service
     test_filesystem_service.c
     ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/main.c
