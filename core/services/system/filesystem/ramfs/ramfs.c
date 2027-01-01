@@ -33,6 +33,7 @@ typedef struct ramfs_node {
 static vfs_operations_t ramfs_ops;
 static uint32_t g_next_object_id = 0x1000u;
 static uint32_t g_live_nodes = 0u;
+static uint32_t g_detached_nodes = 0u;
 
 #ifdef BHARAT_FS_TESTING
 static int g_alloc_fail_countdown = -1;
@@ -178,8 +179,12 @@ static void ramfs_node_release(ramfs_internal_node_t *node) {
         fs_diag_stale_reference();
         return;
     }
+    uint32_t before_release = node->refcount;
     node->refcount--;
     if (node->refcount == 0u && node->linked == 0u) {
+        if (before_release > 1u && g_detached_nodes > 0u) {
+            g_detached_nodes--;
+        }
         ramfs_free_single(node);
     }
 }
@@ -412,8 +417,12 @@ static int ramfs_remove(vfs_node_t *dir, const char *name) {
                 pdir->first_child = child->next_sibling;
             }
             child->next_sibling = NULL;
+            uint32_t before_remove = child->refcount;
             child->linked = 0u;
             ramfs_node_release(child);
+            if (before_remove > 1u) {
+                g_detached_nodes++;
+            }
             return 0;
         }
         prev = child;
@@ -495,5 +504,40 @@ uint32_t ramfs_test_live_node_count(void) {
 
 uint32_t ramfs_test_live_data_bytes(void) {
     return g_live_data_bytes;
+}
+#endif
+
+vfs_node_t *ramfs_create_instance(void) {
+    ramfs_internal_node_t *root = create_ramfs_node("/", 1);
+    if (!root) return NULL;
+    root->vnode.mnt_context = NULL;
+    return &root->vnode;
+}
+
+size_t ramfs_node_count(void) {
+    return (size_t)g_live_nodes;
+}
+
+size_t ramfs_allocated_bytes(void) {
+#ifdef BHARAT_FS_TESTING
+    return (size_t)g_live_data_bytes;
+#else
+    return 0u;
+#endif
+}
+
+size_t ramfs_detached_node_count(void) {
+    return (size_t)g_detached_nodes;
+}
+
+#ifdef TESTING
+void ramfs_test_reset_state(void) {
+    g_live_nodes = 0u;
+    g_detached_nodes = 0u;
+#ifdef BHARAT_FS_TESTING
+    g_live_data_bytes = 0u;
+    g_alloc_fail_countdown = -1;
+#endif
+    g_next_object_id = 0x1000u;
 }
 #endif
