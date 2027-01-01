@@ -9,6 +9,7 @@
 #include "netstack_ipc.h"
 #include "socket_table.h"
 #include "tcp.h"
+#include "udp.h"
 
 int arp_resolve(uint32_t ip, uint8_t *mac) { (void)ip; (void)mac; return -1; }
 int ethernet_tx(netbuf_t *nb, const uint8_t *dst_mac, uint16_t proto) {
@@ -905,7 +906,7 @@ typedef struct {
     uint8_t *buf;
     uint32_t cap;
     uint32_t len;
-    uint16_t window;
+    uint32_t window;
     uint8_t salt;
     int enabled;
 } nsim_stream_t;
@@ -1148,7 +1149,7 @@ typedef struct {
 } ns_conn_t;
 
 static void nsim_open_conn(ns_conn_t *c, uint16_t cport, uint16_t sport,
-                           uint16_t client_wnd, uint16_t server_wnd,
+                           uint32_t client_wnd, uint32_t server_wnd,
                            uint8_t salt, uint8_t *rxbuf, uint32_t rxcap) {
     memset(c, 0, sizeof(*c));
     int srv = socket_create();
@@ -2719,7 +2720,7 @@ static void test_reasm_reset_and_close_cleanup(void) {
 /* 38. Repeated socket creation and destruction leaves no pool residue. */
 static void test_reasm_repeated_socket_lifecycle(void) {
     setup_with_clock(10000ULL);
-    for (int iter = 0; iter < 64; iter++) {
+    for (int iter = 0; iter < 10000; iter++) {
         rtest_t t;
         rtest_open_pair(&t, 42020u, 8220u, 8192u, sizeof(g_rtest_rx[0].data));
         rtest_send(&t, 10u, 16u, TCP_FLAG_PSH);
@@ -3043,7 +3044,291 @@ static void test_sack_unnegotiated_ignored(void) {
     printf("PASS: test_sack_unnegotiated_ignored\n");
 }
 
+static uint16_t reference_checksum(const uint8_t *data, size_t len) {
+    uint64_t sum = 0u;
+    while (len >= 2u) {
+        sum += ((uint16_t)data[0] << 8) | data[1];
+        data += 2u;
+        len -= 2u;
+    }
+    if (len != 0u) {
+        sum += (uint16_t)data[0] << 8;
+    }
+    while (sum >> 16) {
+        sum = (sum & 0xffffu) + (sum >> 16);
+    }
+    return (uint16_t)~sum;
+}
+
+static void assert_checksum_wire_value(uint16_t actual, uint16_t expected) {
+    uint8_t actual_bytes[sizeof(actual)];
+    memcpy(actual_bytes, &actual, sizeof(actual));
+    assert(actual_bytes[0] == (uint8_t)(expected >> 8));
+    assert(actual_bytes[1] == (uint8_t)expected);
+}
+
+static uint8_t g_offload_rx_data[32];
+static uint16_t g_offload_rx_len;
+
+static void capture_udp_payload(int id, uint32_t src_ip, uint16_t src_port,
+                                const uint8_t *data, uint16_t len) {
+    (void)id;
+    (void)src_ip;
+    (void)src_port;
+    assert(len <= sizeof(g_offload_rx_data));
+    memcpy(g_offload_rx_data, data, len);
+    g_offload_rx_len = len;
+}
+
+static uint16_t reference_transport_checksum(const uint8_t *segment, size_t len,
+                                            const uint8_t src[4],
+                                            const uint8_t dst[4],
+                                            uint8_t protocol) {
+    uint8_t pseudo[12 + NETBUF_MAX_SIZE];
+    assert(len <= NETBUF_MAX_SIZE);
+    memcpy(pseudo, src, 4u);
+    memcpy(pseudo + 4u, dst, 4u);
+    pseudo[8] = 0u;
+    pseudo[9] = protocol;
+    pseudo[10] = (uint8_t)(len >> 8);
+    pseudo[11] = (uint8_t)len;
+    memcpy(pseudo + 12u, segment, len);
+    return reference_checksum(pseudo, 12u + len);
+}
+
+static void test_independent_checksum_reference(void) {
+    uint8_t storage[NETBUF_MAX_SIZE + 1u];
+    uint8_t *data = storage + 1u;
+    uint32_t seed = 0x4e455431u;
+    for (size_t i = 0; i < NETBUF_MAX_SIZE; i++) {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        data[i] = (uint8_t)seed;
+    }
+
+    for (size_t len = 0; len <= NETBUF_MAX_SIZE; len++) {
+        uint16_t expected = reference_checksum(data, len);
+        assert_checksum_wire_value(net_csum_finalize(net_csum_partial(data, len, 0u)),
+                                   expected);
+        size_t split = (len * 37u) % (len + 1u);
+        uint32_t partial = net_csum_partialv(data, split, data + split, len - split, 0u);
+        assert_checksum_wire_value(net_csum_finalize(partial), expected);
+    }
+
+    const uint8_t src[4] = {10u, 0u, 2u, 15u};
+    const uint8_t dst[4] = {10u, 0u, 2u, 1u};
+    for (size_t len = 0; len <= NETBUF_MAX_SIZE; len++) {
+        uint16_t tcp_expected = reference_transport_checksum(data, len, src, dst, 6u);
+        assert_checksum_wire_value(net_csum_tcp_ipv4(data, len, LOCAL_IP,
+                                                     IPV4_ADDR(10, 0, 2, 1)),
+                                   tcp_expected);
+        uint16_t udp_expected = reference_transport_checksum(data, len, src, dst, 17u);
+        if (udp_expected == 0u) {
+            udp_expected = 0xffffu;
+        }
+        assert_checksum_wire_value(net_csum_udp_ipv4(data, len, LOCAL_IP,
+                                                     IPV4_ADDR(10, 0, 2, 1)),
+                                   udp_expected);
+    }
+    printf("PASS: test_independent_checksum_reference\n");
+}
+
+static void test_tx_checksum_offload_software_fallback(void) {
+    static const uint8_t payload[] = {0x42u, 0x48u, 0x2du, 0x4eu, 0x45u};
+    setup_with_clock(1000ULL);
+    int receiver = socket_create();
+    assert(receiver >= 0);
+    assert(socket_bind(receiver, LOOP_IP, 9001u) == 0);
+    assert(socket_set_rx_callback(receiver, capture_udp_payload) == 0);
+    memset(g_offload_rx_data, 0, sizeof(g_offload_rx_data));
+    g_offload_rx_len = 0u;
+
+    netbuf_t nb;
+    netbuf_init(&nb);
+    uint8_t *data = netbuf_put(&nb, sizeof(payload));
+    assert(data != NULL);
+    memcpy(data, payload, sizeof(payload));
+    udphdr_t *udp = (udphdr_t *)netbuf_push(&nb, sizeof(*udp));
+    assert(udp != NULL);
+    memset(udp, 0, sizeof(*udp));
+    udp->source = bnet_htons(9000u);
+    udp->dest = bnet_htons(9001u);
+    udp->len = bnet_htons((uint16_t)(sizeof(*udp) + sizeof(payload)));
+    nb.flags = NETBUF_F_TX_IP_CSUM_PARTIAL | NETBUF_F_TX_L4_CSUM_PARTIAL;
+
+    assert(ipv4_tx(&nb, LOOP_IP, IPPROTO_UDP) == 0);
+    assert((nb.flags & NETBUF_F_TX_IP_CSUM_PARTIAL) == 0u);
+    assert((nb.flags & NETBUF_F_TX_L4_CSUM_PARTIAL) == 0u);
+    assert((nb.flags & NETBUF_F_TX_IP_CSUM_DONE) != 0u);
+    assert((nb.flags & NETBUF_F_TX_L4_CSUM_DONE) != 0u);
+    assert(g_offload_rx_len == sizeof(payload));
+    assert(memcmp(g_offload_rx_data, payload, sizeof(payload)) == 0);
+
+    netbuf_init(&nb);
+    nb.flags = NETBUF_F_TX_IP_CSUM_PARTIAL | NETBUF_F_TX_IP_CSUM_DONE;
+    assert(ipv4_tx(&nb, LOOP_IP, IPPROTO_UDP) == -1);
+    assert(socket_close(receiver) == 0);
+    printf("PASS: test_tx_checksum_offload_software_fallback\n");
+}
+
+static void test_rx_checksum_advisory_flags_do_not_bypass_validation(void) {
+    setup_with_clock(1000ULL);
+    pair_t p;
+    establish_pair(&p, 41990u, 8190u);
+    socket_t *server = socket_get(p.server);
+    assert(server != NULL);
+    uint32_t ack_before = server->tcp_ack;
+    netbuf_t invalid_offset;
+    build_tcp_seg(&invalid_offset, LOOP_IP, p.cport, LOOP_IP, p.sport,
+                  server->tcp_ack, server->tcp_seq, TCP_FLAG_ACK,
+                  8192u, NULL, 0u);
+    ((tcphdr_t *)netbuf_data(&invalid_offset))->doff = 4u;
+    assert(tcp_rx(&invalid_offset, LOOP_IP, LOOP_IP) == -1);
+    ((tcphdr_t *)netbuf_data(&invalid_offset))->doff = 15u;
+    assert(tcp_rx(&invalid_offset, LOOP_IP, LOOP_IP) == -1);
+
+    static const uint8_t payload[] = {0x31u, 0x32u, 0x33u};
+    netbuf_t nb;
+    build_tcp_seg(&nb, LOOP_IP, p.cport, LOOP_IP, p.sport,
+                  server->tcp_ack, server->tcp_seq, TCP_FLAG_ACK,
+                  8192u, payload, sizeof(payload));
+    ((tcphdr_t *)netbuf_data(&nb))->check ^= 0x0100u;
+    nb.flags = NETBUF_F_RX_L4_CSUM_OK;
+    assert(tcp_rx(&nb, LOOP_IP, LOOP_IP) == -1);
+    assert(server->tcp_ack == ack_before);
+    assert(server->tcp_state == TCP_STATE_ESTABLISHED);
+    printf("PASS: test_rx_checksum_advisory_flags_do_not_bypass_validation\n");
+}
+
+static uint32_t mutation_next(uint32_t *state) {
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static void test_packet_boundary_and_mutation_regressions(void) {
+    netbuf_t nb;
+    netbuf_init(&nb);
+    assert(netbuf_len(&nb) == 0u);
+    assert(netbuf_data(&nb) != NULL);
+    nb.head = 5u;
+    nb.tail = 4u;
+    assert(netbuf_len(&nb) == 0u);
+    assert(netbuf_data(&nb) == NULL);
+    assert(netbuf_push(&nb, 1u) == NULL);
+    assert(netbuf_pull(&nb, 0u) == NULL);
+    assert(netbuf_put(&nb, 0u) == NULL);
+
+    netbuf_init(&nb);
+    nb.size = NETBUF_MAX_SIZE + 1u;
+    assert(netbuf_data(&nb) == NULL);
+    assert(netbuf_put(&nb, 0u) == NULL);
+
+    netbuf_init(&nb);
+    nb.tail = NETBUF_MAX_SIZE;
+    assert(netbuf_put(&nb, 1u) == NULL);
+    assert(nb.tail == NETBUF_MAX_SIZE);
+
+    ipv4_set_local_ip(LOCAL_IP);
+    netbuf_init(&nb);
+    iphdr_t *ip = (iphdr_t *)netbuf_put(&nb, sizeof(*ip));
+    assert(ip != NULL);
+    memset(ip, 0, sizeof(*ip));
+    ip->version = 4u;
+    ip->ihl = 5u;
+    ip->tot_len = bnet_htons((uint16_t)(sizeof(*ip) - 1u));
+    ip->frag_off = bnet_htons(0x4000u);
+    ip->daddr = IPV4_ADDR(192, 0, 2, 1);
+    ip->check = net_csum_finalize(net_csum_partial(ip, sizeof(*ip), 0u));
+    assert(ipv4_rx(&nb) == -1);
+
+    ip->tot_len = bnet_htons((uint16_t)(sizeof(*ip) + 1u));
+    ip->check = 0u;
+    ip->check = net_csum_finalize(net_csum_partial(ip, sizeof(*ip), 0u));
+    assert(ipv4_rx(&nb) == -1);
+
+    ip->tot_len = bnet_htons(sizeof(*ip));
+    ip->frag_off = bnet_htons(0x2000u);
+    ip->check = 0u;
+    ip->check = net_csum_finalize(net_csum_partial(ip, sizeof(*ip), 0u));
+    assert(ipv4_rx(&nb) == -1);
+    ip->frag_off = bnet_htons(0x8000u);
+    ip->check = 0u;
+    ip->check = net_csum_finalize(net_csum_partial(ip, sizeof(*ip), 0u));
+    assert(ipv4_rx(&nb) == -1);
+
+    ip->frag_off = bnet_htons(0x4000u);
+    ip->ihl = 6u;
+    ip->check = 0u;
+    ip->check = net_csum_finalize(net_csum_partial(ip, sizeof(*ip), 0u));
+    assert(ipv4_rx(&nb) == -1);
+    ip->ihl = 5u;
+    ip->check = 0u;
+    ip->check = net_csum_finalize(net_csum_partial(ip, sizeof(*ip), 0u));
+    ip->check ^= 0x0100u;
+    nb.flags = NETBUF_F_RX_IP_CSUM_OK;
+    assert(ipv4_rx(&nb) == -1);
+
+    uint32_t state = 0x010a5eedu;
+    for (uint32_t iteration = 0; iteration < 100000u; iteration++) {
+        netbuf_init(&nb);
+        uint16_t len = (uint16_t)(20u + mutation_next(&state) % 45u);
+        uint8_t *bytes = netbuf_put(&nb, len);
+        assert(bytes != NULL);
+        for (uint16_t i = 0; i < len; i++) {
+            bytes[i] = (uint8_t)mutation_next(&state);
+        }
+        if (len >= sizeof(iphdr_t)) {
+            iphdr_t *mutated = (iphdr_t *)bytes;
+            mutated->daddr = IPV4_ADDR(192, 0, 2, 1);
+        }
+        (void)ipv4_rx(&nb);
+        assert(netbuf_data(&nb) != NULL);
+        assert(netbuf_len(&nb) <= NETBUF_MAX_SIZE - NETBUF_DEFAULT_HEADROOM);
+    }
+    printf("PASS: test_packet_boundary_and_mutation_regressions (seed=0x010a5eed cases=100000)\n");
+}
+
+#if defined(BH_NETSTACK_EXTENDED_CWND_TEST)
+static void test_extended_cwnd_with_provisioned_resources(void) {
+    assert(TCP_CC_MAX_CWND > 65535u);
+    nsim_setup(0xA0100000u, 0x010a5eedu);
+    const uint32_t retx_slots = 128u;
+    assert(tcp_set_retx_pool_config(retx_slots, retx_slots,
+                                    retx_slots * TCP_RETX_MAX_PAYLOAD) == 0);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41023u, 8123u, 262144u, 262144u, 0xE3u,
+                   g_ns_rx_big, sizeof(g_ns_rx_big));
+    socket_t *client = socket_get(c.client);
+    assert(client != NULL);
+    assert(client->tcp_peer_window > 65535u);
+
+    uint64_t start = 0u;
+    uint64_t end = 0u;
+    const uint32_t total = 200000u;
+    nsim_run(&c, 1, total, TCP_RETX_MAX_PAYLOAD, 100000u, &start, &end);
+    tcp_cc_diagnostics_t cc;
+    assert(tcp_get_cc_diagnostics(c.client, &cc) == 0);
+    assert(cc.peak_inflight_bytes > 65535u);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.retx_in_use == 0u);
+    cc_print_metric("extended-cwnd", total, start, end, td.retransmissions, &cc);
+    printf("PASS: test_extended_cwnd_with_provisioned_resources "
+           "(peak_inflight=%u bytes, retx_slots=%u)\n",
+           cc.peak_inflight_bytes, retx_slots);
+}
+#endif
+
 int main(void) {
+    test_independent_checksum_reference();
+    test_tx_checksum_offload_software_fallback();
+    test_rx_checksum_advisory_flags_do_not_bypass_validation();
+    test_packet_boundary_and_mutation_regressions();
     test_sack_negotiation_success_and_fallback();
     test_sack_receiver_generation();
     test_sack_sender_scoreboard();
@@ -3089,6 +3374,9 @@ int main(void) {
     test_reasm_repeated_socket_lifecycle();
     test_reasm_randomized_impairment();
     test_reasm_metrics_before_after_1mib();
+#if defined(BH_NETSTACK_EXTENDED_CWND_TEST)
+    test_extended_cwnd_with_provisioned_resources();
+#endif
     printf("ALL test_netstack_tcp_reliability tests PASSED\n");
     return 0;
 }

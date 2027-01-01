@@ -154,7 +154,10 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 /* Congestion control bounds (RFC 5681 baseline). Fixed-size, no allocation. */
 #define TCP_CC_MSS              1460u
 #define TCP_CC_INITIAL_CWND     4380u /* min(4*MSS, max(2*MSS, 4380)) */
+#ifndef TCP_CC_MAX_CWND
+/* A larger profile value is safe only with matching retransmission resources. */
 #define TCP_CC_MAX_CWND         65535u
+#endif
 #define TCP_CC_DUP_ACK_THRESHOLD 3u
 
 /* Bounded out-of-order reassembly. Compile-time overridable for

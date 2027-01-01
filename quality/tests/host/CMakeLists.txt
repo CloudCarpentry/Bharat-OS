@@ -2779,6 +2779,41 @@ target_compile_options(test_netstack_tcp_reliability PRIVATE -UNDEBUG -Wall -Wex
 add_test(NAME host_test_netstack_tcp_reliability COMMAND test_netstack_tcp_reliability)
 set_tests_properties(host_test_netstack_tcp_reliability PROPERTIES LABELS "netstack;network;ipc;tcp;reliability")
 
+option(BHARAT_HOST_NETSTACK_EXTENDED_STRESS
+    "Build the larger provisioned TCP congestion-window qualification" OFF)
+if(BHARAT_HOST_NETSTACK_EXTENDED_STRESS)
+    add_executable(test_netstack_tcp_extended_cwnd
+        test_netstack_tcp_reliability.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    )
+    target_include_directories(test_netstack_tcp_extended_cwnd PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+        ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/interface/uapi
+    )
+    target_compile_definitions(test_netstack_tcp_extended_cwnd PRIVATE
+        BHARAT_HOST_TEST=1
+        BH_NETSTACK_EXTENDED_CWND_TEST=1
+        TCP_CC_MAX_CWND=262144u
+        TCP_RETX_POOL_SIZE=128u
+    )
+    target_compile_options(test_netstack_tcp_extended_cwnd PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_test_netstack_tcp_extended_cwnd
+        COMMAND test_netstack_tcp_extended_cwnd)
+    set_tests_properties(host_test_netstack_tcp_extended_cwnd PROPERTIES
+        LABELS "netstack;network;tcp;stress"
+        TIMEOUT 60)
+endif()
+
 add_executable(test_netstack_udp_dns
     test_netstack_udp_dns.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
