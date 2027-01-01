@@ -198,6 +198,19 @@ static int retry_reply_user(bp_ctx_t* c, bp_user_t* u, uint32_t thread_id,
     return ANDROID_BINDER_PROTO_ERR_BUSY;
 }
 
+
+static int retry_free_buffer(bp_ctx_t* c, bp_user_t* u, uint32_t thread_id,
+                             uint64_t addr) {
+    for (int attempt = 0; attempt < CONC_MAX_ATTEMPTS; attempt++) {
+        int rc = bp_ctx_user_free_buffer(c, u, thread_id, addr, NULL);
+        if (rc != ANDROID_BINDER_PROTO_ERR_BUSY) {
+            return rc;
+        }
+        sched_yield();
+    }
+    return ANDROID_BINDER_PROTO_ERR_BUSY;
+}
+
 static void* server_worker_main(void* arg) {
     server_worker_t* w = (server_worker_t*)arg;
     g_thread_user = &w->user;
@@ -222,6 +235,13 @@ static void* server_worker_main(void* arg) {
         if (n < 0) {
             w->errors++;
             break;
+        }
+        for (int _fi = 0; _fi < n; _fi++) {
+            if (ev[_fi].data_buffer) {
+                (void)retry_free_buffer(&w->env->server, &w->user,
+                                        w->thread_id,
+                                        ev[_fi].data_buffer);
+            }
         }
         for (int i = 0; i < n; i++) {
             if (ev[i].cmd != ANDROID_BINDER_BR_TRANSACTION_64) {
@@ -275,6 +295,7 @@ static void* client_thread_main(void* arg) {
         }
         int n = bp_parse_events(&c->client, (uint32_t)bwr.read_consumed, ev,
                                 BP_MAX_EVENTS);
+    if (n > 0) for (int _fi = 0; _fi < n; _fi++) if (ev[_fi].data_buffer) retry_free_buffer(&c->client, &c->user, ANDROID_BINDER_PROTO_PRIMARY_THREAD_ID, ev[_fi].data_buffer);
         if (n != 1 || ev[0].cmd != ANDROID_BINDER_BR_TRANSACTION_COMPLETE) {
             c->errors++;
             break;
@@ -296,6 +317,7 @@ static void* client_thread_main(void* arg) {
             }
             n = bp_parse_events(&c->client, (uint32_t)bwr.read_consumed, ev,
                                 BP_MAX_EVENTS);
+    if (n > 0) for (int _fi = 0; _fi < n; _fi++) if (ev[_fi].data_buffer) retry_free_buffer(&c->client, &c->user, ANDROID_BINDER_PROTO_PRIMARY_THREAD_ID, ev[_fi].data_buffer);
             if (n < 0) {
                 c->errors++;
                 break;

@@ -5,7 +5,7 @@
 #include "compat/android/android_security.h"
 
 /*
- * Bounded Android Binder IOCTL protocol engine (BH-ANDROID-P1-007B/007C).
+ * Bounded Android Binder IOCTL protocol engine (BH-ANDROID-P1-007B/007C/007D).
  *
  * This layer decodes a small, explicit subset of the Binder UAPI command
  * stream and translates it into the hardened distributed Binder core in
@@ -56,6 +56,11 @@ typedef enum {
 #define ANDROID_BINDER_PROTO_MAX_CONTEXTS               32U
 #define ANDROID_BINDER_PROTO_MAX_THREAD_RECORDS          8U
 #define ANDROID_BINDER_PROTO_MAX_PENDING_FAILURES        8U
+#define ANDROID_BINDER_PROTO_MAX_OBJECTS                 32U
+#define ANDROID_BINDER_PROTO_MAX_BUFFERS                 32U
+#define ANDROID_BINDER_PROTO_MAX_TXN_OBJECTS             8U
+#define ANDROID_BINDER_PROTO_MAX_READ_BUFFERS            \
+    (ANDROID_BINDER_PROTO_MAX_PENDING_REPLIES + 1U)
 
 /* Primary thread identity used by the single-thread API entry points. */
 #define ANDROID_BINDER_PROTO_PRIMARY_THREAD_ID           1U
@@ -87,6 +92,11 @@ typedef enum {
 #define ANDROID_BINDER_PROTO_ERR_LIMIT              (-23)
 #define ANDROID_BINDER_PROTO_ERR_NOT_CONFIGURED     (-24)
 #define ANDROID_BINDER_PROTO_ERR_STALE_CONTEXT      (-25)
+#define ANDROID_BINDER_PROTO_ERR_STALE_OBJECT       (-26)
+#define ANDROID_BINDER_PROTO_ERR_REF_OVERFLOW       (-27)
+#define ANDROID_BINDER_PROTO_ERR_REF_UNDERFLOW      (-28)
+#define ANDROID_BINDER_PROTO_ERR_BAD_BUFFER         (-29)
+#define ANDROID_BINDER_PROTO_ERR_LOOPER_STATE       (-30)
 
 /* Authoritative Binder UAPI ioctl command numbers (32-bit and 64-bit ABIs). */
 #define ANDROID_BINDER_CMD_WRITE_READ_64         0xc0306201UL
@@ -109,8 +119,29 @@ typedef enum {
 #define ANDROID_BINDER_BR_REPLY_32               0x80287203U
 #define ANDROID_BINDER_BR_DEAD_REPLY             0x00007204U
 #define ANDROID_BINDER_BR_FAILED_REPLY           0x00007205U
+#define ANDROID_BINDER_BC_ACQUIRE_RESULT_64      0x40046302U
+#define ANDROID_BINDER_BC_FREE_BUFFER_64          0x40086303U
+#define ANDROID_BINDER_BC_FREE_BUFFER_32          0x40046303U
+#define ANDROID_BINDER_BC_INCREFS                 0x40046304U
+#define ANDROID_BINDER_BC_ACQUIRE                 0x40046305U
+#define ANDROID_BINDER_BC_RELEASE                 0x40046306U
+#define ANDROID_BINDER_BC_DECREFS                 0x40046307U
+#define ANDROID_BINDER_BC_REGISTER_LOOPER         0x0000630bU
+#define ANDROID_BINDER_BC_ENTER_LOOPER            0x0000630cU
+#define ANDROID_BINDER_BC_EXIT_LOOPER             0x0000630dU
 #define ANDROID_BINDER_BR_TRANSACTION_COMPLETE   0x00007206U
 #define ANDROID_BINDER_TRANSACTION_TF_ONE_WAY    0x01U
+
+/* Authoritative flattened Binder object types (UAPI B_PACK_CHARS). */
+#define ANDROID_BINDER_TYPE_BINDER                0x73622a85U
+#define ANDROID_BINDER_TYPE_WEAK_BINDER           0x77622a85U
+#define ANDROID_BINDER_TYPE_HANDLE                0x73682a85U
+#define ANDROID_BINDER_TYPE_WEAK_HANDLE           0x77682a85U
+#define ANDROID_BINDER_TYPE_FD                    0x66642a85U
+#define ANDROID_BINDER_TYPE_FDA                   0x66646185U
+#define ANDROID_BINDER_TYPE_PTR                   0x70742a85U
+#define ANDROID_BINDER_FLAT_OBJECT_SIZE_64        24U
+#define ANDROID_BINDER_FLAT_OBJECT_SIZE_32        16U
 
 /* Authoritative struct sizes used by the wire decoder. */
 #define ANDROID_BINDER_BWR_SIZE_64               48U
@@ -147,18 +178,30 @@ typedef struct {
 typedef struct {
     uint32_t wire_handle;
     android_binder_handle_t core_handle;
+    uint32_t object_id;
+    uint32_t strong_refs;
+    uint32_t weak_refs;
     uint32_t domain;
     int in_use;
+    int dead;
 } android_binder_protocol_handle_t;
 
 typedef struct {
     android_binder_transaction_t txn;
     uint8_t payload[ANDROID_BINDER_INLINE_PAYLOAD_MAX];
+    uint32_t object_offsets_count;
+    uint32_t object_offsets[ANDROID_BINDER_PROTO_MAX_TXN_OBJECTS];
 } android_binder_protocol_reply_entry_t;
+
+#define ANDROID_BINDER_PROTO_LOOPER_NONE       0U
+#define ANDROID_BINDER_PROTO_LOOPER_REGISTERED 1U
+#define ANDROID_BINDER_PROTO_LOOPER_ENTERED    2U
+#define ANDROID_BINDER_PROTO_LOOPER_EXITED     3U
 
 typedef struct {
     int in_use;
     uint32_t thread_id;
+    uint32_t looper_state;
     int exited;
 } android_binder_protocol_thread_t;
 
@@ -216,6 +259,33 @@ typedef struct {
     uint32_t busy_rejections;
     uint32_t active_threads;
     uint32_t active_contexts;
+    /* BH-ANDROID-P1-007D object, buffer and looper counters. */
+    uint32_t objects_registered;
+    uint32_t objects_destroyed;
+    uint32_t object_limit_rejections;
+    uint32_t object_ref_acquires;
+    uint32_t object_ref_releases;
+    uint32_t object_ref_overflow_rejections;
+    uint32_t object_ref_underflow_rejections;
+    uint32_t stale_object_rejections;
+    uint32_t unauthorized_ref_rejections;
+    uint32_t object_translations;
+    uint32_t object_translation_rejections;
+    uint32_t buffers_allocated;
+    uint32_t buffers_freed;
+    uint32_t buffer_release_rejections;
+    uint32_t buffer_unauthorized_releases;
+    uint32_t buffer_limit_rejections;
+    uint32_t buffers_released_on_context_exit;
+    uint32_t looper_registrations;
+    uint32_t looper_entries;
+    uint32_t looper_exits;
+    uint32_t looper_rejections;
+    uint32_t active_objects;
+    uint32_t active_buffers;
+    uint32_t active_strong_refs;
+    uint32_t active_weak_refs;
+    uint32_t active_loopers;
 } android_binder_protocol_diagnostics_t;
 
 typedef struct android_binder_protocol {
@@ -238,6 +308,7 @@ typedef struct android_binder_protocol {
     int is_context_manager;
     int has_service;
     android_binder_handle_t self_handle;
+    uint32_t self_object_id;
 
     android_binder_protocol_handle_t handles[ANDROID_BINDER_PROTO_MAX_HANDLES];
     android_binder_protocol_reply_entry_t replies[ANDROID_BINDER_PROTO_MAX_PENDING_REPLIES];
@@ -341,7 +412,53 @@ int android_binder_protocol_bind_handle(android_binder_protocol_t* ctx,
                                         const android_binder_handle_t* core_handle);
 
 /**
+ * @brief Register a local Binder object owned by this context.
+ *
+ * Returns a generation-checked object token. The token is an opaque identity,
+ * not a raw user pointer.
+ */
+int android_binder_protocol_register_object(android_binder_protocol_t* ctx,
+                                            const android_binder_handle_t* core_handle,
+                                            uint32_t* out_object_id);
+
+/**
+ * @brief Destroy a local object owned by this context.
+ *
+ * Invalidates all handles that refer to the object and fails pending calls
+ * targeted at its service.
+ */
+int android_binder_protocol_destroy_object(android_binder_protocol_t* ctx,
+                                           uint32_t object_id);
+
+/**
+ * @brief Query live object ownership and reference totals.
+ */
+int android_binder_protocol_object_query(uint32_t object_id,
+                                         uint32_t* out_owner_context_id,
+                                         uint32_t* out_strong_refs,
+                                         uint32_t* out_weak_refs);
+
+/**
+ * @brief Query a context-local handle's object and reference counts.
+ */
+int android_binder_protocol_handle_query(android_binder_protocol_t* ctx,
+                                         uint32_t wire_handle,
+                                         uint32_t* out_object_id,
+                                         uint32_t* out_strong_refs,
+                                         uint32_t* out_weak_refs);
+
+/**
+ * @brief Query a thread's bounded looper state.
+ */
+int android_binder_protocol_thread_state(android_binder_protocol_t* ctx,
+                                         uint32_t thread_id,
+                                         uint32_t* out_state);
+
+/**
  * @brief Configure the service node that this context receives transactions for.
+ *
+ * Creates or attaches the local object for this service handle. Destruction of
+ * an object is limited to the context that owns it.
  */
 int android_binder_protocol_set_service(android_binder_protocol_t* ctx,
                                         const android_binder_handle_t* service_handle);
