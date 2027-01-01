@@ -3763,3 +3763,26 @@ target_include_directories(host_test_sensor_trace_replay PRIVATE
 target_compile_options(host_test_sensor_trace_replay PRIVATE -Wall -Wextra -Werror)
 add_test(NAME host_test_sensor_trace_replay COMMAND host_test_sensor_trace_replay)
 set_tests_properties(host_test_sensor_trace_replay PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+# BH-MEDIA-P1-003A portable PCM/WAV audio foundation host tests
+set(BHARAT_AUDIO_SOURCES
+    ${CMAKE_SOURCE_DIR}/core/stacks/media/audio/bh_pcm.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/media/audio/bh_wav.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/media/audio/bh_audio_sink.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/media/audio/bh_audio_playback.c
+)
+foreach(audio_test test_audio_pcm test_audio_wav test_audio_playback test_audio_stress)
+    add_executable(${audio_test} ${audio_test}.c ${BHARAT_AUDIO_SOURCES})
+    target_include_directories(${audio_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/stacks/include)
+    target_compile_options(${audio_test} PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+    add_test(NAME host_${audio_test} COMMAND ${audio_test})
+    set_tests_properties(host_${audio_test} PROPERTIES LABELS "media;audio")
+endforeach()
+set_tests_properties(host_test_audio_stress PROPERTIES LABELS "media;audio;stress")
+
+add_executable(bench_audio bench_audio.c ${BHARAT_AUDIO_SOURCES})
+target_include_directories(bench_audio PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include)
+target_compile_options(bench_audio PRIVATE -Wall -Wextra -Werror)
+
