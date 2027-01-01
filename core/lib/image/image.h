@@ -20,6 +20,26 @@ extern "C" {
 #define BH_IMAGE_MAX_DECODED_BYTES (64u * 1024u * 1024u)
 #endif
 
+/* Media feature toggles. */
+#ifndef BH_IMAGE_ENABLE_PNG
+#define BH_IMAGE_ENABLE_PNG 1
+#endif
+#ifndef BH_IMAGE_ENABLE_PNG_DECODE
+#define BH_IMAGE_ENABLE_PNG_DECODE BH_IMAGE_ENABLE_PNG
+#endif
+#ifndef BH_IMAGE_ENABLE_PNG_ENCODE
+#define BH_IMAGE_ENABLE_PNG_ENCODE BH_IMAGE_ENABLE_PNG
+#endif
+#ifndef BH_IMAGE_ENABLE_DEFLATE
+#define BH_IMAGE_ENABLE_DEFLATE 1
+#endif
+#ifndef BH_DEFLATE_WINDOW_BITS
+#define BH_DEFLATE_WINDOW_BITS 15
+#endif
+#ifndef BH_DEFLATE_WINDOW_SIZE
+#define BH_DEFLATE_WINDOW_SIZE (1u << BH_DEFLATE_WINDOW_BITS)
+#endif
+
 typedef enum {
     BH_IMAGE_OK = 0,
     BH_IMAGE_ERR_INVALID_ARGUMENT = -1,
@@ -55,6 +75,12 @@ typedef struct {
     bh_image_read_fn read;
     void *ctx;
 } bh_image_reader_t;
+
+typedef size_t (*bh_image_write_fn)(void *ctx, const void *src, size_t len);
+typedef struct {
+    bh_image_write_fn write;
+    void *ctx;
+} bh_image_writer_t;
 
 /* Pixel geometry. */
 uint32_t bh_image_format_bytes_per_pixel(bh_image_pixel_format_t format);
@@ -92,6 +118,24 @@ bh_image_status_t bh_image_decode_reader(bh_image_reader_t *reader,
                                         bh_image_pixel_format_t requested_format,
                                         void *out_pixels, size_t out_size,
                                         bh_image_desc_t *out_desc);
+
+/* PNG encoding (minimal, stored DEFLATE blocks). */
+bh_image_status_t bh_image_encode_png(const void *pixels, size_t src_buffer_size,
+                                     uint32_t width, uint32_t height,
+                                     bh_image_pixel_format_t format, size_t stride,
+                                     bh_image_write_fn writer, void *writer_ctx);
+bh_image_status_t bh_png_encode(const void *pixels, size_t src_buffer_size,
+                               uint32_t width, uint32_t height,
+                               bh_image_pixel_format_t format, size_t stride,
+                               bh_image_write_fn writer, void *writer_ctx);
+
+/* DEFLATE (zlib stream) decompression. */
+bh_image_status_t bh_deflate_inflate_zlib(const uint8_t *src, size_t src_size,
+                                         uint8_t *dst, size_t dst_cap,
+                                         size_t *dst_size);
+bh_image_status_t bh_deflate_decompress(const uint8_t *src, size_t src_size,
+                                        uint8_t *dst, size_t dst_cap,
+                                        size_t *dst_size);
 
 /* Pixel conversion. src and dst buffers must not overlap. */
 bh_image_status_t bh_image_convert(const void *src, size_t src_buffer_size,
