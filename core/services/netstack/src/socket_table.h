@@ -78,6 +78,19 @@ typedef struct {
     uint8_t  tcp_cc_in_recovery;       // 1 while fast recovery is active
     uint8_t  tcp_cc_last_tx_valid;     // 1 when tcp_cc_last_tx_ms is set
 
+    // Bounded out-of-order reassembly state
+    uint16_t tcp_ooo_segments;         // Retained OOO queue entries on this socket
+    uint32_t tcp_ooo_bytes;            // Retained OOO payload bytes on this socket
+    uint8_t  tcp_ooo_fin_pending;      // 1 when an out-of-order FIN is queued
+    uint8_t  tcp_ooo_fin_reserved;     // Alignment/reserved
+    uint32_t tcp_ooo_fin_seq;          // Sequence number of queued FIN
+    uint32_t tcp_ooo_stored_segments;  // Cumulative OOO segments stored
+    uint32_t tcp_ooo_duplicate_segments; // Cumulative duplicate OOO segments
+    uint32_t tcp_ooo_overlap_segments; // Cumulative partial overlap segments
+    uint32_t tcp_ooo_conflicting_overlaps; // Cumulative conflicting overlap bytes
+    uint32_t tcp_ooo_pool_exhaustions; // Cumulative resource refusals
+    uint32_t tcp_ooo_hits;             // OOO queue delivery events
+
     // Listener backlog queue (zero dynamic allocation)
     int      tcp_parent_id;    // Listener socket ID, or -1 if standalone/accepted
     uint8_t  tcp_backlog;      // Maximum pending unaccepted connections

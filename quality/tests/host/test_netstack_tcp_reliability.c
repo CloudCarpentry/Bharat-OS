@@ -135,6 +135,7 @@ static void setup_with_clock(uint64_t start_ms) {
 typedef struct {
     int client;
     int server;
+    int listener;
     uint16_t cport;
     uint16_t sport;
 } pair_t;
@@ -180,6 +181,7 @@ static void establish_pair_ex(pair_t *p, uint16_t cport, uint16_t sport,
 
     p->client = client;
     p->server = child;
+    p->listener = server;
 }
 
 static void establish_pair(pair_t *p, uint16_t cport, uint16_t sport) {
@@ -1982,6 +1984,853 @@ static void test_cc_sim_metrics_and_1mib(void) {
     printf("PASS: test_cc_sim_metrics_and_1mib\n");
 }
 
+/* ------------------------------------------------------------------------- */
+/* BH-NET-P0-007A: bounded out-of-order reassembly regression tests.         */
+/* ------------------------------------------------------------------------- */
+
+typedef struct {
+    uint8_t  data[4096];
+    uint32_t len;
+    uint32_t cap;
+    uint16_t fixed_window;
+    uint16_t free_bytes;
+    uint16_t max_per_call;
+    uint32_t calls;
+    int      use_free_bytes;
+} rtest_rx_t;
+
+static rtest_rx_t g_rtest_rx[MAX_SOCKETS];
+
+static uint8_t rpat(uint32_t off) {
+    return (uint8_t)(((off * 37u) + 11u) & 0xffu);
+}
+
+static void rfill(uint8_t *buf, uint32_t off, uint16_t len) {
+    for (uint32_t i = 0; i < (uint32_t)len; i++) {
+        buf[i] = rpat(off + i);
+    }
+}
+
+static uint16_t rtest_deliver(int id, uint32_t src_ip, uint16_t src_port,
+                              const uint8_t *data, uint16_t len,
+                              uint16_t *out_window) {
+    (void)src_ip;
+    (void)src_port;
+    assert(id >= 0 && id < MAX_SOCKETS);
+    rtest_rx_t *r = &g_rtest_rx[id];
+    uint32_t freeb = r->use_free_bytes ? (uint32_t)r->free_bytes : (r->cap - r->len);
+    uint16_t take = len;
+    if ((uint32_t)take > freeb) {
+        take = (uint16_t)freeb;
+    }
+    if (r->max_per_call > 0u && take > r->max_per_call) {
+        take = r->max_per_call;
+    }
+    for (uint16_t i = 0; i < take; i++) {
+        assert(r->len < r->cap);
+        assert(data[i] == rpat(r->len));
+        r->data[r->len++] = data[i];
+    }
+    r->calls++;
+    if (r->use_free_bytes) {
+        r->free_bytes = (uint16_t)(r->free_bytes - take);
+        if (out_window) {
+            *out_window = r->free_bytes;
+        }
+    } else if (out_window) {
+        *out_window = r->fixed_window;
+    }
+    return take;
+}
+
+static void rtest_rx_reset(int sock_id, uint32_t cap, uint16_t window) {
+    assert(sock_id >= 0 && sock_id < MAX_SOCKETS);
+    memset(&g_rtest_rx[sock_id], 0, sizeof(g_rtest_rx[sock_id]));
+    g_rtest_rx[sock_id].cap = cap;
+    g_rtest_rx[sock_id].fixed_window = window;
+}
+
+typedef struct {
+    pair_t   p;
+    socket_t *srv;
+    uint32_t base;
+    uint16_t window;
+} rtest_t;
+
+static void rtest_open_pair(rtest_t *t, uint16_t cport, uint16_t sport,
+                            uint16_t wnd, uint32_t cap) {
+    memset(t, 0, sizeof(*t));
+    establish_pair_ex(&t->p, cport, sport, 8192u, wnd);
+    t->srv = socket_get(t->p.server);
+    assert(t->srv != NULL);
+    t->srv->tcp_window = wnd;
+    rtest_rx_reset(t->p.server, cap, wnd);
+    assert(socket_set_tcp_rx_deliver(t->p.server, rtest_deliver) == 0);
+    t->base = t->srv->tcp_ack;
+    t->window = wnd;
+    cap_reset();
+}
+
+static void rtest_setup(rtest_t *t, uint16_t cport, uint16_t sport,
+                        uint16_t wnd, uint32_t cap) {
+    setup_with_clock(9000ULL);
+    rtest_open_pair(t, cport, sport, wnd, cap);
+}
+
+static void rtest_inject_abs(rtest_t *t, uint32_t seq, const uint8_t *data,
+                             uint16_t len, uint8_t flags) {
+    inject_seg(LOOP_IP, t->p.cport, LOOP_IP, t->p.sport,
+               seq, t->srv->tcp_snd_una,
+               (uint8_t)(TCP_FLAG_ACK | flags), 8192u, data, len);
+}
+
+static void rtest_send_raw(rtest_t *t, uint32_t off, const uint8_t *data,
+                           uint16_t len, uint8_t flags) {
+    rtest_inject_abs(t, t->base + off, data, len, flags);
+}
+
+static void rtest_send(rtest_t *t, uint32_t off, uint16_t len, uint8_t flags) {
+    uint8_t buf[1500];
+    assert(len <= sizeof(buf));
+    rfill(buf, off, len);
+    rtest_send_raw(t, off, buf, len, flags);
+}
+
+static captured_seg_t rtest_pop_ack(void) {
+    assert(g_q.count > 0);
+    captured_seg_t s = cap_pop();
+    assert(seg_payload_len(&s) == 0u);
+    assert(seg_hdr(&s)->ack == 1u);
+    return s;
+}
+
+static void rtest_rst_server(rtest_t *t) {
+    inject_seg(LOOP_IP, t->p.cport, LOOP_IP, t->p.sport,
+               t->srv->tcp_ack, t->srv->tcp_snd_una,
+               TCP_FLAG_RST | TCP_FLAG_ACK, 0u, NULL, 0u);
+}
+
+/* 22. Two segments received in reverse order. */
+static void test_reasm_two_segments_reverse_order(void) {
+    rtest_t t;
+    rtest_setup(&t, 42001u, 8201u, 8192u, sizeof(g_rtest_rx[0].data));
+
+    rtest_send(&t, 10u, 10u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base);
+    assert(g_rtest_rx[t.p.server].len == 0u);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 10u && rd.segments_retained == 1u);
+    captured_seg_t a = rtest_pop_ack();
+    assert(bnet_ntohl(seg_hdr(&a)->ack_seq) == t.base);
+
+    rtest_send(&t, 0u, 10u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 20u);
+    assert(g_rtest_rx[t.p.server].len == 20u);
+    for (uint32_t i = 0; i < 20u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.segments_retained == 0u);
+    assert(rd.reassembly_hits >= 1u);
+    a = rtest_pop_ack();
+    assert(bnet_ntohl(seg_hdr(&a)->ack_seq) == t.base + 20u);
+    printf("PASS: test_reasm_two_segments_reverse_order\n");
+}
+
+/* 23. Multiple out-of-order segments in scrambled order. */
+static void test_reasm_multiple_out_of_order_segments(void) {
+    rtest_t t;
+    rtest_setup(&t, 42002u, 8202u, 8192u, sizeof(g_rtest_rx[0].data));
+
+    const uint32_t offs[3] = {40u, 10u, 20u};
+    for (int i = 0; i < 3; i++) {
+        rtest_send(&t, offs[i], 10u, TCP_FLAG_PSH);
+    }
+    assert(t.srv->tcp_ack == t.base);
+    assert(g_rtest_rx[t.p.server].len == 0u);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    /* [10,20) and [20,30) coalesce; [40,50) stays separate. */
+    assert(rd.bytes_retained == 30u && rd.segments_retained == 2u);
+
+    rtest_send(&t, 0u, 10u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 30u);
+    assert(g_rtest_rx[t.p.server].len == 30u);
+    rtest_send(&t, 30u, 10u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 50u);
+    assert(g_rtest_rx[t.p.server].len == 50u);
+    for (uint32_t i = 0; i < 50u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.segments_retained == 0u);
+    printf("PASS: test_reasm_multiple_out_of_order_segments\n");
+}
+
+/* 24. Missing segment followed by successful reassembly. */
+static void test_reasm_missing_segment_then_reassembly(void) {
+    rtest_t t;
+    rtest_setup(&t, 42003u, 8203u, 8192u, sizeof(g_rtest_rx[0].data));
+
+    rtest_send(&t, 20u, 10u, TCP_FLAG_PSH);
+    rtest_send(&t, 40u, 10u, TCP_FLAG_PSH);
+    rtest_send(&t, 30u, 10u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 30u);
+
+    rtest_send(&t, 0u, 20u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 50u);
+    assert(g_rtest_rx[t.p.server].len == 50u);
+    for (uint32_t i = 0; i < 50u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.segments_retained == 0u);
+    printf("PASS: test_reasm_missing_segment_then_reassembly\n");
+}
+
+/* 25. Duplicate segment reception. */
+static void test_reasm_duplicate_segment(void) {
+    rtest_t t;
+    rtest_setup(&t, 42004u, 8204u, 8192u, sizeof(g_rtest_rx[0].data));
+
+    rtest_send(&t, 10u, 10u, TCP_FLAG_PSH);
+    rtest_send(&t, 10u, 10u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 10u && rd.segments_retained == 1u);
+    assert(rd.duplicate_segments == 1u);
+
+    rtest_send(&t, 0u, 10u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 20u);
+    assert(g_rtest_rx[t.p.server].len == 20u);
+    for (uint32_t i = 0; i < 20u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.duplicate_segments == 1u);
+    printf("PASS: test_reasm_duplicate_segment\n");
+}
+
+/* 26. Partial and complete overlap (with adjacent coalescing). */
+static void test_reasm_partial_and_complete_overlap(void) {
+    rtest_t t;
+    rtest_setup(&t, 42005u, 8205u, 8192u, sizeof(g_rtest_rx[0].data));
+
+    rtest_send(&t, 10u, 20u, TCP_FLAG_PSH);
+    rtest_send(&t, 10u, 20u, TCP_FLAG_PSH); /* complete overlap */
+    rtest_send(&t, 5u, 15u, TCP_FLAG_PSH);  /* partial overlap, adds [5,10) */
+    assert(t.srv->tcp_ack == t.base);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 25u);
+    assert(rd.segments_retained == 1u); /* [5,30) coalesced */
+    assert(rd.duplicate_segments == 1u);
+    assert(rd.overlap_segments == 1u);
+    assert(rd.conflicting_overlaps == 0u);
+
+    rtest_send(&t, 0u, 5u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 30u);
+    assert(g_rtest_rx[t.p.server].len == 30u);
+    for (uint32_t i = 0; i < 30u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u);
+    printf("PASS: test_reasm_partial_and_complete_overlap\n");
+}
+
+/* 27. Conflicting overlapping payload: first accepted bytes win. */
+static void test_reasm_conflicting_overlap_first_wins(void) {
+    rtest_t t;
+    rtest_setup(&t, 42006u, 8206u, 8192u, sizeof(g_rtest_rx[0].data));
+
+    rtest_send(&t, 10u, 10u, TCP_FLAG_PSH);
+    uint8_t bad[10];
+    for (int i = 0; i < 5; i++) {
+        bad[i] = rpat(5u + (uint32_t)i); /* correct new prefix [5,10) */
+    }
+    for (int i = 5; i < 10; i++) {
+        bad[i] = 0xEEu; /* conflicting retransmission for retained [10,15) */
+    }
+    rtest_send_raw(&t, 5u, bad, 10u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 15u);
+    assert(rd.overlap_segments == 1u);
+    assert(rd.conflicting_overlaps == 5u);
+
+    rtest_send(&t, 0u, 5u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 20u);
+    assert(g_rtest_rx[t.p.server].len == 20u);
+    for (uint32_t i = 0; i < 20u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u);
+    printf("PASS: test_reasm_conflicting_overlap_first_wins\n");
+}
+
+/* 28. Segment crossing the receive-window boundary. */
+static void test_reasm_segment_crosses_receive_window(void) {
+    rtest_t t;
+    rtest_setup(&t, 42007u, 8207u, 100u, sizeof(g_rtest_rx[0].data));
+
+    rtest_send(&t, 90u, 30u, TCP_FLAG_PSH); /* only [90,100) is inside */
+    assert(t.srv->tcp_ack == t.base);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 10u && rd.segments_retained == 1u);
+    captured_seg_t a = rtest_pop_ack();
+    assert(bnet_ntohl(seg_hdr(&a)->ack_seq) == t.base);
+    assert(bnet_ntohs(seg_hdr(&a)->window) == 100u);
+
+    rtest_send(&t, 0u, 90u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 100u);
+    assert(g_rtest_rx[t.p.server].len == 100u);
+    for (uint32_t i = 0; i < 100u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u);
+    printf("PASS: test_reasm_segment_crosses_receive_window\n");
+}
+
+/* 29. Invalid sequence numbers are rejected without side effects. */
+static void test_reasm_invalid_sequence_numbers(void) {
+    rtest_t t;
+    rtest_setup(&t, 42008u, 8208u, 100u, sizeof(g_rtest_rx[0].data));
+
+    uint8_t buf[10];
+    rfill(buf, 0u, 10u);
+    rtest_inject_abs(&t, t.base - 10u, buf, 10u, TCP_FLAG_PSH);
+    rtest_inject_abs(&t, t.base + 120u, buf, 10u, TCP_FLAG_PSH);
+    rtest_inject_abs(&t, t.base + 100u, buf, 10u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base);
+    assert(g_rtest_rx[t.p.server].len == 0u);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.segments_retained == 0u);
+    assert(rd.stored_segments == 0u);
+
+    rtest_send(&t, 50u, 10u, TCP_FLAG_PSH); /* valid OOO */
+    rtest_inject_abs(&t, t.base + 150u, buf, 10u, TCP_FLAG_PSH);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 10u && rd.stored_segments == 1u);
+    printf("PASS: test_reasm_invalid_sequence_numbers\n");
+}
+
+/* 30. Sequence-number wraparound during reassembly. */
+static void test_reasm_sequence_wraparound(void) {
+    rtest_t t;
+    rtest_setup(&t, 42009u, 8209u, 8192u, sizeof(g_rtest_rx[0].data));
+
+    t.base = 0xFFFFFFF0u;
+    t.srv->tcp_ack = t.base;
+    rtest_send(&t, 0x20u, 8u, TCP_FLAG_PSH); /* 0x00000010 */
+    rtest_send(&t, 0x18u, 8u, TCP_FLAG_PSH); /* 0x00000008, merges */
+    assert(t.srv->tcp_ack == t.base);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 16u && rd.segments_retained == 1u);
+
+    rtest_send(&t, 0u, 0x18u, TCP_FLAG_PSH); /* wraps across 0 */
+    assert(t.srv->tcp_ack == (uint32_t)(t.base + 40u));
+    assert(g_rtest_rx[t.p.server].len == 40u);
+    for (uint32_t i = 0; i < 40u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u);
+    printf("PASS: test_reasm_sequence_wraparound\n");
+}
+
+/* 31. Reassembly-pool exhaustion does not block the earliest gap. */
+static void test_reasm_pool_exhaustion(void) {
+    rtest_t t;
+    rtest_setup(&t, 42010u, 8210u, 8192u, sizeof(g_rtest_rx[0].data));
+    assert(tcp_set_reassembly_config(64u, 32u, 2u) == 0);
+
+    rtest_send(&t, 40u, 16u, TCP_FLAG_PSH);
+    rtest_send(&t, 80u, 16u, TCP_FLAG_PSH);
+    rtest_send(&t, 120u, 16u, TCP_FLAG_PSH); /* exceeds socket quota */
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 32u && rd.segments_retained == 2u);
+    assert(rd.pool_exhaustions == 1u);
+    assert(t.srv->tcp_ack == t.base);
+
+    /* Pool is full, but the in-order gap segment must still deliver. */
+    rtest_send(&t, 0u, 40u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 56u);
+    assert(g_rtest_rx[t.p.server].len == 56u);
+    for (uint32_t i = 0; i < 56u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 16u && rd.pool_exhaustions == 1u);
+
+    rtest_send(&t, 56u, 24u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 96u);
+    assert(g_rtest_rx[t.p.server].len == 96u);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u);
+
+    /* Retransmitting the refused segment succeeds once capacity is free. */
+    rtest_send(&t, 120u, 16u, TCP_FLAG_PSH);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 16u);
+    rtest_send(&t, 96u, 24u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 136u);
+    assert(g_rtest_rx[t.p.server].len == 136u);
+    for (uint32_t i = 0; i < 136u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    printf("PASS: test_reasm_pool_exhaustion\n");
+}
+
+/* 32. Recovery after reassembly-pool exhaustion. */
+static void test_reasm_recovery_after_pool_exhaustion(void) {
+    rtest_t t;
+    rtest_setup(&t, 42011u, 8211u, 8192u, sizeof(g_rtest_rx[0].data));
+    assert(tcp_set_reassembly_config(64u, 32u, 2u) == 0);
+
+    rtest_send(&t, 30u, 16u, TCP_FLAG_PSH);
+    rtest_send(&t, 50u, 16u, TCP_FLAG_PSH);
+    rtest_send(&t, 70u, 16u, TCP_FLAG_PSH);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.pool_exhaustions == 1u && rd.bytes_retained == 32u);
+
+    rtest_send(&t, 0u, 30u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 46u);
+    assert(g_rtest_rx[t.p.server].len == 46u);
+    rtest_send(&t, 46u, 4u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 66u);
+    assert(g_rtest_rx[t.p.server].len == 66u);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.pool_exhaustions == 1u);
+
+    rtest_send(&t, 70u, 16u, TCP_FLAG_PSH); /* retry now succeeds */
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 16u);
+    assert(rd.stored_segments == 3u);
+    rtest_send(&t, 66u, 4u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 86u);
+    assert(g_rtest_rx[t.p.server].len == 86u);
+    for (uint32_t i = 0; i < 86u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.segments_retained == 0u);
+    printf("PASS: test_reasm_recovery_after_pool_exhaustion\n");
+}
+
+/* 33. Multiple independent sockets with isolated reassembly state. */
+static void test_reasm_multiple_independent_sockets(void) {
+    setup_with_clock(9000ULL);
+    assert(tcp_set_reassembly_config(64u, 32u, 2u) == 0);
+    rtest_t a, b;
+    rtest_open_pair(&a, 42012u, 8212u, 8192u, sizeof(g_rtest_rx[0].data));
+    rtest_open_pair(&b, 42013u, 8213u, 8192u, sizeof(g_rtest_rx[0].data));
+
+    rtest_send(&a, 40u, 16u, TCP_FLAG_PSH);
+    rtest_send(&a, 80u, 16u, TCP_FLAG_PSH);
+    rtest_send(&a, 120u, 16u, TCP_FLAG_PSH);
+    rtest_send(&b, 40u, 16u, TCP_FLAG_PSH);
+    rtest_send(&b, 80u, 16u, TCP_FLAG_PSH);
+
+    tcp_reassembly_diagnostics_t rda, rdb;
+    assert(tcp_get_reassembly_diagnostics(a.p.server, &rda) == 0);
+    assert(tcp_get_reassembly_diagnostics(b.p.server, &rdb) == 0);
+    assert(rda.bytes_retained == 32u && rda.pool_exhaustions == 1u);
+    assert(rdb.bytes_retained == 32u && rdb.pool_exhaustions == 0u);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.reasm_bytes_used == 64u && td.reasm_segments_used == 4u);
+
+    /* Reset socket A: only A's entries are released. */
+    rtest_rst_server(&a);
+    assert(a.srv->tcp_state == TCP_STATE_CLOSED);
+    tcp_get_diagnostics(&td);
+    assert(td.reasm_bytes_used == 32u && td.reasm_segments_used == 2u);
+    assert(tcp_get_reassembly_diagnostics(b.p.server, &rdb) == 0);
+    assert(rdb.bytes_retained == 32u && rdb.segments_retained == 2u);
+
+    /* Socket B still reassembles and delivers its independent stream. */
+    rtest_send(&b, 0u, 40u, TCP_FLAG_PSH);
+    assert(b.srv->tcp_ack == b.base + 56u);
+    rtest_send(&b, 56u, 24u, TCP_FLAG_PSH);
+    assert(b.srv->tcp_ack == b.base + 96u);
+    assert(g_rtest_rx[b.p.server].len == 96u);
+    assert(g_rtest_rx[a.p.server].len == 0u);
+    for (uint32_t i = 0; i < 96u; i++) {
+        assert(g_rtest_rx[b.p.server].data[i] == rpat(i));
+    }
+    tcp_get_diagnostics(&td);
+    assert(td.reasm_bytes_used == 0u && td.reasm_segments_used == 0u);
+    printf("PASS: test_reasm_multiple_independent_sockets\n");
+}
+
+/* 34. Receive-window contraction and reopening. */
+static void test_reasm_receive_window_contraction_reopening(void) {
+    rtest_t t;
+    rtest_setup(&t, 42014u, 8214u, 200u, sizeof(g_rtest_rx[0].data));
+
+    rtest_send(&t, 50u, 50u, TCP_FLAG_PSH);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 50u);
+    assert(rd.available_rcv_bytes == 150u);
+
+    cap_reset();
+    assert(tcp_advertise_window(t.p.server, 100u) == 0);
+    captured_seg_t a = rtest_pop_ack();
+    assert(bnet_ntohs(seg_hdr(&a)->window) == 100u);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.available_rcv_bytes == 50u);
+
+    rtest_send(&t, 160u, 20u, TCP_FLAG_PSH); /* outside contracted window */
+    assert(t.srv->tcp_ack == t.base);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 50u);
+
+    rtest_send(&t, 20u, 20u, TCP_FLAG_PSH); /* inside contracted window */
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 70u && rd.available_rcv_bytes == 30u);
+
+    cap_reset();
+    assert(tcp_advertise_window(t.p.server, 200u) == 0);
+    a = rtest_pop_ack();
+    assert(bnet_ntohs(seg_hdr(&a)->window) == 200u);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.available_rcv_bytes == 130u);
+
+    rtest_send(&t, 120u, 20u, TCP_FLAG_PSH); /* now inside reopened window */
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 90u);
+
+    rtest_send(&t, 0u, 20u, TCP_FLAG_PSH);
+    rtest_send(&t, 40u, 10u, TCP_FLAG_PSH);
+    rtest_send(&t, 100u, 20u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 140u);
+    assert(g_rtest_rx[t.p.server].len == 140u);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.available_rcv_bytes == 200u);
+
+    /* The segment rejected during contraction is retransmitted and accepted. */
+    rtest_send(&t, 160u, 20u, TCP_FLAG_PSH);
+    rtest_send(&t, 140u, 20u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 180u);
+    assert(g_rtest_rx[t.p.server].len == 180u);
+    for (uint32_t i = 0; i < 180u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    printf("PASS: test_reasm_receive_window_contraction_reopening\n");
+}
+
+/* 35. Slow application reader applies backpressure to reassembly. */
+static void test_reasm_slow_application_reader(void) {
+    rtest_t t;
+    rtest_setup(&t, 42015u, 8215u, 512u, sizeof(g_rtest_rx[0].data));
+    rtest_rx_t *r = &g_rtest_rx[t.p.server];
+    r->use_free_bytes = 1;
+    r->free_bytes = 8u;
+    assert(tcp_advertise_window(t.p.server, 8u) == 0);
+    cap_reset();
+
+    rtest_send(&t, 0u, 20u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 8u);
+    assert(r->len == 8u);
+    assert(t.srv->tcp_window == 0u);
+    captured_seg_t a = rtest_pop_ack();
+    assert(bnet_ntohl(seg_hdr(&a)->ack_seq) == t.base + 8u);
+    assert(bnet_ntohs(seg_hdr(&a)->window) == 0u);
+
+    r->free_bytes = 16u;
+    assert(tcp_advertise_window(t.p.server, 16u) == 0);
+    cap_reset();
+    rtest_send(&t, 16u, 8u, TCP_FLAG_PSH); /* queued while app slow */
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 8u && rd.available_rcv_bytes == 8u);
+    cap_reset();
+
+    rtest_send(&t, 8u, 8u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 24u);
+    assert(r->len == 24u);
+    assert(r->free_bytes == 0u && t.srv->tcp_window == 0u);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.available_rcv_bytes == 0u);
+    a = rtest_pop_ack();
+    assert(bnet_ntohl(seg_hdr(&a)->ack_seq) == t.base + 24u);
+
+    /* Zero window rejects out-of-order payload without retaining it. */
+    rtest_send(&t, 50u, 10u, TCP_FLAG_PSH);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && r->len == 24u);
+    cap_reset();
+
+    /* Application reads: window reopens and remaining data reassembles. */
+    r->free_bytes = 30u;
+    assert(tcp_advertise_window(t.p.server, 30u) == 0);
+    cap_reset();
+    rtest_send(&t, 40u, 10u, TCP_FLAG_PSH);
+    rtest_send(&t, 24u, 16u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 50u);
+    assert(r->len == 50u);
+    for (uint32_t i = 0; i < 50u; i++) {
+        assert(r->data[i] == rpat(i));
+    }
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u);
+    printf("PASS: test_reasm_slow_application_reader\n");
+}
+
+/* 36. Out-of-order FIN: EOF follows all preceding payload. */
+static void test_reasm_out_of_order_fin(void) {
+    rtest_t t;
+    rtest_setup(&t, 42016u, 8216u, 8192u, sizeof(g_rtest_rx[0].data));
+
+    rtest_send(&t, 20u, 10u, (uint8_t)(TCP_FLAG_PSH | TCP_FLAG_FIN));
+    assert(t.srv->tcp_state == TCP_STATE_ESTABLISHED);
+    assert(t.srv->tcp_ack == t.base);
+    assert(g_rtest_rx[t.p.server].len == 0u);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 10u);
+    assert(rd.fin_pending == 1u && rd.fin_seq == t.base + 30u);
+    captured_seg_t a = rtest_pop_ack();
+    assert(bnet_ntohl(seg_hdr(&a)->ack_seq) == t.base);
+
+    rtest_send(&t, 0u, 20u, TCP_FLAG_PSH);
+    assert(t.srv->tcp_ack == t.base + 31u);
+    assert(g_rtest_rx[t.p.server].len == 30u);
+    for (uint32_t i = 0; i < 30u; i++) {
+        assert(g_rtest_rx[t.p.server].data[i] == rpat(i));
+    }
+    assert(t.srv->tcp_state == TCP_STATE_CLOSE_WAIT);
+    assert(t.srv->tcp_fin_received == 1u);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.fin_pending == 0u);
+    a = rtest_pop_ack();
+    assert(bnet_ntohl(seg_hdr(&a)->ack_seq) == t.base + 31u);
+    printf("PASS: test_reasm_out_of_order_fin\n");
+}
+
+/* 37. Reset and close during reassembly release pool resources. */
+static void test_reasm_reset_and_close_cleanup(void) {
+    rtest_t t;
+    rtest_setup(&t, 42017u, 8217u, 8192u, sizeof(g_rtest_rx[0].data));
+    rtest_send(&t, 10u, 20u, TCP_FLAG_PSH);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 20u && rd.global_bytes_used == 20u);
+
+    rtest_rst_server(&t);
+    assert(t.srv->tcp_state == TCP_STATE_CLOSED);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.reasm_bytes_used == 0u && td.reasm_segments_used == 0u);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.segments_retained == 0u);
+
+    /* Graceful close clears retained payload immediately. */
+    rtest_setup(&t, 42018u, 8218u, 8192u, sizeof(g_rtest_rx[0].data));
+    rtest_send(&t, 10u, 20u, TCP_FLAG_PSH);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 20u);
+    cap_reset();
+    assert(tcp_close(t.p.server) == 0);
+    assert(t.srv->tcp_state == TCP_STATE_FIN_WAIT_1);
+    tcp_get_diagnostics(&td);
+    assert(td.reasm_bytes_used == 0u && td.reasm_segments_used == 0u);
+    assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u);
+
+    /* Hard close frees the slot and the pool remains usable. */
+    rtest_setup(&t, 42019u, 8219u, 8192u, sizeof(g_rtest_rx[0].data));
+    rtest_send(&t, 10u, 20u, TCP_FLAG_PSH);
+    assert(socket_close(t.p.server) == 0);
+    assert(socket_close(t.p.client) == 0);
+    tcp_get_diagnostics(&td);
+    assert(td.reasm_bytes_used == 0u && td.reasm_segments_used == 0u);
+    int fresh = socket_create();
+    assert(fresh >= 0);
+    assert(socket_close(fresh) == 0);
+    printf("PASS: test_reasm_reset_and_close_cleanup\n");
+}
+
+/* 38. Repeated socket creation and destruction leaves no pool residue. */
+static void test_reasm_repeated_socket_lifecycle(void) {
+    setup_with_clock(10000ULL);
+    for (int iter = 0; iter < 64; iter++) {
+        rtest_t t;
+        rtest_open_pair(&t, 42020u, 8220u, 8192u, sizeof(g_rtest_rx[0].data));
+        rtest_send(&t, 10u, 16u, TCP_FLAG_PSH);
+        tcp_reassembly_diagnostics_t rd;
+        assert(tcp_get_reassembly_diagnostics(t.p.server, &rd) == 0);
+        assert(rd.bytes_retained == 16u && rd.segments_retained == 1u);
+        if ((iter & 1) == 0) {
+            tcp_abort(t.p.server);
+        }
+        assert(socket_close(t.p.server) == 0);
+        assert(socket_close(t.p.client) == 0);
+        assert(socket_close(t.p.listener) == 0);
+        tcp_diagnostics_t td;
+        tcp_get_diagnostics(&td);
+        assert(td.reasm_bytes_used == 0u && td.reasm_segments_used == 0u);
+        cap_reset();
+    }
+    printf("PASS: test_reasm_repeated_socket_lifecycle\n");
+}
+
+/* 39. Deterministic randomized reordering, loss and duplication. */
+static void test_reasm_randomized_impairment(void) {
+    nsim_setup(0xE0000000u, 0xEEEEu);
+    ns_conn_t c;
+    nsim_open_conn(&c, 42030u, 8230u, 8192u, 8192u, 0xE1u,
+                   g_ns_rx_a, sizeof(g_ns_rx_a));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    p->delay_ms = 8u;
+    p->jitter_ms = 24u;
+    p->impair = 1;
+    p->data_loss_pct = 3u;
+    p->ack_loss_pct = 2u;
+    p->dup_pct = 5u;
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 120000u, 1000u, 150000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 120000u);
+    assert(p->reordered > 0u);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.reasm_stored_segments > 0u);
+    assert(td.reasm_hits > 0u);
+    assert(td.reasm_peak_bytes > 0u);
+    assert(td.reasm_pool_exhaustions == 0u);
+    assert(td.reasm_bytes_used == 0u);
+    assert(td.reasm_segments_used == 0u);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(c.server, &rd) == 0);
+    assert(rd.bytes_retained == 0u && rd.segments_retained == 0u);
+    cc_print_metric("reasm_random_impairment", 120000u, st, en,
+                    td.retransmissions, &(tcp_cc_diagnostics_t){0});
+    printf("PASS: test_reasm_randomized_impairment "
+           "(stored=%u hits=%u dup=%u overlap=%u conflict=%u exhaust=%u "
+           "peak=%u)\n",
+           td.reasm_stored_segments, td.reasm_hits,
+           td.reasm_duplicate_segments, td.reasm_overlap_segments,
+           td.reasm_conflicting_overlaps, td.reasm_pool_exhaustions,
+           td.reasm_peak_bytes);
+}
+
+/* 40. Before/after 1 MiB benchmark: identical workload, seeds and network
+ * parameters, with reassembly disabled then enabled. */
+typedef struct {
+    uint64_t sim_ms;
+    uint32_t retx;
+    uint32_t fast_retx;
+    uint32_t recoveries;
+    uint32_t timeout_red;
+    uint32_t peak_inflight;
+    uint32_t cwnd;
+    uint32_t reasm_stored;
+    uint32_t reasm_hits;
+    uint32_t reasm_dup;
+    uint32_t reasm_overlap;
+    uint32_t reasm_conflict;
+    uint32_t reasm_exhaust;
+    uint32_t reasm_peak_bytes;
+    uint32_t reasm_bytes_used;
+} reasm_perf_t;
+
+static void run_reasm_1mib_scenario(int reassembly_enabled, uint32_t *out_start_seq,
+                                    reasm_perf_t *out) {
+    nsim_setup(0xD0000000u, 0xDDDDu);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41022u, 8122u, 8192u, 8192u, 0xD1u,
+                   g_ns_rx_big, sizeof(g_ns_rx_big));
+    nsim_pair_t *p = &g_ns.pairs[c.pair_index];
+    uint32_t big_seq = socket_get(c.client)->tcp_seq;
+    if (out_start_seq) {
+        *out_start_seq = big_seq;
+    }
+    p->delay_ms = 10u;
+    p->jitter_ms = 5u;
+    p->impair = 1;
+    p->drop_count = 1u;
+    p->drop_target[0] = big_seq;
+    p->data_loss_pct = 2u;
+    p->ack_loss_pct = 2u;
+    p->dup_pct = 2u;
+    if (!reassembly_enabled) {
+        assert(tcp_set_reassembly_config(0u, 0u, 0u) == 0);
+    }
+    tcp_diagnostics_reset();
+    uint64_t st = 0, en = 0;
+    nsim_run(&c, 1, 1048576u, 1460u, 400000u, &st, &en);
+    assert(g_ns_streams[c.server].len == 1048576u);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    tcp_cc_diagnostics_t cc;
+    assert(tcp_get_cc_diagnostics(c.client, &cc) == 0);
+    tcp_reassembly_diagnostics_t rd;
+    assert(tcp_get_reassembly_diagnostics(c.server, &rd) == 0);
+    memset(out, 0, sizeof(*out));
+    out->sim_ms = (en > st) ? (en - st) : 1ull;
+    out->retx = td.retransmissions;
+    out->fast_retx = td.fast_retransmits;
+    out->recoveries = td.recovery_episodes;
+    out->timeout_red = td.timeout_reductions;
+    out->peak_inflight = td.peak_inflight_bytes;
+    out->cwnd = cc.cwnd_bytes;
+    out->reasm_stored = td.reasm_stored_segments;
+    out->reasm_hits = td.reasm_hits;
+    out->reasm_dup = td.reasm_duplicate_segments;
+    out->reasm_overlap = td.reasm_overlap_segments;
+    out->reasm_conflict = td.reasm_conflicting_overlaps;
+    out->reasm_exhaust = td.reasm_pool_exhaustions;
+    out->reasm_peak_bytes = td.reasm_peak_bytes;
+    out->reasm_bytes_used = td.reasm_bytes_used;
+    assert(rd.bytes_retained == 0u && rd.segments_retained == 0u);
+}
+
+static void reasm_print_perf(const char *label, const reasm_perf_t *m) {
+    uint64_t goodput = (1048576ull * 1000ull) / m->sim_ms;
+    printf("METRIC reasm_%s: bytes=1048576 sim_ms=%llu goodput_Bps=%llu "
+           "retx=%u fast_retx=%u recoveries=%u timeout_red=%u "
+           "peak_inflight=%u cwnd=%u reasm_stored=%u reasm_hits=%u "
+           "reasm_dup=%u reasm_overlap=%u reasm_conflict=%u "
+           "reasm_exhaust=%u reasm_peak_bytes=%u reasm_bytes_used=%u\n",
+           label, (unsigned long long)m->sim_ms, (unsigned long long)goodput,
+           m->retx, m->fast_retx, m->recoveries, m->timeout_red,
+           m->peak_inflight, m->cwnd, m->reasm_stored, m->reasm_hits,
+           m->reasm_dup, m->reasm_overlap, m->reasm_conflict,
+           m->reasm_exhaust, m->reasm_peak_bytes, m->reasm_bytes_used);
+}
+
+static void test_reasm_metrics_before_after_1mib(void) {
+    uint32_t base_seq = 0u, opt_seq = 0u;
+    reasm_perf_t base, opt;
+    run_reasm_1mib_scenario(0, &base_seq, &base);
+    assert(base.reasm_stored == 0u && base.reasm_hits == 0u);
+    run_reasm_1mib_scenario(1, &opt_seq, &opt);
+    assert(base_seq == opt_seq);
+    assert(opt.reasm_stored > 0u && opt.reasm_hits > 0u);
+    assert(opt.reasm_bytes_used == 0u);
+    assert(opt.sim_ms <= base.sim_ms);
+    assert(opt.retx <= base.retx);
+    reasm_print_perf("baseline_1mib", &base);
+    reasm_print_perf("optimized_1mib", &opt);
+    printf("PASS: test_reasm_metrics_before_after_1mib\n");
+}
+
 int main(void) {
     test_rtt_estimator_across_latency_changes();
     test_karn_rejects_retransmitted_sample();
@@ -2004,6 +2853,25 @@ int main(void) {
     test_cc_sim_recovery_then_teardown();
     test_cc_sim_sequence_wraparound();
     test_cc_sim_metrics_and_1mib();
+    test_reasm_two_segments_reverse_order();
+    test_reasm_multiple_out_of_order_segments();
+    test_reasm_missing_segment_then_reassembly();
+    test_reasm_duplicate_segment();
+    test_reasm_partial_and_complete_overlap();
+    test_reasm_conflicting_overlap_first_wins();
+    test_reasm_segment_crosses_receive_window();
+    test_reasm_invalid_sequence_numbers();
+    test_reasm_sequence_wraparound();
+    test_reasm_pool_exhaustion();
+    test_reasm_recovery_after_pool_exhaustion();
+    test_reasm_multiple_independent_sockets();
+    test_reasm_receive_window_contraction_reopening();
+    test_reasm_slow_application_reader();
+    test_reasm_out_of_order_fin();
+    test_reasm_reset_and_close_cleanup();
+    test_reasm_repeated_socket_lifecycle();
+    test_reasm_randomized_impairment();
+    test_reasm_metrics_before_after_1mib();
     printf("ALL test_netstack_tcp_reliability tests PASSED\n");
     return 0;
 }

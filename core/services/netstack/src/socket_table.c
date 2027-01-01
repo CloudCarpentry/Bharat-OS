@@ -58,6 +58,17 @@ static void socket_reset_tcp(socket_t *s) {
     s->tcp_cc_state = TCP_CC_SLOW_START;
     s->tcp_cc_in_recovery = 0;
     s->tcp_cc_last_tx_valid = 0;
+    s->tcp_ooo_segments = 0;
+    s->tcp_ooo_bytes = 0;
+    s->tcp_ooo_fin_pending = 0;
+    s->tcp_ooo_fin_reserved = 0;
+    s->tcp_ooo_fin_seq = 0;
+    s->tcp_ooo_stored_segments = 0;
+    s->tcp_ooo_duplicate_segments = 0;
+    s->tcp_ooo_overlap_segments = 0;
+    s->tcp_ooo_conflicting_overlaps = 0;
+    s->tcp_ooo_pool_exhaustions = 0;
+    s->tcp_ooo_hits = 0;
     s->tcp_parent_id = -1;
     s->tcp_backlog = 0;
     s->tcp_accept_count = 0;
@@ -178,6 +189,7 @@ int socket_close(int id) {
     }
 
     detach_from_parent(s);
+    tcp_reasm_clear_socket(id);
     tcp_retx_clear_socket(id);
     s->state = SOCK_STATE_CLOSED;
     s->id = -1;
