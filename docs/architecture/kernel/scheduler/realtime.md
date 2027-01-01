@@ -388,9 +388,25 @@ needs in time (`BH_PROCESS_OP_SET_BUDGET`, one for each CPU).
 - **The priority is the one that the caller had when it asked.** What others lent it does not count.
 - **A caller must trust the service with its budget**, and should give the call a time limit. If both are on one CPU, this is the budget of the
   control loop itself.
-- **The option costs** 9 to 10 KB of code on ARM32 and RISC-V 32, 48 bytes for each endpoint and 96 bytes for each thread. Without it, nothing.
+- **The option costs** 11 to 12 KB of code on ARM32 and RISC-V 32, 112 bytes for each endpoint and 80 bytes for each thread. Without it, nothing.
 
-The same benchmark before, with `--urgent-requests`, and with this option (`--caller-pays`). The caller has 2 ms in each period on the CPU of the
+##### Who else lends something
+
+![Help from waiting callers, and services that ask each other](../../../assets/architecture/scheduler/request-helpers.svg)
+
+- **Who waits for its turn helps the service with the request before it.** This is the most urgent caller that waits at that endpoint and lends
+  something. The thread that took the last request from there gets its priority too. The caller that is served pays first. If it has no budget
+  on this CPU, or has used it up, the one that waits pays.
+- **So the budget of an urgent program also pays for others**: for up to two requests before its own. Add their longest time to it.
+- **A service that asks another one passes on what it has**, with the same one paying. If nobody of them has time on that CPU, the budget of the
+  service itself pays there, if it has one. If the first caller gives up, all services in the row are told.
+- **This goes on for four services.** One that is asked after that gets nothing, and neither does a service that is asked again by one that works for it.
+  They go on with their own time and priority, and such a circle ends with the time limit of a call, as before. So give each call one.
+- **A service with several threads**: the help is for the one that took the last request, also if another thread is done sooner.
+
+##### Measured
+
+The same benchmark before, with `--urgent-requests`, and with the loan for one service only. The caller has 2 ms in each period on the CPU of the
 service. Times in ms, three boots, QEMU 8.2 on ARM64, 2027-01-01:
 
 | Profile | The service is on | Alone: p99, before and with a loan | Beside a program between the two priorities: p50 before and with a loan, p99 before and with a loan | While three programs of low priority ask it all the time: the same |
@@ -404,8 +420,24 @@ service. Times in ms, three boots, QEMU 8.2 on ARM64, 2027-01-01:
 - **On the CPU of the caller, few answers took much longer**: 7 to 8 ms at most, before 1.4 to 1.6 ms, with nothing beside it. The caller
   then pays for itself and for the service. When it asks often in one period, its 2 ms are used up and it rests before it can read the
   answer. With 3.9 ms the longest was 1.7 ms with MIX and 2.6 ms with RT, in two boots. So add the time of its requests to the budget of the program.
-- **Other callers still delay it by up to a period.** They have no budget. The service uses its own for them, and may rest in the middle of such
-  a request, while the urgent one waits behind it. That the waiting caller then helps is step 4 of ADR-062.
+- **Other callers still delayed it by up to a period.** They have no budget. The service used its own for them, and could rest in the middle of such
+  a request, while the urgent one waited behind it.
+
+Now who waits helps. Only the case with three other callers changes. Before is the loan for one service only, and both are with `--caller-pays`:
+
+| Profile | The service is on | Counted instructions, one boot: p50 before, now; p99 before, now | Real time, three boots, the caller has 2 ms: the same | Real time, two boots, it has 3.9 ms: the same |
+|---|---|---:|---:|---:|
+| MIX | the same CPU | 3.2, **0.5**; 7.2, **0.6** | 3.7, 2.4; 8.0, *9.2* | 5.1, 1.9; 8.8, 4.6 |
+| MIX | another CPU | 3.1, **0.5**; 7.2, **0.6** | 3.3, 1.4; 8.2, **3.2** | 4.9, 1.8; 9.0, **3.0** |
+| RT | the same CPU | 2.9, **0.5**; 7.0, **0.9** | 4.0, 4.2; 8.2, *10.6* | 3.9, 1.8; 8.2, 6.7 |
+| RT | another CPU | 4.9, **0.5**; 7.0, **0.7** | 4.3, 1.7; 8.3, **4.6** | 4.1, 1.5; 8.5, **3.2** |
+
+- **With counted instructions an answer comes after the time of three requests**: two that were ahead, and its own. Each takes 0.18 ms.
+  The longest answer took 1.4 ms.
+  There the host does not matter, and the cases without other callers take as long as before.
+- **On its own CPU, a caller with too little time gets its slowest answers later than before.** It then pays for the others out of the 2 ms that it also
+  needs for itself. They are used up sooner, and it rests until the next period. Another run with step 4 was slower still: 11.4 ms with MIX and
+  14.9 ms with RT. With 3.9 ms the help is an advantage there too. So plan the budget for two more requests, or put the service on another CPU.
 
 ### What follows
 
@@ -445,8 +477,7 @@ for programs.
   only kernel self-tests use them. They never give the time of an ended thread back.
 - **Only `bh_rt_mutex_t` and `PTHREAD_PRIO_INHERIT` locks have priority inheritance.** Other locks, locks between two
   programs and requests to a service do not have it. [ADR-062](../../../adr/ADR-062-requests-with-the-callers-time.md) decides how
-  requests get it. With [build options](#the-caller-pays), a service gets it from the caller that it works for, but not yet from callers
-  that still wait for their turn, and a service does not pass it on to another one.
+  requests get it, and it is there with [build options](#the-caller-pays). No product measures yet which loans ran out.
 - **Priorities are kept on each CPU, not over all CPUs.** A thread can wait on one CPU while a less urgent one runs on
   another, until the scheduler moves one of them. Most system calls of a Linux program bring its thread to the home CPU.
 - **A new priority of a thread that already waits for a lock** counts for the holder only from its next wait on.

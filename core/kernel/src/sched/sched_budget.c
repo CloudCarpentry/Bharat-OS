@@ -35,7 +35,8 @@
  * With BHARAT_IPC_CALLER_PAYS, a service that has a request of a program with a budget here uses that
  * budget instead of its own time, and has at least the priority of the caller. When the budget is used
  * up, both rest until the next period, and the service goes on as if nobody had asked. So it never has
- * the priority without the time. The loan is over when the caller waits no more.
+ * the priority without the time. The loan is over when the caller waits no more. If several lend
+ * something, the first one with time pays, and the most urgent of those with time gives the priority.
  */
 #define SLOTS (SCHED_BUDGETS + 1U)
 #define WHOLE_CPU 1000000000U /* shares are in billionths of a CPU */
@@ -142,13 +143,12 @@ typedef struct {
 static cpu_budgets_t g_budgets[MAX_CPUS];
 
 #if SCHED_HAS_LOANS
-/* The budget of the caller that this thread works for, used up or not. Another program may have got
- * the place of one that ended, and the thread may have come from another CPU. */
-static uint32_t lender_of(const bh_thread_t *thread, uint32_t cpu) {
-    if (!thread || thread->loan.number == 0U) return NONE;
+/* The budget of a program here, used up or not. Another program may have got the place of one that
+ * ended, and a thread that works for it may have come from another CPU. */
+static uint32_t budget_with_id(uint64_t program_id, uint32_t cpu) {
     for (uint32_t i = 1U; i < SLOTS; ++i) {
         const budget_t *budget = &g_budgets[cpu].of[i];
-        if (budget->used && budget->program_id == thread->loan.program_id) return i;
+        if (budget->used && budget->program_id == program_id) return i;
     }
     return NONE;
 }
@@ -157,8 +157,10 @@ static uint32_t lender_of(const bh_thread_t *thread, uint32_t cpu) {
 /* Who pays for the thread: the caller that it works for, if that one has time, or its own program */
 static uint32_t budget_of(const bh_thread_t *thread, uint32_t cpu) {
 #if SCHED_HAS_LOANS
-    const uint32_t lender = lender_of(thread, cpu);
-    if (lender != NONE && !g_budgets[cpu].of[lender].resting) return lender;
+    if (thread && thread->payer.link.number != 0U) {
+        const uint32_t lender = budget_with_id(thread->payer.program_id, cpu);
+        if (lender != NONE && !g_budgets[cpu].of[lender].resting) return lender;
+    }
 #endif
     const bh_process_t *process = thread ? thread->process : NULL;
     return process ? __atomic_load_n(&process->budget_on[cpu], __ATOMIC_ACQUIRE) : NONE;
@@ -245,24 +247,32 @@ static bool uses_lock_time(const bh_thread_t *thread, uint32_t cpu) { (void)thre
 #endif
 
 #if SCHED_HAS_LOANS
-static bool is_over(const sched_loan_t *loan) {
-    return !ipc_endpoint_loan_counts(loan->endpoint, loan->number);
-}
-
 static void settle_loan(bh_thread_t *thread, uint32_t cpu) {
-    if (__atomic_load_n(&thread->offered_loan.number, __ATOMIC_ACQUIRE) != 0U) {
+    if (__atomic_load_n(&thread->offered_loan.link.number, __ATOMIC_ACQUIRE) != 0U) {
         thread->loan = thread->offered_loan;
-        __atomic_store_n(&thread->offered_loan.number, 0U, __ATOMIC_RELAXED);
+        __atomic_store_n(&thread->offered_loan.link.number, 0U, __ATOMIC_RELAXED);
     }
-    if (thread->loan.number == 0U && !thread->raised_by_loan) return;
-    if (thread->loan.number != 0U && is_over(&thread->loan)) thread->loan.number = 0U;
-    const uint32_t lender = lender_of(thread, cpu);
+    if (thread->loan.link.number == 0U && thread->ipc_serves.number == 0U && !thread->raised_by_loan) return;
+    if (!ipc_endpoint_loan_counts(thread->loan.link)) thread->loan.link.number = 0U;
+    sched_lender_t lenders[SCHED_LENDERS_MAX];
+    const uint32_t count = ipc_endpoint_lenders(thread, lenders);
+    uint32_t lent = 0U;
+    thread->payer.link.number = 0U;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t which = budget_with_id(lenders[i].program_id, cpu);
+        if (which == NONE) continue;
+        budget_t *budget = &g_budgets[cpu].of[which];
+        budget->lends = true;
+        if (budget->resting) continue;
+        if (thread->payer.link.number == 0U) thread->payer = lenders[i];
+        if (lenders[i].priority > lent) lent = lenders[i].priority;
+    }
     const uint32_t raise = __atomic_load_n(&thread->lock_raise, __ATOMIC_ACQUIRE);
     const uint32_t own = raise > thread->base_priority ? raise : thread->base_priority;
-    if (lender != NONE) g_budgets[cpu].of[lender].lends = true;
-    thread->raised_by_loan = lender != NONE && !g_budgets[cpu].of[lender].resting &&
-                             thread->loan.priority > own;
-    thread->priority = thread->raised_by_loan ? thread->loan.priority : own;
+    const bool was_raised = thread->raised_by_loan;
+    thread->raised_by_loan = lent > own;
+    if (lent > own) thread->priority = lent;
+    else if (was_raised) thread->priority = own;
 }
 #else
 static void settle_loan(bh_thread_t *thread, uint32_t cpu) { (void)thread; (void)cpu; }
@@ -488,7 +498,7 @@ void sched_budget_charge(sched_rq_t *rq, uint64_t steps) {
     charge(rq, steps, hal_cpu_get_id());
 #if SCHED_HAS_LOANS
     bh_thread_t *thread = rq->current_thread;
-    if (thread && thread->loan.number != 0U && is_over(&thread->loan)) {
+    if (thread && thread->payer.link.number != 0U && !ipc_endpoint_loan_counts(thread->payer.link)) {
         sched_budget_settle_priority(thread);
         rq->ready_added = true; /* somebody who waits may now be better */
     }
@@ -501,8 +511,8 @@ void sched_loan_begin(const sched_loan_t *loan) {
     hal_irq_state_t irq_state = hal_irq_save_disable();
     sched_rq_t *rq = sched_local_rq();
     sched_charge_time(rq); /* who paid until now */
-    __atomic_store_n(&thread->offered_loan.number, 0U, __ATOMIC_RELAXED);
-    thread->loan.number = 0U;
+    __atomic_store_n(&thread->offered_loan.link.number, 0U, __ATOMIC_RELAXED);
+    thread->loan.link.number = 0U;
     if (loan) thread->loan = *loan;
     thread->raised_by_loan = true; /* so that it gets its own priority back */
     sched_budget_settle_priority(thread);
