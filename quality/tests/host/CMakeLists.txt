@@ -817,10 +817,15 @@ add_test(NAME host_test_ipc_urpc_policy_mix_mmu_full COMMAND test_ipc_urpc_polic
 set_tests_properties(host_test_ipc_urpc_policy_mix_mmu_full PROPERTIES LABELS "ipc")
 
 # Phase 3: Crypto Tests
-add_executable(test_secure_mem test_secure_mem.c)
-target_include_directories(test_secure_mem PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
+add_executable(test_secure_mem
+    test_secure_mem.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/crypto/secure_mem.c)
+target_include_directories(test_secure_mem PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/interface/include)
 
 add_test(NAME host_test_secure_mem COMMAND test_secure_mem)
+set_tests_properties(host_test_secure_mem PROPERTIES LABELS "crypto;core")
 
 add_executable(test_memops_conformance
     test_memops_conformance.c
