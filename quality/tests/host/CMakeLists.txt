@@ -115,6 +115,17 @@ target_compile_options(test_user_range PRIVATE -UNDEBUG)
 add_test(NAME host_test_user_range COMMAND test_user_range)
 set_tests_properties(host_test_user_range PROPERTIES LABELS "mm;security")
 
+add_executable(test_addr_token
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_addr_token_host.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/security/isolation.c
+)
+target_include_directories(test_addr_token PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(test_addr_token PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_addr_token PRIVATE -Wall -Wextra -ffunction-sections -fdata-sections)
+target_link_options(test_addr_token PRIVATE -Wl,--gc-sections)
+add_test(NAME host_test_addr_token COMMAND test_addr_token)
+set_tests_properties(host_test_addr_token PROPERTIES LABELS "mm;security")
+
 # They use a small part of their kernel file. The linker drops the rest with its references.
 add_executable(test_syscall_cpu
     syscall/test_syscall_cpu.c
