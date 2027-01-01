@@ -467,14 +467,11 @@ static bh_image_status_t identify_memory(const uint8_t *data, size_t size, bh_im
         if (planes != 1U) return BH_IMAGE_ERR_MALFORMED;
         if (comp != 0U) return BH_IMAGE_ERR_UNSUPPORTED_FORMAT;
         if (bpp != 24U && bpp != 32U) return BH_IMAGE_ERR_UNSUPPORTED_FORMAT;
-        uint32_t uw = (uint32_t)w;
-        /* w is read as signed; convert carefully */
-        (void)uw;
         if (w == 0 || h == 0) return BH_IMAGE_ERR_DIMENSIONS;
         uint32_t width, height;
         if (w < 0) return BH_IMAGE_ERR_DIMENSIONS; /* width must be positive */
         width = (uint32_t)w;
-        height = (uint32_t)(h < 0 ? -h : h);
+        height = (uint32_t)(h < 0 ? -(int64_t)h : h);
         if (width > BH_IMAGE_MAX_DIMENSION || height > BH_IMAGE_MAX_DIMENSION || height == 0U)
             return BH_IMAGE_ERR_DIMENSIONS;
         out->width = width;

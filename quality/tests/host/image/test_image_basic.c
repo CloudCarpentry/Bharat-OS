@@ -46,7 +46,7 @@ int main(void) {
     printf("QOI: %ux%u fmt=%d\n",desc.width,desc.height,desc.format);
     assert(desc.width==4 && desc.height==3);
     assert(bh_image_decode(data,sz,BH_IMAGE_FMT_RGB888,out,needed,&desc)==BH_IMAGE_OK);
-    for (int i=0;i<needed;i++) {
+    for (size_t i=0;i<needed;i++) {
         /* compare with ppm decode? recompute expected from fixture pixels */
     }
     /* decode ppm to reference */

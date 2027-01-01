@@ -489,7 +489,7 @@ foreach(img_test test_image_basic test_image_transforms test_image_malformed)
     )
     target_compile_options(${img_test} PRIVATE -Wall -Wextra)
     add_test(NAME host_${img_test} COMMAND ${img_test})
-    set_tests_properties(host_${img_test} PROPERTIES LABELS "image;media")
+    set_tests_properties(host_${img_test} PROPERTIES LABELS "image;media" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endforeach()
 
 add_executable(host_test_edid test_edid.c ${CMAKE_SOURCE_DIR}/core/kernel/src/display/edid.c)

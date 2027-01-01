@@ -14,7 +14,6 @@ int main(void) {
     const int CASES = 100000;
     unsigned char buf[512];
     unsigned char out[4096];
-    int crashes = 0;
     for (int i = 0; i < CASES; ++i) {
         size_t sz = rng() % 513;
         /* occasionally small/large */
