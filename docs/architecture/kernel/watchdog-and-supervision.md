@@ -2,7 +2,7 @@
 title: "Watchdog and supervision of programs (`BH-SAFE-001`)"
 status: Draft
 owner: Documentation Working Group
-last_updated: 2026-04-25
+last_updated: 2027-01-01
 tags:
   - docs
   - architecture
@@ -46,11 +46,56 @@ watcher, never one that the program sent.
 | critical, `RESTART_MACHINE` | safe state first, then ended and restarted | the machine restarts |
 
 A policy that contradicts itself is refused, such as a critical program that is simply left
-off, or restarts without a time window.
+off, or restarts without a time window. NULL service or policy pointers are refused, and
+all public supervision helpers ignore NULL. Enum values are checked, `start_ns` and
+`heartbeat_ns` must be non-zero, `max_restarts` must be at most 8, a non-zero
+`max_restarts` needs a non-zero `window_ns`, and `first_backoff_ns` must not exceed
+`max_backoff_ns`.
+
+Compatibility decisions: a zero `window_ns` is still accepted when `max_restarts` is also
+zero, and a zero backoff is still accepted when the policy is otherwise valid. Existing
+approved escalation policies are unchanged. The backoff calculation saturates on overflow,
+so a very large backoff can delay a restart until `UINT64_MAX` but never wraps to an
+immediate restart.
 
 `rt_services_poll()` in `rt-supervisor` carries this out for the static runtime. When it returns
 false, its caller must stop kicking the watchdog. The other runtimes restart services with
 `servicemgr`, which has policies of its own.
+
+## Heartbeat calculation
+
+`bh_heartbeat_check()` uses bounded arithmetic instead of repeated subtraction:
+
+| Step | Maximum work |
+|---|---|
+| `now_ns <= last_seen_ns` or `elapsed <= period_ns` | a few comparisons, no loop |
+| Saturating `(allowed_misses + 1) * period_ns` | at most 33 loop iterations (`allowed_misses + 1 <= 2^32`) |
+| Quotient `(elapsed - 1) / period_ns` | exactly 64 loop iterations |
+
+The worst case is 97 small loop iterations regardless of elapsed time,
+`allowed_misses` or the period. The production code uses no `/` or `%` operator and no
+heap. It therefore adds no 64-bit division runtime helper dependency. The deadline
+boundary is unchanged: `elapsed <= period` is OK, `elapsed <= (allowed_misses + 1) * period`
+is MISSED or LATE, and anything larger is EXPIRED. Expiry is decided before the
+`missed_count` saturation, so `allowed_misses = UINT32_MAX` still expires when the true
+count cannot be represented; the diagnostic count saturates at `UINT32_MAX`.
+
+A heartbeat report is accepted only when its watcher time is newer than `last_seen_ns`.
+A duplicate or regressing report changes neither the deadline nor `missed_count`. A newer
+report after expiration clears the count and continues normally. A report that arrives
+after the service failed is ignored because the service is no longer in `RUNNING`.
+These checks use only the documented monotonic watcher time. They are not an authenticated
+process-incarnation check, and this library does not claim to be one.
+
+## Lifecycle
+
+The state machine remains `WAITING -> STARTING -> RUNNING -> FAILURE -> RESTART or
+GIVEN_UP`. A failed start, a missing first report and silence all count as one failure
+each with a saturating `failures` counter. Duplicate end events in `WAITING` or
+`GIVEN_UP` are ignored. Restart records older than `window_ns` are dropped before a new
+failure is counted; the newest of at most 8 records is kept. For a critical service the
+pending action order is always `SAFE_STATE`, `END`, then `GIVE_UP` or
+`RESTART_MACHINE`. The synchronous action/acknowledgement contract is unchanged.
 
 ## Watchdog
 
@@ -103,6 +148,15 @@ QEMU), restarted twice and then left off, that a critical program asks for the s
 each failure, that a program which works is not touched meanwhile, and that a program with all
 the authority that can be passed on cannot use the watchdog. `host_test_service_supervision` and
 `host_test_watchdog` cover the rules and the limits.
+
+`host_test_service_supervision` also carries the `BH-SAFE-P0-002A` regression tests: extreme
+elapsed times, `UINT32_MAX` allowed misses, deadline arithmetic near `UINT64_MAX`, duplicate and
+regressing reports, failed startup, repeated failures, critical safe-state ordering, restart
+window occupancy and expiry, independent services, invalid policies and 160,000 deterministic
+seeded operations checked against an independent 128-bit reference calculation. Those are host
+measurements only. No RTOS or hardware worst-case execution time was measured, and no physical
+safety certification or hardware watchdog qualification is claimed. Details and before/after
+measurements are in `docs/reviews/BH-SAFE-P0-002A.md`.
 
 Not shown: real hardware, and times on it. `RESTART_MACHINE` is shown by host tests only.
 Nobody certified any of this for safety.

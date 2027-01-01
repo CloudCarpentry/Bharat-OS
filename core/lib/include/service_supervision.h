@@ -77,7 +77,9 @@ typedef struct {
     uint64_t restarts_ns[BH_SUPERVISION_MAX_RESTARTS]; /* within the window, oldest first */
 } bh_supervised_service_t;
 
-/* False if the policy makes no sense, such as a critical service that is simply left off */
+/* False if the policy makes no sense, such as a critical service that is simply left off,
+ * or if an argument is NULL. A zero window_ns is accepted only when max_restarts is
+ * also zero, and a zero backoff remains allowed, as before. */
 bool bh_supervision_init(bh_supervised_service_t *service, uint32_t id,
                          const bh_service_policy_t *policy);
 void bh_supervision_started(bh_supervised_service_t *service, bool started, uint64_t now_ns);
