@@ -705,6 +705,16 @@ target_sources(host_test_sched_lock_time PRIVATE
     ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
 target_compile_definitions(host_test_sched_lock_time PRIVATE
     BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_SCHED_BUDGET_REQUIRED=1 "TEST_LOCK_BUDGET_US=1000U,2000U,0U")
+# A service works on the budget of who asks it, where programs need one and where they do not
+foreach(loan_test host_test_sched_loan host_test_sched_loan_budget_required)
+    add_sched_test(${loan_test} sched/test_sched_loan.c 4 MMU_LITE)
+    target_sources(${loan_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
+    target_compile_definitions(${loan_test} PRIVATE BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_IPC_URGENT_REQUESTS=1
+        BHARAT_IPC_CALLER_PAYS=1 "TEST_SYSTEM_BUDGET_US=1000U" "TEST_LOCK_BUDGET_US=1000U")
+endforeach()
+target_compile_definitions(host_test_sched_loan_budget_required PRIVATE BHARAT_SCHED_BUDGET_REQUIRED=1)
 add_sched_test(host_test_sched_budget_required sched/test_sched_budget_required.c)
 target_sources(host_test_sched_budget_required PRIVATE
     ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
@@ -1277,6 +1287,39 @@ target_include_directories(host_test_robotics_bh_rob_004b PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include)
 add_test(NAME host_test_robotics_bh_rob_004b COMMAND host_test_robotics_bh_rob_004b)
 set_tests_properties(host_test_robotics_bh_rob_004b PROPERTIES LABELS "robotics;simulation")
+
+set(BH_ROBOTICS_FLEET_HOST_SOURCES
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/actuator_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/robotics_demo.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/navigation.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/fleet.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/fleet_oracle.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/fleet_warehouse.c
+)
+
+add_executable(host_test_fleet_bh_rob_011a
+    robotics/test_fleet_bh_rob_011a.c
+    ${BH_ROBOTICS_FLEET_HOST_SOURCES})
+target_include_directories(host_test_fleet_bh_rob_011a PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_test_fleet_bh_rob_011a COMMAND host_test_fleet_bh_rob_011a)
+set_tests_properties(host_test_fleet_bh_rob_011a PROPERTIES LABELS "robotics;fleet;simulation")
+
+add_executable(host_robotics_warehouse_demo
+    robotics/warehouse_fleet_demo.c
+    ${BH_ROBOTICS_FLEET_HOST_SOURCES})
+target_include_directories(host_robotics_warehouse_demo PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_robotics_warehouse_demo COMMAND host_robotics_warehouse_demo)
+set_tests_properties(host_robotics_warehouse_demo PROPERTIES LABELS "robotics;fleet;demo")
 
 add_executable(host_test_sensor_acquisition
     services/test_sensor_acquisition.c
@@ -3357,6 +3400,23 @@ target_include_directories(host_test_sched_deadline_protocol PRIVATE
 target_compile_definitions(host_test_sched_deadline_protocol PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_sched_deadline_protocol COMMAND host_test_sched_deadline_protocol)
 set_tests_properties(host_test_sched_deadline_protocol PROPERTIES LABELS "scheduler")
+
+add_executable(host_test_ipc_urgent_requests ipc/test_ipc_urgent_requests.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/endpoint_ipc.c)
+target_include_directories(host_test_ipc_urgent_requests PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(host_test_ipc_urgent_requests PRIVATE BHARAT_HOST_TEST=1 BHARAT_IPC_URGENT_REQUESTS=1)
+target_compile_options(host_test_ipc_urgent_requests PRIVATE -UNDEBUG)
+add_test(NAME host_test_ipc_urgent_requests COMMAND host_test_ipc_urgent_requests)
+set_tests_properties(host_test_ipc_urgent_requests PROPERTIES LABELS "ipc")
+
+add_executable(host_test_ipc_loans ipc/test_ipc_loans.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/endpoint_ipc.c)
+target_include_directories(host_test_ipc_loans PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(host_test_ipc_loans PRIVATE BHARAT_HOST_TEST=1 BHARAT_SCHED_BUDGETS_TEST=1
+    BHARAT_IPC_URGENT_REQUESTS=1 BHARAT_IPC_CALLER_PAYS=1)
+target_compile_options(host_test_ipc_loans PRIVATE -UNDEBUG)
+add_test(NAME host_test_ipc_loans COMMAND host_test_ipc_loans)
+set_tests_properties(host_test_ipc_loans PROPERTIES LABELS "ipc")
 
 # Pending endpoint transfers exercise the actual CSpace/revocation boundary.
 add_executable(test_ipc_transfer_lifetime

@@ -5,6 +5,7 @@ Boots one target for each execution mode: general purpose, mixed and real time. 
 real-time priority is woken 1,000 times by another CPU and works in 500 periods with a time budget,
 first alone and then beside ordinary programs. A third pass records how long the kernel keeps
 interrupts off, holds spinlocks and stays in the kernel without letting another thread run.
+At the end, such a program asks a service of lower priority 200 times in each of six cases.
 
 The load can be made smaller or larger. Ordinary programs beside the measured one only (--load-cpus 1)
 show the kernel's own work: where several CPUs compute, the emulator lets a CPU that waits for the
@@ -51,6 +52,15 @@ EVERY_LOAD = ([0, 1, 2, 3], 64)  # the CPUs with an ordinary program, and the Ki
 PHASES = ("quiet", "loaded", "recorded")
 WAITS = {"wake": "Woken by another CPU",
          "period": "Start of a period"}
+# A program with a real-time priority on CPU 1 asks a service of lower priority
+REQUEST_PLACES = {"same_cpu": "the same CPU", "other_cpu": "another CPU"}
+REQUEST_CASES = {"alone": "nothing", "middle": "a program between the two priorities, on the CPU of the service",
+                 "others": "three programs of low priority that ask it all the time"}
+# With which build options
+REQUEST_OPTIONS = {"urgent": ("BHARAT_IPC_URGENT_REQUESTS",),
+                   "caller_pays": ("BHARAT_IPC_URGENT_REQUESTS", "BHARAT_IPC_CALLER_PAYS")}
+REQUESTS = {f"request.{where}.{case}": (place, beside) for where, place in REQUEST_PLACES.items()
+            for case, beside in REQUEST_CASES.items()}
 HOLDS = {"interrupts_off": "Interrupts off", "lock_held": "Spinlock held",
          "in_kernel": "In the kernel without a thread switch"}
 # What a program with a real-time priority pays for although it did not ask for it
@@ -96,6 +106,7 @@ def parse_response(output: str, periods: bool) -> dict:
 
     waits = [wait for wait in WAITS if periods or wait != "period"]
     expected = {f"program_on_cpu1.{wait}.{phase}" for wait in waits for phase in PHASES}
+    expected |= {f"program_on_cpu1.{request}" for request in REQUESTS}
     for part, found, wanted in (
             ("times", result["operations"].keys(), expected),
             ("tails", result["tails"].keys(), expected),
@@ -148,21 +159,27 @@ def join_holds(boots: list, symbols: list) -> dict:
     return joined
 
 
-def with_load(name: str, cpus: list, kib: int, output: Path) -> Path:
-    """A target with another load, which has a name and so a build directory of its own"""
+def with_changes(name: str, output: Path, load: tuple = EVERY_LOAD, requests: str = "") -> Path:
+    """A target with another load or option, which has a name and so a build directory of its own"""
     target = yaml.safe_load((REPO / "delivery/targets/qemu" / f"{name}.yaml").read_text(encoding="utf-8"))
-    target["name"] = f"{name}_cpus{''.join(map(str, cpus))}_{kib}kib"
-    target["build"]["cmake_defs"].update(BHARAT_RESPONSE_LOAD_CPUS=str(sum(1 << cpu for cpu in cpus)),
-                                         BHARAT_RESPONSE_LOAD_KIB=str(kib))
+    if load != EVERY_LOAD:
+        cpus, kib = load
+        target["name"] += f"_cpus{''.join(map(str, cpus))}_{kib}kib"
+        target["build"]["cmake_defs"].update(BHARAT_RESPONSE_LOAD_CPUS=str(sum(1 << cpu for cpu in cpus)),
+                                             BHARAT_RESPONSE_LOAD_KIB=str(kib))
+    if requests:
+        target["name"] += f"_{requests}"
+        target["build"]["cmake_defs"].update(dict.fromkeys(REQUEST_OPTIONS[requests], "ON"))
     path = output / f"{target['name']}.yaml"
     path.write_text(yaml.safe_dump(target, sort_keys=False), encoding="utf-8")
     return path
 
 
 def run_profile(name: str, boots: int, timeout: int, output: Path, cpu_model: str = "",
-                counts: bool = False, load: tuple = EVERY_LOAD) -> dict:
+                counts: bool = False, load: tuple = EVERY_LOAD, requests: str = "") -> dict:
     command, directory = build_command(
-        name, None if load == EVERY_LOAD else with_load(name, *load, output))
+        name, None if load == EVERY_LOAD and not requests
+        else with_changes(name, output, load, requests))
     command = with_cpus(command, CPUS)
     if cpu_model:
         command = with_cpu_model(command, cpu_model)
@@ -180,6 +197,7 @@ def run_profile(name: str, boots: int, timeout: int, output: Path, cpu_model: st
     elf = directory.parent / "kernel/kernel.elf"
     return {"target": name, "profile": TARGETS[name], "cpus": CPUS, "boots": boots,
             "loaded_cpus": results[0]["loaded_cpus"], "load_kib": load[1],
+            "request_options": list(REQUEST_OPTIONS.get(requests, ())),
             "operations": summarize([result["operations"] for result in results]),
             "tails": join_tails([result["tails"] for result in results]),
             "missed": {phase: sum(result["missed"].get(phase, 0) for result in results)
@@ -207,6 +225,16 @@ def as_table(results: list) -> str:
                          result["operations"][name]["max_ns"]]
                 text.append(f"| {result['profile']} | {title} | {others} | "
                             + " | ".join(map(microseconds, cells)) + " |")
+    text += ["", "### Waiting for the answer of a service with a lower priority, in µs", "",
+             "| Profile | The service is on | Beside it | p50 | p95 | p99 | Largest |",
+             "|---|---|---|---:|---:|---:|---:|"]
+    for result in results:
+        for request, (where, beside) in REQUESTS.items():
+            name = f"program_on_cpu1.{request}"
+            tail = result["tails"][name]
+            cells = [tail["p50_ns"], tail["p95_ns"], tail["p99_ns"], result["operations"][name]["max_ns"]]
+            text.append(f"| {result['profile']} | {where} | {beside} | "
+                        + " | ".join(map(microseconds, cells)) + " |")
     text += ["", "### What keeps a thread waiting, beside other programs, in µs", "",
              "| Profile | What | Times | p50 | p95 | p99 | Longest | Longest in |",
              "|---|---|---:|---:|---:|---:|---:|---|"]
@@ -249,19 +277,27 @@ def main() -> int:
                         help="the CPUs with an ordinary program; 1 has to be among them")
     parser.add_argument("--load-kib", type=int, default=EVERY_LOAD[1],
                         help="how much memory each of these takes and gives back at a time")
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--urgent-requests", dest="requests", action="store_const", const="urgent", default="",
+                         help="with BHARAT_IPC_URGENT_REQUESTS; not for general purpose")
+    options.add_argument("--caller-pays", dest="requests", action="store_const", const="caller_pays",
+                         help="the same, and with BHARAT_IPC_CALLER_PAYS")
     parser.add_argument("--output", type=Path, default=Path("build/response-results"))
     args = parser.parse_args()
     if args.boots <= 0 or args.timeout <= 0:
         parser.error("--boots and --timeout must be positive")
     if 1 not in args.load_cpus or args.load_kib <= 0 or args.load_kib % 4 != 0:
         parser.error("--load-cpus has to contain 1, and --load-kib to be a multiple of 4")
+    targets = args.target or [name for name in TARGETS if not (args.requests and name in WITHOUT_PERIODS)]
+    if args.requests and WITHOUT_PERIODS.intersection(targets):
+        parser.error("--urgent-requests and --caller-pays need a kernel with time budgets")
     load = (sorted(set(args.load_cpus)), args.load_kib)
     output = (REPO / args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     try:
         results = [run_profile(name, args.boots, args.timeout, output, args.cpu_model,
-                               args.count_instructions, load)
-                   for name in args.target or TARGETS]
+                               args.count_instructions, load, args.requests)
+                   for name in targets]
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Response benchmark failed: {error}", file=sys.stderr)
         return 1

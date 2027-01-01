@@ -136,8 +136,9 @@ bh_thread_t *sched_budget_before_work(const sched_rq_t *rq, const bh_thread_t *w
 uint32_t sched_budget_rivals(const sched_rq_t *rq);
 void sched_budget_reset(void); /* for tests */
 /* May a thread of a program without a budget here have the priority that a waiting thread lends it?
- * Sets the priority that counts now. For a thread of this CPU that is in no queue. */
-#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+ * And does a caller lend it one? Sets the priority that counts now. For a thread of this CPU that is
+ * in no queue. */
+#if SCHED_LIMITS_LENT || SCHED_HAS_LOANS
 void sched_budget_settle_priority(bh_thread_t *thread);
 #else
 static inline void sched_budget_settle_priority(bh_thread_t *thread) { (void)thread; }
@@ -246,8 +247,6 @@ void wait_wake(uint64_t tid, uint32_t wait_number);
 /* Gives the thread the priority that it has by the locks others wait for. On another CPU it asks
  * for that. */
 int sched_take_lock_priority(uint64_t tid);
-/* Lets a thread run now that is better than the caller */
-void sched_give_way(void);
 /* Wakes the thread if it still sleeps in the wait with that number, see thread_wait_begin(). */
 int sched_wake_from_wait(uint64_t tid, uint32_t wait_number);
 #define SCHED_SHARE_LOAD_TICKS 4U /* how often a CPU does it */

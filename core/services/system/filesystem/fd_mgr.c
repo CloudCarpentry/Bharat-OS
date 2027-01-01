@@ -148,6 +148,15 @@ static int fs_cap_target_allows_node(const capability_t *cap,
     return 0;
 }
 
+static int fs_fd_mount_generation_valid(const fd_slot_t *slot) {
+    if (!slot || !slot->file.in_use || !slot->file.node) return 1;
+    vfs_node_t *node = slot->file.node;
+    if (!node->mnt_context) return 1;
+    if (!node->mnt_context->active) return 0;
+    if (node->mount_generation != node->mnt_context->mount_generation) return 0;
+    return 1;
+}
+
 static int vfs_cap_allows_file(const fd_slot_t *slot,
                                const capability_t *caller_cap,
                                uint32_t required_rights) {
@@ -327,7 +336,7 @@ int fsd_openat_file(int dirfd, const char *path, int flags,
         rc = vfs_mount_resolve_ex("/", caller_cap, &start_node,
                                   &relative_path, NULL);
         if (rc != 0) return rc;
-        relative_path = "";
+        relative_path = path;
     } else {
         if (dirfd < 0) return FS_ERR_INVALID;
         fs_fd_table_t *table = fs_table_get(caller_cap, 0);
@@ -444,6 +453,10 @@ int fsd_read_file(int fd, void *buffer, size_t size, capability_t *caller_cap) {
     int rc = fs_slot_parse(table, fd, &slot_index);
     if (rc != 0) return rc;
     fd_slot_t *slot = &table->files[slot_index];
+    if (!fs_fd_mount_generation_valid(slot)) {
+        fs_diag_stale_reference();
+        return FS_ERR_NOT_FOUND;
+    }
     if (!slot->file.node || !slot->file.node->ops ||
         !slot->file.node->ops->read) {
         return FS_ERR_NOT_FOUND;
@@ -494,6 +507,10 @@ int fsd_write_file(int fd, const void *buffer, size_t size,
     int rc = fs_slot_parse(table, fd, &slot_index);
     if (rc != 0) return rc;
     fd_slot_t *slot = &table->files[slot_index];
+    if (!fs_fd_mount_generation_valid(slot)) {
+        fs_diag_stale_reference();
+        return FS_ERR_NOT_FOUND;
+    }
     if (!slot->file.node || !slot->file.node->ops ||
         !slot->file.node->ops->write) {
         return FS_ERR_NOT_FOUND;
@@ -552,7 +569,8 @@ int fsd_close_file(int fd, capability_t *caller_cap) {
         return -4;
     }
 
-    if (slot->file.node && slot->file.node->ops && slot->file.node->ops->close) {
+    if (slot->file.node && slot->file.node->ops && slot->file.node->ops->close &&
+        fs_fd_mount_generation_valid(slot)) {
         (void)slot->file.node->ops->close(&slot->file);
     }
 
@@ -727,6 +745,10 @@ int64_t fsd_lseek_file(int fd, int64_t offset, int whence,
     int rc = fs_slot_parse(table, fd, &slot_index);
     if (rc != 0) return rc;
     fd_slot_t *slot = &table->files[slot_index];
+    if (!fs_fd_mount_generation_valid(slot)) {
+        fs_diag_stale_reference();
+        return FS_ERR_NOT_FOUND;
+    }
     if (!slot->file.node) return FS_ERR_NOT_FOUND;
     if (!vfs_cap_allows_file(slot, caller_cap, 1u) &&
         !vfs_cap_allows_file(slot, caller_cap, 2u)) {
@@ -778,6 +800,10 @@ int fsd_fstat_file(int fd, void *stat_buf, capability_t *caller_cap) {
     int rc = fs_slot_parse(table, fd, &slot_index);
     if (rc != 0) return rc;
     fd_slot_t *slot = &table->files[slot_index];
+    if (!fs_fd_mount_generation_valid(slot)) {
+        fs_diag_stale_reference();
+        return FS_ERR_NOT_FOUND;
+    }
     if (!slot->file.node) return FS_ERR_NOT_FOUND;
     if (!vfs_cap_allows_file(slot, caller_cap, 1u)) {
         fs_diag_ownership_violation();

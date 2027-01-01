@@ -421,6 +421,24 @@ typedef enum {
 #define SCHED_HAS_BUDGETS 0
 #endif
 
+/* While a program with a budget waits for the answer of a service, the thread that has the request
+ * works with its priority and on its budget for the CPU of the service. This is that loan. Only the
+ * CPU of the thread reads and changes it. See sched_budget.c and ADR-062.
+ *
+ * More may lend something to the same thread: callers whose request waits behind this one, and, if the
+ * caller is a service itself, whoever lends to that one. */
+#if SCHED_HAS_BUDGETS && defined(BHARAT_IPC_CALLER_PAYS)
+#define SCHED_HAS_LOANS 1
+#include "sched/sched_loan.h"
+typedef struct {
+    sched_link_t link; /* to where the caller waits for the answer. That one knows when this is over */
+    uint32_t from;     /* the endpoint of the service that the request came to */
+    bool taken;        /* the thread has the request. Before that, it was only woken for it */
+} sched_loan_t;
+#else
+#define SCHED_HAS_LOANS 0
+#endif
+
 typedef struct sched_rq {
     /* Owner-core policy: only this runqueue's CPU may change this field. */
     sched_policy_t policy;
@@ -621,6 +639,18 @@ struct bh_thread {
     // IPC blocking state
     uint64_t ipc_deadline_ticks;
     int ipc_wakeup_reason;
+#if defined(BHARAT_IPC_URGENT_REQUESTS)
+    uint64_t ipc_place; /* the endpoint that keeps its place for a message for this thread, or 0 */
+#endif
+#if SCHED_HAS_LOANS
+    sched_link_t ipc_call; /* where it waits for an answer and lends its time */
+    uint32_t ipc_asked;    /* the endpoint of the service that it sent this request to */
+    sched_link_t ipc_serves; /* where it took the last request. Who waits there helps it */
+    bool raised_by_loan;
+    sched_lender_t payer;  /* whose budget it uses now, if the number is not 0 */
+    sched_loan_t loan;
+    sched_loan_t offered_loan; /* whoever wakes it for a request writes this, the number last */
+#endif
 
     // Fault state
     thread_fault_t pending_fault;
@@ -884,6 +914,16 @@ static inline bool sched_budget_permits(const bh_process_t *program, uint32_t cp
     (void)program; (void)cpus; (void)priority;
     return true;
 }
+#endif
+/* Lets a thread run now that is better than the caller */
+void sched_give_way(void);
+#if SCHED_HAS_LOANS
+/* The running thread works for this loan from now on, or for none with NULL */
+void sched_loan_begin(const sched_loan_t *loan);
+/* Who lends something to this thread has changed, so its CPU looks at it again. On whichever CPU. */
+void sched_loans_changed(uint64_t tid);
+/* Has the program a budget on any CPU? */
+bool sched_has_budget(const bh_process_t *program);
 #endif
 #define SCHED_PRIORITY_WITHOUT_BUDGET 7U /* the highest one that needs none */
 

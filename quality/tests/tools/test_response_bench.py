@@ -9,8 +9,8 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
 from tools.bench.run_response_bench import (
-    HOLDS, PHASES, TAKEN, TARGETS, WITHOUT_PERIODS, as_table, join_holds, parse_response, place,
-    with_load)
+    HOLDS, PHASES, REQUESTS, TAKEN, TARGETS, WITHOUT_PERIODS, as_table, join_holds, parse_response, place,
+    with_changes)
 from tools.bench.run_smp_bench import join_tails, summarize
 
 
@@ -23,6 +23,9 @@ def guest(periods=True, largest=900, longest=5000):
                       f"SMP_BENCH_TAIL: program_on_cpu1.{wait}.{phase} 1000 20 30 40"]
         if periods:
             lines.append(f"RESPONSE_BENCH_MISSED: {phase} 2")
+    for request in REQUESTS:
+        lines += [f"SMP_BENCH: program_on_cpu1.{request} 10 20 {largest}",
+                  f"SMP_BENCH_TAIL: program_on_cpu1.{request} 200 20 30 40"]
     lines += [f"RESPONSE_BENCH_HOLD: {kind} 100 1 2 3 {longest} 1010" for kind in HOLDS]
     lines += [f"RESPONSE_BENCH_HOLD: {kind} 100 1 2 3 4000 0" for kind in TAKEN]
     return "\r\n".join([*lines, "RESPONSE_BENCH: COMPLETE", ""])
@@ -35,7 +38,8 @@ class ResponseBenchTest(unittest.TestCase):
         self.assertEqual(result["missed"], dict.fromkeys(PHASES, 2))
         self.assertEqual(result["tails"]["program_on_cpu1.period.loaded"], (1000, 20, 30, 40))
         self.assertEqual(result["holds"]["lock_held"]["where"], 0x1010)
-        self.assertEqual(len(parse_response(guest(periods=False), periods=False)["tails"]), 3)
+        self.assertEqual(len(parse_response(guest(periods=False), periods=False)["tails"]),
+                         len(PHASES) + len(REQUESTS))
 
     def test_refuses_a_boot_that_does_not_show_everything(self):
         whole = guest()
@@ -46,6 +50,7 @@ class ResponseBenchTest(unittest.TestCase):
             "no load": whole.replace("cpus 14", "cpus 0"),
             "no load beside the measured program": whole.replace("cpus 14", "cpus 12"),
             "no result of a phase": whole.replace("SMP_BENCH_TAIL: program_on_cpu1.wake.loaded", "x"),
+            "no request to a service": whole.replace("SMP_BENCH_TAIL: program_on_cpu1.request.same_cpu.middle", "x"),
             "no recorder": whole.replace("RESPONSE_BENCH_HOLD: lock_held", "x"),
             "nothing recorded": whole.replace("lock_held 100 1 2 3 5000", "lock_held 0 0 0 0 0"),
             "times out of order": whole.replace("lock_held 100 1 2 3 5000", "lock_held 100 1 9 3 5000"),
@@ -85,8 +90,12 @@ class ResponseBenchTest(unittest.TestCase):
     def test_another_load_is_another_target(self):
         name = "arm64_rtos_response_bench"
         with tempfile.TemporaryDirectory() as output:
-            path = with_load(name, [1, 3], 16384, Path(output))
+            path = with_changes(name, Path(output), ([1, 3], 16384))
             changed = yaml.safe_load(path.read_text(encoding="utf-8"))
+            path = with_changes(name, Path(output), requests="urgent")
+            urgent = yaml.safe_load(path.read_text(encoding="utf-8"))
+            path = with_changes(name, Path(output), requests="caller_pays")
+            pays = yaml.safe_load(path.read_text(encoding="utf-8"))
         original = yaml.safe_load(
             (REPO / f"delivery/targets/qemu/{name}.yaml").read_text(encoding="utf-8"))
         self.assertNotEqual(changed["name"], original["name"])  # and so another build directory
@@ -94,6 +103,13 @@ class ResponseBenchTest(unittest.TestCase):
         self.assertEqual(switches.pop("BHARAT_RESPONSE_LOAD_CPUS"), "10")
         self.assertEqual(switches.pop("BHARAT_RESPONSE_LOAD_KIB"), "16384")
         self.assertEqual({**changed, "name": name}, original)
+        self.assertNotIn(urgent["name"], (name, changed["name"]))
+        self.assertEqual(urgent["build"]["cmake_defs"].pop("BHARAT_IPC_URGENT_REQUESTS"), "ON")
+        self.assertEqual({**urgent, "name": name}, original)
+        self.assertNotIn(pays["name"], (name, urgent["name"]))
+        for option in ("BHARAT_IPC_URGENT_REQUESTS", "BHARAT_IPC_CALLER_PAYS"):
+            self.assertEqual(pays["build"]["cmake_defs"].pop(option), "ON")
+        self.assertEqual({**pays, "name": name}, original)
 
     def test_table_shows_every_profile_and_not_the_disturbed_times(self):
         results = []
@@ -107,6 +123,7 @@ class ResponseBenchTest(unittest.TestCase):
         table = as_table(results)
         for profile in TARGETS.values():
             self.assertIn(f"| {profile} | Woken by another CPU | on CPUs 1, 2, 3 |", table)
+            self.assertIn(f"| {profile} | another CPU | nothing | 0.0 | 0.0 | 0.0 | 0.9 |", table)
         self.assertNotIn("recorded", table)
         self.assertNotIn("General purpose | Start of a period", table)
         self.assertIn("Real time: 2 alone, 2 beside other programs", table)

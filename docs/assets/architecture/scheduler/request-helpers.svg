@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 556" role="img" aria-labelledby="title desc">
+<title id="title">Help from waiting callers, and services that ask each other</title>
+<desc id="desc">Above: a service works on the request of an ordinary program without a budget. An urgent program waits for its turn and lends the service its priority and time meanwhile. Below: an urgent program asks service A, which asks service B. Service B gets the loan of the urgent program first, and then that of service A. If B asks A again, that is a circle and gets no loan. This goes on for four services.</desc>
+<defs><marker id="g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#94a3b8"/></marker><marker id="l" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#60a5fa"/></marker></defs>
+<style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.e{font:400 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#1e293b}.m{text-anchor:middle}</style>
+<rect width="1040" height="556" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">Who waits behind a request helps, and services pass it on</text>
+<text x="40" y="74" class="b">Solid: has sent a request. Dashed: lends its priority and its time, as long as it has time on the CPU of that service.</text>
+<text x="40" y="118" class="h">A waiting caller helps</text>
+<rect x="40" y="140" width="230" height="66" rx="8" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>
+<text x="155.0" y="168" class="d m">Ordinary program</text>
+<text x="155.0" y="190" class="e m">no budget, is served now</text>
+<rect x="40" y="250" width="230" height="66" rx="8" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="155.0" y="278" class="d m">Urgent program</text>
+<text x="155.0" y="300" class="e m">waits for its turn</text>
+<rect x="560" y="195" width="230" height="66" rx="8" fill="#d9f2e3" stroke="#22c55e" stroke-width="2"/>
+<text x="675.0" y="223" class="d m">Service</text>
+<text x="675.0" y="245" class="e m">works on the first request</text>
+<line x1="270" y1="173" x2="552" y2="212" stroke="#94a3b8" stroke-width="2.5" marker-end="url(#g)"/>
+<line x1="270" y1="275" x2="552" y2="232" stroke="#94a3b8" stroke-width="2.5" marker-end="url(#g)"/>
+<line x1="270" y1="300" x2="552" y2="250" stroke="#60a5fa" stroke-width="2.5" marker-end="url(#l)" stroke-dasharray="6 5"/>
+<text x="815" y="214" class="b">Gets the priority and the</text>
+<text x="815" y="234" class="b">time of the urgent program,</text>
+<text x="815" y="254" class="b">and so it is done sooner.</text>
+<text x="40" y="372" class="h">A service asks another one</text>
+<rect x="40" y="394" width="180" height="66" rx="8" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="130.0" y="422" class="d m">Urgent program</text>
+<text x="130.0" y="444" class="e m">pays first</text>
+<rect x="300" y="394" width="180" height="66" rx="8" fill="#d9f2e3" stroke="#22c55e" stroke-width="2"/>
+<text x="390.0" y="422" class="d m">Service A</text>
+<text x="390.0" y="444" class="e m">pays if that one cannot</text>
+<rect x="560" y="394" width="180" height="66" rx="8" fill="#d9f2e3" stroke="#22c55e" stroke-width="2"/>
+<text x="650.0" y="422" class="d m">Service B</text>
+<text x="650.0" y="444" class="e m">works for both</text>
+<rect x="820" y="394" width="180" height="66" rx="8" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>
+<text x="910.0" y="422" class="d m">Service A again</text>
+<text x="910.0" y="444" class="e m">a circle: gets no loan</text>
+<line x1="220" y1="420" x2="292" y2="420" stroke="#94a3b8" stroke-width="2.5" marker-end="url(#g)"/>
+<line x1="220" y1="442" x2="292" y2="442" stroke="#60a5fa" stroke-width="2.5" marker-end="url(#l)" stroke-dasharray="6 5"/>
+<line x1="480" y1="420" x2="552" y2="420" stroke="#94a3b8" stroke-width="2.5" marker-end="url(#g)"/>
+<line x1="480" y1="442" x2="552" y2="442" stroke="#60a5fa" stroke-width="2.5" marker-end="url(#l)" stroke-dasharray="6 5"/>
+<line x1="740" y1="420" x2="812" y2="420" stroke="#94a3b8" stroke-width="2.5" marker-end="url(#g)"/>
+<text x="40" y="500" class="b">This goes on for four services. One that is asked after that gets no loan and works with its own time and priority.</text>
+<text x="40" y="524" class="b">If the urgent program stops waiting, all services in the row are told at once.</text>
+</svg>

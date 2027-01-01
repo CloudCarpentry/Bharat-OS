@@ -101,6 +101,7 @@ Proposed timing decisions (not yet accepted):
 |---|---|---|
 | ADR-060 | Hardware-adaptive monotonic time and deadlines | [ADR-060](ADR-060-hardware-adaptive-time-and-deadlines.md) |
 | ADR-061 | Separate civil and synchronized time from kernel deadlines | [ADR-061](ADR-061-time-synchronization-policy.md) |
+| ADR-062 | Requests to services with the time and priority of the caller | [ADR-062](ADR-062-requests-with-the-callers-time.md) |
 
 ### Functional ADR Extensions
 

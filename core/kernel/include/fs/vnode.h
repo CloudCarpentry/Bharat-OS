@@ -36,6 +36,10 @@ struct vfs_node {
     // The mount context this vnode was resolved through
     struct vfs_mount* mnt_context;
 
+    // Generation of mnt_context when this node was resolved.  A mismatch means
+    // the mount slot was reused and this reference is stale.
+    uint64_t mount_generation;
+
     // Reference count and state flags
     uint32_t refcount;
 

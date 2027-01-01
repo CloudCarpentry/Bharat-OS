@@ -1,4 +1,5 @@
 #include "pipe.h"
+#include "fs/file.h"
 #include <stdlib.h>
 #include <string.h>
 

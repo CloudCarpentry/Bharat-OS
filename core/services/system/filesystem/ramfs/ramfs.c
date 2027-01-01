@@ -9,7 +9,19 @@
 #include <stdlib.h>
 
 #ifndef RAMFS_MAX_NODES
+#ifdef CONFIG_RAMFS_MAX_NODES
+#define RAMFS_MAX_NODES CONFIG_RAMFS_MAX_NODES
+#else
 #define RAMFS_MAX_NODES 1024u
+#endif
+#endif
+
+#ifndef RAMFS_MAX_BYTES
+#ifdef CONFIG_RAMFS_MAX_BYTES
+#define RAMFS_MAX_BYTES CONFIG_RAMFS_MAX_BYTES
+#else
+#define RAMFS_MAX_BYTES (4u * 1024u * 1024u)
+#endif
 #endif
 
 #ifndef RAMFS_MAX_FILE_SIZE
@@ -26,6 +38,7 @@ typedef struct ramfs_node {
     size_t allocated_size;
     struct ramfs_node *next_sibling;
     struct ramfs_node *first_child;
+    struct ramfs_node *detached_next;
     uint32_t refcount; /* tree link reference plus open descriptor references */
     uint32_t linked;   /* 1 while attached to the namespace tree */
 } ramfs_internal_node_t;
@@ -33,10 +46,13 @@ typedef struct ramfs_node {
 static vfs_operations_t ramfs_ops;
 static uint32_t g_next_object_id = 0x1000u;
 static uint32_t g_live_nodes = 0u;
+static uint32_t g_detached_nodes = 0u;
+static uint32_t g_open_refs = 0u;
+static size_t g_live_data_bytes = 0u;
+static ramfs_internal_node_t *g_detached_head = NULL;
 
 #ifdef BHARAT_FS_TESTING
 static int g_alloc_fail_countdown = -1;
-static uint32_t g_live_data_bytes = 0u;
 #endif
 
 static void *ramfs_alloc(size_t size) {
@@ -156,14 +172,23 @@ static void ramfs_node_release(ramfs_internal_node_t *node);
 
 static void ramfs_free_single(ramfs_internal_node_t *node) {
     if (!node) return;
+    /* Remove from detached list if present. */
+    ramfs_internal_node_t **pp = &g_detached_head;
+    while (*pp) {
+        if (*pp == node) {
+            *pp = node->detached_next;
+            break;
+        }
+        pp = &(*pp)->detached_next;
+    }
+    node->detached_next = NULL;
+
     if (node->data) {
-#ifdef BHARAT_FS_TESTING
         if (g_live_data_bytes >= node->allocated_size) {
-            g_live_data_bytes -= (uint32_t)node->allocated_size;
+            g_live_data_bytes -= node->allocated_size;
         } else {
             g_live_data_bytes = 0u;
         }
-#endif
         ramfs_free(node->data);
         node->data = NULL;
     }
@@ -180,6 +205,7 @@ static void ramfs_node_release(ramfs_internal_node_t *node) {
     }
     node->refcount--;
     if (node->refcount == 0u && node->linked == 0u) {
+        if (g_detached_nodes > 0u) g_detached_nodes--;
         ramfs_free_single(node);
     }
 }
@@ -190,6 +216,7 @@ static int ramfs_mount(vfs_mount_t *mnt, vfs_node_t *dev_node) {
     ramfs_internal_node_t *root = create_ramfs_node("/", 1);
     if (!root) return -1;
     root->vnode.mnt_context = mnt;
+    root->vnode.mount_generation = mnt ? mnt->mount_generation : 0u;
     mnt->root_node = &root->vnode;
     return 0;
 }
@@ -209,6 +236,7 @@ static vfs_node_t *ramfs_lookup(vfs_node_t *dir, const char *name) {
     while (child) {
         if (ramfs_streq(child->vnode.name, name)) {
             child->vnode.mnt_context = dir->mnt_context;
+            child->vnode.mount_generation = dir->mnt_context ? dir->mnt_context->mount_generation : dir->mount_generation;
             return &child->vnode;
         }
         child = child->next_sibling;
@@ -235,6 +263,7 @@ static int ramfs_create(vfs_node_t *dir, const char *name, int flags) {
     if (!new_node) return -1;
 
     new_node->vnode.mnt_context = dir->mnt_context;
+    new_node->vnode.mount_generation = dir->mnt_context ? dir->mnt_context->mount_generation : dir->mount_generation;
     new_node->next_sibling = pdir->first_child;
     pdir->first_child = new_node;
     return 0;
@@ -253,6 +282,12 @@ static int ramfs_open(vfs_node_t *node, vfs_file_t *file, int flags) {
         return -1;
     }
     pnode->refcount++;
+    if (g_open_refs != UINT32_MAX) g_open_refs++;
+    if (node->mnt_context) {
+        if (node->mnt_context->refcount != UINT32_MAX) {
+            node->mnt_context->refcount++;
+        }
+    }
     file->node = node;
     file->offset = 0u;
     return 0;
@@ -268,6 +303,10 @@ static int ramfs_close(vfs_file_t *file) {
     }
     if (node && node->ops == &ramfs_ops && node->fs_data) {
         ramfs_internal_node_t *pnode = (ramfs_internal_node_t *)node->fs_data;
+        if (node->mnt_context) {
+            if (node->mnt_context->refcount > 0u) node->mnt_context->refcount--;
+        }
+        if (g_open_refs > 0u) g_open_refs--;
         ramfs_node_release(pnode);
     }
     return 0;
@@ -321,13 +360,23 @@ static int ramfs_write(vfs_file_t *file, uint64_t offset, const void *buffer,
 
     if (new_size > pnode->allocated_size) {
         size_t old_alloc = pnode->allocated_size;
+        size_t increase = new_size - old_alloc;
+        if (increase > RAMFS_MAX_BYTES - g_live_data_bytes) {
+            fs_diag_resource_exhaustion();
+            return -1;
+        }
+        /* Charge before allocation. */
+        g_live_data_bytes += increase;
         char *new_data = (char *)ramfs_realloc(pnode->data, new_size);
-        if (!new_data) return -1;
+        if (!new_data) {
+            /* Roll back charge on failure. */
+            if (g_live_data_bytes >= increase) g_live_data_bytes -= increase;
+            else g_live_data_bytes = 0u;
+            fs_diag_allocation_failure();
+            return -1;
+        }
         pnode->data = new_data;
         pnode->allocated_size = new_size;
-#ifdef BHARAT_FS_TESTING
-        g_live_data_bytes += (uint32_t)(new_size - old_alloc);
-#endif
         ramfs_memset(pnode->data + old_alloc, 0, new_size - old_alloc);
     }
 
@@ -369,11 +418,30 @@ static int ramfs_tree_has_open_refs(ramfs_internal_node_t *node) {
     return 0;
 }
 
+static int ramfs_detached_has_open_refs(vfs_mount_t *mnt) {
+    ramfs_internal_node_t *node = g_detached_head;
+    while (node) {
+        if (node->vnode.mnt_context == mnt && node->refcount > 0u) {
+            return 1;
+        }
+        node = node->detached_next;
+    }
+    return 0;
+}
+
 static int ramfs_unmount(vfs_mount_t *mnt) {
     if (!mnt || !mnt->root_node || !mnt->root_node->fs_data) return -1;
     ramfs_internal_node_t *root =
         (ramfs_internal_node_t *)mnt->root_node->fs_data;
+    if (mnt->refcount != 0u) {
+        fs_diag_stale_reference();
+        return FS_ERR_BUSY;
+    }
     if (ramfs_tree_has_open_refs(root)) {
+        fs_diag_stale_reference();
+        return FS_ERR_BUSY;
+    }
+    if (ramfs_detached_has_open_refs(mnt)) {
         fs_diag_stale_reference();
         return FS_ERR_BUSY;
     }
@@ -412,7 +480,13 @@ static int ramfs_remove(vfs_node_t *dir, const char *name) {
                 pdir->first_child = child->next_sibling;
             }
             child->next_sibling = NULL;
+            uint32_t before_remove = child->refcount;
             child->linked = 0u;
+            if (before_remove > 1u) {
+                child->detached_next = g_detached_head;
+                g_detached_head = child;
+                g_detached_nodes++;
+            }
             ramfs_node_release(child);
             return 0;
         }
@@ -494,6 +568,43 @@ uint32_t ramfs_test_live_node_count(void) {
 }
 
 uint32_t ramfs_test_live_data_bytes(void) {
+    return (uint32_t)g_live_data_bytes;
+}
+#endif
+
+vfs_node_t *ramfs_create_instance(void) {
+    ramfs_internal_node_t *root = create_ramfs_node("/", 1);
+    if (!root) return NULL;
+    root->vnode.mnt_context = NULL;
+    return &root->vnode;
+}
+
+size_t ramfs_node_count(void) {
+    return (size_t)g_live_nodes;
+}
+
+size_t ramfs_allocated_bytes(void) {
     return g_live_data_bytes;
+}
+
+size_t ramfs_detached_node_count(void) {
+    return (size_t)g_detached_nodes;
+}
+
+size_t ramfs_open_ref_count(void) {
+    return (size_t)g_open_refs;
+}
+
+#ifdef TESTING
+void ramfs_test_reset_state(void) {
+    g_live_nodes = 0u;
+    g_detached_nodes = 0u;
+    g_open_refs = 0u;
+    g_live_data_bytes = 0u;
+    g_detached_head = NULL;
+#ifdef BHARAT_FS_TESTING
+    g_alloc_fail_countdown = -1;
+#endif
+    g_next_object_id = 0x1000u;
 }
 #endif

@@ -56,7 +56,7 @@ What to take care of in a product:
   budget on both.
 - **A launcher gives at most the priority that it may have itself.** Lower a program with the right to start others, and
   it cannot start more urgent ones.
-- **A service that works for a program uses its own time.**
+- **A service that works for a program uses its own time**, except with [the option for that](#the-caller-pays).
 - Budgets exist in kernels with the execution profile RT or MIX. Others answer `BH_ERR_NOT_SUPPORTED`.
 
 ### A budget as a condition
@@ -332,6 +332,113 @@ In one of the boots after the change every period started about 2 ms later than 
 the change, in another part of the benchmark. The cause is not known. 13 of 4,000 periods were too late before, and
 4 of 3,500 after. The launcher started about 7% fewer programs.
 
+### Requests to a service
+
+The same benchmark lets the program ask a service of lower priority 200 times in each case. A request needs about 0.1 ms of computing.
+Where the system has budgets, the service has 3 ms in each period of 10 ms. Times in ms, three boots, QEMU 8.2 on ARM64, 2027-01-01:
+
+| Profile | The service is on | Alone: p50, p99 | Beside a program between the two priorities: p50, p99 | While three programs of low priority ask it all the time: p50, p99 |
+|---|---|---:|---:|---:|
+| MIX | the same CPU | 0.5, 1.0 | 1.0, 4.3 | 14.7, 53.8 |
+| MIX | another CPU | 1.2, 2.3 | 1.2, 4.6 | 7.4, 25.4 |
+| RT | the same CPU | 0.5, 1.1 | 0.7, 3.9 | 12.7, 43.8 |
+| RT | another CPU | 0.8, 1.2 | 1.0, 4.2 | 6.4, 18.0 |
+| GP | the same CPU | 0.4, 0.8 | 4.8, 15.1 | 3.0, 48.2 |
+| GP | another CPU | 0.9, 1.7 | 4.7, 11.6 | 1.0, 3.7 |
+
+- **A program between the two delays the answer by as long as it may run**, here 3 ms in each period.
+- **Programs of low priority delay it even more.** Their requests are ahead in the queue, and with RT and MIX they also use up the
+  budget of the service, which then rests until its next period.
+
+#### Urgent requests first
+
+With the build option `BHARAT_IPC_URGENT_REQUESTS`, which is off by default and needs RT or MIX, requests to a service wait in the
+order of the priority of who asks, and by arrival among equals. The place for the next message is kept for the one that is woken. Only a
+more urgent program still takes it. So with one thread in the service, at most two requests are ahead of the most urgent one: the one in work,
+and one that is already in the endpoint. Programs need no change. The same benchmark with the option (`--urgent-requests`):
+
+| Profile | The service is on | Alone: p50, p99 | Beside a program between the two priorities: p50, p99 | While three programs of low priority ask it all the time: p50, p99 |
+|---|---|---:|---:|---:|
+| MIX | the same CPU | 0.5, 0.9 | 0.5, 4.0 | 5.5, 9.0 |
+| MIX | another CPU | 0.9, 1.5 | 1.0, 4.3 | 5.4, 8.5 |
+| RT | the same CPU | 0.5, 0.9 | 0.7, 4.1 | 5.1, 8.8 |
+| RT | another CPU | 0.9, 1.6 | 1.0, 4.3 | 4.9, 8.5 |
+
+What remains in the last column fits the rest of a period in which the others have used up the budget of the service. That, and the delay by the
+program between the priorities, are for the other steps of [ADR-062](../../../adr/ADR-062-requests-with-the-callers-time.md).
+
+- **The order counts the priority that a thread has when it begins to wait.**
+- **Programs of low priority can wait for long** while more urgent ones ask all the time.
+
+#### The caller pays
+
+![The same request without and with a loan](../../../assets/architecture/scheduler/request-loan.svg)
+
+With the build option `BHARAT_IPC_CALLER_PAYS` too, a service works **with the priority of the caller and on its budget** while that one
+waits for the answer. This is a loan. Programs need no change, but the product gives a program a budget on the CPU of each service that it
+needs in time (`BH_PROCESS_OP_SET_BUDGET`, one for each CPU).
+
+- **Only a call makes a loan** (`bharat_ipc_call`): the program waits at the endpoint for which it sent the right to answer. Without a budget on
+  the CPU of the service it changes nothing.
+- **Never the priority without the time.** When the budget is used up, the service goes on with its own priority and its own time. In
+  the next period it has both again.
+- **The loan is over** when the service answers, gives up the right to answer, takes another request or waits for one. Or when the caller has any
+  message, its time limit ends, or it ends. If the service is on another CPU, that one gets a message about it. Until then the caller still pays.
+- **A service of the system** does not use the [time for the system](#time-for-the-system) meanwhile, and keeps its own priority if that is higher.
+- **The priority is the one that the caller had when it asked.** What others lent it does not count.
+- **A caller must trust the service with its budget**, and should give the call a time limit. If both are on one CPU, this is the budget of the
+  control loop itself.
+- **The option costs** 11 to 12 KB of code on ARM32 and RISC-V 32, 112 bytes for each endpoint and 80 bytes for each thread. Without it, nothing.
+
+##### Who else lends something
+
+![Help from waiting callers, and services that ask each other](../../../assets/architecture/scheduler/request-helpers.svg)
+
+- **Who waits for its turn helps the service with the request before it.** This is the most urgent caller that waits at that endpoint and lends
+  something. The thread that took the last request from there gets its priority too. The caller that is served pays first. If it has no budget
+  on this CPU, or has used it up, the one that waits pays.
+- **So the budget of an urgent program also pays for others**: for up to two requests before its own. Add their longest time to it.
+- **A service that asks another one passes on what it has**, with the same one paying. If nobody of them has time on that CPU, the budget of the
+  service itself pays there, if it has one. If the first caller gives up, all services in the row are told.
+- **This goes on for four services.** One that is asked after that gets nothing, and neither does a service that is asked again by one that works for it.
+  They go on with their own time and priority, and such a circle ends with the time limit of a call, as before. So give each call one.
+- **A service with several threads**: the help is for the one that took the last request, also if another thread is done sooner.
+
+##### Measured
+
+The same benchmark before, with `--urgent-requests`, and with the loan for one service only. The caller has 2 ms in each period on the CPU of the
+service. Times in ms, three boots, QEMU 8.2 on ARM64, 2027-01-01:
+
+| Profile | The service is on | Alone: p99, before and with a loan | Beside a program between the two priorities: p50 before and with a loan, p99 before and with a loan | While three programs of low priority ask it all the time: the same |
+|---|---|---:|---:|---:|
+| MIX | the same CPU | 1.1, 2.6 | 0.9, 0.5; 4.2, **1.3** | 5.4, 3.3; 8.7, 8.1 |
+| MIX | another CPU | 1.6, 1.4 | 1.1, 0.7; 4.9, **1.2** | 5.3, 3.0; 8.6, 8.1 |
+| RT | the same CPU | 1.0, 1.4 | 0.6, 0.5; 3.9, 2.6 | 5.3, 3.0; 8.4, 8.0 |
+| RT | another CPU | 1.2, 1.1 | 0.9, 0.7; 4.3, **1.1** | 4.5, 3.4; 8.3, 8.1 |
+
+- **A program between the two hardly delays the answer any more.**
+- **On the CPU of the caller, few answers took much longer**: 7 to 8 ms at most, before 1.4 to 1.6 ms, with nothing beside it. The caller
+  then pays for itself and for the service. When it asks often in one period, its 2 ms are used up and it rests before it can read the
+  answer. With 3.9 ms the longest was 1.7 ms with MIX and 2.6 ms with RT, in two boots. So add the time of its requests to the budget of the program.
+- **Other callers still delayed it by up to a period.** They have no budget. The service used its own for them, and could rest in the middle of such
+  a request, while the urgent one waited behind it.
+
+Now who waits helps. Only the case with three other callers changes. Before is the loan for one service only, and both are with `--caller-pays`:
+
+| Profile | The service is on | Counted instructions, one boot: p50 before, now; p99 before, now | Real time, three boots, the caller has 2 ms: the same | Real time, two boots, it has 3.9 ms: the same |
+|---|---|---:|---:|---:|
+| MIX | the same CPU | 3.2, **0.5**; 7.2, **0.6** | 3.7, 2.4; 8.0, *9.2* | 5.1, 1.9; 8.8, 4.6 |
+| MIX | another CPU | 3.1, **0.5**; 7.2, **0.6** | 3.3, 1.4; 8.2, **3.2** | 4.9, 1.8; 9.0, **3.0** |
+| RT | the same CPU | 2.9, **0.5**; 7.0, **0.9** | 4.0, 4.2; 8.2, *10.6* | 3.9, 1.8; 8.2, 6.7 |
+| RT | another CPU | 4.9, **0.5**; 7.0, **0.7** | 4.3, 1.7; 8.3, **4.6** | 4.1, 1.5; 8.5, **3.2** |
+
+- **With counted instructions an answer comes after the time of three requests**: two that were ahead, and its own. Each takes 0.18 ms.
+  The longest answer took 1.4 ms.
+  There the host does not matter, and the cases without other callers take as long as before.
+- **On its own CPU, a caller with too little time gets its slowest answers later than before.** It then pays for the others out of the 2 ms that it also
+  needs for itself. They are used up sooner, and it rests until the next period. Another run with step 4 was slower still: 11.4 ms with MIX and
+  14.9 ms with RT. With 3.9 ms the help is an advantage there too. So plan the budget for two more requests, or put the service on another CPU.
+
 ### What follows
 
 - **An urgent program waits for the kernel, not for ordinary programs.** Its response time beside them has the size of the
@@ -369,7 +476,8 @@ for programs.
 - **A deadline before the end of the period is not watched.** `SCHED_POLICY_EDF`, `sched_admission_edf()` and `sched_admission_rms()` exist, but
   only kernel self-tests use them. They never give the time of an ended thread back.
 - **Only `bh_rt_mutex_t` and `PTHREAD_PRIO_INHERIT` locks have priority inheritance.** Other locks, locks between two
-  programs and requests to a service do not have it.
+  programs and requests to a service do not have it. [ADR-062](../../../adr/ADR-062-requests-with-the-callers-time.md) decides how
+  requests get it, and it is there with [build options](#the-caller-pays). No product measures yet which loans ran out.
 - **Priorities are kept on each CPU, not over all CPUs.** A thread can wait on one CPU while a less urgent one runs on
   another, until the scheduler moves one of them. Most system calls of a Linux program bring its thread to the home CPU.
 - **A new priority of a thread that already waits for a lock** counts for the holder only from its next wait on.
