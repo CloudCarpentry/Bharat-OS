@@ -162,15 +162,15 @@ messages through native IPC. This is simulation evidence only.
 | Contract markers | 37/37, no forbidden | 37/37, no forbidden |
 | Configured poll interval | 100 ms | 100 ms |
 | CRC fault to OFFLINE | 499.9 ms | 407.9 ms |
-| Minimum observed recovery-probe gap | 100.186 ms | 100.138 ms |
-| OFFLINE to HEALTHY | 401.0 ms | 578.0 ms |
+| Minimum observed recovery-probe gap | 100.659 ms | 101.658 ms |
+| OFFLINE to HEALTHY | 402.0 ms | 576.1 ms |
 | Continuous poll attempts | 13 | 13 |
 | Valid / invalid observations | 6 / 7 | 6 / 7 |
 | Total missed periods (including deliberate delay) | 5 | 9 |
 | Missed periods during delayed-execution scenario | 2 | 5 |
 | Health-state transitions | 4 | 4 |
 | History drops | 10 | 10 |
-| Observed span of poll completions | 1.402 s | 1.794 s |
+| Observed span of poll completions | 1.401 s | 1.794 s |
 | Idle host CPU | Not measured | Not measured |
 
 Both serial logs and structured evidence are retained in the generated build
