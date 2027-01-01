@@ -9,9 +9,10 @@ static void test_default_theme(void) {
     bh_theme_reset_default();
     const bh_ui_theme_t *theme = bh_theme_get_active();
     assert(theme != NULL);
-    assert(strcmp(theme->brand_name, "BHARAT-OS") == 0);
-    assert(theme->primary_color_rgb == 0xFF9933);
-    assert(theme->bg_color_rgb == 0x0A0F1E);
+    assert(strcmp(theme->brand_name, "Bharat-OS") == 0);
+    assert(strcmp(theme->tagline, "Bharat Horizon") == 0);
+    assert(theme->primary_color_rgb == 0x19B9A6);
+    assert(theme->bg_color_rgb == 0x101C2B);
     assert(theme->show_spinner == true);
     assert(theme->show_milestone_text == true);
     printf("test_default_theme PASSED\n");
@@ -47,7 +48,7 @@ static void test_custom_theme_valid(void) {
     assert(active->show_spinner == false);
 
     bh_theme_reset_default();
-    assert(strcmp(bh_theme_get_active()->brand_name, "BHARAT-OS") == 0);
+    assert(strcmp(bh_theme_get_active()->brand_name, "Bharat-OS") == 0);
     printf("test_custom_theme_valid PASSED\n");
 }
 

@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "colors": {
-    "background": "#F0F3F8",
+    "background": "#F0F5F4",
     "surface": "#FFFFFF",
-    "primary": "#0A0F1E",
-    "on_primary": "#FFFFFF",
-    "accent": "#138808",
-    "text": "#0A0F1E",
-    "text_dim": "#55657A",
-    "text_success": "#0F6E06",
+    "primary": "#148678",
+    "on_primary": "#000000",
+    "accent": "#D99B46",
+    "text": "#18313B",
+    "text_dim": "#526E75",
+    "text_success": "#087760",
     "error": "#B42318"
   }
 }

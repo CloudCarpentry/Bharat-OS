@@ -121,6 +121,8 @@ typedef struct {
     void (*control)(uint64_t handle, bh_shell_window_action_t action, void *context);
     /* Asks for the start of a program, BH_PROGRAM_*. False if it has to be asked again later. */
     bool (*start)(int32_t program, void *context);
+    /* Opens the shell's built-in settings screen, when this desktop has one. */
+    void (*settings)(void *context);
     /* The lowest panel_height rows, and menu if it is not NULL, are to be above all windows */
     void (*set_front)(uint32_t panel_height, const bh_shell_area_t *menu, void *context);
     /* The user chose the theme bh_theme_id_t */

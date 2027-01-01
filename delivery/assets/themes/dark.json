@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "colors": {
-    "background": "#0A0F1E",
-    "surface": "#182335",
-    "primary": "#FF9933",
-    "on_primary": "#0A0F1E",
-    "accent": "#138808",
-    "text": "#FFFFFF",
-    "text_dim": "#8A9BB0",
-    "text_success": "#46B83A",
-    "error": "#FF6B6B"
+    "background": "#101C2B",
+    "surface": "#172739",
+    "primary": "#19B9A6",
+    "on_primary": "#101C2B",
+    "accent": "#E9B66D",
+    "text": "#E4EDF6",
+    "text_dim": "#92A9BA",
+    "text_success": "#56D695",
+    "error": "#FF7770"
   }
 }

@@ -34,7 +34,7 @@ INPUT_MARKER = "[gui] input-observed"
 SCREEN_MARKER = "[gui] screen="
 # The middle of the System tile on Home. Each size has another layout (shell_layout.c)
 SYSTEM_TILE = {
-    (1024, 768): (272, 252),
+    (1024, 768): (272, 350),
     (800, 480): (196, 252),
     (480, 800): (89, 395),
     (1280, 480): (920, 122),
