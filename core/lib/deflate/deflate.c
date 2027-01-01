@@ -1,8 +1,5 @@
 /* SPDX-License-Identifier: MIT */
 #include "deflate.h"
-#include <stdio.h>
-
-#include <string.h>
 
 /* ---------- bit reader ---------- */
 
@@ -367,8 +364,7 @@ bh_image_status_t bh_deflate_inflate_zlib(const uint8_t *src, size_t src_size,
                                          uint8_t *dst, size_t dst_cap,
                                          size_t *dst_size) {
     if (src == NULL || dst == NULL) return BH_IMAGE_ERR_INVALID_ARGUMENT;
-    inflate_state_t st;
-    memset(&st, 0, sizeof(st));
+    inflate_state_t st = {0};
     st.in = src;
     st.in_size = src_size;
     st.in_pos = 0;
@@ -387,8 +383,7 @@ bh_image_status_t bh_deflate_inflate_zlib(const uint8_t *src, size_t src_size,
 bh_image_status_t bh_deflate_inflate_zlib_segments(const uint8_t **segs, const size_t *lens, int nseg,
                                                   uint8_t *dst, size_t dst_cap, size_t *dst_size) {
     if (segs == NULL || lens == NULL || dst == NULL) return BH_IMAGE_ERR_INVALID_ARGUMENT;
-    inflate_state_t st;
-    memset(&st, 0, sizeof(st));
+    inflate_state_t st = {0};
     st.segs = segs;
     st.seglens = lens;
     st.nseg = nseg;

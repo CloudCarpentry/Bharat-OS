@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 #include "image.h"
 #include "deflate.h"
-#include <stdlib.h>
-#include <string.h>
+
+/* The image library is freestanding; the program provides the heap. */
+void *malloc(size_t size);
+void free(void *ptr);
 
 #if BH_IMAGE_ENABLE_PNG_DECODE
 static bh_image_status_t decode_png(const uint8_t *data, size_t size,
@@ -933,18 +935,6 @@ bh_image_status_t bh_image_to_grayscale(const void *src, size_t src_buffer_size,
 
 #if BH_IMAGE_ENABLE_PNG_DECODE
 
-static uint32_t png_crc32(const uint8_t *data, size_t size) {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < size; ++i) {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; ++bit) {
-            uint32_t mask = (uint32_t)-(int)(crc & 1u);
-            crc = (crc >> 1) ^ (0xEDB88320u & mask);
-        }
-    }
-    return ~crc;
-}
-
 static uint8_t png_paeth(uint8_t a, uint8_t b, uint8_t c) {
     int p = (int)a + (int)b - (int)c;
     int pa = p > (int)a ? p - (int)a : (int)a - p;
@@ -988,12 +978,7 @@ static bh_image_status_t decode_png(const uint8_t *data, size_t size,
         const uint8_t *cdata = data + pos + 8;
         const uint8_t *crcp = data + pos + 8 + clen;
         uint32_t stored_crc = read_u32_be(crcp);
-        /* compute crc over type+data */
-        /* build temp? compute in two parts */
-        uint32_t crc = png_crc32(type, 4);
-        /* update with data: crc32 incremental not separable easily; recompute over combined by manual */
-        /* We'll compute over type then data using a helper that continues. png_crc32 not incremental. Implement incremental: */
-        /* Use a local incremental crc */
+        /* compute crc over type+data incrementally */
         uint32_t c = 0xFFFFFFFFu;
         for (int i = 0; i < 4; i++) {
             c ^= type[i];
@@ -1139,7 +1124,6 @@ static bh_image_status_t decode_png(const uint8_t *data, size_t size,
     if (out_size < out_total) { free(raw); return BH_IMAGE_ERR_BUFFER_TOO_SMALL; }
 
     /* unfilter + convert */
-    uint8_t *prev_row = NULL;
     /* allocate prev row buffer */
     uint8_t *prev = (uint8_t *)malloc(row_bytes);
     if (row_bytes > 0 && !prev) { free(raw); return BH_IMAGE_ERR_BUFFER_TOO_SMALL; }
@@ -1199,7 +1183,7 @@ static bh_image_status_t decode_png(const uint8_t *data, size_t size,
         /* save prev row (filtered original row before conversion? need unfiltered row for next row's up) */
         /* prev should hold unfiltered current row; row already unfiltered. copy */
         if (y < height) {
-            memcpy(prev, row, row_bytes); /* row points into raw, but row_bytes bytes */
+            bh_image_copy(prev, row, row_bytes); /* row points into raw, but row_bytes bytes */
         }
     }
 
