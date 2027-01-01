@@ -7,6 +7,7 @@
 #include <bharat/io/block.h>
 #include <bharat/stacks/storage/block.h>
 #include <bharat/stacks/storage/block_driver.h>
+#include <bharat/stacks/storage/cache/cache.h>
 #include "bharat/stacks/storage/persistent/config_store.h"
 #include "bharat/stacks/storage/persistent/event_log.h"
 #include "bharat/stacks/storage/persistent/health.h"
@@ -50,6 +51,8 @@ typedef struct {
     uint8_t  disk[SIM_SECTORS][SIM_SECTOR_SZ];
     uint8_t  durable[SIM_SECTORS][SIM_SECTOR_SZ];
     bool     record_writes;
+    bool     fail_write_complete;
+    bool     fail_flush_complete;
     uint32_t write_count;
     write_record_t writes[SIM_MAX_WRITES];
     bool     has_comp;
@@ -71,24 +74,41 @@ static io_status_t sim_close_channel(void *ch) {
     return IO_STATUS_OK;
 }
 
+static const void *sim_request_buffer(const io_request_t *req) {
+    if (req->segment_count == 1U && req->segments) {
+        return (const void *)(uintptr_t)req->segments[0].phys_addr;
+    }
+    if (req->completion_cookie) {
+        const block_request_t *legacy = (const block_request_t *)req->completion_cookie;
+        return legacy->buffer;
+    }
+    return NULL;
+}
+
 static io_status_t sim_submit(void *ch, const io_request_t *req) {
     sim_pl_dev_t *s = (sim_pl_dev_t *)ch;
     io_status_t st = IO_STATUS_OK;
 
     if (req->opcode == IO_OP_FLUSH) {
-        memcpy(s->durable, s->disk, sizeof(s->disk));
-    } else if (req->opcode == IO_OP_READ) {
-        if (req->lba >= SIM_SECTORS || !req->segments || req->segment_count != 1) {
+        if (s->fail_flush_complete) {
             st = IO_STATUS_IO_ERROR;
         } else {
-            void *dst = (void *)(uintptr_t)req->segments[0].phys_addr;
+            memcpy(s->durable, s->disk, sizeof(s->disk));
+        }
+    } else if (req->opcode == IO_OP_READ) {
+        void *dst = (void *)sim_request_buffer(req);
+        if (req->lba >= SIM_SECTORS || !dst) {
+            st = IO_STATUS_IO_ERROR;
+        } else {
             memcpy(dst, s->disk[req->lba], SIM_SECTOR_SZ);
         }
     } else if (req->opcode == IO_OP_WRITE) {
-        if (req->lba >= SIM_SECTORS || !req->segments || req->segment_count != 1) {
+        const uint8_t *src = (const uint8_t *)sim_request_buffer(req);
+        if (req->lba >= SIM_SECTORS || !src) {
+            st = IO_STATUS_IO_ERROR;
+        } else if (s->fail_write_complete) {
             st = IO_STATUS_IO_ERROR;
         } else {
-            const uint8_t *src = (const uint8_t *)(uintptr_t)req->segments[0].phys_addr;
             if (s->record_writes && s->write_count < SIM_MAX_WRITES) {
                 write_record_t *w = &s->writes[s->write_count++];
                 w->lba = req->lba;
@@ -288,12 +308,63 @@ static void test_event_log_power_loss_every_write(void) {
     printf("  -> PASS (%u writes x torn/full checked)\n", nwrites);
 }
 
+/* Cache-level dirty writeback: a failed flush must not make volatile data durable. */
+static void test_cache_power_loss_write_flush(void) {
+    printf("test_cache_power_loss_write_flush...\n");
+    sim_dev_setup();
+    memset(g_sim.disk, 0, sizeof(g_sim.disk));
+    memset(g_sim.durable, 0, sizeof(g_sim.durable));
+
+    storage_profile_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.app_profile = STORAGE_APP_PROFILE_EDGE;
+    cfg.cache_policy = STORAGE_CACHE_WRITEBACK;
+    cfg.cache_block_budget = 4U;
+    assert(cache_init_with_profile(&cfg) == 0);
+
+    cache_block_t *block = NULL;
+    assert(cache_get_block(SIM_DEV_ID, 10U, &block) == 0);
+    assert(block != NULL && block->buffer != NULL);
+    memset(block->buffer, 0x11, SIM_SECTOR_SZ);
+    assert(cache_mark_dirty(block) == 0);
+    assert(cache_put_block(block) == 0);
+    assert(cache_sync(SIM_DEV_ID) == 0);
+    assert(g_sim.durable[10][0] == 0x11U);
+
+    assert(cache_get_block(SIM_DEV_ID, 10U, &block) == 0);
+    memset(block->buffer, 0x22, SIM_SECTOR_SZ);
+    assert(cache_mark_dirty(block) == 0);
+    assert(cache_put_block(block) == 0);
+
+    g_sim.fail_flush_complete = true;
+    assert(cache_sync(SIM_DEV_ID) != 0);
+    assert(g_sim.disk[10][0] == 0x22U);
+    assert(g_sim.durable[10][0] == 0x11U);
+
+    /* Power loss between write and flush: volatile disk cache is lost. */
+    memcpy(g_sim.disk, g_sim.durable, sizeof(g_sim.disk));
+    g_sim.has_comp = false;
+    cache_stats_t stats;
+    cache_get_stats(&stats);
+    assert(stats.entries_dirty == 1U);
+    assert(g_sim.disk[10][0] == 0x11U);
+
+    g_sim.fail_flush_complete = false;
+    assert(cache_sync(SIM_DEV_ID) == 0);
+    cache_get_stats(&stats);
+    assert(stats.entries_dirty == 0U);
+    assert(g_sim.durable[10][0] == 0x22U);
+    assert(cache_deinit() == 0);
+    printf("  -> PASS\n");
+}
+
 int main(void) {
     drbg_set_entropy_source(test_entropy, NULL);
     drbg_init();
 
     test_config_store_power_loss_every_write();
     test_event_log_power_loss_every_write();
+    test_cache_power_loss_write_flush();
 
     drbg_set_entropy_source(NULL, NULL);
     printf("ALL test_storage_power_loss tests PASSED\n");

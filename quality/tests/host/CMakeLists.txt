@@ -850,9 +850,30 @@ target_compile_options(test_storage_lifecycle PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_storage_lifecycle COMMAND test_storage_lifecycle)
 set_tests_properties(host_test_storage_lifecycle PROPERTIES LABELS "storage;lifecycle")
 
+add_executable(test_storage_cache
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_storage_cache.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/cache/cache.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/profile.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
+)
+target_include_directories(test_storage_cache PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_options(test_storage_cache PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_storage_cache COMMAND test_storage_cache)
+set_tests_properties(host_test_storage_cache PROPERTIES LABELS "storage;cache;integrity")
+
 add_executable(test_storage_power_loss
     test_storage_power_loss.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/cache/cache.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/profile.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/durability.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/event_log.c
