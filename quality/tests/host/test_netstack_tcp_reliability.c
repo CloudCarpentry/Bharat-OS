@@ -120,6 +120,56 @@ static void inject_seg(uint32_t src_ip, uint16_t src_port,
     assert(tcp_rx(&nb, src_ip, dst_ip) == 0);
 }
 
+static void build_tcp_seg_opts(netbuf_t *nb, uint32_t src_ip, uint16_t src_port,
+                               uint32_t dst_ip, uint16_t dst_port,
+                               uint32_t seq, uint32_t ack, uint8_t flags, uint16_t wnd,
+                               const uint8_t *payload, uint16_t payload_len,
+                               const uint8_t *options, uint8_t optlen) {
+    netbuf_init(nb);
+    if (payload_len > 0u) {
+        uint8_t *p = netbuf_put(nb, payload_len);
+        assert(p != NULL);
+        memcpy(p, payload, payload_len);
+    }
+    uint8_t padded = (uint8_t)((optlen + 3u) & ~3u);
+    if (padded > 0u) {
+        uint8_t *o = netbuf_push(nb, padded);
+        assert(o != NULL);
+        memset(o, 0, padded);
+        if (optlen > 0u) {
+            memcpy(o, options, optlen);
+        }
+    }
+    tcphdr_t *h = (tcphdr_t *)netbuf_push(nb, sizeof(tcphdr_t));
+    assert(h != NULL);
+    memset(h, 0, sizeof(tcphdr_t));
+    h->source = bnet_htons(src_port);
+    h->dest = bnet_htons(dst_port);
+    h->seq = bnet_htonl(seq);
+    h->ack_seq = (flags & TCP_FLAG_ACK) ? bnet_htonl(ack) : 0u;
+    h->doff = (uint8_t)(5u + padded / 4u);
+    h->fin = (flags & TCP_FLAG_FIN) ? 1u : 0u;
+    h->syn = (flags & TCP_FLAG_SYN) ? 1u : 0u;
+    h->rst = (flags & TCP_FLAG_RST) ? 1u : 0u;
+    h->psh = (flags & TCP_FLAG_PSH) ? 1u : 0u;
+    h->ack = (flags & TCP_FLAG_ACK) ? 1u : 0u;
+    h->window = bnet_htons(wnd);
+    h->check = 0;
+    uint32_t total = sizeof(tcphdr_t) + (uint32_t)padded + (uint32_t)payload_len;
+    h->check = net_csum_tcp_ipv4(h, total, src_ip, dst_ip);
+}
+
+static void inject_seg_opts(uint32_t src_ip, uint16_t src_port,
+                            uint32_t dst_ip, uint16_t dst_port,
+                            uint32_t seq, uint32_t ack, uint8_t flags, uint16_t wnd,
+                            const uint8_t *payload, uint16_t payload_len,
+                            const uint8_t *options, uint8_t optlen) {
+    netbuf_t nb;
+    build_tcp_seg_opts(&nb, src_ip, src_port, dst_ip, dst_port,
+                       seq, ack, flags, wnd, payload, payload_len, options, optlen);
+    assert(tcp_rx(&nb, src_ip, dst_ip) == 0);
+}
+
 static void setup_with_clock(uint64_t start_ms) {
     socket_table_init();
     g_now_ms = start_ms;
@@ -2831,7 +2881,174 @@ static void test_reasm_metrics_before_after_1mib(void) {
     printf("PASS: test_reasm_metrics_before_after_1mib\n");
 }
 
+static void test_sack_negotiation_success_and_fallback(void) {
+    setup_with_clock(1000ULL);
+    tcp_set_sack_enabled(1);
+    pair_t p;
+    establish_pair(&p, 41001u, 8101u);
+    tcp_sack_diagnostics_t sd;
+    assert(tcp_get_sack_diagnostics(p.client, &sd) == 0);
+    assert(sd.sack_permitted_local == 1u && sd.sack_permitted_remote == 1u);
+    assert(tcp_get_sack_diagnostics(p.server, &sd) == 0);
+    assert(sd.sack_permitted_local == 1u && sd.sack_permitted_remote == 1u);
+
+    setup_with_clock(1000ULL);
+    tcp_set_sack_enabled(0);
+    establish_pair(&p, 41002u, 8102u);
+    assert(tcp_get_sack_diagnostics(p.client, &sd) == 0);
+    assert(sd.sack_permitted_local == 0u && sd.sack_permitted_remote == 0u);
+    assert(tcp_get_sack_diagnostics(p.server, &sd) == 0);
+    assert(sd.sack_permitted_local == 0u && sd.sack_permitted_remote == 0u);
+    tcp_set_sack_enabled(1);
+    printf("PASS: test_sack_negotiation_success_and_fallback\n");
+}
+
+static void test_sack_receiver_generation(void) {
+    setup_with_clock(1000ULL);
+    tcp_set_sack_enabled(1);
+    pair_t p;
+    establish_pair(&p, 41011u, 8111u);
+    socket_t *cli = socket_get(p.client);
+    assert(cli != NULL);
+    uint32_t base = cli->tcp_seq;
+
+    uint8_t data1[100];
+    memset(data1, 'a', sizeof(data1));
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, data1, 100u) == TCP_TX_OK);
+    captured_seg_t seg1 = cap_pop();
+    assert(tcp_rx(&seg1.nb, seg1.src_ip, seg1.dst_ip) == 0);
+    assert(g_q.count == 1u);
+    (void)cap_pop(); /* in-order ACK */
+
+    uint8_t data2[100];
+    memset(data2, 'b', sizeof(data2));
+    inject_seg(LOOP_IP, p.cport, LOOP_IP, p.sport,
+               base + 200u, cli->tcp_ack, TCP_FLAG_ACK | TCP_FLAG_PSH, 8192u,
+               data2, 100u);
+    assert(g_q.count == 1u);
+    captured_seg_t ack = cap_pop();
+    tcphdr_t *h = seg_hdr(&ack);
+    assert(h->ack == 1u);
+    uint8_t *opt = (uint8_t *)h + 20u;
+    uint16_t optend = (uint16_t)(h->doff * 4u);
+    int found = 0;
+    uint16_t pos = 0u;
+    while (pos + 2u <= (uint16_t)(optend - 20u)) {
+        uint8_t kind = opt[pos];
+        if (kind == 0u) break;
+        if (kind == 1u) { pos++; continue; }
+        uint8_t len = opt[pos + 1u];
+        assert(len >= 2u);
+        if (kind == 5u) {
+            uint32_t left = ((uint32_t)opt[pos + 2u] << 24) | ((uint32_t)opt[pos + 3u] << 16) |
+                            ((uint32_t)opt[pos + 4u] << 8) | (uint32_t)opt[pos + 5u];
+            uint32_t right = ((uint32_t)opt[pos + 6u] << 24) | ((uint32_t)opt[pos + 7u] << 16) |
+                             ((uint32_t)opt[pos + 8u] << 8) | (uint32_t)opt[pos + 9u];
+            assert(left == base + 200u);
+            assert(right == base + 300u);
+            found = 1;
+        }
+        pos = (uint16_t)(pos + len);
+    }
+    assert(found == 1);
+    printf("PASS: test_sack_receiver_generation\n");
+}
+
+static void test_sack_sender_scoreboard(void) {
+    setup_with_clock(1000ULL);
+    tcp_set_sack_enabled(1);
+    pair_t p;
+    establish_pair(&p, 41021u, 8121u);
+    socket_t *cli = socket_get(p.client);
+    socket_t *srv = socket_get(p.server);
+    assert(cli && srv);
+    uint32_t base = cli->tcp_seq;
+
+    uint8_t data[100];
+    memset(data, 'x', sizeof(data));
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, data, 100u) == TCP_TX_OK);
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, data, 100u) == TCP_TX_OK);
+
+    uint8_t opts[10];
+    opts[0] = 5u; opts[1] = 10u;
+    uint32_t left = base + 100u;
+    uint32_t right = base + 200u;
+    opts[2] = (uint8_t)((left >> 24) & 0xFFu);
+    opts[3] = (uint8_t)((left >> 16) & 0xFFu);
+    opts[4] = (uint8_t)((left >> 8) & 0xFFu);
+    opts[5] = (uint8_t)(left & 0xFFu);
+    opts[6] = (uint8_t)((right >> 24) & 0xFFu);
+    opts[7] = (uint8_t)((right >> 16) & 0xFFu);
+    opts[8] = (uint8_t)((right >> 8) & 0xFFu);
+    opts[9] = (uint8_t)(right & 0xFFu);
+
+    inject_seg_opts(LOOP_IP, p.sport, LOOP_IP, p.cport,
+                    srv->tcp_seq, base, TCP_FLAG_ACK, 8192u,
+                    NULL, 0u, opts, 10u);
+
+    tcp_sack_diagnostics_t sd;
+    assert(tcp_get_sack_diagnostics(p.client, &sd) == 0);
+    assert(sd.scoreboard_entries == 2u);
+    assert(sd.sacked_segments == 1u);
+    assert(sd.missing_segments == 1u);
+    assert(sd.sack_blocks_received >= 1u);
+    printf("PASS: test_sack_sender_scoreboard\n");
+}
+
+static void test_sack_malformed_options(void) {
+    setup_with_clock(1000ULL);
+    tcp_set_sack_enabled(1);
+    pair_t p;
+    establish_pair(&p, 41031u, 8131u);
+    socket_t *srv = socket_get(p.server);
+    assert(srv != NULL);
+
+    socket_t *cli = socket_get(p.client);
+    assert(cli != NULL);
+    uint8_t bad_opts[2] = { 4u, 3u }; /* invalid SACK permitted length */
+    netbuf_t nb;
+    build_tcp_seg_opts(&nb, LOOP_IP, p.sport, LOOP_IP, p.cport,
+                       srv->tcp_seq, cli->tcp_snd_una, TCP_FLAG_ACK, 8192u,
+                       NULL, 0u, bad_opts, 2u);
+    assert(tcp_rx(&nb, LOOP_IP, LOOP_IP) == -1);
+    printf("PASS: test_sack_malformed_options\n");
+}
+
+static void test_sack_unnegotiated_ignored(void) {
+    setup_with_clock(1000ULL);
+    tcp_set_sack_enabled(0);
+    pair_t p;
+    establish_pair(&p, 41041u, 8141u);
+    tcp_set_sack_enabled(1);
+    socket_t *cli = socket_get(p.client);
+    socket_t *srv = socket_get(p.server);
+    assert(cli && srv);
+    uint8_t data[100]; memset(data, 'y', sizeof(data));
+    assert(tcp_tx_ex(p.client, LOOP_IP, p.sport, data, 100u) == TCP_TX_OK);
+
+    uint8_t opts[10];
+    opts[0]=5u; opts[1]=10u;
+    uint32_t left = cli->tcp_seq; /* arbitrary */
+    uint32_t right = left + 10u;
+    opts[2]=(uint8_t)((left>>24)&0xFFu); opts[3]=(uint8_t)((left>>16)&0xFFu);
+    opts[4]=(uint8_t)((left>>8)&0xFFu); opts[5]=(uint8_t)(left&0xFFu);
+    opts[6]=(uint8_t)((right>>24)&0xFFu); opts[7]=(uint8_t)((right>>16)&0xFFu);
+    opts[8]=(uint8_t)((right>>8)&0xFFu); opts[9]=(uint8_t)(right&0xFFu);
+    inject_seg_opts(LOOP_IP, p.sport, LOOP_IP, p.cport,
+                    srv->tcp_seq, cli->tcp_snd_una, TCP_FLAG_ACK, 8192u,
+                    NULL, 0u, opts, 10u);
+    tcp_sack_diagnostics_t sd;
+    assert(tcp_get_sack_diagnostics(p.client, &sd) == 0);
+    assert(sd.sack_blocks_received == 0u);
+    printf("PASS: test_sack_unnegotiated_ignored\n");
+}
+
 int main(void) {
+    test_sack_negotiation_success_and_fallback();
+    test_sack_receiver_generation();
+    test_sack_sender_scoreboard();
+    test_sack_malformed_options();
+    test_sack_unnegotiated_ignored();
     test_rtt_estimator_across_latency_changes();
     test_karn_rejects_retransmitted_sample();
     test_backoff_recovery_and_reset();

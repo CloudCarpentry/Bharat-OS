@@ -36,6 +36,7 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) { return -1; }
 void tcp_retx_reset_all(void) {}
 void tcp_retx_clear_socket(int id) { (void)id; }
 void tcp_reasm_clear_socket(int id) { (void)id; }
+void tcp_sack_clear_socket(int id) { (void)id; }
 #endif
 
 // 1. IPv4 total length smaller than IPv4 header length

@@ -84,6 +84,40 @@ see_also:
 - Host evidence (`quality/tests/host/test_netstack_tcp_reliability.c`): deterministic tests cover reverse-order segments, multiple out-of-order segments, missing-segment reassembly, duplicates, partial/complete overlaps, conflicting overlaps, window-boundary crossing, invalid sequence numbers, sequence wraparound, pool exhaustion and recovery, independent sockets, receive-window contraction/reopening, slow application reader, out-of-order FIN, reset/close cleanup, repeated socket lifecycle, and seeded randomized reordering/loss/duplication. Every test verifies exact byte-for-byte in-order, duplicate-free delivery.
 - Reused 1 MiB host simulation (same seed, buffer budgets and 10 ms delay + 5 ms jitter + 2% data loss + 2% ACK loss + 2% duplication + one scripted drop, 1,460-byte segments): baseline with reassembly disabled completed in 81,780 ms simulated (12,821 B/s goodput, 792 retransmissions, 379 fast retransmits, 81 recovery episodes, 337 timeout reductions, peak in-flight 7,218 B, final cwnd 1,913 B; 781 out-of-order segments refused). Optimized with reassembly completed in 5,188 ms simulated (202,115 B/s goodput, 77 retransmissions, 70 fast retransmits, 39 recovery episodes, 3 timeout reductions, peak in-flight 8,192 B, final cwnd 10,561 B; 329 segments stored, 323 reassembly hits, 3 duplicates, 0 overlaps, 0 conflicts, 0 pool exhaustions, peak reassembly memory 8,150 B, retained memory 0 B after drain). These are deterministic host-simulation results, not native hardware measurements. Native QEMU/runtime qualification is NOT_RUN.
 
+**TCP Selective Acknowledgement (BH-NET-P0-008A):**
+- Bounded SACK: SYN and SYN-ACK carry the SACK Permitted option when SACK is
+  enabled. Separate directional permission state controls whether SACK blocks
+  may be sent and whether received SACK information is accepted. TCP option
+  parsing validates data offset, option lengths, packet boundaries, padding,
+  checksums, and unknown options; malformed or unnegotiated SACK information is
+  not accepted.
+- Receiver SACK: SACK blocks are generated only from actually retained
+  reassembly-pool ranges. Contiguous ranges coalesce. The most recently
+  received block is reported first. Blocks are clipped to the receive window
+  and to available TCP option space. Data that was rejected, dropped, or not
+  retained is never advertised.
+- Sender scoreboard: a fixed scoreboard over the existing retransmission pool
+  tracks outstanding, selectively acknowledged, and missing ranges. Incoming
+  SACK ranges are validated against the legitimate outstanding send interval.
+  Duplicate, overlapping, reordered, stale, and invalid blocks are handled.
+  SACK does not release retransmission data or advance cumulative SND.UNA;
+  cumulative ACK releases data. Selective retransmission chooses missing ranges,
+  avoids retransmitting SACKed data, limits work per ACK/timer, and completes
+  recovery at the recovery boundary.
+- Loss recovery: integrated with the existing Reno-style congestion control.
+  Receiver reneging and RTO recovery remain safe; SACK information cannot make
+  a connection permanently unable to recover. Karn's algorithm and adaptive
+  RTT/RTO are preserved. Window scaling, timestamps, CUBIC, and BBR remain
+  out of scope.
+- Diagnostics: `tcp_sack_diagnostics_t` and `tcp_get_sack_diagnostics()` report
+  permission state, received/invalid block counts, SACKed/missing segment
+  counts, selective retransmissions, scoreboard occupancy, and the recovery
+  boundary. Global counters are available in `tcp_diagnostics_t`.
+- Host tests: `quality/tests/host/test_netstack_tcp_reliability.c` includes
+  SACK negotiation/fallback, malformed/truncated options, unnegotiated SACK,
+  receiver generation, and sender scoreboard tests. Native QEMU/runtime
+  qualification is NOT_RUN.
+
 ## Socket Lifecycle Contract (BH-NET-P0-003A)
 
 Closing a socket through IPC does not immediately destroy the underlying TCP
