@@ -531,7 +531,7 @@ typedef struct {
 } user_action_t;
 
 /* Programs that do not bring the code after a handler get it with their first handler */
-static bool provide_trampoline(bh_process_t *process, linux_signals_t *signals) {
+static bool map_trampoline(bh_process_t *process, linux_signals_t *signals) {
     const void *code;
     const size_t size = linux_trampoline_code(&code);
     uintptr_t address = 0U;
@@ -549,6 +549,13 @@ static bool provide_trampoline(bh_process_t *process, linux_signals_t *signals) 
     }
     signals->trampoline = address;
     return true;
+}
+
+static bool provide_trampoline(bh_process_t *process, linux_signals_t *signals) {
+    const uint32_t begun = aspace_begin_change(process->addr_space);
+    const bool done = map_trampoline(process, signals);
+    aspace_end_change(process->addr_space, begun);
+    return done;
 }
 
 bh_operation_result_t linux_sys_rt_sigaction(bh_syscall_ctx_t *ctx) {

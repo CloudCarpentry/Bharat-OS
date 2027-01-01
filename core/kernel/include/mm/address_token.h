@@ -28,6 +28,14 @@ typedef struct {
 /*
  * Validate an address token for a specific operation.
  * Returns 0 if valid and authorized, negative error code otherwise.
+ *
+ * Zero-length access requests are rejected.  A resource range must contain at
+ * least one byte and must not wrap the uint64_t address space.
+ *
+ * owner_id and expiry_ticks are metadata only in this interface.  Owner
+ * enforcement requires a trustworthy caller identity supplied by the caller,
+ * and expiry enforcement requires a trustworthy current-time context; neither
+ * interface is implemented here.
  */
 int bharat_addr_token_validate(const bharat_addr_token_t* token,
                                uint64_t addr,

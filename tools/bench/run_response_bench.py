@@ -6,6 +6,11 @@ real-time priority is woken 1,000 times by another CPU and works in 500 periods 
 first alone and then beside ordinary programs. A third pass records how long the kernel keeps
 interrupts off, holds spinlocks and stays in the kernel without letting another thread run.
 
+The load can be made smaller or larger. Ordinary programs beside the measured one only (--load-cpus 1)
+show the kernel's own work: where several CPUs compute, the emulator lets a CPU that waits for the
+others, as in the flush of a TLB, wait for their turns as well. Much memory (--load-kib) shows what
+grows with the size of a request.
+
 These are observations in an emulator. They are no guarantee of a worst case, and no hardware
 performance: the host may stop a CPU of the guest at any time. Compare numbers of one run only.
 """
@@ -20,6 +25,8 @@ import statistics
 import subprocess
 import sys
 from pathlib import Path
+
+import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
@@ -40,14 +47,17 @@ SCOPE = ("Emulator measurements (QEMU without hardware virtualization): observed
          "boots, no guaranteed worst case and no hardware performance")
 COUNTED = ("Counted instructions (QEMU, one nanosecond for each, the CPUs of the guest in turn): shows how "
            "much work something is, and is no time of any processor")
+EVERY_LOAD = ([0, 1, 2, 3], 64)  # the CPUs with an ordinary program, and the KiB that each one uses
 PHASES = ("quiet", "loaded", "recorded")
 WAITS = {"wake": "Woken by another CPU",
          "period": "Start of a period"}
 HOLDS = {"interrupts_off": "Interrupts off", "lock_held": "Spinlock held",
          "in_kernel": "In the kernel without a thread switch"}
 # What a program with a real-time priority pays for although it did not ask for it
-TAKEN = {"tick": "A tick", "message": "A message of another CPU", "device": "A device",
-         "window": "All of these in 10 ms", "over_budget": "Ran on after its budget was used up"}
+TAKEN = {"tick": "A tick", "event": "The timer between two ticks",
+         "message": "A message of another CPU", "device": "A device",
+         "window": "All of these in 10 ms", "over_budget": "Ran on after its budget was used up",
+         "late_start": "Ran again after the start of its period"}
 HOLD = re.compile(r"RESPONSE_BENCH_HOLD: (\w+) (\d+) (\d+) (\d+) (\d+) (\d+) ([0-9a-f]+)\s*$")
 MISSED = re.compile(r"RESPONSE_BENCH_MISSED: (\w+) (\d+)\s*$")
 LOAD = re.compile(r"RESPONSE_BENCH_LOAD: cpus (\d+)\s*$")
@@ -77,7 +87,7 @@ def parse_response(output: str, periods: bool) -> dict:
         elif match := HOLD.search(line):
             samples, *times = (int(match.group(i)) for i in range(2, 7))
             # No device interrupts these CPUs today, and without budgets nobody uses one up
-            may_be_none = {"device"} if periods else {"device", "over_budget"}
+            may_be_none = {"device"} if periods else {"device", "event", "over_budget", "late_start"}
             if (samples == 0 and match.group(1) not in may_be_none) or times != sorted(times):
                 raise ValueError(f"not possible: {line.strip()}")
             result["holds"][match.group(1)] = {
@@ -112,6 +122,8 @@ def read_symbols(elf: Path) -> list:
 def place(kind: str, where: int, symbols: list) -> str:
     """What held the longest, in words"""
     if kind == "in_kernel":
+        if where >= 0x10000:
+            return f"capability operation {where - 0x10000}"
         return REASONS.get(where, f"system call {where}")
     at = bisect.bisect_right(symbols, (where, "\x7f")) - 1
     if at < 0:
@@ -136,9 +148,21 @@ def join_holds(boots: list, symbols: list) -> dict:
     return joined
 
 
+def with_load(name: str, cpus: list, kib: int, output: Path) -> Path:
+    """A target with another load, which has a name and so a build directory of its own"""
+    target = yaml.safe_load((REPO / "delivery/targets/qemu" / f"{name}.yaml").read_text(encoding="utf-8"))
+    target["name"] = f"{name}_cpus{''.join(map(str, cpus))}_{kib}kib"
+    target["build"]["cmake_defs"].update(BHARAT_RESPONSE_LOAD_CPUS=str(sum(1 << cpu for cpu in cpus)),
+                                         BHARAT_RESPONSE_LOAD_KIB=str(kib))
+    path = output / f"{target['name']}.yaml"
+    path.write_text(yaml.safe_dump(target, sort_keys=False), encoding="utf-8")
+    return path
+
+
 def run_profile(name: str, boots: int, timeout: int, output: Path, cpu_model: str = "",
-                counts: bool = False) -> dict:
-    command, directory = build_command(name)
+                counts: bool = False, load: tuple = EVERY_LOAD) -> dict:
+    command, directory = build_command(
+        name, None if load == EVERY_LOAD else with_load(name, *load, output))
     command = with_cpus(command, CPUS)
     if cpu_model:
         command = with_cpu_model(command, cpu_model)
@@ -155,7 +179,7 @@ def run_profile(name: str, boots: int, timeout: int, output: Path, cpu_model: st
         print(f"{name}, boot {number + 1} of {boots}: complete", flush=True)
     elf = directory.parent / "kernel/kernel.elf"
     return {"target": name, "profile": TARGETS[name], "cpus": CPUS, "boots": boots,
-            "loaded_cpus": results[0]["loaded_cpus"],
+            "loaded_cpus": results[0]["loaded_cpus"], "load_kib": load[1],
             "operations": summarize([result["operations"] for result in results]),
             "tails": join_tails([result["tails"] for result in results]),
             "missed": {phase: sum(result["missed"].get(phase, 0) for result in results)
@@ -221,15 +245,22 @@ def main() -> int:
                         help="another processor for QEMU than that of the targets, such as neoverse-v1")
     parser.add_argument("--count-instructions", action="store_true",
                         help="one nanosecond for each instruction, so the host does not matter")
+    parser.add_argument("--load-cpus", type=int, nargs="+", choices=range(CPUS), default=EVERY_LOAD[0],
+                        help="the CPUs with an ordinary program; 1 has to be among them")
+    parser.add_argument("--load-kib", type=int, default=EVERY_LOAD[1],
+                        help="how much memory each of these takes and gives back at a time")
     parser.add_argument("--output", type=Path, default=Path("build/response-results"))
     args = parser.parse_args()
     if args.boots <= 0 or args.timeout <= 0:
         parser.error("--boots and --timeout must be positive")
+    if 1 not in args.load_cpus or args.load_kib <= 0 or args.load_kib % 4 != 0:
+        parser.error("--load-cpus has to contain 1, and --load-kib to be a multiple of 4")
+    load = (sorted(set(args.load_cpus)), args.load_kib)
     output = (REPO / args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     try:
         results = [run_profile(name, args.boots, args.timeout, output, args.cpu_model,
-                               args.count_instructions)
+                               args.count_instructions, load)
                    for name in args.target or TARGETS]
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Response benchmark failed: {error}", file=sys.stderr)

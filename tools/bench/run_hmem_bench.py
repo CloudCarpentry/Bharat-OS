@@ -24,7 +24,11 @@ TARGETS = (
 REQUIRED = (
     "TEST", "ITERATIONS", "BASELINE_COPIES", "HMEM_COPIES",
     "BASELINE_BYTES_COPIED", "HMEM_BYTES_COPIED", "BASELINE_CHECKSUM",
-    "HMEM_CHECKSUM", "RESULT",
+    "HMEM_CHECKSUM", "HMEM_QUOTA", "HMEM_METADATA_BYTES",
+    "QUOTA_LIMIT_BYTES", "QUOTA_BEFORE_BYTES", "QUOTA_AFTER_ALLOC_BYTES",
+    "QUOTA_SECOND_ALLOC_REJECTED", "QUOTA_INDEPENDENT_ACCOUNT",
+    "QUOTA_AFTER_RELEASE_BYTES", "QUOTA_SECOND_ACCOUNT_AFTER_RELEASE_BYTES",
+    "RESULT",
 )
 
 
@@ -49,6 +53,15 @@ def parse_output(output: str) -> dict:
         raise ValueError("baseline and HMEM checksums differ")
     if result["HMEM_COPIES"] != 0 or result["HMEM_BYTES_COPIED"] != 0:
         raise ValueError("HMEM handoff was not zero-copy")
+    if result["HMEM_QUOTA"] != "PASS":
+        raise ValueError("guest HMEM quota test reported failure")
+    if (result["QUOTA_BEFORE_BYTES"] != 0 or
+            result["QUOTA_AFTER_ALLOC_BYTES"] != result["QUOTA_LIMIT_BYTES"] or
+            result["QUOTA_SECOND_ALLOC_REJECTED"] != 1 or
+            result["QUOTA_INDEPENDENT_ACCOUNT"] != 1 or
+            result["QUOTA_AFTER_RELEASE_BYTES"] != 0 or
+            result["QUOTA_SECOND_ACCOUNT_AFTER_RELEASE_BYTES"] != 0):
+        raise ValueError("guest HMEM quota accounting evidence is inconsistent")
     return result
 
 

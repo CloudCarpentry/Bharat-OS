@@ -34,7 +34,7 @@ static inline void response_log(const char *line) {
 #define RESPONSE_LENGTH 0x1000U
 #define RESPONSE_TICKS 60000U /* for all samples of one kind, also on a slow host */
 #define RESPONSE_LOAD_ADDRESS 0x6C000000U
-#define RESPONSE_LOAD_LENGTH 0x10000U
+#define RESPONSE_LOAD_LENGTH (BHARAT_RESPONSE_LOAD_KIB * 1024U)
 
 /* What the parent sends, together with the phase. The waiter creates the memory that both use, and
  * the waker gets a capability to it. */
@@ -292,8 +292,9 @@ static inline int32_t response_run_phases(const response_parent_t *parent) {
     int32_t step = response_measure(parent, 0U);
     if (step != 0) return step;
 
-    /* An ordinary program for every CPU */
+    /* An ordinary program for every CPU, or for those that the build chose */
     for (uint32_t cpu = 0; cpu < RESPONSE_MAX_CPUS; ++cpu) {
+        if ((BHARAT_RESPONSE_LOAD_CPUS & 1U << cpu) == 0U) continue;
         if (!parent->launch(cpu, &load[loads]) || !bh_share_child_says(&load[loads], 0U)) return 31;
         /* The best-effort CPU of a mixed system takes only background work, and the system CPU of
          * a mixed or real-time one no program: what is started there has the launcher's priority. */

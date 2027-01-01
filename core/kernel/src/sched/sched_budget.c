@@ -107,9 +107,16 @@ static const uint32_t g_system_us[] = {BHARAT_SCHED_SYSTEM_BUDGET_US};
 static const uint32_t g_lock_us[] = {BHARAT_SCHED_LOCK_BUDGET_US};
 #endif
 
+/*
+ * The timer of the CPU interrupts when the time of the running thread is used up and when a period
+ * starts, so budgets do not wait for a tick. There are so few of them that the first one is found by
+ * looking at all, and only when a period has started. If an interrupt is lost, the next tick does
+ * its work. One that comes too early changes nothing and sets the timer again.
+ */
 typedef struct {
     uint32_t over; /* set by any CPU: these budgets have no program any more */
     uint32_t used; /* how many programs have one */
+    uint64_t starts; /* the first period to start, or earlier */
     budget_t of[SLOTS];
     watcher_t watchers[SLOTS];
 #if SCHED_KEEPS_SYSTEM_TIME
@@ -395,6 +402,10 @@ void sched_budget_look(sched_rq_t *rq) {
     if (budget_of(rq->current_thread, hal_cpu_get_id()) != NONE || is_lent(rq->current_thread)) sched_charge_time(rq);
 }
 
+static void note_time(uint64_t *first, uint64_t time) {
+    if (time < *first) *first = time;
+}
+
 void sched_budget_tick(sched_rq_t *rq) {
     const uint32_t cpu = hal_cpu_get_id();
     cpu_budgets_t *budgets = &g_budgets[cpu];
@@ -409,13 +420,19 @@ void sched_budget_tick(sched_rq_t *rq) {
 #if SCHED_KEEPS_SYSTEM_TIME
     if (renew(&budgets->system, now)) rq->ready_added = true;
 #endif
+    budgets->starts = UINT64_MAX;
     for (uint32_t i = 1U; i < SLOTS; ++i) {
         budget_t *budget = &budgets->of[i];
-        if (!budget->used || now < budget->next) continue;
+        if (!budget->used) continue;
+        if (now < budget->next) {
+            note_time(&budgets->starts, budget->next);
+            continue;
+        }
         /* More than one only after a long sleep of the CPU, or of its clock */
         const uint64_t late = now - budget->next;
         const uint64_t periods = late < budget->period ? 1U : 1U + late / budget->period;
         budget->next += periods * budget->period;
+        note_time(&budgets->starts, budget->next);
         const uint32_t missed = budget->periodic ? (uint32_t)periods - (budget->done ? 1U : 0U) : 0U;
         if (missed != 0U) {
             budget->missed += missed;
@@ -498,18 +515,7 @@ uint32_t sched_budget_rivals(const sched_rq_t *rq) {
     return rivals;
 }
 
-/* From sched_tick_now() on, the first tick at `time` or later. tick_time is behind the clock by the
- * ticks that this CPU has not counted yet. */
-static uint64_t ticks_until(const sched_rq_t *rq, uint64_t time) {
-    if (rq->tick_length == 0U) return 1U;
-    const uint64_t now = hal_timer_read_counter();
-    uint64_t last = rq->tick_time;
-    if (now > last) last += (now - last) / rq->tick_length * rq->tick_length;
-    if (time <= last) return 0U;
-    return (time - last + rq->tick_length - 1U) / rq->tick_length;
-}
-
-uint64_t sched_budget_next_tick(const sched_rq_t *rq) {
+uint64_t sched_budget_ends_idle(void) {
     const cpu_budgets_t *budgets = &g_budgets[hal_cpu_get_id()];
     uint64_t next = UINT64_MAX;
     bool rests = false;
@@ -517,16 +523,61 @@ uint64_t sched_budget_next_tick(const sched_rq_t *rq) {
         const budget_t *budget = &budgets->of[i];
         const bool rest_ends = budget->resting && !list_empty(&budget->waiting);
         const bool has_deadline = budget->periodic && !budget->done;
-        if (budget->used && (rest_ends || has_deadline) && budget->next < next) next = budget->next;
+        if (budget->used && (rest_ends || has_deadline)) note_time(&next, budget->next);
         rests = rests || rest_ends;
     }
 #if SCHED_LIMITS_LENT
     /* One of those that rest may have a lock */
-    if (rests && budgets->lock.used_up && budgets->lock.next < next) next = budgets->lock.next;
+    if (rests && budgets->lock.used_up) note_time(&next, budgets->lock.next);
 #else
     (void)rests;
 #endif
-    return next == UINT64_MAX ? next : sched_tick_now(rq) + ticks_until(rq, next);
+    return next;
+}
+
+/* When the time that the running thread uses will be used up. It is charged from charged_until on. */
+static uint64_t runs_out(const sched_rq_t *rq, uint32_t cpu) {
+    const cpu_budgets_t *budgets = &g_budgets[cpu];
+    const bh_thread_t *current = rq->current_thread;
+    const uint32_t which = budget_of(current, cpu);
+#if SCHED_LIMITS_LENT
+    if (uses_lock_time(current, cpu)) return rq->charged_until + (uint64_t)budgets->lock.left;
+#endif
+    if (which != NONE) {
+        const budget_t *budget = &budgets->of[which];
+        return budget->resting ? UINT64_MAX : rq->charged_until + (uint64_t)budget->left;
+    }
+#if SCHED_KEEPS_SYSTEM_TIME
+    if (current && current != rq->idle_thread && budgets->system.full != 0 && !budgets->system.used_up &&
+        is_system_work(current, cpu)) return rq->charged_until + (uint64_t)budgets->system.left;
+#endif
+    return UINT64_MAX;
+}
+
+static bool has_budgets(const cpu_budgets_t *budgets) {
+#if SCHED_LIMITS_LENT
+    if (budgets->lock.started) return true;
+#endif
+    return budgets->used != 0U;
+}
+
+uint64_t sched_budget_next_event(const sched_rq_t *rq) {
+    const uint32_t cpu = hal_cpu_get_id();
+    const cpu_budgets_t *budgets = &g_budgets[cpu];
+    if (!has_budgets(budgets)) return UINT64_MAX;
+    uint64_t next = runs_out(rq, cpu);
+    if (budgets->used != 0U) note_time(&next, budgets->starts);
+#if SCHED_KEEPS_SYSTEM_TIME
+    if (budgets->system.used_up) note_time(&next, budgets->system.next);
+#endif
+#if SCHED_LIMITS_LENT
+    if (budgets->lock.used_up) note_time(&next, budgets->lock.next);
+#endif
+    return next;
+}
+
+void sched_budget_set_timer(sched_rq_t *rq) {
+    if (has_budgets(&g_budgets[hal_cpu_get_id()])) sched_set_timer(rq);
 }
 
 static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint64_t program_id,
@@ -562,6 +613,8 @@ static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint64_t p
     give_share(from, budget, share);
     budget->left = budget->full;
     budget->next = hal_timer_read_counter() + budget->period;
+    if (budgets->used == 0U) budgets->starts = budget->next;
+    note_time(&budgets->starts, budget->next);
     budgets->used++;
     *out = (uint8_t)mine;
     return K_OK;
@@ -584,6 +637,7 @@ kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint64_t program_id
         status = K_ERR_DENIED;
     } else {
         status = reserve_here(&g_budgets[cpu], giver, program_id, budget_us, period_us, out);
+        sched_budget_set_timer(sched_local_rq()); /* the giver has less now */
     }
     hal_irq_restore(irq_state);
     return status;
@@ -626,17 +680,6 @@ static kstatus_t end_period_here(const bh_process_t *program, uint64_t *until) {
     return late ? K_ERR_TIMEOUT : K_OK;
 }
 
-static void sleep_until(uint64_t time) {
-    hal_irq_state_t irq_state = hal_irq_save_disable();
-    const bh_thread_t *thread = sched_current_thread();
-    const uint64_t ticks = ticks_until(sched_local_rq(), time);
-    sched_sleep(ticks != 0U ? ticks : 1U);
-    /* Ticks need not come at the same moments as before some were lost. Only a host test, which
-     * cannot switch stacks, comes back here as another thread. */
-    if (hal_timer_read_counter() < time && sched_current_thread() == thread) sched_sleep(1U);
-    hal_irq_restore(irq_state);
-}
-
 /* From now on the thread can be ended while it sleeps */
 static void visit_ends(bh_thread_t *thread, uint32_t home) {
     (void)sched_visit_cpu(home);
@@ -658,7 +701,10 @@ kstatus_t sched_end_period(void) {
     status = end_period_here(program, &until);
     if (cpu != home) visit_ends(thread, home);
     if (until == 0U) return status;
-    sleep_until(until); /* at home, where the end of the program finds it */
+    sched_sleep_until(until); /* at home, where the end of the program finds it */
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    if (bh_hold_started_late) bh_hold_started_late(hal_timer_read_counter() - until);
+#endif
     if (cpu != home && sched_visit_cpu(cpu) == K_OK) {
         /* The tick of that CPU may come later than the one here */
         hal_irq_state_t irq_state = hal_irq_save_disable();

@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -23,6 +24,12 @@ uint32_t hal_cpu_get_id(void) {
 static uint8_t g_last_freed_buffer[4096];
 static size_t g_last_freed_size = 0;
 static bool g_track_freed_content = false;
+static bool g_fail_pmm_alloc = false;
+static bool g_fail_pmm_free = false;
+static bool g_fail_vm_object = false;
+static bool g_fail_kmalloc = false;
+static bool g_fail_device_unmap = false;
+static uint32_t g_pmm_alloc_calls = 0U;
 
 int pmm_alloc_contiguous_ex(uint32_t page_count,
                             pmm_zone_t zone,
@@ -31,6 +38,8 @@ int pmm_alloc_contiguous_ex(uint32_t page_count,
                             pmm_block_t *out_block) {
     (void)zone;
     (void)cls;
+    (void)__atomic_fetch_add(&g_pmm_alloc_calls, 1U, __ATOMIC_RELAXED);
+    if (g_fail_pmm_alloc) return -1;
     if (!out_block) return -1;
 
     size_t sz = (size_t)page_count * PAGE_SIZE;
@@ -54,6 +63,7 @@ int pmm_alloc_contiguous_ex(uint32_t page_count,
 
 int pmm_free_pages(const pmm_block_t *block) {
     if (!block || !block->phys_addr) return -1;
+    if (g_fail_pmm_free) return -1;
     void *ptr = (void *)(uintptr_t)block->phys_addr;
     if (g_track_freed_content && block->page_count > 0) {
         size_t copy_sz = block->page_count * PAGE_SIZE;
@@ -77,6 +87,7 @@ vm_object_t *vm_object_create_dma(phys_addr_t paddr, size_t size, uint32_t dma_f
     (void)dma_flags;
     (void)numa_node;
     (void)flags;
+    if (g_fail_vm_object) return NULL;
     return (vm_object_t *)0xDEADBEEF;
 }
 
@@ -108,7 +119,7 @@ hal_hmem_status_t hal_hmem_map_device(const hal_hmem_device_map_req_t *req,
 
 hal_hmem_status_t hal_hmem_unmap_device(const hal_hmem_device_unmap_req_t *req) {
     (void)req;
-    return HAL_HMEM_OK;
+    return g_fail_device_unmap ? HAL_HMEM_ERR_UNSUPPORTED : HAL_HMEM_OK;
 }
 
 hal_hmem_status_t hal_hmem_sync_range(uintptr_t addr, size_t length, hal_hmem_sync_direction_t direction) {
@@ -119,6 +130,7 @@ hal_hmem_status_t hal_hmem_sync_range(uintptr_t addr, size_t length, hal_hmem_sy
 }
 
 void *kmalloc(size_t size) {
+    if (g_fail_kmalloc) return NULL;
     return malloc(size);
 }
 
@@ -333,6 +345,242 @@ static void test_hmem_cap_rights_are_exact(void) {
     printf("PASS\n");
 }
 
+static bharat_hmem_desc_v1_t test_desc(size_t size) {
+    bharat_hmem_desc_v1_t desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.version = BH_HMEM_DESC_VERSION_1;
+    desc.struct_size = sizeof(desc);
+    desc.size = size;
+    desc.alignment = 64U;
+    desc.usage_flags = BH_HMEM_USAGE_CPU_READ | BH_HMEM_USAGE_CPU_WRITE;
+    desc.property_flags = BH_HMEM_PROP_CPU_COHERENT;
+    desc.preferred_domain = BH_HMEM_DOMAIN_SYSTEM;
+    return desc;
+}
+
+static size_t expected_charge(size_t size) {
+    size_t backing = (size + PAGE_SIZE - 1U) & ~((size_t)PAGE_SIZE - 1U);
+    return backing + sizeof(bh_hmem_t) + sizeof(vm_object_t);
+}
+
+static void test_hmem_accounting_quota_and_lifetime(void) {
+    bharat_hmem_desc_v1_t desc = test_desc(PAGE_SIZE + 1U);
+    size_t charge = expected_charge((size_t)desc.size);
+    mem_account_t *account = mem_account_create(charge);
+    assert(account != NULL);
+    bh_hmem_t *object = NULL;
+
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 1U, account,
+                                 &object) == K_OK);
+    assert(account->used == charge);
+    assert(account->refs == 2U);
+    assert(object->charged_bytes == charge);
+    assert(object->pmm_block.page_count == 2U);
+
+    uint32_t alloc_calls = __atomic_load_n(&g_pmm_alloc_calls, __ATOMIC_RELAXED);
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 1U, account,
+                                 &object) == K_ERR_QUOTA_EXCEEDED);
+    assert(__atomic_load_n(&g_pmm_alloc_calls, __ATOMIC_RELAXED) == alloc_calls);
+    assert(account->used == charge);
+    assert(bh_hmem_destroy_object(object) == K_OK);
+    assert(account->used == 0U);
+    assert(account->refs == 1U);
+    mem_account_put(account);
+
+    account = mem_account_create(charge * 3U);
+    mem_account_t *other = mem_account_create(charge);
+    assert(account != NULL && other != NULL);
+    bh_hmem_t *first = NULL;
+    bh_hmem_t *second = NULL;
+    bh_hmem_t *separate = NULL;
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 2U, account,
+                                 &first) == K_OK);
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 2U, account,
+                                 &second) == K_OK);
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 3U, other,
+                                 &separate) == K_OK);
+    assert(account->used == charge * 2U);
+    assert(other->used == charge);
+
+    mem_account_put(account);
+    assert(account->refs == 2U);
+    assert(bh_hmem_destroy_object(first) == K_OK);
+    assert(account->used == charge);
+    assert(bh_hmem_destroy_object(second) == K_OK);
+    assert(bh_hmem_destroy_object(separate) == K_OK);
+    assert(other->used == 0U);
+    mem_account_put(other);
+
+    printf("PASS: test_hmem_accounting_quota_and_lifetime\n");
+}
+
+static void test_hmem_accounting_allocation_rollbacks(void) {
+    bharat_hmem_desc_v1_t desc = test_desc(PAGE_SIZE);
+    const size_t charge = expected_charge((size_t)desc.size);
+    mem_account_t *account = mem_account_create(charge * 2U);
+    assert(account != NULL);
+    bh_hmem_t *object = NULL;
+
+    g_fail_pmm_alloc = true;
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 4U, account,
+                                 &object) == K_ERR_NO_MEMORY);
+    g_fail_pmm_alloc = false;
+    assert(account->used == 0U && account->refs == 1U);
+
+    g_fail_vm_object = true;
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 4U, account,
+                                 &object) == K_ERR_NO_MEMORY);
+    g_fail_vm_object = false;
+    assert(account->used == 0U && account->refs == 1U);
+
+    g_fail_kmalloc = true;
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 4U, account,
+                                 &object) == K_ERR_NO_MEMORY);
+    g_fail_kmalloc = false;
+    assert(account->used == 0U && account->refs == 1U);
+
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 4U, account,
+                                 &object) == K_OK);
+    assert(account->used == charge);
+    assert(bh_hmem_destroy_object(object) == K_OK);
+    assert(account->used == 0U);
+    mem_account_put(account);
+
+    printf("PASS: test_hmem_accounting_allocation_rollbacks\n");
+}
+
+typedef struct {
+    mem_account_t *account;
+    bharat_hmem_desc_v1_t desc;
+    bh_hmem_t *object;
+    kstatus_t status;
+} hmem_alloc_worker_t;
+
+static void *hmem_alloc_worker(void *arg) {
+    hmem_alloc_worker_t *worker = (hmem_alloc_worker_t *)arg;
+    worker->status = bh_hmem_create_object(&worker->desc, BH_HMEM_RIGHT_READ,
+                                           6U, worker->account,
+                                           &worker->object);
+    return NULL;
+}
+
+static void test_hmem_shared_charge_and_concurrent_quota(void) {
+    bharat_hmem_desc_v1_t desc = test_desc(PAGE_SIZE);
+    const size_t charge = expected_charge((size_t)desc.size);
+    mem_account_t *account = mem_account_create(charge + PAGE_SIZE);
+    assert(account != NULL);
+    assert(mem_account_charge(account, PAGE_SIZE) == K_OK);
+    bh_hmem_t *object = NULL;
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 6U, account,
+                                 &object) == K_OK);
+    assert(account->used == charge + PAGE_SIZE);
+    assert(bh_hmem_destroy_object(object) == K_OK);
+    assert(account->used == PAGE_SIZE);
+    mem_account_uncharge(account, PAGE_SIZE);
+    assert(account->used == 0U);
+    mem_account_put(account);
+
+    enum { WORKERS = 8U, SUCCESS_LIMIT = 4U };
+    account = mem_account_create(charge * SUCCESS_LIMIT);
+    assert(account != NULL);
+    hmem_alloc_worker_t workers[WORKERS];
+    pthread_t threads[WORKERS];
+    for (uint32_t i = 0U; i < WORKERS; ++i) {
+        workers[i] = (hmem_alloc_worker_t){
+            .account = account,
+            .desc = desc,
+            .object = NULL,
+            .status = K_ERR_BAD_STATE,
+        };
+        assert(pthread_create(&threads[i], NULL, hmem_alloc_worker,
+                              &workers[i]) == 0);
+    }
+    uint32_t successes = 0U;
+    for (uint32_t i = 0U; i < WORKERS; ++i) {
+        assert(pthread_join(threads[i], NULL) == 0);
+        if (workers[i].status == K_OK) {
+            successes++;
+        } else {
+            assert(workers[i].status == K_ERR_QUOTA_EXCEEDED);
+            assert(workers[i].object == NULL);
+        }
+    }
+    assert(successes == SUCCESS_LIMIT);
+    assert(account->used == charge * SUCCESS_LIMIT);
+    for (uint32_t i = 0U; i < WORKERS; ++i) {
+        if (workers[i].object != NULL) {
+            assert(bh_hmem_destroy_object(workers[i].object) == K_OK);
+        }
+    }
+    assert(account->used == 0U);
+    mem_account_put(account);
+
+    printf("PASS: test_hmem_shared_charge_and_concurrent_quota\n");
+}
+
+static void test_hmem_accounting_destroy_and_registry_failures(void) {
+    bharat_hmem_desc_v1_t desc = test_desc(PAGE_SIZE);
+    const size_t charge = expected_charge((size_t)desc.size);
+    mem_account_t *account = mem_account_create(charge * 40U);
+    assert(account != NULL);
+    bh_hmem_t *objects[33] = {0};
+    for (uint32_t i = 0U; i < 32U; ++i) {
+        assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 5U, account,
+                                     &objects[i]) == K_OK);
+    }
+    assert(account->used == charge * 32U);
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ, 5U, account,
+                                 &objects[32]) == K_ERR_NO_RESOURCES);
+    assert(objects[32] == NULL);
+    assert(account->used == charge * 32U);
+    for (uint32_t i = 0U; i < 32U; ++i) {
+        assert(bh_hmem_destroy_object(objects[i]) == K_OK);
+    }
+    assert(account->used == 0U);
+
+    assert(bh_hmem_create_object(&desc, BH_HMEM_RIGHT_READ | BH_HMEM_RIGHT_MAP_CPU,
+                                 5U, account, &objects[0]) == K_OK);
+    uintptr_t mapped = 0U;
+    bharat_hmem_handle_t handle =
+        ((uint64_t)objects[0]->generation << 32) |
+        ((uint64_t)(objects[0]->owner_core_id & 0xffU) << 16) |
+        ((uint64_t)objects[0]->slot + 1U);
+    assert(bh_hmem_map_cpu(handle, BH_HMEM_ACCESS_READ, &mapped) == K_OK);
+    assert(bh_hmem_destroy_object(objects[0]) == K_ERR_BUSY);
+    assert(account->used == charge);
+    assert(bh_hmem_unmap_cpu(handle) == K_OK);
+
+    g_fail_pmm_free = true;
+    assert(bh_hmem_destroy_object(objects[0]) == K_ERR_BAD_STATE);
+    assert(account->used == charge);
+    g_fail_pmm_free = false;
+    assert(bh_hmem_destroy_object(objects[0]) == K_OK);
+    assert(account->used == 0U);
+    assert(bh_hmem_destroy(handle) == K_ERR_NOT_FOUND);
+
+    desc = test_desc(PAGE_SIZE);
+    assert(bh_hmem_create_object(&desc,
+                                 BH_HMEM_RIGHT_READ | BH_HMEM_RIGHT_MAP_DEVICE,
+                                 7U, account, &objects[0]) == K_OK);
+    handle = ((uint64_t)objects[0]->generation << 32) |
+             ((uint64_t)(objects[0]->owner_core_id & 0xffU) << 16) |
+             ((uint64_t)objects[0]->slot + 1U);
+    uint64_t device_address = 0U;
+    assert(bh_hmem_map_device(handle, 1U, 0U, &device_address) == K_OK);
+    assert(device_address != 0U);
+    assert(bh_hmem_destroy_object(objects[0]) == K_ERR_BUSY);
+    g_fail_device_unmap = true;
+    assert(bh_hmem_unmap_device(handle, 1U) == HAL_HMEM_ERR_UNSUPPORTED);
+    assert(bh_hmem_destroy_object(objects[0]) == K_ERR_BUSY);
+    g_fail_device_unmap = false;
+    assert(bh_hmem_unmap_device(handle, 1U) == K_OK);
+    assert(bh_hmem_destroy_object(objects[0]) == K_OK);
+    assert(account->used == 0U);
+    mem_account_put(account);
+
+    printf("PASS: test_hmem_accounting_destroy_and_registry_failures\n");
+}
+
 int main(void) {
     printf("--- Running HMEM Lifecycle & Security Tests ---\n");
     test_hmem_create_invalid_args();
@@ -340,6 +588,10 @@ int main(void) {
     test_hmem_zero_on_free();
     test_hmem_stale_handle_rejection();
     test_hmem_cap_rights_are_exact();
+    test_hmem_accounting_quota_and_lifetime();
+    test_hmem_accounting_allocation_rollbacks();
+    test_hmem_shared_charge_and_concurrent_quota();
+    test_hmem_accounting_destroy_and_registry_failures();
     printf("=== All HMEM Lifecycle Tests PASSED ===\n");
     return 0;
 }

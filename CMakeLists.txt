@@ -178,6 +178,7 @@ option(BHARAT_ENABLE_LEGACY_CAP_TESTS
 # Staging / Experimental Components
 option(BHARAT_BUILD_STAGING "Build staging/ experimental modules" OFF)
 option(BHARAT_ENABLE_BENCHMARKS "Enable deterministic benchmark telemetry" OFF)
+option(BHARAT_ENABLE_NATIVE_AI_DEMO "Enable optional native Bharat-OS AI inference demo" OFF)
 
 # Default Init Profile
 set(BHARAT_DEFAULT_INIT_PROFILE "DESKTOP" CACHE STRING "Target default init profile (TINY, SMALL, EMBEDDED_RICH, MOBILE, DESKTOP, DRONE, AUTOMOTIVE)")
@@ -228,9 +229,13 @@ if(NOT BHARAT_ENABLE_WATCHDOG AND
 endif()
 option(BHARAT_SMP_BENCHMARK "Measure operations between CPUs after boot (benchmark images only)" OFF)
 option(BHARAT_RESPONSE_BENCHMARK "Measure how soon real-time programs run, and how long the kernel keeps them waiting (benchmark images only)" OFF)
+set(BHARAT_RESPONSE_LOAD_CPUS 15 CACHE STRING "Where BHARAT_RESPONSE_BENCHMARK runs ordinary programs: one bit for each CPU")
+set(BHARAT_RESPONSE_LOAD_KIB 64 CACHE STRING "How much memory each of them takes and gives back at a time")
 if(BHARAT_RESPONSE_BENCHMARK)
     # Everywhere, because every user of spinlock.h has to call the recorder
-    add_compile_definitions(BHARAT_RESPONSE_BENCHMARK=1)
+    add_compile_definitions(BHARAT_RESPONSE_BENCHMARK=1
+        BHARAT_RESPONSE_LOAD_CPUS=${BHARAT_RESPONSE_LOAD_CPUS}U
+        BHARAT_RESPONSE_LOAD_KIB=${BHARAT_RESPONSE_LOAD_KIB}U)
     include_directories(${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel)
 endif()
 option(BHARAT_LINUX_BENCHMARK "Run Linux personality syscall benchmark instead of linux_hello (benchmark images only)" OFF)

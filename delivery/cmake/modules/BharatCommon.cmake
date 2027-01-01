@@ -194,6 +194,7 @@ target_compile_definitions(bharat_kernel_buildopts INTERFACE
 # bharat_user_buildopts: User-space build options
 add_library(bharat_user_buildopts INTERFACE)
 target_link_libraries(bharat_user_buildopts INTERFACE bharat_freestanding)
+target_include_directories(bharat_user_buildopts INTERFACE ${CMAKE_SOURCE_DIR}/interface/uapi)
 target_compile_definitions(bharat_user_buildopts INTERFACE
     __USER__=1
     $<$<BOOL:${BHARAT_PROFILE_MMU_FULL}>:BHARAT_PROFILE_MMU_FULL=1>

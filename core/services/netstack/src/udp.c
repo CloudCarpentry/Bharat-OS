@@ -14,6 +14,9 @@ int udp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
     udphdr_t *udph = (udphdr_t *)netbuf_data(nb);
     uint16_t udp_len = bnet_ntohs(udph->len);
 
+    if (nb->flags & NETBUF_F_RX_L4_CSUM_BAD) {
+        return -1;
+    }
     if (udp_len < sizeof(udphdr_t)) {
         return -1; // Invalid UDP length (smaller than 8-byte header)
     }
@@ -24,18 +27,13 @@ int udp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
 
     uint16_t orig_check = udph->check;
     if (orig_check != 0) {
-        if (nb->flags & NETBUF_F_RX_L4_CSUM_BAD) {
-            return -1;
-        }
-        if (!(nb->flags & NETBUF_F_RX_L4_CSUM_OK)) {
-            udph->check = 0;
-            uint16_t calc_check = net_csum_udp_ipv4(udph, udp_len, src_ip, dst_ip);
-            if (orig_check != calc_check) {
-                udph->check = orig_check;
-                return -1; // Checksum failed
-            }
+        udph->check = 0;
+        uint16_t calc_check = net_csum_udp_ipv4(udph, udp_len, src_ip, dst_ip);
+        if (orig_check != calc_check) {
             udph->check = orig_check;
+            return -1; // Checksum failed
         }
+        udph->check = orig_check;
     }
 
     uint16_t src_port = bnet_ntohs(udph->source);

@@ -24,7 +24,7 @@ LOCAL_CPU_VARS = {
 # Forbidden fields on any remote runqueue object
 FORBIDDEN_FIELDS = {
     "ready_queue", "ready_bitmap", "cfs_runqueue", "edf_runqueue",
-    "current_thread", "idle_thread", "sleeping_list", "blocked_list",
+    "current_thread", "idle_thread", "deadlines",
     "reap_head", "reap_tail", "free_thread_head", "free_process_head",
     "runnable_count", "lock"
 }

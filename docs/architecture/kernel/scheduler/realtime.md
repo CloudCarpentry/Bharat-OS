@@ -41,9 +41,10 @@ A launcher gives a program a budget on a CPU with `BH_PROCESS_OP_SET_BUDGET`, op
 - **It is all or nothing.** The kernel never promises more than the whole CPU. The first program gives what nobody
   has. Any other launcher gives a part of its own budget. The time goes back when the program is reaped.
 - **At most 7 programs** have a budget on a CPU, and a period lasts from one tick to 10 seconds.
-- **A program can run for a little too long**, until the next tick or the end of its system call. The next period
-  then has less for it. [How long](../../../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#what-was-measured), and what
-  else delays a program, is in the review of part D.
+- **The timer interrupts when the budget is used up**, also between two ticks, and when a period starts. A program can
+  still run for a little too long: until the interrupt is served, or to the end of its system call. The next period then has less for
+  it. [How long](../../../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#after-step-4a), and what else delays a
+  program, is in the review of part D.
 
 What to take care of in a product:
 
@@ -105,8 +106,8 @@ where on they wait. The reasons are in [ADR-057](../../../adr/ADR-057-time-budge
 - **It counts for threads of the kernel and for programs with a priority from 24 on** that have no budget on that CPU.
 - **When it is used up**, real-time programs with a budget run before such programs until the next period. Kernel threads
   still go first, and the system programs still get all time that the others leave.
-- **It holds on average, not in each single period.** The kernel notices at a tick that the time is used up, or later if it
-  is busy, and takes the difference from the next period. So do not give programs all of the rest if they need their whole
+- **It holds on average, not in each single period.** The timer interrupts when the time is used up, but the kernel may
+  be busy just then. It takes the difference from the next period. So do not give programs all of the rest if they need their whole
   budget in every period.
 - **Leave out CPUs without real-time programs**, like CPU 0 in the profile RT with four CPUs.
 - **It does not help against a program without a budget.** Use it together with `BHARAT_SCHED_BUDGET_REQUIRED`.
@@ -115,7 +116,7 @@ where on they wait. The reasons are in [ADR-057](../../../adr/ADR-057-time-budge
 In such a build `rt-supervisor` starts a program that never stops, with all time that it can get. On its own CPU it then
 computes too, for 20 periods in its code and 20 in system calls. It prints `RT_PROGRAMS: SYSTEM_TIME` if it could not
 give the kept time away, went on itself, and the program used up its budget in at least half of the periods. There the program has
-2 ms less than it could get, because of such a late tick.
+2 ms less than it could get, because of such work in the kernel.
 
 ### Time for locks
 
@@ -142,7 +143,7 @@ waits on another CPU. So a product can keep a little time for such threads on ea
 - **With 0, a holder rests as before**, and without a budget on this CPU it gets no real-time priority from a lock. If
   threads of a program share locks between a real-time CPU and one for background work, keep some time on that second CPU.
 - **Programs can only get the rest**, as with the time for the system. Both together must be less than the period.
-- **It also holds on average**, and the kernel notices the end at a tick.
+- **It also holds on average**, for the same reason.
 - **Choose it from the longest work under a lock**, measured on the board. What a holder needs beyond its budget has to fit.
 
 In such a build `rt-supervisor` starts a program whose holder gets nothing of the budget, because a more urgent thread of
@@ -162,8 +163,8 @@ capability when the work is done. It then sleeps until the next period.
   periods in which the budget was used up. It can also name an endpoint, and is woken when a count grows.
 - **The kernel does nothing else about it.** To end the program, start it again or go to a safe state is a decision of
   the supervisor.
-- **A period begins at a tick**, so a program can wake up to one tick late, and later beside programs that keep the
-  kernel busy, see [Measured response times](#measured-response-times).
+- **The sleep ends at the start of the period**, also between two ticks. Beside programs that keep the kernel busy the program runs
+  later, see [Measured response times](#measured-response-times).
 
 ### Whether all programs are in time
 
@@ -208,8 +209,13 @@ priority with `sched_setscheduler()` or `pthread_setschedparam()`, from 1 to 13,
 
 No other thread interrupts the kernel. So long work makes pauses itself: `sched_pause_long_work()` between two steps lets
 a thread of **higher** priority run, or in the fair policy one that has had less time. Afterwards the work goes on, on the
-same CPU. The start of a program pauses after each page that is loaded, and the end after each page and each capability
-that is given back.
+same CPU.
+
+| Work | Pauses |
+|---|---|
+| Start of a program | After each page that is loaded |
+| End of a program | After 8 pages, and after each capability that is given back |
+| A program takes memory, changes its rights or gives it back | After 8 pages, or 32 that it shares with a copy of itself. For one flush of the TLBs 64 pages that follow each other go together |
 
 - **It pauses only in work that is marked** with `sched_begin_long_work()`. The same functions run in places where no
   other thread may, for example in the scheduler, and there the call does nothing.
@@ -217,6 +223,9 @@ that is given back.
 - **Others see no half-built program.** A new one counts as being launched until it is complete, and an ended one cannot
   be found any more. Of two threads that would remove the same program, one does it.
 - **No lock is held in a pause.** Whoever adds one must also check what the other threads of that CPU may change.
+- **One thread of a program at a time changes its memory layout**, also over pauses (`aspace_begin_change()`). Another one that wants to
+  waits, and lends its priority to the first, as with a [lock that knows its holder](#locks-with-priority-inheritance). Who only
+  uses memory does not wait, also when a page is missing.
 
 **A real-time program with a budget goes before such work of any priority.** `init`, `rt-supervisor` and the process
 manager have a higher priority than real-time programs. When they start or end a program, a program of priority 8 to 23
@@ -328,11 +337,16 @@ the change, in another part of the benchmark. The cause is not known. 13 of 4,00
 - **An urgent program waits for the kernel, not for ordinary programs.** Its response time beside them has the size of the
   time in the kernel. Of 3,000 periods beside them it finished none
   too late in these boots. In earlier ones it was one or two.
-- **Periods start 0.7 to 0.9 ms late beside ordinary programs, in the median**, on the Cortex-A72. Other boots gave up
-  to 1.3 ms. It was 3.0 to 3.6 ms before the kernel [counted lost ticks](idle-cpus.md#lost-ticks) and kept them on schedule.
+- **Beside ordinary programs, one that waits for its period runs 0.7 to 0.9 ms after the start, in the median**, on the Cortex-A72, and
+  2.8 to 3.7 ms at most. It was 1.2 to 1.8 ms, and 7 to 11 ms at most, before sleeps [ended at their
+  time](../hardware-adaptive/KTIMER-001-deadline-engine.md#how-a-cpu-keeps-its-deadlines). The benchmark prints it as "Ran again after the
+  start of its period". The table above is older, and its "Start of a period" counts from the soonest start.
 - **One piece of kernel work took up to 3 to 5 ms.** It was 7 to 10 ms before the start and the end of a program
-  [paused](#long-work-in-the-kernel). A long piece that is left takes back a right that went to a program on another CPU:
-  the kernel waits until that CPU has answered.
+  [paused](#long-work-in-the-kernel). Most of what was left waits for other CPUs, which the emulator makes very long: a flush of their
+  TLBs, or the answer when a right goes back that a program on another CPU has. With counted instructions and an ordinary
+  program on one CPU only, such a program ran again [13 to 24 µs after the start of its period at
+  most](../../../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#large-changes-of-memory), also if its neighbour took and gave back 16 MiB at a time. Before the kernel
+  paused in that, it was up to 10 ms.
 - **The longest time in the kernel is many times the 99th percentile.** Do not use a percentile as `kernel_us` of
   `bharat/rt_response.h`. That needs the longest time on the real board, and a margin.
 - **The general-purpose profile has no periods**, because its fair policy has no budgets.
@@ -364,5 +378,4 @@ for programs.
   [work that pauses](#long-work-in-the-kernel), delays every other thread of that CPU. Its length is
   measured in an emulator only, and not proven.
 - **A copy of a program (`fork()`) is made in one piece**, because other threads may change its memory meanwhile.
-- **Nothing wakes while a CPU has its interrupts off.** What is due then comes at the next tick after that, although no
-  tick is lost any more.
+- **Nothing wakes while a CPU has its interrupts off.** What is due then comes as soon as they are on again.

@@ -2,8 +2,9 @@
 
 Updated by BH-NET-STREAM-001 (native stream reliability), BH-NET-P0-004A
 (TCP sender flow control and zero-window persist), BH-NET-P0-005A
-(adaptive RTT/RTO and retransmission reliability), and BH-NET-P0-006A
-(Reno-style congestion control and bounded fast recovery). See
+(adaptive RTT/RTO and retransmission reliability), BH-NET-P0-006A
+(Reno-style congestion control and bounded fast recovery), and
+BH-NET-P0-007A (bounded out-of-order reassembly and receive integrity). See
 `docs/reviews/BH-NET-STREAM-001.md` for implementation and runtime evidence.
 
 ## Socket Lifecycle
@@ -139,10 +140,20 @@ Updated by BH-NET-STREAM-001 (native stream reliability), BH-NET-P0-004A
 - **Missing / Future Milestones:**
   - Congestion control is a conservative Reno-style subset: duplicate ACKs do
     not inflate cwnd, new data is blocked during fast recovery, and there is
-    no SACK, CUBIC, or BBR. Because out-of-order receive reassembly is still
-    absent, recovery can fall back to timers and retransmit multiple segments
-    (observable under heavy loss or sudden latency increases).
-  - Window scaling and selective acknowledgement.
+    no CUBIC or BBR. Bounded SACK (BH-NET-P0-008A) improves multiple-loss
+    recovery but does not implement full RFC 6675. Retransmission timeouts can still reduce cwnd when
+    a sudden large RTT increase exceeds the current RTO; duplicate or reordered
+    signals can still cause spurious fast retransmits without SACK/timestamps.
+  - Window scaling is now supported as a bounded RFC 7323 subset (BH-NET-P0-009A):
+    Window Scale option (kind 3) negotiation in SYN/SYN-ACK, separate sender
+    and receiver shift counts 0..14 with clamping of excessive values,
+    wider internal 32-bit window representation, scaled encode/decode,
+    legacy unscaled compatibility, and SYN/SYN-ACK windows remain unscaled.
+    Selective acknowledgement is supported as a bounded subset
+    (BH-NET-P0-008A): SACK permitted negotiation, receiver SACK blocks from
+    the reassembly pool, a fixed scoreboard over the retransmission pool,
+    selective retransmission, and recovery completion. Full RFC 6675 is not
+    implemented.
 
 ## Reception Behavior (RX)
 - **Supported:**
@@ -153,7 +164,55 @@ Updated by BH-NET-STREAM-001 (native stream reliability), BH-NET-P0-004A
     (wraparound-safe).
   - Socket lookup routing and peer tuple checking.
   - In-order payload delivery, overlapping retransmission trimming, and
-    duplicate ACKs for out-of-order segments.
+    cumulative ACKs for out-of-order segments.
+  - Bounded out-of-order reassembly (BH-NET-P0-007A): a fixed shared static
+    pool of 16 segment slots (1,460 payload bytes each) with per-socket quotas
+    (default 8,192 bytes and 8 segments) and a global byte budget (default
+    16,384 bytes). Pool slots and default limits are compile-time overridable;
+    `tcp_set_reassembly_config()` configures the global byte budget, per-socket
+    byte quota, and per-socket segment quota at runtime. A zero limit disables
+    reassembly.
+  - Segment retention uses modular 32-bit sequence ordering and wrap-safe
+    comparisons. Duplicate out-of-order segments that add no new bytes are
+    detected and counted. Partial overlaps are trimmed; complete overlaps are
+    duplicates. Adjacent contiguous entries for a socket coalesce when the
+    combined payload fits one slot. Retained bytes are never overwritten:
+    conflicting retransmissions use a deterministic first-wins policy and are
+    counted as conflicting overlap bytes.
+  - Receive-window validation clips payload to the advertised window boundary;
+    out-of-window and invalid sequence numbers are rejected without retaining
+    bytes or advancing `RCV.NXT`. Retained out-of-order bytes are charged
+    against available receive-buffer capacity (`tcp_window - tcp_ooo_bytes`) as
+    the admission budget for new out-of-order data and in diagnostics, so a
+    socket never retains more payload than its advertised receive window.
+  - Contiguous delivery drains queued entries strictly in sequence order when
+    `RCV.NXT` reaches them. `RCV.NXT` advances only for bytes accepted by the
+    application callback, and out-of-order payload is never exposed early. An
+    in-order segment that fills the earliest gap is delivered without needing a
+    reassembly slot, so pool exhaustion or a full quota cannot block gap-fill
+    progress. Refused data remains unacknowledged for retransmission and
+    cumulative ACK correctness is preserved.
+  - Out-of-order `FIN` is queued with its sequence number and applied only when
+    `RCV.NXT` reaches the FIN sequence, so EOF and `CLOSE_WAIT`/`FIN_WAIT`
+    transitions never happen before preceding payload is delivered.
+  - Reassembly state and pool entries are cleared on close, reset, abort, retry
+    timeout, `TIME_WAIT`, listener reuse, connect reuse, and socket close. Pool
+    entries are isolated per connection; resetting one socket releases only its
+    entries. Retained-buffer diagnostics are provided through
+    `tcp_reassembly_diagnostics_t` and `tcp_get_reassembly_diagnostics()`, plus
+    global counters in `tcp_diagnostics_t`.
+  - Bounded SACK (BH-NET-P0-008A): SACK Permitted option negotiation in SYN
+    and SYN-ACK with separate directional permission state; strict TCP option,
+    data-offset, padding, and checksum validation; safe handling of unknown
+    options; legacy cumulative ACK operation when SACK is unavailable.
+    Receiver SACK blocks are generated from actually retained reassembly-pool
+    ranges, coalesced, ordered with the most recently received block first,
+    and clipped to option space. Sender scoreboard reuses the retransmission
+    pool, validates SACK ranges against the outstanding send interval,
+    handles duplicate, overlapping, reordered, stale, and invalid blocks,
+    performs selective retransmission of missing ranges, and cleans up on
+    cumulative ACK, timeout, RST, abort, and TIME_WAIT. Receiver reneging and
+    RTO recovery remain safe; SACK never makes a connection unable to recover.
   - Full state transitions on incoming `SYN`, `ACK`, `FIN`, and `RST`.
   - `RST` responses for unbound/closed ports and unacceptable ACKs (without
     replying to incoming `RST`).
@@ -167,7 +226,33 @@ Updated by BH-NET-STREAM-001 (native stream reliability), BH-NET-P0-004A
   - Buffered bytes are delivered before orderly EOF (`NETSTACK_IPC_ERR_EOF`).
     Empty receives distinguish `AGAIN`, `EOF`, `RESET`, `REFUSED`, `TIMEOUT`,
     and `STATE`. UDP keeps bounded datagram-drop behavior.
+- **Supported (BH-NET-P0-009B):**
+  - Configurable bounded receive-buffer capacity with widened 32-bit ring indices
+    and counters, overflow-safe wraparound, exhaustion handling, and advertised
+    window updates based on real available capacity.
+  - Configurable retransmission-pool capacity, per-socket retransmission quotas,
+    global outstanding-payload budget, reassembly-pool capacity, and per-socket
+    reassembly quotas. Retransmission pool usage is bounded and fair per
+    connection.
+  - Profile-aware network memory defaults preserve the existing default memory
+    consumption; larger buffers require explicit configuration.
+  - Window scaling and SACK behaviour from BH-NET-P0-009A/BH-NET-P0-008A are
+    preserved.
 - **Missing / Future Milestones:**
-  - Out-of-order segment reassembly buffer (host simulation uses cumulative
-    ACK recovery and drops out-of-order payload until retransmitted).
+  - Window scaling is supported as a bounded RFC 7323 subset (BH-NET-P0-009A);
+    timestamps remain unsupported. SACK is supported as a bounded subset
+    (BH-NET-P0-008A): SACK permitted negotiation, receiver SACK blocks from
+    the reassembly pool, a fixed scoreboard over the retransmission pool,
+    selective retransmission, and recovery completion. Full RFC 6675 is not
+    implemented. Overlap policy is first-wins;
+    conflicting retransmissions are not renegotiated. Segment slots hold at
+    most 1,460 payload bytes (larger payloads are stored as bounded chunks
+    subject to quotas). Out-of-order data that exceeds per-socket/global
+    quotas is refused safely and recovered by retransmission. The advertised
+    ACK window field remains the application-provided receive capacity, while
+    retained out-of-order bytes are charged against the internal admission
+    budget so cumulative duplicate-ACK qualification from BH-NET-P0-006A is
+    preserved.
+  - Native QEMU/runtime qualification for reassembly is NOT_RUN (host tests
+    and deterministic simulation evidence only).
   - Real virtio-net packet RX path (current service driver path is stubbed).

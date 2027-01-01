@@ -377,6 +377,7 @@ target_compile_options(bharat_mm_accel PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffreesta
 if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ONLY)
     add_library(bharat_mm_aspace OBJECT
         src/mm/vm/aspace/aspace.c
+        src/mm/vm/aspace/aspace_change.c
         src/mm/vm/aspace/vm_space.c
         src/mm/vm/aspace/vm_region_index.c
         src/mm/user_range.c
@@ -743,7 +744,7 @@ if(BHARAT_RESPONSE_BENCHMARK)
     foreach(name hal_irq_save_disable hal_irq_restore hal_cpu_disable_interrupts
             hal_cpu_enable_interrupts hal_cpu_wait_for_interrupt trap_handle
             bh_syscall_entry_dispatch arch_enter_user arch_context_switch cap_invoke
-            sched_pause_long_work sched_on_timer_tick sched_handle_ipi)
+            sched_pause_long_work sched_on_timer_tick sched_on_timer_event sched_handle_ipi)
         target_link_options(kernel.elf PRIVATE "LINKER:--wrap=${name}")
     endforeach()
 endif()

@@ -267,8 +267,7 @@ static void test_lower_priority_waits(void) {
   sched_handle_ipi(HAL_IPI_RESCHEDULE); /* low became ready since the last choice */
   assert(rq->current_thread == high && high->state == THREAD_STATE_RUNNING);
   for (uint32_t i = 0; i < 10U * high->time_slice_ticks; ++i) {
-    g_now += BH_KTIME_NS_PER_MS;
-    sched_on_timer_tick();
+    next_tick();
     assert(rq->current_thread == high);
     sched_handle_ipi(HAL_IPI_RESCHEDULE);
     assert(rq->current_thread == high);
@@ -279,7 +278,7 @@ static void test_lower_priority_waits(void) {
   bh_thread_t *equal = ready_thread();
   equal->affinity_mask = 1U; /* no other CPU takes it */
   assert(sched_set_priority(equal->thread_id, 30U) == 0);
-  for (uint32_t i = 0; i < 4U * high->time_slice_ticks; ++i) sched_on_timer_tick();
+  for (uint32_t i = 0; i < 4U * high->time_slice_ticks; ++i) next_tick();
   assert(equal->context_switch_count >= 1U && high->context_switch_count >= 2U);
   assert(low->context_switch_count == 0U);
 
@@ -287,14 +286,14 @@ static void test_lower_priority_waits(void) {
   assert(sched_terminate_tid(equal->thread_id) == K_OK);
   run_all(3U);
   g_cpu = 0U;
-  while (rq->current_thread != high) sched_on_timer_tick();
+  while (rq->current_thread != high) next_tick();
   bh_thread_yield();
   assert(rq->current_thread == low);
-  sched_on_timer_tick();
+  next_tick();
   assert(rq->current_thread == high);
   sched_sleep(3U);
   assert(rq->current_thread == low);
-  for (uint32_t i = 0; i < 4U; ++i) sched_on_timer_tick();
+  for (uint32_t i = 0; i < 4U; ++i) next_tick();
   assert(rq->current_thread == high);
 }
 

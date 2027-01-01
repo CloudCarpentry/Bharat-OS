@@ -225,7 +225,6 @@ void sched_reset_core_runqueues(void) {
     rq->ready_added = false;
     rq->tick_running = false;
     rq->tick_stopped = false;
-    rq->tick_counted = false;
     rq->idle_for_a_tick = false;
     rq->tick_time = 0U;
     rq->tick_length = 0U;
@@ -243,8 +242,7 @@ void sched_reset_core_runqueues(void) {
     rq->inbox_drains = 0U;
     rq->remote_preemptions = 0U;
     spin_lock_init(&rq->lock);
-    list_init(&rq->sleeping_list);
-    list_init(&rq->blocked_list);
+    sched_deadline_queue_init(&rq->deadlines);
     list_init(&rq->retired_list);
 
     if (SCHED_HAS_OTHER_CPUS) {
@@ -377,7 +375,6 @@ static bh_thread_t *sched_create_bootstrap_thread(bh_process_t *parent,
   slot->ai_ctx.thread_id = (uint32_t)slot->thread.thread_id;
   slot->thread.ai_sched_ctx = &slot->ai_ctx;
   list_init(&slot->run_node);
-  list_init(&slot->wait_node);
 
   if (kind == SCHED_BOOTSTRAP_IDLE) {
     slot->thread.flags |= BH_THREAD_FLAG_IDLE;
@@ -680,7 +677,6 @@ static bh_thread_t *create_thread(bh_process_t *parent, void (*entry_point)(void
   slot->thread.rt_attr.period_ticks = 0;
   slot->thread.rt_attr.deadline_ticks = 0;
 
-  slot->thread.wake_deadline_ticks = 0U;
   slot->thread.context_switch_count = 0U;
   slot->creation_core_id = current_core;
 
@@ -723,7 +719,6 @@ static bh_thread_t *create_thread(bh_process_t *parent, void (*entry_point)(void
   slot->thread.ai_sched_ctx = &slot->ai_ctx;
 
   list_init(&slot->run_node);
-  list_init(&slot->wait_node);
 
   if (parent) {
     ++parent->threads;
@@ -845,6 +840,7 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
     /* It went to sleep or blocked and was woken before it left the CPU, so it is
      * READY and off the queue. Left so, the next preemption would lose it. */
     next->state = THREAD_STATE_RUNNING;
+    sched_budget_set_timer(&g_cpu_locals[core_id].runqueue);
     hal_irq_restore(irq_state);
     return;
   }
@@ -916,6 +912,7 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
   next->state = THREAD_STATE_RUNNING;
   sched_account_context_switch(rq, next);
   g_cpu_locals[core_id].runqueue.current_thread = next;
+  sched_budget_set_timer(rq);
   sched_publish_load(rq);
   /* Owner-core state: privilege-entry assembly consumes this stack top. */
   g_cpu_locals[core_id].kernel_stack =

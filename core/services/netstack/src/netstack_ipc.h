@@ -7,7 +7,17 @@
  * Zero raw pointers, zero architecture-dependent long/size_t fields. */
 
 #define NETSTACK_IPC_MAX_PAYLOAD 256u
-#define NETSTACK_IPC_RX_CAP      512u
+#ifndef NETSTACK_IPC_RX_CAP
+#if defined(BHARAT_PROFILE_MPU_ONLY) || defined(BHARAT_PROFILE_MPU)
+#define NETSTACK_IPC_RX_CAP 128u
+#elif defined(BHARAT_PROFILE_MMU_LITE) || defined(BHARAT_PROFILE_EMBEDDED)
+#define NETSTACK_IPC_RX_CAP 256u
+#elif defined(BHARAT_PROFILE_EDGE)
+#define NETSTACK_IPC_RX_CAP 512u
+#else
+#define NETSTACK_IPC_RX_CAP 512u
+#endif
+#endif
 /* Bounded UDP receive queue: whole datagrams, never byte streams. */
 #define NETSTACK_IPC_UDP_QUEUE_DEPTH 4u
 #define NETSTACK_PRIV_PORT_LIMIT 1024u
@@ -86,6 +96,15 @@ typedef struct {
 } netstack_ipc_caller_t;
 
 void netstack_ipc_init(void);
+
+/* Configure bounded TCP receive-buffer capacity. Capacity must not exceed
+ * NETSTACK_IPC_RX_CAP. A value of 0 makes the receive buffer exhausted. */
+int netstack_ipc_set_rx_capacity(uint32_t capacity);
+uint32_t netstack_ipc_get_rx_capacity(void);
+int netstack_ipc_set_rx_buffer_capacity(uint32_t capacity);
+uint32_t netstack_ipc_get_rx_buffer_capacity(void);
+int netstack_ipc_set_receive_buffer_capacity(uint32_t capacity);
+uint32_t netstack_ipc_get_receive_buffer_capacity(void);
 
 int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
                             const netstack_ipc_req_t *req,

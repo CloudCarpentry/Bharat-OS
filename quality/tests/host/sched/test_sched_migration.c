@@ -198,10 +198,10 @@ static void test_a_turn_without_end_does_not_keep_others_out(void) {
   const uint64_t before = rq->total_ticks;
   for (uint32_t i = 0; i < 2U * SCHED_DEFAULT_SLICE_TICKS; ++i) {
     sched_note_irq_origin(true);
-    sched_on_timer_tick();
+    next_tick();
   }
   sched_note_irq_origin(false);
-  sched_on_timer_tick();
+  next_tick();
   assert(rq->total_ticks == before + 2U * SCHED_DEFAULT_SLICE_TICKS + 1U);
   assert(rq->current_thread == computes);
 }
@@ -520,7 +520,7 @@ static void test_priority_and_wake_follow_the_owner(void) {
   /* A tick that arrived in the system call ends the sleep before it began. The thread
    * keeps the CPU and must be RUNNING, or its next preemption would not queue it. */
   rq_of(1U)->deferred_ticks = 2U;
-  sched_sleep(1U);
+  sched_sleep_until(g_now);
   assert(rq_of(1U)->current_thread == t && t->state == THREAD_STATE_RUNNING);
   run_all(20U);
   assert_settled_on(t, 1U);
@@ -1741,7 +1741,6 @@ static void test_lost_ticks_are_counted(void) {
   sched_rq_t *rq = rq_of(1U);
   bh_thread_t *t = thread_create_detached(NULL, entry);
   assert(t && sched_enqueue(t, 1U) == 0);
-  t->wake_deadline_ticks = 0U;
   while (sched_current_thread() != t) {
     g_now += MS;
     timer_interrupt();
@@ -1761,7 +1760,8 @@ static void test_lost_ticks_are_counted(void) {
   g_now += 5U * MS;
   assert(sched_get_ticks() == start + 5U && rq->total_ticks == start);
   sched_sleep(10U);
-  assert(busy->wake_deadline_ticks == start + 15U);
+  assert(sched_find_thread_slot_by_tid(busy->thread_id)->deadline.when ==
+         sched_time_of_tick(rq, start + 15U));
 
   /* The one that interrupted the kernel is not counted twice */
   (void)busy_cpu();
@@ -1838,6 +1838,102 @@ static void test_deadlines_end_the_idle_sleep(void) {
   g_async_request = NULL;
 }
 
+/* After a tick of that CPU nobody there still waits for a time that has come. Who sleeps has a
+ * time, on the CPU that has the thread, and the first one is the earliest. */
+static uint32_t check_deadlines(uint32_t cpu, bh_thread_t *const *threads, uint32_t count) {
+  const sched_rq_t *rq = rq_of(cpu);
+  const sched_deadline_t *first = sched_deadline_first(&rq->deadlines);
+  uint64_t earliest = UINT64_MAX;
+  uint32_t timed = 0U;
+  for (uint32_t i = 0U; i < count; ++i) {
+    const bh_thread_t *t = threads[i];
+    const thread_slot_t *slot = sched_find_thread_slot_by_tid(t->thread_id);
+    assert(slot->is_timed == (t->state == THREAD_STATE_SLEEPING || t->state == THREAD_STATE_BLOCKED));
+    if (t->owner_cpu != cpu || !slot->is_timed) continue;
+    assert(slot->deadline.when > sched_time_now(rq));
+    if (slot->deadline.when < earliest) earliest = slot->deadline.when;
+    ++timed;
+  }
+  assert(timed == 0U ? first == NULL : first != NULL && first->when == earliest);
+  return timed;
+}
+
+/* Threads sleep, wait for messages with a limit, are woken from anywhere, and move. One CPU does
+ * not run for some time. */
+static void test_deadlines_while_threads_move(void) {
+  enum { THREADS = 40 };
+  reset();
+  bh_thread_t *threads[THREADS];
+  uint32_t random = 7U, most = 0U, timeouts = 0U, moved = 0U;
+  for (uint32_t i = 0U; i < THREADS; ++i) {
+    g_cpu = i % CPUS;
+    threads[i] = thread_create_detached(NULL, entry);
+    assert(threads[i] && sched_enqueue(threads[i], g_cpu) == 0);
+  }
+  for (uint32_t round = 0U; round < 20000U; ++round) {
+    random = random * 1103515245U + 12345U;
+    const uint32_t pick = random >> 8U;
+    const uint32_t cpu = round % CPUS;
+    if (cpu == 0U) g_now += MS;
+    if (cpu == CPUS - 1U && (round / 200U) % 5U == 0U) continue; /* it stands still */
+    tick(cpu);
+    const uint32_t timed = check_deadlines(cpu, threads, THREADS);
+    if (timed > most) most = timed;
+    bh_thread_t *current = sched_current_thread();
+    if (current != rq_of(cpu)->idle_thread) {
+      if (current->ipc_wakeup_reason == -3) {
+        ++timeouts;
+        current->ipc_wakeup_reason = 0;
+      }
+      if (pick % 4U == 0U) {
+        const uint32_t where = 1U << (pick / 4U % CPUS);
+        moved += sched_set_affinity(current->thread_id, where) == 0 ? 1U : 0U;
+      } else if (pick % 4U == 1U) {
+        current->ipc_deadline_ticks = rq_of(cpu)->total_ticks + 1U + pick / 4U % 30U;
+        sched_block();
+      } else {
+        sched_sleep(1U + pick / 4U % 50U);
+      }
+    }
+    if (pick % 3U == 0U) {
+      g_cpu = cpu;
+      bh_thread_t *other = threads[pick / 3U % THREADS];
+      if (other->state == THREAD_STATE_BLOCKED) other->ipc_deadline_ticks = 0U; /* a message */
+      (void)sched_wake_tid(other->thread_id);
+    }
+  }
+  assert(most > 5U && timeouts > 100U && moved > 100U);
+  /* All of them wake up in the end */
+  for (uint32_t i = 0U; i < 200U; ++i) {
+    g_now += MS;
+    for (uint32_t cpu = 0U; cpu < CPUS; ++cpu) {
+      tick(cpu);
+      (void)check_deadlines(cpu, threads, THREADS);
+    }
+  }
+  for (uint32_t cpu = 0U; cpu < CPUS; ++cpu) assert(!sched_deadline_first(&rq_of(cpu)->deadlines));
+}
+
+/* Another CPU has the message for a thread, and its request to wake it comes after the limit */
+static void test_message_beats_the_time_limit(void) {
+  sched_rq_t *rq = idle_cpu();
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t && sched_enqueue(t, 1U) == 0);
+  sched_reschedule();
+  assert(sched_current_thread() == t);
+  t->ipc_wakeup_reason = 0;
+  t->ipc_deadline_ticks = rq->total_ticks + 2U;
+  sched_block();
+  t->ipc_deadline_ticks = 0U; /* by the other CPU */
+  for (uint32_t i = 0U; i < 4U; ++i) {
+    g_now += MS;
+    timer_interrupt();
+  }
+  assert(t->state == THREAD_STATE_BLOCKED && !sched_deadline_first(&rq->deadlines));
+  assert(sched_wake_tid(t->thread_id) == 0);
+  assert(t->state == THREAD_STATE_READY && t->ipc_wakeup_reason == 0);
+}
+
 /* Work that only a tick would look at */
 static void test_work_keeps_the_tick(void) {
   sched_rq_t *rq = idle_cpu();
@@ -1911,7 +2007,7 @@ static void test_timer_during_an_idle_interrupt(void) {
   g_after_switch = timer_ends_the_sleep_again;
   sched_note_irq_origin(true);
   sched_handle_ipi(HAL_IPI_RESCHEDULE);
-  assert(rq->total_ticks == start + 3U && rq->deferred_ticks == 0U && !rq->tick_counted);
+  assert(rq->total_ticks == start + 3U && rq->deferred_ticks == 0U);
 }
 
 /* All CPUs take their timer interrupts when they are due. */
@@ -2342,6 +2438,8 @@ int main(void) {
   test_lost_ticks_are_counted();
   test_load_is_shared_despite_lost_ticks();
   test_deadlines_end_the_idle_sleep();
+  test_deadlines_while_threads_move();
+  test_message_beats_the_time_limit();
   test_work_keeps_the_tick();
   test_timer_during_an_idle_interrupt();
   test_idle_cpus_still_work_together();

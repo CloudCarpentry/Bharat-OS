@@ -58,6 +58,35 @@ static void socket_reset_tcp(socket_t *s) {
     s->tcp_cc_state = TCP_CC_SLOW_START;
     s->tcp_cc_in_recovery = 0;
     s->tcp_cc_last_tx_valid = 0;
+    s->tcp_ooo_segments = 0;
+    s->tcp_ooo_bytes = 0;
+    s->tcp_ooo_fin_pending = 0;
+    s->tcp_ooo_fin_reserved = 0;
+    s->tcp_ooo_fin_seq = 0;
+    s->tcp_ooo_stored_segments = 0;
+    s->tcp_ooo_duplicate_segments = 0;
+    s->tcp_ooo_overlap_segments = 0;
+    s->tcp_ooo_conflicting_overlaps = 0;
+    s->tcp_ooo_pool_exhaustions = 0;
+    s->tcp_ooo_hits = 0;
+    s->tcp_sack_permitted_local = 0;
+    s->tcp_sack_permitted_remote = 0;
+    s->tcp_sack_last_valid = 0;
+
+    s->tcp_wscale_local = 0;
+    s->tcp_wscale_remote = 0;
+    s->tcp_wscale_permitted_local = 0;
+    s->tcp_wscale_permitted_remote = 0;
+    s->tcp_window_scale_local = 0;
+    s->tcp_window_scale_remote = 0;
+    s->tcp_rcv_wscale = 0;
+    s->tcp_snd_wscale = 0;
+    s->tcp_window_scale = 0;
+    s->tcp_peer_window_scale = 0;
+    s->tcp_sack_last_seq = 0;
+    s->tcp_sack_last_len = 0;
+    s->tcp_sack_blocks_received = 0;
+    s->tcp_sack_invalid_blocks = 0;
     s->tcp_parent_id = -1;
     s->tcp_backlog = 0;
     s->tcp_accept_count = 0;
@@ -113,6 +142,16 @@ int socket_create_child(int parent_id, uint32_t local_ip, uint16_t local_port,
     child->tcp_remote_ip = remote_ip;
     child->tcp_remote_port = remote_port;
     child->tcp_window = parent->tcp_window;
+    child->tcp_wscale_local = parent->tcp_wscale_local;
+    child->tcp_wscale_remote = parent->tcp_wscale_remote;
+    child->tcp_wscale_permitted_local = parent->tcp_wscale_permitted_local;
+    child->tcp_wscale_permitted_remote = parent->tcp_wscale_permitted_remote;
+    child->tcp_window_scale_local = parent->tcp_window_scale_local;
+    child->tcp_window_scale_remote = parent->tcp_window_scale_remote;
+    child->tcp_rcv_wscale = parent->tcp_rcv_wscale;
+    child->tcp_snd_wscale = parent->tcp_snd_wscale;
+    child->tcp_window_scale = parent->tcp_window_scale;
+    child->tcp_peer_window_scale = parent->tcp_peer_window_scale;
     child->tcp_initial_rto_ms = parent->tcp_initial_rto_ms;
     child->tcp_rto_ms = child->tcp_initial_rto_ms;
     child->tcp_max_retries = parent->tcp_max_retries;
@@ -178,6 +217,7 @@ int socket_close(int id) {
     }
 
     detach_from_parent(s);
+    tcp_reasm_clear_socket(id);
     tcp_retx_clear_socket(id);
     s->state = SOCK_STATE_CLOSED;
     s->id = -1;
@@ -196,8 +236,8 @@ int socket_set_rx_callback(int id, void (*callback)(int, uint32_t, uint16_t, con
     return 0;
 }
 
-int socket_set_tcp_rx_deliver(int id, uint16_t (*callback)(int, uint32_t, uint16_t,
-                                                             const uint8_t *, uint16_t, uint16_t *)) {
+int socket_set_tcp_rx_deliver(int id, uint32_t (*callback)(int, uint32_t, uint16_t,
+                                                             const uint8_t *, uint16_t, uint32_t *)) {
     if (id < 0 || id >= MAX_SOCKETS || sockets[id].state == SOCK_STATE_CLOSED) return -1;
     sockets[id].tcp_rx_deliver = callback;
     return 0;

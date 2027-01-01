@@ -95,7 +95,7 @@ The kernel uses some low addresses itself, for its image or for devices. `hal_mm
 | `futex` | Wait, wake, both with a bit set, and requeue. Lock, try and unlock for `PTHREAD_PRIO_INHERIT` |
 | `exit` | Ends the calling thread, and wakes the one that joins it. If the first thread calls it, it ends like the others, and the program goes on until its last thread has ended |
 | `exit_group` | Ends the whole program. `exit()` and the return from `main()` use it |
-| `sched_yield`, `nanosleep`, `clock_nanosleep` | As on Linux. The length of a sleep is rounded up to the next tick |
+| `sched_yield`, `nanosleep`, `clock_nanosleep` | As on Linux. A sleep ends at its time, also between two ticks of the kernel, and never before |
 | `pipe2`, `eventfd2`, `timerfd_create`, `epoll_*`, `poll`, `ppoll` | A thread that waits sleeps. A pipe holds 8 KiB, and writes of up to 4 KiB are not mixed. An end closes with its last file, also after `dup()`. `poll` takes up to 64 files, and so does an epoll instance. A write to a pipe without a reader sends `SIGPIPE`, and fails with `EPIPE` if the program ignores or handles that |
 | `sched_getaffinity` | Shows the CPUs that are on, for the calling thread and the program only |
 | `sched_setscheduler`, `sched_setparam` and their questions | See [Priorities of threads](#priorities-of-threads) |

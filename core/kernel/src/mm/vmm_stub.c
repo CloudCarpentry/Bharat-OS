@@ -206,6 +206,12 @@ kstatus_t demand_region_close(address_space_t *aspace, vm_region_t *region) {
     return K_ERR_UNSUPPORTED;
 }
 
+#if !defined(BHARAT_PROFILE_MPU_ONLY)
+uint32_t aspace_begin_change(address_space_t *aspace) { (void)aspace; return 0U; }
+void aspace_end_change(address_space_t *aspace, uint32_t begun) { (void)aspace; (void)begun; }
+void aspace_wait_for_change(address_space_t *aspace) { (void)aspace; }
+#endif
+
 void aspace_mark_poisoned(address_space_t *aspace) {
     if (aspace) {
         aspace->state = ASPACE_STATE_POISONED;

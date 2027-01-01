@@ -110,7 +110,7 @@ tcp_tx_status_t tcp_tx_ex(int sock_id, uint32_t dst_ip, uint16_t dst_port,
 int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data, uint16_t len);
 
 /* Update advertised receive window and emit a window-update ACK when synchronized. */
-int tcp_advertise_window(int sock_id, uint16_t window);
+int tcp_advertise_window(int sock_id, uint32_t window);
 
 /* Connection lifecycle operations */
 #define TCP_LISTEN_BACKLOG_MAX 8
@@ -135,7 +135,15 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 #define TCP_RTO_GRANULARITY_MS 1u
 #define TCP_MAX_RETRIES       5u
 #define TCP_RETX_MAX_PAYLOAD  1460u
-#define TCP_RETX_POOL_SIZE    32u
+#ifndef TCP_RETX_POOL_SIZE
+#if defined(BHARAT_PROFILE_MPU_ONLY) || defined(BHARAT_PROFILE_MPU)
+#define TCP_RETX_POOL_SIZE 8u
+#elif defined(BHARAT_PROFILE_MMU_LITE) || defined(BHARAT_PROFILE_EMBEDDED)
+#define TCP_RETX_POOL_SIZE 16u
+#else
+#define TCP_RETX_POOL_SIZE 32u
+#endif
+#endif
 #define TCP_TIME_WAIT_MS      2000u
 #define TCP_FIN_WAIT_2_MS     2000u
 #define TCP_PERSIST_INTERVAL_MS 250u
@@ -146,8 +154,42 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 /* Congestion control bounds (RFC 5681 baseline). Fixed-size, no allocation. */
 #define TCP_CC_MSS              1460u
 #define TCP_CC_INITIAL_CWND     4380u /* min(4*MSS, max(2*MSS, 4380)) */
+#ifndef TCP_CC_MAX_CWND
+/* A larger profile value is safe only with matching retransmission resources. */
 #define TCP_CC_MAX_CWND         65535u
+#endif
 #define TCP_CC_DUP_ACK_THRESHOLD 3u
+
+/* Bounded out-of-order reassembly. Compile-time overridable for
+ * memory-constrained MPU/MMU-Lite targets; runtime limits are configurable.
+ * A value of 0 disables reassembly (out-of-order payload is rejected safely). */
+#ifndef TCP_REASM_POOL_SLOTS
+#if defined(BHARAT_PROFILE_MPU_ONLY) || defined(BHARAT_PROFILE_MPU)
+#define TCP_REASM_POOL_SLOTS 4u
+#elif defined(BHARAT_PROFILE_MMU_LITE) || defined(BHARAT_PROFILE_EMBEDDED)
+#define TCP_REASM_POOL_SLOTS 8u
+#else
+#define TCP_REASM_POOL_SLOTS 16u
+#endif
+#endif
+#ifndef TCP_REASM_SEG_MAX_PAYLOAD
+#define TCP_REASM_SEG_MAX_PAYLOAD TCP_RETX_MAX_PAYLOAD
+#endif
+#ifndef TCP_REASM_DEFAULT_GLOBAL_BYTES
+#define TCP_REASM_DEFAULT_GLOBAL_BYTES 16384u
+#endif
+#ifndef TCP_REASM_DEFAULT_SOCK_BYTES
+#define TCP_REASM_DEFAULT_SOCK_BYTES 8192u
+#endif
+#ifndef TCP_REASM_DEFAULT_SOCK_SEGMENTS
+#define TCP_REASM_DEFAULT_SOCK_SEGMENTS 8u
+#endif
+
+/* Bounded SACK option capacity. Four 8-byte blocks fit the 40-byte TCP
+ * option space after the 20-byte base header. */
+#ifndef TCP_SACK_MAX_BLOCKS
+#define TCP_SACK_MAX_BLOCKS 4u
+#endif
 
 /* Controllable monotonic millisecond clock callback for timers and tests */
 typedef uint64_t (*tcp_clock_fn_t)(void *ctx);
@@ -203,7 +245,77 @@ typedef struct {
 } tcp_cc_diagnostics_t;
 
 int tcp_get_cc_diagnostics(int sock_id, tcp_cc_diagnostics_t *out);
+
+/* Bounded out-of-order reassembly diagnostics and runtime configuration. */
+typedef struct {
+    uint32_t bytes_retained;          /* retained OOO payload bytes on socket */
+    uint32_t segments_retained;       /* retained OOO queue entries on socket */
+    uint32_t available_rcv_bytes;     /* advertised capacity minus retained OOO */
+    uint32_t fin_pending;             /* 1 when an out-of-order FIN is queued */
+    uint32_t fin_seq;                 /* queued FIN sequence number */
+    uint32_t reassembly_hits;         /* OOO queue delivery events */
+    uint32_t stored_segments;         /* cumulative OOO segments stored */
+    uint32_t duplicate_segments;      /* cumulative OOO duplicates rejected */
+    uint32_t overlap_segments;        /* cumulative partial overlaps trimmed */
+    uint32_t conflicting_overlaps;    /* cumulative conflicting overlap bytes */
+    uint32_t pool_exhaustions;        /* cumulative resource refusals */
+    uint32_t global_bytes_used;       /* current global reassembly bytes */
+    uint32_t global_peak_bytes;       /* peak global reassembly bytes */
+    uint32_t global_segments_used;    /* current global reassembly entries */
+    uint32_t global_bytes_limit;      /* configured global byte limit */
+    uint32_t socket_bytes_limit;      /* configured per-socket byte limit */
+    uint32_t socket_segment_limit;    /* configured per-socket segment limit */
+} tcp_reassembly_diagnostics_t;
+
+int tcp_get_reassembly_diagnostics(int sock_id, tcp_reassembly_diagnostics_t *out);
+int tcp_set_reassembly_config(uint32_t global_bytes, uint32_t socket_bytes,
+                              uint8_t socket_segments);
+int tcp_set_reassembly_pool_config(uint32_t global_slots, uint32_t global_bytes,
+                                   uint32_t socket_bytes, uint8_t socket_segments);
+int tcp_set_reasm_pool_config(uint32_t global_slots, uint32_t global_bytes,
+                              uint32_t socket_bytes, uint8_t socket_segments);
+int tcp_set_reasm_config(uint32_t global_bytes, uint32_t socket_bytes,
+                         uint8_t socket_segments);
+void tcp_reasm_clear_socket(int sock_id);
+/* Bounded SACK diagnostics and configuration. */
+typedef struct {
+    uint32_t sack_permitted_local;    /* 1 when local advertised SACK permitted */
+    uint32_t sack_permitted_remote;   /* 1 when peer advertised SACK permitted */
+    uint32_t sack_blocks_received;    /* cumulative valid SACK blocks received */
+    uint32_t sack_invalid_blocks;     /* cumulative invalid/unaccepted SACK blocks */
+    uint32_t sacked_segments;         /* currently SACKed retx entries */
+    uint32_t missing_segments;        /* currently missing retx entries */
+    uint32_t selective_retransmissions; /* selective retransmissions emitted */
+    uint32_t scoreboard_entries;      /* occupied retx entries for this socket */
+    uint32_t recovery_boundary;       /* current fast-recovery boundary */
+} tcp_sack_diagnostics_t;
+
+int tcp_get_sack_diagnostics(int sock_id, tcp_sack_diagnostics_t *out);
+void tcp_set_sack_enabled(int enabled);
+int tcp_get_sack_enabled(void);
+void tcp_set_sack_config(int enabled);
+void tcp_sack_clear_socket(int sock_id);
+
+/* TCP window scaling (RFC 7323) configuration and cleanup. */
+void tcp_set_wscale_enabled(int enabled);
+int tcp_get_wscale_enabled(void);
+void tcp_set_wscale_config(int enabled);
+void tcp_set_window_scale_enabled(int enabled);
+int tcp_get_window_scale_enabled(void);
+void tcp_set_window_scale_config(int enabled);
+void tcp_set_window_scaling_enabled(int enabled);
+int tcp_get_window_scaling_enabled(void);
+void tcp_set_window_scaling_config(int enabled);
+void tcp_wscale_clear_socket(int sock_id);
+void tcp_window_scale_clear_socket(int sock_id);
+void tcp_window_scaling_clear_socket(int sock_id);
+void tcp_clear_window_scale_socket(int sock_id);
+
 int tcp_set_persist_config(int sock_id, uint32_t interval_ms, uint8_t max_probes);
+int tcp_set_rx_capacity(int sock_id, uint32_t capacity);
+int tcp_set_rx_buffer_capacity(int sock_id, uint32_t capacity);
+int tcp_set_receive_buffer_capacity(int sock_id, uint32_t capacity);
+uint32_t tcp_get_rx_capacity(int sock_id);
 int tcp_timer_tick(void);
 int tcp_timer_poll(uint64_t now_ms);
 
@@ -218,6 +330,15 @@ uint64_t tcp_next_wait_ms(void);
 uint32_t tcp_retx_queue_count(int sock_id);
 void tcp_retx_clear_socket(int sock_id);
 void tcp_retx_reset_all(void);
+int tcp_set_retx_pool_config(uint32_t global_entries, uint32_t per_socket_quota,
+                             uint32_t global_payload_bytes);
+int tcp_set_retx_pool_capacity(uint32_t global_entries);
+int tcp_set_retx_per_socket_quota(uint32_t quota);
+int tcp_set_retx_global_payload_budget(uint32_t bytes);
+int tcp_set_retransmission_pool_config(uint32_t global_entries, uint32_t per_socket_quota,
+                                      uint32_t global_payload_bytes);
+int tcp_set_retx_config_pool(uint32_t global_entries, uint32_t per_socket_quota,
+                             uint32_t global_payload_bytes);
 
 /* Lightweight lifecycle and resource diagnostics. Read-only snapshot; no
  * dynamic allocation and no effect on protocol state. */
@@ -247,6 +368,22 @@ typedef struct {
     uint32_t timeout_reductions;   /* timeout-induced cwnd reductions */
     uint32_t cc_backpressure;      /* sends rejected by congestion window */
     uint32_t peak_inflight_bytes;  /* largest peak in-flight per socket */
+    uint32_t reasm_bytes_used;     /* current global reassembly bytes */
+    uint32_t reasm_peak_bytes;     /* peak global reassembly bytes */
+    uint32_t reasm_segments_used;  /* current global reassembly entries */
+    uint32_t reasm_stored_segments;/* cumulative OOO segments stored */
+    uint32_t reasm_duplicate_segments; /* cumulative OOO duplicates */
+    uint32_t reasm_overlap_segments;   /* cumulative partial overlaps */
+    uint32_t reasm_conflicting_overlaps; /* cumulative conflicting bytes */
+    uint32_t reasm_pool_exhaustions;   /* cumulative resource refusals */
+    uint32_t reasm_hits;           /* OOO queue delivery events */
+    uint32_t reasm_fin_queued;     /* out-of-order FINs queued */
+    uint32_t sack_enabled;         /* global SACK enable state */
+    uint32_t wscale_enabled;       /* global window scaling enable state */
+    uint32_t window_scale_enabled; /* alias */
+    uint32_t sack_blocks_received; /* cumulative valid SACK blocks */
+    uint32_t sack_invalid_blocks;  /* cumulative invalid SACK blocks */
+    uint32_t sack_selective_retransmits; /* cumulative selective retransmissions */
 } tcp_diagnostics_t;
 
 void tcp_get_diagnostics(tcp_diagnostics_t *out);

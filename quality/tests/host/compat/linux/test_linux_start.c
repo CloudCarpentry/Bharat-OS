@@ -20,6 +20,7 @@
 #include "syscall/usercopy.h"
 #include "trap/syscall_status.h"
 #include "slab.h"
+#include "../../mm/aspace_change_stub.h"
 
 #define PAGE 4096U
 #define STACK_VA UINT64_C(0x3ffffe000)

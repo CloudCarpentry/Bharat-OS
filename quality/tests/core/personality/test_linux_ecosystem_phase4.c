@@ -18,6 +18,7 @@
 #include "mm/aspace.h"
 #include "sched/sched.h"
 #include "linux_syscall_numbers_x86_64.h"
+#include "../../host/mm/aspace_change_stub.h"
 
 // Mock kernel structures
 static bh_process_t g_test_proc;

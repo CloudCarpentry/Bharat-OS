@@ -12,7 +12,8 @@ extern "C" {
 typedef enum bh_ai_backend {
   BH_AI_BACKEND_SCALAR = 0,
   BH_AI_BACKEND_AVX2,
-  BH_AI_BACKEND_NEON
+  BH_AI_BACKEND_NEON,
+  BH_AI_BACKEND_AUTO /* by the size of the model. Never in a result. */
 } bh_ai_backend_t;
 
 typedef struct bh_ai_layer {

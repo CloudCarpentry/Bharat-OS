@@ -21,7 +21,7 @@ This has run in QEMU only. How much battery it saves on a device has not been me
 
 1. The CPU stays idle for one whole tick. A CPU that only waits a moment for a message keeps its tick, because programming the timer twice would cost more than it saves.
 2. `sched_tick_prepare_idle()` looks for work that only a tick would find. If there is some, the tick goes on.
-3. Otherwise the timer is set to the first deadline of a thread that sleeps or waits on this CPU. CPU 0 also looks at the deadlines of asynchronous requests, which it serves for all CPUs. The longest sleep is one second.
+3. Otherwise the timer is set to the first deadline of a thread that sleeps or waits on this CPU, which is the [first entry of its queue](../hardware-adaptive/KTIMER-001-deadline-engine.md#how-a-cpu-keeps-its-deadlines). CPU 0 also looks at the deadlines of asynchronous requests, which it serves for all CPUs. The longest sleep is one second.
 4. The CPU halts until the timer, a device or another CPU interrupts it. An interrupt that arrives between the check and the halt ends the halt as well (`hal_cpu_wait_for_interrupt()`).
 5. When a thread runs, `sched_switch_to()` starts the tick again.
 
@@ -39,7 +39,7 @@ Meanwhile the CPU counts as active in the space. Changes to mappings reach it as
 
 ## Counting ticks
 
-Deadlines are still counted in ticks of the own CPU. At the start of each interrupt, `sched_note_irq_origin()` adds the ticks that passed during the sleep, from the counter of the monotonic clock. Handlers can therefore use `sched_get_ticks()` as before.
+Deadlines are [times of the clock](../hardware-adaptive/KTIMER-001-deadline-engine.md#how-a-cpu-keeps-its-deadlines), so a sleep also ends between two ticks. Who counts in ticks still gets the time of a tick. At the start of each interrupt, `sched_note_irq_origin()` adds the ticks that passed during the sleep, from the counter of the monotonic clock. Handlers can therefore use `sched_get_ticks()` as before.
 
 `hal_timer_monotonic_ticks()` is for times that several CPUs compare. It comes from the clock and no longer counts interrupts of CPU 0, which may be asleep. It counts milliseconds, to about one in a thousand.
 
@@ -50,6 +50,7 @@ Deadlines are still counted in ticks of the own CPU. At the start of each interr
 A CPU that is busy can lose ticks too. While interrupts are off, the timer interrupts only once, however many ticks pass. `sched_tick_count()` therefore adds all ticks that passed according to the clock:
 
 - **Sleeps, time limits and starts of periods are not late by the lost ticks.**
+- **No tick counts twice.** After such work the kernel may count a tick before its interrupt comes. That interrupt then adds none, because only the clock says how many ticks passed. Until 2027-01 it added one more, and sleeps could end up to a tick early.
 - **A deadline that starts before they are counted is not early.** `sched_get_ticks()` includes them. Use it for deadlines, not `total_ticks`.
 - **A CPU never adds more than two seconds at once.** If the whole machine stood still, all CPUs go on, and none of them calls another one silent for that time (after five seconds, see [CPU failure handling](../cpu-failure-handling.md#2-silence)). Deadlines are later then by the rest.
 - **A late tick does not move the next ones.** `hal_timer_isr()` sets the timer anew for each tick, on all ports. It counts from the time at which the last one was due, not from the time at which it was served. The tick after a long sleep keeps to the same schedule ([how the timer is set](../hardware-adaptive/KTIMER-001-deadline-engine.md#how-the-timer-is-set)).

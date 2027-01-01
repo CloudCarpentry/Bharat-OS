@@ -482,6 +482,7 @@ static const init_service_id_t deps_namesvc[] = { INIT_SVC_NONE };
 static const init_service_id_t deps_devmgr[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_process_manager[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_vm_manager[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
+static const init_service_id_t deps_native_ai_demo[] = { INIT_SVC_NAMESVC, INIT_SVC_PROCESS_MANAGER };
 static const init_service_id_t deps_servicemgr[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_faultmgr[] = { INIT_SVC_NAMESVC };
 static const init_service_id_t deps_boot_displayd[] = { INIT_SVC_NAMESVC };
@@ -944,6 +945,27 @@ const init_service_desc_t g_init_manifest[] = {
         .personality_mask = BHARAT_INIT_PERSONALITY_ANY,
         .required_caps = BHARAT_INIT_CAP_NONE,
         .executable_desc = { .executable_handle = 0x54450001ULL, .module_name = "services/terminal" },
+    },
+    {
+        .id = INIT_SVC_NATIVE_AI_DEMO,
+        .name = "native_ai_demo",
+        .boot_class = BOOT_CLASS_CORE,
+        .start_deadline_ms = 1000,
+        .ready_deadline_ms = 10000,
+        .start_fn = spawn_service,
+        .probe_fn = NULL,
+        .bootstrap_hint_fn = NULL,
+        .rollback_fn = NULL,
+        .deps = deps_native_ai_demo,
+        .dep_count = 2,
+        .retry_limit = 0,
+        .policy = INIT_SERVICE_OPTIONAL,
+        .profile_mask = BHARAT_INIT_PROFILE_DESKTOP,
+        .board_mask = BHARAT_INIT_BOARD_ANY,
+        .personality_mask = BHARAT_INIT_PERSONALITY_NATIVE,
+        .required_caps = BHARAT_INIT_CAP_NONE,
+        .executable_desc = { .executable_handle = 0x41490001ULL,
+                             .module_name = "services/native_ai_demo" },
     },
 };
 

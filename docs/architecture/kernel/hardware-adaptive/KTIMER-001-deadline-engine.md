@@ -39,7 +39,7 @@ A common nanosecond representation does not imply nanosecond wakeup. For example
 | Clock | Common HAL and monotonic time API | Frequency provenance, wrap, cross-core skew, suspend, failure |
 | Events | One absolute time for each CPU, in steps of the counter | x86_64 counts down, TSC-deadline is not used |
 | Idle | Tick suppression and catch-up; capped at one second | Active-core deadline scheduling not established |
-| Waits | Wait sets, sleeping lists and timeouts | Absolute ns often converted to ticks; audit millisecond/tick assumptions |
+| Waits | Wait sets, one queue of deadlines for each CPU, and timeouts | Absolute ns often converted to ticks; audit millisecond/tick assumptions |
 | RT | Counter-based accounting, priority inheritance, budget ticks | Period floor and budget exhaustion detection still tick-influenced; no worst-case bound |
 | Compatibility | Native monotonic API, Linux monotonic time and timerfd | Shared coarse timeout path; complete clock resolution API and realtime absent |
 | Diagnostics | Timer report contract and RT benchmark | Real provider, hardware qualification and complete distributions required |
@@ -88,6 +88,54 @@ to the end of its sleep. When the CPU has work again, the tick returns to the sc
 
 `SMP_TIMER_MASK` in the boot log shows the CPUs whose timer came for a time that is near, far and past, not before it, and
 not for an endless one. Every four-CPU target needs it. How late the interrupt comes is not checked.
+
+### How a CPU keeps its deadlines
+
+Each CPU has one queue for the threads that sleep or wait for a message with a limit (`sched_deadline.h`). Only that CPU touches it, so
+it has no lock. Another CPU that wants to wake a thread sends a request, as before. A thread cannot move while it waits, so its
+entry is always in the queue of the CPU that has it.
+
+- **It cannot be full.** The entry is a part of the thread.
+- **A tick looks at the first entry only.** If its time has not come, that is all. Before, each tick went through all threads that
+  sleep or wait.
+- **Equal times wake in the order in which the waits began.**
+- **Small kernels** (MPU and MMU-Lite) have an ordered list, others the balanced tree of the kernel. In the list, a new time is
+  compared with those after it, beginning at the last one, so at most with 127 others. The tree needs at most 16 steps.
+- **A message that comes in time wins.** The CPU that sends it takes the limit away. If the limit ends before the request to
+  wake arrives, the entry goes, and the thread wakes with the message.
+
+The times are values of the counter of the clock. The timer interrupts for the first one, also between two ticks
+(`sched_set_timer()`, `hal_timer_set_event()`):
+
+| Who waits | When it ends |
+|---|---|
+| Linux sleeps, futexes, `poll`, `epoll_wait` and signals with a limit. Windows sleeps and waits. Sets of wait sources. The start of a period | At the time, in steps of the clock, rounded up |
+| Who counts ticks: native sleeps, native waits for a word of memory, messages, locks with priority inheritance | At that tick, as before |
+
+- **Nothing ends early.** A time in nanoseconds becomes steps in one place, `sched_time_at_ns()`, and is rounded up.
+- **At most 16 threads wake in one interrupt.** The timer interrupts again at once for the others, so that the interrupts are
+  not off for long.
+- **Only a better thread interrupts the running one.** An equal one waits for the end of the turn. Turns still count ticks.
+- **Kernel code is not interrupted.** The time is then served when the thread leaves the kernel, sleeps or pauses long work.
+- **A lost interrupt does no harm.** The next tick wakes who is due.
+- **Without a clock** the times are ticks, and the timer has no events.
+
+The requests that CPU 0 serves for all, and the watchdog have their own ways still, in ticks.
+
+### How budgets end
+
+In kernels with time budgets (profiles RT and MIX) the timer also interrupts before the next tick for the first of these times:
+
+- the running thread has used up its budget, the time for the system or the time for locks,
+- a period starts.
+
+`sched_budget_set_timer()` works it out after each switch and each tick, from a few numbers of the own CPU. The timer is only
+touched if that time is before the next tick, which has to look at the budgets anyway. An idle CPU without a tick wakes only for a
+program that wants to run or has a deadline.
+
+- **The tick stays as it is.** An event does not move it, counts no time and ends no turn.
+- **A lost or early interrupt does no harm.** The next tick finds a budget that is used up. After an early one the timer is set
+  again.
 
 ## 3. Hardware capabilities and fallback
 

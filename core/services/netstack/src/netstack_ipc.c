@@ -23,9 +23,9 @@ typedef struct {
     uint8_t  in_use;
     uint8_t  closing;
     uint8_t  proto;
-    uint16_t rx_head;
-    uint16_t rx_tail;
-    uint16_t rx_count;
+    uint32_t rx_head;
+    uint32_t rx_tail;
+    uint32_t rx_count;
     uint64_t owner_id;
     uint32_t generation;
     uint32_t last_src_ip;
@@ -41,6 +41,7 @@ typedef struct {
 
 static ipc_sock_meta_t g_ipc_meta[MAX_SOCKETS];
 static uint32_t g_next_gen = 1u;
+static uint32_t g_ipc_rx_capacity = NETSTACK_IPC_RX_CAP;
 static uint32_t g_ipc_close_ok = 0u;
 static uint32_t g_ipc_close_deferred = 0u;
 static uint32_t g_ipc_close_backpressure = 0u;
@@ -96,9 +97,9 @@ static void ipc_rx_callback(int sock_id, uint32_t src_ip, uint16_t src_port,
 /* TCP stream delivery: accept as much as fits in the bounded ring and report
  * remaining receive window. The TCP layer advances RCV.NXT only for accepted
  * bytes, so unaccepted bytes are retransmitted instead of silently dropped. */
-static uint16_t ipc_tcp_rx_deliver(int sock_id, uint32_t src_ip, uint16_t src_port,
+static uint32_t ipc_tcp_rx_deliver(int sock_id, uint32_t src_ip, uint16_t src_port,
                                    const uint8_t *data, uint16_t len,
-                                   uint16_t *out_window) {
+                                   uint32_t *out_window) {
     if (out_window) {
         *out_window = 0u;
     }
@@ -112,15 +113,23 @@ static uint16_t ipc_tcp_rx_deliver(int sock_id, uint32_t src_ip, uint16_t src_po
     m->last_src_ip = src_ip;
     m->last_src_port = src_port;
 
-    uint16_t free_bytes = (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count);
-    uint16_t take = (len < free_bytes) ? len : free_bytes;
+    uint32_t capacity = g_ipc_rx_capacity;
+    uint32_t free_bytes = (capacity > m->rx_count) ? (capacity - m->rx_count) : 0u;
+    uint32_t take32 = (len < free_bytes) ? (uint32_t)len : free_bytes;
+    if (take32 > (uint32_t)UINT16_MAX) {
+        take32 = (uint32_t)UINT16_MAX;
+    }
+    uint16_t take = (uint16_t)take32;
     for (uint16_t i = 0; i < take; i++) {
         m->rx.stream[m->rx_tail] = data[i];
-        m->rx_tail = (uint16_t)((m->rx_tail + 1u) % NETSTACK_IPC_RX_CAP);
+        m->rx_tail++;
+        if (capacity != 0u && m->rx_tail >= capacity) {
+            m->rx_tail = 0u;
+        }
         m->rx_count++;
     }
     if (out_window) {
-        *out_window = (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count);
+        *out_window = (capacity > m->rx_count) ? (capacity - m->rx_count) : 0u;
     }
     return take;
 }
@@ -230,6 +239,42 @@ void netstack_ipc_init(void) {
     g_ipc_close_deferred = 0u;
     g_ipc_close_backpressure = 0u;
     g_ipc_close_denied = 0u;
+    g_ipc_rx_capacity = NETSTACK_IPC_RX_CAP;
+}
+
+static int netstack_ipc_set_rx_capacity_impl(uint32_t capacity) {
+    if (capacity > (uint32_t)NETSTACK_IPC_RX_CAP) {
+        return -1;
+    }
+    g_ipc_rx_capacity = capacity;
+    for (int i = 0; i < MAX_SOCKETS; i++) {
+        if (g_ipc_meta[i].in_use && g_ipc_meta[i].proto == NETSTACK_PROTO_TCP) {
+            socket_t *s = socket_get(i);
+            if (s) {
+                s->tcp_window = capacity;
+            }
+        }
+    }
+    return 0;
+}
+
+int netstack_ipc_set_rx_capacity(uint32_t capacity) {
+    return netstack_ipc_set_rx_capacity_impl(capacity);
+}
+uint32_t netstack_ipc_get_rx_capacity(void) {
+    return g_ipc_rx_capacity;
+}
+int netstack_ipc_set_rx_buffer_capacity(uint32_t capacity) {
+    return netstack_ipc_set_rx_capacity_impl(capacity);
+}
+uint32_t netstack_ipc_get_rx_buffer_capacity(void) {
+    return g_ipc_rx_capacity;
+}
+int netstack_ipc_set_receive_buffer_capacity(uint32_t capacity) {
+    return netstack_ipc_set_rx_capacity_impl(capacity);
+}
+uint32_t netstack_ipc_get_receive_buffer_capacity(void) {
+    return g_ipc_rx_capacity;
 }
 
 void netstack_ipc_get_diagnostics(netstack_ipc_diagnostics_t *out) {
@@ -291,7 +336,7 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
             if (req->proto == NETSTACK_PROTO_TCP) {
                 socket_t *s = socket_get(sid);
                 if (s) {
-                    s->tcp_window = NETSTACK_IPC_RX_CAP;
+                    s->tcp_window = g_ipc_rx_capacity;
                 }
                 (void)socket_set_tcp_rx_deliver(sid, ipc_tcp_rx_deliver);
             } else {
@@ -373,9 +418,9 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
             g_ipc_meta[child_id].generation = alloc_generation();
             (void)socket_set_tcp_rx_deliver(child_id, ipc_tcp_rx_deliver);
             if (child) {
-                if (child->tcp_window != NETSTACK_IPC_RX_CAP) {
+                if (child->tcp_window != g_ipc_rx_capacity) {
                     /* Reopen a window that was closed while data arrived before accept. */
-                    (void)tcp_advertise_window(child_id, NETSTACK_IPC_RX_CAP);
+                    (void)tcp_advertise_window(child_id, g_ipc_rx_capacity);
                 }
             }
 
@@ -510,10 +555,17 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
                 resp->cap_generation = m->generation;
                 break;
             }
-            uint16_t take = (m->rx_count < max_out) ? m->rx_count : max_out;
+            uint32_t take32 = (m->rx_count < (uint32_t)max_out) ? m->rx_count : (uint32_t)max_out;
+            if (take32 > (uint32_t)UINT16_MAX) {
+                take32 = (uint32_t)UINT16_MAX;
+            }
+            uint16_t take = (uint16_t)take32;
             for (uint16_t i = 0; i < take; i++) {
                 resp->data[i] = m->rx.stream[m->rx_head];
-                m->rx_head = (uint16_t)((m->rx_head + 1u) % NETSTACK_IPC_RX_CAP);
+                m->rx_head++;
+                if (g_ipc_rx_capacity != 0u && m->rx_head >= g_ipc_rx_capacity) {
+                    m->rx_head = 0u;
+                }
                 m->rx_count--;
             }
             resp->status = NETSTACK_IPC_OK;
@@ -524,7 +576,9 @@ int32_t netstack_ipc_handle(const netstack_ipc_caller_t *caller,
             resp->data_len = take;
             /* Advertise newly available receive capacity. */
             (void)tcp_advertise_window(req->sock_id,
-                                       (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count));
+                                       g_ipc_rx_capacity > m->rx_count
+                                           ? (g_ipc_rx_capacity - m->rx_count)
+                                           : 0u);
             break;
         }
 

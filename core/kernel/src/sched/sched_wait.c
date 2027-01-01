@@ -55,9 +55,7 @@ bh_thread_t* sched_wait_queue_dequeue(wait_queue_t* queue) {
 }
 
 void sched_block(void) {
-  uint32_t core = sched_current_core_or_panic();
-  sched_rq_t *rq = sched_local_rq();
-  bh_thread_t *current = rq->current_thread;
+  bh_thread_t *current = sched_local_rq()->current_thread;
   if (current) {
     current->state = THREAD_STATE_BLOCKED;
     if (current->sched_ctx && current->sched_ctx->deg) {
@@ -65,10 +63,8 @@ void sched_block(void) {
     }
 
     if (current->ipc_deadline_ticks > 0) {
-      thread_slot_t *slot = sched_find_thread_slot_by_tid(current->thread_id);
-      if (slot) {
-        sched_block_enqueue(slot, core);
-      }
+      sched_deadline_begin(sched_find_thread_slot_by_tid(current->thread_id),
+                           sched_time_of_tick(sched_local_rq(), current->ipc_deadline_ticks));
     }
 
     /* Preserve the outgoing context until sched_switch_to saves it. Returning
@@ -78,8 +74,9 @@ void sched_block(void) {
   }
 }
 
-void sched_sleep(uint64_t ticks) {
-  uint32_t core = sched_current_core_or_panic();
+void sched_sleep(uint64_t ticks) { sched_sleep_until(sched_time_after_ticks(ticks)); }
+
+void sched_sleep_until(uint64_t time) {
   sched_rq_t *rq = sched_local_rq();
   bh_thread_t *current = rq->current_thread;
   if (!current || current == rq->idle_thread) {
@@ -92,9 +89,8 @@ void sched_sleep(uint64_t ticks) {
     return;
   }
 
-  current->wake_deadline_ticks = sched_tick_now(rq) + ticks;
   current->state = THREAD_STATE_SLEEPING;
-  sched_sleep_enqueue(slot, core);
+  sched_deadline_begin(slot, time);
   /* As in sched_block(): stay current until sched_switch_to() saves the context,
    * or the thread wakes with stale registers. */
   sched_reschedule();
@@ -148,13 +144,7 @@ int sched_wake_tid_with_priority(uint64_t tid, uint32_t priority) {
 
   if (thread->state == THREAD_STATE_SLEEPING || thread->state == THREAD_STATE_BLOCKED) {
     thread->state = THREAD_STATE_READY;
-    thread->wake_deadline_ticks = 0U;
-    if (slot->is_sleeping != 0U) {
-      sched_sleep_dequeue(slot);
-    }
-    if (slot->is_blocked != 0U) {
-      sched_block_dequeue(slot);
-    }
+    sched_deadline_end(slot);
     (void)sched_enqueue(thread, thread->bound_core_id);
   }
   return 0;
@@ -343,23 +333,25 @@ static bool wait_may_sleep(bh_thread_t *thread) {
 }
 
 kstatus_t thread_wait_finish(uint64_t ticks) {
+  return thread_wait_finish_until(sched_time_after_ticks(ticks));
+}
+
+kstatus_t thread_wait_finish_until(uint64_t time) {
   bh_thread_t *thread = sched_current_thread();
-  const uint64_t start = sched_get_ticks();
   for (;;) {
-    const uint64_t passed = sched_get_ticks() - start;
-    if (ticks != THREAD_WAIT_FOREVER && passed >= ticks) {
+    if (time != THREAD_WAIT_FOREVER && sched_time_now(sched_local_rq()) >= time) {
       if (wait_give_up(thread, false)) {
         return K_ERR_TIMEOUT;
       }
-      ticks = THREAD_WAIT_FOREVER; /* it has ended, or does so in a moment */
+      time = THREAD_WAIT_FOREVER; /* it has ended, or does so in a moment */
     }
     if (!wait_may_sleep(thread)) {
       return wait_result(thread);
     }
-    if (ticks == THREAD_WAIT_FOREVER) {
+    if (time == THREAD_WAIT_FOREVER) {
       sched_block();
     } else {
-      sched_sleep(ticks - passed);
+      sched_sleep_until(time);
     }
     thread->wait_asleep = false;
     sched_note_wakeup();

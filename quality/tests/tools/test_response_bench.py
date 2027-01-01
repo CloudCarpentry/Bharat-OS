@@ -1,12 +1,16 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
 from tools.bench.run_response_bench import (
-    HOLDS, PHASES, TAKEN, TARGETS, WITHOUT_PERIODS, as_table, join_holds, parse_response, place)
+    HOLDS, PHASES, TAKEN, TARGETS, WITHOUT_PERIODS, as_table, join_holds, parse_response, place,
+    with_load)
 from tools.bench.run_smp_bench import join_tails, summarize
 
 
@@ -57,7 +61,8 @@ class ResponseBenchTest(unittest.TestCase):
 
     def test_no_device_and_no_budgets_are_no_failure(self):
         none = guest(periods=False).replace("device 100 1 2 3 4000", "device 0 0 0 0 0").replace(
-            "over_budget 100 1 2 3 4000", "over_budget 0 0 0 0 0")
+            "over_budget 100 1 2 3 4000", "over_budget 0 0 0 0 0").replace(
+            "event 100 1 2 3 4000", "event 0 0 0 0 0")
         self.assertEqual(parse_response(none, periods=False)["holds"]["over_budget"]["samples"], 0)
 
     def test_keeps_the_longest_of_all_boots_and_where_it_was(self):
@@ -75,6 +80,20 @@ class ResponseBenchTest(unittest.TestCase):
         self.assertEqual(place("interrupts_off", 0x1030, symbols), "a whole visit to the kernel")
         self.assertEqual(place("in_kernel", 57, symbols), "system call 57")
         self.assertEqual(place("in_kernel", 0x1000, symbols), "an interrupt")
+        self.assertEqual(place("in_kernel", 0x10012, symbols), "capability operation 18")
+
+    def test_another_load_is_another_target(self):
+        name = "arm64_rtos_response_bench"
+        with tempfile.TemporaryDirectory() as output:
+            path = with_load(name, [1, 3], 16384, Path(output))
+            changed = yaml.safe_load(path.read_text(encoding="utf-8"))
+        original = yaml.safe_load(
+            (REPO / f"delivery/targets/qemu/{name}.yaml").read_text(encoding="utf-8"))
+        self.assertNotEqual(changed["name"], original["name"])  # and so another build directory
+        switches = changed["build"]["cmake_defs"]
+        self.assertEqual(switches.pop("BHARAT_RESPONSE_LOAD_CPUS"), "10")
+        self.assertEqual(switches.pop("BHARAT_RESPONSE_LOAD_KIB"), "16384")
+        self.assertEqual({**changed, "name": name}, original)
 
     def test_table_shows_every_profile_and_not_the_disturbed_times(self):
         results = []

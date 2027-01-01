@@ -50,18 +50,53 @@ void hal_send_ipi_payload(uint32_t cpu, uint64_t payload) { (void)payload; g_run
 int hal_timer_tick_start(uint32_t hz) { (void)hz; return 0; }
 uint64_t hal_timer_read_counter(void) { return g_now; }
 uint64_t hal_timer_read_freq(void) { return BH_KTIME_NS_PER_SEC; }
+bool hal_timer_ns_to_ticks_ceil(uint64_t ns, uint64_t hz, uint64_t *out) { (void)hz; *out = ns; return true; }
 static hal_timer_caps_t g_timer_caps = {.rate = HAL_TIMER_RATE_STATED};
 const hal_timer_caps_t *hal_timer_get_capabilities(void) { return &g_timer_caps; }
 void hal_cpu_wait_for_interrupt(void) { hal_cpu_halt(); }
 static uint64_t g_timer_ns[MAX_CPUS]; /* the one-shot time of each CPU's timer, or 0 for the tick */
 static uint32_t g_timer_programmed;
+static uint64_t g_tick_at[MAX_CPUS]; /* for run_with_timer(). 0: one tick after the last */
 static uint64_t g_timer_due[MAX_CPUS];
 void hal_timer_set_next_tick(uint64_t when) {
   const bool stopped = g_cpu_locals[g_cpu].runqueue.tick_stopped;
   assert(when > g_now && (stopped || when - g_now <= 1000000U));
   g_timer_ns[g_cpu] = stopped ? when - g_now : 0U;
   g_timer_due[g_cpu] = when;
+  g_tick_at[g_cpu] = when;
   g_timer_programmed++;
+}
+static uint64_t g_event_at[MAX_CPUS]; /* before the next tick. 0: none */
+static uint32_t g_events;
+static uint64_t next_tick_of(uint32_t cpu) {
+  const sched_rq_t *rq = &g_cpu_locals[cpu].runqueue;
+  return g_tick_at[cpu] != 0U ? g_tick_at[cpu] : rq->tick_time + rq->tick_length;
+}
+void hal_timer_set_event(uint64_t when) {
+  if (when < next_tick_of(g_cpu)) g_event_at[g_cpu] = when != 0U ? when : 1U;
+}
+/* Lets the timer of this CPU interrupt whatever runs, also some thread in the kernel, until end */
+static inline void run_with_timer(uint64_t end, bool in_kernel) {
+  const sched_rq_t *rq = &g_cpu_locals[g_cpu].runqueue;
+  for (;;) {
+    const uint64_t due = next_tick_of(g_cpu), event = g_event_at[g_cpu];
+    const bool is_event = event != 0U && event < due;
+    const uint64_t when = is_event ? event : due;
+    if (when > end) break;
+    if (when > g_now) g_now = when;
+    sched_note_irq_origin(in_kernel || rq->current_thread == rq->idle_thread);
+    g_event_at[g_cpu] = 0U;
+    if (is_event) {
+      g_events++;
+      sched_on_timer_event();
+    } else {
+      g_tick_at[g_cpu] = due + rq->tick_length;
+      sched_on_timer_tick();
+    }
+    sched_note_irq_origin(false);
+    if (rq->current_thread == rq->idle_thread) sched_tick_prepare_idle();
+  }
+  g_now = end;
 }
 void arch_cpu_relax(void) {}
 void kernel_panic(const char *msg) {
@@ -191,6 +226,12 @@ static inline void tick(uint32_t cpu) {
   g_cpu = cpu;
   sched_on_timer_tick();
   sched_reschedule();
+}
+
+/* On this CPU, without the choice that follows a tick in tick() */
+static inline void next_tick(void) {
+  g_now += BH_KTIME_NS_PER_MS;
+  sched_on_timer_tick();
 }
 
 static inline void run_all(uint32_t rounds) {
