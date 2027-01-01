@@ -453,12 +453,13 @@ static kstatus_t read_offer(capability_table_t *table, process_op_t *op) {
 
 /* END_PERIOD of the launcher */
 static kstatus_t watch_periods(const bh_process_t *caller, const process_op_t *op) {
-    bh_process_periods_t periods;
+    bh_process_periods_v2_t periods = {0}; /* begins with the first version */
     kstatus_t status = bh_status_to_kstatus(
-        bh_copy_from_user(&periods, (const void *)op->arg0, sizeof(periods)));
+        bh_copy_from_user(&periods, (const void *)op->arg0, sizeof(bh_process_periods_t)));
     if (status != K_OK) return status;
-    if (periods.version != BH_PROCESS_PERIODS_ABI_VERSION ||
-        periods.struct_size != sizeof(periods) || op->arg1 != 0U || periods.cpu >= MAX_CPUS)
+    const uint32_t size = periods.version == BH_PROCESS_PERIODS_ABI_VERSION     ? sizeof(bh_process_periods_t)
+                          : periods.version == BH_PROCESS_PERIODS_ABI_VERSION_2 ? sizeof(periods) : 0U;
+    if (size == 0U || periods.struct_size != size || op->arg1 != 0U || periods.cpu >= MAX_CPUS)
         return K_ERR_INVALID_ARG;
     if (caller->cpu_limit != 0U &&
         (periods.cpu >= 32U || (caller->cpu_limit & (1U << periods.cpu)) == 0U))
@@ -471,11 +472,14 @@ static kstatus_t watch_periods(const bh_process_t *caller, const process_op_t *o
     const uint32_t home = hal_cpu_get_id();
     status = go_to_cpu(periods.cpu);
     if (status != K_OK) return status;
-    status = sched_budget_watch(op->child_id, endpoint, &periods.missed_deadlines,
-                                &periods.budgets_used_up);
+    sched_budget_counts_t counts = {0};
+    status = sched_budget_watch(op->child_id, endpoint, &counts);
     (void)go_to_cpu(home);
     if (status != K_OK) return status;
-    return bh_status_to_kstatus(bh_copy_to_user((void *)op->arg0, &periods, sizeof(periods)));
+    periods.missed_deadlines = counts.missed;
+    periods.budgets_used_up = counts.used_up;
+    periods.loans_used_up = counts.loans_used_up;
+    return bh_status_to_kstatus(bh_copy_to_user((void *)op->arg0, &periods, size));
 }
 
 static kstatus_t read_budget(const bh_process_t *caller, process_op_t *op, uintptr_t arg1) {

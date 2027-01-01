@@ -43,6 +43,8 @@ uint32_t rt_background_cpu(void);
 bool rt_admit(const rt_program_t *program, uint32_t priority, uint32_t budget_us, uint32_t period_us);
 /* In how many periods it used that budget up, 0 if it has none */
 uint32_t rt_budget_used_up(const rt_program_t *program);
+/* How many of these because a service worked for it */
+uint32_t rt_loans_used_up(const rt_program_t *program);
 /* False when the program does not report in time. */
 bool rt_report_status(const rt_program_t *program, uint64_t ticks, uint32_t *out_type, int32_t *out_status);
 bool rt_report(const rt_program_t *program, uint64_t ticks, uint32_t *out_type);

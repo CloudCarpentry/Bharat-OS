@@ -23,5 +23,6 @@ target_include_directories(machine_supervisor PRIVATE
 )
 # The load of its check takes its time out of the budget that the supervisor has itself
 target_compile_definitions(machine_supervisor PRIVATE BH_CONVEYOR_LOAD_US=3000U)
+target_compile_definitions(machine_supervisor PRIVATE BH_CONVEYOR_ASKS=$<BOOL:${BHARAT_IPC_URGENT_REQUESTS}>)
 bharat_configure_userspace_binary(machine_supervisor NO_CRT0)
 target_link_options(machine_supervisor PRIVATE -static)

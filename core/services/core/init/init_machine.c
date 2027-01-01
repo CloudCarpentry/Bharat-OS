@@ -12,7 +12,7 @@
 #include <time_budget_check.h>
 
 #define NS_PER_MS 1000000ULL
-/* In every 10 ms of its CPU: 4.5 ms for the programs of the machine, 3 ms for the load of its own
+/* In every 10 ms of its CPU: 5 ms for the programs of the machine, 3 ms for the load of its own
  * check, and the rest for the supervisor. More urgent than all of them. */
 #define MACHINE_BUDGET_US 8800U
 #define MACHINE_PRIORITY (BH_PROCESS_PRIORITY_TASK + 5U)

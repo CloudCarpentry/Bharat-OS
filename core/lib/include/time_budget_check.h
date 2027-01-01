@@ -89,9 +89,9 @@ static inline int32_t bh_budget_run_parent(const bh_share_parent_t *runaway,
     const uint32_t cpu = runaway->child_home;
     bh_process_periods_t periods;
     bh_rt_program_t plan[2] = {
-        {BH_PROCESS_PRIORITY_TASK + 1U, BH_BUDGET_RUNAWAY_US, BH_BUDGET_PERIOD_US, BH_BUDGET_PERIOD_US, 0U, 0U},
+        {BH_PROCESS_PRIORITY_TASK + 1U, BH_BUDGET_RUNAWAY_US, BH_BUDGET_PERIOD_US, BH_BUDGET_PERIOD_US, 0U, 0U, 0U},
         {BH_PROCESS_PRIORITY_TASK, BH_BUDGET_PERIOD_US - BH_BUDGET_RUNAWAY_US, BH_BUDGET_PERIOD_US,
-         BH_BUDGET_PERIOD_US, 0U, 0U}};
+         BH_BUDGET_PERIOD_US, 0U, 0U, 0U}};
     if (bh_rt_all_in_time(plan, 2U, BH_BUDGET_KERNEL_US)) return 12;
     plan[1].budget_us = BH_BUDGET_PERIODIC_US;
     if (!bh_rt_all_in_time(plan, 2U, BH_BUDGET_KERNEL_US)) return 13;

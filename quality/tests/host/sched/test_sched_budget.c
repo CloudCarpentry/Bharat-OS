@@ -274,10 +274,9 @@ static void test_resting_thread_moves(void) {
 }
 
 static void read_counts(const bh_process_t *program, uint32_t missed, uint32_t used_up) {
-  uint32_t is_missed = 0U;
-  uint32_t is_used_up = 0U;
-  assert(sched_budget_watch(program->process_id, 0U, &is_missed, &is_used_up) == K_OK);
-  assert(is_missed == missed && is_used_up == used_up);
+  sched_budget_counts_t is = {0};
+  assert(sched_budget_watch(program->process_id, 0U, &is) == K_OK);
+  assert(is.missed == missed && is.used_up == used_up && is.loans_used_up == 0U);
 }
 
 /* A program does its work, sleeps until the next period, and is late when it computes too long */
@@ -311,11 +310,11 @@ static void test_end_of_a_period(void) {
   bh_thread_t *b = add_thread(other, 10U);
   sched_reschedule();
   assert(sched_current_thread() == a && sched_end_period() == K_ERR_BAD_STATE);
-  uint32_t n = 0U;
-  assert(sched_budget_watch(program->process_id, 0U, &n, &n) == K_ERR_NOT_FOUND);
+  sched_budget_counts_t n;
+  assert(sched_budget_watch(program->process_id, 0U, &n) == K_ERR_NOT_FOUND);
   assert(give(&g_first, program, 8000U, 10000U) == K_OK);
   const uint64_t start = g_now;
-  assert(sched_budget_watch(program->process_id, 77U, &n, &n) == K_OK);
+  assert(sched_budget_watch(program->process_id, 77U, &n) == K_OK);
   g_notifications = 0U;
 
   /* A program that never says so has no deadlines */
@@ -359,7 +358,7 @@ static void test_end_of_a_period(void) {
   sched_budget_end_program(program);
   g_notifications = 0U;
   assert(give(&g_first, other, 1000U, 10000U) == K_OK);
-  assert(sched_budget_watch(program->process_id, 0U, &n, &n) == K_ERR_NOT_FOUND);
+  assert(sched_budget_watch(program->process_id, 0U, &n) == K_ERR_NOT_FOUND);
   compute_for(30U);
   assert(g_notifications == 0U);
 }
@@ -370,8 +369,8 @@ static void test_deadline_on_an_idle_cpu(void) {
   bh_process_t *program = process_create("waits");
   bh_thread_t *a = add_thread(program, 20U);
   assert(give(&g_first, program, 2000U, 50000U) == K_OK);
-  uint32_t n = 0U;
-  assert(sched_budget_watch(program->process_id, 5U, &n, &n) == K_OK);
+  sched_budget_counts_t n;
+  assert(sched_budget_watch(program->process_id, 5U, &n) == K_OK);
   const uint64_t start = g_now;
   sched_reschedule();
   (void)sched_end_period();

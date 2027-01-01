@@ -843,10 +843,15 @@ void process_usage(const bh_process_t *process, sched_usage_t *out);
  * budget. Call with the kernel work at home.
  *
  * sched_budget_watch(), on the CPU of the budget: how many deadlines the program has missed, and
- * in how many periods it used up its budget. endpoint is notified when one of them grows, or 0 to
+ * in how many periods it used up its budget, and its loans among these. endpoint is notified when one of them grows, or 0 to
  * leave that as it is. K_ERR_NOT_FOUND: the program has no budget there. */
 #define SCHED_BUDGETS 7U
 #define SCHED_BUDGET_PERIOD_MAX_US 10000000U
+typedef struct {
+    uint32_t missed;
+    uint32_t used_up;
+    uint32_t loans_used_up; /* a service had it at that time */
+} sched_budget_counts_t;
 #if SCHED_HAS_BUDGETS
 kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint64_t program_id,
                                uint32_t budget_us, uint32_t period_us, uint8_t *out);
@@ -855,13 +860,12 @@ void sched_budget_give_back(uint32_t cpu, uint8_t which);
 /* When it has no threads any more */
 void sched_budget_end_program(bh_process_t *program);
 kstatus_t sched_end_period(void);
-kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint, uint32_t *missed,
-                             uint32_t *used_up);
+kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint, sched_budget_counts_t *out);
 #else
 static inline kstatus_t sched_end_period(void) { return K_ERR_UNSUPPORTED; }
-static inline kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint, uint32_t *missed,
-                                           uint32_t *used_up) {
-    (void)program_id; (void)endpoint; (void)missed; (void)used_up;
+static inline kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint,
+                                           sched_budget_counts_t *out) {
+    (void)program_id; (void)endpoint; (void)out;
     return K_ERR_UNSUPPORTED;
 }
 static inline kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint64_t program_id,

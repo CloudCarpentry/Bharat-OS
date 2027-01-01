@@ -6,6 +6,7 @@
 #include <machine_link.h>
 #include <service_supervision.h>
 #include <bharat/program_priority.h>
+#include <bharat/rt_response.h>
 #if BH_BUDGET_REQUIRED
 #include <bharat/uapi/bootstrap/rt_task.h>
 #include <time_budget_check.h>
@@ -43,9 +44,17 @@ typedef struct {
  * The supervisor is a trusted system service, and everything else works in the background. The one
  * that can switch the drive off comes first. */
 #define CYCLE_US (BH_MACHINE_CYCLE_TICKS * 1000U)
+#if BH_CONVEYOR_ASKS
+/* The controller asks the sensor hub in each cycle, and pays for that and for two requests of others
+ * that may be ahead. The longest time of one is chosen, not measured on a board. */
+#define HUB_ANSWER_US 150U
+#define CONTROLLER_BUDGET_US (1000U + 3U * HUB_ANSWER_US)
+#else
+#define CONTROLLER_BUDGET_US 1000U
+#endif
 static const struct { const char *module; uint32_t id, priority, budget_us; } g_images[PROGRAMS] = {
     [ACTUATOR] = {"services/actuator_manager", BH_MACHINE_ID_ACTUATOR_MANAGER, BH_PROCESS_PRIORITY_TASK + 2U, 1000U},
-    [CONTROLLER] = {"services/machine_controller", BH_MACHINE_ID_CONTROLLER, BH_PROCESS_PRIORITY_TASK + 1U, 1000U},
+    [CONTROLLER] = {"services/machine_controller", BH_MACHINE_ID_CONTROLLER, BH_PROCESS_PRIORITY_TASK + 1U, CONTROLLER_BUDGET_US},
     [HUB] = {"services/sensor_hub", BH_MACHINE_ID_SENSOR_HUB, BH_PROCESS_PRIORITY_TASK, 1000U},
 };
 /* Plays the hardware, which does not wait for anybody */
@@ -58,6 +67,9 @@ static const bh_conveyor_watch_t *g_watch;
 static rt_program_t g_simulator;
 static part_t g_parts[PROGRAMS];
 static bh_supervised_service_t g_group;
+/* What the controller says about the answers of the sensor hub: the longest time since its last report */
+#define ANSWER_LATE_US (BH_MACHINE_CYCLE_TICKS * 1000U / 2U)
+static uint32_t g_longest_answer_us, g_answer_reports, g_late_reports;
 
 static bool tell(const rt_program_t *program, uint32_t kind, uint64_t value, uint32_t cap, uint64_t rights) {
     const bh_machine_link_t link = {.version = BH_MACHINE_LINK_VERSION, .kind = kind, .value = value};
@@ -102,7 +114,11 @@ static bool start_group(void) {
            tell(controller, BH_MACHINE_LINK_SEND_TO, hub->process_id, actuator->send_cap,
                 BH_CAP_RIGHT_ENDPOINT_SEND) &&
            lend(hub, SENSOR, false, &g_parts[HUB].registers_cap) &&
+#if BH_CONVEYOR_ASKS
+           tell(controller, BH_MACHINE_LINK_ASK, hub->process_id, hub->send_cap, BH_CAP_RIGHT_ENDPOINT_SEND);
+#else
            tell(hub, BH_MACHINE_LINK_SEND_TO, 0U, controller->send_cap, BH_CAP_RIGHT_ENDPOINT_SEND);
+#endif
 }
 
 static void part_failed(uint32_t i, int32_t status) {
@@ -123,7 +139,12 @@ static void hear_group(void) {
         uint32_t type = 0;
         int32_t status = 0;
         for (uint32_t n = 0; n < MAX_REPORTS_AT_ONCE && rt_report_status(&part->program, 0, &type, &status); ++n) {
-            if (type == BH_BOOTSTRAP_EVENT_READY) part->reported = true;
+            if (type != BH_BOOTSTRAP_EVENT_READY) continue;
+            part->reported = true;
+            if (i != CONTROLLER) continue;
+            g_answer_reports++;
+            if ((uint32_t)status > ANSWER_LATE_US) g_late_reports++;
+            if ((uint32_t)status > g_longest_answer_us) g_longest_answer_us = (uint32_t)status;
         }
         if (type == BH_BOOTSTRAP_EVENT_FAILED || !rt_is_running(&part->program)) {
             part_failed(i, status);
@@ -269,9 +290,20 @@ static bool stops_after(fault_t fault, uint32_t failures, uint32_t *out_ms) {
 #if BH_BUDGET_REQUIRED
 /* ---- Other programs take all the time that they can get, and the belt runs on ---- */
 
-#define LOADS 2U /* together with the machine, all that this kernel has message endpoints for */
 #define LOAD_NS (2000U * NS_PER_MS)
-#define LOAD_ROUNDS 2U
+#if BH_CONVEYOR_ASKS
+#define ASKERS 3U
+#else
+#define ASKERS 0U
+#endif
+#define LOADS (ASKERS != 0U ? 1U + ASKERS : 2U) /* 2 are all that a small kernel has message endpoints for */
+enum {
+    LOAD_COMPUTES,
+#if BH_CONVEYOR_ASKS
+    LOAD_ASKS,
+#endif
+    LOAD_CALLS, LOAD_ROUNDS
+};
 /* An emulator on a busy computer can be held up itself. Then the supervisor, which goes first, is late
  * too, and that stop of the belt says nothing. */
 #define LOAD_TRIES 3U
@@ -295,21 +327,52 @@ static bool launch_load(uint32_t role, uint32_t cpu, load_t *out) {
     return bh_share_child_says(&out->as_parent, 0U);
 }
 
-/* The first load is real-time work with a budget. The other one works in the background: it computes,
- * or makes system calls. Returns the step that failed, or 0. */
-static uint32_t start_loads(load_t loads[LOADS], bool with_calls) {
+/* The machine with the first load, by the calculation of rt_response.h */
+static bool fits(void) {
+    bh_rt_program_t plan[PROGRAMS + 2U] = {
+        {LOAD_PRIORITY, BH_CONVEYOR_LOAD_US, CYCLE_US, CYCLE_US, 0U, 0U, 0U},
+        {SIMULATOR_PRIORITY, SIMULATOR_BUDGET_US, CYCLE_US, CYCLE_US, 0U, 0U, 0U}};
+    for (uint32_t i = 0; i < PROGRAMS; ++i)
+        plan[2U + i] = (bh_rt_program_t){g_images[i].priority, g_images[i].budget_us, CYCLE_US, CYCLE_US, 0U, 0U, 0U};
+#if BH_CONVEYOR_ASKS
+    static const uint32_t others_us[ASKERS] = {HUB_ANSWER_US, HUB_ANSWER_US, HUB_ANSWER_US};
+    if (bh_rt_request_us(HUB_ANSWER_US, others_us, ASKERS) > CONTROLLER_BUDGET_US - 1000U) return false;
+#endif
+    return bh_rt_all_in_time(plan, PROGRAMS + 2U, BH_BUDGET_KERNEL_US);
+}
+
+/* The first load is real-time work with a budget. The others work in the background: they compute,
+ * make system calls, or ask the sensor hub. Returns the step that failed, or 0. */
+static uint32_t start_loads(load_t loads[LOADS], uint32_t kind, uint32_t *out_count) {
     const uint32_t cpu = rt_home_cpu();
-    if (!launch_load(BH_RT_TASK_ROLE_RUNAWAY, cpu, &loads[0]) ||
-        !launch_load(with_calls ? BH_RT_TASK_ROLE_CALLS : BH_RT_TASK_ROLE_RUNAWAY,
-                     rt_background_cpu(), &loads[1])) return 1U;
+    uint32_t role = kind == LOAD_CALLS ? BH_RT_TASK_ROLE_CALLS : BH_RT_TASK_ROLE_RUNAWAY;
+    *out_count = 2U;
+#if BH_CONVEYOR_ASKS
+    if (kind == LOAD_ASKS) {
+        role = BH_RT_TASK_ROLE_ASKS;
+        *out_count = LOADS;
+    }
+#endif
+    if (!fits()) return 12U;
+    if (!launch_load(BH_RT_TASK_ROLE_RUNAWAY, cpu, &loads[0])) return 1U;
+    for (uint32_t i = 1U; i < *out_count; ++i)
+        if (!launch_load(role, rt_background_cpu(), &loads[i])) return 1U;
     const uint32_t urgent = loads[0].program.process_cap;
     /* Nobody gets a real-time priority without a budget, or a budget that others already have */
     if (bh_budget_start(&loads[1].as_parent, LOAD_PRIORITY) ||
         bh_budget_give(urgent, cpu, BH_BUDGET_PERIOD_US / 2U + 1000U) != BH_ERR_RESOURCE_EXHAUSTED) return 2U;
     if (bh_budget_give(urgent, cpu, BH_CONVEYOR_LOAD_US) != 0) return 3U;
-    if (!bh_budget_start(&loads[1].as_parent, BH_PROGRAM_PRIORITY) ||
-        !bh_budget_start(&loads[0].as_parent, LOAD_PRIORITY)) return 4U;
-    return 0U;
+#if BH_CONVEYOR_ASKS
+    if (kind == LOAD_ASKS) {
+        static const uint32_t go = BH_BUDGET_MSG_GO;
+        for (uint32_t i = 1U; i < LOADS; ++i)
+            if (ipc_endpoint_send(loads[i].program.send_cap, &go, sizeof(go), SEND_TICKS,
+                                  g_parts[HUB].program.send_cap, BH_CAP_RIGHT_ENDPOINT_SEND) != 0) return 4U;
+        return bh_budget_start(&loads[0].as_parent, LOAD_PRIORITY) ? 0U : 4U;
+    }
+#endif
+    return bh_budget_start(&loads[1].as_parent, BH_PROGRAM_PRIORITY) &&
+           bh_budget_start(&loads[0].as_parent, LOAD_PRIORITY) ? 0U : 4U;
 }
 
 static uint32_t run_with_loads(const load_t loads[LOADS], uint32_t failures, uint32_t *out_late_ms) {
@@ -330,18 +393,30 @@ static uint32_t run_with_loads(const load_t loads[LOADS], uint32_t failures, uin
     *out_late_ms = rt_ns_to_ms(longest);
     if (longest > SUPERVISOR_LIMIT_NS) return STEP_HELD_UP;
     if (bh_budget_watch(&loads[0].as_parent, cpu, 0U, &after) != 0) return 5U;
+#if BH_CONVEYOR_ASKS
+    /* Both versions of the numbers say the same, and neither takes the size of the other one */
+    if (rt_budget_used_up(&loads[0].program) - after.budgets_used_up > 2U ||
+        rt_loans_used_up(&loads[0].program) != 0U) return 13U;
+    after.version = BH_PROCESS_PERIODS_ABI_VERSION_2;
+    if (rt_invoke(loads[0].program.process_cap, BH_PROCESS_OP_END_PERIOD, &after, NULL) !=
+        BH_ERR_INVALID_ARGUMENT) return 14U;
+#endif
     /* The load was there: it had its whole budget in most periods */
     return after.budgets_used_up - before.budgets_used_up >= LOAD_NS / (CYCLE_US * 1000U) / 2U ? 0U : 9U;
 }
 
-/* Twice, so that the second round needs what the first one gave back. In the second one a program of
+/* Several rounds, so that each one needs what the last one gave back. In the last one a program of
  * the machine fails too, and is started again meanwhile. */
 static bool withstands_loads(uint32_t failures) {
     for (uint32_t round = 0; round < LOAD_ROUNDS; ++round) {
         load_t loads[LOADS];
-        uint32_t late_ms = 0, off_ms = 0;
+        uint32_t late_ms = 0, off_ms = 0, count = 0;
         if (!run_belt()) return false;
-        uint32_t step = start_loads(loads, round != 0U);
+        uint32_t step = start_loads(loads, round, &count);
+#if BH_CONVEYOR_ASKS
+        const uint32_t ran_out = rt_loans_used_up(&g_parts[CONTROLLER].program);
+        g_longest_answer_us = g_answer_reports = g_late_reports = 0U;
+#endif
         if (step == 0U) step = run_with_loads(loads, failures, &late_ms);
         for (uint32_t tries = 1U; step == STEP_HELD_UP && tries < LOAD_TRIES && run_belt(); ++tries)
             step = run_with_loads(loads, failures, &late_ms);
@@ -357,7 +432,20 @@ static bool withstands_loads(uint32_t failures) {
             char ended[] = "CONVEYOR: LOADED_CONTROLLER_ENDS, drive off after 0000 ms\n";
             rt_log_number(ended, off_ms);
         }
-        for (uint32_t i = 0; i < LOADS; ++i) if (!rt_end(&loads[i].program)) return false;
+#if BH_CONVEYOR_ASKS
+        if (round != LOAD_CALLS) {
+            char answer[] = "CONVEYOR: LOADED, the hub answered the controller after at most 0000 us\n";
+            rt_log_number(answer, g_longest_answer_us);
+            char late[] = "CONVEYOR: LOADED, more than 5 ms in 0000 reports";
+            char all[] = " of 0000\n";
+            rt_log_number(late, g_late_reports);
+            rt_log_number(all, g_answer_reports);
+            char loans[] = "CONVEYOR: LOADED, its time ran out in 0000 periods while the hub worked for it\n";
+            rt_log_number(loans, rt_loans_used_up(&g_parts[CONTROLLER].program) - ran_out);
+        }
+        if (round == LOAD_ASKS) rt_log("CONVEYOR: LOADED, others asked the sensor hub too\n");
+#endif
+        for (uint32_t i = 0; i < count; ++i) if (!rt_end(&loads[i].program)) return false;
     }
     return true;
 }

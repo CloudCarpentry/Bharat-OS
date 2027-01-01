@@ -37,7 +37,7 @@ conveyor_simulator   goes off when nobody writes to the drive
 
 | Program | Registers | May send to |
 |---|---|---|
-| `sensor_hub` | sensor, read only | controller |
+| `sensor_hub` | sensor, read only | controller, or only [who asks it](#the-controller-asks-the-sensor-hub) |
 | `machine_controller` | none | actuator manager |
 | `actuator_manager` | drive | nobody |
 | `rt-supervisor` | emergency stop, read only view of the belt | all three |
@@ -120,7 +120,7 @@ stops and the supervisor was late too, the test tries again, at most three times
 
 `init` starts `machine_supervisor` as an ordinary program. It is not trusted: the kernel refuses it a real-time priority until
 it has a budget. `init` then gives it 8.8 ms in every 10 ms of CPU 1 and priority 15. The supervisor takes the budgets of the four
-programs, 4.5 ms together, out of its own, and so the machine never gets more than was given to it, whatever the supervisor
+programs, 4.95 ms together, out of its own, and so the machine never gets more than was given to it, whatever the supervisor
 does. 1 ms stays with the kernel. No time is kept for threads that have a lock, because these programs share none with others.
 
 The supervisor breaks each part once, as in the table above, with the same overload on CPU 1 but 3 ms for the urgent program.
@@ -135,7 +135,7 @@ Then `init` tests the product as a whole:
 
 *What this does not limit.* A service works with its own priority and on its own CPU for whoever asks, and nobody is charged for
 it. A program in the background that asks without a pause can therefore keep CPU 0 busy. One thread asks once
-at a time and waits for the answer, so others get their turn, but they wait longer the more of them there are. The machine is not affected, because it uses no service while the belt runs.
+at a time and waits for the answer, so others get their turn, but they wait longer the more of them there are. The machine is not affected, because it uses no service on that CPU.
 If the machine supervisor itself crashes, its programs go on without it and keep their budgets, and nobody restarts the machine.
 The belt still stops when one of them fails.
 
@@ -143,6 +143,33 @@ The belt still stops when one of them fails.
 program that was running. That program then rests, sometimes for several periods, and the belt stops, as it should. The supervisor
 sees that a budget was used up, says so and releases the belt again, and the test repeats the two seconds, at most five times
 (`USER_INIT: MACHINE_WAS_HELD_UP`). A belt that stops for another reason fails the test.
+
+### The controller asks the sensor hub
+
+Only in `arm64_edge_smp_conveyor_headless`, which is built with `BHARAT_IPC_URGENT_REQUESTS` and `BHARAT_IPC_CALLER_PAYS`
+([how it works](../kernel/scheduler/realtime.md#the-caller-pays)). There the hub does not send its samples to the controller. The controller
+asks for the latest one in each cycle, and waits for at most one cycle. So other programs can ask for the speed of the belt as well, such as a
+display. The supervisor decides who may ask, because only who has the right to send to the hub can.
+
+- **While the hub answers the controller, it works on the time of the controller and with its priority.** So the controller has 1.45 ms in
+  every 10 ms here: 1 ms for its own work, and three times 0.15 ms, for its request and for two that may be ahead. These numbers are chosen, not
+  measured on a board. The supervisor checks them with `bharat/rt_response.h` before it starts the overload.
+- **Nothing changes for safety.** The controller takes an answer only from the process that the supervisor named, and no answer makes the last
+  sample older until the drive goes off.
+- **One more round of the overload**: three programs in the background ask the hub without a pause. The belt has to run on.
+
+The controller tells the supervisor every 50 ms how long its longest answer took. In that round, in QEMU:
+
+| | Only urgent requests first | The caller pays too |
+|---|---:|---:|
+| Counted instructions, one boot: the longest answer | 0.26 ms | 0.07 ms |
+| Real time, three boots: reports with an answer that took more than 5 ms | 107 of 135 | 27 of 139 |
+| The same for each boot | 33 of 37, 40 of 61, 34 of 37 | 1 of 36, 3 of 35, 23 of 68 |
+| Periods in which the time of the controller ran out while the hub worked | not counted | 1, 1 and 13 |
+
+The belt ran on in both. In real time the longest answer took a whole cycle or nearly that in most boots, also with the loan: the host holds the
+emulator up, and the urgent program of the load takes 3 ms first. Without other askers the longest answer took 4.2 to 4.5 ms with the loan, and 0.6 to
+4.0 ms without it. Why it is not shorter there is not known. With counted instructions both took 0.04 ms.
 
 ### Without required budgets
 
