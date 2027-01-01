@@ -3,6 +3,8 @@
 #undef NDEBUG
 #include "bharat/ui/components.h"
 #include "bharat_shell.h"
+#include "shell_taskbar.h"
+#include "bharat/uapi/bootstrap/service_launch.h"
 #include "lvgl.h"
 #include "simulated_windows.h"
 #include "simulator.h"
@@ -29,9 +31,31 @@ static bool on_screen(const char *text) {
     return find_label(lv_screen_active(), text) != NULL;
 }
 
+static lv_obj_t *find_menu_container(lv_obj_t *parent) {
+    lv_area_t area;
+    lv_obj_get_coords(parent, &area);
+    if ((uint32_t)area.x1 == bh_sim_front.menu.x && (uint32_t)area.y1 == bh_sim_front.menu.y &&
+        (uint32_t)lv_area_get_width(&area) == bh_sim_front.menu.width &&
+        (uint32_t)lv_area_get_height(&area) == bh_sim_front.menu.height) {
+        return parent;
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(parent); ++i) {
+        lv_obj_t *found = find_menu_container(lv_obj_get_child(parent, (int32_t)i));
+        if (found != NULL) return found;
+    }
+    return NULL;
+}
+
+static lv_obj_t *find_menu_label(lv_obj_t *parent, const char *text) {
+    lv_obj_t *menu = find_menu_container(parent);
+    return menu != NULL ? find_label(menu, text) : NULL;
+}
+
 static void tap_label(const char *text) {
     lv_area_t area;
-    lv_obj_t *label = find_label(lv_screen_active(), text);
+    lv_obj_t *label = bh_sim_front.menu.width != 0U
+                          ? find_menu_label(lv_screen_active(), text)
+                          : find_label(lv_screen_active(), text);
     assert(label != NULL);
     lv_obj_get_coords(label, &area);
     bh_sim_tap((area.x1 + area.x2) / 2, (area.y1 + area.y2) / 2);
@@ -143,6 +167,11 @@ static void check_width(lv_obj_t *obj, int32_t width) {
     lv_obj_get_coords(obj, &area);
     if (area.x1 < 0 || area.x2 >= width) {
         printf("outside the screen %d: x %d to %d\n", (int)bh_shell_current_screen(), (int)area.x1, (int)area.x2);
+        if (lv_obj_check_type(obj, &lv_label_class)) {
+            printf("out-of-bounds label: %s\n", lv_label_get_text(obj));
+        }
+        printf("object size: %d x %d, children=%u\n", (int)lv_area_get_width(&area),
+               (int)lv_area_get_height(&area), (unsigned)lv_obj_get_child_count(obj));
         assert(false);
     }
     for (uint32_t i = 0; i < lv_obj_get_child_count(obj); ++i) check_width(lv_obj_get_child(obj, (int32_t)i), width);
@@ -245,23 +274,37 @@ static void test_taskbar(void) {
     assert(!menu_is_open());
     assert(bh_sim_show("home"));
     assert(bh_sim_front.panel_height > 0U && bh_sim_front.panel_height <= 768U / 4U && !menu_is_open());
+    assert(on_screen("Bharat-OS") && on_screen("Time unavailable") && on_screen("Network unavailable") &&
+           on_screen("Power unavailable"));
+    assert(on_screen("Apps") && on_screen("Terminal") && on_screen("Notes") && on_screen("Monitor") &&
+           on_screen("Pictures") && on_screen("Settings") && !on_screen("Files"));
 
-    tap_label("Programs");
-    assert(menu_is_open() && on_screen("Notes") && on_screen("Pictures"));
+    tap_label("Apps");
+    assert(menu_is_open() && find_menu_label(lv_screen_active(), "Notes") != NULL &&
+           find_menu_label(lv_screen_active(), "Pictures") != NULL &&
+           find_menu_label(lv_screen_active(), "Settings") != NULL);
     /* The whole menu is in the area that the broker shows above the windows */
     lv_area_t area;
-    lv_obj_get_coords(lv_obj_get_parent(button_of("Notes")), &area);
+    lv_obj_t *menu_notes = find_menu_label(lv_screen_active(), "Notes");
+    assert(menu_notes != NULL);
+    lv_obj_get_coords(lv_obj_get_parent(lv_obj_get_parent(menu_notes)), &area);
     assert((uint32_t)area.x1 == bh_sim_front.menu.x && (uint32_t)area.y1 == bh_sim_front.menu.y &&
            (uint32_t)lv_area_get_width(&area) == bh_sim_front.menu.width &&
            bh_sim_front.menu.y + bh_sim_front.menu.height <= 768U - bh_sim_front.panel_height);
     bh_sim_tap(900, 300); /* beside it */
-    assert(!menu_is_open() && !on_screen("Notes") && bh_sim_windows(list) == 0U);
+    assert(!menu_is_open() && find_menu_label(lv_screen_active(), "Notes") == NULL &&
+           bh_sim_windows(list) == 0U);
 
-    tap_label("Programs");
+    tap_label("Apps");
+    tap_label("Settings");
+    assert(!menu_is_open() && bh_shell_current_screen() == BH_SHELL_SCREEN_SETTINGS);
+    assert(bh_shell_navigate(BH_SHELL_SCREEN_LAUNCHER) == 0);
+
+    tap_label("Apps");
     tap_label("Notes");
     assert(!menu_is_open() && on_screen("Starting Notes") && bh_sim_windows(list) == 0U);
     bh_sim_run(BH_SIM_START_MS + 300U);
-    assert(on_screen("Notes") && !on_screen("Starting Notes") && window_of("Notes").focused);
+    assert(!on_screen("Starting Notes") && window_of("Notes").focused);
     assert(lv_obj_has_state(button_of("Notes"), LV_STATE_CHECKED));
 
     /* The button of the window: minimize it, show it, bring it to the front */
@@ -276,16 +319,15 @@ static void test_taskbar(void) {
     bh_sim_window_focus(NULL);
     bh_shell_toggle_menu();
     bh_sim_run(50);
-    bh_sim_type(LV_KEY_DOWN); /* Terminal, Monitor, Notes */
-    bh_sim_type(LV_KEY_DOWN);
+    bh_sim_type(LV_KEY_DOWN); /* Notes is already running */
     bh_sim_type(LV_KEY_ENTER);
     bh_sim_run(1000);
     assert(bh_sim_windows(list) == 1U && list[0].focused);
 
     /* Another screen of the shell keeps the bar. A window that closes loses its button. */
-    assert(bh_shell_navigate(BH_SHELL_SCREEN_SYSTEM) == 0 && on_screen("Notes"));
+    assert(bh_shell_navigate(BH_SHELL_SCREEN_SYSTEM) == 0 && window_of("Notes").handle != 0U);
     bh_sim_window_close("Notes");
-    assert(!on_screen("Notes"));
+    assert(window_of("Notes").handle == 0U);
 }
 
 /* Clicks on the button of a window that come faster than the news about it */
@@ -293,7 +335,7 @@ static void test_quick_clicks(void) {
     lv_area_t area;
     open_device("qemu", BH_SIM_NORMAL);
     assert(bh_sim_show("home"));
-    tap_label("Programs");
+    tap_label("Apps");
     tap_label("Notes");
     bh_sim_run(BH_SIM_START_MS + 300U);
     lv_obj_get_coords(button_of("Notes"), &area);
@@ -343,28 +385,28 @@ static void test_menu_keys(void) {
     bh_sim_type(LV_KEY_ENTER);
     assert(!menu_is_open());
     bh_sim_run(BH_SIM_START_MS + 300U);
-    assert(window_of("Pictures").focused);
+    assert(window_of("Uptime").focused);
 
     /* The window gets the keys back when the user changes his mind */
     for (int by_key = 0; by_key < 2; ++by_key) {
         bh_shell_toggle_menu();
         bh_sim_run(50);
-        assert(menu_is_open() && !window_of("Pictures").focused);
+        assert(menu_is_open() && !window_of("Uptime").focused);
         if (by_key != 0) bh_sim_type(LV_KEY_ESC);
         if (by_key == 0) bh_shell_toggle_menu();
         bh_sim_run(50);
-        assert(!menu_is_open() && window_of("Pictures").focused);
+        assert(!menu_is_open() && window_of("Uptime").focused);
     }
     /* A click into a window closes the menu */
     bh_shell_toggle_menu();
     bh_sim_run(50);
-    bh_sim_window_focus("Pictures");
-    assert(!menu_is_open() && window_of("Pictures").focused);
+    bh_sim_window_focus("Uptime");
+    assert(!menu_is_open() && window_of("Uptime").focused);
     /* And a new screen does */
     bh_shell_toggle_menu();
     bh_shell_reload();
     bh_sim_run(50);
-    assert(!menu_is_open() && !on_screen("Uptime"));
+    assert(!menu_is_open() && find_menu_label(lv_screen_active(), "Uptime") == NULL);
     bh_sim_type(LV_KEY_NEXT); /* Tab works again */
     assert(lv_group_get_focused(bh_shell_navigation_group()) != NULL);
 }
@@ -375,9 +417,9 @@ static void test_start_problems(void) {
     assert(bh_sim_show("home"));
     /* init still has other work: it gets both requests later */
     bh_sim_front.init_is_busy = true;
-    tap_label("Programs");
+    tap_label("Apps");
     tap_label("Notes");
-    tap_label("Programs");
+    tap_label("Apps");
     tap_label("Uptime");
     bh_sim_run(10000);
     assert(on_screen("Starting Notes") && on_screen("Starting Uptime"));
@@ -386,8 +428,7 @@ static void test_start_problems(void) {
     assert(bh_sim_windows(list) == 2U && !on_screen("Starting Notes") && !on_screen("Starting Uptime"));
     /* A program that never comes */
     bh_sim_front.starts_fail = true;
-    tap_label("Programs");
-    tap_label("Pictures");
+    bh_shell_taskbar_start_program(BH_PROGRAM_PICTURES);
     bh_sim_run(31000);
     assert(on_screen("Pictures did not start") && !on_screen("Starting Pictures"));
     bh_sim_run(6000);
@@ -403,7 +444,7 @@ static void test_devices_without_windows(void) {
         bh_shell_toggle_menu();
         bh_shell_windows_changed();
         bh_sim_run(100);
-        assert(!on_screen("Programs") && !on_screen("Notes") && bh_sim_front.panel_height == 0U);
+        assert(!on_screen("Apps") && !on_screen("Notes") && bh_sim_front.panel_height == 0U);
     }
 }
 
