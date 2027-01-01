@@ -914,6 +914,29 @@ target_compile_options(test_filesystem_service PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_filesystem_service COMMAND test_filesystem_service)
 set_tests_properties(host_test_filesystem_service PROPERTIES LABELS "storage;filesystem;security")
 
+add_executable(test_filesystem_isolation
+    test_filesystem_isolation.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/fd_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/fd_mgr_path_helper.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/mount_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/vfs_stub.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/ramfs/ramfs.c
+)
+target_include_directories(test_filesystem_isolation PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_filesystem_isolation PRIVATE
+    BHARAT_FS_TESTING=1 TESTING=1 BHARAT_FS_NO_MAIN=1)
+target_compile_options(test_filesystem_isolation PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_filesystem_isolation COMMAND test_filesystem_isolation)
+set_tests_properties(host_test_filesystem_isolation PROPERTIES LABELS "storage;filesystem;security")
+
 add_executable(test_virtio_blk
     test_virtio_blk.c
     ${CMAKE_SOURCE_DIR}/core/drivers/block/virtio_blk/virtio_blk.c
