@@ -10,14 +10,18 @@ All numbers are from QEMU. Nothing here is a proven longest time, a time of a re
 
 - **Since step 4a of the plan, budgets end when they are used up** and no longer at the next tick. [What changed](#after-step-4a)
   is at the end of the measurements. **Since step 4b, a program that waits for its next period wakes at its start.**
-  [What changed](#after-step-4b) follows there. The next four points are from before these steps.
+  [What changed](#after-step-4b) follows there.
+- **Correction: most of the "1.4 ms of the kernel in one piece" was the emulator.** With counted instructions QEMU runs the guest CPUs in turn,
+  and a CPU that waits for the others waits for their turns. The kernel's own part was about 0.03 ms. But it grew with the
+  size of a request, up to 10 ms for 16 MiB, and [that is gone](#large-changes-of-memory).
+- The next four points are from before these steps.
 - **Budgets hold on average, not in each period.** A program is stopped at a tick, so it runs up to one tick longer than it may.
   Counted without the noise of the emulator that is 0.49 ms in the median and 1.07 ms at most, with a tick of 1 ms.
 - **That lateness is the largest part of the model that better timers remove.** With it, not even the MIX conveyor of part C can be
   shown to be in time by the calculation, although it was in every calm boot.
 - **What the tick itself costs is small.** About 2,000 instructions, 0.2% of a CPU that runs 1,000 million of them in a second.
-- **The longest work of the kernel in one piece comes next.** 0.7 to 1.0 million instructions, for a system call that works on
-  memory rights. Exact timers do not shorten it.
+- **The longest work of the kernel in one piece comes next.** 0.7 to 1.0 ms, for a system call that gives memory back. Exact
+  timers do not shorten it. (Most of that time was the emulator, see the correction above.)
 
 ## The model
 
@@ -212,8 +216,43 @@ be added once. It was up to 1.4 ms in step 4a and 1.0 ms here:
 | Controller | 2.2 ms | 0.9 ms | 2.3 ms | **No**, by 0.1 ms |
 | Sensor hub | 1.2 ms | 1.1 ms | 2.5 ms | **No** |
 
-**So the calculation still refuses the set**, and the timer is no longer the reason. System call 6 in one piece is. Until that is shorter, a
-product gives away less of this CPU: 1.3 ms in 10 less for the programs is just enough with these numbers, which are from QEMU and not from a board.
+**So the calculation refuses the set with this number.** The [next section](#large-changes-of-memory) shows that the number was wrong.
+
+### Large changes of memory
+
+**What the 1.4 ms were.** The long call is operation 18 of system call 6: a program gives private memory back. Measured in parts,
+with ordinary programs on CPUs 1 to 3, over 90% of its time was one instruction sequence that takes the pages out of the TLBs of all CPUs. For
+that the emulator stops each CPU, and with counted instructions it lets the others have their turns of up to 1 ms first. With an ordinary
+program on CPU 1 alone the same call took 0.03 ms on average. So a time that contains a wait for other CPUs says little about a
+real board with this method. `--load-cpus 1` now leaves most of these waits out. Some are left, because the program that wakes the
+measured one computes on CPU 2.
+
+**What was really missing.** The kernel took, changed and gave back memory in one piece, however much it was. Now it
+[pauses](../architecture/kernel/scheduler/realtime.md#long-work-in-the-kernel). Counted instructions, one boot each, in µs, with one ordinary
+program on CPU 1 that takes, uses and gives back memory all the time:
+
+| Profile | What | Memory at a time | Before: p50 | p99 | Longest | After: p50 | p99 | Longest |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Mixed | Woken by another CPU | 64 KiB | 17.9 | 22.0 | 272 | 14.0 | 17.9 | 267 |
+| Mixed | Ran again after the start of its period | 64 KiB | 4.1 | 15.4 | 18.0 | 4.1 | 12.3 | 13.0 |
+| Mixed | Woken by another CPU | 16 MiB | 12.9 | 3,118 | 3,189 | 12.4 | 42.6 | 264 |
+| Mixed | Ran again after the start of its period | 16 MiB | 6.1 | 3,670 | 3,906 | 6.1 | 18.4 | 22.0 |
+| Real time | Woken by another CPU | 64 KiB | 17.9 | 230 | 1,008 | 13.9 | 21.2 | 238 |
+| Real time | Ran again after the start of its period | 64 KiB | 4.1 | 32.8 | 33.0 | 4.1 | 18.4 | 21.0 |
+| Real time | Woken by another CPU | 16 MiB | 3,114 | 8,546 | 8,604 | 11.5 | 28.7 | 42.9 |
+| Real time | Ran again after the start of its period | 16 MiB | 3,670 | 10,067 | 10,067 | 13.3 | 24.0 | 24.0 |
+
+A program ran on after its budget was used up for at most 4 µs in all these boots. The 0.24 to 0.27 ms that are left for some
+wake-ups are as long as the turns of the emulator. The recorder still sees single times of 1 to 2 ms in the kernel, which are whole turns of other CPUs.
+
+**In emulated time** with the usual load of 64 KiB on CPUs 1 to 3 the change is small, because there the waits for other CPUs decide. The 99th percentile of
+the start of a period went from 2.6 to 2.4 ms in the mixed profile and from 3.7 to 3.1 ms in the real-time one, three boots each.
+In the real-time profile 22 of 12,000 periods were too late before the change and 25 of 12,000 after it, in twelve boots each.
+
+**The calculation for the MIX conveyor once more.** The sensor hub has 1.2 ms left for the kernel. Five overruns of 4 µs and a start that is
+33 µs late are 0.05 ms, so **with the instructions of the kernel alone the whole set fits**. That is no promise for a product. It leaves out how long a
+real board waits for its other CPUs, its caches and its devices, and how fast it runs these instructions. These have to be
+measured there, and 1.15 ms are left for them.
 
 ## The plan for ADR-060
 
@@ -269,8 +308,8 @@ the tick as a fallback. A tick also remains for housekeeping. Whether a CPU with
 
 These come from the model and need no exact timer. Each is a change of its own:
 
-1. **The longest work of the kernel in one piece.** The recorder names system call 6, `CAPABILITY_INVOKE`, in both profiles. After
-   the budgets it decides what a product can promise.
+1. **The longest work of the kernel in one piece.** [Done](#large-changes-of-memory) for changes of memory. A copy of a program (`fork()`) is
+   still made in one piece, and so is taking back a right that a program on another CPU has.
 2. **Interrupts of devices.** Send them only to CPUs that take no real-time programs, unless a product says otherwise, and count
    their time. The [accounting](../architecture/kernel/scheduler/time-accounting.md#who-pays-for-work-that-is-done-for-somebody) has no
    place for it yet.
@@ -295,7 +334,7 @@ On 2026-12-31: all as proposed.
 | Admitted budgets, affinity and isolation, and overload for RT, GP and MIX | Built and tested in QEMU. GP has no budgets by design |
 | The owner approves the policy | Done, on 2026-12-31 |
 | No interference from GP | Shown for CPU time. Not for lines 12, 13, 15 and 16 of the model |
-| No escape from a budget | Shown on average over the periods. Inside one period only work of the kernel in one piece makes it longer, 0.22 ms at most in QEMU |
+| No escape from a budget | Shown on average over the periods. Inside one period only work of the kernel in one piece makes it longer, 0.22 ms at most in QEMU with the waits for other CPUs, and 4 µs without them |
 | Semantics of priority inheritance, messages about missed deadlines | Done |
 | Four CPUs in QEMU, p95 and p99 | Done |
 | A proven longest time | Not claimed |

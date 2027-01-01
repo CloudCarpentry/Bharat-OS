@@ -209,8 +209,13 @@ priority with `sched_setscheduler()` or `pthread_setschedparam()`, from 1 to 13,
 
 No other thread interrupts the kernel. So long work makes pauses itself: `sched_pause_long_work()` between two steps lets
 a thread of **higher** priority run, or in the fair policy one that has had less time. Afterwards the work goes on, on the
-same CPU. The start of a program pauses after each page that is loaded, and the end after each page and each capability
-that is given back.
+same CPU.
+
+| Work | Pauses |
+|---|---|
+| Start of a program | After each page that is loaded |
+| End of a program | After 8 pages, and after each capability that is given back |
+| A program takes memory, changes its rights or gives it back | After 8 pages, or 32 that it shares with a copy of itself. For one flush of the TLBs 64 pages that follow each other go together |
 
 - **It pauses only in work that is marked** with `sched_begin_long_work()`. The same functions run in places where no
   other thread may, for example in the scheduler, and there the call does nothing.
@@ -218,6 +223,9 @@ that is given back.
 - **Others see no half-built program.** A new one counts as being launched until it is complete, and an ended one cannot
   be found any more. Of two threads that would remove the same program, one does it.
 - **No lock is held in a pause.** Whoever adds one must also check what the other threads of that CPU may change.
+- **One thread of a program at a time changes its memory layout**, also over pauses (`aspace_begin_change()`). Another one that wants to
+  waits, and lends its priority to the first, as with a [lock that knows its holder](#locks-with-priority-inheritance). Who only
+  uses memory does not wait, also when a page is missing.
 
 **A real-time program with a budget goes before such work of any priority.** `init`, `rt-supervisor` and the process
 manager have a higher priority than real-time programs. When they start or end a program, a program of priority 8 to 23
@@ -334,8 +342,11 @@ the change, in another part of the benchmark. The cause is not known. 13 of 4,00
   time](../hardware-adaptive/KTIMER-001-deadline-engine.md#how-a-cpu-keeps-its-deadlines). The benchmark prints it as "Ran again after the
   start of its period". The table above is older, and its "Start of a period" counts from the soonest start.
 - **One piece of kernel work took up to 3 to 5 ms.** It was 7 to 10 ms before the start and the end of a program
-  [paused](#long-work-in-the-kernel). A long piece that is left takes back a right that went to a program on another CPU:
-  the kernel waits until that CPU has answered.
+  [paused](#long-work-in-the-kernel). Most of what was left waits for other CPUs, which the emulator makes very long: a flush of their
+  TLBs, or the answer when a right goes back that a program on another CPU has. With counted instructions and an ordinary
+  program on one CPU only, such a program ran again [13 to 24 µs after the start of its period at
+  most](../../../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#large-changes-of-memory), also if its neighbour took and gave back 16 MiB at a time. Before the kernel
+  paused in that, it was up to 10 ms.
 - **The longest time in the kernel is many times the 99th percentile.** Do not use a percentile as `kernel_us` of
   `bharat/rt_response.h`. That needs the longest time on the real board, and a margin.
 - **The general-purpose profile has no periods**, because its fair policy has no budgets.

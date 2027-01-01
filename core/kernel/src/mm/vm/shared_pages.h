@@ -32,12 +32,12 @@ bool shared_pages_are_in(const address_space_t *aspace, const vm_region_t *regio
  * VM_REGION_FLAG_WAS_WRITABLE tells whether CPUs may still write to them. */
 kstatus_t shared_pages_take(address_space_t *aspace, vm_region_t *region);
 /* Lets the new space `to` hold the shared pages of `from` that are in the region too */
-kstatus_t shared_pages_copy(address_space_t *to, const address_space_t *from,
+kstatus_t shared_pages_copy(address_space_t *to, address_space_t *from,
                             const vm_region_t *region);
 
 /* Visits each shared page of the region, until a visit fails */
 typedef kstatus_t (*shared_page_visit_t)(void *context, uintptr_t address, phys_addr_t physical);
-kstatus_t shared_pages_visit(const address_space_t *aspace, const vm_region_t *region,
+kstatus_t shared_pages_visit(address_space_t *aspace, const vm_region_t *region,
                              shared_page_visit_t visit, void *context);
 
 /* Gives the region a page of its own at this address, if it has a shared one there. The region
@@ -65,13 +65,13 @@ static inline kstatus_t shared_pages_take(address_space_t *aspace, vm_region_t *
     (void)aspace; (void)region;
     return K_ERR_UNSUPPORTED;
 }
-static inline kstatus_t shared_pages_copy(address_space_t *to, const address_space_t *from,
+static inline kstatus_t shared_pages_copy(address_space_t *to, address_space_t *from,
                                           const vm_region_t *region) {
     (void)to; (void)from; (void)region;
     return K_ERR_UNSUPPORTED;
 }
 typedef kstatus_t (*shared_page_visit_t)(void *context, uintptr_t address, phys_addr_t physical);
-static inline kstatus_t shared_pages_visit(const address_space_t *aspace, const vm_region_t *region,
+static inline kstatus_t shared_pages_visit(address_space_t *aspace, const vm_region_t *region,
                                            shared_page_visit_t visit, void *context) {
     (void)aspace; (void)region; (void)visit; (void)context;
     return K_OK;

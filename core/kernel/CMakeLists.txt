@@ -377,6 +377,7 @@ target_compile_options(bharat_mm_accel PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffreesta
 if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ONLY)
     add_library(bharat_mm_aspace OBJECT
         src/mm/vm/aspace/aspace.c
+        src/mm/vm/aspace/aspace_change.c
         src/mm/vm/aspace/vm_space.c
         src/mm/vm/aspace/vm_region_index.c
         src/mm/user_range.c

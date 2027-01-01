@@ -28,6 +28,20 @@ static page_t *page_of(list_head_t *node) {
     return list_entry(node, page_t, list);
 }
 
+/* So many pages are done without a pause, see aspace_begin_change() */
+#define PAGES_AT_ONCE 8U
+/* Pages that follow each other lose their mapping with one flush, which takes as long as several
+ * pages, so more of them are done */
+#define UNMAP_AT_ONCE 64U
+
+static void pause_after(uint32_t *pages) {
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+    (void)pages; /* there are none */
+#else
+    if (++*pages % PAGES_AT_ONCE == 0U) sched_pause_long_work();
+#endif
+}
+
 typedef enum { NOT_MAPPED, MAPPED_FOR_KERNEL, MAPPED_FOR_PROGRAM } mapping_t;
 
 static mapping_t mapping_at(const address_space_t *aspace, uintptr_t page) {
@@ -129,11 +143,14 @@ kstatus_t demand_region_fill_range(address_space_t *aspace, vm_region_t *region,
     const uintptr_t last_page = last & ~(uintptr_t)(PAGE_SIZE - 1U);
     const bool may_share = (access & VM_PROT_WRITE) != 0U && shared_pages_exist(aspace);
     bool was_shared;
+    uint32_t done = 0U;
     for (uintptr_t page = first & ~(uintptr_t)(PAGE_SIZE - 1U); status == K_OK;
          page += PAGE_SIZE) {
         if (!demand_page_is_present(aspace, page)) status = page_add(aspace, region, page, NULL);
         else if (may_share) status = shared_page_own(aspace, region, page, &was_shared);
         if (page == last_page) break;
+        /* Who only looks at its memory during other long work could lose the region in a pause */
+        if (aspace->changer) pause_after(&done);
     }
     return status;
 }
@@ -210,7 +227,7 @@ static kstatus_t page_copy(void *context, uintptr_t address, phys_addr_t physica
     return contents ? page_add(to->aspace, to->region, address, contents) : K_ERR_VM_UNMAPPED;
 }
 
-static kstatus_t copy_now(address_space_t *to, vm_region_t *copy, const address_space_t *from,
+static kstatus_t copy_now(address_space_t *to, vm_region_t *copy, address_space_t *from,
                           const vm_region_t *region) {
     place_t place = {to, copy};
     kstatus_t status = shared_pages_visit(from, region, page_copy, &place);
@@ -292,6 +309,7 @@ kstatus_t demand_region_protect(address_space_t *aspace, vm_region_t *region, ui
     const bool becomes_code = (prot & VM_PROT_EXEC) != 0U && (region->prot & VM_PROT_EXEC) == 0U;
     region->prot = prot;
     if (!has_pages(aspace, region)) return K_OK;
+    uint32_t done = 0U;
     for (list_head_t *node = region->pages.next; node != &region->pages; node = node->next) {
         const uintptr_t address = (uintptr_t)page_of(node)->object_id;
         if ((address & PAGE_UNMAPPED) != 0U) continue;
@@ -302,6 +320,7 @@ kstatus_t demand_region_protect(address_space_t *aspace, vm_region_t *region, ui
         status = (kstatus_t)prot_domain_protect_region(aspace->prot_domain, address, PAGE_SIZE,
                                                        prot);
         if (status != K_OK) return status;
+        pause_after(&done);
     }
     status = shared_pages_protect(aspace, region, becomes_code);
     if (status != K_OK) return status;
@@ -311,13 +330,14 @@ kstatus_t demand_region_protect(address_space_t *aspace, vm_region_t *region, ui
 }
 
 void demand_region_free_pages(address_space_t *aspace, vm_region_t *region) {
+    uint32_t done = 0U;
     while (!list_empty(&region->pages)) {
         page_t *page = page_of(region->pages.next);
         list_del(&page->list);
         page->object_id = 0U;
         mm_free_page(page_to_phys(page));
         mem_account_uncharge(aspace->account, PAGE_SIZE);
-        sched_pause_long_work();
+        pause_after(&done);
     }
     shared_pages_free(aspace, region);
 }
@@ -325,6 +345,7 @@ void demand_region_free_pages(address_space_t *aspace, vm_region_t *region) {
 kstatus_t demand_region_close(address_space_t *aspace, vm_region_t *region) {
     region->region_flags |= VM_REGION_FLAG_CLOSING;
     if (!has_pages(aspace, region)) return K_OK;
+    size_t done = 0U;
     for (list_head_t *node = region->pages.next; node != &region->pages;) {
         page_t *page = page_of(node);
         if ((page->object_id & PAGE_UNMAPPED) != 0U) {
@@ -335,13 +356,19 @@ kstatus_t demand_region_close(address_space_t *aspace, vm_region_t *region) {
         const uintptr_t base = (uintptr_t)page->object_id;
         size_t length = 0U;
         list_head_t *end = node;
-        while (end != &region->pages && page_of(end)->object_id == base + length) {
+        while (length < UNMAP_AT_ONCE * PAGE_SIZE && end != &region->pages &&
+               page_of(end)->object_id == base + length) {
             length += PAGE_SIZE;
             end = end->next;
         }
         kstatus_t status = (kstatus_t)prot_domain_unmap_region(aspace->prot_domain, base, length);
         if (status != K_OK) return status;
         for (; node != end; node = node->next) page_of(node)->object_id |= PAGE_UNMAPPED;
+        done += PAGES_AT_ONCE + length / PAGE_SIZE;
+        if (done >= UNMAP_AT_ONCE + PAGES_AT_ONCE) {
+            sched_pause_long_work();
+            done = 0U;
+        }
     }
     const kstatus_t status = shared_pages_unmap(aspace, region);
     if (status != K_OK) return status;

@@ -229,9 +229,13 @@ if(NOT BHARAT_ENABLE_WATCHDOG AND
 endif()
 option(BHARAT_SMP_BENCHMARK "Measure operations between CPUs after boot (benchmark images only)" OFF)
 option(BHARAT_RESPONSE_BENCHMARK "Measure how soon real-time programs run, and how long the kernel keeps them waiting (benchmark images only)" OFF)
+set(BHARAT_RESPONSE_LOAD_CPUS 15 CACHE STRING "Where BHARAT_RESPONSE_BENCHMARK runs ordinary programs: one bit for each CPU")
+set(BHARAT_RESPONSE_LOAD_KIB 64 CACHE STRING "How much memory each of them takes and gives back at a time")
 if(BHARAT_RESPONSE_BENCHMARK)
     # Everywhere, because every user of spinlock.h has to call the recorder
-    add_compile_definitions(BHARAT_RESPONSE_BENCHMARK=1)
+    add_compile_definitions(BHARAT_RESPONSE_BENCHMARK=1
+        BHARAT_RESPONSE_LOAD_CPUS=${BHARAT_RESPONSE_LOAD_CPUS}U
+        BHARAT_RESPONSE_LOAD_KIB=${BHARAT_RESPONSE_LOAD_KIB}U)
     include_directories(${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel)
 endif()
 option(BHARAT_LINUX_BENCHMARK "Run Linux personality syscall benchmark instead of linux_hello (benchmark images only)" OFF)

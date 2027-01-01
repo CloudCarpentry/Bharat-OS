@@ -9,6 +9,7 @@
 #include "linux_futex.h"
 #include "mm/aspace.h"
 #include "sched/sched.h"
+#include "../../mm/aspace_change_stub.h"
 
 // Mock for bh_translation_event_record
 void bh_translation_event_record(int event) {

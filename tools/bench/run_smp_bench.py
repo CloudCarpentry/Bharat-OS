@@ -169,13 +169,13 @@ def boot(command: list, programs: bool, timeout: int, log: Path) -> tuple:
     return result, parse_sizes(output), parse_tails(output)
 
 
-def build_command(name: str) -> tuple:
+def build_command(name: str, target: Path = None) -> tuple:
     """Builds a target. Returns the command that boots it, and the directory of the build."""
     from tools.build.paths import get_manifest_dir
     from tools.build.target_resolver import resolve_yaml_target
     from tools.run.runner_qemu import build_qemu_command, load_run_manifest
 
-    target = REPO / "delivery/targets/qemu" / f"{name}.yaml"
+    target = target or REPO / "delivery/targets/qemu" / f"{name}.yaml"
     for action in ("build", "package"):
         subprocess.run([sys.executable, "tools/build.py", action, "--target-yaml", str(target)],
                        cwd=REPO, check=True, stdout=subprocess.DEVNULL)

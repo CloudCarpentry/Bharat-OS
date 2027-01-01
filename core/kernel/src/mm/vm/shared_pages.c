@@ -99,6 +99,41 @@ static uint32_t entries_of(const page_table_t *table, const vm_region_t *region,
                ? (uint32_t)((region_last - table->first) / PAGE_SIZE) + 1U : TABLE_PAGES;
 }
 
+/* So many pages are done without a pause, see aspace_begin_change(). More than of a region's own pages,
+ * because nothing is cleared, and seldom is one freed. */
+#define PAGES_AT_ONCE 32U
+
+/* Meanwhile other threads may change the list and the other entries, but the table stays */
+static void pause_after(page_table_t *table, uint32_t *pages) {
+    if (++*pages % PAGES_AT_ONCE != 0U) return;
+    ++table->used;
+    sched_pause_long_work();
+    --table->used;
+}
+
+/* The table with this address or the first one after it, or NULL. Changes no order. */
+static page_table_t *table_from(const address_space_t *aspace, uintptr_t address) {
+    page_table_t *best = NULL;
+    for (list_head_t *node = aspace->shared.next; node != &aspace->shared; node = node->next) {
+        page_table_t *table = table_of(node);
+        if (table->first + (TABLE_BYTES - 1U) >= address && (!best || table->first < best->first))
+            best = table;
+    }
+    return best;
+}
+
+/* The next table that the region has a part of, or NULL. *from begins with the base of the region.
+ * In the order of the addresses, because the order of the list may change in a pause. */
+static page_table_t *table_next(const address_space_t *aspace, const vm_region_t *region,
+                                uintptr_t *from) {
+    const uintptr_t last = region->base + (region->length - 1U);
+    if (*from < region->base || *from > last) return NULL;
+    page_table_t *table = table_from(aspace, *from);
+    if (!table || table->first > last) return NULL;
+    *from = table->first + TABLE_BYTES; /* before the region if that was the end of all addresses */
+    return table;
+}
+
 bool shared_pages_are_in(const address_space_t *aspace, const vm_region_t *region) {
     for (list_head_t *node = aspace->shared.next; node != &aspace->shared; node = node->next) {
         uint32_t i;
@@ -108,10 +143,11 @@ bool shared_pages_are_in(const address_space_t *aspace, const vm_region_t *regio
     return false;
 }
 
-kstatus_t shared_pages_visit(const address_space_t *aspace, const vm_region_t *region,
+kstatus_t shared_pages_visit(address_space_t *aspace, const vm_region_t *region,
                              shared_page_visit_t visit, void *context) {
-    for (list_head_t *node = aspace->shared.next; node != &aspace->shared; node = node->next) {
-        const page_table_t *table = table_of(node);
+    uintptr_t from = region->base;
+    uint32_t done = 0U;
+    for (page_table_t *table; (table = table_next(aspace, region, &from)) != NULL;) {
         uint32_t i;
         const uint32_t end = entries_of(table, region, &i);
         for (; i < end; ++i) {
@@ -119,7 +155,9 @@ kstatus_t shared_pages_visit(const address_space_t *aspace, const vm_region_t *r
             if (entry == 0U || (entry & PAGE_UNMAPPED) != 0U) continue;
             const kstatus_t status = visit(context, table->first + i * PAGE_SIZE, (phys_addr_t)entry);
             if (status != K_OK) return status;
+            pause_after(table, &done);
         }
+        table_free_if_empty(aspace, table); /* others may have taken the last page in a pause */
     }
     return K_OK;
 }
@@ -177,7 +215,7 @@ static kstatus_t page_hold(void *context, uintptr_t address, phys_addr_t physica
                                              PAGE_SIZE, to->prot);
 }
 
-kstatus_t shared_pages_copy(address_space_t *to, const address_space_t *from,
+kstatus_t shared_pages_copy(address_space_t *to, address_space_t *from,
                             const vm_region_t *region) {
     holder_t holder = {to, shared_prot(region)};
     return shared_pages_visit(from, region, page_hold, &holder);
@@ -271,8 +309,9 @@ kstatus_t shared_pages_protect(address_space_t *aspace, const vm_region_t *regio
 }
 
 kstatus_t shared_pages_unmap(address_space_t *aspace, const vm_region_t *region) {
-    for (list_head_t *node = aspace->shared.next; node != &aspace->shared; node = node->next) {
-        page_table_t *table = table_of(node);
+    uintptr_t from = region->base;
+    uint32_t done = 0U;
+    for (page_table_t *table; (table = table_next(aspace, region, &from)) != NULL;) {
         uint32_t i;
         const uint32_t end = entries_of(table, region, &i);
         for (; i < end; ++i) {
@@ -281,18 +320,18 @@ kstatus_t shared_pages_unmap(address_space_t *aspace, const vm_region_t *region)
                 aspace->prot_domain, table->first + i * PAGE_SIZE, PAGE_SIZE);
             if (status != K_OK) return status;
             table->pages[i] |= PAGE_UNMAPPED;
+            pause_after(table, &done);
         }
     }
     return K_OK;
 }
 
 void shared_pages_free(address_space_t *aspace, const vm_region_t *region) {
-    list_head_t *node = aspace->shared.next;
-    while (node != &aspace->shared) {
-        page_table_t *table = table_of(node);
+    uintptr_t from = region->base;
+    uint32_t done = 0U;
+    for (page_table_t *table; (table = table_next(aspace, region, &from)) != NULL;) {
         uint32_t i;
         const uint32_t end = entries_of(table, region, &i);
-        node = node->next;
         for (; i < end; ++i) {
             const uintptr_t entry = table->pages[i];
             if (entry == 0U) continue;
@@ -300,6 +339,7 @@ void shared_pages_free(address_space_t *aspace, const vm_region_t *region) {
             --table->used;
             mm_free_page((phys_addr_t)(entry & ~(uintptr_t)PAGE_UNMAPPED)); /* if it is the last */
             mem_account_uncharge(aspace->account, PAGE_SIZE);
+            pause_after(table, &done);
         }
         table_free_if_empty(aspace, table);
     }
