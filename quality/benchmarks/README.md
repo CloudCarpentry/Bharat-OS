@@ -26,6 +26,7 @@ See `docs/architecture/kernel/smp-performance-baseline.md` and
 CPUs. It measures how soon a program with a real-time priority runs, alone and beside ordinary programs, and how long
 the kernel keeps interrupts off, holds spinlocks and stays in the kernel without a thread switch. It also measures what
 ticks and messages of other CPUs take from such a program, and how long a program runs on after its budget is used up.
+At the end it measures how long such a program waits for a service of lower priority, which step 1 of ADR-062 asks for.
 `--count-instructions` repeats it without the noise of the host. `--load-cpus 1` runs the ordinary programs only beside the measured one,
 so that the times contain less waiting for other guest CPUs, and `--load-kib` chooses how much memory each of them takes and gives back at a time. The results are in
 `docs/architecture/kernel/scheduler/realtime.md` and `docs/reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md`. They are emulator measurements and no guaranteed worst case.

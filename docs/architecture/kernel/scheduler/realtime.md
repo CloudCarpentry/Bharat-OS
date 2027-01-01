@@ -332,6 +332,25 @@ In one of the boots after the change every period started about 2 ms later than 
 the change, in another part of the benchmark. The cause is not known. 13 of 4,000 periods were too late before, and
 4 of 3,500 after. The launcher started about 7% fewer programs.
 
+### Requests to a service
+
+The same benchmark lets the program ask a service of lower priority 200 times in each case. A request needs about 0.1 ms of computing.
+Where the system has budgets, the service has 3 ms in each period of 10 ms. Times in ms, three boots, QEMU 8.2 on ARM64, 2027-01-01:
+
+| Profile | The service is on | Alone: p50, p99 | Beside a program between the two priorities: p50, p99 | While three programs of low priority ask it all the time: p50, p99 |
+|---|---|---:|---:|---:|
+| MIX | the same CPU | 0.5, 1.0 | 1.0, 4.3 | 14.7, 53.8 |
+| MIX | another CPU | 1.2, 2.3 | 1.2, 4.6 | 7.4, 25.4 |
+| RT | the same CPU | 0.5, 1.1 | 0.7, 3.9 | 12.7, 43.8 |
+| RT | another CPU | 0.8, 1.2 | 1.0, 4.2 | 6.4, 18.0 |
+| GP | the same CPU | 0.4, 0.8 | 4.8, 15.1 | 3.0, 48.2 |
+| GP | another CPU | 0.9, 1.7 | 4.7, 11.6 | 1.0, 3.7 |
+
+- **A program between the two delays the answer by as long as it may run**, here 3 ms in each period.
+- **Programs of low priority delay it even more.** Their requests are ahead in the queue, and with RT and MIX they also use up the
+  budget of the service, which then rests until its next period.
+- These are the numbers of today. [ADR-062](../../../adr/ADR-062-requests-with-the-callers-time.md) is to change them for RT and MIX, and has to be compared with them.
+
 ### What follows
 
 - **An urgent program waits for the kernel, not for ordinary programs.** Its response time beside them has the size of the
