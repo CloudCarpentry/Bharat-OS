@@ -218,17 +218,33 @@ int vfs_unmount_fs(const char *target_path, capability_t *caller_cap) {
     vfs_mount_t *mnt = &g_mounts[slot];
     if (!mnt->root_node) return FS_ERR_FAILURE;
 
+    vfs_node_t *old_root = mnt->root_node;
+
+    /* Reject unmount while references (including detached open files) exist. */
+    if (mnt->refcount != 0u) {
+        fs_diag_stale_reference();
+        return FS_ERR_BUSY;
+    }
+
+    /* Reject removal of a mount that still has nested mounts. */
+    fs_mount_lock();
+    for (uint32_t i = 0u; i < VFS_MAX_MOUNTS; i++) {
+        if (i == (uint32_t)slot || !g_mount_active[i]) continue;
+        if (g_mounts[i].target_path_len <= mnt->target_path_len) continue;
+        if (vfs_path_prefix_match(g_mounts[i].target_path, mnt->target_path)) {
+            fs_mount_unlock();
+            return FS_ERR_BUSY;
+        }
+    }
+    fs_mount_unlock();
+
     int unmount_rc = 0;
-    if (mnt->root_node->ops && mnt->root_node->ops->unmount) {
-        unmount_rc = mnt->root_node->ops->unmount(mnt);
+    if (old_root && old_root->ops && old_root->ops->unmount) {
+        unmount_rc = old_root->ops->unmount(mnt);
         if (unmount_rc != 0) return unmount_rc;
     }
 
     fs_mount_lock();
-    vfs_node_t *old_root = mnt->root_node;
-    if (old_root && old_root->mnt_context == mnt) {
-        old_root->mnt_context = NULL;
-    }
     if (old_root && vfs_root == old_root) {
         vfs_root = NULL;
     }
