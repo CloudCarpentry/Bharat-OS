@@ -57,7 +57,7 @@ void bh_shell_set_mobile_hook(bh_shell_mobile_hook_t hook) {
 
 /* The parts of the current screen that change while it is shown; NULL if it does not have them */
 static struct {
-    lv_obj_t *uptime, *cpu, *memory, *battery, *boot_bar, *boot_text;
+    lv_obj_t *uptime, *clock, *network, *power, *cpu, *memory, *battery, *boot_bar, *boot_text;
 } live;
 
 static void show(bh_shell_screen_id_t target);
@@ -84,6 +84,11 @@ static void navigation_event(lv_event_t *event) {
 static void terminal_event(lv_event_t *event) {
     (void)event;
     bh_shell_taskbar_start_program(BH_PROGRAM_TERMINAL);
+}
+
+static void quick_settings_event(lv_event_t *event) {
+    (void)event;
+    (void)bh_shell_navigate(BH_SHELL_SCREEN_SETTINGS);
 }
 
 static void back_event(lv_event_t *event) {
@@ -168,6 +173,16 @@ static void refresh_live(void) {
             bh_ui_set_text(live.uptime, text);
         } else {
             bh_ui_set_text(live.uptime, "");
+        }
+    }
+    if (live.clock != NULL) bh_ui_set_text(live.clock, "Time unavailable");
+    if (live.network != NULL) bh_ui_set_text(live.network, "Network unavailable");
+    if (live.power != NULL) {
+        if ((info.known & BH_SHELL_KNOWS_BATTERY) != 0U) {
+            (void)lv_snprintf(text, sizeof(text), "Battery %u%%", (unsigned)info.battery_percent);
+            bh_ui_set_text(live.power, text);
+        } else {
+            bh_ui_set_text(live.power, "Power unavailable");
         }
     }
     const bool memory = (info.known & BH_SHELL_KNOWS_MEMORY) != 0U && info.memory_total_mb != 0U;
@@ -537,10 +552,70 @@ static void add_header(lv_obj_t *parent) {
     lv_obj_t *header = add_bar(parent, bh_ui_row);
     lv_obj_set_style_pad_hor(header, bh_ui_gap(), 0);
     (void)add_small_logo(header);
-    lv_obj_t *title = bh_ui_label(header, BH_UI_TEXT_HEADING, screen_name(current_screen));
-    lv_obj_set_flex_grow(title, 1);
+    if (layout.kind == BH_LAYOUT_DESKTOP) {
+        lv_obj_t *identity = bh_ui_column(header);
+        lv_obj_set_width(identity, LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_gap(identity, 0, 0);
+        (void)bh_ui_label(identity, BH_UI_TEXT_HEADING, "Bharat-OS");
+        (void)bh_ui_line(identity, BH_UI_TEXT_CAPTION, screen_name(current_screen));
+
+        lv_obj_t *spacer = lv_obj_create(header);
+        lv_obj_remove_style_all(spacer);
+        lv_obj_set_flex_grow(spacer, 1);
+
+        live.clock = bh_ui_label(header, BH_UI_TEXT_CAPTION, "Time unavailable");
+        live.network = bh_ui_label(header, BH_UI_TEXT_CAPTION, "Network unavailable");
+        live.power = bh_ui_label(header, BH_UI_TEXT_CAPTION, "Power unavailable");
+        lv_obj_add_flag(live.clock, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(live.network, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(live.power, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(live.clock, quick_settings_event, LV_EVENT_CLICKED, NULL);
+        lv_obj_add_event_cb(live.network, quick_settings_event, LV_EVENT_CLICKED, NULL);
+        lv_obj_add_event_cb(live.power, quick_settings_event, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *settings = bh_ui_button(header, "Quick settings", false, quick_settings_event, NULL);
+        lv_group_remove_obj(settings);
+    } else {
+        lv_obj_t *title = bh_ui_label(header, BH_UI_TEXT_HEADING, screen_name(current_screen));
+        lv_obj_set_flex_grow(title, 1);
+    }
     add_source_badge(header);
-    if (layout.kind != BH_LAYOUT_PHONE) live.uptime = bh_ui_label(header, BH_UI_TEXT_CAPTION, "");
+    if (layout.kind != BH_LAYOUT_PHONE && layout.kind != BH_LAYOUT_DESKTOP) {
+        live.uptime = bh_ui_label(header, BH_UI_TEXT_CAPTION, "");
+    }
+}
+
+static uint32_t wallpaper_tint(uint32_t base, uint32_t accent, uint32_t amount) {
+    const uint32_t inverse = 100U - amount;
+    const uint32_t red = (((base >> 16) & 0xFFU) * inverse + ((accent >> 16) & 0xFFU) * amount) / 100U;
+    const uint32_t green = (((base >> 8) & 0xFFU) * inverse + ((accent >> 8) & 0xFFU) * amount) / 100U;
+    const uint32_t blue = ((base & 0xFFU) * inverse + (accent & 0xFFU) * amount) / 100U;
+    return (red << 16) | (green << 8) | blue;
+}
+
+static void add_wallpaper_shape(lv_obj_t *parent, uint32_t size, int32_t x, int32_t y, uint32_t color) {
+    lv_obj_t *shape = lv_obj_create(parent);
+    lv_obj_remove_style_all(shape);
+    lv_obj_set_size(shape, (int32_t)size, (int32_t)size);
+    lv_obj_set_style_radius(shape, (int32_t)(size / 2U), 0);
+    lv_obj_set_style_bg_opa(shape, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(shape, lv_color_hex(color), 0);
+    lv_obj_set_style_border_width(shape, 0, 0);
+    lv_obj_add_flag(shape, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_clear_flag(shape, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(shape, x, y);
+}
+
+static void add_desktop_wallpaper(lv_obj_t *parent) {
+    const bh_ui_theme_t *theme = bh_theme_get_active();
+    const uint32_t width = (uint32_t)lv_display_get_horizontal_resolution(NULL);
+    const uint32_t height = (uint32_t)lv_display_get_vertical_resolution(NULL);
+    const uint32_t large = LV_MIN(width, height) * 2U / 3U;
+    const uint32_t small = large / 2U;
+
+    add_wallpaper_shape(parent, large, (int32_t)(width - large), (int32_t)(height / 7U),
+                        wallpaper_tint(theme->bg_color_rgb, theme->primary_color_rgb, 16U));
+    add_wallpaper_shape(parent, small, (int32_t)(width - small), (int32_t)(height * 2U / 3U),
+                        wallpaper_tint(theme->bg_color_rgb, theme->accent_color_rgb, 12U));
 }
 
 static void add_navigation(lv_obj_t *parent) {
@@ -652,6 +727,9 @@ static void show(bh_shell_screen_id_t target) {
     bh_ui_style_init(text_size);
     root = lv_obj_create(lv_screen_active());
     bh_ui_screen(root);
+    if (target != BH_SHELL_SCREEN_SPLASH && layout.kind == BH_LAYOUT_DESKTOP) {
+        add_desktop_wallpaper(root);
+    }
     if (target == BH_SHELL_SCREEN_SPLASH) {
         create_splash();
         refresh_splash();
