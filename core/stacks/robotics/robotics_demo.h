@@ -303,8 +303,6 @@ const char *bh_robotics_diagnostic_state_name(bh_robotics_diagnostic_state_t sta
 const char *bh_robotics_state_name(bh_robotics_diagnostic_state_t state);
 const char *bh_robotics_fault_reason_name(bh_robotics_fault_reason_t reason);
 
-#endif
-
 /* ------------------------------------------------------------------------- */
 /* BH-ROB-004A: configurable differential-drive robot, kinematics, odometry   */
 /* ------------------------------------------------------------------------- */
@@ -556,3 +554,6 @@ float bh_robotics_shortest_angle(float from_rad, float to_rad);
 uint32_t bh_robotics_xorshift32(uint32_t *state);
 float bh_robotics_uniform_noise(uint32_t *state, float amplitude);
 int32_t bh_robotics_wrap_encoder_counts(int32_t counts, uint32_t counts_per_revolution);
+
+#include "navigation.h"
+#endif
