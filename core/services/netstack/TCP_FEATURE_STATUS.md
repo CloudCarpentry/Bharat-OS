@@ -256,3 +256,14 @@ BH-NET-P0-007A (bounded out-of-order reassembly and receive integrity). See
   - Native QEMU/runtime qualification for reassembly is NOT_RUN (host tests
     and deterministic simulation evidence only).
   - Real virtio-net packet RX path (current service driver path is stubbed).
+
+## BH-NET-P0-010A2 — Multi-Profile Qualification and Backend Failure Resilience
+
+Status: Host qualification in progress.
+
+- Host-only simulated backend harness: `quality/tests/host/net_backend_sim.{h,c}`.
+- Backend failure tests: `quality/tests/host/test_net_backend_sim.c` (busy, backpressure, reset, link loss, invalid/stale completion).
+- Multi-profile tests: `quality/tests/host/test_netstack_multi_profile.c` (+ MPU/MMU_Lite variants).
+- Sustained traffic smoke: `quality/tests/host/test_netstack_sustained.c`.
+- Machine-readable report: `quality/tests/host/net_qual_report.py` -> `net_qual_report.json`.
+- Native QEMU/runtime qualification: NOT_RUN (environment limitation).

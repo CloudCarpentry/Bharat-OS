@@ -2779,6 +2779,103 @@ target_compile_options(test_netstack_tcp_reliability PRIVATE -UNDEBUG -Wall -Wex
 add_test(NAME host_test_netstack_tcp_reliability COMMAND test_netstack_tcp_reliability)
 set_tests_properties(host_test_netstack_tcp_reliability PROPERTIES LABELS "netstack;network;ipc;tcp;reliability")
 
+# BH-NET-P0-010A2: simulated backend failure harness
+add_executable(test_net_backend_sim
+    test_net_backend_sim.c
+    net_backend_sim.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_net_backend_sim PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_net_backend_sim PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_net_backend_sim PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_net_backend_sim COMMAND test_net_backend_sim)
+set_tests_properties(host_test_net_backend_sim PROPERTIES LABELS "netstack;network;backend;sim")
+
+# BH-NET-P0-010A2: multi-profile qualification
+add_executable(test_netstack_multi_profile
+    test_netstack_multi_profile.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_multi_profile PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_multi_profile PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_multi_profile PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_multi_profile COMMAND test_netstack_multi_profile)
+set_tests_properties(host_test_netstack_multi_profile PROPERTIES LABELS "netstack;network;profile")
+
+# Multi-profile variants
+foreach(profdef MPU_ONLY MMU_LITE)
+    add_executable(test_netstack_multi_profile_${profdef}
+        test_netstack_multi_profile.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    )
+    target_include_directories(test_netstack_multi_profile_${profdef} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+        ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/interface/uapi
+    )
+    if(profdef STREQUAL "MPU_ONLY")
+        target_compile_definitions(test_netstack_multi_profile_${profdef} PRIVATE BHARAT_HOST_TEST=1 BHARAT_PROFILE_MPU_ONLY=1)
+    else()
+        target_compile_definitions(test_netstack_multi_profile_${profdef} PRIVATE BHARAT_HOST_TEST=1 BHARAT_PROFILE_MMU_LITE=1)
+    endif()
+    target_compile_options(test_netstack_multi_profile_${profdef} PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_test_netstack_multi_profile_${profdef} COMMAND test_netstack_multi_profile_${profdef})
+    set_tests_properties(host_test_netstack_multi_profile_${profdef} PROPERTIES LABELS "netstack;network;profile")
+endforeach()
+
+# BH-NET-P0-010A2: sustained traffic smoke
+add_executable(test_netstack_sustained
+    test_netstack_sustained.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_sustained PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_sustained PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_sustained PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_sustained COMMAND test_netstack_sustained)
+set_tests_properties(host_test_netstack_sustained PROPERTIES LABELS "netstack;network;sustained")
+
 add_executable(test_netstack_udp_dns
     test_netstack_udp_dns.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
