@@ -1,6 +1,6 @@
 ---
 title: Requests to services with the time and priority of the caller
-status: Proposed
+status: Accepted
 owner: Kernel Working Group
 last_updated: 2027-01-01
 tags:
@@ -18,7 +18,7 @@ see_also:
 
 # ADR-062: Requests to services with the time and priority of the caller
 
-**This is a proposal.** Nothing of it is built, and no code starts before the owner has decided. It is part of issue #1326.
+**Accepted by the owner on 2027-01-01, as proposed. Nothing of it is built yet.** It is part of issue #1326.
 
 ## Context
 
@@ -45,7 +45,7 @@ These rules of earlier decisions stay:
   do (ADR-056).
 - Numbers and layouts of the interface do not change without approval. Other programs and small systems pay nothing.
 
-## Decision (proposed)
+## Decision
 
 **While a caller waits for its answer, the service works with the caller's priority, and on the budget that the caller has on
 the CPU of the service.** This is called a loan here.
@@ -139,7 +139,7 @@ What others do was looked up on 2027-01-01.
 | **A budget for each service**, with a fixed number of requests for each caller | The load of a service is known in advance | A second kind of admission. The service needs its worst case reserved, also if nobody asks |
 | **The whole budget moves with the call**. In [seL4 MCS](https://docs.sel4.systems/Tutorials/mcs.html) a passive server has no time of its own. It runs on that of the caller and returns it with the answer | Exact and simple on one CPU | Here a budget belongs to one CPU. All services would have to be written for it, and for running out of time in the middle |
 | **The service moves to the CPU of a caller that waits**, as in [MC-IPC](https://people.mpi-sws.org/~bbb/papers/pdf/rtss14b.pdf) | A limit on the delay over several CPUs | The thread moves in the middle of its work, and all CPUs decide together where it runs |
-| **Time on the CPU of the service (proposed)** | Uses the budgets that exist. Each CPU decides alone | A program needs a budget on two CPUs if the service is not on its own |
+| **Time on the CPU of the service (chosen)** | Uses the budgets that exist. Each CPU decides alone | A program needs a budget on two CPUs if the service is not on its own |
 
 About a budget that ends in the middle: seL4 tells a handler of the system, which can for example give more time or undo the
 request. Its authors [argue against](https://arxiv.org/pdf/1606.00111) a kernel that always lets another program's time
@@ -160,7 +160,7 @@ owner below.
 - It is separate from ADR-056. Neither needs the other, and a loan must never be used as a sign of who the caller is.
 - No hard real-time promise follows from it.
 
-## Steps, if it is accepted
+## Steps
 
 Each is one pull request, and can be stopped after.
 
@@ -175,9 +175,11 @@ Each is one pull request, and can be stopped after.
 
 Measurements in QEMU show the order of events and regressions. Times that count need a board.
 
-## Questions for the owner
+## What the owner decided
 
-| Question | Proposal |
+On 2027-01-01: all as proposed.
+
+| Question | Decision |
 |---|---|
 | Who pays for a request? | The caller, from its budget on the CPU of the service |
 | What if that budget ends in the middle? | The service finishes with its own time and priority |
