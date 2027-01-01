@@ -51,6 +51,7 @@ Exit criteria:
 - [x] filesystem service startup wired to block info + profile resolver + cache init.
 - [x] capability-aware open/read/write/close path in service FD manager.
 - [x] generic block API and cache sync/flush scaffolding.
+- [x] native MBR/GPT partition discovery and bounded block volumes (BH-STORAGE-P0-003A), host-verified.
 - [x] fs client forwarding layer exists.
 
 ### Remaining
