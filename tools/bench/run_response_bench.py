@@ -281,7 +281,8 @@ def main() -> int:
     options.add_argument("--urgent-requests", dest="requests", action="store_const", const="urgent", default="",
                          help="with BHARAT_IPC_URGENT_REQUESTS; not for general purpose")
     options.add_argument("--caller-pays", dest="requests", action="store_const", const="caller_pays",
-                         help="the same, and with BHARAT_IPC_CALLER_PAYS")
+                         help="the same, and with BHARAT_IPC_CALLER_PAYS. The caller has the time for its "
+                              "requests then, and not the service")
     parser.add_argument("--output", type=Path, default=Path("build/response-results"))
     args = parser.parse_args()
     if args.boots <= 0 or args.timeout <= 0:

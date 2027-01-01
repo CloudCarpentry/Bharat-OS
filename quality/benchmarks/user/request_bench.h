@@ -15,9 +15,16 @@
 #define REQUEST_CASES 6U
 #define REQUEST_SERVICE_PRIORITY (RESPONSE_PRIORITY - 6U)
 #define REQUEST_MIDDLE_PRIORITY (RESPONSE_PRIORITY - 3U)
-/* In each period, where the system has budgets */
+/* In each period, where the system has budgets. Who pays for the requests gets the time for them, so that
+ * the sum on the CPU of the service is the same either way. */
 #define REQUEST_CALLER_US 2000U
+#if defined(BH_RESPONSE_CALLER_PAYS)
+#define REQUEST_LENT_US 4000U /* on the CPU of the service, which may also be that of the caller */
+#define REQUEST_SERVICE_US 1000U
+#else
+#define REQUEST_LENT_US 2000U
 #define REQUEST_SERVICE_US 3000U
+#endif
 #define REQUEST_MIDDLE_US 3000U
 #define REQUEST_MIDDLE_STEPS 30U /* more than its budget, but not without a pause in a system that has none */
 
@@ -125,9 +132,11 @@ static inline int32_t request_measure(const response_parent_t *parent, uint32_t 
     if (!request_start(parent, cpu, REQUEST_SERVICE_PRIORITY, REQUEST_SERVICE_US, &service)) return 2;
     if (!request_tell(&service, RESPONSE_MSG_SERVICE, which, receive_cap,
                       BH_CAP_RIGHT_ENDPOINT_RECEIVE)) return 3;
-    if (!request_start(parent, RESPONSE_CPU, RESPONSE_PRIORITY, REQUEST_CALLER_US, &caller)) return 4;
+    const bool same_cpu = cpu == RESPONSE_CPU;
+    if (!request_start(parent, RESPONSE_CPU, RESPONSE_PRIORITY,
+                       same_cpu ? REQUEST_LENT_US : REQUEST_CALLER_US, &caller)) return 4;
     /* So much it can lend the service there, if the system has that */
-    const long given = cpu == RESPONSE_CPU ? 0 : response_give_budget_on(&caller, cpu, REQUEST_CALLER_US);
+    const long given = same_cpu ? 0 : response_give_budget_on(&caller, cpu, REQUEST_LENT_US);
     if (given != 0 && given != BH_ERR_NOT_SUPPORTED) return 15;
     if (kind == REQUEST_MIDDLE) {
         if (!request_start(parent, cpu, REQUEST_MIDDLE_PRIORITY, REQUEST_MIDDLE_US, &others[count])) return 5;

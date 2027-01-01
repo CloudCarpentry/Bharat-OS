@@ -168,8 +168,19 @@ The controller tells the supervisor every 50 ms how long its longest answer took
 | Periods in which the time of the controller ran out while the hub worked | not counted | 1, 1 and 13 |
 
 The belt ran on in both. In real time the longest answer took a whole cycle or nearly that in most boots, also with the loan: the host holds the
-emulator up, and the urgent program of the load takes 3 ms first. Without other askers the longest answer took 4.2 to 4.5 ms with the loan, and 0.6 to
-4.0 ms without it. Why it is not shorter there is not known. With counted instructions both took 0.04 ms.
+emulator up, and the urgent program of the load takes 3 ms first. With counted instructions both took 0.04 ms.
+
+Without other askers these boots show no clear difference between the two. 1,496 requests of this round, in nine boots with a trace of the scheduler:
+
+| | Only urgent requests first | The caller pays too |
+|---|---:|---:|
+| Boots, requests | 4, 697 | 5, 799 |
+| The urgent program of the load ran in the middle of the request | 10.5 % | 14.4 % |
+| The answer took more than 2 ms | 11.6 % | 13.9 % |
+| The longest answer of each boot | 7.0 to 12.1 ms | 6.2 to 13.5 ms |
+
+Of the 192 slow answers, 170 have that program in the middle. It goes before everything here and takes 3 ms, so no loan can help. Whether it meets a request
+depends on when its periods start. The few boots of the first comparison, with 4.2 to 4.5 ms at most against 0.6 to 4.0 ms, were not enough to see that.
 
 ### Without required budgets
 
