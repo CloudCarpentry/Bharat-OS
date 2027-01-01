@@ -88,8 +88,8 @@
     {
       "id": "mm.memory_limits",
       "maturity": "PARTIAL",
-      "sources": ["core/kernel/include/mm/mem_account.h", "core/kernel/src/mm/mem_account.c", "core/kernel/src/mm/prot_domain.c"],
-      "evidence": "A program is refused memory and page tables at the limit that its creator set, and leaves no charge behind (USER_INIT: MEMORY_LIMIT_OK, RT_PROGRAMS: MEMORY_LIMIT), with MMU, MMU-Lite and MPU. The same check covers endpoints and started programs, and the check for threads covers the limit for threads. DMA and HMEM buffers are not limited. QEMU only."
+      "sources": ["core/kernel/include/mm/mem_account.h", "core/kernel/src/mm/mem_account.c", "core/kernel/src/mm/hmem.c", "core/kernel/src/personality/native/native_syscall_handlers.c", "core/kernel/src/mm/prot_domain.c"],
+      "evidence": "A program is refused memory and page tables at the limit that its creator set, and leaves no charge behind (USER_INIT: MEMORY_LIMIT_OK, RT_PROGRAMS: MEMORY_LIMIT), with MMU, MMU-Lite and MPU. The same check covers endpoints and started programs, and the check for threads covers the limit for threads. Native HMEM syscall allocations are charged to the caller account for rounded backing and HMEM/VM metadata; cross-process resource_cap charging is unsupported. DMA buffers remain uncharged. HMEM creator-exit reclamation, shared-capability ownership, and transactional cleanup after a CSpace-revocation or physical-release failure remain incomplete. QEMU only."
     },
     {
       "id": "sched.program_threads",

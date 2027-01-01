@@ -1178,8 +1178,20 @@ target_include_directories(host_test_hmem_lifecycle PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include
     ${CMAKE_SOURCE_DIR}/interface/uapi
     ${CMAKE_BINARY_DIR}/generated/include)
+target_link_libraries(host_test_hmem_lifecycle PRIVATE Threads::Threads)
 add_test(NAME host_test_hmem_lifecycle COMMAND host_test_hmem_lifecycle)
 set_tests_properties(host_test_hmem_lifecycle PROPERTIES LABELS "mm;hmem")
+
+add_executable(host_test_hmem_syscall
+    mm/test_hmem_syscall.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/hmem.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/personality/native/native_syscall_handlers.c)
+target_include_directories(host_test_hmem_syscall PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(host_test_hmem_syscall PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(host_test_hmem_syscall PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+target_link_options(host_test_hmem_syscall PRIVATE -Wl,--gc-sections)
+add_test(NAME host_test_hmem_syscall COMMAND host_test_hmem_syscall)
+set_tests_properties(host_test_hmem_syscall PROPERTIES LABELS "mm;hmem;syscall")
 
 add_executable(host_test_robotics_demo
     robotics/test_robotics_demo.c

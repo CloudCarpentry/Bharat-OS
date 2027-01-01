@@ -55,9 +55,13 @@ Endpoints, processes and threads come from tables that all programs on a CPU sha
 | Address space, its regions and page tables | The program that created the space |
 | Blocks of the MPU window | The program, or the creator of the shared memory |
 | Private memory, each page when it is added ([demand paging](demand-paging.md)) | The owner of the address space |
+| HMEM backing (page-rounded), HMEM object and VM-object metadata | The program that creates the HMEM object |
 
 - **Shared memory outlives its creator.** It stays charged to the creator's account, which exists until then. The programs that still hold it do not pay.
 - **Mapping into another program.** The page tables belong to the address space, so its owner pays for them.
+- **HMEM mappings.** The backing is charged once to its creator; mapping metadata and page tables remain charged to the address space as usual. The VM object references the same HMEM backing and does not charge it again.
+- **HMEM resource capabilities.** HMEM creation is charged to the caller's trusted process account. Cross-process delegated charging is not defined; a `resource_cap` naming another process is rejected as unsupported. User syscalls without a process memory account are denied rather than treated as kernel allocations.
+- **HMEM destroy failures.** Mapped-object preflight failures preserve the capability and charge for later cleanup. A CSpace-revocation or physical-release failure after revocation starts can still leave a charged registry object without a user-accessible cleanup capability; transactional retirement is not implemented.
 - **Page tables** stay, and stay charged, until the address space ends. They are paid for in advance with the most that a mapping can need, and settled afterwards. Close to the limit a mapping can therefore be refused although it would just have fitted.
 
 ## Rules for kernel code
@@ -71,9 +75,9 @@ Endpoints, processes and threads come from tables that all programs on a CPU sha
 ## Not done
 
 - The limits are for one program, not for a group. A program with the right to start others can have its limit once for each of them.
-- HMEM objects come from a table of 32 per CPU and are not counted.
 - With the default, more than four greedy programs can together use all the RAM. Set lower limits where that matters.
-- Not charged: the extended register state of a thread, the copy of an image while a program is being created, and DMA and HMEM buffers.
+- Not charged: the extended register state of a thread, the copy of an image while a program is being created, and DMA buffers.
+- HMEM capability-table teardown does not yet reclaim the object when its creator exits. The HMEM object retains its account reference and charge, but process-exit reclamation and shared-capability reference ownership remain incomplete; no production support for those lifetimes is claimed.
 
 ## Evidence
 

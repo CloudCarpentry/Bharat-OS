@@ -682,6 +682,9 @@ bh_operation_result_t bh_sys_hmem_sync_for_device(bh_syscall_ctx_t *ctx) {
 #else
 
 bh_operation_result_t bh_sys_hmem_create(bh_syscall_ctx_t *ctx) {
+    if (!ctx || !ctx->process || !ctx->process->account) {
+        return bh_op_result_kstatus(K_ERR_DENIED);
+    }
     bh_hmem_create_args_t args;
     bh_status_t st = bh_copy_from_user(&args, (const void *)ctx->regs.arg[0], sizeof(args));
     if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
@@ -691,35 +694,42 @@ bh_operation_result_t bh_sys_hmem_create(bh_syscall_ctx_t *ctx) {
     }
 
     if (args.resource_cap != 0) {
+        if (args.resource_cap > UINT32_MAX) {
+            return bh_op_result_kstatus(K_ERR_CAP_INVALID);
+        }
         bh_process_object_t target;
         kstatus_t kst = bh_syscall_cap_lookup_process(ctx, args.resource_cap, CAP_RIGHT_RESOURCE_ALLOC, &target);
         if (kst != K_OK) return bh_op_result_kstatus(kst);
+        if (target.process != ctx->process) {
+            return bh_op_result_kstatus(K_ERR_UNSUPPORTED);
+        }
     }
+
+    capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
+    if (!table) return bh_op_result_kstatus(K_ERR_DENIED);
 
     uint32_t core = hal_cpu_get_id();
     bh_hmem_t *object = NULL;
-    kstatus_t kst = bh_hmem_create_object(&args.desc, args.rights, core, &object);
+    kstatus_t kst = bh_hmem_create_object(&args.desc, args.rights, core,
+                                          ctx->process->account, &object);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
-
-    capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
-    if (!table) {
-        bh_hmem_destroy_object(object);
-        return bh_op_result_kstatus(K_ERR_DENIED);
-    }
 
     cap_rights_mask_t cap_rights = bh_hmem_rights_to_cap_rights(args.rights);
     uint32_t cap_id = 0;
     int grant_res = cap_table_grant(table, CAP_TYPE_HMEM, (uint64_t)(uintptr_t)object, cap_rights, &cap_id);
     if (grant_res != 0) {
-        bh_hmem_destroy_object(object);
+        kstatus_t cleanup = bh_hmem_destroy_object(object);
+        if (cleanup != K_OK) return bh_op_result_kstatus(cleanup);
         return bh_op_result_kstatus(K_ERR_NO_RESOURCES);
     }
 
     args.out_handle = (bharat_hmem_handle_t)cap_id;
     st = bh_copy_to_user((void *)ctx->regs.arg[0], &args, sizeof(args));
     if (st != BH_OK) {
-        cap_table_revoke(table, cap_id);
-        bh_hmem_destroy_object(object);
+        int revoke = cap_table_revoke(table, cap_id);
+        if (revoke != 0) return bh_op_result_kstatus((kstatus_t)revoke);
+        kstatus_t cleanup = bh_hmem_destroy_object(object);
+        if (cleanup != K_OK) return bh_op_result_kstatus(cleanup);
         return bh_op_result_kstatus(bh_status_to_kstatus(st));
     }
 
@@ -734,9 +744,15 @@ bh_operation_result_t bh_sys_hmem_destroy(bh_syscall_ctx_t *ctx) {
     kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, cap_id, CAP_RIGHT_HMEM_DESTROY, &object);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
+    kst = bh_hmem_begin_destroy(object);
+    if (kst != K_OK) return bh_op_result_kstatus(kst);
+
     capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
-    if (table) {
-        cap_table_revoke(table, cap_id);
+    if (!table) return bh_op_result_kstatus(K_ERR_DENIED);
+    int revoke = cap_table_revoke(table, cap_id);
+    if (revoke != 0) {
+        kstatus_t cancel = bh_hmem_cancel_destroy(object);
+        return bh_op_result_kstatus(cancel == K_OK ? (kstatus_t)revoke : cancel);
     }
 
     return bh_op_result_kstatus(bh_hmem_destroy_object(object));
@@ -804,6 +820,10 @@ static kstatus_t hmem_map_cpu(capability_table_t *table, uint32_t pinned_slot,
                               address_space_t *aspace, bh_hmem_t *object, uint32_t access,
                               uintptr_t *out_va) {
     spin_lock(&object->lock);
+    if (object->state != BH_HMEM_LIVE) {
+        spin_unlock(&object->lock);
+        return K_ERR_BAD_STATE;
+    }
     if (object->cpu_map_count != 0U) {
         spin_unlock(&object->lock);
         return K_ERR_BUSY;
