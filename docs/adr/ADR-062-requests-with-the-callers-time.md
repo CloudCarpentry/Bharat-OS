@@ -18,7 +18,7 @@ see_also:
 
 # ADR-062: Requests to services with the time and priority of the caller
 
-**Accepted by the owner on 2027-01-01, as proposed. Steps 1 and 2 are built.** It is part of issue #1326.
+**Accepted by the owner on 2027-01-01, as proposed. Steps 1 to 3 are built.** It is part of issue #1326.
 
 ## Context
 
@@ -168,7 +168,7 @@ Each is one pull request, and can be stopped after.
 |---|---|---|
 | 1 | A benchmark of a request with a load between the two priorities, other callers, and a service on the same and on another CPU | Done: [the delay of today](../architecture/kernel/scheduler/realtime.md#requests-to-a-service), native, in QEMU with four CPUs |
 | 2 | The option, the order of senders, and giving the place directly | Done with `BHARAT_IPC_URGENT_REQUESTS`: [an urgent request never has more than two ahead](../architecture/kernel/scheduler/realtime.md#urgent-requests-first). Without the option, sizes and times are unchanged |
-| 3 | The loan for one service: priority and time together, never one without the other | No request uses more than the budget of its caller. Tests for a used-up budget, a caller that gives up or ends, a service that ends, and a CPU that goes off |
+| 3 | The loan for one service: priority and time together, never one without the other | Done with `BHARAT_IPC_CALLER_PAYS`: [the caller pays](../architecture/kernel/scheduler/realtime.md#the-caller-pays). No request uses more than the budget of its caller. Tests for a used-up budget, a caller that gives up or ends, a service that ends, and a CPU that goes off |
 | 4 | Help from waiting callers, and services that ask services | Tests for chains, circles, and the limit of four |
 | 5 | The new input of `bharat/rt_response.h`, counters for loans that ran out, and one product that uses it | Before and after, p95 and p99, for RT, GP and MIX |
 | 6 | The time until which the caller waits | Only after a separate approval of the new envelope |

@@ -56,6 +56,18 @@ typedef struct {
     uint64_t place_for; /* the sender that was woken to put its message here, or 0 */
     uint32_t place_priority;
 #endif
+#if SCHED_HAS_LOANS
+    /* The message is a request of a caller that waits at this endpoint, or 0, and the number of that wait */
+    uint64_t msg_call;
+    uint32_t msg_call_number;
+    /* Here a caller waits for the answer to its request. Each wait and each loan gets a new number. */
+    uint32_t last_number;
+    uint32_t call; /* the number of the wait, or 0 */
+    uint32_t loan; /* the number of the loan that counts, or 0. Any CPU may read it without the lock. */
+    uint64_t loan_to; /* the thread that has it */
+    uint64_t call_program;
+    uint32_t call_priority;
+#endif
 } ipc_endpoint_t;
 
 /* Per-core partitioned endpoint pool. Lifecycle state changes are owned by owner_core. */
@@ -215,6 +227,152 @@ static void ipc_add_sender(ipc_endpoint_t *ep, bh_thread_t *thread) { ipc_wait_q
 static bh_thread_t *ipc_next_sender(ipc_endpoint_t *ep) { return sched_wait_queue_dequeue(&ep->senders); }
 #endif
 
+/*
+ * Loans, see ADR-062. A caller waits at an endpoint of its own, and that endpoint knows who has the loan.
+ * It counts until one of these happens: the caller gets a message there, whatever it is, or stops waiting.
+ * Or the thread that has it gives up the right to answer, receives again where the request came from,
+ * or takes another request. Only one thread has it, the last one that got the request.
+ */
+#if SCHED_HAS_LOANS
+static uint32_t ipc_new_number(ipc_endpoint_t *ep) {
+    if (++ep->last_number == 0U) ep->last_number = 1U;
+    return ep->last_number;
+}
+
+/* With the lock of the endpoint. Returns the thread that had a loan, or 0. */
+static uint64_t ipc_end_loan_locked(ipc_endpoint_t *ep) {
+    const uint64_t thread = ep->loan != 0U ? ep->loan_to : 0U;
+    __atomic_store_n(&ep->loan, 0U, __ATOMIC_RELEASE);
+    return thread;
+}
+
+static void ipc_tell_loan_is_over(uint64_t tid) {
+    const bh_thread_t *self = sched_current_thread();
+    if (tid == 0U) return;
+    if (self && self->thread_id == tid) sched_loan_begin(NULL);
+    else sched_loan_over(tid);
+}
+
+bool ipc_endpoint_loan_counts(uint64_t endpoint_obj_ref, uint32_t number) {
+    uint32_t core = 0U, slot = 0U;
+    endpoint_unpack_ref(endpoint_obj_ref, &core, &slot, NULL);
+    /* Numbers go on when the slot is used again, so this one is not mistaken for another */
+    return core < MAX_CPUS && slot < BHARAT_IPC_ENDPOINTS_PER_CORE &&
+           __atomic_load_n(&g_endpoints[core][slot].loan, __ATOMIC_ACQUIRE) == number;
+}
+
+static int ipc_lookup_endpoint(capability_table_t *table, uint32_t cap, cap_rights_mask_t right,
+                               capability_entry_t *out);
+
+void ipc_endpoint_call_begin(capability_table_t *table, uint32_t reply_cap, uint32_t recv_cap) {
+    bh_thread_t *self = sched_current_thread();
+    capability_entry_t answer, wait;
+    if (reply_cap == 0U || !self || !self->process || !sched_has_budget(self->process) ||
+        ipc_lookup_endpoint(table, reply_cap, CAP_RIGHT_ENDPOINT_SEND, &answer) != IPC_OK ||
+        ipc_lookup_endpoint(table, recv_cap, CAP_RIGHT_ENDPOINT_RECEIVE, &wait) != IPC_OK ||
+        answer.object_ref != wait.object_ref) return;
+    ipc_endpoint_t *ep = endpoint_lock_ref(wait.object_ref);
+    if (!ep) return;
+    const uint64_t before = ipc_end_loan_locked(ep); /* another thread that waits here too */
+    ep->call = ipc_new_number(ep);
+    ep->call_program = self->process->process_id;
+    /* What others lend it is not its own to lend */
+    ep->call_priority = self->raised_by_loan ? self->base_priority : self->priority;
+    self->ipc_call = wait.object_ref;
+    self->ipc_call_number = ep->call;
+    spin_unlock(&ep->lock);
+    ipc_tell_loan_is_over(before);
+}
+
+void ipc_endpoint_call_end(bh_thread_t *thread) {
+    if (!thread || thread->ipc_call == 0U) return;
+    ipc_endpoint_t *ep = endpoint_lock_ref(thread->ipc_call);
+    thread->ipc_call = 0U;
+    if (!ep) return;
+    uint64_t served_by = 0U;
+    if (ep->call == thread->ipc_call_number) {
+        ep->call = 0U;
+        served_by = ipc_end_loan_locked(ep);
+    }
+    spin_unlock(&ep->lock);
+    ipc_tell_loan_is_over(served_by);
+}
+
+/* The thread gets the loan of this wait, if the caller still waits. Returns false if not. */
+static bool ipc_lend(uint64_t endpoint, uint32_t call, uint64_t tid, uint64_t from, sched_loan_t *out) {
+    ipc_endpoint_t *ep = endpoint_lock_ref(endpoint);
+    if (!ep) return false;
+    if (ep->call != call) {
+        spin_unlock(&ep->lock);
+        return false;
+    }
+    const uint64_t before = ipc_end_loan_locked(ep);
+    *out = (sched_loan_t){.endpoint = endpoint, .from = from, .program_id = ep->call_program,
+                          .number = ipc_new_number(ep), .priority = ep->call_priority};
+    ep->loan_to = tid;
+    __atomic_store_n(&ep->loan, out->number, __ATOMIC_RELEASE);
+    spin_unlock(&ep->lock);
+    if (before != tid) ipc_tell_loan_is_over(before);
+    return true;
+}
+
+/* A service sleeps with its own priority. It gets the loan before it wakes, so that it need not wait
+ * for its CPU first. Call with no lock held. */
+static void ipc_offer_loan(bh_thread_t *receiver, uint64_t from) {
+    const bh_thread_t *self = sched_current_thread();
+    sched_loan_t loan;
+    if (!receiver || !self || self->ipc_call == 0U ||
+        !ipc_lend(self->ipc_call, self->ipc_call_number, receiver->thread_id, from, &loan)) return;
+    const uint32_t number = loan.number;
+    loan.number = 0U;
+    receiver->offered_loan = loan;
+    __atomic_store_n(&receiver->offered_loan.number, number, __ATOMIC_RELEASE);
+}
+
+/* The running thread has the request. Call with no lock held. */
+static void ipc_take_loan(uint64_t endpoint, uint32_t call, uint64_t from) {
+    bh_thread_t *self = sched_current_thread();
+    sched_loan_t loan = {0};
+    if (!self || (endpoint == 0U && self->loan.number == 0U)) return; /* nobody lends anything */
+    if (self->loan.number != 0U && self->loan.endpoint == endpoint && !self->loan.taken &&
+        ipc_endpoint_loan_counts(endpoint, self->loan.number)) {
+        self->loan.taken = true; /* it was woken for this one */
+        return;
+    }
+    const bool lent = endpoint != 0U && ipc_lend(endpoint, call, self->thread_id, from, &loan);
+    loan.taken = true;
+    sched_loan_begin(lent ? &loan : NULL);
+}
+
+static void ipc_return_loan(const bh_thread_t *self) {
+    ipc_endpoint_t *ep = endpoint_lock_ref(self->loan.endpoint);
+    if (ep) {
+        if (ep->loan == self->loan.number) (void)ipc_end_loan_locked(ep);
+        spin_unlock(&ep->lock);
+    }
+    sched_loan_begin(NULL);
+}
+
+/* Who receives again at the endpoint of a service does not work for the last caller any more */
+static void ipc_receive_begins(uint64_t from) {
+    const bh_thread_t *self = sched_current_thread();
+    if (self && self->loan.number != 0U && self->loan.from == from) ipc_return_loan(self);
+}
+
+/* It was woken for a request, and then did not get it */
+static void ipc_receive_ends(void) {
+    const bh_thread_t *self = sched_current_thread();
+    if (self && self->loan.number != 0U && !self->loan.taken) ipc_return_loan(self);
+}
+
+static void ipc_stamp_request(ipc_endpoint_t *ep, bool may_answer) {
+    const bh_thread_t *self = sched_current_thread();
+    const bool lends = may_answer && self && self->ipc_call != 0U;
+    ep->msg_call = lends ? self->ipc_call : 0U;
+    ep->msg_call_number = lends ? self->ipc_call_number : 0U;
+}
+#endif
+
 static void ipc_endpoint_clear_msg_locked(ipc_endpoint_t *ep) {
     ep->msg.msg_len = 0U;
     ep->msg.cap_transfer_id = 0U;
@@ -229,6 +387,9 @@ static void ipc_endpoint_clear_msg_locked(ipc_endpoint_t *ep) {
     ep->has_msg = 0U;
 #if defined(BHARAT_IPC_URGENT_REQUESTS)
     ep->place_for = 0U;
+#endif
+#if SCHED_HAS_LOANS
+    ep->msg_call = 0U;
 #endif
 }
 
@@ -257,6 +418,10 @@ static void ipc_endpoint_try_reclaim_locked(ipc_endpoint_t *ep) {
         ep->senders.head == NULL &&
         ep->receivers.head == NULL) {
         ipc_endpoint_clear_msg_locked(ep);
+#if SCHED_HAS_LOANS
+        ep->call = 0U;
+        (void)ipc_end_loan_locked(ep); /* whoever had it finds out */
+#endif
         ep->state = IPC_ENDPOINT_STATE_FREE;
         ep->generation++;
         if (ep->generation == 0U) {
@@ -325,8 +490,17 @@ int ipc_endpoint_release_send_cap(uint64_t endpoint_obj_ref) {
         ep->state == IPC_ENDPOINT_STATE_READY) {
         ep->state = IPC_ENDPOINT_STATE_CLOSED;
     }
+#if SCHED_HAS_LOANS
+    /* Was this the right to answer? */
+    const bh_thread_t *self = sched_current_thread();
+    const uint64_t served_by =
+        self && self->thread_id == ep->loan_to ? ipc_end_loan_locked(ep) : 0U;
+#endif
     ipc_endpoint_try_reclaim_locked(ep);
     spin_unlock(&ep->lock);
+#if SCHED_HAS_LOANS
+    ipc_tell_loan_is_over(served_by);
+#endif
     return IPC_OK;
 }
 
@@ -786,13 +960,24 @@ static inline int ipc_send(capability_table_t* table, uint32_t send_cap, const v
     ipc_put_done(ep);
 
     bh_thread_t* recv = sched_wait_queue_dequeue(&ep->receivers);
+#if SCHED_HAS_LOANS
+    ipc_stamp_request(ep, reply_cap_to_send != 0U);
+    ep->call = 0U; /* whoever waits here has its answer */
+    const uint64_t served_by = ipc_end_loan_locked(ep);
+#endif
     spin_unlock(&ep->lock);
 
+#if SCHED_HAS_LOANS
+    if (reply_cap_to_send != 0U) ipc_offer_loan(recv, e.object_ref);
+#endif
     if (recv != NULL) {
         recv->ipc_wakeup_reason = IPC_OK;
         recv->ipc_deadline_ticks = 0;
         sched_wakeup(recv);
     }
+#if SCHED_HAS_LOANS
+    ipc_tell_loan_is_over(served_by);
+#endif
 
     return IPC_OK;
 }
@@ -828,7 +1013,7 @@ int ipc_endpoint_send(capability_table_t* table, uint32_t send_cap, const void* 
     return ipc_endpoint_send_ex(table, send_cap, payload, payload_len, timeout_ticks, cap_to_send, cap_send_rights, NULL);
 }
 
-int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out_payload, uint32_t out_payload_capacity, uint32_t* out_received_len, uint64_t timeout_ticks, uint32_t* out_received_cap) {
+static inline int ipc_receive(capability_table_t* table, uint32_t recv_cap, void* out_payload, uint32_t out_payload_capacity, uint32_t* out_received_len, uint64_t timeout_ticks, uint32_t* out_received_cap) {
     if (!table || !out_payload || out_payload_capacity == 0U || !out_received_len) {
         return IPC_ERR_INVALID;
     }
@@ -847,6 +1032,9 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
         return IPC_ERR_INVALID;
     }
 
+#if SCHED_HAS_LOANS
+    ipc_receive_begins(e.object_ref);
+#endif
     uint64_t deadline = ipc_wait_deadline(timeout_ticks);
     for (bool waited = false;; waited = true) {
         /* Blocking never preserves authorization: check the caller's current
@@ -1015,7 +1203,16 @@ int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out
     return IPC_OK;
 }
 
-int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, void* out_payload, uint32_t out_payload_capacity, uint32_t* out_received_len, uint64_t timeout_ticks, bh_ipc_receive_envelope_v1_t* out_envelope) {
+int ipc_endpoint_receive(capability_table_t* table, uint32_t recv_cap, void* out_payload, uint32_t out_payload_capacity, uint32_t* out_received_len, uint64_t timeout_ticks, uint32_t* out_received_cap) {
+    const int status = ipc_receive(table, recv_cap, out_payload, out_payload_capacity,
+                                   out_received_len, timeout_ticks, out_received_cap);
+#if SCHED_HAS_LOANS
+    ipc_receive_ends();
+#endif
+    return status;
+}
+
+static inline int ipc_receive_envelope(capability_table_t* table, uint32_t recv_cap, void* out_payload, uint32_t out_payload_capacity, uint32_t* out_received_len, uint64_t timeout_ticks, bh_ipc_receive_envelope_v1_t* out_envelope) {
     if (!table || !out_payload || out_payload_capacity == 0U || !out_received_len || !out_envelope) {
         return IPC_ERR_INVALID;
     }
@@ -1035,6 +1232,9 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
         return IPC_ERR_INVALID;
     }
 
+#if SCHED_HAS_LOANS
+    ipc_receive_begins(e.object_ref);
+#endif
     uint64_t deadline = ipc_wait_deadline(timeout_ticks);
     for (bool waited = false;; waited = true) {
         /* Blocking never preserves authorization: check the caller's current
@@ -1287,11 +1487,18 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
     out_envelope->reserved0 = 0U;
     out_envelope->message_id = 0U;
 
+#if SCHED_HAS_LOANS
+    const uint64_t call = ep->msg_call;
+    const uint32_t call_number = ep->msg_call_number;
+#endif
     ipc_endpoint_clear_msg_locked(ep);
 
     bh_thread_t* sender = ipc_next_sender(ep);
     spin_unlock(&ep->lock);
 
+#if SCHED_HAS_LOANS
+    if (reply_id != 0U) ipc_take_loan(call, call_number, e.object_ref);
+#endif
     if (sender != NULL) {
         sender->ipc_wakeup_reason = IPC_OK;
         sender->ipc_deadline_ticks = 0;
@@ -1299,4 +1506,13 @@ int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, 
     }
 
     return IPC_OK;
+}
+
+int ipc_endpoint_receive_envelope(capability_table_t* table, uint32_t recv_cap, void* out_payload, uint32_t out_payload_capacity, uint32_t* out_received_len, uint64_t timeout_ticks, bh_ipc_receive_envelope_v1_t* out_envelope) {
+    const int status = ipc_receive_envelope(table, recv_cap, out_payload, out_payload_capacity,
+                                            out_received_len, timeout_ticks, out_envelope);
+#if SCHED_HAS_LOANS
+    ipc_receive_ends();
+#endif
+    return status;
 }

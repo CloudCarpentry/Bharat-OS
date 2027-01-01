@@ -42,6 +42,7 @@ like any other. Before, a thread was charged one tick if it happened to run when
 | System calls that need the home CPU | the program, at home. Its thread goes there | its budget there, which a real-time program must have with `BHARAT_SCHED_BUDGET_REQUIRED` |
 | Start and end of a program, and memory that is given back then | who starts or ends it | the priority and [the pauses](realtime.md#long-work-in-the-kernel) |
 | Work of a service after a request | the service | the budget of the service, or the [time for the system](realtime.md#time-for-the-system) |
+| The same with `BHARAT_IPC_CALLER_PAYS`, while a caller with a budget on that CPU waits | [the caller](realtime.md#the-caller-pays), then the service | the budget of the caller there. After that, as above |
 | Threads of the kernel itself | nobody else | nothing, but it counts as time for the system |
 | Moving a thread, waking it, or changing its priority on another CPU | the sender for sending. The program that runs there for the rest | the sender's budget, and at most 256 commands of each CPU at a time |
 | Taking pages out of the TLB of other CPUs | the same | the sender's budget. It waits for the answers |

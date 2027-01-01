@@ -182,6 +182,14 @@ static ipc_provenance_t ipc_describe_sender(const bh_syscall_ctx_t *ctx,
     };
 }
 
+/* With its answer a service may have given back the priority of the caller */
+static bh_operation_result_t ipc_done(kstatus_t status) {
+#if SCHED_HAS_LOANS
+    sched_give_way();
+#endif
+    return bh_op_result_kstatus(status);
+}
+
 bh_operation_result_t bh_sys_endpoint_send(bh_syscall_ctx_t *ctx) {
     bharat_sys_endpoint_send_args_t args;
     bh_status_t st = bh_copy_from_user(&args, (const void *)ctx->regs.arg[0], sizeof(args));
@@ -204,7 +212,7 @@ bh_operation_result_t bh_sys_endpoint_send(bh_syscall_ctx_t *ctx) {
     const ipc_provenance_t prov =
         ipc_describe_sender(ctx, table, args.reply_cap_to_send, args.reply_cap_send_rights);
 
-    return bh_op_result_kstatus(
+    return ipc_done(
         ipc_status_to_kstatus(ipc_endpoint_send_ex(table, args.send_cap, payload,
                           args.payload_len, args.timeout_ticks, args.cap_to_send, args.cap_send_rights, &prov)));
 }
@@ -315,7 +323,7 @@ bh_operation_result_t bh_sys_endpoint_receive(bh_syscall_ctx_t *ctx) {
                 return bh_op_result_kstatus(K_ERR_BAD_STATE);
             }
         }
-        return bh_op_result_kstatus(res);
+        return ipc_done(res);
 legacy_copy_failed:
         /* A transferred handle is never retained silently after failed copyout.
          * Failed revocation leaves the object quarantined in the calling CSpace. */
@@ -347,7 +355,7 @@ legacy_copy_failed:
 
         uint8_t payload[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX];
         capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
-        return bh_op_result_kstatus(
+        return ipc_done(
             ipc_receive_to_user(table, args.recv_cap, args.timeout_ticks, payload, &out));
     } else {
         return bh_op_result_kstatus(K_ERR_INVALID_ARG);
@@ -408,6 +416,9 @@ bh_operation_result_t bh_sys_endpoint_call(bh_syscall_ctx_t *ctx) {
     capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
     const ipc_provenance_t prov =
         ipc_describe_sender(ctx, table, args.reply_cap_to_send, args.reply_cap_send_rights);
+#if SCHED_HAS_LOANS
+    ipc_endpoint_call_begin(table, args.reply_cap_to_send, args.recv_cap);
+#endif
     kst = ipc_status_to_kstatus(ipc_endpoint_send_ex(table, args.send_cap, payload,
                                                      args.payload_len, args.send_timeout_ticks,
                                                      args.cap_to_send, args.cap_send_rights, &prov));
@@ -417,12 +428,15 @@ bh_operation_result_t bh_sys_endpoint_call(bh_syscall_ctx_t *ctx) {
         kst = ipc_give_up_answer(table, args.send_cap, sent != 0U) ? K_OK : K_ERR_BAD_STATE;
     if (args.out_sent_ptr != 0U) {
         st = bh_copy_to_user((void *)(uintptr_t)args.out_sent_ptr, &sent, sizeof(sent));
-        if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
+        if (st != BH_OK) kst = bh_status_to_kstatus(st);
     }
-    if (kst != K_OK) return bh_op_result_kstatus(kst);
-
-    return bh_op_result_kstatus(
-        ipc_receive_to_user(table, args.recv_cap, args.receive_timeout_ticks, payload, &out));
+    if (kst == K_OK) {
+        kst = ipc_receive_to_user(table, args.recv_cap, args.receive_timeout_ticks, payload, &out);
+    }
+#if SCHED_HAS_LOANS
+    ipc_endpoint_call_end(sched_current_thread());
+#endif
+    return ipc_done(kst);
 }
 
 bh_operation_result_t bh_sys_cap_delegate(bh_syscall_ctx_t *ctx) {

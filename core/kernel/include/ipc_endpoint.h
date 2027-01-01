@@ -120,6 +120,14 @@ void ipc_endpoint_cancel_all_for_thread(bh_thread_t *thread, int cancel_reason);
 /* If an endpoint keeps its place for a message for this thread, the next sender gets it. Only with
  * BHARAT_IPC_URGENT_REQUESTS. */
 void ipc_endpoint_give_place_on(bh_thread_t *thread);
+/* With BHARAT_IPC_CALLER_PAYS: between these two, the running thread sends a request and waits for the
+ * answer. Meanwhile it lends its time and its priority to the thread that has the request (sched_loan_t),
+ * if its program has a budget and it waits at the endpoint that reply_cap gives a right to send to. The
+ * second one also serves a thread that has ended. */
+void ipc_endpoint_call_begin(capability_table_t *table, uint32_t reply_cap, uint32_t recv_cap);
+void ipc_endpoint_call_end(bh_thread_t *thread);
+/* Does the caller still wait for the thread with this loan? On whichever CPU, without a lock */
+bool ipc_endpoint_loan_counts(uint64_t endpoint_obj_ref, uint32_t number);
 uint32_t ipc_endpoint_active_count_for_core(uint32_t core_id);
 
 #endif // BHARAT_IPC_ENDPOINT_H

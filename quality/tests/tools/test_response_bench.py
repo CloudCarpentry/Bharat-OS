@@ -92,8 +92,10 @@ class ResponseBenchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as output:
             path = with_changes(name, Path(output), ([1, 3], 16384))
             changed = yaml.safe_load(path.read_text(encoding="utf-8"))
-            path = with_changes(name, Path(output), urgent_requests=True)
+            path = with_changes(name, Path(output), requests="urgent")
             urgent = yaml.safe_load(path.read_text(encoding="utf-8"))
+            path = with_changes(name, Path(output), requests="caller_pays")
+            pays = yaml.safe_load(path.read_text(encoding="utf-8"))
         original = yaml.safe_load(
             (REPO / f"delivery/targets/qemu/{name}.yaml").read_text(encoding="utf-8"))
         self.assertNotEqual(changed["name"], original["name"])  # and so another build directory
@@ -104,6 +106,10 @@ class ResponseBenchTest(unittest.TestCase):
         self.assertNotIn(urgent["name"], (name, changed["name"]))
         self.assertEqual(urgent["build"]["cmake_defs"].pop("BHARAT_IPC_URGENT_REQUESTS"), "ON")
         self.assertEqual({**urgent, "name": name}, original)
+        self.assertNotIn(pays["name"], (name, urgent["name"]))
+        for option in ("BHARAT_IPC_URGENT_REQUESTS", "BHARAT_IPC_CALLER_PAYS"):
+            self.assertEqual(pays["build"]["cmake_defs"].pop(option), "ON")
+        self.assertEqual({**pays, "name": name}, original)
 
     def test_table_shows_every_profile_and_not_the_disturbed_times(self):
         results = []

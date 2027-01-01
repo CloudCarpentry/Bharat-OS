@@ -31,6 +31,11 @@
  * could still run without a limit, or rest with the lock. It then uses the time that the product
  * keeps for locks on this CPU, all such threads together. Without a budget here it has that
  * priority only as long as there is such time, and otherwise its own.
+ *
+ * With BHARAT_IPC_CALLER_PAYS, a service that has a request of a program with a budget here uses that
+ * budget instead of its own time, and has at least the priority of the caller. When the budget is used
+ * up, both rest until the next period, and the service goes on as if nobody had asked. So it never has
+ * the priority without the time. The loan is over when the caller waits no more.
  */
 #define SLOTS (SCHED_BUDGETS + 1U)
 #define WHOLE_CPU 1000000000U /* shares are in billionths of a CPU */
@@ -44,6 +49,9 @@ typedef struct {
     bool periodic;      /* it says when its work is done */
     bool done;          /* for this period */
     bool late;          /* it still does the work of a period that is over */
+#if SCHED_HAS_LOANS
+    bool lends;         /* a thread of a service may work for it */
+#endif
     uint8_t giver;      /* whose share its own came from */
     uint32_t share;     /* of the CPU, without what it gave to others */
     uint32_t period_us;
@@ -126,11 +134,32 @@ typedef struct {
 #if SCHED_LIMITS_LENT
     kept_time_t lock;
 #endif
+#if SCHED_HAS_LOANS
+    bool loans_changed; /* a budget that lends has time again, or is gone */
+#endif
 } __attribute__((aligned(64))) cpu_budgets_t;
 
 static cpu_budgets_t g_budgets[MAX_CPUS];
 
+#if SCHED_HAS_LOANS
+/* The budget of the caller that this thread works for, used up or not. Another program may have got
+ * the place of one that ended, and the thread may have come from another CPU. */
+static uint32_t lender_of(const bh_thread_t *thread, uint32_t cpu) {
+    if (!thread || thread->loan.number == 0U) return NONE;
+    for (uint32_t i = 1U; i < SLOTS; ++i) {
+        const budget_t *budget = &g_budgets[cpu].of[i];
+        if (budget->used && budget->program_id == thread->loan.program_id) return i;
+    }
+    return NONE;
+}
+#endif
+
+/* Who pays for the thread: the caller that it works for, if that one has time, or its own program */
 static uint32_t budget_of(const bh_thread_t *thread, uint32_t cpu) {
+#if SCHED_HAS_LOANS
+    const uint32_t lender = lender_of(thread, cpu);
+    if (lender != NONE && !g_budgets[cpu].of[lender].resting) return lender;
+#endif
     const bh_process_t *process = thread ? thread->process : NULL;
     return process ? __atomic_load_n(&process->budget_on[cpu], __ATOMIC_ACQUIRE) : NONE;
 }
@@ -204,8 +233,7 @@ static bool uses_lock_time(const bh_thread_t *thread, uint32_t cpu) {
     return thread && thread->priority > thread->base_priority && lent_uses_lock_time(thread, cpu);
 }
 
-void sched_budget_settle_priority(bh_thread_t *thread) {
-    const uint32_t cpu = hal_cpu_get_id();
+static void settle_lent(bh_thread_t *thread, uint32_t cpu) {
     if (thread->first_user_entry_valid == 0U || budget_of(thread, cpu) != NONE) return;
     const uint32_t raise = __atomic_load_n(&thread->lock_raise, __ATOMIC_ACQUIRE);
     if (raise > thread->priority) thread->priority = raise;
@@ -214,6 +242,40 @@ void sched_budget_settle_priority(bh_thread_t *thread) {
 #else
 static bool is_lent(const bh_thread_t *thread) { (void)thread; return false; }
 static bool uses_lock_time(const bh_thread_t *thread, uint32_t cpu) { (void)thread; (void)cpu; return false; }
+#endif
+
+#if SCHED_HAS_LOANS
+static bool is_over(const sched_loan_t *loan) {
+    return !ipc_endpoint_loan_counts(loan->endpoint, loan->number);
+}
+
+static void settle_loan(bh_thread_t *thread, uint32_t cpu) {
+    if (__atomic_load_n(&thread->offered_loan.number, __ATOMIC_ACQUIRE) != 0U) {
+        thread->loan = thread->offered_loan;
+        __atomic_store_n(&thread->offered_loan.number, 0U, __ATOMIC_RELAXED);
+    }
+    if (thread->loan.number == 0U && !thread->raised_by_loan) return;
+    if (thread->loan.number != 0U && is_over(&thread->loan)) thread->loan.number = 0U;
+    const uint32_t lender = lender_of(thread, cpu);
+    const uint32_t raise = __atomic_load_n(&thread->lock_raise, __ATOMIC_ACQUIRE);
+    const uint32_t own = raise > thread->base_priority ? raise : thread->base_priority;
+    if (lender != NONE) g_budgets[cpu].of[lender].lends = true;
+    thread->raised_by_loan = lender != NONE && !g_budgets[cpu].of[lender].resting &&
+                             thread->loan.priority > own;
+    thread->priority = thread->raised_by_loan ? thread->loan.priority : own;
+}
+#else
+static void settle_loan(bh_thread_t *thread, uint32_t cpu) { (void)thread; (void)cpu; }
+#endif
+
+#if SCHED_LIMITS_LENT || SCHED_HAS_LOANS
+void sched_budget_settle_priority(bh_thread_t *thread) {
+    const uint32_t cpu = hal_cpu_get_id();
+    settle_loan(thread, cpu);
+#if SCHED_LIMITS_LENT
+    settle_lent(thread, cpu);
+#endif
+}
 #endif
 
 static sched_entity_t *entity_at(list_head_t *node) {
@@ -246,6 +308,10 @@ static void tell_watcher(uint32_t cpu, uint32_t which) {
     sched_irq_work_add(&watcher->work);
 }
 
+#if SCHED_LIMITS_LENT || SCHED_HAS_LOANS
+static void settle_all(sched_rq_t *rq, uint32_t cpu);
+#endif
+
 /* Once in a period, and at most as many steps as threads can run on this CPU */
 static void begin_rest(sched_rq_t *rq, uint32_t cpu, uint32_t which) {
     budget_t *budget = &g_budgets[cpu].of[which];
@@ -266,6 +332,9 @@ static void begin_rest(sched_rq_t *rq, uint32_t cpu, uint32_t which) {
         }
         sched_ready_bitmap_clear_if_empty(rq, priority);
     }
+#if SCHED_HAS_LOANS
+    if (budget->lends) settle_all(rq, cpu);
+#endif
 }
 
 static void end_rest(sched_rq_t *rq, budget_t *budget) {
@@ -277,7 +346,7 @@ static void end_rest(sched_rq_t *rq, budget_t *budget) {
     }
 }
 
-#if SCHED_LIMITS_LENT
+#if SCHED_LIMITS_LENT || SCHED_HAS_LOANS
 /* Takes the thread out of the ready queue and puts it back with the priority that it has now */
 static void put_again(sched_rq_t *rq, sched_entity_t *entity, uint32_t priority) {
     const uint32_t before = entity->priority;
@@ -288,10 +357,15 @@ static void put_again(sched_rq_t *rq, sched_entity_t *entity, uint32_t priority)
     put_ready(rq, entity);
 }
 
-/* After the lock time was used up, or is there again. At most as many steps as threads can run on
- * this CPU, and at most twice in a period. */
+/* After the lock time or a budget that lends was used up, or is there again. At most as many steps
+ * as threads can run on this CPU, and at most twice in a period. */
 static __attribute__((noinline)) void settle_all(sched_rq_t *rq, uint32_t cpu) {
     cpu_budgets_t *budgets = &g_budgets[cpu];
+#if SCHED_HAS_LOANS
+    budgets->loans_changed = false;
+    /* Those that still have a loan set it again, now or when they wake */
+    for (uint32_t i = 1U; i < SLOTS; ++i) budgets->of[i].lends = false;
+#endif
     for (uint32_t ready = rq->ready_bitmap; ready != 0U; ready &= ready - 1U) {
         const uint32_t priority = (uint32_t)__builtin_ctz(ready);
         list_head_t *head = &rq->ready_queue[priority];
@@ -318,7 +392,15 @@ static __attribute__((noinline)) void settle_all(sched_rq_t *rq, uint32_t cpu) {
         for (list_head_t *node = head->prev; node != head;) {
             sched_entity_t *entity = entity_at(node);
             node = node->prev;
-            if (!uses_lock_time(sched_find_thread_by_id(entity->tid), cpu)) continue;
+            bh_thread_t *thread = sched_find_thread_by_id(entity->tid);
+#if SCHED_HAS_LOANS
+            if (!thread) continue;
+            sched_budget_settle_priority(thread);
+            entity->priority = thread->priority;
+            if (sched_budget_rests(thread)) continue;
+#else
+            if (!uses_lock_time(thread, cpu)) continue;
+#endif
             list_del(&entity->run_node);
             put_ready(rq, entity);
         }
@@ -326,7 +408,9 @@ static __attribute__((noinline)) void settle_all(sched_rq_t *rq, uint32_t cpu) {
     if (rq->current_thread) sched_budget_settle_priority(rq->current_thread);
     rq->ready_added = true;
 }
+#endif
 
+#if SCHED_LIMITS_LENT
 static void charge_lock(sched_rq_t *rq, uint32_t cpu, uint64_t steps) {
     kept_time_t *lock = &g_budgets[cpu].lock;
     lock->left -= (int64_t)steps;
@@ -362,6 +446,9 @@ static void take_back(sched_rq_t *rq, cpu_budgets_t *budgets) {
             if (budgets->of[k].giver == i) budgets->of[k].giver = budget->giver;
         }
         budget->used = false;
+#if SCHED_HAS_LOANS
+        budgets->loans_changed |= budget->lends;
+#endif
         budgets->watchers[i].endpoint = 0U;
         budgets->used--;
     }
@@ -380,8 +467,7 @@ bool sched_budget_makes_wait(const bh_thread_t *thread, sched_entity_t *entity) 
     return true;
 }
 
-void sched_budget_charge(sched_rq_t *rq, uint64_t steps) {
-    const uint32_t cpu = hal_cpu_get_id();
+static void charge(sched_rq_t *rq, uint64_t steps, uint32_t cpu) {
 #if SCHED_LIMITS_LENT
     if (uses_lock_time(rq->current_thread, cpu)) {
         charge_lock(rq, cpu, steps);
@@ -397,6 +483,40 @@ void sched_budget_charge(sched_rq_t *rq, uint64_t steps) {
     budget->left -= (int64_t)steps;
     if (budget->left <= 0 && !budget->resting) begin_rest(rq, cpu, which);
 }
+
+void sched_budget_charge(sched_rq_t *rq, uint64_t steps) {
+    charge(rq, steps, hal_cpu_get_id());
+#if SCHED_HAS_LOANS
+    bh_thread_t *thread = rq->current_thread;
+    if (thread && thread->loan.number != 0U && is_over(&thread->loan)) {
+        sched_budget_settle_priority(thread);
+        rq->ready_added = true; /* somebody who waits may now be better */
+    }
+#endif
+}
+
+#if SCHED_HAS_LOANS
+void sched_loan_begin(const sched_loan_t *loan) {
+    bh_thread_t *thread = sched_current_thread();
+    hal_irq_state_t irq_state = hal_irq_save_disable();
+    sched_rq_t *rq = sched_local_rq();
+    sched_charge_time(rq); /* who paid until now */
+    __atomic_store_n(&thread->offered_loan.number, 0U, __ATOMIC_RELAXED);
+    thread->loan.number = 0U;
+    if (loan) thread->loan = *loan;
+    thread->raised_by_loan = true; /* so that it gets its own priority back */
+    sched_budget_settle_priority(thread);
+    sched_budget_set_timer(rq);
+    hal_irq_restore(irq_state);
+}
+
+bool sched_has_budget(const bh_process_t *program) {
+    for (uint32_t cpu = 0; cpu < g_active_core_count; ++cpu) {
+        if (__atomic_load_n(&program->budget_on[cpu], __ATOMIC_RELAXED) != NONE) return true;
+    }
+    return false;
+}
+#endif
 
 void sched_budget_look(sched_rq_t *rq) {
     if (budget_of(rq->current_thread, hal_cpu_get_id()) != NONE || is_lent(rq->current_thread)) sched_charge_time(rq);
@@ -445,10 +565,18 @@ void sched_budget_tick(sched_rq_t *rq) {
         budget->done = false;
         budget->left += budget->full * (int64_t)(periods < 1000U ? periods : 1000U);
         if (budget->left > budget->full) budget->left = budget->full;
-        if (budget->resting && budget->left > 0) end_rest(rq, budget);
+        if (budget->resting && budget->left > 0) {
+            end_rest(rq, budget);
+#if SCHED_HAS_LOANS
+            budgets->loans_changed |= budget->lends;
+#endif
+        }
     }
 #if SCHED_LIMITS_LENT
     if (renew(&budgets->lock, now)) settle_all(rq, cpu);
+#endif
+#if SCHED_HAS_LOANS
+    if (budgets->loans_changed) settle_all(rq, cpu);
 #endif
 }
 
@@ -521,7 +649,11 @@ uint64_t sched_budget_ends_idle(void) {
     bool rests = false;
     for (uint32_t i = 1U; budgets->used != 0U && i < SLOTS; ++i) {
         const budget_t *budget = &budgets->of[i];
-        const bool rest_ends = budget->resting && !list_empty(&budget->waiting);
+        bool rest_ends = budget->resting && !list_empty(&budget->waiting);
+#if SCHED_HAS_LOANS
+        /* A thread that works for it may rest with its own program */
+        if (budget->resting && budget->lends) note_time(&next, budget->next);
+#endif
         const bool has_deadline = budget->periodic && !budget->done;
         if (budget->used && (rest_ends || has_deadline)) note_time(&next, budget->next);
         rests = rests || rest_ends;
