@@ -5,6 +5,7 @@ Boots one target for each execution mode: general purpose, mixed and real time. 
 real-time priority is woken 1,000 times by another CPU and works in 500 periods with a time budget,
 first alone and then beside ordinary programs. A third pass records how long the kernel keeps
 interrupts off, holds spinlocks and stays in the kernel without letting another thread run.
+At the end, such a program asks a service of lower priority 200 times in each of six cases.
 
 The load can be made smaller or larger. Ordinary programs beside the measured one only (--load-cpus 1)
 show the kernel's own work: where several CPUs compute, the emulator lets a CPU that waits for the
@@ -51,6 +52,12 @@ EVERY_LOAD = ([0, 1, 2, 3], 64)  # the CPUs with an ordinary program, and the Ki
 PHASES = ("quiet", "loaded", "recorded")
 WAITS = {"wake": "Woken by another CPU",
          "period": "Start of a period"}
+# A program with a real-time priority on CPU 1 asks a service of lower priority
+REQUEST_PLACES = {"same_cpu": "the same CPU", "other_cpu": "another CPU"}
+REQUEST_CASES = {"alone": "nothing", "middle": "a program between the two priorities, on the CPU of the service",
+                 "others": "three programs of low priority that ask it all the time"}
+REQUESTS = {f"request.{where}.{case}": (place, beside) for where, place in REQUEST_PLACES.items()
+            for case, beside in REQUEST_CASES.items()}
 HOLDS = {"interrupts_off": "Interrupts off", "lock_held": "Spinlock held",
          "in_kernel": "In the kernel without a thread switch"}
 # What a program with a real-time priority pays for although it did not ask for it
@@ -96,6 +103,7 @@ def parse_response(output: str, periods: bool) -> dict:
 
     waits = [wait for wait in WAITS if periods or wait != "period"]
     expected = {f"program_on_cpu1.{wait}.{phase}" for wait in waits for phase in PHASES}
+    expected |= {f"program_on_cpu1.{request}" for request in REQUESTS}
     for part, found, wanted in (
             ("times", result["operations"].keys(), expected),
             ("tails", result["tails"].keys(), expected),
@@ -207,6 +215,16 @@ def as_table(results: list) -> str:
                          result["operations"][name]["max_ns"]]
                 text.append(f"| {result['profile']} | {title} | {others} | "
                             + " | ".join(map(microseconds, cells)) + " |")
+    text += ["", "### Waiting for the answer of a service with a lower priority, in µs", "",
+             "| Profile | The service is on | Beside it | p50 | p95 | p99 | Largest |",
+             "|---|---|---|---:|---:|---:|---:|"]
+    for result in results:
+        for request, (where, beside) in REQUESTS.items():
+            name = f"program_on_cpu1.{request}"
+            tail = result["tails"][name]
+            cells = [tail["p50_ns"], tail["p95_ns"], tail["p99_ns"], result["operations"][name]["max_ns"]]
+            text.append(f"| {result['profile']} | {where} | {beside} | "
+                        + " | ".join(map(microseconds, cells)) + " |")
     text += ["", "### What keeps a thread waiting, beside other programs, in µs", "",
              "| Profile | What | Times | p50 | p95 | p99 | Longest | Longest in |",
              "|---|---|---:|---:|---:|---:|---:|---|"]
