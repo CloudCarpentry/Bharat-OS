@@ -117,7 +117,7 @@ set_tests_properties(host_test_user_range PROPERTIES LABELS "mm;security")
 
 add_executable(test_addr_token
     ${CMAKE_SOURCE_DIR}/quality/tests/test_addr_token_host.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/security/isolation.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/security/address_token.c
 )
 target_include_directories(test_addr_token PRIVATE ${TLB_HOST_INCLUDES})
 target_compile_definitions(test_addr_token PRIVATE BHARAT_HOST_TEST=1)

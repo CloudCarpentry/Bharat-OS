@@ -9,6 +9,7 @@ add_library(k_core OBJECT
     ${BHARAT_KERNEL_SRC_ROOT}/subsystem/profile.c
     ${BHARAT_KERNEL_SRC_ROOT}/profile/profile.c
     ${BHARAT_KERNEL_SRC_ROOT}/security/isolation.c
+    ${BHARAT_KERNEL_SRC_ROOT}/security/address_token.c
     ${BHARAT_KERNEL_SRC_ROOT}/security/credentials.c
     ${BHARAT_KERNEL_SRC_ROOT}/security/audit_hooks.c
     ${BHARAT_KERNEL_SRC_ROOT}/security/secure_boot.c
