@@ -24,13 +24,32 @@ add_executable(test_native_inference
     test_native_inference.c
     ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_inference.c
     ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_model_demo.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_model_format.c
 )
 target_include_directories(test_native_inference PRIVATE
     ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures
+    ${CMAKE_SOURCE_DIR}/experience/apps/native_inference_demo
 )
 target_compile_options(test_native_inference PRIVATE -Wall -Wextra)
 add_test(NAME host_test_native_inference COMMAND test_native_inference)
 set_tests_properties(host_test_native_inference PROPERTIES LABELS "ai;inference")
+add_test(NAME host_test_bh_model_pack
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/quality/tests/host/test_bh_model_pack.py")
+set_tests_properties(host_test_bh_model_pack PROPERTIES LABELS "ai;inference;python")
+
+add_executable(bench_native_inference
+    bench_native_inference.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_inference.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_model_demo.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_model_format.c
+)
+target_include_directories(bench_native_inference PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference
+    ${CMAKE_SOURCE_DIR}/experience/apps/native_inference_demo
+)
+target_compile_options(bench_native_inference PRIVATE -Wall -Wextra)
 
 option(BHARAT_HOST_TESTS_TLB_ONLY "Build only focused TLB shootdown host tests" OFF)
 

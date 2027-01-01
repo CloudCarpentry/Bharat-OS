@@ -2,6 +2,8 @@
 #define _POSIX_C_SOURCE 200809L /* before the first header, or it has no effect */
 #endif
 #include "bh_model_demo.h"
+#include "bh_model_format.h"
+#include "packed_models.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -13,18 +15,34 @@ int main(void) {
   (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_BOUND, 0);
   puts("BH_AI_RUNTIME_READY");
 
+  static bh_ai_layer_t loaded_layers[3];
+  static int32_t loaded_biases[19];
+  static _Alignas(int32_t) uint8_t workspace[64];
+  bh_ai_model_t model;
+  bh_ai_loaded_model_info_t loaded_info;
+  bh_ai_load_status_t load_status = bh_ai_model_load_v1(
+      bh_ai_equipment_model_image, sizeof(bh_ai_equipment_model_image), &model,
+      loaded_layers, sizeof(loaded_layers) / sizeof(loaded_layers[0]),
+      loaded_biases, sizeof(loaded_biases) / sizeof(loaded_biases[0]),
+      &loaded_info);
   bh_ai_workspace_info_t info;
-  if (bh_ai_workspace_query(&bh_ai_demo_model, &info) != BH_AI_OK) {
+  if (load_status != BH_AI_LOAD_OK ||
+      bh_ai_workspace_query(&model, &info) != BH_AI_OK ||
+      info.required_bytes != loaded_info.workspace_bytes) {
     puts("BH_AI_MODEL_VALIDATED=FAIL");
     (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_FAILED, -1);
     return 1;
   }
 
-  static _Alignas(int32_t) uint8_t workspace[65536];
+  printf("BH_AI_MODEL_ID=%s\n", model.identity);
+  printf("BH_AI_MODEL_BYTES=%zu\n", loaded_info.model_bytes);
+  printf("BH_AI_MODEL_WEIGHTS=%zu\n", loaded_info.weight_bytes);
+  printf("BH_AI_MODEL_BIASES=%zu\n", loaded_info.bias_bytes);
+  printf("BH_AI_MODEL_DESCRIPTORS=%zu\n", loaded_info.descriptor_bytes);
   bh_ai_result_t result = {0};
   int reference_pass = 1;
   for (uint32_t i = 0U; i < 3U; ++i) {
-    if (bh_ai_infer(&bh_ai_demo_model, bh_ai_demo_samples[i].input, 8U,
+    if (bh_ai_infer(&model, bh_ai_demo_samples[i].input, 8U,
                     workspace, sizeof(workspace), BH_AI_BACKEND_AUTO,
                     &result) != BH_AI_OK) {
       reference_pass = 0;
@@ -32,6 +50,31 @@ int main(void) {
     }
     if (result.predicted_class != bh_ai_demo_samples[i].expected_class)
       reference_pass = 0;
+  }
+
+  if (reference_pass) {
+    uint64_t start_ns = 0U;
+    uint64_t finish_ns = 0U;
+    bool timed = bharat_runtime_now_ns(&start_ns) == 0;
+    for (uint32_t i = 0U; i < 1000U && reference_pass; ++i) {
+      if (bh_ai_infer(&model, bh_ai_demo_samples[2].input, 8U, workspace,
+                      sizeof(workspace), BH_AI_BACKEND_AUTO, &result) !=
+              BH_AI_OK ||
+          result.predicted_class != bh_ai_demo_samples[2].expected_class)
+        reference_pass = 0;
+    }
+    if (timed)
+      timed = bharat_runtime_now_ns(&finish_ns) == 0 &&
+              finish_ns >= start_ns;
+    if (timed) {
+      uint64_t elapsed_ns = finish_ns - start_ns;
+      printf("BH_AI_QEMU_BATCH_INFERENCES=1000\n");
+      printf("BH_AI_QEMU_BATCH_TOTAL_NS=%" PRIu64 "\n", elapsed_ns);
+      printf("BH_AI_QEMU_AVERAGE_NS=%" PRIu64 "\n",
+             elapsed_ns / UINT64_C(1000));
+    } else {
+      puts("BH_AI_QEMU_TIMING=UNAVAILABLE");
+    }
   }
 
   printf("BH_AI_MODEL_VALIDATED=%s\n",

@@ -1,8 +1,14 @@
 # Native CPU inference demonstration
 
-This optional app runs the synthetic equipment-condition model from
-BH-AI-005A with no filesystem, network, GPU, NPU, or heap access during
-inference.
+This optional app loads and executes the synthetic equipment-condition model
+from an embedded experimental BHAM v1 image. The freestanding loader is shared
+with the host-tested packed-model path. Inference uses caller-provided bounded
+workspace and does not allocate from the heap; the demonstration needs no
+filesystem, network, GPU, or NPU.
+
+The format contract and limitations are documented in
+[`docs/architecture/compute/BHAM-format.md`](../../../docs/architecture/compute/BHAM-format.md).
+The deterministic packer and two original model fixtures are in `tools/ai/`.
 
 Build the host demo:
 
@@ -13,22 +19,19 @@ cmake --build build/native-inference-demo
 ./build/native-inference-demo/native_inference_demo 100000
 ```
 
-Build and run host checks:
+Build and run host checks and the reproducible compiled-versus-packed benchmark:
 
 ```sh
-gcc -std=c11 -O2 -Wall -Wextra \
-  -I. -Iinterface -Icore/lib/runtime/inference \
-  quality/tests/host/test_native_inference.c \
-  core/lib/runtime/inference/bh_inference.c \
-  core/lib/runtime/inference/bh_model_demo.c \
-  -o build/test_native_inference
-./build/test_native_inference
+cmake --preset host-test
+cmake --build --preset host-test --target test_native_inference bench_native_inference
+ctest --preset host-test -R 'host_test_(native_inference|bh_model_pack)' --output-on-failure
+build/host-test/bharat_tests/host/bench_native_inference 20000
 python3 tools/bh_ai_reference.py
 ```
 
-The demo prints scalar and AVX2 measurements only after all three model
-vectors and scalar/optimized outputs pass. AVX2 is selected only after CPUID
-and OSXSAVE state checks; unsupported hosts stay on scalar.
+The host regression loads both packed fixtures and validates them with the same
+runtime. The optional native app is only in the x86_64 AI target image and
+executes the packed equipment model.
 
 ## Adaptive and architecture behavior
 
@@ -55,20 +58,30 @@ so it runs on the scalar backend there.
 
 ## Host evidence
 
-Recorded on the development Linux host with GCC 13 and 100,000 timed
-inferences after 1,000 warm-up iterations:
+Recorded on the development x86_64 Linux host with 20,000 timed inferences per
+path after 500 warm-up iterations. Every path used the same model and input:
 
-| Metric | Scalar | AVX2 |
-|---|---:|---:|
-| Median | 1162 ns | 21552 ns |
-| P95 | 1252 ns | 22083 ns |
-| P99 | 1282 ns | 42694 ns |
+| Model representation / backend | Median | P95 | P99 | Throughput |
+|---|---:|---:|---:|---:|
+| Compiled scalar | 571 ns | 591 ns | 611 ns | 1,751,313/s |
+| Compiled forced AVX2 | 1,352 ns | 1,372 ns | 1,382 ns | 739,645/s |
+| Compiled automatic (scalar) | 581 ns | 591 ns | 611 ns | 1,721,170/s |
+| Packed scalar | 571 ns | 591 ns | 601 ns | 1,751,313/s |
+| Packed forced AVX2 | 1,352 ns | 1,372 ns | 1,392 ns | 739,645/s |
+| Packed automatic (scalar) | 581 ns | 591 ns | 611 ns | 1,721,170/s |
 
-The identical model, scalar/AVX2 dispatch, and three test vectors passed
-scalar/optimized numerical equivalence. This demo model is too small for
-AVX2 to outperform scalar execution; these timings are host evidence, not a
+Packed validation and preparation measured median 5,238 ns, P95 5,348 ns, and
+P99 5,898 ns. The packed image is 396 bytes; loaded descriptors are 96 bytes,
+decoded biases 76 bytes, workspace 64 bytes, and result storage 152 bytes.
+Compiled and packed outputs matched exactly. AVX2 is slower for this tiny model,
+so automatic dispatch correctly selects scalar. These are host values, not a
 claim of physical Bharat-OS hardware performance.
 
-Status: host PASS, ASan/UBSan PASS, reference PASS, workspace PASS.
-Native Bharat-OS boot in QEMU: PASS on x86_64. No physical hardware was used.
-No HMEM/DMA/kernel changes were made.
+The existing x86_64 native QEMU target passed. Its guest-generated serial log
+and qualification JSON are retained in the build tree at
+`build/x86_64-native-ai-demo/manifests/boot.log` and
+`build/evidence/x86_64_native_ai_demo_evidence.json`. The guest selected scalar
+and measured a single 1,000-inference batch at 2,720 ns average per inference;
+this is QEMU-only timing, without percentiles, and not a physical-hardware
+claim. ASan/UBSan, host reference tests, and packed-model tests passed. Other
+architectures were not qualified in this change.
