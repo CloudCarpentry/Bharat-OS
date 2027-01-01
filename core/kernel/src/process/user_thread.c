@@ -17,6 +17,7 @@
  * here, because it holds nothing yet. */
 static void user_thread_enter(void *entry) {
     sched_end_kernel_work();
+    sched_note_thread_start();
     arch_enter_user(entry);
 }
 
@@ -59,9 +60,13 @@ bh_thread_t *user_thread_create(bh_process_t *process, const arch_user_entry_t *
     bh_thread_t *thread = thread_create_detached_arg(process, user_thread_enter, entry);
     if (!thread) return NULL;
     const bh_thread_t *creator = sched_current_thread();
-    thread->priority = creator->base_priority;
-    thread->base_priority = creator->base_priority;
     thread->affinity_mask = creator->affinity_mask;
+    /* A copy of a program has no budget of its own yet */
+    const uint32_t priority =
+        sched_budget_permits(process, thread->affinity_mask, creator->base_priority)
+            ? creator->base_priority : SCHED_PRIORITY_WITHOUT_BUDGET;
+    thread->priority = priority;
+    thread->base_priority = priority;
     return thread;
 }
 
@@ -128,13 +133,13 @@ kstatus_t user_thread_wait_for_end(const bh_process_t *process, uint64_t thread_
     return thread_wait_finish(THREAD_WAIT_FOREVER);
 }
 
-kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
+kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t until) {
     /* Another thread changes the word first and then asks to wake us. It finds us, or we see
      * the new value here: both sides take the lock of the same bucket in between. */
     thread_wait_begin(THREAD_WAIT_WORD, address, bits);
     uint32_t value = 0U;
     bh_status_t copied = bh_copy_from_user(&value, (const void *)address, sizeof(value));
-    if (copied == BH_OK && value == expected) return thread_wait_finish(ticks);
+    if (copied == BH_OK && value == expected) return thread_wait_finish_until(until);
     const bool woken = thread_wait_cancel();
     if (copied != BH_OK) return bh_status_to_kstatus(copied);
     return woken ? K_OK : K_ERR_AGAIN;
@@ -148,5 +153,67 @@ kstatus_t user_thread_wait_word(uintptr_t request) {
         req.address > UINTPTR_MAX || req.address % sizeof(uint32_t) != 0U)
         return K_ERR_INVALID_ARG;
     return user_word_wait((uintptr_t)req.address, req.expected, UINT32_MAX,
+                          req.ticks == BH_WAIT_FOREVER ? THREAD_WAIT_FOREVER
+                                                       : sched_time_after_ticks(req.ticks));
+}
+
+kstatus_t user_lock_wait(uintptr_t address, uint32_t expected, uint64_t holder, uint64_t ticks) {
+    /* As in user_word_wait(): the holder finds us, or we see here that it changed the word */
+    thread_lock_wait_begin(address, holder);
+    uint32_t value = 0U;
+    const bh_status_t copied = bh_copy_from_user(&value, (const void *)address, sizeof(value));
+    if (copied == BH_OK && value == expected) return thread_lock_wait_finish(ticks);
+    if (thread_lock_wait_cancel()) return thread_lock_wait_finish(ticks);
+    return copied == BH_OK ? K_ERR_AGAIN : bh_status_to_kstatus(copied);
+}
+
+kstatus_t user_thread_lock_word(const bh_process_t *process, uintptr_t request) {
+    bh_lock_request_t req;
+    bh_status_t copied = bh_copy_from_user(&req, (const void *)request, sizeof(req));
+    if (copied != BH_OK) return bh_status_to_kstatus(copied);
+    if (req.version != BH_LOCK_ABI_VERSION || req.struct_size != sizeof(req) ||
+        req.address > UINTPTR_MAX || req.address % sizeof(uint32_t) != 0U || req.reserved != 0U)
+        return K_ERR_INVALID_ARG;
+    if (req.address == 0U) {
+        if (req.expected != 0U || req.ticks != 0U) return K_ERR_INVALID_ARG;
+        req.number = sched_thread_number(sched_current_thread()->thread_id);
+        return bh_status_to_kstatus(bh_copy_to_user((void *)request, &req, sizeof(req)));
+    }
+    if (req.number != 0U || (req.expected & BH_LOCK_WAITERS) == 0U) return K_ERR_INVALID_ARG;
+    /* 0 is no thread. The wait then ends at once, but only if the word still says this. */
+    const uint64_t holder = sched_find_thread_number(process, req.expected & BH_LOCK_HOLDER);
+    return user_lock_wait((uintptr_t)req.address, req.expected, holder,
                           req.ticks == BH_WAIT_FOREVER ? THREAD_WAIT_FOREVER : req.ticks);
+}
+
+static kstatus_t write_lock(uintptr_t address, uint32_t value) {
+    return bh_status_to_kstatus(bh_copy_to_user((void *)address, &value, sizeof(value)));
+}
+
+/* The word changes with a plain write, because no other thread changes it now: BH_LOCK_WAITERS is
+ * set, so for a program it is neither free nor its own to free. If a thread sets the bit again,
+ * and that gets lost, it still has to call the kernel and finds another value there. */
+kstatus_t user_thread_unlock_word(const bh_process_t *process, uintptr_t address) {
+    uint32_t value = 0U;
+    if (address == 0U) return K_ERR_INVALID_ARG;
+    bh_status_t copied = bh_copy_from_user(&value, (const void *)address, sizeof(value));
+    if (copied != BH_OK) return bh_status_to_kstatus(copied);
+    if ((value & BH_LOCK_HOLDER) != sched_thread_number(sched_current_thread()->thread_id))
+        return K_ERR_BAD_STATE;
+
+    kstatus_t status = K_OK;
+    uint64_t next;
+    do {
+        next = thread_lock_choose(process, address);
+        if (next == 0U) {
+            status = write_lock(address, 0U);
+            if (status == K_OK) thread_lock_release(process, address);
+            break;
+        }
+        /* Others may have come to wait since. If not, the next unlock finds that out. */
+        status = write_lock(address, sched_thread_number(next) | BH_LOCK_WAITERS);
+        /* If the word cannot be written, nobody gets the lock, and the chosen one is told */
+    } while (!thread_lock_give(process, address, next, status) && status == K_OK);
+    thread_lock_released();
+    return status;
 }

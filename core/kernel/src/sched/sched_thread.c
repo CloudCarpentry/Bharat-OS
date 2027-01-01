@@ -1,9 +1,12 @@
 #include <bharat/uapi/system/intent.h>
 #include "lib/base/string.h"
 #include "capability/cap_access.h"
+#include "hal/hal_timer.h"
 #include "ipc_endpoint.h"
 #include "mm/aspace.h"
+#include "mm/rt_pool.h"
 #include "sched/sched.h"
+#include "sched/wait_source.h"
 #include "sched_internal.h"
 
 bool process_is_here(const bh_process_t *process, uint64_t process_id) {
@@ -16,8 +19,18 @@ bool process_is_here(const bh_process_t *process, uint64_t process_id) {
   return false;
 }
 
-/* Every step may be repeated, and the slot stays in use until all are done. */
-static kstatus_t process_finish(process_slot_t *slot) {
+kstatus_t process_free_old_space(bh_process_t *process) {
+  if (!process->old_space) return K_OK;
+  const uint32_t begun = sched_begin_long_work();
+  const kstatus_t status = (kstatus_t)aspace_destroy(process->old_space);
+  sched_end_long_work(begun);
+  if (status == K_OK) process->old_space = NULL;
+  return status;
+}
+
+/* Every step may be repeated, and the slot stays in use until all are done. More urgent threads
+ * may run between two steps. */
+static kstatus_t process_finish_steps(process_slot_t *slot) {
   const personality_ops_t *personality = slot->process.personality_ops;
   if (personality && personality->process_ended) personality->process_ended(&slot->process);
 
@@ -28,6 +41,7 @@ static kstatus_t process_finish(process_slot_t *slot) {
   if (table) {
     for (uint32_t i = 0; i < cap_table_slots(table); ++i) {
       capability_entry_t *entry = cap_table_entry(table, i);
+      if (entry->in_use) sched_pause_long_work();
       uint32_t handle = entry->id | (entry->generation << 16);
       if (entry->in_use && entry->type == CAP_TYPE_PROCESS &&
           entry->object_ref == (uint64_t)(uintptr_t)&slot->process) {
@@ -47,6 +61,7 @@ static kstatus_t process_finish(process_slot_t *slot) {
     }
   }
 
+  if (process_free_old_space(&slot->process) != K_OK) return K_ERR_BUSY;
   if (slot->process.addr_space) {
     /* Mappings that hang on capabilities end first, while the space still exists. */
     kstatus_t status = (kstatus_t)aspace_destroy(slot->process.addr_space);
@@ -59,6 +74,8 @@ static kstatus_t process_finish(process_slot_t *slot) {
     if (status != K_OK) return status;
     slot->process.security_sandbox_ctx = NULL;
   }
+  rt_pool_end_program(&slot->process);
+  sched_budget_end_program(&slot->process);
   mem_account_put(slot->process.account);
   slot->process.account = NULL;
   mem_account_give_object(slot->process.starter, MEM_ACCOUNT_PROCESSES);
@@ -72,6 +89,13 @@ static kstatus_t process_finish(process_slot_t *slot) {
   slot->next_free = rq->free_process_head;
   rq->free_process_head = idx;
   return K_OK;
+}
+
+static void process_finish(process_slot_t *slot) {
+  if (slot->finishing) return; /* the thread that does it only pauses */
+  slot->finishing = true;
+  (void)process_finish_steps(slot);
+  slot->finishing = false;
 }
 
 kstatus_t process_destroy(bh_process_t *process) {
@@ -107,18 +131,79 @@ kstatus_t process_destroy(bh_process_t *process) {
   /* The caller may lose its own capability to the process in the first step, so it could
    * not ask again if a later one fails. */
   slot->ended = true;
-  (void)process_finish(slot);
+  process_finish(slot);
   return K_OK;
+}
+
+/* All CPUs have the same clock, so a rest keeps its meaning on every one. */
+static void usage_add_time(sched_usage_t *usage, uint32_t ms, uint64_t steps, uint32_t ms_length) {
+  steps += usage->time_rest;
+  /* A tick brings a few milliseconds. A 32-bit CPU subtracts them much faster than it divides. */
+  for (int i = 0; i < 8 && steps >= ms_length && ms_length != 0U; ++i) {
+    steps -= ms_length;
+    ++ms;
+  }
+  if (steps >= ms_length) {
+    const uint64_t whole = ms_length != 0U ? steps / ms_length : 0U;
+    ms += (uint32_t)whole;
+    steps -= whole * ms_length;
+  }
+  if (ms != 0U) __atomic_store_n(&usage->time_ms, usage->time_ms + ms, __ATOMIC_RELAXED);
+  __atomic_store_n(&usage->time_rest, (uint32_t)steps, __ATOMIC_RELAXED);
+}
+
+void sched_charge_time(sched_rq_t *rq) {
+  if (rq->ms_length == 0U) return;
+  const uint64_t now = hal_timer_read_counter();
+  if (rq->current_thread && now > rq->charged_until) {
+    const uint64_t steps = now - rq->charged_until;
+    usage_add_time(&rq->current_thread->usage, 0U, steps, rq->ms_length);
+    sched_budget_charge(rq, steps);
+  }
+  rq->charged_until = now;
+}
+
+uint64_t sched_usage_time_us(const sched_usage_t *usage) {
+  const uint32_t ms_length = sched_local_rq()->ms_length;
+  return (uint64_t)usage->time_ms * 1000U +
+         (ms_length != 0U ? (uint64_t)usage->time_rest * 1000U / ms_length : 0U);
+}
+
+void sched_usage_add(sched_usage_t *sum, const sched_usage_t *more) {
+  /* A thread may be on another CPU, which goes on counting */
+  sum->faults += __atomic_load_n(&more->faults, __ATOMIC_RELAXED);
+  sum->waits += __atomic_load_n(&more->waits, __ATOMIC_RELAXED);
+  sum->preempts += __atomic_load_n(&more->preempts, __ATOMIC_RELAXED);
+  sum->moves += __atomic_load_n(&more->moves, __ATOMIC_RELAXED);
+  sum->flushes += __atomic_load_n(&more->flushes, __ATOMIC_RELAXED);
+  /* If it does so between these two, the sum is less than a millisecond off until the next time */
+  usage_add_time(sum, __atomic_load_n(&more->time_ms, __ATOMIC_RELAXED),
+                 __atomic_load_n(&more->time_rest, __ATOMIC_RELAXED), sched_local_rq()->ms_length);
+}
+
+void process_usage(const bh_process_t *process, sched_usage_t *out) {
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  sched_charge_time(sched_local_rq()); /* the caller may ask about itself */
+  hal_irq_restore(irq_state);
+  *out = process->ended_usage;
+  uint32_t cursor = 0U;
+  const bh_thread_t *thread;
+  while ((thread = process_next_thread(process->process_id, &cursor)) != NULL) {
+    sched_usage_add(out, &thread->usage);
+  }
 }
 
 void sched_finish_ended_processes(void) {
   process_slot_t *slots = (process_slot_t *)sched_local_rq()->processes;
   for (size_t i = 0; i < SCHED_MAX_PROCESSES; ++i) {
     if (slots[i].in_use != 0U && slots[i].ended) {
-      (void)process_finish(&slots[i]);
+      process_finish(&slots[i]);
     } else if (slots[i].in_use != 0U &&
                __atomic_load_n(&slots[i].process.ending, __ATOMIC_ACQUIRE)) {
-      (void)process_end_threads(&slots[i].process);
+      if (slots[i].process.threads != 0U) (void)process_end_threads(&slots[i].process);
+      else if (slots[i].process.unattended) (void)process_destroy(&slots[i].process);
+    } else if (slots[i].in_use != 0U) {
+      (void)process_free_old_space(&slots[i].process);
     }
   }
 }
@@ -139,6 +224,15 @@ process_end_reason_t process_ended_by(const bh_process_t *process, int32_t *stat
   return (process_end_reason_t)process->end_reason;
 }
 
+bh_process_t *process_next(uint32_t *cursor) {
+  process_slot_t *slots = (process_slot_t *)sched_local_rq()->processes;
+  while (*cursor < SCHED_MAX_PROCESSES) {
+    process_slot_t *slot = &slots[(*cursor)++];
+    if (slot->in_use != 0U && !slot->ended) return &slot->process;
+  }
+  return NULL;
+}
+
 bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor) {
   thread_slot_t *slots = (thread_slot_t *)sched_local_rq()->threads;
   while (*cursor < SCHED_MAX_THREADS) {
@@ -150,11 +244,20 @@ bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor) {
   return NULL;
 }
 
+kstatus_t process_end_thread(bh_thread_t *thread) {
+  const uint64_t thread_id = thread->thread_id;
+  if (__atomic_load_n(&thread->owner_cpu, __ATOMIC_ACQUIRE) == sched_current_core_or_panic() &&
+      thread->state == THREAD_STATE_BLOCKED) {
+    ipc_endpoint_cancel_all_for_thread(thread, IPC_ERR_CANCELLED);
+    if (!sched_thread_exists(thread_id)) return K_OK;
+  }
+  return sched_terminate_tid(thread_id);
+}
+
 kstatus_t process_end_threads(bh_process_t *process) {
   /* A cancelled wait may let another thread run, which may reap the process. */
   const uint64_t process_id = process->process_id;
   const bh_thread_t *self = sched_current_thread();
-  const uint32_t here = sched_current_core_or_panic();
   kstatus_t result = K_OK;
   uint32_t cursor = 0U;
   bh_thread_t *thread;
@@ -162,13 +265,7 @@ kstatus_t process_end_threads(bh_process_t *process) {
   __atomic_store_n(&process->ending, true, __ATOMIC_RELEASE);
   while ((thread = process_next_thread(process_id, &cursor)) != NULL) {
     if (thread == self) continue;
-    if (__atomic_load_n(&thread->owner_cpu, __ATOMIC_ACQUIRE) == here &&
-        thread->state == THREAD_STATE_BLOCKED) {
-      const uint64_t thread_id = thread->thread_id;
-      ipc_endpoint_cancel_all_for_thread(thread, IPC_ERR_CANCELLED);
-      if (!sched_thread_exists(thread_id)) continue;
-    }
-    const kstatus_t status = sched_terminate_tid(thread->thread_id);
+    const kstatus_t status = process_end_thread(thread);
     if (status != K_OK) result = status;
   }
   return result;
@@ -216,6 +313,7 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   if (thread->process) {
     bh_process_t *owner = thread->process;
     if (owner->main_thread == thread) owner->main_thread = NULL;
+    sched_usage_add(&owner->ended_usage, &thread->usage);
     if (--owner->threads == 0U) {
       /* The program ends with its last thread */
       __atomic_store_n(&owner->ending, true, __ATOMIC_RELEASE);
@@ -224,6 +322,13 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   }
 
   thread_wait_forget(thread);
+  wait_set_forget(thread);
+#if defined(BHARAT_IPC_URGENT_REQUESTS)
+  ipc_endpoint_give_place_on(thread);
+#endif
+#if SCHED_HAS_LOANS
+  ipc_endpoint_call_end(thread);
+#endif
 
   // Clean up architecture extended state
   arch_ext_state_thread_destroy(thread);
@@ -244,7 +349,7 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   }
 
   // Final slot reclamation
-  const bh_process_t *process = thread->process;
+  bh_process_t *process = thread->process;
   const uint64_t thread_id = thread->thread_id;
   spin_lock(&rq->lock);
   slot->in_use = 0U;
@@ -260,7 +365,13 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
   if (process) {
     /* Whoever waits for its end may now use its stack */
     (void)thread_wake(process, THREAD_WAIT_END, thread_id, UINT32_MAX, UINT32_MAX);
-    if (process->threads == 0U && process->exit_endpoint != 0U) ipc_endpoint_notify(process->exit_endpoint);
+    thread_lock_holder_ended(process, thread_id);
+    if (process->threads == 0U) {
+      const personality_ops_t *personality = process->personality_ops;
+      if (personality && personality->threads_ended) personality->threads_ended(process);
+      if (process->exit_endpoint != 0U) ipc_endpoint_notify(process->exit_endpoint);
+      if (process->exit_source) (void)wait_source_notify(process->exit_source);
+    }
   }
 
   hal_irq_restore(irq_state);

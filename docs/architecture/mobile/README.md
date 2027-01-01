@@ -8,6 +8,10 @@ tags:
   - architecture
   - mobile
   - telephony
+see_also:
+  - AT_RESPONSE_PARSER.md
+  - AT_TRANSACTION_CLIENT.md
+  - MODEM_STATUS_MONITOR.md
 ---
 # Native Bharat Mobile OS Architecture
 
@@ -35,6 +39,7 @@ Native Telephony Service (core/services/mobile/sim_cellular_service.c)
 
 - **No Android RIL / Linux Daemon**: Modem transport is abstracted behind `bh_modem_backend_ops_t` (`core/drivers/modem/modem_backend.h`) with explicit monotonic timeouts and bounded event queues.
 - **Fail-Closed Physical Path**: Until real USB/UART/PCIe QMI/MBIM/AT hardware drivers are integrated, `bh_modem_phys_backend_ops()` returns `BH_TEL_ERR_UNSUPPORTED` on every operation.
+- **Bounded AT Parsing**: The freestanding streaming AT response parser (`core/drivers/modem/at_response_parser.c`) classifies final codes and URCs with caller-owned fixed buffers. See [AT_RESPONSE_PARSER.md](AT_RESPONSE_PARSER.md). The bounded command transaction client (`core/drivers/modem/at_transaction_client.c`) adds one in-flight command, echo/solicited/URC separation, deadlines, cancellation, and quiet-period recovery. See [AT_TRANSACTION_CLIENT.md](AT_TRANSACTION_CLIENT.md). The bounded modem status monitor (`core/drivers/modem/modem_status_monitor.c`) runs CPIN/CREG/COPS/CSQ queries and parses SIM, registration, operator, and signal status with URC updates. See [MODEM_STATUS_MONITOR.md](MODEM_STATUS_MONITOR.md). All are host-tested only and not wired into the runtime yet.
 
 ## 3. SIM Security Model
 
@@ -71,9 +76,15 @@ In graphical mobile builds (`x86_64_mobile_gui`, `arm64_mobile_gui`, `riscv64_mo
 ### Kernel IPC Payload Ceiling (`<= 72 bytes`)
 `BHARAT_IPC_CONTRACT_PAYLOAD_MAX` is `72` bytes (`128 - 56`). `bharat_mobile_native_ipc.c` and `bharat_power_native_ipc.c` transparently transfer SMS via bounded 64-byte chunks (`BH_TEL_OP_SEND_SMS_CHUNK` / `BH_TEL_OP_RECV_SMS_CHUNK`) and thermal telemetry via `BH_PWR_OP_GET_THERMAL_SUMMARY` (24 bytes) + `BH_PWR_OP_GET_THERMAL_ZONE` (8 bytes).
 
+### WP-003R Security Hardening & Portrait Display
+- **Deny-by-default ACLs**: Both `mobile.telephony` (`BH_TEL_OP_GRANT_CLIENT` / `BH_TEL_OP_REVOKE_CLIENT`) and `system.device_power` (`BH_PWR_OP_GRANT_CLIENT` / `BH_PWR_OP_REVOKE_CLIENT`) deny all clients by default. Trusted `init` (`pid <= 8` with `BH_IPC_AUTHORITY_TYPE_PROCESS`) provisions explicit capability grants bound to `(sender_pid, process_object_id, boot_session_id)`.
+- **PID-reuse & session eviction**: Any mismatch in `process_object_id` or `boot_session_id` evicts the stale ACL entry and any active SMS assembly sessions, returning `BH_TEL_ERR_UNAUTHORIZED` / `BH_PWR_ERR_UNAUTHORIZED`.
+- **x86_64 Portrait (`480x800`)**: `core/arch/x86/x86_64/boot/boot.S` and `core/arch/x86/x86_64/boot_video_efi.c` select `480x800` when `BHARAT_PROFILE_MOBILE` is enabled while preserving `1024x768` for desktop targets.
+
 ### Build and QEMU Launch Commands
 **Linux / WSL:**
 ```bash
+python3 tools/test/qemu_mobile_e2e.py --arch all --timeout 90
 python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/arm64_mobile_gui.yaml --input --click 55 230
 python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/riscv64_mobile_gui.yaml --input --click 55 230
 python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/x86_64_mobile_gui.yaml --input --click 55 230
@@ -81,13 +92,14 @@ python3 tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/x86_64_mobil
 **Windows PowerShell:**
 ```powershell
 .\nirmaan.ps1 build arm64_mobile_gui
+python tools/test/qemu_mobile_e2e.py --arch all --timeout 90
 python tools/test/qemu_gui_smoke.py --target delivery/targets/qemu/arm64_mobile_gui.yaml --input --click 55 230
 ```
 
 | Wi-Fi / Bluetooth / GNSS / Audio / Camera | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | REQUIRED |
 | Battery / Charging / Thermal PMIC | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | REQUIRED (AXP803) |
 
-## 6. Required Future PinePhone (Allwinner A64) Board Support
+## 7. Required Future PinePhone (Allwinner A64) Board Support
 
 To bring up Bharat Mobile OS on physical PinePhone hardware:
 1. Board manifest (`platform/boards/pinephone_a64/`) with Allwinner A64 DTB, UART0 console, and MMIO regions.

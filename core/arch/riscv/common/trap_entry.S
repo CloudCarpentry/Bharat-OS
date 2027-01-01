@@ -77,9 +77,14 @@ trap_entry:
     SREG x30, BH_TF_GPR29_OFF(sp)
     SREG x31, BH_TF_GPR30_OFF(sp)
 
-    # Now fix up sp (x2)
+    # Now fix up sp (x2). The status register says who was interrupted. What the scratch
+    # register holds does not: it is the program's sp, which may be zero, and then the kernel
+    # would go on with the program's tp as its CPU-local pointer.
+    csrr t1, RV_STATUS
+    li t0, RV_STATUS_PP_MASK
+    and t1, t1, t0
     csrr t0, RV_SCRATCH
-    bnez t0, .L_save_user_sp
+    beqz t1, .L_save_user_sp
     # Came from S-mode
     addi t0, sp, FRAME_SPACE
     j .L_save_sp

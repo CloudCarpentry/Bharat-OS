@@ -14,6 +14,7 @@
 #include "../../../../include/mm/vm_mapping.h"
 #include "../../../../include/mm/mpu_user_window.h"
 #include "../../../../include/mm/demand_region.h"
+#include "sched/sched.h"
 #include "../../../../include/capability/cap_access.h"
 #include "vm_region_index.h"
 #include "hal/hal_boot.h"
@@ -150,6 +151,9 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
     mem_model_t current_model = mem_model_get_current();
 
     as->account = NULL;
+#if defined(BHARAT_COPY_ON_WRITE)
+    list_init(&as->shared);
+#endif
 
     // Create protection domain backend first
     as->prot_domain = NULL;
@@ -187,6 +191,9 @@ int aspace_create(address_space_t **out_aspace, uint32_t flags) {
     as->tlb_gen = 1;
     as->active_mask = 0;
     as->state = ASPACE_STATE_CREATED;
+    as->being_freed = false;
+    as->changer = NULL;
+    as->change_awaited = false;
     as->regions_tree_root = NULL;
     as->regions = NULL;
     as->region_count = 0;
@@ -223,21 +230,29 @@ static void aspace_free_owned_pages(address_space_t *aspace, const vm_region_t *
             pmm_free_page((void *)page);
             mem_account_uncharge(aspace->account, PAGE_SIZE);
         }
+        sched_pause_long_work();
     }
 }
 
 int aspace_destroy(address_space_t *aspace) {
     if (!aspace) return K_ERR_INVALID_ARG;
-    if (aspace_get_active_mask(aspace) != 0U) return K_ERR_BUSY;
+    if (aspace->being_freed || aspace_get_active_mask(aspace) != 0U) return K_ERR_BUSY;
 
     /* Capabilities must not keep a record of a mapping in a freed address space */
     kstatus_t ended = cap_access_end_object(aspace);
     if (ended != K_OK) return ended;
 
+    /* From here on nobody else finds a region. The lock is not held while they are freed,
+     * because more urgent threads may run in between. */
     spin_lock(&aspace->lock);
+    aspace->being_freed = true;
     aspace->state = ASPACE_STATE_DYING;
-
     vm_region_t *curr = aspace->regions;
+    aspace->regions_tree_root = NULL;
+    aspace->regions = NULL;
+    aspace->region_count = 0;
+    spin_unlock(&aspace->lock);
+
     while (curr) {
         vm_region_t *next = curr->next;
 
@@ -256,11 +271,10 @@ int aspace_destroy(address_space_t *aspace) {
 
         region_free(aspace, curr);
         curr = next;
+        sched_pause_long_work();
     }
-    aspace->regions_tree_root = NULL;
-    aspace->regions = NULL;
-    aspace->region_count = 0;
 
+    spin_lock(&aspace->lock);
     if (aspace->prot_domain && aspace->prot_domain->backend_state == (void*)(uintptr_t)aspace->root_pt) {
         // Handled by prot_domain_destroy
     } else if (active_hal_pt) {
@@ -942,8 +956,7 @@ int aspace_protect_region(address_space_t *aspace, uint64_t base, uint64_t lengt
 }
 
 
-kstatus_t vm_map_region(address_space_t *aspace, const vm_map_request_t *request, uintptr_t *result) {
-    if (!aspace || !request || !result) return K_ERR_INVALID_ARG;
+static kstatus_t map_region(address_space_t *aspace, const vm_map_request_t *request, uintptr_t *result) {
     if (aspace->state == ASPACE_STATE_DYING || aspace->state == ASPACE_STATE_DESTROYED || aspace->state == ASPACE_STATE_POISONED) return K_ERR_BAD_STATE;
 
     vm_object_t *obj = request->object;
@@ -965,6 +978,13 @@ kstatus_t vm_map_region(address_space_t *aspace, const vm_map_request_t *request
     return (kstatus_t)ret;
 }
 
+kstatus_t vm_map_region(address_space_t *aspace, const vm_map_request_t *request, uintptr_t *result) {
+    if (!aspace || !request || !result) return K_ERR_INVALID_ARG;
+    const uint32_t begun = aspace_begin_change(aspace);
+    const kstatus_t status = map_region(aspace, request, result);
+    aspace_end_change(aspace, begun);
+    return status;
+}
 
 kstatus_t vm_find_free_range(address_space_t *aspace, size_t length, uintptr_t *out_base) {
     if (!aspace || !out_base || length == 0U || length > (size_t)-1 - 3U * PAGE_SIZE)
@@ -1037,8 +1057,16 @@ static bool region_is_in(const vm_region_t *region, uintptr_t start, uintptr_t e
     return region->base >= start && region->base < end;
 }
 
-kstatus_t vm_unmap_region(address_space_t *aspace, uintptr_t address, size_t length) {
-    if (!aspace || length == 0) return K_ERR_INVALID_ARG;
+static void region_unlink(address_space_t *aspace, vm_region_t *region) {
+    tree_remove(aspace, region);
+    if (region->prev) region->prev->next = region->next;
+    else aspace->regions = region->next;
+    if (region->next) region->next->prev = region->prev;
+    aspace->region_count--;
+    region_free(aspace, region);
+}
+
+static kstatus_t unmap_regions(address_space_t *aspace, uintptr_t address, size_t length) {
     if (aspace->state == ASPACE_STATE_DYING || aspace->state == ASPACE_STATE_DESTROYED || aspace->state == ASPACE_STATE_POISONED) return K_ERR_BAD_STATE;
 
     uintptr_t end_addr = address + length;
@@ -1052,45 +1080,79 @@ kstatus_t vm_unmap_region(address_space_t *aspace, uintptr_t address, size_t len
 
     kstatus_t status = aspace_split_at_ends(aspace, address, end_addr);
     if (status != K_OK) return status;
-    /* Without the lock, because this waits for other CPUs */
-    for (vm_region_t *region = aspace->regions; region; region = region->next) {
-        if (!region_is_in(region, address, end_addr) ||
-            (region->region_flags & VM_REGION_FLAG_DEMAND) == 0U) continue;
-        status = demand_region_close(aspace, region);
-        if (status != K_OK) return status;
-    }
 
-    spin_lock(&aspace->lock);
-
-    vm_region_t *curr = aspace->regions;
-    while (curr) {
-        vm_region_t *next = curr->next;
-        if (region_is_in(curr, address, end_addr)) {
-            tree_remove(aspace, curr);
-            if (curr->prev) curr->prev->next = curr->next;
-            else aspace->regions = curr->next;
-            if (curr->next) curr->next->prev = curr->prev;
-            aspace->region_count--;
-
-            if (curr->object) {
-                vm_object_release(curr->object);
-            }
-
-            if (aspace->prot_domain && (curr->region_flags & VM_REGION_FLAG_DEMAND) == 0U) {
-                prot_domain_unmap_region(aspace->prot_domain, curr->base, curr->length);
-            }
-
-            region_free(aspace, curr);
+    vm_region_t *region = aspace->regions;
+    while (region) {
+        const bool demand = (region->region_flags & VM_REGION_FLAG_DEMAND) != 0U;
+        if (!region_is_in(region, address, end_addr)) {
+            region = region->next;
+            continue;
         }
-        curr = next;
+        /* Without the lock, because this waits for other CPUs and may pause. The next region is
+         * read after that. */
+        if (demand) {
+            status = demand_region_close(aspace, region);
+            if (status != K_OK) return status;
+        }
+        spin_lock(&aspace->lock);
+        vm_region_t *next = region->next;
+        if (region->object) vm_object_release(region->object);
+        if (aspace->prot_domain && !demand)
+            prot_domain_unmap_region(aspace->prot_domain, region->base, region->length);
+        region_unlink(aspace, region);
+        spin_unlock(&aspace->lock);
+        region = next;
     }
-
-    spin_unlock(&aspace->lock);
     return K_OK;
 }
 
-kstatus_t vm_protect_region(address_space_t *aspace, uintptr_t address, size_t length, uint32_t protection) {
+kstatus_t vm_unmap_region(address_space_t *aspace, uintptr_t address, size_t length) {
     if (!aspace || length == 0) return K_ERR_INVALID_ARG;
+    const uint32_t begun = aspace_begin_change(aspace);
+    const kstatus_t status = unmap_regions(aspace, address, length);
+    aspace_end_change(aspace, begun);
+    return status;
+}
+
+static kstatus_t choose_copied(address_space_t *aspace, uintptr_t address, size_t length,
+                               uint32_t set, uint32_t clear) {
+    const uint32_t choices = VM_REGION_FLAG_NOT_COPIED | VM_REGION_FLAG_COPIED_EMPTY;
+    if (!aspace || length == 0U || (address & (PAGE_SIZE - 1U)) != 0U ||
+        length > (uintptr_t)-1 - address - (PAGE_SIZE - 1U) || ((set | clear) & ~choices) != 0U)
+        return K_ERR_INVALID_ARG;
+    if (aspace->state == ASPACE_STATE_DYING || aspace->state == ASPACE_STATE_DESTROYED || aspace->state == ASPACE_STATE_POISONED) return K_ERR_BAD_STATE;
+    const uintptr_t end = (address + length + PAGE_SIZE - 1U) & ~(uintptr_t)(PAGE_SIZE - 1U);
+    /* What belongs to a capability can be left out, but nothing takes its place */
+    for (const vm_region_t *region = aspace->regions; region; region = region->next)
+        if ((set & VM_REGION_FLAG_COPIED_EMPTY) != 0U && region->object && region->base < end &&
+            address < region->base + region->length) return K_ERR_INVALID_ARG;
+
+    kstatus_t status = aspace_split_at_ends(aspace, address, end);
+    if (status != K_OK) return status;
+    uintptr_t done = address;
+    bool has_gap = false;
+    spin_lock(&aspace->lock);
+    for (vm_region_t *region = aspace->regions; region; region = region->next) {
+        if (!region_is_in(region, address, end) ||
+            (region->region_flags & VM_REGION_FLAG_CLOSING) != 0U) continue;
+        has_gap = has_gap || region->base != done;
+        done = region->base + region->length;
+        region->region_flags = (region->region_flags & ~clear) | set;
+    }
+    spin_unlock(&aspace->lock);
+    return has_gap || done != end ? K_ERR_NOT_FOUND : K_OK;
+}
+
+kstatus_t vm_choose_copied(address_space_t *aspace, uintptr_t address, size_t length, uint32_t set,
+                           uint32_t clear) {
+    const uint32_t begun = aspace_begin_change(aspace);
+    const kstatus_t status = choose_copied(aspace, address, length, set, clear);
+    aspace_end_change(aspace, begun);
+    return status;
+}
+
+static kstatus_t protect_regions(address_space_t *aspace, uintptr_t address, size_t length,
+                                 uint32_t protection) {
     if (aspace->state == ASPACE_STATE_DYING || aspace->state == ASPACE_STATE_DESTROYED || aspace->state == ASPACE_STATE_POISONED) return K_ERR_BAD_STATE;
 
     uintptr_t end_addr = address + length;
@@ -1130,4 +1192,12 @@ kstatus_t vm_protect_region(address_space_t *aspace, uintptr_t address, size_t l
 
     spin_unlock(&aspace->lock);
     return K_OK;
+}
+
+kstatus_t vm_protect_region(address_space_t *aspace, uintptr_t address, size_t length, uint32_t protection) {
+    if (!aspace || length == 0) return K_ERR_INVALID_ARG;
+    const uint32_t begun = aspace_begin_change(aspace);
+    const kstatus_t status = protect_regions(aspace, address, length, protection);
+    aspace_end_change(aspace, begun);
+    return status;
 }

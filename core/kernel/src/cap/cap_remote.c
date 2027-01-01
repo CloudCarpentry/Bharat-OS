@@ -116,8 +116,10 @@ static struct {
 
 bool cap_type_can_cross_cores(cap_type_t type) {
     /* For other types object_ref is an address of an object that one CPU owns. That is
-     * so for a process as well, but its operations run on its owner. */
-    return type == CAP_TYPE_MEMORY || type == CAP_TYPE_ENDPOINT || type == CAP_TYPE_PROCESS;
+     * so for a process as well, but its operations run on its owner. An executable image never
+     * changes, so every CPU may read it. */
+    return type == CAP_TYPE_MEMORY || type == CAP_TYPE_ENDPOINT || type == CAP_TYPE_PROCESS ||
+           type == CAP_TYPE_EXECUTABLE;
 }
 
 bool cap_remote_cpu_ready(uint32_t core) {
@@ -292,7 +294,7 @@ static kstatus_t cap_install_here(const cap_remote_request_t *request,
     entry->parent = request->node;
     entry->first_child = cap_locator_null();
     entry->next_sibling = cap_locator_null();
-    entry->generation++;
+    entry->generation = bh_cap_generation_next(entry->generation);
     entry->owner_core = request->object_core;
     entry->active_pins = 0U;
     entry->scope_id = request->scope_id;
@@ -397,7 +399,8 @@ static kstatus_t cap_answer_fetch(uint32_t requester, bool working_copy,
                               : cap_share_with_core(table, cap_id, request->rights, requester,
                                                     &source, &parent);
     }
-    if (status == K_OK && !cap_locator_same(&parent, &request->node)) {
+    /* A working copy is asked for by handle, which has only a part of the generation */
+    if (status == K_OK && !working_copy && !cap_locator_same(&parent, &request->node)) {
         status = K_ERR_CAP_STALE;
     }
     if (status == K_OK) {

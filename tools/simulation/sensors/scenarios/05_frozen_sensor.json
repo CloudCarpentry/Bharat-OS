@@ -1,0 +1,14 @@
+{
+  "id": "frozen_sensor",
+  "name": "Frozen sensor",
+  "description": "Temperature sensor frozen at constant value. Synthetic data only.",
+  "seed": 5,
+  "duration_ms": 500,
+  "step_ms": 50,
+  "sensors": [
+    {"id": "temp1", "type": "temperature", "rate_hz": 2}
+  ],
+  "events": [
+    {"at_ms": 100, "type": "fault", "sensor": "temp1", "faults": {"frozen": true}}
+  ]
+}

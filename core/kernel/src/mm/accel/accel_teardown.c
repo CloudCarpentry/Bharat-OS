@@ -12,8 +12,8 @@ void accel_mem_teardown(accel_buffer_t *buf) {
     }
 
     if (buf->state == ACCEL_BUF_STATE_IOVA_BOUND) {
-        if (buf->iommu_domain) {
-            accel_iova_unbind(buf);
+        if (accel_iova_unbind(buf) != K_OK) {
+            return; /* The device may still reach the memory */
         }
     }
 

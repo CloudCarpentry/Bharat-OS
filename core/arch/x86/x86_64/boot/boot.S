@@ -24,6 +24,7 @@
 #define PAGE_PS      (1 << 7)   /* large (2 MiB) page */
 
 #include "arch/x86_segments.h"
+#include "bharat_config.h"
 
 /* ── Multiboot 1 constants ──────────────────────────────────────────────── */
 #define MB1_MAGIC    0x1BADB002
@@ -50,8 +51,13 @@ mb1_header:
     .long 0
     /* Graphics mode fields (required if bit 2 set) */
     .long 0    /* mode_type: 0 = linear graphics */
+#if defined(BHARAT_PROFILE_MOBILE) && BHARAT_PROFILE_MOBILE
+    .long 480  /* width */
+    .long 800  /* height */
+#else
     .long 1024 /* width */
     .long 768  /* height */
+#endif
     .long 32   /* depth */
 
 /* Multiboot 2 Header (Must be in the first 32 KB) */
@@ -84,8 +90,13 @@ mb2_start:
     .short 7            /* type = framebuffer */
     .short 0            /* flags */
     .long  20           /* size */
+#if defined(BHARAT_PROFILE_MOBILE) && BHARAT_PROFILE_MOBILE
+    .long  480          /* width */
+    .long  800          /* height */
+#else
     .long  1024         /* width */
     .long  768          /* height */
+#endif
     .long  32           /* depth */
 
     /* end tag */

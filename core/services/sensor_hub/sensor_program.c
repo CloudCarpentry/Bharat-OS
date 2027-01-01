@@ -3,22 +3,24 @@
 #include <machine_link.h>
 
 /* The sensor hub of the static runtime: reads one speed sensor, checks what it says, and
- * sends it to one program. Also says so when the sensor does not say anything any more. */
+ * sends it to one program, or tells it to whoever asks. Also says so when the sensor does not say
+ * anything any more. */
 
 #define READ_NS (BH_MACHINE_CYCLE_TICKS * 1000000ULL)
 
 static bh_sensor_hub_t g_hub;
 static uint32_t g_reader_cap;
+static bh_sensor_sample_t g_latest = {.sensor = BH_MACHINE_ID_CONVEYOR, .type = BH_SENSOR_SPEED,
+                                      .value_count = 1U, .flags = BH_SENSOR_SAMPLE_FAULT};
 
 static void send_reading(uint32_t subscriber, const bh_sensor_reading_t *reading, void *context) {
     (void)subscriber;
     (void)context;
-    if (g_reader_cap == 0U) return;
-    const bh_sensor_sample_t sample = {.sensor = reading->sensor_id, .type = BH_SENSOR_SPEED,
+    g_latest = (bh_sensor_sample_t){.sensor = reading->sensor_id, .type = BH_SENSOR_SPEED,
         .timestamp_ns = reading->timestamp_ns, .value_count = 1U,
         .flags = reading->valid ? BH_SENSOR_SAMPLE_VALID : BH_SENSOR_SAMPLE_FAULT,
         .values = {reading->valid ? reading->value : 0.0f}};
-    (void)ipc_endpoint_send(g_reader_cap, &sample, sizeof(sample), 0, 0, 0);
+    if (g_reader_cap != 0U) (void)ipc_endpoint_send(g_reader_cap, &g_latest, sizeof(g_latest), 0, 0, 0);
 }
 
 void _start(const bharat_user_startup_t *startup) {
@@ -59,7 +61,9 @@ void _start(const bharat_user_startup_t *startup) {
                 cap = 0;
             }
         }
-        if (cap != 0U) (void)ipc_endpoint_close(cap);
+        const bool asks = length == sizeof(message.link) && message.link.version == BH_MACHINE_LINK_VERSION &&
+                          message.link.kind == BH_MACHINE_LINK_SAMPLE;
+        if (cap != 0U && !asks) (void)ipc_endpoint_close(cap);
 
         const uint64_t now = bh_machine_now();
         if (device != NULL && now >= next_ns) {
@@ -69,10 +73,16 @@ void _start(const bharat_user_startup_t *startup) {
             if (bh_conveyor_copy(&device->sequence, device, &measured, sizeof(measured) / 4U) &&
                 measured.time_ns != last_time_ns) {
                 last_time_ns = measured.time_ns;
+                /* The device can have measured after `now`, and nobody trusts a sample from the future */
                 (void)bh_sensor_hub_publish(&g_hub, &me, sensor, (float)measured.speed_um_s,
-                                            measured.time_ns, now, NULL);
+                                            measured.time_ns, bh_machine_now(), NULL);
             }
             (void)bh_sensor_hub_check_silence(&g_hub, now);
+        }
+        if (cap != 0U && asks) {
+            /* It waits for this already. If not, it gave up. */
+            (void)ipc_endpoint_send(cap, &g_latest, sizeof(g_latest), 0, 0, 0);
+            (void)ipc_endpoint_close(cap);
         }
         bh_machine_alive(&self, now);
     }

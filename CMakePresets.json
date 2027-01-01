@@ -55,6 +55,16 @@
       "cacheVariables": { "BHARAT_ENABLE_BENCHMARKS": "OFF" }
     },
     {
+      "name": "x86_64-native-ai-demo",
+      "inherits": "x86_64-qemu-desktop-release",
+      "displayName": "x86_64 Native AI Inference Demo (Release)",
+      "binaryDir": "${sourceDir}/build/x86_64-native-ai-demo",
+      "cacheVariables": {
+        "BHARAT_ENABLE_BENCHMARKS": "OFF",
+        "BHARAT_ENABLE_NATIVE_AI_DEMO": "ON"
+      }
+    },
+    {
       "name": "host-test",
       "displayName": "Host Tests (Debug)",
       "description": "Host build for tests on Linux using Clang",
@@ -1104,6 +1114,10 @@
     {
       "name": "x86_64-hmem-demo",
       "configurePreset": "x86_64-hmem-demo"
+    },
+    {
+      "name": "x86_64-native-ai-demo",
+      "configurePreset": "x86_64-native-ai-demo"
     },
     {
       "name": "arm64-hmem-demo",

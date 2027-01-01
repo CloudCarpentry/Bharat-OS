@@ -5,6 +5,7 @@
 #include "hal/hal_hmem.h"
 #include "kernel/status.h"
 #include "mm/pmm.h"
+#include "mm/mem_account.h"
 #include "mm/vm_object.h"
 #include "mm/aspace.h"
 #include "spinlock.h"
@@ -55,6 +56,9 @@ typedef struct bh_hmem {
   pmm_block_t pmm_block;          /* Backing contiguous physical frames */
   void *kernel_mapping;           /* Kernel direct-map virtual address */
   vm_object_t *vm_obj;            /* VM object for region attachment */
+  mem_account_t *account;         /* Account that owns the backing and metadata charge */
+  size_t charged_bytes;
+  uint32_t active_ops;
   uint64_t content_generation;
   bh_hmem_state_t state;
   spinlock_t lock;
@@ -72,8 +76,11 @@ cap_rights_mask_t bh_hmem_rights_to_cap_rights(uint64_t rights);
 kstatus_t bh_hmem_create(const bharat_hmem_desc_v1_t *desc, uint64_t rights,
                          bharat_hmem_handle_t *out);
 kstatus_t bh_hmem_create_object(const bharat_hmem_desc_v1_t *desc, uint64_t rights,
-                                uint32_t owner_core, bh_hmem_t **out_obj);
+                                uint32_t owner_core, mem_account_t *account,
+                                bh_hmem_t **out_obj);
 kstatus_t bh_hmem_destroy(bharat_hmem_handle_t handle);
+kstatus_t bh_hmem_begin_destroy(bh_hmem_t *object);
+kstatus_t bh_hmem_cancel_destroy(bh_hmem_t *object);
 kstatus_t bh_hmem_destroy_object(bh_hmem_t *object);
 kstatus_t bh_hmem_lookup(bharat_hmem_handle_t handle, bh_hmem_t **out);
 kstatus_t bh_hmem_get_info(bharat_hmem_handle_t handle,

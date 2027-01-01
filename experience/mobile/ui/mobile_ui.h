@@ -30,5 +30,6 @@ void bh_mobile_ui_render(lv_obj_t *root, lv_group_t *nav_group);
 bh_mobile_ui_view_t bh_mobile_ui_current_view(void);
 void bh_mobile_ui_navigate(bh_mobile_ui_view_t view);
 void bh_mobile_ui_back(void);
+void bh_mobile_ui_cleanup(void);
 
 #endif /* BHARAT_MOBILE_UI_H */

@@ -55,7 +55,7 @@ layer-reference|core/services/device/accelmgr/main.c|4|services|kernel|kernel/st
 layer-reference|core/services/device/actuator_mgr/actuator_mgr.h|6|services|drivers|../../../drivers/actuator/virtual/virtual_motors.h
 layer-reference|core/services/device/actuator_mgr/safe_state.c|1|services|drivers|drivers/actuator/actuator_device.h
 layer-reference|core/services/device/devmgr/device_manager.c|3|services|hal|hal/hal_pt.h
-layer-reference|core/services/device/sensormgr/sensormgr.h|6|services|drivers|../../../drivers/sensor/virtual/virtual_sensors.h
+layer-reference|core/services/device/sensormgr/sensormgr.h|8|services|drivers|../../../drivers/sensor/virtual/virtual_sensors.h
 layer-reference|core/services/include/services/actuator_mgr/actuator_mgr_protocol.h|2|services|drivers|drivers/actuator/actuator_device.h
 layer-reference|core/services/include/services/can/can_service_protocol.h|6|services|drivers|drivers/can/can_controller.h
 layer-reference|core/services/include/services/sensor_hub/sensor_hub_protocol.h|2|services|drivers|drivers/sensor/sensor_sample.h
@@ -72,7 +72,7 @@ layer-reference|core/services/system/monitord/mon_vm_service.c|4|services|hal|ha
 layer-reference|core/services/system/monitord/mon_vm_service.c|5|services|hal|hal/hal_timer.h
 layer-reference|core/services/system/powerd/power_thermal_perf.c|3|services|hal|hal/hal_cpu_topology.h
 layer-reference|core/stacks/network/skb.c|2|stacks|hal|hal/hal.h
-layer-reference|core/stacks/robotics/robotics_demo.h|5|stacks|platform|../../platform/qemu/robot/robot_platform.h
+layer-reference|core/stacks/robotics/robotics_demo.h|7|stacks|platform|../../platform/qemu/robot/robot_platform.h
 layer-reference|core/stacks/storage/fs/blob/blob_backend.c|3|stacks|kernel|kernel/status.h
 layer-reference|experience/user/apps/demo/bharat_demo.c|20|user|hal|hal/hal.h
 layer-reference|experience/user/apps/demo/hello_world.c|1|user|hal|hal/hal.h
@@ -80,3 +80,5 @@ layer-reference|experience/user/apps/demo/kernel_tester.c|1|user|hal|hal/hal.h
 layer-reference|experience/user/apps/demo/kernel_tester.c|6|user|tests|tests/ktest.h
 layer-reference|experience/user/apps/test/net_can/net_can_contract.c|4|user|drivers|drivers/can/can_controller.h
 layer-reference|experience/user/apps/test/net_can/net_can_contract.c|5|user|drivers|drivers/net/net_driver.h
+layer-reference|core/stacks/robotics/robotics_demo.c|3|stacks|drivers|../../drivers/sensor/replay/sensor_trace_replay.h
+layer-reference|core/stacks/robotics/robotics_demo.h|10|stacks|drivers|../../drivers/sensor/replay/sensor_trace_replay.h

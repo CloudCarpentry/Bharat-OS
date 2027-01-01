@@ -413,6 +413,10 @@ android-compat:
     - bharat-os-syscall-abi
   tests:
     - host_test_android_binder
+    - host_test_android_binder_protocol
+    - host_demo_android_binder_protocol
+    - host_test_android_binder_lifecycle
+    - host_test_android_binder_concurrency
     - host_test_android_security
     - host_test_android_process
   runtime_markers: []

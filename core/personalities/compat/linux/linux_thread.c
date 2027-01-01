@@ -1,6 +1,8 @@
 #include "linux_thread.h"
 
 #include "linux_errno.h"
+#include "linux_family.h"
+#include "linux_schedule.h"
 #include "linux_time.h"
 #include "process/user_thread.h"
 #include "syscall/usercopy.h"
@@ -9,22 +11,21 @@
 /* The threads of a Linux program are those of a native one, see program-threads.md. All
  * these calls run on the home CPU of the program. */
 
-#define CLONE_VM 0x00000100U
-#define CLONE_FS 0x00000200U
-#define CLONE_FILES 0x00000400U
-#define CLONE_SIGHAND 0x00000800U
-#define CLONE_THREAD 0x00010000U
-#define CLONE_SYSVSEM 0x00040000U
-#define CLONE_SETTLS 0x00080000U
-#define CLONE_PARENT_SETTID 0x00100000U
-#define CLONE_CHILD_CLEARTID 0x00200000U
-#define CLONE_DETACHED 0x00400000U /* Linux ignores it, and musl sets it */
-#define CLONE_CHILD_SETTID 0x01000000U
-
 /* A thread shares all of these with the others */
-#define THREAD_SHARES (CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD)
-#define THREAD_OPTIONS (CLONE_SYSVSEM | CLONE_SETTLS | CLONE_PARENT_SETTID | \
-                        CLONE_CHILD_CLEARTID | CLONE_DETACHED | CLONE_CHILD_SETTID)
+#define THREAD_SHARES (LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | \
+                       LINUX_CLONE_SIGHAND | LINUX_CLONE_THREAD)
+#define THREAD_OPTIONS (LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS | LINUX_CLONE_PARENT_SETTID | \
+                        LINUX_CLONE_CHILD_CLEARTID | LINUX_CLONE_DETACHED | \
+                        LINUX_CLONE_CHILD_SETTID)
+/* A copy of the program shares nothing. The lowest byte is the signal at its end. */
+#define SIGNAL_CHILD 17U
+#define COPY_OPTIONS (LINUX_CLONE_SETTLS | LINUX_CLONE_PARENT_SETTID | \
+                      LINUX_CLONE_CHILD_CLEARTID | LINUX_CLONE_CHILD_SETTID)
+
+/* What posix_spawn() and system() ask for: a child that uses the memory of its parent, which
+ * waits until the child replaces itself or ends. The child gets a copy instead, as POSIX allows
+ * for vfork(), so the parent need not wait. */
+#define SPAWN_SHARES (LINUX_CLONE_VM | LINUX_CLONE_VFORK)
 
 #define TIMER_ABSTIME 1U
 #define CLOCK_REALTIME 0U
@@ -33,23 +34,23 @@
 
 /* C libraries keep these in 30 bits of a lock. A thread's own bit keeps it apart from the
  * number of the program, which its first thread has. */
-#define THREAD_NUMBER_BIT 0x10000000U
-#define THREAD_PLACE_BITS (SCHED_THREAD_SLOT_BITS + SCHED_CPU_BITS)
-/* The rest says how often the place was used: a number comes back after 32768 threads there */
-#define THREAD_AGE_MASK ((THREAD_NUMBER_BIT >> THREAD_PLACE_BITS) - 1U)
-_Static_assert(THREAD_AGE_MASK >= 0x7FFFU, "thread numbers come back late");
-
-static long program_number(const bh_process_t *process) {
-    return (long)(process->process_id & 0x7FFFFFFFU);
+long linux_thread_number(const bh_thread_t *thread) {
+    return linux_number_of(thread->process, thread->thread_id);
 }
 
-long linux_thread_number(const bh_thread_t *thread) {
-    if (thread->process && thread->process->first_thread_id == thread->thread_id)
-        return program_number(thread->process);
-    const uint32_t place = (uint32_t)bh_tid_home_core(thread->thread_id) << SCHED_THREAD_SLOT_BITS |
-                           bh_tid_slot(thread->thread_id);
-    const uint32_t age = bh_tid_generation(thread->thread_id) & THREAD_AGE_MASK;
-    return (long)(THREAD_NUMBER_BIT | (age << THREAD_PLACE_BITS) | place);
+long linux_number_of(const bh_process_t *process, uint64_t thread_id) {
+    if (process && process->first_thread_id == thread_id) return linux_program_number(process);
+    return (long)sched_thread_number(thread_id);
+}
+
+uint64_t linux_find_thread(const bh_process_t *process, long number) {
+    const uint64_t thread_id = number == linux_program_number(process)
+                                   ? process->first_thread_id
+                                   : sched_find_thread_number(process, (uint32_t)number);
+    const bh_thread_t *thread = sched_find_thread_by_id(thread_id);
+    /* A joined thread is there for another moment */
+    return thread && __atomic_load_n(&thread->personality_data[LINUX_THREAD_STATE],
+                                     __ATOMIC_ACQUIRE) != LINUX_THREAD_LEAVES ? thread_id : 0U;
 }
 
 bh_operation_result_t linux_sys_gettid(bh_syscall_ctx_t *ctx) {
@@ -68,7 +69,7 @@ static const bh_thread_t *leaving_thread(const bh_process_t *process) {
     const bh_thread_t *thread;
     do {
         thread = process_next_thread(process->process_id, &cursor);
-    } while (thread && thread->personality_data[LINUX_THREAD_LEAVES] == 0U);
+    } while (thread && thread->personality_data[LINUX_THREAD_STATE] != LINUX_THREAD_LEAVES);
     return thread;
 }
 
@@ -101,8 +102,13 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
     const uintptr_t thread_pointer = ctx->regs.arg[3];
     const uintptr_t child_tid = ctx->regs.arg[4];
 #endif
-    /* A copy of the program is not possible yet, and anything else would be another call than
-     * the program made. The lowest byte is a signal, which a thread does not send. */
+    if ((flags & ~(uintptr_t)(COPY_OPTIONS | SPAWN_SHARES)) == SIGNAL_CHILD &&
+        ((flags & SPAWN_SHARES) == 0U || (flags & SPAWN_SHARES) == SPAWN_SHARES))
+        return bh_op_result_value(linux_fork(
+            ctx, flags & ~(uintptr_t)SPAWN_SHARES, stack, parent_tid, child_tid,
+            (flags & LINUX_CLONE_SETTLS) != 0U ? &thread_pointer : NULL));
+    /* Anything else would be another call than the program made. The lowest byte is a signal,
+     * which a thread does not send. */
     if ((flags & THREAD_SHARES) != THREAD_SHARES ||
         (flags & ~(uintptr_t)(THREAD_SHARES | THREAD_OPTIONS)) != 0U)
         return bh_op_result_value(-LINUX_ENOSYS);
@@ -114,7 +120,7 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
     if (status == K_ERR_UNSUPPORTED) return bh_op_result_value(-LINUX_ENOSYS);
     if (status != K_OK) return bh_op_result_value(-LINUX_EINVAL);
 
-    const bool new_pointer = (flags & CLONE_SETTLS) != 0U;
+    const bool new_pointer = (flags & LINUX_CLONE_SETTLS) != 0U;
     const bool in_registers =
         arch_user_entry_set_thread_pointer(&entry, new_pointer ? &thread_pointer : NULL);
 
@@ -127,20 +133,25 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
         (void)thread_destroy(thread);
         return bh_op_result_value(-LINUX_EPERM);
     }
-    thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
-        ctx->thread->personality_data[LINUX_THREAD_SIGNAL_MASK];
-    if ((flags & CLONE_CHILD_CLEARTID) != 0U)
+    linux_signals_new_thread(thread);
+    linux_schedule_new_thread(thread);
+    if ((flags & LINUX_CLONE_CHILD_CLEARTID) != 0U)
         thread->personality_data[LINUX_THREAD_CLEAR_TID] = child_tid;
 
     /* Both threads find the number, whichever runs first */
     const long number = linux_thread_number(thread);
-    if (((flags & CLONE_PARENT_SETTID) != 0U && !write_number(parent_tid, number)) ||
-        ((flags & CLONE_CHILD_SETTID) != 0U && !write_number(child_tid, number))) {
+    if (((flags & LINUX_CLONE_PARENT_SETTID) != 0U && !write_number(parent_tid, number)) ||
+        ((flags & LINUX_CLONE_CHILD_SETTID) != 0U && !write_number(child_tid, number))) {
+        linux_signals_thread_ends(ctx->process, thread->thread_id);
         (void)thread_destroy(thread);
         return bh_op_result_value(-LINUX_EFAULT);
     }
-    return bh_op_result_value(user_thread_release(thread, 0U, 0U) == K_OK ? number
-                                                                         : -LINUX_EAGAIN);
+    const uint64_t thread_id = thread->thread_id;
+    if (user_thread_release(thread, 0U, 0U) != K_OK) {
+        linux_signals_thread_ends(ctx->process, thread_id); /* it could be sent signals already */
+        return bh_op_result_value(-LINUX_EAGAIN);
+    }
+    return bh_op_result_value(number);
 }
 
 /* pthread_join() waits for this word, and may then free the stack. The thread does not go back
@@ -148,7 +159,8 @@ bh_operation_result_t linux_sys_clone(bh_syscall_ctx_t *ctx) {
 static void tell_that_it_ends(const bh_syscall_ctx_t *ctx) {
     const uintptr_t address = (uintptr_t)ctx->thread->personality_data[LINUX_THREAD_CLEAR_TID];
     ctx->thread->personality_data[LINUX_THREAD_CLEAR_TID] = 0U;
-    ctx->thread->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    ctx->thread->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
+    linux_signals_thread_ends(ctx->process, ctx->thread->thread_id);
     if (address != 0U && write_number(address, 0))
         (void)thread_wake(ctx->process, THREAD_WAIT_WORD, address, UINT32_MAX, 1U);
 }
@@ -181,7 +193,7 @@ bh_operation_result_t linux_sys_sched_getaffinity(bh_syscall_ctx_t *ctx) {
     if (!ctx || !ctx->thread) return bh_op_result_value(-LINUX_EINVAL);
     const long number = (long)ctx->regs.arg[0];
     if (number != 0 && number != linux_thread_number(ctx->thread) &&
-        number != program_number(ctx->process))
+        number != linux_program_number(ctx->process))
         return bh_op_result_value(-LINUX_ESRCH);
     const uint64_t cpus = sched_allowed_cpus(ctx->thread);
     if (ctx->regs.arg[1] < sizeof(cpus)) return bh_op_result_value(-LINUX_EINVAL);
@@ -192,10 +204,13 @@ bh_operation_result_t linux_sys_sched_getaffinity(bh_syscall_ctx_t *ctx) {
 
 long linux_read_time(const bh_syscall_ctx_t *ctx, uintptr_t address, uint64_t *ns) {
     linux_timespec_t time = {0};
-    if (linux_times_from_user(ctx, &time, address, 1U) != BH_OK)
-        return -LINUX_EFAULT;
-    if (time.tv_sec < 0 || time.tv_nsec < 0 || time.tv_nsec >= NS_PER_SECOND)
-        return -LINUX_EINVAL;
+    const bool found = linux_times_from_user(ctx, &time, address, 1U) == BH_OK;
+    if (!found || time.tv_sec < 0 || time.tv_nsec < 0 || time.tv_nsec >= NS_PER_SECOND) {
+        /* Another thread may have changed it since a signal interrupted the call. The next call
+         * must not take over the end of this one. */
+        linux_not_interrupted(ctx);
+        return found ? -LINUX_EINVAL : -LINUX_EFAULT;
+    }
     /* What does not fit is longer than any program runs */
     const uint64_t seconds = (uint64_t)time.tv_sec;
     *ns = seconds >= UINT64_MAX / NS_PER_SECOND
@@ -203,23 +218,27 @@ long linux_read_time(const bh_syscall_ctx_t *ctx, uintptr_t address, uint64_t *n
     return 0;
 }
 
-void linux_sleep_until(uint64_t end) {
-    uint64_t now;
-    while ((now = bh_ktime_now()) < end) sched_sleep(sched_ticks_for_ns(end - now));
-}
-
-static long sleep_for(const bh_syscall_ctx_t *ctx, uintptr_t address, bool absolute) {
+/* rest: where the program wants to know how much is left after a signal, or 0 */
+static long sleep_for(bh_syscall_ctx_t *ctx, uintptr_t address, bool absolute, uintptr_t rest) {
     uint64_t time = 0U;
     const long failed = linux_read_time(ctx, address, &time);
     if (failed != 0) return failed;
-    const uint64_t now = bh_ktime_now();
-    linux_sleep_until(absolute ? time : (time > UINT64_MAX - now ? UINT64_MAX : now + time));
-    return 0;
+    uint64_t now = bh_ktime_now();
+    const uint64_t end = linux_call_end(
+        ctx, absolute ? time : (time > UINT64_MAX - now ? UINT64_MAX : now + time));
+    if (!linux_sleep_or_signal(end)) return 0;
+    now = bh_ktime_now();
+    if (!absolute && rest != 0U) {
+        const uint64_t left = end > now ? end - now : 0U;
+        const linux_timespec_t time_left = {.tv_sec = (int64_t)(left / NS_PER_SECOND),
+                                            .tv_nsec = (int64_t)(left % NS_PER_SECOND)};
+        if (linux_times_to_user(ctx, rest, &time_left, 1U) != BH_OK) return -LINUX_EFAULT;
+    }
+    return linux_interrupted_until(ctx, end);
 }
 
-/* No signal interrupts a sleep, so there is never a rest to report. */
 bh_operation_result_t linux_sys_nanosleep(bh_syscall_ctx_t *ctx) {
-    return bh_op_result_value(sleep_for(ctx, ctx->regs.arg[0], false));
+    return bh_op_result_value(sleep_for(ctx, ctx->regs.arg[0], false, ctx->regs.arg[1]));
 }
 
 bh_operation_result_t linux_sys_clock_nanosleep(bh_syscall_ctx_t *ctx) {
@@ -228,5 +247,5 @@ bh_operation_result_t linux_sys_clock_nanosleep(bh_syscall_ctx_t *ctx) {
     /* A length is the same on both clocks. The time of day is not known. */
     if (clock != CLOCK_MONOTONIC && (clock != CLOCK_REALTIME || absolute))
         return bh_op_result_value(-LINUX_EINVAL);
-    return bh_op_result_value(sleep_for(ctx, ctx->regs.arg[2], absolute));
+    return bh_op_result_value(sleep_for(ctx, ctx->regs.arg[2], absolute, ctx->regs.arg[3]));
 }

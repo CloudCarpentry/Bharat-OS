@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 500" role="img" aria-labelledby="title desc">
+<title id="title">What a real-time program needs until its work is done</title>
+<desc id="desc">The time until the work is done, in six parts one after another. Late start, measured, until the kernel can switch. More urgent programs, enforced by their budgets. Their overrun, measured, until the kernel can stop them. Interrupts, measured. The kernel in one piece, measured. Its own work, enforced by its budget. Below: exact sleeps have shortened the late start and exact budgets the overrun, both from up to a tick. Outside the calculation are interrupts of devices and requests to services, which are not limited, and shared memory and firmware, which are assumed.</desc>
+<style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.e{font:400 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.m{text-anchor:middle}</style>
+<rect width="1040" height="500" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">What a real-time program needs until its work is done</text>
+<text x="40" y="74" class="b">In the calculation. The widths are only an example.</text>
+<rect x="40" y="96" width="126" height="92" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/><text x="103.0" y="126" class="d m">Late start</text><text x="103.0" y="149" class="e m">until the kernel</text><text x="103.0" y="167" class="e m">can switch</text>
+<rect x="170" y="96" width="206" height="92" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/><text x="273.0" y="126" class="d m">More urgent programs</text><text x="273.0" y="149" class="e m">their budgets</text><text x="273.0" y="167" class="e m"></text>
+<rect x="380" y="96" width="166" height="92" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/><text x="463.0" y="126" class="d m">Their overrun</text><text x="463.0" y="149" class="e m">until the kernel</text><text x="463.0" y="167" class="e m">can stop them</text>
+<rect x="550" y="96" width="116" height="92" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/><text x="608.0" y="126" class="d m">Interrupts</text><text x="608.0" y="149" class="e m">tick and</text><text x="608.0" y="167" class="e m">messages</text>
+<rect x="670" y="96" width="136" height="92" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/><text x="738.0" y="126" class="d m">Kernel</text><text x="738.0" y="149" class="e m">the longest work</text><text x="738.0" y="167" class="e m">in one piece</text>
+<rect x="810" y="96" width="186" height="92" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/><text x="903.0" y="126" class="d m">Its own work</text><text x="903.0" y="149" class="e m">its budget</text><text x="903.0" y="167" class="e m"></text>
+<path d="M40 200v10h126v-10" fill="none" stroke="#34d399" stroke-width="2"/><text x="103.0" y="232" class="b m">exact sleeps</text><text x="103.0" y="250" class="b m">shortened this</text>
+<path d="M380 200v10h166v-10" fill="none" stroke="#34d399" stroke-width="2"/><text x="463.0" y="232" class="b m">exact budgets</text><text x="463.0" y="250" class="b m">shortened this</text>
+<text x="40" y="294" class="h">Not in the calculation: keep it out, or measure it and add it</text>
+<rect x="40" y="312" width="231" height="68" rx="6" fill="#fbdada" stroke="#f87171" stroke-width="2"/><text x="155" y="340" class="d m">Interrupts of devices</text><text x="155" y="362" class="e m">none seen in the test</text>
+<rect x="283" y="312" width="231" height="68" rx="6" fill="#fbdada" stroke="#f87171" stroke-width="2"/><text x="398" y="340" class="d m">Requests to services</text><text x="398" y="362" class="e m">served in order of arrival</text>
+<rect x="526" y="312" width="231" height="68" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/><text x="641" y="340" class="d m">Shared caches and memory</text><text x="641" y="362" class="e m">only a board can show it</text>
+<rect x="769" y="312" width="231" height="68" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/><text x="884" y="340" class="d m">Firmware, hypervisor</text><text x="884" y="362" class="e m">unseen by the kernel</text>
+<rect x="40" y="408" width="18" height="18" rx="4" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/><text x="66" y="422" class="b">Enforced: the kernel limits it</text>
+<rect x="290" y="408" width="18" height="18" rx="4" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/><text x="316" y="422" class="b">Measured, in QEMU only</text>
+<rect x="510" y="408" width="18" height="18" rx="4" fill="#fbdada" stroke="#f87171" stroke-width="2"/><text x="536" y="422" class="b">Not limited</text>
+<rect x="650" y="408" width="18" height="18" rx="4" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/><text x="676" y="422" class="b">Assumed, up to the product</text>
+<text x="40" y="460" class="b">Budgets hold on average over the periods. A program that ran too long has less in its next period.</text>
+<text x="40" y="481" class="b">No part of this is a proven longest time.</text></svg>

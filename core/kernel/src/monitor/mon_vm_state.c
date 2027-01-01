@@ -15,19 +15,3 @@ mon_vm_core_state_t* mon_vm_get_local_state(void) {
     }
     return &g_mon_vm_core_states[core_id];
 }
-
-// Convert monotonic ticks to milliseconds
-uint64_t mon_vm_ticks_to_ms(uint64_t ticks) {
-    extern uint64_t hal_timer_read_freq(void);
-    uint64_t freq = hal_timer_read_freq();
-    if (freq == 0) return 0;
-    return (ticks * 1000) / freq;
-}
-
-// Convert milliseconds to monotonic ticks
-uint64_t mon_vm_ms_to_ticks(uint64_t ms) {
-    extern uint64_t hal_timer_read_freq(void);
-    uint64_t freq = hal_timer_read_freq();
-    if (freq == 0) return 0;
-    return (ms * freq) / 1000;
-}

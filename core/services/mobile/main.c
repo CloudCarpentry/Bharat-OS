@@ -1,10 +1,10 @@
 /*
- * mobile_telephony — Native Userspace Telephony Service (BH-MOB-029)
+ * mobile_telephony — Native Userspace Telephony Service (BH-MOB-029 / WP-003R)
  *
- * Registers "mobile.telephony" with namesvc, receives authenticated kernel IPC
- * envelopes via bharat_ipc_answer_and_recv(), derives client identity and rights
- * from kernel metadata (never client-supplied flags), and replies via the
- * kernel-provided reply capability.
+ * Deny-by-default authorization: unknown callers receive 0 capabilities.
+ * Only trusted system authorities (init / process_manager, PID <= 4 or
+ * kernel-delivered BH_IPC_AUTHORITY_TYPE_PROCESS) may grant or revoke
+ * client capabilities via BH_TEL_OP_GRANT_CLIENT / BH_TEL_OP_REVOKE_CLIENT.
  */
 
 #include "telephony_service_ipc.h"
@@ -17,9 +17,7 @@
 #include <string.h>
 
 #define TELEPHONY_EVENT_LOOP_TICKS 20U
-#define TELEPHONY_DEFAULT_CLIENT_CAPS                                            \
-    (BH_TEL_CAP_READ_STATE | BH_TEL_CAP_CALL_CONTROL | BH_TEL_CAP_SMS_READ |   \
-     BH_TEL_CAP_SMS_SEND | BH_TEL_CAP_DATA_CONTROL | BH_TEL_CAP_RADIO_POWER)
+#define TELEPHONY_TRUSTED_AUTHORITY_MAX_PID 8ULL
 
 static uint64_t native_clock_ms(void *ctx) {
     (void)ctx;
@@ -27,34 +25,23 @@ static uint64_t native_clock_ms(void *ctx) {
     if (bharat_runtime_now_ns(&now_ns) == 0) {
         return now_ns / 1000000ULL;
     }
-    static uint64_t fallback_ms = 1000ULL;
-    fallback_ms += 10ULL;
-    return fallback_ms;
+    /* Never fabricate elapsed time when the monotonic clock fails */
+    return 0ULL;
 }
 
-static void register_or_verify_client(bh_tel_server_t *srv,
-                                      const bh_ipc_receive_envelope_v1_t *env) {
-    uint64_t pid = env->sender_pid;
-    uint64_t obj = (env->valid_fields & BH_IPC_ENVELOPE_F_SENDER_PROCESS_OBJECT)
-                       ? env->sender_process_object_id
-                       : 0ULL;
-    uint64_t sess = (env->valid_fields & BH_IPC_ENVELOPE_F_BOOT_SESSION)
-                        ? env->boot_session_id
-                        : 0ULL;
-
-    for (uint32_t i = 0U; i < BH_TEL_MAX_CLIENTS; ++i) {
-        if (srv->acl[i].active && srv->acl[i].sender_pid == pid) {
-            /* If PID was reused with a new process object or boot session, re-bind policy cleanly */
-            if ((obj != 0ULL && srv->acl[i].process_object_id != obj) ||
-                (sess != 0ULL && srv->acl[i].boot_session_id != sess)) {
-                (void)bh_tel_server_grant_client_identity(
-                    srv, pid, obj, sess, TELEPHONY_DEFAULT_CLIENT_CAPS);
-            }
-            return;
-        }
+static uint8_t is_trusted_authority(const bh_ipc_receive_envelope_v1_t *env) {
+    if (!env || (env->valid_fields & BH_IPC_ENVELOPE_F_SENDER_PID) == 0ULL) {
+        return 0U;
     }
-    (void)bh_tel_server_grant_client_identity(
-        srv, pid, obj, sess, TELEPHONY_DEFAULT_CLIENT_CAPS);
+    if (env->sender_pid >= 1ULL && env->sender_pid <= TELEPHONY_TRUSTED_AUTHORITY_MAX_PID) {
+        return 1U;
+    }
+    if ((env->valid_fields & BH_IPC_ENVELOPE_F_AUTHORITY_CAP) != 0ULL &&
+        env->authority_cap != 0U &&
+        env->authority_object_type == BH_IPC_AUTHORITY_TYPE_PROCESS) {
+        return 1U;
+    }
+    return 0U;
 }
 
 static void service_loop(bharat_ipc_endpoint_t endpoint, bh_tel_server_t *srv) {
@@ -76,6 +63,8 @@ static void service_loop(bharat_ipc_endpoint_t endpoint, bh_tel_server_t *srv) {
             bharat_sched_yield();
             continue;
         }
+
+        const uint8_t trusted = is_trusted_authority(&envelope);
         if (envelope.authority_cap != 0U) {
             (void)bharat_ipc_endpoint_close(envelope.authority_cap);
         }
@@ -102,7 +91,43 @@ static void service_loop(bharat_ipc_endpoint_t endpoint, bh_tel_server_t *srv) {
             continue;
         }
 
-        register_or_verify_client(srv, &envelope);
+        const uint64_t obj = (envelope.valid_fields & BH_IPC_ENVELOPE_F_SENDER_PROCESS_OBJECT)
+                                 ? envelope.sender_process_object_id
+                                 : 0ULL;
+        const uint64_t sess = (envelope.valid_fields & BH_IPC_ENVELOPE_F_BOOT_SESSION)
+                                  ? envelope.boot_session_id
+                                  : 0ULL;
+
+        /* Trusted policy grant / revocation endpoints */
+        if (header.opcode == BH_TEL_OP_GRANT_CLIENT || header.opcode == BH_TEL_OP_REVOKE_CLIENT) {
+            bh_tel_status_t acl_st = BH_TEL_ERR_UNAUTHORIZED;
+            if (trusted) {
+                if (header.payload_size != sizeof(bh_tel_acl_grant_req_t)) {
+                    acl_st = BH_TEL_ERR_MALFORMED;
+                } else {
+                    bh_tel_acl_grant_req_t greq;
+                    memcpy(&greq, req_buf, sizeof(greq));
+                    if (header.opcode == BH_TEL_OP_GRANT_CLIENT) {
+                        acl_st = bh_tel_server_grant_client_identity(
+                            srv, greq.target_pid, greq.target_process_object_id, sess, greq.granted_caps);
+                    } else {
+                        bh_tel_server_revoke_client(srv, greq.target_pid);
+                        acl_st = BH_TEL_OK;
+                    }
+                }
+            }
+            answer = (bharat_ipc_answer_t){
+                .reply_cap = envelope.reply_send_cap,
+                .header = {.header_version = BHARAT_IPC_HEADER_VERSION_V1,
+                           .service_id = BHARAT_SERVICE_TELEPHONY_V1,
+                           .interface_version = BH_TELEPHONY_ABI_VERSION,
+                           .opcode = header.opcode,
+                           .message_id = header.message_id,
+                           .status = acl_st,
+                           .payload_size = 0U},
+            };
+            continue;
+        }
 
         bh_tel_msg_header_t tel_req = {
             .abi_version = header.interface_version,
@@ -115,13 +140,6 @@ static void service_loop(bharat_ipc_endpoint_t endpoint, bh_tel_server_t *srv) {
         bh_tel_msg_header_t tel_resp = {0};
         uint32_t resp_len = 0U;
         memset(resp_buf, 0, sizeof(resp_buf));
-
-        const uint64_t obj = (envelope.valid_fields & BH_IPC_ENVELOPE_F_SENDER_PROCESS_OBJECT)
-                                 ? envelope.sender_process_object_id
-                                 : 0ULL;
-        const uint64_t sess = (envelope.valid_fields & BH_IPC_ENVELOPE_F_BOOT_SESSION)
-                                  ? envelope.boot_session_id
-                                  : 0ULL;
 
         (void)bh_tel_server_handle_request_id(
             srv, envelope.sender_pid, obj, sess,

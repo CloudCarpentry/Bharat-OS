@@ -146,26 +146,75 @@ bh_modbus_status_t bh_modbus_server_handle_pdu(bh_modbus_reg_map_t *map,
     }
 }
 
+static bool meter_power_from_va(uint64_t apparent_va,
+                                uint16_t pf_centi,
+                                uint16_t *out_apparent,
+                                uint16_t *out_active,
+                                uint16_t *out_flags) {
+    uint16_t flags = 0u;
+    uint16_t pf = pf_centi;
+    if (pf > 100u) {
+        pf = 100u;
+        flags |= BH_MODBUS_METER_CALC_PF_CLAMPED;
+    }
+
+    const uint64_t active_w = (apparent_va * (uint64_t)pf) / 100u;
+    if (apparent_va > 0xFFFFu) {
+        *out_apparent = 0xFFFFu;
+        flags |= BH_MODBUS_METER_CALC_S_SATURATED;
+    } else {
+        *out_apparent = (uint16_t)apparent_va;
+    }
+    if (active_w > 0xFFFFu) {
+        *out_active = 0xFFFFu;
+        flags |= BH_MODBUS_METER_CALC_P_SATURATED;
+    } else {
+        *out_active = (uint16_t)active_w;
+    }
+    *out_flags = flags;
+    return true;
+}
+
 void bh_modbus_meter_sim_init(bh_modbus_meter_sim_t *sim,
                               uint16_t voltage_dv,
                               uint16_t current_ma,
                               uint16_t freq_chz,
                               int16_t temp_dc) {
+    bh_modbus_meter_sim_init_ex(sim, voltage_dv, current_ma, freq_chz, temp_dc, 98u);
+}
+
+void bh_modbus_meter_sim_init_ex(bh_modbus_meter_sim_t *sim,
+                                 uint16_t voltage_dv,
+                                 uint16_t current_ma,
+                                 uint16_t freq_chz,
+                                 int16_t temp_dc,
+                                 uint16_t pf_centi) {
     if (!sim) {
         return;
     }
-    const uint32_t power_mw = (uint32_t)voltage_dv * (uint32_t)current_ma / 10u;
-    sim->input_regs[0] = voltage_dv;
-    sim->input_regs[1] = current_ma;
-    sim->input_regs[2] = (uint16_t)(power_mw / 1000u);
-    sim->input_regs[3] = 98u; /* 0.98 power factor in centi-units */
-    sim->input_regs[4] = freq_chz;
-    sim->input_regs[5] = (uint16_t)temp_dc;
-    sim->input_regs[6] = 0x0001u; /* OK status bit */
-    sim->input_regs[7] = 1234u;   /* simulated cumulative kWh */
+    /* Apparent power VA = (V_dV / 10) * (I_mA / 1000) = V_dV * I_mA / 10000.
+     * Active power W = apparent VA * PF_centi / 100. Compute in 64-bit and
+     * saturate explicitly so extreme inputs cannot wrap a 16-bit register. */
+    const uint64_t apparent_va = ((uint64_t)voltage_dv * (uint64_t)current_ma) / 10000u;
+    uint16_t apparent_reg = 0u;
+    uint16_t active_reg = 0u;
+    uint16_t flags = 0u;
+    (void)meter_power_from_va(apparent_va, pf_centi, &apparent_reg, &active_reg, &flags);
+    const uint16_t pf = (pf_centi > 100u) ? 100u : pf_centi;
 
-    sim->holding_regs[0] = 2300u; /* 230.0 V rated */
-    sim->holding_regs[1] = 16000u;/* 16.0 A rated */
+    sim->input_regs[BH_MODBUS_METER_REG_VOLTAGE_DV] = voltage_dv;
+    sim->input_regs[BH_MODBUS_METER_REG_CURRENT_MA] = current_ma;
+    sim->input_regs[BH_MODBUS_METER_REG_ACTIVE_W] = active_reg;
+    sim->input_regs[BH_MODBUS_METER_REG_PF_CENTI] = pf;
+    sim->input_regs[BH_MODBUS_METER_REG_FREQ_CHZ] = freq_chz;
+    sim->input_regs[BH_MODBUS_METER_REG_TEMP_DC] = bh_modbus_encode_temp_dc(temp_dc);
+    sim->input_regs[BH_MODBUS_METER_REG_STATUS] = BH_MODBUS_METER_STATUS_MAINS_OK;
+    sim->input_regs[BH_MODBUS_METER_REG_ENERGY_KWH] = 1234u;
+    sim->input_regs[BH_MODBUS_METER_REG_APPARENT_VA] = apparent_reg;
+    sim->input_regs[BH_MODBUS_METER_REG_CALC_FLAGS] = flags;
+
+    sim->holding_regs[0] = 2300u; /* 230.0 V rated (deci-volts) */
+    sim->holding_regs[1] = 16000u;/* 16.0 A rated (milli-amps) */
     sim->holding_regs[2] = 1000u; /* 1000 ms poll interval */
     sim->holding_regs[3] = 1u;    /* read-only demonstration mode */
 
@@ -179,6 +228,6 @@ void bh_modbus_meter_sim_init(bh_modbus_meter_sim_t *sim,
     sim->map.holding_regs = sim->holding_regs;
     sim->map.holding_count = 4u;
     sim->map.input_regs = sim->input_regs;
-    sim->map.input_count = 8u;
+    sim->map.input_count = BH_MODBUS_METER_INPUT_COUNT;
     sim->map.read_only = true;
 }

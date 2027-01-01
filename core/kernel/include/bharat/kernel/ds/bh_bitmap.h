@@ -61,4 +61,27 @@ kstatus_t bh_bitmap_set_range(bh_bitmap_t *bitmap, size_t start, size_t count);
  */
 kstatus_t bh_bitmap_clear_range(bh_bitmap_t *bitmap, size_t start, size_t count);
 
+/**
+ * @brief Find the first run of count clear bits at or after start
+ *
+ * (*out_bit + align_offset) is a multiple of alignment, which must be a power of two. Pass the
+ * position of bit 0 as align_offset if the bitmap starts at an unaligned position, or 0.
+ * Every bit is looked at once at most, so the search is bounded by the size of the bitmap.
+ *
+ * @return K_OK, or K_ERR_NOT_FOUND if there is no such run
+ */
+kstatus_t bh_bitmap_find_clear_range(const bh_bitmap_t *bitmap, size_t start, size_t count,
+                                     size_t alignment, size_t align_offset, size_t *out_bit);
+
+/**
+ * @brief Whether every bit of a range is set. False if the range is not inside the bitmap,
+ * true if it is and count is 0.
+ */
+bool bh_bitmap_range_is_set(const bh_bitmap_t *bitmap, size_t start, size_t count);
+
+/**
+ * @brief Whether every bit of a range is clear, with the same rules
+ */
+bool bh_bitmap_range_is_clear(const bh_bitmap_t *bitmap, size_t start, size_t count);
+
 #endif // BHARAT_KERNEL_DS_BH_BITMAP_H

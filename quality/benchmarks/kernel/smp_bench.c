@@ -6,6 +6,7 @@
 #include "mm/tlb.h"
 #include "sched/sched.h"
 #include "sched_internal.h"
+#include "slab.h"
 #include "smp_bench.h"
 #include "time/ktime.h"
 
@@ -76,6 +77,17 @@ void smp_bench_report(const char *name, uint64_t *samples, uint32_t count) {
   n = put_number(line, n, samples[0]);
   n = put_number(line, n, samples[count / 2U]);
   n = put_number(line, n, samples[count - 1U]);
+  line[n++] = '\n';
+  console_write_raw(line, n);
+
+  /* How many samples, and what 50, 95 and 99 percent of them do not exceed */
+  static const uint32_t percents[] = {50U, 95U, 99U};
+  n = put_text(line, 0U, "SMP_BENCH_TAIL: kernel.");
+  n = put_text(line, n, name);
+  n = put_number(line, n, count);
+  for (uint32_t i = 0; i < 3U; ++i) {
+    n = put_number(line, n, samples[(count * percents[i] + 99U) / 100U - 1U]);
+  }
   line[n++] = '\n';
   console_write_raw(line, n);
 }
@@ -234,6 +246,49 @@ static bool fetch(void) {
 
 static bool revoke_copy(void) { return cap_table_revoke(g_bench_tables[0], g_copy) == 0; }
 
+/* --- Small allocations --- */
+
+#define BENCH_OBJECT_SIZE 32U
+#define BENCH_OBJECTS 32U /* more than a CPU keeps for itself, so the shared cache is searched */
+#define BENCH_HELD_OBJECTS 4096U /* 32 pages */
+
+typedef struct bench_object { struct bench_object *next; } bench_object_t;
+static bench_object_t *g_objects;
+static bench_object_t *g_held;
+
+static bool allocate_objects(bench_object_t **list, uint32_t count) {
+  for (uint32_t i = 0; i < count; ++i) {
+    bench_object_t *object = kmalloc(BENCH_OBJECT_SIZE);
+    if (object == NULL) {
+      return false;
+    }
+    object->next = *list;
+    *list = object;
+  }
+  return true;
+}
+
+static bool free_objects(bench_object_t **list) {
+  while (*list != NULL) {
+    bench_object_t *object = *list;
+    *list = object->next;
+    kfree(object);
+  }
+  return true;
+}
+
+static bool allocate_and_free(void) {
+  return allocate_objects(&g_objects, BENCH_OBJECTS) && free_objects(&g_objects);
+}
+
+static bool measure_allocations(void) {
+  bool ok = measure("allocate_and_free.32_objects", NULL, allocate_and_free, NULL);
+  ok = allocate_objects(&g_held, BENCH_HELD_OBJECTS) && ok;
+  ok = measure("allocate_and_free.behind_full_pages", NULL, allocate_and_free, NULL) && ok;
+  (void)free_objects(&g_objects);
+  return free_objects(&g_held) && ok;
+}
+
 /* --- Mappings --- */
 
 #if !defined(BHARAT_PROFILE_MPU_ONLY)
@@ -263,6 +318,7 @@ static bool run_all(void) {
 #if !defined(BHARAT_PROFILE_MPU_ONLY)
   ok = measure("unmap_page_and_flush", map_page, unmap_page, NULL) && ok;
 #endif
+  ok = measure_allocations() && ok;
   if (g_online > 1U) {
     ok = measure("thread_run.other_cpu", NULL, run_thread_there, settle) && ok;
     ok = measure("thread_move.there_and_back", NULL, move_and_return, NULL) && ok;
@@ -271,6 +327,8 @@ static bool run_all(void) {
     ok = measure("cap_revoke.all_cpus", grant_and_share_everywhere, revoke_root, NULL) && ok;
     ok = measure("cap_fetch.other_cpu", NULL, fetch, revoke_copy) && ok;
   }
+  ok = smp_bench_run_kmem(g_online) && ok;
+  ok = smp_bench_run_rt(g_online) && ok;
   return smp_bench_run_load(g_online) && ok;
 }
 

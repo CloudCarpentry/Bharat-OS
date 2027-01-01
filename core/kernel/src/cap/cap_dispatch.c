@@ -26,7 +26,8 @@ static kstatus_t cap_validate_scope_internal(const capability_table_t *table, ui
 }
 
 static kstatus_t cap_validate_generation_internal(uint32_t entry_gen, uint64_t expected_gen) {
-    if (expected_gen != 0 && (uint32_t)expected_gen != entry_gen) {
+    /* Callers take it from a handle */
+    if (expected_gen != 0 && expected_gen != (entry_gen & BH_CAP_HANDLE_GEN_MASK)) {
         return K_ERR_CAP_STALE;
     }
     return K_OK;

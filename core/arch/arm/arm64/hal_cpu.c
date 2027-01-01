@@ -68,12 +68,22 @@ bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
     return (ec == 0x07); // FP/SIMD trap
 }
 
-bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
-    if (!trap_frame) return false;
+trap_class_t hal_cpu_program_error(const void *trap_frame) {
     const trap_frame_t *tf = (const trap_frame_t *)trap_frame;
-    if (tf->type != TRAP_TYPE_SYNC) return false;
-    uint64_t ec = tf->cause >> 26;
-    return (ec == 0x00); // Unknown reason
+    if (!tf || tf->type != TRAP_TYPE_SYNC) return TRAP_CLASS_GENERAL_FAULT;
+    switch (tf->cause >> 26) {
+    case 0x00: /* unknown reason */
+    case 0x0E: /* illegal execution state */
+    case 0x18: return TRAP_CLASS_ILLEGAL_INSTR; /* a system register */
+    case 0x22: /* PC */
+    case 0x26: return TRAP_CLASS_ALIGNMENT; /* SP */
+    case 0x24: /* data abort */
+        return (tf->cause & 0x3FU) == 0x21U ? TRAP_CLASS_ALIGNMENT : TRAP_CLASS_GENERAL_FAULT;
+    case 0x2C: return TRAP_CLASS_ARITHMETIC; /* floating point */
+    case 0x30: case 0x32: case 0x34: /* debug, from a program */
+    case 0x3C: return TRAP_CLASS_BREAKPOINT; /* BRK */
+    default: return TRAP_CLASS_GENERAL_FAULT;
+    }
 }
 
 uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {
@@ -237,43 +247,6 @@ void hal_tlb_flush(unsigned long long vaddr) {
                    : "memory");
 }
 
-static uint64_t g_timer_interval;
-
-int hal_timer_source_init(uint32_t tick_hz) {
-  if (tick_hz == 0U)
-    return -1;
-
-  uint64_t freq;
-  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
-
-  if (freq == 0)
-    return -1;
-
-  g_timer_interval = freq / tick_hz;
-
-  // Set timer value
-  __asm__ volatile("msr cntp_tval_el0, %0" : : "r"(g_timer_interval));
-
-  // Enable timer and unmask interrupt
-  // cntp_ctl_el0: bit 0 = ENABLE, bit 1 = IMASK (0 means unmasked)
-  uint64_t ctl = 1;
-  __asm__ volatile("msr cntp_ctl_el0, %0\n\tisb" : : "r"(ctl));
-
-  return hal_interrupt_route((uint32_t)hal_irq_timer_vector(), 0);
-}
-
-int hal_timer_tick_start(uint32_t tick_hz) {
-  return hal_timer_source_init(tick_hz);
-}
-
-void hal_timer_isr(void) {
-  // Acknowledge and re-arm timer (cntp_tval_el0 is a countdown timer, writing
-  // to it re-arms it and clears the interrupt condition)
-  __asm__ volatile("msr cntp_tval_el0, %0" : : "r"(g_timer_interval));
-
-  hal_timer_tick();
-}
-
 uint32_t hal_cpu_get_id(void) {
   uint64_t mpidr;
   __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
@@ -302,6 +275,7 @@ void hal_cpu_write_back_code(const void *start, size_t size) {
   }
 }
 
-void hal_cpu_publish_code(void) {
+void hal_cpu_publish_code(bool in_use) {
+  (void)in_use; /* this reaches the caches of all CPUs */
   __asm__ volatile("dsb ish\n ic ialluis\n dsb ish\n isb" ::: "memory");
 }

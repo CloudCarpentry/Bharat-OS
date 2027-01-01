@@ -140,6 +140,16 @@ sequenceDiagram
 
 ---
 
+## Who runs next
+
+With the priority policy a CPU runs the ready thread of highest priority. Threads of the same priority take turns.
+
+- When a thread's time is over, or an interrupt made another one ready, the running thread is compared with the best one that waits. It goes on if that one has a lower priority.
+- Under the deadline policy (EDF) an interrupt lets the running thread go on if its deadline is earlier. The fair policy (CFS) has no such order.
+- A thread that yields lets the best waiting thread run, also one of lower priority, until the next tick at the latest. One that sleeps, waits, ends or has to move leaves the CPU in any case.
+
+So a thread that computes and never waits keeps all threads of lower priority from its CPU.
+
 ## 4. Reaping (PARTIAL)
 
 Reaping should happen via per-core reapers. The transition from a global lock (`g_reap_lock`) to a purely local reaping model is ongoing.

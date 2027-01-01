@@ -33,8 +33,10 @@
 #define LINUX_EROFS            POSIX_EROFS
 #define LINUX_EMLINK           POSIX_EMLINK
 #define LINUX_EPIPE            POSIX_EPIPE
+#define LINUX_EDEADLK          35
 #define LINUX_EDOM             POSIX_EDOM
 #define LINUX_ERANGE           POSIX_ERANGE
+#define LINUX_ENAMETOOLONG     POSIX_ENAMETOOLONG
 #define LINUX_ENOSYS           POSIX_ENOSYS
 #define LINUX_EWOULDBLOCK      POSIX_EAGAIN
 #define LINUX_ETIMEDOUT        110

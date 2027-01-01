@@ -3,6 +3,7 @@
 #include "sched_completion_protocol.h"
 #include "arch/cpu_relax.h"
 #include "panic.h"
+#include "time/ktime.h"
 
 /*
  * Moving a thread, as described in ADR-016. The CPU that owns the thread drives:
@@ -83,7 +84,7 @@ static bh_thread_t *sched_find_waiting_for(uint32_t target_cpu) {
       if (t->owner_state == THREAD_OWNER_QUARANTINED) continue;
       if (!sched_thread_is_movable(t, target_cpu)) continue;
       if (!sched_is_core_admissible(t, (int)target_cpu)) continue;
-      if (t->rt_attr.period_ms > 0 || t->rt_attr.deadline_ms > 0) continue;
+      if (t->rt_attr.period_ticks > 0 || t->rt_attr.deadline_ticks > 0) continue;
 
       return t;
     }
@@ -131,6 +132,47 @@ static void sched_stay_queued(sched_rq_t *rq, bh_thread_t *thread, const sched_e
   }
 }
 
+/* What programs did before is the only sign of how long a new thread will run. A longer time
+ * counts at once and a shorter one little by little, because a long thread that has to wait
+ * loses more than a short one that travels. */
+static uint32_t sched_longer_or_smoothed(uint32_t old, uint64_t now) {
+  const uint32_t value = now >= UINT32_MAX ? UINT32_MAX : now == 0U ? 1U : (uint32_t)now;
+  return value >= old ? value : old - (old - value + 3U) / 4U;
+}
+
+void sched_note_thread_start(void) {
+  sched_current_thread()->first_run.started = bh_ktime_now();
+}
+
+void sched_note_thread_end(void) {
+  const bh_thread_t *thread = sched_current_thread();
+  bh_process_t *process = thread->process;
+  if (!process || thread->first_run.started == 0U) {
+    return;
+  }
+  /* The way home to end is not a reason to have been elsewhere */
+  const uint64_t end = thread->first_run.left != 0U ? thread->first_run.left : bh_ktime_now();
+  const uint64_t started = thread->first_run.started;
+  process->thread_run_ns =
+      sched_longer_or_smoothed(process->thread_run_ns, end > started ? end - started : 0U);
+  if (thread->first_run.sent && started > thread->first_run.released) {
+    /* The shortest way counts: a longer one had to wait for something else */
+    const uint64_t way = started - thread->first_run.released;
+    const uint32_t old = process->thread_send_ns;
+    process->thread_send_ns = old == 0U || way < old ? (uint32_t)(way < UINT32_MAX ? way : UINT32_MAX)
+                                                     : old + (old >> 6U);
+  }
+}
+
+/* Whether a new thread would be through here before it could start elsewhere */
+static bool sched_ends_before_it_arrives(const sched_rq_t *rq, const bh_thread_t *thread) {
+  const bh_process_t *process = thread->process;
+  return process && process->thread_run_ns != 0U &&
+         process->thread_run_ns < process->thread_send_ns &&
+         rq->runnable_count <= 1U && /* only this one waits */
+         sched_placement_allows(thread, (int)sched_current_core_or_panic());
+}
+
 /* A thread that has not run yet holds nothing in the kernel and has nothing in the caches of
  * this CPU, and its creator still runs here. So it goes where fewer threads are before it
  * starts, instead of waiting for the balancer. */
@@ -139,6 +181,11 @@ void sched_spread_new_thread(bh_thread_t *thread) {
   sched_rq_t *rq = sched_local_rq();
   const uint32_t here = sched_current_core_or_panic();
   uint32_t target = here;
+  thread->first_run.released = bh_ktime_now();
+  if (sched_ends_before_it_arrives(rq, thread)) {
+    hal_irq_restore(irq_state);
+    return;
+  }
   sched_protocol_drain_completions(rq); /* threads that have arrived are in the load there */
   /* The thread itself waits here, so that a move gains if there is less elsewhere */
   uint32_t least = sched_placement_allows(thread, (int)here) ? rq->runnable_count : UINT32_MAX;
@@ -156,7 +203,9 @@ void sched_spread_new_thread(bh_thread_t *thread) {
   }
   if (target != here) {
     thread->kernel_work = false;
+    thread->first_run.sent = true; /* before another CPU has it */
     if (!sched_send_away(thread, target)) {
+      thread->first_run.sent = false;
       thread->kernel_work = true; /* it starts here, and leaves then if it has to */
     }
   }
@@ -190,6 +239,52 @@ void sched_share_load(void) {
   }
   if (thread) {
     (void)sched_send_away(thread, target);
+  }
+}
+
+/* Two threads that only wake each other in turn gain nothing from two CPUs, and pay for a message
+ * to the other one each time. That is so if the CPU that woke this thread has nothing to do now,
+ * many times in a short time. Then one of the two joins the other: the one that is not at home,
+ * or else the one on the higher CPU, so that they do not swap places. */
+#define SCHED_TURNS_TO_JOIN 16U
+#define SCHED_TURNS_TICKS 2U
+
+void sched_note_wakeup(void) {
+  bh_thread_t *thread = sched_current_thread();
+  const uint64_t now = sched_local_rq()->total_ticks;
+  const uint32_t here = sched_current_core_or_panic();
+  const uint32_t woken_by = thread->turns.woken_by;
+  thread->turns.woken_by = 0U;
+  if (woken_by == 0U || woken_by - 1U == here || here == thread->home_core_id) {
+    thread->turns.count = 0U;
+    return;
+  }
+  const uint32_t cpu = woken_by - 1U;
+  sched_load_snapshot_t load;
+  if (sched_read_load_snapshot(cpu, &load) != K_OK || load.runnable_count != 0U) {
+    thread->turns.count = 0U;
+    return;
+  }
+  if (thread->turns.count == 0U || thread->turns.cpu != cpu ||
+      now - thread->turns.since > SCHED_TURNS_TICKS) {
+    thread->turns.cpu = cpu;
+    thread->turns.count = 0U;
+    thread->turns.since = now;
+  }
+  if (++thread->turns.count >= SCHED_TURNS_TO_JOIN) {
+    thread->turns.count = 0U;
+    if (cpu == thread->home_core_id || cpu < here) {
+      thread->turns.join = cpu + 1U;
+    }
+  }
+}
+
+static void sched_join_waker(bh_thread_t *thread) {
+  const uint32_t cpu = thread->turns.join - 1U;
+  thread->turns.join = 0U;
+  if (sched_cpu_accepts_threads(cpu) && sched_placement_allows(thread, (int)cpu) &&
+      sched_migrate_task(thread, cpu) == K_ERR_IN_PROGRESS) {
+    sched_reschedule();
   }
 }
 
@@ -368,6 +463,13 @@ kstatus_t sched_begin_kernel_work(void) {
   }
   thread->kernel_work = true;
   thread->kernel_cpu = thread->home_core_id;
+  if (sched_current_core_or_panic() == thread->home_core_id) {
+    if (thread->first_run.left != 0U) {
+      thread->first_run.left = 0U;
+    }
+    return K_OK;
+  }
+  thread->first_run.left = bh_ktime_now();
   return sched_go_to_kernel_cpu(thread);
 }
 
@@ -409,6 +511,49 @@ kstatus_t sched_visit_cpu(uint32_t cpu) {
   return sched_go_to_kernel_cpu(thread);
 }
 
+void sched_finish_kernel_work_first(void) {
+  bh_thread_t *thread = sched_current_thread();
+  if (thread && sched_is_program(thread)) {
+    thread->visiting = true;
+  }
+}
+
+#define BEGAN 1U        /* it was no part of other long work */
+#define MAY_END_AGAIN 2U /* before, the thread could end in the middle of its kernel work */
+
+uint32_t sched_begin_long_work(void) {
+  bh_thread_t *thread = sched_current_thread();
+  if (!thread || thread->long_work) {
+    return 0U;
+  }
+  uint32_t begun = BEGAN;
+  if (sched_is_program(thread) && !thread->visiting) {
+    thread->visiting = true;
+    begun |= MAY_END_AGAIN;
+  }
+  thread->long_work = true;
+  return begun;
+}
+
+void sched_end_long_work(uint32_t begun) {
+  bh_thread_t *thread = sched_current_thread();
+  if ((begun & BEGAN) == 0U) {
+    return;
+  }
+  thread->long_work = false;
+  /* If somebody ended the thread meanwhile, that waits for the end of its kernel work */
+  if ((begun & MAY_END_AGAIN) != 0U &&
+      !__atomic_load_n(&thread->terminate_pending, __ATOMIC_ACQUIRE)) {
+    thread->visiting = false;
+  }
+}
+
+void sched_leave_kernel_work_and_end(void) {
+  sched_current_thread()->visiting = false;
+  sched_thread_exit_trampoline();
+  __builtin_unreachable();
+}
+
 void sched_end_kernel_work(void) {
   bh_thread_t *thread = sched_current_thread();
   if (!thread || !sched_is_program(thread) || thread->state == THREAD_STATE_TERMINATED) {
@@ -420,7 +565,15 @@ void sched_end_kernel_work(void) {
       sched_thread_exit_trampoline();
     }
   }
+  sched_budget_leave_kernel(thread);
+  if (thread->timer_waits) {
+    thread->timer_waits = false;
+    sched_serve_timer_event();
+  }
   thread->kernel_work = false;
+  if (thread->turns.join != 0U) {
+    sched_join_waker(thread);
+  }
   while (!sched_is_core_admissible(thread, (int)sched_current_core_or_panic())) {
     if (sched_follow_affinity(thread) == 0) {
       sched_reschedule();
@@ -432,6 +585,33 @@ void sched_end_kernel_work(void) {
   }
 }
 
+static bool sched_mask_runs(uint32_t mask, uint32_t cpu, uint32_t priority) {
+  const bh_thread_t wanted = {
+      .first_user_entry_valid = true,
+      .priority = priority,
+      .base_priority = priority,
+      .affinity_mask = mask,
+      .constraints = {.cpu_mask = UINT32_MAX},
+  };
+  return sched_placement_allows(&wanted, (int)cpu);
+}
+
+bool sched_cpu_runs(uint32_t cpu, uint32_t priority) {
+  return sched_mask_runs(UINT32_MAX, cpu, priority);
+}
+
+uint32_t sched_choose_home(uint32_t mask, uint32_t priority) {
+  const uint32_t here = sched_current_core_or_panic();
+  const uint32_t allowed = mask != 0U ? mask : UINT32_MAX;
+  for (uint32_t i = 0U; i < g_active_core_count; ++i) {
+    const uint32_t cpu = (here + i) % g_active_core_count;
+    if (sched_mask_runs(allowed, cpu, priority) && (cpu == here || sched_cpu_accepts_threads(cpu))) {
+      return cpu;
+    }
+  }
+  return here;
+}
+
 kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priority) {
   if (!thread || mask == 0U || priority > SCHED_MAX_PRIORITY) {
     return K_ERR_INVALID_ARG;
@@ -439,7 +619,7 @@ kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priori
   /* The owner applies the change later, so refuse here what it could not do. */
   bh_thread_t wanted = {
       .first_user_entry_valid = thread->first_user_entry_valid,
-      .priority = (priority != 0U) ? priority : thread->priority,
+      .base_priority = (priority != 0U) ? priority : thread->base_priority,
       .affinity_mask = mask,
       .constraints = thread->constraints,
   };
@@ -449,6 +629,17 @@ kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priori
   }
   if (cpu == g_active_core_count) {
     return K_ERR_NOT_FOUND;
+  }
+  if (!sched_budget_permits(thread->process, mask, wanted.base_priority)) {
+    return K_ERR_DENIED;
+  }
+  /* With budgets on some CPUs only, the priority needs the new CPUs, and each CPU of these takes
+   * background work. What the thread has now is not known here if its owner is another CPU. */
+  if (!sched_budget_permits(thread->process, UINT32_MAX, wanted.base_priority)) {
+    return sched_set_priority(thread->thread_id, SCHED_PRIORITY_WITHOUT_BUDGET) == 0 &&
+                   sched_set_affinity(thread->thread_id, mask) == 0 &&
+                   sched_set_priority(thread->thread_id, wanted.base_priority) == 0
+               ? K_OK : K_ERR_NO_RESOURCES;
   }
   if (priority != 0U && sched_set_priority(thread->thread_id, priority) != 0) {
     return K_ERR_NO_RESOURCES;
@@ -463,6 +654,9 @@ void sched_activate_migrated(bh_thread_t *thread, sched_entity_t *entity) {
   entity->base_priority = thread->base_priority;
   entity->affinity_mask = thread->affinity_mask;
   thread->cpu_context = &entity->context;
+  if (thread->bound_core_id != core) {
+    thread->usage.moves++; /* and not given back by a CPU that did not answer */
+  }
   thread->bound_core_id = core;
   __atomic_store_n(&thread->migration_state, SCHED_MIG_NONE, __ATOMIC_RELEASE);
 
@@ -682,6 +876,10 @@ int sched_set_affinity(uint64_t tid, uint32_t mask) {
                  ? 0
                  : K_ERR_NO_RESOURCES;
   }
+  /* Only here, because somebody else may have changed the priority in the meantime */
+  if (!sched_budget_permits(thread->process, mask, thread->base_priority)) {
+    return K_ERR_DENIED;
+  }
 
   uint32_t previous = thread->affinity_mask;
   thread->affinity_mask = mask;
@@ -693,6 +891,12 @@ int sched_set_affinity(uint64_t tid, uint32_t mask) {
 }
 
 int sched_sys_set_affinity(uint64_t tid, uint32_t affinity_mask) {
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+  const bh_thread_t *thread = sched_find_thread_by_id(tid);
+  if (thread && !sched_budget_permits(thread->process, affinity_mask, thread->base_priority)) {
+    return K_ERR_DENIED;
+  }
+#endif
   return sched_set_affinity(tid, affinity_mask);
 }
 

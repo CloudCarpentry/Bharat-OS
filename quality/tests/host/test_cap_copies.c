@@ -246,6 +246,29 @@ static void test_revoke_ends_copies_everywhere(void) {
     end();
 }
 
+/* The home CPU knows more of the generation of a slot than the handle that a copy is asked for with */
+static void test_often_used_slot_has_copies(void) {
+    start();
+    capability_entry_t endpoint;
+    uint32_t cap;
+    g_cpu = HOME;
+    assert(cap_table_lookup(g_program, g_send, CAP_TYPE_ENDPOINT, 0U, &endpoint) == 0);
+    for (uint32_t slot = 0U; slot < cap_table_slots(g_program); ++slot) {
+        capability_entry_t *entry = cap_table_entry(g_program, slot);
+        if (entry->in_use == 0U) entry->generation = 0x2FFFEU;
+    }
+    for (uint32_t i = 0U; i < 2U * cap_table_slots(g_program); ++i) {
+        g_cpu = HOME;
+        assert(cap_table_grant(g_program, CAP_TYPE_ENDPOINT, endpoint.object_ref,
+                               CAP_RIGHT_ENDPOINT_SEND, &cap) == 0);
+        g_cpu = AWAY;
+        assert(use(cap, CAP_RIGHT_ENDPOINT_SEND, NULL) == 0 && g_cpu == AWAY);
+        revoke_at_home(cap);
+        assert(use(cap, CAP_RIGHT_ENDPOINT_SEND, NULL) != 0);
+    }
+    end();
+}
+
 /* What the waits of threads use: a program's capability to itself, and to memory */
 static void test_capability_to_wait_has_copies(cap_type_t type, cap_rights_mask_t right) {
     start();
@@ -611,6 +634,7 @@ int main(void) {
     test_right_to_delegate_is_not_needed();
     test_revoke_ends_copies_everywhere();
     test_revoke_overtakes_no_copy();
+    test_often_used_slot_has_copies();
     test_capability_to_wait_has_copies(CAP_TYPE_PROCESS, CAP_RIGHT_RESOURCE_ALLOC);
     test_capability_to_wait_has_copies(CAP_TYPE_MEMORY, CAP_RIGHT_MEMORY_MAP);
     test_room_for_copies_is_limited();

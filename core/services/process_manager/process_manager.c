@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <bharat/cap/cap_validate.h>
 #include <bharat/cap/cap_authz.h>
+#include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/ipc/status.h>
 
 // Handle library includes
@@ -353,8 +354,8 @@ bharat_status_t bh_pm_handle_register_executable_v1(
     return BHARAT_IPC_STATUS_OK;
 }
 
-uint32_t bh_pm_choose_home_cpu(uint32_t affinity_mask, uint32_t online_mask, uint32_t last) {
-    const uint32_t allowed = online_mask & (affinity_mask != 0U ? affinity_mask : UINT32_MAX);
+uint32_t bh_pm_choose_home_cpu(uint32_t affinity_mask, uint32_t fitting_mask, uint32_t last) {
+    const uint32_t allowed = fitting_mask & (affinity_mask != 0U ? affinity_mask : UINT32_MAX);
     for (uint32_t i = 1; i <= 32U; ++i) {
         const uint32_t cpu = (last + i) % 32U;
         if ((allowed & (1U << cpu)) != 0U) return cpu;
@@ -376,6 +377,12 @@ bharat_status_t bh_pm_handle_spawn_with_cap_v1(const bh_pm_spawn_request_v1_t *r
         (capability_transfer == 0 && req->reserved != 0)) {
         resp->status = BHARAT_IPC_STATUS_ERR_INVALID;
         return BHARAT_IPC_STATUS_ERR_INVALID;
+    }
+
+    // Any client may ask, so none of them gets a system priority for its program
+    if (req->priority >= BH_PROCESS_PRIORITY_SYSTEM) {
+        resp->status = BHARAT_IPC_STATUS_ERR_PERM;
+        return BHARAT_IPC_STATUS_ERR_PERM;
     }
 
     // Phase 0: Locate ELF executable image
@@ -816,14 +823,11 @@ void bh_pm_notify_exit_v1(uint64_t kernel_process_id, int32_t exit_code, uint32_
 
 /* The kernel notifies the endpoint when a program has ended, see native_start(). So the loop
  * waits without a limit, and an idle system stays asleep. */
-#define RETRY_TICKS 100U     /* until it asks again to end a program that it could not end */
-#define INFO_IDLE_TICKS 100U /* the endpoint for questions about the system cannot notify yet */
-#define INFO_TICKS 2U        /* after a question about the system, the next one comes soon */
-#define INFO_WAITS 50U
+#define RETRY_TICKS 100U /* until it asks again to end a program that it could not end */
 
 void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
     bool unfinished = false;
-    uint32_t info_waits = 0;
+    if (BH_PM_SERVES_SYSTEM_INFO) bh_pm_table_lock();
     bharat_ipc_msg_header_t req_header;
     bharat_ipc_msg_header_t resp_header;
     bh_ipc_receive_envelope_v1_t env;
@@ -836,22 +840,16 @@ void process_manager_loop(bharat_ipc_endpoint_t endpoint) {
         local_memset(&env, 0, sizeof(env));
         local_memset(payload_buf, 0, sizeof(payload_buf));
         local_memset(resp_payload_buf, 0, sizeof(resp_payload_buf));
-        if (BH_PM_SERVES_SYSTEM_INFO && bh_pm_system_info_serve()) {
-            info_waits = INFO_WAITS;
-        }
-        const uint64_t ticks = info_waits != 0U ? INFO_TICKS
-                             : unfinished ? RETRY_TICKS
-                             : BH_PM_SERVES_SYSTEM_INFO ? INFO_IDLE_TICKS : UINT64_MAX;
+        /* Except while it waits, the loop owns the table */
+        if (BH_PM_SERVES_SYSTEM_INFO) bh_pm_table_unlock();
         int32_t recv_status = bharat_ipc_recv_envelope_ex(endpoint, &req_header, payload_buf, sizeof(payload_buf),
-                                                          ticks, &env);
-        if (info_waits != 0U) {
-            --info_waits;
-        }
+                                                          unfinished ? RETRY_TICKS : UINT64_MAX, &env);
+        if (BH_PM_SERVES_SYSTEM_INFO) bh_pm_table_lock();
         if (recv_status == BHARAT_IPC_STATUS_NOTIFIED) {
             unfinished = bh_pm_collect_ended();
             continue;
         }
-        if (recv_status < 0 && info_waits == 0U && unfinished) {
+        if (recv_status < 0 && unfinished) {
             unfinished = bh_pm_collect_ended();
         }
         if (recv_status < 0) {

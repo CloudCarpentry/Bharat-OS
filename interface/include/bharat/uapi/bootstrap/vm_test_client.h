@@ -25,13 +25,15 @@
 /* Benchmark builds: measures system calls and IPC, reports READY and returns */
 #define BH_VM_TEST_CLIENT_BENCHMARK 0x5605U
 /* Benchmark builds: report READY and keep the system busy until they are ended */
-#define BH_VM_TEST_CLIENT_LOAD_ASK 0x5606U     /* calls namesvc all the time */
+#define BH_VM_TEST_CLIENT_LOAD_ASK 0x5606U     /* calls namesvc all the time, also with the machine */
 #define BH_VM_TEST_CLIENT_LOAD_COMPUTE 0x5607U /* computes and never enters the kernel */
 #define BH_VM_TEST_CLIENT_NOTHING 0x560EU      /* reports READY and returns */
 /* Benchmark builds: report READY and get a capability to memory that both use. One answers in
  * it until it is ended, the other measures that, reports READY again and returns. */
 #define BH_VM_TEST_CLIENT_SHARED_ANSWER 0x560FU
 #define BH_VM_TEST_CLIENT_SHARED_ASK 0x5610U /* the low bit says that the other CPU answers */
+/* Benchmark builds: see quality/benchmarks/user/response_bench.h */
+#define BH_VM_TEST_CLIENT_RESPONSE 0x5612U
 /* Benchmark builds: measures one operation while such programs run. The low bits select
  * the operation and its name in smp_bench_user.c. */
 #define BH_VM_TEST_CLIENT_UNDER_LOAD 0x5700U

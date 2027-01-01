@@ -1,6 +1,7 @@
 #include "arch/arch_ext_state.h"
 
 #include "sched/sched.h"
+#include "trap/user_registers.h"
 #include <slab.h>
 #include <stddef.h>
 
@@ -88,5 +89,25 @@ bool arch_ext_state_handle_fault(struct bh_thread *t) {
 
 void arch_ext_state_save(struct bh_thread *t) { (void)t; }    /* the switch does it */
 void arch_ext_state_restore(struct bh_thread *t) { (void)t; } /* the switch did it */
+bool arch_ext_state_copy_current(struct bh_thread *to) {
+    arch_ext_state_context_switch_out(to->cpu_context);
+    return true;
+}
+
+size_t arch_ext_state_read_user(void *buffer) {
+    arch_ext_state_t state = {0};
+    if (!arch_ext_state_enabled()) return 0U;
+    arm32_fp_state_save(&state, g_registers);
+    __builtin_memcpy(buffer, &state, sizeof(state));
+    return sizeof(state);
+}
+
+void arch_ext_state_write_user(void *buffer, size_t size) {
+    arch_ext_state_t state;
+    if (!arch_ext_state_enabled() || size != sizeof(state)) return;
+    __builtin_memcpy(&state, buffer, sizeof(state));
+    arm32_fp_state_restore(&state, g_registers);
+}
+
 void arch_kernel_fpu_begin(void) {}
 void arch_kernel_fpu_end(void) {}

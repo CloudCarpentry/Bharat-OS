@@ -3,12 +3,17 @@
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 
 #define WORKERS 3
 #define ROUNDS 2000
+#define CALLS 50
+#define UNKNOWN_CALL 1000L
 #define ONE_AFTER_ANOTHER 40
 #define BLOCK_BYTES 100000U
 #define WAIT_NS 20000000L
@@ -48,6 +53,26 @@ static void take_turns(int number) {
     pthread_mutex_unlock(&g_lock);
 }
 
+/* Calls that the kernel serves on whatever CPU the thread is on. Each thread has its own number
+ * and its own signal mask there too, and time does not go back. */
+static int own_calls(int number) {
+    sigset_t mask, before;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGUSR1);
+    if (number % 2 != 0) sigaddset(&mask, SIGUSR2);
+    if (pthread_sigmask(SIG_SETMASK, &mask, &before) != 0) return 0;
+    const long thread = syscall(SYS_gettid);
+    int ok = thread != (long)getpid();
+    for (int i = 0; i < CALLS && ok; ++i) {
+        const long long start = now_ns();
+        sched_yield();
+        ok = syscall(SYS_gettid) == thread && pthread_sigmask(SIG_BLOCK, NULL, &mask) == 0 &&
+             sigismember(&mask, SIGUSR1) == 1 && sigismember(&mask, SIGUSR2) == number % 2 &&
+             now_ns() >= start && syscall(UNKNOWN_CALL) == -1 && errno == ENOSYS;
+    }
+    return ok && pthread_sigmask(SIG_SETMASK, &before, NULL) == 0;
+}
+
 static void *worker(void *argument) {
     const int number = (int)(size_t)argument;
     if (t_number != -1) return NULL;
@@ -58,7 +83,7 @@ static void *worker(void *argument) {
         ++g_counter;
         pthread_mutex_unlock(&g_lock);
     }
-    if (!own_memory(number + 1)) return NULL;
+    if (!own_memory(number + 1) || !own_calls(number)) return NULL;
     take_turns(number);
     return t_number == number ? (void *)(size_t)(number + 100) : NULL;
 }
@@ -134,6 +159,12 @@ static void *wait_forever(void *argument) {
     return argument;
 }
 
+static void *sleep_forever(void *argument) {
+    const struct timespec hour = {.tv_sec = 3600};
+    while (nanosleep(&hour, NULL) == 0) {}
+    return argument;
+}
+
 static pthread_t g_first;
 static void *(*g_last)(void *);
 
@@ -150,6 +181,7 @@ int threads_end_from_another(void *(*last)(void *)) {
     g_last = last;
     pthread_mutex_lock(&g_lock);
     if (pthread_create(&thread, NULL, wait_forever, NULL) != 0) return 1;
+    if (pthread_create(&thread, NULL, sleep_forever, NULL) != 0) return 1;
     if (pthread_create(&thread, NULL, after_first, NULL) != 0) return 1;
     pthread_exit(NULL);
 }

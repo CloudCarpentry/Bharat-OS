@@ -4,7 +4,20 @@
 #include <compute_check.h>
 #include <ipc_user.h>
 #include <thread_check.h>
+#include <time_budget_check.h>
+#if BH_RT_HAS_RESERVED_OBJECTS
+#include <reserved_objects_check.h>
+#endif
+#if defined(BH_RT_HAS_LOCK_TIME)
+#include <lock_time_check.h>
+#endif
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+#include "response_bench.h"
+#endif
 
+#if defined(BH_RT_HAS_ASKERS)
+#include <machine_link.h>
+#endif
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -57,6 +70,20 @@ static bool watchdog_is_out_of_reach(uint32_t cap) {
     return true;
 }
 
+#if defined(BH_RT_HAS_ASKERS)
+static int32_t run_asks(const bh_share_child_t *self) {
+    bh_machine_asker_t asker = {0};
+    if (ipc_endpoint_create(&asker.answer_cap, &asker.receive_cap) != 0) return 100;
+    if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, 0)) return 101;
+    if (!bh_share_receive(self, BH_BUDGET_MSG_GO, &asker.hub_cap) || asker.hub_cap == 0U) return 102;
+    for (;;) {
+        bh_sensor_sample_t sample;
+        uint64_t sender = 0;
+        if (!bh_machine_ask(&asker, BH_SHARE_TICKS, &sample, &sender)) return 103;
+    }
+}
+#endif
+
 /* What init and rt-supervisor check in the same way, see the headers. Returns the step that
  * failed, or 0. */
 static int run_shared_check(const void *argument) {
@@ -72,6 +99,23 @@ static int run_shared_check(const void *argument) {
     case BH_RT_TASK_ROLE_SHARE: return bh_share_run_child(&self);
     case BH_RT_TASK_ROLE_GREEDY: return bh_limit_run_child(&self, &starts);
     case BH_RT_TASK_ROLE_PRIVATE: return bh_private_run_child(&self);
+#if BH_RT_HAS_RESERVED_OBJECTS
+    case BH_RT_TASK_ROLE_CAPABILITIES: return bh_reserved_run_child(&self);
+#endif
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    case BH_RT_TASK_ROLE_RESPONSE: return response_run_child(&self, startup->bootstrap.home_core_id);
+#endif
+#if defined(BH_RT_HAS_LOCK_TIME)
+    case BH_RT_TASK_ROLE_LOCK: return bh_lock_time_run_child(&self, startup->bootstrap.home_core_id);
+#endif
+    case BH_RT_TASK_ROLE_RUNAWAY: return bh_budget_run_child(&self, true);
+#if BH_BUDGET_REQUIRED
+    case BH_RT_TASK_ROLE_CALLS: return bh_budget_run_calls(&self);
+#endif
+#if defined(BH_RT_HAS_ASKERS)
+    case BH_RT_TASK_ROLE_ASKS: return run_asks(&self);
+#endif
+    case BH_RT_TASK_ROLE_PERIODIC: return bh_budget_run_child(&self, false);
     default: return bh_thread_run_child(&self, startup->bootstrap.online_core_mask,
                                         startup->bootstrap.home_core_id);
     }
@@ -86,7 +130,19 @@ void _start(const bharat_user_startup_t *startup) {
     g_process_cap = (uint32_t)startup->bootstrap.self_process_cap;
 
     if (g_role == BH_RT_TASK_ROLE_SHARE || g_role == BH_RT_TASK_ROLE_GREEDY ||
-        g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS) {
+        g_role == BH_RT_TASK_ROLE_PRIVATE || g_role == BH_RT_TASK_ROLE_THREADS ||
+        g_role == BH_RT_TASK_ROLE_RUNAWAY || g_role == BH_RT_TASK_ROLE_PERIODIC ||
+        (BH_BUDGET_REQUIRED && g_role == BH_RT_TASK_ROLE_CALLS) ||
+#if defined(BH_RT_HAS_LOCK_TIME)
+        g_role == BH_RT_TASK_ROLE_LOCK ||
+#endif
+#if defined(BH_RT_HAS_ASKERS)
+        g_role == BH_RT_TASK_ROLE_ASKS ||
+#endif
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+        g_role == BH_RT_TASK_ROLE_RESPONSE ||
+#endif
+        (BH_RT_HAS_RESERVED_OBJECTS && g_role == BH_RT_TASK_ROLE_CAPABILITIES)) {
         /* This program has no crt0, which does it for others */
         stop(bh_thread_storage_run(g_process_cap, run_shared_check, startup));
     }

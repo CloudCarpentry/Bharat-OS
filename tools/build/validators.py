@@ -5,9 +5,49 @@ from tools.build.models import ResolvedTarget
 from tools.build.footprint import validate_footprint_contract
 
 
+def validate_device_profile_contract(target: ResolvedTarget) -> None:
+    cmake_defs = target.build.cmake_defs or {}
+    declared = str(target.device_profile or "").strip().upper()
+    cmake_value = str(cmake_defs.get("BHARAT_DEVICE_PROFILE", "")).strip().upper()
+    if declared and cmake_value and declared != cmake_value:
+        print(
+            f"Validation Error: Target '{target.name}' device_profile '{declared}' "
+            f"differs from CMake BHARAT_DEVICE_PROFILE '{cmake_value}'."
+        )
+        sys.exit(1)
+
+
+def validate_personality_contract(target: ResolvedTarget) -> None:
+    cmake_defs = target.build.cmake_defs or {}
+    declared = str(target.personality_profile or "").strip().upper()
+    cmake_value = str(cmake_defs.get("BHARAT_PERSONALITY_PROFILE", "")).strip().upper()
+    if declared and cmake_value and declared != cmake_value:
+        print(
+            f"Validation Error: Target '{target.name}' personality_profile '{declared}' "
+            f"differs from CMake BHARAT_PERSONALITY_PROFILE '{cmake_value}'."
+        )
+        sys.exit(1)
+
+
+def validate_execution_profile_contract(target: ResolvedTarget) -> None:
+    """Validate execution-profile related consistency between YAML and CMake defs."""
+    validate_device_profile_contract(target)
+    validate_personality_contract(target)
+    cmake_defs = target.build.cmake_defs or {}
+    declared = str(target.execution_profile or "").strip().upper() if target.execution_profile else None
+    cmake_value = str(cmake_defs.get("BHARAT_SYSTEM_PROFILE", "")).strip().upper() if cmake_defs.get("BHARAT_SYSTEM_PROFILE") else None
+    if declared and cmake_value and declared != cmake_value:
+        print(
+            f"Validation Error: Target '{target.name}' execution_profile '{declared}' "
+            f"differs from CMake BHARAT_SYSTEM_PROFILE '{cmake_value}'."
+        )
+        sys.exit(1)
+
+
 def validate_resolved_target(target: ResolvedTarget, repo_root: Path | None = None) -> None:
     validate_boot_contract(target)
     validate_arch_profile_contract(target)
+    validate_execution_profile_contract(target)
     if repo_root:
         try:
             validate_footprint_contract(target, repo_root)

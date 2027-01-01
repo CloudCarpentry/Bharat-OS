@@ -83,14 +83,14 @@ bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
     return false;
 }
 
-bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
-    if (!trap_frame) return false;
-    const trap_frame_t *tf = (const trap_frame_t *)trap_frame;
-    return (tf->cause == 2);
-}
-
-uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {
-    return (uint32_t)(hw_cause & ~(1ULL << 31));
+trap_class_t hal_cpu_program_error(const void *trap_frame) {
+    if (!trap_frame) return TRAP_CLASS_GENERAL_FAULT;
+    switch (((const trap_frame_t *)trap_frame)->cause) {
+    case 0: case 4: case 6: return TRAP_CLASS_ALIGNMENT; // Instruction/Load/Store address
+    case 2: return TRAP_CLASS_ILLEGAL_INSTR;
+    case 3: return TRAP_CLASS_BREAKPOINT;
+    default: return TRAP_CLASS_GENERAL_FAULT;
+    }
 }
 
 uint64_t hal_irq_timer_vector(void) {
@@ -196,8 +196,17 @@ void hal_cpu_write_back_code(const void *start, size_t size) {
   (void)size; /* fence.i in hal_cpu_publish_code() is enough */
 }
 
-void hal_cpu_publish_code(void) {
+void hal_cpu_publish_code(bool in_use) {
   /* fence.i, which acts on this hart only. The others run it in set_root or when they
    * program an executable region. */
   __asm__ volatile("fence rw, rw\n .word 0x0000100f" ::: "memory");
+#if !defined(BHARAT_RISCV_PRIV_MODE_M)
+  if (in_use) {
+    /* If the firmware cannot do this, neither can it flush the other TLBs. The caller does that
+     * next, and reports it. */
+    (void)sbi_remote_fence_i_all_harts();
+  }
+#else
+  (void)in_use;
+#endif
 }

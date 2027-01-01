@@ -47,6 +47,9 @@ kstatus_t bh_irq_register(uint32_t virq, bh_irq_handler_t handler, void* ctx, ui
 /* K_ERR_TIMEOUT means that the handler may still run on another CPU, so ctx must stay
  * valid. Call it again; K_ERR_NOT_FOUND or K_ERR_BAD_STATE then means that it has ended. */
 kstatus_t bh_irq_unregister(bh_irq_handle_t handle, void* dev_id);
+/* True in the handler of a device interrupt. It may have interrupted any kernel code, so it must
+ * not take a lock that threads hold with interrupts enabled. */
+bool bh_irq_in_hardirq(void);
 kstatus_t bh_irq_dispatch(uint32_t virq);
 bool bh_irq_is_registered(uint32_t virq);
 kstatus_t bh_irq_synchronize(bh_irq_handle_t handle, uint64_t deadline_ticks);

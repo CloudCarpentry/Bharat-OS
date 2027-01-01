@@ -63,6 +63,9 @@ static struct {
     bh_battery_info_v1_t bat_st;
     bh_power_status_v1_t pwr_st;
     bh_thermal_info_v1_t therm_st;
+    bh_power_event_v1_t last_pwr_event;
+    uint8_t has_pwr_event;
+    char pwr_status_msg[64];
     uint8_t pwr_ok;
 } g_mob;
 
@@ -127,11 +130,26 @@ static void poll_services(void) {
         (void)bh_mobile_get_signal(g_mob.tel, &g_mob.sig_st);
         (void)bh_mobile_get_call_state(g_mob.tel, &g_mob.call_st);
         (void)bh_mobile_get_data_session(g_mob.tel, &g_mob.data_st);
+    } else {
+        memset(&g_mob.sim_st, 0, sizeof(g_mob.sim_st));
+        memset(&g_mob.reg_st, 0, sizeof(g_mob.reg_st));
+        memset(&g_mob.sig_st, 0, sizeof(g_mob.sig_st));
+        memset(&g_mob.call_st, 0, sizeof(g_mob.call_st));
+        memset(&g_mob.data_st, 0, sizeof(g_mob.data_st));
     }
     g_mob.pwr_ok = (bh_power_get_battery_info(g_mob.pwr, &g_mob.bat_st) == BH_PWR_OK) ? 1U : 0U;
     if (g_mob.pwr_ok) {
         (void)bh_power_get_status(g_mob.pwr, &g_mob.pwr_st);
         (void)bh_power_get_thermal_info(g_mob.pwr, &g_mob.therm_st);
+        bh_power_event_v1_t ev;
+        if (bh_power_poll_event(g_mob.pwr, &ev) == BH_PWR_OK) {
+            g_mob.last_pwr_event = ev;
+            g_mob.has_pwr_event = 1U;
+        }
+    } else {
+        memset(&g_mob.bat_st, 0, sizeof(g_mob.bat_st));
+        memset(&g_mob.pwr_st, 0, sizeof(g_mob.pwr_st));
+        memset(&g_mob.therm_st, 0, sizeof(g_mob.therm_st));
     }
     bharat_lvgl_log("[mobile-ui] telephony=%s power=%s\n",
                     g_mob.tel_ok ? "ok" : "unavailable",
@@ -217,7 +235,12 @@ static void on_call_action(lv_event_t *e) {
     bh_call_info_t out;
     bh_tel_status_t st = BH_TEL_ERR_MODEM_DOWN;
     if (action == 0) {
-        st = bh_mobile_dial(g_mob.tel, g_mob.dial_buf[0] ? g_mob.dial_buf : "5550101", &out);
+        if (g_mob.dial_buf[0] == '\0') {
+            lv_strlcpy(g_mob.tel_status_msg, "Enter a number first", sizeof(g_mob.tel_status_msg));
+            render_current();
+            return;
+        }
+        st = bh_mobile_dial(g_mob.tel, g_mob.dial_buf, &out);
     } else if (action == 1) {
         st = bh_mobile_answer(g_mob.tel, &out);
     } else {
@@ -238,17 +261,24 @@ static void on_sms_send(lv_event_t *e) {
         lv_strlcpy(ent->text, g_mob.msg_draft, sizeof(ent->text));
         ent->outgoing = 1U;
     }
+    (void)lv_snprintf(g_mob.tel_status_msg, sizeof(g_mob.tel_status_msg),
+                      st == BH_TEL_OK ? "SMS sent (session)" : "SMS send err=%d", (int)st);
     render_current();
 }
 
 static void on_sms_recv(lv_event_t *e) {
     (void)e;
     bh_sms_message_t in;
-    if (bh_mobile_recv_sms(g_mob.tel, &in) == BH_TEL_OK && g_mob.sms_count < MAX_SMS_LOG) {
+    bh_tel_status_t st = bh_mobile_recv_sms(g_mob.tel, &in);
+    if (st == BH_TEL_OK && g_mob.sms_count < MAX_SMS_LOG) {
         mobile_sms_entry_t *ent = &g_mob.sms_log[g_mob.sms_count++];
         lv_strlcpy(ent->peer, in.peer_number, sizeof(ent->peer));
         lv_strlcpy(ent->text, in.text, sizeof(ent->text));
         ent->outgoing = 0U;
+        lv_strlcpy(g_mob.tel_status_msg, "SMS received (simulated)", sizeof(g_mob.tel_status_msg));
+    } else {
+        (void)lv_snprintf(g_mob.tel_status_msg, sizeof(g_mob.tel_status_msg),
+                          st == BH_TEL_OK ? "Inbox full" : "Inbox empty/err=%d", (int)st);
     }
     render_current();
 }
@@ -272,24 +302,31 @@ static void on_contact_msg(lv_event_t *e) {
 static void on_toggle_airplane(lv_event_t *e) {
     (void)e;
     uint8_t next = g_mob.modem_st.airplane_mode ? 0U : 1U;
-    (void)bh_mobile_set_airplane_mode(g_mob.tel, next);
+    bh_tel_status_t st = bh_mobile_set_airplane_mode(g_mob.tel, next);
+    (void)lv_snprintf(g_mob.tel_status_msg, sizeof(g_mob.tel_status_msg),
+                      st == BH_TEL_OK ? "Airplane updated" : "Airplane err=%d", (int)st);
     render_current();
 }
 
 static void on_toggle_data(lv_event_t *e) {
     (void)e;
     bh_data_session_t sess;
+    bh_tel_status_t st;
     if (g_mob.data_st.state == BH_DATA_STATE_CONNECTED) {
-        (void)bh_mobile_disconnect_data(g_mob.tel, &sess);
+        st = bh_mobile_disconnect_data(g_mob.tel, &sess);
     } else {
-        (void)bh_mobile_connect_data(g_mob.tel, "bharat.sim", &sess);
+        st = bh_mobile_connect_data(g_mob.tel, "bharat.sim", &sess);
     }
+    (void)lv_snprintf(g_mob.tel_status_msg, sizeof(g_mob.tel_status_msg),
+                      st == BH_TEL_OK ? "Data updated" : "Data err=%d", (int)st);
     render_current();
 }
 
 static void on_set_profile(lv_event_t *e) {
     const bh_power_profile_t prof = (bh_power_profile_t)(uintptr_t)lv_event_get_user_data(e);
-    (void)bh_power_set_profile(g_mob.pwr, prof);
+    bh_pwr_status_t st = bh_power_set_profile(g_mob.pwr, prof);
+    (void)lv_snprintf(g_mob.pwr_status_msg, sizeof(g_mob.pwr_status_msg),
+                      st == BH_PWR_OK ? "Profile updated" : "Power err=%d", (int)st);
     render_current();
 }
 
@@ -422,6 +459,9 @@ static void build_messages(lv_obj_t *body) {
     (void)bh_ui_label(card, BH_UI_TEXT_HEADING, "Messages [SESSION ONLY]");
     (void)bh_ui_info_row(card, "To", g_mob.msg_peer);
     (void)bh_ui_info_row(card, "Draft", g_mob.msg_draft);
+    if (g_mob.tel_status_msg[0]) {
+        (void)bh_ui_paragraph(card, BH_UI_TEXT_CAPTION, g_mob.tel_status_msg);
+    }
     lv_obj_t *row = bh_ui_row(card);
     (void)bh_ui_button(row, "Send SMS", true, on_sms_send, NULL);
     (void)bh_ui_button(row, "Check Inbox", false, on_sms_recv, NULL);
@@ -451,9 +491,12 @@ static void build_connectivity(lv_obj_t *body) {
     (void)bh_ui_label(card, BH_UI_TEXT_HEADING, "Connectivity [SIMULATED]");
     (void)bh_ui_info_row(card, "SIM", g_mob.tel_ok ? (g_mob.sim_st.state == BH_SIM_STATE_READY ? "Ready" : "Not ready") : "N/A");
     (void)bh_ui_info_row(card, "Network", g_mob.tel_ok ? g_mob.reg_st.operator_name : "N/A");
-    (void)bh_ui_info_row(card, "Airplane", g_mob.modem_st.airplane_mode ? "On" : "Off");
-    (void)bh_ui_info_row(card, "Data", g_mob.data_st.state == BH_DATA_STATE_CONNECTED ? "Connected" : "Disconnected");
+    (void)bh_ui_info_row(card, "Airplane", g_mob.tel_ok ? (g_mob.modem_st.airplane_mode ? "On" : "Off") : "N/A");
+    (void)bh_ui_info_row(card, "Data", g_mob.tel_ok ? (g_mob.data_st.state == BH_DATA_STATE_CONNECTED ? "Connected" : "Disconnected") : "N/A");
     (void)bh_ui_info_row(card, "Wi-Fi / BT / GPS", "Unavailable");
+    if (g_mob.tel_status_msg[0]) {
+        (void)bh_ui_paragraph(card, BH_UI_TEXT_CAPTION, g_mob.tel_status_msg);
+    }
     lv_obj_t *row = bh_ui_row(card);
     (void)bh_ui_button(row, "Toggle Airplane", false, on_toggle_airplane, NULL);
     (void)bh_ui_button(row, "Toggle Data", true, on_toggle_data, NULL);
@@ -473,6 +516,9 @@ static void build_power(lv_obj_t *body) {
     (void)bh_ui_info_row(card, "Profile", g_mob.pwr_ok ? bh_power_profile_name((bh_power_profile_t)g_mob.pwr_st.active_profile) : "N/A");
     (void)bh_ui_info_row(card, "Thermal", g_mob.pwr_ok ? bh_thermal_severity_name((bh_thermal_severity_t)g_mob.therm_st.overall_severity) : "N/A");
     (void)bh_ui_info_row(card, "Physical PMIC", "Not connected");
+    if (g_mob.pwr_status_msg[0]) {
+        (void)bh_ui_paragraph(card, BH_UI_TEXT_CAPTION, g_mob.pwr_status_msg);
+    }
 
     lv_obj_t *row = bh_ui_row(card);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
@@ -506,7 +552,20 @@ static void build_quick_settings(lv_obj_t *body) {
     (void)bh_ui_button(row, "Light", false, on_set_theme, (void *)(uintptr_t)BH_THEME_LIGHT);
     (void)bh_ui_button(row, "High Contrast", false, on_set_theme, (void *)(uintptr_t)BH_THEME_HIGH_CONTRAST);
     (void)bh_ui_button(row, "Monochrome", false, on_set_theme, (void *)(uintptr_t)BH_THEME_MONOCHROME);
+    (void)bh_ui_button(card, "Notifications", false, on_nav_click, (void *)(uintptr_t)BH_MOB_VIEW_NOTIFICATIONS);
     (void)bh_ui_button(card, "Lock Screen", false, on_nav_click, (void *)(uintptr_t)BH_MOB_VIEW_LOCK);
+}
+
+static void build_notifications(lv_obj_t *body) {
+    lv_obj_t *card = bh_ui_card(body);
+    (void)bh_ui_label(card, BH_UI_TEXT_HEADING, "Notifications & Events");
+    (void)bh_ui_info_row(card, "Telephony", g_mob.tel_status_msg[0] ? g_mob.tel_status_msg : (g_mob.tel_ok ? "Service ready" : "Service unavailable"));
+    (void)bh_ui_info_row(card, "Power", g_mob.pwr_status_msg[0] ? g_mob.pwr_status_msg : (g_mob.pwr_ok ? "Service ready" : "Service unavailable"));
+    if (g_mob.has_pwr_event) {
+        char evbuf[32];
+        lv_snprintf(evbuf, sizeof(evbuf), "type=%u sev=%u", (unsigned)g_mob.last_pwr_event.type, (unsigned)g_mob.last_pwr_event.severity);
+        (void)bh_ui_info_row(card, "Last Power Ev", evbuf);
+    }
 }
 
 void bh_mobile_ui_render(lv_obj_t *root, lv_group_t *nav_group) {
@@ -538,6 +597,7 @@ void bh_mobile_ui_render(lv_obj_t *root, lv_group_t *nav_group) {
         case BH_MOB_VIEW_POWER: build_power(body); break;
         case BH_MOB_VIEW_SYSINFO: build_sysinfo(body); break;
         case BH_MOB_VIEW_QUICK_SETTINGS: build_quick_settings(body); break;
+        case BH_MOB_VIEW_NOTIFICATIONS: build_notifications(body); break;
         case BH_MOB_VIEW_HOME:
         default:
             build_home(body);
@@ -545,4 +605,15 @@ void bh_mobile_ui_render(lv_obj_t *root, lv_group_t *nav_group) {
     }
 
     build_bottom_nav(col);
+}
+
+void bh_mobile_ui_cleanup(void) {
+    if (g_mob.tel == &g_mob.default_tel) {
+        bh_mobile_native_transport_close(&g_mob.tel_tx);
+    }
+    if (g_mob.pwr == &g_mob.default_pwr) {
+        bh_power_native_transport_close(&g_mob.pwr_tx);
+    }
+    g_mob.root = NULL;
+    g_mob.nav_group = NULL;
 }

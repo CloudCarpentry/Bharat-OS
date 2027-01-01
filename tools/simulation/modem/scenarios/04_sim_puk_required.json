@@ -1,0 +1,17 @@
+{
+  "id": "sim_puk_required",
+  "name": "SIM PUK required",
+  "description": "Simulated SIM requiring PUK unlock.",
+  "seed": 104,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "puk_required",
+    "reg_state": "not_registered",
+    "rat": "none",
+    "rssi": 99,
+    "ber": 99
+  },
+  "commands": [
+    {"at_ms": 0, "command": "AT+CPIN?", "read_bytes": 64}
+  ]
+}

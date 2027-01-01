@@ -1,0 +1,46 @@
+{
+  "duration_ms": 500.0,
+  "events": [
+    {
+      "event": {
+        "at_ms": 0,
+        "sensor": "dist1",
+        "type": "disconnect"
+      },
+      "time_ns": 0
+    }
+  ],
+  "faults": {},
+  "final_time_ms": 500.0,
+  "final_time_ns": 500000000,
+  "name": "Distance sensor unavailable",
+  "observations": [],
+  "samples": [],
+  "scenario": "distance_unavailable",
+  "seed": 8,
+  "sensor_faults": {},
+  "sensors": [
+    "dist1"
+  ],
+  "simulated": true,
+  "step_ms": 50.0,
+  "true_state": {
+    "orientation": {
+      "pitch": 0.0,
+      "roll": 0.0,
+      "yaw": 0.0
+    },
+    "position": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "simulated": true,
+    "stationary": true,
+    "velocity": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    }
+  }
+}

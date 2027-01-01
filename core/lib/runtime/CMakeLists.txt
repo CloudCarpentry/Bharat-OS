@@ -53,6 +53,19 @@ target_include_directories(bharat_runtime_tensor PRIVATE ${BHARAT_RUNTIME_COMMON
 target_link_libraries(bharat_runtime_tensor PUBLIC bharat_user_buildopts bharatlibc_headers bharat_runtime_backend_dispatch)
 bharat_configure_userspace_library(bharat_runtime_tensor)
 
+# Portable native CPU inference runtime
+add_library(bharat_runtime_inference STATIC
+    inference/bh_inference.c
+    inference/bh_model_demo.c
+)
+target_include_directories(bharat_runtime_inference PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/../..
+    ${CMAKE_SOURCE_DIR}/interface
+)
+target_compile_features(bharat_runtime_inference PRIVATE c_std_11)
+target_link_libraries(bharat_runtime_inference PUBLIC bharat_user_buildopts bharatlibc_headers)
+bharat_configure_userspace_library(bharat_runtime_inference)
+
 # Set the public include directory
 target_include_directories(bharat_libruntime PUBLIC
     include

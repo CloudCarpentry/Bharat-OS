@@ -1,0 +1,206 @@
+---
+title: Native service identity, capability authority, and endpoint binding
+status: Accepted
+owner: Kernel and Services Working Group
+last_updated: 2026-12-31
+tags:
+  - architecture
+  - services
+  - capabilities
+  - ipc
+see_also:
+  - ADR-036-bootstrap-service-readiness.md
+  - ADR-038-boot-payload-and-topology-authority.md
+  - ../reviews/BH-SVC-AUTH-001A.md
+---
+
+# ADR-056: Native service identity and authority
+
+## Context
+
+Native services currently receive several distinct identity values from
+different sources, and the launch path does not bind them into one
+kernel-authenticated service incarnation. The receive envelope authenticates
+the immediate sender process and describes transferred capability type and
+rights, but it does not expose a capability object ID, scope, generation, or
+revocation status. Existing user-space authority resolvers accept incomplete
+metadata, while the generic validator has no production resolver by default.
+
+The result is that service startup, capability authorization, endpoint
+discovery, and service restart cannot yet be joined into a complete production
+trust chain. The CAN manager is a consumer of this shared gap, not an
+appropriate place to invent a CAN-specific authority mechanism.
+
+Two designs were compared. Design B was approved on 2026-12-31 with the four
+additions below. Implementation has not started: it follows the real-time
+admission work of issue #1326.
+
+## Decision
+
+**Design B: operation-specific kernel checks and authenticated launch binding.**
+Production native service authorization stays fail-closed until the runtime path
+it needs is implemented. Test capability resolvers and host mocks are not
+production evidence.
+
+Avoid generic capability introspection. Bind boot session, service ID, and
+incarnation to the process/endpoint at launch, and have the kernel provide the
+sender process-object identity as it does today. Services use existing
+operation-specific checks such as `BH_PROCESS_OP_IS` and
+`BH_ENDPOINT_OP_PROBE`; resource services invoke the actual object operation
+so the kernel checks type, rights, generation, and revocation at use time.
+The device manager supplies a controller-specific capability operation and
+binds the resulting controller identity to the CAN service.
+
+Service-manager administration uses a dedicated transferred endpoint or
+another explicitly delegated authority, rather than assuming a process-local
+bootstrap capability can be probed from another process. Scope and service
+binding remain service policy, derived from the authenticated launch record
+and the actual capability object.
+
+**Trade-offs:** This minimizes generic capability metadata exposure and avoids
+using a query result as authority. It requires a safe, operation-specific
+kernel operation for each resource type, plus a service startup/binding
+handshake. It is less generic than Design A but keeps authorization close to
+the operation that consumes authority.
+
+### Additions to Design B
+
+1. **The process object ID is the service incarnation.** The kernel stamps
+   `sender_process_object_id` on every message. It must never be reused within a
+   boot, so a restarted service always has a new one. The launcher records the ID
+   of the process it started, and services compare that record with the envelope.
+   Today the ID equals the process ID, which only counts up; from now on this is
+   a contract. The boot session must become a fresh value for each boot.
+2. **One yes/no operation for objects that services own.** A name registration or
+   a service record is no kernel object, so no kernel operation consumes its
+   authority. The operation answers whether a received capability names the same
+   object as one that the service holds, and has the required rights. It reveals
+   nothing else. Its number and arguments are reviewed with the change that adds
+   it.
+3. **Fast paths follow one rule**, see below.
+4. **The permissive resolvers go.** `namesvc`, `process_manager` and `servicemgr`
+   accept any handle that is not invalid. Each loses its resolver in the change
+   that gives it a real check.
+
+### Fast paths
+
+No use that begins after a revoke has reported success may succeed. A fast path
+is allowed if the revoke itself ends it, and forbidden if the service would have
+to notice the revoke.
+
+| Fast path | Allowed | Reason |
+|---|---|---|
+| The kernel operation is the check | Yes | One system call does both |
+| Holding an endpoint proves a role | Yes, for effects that end with the request | The right to send is checked for every message. One accepted just before a revoke may still be delivered |
+| Working copy of a capability on the current CPU | Yes | A revoke ends the copies before it returns |
+| Session that keeps a derived capability | Yes | The service keeps a handle, and each use is checked |
+| Shared buffer mapped once | Yes | A revoke ends the mapping before it returns |
+| Cached "allowed" result | No | Nothing clears it on a revoke |
+| Permission with a time limit | No | It is stale authority until the limit |
+| Revocation counter in shared memory | No | The revoke can come between reading it and acting |
+
+- A revoke that returns `K_ERR_TIMEOUT` has not succeeded: a CPU may still hold a
+  live copy. Repeat it, and do not reuse the object before it succeeds.
+- An operation that has pinned the capability may finish. The revoke waits for it.
+- A record that outlives its request, such as a registered name, keeps the
+  capability it was made with. The service checks that capability again when the
+  record is used, and drops the record if the check fails.
+- Each fast path that is adopted needs a test that revokes during its use.
+
+## Alternative considered
+
+**Design A: kernel-issued identity and bounded capability description.**
+
+Bind a versioned service launch identity to the kernel process object. The
+identity contains fixed-width process ID, process-object ID, CSpace ID, boot
+session, service ID, service incarnation, and the service's receive endpoint.
+The kernel supplies the corresponding authenticated provenance on each
+receive. Add a bounded capability validation operation that reports the
+receiver-local capability's type, object identity, effective rights, owner or
+CSpace scope, generation, and revocation/liveness status.
+
+The result is an authorization snapshot only. Any operation whose effect
+outlives that check must still validate/pin the capability for the operation;
+the snapshot must never be cached as proof after revocation.
+
+**Trade-offs:** This provides a common userspace adapter and makes service
+identity observable to existing middleware. It adds kernel and versioned
+startup work, exposes capability metadata to the caller, and creates a
+check/use race unless every resource operation remains kernel-mediated.
+The operation must be bounded and fixed-width on 32-bit and 64-bit targets.
+
+It was not chosen. Every operation would still need the check that Design B
+makes, so the description only adds a system call and an answer that can be out
+of date. For process, thread and HMEM capabilities `object_ref` is a kernel
+address, so object identities that may be disclosed would have to be added.
+
+## Compatibility and profile implications
+
+- Preserve the 96-byte receive-envelope v1 layout. Any new fields require a
+  versioned envelope or startup structure; do not silently extend v1.
+- Use fixed-width fields and explicit size/offset assertions for 32-bit and
+  64-bit ABIs. Do not encode a 64-bit incarnation in spare `flags` bits.
+- RTOS, default/MMU-Lite/MPU, and NUMA endpoint ceilings remain 64, 128, and
+  256 bytes. The 56-byte contract header leaves 8, 72, and 200 bytes,
+  respectively. Do not raise global IPC limits.
+- MPU and MMU-Lite consumers must receive capability authority through
+  existing by-value IPC/capability transfer, not through shared pointers or
+  assumptions about a full MMU.
+- Keep bulk CAN/CAN-FD data out of control messages. Reuse an approved shared
+  buffer transport if one is completed; the BH-NET-RUNTIME-001A transport
+  sketch is not a production shared-buffer adapter.
+
+## Required kernel and service changes
+
+The kernel must bind a fresh boot-session identity and service
+incarnation to a launched process or endpoint. The current loader writes a
+constant boot-session value, while init's handoff counter does not reach the
+child's startup record or kernel IPC provenance. The current bootstrap
+capability probe is process-owner-local and is not a cross-service authority
+query.
+
+The implementation must define rollback and restart behavior: stale
+incarnations must not be accepted, old endpoint capabilities must stop working
+after revocation, and failure to close a transferred capability must retain
+its slot until a later close succeeds. No service may report `READY` until its
+real authority adapter and endpoint transport are installed.
+
+## Ownership boundary
+
+| Work | Proposed owner |
+|---|---|
+| Kernel capability operation, process-object binding, IPC provenance, startup contract, and required kernel tests | Claude with kernel/UAPI owners |
+| Common userspace adapter, service runtime, and CAN manager consumer | Copilot |
+| Init/servicemgr launch composition and cross-architecture native integration | Antigravity with service owners |
+| Existing compact/shared-buffer network transport and any reusable data-plane mechanism | Freebuff 1 |
+| Approval of permanent interfaces | Architecture review group |
+
+This is a proposed coordination boundary, not an assignment of permission to
+change another contributor's shared interfaces.
+
+## Consequences
+
+- This ADR approves the yes/no operation in principle. It approves no operation
+  number, syscall, capability right, envelope layout, startup layout, or generic
+  shared-memory transport; the changes that need one bring it to review.
+- Each kind of resource needs its own kernel operation and negative tests. A
+  missing operation means denial.
+- Services receive a capability with every request, so slots are reused often. A
+  handle comes back after its slot was used 65,535 times. A service must drop a
+  handle that it closed or that fails a check, and not keep it for later.
+- Until the design is implemented, the current permissive service
+  resolvers are blockers, not production adapters; native CAN registration,
+  controller binding, authenticated frame exchange, and unauthorized-client
+  rejection remain unqualified.
+- Host mocks may validate denial and service policy, but cannot establish
+  native IPC or production capability correctness.
+- There is no hard-real-time, hardware, or automotive-safety qualification in
+  this decision.
+
+## References
+
+- `docs/reviews/BH-SVC-AUTH-001A.md`
+- `docs/reviews/BH-AUTO-002B-NATIVE-CAN-BACKEND.md`
+- `docs/reviews/BH-NET-RUNTIME-001A.md`
+- `interface/include/bharat/uapi/ipc/envelope.h`
+- `interface/include/bharat/uapi/init/bootstrap.h`

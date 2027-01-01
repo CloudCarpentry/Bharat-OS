@@ -14,6 +14,7 @@
 static _Alignas(8) uint8_t g_mock_bar0[0x100000]; /* 1MB simulated MMIO BAR0 */
 static bool g_engine_hung = false;
 static uint32_t g_dma_start_count = 0;
+static uint32_t g_buffer_ends = 0; /* unmaps, unpins and frees */
 
 static uint64_t mock_reg64(uint32_t offset) {
     uint64_t val;
@@ -126,6 +127,7 @@ int dma_buffer_alloc(size_t size, uint32_t flags, dma_buffer_t **out) {
 
 int dma_buffer_free(dma_buffer_t *b) {
     if (!b) return -1;
+    g_buffer_ends++;
     free(b->cpu_addr);
     free(b);
     return 0;
@@ -139,6 +141,7 @@ int dma_buffer_pin(dma_buffer_t *b, uint64_t as_id) {
 
 int dma_buffer_unpin(dma_buffer_t *b) {
     (void)b;
+    g_buffer_ends++;
     return 0;
 }
 
@@ -150,6 +153,7 @@ int dma_buffer_map_device(uint64_t dev_id, dma_buffer_t *b, dma_direction_t dir)
 }
 
 int dma_buffer_unmap_device(uint64_t dev_id, dma_buffer_t *b, dma_direction_t dir) {
+    g_buffer_ends++;
     (void)dev_id;
     (void)b;
     (void)dir;
@@ -238,6 +242,14 @@ static void test_edu_driver_dma_transfer(void) {
 static void test_edu_self_test(void) {
     assert(bh_edu_dma_get_primary() != NULL);
     assert(bh_edu_dma_self_test() == K_OK);
+
+    /* A device that hangs may still write, so its buffers are kept and it is not used again */
+    g_buffer_ends = 0;
+    g_engine_hung = true;
+    assert(bh_edu_dma_self_test() == K_ERR_TIMEOUT);
+    g_engine_hung = false;
+    assert(g_buffer_ends == 0);
+    assert(bh_edu_dma_get_primary() == NULL);
     printf("  [TEST] test_edu_self_test PASSED\n");
 }
 

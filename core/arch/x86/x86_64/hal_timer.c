@@ -20,7 +20,9 @@ extern uint32_t* g_lapic_base; // from hal_irq.c
 
 static uint64_t g_tsc_freq = 0;
 static uint64_t g_apic_timer_hz = 0; /* after the divider; 0 when not measured */
+static uint64_t g_count_per_step; /* of the counter, times 2^32 */
 static bool g_has_invariant_tsc = false;
+static hal_timer_rate_t g_tsc_rate = HAL_TIMER_RATE_GUESSED;
 
 static inline void lapic_write(uint32_t offset, uint32_t value) {
     *(volatile uint32_t*)((uint64_t)g_lapic_base + offset) = value;
@@ -80,6 +82,13 @@ static bool calibrate(uint64_t *tsc_hz, uint64_t *apic_hz) {
     return true;
 }
 
+/* The timer counts down at a rate of its own. A little more than the measured ratio, 60 of a
+ * million, because an interrupt that comes too early costs a second one. */
+static void set_countdown_ratio(void) {
+    uint64_t ratio = g_tsc_freq != 0U ? (g_apic_timer_hz << 32) / g_tsc_freq : 0U;
+    g_count_per_step = ratio + (ratio >> 14) + 1U;
+}
+
 void hal_timer_init(void) {
     uint32_t eax, ebx, ecx, edx;
 
@@ -96,6 +105,7 @@ void hal_timer_init(void) {
         x86_cpuid(0x15, 0, &eax, &ebx, &ecx, &edx);
         if (eax != 0 && ebx != 0 && ecx != 0) {
             g_tsc_freq = ((uint64_t)ecx * ebx) / eax;
+            g_tsc_rate = HAL_TIMER_RATE_STATED;
         }
     }
 
@@ -104,44 +114,38 @@ void hal_timer_init(void) {
         g_apic_timer_hz = 0U; /* no rate, no tick */
     }
     if (g_tsc_freq == 0) {
-        g_tsc_freq = measured_tsc != 0U ? measured_tsc : 1000000000ULL; /* 1 GHz nominal */
-        g_has_invariant_tsc = true; /* QEMU does not set the flag */
+        g_tsc_freq = measured_tsc != 0U ? measured_tsc : 1000000000ULL;
+        g_tsc_rate = measured_tsc != 0U ? HAL_TIMER_RATE_MEASURED : HAL_TIMER_RATE_GUESSED;
     }
+    set_countdown_ratio();
 }
 
-static uint32_t ns_to_apic_count(uint64_t ns) {
-    uint64_t count = g_apic_timer_hz * (ns / 1000U) / 1000000U;
-    return count == 0U ? 1U : (count > UINT32_MAX ? UINT32_MAX : (uint32_t)count);
+void hal_timer_set_deadline(uint64_t when) {
+    const uint64_t now = rdtsc();
+    uint64_t count = 1U; /* 0 would stop it */
+    if (when > now) {
+        const uint64_t steps = when - now;
+        /* Too long for the timer ends early, and the time is set again */
+        const uint64_t most = UINT32_MAX;
+        count = (steps >> 32) >= 16U ? most : 1U + (uint64_t)(((unsigned __int128)steps * g_count_per_step) >> 32);
+        count = count > most ? most : count;
+    }
+    lapic_write(LAPIC_TIMER_INIT_CNT_OFFSET, (uint32_t)count);
 }
 
 void hal_timer_init_cpu_local(uint32_t cpu_id) {
     (void)cpu_id;
-    // Map LAPIC timer to vector 32, divide by 16
+    // Map LAPIC timer to vector 32, divide by 16, one interrupt for each count
     lapic_write(LAPIC_TIMER_DIV_OFFSET, 0x03);
     lapic_write(LAPIC_TIMER_LVT_OFFSET, 32);
 }
 
-void hal_timer_program_periodic(uint64_t ns) {
-    lapic_write(LAPIC_TIMER_LVT_OFFSET, 32 | 0x20000); // Periodic mode
-    lapic_write(LAPIC_TIMER_INIT_CNT_OFFSET, ns_to_apic_count(ns));
-}
-
-void hal_timer_program_oneshot(uint64_t ns) {
-    lapic_write(LAPIC_TIMER_LVT_OFFSET, 32); // One-shot mode
-    lapic_write(LAPIC_TIMER_INIT_CNT_OFFSET, ns_to_apic_count(ns));
-}
-
-int hal_timer_tick_start(uint32_t tick_hz) {
-    if (tick_hz == 0U || g_apic_timer_hz == 0U) {
+int hal_timer_event_start(void) {
+    if (g_apic_timer_hz == 0U) {
         return -1;
     }
-    lapic_write(LAPIC_TIMER_DIV_OFFSET, 0x03);
-    hal_timer_program_periodic(1000000000ULL / tick_hz);
+    hal_timer_init_cpu_local(0U);
     return 0;
-}
-
-int hal_timer_source_init(uint32_t tick_hz) {
-    return hal_timer_tick_start(tick_hz);
 }
 
 void x86_delay_us(uint32_t us) {
@@ -167,13 +171,11 @@ bool hal_timer_is_per_cpu(void) {
     return true; // LAPIC timer is per CPU
 }
 
-uint64_t hal_timer_monotonic_ticks_arch(void) {
-    return rdtsc();
-}
-
 void hal_timer_arch_get_caps(hal_timer_caps_t *caps) {
     caps->has_counter = true;
-    caps->has_monotonic_ns = (g_tsc_freq > 0) && g_has_invariant_tsc;
+    caps->has_monotonic_ns = g_tsc_freq > 0;
+    caps->may_change_rate = !g_has_invariant_tsc; /* QEMU does not set the flag either */
+    caps->rate = g_tsc_rate;
     caps->has_precise_oneshot = false; // Rounded to the APIC timer rate.
     caps->has_native_absolute_deadline = false;
     caps->is_per_cpu = true;

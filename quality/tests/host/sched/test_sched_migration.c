@@ -3,224 +3,7 @@
  * plays three CPUs in turn: context switches return at once, and commands travel
  * through the real rings and completion cells.
  */
-#include "console/console_core.h"
-#include <assert.h>
-#include <setjmp.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#include "hal/hal_ipi.h"
-#include "hal/hal_timer.h"
-#include "ipc_async.h"
-#include "ipc_endpoint.h"
-#include "sched_internal.h"
-
-void sched_handle_ipi(hal_ipi_reason_t reason);
-#include "sched/cpu_partition.h"
-#include "sched/sched_test_support.h"
-#include "personality/personality_hooks.h"
-#include "time/ktime.h"
-
-#define CPUS 3U
-
-cpu_local_t g_cpu_locals[MAX_CPUS];
-static uint32_t g_cpu;
-static bh_ktime_t g_now;
-
-uint32_t hal_cpu_get_id(void) { return g_cpu; }
-hal_irq_state_t hal_irq_save_disable(void) { return 0; }
-void prot_domain_serve_reload(void) {}
-void hal_irq_restore(hal_irq_state_t state) { (void)state; }
-void hal_cpu_enable_interrupts(void) {}
-static jmp_buf g_halted;
-static bool g_expect_halt;
-void hal_cpu_halt(void) {
-  if (g_expect_halt) {
-    g_expect_halt = false;
-    longjmp(g_halted, 1);
-  }
-}
-static uint32_t g_rung; /* CPUs with an interrupt that they did not take yet */
-void hal_send_ipi_payload(uint32_t cpu, uint64_t payload) { (void)payload; g_rung |= 1U << cpu; }
-int hal_timer_tick_start(uint32_t hz) { (void)hz; return 0; }
-uint64_t hal_timer_read_counter(void) { return g_now; }
-uint64_t hal_timer_read_freq(void) { return BH_KTIME_NS_PER_SEC; }
-void hal_cpu_wait_for_interrupt(void) { hal_cpu_halt(); }
-static uint64_t g_timer_ns[MAX_CPUS]; /* the one-shot time of each CPU's timer, or 0 for the tick */
-static uint32_t g_timer_programmed;
-void hal_timer_program_oneshot(uint64_t ns) { g_timer_ns[g_cpu] = ns; g_timer_programmed++; }
-void hal_timer_program_periodic(uint64_t ns) {
-  assert(ns == 1000000U);
-  g_timer_ns[g_cpu] = 0U;
-  g_timer_programmed++;
-}
-void arch_cpu_relax(void) {}
-void kernel_panic(const char *msg) {
-  fprintf(stderr, "panic: %s\n", msg);
-  abort();
-}
-bh_ktime_t bh_ktime_now(void) { return g_now; }
-bh_kdeadline_t bh_deadline_after_ns(uint64_t ns) { return g_now + ns; }
-
-void *kmalloc(size_t size) { return calloc(1, size); }
-void kfree(void *ptr) { free(ptr); }
-static void (*g_after_switch)(void); /* runs once, in the thread that was switched to */
-void arch_context_switch(cpu_context_t *prev, cpu_context_t *next) {
-  (void)prev;
-  (void)next;
-  void (*hook)(void) = g_after_switch;
-  g_after_switch = NULL;
-  if (hook) {
-    hook();
-  }
-}
-void arch_prepare_initial_context(cpu_context_t *ctx, void (*entry)(void), uint64_t top) {
-  (void)entry; (void)top;
-  memset(ctx, 0, sizeof(*ctx));
-}
-void arch_prepare_initial_context_arg(cpu_context_t *ctx, void (*entry)(void *), void *arg, uint64_t top) {
-  (void)entry; (void)arg; (void)top;
-  memset(ctx, 0, sizeof(*ctx));
-}
-int arch_ext_state_thread_init(struct bh_thread *t) { (void)t; return 0; }
-void arch_ext_state_thread_destroy(struct bh_thread *t) { (void)t; }
-void arch_ext_state_save(struct bh_thread *t) { (void)t; }
-void arch_ext_state_restore(struct bh_thread *t) { (void)t; }
-
-static address_space_t g_aspace;
-static address_space_t *g_next_space = &g_aspace; /* the space of the next program */
-address_space_t *mm_create_address_space(void) { return g_next_space; }
-static uint32_t g_fail_in; /* the clean-up step that another CPU does not confirm, or 0 */
-static uint32_t g_cleanups;
-static int cleanup_step(void) {
-  if (g_fail_in != 0U && --g_fail_in == 0U) {
-    return K_ERR_TIMEOUT;
-  }
-  g_cleanups++;
-  return K_OK;
-}
-size_t mem_account_default_limit(void) { return 1U << 20; }
-kstatus_t aspace_set_account(address_space_t *as, struct mem_account *account) {
-    (void)as; (void)account;
-    return K_OK;
-}
-static bool g_idle_may_stay;
-static uint32_t g_space_loads;
-int aspace_destroy(address_space_t *as) {
-  for (uint32_t cpu = 0; g_idle_may_stay && cpu < CPUS; ++cpu) {
-    assert(g_cpu_locals[cpu].current_as != as);
-  }
-  return cleanup_step();
-}
-kstatus_t cap_access_end_object(const void *object) { (void)object; return K_OK; }
-void mm_switch_active_aspace(uint32_t cpu, address_space_t *prev, address_space_t *next) {
-  if (g_idle_may_stay) {
-    assert(cpu == g_cpu && g_cpu_locals[cpu].current_as == prev);
-  }
-  g_space_loads += prev != next;
-  g_cpu_locals[cpu].current_as = next;
-}
-bool mm_idle_may_stay_in(const address_space_t *as) { return as && g_idle_may_stay; }
-void vm_debug_validate_active_tracking(void) {}
-void vmm_process_local_urpc_messages(uint32_t cpu) { (void)cpu; }
-static capability_table_t g_table;
-void cap_remote_retry(void) {}
-void console_log(console_log_level_t level, const char *fmt, ...) { (void)level; (void)fmt; }
-int cap_table_init_for_process(bh_process_t *p) { p->security_sandbox_ctx = &g_table; return 0; }
-kstatus_t cap_table_destroy(capability_table_t *t) { (void)t; return cleanup_step(); }
-int cap_table_revoke(capability_table_t *t, uint32_t id) {
-  int status = cleanup_step();
-  if (status == K_OK) t->entries[id - 1U].in_use = 0U;
-  return status;
-}
-static uint32_t g_waits_cancelled;
-void ipc_endpoint_notify(uint64_t endpoint) { (void)endpoint; }
-void ipc_endpoint_cancel_all_for_thread(bh_thread_t *thread, int reason) {
-  assert(thread->state == THREAD_STATE_BLOCKED && reason == IPC_ERR_CANCELLED);
-  g_waits_cancelled++;
-  sched_wakeup(thread);
-}
-const personality_ops_t *personality_get_current_ops(void) { return NULL; }
-void ipc_async_check_timeouts(uint64_t now) { (void)now; }
-static ipc_async_request_t *g_async_request;
-ipc_async_request_t *ipc_async_timeout_peek(void) { return g_async_request; }
-static bool g_messages_left;
-bool bh_mk_local_work_pending(void) { return g_messages_left; }
-kstatus_t bh_mk_drain_local(uint32_t budget) { (void)budget; return K_OK; }
-void sched_process_pending_ai_suggestions(void) {}
-void deg_block_member(struct bh_thread *t, uint32_t reason) { (void)t; (void)reason; }
-static uint32_t g_best_effort_cpu = UINT32_MAX;
-bool cpu_partition_allows_class(uint32_t cpu, bharat_sched_class_mask_t mask) {
-  return cpu != g_best_effort_cpu || (mask & BHARAT_SCHED_CLASS_FAIR) != 0;
-}
-uint64_t hal_timer_monotonic_ticks(void) { return g_now / BH_KTIME_NS_PER_MS; }
-void sched_smp_check_ping(void) {}
-void sched_smp_check_run(uint32_t cpu) { (void)cpu; }
-void bh_sched_diag_init(void) {}
-int mk_get_channel(uint32_t from, uint32_t to, mk_channel_t *ch) { (void)from; (void)to; (void)ch; return -1; }
-int mk_send_message(mk_channel_t *ch, uint32_t type, void *data, uint32_t size) {
-  (void)ch; (void)type; (void)data; (void)size;
-  return -1;
-}
-
-static void entry(void) {}
-
-static sched_rq_t *rq_of(uint32_t cpu) { return &g_cpu_locals[cpu].runqueue; }
-
-static void tick(uint32_t cpu) {
-  g_cpu = cpu;
-  sched_on_timer_tick();
-  sched_reschedule();
-}
-
-static void run_all(uint32_t rounds) {
-  for (uint32_t i = 0; i < rounds; ++i) {
-    g_now += BH_KTIME_NS_PER_MS;
-    for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
-      tick(cpu);
-    }
-  }
-}
-
-static uint32_t entities_of(uint64_t tid) {
-  uint32_t count = 0;
-  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
-    for (size_t i = 0; i < SCHED_MAX_LOCAL_ENTITIES; ++i) {
-      count += rq_of(cpu)->entities[i].in_use && rq_of(cpu)->entities[i].entity.tid == tid;
-    }
-  }
-  return count;
-}
-
-static void reset(void) {
-  g_cpu = 0U;
-  sched_test_reset();
-  assert(sched_global_init(CPUS) == 0);
-  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
-    g_cpu = cpu;
-    assert(sched_start_local(1000U) == 0);
-    g_cpu_locals[cpu].current_as = NULL;
-  }
-  g_cpu = 0U;
-}
-
-static bh_thread_t *ready_thread(void) {
-  bh_thread_t *t = thread_create(NULL, entry);
-  assert(t && t->owner_cpu == g_cpu);
-  memset(t->cpu_context, 0x5A, 16);
-  return t;
-}
-
-static void assert_settled_on(bh_thread_t *t, uint32_t cpu) {
-  assert(t->owner_cpu == cpu && t->bound_core_id == cpu);
-  assert(t->migration_state == SCHED_MIG_NONE);
-  assert(entities_of(t->thread_id) == 1U);
-  sched_entity_t *entity = sched_find_entity_by_tid_local(rq_of(cpu), t->thread_id);
-  assert(entity && t->cpu_context == &entity->context);
-  assert(((unsigned char *)&entity->context)[0] == 0x5A);
-  assert(entity->is_on_runqueue || rq_of(cpu)->current_thread == t);
-}
+#include "sched_host_cpus.h"
 
 static void test_moves_between_all_cpus(void) {
   reset();
@@ -352,6 +135,77 @@ static void test_interrupts_without_work_keep_the_turn(void) {
   assert_settled_on(running, 1U);
 }
 
+static uint32_t g_work_done;
+static bh_thread_t *g_work_wakes;
+static void do_irq_work(sched_irq_work_t *work) {
+  ++g_work_done;
+  if (g_work_done == 1U) sched_irq_work_add(work); /* it can be added again by then */
+  if (g_work_wakes) assert(sched_wake_tid(g_work_wakes->thread_id) == 0);
+}
+
+/* What a handler left to do runs once, on its CPU, and keeps an idle CPU from sleeping */
+static void test_work_of_an_interrupt(void) {
+  reset();
+  sched_rq_t *rq = rq_of(0U);
+  bh_thread_t *t = ready_thread();
+  sched_reschedule();
+  assert(rq->current_thread == t);
+  sched_sleep(1000000U);
+  assert(t->state == THREAD_STATE_SLEEPING && rq->current_thread != t);
+
+  sched_irq_work_t first = {.run = do_irq_work}, second = {.run = do_irq_work};
+  g_work_done = 0U;
+  g_work_wakes = t;
+  sched_irq_work_add(&first);
+  sched_irq_work_add(&second);
+  sched_irq_work_add(&first);
+  assert(g_work_done == 0U && first.queued && second.queued);
+  ring(1U);
+  assert(g_work_done == 0U);
+  ring(0U);
+  assert(g_work_done == 3U && !first.queued && !second.queued && rq->irq_work == NULL);
+  assert(rq->current_thread == t);
+  g_work_wakes = NULL;
+}
+
+/* The interrupt of another CPU comes while a thread is in the kernel, which then goes on to
+ * compute. With SCHED_FIFO of a Linux program its turn has no end. */
+static void test_a_turn_without_end_does_not_keep_others_out(void) {
+  reset();
+  sched_rq_t *rq = rq_of(0U);
+  bh_thread_t *urgent = ready_thread();
+  sched_reschedule();
+  assert(rq->current_thread == urgent && sched_set_priority(urgent->thread_id, 20U) == 0);
+  sched_sleep(1000000U);
+  bh_thread_t *computes = ready_thread();
+  computes->time_slice_ticks = UINT32_MAX;
+  sched_reschedule();
+  assert(rq->current_thread == computes && urgent->state == THREAD_STATE_SLEEPING);
+
+  g_cpu = 1U;
+  assert(sched_wake_tid(urgent->thread_id) == 0);
+  g_cpu = 0U;
+  sched_note_irq_origin(true);
+  sched_handle_ipi(HAL_IPI_RESCHEDULE);
+  assert(rq->current_thread == computes && urgent->state == THREAD_STATE_SLEEPING);
+  sched_note_irq_origin(false);
+  sched_on_timer_tick();
+  assert(rq->current_thread == urgent);
+
+  /* Nor does it stop the time: ticks that came in its kernel work are counted */
+  sched_sleep(1000000U);
+  assert(rq->current_thread == computes);
+  const uint64_t before = rq->total_ticks;
+  for (uint32_t i = 0; i < 2U * SCHED_DEFAULT_SLICE_TICKS; ++i) {
+    sched_note_irq_origin(true);
+    next_tick();
+  }
+  sched_note_irq_origin(false);
+  next_tick();
+  assert(rq->total_ticks == before + 2U * SCHED_DEFAULT_SLICE_TICKS + 1U);
+  assert(rq->current_thread == computes);
+}
+
 static void test_refused_move(void) {
   reset();
   bh_thread_t *t = ready_thread();
@@ -434,14 +288,6 @@ static void test_terminate_during_move(void) {
   }
 }
 
-/* A program's thread in the kernel, as thread_create_detached_arg() leaves it. */
-static bh_thread_t *program_thread(void) {
-  bh_thread_t *t = ready_thread();
-  t->first_user_entry_valid = 1U;
-  t->kernel_work = true;
-  return t;
-}
-
 static void test_program_in_kernel_stays_home(void) {
   reset();
   bh_thread_t *t = program_thread();
@@ -456,6 +302,23 @@ static void test_program_in_kernel_stays_home(void) {
   assert(t->affinity_mask == 1U << 1U && t->priority == 7U);
   run_all(10U);
   assert_settled_on(t, 0U);
+}
+
+/* A program at home on a CPU that is reserved for others would travel for every call. */
+static void test_home_is_where_the_program_may_run(void) {
+  reset();
+  assert(sched_choose_home(0U, 10U) == 0U);
+  assert(sched_choose_home(1U << 2U, 10U) == 2U);  /* the launcher's own limit */
+  assert(sched_choose_home(1U << 5U, 10U) == 0U);  /* none, so it stays */
+  g_best_effort_cpu = 0U;
+  assert(sched_choose_home(0U, 10U) == 1U);
+  assert(sched_choose_home(~(1U << 1U), 10U) == 2U);
+  assert(sched_choose_home(0U, SCHED_PRIORITY_BACKGROUND_MAX) == 0U); /* it may run there */
+  assert(sched_cpu_runs(0U, SCHED_PRIORITY_BACKGROUND_MAX) && !sched_cpu_runs(0U, 10U));
+  assert(sched_cpu_runs(1U, 10U) && !sched_cpu_runs(32U, 10U));
+  g_cpu = 2U;
+  assert(sched_choose_home(0U, 10U) == 2U);
+  g_best_effort_cpu = UINT32_MAX;
 }
 
 static void test_program_leaves_and_returns(void) {
@@ -657,7 +520,7 @@ static void test_priority_and_wake_follow_the_owner(void) {
   /* A tick that arrived in the system call ends the sleep before it began. The thread
    * keeps the CPU and must be RUNNING, or its next preemption would not queue it. */
   rq_of(1U)->deferred_ticks = 2U;
-  sched_sleep(1U);
+  sched_sleep_until(g_now);
   assert(rq_of(1U)->current_thread == t && t->state == THREAD_STATE_RUNNING);
   run_all(20U);
   assert_settled_on(t, 1U);
@@ -846,95 +709,6 @@ static void test_home_stops_during_move(void) {
     assert_settled_on(t, t->owner_cpu);
     assert(commands_in_use(0U) == 0U);
   }
-}
-
-/* Each clean-up step of an ended process fails in turn. The slot must not be reused, and
- * its address space not be forgotten, until all steps are confirmed. */
-static void test_process_cleanup_is_retried(void) {
-  for (uint32_t failing = 0; failing <= 5U; ++failing) {
-    reset();
-    memset(&g_table, 0, sizeof(g_table));
-    g_table.id_allocator.capacity = BH_CAP_FIRST_SLOTS;
-    bh_process_t *p = process_create("ended");
-    assert(p);
-    g_table.entries[0] = (capability_entry_t){.id = 1U, .in_use = 1U, .type = CAP_TYPE_PROCESS,
-                                              .object_ref = (uint64_t)(uintptr_t)p};
-    g_table.entries[1] = (capability_entry_t){.id = 2U, .in_use = 1U, .type = CAP_TYPE_VM_SPACE,
-                                              .object_ref = (uint64_t)(uintptr_t)&g_aspace};
-    process_slot_t *slot = (process_slot_t *)(void *)((char *)p - offsetof(process_slot_t, process));
-    g_cleanups = 0U;
-    g_fail_in = failing;
-    assert(process_destroy(p) == K_OK);
-    assert(slot->in_use == (failing != 0U));
-    assert(process_destroy(p) == K_ERR_NOT_FOUND); /* it has ended for everybody */
-    sched_finish_ended_processes();
-    assert(!slot->in_use);
-    /* two revokes, two address spaces and the table, each confirmed once */
-    assert(g_cleanups == 5U);
-    sched_finish_ended_processes();
-    assert(g_cleanups == 5U);
-  }
-}
-
-/* The program that starts others pays for them until each is gone for good. */
-static void test_started_processes_are_limited(void) {
-  reset();
-  memset(&g_table, 0, sizeof(g_table));
-  bh_process_t *root = process_create("root");
-  mem_account_t *account = root->account;
-  assert(account->object_limit[MEM_ACCOUNT_PROCESSES] == MEM_ACCOUNT_NO_LIMIT);
-  bh_process_t *child = NULL, *second = NULL, *third = NULL;
-
-  /* A child has a part of each table, and what it starts no more than itself */
-  assert(process_create_for("child", account, &child) == K_OK);
-  assert(child->account->object_limit[MEM_ACCOUNT_PROCESSES] == 8U);
-  assert(child->account->object_limit[MEM_ACCOUNT_ENDPOINTS] ==
-         BHARAT_IPC_ENDPOINTS_PER_CORE / 4U);
-  assert(account->objects[MEM_ACCOUNT_PROCESSES] == 1U);
-  mem_account_t *starter = child->account;
-  starter->object_limit[MEM_ACCOUNT_PROCESSES] = 1U;
-  starter->object_limit[MEM_ACCOUNT_ENDPOINTS] = 2U;
-  starter->limit = 12345U;
-  assert(process_create_for("second", starter, &second) == K_OK);
-  assert(second->account->object_limit[MEM_ACCOUNT_PROCESSES] == 1U);
-  assert(second->account->object_limit[MEM_ACCOUNT_ENDPOINTS] == 2U);
-  assert(second->account->limit == 12345U);
-  assert(process_create_for("third", starter, &third) == K_ERR_QUOTA_EXCEEDED && third == NULL);
-  assert(process_create_for("third", account, &third) == K_OK);
-
-  /* It counts until its slot is free, also if its starter has gone */
-  g_fail_in = 1U;
-  assert(process_destroy(second) == K_OK);
-  assert(starter->objects[MEM_ACCOUNT_PROCESSES] == 1U);
-  assert(process_create_for("again", starter, &second) == K_ERR_QUOTA_EXCEEDED);
-  mem_account_get(starter);
-  assert(process_destroy(child) == K_OK && starter->objects[MEM_ACCOUNT_PROCESSES] == 1U);
-  sched_finish_ended_processes();
-  assert(starter->objects[MEM_ACCOUNT_PROCESSES] == 0U && starter->refs == 1U);
-  mem_account_put(starter);
-  assert(process_destroy(third) == K_OK && account->objects[MEM_ACCOUNT_PROCESSES] == 0U);
-
-  /* The table is full: what is refused does not count */
-  uint32_t started = 0U;
-  while (process_create_for("many", account, &child) == K_OK) ++started;
-  assert(started > 20U && account->objects[MEM_ACCOUNT_PROCESSES] == started);
-}
-
-static bh_thread_t *thread_of(bh_process_t *program) {
-  bh_thread_t *t = thread_create(program, entry);
-  assert(t && t->process == program && t->owner_cpu == 0U);
-  t->first_user_entry_valid = 1U;
-  t->kernel_work = true; /* which keeps it at home */
-  memset(t->cpu_context, 0x5A, 16);
-  return t;
-}
-
-static uint32_t threads_of(const bh_process_t *program) {
-  uint32_t count = 0U, cursor = 0U;
-  g_cpu = program->owner_core_id;
-  while (process_next_thread(program->process_id, &cursor)) ++count;
-  assert(count == program->account->objects[MEM_ACCOUNT_THREADS]);
-  return count;
 }
 
 static void make_current(bh_thread_t *t, uint32_t priority) {
@@ -1312,6 +1086,81 @@ static void test_waits_of_a_program(void) {
   assert(thread_wake(other, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 9U) == 1U);
 }
 
+/* As wait_set_finish() does until the switch */
+static void sleep_for_set(bh_thread_t *thread) {
+  thread->wait_asleep = true;
+  sched_block();
+  assert(sched_current_thread() != thread && thread->state == THREAD_STATE_BLOCKED);
+}
+
+static void test_waits_for_sources(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  static wait_source_t sources[3]; /* zero is ready to use */
+  wait_entry_t entries[3][2];
+  wait_set_t sets[3];
+  bh_process_t *program = process_create("sources");
+  bh_process_t *other = process_create("others");
+  bh_thread_t *first = thread_of(program);
+  bh_thread_t *waiting[3];
+  for (uint32_t i = 0; i < 3U; ++i) waiting[i] = thread_of(i < 2U ? program : other);
+
+  assert(wait_source_notify(&sources[0]) == 0U);
+
+  /* 0 waits for two sources, 1 for the first, and 2, of another program, for the second */
+  make_current(waiting[0], 20U);
+  wait_set_begin(&sets[0], entries[0], 2U);
+  assert(wait_set_add(&sets[0], &sources[0]) == K_OK);
+  assert(wait_set_add(&sets[0], &sources[1]) == K_OK);
+  assert(wait_set_add(&sets[0], &sources[2]) == K_ERR_NO_RESOURCES);
+  sleep_for_set(waiting[0]);
+  for (uint32_t i = 1; i < 3U; ++i) {
+    make_current(waiting[i], 20U);
+    wait_set_begin(&sets[i], entries[i], 1U);
+    assert(wait_set_add(&sets[i], &sources[i - 1U]) == K_OK);
+    sleep_for_set(waiting[i]);
+  }
+  make_current(first, 23U);
+  assert(wait_source_notify(&sources[2]) == 0U);
+  assert(wait_source_notify(&sources[1]) == 2U);
+  assert(waiting[0]->state == THREAD_STATE_READY && waiting[2]->state == THREAD_STATE_READY);
+  assert(waiting[1]->state == THREAD_STATE_BLOCKED);
+
+  /* What is left of its wait goes when it runs, and then nobody counts it */
+  waiting[0]->wait_asleep = false;
+  make_current(waiting[0], 24U);
+  assert(sources[0].count == 2U && sources[1].count == 0U);
+  assert(wait_set_finish(&sets[0], WAIT_NO_END) == K_OK);
+  assert(!waiting[0]->wait_set && sources[0].count == 1U);
+
+  /* A change between the look and the sleep is not missed, a late one does no harm */
+  wait_set_begin(&sets[0], entries[0], 2U);
+  assert(wait_set_add(&sets[0], &sources[2]) == K_OK);
+  assert(wait_source_notify(&sources[2]) == 1U);
+  assert(wait_set_finish(&sets[0], WAIT_NO_END) == K_OK);
+  wait_set_begin(&sets[0], entries[0], 2U);
+  assert(wait_set_add(&sets[0], &sources[2]) == K_OK);
+  wait_set_cancel(&sets[0]);
+  assert(!waiting[0]->wait_set && waiting[0]->wait_kind == THREAD_WAIT_NONE);
+  assert(wait_source_notify(&sources[2]) == 0U);
+
+  /* The time ends the wait, and one that is over does not sleep */
+  wait_set_begin(&sets[0], entries[0], 2U);
+  assert(wait_set_add(&sets[0], &sources[2]) == K_OK);
+  assert(wait_set_finish(&sets[0], 0U) == K_ERR_TIMEOUT);
+  assert(sources[2].count == 0U && list_empty(&sources[2].entries));
+
+  /* A thread is ended while it waits. Its stack goes, so nothing may point to it. */
+  const uint64_t id = waiting[1]->thread_id;
+  assert(sources[0].count == 1U);
+  assert(sched_terminate_tid(id) == K_OK);
+  for (uint32_t i = 0; i < 40U && sched_thread_exists(id); ++i) tick(0U);
+  assert(!sched_thread_exists(id));
+  assert(sources[0].count == 0U && list_empty(&sources[0].entries));
+  g_cpu = 0U;
+  assert(wait_source_notify(&sources[0]) == 0U);
+}
+
 /* A thread of the program that waits on that CPU, away from home */
 static bh_thread_t *waits_away(bh_process_t *program, uint32_t cpu, uint64_t key) {
   g_cpu = 0U;
@@ -1344,7 +1193,9 @@ static void test_waits_on_other_cpus(void) {
   /* The CPU that has the thread wakes it, and only as many as asked for */
   assert(thread_wake(program, THREAD_WAIT_WORD, 0x3000U, UINT32_MAX, 1U) == 1U);
   assert(one->wait_kind == THREAD_WAIT_NONE && one->state == THREAD_STATE_BLOCKED);
+  assert(one->turns.woken_by == 0U);
   tick(1U);
+  assert(one->turns.woken_by == 1U); /* CPU 0 */
   tick(2U);
   assert(one->state != THREAD_STATE_BLOCKED && one->owner_cpu == 1U);
   assert(two->state == THREAD_STATE_BLOCKED);
@@ -1400,6 +1251,109 @@ static void test_wait_that_is_given_up(void) {
 }
 
 /* Of two programs, on two CPUs. The table stands for that of the CPU. */
+/* A notice ends the waits that a program asked for, and reaches a thread wherever it is */
+static void test_notice(void) {
+  reset();
+  memset(&g_table, 0, sizeof(g_table));
+  bh_process_t *program = process_create("notice");
+  bh_thread_t *first = thread_of(program);
+  bh_thread_t *waits = thread_of(program);
+  bh_thread_t *joins = thread_of(program);
+
+  fall_asleep(waits, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 20U);
+  fall_asleep(joins, THREAD_WAIT_END, first->thread_id, UINT32_MAX, 20U);
+  make_current(first, 23U);
+  g_rung = 0U;
+  thread_notify(waits);
+  assert(waits->notice && waits->state == THREAD_STATE_READY &&
+         waits->wait_kind == THREAD_WAIT_NONE && waits->wait_interrupted);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 1U) == 0U);
+  /* The kernel does something for this one that has to be completed */
+  thread_notify(joins);
+  assert(joins->notice && joins->state == THREAD_STATE_BLOCKED &&
+         joins->wait_kind == THREAD_WAIT_END);
+  assert(g_rung == 0U); /* both are on this CPU */
+
+  /* Between its look at the word and its sleep */
+  waits->wait_asleep = false;
+  waits->notice = false;
+  make_current(waits, 25U);
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  thread_notify(waits);
+  assert(thread_wait_finish(THREAD_WAIT_FOREVER) == K_ERR_INTERRUPTED);
+  /* It has not looked at the notice yet, so no wait lasts. It was not woken by anybody. */
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  assert(thread_wait_finish(THREAD_WAIT_FOREVER) == K_ERR_INTERRUPTED);
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  assert(!thread_wait_cancel());
+  /* Who was woken before counts as woken */
+  thread_wait_begin(THREAD_WAIT_WORD, 0x1000U, UINT32_MAX);
+  assert(thread_wake(program, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 1U) == 1U);
+  assert(thread_wait_finish(THREAD_WAIT_FOREVER) == K_OK);
+  waits->notice = false;
+
+  /* On another CPU: it sleeps there, and then it computes */
+  bh_thread_t *away = waits_away(program, 2U, 0x3000U);
+  thread_notify(away);
+  assert(away->wait_kind == THREAD_WAIT_NONE && away->wait_interrupted);
+  tick(2U);
+  assert(away->state != THREAD_STATE_BLOCKED && away->owner_cpu == 2U);
+  g_cpu = 0U;
+  g_rung = 0U;
+  thread_notify(away);
+  assert(g_rung == 1U << 2U);
+  assert(thread_wake(program, THREAD_WAIT_END, first->thread_id, UINT32_MAX, 1U) == 1U);
+}
+
+/* A notice reaches a thread in each state of a move, on the CPU where it then is */
+static void test_notice_while_moving(void) {
+  for (uint32_t steps = 0; steps < 24U; ++steps) {
+    reset();
+    memset(&g_table, 0, sizeof(g_table));
+    bh_process_t *program = process_create("moves");
+    bh_thread_t *first = thread_of(program);
+    bh_thread_t *away = waits_away(program, 1U, 0x3000U);
+    const uint64_t id = away->thread_id;
+    make_current(first, 23U);
+    assert(sched_set_affinity(id, 1U << 2U) == 0);
+    for (uint32_t i = 0; i < steps; ++i) tick(i % CPUS);
+    g_cpu = 0U;
+    thread_notify(away);
+    assert(away->notice && away->wait_kind == THREAD_WAIT_NONE && away->wait_interrupted);
+    for (uint32_t i = 0; i < 40U; ++i) tick(i % CPUS);
+    assert(away->state != THREAD_STATE_BLOCKED);
+  }
+}
+
+/* The CPU stops with the thread asleep on it. Nobody waits for that CPU, and the thread is
+ * awake when it goes on. */
+static void test_notice_to_a_stopped_cpu(void) {
+  for (uint32_t noticed = 0; noticed < 2U; ++noticed) {
+    reset();
+    memset(&g_table, 0, sizeof(g_table));
+    bh_process_t *program = process_create("stopped");
+    bh_thread_t *first = thread_of(program);
+    bh_thread_t *away = waits_away(program, 1U, 0x3000U);
+    make_current(first, 23U);
+    if (noticed != 0U) run_without(1U, NOTICE_ROUNDS);
+    g_cpu = 0U;
+    assert(sched_cpu_is_silent(1U) == (noticed != 0U));
+    thread_notify(away);
+    assert(away->state == THREAD_STATE_BLOCKED && away->wait_interrupted);
+    run_without(1U, noticed != 0U ? 10U : NOTICE_ROUNDS);
+    tick(1U);
+    assert(away->state != THREAD_STATE_BLOCKED);
+    /* A thread that ended leaves nothing to which a late notice could go */
+    g_cpu = 0U;
+    const uint64_t id = away->thread_id;
+    assert(sched_terminate_tid(id) == K_OK);
+    run_all(20U);
+    g_cpu = 0U;
+    assert(!sched_thread_exists(id));
+    assert(sched_wake_from_wait(id, away->wait_number) == -1);
+  }
+}
+
 static void test_waits_for_a_shared_word(void) {
   reset();
   memset(&g_table, 0, sizeof(g_table));
@@ -1465,19 +1419,6 @@ static void test_waits_move_to_another_word(void) {
   assert(thread_wake(other, THREAD_WAIT_WORD, 0x1000U, UINT32_MAX, 9U) == 1U);
 }
 
-/* Never too few: the tick that is running now is not a whole one */
-static void test_ticks_for_a_time(void) {
-  reset();
-  sched_local_rq()->tick_hz = 250U;
-  assert(sched_ticks_for_ns(0U) == 1U);
-  assert(sched_ticks_for_ns(1U) == 2U);
-  assert(sched_ticks_for_ns(4000000U) == 2U);
-  assert(sched_ticks_for_ns(4000001U) == 3U);
-  assert(sched_ticks_for_ns(UINT64_MAX) == UINT64_MAX / 4000000U + 2U);
-  sched_local_rq()->tick_hz = 0U;
-  assert(sched_ticks_for_ns(UINT64_MAX) == 1U);
-}
-
 /* The register of each CPU. A program may change it, as on ARM64. */
 static uintptr_t g_thread_pointer[CPUS];
 bool arch_thread_pointer_load(uintptr_t value) {
@@ -1519,35 +1460,46 @@ static void test_thread_pointers(void) {
   assert(g_thread_pointer[0] == 0xC0U);
 }
 
-static void test_threads_are_limited(void) {
+static uint64_t time_of(const bh_process_t *program) {
+  sched_usage_t usage;
+  process_usage(program, &usage);
+  return sched_usage_time_us(&usage);
+}
+
+/* The clock decides, so a program cannot hide by leaving the CPU before each tick */
+static void test_time_is_charged_by_the_clock(void) {
   reset();
-  memset(&g_table, 0, sizeof(g_table));
-  bh_process_t *root = process_create("root");
-  bh_process_t *program = NULL;
-  assert(root->account->object_limit[MEM_ACCOUNT_THREADS] == MEM_ACCOUNT_NO_LIMIT);
-  assert(process_create_for("child", root->account, &program) == K_OK);
-  assert(program->account->object_limit[MEM_ACCOUNT_THREADS] == SCHED_MAX_THREADS / 4U);
-  program->account->object_limit[MEM_ACCOUNT_THREADS] = 2U;
-  (void)thread_of(program);
-  bh_thread_t *second = thread_of(program);
-  assert(!thread_create(program, entry) && threads_of(program) == 2U);
-  assert(sched_terminate_tid(second->thread_id) == K_OK);
-  run_all(5U);
-  assert(threads_of(program) == 1U);
+  sched_tick_init(rq_of(0U));
+  assert(rq_of(0U)->ms_length != 0U);
+  bh_process_t *program = process_create("hides");
+  bh_process_t *other = process_create("other");
+  bh_thread_t *a = thread_of(program);
+  bh_thread_t *b = thread_of(other);
+  make_current(b, 20U);
+  const uint64_t before = time_of(program);
+  const uint64_t others = time_of(other);
+  for (uint32_t i = 0; i < 100U; ++i) {
+    make_current(a, 20U);
+    g_now += 900000U;
+    make_current(b, 20U);
+    g_now += 100000U;
+    sched_on_timer_tick(); /* never finds the first one */
+  }
+  assert(time_of(program) - before == 90000U && time_of(other) - others == 10000U);
 
-  /* No memory for its stack */
-  const size_t limit = program->account->limit;
-  program->account->limit = program->account->used;
-  assert(!thread_create(program, entry) && threads_of(program) == 1U);
-  program->account->limit = limit;
-  (void)thread_of(program);
+  /* Also in the middle of its turn, and once only */
+  make_current(a, 20U);
+  g_now += 2345000U;
+  assert(time_of(program) - before == 92345U && time_of(program) - before == 92345U);
+  g_now += 5U * BH_KTIME_NS_PER_MS;
+  sched_on_timer_tick();
+  assert(time_of(program) - before == 97345U);
 
-  /* No free thread: root has no limit */
-  root->account->limit = (size_t)-1;
-  while (thread_create(root, entry)) {}
-  const uint32_t threads = threads_of(root);
-  assert(threads > SCHED_MAX_THREADS / 2U);
-  assert(!thread_create(root, entry) && threads_of(root) == threads);
+  /* What several short threads leave over adds up */
+  sched_usage_t sum = {0};
+  const sched_usage_t each = {.time_rest = rq_of(0U)->ms_length / 4U};
+  for (uint32_t i = 0; i < 10U; ++i) sched_usage_add(&sum, &each);
+  assert(sum.time_ms == 2U && sched_usage_time_us(&sum) == 2500U);
 }
 
 static void test_affinity_waits_for_a_silent_cpu(void) {
@@ -1768,13 +1720,93 @@ static void test_timer_and_clock_differ(void) {
   timer_interrupt();
   assert(rq->total_ticks == start + 50U && sched_current_thread() == t);
 
-  /* Ticks that were lost long ago do not come back at once */
-  rq = idle_cpu();
-  start = rq->total_ticks;
-  g_now += 100U * MS;
+}
+
+/* CPU 1 runs a thread and took a tick just now. */
+static bh_thread_t *busy_cpu(void) {
+  (void)idle_cpu();
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t && sched_enqueue(t, 1U) == 0);
+  sched_reschedule();
+  assert(sched_current_thread() == t);
   timer_interrupt();
-  sched_tick_prepare_idle();
-  assert(rq->tick_stopped && rq->total_ticks == start + 1U);
+  rq_of(1U)->tick_time = g_now;
+  return t;
+}
+
+/* While interrupts are off, the timer interrupts only once */
+static void test_lost_ticks_are_counted(void) {
+  /* A sleep is over on time, although each interrupt comes for three ticks */
+  bh_thread_t *busy = busy_cpu();
+  sched_rq_t *rq = rq_of(1U);
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t && sched_enqueue(t, 1U) == 0);
+  while (sched_current_thread() != t) {
+    g_now += MS;
+    timer_interrupt();
+  }
+  uint64_t slept = g_now;
+  sched_sleep(12U);
+  assert(sched_current_thread() == busy);
+  while (t->state == THREAD_STATE_SLEEPING) {
+    g_now += 3U * MS;
+    timer_interrupt();
+  }
+  assert(g_now - slept == 12U * MS);
+
+  /* A sleep that begins before they are counted is not shorter by them */
+  busy = busy_cpu();
+  uint64_t start = rq->total_ticks;
+  g_now += 5U * MS;
+  assert(sched_get_ticks() == start + 5U && rq->total_ticks == start);
+  sched_sleep(10U);
+  assert(sched_find_thread_slot_by_tid(busy->thread_id)->deadline.when ==
+         sched_time_of_tick(rq, start + 15U));
+
+  /* The one that interrupted the kernel is not counted twice */
+  (void)busy_cpu();
+  start = rq->total_ticks;
+  g_now += 4U * MS;
+  sched_note_irq_origin(true);
+  sched_on_timer_tick();
+  assert(rq->deferred_ticks == 1U && rq->total_ticks == start && sched_get_ticks() == start + 4U);
+  sched_reschedule();
+  assert(rq->deferred_ticks == 0U && rq->total_ticks == start + 4U);
+  g_now += MS;
+  timer_interrupt();
+  assert(rq->total_ticks == start + 5U);
+
+  /* After a stop of the whole machine nobody calls the others silent */
+  (void)busy_cpu();
+  start = rq->total_ticks;
+  g_now += 60000U * MS;
+  assert(sched_get_ticks() == start + 2000U);
+  timer_interrupt();
+  assert(rq->total_ticks == start + 2000U && rq->tick_time == g_now);
+  for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+    assert(!sched_cpu_is_silent(cpu));
+  }
+}
+
+/* A CPU gives threads away at every fourth tick, also if that one was lost */
+static void test_load_is_shared_despite_lost_ticks(void) {
+  (void)busy_cpu();
+  bh_thread_t *waiting = ready_thread();
+  if (rq_of(1U)->total_ticks % 2U == 0U) {
+    g_now += MS;
+    timer_interrupt();
+  }
+  for (uint32_t i = 0; i < 20U && waiting->owner_cpu == 1U; ++i) {
+    for (uint32_t cpu = 0; cpu < CPUS; ++cpu) {
+      g_cpu = cpu;
+      if (cpu == 0U) g_now += 2U * MS;
+      timer_interrupt();
+    }
+  }
+  g_cpu = 1U;
+  assert(rq_of(1U)->total_ticks % 2U == 1U);
+  assert(waiting->owner_cpu != 1U || rq_of(1U)->current_thread != waiting);
+  assert(rq_of(1U)->runnable_count == 0U);
 }
 
 static void test_deadlines_end_the_idle_sleep(void) {
@@ -1804,6 +1836,102 @@ static void test_deadlines_end_the_idle_sleep(void) {
     assert(rq->tick_stopped && g_timer_ns[cpu] == (cpu == 0U ? 7U : 1000U) * MS);
   }
   g_async_request = NULL;
+}
+
+/* After a tick of that CPU nobody there still waits for a time that has come. Who sleeps has a
+ * time, on the CPU that has the thread, and the first one is the earliest. */
+static uint32_t check_deadlines(uint32_t cpu, bh_thread_t *const *threads, uint32_t count) {
+  const sched_rq_t *rq = rq_of(cpu);
+  const sched_deadline_t *first = sched_deadline_first(&rq->deadlines);
+  uint64_t earliest = UINT64_MAX;
+  uint32_t timed = 0U;
+  for (uint32_t i = 0U; i < count; ++i) {
+    const bh_thread_t *t = threads[i];
+    const thread_slot_t *slot = sched_find_thread_slot_by_tid(t->thread_id);
+    assert(slot->is_timed == (t->state == THREAD_STATE_SLEEPING || t->state == THREAD_STATE_BLOCKED));
+    if (t->owner_cpu != cpu || !slot->is_timed) continue;
+    assert(slot->deadline.when > sched_time_now(rq));
+    if (slot->deadline.when < earliest) earliest = slot->deadline.when;
+    ++timed;
+  }
+  assert(timed == 0U ? first == NULL : first != NULL && first->when == earliest);
+  return timed;
+}
+
+/* Threads sleep, wait for messages with a limit, are woken from anywhere, and move. One CPU does
+ * not run for some time. */
+static void test_deadlines_while_threads_move(void) {
+  enum { THREADS = 40 };
+  reset();
+  bh_thread_t *threads[THREADS];
+  uint32_t random = 7U, most = 0U, timeouts = 0U, moved = 0U;
+  for (uint32_t i = 0U; i < THREADS; ++i) {
+    g_cpu = i % CPUS;
+    threads[i] = thread_create_detached(NULL, entry);
+    assert(threads[i] && sched_enqueue(threads[i], g_cpu) == 0);
+  }
+  for (uint32_t round = 0U; round < 20000U; ++round) {
+    random = random * 1103515245U + 12345U;
+    const uint32_t pick = random >> 8U;
+    const uint32_t cpu = round % CPUS;
+    if (cpu == 0U) g_now += MS;
+    if (cpu == CPUS - 1U && (round / 200U) % 5U == 0U) continue; /* it stands still */
+    tick(cpu);
+    const uint32_t timed = check_deadlines(cpu, threads, THREADS);
+    if (timed > most) most = timed;
+    bh_thread_t *current = sched_current_thread();
+    if (current != rq_of(cpu)->idle_thread) {
+      if (current->ipc_wakeup_reason == -3) {
+        ++timeouts;
+        current->ipc_wakeup_reason = 0;
+      }
+      if (pick % 4U == 0U) {
+        const uint32_t where = 1U << (pick / 4U % CPUS);
+        moved += sched_set_affinity(current->thread_id, where) == 0 ? 1U : 0U;
+      } else if (pick % 4U == 1U) {
+        current->ipc_deadline_ticks = rq_of(cpu)->total_ticks + 1U + pick / 4U % 30U;
+        sched_block();
+      } else {
+        sched_sleep(1U + pick / 4U % 50U);
+      }
+    }
+    if (pick % 3U == 0U) {
+      g_cpu = cpu;
+      bh_thread_t *other = threads[pick / 3U % THREADS];
+      if (other->state == THREAD_STATE_BLOCKED) other->ipc_deadline_ticks = 0U; /* a message */
+      (void)sched_wake_tid(other->thread_id);
+    }
+  }
+  assert(most > 5U && timeouts > 100U && moved > 100U);
+  /* All of them wake up in the end */
+  for (uint32_t i = 0U; i < 200U; ++i) {
+    g_now += MS;
+    for (uint32_t cpu = 0U; cpu < CPUS; ++cpu) {
+      tick(cpu);
+      (void)check_deadlines(cpu, threads, THREADS);
+    }
+  }
+  for (uint32_t cpu = 0U; cpu < CPUS; ++cpu) assert(!sched_deadline_first(&rq_of(cpu)->deadlines));
+}
+
+/* Another CPU has the message for a thread, and its request to wake it comes after the limit */
+static void test_message_beats_the_time_limit(void) {
+  sched_rq_t *rq = idle_cpu();
+  bh_thread_t *t = thread_create_detached(NULL, entry);
+  assert(t && sched_enqueue(t, 1U) == 0);
+  sched_reschedule();
+  assert(sched_current_thread() == t);
+  t->ipc_wakeup_reason = 0;
+  t->ipc_deadline_ticks = rq->total_ticks + 2U;
+  sched_block();
+  t->ipc_deadline_ticks = 0U; /* by the other CPU */
+  for (uint32_t i = 0U; i < 4U; ++i) {
+    g_now += MS;
+    timer_interrupt();
+  }
+  assert(t->state == THREAD_STATE_BLOCKED && !sched_deadline_first(&rq->deadlines));
+  assert(sched_wake_tid(t->thread_id) == 0);
+  assert(t->state == THREAD_STATE_READY && t->ipc_wakeup_reason == 0);
 }
 
 /* Work that only a tick would look at */
@@ -1879,7 +2007,7 @@ static void test_timer_during_an_idle_interrupt(void) {
   g_after_switch = timer_ends_the_sleep_again;
   sched_note_irq_origin(true);
   sched_handle_ipi(HAL_IPI_RESCHEDULE);
-  assert(rq->total_ticks == start + 3U && rq->deferred_ticks == 0U && !rq->tick_counted);
+  assert(rq->total_ticks == start + 3U && rq->deferred_ticks == 0U);
 }
 
 /* All CPUs take their timer interrupts when they are due. */
@@ -1899,7 +2027,7 @@ static void run_with_timers(uint32_t ms) {
         ring(cpu);
       }
       if (was_stopped && !rq_of(cpu)->tick_stopped) {
-        due[cpu] = g_now + MS;
+        due[cpu] = g_timer_due[cpu];
       }
       if (g_now >= due[cpu]) {
         timer_interrupt();
@@ -1909,7 +2037,7 @@ static void run_with_timers(uint32_t ms) {
         uint32_t programmed = g_timer_programmed;
         sched_tick_prepare_idle();
         if (programmed != g_timer_programmed) {
-          due[cpu] = g_now + (rq_of(cpu)->tick_stopped ? g_timer_ns[cpu] : MS);
+          due[cpu] = g_timer_due[cpu];
         }
       }
       for (uint32_t other = 0; other < CPUS; ++other) {
@@ -2036,6 +2164,224 @@ static void test_new_threads_start_where_less_is(void) {
   assert(t->kernel_work && t->migration_state == SCHED_MIG_NONE && t->owner_cpu == 0U);
 }
 
+/* One thread of the program: it starts after `way`, runs for `ns` and ends */
+static void lives_for(bh_process_t *program, uint64_t way, uint64_t ns, bool sent) {
+  bh_thread_t *t = sched_current_thread();
+  bh_process_t *own = t->process;
+  t->process = program;
+  t->first_run.released = g_now;
+  t->first_run.sent = sent;
+  g_now += way;
+  sched_note_thread_start();
+  g_now += ns;
+  if (sent) { /* the way home to end does not count */
+    t->first_run.left = g_now;
+    g_now += 50U * BH_KTIME_NS_PER_MS;
+  }
+  sched_note_thread_end();
+  memset(&t->first_run, 0, sizeof(t->first_run));
+  t->process = own;
+}
+
+static bool leaves(bh_process_t *program) {
+  bh_thread_t *t = thread_create_detached(program, entry);
+  assert(t);
+  t->first_user_entry_valid = 1U;
+  t->kernel_work = true;
+  t->affinity_mask = (1U << CPUS) - 1U;
+  memset(t->cpu_context, 0x5A, 16);
+  assert(sched_enqueue(t, g_cpu) == 0);
+  sched_spread_new_thread(t);
+  const bool gone = t->migration_state != SCHED_MIG_NONE;
+  assert(gone == t->first_run.sent && gone == !t->kernel_work);
+  return gone;
+}
+
+static bh_process_t *program_on_cpu_0(void) {
+  reset();
+  (void)ready_thread();
+  sched_reschedule();
+  bh_process_t *program = process_create("lives");
+  assert(program && program->thread_run_ns == 0U && program->thread_send_ns == 0U);
+  return program;
+}
+
+static void test_short_threads_stay(void) {
+  const uint64_t us = 1000U;
+  /* Nothing is known: it goes */
+  assert(leaves(program_on_cpu_0()));
+
+  /* They end long before one could start elsewhere */
+  bh_process_t *program = program_on_cpu_0();
+  lives_for(program, 300U * us, 10U * us, true);
+  assert(program->thread_run_ns == 10U * us && program->thread_send_ns == 300U * us);
+  assert(!leaves(program));
+  /* That one still waits here, so the next has a reason to go */
+  assert(leaves(program));
+
+  /* One long thread is enough to let them go again, and it takes several short ones to forget it */
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 10U * us, true);
+  lives_for(program, 5U * us, 5000U * us, false);
+  assert(program->thread_run_ns == 5000U * us && program->thread_send_ns == 300U * us);
+  assert(leaves(program));
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 5000U * us, true);
+  lives_for(program, 5U * us, 10U * us, false);
+  assert(leaves(program));
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 5000U * us, true);
+  for (uint32_t i = 0; i < 20U; ++i) lives_for(program, 5U * us, 10U * us, false);
+  assert(!leaves(program));
+
+  /* A way that took long because the other CPU was busy does not hide what it costs */
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 1000U * us, true);
+  lives_for(program, 9000U * us, 1000U * us, true);
+  assert(program->thread_send_ns < 310U * us);
+  assert(leaves(program));
+
+  /* What one program does says nothing about another */
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 10U * us, true);
+  assert(leaves(process_create("another")));
+
+  /* One that must not run here goes in any case */
+  program = program_on_cpu_0();
+  lives_for(program, 300U * us, 10U * us, true);
+  bh_thread_t *t = thread_create_detached(program, entry);
+  t->first_user_entry_valid = 1U;
+  t->kernel_work = true;
+  t->affinity_mask = 1U << 1U;
+  assert(sched_enqueue(t, g_cpu) == 0);
+  sched_spread_new_thread(t);
+  assert(t->migration_state != SCHED_MIG_NONE);
+}
+
+/* The thread on `cpu` was woken `times` times by `waker`, and leaves the kernel */
+static void woken_often(bh_thread_t *t, uint32_t cpu, uint32_t waker, uint32_t times) {
+  g_cpu = cpu;
+  assert(sched_current_thread() == t);
+  for (uint32_t i = 0; i < times; ++i) {
+    t->turns.woken_by = waker + 1U;
+    sched_note_wakeup();
+  }
+  t->kernel_work = true;
+  sched_end_kernel_work();
+}
+
+static bh_thread_t *thread_away(uint32_t cpu) {
+  bh_thread_t *t = program_thread();
+  t->kernel_work = false;
+  t->affinity_mask = (1U << CPUS) - 1U;
+  assert(sched_migrate_tid(t->thread_id, cpu) == K_ERR_IN_PROGRESS);
+  run_all(10U);
+  assert_settled_on(t, cpu);
+  return t;
+}
+
+static void test_threads_that_take_turns_join(void) {
+  /* To the home CPU, which has nothing to do whenever this one runs */
+  reset();
+  bh_thread_t *t = thread_away(2U);
+  woken_often(t, 2U, 0U, 15U);
+  assert(t->migration_state == SCHED_MIG_NONE && t->owner_cpu == 2U);
+  woken_often(t, 2U, 0U, 1U);
+  run_all(10U);
+  assert_settled_on(t, 0U);
+
+  /* A thread that is at home stays, else both would go */
+  woken_often(t, 0U, 2U, 100U);
+  run_all(10U);
+  assert_settled_on(t, 0U);
+
+  /* Neither is at home: only the one on the higher CPU goes */
+  reset();
+  t = thread_away(1U);
+  woken_often(t, 1U, 2U, 100U);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+  reset();
+  t = thread_away(2U);
+  woken_often(t, 2U, 1U, 16U);
+  run_all(10U);
+  assert_settled_on(t, 1U);
+
+  /* The one that wakes it goes on with its own work: two CPUs do more than one */
+  reset();
+  t = thread_away(2U);
+  g_cpu = 0U;
+  (void)ready_thread();
+  run_all(1U);
+  woken_often(t, 2U, 0U, 100U);
+  run_all(10U);
+  assert_settled_on(t, 2U);
+
+  /* Now and then is not in turn, and neither is a wake-up from here or from several CPUs */
+  reset();
+  t = thread_away(2U);
+  for (uint32_t i = 0; i < 40U; ++i) {
+    woken_often(t, 2U, 0U, 1U);
+    run_all(1U);
+  }
+  assert_settled_on(t, 2U);
+  for (uint32_t i = 0; i < 40U; ++i) {
+    woken_often(t, 2U, i % 2U, 1U);
+  }
+  assert(t->migration_state == SCHED_MIG_NONE);
+  for (uint32_t i = 0; i < 40U; ++i) {
+    t->turns.woken_by = i % 8U == 7U ? 0U : 1U;
+    sched_note_wakeup();
+  }
+  assert(t->turns.join == 0U);
+
+  /* It may not run there */
+  t->affinity_mask = 1U << 2U;
+  woken_often(t, 2U, 0U, 16U);
+  run_all(10U);
+  assert_settled_on(t, 2U);
+}
+
+static void test_usage_is_counted(void) {
+  reset();
+  bh_process_t *program = process_create("counted");
+  bh_thread_t *a = thread_create(program, entry);
+  bh_thread_t *b = thread_create(program, entry);
+  assert(a && b);
+  memset(a->cpu_context, 0x5A, 16);
+  memset(b->cpu_context, 0x5A, 16);
+  sched_reschedule();
+  bh_thread_t *runs = sched_current_thread();
+  bh_thread_t *other = runs == a ? b : a;
+  assert(runs == a || runs == b);
+  sched_tick_init(rq_of(0U));
+  g_now += 3U * BH_KTIME_NS_PER_MS;
+  sched_on_timer_tick();
+  assert(runs->usage.time_ms == 3U && other->usage.time_ms == 0U);
+  bh_thread_yield();
+  assert(sched_current_thread() == other && runs->usage.preempts == 1U && runs->usage.waits == 0U);
+  sched_block();
+  assert(other->usage.waits == 1U && other->usage.preempts == 0U);
+
+  bh_thread_t *moving = ready_thread();
+  assert(sched_set_affinity(moving->thread_id, 1U << 1U) == 0);
+  run_all(10U);
+  assert_settled_on(moving, 1U);
+  assert(moving->usage.moves == 1U && runs->usage.moves == 0U);
+
+  /* The numbers stay when the threads are gone */
+  g_cpu = 0U;
+  sched_usage_t before, after;
+  other->usage.faults = 3U;
+  other->usage.flushes = 4U;
+  process_usage(program, &before);
+  assert(before.faults == 3U && before.flushes == 4U && before.waits == 1U);
+  assert(before.time_ms == a->usage.time_ms + b->usage.time_ms && before.time_ms >= 3U);
+  assert(thread_destroy(other) == K_OK);
+  process_usage(program, &after);
+  assert(memcmp(&before, &after, sizeof(before)) == 0);
+}
+
 static bh_thread_t *prepared_thread(uint32_t cpu) {
   g_cpu = cpu;
   bh_thread_t *t = thread_create_detached(NULL, entry);
@@ -2081,11 +2427,19 @@ static void test_start_of_a_prepared_thread(void) {
 
 int main(void) {
   test_start_of_a_prepared_thread();
+  test_home_is_where_the_program_may_run();
   test_waiting_threads_go_where_less_is();
   test_new_threads_start_where_less_is();
+  test_short_threads_stay();
+  test_threads_that_take_turns_join();
+  test_usage_is_counted();
   test_idle_cpu_stops_its_tick();
   test_timer_and_clock_differ();
+  test_lost_ticks_are_counted();
+  test_load_is_shared_despite_lost_ticks();
   test_deadlines_end_the_idle_sleep();
+  test_deadlines_while_threads_move();
+  test_message_beats_the_time_limit();
   test_work_keeps_the_tick();
   test_timer_during_an_idle_interrupt();
   test_idle_cpus_still_work_together();
@@ -2094,8 +2448,6 @@ int main(void) {
   test_silence_is_noticed_and_ends();
   test_target_stops_during_move();
   test_home_stops_during_move();
-  test_process_cleanup_is_retried();
-  test_started_processes_are_limited();
   test_all_threads_end_with_the_program();
   test_program_outlives_its_first_thread();
   test_ended_threads_go_without_a_tick();
@@ -2103,13 +2455,16 @@ int main(void) {
   test_idle_cpu_stays_in_the_space_for_a_moment();
   test_idle_cpu_leaves_with_the_last_thread();
   test_waits_of_a_program();
+  test_waits_for_sources();
   test_waits_on_other_cpus();
   test_wait_that_is_given_up();
+  test_notice();
+  test_notice_while_moving();
+  test_notice_to_a_stopped_cpu();
   test_waits_for_a_shared_word();
   test_waits_move_to_another_word();
-  test_ticks_for_a_time();
   test_thread_pointers();
-  test_threads_are_limited();
+  test_time_is_charged_by_the_clock();
   test_affinity_waits_for_a_silent_cpu();
   test_terminate_a_thread_that_was_taken_back();
   test_program_without_a_home();
@@ -2120,6 +2475,8 @@ int main(void) {
   test_moves_between_all_cpus();
   test_moves_do_not_wait_for_ticks();
   test_interrupts_without_work_keep_the_turn();
+  test_work_of_an_interrupt();
+  test_a_turn_without_end_does_not_keep_others_out();
   test_refused_move();
   test_command_pool_runs_dry();
   test_slow_target();

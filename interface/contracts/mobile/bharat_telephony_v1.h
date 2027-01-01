@@ -63,7 +63,9 @@ typedef enum bh_tel_opcode {
     BH_TEL_OP_GET_DATA_SESSION = 15,
     BH_TEL_OP_RESTART_MODEM = 16,
     BH_TEL_OP_SEND_SMS_CHUNK = 17,
-    BH_TEL_OP_RECV_SMS_CHUNK = 18
+    BH_TEL_OP_RECV_SMS_CHUNK = 18,
+    BH_TEL_OP_GRANT_CLIENT = 19,
+    BH_TEL_OP_REVOKE_CLIENT = 20
 } bh_tel_opcode_t;
 
 typedef enum bh_modem_state {
@@ -222,5 +224,13 @@ typedef struct bh_data_session {
     char     apn[BH_TEL_MAX_APN_LEN];
 } bh_data_session_t;
 _Static_assert(sizeof(bh_data_session_t) == 48U, "bh_data_session_t wire size");
+
+typedef struct bh_tel_acl_grant_req {
+    uint64_t target_pid;
+    uint64_t target_process_object_id;
+    uint32_t granted_caps;
+    uint32_t reserved;
+} bh_tel_acl_grant_req_t;
+_Static_assert(sizeof(bh_tel_acl_grant_req_t) == 24U, "bh_tel_acl_grant_req_t wire size");
 
 #endif /* BHARAT_TELEPHONY_V1_H */

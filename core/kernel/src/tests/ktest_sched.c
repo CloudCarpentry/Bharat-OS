@@ -111,7 +111,7 @@ bool test_sched_vruntime_monotonic(void) {
     bh_thread_t *t1 = thread_create(p, NULL);
     t1->vruntime = 0;
     t1->weight = CFS_NICE_0_WEIGHT;
-    t1->time_slice_ms = 10;
+    t1->time_slice_ticks = 10;
     t1->cpu_time_consumed = 0;
 
     g_cpu_locals[0].runqueue.current_thread = t1;

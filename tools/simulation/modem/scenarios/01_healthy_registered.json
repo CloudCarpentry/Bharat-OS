@@ -1,0 +1,24 @@
+{
+  "id": "healthy_registered",
+  "name": "Healthy registered modem",
+  "description": "Simulated healthy modem with SIM ready, home registration, named operator, and good signal.",
+  "seed": 101,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "ready",
+    "reg_state": "home",
+    "rat": "lte",
+    "operator_name": "BharatSim",
+    "mcc": 0,
+    "mnc": 0,
+    "rssi": 20,
+    "ber": 99
+  },
+  "commands": [
+    {"at_ms": 0, "command": "AT", "read_bytes": 64},
+    {"at_ms": 2, "command": "AT+CPIN?", "read_bytes": 64},
+    {"at_ms": 4, "command": "AT+CREG?", "read_bytes": 64},
+    {"at_ms": 6, "command": "AT+COPS?", "read_bytes": 64},
+    {"at_ms": 8, "command": "AT+CSQ", "read_bytes": 64}
+  ]
+}

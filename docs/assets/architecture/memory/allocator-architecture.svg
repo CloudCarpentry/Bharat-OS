@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 710" role="img" aria-labelledby="title desc">
+<title id="title">Who gives the kernel its memory</title>
+<desc id="desc">Programs of every personality use kernel subsystems. These call kmalloc, kzalloc and kfree. kmalloc asks the reserved objects of RT_POOL first, if they are built in and the thread may have them, then SLAB for up to 2048 bytes, or the page allocator for more. SLAB and the reservation get their pages from the page allocator.</desc>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0,0L8,4L0,8z" fill="#94a3b8"/></marker><style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.e{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#334155}.c{font:600 13px ui-monospace,Consolas,monospace;fill:#f1f5f9}.m{text-anchor:middle}.r{text-anchor:end}</style></defs>
+<rect width="1040" height="710" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">Who gives the kernel its memory</text>
+<rect x="40" y="70" width="310" height="64" rx="10" fill="#1e293b" stroke="#334155"/>
+<text x="195.0" y="97.0" class="h m">Native</text>
+<text x="195.0" y="118.0" class="b m">Bharat-OS programs</text>
+<rect x="365" y="70" width="310" height="64" rx="10" fill="#1e293b" stroke="#334155"/>
+<text x="520.0" y="97.0" class="h m">Linux</text>
+<text x="520.0" y="118.0" class="b m">Linux personality</text>
+<rect x="690" y="70" width="310" height="64" rx="10" fill="#1e293b" stroke="#334155"/>
+<text x="845.0" y="97.0" class="h m">Others</text>
+<text x="845.0" y="118.0" class="b m">Android, Windows</text>
+<path d="M520 136L520 160" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<rect x="40" y="164" width="960" height="64" rx="10" fill="#1e293b" stroke="#334155"/>
+<text x="520.0" y="191.0" class="h m">Kernel subsystems</text>
+<text x="520.0" y="212.0" class="b m">Processes, threads, capabilities, drivers, mappings</text>
+<path d="M520 230L520 254" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<rect x="40" y="258" width="960" height="64" rx="10" fill="#dfe8f8" stroke="#60a5fa"/>
+<text x="520.0" y="285.0" class="d m">kmalloc()   kzalloc()   kfree()</text>
+<text x="520.0" y="306.0" class="e m">One interface, whichever allocator is built in</text>
+<path d="M190 324L190 366" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<path d="M520 324L520 366" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<path d="M850 324L850 366" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<rect x="40" y="370" width="300" height="104" rx="10" fill="#fde8cf" stroke="#f59e0b"/>
+<text x="190.0" y="397.0" class="d m">RT_POOL</text>
+<text x="190.0" y="418.0" class="e m">Up to 4,096 bytes, reserved for</text>
+<text x="190.0" y="439.0" class="e m">threads above background priority.</text>
+<text x="190.0" y="460.0" class="e m">Only if the product builds it in</text>
+<rect x="370" y="370" width="300" height="104" rx="10" fill="#dcefe3" stroke="#34d399"/>
+<text x="520.0" y="397.0" class="d m">SLAB</text>
+<text x="520.0" y="418.0" class="e m">Up to 2,048 bytes, everyone else</text>
+<text x="520.0" y="439.0" class="e m">and real-time threads whose</text>
+<text x="520.0" y="460.0" class="e m">pool is empty</text>
+<rect x="700" y="370" width="300" height="104" rx="10" fill="#1e293b" stroke="#334155"/>
+<text x="850.0" y="397.0" class="h m">Whole pages</text>
+<text x="850.0" y="418.0" class="b m">More than 2,048 bytes,</text>
+<text x="850.0" y="439.0" class="b m">rounded up to 4, 8, 16 KiB</text>
+<text x="850.0" y="460.0" class="b m">and so on</text>
+<path d="M190 476L190 526" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<text x="202" y="506" class="b">once, at CPU start</text>
+<path d="M520 476L520 526" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<text x="532" y="506" class="b">a page when a size runs out</text>
+<path d="M850 476L850 526" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<rect x="40" y="530" width="960" height="64" rx="10" fill="#1e293b" stroke="#334155"/>
+<text x="520.0" y="557.0" class="h m">Page allocator (PMM)</text>
+<text x="520.0" y="578.0" class="b m">Single pages kept by each CPU, and a buddy allocator for each memory zone</text>
+<path d="M520 596L520 620" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<rect x="40" y="624" width="960" height="56" rx="10" fill="#1e293b" stroke="#334155"/>
+<text x="520.0" y="657.0" class="h m">Physical memory</text>
+</svg>

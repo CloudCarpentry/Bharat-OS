@@ -1,0 +1,19 @@
+{
+  "id": "sim_absent",
+  "name": "SIM absent",
+  "description": "Simulated modem reporting SIM not inserted via CME error 10.",
+  "seed": 102,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "absent",
+    "reg_state": "not_registered",
+    "rat": "none",
+    "operator_name": "",
+    "rssi": 99,
+    "ber": 99
+  },
+  "commands": [
+    {"at_ms": 0, "command": "AT", "read_bytes": 32},
+    {"at_ms": 2, "command": "AT+CPIN?", "read_bytes": 64}
+  ]
+}

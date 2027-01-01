@@ -9,7 +9,6 @@
 #define PHDR_SIZE (sizeof(uintptr_t) == 8U ? 56U : 32U)
 #define MAX_LOAD_SEGMENTS 16U
 #define STACK_ALIGNMENT 16U
-#define NAME_MAX_BYTES 32U
 #define CLOCK_TICKS_PER_SECOND 100U /* what Linux tells every program */
 
 enum { /* the auxiliary vector, from <linux/auxvec.h> */
@@ -60,6 +59,41 @@ static bool needs_loader(const personality_start_t *start, const elf_summary_t *
     return false;
 }
 
+/* The stack from its end downwards. Its pages are not next to each other in the kernel. */
+typedef struct {
+    const personality_start_t *start;
+    size_t pages;
+} stack_t;
+
+static void stack_put(const stack_t *stack, uintptr_t va, const void *bytes, size_t size) {
+    const size_t page_size = stack->start->stack_page_size;
+    for (size_t done = 0U; done < size;) {
+        const size_t offset = (va + done) % page_size;
+        const size_t page = (stack->start->stack_page_va - (va + done - offset)) / page_size;
+        const size_t part = size - done < page_size - offset ? size - done : page_size - offset;
+        uint8_t *view = page == 0U ? stack->start->stack_page : stack->start->stack_pages[page];
+        memcpy(view + offset, (const uint8_t *)bytes + done, part);
+        done += part;
+    }
+}
+
+static uintptr_t put_word(const stack_t *stack, uintptr_t va, uintptr_t word) {
+    stack_put(stack, va, &word, sizeof(word));
+    return va + sizeof(word);
+}
+
+/* The addresses of count strings that follow each other, and then 0 */
+static uintptr_t put_list(const stack_t *stack, uintptr_t va, uint32_t count, const char **string,
+                          uintptr_t *string_va) {
+    for (uint32_t i = 0; i < count; ++i) {
+        const size_t size = strlen(*string) + 1U;
+        va = put_word(stack, va, *string_va);
+        *string += size;
+        *string_va += size;
+    }
+    return put_word(stack, va, 0U);
+}
+
 kstatus_t linux_prepare_start(const personality_start_t *start, uintptr_t *out_sp) {
     if (!start || !start->image || !start->stack_page || !out_sp) return K_ERR_INVALID_ARG;
     elf_summary_t elf;
@@ -73,18 +107,18 @@ kstatus_t linux_prepare_start(const personality_start_t *start, uintptr_t *out_s
     const uint64_t headers = headers_in_memory(start, &elf);
     if (headers == 0U) return K_ERR_UNSUPPORTED;
 
-    char name[NAME_MAX_BYTES] = {0};
-    if (start->name) strncpy(name, start->name, sizeof(name) - 1U);
+    const char *name = start->name ? start->name : "";
+    const size_t name_size = strlen(name) + 1U;
+    const personality_arguments_t only_name = {.strings = name, .size = name_size, .arguments = 1U};
+    const personality_arguments_t *given = start->arguments ? start->arguments : &only_name;
     uint64_t random[2];
     fill_start_bytes(random);
 
-    /* From the top: the name, the random bytes, then the vectors with argc lowest */
-    const size_t name_at = start->stack_page_size - sizeof(name);
-    const size_t random_at = name_at - sizeof(random);
-    const uintptr_t name_va = start->stack_page_va + name_at;
-    const uintptr_t vectors[] = {
-        1U, name_va, 0U, /* argc, argv */
-        0U,              /* envp */
+    /* From the top: the name, the strings, the random bytes, then the vectors with argc lowest */
+    const stack_t stack = {.start = start, .pages = start->stack_pages ? start->stack_page_count : 1U};
+    const uintptr_t top = start->stack_page_va + start->stack_page_size;
+    const size_t room = stack.pages * start->stack_page_size;
+    const uintptr_t vector[] = {
         AT_PHDR, (uintptr_t)headers,
         AT_PHENT, PHDR_SIZE,
         AT_PHNUM, elf.program_header_count,
@@ -95,17 +129,32 @@ kstatus_t linux_prepare_start(const personality_start_t *start, uintptr_t *out_s
         AT_UID, 0U, AT_EUID, 0U, AT_GID, 0U, AT_EGID, 0U,
         AT_SECURE, 0U,
         AT_CLKTCK, CLOCK_TICKS_PER_SECOND,
-        AT_RANDOM, start->stack_page_va + random_at,
-        AT_EXECFN, name_va,
-        AT_NULL, 0U,
     };
-    if (start->stack_page_size < sizeof(vectors) + sizeof(random) + sizeof(name) + STACK_ALIGNMENT)
-        return K_ERR_INVALID_ARG;
-    const size_t vectors_at = (random_at - sizeof(vectors)) & ~(size_t)(STACK_ALIGNMENT - 1U);
+    enum { LAST_WORDS = 6 }; /* AT_RANDOM, AT_EXECFN and AT_NULL */
+    /* argc, and the 0 at the end of both lists. A string has at least one byte, so this cannot
+     * overflow. */
+    const size_t words = 3U + (size_t)given->arguments + given->environment +
+                         sizeof(vector) / sizeof(vector[0]) + LAST_WORDS;
+    if (name_size > room || given->size > room || words > room / sizeof(uintptr_t) ||
+        name_size + given->size + sizeof(random) + words * sizeof(uintptr_t) +
+            2U * STACK_ALIGNMENT > room) return K_ERR_OVERFLOW;
 
-    memcpy(start->stack_page + name_at, name, sizeof(name));
-    memcpy(start->stack_page + random_at, random, sizeof(random));
-    memcpy(start->stack_page + vectors_at, vectors, sizeof(vectors));
-    *out_sp = start->stack_page_va + vectors_at;
+    const uintptr_t aligned = ~(uintptr_t)(STACK_ALIGNMENT - 1U);
+    const uintptr_t name_va = top - name_size;
+    uintptr_t string_va = name_va - given->size;
+    const uintptr_t random_va = (string_va - sizeof(random)) & aligned;
+    const uintptr_t sp = (random_va - words * sizeof(uintptr_t)) & aligned;
+    stack_put(&stack, name_va, name, name_size);
+    stack_put(&stack, string_va, given->strings, given->size);
+    stack_put(&stack, random_va, random, sizeof(random));
+
+    const char *string = given->strings;
+    uintptr_t at = put_word(&stack, sp, given->arguments);
+    at = put_list(&stack, at, given->arguments, &string, &string_va);
+    at = put_list(&stack, at, given->environment, &string, &string_va);
+    stack_put(&stack, at, vector, sizeof(vector));
+    const uintptr_t last[LAST_WORDS] = {AT_RANDOM, random_va, AT_EXECFN, name_va, AT_NULL, 0U};
+    stack_put(&stack, at + sizeof(vector), last, sizeof(last));
+    *out_sp = sp;
     return K_OK;
 }

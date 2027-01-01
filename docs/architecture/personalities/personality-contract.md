@@ -57,3 +57,17 @@ Personalities are strictly user-space components (or user-space service extensio
 ## 6. Runtime Hosting Dependency
 
 All personalities must eventually target the shared **Runtime Hosting Layer** (`interface/uapi/runtime/`, `lib/runtime/host/`) when integrating major managed runtimes (Java, Python, .NET, Node.js). Personalities should not implement bespoke bare-metal hooks for these runtimes if a shared abstraction exists.
+
+## Priorities and time budgets
+
+All personalities use the same rules of the kernel. None of them has a way of its own to a real-time or a system
+priority. The reasons are in [ADR-057](../../adr/ADR-057-time-budgets.md).
+
+| Personality | Today | In products with `BHARAT_SCHED_BUDGET_REQUIRED` |
+|---|---|---|
+| Native | At most what the launcher allowed | A real-time priority needs a time budget, or the call fails with `BH_ERR_ACCESS_DENIED` |
+| Linux | `SCHED_FIFO` and `SCHED_RR` up to 13, which is priority 23. Never a system priority | Without a budget `EPERM`. The child of `fork()` has no budget and starts in the background, unlike on Linux |
+| Android | No priorities of its own yet | It has to follow the same rules once it offers them |
+| Windows | A program cannot set priorities yet, and is always told that it has the normal one | It has to follow the same rules once it offers them |
+
+A program cannot give itself a budget. Its launcher, or another program with the right to manage it, does that.

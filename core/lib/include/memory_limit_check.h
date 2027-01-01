@@ -2,6 +2,8 @@
 #define BHARAT_MEMORY_LIMIT_CHECK_H
 
 #include <shared_memory_check.h>
+#include <bharat/memory/hmem.h>
+#include <bharat/uapi/syscall/bh_syscall_numbers.h>
 
 /*
  * A program takes all the memory, endpoints and programs that it can get. It must stop
@@ -108,6 +110,12 @@ static inline int32_t bh_limit_use_objects(uint32_t me, const bh_limit_starts_t 
         before.endpoint_limit != before.endpoints + BH_LIMIT_ENDPOINTS ||
         before.process_limit != BH_LIMIT_PROCESSES) return 115;
     if (bh_limit_set_objects(me, before.endpoint_limit, before.process_limit, 1U)) return 116;
+#if BH_BUDGET_REQUIRED
+    /* The product does not name this module as a system component */
+    if (bh_shared_invoke(me, BH_PROCESS_OP_PLACE, (const void *)1,
+                         (void *)(uintptr_t)BH_PROCESS_PRIORITY_SYSTEM) !=
+        BH_ERR_INSUFFICIENT_RIGHTS) return 128;
+#endif
 
     for (uint32_t round = 0; round < 3U; ++round) {
         if (bh_limit_take_endpoints(endpoints) != BH_LIMIT_ENDPOINTS) return 117;
@@ -151,6 +159,30 @@ static inline uint32_t bh_limit_take_blocks(uint32_t process_cap, uint32_t *caps
     return count;
 }
 
+#if defined(BHARAT_PROFILE_MMU_FULL)
+static inline long bh_limit_hmem_create(uint64_t size, bharat_hmem_handle_t *out_handle) {
+    bh_hmem_create_args_t args = {
+        .struct_size = sizeof(args),
+        .desc = {
+            .version = BH_HMEM_DESC_VERSION_1,
+            .struct_size = sizeof(args.desc),
+            .size = size,
+            .alignment = 0x1000U,
+            .usage_flags = BH_HMEM_USAGE_CPU_READ | BH_HMEM_USAGE_CPU_WRITE,
+            .preferred_domain = BH_HMEM_DOMAIN_SYSTEM,
+        },
+        .rights = BH_HMEM_RIGHT_READ | BH_HMEM_RIGHT_DESTROY,
+    };
+    const long status = bh_syscall(BH_SYS_HMEM_CREATE, (uintptr_t)&args, 0, 0, 0, 0, 0);
+    if (status == 0) *out_handle = args.out_handle;
+    return status;
+}
+
+static inline long bh_limit_hmem_destroy(bharat_hmem_handle_t handle) {
+    return bh_syscall(BH_SYS_HMEM_DESTROY, (uintptr_t)handle, 0, 0, 0, 0, 0);
+}
+#endif
+
 /* Returns the step that failed, and never returns if all is well: the parent ends it. */
 static inline int32_t bh_limit_run_child(const bh_share_child_t *self,
                                          const bh_limit_starts_t *starts) {
@@ -165,10 +197,27 @@ static inline int32_t bh_limit_run_child(const bh_share_child_t *self,
     if (!bh_limit_query(me, &before) || before.used >= before.limit) return 103;
     if (bh_limit_set(me, before.limit) || bh_limit_set(me, before.limit - 1U)) return 104;
 
+#if defined(BHARAT_PROFILE_MMU_FULL)
+    bharat_hmem_handle_t hmem = 0;
+    if (bh_limit_hmem_create(0x1000U, &hmem) != 0 || hmem == 0U) return 129;
+    if (!bh_limit_query(me, &now) || now.used <= before.used || now.used > now.limit)
+        return 130;
+    if (bh_limit_hmem_destroy(hmem) != 0 || !bh_limit_query(me, &now) ||
+        now.used != before.used) return 131;
+#endif
+
     for (uint32_t round = 0; round < 3U; ++round) {
         if (bh_limit_take_blocks(me, caps) != BH_LIMIT_BLOCKS) return 105;
         if (!bh_limit_query(me, &now) || now.used > now.limit ||
             now.used < before.used + BH_LIMIT_BLOCKS * BH_LIMIT_BLOCK) return 106;
+#if defined(BHARAT_PROFILE_MMU_FULL)
+        hmem = 0;
+        if (bh_limit_hmem_create(BH_LIMIT_BLOCK, &hmem) == 0) {
+            if (hmem != 0U) (void)bh_limit_hmem_destroy(hmem);
+            return 132;
+        }
+        if (!bh_limit_query(me, &now) || now.used > now.limit) return 133;
+#endif
         for (uint32_t i = 0; i < BH_LIMIT_BLOCKS; ++i) {
             if (bh_shared_close(caps[i]) != 0) return 107;
         }

@@ -5,7 +5,10 @@
 #include <string.h>
 
 #include "linux_errno.h"
+#include "linux_family.h"
 #include "linux_futex.h"
+#include "linux_schedule.h"
+#include "linux_signal.h"
 #include "linux_thread.h"
 #include "linux_types.h"
 #include "process/user_thread.h"
@@ -32,7 +35,7 @@ static char g_log[256]; /* what the kernel was asked, in order */
 static uint32_t g_creates_fail;
 static kstatus_t g_copy_status, g_release_status;
 static bool g_pointer_refused;
-static uint64_t g_now, g_slept_ticks, g_wait_ticks;
+static uint64_t g_now, g_slept_ticks, g_wait_until;
 static uint32_t g_wait_bits, g_wake_bits, g_wake_max, g_wake_result, g_move_max;
 static uint64_t g_wake_key, g_move_from, g_move_to;
 static kstatus_t g_wait_status;
@@ -80,6 +83,7 @@ bh_thread_t *user_thread_create(bh_process_t *process, const arch_user_entry_t *
     memset(g_child, 0, sizeof(*g_child));
     g_child->process = process;
     g_child->thread_id = 0x900020003ULL;
+    g_child->base_priority = g_current->base_priority;
     g_exists |= 4U;
     note("create");
     return g_child;
@@ -149,21 +153,108 @@ uint32_t thread_wait_move(const bh_process_t *process, uint64_t from, uint64_t t
     note("move");
     return 5U;
 }
-kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
+kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t until) {
     (void)address; (void)expected;
-    g_wait_bits = bits; g_wait_ticks = ticks;
-    if (g_wait_status == K_ERR_TIMEOUT && ticks != 0U)
-        g_now += (ticks - 1U) * TICK_NS - 1U; /* ends a little too early */
+    g_wait_bits = bits; g_wait_until = until;
+    if (g_wait_status == K_ERR_TIMEOUT && until > g_now)
+        g_now = until - 1U; /* ends a little too early */
     return g_wait_status;
 }
-uint64_t sched_ticks_for_ns(uint64_t ns) { return ns / TICK_NS + 1U; }
+uint64_t sched_time_at_ns(uint64_t ns) { return ns; }
 uint64_t bh_ktime_now(void) { return g_now; }
-void sched_sleep(uint64_t ticks) {
-    g_slept_ticks += ticks;
-    g_now += ticks * TICK_NS / 2U; /* wakes up too early */
+
+bh_thread_t *sched_current_thread(void) { return g_current; }
+void sched_sleep(uint64_t ms) { assert(ms == 1U); note("sleep"); }
+static uint32_t g_no_room; /* for so many requests to another CPU */
+int sched_set_priority(uint64_t tid, uint32_t priority) {
+    if (g_no_room != 0U) {
+        --g_no_room;
+        return K_ERR_NO_RESOURCES;
+    }
+    sched_find_thread_by_id(tid)->base_priority = priority;
+    note("priority");
+    return 0;
 }
+
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+static bool g_has_budget = true;
+bool sched_budget_permits(const bh_process_t *program, uint32_t cpus, uint32_t priority) {
+    assert(program == &g_process && cpus == g_main->affinity_mask);
+    return g_has_budget || priority <= SCHED_PRIORITY_WITHOUT_BUDGET ||
+           priority >= BH_PROCESS_PRIORITY_SYSTEM;
+}
+#endif
+
+/* --- linux_signal.c --- */
+static bool g_signal_waits;       /* and interrupts every wait */
+static uint64_t g_repeated_end;   /* the call is made again, and waits until then */
+static uint64_t g_kept_end;
+static linux_repeat_t g_repeat;
+bool linux_signal_waits(void) { return g_signal_waits; }
+bool linux_sleep_or_signal(uint64_t until) {
+    if (g_signal_waits) return true;
+    if (until > g_now) {
+        g_slept_ticks += (until - g_now) / TICK_NS + 1U;
+        g_now = until;
+    }
+    return false;
+}
+long linux_interrupted(bh_syscall_ctx_t *ctx, linux_repeat_t repeat) {
+    (void)ctx;
+    g_repeat = repeat;
+    return -LINUX_EINTR;
+}
+long linux_interrupted_until(bh_syscall_ctx_t *ctx, uint64_t end) {
+    g_kept_end = end;
+    return linux_interrupted(ctx, LINUX_REPEAT_UNHANDLED);
+}
+uint64_t linux_call_end(const bh_syscall_ctx_t *ctx, uint64_t end) {
+    (void)ctx;
+    return g_repeated_end != 0U ? g_repeated_end : end;
+}
+void linux_not_interrupted(const bh_syscall_ctx_t *ctx) {
+    (void)ctx;
+    g_repeated_end = 0U;
+}
+void linux_signals_new_thread(bh_thread_t *thread) {
+    thread->personality_data[LINUX_THREAD_SIGNAL_MASK] =
+        g_current->personality_data[LINUX_THREAD_SIGNAL_MASK];
+}
+void linux_signals_thread_ends(bh_process_t *process, uint64_t thread_id) {
+    assert(process == &g_process);
+    if (thread_id != g_current->thread_id) {
+        note("forget"); /* a new thread that does not start */
+        return;
+    }
+    /* Nobody gives it a signal any more */
+    assert(g_current->personality_data[LINUX_THREAD_STATE] == LINUX_THREAD_LEAVES);
+    note("pass-on");
+}
+
 void bh_thread_yield(void) { note("yield"); }
+bh_thread_t *sched_find_thread_by_id(uint64_t tid) {
+    for (uint32_t i = 0U; i < 4U; ++i)
+        if ((g_exists & (1U << i)) != 0U && g_threads[i].thread_id == tid) return &g_threads[i];
+    return NULL;
+}
+uint64_t sched_find_thread_number(const bh_process_t *process, uint32_t number) {
+    assert(process == &g_process);
+    return number == sched_thread_number(g_other->thread_id) ? g_other->thread_id : 0U;
+}
 uint32_t sched_allowed_cpus(const bh_thread_t *thread) { return thread->affinity_mask & 0xFU; }
+
+long linux_program_number(const bh_process_t *process) { return (long)process->process_id; }
+static uintptr_t g_fork_flags;
+static bool g_fork_has_pointer;
+long linux_fork(bh_syscall_ctx_t *ctx, uintptr_t flags, uintptr_t stack, uintptr_t parent_tid,
+                uintptr_t child_tid, const uintptr_t *thread_pointer) {
+    assert(ctx->process == &g_process && stack == 0U && parent_tid == (uintptr_t)&g_parent_tid &&
+           child_tid == (uintptr_t)&g_child_tid && (!thread_pointer || *thread_pointer == TLS));
+    g_fork_flags = flags;
+    g_fork_has_pointer = thread_pointer != NULL;
+    note("fork");
+    return 77;
+}
 
 static long result_of(bh_operation_result_t (*call)(bh_syscall_ctx_t *), uintptr_t a, uintptr_t b,
                       uintptr_t c, uintptr_t d, uintptr_t e, uintptr_t f) {
@@ -199,6 +290,8 @@ static void reset(void) {
     g_wake_result = 0U;
     g_parent_tid = g_child_tid = -1;
     g_slept_ticks = 0U;
+    g_signal_waits = false;
+    g_repeated_end = 0U;
     g_log[0] = '\0';
 }
 
@@ -222,6 +315,20 @@ static void test_numbers(void) {
     }
 }
 
+/* The holder of a lock */
+static void test_who_has_a_number(void) {
+    reset();
+    const long other = linux_thread_number(g_other);
+    assert(linux_find_thread(&g_process, 0x70) == g_main->thread_id);
+    assert(linux_find_thread(&g_process, other) == g_other->thread_id);
+    assert(linux_find_thread(&g_process, other + 1) == 0U && linux_find_thread(&g_process, 0) == 0U);
+    /* The program may have joined it already */
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
+    assert(linux_find_thread(&g_process, other) == 0U);
+    g_exists = 2U; /* the first thread has ended, and the program goes on */
+    assert(linux_find_thread(&g_process, 0x70) == 0U);
+}
+
 static void test_clone(void) {
     reset();
     g_main->personality_data[LINUX_THREAD_SIGNAL_MASK] = 0xF0U;
@@ -240,8 +347,16 @@ static void test_clone(void) {
     assert(g_child->personality_data[LINUX_THREAD_CLEAR_TID] == 0U);
     assert(clone_with(0x1010F00U, STACK) == g_child_tid);
 
-    /* Another program, a thread that shares less, a new namespace, and a signal at the end */
-    static const uintptr_t refused[] = {17U, 0x4111U, 0x10E00U, 0x10D00U, 0x10B00U, 0x10700U,
+    /* A copy of the program: what glibc gives, and with a new thread pointer */
+    reset();
+    assert(clone_with(0x1200011U, 0U) == 77 && g_fork_flags == 0x1200011U && !g_fork_has_pointer);
+    /* posix_spawn() */
+    assert(clone_with(0x4111U, 0U) == 77 && g_fork_flags == 0x11U && !g_fork_has_pointer);
+    assert(clone_with(0x80011U, 0U) == 77 && g_fork_has_pointer && noted("fork fork fork "));
+
+    /* A program that shares memory, one that sends no signal or another one at its end, a thread
+     * that shares less, a new namespace, and a thread with a signal at the end */
+    static const uintptr_t refused[] = {0U, 10U, 0x20000011U, 0x4011U, 0x111U, 0x4100U, 0x10E00U, 0x10D00U, 0x10B00U, 0x10700U,
                                         0xF00U, THREAD_FLAGS | 0x20000000U, THREAD_FLAGS | 17U};
     reset();
     for (uint32_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
@@ -270,16 +385,16 @@ static void test_clone_that_fails(void) {
     reset();
     /* The program has joined a thread whose place is not free yet */
     g_creates_fail = 1U;
-    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     assert(clone_with(THREAD_FLAGS, STACK) > 0 && noted("wait create release "));
     reset();
     g_creates_fail = 100U;
-    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("wait "));
     /* The program ends while it waits */
     reset();
     g_creates_fail = 100U;
-    g_other->personality_data[LINUX_THREAD_LEAVES] = 1U;
+    g_other->personality_data[LINUX_THREAD_STATE] = LINUX_THREAD_LEAVES;
     g_wait_status = K_ERR_BAD_STATE;
     assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("wait "));
     /* No thread leaves, so there is nothing to wait for */
@@ -292,11 +407,11 @@ static void test_clone_that_fails(void) {
     assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EPERM && noted("create destroy "));
     reset();
     assert(result_of(linux_sys_clone, THREAD_FLAGS, STACK, BAD_ADDRESS, 0, TLS, 0) == -LINUX_EFAULT);
-    assert(noted("create destroy "));
+    assert(noted("create forget destroy "));
     /* The kernel has destroyed the thread itself */
     reset();
     g_release_status = K_ERR_NO_RESOURCES;
-    assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("create release "));
+    assert(clone_with(THREAD_FLAGS, STACK) == -LINUX_EAGAIN && noted("create release forget "));
 }
 
 static void test_exit(void) {
@@ -307,19 +422,19 @@ static void test_exit(void) {
            linux_thread_number(g_other));
     (void)result_of(linux_sys_exit, 0, 0, 0, 0, 0, 0);
     assert(word == 0 && g_wake_key == (uintptr_t)&word && g_wake_max == 1U);
-    assert(noted("wake exit "));
+    assert(noted("pass-on wake exit "));
 
     /* An address that is gone by now, and none */
     g_other->personality_data[LINUX_THREAD_CLEAR_TID] = BAD_ADDRESS;
     (void)result_of(linux_sys_exit, 0, 0, 0, 0, 0, 0);
     (void)result_of(linux_sys_exit, 0, 0, 0, 0, 0, 0);
-    assert(noted("exit exit "));
+    assert(noted("pass-on exit pass-on exit "));
 
     /* The first thread leaves like any other. The number of the program stays its own. */
     reset();
     (void)result_of(linux_sys_exit, 0x105U, 0, 0, 0, 0, 0);
-    assert(noted("exit ") && g_exit_status == 5 &&
-           g_main->personality_data[LINUX_THREAD_LEAVES] == 1U);
+    assert(noted("pass-on exit ") && g_exit_status == 5 &&
+           g_main->personality_data[LINUX_THREAD_STATE] == LINUX_THREAD_LEAVES);
     g_exists = 2U;
     g_current = g_other;
     g_other->affinity_mask = 1U;
@@ -330,6 +445,101 @@ static void test_exit(void) {
     if (setjmp(g_after_exit) == 0) (void)result_of(linux_sys_exit_group, 0x1FFU, 0, 0, 0, 0, 0);
     assert(noted("end-all ") && g_exit_status == 0xFF);
 }
+
+static long set_policy(long number, uintptr_t policy, int32_t level) {
+    return result_of(linux_sys_sched_setscheduler, (uintptr_t)number, policy, (uintptr_t)&level, 0, 0, 0);
+}
+static long policy_of(long number) {
+    return result_of(linux_sys_sched_getscheduler, (uintptr_t)number, 0, 0, 0, 0, 0);
+}
+static int32_t level_of(long number) {
+    int32_t level = -1;
+    assert(result_of(linux_sys_sched_getparam, (uintptr_t)number, (uintptr_t)&level, 0, 0, 0, 0) == 0);
+    return level;
+}
+
+static void test_priorities(void) {
+    reset();
+    g_process.priority_limit = LINUX_NORMAL_PRIORITY + 3U;
+    assert(linux_schedule_limit(&g_process) == 3U);
+    assert(policy_of(0) == LINUX_SCHED_OTHER && level_of(0) == 0);
+    assert(set_policy(0, LINUX_SCHED_FIFO, 2) == 0 && noted("priority yield "));
+    assert(g_main->base_priority == LINUX_NORMAL_PRIORITY + 2U && g_main->time_slice_ticks == UINT32_MAX);
+    assert(policy_of(0x70) == LINUX_SCHED_FIFO && level_of(0x70) == 2);
+
+    /* Another thread, perhaps on another CPU, which has no place for the request yet */
+    const long other = linux_thread_number(g_other);
+    g_no_room = 2U;
+    assert(set_policy(other, LINUX_SCHED_RR, 3) == 0 && noted("sleep sleep priority "));
+    assert(g_other->base_priority == LINUX_NORMAL_PRIORITY + 3U &&
+           g_other->time_slice_ticks == SCHED_DEFAULT_SLICE_TICKS);
+    int32_t level = 1;
+    assert(result_of(linux_sys_sched_setparam, (uintptr_t)other, (uintptr_t)&level, 0, 0, 0, 0) == 0);
+    assert(policy_of(other) == LINUX_SCHED_RR && level_of(other) == 1);
+    assert(noted("priority "));
+
+    /* A new thread has what its parent has */
+    assert(clone_with(THREAD_FLAGS, STACK) > 0 && noted("create release "));
+    assert(g_child->personality_data[LINUX_THREAD_SCHEDULE] ==
+               g_main->personality_data[LINUX_THREAD_SCHEDULE] && g_child->time_slice_ticks == UINT32_MAX);
+
+    /* What the launcher does not allow, what does not exist, and what makes no sense */
+    assert(set_policy(0, LINUX_SCHED_FIFO, 4) == -LINUX_EPERM);
+    assert(set_policy(0, LINUX_SCHED_FIFO, (int32_t)LINUX_RT_LEVELS + 1) == -LINUX_EINVAL);
+    assert(set_policy(0, LINUX_SCHED_FIFO, 0) == -LINUX_EINVAL);
+    assert(set_policy(0, LINUX_SCHED_FIFO, -1) == -LINUX_EINVAL);
+    assert(set_policy(0, LINUX_SCHED_OTHER, 1) == -LINUX_EINVAL);
+    assert(set_policy(0, 3U, 0) == -LINUX_EINVAL && set_policy(0, 6U, 1) == -LINUX_EINVAL);
+    assert(set_policy(-1, LINUX_SCHED_FIFO, 1) == -LINUX_EINVAL);
+    assert(set_policy(0x99, LINUX_SCHED_FIFO, 1) == -LINUX_ESRCH && policy_of(0x99) == -LINUX_ESRCH);
+    assert(result_of(linux_sys_sched_setscheduler, 0, 1U, 0, 0, 0, 0) == -LINUX_EINVAL);
+    assert(result_of(linux_sys_sched_setscheduler, 0, 1U, BAD_ADDRESS, 0, 0, 0) == -LINUX_EFAULT);
+    assert(result_of(linux_sys_sched_getparam, 0, 0, 0, 0, 0, 0) == -LINUX_EINVAL);
+    assert(result_of(linux_sys_sched_getparam, 0, BAD_ADDRESS, 0, 0, 0, 0) == -LINUX_EFAULT);
+    assert(noted("") && policy_of(0) == LINUX_SCHED_FIFO && level_of(0) == 2);
+    assert(set_policy(0, LINUX_SCHED_OTHER, 0) == 0 && g_main->base_priority == LINUX_NORMAL_PRIORITY);
+    assert(g_main->time_slice_ticks == SCHED_DEFAULT_SLICE_TICKS && noted("priority yield "));
+
+    /* A program for the background stays there, and none reaches the system services */
+    g_process.priority_limit = BH_PROCESS_PRIORITY_BACKGROUND;
+    assert(linux_schedule_limit(&g_process) == 0U);
+    assert(set_policy(0, LINUX_SCHED_RR, 1) == -LINUX_EPERM && set_policy(0, LINUX_SCHED_OTHER, 0) == 0);
+    assert(g_main->base_priority == BH_PROCESS_PRIORITY_BACKGROUND);
+    g_process.priority_limit = SCHED_MAX_PRIORITY;
+    assert(linux_schedule_limit(&g_process) == LINUX_RT_LEVELS);
+    assert(set_policy(0, LINUX_SCHED_RR, (int32_t)LINUX_RT_LEVELS) == 0);
+    assert(g_main->base_priority == BH_PROCESS_PRIORITY_SYSTEM - 1U);
+    g_process.priority_limit = 0U;
+
+    assert(result_of(linux_sys_sched_get_priority_max, LINUX_SCHED_RR, 0, 0, 0, 0, 0) == (long)LINUX_RT_LEVELS);
+    assert(result_of(linux_sys_sched_get_priority_min, LINUX_SCHED_FIFO, 0, 0, 0, 0, 0) == 1);
+    assert(result_of(linux_sys_sched_get_priority_max, LINUX_SCHED_OTHER, 0, 0, 0, 0, 0) == 0);
+    assert(result_of(linux_sys_sched_get_priority_min, 9U, 0, 0, 0, 0, 0) == -LINUX_EINVAL);
+}
+
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+static void test_priorities_need_a_budget(void) {
+    reset();
+    g_has_budget = false;
+    g_process.priority_limit = LINUX_NORMAL_PRIORITY + 3U;
+    assert(set_policy(0, LINUX_SCHED_FIFO, 1) == -LINUX_EPERM && noted(""));
+    assert(policy_of(0) == LINUX_SCHED_OTHER && level_of(0) == 0);
+    /* Without one it is still a normal program for itself */
+    assert(set_policy(0, LINUX_SCHED_OTHER, 0) == 0 && noted("priority yield "));
+    assert(g_main->base_priority == SCHED_PRIORITY_WITHOUT_BUDGET);
+
+    g_has_budget = true;
+    assert(set_policy(0, LINUX_SCHED_FIFO, 2) == 0 && noted("priority yield "));
+    assert(g_main->base_priority == LINUX_NORMAL_PRIORITY + 2U);
+    /* The first thread of a copy got a lower priority from the kernel */
+    memset(g_child, 0, sizeof(*g_child));
+    g_child->base_priority = SCHED_PRIORITY_WITHOUT_BUDGET;
+    linux_schedule_new_thread(g_child);
+    assert(g_child->personality_data[LINUX_THREAD_SCHEDULE] == LINUX_SCHED_OTHER &&
+           g_child->time_slice_ticks == SCHED_DEFAULT_SLICE_TICKS);
+    g_process.priority_limit = 0U;
+}
+#endif
 
 static long futex(uint32_t *word, uint32_t operation, uint32_t value, uintptr_t fourth,
                   uintptr_t second, uint32_t last) {
@@ -346,21 +556,21 @@ static void test_futex_wait(void) {
 
     /* A length, and then a point in time */
     assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == -LINUX_ETIMEDOUT);
-    assert(g_wait_ticks == 502U && g_wait_bits == UINT32_MAX);
+    assert(g_wait_until == two_seconds + 2004000000ULL && g_wait_bits == UINT32_MAX);
     assert(g_now >= two_seconds + 2004000000ULL);
     g_now = two_seconds;
     assert(futex(&word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 1U, (uintptr_t)&time, 0, 6U) ==
            -LINUX_ETIMEDOUT);
-    assert(g_wait_ticks == 2U && g_wait_bits == 6U && g_now >= 2004000000ULL);
+    assert(g_wait_until == 2004000000ULL && g_wait_bits == 6U && g_now >= 2004000000ULL);
     g_now = 2 * two_seconds; /* the point is in the past */
     assert(futex(&word, FUTEX_WAIT_BITSET, 1U, (uintptr_t)&time, 0, 6U) == -LINUX_ETIMEDOUT);
-    assert(g_wait_ticks == 0U);
+    assert(g_wait_until < g_now);
 
     /* The time of day matters only if there is one */
     g_wait_status = K_OK;
     const uint32_t day = FUTEX_WAIT_BITSET | FUTEX_CLOCK_REALTIME;
     assert(futex(&word, day, 1U, (uintptr_t)&time, 0, 1U) == -LINUX_ENOSYS);
-    assert(futex(&word, day, 1U, 0, 0, 1U) == 0 && g_wait_ticks == THREAD_WAIT_FOREVER);
+    assert(futex(&word, day, 1U, 0, 0, 1U) == 0 && g_wait_until == THREAD_WAIT_FOREVER);
 
     g_wait_status = K_ERR_AGAIN;
     assert(futex(&word, FUTEX_WAIT, 2U, 0, 0, 0) == -LINUX_EAGAIN);
@@ -377,7 +587,27 @@ static void test_futex_wait(void) {
     g_wait_status = K_OK;
     g_now = 0U;
     assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == 0);
-    assert(g_wait_ticks == UINT64_MAX / TICK_NS + 1U);
+    assert(g_wait_until == UINT64_MAX);
+}
+
+static void test_futex_and_signals(void) {
+    reset();
+    uint32_t word = 1U;
+    const linux_timespec_t time = {.tv_nsec = 4000000};
+    /* A signal that another thread took is as good as a wake-up without a reason */
+    g_wait_status = K_ERR_INTERRUPTED;
+    assert(futex(&word, FUTEX_WAIT, 1U, 0, 0, 0) == 0);
+    g_signal_waits = true;
+    assert(futex(&word, FUTEX_WAIT, 1U, 0, 0, 0) == -LINUX_EINTR);
+    assert(g_repeat == LINUX_REPEAT_BY_ACTION);
+    g_now = 1000U;
+    assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == -LINUX_EINTR);
+    assert(g_repeat == LINUX_REPEAT_UNHANDLED && g_kept_end == 4001000U);
+    /* The repeated call does not wait for the whole time again */
+    g_wait_status = K_OK;
+    g_repeated_end = 4001000U;
+    g_now = 4000999U;
+    assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == 0 && g_wait_until == 4001000U);
 }
 
 static void test_futex_wake(void) {
@@ -425,6 +655,28 @@ static void test_sleep(void) {
     assert(result_of(linux_sys_nanosleep, BAD_ADDRESS, 0, 0, 0, 0, 0) == -LINUX_EFAULT);
 }
 
+static void test_sleep_and_signals(void) {
+    reset();
+    linux_timespec_t time = {.tv_sec = 3, .tv_nsec = 20};
+    linux_timespec_t left = {0};
+    g_now = 1000U;
+    g_repeated_end = 2500001000ULL; /* the program is told how much is left of the first call */
+    g_signal_waits = true;
+    assert(result_of(linux_sys_nanosleep, (uintptr_t)&time, (uintptr_t)&left, 0, 0, 0, 0) ==
+           -LINUX_EINTR);
+    assert(left.tv_sec == 2 && left.tv_nsec == 500000000 && g_kept_end == 2500001000ULL);
+    assert(result_of(linux_sys_nanosleep, (uintptr_t)&time, BAD_ADDRESS, 0, 0, 0, 0) ==
+           -LINUX_EFAULT);
+    /* There is nothing left of a point in time */
+    left.tv_sec = 77;
+    assert(result_of(linux_sys_clock_nanosleep, 1U, 1U, (uintptr_t)&time, (uintptr_t)&left, 0, 0) ==
+           -LINUX_EINTR && left.tv_sec == 77);
+    /* The time was changed before the call was made again */
+    time.tv_nsec = -1;
+    assert(result_of(linux_sys_nanosleep, (uintptr_t)&time, 0, 0, 0, 0, 0) == -LINUX_EINVAL);
+    assert(g_repeated_end == 0U);
+}
+
 static void test_cpus(void) {
     reset();
     uint64_t cpus = 0U;
@@ -442,13 +694,20 @@ static void test_cpus(void) {
 
 int main(void) {
     test_numbers();
+    test_who_has_a_number();
     test_clone();
     test_thread_pointer_in_registers();
     test_clone_that_fails();
     test_exit();
+    test_priorities();
+#if defined(BHARAT_SCHED_BUDGET_REQUIRED)
+    test_priorities_need_a_budget();
+#endif
     test_futex_wait();
+    test_futex_and_signals();
     test_futex_wake();
     test_sleep();
+    test_sleep_and_signals();
     test_cpus();
     printf("test_linux_threads passed\n");
     return 0;

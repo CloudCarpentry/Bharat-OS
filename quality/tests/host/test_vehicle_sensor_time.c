@@ -133,6 +133,7 @@ static void test_can_service(void) {
     req.transmit.frame.id = 0x123u;
     req.transmit.frame.controller_id = 0u;
     req.transmit.frame.data_len = 8u;
+    req.transmit.frame.dlc = 8u;
     assert(can_service_handle_request(&sub_only, &req, &resp) == -1);
 
     /* Admin subscribes to 0x120..0x12F (client_id=0 uses envelope-bound identity) */
@@ -150,9 +151,11 @@ static void test_can_service(void) {
     req.transmit.frame.controller_id = 0u;
     req.transmit.frame.is_fd = false;
     req.transmit.frame.data_len = 12u;
+    req.transmit.frame.dlc = 12u;
     assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
     req.transmit.frame.data_len = 8u;
+    req.transmit.frame.dlc = 8u;
     req.transmit.frame.id = 0x900u; /* exceeds 11-bit standard CAN ID */
     assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
@@ -191,12 +194,12 @@ static void test_can_service(void) {
     assert(can_gateway_forward(&fwd, on_can_tx, NULL) == 1);
     assert(g_tx_count == 1 && g_last_tx_ctrl == 1u);
 
-    /* Authorized loopback succeeds */
+    /* No loopback without a backend that supports it, see test_can_loopback() */
     memset(&req, 0, sizeof(req));
     req.op = CAN_IPC_OP_SET_LOOPBACK;
     req.loopback.controller_id = 0u;
     req.loopback.enable = true;
-    assert(can_service_handle_request(&admin, &req, &resp) == 0);
+    assert(can_service_handle_request(&admin, &req, &resp) == -1);
 
     /* Query stats reflects recorded TX frame */
     memset(&req, 0, sizeof(req));
@@ -214,6 +217,116 @@ static void test_can_service(void) {
     assert(resp.state.state == CAN_CTRL_BUS_OFF);
 
     printf("PASS: test_can_service\n");
+}
+
+typedef struct {
+    int result; /* of switching loopback */
+    int calls;
+    uint8_t controller_id;
+    bool enabled;
+} loopback_backend_t;
+
+static int backend_loopback(uint8_t controller_id, bool enabled, void *ctx) {
+    loopback_backend_t *backend = ctx;
+    backend->calls++;
+    if (backend->result == 0) {
+        backend->controller_id = controller_id;
+        backend->enabled = enabled;
+    }
+    return backend->result;
+}
+
+static int backend_receive(can_frame_t *frame, void *ctx) {
+    (void)frame;
+    (void)ctx;
+    return 0;
+}
+
+static int backend_state(uint8_t controller_id, can_controller_state_t *state, void *ctx) {
+    (void)controller_id;
+    (void)state;
+    (void)ctx;
+    return -1;
+}
+
+static int backend_stats(uint8_t controller_id, can_controller_stats_t *stats, void *ctx) {
+    (void)controller_id;
+    (void)stats;
+    (void)ctx;
+    return -1;
+}
+
+static int switch_loopback(uint64_t caller_id, uint32_t rights, uint8_t controller_id, bool enable) {
+    const can_ipc_caller_t caller = {.caller_id = caller_id, .rights = rights};
+    can_ipc_request_t req;
+    can_ipc_response_t resp;
+    memset(&req, 0, sizeof(req));
+    memset(&resp, 0, sizeof(resp));
+    req.op = CAN_IPC_OP_SET_LOOPBACK;
+    req.loopback.controller_id = controller_id;
+    req.loopback.enable = enable;
+    const int result = can_service_handle_request(&caller, &req, &resp);
+    assert(resp.status == result);
+    return result;
+}
+
+static void register_caller(uint64_t caller_id, uint32_t rights) {
+    const can_ipc_caller_t caller = {.caller_id = caller_id, .rights = rights};
+    can_ipc_request_t req;
+    can_ipc_response_t resp;
+    memset(&req, 0, sizeof(req));
+    req.op = CAN_IPC_OP_REGISTER_CLIENT;
+    assert(can_service_handle_request(&caller, &req, &resp) == 0);
+}
+
+/* Who may switch loopback, and whether the backend did it, are different questions */
+static void test_can_loopback(void) {
+    const uint64_t allowed = 1u, denied = 2u, unknown = 3u;
+    const uint32_t rights = CAN_RIGHT_TX | CAN_RIGHT_LOOPBACK;
+    loopback_backend_t state = {0};
+    can_service_backend_ops_t ops = {
+        .transmit = on_can_tx,
+        .receive = backend_receive,
+        .get_state = backend_state,
+        .get_stats = backend_stats,
+        .set_loopback = backend_loopback,
+        .context = &state,
+    };
+    can_service_init();
+    register_caller(allowed, rights);
+    register_caller(denied, CAN_RIGHT_TX);
+
+    /* No backend, and one that can only transmit */
+    assert(switch_loopback(allowed, rights, 0u, true) == -1);
+    can_service_set_tx_handler(on_can_tx, NULL);
+    assert(switch_loopback(allowed, rights, 0u, true) == -1);
+    ops.set_loopback = NULL;
+    assert(can_service_bind_backend(&ops) == -1);
+    assert(switch_loopback(allowed, rights, 0u, true) == -1);
+    ops.set_loopback = backend_loopback;
+    assert(can_service_bind_backend(&ops) == 0 && state.calls == 0);
+
+    /* The backend is not even asked for who may not, or for a controller that does not exist */
+    assert(switch_loopback(denied, CAN_RIGHT_TX, 0u, true) == -1);
+    assert(switch_loopback(denied, rights, 0u, true) == -1); /* registered without the right */
+    assert(switch_loopback(allowed, CAN_RIGHT_TX, 0u, true) == -1);
+    assert(switch_loopback(unknown, rights, 0u, true) == -1);
+    assert(switch_loopback(allowed, rights, CAN_CTRL_MAX_CONTROLLERS, true) == -1);
+    assert(state.calls == 0);
+
+    /* It is asked and fails: the client gets its error */
+    state.result = -7;
+    assert(switch_loopback(allowed, rights, 1u, true) == -7);
+    assert(state.calls == 1 && !state.enabled);
+
+    /* It does it, on and off */
+    state.result = 0;
+    assert(switch_loopback(allowed, rights, 1u, true) == 0);
+    assert(state.calls == 2 && state.enabled && state.controller_id == 1u);
+    assert(switch_loopback(allowed, rights, 1u, false) == 0);
+    assert(state.calls == 3 && !state.enabled);
+
+    printf("PASS: test_can_loopback\n");
 }
 
 static void test_sensor_hub(void) {
@@ -308,6 +421,7 @@ static void test_time_sync(void) {
 
 int main(void) {
     test_can_service();
+    test_can_loopback();
     test_sensor_hub();
     test_time_sync();
     printf("All vehicle, sensor, and time sync tests passed!\n");

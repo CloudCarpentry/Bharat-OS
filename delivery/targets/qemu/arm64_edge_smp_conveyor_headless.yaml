@@ -1,0 +1,84 @@
+# A machine beside other work: real-time programs with time budgets on CPU 1, services on CPU 0, and
+# everything else on CPU 3
+name: arm64_edge_smp_conveyor_headless
+kind: qemu_target
+
+arch: arm64
+board: qemu-virt-arm64
+device_profile: edge
+personality_profile: native
+execution_profile: mix
+
+implementation_maturity:
+  profile: DEVELOPMENT
+  allow: [STUB]
+
+services:
+  namesvc: {state: required}
+  process_manager: {state: required}
+  vm_manager: {state: required}
+  sensor_hub: {state: required}
+  actuator_manager: {state: required}
+  machine_controller: {state: required}
+  conveyor_simulator: {state: required}
+  machine_supervisor: {state: required}
+  machine_load: {state: required}
+
+build:
+  cmake_preset: arm64-edge
+  cmake_defs:
+    # Real-time programs have time budgets, see docs/architecture/services/sensor-to-actuator.md
+    BHARAT_SCHED_BUDGET_REQUIRED: ON
+    # CPU 0 runs system programs only. The others keep 1 ms in every 10 for the kernel
+    BHARAT_SCHED_SYSTEM_BUDGET_US: "0;1000"
+    # The controller asks the sensor hub, which then works on its time and with its priority
+    BHARAT_IPC_URGENT_REQUESTS: ON
+    BHARAT_IPC_CALLER_PAYS: ON
+    BHARAT_ENABLE_SERVICE_SUPERVISION: ON
+    BHARAT_INIT_CORE_BOOTSTRAP_ONLY: ON
+    BHARAT_ARCH_FAMILY: ARM64
+    BHARAT_DEVICE_PROFILE: EDGE
+    BHARAT_PERSONALITY_PROFILE: NATIVE
+    BHARAT_TARGET_BOARD: virt
+    BHARAT_BOOT_GUI: OFF
+    BHARAT_ENABLE_ADVANCED_VM: ON
+
+kernel:
+  canonical_artifacts:
+    elf: kernel/kernel.elf
+    map: kernel/kernel.map
+
+boot:
+  protocol: linux_arm64
+  artifact_format: raw_bin
+  dtb:
+    mode: qemu_generated
+    required: true
+    handoff_register: x0
+
+package:
+  transforms:
+    - type: elf_to_bin
+      input: kernel/kernel.elf
+      output: kernel/kernel.bin
+
+run:
+  backend: qemu
+  machine: "virt,gic-version=2"
+  cpu: cortex-a72
+  memory: 1024M
+  smp: 4
+  required_online_cpus: 4
+  ap_boot_timeout_ms: 5000
+  nographic: true
+  serial:
+    - stdio
+  boot_artifact: kernel/kernel.bin
+  extra_args:
+    - "-d"
+    - "guest_errors,unimp"
+
+debug:
+  backend: gdb_remote
+  stop_on_entry: false
+  gdb_port: 1234

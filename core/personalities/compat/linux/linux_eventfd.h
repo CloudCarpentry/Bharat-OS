@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#include "sched/wait_source.h"
+
 #define LINUX_EFD_SEMAPHORE (1 << 0)
 #define LINUX_EFD_CLOEXEC   02000000
 #define LINUX_EFD_NONBLOCK  00004000
@@ -14,7 +16,9 @@ typedef struct linux_eventfd {
     uint64_t counter;
     int flags;
     int ref_count;
+    uint32_t age; /* how often this place was used */
     int in_use;
+    wait_source_t changed;
 } linux_eventfd_t;
 
 linux_eventfd_t *linux_eventfd_alloc(unsigned int initval, int flags);

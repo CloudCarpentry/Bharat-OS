@@ -334,6 +334,14 @@ static bool pci_host_of(const pci_device_t *dev, uint32_t *out) {
     return false;
 }
 
+uint32_t pci_pin_irq(pci_device_t *dev) {
+    const uint8_t pin = pci_config_read8(dev, 0x3D); /* 1 to 4, or 0: none */
+    uint32_t index = 0;
+    /* A bridge changes the pin on the way, and bridges are not looked at here */
+    if (dev->bus != 0U || pin == 0U || pin > 4U || !pci_host_of(dev, &index)) return 0U;
+    return hal_get_system_discovery()->pci_hosts[index].pin_irq[(dev->slot + pin - 1U) % 4U];
+}
+
 static bool pci_bar_is_unassigned(const pci_device_t *dev, uint32_t bar) {
     if (dev->bar_size[bar] == 0U || (dev->bar_flags[bar] & BAR_IS_IO) != 0U) return false;
     const bool wide = (dev->bar_flags[bar] & BAR_IS_64BIT) != 0U && bar < 5U;

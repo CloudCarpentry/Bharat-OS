@@ -63,6 +63,15 @@ SECTIONS
     __subsys_tests_end = .;
   } > {{ flash_region_name | upper }}
 
+  /* ── Immutable Flash-resident application images (read/exec only) ─ */
+  .app_images : ALIGN(16)
+  {
+    __app_images_start = .;
+    KEEP(*(.app_images))
+    KEEP(*(.app_images.*))
+    __app_images_end = .;
+  } > {{ flash_region_name | upper }}
+
   /* ── Initialized data (Runtime in SRAM, LMA in Flash) ──────────── */
   .data : ALIGN(4)
   {
@@ -75,6 +84,7 @@ SECTIONS
   } > {{ ram_region_name | upper }} AT > {{ flash_region_name | upper }}
 
   __data_load = LOADADDR(.data);
+  __flash_end = __data_load + SIZEOF(.data);
 
   /* ── Zero-initialized data (BSS in SRAM) ────────────────────────── */
   .bss (NOLOAD) : ALIGN(4)
@@ -106,6 +116,12 @@ SECTIONS
   /* ── Link-time Verification Assertions ─────────────────────────── */
   ASSERT(__static_end <= __stack_limit,
          "ERROR: Bharat-OS SRAM overflow: .data + .bss exceeds available SRAM reserve")
+  ASSERT(__flash_end <= ORIGIN({{ flash_region_name | upper }}) + LENGTH({{ flash_region_name | upper }}),
+         "ERROR: Bharat-OS Flash overflow: .isr_vector + .text + .rodata + .app_images + .data LMA exceeds available Flash")
+{% if flash_region_name != ram_region_name %}
+  ASSERT(__data_load >= __data_end || __flash_end <= __data_start,
+         "ERROR: Bharat-OS LMA/VMA overlap between Flash .data load image and SRAM .data")
+{% endif %}
 
   /DISCARD/ :
   {

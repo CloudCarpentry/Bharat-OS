@@ -1,6 +1,9 @@
 #include "init_profile.h"
 #include "init_runtime.h"
 #include "init_vm_check.h"
+#if defined(BHARAT_INIT_START_MACHINE)
+#include "init_machine.h"
+#endif
 #include <bharat/cap/cap.h>
 #include <bharat/namesvc/client.h>
 #include <bharat/runtime/runtime.h>
@@ -10,6 +13,7 @@
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <compute_check.h>
+#include <bharat/program_priority.h>
 #include <bharat/uapi/syscall/bh_syscall_numbers.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <bharat/uapi/syscall_args.h>
@@ -30,6 +34,22 @@ static long place_self(uint32_t self_cap, uint32_t cpu_mask, uint32_t priority) 
   return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (long)&args, 0, 0, 0, 0, 0);
 }
 
+/* Places the caller on the CPU with the highest priority that may run there. What the kernel
+ * says about the CPU beforehand has to be what it then allows. */
+static bool visit_cpu(uint32_t self_cap, uint32_t cpu) {
+  static const uint32_t priorities[] = {
+      BH_PROCESS_PRIORITY_BACKGROUND, BH_PROCESS_PRIORITY_TASK, BH_PROCESS_PRIORITY_SYSTEM};
+  bool placed = false;
+  for (uint32_t i = 0; i < 3U; ++i) {
+    /* init has no time budget */
+    const bool refused = BH_BUDGET_REQUIRED && priorities[i] == BH_PROCESS_PRIORITY_TASK;
+    const bool runs = !refused && bharat_bootstrap_cpus_that_run(1U << cpu, priorities[i]) != 0U;
+    if ((place_self(self_cap, 1U << cpu, priorities[i]) == 0) != runs) return false;
+    placed = placed || runs;
+  }
+  return placed;
+}
+
 /* Computes for a while on each CPU, with system calls in between, and compares the
  * results, which proves that a program can move with all its registers and memory. */
 static void visit_all_cpus(const bharat_user_startup_t *startup) {
@@ -42,10 +62,7 @@ static void visit_all_cpus(const bharat_user_startup_t *startup) {
   for (uint32_t cpu = 0; cpu < 32U && ok; ++cpu) {
     if ((online & (1U << cpu)) == 0U) continue;
     uint64_t start = 0, now = 0;
-    ok = (place_self(self, 1U << cpu, BH_PROCESS_PRIORITY_SYSTEM) == 0 ||
-          place_self(self, 1U << cpu, BH_PROCESS_PRIORITY_TASK) == 0 ||
-          place_self(self, 1U << cpu, BH_PROCESS_PRIORITY_BACKGROUND) == 0) &&
-         bharat_runtime_now_ns(&start) == 0;
+    ok = visit_cpu(self, cpu) && bharat_runtime_now_ns(&start) == 0;
     for (uint32_t round = 0; ok && (round < VISIT_ROUNDS || now < start + VISIT_NS); ++round) {
       /* Longer than a timer tick, or none might ever interrupt the computation */
       for (uint32_t i = 0; i < 64U && ok; ++i) ok = bh_compute_checksum() == expected;
@@ -178,6 +195,7 @@ int services_init_main(void) {
     bharat_syscall(BH_SYS_SCHED_SLEEP, 100, 0, 0, 0, 0, 0);
     bharat_runtime_log("USER_INIT: SLEEP_WAKE_OK\n");
     namesvc_client_set_endpoint(init_runtime_namesvc_cap());
+    init_grant_mobile_services_for_desktop();
     if (init_runtime_vm_manager_ready()) {
       init_check_vm_manager();
       init_check_lent_space_ends(init_runtime_namesvc_cap());
@@ -187,12 +205,19 @@ int services_init_main(void) {
     init_check_private_memory(init_runtime_namesvc_cap());
     init_check_threads(init_runtime_namesvc_cap());
     init_check_libc(init_runtime_namesvc_cap());
+    init_check_executables();
     visit_all_cpus(startup);
+#if defined(BHARAT_INIT_START_MACHINE)
+    init_start_machine(init_runtime_namesvc_cap(), init_runtime_process_manager_cap());
+#endif
 #if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)
     init_check_linux_program();
 #endif
 #if defined(BHARAT_SMP_BENCHMARK)
     if (init_runtime_vm_manager_ready()) init_run_benchmark(init_runtime_namesvc_cap());
+#endif
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    init_run_response_benchmark();
 #endif
     /* Remain the bootstrap authority until a supervisor accepts handoff. */
     while (1) {

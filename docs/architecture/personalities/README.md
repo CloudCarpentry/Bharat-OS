@@ -17,6 +17,8 @@ This folder is the canonical architecture location for personality design and pl
 
 ## Core documents
 
+- [Syscall support architecture](../syscall/personality-syscall-support.md), [current registration catalogue](../syscall/personality-syscall-catalogue.md) and [delivery roadmap](../../roadmap/PERSONALITY-SYSCALL-ROADMAP.md): Native, Linux, Android, Windows and POSIX, with per-ABI source evidence and target semantics.
+
 - `personality-layer.md`: architecture model and layering rules.
 - `personality-performance-contract.md`: mandatory performance and KPI constraints.
 - `roadmap.md`: phased delivery roadmap.

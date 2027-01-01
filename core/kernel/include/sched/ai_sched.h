@@ -70,11 +70,11 @@ static inline void ai_sched_init_context(ai_sched_context_t *ctx) {
 static inline void ai_sched_calibrate_silicon(void) {}
 
 static inline void ai_sched_collect_sample(ai_sched_context_t *ctx,
-                             uint64_t time_slice_ms,
+                             uint64_t time_slice_ticks,
                              uint64_t cpu_time_consumed,
                              uint32_t run_queue_depth,
                              uint32_t context_switches) {
-    (void)ctx; (void)time_slice_ms; (void)cpu_time_consumed;
+    (void)ctx; (void)time_slice_ticks; (void)cpu_time_consumed;
     (void)run_queue_depth; (void)context_switches;
 }
 

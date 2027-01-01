@@ -252,6 +252,29 @@ static tlb_failure_policy_t tlb_default_failure_policy(void) {
 /* Uses the hardware's own broadcast if it has one. That needs no message from here, no
  * acknowledgement and no list of CPUs, so it also covers kernel mappings, which
  * every CPU uses whatever address space it runs. */
+static void tlb_count_flush(uint32_t cpu)
+{
+    bh_thread_t *thread = g_cpu_locals[cpu].runqueue.current_thread;
+    if (thread) thread->usage.flushes++;
+}
+
+extern address_space_t kernel_space;
+
+/* The CPUs that may know the range, if only those in the address space can */
+static bool tlb_find_cpus(vm_aspace_t *aspace, uint64_t va, uint64_t len, uint64_t *cpus)
+{
+    /* The kernel's own mappings are in use everywhere. A CPU that switches to a poisoned
+     * space is not in the mask. */
+    if (aspace == &kernel_space || len == 0U || va < aspace->user_base ||
+        va > aspace->user_limit || len - 1U > aspace->user_limit - va ||
+        !aspace_is_valid_for_tlb(aspace)) return false;
+    /* A switch sets its bit before it loads the tables: a CPU that is not in the mask yet
+     * reads them after the change */
+    smp_mb();
+    *cpus = aspace_get_active_mask(aspace);
+    return true;
+}
+
 static bool tlb_flush_by_hardware(vm_aspace_t *aspace, uint64_t va, uint64_t len, uint32_t type,
                                   tlb_failure_policy_t failure_policy, kstatus_t *status)
 {
@@ -260,9 +283,13 @@ static bool tlb_flush_by_hardware(vm_aspace_t *aspace, uint64_t va, uint64_t len
         return false;
     }
 
+    tlb_count_flush(hal_cpu_get_id());
     uint16_t asid = (uint16_t)aspace->object_id;
     (void)aspace_next_tlb_generation(aspace);
-    if (type == 0 && active_hal_tlb->flush_page_broadcast) {
+    uint64_t cpus = 0U;
+    if (active_hal_tlb->flush_cpus && tlb_find_cpus(aspace, va, len, &cpus)) {
+        *status = active_hal_tlb->flush_cpus(cpus, va, len);
+    } else if (type == 0 && active_hal_tlb->flush_page_broadcast) {
         *status = active_hal_tlb->flush_page_broadcast(asid, va);
     } else if (type == 1 && active_hal_tlb->flush_range_broadcast) {
         *status = active_hal_tlb->flush_range_broadcast(asid, va, len);
@@ -288,10 +315,10 @@ kstatus_t vmm_send_tlb_invalidate_ex(vm_aspace_t *aspace,
         type = 1; /* do not leave the rest of the range behind */
     }
     kstatus_t status = K_OK;
+    uint32_t current_core = hal_cpu_get_id();
     if (tlb_flush_by_hardware(aspace, va, len, type, failure_policy, &status)) return status;
     if (!aspace_is_valid_for_tlb(aspace)) return K_ERR_INVALID_ARG;
 
-    uint32_t current_core = hal_cpu_get_id();
     uint64_t target_mask = aspace_get_active_mask(aspace);
     (void)aspace_next_tlb_generation(aspace);
 
@@ -307,6 +334,7 @@ kstatus_t vmm_send_tlb_invalidate_ex(vm_aspace_t *aspace,
         return K_OK;
     }
 
+    tlb_count_flush(current_core);
     uint32_t reqid = 0;
     int slot = tlb_pending_alloc(aspace->object_id, target_mask, &reqid);
 
@@ -528,6 +556,12 @@ kstatus_t tlb_invalidate_all_ex(vm_aspace_t *aspace, uintptr_t va, size_t len, t
 int tlb_invalidate_all(vm_aspace_t *aspace, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
     kstatus_t status = tlb_invalidate_all_ex(aspace, va, len, kind, tlb_default_failure_policy());
     return (status == K_OK) ? 0 : -1;
+}
+
+int tlb_invalidate_changed(vm_aspace_t *aspace, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
+    const hal_tlb_caps_t *caps = hal_tlb_caps();
+    if (caps && caps->page_changes_reach_all_cpus) return 0;
+    return tlb_invalidate_all(aspace, va, len, kind);
 }
 
 void vmm_process_urpc_messages(void) {

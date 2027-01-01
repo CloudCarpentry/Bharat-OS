@@ -1,0 +1,17 @@
+{
+  "id": "sim_pin_required",
+  "name": "SIM PIN required",
+  "description": "Simulated SIM requiring PIN unlock.",
+  "seed": 103,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "pin_required",
+    "reg_state": "not_registered",
+    "rat": "none",
+    "rssi": 99,
+    "ber": 99
+  },
+  "commands": [
+    {"at_ms": 0, "command": "AT+CPIN?", "read_bytes": 64}
+  ]
+}

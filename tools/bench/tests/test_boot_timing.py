@@ -188,6 +188,15 @@ class BootTimingTests(unittest.TestCase):
         self.assertEqual(rc2, 0)
         self.assertEqual(out1, out2)
 
+    def test_fatal_panic_after_completion_invalidates_timing_evidence(self) -> None:
+        log = self._write("panic_after.log", _make_boot_log(COMPLETE_BASELINE) +
+                          "PANIC: Translation fault after boot\n")
+        rc, out, _ = self._run(["analyze", str(log), "--format", "json"])
+        self.assertEqual(rc, 2)
+        data = json.loads(out)
+        self.assertFalse(data["evidence_valid"])
+        self.assertTrue(data["anomalies"]["fatal_evidence"])
+
 
 if __name__ == "__main__":
     unittest.main()

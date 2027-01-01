@@ -153,10 +153,16 @@ kstatus_t vm_process_space_invoke(const capability_entry_t *process_cap, uintptr
         if (status != K_OK) return status;
     }
     bh_vm_result_t result = {0};
+    /* A program pauses in changes of its own memory. Who changes that of another one does not,
+     * because that one may end meanwhile, so it waits before it looks. */
+    const uint32_t begun = process == caller ? aspace_begin_change(process->addr_space) : 0U;
+    while (process != caller && process_is_here(process, process_id) && process->addr_space &&
+           process->addr_space->changer) sched_sleep(1U);
     /* It may have been reaped, and its slot reused, while the caller came here. */
     status = process_is_here(process, process_id)
                  ? process_op_here(process, opcode, &memory, &req, &result)
                  : K_ERR_CAP_STALE;
+    if (process == caller) aspace_end_change(process->addr_space, begun);
     if (owner != home) (void)sched_visit_cpu(home);
 
     if (status != K_OK || result_address == 0U) return status;

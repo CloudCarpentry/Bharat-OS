@@ -14,7 +14,7 @@ see_also:
 ---
 # SMP Performance Baseline
 
-What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from seven calls and the waits of threads, every system call still runs on the home CPU of its program.
+What kernel operations cost on one CPU and between CPUs, and what follows from that. Apart from a few calls and the waits of threads, every system call still runs on the home CPU of its program.
 
 ## What These Numbers Are
 
@@ -219,9 +219,9 @@ What they take, in bytes:
 
 | Memory | x86_64 | ARM64 | RISC-V 64 | ARM64 MMU-Lite | RISC-V 32 MPU |
 |---|---:|---:|---:|---:|---:|
-| Entry of a thread, always there for 128 threads per CPU | 1,768 | 1,896 | 1,896 | 1,896 | 1,160 |
+| Entry of a thread, always there for 128 threads per CPU (256 with a full MMU since ADR-052) | 1,768 | 1,896 | 1,896 | 1,896 | 1,160 |
 | Kernel stack of a thread | 16,384 | 16,384 | 16,384 | 16,384 | 16,384 |
-| Entry of a process, always there for 32 per CPU | 192 | 192 | 192 | 192 | 144 |
+| Entry of a process, always there for 32 per CPU (128 with a full MMU since ADR-052) | 192 | 192 | 192 | 192 | 144 |
 | Page tables and capability table of an empty process | 41,096 | 16,520 | 16,520 | 16,520 | 4,208 |
 
 **Threads wait and wake where they are.** Until now each wait and each wake-up of a program's threads was done on the home CPU of the program. So a thread on another CPU moved there and back each time, and a round trip between two CPUs cost about as much as a thread move. A wake-up also looked through all threads of the program. Both now happen on the CPU where the thread is, with lists that the waiting threads are in, see [Waiting and waking](tasks-threads/program-threads.md#waiting-and-waking).
@@ -285,6 +285,35 @@ Now a new thread starts where the fewest threads are, and every fourth tick a CP
 It has a price on x86_64. Starting and joining a thread that has to stay on the CPU of its creator took 100 to 116 µs before and 116 to 139 µs after, in three pairs of runs. A message between two programs on CPU 0 took 70 to 85 µs before and 87 to 102 µs after. That does not come from one part of the change: without the choice of a CPU, or without the more frequent report of the load, most of it stayed. ARM64 and RISC-V 64 do not show it. It may be how the emulator places the code, but that has not been proven. The other operations did not change beyond the noise.
 
 An idle system costs the same as before: 1.9 to 2.0 percent of a host CPU, against 2.0 to 2.1 without the change, measured on 2026-12-27 on x86_64. That was more than the 0.4 percent from when idle CPUs first stopped their tick, because the process manager asked the kernel ten times per second whether a program had ended. Now the kernel notifies it, and an idle system is at 0.4 percent again.
+
+**A desktop on which nothing moves lets the CPUs sleep** ([ADR-049](../../adr/ADR-049-device-interrupts-wake-programs.md)). Percent of a host CPU over 20 seconds, 45 seconds after the start of `*_desktop_full_gui` with a keyboard and a tablet, measured on 2026-12-27:
+
+| CPU type | Before | After |
+|---|---:|---:|
+| x86_64 | 21.4 | 2.0 |
+| ARM64 | 21.3 | 2.4 |
+| RISC-V 64 | 28.3 | 3.1 |
+
+About three quarters came from windows and the display broker asking for input. Questions about the system took another 3.6 percent on x86_64, because each had to wait for the next look of the process manager.
+
+**Short threads and threads that take turns stay on one CPU** (see [Runqueue Design](scheduler/runqueue.md#1-what-the-kernel-does-itself)). The change above also sent threads away that end at once, and a later one let more system calls run on every CPU, so that two threads that only wake each other kept to two CPUs. Both made short work slower, and nobody saw it at that time, because no benchmark run was compared with the one before. The Linux layer in microseconds, one boot of each version one after the other on 2026-12-28, four CPUs:
+
+| Operation | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| Start a thread that ends at once, and join it | 685 to 139 | 974 to 246 | 1,026 to 186 |
+| Two threads wake each other in turn (futex) | 93 to 27 | 135 to 33 | 144 to 54 |
+| Four threads compute and make calls | 15,410 to 15,614 | 22,262 to 22,020 | 16,873 to 16,272 |
+
+Long work still uses all CPUs. The native benchmark with 48 parts from above, in milliseconds, with the median of three boots of each version:
+
+| Threads, program on CPU 0 | x86_64 | ARM64 | RISC-V 64 |
+|---|---:|---:|---:|
+| 1 | 42.6 to 42.0 | 47.8 to 48.3 | 47.2 to 46.8 |
+| 2 | 22.6 to 22.7 | 26.8 to 26.6 | 25.0 to 25.0 |
+| 3 | 16.6 to 16.4 | 19.9 to 20.2 | 18.3 to 18.1 |
+| 4 | 14.0 to 13.2 | 17.1 to 17.3 | 15.9 to 15.1 |
+
+A system call of a native program on x86_64 took 1.3 to 1.4 µs before and 1.5 µs after. That is how the emulator deals with the place of the code: the old version with 700 or 1,500 unused bytes in front of the same functions took 1.6 µs.
 
 ## Under Load
 
@@ -427,6 +456,28 @@ This section explains the baseline.
 
 The trials are not part of the kernel. They ran one or two boots each, one change at a time, only to test the explanation. They were not reviewed for correctness.
 
+## Calls That Go Home in Practice
+
+Counted in a desktop with mouse, keyboard and touch, and in the starts of eight Linux programs:
+
+- Services and desktop programs make almost no capability call away from home: single ones in 30 seconds. Those that do go home come from the checks at the start, which place programs away on purpose. No other capability call was therefore given copies.
+- Every new Linux thread went home at once, because its C library calls `set_robust_list` and `rt_sigprocmask` first. The kernel does not have the former, so the thread went there to be refused.
+- A thread that goes home stays there until the scheduler moves it. A loop of such calls costs one move, so it looks cheap. Threads that also compute then share one CPU.
+
+Eight Linux calls and all calls that do not exist now run where the thread is (`linux_runs_on_any_cpu()`). Four threads that each compute 1,000 times for a moment, with one call after each. Median of three boots in milliseconds, before and after:
+
+| Call | x86_64 | ARM64 |
+|---|---:|---:|
+| `gettid` | 280 to 73 | 370 to 91 |
+| `getpid` | 270 to 76 | 325 to 88 |
+| `clock_gettime` | 294 to 87 | 400 to 102 |
+| `rt_sigprocmask` | 291 to 89 | 378 to 113 |
+| `sched_yield` | 298 to 70 | 363 to 159 |
+| A call that does not exist | 277 to 71 | 358 to 93 |
+| No call | 89 to 73 | 103 to 82 |
+
+The last row did not change in the code and shows how far two versions lie apart. Creating a thread and waiting for its end, one after another, gained nothing: 711 to 832 µs on x86_64 and 1,062 to 1,081 µs on ARM64, with runs of the same version up to 1.6 times apart. The program that measured is not in the repository. RISC-V 64 and ARM32 use the same code and were not measured.
+
 ## Which Operations Get Which Path
 
 | Operation | Recommendation | Order |
@@ -436,7 +487,8 @@ The trials are not part of the kernel. They ran one or two boots each, one chang
 | Revoke with copies on other CPUs | Owner-directed, with lists of the copies that arrived on each CPU | Done |
 | Interrupt from another CPU | Let the running thread keep its turn unless somebody else may have to run | Done |
 | Small allocations | **Local fast path**: a stock for each CPU | Done |
-| System calls that use nothing of the program's home, such as reading the clock and yielding | Run them on the current CPU | Done |
+| System calls that use nothing of the program's home, such as reading the clock and yielding, also those of Linux programs | Run them on the current CPU | Done |
+| System calls that do not exist | Refuse them on the current CPU | Done |
 | Sending and receiving messages | **Local fast path**: checked copies of endpoint capabilities on each CPU, which a revoke removes before it returns | Done |
 | Waits and wake-ups of a program's threads | **Local fast path**: lists of the waiting threads, and checked copies of the process or memory capability | Done |
 | Other system calls that use the program's capabilities or address space | Keep them at home. Sending the request home instead of the thread is worth a design only if a measured workload needs it. | Later |
@@ -452,7 +504,7 @@ About one in four x86_64 boots of the benchmark ended in a kernel panic. The idl
 ## Not Measured
 
 - More than four CPUs, and more programs than CPUs.
-- Load on the real-time images from programs. Only their kernel operations are measured.
+- Load on the real-time images from programs. Here only their kernel operations are measured. For the response of a real-time program beside others see [Measured response times](scheduler/realtime.md#measured-response-times).
 - Real hardware.
 - System calls and IPC on the real-time images, and anything on ARM32. So the start of threads and programs is measured from a program only on the three 64-bit targets with an MMU. On the real-time images only the kernel's part is.
 - How much of its kernel stack a thread uses.

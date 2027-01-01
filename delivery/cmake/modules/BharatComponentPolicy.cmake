@@ -54,7 +54,10 @@ function(bharat_apply_component_policy)
     bharat_component_option(BHARAT_ENABLE_DRIVER_VIRTIO_GPU OFF "Build virtio GPU driver")
 
     bharat_component_option(BHARAT_ENABLE_SUBSYS_LINUX ON "Build Linux personality subsystem")
-    bharat_component_option(BHARAT_ENABLE_SUBSYS_WINDOWS ON "Build Windows personality subsystem")
+    # Windows is optional even on full-MMU targets. The WINDOWS personality profile
+    # below enables it explicitly; native/Linux products do not inherit its code or state.
+    set(_windows_default OFF)
+    bharat_component_option(BHARAT_ENABLE_SUBSYS_WINDOWS ${_windows_default} "Build Windows personality subsystem")
     bharat_component_option(BHARAT_ENABLE_SUBSYS_ANDROID OFF "Build Android personality subsystem")
     bharat_component_option(BHARAT_ENABLE_SUBSYS_AUTOMOTIVE OFF "Build automotive subsystem")
 

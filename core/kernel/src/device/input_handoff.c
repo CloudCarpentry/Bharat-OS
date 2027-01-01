@@ -1,5 +1,6 @@
 #include "device/input_handoff.h"
 #include "device/pci.h"
+#include "device/pci_interrupt.h"
 #include "device/virtio_pci_regions.h"
 #include "hal/hal.h"
 #include "kernel.h"
@@ -14,13 +15,12 @@
 #define VIRTIO_VENDOR 0x1AF4U
 #define VIRTIO_INPUT_DEVICE 0x1052U
 #define VIRTIO_GPU_DEVICE 0x1050U
-#define PCI_COMMAND 0x04U
-#define PCI_COMMAND_NO_INTERRUPT (1U << 10)
 
 typedef struct {
     uint64_t registers;
     uint32_t length;
     bh_virtio_pci_regions_t regions;
+    bh_pci_interrupt_t interrupt;
 } virtio_device_t;
 
 /* Written before there is a second thread */
@@ -40,9 +40,7 @@ static bool prepare(pci_device_t *device, virtio_device_t *out) {
     if (out->length < PAGE_SIZE || (out->registers & (PAGE_SIZE - 1U)) != 0U) return false;
     if (phys_to_page((phys_addr_t)out->registers) != NULL) return false;
     if (pci_enable_device(device) != 0) return false;
-    /* The driver asks the device, and nobody would answer an interrupt */
-    pci_config_write16(device, PCI_COMMAND,
-                       pci_config_read16(device, PCI_COMMAND) | PCI_COMMAND_NO_INTERRUPT);
+    bh_pci_interrupt_init(&out->interrupt, device, out->regions.bar);
     return true;
 }
 
@@ -88,7 +86,8 @@ static kstatus_t give(capability_table_t *table, const virtio_device_t *device, 
         .common_offset = device->regions.common_offset,
         .notify_offset = device->regions.notify_offset,
         .notify_multiplier = device->regions.notify_multiplier,
-        .config_offset = device->regions.config_offset};
+        .config_offset = device->regions.config_offset,
+        .status_offset = device->regions.status_offset};
     kstatus_t status = bh_memory_object_alloc(table->account, dma_length, &given.dma_address);
     if (status != K_OK) return status;
     status = grant(table, given.dma_address, dma_length, &given.dma_cap);
@@ -142,4 +141,11 @@ kstatus_t bh_gpu_take(capability_table_t *table, uintptr_t result) {
         spin_unlock(&g_lock);
     }
     return status;
+}
+
+kstatus_t bh_input_device_notify(uint64_t registers, uint64_t endpoint) {
+    for (uint32_t i = 0; i < g_device_count; ++i)
+        if (g_devices[i].registers == registers && g_devices[i].regions.status_offset != 0U)
+            return bh_pci_interrupt_notify(&g_devices[i].interrupt, endpoint);
+    return K_ERR_UNSUPPORTED;
 }

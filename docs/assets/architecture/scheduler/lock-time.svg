@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 500" role="img" aria-labelledby="title desc">
+<title id="title">Time for locks is kept, and is a limit</title>
+<desc id="desc">Two periods of 10 ms on one CPU, twice. The holder of a lock has a budget of 2 ms and 3 ms of work left, and another program has a budget of 7 ms. Without time for locks, the holder rests after 2 ms and frees the lock in the next period, after 11 ms. With 1 ms kept for locks, it goes on at once and frees the lock after 3 ms. The other program gets its 7 ms in each period both times.</desc>
+<style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.m{text-anchor:middle}</style>
+<rect width="1040" height="500" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">A lock is freed soon, and no other program pays for it</text>
+<text x="40" y="74" class="b">One CPU, two periods of 10 ms. The holder has 3 ms of work left, and an urgent thread on another CPU waits. Example numbers.</text>
+<text x="40" y="116" class="h">No time kept for locks</text>
+<text x="40" y="148" class="h">Holder</text>
+<text x="40" y="167" class="b">budget 2 ms</text>
+<rect x="190" y="130" width="800" height="44" rx="6" fill="#1e293b"/>
+<rect x="190" y="130" width="80" height="44" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="230.0" y="157" class="d m">2 ms</text>
+<rect x="590" y="130" width="40" height="44" rx="6" fill="#d9f2e3" stroke="#22c55e" stroke-width="2"/>
+<text x="430" y="157" class="b m">rests with the lock</text>
+<text x="642" y="157" class="b">lock is free after 11 ms</text>
+<text x="40" y="204" class="h">Other program</text>
+<text x="40" y="223" class="b">budget 7 ms</text>
+<rect x="190" y="186" width="800" height="44" rx="6" fill="#1e293b"/>
+<rect x="270" y="186" width="280" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="410.0" y="213" class="d m">7 of 10 ms</text>
+<rect x="630" y="186" width="280" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="770.0" y="213" class="d m">7 of 10 ms</text>
+<text x="40" y="276" class="h">1 of 10 ms kept for locks</text>
+<text x="40" y="308" class="h">Holder</text>
+<text x="40" y="327" class="b">budget 2 ms</text>
+<rect x="190" y="290" width="800" height="44" rx="6" fill="#1e293b"/>
+<rect x="190" y="290" width="80" height="44" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="230.0" y="317" class="d m">2 ms</text>
+<rect x="270" y="290" width="40" height="44" rx="6" fill="#d9f2e3" stroke="#22c55e" stroke-width="2"/>
+<text x="322" y="317" class="b">lock is free after 3 ms</text>
+<text x="40" y="364" class="h">Other program</text>
+<text x="40" y="383" class="b">budget 7 ms</text>
+<rect x="190" y="346" width="800" height="44" rx="6" fill="#1e293b"/>
+<rect x="310" y="346" width="280" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="450.0" y="373" class="d m">7 of 10 ms</text>
+<rect x="590" y="346" width="280" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="730.0" y="373" class="d m">7 of 10 ms</text>
+<line x1="190" y1="284" x2="190" y2="400" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="190" y="420" class="b" text-anchor="middle">0 ms</text>
+<line x1="590" y1="284" x2="590" y2="400" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="590" y="420" class="b" text-anchor="middle">10 ms</text>
+<line x1="990" y1="284" x2="990" y2="400" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="990" y="420" class="b" text-anchor="end">20 ms</text>
+<text x="40" y="454" class="b">The green part is the work after the budget. In the second case it uses the time that the CPU keeps for locks.</text>
+<text x="40" y="478" class="b">All holders on the CPU share that time. No program can get it as a budget.</text></svg>

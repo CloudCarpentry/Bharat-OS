@@ -5,6 +5,10 @@
  * boot/entry.c keeps that whole range out of the page allocator. */
 #define X86_AP_PAGE 0x8000
 
+/* Interrupts of devices (MSI-X). bh_irq_vector_alloc() gives them away from the first one on. */
+#define X86_DEVICE_VECTOR_BASE 48
+#define X86_DEVICE_VECTOR_COUNT 8
+
 /* One interrupt vector for each hal_ipi_reason_t, starting here. */
 #define X86_IPI_VECTOR_BASE 200
 #define X86_IPI_VECTOR_COUNT 6
@@ -32,6 +36,9 @@ void x86_tlb_serve_request(void);
 /* Flushes the range from the TLB of every running CPU and returns when done, or an error
  * if a CPU did not answer in time and may still use the old translations. */
 kstatus_t x86_tlb_flush_all_cpus(uint64_t start, uint64_t len);
+
+/* The same for this CPU and those in the mask */
+kstatus_t x86_tlb_flush_cpus(uint64_t cpus, uint64_t start, uint64_t len);
 
 /* From now on this CPU answers such requests. */
 void x86_tlb_join_requests(void);

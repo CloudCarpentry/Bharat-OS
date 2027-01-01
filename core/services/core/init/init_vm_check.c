@@ -8,9 +8,13 @@
 #include <bharat/uapi/syscall_args.h>
 #include <bharat/uapi/system/memory.h>
 #include <bharat/vm/client.h>
+#include <executable_check.h>
 #include <libc_check.h>
 #include <thread_check.h>
 #include <ipc_user.h>
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+#include "response_bench.h"
+#endif
 #if defined(BHARAT_SMP_BENCHMARK)
 #include "program_bench.h"
 #endif
@@ -335,47 +339,122 @@ void init_check_libc(uint32_t namesvc_cap) {
            "USER_INIT: LIBC_OK\n");
 }
 
+void init_check_executables(void) {
+    const bharat_user_startup_t *startup = bharat_runtime_get_startup();
+    const int32_t step = bh_executable_check((uint32_t)startup->bootstrap.bootstrap_cap,
+                                             (uint32_t)startup->bootstrap.self_process_cap,
+                                             BH_VM_TEST_CLIENT_MODULE);
+    if (step != 0) log_step(step);
+    report(step == 0 ? NULL : "EXECUTABLES", "USER_INIT: EXECUTABLES_OK\n");
+}
+
 #if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)
 #if defined(BHARAT_LINUX_BENCHMARK)
 #define LINUX_ROUNDS 1U
+#define LINUX_HOME(online, round) 0U /* as a launcher that does not care */
 #define LINUX_HELLO_SUCCESS 42
 #define LINUX_PROGRAMS_AT_ONCE 1U
 #else
 #define LINUX_ROUNDS 4U
+#define LINUX_HOME(online, round) BH_BOOTSTRAP_ON_CPU(nth_cpu(online, round)) /* also reserved ones */
 #define LINUX_HELLO_SUCCESS 42 /* SUCCESS in linux_hello/main.c */
 #define LINUX_PROGRAMS_AT_ONCE 2U /* on one CPU, so that it switches between them */
 #endif
 
-static const char *start_linux_program(uint32_t authority,
-                                       const bh_bootstrap_module_result_t *image, uint32_t cpu,
-                                       uint32_t kind, uint32_t number,
-                                       bh_process_image_result_t *program) {
-    bh_process_image_request_t request = {
-        .image_address = image->image_address, .image_size = image->image_size,
-        .version = BH_BOOTSTRAP_SERVICE_ABI, .priority = BH_PROCESS_PRIORITY_TASK,
-        .name = "linux_hello_0"};
-    request.name[sizeof("linux_hello_0") - 2U] = (char)('0' + number);
-    EXPECT("LINUX_CREATE", invoke_process(authority, BH_BOOTSTRAP_OP_CREATE_IMAGE |
-                                          BH_BOOTSTRAP_ON_CPU(cpu) | kind,
-                                          (uintptr_t)&request, program) == 0);
-    EXPECT("LINUX_START",
-           invoke_process(program->process_cap, BH_PROCESS_OP_START, 0U, NULL) == 0);
+#if defined(BHARAT_LINUX_BENCHMARK)
+#define LINUX_END_TICKS (48U * END_TICKS) /* it takes 110 seconds on a slow machine */
+#else
+/* Two programs with many checks take 8 seconds, and 20 if the machine has much else to do */
+#define LINUX_END_TICKS (12U * END_TICKS)
+#endif
+
+#define LINUX_MODULE "services/linux_hello"
+
+static long create_executable(uint32_t kind, const char *module, uint32_t *cap) {
+    bh_executable_request_t request = {.version = BH_EXECUTABLE_ABI_VERSION,
+        .struct_size = sizeof(request), .source = BH_EXECUTABLE_FROM_MODULE, .kind = kind};
+    for (uint32_t i = 0; module[i] != 0; ++i) request.name[i] = module[i];
+    return bh_executable_create((uint32_t)bharat_runtime_get_startup()->bootstrap.bootstrap_cap,
+                                &request, cap);
+}
+
+/* The program under two paths. The capability for the second one is taken back. */
+static const char *offer_to_linux_program(uint32_t image, uint32_t program) {
+    static const char *const bad_paths[] = {"", "bin/x", "/bin/../x", "/bin/"};
+    uint32_t other = 0;
+    EXPECT("LINUX_OFFER", bh_executable_offer(program, image, "/bin/linux_hello") == 0);
+    EXPECT("LINUX_OFFER_TWICE",
+           bh_executable_offer(program, image, "/bin/linux_hello") == BH_ERR_BAD_STATE);
+    for (uint32_t i = 0; i < sizeof(bad_paths) / sizeof(bad_paths[0]); ++i)
+        EXPECT("LINUX_OFFER_PATH",
+               bh_executable_offer(program, image, bad_paths[i]) == BH_ERR_INVALID_ARGUMENT);
+    EXPECT("LINUX_NATIVE", create_executable(BH_EXECUTABLE_NATIVE, BH_VM_TEST_CLIENT_MODULE,
+                                             &other) == 0 &&
+                               bh_executable_offer(program, other, "/bin/native") ==
+                                   BH_ERR_INVALID_ARGUMENT &&
+                               invoke_process(other, BH_CAP_OP_CLOSE, 0U, NULL) == 0);
+    EXPECT("LINUX_OTHER_IMAGE",
+           create_executable(BH_EXECUTABLE_LINUX, LINUX_MODULE, &other) == 0 &&
+               bh_executable_offer(program, other, "/bin/taken-back") == 0 &&
+               invoke_process(other, BH_CAP_OP_CLOSE, 0U, NULL) == 0);
+    EXPECT("LINUX_CLOSED", bh_executable_offer(program, other, "/bin/closed") != 0);
     return NULL;
 }
 
-static const char *run_linux_programs(uint32_t authority, const bh_bootstrap_module_result_t *image,
-                                      uint32_t cpu, uint32_t round) {
+/* Every second program is copied at once and may not change it. The others may choose. */
+static const char *choose_copies(uint32_t program, uint32_t number) {
+    const uint32_t self = (uint32_t)bharat_runtime_get_startup()->bootstrap.self_process_cap;
+    uint32_t choices = BH_COPY_MAY(BH_COPY_AUTOMATIC) | BH_COPY_MAY(BH_COPY_AT_ONCE);
+    EXPECT("LINUX_COPY_VALUE",
+           bh_executable_copied_by(program, 3U, 0U) == BH_ERR_INVALID_ARGUMENT &&
+               bh_executable_copied_by(program, BH_COPY_SHARED, 8U) == BH_ERR_INVALID_ARGUMENT);
+    EXPECT("LINUX_COPY_SELF", bh_executable_copied_by(self, BH_COPY_AT_ONCE, 0U) != 0);
+    /* A build without copy-on-write refuses to share, also as a choice */
+    const long shares = bh_executable_copied_by(program, BH_COPY_SHARED, 0U);
+    EXPECT("LINUX_COPY_SHARED", shares == 0 || shares == BH_ERR_NOT_SUPPORTED);
+    if (shares == 0) choices |= BH_COPY_MAY(BH_COPY_SHARED);
+    EXPECT("LINUX_COPY_CHOICE",
+           bh_executable_copied_by(program, BH_COPY_AUTOMATIC, BH_COPY_MAY(BH_COPY_SHARED)) == shares);
+    EXPECT("LINUX_COPY", number % 2U == 0U
+                             ? bh_executable_copied_by(program, BH_COPY_AUTOMATIC, choices) == 0
+                             : bh_executable_copied_by(program, BH_COPY_AT_ONCE, 0U) == 0);
+    return NULL;
+}
+
+/* on_cpu is BH_BOOTSTRAP_ON_CPU(), or 0 to let the kernel choose */
+static const char *start_linux_program(uint32_t authority, uint32_t image, uint32_t on_cpu,
+                                       uint32_t number, bh_process_image_result_t *program) {
+    bh_executable_start_t request = {
+        .version = BH_EXECUTABLE_ABI_VERSION, .struct_size = sizeof(request),
+        .executable_cap = image, .priority = BH_PROGRAM_PRIORITY, .name = "linux_hello_0"};
+    request.name[sizeof("linux_hello_0") - 2U] = (char)('0' + number);
+    /* More than for a normal program is what it may choose itself: here SCHED_FIFO 1 to 3 */
+    if (number % 2U != 0U && !BH_BUDGET_REQUIRED) request.priority += 3U;
+    EXPECT("LINUX_CREATE", invoke_process(authority, BH_BOOTSTRAP_OP_START_EXECUTABLE | on_cpu,
+                                          (uintptr_t)&request, program) == 0);
+    const char *failed = offer_to_linux_program(image, program->process_cap);
+    if (!failed) failed = choose_copies(program->process_cap, number);
+    if (failed) return failed;
+    EXPECT("LINUX_START",
+           invoke_process(program->process_cap, BH_PROCESS_OP_START, 0U, NULL) == 0);
+    EXPECT("LINUX_COPY_LATE", bh_executable_copied_by(program->process_cap, BH_COPY_AUTOMATIC, 0U) ==
+                                  BH_ERR_BAD_STATE);
+    return NULL;
+}
+
+static const char *run_linux_programs(uint32_t authority, uint32_t image,
+                                      uint32_t on_cpu, uint32_t round) {
     bh_process_image_result_t programs[LINUX_PROGRAMS_AT_ONCE] = {0};
     const char *failed = NULL;
     uint32_t tick = 0;
     for (uint32_t i = 0; i < LINUX_PROGRAMS_AT_ONCE && !failed; ++i)
-        failed = start_linux_program(authority, image, cpu, BH_BOOTSTRAP_LINUX_PROGRAM,
+        failed = start_linux_program(authority, image, on_cpu,
                                      round * LINUX_PROGRAMS_AT_ONCE + i, &programs[i]);
     for (uint32_t i = 0; i < LINUX_PROGRAMS_AT_ONCE && !failed; ++i) {
         bh_process_exit_t ended = {0};
         while (invoke_process(programs[i].process_cap, BH_PROCESS_OP_QUERY_EXIT, 0U, &ended) == 0 &&
                ended.reason == BH_PROCESS_RUNS) {
-            EXPECT("LINUX_END", ++tick < END_TICKS);
+            EXPECT("LINUX_END", ++tick < LINUX_END_TICKS);
             sleep_ticks(1U);
         }
         EXPECT("LINUX_STATUS", ended.reason == BH_PROCESS_EXITED &&
@@ -389,18 +468,12 @@ static const char *run_linux_programs(uint32_t authority, const bh_bootstrap_mod
 void init_check_linux_program(void) {
     const bharat_user_startup_t *startup = bharat_runtime_get_startup();
     const uint32_t authority = (uint32_t)startup->bootstrap.bootstrap_cap;
-    const bh_bootstrap_module_request_t request = {
-        .version = BH_BOOTSTRAP_SERVICE_ABI, .module_name = "services/linux_hello"};
-    bh_bootstrap_module_result_t image = {0};
-    const char *failed = invoke_process(authority, BH_BOOTSTRAP_OP_GET_MODULE,
-                                        (uintptr_t)&request, &image) == 0 ? NULL : "LINUX_MODULE";
-    /* A personality that does not exist */
-    bh_process_image_result_t unknown = {0};
-    if (!failed && start_linux_program(authority, &image, 0U, 31U << BH_BOOTSTRAP_PERSONALITY_SHIFT,
-                                       0U, &unknown) == NULL) failed = "LINUX_UNKNOWN_KIND";
+    uint32_t image = 0;
+    const char *failed = create_executable(BH_EXECUTABLE_LINUX, LINUX_MODULE, &image) == 0 ? NULL : "LINUX_IMAGE";
     for (uint32_t round = 0; round < LINUX_ROUNDS && !failed; ++round)
-        failed = run_linux_programs(authority, &image,
-                                    nth_cpu(startup->bootstrap.online_core_mask, round), round);
+        failed = run_linux_programs(authority, image,
+                                    LINUX_HOME(startup->bootstrap.online_core_mask, round), round);
+    if (!failed && invoke_process(image, BH_CAP_OP_CLOSE, 0U, NULL) != 0) failed = "LINUX_CLOSE";
     report(failed, "USER_INIT: LINUX_PROGRAM_OK\n");
 }
 #endif
@@ -490,6 +563,32 @@ void init_run_benchmark(uint32_t namesvc_cap) {
             failed = measure_shared_word(namesvc_cap, i, &last_id);
     }
     report(failed, "USER_INIT: BENCHMARK_OK\n");
+}
+#endif
+
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+static bool launch_response(uint32_t cpu, bh_share_parent_t *out) {
+    bh_bootstrap_launch_result_t program = {0};
+    if (bharat_bootstrap_launch(BH_VM_TEST_CLIENT_MODULE, BH_VM_TEST_CLIENT_RESPONSE, 0U, 0U,
+                                BH_BOOTSTRAP_ON_CPU(cpu), &program) != 0) return false;
+    *out = (bh_share_parent_t){.process_cap = program.process_cap,
+        .event_cap = program.event_receive_cap, .send_cap = program.service_send_cap,
+        .child_home = cpu};
+    return true;
+}
+
+static bool end_response(const bh_share_parent_t *parent) {
+    const bh_bootstrap_launch_result_t program = {.process_cap = parent->process_cap,
+        .event_receive_cap = parent->event_cap, .service_send_cap = parent->send_cap};
+    return end_program(&program, BH_VM_TEST_CLIENT_RESPONSE, 0U) == NULL;
+}
+
+void init_run_response_benchmark(void) {
+    const bharat_bootstrap_info_t *boot = &bharat_runtime_get_startup()->bootstrap;
+    const response_parent_t parent = {.self_process_cap = (uint32_t)boot->self_process_cap,
+        .bootstrap_cap = (uint32_t)boot->bootstrap_cap, .online = boot->online_core_mask,
+        .launch = launch_response, .end = end_response};
+    response_run_parent(&parent);
 }
 #endif
 

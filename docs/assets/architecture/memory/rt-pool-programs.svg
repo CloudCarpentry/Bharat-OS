@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 440" role="img" aria-labelledby="title desc">
+<title id="title">Reserved objects of one CPU, divided between programs</title>
+<desc id="desc">Example: a CPU reserves eight objects of 4096 bytes. Four are promised to the motor control, one to the brake monitor, and three are common to all other real-time programs. When the logger has used the three common ones, its next request fails or uses SLAB, and the two admitted programs still have theirs. When a program is reaped, its part goes back to where it came from.</desc>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0,0L8,4L0,8z" fill="#94a3b8"/></marker><style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.e{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#334155}.c{font:600 13px ui-monospace,Consolas,monospace;fill:#f1f5f9}.m{text-anchor:middle}.r{text-anchor:end}</style></defs>
+<rect width="1040" height="440" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">Reserved objects of one CPU, divided between programs</text>
+<text x="40" y="74" class="b">Example with 8 objects of 4,096 bytes. A square is one object, and a dark one is in use.</text>
+<rect x="40" y="100" width="460" height="190" rx="10" fill="#fde8cf" stroke="#f59e0b"/>
+<text x="270.0" y="128" class="d m">Motor control</text>
+<rect x="89.0" y="146" width="80" height="60" rx="6" fill="#475569" stroke="#f59e0b" stroke-width="2"/>
+<rect x="183.0" y="146" width="80" height="60" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="2"/>
+<rect x="277.0" y="146" width="80" height="60" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="2"/>
+<rect x="371.0" y="146" width="80" height="60" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="2"/>
+<text x="270.0" y="234" class="e m">Admitted: 4 objects</text>
+<text x="270.0" y="256" class="e m">Has used 1, and 3 are certain</text>
+<rect x="520" y="100" width="130" height="190" rx="10" fill="#dfe8f8" stroke="#60a5fa"/>
+<text x="585.0" y="128" class="d m">Brake monitor</text>
+<rect x="545.0" y="146" width="80" height="60" rx="6" fill="#ffffff" stroke="#60a5fa" stroke-width="2"/>
+<text x="585.0" y="234" class="e m">Admitted: 1</text>
+<text x="585.0" y="256" class="e m">Not used yet</text>
+<rect x="670" y="100" width="330" height="190" rx="10" fill="#dcefe3" stroke="#34d399"/>
+<text x="835.0" y="128" class="d m">All other real-time programs</text>
+<rect x="701.0" y="146" width="80" height="60" rx="6" fill="#475569" stroke="#34d399" stroke-width="2"/>
+<rect x="795.0" y="146" width="80" height="60" rx="6" fill="#475569" stroke="#34d399" stroke-width="2"/>
+<rect x="889.0" y="146" width="80" height="60" rx="6" fill="#475569" stroke="#34d399" stroke-width="2"/>
+<text x="835.0" y="234" class="e m">Common: 3 objects</text>
+<text x="835.0" y="256" class="e m">A logger has used them all</text>
+<text x="40" y="326" class="b">The logger asks for one more: the request fails (RT_POOL_STRICT), or SLAB serves it (RT_POOL). It never gets a promised object.</text>
+<text x="40" y="352" class="b">An admitted program that has used up its part is treated the same way. It does not get the common objects.</text>
+<text x="40" y="378" class="b">An object that is freed goes back to the part it came from, whichever CPU or program frees it.</text>
+<text x="40" y="404" class="b">When an admitted program is reaped, its part goes back to the program that gave it, or to the common ones.</text>
+</svg>

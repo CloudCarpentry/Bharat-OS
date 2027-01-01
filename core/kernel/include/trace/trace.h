@@ -2,6 +2,7 @@
 #define BHARAT_TRACE_H
 
 #include <stdint.h>
+#include "bharat_config.h"
 
 typedef enum {
     TRACE_EVENT_CTX_SWITCH,
@@ -18,7 +19,15 @@ typedef struct {
     uint64_t arg3;
 } trace_event_t;
 
+#ifndef TRACE_BUFFER_SIZE
+#ifdef BHARAT_TRACE_BUFFER_SIZE
+#define TRACE_BUFFER_SIZE BHARAT_TRACE_BUFFER_SIZE
+#else
 #define TRACE_BUFFER_SIZE 1024
+#endif
+#endif
+
+_Static_assert(TRACE_BUFFER_SIZE >= 8, "TRACE_BUFFER_SIZE must be at least 8");
 
 typedef struct {
     trace_event_t buffer[TRACE_BUFFER_SIZE];

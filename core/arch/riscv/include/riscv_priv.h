@@ -26,6 +26,7 @@
 #define RV_STATUS_PP_MASK 0x1800 /* zero: the trap came from user mode */
 #define RV_IRQ_SOFT 3
 #define RV_IRQ_TIMER 7
+#define RV_IRQ_DEVICE 11
 #define RV_PLIC_CONTEXT(hart) ((hart) * 2)
 #define BH_MMODE_MAX_HARTS 8
 #else
@@ -42,6 +43,7 @@
 #define RV_STATUS_PP_MASK 0x100
 #define RV_IRQ_SOFT 1
 #define RV_IRQ_TIMER 5
+#define RV_IRQ_DEVICE 9
 #define RV_PLIC_CONTEXT(hart) ((hart) * 2 + 1)
 #endif
 

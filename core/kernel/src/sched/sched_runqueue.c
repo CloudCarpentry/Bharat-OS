@@ -80,7 +80,7 @@ int sched_enqueue(bh_thread_t *thread, uint32_t core_id) {
     entity->base_priority = thread->base_priority;
     entity->affinity_mask = thread->affinity_mask;
     entity->vruntime = thread->vruntime;
-    entity->absolute_deadline = thread->absolute_deadline_ms;
+    entity->absolute_deadline = thread->absolute_deadline_ticks;
     entity->rt_attr = thread->rt_attr;
     if (thread->cpu_context && thread->cpu_context != &entity->context) {
       entity->context = *(cpu_context_t *)thread->cpu_context;
@@ -102,28 +102,33 @@ int sched_enqueue(bh_thread_t *thread, uint32_t core_id) {
 
   sched_invariant_on_enqueue(thread, core_id);
 
+  sched_budget_settle_priority(thread);
   /* The thread may have got another priority while it was asleep or on its way here.
    * sched_rq_remove() finds the queue by the entity's. */
   entity->priority = thread->priority;
-  entity->absolute_deadline = thread->absolute_deadline_ms;
+  entity->absolute_deadline = thread->absolute_deadline_ticks;
   entity->rt_attr = thread->rt_attr;
 
   if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
     sched_cfs_enqueue(rq, thread);
   } else if (rq->policy == SCHED_POLICY_EDF) {
-    if (thread->rt_attr.period_ms > 0 && thread->rt_attr.deadline_ms > 0) {
-        if (thread->absolute_deadline_ms == 0) {
-            thread->absolute_deadline_ms = rq->total_ticks + thread->rt_attr.deadline_ms;
-            entity->absolute_deadline = thread->absolute_deadline_ms;
+    if (thread->rt_attr.period_ticks > 0 && thread->rt_attr.deadline_ticks > 0) {
+        if (thread->absolute_deadline_ticks == 0) {
+            thread->absolute_deadline_ticks = rq->total_ticks + thread->rt_attr.deadline_ticks;
+            entity->absolute_deadline = thread->absolute_deadline_ticks;
         }
     }
     sched_edf_enqueue(rq, thread);
   } else {
+    if (sched_budget_makes_wait(thread, entity)) {
+      hal_irq_restore(irq_state);
+      return 0;
+    }
     list_add(&entity->run_node, &rq->ready_queue[entity->priority]);
     sched_ready_bitmap_set(rq, entity->priority);
   }
 
-  entity->is_on_runqueue = 1U;
+  entity->is_on_runqueue = SCHED_ON_READY_QUEUE;
   rq->ready_added = true;
   rq->runnable_count++;
 
@@ -176,6 +181,12 @@ void sched_rq_remove(bh_thread_t *thread) {
   sched_entity_t *entity = sched_find_entity_by_thread(thread);
   if (entity && entity->is_on_runqueue != 0U) {
     sched_invariant_on_dequeue(thread);
+    if (entity->is_on_runqueue == SCHED_ON_REST) {
+      list_del(&entity->run_node);
+      list_init(&entity->run_node);
+      entity->is_on_runqueue = 0U;
+      return;
+    }
     if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
       sched_cfs_dequeue(rq, thread);
     } else if (rq->policy == SCHED_POLICY_EDF) {
@@ -226,7 +237,7 @@ void sched_validate_rq(sched_rq_t *rq) {
     if (!rq) return;
 
     // Valid count
-    if (rq->runnable_count > SCHED_MAX_THREADS) {
+    if (rq->runnable_count > SCHED_MAX_LOCAL_ENTITIES) { /* with visitors, more than its own threads */
         kernel_panic("Runqueue count invalid/underflow");
     }
 

@@ -59,6 +59,13 @@ bh_thread_t *sched_pick_next_ready(uint32_t core_id) {
           list_head_t *node = head->prev;
           sched_entity_t *entity = (sched_entity_t *)(void *)((char *)node - offsetof(sched_entity_t, run_node));
           bh_thread_t *thread_picked = sched_find_thread_by_id(entity->tid);
+          bh_thread_t *before = thread_picked ? sched_budget_before_work(rq, thread_picked) : NULL;
+          if (before) {
+              thread_picked = before;
+              entity = sched_find_entity_by_thread(before);
+              node = &entity->run_node;
+              prio = (int)entity->priority;
+          }
           if (thread_picked) {
               sched_invariant_on_dequeue(thread_picked);
               list_del(node);

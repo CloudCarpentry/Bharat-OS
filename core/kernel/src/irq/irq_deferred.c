@@ -2,7 +2,11 @@
 #include "hal/hal.h"
 #include "bharat/kernel/ds/bh_mpsc_queue.h"
 
+#ifdef BHARAT_CONFIG_IRQ_DEFERRED_QUEUE_CAPACITY
+#define BH_IRQ_DEFERRED_QUEUE_CAPACITY ((uint32_t)BHARAT_CONFIG_IRQ_DEFERRED_QUEUE_CAPACITY)
+#else
 #define BH_IRQ_DEFERRED_QUEUE_CAPACITY 128U
+#endif
 
 static bh_mpsc_queue_t g_deferred_queues[MAX_CPUS];
 static bh_mpsc_slot_t g_deferred_slots[MAX_CPUS][BH_IRQ_DEFERRED_QUEUE_CAPACITY];

@@ -1,0 +1,235 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "dd0a0c6",
+  "audit_scope": "core/kernel/src/ds/, core/kernel/include/bharat/kernel/ds/, core/kernel/src/lib/ds/, core/lib/rbtree/",
+  "primitives": [
+    {
+      "name": "bh_id_allocator",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_id_allocator.h",
+      "source": "core/kernel/src/ds/bh_id_allocator.c",
+      "compiled_into_kernel": true,
+      "production_callers": [
+        "core/kernel/src/cap/cap_cspace.c",
+        "core/kernel/src/cap/cap_remote.c",
+        "core/kernel/src/cap/cap_revoke.c",
+        "core/kernel/src/mm/dma/dma_grant.c"
+      ],
+      "test_callers": [
+        "quality/tests/core/ds/test_bh_id_allocator.c",
+        "quality/tests/core/ds/bench_bh_bitmap_id.c",
+        "quality/tests/host/bench_cap_id_ops.c",
+        "quality/tests/host/test_capability_ownership.c",
+        "quality/tests/host/test_dma_grant.c",
+        "quality/tests/security/cap_revocation_mapping_audit.c",
+        "core/kernel/src/tests/ktest_urpc_handoff.c"
+      ],
+      "memory_overhead_bytes": "24B struct + ceil(capacity/8) caller bitmap",
+      "time_complexity": "O(N/w) worst-case bounded word scan (two ranges, no modulo)",
+      "ownership_and_sync": "Caller-owned struct and storage; caller-synchronized (e.g., capability_table_t.lock)",
+      "arch_requirements": "None; portable C11 with __builtin_ctz* + BHARAT_BITMAP_PORTABLE_FALLBACK",
+      "profile_suitability": ["RT", "GP", "MIX"],
+      "competing_implementations": ["irq_vector.c custom uint32_t vector bitmap (requires aligned contiguous range)"],
+      "maturity": "REAL"
+    },
+    {
+      "name": "bh_bitmap",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_bitmap.h",
+      "source": "core/kernel/src/ds/bh_bitmap.c",
+      "compiled_into_kernel": true,
+      "production_callers": ["core/kernel/src/mm/dma/iova.c"],
+      "test_callers": [
+        "quality/tests/core/ds/test_bh_bitmap.c",
+        "quality/tests/core/ds/bench_bh_bitmap_id.c",
+        "quality/tests/test_dma_lifecycle_host.c"
+      ],
+      "memory_overhead_bytes": "16B struct + ceil(size_bits/8) caller storage",
+      "time_complexity": "O(N/w) word-level scan; O(N/8) memset range ops; aligned range search in one pass, O(N) when the free bits are scattered",
+      "ownership_and_sync": "Caller-owned storage; caller-synchronized",
+      "arch_requirements": "None; portable C11 with __builtin_ctz* + BHARAT_BITMAP_PORTABLE_FALLBACK",
+      "profile_suitability": ["RT", "GP", "MIX"],
+      "competing_implementations": ["irq_vector.c custom bitmap", "pmm bitmaps"],
+      "maturity": "PARTIAL"
+    },
+    {
+      "name": "bh_ring",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_ring.h",
+      "source": "core/kernel/src/ds/bh_ring.c",
+      "compiled_into_kernel": true,
+      "production_callers": ["core/kernel/src/ipc/bh_core_msgq.c"],
+      "test_callers": ["quality/tests/core/ds/test_bh_ring.c"],
+      "memory_overhead_bytes": "Caller-provided fixed ring buffer",
+      "time_complexity": "O(1) push/pop",
+      "ownership_and_sync": "SPSC / caller-locked",
+      "arch_requirements": "None",
+      "profile_suitability": ["RT", "GP", "MIX"],
+      "competing_implementations": ["console_buffer.c ring", "trace.c ring"],
+      "maturity": "REAL"
+    },
+    {
+      "name": "bh_list",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_list.h",
+      "source": "header-only",
+      "compiled_into_kernel": false,
+      "production_callers": [],
+      "test_callers": ["quality/tests/core/ds/test_bh_list.c"],
+      "memory_overhead_bytes": "16B intrusive node (2 pointers)",
+      "time_complexity": "O(1) insert/remove",
+      "ownership_and_sync": "Caller-synchronized",
+      "arch_requirements": "None",
+      "profile_suitability": ["RT", "GP", "MIX"],
+      "competing_implementations": ["list_head in list.h"],
+      "maturity": "TEST_ONLY"
+    },
+    {
+      "name": "bh_handle_table",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_handle_table.h",
+      "source": "core/kernel/src/ds/bh_handle_table.c",
+      "compiled_into_kernel": true,
+      "production_callers": [
+        "core/services/process_manager/process_manager.c",
+        "core/services/vm_manager/vm_manager.c",
+        "core/services/device/accelmgr/accelmgr_broker.c"
+      ],
+      "test_callers": [
+        "quality/tests/core/ds/test_bh_handle_table.c",
+        "quality/tests/host/accel/test_accel_broker_e2e.c",
+        "quality/tests/host/accel/test_accel_handle_security.c"
+      ],
+      "memory_overhead_bytes": "Fixed-capacity generation-tagged slot table",
+      "time_complexity": "O(1) lookup by handle; O(N) alloc scan",
+      "ownership_and_sync": "Service/table-owned; caller-synchronized",
+      "arch_requirements": "None",
+      "profile_suitability": ["RT", "GP", "MIX"],
+      "competing_implementations": ["core/lib/handle/handle_table.c (userland mirror)"],
+      "maturity": "REAL"
+    },
+    {
+      "name": "bh_range_tree",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_range_tree.h",
+      "source": "core/kernel/src/ds/bh_range_tree.c",
+      "compiled_into_kernel": true,
+      "production_callers": ["core/kernel/src/mm/vm/aspace/vm_region_index.c"],
+      "test_callers": ["quality/tests/core/ds/test_bh_range_tree.c"],
+      "memory_overhead_bytes": "Intrusive tree node per VM region",
+      "time_complexity": "O(log N) lookup/insert/remove",
+      "ownership_and_sync": "Address-space owned (aspace lock)",
+      "arch_requirements": "None",
+      "profile_suitability": ["GP", "MIX"],
+      "competing_implementations": ["core/lib/rbtree/rbtree.c"],
+      "maturity": "REAL"
+    },
+    {
+      "name": "bh_registry",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_registry.h",
+      "source": "core/kernel/src/ds/bh_registry.c",
+      "compiled_into_kernel": true,
+      "production_callers": [],
+      "test_callers": ["quality/tests/core/ds/test_bh_registry.c"],
+      "memory_overhead_bytes": "Fixed-capacity registry entries",
+      "time_complexity": "O(N) lookup",
+      "ownership_and_sync": "Caller-synchronized",
+      "arch_requirements": "None",
+      "profile_suitability": ["GP", "MIX"],
+      "competing_implementations": ["cap_cspace registry array"],
+      "maturity": "TEST_ONLY"
+    },
+    {
+      "name": "bh_cpumask",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_cpumask.h",
+      "source": "core/kernel/src/ds/bh_cpumask.c",
+      "compiled_into_kernel": true,
+      "production_callers": [],
+      "test_callers": ["quality/tests/core/ds/test_bh_cpumask.c"],
+      "memory_overhead_bytes": "Word-sized bitmask per MAX_CPUS",
+      "time_complexity": "O(MAX_CPUS / 64)",
+      "ownership_and_sync": "Value/caller-owned",
+      "arch_requirements": "Uses __builtin_ctzll",
+      "profile_suitability": ["RT", "GP", "MIX"],
+      "competing_implementations": ["uint32_t / uint64_t cpu masks in sched/mm"],
+      "maturity": "TEST_ONLY"
+    },
+    {
+      "name": "bh_mpsc_queue",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_mpsc_queue.h",
+      "source": "core/kernel/src/ds/bh_mpsc_queue.c",
+      "compiled_into_kernel": true,
+      "production_callers": [
+        "core/kernel/src/irq/irq_deferred.c",
+        "core/kernel/include/sched/sched.h"
+      ],
+      "test_callers": [
+        "quality/tests/core/ds/test_bh_mpsc_queue.c",
+        "quality/tests/host/ds/test_bh_mpsc_queue_stress.c"
+      ],
+      "memory_overhead_bytes": "Intrusive atomic next pointer per node",
+      "time_complexity": "O(1) wait-free enqueue / single-consumer dequeue",
+      "ownership_and_sync": "Multi-producer atomic; single-consumer owned",
+      "arch_requirements": "C11 atomics (lock-free pointers)",
+      "profile_suitability": ["RT", "GP", "MIX"],
+      "competing_implementations": ["mk_mpsc_ring.c (bounded ring for uRPC)"],
+      "maturity": "REAL"
+    },
+    {
+      "name": "bh_refcount",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_refcount.h",
+      "source": "core/kernel/src/ds/bh_refcount.c",
+      "compiled_into_kernel": true,
+      "production_callers": [
+        "core/kernel/src/mm/vm/shared_pages.c",
+        "core/kernel/src/mm/pmm/pmm_init.c",
+        "core/kernel/src/mm/pmm/pmm_buddy.c",
+        "core/kernel/src/mm/pmm/slab.c",
+        "core/kernel/src/mm/pmm/pmm_lifecycle.c",
+        "core/kernel/src/mm/accel/accel_mem.c"
+      ],
+      "test_callers": [
+        "quality/tests/host/ds/test_bh_refcount.c",
+        "quality/tests/host/mm/test_demand_region.c",
+        "quality/tests/host/mm/test_slab_stock.c",
+        "quality/tests/host/mm/test_page_lifecycle.c"
+      ],
+      "memory_overhead_bytes": "4B atomic counter",
+      "time_complexity": "O(1) atomic inc/dec-and-test",
+      "ownership_and_sync": "Atomic saturation/underflow-guarded",
+      "arch_requirements": "C11 atomics",
+      "profile_suitability": ["RT", "GP", "MIX"],
+      "competing_implementations": [],
+      "maturity": "REAL"
+    },
+    {
+      "name": "bh_seqlock",
+      "header": "core/kernel/include/bharat/kernel/ds/bh_seqlock.h",
+      "source": "core/kernel/src/ds/bh_seqlock.c",
+      "compiled_into_kernel": true,
+      "production_callers": [],
+      "test_callers": [
+        "quality/tests/core/ds/test_bh_seqlock.c",
+        "quality/tests/host/test_bh_seqlock_concurrency.c"
+      ],
+      "memory_overhead_bytes": "4B sequence counter + spinlock",
+      "time_complexity": "O(1) writer; optimistic retry reader",
+      "ownership_and_sync": "Writer lock + sequence barriers",
+      "arch_requirements": "arch_cpu_relax + C11 atomics",
+      "profile_suitability": ["GP", "MIX"],
+      "competing_implementations": [],
+      "maturity": "TEST_ONLY"
+    },
+    {
+      "name": "radix_tree_and_rbtree",
+      "header": "core/kernel/include/lib/ds/radix_tree.h",
+      "source": "core/kernel/src/lib/ds/radix_tree.c",
+      "compiled_into_kernel": true,
+      "production_callers": [
+        "core/kernel/src/mm/zswap.c"
+      ],
+      "test_callers": ["quality/tests/host/ds/test_rbtree_invariants.c"],
+      "memory_overhead_bytes": "Dynamic node allocation per radix level",
+      "time_complexity": "O(key_bits / radix_bits)",
+      "ownership_and_sync": "Caller-locked; dynamic allocation unsuitable for strict S0 MPU",
+      "arch_requirements": "Requires heap allocation for radix nodes",
+      "profile_suitability": ["GP", "MIX"],
+      "competing_implementations": ["core/lib/rbtree/rbtree.c", "bh_range_tree.c"],
+      "maturity": "PARTIAL"
+    }
+  ]
+}

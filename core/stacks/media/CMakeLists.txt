@@ -12,6 +12,14 @@ target_include_directories(bharat_compositor_core PUBLIC
 )
 target_link_libraries(bharat_compositor_core PUBLIC bharat_freestanding)
 
+add_library(bharat_media_player STATIC
+    player/native_player.c
+)
+target_include_directories(bharat_media_player PUBLIC
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_link_libraries(bharat_media_player PUBLIC bharat_freestanding)
+
 if(BHARAT_BUILD_HEADLESS_COMPOSITOR)
     add_library(bharat_headless_compositor STATIC
         compositor/backends/headless/headless_backend.c

@@ -1,8 +1,8 @@
 ---
 title: Time Accounting
-status: Proposed
+status: Accepted
 owner: Documentation Working Group
-last_updated: 2026-04-25
+last_updated: 2026-12-30
 tags:
   - docs
   - architecture
@@ -12,40 +12,68 @@ see_also:
 ---
 # Time Accounting
 
-## Overview
-The `scheduler` cluster requires precise and efficient time tracking to distribute CPU time fairly among threads (`bh_thread_t`) and accurately enforce timeouts (e.g., `sys_sleep()`, `sys_futex_wait_timeout()`).
+How the kernel measures how long a thread has run. Each CPU counts for the threads that it runs, so no lock is
+needed.
 
-## High-Resolution Timers vs. Ticks
+## What is charged
 
-Historically, OS schedulers relied on a fixed-frequency hardware timer interrupt (a "tick", e.g., 100Hz or 1000Hz) to preempt threads and update system time.
+`sched_charge_time()` reads the counter of the monotonic clock and gives the time since its last call to the
+running thread. It is called
 
-### The Tickless Kernel (Dynamic Ticks)
-Bharat-OS employs a **Tickless Kernel** (or `NOHZ`) design, especially critical for the Edge/Battery profile.
--   **No Idle Ticks:** When a CPU core is idle, the timer interrupt is disabled entirely. The core can enter a deep sleep state (e.g., `WFI` on ARM, `MWAIT` on x86) and stay there indefinitely, saving significant power.
--   **Dynamic Ticks:** When threads are running, the kernel programs the hardware timer to interrupt exactly when the *next* event is due (e.g., a thread's time slice expires, or a specific timeout occurs), rather than firing pointlessly every 1ms.
+- at every switch to another thread,
+- at every tick, and
+- when somebody asks for the time of a program (`process_usage()`).
 
-### Hardware Timers
-The kernel relies on architecture-specific high-resolution timers:
--   **x86_64:** Local APIC Timer (TSC-Deadline mode if available) or HPET.
--   **ARM64:** Generic Timer (System Counter).
--   **RISC-V:** Core Local Interruptor (CLINT) timer (`mtimecmp`).
+So the length of a tick does not matter. A program that always leaves the CPU just before the tick is charged
+like any other. Before, a thread was charged one tick if it happened to run when the tick came.
 
-## Time Accounting Mechanisms
+- **Interrupts count for the thread that they interrupt.** The same holds for messages of other CPUs that are
+  served meanwhile.
+- **A system call counts for the thread that makes it**, on every CPU where it runs. Work that a service does for
+  a program counts for the service.
+- **The idle thread** is charged like the others.
+- What a thread on another CPU has used since its last tick or switch is missing until the next one.
 
-### 1. Wall-Clock Time
-The kernel maintains a monotonic clock (time since boot) and a real-time clock (RTC, synced via NTP in user space). This is exposed to user tasks via a shared memory page (vDSO-like mechanism) so they can read the time without a system call.
+## Who pays for work that is done for somebody
 
-### 2. Thread Execution Time (`vruntime`)
-For General Purpose (GP) tasks using the CFS-like scheduler, the kernel tracks how long a thread has been executing on the CPU.
+| Work | Who pays | What limits it |
+|---|---|---|
+| A program's own code, faults and system calls on the CPU where it is | the program, there | its budget there |
+| System calls that need the home CPU | the program, at home. Its thread goes there | its budget there, which a real-time program must have with `BHARAT_SCHED_BUDGET_REQUIRED` |
+| Start and end of a program, and memory that is given back then | who starts or ends it | the priority and [the pauses](realtime.md#long-work-in-the-kernel) |
+| Work of a service after a request | the service | the budget of the service, or the [time for the system](realtime.md#time-for-the-system) |
+| The same with `BHARAT_IPC_CALLER_PAYS`, while a caller with a budget on that CPU waits | [the caller](realtime.md#the-caller-pays), then the service | the budget of the caller there. After that, as above |
+| Threads of the kernel itself | nobody else | nothing, but it counts as time for the system |
+| Moving a thread, waking it, or changing its priority on another CPU | the sender for sending. The program that runs there for the rest | the sender's budget, and at most 256 commands of each CPU at a time |
+| Taking pages out of the TLB of other CPUs | the same | the sender's budget. It waits for the answers |
+| Clean-up of an ended thread, and other work in a tick | the program that the tick interrupts | a few steps in each tick |
+| Interrupts of devices | the program that they interrupt | nothing in the kernel |
 
--   **Mechanism:** When a thread starts running, the kernel reads the high-resolution hardware counter (e.g., the TSC on x86_64). When the thread stops running (preempted or blocked), the kernel reads the counter again and calculates the delta.
--   **`vruntime` Update:** This physical time delta is scaled based on the thread's priority weight.
-    -   `vruntime += physical_delta * (weight_average / thread_weight)`
-    -   A high-priority thread accumulates `vruntime` slower than a low-priority thread for the same amount of physical execution time.
--   **Fairness:** The scheduler always selects the thread in the Ready queue with the lowest `vruntime`. This ensures that all threads get a fair share of the CPU proportional to their priority over the long term.
+In the last four rows somebody pays for work that is not theirs. This is **interference that is known and not counted for
+each program**. The response benchmark [measures it](../../../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#what-was-measured) in QEMU. Include it in `kernel_us` of `bharat/rt_response.h`, from a measurement on the board. A separate count for
+interrupts belongs to the work on [exact deadlines](#proposed-deadline-migration).
 
-### 3. AI Governor Telemetry (`cycles`, `inst`)
-In addition to time, the kernel integrates tightly with hardware Performance Monitoring Counters (PMCs).
+## How it is stored
 
--   **Mechanism:** During a context switch, the kernel reads PMC registers (e.g., `rdpmc` on x86_64) to record the number of CPU cycles executed and instructions retired by the outgoing thread.
--   **Usage:** This data (`ai_sched_update_telemetry()`) is exposed to the user-space AI Governor service, which calculates the thread's Cycles Per Instruction (CPI). A high CPI indicates a memory-bound or cache-thrashing thread, prompting the AI to migrate it or adjust its priority.
+`sched_usage_t` holds whole milliseconds and the rest in steps of the clock, both in 32 bits. A CPU with 32 bits
+can therefore read the numbers of a thread that runs on another CPU, and nothing is lost when many short threads
+are added up. The milliseconds start again at 0 after 49 days.
+
+A Linux program can read its own time as `time_us` in `/proc/bharat/usage`. That file is for measurements only.
+
+[Time budgets](realtime.md#time-budgets) and the [time for the system](realtime.md#time-for-the-system) use the same
+steps of the clock.
+
+## Time slices and deadlines
+
+- Threads of the same priority take turns of 10 ticks of 1 to 4 ms, depending on the product.
+- Sleeps and time limits that are given as a time [end at that time](../hardware-adaptive/KTIMER-001-deadline-engine.md#how-a-cpu-keeps-its-deadlines).
+  Those that are given in ticks end at a tick. An idle CPU stops its tick, see [idle CPUs](idle-cpus.md).
+
+## Not done
+
+- Interrupts charged separately from the thread that they interrupt.
+
+## Proposed deadline migration
+
+Counter-based accounting is distinct from the tick-based wakeup and budget-enforcement path. The [deadline-engine proposal](../hardware-adaptive/KTIMER-001-deadline-engine.md) audits tick/ms/ns units, selects earliest deadlines and preserves current accounting. [Timing comparison](../timing/os-timer-comparison.md) defines measurements.

@@ -17,9 +17,10 @@ static bharat_sched_class_mask_t sched_class_mask_from_thread(
             return BHARAT_SCHED_CLASS_DEADLINE_RT;
         case SCHED_POLICY_ROUND_ROBIN:
         case SCHED_POLICY_PRIORITY:
-            if (thread->priority >= SCHED_PRIORITY_SYSTEM_MIN) return BHARAT_SCHED_CLASS_SYSTEM;
+            /* What a lock adds to the priority moves no thread to another CPU */
+            if (thread->base_priority >= SCHED_PRIORITY_SYSTEM_MIN) return BHARAT_SCHED_CLASS_SYSTEM;
             /* Background work may also fill a best-effort CPU, which takes nothing else. */
-            if (thread->priority <= SCHED_PRIORITY_BACKGROUND_MAX) {
+            if (thread->base_priority <= SCHED_PRIORITY_BACKGROUND_MAX) {
                 return BHARAT_SCHED_CLASS_FIFO_RT | BHARAT_SCHED_CLASS_FAIR;
             }
             return BHARAT_SCHED_CLASS_FIFO_RT;
@@ -27,6 +28,19 @@ static bharat_sched_class_mask_t sched_class_mask_from_thread(
         default:
             return BHARAT_SCHED_CLASS_FAIR;
     }
+}
+
+bool sched_is_above_background(const bh_thread_t *thread)
+{
+    return thread && (thread->flags & BH_THREAD_FLAG_IDLE) == 0U &&
+           thread->priority > SCHED_PRIORITY_BACKGROUND_MAX;
+}
+
+bool sched_is_real_time(const bh_thread_t *thread)
+{
+    return thread && (thread->flags & BH_THREAD_FLAG_IDLE) == 0U &&
+           thread->base_priority > SCHED_PRIORITY_BACKGROUND_MAX &&
+           thread->base_priority < SCHED_PRIORITY_SYSTEM_MIN;
 }
 
 bool sched_is_core_admissible(bh_thread_t *t, int cpu_id)

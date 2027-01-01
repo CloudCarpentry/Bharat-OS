@@ -55,31 +55,89 @@ void bh_dev_pwr_service_init(bh_dev_pwr_service_t *svc,
     bh_power_state_init(&svc->state_sm, wake_mask);
 }
 
-bh_pwr_status_t bh_dev_pwr_acl_grant(bh_dev_pwr_service_t *svc, uint32_t pid, uint32_t cap_mask) {
+bh_pwr_status_t bh_dev_pwr_acl_grant_identity(bh_dev_pwr_service_t *svc,
+                                              uint32_t pid,
+                                              uint64_t process_object_id,
+                                              uint64_t boot_session_id,
+                                              uint32_t cap_mask) {
     if (!svc || pid == 0U) {
         return BH_PWR_ERR_INVALID_ARG;
     }
-    for (uint32_t i = 0U; i < svc->acl_count; ++i) {
-        if (svc->acls[i].pid == pid) {
+    int32_t free_idx = -1;
+    for (uint32_t i = 0U; i < BH_DEV_PWR_MAX_ACLS; ++i) {
+        if (svc->acls[i].active && svc->acls[i].pid == pid) {
             svc->acls[i].cap_mask = cap_mask;
+            svc->acls[i].process_object_id = process_object_id;
+            svc->acls[i].boot_session_id = boot_session_id;
             return BH_PWR_OK;
         }
+        if (!svc->acls[i].active && free_idx < 0) {
+            free_idx = (int32_t)i;
+        }
     }
-    if (svc->acl_count >= BH_DEV_PWR_MAX_ACLS) {
+    if (free_idx < 0) {
         return BH_PWR_ERR_QUEUE_FULL;
     }
-    svc->acls[svc->acl_count].pid = pid;
-    svc->acls[svc->acl_count].cap_mask = cap_mask;
+    svc->acls[free_idx].pid = pid;
+    svc->acls[free_idx].cap_mask = cap_mask;
+    svc->acls[free_idx].process_object_id = process_object_id;
+    svc->acls[free_idx].boot_session_id = boot_session_id;
+    svc->acls[free_idx].active = 1U;
     svc->acl_count++;
     return BH_PWR_OK;
+}
+
+bh_pwr_status_t bh_dev_pwr_acl_grant(bh_dev_pwr_service_t *svc, uint32_t pid, uint32_t cap_mask) {
+    return bh_dev_pwr_acl_grant_identity(svc, pid, 0ULL, 0ULL, cap_mask);
+}
+
+void bh_dev_pwr_acl_revoke(bh_dev_pwr_service_t *svc, uint32_t pid) {
+    if (!svc || pid == 0U) {
+        return;
+    }
+    for (uint32_t i = 0U; i < BH_DEV_PWR_MAX_ACLS; ++i) {
+        if (svc->acls[i].active && svc->acls[i].pid == pid) {
+            memset(&svc->acls[i], 0, sizeof(svc->acls[i]));
+            if (svc->acl_count > 0U) {
+                svc->acl_count--;
+            }
+            return;
+        }
+    }
 }
 
 uint32_t bh_dev_pwr_acl_lookup(const bh_dev_pwr_service_t *svc, uint32_t pid) {
     if (!svc || pid == 0U) {
         return 0U;
     }
-    for (uint32_t i = 0U; i < svc->acl_count; ++i) {
-        if (svc->acls[i].pid == pid) {
+    for (uint32_t i = 0U; i < BH_DEV_PWR_MAX_ACLS; ++i) {
+        if (svc->acls[i].active && svc->acls[i].pid == pid) {
+            return svc->acls[i].cap_mask;
+        }
+    }
+    return 0U;
+}
+
+uint32_t bh_dev_pwr_acl_lookup_identity(bh_dev_pwr_service_t *svc,
+                                        uint32_t pid,
+                                        uint64_t process_object_id,
+                                        uint64_t boot_session_id) {
+    if (!svc || pid == 0U) {
+        return 0U;
+    }
+    for (uint32_t i = 0U; i < BH_DEV_PWR_MAX_ACLS; ++i) {
+        if (svc->acls[i].active && svc->acls[i].pid == pid) {
+            /* Evict stale grant on PID reuse or boot session mismatch */
+            if (svc->acls[i].process_object_id != 0ULL && process_object_id != 0ULL &&
+                svc->acls[i].process_object_id != process_object_id) {
+                bh_dev_pwr_acl_revoke(svc, pid);
+                return 0U;
+            }
+            if (svc->acls[i].boot_session_id != 0ULL && boot_session_id != 0ULL &&
+                svc->acls[i].boot_session_id != boot_session_id) {
+                bh_dev_pwr_acl_revoke(svc, pid);
+                return 0U;
+            }
             return svc->acls[i].cap_mask;
         }
     }
@@ -122,15 +180,17 @@ bh_pwr_status_t bh_dev_pwr_service_tick(bh_dev_pwr_service_t *svc, uint64_t now_
     return BH_PWR_OK;
 }
 
-bh_pwr_status_t bh_dev_pwr_ipc_dispatch(bh_dev_pwr_service_t *svc,
-                                        uint32_t kernel_sender_pid,
-                                        const bh_pwr_msg_header_t *req_hdr,
-                                        const void *req_payload,
-                                        uint32_t req_len,
-                                        bh_pwr_msg_header_t *resp_hdr,
-                                        void *resp_payload,
-                                        uint32_t resp_cap,
-                                        uint32_t *resp_len) {
+bh_pwr_status_t bh_dev_pwr_ipc_dispatch_ex(bh_dev_pwr_service_t *svc,
+                                           uint32_t kernel_sender_pid,
+                                           uint64_t process_object_id,
+                                           uint64_t boot_session_id,
+                                           const bh_pwr_msg_header_t *req_hdr,
+                                           const void *req_payload,
+                                           uint32_t req_len,
+                                           bh_pwr_msg_header_t *resp_hdr,
+                                           void *resp_payload,
+                                           uint32_t resp_cap,
+                                           uint32_t *resp_len) {
     if (!svc || !svc->backend || !svc->backend->ops || !req_hdr || !resp_hdr || !resp_len) {
         return BH_PWR_ERR_INVALID_ARG;
     }
@@ -146,7 +206,8 @@ bh_pwr_status_t bh_dev_pwr_ipc_dispatch(bh_dev_pwr_service_t *svc,
         return BH_PWR_ERR_MALFORMED;
     }
 
-    uint32_t caller_caps = bh_dev_pwr_acl_lookup(svc, kernel_sender_pid);
+    uint32_t caller_caps = bh_dev_pwr_acl_lookup_identity(
+        svc, kernel_sender_pid, process_object_id, boot_session_id);
     uint32_t req_cap = required_cap_for_op((bh_pwr_opcode_t)req_hdr->opcode);
     if (req_cap == 0xFFFFFFFFU) {
         resp_hdr->status = BH_PWR_ERR_UNSUPPORTED;
@@ -366,4 +427,18 @@ bh_pwr_status_t bh_dev_pwr_ipc_dispatch(bh_dev_pwr_service_t *svc,
     resp_hdr->payload_len = *resp_len;
     resp_hdr->status = st;
     return st;
+}
+
+bh_pwr_status_t bh_dev_pwr_ipc_dispatch(bh_dev_pwr_service_t *svc,
+                                        uint32_t kernel_sender_pid,
+                                        const bh_pwr_msg_header_t *req_hdr,
+                                        const void *req_payload,
+                                        uint32_t req_len,
+                                        bh_pwr_msg_header_t *resp_hdr,
+                                        void *resp_payload,
+                                        uint32_t resp_cap,
+                                        uint32_t *resp_len) {
+    return bh_dev_pwr_ipc_dispatch_ex(svc, kernel_sender_pid, 0ULL, 0ULL,
+                                      req_hdr, req_payload, req_len,
+                                      resp_hdr, resp_payload, resp_cap, resp_len);
 }

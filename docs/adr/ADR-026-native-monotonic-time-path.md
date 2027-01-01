@@ -48,3 +48,7 @@ written only through fault-safe usercopy. No capability is required to read the
 non-secret monotonic clock. Realtime remains unsupported until a service owns a
 wall-clock policy. Timer tests remain service-orchestrated policy and do not
 move benchmark orchestration into the kernel.
+
+## Proposed follow-up (not yet accepted)
+
+[ADR-060](ADR-060-hardware-adaptive-time-and-deadlines.md) extends the internal deadline model; [ADR-061](ADR-061-time-synchronization-policy.md) proposes a separate synchronized wall-clock policy. These do not change the accepted syscall or its monotonic semantics.

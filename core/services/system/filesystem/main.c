@@ -4,15 +4,15 @@
 #include <stdlib.h>
 
 #include "fs_service.h"
+#include "ramfs/ramfs.h"
+#include <fs/vfs.h>
+
+#ifndef BHARAT_FS_NO_MAIN
 #include "bharat/stacks/storage/block.h"
 #include "bharat/stacks/storage/cache/cache.h"
 #include "bharat/stacks/storage/profile.h"
 #include "fs_arch_profile.h"
 #include <bharat/io_config.h>
-#include "ramfs/ramfs.h"
-#include <fs/vfs.h>
-
-#ifndef BHARAT_FS_NO_MAIN
 #include <bharat/service/service_runtime.h>
 #include <bharat/ipc/ipc.h>
 #endif
@@ -82,16 +82,19 @@ int32_t fs_service_handle_req(const fs_ipc_caller_t *caller,
     memset(resp, 0, sizeof(*resp));
     resp->fd = -1;
 
-    /* Deny by default: require a non-zero capability token from the envelope. */
-    if (!caller || caller->capability_id == 0u || caller->rights_mask == 0u) {
+    /* Deny by default: require a non-zero capability token from the envelope
+     * and reject identities that cannot be represented by capability_t. */
+    if (!caller || caller->capability_id == 0u || caller->rights_mask == 0u ||
+        caller->capability_id > (uint64_t)UINT32_MAX) {
         resp->status = FS_IPC_ERR_DENIED;
         return resp->status;
     }
 
     capability_t cap = {0};
-    cap.capability_id = caller->capability_id;
+    cap.capability_id = (uint32_t)caller->capability_id;
     cap.target_object_id = caller->target_object_id;
     cap.rights_mask = caller->rights_mask;
+    cap.owner_core_id = caller->owner_id;
 
     switch (req->opcode) {
         case FS_IPC_OP_OPEN: {

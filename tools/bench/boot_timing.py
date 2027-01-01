@@ -29,7 +29,12 @@ TOOLS_DIR = Path(__file__).resolve().parents[1]
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-from testing.check_boot_evidence import PAT as BOOT_STAGE_PAT, RESULTS as STAGE_RESULTS, STAGES as BOOT_STAGES  # noqa: E402
+from testing.check_boot_evidence import (  # noqa: E402
+    PAT as BOOT_STAGE_PAT,
+    RESULTS as STAGE_RESULTS,
+    STAGES as BOOT_STAGES,
+    detect_fatal_line,
+)
 
 EXIT_OK = 0
 EXIT_REGRESSION = 1
@@ -102,6 +107,9 @@ def analyze_boot_log(path: Path) -> Dict[str, Any]:
     missing_timestamps: List[str] = []
     metadata: Dict[str, str] = {}
     warnings: List[str] = []
+    fatal_lines: List[Dict[str, Any]] = []
+    truncated_input = False
+    boot_complete_line: Optional[int] = None
 
     stage_index = {name: idx for idx, name in enumerate(BOOT_STAGES)}
     max_order = -1
@@ -112,8 +120,13 @@ def analyze_boot_log(path: Path) -> Dict[str, Any]:
         for line_no, raw in enumerate(f, 1):
             if line_no > MAX_LINES:
                 warnings.append(f"Input truncated at {MAX_LINES} lines")
+                truncated_input = True
                 break
-            line = raw.rstrip("\r\n")[:MAX_LINE]
+            raw_line = raw.rstrip("\r\n")
+            if len(raw_line) > MAX_LINE:
+                truncated_input = True
+                warnings.append(f"line {line_no}: line exceeded {MAX_LINE} characters")
+            line = raw_line[:MAX_LINE]
 
             meta_m = META_PAT.fullmatch(line)
             if meta_m:
@@ -125,6 +138,11 @@ def analyze_boot_log(path: Path) -> Dict[str, Any]:
             if not m:
                 if line.startswith("[BH-DIAG] BOOT_STAGE"):
                     warnings.append(f"line {line_no}: malformed BOOT_STAGE marker")
+                else:
+                    fatal = detect_fatal_line(line)
+                    if fatal is not None and len(fatal_lines) < 32:
+                        fatal_lines.append({"line_number": line_no, "category": fatal,
+                                            "text": line[:240]})
                 continue
 
             stage, status, ts_str = m.groups()
@@ -149,6 +167,8 @@ def analyze_boot_log(path: Path) -> Dict[str, Any]:
 
             if status == "FAILED":
                 unsuccessful_stages.append({"stage": stage, "line_number": line_no})
+            if stage == "BOOT_COMPLETE" and status == "SUCCEEDED":
+                boot_complete_line = line_no
 
             if ts_ns is not None:
                 if last_ts_ns is not None and ts_ns < last_ts_ns:
@@ -170,6 +190,10 @@ def analyze_boot_log(path: Path) -> Dict[str, Any]:
                     source_line=line,
                 )
             )
+            fatal = detect_fatal_line(line)
+            if fatal is not None and len(fatal_lines) < 32:
+                fatal_lines.append({"line_number": line_no, "category": fatal,
+                                    "text": line[:240]})
 
     if not observed:
         raise BootTimingError(f"No structured [BH-DIAG] BOOT_STAGE markers found in {path}")
@@ -180,6 +204,10 @@ def analyze_boot_log(path: Path) -> Dict[str, Any]:
     incomplete_boot = not boot_complete_ok
 
     timestamped = [o for o in observed if o.timestamp_ns is not None]
+    runtime_fatal_lines = [
+        item for item in fatal_lines
+        if boot_complete_line is None or item["line_number"] > boot_complete_line
+    ]
     evidence_valid = (
         len(timestamped) >= 2
         and boot_complete_ok
@@ -187,6 +215,8 @@ def analyze_boot_log(path: Path) -> Dict[str, Any]:
         and not duplicate_markers
         and not out_of_order_stages
         and not decreasing_timestamps
+        and not runtime_fatal_lines
+        and not truncated_input
     )
 
     inter_stage: List[Dict[str, Any]] = []
@@ -222,6 +252,8 @@ def analyze_boot_log(path: Path) -> Dict[str, Any]:
         warnings.append("Boot did not reach BOOT_COMPLETE with status=SUCCEEDED")
     if missing_timestamps:
         warnings.append(f"Stages missing timestamp_ns: {', '.join(sorted(set(missing_timestamps)))}")
+    if runtime_fatal_lines:
+        warnings.append("Fatal panic/fault evidence observed after boot completion")
 
     return {
         "schema_version": 1,
@@ -239,6 +271,8 @@ def analyze_boot_log(path: Path) -> Dict[str, Any]:
             "decreasing_timestamps": decreasing_timestamps,
             "unsuccessful_stages": unsuccessful_stages,
             "missing_timestamps": sorted(set(missing_timestamps)),
+            "fatal_evidence": fatal_lines,
+            "truncated_input": truncated_input,
             "incomplete_boot": incomplete_boot,
         },
         "warnings": sorted(set(warnings)),

@@ -308,6 +308,11 @@ typedef struct {
     int32_t value;
 } bharat_display_broker_v2_WindowEvent_t;
 
+/* The broker sends this message to the endpoint that came with CREATE_WINDOW, without expecting an
+ * answer, when there are events for the window. After that it says nothing until
+ * NEXT_WINDOW_EVENTS gave fewer events than asked for. A program need not receive it. */
+#define BH_WINDOW_EVENTS_WAITING UINT32_C(0x100)
+
 /* Another type: an event about the window itself */
 #define BH_WINDOW_EVENT 0x8000U
 /* The user wants to close the window. A program that does not do it soon loses the window. */

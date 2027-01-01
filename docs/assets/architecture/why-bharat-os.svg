@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="472" viewBox="0 0 1120 472" role="img" aria-labelledby="title desc">
+  <title id="title">Why Bharat-OS: product-by-product integration versus reusable platform composition</title>
+  <desc id="desc">A conceptual comparison. A product team may integrate an operating system or RTOS, board support, driver and accelerator runtimes, system services, updates and policy for each product. Bharat-OS aims to reuse one capability-based core with HAL, modular services, personalities and industry packs selected by profiles, then validate each assembled image. Both approaches need hardware integration and qualification.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" viewBox="0 0 8 8"><path d="M0 0 L8 4 L0 8 Z" fill="#90a4be"/></marker>
+    <style>
+      text{font-family:Arial,"DejaVu Sans",sans-serif;}
+      .title{font-size:26px;font-weight:700;fill:#f5f8fc;}
+      .heading{font-size:21px;font-weight:700;fill:#f5f8fc;}
+      .sub{font-size:15px;fill:#c6d4e3;}
+      .label{font-size:16px;font-weight:700;fill:#f5f8fc;}
+      .small{font-size:14px;fill:#c6d4e3;}
+      .amber{font-size:14px;font-weight:700;fill:#ffce94;}
+      .teal{font-size:14px;font-weight:700;fill:#9ae6ce;}
+      .left{fill:#192639;stroke:#50617a;stroke-width:1.3;}
+      .right{fill:#12332e;stroke:#4aa991;stroke-width:1.3;}
+      .edge{fill:none;stroke:#90a4be;stroke-width:1.6;marker-end:url(#arrow);}
+    </style>
+  </defs>
+  <rect width="1120" height="472" rx="16" fill="#0b1220"/>
+  <text x="30" y="39" class="title">From product-specific integration to reusable composition</text>
+  <text x="30" y="64" class="sub">A design comparison, not a benchmark or a claim that existing operating systems cannot compose products.</text>
+
+  <rect x="30" y="82" width="519" height="330" rx="13" fill="#121d2e" stroke="#54657c"/>
+  <rect x="571" y="82" width="519" height="330" rx="13" fill="#10221f" stroke="#4aa991"/>
+
+  <text x="50" y="111" class="heading">Typical custom system integration</text>
+  <text x="50" y="132" class="small">Integrate the required parts for a product</text>
+  <rect x="50" y="145" width="235" height="51" rx="7" class="left"/>
+  <text x="62" y="166" class="label">OS / RTOS + BSP</text>
+  <text x="62" y="184" class="small">Kernel, board and device drivers</text>
+  <rect x="294" y="145" width="235" height="51" rx="7" class="left"/>
+  <text x="306" y="166" class="label">Compute runtimes</text>
+  <text x="306" y="184" class="small">GPU, NPU and vendor SDKs</text>
+  <rect x="50" y="204" width="235" height="51" rx="7" class="left"/>
+  <text x="62" y="225" class="label">System services</text>
+  <text x="62" y="243" class="small">Security, networking, supervision</text>
+  <rect x="294" y="204" width="235" height="51" rx="7" class="left"/>
+  <text x="306" y="225" class="label">Lifecycle and policy</text>
+  <text x="306" y="243" class="small">OTA, telemetry, scheduler tuning</text>
+  <path d="M167 255V265H289V276 M412 255V265H290" stroke="#90a4be" stroke-width="1.6" fill="none"/>
+  <rect x="50" y="277" width="479" height="49" rx="7" fill="#433024" stroke="#d99a59"/>
+  <text x="289.5" y="297" text-anchor="middle" class="label">Product-specific integration</text>
+  <text x="289.5" y="315" text-anchor="middle" class="small">Glue code, configuration, compatibility and patches</text>
+  <path d="M289 326V343" class="edge"/>
+  <rect x="50" y="345" width="479" height="45" rx="7" class="left"/>
+  <text x="289.5" y="372" text-anchor="middle" class="label">Product image + qualification</text>
+
+  <text x="591" y="111" class="heading">Bharat-OS composition model</text>
+  <text x="591" y="132" class="small">Reuse common mechanisms; select product-specific parts</text>
+  <rect x="591" y="145" width="479" height="51" rx="7" class="right"/>
+  <text x="830.5" y="166" text-anchor="middle" class="label">Common kernel + HAL foundation</text>
+  <text x="830.5" y="184" text-anchor="middle" class="small">Capabilities, per-core scheduling, memory and IPC</text>
+  <path d="M831 196V203" class="edge"/>
+  <rect x="591" y="204" width="479" height="51" rx="7" class="right"/>
+  <text x="830.5" y="225" text-anchor="middle" class="label">Reusable components</text>
+  <text x="830.5" y="243" text-anchor="middle" class="small">Drivers, runtimes, services, protocols and personalities</text>
+  <path d="M831 255V276" class="edge"/>
+  <rect x="591" y="277" width="479" height="49" rx="7" fill="#1b473b" stroke="#75cbb1"/>
+  <text x="830.5" y="297" text-anchor="middle" class="label">Profiles + industry packs + Nirmaan</text>
+  <text x="830.5" y="315" text-anchor="middle" class="small">Select only required parts; resolve and verify composition</text>
+  <path d="M831 326V334H667V343 M831 334H994V343 M831 334V343" stroke="#90a4be" stroke-width="1.6" fill="none"/>
+  <rect x="591" y="345" width="152" height="45" rx="7" class="right"/>
+  <rect x="755" y="345" width="152" height="45" rx="7" class="right"/>
+  <rect x="918" y="345" width="152" height="45" rx="7" class="right"/>
+  <text x="667" y="364" text-anchor="middle" class="label">Embedded</text>
+  <text x="831" y="364" text-anchor="middle" class="label">Industrial</text>
+  <text x="994" y="364" text-anchor="middle" class="label">Desktop</text>
+  <text x="667" y="382" text-anchor="middle" class="small">Image + tests</text>
+  <text x="831" y="382" text-anchor="middle" class="small">Image + tests</text>
+  <text x="994" y="382" text-anchor="middle" class="small">Image + tests</text>
+  <text x="30" y="438" class="amber">Both approaches require board integration and qualification.</text>
+  <text x="30" y="458" class="small">Bharat-OS design direction: minimize repeated integration; component maturity and hardware support vary by target.</text>
+</svg>

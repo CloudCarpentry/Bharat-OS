@@ -3,7 +3,7 @@ kind: renode_target
 
 arch: arm32
 board: stm32f4_discovery
-device_profile: iot
+device_profile: rtos
 personality_profile: native
 execution_profile: rt
 
@@ -18,7 +18,7 @@ build:
   cmake_preset: arm32-iot-debug
   cmake_defs:
     BHARAT_ARCH_FAMILY: ARM32
-    BHARAT_DEVICE_PROFILE: IOT
+    BHARAT_DEVICE_PROFILE: RTOS
     BHARAT_PERSONALITY_PROFILE: NATIVE
     BHARAT_TARGET_BOARD: stm32f4
     BHARAT_BOOT_GUI: OFF

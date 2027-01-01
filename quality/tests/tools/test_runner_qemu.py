@@ -170,6 +170,18 @@ def test_build_qemu_command_artifacts_arm():
     assert cmd[cmd.index("-dtb") + 1] == "board.dtb"
 
 
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_only_one_serial_line_gets_stdio(monkeypatch, platform):
+    """QEMU refuses to start if two lines ask for it, and -nographic is one of them."""
+    monkeypatch.setattr("sys.platform", platform)
+    lines = ["-serial", "null", "-serial", "stdio"]
+    cmd = build_qemu_command({"arch": "arm32", "artifacts": {},
+                              "run_config": {"nographic": True, "extra_args": lines}})
+    assert "-nographic" not in cmd
+    assert cmd[cmd.index("-display") + 1] == "none"
+    assert [cmd[i + 1] for i, word in enumerate(cmd) if word == "-serial"] == ["null", "stdio"]
+
+
 @pytest.mark.parametrize(
     "nographic, display_override, is_windows, expected_display",
     [

@@ -24,5 +24,7 @@ bool init_runtime_vm_manager_ready(void);
 
 /* The SEND capability to namesvc that init got when it launched it, or 0. */
 uint32_t init_runtime_namesvc_cap(void);
+/* The same for the process manager */
+uint32_t init_runtime_process_manager_cap(void);
 
 #endif // BHARAT_INIT_RUNTIME_H

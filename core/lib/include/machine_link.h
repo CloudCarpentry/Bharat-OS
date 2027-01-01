@@ -19,6 +19,10 @@
  *   machine controller  where its commands go
  *   actuator manager    the registers of the drive, and who may send commands
  *
+ * The samples go one of two ways. The hub sends each one to the controller. Or, where the kernel takes
+ * urgent requests first (BHARAT_IPC_URGENT_REQUESTS), the controller asks the hub for it, and other
+ * programs can ask for the speed of the belt as well.
+ *
  * Only the supervisor can send to a new program, so the sender of the first message is the
  * supervisor. The kernel says who sent a message; nothing in the message does.
  */
@@ -31,6 +35,7 @@
 #define BH_MACHINE_ID_ACTUATOR_MANAGER 22U
 #define BH_MACHINE_ID_CONTROLLER 23U
 #define BH_MACHINE_ID_CONVEYOR 24U
+#define BH_MACHINE_ID_SUPERVISOR 25U
 
 /* One time budget, used by all of them. A command counts for as long as the sample that led
  * to it is not older than this. */
@@ -44,6 +49,10 @@ typedef enum {
     BH_MACHINE_LINK_SEND_TO = 2,   /* with a send capability */
     BH_MACHINE_LINK_CONTROLLER = 3, /* value: the process that may send commands */
     BH_MACHINE_LINK_START = 4,     /* a person released the machine */
+    BH_MACHINE_LINK_END = 5,       /* to machine_supervisor: end all programs and then yourself */
+    BH_MACHINE_LINK_ASK = 6,       /* with a send capability: ask there for samples. value: the process */
+    BH_MACHINE_LINK_SAMPLE = 7,    /* to the sensor hub, from whoever can send to it, with a right to
+                                    * answer: what is the latest sample? */
 } bh_machine_link_kind_t;
 
 typedef struct {
@@ -53,6 +62,18 @@ typedef struct {
 } bh_machine_link_t;
 
 #define BH_MACHINE_LINK_VERSION 1U
+
+/* The value of START for machine_supervisor, which gets it from init, once it has its budget */
+#define BH_MACHINE_START_ONLY 0U
+#define BH_MACHINE_START_AND_CHECK 1U /* breaks each part once */
+
+/* What machine_supervisor says with READY, as the status */
+#define BH_MACHINE_WAITS 0
+#define BH_MACHINE_BELT_RUNS 1
+#define BH_MACHINE_BELT_STANDS 2
+#define BH_MACHINE_ENDED 3
+#define BH_MACHINE_HELD_UP 4 /* a program used up its budget or the CPU was late, and the belt had to be
+                                * released again */
 _Static_assert(sizeof(bh_machine_link_t) == 16U, "machine link wire size");
 _Static_assert(offsetof(bh_machine_link_t, value) == 8U, "machine link value offset");
 /* The length of a message tells what it is */
@@ -74,6 +95,7 @@ typedef struct {
     uint32_t event_cap;
     uint64_t supervisor; /* 0 until its first message */
     uint64_t reported_ns;
+    int32_t status; /* what it says with its next report */
 } bh_machine_program_t;
 
 static inline uint64_t bh_machine_now(void) {
@@ -107,7 +129,8 @@ static inline bh_machine_program_t bh_machine_begin(const bharat_user_startup_t 
 static inline void bh_machine_alive(bh_machine_program_t *self, uint64_t now_ns) {
     if (self->reported_ns != 0U && now_ns - self->reported_ns < BH_MACHINE_REPORT_NS) return;
     self->reported_ns = now_ns;
-    bh_machine_report(self, BH_BOOTSTRAP_EVENT_READY, 0);
+    bh_machine_report(self, BH_BOOTSTRAP_EVENT_READY, self->status);
+    self->status = 0;
 }
 
 /* The length of the next message, or 0 if none came in time. *out_cap is a capability that
@@ -133,6 +156,31 @@ static inline bool bh_machine_is_link(const bh_machine_program_t *self, const bh
                                       uint32_t length, uint64_t sender) {
     return length == sizeof(message->link) && sender != 0U && sender == self->supervisor &&
            message->link.version == BH_MACHINE_LINK_VERSION;
+}
+
+/* Who asks the sensor hub, and the endpoint of its own where it waits for the answer */
+typedef struct {
+    uint32_t hub_cap;
+    uint32_t answer_cap;
+    uint32_t receive_cap;
+} bh_machine_asker_t;
+
+static inline bool bh_machine_ask(const bh_machine_asker_t *asker, uint64_t ticks, bh_sensor_sample_t *out,
+                                  uint64_t *out_sender) {
+    const bh_machine_link_t request = {.version = BH_MACHINE_LINK_VERSION, .kind = BH_MACHINE_LINK_SAMPLE};
+    bh_ipc_receive_envelope_v1_t envelope = {0};
+    uint32_t length = 0;
+    /* An answer that came too late for the last request */
+    while (ipc_endpoint_receive(asker->receive_cap, out, sizeof(*out), &length, 0, 0) == 0) {}
+    bharat_sys_endpoint_call_args_t args = {.send_cap = asker->hub_cap, .payload_ptr = (uintptr_t)&request,
+        .payload_len = sizeof(request), .reply_cap_to_send = asker->answer_cap,
+        .reply_cap_send_rights = BH_CAP_RIGHT_ENDPOINT_SEND, .recv_cap = asker->receive_cap,
+        .send_timeout_ticks = ticks, .receive_timeout_ticks = ticks, .out_payload_ptr = (uintptr_t)out,
+        .out_payload_capacity = sizeof(*out), .out_len_ptr = (uintptr_t)&length,
+        .out_envelope_ptr = (uintptr_t)&envelope};
+    if (ipc_endpoint_call(&args) != 0 || length != sizeof(*out)) return false;
+    *out_sender = envelope.sender_pid;
+    return true;
 }
 
 #endif

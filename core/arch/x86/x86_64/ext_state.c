@@ -1,5 +1,6 @@
 #include <arch/arch_ext_state.h>
 #include "sched/sched.h"
+#include "trap/user_registers.h"
 #include <slab.h>
 
 // Assembly-visible XSAVE policy knobs.
@@ -98,6 +99,62 @@ void arch_ext_state_save(bh_thread_t *t) {
 
 void arch_ext_state_restore(bh_thread_t *t) {
     if (!t || !((cpu_context_t*)t->cpu_context)->ext) return;
+}
+
+bool arch_ext_state_copy_current(struct bh_thread *to) {
+    void *state = ((cpu_context_t *)to->cpu_context)->ext;
+    if (!state) return false;
+    /* As in arch_context_switch() */
+    if (g_x86_ext_state_use_xsave != 0U) {
+        __asm__ volatile("xsave64 (%0)" :: "r"(state), "a"(g_x86_ext_state_xcr0_lo),
+                         "d"(g_x86_ext_state_xcr0_hi) : "memory");
+    } else {
+        __asm__ volatile("fxsave64 (%0)" :: "r"(state) : "memory");
+    }
+    return true;
+}
+
+/* The XSAVE image: the FXSAVE one, a header, and the upper halves of YMM0 to YMM15 */
+#define FXSAVE_BYTES 512U
+#define MXCSR_OFFSET 24U
+#define MXCSR_VALID 0xFFBFU /* on every CPU with SSE */
+#define XSAVE_HEADER_BYTES 64U
+#define XSAVE_AVX_BYTES (FXSAVE_BYTES + XSAVE_HEADER_BYTES + 256U)
+_Static_assert(XSAVE_AVX_BYTES <= ARCH_EXT_USER_BYTES, "the buffers have room");
+
+size_t arch_ext_state_read_user(void *buffer) {
+    uint8_t image[ARCH_EXT_USER_BYTES] __attribute__((aligned(64)));
+    const size_t size = g_x86_ext_state_use_xsave != 0U ? XSAVE_AVX_BYTES : FXSAVE_BYTES;
+    __builtin_memset(image, 0, size); /* XSAVE leaves out what is in its first state */
+    if (g_x86_ext_state_use_xsave != 0U) {
+        __asm__ volatile("xsave64 (%0)" :: "r"(image), "a"(g_x86_ext_state_xcr0_lo),
+                         "d"(g_x86_ext_state_xcr0_hi) : "memory");
+    } else {
+        __asm__ volatile("fxsave64 (%0)" :: "r"(image) : "memory");
+    }
+    __builtin_memcpy(buffer, image, size);
+    return size;
+}
+
+void arch_ext_state_write_user(void *buffer, size_t size) {
+    uint8_t image[ARCH_EXT_USER_BYTES] __attribute__((aligned(64)));
+    uint32_t mxcsr;
+    if (size < FXSAVE_BYTES) return;
+    __builtin_memset(image, 0, sizeof(image));
+    __builtin_memcpy(image, buffer, size < XSAVE_AVX_BYTES ? size : XSAVE_AVX_BYTES);
+    __builtin_memcpy(&mxcsr, image + MXCSR_OFFSET, sizeof(mxcsr));
+    mxcsr &= MXCSR_VALID;
+    __builtin_memcpy(image + MXCSR_OFFSET, &mxcsr, sizeof(mxcsr));
+    if (g_x86_ext_state_use_xsave == 0U) {
+        __asm__ volatile("fxrstor64 (%0)" :: "r"(image) : "memory");
+        return;
+    }
+    uint64_t *header = (uint64_t *)(void *)(image + FXSAVE_BYTES);
+    const uint64_t enabled = ((uint64_t)g_x86_ext_state_xcr0_hi << 32) | g_x86_ext_state_xcr0_lo;
+    header[0] = size < XSAVE_AVX_BYTES ? 3U : header[0] & enabled; /* 3: x87 and SSE */
+    for (uint32_t i = 1U; i < XSAVE_HEADER_BYTES / sizeof(uint64_t); ++i) header[i] = 0U;
+    __asm__ volatile("xrstor64 (%0)" :: "r"(image), "a"(g_x86_ext_state_xcr0_lo),
+                     "d"(g_x86_ext_state_xcr0_hi) : "memory");
 }
 
 void arch_kernel_fpu_begin(void) {

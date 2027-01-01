@@ -2,6 +2,7 @@
 #include "sched_internal.h"
 #include "sched_completion_protocol.h"
 #include "hal/hal_ipi.h"
+#include "arch/cpu_relax.h"
 #include "mm/prot_domain.h"
 #include "ipc/mk_proto.h"
 #include "panic.h"
@@ -205,6 +206,10 @@ static kstatus_t sched_handle_remote_wake(uint32_t current_cpu, sched_rq_t *rq, 
     const int32_t rc = env->flags != 0U
                            ? sched_wake_from_wait(env->thread_id, env->flags)
                            : sched_wake_tid_with_priority(env->thread_id, env->priority);
+    bh_thread_t *thread = env->flags != 0U ? sched_find_thread_by_id(env->thread_id) : NULL;
+    if (thread && sched_find_entity_by_thread(thread)) {
+        thread->turns.woken_by = env->source_cpu + 1U;
+    }
     sched_remote_respond(env, rc >= 0 ? SCHED_COMPLETION_ACK : SCHED_COMPLETION_NACK, rc);
     return K_OK;
 }
@@ -227,6 +232,11 @@ static kstatus_t sched_handle_remote_enqueue(uint32_t current_cpu, sched_rq_t *r
 static kstatus_t sched_handle_set_priority(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
     (void)current_cpu;
     return sched_finish_thread_cmd(rq, env, sched_set_priority(env->thread_id, env->priority));
+}
+
+static kstatus_t sched_handle_lock_priority(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
+    (void)current_cpu;
+    return sched_finish_thread_cmd(rq, env, sched_take_lock_priority(env->thread_id));
 }
 
 static kstatus_t sched_handle_set_affinity(uint32_t current_cpu, sched_rq_t *rq, const sched_remote_cmd_envelope_t *env) {
@@ -272,6 +282,7 @@ static kstatus_t sched_handle_reap(uint32_t current_cpu, sched_rq_t *rq, const s
 }
 
 static void sched_account_tick(uint32_t core);
+static void sched_wake_due(sched_rq_t *rq);
 
 void sched_note_irq_origin(bool from_kernel) {
   sched_rq_t *rq = sched_local_rq();
@@ -282,13 +293,84 @@ void sched_note_irq_origin(bool from_kernel) {
 /* Most interrupts from other CPUs bring a request or an answer, and no thread to run. If
  * each of them ended the turn, a service that was just woken would lose its CPU to a program
  * that computes, and wait for that one's whole time slice. */
-static bool sched_keeps_turn(const sched_rq_t *rq) {
+static bool sched_may_go_on(const sched_rq_t *rq) {
   const bh_thread_t *current = rq->current_thread;
   return current && current != rq->idle_thread && current->state == THREAD_STATE_RUNNING &&
-         current->migration_state == SCHED_MIG_NONE && !rq->ready_added && !rq->move_needs_switch;
+         current->migration_state == SCHED_MIG_NONE && !rq->move_needs_switch &&
+         !sched_budget_rests(current);
 }
 
-static void sched_serve_and_choose(bool may_keep_turn) {
+static bool sched_keeps_turn(const sched_rq_t *rq) {
+  return !rq->ready_added && sched_may_go_on(rq);
+}
+
+/* The running thread is not in the queue, so the best one there may be worse than it. Only a
+ * thread that gives up its turn itself lets such a one run. Fair scheduling has no such order. */
+static bool sched_outranks_waiting(sched_rq_t *rq) {
+  const bh_thread_t *current = rq->current_thread;
+  if (rq->policy == SCHED_POLICY_CLOUD_FAIR || !sched_may_go_on(rq)) {
+    return false;
+  }
+  if (rq->policy == SCHED_POLICY_EDF) {
+    const bh_thread_t *next = sched_edf_pick_next(rq);
+    return !next || current->absolute_deadline_ticks < next->absolute_deadline_ticks;
+  }
+  if (rq->policy == SCHED_POLICY_ROUND_ROBIN) {
+    const int best = sched_pick_priority_from_bitmap(rq, 0);
+    return best < 0 || current->priority < (uint32_t)best;
+  }
+  return (!SCHED_KEEPS_SYSTEM_TIME || !sched_budget_before_work(rq, current)) &&
+         (sched_budget_rivals(rq) >> current->priority) == 0U;
+}
+
+/* Is no waiting thread better than the running one? */
+static bool sched_nobody_is_better(sched_rq_t *rq) {
+  const bh_thread_t *current = rq->current_thread;
+  if (!sched_may_go_on(rq)) {
+    return false;
+  }
+  if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
+    const bh_thread_t *next = sched_cfs_pick_next(rq);
+    return !next || next->vruntime >= current->vruntime;
+  }
+  if (rq->policy == SCHED_POLICY_EDF) {
+    return sched_outranks_waiting(rq);
+  }
+  if (sched_budget_before_work(rq, current)) {
+    return false;
+  }
+  const bool highest = rq->policy != SCHED_POLICY_ROUND_ROBIN;
+  const int best = sched_pick_priority_from_bitmap(rq, highest);
+  return best < 0 || (highest ? current->priority >= (uint32_t)best
+                              : current->priority <= (uint32_t)best);
+}
+
+void sched_irq_work_add(sched_irq_work_t *work) {
+  if (work->queued) return;
+  sched_rq_t *rq = sched_local_rq();
+  work->queued = true;
+  work->next = rq->irq_work;
+  rq->irq_work = work;
+}
+
+static void sched_run_irq_work(sched_rq_t *rq) {
+  while (rq->irq_work != NULL) {
+    sched_irq_work_t *work = rq->irq_work;
+    rq->irq_work = work->next;
+    work->queued = false;
+    work->run(work);
+  }
+}
+
+typedef enum {
+  SCHED_TURN_GIVEN_UP, /* the thread yields, sleeps or ends */
+  SCHED_TURN_OVER,     /* its time is over, or a better one is ready */
+  SCHED_TURN_INTERRUPTED,
+  SCHED_TURN_PAUSED, /* only a better one may run */
+} sched_turn_t;
+
+static void sched_serve_and_choose(sched_turn_t turn) {
+  bool may_keep_turn = turn == SCHED_TURN_INTERRUPTED;
   uint32_t core = sched_current_core_or_panic();
   hal_irq_state_t irq_state = hal_irq_save_disable(); // Fast path local lockless
 
@@ -304,11 +386,18 @@ static void sched_serve_and_choose(bool may_keep_turn) {
   (void)bh_mk_drain_local(SCHED_FABRIC_DRAIN_BUDGET);
 
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
+  if (rq->timer_event) {
+    rq->timer_event = false;
+    sched_budget_tick(rq); /* may leave work for the next line */
+    sched_wake_due(rq);
+  }
+  sched_run_irq_work(rq);
 
   #define SCHED_REMOTE_DRAIN_BUDGET 64U
   uint32_t drained = 0;
 
-  if (rq->remote.resched_pending != 0U || !sched_cmd_ring_empty(&rq->remote.cmd_ring)) {
+  if (SCHED_HAS_OTHER_CPUS &&
+      (rq->remote.resched_pending != 0U || !sched_cmd_ring_empty(&rq->remote.cmd_ring))) {
       rq->remote.resched_pending = 0U;
 
       sched_remote_cmd_envelope_t envelope;
@@ -346,6 +435,8 @@ static void sched_serve_and_choose(bool may_keep_turn) {
               sched_handle_remote_wake(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_SET_PRIORITY) {
               sched_handle_set_priority(core, rq, &envelope);
+          } else if (envelope.type == SCHED_REMOTE_LOCK_PRIORITY) {
+              sched_handle_lock_priority(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_SET_AFFINITY) {
               sched_handle_set_affinity(core, rq, &envelope);
           } else if (envelope.type == SCHED_REMOTE_SET_CONSTRAINTS) {
@@ -377,6 +468,7 @@ static void sched_serve_and_choose(bool may_keep_turn) {
   }
 
   sched_note_served();
+  sched_budget_look(rq);
 
   if (g_cpu_locals[core].runqueue.throttled != 0U && g_cpu_locals[core].runqueue.idle_thread) {
     sched_publish_load(rq);
@@ -384,7 +476,11 @@ static void sched_serve_and_choose(bool may_keep_turn) {
     return;
   }
 
-  if (may_keep_turn && sched_keeps_turn(rq)) {
+  if (turn == SCHED_TURN_PAUSED ? sched_nobody_is_better(rq)
+                                : (may_keep_turn && sched_keeps_turn(rq)) ||
+                                      (turn != SCHED_TURN_GIVEN_UP && sched_outranks_waiting(rq))) {
+    rq->ready_added = false;
+    sched_budget_set_timer(rq);
     sched_publish_load(rq);
     hal_irq_restore(irq_state);
     return;
@@ -392,26 +488,122 @@ static void sched_serve_and_choose(bool may_keep_turn) {
 
   rq->ready_added = false;
   bh_thread_t *next = sched_pick_next_ready(core);
-  next = sched_prefer_running_over_idle(rq->current_thread, next, rq->idle_thread, core);
+  if (!sched_budget_rests(rq->current_thread)) {
+    next = sched_prefer_running_over_idle(rq->current_thread, next, rq->idle_thread, core);
+  }
   if (next == rq->current_thread) {
     sched_publish_load(rq); /* otherwise the switch does it */
   }
   sched_switch_to(next, core, irq_state);
 }
 
-void sched_reschedule(void) { sched_serve_and_choose(false); }
+void sched_reschedule(void) { sched_serve_and_choose(SCHED_TURN_GIVEN_UP); }
 
+void sched_give_way(void) {
+  const sched_rq_t *rq = sched_local_rq();
+  if (rq->policy != SCHED_POLICY_ROUND_ROBIN && rq->current_thread &&
+      sched_pick_priority_from_bitmap(rq, 1) > (int)rq->current_thread->priority) {
+    sched_serve_and_choose(SCHED_TURN_OVER);
+  }
+}
 
+void sched_pause_long_work(void) {
+  bh_thread_t *thread = sched_current_thread();
+  if (!thread || !thread->long_work) {
+    return;
+  }
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  /* Some CPUs have interrupts off during a whole system call. The handlers note what came. */
+  hal_cpu_enable_interrupts();
+  arch_cpu_relax();
+  (void)hal_irq_save_disable();
+  sched_rq_t *rq = sched_local_rq();
+  thread->paused = true;
+#if SCHED_HAS_BUDGETS
+  rq->paused_work++;
+#endif
+  if (rq->deferred_ticks != 0U || rq->timer_event || rq->irq_work != NULL || rq->remote.resched_pending != 0U ||
+      (SCHED_HAS_OTHER_CPUS && !sched_cmd_ring_empty(&rq->remote.cmd_ring)) ||
+      !sched_nobody_is_better(rq)) {
+    /* What the scheduler itself cleans up is no part of this work */
+    thread->long_work = false;
+    sched_serve_and_choose(SCHED_TURN_PAUSED);
+    thread->long_work = true;
+  }
+#if SCHED_HAS_BUDGETS
+  rq->paused_work--;
+#endif
+  thread->paused = false;
+  hal_irq_restore(irq_state);
+}
 
-/* Advance time by one tick and wake threads whose deadline has passed. */
+#if SCHED_HAS_BUDGETS
+static bool sched_time_is_lent(const bh_thread_t *thread) {
+#if SCHED_HAS_LOANS
+  if (thread->payer.link.number != 0U || thread->loan.link.number != 0U) return true;
+#endif
+  return SCHED_LIMITS_LENT && thread->priority > thread->base_priority;
+}
+
+void sched_budget_leave_kernel(const bh_thread_t *thread) {
+  hal_irq_state_t irq_state = hal_irq_save_disable(); /* so that it stays here */
+  const uint32_t core = sched_current_core_or_panic();
+  const sched_rq_t *rq = &g_cpu_locals[core].runqueue;
+  if (thread->process && (__atomic_load_n(&thread->process->budget_on[core], __ATOMIC_RELAXED) != 0U ||
+                          sched_time_is_lent(thread))) {
+    if (rq->deferred_ticks != 0U || sched_budget_rests(thread)) sched_serve_and_choose(SCHED_TURN_OVER);
+  } else if (SCHED_KEEPS_SYSTEM_TIME && thread->priority >= SCHED_PRIORITY_SYSTEM_MIN &&
+             (rq->deferred_ticks != 0U || sched_budget_before_work(rq, thread))) {
+    sched_serve_and_choose(SCHED_TURN_OVER);
+  }
+  hal_irq_restore(irq_state);
+}
+#endif
+
+/* The time of a thread is not over because another one wakes, unless that one is better */
+static void sched_serve_event_and_choose(const sched_rq_t *rq) {
+  sched_serve_and_choose(rq->deferred_ticks != 0U ? SCHED_TURN_INTERRUPTED : SCHED_TURN_PAUSED);
+}
+
+void sched_serve_timer_event(void) {
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  const sched_rq_t *rq = sched_local_rq();
+  if (rq->timer_event) {
+    sched_serve_event_and_choose(rq);
+  }
+  hal_irq_restore(irq_state);
+}
+
+/* More threads than this do not wake in one go, because interrupts are off meanwhile. The timer
+ * interrupts again at once for the others. */
+#define SCHED_WAKE_AT_ONCE 16U
+
+static void sched_wake_due(sched_rq_t *rq) {
+  const sched_deadline_t *first = sched_deadline_first(&rq->deadlines);
+  const uint64_t now = first ? sched_time_now(rq) : 0U;
+  for (uint32_t i = 0; i < SCHED_WAKE_AT_ONCE && first && first->when <= now; ++i) {
+    thread_slot_t *slot = list_entry(first, thread_slot_t, deadline);
+    sched_deadline_end(slot);
+    if (slot->thread.state == THREAD_STATE_SLEEPING) {
+      sched_wake_tid(slot->thread.thread_id);
+    } else if (slot->thread.state == THREAD_STATE_BLOCKED && slot->thread.ipc_deadline_ticks > 0) {
+      slot->thread.ipc_wakeup_reason = -3; // IPC_ERR_WOULD_BLOCK or TIMEOUT
+      slot->thread.ipc_deadline_ticks = 0;
+
+      /* It stays linked in its wait queue, which another CPU may be walking, and
+       * unlinks itself under the queue's lock when it runs. */
+      sched_wake_tid(slot->thread.thread_id);
+    } /* else another CPU gave it a message, and its request to wake it is on its way */
+    first = sched_deadline_first(&rq->deadlines);
+  }
+  sched_set_timer(rq);
+}
+
+/* Advance time by one tick, and by those that were lost before it, and wake threads whose deadline has passed. */
 static void sched_account_tick(uint32_t core) {
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
-  if (rq->tick_counted) {
-    rq->tick_counted = false;
-  } else {
-    rq->total_ticks++;
-    rq->tick_time += rq->tick_length;
-  }
+  sched_tick_count(rq);
+  sched_budget_tick(rq);
 
   sched_publish_load(&g_cpu_locals[core].runqueue);
 
@@ -419,34 +611,7 @@ static void sched_account_tick(uint32_t core) {
     ipc_async_check_timeouts(g_cpu_locals[core].runqueue.total_ticks);
   }
 
-  list_head_t *sleep_head = &g_cpu_locals[core].runqueue.sleeping_list;
-  list_head_t *curr = sleep_head->next;
-  while (curr != sleep_head) {
-    thread_slot_t *slot = (thread_slot_t *)(void *)((char *)curr - offsetof(thread_slot_t, wait_node));
-    curr = curr->next;
-    if (slot->thread.state == THREAD_STATE_SLEEPING &&
-        slot->thread.wake_deadline_ms <= g_cpu_locals[core].runqueue.total_ticks) {
-      sched_wake_tid(slot->thread.thread_id);
-    }
-  }
-
-  list_head_t *block_head = &g_cpu_locals[core].runqueue.blocked_list;
-  curr = block_head->next;
-  while (curr != block_head) {
-    thread_slot_t *slot = (thread_slot_t *)(void *)((char *)curr - offsetof(thread_slot_t, wait_node));
-    curr = curr->next;
-    if (slot->thread.state == THREAD_STATE_BLOCKED &&
-        slot->thread.ipc_deadline_ticks > 0 &&
-        slot->thread.ipc_deadline_ticks <= g_cpu_locals[core].runqueue.total_ticks) {
-      slot->thread.ipc_wakeup_reason = -3; // IPC_ERR_WOULD_BLOCK or TIMEOUT
-      slot->thread.ipc_deadline_ticks = 0;
-
-      /* It stays linked in its wait queue, which another CPU may be walking, and
-       * unlinks itself under the queue's lock when it runs. */
-      sched_wake_tid(slot->thread.thread_id);
-    }
-  }
-
+  sched_wake_due(rq);
 }
 
 /* Kernel code may hold any spinlock, so an interrupt that arrives in it must neither
@@ -474,7 +639,7 @@ static void sched_idle_irq_end(sched_rq_t *rq, bool idle) {
     return;
   }
   hal_irq_state_t irq_state = hal_irq_save_disable();
-  while (rq->idle_irq_pending || rq->deferred_ticks != 0U) {
+  while (rq->idle_irq_pending || rq->deferred_ticks != 0U || rq->timer_event) {
     rq->idle_irq_pending = false;
     sched_reschedule();
   }
@@ -495,7 +660,7 @@ void sched_handle_ipi(hal_ipi_reason_t reason) {
       return;
     }
     bool idle = sched_idle_irq_begin(rq);
-    sched_serve_and_choose(true);
+    sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
     sched_idle_irq_end(rq, idle);
   }
 }
@@ -510,16 +675,28 @@ void sched_on_timer_tick(void) {
 
   if (rq->tick_stopped) { /* the end of a long sleep, not a further tick */
     sched_tick_restart(rq);
-    rq->tick_counted = true;
   }
 
   /* Replayed at the next reschedule */
   if (sched_interrupted_kernel(rq)) {
     rq->deferred_ticks++;
+    sched_set_timer(rq); /* the next tick took its place */
     return;
   }
   bool idle = sched_idle_irq_begin(rq);
   sched_serve_tick();
+  sched_idle_irq_end(rq, idle);
+}
+
+void sched_on_timer_event(void) {
+  sched_rq_t *rq = sched_local_rq();
+  rq->timer_event = true;
+  if (sched_interrupted_kernel(rq)) {
+    rq->current_thread->timer_waits = true;
+    return; /* served when the thread leaves the kernel, or gives up the CPU */
+  }
+  bool idle = sched_idle_irq_begin(rq);
+  sched_serve_event_and_choose(rq);
   sched_idle_irq_end(rq, idle);
 }
 
@@ -534,7 +711,12 @@ static void sched_serve_tick(void) {
 
   sched_remote_cmd_poll_timeouts();
   /* Before threads wake in this tick: what waits now has waited for some time */
-  if (local_rq->total_ticks % SCHED_SHARE_LOAD_TICKS == 0U) {
+  const uint64_t counted = local_rq->total_ticks;
+  uint64_t now = sched_tick_now(local_rq);
+  if (now == counted) now++; /* the timer is a little early */
+  const uint64_t left = (SCHED_SHARE_LOAD_TICKS - counted % SCHED_SHARE_LOAD_TICKS) %
+                        SCHED_SHARE_LOAD_TICKS;
+  if (now - counted > left) { /* one of the ticks may have been lost */
     sched_share_load();
   }
   sched_account_tick(core);
@@ -552,6 +734,25 @@ static void sched_serve_tick(void) {
   }
 
   current->cpu_time_consumed++;
+  sched_charge_time(rq);
+  if (sched_budget_rests(current) ||
+      (SCHED_KEEPS_SYSTEM_TIME && sched_budget_before_work(rq, current))) {
+    sched_serve_and_choose(SCHED_TURN_OVER);
+    return;
+  }
+  /* What came while the thread was in the kernel has waited for the end of its turn, and a turn
+   * may have no end */
+  if ((SCHED_HAS_OTHER_CPUS && !sched_cmd_ring_empty(&rq->remote.cmd_ring)) ||
+      rq->deferred_ticks >= SCHED_DEFAULT_SLICE_TICKS) {
+    sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
+    return;
+  }
+  sched_budget_set_timer(rq);
+  /* Somebody is to be told about a deadline, or an exception of the thread kept an event */
+  if ((SCHED_HAS_BUDGETS && rq->irq_work != NULL) || rq->timer_event) {
+    sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
+    return;
+  }
   rq->idle_for_a_tick = current == rq->idle_thread;
   if (rq->idle_for_a_tick) {
     sched_idle_leave_space(core);
@@ -566,31 +767,31 @@ static void sched_serve_tick(void) {
   sched_update_telemetry(current);
 
   if (rq->policy == SCHED_POLICY_EDF && current != rq->idle_thread) {
-      if (current->cpu_time_consumed >= current->rt_attr.wcet_ms) {
+      if (current->cpu_time_consumed >= current->rt_attr.wcet_ticks) {
           // Task exhausted budget for this period, wait for next period
-          current->absolute_deadline_ms += current->rt_attr.period_ms;
+          current->absolute_deadline_ticks += current->rt_attr.period_ticks;
           current->cpu_time_consumed = 0U;
 
           thread_slot_t *slot = sched_find_thread_slot_by_tid(current->thread_id);
           if (slot) {
               // Suspend the thread until the start of the next period
-              current->wake_deadline_ms = current->absolute_deadline_ms - current->rt_attr.deadline_ms;
               current->state = THREAD_STATE_SLEEPING;
-              sched_sleep_enqueue(slot, core);
+              sched_deadline_begin(slot, sched_time_of_tick(rq, current->absolute_deadline_ticks -
+                                                                current->rt_attr.deadline_ticks));
           }
           sched_reschedule();
           return;
       }
 
       bh_thread_t *next = sched_edf_pick_next(rq);
-      if (next && next->absolute_deadline_ms < current->absolute_deadline_ms) {
+      if (next && next->absolute_deadline_ticks < current->absolute_deadline_ticks) {
           sched_reschedule();
           return;
       }
   } else {
-      if (current->cpu_time_consumed >= current->time_slice_ms) {
+      if (current->cpu_time_consumed >= current->time_slice_ticks) {
         current->cpu_time_consumed = 0U;
-        sched_reschedule();
+        sched_serve_and_choose(SCHED_TURN_OVER);
         return;
       }
 
@@ -605,7 +806,7 @@ static void sched_serve_tick(void) {
                                      ? 0U
                                      : ((~0U) << (current->priority + 1U));
           if ((rq->ready_bitmap & higher_mask) != 0U) {
-            sched_reschedule();
+            sched_serve_and_choose(SCHED_TURN_OVER);
             return;
           }
       }
@@ -707,7 +908,7 @@ void sched_remote_cmd_release(sched_remote_cmd_t *cmd) {
 }
 
 kstatus_t sched_remote_submit(uint32_t target_cpu, const sched_remote_cmd_t *cmd) {
-  if (!sched_core_id_valid(target_cpu)) {
+  if (!SCHED_HAS_OTHER_CPUS || !sched_core_id_valid(target_cpu)) {
     return K_ERR_INVALID_CPU;
   }
   uint32_t current_core = sched_current_core_or_panic();
@@ -878,76 +1079,6 @@ kstatus_t sched_cmd_ring_pop(sched_cmd_ring_t *q, sched_remote_cmd_envelope_t *o
 }
 
 bool sched_cmd_ring_empty(const sched_cmd_ring_t *q) {
-    if (!q) return true;
-    uint32_t head = __atomic_load_n(&q->head, __ATOMIC_RELAXED);
-    return q->tail == head;
-}
-
-kstatus_t sched_completion_ring_init(sched_completion_ring_t *q, sched_completion_slot_t *slots, uint32_t capacity) {
-    if (!q || !slots || capacity < 2 || capacity >= (1U << 31) ||
-        (capacity & (capacity - 1U)) != 0U) {
-        return K_ERR_INVALID_ARG;
-    }
-    q->slots = slots;
-    q->capacity = capacity;
-    q->mask = capacity - 1;
-    q->head = 0;
-    q->tail = 0;
-
-    for (uint32_t i = 0; i < capacity; i++) {
-        q->slots[i].seq = i;
-        __builtin_memset(&q->slots[i].value, 0, sizeof(sched_remote_completion_t));
-    }
-    return K_OK;
-}
-
-kstatus_t sched_completion_ring_push(sched_completion_ring_t *q, const sched_remote_completion_t *value) {
-    if (!q || !value) return K_ERR_INVALID_ARG;
-    sched_completion_slot_t *slot;
-    uint32_t pos = q->head;
-
-    while (true) {
-        slot = &q->slots[pos & q->mask];
-        uint32_t seq = __atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE);
-        int32_t diff = (int32_t)(seq - pos);
-
-        if (diff == 0) {
-            if (__atomic_compare_exchange_n(&q->head, &pos, pos + 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-                break;
-            }
-        } else if (diff < 0) {
-            return K_ERR_AGAIN;
-        } else {
-            pos = __atomic_load_n(&q->head, __ATOMIC_RELAXED);
-        }
-    }
-
-    slot->value = *value;
-    __atomic_store_n(&slot->seq, pos + 1, __ATOMIC_RELEASE);
-    return K_OK;
-}
-
-kstatus_t sched_completion_ring_pop(sched_completion_ring_t *q, sched_remote_completion_t *out_value) {
-    if (!q) return K_ERR_INVALID_ARG;
-    sched_completion_slot_t *slot;
-    uint32_t pos = q->tail;
-
-    slot = &q->slots[pos & q->mask];
-    uint32_t seq = __atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE);
-    int32_t diff = (int32_t)(seq - (pos + 1U));
-
-    if (diff == 0) {
-        q->tail = pos + 1;
-        if (out_value) {
-            *out_value = slot->value;
-        }
-        __atomic_store_n(&slot->seq, pos + q->mask + 1, __ATOMIC_RELEASE);
-        return K_OK;
-    }
-    return K_ERR_AGAIN;
-}
-
-bool sched_completion_ring_empty(const sched_completion_ring_t *q) {
     if (!q) return true;
     uint32_t head = __atomic_load_n(&q->head, __ATOMIC_RELAXED);
     return q->tail == head;

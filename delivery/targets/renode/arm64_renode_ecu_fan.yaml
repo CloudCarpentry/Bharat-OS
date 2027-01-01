@@ -3,7 +3,7 @@ kind: renode_target
 
 arch: arm64
 board: renode-cortex-a53
-device_profile: edge
+device_profile: automotive_ecu
 personality_profile: native
 execution_profile: rt
 
@@ -20,7 +20,7 @@ build:
   cmake_defs:
     BHARAT_INIT_CORE_BOOTSTRAP_ONLY: ON
     BHARAT_ARCH_FAMILY: ARM64
-    BHARAT_DEVICE_PROFILE: EDGE
+    BHARAT_DEVICE_PROFILE: AUTOMOTIVE_ECU
     BHARAT_PERSONALITY_PROFILE: NATIVE
     BHARAT_TARGET_BOARD: virt
     BHARAT_BOOT_GUI: OFF

@@ -1,9 +1,12 @@
 from pathlib import Path
 import json
+import subprocess
 
 from tools.build.models import ArtifactRecord, BuildOutputs, PackageOutputs, PackagePlan, ResolvedTarget
+from tools.build.footprint_comparison import FootprintReportError, build_configuration
 from tools.build.paths import get_manifest_dir, get_packaged_dir
-from tools.build.service_graph import MACHINE_PROGRAMS, WINDOW_PROGRAMS
+from tools.build.service_graph import (AI_EXECUTABLES, AI_PROGRAMS, ENERGY_EXECUTABLES,
+                                       ENERGY_PROGRAMS, MACHINE_PROGRAMS, WINDOW_PROGRAMS)
 from tools.pack_resolver import image
 from tools.package.artifact_registry import ArtifactRegistry
 from tools.build.manifest_writer import write_run_manifest, write_flash_manifest, write_debug_manifest
@@ -85,7 +88,8 @@ def _candidate_root_binary_paths(build_dir: Path, binary_name: str) -> list[Path
         paths = [build_dir / "core" / "services" / "device" / "inputmgr" / binary_name] + paths
     elif binary_name == "actuator_manager":
         paths = [build_dir / "core" / "services" / "device" / "actuator_mgr" / binary_name] + paths
-    elif binary_name in ("gui_showcase", *WINDOW_PROGRAMS, "machine_controller", "conveyor_simulator"):
+    elif binary_name in ("gui_showcase", *WINDOW_PROGRAMS, "machine_controller", "conveyor_simulator",
+                         *AI_EXECUTABLES, *ENERGY_EXECUTABLES):
         paths = [
             build_dir / "bharat_user" / "apps" / f"{binary_name}_build" / binary_name,
             build_dir / "experience" / "user" / "apps" / f"{binary_name}_build" / binary_name,
@@ -100,11 +104,23 @@ def _candidate_root_binary_paths(build_dir: Path, binary_name: str) -> list[Path
 
 
 def _find_required_root_binary(build_dir: Path, binary_name: str) -> Path:
+    build_dir_resolved = Path(build_dir).resolve()
     for path in _candidate_root_binary_paths(build_dir, binary_name):
         if path.is_file():
+            # Reject symlink escapes outside the build directory.
+            if path.is_symlink():
+                try:
+                    path.resolve().relative_to(build_dir_resolved)
+                except ValueError:
+                    continue
             return path
         exe_path = path.with_suffix(".exe")
         if exe_path.is_file():
+            if exe_path.is_symlink():
+                try:
+                    exe_path.resolve().relative_to(build_dir_resolved)
+                except ValueError:
+                    continue
             return exe_path
 
     candidates = ", ".join(str(path) for path in _candidate_root_binary_paths(build_dir, binary_name))
@@ -121,6 +137,13 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
     plan.manifest_dir.mkdir(parents=True, exist_ok=True)
 
     registry = ArtifactRegistry()
+
+    # Fail-closed validation of transforms before invoking them.
+    try:
+        registry.validate_transforms(plan.target.package.transforms, plan.build_outputs.build_dir)
+    except ValueError as e:
+        print(f"Error validating transforms: {e}")
+        raise RuntimeError(str(e))
 
     packaged_artifacts = list(plan.build_outputs.artifacts)
 
@@ -210,7 +233,8 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
             boot_cls = svc_data["info"].get("boot_class")
             if boot_cls in ("CORE", "ON_REQUEST"):
                 try:
-                    service_path = _find_required_root_binary(plan.build_outputs.build_dir, service_name)
+                    executable = svc_data["info"].get("executable", service_name)
+                    service_path = _find_required_root_binary(plan.build_outputs.build_dir, executable)
                     service_bytes = service_path.read_bytes()
                     module_id = svc_data["info"].get("module_id", service_name)
                     encoded_service_name = f"services/{module_id}".encode("utf-8")
@@ -225,7 +249,8 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
                     if svc_data["state"] == "required" and service_name in (
                             "namesvc", "process_manager", "rt_task", "rt_libc", "display_broker", "input_service",
                             "mobile_telephony", "device_power",
-                            "gui_showcase", *WINDOW_PROGRAMS, *MACHINE_PROGRAMS, "linux_hello"):
+                            "gui_showcase", *WINDOW_PROGRAMS, *MACHINE_PROGRAMS, *ENERGY_PROGRAMS, *AI_PROGRAMS,
+                            "linux_hello"):
                          raise RuntimeError(f"Required bootstrap executable '{service_name}' is missing: {e}")
                     print(f"[Package] Warning: Bootstrap executable {service_name} not found, skipping: {e}")
 
@@ -317,21 +342,125 @@ def execute_package(plan: PackagePlan, repo_root: Path) -> PackageOutputs:
     return outputs
 
 
+def package_flash_xip_modules(
+    plan: PackagePlan,
+    *,
+    flash_origin: int,
+    flash_size: int,
+    sram_origin: int,
+    sram_size: int,
+    modules: list[tuple[str, Path]],
+    max_mpu_regions: int = 8,
+    stack_bytes: int = 4096,
+    min_region_align: int = 4,
+    pad_to_flash_size: bool = False,
+) -> tuple[Path, Path, dict]:
+    """Package board-authorized native XIP ELF modules using flash_xip_packager."""
+    from tools.package.flash_xip_packager import package_flash_xip_images
+
+    out_bin = plan.packaged_dir / "flash_xip.bin"
+    out_manifest = plan.manifest_dir / "flash-xip-manifest.json"
+    manifest = package_flash_xip_images(
+        flash_origin=flash_origin,
+        flash_size=flash_size,
+        sram_origin=sram_origin,
+        sram_size=sram_size,
+        modules=modules,
+        output_bin=out_bin,
+        output_manifest=out_manifest,
+        max_mpu_regions=max_mpu_regions,
+        stack_bytes=stack_bytes,
+        min_region_align=min_region_align,
+        pad_to_flash_size=pad_to_flash_size,
+    )
+    return out_bin, out_manifest, manifest
+
+
 def _write_footprint_report(plan: PackagePlan, artifacts: list[ArtifactRecord]) -> Path:
+    from tools.build.footprint import evaluate_target_footprint
+
+    repo_root = Path(__file__).resolve().parents[2]
     report_path = plan.manifest_dir / "footprint-report.json"
     by_kind = {}
+    elf_path = None
     for artifact in artifacts:
         size = artifact.path.stat().st_size if artifact.path.exists() else 0
         by_kind.setdefault(artifact.kind, 0)
         by_kind[artifact.kind] += size
+        if artifact.kind in ("kernel_elf", "elf") and elf_path is None and artifact.path.exists():
+            elf_path = artifact.path
+
+    map_path = None
+    if elf_path is not None:
+        candidate_map = elf_path.with_suffix(".map")
+        if candidate_map.is_file():
+            map_path = candidate_map
+        else:
+            maps = sorted(plan.build_dir.glob("*.map"))
+            if maps:
+                map_path = maps[0]
+
+    eval_result = evaluate_target_footprint(
+        plan.target,
+        repo_root,
+        elf_path=elf_path,
+        map_path=map_path,
+        strict=False,
+    )
+
+    configuration = None
+    configuration_error = None
+    if eval_result.get("elf_measurement") is not None:
+        try:
+            if plan.build_outputs.build_dir is None:
+                raise FootprintReportError("Package plan does not identify its build directory")
+            configuration = build_configuration(plan.target, plan.build_outputs.build_dir)
+            eval_result["elf_measurement"]["configuration"] = configuration
+        except FootprintReportError as exc:
+            configuration_error = str(exc)
 
     payload = {
         "target": plan.target.name,
         "arch": plan.target.arch,
         "footprint_profile": plan.target.footprint_profile,
+        "status": eval_result["status"],
+        "configuration": configuration,
+        "configuration_error": configuration_error,
+        "provenance": _footprint_provenance(repo_root),
         "binary_size_breakdown_bytes": by_kind,
         "total_artifact_size_bytes": sum(by_kind.values()),
+        "elf_measurement": eval_result.get("elf_measurement"),
+        "top_10_consumers": (eval_result.get("attribution") or {}).get("top_consumers", []),
+        "region_validation": eval_result.get("region_validation"),
     }
     with open(report_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
+        json.dump(payload, f, indent=2, sort_keys=True)
     return report_path
+
+
+def _footprint_provenance(repo_root: Path) -> dict[str, object]:
+    """Record Git provenance without using it as a comparison compatibility key."""
+    try:
+        revision = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "--verify", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if revision.returncode != 0:
+            return {}
+        dirty = subprocess.run(
+            ["git", "-C", str(repo_root), "diff-index", "--quiet", "HEAD", "--"],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        if dirty.returncode not in (0, 1):
+            return {"revision": revision.stdout.strip()}
+        return {
+            "revision": revision.stdout.strip(),
+            "dirty_tracked_files": dirty.returncode == 1,
+        }
+    except (OSError, subprocess.TimeoutExpired):
+        return {}

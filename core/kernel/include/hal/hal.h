@@ -18,10 +18,11 @@ void hal_cpu_halt(void);
 void hal_cpu_wait_for_interrupt(void);
 
 /* After writing instructions to memory, call the first function for each piece and then the
- * second one once, before any CPU runs them. A CPU whose instruction cache cannot be reached
- * from here refreshes it when it loads a program's protection state. */
+ * second one once, before any CPU runs them. in_use: a program already runs there, maybe on
+ * several CPUs. Otherwise a CPU whose instruction cache cannot be reached from here refreshes
+ * it when it loads the program's protection state. */
 void hal_cpu_write_back_code(const void *start, size_t size);
-void hal_cpu_publish_code(void);
+void hal_cpu_publish_code(bool in_use);
 void hal_cpu_reboot(void);
 void hal_cpu_dump_state(void);
 void hal_cpu_dump_trap_frame(const void *trap_frame);
@@ -41,7 +42,10 @@ bool hal_cpu_is_syscall(const void *trap_frame);
 bool hal_cpu_is_page_fault(const void *trap_frame);
 bool hal_cpu_is_access_fault(const void *trap_frame);
 bool hal_cpu_is_fp_simd_fault(const void *trap_frame);
-bool hal_cpu_is_illegal_instruction(const void *trap_frame);
+/* An error of the program that has nothing to do with the right to use memory:
+ * TRAP_CLASS_ILLEGAL_INSTR, _ARITHMETIC, _ALIGNMENT or _BREAKPOINT. Otherwise
+ * TRAP_CLASS_GENERAL_FAULT. Like the address, only valid until the next fault. */
+trap_class_t hal_cpu_program_error(const void *trap_frame);
 
 // Optional fast-path IPI payload for small URPC messages
 void hal_send_ipi_payload(uint32_t target_core, uint64_t payload);

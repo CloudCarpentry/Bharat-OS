@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 500" role="img" aria-labelledby="title desc">
+<title id="title">SLAB cuts a page into objects of one size</title>
+<desc id="desc">Seven sizes from 32 to 2048 bytes. A page of 4 KiB holds 128 objects of 32 bytes, 64 of 64, 32 of 128, 16 of 256, 8 of 512, 4 of 1024 or 2 of 2048. The number of cells drawn is exact for 128 bytes and larger, and one cell stands for several objects of 32 and 64 bytes.</desc>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0,0L8,4L0,8z" fill="#94a3b8"/></marker><style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.e{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#334155}.c{font:600 13px ui-monospace,Consolas,monospace;fill:#f1f5f9}.m{text-anchor:middle}.r{text-anchor:end}</style></defs>
+<rect width="1040" height="500" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">SLAB cuts a page into objects of one size</text>
+<text x="40" y="74" class="b">One 4 KiB page for each row. Which objects are in use is an example.</text>
+<text x="150" y="124" class="h r">32 bytes</text>
+<rect x="171.0" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="193.5" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="216.0" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="238.5" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="261.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="283.5" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="306.0" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="328.5" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="351.0" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="373.5" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="396.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="418.5" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="441.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="463.5" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="486.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="508.5" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="531.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="553.5" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="576.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="598.5" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="621.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="643.5" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="666.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="688.5" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="711.0" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="733.5" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="756.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="778.5" y="100" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="801.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="823.5" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="846.0" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="868.5" y="100" width="20.5" height="36" rx="3" fill="#334155"/>
+<text x="905" y="124" class="b">128 objects</text>
+<text x="150" y="172" class="h r">64 bytes</text>
+<rect x="171.0" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="193.5" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="216.0" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="238.5" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="261.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="283.5" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="306.0" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="328.5" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="351.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="373.5" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="396.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="418.5" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="441.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="463.5" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="486.0" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="508.5" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="531.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="553.5" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="576.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="598.5" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="621.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="643.5" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="666.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="688.5" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="711.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="733.5" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="756.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="778.5" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="801.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="823.5" y="148" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="846.0" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="868.5" y="148" width="20.5" height="36" rx="3" fill="#334155"/>
+<text x="905" y="172" class="b">64 objects</text>
+<text x="150" y="220" class="h r">128 bytes</text>
+<rect x="171.0" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="193.5" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="216.0" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="238.5" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="261.0" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="283.5" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="306.0" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="328.5" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="351.0" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="373.5" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="396.0" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="418.5" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="441.0" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="463.5" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="486.0" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="508.5" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="531.0" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="553.5" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="576.0" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="598.5" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="621.0" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="643.5" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="666.0" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="688.5" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="711.0" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="733.5" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="756.0" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="778.5" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="801.0" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="823.5" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<rect x="846.0" y="196" width="20.5" height="36" rx="3" fill="#34d399"/>
+<rect x="868.5" y="196" width="20.5" height="36" rx="3" fill="#334155"/>
+<text x="905" y="220" class="b">32 objects</text>
+<text x="150" y="268" class="h r">256 bytes</text>
+<rect x="171.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<rect x="216.0" y="244" width="43.0" height="36" rx="3" fill="#34d399"/>
+<rect x="261.0" y="244" width="43.0" height="36" rx="3" fill="#34d399"/>
+<rect x="306.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<rect x="351.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<rect x="396.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<rect x="441.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<rect x="486.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<rect x="531.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<rect x="576.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<rect x="621.0" y="244" width="43.0" height="36" rx="3" fill="#34d399"/>
+<rect x="666.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<rect x="711.0" y="244" width="43.0" height="36" rx="3" fill="#34d399"/>
+<rect x="756.0" y="244" width="43.0" height="36" rx="3" fill="#34d399"/>
+<rect x="801.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<rect x="846.0" y="244" width="43.0" height="36" rx="3" fill="#334155"/>
+<text x="905" y="268" class="b">16 objects</text>
+<text x="150" y="316" class="h r">512 bytes</text>
+<rect x="171.0" y="292" width="88.0" height="36" rx="3" fill="#334155"/>
+<rect x="261.0" y="292" width="88.0" height="36" rx="3" fill="#34d399"/>
+<rect x="351.0" y="292" width="88.0" height="36" rx="3" fill="#34d399"/>
+<rect x="441.0" y="292" width="88.0" height="36" rx="3" fill="#334155"/>
+<rect x="531.0" y="292" width="88.0" height="36" rx="3" fill="#34d399"/>
+<rect x="621.0" y="292" width="88.0" height="36" rx="3" fill="#334155"/>
+<rect x="711.0" y="292" width="88.0" height="36" rx="3" fill="#334155"/>
+<rect x="801.0" y="292" width="88.0" height="36" rx="3" fill="#34d399"/>
+<text x="905" y="316" class="b">8 objects</text>
+<text x="150" y="364" class="h r">1,024 bytes</text>
+<rect x="171.0" y="340" width="178.0" height="36" rx="3" fill="#334155"/>
+<rect x="351.0" y="340" width="178.0" height="36" rx="3" fill="#34d399"/>
+<rect x="531.0" y="340" width="178.0" height="36" rx="3" fill="#334155"/>
+<rect x="711.0" y="340" width="178.0" height="36" rx="3" fill="#34d399"/>
+<text x="905" y="364" class="b">4 objects</text>
+<text x="150" y="412" class="h r">2,048 bytes</text>
+<rect x="171.0" y="388" width="358.0" height="36" rx="3" fill="#34d399"/>
+<rect x="531.0" y="388" width="358.0" height="36" rx="3" fill="#334155"/>
+<text x="905" y="412" class="b">2 objects</text>
+<rect x="170" y="452" width="16" height="16" rx="3" fill="#34d399"/>
+<text x="194" y="465" class="b">In use</text>
+<rect x="270" y="452" width="16" height="16" rx="3" fill="#334155"/>
+<text x="294" y="465" class="b">Free</text>
+<text x="370" y="465" class="b">32 bytes: one cell is 4 objects. 64 bytes: one cell is 2 objects.</text>
+</svg>

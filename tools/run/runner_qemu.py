@@ -11,6 +11,7 @@ from pathlib import Path
 from shutil import which
 
 from tools.pack_resolver import image
+from tools.build.boot_image_layout import validate_run_manifest_boot_image
 from tools.run.emulator import find_emulator
 
 # Printed by smp_print_masks() in core/boot/discovery/smp_boot.c.
@@ -119,9 +120,17 @@ def build_qemu_command(manifest: dict, mode_override: str = None, display_overri
         cmd.extend(["-device", "virtio-gpu-pci"])
         added_display_dev = True
 
+    has_serial_arg = any(str(arg) == "-serial" for arg in extra_args_list)
+
     if display_mode == "headless":
         if is_windows:
-            cmd.extend(['-display', 'none', '-serial', 'stdio'])
+            cmd.extend(['-display', 'none'])
+            if not has_serial_arg:
+                cmd.extend(['-serial', 'stdio'])
+        elif has_serial_arg:
+            # -nographic takes stdio for a serial line of its own, and QEMU then refuses
+            # a target that gives stdio to one of its lines
+            cmd.extend(['-display', 'none'])
         else:
             cmd.append('-nographic')
     else:
@@ -171,6 +180,21 @@ def online_cpus_from_log(log_lines):
 
 def run_qemu(manifest_path: Path, mode_override: str = None, display_override: str = None) -> int:
     manifest = load_run_manifest(manifest_path)
+    boot_image_validation = validate_run_manifest_boot_image(manifest)
+    if boot_image_validation is not None:
+        print(
+            f"[Run] Boot image validation {boot_image_validation['status']}: "
+            f"target={boot_image_validation.get('target')} "
+            f"artifact={boot_image_validation.get('artifact')} "
+            f"size={boot_image_validation.get('artifact_size_bytes')} bytes "
+            f"available={boot_image_validation.get('available_region_bytes')} bytes "
+            f"headroom={boot_image_validation.get('remaining_headroom_bytes')} bytes"
+        )
+        if boot_image_validation["status"] != "PASS":
+            for reason in boot_image_validation.get("violations", []):
+                print(f"[Run] BLOCKED: {reason}")
+            return 1
+
     target_name = manifest.get("target_name")
     arch = manifest.get("arch")
     run_config = manifest.get("run_config", {})
@@ -207,6 +231,8 @@ def run_qemu(manifest_path: Path, mode_override: str = None, display_override: s
             if target_config:
                 if "alias_of" in target_config:
                     more = target_config.get("also_required", [])
+                    # An alias that does more may also take longer
+                    TIMEOUT_SEC = max(TIMEOUT_SEC, target_config.get("timeout_seconds", 0))
                     target_config = targets.get(target_config["alias_of"])
                     if target_config:
                         target_config = {**target_config,

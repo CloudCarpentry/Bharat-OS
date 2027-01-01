@@ -48,6 +48,10 @@ bh_display_result_t bh_client_window_events(const bh_client_window_t *window,
                                             bh_input_service_event_t *out_events,
                                             uint32_t max_events, uint32_t *out_count);
 
+/* Sleeps for the time, or until the window may have events for bh_client_window_events(). Then
+ * it returns true. A program that sleeps like this need not ask for events in between. */
+bool bh_client_wait_for_events(uint32_t milliseconds);
+
 /* Says if keys would write something now, so that a finger gets a keyboard on the screen */
 bh_display_result_t bh_client_window_set_text_input(const bh_client_window_t *window,
                                                     bool wants_text);

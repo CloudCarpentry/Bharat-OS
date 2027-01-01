@@ -26,5 +26,19 @@
 /* Tries to use the watchdog, which must be refused, reports for a while and then goes on
  * without a report, as a service that hangs does. */
 #define BH_RT_TASK_ROLE_SILENT 10U
+/* Takes all the capabilities that it can get, see reserved_objects_check.h. */
+#define BH_RT_TASK_ROLE_CAPABILITIES 11U
+/* Computes and never stops, and one with work in every period, see time_budget_check.h. */
+#define BH_RT_TASK_ROLE_RUNAWAY 12U
+#define BH_RT_TASK_ROLE_PERIODIC 13U
+/* Benchmark builds: see quality/benchmarks/user/response_bench.h */
+#define BH_RT_TASK_ROLE_RESPONSE 14U
+/* Has a lock for which it waits itself, see lock_time_check.h. Only where the product keeps time
+ * for locks. */
+#define BH_RT_TASK_ROLE_LOCK 15U
+/* As RUNAWAY, but makes one system call after the other */
+#define BH_RT_TASK_ROLE_CALLS 16U
+/* Asks the sensor hub of a machine for its latest sample, again and again. Only where programs can. */
+#define BH_RT_TASK_ROLE_ASKS 17U
 
 #endif

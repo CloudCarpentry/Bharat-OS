@@ -2,6 +2,7 @@
 #include <bharat/runtime/runtime.h>
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/bootstrap/vm_test_client.h>
+#include <bharat/uapi/capability/rights.h>
 #include <bharat/uapi/init/bootstrap.h>
 #include <bharat/uapi/syscall/bh_syscall.h>
 #include <bharat/uapi/syscall_args.h>
@@ -21,8 +22,10 @@
  * Reading the clock is a system call itself, so operations are measured in batches.
  */
 #define BATCHES 21U
+#define SINGLES 201U
+#define FULL_TABLE_MIDDLE 500U /* of the 1,020 slots that a program can have */
 
-static uint64_t g_samples[BATCHES];
+static uint64_t g_samples[SINGLES];
 
 typedef bool (*bench_step_t)(void);
 
@@ -45,6 +48,21 @@ static bool pass_message(void) {
     if (send_cap == 0U && ipc_endpoint_create(&send_cap, &receive_cap) != 0) return false;
     return ipc_endpoint_send(send_cap, &word, sizeof(word), 0U, 0U, 0U) == 0 &&
            ipc_endpoint_receive(receive_cap, &word, sizeof(word), &length, 0U, NULL) == 0;
+}
+
+/* Two system calls: the first takes a free slot of the capability table, the second frees it */
+static uint32_t g_copied_cap;
+
+static bool take_slot(uint32_t *out_copy) {
+    bharat_sys_cap_delegate_args_t args = {.src_cap = g_copied_cap,
+                                           .requested_rights = BH_CAP_RIGHT_ENDPOINT_SEND,
+                                           .out_cap_ptr = (uintptr_t)out_copy};
+    return bharat_syscall(BH_SYS_CAPABILITY_DELEGATE, (uintptr_t)&args, 0, 0, 0, 0, 0) == 0;
+}
+
+static bool copy_capability(void) {
+    uint32_t copy = 0U;
+    return take_slot(&copy) && ipc_endpoint_close(copy) == 0;
 }
 
 static bool compute(void) {
@@ -117,6 +135,19 @@ static bool wake_and_wait(void) {
     return true;
 }
 
+/* A batch hides the operation that took long. These times have one reading of the clock in them. */
+static bool measure_singles(const char *name, uint32_t home, bench_step_t step) {
+    for (uint32_t i = 0; i < SINGLES; ++i) {
+        uint64_t begin = 0;
+        uint64_t end = 0;
+        if (bharat_runtime_now_ns(&begin) != 0 || !step() || bharat_runtime_now_ns(&end) != 0)
+            return false;
+        g_samples[i] = end - begin;
+    }
+    bench_report_tail(name, home, g_samples, SINGLES);
+    return true;
+}
+
 static bool measure(const char *name, uint32_t home, bench_step_t step, uint32_t batch) {
     for (uint32_t i = 0; i < BATCHES; ++i) {
         uint64_t begin = 0;
@@ -134,7 +165,21 @@ static bool measure(const char *name, uint32_t home, bench_step_t step, uint32_t
         g_samples[i] = (end - begin) / batch;
     }
     bench_report(name, home, g_samples, BATCHES);
-    return true;
+    /* What is measured alone takes too long for so many samples */
+    return batch == 1U || measure_singles(name, home, step);
+}
+
+/* The search for the only free slot goes through the whole table. The program ends with it full. */
+static bool measure_capability_copies(uint32_t home) {
+    uint32_t receive_cap = 0U;
+    uint32_t copy = 0U;
+    uint32_t middle = 0U;
+    if (ipc_endpoint_create(&g_copied_cap, &receive_cap) != 0 ||
+        !measure("capability_copy.at_home", home, copy_capability, 100U)) return false;
+    for (uint32_t held = 1U; take_slot(&copy); ++held)
+        if (held == FULL_TABLE_MIDDLE) middle = copy;
+    return middle != 0U && ipc_endpoint_close(middle) == 0 &&
+           measure("capability_copy.full_table", home, copy_capability, 100U);
 }
 
 static bool place(uint32_t cpus) {
@@ -350,5 +395,6 @@ static int32_t run_quiet(void) {
         if (!measure_parallel(home, online)) return 39;
         if (!compute_on(home)) return 29;
     }
+    if (!measure_capability_copies(home)) return 48;
     return bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_READY, 0) == 0 ? 0 : 30;
 }

@@ -49,6 +49,9 @@ int tlb_invalidate_local(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind
 int tlb_invalidate_remote(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind);
 int tlb_invalidate_remote_ex(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind, tlb_failure_policy_t failure_policy);
 int tlb_invalidate_all(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind);
+/* The same after pages were unmapped, protected or replaced. Does nothing where the hardware
+ * reached all CPUs with each of these changes already. */
+int tlb_invalidate_changed(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind);
 kstatus_t tlb_invalidate_all_ex(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind, tlb_failure_policy_t failure_policy);
 
 kstatus_t tlb_diag_get_last_failure(uint32_t cpu, tlb_failure_snapshot_t *out);

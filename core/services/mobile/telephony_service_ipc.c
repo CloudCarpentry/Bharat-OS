@@ -61,24 +61,28 @@ void bh_tel_server_revoke_client(bh_tel_server_t *srv, uint64_t sender_pid) {
             memset(&srv->acl[i], 0, sizeof(srv->acl[i]));
         }
     }
+    for (uint32_t i = 0U; i < BH_TEL_MAX_SMS_SESSIONS; ++i) {
+        if (srv->sms_tx[i].active && srv->sms_tx[i].sender_pid == sender_pid) {
+            memset(&srv->sms_tx[i], 0, sizeof(srv->sms_tx[i]));
+        }
+    }
 }
 
-static uint32_t lookup_kernel_caps(const bh_tel_server_t *srv,
-                                   uint64_t sender_pid,
-                                   uint64_t process_object_id,
-                                   uint64_t boot_session_id) {
+static uint32_t lookup_and_validate_caps(bh_tel_server_t *srv,
+                                         uint64_t sender_pid,
+                                         uint64_t process_object_id,
+                                         uint64_t boot_session_id) {
     if (!srv || sender_pid == 0U) {
         return 0U;
     }
     for (uint32_t i = 0U; i < BH_TEL_MAX_CLIENTS; ++i) {
         if (srv->acl[i].active && srv->acl[i].sender_pid == sender_pid) {
-            /* Prevent PID reuse from inheriting old client authorization */
-            if (srv->acl[i].process_object_id != 0U && process_object_id != 0U &&
-                srv->acl[i].process_object_id != process_object_id) {
-                return 0U;
-            }
-            if (srv->acl[i].boot_session_id != 0U && boot_session_id != 0U &&
-                srv->acl[i].boot_session_id != boot_session_id) {
+            /* Prevent PID reuse from inheriting old client authorization; evict stale entry */
+            if ((srv->acl[i].process_object_id != 0U && process_object_id != 0U &&
+                 srv->acl[i].process_object_id != process_object_id) ||
+                (srv->acl[i].boot_session_id != 0U && boot_session_id != 0U &&
+                 srv->acl[i].boot_session_id != boot_session_id)) {
+                memset(&srv->acl[i], 0, sizeof(srv->acl[i]));
                 return 0U;
             }
             return srv->acl[i].granted_caps;
@@ -87,8 +91,50 @@ static uint32_t lookup_kernel_caps(const bh_tel_server_t *srv,
     return 0U;
 }
 
+static uint64_t sim_now_ms(const bh_tel_server_t *srv) {
+    if (srv && srv->sim.backend.clock_ms) {
+        return srv->sim.backend.clock_ms(srv->sim.backend.clock_ctx);
+    }
+    return 0ULL;
+}
+
+static void expire_sms_sessions(bh_tel_server_t *srv, uint64_t now_ms) {
+    if (!srv || now_ms == 0ULL) {
+        return;
+    }
+    for (uint32_t i = 0U; i < BH_TEL_MAX_SMS_SESSIONS; ++i) {
+        if (srv->sms_tx[i].active && srv->sms_tx[i].started_ms > 0ULL &&
+            now_ms > srv->sms_tx[i].started_ms &&
+            (now_ms - srv->sms_tx[i].started_ms) > BH_TEL_SMS_SESSION_TIMEOUT_MS) {
+            memset(&srv->sms_tx[i], 0, sizeof(srv->sms_tx[i]));
+        }
+    }
+}
+
+static bh_tel_sms_assembly_t *find_or_alloc_sms_session(bh_tel_server_t *srv,
+                                                        uint64_t sender_pid,
+                                                        uint64_t process_object_id,
+                                                        uint8_t create_new) {
+    int free_idx = -1;
+    for (uint32_t i = 0U; i < BH_TEL_MAX_SMS_SESSIONS; ++i) {
+        if (srv->sms_tx[i].active &&
+            srv->sms_tx[i].sender_pid == sender_pid &&
+            srv->sms_tx[i].process_object_id == process_object_id) {
+            return &srv->sms_tx[i];
+        }
+        if (!srv->sms_tx[i].active && free_idx < 0) {
+            free_idx = (int)i;
+        }
+    }
+    if (create_new && free_idx >= 0) {
+        return &srv->sms_tx[free_idx];
+    }
+    return NULL;
+}
+
 static bh_tel_status_t handle_sms_chunk(bh_tel_server_t *srv,
                                         uint64_t sender_pid,
+                                        uint64_t process_object_id,
                                         uint32_t derived_caps,
                                         const bh_tel_msg_header_t *req_hdr,
                                         const void *req_payload,
@@ -123,46 +169,61 @@ static bh_tel_status_t handle_sms_chunk(bh_tel_server_t *srv,
             resp_hdr->status = BH_TEL_ERR_MALFORMED;
             return BH_TEL_ERR_MALFORMED;
         }
+
+        uint64_t now_ms = sim_now_ms(srv);
+        expire_sms_sessions(srv, now_ms);
+
+        bh_tel_sms_assembly_t *sess = find_or_alloc_sms_session(
+            srv, sender_pid, process_object_id, (in_chunk.chunk_idx == 0U) ? 1U : 0U);
+        if (!sess) {
+            resp_hdr->status = (in_chunk.chunk_idx == 0U) ? BH_TEL_ERR_BUSY : BH_TEL_ERR_MALFORMED;
+            return (bh_tel_status_t)resp_hdr->status;
+        }
+
         if (in_chunk.chunk_idx == 0U) {
-            memset(&srv->sms_tx, 0, sizeof(srv->sms_tx));
-            srv->sms_tx.sender_pid = sender_pid;
-            srv->sms_tx.expected_chunks = in_chunk.total_chunks;
-            srv->sms_tx.next_chunk = 0U;
-            memcpy(srv->sms_tx.peer_number, in_chunk.peer_number, BH_TEL_MAX_NUMBER_LEN);
-            srv->sms_tx.peer_number[BH_TEL_MAX_NUMBER_LEN - 1U] = '\0';
-        } else if (srv->sms_tx.sender_pid != sender_pid ||
-                   srv->sms_tx.expected_chunks != in_chunk.total_chunks ||
-                   srv->sms_tx.next_chunk != in_chunk.chunk_idx) {
+            memset(sess, 0, sizeof(*sess));
+            sess->active = 1U;
+            sess->sender_pid = sender_pid;
+            sess->process_object_id = process_object_id;
+            sess->started_ms = now_ms;
+            sess->expected_chunks = in_chunk.total_chunks;
+            sess->next_chunk = 0U;
+            memcpy(sess->peer_number, in_chunk.peer_number, BH_TEL_MAX_NUMBER_LEN);
+            sess->peer_number[BH_TEL_MAX_NUMBER_LEN - 1U] = '\0';
+        } else if (sess->expected_chunks != in_chunk.total_chunks ||
+                   sess->next_chunk != in_chunk.chunk_idx) {
+            /* Reject out-of-order or replayed chunks */
             resp_hdr->status = BH_TEL_ERR_MALFORMED;
             return BH_TEL_ERR_MALFORMED;
         }
 
-        uint32_t offset = srv->sms_tx.text_len;
+        uint32_t offset = sess->text_len;
         if (offset + in_chunk.chunk_len >= BH_TEL_MAX_SMS_LEN) {
+            memset(sess, 0, sizeof(*sess));
             resp_hdr->status = BH_TEL_ERR_INVALID_ARG;
             return BH_TEL_ERR_INVALID_ARG;
         }
         if (in_chunk.chunk_len > 0U) {
-            memcpy(&srv->sms_tx.text[offset], in_chunk.text_chunk, in_chunk.chunk_len);
-            srv->sms_tx.text_len = (uint16_t)(offset + in_chunk.chunk_len);
-            srv->sms_tx.text[srv->sms_tx.text_len] = '\0';
+            memcpy(&sess->text[offset], in_chunk.text_chunk, in_chunk.chunk_len);
+            sess->text_len = (uint16_t)(offset + in_chunk.chunk_len);
+            sess->text[sess->text_len] = '\0';
         }
-        srv->sms_tx.next_chunk++;
+        sess->next_chunk++;
 
         bh_sms_chunk_t out_chunk;
         memset(&out_chunk, 0, sizeof(out_chunk));
         out_chunk.chunk_idx = in_chunk.chunk_idx;
         out_chunk.total_chunks = in_chunk.total_chunks;
         out_chunk.is_simulated = 1U;
-        memcpy(out_chunk.peer_number, srv->sms_tx.peer_number, BH_TEL_MAX_NUMBER_LEN);
+        memcpy(out_chunk.peer_number, sess->peer_number, BH_TEL_MAX_NUMBER_LEN);
 
-        if (srv->sms_tx.next_chunk == srv->sms_tx.expected_chunks) {
-            /* Dispatch complete SMS through existing sim_cellular_service */
+        if (sess->next_chunk == sess->expected_chunks) {
             bh_sms_message_t full_req;
             memset(&full_req, 0, sizeof(full_req));
-            memcpy(full_req.peer_number, srv->sms_tx.peer_number, BH_TEL_MAX_NUMBER_LEN);
-            memcpy(full_req.text, srv->sms_tx.text, srv->sms_tx.text_len);
-            full_req.text_len = srv->sms_tx.text_len;
+            memcpy(full_req.peer_number, sess->peer_number, BH_TEL_MAX_NUMBER_LEN);
+            memcpy(full_req.text, sess->text, sess->text_len);
+            full_req.text_len = sess->text_len;
+            memset(sess, 0, sizeof(*sess));
 
             bh_tel_msg_header_t sub_req = *req_hdr;
             sub_req.opcode = BH_TEL_OP_SEND_SMS;
@@ -285,13 +346,14 @@ bh_tel_status_t bh_tel_server_handle_request_id(bh_tel_server_t *srv,
         return BH_TEL_ERR_INVALID_ARG;
     }
 
-    /* Never trust client-supplied flags/caps; derive from kernel_sender_pid + object/session ACL */
-    const uint32_t derived_caps = lookup_kernel_caps(srv, kernel_sender_pid, process_object_id, boot_session_id);
+    /* Deny by default: derive capabilities strictly from kernel-verified ACL */
+    const uint32_t derived_caps = lookup_and_validate_caps(
+        srv, kernel_sender_pid, process_object_id, boot_session_id);
 
     if (req_hdr->opcode == BH_TEL_OP_SEND_SMS_CHUNK || req_hdr->opcode == BH_TEL_OP_RECV_SMS_CHUNK) {
-        return handle_sms_chunk(srv, kernel_sender_pid, derived_caps,
-                              req_hdr, req_payload, req_len,
-                              resp_hdr, resp_payload, resp_cap, resp_len);
+        return handle_sms_chunk(srv, kernel_sender_pid, process_object_id, derived_caps,
+                                req_hdr, req_payload, req_len,
+                                resp_hdr, resp_payload, resp_cap, resp_len);
     }
 
     uint8_t scratch[BH_TEL_MAX_WIRE_PAYLOAD];

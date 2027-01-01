@@ -20,7 +20,8 @@ not get a right in the kernel only to show a number.
 # Decision
 
 1. **The kernel answers three questions on the bootstrap capability**, which `init` and the process manager have:
-   `BH_BOOTSTRAP_OP_QUERY_SYSTEM` (memory, processors and the busy ticks of one of them),
+   `BH_BOOTSTRAP_OP_QUERY_SYSTEM` (memory, processors, and of one of them the busy ticks and which
+   priorities it runs),
    `BH_BOOTSTRAP_OP_QUERY_DEVICE` (one device of the PCI list, only in builds with a GUI) and
    `BH_BOOTSTRAP_OP_QUERY_BOOT_EVENT` (one step of the boot). They read counters that exist, take a number, and copy a
    fixed-width struct. No system call was added.
@@ -30,7 +31,7 @@ not get a right in the kernel only to show a number.
 3. **Nobody waits.** A client sends the right to an endpoint of its own along with a question, and the answer comes there.
    The process manager sends it with timeout 0, so a client that does not read cannot stop it. It looks at this endpoint
    once in each round of its loop, and for one second after a question the rounds are 2 ticks long.
-4. **A library asks for the programs.** `core/lib/system_info` asks one thing at a time, about once a second for
+4. **A library asks for the programs.** `core/lib/system_info` asks one thing after the other, about once a second for
    everything that changes, and keeps the last complete answer. `bharat_lvgl_system_info_start()` runs it as an LVGL timer.
 5. **The load is a difference.** The kernel counts the ticks at which a processor did not idle. The library divides
    what was added since the last answer by the time and the processors.

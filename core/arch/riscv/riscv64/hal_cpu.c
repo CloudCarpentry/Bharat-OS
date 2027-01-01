@@ -82,7 +82,7 @@ bool hal_cpu_is_access_fault(const void *trap_frame) {
 
 bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
     // RISC-V usually triggers Illegal Instruction (cause 2) for disabled FP.
-    // We let hal_cpu_is_illegal_instruction handle it or disambiguate via status.
+    // We let hal_cpu_program_error handle it or disambiguate via status.
     if (!trap_frame) return false;
     const trap_frame_t *tf = (const trap_frame_t *)trap_frame;
     if (tf->cause == 2) {
@@ -93,20 +93,14 @@ bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
     return false;
 }
 
-bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
-    if (!trap_frame) return false;
-    const trap_frame_t *tf = (const trap_frame_t *)trap_frame;
-    return (tf->cause == 2); // Illegal instruction
-}
-
-uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {
-    // The top bit (63 on rv64, 31 on rv32) indicates an interrupt.
-    // Strip it so the IRQ number fits cleanly in a 32-bit generic ID.
-#if __riscv_xlen == 32
-    return (uint32_t)(hw_cause & ~(1ULL << 31));
-#else
-    return (uint32_t)(hw_cause & ~(1ULL << 63));
-#endif
+trap_class_t hal_cpu_program_error(const void *trap_frame) {
+    if (!trap_frame) return TRAP_CLASS_GENERAL_FAULT;
+    switch (((const trap_frame_t *)trap_frame)->cause) {
+    case 0: case 4: case 6: return TRAP_CLASS_ALIGNMENT; // Instruction/Load/Store address
+    case 2: return TRAP_CLASS_ILLEGAL_INSTR;
+    case 3: return TRAP_CLASS_BREAKPOINT;
+    default: return TRAP_CLASS_GENERAL_FAULT;
+    }
 }
 
 uint64_t hal_irq_timer_vector(void) {
@@ -288,96 +282,6 @@ void hal_tlb_flush(unsigned long long vaddr) {
   __asm__ volatile("sfence.vma %0, x0" ::"r"(vaddr) : "memory");
 }
 
-// --- PLIC Definitions (QEMU virt) ---
-#define PLIC_BASE 0x0c000000ULL
-#define PLIC_PRIORITY PLIC_BASE
-#define PLIC_PENDING (PLIC_BASE + 0x1000)
-#define PLIC_ENABLE (PLIC_BASE + 0x2000)
-#define PLIC_THRESHOLD (PLIC_BASE + 0x200000)
-#define PLIC_CLAIM (PLIC_BASE + 0x200004)
-
-// Hart context calculation (assuming Hart 0 Supervisor context is context 1)
-#define PLIC_ENABLE_CTX(ctx) (PLIC_ENABLE + (ctx) * 0x80)
-#define PLIC_THRESHOLD_CTX(ctx) (PLIC_THRESHOLD + (ctx) * 0x1000)
-
-int hal_interrupt_controller_init(void) {
-  uint32_t ctx = (uint32_t)riscv_cpu_to_hart(0U) * 2 + 1;
-
-  // Set context threshold to 0 (accept all interrupts)
-  volatile uint32_t *threshold = (volatile uint32_t *)PLIC_THRESHOLD_CTX(ctx);
-  *threshold = 0;
-
-  return 0;
-}
-
-uint32_t hal_interrupt_acknowledge(void) {
-  // RISC-V usually identifies interrupts via scause in trap_handle.
-  // PLIC acknowledgement would go here if needed.
-  return 0;
-}
-
-void hal_interrupt_end_of_interrupt(uint32_t irq) { (void)irq; }
-
-int hal_interrupt_route(uint32_t irq, uint32_t target_core) {
-  if (irq == 0 || irq > 53)
-    return -1; // PLIC has 53 interrupts on QEMU virt
-
-  // Set priority to 1 (lowest non-zero)
-  volatile uint32_t *priority = (volatile uint32_t *)(PLIC_PRIORITY + irq * 4);
-  *priority = 1;
-
-  // Enable interrupt for the target core's supervisor context
-  // Target core * 2 + 1 (assuming S-mode)
-  uint32_t ctx = (uint32_t)riscv_cpu_to_hart(target_core) * 2 + 1;
-  volatile uint32_t *enable = (volatile uint32_t *)PLIC_ENABLE_CTX(ctx);
-
-  // Enable bit for this irq
-  *enable |= (1 << (irq % 32));
-
-  return 0;
-}
-
-static uint64_t g_timer_interval;
-
-int hal_timer_source_init(uint32_t tick_hz) {
-  if (tick_hz == 0U) {
-    return -1;
-  }
-
-  uint64_t interval = hal_timer_read_freq() / (uint64_t)tick_hz;
-  if (interval == 0U) {
-    return -1;
-  }
-  g_timer_interval = interval; // every CPU stores the same value
-
-  uint64_t current_time;
-  __asm__ volatile("csrr %0, time" : "=r"(current_time));
-  sbi_set_timer(current_time + g_timer_interval);
-
-  // Enable Supervisor Timer Interrupt (STIE) in sie CSR
-#ifdef CONFIG_RISCV_M_MODE
-  __asm__ volatile("csrs mie, %0" : : "r"(32)); // MTIE is bit 5
-#else
-  __asm__ volatile("csrs sie, %0" : : "r"(32)); // STIE is bit 5
-#endif
-
-  return 0;
-}
-
-int hal_timer_tick_start(uint32_t tick_hz) {
-  return hal_timer_source_init(tick_hz);
-}
-
-void hal_timer_isr(void) {
-  uint64_t current_time;
-  __asm__ volatile("csrr %0, time" : "=r"(current_time));
-
-  // Set next timer interrupt
-  sbi_set_timer(current_time + g_timer_interval);
-
-  hal_timer_tick();
-}
-
 #define SCHED_MAX_THREADS 64U
 
 typedef struct {
@@ -417,8 +321,17 @@ void hal_cpu_write_back_code(const void *start, size_t size) {
   (void)size; /* fence.i in hal_cpu_publish_code() is enough */
 }
 
-void hal_cpu_publish_code(void) {
+void hal_cpu_publish_code(bool in_use) {
   /* fence.i, which acts on this hart only. The others run it in set_root or when they
    * program an executable region. */
   __asm__ volatile("fence rw, rw\n .word 0x0000100f" ::: "memory");
+#if !defined(BHARAT_RISCV_PRIV_MODE_M)
+  if (in_use) {
+    /* If the firmware cannot do this, neither can it flush the other TLBs. The caller does that
+     * next, and reports it. */
+    (void)sbi_remote_fence_i_all_harts();
+  }
+#else
+  (void)in_use;
+#endif
 }

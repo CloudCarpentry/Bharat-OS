@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" role="img" aria-labelledby="title desc">
+  <title id="title">HMEM Heterogeneous Memory and Android Binder Integration Paths</title>
+  <desc id="desc">Top panel illustrates the HMEM heterogeneous memory object shared across CPU, GPU, NPU, and DSP backed by system RAM, device memory, and shared buffers. Bottom panel contrasts the current incomplete Android ioctl(BINDER_WRITE_READ) path against the required capability-secured IPC dispatch path.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0,1 L7,4 L0,7 z" fill="#94a3b8"/>
+    </marker>
+    <style>
+      .bg { fill: #0f172a; }
+      .panel { fill: #0b1120; stroke: #334155; stroke-width: 1.5; }
+      .h { font: 700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .chip { fill: #1e293b; stroke: #475569; stroke-width: 1.2; }
+      .hmem { fill: #1e3a5f; stroke: #3b82f6; stroke-width: 1.5; }
+      .warn { fill: #451a03; stroke: #f59e0b; stroke-width: 1.2; }
+      .ok { fill: #064e3b; stroke: #10b981; stroke-width: 1.2; }
+      .t-light { font: 600 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; text-anchor: middle; }
+      .s-light { font: 400 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cbd5e1; text-anchor: middle; }
+      .lbl { font: 700 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #94a3b8; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="470" rx="18" class="bg"/>
+
+  <!-- Top Panel: HMEM -->
+  <rect x="18" y="18" width="924" height="226" rx="14" class="panel"/>
+  <text x="40" y="48" class="h">HMEM — Heterogeneous Memory Management (Syscalls 70–76, Experimental)</text>
+
+  <rect x="40" y="64" width="208" height="36" rx="8" class="chip"/><text x="144" y="87" class="t-light">CPU</text>
+  <rect x="264" y="64" width="208" height="36" rx="8" class="chip"/><text x="368" y="87" class="t-light">GPU</text>
+  <rect x="488" y="64" width="208" height="36" rx="8" class="chip"/><text x="592" y="87" class="t-light">NPU</text>
+  <rect x="712" y="64" width="208" height="36" rx="8" class="chip"/><text x="816" y="87" class="t-light">DSP</text>
+
+  <rect x="40" y="114" width="880" height="58" rx="10" class="hmem"/>
+  <text x="480" y="139" class="t-light">HMEM Memory Object (Per-Core Registry &amp; Capability Rights)</text>
+  <text x="480" y="160" class="s-light">Ownership · CPU/Device Mapping · Rights · Cache Coherency · Synchronization</text>
+
+  <rect x="40" y="186" width="282" height="38" rx="8" class="chip"/><text x="181" y="210" class="t-light">System RAM</text>
+  <rect x="339" y="186" width="282" height="38" rx="8" class="chip"/><text x="480" y="210" class="t-light">Device-Accessible Memory</text>
+  <rect x="638" y="186" width="282" height="38" rx="8" class="chip"/><text x="779" y="210" class="t-light">Shared Memory Buffers</text>
+
+  <!-- Bottom Panel: Android Binder Gap vs Required Path -->
+  <rect x="18" y="260" width="924" height="192" rx="14" class="panel"/>
+  <text x="40" y="290" class="h">Android Personality Binder Dispatch: Current Gap vs. Required Path</text>
+
+  <text x="40" y="318" class="lbl">CURRENT INCOMPLETE PATH (TO FIX IN BH-SYS-002 / BH-SYS-012)</text>
+  <rect x="40" y="328" width="200" height="36" rx="8" class="chip"/><text x="140" y="351" class="t-light">Android App</text>
+  <line x1="242" y1="346" x2="262" y2="346" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="266" y="328" width="220" height="36" rx="8" class="warn"/><text x="376" y="351" class="t-light">ioctl(BINDER_WRITE_READ)</text>
+  <line x1="488" y1="346" x2="508" y2="346" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="512" y="328" width="180" height="36" rx="8" class="warn"/><text x="602" y="351" class="t-light">Returns 0 (Success)</text>
+  <line x1="694" y1="346" x2="714" y2="346" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="718" y="328" width="202" height="36" rx="8" class="warn"/><text x="819" y="351" class="t-light">No real transaction</text>
+
+  <text x="40" y="392" class="lbl">REQUIRED PRODUCTION PATH</text>
+  <rect x="40" y="402" width="200" height="36" rx="8" class="chip"/><text x="140" y="425" class="t-light">Android App</text>
+  <line x1="242" y1="420" x2="262" y2="420" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="266" y="402" width="220" height="36" rx="8" class="ok"/><text x="376" y="425" class="t-light">Binder ABI Decoder</text>
+  <line x1="488" y1="420" x2="508" y2="420" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="512" y="402" width="180" height="36" rx="8" class="ok"/><text x="602" y="425" class="t-light">Capability IPC</text>
+  <line x1="694" y1="420" x2="714" y2="420" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="718" y="402" width="202" height="36" rx="8" class="ok"/><text x="819" y="425" class="t-light">Target Service + Reply</text>
+</svg>

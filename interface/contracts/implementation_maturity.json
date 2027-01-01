@@ -22,14 +22,14 @@
     {
       "id": "devmgr.service",
       "maturity": "PARTIAL",
-      "sources": ["core/services/devmgr/main.c"],
-      "evidence": "The service exits after placeholder initialization and does not process lifecycle events."
+      "sources": ["core/services/devmgr/main.c", "core/services/devmgr/devmgr_core.c", "core/services/devmgr/devmgr_core.h"],
+      "evidence": "Authenticates requests via kernel-delivered bh_ipc_receive_envelope_v1_t and bharat_cap_validate, tracks generation-tagged device inventory, enforces lifecycle/power/fault state transitions, and fails closed when no driver or power backend is installed (devmgr_msg, host_test_devmgr over core/lib/ipc). Production hardware driver backends and QEMU runtime boot qualification are not yet wired."
     },
     {
       "id": "personality.linux_compat",
       "maturity": "PARTIAL",
       "sources": ["core/personalities/compat/linux"],
-      "evidence": "An unmodified static program with the GNU C library starts, prints and ends on every CPU (x86_64_desktop_headless_linux, the same for arm64 and riscv64, and arm32_edge_headless_linux, in QEMU). It also runs several threads. No fork, execve, files, shared libraries or signals. The other translated calls pass host tests only, and pipes, eventfd, timerfd and epoll share unlocked tables between CPUs."
+      "evidence": "An unmodified static program with the GNU C library starts, prints and ends on the four supported Linux architectures (x86_64_desktop_headless_linux, the same for arm64 and riscv64, and arm32_edge_headless_linux, in QEMU). It also runs several threads. fork supports eager copies and copy-on-write on enabled full-MMU targets, and wait4 reports how a child ended (linux_hello/programs.c, host_test_linux_family). execve starts images that the launcher offered, also joined by pipes and from a program with several threads (linux_hello/exec.c, host_test_linux_exec, host_test_process_replace). Signals reach a thread that computes, waits or runs in the kernel on any CPU, and handlers, masks, own stacks, faults, SIGCHLD, SIGPIPE, SIGTERM and SIGKILL work (linux_hello/signals.c, host_test_linux_signals). Programs are stopped and continued, also in groups (linux_hello/groups.c, host_test_linux_family). No terminal controls them. General filesystem access and shared libraries remain unsupported. Its threads sleep while they wait for pipes, eventfd, timerfd, poll and epoll (linux_hello/files.c). RISC-V 64 Linux builds now require an explicit scalar rv64gc/lp64d cross-toolchain and reject RVV ISA attributes and instructions in the final ELF; complete RVV userspace switching remains unsupported."
     },
     {
       "id": "personality.android_compat",
@@ -88,8 +88,8 @@
     {
       "id": "mm.memory_limits",
       "maturity": "PARTIAL",
-      "sources": ["core/kernel/include/mm/mem_account.h", "core/kernel/src/mm/mem_account.c", "core/kernel/src/mm/prot_domain.c"],
-      "evidence": "A program is refused memory and page tables at the limit that its creator set, and leaves no charge behind (USER_INIT: MEMORY_LIMIT_OK, RT_PROGRAMS: MEMORY_LIMIT), with MMU, MMU-Lite and MPU. The same check covers endpoints and started programs, and the check for threads covers the limit for threads. DMA and HMEM buffers are not limited. QEMU only."
+      "sources": ["core/kernel/include/mm/mem_account.h", "core/kernel/src/mm/mem_account.c", "core/kernel/src/mm/hmem.c", "core/kernel/src/personality/native/native_syscall_handlers.c", "core/kernel/src/mm/prot_domain.c"],
+      "evidence": "A program is refused memory and page tables at the limit that its creator set, and leaves no charge behind (USER_INIT: MEMORY_LIMIT_OK, RT_PROGRAMS: MEMORY_LIMIT), with MMU, MMU-Lite and MPU. The same check covers endpoints and started programs, and the check for threads covers the limit for threads. Native HMEM syscall allocations are charged to the caller account for rounded backing and HMEM/VM metadata; cross-process resource_cap charging is unsupported. DMA buffers remain uncharged. HMEM creator-exit reclamation, shared-capability ownership, and transactional cleanup after a CSpace-revocation or physical-release failure remain incomplete. QEMU only."
     },
     {
       "id": "sched.program_threads",
@@ -163,7 +163,7 @@
         "core/services/device/actuator_mgr",
         "experience/apps/machine_controller"
       ],
-      "evidence": "QEMU only, with a simulated conveyor belt on ARM64 MMU-Lite. The drive goes off when the sensor stops or lies and when the sensor hub, the controller or the actuator manager ends, and stays off until it is released (arm64_rtos_mmu_lite_conveyor_headless, arm64_industrial_conveyor_headless). No real sensor or drive, no MPU, no guaranteed CPU time."
+      "evidence": "QEMU only, with a simulated conveyor belt on ARM64 MMU-Lite. The drive goes off when the sensor stops or lies and when the sensor hub, the controller or the actuator manager ends, and stays off until it is released (arm64_rtos_mmu_lite_conveyor_headless, arm64_edge_smp_conveyor_headless, arm64_industrial_conveyor_headless). The first two require time budgets and run it under overload, the second one beside services on four CPUs. No real sensor or drive, no MPU, no guaranteed CPU time."
     }
   ]
 }

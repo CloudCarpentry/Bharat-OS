@@ -77,6 +77,7 @@ bh_operation_result_t bh_sys_sched_set_priority(bh_syscall_ctx_t *ctx) {
     kstatus_t kst = bh_syscall_cap_lookup_thread(ctx, args.thread_cap, CAP_RIGHT_SCHEDULE, &target);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
+    if (args.value > ctx->process->priority_limit) return bh_op_result_kstatus(K_ERR_CAP_DENIED);
     return bh_op_result_kstatus((kstatus_t)sched_sys_set_priority(target.tid, (uint32_t)args.value));
 }
 
@@ -181,6 +182,14 @@ static ipc_provenance_t ipc_describe_sender(const bh_syscall_ctx_t *ctx,
     };
 }
 
+/* With its answer a service may have given back the priority of the caller */
+static bh_operation_result_t ipc_done(kstatus_t status) {
+#if SCHED_HAS_LOANS
+    sched_give_way();
+#endif
+    return bh_op_result_kstatus(status);
+}
+
 bh_operation_result_t bh_sys_endpoint_send(bh_syscall_ctx_t *ctx) {
     bharat_sys_endpoint_send_args_t args;
     bh_status_t st = bh_copy_from_user(&args, (const void *)ctx->regs.arg[0], sizeof(args));
@@ -203,7 +212,7 @@ bh_operation_result_t bh_sys_endpoint_send(bh_syscall_ctx_t *ctx) {
     const ipc_provenance_t prov =
         ipc_describe_sender(ctx, table, args.reply_cap_to_send, args.reply_cap_send_rights);
 
-    return bh_op_result_kstatus(
+    return ipc_done(
         ipc_status_to_kstatus(ipc_endpoint_send_ex(table, args.send_cap, payload,
                           args.payload_len, args.timeout_ticks, args.cap_to_send, args.cap_send_rights, &prov)));
 }
@@ -314,7 +323,7 @@ bh_operation_result_t bh_sys_endpoint_receive(bh_syscall_ctx_t *ctx) {
                 return bh_op_result_kstatus(K_ERR_BAD_STATE);
             }
         }
-        return bh_op_result_kstatus(res);
+        return ipc_done(res);
 legacy_copy_failed:
         /* A transferred handle is never retained silently after failed copyout.
          * Failed revocation leaves the object quarantined in the calling CSpace. */
@@ -346,7 +355,7 @@ legacy_copy_failed:
 
         uint8_t payload[BHARAT_IPC_ENDPOINT_PAYLOAD_MAX];
         capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
-        return bh_op_result_kstatus(
+        return ipc_done(
             ipc_receive_to_user(table, args.recv_cap, args.timeout_ticks, payload, &out));
     } else {
         return bh_op_result_kstatus(K_ERR_INVALID_ARG);
@@ -407,6 +416,9 @@ bh_operation_result_t bh_sys_endpoint_call(bh_syscall_ctx_t *ctx) {
     capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
     const ipc_provenance_t prov =
         ipc_describe_sender(ctx, table, args.reply_cap_to_send, args.reply_cap_send_rights);
+#if SCHED_HAS_LOANS
+    ipc_endpoint_call_begin(table, args.reply_cap_to_send, args.recv_cap);
+#endif
     kst = ipc_status_to_kstatus(ipc_endpoint_send_ex(table, args.send_cap, payload,
                                                      args.payload_len, args.send_timeout_ticks,
                                                      args.cap_to_send, args.cap_send_rights, &prov));
@@ -416,12 +428,15 @@ bh_operation_result_t bh_sys_endpoint_call(bh_syscall_ctx_t *ctx) {
         kst = ipc_give_up_answer(table, args.send_cap, sent != 0U) ? K_OK : K_ERR_BAD_STATE;
     if (args.out_sent_ptr != 0U) {
         st = bh_copy_to_user((void *)(uintptr_t)args.out_sent_ptr, &sent, sizeof(sent));
-        if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
+        if (st != BH_OK) kst = bh_status_to_kstatus(st);
     }
-    if (kst != K_OK) return bh_op_result_kstatus(kst);
-
-    return bh_op_result_kstatus(
-        ipc_receive_to_user(table, args.recv_cap, args.receive_timeout_ticks, payload, &out));
+    if (kst == K_OK) {
+        kst = ipc_receive_to_user(table, args.recv_cap, args.receive_timeout_ticks, payload, &out);
+    }
+#if SCHED_HAS_LOANS
+    ipc_endpoint_call_end(sched_current_thread());
+#endif
+    return ipc_done(kst);
 }
 
 bh_operation_result_t bh_sys_cap_delegate(bh_syscall_ctx_t *ctx) {
@@ -561,6 +576,7 @@ bh_operation_result_t bh_sys_thread_exit(bh_syscall_ctx_t *ctx) {
         /* The program goes on as long as it has other threads */
         if (current->process && current->process->first_thread_id == current->thread_id)
             current->process->first_thread_status = (int32_t)ctx->regs.arg[0];
+        sched_note_thread_end();
         (void)sched_mark_thread_terminated(current);
         bh_thread_yield();
         while(1);
@@ -680,6 +696,9 @@ bh_operation_result_t bh_sys_hmem_sync_for_device(bh_syscall_ctx_t *ctx) {
 #else
 
 bh_operation_result_t bh_sys_hmem_create(bh_syscall_ctx_t *ctx) {
+    if (!ctx || !ctx->process || !ctx->process->account) {
+        return bh_op_result_kstatus(K_ERR_DENIED);
+    }
     bh_hmem_create_args_t args;
     bh_status_t st = bh_copy_from_user(&args, (const void *)ctx->regs.arg[0], sizeof(args));
     if (st != BH_OK) return bh_op_result_kstatus(bh_status_to_kstatus(st));
@@ -689,35 +708,42 @@ bh_operation_result_t bh_sys_hmem_create(bh_syscall_ctx_t *ctx) {
     }
 
     if (args.resource_cap != 0) {
+        if (args.resource_cap > UINT32_MAX) {
+            return bh_op_result_kstatus(K_ERR_CAP_INVALID);
+        }
         bh_process_object_t target;
         kstatus_t kst = bh_syscall_cap_lookup_process(ctx, args.resource_cap, CAP_RIGHT_RESOURCE_ALLOC, &target);
         if (kst != K_OK) return bh_op_result_kstatus(kst);
+        if (target.process != ctx->process) {
+            return bh_op_result_kstatus(K_ERR_UNSUPPORTED);
+        }
     }
+
+    capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
+    if (!table) return bh_op_result_kstatus(K_ERR_DENIED);
 
     uint32_t core = hal_cpu_get_id();
     bh_hmem_t *object = NULL;
-    kstatus_t kst = bh_hmem_create_object(&args.desc, args.rights, core, &object);
+    kstatus_t kst = bh_hmem_create_object(&args.desc, args.rights, core,
+                                          ctx->process->account, &object);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
-
-    capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
-    if (!table) {
-        bh_hmem_destroy_object(object);
-        return bh_op_result_kstatus(K_ERR_DENIED);
-    }
 
     cap_rights_mask_t cap_rights = bh_hmem_rights_to_cap_rights(args.rights);
     uint32_t cap_id = 0;
     int grant_res = cap_table_grant(table, CAP_TYPE_HMEM, (uint64_t)(uintptr_t)object, cap_rights, &cap_id);
     if (grant_res != 0) {
-        bh_hmem_destroy_object(object);
+        kstatus_t cleanup = bh_hmem_destroy_object(object);
+        if (cleanup != K_OK) return bh_op_result_kstatus(cleanup);
         return bh_op_result_kstatus(K_ERR_NO_RESOURCES);
     }
 
     args.out_handle = (bharat_hmem_handle_t)cap_id;
     st = bh_copy_to_user((void *)ctx->regs.arg[0], &args, sizeof(args));
     if (st != BH_OK) {
-        cap_table_revoke(table, cap_id);
-        bh_hmem_destroy_object(object);
+        int revoke = cap_table_revoke(table, cap_id);
+        if (revoke != 0) return bh_op_result_kstatus((kstatus_t)revoke);
+        kstatus_t cleanup = bh_hmem_destroy_object(object);
+        if (cleanup != K_OK) return bh_op_result_kstatus(cleanup);
         return bh_op_result_kstatus(bh_status_to_kstatus(st));
     }
 
@@ -732,9 +758,15 @@ bh_operation_result_t bh_sys_hmem_destroy(bh_syscall_ctx_t *ctx) {
     kstatus_t kst = bh_syscall_cap_lookup_hmem(ctx, cap_id, CAP_RIGHT_HMEM_DESTROY, &object);
     if (kst != K_OK) return bh_op_result_kstatus(kst);
 
+    kst = bh_hmem_begin_destroy(object);
+    if (kst != K_OK) return bh_op_result_kstatus(kst);
+
     capability_table_t *table = (capability_table_t *)ctx->process->security_sandbox_ctx;
-    if (table) {
-        cap_table_revoke(table, cap_id);
+    if (!table) return bh_op_result_kstatus(K_ERR_DENIED);
+    int revoke = cap_table_revoke(table, cap_id);
+    if (revoke != 0) {
+        kstatus_t cancel = bh_hmem_cancel_destroy(object);
+        return bh_op_result_kstatus(cancel == K_OK ? (kstatus_t)revoke : cancel);
     }
 
     return bh_op_result_kstatus(bh_hmem_destroy_object(object));
@@ -802,6 +834,10 @@ static kstatus_t hmem_map_cpu(capability_table_t *table, uint32_t pinned_slot,
                               address_space_t *aspace, bh_hmem_t *object, uint32_t access,
                               uintptr_t *out_va) {
     spin_lock(&object->lock);
+    if (object->state != BH_HMEM_LIVE) {
+        spin_unlock(&object->lock);
+        return K_ERR_BAD_STATE;
+    }
     if (object->cpu_map_count != 0U) {
         spin_unlock(&object->lock);
         return K_ERR_BUSY;

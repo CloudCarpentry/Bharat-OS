@@ -99,9 +99,15 @@ static void run(uint32_t kind, uintptr_t nr, bool stays) {
     assert(g_stayed == (stays ? 1U : 0U) && g_went_home == (stays ? 0U : 1U));
 }
 
+/* A call that the kernel does not have is refused where the program is */
+static bool exists(uintptr_t nr) {
+    extern const bh_personality_syscall_table_t native_personality;
+    return nr < native_personality.entry_count && native_personality.table[nr].handler;
+}
+
 int main(void) {
     for (uintptr_t nr = 0; nr < 1024U; ++nr) {
-        const bool stays = nr == BH_SYS_NOP || nr == BH_SYS_SCHED_YIELD ||
+        const bool stays = !exists(nr) || nr == BH_SYS_NOP || nr == BH_SYS_SCHED_YIELD ||
                            nr == BH_SYS_SCHED_SLEEP || nr == BH_SYS_TIME_GET ||
                            nr == BH_SYS_ENDPOINT_SEND || nr == BH_SYS_ENDPOINT_RECEIVE ||
                            nr == BH_SYS_ENDPOINT_CALL || nr == BH_SYS_CAPABILITY_INVOKE;
@@ -109,7 +115,7 @@ int main(void) {
         run(BH_PERSONALITY_LINUX, nr, false);
     }
     if (sizeof(uintptr_t) > sizeof(uint32_t)) {
-        run(BH_PERSONALITY_NATIVE, UINTPTR_MAX - UINT32_MAX + BH_SYS_NOP, false);
+        run(BH_PERSONALITY_NATIVE, UINTPTR_MAX - UINT32_MAX + BH_SYS_NOP, true);
     }
     g_has_thread = false;
     run(BH_PERSONALITY_NATIVE, BH_SYS_NOP, false);

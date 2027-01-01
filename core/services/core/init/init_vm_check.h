@@ -28,6 +28,8 @@ void init_check_private_memory(uint32_t namesvc_cap);
 void init_check_threads(uint32_t namesvc_cap);
 /* Runs a program that uses the C library on each CPU in turn. */
 void init_check_libc(uint32_t namesvc_cap);
+/* Creates executable images, starts one, and checks what the kernel must refuse. */
+void init_check_executables(void);
 #if defined(BHARAT_INIT_CHECK_LINUX_PROGRAM)
 /* Runs an unmodified Linux program four times, on each CPU in turn, until it ends. Each
  * prints itself whether it worked, because a launcher does not learn the exit status. */
@@ -38,6 +40,11 @@ void init_check_linux_program(void);
 /* Lets a program on each of the first two CPUs measure system calls and IPC. With four CPUs
  * it then measures again while other programs work. Reports USER_INIT: BENCHMARK_OK. */
 void init_run_benchmark(uint32_t namesvc_cap);
+#endif
+
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+/* Measures how soon a real-time program runs, see quality/benchmarks/user/response_bench.h */
+void init_run_response_benchmark(void);
 #endif
 
 #endif /* BHARAT_INIT_VM_CHECK_H */

@@ -2,7 +2,7 @@
 title: Bharat-OS Heterogeneous Compute Architecture and Roadmap
 status: Proposed
 owner: Architecture Team
-last_updated: 2024-03-24
+last_updated: 2026-12-31
 tags:
   - architecture
   - compute
@@ -16,136 +16,65 @@ version: 1.0
 ---
 # Bharat-OS Heterogeneous Compute Architecture and Roadmap
 
-## 1. Executive Summary
+Status: **proposed composition architecture**, building on partial kernel, SDK and device-service foundations. H0–H4 do not imply hardware readiness or new mandatory kernel options.
 
-Bharat-OS implements a heterogeneous compute control plane that enables CPU, GPU, NPU, DSP, and other accelerators to function together in a cooperative model, without compromising the strict multikernel boundary or embedding complex AI/ML frameworks into the kernel. The kernel remains minimalistic and manages only deterministic mechanisms: accelerator discovery, queueing, completions, memory sharing, IOMMU control, isolation, scheduling hints, and telemetry.
+![Heterogeneous execution architecture](../../assets/architecture/heterogeneous-compute-stack.svg)
 
-Policy decisions—such as model selection, graph compilation, and routing across backends—are strictly delegated to services and user-space runtime libraries. This preserves the repository boundary rules: the kernel enforces mechanisms, services manage policy, drivers interact with hardware, and stacks compose functionality.
+## Execution paths
 
-## 2. Why this fits Bharat-OS
+CPU scalar, SIMD and DSP instructions run directly in a process through supported SDK dispatch. ISA detection must be paired with enabled and correctly saved user state; a compiler feature alone is insufficient. No per-instruction system call or accelerator manager IPC.
 
-- **Aligns with repository boundaries**: Maintains the separation of `core/arch/`, `corecore/hal/`, `core/kernel/`, `core/drivers/`, and `core/services/`.
-- **Extends the capability model**: Leverages existing multikernel principles, including strict ownership, capability-gated isolation, and profile-aware execution.
-- **Natural extension of memory architecture**: Built upon existing memory domains, DMA structures, and IOMMU hardware isolation concepts rather than side-stepping them.
-- **Future-proofs AI workloads**: Creates a scalable path for ML hardware acceleration without polluting the kernel with fast-moving framework specific logic.
+A discrete accelerator is different: a driver owns device programming, a service selects a qualified backend and admits jobs, and kernel mechanisms enforce capabilities, allowed memory ranges, DMA mappings, interrupts and isolation. HMEM owns logical buffers, not workload scheduling. Userland runtimes own algorithms and graph compilation; the kernel does not embed AI frameworks.
 
-## 3. Architectural Principles
+## Compositional capability tiers
 
-### 3.1 Mechanism vs. Policy
+![H0 to H4](../../assets/architecture/heterogeneous-compute-tiers.svg)
 
-**Kernel Owns (Mechanisms):**
-- Accelerator registration and capability descriptors
-- Job submission contracts and queueing
-- Pinned/shared/secure memory primitives
-- DMA/IOMMU mapping lifecycles
-- Fence and completion primitives
-- Telemetry, telemetry counters, and fault reporting surfaces
-- CPU ISA capability exposure for core selection and fallback
+| Tier | Typical device | Target capability set | Resource policy |
+|---|---|---|---|
+| H0 Micro | MCU, tiny sensor | Scalar CPU, optional DSP, DMA, crypto | Static bounded pools; no mandatory manager or IOMMU |
+| H1 Embedded | ECU, PLC, drone | CPU, DSP, fixed-function device engines | Reserved buffers, bounded queues and device ownership |
+| H2 Edge | Mobile, gateway, AI edge | SMP, SIMD, GPU, NPU, ISP | HMEM sharing, device service, power and admission |
+| H3 Advanced | Workstation, RAN, network | GPU, FPGA, NPU, high-speed NIC | Device protection, bandwidth and independent queues |
+| H4 Server | AI cluster, hypervisor | NUMA, multi-GPU, DPU, virtual devices | Topology, quotas, IOMMU domains and tenant isolation |
 
-**Services & Runtime Own (Policies):**
-- Model loading, quantization, and tensor graph compilation
-- Backend selection policy and execution routing
-- Batching
-- Thermal and power management tuning (via policy hints)
-- Operator library implementation
+Each tier is orthogonal to CPU ISA, MPU/MMU-Lite/Full MMU, GP/RT/MIX, and enabled personalities. Select available supported devices through board manifests and resolved packs; do not infer tier from bit width or install unsupported components. An H0 build need not allocate H2–H4 data structures.
 
-### 3.2 No ML Frameworks in the Kernel
+## Mixed-criticality example
 
-The kernel must **never** parse ONNX, TFLite, or equivalent tensor graph representations. The kernel interface accepts only compact execution descriptors (jobs) containing command buffers, memory handles, fences, and capabilities.
+![Robot execution example](../../assets/architecture/heterogeneous-robot-scheduling.svg)
 
-### 3.3 Capability-Gated Compute
+This is a target assignment, not a qualified safety design. Existing CPU affinity and RT budgets provide foundations. Device queue reservation, interrupt placement, DMA bounds, backpressure, fault propagation and measured worst-case latency must be independently validated. GP work must not silently consume resources reserved for RT work.
 
-Accelerator access is fundamentally capability-mediated. A process or task may only submit work to a device or bind memory domains if it possesses explicit cryptographic or software capability rights to use those resources.
+## HMEM and managed device jobs
 
-### 3.4 Profile Truthfulness
+![Memory fabric](../../assets/architecture/hmem-fabric.svg)
 
-If a target profile lacks hardware features like coherent DMA, IOMMU page-based isolation, or preemptible execution, the kernel API must truthfully expose this lack of capability rather than silently emulating a degraded and unsafe subset.
+An HMEM object exposes separately authorized CPU and device mappings. The physical backing may be ordinary RAM today; future domains include local SRAM, VRAM, HBM and NUMA nodes. Mapping does not guarantee coherency or zero-copy, nor does a memory capability grant permission to submit work to a device.
 
-## 4. Recommended Repository Boundaries
+![Data pipeline](../../assets/architecture/hmem-data-pipeline.svg)
 
-### 4.1 Kernel (`core/kernel/`)
+Admission validates rights, quota, ranges, direction and backend features. A completion fence and explicit synchronization establish visibility. If sharing is unsupported, use an accounted bounded copy or refuse the submission. On device failure, revoke access, quiesce, invalidate and quarantine any buffer that cannot safely be reclaimed.
 
-The minimal heterogeneous compute substrate.
+## Implementation boundary and next work
 
-- `core/kernel/include/accel/accel_types.h`
-- `core/kernel/include/accel/accel_job.h`
-- `core/kernel/src/accel/accel_core.c` (registration, descriptors)
-- `core/kernel/src/accel/accel_queue.c` (submission, scheduling)
-- `core/kernel/src/accel/accel_fence.c` (completions, sync)
-- `core/kernel/src/accel/accel_telemetry.c`
-- `core/kernel/src/accel/accel_fault.c`
-- `core/kernel/src/mm/accel/` (or via standard DMA extensions)
-- Hooks in `core/kernel/src/sched/` for fallback/hint handoff.
+| Area | Existing foundation | Required before production |
+|---|---|---|
+| CPU instructions | Scalar execution and architecture-specific feature work | State isolation and migration/signal tests for optional SIMD/vector state |
+| HMEM | CPU-backed SYSTEM/SHARED memory and capability/mapping contracts | Per-owner quota, mapping rollback, device-failure reclamation and domain backends |
+| DMA / IOMMU | DMA maps and architecture-specific interfaces | Programmed translation and invalidation, fault tests, physical device isolation |
+| Accelerator broker | Job and admission interfaces; host test backends | Real authorized device endpoint, completion, cancellation, reset and no fabricated success |
+| Device memory | Early accelerator allocation interfaces | Backing lifetime, partial allocation rollback, quotas and placement |
+| RT accelerator jobs | CPU-side budgets and affinity | Device reservation, bounded queues and independently measured timing |
 
-### 4.2 HAL (`corecore/hal/`)
+Source entry points: [HMEM](../../../core/kernel/src/mm/hmem.c), [accelerator memory](../../../core/kernel/src/mm/accel/accel_mem.c), [accelerator broker](../../../core/services/device/accelmgr/accelmgr_broker.c). GPU/NPU hardware execution and full hardware-enforced device isolation are not demonstrated by these contracts.
 
-Abstraction contracts only; no architecture implementations.
+## Acceptance sequence
 
-- `corecore/hal/include/corecore/halcore/hal_accel.h`
-- Hooks for DMA, IOMMU, and memory cache maintenance related to accelerator needs.
-- Defines standard accelerator capability queries, queue programming hooks, and fence bindings.
+1. Test CPU-backed allocation, ownership, accounting and lifetime on every supported memory profile; unsupported calls fail explicitly.
+2. Validate one real DMA device with isolation or a documented statically bounded trusted-device path on MPU/PMP, including timeout and failure.
+3. Execute and verify one real accelerator job with completion, cache coherency, bounds and reset; compare CPU fallback.
+4. Add mixed-criticality admission, bandwidth/latency evidence, topology and multi-tenant isolation only where supported.
+5. Qualify product packs on actual hardware with measured footprint and timing.
 
-### 4.3 Arch (`core/arch/`)
-
-ISA/CPU feature detection and capability normalization.
-
-- Normalizes hardware features (vector width, dot-product, fp16/bf16, SVE, AMX) into a portable software capability structure (`accel_discovery_t`).
-- Supports CPU fallback routines by reporting deterministic compute capabilities.
-
-### 4.4 Drivers (`core/drivers/accel/`)
-
-Concrete implementations mapping HAL contracts to hardware.
-
-- `core/drivers/accel/common/`
-- `core/drivers/accel/gpu/`
-- `core/drivers/accel/npu/`
-- `core/drivers/accel/virt/` (virtual, paravirtual, or mock backend)
-
-### 4.5 Services (`core/services/device/`)
-
-Policy managers.
-
-- `core/services/device/accelmgr/`: Discovers accelerators, publishes policy, tracks lifecycle and availability.
-- `core/services/device/aigov/`: Evaluates thermal/power constraints, sets deadline latency classes, issues fallback hints.
-
-### 4.6 Runtime and UAPI
-
-- `lib/runtime/accel/`: User space model loading and queue binding.
-- `interface/uapi/capability/accel.h`: ABI contract for accelerator capability descriptors, fences, and shared structures.
-
-## 5. Execution Model
-
-### 5.1 Job Descriptor
-
-The kernel-visible job contract remains intentionally minimal:
-- **job id**: Unique identifier for tracking.
-- **submitter capability**: Token granting access to target.
-- **buffers**: Handles or memory tokens for I/O operations and pinned execution memory.
-- **fences**: Completion and dependency sync points.
-- **targets**: Bitmap representing allowed execution domains (e.g., specific CPU cores, GPU, NPU).
-- **hints**: Prioritization, deadlines, latency classes, power budgets.
-
-### 5.2 Routing Flow
-
-1. User/runtime logic allocates/pins memory buffers.
-2. Service/runtime (`aigov`, `accelmgr`) selects target backend.
-3. Kernel intercepts the job, validating capability tokens and IOMMU domain restrictions.
-4. Kernel dispatches the job via HAL/Driver to the hardware queue.
-5. Device signals completion (IRQ/fence).
-6. Kernel clears the fence, signaling endpoints.
-7. Service decides on subsequent stages (e.g., fallback execution on CPU if NPU failed).
-
-## 6. CPU Support and Fallback Capabilities
-
-The system extracts deep ISA details into portable tags for scheduling and capability constraints:
-- **x86_64**: AVX2, AVX-512, AMX, VNNI
-- **ARM64**: NEON, SVE, SVE2, SME, BF16, DOTPROD
-- **RISC-V**: RVV, Zba, Zbb, vendor extensions
-
-These hardware features are queried at boot (via `hal_discovery`) and utilized by `aigov`/`accelmgr` to select execution paths.
-
-## 7. Security and Teardown Containment
-
-- **Isolation**: IOMMU contexts per job where hardware permits.
-- **Memory**: Secure memory semantics (`MEM_ACCEL_SECURE`) for protected model buffers.
-- **Fault Tolerance**: Hardened cancel and revoke code paths. Unresponsive or faulting accelerators will be reset, and jobs torn down deterministically without leaking physical pages.
+See [HMEM contract](BHCF-001-heterogeneous-memory.md), [HMEM production roadmap](../../roadmap/HMEM-PRODUCTION-ROADMAP.md) and [AI roadmap](../../roadmap/industries/ai-compute.md).

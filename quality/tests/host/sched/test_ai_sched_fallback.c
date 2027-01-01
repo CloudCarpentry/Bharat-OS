@@ -97,7 +97,7 @@ void test_saturation_wrapper() {
     ctx.predicted_complexity = 0; // ALU Heavy
 
     // Pass fake sample by mocking ai_sched_arch_sample_pmc inside local scope or test
-    // Let's pass huge time_slice_ms
+    // Let's pass huge time_slice_ticks
     uint64_t huge_slice = 0xFFFFFFFFFFFFFFFFULL / 1000000ULL;
     ai_sched_collect_sample(&ctx, huge_slice, 10, 0, 0);
 
@@ -156,8 +156,8 @@ void test_collect_sample_time_slice_overflow() {
     ai_sched_init_context(&ctx);
 
     // A time slice that, when multiplied by 1000000 (Profile_DESKTOP), wraps around
-    uint64_t time_slice_ms = UINT64_MAX / 2;
-    ai_sched_collect_sample(&ctx, time_slice_ms, 0, 0, 0);
+    uint64_t time_slice_ticks = UINT64_MAX / 2;
+    ai_sched_collect_sample(&ctx, time_slice_ticks, 0, 0, 0);
 
     // We expect the internal saturation logic to limit cycles_delta to UINT64_MAX,
     // which then drives total_cycles to UINT64_MAX.

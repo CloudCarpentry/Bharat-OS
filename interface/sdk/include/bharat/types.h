@@ -4,6 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#if defined(BHARAT_SDK_BACKEND_HOST) && defined(BHARAT_SDK_BACKEND_NATIVE)
+#error "Cannot mix HOST and NATIVE Bharat SDK libraries"
+#endif
+
 #define BH_SDK_ABI_VERSION 1u
 #define BH_TIMEOUT_INFINITE UINT64_MAX
 

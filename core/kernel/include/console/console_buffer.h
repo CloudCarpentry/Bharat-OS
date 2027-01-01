@@ -1,10 +1,19 @@
 #pragma once
 
+#include "bharat_config.h"
 #include "console_base_types.h"
 #include "console_record.h"
 #include "console_backend.h"
 
+#ifndef CONSOLE_RING_CAPACITY
+#ifdef BHARAT_CONSOLE_RING_CAPACITY
+#define CONSOLE_RING_CAPACITY BHARAT_CONSOLE_RING_CAPACITY
+#else
 #define CONSOLE_RING_CAPACITY 1024
+#endif
+#endif
+
+_Static_assert(CONSOLE_RING_CAPACITY >= 8, "CONSOLE_RING_CAPACITY must be at least 8 for panic/boot diagnostics");
 
 typedef struct {
     console_record_t records[CONSOLE_RING_CAPACITY];

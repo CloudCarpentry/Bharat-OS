@@ -1,0 +1,23 @@
+{
+  "id": "weak_signal_recovery",
+  "name": "Weak signal and recovery",
+  "description": "Simulated weak signal followed by a network change event improving registration.",
+  "seed": 108,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "ready",
+    "reg_state": "home",
+    "rat": "lte",
+    "operator_name": "BharatSim",
+    "rssi": 3,
+    "ber": 99
+  },
+  "events": [
+    {"at_ms": 5, "type": "signal_change", "rssi": 25, "ber": 2},
+    {"at_ms": 6, "type": "urc", "text": "+CSQ: 25,2"}
+  ],
+  "commands": [
+    {"at_ms": 0, "command": "AT+CSQ", "read_bytes": 64},
+    {"at_ms": 7, "command": "AT+CSQ", "read_bytes": 64}
+  ]
+}

@@ -22,10 +22,13 @@ uint32_t bh_pm_system_info_answer(const bharat_ipc_msg_header_t *header,
 
 /* Offers the service. Without it everything else works. */
 void bh_pm_system_info_start(void);
-/* Answers a request if there is one, and never waits. True if there was. */
-bool bh_pm_system_info_serve(void);
+/* A thread of its own answers, so that both endpoints can be waited for without a limit. It
+ * holds this lock while it reads the table of programs, and the rest of the process manager while
+ * it does anything but wait. */
+void bh_pm_table_lock(void);
+void bh_pm_table_unlock(void);
 
-/* The rest of the process manager: the program in this place of the table */
+/* The rest of the process manager: the program in this place of the table. Under the lock. */
 bool bh_pm_running_program(uint32_t place, const char **out_name, uint32_t *out_process_cap);
 
 /* The kernel, in kernel_adapter.c. operation is BH_BOOTSTRAP_OP_QUERY_*. */

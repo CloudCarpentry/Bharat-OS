@@ -109,6 +109,22 @@ static kstatus_t flush_all_harts(uintptr_t start, uintptr_t size) {
     return K_OK;
 }
 
+kstatus_t riscv_tlb_flush_cpus(uint64_t cpus, virt_addr_t start, size_t len) {
+    const uint32_t self = hal_cpu_get_id();
+    unsigned long harts = 0U;
+    for (uint32_t cpu = 0U; cpu < MAX_SUPPORTED_CORES; ++cpu) {
+        if (cpu == self || (cpus & (1ULL << cpu)) == 0U) continue;
+        if (g_cpu_hart[cpu] >= sizeof(harts) * 8U) return flush_all_harts((uintptr_t)start, len);
+        harts |= 1UL << g_cpu_hart[cpu];
+    }
+    atomic_thread_fence(memory_order_seq_cst); /* the page table change comes first */
+    if (harts != 0U && sbi_remote_sfence_vma(harts, (uintptr_t)start, len) != 0) {
+        return K_ERR_TIMEOUT;
+    }
+    __asm__ volatile("sfence.vma" ::: "memory");
+    return K_OK;
+}
+
 kstatus_t riscv_tlb_flush_page_broadcast(uint16_t asid, virt_addr_t vaddr) {
     (void)asid;
     return flush_all_harts((uintptr_t)vaddr, PAGE_SIZE);

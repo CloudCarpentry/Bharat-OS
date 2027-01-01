@@ -12,8 +12,8 @@
 #define NETBUF_MAX_SIZE 2048
 #define NETBUF_DEFAULT_HEADROOM 256
 
-#define NETBUF_F_RX_IP_CSUM_OK       (1u << 0) // Hardware has validated IP header checksum
-#define NETBUF_F_RX_L4_CSUM_OK       (1u << 1) // Hardware has validated L4 (TCP/UDP) checksum
+#define NETBUF_F_RX_IP_CSUM_OK       (1u << 0) // Advisory backend status; software still verifies
+#define NETBUF_F_RX_L4_CSUM_OK       (1u << 1) // Advisory backend status; software still verifies
 #define NETBUF_F_RX_IP_CSUM_BAD      (1u << 2) // Hardware detected invalid IP checksum
 #define NETBUF_F_RX_L4_CSUM_BAD      (1u << 3) // Hardware detected invalid L4 checksum
 

@@ -451,6 +451,98 @@
       }
     ]
   },
+  "bh_executable_offer_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "executable_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      },
+      {
+        "name": "path",
+        "type": "char[112]"
+      }
+    ]
+  },
+  "bh_executable_request_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "source",
+        "type": "uint32_t"
+      },
+      {
+        "name": "kind",
+        "type": "uint32_t"
+      },
+      {
+        "name": "address",
+        "type": "uint64_t"
+      },
+      {
+        "name": "size",
+        "type": "uint64_t"
+      },
+      {
+        "name": "name",
+        "type": "char[32]"
+      }
+    ]
+  },
+  "bh_executable_result_t": {
+    "fields": [
+      {
+        "name": "executable_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_executable_start_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "executable_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "priority",
+        "type": "uint32_t"
+      },
+      {
+        "name": "name",
+        "type": "char[32]"
+      }
+    ]
+  },
   "bh_hmem_create_args_t": {
     "fields": [
       {
@@ -655,6 +747,38 @@
       }
     ]
   },
+  "bh_lock_request_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "address",
+        "type": "uint64_t"
+      },
+      {
+        "name": "expected",
+        "type": "uint32_t"
+      },
+      {
+        "name": "ticks",
+        "type": "uint32_t"
+      },
+      {
+        "name": "number",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
   "bh_memory_request_t": {
     "fields": [
       {
@@ -675,6 +799,62 @@
     "fields": [
       {
         "name": "memory_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_process_budget_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "cpu",
+        "type": "uint32_t"
+      },
+      {
+        "name": "flags",
+        "type": "uint32_t"
+      },
+      {
+        "name": "budget_us",
+        "type": "uint32_t"
+      },
+      {
+        "name": "period_us",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_process_exit_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reason",
+        "type": "uint32_t"
+      },
+      {
+        "name": "status",
+        "type": "int32_t"
+      },
+      {
+        "name": "threads",
         "type": "uint32_t"
       },
       {
@@ -784,6 +964,94 @@
       {
         "name": "threads",
         "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_process_periods_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "cpu",
+        "type": "uint32_t"
+      },
+      {
+        "name": "notify_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "missed_deadlines",
+        "type": "uint32_t"
+      },
+      {
+        "name": "budgets_used_up",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_process_periods_v2_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "cpu",
+        "type": "uint32_t"
+      },
+      {
+        "name": "notify_cap",
+        "type": "uint32_t"
+      },
+      {
+        "name": "missed_deadlines",
+        "type": "uint32_t"
+      },
+      {
+        "name": "budgets_used_up",
+        "type": "uint32_t"
+      },
+      {
+        "name": "loans_used_up",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      }
+    ]
+  },
+  "bh_process_reserve_t": {
+    "fields": [
+      {
+        "name": "version",
+        "type": "uint32_t"
+      },
+      {
+        "name": "struct_size",
+        "type": "uint32_t"
+      },
+      {
+        "name": "cpu",
+        "type": "uint32_t"
+      },
+      {
+        "name": "reserved",
+        "type": "uint32_t"
+      },
+      {
+        "name": "objects",
+        "type": "uint16_t[?]"
       }
     ]
   },

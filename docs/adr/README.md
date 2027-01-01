@@ -83,6 +83,25 @@ Use this minimum structure for all new ADRs:
 | ADR-046 | Read-Only System Information for the GUI | [`ADR-046-read-only-system-information.md`](ADR-046-read-only-system-information.md) |
 | ADR-047 | Displays of Different Devices | [`ADR-047-displays-of-different-devices.md`](ADR-047-displays-of-different-devices.md) |
 | ADR-048 | User-Space Driver for the Virtio GPU | [`ADR-048-user-space-virtio-gpu-driver.md`](ADR-048-user-space-virtio-gpu-driver.md) |
+| ADR-049 | Device Interrupts Wake Programs | [`ADR-049-device-interrupts-wake-programs.md`](ADR-049-device-interrupts-wake-programs.md) |
+| ADR-050 | Waiting for Kernel Objects | [`ADR-050-waiting-for-kernel-objects.md`](ADR-050-waiting-for-kernel-objects.md) |
+| ADR-051 | Copies of Programs | [`ADR-051-copies-of-programs.md`](ADR-051-copies-of-programs.md) |
+| ADR-052 | Executable Images | [`ADR-052-executable-images.md`](ADR-052-executable-images.md) |
+| ADR-053 | Notices and Signals | [`ADR-053-notices-and-signals.md`](ADR-053-notices-and-signals.md) |
+| ADR-054 | Pages That Are Shared Until Written | [`ADR-054-shared-until-written.md`](ADR-054-shared-until-written.md) |
+| ADR-055 | Choosing How a Program Is Copied | [`ADR-055-choosing-how-a-program-is-copied.md`](ADR-055-choosing-how-a-program-is-copied.md) |
+| ADR-056 | Native Service Identity and Authority | [`ADR-056-native-service-identity-and-authority.md`](ADR-056-native-service-identity-and-authority.md) |
+| ADR-057 | Time Budgets for Real-Time Programs | [`ADR-057-time-budgets.md`](ADR-057-time-budgets.md) |
+| ADR-058 | Locks with Priority Inheritance | [`ADR-058-priority-inheritance.md`](ADR-058-priority-inheritance.md) |
+| ADR-059 | Real-Time Priorities of Linux Programs | [`ADR-059-priorities-of-linux-threads.md`](ADR-059-priorities-of-linux-threads.md) |
+
+Proposed timing decisions (not yet accepted):
+
+| ADR | Title | File |
+|---|---|---|
+| ADR-060 | Hardware-adaptive monotonic time and deadlines | [ADR-060](ADR-060-hardware-adaptive-time-and-deadlines.md) |
+| ADR-061 | Separate civil and synchronized time from kernel deadlines | [ADR-061](ADR-061-time-synchronization-policy.md) |
+| ADR-062 | Requests to services with the time and priority of the caller | [ADR-062](ADR-062-requests-with-the-callers-time.md) |
 
 ### Functional ADR Extensions
 

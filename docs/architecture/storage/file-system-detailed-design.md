@@ -42,9 +42,10 @@ It is not a normative boundary spec. Normative rules live in `vfs-and-filesystem
   - normalized request validation/routing,
   - read/write/flush request semantics.
 - `cache/cache.c`
-  - bounded cache entries,
-  - dirty tracking and writeback,
-  - explicit sync/flush path.
+  - profile-budgeted cache entries with cache-owned buffer lifecycle,
+  - validated read-fill and fail-closed dirty writeback/flush handling,
+  - explicit sync/flush path, pin/reference validation and diagnostics
+    (see `docs/reviews/BH-STORAGE-P0-002A.md`).
 - `profile.c`
   - profile resolver (app profile + device + architecture signals),
   - backend/cache/queue-depth policy shaping.

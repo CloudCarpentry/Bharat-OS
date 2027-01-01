@@ -131,6 +131,10 @@ function(bharat_apply_arch_flags)
         set(BHARAT_KERNEL_NO_VECTOR_FLAGS -mno-mmx -mno-sse -mno-sse2 -mno-avx)
     elseif(BHARAT_ARCH_FAMILY STREQUAL "ARM" AND BHARAT_ARCH_BITS EQUAL 64)
         set(BHARAT_KERNEL_NO_VECTOR_FLAGS -mgeneral-regs-only)
+    elseif(BHARAT_ARCH_FAMILY STREQUAL "RISCV" AND BHARAT_ARCH_BITS EQUAL 64)
+        set(BHARAT_KERNEL_NO_VECTOR_FLAGS -march=rv64gc -mabi=lp64d)
+    elseif(BHARAT_ARCH_FAMILY STREQUAL "RISCV" AND BHARAT_ARCH_BITS EQUAL 32)
+        set(BHARAT_KERNEL_NO_VECTOR_FLAGS -march=rv32g -mabi=ilp32d)
     endif()
     foreach(flag IN LISTS BHARAT_KERNEL_NO_VECTOR_FLAGS)
         target_compile_options(bharat_kernel_registers INTERFACE $<$<COMPILE_LANGUAGE:C>:${flag}>)
@@ -190,11 +194,13 @@ target_compile_definitions(bharat_kernel_buildopts INTERFACE
 # bharat_user_buildopts: User-space build options
 add_library(bharat_user_buildopts INTERFACE)
 target_link_libraries(bharat_user_buildopts INTERFACE bharat_freestanding)
+target_include_directories(bharat_user_buildopts INTERFACE ${CMAKE_SOURCE_DIR}/interface/uapi)
 target_compile_definitions(bharat_user_buildopts INTERFACE
     __USER__=1
     $<$<BOOL:${BHARAT_PROFILE_MMU_FULL}>:BHARAT_PROFILE_MMU_FULL=1>
     $<$<BOOL:${BHARAT_PROFILE_MMU_LITE}>:BHARAT_PROFILE_MMU_LITE=1>
     $<$<BOOL:${BHARAT_PROFILE_MPU_ONLY}>:BHARAT_PROFILE_MPU_ONLY=1>
+    $<$<BOOL:${BHARAT_SCHED_BUDGET_REQUIRED}>:BH_BUDGET_REQUIRED=1>
 )
 
 # Implements per-target userspace PIE policy to avoid conflicting compiler/linker flags
@@ -249,7 +255,12 @@ function(bharat_configure_userspace_binary TARGET_NAME)
         if(BHARAT_ARCH_FAMILY STREQUAL "X86")
             # The low identity range contains the kernel and boot modules.
             # User ELF segments must not replace those supervisor mappings.
-            target_link_options(${TARGET_NAME} PRIVATE "LINKER:--image-base=0x40000000")
+            # --image-base is an lld option; GNU ld uses -Ttext-segment.
+            if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+                target_link_options(${TARGET_NAME} PRIVATE "LINKER:--image-base=0x40000000")
+            else()
+                target_link_options(${TARGET_NAME} PRIVATE "LINKER:-Ttext-segment=0x40000000")
+            endif()
         endif()
     endif()
 endfunction()

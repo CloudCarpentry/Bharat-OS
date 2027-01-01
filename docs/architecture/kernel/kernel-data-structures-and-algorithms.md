@@ -96,10 +96,13 @@ Use for: scheduler runnable queues, wait queues, timer buckets, object lifecycle
 - `bh_list_push_back`
 - `bh_list_remove`
 
-### 2. Bitmap Allocator (`bh_bitmap.h`)
+### 2. Bitmap Allocator (`bh_bitmap.h`, `bh_id_allocator.h`)
 Use for: small ID allocation, CPU masks, page-frame availability map, capability slot availability.
-- `bh_bitmap_t`
+- `bh_bitmap_t`: native-word (`size_t`) aligned scanning with byte-level prefix/suffix and partial-tail masking, `memset` range operations with boundary masks, overflow-safe range validation, and portable CTZ software fallback (`BHARAT_BITMAP_PORTABLE_FALLBACK`).
+- `bh_id_allocator_t`: circular `next_hint` allocation implemented as two bounded range scans (`[next_hint, capacity)` and `[0, next_hint)`) without per-slot modulo arithmetic. Linear word-level scanning remains $O(N / w)$; hierarchical summary bitmaps are deferred until table sizes exceed 65,536 with sustained high occupancy.
+- `bh_bitscan.h`: the search within one word, shared by both and by the bitmaps of `slab.c`, which are updated with atomic stores and so do not use `bh_bitmap_t`. Words are read with `bh_bitmap_load_word()`, because a plain `memcpy()` is a call in the kernel (`-fno-builtin`).
 - `bh_bitmap_find_first_clear`
+- `bh_bitmap_find_clear_range`: a run of clear bits with an alignment, in one pass over the bitmap
 - `bh_bitmap_set_range`
 
 ### 3. Ring Buffer (`bh_ring.h`)
@@ -150,7 +153,7 @@ Use for: physical pages, address spaces, kernel objects.
 | Primitive | Status | Current Location | Canonical Header | Current Users | Thread/IRQ Safety | Allocation Behavior | Test Coverage | Risks | Recommended Action |
 | --------- | ------ | ---------------- | ---------------- | ------------- | ----------------- | ------------------- | ------------- | ----- | ------------------ |
 | `bh_list` | Production-ready | `core/kernel/include/bharat/kernel/ds/` | `bh_list.h` | Scheduler, IPC | Caller-locked | Static/Intrusive | High (test_bh_list.c) | None | Keep as canonical intrusive list. |
-| `bh_bitmap` | Production-ready | `core/kernel/src/ds/` | `bh_bitmap.h` | PMM, ID Allocator | Caller-locked | Static | High (test_bh_bitmap.c) | None | Keep as canonical bitmap. |
+| `bh_bitmap` | Production-ready | `core/kernel/src/ds/` | `bh_bitmap.h` | I/O virtual addresses (`iova.c`) | Caller-locked | Static | High (test_bh_bitmap.c) | None | Keep as canonical bitmap. |
 | `bh_ring` | Production-ready | `core/kernel/src/ds/` | `bh_ring.h` | IPC, Trace | Caller-locked | Static | High (test_bh_ring.c) | No atomics for multi-producer | Keep as simple ring; add atomic variant if needed. |
 | `bh_id_allocator` | Production-ready | `core/kernel/src/ds/` | `bh_id_allocator.h` | Capabilities | Caller-locked | Static | High (test_bh_id_alloc.c) | Linear scan on full | Optimize find-first-clear in bitmap. |
 | `bh_handle_table` | Production-ready | `core/kernel/src/ds/` | `bh_handle_table.h` | Handles | Caller-locked | Static | High (test_bh_handle.c) | None | Keep as canonical handle mgr. |

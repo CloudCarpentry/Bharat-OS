@@ -1,0 +1,16 @@
+{
+  "id": "disconnect_restart",
+  "name": "Sensor disconnect and restart",
+  "description": "Sensor disconnects then restarts and recovers. Synthetic data only.",
+  "seed": 11,
+  "duration_ms": 1000,
+  "step_ms": 50,
+  "sensors": [
+    {"id": "imu1", "type": "imu", "rate_hz": 100}
+  ],
+  "events": [
+    {"at_ms": 200, "type": "disconnect", "sensor": "imu1"},
+    {"at_ms": 400, "type": "reconnect", "sensor": "imu1"},
+    {"at_ms": 400, "type": "fault", "sensor": "imu1", "faults": {"restart": true}}
+  ]
+}

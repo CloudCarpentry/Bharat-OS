@@ -37,7 +37,7 @@ conveyor_simulator   goes off when nobody writes to the drive
 
 | Program | Registers | May send to |
 |---|---|---|
-| `sensor_hub` | sensor, read only | controller |
+| `sensor_hub` | sensor, read only | controller, or only [who asks it](#the-controller-asks-the-sensor-hub) |
 | `machine_controller` | none | actuator manager |
 | `actuator_manager` | drive | nobody |
 | `rt-supervisor` | emergency stop, read only view of the belt | all three |
@@ -77,6 +77,105 @@ presses the emergency stop, ends all three programs and starts them again
 The safe state is latched. Neither a new command nor a restart leaves it. The supervisor clears
 it with the message that stands for the release button.
 
+## Time budgets
+
+`arm64_rtos_mmu_lite_conveyor_headless` is built with `BHARAT_SCHED_BUDGET_REQUIRED`
+([rules](../kernel/scheduler/realtime.md#a-budget-as-a-condition)), so nothing gets a real-time priority without a budget. Each
+program belongs to one of three classes:
+
+| Class | Program | Priority | Time in every 10 ms |
+|---|---|---:|---:|
+| Trusted system service | `rt-supervisor`, with the kernel | 24 | 1 ms kept, `BHARAT_SCHED_SYSTEM_BUDGET_US` |
+| Real-time with a budget | `conveyor_simulator`, stands for the hardware | 13 | 1.5 ms |
+| Real-time with a budget | `actuator_manager` | 12 | 1 ms |
+| Real-time with a budget | `machine_controller` | 11 | 1 ms |
+| Real-time with a budget | `sensor_hub` | 10 | 1 ms |
+| Background | all others | up to 7 | what is left |
+
+The one that can switch the drive off goes first. The supervisor gives the budget and then the priority, before the program gets
+its first message, and does the same at every restart. The numbers are chosen for this test and not measured on a board.
+
+**Overload.** While the belt runs, the supervisor starts a program that never stops computing, with priority 14 and a budget of
+4 ms, and one in the background that never stops computing or, in a second round, making system calls. The test checks that
+
+- the background program gets no real-time priority, and the first one no budget that others already have;
+- the belt runs for two seconds with them, no program of the machine fails, and the supervisor comes back in time;
+- the load was there: it used up its budget in at least half of the periods;
+- in the second round the controller ends, the drive goes off within the limit, and the controller gets its budget again;
+- the second round finds the time that the first one had, so an ended program gives it back.
+
+If the kernel does not hold the first program to its budget, the test fails. An emulator can be held up by its host. If the belt
+stops and the supervisor was late too, the test tries again, at most three times.
+
+### Beside other programs, on four CPUs
+
+`arm64_edge_smp_conveyor_headless` is a MIX product with required budgets. The machine is one part of it:
+
+| CPU | What runs there | Class |
+|---|---|---|
+| 0 | `init`, `namesvc`, `process_manager`, `vm_manager` | Trusted system services, priority 24 and higher |
+| 1 | `machine_supervisor` and the four programs of the machine | Real-time with a budget |
+| 2 | nothing here, for further real-time programs | |
+| 3 | all other programs | Background |
+
+`init` starts `machine_supervisor` as an ordinary program. It is not trusted: the kernel refuses it a real-time priority until
+it has a budget. `init` then gives it 8.8 ms in every 10 ms of CPU 1 and priority 15. The supervisor takes the budgets of the four
+programs, 4.95 ms together, out of its own, and so the machine never gets more than was given to it, whatever the supervisor
+does. 1 ms stays with the kernel. No time is kept for threads that have a lock, because these programs share none with others.
+
+The supervisor breaks each part once, as in the table above, with the same overload on CPU 1 but 3 ms for the urgent program.
+Then `init` tests the product as a whole:
+
+- For two seconds nothing else runs. Then four programs without a pause run on CPU 3 for two seconds: two compute, one makes system
+  calls and one sends requests to the name service. The kernel refuses each of them a real-time priority.
+- The belt runs all the time, and the name service and the process manager answer `init` within 500 ms. In QEMU the longest
+  answer took 3 to 5 ms without the load and 3 to 7 ms with it.
+- `init` ends the four programs and the machine and starts the machine again with the same budget. That fails if any program kept
+  a part of it.
+
+*What this does not limit.* A service works with its own priority and on its own CPU for whoever asks, and nobody is charged for
+it. A program in the background that asks without a pause can therefore keep CPU 0 busy. One thread asks once
+at a time and waits for the answer, so others get their turn, but they wait longer the more of them there are. The machine is not affected, because it uses no service on that CPU.
+If the machine supervisor itself crashes, its programs go on without it and keep their budgets, and nobody restarts the machine.
+The belt still stops when one of them fails.
+
+*A crowded computer.* The kernel charges by the clock, so time that the host takes away from the emulator counts as used by the
+program that was running. That program then rests, sometimes for several periods, and the belt stops, as it should. The supervisor
+sees that a budget was used up, says so and releases the belt again, and the test repeats the two seconds, at most five times
+(`USER_INIT: MACHINE_WAS_HELD_UP`). A belt that stops for another reason fails the test.
+
+### The controller asks the sensor hub
+
+Only in `arm64_edge_smp_conveyor_headless`, which is built with `BHARAT_IPC_URGENT_REQUESTS` and `BHARAT_IPC_CALLER_PAYS`
+([how it works](../kernel/scheduler/realtime.md#the-caller-pays)). There the hub does not send its samples to the controller. The controller
+asks for the latest one in each cycle, and waits for at most one cycle. So other programs can ask for the speed of the belt as well, such as a
+display. The supervisor decides who may ask, because only who has the right to send to the hub can.
+
+- **While the hub answers the controller, it works on the time of the controller and with its priority.** So the controller has 1.45 ms in
+  every 10 ms here: 1 ms for its own work, and three times 0.15 ms, for its request and for two that may be ahead. These numbers are chosen, not
+  measured on a board. The supervisor checks them with `bharat/rt_response.h` before it starts the overload.
+- **Nothing changes for safety.** The controller takes an answer only from the process that the supervisor named, and no answer makes the last
+  sample older until the drive goes off.
+- **One more round of the overload**: three programs in the background ask the hub without a pause. The belt has to run on.
+
+The controller tells the supervisor every 50 ms how long its longest answer took. In that round, in QEMU:
+
+| | Only urgent requests first | The caller pays too |
+|---|---:|---:|
+| Counted instructions, one boot: the longest answer | 0.26 ms | 0.07 ms |
+| Real time, three boots: reports with an answer that took more than 5 ms | 107 of 135 | 27 of 139 |
+| The same for each boot | 33 of 37, 40 of 61, 34 of 37 | 1 of 36, 3 of 35, 23 of 68 |
+| Periods in which the time of the controller ran out while the hub worked | not counted | 1, 1 and 13 |
+
+The belt ran on in both. In real time the longest answer took a whole cycle or nearly that in most boots, also with the loan: the host holds the
+emulator up, and the urgent program of the load takes 3 ms first. Without other askers the longest answer took 4.2 to 4.5 ms with the loan, and 0.6 to
+4.0 ms without it. Why it is not shorter there is not known. With counted instructions both took 0.04 ms.
+
+### Without required budgets
+
+As in the image of the pack, the programs run with the priority of the supervisor, and nothing limits
+another program with a high priority.
+
 ## Rules of the two services
 
 The checks are plain C without a kernel (`policy.c`, `hub_core.c`), so host tests cover them:
@@ -93,8 +192,9 @@ The checks are plain C without a kernel (`policy.c`, `hub_core.c`), so host test
 
 | What | Shows |
 |---|---|
-| `arm64_rtos_mmu_lite_conveyor_headless` | the belt runs, each of the five failures switches the drive off, it stays off when everything works again, and a release starts it |
-| `arm64_industrial_conveyor_headless` | the same with an image that is built from the pack `industrial/conveyor` |
+| `arm64_rtos_mmu_lite_conveyor_headless` | the belt runs, each of the five failures switches the drive off, it stays off when everything works again, and a release starts it. With required [time budgets](#time-budgets), also under overload |
+| `arm64_edge_smp_conveyor_headless` | the same on one of four CPUs, [beside services and programs in the background](#beside-other-programs-on-four-cpus) |
+| `arm64_industrial_conveyor_headless` | the same as the first with an image that is built from the pack `industrial/conveyor` |
 | `host_test_conveyor` | controller and belt together in simulated time |
 | `host_test_actuator_mgr_universal`, `host_test_sensor_hub_universal` | the rules above |
 
@@ -103,6 +203,8 @@ The checks are plain C without a kernel (`policy.c`, `hub_core.c`), so host test
 - Real sensors and drives, and times on real hardware.
 - Other architectures and the MPU. An RTOS kernel has 16 endpoints for each CPU, which is just
   enough for these programs.
-- Guaranteed CPU time (`BH-DOM-002`). Until then a busy program with a high priority can delay
-  the others. The drive then goes off, because every limit works towards the safe state.
+- Proven times. The [budgets](#time-budgets) limit what others can take, but interrupts are not limited, and the longest
+  time of each program is not known. If a program is late, the drive goes off, because every limit works towards the safe state.
+- Required budgets in the image of the pack. That product is a change of its own.
 - Several machines or sensors at once.
+- A restart of `machine_supervisor`, and an end for its programs when it crashes.

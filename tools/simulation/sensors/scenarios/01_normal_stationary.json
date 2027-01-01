@@ -1,0 +1,16 @@
+{
+  "id": "normal_stationary",
+  "name": "Normal stationary robotics platform",
+  "description": "All sensors healthy and stationary. Synthetic data only.",
+  "seed": 1,
+  "duration_ms": 500,
+  "step_ms": 50,
+  "sensors": [
+    {"id": "imu1", "type": "imu", "rate_hz": 100},
+    {"id": "gps1", "type": "gps", "rate_hz": 10},
+    {"id": "temp1", "type": "temperature", "rate_hz": 1},
+    {"id": "bat1", "type": "battery", "rate_hz": 1},
+    {"id": "dist1", "type": "distance", "rate_hz": 20},
+    {"id": "speed1", "type": "speed", "rate_hz": 20}
+  ]
+}

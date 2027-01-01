@@ -24,6 +24,14 @@ typedef struct {
     uint64_t integrity_error_count;
     uint64_t encryption_error_count;
     uint64_t rollback_rejection_count;
+
+    /* Request lifecycle accounting (single-owner fabric tracker) */
+    uint64_t requests_accepted;
+    uint64_t requests_rejected;
+    uint64_t requests_active;
+    uint64_t short_io_count;
+    uint64_t invalid_completion_count;
+    uint64_t tracking_exhaustion_events;
 } io_health_counters_t;
 
 typedef struct {
@@ -64,6 +72,13 @@ void storage_health_inc_removal(io_device_id_t device_id);
 void storage_health_inc_integrity_error(io_device_id_t device_id);
 void storage_health_inc_encryption_error(io_device_id_t device_id);
 void storage_health_inc_rollback_rejection(io_device_id_t device_id);
+void storage_health_inc_accepted(io_device_id_t device_id);
+void storage_health_inc_rejected(io_device_id_t device_id);
+void storage_health_inc_active(io_device_id_t device_id);
+void storage_health_dec_active(io_device_id_t device_id);
+void storage_health_inc_short_io(io_device_id_t device_id);
+void storage_health_inc_invalid_completion(io_device_id_t device_id);
+void storage_health_inc_tracking_exhausted(io_device_id_t device_id);
 
 void storage_health_set_native_health(io_device_id_t device_id, const io_device_native_health_t *native);
 

@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "linux_timerfd.h"
 #include "linux_errno.h"
+#include "linux_wait.h"
 #include "syscall/usercopy.h"
-#include "sched/sched.h"
 #include "time/ktime.h"
-#include "lib/base/string.h"
 
 #define MAX_LINUX_TIMERFDS 64
 
@@ -12,14 +11,15 @@ static linux_timerfd_t g_linux_timerfd_pool[MAX_LINUX_TIMERFDS];
 
 linux_timerfd_t *linux_timerfd_alloc(int clockid, int flags) {
     for (int i = 0; i < MAX_LINUX_TIMERFDS; i++) {
-        if (!g_linux_timerfd_pool[i].in_use) {
-            memset(&g_linux_timerfd_pool[i], 0, sizeof(linux_timerfd_t));
-            g_linux_timerfd_pool[i].in_use = 1;
-            g_linux_timerfd_pool[i].clockid = clockid;
-            g_linux_timerfd_pool[i].flags = flags;
-            g_linux_timerfd_pool[i].ref_count = 1;
-            return &g_linux_timerfd_pool[i];
-        }
+        linux_timerfd_t *tfd = &g_linux_timerfd_pool[i];
+        if (!linux_object_claim(&tfd->in_use)) continue;
+        tfd->interval_ns = 0U;
+        tfd->expiry_ns = 0U;
+        tfd->clockid = clockid;
+        tfd->flags = flags;
+        tfd->ref_count = 1;
+        ++tfd->age;
+        return tfd;
     }
     return NULL;
 }
@@ -34,9 +34,8 @@ void linux_timerfd_unref(linux_timerfd_t *tfd) {
     if (!tfd) return;
     tfd->ref_count--;
     if (tfd->ref_count <= 0) {
-        tfd->in_use = 0;
-        tfd->interval_ns = 0;
-        tfd->expiry_ns = 0;
+        (void)wait_source_notify(&tfd->changed);
+        linux_object_release(&tfd->in_use);
     }
 }
 
@@ -62,6 +61,7 @@ long linux_timerfd_settime(linux_timerfd_t *tfd, int flags, uint64_t init_ns, ui
     } else {
         tfd->expiry_ns = now + init_ns;
     }
+    (void)wait_source_notify(&tfd->changed);
 
     return 0;
 }
@@ -89,12 +89,17 @@ long linux_timerfd_read(linux_timerfd_t *tfd, void *buf, size_t count, bool nonb
     if (count < sizeof(uint64_t)) return -LINUX_EINVAL;
     if (tfd->expiry_ns == 0) return -LINUX_EINVAL; // Disarmed
 
+    const uint32_t age = tfd->age;
     uint64_t now = bh_ktime_now();
-    while (now < tfd->expiry_ns) {
+    /* Another thread may stop the timer meanwhile, or set another time */
+    while (tfd->expiry_ns == 0U || now < tfd->expiry_ns) {
         if (nonblock || (tfd->flags & LINUX_TFD_NONBLOCK)) {
             return -LINUX_EAGAIN;
         }
-        bh_thread_yield();
+        const bool interrupted =
+            !linux_wait_for(&tfd->changed, tfd->expiry_ns != 0U ? tfd->expiry_ns : WAIT_NO_END);
+        if (tfd->ref_count <= 0 || tfd->age != age) return -LINUX_EBADF;
+        if (interrupted) return -LINUX_EINTR;
         now = bh_ktime_now();
     }
 

@@ -30,3 +30,13 @@ An omitted selection is `MEM_MODEL_NONE` and is rejected. `MMU_FULL` describes
 CPU virtual-memory semantics only; it does not imply DMA mapping or an IOMMU.
 Those optional capabilities are published exclusively by HAL discovery and
 validated separately against the selected profile contract.
+
+## Flash/XIP Execution Model (MPU Targets)
+
+On MPU-only embedded targets with executable Flash, immutable application `.text` and `.rodata` execute directly in place from Flash (`R+X` / `R`, never `W`), while only initialized `.data` (copied from Flash LMA to SRAM VMA), `.bss`, and the application stack occupy private SRAM (`R+W`, never `X`).
+
+![Current MPU execution vs Proposed XIP execution](../../assets/architecture/memory/app-xip-vs-ram-execution.svg)
+
+![Native Flash/XIP Application Loader Architecture](../../assets/architecture/memory/native-xip-loader-architecture.svg)
+
+

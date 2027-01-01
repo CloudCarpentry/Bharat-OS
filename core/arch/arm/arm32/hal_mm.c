@@ -172,6 +172,7 @@ size_t hal_mm_kernel_ranges(const hal_mm_range_t **out) {
 #else
     static const hal_mm_range_t ranges[] = {
         {0x08000000U, 0x10000000U}, /* devices */
+        {0x3F000000U, 0x40000000U}, /* configuration of the PCI devices */
         {0x40000000U, 0x60000000U}, /* RAM, which the kernel uses at its physical address */
     };
     *out = ranges;

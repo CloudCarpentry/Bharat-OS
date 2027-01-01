@@ -1,8 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 #include "linux_procfs.h"
+#include "linux_copy.h"
 #include "linux_errno.h"
+#include "linux_family.h"
+#include "linux_wait.h"
 #include "syscall/usercopy.h"
 #include "lib/base/string.h"
+#include "mm/mem_account.h"
 
 #define MAX_LINUX_PROCFS_FILES 64
 
@@ -10,12 +14,12 @@ static linux_procfs_file_t g_linux_procfs_pool[MAX_LINUX_PROCFS_FILES];
 
 static linux_procfs_file_t *linux_procfs_alloc(void) {
     for (int i = 0; i < MAX_LINUX_PROCFS_FILES; i++) {
-        if (!g_linux_procfs_pool[i].in_use) {
-            memset(&g_linux_procfs_pool[i], 0, sizeof(linux_procfs_file_t));
-            g_linux_procfs_pool[i].in_use = 1;
-            g_linux_procfs_pool[i].ref_count = 1;
-            return &g_linux_procfs_pool[i];
-        }
+        linux_procfs_file_t *pf = &g_linux_procfs_pool[i];
+        if (!linux_object_claim(&pf->in_use)) continue;
+        pf->size = 0U;
+        pf->ref_count = 1;
+        pf->write = NULL;
+        return pf;
     }
     return NULL;
 }
@@ -30,8 +34,8 @@ void linux_procfs_file_unref(linux_procfs_file_t *pf) {
     if (!pf) return;
     pf->ref_count--;
     if (pf->ref_count <= 0) {
-        pf->in_use = 0;
         pf->size = 0;
+        linux_object_release(&pf->in_use);
     }
 }
 
@@ -46,13 +50,42 @@ static size_t procfs_set_content(linux_procfs_file_t *pf, const char *src) {
     return len;
 }
 
+static void procfs_add_line(linux_procfs_file_t *pf, const char *name, uint64_t value) {
+    char digits[20];
+    size_t count = 0U;
+    do {
+        digits[count++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value != 0U);
+    const size_t length = strlen(name);
+    if (pf->size + length + 1U + count + 1U > LINUX_PROCFS_MAX_CONTENT) return;
+    memcpy(pf->data + pf->size, name, length);
+    pf->size += length;
+    pf->data[pf->size++] = ' ';
+    while (count != 0U) pf->data[pf->size++] = digits[--count];
+    pf->data[pf->size++] = '\n';
+}
+
+/* For measurements, and only about the program that asks. Linux has no such file, so nothing
+ * but our own tools may rely on it. */
+static void procfs_set_usage(linux_procfs_file_t *pf, const struct bh_process *proc) {
+    sched_usage_t usage;
+    linux_family_usage(proc, &usage);
+    procfs_add_line(pf, "faults", usage.faults);
+    procfs_add_line(pf, "waits", usage.waits);
+    procfs_add_line(pf, "preempts", usage.preempts);
+    procfs_add_line(pf, "moves", usage.moves);
+    procfs_add_line(pf, "flushes", usage.flushes);
+    procfs_add_line(pf, "time_us", sched_usage_time_us(&usage));
+    /* A copy made by fork() pays from the same account, so this is for all together */
+    if (proc->account) procfs_add_line(pf, "most_memory_kib", proc->account->most / 1024U);
+}
+
 linux_procfs_file_t *linux_procfs_generate(const char *path, struct bh_process *proc) {
     if (!path) return NULL;
 
     linux_procfs_file_t *pf = linux_procfs_alloc();
     if (!pf) return NULL;
-
-    (void)proc;
 
     if (strcmp(path, "/proc/self/status") == 0 || strcmp(path, "/proc/status") == 0) {
         procfs_set_content(pf,
@@ -71,6 +104,11 @@ linux_procfs_file_t *linux_procfs_generate(const char *path, struct bh_process *
             memcpy(pf->data, cmd, len);
             pf->size = len;
         }
+    } else if (strcmp(path, "/proc/bharat/usage") == 0 && proc) {
+        procfs_set_usage(pf, proc);
+    } else if (strcmp(path, "/proc/bharat/copy") == 0 && proc) {
+        procfs_set_content(pf, linux_copy_name(proc));
+        pf->write = linux_copy_choose;
     } else if (strcmp(path, "/proc/cpuinfo") == 0) {
         procfs_set_content(pf,
             "processor\t: 0\n"
@@ -133,4 +171,15 @@ long linux_procfs_read(linux_procfs_file_t *pf, uint64_t *offset, void *buf, siz
 
     *offset += chunk;
     return (long)chunk;
+}
+
+long linux_procfs_write(const linux_procfs_file_t *pf, struct bh_process *proc, const void *buf,
+                        size_t count) {
+    char text[16];
+    if (!pf || !pf->write) return -LINUX_EROFS;
+    if (count == 0U || count >= sizeof(text)) return -LINUX_EINVAL;
+    if (bh_copy_from_user(text, buf, count) != BH_OK) return -LINUX_EFAULT;
+    text[count] = '\0';
+    const long failed = pf->write(proc, text);
+    return failed != 0 ? failed : (long)count;
 }

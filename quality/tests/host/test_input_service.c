@@ -17,6 +17,8 @@
 #define COMMON 0x100U
 #define NOTIFY 0x200U
 #define CONFIG 0x300U
+#define STATUS 0x400U
+#define READER_CAP 0x10003U
 #define AVAILABLE 1024U /* after 64 descriptors */
 #define USED 1160U
 #define EVENTS 1680U
@@ -27,7 +29,7 @@ static uint8_t *const g_dma = (uint8_t *)g_queue;
 static bool g_no_mapping;
 static uint32_t g_offered_cap;
 static bh_input_answer_t g_answer;
-static char g_log[128];
+static char g_log[256];
 static uint64_t g_clock;
 static bool g_touch_screen;
 
@@ -35,6 +37,19 @@ bool bh_input_map(uint32_t place, uint32_t cap, uint64_t length, void **out) {
     assert(place < 8U && length == 4096U && cap == (place % 2U == 0U ? REGISTERS_CAP : QUEUE_CAP));
     if (g_no_mapping) return false;
     *out = place % 2U == 0U ? (void *)g_registers : (void *)g_queue;
+    return true;
+}
+static bool g_no_interrupt, g_reader_is_full;
+static uint32_t g_asked, g_told;
+bool bh_input_ask_interrupt(uint32_t registers_cap) {
+    assert(registers_cap == REGISTERS_CAP);
+    ++g_asked;
+    return !g_no_interrupt;
+}
+bool bh_input_tell_reader(uint32_t reader_cap) {
+    assert(reader_cap == READER_CAP);
+    if (g_reader_is_full) return false;
+    ++g_told;
     return true;
 }
 uint64_t bh_input_now(void) { return g_clock += 1000000U; }
@@ -157,7 +172,7 @@ static void open_device(void) {
     reset_device();
     const bh_input_service_provide_device_t good = device();
     assert(provide(INIT, &good) == 0 && provide_queue(INIT) == 0 && g_answer.kept_authority);
-    assert(strcmp(g_log, "INPUT: POINTER_READY\n") == 0);
+    assert(strcmp(g_log, "INPUT: DEVICE_WITHOUT_INTERRUPT\nINPUT: POINTER_READY\n") == 0);
     const uint8_t *registers = (const uint8_t *)g_registers;
     uint64_t address[3];
     memcpy(address, registers + COMMON + 32U, sizeof(address));
@@ -237,7 +252,7 @@ static void check_touch(void) {
     reset_device();
     const bh_input_service_provide_device_t good = device();
     assert(provide(INIT, &good) == 0 && provide_queue(INIT) == 0);
-    assert(strcmp(g_log, "INPUT: TOUCH_READY\n") == 0);
+    assert(strcmp(g_log, "INPUT: DEVICE_WITHOUT_INTERRUPT\nINPUT: TOUCH_READY\n") == 0);
 
     /* The device says that a finger is there before it says where. Nothing is told before the
      * picture is complete, and then the position comes first. */
@@ -303,12 +318,83 @@ static void check_touch(void) {
     check_event(0U, 0x100U, BH_INPUT_TOUCH_CODE(2U, BH_INPUT_TOUCH_DOWN), 0);
 }
 
+static bharat_status_t want_to_be_told(uint64_t client, uint32_t cap, uint32_t type) {
+    const bharat_ipc_msg_header_t header = {.service_id = BHARAT_SERVICE_INPUTMGR_V1,
+        .interface_version = BH_INPUT_SERVICE_INTERFACE_VERSION,
+        .opcode = BH_INPUT_SERVICE_OP_NOTIFY_READER};
+    const bh_ipc_receive_envelope_v1_t envelope = {.sender_process_object_id = client,
+        .authority_cap = cap, .authority_object_type = type};
+    const bh_input_request_t request = {0};
+    bh_input_service_serve(&header, &request, &envelope, &g_answer);
+    assert(g_answer.kept_authority == (g_answer.status == 0));
+    return g_answer.status;
+}
+
+/* Nobody has to ask a device again and again, and the reader is told once until it has read all */
+static void check_interrupts(void) {
+    g_touch_screen = false;
+    bh_input_service_init();
+    reset_device();
+    bh_input_service_provide_device_t good = device();
+    good.status_offset = STATUS;
+    g_asked = g_told = 0U;
+    assert(provide(INIT, &good) == 0 && provide_queue(INIT) == 0 && g_asked == 1U);
+    assert(strstr(g_log, "WITHOUT_INTERRUPT") == NULL);
+    assert(!bh_input_service_tick());
+
+    assert(drain(DESKTOP, 8U) == 0);
+    assert(want_to_be_told(OTHER, READER_CAP, BH_IPC_AUTHORITY_TYPE_ENDPOINT) != 0);
+    assert(want_to_be_told(DESKTOP, READER_CAP, BH_IPC_AUTHORITY_TYPE_MEMORY) != 0);
+    assert(want_to_be_told(DESKTOP, 0U, 0U) != 0);
+    assert(want_to_be_told(DESKTOP, READER_CAP, BH_IPC_AUTHORITY_TYPE_ENDPOINT) == 0);
+    assert(want_to_be_told(DESKTOP, READER_CAP, BH_IPC_AUTHORITY_TYPE_ENDPOINT) != 0);
+    assert(!bh_input_service_tick() && g_told == 0U);
+
+    for (uint16_t key = 0; key < 10U; ++key) send(1U, key, 1);
+    bh_input_service_interrupted();
+    assert(g_asked == 2U && !bh_input_service_tick() && g_told == 1U);
+    send(1U, 10U, 1);
+    bh_input_service_interrupted();
+    assert(!bh_input_service_tick() && g_told == 1U);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 8U);
+    assert(!bh_input_service_tick() && g_told == 1U); /* it knows that there are more */
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 3U);
+    bh_input_service_interrupted(); /* for nothing */
+    assert(!bh_input_service_tick() && g_told == 1U);
+
+    /* A reader that has no room is told later */
+    send(1U, 1U, 1);
+    bh_input_service_interrupted();
+    g_reader_is_full = true;
+    assert(bh_input_service_tick() && g_told == 1U);
+    g_reader_is_full = false;
+    assert(!bh_input_service_tick() && g_told == 2U);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 1U);
+
+    /* The interrupt is lost, so the service has to ask the device */
+    g_no_interrupt = true;
+    send(1U, 2U, 1);
+    bh_input_service_interrupted();
+    assert(bh_input_service_tick() && g_told == 3U);
+    assert(drain(DESKTOP, 8U) == 0 && g_answer.response.event_count == 1U);
+    send(1U, 3U, 1);
+    assert(bh_input_service_tick() && g_told == 4U);
+
+    /* And one that never had any */
+    bh_input_service_init();
+    reset_device();
+    assert(provide(INIT, &good) == 0 && provide_queue(INIT) == 0);
+    assert(strstr(g_log, "INPUT: DEVICE_WITHOUT_INTERRUPT\n") != NULL);
+    g_no_interrupt = false;
+}
+
 int main(void) {
     check_devices_are_refused();
     open_device();
     check_readers();
     check_events();
     check_touch();
+    check_interrupts();
     puts("The input service passes the events of its devices to one program");
     return 0;
 }

@@ -268,12 +268,7 @@ static void equalize_pairs(void) {
 }
 
 static void add_tiles(lv_obj_t *parent) {
-    /* Files needs a service that does not exist yet, so it is switched off. The terminal is a
-     * program with a window, so it is there where windows are. */
-    static const entry_t planned[] = {
-        {BH_SHELL_SCREEN_COUNT, "Files", ICON(icon_files)},
-        {BH_SHELL_SCREEN_COUNT, "Terminal", ICON(icon_terminal)},
-    };
+    static const entry_t terminal = {BH_SHELL_SCREEN_COUNT, "Terminal", ICON(icon_terminal)};
     /* LVGL keeps the pointers, so the lists must stay. */
     static const int32_t rows[] = {LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_CONTENT,
                                    LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST};
@@ -283,9 +278,9 @@ static void add_tiles(lv_obj_t *parent) {
     columns[count] = LV_GRID_TEMPLATE_LAST;
     lv_obj_t *grid = bh_ui_row(parent);
     lv_obj_set_grid_dsc_array(grid, columns, rows);
-    for (size_t i = 1; i < ENTRY_COUNT + 2U; ++i) {
-        const entry_t *entry = i < ENTRY_COUNT ? &entries[i] : &planned[i - ENTRY_COUNT];
-        const bool is_terminal = i == ENTRY_COUNT + 1U;
+    for (size_t i = 1; i < ENTRY_COUNT + 1U; ++i) {
+        const entry_t *entry = i < ENTRY_COUNT ? &entries[i] : &terminal;
+        const bool is_terminal = i == ENTRY_COUNT;
         lv_event_cb_t clicked = NULL;
         if (entry->id != BH_SHELL_SCREEN_COUNT) clicked = navigation_event;
         if (is_terminal && bh_shell_taskbar_height() != 0) clicked = terminal_event;

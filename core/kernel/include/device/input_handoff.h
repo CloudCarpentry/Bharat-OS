@@ -17,4 +17,8 @@ kstatus_t bh_input_device_take(capability_table_t *table, uintptr_t result);
 /* Serves BH_BOOTSTRAP_OP_TAKE_GPU in the same way */
 kstatus_t bh_gpu_take(capability_table_t *table, uintptr_t result);
 
+/* Serves BH_DEVICE_OP_NOTIFY_INTERRUPT for the input device whose registers are there. endpoint:
+ * the object that a capability refers to, or 0. */
+kstatus_t bh_input_device_notify(uint64_t registers, uint64_t endpoint);
+
 #endif

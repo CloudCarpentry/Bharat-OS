@@ -39,6 +39,10 @@ def main():
         "gui": "Run the desktop shell on this computer, without the OS. 'gui test' checks it.",
         "resolve": "Show what a target or an industry pack is made of.",
         "verify": "Verify composition for a target.",
+        "board": "List, inspect, and validate boards in the unified board catalogue.",
+        "pack": "List, inspect, and validate product packs against boards.",
+        "product": "Plan, build, and verify Bharat-OS products.",
+        "image": "Plan dry-run RAW and SD-card image layouts.",
     }
 
     for cmd, desc in commands.items():

@@ -77,6 +77,7 @@ int boot_info_add_module(boot_info_t *bi, uint64_t phys_start, uint64_t size, co
     bi->modules[bi->module_count].phys_start = phys_start;
     bi->modules[bi->module_count].size = size;
     bi->modules[bi->module_count].name = name;
+    bi->modules[bi->module_count].flags = 0U;
 
     bi->module_count++;
 
@@ -270,3 +271,68 @@ int boot_info_finalize(boot_info_t *bi) {
 
     return 0;
 }
+
+int boot_info_discover_flash_xip(boot_info_t *bi, uint64_t flash_base, uint64_t flash_size) {
+    if (!bi || bi->magic != BHARAT_BOOT_INFO_MAGIC) {
+        return -1;
+    }
+    if (flash_base == 0ULL || flash_size < 4096ULL || (flash_base & 4095ULL) != 0ULL) {
+        return -2;
+    }
+    if (flash_base > UINT64_MAX - flash_size) {
+        return -2;
+    }
+
+    int discovered = 0;
+    uint64_t offset = 4096ULL;
+    while (offset < flash_size && bi->module_count < BHARAT_BOOT_MAX_MODULES) {
+        uint64_t hdr_phys = flash_base + offset - 128ULL;
+        const void *hdr_virt = NULL;
+#ifdef BHARAT_HOST_TEST
+        hdr_virt = (const void *)(uintptr_t)hdr_phys;
+#else
+        extern void *physmap_phys_to_virt(uint64_t phys) __attribute__((weak));
+        if (physmap_phys_to_virt) {
+            hdr_virt = physmap_phys_to_virt(hdr_phys);
+        }
+        if (!hdr_virt) {
+            hdr_virt = (const void *)(uintptr_t)hdr_phys;
+        }
+#endif
+        if (!hdr_virt) {
+            break;
+        }
+
+        const bh_boot_module_header_local_t *hdr = (const bh_boot_module_header_local_t *)hdr_virt;
+        if (hdr->magic != 0xB4A2D1A5U) {
+            break;
+        }
+        if (hdr->abi_version != 0x0100U ||
+            hdr->header_size != 128U ||
+            hdr->payload_offset != 128U ||
+            (hdr->flags & BH_BOOT_MOD_FLAG_FLASH_XIP) == 0U ||
+            hdr->payload_size == 0U ||
+            hdr->payload_size > (flash_size - offset) ||
+            hdr->name_length == 0U ||
+            hdr->name_length >= 32U ||
+            hdr->name[hdr->name_length] != '\0') {
+            break;
+        }
+
+        uint32_t idx = bi->module_count++;
+        bi->modules[idx].phys_start = flash_base + offset;
+        bi->modules[idx].size = hdr->payload_size;
+        bi->modules[idx].name = hdr->name;
+        bi->modules[idx].flags = BH_BOOT_MOD_FLAG_FLASH_XIP;
+        discovered++;
+
+        uint64_t next_off = offset + hdr->payload_size;
+        if (next_off > UINT64_MAX - 4095ULL) {
+            break;
+        }
+        offset = (next_off + 4095ULL) & ~4095ULL;
+    }
+
+    return discovered;
+}
+

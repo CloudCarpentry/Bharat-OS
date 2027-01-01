@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../../../core/kernel/src/cap/cap_internal.h"
+#include "sched/long_work_stub.h"
 #include "../../kernel/include/bharat/cpu_local.h"
 #include "../../kernel/include/cap_policy.h"
 #include "../../kernel/include/capability.h"
@@ -18,6 +19,8 @@
 #include "../../kernel/include/mm/mem_account.h"
 #include "../../kernel/include/mm/memory_object.h"
 #include "../../kernel/include/mm/pmm.h"
+#include "../../kernel/include/process/executable_image.h"
+#include "../../kernel/include/process/user_image_loader.h"
 #include "../../kernel/include/syscall/usercopy.h"
 #include <bharat/uapi/bootstrap/service_launch.h>
 #include <bharat/uapi/system/memory.h>
@@ -1279,6 +1282,94 @@ static void test_table_grows_up_to_a_limit(void) {
     assert(cap_table_destroy(table) == K_OK && g_allocations == allocated);
 }
 
+static void set_generations(capability_table_t *table, uint32_t generation) {
+    for (uint32_t i = 0U; i < cap_table_slots(table); ++i) {
+        capability_entry_t *entry = cap_table_entry(table, i);
+        if (entry->in_use == 0U) entry->generation = generation;
+    }
+}
+
+// A slot is used more often than a capability id can count
+static void test_slots_do_not_wear_out(void) {
+    printf("Running slots that are used very often...\n");
+    const uint32_t before[] = {0xFFFCU, 0xFFFDU, 0x1FFFCU, 0x1FFFDU, UINT32_MAX - 3U,
+                               UINT32_MAX - 2U};
+    for (uint32_t i = 0U; i < sizeof(before) / sizeof(before[0]); ++i) {
+        for (uint32_t to = 1U; to <= 2U; ++to) { // the CPU of the source, and another one
+            setup_host_test_environment();
+            capability_table_t *source = &g_mock_cap_tables[1];
+            capability_table_t *table = &g_mock_cap_tables[to == 1U ? 3 : 2];
+            if (to == 1U) {
+                g_current_cpu_id = 1U;
+                table = cap_table_create();
+                assert(table != NULL);
+            }
+            set_generations(source, before[i]);
+            set_generations(table, before[i]);
+            const uint32_t slots = cap_table_slots(table);
+            for (uint32_t use = 0U; use < 4U * slots; ++use) {
+                uint32_t root = 0U, cap = 0U;
+                g_current_cpu_id = 1U;
+                assert(cap_table_grant(source, CAP_TYPE_MEMORY, 0x1000, SHARE_RIGHTS, &root) == 0);
+                assert(cap_table_delegate(source, table, root, SHARE_RIGHTS, &cap) == 0);
+                g_current_cpu_id = to;
+                assert(bh_cap_is_valid_encoding(root) && bh_cap_is_valid_encoding(cap));
+                const cap_validation_request_t request = {
+                    .cap_id = cap, .expected_object_type = CAP_TYPE_MEMORY,
+                    .expected_generation = bh_cap_generation(cap)};
+                assert(cap_validate_ex(table, &request, NULL) == K_OK);
+                g_current_cpu_id = 1U;
+                assert(cap_table_revoke(source, root) == 0);
+                g_current_cpu_id = to;
+                assert(cap_table_lookup(table, cap, CAP_TYPE_MEMORY, 0U, NULL) != 0);
+                assert(used_slots(table) == 0U && used_slots(source) == 0U);
+            }
+            if (to == 1U) assert(cap_table_destroy(table) == K_OK);
+        }
+    }
+}
+
+static uint32_t g_root, g_revoke_at;
+static capability_table_t *g_owner, *g_third;
+static void revoke_meanwhile(void) {
+    if (g_revoke_at != 0U && --g_revoke_at == 0U) assert(cap_table_revoke(g_owner, g_root) == 0);
+    (void)used_slots(g_third);
+    assert(cap_table_lookup(g_owner, 0xFFFFU, CAP_TYPE_NONE, 0U, NULL) == -4); // nobody has the lock
+}
+
+// While the thread that removes a table lets others run, one of them may take back what the
+// table's entries came from. Nothing stays, and nothing is given back twice.
+static void test_table_ends_in_steps(void) {
+    printf("Running the end of a table in steps...\n");
+    g_current_cpu_id = 0;
+    for (uint32_t at = 0U;; ++at) {
+        const uint32_t allocated = g_allocations;
+        g_owner = cap_table_create();
+        g_third = cap_table_create();
+        capability_table_t *ending = cap_table_create();
+        assert(g_owner && g_third && ending);
+        uint32_t cap[3], further;
+        assert(cap_table_grant(g_owner, CAP_TYPE_MEMORY, 0x1000, SHARE_RIGHTS, &g_root) == 0);
+        for (uint32_t i = 0; i < 3U; ++i)
+            assert(cap_table_delegate(g_owner, ending, g_root, SHARE_RIGHTS, &cap[i]) == 0);
+        assert(cap_table_delegate(ending, g_third, cap[1], SHARE_RIGHTS, &further) == 0);
+
+        g_revoke_at = at;
+        g_long_work_pauses = 0U;
+        g_in_long_work_pause = revoke_meanwhile;
+        assert(cap_table_destroy(ending) == K_OK);
+        g_in_long_work_pause = NULL;
+        const bool revoked = at != 0U && g_revoke_at == 0U;
+        if (at == 0U) assert(g_long_work_pauses == 9U); // three times for each entry
+        assert(used_slots(g_owner) == (revoked ? 0U : 1U));
+        assert(used_slots(g_third) == (revoked ? 0U : 1U));
+        if (!revoked) assert(cap_table_revoke(g_owner, g_root) == 0 && used_slots(g_third) == 0U);
+        assert(cap_table_destroy(g_owner) == K_OK && cap_table_destroy(g_third) == K_OK);
+        assert(g_allocations == allocated);
+        if (at != 0U && !revoked) break;
+    }
+}
+
 // A CPU that receives a capability makes the room for it, and says so if it cannot.
 static void test_table_grows_for_other_cores(void) {
     setup_host_test_environment();
@@ -1753,6 +1844,99 @@ void test_cap_wide_delegation_tree(void) {
                   "PASSED!\n");
 }
 
+static kstatus_t g_image_status;
+kstatus_t bh_user_image_check(bh_personality_kind_t personality, const address_space_t *aspace,
+                              const void *bytes, size_t size) {
+    (void)personality; (void)aspace;
+    assert(bytes != NULL && size != 0U);
+    return g_image_status;
+}
+
+static bool executable(uint32_t cpu, uint32_t cap, cap_rights_mask_t rights) {
+    capability_entry_t entry;
+    const uint32_t saved = g_current_cpu_id;
+    g_current_cpu_id = cpu;
+    const bool found = cap_table_lookup(&g_mock_cap_tables[cpu], cap, CAP_TYPE_EXECUTABLE, rights,
+                                        &entry) == 0;
+    g_current_cpu_id = saved;
+    return found;
+}
+
+// A launcher lends an image, and the program that got it is copied, which gives nothing on
+static void test_executable_images(void) {
+    printf("Running executable images...\n");
+    setup_host_test_environment();
+    const uint32_t allocations = g_allocations;
+    mem_account_t *account = mem_account_create(sizeof(executable_image_t) + 4096U);
+    executable_image_t *image = NULL;
+    g_image_status = K_ERR_UNSUPPORTED;
+    assert(executable_image_create(account, BH_PERSONALITY_LINUX, NULL, "x", 1U, 0U, "a", &image) ==
+           K_ERR_INVALID_ARG);
+    g_image_status = K_OK;
+    account->limit = 1U;
+    assert(executable_image_create(account, BH_PERSONALITY_LINUX, NULL, "x", 1U, 0U, "a", &image) ==
+           K_ERR_QUOTA_EXCEEDED);
+    account->limit += sizeof(executable_image_t) + 4096U;
+    g_no_memory = true;
+    assert(executable_image_create(account, BH_PERSONALITY_LINUX, NULL, "x", 1U, 0U, "a", &image) ==
+           K_ERR_NO_MEMORY);
+    g_no_memory = false;
+    assert(!image && account->used == 0U && account->refs == 1U);
+
+    g_object_frees = 0;
+    uint64_t memory = 0U;
+    assert(bh_memory_object_alloc(account, PAGE_SIZE, &memory) == K_OK);
+    assert(executable_image_create(account, BH_PERSONALITY_LINUX, NULL, "x", 1U, memory, "a",
+                                   &image) == K_OK);
+    assert(image->references == 1U && account->used == PAGE_SIZE + sizeof(*image));
+
+    uint32_t root = 0, lent = 0, copied = 0, again = 0;
+    g_current_cpu_id = 1;
+    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_EXECUTABLE, (uintptr_t)image,
+                           CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE | CAP_RIGHT_MEMORY_MAP, &root) != 0);
+    assert(cap_table_grant(&g_mock_cap_tables[1], CAP_TYPE_EXECUTABLE, (uintptr_t)image,
+                           CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE, &root) == 0);
+    executable_image_release((uintptr_t)image);
+    assert(image->references == 1U);
+    bh_cap_locator_t offer;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[1], root, CAP_RIGHT_EXECUTE, &offer) == K_OK);
+    assert(fetch(2, &offer, CAP_RIGHT_EXECUTE, &lent) == K_OK && image->references == 2U);
+    assert(executable(2, lent, CAP_RIGHT_EXECUTE) &&
+           !executable(2, lent, CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE));
+
+    // The copy gets a sibling, which its original could not have made itself
+    g_current_cpu_id = 2;
+    assert(bh_cap_transfer_capture(&g_mock_cap_tables[2], lent, CAP_RIGHT_EXECUTE, &offer) != K_OK);
+    capability_table_t *copy = cap_table_create();
+    assert(copy != NULL);
+    assert(cap_table_inherit(&g_mock_cap_tables[2], lent, copy,
+                             CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE, &copied) == K_ERR_CAP_STALE);
+    assert(cap_table_inherit(&g_mock_cap_tables[2], lent, copy, CAP_RIGHT_EXECUTE, &copied) == K_OK);
+    assert(cap_table_inherit(copy, copied, copy, CAP_RIGHT_EXECUTE, &again) == K_OK);
+    assert(image->references == 4U);
+    capability_entry_t entry;
+    // The one that was copied may end first
+    assert(revoke_on(2, lent) == 0 && image->references == 3U);
+    g_current_cpu_id = 2;
+    assert(cap_table_lookup(copy, copied, CAP_TYPE_EXECUTABLE, CAP_RIGHT_EXECUTE, &entry) == 0);
+    assert(cap_table_inherit(&g_mock_cap_tables[2], lent, copy, CAP_RIGHT_EXECUTE, &again) ==
+           K_ERR_CAP_STALE);
+    // A capability of its own is not for others
+    g_current_cpu_id = 1;
+    assert(cap_table_inherit(&g_mock_cap_tables[1], root, &g_mock_cap_tables[1], CAP_RIGHT_EXECUTE,
+                             &again) == K_ERR_CAP_DENIED);
+
+    // The launcher takes it back from all of them
+    assert(revoke_on(1, root) == 0);
+    g_current_cpu_id = 2;
+    assert(cap_table_lookup(copy, copied, CAP_TYPE_EXECUTABLE, CAP_RIGHT_EXECUTE, &entry) != 0);
+    assert(g_object_frees == 1U && account->used == 0U && account->refs == 1U);
+    assert(cap_table_destroy(copy) == K_OK);
+    mem_account_put(account);
+    assert(g_allocations == allocations);
+    g_current_cpu_id = 0;
+}
+
 int main(void) {
     printf("=========================================\n");
     printf("Running Comprehensive Capability Security Host Tests\n");
@@ -1799,6 +1983,9 @@ int main(void) {
     test_shared_memory_capabilities();
     test_waits_in_shared_memory();
     test_memory_is_charged_to_its_creator();
+    test_executable_images();
+    test_slots_do_not_wear_out();
+    test_table_ends_in_steps();
     test_cap_deep_delegation_chain();
     test_cap_wide_delegation_tree();
 

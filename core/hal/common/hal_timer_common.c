@@ -1,25 +1,75 @@
 #include "hal/hal_timer.h"
 #include "hal/hal.h"
+#include "bharat/cpu_limits.h"
 #include "sched/sched.h"
 
 #include <stdint.h>
 
 static uint64_t g_ticks;
-static uint32_t g_tick_hz;
 
 void hal_timer_tick(void) {
-    (void)g_tick_hz;
     if (hal_cpu_get_id() == 0U) { /* one CPU owns the global tick count */
         g_ticks++;
     }
     sched_on_timer_tick();
 }
 
-__attribute__((weak)) int hal_timer_tick_start(uint32_t tick_hz) {
-    (void)tick_hz;
+/* Ports without a timer */
+__attribute__((weak)) void hal_timer_set_deadline(uint64_t when) {
+    (void)when;
+}
+
+__attribute__((weak)) int hal_timer_event_start(void) {
     return -1;
 }
 
+static uint32_t g_tick_steps;         /* of the counter for each tick, the same on every CPU */
+static uint64_t g_next_tick[MAX_CPUS]; /* each CPU uses its own only */
+
+void hal_timer_set_next_tick(uint64_t when) {
+    g_next_tick[hal_cpu_get_id()] = when;
+    hal_timer_set_deadline(when);
+}
+
+void hal_timer_set_event(uint64_t when) {
+    if (when < g_next_tick[hal_cpu_get_id()]) {
+        hal_timer_set_deadline(when);
+    }
+}
+
+int hal_timer_tick_start(uint32_t tick_hz) {
+    const uint32_t steps = tick_hz != 0U ? (uint32_t)(hal_timer_read_freq() / tick_hz) : 0U;
+    if (steps == 0U) {
+        return -1;
+    }
+    g_tick_steps = steps;
+    const int status = hal_timer_event_start();
+    if (status == 0) {
+        hal_timer_set_next_tick(hal_timer_read_counter() + steps);
+    }
+    return status;
+}
+
+/* Ticks stay on schedule, however late one is served. Those that passed meanwhile do not interrupt
+ * any more, the scheduler counts them. */
+void hal_timer_isr(void) {
+    const uint32_t steps = g_tick_steps;
+    const uint64_t due = g_next_tick[hal_cpu_get_id()];
+    const uint64_t now = hal_timer_read_counter();
+    if (steps == 0U || now < due) { /* an event, a countdown was too short, or nobody asked */
+        hal_timer_set_deadline(steps == 0U ? UINT64_MAX : due);
+        if (steps != 0U) {
+            sched_on_timer_event();
+        }
+        return;
+    }
+    uint64_t next = due + steps;
+    if (next <= now) {
+        next = now + steps - (now - due) % steps;
+    }
+    hal_timer_set_next_tick(next);
+    hal_timer_tick();
+}
 
 // Architecture-provided hook for capabilities truth
 extern void hal_timer_arch_get_caps(hal_timer_caps_t *caps) __attribute__((weak));
@@ -33,6 +83,7 @@ const hal_timer_caps_t* hal_timer_get_capabilities(void) {
         g_timer_caps.has_monotonic_ns = false;
         g_timer_caps.has_precise_oneshot = false;
         g_timer_caps.has_native_absolute_deadline = false;
+        g_timer_caps.rate = HAL_TIMER_RATE_GUESSED;
         g_timer_caps.is_per_cpu = hal_timer_is_per_cpu();
 
         if (hal_timer_arch_get_caps) {
@@ -60,12 +111,12 @@ bool hal_timer_ns_to_ticks_ceil(uint64_t ns, uint64_t hz, uint64_t *out_ticks) {
 
     uint64_t sec = ns / 1000000000ULL;
     uint64_t frac_ns = ns % 1000000000ULL;
-    uint64_t ticks = (sec * hz) + ((frac_ns * hz + 999999999ULL) / 1000000000ULL);
-
-    if (ticks == 0) {
-        ticks = 1;
+    /* Whole and rest each fit for every rate below 18 GHz */
+    uint64_t rest = (frac_ns * hz + 999999999ULL) / 1000000000ULL;
+    uint64_t whole;
+    if (__builtin_mul_overflow(sec, hz, &whole) || __builtin_add_overflow(whole, rest, out_ticks)) {
+        *out_ticks = UINT64_MAX;
     }
-    *out_ticks = ticks;
     return true;
 }
 
@@ -110,27 +161,8 @@ uint64_t hal_timer_monotonic_ticks(void) {
     return (counter >> 32) * factor + (((counter & UINT32_MAX) * factor) >> 32);
 }
 
-bool hal_timer_program_deadline_ns(uint64_t absolute_deadline_ns) {
-    uint64_t now;
-    if (!hal_timer_monotonic_ns(&now)) {
-        return false;
-    }
-    if (now >= absolute_deadline_ns) {
-        return false;
-    }
-
-    uint64_t remaining_ns = absolute_deadline_ns - now;
-    hal_timer_program_oneshot(remaining_ns);
-    return true;
-}
-
-// These provide compatibility for the extra header in core/hal/include/hal/hal_timer.h
 uint64_t hal_timer_read_ns(void) {
     uint64_t ns = 0;
     hal_timer_monotonic_ns(&ns);
     return ns;
-}
-
-void hal_timer_program_oneshot_ns(uint64_t ns_from_now) {
-    hal_timer_program_oneshot(ns_from_now);
 }

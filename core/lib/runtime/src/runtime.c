@@ -76,6 +76,24 @@ int bharat_bootstrap_launch(const char *name, uint32_t service_id,
     return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0);
 }
 
+uint32_t bharat_bootstrap_cpus_that_run(uint32_t cpus, uint32_t priority) {
+    const uint32_t wanted = priority >= BH_PROCESS_PRIORITY_SYSTEM       ? BH_CPU_RUNS_SYSTEM
+                            : priority <= BH_PROCESS_PRIORITY_BACKGROUND ? BH_CPU_RUNS_BACKGROUND
+                                                                         : BH_CPU_RUNS_TASK;
+    uint32_t fitting = 0U;
+    bool kernel_says = false;
+    bh_system_info_t info = {.cpus = 1U};
+    for (uint32_t cpu = 0U; cpu < info.cpus && cpu < 32U; ++cpu) {
+        bharat_sys_cap_invoke_args_t args = {.cap_id = g_bootstrap_cap,
+            .opcode = BH_BOOTSTRAP_OP_QUERY_SYSTEM, .arg0 = cpu, .arg1 = (uintptr_t)&info};
+        if (bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0) != 0) return cpus;
+        const uint32_t runs = bh_system_info_cpu_runs(&info);
+        kernel_says = kernel_says || runs != 0U;
+        if ((runs & wanted) != 0U) fitting |= 1U << cpu;
+    }
+    return kernel_says ? cpus & fitting : cpus;
+}
+
 static int send_event(uint32_t type, int32_t status, uint64_t timeout_ticks) {
     if (!g_startup_ptr || !g_startup_ptr->bootstrap.system_control_endpoint) return -1;
     bh_bootstrap_service_event_t event = {.version = BH_BOOTSTRAP_SERVICE_ABI,

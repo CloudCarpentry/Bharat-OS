@@ -21,15 +21,8 @@ int test_virt_accel_smoke(void) {
     ret = accel_mem_pin(buf);
     ASSERT_OK(ret);
 
-    // Mock domain
-    iova_domain_t mock_domain = {0};
-
     ret = accel_sg_build(buf);
     ASSERT_OK(ret);
-
-    // Bound explicit state
-    buf->state = ACCEL_BUF_STATE_IOVA_BOUND;
-    buf->iommu_domain = (struct iommu_domain*)&mock_domain;
 
     ret = accel_mem_sync(buf, ACCEL_SYNC_TO_DEVICE);
     ASSERT_OK(ret);

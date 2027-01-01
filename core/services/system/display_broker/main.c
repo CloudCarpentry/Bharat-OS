@@ -18,6 +18,7 @@
 #define PIECES (BH_BROKER_CONTENT_MAX / BH_MEMORY_MAX_LENGTH)
 #define TICK_NS 8000000ULL /* how often the mouse is read, at most */
 #define IDLE_TICKS 10U     /* and at least, in ticks of the scheduler */
+#define CHECK_TICKS 250U   /* how often it is seen that a program has ended */
 #define INPUT_TICKS 100U
 
 static uint32_t self_process(void) {
@@ -91,23 +92,44 @@ bool bh_broker_map_gpu_registers(uint32_t cap, uint64_t length, void **out) {
                          BH_VM_PROT_READ | BH_VM_PROT_WRITE, out) == 0;
 }
 
-/* Nobody receives from the endpoint. The first message waits in it, and later ones find it
- * full, until it is closed with the last capability of the program. */
+/* The endpoint is closed with the last capability of the program */
 bool bh_broker_client_has_ended(uint32_t life_cap) {
+    return bh_shared_invoke(life_cap, BH_ENDPOINT_OP_PROBE, NULL, NULL) != 0;
+}
+
+/* If the endpoint is full, the client has not even seen the last message, or does not want any */
+void bh_broker_tell_client(uint32_t life_cap) {
     const bharat_ipc_msg_header_t header = {.header_version = BHARAT_IPC_HEADER_VERSION_V1,
                                             .service_id = BH_DISPLAY_BROKER_SERVICE_ID,
-                                            .interface_version = BH_DISPLAY_BROKER_VERSION};
-    const int32_t status = bharat_ipc_send_ex(life_cap, &header, NULL, 0U);
-    return status == BHARAT_STATUS_ERR_BAD_STATE || status == BHARAT_IPC_STATUS_ERR_ENDPOINT ||
-           status == BHARAT_IPC_STATUS_ERR_INVALID || status == BHARAT_IPC_STATUS_ERR_PERM;
+                                            .interface_version = BH_DISPLAY_BROKER_VERSION,
+                                            .opcode = BH_WINDOW_EVENTS_WAITING};
+    (void)bharat_ipc_send_ex(life_cap, &header, NULL, 0U);
 }
 
 void bh_broker_close_life(uint32_t life_cap) { (void)bharat_ipc_endpoint_close(life_cap); }
 
+static uint32_t g_send_cap;
+static bool g_input_tells;    /* the input service says when it has events */
+static bool g_input_waiting;  /* it has, or did not answer the last time */
+
+/* The first program that reads is the only one that may, so this makes the broker the reader */
+static bool ask_to_be_told(bharat_ipc_endpoint_t input) {
+    const bharat_ipc_msg_header_t header = {.header_version = BHARAT_IPC_HEADER_VERSION_V1,
+                                            .service_id = BHARAT_SERVICE_INPUTMGR_V1,
+                                            .interface_version = BH_INPUT_SERVICE_INTERFACE_VERSION,
+                                            .opcode = BH_INPUT_SERVICE_OP_NOTIFY_READER,
+                                            .capability_transfer = g_send_cap};
+    bharat_ipc_msg_header_t answer = {0};
+    return bharat_ipc_call_cap_ex(input, &header, NULL, BH_CAP_RIGHT_ENDPOINT_SEND, &answer, NULL,
+                                  0U, INPUT_TICKS) == BHARAT_IPC_STATUS_OK &&
+           answer.status == BHARAT_IPC_STATUS_OK;
+}
+
 uint32_t bh_broker_read_input(bh_input_service_event_t *out) {
     static bharat_ipc_endpoint_t input = BHARAT_CAP_INVALID_HANDLE;
     static bool gave_up;
-    if (gave_up) return 0U;
+    if (gave_up || (g_input_tells && !g_input_waiting)) return 0U;
+    g_input_waiting = false;
     if (input == BHARAT_CAP_INVALID_HANDLE) {
         /* init starts the service before it provides the screen, so it is there or never */
         bharat_service_id_t service = 0;
@@ -118,6 +140,8 @@ uint32_t bh_broker_read_input(bh_input_service_event_t *out) {
             gave_up = true;
             return 0U;
         }
+        g_input_tells = ask_to_be_told(input);
+        if (!g_input_tells) bharat_runtime_log("DISPLAY_BROKER: INPUT_IS_ASKED\n");
     }
     const bh_input_service_drain_request_t request = {.max_events = BH_INPUT_SERVICE_MAX_EVENTS};
     const bharat_ipc_msg_header_t header = {.header_version = BHARAT_IPC_HEADER_VERSION_V1,
@@ -137,8 +161,10 @@ uint32_t bh_broker_read_input(bh_input_service_event_t *out) {
             bharat_runtime_log("DISPLAY_BROKER: INPUT_LOST\n");
             gave_up = true;
         }
+        g_input_waiting = !gave_up;
         return 0U;
     }
+    g_input_waiting = response.event_count == BH_INPUT_SERVICE_MAX_EVENTS;
     for (uint32_t i = 0; i < response.event_count; ++i) out[i] = response.events[i];
     return response.event_count;
 }
@@ -153,6 +179,13 @@ uint64_t bh_broker_now_ns(void) {
 
 void bh_broker_log(const char *line) { bharat_runtime_log(line); }
 
+/* How long the broker may sleep if nobody sends a message */
+static uint64_t ticks_to_sleep(void) {
+    if (bh_broker_show() || g_input_waiting) return 1U;
+    if (!g_input_tells) return IDLE_TICKS;
+    return bh_broker_has_windows() ? CHECK_TICKS : UINT64_MAX;
+}
+
 static void broker_loop(bharat_ipc_endpoint_t endpoint) {
     static bh_broker_answer_t served;
     bharat_ipc_answer_t answer = {0};
@@ -161,10 +194,14 @@ static void broker_loop(bharat_ipc_endpoint_t endpoint) {
         bharat_ipc_msg_header_t header = {0};
         bh_broker_request_t request = {0};
         bh_ipc_receive_envelope_v1_t envelope = {0};
-        const uint32_t ticks = bh_broker_show() ? 1U : IDLE_TICKS;
+        bh_broker_tell_clients();
+        const uint64_t ticks = ticks_to_sleep();
         const int32_t status = bharat_ipc_answer_and_recv(
             &answer, endpoint, &header, &request, sizeof(request), ticks, &envelope);
         answer = (bharat_ipc_answer_t){0};
+        const bool from_input = status == BHARAT_IPC_STATUS_OK && envelope.reply_send_cap == 0U &&
+                                header.service_id == BHARAT_SERVICE_INPUTMGR_V1;
+        if (from_input) g_input_waiting = true;
         if (bh_broker_now_ns() - ticked >= TICK_NS) {
             bh_broker_tick();
             ticked = bh_broker_now_ns();
@@ -173,6 +210,7 @@ static void broker_loop(bharat_ipc_endpoint_t endpoint) {
             bharat_sched_yield();
             continue;
         }
+        if (from_input) continue;
         bh_broker_serve(&header, &request, &envelope, &served);
         if (envelope.authority_cap != 0U && !served.kept_authority)
             (void)bh_shared_close(envelope.authority_cap);
@@ -200,6 +238,7 @@ int main(void) {
         (void)bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_FAILED, BHARAT_STATUS_ERR_NO_MEMORY);
         return 1;
     }
+    g_send_cap = send_cap;
     if (bharat_bootstrap_report(BH_BOOTSTRAP_EVENT_BOUND, 0) != 0) return 1;
     if (namesvc_register(BH_DISPLAY_BROKER_NAME, BH_DISPLAY_BROKER_SERVICE_ID, send_cap,
                          BH_DISPLAY_BROKER_VERSION, 0) != NAMESVC_STATUS_OK) {

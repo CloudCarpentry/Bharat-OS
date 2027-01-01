@@ -85,12 +85,12 @@ static inline int32_t bh_libc_check_threads(uint32_t me, uint64_t online, uint32
         *worker = (bh_libc_worker_t){.index = i, .failed = 100U, .stack = malloc(BH_LIBC_STACK)};
         if (worker->stack == NULL) return 112;
         long status = bh_thread_run(me, bh_libc_worker, worker, worker->stack, BH_LIBC_STACK,
-                                    bh_thread_cpu(online, home, i), BH_PROCESS_PRIORITY_TASK,
+                                    bh_thread_cpu(online, home, i), BH_PROGRAM_PRIORITY,
                                     &worker->id);
         /* Where CPUs are partitioned, some refuse the thread */
         if (status != 0)
             status = bh_thread_run(me, bh_libc_worker, worker, worker->stack, BH_LIBC_STACK, 0U,
-                                   BH_PROCESS_PRIORITY_TASK, &worker->id);
+                                   BH_PROGRAM_PRIORITY, &worker->id);
         if (status != 0) return 113;
     }
     for (uint32_t i = 0; i < BH_LIBC_THREADS; ++i) {

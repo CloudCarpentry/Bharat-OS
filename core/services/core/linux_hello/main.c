@@ -7,6 +7,18 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "copies.h"
+#include "exec.h"
+#include "files.h"
+#include "programs.h"
+#include "groups.h"
+#include "signals.h"
+#include "locks.h"
+#include "races.h"
+#include "schedule.h"
+#include "frames.h"
+#include "code.h"
+#include "pages.h"
 #include "threads.h"
 
 #define SMALL_COUNT 1000
@@ -172,7 +184,7 @@ static int waits_last(void) {
 }
 
 static void print_result(const char *name, int arguments) {
-    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, " REGISTERS " %s, threads\n", name, arguments,
+    printf("LINUX_PROGRAM: %s OK, %d argument, 1/8 is %.3f, " REGISTERS " %s, threads, pipes, fork, exec, signals, groups\n", name, arguments,
            0.125, has_registers() ? "kept" : "not available");
 }
 
@@ -190,12 +202,36 @@ static void *report(void *argument) {
 }
 
 int main(int argc, char **argv) {
+    int status = exec_started_as(argc, argv);
+    if (status < 0) status = copies_started_as(argc, argv);
+    if (status >= 0) return status;
     if (!sorted_numbers() || !large_memory() || !deep_stack() || !waits_last() ||
         (has_registers() && !registers_kept((unsigned long long)getpid()))) {
         printf("LINUX_PROGRAM: %s FAILED\n", argv[0]);
         return 1;
     }
     const char *failed = threads_failed_step();
+    if (!failed) failed = locks_failed_step();
+    /* init allows real-time priorities to every second program, or to none */
+#ifndef BH_BUDGET_REQUIRED
+#define BH_BUDGET_REQUIRED 0
+#endif
+    const char last = argv[0][strlen(argv[0]) - 1U];
+    if (!failed) failed = schedule_failed_step(!BH_BUDGET_REQUIRED && last >= '0' && last <= '9' && (last - '0') % 2 != 0);
+    if (!failed) failed = files_failed_step();
+    if (!failed) failed = programs_failed_step();
+    if (!failed) failed = copies_failed_step();
+    if (!failed) failed = exec_failed_step();
+    if (!failed) failed = signals_failed_step();
+    if (!failed) failed = groups_failed_step();
+    /* These take long. Of the programs that init starts, linux_hello_0 and so on, each does one. */
+    const int part = last >= '0' && last <= '9' ? (last - '0') % 3 : -1;
+    if (!failed && (part == 0 || part == -1)) failed = races_failed_step();
+    if (!failed && (part == 1 || part == -1)) failed = frames_failed_step();
+    if (!failed && (part == 2 || part == -1)) failed = code_failed_step();
+    if (!failed && (part == 2 || part == -1)) failed = pages_failed_step();
+    if (!failed && !programs_leave_child()) failed = "a child that is left";
+    if (!failed && !files_wait_forever()) failed = "threads that wait for ever";
     if (failed) {
         printf("LINUX_PROGRAM: %s FAILED: %s\n", argv[0], failed);
         return 1;

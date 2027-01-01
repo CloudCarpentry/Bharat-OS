@@ -15,6 +15,7 @@
 #include "../../kernel/include/mm/mem_account.h"
 #include "../../kernel/include/mm/prot_domain.h"
 #include "sched/sched.h"
+#include "host/mm/aspace_change_stub.h"
 
 // --- Fakes for everything below the fault engine and address-space layer ---
 
@@ -37,6 +38,8 @@ void *kmalloc(size_t size) { return malloc(size); }
 void kfree(void *ptr) { free(ptr); }
 void console_log(console_log_level_t level, const char *fmt, ...) { (void)level; (void)fmt; }
 void arch_cpu_relax(void) {}
+void hal_cpu_write_back_code(const void *start, size_t size) { (void)start; (void)size; }
+void hal_cpu_publish_code(bool in_use) { (void)in_use; }
 arch_caps_t arch_get_caps(void) { return (arch_caps_t){0}; }
 bh_thread_t *sched_current_thread(void) { return NULL; }
 phys_addr_t vmm_get_kernel_root(void) { return 0x1000; }
@@ -103,6 +106,7 @@ phys_addr_t mm_alloc_page_policy_at(const numa_affinity_t *policy, uintptr_t add
 }
 void mm_free_page(phys_addr_t page) { (void)page; abort(); }
 void *physmap_phys_to_virt(phys_addr_t paddr) { (void)paddr; abort(); }
+phys_addr_t physmap_virt_to_phys(const void *virt) { (void)virt; abort(); }
 
 #define TEST(name) void name()
 #define ASSERT_EQ(a, b) assert((a) == (b))
@@ -161,6 +165,9 @@ int tlb_invalidate_all(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t
     (void)kind;
     mock_tlb_invalidate_all_called++;
     return 0;
+}
+int tlb_invalidate_changed(vm_aspace_t *as, uintptr_t va, size_t len, tlb_inv_kind_t kind) {
+    return tlb_invalidate_all(as, va, len, kind);
 }
 
 TEST(fault_invalid_event) {

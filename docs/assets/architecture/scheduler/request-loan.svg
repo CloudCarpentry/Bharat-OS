@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 620" role="img" aria-labelledby="title desc">
+<title id="title">A request today and with a loan</title>
+<desc id="desc">An urgent caller on CPU 0 asks a service on CPU 1, where another program of middle priority has 5 ms of work. The request takes 2 ms. Today the other program runs first, and the answer comes after 7 ms on the service's own time. With a loan, the service runs first with the priority of the caller, and the answer comes after 2 ms. The 2 ms count in the budget of the caller on CPU 1. The other program then does its 5 ms of work.</desc>
+<style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.m{text-anchor:middle}</style>
+<rect width="1040" height="620" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">With a loan, the service works as urgently as its caller</text>
+<text x="40" y="74" class="b">The request needs 2 ms. Another program of middle priority has 5 ms of work on the CPU of the service. Proposal, example numbers.</text>
+<text x="40" y="116" class="h">Today</text>
+<text x="40" y="148" class="h">Caller, urgent</text><text x="40" y="167" class="b">CPU 0</text><rect x="250" y="130" width="740" height="44" rx="6" fill="#1e293b"/>
+<rect x="250" y="130" width="560" height="44" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/><text x="530.0" y="157" class="d m">waits for the answer</text>
+<text x="822" y="157" class="b">answer after 7 ms</text>
+<text x="40" y="204" class="h">Service</text><text x="40" y="223" class="b">CPU 1, low priority</text><rect x="250" y="186" width="740" height="44" rx="6" fill="#1e293b"/>
+<rect x="650" y="186" width="160" height="44" rx="6" fill="#d9f2e3" stroke="#22c55e" stroke-width="2"/><text x="730.0" y="213" class="d m">own time</text>
+<text x="40" y="260" class="h">Other program</text><text x="40" y="279" class="b">CPU 1, middle priority</text><rect x="250" y="242" width="740" height="44" rx="6" fill="#1e293b"/>
+<rect x="250" y="242" width="400" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/><text x="450.0" y="269" class="d m">5 ms of work</text>
+<line x1="810" y1="124" x2="810" y2="292" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="250" y="310" class="b m">0 ms</text><text x="810" y="310" class="b m">7 ms</text>
+<text x="40" y="346" class="h">With a loan</text>
+<text x="40" y="378" class="h">Caller, urgent</text><text x="40" y="397" class="b">CPU 0</text><rect x="250" y="360" width="740" height="44" rx="6" fill="#1e293b"/>
+<rect x="250" y="360" width="160" height="44" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/><text x="330.0" y="387" class="d m">waits for the answer</text>
+<text x="422" y="387" class="b">answer after 2 ms</text>
+<text x="40" y="434" class="h">Service</text><text x="40" y="453" class="b">CPU 1, urgent for 2 ms</text><rect x="250" y="416" width="740" height="44" rx="6" fill="#1e293b"/>
+<rect x="250" y="416" width="160" height="44" rx="6" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/><text x="330.0" y="443" class="d m">caller pays</text>
+<text x="40" y="490" class="h">Other program</text><text x="40" y="509" class="b">CPU 1, middle priority</text><rect x="250" y="472" width="740" height="44" rx="6" fill="#1e293b"/>
+<rect x="410" y="472" width="400" height="44" rx="6" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/><text x="610.0" y="499" class="d m">5 ms of work</text>
+<line x1="410" y1="354" x2="410" y2="522" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="250" y="540" class="b m">0 ms</text><text x="410" y="540" class="b m">2 ms</text>
+<text x="40" y="580" class="b">The 2 ms count in the budget that the caller has on CPU 1. When that is used up, the service goes on with its own time and priority.</text>
+</svg>

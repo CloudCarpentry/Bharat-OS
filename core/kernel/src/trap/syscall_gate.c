@@ -5,6 +5,7 @@
 #include "hal/hal.h"
 #include "personality_ops.h"
 #include "sched/sched.h"
+#include "trap_api.h"
 #include "fault_diag.h"
 #include "kernel/status.h"
 #include "bharat/personality/personality_interface.h"
@@ -64,6 +65,17 @@ kstatus_t bh_syscall_entry_dispatch(trap_frame_t *frame, bh_syscall_return_conte
     sched_end_kernel_work();
 
     ret->result = result;
+    if (frame->type != TRAP_TYPE_SYNC ||
+        (thread && __atomic_load_n(&thread->notice, __ATOMIC_ACQUIRE))) {
+        /* What may change the registers of the program does it in the frame */
+        if (frame->type == TRAP_TYPE_SYNC) arch_trap_set_syscall_return(frame, (uintptr_t)result);
+        trap_before_user_return(frame);
+        ret->pc = frame->pc;
+        ret->sp = frame->sp;
+        ret->status = frame->status;
+        ret->result = arch_trap_get_syscall_return(frame);
+        if (frame->type != TRAP_TYPE_SYNC) ret->flags |= BH_SYSCALL_RETURN_ALL_REGISTERS;
+    }
 
     const personality_ops_t *ops = NULL;
     if (thread && thread->process) {
@@ -205,6 +217,12 @@ const bh_personality_syscall_table_t *personality_get_syscall_table(bh_personali
     return 0;
 }
 
+/* nr is the place in the table, see entry_of */
+static bool gate_has_call(const bh_personality_syscall_table_t *table, uintptr_t nr) {
+    return table->table && nr < table->entry_count && table->table[nr].nr == nr &&
+           table->table[nr].handler;
+}
+
 kstatus_t bh_syscall_begin_kernel_work(const trap_frame_t *frame) {
     const bh_thread_t *thread = sched_current_thread();
     bh_syscall_regs_t regs;
@@ -212,8 +230,10 @@ kstatus_t bh_syscall_begin_kernel_work(const trap_frame_t *frame) {
     if (thread && thread->process && arch_trap_extract_syscall(frame, &regs) == K_OK) {
         const bh_personality_syscall_table_t *table = personality_get_syscall_table(
             (bh_personality_id_t)thread->process->personality.kind);
-        if (table && table->runs_on_any_cpu && regs.nr < table->entry_count &&
-            table->runs_on_any_cpu((uint32_t)regs.nr)) {
+        if (table && table->entry_of) regs.nr = table->entry_of(regs.nr);
+        /* To refuse a call takes no other CPU. C libraries try calls that may not exist. */
+        if (table && (!gate_has_call(table, regs.nr) ||
+                      (table->runs_on_any_cpu && table->runs_on_any_cpu((uint32_t)regs.nr)))) {
             sched_begin_kernel_work_here();
             return K_OK;
         }
@@ -248,16 +268,12 @@ long bh_syscall_gate(trap_frame_t *frame, const trap_info_t *info) {
 
     const bh_personality_syscall_table_t *table = personality_get_syscall_table(ctx.personality);
     if (table && table->entry_of) ctx.regs.nr = table->entry_of(ctx.regs.nr);
-    if (!table || !table->table || ctx.regs.nr >= table->entry_count) {
+    /* Metadata-driven Fail Closed Dispatch */
+    if (!table || !gate_has_call(table, ctx.regs.nr)) {
         return gate_error(ctx.personality, K_ERR_INVALID_SYSCALL);
     }
 
     const bh_syscall_meta_t *desc = &table->table[ctx.regs.nr];
-
-    /* Metadata-driven Fail Closed Dispatch */
-    if (desc->nr != ctx.regs.nr || !desc->handler) {
-        return gate_error(ctx.personality, K_ERR_INVALID_SYSCALL);
-    }
 
     /* Argument count validation */
     if (desc->arg_count > 6) {

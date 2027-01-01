@@ -1,0 +1,19 @@
+{
+  "revision": "synthetic-robot-monitor-v1",
+  "controllers": {
+    "RobotController": 7
+  },
+  "freshness_us": 25000,
+  "unit_ids": {
+    "deg": 6,
+    "A": 2,
+    "degC": 3,
+    "": 0
+  },
+  "signals": {
+    "RobotTelemetry.JointPosition": {"id": 101},
+    "RobotTelemetry.MotorCurrent": {"id": 102},
+    "RobotTelemetry.ControllerTemperature": {"id": 103},
+    "RobotTelemetry.HealthFlags": {"id": 104}
+  }
+}

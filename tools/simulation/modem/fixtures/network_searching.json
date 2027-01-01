@@ -1,0 +1,47 @@
+{
+  "commands": [
+    {
+      "at_ms": 0,
+      "command": "AT+CREG?",
+      "command_bytes": {
+        "bytes": "AT+CREG?\r\n",
+        "hex": "41542b435245473f0d0a"
+      },
+      "read_bytes": null,
+      "response_bytes": {
+        "bytes": "AT+CREG?\r\n+CREG: 0,2,\"0001\",\"0002\",0\r\nOK\r\n",
+        "hex": "41542b435245473f0d0a2b435245473a20302c322c2230303031222c2230303032222c300d0a4f4b0d0a"
+      }
+    }
+  ],
+  "events": [],
+  "faults": {},
+  "final_state": {
+    "ber": 99,
+    "echo_enabled": true,
+    "is_simulated": true,
+    "mcc": 0,
+    "mnc": 0,
+    "modem_state": "ready",
+    "operator_name": "",
+    "pin_retries_left": 3,
+    "puk_retries_left": 10,
+    "rat": "gsm",
+    "reg_state": "searching",
+    "restart_count": 0,
+    "roaming": false,
+    "rssi": 12,
+    "rssi_dbm": -89,
+    "signal_bars": 2,
+    "sim_state": "ready"
+  },
+  "final_time_ms": 2,
+  "name": "Network searching",
+  "remaining_output_bytes": {
+    "bytes": "",
+    "hex": ""
+  },
+  "scenario": "network_searching",
+  "seed": 105,
+  "simulated": true
+}

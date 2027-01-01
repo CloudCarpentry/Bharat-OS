@@ -19,6 +19,7 @@
 #include "ipc_async.h"
 #include "ipc_endpoint.h"
 #include "mm/mm_aspace_switch.h"
+#include "mm/rt_pool.h"
 #include "personality/personality_hooks.h"
 
 #include <stddef.h>
@@ -26,8 +27,6 @@
 #include "lib/base/string.h"
 
 #include "sched_internal.h"
-
-#define SCHED_DEFAULT_SLICE_MS 10U
 
 // Removed core_runqueue_t definition from here as it's now in sched.h as sched_rq_t
 // Removed static core_runqueue_t g_runqueues
@@ -49,12 +48,6 @@ uint32_t g_active_core_count = 1U;
 #if defined(BHARAT_ENABLE_KERNEL_SELFTESTS)
 uint32_t g_sched_test_core_count = 1U;
 #endif
-
-enum {
-  SCHED_BOOTSTRAP_IDLE = 0,
-  SCHED_BOOTSTRAP_MONITOR = 1,
-  SCHED_BOOTSTRAP_THREAD_TYPES = 2
-};
 
 void fv_secure_context_switch(void *next_thread_frame) __attribute__((weak));
 void sched_ready_bitmap_set(sched_rq_t *rq, uint32_t prio);
@@ -188,9 +181,16 @@ static void sched_monitor_task(void) {
 #if defined(BHARAT_SMP_BENCHMARK)
       smp_bench_start(core_id);
 #endif
+      const uint32_t begun = sched_begin_long_work();
       sched_finish_ended_processes();
+      sched_end_long_work(begun);
       cap_remote_retry();
       sched_report_silence();
+      kmem_return_stock();
+      if (core_id == 0U) {
+        (void)kmem_return_pages();
+        rt_pool_report();
+      }
       sched_sleep(1000U);
     } else {
       bh_thread_yield(); /* nothing would end a sleep */
@@ -216,6 +216,7 @@ void sched_reset_core_runqueues(void) {
     rq->current_thread = NULL;
     rq->idle_thread = NULL;
     g_cpu_locals[core].runqueue.total_ticks = 0U;
+    rq->irq_work = NULL;
     rq->deferred_ticks = 0U;
     rq->irq_from_kernel = false;
     rq->idle_in_irq = false;
@@ -224,7 +225,6 @@ void sched_reset_core_runqueues(void) {
     rq->ready_added = false;
     rq->tick_running = false;
     rq->tick_stopped = false;
-    rq->tick_counted = false;
     rq->idle_for_a_tick = false;
     rq->tick_time = 0U;
     rq->tick_length = 0U;
@@ -242,12 +242,12 @@ void sched_reset_core_runqueues(void) {
     rq->inbox_drains = 0U;
     rq->remote_preemptions = 0U;
     spin_lock_init(&rq->lock);
-    list_init(&rq->sleeping_list);
-    list_init(&rq->blocked_list);
+    sched_deadline_queue_init(&rq->deadlines);
     list_init(&rq->retired_list);
 
-    sched_cmd_ring_init(&rq->remote.cmd_ring, rq->remote.cmd_slots, SCHED_REMOTE_CMD_CAPACITY);
-    sched_completion_ring_init(&rq->remote.completion_ring, rq->remote.completion_slots, SCHED_REMOTE_CMD_CAPACITY);
+    if (SCHED_HAS_OTHER_CPUS) {
+        sched_cmd_ring_init(&rq->remote.cmd_ring, rq->remote.cmd_slots, SCHED_REMOTE_CMD_CAPACITY);
+    }
     rq->remote.resched_pending = 0U;
     rq->remote.submitted = 0U;
     rq->remote.consumed = 0U;
@@ -283,10 +283,9 @@ void sched_reset_core_runqueues(void) {
     if (!rq->processes) rq->processes = (struct process_slot*)kmalloc(sizeof(process_slot_t) * SCHED_MAX_PROCESSES);
     if (!rq->bootstrap_threads) rq->bootstrap_threads = (struct thread_slot*)kmalloc(sizeof(thread_slot_t) * SCHED_BOOTSTRAP_THREAD_TYPES);
     if (!rq->bootstrap_stacks) rq->bootstrap_stacks = (uint8_t*)kmalloc(KERNEL_STACK_SIZE * SCHED_BOOTSTRAP_THREAD_TYPES);
-    if (!rq->mutex_owners) rq->mutex_owners = kmalloc(sizeof(mutex_owner_entry_t) * SCHED_MAX_THREADS);
     if (!rq->pending_suggestions) rq->pending_suggestions = kmalloc(sizeof(suggestion_queue_t));
 
-    if (!rq->threads || !rq->processes || !rq->bootstrap_threads || !rq->bootstrap_stacks || !rq->mutex_owners || !rq->pending_suggestions) {
+    if (!rq->threads || !rq->processes || !rq->bootstrap_threads || !rq->bootstrap_stacks || !rq->pending_suggestions) {
         kernel_panic("sched_reset_core_runqueues kmalloc failed");
     }
 
@@ -307,7 +306,6 @@ void sched_reset_core_runqueues(void) {
     }
 
     memset(rq->bootstrap_threads, 0, sizeof(thread_slot_t) * SCHED_BOOTSTRAP_THREAD_TYPES);
-    memset(rq->mutex_owners, 0, sizeof(mutex_owner_entry_t) * SCHED_MAX_THREADS);
     memset(rq->pending_suggestions, 0, sizeof(suggestion_queue_t));
 
     rq->free_entity_head = 0U;
@@ -361,7 +359,7 @@ static bh_thread_t *sched_create_bootstrap_thread(bh_process_t *parent,
   slot->thread.state = THREAD_STATE_READY;
   slot->thread.priority = priority;
   slot->thread.base_priority = priority;
-  slot->thread.time_slice_ms = SCHED_DEFAULT_SLICE_MS;
+  slot->thread.time_slice_ticks = SCHED_DEFAULT_SLICE_TICKS;
   slot->thread.bound_core_id = core;
   slot->thread.affinity_mask = (1U << core);
   slot->thread.cpu_context = &slot->context;
@@ -377,7 +375,6 @@ static bh_thread_t *sched_create_bootstrap_thread(bh_process_t *parent,
   slot->ai_ctx.thread_id = (uint32_t)slot->thread.thread_id;
   slot->thread.ai_sched_ctx = &slot->ai_ctx;
   list_init(&slot->run_node);
-  list_init(&slot->wait_node);
 
   if (kind == SCHED_BOOTSTRAP_IDLE) {
     slot->thread.flags |= BH_THREAD_FLAG_IDLE;
@@ -474,20 +471,24 @@ int sched_system_enable(void) {
 }
 
 int sched_start_local(uint32_t tick_hz) {
+  rt_pool_reserve();
   sched_rq_t *rq = sched_local_rq();
   hal_irq_state_t irq_state = hal_irq_save_disable();
   int rc = hal_timer_tick_start(tick_hz);
   rq->tick_hz = tick_hz;
   sched_tick_init(rq);
   rq->tick_running = (rc == 0);
+  if (rc == 0) hal_timer_set_next_tick(rq->tick_time + rq->tick_length);
   hal_irq_restore(irq_state);
   return rc;
 }
 
-static bh_process_t *process_create_with(const char *name, size_t memory_limit) {
+/* Takes the reference to the account, also if it fails */
+static bh_process_t *process_create_with(const char *name, struct mem_account *account) {
   (void)name;
-  process_slot_t *slot = sched_find_free_process_slot();
+  process_slot_t *slot = account ? sched_find_free_process_slot() : NULL;
   if (!slot) {
+    mem_account_put(account);
     return NULL;
   }
 
@@ -496,12 +497,20 @@ static bh_process_t *process_create_with(const char *name, size_t memory_limit) 
 
   slot->in_use = 1U;
   slot->ended = false;
+  slot->finishing = false;
   slot->process.process_id = atomic64_fetch_and_add_ptr(&g_next_process_id, 1);
   slot->process.addr_space = mm_create_address_space();
+  slot->process.old_space = NULL;
   slot->process.main_thread = NULL;
   slot->process.launch_event_cap = 0U;
   slot->process.cpu_limit = 0U;
   slot->process.priority_limit = 0U;
+#if defined(BHARAT_KMEM_ALLOCATOR_RT_POOL)
+  memset(slot->process.rt_part, 0, sizeof(slot->process.rt_part));
+#endif
+#if SCHED_HAS_BUDGETS
+  memset(slot->process.budget_on, 0, sizeof(slot->process.budget_on));
+#endif
   slot->process.launching = false;
   slot->process.ending = false;
   slot->process.threads = 0U;
@@ -513,9 +522,12 @@ static bh_process_t *process_create_with(const char *name, size_t memory_limit) 
   slot->process.end_recorded = 0U;
   slot->process.exit_endpoint = 0U;
   slot->process.security_sandbox_ctx = NULL;
-  const size_t default_limit = mem_account_default_limit();
-  slot->process.account =
-      mem_account_create(memory_limit < default_limit ? memory_limit : default_limit);
+  slot->process.exit_source = NULL;
+  slot->process.thread_run_ns = 0U;
+  slot->process.thread_send_ns = 0U;
+  slot->process.unattended = false;
+  slot->process.ended_usage = (sched_usage_t){0};
+  slot->process.account = account;
   slot->process.starter = NULL;
   slot->process.personality_data = NULL;
   slot->process.brk_start = 0;
@@ -530,7 +542,7 @@ static bh_process_t *process_create_with(const char *name, size_t memory_limit) 
   slot->process.owner_core_id = current_core;
   slot->process.object_id = slot->process.process_id;
 
-  if (!slot->process.addr_space || !slot->process.account ||
+  if (!slot->process.addr_space ||
       aspace_set_account(slot->process.addr_space, slot->process.account) != K_OK ||
       cap_table_init_for_process(&slot->process) != 0) {
     if (slot->process.addr_space) (void)aspace_destroy(slot->process.addr_space);
@@ -548,7 +560,7 @@ static bh_process_t *process_create_with(const char *name, size_t memory_limit) 
 }
 
 bh_process_t *process_create(const char *name) {
-  return process_create_with(name, (size_t)-1);
+  return process_create_with(name, mem_account_create(mem_account_default_limit()));
 }
 
 /* What a program may have of a table that all programs share */
@@ -561,8 +573,10 @@ static uint32_t object_limit(const struct mem_account *starter, mem_account_obje
 kstatus_t process_create_for(const char *name, struct mem_account *starter, bh_process_t **out) {
   kstatus_t status = mem_account_take_object(starter, MEM_ACCOUNT_PROCESSES);
   if (status != K_OK) return status;
+  const size_t limit = __atomic_load_n(&starter->limit, __ATOMIC_RELAXED);
+  const size_t default_limit = mem_account_default_limit();
   bh_process_t *process =
-      process_create_with(name, __atomic_load_n(&starter->limit, __ATOMIC_RELAXED));
+      process_create_with(name, mem_account_create(limit < default_limit ? limit : default_limit));
   if (!process) {
     mem_account_give_object(starter, MEM_ACCOUNT_PROCESSES);
     return K_ERR_NO_RESOURCES;
@@ -578,9 +592,30 @@ kstatus_t process_create_for(const char *name, struct mem_account *starter, bh_p
   return K_OK;
 }
 
+kstatus_t process_create_copy(const bh_process_t *original, bh_process_t **out) {
+  struct mem_account *account = original->account;
+  kstatus_t status = mem_account_take_object(account, MEM_ACCOUNT_PROCESSES);
+  if (status != K_OK) return status;
+  bh_process_t *process = process_create_with(NULL, mem_account_get(account));
+  if (!process) {
+    mem_account_give_object(account, MEM_ACCOUNT_PROCESSES);
+    return K_ERR_NO_RESOURCES;
+  }
+  process->starter = mem_account_get(account);
+  process->cpu_limit = original->cpu_limit;
+  process->priority_limit = original->priority_limit;
+  process->entry_point = original->entry_point;
+  process->brk_start = original->brk_start;
+  process->brk_current = original->brk_current;
+  process->personality = original->personality;
+  process->personality_ops = original->personality_ops;
+  *out = process;
+  return K_OK;
+}
 
 
-bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(void)) {
+
+static bh_thread_t *create_thread(bh_process_t *parent, void (*entry_point)(void)) {
   struct mem_account *account = parent ? parent->account : NULL;
   if (mem_account_take_object(account, MEM_ACCOUNT_THREADS) != K_OK) {
     return NULL;
@@ -620,7 +655,7 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
   slot->thread.priority = 1U;
   slot->thread.base_priority = 1U;
   slot->thread.cpu_time_consumed = 0U;
-  slot->thread.time_slice_ms = SCHED_DEFAULT_SLICE_MS;
+  slot->thread.time_slice_ticks = SCHED_DEFAULT_SLICE_TICKS;
   slot->thread.numa_affinity.policy = NUMA_POLICY_LOCAL_PREFERRED;
   slot->thread.numa_affinity.target_node = NUMA_NODE_LOCAL;
   slot->thread.numa_affinity.interleave_mask = 0U;
@@ -635,14 +670,13 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
 
   slot->thread.priority = 1U; // Default priority
   slot->thread.base_priority = 1U;
-  slot->thread.absolute_deadline_ms = 0; // 0 indicates no absolute deadline set yet
+  slot->thread.absolute_deadline_ticks = 0; // 0 indicates no absolute deadline set yet
 
   // RT attributes defaults
-  slot->thread.rt_attr.wcet_ms = 0;
-  slot->thread.rt_attr.period_ms = 0;
-  slot->thread.rt_attr.deadline_ms = 0;
+  slot->thread.rt_attr.wcet_ticks = 0;
+  slot->thread.rt_attr.period_ticks = 0;
+  slot->thread.rt_attr.deadline_ticks = 0;
 
-  slot->thread.wake_deadline_ms = 0U;
   slot->thread.context_switch_count = 0U;
   slot->creation_core_id = current_core;
 
@@ -685,7 +719,6 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
   slot->thread.ai_sched_ctx = &slot->ai_ctx;
 
   list_init(&slot->run_node);
-  list_init(&slot->wait_node);
 
   if (parent) {
     ++parent->threads;
@@ -698,6 +731,14 @@ bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(vo
   return &slot->thread;
 }
 
+/* The stack alone is larger than any reserved object. */
+bh_thread_t *thread_create_detached(bh_process_t *parent, void (*entry_point)(void)) {
+  rt_pool_setup_begin();
+  bh_thread_t *thread = create_thread(parent, entry_point);
+  rt_pool_setup_end();
+  return thread;
+}
+
 bh_thread_t *thread_create(bh_process_t *parent, void (*entry_point)(void)) {
   bh_thread_t *thread = thread_create_detached(parent, entry_point);
   if (thread && entry_point != (void (*)(void))sched_idle_task &&
@@ -706,60 +747,6 @@ bh_thread_t *thread_create(bh_process_t *parent, void (*entry_point)(void)) {
     return NULL;
   }
   return thread;
-}
-
-
-
-bh_thread_t *sched_find_mutex_owner(void *mutex) {
-  if (!mutex) {
-    return NULL;
-  }
-  uint32_t current_core = sched_current_core_or_panic();
-  sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
-  mutex_owner_entry_t *owners = (mutex_owner_entry_t *)rq->mutex_owners;
-
-  for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
-    if (owners[i].mutex == mutex) {
-      return owners[i].owner;
-    }
-  }
-
-  return NULL;
-}
-
-void sched_register_mutex_owner(void *mutex, bh_thread_t *owner) {
-  if (!mutex) {
-    return;
-  }
-  uint32_t current_core = sched_current_core_or_panic();
-  sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
-  mutex_owner_entry_t *owners = (mutex_owner_entry_t *)rq->mutex_owners;
-
-  for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
-    if (owners[i].mutex == mutex || owners[i].mutex == NULL) {
-      owners[i].mutex = mutex;
-      owners[i].owner = owner;
-      return;
-    }
-  }
-}
-
-void sched_unregister_mutex_owner(void *mutex, bh_thread_t *owner) {
-  if (!mutex) {
-    return;
-  }
-  uint32_t current_core = sched_current_core_or_panic();
-  sched_rq_t *rq = &g_cpu_locals[current_core].runqueue;
-  mutex_owner_entry_t *owners = (mutex_owner_entry_t *)rq->mutex_owners;
-
-  for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
-    if (owners[i].mutex == mutex &&
-        (owner == NULL || owners[i].owner == owner)) {
-      owners[i].mutex = NULL;
-      owners[i].owner = NULL;
-      return;
-    }
-  }
 }
 
 
@@ -779,7 +766,7 @@ void sched_update_telemetry(bh_thread_t *thread) {
     return;
   }
   uint32_t core = sched_current_core_or_panic();
-  ai_sched_collect_sample(thread->ai_sched_ctx, thread->time_slice_ms,
+  ai_sched_collect_sample(thread->ai_sched_ctx, thread->time_slice_ticks,
                           thread->cpu_time_consumed,
                           sched_run_queue_depth(core),
                           (uint32_t)thread->context_switch_count);
@@ -853,11 +840,13 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
     /* It went to sleep or blocked and was woken before it left the CPU, so it is
      * READY and off the queue. Left so, the next preemption would lose it. */
     next->state = THREAD_STATE_RUNNING;
+    sched_budget_set_timer(&g_cpu_locals[core_id].runqueue);
     hal_irq_restore(irq_state);
     return;
   }
 
   sched_rq_t* rq = &g_cpu_locals[core_id].runqueue;
+  sched_charge_time(rq);
 
   if (current && current != rq->idle_thread &&
       current->state == THREAD_STATE_RUNNING) {
@@ -867,19 +856,31 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
         current->state = THREAD_STATE_READY;
         curr_entity->state = THREAD_STATE_READY;
         sched_invariant_on_enqueue(current, core_id);
+        bool rests = false;
         if (rq->policy == SCHED_POLICY_CLOUD_FAIR) {
             sched_cfs_enqueue(rq, current);
         } else if (rq->policy == SCHED_POLICY_EDF) {
             sched_edf_enqueue(rq, current);
         } else {
             curr_entity->priority = current->priority;
-            list_add(&curr_entity->run_node, &rq->ready_queue[current->priority]);
-            sched_ready_bitmap_set(rq, current->priority);
+            rests = sched_budget_makes_wait(current, curr_entity);
+            if (!rests) {
+                list_add(&curr_entity->run_node, &rq->ready_queue[current->priority]);
+                sched_ready_bitmap_set(rq, current->priority);
+            }
         }
-        curr_entity->is_on_runqueue = 1U;
-        rq->runnable_count++;
+        if (!rests) {
+            curr_entity->is_on_runqueue = SCHED_ON_READY_QUEUE;
+            rq->runnable_count++;
+        }
         sched_validate_rq(rq);
     }
+  }
+
+  if (current && current->state == THREAD_STATE_READY) {
+    current->usage.preempts++;
+  } else if (current && current->state != THREAD_STATE_TERMINATED) {
+    current->usage.waits++;
   }
 
   if (rq->move_needs_switch) {
@@ -911,6 +912,7 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
   next->state = THREAD_STATE_RUNNING;
   sched_account_context_switch(rq, next);
   g_cpu_locals[core_id].runqueue.current_thread = next;
+  sched_budget_set_timer(rq);
   sched_publish_load(rq);
   /* Owner-core state: privilege-entry assembly consumes this stack top. */
   g_cpu_locals[core_id].kernel_stack =
@@ -1012,15 +1014,15 @@ struct capability_table *sched_current_cap_table(void) {
   return p ? (struct capability_table *)p->security_sandbox_ctx : NULL;
 }
 
-uint64_t sched_get_ticks(void) { return g_cpu_locals[sched_current_core_or_panic()].runqueue.total_ticks; }
+uint64_t sched_get_ticks(void) { return sched_tick_now(sched_local_rq()); }
 
 
 
 
 
 
-int sched_sys_sleep(uint64_t millis) {
-  sched_sleep(millis);
+int sched_sys_sleep(uint64_t ticks) {
+  sched_sleep(ticks);
   return 0;
 }
 
@@ -1245,7 +1247,7 @@ kstatus_t sched_completion_publish(uint16_t origin_cpu, uint16_t slot, uint32_t 
 }
 
 void sched_log_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint64_t tid, uint32_t epoch, uint16_t cmd_type, uint16_t outcome, int32_t result) {
-  if (!rq) return;
+  if (!rq || SCHED_RECENT_TXN_COUNT == 0U) return;
   uint32_t head = rq->recent_txn_head;
   sched_recent_txn_t *txn = &rq->recent_txns[head];
 
@@ -1257,7 +1259,7 @@ void sched_log_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint64_t tid, uint
   txn->result = result;
   txn->completed_tick = rq->total_ticks;
 
-  rq->recent_txn_head = (head + 1) % SCHED_RECENT_TXN_COUNT;
+  rq->recent_txn_head = (head + 1U < SCHED_RECENT_TXN_COUNT) ? head + 1U : 0U;
 }
 
 bool sched_find_txn(sched_rq_t *rq, sched_cmd_handle_t handle, uint16_t *out_outcome, int32_t *out_result) {

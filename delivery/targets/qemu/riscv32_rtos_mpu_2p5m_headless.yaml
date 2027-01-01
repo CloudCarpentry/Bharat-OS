@@ -1,0 +1,81 @@
+# Compact real-time image on a single-CPU RV32 MPU device within 2.5 MiB (2560 KiB) of RAM.
+#
+#   0x80000000 - 0x800D8000  kernel ELF (~864 KiB static)
+#   0x800D8000 - 0x80140000  free kernel / PMM RAM (~416 KiB)
+#   0x80140000 - 0x80160000  at most 128 KiB of boot modules (QEMU places initrd at ram_size / 2 = 0x80140000)
+#   0x80160000 - 0x80240000  896 KiB MPU user window (16 KiB contiguous + absolute alignment)
+#   0x80240000 - 0x80280000  free RAM + QEMU-generated FDT at top of 2.5 MiB RAM
+name: riscv32_rtos_mpu_2p5m_headless
+kind: qemu_target
+
+arch: riscv32
+board: virt
+device_profile: rtos
+personality_profile: native
+execution_profile: rt
+
+userspace:
+  runtime_model: static
+
+build:
+  cmake_preset: riscv32-qemu-mmu-lite-headless
+  cmake_defs:
+    BHARAT_MAX_CORES: 1
+    BHARAT_USER_IMAGE_BASE: "0x80160000"
+    BHARAT_MPU_USER_SIZE: "0xE0000"
+    BHARAT_ARCH_FAMILY: RISCV32
+    BHARAT_DEVICE_PROFILE: RTOS
+    BHARAT_PERSONALITY_PROFILE: NATIVE
+    BHARAT_TARGET_BOARD: virt
+    BHARAT_BOOT_GUI: OFF
+    BHARAT_PROFILE_MMU_FULL: OFF
+    BHARAT_PROFILE_MMU_LITE: OFF
+    BHARAT_PROFILE_MPU_ONLY: ON
+    BHARAT_ENABLE_MMU: OFF
+    BHARAT_ENABLE_MPU: ON
+    BHARAT_ENABLE_ADVANCED_VM: OFF
+    BHARAT_ENABLE_IOMMU: OFF
+    BHARAT_ENABLE_DMA_MAP: OFF
+    BHARAT_ENABLE_COW: OFF
+    BHARAT_ENABLE_DEMAND_PAGING: OFF
+    BHARAT_ENABLE_SHARED_MEMORY: OFF
+    BHARAT_ENABLE_NUMA: OFF
+    BHARAT_ENABLE_MEMORY_STATS: OFF
+
+kernel:
+  canonical_artifacts:
+    elf: kernel/kernel.elf
+    map: kernel/kernel.map
+
+boot:
+  protocol: opensbi_payload
+  artifact_format: elf
+  init_module_region:
+    name: qemu-initrd-boot-programs
+    origin: 0x80140000
+    length: 0x20000
+    alignment: 0x1000
+    next_region: user-window
+  dtb:
+    mode: qemu_generated
+
+package:
+  transforms: []
+
+run:
+  backend: qemu
+  machine: virt
+  memory: 2560K
+  nographic: true
+  serial:
+    - stdio
+  boot_artifact: kernel/kernel.elf
+  # The kernel itself runs in machine mode, so there is no firmware.
+  extra_args:
+    - "-bios"
+    - "none"
+
+debug:
+  backend: gdb_remote
+  stop_on_entry: false
+  gdb_port: 1234

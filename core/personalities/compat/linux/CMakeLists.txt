@@ -6,11 +6,20 @@ add_library(bharatos_personality_linux STATIC
     linux_process.c
     linux_start.c
     linux_thread.c
+    linux_family.c
+    linux_copy.c
+    linux_exec.c
+    linux_group.c
+    linux_schedule.c
+    linux_signal.c
+    linux_signal_frame.c
+    linux_stop.c
     linux_futex.c
     linux_pipe.c
     linux_eventfd.c
     linux_timerfd.c
     linux_epoll.c
+    linux_wait.c
     linux_procfs.c
 )
 

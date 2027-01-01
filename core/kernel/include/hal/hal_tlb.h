@@ -22,6 +22,9 @@ typedef struct hal_tlb_caps {
     bool supports_broadcast_flush;
     bool supports_asid_selective_flush;
     bool supports_lazy_generation_model;
+    /* When unmap_page(), protect_page() or a map_page() that replaces a page returns, no CPU knows
+     * the old translation any more */
+    bool page_changes_reach_all_cpus;
 } hal_tlb_caps_t;
 
 // Architecture-neutral TLB Invalidation API
@@ -44,6 +47,9 @@ typedef struct hal_tlb_ops {
     kstatus_t (*flush_page_broadcast)(uint16_t asid, virt_addr_t vaddr);
     kstatus_t (*flush_range_broadcast)(uint16_t asid, virt_addr_t start, size_t len);
     kstatus_t (*flush_all_broadcast)(uint16_t asid);
+    /* Optional, for a backend whose set_root() forgets all pages of programs: the same for
+     * these CPUs only, because no other can know the range */
+    kstatus_t (*flush_cpus)(uint64_t cpus, virt_addr_t start, size_t len);
 } hal_tlb_ops_t;
 
 extern hal_tlb_ops_t *active_hal_tlb;

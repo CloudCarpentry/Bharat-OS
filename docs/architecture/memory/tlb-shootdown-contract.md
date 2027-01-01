@@ -27,6 +27,10 @@ A backend that sets `supports_broadcast_flush` never sends a message. `vmm_send_
 
 On ARM64 the page table code itself uses `dsb ishst`, `tlbi vaae1is`, `dsb ish`, `isb`. So `unmap_page`, `protect_page` and a `map_page` that replaces an entry leave no stale translation on any CPU. Changing a valid entry goes through an invalid one in between, except when a block is split into an identical table, because the kernel may be running from that block. TTBR0 carries no ASID, so invalidating one address space invalidates all.
 
+Each `dsb ish` waits until every CPU has answered. `hal_pt_unmap_range()` therefore clears all entries first and waits once. With `FEAT_TLBIRANGE` (ARMv8.4) one `tlbi rvaae1is` names up to 64 pages, otherwise there is one `tlbi vaae1is` for each. Above 64 pages everything is invalidated. `demand_region_close()` passes pages that follow each other as one range. A change of access rights still takes one wait per page.
+
+A backend that works like this sets `page_changes_reach_all_cpus`. Code that has changed page tables calls `tlb_invalidate_changed()`, which then has nothing left to do. `tlb_invalidate_all()` always flushes.
+
 ARM32 uses `TLBIMVAAIS` and `TLBIALLIS` the same way, but from the TLB operations, not from the page table code. An empty second-level table is kept until its address space goes, because another CPU can still hold a pointer to it.
 
 The four-CPU boot check behind `SMP_TLB_MASK` replaces kernel pages from every CPU in turn and fails if any CPU still reads an old one. It does not cover user addresses, and QEMU does not model table walk caches, so the order in which emptied tables are freed rests on review.
@@ -36,6 +40,8 @@ These set `supports_broadcast_flush` too, and give the same guarantee: the opera
 
 - **RISC-V** calls the firmware's remote fence (SBI RFENCE) for all harts. The machine-mode MPU build has no TLB.
 - **x86_64** asks the other CPUs with an interrupt and waits (`core/arch/x86/x86_64/tlb_request.c`). A CPU answers from the interrupt, or from `arch_cpu_relax()` while it waits for something else with interrupts off. If one does not answer within 2 seconds the flush fails, because that CPU may still use the old mapping. Later flushes fail without waiting until that CPU has flushed everything, which it does when it next answers. A CPU joins after the boot CPU releases it and flushes everything at that moment.
+
+Both ask only the CPUs that can know the pages (`flush_cpus` in `hal_tlb.h`). For the range of a program these are the CPUs in the `active_mask` of its address space, because loading another root forgets all pages of programs. All CPUs are asked for kernel mappings, for a range that is not entirely the program's, and for a space that is poisoned or ending. The bit in the mask is set before the root is loaded, and the mask is read after the page table has changed, each with a full barrier. So a CPU is either asked, or reads the changed table. A backend that keeps pages of a program after another root is loaded, for example by address space numbers, must not offer `flush_cpus` without a mask of its own.
 
 Every root copies the kernel's top-level entries. `prepare_kernel_root` fills them in once and they never change, so a later kernel mapping reaches all address spaces.
 

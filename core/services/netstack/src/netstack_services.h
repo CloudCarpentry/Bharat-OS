@@ -6,6 +6,10 @@
 #include "net/dns_client.h"
 
 #define NETSTACK_DNS_LOCAL_PORT 53053u
+/* Entropy-derived ephemeral DNS UDP source port range (RFC 6335 dynamic). */
+#define NETSTACK_DNS_PORT_MIN 49152u
+#define NETSTACK_DNS_PORT_RANGE 16384u
+#define NETSTACK_DNS_PORT_ATTEMPTS 8u
 
 /*
  * Connects the freestanding DHCP (RFC 2131) and DNS (RFC 1035) clients in

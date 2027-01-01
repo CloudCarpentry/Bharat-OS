@@ -166,11 +166,12 @@ def test_validate_boot_contract():
 
 @patch("tools.build.validators.validate_boot_contract")
 @patch("tools.build.validators.validate_arch_profile_contract")
+@patch("tools.build.validators.validate_execution_profile_contract")
 @patch("tools.build.validators.validate_footprint_contract")
 @patch("tools.build.validators.validate_run_contract")
 @patch("tools.build.validators.validate_flash_contract")
 def test_validate_resolved_target(
-    mock_flash, mock_run, mock_footprint, mock_arch, mock_boot
+    mock_flash, mock_run, mock_footprint, mock_exec, mock_arch, mock_boot
 ):
     # Test qemu_target
     target = create_mock_target(kind="qemu_target")
@@ -178,6 +179,7 @@ def test_validate_resolved_target(
 
     mock_boot.assert_called_once_with(target)
     mock_arch.assert_called_once_with(target)
+    mock_exec.assert_called_once_with(target)
     mock_footprint.assert_not_called()
     mock_run.assert_called_once_with(target)
     mock_flash.assert_not_called()
@@ -185,6 +187,7 @@ def test_validate_resolved_target(
     # Reset mocks
     mock_boot.reset_mock()
     mock_arch.reset_mock()
+    mock_exec.reset_mock()
     mock_run.reset_mock()
 
     # Test board_target
@@ -193,6 +196,7 @@ def test_validate_resolved_target(
 
     mock_boot.assert_called_once_with(target)
     mock_arch.assert_called_once_with(target)
+    mock_exec.assert_called_once_with(target)
     mock_footprint.assert_not_called()
     mock_run.assert_not_called()
     mock_flash.assert_called_once_with(target)
@@ -200,6 +204,7 @@ def test_validate_resolved_target(
     # Test with repo_root
     mock_boot.reset_mock()
     mock_arch.reset_mock()
+    mock_exec.reset_mock()
     mock_flash.reset_mock()
 
     from pathlib import Path
@@ -209,6 +214,7 @@ def test_validate_resolved_target(
 
     mock_boot.assert_called_once_with(target)
     mock_arch.assert_called_once_with(target)
+    mock_exec.assert_called_once_with(target)
     mock_footprint.assert_called_once_with(target, repo_root)
     mock_run.assert_not_called()
     mock_flash.assert_not_called()

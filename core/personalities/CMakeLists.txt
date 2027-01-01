@@ -2,15 +2,17 @@ cmake_minimum_required(VERSION 3.20)
 project(BharatOS_Personalities C ASM)
 
 add_subdirectory(runtime)
-add_subdirectory(abi/linux)
-add_subdirectory(abi/windows)
 add_subdirectory(native)
 
-if(BHARAT_ENABLE_SUBSYS_LINUX)
+# The kernel takes the Linux layer in only with the second switch, and without it has no room in
+# its threads for what the layer keeps there
+if(BHARAT_ENABLE_SUBSYS_LINUX AND BHARAT_ENABLE_COMPAT_LINUX)
+    add_subdirectory(abi/linux)
     add_subdirectory(compat/linux)
 endif()
 
 if(BHARAT_ENABLE_SUBSYS_WINDOWS)
+    add_subdirectory(abi/windows)
     add_subdirectory(compat/windows)
 endif()
 
@@ -31,7 +33,7 @@ if(BHARAT_ENABLE_PERSONALITIES)
     )
 endif()
 
-if(BHARAT_ENABLE_SUBSYS_LINUX)
+if(BHARAT_ENABLE_SUBSYS_LINUX AND BHARAT_ENABLE_COMPAT_LINUX)
     target_link_libraries(bharatos_personalities INTERFACE bharatos_personality_linux bharatos_personality_abi_linux)
 endif()
 

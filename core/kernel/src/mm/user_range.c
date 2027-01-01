@@ -18,7 +18,6 @@ static kstatus_t range_check(address_space_t *aspace, uintptr_t ptr, uintptr_t l
         if ((region->prot & needed) != needed) return K_ERR_DENIED;
         uintptr_t region_last = region->base + (region->length - 1U);
         if (missing == MISSING_PAGES_REPORT) {
-            if ((region->region_flags & VM_REGION_FLAG_COW) != 0U) return K_ERR_AGAIN;
             if (vm_region_is_filled_on_touch(region)) *out_missing = true;
         } else if (vm_region_is_filled_on_touch(region)) {
             kstatus_t status = vm_fill_range(aspace, region, ptr,
@@ -31,11 +30,14 @@ static kstatus_t range_check(address_space_t *aspace, uintptr_t ptr, uintptr_t l
     }
 }
 
-/* A page that is there stays until the program gives the memory back */
-static bool pages_are_present(const address_space_t *aspace, uintptr_t ptr, uintptr_t last) {
+/* A page that is there stays until the program gives the memory back, but another one may take its
+ * place when the program is copied. The copy then faults, and is repeated at home. */
+static bool pages_are_present(const address_space_t *aspace, uintptr_t ptr, uintptr_t last,
+                              bool writes) {
     const uintptr_t last_page = last & ~(uintptr_t)(PAGE_SIZE - 1U);
     for (uintptr_t page = ptr & ~(uintptr_t)(PAGE_SIZE - 1U);; page += PAGE_SIZE) {
-        if (!demand_page_is_present(aspace, page)) return false;
+        if (!(writes ? demand_page_is_writable(aspace, page)
+                     : demand_page_is_present(aspace, page))) return false;
         if (page == last_page) return true;
     }
 }
@@ -43,7 +45,7 @@ static bool pages_are_present(const address_space_t *aspace, uintptr_t ptr, uint
 /*
  * The home CPU of the program changes the regions, and holds the lock meanwhile. Another
  * CPU may only look, and must not wait for the lock: its holder may be waiting for that
- * CPU to flush its TLB. A copy-on-write page needs a change, which only home may make.
+ * CPU to flush its TLB. A page that is missing or shared needs a change, which only home may make.
  */
 static bool range_is_valid_from_here(address_space_t *aspace, uintptr_t ptr, uintptr_t last,
                                      uint32_t needed) {
@@ -55,7 +57,8 @@ static bool range_is_valid_from_here(address_space_t *aspace, uintptr_t ptr, uin
         spin_unlock(&aspace->lock);
     }
     hal_irq_restore(irq_state);
-    return valid && (!missing || pages_are_present(aspace, ptr, last));
+    return valid &&
+           (!missing || pages_are_present(aspace, ptr, last, (needed & VM_PROT_WRITE) != 0U));
 }
 
 /*

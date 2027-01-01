@@ -18,6 +18,7 @@
 #include "mm/aspace.h"
 #include "sched/sched.h"
 #include "linux_syscall_numbers_x86_64.h"
+#include "../../host/mm/aspace_change_stub.h"
 
 // Mock kernel structures
 static bh_process_t g_test_proc;
@@ -150,7 +151,9 @@ int main(void) {
     assert(ret == 0);
     printf("  read after write-end close -> 0 (EOF ok)\n");
 
-    // Close read end -> create another pipe to test EPIPE
+    // Close read end -> create another pipe to test EPIPE, which a program sees if it ignores SIGPIPE
+    const uintptr_t ignore[4] = {LINUX_SIG_IGN};
+    assert(linux_syscall_handler(LINUX_X86_64_SYS_RT_SIGACTION, LINUX_SIGPIPE, (long)ignore, 0, 8, 0, 0) == 0);
     int pipefd2[2];
     assert(linux_syscall_handler(LINUX_X86_64_SYS_PIPE2, (long)pipefd2, 0, 0, 0, 0, 0) == 0);
     assert(linux_syscall_handler(LINUX_X86_64_SYS_CLOSE, pipefd2[0], 0, 0, 0, 0, 0) == 0);
@@ -333,7 +336,7 @@ int main(void) {
     assert(linux_syscall_handler(LINUX_X86_64_SYS_CLOSE, 15, 0, 0, 0, 0, 0) == 0);
     assert(linux_syscall_handler(LINUX_X86_64_SYS_CLOSE, devzero, 0, 0, 0, 0, 0) == 0);
 
-    // The kernel cannot copy a program yet, and the stub of this test starts no thread
+    // The stub of this test copies no program, as an MPU build, and starts no thread
     ret = linux_syscall_handler(LINUX_X86_64_SYS_FORK, 0, 0, 0, 0, 0, 0);
     assert(ret == -38 /* ENOSYS */);
     ret = linux_syscall_handler(LINUX_X86_64_SYS_CLONE, 0x10000 /* CLONE_THREAD */, 0, 0, 0, 0, 0);
@@ -342,8 +345,8 @@ int main(void) {
 
     // A program cannot be replaced by another one yet
     ret = linux_syscall_handler(LINUX_X86_64_SYS_EXECVE, (long)"/bin/sh", 0, 0, 0, 0, 0);
-    assert(ret == -38);
-    printf("  execve('/bin/sh') -> ENOSYS\n");
+    assert(ret == -2);
+    printf("  execve('/bin/sh') -> ENOENT\n");
 
     printf("\n====================================================================\n");
     printf("[PASS] All Phase 4 Linux Ecosystem Features Verified Successfully!\n");

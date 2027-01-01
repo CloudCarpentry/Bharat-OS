@@ -17,9 +17,20 @@
 #define MK_MAX_PAYLOAD_WORDS 8U
 #define MK_MSG_TYPE_AI_SUGGESTION 1U
 #define MK_MAX_CORES (MAX_CPUS < 8U ? MAX_CPUS : 8U)
-/* One for each ordered pair of CPUs, and 8 more */
-#define MK_MAX_CHANNELS (MK_MAX_CORES * (MK_MAX_CORES - 1U) + 8U)
+#ifdef BHARAT_CONFIG_MK_AUX_CHANNELS
+#define MK_AUX_CHANNELS ((uint32_t)BHARAT_CONFIG_MK_AUX_CHANNELS)
+#else
+#define MK_AUX_CHANNELS 8U
+#endif
+
+#ifdef BHARAT_CONFIG_MK_RING_CAPACITY
+#define MK_DEFAULT_RING_CAPACITY ((uint32_t)BHARAT_CONFIG_MK_RING_CAPACITY)
+#else
 #define MK_DEFAULT_RING_CAPACITY 32U
+#endif
+
+/* One for each ordered pair of CPUs, plus profile-configured auxiliary channels */
+#define MK_MAX_CHANNELS (MK_MAX_CORES * (MK_MAX_CORES - 1U) + MK_AUX_CHANNELS)
 
 typedef struct {
   urpc_msg_t backing_buffer[MK_DEFAULT_RING_CAPACITY];

@@ -7,9 +7,30 @@ IPC, thread moves, capability operations, TLB flushes, the start and end of thre
 programs, and what they take in memory, with one CPU and with four. The same QEMU limits as
 below apply. `quality/benchmarks/linux/linux_compare.c` measures the same on Linux, and
 `tools/bench/run_arch_comparison.py` (with `quality/benchmarks/linux/linux_personality_bench.c`)
-compares Bharat-OS Native, Bharat-OS Linux Personality, and actual Linux across architectures.
+compares Bharat-OS Native, Bharat-OS Linux Personality, actual Linux (MMU/MMU-Lite targets),
+and RTOS peers such as Zephyr/FreeRTOS/RTEMS (lower-hardware MPU targets) across all 7
+architecture + memory-model configurations (`x86_64`, `arm64`, `riscv64` MMU-Full; `arm32` and
+`riscv32` MMU-Lite and MPU) on both Windows and Linux, with page faults, waits and moves
+between CPUs for each operation. Use `--list` to view the full matrix, filter with
+`--arch`, `--memory-model`, or `--config`, or run `tools/bench/prepare_linux_kernels.sh` on
+Linux/WSL to fetch Ubuntu Linux kernels into `build/linux-kernels/`. For on-demand CI runs,
+trigger the manual `.github/workflows/benchmark-comparison.yml` workflow.
+`tools/bench/run_bench_diff.py --against <commit>` measures two versions in turn on the same
+machine and fails if an operation became slower.
 See `docs/architecture/kernel/smp-performance-baseline.md` and
 `docs/architecture/kernel/multi-arch-linux-comparison.md` for the results and what follows from them.
+
+## Response times of real-time programs
+
+`tools/bench/run_response_bench.py` boots the `arm64_*_response_bench` targets, one for each execution mode, with four
+CPUs. It measures how soon a program with a real-time priority runs, alone and beside ordinary programs, and how long
+the kernel keeps interrupts off, holds spinlocks and stays in the kernel without a thread switch. It also measures what
+ticks and messages of other CPUs take from such a program, and how long a program runs on after its budget is used up.
+At the end it measures how long such a program waits for a service of lower priority, which step 1 of ADR-062 asks for.
+`--urgent-requests` repeats it with `BHARAT_IPC_URGENT_REQUESTS`, and `--caller-pays` with `BHARAT_IPC_CALLER_PAYS` too.
+`--count-instructions` repeats it without the noise of the host. `--load-cpus 1` runs the ordinary programs only beside the measured one,
+so that the times contain less waiting for other guest CPUs, and `--load-kib` chooses how much memory each of them takes and gives back at a time. The results are in
+`docs/architecture/kernel/scheduler/realtime.md` and `docs/reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md`. They are emulator measurements and no guaranteed worst case.
 
 # HMEM and Tensor benchmark suite
 

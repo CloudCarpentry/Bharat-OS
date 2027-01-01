@@ -1,0 +1,22 @@
+{
+  "id": "modem_reset",
+  "name": "Modem reset",
+  "description": "Simulated controlled modem reset and recovery.",
+  "seed": 112,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "ready",
+    "reg_state": "home",
+    "rat": "lte",
+    "operator_name": "BharatSim",
+    "rssi": 20,
+    "ber": 99
+  },
+  "events": [
+    {"at_ms": 3, "type": "reset", "delay_ms": 0}
+  ],
+  "commands": [
+    {"at_ms": 0, "command": "AT", "read_bytes": 32},
+    {"at_ms": 5, "command": "AT", "read_bytes": 32}
+  ]
+}

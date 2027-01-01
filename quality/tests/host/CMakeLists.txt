@@ -19,6 +19,38 @@ include_directories(
     ${CMAKE_SOURCE_DIR}
 )
 
+# BH-AI-005A bounded native CPU inference host test
+add_executable(test_native_inference
+    test_native_inference.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_inference.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_model_demo.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_model_format.c
+)
+target_include_directories(test_native_inference PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures
+    ${CMAKE_SOURCE_DIR}/experience/apps/native_inference_demo
+)
+target_compile_options(test_native_inference PRIVATE -Wall -Wextra)
+add_test(NAME host_test_native_inference COMMAND test_native_inference)
+set_tests_properties(host_test_native_inference PROPERTIES LABELS "ai;inference")
+add_test(NAME host_test_bh_model_pack
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/quality/tests/host/test_bh_model_pack.py")
+set_tests_properties(host_test_bh_model_pack PROPERTIES LABELS "ai;inference;python")
+
+add_executable(bench_native_inference
+    bench_native_inference.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_inference.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_model_demo.c
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference/bh_model_format.c
+)
+target_include_directories(bench_native_inference PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/inference
+    ${CMAKE_SOURCE_DIR}/experience/apps/native_inference_demo
+)
+target_compile_options(bench_native_inference PRIVATE -Wall -Wextra)
+
 option(BHARAT_HOST_TESTS_TLB_ONLY "Build only focused TLB shootdown host tests" OFF)
 
 # ── Bounded TLB Shootdown Host Tests (Epic #796) ───────────────────────────
@@ -82,6 +114,17 @@ target_compile_definitions(test_user_range PRIVATE BHARAT_HOST_TEST=1)
 target_compile_options(test_user_range PRIVATE -UNDEBUG)
 add_test(NAME host_test_user_range COMMAND test_user_range)
 set_tests_properties(host_test_user_range PROPERTIES LABELS "mm;security")
+
+add_executable(test_addr_token
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_addr_token_host.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/security/address_token.c
+)
+target_include_directories(test_addr_token PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(test_addr_token PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_addr_token PRIVATE -Wall -Wextra -ffunction-sections -fdata-sections)
+target_link_options(test_addr_token PRIVATE -Wl,--gc-sections)
+add_test(NAME host_test_addr_token COMMAND test_addr_token)
+set_tests_properties(host_test_addr_token PROPERTIES LABELS "mm;security")
 
 # They use a small part of their kernel file. The linker drops the rest with its references.
 add_executable(test_syscall_cpu
@@ -214,6 +257,18 @@ target_include_directories(host_test_cap_format PRIVATE
     "${CMAKE_SOURCE_DIR}/interface/include")
 add_test(NAME host_test_cap_format COMMAND host_test_cap_format)
 
+add_executable(host_test_cap_validate_incomplete_config
+    test_cap_validate_incomplete_config.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_authz.c
+)
+target_include_directories(host_test_cap_validate_incomplete_config PRIVATE
+    "${CMAKE_SOURCE_DIR}/core/lib/cap/include"
+    "${CMAKE_SOURCE_DIR}/interface/include")
+target_compile_options(host_test_cap_validate_incomplete_config PRIVATE -UNDEBUG)
+add_test(NAME host_test_cap_validate_incomplete_config COMMAND host_test_cap_validate_incomplete_config)
+set_tests_properties(host_test_cap_validate_incomplete_config PROPERTIES LABELS "capability;security")
+
 add_executable(host_test_cap_generation_production test_cap_generation_policy.c)
 target_include_directories(host_test_cap_generation_production PRIVATE
     "${CMAKE_SOURCE_DIR}/core/kernel/include")
@@ -236,6 +291,7 @@ add_executable(test_capability_ownership
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_access.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_copies.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_remote.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/process/executable_image.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/memory_object.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/fabric/mk_mpsc_ring.c
@@ -273,6 +329,28 @@ target_include_directories(test_id_allocator PRIVATE
 )
 add_test(NAME host_test_id_allocator COMMAND test_id_allocator)
 set_tests_properties(host_test_id_allocator PROPERTIES LABELS "capability")
+
+add_executable(test_id_allocator_fallback ../core/ds/test_bh_id_allocator.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_id_allocator.c)
+target_include_directories(test_id_allocator_fallback PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_id_allocator_fallback PRIVATE BHARAT_BITMAP_PORTABLE_FALLBACK=1)
+add_test(NAME host_test_id_allocator_fallback COMMAND test_id_allocator_fallback)
+set_tests_properties(host_test_id_allocator_fallback PROPERTIES LABELS "capability;ds")
+
+add_executable(test_bh_bitmap_fallback ../core/ds/test_bh_bitmap.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_bitmap.c)
+target_include_directories(test_bh_bitmap_fallback PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_bh_bitmap_fallback PRIVATE BHARAT_BITMAP_PORTABLE_FALLBACK=1)
+add_test(NAME host_test_bh_bitmap_fallback COMMAND test_bh_bitmap_fallback)
+set_tests_properties(host_test_bh_bitmap_fallback PROPERTIES LABELS "core;ds")
 
 foreach(bh_ds_test
     test_bh_bitmap
@@ -379,6 +457,26 @@ target_include_directories(host_test_display_handoff PRIVATE
 target_compile_definitions(host_test_display_handoff PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_display_handoff COMMAND host_test_display_handoff)
 
+add_test(NAME host_test_personality_component_policy
+    COMMAND ${CMAKE_COMMAND}
+        -DREPO_ROOT=${CMAKE_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/personality_component_policy
+        -P ${CMAKE_SOURCE_DIR}/quality/tests/host/cmake/test_component_policy.cmake
+)
+set_tests_properties(host_test_personality_component_policy PROPERTIES
+    LABELS "cmake;config"
+)
+
+add_executable(host_test_media_player
+    test_media_player.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/media/player/native_player.c
+)
+target_include_directories(host_test_media_player PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+add_test(NAME host_test_media_player COMMAND host_test_media_player)
+set_tests_properties(host_test_media_player PROPERTIES LABELS "media;core")
+
 add_executable(host_test_edid test_edid.c ${CMAKE_SOURCE_DIR}/core/kernel/src/display/edid.c)
 target_include_directories(host_test_edid PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
 add_test(NAME host_test_edid COMMAND host_test_edid)
@@ -446,6 +544,19 @@ set_property(SOURCE ${CMAKE_SOURCE_DIR}/core/kernel/src/device/input_handoff.c A
     COMPILE_DEFINITIONS pci_enumerate=bh_test_pci_enumerate
                         pci_get_device_list=bh_test_pci_get_device_list)
 
+add_executable(host_test_pci_interrupt test_pci_interrupt.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/device/pci_interrupt.c)
+target_include_directories(host_test_pci_interrupt BEFORE PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/boot/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface
+    ${CMAKE_BINARY_DIR}/generated/include)
+target_compile_definitions(host_test_pci_interrupt PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_pci_interrupt COMMAND host_test_pci_interrupt)
+
 add_executable(host_test_watchdog test_watchdog.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/device/watchdog.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/device/virtual_watchdog.c
@@ -493,7 +604,9 @@ set_tests_properties(host_test_sched_selection PROPERTIES LABELS "scheduler")
 add_executable(host_test_sched_retire
     sched/test_sched_retire.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c)
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_deadline.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
+    ${CMAKE_SOURCE_DIR}/core/lib/rbtree/rbtree.c)
 target_include_directories(host_test_sched_retire PRIVATE
     ${CMAKE_SOURCE_DIR}/core/kernel/include
     ${CMAKE_SOURCE_DIR}/core/kernel/src/sched
@@ -508,39 +621,147 @@ target_compile_definitions(host_test_sched_retire PRIVATE TESTING=1)
 add_test(NAME host_test_sched_retire COMMAND host_test_sched_retire)
 set_tests_properties(host_test_sched_retire PROPERTIES LABELS "scheduler")
 
-add_executable(host_test_sched_migration
-    sched/test_sched_migration.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_core.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_migrate.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_cpu_watch.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_idle.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_wait.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_thread.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_pi.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_policy.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_gp.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_rt.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_completion_protocol.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/constraint_apply.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_invariants.c
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_test_support.c
-    ${CMAKE_SOURCE_DIR}/core/lib/rbtree/rbtree.c)
-target_include_directories(host_test_sched_migration PRIVATE
-    ${CMAKE_SOURCE_DIR}/core/kernel/include
-    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched
-    ${CMAKE_SOURCE_DIR}/core/hal/include
-    ${CMAKE_SOURCE_DIR}/core/lib/include
-    ${CMAKE_SOURCE_DIR}/core/boot/include
-    ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
-    ${CMAKE_BINARY_DIR}/generated/include
-    ${CMAKE_SOURCE_DIR}/interface/include
-    ${CMAKE_BINARY_DIR}/generated/include)
-target_compile_definitions(host_test_sched_migration PRIVATE TESTING=1 BHARAT_ENABLE_KERNEL_SELFTESTS=1)
-add_test(NAME host_test_sched_migration COMMAND host_test_sched_migration)
-set_tests_properties(host_test_sched_migration PROPERTIES LABELS "scheduler")
+# The queue of deadlines in both forms, against a simple model
+foreach(form IN ITEMS list tree)
+    add_executable(host_test_sched_deadline_${form}
+        sched/test_sched_deadline.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_deadline.c
+        ${CMAKE_SOURCE_DIR}/core/lib/rbtree/rbtree.c)
+    target_include_directories(host_test_sched_deadline_${form} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/hal/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/core/boot/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include)
+    target_compile_definitions(host_test_sched_deadline_${form} PRIVATE
+        SCHED_DEADLINE_LIST=$<STREQUAL:${form},list>)
+    add_test(NAME host_test_sched_deadline_${form} COMMAND host_test_sched_deadline_${form})
+    set_tests_properties(host_test_sched_deadline_${form} PROPERTIES LABELS "scheduler")
+endforeach()
+
+# add_sched_test(name source [cpus profile]): the scheduler's own sources, with the configuration
+# of the build or for that many CPUs and that memory profile
+function(add_sched_test sched_test source)
+    add_executable(${sched_test}
+        ${source}
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_core.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_migrate.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_cpu_watch.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_idle.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_budget.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_queue.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_deadline.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_runqueue.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_wait.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_thread.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_pi.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_policy.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_gp.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_rt.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_completion_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/constraint_apply.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_invariants.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/sched_test_support.c
+        ${CMAKE_SOURCE_DIR}/core/lib/rbtree/rbtree.c)
+    target_include_directories(${sched_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched
+        ${CMAKE_SOURCE_DIR}/core/hal/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/core/boot/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include)
+    target_compile_definitions(${sched_test} PRIVATE TESTING=1 BHARAT_ENABLE_KERNEL_SELFTESTS=1)
+    add_test(NAME ${sched_test} COMMAND ${sched_test})
+    set_tests_properties(${sched_test} PROPERTIES LABELS "scheduler")
+    if(ARGC GREATER 2)
+        target_include_directories(${sched_test} BEFORE PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/sched/config)
+        target_compile_definitions(${sched_test} PRIVATE
+            TEST_SUPPORTED_CORES=${ARGV2} TEST_PROFILE_${ARGV3}=1)
+    endif()
+endfunction()
+add_sched_test(host_test_sched_migration sched/test_sched_migration.c)
+add_sched_test(host_test_sched_local sched/test_sched_local.c)
+add_sched_test(host_test_sched_budget sched/test_sched_budget.c)
+target_compile_definitions(host_test_sched_budget PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+add_sched_test(host_test_sched_exact_waits sched/test_sched_exact_waits.c)
+add_sched_test(host_test_sched_budget_timer sched/test_sched_budget_timer.c)
+target_compile_definitions(host_test_sched_budget_timer PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+# 2 ms of 10 on CPU 0, nothing on CPU 1, and 1 ms on all others
+add_sched_test(host_test_sched_system_time sched/test_sched_system_time.c 4 MMU_LITE)
+target_compile_definitions(host_test_sched_system_time PRIVATE
+    BHARAT_SCHED_BUDGETS_TEST=1 "TEST_SYSTEM_BUDGET_US=2000U,0U,1000U")
+# Lock time: 1 ms of 10 on CPU 0, 2 ms on CPU 1, and none on all others
+add_sched_test(host_test_sched_lock_time sched/test_sched_lock_time.c 4 MMU_LITE)
+target_sources(host_test_sched_lock_time PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
+target_compile_definitions(host_test_sched_lock_time PRIVATE
+    BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_SCHED_BUDGET_REQUIRED=1 "TEST_LOCK_BUDGET_US=1000U,2000U,0U")
+# A service works on the budget of who asks it, where programs need one and where they do not
+foreach(loan_test host_test_sched_loan host_test_sched_loan_budget_required)
+    add_sched_test(${loan_test} sched/test_sched_loan.c 4 MMU_LITE)
+    target_sources(${loan_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
+    target_compile_definitions(${loan_test} PRIVATE BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_IPC_URGENT_REQUESTS=1
+        BHARAT_IPC_CALLER_PAYS=1 "TEST_SYSTEM_BUDGET_US=1000U" "TEST_LOCK_BUDGET_US=1000U")
+endforeach()
+target_compile_definitions(host_test_sched_loan_budget_required PRIVATE BHARAT_SCHED_BUDGET_REQUIRED=1)
+add_sched_test(host_test_sched_budget_required sched/test_sched_budget_required.c)
+target_sources(host_test_sched_budget_required PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
+target_compile_definitions(host_test_sched_budget_required PRIVATE
+    BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_SCHED_BUDGET_REQUIRED=1)
+add_sched_test(host_test_sched_long_work sched/test_sched_long_work.c)
+add_sched_test(host_test_sched_long_work_with_budgets sched/test_sched_long_work.c)
+target_compile_definitions(host_test_sched_long_work_with_budgets PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+add_sched_test(host_test_sched_locks sched/test_sched_locks.c)
+add_sched_test(host_test_sched_locks_one_cpu sched/test_sched_locks.c 1 MPU_ONLY)
+add_sched_test(host_test_aspace_change sched/test_aspace_change.c)
+target_sources(host_test_aspace_change PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace_change.c)
+foreach(lock_test host_test_sched_locks host_test_sched_locks_one_cpu host_test_aspace_change)
+    target_sources(${lock_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
+endforeach()
+add_executable(host_test_rt_response sched/test_rt_response.c)
+target_include_directories(host_test_rt_response PRIVATE ${CMAKE_SOURCE_DIR}/core/lib/include)
+target_compile_options(host_test_rt_response PRIVATE -UNDEBUG)
+add_test(NAME host_test_rt_response COMMAND host_test_rt_response)
+set_tests_properties(host_test_rt_response PROPERTIES LABELS "scheduler")
+
+add_executable(host_test_arm64_tlb_range mm/test_arm64_tlb_range.c)
+target_include_directories(host_test_arm64_tlb_range PRIVATE ${CMAKE_SOURCE_DIR}/core/arch/arm/arm64)
+target_compile_options(host_test_arm64_tlb_range PRIVATE -UNDEBUG)
+add_test(NAME host_test_arm64_tlb_range COMMAND host_test_arm64_tlb_range)
+set_tests_properties(host_test_arm64_tlb_range PROPERTIES LABELS "vm")
+
+add_executable(host_test_hold_histogram sched/test_hold_histogram.c)
+target_include_directories(host_test_hold_histogram PRIVATE ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel)
+target_compile_options(host_test_hold_histogram PRIVATE -UNDEBUG)
+add_test(NAME host_test_hold_histogram COMMAND host_test_hold_histogram)
+set_tests_properties(host_test_hold_histogram PROPERTIES LABELS "scheduler")
+# The same as without budgets, for programs that have none
+add_sched_test(host_test_sched_migration_with_budgets sched/test_sched_migration.c)
+target_compile_definitions(host_test_sched_migration_with_budgets PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+add_sched_test(host_test_sched_one_cpu_mpu sched/test_sched_local.c 1 MPU_ONLY)
+add_sched_test(host_test_sched_one_cpu_mmu_lite sched/test_sched_local.c 1 MMU_LITE)
+add_sched_test(host_test_sched_one_cpu_mmu_full sched/test_sched_local.c 1 MMU_FULL)
+add_sched_test(host_test_sched_capacity_2_cpus sched/test_sched_capacity.c 2 MMU_FULL)
+add_sched_test(host_test_sched_capacity_2_cpus_mpu sched/test_sched_capacity.c 2 MPU_ONLY)
+add_sched_test(host_test_sched_capacity_4_cpus sched/test_sched_capacity.c 4 MMU_FULL)
+add_sched_test(host_test_sched_capacity_4_cpus_mmu_lite sched/test_sched_capacity.c 4 MMU_LITE)
+add_sched_test(host_test_sched_capacity_32_cpus sched/test_sched_capacity.c 32 MMU_FULL)
 
 add_executable(host_test_x86_tlb_request
     test_x86_tlb_request.c
@@ -609,10 +830,15 @@ add_test(NAME host_test_ipc_urpc_policy_mix_mmu_full COMMAND test_ipc_urpc_polic
 set_tests_properties(host_test_ipc_urpc_policy_mix_mmu_full PROPERTIES LABELS "ipc")
 
 # Phase 3: Crypto Tests
-add_executable(test_secure_mem test_secure_mem.c)
-target_include_directories(test_secure_mem PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
+add_executable(test_secure_mem
+    test_secure_mem.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/crypto/secure_mem.c)
+target_include_directories(test_secure_mem PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/interface/include)
 
 add_test(NAME host_test_secure_mem COMMAND test_secure_mem)
+set_tests_properties(host_test_secure_mem PROPERTIES LABELS "crypto;core")
 
 add_executable(test_memops_conformance
     test_memops_conformance.c
@@ -680,9 +906,48 @@ target_compile_options(test_storage_integrity_e5s1 PRIVATE -UNDEBUG -Wall -Wextr
 add_test(NAME host_test_storage_integrity_e5s1 COMMAND test_storage_integrity_e5s1)
 set_tests_properties(host_test_storage_integrity_e5s1 PROPERTIES LABELS "storage;persistent;security")
 
+add_executable(test_storage_lifecycle
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_storage_lifecycle.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/block/memblk/memblk.c
+)
+target_include_directories(test_storage_lifecycle PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_options(test_storage_lifecycle PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_storage_lifecycle COMMAND test_storage_lifecycle)
+set_tests_properties(host_test_storage_lifecycle PROPERTIES LABELS "storage;lifecycle")
+
+add_executable(test_storage_cache
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_storage_cache.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/cache/cache.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/profile.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
+)
+target_include_directories(test_storage_cache PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_options(test_storage_cache PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_storage_cache COMMAND test_storage_cache)
+set_tests_properties(host_test_storage_cache PROPERTIES LABELS "storage;cache;integrity")
+
 add_executable(test_storage_power_loss
     test_storage_power_loss.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/cache/cache.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/block/block.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/profile.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/health.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/durability.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/persistent/event_log.c
@@ -722,6 +987,29 @@ target_compile_definitions(test_filesystem_service PRIVATE BHARAT_FS_NO_MAIN=1)
 target_compile_options(test_filesystem_service PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_filesystem_service COMMAND test_filesystem_service)
 set_tests_properties(host_test_filesystem_service PROPERTIES LABELS "storage;filesystem;security")
+
+add_executable(test_filesystem_isolation
+    test_filesystem_isolation.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/fd_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/fd_mgr_path_helper.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/mount_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/vfs_stub.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/ramfs/ramfs.c
+)
+target_include_directories(test_filesystem_isolation PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_filesystem_isolation PRIVATE
+    BHARAT_FS_TESTING=1 TESTING=1 BHARAT_FS_NO_MAIN=1)
+target_compile_options(test_filesystem_isolation PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_filesystem_isolation COMMAND test_filesystem_isolation)
+set_tests_properties(host_test_filesystem_isolation PROPERTIES LABELS "storage;filesystem;security")
 
 add_executable(test_virtio_blk
     test_virtio_blk.c
@@ -801,6 +1089,8 @@ foreach(variant demand_region no_demand_paging)
     add_executable(test_${variant}
         mm/test_demand_region.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/demand_region.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/shared_pages.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_refcount.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/fault/fault.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/user_range.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object_refcount.c
@@ -823,6 +1113,22 @@ foreach(variant demand_region no_demand_paging)
     set_tests_properties(host_test_${variant} PROPERTIES LABELS "mm;vm")
 endforeach()
 target_include_directories(test_no_demand_paging BEFORE PRIVATE mm/no_demand_paging)
+
+# Another program in the place of one that runs
+add_executable(test_process_replace
+    process/test_process_replace.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/process/process_replace.c
+)
+target_include_directories(test_process_replace PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/hal/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_BINARY_DIR}/generated/include
+)
+target_compile_definitions(test_process_replace PRIVATE BHARAT_HOST_TEST=1 TESTING=1)
+add_test(NAME host_test_process_replace COMMAND test_process_replace)
+set_tests_properties(host_test_process_replace PROPERTIES LABELS "process")
 
 # Loading a program where any step may fail, with page tables and with an MPU
 foreach(variant mmu mpu)
@@ -854,6 +1160,8 @@ add_executable(host_test_vmm_fault
     ${CMAKE_SOURCE_DIR}/quality/tests/test_vmm_fault.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/fault/fault.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/demand_region.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/shared_pages.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_refcount.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/objects/vm_object_refcount.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace.c
@@ -900,12 +1208,26 @@ target_include_directories(host_test_hmem_lifecycle PRIVATE
     ${CMAKE_SOURCE_DIR}/interface/include
     ${CMAKE_SOURCE_DIR}/interface/uapi
     ${CMAKE_BINARY_DIR}/generated/include)
+target_link_libraries(host_test_hmem_lifecycle PRIVATE Threads::Threads)
 add_test(NAME host_test_hmem_lifecycle COMMAND host_test_hmem_lifecycle)
 set_tests_properties(host_test_hmem_lifecycle PROPERTIES LABELS "mm;hmem")
+
+add_executable(host_test_hmem_syscall
+    mm/test_hmem_syscall.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/hmem.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/personality/native/native_syscall_handlers.c)
+target_include_directories(host_test_hmem_syscall PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(host_test_hmem_syscall PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(host_test_hmem_syscall PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+target_link_options(host_test_hmem_syscall PRIVATE -Wl,--gc-sections)
+add_test(NAME host_test_hmem_syscall COMMAND host_test_hmem_syscall)
+set_tests_properties(host_test_hmem_syscall PROPERTIES LABELS "mm;hmem;syscall")
 
 add_executable(host_test_robotics_demo
     robotics/test_robotics_demo.c
     ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
     ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c
     ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
     ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/actuator_mgr.c
@@ -915,6 +1237,101 @@ target_include_directories(host_test_robotics_demo PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/interface/include)
 add_test(NAME host_test_robotics_demo COMMAND host_test_robotics_demo)
+
+add_executable(host_test_robotics_control
+    robotics/test_robotics_control.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/actuator_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/robotics_demo.c)
+target_include_directories(host_test_robotics_control PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_test_robotics_control COMMAND host_test_robotics_control)
+set_tests_properties(host_test_robotics_control PROPERTIES LABELS "robotics;simulation")
+
+add_executable(host_test_robotics_bh_rob_004a
+    robotics/test_robotics_bh_rob_004a.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/actuator_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/robotics_demo.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/navigation.c)
+target_include_directories(host_test_robotics_bh_rob_004a PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_test_robotics_bh_rob_004a COMMAND host_test_robotics_bh_rob_004a)
+set_tests_properties(host_test_robotics_bh_rob_004a PROPERTIES LABELS "robotics;simulation")
+
+add_executable(host_test_robotics_bh_rob_004b
+    robotics/test_robotics_bh_rob_004b.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/actuator_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/robotics_demo.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/navigation.c)
+target_include_directories(host_test_robotics_bh_rob_004b PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_test_robotics_bh_rob_004b COMMAND host_test_robotics_bh_rob_004b)
+set_tests_properties(host_test_robotics_bh_rob_004b PROPERTIES LABELS "robotics;simulation")
+
+set(BH_ROBOTICS_FLEET_HOST_SOURCES
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/actuator_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/robotics_demo.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/navigation.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/fleet.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/fleet_oracle.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/fleet_warehouse.c
+)
+
+add_executable(host_test_fleet_bh_rob_011a
+    robotics/test_fleet_bh_rob_011a.c
+    ${BH_ROBOTICS_FLEET_HOST_SOURCES})
+target_include_directories(host_test_fleet_bh_rob_011a PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_test_fleet_bh_rob_011a COMMAND host_test_fleet_bh_rob_011a)
+set_tests_properties(host_test_fleet_bh_rob_011a PROPERTIES LABELS "robotics;fleet;simulation")
+
+add_executable(host_robotics_warehouse_demo
+    robotics/warehouse_fleet_demo.c
+    ${BH_ROBOTICS_FLEET_HOST_SOURCES})
+target_include_directories(host_robotics_warehouse_demo PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_robotics_warehouse_demo COMMAND host_robotics_warehouse_demo)
+set_tests_properties(host_robotics_warehouse_demo PROPERTIES LABELS "robotics;fleet;demo")
+
+add_executable(host_test_sensor_acquisition
+    services/test_sensor_acquisition.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c)
+target_include_directories(host_test_sensor_acquisition PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+target_compile_definitions(host_test_sensor_acquisition PRIVATE BHARAT_HOST_TEST BH_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME host_test_sensor_acquisition COMMAND host_test_sensor_acquisition)
 
 add_executable(test_vehicle_sensor_time
     test_vehicle_sensor_time.c
@@ -940,6 +1357,43 @@ target_compile_options(test_vehicle_sensor_time PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_vehicle_sensor_time COMMAND test_vehicle_sensor_time)
 set_tests_properties(host_test_vehicle_sensor_time PROPERTIES LABELS "can;sensor;time;vehicle")
 
+add_executable(test_vehicle_signals
+    stacks/can/test_vehicle_signals.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/signals/bh_vehicle_signals.c
+)
+target_include_directories(test_vehicle_signals PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_options(test_vehicle_signals PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_vehicle_signals COMMAND test_vehicle_signals)
+set_tests_properties(host_test_vehicle_signals PROPERTIES LABELS "vehicle;can;signals")
+
+add_executable(test_isotp_host
+    stacks/can/test_isotp.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/isotp/isotp.c
+)
+target_include_directories(test_isotp_host PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_options(test_isotp_host PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_isotp_host COMMAND test_isotp_host)
+set_tests_properties(host_test_isotp_host PROPERTIES LABELS "can;isotp;transport")
+
+add_executable(test_uds_host
+    stacks/can/test_uds.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/uds/uds.c
+)
+target_include_directories(test_uds_host PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_options(test_uds_host PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_uds_host COMMAND test_uds_host)
+set_tests_properties(host_test_uds_host PROPERTIES LABELS "can;uds;diagnostics")
+
 add_executable(test_can_service_runtime
     test_can_service_runtime.c
     ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
@@ -947,6 +1401,7 @@ add_executable(test_can_service_runtime
     ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
     ${CMAKE_SOURCE_DIR}/core/services/can/candiag/diag_service.c
     ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
 )
 target_include_directories(test_can_service_runtime PRIVATE
     ${CMAKE_SOURCE_DIR}/core/services/can
@@ -954,6 +1409,7 @@ target_include_directories(test_can_service_runtime PRIVATE
     ${CMAKE_SOURCE_DIR}/core/services/common/runtime/include
     ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
     ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
     ${CMAKE_SOURCE_DIR}/core/drivers/include
     ${CMAKE_SOURCE_DIR}/core/stacks/include
     ${CMAKE_SOURCE_DIR}/interface/include
@@ -962,6 +1418,82 @@ target_compile_definitions(test_can_service_runtime PRIVATE BHARAT_CAN_NO_MAIN=1
 target_compile_options(test_can_service_runtime PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_can_service_runtime COMMAND test_can_service_runtime)
 set_tests_properties(host_test_can_service_runtime PROPERTIES LABELS "can;vehicle;runtime")
+
+add_subdirectory(${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu
+                 ${CMAKE_CURRENT_BINARY_DIR}/automotive_multi_ecu)
+
+add_executable(test_can_client_sdk
+    test_can_client_sdk.c
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/src/can_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/src/can_client_native_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/candiag/diag_service.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/class/can/can_controller_core.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/devices/virt_can/virt_can.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+)
+target_include_directories(test_can_client_sdk PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/include
+    ${CMAKE_SOURCE_DIR}/core/services/can
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/services/common/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_can_client_sdk PRIVATE BHARAT_CAN_NO_MAIN=1 BHARAT_CAN_TEST_RUNTIME=1)
+target_compile_options(test_can_client_sdk PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_can_client_sdk COMMAND test_can_client_sdk)
+set_tests_properties(host_test_can_client_sdk PROPERTIES LABELS "can;vehicle;sdk")
+
+add_executable(test_multi_ecu_sim
+    test_multi_ecu_sim.c
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/src/ecu_battery.c
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/src/ecu_motor.c
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/src/ecu_thermal.c
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/src/ecu_diag.c
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/src/central_monitor.c
+    ${CMAKE_CURRENT_BINARY_DIR}/automotive_multi_ecu/generated/vehicle_signal_catalogue.c
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/src/can_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/src/can_client_native_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/isotp/isotp.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/uds/uds.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/signals/bh_vehicle_signals.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/candiag/diag_service.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/class/can/can_controller_core.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/devices/virt_can/virt_can.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+)
+add_dependencies(test_multi_ecu_sim bharat_automotive_multi_ecu_demo)
+target_include_directories(test_multi_ecu_sim PRIVATE
+    ${CMAKE_SOURCE_DIR}/examples/vehicle/multi_ecu/include
+    ${CMAKE_CURRENT_BINARY_DIR}/automotive_multi_ecu/generated
+    ${CMAKE_SOURCE_DIR}/core/lib/can_client/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/include
+    ${CMAKE_SOURCE_DIR}/core/services/can
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/services/common/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_multi_ecu_sim PRIVATE BHARAT_CAN_NO_MAIN=1 BHARAT_CAN_TEST_RUNTIME=1)
+target_compile_options(test_multi_ecu_sim PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_multi_ecu_sim COMMAND test_multi_ecu_sim)
+set_tests_properties(host_test_multi_ecu_sim PROPERTIES LABELS "can;vehicle;automotive;demo")
 
 add_executable(test_can_busoff_recovery
     services/test_can_busoff_recovery.c
@@ -976,6 +1508,58 @@ target_include_directories(test_can_busoff_recovery PRIVATE
 target_compile_options(test_can_busoff_recovery PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_can_busoff_recovery COMMAND test_can_busoff_recovery)
 set_tests_properties(host_test_can_busoff_recovery PROPERTIES LABELS "can;vehicle;driver")
+
+set(CAN_VIRTUAL_DEMO_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/can_virtual_ecu_demo")
+set(CAN_VIRTUAL_DEMO_CATALOGUE_H
+    "${CAN_VIRTUAL_DEMO_GENERATED_DIR}/vehicle_signal_catalogue.h")
+set(CAN_VIRTUAL_DEMO_CATALOGUE_C
+    "${CAN_VIRTUAL_DEMO_GENERATED_DIR}/vehicle_signal_catalogue.c")
+add_custom_command(
+    OUTPUT
+        "${CAN_VIRTUAL_DEMO_CATALOGUE_H}"
+        "${CAN_VIRTUAL_DEMO_CATALOGUE_C}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CAN_VIRTUAL_DEMO_GENERATED_DIR}"
+    COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_SOURCE_DIR}/tools/vehicle/dbc_codegen.py"
+        --input "${CMAKE_SOURCE_DIR}/examples/vehicle/battery.dbc"
+        --mapping "${CMAKE_SOURCE_DIR}/examples/vehicle/battery_virtual.mapping.json"
+        --output-dir "${CAN_VIRTUAL_DEMO_GENERATED_DIR}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/vehicle/dbc_codegen.py"
+        "${CMAKE_SOURCE_DIR}/examples/vehicle/battery.dbc"
+        "${CMAKE_SOURCE_DIR}/examples/vehicle/battery_virtual.mapping.json"
+    VERBATIM
+)
+add_executable(test_can_virtual_pipeline
+    services/test_can_virtual_pipeline.c
+    "${CAN_VIRTUAL_DEMO_CATALOGUE_C}"
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/canmgr/subscriptions.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/cangw/gateway.c
+    ${CMAKE_SOURCE_DIR}/core/services/can/candiag/diag_service.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/class/can/can_controller_core.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/devices/virt_can/virt_can.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/core/can_filter.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/isotp/isotp.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/can/uds/uds.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/signals/bh_vehicle_signals.c
+)
+target_include_directories(test_can_virtual_pipeline PRIVATE
+    "${CAN_VIRTUAL_DEMO_GENERATED_DIR}"
+    ${CMAKE_SOURCE_DIR}/core/services/can
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_can_virtual_pipeline PRIVATE BHARAT_CAN_NO_MAIN=1)
+target_compile_options(test_can_virtual_pipeline PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_can_virtual_pipeline COMMAND test_can_virtual_pipeline)
+set_tests_properties(host_test_can_virtual_pipeline PROPERTIES LABELS "can;vehicle;transport;diagnostics;driver")
 
 add_executable(test_can_gateway
     services/test_can_gateway.c
@@ -1142,6 +1726,56 @@ add_test(NAME host_test_process_manager COMMAND test_process_manager)
 add_executable(test_console_format console/test_console_format.c ${CMAKE_SOURCE_DIR}/core/kernel/src/console/console_format.c)
 target_include_directories(test_console_format PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/src)
 add_test(NAME host_test_console_format COMMAND test_console_format)
+
+add_executable(test_diagnostic_rings
+    console/test_diagnostic_rings.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/console/console_buffer.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trace/trace.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/trace/bh_fast_trace.c
+)
+target_include_directories(test_diagnostic_rings PRIVATE
+    ${CMAKE_BINARY_DIR}/generated/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/console
+    ${CMAKE_SOURCE_DIR}/core/lib/base/include
+)
+target_compile_definitions(test_diagnostic_rings PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_diagnostic_rings COMMAND test_diagnostic_rings)
+
+add_executable(test_dma_grant
+    test_dma_grant.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/dma/dma_grant.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_id_allocator.c
+)
+target_include_directories(test_dma_grant PRIVATE
+    ${CMAKE_BINARY_DIR}/generated/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_definitions(test_dma_grant PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_dma_grant COMMAND test_dma_grant)
+set_tests_properties(host_test_dma_grant PROPERTIES LABELS "dma;mm;ds")
+
+add_executable(test_dma_lifecycle_host
+    ../test_dma_lifecycle_host.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/dma/dma.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/dma/iova.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/accel/accel_iova.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_bitmap.c
+    ${CMAKE_SOURCE_DIR}/core/hal/common/hal_dma_coherency.c
+)
+target_include_directories(test_dma_lifecycle_host BEFORE PRIVATE
+    ${CMAKE_BINARY_DIR}/generated/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+)
+target_compile_definitions(test_dma_lifecycle_host PRIVATE BHARAT_HOST_TEST=1)
+target_link_libraries(test_dma_lifecycle_host PRIVATE pthread)
+add_test(NAME host_test_dma_lifecycle COMMAND test_dma_lifecycle_host)
+set_tests_properties(host_test_dma_lifecycle PROPERTIES LABELS "dma;mm;ds")
 
 # Denial-path coverage uses real service dispatch; transport is an adversarial fixture.
 add_executable(test_vm_ipc_boundary
@@ -1449,12 +2083,25 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_schedule.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_signal_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_epoll.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_wait.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_procfs.c
         ${CMAKE_SOURCE_DIR}/core/personalities/abi/linux/src/linux_errno.c
     )
@@ -1484,12 +2131,25 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_process.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_schedule.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_signal_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_epoll.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_wait.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_procfs.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/abi/linux/src/linux_errno.c
@@ -1501,11 +2161,77 @@ if(BHARAT_BUILD_HOST_TESTS)
     add_executable(test_linux_threads
         compat/linux/test_linux_threads.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_schedule.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
     )
     target_include_directories(test_linux_threads PRIVATE ${LINUX_LAYER_INCLUDES})
     target_compile_definitions(test_linux_threads PRIVATE BHARAT_HOST_TEST=1)
     add_test(NAME host_test_linux_threads COMMAND test_linux_threads)
+    add_executable(test_linux_threads_budget_required
+        compat/linux/test_linux_threads.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_schedule.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
+    )
+    target_include_directories(test_linux_threads_budget_required PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_threads_budget_required PRIVATE BHARAT_HOST_TEST=1
+        BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_SCHED_BUDGET_REQUIRED=1)
+    add_test(NAME host_test_linux_threads_budget_required COMMAND test_linux_threads_budget_required)
+
+    add_sched_test(host_test_linux_locks compat/linux/test_linux_locks.c)
+    target_sources(host_test_linux_locks PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/user_word.c)
+    target_include_directories(host_test_linux_locks PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/sched ${LINUX_LAYER_INCLUDES})
+
+    add_executable(test_linux_exec
+        compat/linux/test_linux_exec.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
+    )
+    target_include_directories(test_linux_exec PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_exec PRIVATE BHARAT_HOST_TEST=1 BHARAT_PROFILE_MMU_LITE=1)
+    target_compile_options(test_linux_exec PRIVATE -fsanitize=address,undefined)
+    target_link_options(test_linux_exec PRIVATE -fsanitize=address,undefined)
+    add_test(NAME host_test_linux_exec COMMAND test_linux_exec)
+
+    add_executable(test_linux_copy
+        compat/linux/test_linux_copy.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_procfs.c
+    )
+    target_include_directories(test_linux_copy PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_copy PRIVATE BHARAT_HOST_TEST=1)
+    target_compile_options(test_linux_copy PRIVATE -fsanitize=address,undefined)
+    target_link_options(test_linux_copy PRIVATE -fsanitize=address,undefined)
+    add_test(NAME host_test_linux_copy COMMAND test_linux_copy)
+
+    add_executable(test_linux_family
+        compat/linux/test_linux_family.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
+    )
+    target_include_directories(test_linux_family PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_family PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_test_linux_family COMMAND test_linux_family)
+
+    add_executable(test_linux_signals
+        compat/linux/test_linux_signals.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c
+    )
+    target_include_directories(test_linux_signals PRIVATE ${LINUX_LAYER_INCLUDES})
+    target_compile_definitions(test_linux_signals PRIVATE BHARAT_HOST_TEST=1)
+    target_compile_options(test_linux_signals PRIVATE -fsanitize=address,undefined)
+    target_link_options(test_linux_signals PRIVATE -fsanitize=address,undefined)
+    add_test(NAME host_test_linux_signals COMMAND test_linux_signals)
 
     add_executable(test_linux_ecosystem_phase4
         ../core/personality/test_linux_ecosystem_phase4.c
@@ -1515,12 +2241,25 @@ if(BHARAT_BUILD_HOST_TESTS)
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_start.c
         ${CMAKE_SOURCE_DIR}/core/lib/elf/elf_parser.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_futex.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_lock_kernel_stub.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_copy.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_exec.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_exec_kernel_stub.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_family.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_group.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_thread.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_schedule.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_stop.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_signal_frame.c
         ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_thread_kernel_stub.c
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/compat/linux/linux_signal_kernel_stub.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_pipe.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_eventfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_timerfd.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_epoll.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_wait.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/wait_source.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/linux/linux_procfs.c
         ${CMAKE_SOURCE_DIR}/core/personalities/abi/linux/src/linux_errno.c
     )
@@ -1562,6 +2301,92 @@ if(BHARAT_BUILD_HOST_TESTS)
     target_compile_definitions(test_android_binder PRIVATE BHARAT_HOST_TEST=1)
     add_test(NAME host_test_android_binder COMMAND test_android_binder)
     set_tests_properties(host_test_android_binder PROPERTIES LABELS "personality;android")
+
+    add_executable(test_android_binder_protocol
+        compat/android/test_android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_dist.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
+    )
+    target_include_directories(test_android_binder_protocol PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(test_android_binder_protocol PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_test_android_binder_protocol COMMAND test_android_binder_protocol)
+    set_tests_properties(host_test_android_binder_protocol PROPERTIES LABELS "personality;android")
+
+    add_executable(demo_android_binder_protocol
+        compat/android/demo_android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_dist.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
+    )
+    target_include_directories(demo_android_binder_protocol PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(demo_android_binder_protocol PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_demo_android_binder_protocol COMMAND demo_android_binder_protocol)
+    set_tests_properties(host_demo_android_binder_protocol PROPERTIES LABELS "personality;android")
+
+    add_executable(test_android_binder_lifecycle
+        compat/android/test_android_binder_lifecycle.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_fd.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_dist.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
+    )
+    target_include_directories(test_android_binder_lifecycle PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(test_android_binder_lifecycle PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_test_android_binder_lifecycle COMMAND test_android_binder_lifecycle)
+    set_tests_properties(host_test_android_binder_lifecycle PROPERTIES LABELS "personality;android")
+
+    add_executable(test_android_binder_concurrency
+        compat/android/test_android_binder_concurrency.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_dist.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
+    )
+    target_include_directories(test_android_binder_concurrency PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(test_android_binder_concurrency PRIVATE BHARAT_HOST_TEST=1)
+    target_link_libraries(test_android_binder_concurrency PRIVATE Threads::Threads)
+    add_test(NAME host_test_android_binder_concurrency COMMAND test_android_binder_concurrency)
+    set_tests_properties(host_test_android_binder_concurrency PROPERTIES LABELS "personality;android;concurrency")
 
     add_executable(test_android_security
         compat/android/test_android_security.c
@@ -1756,7 +2581,6 @@ add_executable(test_netstack_phase2
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
-    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_stubs.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
@@ -1771,6 +2595,61 @@ target_include_directories(test_netstack_phase2 PRIVATE
 )
 target_compile_definitions(test_netstack_phase2 PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_netstack_phase2 COMMAND test_netstack_phase2)
+
+# BH-NET-RUNTIME-001C1: VirtIO-Net driver hardening and explicit netstack backend
+add_executable(test_virtio_net
+    drivers/test_virtio_net.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/net/virtio_net/virtio_net.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/net/core/net_driver_core.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/virtio/core/virtqueue.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/virtio/pci/virtio_pci.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/arp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ethernet.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_virtio_net PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/core/drivers/net/virtio_net
+    ${CMAKE_SOURCE_DIR}/core/drivers/net
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/virtio/core
+    ${CMAKE_SOURCE_DIR}/core/drivers/virtio/pci
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/boot/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+    ${CMAKE_SOURCE_DIR}/interface
+    ${CMAKE_BINARY_DIR}/generated/include
+)
+target_compile_definitions(test_virtio_net PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_virtio_net PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_virtio_net COMMAND test_virtio_net)
+set_tests_properties(host_test_virtio_net PROPERTIES LABELS "drivers;virtio;netstack")
+
+# BH-NET-P0-002A: packet buffer lifetime/ownership host tests
+add_executable(test_packet
+    net/test_packet.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_packet PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+)
+target_compile_options(test_packet PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_packet COMMAND test_packet)
+set_tests_properties(host_test_packet PROPERTIES LABELS "net;packet")
 
 add_executable(test_netstack_boundary
     ${CMAKE_SOURCE_DIR}/quality/tests/test_netstack_boundary.c
@@ -1882,6 +2761,346 @@ target_compile_options(test_netstack_ipc PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_netstack_ipc COMMAND test_netstack_ipc)
 set_tests_properties(host_test_netstack_ipc PROPERTIES LABELS "netstack;network;ipc;security")
 
+add_executable(test_netstack_tcp_lifecycle
+    test_netstack_tcp_lifecycle.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_tcp_lifecycle PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_tcp_lifecycle PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_tcp_lifecycle PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_tcp_lifecycle COMMAND test_netstack_tcp_lifecycle)
+set_tests_properties(host_test_netstack_tcp_lifecycle PROPERTIES LABELS "netstack;network;ipc;tcp;lifecycle")
+
+add_executable(test_netstack_tcp_flow_control
+    test_netstack_tcp_flow_control.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_tcp_flow_control PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_tcp_flow_control PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_tcp_flow_control PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_tcp_flow_control COMMAND test_netstack_tcp_flow_control)
+set_tests_properties(host_test_netstack_tcp_flow_control PROPERTIES LABELS "netstack;network;ipc;tcp;flowcontrol")
+
+add_executable(test_netstack_tcp_reliability
+    test_netstack_tcp_reliability.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_tcp_reliability PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_tcp_reliability PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_tcp_reliability PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_tcp_reliability COMMAND test_netstack_tcp_reliability)
+set_tests_properties(host_test_netstack_tcp_reliability PROPERTIES LABELS "netstack;network;ipc;tcp;reliability")
+
+# BH-NET-P0-010A2: simulated backend failure harness
+add_executable(test_net_backend_sim
+    test_net_backend_sim.c
+    net_backend_sim.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_net_backend_sim PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_net_backend_sim PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_net_backend_sim PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_net_backend_sim COMMAND test_net_backend_sim)
+set_tests_properties(host_test_net_backend_sim PROPERTIES LABELS "netstack;network;backend;sim")
+
+# BH-NET-P0-010A2: multi-profile qualification
+add_executable(test_netstack_multi_profile
+    test_netstack_multi_profile.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_multi_profile PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_multi_profile PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_multi_profile PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_multi_profile COMMAND test_netstack_multi_profile)
+set_tests_properties(host_test_netstack_multi_profile PROPERTIES LABELS "netstack;network;profile")
+
+# Multi-profile variants
+foreach(profdef MPU_ONLY MMU_LITE)
+    add_executable(test_netstack_multi_profile_${profdef}
+        test_netstack_multi_profile.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    )
+    target_include_directories(test_netstack_multi_profile_${profdef} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+        ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/interface/uapi
+    )
+    if(profdef STREQUAL "MPU_ONLY")
+        target_compile_definitions(test_netstack_multi_profile_${profdef} PRIVATE BHARAT_HOST_TEST=1 BHARAT_PROFILE_MPU_ONLY=1)
+    else()
+        target_compile_definitions(test_netstack_multi_profile_${profdef} PRIVATE BHARAT_HOST_TEST=1 BHARAT_PROFILE_MMU_LITE=1)
+    endif()
+    target_compile_options(test_netstack_multi_profile_${profdef} PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_test_netstack_multi_profile_${profdef} COMMAND test_netstack_multi_profile_${profdef})
+    set_tests_properties(host_test_netstack_multi_profile_${profdef} PROPERTIES LABELS "netstack;network;profile")
+endforeach()
+
+# BH-NET-P0-010A3: sustained traffic (production TCP stack)
+add_executable(test_netstack_sustained
+    test_netstack_sustained.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_sustained PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_sustained PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_sustained PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_sustained COMMAND test_netstack_sustained)
+set_tests_properties(host_test_netstack_sustained PROPERTIES LABELS "netstack;network;sustained")
+
+foreach(profdef MPU_ONLY MMU_LITE)
+    add_executable(test_netstack_sustained_${profdef}
+        test_netstack_sustained.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    )
+    target_include_directories(test_netstack_sustained_${profdef} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+        ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/interface/uapi
+    )
+    if(profdef STREQUAL "MPU_ONLY")
+        target_compile_definitions(test_netstack_sustained_${profdef} PRIVATE BHARAT_HOST_TEST=1 BHARAT_PROFILE_MPU_ONLY=1)
+    else()
+        target_compile_definitions(test_netstack_sustained_${profdef} PRIVATE BHARAT_HOST_TEST=1 BHARAT_PROFILE_MMU_LITE=1)
+    endif()
+    target_compile_options(test_netstack_sustained_${profdef} PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_test_netstack_sustained_${profdef} COMMAND test_netstack_sustained_${profdef})
+    set_tests_properties(host_test_netstack_sustained_${profdef} PROPERTIES LABELS "netstack;network;sustained")
+endforeach()
+
+# BH-NET-P0-010A: extended congestion-window qualification (developer)
+option(BHARAT_HOST_NETSTACK_EXTENDED_STRESS
+    "Build the larger provisioned TCP congestion-window qualification" OFF)
+if(BHARAT_HOST_NETSTACK_EXTENDED_STRESS)
+    add_executable(test_netstack_tcp_extended_cwnd
+        test_netstack_tcp_reliability.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    )
+    target_include_directories(test_netstack_tcp_extended_cwnd PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+        ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/interface/uapi
+    )
+    target_compile_definitions(test_netstack_tcp_extended_cwnd PRIVATE
+        BHARAT_HOST_TEST=1
+        BH_NETSTACK_EXTENDED_CWND_TEST=1
+        TCP_CC_MAX_CWND=262144u
+        TCP_RETX_POOL_SIZE=128u
+    )
+    target_compile_options(test_netstack_tcp_extended_cwnd PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_test_netstack_tcp_extended_cwnd
+        COMMAND test_netstack_tcp_extended_cwnd)
+    set_tests_properties(host_test_netstack_tcp_extended_cwnd PROPERTIES
+        LABELS "netstack;network;tcp;stress"
+        TIMEOUT 60)
+endif()
+
+
+
+add_executable(test_netstack_udp_dns
+    test_netstack_udp_dns.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_services.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dhcp_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/dns_client.c
+    ${CMAKE_SOURCE_DIR}/core/lib/net/src/netif.c
+)
+target_include_directories(test_netstack_udp_dns PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/net/include
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_udp_dns PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_udp_dns PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_udp_dns COMMAND test_netstack_udp_dns)
+set_tests_properties(host_test_netstack_udp_dns PROPERTIES LABELS "netstack;network;udp;dns;security")
+
+add_executable(test_netstack_stream
+    test_netstack_stream.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+)
+target_include_directories(test_netstack_stream PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_stream PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_stream PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_stream COMMAND test_netstack_stream)
+set_tests_properties(host_test_netstack_stream PROPERTIES LABELS "netstack;network;ipc;tcp;security")
+
+# Profile-aware IPC payload ceiling tests. Each profile is compiled with the
+# same contract header the kernel/service uses for that build configuration.
+function(add_netstack_ipc_profile_test target_name endpoint_max compact_fits extra_defs)
+    add_executable(${target_name} test_netstack_ipc_profile.c)
+    target_include_directories(${target_name} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/interface/uapi
+        ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    )
+    target_compile_definitions(${target_name} PRIVATE
+        TEST_EXPECTED_ENDPOINT_MAX=${endpoint_max}
+        TEST_EXPECT_COMPACT_FITS=${compact_fits}
+        ${extra_defs}
+    )
+    target_compile_options(${target_name} PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_test_netstack_ipc_profile_${target_name} COMMAND ${target_name})
+    set_tests_properties(host_test_netstack_ipc_profile_${target_name} PROPERTIES LABELS "netstack;network;ipc;profile")
+endfunction()
+
+add_netstack_ipc_profile_test(test_netstack_ipc_profile_default 128 1 "")
+add_netstack_ipc_profile_test(test_netstack_ipc_profile_rtos 64 0 "Profile_RTOS=1")
+add_netstack_ipc_profile_test(test_netstack_ipc_profile_numa 256 1 "FEATURE_NUMA_AWARE=1")
+
+add_executable(test_netstack_native_service
+    test_netstack_native_service.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_auth.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_runtime.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_transfer.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_transport.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+)
+target_include_directories(test_netstack_native_service PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_netstack_native_service PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_netstack_native_service PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_netstack_native_service COMMAND test_netstack_native_service)
+set_tests_properties(host_test_netstack_native_service PROPERTIES LABELS "netstack;network;ipc;tcp;security;runtime")
+
 add_subdirectory(ipc)
 
 # SPDX-License-Identifier: MIT
@@ -1970,6 +3189,8 @@ add_executable(host_test_robot_platform
     platform/qemu/robot/test_robot_platform.c
     ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
     ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
     ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c)
 target_include_directories(host_test_robot_platform PRIVATE
     ${CMAKE_SOURCE_DIR}
@@ -2126,6 +3347,8 @@ target_include_directories(host_test_mpu_user_window PRIVATE
     ${CMAKE_BINARY_DIR}/generated/include
 )
 target_compile_definitions(host_test_mpu_user_window PRIVATE BHARAT_HOST_TEST=1)
+find_package(Threads REQUIRED)
+target_link_libraries(host_test_mpu_user_window PRIVATE Threads::Threads)
 add_test(NAME host_test_mpu_user_window COMMAND host_test_mpu_user_window)
 set_tests_properties(host_test_mpu_user_window PROPERTIES LABELS "mm;protection")
 
@@ -2177,6 +3400,23 @@ target_include_directories(host_test_sched_deadline_protocol PRIVATE
 target_compile_definitions(host_test_sched_deadline_protocol PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_sched_deadline_protocol COMMAND host_test_sched_deadline_protocol)
 set_tests_properties(host_test_sched_deadline_protocol PROPERTIES LABELS "scheduler")
+
+add_executable(host_test_ipc_urgent_requests ipc/test_ipc_urgent_requests.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/endpoint_ipc.c)
+target_include_directories(host_test_ipc_urgent_requests PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(host_test_ipc_urgent_requests PRIVATE BHARAT_HOST_TEST=1 BHARAT_IPC_URGENT_REQUESTS=1)
+target_compile_options(host_test_ipc_urgent_requests PRIVATE -UNDEBUG)
+add_test(NAME host_test_ipc_urgent_requests COMMAND host_test_ipc_urgent_requests)
+set_tests_properties(host_test_ipc_urgent_requests PROPERTIES LABELS "ipc")
+
+add_executable(host_test_ipc_loans ipc/test_ipc_loans.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/endpoint_ipc.c)
+target_include_directories(host_test_ipc_loans PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(host_test_ipc_loans PRIVATE BHARAT_HOST_TEST=1 BHARAT_SCHED_BUDGETS_TEST=1
+    BHARAT_IPC_URGENT_REQUESTS=1 BHARAT_IPC_CALLER_PAYS=1)
+target_compile_options(host_test_ipc_loans PRIVATE -UNDEBUG)
+add_test(NAME host_test_ipc_loans COMMAND host_test_ipc_loans)
+set_tests_properties(host_test_ipc_loans PROPERTIES LABELS "ipc")
 
 # Pending endpoint transfers exercise the actual CSpace/revocation boundary.
 add_executable(test_ipc_transfer_lifetime
@@ -2250,6 +3490,42 @@ target_link_libraries(test_slab_stock PRIVATE pthread)
 add_test(NAME host_test_slab_stock COMMAND test_slab_stock)
 set_tests_properties(host_test_slab_stock PROPERTIES LABELS "pmm")
 
+# The same allocator with objects that each CPU reserves for real-time threads
+add_executable(test_rt_pool mm/test_rt_pool.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/rt_pool.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/slab.c
+)
+target_include_directories(test_rt_pool BEFORE PRIVATE mm/rt_pool ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_SOURCE_DIR}/core/hal/include ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include)
+target_compile_options(test_rt_pool PRIVATE -UNDEBUG)
+target_link_libraries(test_rt_pool PRIVATE pthread)
+add_test(NAME host_test_rt_pool COMMAND test_rt_pool)
+set_tests_properties(host_test_rt_pool PROPERTIES LABELS "pmm")
+
+# The same with BHARAT_KMEM_ALLOCATOR=RT_POOL_STRICT
+add_executable(test_rt_pool_strict mm/test_rt_pool.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/rt_pool.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/slab.c
+)
+target_include_directories(test_rt_pool_strict BEFORE PRIVATE mm/rt_pool ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_SOURCE_DIR}/core/hal/include ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include)
+target_compile_definitions(test_rt_pool_strict PRIVATE BHARAT_KMEM_RT_STRICT=1)
+target_compile_options(test_rt_pool_strict PRIVATE -UNDEBUG)
+target_link_libraries(test_rt_pool_strict PRIVATE pthread)
+add_test(NAME host_test_rt_pool_strict COMMAND test_rt_pool_strict)
+set_tests_properties(host_test_rt_pool_strict PROPERTIES LABELS "pmm")
+
+add_executable(test_page_allocator mm/test_page_allocator.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_buddy.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_pcache.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm/pmm_lifecycle.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ds/bh_refcount.c
+)
+target_include_directories(test_page_allocator PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ${CMAKE_SOURCE_DIR}/core/kernel/src ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/pmm ${CMAKE_SOURCE_DIR}/interface/include ${CMAKE_SOURCE_DIR}/core/lib/include ${CMAKE_SOURCE_DIR}/core/hal/include ${CMAKE_SOURCE_DIR}/core/boot/include ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include)
+target_compile_options(test_page_allocator PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+target_link_options(test_page_allocator PRIVATE -Wl,--gc-sections)
+target_link_libraries(test_page_allocator PRIVATE pthread)
+add_test(NAME host_test_page_allocator COMMAND test_page_allocator)
+set_tests_properties(host_test_page_allocator PROPERTIES LABELS "pmm")
+
 add_executable(test_scpi
     protocols/scpi/test_scpi.c
     ${CMAKE_SOURCE_DIR}/core/stacks/scpi/scpi_core.c
@@ -2266,6 +3542,8 @@ add_executable(test_modbus
     protocols/modbus/test_modbus.c
     ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_crc.c
     ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_frame.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_stream.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_rtu_stream.c
     ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_server.c
     ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_client.c
 )
@@ -2275,6 +3553,46 @@ target_include_directories(test_modbus PRIVATE
 target_compile_options(test_modbus PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_modbus COMMAND test_modbus)
 set_tests_properties(host_test_modbus PROPERTIES LABELS "protocol;modbus;industrial")
+
+add_executable(test_industrial_alarm
+    test_industrial_alarm.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/industrial_alarm.c
+)
+target_include_directories(test_industrial_alarm PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_industrial_alarm PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_industrial_alarm COMMAND test_industrial_alarm)
+set_tests_properties(host_test_industrial_alarm PROPERTIES LABELS "alarm;industrial;anomaly")
+
+add_executable(bench_industrial_alarm
+    bench_industrial_alarm.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/industrial_alarm.c
+)
+target_include_directories(bench_industrial_alarm PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(bench_industrial_alarm PRIVATE -UNDEBUG -Wall -Wextra)
+
+add_executable(test_energy_monitor
+    protocols/modbus/test_energy_monitor.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_crc.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_frame.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_stream.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_rtu_stream.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_server.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_client.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/energy_monitor.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/device_health.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/polling.c
+)
+target_include_directories(test_energy_monitor PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+)
+target_compile_options(test_energy_monitor PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_energy_monitor COMMAND test_energy_monitor)
+set_tests_properties(host_test_energy_monitor PROPERTIES LABELS "protocol;modbus;industrial;energy")
 
 add_executable(test_sensor_hub_universal
     services/test_sensor_hub_universal.c
@@ -2317,3 +3635,131 @@ target_compile_options(test_conveyor PRIVATE -UNDEBUG -Wall -Wextra)
 target_link_libraries(test_conveyor PRIVATE m)
 add_test(NAME host_test_conveyor COMMAND test_conveyor)
 set_tests_properties(host_test_conveyor PROPERTIES LABELS "sensor;actuator;service")
+
+set(MOBILE_HOST_TEST_SOURCES
+    ${CMAKE_SOURCE_DIR}/core/services/mobile/telephony_service_ipc.c
+    ${CMAKE_SOURCE_DIR}/core/services/mobile/sim_cellular_service.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/modem_backend.c
+    ${CMAKE_SOURCE_DIR}/interface/sdk/mobile/bharat_mobile_sdk.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/power_backend_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/battery_monitor.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/charging_policy.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/power_events.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/power_state.c
+    ${CMAKE_SOURCE_DIR}/core/services/device_power/thermal_policy_svc.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/power/power_framework.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/power/simulation/sim_power_backend.c
+    ${CMAKE_SOURCE_DIR}/interface/sdk/power/bharat_power_sdk.c
+    ${CMAKE_SOURCE_DIR}/interface/sdk/power/battery_client.c
+)
+set(MOBILE_HOST_TEST_INCLUDES
+    ${CMAKE_SOURCE_DIR}/interface/contracts/mobile
+    ${CMAKE_SOURCE_DIR}/interface/contracts/power
+    ${CMAKE_SOURCE_DIR}/interface/sdk/mobile
+    ${CMAKE_SOURCE_DIR}/interface/sdk/power
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/services/mobile
+    ${CMAKE_SOURCE_DIR}/core/services/device_power
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem
+    ${CMAKE_SOURCE_DIR}/core/drivers/power
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+)
+
+add_executable(test_mobile_runtime_wp003
+    ${CMAKE_SOURCE_DIR}/quality/tests/mobile/host/test_mobile_runtime_wp003.c
+    ${MOBILE_HOST_TEST_SOURCES}
+)
+target_include_directories(test_mobile_runtime_wp003 PRIVATE ${MOBILE_HOST_TEST_INCLUDES})
+target_compile_options(test_mobile_runtime_wp003 PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_mobile_runtime_wp003 COMMAND test_mobile_runtime_wp003)
+set_tests_properties(host_test_mobile_runtime_wp003 PROPERTIES LABELS "mobile;security;service")
+
+add_executable(test_mobile_security_wp003r
+    ${CMAKE_SOURCE_DIR}/quality/tests/mobile/host/test_mobile_security_wp003r.c
+    ${MOBILE_HOST_TEST_SOURCES}
+)
+target_include_directories(test_mobile_security_wp003r PRIVATE ${MOBILE_HOST_TEST_INCLUDES})
+target_compile_options(test_mobile_security_wp003r PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_mobile_security_wp003r COMMAND test_mobile_security_wp003r)
+set_tests_properties(host_test_mobile_security_wp003r PROPERTIES LABELS "mobile;security;service")
+
+add_executable(test_at_response_parser
+    ${CMAKE_SOURCE_DIR}/quality/tests/mobile/host/test_at_response_parser.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/at_response_parser.c
+)
+target_include_directories(test_at_response_parser PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem
+)
+target_compile_options(test_at_response_parser PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_at_response_parser COMMAND test_at_response_parser)
+set_tests_properties(host_test_at_response_parser PROPERTIES LABELS "mobile;driver")
+
+add_executable(test_at_transaction_client
+    ${CMAKE_SOURCE_DIR}/quality/tests/mobile/host/test_at_transaction_client.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/at_response_parser.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/at_transaction_client.c
+)
+target_include_directories(test_at_transaction_client PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem
+)
+target_compile_options(test_at_transaction_client PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_at_transaction_client COMMAND test_at_transaction_client)
+set_tests_properties(host_test_at_transaction_client PROPERTIES LABELS "mobile;driver")
+
+add_executable(test_modem_status_monitor
+    ${CMAKE_SOURCE_DIR}/quality/tests/mobile/host/test_modem_status_monitor.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/at_response_parser.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/at_transaction_client.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem/modem_status_monitor.c
+)
+target_include_directories(test_modem_status_monitor PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/modem
+    ${CMAKE_SOURCE_DIR}/interface/contracts/mobile
+)
+target_compile_options(test_modem_status_monitor PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_modem_status_monitor COMMAND test_modem_status_monitor)
+set_tests_properties(host_test_modem_status_monitor PROPERTIES LABELS "mobile;driver")
+
+add_executable(test_devmgr
+    test_devmgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/devmgr/devmgr_core.c
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/src/ipc.c
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/src/cap_validate.c
+)
+target_include_directories(test_devmgr PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/devmgr
+    ${CMAKE_SOURCE_DIR}/core/services/common/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/core/lib/ipc/include
+    ${CMAKE_SOURCE_DIR}/core/lib/cap/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+)
+target_compile_definitions(test_devmgr PRIVATE BHARAT_HOST_TEST=1)
+target_compile_options(test_devmgr PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME host_test_devmgr COMMAND test_devmgr)
+set_tests_properties(host_test_devmgr PROPERTIES LABELS "devmgr;services;security")
+
+# What starts and ends programs, in tests without the scheduler
+foreach(long_work_test test_capability_ownership test_demand_region test_no_demand_paging
+        test_process_replace test_user_image_loader_mmu test_user_image_loader_mpu
+        host_test_vmm_fault test_linux_syscalls test_linux_start test_linux_family
+        test_linux_ecosystem_phase4 test_ipc_transfer_lifetime test_cap_copies)
+    if(TARGET ${long_work_test})
+        target_sources(${long_work_test} PRIVATE sched/long_work_stub.c)
+        target_include_directories(${long_work_test} PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
+    endif()
+endforeach()
+
+add_executable(host_test_sensor_trace_replay
+    drivers/test_sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+)
+target_include_directories(host_test_sensor_trace_replay PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include
+)
+target_compile_options(host_test_sensor_trace_replay PRIVATE -Wall -Wextra -Werror)
+add_test(NAME host_test_sensor_trace_replay COMMAND host_test_sensor_trace_replay)
+set_tests_properties(host_test_sensor_trace_replay PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

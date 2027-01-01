@@ -103,6 +103,8 @@ static cap_rights_mask_t cap_valid_rights_for_type(cap_type_t type) {
         return k_cap_valid_rights_bootstrap;
     case CAP_TYPE_PROCESS:
         return k_cap_valid_rights_process;
+    case CAP_TYPE_EXECUTABLE:
+        return CAP_RIGHT_EXECUTE | CAP_RIGHT_DELEGATE;
     case CAP_TYPE_HMEM:
         return k_cap_valid_rights_hmem;
     case CAP_TYPE_VM_SPACE:

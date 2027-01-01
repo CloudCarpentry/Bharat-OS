@@ -2,7 +2,7 @@ name: x86_64_azure_hyperv
 kind: qemu_target
 arch: x86_64
 board: qemu-virt-x86_64
-device_profile: cloud_vm_base
+device_profile: cloud_azure_hyperv
 personality_profile: native
 execution_profile: gp
 implementation_maturity:

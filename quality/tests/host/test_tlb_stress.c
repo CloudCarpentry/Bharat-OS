@@ -51,6 +51,8 @@ uint32_t g_active_core_count = 32;
 tlb_cpu_state_t g_tlb_cpu_state[MAX_CPUS];
 cpu_local_t g_cpu_locals[MAX_CPUS];
 
+address_space_t kernel_space;
+
 mem_model_t mem_model_get_current(void) { return MEM_MODEL_MMU_FULL; }
 
 int bharat_monitor_v1_send_tlb_invalidate(bharat_transport_t* t, int dst, const bharat_monitor_v1_TlbInvalidateReq_t* req, uint64_t reqid, void* ctx) {

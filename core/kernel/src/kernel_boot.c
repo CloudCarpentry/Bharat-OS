@@ -263,6 +263,7 @@ void boot_common_memory(const boot_info_t *boot) {
     boot_report_memory_model();
 
     const bharat_boot_policy_t *boot_policy = bharat_boot_active_policy();
+#ifdef BHARAT_ENABLE_DEMAND_PAGING
     if (boot_policy->enable_zswap != 0U) {
       KPRINT("  [ZSWAP] Initializing Memory Compression...\n");
       if (zswap_init() != 0) {
@@ -270,6 +271,9 @@ void boot_common_memory(const boot_info_t *boot) {
       }
       KPRINT("BOOT: zswap initialized\n");
     }
+#else
+    (void)boot_policy;
+#endif
 
     boot_selftest_report_t report;
     boot_selftest_run_stage(BOOT_TEST_STAGE_MEMORY, &report);
@@ -306,6 +310,9 @@ void boot_common_platform_services(const boot_info_t *boot) {
 
     KPRINT("  [TMR] Initializing global timer source\n");
     hal_timer_init();
+    if (hal_timer_get_capabilities()->rate == HAL_TIMER_RATE_GUESSED) {
+      KPRINT("  [TMR] CLOCK_RATE_GUESSED: no budgets of CPU time\n");
+    }
     KPRINT("TIMER_GLOBAL_READY\n");
 
     KPRINT("  [DMA] Initializing HAL DMA backend\n");
@@ -355,7 +362,12 @@ void boot_common_platform_services(const boot_info_t *boot) {
     bh_smp_boot_primary_init();
 
     KPRINT("  [SMP] Initializing per-core URPC channels\n");
-    if (mk_init_per_core_channels(cpu_target, 32U) != 0) {
+#ifdef BHARAT_CONFIG_MK_RING_CAPACITY
+    const uint32_t urpc_ring_cap = (uint32_t)BHARAT_CONFIG_MK_RING_CAPACITY;
+#else
+    const uint32_t urpc_ring_cap = 32U;
+#endif
+    if (mk_init_per_core_channels(cpu_target, urpc_ring_cap) != 0) {
       kernel_panic("per-core urpc channel init failed");
     }
     if (bh_mk_fabric_init(cpu_target) != K_OK) {

@@ -179,9 +179,7 @@ int vm_activate_local(vm_space_t *space) {
     }
 
     if (space->aspace && space->aspace->prot_domain) {
-        if (prot_domain_activate(space->aspace->prot_domain) != K_OK) return -1;
-
-        // Strictly ordered update to software active_aspace before hardware switch
+        // The CPU is in the active mask before its hardware uses the tables
         address_space_t *prev = g_cpu_locals[core_id].current_as;
         mm_switch_active_aspace(core_id, prev, space->aspace);
     }

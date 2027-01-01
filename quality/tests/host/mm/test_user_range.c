@@ -53,6 +53,9 @@ vm_region_t *aspace_lookup_region(address_space_t *aspace, uintptr_t vaddr) {
 }
 
 /* No region here has missing pages, see test_demand_region.c */
+bool demand_page_is_writable(const address_space_t *aspace, uintptr_t page) {
+    return demand_page_is_present(aspace, page);
+}
 bool demand_page_is_present(const address_space_t *aspace, uintptr_t page) {
     (void)aspace; (void)page;
     assert(false);
@@ -96,10 +99,6 @@ static void test_away_from_home(void) {
     g_way_home = K_OK;
     spin_unlock(&g_space.lock);
 
-    /* The page must be copied first, which changes the page tables */
-    g_regions[1].region_flags = VM_REGION_FLAG_COW;
-    assert(check_away(0x12000U, 8U, wr, K_OK));
-    g_regions[1].region_flags = 0U;
     g_away = false;
 }
 

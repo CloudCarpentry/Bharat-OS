@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "name": "synthetic-test-policy",
+  "description": "SYNTHETIC TEST POLICY: thresholds are invented for tests only, not approved production requirements.",
+  "default": {
+    "direction": "lower_is_better",
+    "max_regression_pct": 10.0,
+    "min_boots": 2
+  },
+  "metrics": {
+    "thread_start_and_join": {"max_regression_pct": 10.0, "min_samples": 1000},
+    "most_memory_kib": {
+      "direction": "lower_is_better",
+      "max_regression_pct": 10.0,
+      "max_absolute_change": 256
+    }
+  },
+  "budgets": {
+    "most_memory_kib": {"max_value": 4096}
+  },
+  "required_operations": [
+    {"target": "*", "phase": "actual-linux", "metric": "syscall.getpid"},
+    {"target": "*", "phase": "actual-linux", "metric": "thread_start_and_join"},
+    {"target": "x86_64-mmu-full", "phase": "native", "metric": "kernel.yield"}
+  ],
+  "deadline_misses": {
+    "required": false,
+    "metrics": ["missed", "missed.*", "deadline_misses"],
+    "max_regression_pct": 0.0,
+    "max_absolute_change": 0.0
+  }
+}

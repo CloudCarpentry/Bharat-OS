@@ -109,10 +109,15 @@ bool hal_cpu_is_fp_simd_fault(const void *trap_frame) {
     return (tf->cause == 7 || tf->cause == 16 || tf->cause == 19); // #NM, #MF, #XF
 }
 
-bool hal_cpu_is_illegal_instruction(const void *trap_frame) {
-    if (!trap_frame) return false;
-    const trap_frame_t *tf = (const trap_frame_t *)trap_frame;
-    return (tf->cause == 6); // #UD
+trap_class_t hal_cpu_program_error(const void *trap_frame) {
+    if (!trap_frame) return TRAP_CLASS_GENERAL_FAULT;
+    switch (((const trap_frame_t *)trap_frame)->cause) {
+    case 0: case 16: case 19: return TRAP_CLASS_ARITHMETIC; // #DE, #MF, #XF
+    case 1: case 3: return TRAP_CLASS_BREAKPOINT; // #DB, #BP
+    case 6: return TRAP_CLASS_ILLEGAL_INSTR; // #UD
+    case 17: return TRAP_CLASS_ALIGNMENT; // #AC
+    default: return TRAP_CLASS_GENERAL_FAULT;
+    }
 }
 
 uint32_t hal_interrupt_get_active_irq(uint64_t hw_cause) {
@@ -342,6 +347,14 @@ void isr31(void);
 void isr32(void);
 void isr128(void);
 
+void isr48(void);
+void isr49(void);
+void isr50(void);
+void isr51(void);
+void isr52(void);
+void isr53(void);
+void isr54(void);
+void isr55(void);
 void isr200(void);
 void isr201(void);
 void isr202(void);
@@ -349,10 +362,6 @@ void isr203(void);
 void isr204(void);
 void isr205(void);
 void isr_ignore(void);
-
-void hal_timer_isr(void) {
-  hal_timer_tick();
-}
 
 // --- APIC Definitions ---
 #define APIC_BASE 0xFEE00000
@@ -547,6 +556,12 @@ void hal_init(void) {
     idt_set_descriptor((uint8_t)(X86_IPI_VECTOR_BASE + i), ipi_entry[i], 0x8E);
   }
 
+  void (*const device_entry[X86_DEVICE_VECTOR_COUNT])(void) = {isr48, isr49, isr50, isr51,
+                                                               isr52, isr53, isr54, isr55};
+  for (uint32_t i = 0; i < X86_DEVICE_VECTOR_COUNT; i++) {
+    idt_set_descriptor((uint8_t)(X86_DEVICE_VECTOR_BASE + i), device_entry[i], 0x8E);
+  }
+
   idtr.base = (uint64_t)&idt[0];
   idtr.limit = (uint16_t)sizeof(struct idt_entry) * 256 - 1;
 
@@ -687,4 +702,4 @@ void hal_cpu_write_back_code(const void *start, size_t size) {
   (void)size;
 }
 
-void hal_cpu_publish_code(void) {}
+void hal_cpu_publish_code(bool in_use) { (void)in_use; }

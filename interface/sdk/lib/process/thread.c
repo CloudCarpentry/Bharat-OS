@@ -24,6 +24,8 @@ static bh_status_t status_of(int backend) {
     case BH_THREAD_BACKEND_NO_MEMORY: return BH_ERR_NO_MEMORY;
     case BH_THREAD_BACKEND_DENIED: return BH_ERR_ACCESS_DENIED;
     case BH_THREAD_BACKEND_NOT_AVAILABLE: return BH_ERR_UNSUPPORTED;
+    case BH_THREAD_BACKEND_CIRCLE: return BH_ERR_BUSY;
+    case BH_THREAD_BACKEND_ABANDONED: return BH_ERR_BAD_STATE;
     default: return BH_ERR_IO;
     }
 }
@@ -142,6 +144,64 @@ bh_status_t bh_mutex_unlock(bh_mutex_t *mutex) {
     const uint32_t state = __atomic_exchange_n(&mutex->state, MUTEX_FREE, __ATOMIC_RELEASE);
     if (state == MUTEX_FREE) return BH_ERR_BAD_STATE;
     return state == MUTEX_AWAITED ? status_of(bh_thread_backend_wake(&mutex->state, 1u)) : BH_OK;
+}
+
+/* ---- Mutex with priority inheritance ---- */
+
+static _Thread_local uint32_t g_number;
+
+static uint32_t own_number(void) {
+    if (g_number == 0u) g_number = bh_thread_backend_number();
+    return g_number;
+}
+
+/* Returns whether the caller has the lock now, and else what is in the word */
+static bool rt_take(bh_rt_mutex_t *mutex, uint32_t *state) {
+    *state = 0u;
+    return __atomic_compare_exchange_n(&mutex->state, state, own_number(), 0, __ATOMIC_ACQUIRE,
+                                       __ATOMIC_RELAXED);
+}
+
+bh_status_t bh_rt_mutex_try_lock(bh_rt_mutex_t *mutex) {
+    uint32_t state;
+    if (!mutex) return BH_ERR_INVALID_ARGUMENT;
+    if (own_number() == 0u) return BH_ERR_UNSUPPORTED;
+    return rt_take(mutex, &state) ? BH_OK : BH_ERR_BUSY;
+}
+
+bh_status_t bh_rt_mutex_lock(bh_rt_mutex_t *mutex, uint64_t timeout_ns) {
+    uint32_t state;
+    bh_status_t status = bh_rt_mutex_try_lock(mutex);
+    if (status != BH_ERR_BUSY) return status;
+    const uint64_t deadline = deadline_after(timeout_ns);
+    while (!rt_take(mutex, &state)) {
+        if ((state & BH_THREAD_BACKEND_HOLDER) == own_number()) return BH_ERR_BUSY;
+        const uint64_t left = time_until(deadline);
+        if (left == 0u) return BH_ERR_TIMEOUT;
+        /* So that the holder calls the kernel when it unlocks */
+        const uint32_t awaited = state | BH_THREAD_BACKEND_WAITERS;
+        if (state != awaited &&
+            !__atomic_compare_exchange_n(&mutex->state, &state, awaited, 0, __ATOMIC_RELAXED,
+                                         __ATOMIC_RELAXED)) continue;
+        const int waited = bh_thread_backend_lock(&mutex->state, awaited, left);
+        if (waited == BH_THREAD_BACKEND_OK) break;
+        if (waited != BH_THREAD_BACKEND_AGAIN && waited != BH_THREAD_BACKEND_TIMEOUT)
+            return status_of(waited);
+    }
+    __atomic_thread_fence(__ATOMIC_ACQUIRE); /* the system may have put the number there */
+    return BH_OK;
+}
+
+bh_status_t bh_rt_mutex_unlock(bh_rt_mutex_t *mutex) {
+    if (!mutex) return BH_ERR_INVALID_ARGUMENT;
+    const uint32_t number = own_number();
+    uint32_t state = number;
+    if (number == 0u) return BH_ERR_UNSUPPORTED;
+    if (__atomic_compare_exchange_n(&mutex->state, &state, 0u, 0, __ATOMIC_RELEASE,
+                                    __ATOMIC_RELAXED)) return BH_OK;
+    if ((state & BH_THREAD_BACKEND_HOLDER) != number) return BH_ERR_BAD_STATE;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    return status_of(bh_thread_backend_unlock(&mutex->state));
 }
 
 /* ---- Condition ---- */

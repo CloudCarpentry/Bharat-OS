@@ -25,7 +25,7 @@ This document captures the current HAL and driver-framework baseline in kernel s
 - Generic device framework:
   - driver registration API (`device_register_driver`),
   - MMIO window registry and lookup (`device_register_mmio_window`, `device_lookup_mmio_window`),
-  - generic IRQ fanout (`device_dispatch_irq`).
+  - generic IRQ fanout (`bh_irq_dispatch`).
 - Built-in baseline core/drivers/windows:
   - UART/SPI/I2C/SDMMC/Ethernet driver records,
   - Ethernet RX/TX MMIO window registration for NIC IDs.
@@ -61,7 +61,7 @@ addresses fail closed without publishing a started device.
 
 ## Deferred for production
 
-- Full APIC/IOAPIC implementation on x86 and PLIC/CLINT routing on RISC-V.
+- IOAPIC on x86. Devices without MSI-X get no interrupt there.
 - Real periodic timer programming and interrupt ack paths.
 - Driver-domain isolation and user-space driver process boundaries.
 - Runtime hardware discovery from ACPI/FDT instead of static built-in tables.

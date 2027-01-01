@@ -12,6 +12,10 @@
 #define BHARAT_MAX_IRQ_CONTROLLERS 8
 #define BHARAT_MAX_TIMERS 4
 #define BHARAT_MAX_PCI_HOSTS 8
+
+/* On RISC-V the first interrupt numbers are the causes that a CPU reports by itself, as the timer.
+ * The sources of the PLIC follow, so that the two cannot be confused. */
+#define HAL_PLIC_IRQ_BASE 64U
 #define BHARAT_MAX_IOMMUS 4
 #define BHARAT_MAX_PMUS 4
 
@@ -108,6 +112,9 @@ typedef struct {
     uint64_t mmio64_pci_base; // Child (PCI bus) address from the FDT ranges entry
     uint64_t mmio64_base;
     uint64_t mmio64_size;
+    /* The interrupt, as in hal_irq.h, of pin 1 to 4 (INTA to INTD) of a device: [(slot + pin - 1) % 4].
+     * 0: not known. */
+    uint32_t pin_irq[4];
 } pci_host_desc_t;
 
 // --- IOMMUs ---
@@ -177,6 +184,12 @@ typedef struct {
 
 // --- Global System Discovery State ---
 
+typedef enum {
+    RISCV_SSTC_UNKNOWN = 0,
+    RISCV_SSTC_ALL,
+    RISCV_SSTC_NOT_ALL
+} riscv_sstc_t;
+
 typedef struct {
     system_topology_t topology;
 
@@ -202,6 +215,7 @@ typedef struct {
 
     uint32_t psci_method;  // 1 = SMC, 2 = HVC
     uint32_t psci_version; // Standard PSCI version
+    uint32_t riscv_sstc;   // riscv_sstc_t: do the CPUs have a comparator of their own
 } system_discovery_t;
 
 

@@ -2,12 +2,16 @@
 set -eu
 
 SDK_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-CC=${BHARAT_SDK_CC:-cc}
+REPO_ROOT=$(CDPATH= cd -- "$SDK_ROOT/../.." && pwd)
+SDK_CHECKER="$REPO_ROOT/tools/sdk/check_sdk.py"
 
 # Default settings
 BHARAT_SDK_BACKEND=${BHARAT_SDK_BACKEND:-HOST}
 BHARAT_SDK_ARCH=${BHARAT_SDK_ARCH:-}
 BHARAT_SDK_BUILD_DIR=${BHARAT_SDK_BUILD_DIR:-}
+BHARAT_SDK_CC=${BHARAT_SDK_CC:-}
+BHARAT_SDK_TOOLCHAIN=${BHARAT_SDK_TOOLCHAIN:-}
+BHARAT_SDK_TARGET=${BHARAT_SDK_TARGET:-}
 
 COMPILE_ONLY=0
 COMPUTE_REQ=0
@@ -24,13 +28,13 @@ while [ $i -lt $argc ]; do
         --bh-arch=*)
             BHARAT_SDK_ARCH="${arg#*=}"
             ;;
-        -c|-E|-S)
+        -c|-E|-S|-M|-MM|-fsyntax-only)
             COMPILE_ONLY=1
             set -- "$@" "$arg"
             ;;
         -lbharat_compute)
             COMPUTE_REQ=1
-            # We will handle SDK libs explicitly during linking
+            # SDK libraries are handled explicitly during linking.
             ;;
         *)
             set -- "$@" "$arg"
@@ -43,6 +47,71 @@ if [ "$BHARAT_SDK_BACKEND" != "HOST" ] && [ "$BHARAT_SDK_BACKEND" != "NATIVE" ];
     echo "Error: BHARAT_SDK_BACKEND must be HOST or NATIVE" >&2
     exit 1
 fi
+
+read_cmake_set() {
+    file="$1"
+    key="$2"
+    awk -v k="$key" '
+        {
+            gsub(/\r$/, "");
+            s = $0;
+            sub(/^[[:space:]]+/, "", s);
+            if (substr(s, 1, 4) == "set(") {
+                rest = substr(s, 5);
+                n = length(k);
+                if (substr(rest, 1, n) == k) {
+                    rest = substr(rest, n + 1);
+                    sub(/^[[:space:]]+/, "", rest);
+                    sub(/[[:space:]]*\).*$/, "", rest);
+                    gsub(/^"|"$/, "", rest);
+                    print rest;
+                    exit;
+                }
+            }
+        }
+    ' "$file"
+}
+
+arch_matches_machine() {
+    machine="$1"
+    arch="$2"
+    case "$arch" in
+        x86_64)
+            case "$machine" in x86_64*|amd64*) return 0 ;; esac
+            ;;
+        arm64)
+            case "$machine" in aarch64*|arm64*) return 0 ;; esac
+            ;;
+        arm32)
+            case "$machine" in arm-*|armv*|arm[0-9]*) return 0 ;; esac
+            ;;
+        riscv64)
+            case "$machine" in riscv64*) return 0 ;; esac
+            ;;
+        riscv32)
+            case "$machine" in riscv32*) return 0 ;; esac
+            ;;
+    esac
+    return 1
+}
+
+arch_of_machine() {
+    machine="$1"
+    case "$machine" in
+        x86_64*|amd64*) printf '%s\n' x86_64 ;;
+        aarch64*|arm64*) printf '%s\n' arm64 ;;
+        riscv64*) printf '%s\n' riscv64 ;;
+        riscv32*) printf '%s\n' riscv32 ;;
+        arm-*|armv*|arm[0-9]*) printf '%s\n' arm32 ;;
+        *) printf '%s\n' "" ;;
+    esac
+}
+
+TARGET_FLAG=""
+NATIVE_CFLAGS=""
+NATIVE_LDFLAGS=""
+CC=""
+HOST_ARCH=""
 
 if [ "$BHARAT_SDK_BACKEND" = "NATIVE" ]; then
     if [ -z "$BHARAT_SDK_ARCH" ]; then
@@ -58,7 +127,79 @@ if [ "$BHARAT_SDK_BACKEND" = "NATIVE" ]; then
             ;;
     esac
 
-    # Check if compiler exists
+    TOOLCHAIN_CC=""
+    TOOLCHAIN_TARGET=""
+    if [ -n "$BHARAT_SDK_TOOLCHAIN" ]; then
+        if [ ! -f "$BHARAT_SDK_TOOLCHAIN" ]; then
+            echo "Error: BHARAT_SDK_TOOLCHAIN file not found: $BHARAT_SDK_TOOLCHAIN" >&2
+            exit 1
+        fi
+        TOOLCHAIN_CC=$(read_cmake_set "$BHARAT_SDK_TOOLCHAIN" CMAKE_C_COMPILER)
+        TOOLCHAIN_TARGET=$(read_cmake_set "$BHARAT_SDK_TOOLCHAIN" CMAKE_C_COMPILER_TARGET)
+    fi
+
+    if [ -n "$BHARAT_SDK_CC" ] && [ -n "$TOOLCHAIN_CC" ] && [ "$BHARAT_SDK_CC" != "$TOOLCHAIN_CC" ]; then
+        echo "Error: BHARAT_SDK_CC ($BHARAT_SDK_CC) conflicts with toolchain compiler ($TOOLCHAIN_CC)" >&2
+        exit 1
+    fi
+    CC=${BHARAT_SDK_CC:-$TOOLCHAIN_CC}
+    if [ -z "$CC" ]; then
+        echo "Error: NATIVE backend requires an explicit compiler via BHARAT_SDK_CC or an authoritative BHARAT_SDK_TOOLCHAIN" >&2
+        exit 1
+    fi
+    if ! command -v "$CC" >/dev/null 2>&1; then
+        echo "Error: Compiler '$CC' not found" >&2
+        exit 1
+    fi
+
+    TARGET=${BHARAT_SDK_TARGET:-$TOOLCHAIN_TARGET}
+    MACHINE=""
+    if [ -n "$TARGET" ]; then
+        MACHINE=$("$CC" "--target=$TARGET" -dumpmachine 2>/dev/null || true)
+        if [ -z "$MACHINE" ]; then
+            MACHINE=$("$CC" "--target=$TARGET" -print-target-triple 2>/dev/null || true)
+        fi
+        if [ -z "$MACHINE" ]; then
+            echo "Error: Compiler '$CC' cannot apply target '$TARGET'; use a compatible cross compiler or toolchain" >&2
+            exit 1
+        fi
+        TARGET_FLAG="--target=$TARGET"
+    else
+        MACHINE=$("$CC" -dumpmachine 2>/dev/null || true)
+        if [ -z "$MACHINE" ]; then
+            MACHINE=$("$CC" -print-target-triple 2>/dev/null || true)
+        fi
+        if [ -z "$MACHINE" ]; then
+            echo "Error: Cannot verify compiler target information for '$CC'" >&2
+            exit 1
+        fi
+    fi
+    MACHINE=$(printf '%s' "$MACHINE" | tr 'A-Z' 'a-z')
+    if ! arch_matches_machine "$MACHINE" "$BHARAT_SDK_ARCH"; then
+        echo "Error: Compiler '$CC' target '$MACHINE' is not compatible with NATIVE architecture '$BHARAT_SDK_ARCH'" >&2
+        exit 1
+    fi
+
+    # Same freestanding compile/link contract as interface/sdk/CMakeLists.txt.
+    NATIVE_CFLAGS="-ffreestanding -fno-builtin -fno-stack-protector"
+    case "$BHARAT_SDK_ARCH" in
+        x86_64) NATIVE_CFLAGS="$NATIVE_CFLAGS -m64 -mno-red-zone" ;;
+        arm64) NATIVE_CFLAGS="$NATIVE_CFLAGS -mcmodel=small" ;;
+        riscv64) NATIVE_CFLAGS="$NATIVE_CFLAGS -march=rv64gc -mabi=lp64d -mcmodel=medany" ;;
+        arm32) NATIVE_CFLAGS="$NATIVE_CFLAGS -march=armv7-a -mfloat-abi=soft" ;;
+        riscv32) NATIVE_CFLAGS="$NATIVE_CFLAGS -march=rv32g -mabi=ilp32d -mcmodel=medany" ;;
+    esac
+    NATIVE_CFLAGS="$NATIVE_CFLAGS -fno-pie -fno-PIC"
+    NATIVE_LDFLAGS="-nostdlib -no-pie -Wl,-z,noexecstack -Wl,-u,_start"
+    if [ "$BHARAT_SDK_ARCH" = "x86_64" ]; then
+        if printf '%s' "$CC" | grep -qi clang || "$CC" --version 2>/dev/null | grep -qi clang; then
+            NATIVE_LDFLAGS="$NATIVE_LDFLAGS -Wl,--image-base=0x40000000"
+        else
+            NATIVE_LDFLAGS="$NATIVE_LDFLAGS -Wl,-Ttext-segment=0x40000000"
+        fi
+    fi
+else
+    CC=${BHARAT_SDK_CC:-cc}
     if ! command -v "$CC" >/dev/null 2>&1; then
         echo "Error: Compiler '$CC' not found" >&2
         exit 1
@@ -67,7 +208,7 @@ fi
 
 if [ -z "$BHARAT_SDK_BUILD_DIR" ]; then
     if [ "$BHARAT_SDK_BACKEND" = "HOST" ]; then
-        BUILD_DIR="$SDK_ROOT/build-host" # Maintain backward compatibility with the existing hosted quick start where practical
+        BUILD_DIR="$SDK_ROOT/build-host" # Preserve the hosted quick-start cache path.
     else
         BUILD_DIR="$SDK_ROOT/build/sdk/$BHARAT_SDK_ARCH-native"
     fi
@@ -75,35 +216,107 @@ else
     BUILD_DIR="$BHARAT_SDK_BUILD_DIR"
 fi
 
-if [ ! -f "$BUILD_DIR/libbharat_core.a" ]; then
-    if [ "$BHARAT_SDK_BACKEND" = "NATIVE" ]; then
-        echo "Error: Native SDK libraries not found in $BUILD_DIR" >&2
-        echo "Please build them explicitly using the appropriate toolchain." >&2
-        exit 1
+# Prefer the installed SDK include tree when using an installed prefix; keep
+# the source-tree include fallback for in-tree wrapper builds.
+INCLUDE_DIR="$SDK_ROOT/include"
+if [ -f "$BUILD_DIR/include/bharat/os.h" ]; then
+    INCLUDE_DIR="$BUILD_DIR/include"
+fi
+
+# Compile-only operations never validate or link SDK archives.
+if [ $COMPILE_ONLY -eq 1 ]; then
+    if [ -n "$TARGET_FLAG" ]; then
+        exec "$CC" "$TARGET_FLAG" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@"
     else
-        # We silently compile for host to maintain quick start if not provided
-        cmake -S "$SDK_ROOT" -B "$BUILD_DIR" -DBHARAT_SDK_BACKEND=HOST -DBHARAT_SDK_BUILD_EXAMPLES=OFF -DBHARAT_SDK_BUILD_TESTS=OFF >/dev/null
-        cmake --build "$BUILD_DIR" >/dev/null
+        exec "$CC" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@"
     fi
+fi
+
+if [ ! -f "$SDK_CHECKER" ]; then
+    echo "Error: SDK artifact checker not found: $SDK_CHECKER" >&2
+    exit 1
+fi
+PYTHON_BIN=${PYTHON:-python3}
+if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+    PYTHON_BIN=python
+fi
+if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+    echo "Error: Python is required to verify SDK artifact provenance" >&2
+    exit 1
+fi
+
+REQUIRED_LIBS="core process ipc device cap"
+if [ $COMPUTE_REQ -eq 1 ]; then
+    REQUIRED_LIBS="$REQUIRED_LIBS compute"
+fi
+
+LIB_DIR="$BUILD_DIR"
+if [ ! -f "$BUILD_DIR/libbharat_core.a" ] && [ -f "$BUILD_DIR/lib/libbharat_core.a" ]; then
+    LIB_DIR="$BUILD_DIR/lib"
+elif [ ! -f "$BUILD_DIR/libbharat_core.a" ] && [ -f "$BUILD_DIR/lib64/libbharat_core.a" ]; then
+    LIB_DIR="$BUILD_DIR/lib64"
 fi
 
 if [ "$BHARAT_SDK_BACKEND" = "NATIVE" ]; then
-    if [ ! -f "$BUILD_DIR/libbharat_process.a" ]; then
-        echo "Error: Incomplete native SDK build in $BUILD_DIR" >&2
+    if [ ! -f "$LIB_DIR/libbharat_core.a" ]; then
+        echo "Error: Native SDK libraries not found in $BUILD_DIR" >&2
+        echo "Please build them explicitly using the appropriate toolchain." >&2
         exit 1
+    fi
+    "$PYTHON_BIN" "$SDK_CHECKER" check-artifacts \
+        --sdk-dir "$BUILD_DIR" \
+        --repo-root "$REPO_ROOT" \
+        --expected-backend NATIVE \
+        --expected-arch "$BHARAT_SDK_ARCH" \
+        --required-libraries $REQUIRED_LIBS \
+        --quiet
+else
+    if [ ! -f "$BUILD_DIR/libbharat_core.a" ]; then
+        # Preserve the HOST quick-start workflow only for the HOST backend.
+        cmake -S "$SDK_ROOT" -B "$BUILD_DIR" -DBHARAT_SDK_BACKEND=HOST -DBHARAT_SDK_BUILD_EXAMPLES=OFF -DBHARAT_SDK_BUILD_TESTS=OFF >/dev/null
+        cmake --build "$BUILD_DIR" >/dev/null
+    fi
+    HOST_MACHINE=$("$CC" -dumpmachine 2>/dev/null || true)
+    if [ -z "$HOST_MACHINE" ]; then
+        HOST_MACHINE=$("$CC" -print-target-triple 2>/dev/null || true)
+    fi
+    if [ -z "$HOST_MACHINE" ] && command -v uname >/dev/null 2>&1; then
+        HOST_MACHINE=$(uname -m 2>/dev/null || true)
+    fi
+    HOST_MACHINE=$(printf '%s' "$HOST_MACHINE" | tr 'A-Z' 'a-z')
+    HOST_ARCH=$(arch_of_machine "$HOST_MACHINE")
+    if [ -n "$HOST_ARCH" ]; then
+        "$PYTHON_BIN" "$SDK_CHECKER" check-artifacts \
+            --sdk-dir "$BUILD_DIR" \
+            --repo-root "$REPO_ROOT" \
+            --expected-backend HOST \
+            --expected-arch "$HOST_ARCH" \
+            --required-libraries $REQUIRED_LIBS \
+            --allow-missing-manifest \
+            --quiet
+    else
+        "$PYTHON_BIN" "$SDK_CHECKER" check-artifacts \
+            --sdk-dir "$BUILD_DIR" \
+            --repo-root "$REPO_ROOT" \
+            --expected-backend HOST \
+            --required-libraries $REQUIRED_LIBS \
+            --allow-missing-manifest \
+            --quiet
     fi
 fi
 
-if [ $COMPILE_ONLY -eq 1 ]; then
-    exec "$CC" -I"$SDK_ROOT/include" "$@"
-else
-    # The hosted threads are those of the computer
-    THREADS=
-    if [ "$BHARAT_SDK_BACKEND" = "HOST" ]; then THREADS=-pthread; fi
-    # Link logic
-    if [ $COMPUTE_REQ -eq 1 ]; then
-        exec "$CC" -I"$SDK_ROOT/include" "$@" "$BUILD_DIR/libbharat_compute.a" "$BUILD_DIR/libbharat_process.a" "$BUILD_DIR/libbharat_ipc.a" "$BUILD_DIR/libbharat_device.a" "$BUILD_DIR/libbharat_cap.a" "$BUILD_DIR/libbharat_core.a" $THREADS
+if [ $COMPUTE_REQ -eq 1 ]; then
+    if [ -n "$TARGET_FLAG" ]; then
+        exec "$CC" "$TARGET_FLAG" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@" $NATIVE_LDFLAGS "$LIB_DIR/libbharat_compute.a" "$LIB_DIR/libbharat_process.a" "$LIB_DIR/libbharat_ipc.a" "$LIB_DIR/libbharat_device.a" "$LIB_DIR/libbharat_cap.a" "$LIB_DIR/libbharat_core.a"
     else
-        exec "$CC" -I"$SDK_ROOT/include" "$@" "$BUILD_DIR/libbharat_process.a" "$BUILD_DIR/libbharat_ipc.a" "$BUILD_DIR/libbharat_device.a" "$BUILD_DIR/libbharat_cap.a" "$BUILD_DIR/libbharat_core.a" $THREADS
+        exec "$CC" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@" $NATIVE_LDFLAGS "$LIB_DIR/libbharat_compute.a" "$LIB_DIR/libbharat_process.a" "$LIB_DIR/libbharat_ipc.a" "$LIB_DIR/libbharat_device.a" "$LIB_DIR/libbharat_cap.a" "$LIB_DIR/libbharat_core.a"
+    fi
+else
+    THREADS=""
+    if [ "$BHARAT_SDK_BACKEND" = "HOST" ]; then THREADS=-pthread; fi
+    if [ -n "$TARGET_FLAG" ]; then
+        exec "$CC" "$TARGET_FLAG" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@" $NATIVE_LDFLAGS "$LIB_DIR/libbharat_process.a" "$LIB_DIR/libbharat_ipc.a" "$LIB_DIR/libbharat_device.a" "$LIB_DIR/libbharat_cap.a" "$LIB_DIR/libbharat_core.a" $THREADS
+    else
+        exec "$CC" $NATIVE_CFLAGS -I"$INCLUDE_DIR" "$@" $NATIVE_LDFLAGS "$LIB_DIR/libbharat_process.a" "$LIB_DIR/libbharat_ipc.a" "$LIB_DIR/libbharat_device.a" "$LIB_DIR/libbharat_cap.a" "$LIB_DIR/libbharat_core.a" $THREADS
     fi
 fi

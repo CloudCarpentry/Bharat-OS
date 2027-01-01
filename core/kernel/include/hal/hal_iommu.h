@@ -43,6 +43,8 @@ typedef struct hal_iommu_ops {
     int  (*attach_device)(iommu_domain_t *dom, iommu_device_t *dev);
     int  (*detach_device)(iommu_device_t *dev);
 
+    /* The same promises as hal_iommu_map() and hal_iommu_unmap() in hal/iommu.h: unmap returns 0
+     * only after its invalidation has completed. */
     int  (*map)(iommu_domain_t *dom, uintptr_t iova, uint64_t pa,
                 size_t len, uint64_t prot, uint64_t flags);
     int  (*unmap)(iommu_domain_t *dom, uintptr_t iova, size_t len);

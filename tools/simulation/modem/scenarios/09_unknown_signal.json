@@ -1,0 +1,18 @@
+{
+  "id": "unknown_signal",
+  "name": "Unknown signal strength",
+  "description": "Simulated unknown signal strength (RSSI 99).",
+  "seed": 109,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "ready",
+    "reg_state": "home",
+    "rat": "lte",
+    "operator_name": "BharatSim",
+    "rssi": 99,
+    "ber": 99
+  },
+  "commands": [
+    {"at_ms": 0, "command": "AT+CSQ", "read_bytes": 64}
+  ]
+}

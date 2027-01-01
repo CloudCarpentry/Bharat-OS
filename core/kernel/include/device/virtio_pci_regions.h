@@ -13,6 +13,7 @@ typedef struct {
     uint32_t notify_offset;
     uint32_t notify_multiplier;
     uint32_t config_offset;
+    uint32_t status_offset; /* of the interrupt status, or 0: it has none here */
 } bh_virtio_pci_regions_t;
 
 /* False if the device does not say where they are, or spreads them over several BARs */

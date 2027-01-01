@@ -10,7 +10,8 @@
 #include <ipc_user.h>
 
 #define ROUND_MS 1000U     /* from one complete answer to the next question */
-#define NEXT_MS 10U        /* between the questions of one round */
+#define NEXT_MS 10U        /* until it looks again for an answer that takes long */
+#define ANSWER_TICKS 1U    /* most answers are there sooner, so a round needs one wake-up */
 #define ANSWER_MS 2000U    /* after this the question is lost */
 #define NO_SERVICE_MS 5000U
 
@@ -135,10 +136,10 @@ static void ask(uint32_t now_ms) {
     g.asked_at = now_ms;
 }
 
-/* True if the answer to the last question is there */
-static bool receive(answer_t *answer) {
+/* True if the answer to the last question is there, or comes in so many ticks */
+static bool receive(answer_t *answer, uint64_t ticks) {
     bharat_ipc_msg_header_t header = {0};
-    while (bharat_ipc_recv_ex(g.receive_cap, &header, answer, sizeof(*answer), 0U) == BHARAT_IPC_STATUS_OK) {
+    while (bharat_ipc_recv_ex(g.receive_cap, &header, answer, sizeof(*answer), ticks) == BHARAT_IPC_STATUS_OK) {
         if (header.message_id == g.message && header.opcode == g.operation) return true;
     }
     return false;
@@ -156,32 +157,36 @@ static void start_round(void) {
     start_operation(BH_SYSTEM_INFO_V1_OP_QUERY_SYSTEM);
 }
 
+/* True if this was the last answer of the round */
+static bool take_and_go_on(const answer_t *answer, uint32_t now_ms) {
+    g.asked = false;
+    if (take(answer, now_ms)) return false;
+    const uint32_t last = g.has_fixed_parts ? BH_SYSTEM_INFO_V1_OP_QUERY_PROGRAM
+                                            : BH_SYSTEM_INFO_V1_OP_QUERY_BOOT_EVENT;
+    if (g.operation != last) {
+        start_operation(g.operation + 1U);
+        return false;
+    }
+    g.next.known = true;
+    g.has_fixed_parts = true;
+    g.shown = g.next;
+    ++g.revision;
+    g.operation = 0U;
+    return true;
+}
+
 uint32_t bh_system_info_poll(uint32_t now_ms) {
     if (!connect()) return NO_SERVICE_MS;
     if (g.operation == 0U) start_round();
-    if (g.asked) {
+    if (g.asked && now_ms - g.asked_at >= ANSWER_MS) g.asked = false;
+    /* Ends: a round has a limited number of questions */
+    for (;;) {
         answer_t answer = {0};
-        if (receive(&answer)) {
-            g.asked = false;
-            if (!take(&answer, now_ms)) {
-                const uint32_t last = g.has_fixed_parts ? BH_SYSTEM_INFO_V1_OP_QUERY_PROGRAM
-                                                        : BH_SYSTEM_INFO_V1_OP_QUERY_BOOT_EVENT;
-                if (g.operation == last) {
-                    g.next.known = true;
-                    g.has_fixed_parts = true;
-                    g.shown = g.next;
-                    ++g.revision;
-                    g.operation = 0U;
-                    return ROUND_MS;
-                }
-                start_operation(g.operation + 1U);
-            }
-        } else if (now_ms - g.asked_at >= ANSWER_MS) {
-            g.asked = false;
-        }
+        const bool is_new = !g.asked;
+        if (is_new) ask(now_ms);
+        if (!g.asked || !receive(&answer, is_new ? ANSWER_TICKS : 0U)) return NEXT_MS;
+        if (take_and_go_on(&answer, now_ms)) return ROUND_MS;
     }
-    if (!g.asked) ask(now_ms);
-    return NEXT_MS;
 }
 
 const bh_system_info_view_t *bh_system_info_view(void) { return &g.shown; }

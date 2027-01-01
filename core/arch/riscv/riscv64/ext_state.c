@@ -1,5 +1,6 @@
 #include <arch/arch_ext_state.h>
 #include "sched/sched.h"
+#include "trap/user_registers.h"
 #include "bharat/cpu_local.h"
 #include "hal/hal.h"
 #include <slab.h>
@@ -109,6 +110,37 @@ void arch_ext_state_restore(struct bh_thread *t) {
     if (!st) return;
     riscv_set_fs(RISCV_SSTATUS_FS_DIRTY);
     riscv_fp_state_restore(st);
+    riscv_set_fs(RISCV_SSTATUS_FS_OFF);
+}
+
+bool arch_ext_state_copy_current(struct bh_thread *to) {
+    arch_ext_state_save(to);
+    return true;
+}
+
+#define USER_FCSR (32U * sizeof(uint64_t))
+#define USER_BYTES (USER_FCSR + sizeof(uint64_t))
+
+size_t arch_ext_state_read_user(void *buffer) {
+    arch_ext_state_t state = {0};
+    const uint64_t fcsr_and_zero = 0U;
+    riscv_set_fs(RISCV_SSTATUS_FS_DIRTY);
+    riscv_fp_state_save(&state);
+    riscv_set_fs(RISCV_SSTATUS_FS_OFF);
+    __builtin_memcpy(buffer, state.fpr, sizeof(state.fpr));
+    __builtin_memcpy((uint8_t *)buffer + USER_FCSR, &fcsr_and_zero, sizeof(fcsr_and_zero));
+    __builtin_memcpy((uint8_t *)buffer + USER_FCSR, &state.fcsr, sizeof(state.fcsr));
+    return USER_BYTES;
+}
+
+void arch_ext_state_write_user(void *buffer, size_t size) {
+    arch_ext_state_t state = {0};
+    if (size != USER_BYTES) return;
+    __builtin_memcpy(state.fpr, buffer, sizeof(state.fpr));
+    __builtin_memcpy(&state.fcsr, (const uint8_t *)buffer + USER_FCSR, sizeof(state.fcsr));
+    state.fcsr &= 0xFFU; /* rounding mode and flags; the rest is reserved */
+    riscv_set_fs(RISCV_SSTATUS_FS_DIRTY);
+    riscv_fp_state_restore(&state);
     riscv_set_fs(RISCV_SSTATUS_FS_OFF);
 }
 

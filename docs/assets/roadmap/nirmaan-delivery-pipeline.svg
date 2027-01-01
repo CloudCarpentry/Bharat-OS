@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="690" viewBox="0 0 900 690" role="img" aria-labelledby="title desc">
+  <title id="title">Nirmaan Build, Image Creation, and Delivery Pipeline</title>
+  <desc id="desc">Eight-stage product delivery pipeline from selecting a product and resolving dependencies through configuring, building, creating bootable images, verifying, signing and publishing, installing or deploying, and managing lifecycle updates.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0,1 L7,4 L0,7 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .bg { fill: #0f172a; }
+      .panel { fill: #0b1120; stroke: #334155; stroke-width: 1.5; }
+      .circle { fill: #dbeafe; stroke: #60a5fa; stroke-width: 1.2; }
+      .num { font: 700 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1e3a8a; text-anchor: middle; }
+      .card { fill: #111827; stroke: #334155; stroke-width: 1.2; }
+      .h { font: 700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .s { font: 400 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cbd5e1; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="900" height="690" rx="18" class="bg"/>
+  <rect x="18" y="18" width="864" height="654" rx="14" class="panel"/>
+
+  <!-- Stage 1 -->
+  <circle cx="64" cy="68" r="18" class="circle"/><text x="64" y="73" class="num">1</text>
+  <rect x="102" y="38" width="756" height="60" rx="10" class="card"/>
+  <text x="122" y="64" class="h">Select product</text>
+  <text x="122" y="85" class="s">Board + profile + architecture + industry pack</text>
+  <line x1="64" y1="90" x2="64" y2="124" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Stage 2 -->
+  <circle cx="64" cy="146" r="18" class="circle"/><text x="64" y="151" class="num">2</text>
+  <rect x="102" y="116" width="756" height="60" rx="10" class="card"/>
+  <text x="122" y="142" class="h">Resolve dependencies</text>
+  <text x="122" y="163" class="s">Kernel facilities, services, drivers, and capability policy</text>
+  <line x1="64" y1="168" x2="64" y2="202" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Stage 3 -->
+  <circle cx="64" cy="224" r="18" class="circle"/><text x="64" y="229" class="num">3</text>
+  <rect x="102" y="194" width="756" height="60" rx="10" class="card"/>
+  <text x="122" y="220" class="h">Configure and build</text>
+  <text x="122" y="241" class="s">Toolchain, memory map, binaries, and libraries</text>
+  <line x1="64" y1="246" x2="64" y2="280" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Stage 4 -->
+  <circle cx="64" cy="302" r="18" class="circle"/><text x="64" y="307" class="num">4</text>
+  <rect x="102" y="272" width="756" height="60" rx="10" class="card"/>
+  <text x="122" y="298" class="h">Create bootable image</text>
+  <text x="122" y="319" class="s">Firmware, bootloader, filesystem, applications, and metadata</text>
+  <line x1="64" y1="324" x2="64" y2="358" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Stage 5 -->
+  <circle cx="64" cy="380" r="18" class="circle"/><text x="64" y="385" class="num">5</text>
+  <rect x="102" y="350" width="756" height="60" rx="10" class="card"/>
+  <text x="122" y="376" class="h">Verify product</text>
+  <text x="122" y="397" class="s">Emulator, resource budgets, security, and hardware tests</text>
+  <line x1="64" y1="402" x2="64" y2="436" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Stage 6 -->
+  <circle cx="64" cy="458" r="18" class="circle"/><text x="64" y="463" class="num">6</text>
+  <rect x="102" y="428" width="756" height="60" rx="10" class="card"/>
+  <text x="122" y="454" class="h">Sign and publish</text>
+  <text x="122" y="475" class="s">Checksums, SBOM, release notes, and signed manifests</text>
+  <line x1="64" y1="480" x2="64" y2="514" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Stage 7 -->
+  <circle cx="64" cy="536" r="18" class="circle"/><text x="64" y="541" class="num">7</text>
+  <rect x="102" y="506" width="756" height="60" rx="10" class="card"/>
+  <text x="122" y="532" class="h">Install or deploy</text>
+  <text x="122" y="553" class="s">USB, SD card, JTAG, firmware flash, virtual machine, or network</text>
+  <line x1="64" y1="558" x2="64" y2="592" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Stage 8 -->
+  <circle cx="64" cy="614" r="18" class="circle"/><text x="64" y="619" class="num">8</text>
+  <rect x="102" y="584" width="756" height="60" rx="10" class="card"/>
+  <text x="122" y="610" class="h">Manage lifecycle</text>
+  <text x="122" y="631" class="s">Updates, rollback, diagnostics, and recovery</text>
+</svg>

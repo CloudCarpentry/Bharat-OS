@@ -46,6 +46,24 @@ policy exist. A target advertises only domains backed by runtime discovery.
 
 The kernel validates descriptors, owns CPU backing storage (using page/VM-object-backed memory), bounds ranges, enforces rights, tracks content generations and bounded mappings, and implements `LIVE → DYING → DEAD`. The per-core registry prevents cross-core lock contention; handles carry slot generations and stale handles fail closed. Destruction rejects mapped objects, publishes `DYING` before releasing storage, and wipes storage when `ZERO_ON_FREE` is requested. P0 relies on the canonical VM authority path without bypassing standard virtual memory handling.
 
+HMEM creation through the native syscall charges the caller's trusted process
+account before PMM allocation for the page-rounded backing plus the HMEM and VM
+object metadata. The account reference remains held until the backing and
+metadata are released. Mapping the HMEM VM object does not charge the backing a
+second time; address-space mapping costs remain owned by that address space.
+Cross-process `resource_cap` charging is not defined and is rejected as
+unsupported. Direct kernel HMEM creation remains an explicitly kernel-owned,
+unaccounted operation.
+
+The capability table does not yet reclaim an HMEM object when its creator exits
+or track object references across shared HMEM capabilities. The retained memory
+account remains valid while the object exists, but those reclamation and
+sharing lifetimes are not claimed as complete.
+Mapped-object destroy failures preserve the capability for cleanup. A failure
+after capability revocation starts can leave the charged object registered but
+without a user-accessible cleanup capability; transactional capability/object
+retirement remains incomplete.
+
 HAL accepts already-authorized semantic sync/map requests. It performs no capability checks. Boot discovery may install one immutable backend operations table; absent device mapping returns `K_ERR_UNSUPPORTED` and never invents an address. The common coherent sync path is an ordering barrier. ISA cache mechanics remain below HAL; P0 emits no unqualified ARM or RISC-V cache instruction and therefore remains safe on MMU, MMU-Lite, and MPU targets.
 
 ## Rights and mapping
@@ -113,3 +131,13 @@ that HMEM/view handoffs avoid software copies and repeated allocation, and that 
 establish real GPU/NPU/DMA acceleration or hardware cache performance. Current
 release-style benchmark profiles cover x86_64, ARM64, and RISC-V 64. They use
 virtual CPUs and RAM and intentionally make no physical accelerator claim.
+
+## HMEM vision and lifecycle
+
+![HMEM fabric](../../assets/architecture/hmem-fabric.svg)
+
+HMEM is a logical object and authority layer over different physical memory domains. CPU and device mappings are distinct; neither grants a device job capability. Small devices can use bounded static backing without advanced memory domains, while edge and server systems may add qualified device-local and NUMA backends. See [compute tiers](heterogeneous-compute-architecture.md).
+
+![HMEM safe retirement lifecycle](../../assets/architecture/hmem-lifecycle.svg)
+
+The figure is the proposed production lifecycle, not a claim that all steps are implemented. Failed mapping must roll back; failed quiesce or invalidation must prevent reclamation. No zero-copy guarantee without proved compatible mappings and coherency. The [production roadmap](../../roadmap/HMEM-PRODUCTION-ROADMAP.md) tracks hardware qualification.

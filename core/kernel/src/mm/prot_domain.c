@@ -253,6 +253,12 @@ static uint32_t mpu_region_slots(void) {
                ? caps->max_regions : MAX_MPU_DOMAINS_REGIONS;
 }
 
+bool prot_domain_needs_powers_of_two(void) {
+    const hal_mpu_caps_t *caps =
+        active_hal_mpu && active_hal_mpu->get_caps ? active_hal_mpu->get_caps() : NULL;
+    return !caps || caps->requires_power_of_two_size; /* these fit everywhere */
+}
+
 static bool mpu_loaded_here(const prot_domain_t *domain) {
     return __atomic_load_n(&g_mpu_loaded[hal_cpu_get_id()], __ATOMIC_RELAXED) == domain;
 }

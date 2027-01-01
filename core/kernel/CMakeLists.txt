@@ -211,7 +211,7 @@ if(ARCH STREQUAL "x86_64")
 elseif(ARCH STREQUAL "riscv64")
     set(BHARAT_ARCH_PRIVATE_INCLUDE_DIR ${BHARAT_ARCH_ROOT}/riscv/riscv64/include)
     set(BOOT_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv64/boot/boot.S)
-    set(ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_cpu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_discovery.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_mm.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/boot/feature_probe.c ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_smp.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_pt_riscv64.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/iopmp.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_irq.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_timer.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/dma.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_secure_boot.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/cpu_relax.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/boot_sbi.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/iommu/riscv_iommu/riscv_iommu_stub.c)
+    set(ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_cpu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_discovery.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_mm.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/boot/feature_probe.c ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_smp.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_pt_riscv64.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/iopmp.c ${BHARAT_ARCH_ROOT}/riscv/common/plic_irq.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_timer.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/dma.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/hal_secure_boot.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/cpu_relax.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/boot_sbi.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c ${BHARAT_ARCH_ROOT}/riscv/riscv64/iommu/riscv_iommu/riscv_iommu_stub.c)
     set(ARCH_HAL_EXTRA ${BHARAT_ARCH_ROOT}/riscv/riscv64/shakti_bsp.c)
     # VirtIO GPU display driver: only for qemu-virt + GUI enabled
     if(BHARAT_BOOT_GUI AND "${BHARAT_RISCV_SOC_PROFILE}" STREQUAL "qemu-virt")
@@ -225,7 +225,7 @@ elseif(ARCH STREQUAL "riscv64")
 elseif(ARCH STREQUAL "riscv32")
     set(BHARAT_ARCH_PRIVATE_INCLUDE_DIR ${BHARAT_ARCH_ROOT}/riscv/riscv32/include)
     set(BOOT_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot/boot.S)
-    set(ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_cpu.c ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_smp.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_pt_riscv32.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/pmp/hal_pmp_rv32.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_HAL_ROOT}/common/hal_secure_boot_unsupported.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/cpu_relax.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot_stub.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_discovery.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_mm.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_irq.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_timer.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot/entry.c)
+    set(ARCH_HAL ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_cpu.c ${BHARAT_ARCH_ROOT}/riscv/common/trap_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_entry.S ${BHARAT_ARCH_ROOT}/riscv/common/hart_smp.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_pt_riscv32.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/pmp/hal_pmp_rv32.c ${BHARAT_HAL_ROOT}/common/hal_pt.c ${BHARAT_HAL_ROOT}/common/hal_pt_mpu.c ${BHARAT_HAL_ROOT}/common/hal_secure_boot_unsupported.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/cpu_relax.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot_stub.c ${BHARAT_HAL_ROOT}/common/iommu/null/null_iommu.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_discovery.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_mm.c ${BHARAT_ARCH_ROOT}/riscv/common/plic_irq.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/hal_timer.c ${BHARAT_ARCH_ROOT}/riscv/riscv32/boot/entry.c)
     set(ARCH_HAL_EXTRA ${BHARAT_ARCH_ROOT}/riscv/riscv32/shakti_bsp_stub.c)
     set(ARCH_CONTEXT_SWITCH ${BHARAT_ARCH_ROOT}/riscv/riscv32/user_entry.c ${BHARAT_ARCH_ROOT}/riscv/common/context_init.c ${BHARAT_ARCH_ROOT}/riscv/common/context_switch.S)
     set(ARCH_CPU_CAPS_SRC ${BHARAT_ARCH_ROOT}/riscv/riscv32/cpu_caps.c)
@@ -320,12 +320,10 @@ endif()
 # ── Memory Subsystem Targets ──────────────────────────────────────────────
 
 # Minimal Core: PMM and basic allocation (Always Included)
-if(BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "SLUB")
-    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slub.c)
-elseif(BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "SLOB")
-    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slob.c)
-else()
-    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slab.c)
+list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/slab.c)
+if(BHARAT_KMEM_ALLOCATOR_RESOLVED STREQUAL "RT_POOL")
+    # In front of the caches: objects that every CPU reserves for real-time threads
+    list(APPEND PMM_ALLOCATOR_SRC src/mm/pmm/rt_pool.c)
 endif()
 
 add_library(bharat_mm_pmm OBJECT
@@ -379,6 +377,7 @@ target_compile_options(bharat_mm_accel PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffreesta
 if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ONLY)
     add_library(bharat_mm_aspace OBJECT
         src/mm/vm/aspace/aspace.c
+        src/mm/vm/aspace/aspace_change.c
         src/mm/vm/aspace/vm_space.c
         src/mm/vm/aspace/vm_region_index.c
         src/mm/user_range.c
@@ -396,6 +395,7 @@ if(BHARAT_ENABLE_ADVANCED_VM OR BHARAT_PROFILE_MMU_LITE OR BHARAT_PROFILE_MPU_ON
     add_library(bharat_mm_fault OBJECT
         src/mm/vm/fault/fault.c
         src/mm/vm/demand_region.c
+        src/mm/vm/shared_pages.c
     )
     target_link_libraries(bharat_mm_fault PRIVATE bharat_kernel_includes bharat_kernel_buildopts)
     target_compile_options(bharat_mm_fault PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffreestanding> $<$<COMPILE_LANGUAGE:C>:-fno-builtin> $<$<COMPILE_LANGUAGE:C>:-fno-pic>)
@@ -496,6 +496,7 @@ set(KERNEL_SRCS
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/boot_video.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/display_handoff.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/device/input_handoff.c>
+    $<$<BOOL:${BHARAT_BOOT_GUI}>:src/device/pci_interrupt.c>
     $<$<BOOL:${BHARAT_ENABLE_WATCHDOG}>:src/device/watchdog.c>
     $<$<BOOL:${BHARAT_ENABLE_SW_WATCHDOG}>:src/device/virtual_watchdog.c>
     $<$<BOOL:${BHARAT_BOOT_GUI}>:src/display/display_fallback.c>
@@ -588,12 +589,24 @@ set(KERNEL_SRCS
     src/lib/base/status.c
     src/mm/dma/dma.c
     src/mm/dma/dma_grant.c
-    src/mm/zswap.c
-    src/tests/ktest_sched.c
-    src/tests/sched/test_sched_invariants.c
-    src/tests/ktest_prot_domain.c
-    src/tests/ktest_basic_sanity.c
 )
+
+if(BHARAT_ENABLE_DEMAND_PAGING)
+    list(APPEND KERNEL_SRCS src/mm/zswap.c)
+endif()
+
+if(BHARAT_ENABLE_IOMMU)
+    list(APPEND KERNEL_SRCS src/mm/dma/iova.c src/tests/ktest_iova.c)
+endif()
+
+if(BHARAT_ENABLE_KERNEL_SELFTESTS)
+    list(APPEND KERNEL_SRCS
+        src/tests/ktest_sched.c
+        src/tests/sched/test_sched_invariants.c
+        src/tests/ktest_prot_domain.c
+        src/tests/ktest_basic_sanity.c
+    )
+endif()
 
 if(BHARAT_ENABLE_BENCHMARKS)
     list(APPEND KERNEL_SRCS ${CMAKE_SOURCE_DIR}/quality/benchmarks/kernel/hmem_bench.c)
@@ -635,6 +648,9 @@ list(APPEND KERNEL_SRCS
     ${BHARAT_KERNEL_SRC_ROOT}/boot/boot_selftest.c
     src/process/user_image_loader.c
     src/process/user_thread.c
+    src/process/process_copy.c
+    src/process/process_replace.c
+    src/process/executable_image.c
     src/process/system_query.c
     src/device/device_mmio.c
 )
@@ -723,6 +739,15 @@ add_executable(kernel.elf
     $<TARGET_OBJECTS:k_monitor>
 )
 bharat_skip_with_sanitizer(kernel.elf)
+if(BHARAT_RESPONSE_BENCHMARK)
+    # hold_times.c looks at these calls, and the kernel has no code for it
+    foreach(name hal_irq_save_disable hal_irq_restore hal_cpu_disable_interrupts
+            hal_cpu_enable_interrupts hal_cpu_wait_for_interrupt trap_handle
+            bh_syscall_entry_dispatch arch_enter_user arch_context_switch cap_invoke
+            sched_pause_long_work sched_on_timer_tick sched_on_timer_event sched_handle_ipi)
+        target_link_options(kernel.elf PRIVATE "LINKER:--wrap=${name}")
+    endforeach()
+endif()
 
 # Always enable kernel selftests for test builds
 set(BHARAT_ENABLE_KERNEL_SELFTESTS ON CACHE BOOL "Enable kernel self-tests")
@@ -814,7 +839,11 @@ elseif(ARCH MATCHES "arm.*64" OR ARCH MATCHES "aarch64")
 elseif(ARCH STREQUAL "riscv32")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,elf32lriscv")
     if(BHARAT_PROFILE_MPU_ONLY)
-        target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=0x80000000")
+        if(DEFINED BHARAT_KERNEL_LOAD_BASE AND NOT BHARAT_KERNEL_LOAD_BASE STREQUAL "")
+            target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=${BHARAT_KERNEL_LOAD_BASE}")
+        else()
+            target_link_options(kernel.elf PRIVATE "LINKER:--defsym=BH_KERNEL_LOAD_BASE=0x80000000")
+        endif()
     endif()
 elseif(ARCH STREQUAL "arm32")
     target_link_options(kernel.elf PRIVATE "LINKER:-m,armelf")

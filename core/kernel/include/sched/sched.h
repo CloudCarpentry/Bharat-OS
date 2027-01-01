@@ -9,6 +9,7 @@
 #include "sched/ai_sched.h"
 #include "list.h"
 #include <lib/rbtree/rbtree.h>
+#include "sched/sched_deadline.h"
 #include "kernel_safety.h"
 #include "kernel/status.h"
 #include "spinlock.h"
@@ -20,6 +21,8 @@
 #include "sched/cpu_context.h"
 #include "trap/syscall_regs.h"
 #include "time/ktime.h"
+#include "bharat/cpu_limits.h"
+#include "process/process_limits.h"
 
 #define BH_TID_SLOT_BITS       16U
 #define BH_TID_CORE_BITS       16U
@@ -49,12 +52,30 @@ static inline uint32_t bh_tid_generation(uint64_t tid)
     return (uint32_t)(tid >> 32);
 }
 
+/* A shorter number for programs that keep it in 30 bits of a lock. It is never 0. The rest of the
+ * bits says how often the place was used: a number comes back after 32768 threads there. */
+#define SCHED_THREAD_NUMBER_BIT 0x10000000U
+#define SCHED_THREAD_PLACE_BITS (SCHED_THREAD_SLOT_BITS + SCHED_CPU_BITS)
+#define SCHED_THREAD_AGE_MASK ((SCHED_THREAD_NUMBER_BIT >> SCHED_THREAD_PLACE_BITS) - 1U)
+_Static_assert(SCHED_THREAD_AGE_MASK >= 0x7FFFU, "thread numbers come back late");
+
+static inline uint32_t sched_thread_number(uint64_t tid)
+{
+    return SCHED_THREAD_NUMBER_BIT |
+           ((bh_tid_generation(tid) & SCHED_THREAD_AGE_MASK) << SCHED_THREAD_PLACE_BITS) |
+           ((uint32_t)bh_tid_home_core(tid) << SCHED_THREAD_SLOT_BITS) | bh_tid_slot(tid);
+}
+
 typedef struct {
     volatile uint32_t runnable_count;
     volatile uint32_t load_seq;
 } sched_load_snapshot_t;
 
-#define SCHED_REMOTE_CMD_CAPACITY 256U
+/* Requests that one CPU can have open with others, and those that can wait for it. A CPU never
+ * sends one to itself, so a kernel for a single CPU has no use for them: it keeps no room, and
+ * sched_allocate_outbound_cmd() finds none. All of it is storage of the CPU's own runqueue. */
+#define SCHED_HAS_OTHER_CPUS (MAX_SUPPORTED_CORES > 1)
+#define SCHED_REMOTE_CMD_CAPACITY (SCHED_HAS_OTHER_CPUS ? 256U : 0U)
 
 typedef enum {
     SCHED_REMOTE_WAKE,
@@ -79,13 +100,15 @@ typedef enum {
     SCHED_REMOTE_MIGRATE_STAGE,
     SCHED_REMOTE_MIGRATE_ACTIVATE,
     SCHED_REMOTE_MIGRATE_RETIRE,
-    SCHED_REMOTE_QUERY_STATE
+    SCHED_REMOTE_QUERY_STATE,
+    SCHED_REMOTE_LOCK_PRIORITY /* carries no value: the owner looks at the thread */
 } sched_remote_cmd_type_t;
 
+/* In ticks, like all times of the scheduler that do not name another unit */
 typedef struct {
-    uint64_t deadline_ms;
-    uint64_t period_ms;
-    uint64_t wcet_ms;
+    uint64_t deadline_ticks;
+    uint64_t period_ticks;
+    uint64_t wcet_ticks;
 } bh_thread_attr_t;
 
 typedef struct {
@@ -135,32 +158,8 @@ typedef enum {
 } sched_completion_kind_t;
 
 typedef struct {
-    sched_cmd_handle_t handle;   /* origin_cpu + slot + generation */
-    int32_t result;
-    uint16_t responder_cpu;
-    uint8_t kind;
-    uint8_t reserved;
-} sched_remote_completion_t;
-
-typedef struct {
-    volatile uint32_t seq;
-    sched_remote_completion_t value;
-} sched_completion_slot_t;
-
-typedef struct {
-    sched_completion_slot_t *slots;
-    uint32_t capacity;
-    uint32_t mask;
-    volatile uint32_t head;
-    uint32_t tail;
-} sched_completion_ring_t;
-
-typedef struct {
     sched_cmd_ring_t cmd_ring;
     sched_cmd_slot_t cmd_slots[SCHED_REMOTE_CMD_CAPACITY];
-
-    sched_completion_ring_t completion_ring;
-    sched_completion_slot_t completion_slots[SCHED_REMOTE_CMD_CAPACITY];
 
     volatile uint32_t resched_pending;
 
@@ -209,6 +208,7 @@ typedef bh_personality_id_t personality_type_t;
 
 
 #define SCHED_MAX_PRIORITY 31U
+#define SCHED_DEFAULT_SLICE_TICKS 10U /* then others of the same priority have their turn */
 #define MAX_PRIORITY_LEVELS (SCHED_MAX_PRIORITY + 1U)
 
 #define BH_THREAD_FLAG_IDLE (1U << 0)
@@ -216,7 +216,7 @@ typedef bh_personality_id_t personality_type_t;
  * partition admits. Affinity still applies. Never set it for a user thread. */
 #define BH_THREAD_FLAG_KERNEL_PERCPU (1U << 1)
 
-#define SCHED_CMD_BITMAP_WORDS 8
+#define SCHED_CMD_BITMAP_WORDS (SCHED_REMOTE_CMD_CAPACITY / 32U)
 
 typedef enum {
     SCHED_REMOTE_CMD_EMPTY = 0,
@@ -252,7 +252,8 @@ typedef enum {
 #define SCHED_MIGRATION_ROLLBACK_SENT SCHED_MIG_ROLLBACK_SENT
 #define SCHED_MIGRATION_FAILED        SCHED_MIG_FAILED
 
-#define SCHED_RECENT_TXN_COUNT 256
+/* Requests of other CPUs that this one remembers, in case they come again */
+#define SCHED_RECENT_TXN_COUNT (SCHED_HAS_OTHER_CPUS ? 256U : 0U)
 
 typedef struct {
     sched_cmd_handle_t handle;
@@ -309,7 +310,24 @@ typedef struct {
     uint8_t in_use;
 } sched_entity_slot_t;
 
-#define SCHED_MAX_LOCAL_ENTITIES 256U
+/* The threads that the kernel starts on every CPU, in slots of their own */
+enum {
+    SCHED_BOOTSTRAP_IDLE = 0,
+    SCHED_BOOTSTRAP_MONITOR = 1,
+    SCHED_BOOTSTRAP_THREAD_TYPES = 2
+};
+
+/* A thread has one entity on the CPU that owns it, and a second one on the target while it moves.
+ * All threads of one CPU must fit, or the last ones could never run. Those that come from other
+ * CPUs share what is left: a move that finds no room is refused, and the thread stays. */
+#define SCHED_HOME_ENTITIES (THREAD_MAX_PER_CPU + SCHED_BOOTSTRAP_THREAD_TYPES)
+#define SCHED_MIN_SHARED_ENTITIES 256U
+#define SCHED_MAX_LOCAL_ENTITIES                                                   \
+    (SCHED_HAS_OTHER_CPUS && SCHED_HOME_ENTITIES < SCHED_MIN_SHARED_ENTITIES       \
+         ? SCHED_MIN_SHARED_ENTITIES                                               \
+         : SCHED_HOME_ENTITIES)
+_Static_assert(SCHED_MAX_LOCAL_ENTITIES >= SCHED_HOME_ENTITIES, "every thread of a CPU can run");
+_Static_assert(SCHED_MAX_LOCAL_ENTITIES <= UINT16_MAX, "entity slots fit into a locator");
 
 #define COMPLETION_EMPTY     0U
 #define COMPLETION_ARMED     1U
@@ -395,6 +413,32 @@ typedef enum {
     THREAD_FAULT_MIGRATION_ROLLBACK_FAILED,
 } thread_fault_t;
 
+/* Products for real-time programs can limit how long a program runs, see sched_budget_reserve() */
+#if defined(BHARAT_KERNEL_PROFILE_RT) || defined(BHARAT_KERNEL_PROFILE_MIX) || \
+    defined(BHARAT_SCHED_BUDGETS_TEST)
+#define SCHED_HAS_BUDGETS 1
+#else
+#define SCHED_HAS_BUDGETS 0
+#endif
+
+/* While a program with a budget waits for the answer of a service, the thread that has the request
+ * works with its priority and on its budget for the CPU of the service. This is that loan. Only the
+ * CPU of the thread reads and changes it. See sched_budget.c and ADR-062.
+ *
+ * More may lend something to the same thread: callers whose request waits behind this one, and, if the
+ * caller is a service itself, whoever lends to that one. */
+#if SCHED_HAS_BUDGETS && defined(BHARAT_IPC_CALLER_PAYS)
+#define SCHED_HAS_LOANS 1
+#include "sched/sched_loan.h"
+typedef struct {
+    sched_link_t link; /* to where the caller waits for the answer. That one knows when this is over */
+    uint32_t from;     /* the endpoint of the service that the request came to */
+    bool taken;        /* the thread has the request. Before that, it was only woken for it */
+} sched_loan_t;
+#else
+#define SCHED_HAS_LOANS 0
+#endif
+
 typedef struct sched_rq {
     /* Owner-core policy: only this runqueue's CPU may change this field. */
     sched_policy_t policy;
@@ -411,6 +455,11 @@ typedef struct sched_rq {
 
     // EDF Scheduler
     struct rb_root edf_runqueue;
+
+#if SCHED_HAS_BUDGETS
+    uint32_t paused_work; /* how many threads wait here in a pause of long work */
+#endif
+    bool timer_event; /* the timer came before the next tick, and that is still to be served */
 
     // RT Admissions
     uint64_t rt_budget_used;
@@ -435,24 +484,25 @@ typedef struct sched_rq {
     uint64_t remote_preemptions;
 
     uint32_t runnable_count;
-    list_head_t sleeping_list;
-    list_head_t blocked_list;
+    sched_deadline_queue_t deadlines; /* of threads that sleep or wait for a limited time */
     list_head_t retired_list; /* terminated threads this CPU has not handed back yet */
     uint64_t total_ticks;
+    struct sched_irq_work *irq_work; /* what handlers of interrupts left to do on this CPU */
     uint32_t deferred_ticks; /* ticks that interrupted kernel code */
     bool tick_running;
     bool tick_stopped;    /* the timer waits for a deadline of the idle CPU instead; read by all */
-    bool tick_counted;    /* the next tick to account is part of total_ticks already */
     bool idle_for_a_tick; /* no other thread ran since the last tick */
     uint64_t tick_time;   /* counter of the clock when total_ticks last changed */
     uint64_t tick_length; /* counter steps per tick */
-    uint64_t tick_stopped_until;
+    uint32_t ms_length;   /* counter steps per millisecond, 0 before the CPU has its clock */
+    uint64_t charged_until; /* counter up to which the threads have their time, see sched_charge_time() */
+    uint64_t tick_stopped_until; /* as a value of the counter */
     uint32_t tick_hz;
     uint32_t served; /* times this CPU served its queues; see sched_cpu_is_silent() */
     struct {
         uint32_t served; /* last seen value of the other CPU's counter */
         uint64_t tick;   /* when it was seen to change */
-    } watched[32]; /* one per CPU, written by the watching CPU */
+    } watched[MAX_SUPPORTED_CORES]; /* written by the watching CPU */
     uint32_t user_ticks; /* ticks that interrupted a program on this CPU */
     uint32_t busy_ticks; /* ticks at which this CPU did not idle */
     bool irq_from_kernel;    /* origin of the interrupt being handled */
@@ -476,7 +526,6 @@ typedef struct sched_rq {
     struct thread_slot *threads;
     struct process_slot *processes;
     struct thread_slot *bootstrap_threads;
-    void *mutex_owners;
     void *pending_suggestions;
     uint8_t *bootstrap_stacks;
 
@@ -504,8 +553,28 @@ typedef enum {
     THREAD_WAIT_WORD, /* key: the address of a word in the program */
     THREAD_WAIT_END,  /* key: the id of a thread */
     THREAD_WAIT_SHARED_WORD, /* key: the physical address. The program is NULL. */
+    THREAD_WAIT_SOURCE, /* key: the id of the thread itself, see wait_source.h. The program is NULL. */
+    THREAD_WAIT_LOCK, /* key: the address of the lock in the program, see thread_lock_wait_begin() */
 } thread_wait_kind_t;
 #define THREAD_WAIT_FOREVER UINT64_MAX
+
+/* What a thread cost so far. Only the CPU that it is on counts, and that needs no lock. */
+typedef struct {
+    uint32_t faults;   /* on memory that the kernel then supplied */
+    uint32_t waits;    /* gave its CPU away because it had to wait */
+    uint32_t preempts; /* had to give its CPU to another thread */
+    uint32_t moves;    /* arrived on another CPU, also for a system call at home */
+    uint32_t flushes;  /* made other CPUs forget addresses */
+    uint32_t time_ms;   /* that it ran, by the clock, with the interrupts that arrived meanwhile */
+    uint32_t time_rest; /* less than a millisecond more, in steps of the clock */
+} sched_usage_t;
+
+/* CMakeLists.txt sets it by the personalities of the build */
+#if defined(BHARAT_THREAD_PERSONALITY_WORDS)
+#define THREAD_PERSONALITY_WORDS BHARAT_THREAD_PERSONALITY_WORDS
+#else
+#define THREAD_PERSONALITY_WORDS 12U /* tests on the build machine */
+#endif
 
 struct bh_thread {
     uint64_t thread_id;
@@ -533,9 +602,9 @@ struct bh_thread {
     thread_state_t state;
     uint32_t priority;
 
-    // Priority Inheritance (Hard-RT / OpenRAN profile)
     uint32_t base_priority;
-    void* waiting_on_lock; // Mutex the thread is waiting for
+    uint32_t lock_raise; /* the highest priority that waits for its locks, or 0; see sched_pi.c */
+    uint32_t memory_setup; /* not 0: uses the shared memory, not the reserved objects (mm/rt_pool.h) */
 
     // Personality tagging for subsystems (e.g., Linux, Android, Windows)
     personality_type_t personality;
@@ -543,7 +612,7 @@ struct bh_thread {
     // Capability and accounting metadata
     void* capability_list;
     mm_color_config_t mm_color_policy;
-    uint64_t time_slice_ms;
+    uint64_t time_slice_ticks;
     uint64_t cpu_time_consumed;
 
     // CFS Scheduler metadata
@@ -551,14 +620,13 @@ struct bh_thread {
     uint32_t weight;
 
     // EDF Scheduler metadata
-    uint64_t absolute_deadline_ms;
+    uint64_t absolute_deadline_ticks;
 
     /* Owner-local scheduling state; copied only by the migration protocol. */
     numa_affinity_t numa_affinity;
     ai_sched_context_t* ai_sched_ctx;
     uint64_t context_switch_count;
     bh_thread_attr_t rt_attr;
-    uint64_t wake_deadline_ms;
     uint32_t bound_core_id;
     uint32_t affinity_mask;
 
@@ -571,6 +639,18 @@ struct bh_thread {
     // IPC blocking state
     uint64_t ipc_deadline_ticks;
     int ipc_wakeup_reason;
+#if defined(BHARAT_IPC_URGENT_REQUESTS)
+    uint64_t ipc_place; /* the endpoint that keeps its place for a message for this thread, or 0 */
+#endif
+#if SCHED_HAS_LOANS
+    sched_link_t ipc_call; /* where it waits for an answer and lends its time */
+    uint32_t ipc_asked;    /* the endpoint of the service that it sent this request to */
+    sched_link_t ipc_serves; /* where it took the last request. Who waits there helps it */
+    bool raised_by_loan;
+    sched_lender_t payer;  /* whose budget it uses now, if the number is not 0 */
+    sched_loan_t loan;
+    sched_loan_t offered_loan; /* whoever wakes it for a request writes this, the number last */
+#endif
 
     // Fault state
     thread_fault_t pending_fault;
@@ -594,23 +674,51 @@ struct bh_thread {
     bool kernel_work;       /* a program's thread is in the kernel, so it stays on kernel_cpu */
     uint32_t kernel_cpu;    /* its home, except during a visit or a call that runs anywhere */
     bool visiting;          /* since then it ends only when its kernel work is complete */
+    bool long_work;         /* see sched_begin_long_work() */
+    bool paused;            /* it waits between two steps of such work */
+    bool timer_waits;       /* the timer came in its kernel work, and is served at the end of it */
     uint64_t last_clock_ns; /* what it last read, so that its clock never goes back */
     uintptr_t thread_pointer; /* of the program; while the thread runs, the CPU has it */
 
     /* What it waits for, see thread_wait_begin(). The lock of the bucket protects all but the
-     * last two, and those change only on the CPU that the thread is on. */
+     * last two, and those change only on the CPU that the thread is on. The notice is for
+     * anybody to set. */
     list_head_t wait_link;
     uint64_t wait_key;
     uint32_t wait_bits;
     uint32_t wait_bucket; /* the same as long as it waits, except for thread_wait_move() */
     thread_wait_kind_t wait_kind;
+    bool wait_interrupted; /* thread_notify() ended this wait */
     bool wait_asleep;     /* it may be woken; before that, it may sleep for another reason */
+    bool notice; /* the personality looks at the thread before it goes back to its program */
     uint32_t wait_number; /* of this wait, so that a late wake-up does not end another one */
     const void *wait_table; /* for a shared word, the capability that gives the right to wait */
     uint32_t wait_cap;
+    uint64_t wait_holder;  /* for a lock, the thread that has it */
+    bool wait_sure;        /* it has looked at the lock, so its priority counts for the holder */
+    bool wait_given;       /* it is about to get the lock, so nothing else may end the wait */
+    kstatus_t wait_status; /* what ended the wait for a lock */
+    struct wait_set *wait_set; /* on its stack, while it waits for sources */
 
     /* Of the program's personality. Zero when the thread is created. */
-    uint64_t personality_data[3];
+#if THREAD_PERSONALITY_WORDS > 0
+    uint64_t personality_data[THREAD_PERSONALITY_WORDS];
+#endif
+
+    struct {                /* on the monotonic clock, for sched_spread_new_thread() */
+        uint64_t released;  /* could run from then on */
+        uint64_t started;   /* entered the program, or 0 */
+        uint64_t left;      /* went home for the kernel call that it is in, or 0 */
+        bool sent;          /* was sent to another CPU before it started */
+    } first_run;
+    struct {                 /* waits that another CPU ended, see sched_note_wakeup() */
+        uint32_t woken_by;   /* that CPU + 1, or 0 */
+        uint32_t cpu;
+        uint32_t count;
+        uint64_t since;      /* tick of the first one */
+        uint32_t join;       /* a CPU + 1 to go to when it leaves the kernel, or 0 */
+    } turns;
+    sched_usage_t usage;
 };
 
 #if defined(__cplusplus)
@@ -630,12 +738,19 @@ int sched_quarantine_thread(bh_thread_t *thread, uint32_t reason);
 struct bh_process {
     uint64_t process_id;
     address_space_t* addr_space;
+    address_space_t* old_space; /* of the program that this one replaced, until no CPU uses it */
     bh_thread_t* main_thread; /* its first thread, or NULL once that one is gone */
     uint32_t launch_event_cap; /* launcher's send handle that the process's own is derived from */
     uint32_t cpu_limit; /* CPUs that its launcher left to it and its children; 0 is all */
     struct mem_account *account; /* its memory and kernel objects, and the most of them */
     struct mem_account *starter; /* of the program that started it, which counts it */
     uint32_t priority_limit; /* highest priority that it may choose for itself */
+#if defined(BHARAT_KMEM_ALLOCATOR_RT_POOL)
+    uint8_t rt_part[MAX_CPUS]; /* of the reserved objects of a CPU, for mm/pmm/rt_pool.c. 0: none */
+#endif
+#if SCHED_HAS_BUDGETS
+    uint8_t budget_on[MAX_CPUS]; /* its time budget on a CPU, for sched/sched_budget.c. 0: none */
+#endif
     bool launching;          /* its launcher still works on it, so nobody may manage it yet */
     bool ending;             /* all its threads are to end, and it gets no new ones */
     uint32_t threads;        /* that exist. Only its home CPU changes this */
@@ -646,6 +761,12 @@ struct bh_process {
     int32_t end_status;
     uint32_t end_recorded;   /* 1: a CPU writes the two above, 2: they are written */
     uint64_t exit_endpoint;  /* that is notified when the last thread is gone, or 0 */
+    uint32_t thread_run_ns;  /* how long its threads run from their start to their end. 0: unknown */
+    uint32_t thread_send_ns; /* how much later one starts that is sent to another CPU. 0: unknown */
+    struct wait_source *exit_source; /* the same for who waits in the kernel, or NULL. Both
+                                      * programs have the same home CPU, which changes it. */
+    sched_usage_t ended_usage; /* of its threads that are gone */
+    bool unattended;         /* nobody asks how it ended, so the kernel destroys it then */
 
     // Ownership and lookup metadata
     uint32_t home_core_id;
@@ -685,6 +806,9 @@ bh_process_t* process_create(const char* name);
 /* For a program that another one starts. It gets the limits of the account `starter`, but at
  * most a part of what there is, and counts as a process of that account. */
 kstatus_t process_create_for(const char* name, struct mem_account* starter, bh_process_t** out);
+/* For a copy of a program. It uses the account of that one, so all copies together have the
+ * limits of one program. */
+kstatus_t process_create_copy(const bh_process_t* original, bh_process_t** out);
 /* Ends a process without threads, for good once this returns K_OK. If another CPU has not
  * confirmed yet that it stopped using something of it, the process keeps its slot and
  * memory, and sched_finish_ended_processes() tries again. */
@@ -692,9 +816,120 @@ kstatus_t process_destroy(bh_process_t* process);
 void sched_finish_ended_processes(void);
 /* True if this CPU owns the process at that address and it still has that id. */
 bool process_is_here(const bh_process_t *process, uint64_t process_id);
+/* The next process at home on this CPU that was not destroyed, or NULL. Start with *cursor = 0. */
+bh_process_t *process_next(uint32_t *cursor);
 /* The next thread of a process at home on this CPU, or NULL. Start with *cursor = 0. The
  * threads of a program have one home, but each may run on another CPU. */
 bh_thread_t *process_next_thread(uint64_t process_id, uint32_t *cursor);
+void sched_usage_add(sched_usage_t *sum, const sched_usage_t *more);
+uint64_t sched_usage_time_us(const sched_usage_t *usage);
+/* Of all threads that a process at home on this CPU has and had. What runs on another CPU was
+ * charged there up to the last tick or switch. */
+void process_usage(const bh_process_t *process, sched_usage_t *out);
+
+/* A program with a time budget on a CPU runs there for at most budget_us in every period_us, all
+ * its threads together, and then rests until the next period (sched/sched_budget.c).
+ *
+ * 1. sched_budget_reserve() on that CPU takes the share of it from what the launcher may give:
+ *    the first program from what is promised to nobody, any other one from its own budget there.
+ *    K_ERR_NO_RESOURCES: not so much is left, or SCHED_BUDGETS programs have a budget on the CPU.
+ * 2. sched_budget_attach() on the home CPU of the program gives it that. Once for each CPU.
+ * If the second step fails, sched_budget_give_back() undoes the first one, from any CPU.
+ *
+ * sched_end_period(): the calling thread has done the work of its program for this period, and
+ * sleeps until the next one of the first CPU where it may compute and has a budget. From the first
+ * such call on, a period that ends without one is a missed deadline. The next call then returns
+ * K_ERR_TIMEOUT at once, because the work of the new period waits already. K_ERR_BAD_STATE: no
+ * budget. Call with the kernel work at home.
+ *
+ * sched_budget_watch(), on the CPU of the budget: how many deadlines the program has missed, and
+ * in how many periods it used up its budget, and its loans among these. endpoint is notified when one of them grows, or 0 to
+ * leave that as it is. K_ERR_NOT_FOUND: the program has no budget there. */
+#define SCHED_BUDGETS 7U
+#define SCHED_BUDGET_PERIOD_MAX_US 10000000U
+typedef struct {
+    uint32_t missed;
+    uint32_t used_up;
+    uint32_t loans_used_up; /* a service had it at that time */
+} sched_budget_counts_t;
+#if SCHED_HAS_BUDGETS
+kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint64_t program_id,
+                               uint32_t budget_us, uint32_t period_us, uint8_t *out);
+kstatus_t sched_budget_attach(bh_process_t *program, uint32_t cpu, uint8_t which);
+void sched_budget_give_back(uint32_t cpu, uint8_t which);
+/* When it has no threads any more */
+void sched_budget_end_program(bh_process_t *program);
+kstatus_t sched_end_period(void);
+kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint, sched_budget_counts_t *out);
+#else
+static inline kstatus_t sched_end_period(void) { return K_ERR_UNSUPPORTED; }
+static inline kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint,
+                                           sched_budget_counts_t *out) {
+    (void)program_id; (void)endpoint; (void)out;
+    return K_ERR_UNSUPPORTED;
+}
+static inline kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint64_t program_id,
+                                             uint32_t budget_us, uint32_t period_us, uint8_t *out) {
+    (void)launcher; (void)program_id; (void)budget_us; (void)period_us; (void)out;
+    return K_ERR_UNSUPPORTED;
+}
+static inline kstatus_t sched_budget_attach(bh_process_t *program, uint32_t cpu, uint8_t which) {
+    (void)program; (void)cpu; (void)which;
+    return K_ERR_UNSUPPORTED;
+}
+static inline void sched_budget_give_back(uint32_t cpu, uint8_t which) { (void)cpu; (void)which; }
+static inline void sched_budget_end_program(bh_process_t *program) { (void)program; }
+#endif
+
+/* Time that the product keeps for the system on each CPU, BHARAT_SCHED_SYSTEM_BUDGET_US in every
+ * BHARAT_SCHED_SYSTEM_PERIOD_US. The kernel and programs with a system priority and no budget use
+ * it. Nobody can give it to a program, and once it is used up in a period, real-time programs with
+ * a budget run before those programs. It counts only while a program has a budget on that CPU.
+ * sched_system_time(): what such work used on a CPU, for tests and measurements. */
+#if SCHED_HAS_BUDGETS && defined(BHARAT_SCHED_KEEPS_SYSTEM_TIME)
+#define SCHED_KEEPS_SYSTEM_TIME 1
+typedef struct {
+    uint64_t steps;   /* of the clock */
+    uint32_t used_up; /* in how many periods it wanted more */
+} sched_system_time_t;
+void sched_system_time(uint32_t cpu, sched_system_time_t *out);
+#else
+#define SCHED_KEEPS_SYSTEM_TIME 0
+#endif
+
+/* Where budgets are required, a thread that has a lock may use the priority of one that waits only
+ * within its budget, or within BHARAT_SCHED_LOCK_BUDGET_US in every BHARAT_SCHED_SYSTEM_PERIOD_US,
+ * which each CPU keeps for all such threads together. See sched_budget.c. */
+#if SCHED_HAS_BUDGETS && defined(BHARAT_SCHED_BUDGET_REQUIRED)
+#define SCHED_LIMITS_LENT 1
+#else
+#define SCHED_LIMITS_LENT 0
+#endif
+
+/* With BHARAT_SCHED_BUDGET_REQUIRED a thread of a program gets a real-time priority (8 to 23) only
+ * if the program has a budget at its home, where its system calls run, and on each other CPU where
+ * the thread may run and that takes such threads. Whoever sets a priority or an affinity for a program asks this
+ * first. System priorities need none. Locks may still raise a thread for a while. */
+#if SCHED_HAS_BUDGETS && defined(BHARAT_SCHED_BUDGET_REQUIRED)
+bool sched_budget_permits(const bh_process_t *program, uint32_t cpus, uint32_t priority);
+#else
+static inline bool sched_budget_permits(const bh_process_t *program, uint32_t cpus,
+                                        uint32_t priority) {
+    (void)program; (void)cpus; (void)priority;
+    return true;
+}
+#endif
+/* Lets a thread run now that is better than the caller */
+void sched_give_way(void);
+#if SCHED_HAS_LOANS
+/* The running thread works for this loan from now on, or for none with NULL */
+void sched_loan_begin(const sched_loan_t *loan);
+/* Who lends something to this thread has changed, so its CPU looks at it again. On whichever CPU. */
+void sched_loans_changed(uint64_t tid);
+/* Has the program a budget on any CPU? */
+bool sched_has_budget(const bh_process_t *program);
+#endif
+#define SCHED_PRIORITY_WITHOUT_BUDGET 7U /* the highest one that needs none */
 
 /* Lets a thread wait for another one of the same program, on any CPU:
  *   thread_wait_begin(), look whether there is still a reason to wait, and then
@@ -713,14 +948,48 @@ bool thread_waits_through(const void *table, uint32_t cap_id);
 bool thread_wait_cancel(void);
 /* For a thread that has ended while it waited */
 void thread_wait_forget(bh_thread_t *thread);
-/* ticks: the longest time to wait, or THREAD_WAIT_FOREVER. K_OK or K_ERR_TIMEOUT. */
+/* ticks: the longest time to wait, or THREAD_WAIT_FOREVER. K_OK, K_ERR_TIMEOUT, or
+ * K_ERR_INTERRUPTED if thread_notify() ended the wait. */
 kstatus_t thread_wait_finish(uint64_t ticks);
+/* The same until a time of sched_sleep_until() */
+kstatus_t thread_wait_finish_until(uint64_t time);
 /* Wakes up to max threads of the program, or with NULL of any, that wait for this and share
  * one of the bits, the longest wait first, and returns how many. */
 uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
                      uint32_t bits, uint32_t max);
 /* Lets up to max threads that wait for the word at from wait for the one at to instead. */
 uint32_t thread_wait_move(const bh_process_t *process, uint64_t from, uint64_t to, uint32_t max);
+/* Waits for a lock of the program: a word that says which thread holds it, and which only the
+ * program and the calls below change. The priority of who waits counts for the holder as well,
+ * see sched_pi.c. A new priority counts for that from the thread's next wait on. begin(), look at
+ * the word, and then finish() or cancel(), as above.
+ *
+ * finish(): K_OK if the caller has the lock now, and the word says so. K_ERR_AGAIN if the lock was
+ * released, K_ERR_BAD_STATE if the holder has ended, and K_ERR_INVALID_ARG if the holder waits for
+ * the caller. cancel(): true if the wait has ended already, or is about to. Then call finish(). */
+void thread_lock_wait_begin(uint64_t address, uint64_t holder);
+kstatus_t thread_lock_wait_finish(uint64_t ticks);
+bool thread_lock_wait_cancel(void);
+/* For the holder that gives up the lock:
+ * 1. choose() names the thread that gets it, or 0 if nobody waits.
+ * 2. Write that thread into the word, or that the lock is free.
+ * 3. give() lets the thread go on, with K_OK or an error. False if it has ended: choose again.
+ *    release() lets all look again who came to wait since.
+ * 4. released() takes back what the caller's priority was raised for this lock. */
+uint64_t thread_lock_choose(const bh_process_t *process, uint64_t address);
+bool thread_lock_give(const bh_process_t *process, uint64_t address, uint64_t tid,
+                      kstatus_t status);
+void thread_lock_release(const bh_process_t *process, uint64_t address);
+void thread_lock_released(void);
+/* For threads that have ended: one that others may wait for, and one that waited */
+void thread_lock_holder_ended(const bh_process_t *process, uint64_t tid);
+void thread_lock_waiter_ended(const bh_thread_t *thread);
+/* The thread of the program with this sched_thread_number(), or 0. It may end at any time. */
+uint64_t sched_find_thread_number(const bh_process_t *process, uint32_t number);
+/* Has the personality look at a thread before it goes back to its program, wherever the thread
+ * is. Ends its wait for a word or for sources. The caller makes sure that the thread cannot go
+ * away meanwhile. */
+void thread_notify(bh_thread_t *thread);
 /* Ticks that last at least this long, whatever is left of the present one */
 uint64_t sched_ticks_for_ns(uint64_t ns);
 
@@ -738,6 +1007,10 @@ uint32_t sched_allowed_cpus(const bh_thread_t *thread);
  * them. Call it on the home CPU of the program. Threads that run elsewhere end a little
  * later, and process_destroy() is refused until then. On failure the home CPU tries again. */
 kstatus_t process_end_threads(bh_process_t *process);
+/* The same for one thread, which is not the calling one */
+kstatus_t process_end_thread(bh_thread_t *thread);
+/* Frees process->old_space. K_ERR_BUSY while a CPU may still use it. */
+kstatus_t process_free_old_space(bh_process_t *process);
 
 typedef enum {
   PROCESS_RUNS = 0,
@@ -776,6 +1049,7 @@ bh_thread_t *sched_pick_next_ready_l0(uint32_t core_id);
 // Context Switching
 void bh_thread_yield(void);
 void sched_on_timer_tick(void);
+void sched_on_timer_event(void); /* the timer came before the next tick, see hal_timer_set_event() */
 void sched_note_irq_origin(bool from_kernel);
 /* What the idle thread does. The boot context of each CPU ends here, as that thread. */
 void sched_idle_loop(void) __attribute__((noreturn));
@@ -801,6 +1075,21 @@ bool sched_kernel_work_is_away(void);
  * Fails, on the CPU where it was, if cpu does not answer. The way home does not fail:
  * the thread sleeps until its home answers, because it can do nothing without it. */
 kstatus_t sched_visit_cpu(uint32_t cpu);
+/* From now on the calling thread, which is at home, ends only when its kernel work does, so that
+ * it can give back what it holds. It has to look at terminate_pending and process->ending. */
+void sched_finish_kernel_work_first(void);
+/* Around long kernel work of the calling thread, such as the start or the end of a program. In it
+ * the thread ends only when the work is complete, as above. begin returns what end needs, so such
+ * work may be part of other such work. */
+uint32_t sched_begin_long_work(void);
+void sched_end_long_work(uint32_t begun);
+/* Between two steps of such work: a thread that is more urgent runs now, and the caller goes on
+ * afterwards on the same CPU. A real-time program with a time budget there is more urgent than
+ * such work of any priority, unless the caller has a budget itself. Outside such work it does
+ * nothing. The caller holds no lock, and others may change what it does not own. */
+void sched_pause_long_work(void);
+/* Ends the calling thread, also after the above */
+void sched_leave_kernel_work_and_end(void) __attribute__((noreturn));
 
 /* True if cpu has not served requests from other CPUs for some seconds. Do not start
  * anything that needs it. It may still run, so what it owns or uses must not be reused. */
@@ -810,14 +1099,29 @@ bool sched_cpu_is_silent(uint32_t cpu);
  * one. Call it on the thread's home CPU. */
 kstatus_t sched_place_thread(bh_thread_t *thread, uint32_t mask, uint32_t priority);
 
+/* The home for a program whose launcher names none: this CPU if threads of the priority may run
+ * here, otherwise the next one where they may, among those in mask (0 for all). At a home where
+ * they may not run they would travel there and back for nearly every system call. */
+uint32_t sched_choose_home(uint32_t mask, uint32_t priority);
+/* Whether the CPU's partition takes programs of this priority */
+bool sched_cpu_runs(uint32_t cpu, uint32_t priority);
+
 /* Lets a thread that was just enqueued here for the first time start on a CPU with less to do,
  * if it may run there. */
 void sched_spread_new_thread(bh_thread_t *thread);
+/* For the calling thread: it enters its program, and it ends by itself, at home */
+void sched_note_thread_start(void);
+void sched_note_thread_end(void);
 
 /* Start the tick on the calling CPU, which runs as its idle thread, and let its
  * runqueue run. Returns nonzero when the architecture has no tick. */
 int sched_start_local(uint32_t tick_hz);
 bh_thread_t* sched_current_thread(void);
+/* True for real-time and system threads: neither idle nor of background priority */
+bool sched_is_above_background(const bh_thread_t *thread);
+/* True for real-time threads, by their own priority and not by an inherited one: above background
+ * and below system */
+bool sched_is_real_time(const bh_thread_t *thread);
 uint64_t sched_get_ticks(void);
 /* How many ticks an online CPU has not idled, and how many it has in a second */
 void sched_read_cpu_time(uint32_t core, uint32_t *busy_ticks, uint32_t *tick_hz);
@@ -831,12 +1135,33 @@ int sched_enqueue(bh_thread_t* thread, uint32_t core_id);
 kstatus_t sched_prepare(bh_thread_t *thread);
 /* Starts such a thread, from any CPU. */
 kstatus_t sched_start_prepared(const bh_thread_t *thread);
-void sched_sleep(uint64_t millis);
+/* In ticks of this CPU, whose length the board decides. sched_ticks_for_ns() for a time. */
+void sched_sleep(uint64_t ticks);
+/* Until a value of the counter, and not only to the tick after it. THREAD_WAIT_FOREVER never comes.
+ * Somebody may wake the thread before. */
+void sched_sleep_until(uint64_t time);
+/* The time for sched_sleep_until() at which bh_ktime_now() has reached this */
+uint64_t sched_time_at_ns(uint64_t ns);
+/* The time of the tick that is so many after the last one, as sched_sleep() counts */
+uint64_t sched_time_after_ticks(uint64_t ticks);
 bh_thread_t *sched_find_thread_by_id(uint64_t tid);
 int sched_wake_tid(uint64_t tid);
 int sched_wake_tid_with_priority(uint64_t tid, uint32_t priority);
 
 void sched_wakeup(bh_thread_t *thread);
+
+/* What the handler of an interrupt cannot do itself, because the code that it interrupted may
+ * hold any lock. run() is called on the same CPU as soon as it holds none, with interrupts off.
+ * It may take locks and wake threads. */
+typedef struct sched_irq_work {
+    void (*run)(struct sched_irq_work *work);
+    struct sched_irq_work *next; /* these two belong to the scheduler, and start as zero */
+    bool queued;
+} sched_irq_work_t;
+
+/* Only from the handler of an interrupt or with interrupts off, and always on the same CPU. Work
+ * that has not run yet runs once. */
+void sched_irq_work_add(sched_irq_work_t *work);
 void sched_wakeup_with_priority(bh_thread_t *thread, uint32_t wakeup_priority);
 
 // AI governor integration helpers
@@ -857,8 +1182,8 @@ int sched_request_handoff_tid(uint64_t tid, uint32_t target_cpu, uint32_t auth_t
 kstatus_t sched_get_thread_snapshot(uint64_t tid, sched_thread_snapshot_t *out);
 
 // RT Scheduler Admissions
-int sched_admission_edf(bh_thread_t* thread, uint64_t wcet_ms, uint64_t period_ms, uint64_t deadline_ms);
-int sched_admission_rms(bh_thread_t* thread, uint64_t wcet_ms, uint64_t period_ms);
+int sched_admission_edf(bh_thread_t* thread, uint64_t wcet_ticks, uint64_t period_ticks, uint64_t deadline_ticks);
+int sched_admission_rms(bh_thread_t* thread, uint64_t wcet_ticks, uint64_t period_ticks);
 
 int sched_set_constraints(uint64_t tid, const bh_exec_constraints_k_t *c);
 int sched_get_constraints(uint64_t tid, bh_exec_constraints_k_t *c);
@@ -867,18 +1192,13 @@ bool sched_thread_exists(uint64_t tid);
 // System-call style entry points used by trap/syscall layer
 kstatus_t sched_sys_thread_create(bh_process_t* parent, void (*entry_point)(void), uint64_t* out_tid);
 kstatus_t sched_sys_thread_destroy(uint64_t tid);
-int sched_sys_sleep(uint64_t millis);
+int sched_sys_sleep(uint64_t ticks);
 int sched_sys_set_priority(uint64_t tid, uint32_t new_priority);
 int sched_sys_set_affinity(uint64_t tid, uint32_t affinity_mask);
 kstatus_t sched_sys_intent_set(uint64_t tid, const void* intent);
 kstatus_t sched_sys_intent_get(uint64_t tid, void* intent);
 
 // Priority Inheritance support
-void sched_inherit_priority(bh_thread_t* thread, uint32_t new_priority);
-void sched_restore_priority(bh_thread_t* thread);
-void sched_on_mutex_wait(bh_thread_t* waiter, void* mutex);
-void sched_on_mutex_acquire(bh_thread_t* owner, void* mutex);
-void sched_on_mutex_release(bh_thread_t* owner, void* mutex);
 
 // Multikernel IPC integration stub
 void sched_notify_ipc_ready(uint32_t core_id, uint32_t msg_type);
@@ -898,10 +1218,6 @@ kstatus_t sched_cmd_ring_push(sched_cmd_ring_t *q, const sched_remote_cmd_envelo
 kstatus_t sched_cmd_ring_pop(sched_cmd_ring_t *q, sched_remote_cmd_envelope_t *out_value);
 bool sched_cmd_ring_empty(const sched_cmd_ring_t *q);
 
-kstatus_t sched_completion_ring_init(sched_completion_ring_t *q, sched_completion_slot_t *slots, uint32_t capacity);
-kstatus_t sched_completion_ring_push(sched_completion_ring_t *q, const sched_remote_completion_t *value);
-kstatus_t sched_completion_ring_pop(sched_completion_ring_t *q, sched_remote_completion_t *out_value);
-bool sched_completion_ring_empty(const sched_completion_ring_t *q);
 kstatus_t sched_read_load_snapshot(uint32_t cpu, sched_load_snapshot_t *out);
 bool sched_read_isolated_snapshot(uint32_t cpu);
 void sched_remote_cmd_poll_timeouts(void);

@@ -550,6 +550,7 @@ hal_tlb_ops_t riscv64_hal_tlb_ops = {
     .flush_page_broadcast  = riscv_tlb_flush_page_broadcast,
     .flush_range_broadcast = riscv_tlb_flush_range_broadcast,
     .flush_all_broadcast   = riscv_tlb_flush_all_broadcast,
+    .flush_cpus            = riscv_tlb_flush_cpus,
 };
 
 // Implement the specific functions from mem_protect_cpu_ops
@@ -582,6 +583,7 @@ static int riscv64_mpa_unmap_page(phys_addr_t root_pt, virt_addr_t vaddr, phys_a
 static void riscv64_mpa_set_root(phys_addr_t root) {
     // Sv39 configuration: MODE = 8
     uint64_t satp = (8ULL << 60) | (root >> 12);
+    __asm__ volatile("fence rw, rw" ::: "memory"); /* see flush_cpus in hal_tlb.h */
     __asm__ volatile("csrw satp, %0" :: "r"(satp) : "memory");
     __asm__ volatile("sfence.vma zero, zero" ::: "memory");
     __asm__ volatile(".word 0x0000100f" ::: "memory"); /* fence.i, see hal_cpu_publish_code() */

@@ -38,6 +38,7 @@ typedef struct {
 
 typedef struct {
     bharat_ipc_msg_header_t header;
+    bh_ipc_receive_envelope_v1_t envelope;
     const void *payload;
     uint32_t payload_size;
 } bh_msg_t;

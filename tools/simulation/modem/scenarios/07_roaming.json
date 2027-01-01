@@ -1,0 +1,22 @@
+{
+  "id": "roaming",
+  "name": "Roaming",
+  "description": "Simulated roaming registration with numeric operator identity.",
+  "seed": 107,
+  "config": {"echo": true, "response_delay_ms": 1},
+  "state": {
+    "sim_state": "ready",
+    "reg_state": "roaming",
+    "rat": "lte",
+    "operator_name": "",
+    "mcc": 405,
+    "mnc": 854,
+    "rssi": 31,
+    "ber": 7
+  },
+  "commands": [
+    {"at_ms": 0, "command": "AT+CREG?", "read_bytes": 64},
+    {"at_ms": 2, "command": "AT+COPS?", "read_bytes": 64},
+    {"at_ms": 4, "command": "AT+CSQ", "read_bytes": 64}
+  ]
+}

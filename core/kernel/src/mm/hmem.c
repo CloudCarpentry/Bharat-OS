@@ -101,15 +101,47 @@ static kstatus_t validate_desc(const bharat_hmem_desc_v1_t *desc) {
   return K_OK;
 }
 
+static void hmem_release_charge(mem_account_t *account, size_t bytes) {
+  mem_account_uncharge(account, bytes);
+  mem_account_put(account);
+}
+
+static kstatus_t hmem_rollback_unpublished(pmm_block_t *block,
+                                           vm_object_t *vm_obj,
+                                           mem_account_t *account,
+                                           size_t charged_bytes) {
+  if (vm_obj != NULL) vm_object_release(vm_obj);
+  if (pmm_free_pages(block) != 0) return K_ERR_BAD_STATE;
+  hmem_release_charge(account, charged_bytes);
+  return K_OK;
+}
+
 kstatus_t bh_hmem_create_object(const bharat_hmem_desc_v1_t *desc, uint64_t rights,
-                                uint32_t owner_core, bh_hmem_t **out_obj) {
+                                uint32_t owner_core, mem_account_t *account,
+                                bh_hmem_t **out_obj) {
   kstatus_t status = validate_desc(desc);
   if (status != K_OK || out_obj == NULL) {
     return status != K_OK ? status : K_ERR_INVALID_ARG;
   }
 
-  size_t page_count = ((size_t)desc->size + PAGE_SIZE - 1U) / PAGE_SIZE;
-  if (page_count == 0U) return K_ERR_INVALID_ARG;
+  if (desc->size > (uint64_t)(size_t)-1 - (PAGE_SIZE - 1U)) {
+    return K_ERR_OVERFLOW;
+  }
+  size_t backing_bytes = ((size_t)desc->size + PAGE_SIZE - 1U) &
+                         ~((size_t)PAGE_SIZE - 1U);
+  size_t page_count = backing_bytes / PAGE_SIZE;
+  if (page_count == 0U || page_count > UINT32_MAX) return K_ERR_OVERFLOW;
+  if (backing_bytes > (size_t)-1 - sizeof(bh_hmem_t) ||
+      backing_bytes + sizeof(bh_hmem_t) > (size_t)-1 - sizeof(vm_object_t)) {
+    return K_ERR_OVERFLOW;
+  }
+  size_t charged_bytes = backing_bytes + sizeof(bh_hmem_t) + sizeof(vm_object_t);
+  mem_account_t *charge_account = mem_account_get(account);
+  status = mem_account_charge(charge_account, charged_bytes);
+  if (status != K_OK) {
+    mem_account_put(charge_account);
+    return status;
+  }
 
   uint32_t pmm_flags = PMM_ALLOC_CONTIGUOUS;
   if ((desc->property_flags & BH_HMEM_PROP_ZERO_ON_ALLOC) != 0U) {
@@ -122,6 +154,7 @@ kstatus_t bh_hmem_create_object(const bharat_hmem_desc_v1_t *desc, uint64_t righ
   pmm_block_t block;
   int pmm_ret = pmm_alloc_contiguous_ex((uint32_t)page_count, PMM_ZONE_ANY, MEM_DMA, pmm_flags, &block);
   if (pmm_ret != 0) {
+    hmem_release_charge(charge_account, charged_bytes);
     return K_ERR_NO_MEMORY;
   }
 
@@ -132,15 +165,18 @@ kstatus_t bh_hmem_create_object(const bharat_hmem_desc_v1_t *desc, uint64_t righ
 
   vm_object_t *vm_obj = vm_object_create_dma(block.phys_addr, (size_t)(page_count * PAGE_SIZE), 0, 0, 0);
   if (vm_obj == NULL) {
-    pmm_free_pages(&block);
-    return K_ERR_NO_MEMORY;
+    kstatus_t rollback = hmem_rollback_unpublished(&block, NULL,
+                                                   charge_account,
+                                                   charged_bytes);
+    return rollback == K_OK ? K_ERR_NO_MEMORY : rollback;
   }
 
   bh_hmem_t *object = (bh_hmem_t *)kmalloc(sizeof(bh_hmem_t));
   if (object == NULL) {
-    vm_object_release(vm_obj);
-    pmm_free_pages(&block);
-    return K_ERR_NO_MEMORY;
+    kstatus_t rollback = hmem_rollback_unpublished(&block, vm_obj,
+                                                   charge_account,
+                                                   charged_bytes);
+    return rollback == K_OK ? K_ERR_NO_MEMORY : rollback;
   }
 
   memset(object, 0, sizeof(*object));
@@ -154,6 +190,8 @@ kstatus_t bh_hmem_create_object(const bharat_hmem_desc_v1_t *desc, uint64_t righ
   object->pmm_block = block;
   object->kernel_mapping = kernel_va;
   object->vm_obj = vm_obj;
+  object->account = charge_account;
+  object->charged_bytes = charged_bytes;
   object->content_generation = 1U;
   object->state = BH_HMEM_LIVE;
 
@@ -168,10 +206,11 @@ kstatus_t bh_hmem_create_object(const bharat_hmem_desc_v1_t *desc, uint64_t righ
   }
   if (slot == HMEM_SLOTS_PER_CORE) {
     spin_unlock(&hmem_core_locks[owner_core]);
-    vm_object_release(vm_obj);
-    pmm_free_pages(&block);
     kfree(object);
-    return K_ERR_NO_RESOURCES;
+    kstatus_t rollback = hmem_rollback_unpublished(&block, vm_obj,
+                                                   charge_account,
+                                                   charged_bytes);
+    return rollback == K_OK ? K_ERR_NO_RESOURCES : rollback;
   }
 
   if (++hmem_core_generations[owner_core][slot] == 0U) {
@@ -195,7 +234,7 @@ kstatus_t bh_hmem_create(const bharat_hmem_desc_v1_t *desc, uint64_t rights,
   if (core >= HMEM_MAX_CORES) core = 0U;
 
   bh_hmem_t *object = NULL;
-  kstatus_t status = bh_hmem_create_object(desc, rights, core, &object);
+  kstatus_t status = bh_hmem_create_object(desc, rights, core, NULL, &object);
   if (status != K_OK) return status;
 
   *out = make_handle(core, object->slot, object->generation);
@@ -206,7 +245,23 @@ kstatus_t bh_hmem_destroy_object(bh_hmem_t *object) {
   if (object == NULL) return K_ERR_INVALID_ARG;
 
   spin_lock(&object->lock);
-  if (object->cpu_map_count != 0U) {
+  if (object->state == BH_HMEM_LIVE) {
+    if (object->cpu_map_count != 0U || object->active_ops != 0U) {
+      spin_unlock(&object->lock);
+      return K_ERR_BUSY;
+    }
+    for (uint32_t i = 0U; i < BH_HMEM_MAX_DEVICE_MAPPINGS; ++i) {
+      if (object->mappings[i].flags != 0U) {
+        spin_unlock(&object->lock);
+        return K_ERR_BUSY;
+      }
+    }
+    object->state = BH_HMEM_DYING;
+  } else if (object->state != BH_HMEM_DYING) {
+    spin_unlock(&object->lock);
+    return K_ERR_BAD_STATE;
+  }
+  if (object->cpu_map_count != 0U || object->active_ops != 0U) {
     spin_unlock(&object->lock);
     return K_ERR_BUSY;
   }
@@ -217,6 +272,18 @@ kstatus_t bh_hmem_destroy_object(bh_hmem_t *object) {
     }
   }
   object->state = BH_HMEM_DYING;
+  spin_unlock(&object->lock);
+
+  if ((object->property_flags & BH_HMEM_PROP_ZERO_ON_FREE) != 0U &&
+      object->kernel_mapping != NULL) {
+    secure_memzero(object->kernel_mapping, (size_t)object->size);
+  }
+  if (pmm_free_pages(&object->pmm_block) != 0) {
+    spin_lock(&object->lock);
+    object->state = BH_HMEM_LIVE;
+    spin_unlock(&object->lock);
+    return K_ERR_BAD_STATE;
+  }
 
   uint32_t core = object->owner_core_id;
   if (core >= HMEM_MAX_CORES) core = 0U;
@@ -226,19 +293,31 @@ kstatus_t bh_hmem_destroy_object(bh_hmem_t *object) {
     hmem_core_slots[core][object->slot] = NULL;
   }
   spin_unlock(&hmem_core_locks[core]);
-  spin_unlock(&object->lock);
 
-  if ((object->property_flags & BH_HMEM_PROP_ZERO_ON_FREE) != 0U && object->kernel_mapping != NULL) {
-    secure_memzero(object->kernel_mapping, (size_t)object->size);
-  }
   object->state = BH_HMEM_DEAD;
 
   if (object->vm_obj != NULL) {
     vm_object_release(object->vm_obj);
     object->vm_obj = NULL;
   }
-  pmm_free_pages(&object->pmm_block);
+  mem_account_t *account = object->account;
+  size_t charged_bytes = object->charged_bytes;
+  object->account = NULL;
+  object->charged_bytes = 0U;
   kfree(object);
+  hmem_release_charge(account, charged_bytes);
+  return K_OK;
+}
+
+kstatus_t bh_hmem_cancel_destroy(bh_hmem_t *object) {
+  if (object == NULL) return K_ERR_INVALID_ARG;
+  spin_lock(&object->lock);
+  if (object->state != BH_HMEM_DYING) {
+    spin_unlock(&object->lock);
+    return K_ERR_BAD_STATE;
+  }
+  object->state = BH_HMEM_LIVE;
+  spin_unlock(&object->lock);
   return K_OK;
 }
 
@@ -247,6 +326,28 @@ kstatus_t bh_hmem_destroy(bharat_hmem_handle_t handle) {
   kstatus_t status = bh_hmem_lookup(handle, &object);
   if (status != K_OK) return status;
   return bh_hmem_destroy_object(object);
+}
+
+kstatus_t bh_hmem_begin_destroy(bh_hmem_t *object) {
+  if (object == NULL) return K_ERR_INVALID_ARG;
+  spin_lock(&object->lock);
+  if (object->state != BH_HMEM_LIVE) {
+    spin_unlock(&object->lock);
+    return K_ERR_BAD_STATE;
+  }
+  if (object->cpu_map_count != 0U || object->active_ops != 0U) {
+    spin_unlock(&object->lock);
+    return K_ERR_BUSY;
+  }
+  for (uint32_t i = 0U; i < BH_HMEM_MAX_DEVICE_MAPPINGS; ++i) {
+    if (object->mappings[i].flags != 0U) {
+      spin_unlock(&object->lock);
+      return K_ERR_BUSY;
+    }
+  }
+  object->state = BH_HMEM_DYING;
+  spin_unlock(&object->lock);
+  return K_OK;
 }
 
 kstatus_t bh_hmem_get_info(bharat_hmem_handle_t handle,
@@ -293,6 +394,10 @@ kstatus_t bh_hmem_map_cpu(bharat_hmem_handle_t handle, uint32_t access,
     }
 
     spin_lock(&o->lock);
+    if (o->state != BH_HMEM_LIVE) {
+      spin_unlock(&o->lock);
+      return K_ERR_BAD_STATE;
+    }
     if (o->cpu_map_count != 0U) {
       spin_unlock(&o->lock);
       return K_ERR_BUSY;
@@ -361,23 +466,39 @@ kstatus_t bh_hmem_map_device(bharat_hmem_handle_t h, bh_device_id_t d,
     if ((o->rights & BH_HMEM_RIGHT_MAP_DEVICE) == 0U) {
       return K_ERR_CAP_DENIED;
     }
+    spin_lock(&o->lock);
+    if (o->state != BH_HMEM_LIVE) {
+      spin_unlock(&o->lock);
+      return K_ERR_BAD_STATE;
+    }
+    uint32_t i;
+    for (i = 0U; i < BH_HMEM_MAX_DEVICE_MAPPINGS &&
+                o->mappings[i].flags != 0U; ++i) {
+    }
+    if (i == BH_HMEM_MAX_DEVICE_MAPPINGS) {
+      spin_unlock(&o->lock);
+      return K_ERR_NO_RESOURCES;
+    }
+    o->mappings[i].device = d;
+    o->mappings[i].access = a;
+    o->mappings[i].flags = 2U;
+    o->active_ops++;
+    spin_unlock(&o->lock);
+
     hal_hmem_device_map_req_t r = {d, (uintptr_t)o->kernel_mapping, o->size, a, 0U};
     hal_hmem_device_map_result_t x;
     s = hal_hmem_map_device(&r, &x);
+    spin_lock(&o->lock);
     if (s == K_OK) {
-      spin_lock(&o->lock);
-      uint32_t i;
-      for (i = 0; i < BH_HMEM_MAX_DEVICE_MAPPINGS && o->mappings[i].flags != 0U; i++) {
-      }
-      if (i == BH_HMEM_MAX_DEVICE_MAPPINGS) {
-        spin_unlock(&o->lock);
-        return K_ERR_NO_RESOURCES;
-      }
-      o->mappings[i] = (bh_hmem_device_mapping_t){
-          d, x.device_address, o->content_generation, a, 1U};
+      o->mappings[i].device_address = x.device_address;
+      o->mappings[i].visible_generation = o->content_generation;
+      o->mappings[i].flags = 1U;
       *out = x.device_address;
-      spin_unlock(&o->lock);
+    } else {
+      memset(&o->mappings[i], 0, sizeof(o->mappings[i]));
     }
+    o->active_ops--;
+    spin_unlock(&o->lock);
   }
   return s;
 }
@@ -389,7 +510,7 @@ kstatus_t bh_hmem_unmap_device(bharat_hmem_handle_t h, bh_device_id_t d) {
     spin_lock(&o->lock);
     uint32_t i;
     for (i = 0; i < BH_HMEM_MAX_DEVICE_MAPPINGS &&
-                (o->mappings[i].flags == 0U || o->mappings[i].device != d);
+                (o->mappings[i].flags != 1U || o->mappings[i].device != d);
          i++) {
     }
     if (i == BH_HMEM_MAX_DEVICE_MAPPINGS) {
@@ -397,11 +518,20 @@ kstatus_t bh_hmem_unmap_device(bharat_hmem_handle_t h, bh_device_id_t d) {
       return K_ERR_NOT_FOUND;
     }
     uint64_t dev_addr = o->mappings[i].device_address;
-    memset(&o->mappings[i], 0, sizeof(o->mappings[i]));
+    o->mappings[i].flags = 2U;
+    o->active_ops++;
     spin_unlock(&o->lock);
 
     hal_hmem_device_unmap_req_t r = {d, dev_addr, o->size};
     s = hal_hmem_unmap_device(&r);
+    spin_lock(&o->lock);
+    if (s == HAL_HMEM_OK) {
+      memset(&o->mappings[i], 0, sizeof(o->mappings[i]));
+    } else {
+      o->mappings[i].flags = 1U;
+    }
+    o->active_ops--;
+    spin_unlock(&o->lock);
   }
   return s;
 }

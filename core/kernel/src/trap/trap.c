@@ -14,6 +14,7 @@ int sys_fault_domain_attach(uint64_t domain, uint64_t tid);
 #include "device.h"
 #include "hal/hal.h"
 #include "hal/hal_irq.h"
+#include "hal/hal_timer.h"
 #include "ipc_endpoint.h"
 #include "kernel.h"
 #include "kernel/status.h"
@@ -64,11 +65,6 @@ static address_space_t *trap_current_aspace(void) {
     return as;
   }
   return g_syscall_proc.addr_space;
-}
-
-static void trap_device_irq_dispatch(uint32_t irq, void* ctx) {
-  (void)ctx;
-  device_dispatch_irq(irq);
 }
 
 static kstatus_t ipc_status_to_kstatus(int ipc_status) {
@@ -122,13 +118,33 @@ kstatus_t trap_init(void) {
 
 static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info);
 
+/* Another CPU that sets the notice after the last look here sends an interrupt, which arrives
+ * as soon as the program runs. */
+void trap_before_user_return(trap_frame_t *frame) {
+  bh_thread_t *thread = sched_current_thread();
+  while (thread && __atomic_load_n(&thread->notice, __ATOMIC_ACQUIRE)) {
+    const personality_ops_t *ops = thread->process ? thread->process->personality_ops : NULL;
+    if (!ops || !ops->before_user_return) {
+      return;
+    }
+    sched_begin_kernel_work_here();
+    ops->before_user_return(thread, frame);
+    sched_end_kernel_work();
+  }
+}
+
 int trap_dispatch(trap_frame_t *frame, const trap_info_t *info) {
   if (!frame || !info) {
     return (int)TRAP_ERR_INVAL;
   }
-  if (info->origin != TRAP_ORIGIN_USER || info->trap_class == TRAP_CLASS_INTERRUPT ||
-      info->trap_class == TRAP_CLASS_TIMER || info->trap_class == TRAP_CLASS_IPI) {
+  if (info->origin != TRAP_ORIGIN_USER) {
     return trap_dispatch_class(frame, info);
+  }
+  if (info->trap_class == TRAP_CLASS_INTERRUPT || info->trap_class == TRAP_CLASS_TIMER ||
+      info->trap_class == TRAP_CLASS_IPI) {
+    int handled = trap_dispatch_class(frame, info);
+    trap_before_user_return(frame);
+    return handled;
   }
   kstatus_t begun = info->trap_class == TRAP_CLASS_SYSCALL ? bh_syscall_begin_kernel_work(frame)
                                                            : sched_begin_kernel_work();
@@ -138,6 +154,7 @@ int trap_dispatch(trap_frame_t *frame, const trap_info_t *info) {
   }
   int rc = trap_dispatch_class(frame, info);
   sched_end_kernel_work();
+  trap_before_user_return(frame);
   return rc;
 }
 
@@ -162,13 +179,11 @@ static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
   case TRAP_CLASS_INTERRUPT:
   case TRAP_CLASS_TIMER:
   case TRAP_CLASS_IPI: {
-    void hal_timer_isr(void);
     extern void sched_note_irq_origin(bool from_kernel) __attribute__((weak));
     if (sched_note_irq_origin) {
       sched_note_irq_origin(info->origin == TRAP_ORIGIN_KERNEL);
     }
-    hal_interrupt_handle_trap_irq(info->arch_code, hal_timer_isr,
-                                  trap_device_irq_dispatch, NULL);
+    hal_interrupt_handle_trap_irq(info->arch_code, hal_timer_isr, NULL, NULL);
     /* sched_handle_ipi() decided whether another thread runs */
     return 0;
   }
@@ -209,6 +224,7 @@ static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
       int rc = vmm_handle_user_fault(trap_current_aspace(), info->fault_addr,
                                      trap_vm_access(info));
       if (rc == 0) {
+          current->usage.faults++;
           return 0;
       }
     }
@@ -216,6 +232,7 @@ static int trap_dispatch_class(trap_frame_t *frame, const trap_info_t *info) {
     return (int)kstatus_to_sysret(trap_handle_fault(frame, info));
   }
   case TRAP_CLASS_ILLEGAL_INSTR:
+  case TRAP_CLASS_ARITHMETIC:
   case TRAP_CLASS_ALIGNMENT:
   case TRAP_CLASS_BREAKPOINT:
   case TRAP_CLASS_GENERAL_FAULT:
@@ -253,6 +270,8 @@ kstatus_t bh_trap_decode(const trap_frame_t *frame, bh_trap_context_t *out) {
     out->class_id = TRAP_CLASS_INTERRUPT;
   } else if (arch_trap_is_syscall(frame)) {
     out->class_id = TRAP_CLASS_SYSCALL;
+  } else if ((out->class_id = hal_cpu_program_error(frame)) != TRAP_CLASS_GENERAL_FAULT) {
+    out->fault_addr = (uintptr_t)hal_cpu_get_fault_address(frame);
   } else if (hal_cpu_is_page_fault(frame)) {
     out->class_id = TRAP_CLASS_PAGE_FAULT;
     out->access = hal_cpu_get_fault_access(frame);

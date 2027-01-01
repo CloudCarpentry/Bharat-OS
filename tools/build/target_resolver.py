@@ -4,6 +4,7 @@ from pathlib import Path
 from tools.build.path_aliases import resolve_target_yaml_alias
 from tools.build.models import (
     BootConfig,
+    BootImageRegion,
     BuildConfig,
     DebugConfig,
     DtbConfig,
@@ -125,7 +126,9 @@ def resolve_yaml_target(path: Path) -> ResolvedTarget:
     cmake_defs["BHARAT_USERSPACE_RUNTIME_MODEL"] = runtime_model.upper()
     cmake_defs["BHARAT_USERSPACE_RUNTIME_MODEL_ID"] = RUNTIME_MODEL_IDS[runtime_model]
 
-    from tools.build.service_graph import DESKTOP_SERVICES, MACHINE_PROGRAMS, WINDOW_PROGRAMS, gui_level, resolve_service_graph
+    from tools.build.service_graph import (AI_PROGRAMS, DESKTOP_SERVICES, ENERGY_PROGRAMS,
+                                           MACHINE_PROGRAMS, WINDOW_PROGRAMS, gui_level,
+                                           resolve_service_graph)
 
     # Target tmp to pass to resolve_service_graph
     target_tmp = type('obj', (object,), {
@@ -137,7 +140,8 @@ def resolve_yaml_target(path: Path) -> ResolvedTarget:
 
     # Targets share build directories, and init asks for these: OFF must replace an earlier ON
     cmake_defs["BHARAT_GUI_LEVEL"] = gui_level(raw)
-    for svc_name in DESKTOP_SERVICES + WINDOW_PROGRAMS + MACHINE_PROGRAMS:
+    for svc_name in (DESKTOP_SERVICES + WINDOW_PROGRAMS + MACHINE_PROGRAMS +
+                     ENERGY_PROGRAMS + AI_PROGRAMS):
         cmake_defs[f"BHARAT_BUILD_SVC_{svc_name.upper()}"] = "OFF"
     for svc_name, svc_data in resolved_graph.items():
         if svc_name != "_metadata":
@@ -173,6 +177,15 @@ def resolve_yaml_target(path: Path) -> ResolvedTarget:
         ),
         cmdline=boot_raw.get("cmdline")
     )
+    module_region = boot_raw.get("init_module_region")
+    if module_region is not None:
+        boot_cfg.init_module_region = BootImageRegion(
+            name=module_region.get("name", "init_module"),
+            origin=int(module_region["origin"]),
+            length=int(module_region["length"]),
+            alignment=int(module_region["alignment"]),
+            next_region=module_region.get("next_region"),
+        )
 
     package_raw = raw.get("package", {})
     transforms_list = []

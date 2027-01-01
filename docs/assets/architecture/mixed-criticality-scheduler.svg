@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="390" viewBox="0 0 960 390" role="img" aria-labelledby="title desc">
+  <title id="title">Mixed-Criticality Robot Controller: 8-Core Partitioning</title>
+  <desc id="desc">Example 8-core mixed-criticality robot controller partitioning CPU 0 through CPU 3 as reserved real-time processors for motor control, motion control, sensor fusion, and safety monitor, and CPU 4 through CPU 7 as general-purpose processors for AI vision, navigation, and GUI/network.</desc>
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .panel { fill: #111827; stroke: #334155; stroke-width: 1.5; }
+      .title { font: 700 18px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; }
+      .rt-card { fill: #dbeafe; stroke: #60a5fa; stroke-width: 1.5; }
+      .gp-card { fill: #dcfce7; stroke: #4ade80; stroke-width: 1.5; }
+      .cpu { font: 600 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #475569; }
+      .role { font: 700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f172a; }
+      .badge-rt { fill: #bfdbfe; }
+      .badge-gp { fill: #bbf7d0; }
+      .badge-rt-txt { font: 700 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1d4ed8; text-anchor: middle; }
+      .badge-gp-txt { font: 700 11px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #15803d; text-anchor: middle; }
+      .leg-rt { fill: #1e3a8a; }
+      .leg-gp { fill: #14532d; }
+      .leg-txt { font: 600 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f8fafc; text-anchor: middle; }
+      .note { font: 400 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cbd5e1; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="390" rx="18" class="bg"/>
+  <rect x="18" y="18" width="924" height="354" rx="14" class="panel"/>
+
+  <text x="40" y="54" class="title">Example: Mixed-Criticality Robot Controller (8 CPU Cores)</text>
+
+  <!-- Row 1: RT Cores (CPU 0-3) -->
+  <rect x="40" y="74" width="208" height="96" rx="12" class="rt-card"/>
+  <text x="56" y="98" class="cpu">CPU 0</text>
+  <text x="56" y="126" class="role">Motor control</text>
+  <rect x="56" y="138" width="38" height="22" rx="11" class="badge-rt"/><text x="75" y="153" class="badge-rt-txt">RT</text>
+
+  <rect x="264" y="74" width="208" height="96" rx="12" class="rt-card"/>
+  <text x="280" y="98" class="cpu">CPU 1</text>
+  <text x="280" y="126" class="role">Motion control</text>
+  <rect x="280" y="138" width="38" height="22" rx="11" class="badge-rt"/><text x="299" y="153" class="badge-rt-txt">RT</text>
+
+  <rect x="488" y="74" width="208" height="96" rx="12" class="rt-card"/>
+  <text x="504" y="98" class="cpu">CPU 2</text>
+  <text x="504" y="126" class="role">Sensor fusion</text>
+  <rect x="504" y="138" width="38" height="22" rx="11" class="badge-rt"/><text x="523" y="153" class="badge-rt-txt">RT</text>
+
+  <rect x="712" y="74" width="208" height="96" rx="12" class="rt-card"/>
+  <text x="728" y="98" class="cpu">CPU 3</text>
+  <text x="728" y="126" class="role">Safety monitor</text>
+  <rect x="728" y="138" width="38" height="22" rx="11" class="badge-rt"/><text x="747" y="153" class="badge-rt-txt">RT</text>
+
+  <!-- Row 2: GP Cores (CPU 4-7) -->
+  <rect x="40" y="184" width="208" height="96" rx="12" class="gp-card"/>
+  <text x="56" y="208" class="cpu">CPU 4</text>
+  <text x="56" y="236" class="role">AI vision</text>
+  <rect x="56" y="248" width="38" height="22" rx="11" class="badge-gp"/><text x="75" y="263" class="badge-gp-txt">GP</text>
+
+  <rect x="264" y="184" width="208" height="96" rx="12" class="gp-card"/>
+  <text x="280" y="208" class="cpu">CPU 5</text>
+  <text x="280" y="236" class="role">AI vision</text>
+  <rect x="280" y="248" width="38" height="22" rx="11" class="badge-gp"/><text x="299" y="263" class="badge-gp-txt">GP</text>
+
+  <rect x="488" y="184" width="208" height="96" rx="12" class="gp-card"/>
+  <text x="504" y="208" class="cpu">CPU 6</text>
+  <text x="504" y="236" class="role">Navigation</text>
+  <rect x="504" y="248" width="38" height="22" rx="11" class="badge-gp"/><text x="523" y="263" class="badge-gp-txt">GP</text>
+
+  <rect x="712" y="184" width="208" height="96" rx="12" class="gp-card"/>
+  <text x="728" y="208" class="cpu">CPU 7</text>
+  <text x="728" y="236" class="role">GUI &amp; network</text>
+  <rect x="728" y="248" width="38" height="22" rx="11" class="badge-gp"/><text x="747" y="263" class="badge-gp-txt">GP</text>
+
+  <!-- Legend & Isolation Invariant -->
+  <rect x="40" y="298" width="214" height="26" rx="13" class="leg-rt"/>
+  <text x="147" y="315" class="leg-txt">Reserved real-time processors</text>
+
+  <rect x="266" y="298" width="206" height="26" rx="13" class="leg-gp"/>
+  <text x="369" y="315" class="leg-txt">General-purpose processors</text>
+
+  <text x="40" y="348" class="note">Bharat-OS prevents background GP workloads from consuming CPU capacity reserved for critical RT control tasks.</text>
+</svg>
