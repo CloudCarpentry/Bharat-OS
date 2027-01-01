@@ -48,6 +48,8 @@ For sandbox policy details, see `sandbox-policy.md`.
 ### Layer B — Storage stack (`core/stacks/storage`)
 
 - Reusable mechanisms (block API, cache, profile resolution, backend adapters).
+- Read-only filesystem engines (for example FAT32) are reusable mechanisms here;
+  mounting and visibility policy stay service-owned.
 - May encode tunable behavior, but not user-visible policy ownership.
 
 ### Layer C — Filesystem service (`core/services/system/filesystem`)

@@ -20,6 +20,8 @@ This directory is the **canonical home** for Bharat-OS storage and filesystem ar
 - [`file-system-detailed-design.md`](file-system-detailed-design.md): **current implementation state** (what is real/partial/transitional now).
 - [`sandbox-policy.md`](sandbox-policy.md): **canonical sandbox policy** for namespace/path/storage-class controls.
 - [`roadmap.md`](roadmap.md): **future delivery sequence** and platform gates.
+- [`partition-and-volume.md`](partition-and-volume.md): MBR/GPT discovery and bounded block volumes (implemented, host-verified).
+- [`fat32-read-only-engine.md`](fat32-read-only-engine.md): read-only FAT32 engine, verification evidence, memory and performance report.
 
 ## Reading order
 

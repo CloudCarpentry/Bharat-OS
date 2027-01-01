@@ -13,7 +13,7 @@ bh_partition_status_t bh_volume_init(bh_volume_t *vol,
     if (block_count == 0U) return BH_PARTITION_ERR_BAD_SIZE;
     /* overflow check */
     if (start_lba > parent->capacity_blocks) return BH_PARTITION_ERR_OUT_OF_RANGE;
-    if (start_lba > parent->capacity_blocks - block_count) return BH_PARTITION_ERR_OUT_OF_RANGE;
+    if (block_count > parent->capacity_blocks - start_lba) return BH_PARTITION_ERR_OUT_OF_RANGE;
     /* if start+count overflow */
     if (start_lba > UINT64_MAX - block_count) return BH_PARTITION_ERR_OVERFLOW;
 
@@ -65,7 +65,7 @@ bh_partition_status_t bh_volume_check_range(const bh_volume_t *vol,
     if (!bh_volume_is_valid(vol)) return BH_PARTITION_ERR_DEVICE_REMOVED;
     if (count == 0U) return BH_PARTITION_ERR_INVALID_ARGUMENT;
     if (rel_lba >= vol->block_count) return BH_PARTITION_ERR_OUT_OF_RANGE;
-    if (rel_lba > vol->block_count - count) return BH_PARTITION_ERR_OUT_OF_RANGE;
+    if ((uint64_t)count > vol->block_count - rel_lba) return BH_PARTITION_ERR_OUT_OF_RANGE;
     if (rel_lba > UINT64_MAX - count) return BH_PARTITION_ERR_OVERFLOW;
     return BH_PARTITION_OK;
 }
