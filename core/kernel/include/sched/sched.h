@@ -440,6 +440,7 @@ typedef struct sched_rq {
 
 #if SCHED_HAS_BUDGETS
     uint32_t paused_work; /* how many threads wait here in a pause of long work */
+    bool timer_event;     /* the timer interrupted kernel code for a budget, which is still to be served */
 #endif
 
     // RT Admissions
@@ -1002,6 +1003,9 @@ bh_thread_t *sched_pick_next_ready_l0(uint32_t core_id);
 // Context Switching
 void bh_thread_yield(void);
 void sched_on_timer_tick(void);
+#if SCHED_HAS_BUDGETS
+void sched_on_timer_event(void); /* the timer came before the next tick, see hal_timer_set_event() */
+#endif
 void sched_note_irq_origin(bool from_kernel);
 /* What the idle thread does. The boot context of each CPU ends here, as that thread. */
 void sched_idle_loop(void) __attribute__((noreturn));

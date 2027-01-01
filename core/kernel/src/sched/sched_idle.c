@@ -162,6 +162,7 @@ void sched_tick_prepare_idle(void) {
   rq->tick_stopped_until = until;
   __atomic_store_n(&rq->tick_stopped, true, __ATOMIC_RELEASE);
   hal_timer_set_next_tick(wake_time);
+  sched_budget_set_timer(rq); /* not only at a tick */
 }
 
 void sched_idle_loop(void) {

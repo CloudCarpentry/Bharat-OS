@@ -162,10 +162,11 @@ between the CPUs for each change and can use up the budget of the urgent thread.
 - The numbers 54 and 55 and the layouts of `bh_process_budget_t` and `bh_process_periods_t` are part of the interface now.
 - Time that is kept for the system is missing for budgets. A product that gave its programs a whole CPU has to give less.
 - The time for the system is as exact as a budget: exact over several periods, but in one period it can be a tick or more too
-  long. A program that got all of the rest then misses that much in this period.
+  long. (Since ADR-060, step 4a, the timer interrupts at its end, and what remains is the work of the kernel in one piece.) A program that got all of the rest then misses that much in this period.
 - A system program whose time is used up waits for real-time programs. A request to it can take longer then, so the share
   has to be measured for the product.
-- A period ends at a tick, so a budget is as exact as the tick over one period, and exact over several.
+- A budget is exact over several periods. Over one it was as exact as the tick. Since ADR-060, step 4a, the timer interrupts at its
+  end, and only work of the kernel in one piece makes it longer.
 - When a budget is used up, the CPU moves the ready threads of the program once, one step for each ready thread.
 - A deadline before the end of the period is not watched. The calculation of a supervisor can use one.
 - No longest response time is proven. `bharat/rt_response.h` calculates one, but it is only as good as the times that go

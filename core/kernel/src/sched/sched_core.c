@@ -385,6 +385,12 @@ static void sched_serve_and_choose(sched_turn_t turn) {
   (void)bh_mk_drain_local(SCHED_FABRIC_DRAIN_BUDGET);
 
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
+#if SCHED_HAS_BUDGETS
+  if (rq->timer_event) {
+    rq->timer_event = false;
+    sched_budget_tick(rq); /* may leave work for the next line */
+  }
+#endif
   sched_run_irq_work(rq);
 
   #define SCHED_REMOTE_DRAIN_BUDGET 64U
@@ -474,6 +480,7 @@ static void sched_serve_and_choose(sched_turn_t turn) {
                                 : (may_keep_turn && sched_keeps_turn(rq)) ||
                                       (turn != SCHED_TURN_GIVEN_UP && sched_outranks_waiting(rq))) {
     rq->ready_added = false;
+    sched_budget_set_timer(rq);
     sched_publish_load(rq);
     hal_irq_restore(irq_state);
     return;
@@ -515,7 +522,7 @@ void sched_pause_long_work(void) {
 #if SCHED_HAS_BUDGETS
   rq->paused_work++;
 #endif
-  if (rq->deferred_ticks != 0U || rq->irq_work != NULL || rq->remote.resched_pending != 0U ||
+  if (rq->deferred_ticks != 0U || sched_timer_event_waits(rq) || rq->irq_work != NULL || rq->remote.resched_pending != 0U ||
       (SCHED_HAS_OTHER_CPUS && !sched_cmd_ring_empty(&rq->remote.cmd_ring)) ||
       !sched_nobody_is_better(rq)) {
     /* What the scheduler itself cleans up is no part of this work */
@@ -542,6 +549,8 @@ void sched_budget_leave_kernel(const bh_thread_t *thread) {
              (rq->deferred_ticks != 0U || sched_budget_before_work(rq, thread))) {
     sched_serve_and_choose(SCHED_TURN_OVER);
   }
+  /* Also after a program without a budget, because one that had to rest may go on */
+  if (sched_timer_event_waits(sched_local_rq())) sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
   hal_irq_restore(irq_state);
 }
 #endif
@@ -606,7 +615,7 @@ static void sched_idle_irq_end(sched_rq_t *rq, bool idle) {
     return;
   }
   hal_irq_state_t irq_state = hal_irq_save_disable();
-  while (rq->idle_irq_pending || rq->deferred_ticks != 0U) {
+  while (rq->idle_irq_pending || rq->deferred_ticks != 0U || sched_timer_event_waits(rq)) {
     rq->idle_irq_pending = false;
     sched_reschedule();
   }
@@ -648,12 +657,26 @@ void sched_on_timer_tick(void) {
   /* Replayed at the next reschedule */
   if (sched_interrupted_kernel(rq)) {
     rq->deferred_ticks++;
+    sched_budget_set_timer(rq); /* the next tick took its place */
     return;
   }
   bool idle = sched_idle_irq_begin(rq);
   sched_serve_tick();
   sched_idle_irq_end(rq, idle);
 }
+
+#if SCHED_HAS_BUDGETS
+void sched_on_timer_event(void) {
+  sched_rq_t *rq = sched_local_rq();
+  rq->timer_event = true;
+  if (sched_interrupted_kernel(rq)) {
+    return; /* served when the thread leaves the kernel, or gives up the CPU */
+  }
+  bool idle = sched_idle_irq_begin(rq);
+  sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
+  sched_idle_irq_end(rq, idle);
+}
+#endif
 
 static void sched_serve_tick(void) {
   uint32_t core = sched_current_core_or_panic();
@@ -702,7 +725,9 @@ static void sched_serve_tick(void) {
     sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
     return;
   }
-  if (SCHED_HAS_BUDGETS && rq->irq_work != NULL) { /* somebody is to be told about a deadline */
+  sched_budget_set_timer(rq);
+  /* Somebody is to be told about a deadline, or an exception of the thread kept an event */
+  if (SCHED_HAS_BUDGETS && (rq->irq_work != NULL || sched_timer_event_waits(rq))) {
     sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
     return;
   }

@@ -41,9 +41,10 @@ A launcher gives a program a budget on a CPU with `BH_PROCESS_OP_SET_BUDGET`, op
 - **It is all or nothing.** The kernel never promises more than the whole CPU. The first program gives what nobody
   has. Any other launcher gives a part of its own budget. The time goes back when the program is reaped.
 - **At most 7 programs** have a budget on a CPU, and a period lasts from one tick to 10 seconds.
-- **A program can run for a little too long**, until the next tick or the end of its system call. The next period
-  then has less for it. [How long](../../../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#what-was-measured), and what
-  else delays a program, is in the review of part D.
+- **The timer interrupts when the budget is used up**, also between two ticks, and when a period starts. A program can
+  still run for a little too long: until the interrupt is served, or to the end of its system call. The next period then has less for
+  it. [How long](../../../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#after-step-4a), and what else delays a
+  program, is in the review of part D.
 
 What to take care of in a product:
 
@@ -105,8 +106,8 @@ where on they wait. The reasons are in [ADR-057](../../../adr/ADR-057-time-budge
 - **It counts for threads of the kernel and for programs with a priority from 24 on** that have no budget on that CPU.
 - **When it is used up**, real-time programs with a budget run before such programs until the next period. Kernel threads
   still go first, and the system programs still get all time that the others leave.
-- **It holds on average, not in each single period.** The kernel notices at a tick that the time is used up, or later if it
-  is busy, and takes the difference from the next period. So do not give programs all of the rest if they need their whole
+- **It holds on average, not in each single period.** The timer interrupts when the time is used up, but the kernel may
+  be busy just then. It takes the difference from the next period. So do not give programs all of the rest if they need their whole
   budget in every period.
 - **Leave out CPUs without real-time programs**, like CPU 0 in the profile RT with four CPUs.
 - **It does not help against a program without a budget.** Use it together with `BHARAT_SCHED_BUDGET_REQUIRED`.
@@ -115,7 +116,7 @@ where on they wait. The reasons are in [ADR-057](../../../adr/ADR-057-time-budge
 In such a build `rt-supervisor` starts a program that never stops, with all time that it can get. On its own CPU it then
 computes too, for 20 periods in its code and 20 in system calls. It prints `RT_PROGRAMS: SYSTEM_TIME` if it could not
 give the kept time away, went on itself, and the program used up its budget in at least half of the periods. There the program has
-2 ms less than it could get, because of such a late tick.
+2 ms less than it could get, because of such work in the kernel.
 
 ### Time for locks
 
@@ -142,7 +143,7 @@ waits on another CPU. So a product can keep a little time for such threads on ea
 - **With 0, a holder rests as before**, and without a budget on this CPU it gets no real-time priority from a lock. If
   threads of a program share locks between a real-time CPU and one for background work, keep some time on that second CPU.
 - **Programs can only get the rest**, as with the time for the system. Both together must be less than the period.
-- **It also holds on average**, and the kernel notices the end at a tick.
+- **It also holds on average**, for the same reason.
 - **Choose it from the longest work under a lock**, measured on the board. What a holder needs beyond its budget has to fit.
 
 In such a build `rt-supervisor` starts a program whose holder gets nothing of the budget, because a more urgent thread of
@@ -162,8 +163,8 @@ capability when the work is done. It then sleeps until the next period.
   periods in which the budget was used up. It can also name an endpoint, and is woken when a count grows.
 - **The kernel does nothing else about it.** To end the program, start it again or go to a safe state is a decision of
   the supervisor.
-- **A period begins at a tick**, so a program can wake up to one tick late, and later beside programs that keep the
-  kernel busy, see [Measured response times](#measured-response-times).
+- **The sleep ends at a tick**, so a program can wake up to one tick after the start of its period, and later beside programs that
+  keep the kernel busy, see [Measured response times](#measured-response-times).
 
 ### Whether all programs are in time
 

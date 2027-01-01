@@ -72,6 +72,7 @@ typedef enum {
     BH_ENERGY_FAULT_SUDDEN_CHANGE        = 9U,
     BH_ENERGY_FAULT_VOLTAGE_OSCILLATION  = 10U,
     BH_ENERGY_FAULT_VOLTAGE_STUCK        = 11U,
+    BH_ENERGY_FAULT_DISCONNECTED         = 12U,
 } bh_energy_fault_t;
 
 typedef struct {

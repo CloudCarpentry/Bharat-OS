@@ -1,4 +1,4 @@
-# A native industrial energy monitor for the RISC-V32 PMP/MPU target.
+# A native RV32 RTOS energy-monitor product with industrial alarm qualification.
 name: riscv32_energy_monitor_headless
 kind: qemu_target
 arch: riscv32
@@ -23,6 +23,7 @@ build:
     BHARAT_DEVICE_PROFILE: RTOS
     BHARAT_PERSONALITY_PROFILE: NATIVE
     BHARAT_TARGET_BOARD: virt
+    BHARAT_MAX_CORES: 1
     BHARAT_BOOT_GUI: OFF
     BHARAT_PROFILE_MMU_FULL: OFF
     BHARAT_PROFILE_MMU_LITE: OFF

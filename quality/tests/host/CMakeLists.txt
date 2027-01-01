@@ -680,6 +680,8 @@ add_sched_test(host_test_sched_migration sched/test_sched_migration.c)
 add_sched_test(host_test_sched_local sched/test_sched_local.c)
 add_sched_test(host_test_sched_budget sched/test_sched_budget.c)
 target_compile_definitions(host_test_sched_budget PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+add_sched_test(host_test_sched_budget_timer sched/test_sched_budget_timer.c)
+target_compile_definitions(host_test_sched_budget_timer PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
 # 2 ms of 10 on CPU 0, nothing on CPU 1, and 1 ms on all others
 add_sched_test(host_test_sched_system_time sched/test_sched_system_time.c 4 MMU_LITE)
 target_compile_definitions(host_test_sched_system_time PRIVATE
@@ -955,6 +957,29 @@ target_compile_definitions(test_filesystem_service PRIVATE BHARAT_FS_NO_MAIN=1)
 target_compile_options(test_filesystem_service PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_filesystem_service COMMAND test_filesystem_service)
 set_tests_properties(host_test_filesystem_service PROPERTIES LABELS "storage;filesystem;security")
+
+add_executable(test_filesystem_isolation
+    test_filesystem_isolation.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/main.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/fd_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/fd_mgr_path_helper.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/mount_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/vfs_stub.c
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem/ramfs/ramfs.c
+)
+target_include_directories(test_filesystem_isolation PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/system/filesystem
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_definitions(test_filesystem_isolation PRIVATE
+    BHARAT_FS_TESTING=1 TESTING=1 BHARAT_FS_NO_MAIN=1)
+target_compile_options(test_filesystem_isolation PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_filesystem_isolation COMMAND test_filesystem_isolation)
+set_tests_properties(host_test_filesystem_isolation PROPERTIES LABELS "storage;filesystem;security")
 
 add_executable(test_virtio_blk
     test_virtio_blk.c
@@ -1870,6 +1895,7 @@ add_executable(test_ktime time/test_ktime.c ${CMAKE_SOURCE_DIR}/core/kernel/src/
 
 target_include_directories(test_ktime PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ../../interface/include ${CMAKE_SOURCE_DIR}/core/hal/include ${CMAKE_SOURCE_DIR}/core/boot/include)
 
+target_compile_definitions(test_ktime PRIVATE BHARAT_SCHED_BUDGETS_TEST=1) # events between two ticks
 add_test(NAME host_test_ktime COMMAND test_ktime)
 
 
@@ -3289,6 +3315,26 @@ target_include_directories(bench_industrial_alarm PRIVATE
     ${CMAKE_SOURCE_DIR}/core/stacks/include
 )
 target_compile_options(bench_industrial_alarm PRIVATE -UNDEBUG -Wall -Wextra)
+
+add_executable(test_energy_monitor
+    protocols/modbus/test_energy_monitor.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_crc.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_frame.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_stream.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_rtu_stream.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_server.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_client.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/energy_monitor.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/device_health.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/polling.c
+)
+target_include_directories(test_energy_monitor PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+)
+target_compile_options(test_energy_monitor PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_energy_monitor COMMAND test_energy_monitor)
+set_tests_properties(host_test_energy_monitor PROPERTIES LABELS "protocol;modbus;industrial;energy")
 
 add_executable(test_sensor_hub_universal
     services/test_sensor_hub_universal.c

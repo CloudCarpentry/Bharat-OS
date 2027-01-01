@@ -210,6 +210,37 @@ static void test_a_port_that_says_nothing_has_guessed(void) {
     assert(hal_timer_get_capabilities()->rate == HAL_TIMER_RATE_GUESSED);
 }
 
+/* An event comes before the next tick, and does not move it */
+static uint32_t mock_events;
+static uint64_t mock_next_event; /* what the scheduler sets when one comes */
+void sched_on_timer_event(void) {
+    mock_events++;
+    if (mock_next_event != 0U) hal_timer_set_event(mock_next_event);
+}
+
+static void test_events_between_ticks(void) {
+    const uint64_t now = mock_timer_counter, due = now + 800U;
+    const uint32_t ticks = mock_ticks;
+    hal_timer_set_next_tick(due);
+    mock_events = 0U;
+    mock_next_event = now + 300U;
+    hal_timer_set_event(now + 200U);
+    assert(mock_deadline == now + 200U);
+    mock_timer_counter = now + 201U;
+    hal_timer_isr();
+    assert(mock_events == 1U && mock_deadline == now + 300U);
+    mock_next_event = 0U;
+    mock_timer_counter = now + 300U;
+    hal_timer_isr();
+    assert(mock_events == 2U && mock_ticks == ticks && mock_deadline == due);
+    hal_timer_set_event(due); /* the tick looks at it */
+    hal_timer_set_event(UINT64_MAX);
+    assert(mock_deadline == due);
+    mock_timer_counter = due;
+    hal_timer_isr();
+    assert(mock_events == 2U && mock_ticks == ticks + 1U && mock_deadline == due + 1000U);
+}
+
 int main() {
     test_conversion_rounds_up_and_saturates();
     test_a_port_that_says_nothing_has_guessed();
@@ -223,6 +254,7 @@ int main() {
     test_ticks_stay_on_schedule();
     test_early_interrupt_sets_the_time_again();
     test_cpus_do_not_share_a_deadline();
+    test_events_between_ticks();
     printf("All ktime tests passed.\n");
     return 0;
 }

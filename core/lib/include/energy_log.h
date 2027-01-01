@@ -12,6 +12,8 @@
 #define BH_ENERGY_LOG_CAPACITY 8U
 #endif
 
+_Static_assert(BH_ENERGY_LOG_CAPACITY > 0U, "energy history capacity must be nonzero");
+
 typedef struct {
     bh_energy_sample_t entries[BH_ENERGY_LOG_CAPACITY];
     uint32_t head; /* index of the oldest sample */
@@ -35,15 +37,18 @@ static inline uint32_t bh_energy_log_count(const bh_energy_log_t *log) {
 }
 
 static inline bool bh_energy_log_append(bh_energy_log_t *log, const bh_energy_sample_t *sample) {
-    if (!log || !sample) return false;
+    if (!log || !sample || !sample->valid || sample->stale ||
+        (sample->quality & BH_ENERGY_QUALITY_VALID) == 0U) {
+        return false;
+    }
     if (log->count == BH_ENERGY_LOG_CAPACITY) {
         log->head = (log->head + 1U) % BH_ENERGY_LOG_CAPACITY;
         log->count--;
-        log->dropped++;
+        if (log->dropped != UINT64_MAX) log->dropped++;
     }
     log->entries[(log->head + log->count) % BH_ENERGY_LOG_CAPACITY] = *sample;
     log->count++;
-    log->appended++;
+    if (log->appended != UINT64_MAX) log->appended++;
     return true;
 }
 
