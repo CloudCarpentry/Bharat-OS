@@ -155,22 +155,24 @@ successfully, and no forbidden markers found.`
 
 Platform: QEMU 8.2.2, TCG (no KVM), native static runtime, one CPU per target.
 Both tests use separate logger and meter processes exchanging encoded RTU
-messages through native IPC. This is simulation evidence only.
+messages through native IPC. The latency ranges summarize repeated successful
+runs; TCG scheduling causes run-to-run variation. This is simulation evidence
+only.
 
 | Observation | ARM64 MMU-Lite, 64 MiB | RISC-V 32 MPU, 256 MiB |
 | --- | --- | --- |
 | Contract markers | 37/37, no forbidden | 37/37, no forbidden |
 | Configured poll interval | 100 ms | 100 ms |
-| CRC fault to OFFLINE | 499.9 ms | 407.9 ms |
-| Minimum observed recovery-probe gap | 100.659 ms | 101.658 ms |
-| OFFLINE to HEALTHY | 402.0 ms | 576.1 ms |
+| CRC fault to OFFLINE | 499.9–500.0 ms | 407.9 ms |
+| Minimum observed recovery-probe gap | 100.2–100.8 ms | 100.1–101.7 ms |
+| OFFLINE to HEALTHY | 401.0–402.0 ms | 402.0–578.1 ms |
 | Continuous poll attempts | 13 | 13 |
 | Valid / invalid observations | 6 / 7 | 6 / 7 |
 | Total missed periods (including deliberate delay) | 5 | 9 |
 | Missed periods during delayed-execution scenario | 2 | 5 |
 | Health-state transitions | 4 | 4 |
 | History drops | 10 | 10 |
-| Observed span of poll completions | 1.401 s | 1.794 s |
+| Observed span of poll completions | 1.401–1.402 s | 1.780–1.794 s |
 | Idle host CPU | Not measured | Not measured |
 
 Both serial logs and structured evidence are retained in the generated build
