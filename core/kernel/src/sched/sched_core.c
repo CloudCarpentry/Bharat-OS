@@ -540,7 +540,7 @@ void sched_pause_long_work(void) {
 #if SCHED_HAS_BUDGETS
 static bool sched_time_is_lent(const bh_thread_t *thread) {
 #if SCHED_HAS_LOANS
-  if (thread->loan.number != 0U) return true;
+  if (thread->payer.link.number != 0U || thread->loan.link.number != 0U) return true;
 #endif
   return SCHED_LIMITS_LENT && thread->priority > thread->base_priority;
 }

@@ -25,16 +25,17 @@ typedef struct {
     uint32_t got;           /* the right to answer */
     int status;
     bool done;
-    uint32_t told; /* how often its CPU was told that a loan is over */
+    uint32_t told; /* how often another thread told its CPU that something changed */
 } actor_t;
 
-enum { LOW, HIGH, POOR, SERVICE, SECOND, DEEPER, ACTORS };
+enum { LOW, HIGH, POOR, SERVICE, SECOND, DEEPER, FOURTH, FIFTH, ACTORS, NOBODY };
 static actor_t g_actors[ACTORS];
 static actor_t *g_current;
 static ucontext_t g_test;
-static uint64_t g_ends[16]; /* the endpoints. Number i has the capabilities 2i+1 to send and 2i+2 to receive */
+static uint64_t g_ends[32]; /* the endpoints. Number i has the capabilities 2i+1 to send and 2i+2 to receive */
 static uint32_t g_endpoints;
 static capability_table_t g_table;
+static const bh_process_t *g_has_none; /* another program without a budget */
 
 /* ---- The scheduler ---- */
 uint32_t hal_cpu_get_id(void) { return 0U; }
@@ -46,12 +47,11 @@ void sched_block(void) {
     swapcontext(&self->context, &g_test);
 }
 static void settle(bh_thread_t *thread) {
-    if (thread->offered_loan.number != 0U) {
+    if (thread->offered_loan.link.number != 0U) {
         thread->loan = thread->offered_loan;
-        thread->offered_loan.number = 0U;
+        thread->offered_loan.link.number = 0U;
     }
-    if (thread->loan.number != 0U &&
-        !ipc_endpoint_loan_counts(thread->loan.endpoint, thread->loan.number)) thread->loan.number = 0U;
+    if (!ipc_endpoint_loan_counts(thread->loan.link)) thread->loan.link.number = 0U;
 }
 void sched_wakeup(bh_thread_t *thread) {
     assert(thread->state == THREAD_STATE_BLOCKED);
@@ -59,16 +59,17 @@ void sched_wakeup(bh_thread_t *thread) {
     settle(thread);
 }
 void sched_loan_begin(const sched_loan_t *loan) {
-    g_current->thread.offered_loan.number = 0U;
+    g_current->thread.offered_loan.link.number = 0U;
     g_current->thread.loan = loan ? *loan : (sched_loan_t){0};
 }
-void sched_loan_over(uint64_t tid) {
+void sched_loans_changed(uint64_t tid) {
     actor_t *actor = &g_actors[tid - 100U];
-    assert(actor != g_current);
-    actor->told++;
+    actor->told += actor != g_current;
     settle(&actor->thread);
 }
-bool sched_has_budget(const bh_process_t *program) { return program != &g_actors[POOR].program; }
+bool sched_has_budget(const bh_process_t *program) {
+    return program != &g_actors[POOR].program && program != g_has_none;
+}
 void sched_wait_queue_init(wait_queue_t *queue) { *queue = (wait_queue_t){0}; }
 void sched_wait_queue_enqueue(wait_queue_t *queue, bh_thread_t *thread) {
     thread->next_waiter = NULL;
@@ -207,13 +208,30 @@ static void answers(uint32_t who, uint32_t to) {
 static bool waits(uint32_t who) { return !g_actors[who].done && g_actors[who].thread.state == THREAD_STATE_BLOCKED; }
 static bool woken(uint32_t who) { return !g_actors[who].done && g_actors[who].thread.state == THREAD_STATE_READY; }
 static bool got_message(uint32_t who) { return g_actors[who].done && g_actors[who].status == IPC_OK; }
-static bool works_for(uint32_t who, uint32_t caller) {
-    const sched_loan_t *loan = &g_actors[who].thread.loan;
-    return loan->number != 0U && ipc_endpoint_loan_counts(loan->endpoint, loan->number) &&
-           loan->program_id == g_actors[caller].program.process_id &&
-           loan->priority == g_actors[caller].thread.priority;
+static uint32_t lenders_of(uint32_t who, sched_lender_t *out, uint32_t max) {
+    sched_lender_t lenders[SCHED_LENDERS_MAX];
+    const uint32_t count = ipc_endpoint_lenders(&g_actors[who].thread, lenders);
+    for (uint32_t i = 0; i < count; ++i) assert(ipc_endpoint_loan_counts(lenders[i].link));
+    memcpy(out, lenders, (count < max ? count : max) * sizeof(*out));
+    return count;
 }
-static bool works_for_nobody(uint32_t who) { return g_actors[who].thread.loan.number == 0U; }
+/* These, in the order in which they pay. The list ends with NOBODY. */
+static bool lend_to(uint32_t who, const uint32_t *callers) {
+    sched_lender_t lenders[SCHED_LENDERS_MAX];
+    const uint32_t count = lenders_of(who, lenders, SCHED_LENDERS_MAX);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (callers[i] == NOBODY || lenders[i].program_id != g_actors[callers[i]].program.process_id ||
+            lenders[i].priority != g_actors[callers[i]].thread.base_priority) return false;
+    }
+    return callers[count] == NOBODY;
+}
+#define LEND_TO(who, ...) lend_to(who, (const uint32_t[]){__VA_ARGS__ __VA_OPT__(,) NOBODY})
+static bool works_for(uint32_t who, uint32_t caller) {
+    sched_lender_t lender;
+    return lenders_of(who, &lender, 1U) != 0U && lender.program_id == g_actors[caller].program.process_id &&
+           lender.priority == g_actors[caller].thread.base_priority && g_actors[who].thread.loan.link.number != 0U;
+}
+static bool works_for_nobody(uint32_t who) { return g_actors[who].thread.loan.link.number == 0U; }
 
 /* The wait of a thread ends without a message, as with a timeout */
 static void gives_up(uint32_t who) {
@@ -234,6 +252,7 @@ static uint32_t new_endpoint(void) {
 static uint32_t g_service, g_low, g_high, g_poor; /* the right to send to each endpoint */
 static void begin(void) {
     g_current = NULL;
+    g_has_none = NULL;
     while (g_endpoints != 0U) {
         const uint64_t endpoint = g_ends[--g_endpoints];
         for (uint32_t i = 0; i < 8U; ++i) {
@@ -280,7 +299,7 @@ static void test_from_the_request_to_the_answer(void) {
     answers(SERVICE, g_actors[SERVICE].got);
     assert(works_for_nobody(SERVICE) && woken(HIGH));
     run(HIGH);
-    assert(got_message(HIGH) && g_actors[HIGH].thread.ipc_call == 0U);
+    assert(got_message(HIGH) && g_actors[HIGH].thread.ipc_call.number == 0U);
     /* no message to another CPU on this way */
     assert(g_actors[SERVICE].told == 0U && g_actors[HIGH].told == 0U);
 }
@@ -323,7 +342,7 @@ static void test_who_lends_nothing(void) {
     g_actors[HIGH].thread.raised_by_loan = true;
     receives(SERVICE, g_service + 1U);
     call(HIGH, g_service, g_high, g_high + 1U);
-    assert(g_actors[SERVICE].thread.loan.priority == 20U);
+    assert(works_for(SERVICE, HIGH));
 }
 
 /* The service puts the answer off */
@@ -453,14 +472,205 @@ static void test_endpoint_is_used_again(void) {
     begin_with_request(HIGH);
     run(SERVICE);
     const sched_loan_t loan = g_actors[SERVICE].thread.loan;
-    assert(loan.number != 0U);
+    assert(loan.link.number != 0U);
     begin();
     receives(SERVICE, g_service + 1U);
     call(HIGH, g_service, g_high, g_high + 1U);
-    assert(works_for(SERVICE, HIGH) && !ipc_endpoint_loan_counts(loan.endpoint, loan.number));
+    assert(works_for(SERVICE, HIGH) && !ipc_endpoint_loan_counts(loan.link));
+}
+
+/* ---- Who waits for its turn ---- */
+
+/* The service works for a program that lends nothing, and it gets the time of who waits behind that */
+static void test_who_waits_helps(void) {
+    begin_with_request(POOR);
+    run(SERVICE);
+    assert(got_message(SERVICE) && LEND_TO(SERVICE));
+    call(LOW, g_service, g_low, g_low + 1U); /* its message has the place */
+    assert(waits(LOW) && LEND_TO(SERVICE, LOW) && g_actors[SERVICE].told == 1U);
+    call(HIGH, g_service, g_high, g_high + 1U); /* and this one is in the queue */
+    assert(waits(HIGH) && LEND_TO(SERVICE, HIGH));
+
+    /* The more urgent one gives up, and the other one helps again */
+    gives_up(HIGH);
+    assert(LEND_TO(SERVICE, LOW));
+    call(HIGH, g_service, g_high, g_high + 1U);
+    assert(LEND_TO(SERVICE, HIGH));
+
+    /* While the service receives again, too. Then it has the request of one, and the other one helps. */
+    answers(SERVICE, g_actors[SERVICE].got);
+    assert(LEND_TO(SERVICE, HIGH));
+    receives(SERVICE, g_service + 1U);
+    assert(got_message(SERVICE) && works_for(SERVICE, LOW) && LEND_TO(SERVICE, LOW, HIGH));
+    assert(woken(HIGH)); /* to put its message there */
+    run(HIGH);
+    assert(waits(HIGH) && LEND_TO(SERVICE, LOW, HIGH));
+    answers(SERVICE, g_actors[SERVICE].got);
+    receives(SERVICE, g_service + 1U);
+    assert(got_message(SERVICE) && LEND_TO(SERVICE, HIGH));
+    answers(SERVICE, g_actors[SERVICE].got);
+    assert(LEND_TO(SERVICE));
+}
+
+static void test_who_cannot_help(void) {
+    /* Who lends nothing does not stand before who does */
+    begin_with_request(LOW);
+    run(SERVICE);
+    g_actors[POOR].thread.priority = g_actors[POOR].thread.base_priority = 30U;
+    call(SECOND, g_service, 0U, g_high + 1U);
+    call(POOR, g_service, g_poor, g_poor + 1U);
+    call(HIGH, g_service, g_high, g_high + 1U);
+    assert(waits(HIGH));
+    assert(LEND_TO(SERVICE, LOW, HIGH));
+    /* The thread of a helper that ends */
+    g_actors[HIGH].thread.state = THREAD_STATE_TERMINATED;
+    ipc_endpoint_call_end(&g_actors[HIGH].thread);
+    assert(LEND_TO(SERVICE, LOW));
+
+    /* A helper that gets a message, whatever it is */
+    begin_with_request(LOW);
+    run(SERVICE);
+    call(HIGH, g_service, g_high, g_high + 1U);
+    assert(LEND_TO(SERVICE, LOW, HIGH));
+    answers(SECOND, g_high);
+    assert(LEND_TO(SERVICE, LOW));
+    run(HIGH);
+    assert(got_message(HIGH) && LEND_TO(SERVICE, LOW));
+}
+
+/* Two threads of a service. Who waits helps the one that took the last request. */
+static void test_helps_the_last_one(void) {
+    begin_with_request(LOW);
+    run(SERVICE);
+    call(HIGH, g_service, g_high, g_high + 1U);
+    assert(LEND_TO(SERVICE, LOW, HIGH));
+    receives(SECOND, g_service + 1U);
+    assert(got_message(SECOND) && LEND_TO(SECOND, HIGH) && LEND_TO(SERVICE, LOW));
+    call(DEEPER, g_service, new_endpoint(), 2U * g_endpoints);
+    assert(waits(DEEPER) && LEND_TO(SECOND, HIGH, DEEPER) && LEND_TO(SERVICE, LOW));
+}
+
+/* The request of one wakes a second thread of the service. The next request does not take that away. */
+static void test_woken_for_the_request(void) {
+    begin_with_request(POOR);
+    run(SERVICE);
+    receives(SECOND, g_service + 1U);
+    call(LOW, g_service, g_low, g_low + 1U);
+    assert(woken(SECOND) && works_for(SECOND, LOW) && LEND_TO(SERVICE));
+    call(HIGH, g_service, g_high, g_high + 1U);
+    assert(works_for(SECOND, LOW) && LEND_TO(SERVICE, HIGH));
+    call(DEEPER, g_service, new_endpoint(), 2U * g_endpoints);
+    gives_up(HIGH);
+    assert(works_for(SECOND, LOW) && g_actors[SECOND].told == 0U);
+    run(SECOND);
+    assert(got_message(SECOND) && LEND_TO(SECOND, LOW, DEEPER) && LEND_TO(SERVICE));
+}
+
+/* ---- Services that ask each other ---- */
+static uint32_t g_asks[ACTORS]; /* the endpoint of each service for requests */
+static uint32_t g_waits[ACTORS];
+
+static void ask(uint32_t who, uint32_t service) {
+    if (g_waits[who] == 0U) g_waits[who] = who == HIGH ? g_high : who == LOW ? g_low :
+                                           who == POOR ? g_poor : new_endpoint();
+    call(who, g_asks[service], g_waits[who], g_waits[who] + 1U);
+}
+static void begin_services(void) {
+    static const uint32_t services[] = {SERVICE, SECOND, DEEPER, FOURTH, FIFTH};
+    begin();
+    memset(g_waits, 0, sizeof(g_waits));
+    for (uint32_t i = 0; i < 5U; ++i) {
+        g_asks[services[i]] = i == 0U ? g_service : new_endpoint();
+        receives(services[i], g_asks[services[i]] + 1U);
+        assert(waits(services[i]));
+    }
+}
+static void ask_and_take(uint32_t who, uint32_t service) {
+    ask(who, service);
+    assert(waits(who));
+    run(service);
+    assert(got_message(service));
+}
+
+static void test_up_to_four_services(void) {
+    begin_services();
+    g_has_none = &g_actors[SERVICE].program; /* it passes on what it has from others */
+    ask_and_take(HIGH, SERVICE);
+    ask_and_take(SERVICE, SECOND);
+    assert(LEND_TO(SECOND, HIGH, SERVICE));
+    ask_and_take(SECOND, DEEPER);
+    assert(LEND_TO(DEEPER, HIGH, SERVICE, SECOND));
+    ask_and_take(DEEPER, FOURTH);
+    assert(LEND_TO(FOURTH, HIGH, SERVICE, SECOND, DEEPER));
+    ask_and_take(FOURTH, FIFTH);
+    assert(LEND_TO(FIFTH) && g_actors[FOURTH].thread.ipc_call.number == 0U);
+
+    /* The first one gives up, and all know that */
+    for (uint32_t i = 0; i < ACTORS; ++i) g_actors[i].told = 0U;
+    gives_up(HIGH);
+    assert(LEND_TO(SERVICE) && LEND_TO(SECOND, SERVICE) && LEND_TO(FOURTH, SERVICE, SECOND, DEEPER));
+    assert(g_actors[SERVICE].told == 1U && g_actors[SECOND].told == 1U && g_actors[DEEPER].told == 1U &&
+           g_actors[FOURTH].told == 1U && g_actors[FIFTH].told == 0U);
+
+    /* The answers go back */
+    answers(FIFTH, g_actors[FIFTH].got);
+    run(FOURTH);
+    assert(got_message(FOURTH) && LEND_TO(FOURTH, SERVICE, SECOND, DEEPER));
+    answers(FOURTH, g_actors[DEEPER].reply);
+    assert(LEND_TO(FOURTH) && LEND_TO(DEEPER, SERVICE, SECOND));
+}
+
+/* Help comes through the service to the one that it asks, also if it comes late */
+static void test_help_is_passed_on(void) {
+    begin_services();
+    ask_and_take(POOR, SERVICE);
+    ask_and_take(SERVICE, SECOND);
+    ask_and_take(SECOND, DEEPER);
+    assert(LEND_TO(DEEPER, SERVICE, SECOND));
+    for (uint32_t i = 0; i < ACTORS; ++i) g_actors[i].told = 0U;
+    ask(HIGH, SERVICE);
+    assert(waits(HIGH) && LEND_TO(SERVICE, HIGH) && LEND_TO(DEEPER, HIGH, SERVICE, SECOND));
+    assert(g_actors[SERVICE].told == 1U && g_actors[SECOND].told == 1U && g_actors[DEEPER].told == 1U);
+    gives_up(HIGH);
+    assert(LEND_TO(DEEPER, SERVICE, SECOND));
+    assert(g_actors[DEEPER].told >= 2U);
+
+    /* After the answer, the service does not pass anything on any more */
+    answers(DEEPER, g_actors[DEEPER].got);
+    run(SECOND);
+    answers(SECOND, g_actors[SERVICE].reply);
+    run(SERVICE);
+    g_actors[SECOND].told = g_actors[SERVICE].told = 0U;
+    ask(HIGH, SERVICE);
+    assert(LEND_TO(SERVICE, HIGH) && LEND_TO(SECOND) && g_actors[SECOND].told == 0U);
+}
+
+/* A service asks for something that in the end needs itself. It waits until its timeout, and gets nothing. */
+static void test_circle(void) {
+    begin_services();
+    ask_and_take(HIGH, SERVICE);
+    ask_and_take(SERVICE, SECOND);
+    ask_and_take(SECOND, DEEPER);
+    ask(DEEPER, SERVICE);
+    assert(waits(DEEPER) && LEND_TO(SERVICE, HIGH) && LEND_TO(DEEPER, HIGH, SERVICE, SECOND));
+    gives_up(DEEPER);
+    assert(LEND_TO(SERVICE, HIGH) && LEND_TO(DEEPER, HIGH, SERVICE, SECOND));
+
+    /* A service that asks itself */
+    begin_services();
+    ask_and_take(HIGH, SERVICE);
+    ask(SERVICE, SERVICE);
+    assert(waits(SERVICE) && LEND_TO(SERVICE, HIGH));
 }
 
 int main(void) {
+    test_who_waits_helps();
+    test_who_cannot_help();
+    test_helps_the_last_one();
+    test_woken_for_the_request();
+    test_up_to_four_services();
+    test_help_is_passed_on();
+    test_circle();
     test_from_the_request_to_the_answer();
     test_the_next_request();
     test_who_lends_nothing();

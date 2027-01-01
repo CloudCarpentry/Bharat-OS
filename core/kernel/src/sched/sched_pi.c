@@ -107,12 +107,16 @@ int sched_take_lock_priority(uint64_t tid) {
   const uint32_t priority =
       with_raise(thread, __atomic_load_n(&thread->lock_raise, __ATOMIC_ACQUIRE));
 #if SCHED_HAS_LOANS
-  if (thread->loan.number != 0U) {
+  if (thread->loan.link.number != 0U || thread->ipc_serves.number != 0U) {
     hal_irq_state_t irq_state = hal_irq_save_disable();
-    if (thread == sched_current_thread()) {
-      sched_charge_time(sched_local_rq()); /* until now the caller pays */
+    const bool runs = thread == sched_current_thread();
+    if (runs) {
+      sched_charge_time(sched_local_rq()); /* who paid until now */
     }
     put_priority(thread, priority); /* also decides whether its own program has time */
+    if (runs) {
+      sched_budget_set_timer(sched_local_rq());
+    }
     hal_irq_restore(irq_state);
     return 0;
   }
@@ -125,7 +129,7 @@ int sched_take_lock_priority(uint64_t tid) {
 
 #if SCHED_HAS_LOANS
 /* If this message is lost, the CPU of the thread finds out when it next counts the thread's time */
-void sched_loan_over(uint64_t tid) { (void)sched_take_lock_priority(tid); }
+void sched_loans_changed(uint64_t tid) { (void)sched_take_lock_priority(tid); }
 #endif
 
 /* Who waits for this thread has changed. The change also counts for whom it waits itself. The

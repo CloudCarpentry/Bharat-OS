@@ -5,6 +5,7 @@
 
 #include "capability.h"
 #include "profile/profile.h"
+#include "sched/sched_loan.h"
 #include <bharat/uapi/ipc/contract.h>
 #include <bharat/uapi/ipc/envelope.h>
 
@@ -127,7 +128,11 @@ void ipc_endpoint_give_place_on(bh_thread_t *thread);
 void ipc_endpoint_call_begin(capability_table_t *table, uint32_t reply_cap, uint32_t recv_cap);
 void ipc_endpoint_call_end(bh_thread_t *thread);
 /* Does the caller still wait for the thread with this loan? On whichever CPU, without a lock */
-bool ipc_endpoint_loan_counts(uint64_t endpoint_obj_ref, uint32_t number);
+bool ipc_endpoint_loan_counts(sched_link_t loan);
+/* Who lends its time and priority to this thread, and in which order they pay: first who waits for the
+ * request that it has, behind up to four services, and then the most urgent one that waits for its turn.
+ * On the CPU of the thread, without a lock. Returns how many. */
+uint32_t ipc_endpoint_lenders(const bh_thread_t *thread, sched_lender_t out[SCHED_LENDERS_MAX]);
 uint32_t ipc_endpoint_active_count_for_core(uint32_t core_id);
 
 #endif // BHARAT_IPC_ENDPOINT_H
