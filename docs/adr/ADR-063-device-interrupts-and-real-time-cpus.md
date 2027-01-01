@@ -1,6 +1,6 @@
 ---
 title: "ADR-063: Device interrupts stay off real-time CPUs"
-status: Proposed
+status: Accepted
 owner: Architecture Working Group
 last_updated: 2027-01-01
 tags:
@@ -15,7 +15,7 @@ see_also:
 
 # ADR-063: Device interrupts stay off real-time CPUs
 
-- **Status:** Proposed. The rule is a policy, so the owner decides.
+- **Status:** Accepted by the owner on 2027-01-01, without exceptions.
 - **Issue:** #1326
 
 ## Context
