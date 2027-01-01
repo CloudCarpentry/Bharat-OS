@@ -29,9 +29,14 @@ static const char *const g_request_cases[REQUEST_CASES] = {
 static inline int32_t request_serve(uint32_t receive_cap) {
     uint32_t message = 0, length = 0;
     bh_ipc_receive_envelope_v1_t envelope = {0};
-    if (ipc_endpoint_receive_envelope(receive_cap, &message, sizeof(message), &length, UINT64_MAX,
-                                      &envelope) != 0) return 251;
+    long status = ipc_endpoint_receive_envelope(receive_cap, &message, sizeof(message), &length,
+                                                UINT64_MAX, &envelope);
     for (;;) {
+        /* The program that asked has ended, and the right to answer it with that */
+        while (status == BH_ERR_INTERNAL)
+            status = ipc_endpoint_receive_envelope(receive_cap, &message, sizeof(message), &length,
+                                                   UINT64_MAX, &envelope);
+        if (status != 0) return 251;
         if (length != sizeof(message) || envelope.reply_send_cap == 0U) return 252;
         response_compute();
         const uint32_t answer = message + 1U;
@@ -41,7 +46,7 @@ static inline int32_t request_serve(uint32_t receive_cap) {
             .receive_timeout_ticks = UINT64_MAX, .out_payload_ptr = (uintptr_t)&message,
             .out_payload_capacity = sizeof(message), .out_len_ptr = (uintptr_t)&length,
             .out_envelope_ptr = (uintptr_t)&envelope};
-        if (ipc_endpoint_call(&args) != 0) return 253;
+        status = ipc_endpoint_call(&args);
     }
 }
 
