@@ -477,6 +477,21 @@ target_include_directories(host_test_media_player PRIVATE
 add_test(NAME host_test_media_player COMMAND host_test_media_player)
 set_tests_properties(host_test_media_player PROPERTIES LABELS "media;core")
 
+# BH-MEDIA-P1-001A portable image library host tests
+foreach(img_test test_image_basic test_image_transforms test_image_malformed)
+    add_executable(${img_test}
+        ${CMAKE_SOURCE_DIR}/quality/tests/host/image/${img_test}.c
+        ${CMAKE_SOURCE_DIR}/core/lib/image/image.c
+    )
+    target_include_directories(${img_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/lib/image
+        ${CMAKE_SOURCE_DIR}/core/lib/gfx
+    )
+    target_compile_options(${img_test} PRIVATE -Wall -Wextra)
+    add_test(NAME host_${img_test} COMMAND ${img_test})
+    set_tests_properties(host_${img_test} PROPERTIES LABELS "image;media")
+endforeach()
+
 add_executable(host_test_edid test_edid.c ${CMAKE_SOURCE_DIR}/core/kernel/src/display/edid.c)
 target_include_directories(host_test_edid PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
 add_test(NAME host_test_edid COMMAND host_test_edid)

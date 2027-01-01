@@ -75,6 +75,8 @@ target_include_directories(bharat_libgfx PUBLIC
 target_link_libraries(bharat_libgfx PUBLIC bharat_freestanding)
 bharat_configure_userspace_library(bharat_libgfx)
 
+add_subdirectory(image)
+
 # ---------------------------------------------------------
 # Subdirectories that define specific libs
 # ---------------------------------------------------------
