@@ -2168,6 +2168,50 @@ if(BHARAT_BUILD_HOST_TESTS)
     add_test(NAME host_demo_android_binder_protocol COMMAND demo_android_binder_protocol)
     set_tests_properties(host_demo_android_binder_protocol PROPERTIES LABELS "personality;android")
 
+    add_executable(test_android_binder_lifecycle
+        compat/android/test_android_binder_lifecycle.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_fd.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_dist.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
+    )
+    target_include_directories(test_android_binder_lifecycle PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(test_android_binder_lifecycle PRIVATE BHARAT_HOST_TEST=1)
+    add_test(NAME host_test_android_binder_lifecycle COMMAND test_android_binder_lifecycle)
+    set_tests_properties(host_test_android_binder_lifecycle PROPERTIES LABELS "personality;android")
+
+    add_executable(test_android_binder_concurrency
+        compat/android/test_android_binder_concurrency.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_binder_dist.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_personality.c
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c
+    )
+    target_include_directories(test_android_binder_concurrency PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android
+        ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/include
+        ${CMAKE_SOURCE_DIR}/core/personalities/runtime/include
+        ${CMAKE_BINARY_DIR}/generated/include
+        ${CMAKE_SOURCE_DIR}/core/kernel/include
+        ${CMAKE_SOURCE_DIR}/core/lib/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_BINARY_DIR}/generated/include
+    )
+    target_compile_definitions(test_android_binder_concurrency PRIVATE BHARAT_HOST_TEST=1)
+    target_link_libraries(test_android_binder_concurrency PRIVATE Threads::Threads)
+    add_test(NAME host_test_android_binder_concurrency COMMAND test_android_binder_concurrency)
+    set_tests_properties(host_test_android_binder_concurrency PROPERTIES LABELS "personality;android;concurrency")
+
     add_executable(test_android_security
         compat/android/test_android_security.c
         ${CMAKE_SOURCE_DIR}/core/personalities/compat/android/android_security.c

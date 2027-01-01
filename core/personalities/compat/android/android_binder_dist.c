@@ -704,6 +704,50 @@ int android_binder_dequeue(uint32_t core_id, int is_reply,
     return 0;
 }
 
+int android_binder_cancel_transactions_by_sender(uint32_t sender_pid,
+                                                 uint32_t sender_sid,
+                                                 uint32_t* out_cancelled) {
+    android_binder_dist_ensure_init();
+
+    if (sender_pid == 0U) {
+        return ANDROID_BINDER_ERR_INVALID_PARAM;
+    }
+
+    uint32_t cancelled = 0U;
+    for (size_t core = 0; core < BINDER_MAX_CORES; core++) {
+        bh_binder_core_ring_t* ring = &g_binder_tx_rings[core];
+        uint32_t original = ring->count;
+        uint32_t kept = 0U;
+        for (uint32_t i = 0; i < original; i++) {
+            uint32_t idx = (ring->head + i) % BINDER_QUEUE_CAPACITY;
+            const android_binder_transaction_t* txn = &ring->queue[idx].txn;
+            if (txn->sender_pid == sender_pid &&
+                txn->sender_sid == sender_sid) {
+                cancelled++;
+                continue;
+            }
+            if (kept != i) {
+                uint32_t dst = (ring->head + kept) % BINDER_QUEUE_CAPACITY;
+                ring->queue[dst] = ring->queue[idx];
+            }
+            kept++;
+        }
+        ring->count = kept;
+        ring->tail = (ring->head + kept) % BINDER_QUEUE_CAPACITY;
+    }
+
+    if (cancelled > 0U) {
+        binder_counter_add(&g_binder_diag.transactions_cancelled_on_context_exit,
+                           cancelled);
+        binder_counter_add(&g_binder_diag.pending_tx_cancelled_on_destroy,
+                           cancelled);
+    }
+    if (out_cancelled) {
+        *out_cancelled = cancelled;
+    }
+    return 0;
+}
+
 int android_binder_death_notification_pop(android_binder_death_notification_t* out) {
     if (!out) {
         return ANDROID_BINDER_ERR_INVALID_PARAM;
