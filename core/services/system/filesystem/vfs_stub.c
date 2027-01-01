@@ -39,11 +39,21 @@ static int vfs_streq(const char *a, const char *b) {
 
 int vfs_register_driver(const vfs_driver_info_t *info) {
     if (!info || !info->name || info->name[0] == '\0') return -1;
+    if (info->backend_type > VFS_BACKEND_PSEUDO) return -1;
+
     while (__atomic_test_and_set(&g_driver_lock, __ATOMIC_ACQUIRE)) {}
     if (g_driver_count >= VFS_MAX_DRIVERS) {
         __atomic_clear(&g_driver_lock, __ATOMIC_RELEASE);
         return -1;
     }
+
+    for (size_t i = 0; i < g_driver_count; ++i) {
+        if (vfs_streq(g_driver_registry[i].name, info->name)) {
+            __atomic_clear(&g_driver_lock, __ATOMIC_RELEASE);
+            return -2;
+        }
+    }
+
     g_driver_registry[g_driver_count++] = *info;
     __atomic_clear(&g_driver_lock, __ATOMIC_RELEASE);
     return 0;

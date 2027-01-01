@@ -31,6 +31,12 @@ typedef struct vfs_mount {
 
     // References to next mount in system list or namespace mount graph
     struct vfs_mount* next;
+
+    // Mount lifecycle and slot-reuse protection.  Generation changes every time a
+    // slot is reused, so old references can be detected and rejected.
+    uint8_t active;
+    uint64_t mount_generation;
+    uint32_t refcount;
 } vfs_mount_t;
 
 // Production-grade mount flags
@@ -39,8 +45,31 @@ typedef struct vfs_mount {
 #define VFS_MOUNT_NODEV    (1u << 2)
 #define VFS_MOUNT_NOSUID   (1u << 3)
 
+// Mask of all mount flags accepted by vfs_mount_fs().
+#define VFS_MOUNT_VALID_FLAGS (VFS_MOUNT_READONLY | VFS_MOUNT_NOEXEC | VFS_MOUNT_NODEV | VFS_MOUNT_NOSUID)
+
 // Capability-checked mount request
 int vfs_mount_fs(const char* target_path, vfs_node_t* fs_root, capability_t* caller_cap);
+int vfs_mount_fs_ex(const char* target_path, vfs_node_t* fs_root, capability_t* caller_cap, uint32_t mount_flags);
+int vfs_mount_ex(const char* target_path, vfs_node_t* fs_root, capability_t* caller_cap, uint32_t mount_flags);
+int vfs_mount_with_flags(const char* target_path, vfs_node_t* fs_root, capability_t* caller_cap, uint32_t mount_flags);
+int vfs_mount_flags(const char* target_path, vfs_node_t* fs_root, capability_t* caller_cap, uint32_t mount_flags);
+
+// Capability-checked unmount request
+int vfs_unmount_fs(const char* target_path, capability_t* caller_cap);
+int vfs_unmount(const char* target_path, capability_t* caller_cap);
+int vfs_umount_fs(const char* target_path, capability_t* caller_cap);
+int vfs_umount(const char* target_path, capability_t* caller_cap);
+
+// Mount-table and reference helpers used by tests and namespace code.
+size_t vfs_mount_active_count(void);
+size_t vfs_open_file_count(void);
+size_t vfs_fs_ref_count(void);
+int vfs_mount_flags_valid(uint32_t flags);
+int vfs_mount_is_active(const vfs_mount_t* mount);
+uint64_t vfs_mount_generation_of(const vfs_mount_t* mount);
+int vfs_resolve_mount(const char* path, capability_t* caller_cap, vfs_mount_t** out_mount);
+const char* vfs_mount_relative_path(const char* path, const vfs_mount_t* mount);
 
 // Resolve a path using mount capabilities
 vfs_node_t* vfs_resolve_mount_path(const char* path, capability_t* caller_cap);

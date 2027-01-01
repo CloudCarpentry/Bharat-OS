@@ -87,11 +87,20 @@ static vfs_node_t* walk_path_relative(vfs_node_t* start_node, const char* path) 
     return current;
 }
 
+static int g_open_file_count = 0;
+
+static int node_mount_valid(vfs_node_t* node) {
+    if (!node || !node->mnt_context) return 1;
+    if (!node->mnt_context->active) return 0;
+    return node->mount_generation == node->mnt_context->mount_generation;
+}
+
 static int do_open_node(vfs_node_t *node, int flags, capability_t* caller_cap, int* out_fd) {
     uint32_t requested_rights = 0;
     int found_slot = -1;
 
     if (!node || !caller_cap || !out_fd) return -1;
+    if (!node_mount_valid(node)) return -2;
 
     if (flags & VFS_OPEN_READ) requested_rights |= 1;
     if (flags & VFS_OPEN_WRITE) requested_rights |= 2;
@@ -137,6 +146,11 @@ static int do_open_node(vfs_node_t *node, int flags, capability_t* caller_cap, i
 
     table->files[i].handle_cap = *caller_cap;
     *out_fd = (int)i;
+
+    if (node->mnt_context) {
+        node->mnt_context->refcount++;
+    }
+    g_open_file_count++;
     return 0;
 }
 
@@ -148,12 +162,15 @@ int fsd_openat_file(int dirfd, const char* path, int flags, capability_t* caller
     if (path[0] == '/') {
         dir_node = vfs_resolve_mount_path(path, caller_cap);
         if (!dir_node) return -2;
-        // Skip leading slashes for path walking since dir_node is already the mount root
+        if (!node_mount_valid(dir_node)) return -2;
+        /* Strip the selected mount prefix before walking the remaining path. */
+        path = vfs_mount_relative_path(path, dir_node->mnt_context);
         while (*path == '/') path++;
     } else if (dirfd == -100) { // AT_FDCWD
-        // Use vfs_root or resolve root
+        /* Resolve the filesystem root without replacing the requested relative path. */
         dir_node = vfs_resolve_mount_path("/", caller_cap);
         if (!dir_node) return -2;
+        if (!node_mount_valid(dir_node)) return -2;
     } else {
         if (dirfd < 0 || dirfd >= VFS_MAX_OPEN_FILES) return -1;
         process_fd_table_t* table = get_proc_fd_table(caller_cap);
@@ -187,6 +204,11 @@ int fsd_openat_file(int dirfd, const char* path, int flags, capability_t* caller
         }
     }
 
+    if (node && dir_node && dir_node->mnt_context) {
+        node->mnt_context = dir_node->mnt_context;
+        node->mount_generation = dir_node->mount_generation;
+    }
+
     return do_open_node(node, flags, caller_cap, out_fd);
 }
 
@@ -206,6 +228,7 @@ int fsd_read_file(int fd, void* buffer, size_t size, capability_t* caller_cap) {
     process_fd_table_t* table = get_proc_fd_table(caller_cap);
     vfs_file_t *entry = &table->files[fd];
     if (!entry->in_use || !entry->node || !entry->node->ops || !entry->node->ops->read) return -2;
+    if (!node_mount_valid(entry->node)) return -2;
     if ((entry->flags & VFS_OPEN_READ) == 0) return -3;
     if (!vfs_cap_allows_file(entry, caller_cap, 1)) return -4;
 
@@ -227,6 +250,7 @@ int fsd_write_file(int fd, const void* buffer, size_t size, capability_t* caller
     process_fd_table_t* table = get_proc_fd_table(caller_cap);
     vfs_file_t *entry = &table->files[fd];
     if (!entry->in_use || !entry->node || !entry->node->ops || !entry->node->ops->write) return -2;
+    if (!node_mount_valid(entry->node)) return -2;
     if ((entry->flags & VFS_OPEN_WRITE) == 0) return -3;
     if (!vfs_cap_allows_file(entry, caller_cap, 2)) return -4;
 
@@ -250,6 +274,8 @@ int fsd_close_file(int fd, capability_t* caller_cap) {
     if (!entry->in_use) return -2;
     if (!vfs_cap_allows_file(entry, caller_cap, 0)) return -4;
 
+    vfs_node_t* closed_node = entry->node;
+    vfs_mount_t* closed_mount = (closed_node != NULL) ? closed_node->mnt_context : NULL;
     if (entry->node && entry->node->ops && entry->node->ops->close) {
         entry->node->ops->close(entry);
     }
@@ -257,6 +283,15 @@ int fsd_close_file(int fd, capability_t* caller_cap) {
     entry->node = NULL;
     entry->handle_cap.capability_id = 0;
     __atomic_store_n(&entry->in_use, 0, __ATOMIC_RELEASE);
+
+    if (closed_mount != NULL) {
+        if (closed_mount->refcount > 0u) {
+            closed_mount->refcount--;
+        }
+    }
+    if (g_open_file_count > 0) {
+        g_open_file_count--;
+    }
     return 0;
 }
 
@@ -266,14 +301,24 @@ int vfs_close(int fd) {
     return -4;
 }
 
+size_t vfs_open_file_count(void) {
+    return (size_t)g_open_file_count;
+}
+
+size_t vfs_fs_ref_count(void) {
+    return (size_t)g_open_file_count;
+}
+
 #ifdef TESTING
 void vfs_file_test_reset_state(void) {
     for (int i = 0; i < VFS_MAX_OPEN_FILES; i++) {
         get_proc_fd_table(NULL)->files[i].in_use = 0;
         get_proc_fd_table(NULL)->files[i].node = NULL;
         get_proc_fd_table(NULL)->files[i].private_data = NULL;
+        get_proc_fd_table(NULL)->files[i].handle_cap.capability_id = 0;
     }
     get_proc_fd_table(NULL)->lock = 0;
+    g_open_file_count = 0;
 }
 #endif
 
@@ -337,17 +382,15 @@ int vfs_mkdir(const char* path, int mode, capability_t* caller_cap) {
     char parent_path[256];
     char leaf_name[256];
 
+    if (!path || !caller_cap) return -1;
     split_path(path, parent_path, leaf_name, sizeof(parent_path));
 
     vfs_node_t *mount_root = vfs_resolve_mount_path(parent_path, caller_cap);
-    if (!mount_root) return -1;
+    if (!mount_root || !node_mount_valid(mount_root)) return -1;
 
-    // Walk relative to mount root
-    vfs_node_t *dir = walk_path_relative(mount_root, parent_path);
+    const char* rel_parent = vfs_mount_relative_path(parent_path, mount_root->mnt_context);
+    vfs_node_t *dir = walk_path_relative(mount_root, rel_parent);
     if (!dir || !dir->ops || !dir->ops->create) return -1;
-
-    // Basic authorization check - ideally through capabilities hook
-    // We assume dir has adequate rights if the mount path resolved.
 
     return dir->ops->create(dir, leaf_name, 0x10); // 0x10 for dir as used in ramfs
 }
@@ -356,13 +399,14 @@ int vfs_unlink(const char* path, capability_t* caller_cap) {
     char parent_path[256];
     char leaf_name[256];
 
+    if (!path || !caller_cap) return -1;
     split_path(path, parent_path, leaf_name, sizeof(parent_path));
 
     vfs_node_t *mount_root = vfs_resolve_mount_path(parent_path, caller_cap);
-    if (!mount_root) return -1;
+    if (!mount_root || !node_mount_valid(mount_root)) return -1;
 
-    // Walk relative to mount root
-    vfs_node_t *dir = walk_path_relative(mount_root, parent_path);
+    const char* rel_parent = vfs_mount_relative_path(parent_path, mount_root->mnt_context);
+    vfs_node_t *dir = walk_path_relative(mount_root, rel_parent);
     if (!dir || !dir->ops || !dir->ops->remove) return -1;
 
     return dir->ops->remove(dir, leaf_name);
