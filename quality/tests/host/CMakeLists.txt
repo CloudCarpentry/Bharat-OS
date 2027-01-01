@@ -1278,6 +1278,39 @@ target_include_directories(host_test_robotics_bh_rob_004b PRIVATE
 add_test(NAME host_test_robotics_bh_rob_004b COMMAND host_test_robotics_bh_rob_004b)
 set_tests_properties(host_test_robotics_bh_rob_004b PROPERTIES LABELS "robotics;simulation")
 
+set(BH_ROBOTICS_FLEET_HOST_SOURCES
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/actuator_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/robotics_demo.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/navigation.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/fleet.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/fleet_oracle.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/fleet_warehouse.c
+)
+
+add_executable(host_test_fleet_bh_rob_011a
+    robotics/test_fleet_bh_rob_011a.c
+    ${BH_ROBOTICS_FLEET_HOST_SOURCES})
+target_include_directories(host_test_fleet_bh_rob_011a PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_test_fleet_bh_rob_011a COMMAND host_test_fleet_bh_rob_011a)
+set_tests_properties(host_test_fleet_bh_rob_011a PROPERTIES LABELS "robotics;fleet;simulation")
+
+add_executable(host_robotics_warehouse_demo
+    robotics/warehouse_fleet_demo.c
+    ${BH_ROBOTICS_FLEET_HOST_SOURCES})
+target_include_directories(host_robotics_warehouse_demo PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_robotics_warehouse_demo COMMAND host_robotics_warehouse_demo)
+set_tests_properties(host_robotics_warehouse_demo PROPERTIES LABELS "robotics;fleet;demo")
+
 add_executable(host_test_sensor_acquisition
     services/test_sensor_acquisition.c
     ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
