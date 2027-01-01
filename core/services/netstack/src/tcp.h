@@ -168,6 +168,12 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 #define TCP_REASM_DEFAULT_SOCK_SEGMENTS 8u
 #endif
 
+/* Bounded SACK option capacity. Four 8-byte blocks fit the 40-byte TCP
+ * option space after the 20-byte base header. */
+#ifndef TCP_SACK_MAX_BLOCKS
+#define TCP_SACK_MAX_BLOCKS 4u
+#endif
+
 /* Controllable monotonic millisecond clock callback for timers and tests */
 typedef uint64_t (*tcp_clock_fn_t)(void *ctx);
 
@@ -248,6 +254,25 @@ int tcp_get_reassembly_diagnostics(int sock_id, tcp_reassembly_diagnostics_t *ou
 int tcp_set_reassembly_config(uint32_t global_bytes, uint32_t socket_bytes,
                               uint8_t socket_segments);
 void tcp_reasm_clear_socket(int sock_id);
+/* Bounded SACK diagnostics and configuration. */
+typedef struct {
+    uint32_t sack_permitted_local;    /* 1 when local advertised SACK permitted */
+    uint32_t sack_permitted_remote;   /* 1 when peer advertised SACK permitted */
+    uint32_t sack_blocks_received;    /* cumulative valid SACK blocks received */
+    uint32_t sack_invalid_blocks;     /* cumulative invalid/unaccepted SACK blocks */
+    uint32_t sacked_segments;         /* currently SACKed retx entries */
+    uint32_t missing_segments;        /* currently missing retx entries */
+    uint32_t selective_retransmissions; /* selective retransmissions emitted */
+    uint32_t scoreboard_entries;      /* occupied retx entries for this socket */
+    uint32_t recovery_boundary;       /* current fast-recovery boundary */
+} tcp_sack_diagnostics_t;
+
+int tcp_get_sack_diagnostics(int sock_id, tcp_sack_diagnostics_t *out);
+void tcp_set_sack_enabled(int enabled);
+int tcp_get_sack_enabled(void);
+void tcp_set_sack_config(int enabled);
+void tcp_sack_clear_socket(int sock_id);
+
 int tcp_set_persist_config(int sock_id, uint32_t interval_ms, uint8_t max_probes);
 int tcp_timer_tick(void);
 int tcp_timer_poll(uint64_t now_ms);
@@ -302,6 +327,10 @@ typedef struct {
     uint32_t reasm_pool_exhaustions;   /* cumulative resource refusals */
     uint32_t reasm_hits;           /* OOO queue delivery events */
     uint32_t reasm_fin_queued;     /* out-of-order FINs queued */
+    uint32_t sack_enabled;         /* global SACK enable state */
+    uint32_t sack_blocks_received; /* cumulative valid SACK blocks */
+    uint32_t sack_invalid_blocks;  /* cumulative invalid SACK blocks */
+    uint32_t sack_selective_retransmits; /* cumulative selective retransmissions */
 } tcp_diagnostics_t;
 
 void tcp_get_diagnostics(tcp_diagnostics_t *out);
