@@ -65,10 +65,9 @@ steps of the clock.
 
 ## Time slices and deadlines
 
-These are still counted in ticks of 1 to 4 ms, depending on the product:
-
-- Threads of the same priority take turns of 10 ticks.
-- Sleeps and time limits end at a tick. An idle CPU stops its tick, see [idle CPUs](idle-cpus.md).
+- Threads of the same priority take turns of 10 ticks of 1 to 4 ms, depending on the product.
+- Sleeps and time limits that are given as a time [end at that time](../hardware-adaptive/KTIMER-001-deadline-engine.md#how-a-cpu-keeps-its-deadlines).
+  Those that are given in ticks end at a tick. An idle CPU stops its tick, see [idle CPUs](idle-cpus.md).
 
 ## Not done
 

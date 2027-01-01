@@ -107,6 +107,8 @@ typedef struct vm_address_space {
     uint32_t flags;
     aspace_state_t state;
     bool being_freed;        // a thread is at that, and may pause
+    struct bh_thread *changer; // the thread that changes the regions, and may pause meanwhile
+    bool change_awaited;     // another thread waits for the end of that
     void *owner;             // process/container owner pointer
 
     uint32_t timing_class;   // From vm_timing_class_t
@@ -120,6 +122,24 @@ int aspace_destroy(address_space_t *aspace);
 /* Only for a new space without regions. It keeps the account until it is destroyed. */
 kstatus_t aspace_set_account(address_space_t *aspace, struct mem_account *account);
 int aspace_clone(address_space_t *src, address_space_t **out_clone, uint32_t clone_flags);
+
+/*
+ * Around each change of the regions that a program asks for. The work may pause in between, so that
+ * more urgent threads run, and other threads that want a change wait until it is done. A page
+ * fault does not wait. Who waits lends its priority to the thread that changes. Only for the
+ * thread's own program, on the home CPU, and a thread may begin again inside. Hand the result to
+ * aspace_end_change(). Without pages no such work is long, so nothing of this is in an MPU kernel.
+ */
+#if defined(BHARAT_PROFILE_MPU_ONLY)
+static inline uint32_t aspace_begin_change(address_space_t *aspace) { (void)aspace; return 0U; }
+static inline void aspace_end_change(address_space_t *aspace, uint32_t begun) { (void)aspace; (void)begun; }
+static inline void aspace_wait_for_change(address_space_t *aspace) { (void)aspace; }
+#else
+uint32_t aspace_begin_change(address_space_t *aspace);
+void aspace_end_change(address_space_t *aspace, uint32_t begun);
+/* For a thread of the same program that will not pause: until nobody else is in such a change */
+void aspace_wait_for_change(address_space_t *aspace);
+#endif
 
 // Region reservation and mapping
 int aspace_region_reserve(address_space_t *aspace,

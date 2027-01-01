@@ -11,8 +11,8 @@
 
 /* Only between the threads of one program, whatever FUTEX_PRIVATE_FLAG says. */
 
-static long wait_for_ticks(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
-    switch (user_word_wait(address, expected, bits, ticks)) {
+static long wait_until(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t time) {
+    switch (user_word_wait(address, expected, bits, time)) {
     case K_OK: return 0;
     case K_ERR_AGAIN: return -LINUX_EAGAIN;
     case K_ERR_TIMEOUT: return -LINUX_ETIMEDOUT;
@@ -28,7 +28,7 @@ static long futex_wait(bh_syscall_ctx_t *ctx, uint32_t expected, uint32_t bits,
     const uintptr_t address = ctx->regs.arg[0];
     const uintptr_t timeout = ctx->regs.arg[3];
     if (timeout == 0U) {
-        const long woken = wait_for_ticks(address, expected, bits, THREAD_WAIT_FOREVER);
+        const long woken = wait_until(address, expected, bits, THREAD_WAIT_FOREVER);
         return woken == -LINUX_EINTR ? linux_interrupted(ctx, LINUX_REPEAT_BY_ACTION) : woken;
     }
     uint64_t time = 0U;
@@ -38,10 +38,8 @@ static long futex_wait(bh_syscall_ctx_t *ctx, uint32_t expected, uint32_t bits,
     const uint64_t now = bh_ktime_now();
     const uint64_t end = linux_call_end(
         ctx, absolute ? time : time > UINT64_MAX - now ? UINT64_MAX : now + time);
-    const uint64_t left = end > now ? end - now : 0U;
-    const long result =
-        wait_for_ticks(address, expected, bits, left != 0U ? sched_ticks_for_ns(left) : 0U);
-    /* Ticks that come late are close together, so the wait can end a little too early */
+    const long result = wait_until(address, expected, bits, sched_time_at_ns(end));
+    /* Only a clock without a rate can end the wait too early */
     const bool interrupted = result == -LINUX_EINTR ||
                              (result == -LINUX_ETIMEDOUT && linux_sleep_or_signal(end));
     return interrupted ? linux_interrupted_until(ctx, end) : result;

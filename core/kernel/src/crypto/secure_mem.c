@@ -1,8 +1,14 @@
 #include "crypto/secure_mem.h"
+#include "kernel/status.h"
 #include "mm.h"
 #include "slab.h"
 
-/* Explicit memory zeroing that won't be optimized away */
+#define SECURE_MEM_KNOWN_FLAGS \
+    (SECURE_MEM_ZERO_ON_FREE | SECURE_MEM_NODUMP | SECURE_MEM_NOSHARE | SECURE_MEM_DMA_PINNED)
+#define SECURE_MEM_UNSUPPORTED_FLAGS \
+    (SECURE_MEM_NODUMP | SECURE_MEM_NOSHARE | SECURE_MEM_DMA_PINNED)
+
+/* Explicit memory zeroing that won't be optimized away. */
 void secure_memzero_explicit(void *s, size_t n) {
     if (!s) return;
     volatile unsigned char *p = s;
@@ -12,46 +18,46 @@ void secure_memzero_explicit(void *s, size_t n) {
     __asm__ volatile("" ::: "memory");
 }
 
-/* Secure page allocation */
+/* Allocate one zeroed PAGE_SIZE buffer; kmalloc does not promise page alignment. */
 void *secure_page_alloc(uint32_t flags) {
-    void *page = kmalloc(4096);
+    if ((flags & ~SECURE_MEM_KNOWN_FLAGS) != 0U) return NULL;
+    if ((flags & SECURE_MEM_UNSUPPORTED_FLAGS) != 0U) return NULL;
+
+    void *page = kmalloc(PAGE_SIZE);
     if (!page) return NULL;
 
-    secure_memzero_explicit(page, 4096);
-
-    // In a full implementation, we would register the page flags (e.g. NODUMP)
-    // with the VM system here.
-    (void)flags;
-
+    secure_memzero_explicit(page, PAGE_SIZE);
     return page;
 }
 
-/* Secure page free */
+/* Always wipe the full secure allocation before returning it to the heap. */
 void secure_page_free(void *page, uint32_t flags) {
     if (!page) return;
 
-    if (flags & SECURE_MEM_ZERO_ON_FREE) {
-        secure_memzero_explicit(page, 4096);
-    }
-
-    // Implementation would also clear any special flags in the VM system
-
+    (void)flags;
+    secure_memzero_explicit(page, PAGE_SIZE);
     kfree(page);
 }
 
-/* Map a secure buffer for a service */
-int secure_buffer_map_for_service(uint64_t vaddr, uint64_t size, uint32_t flags) {
-    // Stub implementation
-    (void)vaddr;
-    (void)size;
-    (void)flags;
-    return 0;
+static int secure_mem_range_is_valid(uint64_t vaddr, uint64_t size) {
+    const uint64_t page_size = (uint64_t)PAGE_SIZE;
+
+    return vaddr != 0U && size != 0U &&
+           (vaddr & (page_size - 1U)) == 0U &&
+           (size & (page_size - 1U)) == 0U &&
+           size <= UINT64_MAX - vaddr;
 }
 
-/* Unmap a secure buffer for a service */
+/* Service mappings remain unsupported until an enforcing implementation exists. */
+int secure_buffer_map_for_service(uint64_t vaddr, uint64_t size, uint32_t flags) {
+    if (!secure_mem_range_is_valid(vaddr, size)) return K_ERR_INVALID_ARG;
+    if ((flags & ~SECURE_MEM_KNOWN_FLAGS) != 0U) return K_ERR_INVALID_ARG;
+    if ((flags & SECURE_MEM_UNSUPPORTED_FLAGS) != 0U) return K_ERR_UNSUPPORTED;
+    return K_ERR_UNSUPPORTED;
+}
+
+/* Service mappings remain unsupported until an enforcing implementation exists. */
 int secure_buffer_unmap_for_service(uint64_t vaddr, uint64_t size) {
-    // Stub implementation
-    (void)vaddr;
-    (void)size;
-    return 0;
+    if (!secure_mem_range_is_valid(vaddr, size)) return K_ERR_INVALID_ARG;
+    return K_ERR_UNSUPPORTED;
 }

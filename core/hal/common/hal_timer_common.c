@@ -31,13 +31,11 @@ void hal_timer_set_next_tick(uint64_t when) {
     hal_timer_set_deadline(when);
 }
 
-#if SCHED_HAS_BUDGETS
 void hal_timer_set_event(uint64_t when) {
     if (when < g_next_tick[hal_cpu_get_id()]) {
         hal_timer_set_deadline(when);
     }
 }
-#endif
 
 int hal_timer_tick_start(uint32_t tick_hz) {
     const uint32_t steps = tick_hz != 0U ? (uint32_t)(hal_timer_read_freq() / tick_hz) : 0U;
@@ -60,11 +58,9 @@ void hal_timer_isr(void) {
     const uint64_t now = hal_timer_read_counter();
     if (steps == 0U || now < due) { /* an event, a countdown was too short, or nobody asked */
         hal_timer_set_deadline(steps == 0U ? UINT64_MAX : due);
-#if SCHED_HAS_BUDGETS
         if (steps != 0U) {
             sched_on_timer_event();
         }
-#endif
         return;
     }
     uint64_t next = due + steps;

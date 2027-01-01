@@ -11,6 +11,7 @@
 #include "hal/hal.h"
 #include "hal/hal_pt.h"
 #include "../sched/long_work_stub.h"
+#include "aspace_change_stub.h"
 #include "mm/aspace.h"
 #include "mm/demand_region.h"
 #include "hal/hal_mm.h"
@@ -28,7 +29,7 @@
 #define RW (VM_PROT_USER | VM_PROT_READ | VM_PROT_WRITE)
 #define BASE 0x10000U
 #define AT(page) (BASE + (page) * PAGE_SIZE)
-#define PAGES 16U
+#define PAGES 48U
 
 /* ---- Physical memory: PAGES pages, of which a freed one stays dirty ---- */
 
@@ -166,7 +167,10 @@ static uint32_t g_went_home;
 static hal_pt_ops_t g_no_pt_ops; /* the pages here come through the protection domain */
 hal_pt_ops_t *active_hal_pt = &g_no_pt_ops;
 struct mm_debug_stats mm_stats;
-void *kmalloc(size_t size) { return malloc(size); }
+void *kmalloc(size_t size) { /* not cleared, as in the kernel */
+    void *memory = malloc(size);
+    return memory ? memset(memory, 0xEE, size) : NULL;
+}
 void kfree(void *ptr) { free(ptr); }
 void console_log(console_log_level_t level, const char *fmt, ...) { (void)level; (void)fmt; }
 void arch_cpu_relax(void) {}
@@ -206,6 +210,7 @@ static void begin(void) {
     memset(g_table, 0, sizeof(g_table));
     g_account = mem_account_create(1U << 20);
     assert(aspace_create(&g_space, 0U) == K_OK);
+    assert(!g_space->changer && !g_space->change_awaited);
     g_space->user_base = BASE;
     g_space->user_limit = AT(PAGES + 4U) - 1U;
     assert(aspace_set_account(g_space, g_account) == K_OK);
@@ -293,7 +298,8 @@ static void test_kernel_ranges(void) {
     assert(aspace_find_free_from(g_space, low - PAGE_SIZE, PAGE_SIZE, &base) == K_OK &&
            base == low + 3U * PAGE_SIZE);
     assert(aspace_find_free_from(g_space, 0U, 2U * PAGE_SIZE, &base) == K_OK && base == AT(0U));
-    assert(aspace_find_free_from(g_space, AT(0U), 9U * PAGE_SIZE, &base) == K_ERR_NO_MEMORY);
+    assert(aspace_find_free_from(g_space, AT(0U), (PAGES - 7U) * PAGE_SIZE, &base) ==
+           K_ERR_NO_MEMORY);
     g_kernel_range_count = 0U;
     end();
 }
@@ -426,15 +432,78 @@ static void others_find_nothing(void) {
 static void test_removal_pauses(void) {
     begin();
     vm_region_t *region = NULL;
-    assert(demand_region_reserve(g_space, AT(0), 6U * PAGE_SIZE, RW, 0U, VM_INHERIT_NONE,
+    assert(demand_region_reserve(g_space, AT(0), 16U * PAGE_SIZE, RW, 0U, VM_INHERIT_NONE,
                                  &region) == K_OK);
-    for (uint32_t i = 0; i < 6U; ++i)
+    for (uint32_t i = 0; i < 16U; ++i)
         assert(touch(AT(i), VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
     g_long_work_pauses = 0U;
     g_in_long_work_pause = others_find_nothing;
     end();
     g_in_long_work_pause = NULL;
-    assert(g_long_work_pauses >= 6U); /* one for each page */
+    assert(g_long_work_pauses == 3U); /* after each 8 pages, and after the region */
+}
+
+/* A program changes much memory. Its other threads run meanwhile and touch memory, but change no
+ * region. */
+static uint32_t g_other_page; /* of another region, which they write to */
+static void others_go_on(void) {
+    assert(g_changes != 0U);
+    assert(demand_region_fill(g_space, aspace_lookup_region(g_space, AT(g_other_page)),
+                              AT(g_other_page), VM_PROT_WRITE) == K_OK);
+}
+static void others_miss_what_goes(void) {
+    others_go_on();
+    assert(touch(AT(0), VM_FAULT_WRITE) == VM_FAULT_KILL);
+}
+
+static uint32_t pauses_of(void (*others)(void), kstatus_t (*change)(void)) {
+    g_long_work_pauses = 0U;
+    g_in_long_work_pause = others;
+    assert(change() == K_OK && g_changes == 0U);
+    g_in_long_work_pause = NULL;
+    return g_long_work_pauses;
+}
+
+static uint32_t g_many = 12U; /* more than are done in one piece */
+static kstatus_t map_many(void) {
+    const vm_map_request_t request = {.hint = AT(0), .length = g_many * PAGE_SIZE, .prot = RW,
+                                      .type = VM_MAP_TYPE_ANON};
+    uintptr_t result = 0U;
+    return vm_map_region(g_space, &request, &result);
+}
+static kstatus_t protect_many(void) {
+    return vm_protect_region(g_space, AT(0), g_many * PAGE_SIZE, VM_PROT_USER | VM_PROT_READ);
+}
+static kstatus_t unmap_many(void) { return vm_unmap_region(g_space, AT(0), g_many * PAGE_SIZE); }
+static kstatus_t fill_many(void) {
+    return mm_user_range_validate_current(AT(0), g_many * PAGE_SIZE, BH_USER_ACCESS_WRITE);
+}
+
+static void test_large_changes_pause(void) {
+    begin();
+    g_other_page = g_many + 1U;
+    (void)reserve(g_other_page, 1U);
+#ifdef BHARAT_ENABLE_DEMAND_PAGING
+    assert(pauses_of(others_go_on, map_many) == 0U);
+#else
+    assert(pauses_of(others_go_on, map_many) == 1U);
+#endif
+    /* Whoever only uses the memory has nothing that keeps the region during a pause */
+    assert(pauses_of(NULL, fill_many) == 0U && used_pages() >= g_many);
+    assert(pauses_of(others_go_on, protect_many) == 1U && !g_stale);
+    for (uint32_t i = 0U; i < g_many; ++i)
+        assert((entry_at(AT(i))->prot & VM_PROT_WRITE) == 0U);
+    assert(pauses_of(others_miss_what_goes, unmap_many) == 1U);
+    assert(used_pages() == 1U && g_space->region_count == 1U);
+
+    /* Pages that do not follow each other take a flush each, so the pauses come sooner */
+#ifdef BHARAT_ENABLE_DEMAND_PAGING
+    assert(map_many() == K_OK);
+    for (uint32_t i = g_many; i > 0U; --i)
+        assert(touch(AT(i - 1U), VM_FAULT_WRITE) == VM_FAULT_RESOLVED);
+    assert(pauses_of(others_miss_what_goes, unmap_many) == 2U && used_pages() == 1U);
+#endif
+    end();
 }
 
 #ifdef BHARAT_ENABLE_DEMAND_PAGING
@@ -840,6 +909,36 @@ static void test_shared_parts(void) {
     end();
 }
 
+/* The same for pages that two programs share. In the pauses the other threads take the pages that
+ * they write to out of the table, which also changes the order of the tables. */
+static void others_write(void) {
+    assert(demand_region_fill(g_space, aspace_lookup_region(g_space, AT(g_other_page)),
+                              AT(g_other_page), VM_PROT_WRITE) == K_OK);
+}
+static void test_large_changes_of_shared_pages_pause(void) {
+    g_many = 36U;
+    begin();
+    (void)reserve(0U, g_many);
+    g_other_page = PAGES;
+    (void)reserve(g_other_page, 1U);
+    g_has_contents = true;
+    assert(fill_many() == K_OK && write_fault(g_space, g_other_page) == K_OK);
+    address_space_t *copy = share();
+    assert(pauses_of(others_write, protect_many) == 1U);
+    assert(!is_writable(entry_at(AT(0))) && is_writable(entry_at(AT(g_other_page))));
+    drop_copy(copy);
+
+    copy = share();
+    assert(pauses_of(others_write, unmap_many) == 2U); /* out of the tables, and then freed */
+    for (uint32_t i = 0U; i < g_many; ++i)
+        assert(entry_at(AT(i))->physical == 0U && of_copy(i)->physical != 0U);
+    assert(aspace_lookup_region(g_space, AT(0)) == NULL && tables_of(g_space) == 0U);
+    drop_copy(copy);
+    assert(used_pages() == 1U);
+    g_has_contents = false;
+    end();
+}
+
 static void test_sharing_fails(void) {
     begin_with_pages();
     const uint32_t before = used_pages();
@@ -909,10 +1008,12 @@ int main(void) {
     test_linux_style_parts();
     test_pages_go_together();
     test_removal_pauses();
+    test_large_changes_pause();
     test_copy();
     test_parts_left_out();
     test_shared_until_written();
     test_shared_parts();
+    test_large_changes_of_shared_pages_pause();
     test_sharing_fails();
 #ifdef BHARAT_ENABLE_DEMAND_PAGING
     test_pages_come_with_the_touch();

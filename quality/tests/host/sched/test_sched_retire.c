@@ -73,6 +73,7 @@ kstatus_t sched_remote_submit(uint32_t target, const sched_remote_cmd_t *cmd) {
 }
 static const bh_thread_t *g_leaving;
 static uint32_t g_left_space;
+void sched_set_timer(sched_rq_t *rq) { (void)rq; }
 void sched_idle_leave_space(uint32_t core) {
   /* While the thread still belongs to this CPU: its home may free the space right after */
   assert(core == g_cpu && (!g_leaving || g_leaving->owner_cpu == core));

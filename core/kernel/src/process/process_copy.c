@@ -35,6 +35,7 @@ kstatus_t process_copy_current(const trap_frame_t *frame, uintptr_t user_sp,
                                const uintptr_t *thread_pointer, demand_copy_t how,
                                bh_process_t **out) {
     const bh_process_t *original = sched_current_thread()->process;
+    aspace_wait_for_change(original->addr_space); /* the copy is made in one piece */
     if (__atomic_load_n(&original->ending, __ATOMIC_ACQUIRE)) return K_ERR_BAD_STATE;
     bh_process_t *copy = NULL;
     kstatus_t status = process_create_copy(original, &copy);

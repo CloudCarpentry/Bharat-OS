@@ -566,6 +566,10 @@ void sched_end_kernel_work(void) {
     }
   }
   sched_budget_leave_kernel(thread);
+  if (thread->timer_waits) {
+    thread->timer_waits = false;
+    sched_serve_timer_event();
+  }
   thread->kernel_work = false;
   if (thread->turns.join != 0U) {
     sched_join_waker(thread);

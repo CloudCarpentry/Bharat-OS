@@ -181,8 +181,8 @@ void thread_wait_begin(thread_wait_kind_t kind, uint64_t key, uint32_t bits) {
     (void)kind; (void)key; (void)bits;
 }
 bool thread_wait_cancel(void) { return false; }
-kstatus_t thread_wait_finish(uint64_t ticks) {
-    assert(ticks == THREAD_WAIT_FOREVER && g_while_waiting); /* or it would never end */
+kstatus_t thread_wait_finish_until(uint64_t time) {
+    assert(time == THREAD_WAIT_FOREVER && g_while_waiting); /* or it would never end */
     void (*const change)(void) = g_while_waiting;
     if (g_signal_waits) {
         change();
@@ -193,12 +193,13 @@ kstatus_t thread_wait_finish(uint64_t ticks) {
     assert(g_woken > 0U);
     return K_OK;
 }
+kstatus_t thread_wait_finish(uint64_t ticks) { return thread_wait_finish_until(ticks); }
 uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
                      uint32_t bits, uint32_t max) {
     (void)process; (void)kind; (void)key; (void)bits; (void)max;
     return ++g_woken;
 }
-uint64_t sched_ticks_for_ns(uint64_t ns) { return ns; }
+uint64_t sched_time_at_ns(uint64_t ns) { return ns; }
 uint64_t bh_ktime_now(void) { return 0U; }
 
 /* --- The tests --- */

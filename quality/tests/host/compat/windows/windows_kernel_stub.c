@@ -78,9 +78,9 @@ bh_status_t bh_copy_to_user(void *dst, const void *src, size_t n) {
 
 uint64_t bh_ktime_now(void) { return g_win_stub_now_ns; }
 
-uint64_t sched_ticks_for_ns(uint64_t ns) {
-    return (ns + 999999ULL) / 1000000ULL;
-}
+uint64_t sched_time_at_ns(uint64_t ns) { return ns; }
+
+void sched_sleep_until(uint64_t time) { g_win_stub_now_ns = time; }
 
 void sched_sleep(uint64_t ticks) {
     g_win_stub_now_ns += (ticks != 0U ? ticks : 1U) * 1000000ULL;

@@ -265,6 +265,8 @@ static bh_operation_result_t linux_sys_mmap(bh_syscall_ctx_t *ctx) {
         return bh_op_result_value(-LINUX_EINVAL);
     }
 
+    /* So that a free range is still free when it is mapped */
+    const uint32_t begun = aspace_begin_change(ctx->process->addr_space);
     kstatus_t kst = req.hint != 0U ? vm_map_region(ctx->process->addr_space, &req, &result)
                                    : K_ERR_NOT_FOUND;
     if (kst != K_OK && (req.flags & VM_MAP_FIXED) == 0U) {
@@ -272,6 +274,7 @@ static bh_operation_result_t linux_sys_mmap(bh_syscall_ctx_t *ctx) {
         kst = vm_find_free_range(ctx->process->addr_space, req.length, &req.hint);
         if (kst == K_OK) kst = vm_map_region(ctx->process->addr_space, &req, &result);
     }
+    aspace_end_change(ctx->process->addr_space, begun);
     if (kst != K_OK) return linux_error(kst);
 
     return bh_op_result_value((long)result);
@@ -306,11 +309,7 @@ static bh_operation_result_t linux_sys_mprotect(bh_syscall_ctx_t *ctx) {
     return bh_op_result_value(0);
 }
 
-static bh_operation_result_t linux_sys_brk(bh_syscall_ctx_t *ctx) {
-    if (!ctx || !ctx->process || !ctx->process->addr_space) {
-        return bh_op_result_value(-LINUX_EINVAL);
-    }
-
+static bh_operation_result_t change_brk(bh_syscall_ctx_t *ctx) {
     uintptr_t new_brk = (uintptr_t)ctx->regs.arg[0];
     uintptr_t current_brk = ctx->process->brk_current;
     uintptr_t start_brk = ctx->process->brk_start;
@@ -342,6 +341,17 @@ static bh_operation_result_t linux_sys_brk(bh_syscall_ctx_t *ctx) {
 
     ctx->process->brk_current = new_brk;
     return bh_op_result_value((long)new_brk);
+}
+
+static bh_operation_result_t linux_sys_brk(bh_syscall_ctx_t *ctx) {
+    if (!ctx || !ctx->process || !ctx->process->addr_space) {
+        return bh_op_result_value(-LINUX_EINVAL);
+    }
+    address_space_t *aspace = ctx->process->addr_space;
+    const uint32_t begun = aspace_begin_change(aspace);
+    const bh_operation_result_t result = change_brk(ctx);
+    aspace_end_change(aspace, begun);
+    return result;
 }
 
 /* Stops at the end of the string, because the next byte may not be readable. */

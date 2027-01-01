@@ -225,7 +225,6 @@ void sched_reset_core_runqueues(void) {
     rq->ready_added = false;
     rq->tick_running = false;
     rq->tick_stopped = false;
-    rq->tick_counted = false;
     rq->idle_for_a_tick = false;
     rq->tick_time = 0U;
     rq->tick_length = 0U;

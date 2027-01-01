@@ -50,7 +50,7 @@ int ipv4_is_local_address(uint32_t ip) {
 }
 
 int ipv4_rx(netbuf_t *nb) {
-    if (netbuf_len(nb) < sizeof(iphdr_t)) {
+    if (!nb || netbuf_len(nb) < sizeof(iphdr_t)) {
         return -1; // Runt packet
     }
 
@@ -65,30 +65,29 @@ int ipv4_rx(netbuf_t *nb) {
         return -1; // Truncated header
     }
 
-    // Verify Checksum
-    // Skip software validation if hardware has already verified the checksum.
+    uint16_t total_len = bnet_ntohs(iph->tot_len);
+    if (total_len < header_len || total_len > netbuf_len(nb)) {
+        return -1; // Invalid total length
+    }
+    if ((bnet_ntohs(iph->frag_off) & 0xbfffu) != 0u) {
+        return -1; // Fragment reassembly is not supported
+    }
+
     if (nb->flags & NETBUF_F_RX_IP_CSUM_BAD) {
         return -1;
     }
-    if (!(nb->flags & NETBUF_F_RX_IP_CSUM_OK)) {
-        uint16_t orig_check = iph->check;
-        iph->check = 0;
-        uint32_t sum = net_csum_partial(iph, header_len, 0);
-        if (orig_check != net_csum_finalize(sum)) {
-            iph->check = orig_check; // Restore
-            return -1; // Checksum failed
-        }
+    uint16_t orig_check = iph->check;
+    iph->check = 0;
+    uint32_t sum = net_csum_partial(iph, header_len, 0);
+    if (orig_check != net_csum_finalize(sum)) {
         iph->check = orig_check;
+        return -1; // Checksum failed
     }
+    iph->check = orig_check;
 
     uint32_t dst_ip = iph->daddr;
     uint32_t src_ip = iph->saddr;
     uint8_t protocol = iph->protocol;
-    uint16_t total_len = bnet_ntohs(iph->tot_len);
-
-    if (total_len > netbuf_len(nb)) {
-        return -1; // Fragmented or malformed
-    }
 
     // Trim trailing Ethernet padding if any
     if (total_len < netbuf_len(nb)) {
@@ -134,7 +133,17 @@ uint32_t ipv4_get_source_ip(uint32_t dst_ip) {
 }
 
 int ipv4_tx(netbuf_t *nb, uint32_t dst_ip, uint8_t protocol) {
-    if (!nb) {
+    if (!nb || !netbuf_data(nb)) {
+        return -1;
+    }
+
+    uint16_t l4_len = netbuf_len(nb);
+    if ((nb->flags & NETBUF_F_TX_IP_CSUM_PARTIAL) &&
+        (nb->flags & NETBUF_F_TX_IP_CSUM_DONE)) {
+        return -1;
+    }
+    if ((nb->flags & NETBUF_F_TX_L4_CSUM_PARTIAL) &&
+        (nb->flags & NETBUF_F_TX_L4_CSUM_DONE)) {
         return -1;
     }
 
@@ -143,7 +152,7 @@ int ipv4_tx(netbuf_t *nb, uint32_t dst_ip, uint8_t protocol) {
         return -1; // Fail closed if unconfigured non-loopback
     }
 
-    uint16_t total_len = netbuf_len(nb) + sizeof(iphdr_t);
+    uint16_t total_len = (uint16_t)(l4_len + sizeof(iphdr_t));
 
     iphdr_t *iph = (iphdr_t *)netbuf_push(nb, sizeof(iphdr_t));
     if (!iph) return -1; // Headroom exhausted
@@ -160,16 +169,37 @@ int ipv4_tx(netbuf_t *nb, uint32_t dst_ip, uint8_t protocol) {
     iph->daddr = dst_ip;
 
     iph->check = 0;
+    uint32_t sum = net_csum_partial(iph, sizeof(iphdr_t), 0);
+    iph->check = net_csum_finalize(sum);
+    nb->flags &= ~NETBUF_F_TX_IP_CSUM_PARTIAL;
+    nb->flags |= NETBUF_F_TX_IP_CSUM_DONE;
 
-    // Support TX checksum offload if requested
-    if (nb->flags & NETBUF_F_TX_IP_CSUM_PARTIAL) {
-        // Leave checksum as 0, hardware will fill it in
-        // In reality, some drivers may require pseudo-header checksums,
-        // but for IP headers, 0 is typically sufficient.
-    } else {
-        uint32_t sum = net_csum_partial(iph, sizeof(iphdr_t), 0);
-        iph->check = net_csum_finalize(sum);
-        nb->flags |= NETBUF_F_TX_IP_CSUM_DONE;
+    if (nb->flags & NETBUF_F_TX_L4_CSUM_PARTIAL) {
+        uint8_t *l4 = (uint8_t *)iph + sizeof(iphdr_t);
+        if (protocol == IPPROTO_TCP) {
+            if (l4_len < sizeof(tcphdr_t)) {
+                return -1;
+            }
+            tcphdr_t *tcph = (tcphdr_t *)l4;
+            uint16_t tcp_header_len = (uint16_t)(tcph->doff * 4u);
+            if (tcph->doff < 5u || tcp_header_len > l4_len) {
+                return -1;
+            }
+            tcph->check = 0;
+            tcph->check = net_csum_tcp_ipv4(tcph, l4_len, src_ip, dst_ip);
+        } else if (protocol == IPPROTO_UDP) {
+            if (l4_len < sizeof(udphdr_t) ||
+                bnet_ntohs(((udphdr_t *)l4)->len) != l4_len) {
+                return -1;
+            }
+            udphdr_t *udph = (udphdr_t *)l4;
+            udph->check = 0;
+            udph->check = net_csum_udp_ipv4(udph, l4_len, src_ip, dst_ip);
+        } else {
+            return -1;
+        }
+        nb->flags &= ~NETBUF_F_TX_L4_CSUM_PARTIAL;
+        nb->flags |= NETBUF_F_TX_L4_CSUM_DONE;
     }
 
     // Routing decision

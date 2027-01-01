@@ -2675,18 +2675,16 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
     if (nb->flags & NETBUF_F_RX_L4_CSUM_BAD) {
         return -1;
     }
-    if (!(nb->flags & NETBUF_F_RX_L4_CSUM_OK)) {
-        uint16_t orig_check = tcph->check;
-        tcph->check = 0;
+    uint16_t orig_check = tcph->check;
+    tcph->check = 0;
 
-        uint16_t calc_check = net_csum_tcp_ipv4(tcph, netbuf_len(nb), src_ip, dst_ip);
+    uint16_t calc_check = net_csum_tcp_ipv4(tcph, netbuf_len(nb), src_ip, dst_ip);
 
-        if (orig_check != calc_check) {
-            tcph->check = orig_check;
-            return -1; // Checksum failed
-        }
+    if (orig_check != calc_check) {
         tcph->check = orig_check;
+        return -1; // Checksum failed
     }
+    tcph->check = orig_check;
 
     // Reject illegal simultaneous control flag combinations
     if ((tcph->syn && tcph->rst) || (tcph->syn && tcph->fin) || (tcph->fin && tcph->rst)) {

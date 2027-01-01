@@ -19,6 +19,7 @@
 #include "process/user_thread.h"
 #include "syscall/usercopy.h"
 #include "trap/user_registers.h"
+#include "../../mm/aspace_change_stub.h"
 
 #define SIGNAL_USR1 10
 #define SIGNAL_USR2 12

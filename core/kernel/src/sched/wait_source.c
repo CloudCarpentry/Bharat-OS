@@ -57,12 +57,8 @@ static void set_end(wait_set_t *set) {
 }
 
 kstatus_t wait_set_finish(wait_set_t *set, uint64_t until_ns) {
-    uint64_t ticks = THREAD_WAIT_FOREVER;
-    if (until_ns != WAIT_NO_END) {
-        const uint64_t now = bh_ktime_now();
-        ticks = until_ns > now ? sched_ticks_for_ns(until_ns - now) : 0U;
-    }
-    const kstatus_t status = thread_wait_finish(ticks);
+    const kstatus_t status = thread_wait_finish_until(
+        until_ns != WAIT_NO_END ? sched_time_at_ns(until_ns) : THREAD_WAIT_FOREVER);
     set_end(set);
     return status;
 }

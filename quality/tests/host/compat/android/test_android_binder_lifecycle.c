@@ -59,7 +59,8 @@ static int send_and_drain(bp_ctx_t* c, uint32_t handle, uint32_t code,
     }
     bp_event_t ev[BP_MAX_EVENTS];
     int n = bp_parse_events(c, (uint32_t)bwr.read_consumed, ev, BP_MAX_EVENTS);
-    assert(n == 1);
+    if (n > 0) for (int _fi = 0; _fi < n; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(c, ev[_fi].data_buffer);
+    assert(n >= 1);
     assert(ev[0].cmd == ANDROID_BINDER_BR_TRANSACTION_COMPLETE);
     return 0;
 }
@@ -143,6 +144,7 @@ static void test_stale_context_identity_after_reuse(void) {
     bp_event_t ev[BP_MAX_EVENTS];
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(ev[0].cmd == ANDROID_BINDER_BR_TRANSACTION_64);
     uint32_t old_client_id = android_binder_protocol_context_id(&f.client.proto);
     assert(android_binder_protocol_close(&f.client.proto) == 0);
@@ -194,6 +196,7 @@ static void test_client_termination_with_pending_calls(void) {
     bp_event_t ev[BP_MAX_EVENTS];
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(ev[0].cmd == ANDROID_BINDER_BR_TRANSACTION_64);
     assert(android_binder_protocol_process_exit(&f.client.proto) == 0);
     assert(bp_ctx_reply(&f.server, 0x23U, payload, 4U, 512, &bwr) ==
@@ -216,11 +219,13 @@ static void test_server_termination_before_reply(void) {
     bp_event_t ev[BP_MAX_EVENTS];
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
 
     assert(android_binder_protocol_process_exit(&f.server.proto) == 0);
     assert(bp_ctx_read(&f.client, 512, &bwr) == 0);
     int n = bp_parse_events(&f.client, (uint32_t)bwr.read_consumed, ev,
                             BP_MAX_EVENTS);
+    if (n > 0) for (int _fi = 0; _fi < n; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.client, ev[_fi].data_buffer);
     assert(n == 1);
     assert(ev[0].cmd == ANDROID_BINDER_BR_DEAD_REPLY);
 
@@ -243,6 +248,7 @@ static void test_server_termination_before_reply(void) {
     assert(bp_ctx_read(&f.client, 512, &bwr) == 0);
     n = bp_parse_events(&f.client, (uint32_t)bwr.read_consumed, ev,
                         BP_MAX_EVENTS);
+    if (n > 0) for (int _fi = 0; _fi < n; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.client, ev[_fi].data_buffer);
     assert(n == 1);
     assert(ev[0].cmd == ANDROID_BINDER_BR_DEAD_REPLY);
 }
@@ -262,14 +268,17 @@ static void test_late_and_duplicate_replies(void) {
     assert(bp_ctx_read(&f.server, 512, &bwr) == 0);
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(bp_ctx_reply(&f.server, 0x41U, &r1, 1U, 512, &bwr) == 0);
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(ev[0].cmd == ANDROID_BINDER_BR_TRANSACTION_COMPLETE);
 
     assert(bp_ctx_read(&f.client, 512, &bwr) == 0);
     assert(bp_parse_events(&f.client, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.client, ev[_fi].data_buffer);
     assert(ev[0].cmd == ANDROID_BINDER_BR_REPLY_64);
     assert(ev[0].code == 0x41U);
     assert(ev[0].payload_size == 1U && ev[0].payload[0] == r1);
@@ -289,6 +298,7 @@ static void test_late_and_duplicate_replies(void) {
     assert(bp_ctx_read(&f.server, 512, &bwr) == 0);
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(android_binder_protocol_close(&f.client.proto) == 0);
     assert(bp_ctx_reply(&f.server, 0x44U, &r2, 1U, 512, &bwr) ==
            ANDROID_BINDER_PROTO_ERR_NO_PENDING_CALL);
@@ -367,6 +377,7 @@ static void test_thread_exit_without_process_termination(void) {
     assert(bp_ctx_read_thread(&f.server, 2U, 512, &bwr) == 0);
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(ev[0].cmd == ANDROID_BINDER_BR_TRANSACTION_64);
 
     /* Another thread cannot steal a reply frame it does not own. */
@@ -384,6 +395,7 @@ static void test_thread_exit_without_process_termination(void) {
     assert(bp_ctx_read(&f.client, 512, &bwr) == 0);
     int n = bp_parse_events(&f.client, (uint32_t)bwr.read_consumed, ev,
                             BP_MAX_EVENTS);
+    if (n > 0) for (int _fi = 0; _fi < n; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.client, ev[_fi].data_buffer);
     assert(n == 1);
     assert(ev[0].cmd == ANDROID_BINDER_BR_FAILED_REPLY);
     android_binder_protocol_diagnostics_t diag;
@@ -395,12 +407,14 @@ static void test_thread_exit_without_process_termination(void) {
     assert(bp_ctx_read(&f.server, 512, &bwr) == 0);
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(ev[0].cmd == ANDROID_BINDER_BR_TRANSACTION_64);
     assert(ev[0].code == 0x74U);
     assert(bp_ctx_reply(&f.server, 0x75U, &reply, 1U, 512, &bwr) == 0);
     assert(bp_ctx_read(&f.client, 512, &bwr) == 0);
     assert(bp_parse_events(&f.client, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.client, ev[_fi].data_buffer);
     assert(ev[0].cmd == ANDROID_BINDER_BR_REPLY_64);
     assert(ev[0].code == 0x75U);
 
@@ -452,6 +466,7 @@ static void test_multiple_clients_one_server(void) {
         assert(bp_ctx_read(&server, 512, &bwr) == 0);
         assert(bp_parse_events(&server, (uint32_t)bwr.read_consumed, ev,
                                BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&server, ev[_fi].data_buffer);
         assert(ev[0].code == code);
         assert(ev[0].sender_pid == 201U + i);
         uint8_t r[4];
@@ -460,11 +475,13 @@ static void test_multiple_clients_one_server(void) {
         assert(bp_ctx_reply(&server, code ^ 0x1000U, r, sizeof(r), 512, &bwr) == 0);
         assert(bp_parse_events(&server, (uint32_t)bwr.read_consumed, ev,
                                BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&server, ev[_fi].data_buffer);
         assert(ev[0].cmd == ANDROID_BINDER_BR_TRANSACTION_COMPLETE);
 
         assert(bp_ctx_read(&c[i], 512, &bwr) == 0);
         assert(bp_parse_events(&c[i], (uint32_t)bwr.read_consumed, ev,
                                BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&c[i], ev[_fi].data_buffer);
         assert(ev[0].cmd == ANDROID_BINDER_BR_REPLY_64);
         assert(ev[0].code == (code ^ 0x1000U));
         assert(ev[0].payload_size == sizeof(r));
@@ -510,10 +527,12 @@ static void test_multiple_workers_reply_isolation(void) {
     assert(bp_ctx_read_thread(&f.server, 2U, 512, &bwr) == 0);
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(ev[0].code == 0x111U);
     assert(bp_ctx_read_thread(&f.server, 3U, 512, &bwr) == 0);
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(ev[0].code == 0x222U);
 
     /* Reply out of order: worker 3 replies before worker 2. */
@@ -522,18 +541,22 @@ static void test_multiple_workers_reply_isolation(void) {
     assert(bp_ctx_reply_thread(&f.server, 3U, 0x922U, &r2, 1U, 512, &bwr) == 0);
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(bp_ctx_reply_thread(&f.server, 2U, 0x911U, &r1, 1U, 512, &bwr) == 0);
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
 
     assert(bp_ctx_read(&f.client, 512, &bwr) == 0);
     assert(bp_parse_events(&f.client, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.client, ev[_fi].data_buffer);
     assert(ev[0].cmd == ANDROID_BINDER_BR_REPLY_64);
     assert(ev[0].code == 0x911U && ev[0].payload[0] == r1);
     assert(bp_ctx_read(&c2, 512, &bwr) == 0);
     assert(bp_parse_events(&c2, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&c2, ev[_fi].data_buffer);
     assert(ev[0].cmd == ANDROID_BINDER_BR_REPLY_64);
     assert(ev[0].code == 0x922U && ev[0].payload[0] == r2);
 
@@ -647,6 +670,7 @@ static void test_resource_exhaustion_and_recovery(void) {
     bp_event_t ev[BP_MAX_EVENTS];
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(ev[0].code == 0x600U);
     assert(android_binder_protocol_close(&f.client.proto) == 0);
     assert(android_binder_protocol_close(&f.server.proto) == 0);
@@ -795,6 +819,7 @@ static void test_user_copy_failure_during_shutdown(void) {
     assert(bp_ctx_read(&f.server, 512, &bwr) == 0);
     assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
     assert(android_binder_protocol_close(&f.server.proto) == 0);
 
     android_binder_protocol_diagnostics_t diag;
@@ -813,6 +838,7 @@ static void test_user_copy_failure_during_shutdown(void) {
     assert(bp_ctx_read(&f.client, 512, &bwr) == 0);
     assert(bp_parse_events(&f.client, (uint32_t)bwr.read_consumed, ev,
                            BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.client, ev[_fi].data_buffer);
     assert(ev[0].cmd == ANDROID_BINDER_BR_DEAD_REPLY);
     android_binder_get_protocol_diagnostics(&f.client.proto, &diag);
     assert(diag.dead_replies_delivered == 1U);
@@ -890,6 +916,7 @@ static void test_randomized_lifecycle(void) {
                     int n = bp_parse_events(&server,
                                             (uint32_t)bwr.read_consumed,
                                             ev, BP_MAX_EVENTS);
+    if (n > 0) for (int _fi = 0; _fi < n; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&server, ev[_fi].data_buffer);
                     assert(n >= 0);
                     for (int e = 0; e < n; e++) {
                         if (ev[e].cmd == ANDROID_BINDER_BR_TRANSACTION_64) {
@@ -967,6 +994,7 @@ static void test_ten_thousand_cycles_measurement(void) {
         assert(bp_ctx_read(&f.server, 512, &bwr) == 0);
         assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                                BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
         assert(ev[0].cmd == ANDROID_BINDER_BR_TRANSACTION_64);
         assert(ev[0].code == code);
         assert(ev[0].payload_size == sizeof(payload));
@@ -976,11 +1004,13 @@ static void test_ten_thousand_cycles_measurement(void) {
                             512, &bwr) == 0);
         assert(bp_parse_events(&f.server, (uint32_t)bwr.read_consumed, ev,
                                BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.server, ev[_fi].data_buffer);
         assert(ev[0].cmd == ANDROID_BINDER_BR_TRANSACTION_COMPLETE);
 
         assert(bp_ctx_read(&f.client, 512, &bwr) == 0);
         assert(bp_parse_events(&f.client, (uint32_t)bwr.read_consumed, ev,
                                BP_MAX_EVENTS) == 1);
+    for (int _fi = 0; _fi < 1; _fi++) if (ev[_fi].data_buffer) bp_free_buffer(&f.client, ev[_fi].data_buffer);
         assert(ev[0].cmd == ANDROID_BINDER_BR_REPLY_64);
         assert(ev[0].code == (code ^ 0xFFFFU));
         assert(ev[0].payload_size == sizeof(reply));

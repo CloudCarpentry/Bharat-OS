@@ -1,155 +1,183 @@
+#include <stdint.h>
 #include <stdio.h>
-#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
-// Mock kernel definitions before including secure_mem.c
-#define TESTING 1
+#include "crypto/secure_mem.h"
+#include "kernel/status.h"
+#include "slab.h"
 
-#include "../../kernel/include/crypto/secure_mem.h"
+#define CHECK(condition) \
+    do { \
+        if (!(condition)) { \
+            fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #condition); \
+            abort(); \
+        } \
+    } while (0)
 
-// --- Global variables for mocks ---
-static int kmalloc_count = 0;
-static int kfree_count = 0;
-static int kfree_was_null = 0;
-static void* last_allocated_ptr = NULL;
-static int force_kmalloc_fail = 0;
+#define MAX_TRACKED_ALLOCS 32
 
-// --- Mocking basic kernel functions ---
+typedef struct {
+    void *ptr;
+    size_t size;
+} tracked_alloc_t;
 
-void* kmalloc(size_t size) {
-    if (size == 0) return NULL;
+static tracked_alloc_t tracked_allocs[MAX_TRACKED_ALLOCS];
+static size_t kmalloc_count;
+static size_t kfree_count;
+static int force_kmalloc_fail;
+static int last_free_was_zeroed;
+static size_t last_free_size;
 
-    // Simulate allocation failure for testing
+void *kmalloc(size_t size) {
+    CHECK(size != 0U);
     if (force_kmalloc_fail) return NULL;
 
-    void* ptr = malloc(size);
+    void *ptr = malloc(size);
     if (ptr) {
-        // Fill with dummy data to ensure secure_memzero_explicit works
         memset(ptr, 0xAA, size);
         kmalloc_count++;
-        last_allocated_ptr = ptr;
+        size_t i;
+        for (i = 0; i < MAX_TRACKED_ALLOCS; ++i) {
+            if (tracked_allocs[i].ptr == NULL) {
+                tracked_allocs[i].ptr = ptr;
+                tracked_allocs[i].size = size;
+                break;
+            }
+        }
+        CHECK(i < MAX_TRACKED_ALLOCS);
     }
     return ptr;
 }
 
-void kfree(void* ptr) {
-    if (ptr == NULL) {
-        kfree_was_null = 1;
-        return;
+void kfree(void *ptr) {
+    CHECK(ptr != NULL);
+    size_t i;
+    for (i = 0; i < MAX_TRACKED_ALLOCS; ++i) {
+        if (tracked_allocs[i].ptr == ptr) break;
     }
+    CHECK(i < MAX_TRACKED_ALLOCS);
+
+    last_free_size = tracked_allocs[i].size;
+    last_free_was_zeroed = 1;
+    const unsigned char *bytes = ptr;
+    for (size_t j = 0; j < last_free_size; ++j) {
+        if (bytes[j] != 0U) last_free_was_zeroed = 0;
+    }
+    tracked_allocs[i].ptr = NULL;
     free(ptr);
     kfree_count++;
 }
 
-// Ensure the inclusion compiles our actual object code
-#include "../../kernel/src/crypto/secure_mem.c"
+static void check_zeroed(const void *buffer, size_t size) {
+    const unsigned char *bytes = buffer;
+    for (size_t i = 0; i < size; ++i) {
+        CHECK(bytes[i] == 0U);
+    }
+}
 
-// --- Tests ---
-
-void test_secure_memzero_explicit() {
-    printf("Running test_secure_memzero_explicit...\n");
-
-    // Test 1: Normal zeroing
-    char buffer[16];
+static void test_secure_memzero_explicit(void) {
+    unsigned char buffer[16];
     memset(buffer, 0xBB, sizeof(buffer));
     secure_memzero_explicit(buffer, sizeof(buffer));
-    for (int i = 0; i < sizeof(buffer); i++) {
-        assert(buffer[i] == 0);
-    }
+    check_zeroed(buffer, sizeof(buffer));
 
-    // Test 2: NULL pointer input
-    secure_memzero_explicit(NULL, 10); // Should return without crashing
-
-    // Test 3: Zero length
+    secure_memzero_explicit(NULL, sizeof(buffer));
     memset(buffer, 0xCC, sizeof(buffer));
     secure_memzero_explicit(buffer, 0);
-    for (int i = 0; i < sizeof(buffer); i++) {
-        assert(buffer[i] == (char)0xCC); // Unchanged
-    }
+    for (size_t i = 0; i < sizeof(buffer); ++i) CHECK(buffer[i] == 0xCCU);
 
-    printf("test_secure_memzero_explicit passed\n");
+    memset(buffer, 0xDD, sizeof(buffer));
+    secure_memzero_explicit(buffer + 2, 10);
+    CHECK(buffer[0] == 0xDDU);
+    CHECK(buffer[1] == 0xDDU);
+    check_zeroed(buffer + 2, 10);
+    CHECK(buffer[12] == 0xDDU);
+    CHECK(buffer[13] == 0xDDU);
+    CHECK(buffer[14] == 0xDDU);
+    CHECK(buffer[15] == 0xDDU);
 }
 
-void test_secure_page_alloc() {
-    printf("Running test_secure_page_alloc...\n");
+static void test_secure_page_allocation(void) {
+    size_t allocs_before = kmalloc_count;
+    size_t frees_before = kfree_count;
+    void *page = secure_page_alloc(SECURE_MEM_ZERO_ON_FREE);
+    CHECK(page != NULL);
+    CHECK(kmalloc_count == allocs_before + 1U);
+    check_zeroed(page, PAGE_SIZE);
+    secure_page_free(page, SECURE_MEM_ZERO_ON_FREE);
+    CHECK(kfree_count == frees_before + 1U);
+    CHECK(last_free_was_zeroed);
+    CHECK(last_free_size == PAGE_SIZE);
 
-    kmalloc_count = 0;
-
-    // Test 1: Successful allocation
-    void* page = secure_page_alloc(0);
-    assert(page != NULL);
-    assert(kmalloc_count == 1);
-
-    // Ensure memory is zeroed
-    unsigned char* p = (unsigned char*)page;
-    for (int i = 0; i < 4096; i++) {
-        assert(p[i] == 0);
-    }
-
-    kfree(page); // Clean up
-
-    // Test 2: allocation failure path
     force_kmalloc_fail = 1;
     page = secure_page_alloc(0);
-    assert(page == NULL);
+    CHECK(page == NULL);
     force_kmalloc_fail = 0;
 
-    printf("test_secure_page_alloc passed\n");
+    CHECK(secure_page_alloc(UINT32_C(1) << 31) == NULL);
+    CHECK(secure_page_alloc(SECURE_MEM_NODUMP) == NULL);
+    CHECK(secure_page_alloc(SECURE_MEM_NOSHARE) == NULL);
+    CHECK(secure_page_alloc(SECURE_MEM_DMA_PINNED) == NULL);
 }
 
-void test_secure_page_free() {
-    printf("Running test_secure_page_free...\n");
-
-    kfree_count = 0;
-
-    // Test 1: Normal free (without SECURE_MEM_ZERO_ON_FREE)
-    void* page = secure_page_alloc(0);
-    // Write some data
-    memset(page, 0xDD, 4096);
+static void test_secure_page_free(void) {
+    void *page = secure_page_alloc(0);
+    CHECK(page != NULL);
+    memset(page, 0xDD, PAGE_SIZE);
     secure_page_free(page, 0);
-    assert(kfree_count == 1); // 1 from this free, previous test cleanup was reset because we set kfree_count = 0 before this
-    // In a real environment, memory would be freed and not accessible,
-    // but in our test we mock free() so we just count the calls.
+    CHECK(last_free_was_zeroed);
+    CHECK(last_free_size == PAGE_SIZE);
 
-    // Test 2: Secure free (with SECURE_MEM_ZERO_ON_FREE)
-    kfree_count = 0;
     page = secure_page_alloc(0);
-    // Write some data
-    memset(page, 0xEE, 4096);
-
-    // Mock: we intercept before kfree to check if zeroed. We can't easily intercept inside kfree,
-    // but we can trust secure_memzero_explicit which we tested earlier.
+    CHECK(page != NULL);
+    memset(page, 0xEE, PAGE_SIZE);
     secure_page_free(page, SECURE_MEM_ZERO_ON_FREE);
-    assert(kfree_count == 1);
+    CHECK(last_free_was_zeroed);
 
-    // Test 3: NULL pointer input
-    kfree_was_null = 0;
+    size_t frees_before = kfree_count;
     secure_page_free(NULL, 0);
-    assert(kfree_was_null == 0); // Our stub returns early before calling kfree
-
-    printf("test_secure_page_free passed\n");
+    CHECK(kfree_count == frees_before);
 }
 
-void test_stubs() {
-    printf("Running test_stubs...\n");
-
-    // Test 1: Map secure buffer
-    int result1 = secure_buffer_map_for_service(0x1000, 4096, 0);
-    assert(result1 == 0);
-
-    // Test 2: Unmap secure buffer
-    int result2 = secure_buffer_unmap_for_service(0x1000, 4096);
-    assert(result2 == 0);
-
-    printf("test_stubs passed\n");
+static void test_repeated_allocate_free(void) {
+    for (size_t i = 0; i < 20U; ++i) {
+        unsigned char value = (unsigned char)(i + 1U);
+        void *page = secure_page_alloc(0);
+        CHECK(page != NULL);
+        memset(page, value, PAGE_SIZE);
+        secure_page_free(page, 0);
+        CHECK(last_free_was_zeroed);
+        CHECK(last_free_size == PAGE_SIZE);
+    }
 }
 
-int main() {
+static void test_unimplemented_mapping(void) {
+    CHECK(secure_buffer_map_for_service(0x1000U, PAGE_SIZE, 0) == K_ERR_UNSUPPORTED);
+    CHECK(secure_buffer_unmap_for_service(0x1000U, PAGE_SIZE) == K_ERR_UNSUPPORTED);
+    CHECK(secure_buffer_map_for_service(0, PAGE_SIZE, 0) == K_ERR_INVALID_ARG);
+    CHECK(secure_buffer_map_for_service(0x1000U, 0, 0) == K_ERR_INVALID_ARG);
+    CHECK(secure_buffer_map_for_service(0x1001U, PAGE_SIZE, 0) == K_ERR_INVALID_ARG);
+    CHECK(secure_buffer_map_for_service(0x1000U, PAGE_SIZE + 1U, 0) == K_ERR_INVALID_ARG);
+    CHECK(secure_buffer_map_for_service(UINT64_MAX - PAGE_SIZE + 1U, PAGE_SIZE, 0) ==
+          K_ERR_INVALID_ARG);
+    CHECK(secure_buffer_map_for_service(0x1000U, PAGE_SIZE, UINT32_C(1) << 31) ==
+          K_ERR_INVALID_ARG);
+    CHECK(secure_buffer_map_for_service(0x1000U, PAGE_SIZE, SECURE_MEM_NODUMP) ==
+          K_ERR_UNSUPPORTED);
+    CHECK(secure_buffer_unmap_for_service(0, PAGE_SIZE) == K_ERR_INVALID_ARG);
+    CHECK(secure_buffer_unmap_for_service(0x1000U, 0) == K_ERR_INVALID_ARG);
+    CHECK(secure_buffer_unmap_for_service(0x1001U, PAGE_SIZE) == K_ERR_INVALID_ARG);
+    CHECK(secure_buffer_unmap_for_service(UINT64_MAX - PAGE_SIZE + 1U, PAGE_SIZE) ==
+          K_ERR_INVALID_ARG);
+}
+
+int main(void) {
     test_secure_memzero_explicit();
-    test_secure_page_alloc();
+    test_secure_page_allocation();
     test_secure_page_free();
-    test_stubs();
+    test_repeated_allocate_free();
+    test_unimplemented_mapping();
 
     printf("All host secure_mem tests passed.\n");
     return 0;

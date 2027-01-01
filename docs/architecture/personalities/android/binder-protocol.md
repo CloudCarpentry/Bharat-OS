@@ -53,15 +53,18 @@ Binder UAPI structures and command numbers follow the authoritative Linux
 | `BINDER_SET_MAX_THREADS` | Implemented | Copies a bounded value (0..64). |
 | `BINDER_SET_CONTEXT_MGR` | Implemented | One manager per device domain; requires a privileged SID and a configured service handle. |
 | `BINDER_THREAD_EXIT` | Implemented | Exits the calling thread record, fails its pending replies with `BR_FAILED_REPLY`, and leaves the context alive. |
-| `BC_TRANSACTION` | Implemented subset | Sync and one-way calls; inline payload up to 128 bytes; no object offsets or file descriptors. |
-| `BC_REPLY` | Implemented subset | Reply is correlated through the originating thread's bounded reply frame. |
+| `BC_TRANSACTION` | Implemented subset | Sync and one-way calls; inline payload up to 128 bytes; supported object-offset table subset; file descriptors unsupported. |
+| `BC_REPLY` | Implemented subset | Reply is correlated through the originating thread's bounded reply frame; supported object translation subset. |
 | `BR_TRANSACTION` | Implemented subset | Delivered from the hardened core; payload is placed in the receiver's read buffer and referenced by `data.ptr.buffer`. |
 | `BR_REPLY` | Implemented subset | Delivered only to the originating client context and call token; expired replies become `BR_FAILED_REPLY`. |
 | `BR_TRANSACTION_COMPLETE` | Implemented | Emitted for accepted transactions and replies with bounded pending count. |
 | `BR_DEAD_REPLY` | Implemented subset | Emitted to a pending client when the target service or manager context is destroyed. |
 | `BR_FAILED_REPLY` | Implemented subset | Emitted for failed pending calls, thread exit, client death and stale call tokens. |
 | `BINDER_SET_IDLE_TIMEOUT`, `BINDER_SET_IDLE_PRIORITY`, `BINDER_GET_NODE_*`, `BINDER_SET_CONTEXT_MGR_EXT`, `BINDER_FREEZE*`, `BINDER_ENABLE_ONEWAY_SPAM_DETECTION`, `BINDER_GET_EXTENDED_ERROR` | Unsupported | Return explicit `ANDROID_BINDER_PROTO_ERR_UNSUPPORTED`. |
-| Other `BC_*` commands (`BC_FREE_BUFFER`, reference/lifecycle/death/freeze/looper commands, `BC_*_SG`) | Unsupported | Return explicit `ANDROID_BINDER_PROTO_ERR_UNSUPPORTED`. |
+| `BC_FREE_BUFFER` | Implemented | Frees a receiver-owned transaction buffer; duplicate and unauthorized release rejected. |
+| `BC_ACQUIRE`, `BC_RELEASE`, `BC_INCREFS`, `BC_DECREFS` | Implemented subset | Strong/weak reference accounting with overflow/underflow, ownership and stale-handle checks. |
+| `BC_REGISTER_LOOPER`, `BC_ENTER_LOOPER`, `BC_EXIT_LOOPER` | Implemented subset | Bounded worker-thread records and lifecycle transitions. |
+| `BC_*_SG`, file-descriptor transfer, freeze, scatter-gather, HMEM and unsupported death/freeze commands | Unsupported | Return explicit `ANDROID_BINDER_PROTO_ERR_UNSUPPORTED`. |
 | `BR_*` commands other than the three above | Not produced | Input streams only carry `BC_*` commands. |
 
 ## Context, thread and ownership lifecycle (007C)
@@ -164,23 +167,20 @@ and it does not authenticate caller identity.
 - Maximum threads per context: 8 (`ANDROID_BINDER_PROTO_MAX_THREADS`); primary thread ID 1 is registered automatically.
 - Maximum pending failure records per queue: 8 (`ANDROID_BINDER_PROTO_MAX_PENDING_FAILURES`).
 - FD adapter: 16 descriptors, 8 open files, 8 references per open file.
-- Static protocol state: 3024 bytes (previously 2404 bytes). Protocol context:
-  7120 bytes on the x86_64 host build, up from 6936 bytes (+184 bytes).
-  Thread record: 12 bytes; up to 8 records per context (96 bytes, inline in
-  the context, no per-thread heap allocation). FD adapter table: 57224 bytes.
-- Serialized 10,000-cycle benchmark from PR #1476 measured about 36.8 ms
-  (about 3.68 microseconds per four-ioctl cycle). The same benchmark with the
-  007C registry, token and try-lock path measured about 44.6 ms on the host
-  build (about 4.46 microseconds per cycle, about 224,000 cycles/sec), a
-  bounded regression for generation/thread validation. ASan/UBSan measured
-  about 114.5 ms for the same 10,000 cycles.
+- Static protocol state: 6352 bytes. Protocol context:
+  8088 bytes on the x86_64 host build. Thread record: 16 bytes; up to 8
+  records per context (128 bytes, inline in the context, no per-thread heap
+  allocation). FD adapter table: 64968 bytes.
+- 007D lifecycle benchmark: 10,000 repeated transaction/reply cycles
+  measured about 47.3 ms (about 4.73 microseconds per cycle,
+  about 211,000 cycles/sec) on the host build. ASan/UBSan and TSan runs of
+  the three Binder host tests passed.
 - Host pthread concurrency tests (4 clients with 1 worker; 2 clients with 2
   workers) passed repeated runs with zero errors and completed all replies.
-  Non-sanitized host throughput was about 10,000-38,000 tx/sec for the first
-  scenario and about 18,000-52,000 tx/sec for the second across runs. TSan
-  completed both scenarios without a report at about 4,000-5,500 tx/sec.
-  These are host fixture measurements, not guest, device or SMP kernel
-  throughput.
+  Non-sanitized host throughput was about 35,915 tx/sec for the first scenario
+  and about 18,727 tx/sec for the second in the recorded run. TSan completed
+  both scenarios without a report. These are host fixture measurements, not
+  guest, device or SMP kernel throughput.
 
 ## Verification and test limitations
 

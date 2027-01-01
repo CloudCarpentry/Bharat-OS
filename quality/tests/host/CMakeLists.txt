@@ -691,6 +691,7 @@ add_sched_test(host_test_sched_migration sched/test_sched_migration.c)
 add_sched_test(host_test_sched_local sched/test_sched_local.c)
 add_sched_test(host_test_sched_budget sched/test_sched_budget.c)
 target_compile_definitions(host_test_sched_budget PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+add_sched_test(host_test_sched_exact_waits sched/test_sched_exact_waits.c)
 add_sched_test(host_test_sched_budget_timer sched/test_sched_budget_timer.c)
 target_compile_definitions(host_test_sched_budget_timer PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
 # 2 ms of 10 on CPU 0, nothing on CPU 1, and 1 ms on all others
@@ -715,7 +716,10 @@ add_sched_test(host_test_sched_long_work_with_budgets sched/test_sched_long_work
 target_compile_definitions(host_test_sched_long_work_with_budgets PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
 add_sched_test(host_test_sched_locks sched/test_sched_locks.c)
 add_sched_test(host_test_sched_locks_one_cpu sched/test_sched_locks.c 1 MPU_ONLY)
-foreach(lock_test host_test_sched_locks host_test_sched_locks_one_cpu)
+add_sched_test(host_test_aspace_change sched/test_aspace_change.c)
+target_sources(host_test_aspace_change PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace_change.c)
+foreach(lock_test host_test_sched_locks host_test_sched_locks_one_cpu host_test_aspace_change)
     target_sources(${lock_test} PRIVATE
         ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
@@ -816,10 +820,15 @@ add_test(NAME host_test_ipc_urpc_policy_mix_mmu_full COMMAND test_ipc_urpc_polic
 set_tests_properties(host_test_ipc_urpc_policy_mix_mmu_full PROPERTIES LABELS "ipc")
 
 # Phase 3: Crypto Tests
-add_executable(test_secure_mem test_secure_mem.c)
-target_include_directories(test_secure_mem PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include)
+add_executable(test_secure_mem
+    test_secure_mem.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/crypto/secure_mem.c)
+target_include_directories(test_secure_mem PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/interface/include)
 
 add_test(NAME host_test_secure_mem COMMAND test_secure_mem)
+set_tests_properties(host_test_secure_mem PROPERTIES LABELS "crypto;core")
 
 add_executable(test_memops_conformance
     test_memops_conformance.c
@@ -1918,7 +1927,6 @@ add_executable(test_ktime time/test_ktime.c ${CMAKE_SOURCE_DIR}/core/kernel/src/
 
 target_include_directories(test_ktime PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ../../interface/include ${CMAKE_SOURCE_DIR}/core/hal/include ${CMAKE_SOURCE_DIR}/core/boot/include)
 
-target_compile_definitions(test_ktime PRIVATE BHARAT_SCHED_BUDGETS_TEST=1) # events between two ticks
 add_test(NAME host_test_ktime COMMAND test_ktime)
 
 
@@ -2875,6 +2883,44 @@ target_compile_definitions(test_netstack_sustained PRIVATE BHARAT_HOST_TEST=1)
 target_compile_options(test_netstack_sustained PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_netstack_sustained COMMAND test_netstack_sustained)
 set_tests_properties(host_test_netstack_sustained PROPERTIES LABELS "netstack;network;sustained")
+
+# BH-NET-P0-010A: extended congestion-window qualification (developer)
+option(BHARAT_HOST_NETSTACK_EXTENDED_STRESS
+    "Build the larger provisioned TCP congestion-window qualification" OFF)
+if(BHARAT_HOST_NETSTACK_EXTENDED_STRESS)
+    add_executable(test_netstack_tcp_extended_cwnd
+        test_netstack_tcp_reliability.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    )
+    target_include_directories(test_netstack_tcp_extended_cwnd PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+        ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/interface/uapi
+    )
+    target_compile_definitions(test_netstack_tcp_extended_cwnd PRIVATE
+        BHARAT_HOST_TEST=1
+        BH_NETSTACK_EXTENDED_CWND_TEST=1
+        TCP_CC_MAX_CWND=262144u
+        TCP_RETX_POOL_SIZE=128u
+    )
+    target_compile_options(test_netstack_tcp_extended_cwnd PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_test_netstack_tcp_extended_cwnd
+        COMMAND test_netstack_tcp_extended_cwnd)
+    set_tests_properties(host_test_netstack_tcp_extended_cwnd PROPERTIES
+        LABELS "netstack;network;tcp;stress"
+        TIMEOUT 60)
+endif()
+
+
 
 add_executable(test_netstack_udp_dns
     test_netstack_udp_dns.c
