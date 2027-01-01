@@ -107,6 +107,24 @@ its first message, and does the same at every restart. The numbers are chosen fo
 If the kernel does not hold the first program to its budget, the test fails. An emulator can be held up by its host. If the belt
 stops and the supervisor was late too, the test tries again, at most three times.
 
+### Missed deadlines
+
+With a budget the controller has work in every period: it takes the samples that are there, gives its command and tells the kernel that
+[the work of this period is done](../kernel/scheduler/realtime.md#work-in-every-period). The end of the period is its deadline. The kernel
+counts the periods in which that did not come in time. The supervisor reads the count and writes new ones to the log, at most once a second:
+
+![The controller is late in three periods, the supervisor reports it and the belt runs on](../../assets/architecture/services/conveyor-missed-deadlines.svg)
+
+- **The supervisor only reports them.** One late command does no harm. When no command comes for 100 ms, the drive goes off without the
+  supervisor, as in the table above. Another reaction is a decision of the product.
+- **Only the controller has a deadline.** The hub and the actuator manager react to messages, so their limits are the ages above.
+- **The test makes the controller late.** It computes for 25 ms once, and with its budget it misses three deadlines by that. The supervisor has
+  to hear of at least two within 200 ms, and the belt has to run on. In QEMU that took 14 to 30 ms.
+- **With counted instructions the log has only the three deadlines of the test**, in both products, also under overload (one boot each).
+- **In real time QEMU adds many more**: 15 to 37 in three boots with one CPU, and from 124 to about 2,500 in boots with four. Nearly all of them are
+  periods in which the budget of the controller ran out. A budget is time of the clock, and when the host holds the emulator up, that counts as
+  time of the program. These numbers say nothing about a board, where a budget has to be chosen from measurements.
+
 ### Beside other programs, on four CPUs
 
 `arm64_edge_smp_conveyor_headless` is a MIX product with required budgets. The machine is one part of it:
@@ -203,7 +221,7 @@ The checks are plain C without a kernel (`policy.c`, `hub_core.c`), so host test
 
 | What | Shows |
 |---|---|
-| `arm64_rtos_mmu_lite_conveyor_headless` | the belt runs, each of the five failures switches the drive off, it stays off when everything works again, and a release starts it. With required [time budgets](#time-budgets), also under overload |
+| `arm64_rtos_mmu_lite_conveyor_headless` | the belt runs, each of the five failures switches the drive off, a late controller [is reported](#missed-deadlines), the drive stays off when everything works again, and a release starts it. With required [time budgets](#time-budgets), also under overload |
 | `arm64_edge_smp_conveyor_headless` | the same on one of four CPUs, [beside services and programs in the background](#beside-other-programs-on-four-cpus) |
 | `arm64_industrial_conveyor_headless` | the same as the first with an image that is built from the pack `industrial/conveyor` |
 | `host_test_conveyor` | controller and belt together in simulated time |

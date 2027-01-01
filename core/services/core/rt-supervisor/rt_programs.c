@@ -109,6 +109,8 @@ static bh_process_periods_v2_t rt_periods(const rt_program_t *program) {
 
 uint32_t rt_budget_used_up(const rt_program_t *program) { return rt_periods(program).budgets_used_up; }
 
+uint32_t rt_missed_deadlines(const rt_program_t *program) { return rt_periods(program).missed_deadlines; }
+
 uint32_t rt_loans_used_up(const rt_program_t *program) { return rt_periods(program).loans_used_up; }
 
 bool rt_launch_module(const char *module, uint32_t id, bool can_launch, uint32_t on_cpu, rt_program_t *out) {

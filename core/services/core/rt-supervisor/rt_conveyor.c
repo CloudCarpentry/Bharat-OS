@@ -70,6 +70,23 @@ static bh_supervised_service_t g_group;
 /* What the controller says about the answers of the sensor hub: the longest time since its last report */
 #define ANSWER_LATE_US (BH_MACHINE_CYCLE_TICKS * 1000U / 2U)
 static uint32_t g_longest_answer_us, g_answer_reports, g_late_reports;
+#if BH_BUDGET_REQUIRED
+/* Of the controller since its start, and what the log says already. The supervisor does nothing else about
+ * them: a few do no harm, and after many in a row the drive goes off by itself. */
+#define MISSED_LOG_NS (1000U * NS_PER_MS)
+static uint32_t g_missed, g_missed_logged;
+static uint64_t g_missed_log_ns;
+
+static void hear_deadlines(void) {
+    const uint64_t now = rt_now_ns();
+    g_missed = rt_missed_deadlines(&g_parts[CONTROLLER].program);
+    if (g_missed <= g_missed_logged || now - g_missed_log_ns < MISSED_LOG_NS) return;
+    char text[] = "CONVEYOR: the controller missed its deadline in 0000 periods\n";
+    rt_log_number(text, g_missed - g_missed_logged);
+    g_missed_logged = g_missed;
+    g_missed_log_ns = now;
+}
+#endif
 
 static bool tell(const rt_program_t *program, uint32_t kind, uint64_t value, uint32_t cap, uint64_t rights) {
     const bh_machine_link_t link = {.version = BH_MACHINE_LINK_VERSION, .kind = kind, .value = value};
@@ -99,6 +116,9 @@ static bool end_group(void) {
 }
 
 static bool start_group(void) {
+#if BH_BUDGET_REQUIRED
+    g_missed = g_missed_logged = 0U;
+#endif
     for (uint32_t i = 0; i < PROGRAMS; ++i) {
         part_t *part = &g_parts[i];
         *part = (part_t){0};
@@ -152,6 +172,9 @@ static void hear_group(void) {
         }
         if (!part->reported) all = false;
     }
+#if BH_BUDGET_REQUIRED
+    hear_deadlines();
+#endif
     if (!all) return;
     bh_supervision_heartbeat(&g_group, rt_now_ns());
     for (uint32_t i = 0; i < PROGRAMS; ++i) g_parts[i].reported = false;
@@ -405,6 +428,38 @@ static uint32_t run_with_loads(const load_t loads[LOADS], uint32_t failures, uin
     return after.budgets_used_up - before.budgets_used_up >= LOAD_NS / (CYCLE_US * 1000U) / 2U ? 0U : 9U;
 }
 
+#if BH_BUDGET_REQUIRED
+/* The controller computes for two periods and a half once. The supervisor has to hear of two missed
+ * deadlines, and the belt runs on, because the limits of the machine allow for more. */
+#define LATE_US (2U * CYCLE_US + CYCLE_US / 2U)
+#define LATE_PERIODS 2U
+#define LATE_LIMIT_NS (200U * NS_PER_MS)
+static bool hears_missed_deadlines(uint32_t failures) {
+    for (uint32_t tries = 0; tries < LOAD_TRIES; ++tries) {
+        if (!run_belt()) return false;
+        const uint32_t before = rt_missed_deadlines(&g_parts[CONTROLLER].program);
+        const uint64_t start = rt_now_ns();
+        uint64_t last = start, longest = 0U;
+        if (!tell(&g_parts[CONTROLLER].program, BH_MACHINE_LINK_BE_LATE, LATE_US, 0U, 0U)) return false;
+        do {
+            if (!pause_and_poll() || g_group.failures != failures) return false;
+            const uint64_t now = rt_now_ns();
+            if (now - last > longest) longest = now - last;
+            last = now;
+        } while (g_missed - before < LATE_PERIODS && last - start < LATE_LIMIT_NS);
+        if (g_missed - before >= LATE_PERIODS && look().drive_is_on != 0U) {
+            char text[] = "CONVEYOR: CONTROLLER_LATE, 0000 missed deadlines";
+            char after[] = " seen after 0000 ms, the belt runs on\n";
+            rt_log_number(text, g_missed - before);
+            rt_log_number(after, rt_ns_to_ms(last - start));
+            return true;
+        }
+        if (longest <= HELD_UP_NS) return false; /* otherwise the emulator was held up */
+    }
+    return false;
+}
+#endif
+
 /* Several rounds, so that each one needs what the last one gave back. In the last one a program of
  * the machine fails too, and is started again meanwhile. */
 static bool withstands_loads(uint32_t failures) {
@@ -502,6 +557,10 @@ bool rt_conveyor_check(void) {
         rt_log_number(texts[fault], ms);
     }
 #if BH_BUDGET_REQUIRED
+    if (!hears_missed_deadlines(FAULTS - HUB_ENDS)) {
+        rt_log("RT_SUPERVISOR_ERROR: nobody noticed the late controller\n");
+        return false;
+    }
     if (!withstands_loads(FAULTS - HUB_ENDS)) return false;
 #endif
     if (!run_belt()) return false;

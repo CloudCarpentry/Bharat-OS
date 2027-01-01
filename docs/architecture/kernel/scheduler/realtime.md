@@ -541,8 +541,8 @@ for programs.
   has a lock can get a real-time priority from one that waits, on a CPU where its program has no budget.
 - **System programs have a limit only in a product that sets [`BHARAT_SCHED_SYSTEM_BUDGET_US`](#time-for-the-system).**
   It is one limit for all of them on a CPU, and a program cannot read how much of it was used.
-- **`rt-supervisor` only checks the budgets.** Its other programs have none yet, and it has no reaction to a missed
-  deadline, because that depends on the product.
+- **Only the conveyor reports missed deadlines.** Its supervisor [writes them to the log](../../services/sensor-to-actuator.md#missed-deadlines)
+  and does nothing else, because the reaction depends on the product. Other programs of `rt-supervisor` have no budgets yet.
 - **A deadline before the end of the period is not watched.** `SCHED_POLICY_EDF`, `sched_admission_edf()` and `sched_admission_rms()` exist, but
   only kernel self-tests use them. They never give the time of an ended thread back.
 - **Only `bh_rt_mutex_t` and `PTHREAD_PRIO_INHERIT` locks have priority inheritance.** Other locks, locks between two
