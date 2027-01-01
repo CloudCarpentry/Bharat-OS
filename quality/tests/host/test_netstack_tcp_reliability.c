@@ -906,7 +906,7 @@ typedef struct {
     uint8_t *buf;
     uint32_t cap;
     uint32_t len;
-    uint16_t window;
+    uint32_t window;
     uint8_t salt;
     int enabled;
 } nsim_stream_t;
@@ -1149,7 +1149,7 @@ typedef struct {
 } ns_conn_t;
 
 static void nsim_open_conn(ns_conn_t *c, uint16_t cport, uint16_t sport,
-                           uint16_t client_wnd, uint16_t server_wnd,
+                           uint32_t client_wnd, uint32_t server_wnd,
                            uint8_t salt, uint8_t *rxbuf, uint32_t rxcap) {
     memset(c, 0, sizeof(*c));
     int srv = socket_create();
@@ -3293,6 +3293,37 @@ static void test_packet_boundary_and_mutation_regressions(void) {
     printf("PASS: test_packet_boundary_and_mutation_regressions (seed=0x010a5eed cases=100000)\n");
 }
 
+#if defined(BH_NETSTACK_EXTENDED_CWND_TEST)
+static void test_extended_cwnd_with_provisioned_resources(void) {
+    assert(TCP_CC_MAX_CWND > 65535u);
+    nsim_setup(0xA0100000u, 0x010a5eedu);
+    const uint32_t retx_slots = 128u;
+    assert(tcp_set_retx_pool_config(retx_slots, retx_slots,
+                                    retx_slots * TCP_RETX_MAX_PAYLOAD) == 0);
+    ns_conn_t c;
+    nsim_open_conn(&c, 41023u, 8123u, 262144u, 262144u, 0xE3u,
+                   g_ns_rx_big, sizeof(g_ns_rx_big));
+    socket_t *client = socket_get(c.client);
+    assert(client != NULL);
+    assert(client->tcp_peer_window > 65535u);
+
+    uint64_t start = 0u;
+    uint64_t end = 0u;
+    const uint32_t total = 200000u;
+    nsim_run(&c, 1, total, TCP_RETX_MAX_PAYLOAD, 100000u, &start, &end);
+    tcp_cc_diagnostics_t cc;
+    assert(tcp_get_cc_diagnostics(c.client, &cc) == 0);
+    assert(cc.peak_inflight_bytes > 65535u);
+    tcp_diagnostics_t td;
+    tcp_get_diagnostics(&td);
+    assert(td.retx_in_use == 0u);
+    cc_print_metric("extended-cwnd", total, start, end, td.retransmissions, &cc);
+    printf("PASS: test_extended_cwnd_with_provisioned_resources "
+           "(peak_inflight=%u bytes, retx_slots=%u)\n",
+           cc.peak_inflight_bytes, retx_slots);
+}
+#endif
+
 int main(void) {
     test_independent_checksum_reference();
     test_tx_checksum_offload_software_fallback();
@@ -3343,6 +3374,9 @@ int main(void) {
     test_reasm_repeated_socket_lifecycle();
     test_reasm_randomized_impairment();
     test_reasm_metrics_before_after_1mib();
+#if defined(BH_NETSTACK_EXTENDED_CWND_TEST)
+    test_extended_cwnd_with_provisioned_resources();
+#endif
     printf("ALL test_netstack_tcp_reliability tests PASSED\n");
     return 0;
 }
