@@ -56,6 +56,7 @@ typedef struct {
 #define FOR_INTERRUPT 0x1000U
 #define FOR_FAULT 0x1001U
 #define FOR_THREAD 0x1002U /* a thread that waited in the kernel goes on */
+#define FOR_CAPABILITY 0x10000U /* and the operation, because that system call has many */
 
 typedef struct {
   uint32_t round; /* of the recording that the records belong to */
@@ -415,8 +416,11 @@ static void report(uint32_t kind, uint32_t round) {
 int __real_cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg1);
 int __wrap_cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg1);
 int __wrap_cap_invoke(uintptr_t cap_id, uintptr_t opcode, uintptr_t arg0, uintptr_t arg1) {
-  if (opcode != BH_HOLD_OP_START && opcode != BH_HOLD_OP_REPORT)
+  if (opcode != BH_HOLD_OP_START && opcode != BH_HOLD_OP_REPORT) {
+    hold_cpu_t *cpu = my_records();
+    if (cpu && opcode < FOR_CAPABILITY) cpu->reason = FOR_CAPABILITY + opcode;
     return __real_cap_invoke(cap_id, opcode, arg0, arg1);
+  }
   const int allowed = __real_cap_invoke(cap_id, BH_BOOTSTRAP_OP_PROBE, 0U, 0U);
   if (allowed != K_OK) return allowed;
   const uint32_t round = __atomic_load_n(&g_round, __ATOMIC_ACQUIRE);

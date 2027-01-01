@@ -716,7 +716,10 @@ add_sched_test(host_test_sched_long_work_with_budgets sched/test_sched_long_work
 target_compile_definitions(host_test_sched_long_work_with_budgets PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
 add_sched_test(host_test_sched_locks sched/test_sched_locks.c)
 add_sched_test(host_test_sched_locks_one_cpu sched/test_sched_locks.c 1 MPU_ONLY)
-foreach(lock_test host_test_sched_locks host_test_sched_locks_one_cpu)
+add_sched_test(host_test_aspace_change sched/test_aspace_change.c)
+target_sources(host_test_aspace_change PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/mm/vm/aspace/aspace_change.c)
+foreach(lock_test host_test_sched_locks host_test_sched_locks_one_cpu host_test_aspace_change)
     target_sources(${lock_test} PRIVATE
         ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
         ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)

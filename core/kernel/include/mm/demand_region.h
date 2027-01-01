@@ -13,6 +13,9 @@
  * The region keeps a list of its pages. The CPU that owns the address space makes every
  * change, and calls these without the lock of the address space, because a TLB flush waits
  * for other CPUs.
+ *
+ * Calls for many pages pause between them during long work, see aspace_begin_change(). Other threads
+ * may then touch pages of the region.
  */
 
 /* Whether the program has a page at address, which must be aligned. The kernel has mappings of

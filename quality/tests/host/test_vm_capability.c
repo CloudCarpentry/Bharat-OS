@@ -10,6 +10,7 @@
 #include "mm/vm_cap_dispatch.h"
 #include "mm/vm_mapping.h"
 #include "syscall/usercopy.h"
+#include "mm/aspace_change_stub.h"
 #include <assert.h>
 #include <bharat/uapi/system/vmm.h>
 #include <stdio.h>
@@ -362,6 +363,7 @@ kstatus_t bh_cap_transfer_install(const bh_cap_locator_t *source, capability_tab
   *out = 0x20002U;
   return K_OK;
 }
+void sched_sleep(uint64_t ticks) { (void)ticks; assert(false); } /* nobody else changes anything */
 kstatus_t sched_visit_cpu(uint32_t cpu) {
   if (visit_fails) return K_ERR_BUSY;
   ++visits;

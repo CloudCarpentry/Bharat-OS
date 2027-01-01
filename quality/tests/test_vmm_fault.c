@@ -15,6 +15,7 @@
 #include "../../kernel/include/mm/mem_account.h"
 #include "../../kernel/include/mm/prot_domain.h"
 #include "sched/sched.h"
+#include "host/mm/aspace_change_stub.h"
 
 // --- Fakes for everything below the fault engine and address-space layer ---
 
