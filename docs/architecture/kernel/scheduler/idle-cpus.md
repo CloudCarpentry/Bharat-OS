@@ -39,7 +39,7 @@ Meanwhile the CPU counts as active in the space. Changes to mappings reach it as
 
 ## Counting ticks
 
-Deadlines are still counted in ticks of the own CPU. At the start of each interrupt, `sched_note_irq_origin()` adds the ticks that passed during the sleep, from the counter of the monotonic clock. Handlers can therefore use `sched_get_ticks()` as before.
+Deadlines are still counted in ticks of the own CPU. At the start of each interrupt, `sched_note_irq_origin()` adds the ticks that passed during the sleep, from the counter of the monotonic clock. Handlers can therefore use `sched_get_ticks()` as before. Only time budgets are not counted in ticks: a program that rests goes on when its period starts, also between two ticks.
 
 `hal_timer_monotonic_ticks()` is for times that several CPUs compare. It comes from the clock and no longer counts interrupts of CPU 0, which may be asleep. It counts milliseconds, to about one in a thousand.
 

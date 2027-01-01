@@ -104,8 +104,26 @@ entry is always in the queue of the CPU that has it.
 - **A message that comes in time wins.** The CPU that sends it takes the limit away. If the limit ends before the request to
   wake arrives, the entry goes, and the thread wakes with the message.
 
-The times are ticks of that CPU. All threads whose time has come wake in the same tick, however many they are. Budgets, the
+The times are ticks of that CPU. All threads whose time has come wake in the same tick, however many they are. The
 requests that CPU 0 serves for all, and the watchdog have their own ways still.
+
+### How budgets end
+
+Kernels with time budgets (profiles RT and MIX) let the timer interrupt once more before the next tick, with
+`hal_timer_set_event(when)`. That is the first of these times:
+
+- the running thread has used up its budget, the time for the system or the time for locks,
+- a period starts.
+
+`sched_budget_set_timer()` works it out after each switch and each tick, from a few numbers of the own CPU. The timer is only
+touched if that time is before the next tick, which has to look at the budgets anyway. An idle CPU without a tick wakes only for a
+program that wants to run or has a deadline.
+
+- **The tick stays as it is.** An event does not move it, counts no time and ends no turn.
+- **Kernel code is not interrupted.** The event is then served when the thread leaves the kernel, sleeps or pauses long work.
+- **A lost or early interrupt does no harm.** The next tick finds a budget that is used up. After an early one the timer is set
+  again.
+- **Kernels without budgets have none of this.**
 
 ## 3. Hardware capabilities and fallback
 
