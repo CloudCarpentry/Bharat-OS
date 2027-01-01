@@ -13,6 +13,13 @@ static bp_event_t g_events[BP_MAX_EVENTS];
 static int demo_read_events(bp_ctx_t* c, bp_bwr_t* bwr, uint32_t expected) {
     int n = bp_parse_events(c, (uint32_t)bwr->read_consumed,
                             g_events, BP_MAX_EVENTS);
+    if (n > 0) {
+        for (int i = 0; i < n; i++) {
+            if (g_events[i].data_buffer) {
+                (void)bp_free_buffer(c, g_events[i].data_buffer);
+            }
+        }
+    }
     if (n != (int)expected) {
         printf("    event parse mismatch: pid=%u has_service=%d got=%d expected=%u read_consumed=%llu\n",
                c->proto.caller_pid, c->proto.has_service,
@@ -136,12 +143,20 @@ int main(void) {
                               &one, 1U, 0, &bwr);
     assert(full_rc == ANDROID_BINDER_PROTO_ERR_QUEUE_FULL);
     for (uint32_t i = 0; i < ANDROID_BINDER_QUEUE_CAPACITY; i++) {
-        assert(bp_ctx_read(&server, 512, &bwr) == 0);
+        int _r = bp_ctx_read(&server, 512, &bwr);
+        assert(_r == 0);
+        int _ne = bp_parse_events(&server, (uint32_t)bwr.read_consumed, g_events, BP_MAX_EVENTS);
+        assert(_ne >= 1);
+        for (int i = 0; i < _ne; i++) if (g_events[i].data_buffer) (void)bp_free_buffer(&server, g_events[i].data_buffer);
     }
     assert(bp_ctx_send(&c1, 1, 0xAAA0U,
                        ANDROID_BINDER_TRANSACTION_TF_ONE_WAY,
                        &one, 1U, 512, &bwr) == 0);
-    assert(bp_ctx_read(&server, 512, &bwr) == 0);
+    int _rr = bp_ctx_read(&server, 512, &bwr);
+    assert(_rr == 0);
+    int _ne2 = bp_parse_events(&server, (uint32_t)bwr.read_consumed, g_events, BP_MAX_EVENTS);
+    assert(_ne2 >= 1);
+    for (int i = 0; i < _ne2; i++) if (g_events[i].data_buffer) (void)bp_free_buffer(&server, g_events[i].data_buffer);
     printf("  [8] queue exhaustion rejected (%d); recovered after drain\n", full_rc);
 
     /* 9. Service destruction and stale-handle rejection. */
