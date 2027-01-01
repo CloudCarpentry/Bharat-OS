@@ -168,6 +168,36 @@ static void test_lost_interrupt(void) {
   assert(sched_current_thread() == a);
 }
 
+/* Long work in the kernel with interrupts off: the tick that it kept waiting is counted when the work
+ * ends. The interrupt still comes, and must not count it again. */
+static void test_late_tick_counts_once(void) {
+  begin();
+  bh_thread_t *a = add_thread(20U);
+  bh_thread_t *b = add_thread(10U);
+  sched_reschedule();
+  const sched_rq_t *rq = rq_of(0U);
+  const uint64_t start = g_now, ticks = rq->total_ticks;
+  for (uint32_t i = 0; i < 20U; ++i) {
+    const uint64_t from = start + i * 4U * MS;
+    run_with_timer(from + 1100U * US, true); /* the tick at 1 ms waits for the kernel */
+    assert(rq->deferred_ticks == 1U);
+    g_now = from + 2050U * US; /* the one at 2 ms for the CPU */
+    sched_reschedule();
+    assert(rq->total_ticks == ticks + i * 4U + 2U);
+    sched_on_timer_tick();
+    g_tick_at[0] = from + 3U * MS;
+    assert(rq->total_ticks == ticks + i * 4U + 2U && rq->tick_time == from + 2U * MS);
+
+    assert(sched_current_thread() == a);
+    sched_sleep_until(from + 2900U * US);
+    run_with_timer(from + 2900U * US - 1U, false);
+    assert(sched_current_thread() == b); /* not too early */
+    run_with_timer(from + 2900U * US, false);
+    assert(sched_current_thread() == a);
+    run_with_timer(from + 4U * MS, false);
+  }
+}
+
 /* Random times, against what each thread asked for */
 static void test_random_times(void) {
   for (uint32_t seed = 1U; seed <= 10U; ++seed) {
@@ -205,6 +235,7 @@ int main(void) {
   test_woken_before();
   test_idle_cpu();
   test_lost_interrupt();
+  test_late_tick_counts_once();
   test_random_times();
   printf("sched exact waits: ok\n");
   return 0;

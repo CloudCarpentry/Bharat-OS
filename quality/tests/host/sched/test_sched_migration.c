@@ -198,10 +198,10 @@ static void test_a_turn_without_end_does_not_keep_others_out(void) {
   const uint64_t before = rq->total_ticks;
   for (uint32_t i = 0; i < 2U * SCHED_DEFAULT_SLICE_TICKS; ++i) {
     sched_note_irq_origin(true);
-    sched_on_timer_tick();
+    next_tick();
   }
   sched_note_irq_origin(false);
-  sched_on_timer_tick();
+  next_tick();
   assert(rq->total_ticks == before + 2U * SCHED_DEFAULT_SLICE_TICKS + 1U);
   assert(rq->current_thread == computes);
 }
@@ -520,7 +520,7 @@ static void test_priority_and_wake_follow_the_owner(void) {
   /* A tick that arrived in the system call ends the sleep before it began. The thread
    * keeps the CPU and must be RUNNING, or its next preemption would not queue it. */
   rq_of(1U)->deferred_ticks = 2U;
-  sched_sleep(1U);
+  sched_sleep_until(g_now);
   assert(rq_of(1U)->current_thread == t && t->state == THREAD_STATE_RUNNING);
   run_all(20U);
   assert_settled_on(t, 1U);
@@ -1850,7 +1850,7 @@ static uint32_t check_deadlines(uint32_t cpu, bh_thread_t *const *threads, uint3
     const thread_slot_t *slot = sched_find_thread_slot_by_tid(t->thread_id);
     assert(slot->is_timed == (t->state == THREAD_STATE_SLEEPING || t->state == THREAD_STATE_BLOCKED));
     if (t->owner_cpu != cpu || !slot->is_timed) continue;
-    assert(slot->deadline.when > rq->total_ticks);
+    assert(slot->deadline.when > sched_time_now(rq));
     if (slot->deadline.when < earliest) earliest = slot->deadline.when;
     ++timed;
   }
@@ -1874,6 +1874,7 @@ static void test_deadlines_while_threads_move(void) {
     random = random * 1103515245U + 12345U;
     const uint32_t pick = random >> 8U;
     const uint32_t cpu = round % CPUS;
+    if (cpu == 0U) g_now += MS;
     if (cpu == CPUS - 1U && (round / 200U) % 5U == 0U) continue; /* it stands still */
     tick(cpu);
     const uint32_t timed = check_deadlines(cpu, threads, THREADS);
@@ -1904,6 +1905,7 @@ static void test_deadlines_while_threads_move(void) {
   assert(most > 5U && timeouts > 100U && moved > 100U);
   /* All of them wake up in the end */
   for (uint32_t i = 0U; i < 200U; ++i) {
+    g_now += MS;
     for (uint32_t cpu = 0U; cpu < CPUS; ++cpu) {
       tick(cpu);
       (void)check_deadlines(cpu, threads, THREADS);
@@ -2005,7 +2007,7 @@ static void test_timer_during_an_idle_interrupt(void) {
   g_after_switch = timer_ends_the_sleep_again;
   sched_note_irq_origin(true);
   sched_handle_ipi(HAL_IPI_RESCHEDULE);
-  assert(rq->total_ticks == start + 3U && rq->deferred_ticks == 0U && !rq->tick_counted);
+  assert(rq->total_ticks == start + 3U && rq->deferred_ticks == 0U);
 }
 
 /* All CPUs take their timer interrupts when they are due. */

@@ -702,6 +702,9 @@ kstatus_t sched_end_period(void) {
     if (cpu != home) visit_ends(thread, home);
     if (until == 0U) return status;
     sched_sleep_until(until); /* at home, where the end of the program finds it */
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    if (bh_hold_started_late) bh_hold_started_late(hal_timer_read_counter() - until);
+#endif
     if (cpu != home && sched_visit_cpu(cpu) == K_OK) {
         /* The tick of that CPU may come later than the one here */
         hal_irq_state_t irq_state = hal_irq_save_disable();

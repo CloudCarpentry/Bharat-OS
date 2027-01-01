@@ -57,15 +57,13 @@ static void sched_tick_add_passed(sched_rq_t *rq, uint64_t now) {
   }
 }
 
-/* One interrupt of the timer. It comes once, however many ticks passed while interrupts were off. */
+/* In an interrupt of the timer, or when one is served that came in the kernel. It may stand for
+ * several ticks, or for none: an interrupt that waited may find its tick counted already. */
 void sched_tick_count(sched_rq_t *rq) {
-  const uint64_t before = rq->total_ticks;
-  if (rq->deferred_ticks == 0U) { /* those are still to come, one by one */
-    sched_tick_add_passed(rq, hal_timer_read_counter());
-  }
-  if (rq->total_ticks == before) { /* the timer was a little early */
+  if (rq->tick_length == 0U) {
     rq->total_ticks++;
-    rq->tick_time += rq->tick_length;
+  } else {
+    sched_tick_add_passed(rq, hal_timer_read_counter());
   }
 }
 
@@ -117,8 +115,7 @@ uint64_t sched_time_now(const sched_rq_t *rq) {
   if (rq->tick_length == 0U) {
     return rq->total_ticks;
   }
-  const uint64_t now = hal_timer_read_counter();
-  return now > rq->tick_time ? now : rq->tick_time; /* the timer may have been a little early */
+  return hal_timer_read_counter();
 }
 
 uint64_t sched_time_after_ticks(uint64_t ticks) {
@@ -205,10 +202,6 @@ void sched_tick_prepare_idle(void) {
   sched_rq_t *rq = sched_local_rq();
   if (!rq->tick_running || !rq->idle_for_a_tick || rq->tick_length == 0U) {
     return;
-  }
-  if (!rq->tick_stopped) {
-    const uint64_t start = hal_timer_read_counter();
-    if (start < rq->tick_time) rq->tick_time = start;
   }
   const uint64_t until = sched_idle_until(rq);
   if (rq->tick_stopped && rq->tick_stopped_until <= until) {

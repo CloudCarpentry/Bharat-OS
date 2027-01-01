@@ -473,7 +473,6 @@ typedef struct sched_rq {
     uint32_t deferred_ticks; /* ticks that interrupted kernel code */
     bool tick_running;
     bool tick_stopped;    /* the timer waits for a deadline of the idle CPU instead; read by all */
-    bool tick_counted;    /* the next tick to account is part of total_ticks already */
     bool idle_for_a_tick; /* no other thread ran since the last tick */
     uint64_t tick_time;   /* counter of the clock when total_ticks last changed */
     uint64_t tick_length; /* counter steps per tick */

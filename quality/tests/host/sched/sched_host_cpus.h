@@ -228,6 +228,12 @@ static inline void tick(uint32_t cpu) {
   sched_reschedule();
 }
 
+/* On this CPU, without the choice that follows a tick in tick() */
+static inline void next_tick(void) {
+  g_now += BH_KTIME_NS_PER_MS;
+  sched_on_timer_tick();
+}
+
 static inline void run_all(uint32_t rounds) {
   for (uint32_t i = 0; i < rounds; ++i) {
     g_now += BH_KTIME_NS_PER_MS;

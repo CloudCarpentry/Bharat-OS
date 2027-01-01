@@ -595,11 +595,7 @@ static void sched_wake_due(sched_rq_t *rq) {
 /* Advance time by one tick, and by those that were lost before it, and wake threads whose deadline has passed. */
 static void sched_account_tick(uint32_t core) {
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
-  if (rq->tick_counted) {
-    rq->tick_counted = false;
-  } else {
-    sched_tick_count(rq);
-  }
+  sched_tick_count(rq);
   sched_budget_tick(rq);
 
   sched_publish_load(&g_cpu_locals[core].runqueue);
@@ -672,7 +668,6 @@ void sched_on_timer_tick(void) {
 
   if (rq->tick_stopped) { /* the end of a long sleep, not a further tick */
     sched_tick_restart(rq);
-    rq->tick_counted = true;
   }
 
   /* Replayed at the next reschedule */
