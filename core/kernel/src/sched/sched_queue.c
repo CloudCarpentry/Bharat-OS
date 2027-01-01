@@ -73,16 +73,20 @@ process_slot_t *sched_find_free_process_slot(void) {
   return &slots[idx];
 }
 
-void sched_deadline_begin(thread_slot_t *slot, uint64_t tick) {
+void sched_deadline_begin(thread_slot_t *slot, uint64_t time) {
   if (!slot || slot->is_timed) {
     return;
   }
   if (slot->thread.owner_cpu != sched_current_core_or_panic()) {
     kernel_panic("sched_deadline_begin: core ownership violation");
   }
-  slot->deadline.when = tick;
-  sched_deadline_add(&sched_local_rq()->deadlines, &slot->deadline);
+  sched_rq_t *rq = sched_local_rq();
+  slot->deadline.when = time;
+  sched_deadline_add(&rq->deadlines, &slot->deadline);
   slot->is_timed = true;
+  if (sched_deadline_first(&rq->deadlines) == &slot->deadline) {
+    sched_set_timer(rq);
+  }
 }
 
 void sched_deadline_end(thread_slot_t *slot) {

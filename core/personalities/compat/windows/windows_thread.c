@@ -451,9 +451,7 @@ bh_operation_result_t win_sys_nt_delay_execution(bh_syscall_ctx_t *ctx) {
     const uint64_t deadline = (delay_ns > UINT64_MAX - now) ? UINT64_MAX : (now + delay_ns);
 
     while (bh_ktime_now() < deadline) {
-        const uint64_t remaining = deadline - bh_ktime_now();
-        const uint64_t ticks = sched_ticks_for_ns(remaining);
-        sched_sleep(ticks != 0U ? ticks : 1U);
+        sched_sleep_until(sched_time_at_ns(deadline));
     }
 
     return bh_op_result_value(NT_STATUS_SUCCESS);

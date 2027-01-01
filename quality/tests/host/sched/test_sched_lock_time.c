@@ -216,7 +216,7 @@ static void test_budget_with_a_long_period(void) {
     compute_for(1U);
     g_cpu = 1U;
     if (rq_of(1U)->current_thread != g_holder) {
-      assert(sched_budget_next_tick(rq_of(1U)) <= sched_tick_now(rq_of(1U)) + 10U);
+      assert(sched_budget_ends_idle() <= g_now + 10U * BH_KTIME_NS_PER_MS);
       idle++;
     }
     g_cpu = 0U;

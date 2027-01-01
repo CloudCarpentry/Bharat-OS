@@ -33,9 +33,9 @@ Subdivide existing BH-KRN-007 (P0) rather than introduce a second timer subsyste
 
 | ID | Priority | Depends on | Scope / acceptance |
 |---|---|---|---|
-| BH-KRN-007B | P0 | 007A/D | Bounded per-core queue: insert/cancel/rearm/expiry/migration, overflow and capacity; qualified tick fallback, earliest deadline while idle/active. Built for sleeps and limited waits, in ticks, QEMU only |
+| BH-KRN-007B | P0 | 007A/D | Bounded per-core queue: insert/cancel/rearm/expiry/migration, overflow and capacity; qualified tick fallback, earliest deadline while idle/active. Built for sleeps and limited waits, QEMU only |
 | BH-KRN-007C (built, QEMU only, without TSC-deadline) | P0 | 007A and agreed HAL semantics | Actual absolute comparator where supported: x86 feature detection, ARM absolute compare, RISC-V Sstc/SBI/local; mask, wake, failure and long-arm tests |
-| BH-KRN-007F | P0 | 007B/C | Sleep, wait-set, IPC, futex timer, time-slice and budget release/exhaustion; same semantics across CPU migration, no early wake, deadline miss evidence. Built for the end of a budget and the start of a period, QEMU only |
+| BH-KRN-007F | P0 | 007B/C | Sleep, wait-set, IPC, futex timer, time-slice and budget release/exhaustion; same semantics across CPU migration, no early wake, deadline miss evidence. Built for budgets, periods, sleeps, futexes and wait sets, QEMU only. Messages and time slices still count ticks |
 | BH-KRN-007G | P1 | 007F | Strict RT admission including IRQ and nonpreemptible cost; MIX isolation, priority inversion and contention, physical latency qualification |
 
 Proposed order, from the measurements of [BH-RT-ADMISSION-001D](../reviews/BH-RT-ADMISSION-001D-interference-and-exact-time.md#the-steps): 007A, then 007C under the existing tick, then 007B, then 007F with budgets first.

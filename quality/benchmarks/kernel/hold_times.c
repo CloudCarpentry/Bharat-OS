@@ -35,11 +35,12 @@ enum {
   /* What an interrupt takes from a program with a real-time priority, until the program goes on or
    * another thread does. It is charged to that program. */
   HOLD_TICK,
-  HOLD_EVENT,   /* the timer, for the end or the start of a time budget */
+  HOLD_EVENT,   /* the timer between two ticks, for a sleep, a wait or a time budget */
   HOLD_MESSAGE, /* of another CPU */
   HOLD_DEVICE,
   HOLD_WINDOW, /* all of these together in HOLD_WINDOW_NS, where anything was taken */
   HOLD_OVER,   /* how much longer than its budget a program ran in one period */
+  HOLD_LATE,   /* how long after the start of its period a program ran again */
   HOLD_KINDS
 };
 
@@ -256,14 +257,12 @@ void __wrap_sched_on_timer_tick(void) {
   __real_sched_on_timer_tick();
 }
 
-#if SCHED_HAS_BUDGETS
 void __real_sched_on_timer_event(void);
 void __wrap_sched_on_timer_event(void);
 void __wrap_sched_on_timer_event(void) {
   interrupt_is(HOLD_EVENT);
   __real_sched_on_timer_event();
 }
-#endif
 
 void __real_sched_handle_ipi(hal_ipi_reason_t reason);
 void __wrap_sched_handle_ipi(hal_ipi_reason_t reason);
@@ -272,11 +271,14 @@ void __wrap_sched_handle_ipi(hal_ipi_reason_t reason) {
   __real_sched_handle_ipi(reason);
 }
 
-void bh_hold_ran_over(uint64_t steps) {
+static void record_steps(uint32_t kind, uint64_t steps) {
   hold_cpu_t *cpu = my_records();
   const uint64_t freq = hal_timer_read_freq();
-  if (cpu && freq != 0U) record(cpu, HOLD_OVER, 0U, steps * 1000000U / freq * 1000U, 0U);
+  if (cpu && freq != 0U) record(cpu, kind, 0U, steps * 1000000U / freq * 1000U, 0U);
 }
+
+void bh_hold_ran_over(uint64_t steps) { record_steps(HOLD_OVER, steps); }
+void bh_hold_started_late(uint64_t steps) { record_steps(HOLD_LATE, steps); }
 
 static bool is_idle(void) {
   const sched_rq_t *rq = &g_cpu_locals[hal_cpu_get_id()].runqueue;
@@ -376,7 +378,8 @@ static size_t put_number(char *line, size_t n, uint64_t value, uint32_t base) {
 /* Name, samples, p50, p95, p99 and the longest in nanoseconds, and where in hexadecimal */
 static void report(uint32_t kind, uint32_t round) {
   static const char *const names[HOLD_KINDS] = {"interrupts_off", "lock_held", "in_kernel", "tick",
-                                                 "event", "message", "device", "window", "over_budget"};
+                                                 "event", "message", "device", "window", "over_budget",
+                                                 "late_start"};
   static const uint32_t percents[] = {50U, 95U, 99U};
   static uint64_t samples[HOLD_PLACES];
   uint64_t count = 0U, longest = 0U;

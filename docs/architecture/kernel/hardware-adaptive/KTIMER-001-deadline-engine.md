@@ -104,13 +104,27 @@ entry is always in the queue of the CPU that has it.
 - **A message that comes in time wins.** The CPU that sends it takes the limit away. If the limit ends before the request to
   wake arrives, the entry goes, and the thread wakes with the message.
 
-The times are ticks of that CPU. All threads whose time has come wake in the same tick, however many they are. The
-requests that CPU 0 serves for all, and the watchdog have their own ways still.
+The times are values of the counter of the clock. The timer interrupts for the first one, also between two ticks
+(`sched_set_timer()`, `hal_timer_set_event()`):
+
+| Who waits | When it ends |
+|---|---|
+| Linux sleeps, futexes, `poll`, `epoll_wait` and signals with a limit. Windows sleeps and waits. Sets of wait sources. The start of a period | At the time, in steps of the clock, rounded up |
+| Who counts ticks: native sleeps, native waits for a word of memory, messages, locks with priority inheritance | At that tick, as before |
+
+- **Nothing ends early.** A time in nanoseconds becomes steps in one place, `sched_time_at_ns()`, and is rounded up.
+- **At most 16 threads wake in one interrupt.** The timer interrupts again at once for the others, so that the interrupts are
+  not off for long.
+- **Only a better thread interrupts the running one.** An equal one waits for the end of the turn. Turns still count ticks.
+- **Kernel code is not interrupted.** The time is then served when the thread leaves the kernel, sleeps or pauses long work.
+- **A lost interrupt does no harm.** The next tick wakes who is due.
+- **Without a clock** the times are ticks, and the timer has no events.
+
+The requests that CPU 0 serves for all, and the watchdog have their own ways still, in ticks.
 
 ### How budgets end
 
-Kernels with time budgets (profiles RT and MIX) let the timer interrupt once more before the next tick, with
-`hal_timer_set_event(when)`. That is the first of these times:
+In kernels with time budgets (profiles RT and MIX) the timer also interrupts before the next tick for the first of these times:
 
 - the running thread has used up its budget, the time for the system or the time for locks,
 - a period starts.
@@ -120,10 +134,8 @@ touched if that time is before the next tick, which has to look at the budgets a
 program that wants to run or has a deadline.
 
 - **The tick stays as it is.** An event does not move it, counts no time and ends no turn.
-- **Kernel code is not interrupted.** The event is then served when the thread leaves the kernel, sleeps or pauses long work.
 - **A lost or early interrupt does no harm.** The next tick finds a budget that is used up. After an early one the timer is set
   again.
-- **Kernels without budgets have none of this.**
 
 ## 3. Hardware capabilities and fallback
 

@@ -9,7 +9,8 @@ All numbers are from QEMU. Nothing here is a proven longest time, a time of a re
 ## In short
 
 - **Since step 4a of the plan, budgets end when they are used up** and no longer at the next tick. [What changed](#after-step-4a)
-  is at the end of the measurements. The next four points are from before that step.
+  is at the end of the measurements. **Since step 4b, a program that waits for its next period wakes at its start.**
+  [What changed](#after-step-4b) follows there. The next four points are from before these steps.
 - **Budgets hold on average, not in each period.** A program is stopped at a tick, so it runs up to one tick longer than it may.
   Counted without the noise of the emulator that is 0.49 ms in the median and 1.07 ms at most, with a tick of 1 ms.
 - **That lateness is the largest part of the model that better timers remove.** With it, not even the MIX conveyor of part C can be
@@ -42,7 +43,7 @@ All numbers are from QEMU. Nothing here is a proven longest time, a time of a re
 | 11 | A lock of another thread of its own program | Enforced for the CPU time | Priority inheritance, and `BHARAT_SCHED_LOCK_BUDGET_US`. How long the lock is held is an assumption about the program |
 | 12 | Interrupts of devices | Not limited | None reached these CPUs in the test, because the devices of the targets interrupt CPU 0. Nothing in the kernel forbids it |
 | 13 | A request to a service | Not limited | It waits in the order of arrival, and the service works with its own priority. Do not ask services inside a control loop |
-| 14 | A start of the period that comes late | Measured | Up to a tick, and line 9 |
+| 14 | A start of the period that comes late | Measured | Line 9. Before step 4b also up to a tick |
 | 15 | Caches, memory and buses that CPUs share | Assumed | QEMU has none of it. A MIX product must measure with load on all CPUs of the board |
 | 16 | Firmware, a hypervisor, and changes of the clock rate | Assumed | The kernel cannot see time that they take. It charges by the clock, so that counts as used by the program |
 
@@ -145,7 +146,7 @@ In the real-time profile 4 of 1,500 periods were too late before and 2 after, in
 
 - **What is left is the kernel itself**: the way from the interrupt to the switch, or the system call that the program was in.
   Another boot of the same kernel had 216 µs as its longest time in the mixed profile, and 118 µs in the real-time one.
-- **The start of a period is as late as before.** A program that waits for it sleeps until a tick. Step 4b changes that. In this
+- **The start of a period is as late as before.** A program that waits for it sleeps until a tick. [Step 4b](#after-step-4b) changes that. In this
   benchmark the start depends on how the periods lie between the ticks, so the median of single boots differs a lot, before and after.
 - **The timer interrupts up to twice more in each period of a program**, for its end and its start, and not at all if that is at a
   tick.
@@ -166,9 +167,57 @@ late:
 kernel in one piece has to be added, and that was up to 1.4 ms here. Then the controller does not fit either, and step 4b
 alone will not change that for these two. So the next step for a product is that kernel work, or a little less of the CPU for its programs.
 
+### After step 4b
+
+Sleeps and waits now end at their time. The benchmark also got a better line: how long after the start of its period a program runs
+again. The old line, the start of a period, compares each start with the soonest one, so it depends on how the periods lie between the ticks.
+
+With counted instructions, one boot before and one after, in µs:
+
+| Profile | What | Kernel | p50 | p95 | p99 | Longest |
+|---|---|---|---:|---:|---:|---:|
+| Mixed | Ran again after the start of its period | before | 918 | 1,169 | 1,169 | 1,169 |
+| Mixed | Ran again after the start of its period | after | 295 | 295 | 400 | 400 |
+| Real time | Ran again after the start of its period | before | 786 | 1,049 | 1,049 | 1,111 |
+| Real time | Ran again after the start of its period | after | 131 | 133 | 133 | 133 |
+
+In emulated time, three boots before and three after on the same computer, in µs:
+
+| Profile | What | Kernel | p50 | p95 | p99 | Longest |
+|---|---|---|---:|---:|---:|---:|
+| Mixed | Ran again after the start of its period | before | 1,180 | 2,884 | 4,719 | 7,148 |
+| Mixed | Ran again after the start of its period | after | 721 | 1,966 | 2,359 | 2,832 |
+| Real time | Ran again after the start of its period | before | 1,835 | 5,243 | 7,864 | 11,451 |
+| Real time | Ran again after the start of its period | after | 918 | 2,097 | 2,621 | 3,661 |
+
+No period was too late in any of these boots.
+
+- **What is left is the kernel in one piece.** The timer interrupts on time, and the program runs once the kernel has finished what it
+  does for another one.
+- **The overrun of budgets stays as it was**, with up to 69 µs in the mixed profile and 163 µs in the real-time one, counted.
+- **The benchmark found a fault in the count of ticks.** After work in the kernel that kept interrupts off for longer than a tick, one
+  tick was counted twice. The count then ran ahead of the clock, and sleeps ended up to a tick early, also before this step.
+  [Only the clock counts now](../architecture/kernel/scheduler/idle-cpus.md#lost-ticks).
+
+**The calculation for the MIX conveyor** is now the last column of the [table above](#after-step-4a): only the overruns are left, 0.22 ms
+for each more urgent program, which is more than this step measured. The late start is the time of the kernel in one piece, which has to
+be added once. It was up to 1.4 ms in step 4a and 1.0 ms here:
+
+| Program | Left for the kernel | Overruns | With 1.4 ms of the kernel | Fits |
+|---|---:|---:|---:|---|
+| Supervisor | 8.7 ms | 0 ms | 1.4 ms | Yes |
+| Load | 5.7 ms | 0.2 ms | 1.6 ms | Yes |
+| Simulator | 4.2 ms | 0.4 ms | 1.8 ms | Yes |
+| Actuator manager | 3.2 ms | 0.7 ms | 2.1 ms | Yes |
+| Controller | 2.2 ms | 0.9 ms | 2.3 ms | **No**, by 0.1 ms |
+| Sensor hub | 1.2 ms | 1.1 ms | 2.5 ms | **No** |
+
+**So the calculation still refuses the set**, and the timer is no longer the reason. System call 6 in one piece is. Until that is shorter, a
+product gives away less of this CPU: 1.3 ms in 10 less for the programs is just enough with these numbers, which are from QEMU and not from a board.
+
 ## The plan for ADR-060
 
-ADR-060 was **accepted** on 2026-12-31, with the answers below. Steps 1 to 4a are built. Each other step is a pull request of its own.
+ADR-060 was **accepted** on 2026-12-31, with the answers below. All steps are built, each as a pull request of its own.
 
 ### What the code did before step 1
 
@@ -197,7 +246,7 @@ each change.
 | **2. BH-KRN-007C**, one absolute time for each CPU | `hal_timer_set_deadline(steps)`: the comparator of ARM, `stimecmp` or the firmware on RISC-V, the TSC deadline on x86_64, and the countdown where there is nothing better. A time in the past interrupts at once | A test on each port sets times that are near, far, past and behind a wrap, and no interrupt is early. The tick runs on top of it, and all existing boots pass |
 | **3. BH-KRN-007B**, one queue for each CPU | The next thing that a CPU has to do at a time. The entry is in the thread or the budget, so there is no memory to run out of. An ordered list for small kernels, a heap for others. Only the CPU itself changes its queue, others send a message | Host tests with random orders against a simple model, moves between CPUs, a stopped CPU. No list is walked in a tick any more. Size on RISC-V 32 before and after |
 | **4a. BH-KRN-007F**, budgets | The end of a budget, of the time for the system and of the time for locks, and the start of a period use the queue | The overrun in the test above falls from a tick to the length of an interrupt. The MIX calculation is done again. [Done](#after-step-4a). A CPU has at most 7 budgets, so it remembers their first time and needs no queue for them |
-| **4b. BH-KRN-007F**, sleeps and time limits | Sleeps, waits, messages, futexes and turns. The meaning of the interface stays | Nothing ends early, on all ports. Fewer interrupts on a CPU that computes alone |
+| **4b. BH-KRN-007F**, sleeps and time limits | Sleeps, waits, messages, futexes and turns. The meaning of the interface stays | Nothing ends early, on all ports. Fewer interrupts on a CPU that computes alone. [Done](#after-step-4b) for what is given as a time. Messages and native sleeps count ticks, because the interface does. Turns count ticks too, so a CPU that computes alone still has its tick |
 
 Why the clock comes before the queue: a queue of exact times on a clock with a guessed rate is exactly wrong. Why the comparator comes
 before the queue: it can be tested alone, under the tick that exists. Budgets come before sleeps, because that is where the measured

@@ -515,19 +515,8 @@ uint32_t sched_budget_rivals(const sched_rq_t *rq) {
     return rivals;
 }
 
-/* From sched_tick_now() on, the first tick at `time` or later. tick_time is behind the clock by the
- * ticks that this CPU has not counted yet. */
-static uint64_t ticks_until(const sched_rq_t *rq, uint64_t time) {
-    if (rq->tick_length == 0U) return 1U;
-    const uint64_t now = hal_timer_read_counter();
-    uint64_t last = rq->tick_time;
-    if (now > last) last += (now - last) / rq->tick_length * rq->tick_length;
-    if (time <= last) return 0U;
-    return (time - last + rq->tick_length - 1U) / rq->tick_length;
-}
-
-/* When somebody may run again on an idle CPU, or misses a deadline. UINT64_MAX is never. */
-static uint64_t ends_idle(const cpu_budgets_t *budgets) {
+uint64_t sched_budget_ends_idle(void) {
+    const cpu_budgets_t *budgets = &g_budgets[hal_cpu_get_id()];
     uint64_t next = UINT64_MAX;
     bool rests = false;
     for (uint32_t i = 1U; budgets->used != 0U && i < SLOTS; ++i) {
@@ -544,11 +533,6 @@ static uint64_t ends_idle(const cpu_budgets_t *budgets) {
     (void)rests;
 #endif
     return next;
-}
-
-uint64_t sched_budget_next_tick(const sched_rq_t *rq) {
-    const uint64_t next = ends_idle(&g_budgets[hal_cpu_get_id()]);
-    return next == UINT64_MAX ? next : sched_tick_now(rq) + ticks_until(rq, next);
 }
 
 /* When the time that the running thread uses will be used up. It is charged from charged_until on. */
@@ -570,32 +554,30 @@ static uint64_t runs_out(const sched_rq_t *rq, uint32_t cpu) {
     return UINT64_MAX;
 }
 
-static __attribute__((noinline)) void set_timer(const sched_rq_t *rq, uint32_t cpu) {
+static bool has_budgets(const cpu_budgets_t *budgets) {
+#if SCHED_LIMITS_LENT
+    if (budgets->lock.started) return true;
+#endif
+    return budgets->used != 0U;
+}
+
+uint64_t sched_budget_next_event(const sched_rq_t *rq) {
+    const uint32_t cpu = hal_cpu_get_id();
     const cpu_budgets_t *budgets = &g_budgets[cpu];
-    uint64_t next;
-    if (rq->tick_stopped) {
-        next = ends_idle(budgets);
-    } else {
-        next = runs_out(rq, cpu);
-        if (budgets->used != 0U) note_time(&next, budgets->starts);
+    if (!has_budgets(budgets)) return UINT64_MAX;
+    uint64_t next = runs_out(rq, cpu);
+    if (budgets->used != 0U) note_time(&next, budgets->starts);
 #if SCHED_KEEPS_SYSTEM_TIME
-        if (budgets->system.used_up) note_time(&next, budgets->system.next);
+    if (budgets->system.used_up) note_time(&next, budgets->system.next);
 #endif
 #if SCHED_LIMITS_LENT
-        if (budgets->lock.used_up) note_time(&next, budgets->lock.next);
+    if (budgets->lock.used_up) note_time(&next, budgets->lock.next);
 #endif
-    }
-    hal_timer_set_event(next);
+    return next;
 }
 
 void sched_budget_set_timer(sched_rq_t *rq) {
-    const uint32_t cpu = hal_cpu_get_id();
-#if SCHED_LIMITS_LENT
-    if (g_budgets[cpu].used == 0U && !g_budgets[cpu].lock.started) return;
-#else
-    if (g_budgets[cpu].used == 0U) return;
-#endif
-    if (rq->tick_running && !rq->timer_event) set_timer(rq, cpu);
+    if (has_budgets(&g_budgets[hal_cpu_get_id()])) sched_set_timer(rq);
 }
 
 static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint64_t program_id,
@@ -698,17 +680,6 @@ static kstatus_t end_period_here(const bh_process_t *program, uint64_t *until) {
     return late ? K_ERR_TIMEOUT : K_OK;
 }
 
-static void sleep_until(uint64_t time) {
-    hal_irq_state_t irq_state = hal_irq_save_disable();
-    const bh_thread_t *thread = sched_current_thread();
-    const uint64_t ticks = ticks_until(sched_local_rq(), time);
-    sched_sleep(ticks != 0U ? ticks : 1U);
-    /* Ticks need not come at the same moments as before some were lost. Only a host test, which
-     * cannot switch stacks, comes back here as another thread. */
-    if (hal_timer_read_counter() < time && sched_current_thread() == thread) sched_sleep(1U);
-    hal_irq_restore(irq_state);
-}
-
 /* From now on the thread can be ended while it sleeps */
 static void visit_ends(bh_thread_t *thread, uint32_t home) {
     (void)sched_visit_cpu(home);
@@ -730,7 +701,10 @@ kstatus_t sched_end_period(void) {
     status = end_period_here(program, &until);
     if (cpu != home) visit_ends(thread, home);
     if (until == 0U) return status;
-    sleep_until(until); /* at home, where the end of the program finds it */
+    sched_sleep_until(until); /* at home, where the end of the program finds it */
+#if defined(BHARAT_RESPONSE_BENCHMARK)
+    if (bh_hold_started_late) bh_hold_started_late(hal_timer_read_counter() - until);
+#endif
     if (cpu != home && sched_visit_cpu(cpu) == K_OK) {
         /* The tick of that CPU may come later than the one here */
         hal_irq_state_t irq_state = hal_irq_save_disable();

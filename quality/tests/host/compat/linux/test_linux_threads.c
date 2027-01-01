@@ -35,7 +35,7 @@ static char g_log[256]; /* what the kernel was asked, in order */
 static uint32_t g_creates_fail;
 static kstatus_t g_copy_status, g_release_status;
 static bool g_pointer_refused;
-static uint64_t g_now, g_slept_ticks, g_wait_ticks;
+static uint64_t g_now, g_slept_ticks, g_wait_until;
 static uint32_t g_wait_bits, g_wake_bits, g_wake_max, g_wake_result, g_move_max;
 static uint64_t g_wake_key, g_move_from, g_move_to;
 static kstatus_t g_wait_status;
@@ -153,14 +153,14 @@ uint32_t thread_wait_move(const bh_process_t *process, uint64_t from, uint64_t t
     note("move");
     return 5U;
 }
-kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
+kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t until) {
     (void)address; (void)expected;
-    g_wait_bits = bits; g_wait_ticks = ticks;
-    if (g_wait_status == K_ERR_TIMEOUT && ticks != 0U)
-        g_now += (ticks - 1U) * TICK_NS - 1U; /* ends a little too early */
+    g_wait_bits = bits; g_wait_until = until;
+    if (g_wait_status == K_ERR_TIMEOUT && until > g_now)
+        g_now = until - 1U; /* ends a little too early */
     return g_wait_status;
 }
-uint64_t sched_ticks_for_ns(uint64_t ns) { return ns / TICK_NS + 1U; }
+uint64_t sched_time_at_ns(uint64_t ns) { return ns; }
 uint64_t bh_ktime_now(void) { return g_now; }
 
 bh_thread_t *sched_current_thread(void) { return g_current; }
@@ -194,7 +194,7 @@ bool linux_signal_waits(void) { return g_signal_waits; }
 bool linux_sleep_or_signal(uint64_t until) {
     if (g_signal_waits) return true;
     if (until > g_now) {
-        g_slept_ticks += sched_ticks_for_ns(until - g_now);
+        g_slept_ticks += (until - g_now) / TICK_NS + 1U;
         g_now = until;
     }
     return false;
@@ -556,21 +556,21 @@ static void test_futex_wait(void) {
 
     /* A length, and then a point in time */
     assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == -LINUX_ETIMEDOUT);
-    assert(g_wait_ticks == 502U && g_wait_bits == UINT32_MAX);
+    assert(g_wait_until == two_seconds + 2004000000ULL && g_wait_bits == UINT32_MAX);
     assert(g_now >= two_seconds + 2004000000ULL);
     g_now = two_seconds;
     assert(futex(&word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 1U, (uintptr_t)&time, 0, 6U) ==
            -LINUX_ETIMEDOUT);
-    assert(g_wait_ticks == 2U && g_wait_bits == 6U && g_now >= 2004000000ULL);
+    assert(g_wait_until == 2004000000ULL && g_wait_bits == 6U && g_now >= 2004000000ULL);
     g_now = 2 * two_seconds; /* the point is in the past */
     assert(futex(&word, FUTEX_WAIT_BITSET, 1U, (uintptr_t)&time, 0, 6U) == -LINUX_ETIMEDOUT);
-    assert(g_wait_ticks == 0U);
+    assert(g_wait_until < g_now);
 
     /* The time of day matters only if there is one */
     g_wait_status = K_OK;
     const uint32_t day = FUTEX_WAIT_BITSET | FUTEX_CLOCK_REALTIME;
     assert(futex(&word, day, 1U, (uintptr_t)&time, 0, 1U) == -LINUX_ENOSYS);
-    assert(futex(&word, day, 1U, 0, 0, 1U) == 0 && g_wait_ticks == THREAD_WAIT_FOREVER);
+    assert(futex(&word, day, 1U, 0, 0, 1U) == 0 && g_wait_until == THREAD_WAIT_FOREVER);
 
     g_wait_status = K_ERR_AGAIN;
     assert(futex(&word, FUTEX_WAIT, 2U, 0, 0, 0) == -LINUX_EAGAIN);
@@ -587,7 +587,7 @@ static void test_futex_wait(void) {
     g_wait_status = K_OK;
     g_now = 0U;
     assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == 0);
-    assert(g_wait_ticks == UINT64_MAX / TICK_NS + 1U);
+    assert(g_wait_until == UINT64_MAX);
 }
 
 static void test_futex_and_signals(void) {
@@ -607,7 +607,7 @@ static void test_futex_and_signals(void) {
     g_wait_status = K_OK;
     g_repeated_end = 4001000U;
     g_now = 4000999U;
-    assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == 0 && g_wait_ticks == 1U);
+    assert(futex(&word, FUTEX_WAIT, 1U, (uintptr_t)&time, 0, 0) == 0 && g_wait_until == 4001000U);
 }
 
 static void test_futex_wake(void) {

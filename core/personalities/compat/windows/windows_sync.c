@@ -280,7 +280,7 @@ bh_operation_result_t win_sys_nt_wait_for_alert_by_thread_id(bh_syscall_ctx_t *c
         return bh_op_result_value(NT_STATUS_DATATYPE_MISALIGNMENT);
     }
 
-    uint64_t ticks = THREAD_WAIT_FOREVER;
+    uint64_t until = THREAD_WAIT_FOREVER;
     if (timeout_va != 0U) {
         nt_large_integer_t interval = 0;
         if (bh_copy_from_user(&interval, (const void *)timeout_va, sizeof(interval)) != BH_OK) {
@@ -290,17 +290,18 @@ bh_operation_result_t win_sys_nt_wait_for_alert_by_thread_id(bh_syscall_ctx_t *c
             return bh_op_result_value(NT_STATUS_NOT_IMPLEMENTED);
         }
         if (interval == 0) {
-            ticks = 0U;
+            until = 0U;
         } else {
             const uint64_t rel_100ns = (uint64_t)(-(interval + 1)) + 1ULL;
             const uint64_t delay_ns = (rel_100ns >= (UINT64_MAX / NT_100NS_TO_NS))
                                           ? UINT64_MAX
                                           : (rel_100ns * NT_100NS_TO_NS);
-            ticks = sched_ticks_for_ns(delay_ns);
+            const uint64_t now = bh_ktime_now();
+            until = sched_time_at_ns(delay_ns > UINT64_MAX - now ? UINT64_MAX : now + delay_ns);
         }
     }
 
-    const kstatus_t st = user_word_wait(address, expected, UINT32_MAX, ticks);
+    const kstatus_t st = user_word_wait(address, expected, UINT32_MAX, until);
     if (st == K_OK) {
         return bh_op_result_value(NT_STATUS_SUCCESS);
     }

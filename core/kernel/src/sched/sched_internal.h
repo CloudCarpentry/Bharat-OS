@@ -45,7 +45,7 @@ typedef struct thread_slot {
   ai_sched_context_t ai_ctx;
   list_head_t run_node;
   union {
-    sched_deadline_t deadline; /* in ticks of the CPU that has the thread, while is_timed */
+    sched_deadline_t deadline; /* as a value of the counter, while is_timed */
     list_head_t retired_node;
   };
   uint32_t reap_next;
@@ -118,13 +118,14 @@ void sched_budget_charge(sched_rq_t *rq, uint64_t steps);
 /* Before somebody decides who runs next: does the running program still have time? */
 void sched_budget_look(sched_rq_t *rq);
 void sched_budget_tick(sched_rq_t *rq); /* starts new periods */
-/* The tick at which a resting thread may go on or a deadline ends, or UINT64_MAX */
-uint64_t sched_budget_next_tick(const sched_rq_t *rq);
-/* Lets the timer interrupt this CPU when the time of the running thread is used up or a period
- * starts, if that is before the next tick. After each change of who runs, and after each tick. */
+/* When an idle CPU has to look at its budgets again: a resting thread may go on, or a deadline
+ * ends. UINT64_MAX is never. */
+uint64_t sched_budget_ends_idle(void);
+/* When the time of the running thread is used up or a period starts, or UINT64_MAX */
+uint64_t sched_budget_next_event(const sched_rq_t *rq);
+/* sched_set_timer() if there are budgets. After each change of who runs. */
 void sched_budget_set_timer(sched_rq_t *rq);
-static inline bool sched_timer_event_waits(const sched_rq_t *rq) { return rq->timer_event; }
-/* A program goes back to its own code: serves what came during its system call for a budget. */
+/* A program goes back to its own code: serves the ticks of its system call for its budget. */
 void sched_budget_leave_kernel(const bh_thread_t *thread);
 /* Long work that pauses lets real-time programs with a budget run first, whatever its priority.
  * Their time is limited, so the work goes on. One without a budget could stop it forever, and with
@@ -156,9 +157,9 @@ static inline bool sched_budget_makes_wait(const bh_thread_t *thread, sched_enti
 static inline void sched_budget_charge(sched_rq_t *rq, uint64_t steps) { (void)rq; (void)steps; }
 static inline void sched_budget_look(sched_rq_t *rq) { (void)rq; }
 static inline void sched_budget_tick(sched_rq_t *rq) { (void)rq; }
-static inline uint64_t sched_budget_next_tick(const sched_rq_t *rq) { (void)rq; return UINT64_MAX; }
+static inline uint64_t sched_budget_ends_idle(void) { return UINT64_MAX; }
+static inline uint64_t sched_budget_next_event(const sched_rq_t *rq) { (void)rq; return UINT64_MAX; }
 static inline void sched_budget_set_timer(sched_rq_t *rq) { (void)rq; }
-static inline bool sched_timer_event_waits(const sched_rq_t *rq) { (void)rq; return false; }
 static inline void sched_budget_leave_kernel(const bh_thread_t *thread) { (void)thread; }
 static inline void sched_budget_reset(void) {}
 #endif
@@ -167,6 +168,14 @@ void sched_tick_init(sched_rq_t *rq);
 void sched_tick_catch_up(sched_rq_t *rq);
 void sched_tick_count(sched_rq_t *rq);
 uint64_t sched_tick_now(const sched_rq_t *rq);
+/* The time at which this CPU has counted so many ticks. Without a clock, times are ticks. */
+uint64_t sched_time_of_tick(const sched_rq_t *rq, uint64_t tick);
+uint64_t sched_time_now(const sched_rq_t *rq);
+/* Lets the timer interrupt this CPU when the next deadline ends or a budget needs it, if that is
+ * before the next tick. A new tick takes this back. */
+void sched_set_timer(sched_rq_t *rq);
+/* Before a program goes back to its own code: what the timer brought while it was in the kernel */
+void sched_serve_timer_event(void);
 void sched_tick_restart(sched_rq_t *rq);
 void sched_tick_prepare_idle(void);
 uint64_t sched_processes_created(void);
@@ -203,7 +212,7 @@ void sched_reap_terminated_threads(void);
 void sched_process_pending_ai_suggestions(void);
 /* Wakes the thread at that tick of this CPU, which has it. If the thread waits for a message, the
  * wait ends without one. */
-void sched_deadline_begin(thread_slot_t *slot, uint64_t tick);
+void sched_deadline_begin(thread_slot_t *slot, uint64_t time);
 void sched_deadline_end(thread_slot_t *slot);
 void sched_ready_bitmap_set(sched_rq_t *rq, uint32_t prio);
 void sched_ready_bitmap_clear_if_empty(sched_rq_t *rq, uint32_t prio);
