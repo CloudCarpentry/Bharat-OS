@@ -349,7 +349,27 @@ Where the system has budgets, the service has 3 ms in each period of 10 ms. Time
 - **A program between the two delays the answer by as long as it may run**, here 3 ms in each period.
 - **Programs of low priority delay it even more.** Their requests are ahead in the queue, and with RT and MIX they also use up the
   budget of the service, which then rests until its next period.
-- These are the numbers of today. [ADR-062](../../../adr/ADR-062-requests-with-the-callers-time.md) is to change them for RT and MIX, and has to be compared with them.
+
+#### Urgent requests first
+
+With the build option `BHARAT_IPC_URGENT_REQUESTS`, which is off by default and needs RT or MIX, requests to a service wait in the
+order of the priority of who asks, and by arrival among equals. The place for the next message is kept for the one that is woken. Only a
+more urgent program still takes it. So with one thread in the service, at most two requests are ahead of the most urgent one: the one in work,
+and one that is already in the endpoint. Programs need no change. The same benchmark with the option (`--urgent-requests`):
+
+| Profile | The service is on | Alone: p50, p99 | Beside a program between the two priorities: p50, p99 | While three programs of low priority ask it all the time: p50, p99 |
+|---|---|---:|---:|---:|
+| MIX | the same CPU | 0.5, 0.9 | 0.5, 4.0 | 5.5, 9.0 |
+| MIX | another CPU | 0.9, 1.5 | 1.0, 4.3 | 5.4, 8.5 |
+| RT | the same CPU | 0.5, 0.9 | 0.7, 4.1 | 5.1, 8.8 |
+| RT | another CPU | 0.9, 1.6 | 1.0, 4.3 | 4.9, 8.5 |
+
+What remains in the last column fits the rest of a period in which the others have used up the budget of the service. That, and the delay by the
+program between the priorities, are for the next steps of [ADR-062](../../../adr/ADR-062-requests-with-the-callers-time.md): the caller then pays, and lends its
+priority.
+
+- **The order counts the priority that a thread has when it begins to wait.**
+- **Programs of low priority can wait for long** while more urgent ones ask all the time.
 
 ### What follows
 
@@ -389,7 +409,7 @@ for programs.
   only kernel self-tests use them. They never give the time of an ended thread back.
 - **Only `bh_rt_mutex_t` and `PTHREAD_PRIO_INHERIT` locks have priority inheritance.** Other locks, locks between two
   programs and requests to a service do not have it. [ADR-062](../../../adr/ADR-062-requests-with-the-callers-time.md) decides how
-  requests get it, and is not built yet.
+  requests get it. Only [their order](#urgent-requests-first) is built yet.
 - **Priorities are kept on each CPU, not over all CPUs.** A thread can wait on one CPU while a less urgent one runs on
   another, until the scheduler moves one of them. Most system calls of a Linux program bring its thread to the home CPU.
 - **A new priority of a thread that already waits for a lock** counts for the holder only from its next wait on.

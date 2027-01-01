@@ -18,7 +18,7 @@ see_also:
 
 # ADR-062: Requests to services with the time and priority of the caller
 
-**Accepted by the owner on 2027-01-01, as proposed. Only the benchmark of step 1 is built yet.** It is part of issue #1326.
+**Accepted by the owner on 2027-01-01, as proposed. Steps 1 and 2 are built.** It is part of issue #1326.
 
 ## Context
 
@@ -72,8 +72,8 @@ the CPU of the service.** This is called a loan here.
 6. **If that budget is used up, the loan rests until its next period.** The service goes on with its own priority and its own
    time. It does not stop in the middle, because all other callers would wait too. No program pays that does not wait for
    this service.
-7. **Urgent requests go first.** Senders wait in the order of their priority, and by arrival among equals. The place for the
-   message is given to the next sender directly, as a lock is. The message that already has the place stays there.
+7. **Urgent requests go first.** Senders wait in the order of their priority, and by arrival among equals. The place for the message
+   is kept for the next sender. Only a more urgent one still takes it, because the next sender may have to wait for its CPU. The message that already has the place stays there.
 8. **A waiting caller helps the one before it.** While its request waits, the thread that took the last request from that
    endpoint gets its priority too. Time comes first from the caller that is served. If that one has none, or has no loan, the
    waiting caller pays, as long as it has time on that CPU. Otherwise a program without a budget could hold up an urgent one.
@@ -167,7 +167,7 @@ Each is one pull request, and can be stopped after.
 | Step | Content | Done when |
 |---|---|---|
 | 1 | A benchmark of a request with a load between the two priorities, other callers, and a service on the same and on another CPU | Done: [the delay of today](../architecture/kernel/scheduler/realtime.md#requests-to-a-service), native, in QEMU with four CPUs |
-| 2 | The option, the order of senders, and giving the place directly | An urgent request never has more than two ahead. Without the option, sizes and times are unchanged |
+| 2 | The option, the order of senders, and giving the place directly | Done with `BHARAT_IPC_URGENT_REQUESTS`: [an urgent request never has more than two ahead](../architecture/kernel/scheduler/realtime.md#urgent-requests-first). Without the option, sizes and times are unchanged |
 | 3 | The loan for one service: priority and time together, never one without the other | No request uses more than the budget of its caller. Tests for a used-up budget, a caller that gives up or ends, a service that ends, and a CPU that goes off |
 | 4 | Help from waiting callers, and services that ask services | Tests for chains, circles, and the limit of four |
 | 5 | The new input of `bharat/rt_response.h`, counters for loans that ran out, and one product that uses it | Before and after, p95 and p99, for RT, GP and MIX |

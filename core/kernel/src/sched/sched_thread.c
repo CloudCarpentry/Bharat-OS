@@ -323,6 +323,9 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
 
   thread_wait_forget(thread);
   wait_set_forget(thread);
+#if defined(BHARAT_IPC_URGENT_REQUESTS)
+  ipc_endpoint_give_place_on(thread);
+#endif
 
   // Clean up architecture extended state
   arch_ext_state_thread_destroy(thread);

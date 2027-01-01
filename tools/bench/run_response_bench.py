@@ -156,21 +156,27 @@ def join_holds(boots: list, symbols: list) -> dict:
     return joined
 
 
-def with_load(name: str, cpus: list, kib: int, output: Path) -> Path:
-    """A target with another load, which has a name and so a build directory of its own"""
+def with_changes(name: str, output: Path, load: tuple = EVERY_LOAD, urgent_requests: bool = False) -> Path:
+    """A target with another load or option, which has a name and so a build directory of its own"""
     target = yaml.safe_load((REPO / "delivery/targets/qemu" / f"{name}.yaml").read_text(encoding="utf-8"))
-    target["name"] = f"{name}_cpus{''.join(map(str, cpus))}_{kib}kib"
-    target["build"]["cmake_defs"].update(BHARAT_RESPONSE_LOAD_CPUS=str(sum(1 << cpu for cpu in cpus)),
-                                         BHARAT_RESPONSE_LOAD_KIB=str(kib))
+    if load != EVERY_LOAD:
+        cpus, kib = load
+        target["name"] += f"_cpus{''.join(map(str, cpus))}_{kib}kib"
+        target["build"]["cmake_defs"].update(BHARAT_RESPONSE_LOAD_CPUS=str(sum(1 << cpu for cpu in cpus)),
+                                             BHARAT_RESPONSE_LOAD_KIB=str(kib))
+    if urgent_requests:
+        target["name"] += "_urgent"
+        target["build"]["cmake_defs"]["BHARAT_IPC_URGENT_REQUESTS"] = "ON"
     path = output / f"{target['name']}.yaml"
     path.write_text(yaml.safe_dump(target, sort_keys=False), encoding="utf-8")
     return path
 
 
 def run_profile(name: str, boots: int, timeout: int, output: Path, cpu_model: str = "",
-                counts: bool = False, load: tuple = EVERY_LOAD) -> dict:
+                counts: bool = False, load: tuple = EVERY_LOAD, urgent_requests: bool = False) -> dict:
     command, directory = build_command(
-        name, None if load == EVERY_LOAD else with_load(name, *load, output))
+        name, None if load == EVERY_LOAD and not urgent_requests
+        else with_changes(name, output, load, urgent_requests))
     command = with_cpus(command, CPUS)
     if cpu_model:
         command = with_cpu_model(command, cpu_model)
@@ -188,6 +194,7 @@ def run_profile(name: str, boots: int, timeout: int, output: Path, cpu_model: st
     elf = directory.parent / "kernel/kernel.elf"
     return {"target": name, "profile": TARGETS[name], "cpus": CPUS, "boots": boots,
             "loaded_cpus": results[0]["loaded_cpus"], "load_kib": load[1],
+            "urgent_requests": urgent_requests,
             "operations": summarize([result["operations"] for result in results]),
             "tails": join_tails([result["tails"] for result in results]),
             "missed": {phase: sum(result["missed"].get(phase, 0) for result in results)
@@ -267,19 +274,24 @@ def main() -> int:
                         help="the CPUs with an ordinary program; 1 has to be among them")
     parser.add_argument("--load-kib", type=int, default=EVERY_LOAD[1],
                         help="how much memory each of these takes and gives back at a time")
+    parser.add_argument("--urgent-requests", action="store_true",
+                        help="with BHARAT_IPC_URGENT_REQUESTS; not for general purpose")
     parser.add_argument("--output", type=Path, default=Path("build/response-results"))
     args = parser.parse_args()
     if args.boots <= 0 or args.timeout <= 0:
         parser.error("--boots and --timeout must be positive")
     if 1 not in args.load_cpus or args.load_kib <= 0 or args.load_kib % 4 != 0:
         parser.error("--load-cpus has to contain 1, and --load-kib to be a multiple of 4")
+    targets = args.target or [name for name in TARGETS if not (args.urgent_requests and name in WITHOUT_PERIODS)]
+    if args.urgent_requests and WITHOUT_PERIODS.intersection(targets):
+        parser.error("--urgent-requests needs a kernel with time budgets")
     load = (sorted(set(args.load_cpus)), args.load_kib)
     output = (REPO / args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     try:
         results = [run_profile(name, args.boots, args.timeout, output, args.cpu_model,
-                               args.count_instructions, load)
-                   for name in args.target or TARGETS]
+                               args.count_instructions, load, args.urgent_requests)
+                   for name in targets]
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Response benchmark failed: {error}", file=sys.stderr)
         return 1
