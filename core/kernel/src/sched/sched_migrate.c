@@ -566,7 +566,8 @@ void sched_end_kernel_work(void) {
     }
   }
   sched_budget_leave_kernel(thread);
-  if (sched_local_rq()->timer_event) {
+  if (thread->timer_waits) {
+    thread->timer_waits = false;
     sched_serve_timer_event();
   }
   thread->kernel_work = false;

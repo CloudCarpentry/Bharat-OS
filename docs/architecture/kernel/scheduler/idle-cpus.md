@@ -39,7 +39,7 @@ Meanwhile the CPU counts as active in the space. Changes to mappings reach it as
 
 ## Counting ticks
 
-Deadlines are still counted in ticks of the own CPU. At the start of each interrupt, `sched_note_irq_origin()` adds the ticks that passed during the sleep, from the counter of the monotonic clock. Handlers can therefore use `sched_get_ticks()` as before. Only time budgets are not counted in ticks: a program that rests goes on when its period starts, also between two ticks.
+Deadlines are [times of the clock](../hardware-adaptive/KTIMER-001-deadline-engine.md#how-a-cpu-keeps-its-deadlines), so a sleep also ends between two ticks. Who counts in ticks still gets the time of a tick. At the start of each interrupt, `sched_note_irq_origin()` adds the ticks that passed during the sleep, from the counter of the monotonic clock. Handlers can therefore use `sched_get_ticks()` as before.
 
 `hal_timer_monotonic_ticks()` is for times that several CPUs compare. It comes from the clock and no longer counts interrupts of CPU 0, which may be asleep. It counts milliseconds, to about one in a thousand.
 
@@ -50,6 +50,7 @@ Deadlines are still counted in ticks of the own CPU. At the start of each interr
 A CPU that is busy can lose ticks too. While interrupts are off, the timer interrupts only once, however many ticks pass. `sched_tick_count()` therefore adds all ticks that passed according to the clock:
 
 - **Sleeps, time limits and starts of periods are not late by the lost ticks.**
+- **No tick counts twice.** After such work the kernel may count a tick before its interrupt comes. That interrupt then adds none, because only the clock says how many ticks passed. Until 2027-01 it added one more, and sleeps could end up to a tick early.
 - **A deadline that starts before they are counted is not early.** `sched_get_ticks()` includes them. Use it for deadlines, not `total_ticks`.
 - **A CPU never adds more than two seconds at once.** If the whole machine stood still, all CPUs go on, and none of them calls another one silent for that time (after five seconds, see [CPU failure handling](../cpu-failure-handling.md#2-silence)). Deadlines are later then by the rest.
 - **A late tick does not move the next ones.** `hal_timer_isr()` sets the timer anew for each tick, on all ports. It counts from the time at which the last one was due, not from the time at which it was served. The tick after a long sleep keeps to the same schedule ([how the timer is set](../hardware-adaptive/KTIMER-001-deadline-engine.md#how-the-timer-is-set)).

@@ -685,6 +685,7 @@ void sched_on_timer_event(void) {
   sched_rq_t *rq = sched_local_rq();
   rq->timer_event = true;
   if (sched_interrupted_kernel(rq)) {
+    rq->current_thread->timer_waits = true;
     return; /* served when the thread leaves the kernel, or gives up the CPU */
   }
   bool idle = sched_idle_irq_begin(rq);

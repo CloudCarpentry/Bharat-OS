@@ -646,6 +646,7 @@ struct bh_thread {
     bool visiting;          /* since then it ends only when its kernel work is complete */
     bool long_work;         /* see sched_begin_long_work() */
     bool paused;            /* it waits between two steps of such work */
+    bool timer_waits;       /* the timer came in its kernel work, and is served at the end of it */
     uint64_t last_clock_ns; /* what it last read, so that its clock never goes back */
     uintptr_t thread_pointer; /* of the program; while the thread runs, the CPU has it */
 
