@@ -117,6 +117,30 @@ python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/arm6
 python3 tools/test/qemu_gui_smoke.py --input --target delivery/targets/qemu/riscv64_desktop_full_gui.yaml
 ```
 
+To compile once and launch or relaunch without recompiling, use `build --build-only` followed by
+`run --interactive --gui`. `run` packages the existing build output before starting QEMU. To package
+a target separately, `package --target` invokes the target packager and propagates its result.
+
+```powershell
+# Windows PowerShell
+.\nirmaan.ps1 build desktop-x86_64-full-gui --build-only
+.\nirmaan.ps1 run desktop-x86_64-full-gui --interactive --gui
+.\nirmaan.ps1 build desktop-arm64-full-gui --build-only
+.\nirmaan.ps1 run desktop-arm64-full-gui --interactive --gui
+.\nirmaan.ps1 build desktop-riscv64-full-gui --build-only
+.\nirmaan.ps1 run desktop-riscv64-full-gui --interactive --gui
+```
+
+```bash
+# Linux / WSL
+./nirmaan build desktop-x86_64-full-gui --build-only
+./nirmaan run desktop-x86_64-full-gui --interactive --gui
+./nirmaan build desktop-arm64-full-gui --build-only
+./nirmaan run desktop-arm64-full-gui --interactive --gui
+./nirmaan build desktop-riscv64-full-gui --build-only
+./nirmaan run desktop-riscv64-full-gui --interactive --gui
+```
+
 ### Native Mobile OS in QEMU (x86_64, ARM64, RISC-V 64)
 
 The goal of Bharat Mobile OS is a **pure Bharat-OS smartphone environment** — not Android running on Bharat-OS and not a desktop simply resized to a phone-shaped window. For the complete step-by-step guide, headless targets, and runtime details, see the dedicated **[Native Bharat Mobile OS Build and Run Guide](docs/dev/build/BUILD_MOBILE.md)**.

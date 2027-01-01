@@ -108,11 +108,10 @@ static void test_pointer(void) {
     assert(bh_theme_selected() == BH_THEME_LIGHT && bh_sim_front.theme == BH_THEME_LIGHT);
     assert(bh_shell_current_screen() == BH_SHELL_SCREEN_SETTINGS);
 
-    /* Planned programs do nothing. */
+    /* Programs without an authorized launch path are not shown as usable tiles. */
     tap_label("Home");
     assert(bh_shell_current_screen() == BH_SHELL_SCREEN_LAUNCHER);
-    tap_label("Files");
-    assert(bh_shell_current_screen() == BH_SHELL_SCREEN_LAUNCHER);
+    assert(!on_screen("Files") && on_screen("Terminal"));
 }
 
 static void test_keys(const char *profile) {
@@ -321,15 +320,15 @@ static void test_quick_clicks(void) {
     bh_sim_front.news_is_late = false;
 }
 
-/* The tile starts a program where there are windows, and is off elsewhere */
+/* The terminal tile starts its native program; unavailable Files is not advertised. */
 static void test_terminal_tile(void) {
     open_device("qemu", BH_SIM_NORMAL);
     assert(bh_sim_show("home"));
+    assert(!on_screen("Files"));
     tap_label("Terminal");
     bh_sim_run(BH_SIM_START_MS + 300U);
     assert(window_of("Terminal").focused);
     bh_sim_window_focus(NULL);
-    tap_label("Files"); /* there is no service for it yet */
     assert(bh_shell_current_screen() == BH_SHELL_SCREEN_LAUNCHER && !window_of("Terminal").focused);
 }
 
