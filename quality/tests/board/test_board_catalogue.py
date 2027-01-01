@@ -12,7 +12,6 @@ from tools.board.catalogue import (
     QUAL_EMULATOR_VERIFIED,
     QUAL_HARDWARE_VERIFIED,
     QUAL_MANIFEST_VALIDATED,
-    QUAL_PLANNED,
     DuplicateBoardError,
     load_board_catalogue,
 )

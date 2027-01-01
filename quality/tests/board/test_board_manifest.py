@@ -1,7 +1,5 @@
 """Unit tests for Bharat-OS board manifest parsing and schema validation."""
 
-import pytest
-from pathlib import Path
 
 from tools.board.manifest import load_board_manifest, parse_size, parse_address
 
