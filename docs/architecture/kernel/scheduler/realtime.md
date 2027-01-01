@@ -461,26 +461,53 @@ Now who waits helps. Only the case with three other callers changes. Before is t
 
 ##### All steps together
 
-Without any of the options, and with all of them. Times in ms, p50, p95 and p99, three boots, QEMU 8.2 on ARM64, 2027-01-01, the caller has 2 ms:
+Without any of the options, and with all of them. Times in ms, p50, p95 and p99, three boots, QEMU 8.2 on ARM64, 2027-01-01. All programs together have the
+same time on the CPU of the service in both, but who pays for the requests has the time for them:
+
+| | Budget of the caller there | Budget of the service |
+|---|---:|---:|
+| Without: the service pays | 2 ms | 3 ms |
+| With all: the caller pays | 4 ms | 1 ms |
 
 | Profile | The service is on | Alone | Beside a program between the two priorities | While three programs of low priority ask it all the time |
 |---|---|---|---|---|
-| MIX, without | the same CPU | 0.5, 0.8, 1.0 | 0.9, 3.9, 4.1 | 12.9, 28.1, 39.0 |
-| MIX, with all | the same CPU | 0.6, 0.9, *2.7* | 0.5, 1.1, **1.9** | 2.4, 8.4, **9.4** |
-| MIX, without | another CPU | 0.9, 1.5, 1.7 | 1.1, 4.1, 4.7 | 6.8, 16.4, 17.9 |
-| MIX, with all | another CPU | 0.9, 1.2, 1.4 | 0.7, 1.0, **1.2** | 1.3, 2.3, **3.6** |
-| RT, without | the same CPU | 0.5, 0.6, 0.9 | 0.5, 3.6, 3.8 | 12.3, 27.0, 32.0 |
-| RT, with all | the same CPU | 0.6, 1.7, *5.5* | 0.6, 1.5, 2.9 | 2.3, 8.6, **9.6** |
-| RT, without | another CPU | 0.7, 1.0, 1.2 | 0.8, 3.5, 4.0 | 5.7, 8.6, 9.2 |
-| RT, with all | another CPU | 0.9, 1.2, 1.6 | 0.8, 1.2, **1.3** | 1.4, 3.1, **4.1** |
+| MIX, without | the same CPU | 0.7, 1.1, 1.5 | 1.2, 4.1, 4.7 | 15.1, 36.0, 52.6 |
+| MIX, with all | the same CPU | 0.8, 1.3, 1.5 | 0.9, 1.4, **1.9** | 2.6, 6.3, **7.7** |
+| MIX, without | another CPU | 1.4, 2.1, 2.6 | 1.5, 4.7, 5.2 | 7.8, 18.3, 27.0 |
+| MIX, with all | another CPU | 1.4, 2.1, 2.4 | 1.1, 1.8, **2.2** | 2.2, 3.3, **3.6** |
+| RT, without | the same CPU | 0.8, 1.2, 1.8 | 1.3, 4.3, 4.8 | 13.8, 34.1, 43.2 |
+| RT, with all | the same CPU | 0.9, 1.6, *2.0* | 1.0, 1.5, **2.6** | 2.5, 5.1, **6.6** |
+| RT, without | another CPU | 1.6, 2.5, 3.1 | 1.9, 5.1, 5.9 | 8.6, 18.5, 25.4 |
+| RT, with all | another CPU | 1.6, 2.3, 2.8 | 1.5, 2.3, **2.7** | 2.6, 3.9, **5.4** |
+
+The host was slower than for the tables above, so compare only within this one. For the same reason the two rows of GP, from before the plan was changed,
+cannot be compared with it. GP has no such options, and its scheduler and message code is the same in both, so they show how much three boots vary:
+
+| Profile | The service is on | Alone | Beside a program between the two priorities | While three programs of low priority ask it all the time |
+|---|---|---|---|---|
 | GP, before step 5 | the same CPU | 0.5, 0.9, 1.0 | 5.4, 11.6, 13.6 | 2.0, 8.0, 12.4 |
 | GP, with step 5 | the same CPU | 0.5, 0.8, 0.8 | 6.1, 13.1, 16.2 | 2.9, 8.2, 21.9 |
 | GP, before step 5 | another CPU | 1.0, 1.5, 2.0 | 5.9, 16.4, 22.0 | 1.0, 1.7, 3.4 |
 | GP, with step 5 | another CPU | 0.8, 1.2, 1.6 | 5.0, 12.1, 15.5 | 0.9, 2.0, 3.5 |
 
-- **With the caller on the CPU of the service and nothing beside it, the slowest answers got worse**, because both use the same 2 ms.
-- **GP has none of this**, and its policy has no priorities of this kind. Its scheduler and message code is the same in both rows, so their differences show how much
-  three boots vary.
+##### Who pays needs the time
+
+An earlier run with all options left the budgets as they were: 2 ms for the caller and 3 ms for the service. Alone on the CPU of the service, the slowest
+answers of the caller then got worse: p99 from 0.9 to 5.5 ms with RT. A trace of the scheduler showed why. In the slowest answers, the caller had
+used up its 2 ms, a part of it for the service, and rested until the next period. Meanwhile the 3 ms of the service were hardly used.
+
+The same case with both plans, RT, 12 runs with 200 requests for each number, the median of the runs:
+
+| Who pays | Caller 2 ms, service 3 ms | Caller 4 ms, service 1 ms |
+|---|---:|---:|
+| The service, p99 | 2.6 ms | 15.6 ms |
+| The caller, p99 | 9.1 ms | 2.2 ms |
+
+- **The wrong plan is slow either way**, because then the one who pays runs out of time. With the loan and 2 ms for the caller, every answer
+  that took longer than 2 ms had such a rest in it.
+- **So turn on `BHARAT_IPC_CALLER_PAYS` together with new budgets**: the time of its requests, `bh_rt_request_us()` for each, goes from the
+  service to the caller. Leave the service enough for callers without a budget on its CPU.
+- **The launcher sees such a plan** in [`loans_used_up`](#is-the-budget-enough-for-the-requests).
 
 ### What follows
 

@@ -48,7 +48,7 @@ int main(void) {
     const bh_ui_image_t *compact = &bh_image_logo_compact_64x64_xrgb8888;
     check_shape(compact, BH_UI_IMAGE_XRGB8888, 64, 256);
     assert(pixel_8888(compact, 0, 0) == (0xFF000000u | BH_THEME_COLOR_BACKGROUND));
-    assert(pixel_8888(compact, 32, 32) == (0xFF000000u | BH_THEME_COLOR_PRIMARY));
+    assert(pixel_8888(compact, 32, 32) == 0xFFFF9933u); /* saffron of the logo, whatever the theme */
     check_shape(&bh_image_logo_compact_64x64_rgb565, BH_UI_IMAGE_RGB565, 64, 128);
 
     printf("UI image tests PASSED\n");
