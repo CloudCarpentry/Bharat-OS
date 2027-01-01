@@ -110,7 +110,7 @@ tcp_tx_status_t tcp_tx_ex(int sock_id, uint32_t dst_ip, uint16_t dst_port,
 int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data, uint16_t len);
 
 /* Update advertised receive window and emit a window-update ACK when synchronized. */
-int tcp_advertise_window(int sock_id, uint16_t window);
+int tcp_advertise_window(int sock_id, uint32_t window);
 
 /* Connection lifecycle operations */
 #define TCP_LISTEN_BACKLOG_MAX 8
@@ -273,6 +273,21 @@ int tcp_get_sack_enabled(void);
 void tcp_set_sack_config(int enabled);
 void tcp_sack_clear_socket(int sock_id);
 
+/* TCP window scaling (RFC 7323) configuration and cleanup. */
+void tcp_set_wscale_enabled(int enabled);
+int tcp_get_wscale_enabled(void);
+void tcp_set_wscale_config(int enabled);
+void tcp_set_window_scale_enabled(int enabled);
+int tcp_get_window_scale_enabled(void);
+void tcp_set_window_scale_config(int enabled);
+void tcp_set_window_scaling_enabled(int enabled);
+int tcp_get_window_scaling_enabled(void);
+void tcp_set_window_scaling_config(int enabled);
+void tcp_wscale_clear_socket(int sock_id);
+void tcp_window_scale_clear_socket(int sock_id);
+void tcp_window_scaling_clear_socket(int sock_id);
+void tcp_clear_window_scale_socket(int sock_id);
+
 int tcp_set_persist_config(int sock_id, uint32_t interval_ms, uint8_t max_probes);
 int tcp_timer_tick(void);
 int tcp_timer_poll(uint64_t now_ms);
@@ -328,6 +343,8 @@ typedef struct {
     uint32_t reasm_hits;           /* OOO queue delivery events */
     uint32_t reasm_fin_queued;     /* out-of-order FINs queued */
     uint32_t sack_enabled;         /* global SACK enable state */
+    uint32_t wscale_enabled;       /* global window scaling enable state */
+    uint32_t window_scale_enabled; /* alias */
     uint32_t sack_blocks_received; /* cumulative valid SACK blocks */
     uint32_t sack_invalid_blocks;  /* cumulative invalid SACK blocks */
     uint32_t sack_selective_retransmits; /* cumulative selective retransmissions */

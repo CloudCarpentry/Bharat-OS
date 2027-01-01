@@ -687,9 +687,9 @@ static uint8_t sim_pattern(uint32_t index) {
     return (uint8_t)((index * 37u + 11u) & 0xffu);
 }
 
-static uint16_t sim_server_deliver(int id, uint32_t src_ip, uint16_t src_port,
+static uint32_t sim_server_deliver(int id, uint32_t src_ip, uint16_t src_port,
                                    const uint8_t *data, uint16_t len,
-                                   uint16_t *out_window) {
+                                   uint32_t *out_window) {
     (void)id;
     (void)src_ip;
     (void)src_port;
@@ -1055,9 +1055,9 @@ static int nsim_hook(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip, void *ctx) 
     return 0;
 }
 
-static uint16_t nsim_deliver(int id, uint32_t src_ip, uint16_t src_port,
+static uint32_t nsim_deliver(int id, uint32_t src_ip, uint16_t src_port,
                              const uint8_t *data, uint16_t len,
-                             uint16_t *out_window) {
+                             uint32_t *out_window) {
     (void)src_ip;
     (void)src_port;
     assert(id >= 0 && id < MAX_SOCKETS);
@@ -2061,9 +2061,9 @@ static void rfill(uint8_t *buf, uint32_t off, uint16_t len) {
     }
 }
 
-static uint16_t rtest_deliver(int id, uint32_t src_ip, uint16_t src_port,
+static uint32_t rtest_deliver(int id, uint32_t src_ip, uint16_t src_port,
                               const uint8_t *data, uint16_t len,
-                              uint16_t *out_window) {
+                              uint32_t *out_window) {
     (void)src_ip;
     (void)src_port;
     assert(id >= 0 && id < MAX_SOCKETS);

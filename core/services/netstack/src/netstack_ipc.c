@@ -96,9 +96,9 @@ static void ipc_rx_callback(int sock_id, uint32_t src_ip, uint16_t src_port,
 /* TCP stream delivery: accept as much as fits in the bounded ring and report
  * remaining receive window. The TCP layer advances RCV.NXT only for accepted
  * bytes, so unaccepted bytes are retransmitted instead of silently dropped. */
-static uint16_t ipc_tcp_rx_deliver(int sock_id, uint32_t src_ip, uint16_t src_port,
+static uint32_t ipc_tcp_rx_deliver(int sock_id, uint32_t src_ip, uint16_t src_port,
                                    const uint8_t *data, uint16_t len,
-                                   uint16_t *out_window) {
+                                   uint32_t *out_window) {
     if (out_window) {
         *out_window = 0u;
     }
@@ -112,15 +112,15 @@ static uint16_t ipc_tcp_rx_deliver(int sock_id, uint32_t src_ip, uint16_t src_po
     m->last_src_ip = src_ip;
     m->last_src_port = src_port;
 
-    uint16_t free_bytes = (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count);
-    uint16_t take = (len < free_bytes) ? len : free_bytes;
+    uint32_t free_bytes = (uint32_t)(NETSTACK_IPC_RX_CAP - m->rx_count);
+    uint16_t take = (len < free_bytes) ? len : (uint16_t)free_bytes;
     for (uint16_t i = 0; i < take; i++) {
         m->rx.stream[m->rx_tail] = data[i];
         m->rx_tail = (uint16_t)((m->rx_tail + 1u) % NETSTACK_IPC_RX_CAP);
         m->rx_count++;
     }
     if (out_window) {
-        *out_window = (uint16_t)(NETSTACK_IPC_RX_CAP - m->rx_count);
+        *out_window = (uint32_t)(NETSTACK_IPC_RX_CAP - m->rx_count);
     }
     return take;
 }

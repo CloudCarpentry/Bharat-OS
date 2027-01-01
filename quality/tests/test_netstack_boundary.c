@@ -37,6 +37,10 @@ void tcp_retx_reset_all(void) {}
 void tcp_retx_clear_socket(int id) { (void)id; }
 void tcp_reasm_clear_socket(int id) { (void)id; }
 void tcp_sack_clear_socket(int id) { (void)id; }
+void tcp_wscale_clear_socket(int id) { (void)id; }
+void tcp_window_scale_clear_socket(int id) { (void)id; }
+void tcp_window_scaling_clear_socket(int id) { (void)id; }
+void tcp_clear_window_scale_socket(int id) { (void)id; }
 #endif
 
 // 1. IPv4 total length smaller than IPv4 header length

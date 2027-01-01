@@ -144,7 +144,12 @@ BH-NET-P0-007A (bounded out-of-order reassembly and receive integrity). See
     recovery but does not implement full RFC 6675. Retransmission timeouts can still reduce cwnd when
     a sudden large RTT increase exceeds the current RTO; duplicate or reordered
     signals can still cause spurious fast retransmits without SACK/timestamps.
-  - Window scaling. Selective acknowledgement is supported as a bounded subset
+  - Window scaling is now supported as a bounded RFC 7323 subset (BH-NET-P0-009A):
+    Window Scale option (kind 3) negotiation in SYN/SYN-ACK, separate sender
+    and receiver shift counts 0..14 with clamping of excessive values,
+    wider internal 32-bit window representation, scaled encode/decode,
+    legacy unscaled compatibility, and SYN/SYN-ACK windows remain unscaled.
+    Selective acknowledgement is supported as a bounded subset
     (BH-NET-P0-008A): SACK permitted negotiation, receiver SACK blocks from
     the reassembly pool, a fixed scoreboard over the retransmission pool,
     selective retransmission, and recovery completion. Full RFC 6675 is not
@@ -222,7 +227,8 @@ BH-NET-P0-007A (bounded out-of-order reassembly and receive integrity). See
     Empty receives distinguish `AGAIN`, `EOF`, `RESET`, `REFUSED`, `TIMEOUT`,
     and `STATE`. UDP keeps bounded datagram-drop behavior.
 - **Missing / Future Milestones:**
-  - No timestamps or window scaling. SACK is supported as a bounded subset
+  - Window scaling is supported as a bounded RFC 7323 subset (BH-NET-P0-009A);
+    timestamps remain unsupported. SACK is supported as a bounded subset
     (BH-NET-P0-008A): SACK permitted negotiation, receiver SACK blocks from
     the reassembly pool, a fixed scoreboard over the retransmission pool,
     selective retransmission, and recovery completion. Full RFC 6675 is not
