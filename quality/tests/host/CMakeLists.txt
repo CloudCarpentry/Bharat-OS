@@ -2860,6 +2860,7 @@ add_executable(test_netstack_multi_profile
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
@@ -2884,6 +2885,7 @@ foreach(profdef MPU_ONLY MMU_LITE)
         ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
         ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
         ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
         ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
         ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
         ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
@@ -2904,7 +2906,7 @@ foreach(profdef MPU_ONLY MMU_LITE)
     set_tests_properties(host_test_netstack_multi_profile_${profdef} PROPERTIES LABELS "netstack;network;profile")
 endforeach()
 
-# BH-NET-P0-010A2: sustained traffic smoke
+# BH-NET-P0-010A3: sustained traffic (production TCP stack)
 add_executable(test_netstack_sustained
     test_netstack_sustained.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
@@ -2912,6 +2914,7 @@ add_executable(test_netstack_sustained
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
@@ -2926,6 +2929,35 @@ target_compile_definitions(test_netstack_sustained PRIVATE BHARAT_HOST_TEST=1)
 target_compile_options(test_netstack_sustained PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_netstack_sustained COMMAND test_netstack_sustained)
 set_tests_properties(host_test_netstack_sustained PROPERTIES LABELS "netstack;network;sustained")
+
+foreach(profdef MPU_ONLY MMU_LITE)
+    add_executable(test_netstack_sustained_${profdef}
+        test_netstack_sustained.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netstack_ipc.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    )
+    target_include_directories(test_netstack_sustained_${profdef} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+        ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+        ${CMAKE_SOURCE_DIR}/interface/include
+        ${CMAKE_SOURCE_DIR}/interface/uapi
+    )
+    if(profdef STREQUAL "MPU_ONLY")
+        target_compile_definitions(test_netstack_sustained_${profdef} PRIVATE BHARAT_HOST_TEST=1 BHARAT_PROFILE_MPU_ONLY=1)
+    else()
+        target_compile_definitions(test_netstack_sustained_${profdef} PRIVATE BHARAT_HOST_TEST=1 BHARAT_PROFILE_MMU_LITE=1)
+    endif()
+    target_compile_options(test_netstack_sustained_${profdef} PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME host_test_netstack_sustained_${profdef} COMMAND test_netstack_sustained_${profdef})
+    set_tests_properties(host_test_netstack_sustained_${profdef} PROPERTIES LABELS "netstack;network;sustained")
+endforeach()
 
 # BH-NET-P0-010A: extended congestion-window qualification (developer)
 option(BHARAT_HOST_NETSTACK_EXTENDED_STRESS

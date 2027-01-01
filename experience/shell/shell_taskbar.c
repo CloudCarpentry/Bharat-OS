@@ -8,21 +8,24 @@
 #define ASK_AGAIN_MS 200U
 #define START_LASTS_MS 30000U  /* the longest time that a program gets to show its window */
 #define FAILURE_SHOWN_MS 5000U
-#define START_BUTTON_WIDTH 150
+#define START_BUTTON_WIDTH 72
 #define WINDOW_BUTTON_WIDTH 190
 
 typedef struct {
     int32_t id;
     const char *title; /* also that of its window */
     const lv_image_dsc_t *icon;
+    bool dock;
+    bool settings;
 } program_t;
 
 static const program_t programs[] = {
-    {BH_PROGRAM_TERMINAL, "Terminal", &bh_image_icon_terminal_32x32_lvgl_a8},
-    {BH_PROGRAM_MONITOR, "Monitor", &bh_image_icon_diagnostics_32x32_lvgl_a8},
-    {BH_PROGRAM_NOTES, "Notes", &bh_image_icon_notes_32x32_lvgl_a8},
-    {BH_PROGRAM_UPTIME, "Uptime", &bh_image_icon_clock_32x32_lvgl_a8},
-    {BH_PROGRAM_PICTURES, "Pictures", &bh_image_icon_pictures_32x32_lvgl_a8},
+    {BH_PROGRAM_TERMINAL, "Terminal", &bh_image_icon_terminal_32x32_lvgl_a8, true, false},
+    {BH_PROGRAM_NOTES, "Notes", &bh_image_icon_notes_32x32_lvgl_a8, true, false},
+    {BH_PROGRAM_MONITOR, "Monitor", &bh_image_icon_diagnostics_32x32_lvgl_a8, true, false},
+    {BH_PROGRAM_PICTURES, "Pictures", &bh_image_icon_pictures_32x32_lvgl_a8, true, false},
+    {0, "Settings", &bh_image_icon_settings_32x32_lvgl_a8, true, true},
+    {BH_PROGRAM_UPTIME, "Uptime", &bh_image_icon_clock_32x32_lvgl_a8, false, false},
 };
 #define PROGRAMS (sizeof(programs) / sizeof(programs[0]))
 
@@ -35,15 +38,35 @@ static struct {
 static bh_shell_desktop_t desktop;
 static bool has_desktop;
 static lv_obj_t *bar, *start_button, *window_list, *menu;
+static lv_obj_t *dock_buttons[PROGRAMS];
 static lv_timer_t *start_timer;
 static uint64_t window_before_menu; /* it gets the focus back */
 static bh_shell_window_t windows[BH_SHELL_MAX_WINDOWS];
 static size_t window_count;
 
+static void start_program(size_t number);
+static const bh_shell_window_t *find_window(const char *title);
+
 void bh_shell_set_desktop(const bh_shell_desktop_t *provider) {
     has_desktop = provider != NULL;
     desktop = has_desktop ? *provider : (bh_shell_desktop_t){0};
     lv_memzero(starts, sizeof(starts));
+}
+
+static void dock_event(lv_event_t *event) {
+    const size_t number = (size_t)(uintptr_t)lv_event_get_user_data(event);
+    if (programs[number].settings) {
+        start_program(number);
+        return;
+    }
+    window_count = desktop.windows(windows, desktop.context);
+    const bh_shell_window_t *window = find_window(programs[number].title);
+    if (window != NULL && !window->closing) {
+        desktop.control(window->handle, window->focused ? BH_SHELL_WINDOW_MINIMIZE : BH_SHELL_WINDOW_ACTIVATE,
+                        desktop.context);
+        return;
+    }
+    start_program(number);
 }
 
 int32_t bh_shell_taskbar_height(void) {
@@ -102,6 +125,10 @@ static void beside_event(lv_event_t *event) {
 }
 
 static void start_program(size_t number) {
+    if (programs[number].settings) {
+        if (desktop.settings != NULL) desktop.settings(desktop.context);
+        return;
+    }
     window_count = desktop.windows(windows, desktop.context);
     const bh_shell_window_t *window = find_window(programs[number].title);
     if (window != NULL && !window->closing) {
@@ -241,6 +268,14 @@ static void show_window_states(void) {
             (void)lv_obj_remove_local_style_prop(button, LV_STYLE_BG_OPA, 0);
         }
     }
+    for (size_t i = 0; i < PROGRAMS; ++i) {
+        if (!programs[i].dock || dock_buttons[i] == NULL) continue;
+        const bh_shell_window_t *window = find_window(programs[i].title);
+        const bool running = window != NULL && !window->closing;
+        bh_ui_set_selected(dock_buttons[i], running && window->focused);
+        lv_obj_set_style_border_width(dock_buttons[i], running ? 1 : 0, 0);
+        lv_obj_set_style_border_color(dock_buttons[i], lv_color_hex(theme->primary_color_rgb), 0);
+    }
 }
 
 static void fill_window_list(void) {
@@ -254,7 +289,10 @@ static void fill_window_list(void) {
     for (size_t i = 0; i < PROGRAMS; ++i) {
         if (starts[i].state == START_NONE) continue;
         (void)lv_snprintf(text, sizeof(text), states[starts[i].state], programs[i].title);
-        (void)add_window_button(text, NULL, 0);
+        lv_obj_t *button = add_window_button(text, NULL, 0);
+        if (starts[i].state == START_FAILED) {
+            lv_obj_set_style_min_width(button, WINDOW_BUTTON_WIDTH, 0);
+        }
     }
 }
 
@@ -312,6 +350,7 @@ void bh_shell_taskbar_remove(void) {
     if (bar == NULL) return;
     lv_obj_t *old = bar;
     bar = start_button = window_list = NULL;
+    lv_memzero(dock_buttons, sizeof(dock_buttons));
     close_menu();
     lv_obj_delete(old);
 }
@@ -324,6 +363,7 @@ void bh_shell_taskbar_create(lv_obj_t *(*add_logo)(lv_obj_t *parent)) {
     }
     bar = bh_ui_row(lv_screen_active());
     lv_obj_set_height(bar, bh_shell_taskbar_height());
+    lv_obj_set_width(bar, LV_PCT(100));
     lv_obj_align(bar, LV_ALIGN_BOTTOM_LEFT, 0, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(bar, lv_color_hex(bh_theme_get_active()->surface_color_rgb), 0);
@@ -332,7 +372,7 @@ void bh_shell_taskbar_create(lv_obj_t *(*add_logo)(lv_obj_t *parent)) {
     lv_obj_set_style_border_color(bar, lv_color_hex(bh_theme_get_active()->text_dim_color_rgb), 0);
     lv_obj_set_style_pad_hor(bar, bh_ui_gap() / 2, 0);
 
-    start_button = bh_ui_button(bar, "Programs", false, start_event, NULL);
+    start_button = bh_ui_button(bar, "Apps", false, start_event, NULL);
     lv_obj_set_size(start_button, START_BUTTON_WIDTH, bh_ui_control_height());
     lv_obj_set_flex_flow(start_button, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(start_button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -340,10 +380,24 @@ void bh_shell_taskbar_create(lv_obj_t *(*add_logo)(lv_obj_t *parent)) {
     lv_obj_set_style_pad_ver(start_button, 0, 0);
     lv_obj_add_event_cb(start_button, bar_key_event, LV_EVENT_KEY, NULL);
 
+    for (size_t i = 0; i < PROGRAMS; ++i) {
+        if (!programs[i].dock) continue;
+        lv_obj_t *button = bh_ui_tile(bar, programs[i].icon, programs[i].title, false, dock_event,
+                                      (void *)(uintptr_t)i);
+        lv_obj_set_width(button, 68);
+        lv_obj_set_height(button, bh_ui_control_height());
+        lv_obj_set_flex_align(button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_all(button, 0, 0);
+        lv_obj_set_style_pad_row(button, 0, 0);
+        lv_obj_add_event_cb(button, bar_key_event, LV_EVENT_KEY, NULL);
+        dock_buttons[i] = button;
+    }
+
     window_list = bh_ui_row(bar);
     lv_obj_set_flex_grow(window_list, 1);
     window_count = desktop.windows(windows, desktop.context);
     fill_window_list();
+    show_window_states();
     update_front();
 }
 

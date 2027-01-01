@@ -146,7 +146,7 @@ class Manifest(unittest.TestCase):
         digest = hashlib.sha256()
         for name, text in sorted(self.compile().items()):
             digest.update(name.encode() + text.encode())
-        self.assertEqual(digest.hexdigest(), "d643d7c192ed98d8918ce196ede7d874efb6489833237a8816b8b781b8ccdab0")
+        self.assertEqual(digest.hexdigest(), "c43016b404191673832fbb789c456378544f758e305bf4dfb15d1f82666f8350")
 
     def test_tiers(self):
         tier1, tier2 = self.compile(1), self.compile(2)
@@ -223,7 +223,7 @@ class Theme(unittest.TestCase):
 
     def test_header(self):
         header = gt.theme_header(self.load("dark", lambda d: None))
-        self.assertIn("#define BH_THEME_COLOR_PRIMARY 0xFF9933u\n", header)
+        self.assertIn("#define BH_THEME_COLOR_PRIMARY 0x19B9A6u\n", header)
         self.assertIn("#define BH_THEME_HIGH_CONTRAST_COLOR_BACKGROUND 0x000000u\n", header)
 
     def test_rejected_themes(self):

@@ -1,9 +1,13 @@
 {
-  "git_revision": "1b514f921f2d5e4502761bb120419cfb612c446c",
-  "compiler": "gcc 3.12.3",
+  "git_revision": "afb37b8b891ea51943f19152c7c9371dee0f1882",
+  "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
   "build_config": "host Debug",
-  "profile": "DESKTOP",
-  "timestamp": "2027-01-01T08:59:42Z",
+  "profile": "FULL",
+  "random_seed": "0xC0FFEE01",
+  "timestamp": "2027-01-01T15:51:00Z",
+  "measurements": {
+    "simulated_network_separate_from_host_cpu": true
+  },
   "tests": [
     {
       "name": "test_net_backend_sim",
@@ -11,6 +15,8 @@
       "exit_code": 0,
       "duration_ms": 4,
       "stdout_tail": [
+        "PASS: test_backend_busy_backpressure",
+        "PASS: test_backend_reset_stale_completion",
         "PASS: test_backend_invalid_completion",
         "PASS: test_backend_link_loss",
         "ALL backend sim tests PASSED"
@@ -20,8 +26,9 @@
       "name": "test_netstack_multi_profile",
       "result": "PASS",
       "exit_code": 0,
-      "duration_ms": 4,
+      "duration_ms": 2,
       "stdout_tail": [
+        "PROFILE=FULL RETX=32 REASM=16",
         "retx_in_use=0 reasm_segments_used=0",
         "IPC_RX_CAP=512",
         "ALL multi-profile tests PASSED"
@@ -31,8 +38,9 @@
       "name": "test_netstack_multi_profile_MPU_ONLY",
       "result": "PASS",
       "exit_code": 0,
-      "duration_ms": 4,
+      "duration_ms": 2,
       "stdout_tail": [
+        "PROFILE=MPU RETX=8 REASM=4",
         "retx_in_use=0 reasm_segments_used=0",
         "IPC_RX_CAP=128",
         "ALL multi-profile tests PASSED"
@@ -42,8 +50,9 @@
       "name": "test_netstack_multi_profile_MMU_LITE",
       "result": "PASS",
       "exit_code": 0,
-      "duration_ms": 4,
+      "duration_ms": 2,
       "stdout_tail": [
+        "PROFILE=MMU_LITE RETX=16 REASM=8",
         "retx_in_use=0 reasm_segments_used=0",
         "IPC_RX_CAP=256",
         "ALL multi-profile tests PASSED"
@@ -53,18 +62,49 @@
       "name": "test_netstack_sustained",
       "result": "PASS",
       "exit_code": 0,
-      "duration_ms": 3,
+      "duration_ms": 376,
       "stdout_tail": [
-        "SUSTAINED: baseline resources zero after init",
-        "ALL sustained smoke tests PASSED"
+        "SUSTAINED FULL_lossy_1048576: bytes=1048576 sim_ms=48556 goodput_Bps=21595 drops_data=220 drops_ack=211 dup=264 reorder=448 retx=416 rtt_samples=347 peak_inflight=8192 retx_in_use=0 steps=2699",
+        "SUSTAINED FULL_clean_10485760: bytes=10485760 sim_ms=12810 goodput_Bps=818560 drops_data=0 drops_ack=0 dup=0 reorder=0 retx=0 rtt_samples=11520 peak_inflight=8192 retx_in_use=0 steps=2561",
+        "SUSTAINED FULL_lossy_10485760: bytes=10485760 sim_ms=448878 goodput_Bps=23359 drops_data=2162 drops_ack=2029 dup=2945 reorder=4697 retx=3884 rtt_samples=3349 peak_inflight=8192 retx_in_use=0 steps=27156",
+        "SUSTAINED FULL_second_conn: bytes=65536 sim_ms=90 goodput_Bps=728177 drops_data=0 drops_ack=0 dup=0 reorder=0 retx=0 rtt_samples=72 peak_inflight=8192 retx_in_use=0 steps=17",
+        "ALL sustained tests PASSED"
+      ]
+    },
+    {
+      "name": "test_netstack_sustained_MPU_ONLY",
+      "result": "PASS",
+      "exit_code": 0,
+      "duration_ms": 47,
+      "stdout_tail": [
+        "SUSTAINED MPU_lossy_65536: bytes=65536 sim_ms=3448 goodput_Bps=19006 drops_data=20 drops_ack=12 dup=25 reorder=34 retx=33 rtt_samples=20 peak_inflight=6000 retx_in_use=0 steps=188",
+        "SUSTAINED MPU_clean_1048576: bytes=1048576 sim_ms=1320 goodput_Bps=794375 drops_data=0 drops_ack=0 dup=0 reorder=0 retx=0 rtt_samples=1049 peak_inflight=8000 retx_in_use=0 steps=263",
+        "SUSTAINED MPU_lossy_1048576: bytes=1048576 sim_ms=52359 goodput_Bps=20026 drops_data=227 drops_ack=204 dup=264 reorder=444 retx=410 rtt_samples=344 peak_inflight=8000 retx_in_use=0 steps=2740",
+        "SUSTAINED MPU_second_conn: bytes=65536 sim_ms=90 goodput_Bps=728177 drops_data=0 drops_ack=0 dup=0 reorder=0 retx=0 rtt_samples=66 peak_inflight=8000 retx_in_use=0 steps=17",
+        "ALL sustained tests PASSED"
+      ]
+    },
+    {
+      "name": "test_netstack_sustained_MMU_LITE",
+      "result": "PASS",
+      "exit_code": 0,
+      "duration_ms": 356,
+      "stdout_tail": [
+        "SUSTAINED MMU_LITE_lossy_1048576: bytes=1048576 sim_ms=48556 goodput_Bps=21595 drops_data=220 drops_ack=211 dup=264 reorder=448 retx=416 rtt_samples=347 peak_inflight=8192 retx_in_use=0 steps=2699",
+        "SUSTAINED MMU_LITE_clean_10485760: bytes=10485760 sim_ms=12810 goodput_Bps=818560 drops_data=0 drops_ack=0 dup=0 reorder=0 retx=0 rtt_samples=11520 peak_inflight=8192 retx_in_use=0 steps=2561",
+        "SUSTAINED MMU_LITE_lossy_10485760: bytes=10485760 sim_ms=448878 goodput_Bps=23359 drops_data=2162 drops_ack=2029 dup=2945 reorder=4697 retx=3884 rtt_samples=3349 peak_inflight=8192 retx_in_use=0 steps=27156",
+        "SUSTAINED MMU_LITE_second_conn: bytes=65536 sim_ms=90 goodput_Bps=728177 drops_data=0 drops_ack=0 dup=0 reorder=0 retx=0 rtt_samples=72 peak_inflight=8192 retx_in_use=0 steps=17",
+        "ALL sustained tests PASSED"
       ]
     },
     {
       "name": "test_netstack_tcp_reliability",
       "result": "PASS",
       "exit_code": 0,
-      "duration_ms": 91,
+      "duration_ms": 114,
       "stdout_tail": [
+        "PASS: test_reasm_randomized_impairment (stored=62 hits=51 dup=0 overlap=0 conflict=0 exhaust=0 peak=4289)",
+        "METRIC reasm_baseline_1mib: bytes=1048576 sim_ms=81780 goodput_Bps=12821 retx=792 fast_retx=379 recoveries=81 timeout_red=337 peak_inflight=7218 cwnd=1913 reasm_stored=0 reasm_hits=0 reasm_dup=0 reasm_overlap=0 reasm_conflict=0 reasm_exhaust=781 reasm_peak_bytes=0 reasm_bytes_used=0",
         "METRIC reasm_optimized_1mib: bytes=1048576 sim_ms=5188 goodput_Bps=202115 retx=77 fast_retx=70 recoveries=39 timeout_red=3 peak_inflight=8192 cwnd=10561 reasm_stored=329 reasm_hits=323 reasm_dup=3 reasm_overlap=0 reasm_conflict=0 reasm_exhaust=0 reasm_peak_bytes=8150 reasm_bytes_used=0",
         "PASS: test_reasm_metrics_before_after_1mib",
         "ALL test_netstack_tcp_reliability tests PASSED"
@@ -72,8 +112,9 @@
     }
   ],
   "summary": {
-    "total": 6,
-    "passed": 6,
-    "failed": 0
+    "total": 8,
+    "passed": 8,
+    "failed": 0,
+    "not_run": 0
   }
 }
