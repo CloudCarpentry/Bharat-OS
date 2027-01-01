@@ -11,21 +11,17 @@ int icmp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
 
     icmphdr_t *icmph = (icmphdr_t *)netbuf_data(nb);
 
-    // Skip software checksum verification if hardware already validated it.
-    // The NETBUF_F_RX_L4_CSUM_OK flag applies to the originally received packet.
     if (nb->flags & NETBUF_F_RX_L4_CSUM_BAD) {
         return -1;
     }
-    if (!(nb->flags & NETBUF_F_RX_L4_CSUM_OK)) {
-        uint16_t orig_check = icmph->checksum;
-        icmph->checksum = 0;
-        uint32_t sum = net_csum_partial(icmph, netbuf_len(nb), 0);
-        if (orig_check != net_csum_finalize(sum)) {
-            icmph->checksum = orig_check;
-            return -1; // Checksum failed
-        }
+    uint16_t orig_check = icmph->checksum;
+    icmph->checksum = 0;
+    uint32_t sum = net_csum_partial(icmph, netbuf_len(nb), 0);
+    if (orig_check != net_csum_finalize(sum)) {
         icmph->checksum = orig_check;
+        return -1; // Checksum failed
     }
+    icmph->checksum = orig_check;
 
     if (icmph->type == ICMP_ECHO) {
         // Prepare to send an echo reply. Keep the payload intact.
