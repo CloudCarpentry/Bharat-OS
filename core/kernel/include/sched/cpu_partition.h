@@ -85,9 +85,12 @@ bool cpu_partition_can_accept_migration(uint32_t cpu_id, bharat_sched_class_mask
 bool cpu_partition_can_send_migration(uint32_t cpu_id, bharat_sched_class_mask_t class_mask);
 
 /**
- * @brief Check if a CPU should receive interrupts.
+ * @brief Check if a CPU takes the interrupts of devices.
+ *
+ * Not if it is only for real-time programs, see ADR-063.
+ *
  * @param cpu_id The ID of the CPU.
- * @return true if it is a preferred IRQ target, false otherwise.
+ * @return true if it does, false otherwise.
  */
 bool cpu_partition_should_receive_irq(uint32_t cpu_id);
 

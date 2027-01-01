@@ -64,6 +64,22 @@ Balancing RT performance and GP throughput.
 | **MIX** | 3 | Spatial | SYSTEM | RT | FAIR | - |
 | **MIX** | 4+ | Spatial | SYSTEM | RT | RT | FAIR |
 
+## Interrupts of devices
+
+No time budget limits an interrupt, so a CPU that is only for real-time programs gets none from devices
+([ADR-063](../../../adr/ADR-063-device-interrupts-and-real-time-cpus.md)). The partition of each CPU says whether it takes them (`irq_preferred`):
+
+| Mode | 1 CPU | 2 CPUs | 3 CPUs | 4+ CPUs |
+| :--- | :--- | :--- | :--- | :--- |
+| **GP** | CPU0 | all | all | all |
+| **RT** | CPU0, shared | CPU0, shared | CPU0 | CPU0 |
+| **MIX** | CPU0, shared | CPU1 | CPU0, CPU2 | CPU0, CPU3..N |
+
+- `bh_irq_cpu_for_device(near)` chooses the CPU when an interrupt is connected: the one of the driver if it takes them, otherwise the first that does.
+- `bh_irq_set_affinity()` leaves real-time CPUs out, and refuses a request that has no others with `K_ERR_DENIED`.
+- On a shared CPU an interrupt still takes time from real-time programs, and nothing limits that.
+- The timer of each CPU and messages between CPUs are not device interrupts.
+
 ## Admission API
 
 The admission layer provides deterministic helpers for the scheduler router:

@@ -95,11 +95,17 @@ static bool connect_message(bh_pci_interrupt_t *interrupt, uint32_t cpu) {
     return true;
 }
 
+/* Two drivers on different CPUs can route to the same one, and its registers hold several interrupts */
+static spinlock_t g_route_lock;
+
 static bool connect_pin(bh_pci_interrupt_t *interrupt, uint32_t cpu) {
     const uint32_t irq = pci_pin_irq(interrupt->device);
-    return irq != 0U &&
-           bh_irq_register(irq, handle, interrupt, BH_IRQF_SHARED, "pci", interrupt, NULL) == K_OK &&
-           hal_interrupt_route(irq, cpu) == 0;
+    if (irq == 0U ||
+        bh_irq_register(irq, handle, interrupt, BH_IRQF_SHARED, "pci", interrupt, NULL) != K_OK) return false;
+    spin_lock(&g_route_lock);
+    const int status = hal_interrupt_route(irq, cpu);
+    spin_unlock(&g_route_lock);
+    return status == 0;
 }
 
 kstatus_t bh_pci_interrupt_notify(bh_pci_interrupt_t *interrupt, uint64_t endpoint) {
@@ -107,7 +113,7 @@ kstatus_t bh_pci_interrupt_notify(bh_pci_interrupt_t *interrupt, uint64_t endpoi
     spin_lock_irqsave(&interrupt->lock, &state);
     if (!interrupt->connected) {
         interrupt->work.run = tell;
-        const uint32_t cpu = hal_cpu_get_id();
+        const uint32_t cpu = bh_irq_cpu_for_device(hal_cpu_get_id());
         interrupt->connected = connect_message(interrupt, cpu) || connect_pin(interrupt, cpu);
     }
     if (!interrupt->connected) {

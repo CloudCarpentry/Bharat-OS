@@ -24,7 +24,8 @@ An interrupt goes before every thread, and no time budget limits it. A device th
 real-time program. In an RT or MIX product with three or more CPUs, some CPUs are only for real-time programs, but nothing keeps devices away from them:
 
 - The kernel connects the interrupt of a PCI device to the CPU on which its driver asks for it first. That is the only place that connects device
-  interrupts today, and only input devices use it. A driver with a real-time priority runs on a real-time CPU, so its device interrupts there.
+  interrupts today, and only input devices use it, in products with a screen. In MIX products with four CPUs the input driver runs on a
+  real-time CPU: in QEMU, all 40 interrupts of 20 key presses arrived there, on ARM64, RISC-V 64 and x86_64.
 - `bh_irq_set_affinity()` takes any CPU, also a real-time one. Only tests call it today.
 - `cpu_partition_should_receive_irq()` exists for this question, but it answers "no" for every CPU and nobody asks it.
 
@@ -64,6 +65,6 @@ real-time program. In an RT or MIX product with three or more CPUs, some CPUs ar
 ## Consequences
 
 - Real-time CPUs are interrupted only by their timer and by other CPUs.
-- A real-time driver gets its data a little later, by one message between CPUs. The pull request measures this in QEMU.
+- A driver on a real-time CPU gets its data a little later, by one message between CPUs. How much is not measured.
 - CPU 0 does more of this work. It has the system programs, and they have no real-time promise there.
 - GP products and products with one CPU do not change.

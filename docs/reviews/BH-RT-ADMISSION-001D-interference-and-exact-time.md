@@ -45,7 +45,7 @@ All numbers are from QEMU. Nothing here is a proven longest time, a time of a re
 | 9 | Kernel work of others in one piece | Measured | No other thread interrupts the kernel. Long work [pauses](../architecture/kernel/scheduler/realtime.md#long-work-in-the-kernel), but not everywhere |
 | 10 | Waiting for the answer of another CPU, inside such work | Measured, as part of 9 | It depends on what that CPU does with its interrupts off |
 | 11 | A lock of another thread of its own program | Enforced for the CPU time | Priority inheritance, and `BHARAT_SCHED_LOCK_BUDGET_US`. How long the lock is held is an assumption about the program |
-| 12 | Interrupts of devices | Not limited | None reached these CPUs in the test, because the devices of the targets interrupt CPU 0. Nothing in the kernel forbids it |
+| 12 | Interrupts of devices | Kept away from real-time CPUs since [ADR-063](../adr/ADR-063-device-interrupts-and-real-time-cpus.md) | Not limited where a CPU is shared. None reached these CPUs in the test |
 | 13 | A request to a service | Not limited | It waits in the order of arrival, and the service works with its own priority. Do not ask services inside a control loop |
 | 14 | A start of the period that comes late | Measured | Line 9. Before step 4b also up to a tick |
 | 15 | Caches, memory and buses that CPUs share | Assumed | QEMU has none of it. A MIX product must measure with load on all CPUs of the board |

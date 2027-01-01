@@ -552,6 +552,8 @@ for programs.
   another, until the scheduler moves one of them. Most system calls of a Linux program bring its thread to the home CPU.
 - **A new priority of a thread that already waits for a lock** counts for the holder only from its next wait on.
 - **The end of an asynchronous IPC request can raise a thread's priority**, and nothing lowers it again.
+- **Interrupts of devices have no limit where a CPU is shared**: with one CPU, and with two in the RT profile. With more, a real-time CPU
+  [gets none](execution-mode-and-cpu-partition-contract.md#interrupts-of-devices).
 - **The kernel itself is not interrupted by another thread.** The longest system call, or the longest step of
   [work that pauses](#long-work-in-the-kernel), delays every other thread of that CPU. Its length is
   measured in an emulator only, and not proven.

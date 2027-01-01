@@ -27,7 +27,14 @@ static sched_irq_work_t *g_work;
 static uint64_t g_told;
 static uint32_t g_told_count;
 
-uint32_t hal_cpu_get_id(void) { return 2U; }
+/* The driver runs on a real-time CPU, so another one takes the interrupt */
+#define DRIVER_CPU 2U
+#define IRQ_CPU 3U
+uint32_t hal_cpu_get_id(void) { return DRIVER_CPU; }
+uint32_t bh_irq_cpu_for_device(uint32_t near) {
+    assert(near == DRIVER_CPU);
+    return IRQ_CPU;
+}
 void arch_cpu_relax(void) {}
 static bool g_interrupts_off;
 hal_irq_state_t hal_irq_save_disable(void) {
@@ -61,7 +68,7 @@ int bh_device_mmio_map(uint64_t physical, size_t size, uint32_t attributes, void
     return 0;
 }
 bool hal_irq_message(uint32_t cpu, uint32_t *irq, uint64_t *address, uint32_t *data) {
-    assert(cpu == hal_cpu_get_id());
+    assert(cpu == IRQ_CPU);
     if (!g_has_messages) return false;
     *irq = MESSAGE_IRQ;
     *address = 0x1FEE01000ULL;
@@ -69,7 +76,7 @@ bool hal_irq_message(uint32_t cpu, uint32_t *irq, uint64_t *address, uint32_t *d
     return true;
 }
 int hal_interrupt_route(uint32_t irq, uint32_t cpu) {
-    assert(cpu == hal_cpu_get_id());
+    assert(cpu == IRQ_CPU);
     g_routed = irq;
     return 0;
 }

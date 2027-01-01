@@ -12,6 +12,23 @@
 #define BHARAT_GP_SCHED_CLASSES \
     (BHARAT_SCHED_CLASS_SYSTEM | BHARAT_SCHED_CLASS_FIFO_RT | BHARAT_SCHED_CLASS_FAIR)
 
+#define BHARAT_RT_SCHED_CLASSES (BHARAT_SCHED_CLASS_FIFO_RT | BHARAT_SCHED_CLASS_DEADLINE_RT)
+
+/* No budget limits the interrupt of a device, so it stays away from real-time programs wherever a
+ * product has a CPU without them (ADR-063). Otherwise the one that they share with the system has to do. */
+static void choose_irq_cpus(bharat_execution_config_t *config) {
+    const bool anywhere = config->execution_mode == BHARAT_EXEC_MODE_GENERAL_PURPOSE;
+    bool found = false;
+    for (uint32_t i = 0; i < config->active_cpu_count; i++) {
+        bharat_cpu_partition_desc_t *cpu = &config->cpu_partitions[i];
+        cpu->irq_preferred = anywhere || (cpu->allowed_sched_classes != BHARAT_SCHED_CLASS_NONE &&
+                                          (cpu->allowed_sched_classes & BHARAT_RT_SCHED_CLASSES) == 0U);
+        found = found || cpu->irq_preferred;
+    }
+    for (uint32_t i = 0; !found && i < config->active_cpu_count; i++)
+        config->cpu_partitions[i].irq_preferred = config->cpu_partitions[i].role == BHARAT_CPU_PARTITION_SYSTEM;
+}
+
 /**
  * @brief Initialize CPU partitioning based on execution config.
  *
@@ -141,6 +158,8 @@ kstatus_t cpu_partition_init(bharat_execution_config_t *config) {
             }
         }
     }
+
+    choose_irq_cpus(config);
 
     // Call invariant validator
     return cpu_partition_validate(config);

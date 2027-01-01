@@ -572,6 +572,21 @@ target_include_directories(host_test_pci_interrupt BEFORE PRIVATE
 target_compile_definitions(host_test_pci_interrupt PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_pci_interrupt COMMAND host_test_pci_interrupt)
 
+add_executable(host_test_irq_cpus test_irq_cpus.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/irq/irq_core.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/cpu_partition.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/sched/cpu_partition_validate.c)
+target_include_directories(host_test_irq_cpus BEFORE PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/boot/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface
+    ${CMAKE_BINARY_DIR}/generated/include)
+target_compile_definitions(host_test_irq_cpus PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_irq_cpus COMMAND host_test_irq_cpus)
+
 add_executable(host_test_watchdog test_watchdog.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/device/watchdog.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/device/virtual_watchdog.c
