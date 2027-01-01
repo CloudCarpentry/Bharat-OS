@@ -1,0 +1,79 @@
+{
+  "git_revision": "1b514f921f2d5e4502761bb120419cfb612c446c",
+  "compiler": "gcc 3.12.3",
+  "build_config": "host Debug",
+  "profile": "DESKTOP",
+  "timestamp": "2027-01-01T08:59:42Z",
+  "tests": [
+    {
+      "name": "test_net_backend_sim",
+      "result": "PASS",
+      "exit_code": 0,
+      "duration_ms": 4,
+      "stdout_tail": [
+        "PASS: test_backend_invalid_completion",
+        "PASS: test_backend_link_loss",
+        "ALL backend sim tests PASSED"
+      ]
+    },
+    {
+      "name": "test_netstack_multi_profile",
+      "result": "PASS",
+      "exit_code": 0,
+      "duration_ms": 4,
+      "stdout_tail": [
+        "retx_in_use=0 reasm_segments_used=0",
+        "IPC_RX_CAP=512",
+        "ALL multi-profile tests PASSED"
+      ]
+    },
+    {
+      "name": "test_netstack_multi_profile_MPU_ONLY",
+      "result": "PASS",
+      "exit_code": 0,
+      "duration_ms": 4,
+      "stdout_tail": [
+        "retx_in_use=0 reasm_segments_used=0",
+        "IPC_RX_CAP=128",
+        "ALL multi-profile tests PASSED"
+      ]
+    },
+    {
+      "name": "test_netstack_multi_profile_MMU_LITE",
+      "result": "PASS",
+      "exit_code": 0,
+      "duration_ms": 4,
+      "stdout_tail": [
+        "retx_in_use=0 reasm_segments_used=0",
+        "IPC_RX_CAP=256",
+        "ALL multi-profile tests PASSED"
+      ]
+    },
+    {
+      "name": "test_netstack_sustained",
+      "result": "PASS",
+      "exit_code": 0,
+      "duration_ms": 3,
+      "stdout_tail": [
+        "SUSTAINED: baseline resources zero after init",
+        "ALL sustained smoke tests PASSED"
+      ]
+    },
+    {
+      "name": "test_netstack_tcp_reliability",
+      "result": "PASS",
+      "exit_code": 0,
+      "duration_ms": 91,
+      "stdout_tail": [
+        "METRIC reasm_optimized_1mib: bytes=1048576 sim_ms=5188 goodput_Bps=202115 retx=77 fast_retx=70 recoveries=39 timeout_red=3 peak_inflight=8192 cwnd=10561 reasm_stored=329 reasm_hits=323 reasm_dup=3 reasm_overlap=0 reasm_conflict=0 reasm_exhaust=0 reasm_peak_bytes=8150 reasm_bytes_used=0",
+        "PASS: test_reasm_metrics_before_after_1mib",
+        "ALL test_netstack_tcp_reliability tests PASSED"
+      ]
+    }
+  ],
+  "summary": {
+    "total": 6,
+    "passed": 6,
+    "failed": 0
+  }
+}
