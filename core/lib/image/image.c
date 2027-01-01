@@ -2,7 +2,7 @@
 #include "image.h"
 
 /* Freestanding-safe byte copy (avoids libc memcpy dependency). */
-static void bh_image_copy(void *dst, const void *src, size_t n) {
+static inline void bh_image_copy(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;
     const unsigned char *s = (const unsigned char *)src;
     while (n-- != 0U) {
