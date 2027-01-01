@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <inttypes.h>
 
 static bh_status_t demo_step_impl(bh_robotics_demo_t *demo, uint64_t now_ns);
 static bh_status_t closed_loop_recover(bh_robotics_demo_t *demo);
@@ -1490,4 +1491,708 @@ bh_status_t bh_robotics_demo_render_control_report(const bh_robotics_demo_t *dem
         return BH_ERR_OVERFLOW;
     }
     return BH_OK;
+}
+
+/* ------------------------------------------------------------------------- */
+/* BH-ROB-004A implementation                                                */
+/* ------------------------------------------------------------------------- */
+
+static float rob_absf(float v) { return v < 0.0f ? -v : v; }
+
+static float rob_wrap_pi(float angle)
+{
+    while (angle > 3.14159265358979323846f) angle -= 6.28318530717958647692f;
+    while (angle < -3.14159265358979323846f) angle += 6.28318530717958647692f;
+    return angle;
+}
+
+static float rob_sin(float x)
+{
+    float r = rob_wrap_pi(x);
+    float x2 = r * r;
+    float x3 = r * x2;
+    float x5 = x3 * x2;
+    float x7 = x5 * x2;
+    return r - x3 / 6.0f + x5 / 120.0f - x7 / 5040.0f;
+}
+
+static float rob_cos(float x)
+{
+    float r = rob_wrap_pi(x);
+    float x2 = r * r;
+    float x4 = x2 * x2;
+    float x6 = x4 * x2;
+    return 1.0f - x2 / 2.0f + x4 / 24.0f - x6 / 720.0f;
+}
+
+static int rob_finite(float v)
+{
+    unsigned int u;
+    memcpy(&u, &v, sizeof(u));
+    return (u & 0x7f800000u) != 0x7f800000u;
+}
+
+static bh_robot_config_t rob_default_config(void)
+{
+    bh_robot_config_t c;
+    memset(&c, 0, sizeof(c));
+    c.wheel_radius_m = BH_ROBOTICS_DEFAULT_WHEEL_RADIUS_M;
+    c.wheel_separation_m = BH_ROBOTICS_DEFAULT_WHEEL_SEPARATION_M;
+    c.encoder_counts_per_revolution = BH_VIRTUAL_ENCODER_DEFAULT_CPR;
+    c.max_wheel_velocity_mps = BH_ROBOTICS_DEFAULT_MAX_WHEEL_VELOCITY_MPS;
+    c.control_update_interval_s = BH_ROBOTICS_DEFAULT_CONTROL_INTERVAL_S;
+    c.sensor_update_rate_hz = BH_ROBOTICS_DEFAULT_SENSOR_UPDATE_RATE_HZ;
+    c.max_linear_velocity_mps = BH_ROBOTICS_DEFAULT_MAX_WHEEL_VELOCITY_MPS;
+    c.max_angular_velocity_radps = BH_ROBOTICS_DEFAULT_MAX_WHEEL_VELOCITY_MPS /
+        (BH_ROBOTICS_DEFAULT_WHEEL_SEPARATION_M * 0.5f);
+    c.valid = 1u;
+    return c;
+}
+
+static bh_robot_config_t rob_config_or_default(const bh_robot_config_t *config)
+{
+    if (config == 0) {
+        return rob_default_config();
+    }
+    if (!config->valid) {
+        bh_robot_config_t c = *config;
+        if (c.wheel_radius_m <= 0.0f) c.wheel_radius_m = BH_ROBOTICS_DEFAULT_WHEEL_RADIUS_M;
+        if (c.wheel_separation_m <= 0.0f) c.wheel_separation_m = BH_ROBOTICS_DEFAULT_WHEEL_SEPARATION_M;
+        if (c.encoder_counts_per_revolution == 0u) c.encoder_counts_per_revolution = BH_VIRTUAL_ENCODER_DEFAULT_CPR;
+        if (c.max_wheel_velocity_mps <= 0.0f) c.max_wheel_velocity_mps = BH_ROBOTICS_DEFAULT_MAX_WHEEL_VELOCITY_MPS;
+        if (c.control_update_interval_s <= 0.0f) c.control_update_interval_s = BH_ROBOTICS_DEFAULT_CONTROL_INTERVAL_S;
+        if (c.sensor_update_rate_hz <= 0.0f) c.sensor_update_rate_hz = BH_ROBOTICS_DEFAULT_SENSOR_UPDATE_RATE_HZ;
+        c.valid = 1u;
+        return c;
+    }
+    return *config;
+}
+
+bh_status_t bh_robot_config_default(bh_robot_config_t *config)
+{
+    if (config == 0) return BH_ERR_INVALID_ARGUMENT;
+    *config = rob_default_config();
+    return BH_OK;
+}
+
+bh_status_t bh_robot_config_validate(const bh_robot_config_t *config)
+{
+    if (config == 0) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(config->wheel_radius_m) || config->wheel_radius_m <= 0.0f) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(config->wheel_separation_m) || config->wheel_separation_m <= 0.0f) return BH_ERR_INVALID_ARGUMENT;
+    if (config->encoder_counts_per_revolution == 0u) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(config->max_wheel_velocity_mps) || config->max_wheel_velocity_mps <= 0.0f) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(config->control_update_interval_s) || config->control_update_interval_s <= 0.0f) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(config->sensor_update_rate_hz) || config->sensor_update_rate_hz <= 0.0f) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(config->max_linear_velocity_mps) || config->max_linear_velocity_mps < 0.0f) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(config->max_angular_velocity_radps) || config->max_angular_velocity_radps < 0.0f) return BH_ERR_INVALID_ARGUMENT;
+    return BH_OK;
+}
+
+bh_status_t bh_diff_drive_config_default(bh_robot_config_t *config) { return bh_robot_config_default(config); }
+bh_status_t bh_diff_drive_config_validate(const bh_robot_config_t *config) { return bh_robot_config_validate(config); }
+bh_status_t bh_robotics_robot_config_default(bh_robot_config_t *config) { return bh_robot_config_default(config); }
+bh_status_t bh_robotics_robot_config_validate(const bh_robot_config_t *config) { return bh_robot_config_validate(config); }
+
+bh_status_t bh_diff_drive_forward_kinematics(const bh_robot_config_t *config,
+                                            float left_wheel_velocity_mps,
+                                            float right_wheel_velocity_mps,
+                                            float *linear_velocity_mps,
+                                            float *angular_velocity_radps)
+{
+    bh_robot_config_t c;
+    if (linear_velocity_mps == 0 || angular_velocity_radps == 0) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(left_wheel_velocity_mps) || !rob_finite(right_wheel_velocity_mps)) return BH_ERR_INVALID_ARGUMENT;
+    c = rob_config_or_default(config);
+    if (bh_robot_config_validate(&c) != BH_OK) return BH_ERR_INVALID_ARGUMENT;
+    *linear_velocity_mps = (left_wheel_velocity_mps + right_wheel_velocity_mps) * 0.5f;
+    *angular_velocity_radps = (right_wheel_velocity_mps - left_wheel_velocity_mps) / c.wheel_separation_m;
+    return BH_OK;
+}
+
+bh_status_t bh_diff_drive_inverse_kinematics(const bh_robot_config_t *config,
+                                            float linear_velocity_mps,
+                                            float angular_velocity_radps,
+                                            float *left_wheel_velocity_mps,
+                                            float *right_wheel_velocity_mps)
+{
+    bh_robot_config_t c;
+    if (left_wheel_velocity_mps == 0 || right_wheel_velocity_mps == 0) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(linear_velocity_mps) || !rob_finite(angular_velocity_radps)) return BH_ERR_INVALID_ARGUMENT;
+    c = rob_config_or_default(config);
+    if (bh_robot_config_validate(&c) != BH_OK) return BH_ERR_INVALID_ARGUMENT;
+    *left_wheel_velocity_mps = linear_velocity_mps - (angular_velocity_radps * c.wheel_separation_m * 0.5f);
+    *right_wheel_velocity_mps = linear_velocity_mps + (angular_velocity_radps * c.wheel_separation_m * 0.5f);
+    return BH_OK;
+}
+
+bh_status_t bh_diff_drive_forward(const bh_robot_config_t *config,
+                                 float left_wheel_velocity_mps,
+                                 float right_wheel_velocity_mps,
+                                 bh_robot_twist_t *twist)
+{
+    bh_status_t st;
+    if (twist == 0) return BH_ERR_INVALID_ARGUMENT;
+    st = bh_diff_drive_forward_kinematics(config, left_wheel_velocity_mps, right_wheel_velocity_mps,
+                                          &twist->linear_mps, &twist->angular_radps);
+    if (st != BH_OK) return st;
+    twist->left_wheel_velocity_mps = left_wheel_velocity_mps;
+    twist->right_wheel_velocity_mps = right_wheel_velocity_mps;
+    return BH_OK;
+}
+
+bh_status_t bh_diff_drive_inverse(const bh_robot_config_t *config,
+                                 const bh_robot_twist_t *twist,
+                                 float *left_wheel_velocity_mps,
+                                 float *right_wheel_velocity_mps)
+{
+    if (twist == 0) return BH_ERR_INVALID_ARGUMENT;
+    return bh_diff_drive_inverse_kinematics(config, twist->linear_mps, twist->angular_radps,
+                                           left_wheel_velocity_mps, right_wheel_velocity_mps);
+}
+
+bh_status_t bh_robot_forward_kinematics(const bh_robot_config_t *config,
+                                       float left_wheel_velocity_mps,
+                                       float right_wheel_velocity_mps,
+                                       float *linear_velocity_mps,
+                                       float *angular_velocity_radps)
+{
+    return bh_diff_drive_forward_kinematics(config, left_wheel_velocity_mps, right_wheel_velocity_mps,
+                                           linear_velocity_mps, angular_velocity_radps);
+}
+
+bh_status_t bh_robot_inverse_kinematics(const bh_robot_config_t *config,
+                                       float linear_velocity_mps,
+                                       float angular_velocity_radps,
+                                       float *left_wheel_velocity_mps,
+                                       float *right_wheel_velocity_mps)
+{
+    return bh_diff_drive_inverse_kinematics(config, linear_velocity_mps, angular_velocity_radps,
+                                           left_wheel_velocity_mps, right_wheel_velocity_mps);
+}
+
+bh_status_t bh_kinematics_forward(const bh_robot_config_t *config,
+                                 float left_wheel_velocity_mps,
+                                 float right_wheel_velocity_mps,
+                                 float *linear_velocity_mps,
+                                 float *angular_velocity_radps)
+{
+    return bh_diff_drive_forward_kinematics(config, left_wheel_velocity_mps, right_wheel_velocity_mps,
+                                           linear_velocity_mps, angular_velocity_radps);
+}
+
+bh_status_t bh_kinematics_inverse(const bh_robot_config_t *config,
+                                 float linear_velocity_mps,
+                                 float angular_velocity_radps,
+                                 float *left_wheel_velocity_mps,
+                                 float *right_wheel_velocity_mps)
+{
+    return bh_diff_drive_inverse_kinematics(config, linear_velocity_mps, angular_velocity_radps,
+                                           left_wheel_velocity_mps, right_wheel_velocity_mps);
+}
+
+bh_status_t bh_odometry_init(bh_odometry_t *odometry, const bh_robot_config_t *config,
+                             const bh_robot_pose_t *initial_pose)
+{
+    bh_robot_config_t c;
+    if (odometry == 0) return BH_ERR_INVALID_ARGUMENT;
+    c = rob_config_or_default(config);
+    if (bh_robot_config_validate(&c) != BH_OK) return BH_ERR_INVALID_ARGUMENT;
+    memset(odometry, 0, sizeof(*odometry));
+    odometry->config = c;
+    if (initial_pose != 0) {
+        odometry->pose = *initial_pose;
+        odometry->pose.heading_rad = odometry->pose.theta_rad;
+        odometry->pose.theta_rad = odometry->pose.heading_rad;
+    } else {
+        odometry->pose.valid = 1u;
+        odometry->pose.estimation_valid = 1u;
+    }
+    odometry->valid = 1u;
+    odometry->timestamp_valid = 1u;
+    return BH_OK;
+}
+
+bh_status_t bh_odometry_reset(bh_odometry_t *odometry, const bh_robot_config_t *config,
+                             const bh_robot_pose_t *initial_pose)
+{
+    return bh_odometry_init(odometry, config, initial_pose);
+}
+
+bh_status_t bh_diff_drive_odometry_init(bh_odometry_t *odometry, const bh_robot_config_t *config,
+                                       const bh_robot_pose_t *initial_pose)
+{
+    return bh_odometry_init(odometry, config, initial_pose);
+}
+
+bh_status_t bh_robot_odometry_init(bh_odometry_t *odometry, const bh_robot_config_t *config,
+                                  const bh_robot_pose_t *initial_pose)
+{
+    return bh_odometry_init(odometry, config, initial_pose);
+}
+
+static bh_status_t odometry_update_impl(bh_odometry_t *odometry,
+                                       float left_distance_m, float right_distance_m,
+                                       int has_counts, int32_t left_counts, int32_t right_counts,
+                                       uint64_t timestamp_ns)
+{
+    bh_robot_config_t c;
+    float dl, dr, ds, dtheta, theta_mid, dt_s;
+    uint64_t dt_ns;
+
+    if (odometry == 0) return BH_ERR_INVALID_ARGUMENT;
+    c = odometry->config;
+    if (bh_robot_config_validate(&c) != BH_OK) return BH_ERR_INVALID_ARGUMENT;
+
+    if (has_counts) {
+        int32_t left_delta, right_delta;
+        float meters_per_count = (2.0f * 3.14159265358979323846f * c.wheel_radius_m) /
+            (float)c.encoder_counts_per_revolution;
+        if (!odometry->has_previous_counts) {
+            odometry->previous_left_counts = left_counts;
+            odometry->previous_right_counts = right_counts;
+            odometry->has_previous_counts = 1u;
+            odometry->left_distance_m = 0.0f;
+            odometry->right_distance_m = 0.0f;
+        } else {
+            left_delta = left_counts - odometry->previous_left_counts;
+            right_delta = right_counts - odometry->previous_right_counts;
+            {
+                int32_t half = (int32_t)(c.encoder_counts_per_revolution / 2u);
+                while (left_delta > half) left_delta -= (int32_t)c.encoder_counts_per_revolution;
+                while (left_delta < -half) left_delta += (int32_t)c.encoder_counts_per_revolution;
+                while (right_delta > half) right_delta -= (int32_t)c.encoder_counts_per_revolution;
+                while (right_delta < -half) right_delta += (int32_t)c.encoder_counts_per_revolution;
+            }
+            odometry->left_distance_m = (float)left_delta * meters_per_count;
+            odometry->right_distance_m = (float)right_delta * meters_per_count;
+            odometry->previous_left_counts = left_counts;
+            odometry->previous_right_counts = right_counts;
+        }
+        dl = odometry->left_distance_m;
+        dr = odometry->right_distance_m;
+    } else {
+        dl = left_distance_m;
+        dr = right_distance_m;
+        odometry->left_distance_m = dl;
+        odometry->right_distance_m = dr;
+    }
+
+    if (!odometry->has_previous_timestamp) {
+        odometry->previous_timestamp_ns = timestamp_ns;
+        odometry->has_previous_timestamp = 1u;
+        odometry->pose.timestamp_ns = timestamp_ns;
+        odometry->pose.timestamp = timestamp_ns;
+        odometry->pose.time_ns = timestamp_ns;
+        odometry->valid = 1u;
+        odometry->timestamp_valid = 1u;
+        odometry->integration_steps++;
+        return BH_OK;
+    }
+
+    if (timestamp_ns < odometry->previous_timestamp_ns) {
+        odometry->rejected_updates++;
+        odometry->valid = 0u;
+        odometry->timestamp_valid = 0u;
+        odometry->pose.estimation_valid = 0u;
+        return BH_ERR_FAULT;
+    }
+    dt_ns = timestamp_ns - odometry->previous_timestamp_ns;
+    if (dt_ns == 0u) {
+        odometry->pose.timestamp_ns = timestamp_ns;
+        odometry->pose.timestamp = timestamp_ns;
+        odometry->pose.time_ns = timestamp_ns;
+        odometry->valid = 1u;
+        return BH_OK;
+    }
+    dt_s = (float)dt_ns / 1000000000.0f;
+    if (dt_s > 1.0f || dt_s < 0.0f) {
+        odometry->rejected_updates++;
+        odometry->valid = 0u;
+        odometry->timestamp_valid = 0u;
+        return BH_ERR_FAULT;
+    }
+
+    ds = (dl + dr) * 0.5f;
+    dtheta = (dr - dl) / c.wheel_separation_m;
+    theta_mid = odometry->pose.theta_rad + (dtheta * 0.5f);
+    odometry->pose.x_m += ds * rob_cos(theta_mid);
+    odometry->pose.y_m += ds * rob_sin(theta_mid);
+    odometry->pose.theta_rad = rob_wrap_pi(odometry->pose.theta_rad + dtheta);
+    odometry->pose.heading_rad = odometry->pose.theta_rad;
+    if (dt_s > 0.0f) {
+        odometry->pose.linear_velocity_mps = ds / dt_s;
+        odometry->pose.angular_velocity_radps = dtheta / dt_s;
+        odometry->pose.vx_mps = odometry->pose.linear_velocity_mps;
+        odometry->pose.omega_radps = odometry->pose.angular_velocity_radps;
+    }
+    odometry->pose.timestamp_ns = timestamp_ns;
+    odometry->pose.timestamp = timestamp_ns;
+    odometry->pose.time_ns = timestamp_ns;
+    odometry->pose.valid = 1u;
+    odometry->pose.estimation_valid = 1u;
+    odometry->total_left_distance_m += dl;
+    odometry->total_right_distance_m += dr;
+    odometry->previous_timestamp_ns = timestamp_ns;
+    odometry->valid = 1u;
+    odometry->timestamp_valid = 1u;
+    odometry->integration_steps++;
+    return BH_OK;
+}
+
+bh_status_t bh_odometry_update_counts(bh_odometry_t *odometry,
+                                     int32_t left_encoder_counts,
+                                     int32_t right_encoder_counts,
+                                     uint64_t timestamp_ns)
+{
+    return odometry_update_impl(odometry, 0.0f, 0.0f, 1, left_encoder_counts, right_encoder_counts, timestamp_ns);
+}
+
+bh_status_t bh_odometry_update_distances(bh_odometry_t *odometry,
+                                        float left_distance_m,
+                                        float right_distance_m,
+                                        uint64_t timestamp_ns)
+{
+    return odometry_update_impl(odometry, left_distance_m, right_distance_m, 0, 0, 0, timestamp_ns);
+}
+
+bh_status_t bh_odometry_update(bh_odometry_t *odometry,
+                              int32_t left_encoder_counts,
+                              int32_t right_encoder_counts,
+                              uint64_t timestamp_ns)
+{
+    return bh_odometry_update_counts(odometry, left_encoder_counts, right_encoder_counts, timestamp_ns);
+}
+
+bh_status_t bh_diff_drive_odometry_update(bh_odometry_t *odometry,
+                                         int32_t left_encoder_counts,
+                                         int32_t right_encoder_counts,
+                                         uint64_t timestamp_ns)
+{
+    return bh_odometry_update_counts(odometry, left_encoder_counts, right_encoder_counts, timestamp_ns);
+}
+
+bh_status_t bh_robot_odometry_update(bh_odometry_t *odometry,
+                                    int32_t left_encoder_counts,
+                                    int32_t right_encoder_counts,
+                                    uint64_t timestamp_ns)
+{
+    return bh_odometry_update_counts(odometry, left_encoder_counts, right_encoder_counts, timestamp_ns);
+}
+
+bh_status_t bh_sensor_fusion_init(bh_sensor_fusion_t *fusion, const bh_robot_config_t *config,
+                                 float complementary_alpha)
+{
+    bh_robot_config_t c;
+    if (fusion == 0) return BH_ERR_INVALID_ARGUMENT;
+    c = rob_config_or_default(config);
+    if (bh_robot_config_validate(&c) != BH_OK) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(complementary_alpha) || complementary_alpha < 0.0f || complementary_alpha > 1.0f) return BH_ERR_INVALID_ARGUMENT;
+    memset(fusion, 0, sizeof(*fusion));
+    fusion->config = c;
+    fusion->complementary_alpha = complementary_alpha;
+    fusion->heading_rad = 0.0f;
+    fusion->valid = 1u;
+    return BH_OK;
+}
+
+bh_status_t bh_robot_sensor_fusion_init(bh_sensor_fusion_t *fusion, const bh_robot_config_t *config,
+                                       float complementary_alpha)
+{
+    return bh_sensor_fusion_init(fusion, config, complementary_alpha);
+}
+
+bh_status_t bh_complementary_filter_init(bh_sensor_fusion_t *fusion, const bh_robot_config_t *config,
+                                       float complementary_alpha)
+{
+    return bh_sensor_fusion_init(fusion, config, complementary_alpha);
+}
+
+static bh_status_t fusion_update_impl(bh_sensor_fusion_t *fusion,
+                                     float encoder_heading_rad,
+                                     float imu_yaw_rad,
+                                     float gyro_angular_velocity_radps,
+                                     float dt_s)
+{
+    float alpha, fused;
+    if (fusion == 0) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(encoder_heading_rad) || !rob_finite(imu_yaw_rad) ||
+        !rob_finite(gyro_angular_velocity_radps) || !rob_finite(dt_s)) return BH_ERR_INVALID_ARGUMENT;
+    if (dt_s <= 0.0f) {
+        fusion->rejected_observations++;
+        return BH_ERR_INVALID_ARGUMENT;
+    }
+    alpha = fusion->complementary_alpha;
+    if (alpha <= 0.0f || alpha >= 1.0f) alpha = 0.98f;
+    fused = fusion->heading_rad + gyro_angular_velocity_radps * dt_s;
+    fused = alpha * fused + (1.0f - alpha) * imu_yaw_rad;
+    fused = fused + (1.0f - alpha) * rob_wrap_pi(encoder_heading_rad - fused) * 0.5f;
+    fusion->heading_rad = rob_wrap_pi(fused);
+    fusion->updates++;
+    fusion->valid = 1u;
+    return BH_OK;
+}
+
+bh_status_t bh_sensor_fusion_update(bh_sensor_fusion_t *fusion,
+                                   float encoder_heading_rad,
+                                   float imu_yaw_rad,
+                                   float gyro_angular_velocity_radps,
+                                   float dt_s)
+{
+    return fusion_update_impl(fusion, encoder_heading_rad, imu_yaw_rad, gyro_angular_velocity_radps, dt_s);
+}
+
+bh_status_t bh_robot_sensor_fusion_update(bh_sensor_fusion_t *fusion,
+                                         float encoder_heading_rad,
+                                         float imu_yaw_rad,
+                                         float gyro_angular_velocity_radps,
+                                         float dt_s)
+{
+    return fusion_update_impl(fusion, encoder_heading_rad, imu_yaw_rad, gyro_angular_velocity_radps, dt_s);
+}
+
+bh_status_t bh_complementary_filter_update(bh_sensor_fusion_t *fusion,
+                                         float encoder_heading_rad,
+                                         float imu_yaw_rad,
+                                         float gyro_angular_velocity_radps,
+                                         float dt_s)
+{
+    return fusion_update_impl(fusion, encoder_heading_rad, imu_yaw_rad, gyro_angular_velocity_radps, dt_s);
+}
+
+bh_status_t bh_robot_simulation_init(bh_robot_simulation_t *simulation,
+                                    const bh_robot_config_t *config,
+                                    uint64_t step_interval_ns,
+                                    uint32_t seed)
+{
+    bh_robot_config_t c;
+    if (simulation == 0 || step_interval_ns == 0u) return BH_ERR_INVALID_ARGUMENT;
+    c = rob_config_or_default(config);
+    if (bh_robot_config_validate(&c) != BH_OK) return BH_ERR_INVALID_ARGUMENT;
+    memset(simulation, 0, sizeof(*simulation));
+    simulation->config = c;
+    simulation->step_interval_ns = step_interval_ns;
+    simulation->random_seed = seed == 0u ? 1u : seed;
+    simulation->sensor_connected = 1u;
+    simulation->valid = 1u;
+    bh_odometry_init(&simulation->odometry, &c, 0);
+    bh_sensor_fusion_init(&simulation->fusion, &c, 0.98f);
+    simulation->ground_truth.valid = 1u;
+    simulation->ground_truth.estimation_valid = 1u;
+    simulation->estimated_pose.valid = 1u;
+    simulation->estimated_pose.estimation_valid = 1u;
+    return BH_OK;
+}
+
+bh_status_t bh_virtual_robot_init(bh_robot_simulation_t *simulation, const bh_robot_config_t *config,
+                                 uint64_t step_interval_ns, uint32_t seed)
+{
+    return bh_robot_simulation_init(simulation, config, step_interval_ns, seed);
+}
+
+static void sim_integrate_pose(bh_robot_pose_t *pose, float linear_mps, float angular_radps, float dt_s)
+{
+    float theta_mid = pose->theta_rad + (angular_radps * dt_s * 0.5f);
+    float ds = linear_mps * dt_s;
+    pose->x_m += ds * rob_cos(theta_mid);
+    pose->y_m += ds * rob_sin(theta_mid);
+    pose->theta_rad = rob_wrap_pi(pose->theta_rad + angular_radps * dt_s);
+    pose->heading_rad = pose->theta_rad;
+    pose->linear_velocity_mps = linear_mps;
+    pose->angular_velocity_radps = angular_radps;
+    pose->vx_mps = linear_mps;
+    pose->omega_radps = angular_radps;
+    pose->valid = 1u;
+    pose->estimation_valid = 1u;
+}
+
+bh_status_t bh_robot_simulation_step(bh_robot_simulation_t *simulation,
+                                    float linear_velocity_mps,
+                                    float angular_velocity_radps)
+{
+    bh_robot_config_t c;
+    float dt_s, left, right, dl, dr, slip_factor;
+    int32_t delta_left_counts, delta_right_counts;
+    float meters_per_count;
+    uint32_t seed;
+    if (simulation == 0 || !simulation->valid) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(linear_velocity_mps) || !rob_finite(angular_velocity_radps)) return BH_ERR_INVALID_ARGUMENT;
+    c = simulation->config;
+    if (bh_robot_config_validate(&c) != BH_OK) return BH_ERR_INVALID_ARGUMENT;
+    if (rob_absf(linear_velocity_mps) > c.max_linear_velocity_mps && c.max_linear_velocity_mps > 0.0f) {
+        linear_velocity_mps = (linear_velocity_mps >= 0.0f ? 1.0f : -1.0f) * c.max_linear_velocity_mps;
+    }
+    if (rob_absf(angular_velocity_radps) > c.max_angular_velocity_radps && c.max_angular_velocity_radps > 0.0f) {
+        angular_velocity_radps = (angular_velocity_radps >= 0.0f ? 1.0f : -1.0f) * c.max_angular_velocity_radps;
+    }
+
+    dt_s = (float)simulation->step_interval_ns / 1000000000.0f;
+    simulation->requested_linear_mps = linear_velocity_mps;
+    simulation->requested_angular_radps = angular_velocity_radps;
+
+    if (bh_diff_drive_inverse_kinematics(&c, linear_velocity_mps, angular_velocity_radps,
+                                        &simulation->left_wheel_command_mps,
+                                        &simulation->right_wheel_command_mps) != BH_OK) {
+        return BH_ERR_INVALID_ARGUMENT;
+    }
+
+    sim_integrate_pose(&simulation->ground_truth, linear_velocity_mps, angular_velocity_radps, dt_s);
+    simulation->ground_truth.timestamp_ns += simulation->step_interval_ns;
+    simulation->ground_truth.timestamp = simulation->ground_truth.timestamp_ns;
+    simulation->ground_truth.time_ns = simulation->ground_truth.timestamp_ns;
+
+    left = simulation->left_wheel_command_mps;
+    right = simulation->right_wheel_command_mps;
+    if (simulation->actuator_faulted) {
+        left = 0.0f;
+        right = 0.0f;
+    }
+    slip_factor = 1.0f - simulation->slip_ratio;
+    if (slip_factor < 0.0f) slip_factor = 0.0f;
+    if (slip_factor > 1.0f) slip_factor = 1.0f;
+    dl = left * dt_s * slip_factor;
+    dr = right * dt_s * slip_factor;
+    meters_per_count = (2.0f * 3.14159265358979323846f * c.wheel_radius_m) /
+        (float)c.encoder_counts_per_revolution;
+    seed = simulation->random_seed;
+    if (simulation->noise_amplitude > 0.0f) {
+        dl += bh_robotics_uniform_noise(&seed, simulation->noise_amplitude);
+        dr += bh_robotics_uniform_noise(&seed, simulation->noise_amplitude);
+    }
+    simulation->random_seed = seed;
+    if (simulation->sensor_connected) {
+        delta_left_counts = (int32_t)(dl / meters_per_count + (simulation->encoder_bias_counts_per_sec * dt_s));
+        delta_right_counts = (int32_t)(dr / meters_per_count + (simulation->encoder_bias_counts_per_sec * dt_s));
+        simulation->odometry.previous_left_counts += delta_left_counts;
+        simulation->odometry.previous_right_counts += delta_right_counts;
+        if (!simulation->odometry.has_previous_counts) {
+            simulation->odometry.has_previous_counts = 1u;
+        }
+        bh_odometry_update_counts(&simulation->odometry,
+                                 simulation->odometry.previous_left_counts,
+                                 simulation->odometry.previous_right_counts,
+                                 simulation->ground_truth.timestamp_ns);
+    } else {
+        simulation->odometry.rejected_updates++;
+        simulation->odometry.valid = 0u;
+    }
+
+    simulation->estimated_pose = simulation->odometry.pose;
+    if (simulation->fusion.valid) {
+        bh_sensor_fusion_update(&simulation->fusion,
+                                simulation->estimated_pose.theta_rad,
+                                simulation->ground_truth.theta_rad + simulation->imu_bias_radps * dt_s,
+                                angular_velocity_radps,
+                                dt_s);
+        simulation->estimated_pose.heading_rad = simulation->fusion.heading_rad;
+        simulation->estimated_pose.theta_rad = simulation->fusion.heading_rad;
+    }
+    simulation->time_ns = simulation->ground_truth.timestamp_ns;
+    simulation->steps++;
+
+    snprintf(simulation->last_trajectory_csv, sizeof(simulation->last_trajectory_csv),
+             "%u,%" PRIu64 ",%.6f,%.6f,%.6f,%.6f,%.6f",
+             simulation->steps, simulation->time_ns,
+             (double)simulation->estimated_pose.x_m,
+             (double)simulation->estimated_pose.y_m,
+             (double)simulation->estimated_pose.theta_rad,
+             (double)linear_velocity_mps,
+             (double)angular_velocity_radps);
+    return BH_OK;
+}
+
+bh_status_t bh_virtual_robot_step(bh_robot_simulation_t *simulation, float linear_velocity_mps,
+                                 float angular_velocity_radps)
+{
+    return bh_robot_simulation_step(simulation, linear_velocity_mps, angular_velocity_radps);
+}
+
+bh_status_t bh_robot_simulation_inject_slip(bh_robot_simulation_t *simulation, float slip_ratio)
+{
+    if (simulation == 0) return BH_ERR_INVALID_ARGUMENT;
+    if (!rob_finite(slip_ratio) || slip_ratio < 0.0f || slip_ratio > 1.0f) return BH_ERR_INVALID_ARGUMENT;
+    simulation->slip_ratio = slip_ratio;
+    return BH_OK;
+}
+
+bh_status_t bh_robot_simulation_inject_sensor_disconnect(bh_robot_simulation_t *simulation)
+{
+    if (simulation == 0) return BH_ERR_INVALID_ARGUMENT;
+    simulation->sensor_connected = 0u;
+    return BH_OK;
+}
+
+bh_status_t bh_robot_simulation_inject_encoder_drift(bh_robot_simulation_t *simulation,
+                                                   float bias_counts_per_sec)
+{
+    if (simulation == 0 || !rob_finite(bias_counts_per_sec)) return BH_ERR_INVALID_ARGUMENT;
+    simulation->encoder_bias_counts_per_sec = bias_counts_per_sec;
+    return BH_OK;
+}
+
+bh_status_t bh_robot_simulation_inject_actuator_fault(bh_robot_simulation_t *simulation)
+{
+    if (simulation == 0) return BH_ERR_INVALID_ARGUMENT;
+    simulation->actuator_faulted = 1u;
+    return BH_OK;
+}
+
+bh_status_t bh_robot_simulation_clear_faults(bh_robot_simulation_t *simulation)
+{
+    if (simulation == 0) return BH_ERR_INVALID_ARGUMENT;
+    simulation->sensor_connected = 1u;
+    simulation->actuator_faulted = 0u;
+    simulation->slip_ratio = 0.0f;
+    simulation->encoder_bias_counts_per_sec = 0.0f;
+    simulation->imu_bias_radps = 0.0f;
+    simulation->noise_amplitude = 0.0f;
+    return BH_OK;
+}
+
+bh_status_t bh_robot_simulation_render_csv(bh_robot_simulation_t *simulation,
+                                          char *output, size_t output_size)
+{
+    int written;
+    if (simulation == 0 || output == 0 || output_size == 0u) return BH_ERR_INVALID_ARGUMENT;
+    written = snprintf(output, output_size, "%s\n", simulation->last_trajectory_csv);
+    if (written < 0 || (size_t)written >= output_size) return BH_ERR_OVERFLOW;
+    return BH_OK;
+}
+
+float bh_robotics_wrap_angle(float angle_rad)
+{
+    return rob_wrap_pi(angle_rad);
+}
+
+float bh_robotics_shortest_angle(float from_rad, float to_rad)
+{
+    return rob_wrap_pi(to_rad - from_rad);
+}
+
+uint32_t bh_robotics_xorshift32(uint32_t *state)
+{
+    uint32_t x;
+    if (state == 0) return 0u;
+    x = *state;
+    if (x == 0u) x = 1u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+float bh_robotics_uniform_noise(uint32_t *state, float amplitude)
+{
+    uint32_t r = bh_robotics_xorshift32(state);
+    float u = (float)(r & 0x00ffffffu) / (float)0x01000000u;
+    return (u * 2.0f - 1.0f) * amplitude;
+}
+
+int32_t bh_robotics_wrap_encoder_counts(int32_t counts, uint32_t counts_per_revolution)
+{
+    if (counts_per_revolution == 0u) return counts;
+    counts %= (int32_t)counts_per_revolution;
+    if (counts < 0) counts += (int32_t)counts_per_revolution;
+    return counts;
 }

@@ -304,3 +304,255 @@ const char *bh_robotics_state_name(bh_robotics_diagnostic_state_t state);
 const char *bh_robotics_fault_reason_name(bh_robotics_fault_reason_t reason);
 
 #endif
+
+/* ------------------------------------------------------------------------- */
+/* BH-ROB-004A: configurable differential-drive robot, kinematics, odometry   */
+/* ------------------------------------------------------------------------- */
+
+#include <math.h>
+
+#define BH_ROBOTICS_DEFAULT_WHEEL_RADIUS_M 0.05f
+#define BH_ROBOTICS_DEFAULT_WHEEL_SEPARATION_M 0.20f
+#define BH_ROBOTICS_DEFAULT_MAX_WHEEL_VELOCITY_MPS 2.0f
+#define BH_ROBOTICS_DEFAULT_CONTROL_INTERVAL_S 0.01f
+#define BH_ROBOTICS_DEFAULT_SENSOR_UPDATE_RATE_HZ 100.0f
+
+typedef struct bh_robot_config {
+    float wheel_radius_m;
+    float wheel_separation_m;
+    uint32_t encoder_counts_per_revolution;
+    float max_wheel_velocity_mps;
+    float control_update_interval_s;
+    float sensor_update_rate_hz;
+    float max_linear_velocity_mps;
+    float max_angular_velocity_radps;
+    uint8_t valid;
+} bh_robot_config_t;
+
+typedef bh_robot_config_t bh_diff_drive_config_t;
+typedef bh_robot_config_t bh_mobile_robot_config_t;
+typedef bh_robot_config_t bh_virtual_robot_config_t;
+typedef bh_robot_config_t bh_robotics_robot_config_t;
+
+typedef struct bh_robot_twist {
+    float linear_mps;
+    float angular_radps;
+    float left_wheel_velocity_mps;
+    float right_wheel_velocity_mps;
+} bh_robot_twist_t;
+
+typedef bh_robot_twist_t bh_diff_drive_twist_t;
+typedef bh_robot_twist_t bh_robot_velocity_t;
+
+typedef struct bh_robot_pose {
+    float x_m;
+    float y_m;
+    float theta_rad;
+    float heading_rad;
+    float linear_velocity_mps;
+    float vx_mps;
+    float angular_velocity_radps;
+    float omega_radps;
+    uint64_t timestamp_ns;
+    uint64_t timestamp;
+    uint64_t time_ns;
+    uint8_t valid;
+    uint8_t estimation_valid;
+} bh_robot_pose_t;
+
+typedef bh_robot_pose_t bh_robot_state_t;
+typedef bh_robot_pose_t bh_odometry_pose_t;
+typedef bh_robot_pose_t bh_pose2d_t;
+
+typedef struct bh_odometry_state {
+    bh_robot_config_t config;
+    bh_robot_pose_t pose;
+    int32_t previous_left_counts;
+    int32_t previous_right_counts;
+    uint8_t has_previous_counts;
+    uint64_t previous_timestamp_ns;
+    uint8_t has_previous_timestamp;
+    float left_distance_m;
+    float right_distance_m;
+    float total_left_distance_m;
+    float total_right_distance_m;
+    uint8_t valid;
+    uint8_t timestamp_valid;
+    uint32_t wrap_events;
+    uint32_t rejected_updates;
+    uint32_t integration_steps;
+} bh_odometry_t;
+
+typedef bh_odometry_t bh_diff_drive_odometry_t;
+typedef bh_odometry_t bh_robot_odometry_t;
+
+typedef struct bh_sensor_fusion_state {
+    bh_robot_config_t config;
+    float heading_rad;
+    float gyro_bias_radps;
+    float complementary_alpha;
+    float slip_estimate;
+    float noise_level;
+    uint8_t valid;
+    uint32_t updates;
+    uint32_t rejected_observations;
+} bh_sensor_fusion_t;
+
+typedef bh_sensor_fusion_t bh_robot_sensor_fusion_t;
+typedef bh_sensor_fusion_t bh_complementary_filter_t;
+
+typedef struct bh_robot_simulation_state {
+    bh_robot_config_t config;
+    bh_odometry_t odometry;
+    bh_sensor_fusion_t fusion;
+    bh_robot_pose_t ground_truth;
+    bh_robot_pose_t estimated_pose;
+    float requested_linear_mps;
+    float requested_angular_radps;
+    float left_wheel_command_mps;
+    float right_wheel_command_mps;
+    float slip_ratio;
+    float encoder_bias_counts_per_sec;
+    float imu_bias_radps;
+    float noise_amplitude;
+    uint32_t random_seed;
+    uint64_t step_interval_ns;
+    uint64_t time_ns;
+    uint32_t steps;
+    uint8_t sensor_connected;
+    uint8_t actuator_faulted;
+    uint8_t valid;
+    char last_trajectory_csv[512];
+} bh_robot_simulation_t;
+
+typedef bh_robot_simulation_t bh_virtual_robot_t;
+typedef bh_robot_simulation_t bh_robot_sim_t;
+
+/* Configuration */
+bh_status_t bh_robot_config_default(bh_robot_config_t *config);
+bh_status_t bh_robot_config_validate(const bh_robot_config_t *config);
+bh_status_t bh_diff_drive_config_default(bh_robot_config_t *config);
+bh_status_t bh_diff_drive_config_validate(const bh_robot_config_t *config);
+bh_status_t bh_robotics_robot_config_default(bh_robot_config_t *config);
+bh_status_t bh_robotics_robot_config_validate(const bh_robot_config_t *config);
+
+/* Kinematics */
+bh_status_t bh_diff_drive_forward_kinematics(const bh_robot_config_t *config,
+                                            float left_wheel_velocity_mps,
+                                            float right_wheel_velocity_mps,
+                                            float *linear_velocity_mps,
+                                            float *angular_velocity_radps);
+bh_status_t bh_diff_drive_inverse_kinematics(const bh_robot_config_t *config,
+                                            float linear_velocity_mps,
+                                            float angular_velocity_radps,
+                                            float *left_wheel_velocity_mps,
+                                            float *right_wheel_velocity_mps);
+bh_status_t bh_diff_drive_forward(const bh_robot_config_t *config,
+                                 float left_wheel_velocity_mps,
+                                 float right_wheel_velocity_mps,
+                                 bh_robot_twist_t *twist);
+bh_status_t bh_diff_drive_inverse(const bh_robot_config_t *config,
+                                 const bh_robot_twist_t *twist,
+                                 float *left_wheel_velocity_mps,
+                                 float *right_wheel_velocity_mps);
+bh_status_t bh_robot_forward_kinematics(const bh_robot_config_t *config,
+                                       float left_wheel_velocity_mps,
+                                       float right_wheel_velocity_mps,
+                                       float *linear_velocity_mps,
+                                       float *angular_velocity_radps);
+bh_status_t bh_robot_inverse_kinematics(const bh_robot_config_t *config,
+                                       float linear_velocity_mps,
+                                       float angular_velocity_radps,
+                                       float *left_wheel_velocity_mps,
+                                       float *right_wheel_velocity_mps);
+bh_status_t bh_kinematics_forward(const bh_robot_config_t *config,
+                                 float left_wheel_velocity_mps,
+                                 float right_wheel_velocity_mps,
+                                 float *linear_velocity_mps,
+                                 float *angular_velocity_radps);
+bh_status_t bh_kinematics_inverse(const bh_robot_config_t *config,
+                                 float linear_velocity_mps,
+                                 float angular_velocity_radps,
+                                 float *left_wheel_velocity_mps,
+                                 float *right_wheel_velocity_mps);
+
+/* Odometry */
+bh_status_t bh_odometry_init(bh_odometry_t *odometry, const bh_robot_config_t *config,
+                             const bh_robot_pose_t *initial_pose);
+bh_status_t bh_odometry_reset(bh_odometry_t *odometry, const bh_robot_config_t *config,
+                             const bh_robot_pose_t *initial_pose);
+bh_status_t bh_odometry_update_counts(bh_odometry_t *odometry,
+                                     int32_t left_encoder_counts,
+                                     int32_t right_encoder_counts,
+                                     uint64_t timestamp_ns);
+bh_status_t bh_odometry_update_distances(bh_odometry_t *odometry,
+                                        float left_distance_m,
+                                        float right_distance_m,
+                                        uint64_t timestamp_ns);
+bh_status_t bh_odometry_update(bh_odometry_t *odometry,
+                              int32_t left_encoder_counts,
+                              int32_t right_encoder_counts,
+                              uint64_t timestamp_ns);
+bh_status_t bh_diff_drive_odometry_init(bh_odometry_t *odometry, const bh_robot_config_t *config,
+                                       const bh_robot_pose_t *initial_pose);
+bh_status_t bh_diff_drive_odometry_update(bh_odometry_t *odometry,
+                                         int32_t left_encoder_counts,
+                                         int32_t right_encoder_counts,
+                                         uint64_t timestamp_ns);
+bh_status_t bh_robot_odometry_init(bh_odometry_t *odometry, const bh_robot_config_t *config,
+                                  const bh_robot_pose_t *initial_pose);
+bh_status_t bh_robot_odometry_update(bh_odometry_t *odometry,
+                                    int32_t left_encoder_counts,
+                                    int32_t right_encoder_counts,
+                                    uint64_t timestamp_ns);
+
+/* Sensor fusion */
+bh_status_t bh_sensor_fusion_init(bh_sensor_fusion_t *fusion, const bh_robot_config_t *config,
+                                 float complementary_alpha);
+bh_status_t bh_sensor_fusion_update(bh_sensor_fusion_t *fusion,
+                                   float encoder_heading_rad,
+                                   float imu_yaw_rad,
+                                   float gyro_angular_velocity_radps,
+                                   float dt_s);
+bh_status_t bh_robot_sensor_fusion_init(bh_sensor_fusion_t *fusion, const bh_robot_config_t *config,
+                                       float complementary_alpha);
+bh_status_t bh_robot_sensor_fusion_update(bh_sensor_fusion_t *fusion,
+                                         float encoder_heading_rad,
+                                         float imu_yaw_rad,
+                                         float gyro_angular_velocity_radps,
+                                         float dt_s);
+bh_status_t bh_complementary_filter_init(bh_sensor_fusion_t *fusion, const bh_robot_config_t *config,
+                                       float complementary_alpha);
+bh_status_t bh_complementary_filter_update(bh_sensor_fusion_t *fusion,
+                                         float encoder_heading_rad,
+                                         float imu_yaw_rad,
+                                         float gyro_angular_velocity_radps,
+                                         float dt_s);
+
+/* Simulation */
+bh_status_t bh_robot_simulation_init(bh_robot_simulation_t *simulation,
+                                    const bh_robot_config_t *config,
+                                    uint64_t step_interval_ns,
+                                    uint32_t seed);
+bh_status_t bh_robot_simulation_step(bh_robot_simulation_t *simulation,
+                                    float linear_velocity_mps,
+                                    float angular_velocity_radps);
+bh_status_t bh_robot_simulation_inject_slip(bh_robot_simulation_t *simulation, float slip_ratio);
+bh_status_t bh_robot_simulation_inject_sensor_disconnect(bh_robot_simulation_t *simulation);
+bh_status_t bh_robot_simulation_inject_encoder_drift(bh_robot_simulation_t *simulation,
+                                                   float bias_counts_per_sec);
+bh_status_t bh_robot_simulation_inject_actuator_fault(bh_robot_simulation_t *simulation);
+bh_status_t bh_robot_simulation_clear_faults(bh_robot_simulation_t *simulation);
+bh_status_t bh_robot_simulation_render_csv(bh_robot_simulation_t *simulation,
+                                          char *output, size_t output_size);
+bh_status_t bh_virtual_robot_init(bh_robot_simulation_t *simulation, const bh_robot_config_t *config,
+                                 uint64_t step_interval_ns, uint32_t seed);
+bh_status_t bh_virtual_robot_step(bh_robot_simulation_t *simulation, float linear_velocity_mps,
+                                 float angular_velocity_radps);
+
+/* Deterministic helpers */
+float bh_robotics_wrap_angle(float angle_rad);
+float bh_robotics_shortest_angle(float from_rad, float to_rad);
+uint32_t bh_robotics_xorshift32(uint32_t *state);
+float bh_robotics_uniform_noise(uint32_t *state, float amplitude);
+int32_t bh_robotics_wrap_encoder_counts(int32_t counts, uint32_t counts_per_revolution);
