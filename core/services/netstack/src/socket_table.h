@@ -29,8 +29,8 @@ typedef struct {
     uint32_t tcp_snd_una;      // Oldest unacknowledged sequence number
     uint32_t tcp_seq;          // Next sequence number to send (SND.NXT)
     uint32_t tcp_ack;          // Next expected receive sequence number (RCV.NXT)
-    uint16_t tcp_window;       // Local advertised receive window
-    uint16_t tcp_peer_window;  // Last advertised peer receive window
+    uint32_t tcp_window;       // Local advertised receive window
+    uint32_t tcp_peer_window;  // Last advertised peer receive window
     uint32_t tcp_peer_wl1;     // Sequence number of last accepted window update
     uint32_t tcp_peer_wl2;     // Acknowledgement of last accepted window update
     uint8_t  tcp_peer_wl_valid; // 1 when window-update ordering is initialized
@@ -91,6 +91,18 @@ typedef struct {
     uint32_t tcp_ooo_pool_exhaustions; // Cumulative resource refusals
     uint32_t tcp_ooo_hits;             // OOO queue delivery events
 
+    // TCP window scaling state (RFC 7323)
+    uint8_t  tcp_wscale_local;            // Our receive window shift
+    uint8_t  tcp_wscale_remote;           // Peer receive window shift
+    uint8_t  tcp_wscale_permitted_local;  // We advertised Window Scale
+    uint8_t  tcp_wscale_permitted_remote; // Peer advertised Window Scale
+    uint8_t  tcp_window_scale_local;      // alias
+    uint8_t  tcp_window_scale_remote;     // alias
+    uint8_t  tcp_rcv_wscale;              // alias: our shift
+    uint8_t  tcp_snd_wscale;              // alias: peer shift
+    uint8_t  tcp_window_scale;            // alias
+    uint8_t  tcp_peer_window_scale;       // alias
+
     // Bounded TCP SACK state (fixed-size, no dynamic allocation)
     uint8_t  tcp_sack_permitted_local;  // We advertised SACK permitted
     uint8_t  tcp_sack_permitted_remote; // Peer advertised SACK permitted
@@ -110,9 +122,9 @@ typedef struct {
     void (*rx_callback)(int id, uint32_t src_ip, uint16_t src_port, const uint8_t *data, uint16_t len);
     // Optional TCP stream callback: accepts a prefix of data, returns accepted bytes,
     // and reports the new advertised receive window. Enables flow control without drops.
-    uint16_t (*tcp_rx_deliver)(int id, uint32_t src_ip, uint16_t src_port,
+    uint32_t (*tcp_rx_deliver)(int id, uint32_t src_ip, uint16_t src_port,
                                const uint8_t *data, uint16_t len,
-                               uint16_t *out_window);
+                               uint32_t *out_window);
 } socket_t;
 
 /* Initialize the socket table */
@@ -135,8 +147,8 @@ int socket_close(int id);
 int socket_set_rx_callback(int id, void (*callback)(int, uint32_t, uint16_t, const uint8_t *, uint16_t));
 
 /* Set the TCP stream delivery callback for a socket */
-int socket_set_tcp_rx_deliver(int id, uint16_t (*callback)(int, uint32_t, uint16_t,
-                                                            const uint8_t *, uint16_t, uint16_t *));
+int socket_set_tcp_rx_deliver(int id, uint32_t (*callback)(int, uint32_t, uint16_t,
+                                                            const uint8_t *, uint16_t, uint32_t *));
 
 /* Lookup a bound socket by IP and port */
 socket_t *socket_lookup(uint32_t local_ip, uint16_t local_port);
