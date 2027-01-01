@@ -973,6 +973,23 @@ target_compile_options(test_storage_cache PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_storage_cache COMMAND test_storage_cache)
 set_tests_properties(host_test_storage_cache PROPERTIES LABELS "storage;cache;integrity")
 
+add_executable(test_storage_partition
+    ${CMAKE_SOURCE_DIR}/quality/tests/host/test_storage_partition.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/partition/partition.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/storage/volume/volume.c
+)
+target_include_directories(test_storage_partition PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+    ${CMAKE_SOURCE_DIR}/core/kernel/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+)
+target_compile_options(test_storage_partition PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_storage_partition COMMAND test_storage_partition)
+set_tests_properties(host_test_storage_partition PROPERTIES LABELS "storage;partition;volume")
+
 add_executable(test_storage_power_loss
     test_storage_power_loss.c
     ${CMAKE_SOURCE_DIR}/core/stacks/storage/cache/cache.c
