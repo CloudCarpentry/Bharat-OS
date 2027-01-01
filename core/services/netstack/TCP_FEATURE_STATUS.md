@@ -226,6 +226,18 @@ BH-NET-P0-007A (bounded out-of-order reassembly and receive integrity). See
   - Buffered bytes are delivered before orderly EOF (`NETSTACK_IPC_ERR_EOF`).
     Empty receives distinguish `AGAIN`, `EOF`, `RESET`, `REFUSED`, `TIMEOUT`,
     and `STATE`. UDP keeps bounded datagram-drop behavior.
+- **Supported (BH-NET-P0-009B):**
+  - Configurable bounded receive-buffer capacity with widened 32-bit ring indices
+    and counters, overflow-safe wraparound, exhaustion handling, and advertised
+    window updates based on real available capacity.
+  - Configurable retransmission-pool capacity, per-socket retransmission quotas,
+    global outstanding-payload budget, reassembly-pool capacity, and per-socket
+    reassembly quotas. Retransmission pool usage is bounded and fair per
+    connection.
+  - Profile-aware network memory defaults preserve the existing default memory
+    consumption; larger buffers require explicit configuration.
+  - Window scaling and SACK behaviour from BH-NET-P0-009A/BH-NET-P0-008A are
+    preserved.
 - **Missing / Future Milestones:**
   - Window scaling is supported as a bounded RFC 7323 subset (BH-NET-P0-009A);
     timestamps remain unsupported. SACK is supported as a bounded subset

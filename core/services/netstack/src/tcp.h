@@ -135,7 +135,15 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 #define TCP_RTO_GRANULARITY_MS 1u
 #define TCP_MAX_RETRIES       5u
 #define TCP_RETX_MAX_PAYLOAD  1460u
-#define TCP_RETX_POOL_SIZE    32u
+#ifndef TCP_RETX_POOL_SIZE
+#if defined(BHARAT_PROFILE_MPU_ONLY) || defined(BHARAT_PROFILE_MPU)
+#define TCP_RETX_POOL_SIZE 8u
+#elif defined(BHARAT_PROFILE_MMU_LITE) || defined(BHARAT_PROFILE_EMBEDDED)
+#define TCP_RETX_POOL_SIZE 16u
+#else
+#define TCP_RETX_POOL_SIZE 32u
+#endif
+#endif
 #define TCP_TIME_WAIT_MS      2000u
 #define TCP_FIN_WAIT_2_MS     2000u
 #define TCP_PERSIST_INTERVAL_MS 250u
@@ -153,7 +161,13 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
  * memory-constrained MPU/MMU-Lite targets; runtime limits are configurable.
  * A value of 0 disables reassembly (out-of-order payload is rejected safely). */
 #ifndef TCP_REASM_POOL_SLOTS
+#if defined(BHARAT_PROFILE_MPU_ONLY) || defined(BHARAT_PROFILE_MPU)
+#define TCP_REASM_POOL_SLOTS 4u
+#elif defined(BHARAT_PROFILE_MMU_LITE) || defined(BHARAT_PROFILE_EMBEDDED)
+#define TCP_REASM_POOL_SLOTS 8u
+#else
 #define TCP_REASM_POOL_SLOTS 16u
+#endif
 #endif
 #ifndef TCP_REASM_SEG_MAX_PAYLOAD
 #define TCP_REASM_SEG_MAX_PAYLOAD TCP_RETX_MAX_PAYLOAD
@@ -253,6 +267,12 @@ typedef struct {
 int tcp_get_reassembly_diagnostics(int sock_id, tcp_reassembly_diagnostics_t *out);
 int tcp_set_reassembly_config(uint32_t global_bytes, uint32_t socket_bytes,
                               uint8_t socket_segments);
+int tcp_set_reassembly_pool_config(uint32_t global_slots, uint32_t global_bytes,
+                                   uint32_t socket_bytes, uint8_t socket_segments);
+int tcp_set_reasm_pool_config(uint32_t global_slots, uint32_t global_bytes,
+                              uint32_t socket_bytes, uint8_t socket_segments);
+int tcp_set_reasm_config(uint32_t global_bytes, uint32_t socket_bytes,
+                         uint8_t socket_segments);
 void tcp_reasm_clear_socket(int sock_id);
 /* Bounded SACK diagnostics and configuration. */
 typedef struct {
@@ -289,6 +309,10 @@ void tcp_window_scaling_clear_socket(int sock_id);
 void tcp_clear_window_scale_socket(int sock_id);
 
 int tcp_set_persist_config(int sock_id, uint32_t interval_ms, uint8_t max_probes);
+int tcp_set_rx_capacity(int sock_id, uint32_t capacity);
+int tcp_set_rx_buffer_capacity(int sock_id, uint32_t capacity);
+int tcp_set_receive_buffer_capacity(int sock_id, uint32_t capacity);
+uint32_t tcp_get_rx_capacity(int sock_id);
 int tcp_timer_tick(void);
 int tcp_timer_poll(uint64_t now_ms);
 
@@ -303,6 +327,15 @@ uint64_t tcp_next_wait_ms(void);
 uint32_t tcp_retx_queue_count(int sock_id);
 void tcp_retx_clear_socket(int sock_id);
 void tcp_retx_reset_all(void);
+int tcp_set_retx_pool_config(uint32_t global_entries, uint32_t per_socket_quota,
+                             uint32_t global_payload_bytes);
+int tcp_set_retx_pool_capacity(uint32_t global_entries);
+int tcp_set_retx_per_socket_quota(uint32_t quota);
+int tcp_set_retx_global_payload_budget(uint32_t bytes);
+int tcp_set_retransmission_pool_config(uint32_t global_entries, uint32_t per_socket_quota,
+                                      uint32_t global_payload_bytes);
+int tcp_set_retx_config_pool(uint32_t global_entries, uint32_t per_socket_quota,
+                             uint32_t global_payload_bytes);
 
 /* Lightweight lifecycle and resource diagnostics. Read-only snapshot; no
  * dynamic allocation and no effect on protocol state. */

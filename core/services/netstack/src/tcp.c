@@ -62,6 +62,9 @@ static void *g_tcp_output_ctx = NULL;
 static tcp_clock_fn_t g_tcp_clock_fn = NULL;
 static void *g_tcp_clock_ctx = NULL;
 static tcp_retx_entry_t g_retx_pool[TCP_RETX_POOL_SIZE];
+static uint32_t g_tcp_retx_pool_capacity = TCP_RETX_POOL_SIZE;
+static uint32_t g_tcp_retx_per_socket_quota = 0u;
+static uint32_t g_tcp_retx_global_payload_budget = 0xFFFFFFFFu; /* 0xFFFFFFFF = unlimited */
 static uint32_t g_tcp_retx_exhausted = 0u;
 static uint32_t g_tcp_close_backpressure = 0u;
 static uint32_t g_tcp_deferred_frees = 0u;
@@ -82,6 +85,7 @@ static uint32_t g_tcp_cc_backpressure = 0u;
 
 /* Bounded shared out-of-order reassembly pool and limits. */
 static tcp_reasm_entry_t g_reasm_pool[TCP_REASM_POOL_ARRAY_SIZE];
+static uint32_t g_tcp_reasm_pool_capacity = TCP_REASM_POOL_SLOTS;
 static uint32_t g_reasm_bytes_used = 0u;
 static uint32_t g_reasm_peak_bytes = 0u;
 static uint32_t g_reasm_segments_used = 0u;
@@ -489,7 +493,7 @@ void tcp_get_diagnostics(tcp_diagnostics_t *out) {
             out->time_wait++;
         }
     }
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         if (g_retx_pool[i].in_use) {
             out->retx_in_use++;
         }
@@ -569,16 +573,70 @@ int tcp_get_cc_diagnostics(int sock_id, tcp_cc_diagnostics_t *out) {
 }
 
 void tcp_retx_clear_socket(int sock_id) {
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         if (g_retx_pool[i].in_use && g_retx_pool[i].sock_id == sock_id) {
             g_retx_pool[i].in_use = 0;
         }
     }
 }
 
+static int tcp_set_retx_pool_config_impl(uint32_t global_entries,
+                                        uint32_t per_socket_quota,
+                                        uint32_t global_payload_bytes) {
+    if (global_entries == 0u || global_entries > (uint32_t)TCP_RETX_POOL_SIZE) {
+        return -1;
+    }
+    g_tcp_retx_pool_capacity = global_entries;
+    g_tcp_retx_per_socket_quota = per_socket_quota;
+    g_tcp_retx_global_payload_budget = (global_payload_bytes == 0u)
+                                           ? 0xFFFFFFFFu
+                                           : global_payload_bytes;
+    return 0;
+}
+
+int tcp_set_retx_pool_config(uint32_t global_entries, uint32_t per_socket_quota,
+                             uint32_t global_payload_bytes) {
+    return tcp_set_retx_pool_config_impl(global_entries, per_socket_quota,
+                                         global_payload_bytes);
+}
+
+int tcp_set_retx_pool_capacity(uint32_t global_entries) {
+    uint32_t quota = g_tcp_retx_per_socket_quota;
+    uint32_t budget = g_tcp_retx_global_payload_budget;
+    if (budget == 0xFFFFFFFFu) {
+        budget = 0u;
+    }
+    return tcp_set_retx_pool_config_impl(global_entries, quota, budget);
+}
+
+int tcp_set_retx_per_socket_quota(uint32_t quota) {
+    return tcp_set_retx_pool_config_impl(g_tcp_retx_pool_capacity, quota,
+                                         (g_tcp_retx_global_payload_budget == 0xFFFFFFFFu)
+                                             ? 0u
+                                             : g_tcp_retx_global_payload_budget);
+}
+
+int tcp_set_retx_global_payload_budget(uint32_t bytes) {
+    return tcp_set_retx_pool_config_impl(g_tcp_retx_pool_capacity,
+                                         g_tcp_retx_per_socket_quota, bytes);
+}
+
+int tcp_set_retransmission_pool_config(uint32_t global_entries,
+                                      uint32_t per_socket_quota,
+                                      uint32_t global_payload_bytes) {
+    return tcp_set_retx_pool_config_impl(global_entries, per_socket_quota,
+                                         global_payload_bytes);
+}
+
+int tcp_set_retx_config_pool(uint32_t global_entries, uint32_t per_socket_quota,
+                             uint32_t global_payload_bytes) {
+    return tcp_set_retx_pool_config_impl(global_entries, per_socket_quota,
+                                         global_payload_bytes);
+}
+
 uint32_t tcp_retx_queue_count(int sock_id) {
     uint32_t count = 0;
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         if (g_retx_pool[i].in_use && g_retx_pool[i].sock_id == sock_id) {
             count++;
         }
@@ -597,8 +655,33 @@ static int tcp_retx_enqueue(socket_t *sock,
     if (len > 0 && !data) {
         return -1;
     }
+    if (g_tcp_retx_pool_capacity == 0u) {
+        return -1;
+    }
+    if (g_tcp_retx_per_socket_quota > 0u) {
+        uint32_t queued = 0u;
+        for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
+            if (g_retx_pool[i].in_use && g_retx_pool[i].sock_id == sock->id) {
+                queued++;
+            }
+        }
+        if (queued >= g_tcp_retx_per_socket_quota) {
+            return -1;
+        }
+    }
+    if (g_tcp_retx_global_payload_budget != 0xFFFFFFFFu) {
+        uint64_t used = 0u;
+        for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
+            if (g_retx_pool[i].in_use) {
+                used += g_retx_pool[i].len;
+            }
+        }
+        if (used + (uint64_t)len > (uint64_t)g_tcp_retx_global_payload_budget) {
+            return -1;
+        }
+    }
 
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         if (!g_retx_pool[i].in_use) {
             tcp_retx_entry_t *e = &g_retx_pool[i];
             e->in_use = 1;
@@ -633,7 +716,7 @@ static int tcp_retx_enqueue(socket_t *sock,
 }
 
 static void tcp_retx_cancel_slot(int slot, int sock_id, uint32_t seq) {
-    if (slot < 0 || (uint32_t)slot >= TCP_RETX_POOL_SIZE) {
+    if (slot < 0 || (uint32_t)slot >= g_tcp_retx_pool_capacity) {
         return;
     }
     tcp_retx_entry_t *e = &g_retx_pool[slot];
@@ -656,7 +739,7 @@ static void tcp_retx_ack(socket_t *sock, uint32_t snd_una) {
     uint64_t candidate_tx_time = 0;
     uint8_t candidate_time_valid = 0u;
 
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         tcp_retx_entry_t *e = &g_retx_pool[i];
         if (!e->in_use || e->sock_id != sock->id || !tcp_seq_le(e->seq_end, snd_una)) {
             continue;
@@ -701,7 +784,7 @@ static int tcp_retx_find_byte(int sock_id, uint32_t seq, uint8_t *out_byte,
     if (!out_byte) {
         return 0;
     }
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         tcp_retx_entry_t *e = &g_retx_pool[i];
         if (!e->in_use || e->sock_id != sock_id || e->len == 0u) {
             continue;
@@ -924,7 +1007,7 @@ static int tcp_cc_fast_retransmit(socket_t *sock) {
         return 0;
     }
     tcp_retx_entry_t *best = NULL;
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         tcp_retx_entry_t *e = &g_retx_pool[i];
         if (!e->in_use || e->sock_id != sock->id) {
             continue;
@@ -1041,7 +1124,7 @@ static void tcp_cc_on_timeout(socket_t *sock) {
     if (!sock) {
         return;
     }
-    for (uint32_t i = 0u; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0u; i < g_tcp_retx_pool_capacity; i++) {
         if (g_retx_pool[i].in_use && g_retx_pool[i].sock_id == sock->id) {
             g_retx_pool[i].sack = 0u;
         }
@@ -1118,7 +1201,7 @@ static uint32_t tcp_rcv_available_window(const socket_t *sock) {
 }
 
 static tcp_reasm_entry_t *tcp_reasm_find_cover(int sock_id, uint32_t seq) {
-    for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS; i++) {
+    for (uint32_t i = 0; i < g_tcp_reasm_pool_capacity; i++) {
         tcp_reasm_entry_t *e = &g_reasm_pool[i];
         if (!e->in_use || e->sock_id != sock_id) {
             continue;
@@ -1178,7 +1261,7 @@ void tcp_reasm_clear_socket(int sock_id) {
         return;
     }
     socket_t *sock = socket_get(sock_id);
-    for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS; i++) {
+    for (uint32_t i = 0; i < g_tcp_reasm_pool_capacity; i++) {
         tcp_reasm_entry_t *e = &g_reasm_pool[i];
         if (e->in_use && e->sock_id == sock_id) {
             tcp_reasm_release_entry(e, sock);
@@ -1193,7 +1276,7 @@ void tcp_reasm_clear_socket(int sock_id) {
         sock->tcp_sack_last_seq = 0u;
         sock->tcp_sack_last_len = 0u;
     }
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         if (g_retx_pool[i].in_use && g_retx_pool[i].sock_id == sock_id) {
             g_retx_pool[i].sack = 0u;
         }
@@ -1254,16 +1337,52 @@ static void tcp_reasm_reset_connection(socket_t *sock) {
 
 int tcp_set_reassembly_config(uint32_t global_bytes, uint32_t socket_bytes,
                               uint8_t socket_segments) {
-    uint64_t max_bytes = (uint64_t)TCP_REASM_POOL_SLOTS *
+    uint64_t max_bytes = (uint64_t)g_tcp_reasm_pool_capacity *
                          (uint64_t)TCP_REASM_SEG_MAX_PAYLOAD;
     if ((uint64_t)global_bytes > max_bytes ||
-        (uint32_t)socket_segments > (uint32_t)TCP_REASM_POOL_SLOTS) {
+        (uint32_t)socket_segments > g_tcp_reasm_pool_capacity) {
         return -1;
     }
     g_reasm_global_bytes_limit = global_bytes;
     g_reasm_sock_bytes_limit = socket_bytes;
     g_reasm_sock_segments_limit = (uint32_t)socket_segments;
     return 0;
+}
+
+static int tcp_set_reassembly_pool_config_impl(uint32_t global_slots,
+                                              uint32_t global_bytes,
+                                              uint32_t socket_bytes,
+                                              uint8_t socket_segments) {
+    if (global_slots == 0u || global_slots > (uint32_t)TCP_REASM_POOL_SLOTS) {
+        return -1;
+    }
+    uint64_t max_bytes = (uint64_t)global_slots * (uint64_t)TCP_REASM_SEG_MAX_PAYLOAD;
+    if ((uint64_t)global_bytes > max_bytes ||
+        (uint32_t)socket_segments > global_slots) {
+        return -1;
+    }
+    g_tcp_reasm_pool_capacity = global_slots;
+    g_reasm_global_bytes_limit = global_bytes;
+    g_reasm_sock_bytes_limit = socket_bytes;
+    g_reasm_sock_segments_limit = (uint32_t)socket_segments;
+    return 0;
+}
+
+int tcp_set_reassembly_pool_config(uint32_t global_slots, uint32_t global_bytes,
+                                  uint32_t socket_bytes, uint8_t socket_segments) {
+    return tcp_set_reassembly_pool_config_impl(global_slots, global_bytes,
+                                             socket_bytes, socket_segments);
+}
+
+int tcp_set_reasm_pool_config(uint32_t global_slots, uint32_t global_bytes,
+                              uint32_t socket_bytes, uint8_t socket_segments) {
+    return tcp_set_reassembly_pool_config_impl(global_slots, global_bytes,
+                                             socket_bytes, socket_segments);
+}
+
+int tcp_set_reasm_config(uint32_t global_bytes, uint32_t socket_bytes,
+                         uint8_t socket_segments) {
+    return tcp_set_reassembly_config(global_bytes, socket_bytes, socket_segments);
 }
 
 int tcp_get_reassembly_diagnostics(int sock_id, tcp_reassembly_diagnostics_t *out) {
@@ -1315,7 +1434,7 @@ int tcp_get_sack_diagnostics(int sock_id, tcp_sack_diagnostics_t *out) {
     out->sack_blocks_received = sock->tcp_sack_blocks_received;
     out->sack_invalid_blocks = sock->tcp_sack_invalid_blocks;
     out->recovery_boundary = sock->tcp_recover_seq;
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         if (!g_retx_pool[i].in_use || g_retx_pool[i].sock_id != sock_id) {
             continue;
         }
@@ -1332,7 +1451,7 @@ int tcp_get_sack_diagnostics(int sock_id, tcp_sack_diagnostics_t *out) {
 
 static tcp_reasm_entry_t *tcp_reasm_alloc_entry(socket_t *sock, uint32_t seq,
                                                 const uint8_t *data, uint16_t len) {
-    for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS; i++) {
+    for (uint32_t i = 0; i < g_tcp_reasm_pool_capacity; i++) {
         tcp_reasm_entry_t *e = &g_reasm_pool[i];
         if (e->in_use) {
             continue;
@@ -1381,12 +1500,12 @@ static void tcp_reasm_coalesce(socket_t *sock) {
     int changed = 1;
     while (changed) {
         changed = 0;
-        for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS && !changed; i++) {
+        for (uint32_t i = 0; i < g_tcp_reasm_pool_capacity && !changed; i++) {
             tcp_reasm_entry_t *a = &g_reasm_pool[i];
             if (!a->in_use || a->sock_id != sock->id) {
                 continue;
             }
-            for (uint32_t j = 0; j < TCP_REASM_POOL_SLOTS; j++) {
+            for (uint32_t j = 0; j < g_tcp_reasm_pool_capacity; j++) {
                 if (i == j) {
                     continue;
                 }
@@ -1522,7 +1641,7 @@ static void tcp_reasm_drain(socket_t *sock, uint32_t src_ip, uint16_t src_port) 
     if (!sock) {
         return;
     }
-    for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS; i++) {
+    for (uint32_t i = 0; i < g_tcp_reasm_pool_capacity; i++) {
         tcp_reasm_entry_t *e = &g_reasm_pool[i];
         if (e->in_use && e->sock_id == sock->id &&
             tcp_seq_le(e->seq + (uint32_t)e->len, sock->tcp_ack)) {
@@ -2400,7 +2519,7 @@ static uint8_t tcp_build_sack_option(socket_t *sock, uint8_t *buf) {
     uint8_t nr = 0u;
     uint32_t wnd_end = sock->tcp_ack + (uint32_t)sock->tcp_window;
 
-    for (uint32_t i = 0u; i < TCP_REASM_POOL_SLOTS; i++) {
+    for (uint32_t i = 0u; i < g_tcp_reasm_pool_capacity; i++) {
         tcp_reasm_entry_t *e = &g_reasm_pool[i];
         if (!e->in_use || e->sock_id != sock->id || e->len == 0u) {
             continue;
@@ -2422,7 +2541,7 @@ static uint8_t tcp_build_sack_option(socket_t *sock, uint8_t *buf) {
         ranges[nr].seq = start;
         ranges[nr].len = end - start;
         nr++;
-        if (nr >= TCP_REASM_POOL_SLOTS) {
+        if (nr >= g_tcp_reasm_pool_capacity) {
             break;
         }
     }
@@ -2522,7 +2641,7 @@ static void tcp_sack_process(socket_t *sock, uint32_t snd_una, uint32_t snd_nxt,
         }
         sock->tcp_sack_blocks_received++;
         g_tcp_sack_blocks_received++;
-        for (uint32_t i = 0u; i < TCP_RETX_POOL_SIZE; i++) {
+        for (uint32_t i = 0u; i < g_tcp_retx_pool_capacity; i++) {
             tcp_retx_entry_t *e = &g_retx_pool[i];
             if (!e->in_use || e->sock_id != sock->id) {
                 continue;
@@ -2780,7 +2899,7 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
                 }
                 uint32_t next_q_seq = 0u;
                 int have_next_q = 0;
-                for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS; i++) {
+                for (uint32_t i = 0; i < g_tcp_reasm_pool_capacity; i++) {
                     tcp_reasm_entry_t *qe = &g_reasm_pool[i];
                     if (!qe->in_use || qe->sock_id != sock->id) {
                         continue;
@@ -3061,7 +3180,7 @@ int tcp_timer_poll(uint64_t now_ms) {
     uint32_t cc_timeout_mask = 0u;
 
     /* 1. Process pending retransmissions (at most one step per entry per poll). */
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         tcp_retx_entry_t *e = &g_retx_pool[i];
         if (!e->in_use) {
             continue;
@@ -3203,7 +3322,7 @@ int tcp_next_timer_deadline(uint64_t *out_deadline_ms) {
     int found = 0;
     uint64_t earliest = UINT64_MAX;
 
-    for (uint32_t i = 0; i < TCP_RETX_POOL_SIZE; i++) {
+    for (uint32_t i = 0; i < g_tcp_retx_pool_capacity; i++) {
         const tcp_retx_entry_t *e = &g_retx_pool[i];
         if (!e->in_use) {
             continue;
@@ -3264,4 +3383,29 @@ int tcp_timer_tick(void) {
         return 0;
     }
     return tcp_timer_poll(g_tcp_clock_fn(g_tcp_clock_ctx));
+}
+
+int tcp_set_rx_capacity(int sock_id, uint32_t capacity) {
+    socket_t *sock = socket_get(sock_id);
+    if (!sock) {
+        return -1;
+    }
+    sock->tcp_window = capacity;
+    return 0;
+}
+
+int tcp_set_rx_buffer_capacity(int sock_id, uint32_t capacity) {
+    return tcp_set_rx_capacity(sock_id, capacity);
+}
+
+int tcp_set_receive_buffer_capacity(int sock_id, uint32_t capacity) {
+    return tcp_set_rx_capacity(sock_id, capacity);
+}
+
+uint32_t tcp_get_rx_capacity(int sock_id) {
+    socket_t *sock = socket_get(sock_id);
+    if (!sock) {
+        return 0u;
+    }
+    return sock->tcp_window;
 }
