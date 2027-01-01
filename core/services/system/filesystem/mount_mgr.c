@@ -1,129 +1,272 @@
-#include <stdint.h>
 #include <stddef.h>
-#include <bharat/runtime/freestanding_string.h>
-#include "fs/vfs.h"
-#include "fs/mount.h"
+#include <stdint.h>
 
-// Migrate logic from kernel/src/fs/mount.c
+#include "fs_internal.h"
+#include "fs_diag.h"
 
-#define VFS_MAX_MOUNTS 16
+#define VFS_MAX_MOUNTS 16u
 
 static vfs_mount_t g_mounts[VFS_MAX_MOUNTS];
-static size_t g_mount_count = 0;
-static uint32_t g_mount_lock = 0;
+static uint8_t g_mount_active[VFS_MAX_MOUNTS];
+static size_t g_mount_count = 0u;
+static uint32_t g_mount_lock = 0u;
 
-int vfs_mount_fs(const char* target_path, vfs_node_t* fs_root, capability_t* caller_cap) {
-    if (!target_path || !fs_root || !caller_cap) {
-        return -1; // Invalid Arg
+static inline void fs_mount_lock(void) {
+    while (__atomic_test_and_set(&g_mount_lock, __ATOMIC_ACQUIRE)) {}
+}
+
+static inline void fs_mount_unlock(void) {
+    __atomic_clear(&g_mount_lock, __ATOMIC_RELEASE);
+}
+
+static int fs_cap_identity_valid(const capability_t *cap) {
+    return cap && cap->capability_id != 0u;
+}
+
+static int fs_copy_bounded(char *dst, size_t dst_len, const char *src) {
+    size_t i = 0u;
+    if (!dst || !src || dst_len == 0u) return FS_ERR_INVALID;
+    while (src[i] != '\0') {
+        if (i + 1u >= dst_len) return FS_ERR_NAME_TOO_LONG;
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+    return 0;
+}
+
+static int fs_streq_bounded(const char *a, const char *b) {
+    size_t i = 0u;
+    if (!a || !b) return 0;
+    while (a[i] != '\0' && b[i] != '\0') {
+        if (a[i] != b[i]) return 0;
+        i++;
+    }
+    return a[i] == b[i];
+}
+
+int vfs_mount_fs_with_flags(const char *target_path, vfs_node_t *fs_root,
+                            capability_t *caller_cap, uint32_t mount_flags) {
+    if (!target_path || !fs_root || !caller_cap) return FS_ERR_INVALID;
+    if (!fs_cap_identity_valid(caller_cap)) {
+        fs_diag_ownership_violation();
+        return FS_ERR_DENIED;
+    }
+    if (caller_cap->target_object_id != VFS_NAMESPACE_OBJECT_ID) {
+        fs_diag_ownership_violation();
+        return FS_ERR_DENIED;
+    }
+    if ((caller_cap->rights_mask & 2u) != 2u) {
+        fs_diag_ownership_violation();
+        return FS_ERR_DENIED;
+    }
+    if (target_path[0] != '/') return FS_ERR_INVALID;
+
+    int rc = fs_validate_path_components(target_path);
+    if (rc != 0) {
+        fs_diag_invalid_path();
+        return rc;
+    }
+    size_t target_len = 0u;
+    while (target_path[target_len] != '\0') {
+        if (target_len + 1u >= sizeof(g_mounts[0].target_path)) {
+            return FS_ERR_NAME_TOO_LONG;
+        }
+        target_len++;
     }
 
-    if (caller_cap->target_object_id != VFS_NAMESPACE_OBJECT_ID && caller_cap->capability_id != 0) {
-        return -2; // Cap Denied
+    fs_mount_lock();
+    int slot = -1;
+    for (uint32_t i = 0u; i < VFS_MAX_MOUNTS; i++) {
+        if (!g_mount_active[i]) {
+            slot = (int)i;
+            break;
+        }
     }
-    if ((caller_cap->rights_mask & 2) != 2 && caller_cap->capability_id != 0) {
-        return -2; // Cap Denied
-    }
-
-    if (target_path[0] != '/') {
-        return -1; // Invalid Arg
-    }
-
-    while (__atomic_test_and_set(&g_mount_lock, __ATOMIC_ACQUIRE)) {
-        // Spin
-    }
-
-    if (g_mount_count >= VFS_MAX_MOUNTS) {
-        __atomic_clear(&g_mount_lock, __ATOMIC_RELEASE);
-        return -3; // No Memory
+    if (slot < 0) {
+        fs_mount_unlock();
+        fs_diag_resource_exhaustion();
+        return FS_ERR_NO_SPACE;
     }
 
-    strncpy(g_mounts[g_mount_count].target_path, target_path, sizeof(g_mounts[g_mount_count].target_path) - 1);
-    g_mounts[g_mount_count].target_path[sizeof(g_mounts[g_mount_count].target_path) - 1] = '\0';
-    g_mounts[g_mount_count].target_path_len = strlen(g_mounts[g_mount_count].target_path);
-    g_mounts[g_mount_count].root_node = fs_root;
-    g_mounts[g_mount_count].mount_cap = *caller_cap;
-    g_mounts[g_mount_count].origin_id = caller_cap->capability_id; // Simple mapping for now
-
-    // Default production flags if not specified
-    if (g_mounts[g_mount_count].mount_flags == 0) {
-        g_mounts[g_mount_count].mount_flags = VFS_MOUNT_NOEXEC | VFS_MOUNT_NOSUID;
+    vfs_mount_t *mnt = &g_mounts[slot];
+    rc = fs_copy_bounded(mnt->target_path, sizeof(mnt->target_path), target_path);
+    if (rc != 0) {
+        fs_mount_unlock();
+        return rc;
     }
+    mnt->target_path_len = target_len;
+    mnt->root_node = fs_root;
+    mnt->mount_cap = *caller_cap;
+    mnt->origin_id = caller_cap->capability_id;
+    mnt->mount_time = 0u;
+    mnt->next = NULL;
+    mnt->mount_flags = (mount_flags != 0u)
+                           ? mount_flags
+                           : (VFS_MOUNT_NOEXEC | VFS_MOUNT_NOSUID);
+    fs_root->mnt_context = mnt;
 
-    if (vfs_path_prefix_match(target_path, "/")) {
+    if (fs_streq_bounded(target_path, "/")) {
         vfs_root = fs_root;
     }
 
+    g_mount_active[slot] = 1u;
     g_mount_count++;
-    __atomic_clear(&g_mount_lock, __ATOMIC_RELEASE);
-    return 0; // OK
+    fs_mount_unlock();
+    return 0;
 }
 
-int vfs_mount(const char* target_path, vfs_node_t* fs_root) {
-    (void)target_path;
-    (void)fs_root;
-    /* Legacy no-capability entrypoint denied by default; use vfs_mount_fs(). */
-    return -4;
+int vfs_mount_fs(const char *target_path, vfs_node_t *fs_root,
+                 capability_t *caller_cap) {
+    return vfs_mount_fs_with_flags(target_path, fs_root, caller_cap, 0u);
 }
 
-vfs_node_t* vfs_resolve_mount_path(const char* path, capability_t* caller_cap) {
-    size_t best_len = 0;
-    vfs_node_t *best_node = NULL;
-    size_t i = 0;
-
-    if (!path || !caller_cap) {
-        return NULL;
+int vfs_unmount_fs(const char *target_path, capability_t *caller_cap) {
+    if (!target_path || !caller_cap) return FS_ERR_INVALID;
+    if (!fs_cap_identity_valid(caller_cap)) {
+        fs_diag_ownership_violation();
+        return FS_ERR_DENIED;
+    }
+    if (caller_cap->target_object_id != VFS_NAMESPACE_OBJECT_ID) {
+        fs_diag_ownership_violation();
+        return FS_ERR_DENIED;
+    }
+    if ((caller_cap->rights_mask & 2u) != 2u) {
+        fs_diag_ownership_violation();
+        return FS_ERR_DENIED;
+    }
+    int rc = fs_validate_path_components(target_path);
+    if (rc != 0) {
+        fs_diag_invalid_path();
+        return rc;
     }
 
-    while (__atomic_test_and_set(&g_mount_lock, __ATOMIC_ACQUIRE)) {
-        // Spin
-    }
-
-    for (i = 0; i < g_mount_count; ++i) {
-        const char *mount_path = g_mounts[i].target_path;
-
-        if (caller_cap->capability_id != 0) {
-            if (caller_cap->target_object_id != VFS_NAMESPACE_OBJECT_ID &&
-                caller_cap->target_object_id != g_mounts[i].root_node->object_id) {
-                continue;
-            }
+    int slot = -1;
+    fs_mount_lock();
+    for (uint32_t i = 0u; i < VFS_MAX_MOUNTS; i++) {
+        if (!g_mount_active[i]) continue;
+        if (fs_streq_bounded(g_mounts[i].target_path, target_path)) {
+            slot = (int)i;
+            break;
         }
+    }
+    fs_mount_unlock();
+    if (slot < 0) return FS_ERR_NOT_FOUND;
 
-        if (!vfs_path_prefix_match(path, mount_path)) {
+    vfs_mount_t *mnt = &g_mounts[slot];
+    if (!mnt->root_node) return FS_ERR_FAILURE;
+
+    int unmount_rc = 0;
+    if (mnt->root_node->ops && mnt->root_node->ops->unmount) {
+        unmount_rc = mnt->root_node->ops->unmount(mnt);
+        if (unmount_rc != 0) return unmount_rc;
+    }
+
+    fs_mount_lock();
+    vfs_node_t *old_root = mnt->root_node;
+    if (old_root && old_root->mnt_context == mnt) {
+        old_root->mnt_context = NULL;
+    }
+    if (old_root && vfs_root == old_root) {
+        vfs_root = NULL;
+    }
+    g_mount_active[slot] = 0u;
+    mnt->root_node = NULL;
+    mnt->target_path[0] = '\0';
+    mnt->target_path_len = 0u;
+    mnt->mount_cap.capability_id = 0u;
+    mnt->mount_cap.target_object_id = 0u;
+    mnt->mount_cap.rights_mask = 0u;
+    mnt->mount_cap.owner_core_id = 0u;
+    if (g_mount_count > 0u) g_mount_count--;
+    fs_mount_unlock();
+    return 0;
+}
+
+int vfs_mount_resolve_ex(const char *path, capability_t *caller_cap,
+                         vfs_node_t **out_root, const char **out_relative,
+                         vfs_mount_t **out_mount) {
+    if (!path || !caller_cap || !out_root || !out_relative) {
+        return FS_ERR_INVALID;
+    }
+    if (!fs_cap_identity_valid(caller_cap)) {
+        fs_diag_ownership_violation();
+        return FS_ERR_DENIED;
+    }
+    int rc = fs_validate_path_components(path);
+    if (rc != 0) {
+        fs_diag_invalid_path();
+        return rc;
+    }
+    if (path[0] != '/') return FS_ERR_INVALID;
+
+    int best = -1;
+    size_t best_len = 0u;
+
+    fs_mount_lock();
+    for (uint32_t i = 0u; i < VFS_MAX_MOUNTS; i++) {
+        if (!g_mount_active[i]) continue;
+        vfs_mount_t *mnt = &g_mounts[i];
+        if (!mnt->root_node) continue;
+
+        if (caller_cap->target_object_id != VFS_NAMESPACE_OBJECT_ID &&
+            caller_cap->target_object_id != mnt->root_node->object_id) {
             continue;
         }
+        if (!vfs_path_prefix_match(path, mnt->target_path)) continue;
 
-        size_t mount_len = g_mounts[i].target_path_len;
-
-        if (mount_len >= best_len) {
+        size_t mount_len = mnt->target_path_len;
+        if (best < 0 || mount_len > best_len) {
+            best = (int)i;
             best_len = mount_len;
-            best_node = g_mounts[i].root_node;
-            if (best_node) {
-                best_node->mnt_context = &g_mounts[i];
-            }
         }
     }
 
-    __atomic_clear(&g_mount_lock, __ATOMIC_RELEASE);
-
-    if (!best_node && vfs_root) {
-        if (caller_cap->capability_id == 0 ||
-            caller_cap->target_object_id == VFS_NAMESPACE_OBJECT_ID ||
-            caller_cap->target_object_id == vfs_root->object_id) {
-            best_node = vfs_root;
-            // Root mount context handling could be improved, but for now:
-            if (best_node && g_mount_count > 0 && vfs_path_prefix_match(g_mounts[0].target_path, "/")) {
-                best_node->mnt_context = &g_mounts[0];
-            }
-        }
+    if (best >= 0) {
+        vfs_mount_t *mnt = &g_mounts[best];
+        *out_root = mnt->root_node;
+        *out_relative = path + mnt->target_path_len;
+        if (out_mount) *out_mount = mnt;
+        fs_mount_unlock();
+        return 0;
     }
 
-    return best_node;
+    if (vfs_root &&
+        (caller_cap->target_object_id == VFS_NAMESPACE_OBJECT_ID ||
+         caller_cap->target_object_id == vfs_root->object_id)) {
+        *out_root = vfs_root;
+        *out_relative = (path[0] == '/') ? path + 1 : path;
+        if (out_mount) *out_mount = vfs_root->mnt_context;
+        fs_mount_unlock();
+        return 0;
+    }
+    fs_mount_unlock();
+    return FS_ERR_NOT_FOUND;
+}
+
+vfs_node_t *vfs_resolve_mount_path(const char *path, capability_t *caller_cap) {
+    vfs_node_t *root = NULL;
+    const char *relative = NULL;
+    vfs_mount_t *mnt = NULL;
+    if (vfs_mount_resolve_ex(path, caller_cap, &root, &relative, &mnt) != 0) {
+        return NULL;
+    }
+    if (root && mnt) root->mnt_context = mnt;
+    return root;
 }
 
 #ifdef TESTING
 void vfs_mount_test_reset_state(void) {
-    g_mount_count = 0;
-    g_mount_lock = 0;
+    fs_mount_lock();
+    for (uint32_t i = 0u; i < VFS_MAX_MOUNTS; i++) {
+        g_mount_active[i] = 0u;
+        g_mounts[i].root_node = NULL;
+        g_mounts[i].target_path[0] = '\0';
+        g_mounts[i].target_path_len = 0u;
+        g_mounts[i].mount_flags = 0u;
+    }
+    g_mount_count = 0u;
     vfs_root = NULL;
+    fs_mount_unlock();
 }
 #endif

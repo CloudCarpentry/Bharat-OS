@@ -19,6 +19,10 @@ size_t vfs_strnlen(const char *s, size_t max_len) {
 int vfs_path_prefix_match(const char *path, const char *prefix) {
     size_t i = 0;
     if (!path || !prefix) return 0;
+    if (prefix[0] == '\0') return 0;
+    if (prefix[0] == '/' && prefix[1] == '\0') {
+        return path[0] == '/';
+    }
     while (prefix[i] != '\0' && path[i] != '\0') {
         if (prefix[i] != path[i]) return 0;
         i++;
