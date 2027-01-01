@@ -145,8 +145,8 @@ About a budget that ends in the middle: seL4 tells a handler of the system, whic
 request. Its authors [argue against](https://arxiv.org/pdf/1606.00111) a kernel that always lets another program's time
 finish the request. Point 8 does that in one case, for a caller that waits itself. ADR-057 also decided against it for locks,
 because it needs a message between CPUs for each change and can use up the budget of the urgent thread. The first reason does
-not hold here, because the budget is on the CPU of the service, and the second one does. It is therefore a question for the
-owner below.
+not hold here, because the budget is on the CPU of the service, and the second one does. The owner decided
+for it in that one case.
 
 ## Consequences
 

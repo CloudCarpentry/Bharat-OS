@@ -369,8 +369,8 @@ for programs.
 - **A deadline before the end of the period is not watched.** `SCHED_POLICY_EDF`, `sched_admission_edf()` and `sched_admission_rms()` exist, but
   only kernel self-tests use them. They never give the time of an ended thread back.
 - **Only `bh_rt_mutex_t` and `PTHREAD_PRIO_INHERIT` locks have priority inheritance.** Other locks, locks between two
-  programs and requests to a service do not have it. [ADR-062](../../../adr/ADR-062-requests-with-the-callers-time.md) proposes a way
-  for requests, and is not decided.
+  programs and requests to a service do not have it. [ADR-062](../../../adr/ADR-062-requests-with-the-callers-time.md) decides how
+  requests get it, and is not built yet.
 - **Priorities are kept on each CPU, not over all CPUs.** A thread can wait on one CPU while a less urgent one runs on
   another, until the scheduler moves one of them. Most system calls of a Linux program bring its thread to the home CPU.
 - **A new priority of a thread that already waits for a lock** counts for the holder only from its next wait on.

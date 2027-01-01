@@ -313,8 +313,8 @@ These come from the model and need no exact timer. Each is a change of its own:
 2. **Interrupts of devices.** Send them only to CPUs that take no real-time programs, unless a product says otherwise, and count
    their time. The [accounting](../architecture/kernel/scheduler/time-accounting.md#who-pays-for-work-that-is-done-for-somebody) has no
    place for it yet.
-3. **Requests to services** with the time and priority of the caller. That needs a decision first:
-   [ADR-062](../adr/ADR-062-requests-with-the-callers-time.md) is a proposal.
+3. **Requests to services** with the time and priority of the caller. Decided, and not built yet:
+   [ADR-062](../adr/ADR-062-requests-with-the-callers-time.md).
 4. **Times on a real board.** The same benchmark, with a pin and an oscilloscope beside it. Without that no number here becomes a
    promise.
 
