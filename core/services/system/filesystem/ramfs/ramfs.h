@@ -17,6 +17,7 @@ vfs_node_t *ramfs_create_instance(void);
 size_t ramfs_node_count(void);
 size_t ramfs_allocated_bytes(void);
 size_t ramfs_detached_node_count(void);
+size_t ramfs_open_ref_count(void);
 
 #ifdef BHARAT_FS_TESTING
 /* Host-test hooks for deterministic allocation failure and footprint checks. */
