@@ -53,6 +53,8 @@ typedef enum {
     BH_MACHINE_LINK_ASK = 6,       /* with a send capability: ask there for samples. value: the process */
     BH_MACHINE_LINK_SAMPLE = 7,    /* to the sensor hub, from whoever can send to it, with a right to
                                     * answer: what is the latest sample? */
+    BH_MACHINE_LINK_BE_LATE = 8,   /* to the controller, for a test: compute for so many microseconds once,
+                                    * at most BH_MACHINE_LATE_MAX_US */
 } bh_machine_link_kind_t;
 
 typedef struct {
@@ -62,6 +64,7 @@ typedef struct {
 } bh_machine_link_t;
 
 #define BH_MACHINE_LINK_VERSION 1U
+#define BH_MACHINE_LATE_MAX_US 50000U
 
 /* The value of START for machine_supervisor, which gets it from init, once it has its budget */
 #define BH_MACHINE_START_ONLY 0U
@@ -131,6 +134,14 @@ static inline void bh_machine_alive(bh_machine_program_t *self, uint64_t now_ns)
     self->reported_ns = now_ns;
     bh_machine_report(self, BH_BOOTSTRAP_EVENT_READY, self->status);
     self->status = 0;
+}
+
+/* For a program with work in every period: that of this one is done. Sleeps until the next, or returns at
+ * once if that has begun already, which the kernel counts as a missed deadline. False if the program has
+ * no time budget, and then it has to wait in another way. */
+static inline bool bh_machine_end_period(const bh_machine_program_t *self) {
+    const long status = bh_shared_invoke(self->process_cap, BH_PROCESS_OP_END_PERIOD, 0, 0);
+    return status == 0 || status == BH_ERR_TIMEOUT;
 }
 
 /* The length of the next message, or 0 if none came in time. *out_cap is a capability that

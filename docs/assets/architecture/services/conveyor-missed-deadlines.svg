@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 400" role="img" aria-labelledby="title desc">
+<title id="title">A controller that is late is reported, and the belt runs on</title>
+<desc id="desc">Six periods of 10 ms. In the first the controller gives its command in time. Then the test makes it compute for 25 ms. With a budget of 1 ms in each period it is done only after three periods, so the kernel counts three missed deadlines. The supervisor reports the first ones. The drive gets its next command after about 40 ms, before its limit of 100 ms, so the belt runs on.</desc>
+<style>.t{font:700 22px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.h{font:700 16px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#f8fafc}.b{font:400 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#cbd5e1}.d{font:700 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;fill:#0f172a}.m{text-anchor:middle}</style>
+<rect width="1040" height="400" rx="16" fill="#0f172a"/>
+<text x="40" y="46" class="t">A late controller is reported, and the belt runs on</text>
+<text x="40" y="74" class="b">Six periods of 10 ms. The test makes the controller compute for 25 ms, with a budget of 1 ms in each period.</text>
+<text x="40" y="130" class="h">Controller</text><text x="40" y="149" class="b">1 ms of 10</text>
+<rect x="170" y="110" width="780" height="48" rx="6" fill="#1e293b"/>
+<text x="40" y="200" class="h">Deadline</text><text x="40" y="219" class="b">end of period</text>
+<rect x="170" y="180" width="780" height="48" rx="6" fill="#1e293b"/>
+<text x="40" y="270" class="h">Belt</text><text x="40" y="289" class="b">limit 100 ms</text>
+<rect x="170" y="250" width="780" height="48" rx="6" fill="#dcefe3" stroke="#34d399" stroke-width="2"/>
+<text x="560" y="280" class="d m">runs, with the last command, which is about 40 ms old at most</text>
+<rect x="170" y="110" width="14" height="48" rx="3" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="242" y="140" class="b m">command</text>
+<text x="235" y="210" class="b m">met</text>
+<rect x="300" y="110" width="14" height="48" rx="3" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="372" y="140" class="b m">not done</text>
+<text x="365" y="210" class="h m">missed</text>
+<rect x="430" y="110" width="14" height="48" rx="3" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="502" y="140" class="b m">not done</text>
+<text x="495" y="210" class="h m">missed</text>
+<rect x="560" y="110" width="14" height="48" rx="3" fill="#fde8cf" stroke="#f59e0b" stroke-width="2"/>
+<text x="632" y="140" class="b m">not done</text>
+<text x="625" y="210" class="h m">missed</text>
+<rect x="690" y="110" width="14" height="48" rx="3" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="762" y="140" class="b m">command</text>
+<text x="755" y="210" class="b m">met</text>
+<rect x="820" y="110" width="14" height="48" rx="3" fill="#dfe8f8" stroke="#60a5fa" stroke-width="2"/>
+<text x="892" y="140" class="b m">command</text>
+<text x="885" y="210" class="b m">met</text>
+<line x1="170" y1="100" x2="170" y2="308" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="170" y="328" class="b m">0 ms</text>
+<line x1="300" y1="100" x2="300" y2="308" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="300" y="328" class="b m">10 ms</text>
+<line x1="430" y1="100" x2="430" y2="308" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="430" y="328" class="b m">20 ms</text>
+<line x1="560" y1="100" x2="560" y2="308" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="560" y="328" class="b m">30 ms</text>
+<line x1="690" y1="100" x2="690" y2="308" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="690" y="328" class="b m">40 ms</text>
+<line x1="820" y1="100" x2="820" y2="308" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="820" y="328" class="b m">50 ms</text>
+<line x1="950" y1="100" x2="950" y2="308" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4"/><text x="950" y="328" class="b m">60 ms</text>
+<text x="40" y="358" class="b">The kernel counts the missed deadlines. The supervisor reads the count and writes new ones to the log.</text><text x="40" y="382" class="b">If no command came for 100 ms, the drive would go off without the supervisor.</text></svg>

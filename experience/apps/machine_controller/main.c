@@ -14,6 +14,17 @@ static bool ask(bh_machine_program_t *self, const bh_machine_asker_t *asker, bh_
     return answered;
 }
 
+#define MESSAGES_PER_PERIOD 8U
+
+/* So that the supervisor can test that somebody notices */
+static void be_late(uint64_t us) {
+    const uint64_t until = bh_machine_now() + (us < BH_MACHINE_LATE_MAX_US ? us : BH_MACHINE_LATE_MAX_US) * 1000U;
+    while (bh_machine_now() < until) {}
+}
+
+/* With a time budget it has work in every period: it takes the messages that are there, gives its command
+ * and sleeps until the next period. The end of the period is its deadline. Without a budget a message
+ * wakes it, and it waits for that for at most one cycle. */
 void _start(const bharat_user_startup_t *startup) {
     bh_machine_program_t self = bh_machine_begin(startup);
     bh_belt_control_t belt = {.target = BELT_SPEED_M_S,
@@ -22,28 +33,38 @@ void _start(const bharat_user_startup_t *startup) {
     uint64_t hub = 0; /* whose samples count */
     uint32_t drive_cap = 0;
     bh_machine_asker_t asker = {0};
+    enum { NOT_YET, YES, NO } has_periods = NOT_YET;
 
     for (;;) {
         bh_machine_message_t message;
         uint64_t sender = 0;
-        uint32_t cap = 0;
-        const uint32_t length = bh_machine_receive(&self, BH_MACHINE_CYCLE_TICKS, &message, &sender, &cap);
-        uint64_t now = bh_machine_now();
-        bool kept = false;
-        if (bh_machine_is_link(&self, &message, length, sender)) {
-            if (message.link.kind == BH_MACHINE_LINK_SEND_TO && drive_cap == 0U) {
-                drive_cap = cap;
-                hub = message.link.value;
-                kept = true;
-            } else if (message.link.kind == BH_MACHINE_LINK_ASK && asker.hub_cap == 0U) {
-                if (ipc_endpoint_create(&asker.answer_cap, &asker.receive_cap) != 0) bh_machine_stop(&self, 2);
-                asker.hub_cap = cap;
-                kept = true;
+        uint64_t now = 0;
+        /* All of them, or samples that come a little faster than its periods would get old in the queue */
+        const uint32_t most = has_periods == YES ? MESSAGES_PER_PERIOD : 1U;
+        for (uint32_t taken = 0, length = 1U; taken < most && length != 0U; ++taken) {
+            uint32_t cap = 0;
+            sender = 0;
+            length = bh_machine_receive(&self, has_periods == YES ? 0U : BH_MACHINE_CYCLE_TICKS, &message, &sender, &cap);
+            now = bh_machine_now();
+            bool kept = false;
+            if (bh_machine_is_link(&self, &message, length, sender)) {
+                if (message.link.kind == BH_MACHINE_LINK_SEND_TO && drive_cap == 0U) {
+                    drive_cap = cap;
+                    hub = message.link.value;
+                    kept = true;
+                } else if (message.link.kind == BH_MACHINE_LINK_ASK && asker.hub_cap == 0U) {
+                    if (ipc_endpoint_create(&asker.answer_cap, &asker.receive_cap) != 0) bh_machine_stop(&self, 2);
+                    asker.hub_cap = cap;
+                    kept = true;
+                } else if (message.link.kind == BH_MACHINE_LINK_BE_LATE) {
+                    be_late(message.link.value);
+                    now = bh_machine_now();
+                }
+            } else if (length == sizeof(message.sample) && sender != 0U && sender == hub) {
+                bh_belt_sample(&belt, &message.sample, now);
             }
-        } else if (length == sizeof(message.sample) && sender != 0U && sender == hub) {
-            bh_belt_sample(&belt, &message.sample, now);
+            if (cap != 0U && !kept) (void)ipc_endpoint_close(cap);
         }
-        if (cap != 0U && !kept) (void)ipc_endpoint_close(cap);
 
         if (asker.hub_cap != 0U) {
             const bool answered = ask(&self, &asker, &message.sample, &sender);
@@ -55,5 +76,7 @@ void _start(const bharat_user_startup_t *startup) {
             (void)ipc_endpoint_send(drive_cap, &command, sizeof(command), 0, 0, 0);
         }
         bh_machine_alive(&self, now);
+        /* The supervisor gives the budget before the first message */
+        if (drive_cap != 0U && has_periods != NO) has_periods = bh_machine_end_period(&self) ? YES : NO;
     }
 }
