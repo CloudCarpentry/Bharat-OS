@@ -1,7 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 #include "image.h"
 
-#include <string.h>
+/* Freestanding-safe byte copy (avoids libc memcpy dependency). */
+static void bh_image_copy(void *dst, const void *src, size_t n) {
+    unsigned char *d = (unsigned char *)dst;
+    const unsigned char *s = (const unsigned char *)src;
+    while (n-- != 0U) {
+        *d++ = *s++;
+    }
+}
 
 static int safe_checked_mul_size(size_t a, size_t b, size_t *out) {
     if (a != 0U && b > (size_t)-1 / a)
@@ -628,7 +635,7 @@ bh_image_status_t bh_image_crop(const void *src, size_t src_buffer_size,
     for (uint32_t dy = 0; dy < crop_height; ++dy) {
         const uint8_t *srow = (const uint8_t *)src + (size_t)(y + dy) * src_stride + (size_t)x * bpp;
         uint8_t *drow = (uint8_t *)dst + (size_t)dy * dst_stride;
-        memcpy(drow, srow, row_bytes);
+        bh_image_copy(drow, srow, row_bytes);
     }
     return BH_IMAGE_OK;
 }
@@ -652,7 +659,7 @@ bh_image_status_t bh_image_flip_horizontal(const void *src, size_t src_buffer_si
         const uint8_t *srow = (const uint8_t *)src + (size_t)y * src_stride;
         uint8_t *drow = (uint8_t *)dst + (size_t)y * dst_stride;
         for (uint32_t x = 0; x < width; ++x) {
-            memcpy(drow + (size_t)x * bpp, srow + (size_t)(width - 1U - x) * bpp, bpp);
+            bh_image_copy(drow + (size_t)x * bpp, srow + (size_t)(width - 1U - x) * bpp, bpp);
         }
     }
     return BH_IMAGE_OK;
@@ -677,7 +684,7 @@ bh_image_status_t bh_image_flip_vertical(const void *src, size_t src_buffer_size
     for (uint32_t y = 0; y < height; ++y) {
         const uint8_t *srow = (const uint8_t *)src + (size_t)(height - 1U - y) * src_stride;
         uint8_t *drow = (uint8_t *)dst + (size_t)y * dst_stride;
-        memcpy(drow, srow, row_bytes);
+        bh_image_copy(drow, srow, row_bytes);
     }
     return BH_IMAGE_OK;
 }
@@ -705,7 +712,7 @@ bh_image_status_t bh_image_rotate_90(const void *src, size_t src_buffer_size,
             uint32_t src_y = x;
             const uint8_t *sp = (const uint8_t *)src + (size_t)src_y * src_stride + (size_t)src_x * bpp;
             uint8_t *dp = (uint8_t *)dst + (size_t)y * dst_stride + (size_t)x * bpp;
-            memcpy(dp, sp, bpp);
+            bh_image_copy(dp, sp, bpp);
         }
     }
     return BH_IMAGE_OK;
@@ -730,7 +737,7 @@ bh_image_status_t bh_image_rotate_180(const void *src, size_t src_buffer_size,
         for (uint32_t x = 0; x < width; ++x) {
             const uint8_t *sp = (const uint8_t *)src + (size_t)(height - 1U - y) * src_stride + (size_t)(width - 1U - x) * bpp;
             uint8_t *dp = (uint8_t *)dst + (size_t)y * dst_stride + (size_t)x * bpp;
-            memcpy(dp, sp, bpp);
+            bh_image_copy(dp, sp, bpp);
         }
     }
     return BH_IMAGE_OK;
@@ -757,7 +764,7 @@ bh_image_status_t bh_image_rotate_270(const void *src, size_t src_buffer_size,
             uint32_t src_y = height - 1U - x;
             const uint8_t *sp = (const uint8_t *)src + (size_t)src_y * src_stride + (size_t)src_x * bpp;
             uint8_t *dp = (uint8_t *)dst + (size_t)y * dst_stride + (size_t)x * bpp;
-            memcpy(dp, sp, bpp);
+            bh_image_copy(dp, sp, bpp);
         }
     }
     return BH_IMAGE_OK;
@@ -791,7 +798,7 @@ bh_image_status_t bh_image_resize_nearest(const void *src, size_t src_buffer_siz
             if (src_x >= src_width) src_x = src_width - 1U;
             const uint8_t *sp = (const uint8_t *)src + (size_t)src_y * src_stride + (size_t)src_x * bpp;
             uint8_t *dp = (uint8_t *)dst + (size_t)dy * dst_stride + (size_t)dx * bpp;
-            memcpy(dp, sp, bpp);
+            bh_image_copy(dp, sp, bpp);
         }
     }
     return BH_IMAGE_OK;
