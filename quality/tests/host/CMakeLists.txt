@@ -1177,12 +1177,30 @@ add_executable(host_test_robotics_bh_rob_004a
     ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
     ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/actuator_mgr.c
     ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
-    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/robotics_demo.c)
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/robotics_demo.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/navigation.c)
 target_include_directories(host_test_robotics_bh_rob_004a PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/interface/include)
 add_test(NAME host_test_robotics_bh_rob_004a COMMAND host_test_robotics_bh_rob_004a)
 set_tests_properties(host_test_robotics_bh_rob_004a PROPERTIES LABELS "robotics;simulation")
+
+add_executable(host_test_robotics_bh_rob_004b
+    robotics/test_robotics_bh_rob_004b.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_sensors.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/virtual/virtual_encoder.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/sensor/replay/sensor_trace_replay.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/actuator/virtual/virtual_motors.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/sensormgr/sensormgr.c
+    ${CMAKE_SOURCE_DIR}/core/services/device/actuator_mgr/actuator_mgr.c
+    ${CMAKE_SOURCE_DIR}/core/platform/qemu/robot/robot_platform.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/robotics_demo.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/robotics/navigation.c)
+target_include_directories(host_test_robotics_bh_rob_004b PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/interface/include)
+add_test(NAME host_test_robotics_bh_rob_004b COMMAND host_test_robotics_bh_rob_004b)
+set_tests_properties(host_test_robotics_bh_rob_004b PROPERTIES LABELS "robotics;simulation")
 
 add_executable(host_test_sensor_acquisition
     services/test_sensor_acquisition.c
