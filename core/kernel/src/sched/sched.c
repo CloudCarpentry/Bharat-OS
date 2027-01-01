@@ -841,6 +841,7 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
     /* It went to sleep or blocked and was woken before it left the CPU, so it is
      * READY and off the queue. Left so, the next preemption would lose it. */
     next->state = THREAD_STATE_RUNNING;
+    sched_budget_set_timer(&g_cpu_locals[core_id].runqueue);
     hal_irq_restore(irq_state);
     return;
   }
@@ -912,6 +913,7 @@ void sched_switch_to(bh_thread_t *next, uint32_t core_id, hal_irq_state_t irq_st
   next->state = THREAD_STATE_RUNNING;
   sched_account_context_switch(rq, next);
   g_cpu_locals[core_id].runqueue.current_thread = next;
+  sched_budget_set_timer(rq);
   sched_publish_load(rq);
   /* Owner-core state: privilege-entry assembly consumes this stack top. */
   g_cpu_locals[core_id].kernel_stack =

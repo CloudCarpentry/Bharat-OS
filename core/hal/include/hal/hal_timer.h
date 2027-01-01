@@ -42,6 +42,10 @@ int hal_timer_tick_start(uint32_t tick_hz);
 /* The next tick of this CPU, as a value of the counter. The ones after it follow at whole ticks. */
 void hal_timer_set_next_tick(uint64_t when);
 
+/* One interrupt before the next tick, for sched_on_timer_event(). Nothing if `when` is not before
+ * it. The next tick that is set takes it back. */
+void hal_timer_set_event(uint64_t when);
+
 /* The interrupt of the timer */
 void hal_timer_isr(void);
 

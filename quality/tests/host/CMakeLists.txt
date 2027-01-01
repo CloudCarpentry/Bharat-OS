@@ -661,6 +661,8 @@ add_sched_test(host_test_sched_migration sched/test_sched_migration.c)
 add_sched_test(host_test_sched_local sched/test_sched_local.c)
 add_sched_test(host_test_sched_budget sched/test_sched_budget.c)
 target_compile_definitions(host_test_sched_budget PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
+add_sched_test(host_test_sched_budget_timer sched/test_sched_budget_timer.c)
+target_compile_definitions(host_test_sched_budget_timer PRIVATE BHARAT_SCHED_BUDGETS_TEST=1)
 # 2 ms of 10 on CPU 0, nothing on CPU 1, and 1 ms on all others
 add_sched_test(host_test_sched_system_time sched/test_sched_system_time.c 4 MMU_LITE)
 target_compile_definitions(host_test_sched_system_time PRIVATE
@@ -1851,6 +1853,7 @@ add_executable(test_ktime time/test_ktime.c ${CMAKE_SOURCE_DIR}/core/kernel/src/
 
 target_include_directories(test_ktime PRIVATE ${CMAKE_SOURCE_DIR}/core/kernel/include ../../interface/include ${CMAKE_SOURCE_DIR}/core/hal/include ${CMAKE_SOURCE_DIR}/core/boot/include)
 
+target_compile_definitions(test_ktime PRIVATE BHARAT_SCHED_BUDGETS_TEST=1) # events between two ticks
 add_test(NAME host_test_ktime COMMAND test_ktime)
 
 
