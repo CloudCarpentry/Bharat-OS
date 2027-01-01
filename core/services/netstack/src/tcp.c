@@ -46,7 +46,8 @@ typedef struct {
 static int tcp_parse_options(const tcphdr_t *tcph, uint16_t header_len,
                              int syn_context, socket_t *sock,
                              tcp_sack_block_t *blocks, uint8_t *nblocks,
-                             uint8_t max_blocks, int *peer_sack_permitted);
+                             uint8_t max_blocks, int *peer_sack_permitted,
+                             int *peer_wscale);
 static uint8_t tcp_build_sack_option(socket_t *sock, uint8_t *buf);
 
 #if defined(BHARAT_HOST_TEST)
@@ -97,6 +98,7 @@ static uint32_t g_tcp_reasm_fin_queued = 0u;
 
 /* Bounded SACK state and counters. */
 static int g_tcp_sack_enabled = 1;
+static int g_tcp_wscale_enabled = 1;
 static uint32_t g_tcp_sack_blocks_received = 0u;
 static uint32_t g_tcp_sack_invalid_blocks = 0u;
 static uint32_t g_tcp_sack_selective_retransmits = 0u;
@@ -522,6 +524,8 @@ void tcp_get_diagnostics(tcp_diagnostics_t *out) {
     out->reasm_hits = g_tcp_reasm_hits;
     out->reasm_fin_queued = g_tcp_reasm_fin_queued;
     out->sack_enabled = (uint32_t)g_tcp_sack_enabled;
+    out->wscale_enabled = (uint32_t)g_tcp_wscale_enabled;
+    out->window_scale_enabled = (uint32_t)g_tcp_wscale_enabled;
     out->sack_blocks_received = g_tcp_sack_blocks_received;
     out->sack_invalid_blocks = g_tcp_sack_invalid_blocks;
     out->sack_selective_retransmits = g_tcp_sack_selective_retransmits;
@@ -749,7 +753,7 @@ static uint32_t tcp_resolve_src_ip(socket_t *sock, uint32_t dst_ip) {
 static int tcp_emit_segment(uint32_t src_ip, uint16_t src_port,
                             uint32_t dst_ip, uint16_t dst_port,
                             uint32_t seq, uint32_t ack,
-                            uint8_t flags, uint16_t window,
+                            uint8_t flags, uint32_t window,
                             const uint8_t *data, uint16_t len) {
     if (src_ip == 0) {
         return -1;
@@ -762,14 +766,29 @@ static int tcp_emit_segment(uint32_t src_ip, uint16_t src_port,
     uint8_t optbuf[40];
     uint8_t optlen = 0u;
     memset(optbuf, 0, sizeof(optbuf));
-    if (sock && g_tcp_sack_enabled) {
-        if ((flags & TCP_FLAG_SYN) && sock->tcp_sack_permitted_local) {
-            optbuf[optlen++] = 4u;
-            optbuf[optlen++] = 2u;
-        } else if ((flags & TCP_FLAG_ACK) && !(flags & TCP_FLAG_SYN) &&
+    if (sock) {
+        if ((flags & TCP_FLAG_SYN)) {
+            if (g_tcp_wscale_enabled && sock->tcp_wscale_permitted_local &&
+                (uint16_t)optlen + 3u <= 40u) {
+                optbuf[optlen++] = 3u;
+                optbuf[optlen++] = 3u;
+                uint8_t sh = sock->tcp_rcv_wscale;
+                if (sh > 14u) {
+                    sh = 14u;
+                }
+                optbuf[optlen++] = sh;
+            }
+            if (g_tcp_sack_enabled && sock->tcp_sack_permitted_local &&
+                (uint16_t)optlen + 2u <= 40u) {
+                optbuf[optlen++] = 4u;
+                optbuf[optlen++] = 2u;
+            }
+        } else if (g_tcp_sack_enabled && (flags & TCP_FLAG_ACK) &&
                    sock->tcp_sack_permitted_remote) {
             uint8_t sacklen = tcp_build_sack_option(sock, optbuf + optlen);
-            optlen = (uint8_t)(optlen + sacklen);
+            if ((uint16_t)optlen + (uint16_t)sacklen <= 40u) {
+                optlen = (uint8_t)(optlen + sacklen);
+            }
         }
     }
     uint8_t padded_optlen = (uint8_t)((optlen + 3u) & ~3u);
@@ -819,7 +838,18 @@ static int tcp_emit_segment(uint32_t src_ip, uint16_t src_port,
     tcph->psh = (flags & TCP_FLAG_PSH) ? 1u : 0u;
     tcph->ack = (flags & TCP_FLAG_ACK) ? 1u : 0u;
     tcph->urg = (flags & TCP_FLAG_URG) ? 1u : 0u;
-    tcph->window = bnet_htons(window);
+    uint32_t wire_window = window;
+    if (sock && !(flags & TCP_FLAG_SYN)) {
+        uint8_t sh = sock->tcp_rcv_wscale;
+        if (sh > 14u) {
+            sh = 14u;
+        }
+        wire_window = window >> sh;
+    }
+    if (wire_window > 65535u) {
+        wire_window = 65535u;
+    }
+    tcph->window = bnet_htons((uint16_t)wire_window);
     tcph->check = 0;
     tcph->urg_ptr = 0;
 
@@ -1174,6 +1204,41 @@ void tcp_sack_clear_socket(int sock_id) {
     tcp_reasm_clear_socket(sock_id);
 }
 
+static void tcp_wscale_clear_socket_impl(int sock_id) {
+    if (sock_id < 0 || sock_id >= MAX_SOCKETS) {
+        return;
+    }
+    socket_t *sock = socket_get(sock_id);
+    if (!sock) {
+        return;
+    }
+    sock->tcp_wscale_local = 0u;
+    sock->tcp_wscale_remote = 0u;
+    sock->tcp_wscale_permitted_local = 0u;
+    sock->tcp_wscale_permitted_remote = 0u;
+    sock->tcp_window_scale_local = 0u;
+    sock->tcp_window_scale_remote = 0u;
+    sock->tcp_rcv_wscale = 0u;
+    sock->tcp_snd_wscale = 0u;
+    sock->tcp_window_scale = 0u;
+    sock->tcp_peer_window_scale = 0u;
+}
+
+void tcp_wscale_clear_socket(int sock_id) { tcp_wscale_clear_socket_impl(sock_id); }
+void tcp_window_scale_clear_socket(int sock_id) { tcp_wscale_clear_socket_impl(sock_id); }
+void tcp_window_scaling_clear_socket(int sock_id) { tcp_wscale_clear_socket_impl(sock_id); }
+void tcp_clear_window_scale_socket(int sock_id) { tcp_wscale_clear_socket_impl(sock_id); }
+
+void tcp_set_wscale_enabled(int enabled) { g_tcp_wscale_enabled = enabled ? 1 : 0; }
+int tcp_get_wscale_enabled(void) { return g_tcp_wscale_enabled; }
+void tcp_set_wscale_config(int enabled) { tcp_set_wscale_enabled(enabled); }
+void tcp_set_window_scale_enabled(int enabled) { tcp_set_wscale_enabled(enabled); }
+int tcp_get_window_scale_enabled(void) { return tcp_get_wscale_enabled(); }
+void tcp_set_window_scale_config(int enabled) { tcp_set_wscale_enabled(enabled); }
+void tcp_set_window_scaling_enabled(int enabled) { tcp_set_wscale_enabled(enabled); }
+int tcp_get_window_scaling_enabled(void) { return tcp_get_wscale_enabled(); }
+void tcp_set_window_scaling_config(int enabled) { tcp_set_wscale_enabled(enabled); }
+
 static void tcp_reasm_reset_connection(socket_t *sock) {
     if (!sock) {
         return;
@@ -1441,11 +1506,9 @@ static uint16_t tcp_rx_deliver_app(socket_t *sock, uint32_t src_ip, uint16_t src
                                    const uint8_t *data, uint16_t len) {
     uint16_t accepted = len;
     if (sock->tcp_rx_deliver) {
-        uint16_t new_window = sock->tcp_window;
-        accepted = sock->tcp_rx_deliver(sock->id, src_ip, src_port, data, len, &new_window);
-        if (accepted > len) {
-            accepted = len;
-        }
+        uint32_t new_window = sock->tcp_window;
+        uint32_t accepted32 = sock->tcp_rx_deliver(sock->id, src_ip, src_port, data, len, &new_window);
+        accepted = (accepted32 > len) ? len : (uint16_t)accepted32;
         sock->tcp_window = new_window;
     } else if (sock->rx_callback) {
         sock->rx_callback(sock->id, src_ip, src_port, data, len);
@@ -1597,19 +1660,27 @@ static void tcp_persist_sync(socket_t *sock) {
 }
 
 static void tcp_apply_peer_window(socket_t *sock, uint16_t seg_wnd) {
-    uint16_t old = sock->tcp_peer_window;
-    if (old == seg_wnd) {
+    uint8_t sh = sock->tcp_wscale_remote;
+    if (sh > 14u) {
+        sh = 14u;
+    }
+    uint32_t decoded = (uint32_t)seg_wnd;
+    if (sh > 0u) {
+        decoded = (uint32_t)seg_wnd << sh;
+    }
+    uint32_t old = sock->tcp_peer_window;
+    if (old == decoded) {
         tcp_persist_sync(sock);
         return;
     }
-    if (old > 0u && seg_wnd == 0u) {
+    if (old > 0u && decoded == 0u) {
         g_tcp_zero_window_events++;
         sock->tcp_zero_window_active = 1u;
         sock->tcp_tx_recovery_pending = 0u;
         sock->tcp_persist_probes = 0u;
         sock->tcp_persist_armed = 0u;
         sock->tcp_persist_deadline_ms = 0u;
-    } else if (old == 0u && seg_wnd > 0u) {
+    } else if (old == 0u && decoded > 0u) {
         g_tcp_window_reopenings++;
         sock->tcp_tx_recovery_pending = 1u;
         sock->tcp_zero_window_active = 0u;
@@ -1617,7 +1688,7 @@ static void tcp_apply_peer_window(socket_t *sock, uint16_t seg_wnd) {
         sock->tcp_persist_armed = 0u;
         sock->tcp_persist_deadline_ms = 0u;
     }
-    sock->tcp_peer_window = seg_wnd;
+    sock->tcp_peer_window = decoded;
     tcp_persist_sync(sock);
 }
 
@@ -1626,7 +1697,15 @@ static void tcp_set_initial_peer_window(socket_t *sock, uint16_t wnd,
     if (!sock) {
         return;
     }
-    sock->tcp_peer_window = wnd;
+    uint8_t sh = sock->tcp_wscale_remote;
+    if (sh > 14u) {
+        sh = 14u;
+    }
+    uint32_t decoded = (uint32_t)wnd;
+    if (sh > 0u) {
+        decoded = (uint32_t)wnd << sh;
+    }
+    sock->tcp_peer_window = decoded;
     sock->tcp_peer_wl1 = seg_seq;
     sock->tcp_peer_wl2 = seg_ack;
     sock->tcp_peer_wl_valid = 1u;
@@ -1669,7 +1748,10 @@ static int tcp_update_peer_window(socket_t *sock, uint16_t seg_wnd,
                     return 0;
                 }
                 if (seg_ack == sock->tcp_peer_wl2) {
-                    if (seg_wnd == sock->tcp_peer_window) {
+                    uint8_t sh = sock->tcp_wscale_remote;
+                    if (sh > 14u) sh = 14u;
+                    uint16_t raw_old = (uint16_t)(sock->tcp_peer_window >> sh);
+                    if (seg_wnd == raw_old) {
                         return 1; /* Benign duplicate acknowledgement. */
                     }
                 }
@@ -1811,6 +1893,21 @@ int tcp_connect(int sock_id, uint32_t dst_ip, uint16_t dst_port) {
     tcp_reasm_reset_connection(sock);
     sock->tcp_sack_permitted_local = g_tcp_sack_enabled ? 1u : 0u;
     sock->tcp_sack_permitted_remote = 0u;
+    sock->tcp_wscale_permitted_local = g_tcp_wscale_enabled ? 1u : 0u;
+    sock->tcp_wscale_permitted_remote = 0u;
+    sock->tcp_rcv_wscale = 0u;
+    sock->tcp_wscale_local = 0u;
+    sock->tcp_window_scale_local = 0u;
+    sock->tcp_window_scale = 0u;
+    if (sock->tcp_wscale_permitted_local && sock->tcp_window > 65535u) {
+        uint8_t sh = 0u;
+        uint32_t w = sock->tcp_window;
+        while (sh < 14u && w > 65535u) { w >>= 1u; sh++; }
+        sock->tcp_rcv_wscale = sh;
+        sock->tcp_wscale_local = sh;
+        sock->tcp_window_scale_local = sh;
+        sock->tcp_window_scale = sh;
+    }
     sock->tcp_state = TCP_STATE_SYN_SENT;
 
     int slot = tcp_retx_enqueue(sock, src_ip, sock->local_port, dst_ip, dst_port,
@@ -1986,7 +2083,6 @@ static int tcp_rx_listen(socket_t *listener, const tcphdr_t *tcph,
     child->tcp_iss = iss;
     child->tcp_snd_una = iss;
     child->tcp_seq = iss + 1u;
-    tcp_set_initial_peer_window(child, seg_wnd, seg_seq, 0u);
     child->tcp_fin_sent = 0;
     child->tcp_fin_received = 0;
     child->tcp_rst_received = 0;
@@ -1998,19 +2094,45 @@ static int tcp_rx_listen(socket_t *listener, const tcphdr_t *tcph,
     child->tcp_state = TCP_STATE_SYN_RECEIVED;
     child->tcp_sack_permitted_local = g_tcp_sack_enabled ? 1u : 0u;
     child->tcp_sack_permitted_remote = 0u;
+    child->tcp_wscale_permitted_local = g_tcp_wscale_enabled ? 1u : 0u;
+    child->tcp_wscale_permitted_remote = 0u;
+    child->tcp_rcv_wscale = 0u;
+    child->tcp_wscale_local = 0u;
+    child->tcp_window_scale_local = 0u;
+    child->tcp_window_scale = 0u;
+    if (child->tcp_wscale_permitted_local && child->tcp_window > 65535u) {
+        uint8_t sh = 0u;
+        uint32_t w = child->tcp_window;
+        while (sh < 14u && w > 65535u) { w >>= 1u; sh++; }
+        child->tcp_rcv_wscale = sh;
+        child->tcp_wscale_local = sh;
+        child->tcp_window_scale_local = sh;
+        child->tcp_window_scale = sh;
+    }
 
     {
         uint16_t header_len = (uint16_t)(tcph->doff * 4u);
         int peer_sack = 0;
+        int peer_wscale = -1;
         tcp_sack_block_t dummy[TCP_SACK_MAX_BLOCKS];
         uint8_t ndummy = 0u;
         if (tcp_parse_options(tcph, header_len, 1, child, dummy, &ndummy,
-                              TCP_SACK_MAX_BLOCKS, &peer_sack) != 0) {
+                              TCP_SACK_MAX_BLOCKS, &peer_sack, &peer_wscale) != 0) {
             (void)socket_close(child_id);
             return -1;
         }
         child->tcp_sack_permitted_remote = peer_sack ? 1u : 0u;
+        if (peer_wscale >= 0) {
+            uint8_t sh = (uint8_t)peer_wscale;
+            if (sh > 14u) sh = 14u;
+            child->tcp_wscale_remote = sh;
+            child->tcp_window_scale_remote = sh;
+            child->tcp_snd_wscale = sh;
+            child->tcp_peer_window_scale = sh;
+            child->tcp_wscale_permitted_remote = 1u;
+        }
     }
+    tcp_set_initial_peer_window(child, seg_wnd, seg_seq, 0u);
 
     listener->tcp_accept_queue[listener->tcp_accept_count++] = child_id;
 
@@ -2070,14 +2192,24 @@ static int tcp_rx_syn_sent(socket_t *sock, const tcphdr_t *tcph,
     {
         uint16_t header_len = (uint16_t)(tcph->doff * 4u);
         int peer_sack = 0;
+        int peer_wscale = -1;
         tcp_sack_block_t dummy[TCP_SACK_MAX_BLOCKS];
         uint8_t ndummy = 0u;
         if (tcp_parse_options(tcph, header_len, 1, sock, dummy, &ndummy,
-                              TCP_SACK_MAX_BLOCKS, &peer_sack) != 0) {
+                              TCP_SACK_MAX_BLOCKS, &peer_sack, &peer_wscale) != 0) {
             return -1;
         }
         if (peer_sack) {
             sock->tcp_sack_permitted_remote = 1u;
+        }
+        if (peer_wscale >= 0) {
+            uint8_t sh = (uint8_t)peer_wscale;
+            if (sh > 14u) sh = 14u;
+            sock->tcp_wscale_remote = sh;
+            sock->tcp_window_scale_remote = sh;
+            sock->tcp_snd_wscale = sh;
+            sock->tcp_peer_window_scale = sh;
+            sock->tcp_wscale_permitted_remote = 1u;
         }
     }
 
@@ -2144,7 +2276,8 @@ static int tcp_rx_apply_fin(socket_t *sock, uint32_t dst_ip, uint16_t dst_port,
 static int tcp_parse_options(const tcphdr_t *tcph, uint16_t header_len,
                              int syn_context, socket_t *sock,
                              tcp_sack_block_t *blocks, uint8_t *nblocks,
-                             uint8_t max_blocks, int *peer_sack_permitted) {
+                             uint8_t max_blocks, int *peer_sack_permitted,
+                             int *peer_wscale) {
     if (!tcph || tcph->doff < 5 || header_len < sizeof(tcphdr_t)) {
         return -1;
     }
@@ -2153,6 +2286,9 @@ static int tcp_parse_options(const tcphdr_t *tcph, uint16_t header_len,
     }
     if (peer_sack_permitted) {
         *peer_sack_permitted = 0;
+    }
+    if (peer_wscale) {
+        *peer_wscale = -1;
     }
 
     uint16_t i = (uint16_t)sizeof(tcphdr_t);
@@ -2174,7 +2310,28 @@ static int tcp_parse_options(const tcphdr_t *tcph, uint16_t header_len,
         if (len < 2u || (uint16_t)i + (uint16_t)len > header_len) {
             return -1;
         }
-        if (kind == 4u) { /* SACK permitted */
+        if (kind == 3u) { /* Window Scale */
+            if (len != 3u) {
+                return -1;
+            }
+            if (!syn_context) {
+                return -1;
+            }
+            uint8_t shift = opt[i + 2u - sizeof(tcphdr_t)];
+            if (shift > 14u) {
+                shift = 14u;
+            }
+            if (sock) {
+                sock->tcp_wscale_permitted_remote = 1u;
+                sock->tcp_wscale_remote = shift;
+                sock->tcp_window_scale_remote = shift;
+                sock->tcp_snd_wscale = shift;
+                sock->tcp_peer_window_scale = shift;
+            }
+            if (peer_wscale) {
+                *peer_wscale = (int)shift;
+            }
+        } else if (kind == 4u) { /* SACK permitted */
             if (len != 2u) {
                 return -1;
             }
@@ -2437,7 +2594,7 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
     }
 
     if (tcp_parse_options(tcph, header_len, (tcph->syn == 1), sock, sack_blocks,
-                          &nsack_blocks, TCP_SACK_MAX_BLOCKS, NULL) != 0) {
+                          &nsack_blocks, TCP_SACK_MAX_BLOCKS, NULL, NULL) != 0) {
         return -1;
     }
     if (tcph->syn && sock->tcp_state != TCP_STATE_LISTEN &&
@@ -2559,7 +2716,7 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
         } else if (seg_ack == sock->tcp_snd_una) {
             int dup_qualified = (payload_len == 0u && !tcph->syn && !tcph->fin &&
                                  !tcph->rst &&
-                                 seg_wnd == sock->tcp_peer_window &&
+                                 seg_wnd == (uint16_t)(sock->tcp_peer_window >> ((sock->tcp_wscale_remote > 14u) ? 14u : sock->tcp_wscale_remote)) &&
                                  tcp_seq_gt(sock->tcp_seq, sock->tcp_snd_una));
             int wnd_ok = tcp_update_peer_window(sock, seg_wnd, seg_seq, seg_ack, 0);
             tcp_sack_process(sock, sock->tcp_snd_una, sock->tcp_seq, sack_blocks, nsack_blocks);
@@ -2865,7 +3022,7 @@ int tcp_tx(int sock_id, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data,
     return (tcp_tx_ex(sock_id, dst_ip, dst_port, data, len) == TCP_TX_OK) ? 0 : -1;
 }
 
-int tcp_advertise_window(int sock_id, uint16_t window) {
+int tcp_advertise_window(int sock_id, uint32_t window) {
     socket_t *sock = socket_get(sock_id);
     if (!sock) {
         return -1;
