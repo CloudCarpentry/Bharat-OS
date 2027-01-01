@@ -3296,6 +3296,26 @@ target_compile_options(test_modbus PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_modbus COMMAND test_modbus)
 set_tests_properties(host_test_modbus PROPERTIES LABELS "protocol;modbus;industrial")
 
+add_executable(test_energy_monitor
+    protocols/modbus/test_energy_monitor.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_crc.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_frame.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_stream.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_rtu_stream.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_server.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_client.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/energy_monitor.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/device_health.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/polling.c
+)
+target_include_directories(test_energy_monitor PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+    ${CMAKE_SOURCE_DIR}/core/lib/include
+)
+target_compile_options(test_energy_monitor PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_energy_monitor COMMAND test_energy_monitor)
+set_tests_properties(host_test_energy_monitor PROPERTIES LABELS "protocol;modbus;industrial;energy")
+
 add_executable(test_sensor_hub_universal
     services/test_sensor_hub_universal.c
     ${CMAKE_SOURCE_DIR}/core/services/sensor_hub/hub_core.c

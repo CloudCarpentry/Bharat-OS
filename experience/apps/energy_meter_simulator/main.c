@@ -87,15 +87,17 @@ void _start(const bharat_user_startup_t *startup) {
         if (envelope.sender_pid != g_peer || length != sizeof(message)) continue;
 
         if (message.kind == BH_ENERGY_IPC_CONTROL) {
-            if (message.len == 1U && message.data[0] <= BH_ENERGY_FAULT_INVALID_MEASUREMENT) {
+            if (message.len == 1U && message.data[0] <= BH_ENERGY_FAULT_DISCONNECTED) {
                 g_fault = message.data[0];
             }
         } else if (message.kind == BH_ENERGY_IPC_MODBUS_ADU) {
             if (message.len > BH_ENERGY_IPC_DATA_MAX) continue;
-            if (g_fault == BH_ENERGY_FAULT_DROP_REPLY) {
-                g_fault = BH_ENERGY_FAULT_NONE; /* one reply is lost */
-            } else {
-                answer_request(message.data, message.len);
+            if (g_fault != BH_ENERGY_FAULT_DISCONNECTED) {
+                if (g_fault == BH_ENERGY_FAULT_DROP_REPLY) {
+                    g_fault = BH_ENERGY_FAULT_NONE; /* one reply is lost */
+                } else {
+                    answer_request(message.data, message.len);
+                }
             }
         }
         bh_machine_alive(&self, bh_machine_now());
