@@ -149,6 +149,25 @@ int tcp_send_rst(uint32_t src_ip, uint16_t src_port,
 #define TCP_CC_MAX_CWND         65535u
 #define TCP_CC_DUP_ACK_THRESHOLD 3u
 
+/* Bounded out-of-order reassembly. Compile-time overridable for
+ * memory-constrained MPU/MMU-Lite targets; runtime limits are configurable.
+ * A value of 0 disables reassembly (out-of-order payload is rejected safely). */
+#ifndef TCP_REASM_POOL_SLOTS
+#define TCP_REASM_POOL_SLOTS 16u
+#endif
+#ifndef TCP_REASM_SEG_MAX_PAYLOAD
+#define TCP_REASM_SEG_MAX_PAYLOAD TCP_RETX_MAX_PAYLOAD
+#endif
+#ifndef TCP_REASM_DEFAULT_GLOBAL_BYTES
+#define TCP_REASM_DEFAULT_GLOBAL_BYTES 16384u
+#endif
+#ifndef TCP_REASM_DEFAULT_SOCK_BYTES
+#define TCP_REASM_DEFAULT_SOCK_BYTES 8192u
+#endif
+#ifndef TCP_REASM_DEFAULT_SOCK_SEGMENTS
+#define TCP_REASM_DEFAULT_SOCK_SEGMENTS 8u
+#endif
+
 /* Controllable monotonic millisecond clock callback for timers and tests */
 typedef uint64_t (*tcp_clock_fn_t)(void *ctx);
 
@@ -203,6 +222,32 @@ typedef struct {
 } tcp_cc_diagnostics_t;
 
 int tcp_get_cc_diagnostics(int sock_id, tcp_cc_diagnostics_t *out);
+
+/* Bounded out-of-order reassembly diagnostics and runtime configuration. */
+typedef struct {
+    uint32_t bytes_retained;          /* retained OOO payload bytes on socket */
+    uint32_t segments_retained;       /* retained OOO queue entries on socket */
+    uint32_t available_rcv_bytes;     /* advertised capacity minus retained OOO */
+    uint32_t fin_pending;             /* 1 when an out-of-order FIN is queued */
+    uint32_t fin_seq;                 /* queued FIN sequence number */
+    uint32_t reassembly_hits;         /* OOO queue delivery events */
+    uint32_t stored_segments;         /* cumulative OOO segments stored */
+    uint32_t duplicate_segments;      /* cumulative OOO duplicates rejected */
+    uint32_t overlap_segments;        /* cumulative partial overlaps trimmed */
+    uint32_t conflicting_overlaps;    /* cumulative conflicting overlap bytes */
+    uint32_t pool_exhaustions;        /* cumulative resource refusals */
+    uint32_t global_bytes_used;       /* current global reassembly bytes */
+    uint32_t global_peak_bytes;       /* peak global reassembly bytes */
+    uint32_t global_segments_used;    /* current global reassembly entries */
+    uint32_t global_bytes_limit;      /* configured global byte limit */
+    uint32_t socket_bytes_limit;      /* configured per-socket byte limit */
+    uint32_t socket_segment_limit;    /* configured per-socket segment limit */
+} tcp_reassembly_diagnostics_t;
+
+int tcp_get_reassembly_diagnostics(int sock_id, tcp_reassembly_diagnostics_t *out);
+int tcp_set_reassembly_config(uint32_t global_bytes, uint32_t socket_bytes,
+                              uint8_t socket_segments);
+void tcp_reasm_clear_socket(int sock_id);
 int tcp_set_persist_config(int sock_id, uint32_t interval_ms, uint8_t max_probes);
 int tcp_timer_tick(void);
 int tcp_timer_poll(uint64_t now_ms);
@@ -247,6 +292,16 @@ typedef struct {
     uint32_t timeout_reductions;   /* timeout-induced cwnd reductions */
     uint32_t cc_backpressure;      /* sends rejected by congestion window */
     uint32_t peak_inflight_bytes;  /* largest peak in-flight per socket */
+    uint32_t reasm_bytes_used;     /* current global reassembly bytes */
+    uint32_t reasm_peak_bytes;     /* peak global reassembly bytes */
+    uint32_t reasm_segments_used;  /* current global reassembly entries */
+    uint32_t reasm_stored_segments;/* cumulative OOO segments stored */
+    uint32_t reasm_duplicate_segments; /* cumulative OOO duplicates */
+    uint32_t reasm_overlap_segments;   /* cumulative partial overlaps */
+    uint32_t reasm_conflicting_overlaps; /* cumulative conflicting bytes */
+    uint32_t reasm_pool_exhaustions;   /* cumulative resource refusals */
+    uint32_t reasm_hits;           /* OOO queue delivery events */
+    uint32_t reasm_fin_queued;     /* out-of-order FINs queued */
 } tcp_diagnostics_t;
 
 void tcp_get_diagnostics(tcp_diagnostics_t *out);

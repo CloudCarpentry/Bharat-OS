@@ -26,6 +26,17 @@ typedef struct {
     uint8_t  data[TCP_RETX_MAX_PAYLOAD];
 } tcp_retx_entry_t;
 
+#define TCP_REASM_POOL_ARRAY_SIZE \
+    ((TCP_REASM_POOL_SLOTS) > 0u ? (TCP_REASM_POOL_SLOTS) : 1u)
+
+typedef struct {
+    uint8_t  in_use;
+    int      sock_id;
+    uint32_t seq;
+    uint16_t len;
+    uint8_t  data[TCP_REASM_SEG_MAX_PAYLOAD];
+} tcp_reasm_entry_t;
+
 #if defined(BHARAT_HOST_TEST)
 static uint32_t g_tcp_isn = 0x10000000u;
 static uint8_t  g_tcp_isn_deterministic = 0u;
@@ -55,6 +66,22 @@ static uint32_t g_tcp_fast_retransmits = 0u;
 static uint32_t g_tcp_recovery_episodes = 0u;
 static uint32_t g_tcp_timeout_reductions = 0u;
 static uint32_t g_tcp_cc_backpressure = 0u;
+
+/* Bounded shared out-of-order reassembly pool and limits. */
+static tcp_reasm_entry_t g_reasm_pool[TCP_REASM_POOL_ARRAY_SIZE];
+static uint32_t g_reasm_bytes_used = 0u;
+static uint32_t g_reasm_peak_bytes = 0u;
+static uint32_t g_reasm_segments_used = 0u;
+static uint32_t g_reasm_global_bytes_limit = TCP_REASM_DEFAULT_GLOBAL_BYTES;
+static uint32_t g_reasm_sock_bytes_limit = TCP_REASM_DEFAULT_SOCK_BYTES;
+static uint32_t g_reasm_sock_segments_limit = TCP_REASM_DEFAULT_SOCK_SEGMENTS;
+static uint32_t g_tcp_reasm_stored_segments = 0u;
+static uint32_t g_tcp_reasm_duplicate_segments = 0u;
+static uint32_t g_tcp_reasm_overlap_segments = 0u;
+static uint32_t g_tcp_reasm_conflicting_overlaps = 0u;
+static uint32_t g_tcp_reasm_pool_exhaustions = 0u;
+static uint32_t g_tcp_reasm_hits = 0u;
+static uint32_t g_tcp_reasm_fin_queued = 0u;
 
 static void tcp_persist_clear(socket_t *sock);
 static void tcp_persist_sync(socket_t *sock);
@@ -356,6 +383,20 @@ void tcp_retx_reset_all(void) {
     g_tcp_recovery_episodes = 0u;
     g_tcp_timeout_reductions = 0u;
     g_tcp_cc_backpressure = 0u;
+    memset(g_reasm_pool, 0, sizeof(g_reasm_pool));
+    g_reasm_bytes_used = 0u;
+    g_reasm_peak_bytes = 0u;
+    g_reasm_segments_used = 0u;
+    g_reasm_global_bytes_limit = TCP_REASM_DEFAULT_GLOBAL_BYTES;
+    g_reasm_sock_bytes_limit = TCP_REASM_DEFAULT_SOCK_BYTES;
+    g_reasm_sock_segments_limit = TCP_REASM_DEFAULT_SOCK_SEGMENTS;
+    g_tcp_reasm_stored_segments = 0u;
+    g_tcp_reasm_duplicate_segments = 0u;
+    g_tcp_reasm_overlap_segments = 0u;
+    g_tcp_reasm_conflicting_overlaps = 0u;
+    g_tcp_reasm_pool_exhaustions = 0u;
+    g_tcp_reasm_hits = 0u;
+    g_tcp_reasm_fin_queued = 0u;
 }
 
 void tcp_diagnostics_reset(void) {
@@ -376,6 +417,14 @@ void tcp_diagnostics_reset(void) {
     g_tcp_recovery_episodes = 0u;
     g_tcp_timeout_reductions = 0u;
     g_tcp_cc_backpressure = 0u;
+    g_tcp_reasm_stored_segments = 0u;
+    g_tcp_reasm_duplicate_segments = 0u;
+    g_tcp_reasm_overlap_segments = 0u;
+    g_tcp_reasm_conflicting_overlaps = 0u;
+    g_tcp_reasm_pool_exhaustions = 0u;
+    g_tcp_reasm_hits = 0u;
+    g_tcp_reasm_fin_queued = 0u;
+    g_reasm_peak_bytes = g_reasm_bytes_used;
 }
 
 void tcp_get_diagnostics(tcp_diagnostics_t *out) {
@@ -438,6 +487,16 @@ void tcp_get_diagnostics(tcp_diagnostics_t *out) {
     out->timeout_reductions = g_tcp_timeout_reductions;
     out->cc_backpressure = g_tcp_cc_backpressure;
     out->peak_inflight_bytes = max_peak;
+    out->reasm_bytes_used = g_reasm_bytes_used;
+    out->reasm_peak_bytes = g_reasm_peak_bytes;
+    out->reasm_segments_used = g_reasm_segments_used;
+    out->reasm_stored_segments = g_tcp_reasm_stored_segments;
+    out->reasm_duplicate_segments = g_tcp_reasm_duplicate_segments;
+    out->reasm_overlap_segments = g_tcp_reasm_overlap_segments;
+    out->reasm_conflicting_overlaps = g_tcp_reasm_conflicting_overlaps;
+    out->reasm_pool_exhaustions = g_tcp_reasm_pool_exhaustions;
+    out->reasm_hits = g_tcp_reasm_hits;
+    out->reasm_fin_queued = g_tcp_reasm_fin_queued;
 }
 
 int tcp_get_rtt_diagnostics(int sock_id, tcp_rtt_diagnostics_t *out) {
@@ -945,6 +1004,390 @@ static int tcp_seq_acceptable(const socket_t *sock, uint32_t seg_seq, uint32_t s
     return start_ok || end_ok;
 }
 
+/* ------------------------------------------------------------------------- */
+/* Bounded out-of-order reassembly pool. Determinstic first-wins overlap,    */
+/* modular sequence ordering, per-socket quotas and a shared byte budget.    */
+/* ------------------------------------------------------------------------- */
+
+/* Available receive capacity accounts for retained out-of-order bytes so a
+ * connection never retains more payload than its advertised receive window. */
+static uint32_t tcp_rcv_available_window(const socket_t *sock) {
+    if (!sock) {
+        return 0u;
+    }
+    if (sock->tcp_ooo_bytes >= (uint32_t)sock->tcp_window) {
+        return 0u;
+    }
+    return (uint32_t)sock->tcp_window - sock->tcp_ooo_bytes;
+}
+
+static tcp_reasm_entry_t *tcp_reasm_find_cover(int sock_id, uint32_t seq) {
+    for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS; i++) {
+        tcp_reasm_entry_t *e = &g_reasm_pool[i];
+        if (!e->in_use || e->sock_id != sock_id) {
+            continue;
+        }
+        uint32_t off = seq - e->seq;
+        if (off < (uint32_t)e->len) {
+            return e;
+        }
+    }
+    return NULL;
+}
+
+static void tcp_reasm_consume_bytes(socket_t *sock, uint32_t bytes) {
+    if (bytes > g_reasm_bytes_used) {
+        g_reasm_bytes_used = 0u;
+    } else {
+        g_reasm_bytes_used -= bytes;
+    }
+    if (sock) {
+        if (bytes > sock->tcp_ooo_bytes) {
+            sock->tcp_ooo_bytes = 0u;
+        } else {
+            sock->tcp_ooo_bytes -= bytes;
+        }
+    }
+}
+
+static void tcp_reasm_release_entry(tcp_reasm_entry_t *e, socket_t *sock) {
+    if (!e || !e->in_use) {
+        return;
+    }
+    uint16_t len = e->len;
+    e->in_use = 0u;
+    e->len = 0u;
+    if (g_reasm_bytes_used >= (uint32_t)len) {
+        g_reasm_bytes_used -= (uint32_t)len;
+    } else {
+        g_reasm_bytes_used = 0u;
+    }
+    if (g_reasm_segments_used > 0u) {
+        g_reasm_segments_used--;
+    }
+    if (sock) {
+        if (sock->tcp_ooo_bytes >= (uint32_t)len) {
+            sock->tcp_ooo_bytes -= (uint32_t)len;
+        } else {
+            sock->tcp_ooo_bytes = 0u;
+        }
+        if (sock->tcp_ooo_segments > 0u) {
+            sock->tcp_ooo_segments--;
+        }
+    }
+}
+
+void tcp_reasm_clear_socket(int sock_id) {
+    if (sock_id < 0 || sock_id >= MAX_SOCKETS) {
+        return;
+    }
+    socket_t *sock = socket_get(sock_id);
+    for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS; i++) {
+        tcp_reasm_entry_t *e = &g_reasm_pool[i];
+        if (e->in_use && e->sock_id == sock_id) {
+            tcp_reasm_release_entry(e, sock);
+        }
+    }
+    if (sock) {
+        sock->tcp_ooo_bytes = 0u;
+        sock->tcp_ooo_segments = 0u;
+        sock->tcp_ooo_fin_pending = 0u;
+        sock->tcp_ooo_fin_seq = 0u;
+    }
+}
+
+static void tcp_reasm_reset_connection(socket_t *sock) {
+    if (!sock) {
+        return;
+    }
+    tcp_reasm_clear_socket(sock->id);
+    sock->tcp_ooo_stored_segments = 0u;
+    sock->tcp_ooo_duplicate_segments = 0u;
+    sock->tcp_ooo_overlap_segments = 0u;
+    sock->tcp_ooo_conflicting_overlaps = 0u;
+    sock->tcp_ooo_pool_exhaustions = 0u;
+    sock->tcp_ooo_hits = 0u;
+}
+
+int tcp_set_reassembly_config(uint32_t global_bytes, uint32_t socket_bytes,
+                              uint8_t socket_segments) {
+    uint64_t max_bytes = (uint64_t)TCP_REASM_POOL_SLOTS *
+                         (uint64_t)TCP_REASM_SEG_MAX_PAYLOAD;
+    if ((uint64_t)global_bytes > max_bytes ||
+        (uint32_t)socket_segments > (uint32_t)TCP_REASM_POOL_SLOTS) {
+        return -1;
+    }
+    g_reasm_global_bytes_limit = global_bytes;
+    g_reasm_sock_bytes_limit = socket_bytes;
+    g_reasm_sock_segments_limit = (uint32_t)socket_segments;
+    return 0;
+}
+
+int tcp_get_reassembly_diagnostics(int sock_id, tcp_reassembly_diagnostics_t *out) {
+    socket_t *sock = socket_get(sock_id);
+    if (!sock || !out) {
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    out->bytes_retained = sock->tcp_ooo_bytes;
+    out->segments_retained = (uint32_t)sock->tcp_ooo_segments;
+    out->available_rcv_bytes = tcp_rcv_available_window(sock);
+    out->fin_pending = sock->tcp_ooo_fin_pending ? 1u : 0u;
+    out->fin_seq = sock->tcp_ooo_fin_seq;
+    out->reassembly_hits = sock->tcp_ooo_hits;
+    out->stored_segments = sock->tcp_ooo_stored_segments;
+    out->duplicate_segments = sock->tcp_ooo_duplicate_segments;
+    out->overlap_segments = sock->tcp_ooo_overlap_segments;
+    out->conflicting_overlaps = sock->tcp_ooo_conflicting_overlaps;
+    out->pool_exhaustions = sock->tcp_ooo_pool_exhaustions;
+    out->global_bytes_used = g_reasm_bytes_used;
+    out->global_peak_bytes = g_reasm_peak_bytes;
+    out->global_segments_used = g_reasm_segments_used;
+    out->global_bytes_limit = g_reasm_global_bytes_limit;
+    out->socket_bytes_limit = g_reasm_sock_bytes_limit;
+    out->socket_segment_limit = g_reasm_sock_segments_limit;
+    return 0;
+}
+
+static tcp_reasm_entry_t *tcp_reasm_alloc_entry(socket_t *sock, uint32_t seq,
+                                                const uint8_t *data, uint16_t len) {
+    for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS; i++) {
+        tcp_reasm_entry_t *e = &g_reasm_pool[i];
+        if (e->in_use) {
+            continue;
+        }
+        e->in_use = 1u;
+        e->sock_id = sock->id;
+        e->seq = seq;
+        e->len = len;
+        if (len > 0u) {
+            memcpy(e->data, data, len);
+        }
+        g_reasm_bytes_used += (uint32_t)len;
+        if (g_reasm_bytes_used > g_reasm_peak_bytes) {
+            g_reasm_peak_bytes = g_reasm_bytes_used;
+        }
+        g_reasm_segments_used++;
+        sock->tcp_ooo_bytes += (uint32_t)len;
+        sock->tcp_ooo_segments++;
+        sock->tcp_ooo_stored_segments++;
+        g_tcp_reasm_stored_segments++;
+        return e;
+    }
+    return NULL;
+}
+
+static int tcp_reasm_can_alloc(const socket_t *sock, uint16_t chunk, uint32_t budget) {
+    if (g_reasm_sock_segments_limit == 0u || g_reasm_sock_bytes_limit == 0u ||
+        g_reasm_global_bytes_limit == 0u || sock->tcp_ooo_segments >= g_reasm_sock_segments_limit) {
+        return 0;
+    }
+    if ((uint32_t)sock->tcp_ooo_bytes + (uint32_t)chunk > g_reasm_sock_bytes_limit) {
+        return 0;
+    }
+    if (g_reasm_bytes_used + (uint32_t)chunk > g_reasm_global_bytes_limit) {
+        return 0;
+    }
+    if ((uint32_t)chunk > budget) {
+        return 0;
+    }
+    return 1;
+}
+
+/* Merge adjacent entries for a socket when the combined payload fits one
+ * segment slot, releasing the second slot. */
+static void tcp_reasm_coalesce(socket_t *sock) {
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS && !changed; i++) {
+            tcp_reasm_entry_t *a = &g_reasm_pool[i];
+            if (!a->in_use || a->sock_id != sock->id) {
+                continue;
+            }
+            for (uint32_t j = 0; j < TCP_REASM_POOL_SLOTS; j++) {
+                if (i == j) {
+                    continue;
+                }
+                tcp_reasm_entry_t *b = &g_reasm_pool[j];
+                if (!b->in_use || b->sock_id != sock->id) {
+                    continue;
+                }
+                if (b->seq == a->seq + (uint32_t)a->len &&
+                    (uint32_t)a->len + (uint32_t)b->len <= TCP_REASM_SEG_MAX_PAYLOAD) {
+                    memcpy(a->data + a->len, b->data, b->len);
+                    a->len = (uint16_t)(a->len + b->len);
+                    b->in_use = 0u;
+                    b->len = 0u;
+                    if (g_reasm_segments_used > 0u) {
+                        g_reasm_segments_used--;
+                    }
+                    if (sock->tcp_ooo_segments > 0u) {
+                        sock->tcp_ooo_segments--;
+                    }
+                    changed = 1;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/* Insert out-of-order payload within the receive window. Existing retained
+ * bytes are never overwritten (first-wins); uncovered runs consume quota. */
+static void tcp_reasm_insert(socket_t *sock, uint32_t seq,
+                             const uint8_t *data, uint16_t len) {
+    if (!sock || len == 0u || !data) {
+        return;
+    }
+    typedef struct {
+        uint16_t off;
+        uint16_t len;
+    } reasm_frag_t;
+    reasm_frag_t frags[TCP_REASM_POOL_ARRAY_SIZE + 2u];
+    uint32_t nfrag = 0u;
+    uint32_t new_bytes = 0u;
+    int overlap = 0;
+    uint32_t conflict_bytes = 0u;
+
+    uint32_t i = 0u;
+    while (i < (uint32_t)len) {
+        uint32_t cur = seq + i;
+        tcp_reasm_entry_t *e = tcp_reasm_find_cover(sock->id, cur);
+        if (e) {
+            overlap = 1;
+            uint32_t off = cur - e->seq;
+            while (i < (uint32_t)len && off < (uint32_t)e->len) {
+                if (e->data[off] != data[i]) {
+                    conflict_bytes++;
+                }
+                i++;
+                off++;
+            }
+        } else {
+            uint16_t start = (uint16_t)i;
+            i++;
+            while (i < (uint32_t)len &&
+                   tcp_reasm_find_cover(sock->id, seq + i) == NULL) {
+                i++;
+            }
+            uint16_t flen = (uint16_t)(i - (uint32_t)start);
+            new_bytes += (uint32_t)flen;
+            if (nfrag < (TCP_REASM_POOL_ARRAY_SIZE + 2u)) {
+                frags[nfrag].off = start;
+                frags[nfrag].len = flen;
+                nfrag++;
+            }
+        }
+    }
+
+    if (new_bytes == 0u) {
+        sock->tcp_ooo_duplicate_segments++;
+        g_tcp_reasm_duplicate_segments++;
+    } else if (overlap) {
+        sock->tcp_ooo_overlap_segments++;
+        g_tcp_reasm_overlap_segments++;
+    }
+    if (conflict_bytes > 0u) {
+        sock->tcp_ooo_conflicting_overlaps += conflict_bytes;
+        g_tcp_reasm_conflicting_overlaps += conflict_bytes;
+    }
+
+    uint32_t budget = tcp_rcv_available_window(sock);
+    int exhausted = 0;
+    for (uint32_t f = 0; f < nfrag && !exhausted; f++) {
+        uint32_t off = (uint32_t)frags[f].off;
+        uint32_t rem = (uint32_t)frags[f].len;
+        while (rem > 0u) {
+            uint16_t chunk = (rem > TCP_REASM_SEG_MAX_PAYLOAD)
+                                 ? (uint16_t)TCP_REASM_SEG_MAX_PAYLOAD
+                                 : (uint16_t)rem;
+            if (!tcp_reasm_can_alloc(sock, chunk, budget) ||
+                !tcp_reasm_alloc_entry(sock, seq + off, data + off, chunk)) {
+                exhausted = 1;
+                break;
+            }
+            budget -= (uint32_t)chunk;
+            off += (uint32_t)chunk;
+            rem -= (uint32_t)chunk;
+        }
+    }
+    if (exhausted) {
+        sock->tcp_ooo_pool_exhaustions++;
+        g_tcp_reasm_pool_exhaustions++;
+    }
+    if (nfrag > 0u) {
+        tcp_reasm_coalesce(sock);
+    }
+}
+
+static uint16_t tcp_rx_deliver_app(socket_t *sock, uint32_t src_ip, uint16_t src_port,
+                                   const uint8_t *data, uint16_t len) {
+    uint16_t accepted = len;
+    if (sock->tcp_rx_deliver) {
+        uint16_t new_window = sock->tcp_window;
+        accepted = sock->tcp_rx_deliver(sock->id, src_ip, src_port, data, len, &new_window);
+        if (accepted > len) {
+            accepted = len;
+        }
+        sock->tcp_window = new_window;
+    } else if (sock->rx_callback) {
+        sock->rx_callback(sock->id, src_ip, src_port, data, len);
+    }
+    return accepted;
+}
+
+/* Deliver contiguous queued payload starting at RCV.NXT. Only bytes
+ * actually accepted by the application advance RCV.NXT. */
+static void tcp_reasm_drain(socket_t *sock, uint32_t src_ip, uint16_t src_port) {
+    if (!sock) {
+        return;
+    }
+    for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS; i++) {
+        tcp_reasm_entry_t *e = &g_reasm_pool[i];
+        if (e->in_use && e->sock_id == sock->id &&
+            tcp_seq_le(e->seq + (uint32_t)e->len, sock->tcp_ack)) {
+            tcp_reasm_release_entry(e, sock);
+        }
+    }
+    for (;;) {
+        tcp_reasm_entry_t *e = tcp_reasm_find_cover(sock->id, sock->tcp_ack);
+        if (!e) {
+            break;
+        }
+        uint32_t skip = sock->tcp_ack - e->seq;
+        if (skip >= (uint32_t)e->len) {
+            tcp_reasm_release_entry(e, sock);
+            continue;
+        }
+        if (skip > 0u) {
+            memmove(e->data, e->data + skip, (size_t)((uint32_t)e->len - skip));
+            e->seq += skip;
+            e->len = (uint16_t)((uint32_t)e->len - skip);
+            tcp_reasm_consume_bytes(sock, skip);
+        }
+        uint16_t avail = e->len;
+        uint16_t accepted = tcp_rx_deliver_app(sock, src_ip, src_port, e->data, avail);
+        if (accepted > avail) {
+            accepted = avail;
+        }
+        if (accepted == 0u) {
+            break;
+        }
+        sock->tcp_ack += (uint32_t)accepted;
+        sock->tcp_ooo_hits++;
+        g_tcp_reasm_hits++;
+        if (accepted >= avail) {
+            tcp_reasm_release_entry(e, sock);
+        } else {
+            memmove(e->data, e->data + accepted, (size_t)(avail - accepted));
+            e->seq += (uint32_t)accepted;
+            e->len = (uint16_t)(avail - accepted);
+            tcp_reasm_consume_bytes(sock, (uint32_t)accepted);
+        }
+    }
+}
+
 static void tcp_detach_child_from_parent(socket_t *child) {
     if (!child || child->tcp_parent_id < 0) {
         return;
@@ -967,6 +1410,7 @@ static void tcp_detach_child_from_parent(socket_t *child) {
 
 static void tcp_enter_closed(socket_t *sock, uint8_t rst_received) {
     tcp_retx_clear_socket(sock->id);
+    tcp_reasm_clear_socket(sock->id);
     tcp_detach_child_from_parent(sock);
     tcp_persist_clear(sock);
     tcp_rtt_reset_estimator(sock);
@@ -989,6 +1433,7 @@ static void tcp_enter_closed(socket_t *sock, uint8_t rst_received) {
 
 static void tcp_enter_time_wait(socket_t *sock) {
     tcp_persist_clear(sock);
+    tcp_reasm_clear_socket(sock->id);
     sock->tcp_state = TCP_STATE_TIME_WAIT;
     if (g_tcp_clock_fn) {
         sock->tcp_time_wait_deadline_ms = tcp_deadline_from(tcp_now_ms(), TCP_TIME_WAIT_MS);
@@ -1159,6 +1604,7 @@ int tcp_listen_backlog(int sock_id, uint8_t backlog) {
     sock->tcp_time_wait_armed = 0;
     sock->tcp_time_wait_deadline_ms = 0;
     tcp_cc_reset_connection(sock);
+    tcp_reasm_reset_connection(sock);
     sock->tcp_backlog = backlog;
     sock->tcp_accept_count = 0;
     for (int i = 0; i < TCP_LISTEN_BACKLOG_MAX; i++) {
@@ -1246,6 +1692,7 @@ int tcp_connect(int sock_id, uint32_t dst_ip, uint16_t dst_port) {
     sock->tcp_time_wait_deadline_ms = 0;
     tcp_rtt_reset_connection(sock);
     tcp_cc_reset_connection(sock);
+    tcp_reasm_reset_connection(sock);
     sock->tcp_state = TCP_STATE_SYN_SENT;
 
     int slot = tcp_retx_enqueue(sock, src_ip, sock->local_port, dst_ip, dst_port,
@@ -1324,6 +1771,7 @@ int tcp_close(int sock_id) {
                 return -1;
             }
             tcp_persist_clear(sock);
+            tcp_reasm_clear_socket(sock->id);
             return 0;
         }
         case TCP_STATE_FIN_WAIT_1:
@@ -1428,6 +1876,7 @@ static int tcp_rx_listen(socket_t *listener, const tcphdr_t *tcph,
     child->tcp_was_established = 0;
     child->tcp_retx_count = 0;
     tcp_cc_reset_connection(child);
+    tcp_reasm_reset_connection(child);
     child->tcp_state = TCP_STATE_SYN_RECEIVED;
 
     listener->tcp_accept_queue[listener->tcp_accept_count++] = child_id;
@@ -1505,6 +1954,43 @@ static int tcp_rx_syn_sent(socket_t *sock, const tcphdr_t *tcph,
     return tcp_emit_segment(dst_ip, sock->local_port, src_ip, src_port,
                             sock->tcp_iss, sock->tcp_ack, TCP_FLAG_SYN | TCP_FLAG_ACK,
                             sock->tcp_window, NULL, 0);
+}
+
+/* Apply an in-order FIN at RCV.NXT and emit the final ACK. Duplicate FINs in
+ * closing states only re-acknowledge without advancing state again. */
+static int tcp_rx_apply_fin(socket_t *sock, uint32_t dst_ip, uint16_t dst_port,
+                            uint32_t src_ip, uint16_t src_port) {
+    if (sock->tcp_state == TCP_STATE_ESTABLISHED ||
+        sock->tcp_state == TCP_STATE_FIN_WAIT_1 ||
+        sock->tcp_state == TCP_STATE_FIN_WAIT_2) {
+        sock->tcp_ack += 1u;
+        sock->tcp_fin_received = 1;
+        if (sock->tcp_state == TCP_STATE_ESTABLISHED) {
+            sock->tcp_state = TCP_STATE_CLOSE_WAIT;
+        } else if (sock->tcp_state == TCP_STATE_FIN_WAIT_1) {
+            if (sock->tcp_fin_sent && sock->tcp_snd_una == sock->tcp_seq) {
+                tcp_enter_time_wait(sock);
+            } else {
+                sock->tcp_state = TCP_STATE_CLOSING;
+            }
+        } else if (sock->tcp_state == TCP_STATE_FIN_WAIT_2) {
+            tcp_enter_time_wait(sock);
+        }
+        tcp_persist_sync(sock);
+        (void)tcp_emit_segment(dst_ip, dst_port, src_ip, src_port,
+                               sock->tcp_seq, sock->tcp_ack, TCP_FLAG_ACK,
+                               sock->tcp_window, NULL, 0);
+        return 1;
+    }
+    if (sock->tcp_state == TCP_STATE_CLOSE_WAIT ||
+        sock->tcp_state == TCP_STATE_CLOSING ||
+        sock->tcp_state == TCP_STATE_LAST_ACK) {
+        (void)tcp_emit_segment(dst_ip, dst_port, src_ip, src_port,
+                               sock->tcp_seq, sock->tcp_ack, TCP_FLAG_ACK,
+                               sock->tcp_window, NULL, 0);
+        return 1;
+    }
+    return 0;
 }
 
 int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
@@ -1700,81 +2186,150 @@ int tcp_rx(netbuf_t *nb, uint32_t src_ip, uint32_t dst_ip) {
         }
     }
 
-    /* Step 6: Segment payload processing. */
+    /* Step 6: Segment payload processing (bounded out-of-order reassembly). */
     netbuf_pull(nb, header_len);
+    const uint8_t *payload = netbuf_data(nb);
     int need_ack = 0;
+    uint32_t seg_end = seg_seq + (uint32_t)payload_len;
+    int payload_state_ok = (sock->tcp_state == TCP_STATE_ESTABLISHED ||
+                            sock->tcp_state == TCP_STATE_FIN_WAIT_1 ||
+                            sock->tcp_state == TCP_STATE_FIN_WAIT_2);
 
-    if (payload_len > 0 &&
-        (sock->tcp_state == TCP_STATE_ESTABLISHED ||
-         sock->tcp_state == TCP_STATE_FIN_WAIT_1 ||
-         sock->tcp_state == TCP_STATE_FIN_WAIT_2)) {
-        uint32_t seg_end = seg_seq + payload_len;
+    if (payload_len > 0u && payload_state_ok) {
         if (tcp_seq_le(seg_seq, sock->tcp_ack) && tcp_seq_gt(seg_end, sock->tcp_ack)) {
-            uint32_t overlap = sock->tcp_ack - seg_seq;
-            uint16_t deliver_len = (uint16_t)(payload_len - overlap);
-            const uint8_t *deliver_ptr = netbuf_data(nb) + overlap;
-            uint16_t accepted = deliver_len;
-
-            if (sock->tcp_rx_deliver) {
-                uint16_t new_window = sock->tcp_window;
-                accepted = sock->tcp_rx_deliver(sock->id, src_ip, src_port,
-                                                deliver_ptr, deliver_len,
-                                                &new_window);
-                if (accepted > deliver_len) {
-                    accepted = deliver_len;
+            /* In-order prefix: deliver incoming bytes and drain queued entries
+             * in sequence order. Retained queued bytes always take precedence
+             * (first-wins), so a conflicting retransmission cannot overwrite. */
+            for (;;) {
+                if (!tcp_seq_gt(seg_end, sock->tcp_ack) &&
+                    tcp_reasm_find_cover(sock->id, sock->tcp_ack) == NULL) {
+                    break;
                 }
-                sock->tcp_window = new_window;
-            } else if (sock->rx_callback) {
-                sock->rx_callback(sock->id, src_ip, src_port, deliver_ptr, deliver_len);
-            }
-
-            /* Advance only by bytes accepted by the stream consumer. Any remainder
-             * is left unacknowledged and advertised as unavailable window so the
-             * peer retransmits it; accepted bytes are never silently discarded. */
-            if (accepted > 0u) {
-                sock->tcp_ack += accepted;
+                uint32_t hits_before = sock->tcp_ooo_hits;
+                tcp_reasm_drain(sock, src_ip, src_port);
+                if (sock->tcp_ooo_hits != hits_before &&
+                    !tcp_seq_gt(seg_end, sock->tcp_ack)) {
+                    continue;
+                }
+                if (!tcp_seq_gt(seg_end, sock->tcp_ack)) {
+                    break;
+                }
+                if (tcp_reasm_find_cover(sock->id, sock->tcp_ack) != NULL) {
+                    /* Queue entry still at RCV.NXT (application backpressure). */
+                    break;
+                }
+                uint32_t next_q_seq = 0u;
+                int have_next_q = 0;
+                for (uint32_t i = 0; i < TCP_REASM_POOL_SLOTS; i++) {
+                    tcp_reasm_entry_t *qe = &g_reasm_pool[i];
+                    if (!qe->in_use || qe->sock_id != sock->id) {
+                        continue;
+                    }
+                    if (tcp_seq_gt(qe->seq, sock->tcp_ack)) {
+                        if (!have_next_q || tcp_seq_lt(qe->seq, next_q_seq)) {
+                            next_q_seq = qe->seq;
+                            have_next_q = 1;
+                        }
+                    }
+                }
+                uint32_t limit = seg_end;
+                if (have_next_q && tcp_seq_lt(next_q_seq, limit)) {
+                    limit = next_q_seq;
+                }
+                uint32_t wnd = (uint32_t)sock->tcp_window;
+                if (wnd == 0u) {
+                    break;
+                }
+                uint32_t wnd_end = sock->tcp_ack + wnd;
+                if (!tcp_seq_gt(wnd_end, sock->tcp_ack)) {
+                    break;
+                }
+                if (tcp_seq_gt(limit, wnd_end)) {
+                    limit = wnd_end;
+                }
+                if (!tcp_seq_gt(limit, sock->tcp_ack)) {
+                    break;
+                }
+                uint32_t off = sock->tcp_ack - seg_seq;
+                if (off >= (uint32_t)payload_len) {
+                    break;
+                }
+                uint32_t len = limit - sock->tcp_ack;
+                if (len > (uint32_t)payload_len - off) {
+                    len = (uint32_t)payload_len - off;
+                }
+                if (len > 0xFFFFu) {
+                    len = 0xFFFFu;
+                }
+                const uint8_t *ptr = payload + off;
+                uint16_t accepted = tcp_rx_deliver_app(sock, src_ip, src_port,
+                                                       ptr, (uint16_t)len);
+                if (accepted == 0u) {
+                    break;
+                }
+                sock->tcp_ack += (uint32_t)accepted;
+                if ((uint32_t)accepted < len) {
+                    break;
+                }
             }
             need_ack = 1;
         } else if (tcp_seq_gt(seg_seq, sock->tcp_ack)) {
-            /* Out-of-order segment: do not deliver or advance RCV.NXT; send dup ACK. */
+            /* Out-of-order payload: validate against the receive window and
+             * retain within bounded quotas. Missing bytes stay unacknowledged. */
+            uint32_t wnd = (uint32_t)sock->tcp_window;
+            if (wnd > 0u) {
+                uint32_t wnd_end = sock->tcp_ack + wnd;
+                if (tcp_seq_lt(seg_seq, wnd_end)) {
+                    uint32_t max_len = wnd_end - seg_seq;
+                    uint16_t store_len = payload_len;
+                    if ((uint32_t)store_len > max_len) {
+                        store_len = (uint16_t)max_len;
+                    }
+                    if (store_len > 0u) {
+                        tcp_reasm_insert(sock, seg_seq, payload, store_len);
+                    }
+                }
+            }
+            need_ack = 1;
+        } else {
+            /* Entirely old duplicate payload: never store or advance. */
             need_ack = 1;
         }
     }
 
-    /* Step 7: FIN bit processing (only when FIN sits exactly at RCV.NXT). */
+    /* Step 7: FIN processing, including out-of-order FIN queuing. */
     int sent_fin_ack = 0;
-    if (tcph->fin && (seg_seq + payload_len == sock->tcp_ack)) {
-        if (sock->tcp_state == TCP_STATE_ESTABLISHED ||
-            sock->tcp_state == TCP_STATE_FIN_WAIT_1 ||
-            sock->tcp_state == TCP_STATE_FIN_WAIT_2) {
-            sock->tcp_ack += 1u;
-            sock->tcp_fin_received = 1;
-
-            if (sock->tcp_state == TCP_STATE_ESTABLISHED) {
-                sock->tcp_state = TCP_STATE_CLOSE_WAIT;
-            } else if (sock->tcp_state == TCP_STATE_FIN_WAIT_1) {
-                if (sock->tcp_fin_sent && sock->tcp_snd_una == sock->tcp_seq) {
-                    tcp_enter_time_wait(sock);
-                } else {
-                    sock->tcp_state = TCP_STATE_CLOSING;
+    uint32_t fin_seq = seg_seq + (uint32_t)payload_len;
+    if (payload_state_ok) {
+        if (tcph->fin) {
+            if (fin_seq == sock->tcp_ack) {
+                sock->tcp_ooo_fin_pending = 0u;
+                sock->tcp_ooo_fin_seq = 0u;
+                sent_fin_ack = tcp_rx_apply_fin(sock, dst_ip, dst_port, src_ip, src_port);
+            } else if (tcp_seq_gt(fin_seq, sock->tcp_ack)) {
+                uint32_t wnd = (uint32_t)sock->tcp_window;
+                if (wnd > 0u && tcp_seq_lt(fin_seq, sock->tcp_ack + wnd)) {
+                    if (!sock->tcp_ooo_fin_pending) {
+                        sock->tcp_ooo_fin_pending = 1u;
+                        sock->tcp_ooo_fin_seq = fin_seq;
+                        g_tcp_reasm_fin_queued++;
+                    }
                 }
-            } else if (sock->tcp_state == TCP_STATE_FIN_WAIT_2) {
-                tcp_enter_time_wait(sock);
+                need_ack = 1;
             }
-            tcp_persist_sync(sock);
-
-            (void)tcp_emit_segment(dst_ip, dst_port, src_ip, src_port,
-                                   sock->tcp_seq, sock->tcp_ack, TCP_FLAG_ACK,
-                                   sock->tcp_window, NULL, 0);
-            sent_fin_ack = 1;
-        } else if (sock->tcp_state == TCP_STATE_CLOSE_WAIT ||
-                   sock->tcp_state == TCP_STATE_CLOSING ||
-                   sock->tcp_state == TCP_STATE_LAST_ACK) {
-            (void)tcp_emit_segment(dst_ip, dst_port, src_ip, src_port,
-                                   sock->tcp_seq, sock->tcp_ack, TCP_FLAG_ACK,
-                                   sock->tcp_window, NULL, 0);
-            sent_fin_ack = 1;
         }
+        if (sock->tcp_ooo_fin_pending && sock->tcp_ack == sock->tcp_ooo_fin_seq) {
+            sock->tcp_ooo_fin_pending = 0u;
+            sock->tcp_ooo_fin_seq = 0u;
+            if (tcp_rx_apply_fin(sock, dst_ip, dst_port, src_ip, src_port)) {
+                sent_fin_ack = 1;
+            }
+        }
+    } else if (tcph->fin && fin_seq == sock->tcp_ack &&
+               (sock->tcp_state == TCP_STATE_CLOSE_WAIT ||
+                sock->tcp_state == TCP_STATE_CLOSING ||
+                sock->tcp_state == TCP_STATE_LAST_ACK)) {
+        sent_fin_ack = tcp_rx_apply_fin(sock, dst_ip, dst_port, src_ip, src_port);
     }
 
     if (need_ack && !sent_fin_ack) {
