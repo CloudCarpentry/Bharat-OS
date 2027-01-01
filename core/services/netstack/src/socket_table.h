@@ -91,6 +91,15 @@ typedef struct {
     uint32_t tcp_ooo_pool_exhaustions; // Cumulative resource refusals
     uint32_t tcp_ooo_hits;             // OOO queue delivery events
 
+    // Bounded TCP SACK state (fixed-size, no dynamic allocation)
+    uint8_t  tcp_sack_permitted_local;  // We advertised SACK permitted
+    uint8_t  tcp_sack_permitted_remote; // Peer advertised SACK permitted
+    uint8_t  tcp_sack_last_valid;       // Last received OOO range is valid
+    uint32_t tcp_sack_last_seq;        // Last received OOO range start
+    uint16_t tcp_sack_last_len;        // Last received OOO range length
+    uint32_t tcp_sack_blocks_received; // Cumulative valid SACK blocks received
+    uint32_t tcp_sack_invalid_blocks;  // Cumulative invalid/unaccepted SACK blocks
+
     // Listener backlog queue (zero dynamic allocation)
     int      tcp_parent_id;    // Listener socket ID, or -1 if standalone/accepted
     uint8_t  tcp_backlog;      // Maximum pending unaccepted connections

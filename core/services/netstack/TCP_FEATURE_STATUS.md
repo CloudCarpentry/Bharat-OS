@@ -140,10 +140,15 @@ BH-NET-P0-007A (bounded out-of-order reassembly and receive integrity). See
 - **Missing / Future Milestones:**
   - Congestion control is a conservative Reno-style subset: duplicate ACKs do
     not inflate cwnd, new data is blocked during fast recovery, and there is
-    no SACK, CUBIC, or BBR. Retransmission timeouts can still reduce cwnd when
+    no CUBIC or BBR. Bounded SACK (BH-NET-P0-008A) improves multiple-loss
+    recovery but does not implement full RFC 6675. Retransmission timeouts can still reduce cwnd when
     a sudden large RTT increase exceeds the current RTO; duplicate or reordered
     signals can still cause spurious fast retransmits without SACK/timestamps.
-  - Window scaling and selective acknowledgement.
+  - Window scaling. Selective acknowledgement is supported as a bounded subset
+    (BH-NET-P0-008A): SACK permitted negotiation, receiver SACK blocks from
+    the reassembly pool, a fixed scoreboard over the retransmission pool,
+    selective retransmission, and recovery completion. Full RFC 6675 is not
+    implemented.
 
 ## Reception Behavior (RX)
 - **Supported:**
@@ -191,6 +196,18 @@ BH-NET-P0-007A (bounded out-of-order reassembly and receive integrity). See
     entries. Retained-buffer diagnostics are provided through
     `tcp_reassembly_diagnostics_t` and `tcp_get_reassembly_diagnostics()`, plus
     global counters in `tcp_diagnostics_t`.
+  - Bounded SACK (BH-NET-P0-008A): SACK Permitted option negotiation in SYN
+    and SYN-ACK with separate directional permission state; strict TCP option,
+    data-offset, padding, and checksum validation; safe handling of unknown
+    options; legacy cumulative ACK operation when SACK is unavailable.
+    Receiver SACK blocks are generated from actually retained reassembly-pool
+    ranges, coalesced, ordered with the most recently received block first,
+    and clipped to option space. Sender scoreboard reuses the retransmission
+    pool, validates SACK ranges against the outstanding send interval,
+    handles duplicate, overlapping, reordered, stale, and invalid blocks,
+    performs selective retransmission of missing ranges, and cleans up on
+    cumulative ACK, timeout, RST, abort, and TIME_WAIT. Receiver reneging and
+    RTO recovery remain safe; SACK never makes a connection unable to recover.
   - Full state transitions on incoming `SYN`, `ACK`, `FIN`, and `RST`.
   - `RST` responses for unbound/closed ports and unacceptable ACKs (without
     replying to incoming `RST`).
@@ -205,7 +222,11 @@ BH-NET-P0-007A (bounded out-of-order reassembly and receive integrity). See
     Empty receives distinguish `AGAIN`, `EOF`, `RESET`, `REFUSED`, `TIMEOUT`,
     and `STATE`. UDP keeps bounded datagram-drop behavior.
 - **Missing / Future Milestones:**
-  - No SACK, timestamps, or window scaling. Overlap policy is first-wins;
+  - No timestamps or window scaling. SACK is supported as a bounded subset
+    (BH-NET-P0-008A): SACK permitted negotiation, receiver SACK blocks from
+    the reassembly pool, a fixed scoreboard over the retransmission pool,
+    selective retransmission, and recovery completion. Full RFC 6675 is not
+    implemented. Overlap policy is first-wins;
     conflicting retransmissions are not renegotiated. Segment slots hold at
     most 1,460 payload bytes (larger payloads are stored as bounded chunks
     subject to quotas). Out-of-order data that exceeds per-socket/global

@@ -69,6 +69,13 @@ static void socket_reset_tcp(socket_t *s) {
     s->tcp_ooo_conflicting_overlaps = 0;
     s->tcp_ooo_pool_exhaustions = 0;
     s->tcp_ooo_hits = 0;
+    s->tcp_sack_permitted_local = 0;
+    s->tcp_sack_permitted_remote = 0;
+    s->tcp_sack_last_valid = 0;
+    s->tcp_sack_last_seq = 0;
+    s->tcp_sack_last_len = 0;
+    s->tcp_sack_blocks_received = 0;
+    s->tcp_sack_invalid_blocks = 0;
     s->tcp_parent_id = -1;
     s->tcp_backlog = 0;
     s->tcp_accept_count = 0;
