@@ -39,7 +39,8 @@ static inline void response_log(const char *line) {
 /* What the parent sends, together with the phase. The waiter creates the memory that both use, and
  * the waker gets a capability to it. */
 enum { RESPONSE_MSG_LOAD = 1, RESPONSE_MSG_WAKER, RESPONSE_MSG_WAITER, RESPONSE_MSG_PERIODIC,
-       RESPONSE_MSG_NEVER_STOPS };
+       RESPONSE_MSG_NEVER_STOPS, RESPONSE_MSG_SERVICE, RESPONSE_MSG_CALLER, RESPONSE_MSG_ASKS_ALWAYS,
+       RESPONSE_MSG_MIDDLE };
 #define RESPONSE_IN_PHASE(message, phase) ((message) | (phase) << 8)
 
 typedef struct {
@@ -77,15 +78,20 @@ static inline void response_report(const char *what, uint32_t phase, uint32_t ho
     bench_report_tail(name, home, g_response_samples, count);
 }
 
-/* Computes for about a tenth of a millisecond, then takes memory, uses it and gives it back.
- * Never waits. */
-static inline int32_t response_load(const bh_share_child_t *self) {
+/* For about a tenth of a millisecond */
+static inline uint32_t response_compute(void) {
     uint32_t value = 1U;
+    for (uint32_t i = 0; i < 50000U; ++i) {
+        value = value * 1664525U + 1013904223U;
+        __asm__ volatile("" : "+r"(value));
+    }
+    return value;
+}
+
+/* Computes, then takes memory, uses it and gives it back. Never waits. */
+static inline int32_t response_load(const bh_share_child_t *self) {
     for (;;) {
-        for (uint32_t i = 0; i < 50000U; ++i) {
-            value = value * 1664525U + 1013904223U;
-            __asm__ volatile("" : "+r"(value));
-        }
+        const uint32_t value = response_compute();
         bh_private_memory_t memory;
         if (bh_private_reserve(self->process_cap, RESPONSE_LOAD_ADDRESS, RESPONSE_LOAD_LENGTH,
                                BH_SHARE_RW, &memory) != 0) return 201;
@@ -154,6 +160,9 @@ static inline int32_t response_periodic(const bh_share_child_t *self, uint32_t p
     return 0;
 }
 
+/* In request_bench.h */
+static inline int32_t request_run_child(uint32_t task, uint32_t which, uint32_t cap, uint32_t home);
+
 /* Returns the step that failed, and never returns if all is well: the parent ends it. */
 static inline int32_t response_run_child(const bh_share_child_t *self, uint32_t home) {
     uint32_t message = 0, length = 0, cap = 0;
@@ -181,6 +190,12 @@ static inline int32_t response_run_child(const bh_share_child_t *self, uint32_t 
             bh_shared_derive(cap, 0U, &lent) != 0 ||
             bh_shared_send(self->event_cap, lent, &event, sizeof(event), BH_SHARE_TICKS) != 0)
             return 246;
+    }
+    if (task >= RESPONSE_MSG_SERVICE) {
+        const int32_t failed = request_run_child(task, phase, cap, home);
+        if (failed != 0) return failed;
+        if (!bh_share_report(self, BH_BOOTSTRAP_EVENT_READY, (int32_t)message)) return 245;
+        for (;;) bh_share_sleep();
     }
     if (cap == 0U || bh_shared_map(self->process_cap, cap, BH_SHARE_CHILD_ADDRESS, RESPONSE_LENGTH,
                                    BH_SHARE_RW, &address) != 0) return 243;
@@ -210,9 +225,9 @@ static inline bool response_place(const bh_share_parent_t *p, uint32_t priority)
                             (void *)(uintptr_t)priority) == 0;
 }
 
-static inline long response_give_budget(const bh_share_parent_t *p) {
+static inline long response_give_budget(const bh_share_parent_t *p, uint32_t budget_us) {
     const bh_process_budget_t budget = {.version = BH_PROCESS_BUDGET_ABI_VERSION,
-        .struct_size = sizeof(budget), .cpu = p->child_home, .budget_us = RESPONSE_BUDGET_US,
+        .struct_size = sizeof(budget), .cpu = p->child_home, .budget_us = budget_us,
         .period_us = RESPONSE_PERIOD_US};
     return bh_shared_invoke(p->process_cap, BH_PROCESS_OP_SET_BUDGET, &budget, 0);
 }
@@ -221,7 +236,7 @@ static inline long response_give_budget(const bh_share_parent_t *p) {
  * at the same priority may never let it run. Where the priority needs a budget, that comes first. */
 static inline bool response_start(const response_parent_t *parent, uint32_t cpu,
                                   bh_share_parent_t *out) {
-    return parent->launch(cpu, out) && (!BH_BUDGET_REQUIRED || response_give_budget(out) == 0) &&
+    return parent->launch(cpu, out) && (!BH_BUDGET_REQUIRED || response_give_budget(out, RESPONSE_BUDGET_US) == 0) &&
            response_place(out, RESPONSE_PRIORITY) && bh_share_child_says(out, 0U);
 }
 
@@ -233,6 +248,8 @@ static inline bool response_done(const bh_share_parent_t *p, uint32_t message) {
     if (event.type != BH_BOOTSTRAP_EVENT_READY) bh_share_child_failed_step = event.status;
     return event.type == BH_BOOTSTRAP_EVENT_READY && event.status == (int32_t)message;
 }
+
+#include "request_bench.h"
 
 static inline int32_t response_measure_wake(const response_parent_t *parent, uint32_t phase) {
     const uint32_t messages[2] = {RESPONSE_IN_PHASE(RESPONSE_MSG_WAITER, phase),
@@ -257,7 +274,7 @@ static inline int32_t response_measure_periods(const response_parent_t *parent, 
     const uint32_t message = RESPONSE_IN_PHASE(RESPONSE_MSG_PERIODIC, phase);
     bh_share_parent_t program;
     if (!response_start(parent, RESPONSE_CPU, &program)) return 11;
-    const long reserved = BH_BUDGET_REQUIRED ? 0 : response_give_budget(&program);
+    const long reserved = BH_BUDGET_REQUIRED ? 0 : response_give_budget(&program, RESPONSE_BUDGET_US);
     /* The fair policy of a general-purpose system has no time budgets, and so no periods */
     if (reserved != 0 && reserved != BH_ERR_NOT_SUPPORTED) return 12;
     if (reserved == 0 && (!bh_share_tell(&program, message, 0U) || !response_done(&program, message)))
@@ -269,7 +286,7 @@ static inline int32_t response_measure_periods(const response_parent_t *parent, 
 static inline int32_t response_use_up_budget(const response_parent_t *parent) {
     bh_share_parent_t program;
     if (!response_start(parent, RESPONSE_CPU, &program)) return 21;
-    const long reserved = BH_BUDGET_REQUIRED ? 0 : response_give_budget(&program);
+    const long reserved = BH_BUDGET_REQUIRED ? 0 : response_give_budget(&program, RESPONSE_BUDGET_US);
     if (reserved != 0 && reserved != BH_ERR_NOT_SUPPORTED) return 22;
     if (reserved == 0) {
         const uint64_t until = response_now() + RESPONSE_OVER_PERIODS * RESPONSE_PERIOD_US * 1000ULL;
@@ -327,7 +344,8 @@ static inline int32_t response_run_phases(const response_parent_t *parent) {
         }
         if (!parent->end(&load[i])) return 37;
     }
-    return 0;
+    step = request_measure_all(parent);
+    return step == 0 ? 0 : step + 300;
 }
 
 /* Prints the last line that tools/bench/run_response_bench.py waits for */

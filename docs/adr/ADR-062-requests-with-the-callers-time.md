@@ -18,7 +18,7 @@ see_also:
 
 # ADR-062: Requests to services with the time and priority of the caller
 
-**Accepted by the owner on 2027-01-01, as proposed. Nothing of it is built yet.** It is part of issue #1326.
+**Accepted by the owner on 2027-01-01, as proposed. Only the benchmark of step 1 is built yet.** It is part of issue #1326.
 
 ## Context
 
@@ -166,7 +166,7 @@ Each is one pull request, and can be stopped after.
 
 | Step | Content | Done when |
 |---|---|---|
-| 1 | A benchmark of a request with a load between the two priorities, other callers, and a service on the same and on another CPU | It shows the delay of today, native, in QEMU with four CPUs |
+| 1 | A benchmark of a request with a load between the two priorities, other callers, and a service on the same and on another CPU | Done: [the delay of today](../architecture/kernel/scheduler/realtime.md#requests-to-a-service), native, in QEMU with four CPUs |
 | 2 | The option, the order of senders, and giving the place directly | An urgent request never has more than two ahead. Without the option, sizes and times are unchanged |
 | 3 | The loan for one service: priority and time together, never one without the other | No request uses more than the budget of its caller. Tests for a used-up budget, a caller that gives up or ends, a service that ends, and a CPU that goes off |
 | 4 | Help from waiting callers, and services that ask services | Tests for chains, circles, and the limit of four |
