@@ -152,11 +152,17 @@ static void set_theme(uint32_t theme, void *context) {
   (void)bh_client_set_theme(context, theme);
 }
 
+static void open_settings(void *context) {
+  (void)context;
+  (void)bh_shell_navigate(BH_SHELL_SCREEN_SETTINGS);
+}
+
 static void offer_windows(const bh_client_window_t *window) {
   bh_shell_set_desktop(&(bh_shell_desktop_t){.context = (void *)(uintptr_t)window,
                                              .windows = list_windows,
                                              .control = control_window,
                                              .start = start_program,
+                                             .settings = open_settings,
                                              .set_front = set_front,
                                              .set_theme = set_theme});
   bharat_lvgl_window_set_events(&(bharat_lvgl_window_events_t){

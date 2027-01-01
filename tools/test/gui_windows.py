@@ -30,14 +30,14 @@ PLACES = {"Pictures": (720, 400), "Notes": (238, 358), "Uptime": (400, 120)}
 KEYBOARD_KEYS = {"h": (2, 29), "i": (1, 36), "hide": (4, 4)}
 KEYBOARD_ROW = 50
 # experience/shell/shell_taskbar.c
-MENU = ("Terminal", "Monitor", "Notes", "Uptime", "Pictures")
-PROGRAMS_BUTTON = 80  # x of the middle
-FIRST_WINDOW_BUTTON = 262
+MENU = ("Terminal", "Notes", "Monitor", "Pictures", "Settings", "Uptime")
+PROGRAMS_BUTTON = 40  # x of the middle of Apps
+FIRST_WINDOW_BUTTON = 180  # the pinned Notes dock button
 # experience/shell at 1024x768
-SETTINGS = (100, 272)
-LIGHT_THEME = (352, 129)
-DARK_THEME = (265, 129)
-HOME = (100, 72)
+SETTINGS = (100, 369)
+LIGHT_THEME = (352, 227)
+DARK_THEME = (265, 227)
+HOME = (100, 170)
 
 
 class WindowCheckError(RuntimeError):
@@ -344,6 +344,7 @@ def check_themes(desktop: Desktop) -> None:
     desktop.keep("windows-light")
     desktop.pointer.click(*DARK_THEME)
     desktop.until("Notes gets the dark theme again", lambda image: crop(image, empty) == dark)
+    desktop.keep("windows-dark")
     desktop.pointer.click(*HOME)
     desktop.wait_for("[gui] screen=1")  # SCREEN_LAUNCHER: the taskbar is new then
     desktop.pointer.click(place.x + place.width - CLOSE_MIDDLE, place.y - TITLE_HEIGHT // 2)
@@ -358,6 +359,7 @@ def check_system(desktop: Desktop) -> None:
     if cpus < 1 or load > 100 or not 0 < used < total or programs < 5:
         raise WindowCheckError(f"the monitor shows cpus={cpus} load={load} used={used} "
                                f"total={total} programs={programs}")
+    desktop.keep("system-monitor")
     open_program(desktop, "Terminal")
     time.sleep(3)  # it collects the values once it runs
     shown = []
@@ -368,7 +370,7 @@ def check_system(desktop: Desktop) -> None:
     if shown[0] < 100 or shown != sorted(set(shown)):
         raise WindowCheckError(f"the terminal shows {shown} characters")
     time.sleep(0.5)
-    desktop.keep("windows-system")
+    desktop.keep("terminal")
     for name in ("TERMINAL", "MONITOR"):
         desktop.chord(["alt", "f4"])
         desktop.wait_for(f"{name}: CLOSED")
@@ -379,6 +381,7 @@ def check_windows(desktop: Desktop) -> None:
         raise WindowCheckError("a program has opened a window that nobody asked for")
     windows = {name: open_program(desktop, name, with_keys=name == "Uptime")
                for name in MENU if name in PLACES}
+    desktop.keep("notes")
     windows = put_in_place(desktop, windows)
     notes, uptime, pictures = windows["Notes"], windows["Uptime"], windows["Pictures"]
     check_focus(desktop, notes, uptime)

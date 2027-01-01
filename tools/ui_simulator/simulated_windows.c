@@ -78,8 +78,14 @@ static void set_theme(uint32_t theme, void *context) {
     bh_sim_front.theme = theme;
 }
 
+static void open_settings(void *context) {
+    (void)context;
+    (void)bh_shell_navigate(BH_SHELL_SCREEN_SETTINGS);
+}
+
 void bh_sim_windows_start(bool enabled) {
     static const bh_shell_desktop_t desktop = {.windows = get_windows, .control = control, .start = start,
+                                               .settings = open_settings,
                                                .set_front = set_front, .set_theme = set_theme};
     has_windows = enabled;
     count = 0;

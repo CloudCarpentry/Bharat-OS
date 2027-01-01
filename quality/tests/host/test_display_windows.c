@@ -739,7 +739,7 @@ static void check_themes(void) {
     assert(take(b) == 1U && is(0U, BH_WINDOW_EVENT, BH_WINDOW_EVENT_THEME, BH_WINDOW_THEME_LIGHT));
     start();
     const uint32_t c = open(80U, 80U, B_COLOR, "C");
-    assert(take(c) == 0U && bh_colors()->text == 0xFFFFFFU);
+    assert(take(c) == 0U && bh_colors()->text == 0xE4EDF6U);
 }
 
 int main(void) {
