@@ -38,5 +38,7 @@
 #define BH_RT_TASK_ROLE_LOCK 15U
 /* As RUNAWAY, but makes one system call after the other */
 #define BH_RT_TASK_ROLE_CALLS 16U
+/* Asks the sensor hub of a machine for its latest sample, again and again. Only where programs can. */
+#define BH_RT_TASK_ROLE_ASKS 17U
 
 #endif

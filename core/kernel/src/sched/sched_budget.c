@@ -64,6 +64,9 @@ typedef struct {
     uint64_t program_id;
     uint32_t missed;    /* deadlines */
     uint32_t used_up;   /* in how many periods it had to rest */
+#if SCHED_HAS_LOANS
+    uint32_t loans_used_up; /* how many of these because of a service */
+#endif
 } budget_t;
 
 /* Who wants to know when one of the last two changes. A queue holds the first member, so this stays
@@ -327,6 +330,11 @@ static void begin_rest(sched_rq_t *rq, uint32_t cpu, uint32_t which) {
     budget_t *budget = &g_budgets[cpu].of[which];
     budget->resting = true;
     budget->used_up++;
+#if SCHED_HAS_LOANS
+    const bh_thread_t *last = rq->current_thread;
+    if (last && last->payer.link.number != 0U && last->payer.program_id == budget->program_id)
+        budget->loans_used_up++;
+#endif
     tell_watcher(cpu, which);
     for (uint32_t ready = rq->ready_bitmap; ready != 0U; ready &= ready - 1U) {
         const uint32_t priority = (uint32_t)__builtin_ctz(ready);
@@ -857,8 +865,7 @@ kstatus_t sched_end_period(void) {
     return K_OK;
 }
 
-kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint, uint32_t *missed,
-                             uint32_t *used_up) {
+kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint, sched_budget_counts_t *out) {
     hal_irq_state_t irq_state = hal_irq_save_disable();
     cpu_budgets_t *budgets = &g_budgets[hal_cpu_get_id()];
     sched_budget_tick(sched_local_rq()); /* takes back the time of programs that are gone */
@@ -866,8 +873,10 @@ kstatus_t sched_budget_watch(uint64_t program_id, uint64_t endpoint, uint32_t *m
     for (uint32_t i = 1U; i < SLOTS; ++i) {
         const budget_t *budget = &budgets->of[i];
         if (!budget->used || budget->program_id != program_id) continue;
-        *missed = budget->missed;
-        *used_up = budget->used_up;
+        *out = (sched_budget_counts_t){.missed = budget->missed, .used_up = budget->used_up};
+#if SCHED_HAS_LOANS
+        out->loans_used_up = budget->loans_used_up;
+#endif
         if (endpoint != 0U) budgets->watchers[i].endpoint = endpoint;
         status = K_OK;
     }

@@ -18,7 +18,7 @@ see_also:
 
 # ADR-062: Requests to services with the time and priority of the caller
 
-**Accepted by the owner on 2027-01-01, as proposed. Steps 1 to 4 are built.** It is part of issue #1326.
+**Accepted by the owner on 2027-01-01, as proposed. Steps 1 to 5 are built.** It is part of issue #1326.
 
 ## Context
 
@@ -111,7 +111,7 @@ This holds only under these conditions:
 - The service does not wait for something else meanwhile, such as a device. The kernel cannot make a device faster.
 - No other caller has the same or a higher priority. Each one that does adds its own request.
 
-`bharat/rt_response.h` would get this as one more input. It remains a calculation from measured times, not a proven worst
+`bharat/rt_response.h` has this as one more input. It remains a calculation from measured times, not a proven worst
 case.
 
 ## Limits
@@ -170,7 +170,7 @@ Each is one pull request, and can be stopped after.
 | 2 | The option, the order of senders, and giving the place directly | Done with `BHARAT_IPC_URGENT_REQUESTS`: [an urgent request never has more than two ahead](../architecture/kernel/scheduler/realtime.md#urgent-requests-first). Without the option, sizes and times are unchanged |
 | 3 | The loan for one service: priority and time together, never one without the other | Done with `BHARAT_IPC_CALLER_PAYS`: [the caller pays](../architecture/kernel/scheduler/realtime.md#the-caller-pays). No request uses more than the budget of its caller. Tests for a used-up budget, a caller that gives up or ends, a service that ends, and a CPU that goes off |
 | 4 | Help from waiting callers, and services that ask services | Done with the same option: [who else lends something](../architecture/kernel/scheduler/realtime.md#who-else-lends-something). Tests for chains, circles, and the limit of four. Among three other callers, the answer to an urgent request takes the time of three requests in the median and at p95, with counted instructions |
-| 5 | The new input of `bharat/rt_response.h`, counters for loans that ran out, and one product that uses it | Before and after, p95 and p99, for RT, GP and MIX |
+| 5 | The new input of `bharat/rt_response.h`, counters for loans that ran out, and one product that uses it | Done: [the calculation and the count](../architecture/kernel/scheduler/realtime.md#is-the-budget-enough-for-the-requests), which is version 2 of `bh_process_periods_t` and was approved by the owner on 2027-01-01, and the [conveyor on four CPUs](../architecture/services/sensor-to-actuator.md#the-controller-asks-the-sensor-hub). [Before and after](../architecture/kernel/scheduler/realtime.md#all-steps-together) for RT, GP and MIX |
 | 6 | The time until which the caller waits | Only after a separate approval of the new envelope |
 
 Measurements in QEMU show the order of events and regressions. Times that count need a board.

@@ -99,12 +99,17 @@ bool rt_admit(const rt_program_t *program, uint32_t priority, uint32_t budget_us
 #endif
 }
 
-uint32_t rt_budget_used_up(const rt_program_t *program) {
-    bh_process_periods_t periods = {.version = BH_PROCESS_PERIODS_ABI_VERSION,
+static bh_process_periods_v2_t rt_periods(const rt_program_t *program) {
+    bh_process_periods_v2_t periods = {.version = BH_PROCESS_PERIODS_ABI_VERSION_2,
         .struct_size = sizeof(periods), .cpu = g_home_cpu};
-    return rt_invoke(program->process_cap, BH_PROCESS_OP_END_PERIOD, &periods, NULL) == 0
-        ? periods.budgets_used_up : 0U;
+    if (rt_invoke(program->process_cap, BH_PROCESS_OP_END_PERIOD, &periods, NULL) != 0)
+        return (bh_process_periods_v2_t){0};
+    return periods;
 }
+
+uint32_t rt_budget_used_up(const rt_program_t *program) { return rt_periods(program).budgets_used_up; }
+
+uint32_t rt_loans_used_up(const rt_program_t *program) { return rt_periods(program).loans_used_up; }
 
 bool rt_launch_module(const char *module, uint32_t id, bool can_launch, uint32_t on_cpu, rt_program_t *out) {
     bh_bootstrap_launch_request_t request = {

@@ -225,9 +225,13 @@
  * kernel fills in how often the program was late on that CPU, and how often it used up its budget.
  * If notify_cap is an endpoint from which the caller may receive, one receive from it fails with
  * BH_ERR_INTERRUPTED when one of the numbers grows, as with NOTIFY_EXIT. With 0 that stays as it
- * was. Fails with BH_ERR_NOT_FOUND if the program has no budget there. */
+ * was. Fails with BH_ERR_NOT_FOUND if the program has no budget there.
+ * With version 2, arg0 points to a bh_process_periods_v2_t. Its first fields are the same. It also says in
+ * how many of those periods a service had the time when it ran out, because the program waited for its
+ * answer. That is 0 if the kernel does not lend time to services. */
 #define BH_PROCESS_OP_END_PERIOD 55U
 #define BH_PROCESS_PERIODS_ABI_VERSION 1U
+#define BH_PROCESS_PERIODS_ABI_VERSION_2 2U
 /* A lock that says who holds it, so that the priority of a thread that waits for it counts for the
  * holder as well, and for whom that one waits. It is a word of the program: 0 while it is free, and
  * otherwise the number of the holder, with BH_LOCK_WAITERS if others wait. Without a wait, a thread
@@ -448,6 +452,17 @@ typedef struct {
 typedef struct {
     uint32_t version;
     uint32_t struct_size;
+    uint32_t cpu;
+    uint32_t notify_cap;       /* or 0 */
+    uint32_t missed_deadlines; /* the rest is set by the kernel */
+    uint32_t budgets_used_up;
+    uint32_t loans_used_up;    /* how many of these while a service worked with it */
+    uint32_t reserved;         /* 0 */
+} bh_process_periods_v2_t;
+
+typedef struct {
+    uint32_t version;
+    uint32_t struct_size;
     uint32_t reason;  /* BH_PROCESS_RUNS and so on */
     int32_t status;
     uint32_t threads; /* that still exist */
@@ -579,6 +594,9 @@ _Static_assert(sizeof(bh_process_budget_t) == 24, "process budget ABI size");
 _Static_assert(offsetof(bh_process_budget_t, budget_us) == 16, "process budget time offset");
 _Static_assert(sizeof(bh_process_periods_t) == 24, "process periods ABI size");
 _Static_assert(offsetof(bh_process_periods_t, missed_deadlines) == 16, "process periods count offset");
+_Static_assert(sizeof(bh_process_periods_v2_t) == 32, "process periods 2 ABI size");
+_Static_assert(offsetof(bh_process_periods_v2_t, loans_used_up) == sizeof(bh_process_periods_t),
+               "process periods 2 starts with version 1");
 _Static_assert(sizeof(bh_lock_request_t) == 32, "lock request ABI size");
 _Static_assert(offsetof(bh_lock_request_t, number) == 24, "lock request number offset");
 _Static_assert(sizeof(bh_process_exit_t) == 24, "process exit ABI size");

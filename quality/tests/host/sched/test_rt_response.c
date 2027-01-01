@@ -6,8 +6,8 @@
 
 static void test_known_sets(void) {
     /* A common example from textbooks: 3, 6 and 20 */
-    const bh_rt_program_t set[] = {{30U, 3U, 7U, 7U, 0U, 0U}, {20U, 3U, 12U, 12U, 0U, 0U},
-                                   {10U, 5U, 20U, 20U, 0U, 0U}};
+    const bh_rt_program_t set[] = {{30U, 3U, 7U, 7U, 0U, 0U, 0U}, {20U, 3U, 12U, 12U, 0U, 0U, 0U},
+                                   {10U, 5U, 20U, 20U, 0U, 0U, 0U}};
     assert(bh_rt_response_us(set, 3U, 0U, 0U) == 3U);
     assert(bh_rt_response_us(set, 3U, 1U, 0U) == 6U);
     assert(bh_rt_response_us(set, 3U, 2U, 0U) == 20U);
@@ -19,7 +19,7 @@ static void test_known_sets(void) {
 }
 
 static void test_limits(void) {
-    bh_rt_program_t set[] = {{11U, 6000U, 10000U, 10000U, 0U, 0U}, {10U, 3000U, 10000U, 10000U, 0U, 0U}};
+    bh_rt_program_t set[] = {{11U, 6000U, 10000U, 10000U, 0U, 0U, 0U}, {10U, 3000U, 10000U, 10000U, 0U, 0U, 0U}};
     assert(bh_rt_response_us(set, 2U, 1U, 1000U) == 10000U);
     assert(bh_rt_response_us(set, 2U, 1U, 1001U) == BH_RT_NEVER);
     set[1].lock_us = 700U; /* a wait for a lock takes from the same time */
@@ -42,8 +42,8 @@ static void test_limits(void) {
     set[1].budget_us = 1U;
     set[0].period_us = 0U;
     assert(bh_rt_response_us(set, 2U, 1U, 0U) == BH_RT_NEVER);
-    const bh_rt_program_t huge[] = {{2U, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX},
-                                    {1U, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX}};
+    const bh_rt_program_t huge[] = {{2U, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX},
+                                    {1U, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX}};
     assert(bh_rt_response_us(huge, 2U, 1U, UINT32_MAX) == BH_RT_NEVER);
 }
 
@@ -79,9 +79,71 @@ static void test_against_a_simulation(void) {
     assert(in_time > 500U && in_time < 2900U); /* both results occurred often */
 }
 
+static void test_requests(void) {
+    const uint32_t others[] = {300U, 900U, 100U, 700U};
+    assert(bh_rt_request_us(200U, NULL, 0U) == 200U);
+    assert(bh_rt_request_us(200U, others, 1U) == 500U);
+    assert(bh_rt_request_us(200U, others, 2U) == 1400U);
+    assert(bh_rt_request_us(200U, others, 4U) == 1800U);
+    const uint32_t huge[] = {UINT32_MAX, 1U};
+    assert(bh_rt_request_us(0U, huge, 2U) == BH_RT_NEVER);
+
+    /* The service is on another CPU, beside a more urgent program */
+    const bh_rt_program_t there[] = {{20U, 2000U, 10000U, 10000U, 0U, 0U, 0U},
+                                     {15U, 1800U, 10000U, 10000U, 0U, 0U, 0U}};
+    const uint32_t answer = bh_rt_response_us(there, 2U, 1U, 100U);
+    assert(answer == 3900U);
+    bh_rt_program_t here[] = {{15U, 3000U, 10000U, 10000U, 0U, 0U, answer + 100U}};
+    assert(bh_rt_response_us(here, 1U, 0U, 200U) == 7200U);
+    here[0].deadline_us = 7199U;
+    assert(bh_rt_response_us(here, 1U, 0U, 200U) == BH_RT_NEVER);
+}
+
+/* Callers of low priority ask again at once. An urgent request comes at any time, and the service takes
+ * them as the kernel does: the one in work, the one that has the place, and then the most urgent one. */
+static void test_requests_against_a_simulation(void) {
+    srand(11);
+    bool longest_seen = false;
+    for (uint32_t round = 0; round < 3000U; ++round) {
+        uint32_t needs[4];
+        const uint32_t others = (uint32_t)rand() % 5U;
+        for (uint32_t i = 0; i < others; ++i) needs[i] = 1U + (uint32_t)rand() % 20U;
+        const uint32_t own = 1U + (uint32_t)rand() % 20U;
+        const uint32_t comes = (uint32_t)rand() % 100U;
+        enum { NOBODY = 99, URGENT = 98 };
+        uint32_t work = NOBODY, place = NOBODY, left = 0U, next = 0U, now = 0U;
+        bool waits = false, done = false;
+        for (; !done; ++now) {
+            if (now == comes) waits = true;
+            for (uint32_t i = 0; i < 2U; ++i) { /* fill the place, take from there, and fill it again */
+                if (place == NOBODY) {
+                    if (waits) { place = URGENT; waits = false; }
+                    else if (others > 2U || (others > 0U && work == NOBODY) || (others == 2U && work != next % others))
+                        place = next++ % others;
+                }
+                if (left == 0U && place != NOBODY) {
+                    work = place;
+                    place = NOBODY;
+                    left = work == URGENT ? own : needs[work];
+                }
+            }
+            if (left != 0U && --left == 0U) {
+                done = work == URGENT;
+                work = NOBODY;
+            }
+        }
+        const uint32_t limit = bh_rt_request_us(own, needs, others);
+        assert(now - comes <= limit);
+        longest_seen = longest_seen || (others > 2U && now - comes + 1U >= limit); /* it came right after the two */
+    }
+    assert(longest_seen);
+}
+
 int main(void) {
     test_known_sets();
     test_limits();
+    test_requests();
+    test_requests_against_a_simulation();
     test_against_a_simulation();
     printf("rt response: ok\n");
     return 0;

@@ -31,6 +31,9 @@ build:
     BHARAT_SCHED_BUDGET_REQUIRED: ON
     # CPU 0 runs system programs only. The others keep 1 ms in every 10 for the kernel
     BHARAT_SCHED_SYSTEM_BUDGET_US: "0;1000"
+    # The controller asks the sensor hub, which then works on its time and with its priority
+    BHARAT_IPC_URGENT_REQUESTS: ON
+    BHARAT_IPC_CALLER_PAYS: ON
     BHARAT_ENABLE_SERVICE_SUPERVISION: ON
     BHARAT_INIT_CORE_BOOTSTRAP_ONLY: ON
     BHARAT_ARCH_FAMILY: ARM64

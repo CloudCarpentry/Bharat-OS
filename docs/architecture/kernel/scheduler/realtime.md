@@ -160,7 +160,8 @@ capability when the work is done. It then sleeps until the next period.
 - **The end of the period is the deadline.** From the first call on, the kernel counts each period that ends without
   one. The next call then fails at once with `BH_ERR_TIMEOUT`, and the program can go on with the new period.
 - **The launcher can read the counts** with the same operation on its capability to the program: missed deadlines, and
-  periods in which the budget was used up. It can also name an endpoint, and is woken when a count grows.
+  periods in which the budget was used up. It can also name an endpoint, and is woken when a count grows. With version 2 of the
+  request it also reads in how many of these periods [a service had the time](#is-the-budget-enough-for-the-requests) when it ran out.
 - **The kernel does nothing else about it.** To end the program, start it again or go to a safe state is a decision of
   the supervisor.
 - **The sleep ends at the start of the period**, also between two ticks. Beside programs that keep the kernel busy the program runs
@@ -171,8 +172,8 @@ capability when the work is done. It then sleeps until the next period.
 `bharat/rt_response.h` has a calculation for a supervisor, to use before it starts the programs of a CPU. It takes the
 priority, budget, period and deadline of each program, and a time for the kernel, and returns the longest time until a
 program has done its work, or that this is later than its deadline. **It proves nothing by itself**: the time for the
-kernel has to be measured on the board, and waiting for other programs is not in it. The longest wait for a lock that
-a thread on another CPU has is `lock_us`, and has to be measured as well.
+kernel has to be measured on the board, and waiting for other programs is not in it. Two waits can be added, and have to be measured
+as well: `lock_us` for a lock that a thread on another CPU has, and `request_us` for answers of services on other CPUs.
 
 At its start `rt-supervisor` runs a program that never stops above one with work in every period, twice on each
 real-time CPU. It prints `RT_PROGRAMS: TIME_BUDGETS` if the second program got its time, the calculation refused a set
@@ -404,6 +405,25 @@ needs in time (`BH_PROCESS_OP_SET_BUDGET`, one for each CPU).
   They go on with their own time and priority, and such a circle ends with the time limit of a call, as before. So give each call one.
 - **A service with several threads**: the help is for the one that took the last request, also if another thread is done sooner.
 
+##### Is the budget enough for the requests?
+
+`bharat/rt_response.h` also helps to plan this. `bh_rt_request_us()` takes the time of the own request and of those of all other callers, and
+returns the time until the answer: the own one and the longest two of the others. The caller pays for all of it.
+
+| The service is on | The budget of the caller | Its `request_us` |
+|---|---|---|
+| The CPU of the caller | That time is a part of its budget | 0 |
+| Another CPU | A second budget there, of at least that time | What `bh_rt_response_us()` gives for that second budget on the other CPU, with the priority of the caller, and the way there and back |
+
+This is right only for a service with one thread that does not wait for something else, such as a device, and if no other caller has the
+same or a higher priority. The times have to be measured on the board.
+
+**If it was not enough**, the launcher sees that in `loans_used_up` of `bh_process_periods_v2_t`: in how many periods the budget ran out
+while a service worked with it. If only `budgets_used_up` grows, the program itself computes too long. The kernel counts this only
+with `BHARAT_IPC_CALLER_PAYS`, and programs that use version 1 see no change.
+
+The first product with all this is the [conveyor on four CPUs](../../services/sensor-to-actuator.md#the-controller-asks-the-sensor-hub).
+
 ##### Measured
 
 The same benchmark before, with `--urgent-requests`, and with the loan for one service only. The caller has 2 ms in each period on the CPU of the
@@ -438,6 +458,29 @@ Now who waits helps. Only the case with three other callers changes. Before is t
 - **On its own CPU, a caller with too little time gets its slowest answers later than before.** It then pays for the others out of the 2 ms that it also
   needs for itself. They are used up sooner, and it rests until the next period. Another run with step 4 was slower still: 11.4 ms with MIX and
   14.9 ms with RT. With 3.9 ms the help is an advantage there too. So plan the budget for two more requests, or put the service on another CPU.
+
+##### All steps together
+
+Without any of the options, and with all of them. Times in ms, p50, p95 and p99, three boots, QEMU 8.2 on ARM64, 2027-01-01, the caller has 2 ms:
+
+| Profile | The service is on | Alone | Beside a program between the two priorities | While three programs of low priority ask it all the time |
+|---|---|---|---|---|
+| MIX, without | the same CPU | 0.5, 0.8, 1.0 | 0.9, 3.9, 4.1 | 12.9, 28.1, 39.0 |
+| MIX, with all | the same CPU | 0.6, 0.9, *2.7* | 0.5, 1.1, **1.9** | 2.4, 8.4, **9.4** |
+| MIX, without | another CPU | 0.9, 1.5, 1.7 | 1.1, 4.1, 4.7 | 6.8, 16.4, 17.9 |
+| MIX, with all | another CPU | 0.9, 1.2, 1.4 | 0.7, 1.0, **1.2** | 1.3, 2.3, **3.6** |
+| RT, without | the same CPU | 0.5, 0.6, 0.9 | 0.5, 3.6, 3.8 | 12.3, 27.0, 32.0 |
+| RT, with all | the same CPU | 0.6, 1.7, *5.5* | 0.6, 1.5, 2.9 | 2.3, 8.6, **9.6** |
+| RT, without | another CPU | 0.7, 1.0, 1.2 | 0.8, 3.5, 4.0 | 5.7, 8.6, 9.2 |
+| RT, with all | another CPU | 0.9, 1.2, 1.6 | 0.8, 1.2, **1.3** | 1.4, 3.1, **4.1** |
+| GP, before step 5 | the same CPU | 0.5, 0.9, 1.0 | 5.4, 11.6, 13.6 | 2.0, 8.0, 12.4 |
+| GP, with step 5 | the same CPU | 0.5, 0.8, 0.8 | 6.1, 13.1, 16.2 | 2.9, 8.2, 21.9 |
+| GP, before step 5 | another CPU | 1.0, 1.5, 2.0 | 5.9, 16.4, 22.0 | 1.0, 1.7, 3.4 |
+| GP, with step 5 | another CPU | 0.8, 1.2, 1.6 | 5.0, 12.1, 15.5 | 0.9, 2.0, 3.5 |
+
+- **With the caller on the CPU of the service and nothing beside it, the slowest answers got worse**, because both use the same 2 ms.
+- **GP has none of this**, and its policy has no priorities of this kind. Its scheduler and message code is the same in both rows, so their differences show how much
+  three boots vary.
 
 ### What follows
 
@@ -477,7 +520,7 @@ for programs.
   only kernel self-tests use them. They never give the time of an ended thread back.
 - **Only `bh_rt_mutex_t` and `PTHREAD_PRIO_INHERIT` locks have priority inheritance.** Other locks, locks between two
   programs and requests to a service do not have it. [ADR-062](../../../adr/ADR-062-requests-with-the-callers-time.md) decides how
-  requests get it, and it is there with [build options](#the-caller-pays). No product measures yet which loans ran out.
+  requests get it, and it is there with [build options](#the-caller-pays).
 - **Priorities are kept on each CPU, not over all CPUs.** A thread can wait on one CPU while a less urgent one runs on
   another, until the scheduler moves one of them. Most system calls of a Linux program bring its thread to the home CPU.
 - **A new priority of a thread that already waits for a lock** counts for the holder only from its next wait on.

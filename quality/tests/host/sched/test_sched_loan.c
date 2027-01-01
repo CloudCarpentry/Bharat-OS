@@ -170,6 +170,35 @@ static void test_the_caller_pays(uint32_t cpu) {
   assert(times.service_us == 0U && about(times.middle_us, 40U));
 }
 
+static sched_budget_counts_t counts_of(const bh_process_t *program, uint32_t cpu) {
+  sched_budget_counts_t counts = {0};
+  g_cpu = cpu;
+  assert(sched_budget_watch(program->process_id, 0U, &counts) == K_OK);
+  g_cpu = 0U;
+  return counts;
+}
+
+/* Only what runs out while the service uses it counts as a loan */
+static void test_counts(void) {
+  set_up(0U, 4U, 0U);
+  (void)keep_busy(0U);
+  bh_thread_t *own = thread_of(g_asker);
+  own->kernel_work = false;
+  assert(sched_set_affinity(own->thread_id, 1U) == 0);
+  set_priority(own, 20U);
+  compute_for(50U);
+  sched_budget_counts_t counts = counts_of(g_asker, 0U);
+  assert(counts.used_up >= 4U && counts.loans_used_up == 0U);
+  set_priority(own, 1U); /* it waits for the answer */
+  take_request(5U);
+  compute_for(12U);
+  const sched_budget_counts_t before = counts_of(g_asker, 0U);
+  compute_for(50U);
+  counts = counts_of(g_asker, 0U);
+  assert(counts.used_up - before.used_up == 5U && counts.loans_used_up - before.loans_used_up == 5U);
+  assert(counts_of(g_other, 0U).used_up >= 5U && counts_of(g_other, 0U).loans_used_up == 0U);
+}
+
 /* The message about the end may be lost, so a tick finds out too */
 static void test_lost_message(void) {
   set_up(1U, 4U, 0U);
@@ -414,6 +443,7 @@ int main(void) {
     test_who_waits_helps(cpu);
   }
   test_help_for_the_running_service();
+  test_counts();
   test_lost_message();
   test_service_without_time_of_its_own();
   test_caller_ends();
