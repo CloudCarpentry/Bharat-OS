@@ -440,8 +440,8 @@ typedef struct sched_rq {
 
 #if SCHED_HAS_BUDGETS
     uint32_t paused_work; /* how many threads wait here in a pause of long work */
-    bool timer_event;     /* the timer interrupted kernel code for a budget, which is still to be served */
 #endif
+    bool timer_event; /* the timer came before the next tick, and that is still to be served */
 
     // RT Admissions
     uint64_t rt_budget_used;
@@ -479,7 +479,7 @@ typedef struct sched_rq {
     uint64_t tick_length; /* counter steps per tick */
     uint32_t ms_length;   /* counter steps per millisecond, 0 before the CPU has its clock */
     uint64_t charged_until; /* counter up to which the threads have their time, see sched_charge_time() */
-    uint64_t tick_stopped_until;
+    uint64_t tick_stopped_until; /* as a value of the counter */
     uint32_t tick_hz;
     uint32_t served; /* times this CPU served its queues; see sched_cpu_is_silent() */
     struct {
@@ -907,6 +907,8 @@ void thread_wait_forget(bh_thread_t *thread);
 /* ticks: the longest time to wait, or THREAD_WAIT_FOREVER. K_OK, K_ERR_TIMEOUT, or
  * K_ERR_INTERRUPTED if thread_notify() ended the wait. */
 kstatus_t thread_wait_finish(uint64_t ticks);
+/* The same until a time of sched_sleep_until() */
+kstatus_t thread_wait_finish_until(uint64_t time);
 /* Wakes up to max threads of the program, or with NULL of any, that wait for this and share
  * one of the bits, the longest wait first, and returns how many. */
 uint32_t thread_wake(const bh_process_t *process, thread_wait_kind_t kind, uint64_t key,
@@ -1003,9 +1005,7 @@ bh_thread_t *sched_pick_next_ready_l0(uint32_t core_id);
 // Context Switching
 void bh_thread_yield(void);
 void sched_on_timer_tick(void);
-#if SCHED_HAS_BUDGETS
 void sched_on_timer_event(void); /* the timer came before the next tick, see hal_timer_set_event() */
-#endif
 void sched_note_irq_origin(bool from_kernel);
 /* What the idle thread does. The boot context of each CPU ends here, as that thread. */
 void sched_idle_loop(void) __attribute__((noreturn));
@@ -1093,6 +1093,13 @@ kstatus_t sched_prepare(bh_thread_t *thread);
 kstatus_t sched_start_prepared(const bh_thread_t *thread);
 /* In ticks of this CPU, whose length the board decides. sched_ticks_for_ns() for a time. */
 void sched_sleep(uint64_t ticks);
+/* Until a value of the counter, and not only to the tick after it. THREAD_WAIT_FOREVER never comes.
+ * Somebody may wake the thread before. */
+void sched_sleep_until(uint64_t time);
+/* The time for sched_sleep_until() at which bh_ktime_now() has reached this */
+uint64_t sched_time_at_ns(uint64_t ns);
+/* The time of the tick that is so many after the last one, as sched_sleep() counts */
+uint64_t sched_time_after_ticks(uint64_t ticks);
 bh_thread_t *sched_find_thread_by_id(uint64_t tid);
 int sched_wake_tid(uint64_t tid);
 int sched_wake_tid_with_priority(uint64_t tid, uint32_t priority);

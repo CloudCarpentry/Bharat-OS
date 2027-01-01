@@ -176,7 +176,7 @@ static void test_idle_cpu_wakes_in_time(void) {
   for (uint32_t period = 0U; period < 5U; ++period) {
     const uint64_t from = start + period * 50300U * (uint64_t)US;
     run_with_timer(from + 10U * MS, false);
-    assert(rq_of(0U)->tick_stopped && g_event_at[0] == from + 50300U * US);
+    assert(rq_of(0U)->tick_stopped && g_timer_due[0] == from + 50300U * US);
     run_with_timer(from + 50300U * US, false);
     assert(sched_current_thread() == a && !rq_of(0U)->tick_stopped);
   }

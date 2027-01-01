@@ -1760,7 +1760,8 @@ static void test_lost_ticks_are_counted(void) {
   g_now += 5U * MS;
   assert(sched_get_ticks() == start + 5U && rq->total_ticks == start);
   sched_sleep(10U);
-  assert(sched_find_thread_slot_by_tid(busy->thread_id)->deadline.when == start + 15U);
+  assert(sched_find_thread_slot_by_tid(busy->thread_id)->deadline.when ==
+         sched_time_of_tick(rq, start + 15U));
 
   /* The one that interrupted the kernel is not counted twice */
   (void)busy_cpu();

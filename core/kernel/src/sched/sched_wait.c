@@ -64,7 +64,7 @@ void sched_block(void) {
 
     if (current->ipc_deadline_ticks > 0) {
       sched_deadline_begin(sched_find_thread_slot_by_tid(current->thread_id),
-                           current->ipc_deadline_ticks);
+                           sched_time_of_tick(sched_local_rq(), current->ipc_deadline_ticks));
     }
 
     /* Preserve the outgoing context until sched_switch_to saves it. Returning
@@ -74,7 +74,9 @@ void sched_block(void) {
   }
 }
 
-void sched_sleep(uint64_t ticks) {
+void sched_sleep(uint64_t ticks) { sched_sleep_until(sched_time_after_ticks(ticks)); }
+
+void sched_sleep_until(uint64_t time) {
   sched_rq_t *rq = sched_local_rq();
   bh_thread_t *current = rq->current_thread;
   if (!current || current == rq->idle_thread) {
@@ -87,9 +89,8 @@ void sched_sleep(uint64_t ticks) {
     return;
   }
 
-  const uint64_t now = sched_tick_now(rq);
   current->state = THREAD_STATE_SLEEPING;
-  sched_deadline_begin(slot, ticks < UINT64_MAX - now ? now + ticks : UINT64_MAX);
+  sched_deadline_begin(slot, time);
   /* As in sched_block(): stay current until sched_switch_to() saves the context,
    * or the thread wakes with stale registers. */
   sched_reschedule();
@@ -332,23 +333,25 @@ static bool wait_may_sleep(bh_thread_t *thread) {
 }
 
 kstatus_t thread_wait_finish(uint64_t ticks) {
+  return thread_wait_finish_until(sched_time_after_ticks(ticks));
+}
+
+kstatus_t thread_wait_finish_until(uint64_t time) {
   bh_thread_t *thread = sched_current_thread();
-  const uint64_t start = sched_get_ticks();
   for (;;) {
-    const uint64_t passed = sched_get_ticks() - start;
-    if (ticks != THREAD_WAIT_FOREVER && passed >= ticks) {
+    if (time != THREAD_WAIT_FOREVER && sched_time_now(sched_local_rq()) >= time) {
       if (wait_give_up(thread, false)) {
         return K_ERR_TIMEOUT;
       }
-      ticks = THREAD_WAIT_FOREVER; /* it has ended, or does so in a moment */
+      time = THREAD_WAIT_FOREVER; /* it has ended, or does so in a moment */
     }
     if (!wait_may_sleep(thread)) {
       return wait_result(thread);
     }
-    if (ticks == THREAD_WAIT_FOREVER) {
+    if (time == THREAD_WAIT_FOREVER) {
       sched_block();
     } else {
-      sched_sleep(ticks - passed);
+      sched_sleep_until(time);
     }
     thread->wait_asleep = false;
     sched_note_wakeup();

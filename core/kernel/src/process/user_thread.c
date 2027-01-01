@@ -133,13 +133,13 @@ kstatus_t user_thread_wait_for_end(const bh_process_t *process, uint64_t thread_
     return thread_wait_finish(THREAD_WAIT_FOREVER);
 }
 
-kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t ticks) {
+kstatus_t user_word_wait(uintptr_t address, uint32_t expected, uint32_t bits, uint64_t until) {
     /* Another thread changes the word first and then asks to wake us. It finds us, or we see
      * the new value here: both sides take the lock of the same bucket in between. */
     thread_wait_begin(THREAD_WAIT_WORD, address, bits);
     uint32_t value = 0U;
     bh_status_t copied = bh_copy_from_user(&value, (const void *)address, sizeof(value));
-    if (copied == BH_OK && value == expected) return thread_wait_finish(ticks);
+    if (copied == BH_OK && value == expected) return thread_wait_finish_until(until);
     const bool woken = thread_wait_cancel();
     if (copied != BH_OK) return bh_status_to_kstatus(copied);
     return woken ? K_OK : K_ERR_AGAIN;
@@ -153,7 +153,8 @@ kstatus_t user_thread_wait_word(uintptr_t request) {
         req.address > UINTPTR_MAX || req.address % sizeof(uint32_t) != 0U)
         return K_ERR_INVALID_ARG;
     return user_word_wait((uintptr_t)req.address, req.expected, UINT32_MAX,
-                          req.ticks == BH_WAIT_FOREVER ? THREAD_WAIT_FOREVER : req.ticks);
+                          req.ticks == BH_WAIT_FOREVER ? THREAD_WAIT_FOREVER
+                                                       : sched_time_after_ticks(req.ticks));
 }
 
 kstatus_t user_lock_wait(uintptr_t address, uint32_t expected, uint64_t holder, uint64_t ticks) {

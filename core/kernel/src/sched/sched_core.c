@@ -282,6 +282,7 @@ static kstatus_t sched_handle_reap(uint32_t current_cpu, sched_rq_t *rq, const s
 }
 
 static void sched_account_tick(uint32_t core);
+static void sched_wake_due(sched_rq_t *rq);
 
 void sched_note_irq_origin(bool from_kernel) {
   sched_rq_t *rq = sched_local_rq();
@@ -385,12 +386,11 @@ static void sched_serve_and_choose(sched_turn_t turn) {
   (void)bh_mk_drain_local(SCHED_FABRIC_DRAIN_BUDGET);
 
   sched_rq_t *rq = &g_cpu_locals[core].runqueue;
-#if SCHED_HAS_BUDGETS
   if (rq->timer_event) {
     rq->timer_event = false;
     sched_budget_tick(rq); /* may leave work for the next line */
+    sched_wake_due(rq);
   }
-#endif
   sched_run_irq_work(rq);
 
   #define SCHED_REMOTE_DRAIN_BUDGET 64U
@@ -522,7 +522,7 @@ void sched_pause_long_work(void) {
 #if SCHED_HAS_BUDGETS
   rq->paused_work++;
 #endif
-  if (rq->deferred_ticks != 0U || sched_timer_event_waits(rq) || rq->irq_work != NULL || rq->remote.resched_pending != 0U ||
+  if (rq->deferred_ticks != 0U || rq->timer_event || rq->irq_work != NULL || rq->remote.resched_pending != 0U ||
       (SCHED_HAS_OTHER_CPUS && !sched_cmd_ring_empty(&rq->remote.cmd_ring)) ||
       !sched_nobody_is_better(rq)) {
     /* What the scheduler itself cleans up is no part of this work */
@@ -549,13 +549,48 @@ void sched_budget_leave_kernel(const bh_thread_t *thread) {
              (rq->deferred_ticks != 0U || sched_budget_before_work(rq, thread))) {
     sched_serve_and_choose(SCHED_TURN_OVER);
   }
-  /* Also after a program without a budget, because one that had to rest may go on */
-  if (sched_timer_event_waits(sched_local_rq())) sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
   hal_irq_restore(irq_state);
 }
 #endif
 
+/* The time of a thread is not over because another one wakes, unless that one is better */
+static void sched_serve_event_and_choose(const sched_rq_t *rq) {
+  sched_serve_and_choose(rq->deferred_ticks != 0U ? SCHED_TURN_INTERRUPTED : SCHED_TURN_PAUSED);
+}
 
+void sched_serve_timer_event(void) {
+  hal_irq_state_t irq_state = hal_irq_save_disable();
+  const sched_rq_t *rq = sched_local_rq();
+  if (rq->timer_event) {
+    sched_serve_event_and_choose(rq);
+  }
+  hal_irq_restore(irq_state);
+}
+
+/* More threads than this do not wake in one go, because interrupts are off meanwhile. The timer
+ * interrupts again at once for the others. */
+#define SCHED_WAKE_AT_ONCE 16U
+
+static void sched_wake_due(sched_rq_t *rq) {
+  const sched_deadline_t *first = sched_deadline_first(&rq->deadlines);
+  const uint64_t now = first ? sched_time_now(rq) : 0U;
+  for (uint32_t i = 0; i < SCHED_WAKE_AT_ONCE && first && first->when <= now; ++i) {
+    thread_slot_t *slot = list_entry(first, thread_slot_t, deadline);
+    sched_deadline_end(slot);
+    if (slot->thread.state == THREAD_STATE_SLEEPING) {
+      sched_wake_tid(slot->thread.thread_id);
+    } else if (slot->thread.state == THREAD_STATE_BLOCKED && slot->thread.ipc_deadline_ticks > 0) {
+      slot->thread.ipc_wakeup_reason = -3; // IPC_ERR_WOULD_BLOCK or TIMEOUT
+      slot->thread.ipc_deadline_ticks = 0;
+
+      /* It stays linked in its wait queue, which another CPU may be walking, and
+       * unlinks itself under the queue's lock when it runs. */
+      sched_wake_tid(slot->thread.thread_id);
+    } /* else another CPU gave it a message, and its request to wake it is on its way */
+    first = sched_deadline_first(&rq->deadlines);
+  }
+  sched_set_timer(rq);
+}
 
 /* Advance time by one tick, and by those that were lost before it, and wake threads whose deadline has passed. */
 static void sched_account_tick(uint32_t core) {
@@ -573,21 +608,7 @@ static void sched_account_tick(uint32_t core) {
     ipc_async_check_timeouts(g_cpu_locals[core].runqueue.total_ticks);
   }
 
-  sched_deadline_t *next;
-  while ((next = sched_deadline_first(&rq->deadlines)) != NULL && next->when <= rq->total_ticks) {
-    thread_slot_t *slot = list_entry(next, thread_slot_t, deadline);
-    sched_deadline_end(slot);
-    if (slot->thread.state == THREAD_STATE_SLEEPING) {
-      sched_wake_tid(slot->thread.thread_id);
-    } else if (slot->thread.state == THREAD_STATE_BLOCKED && slot->thread.ipc_deadline_ticks > 0) {
-      slot->thread.ipc_wakeup_reason = -3; // IPC_ERR_WOULD_BLOCK or TIMEOUT
-      slot->thread.ipc_deadline_ticks = 0;
-
-      /* It stays linked in its wait queue, which another CPU may be walking, and
-       * unlinks itself under the queue's lock when it runs. */
-      sched_wake_tid(slot->thread.thread_id);
-    } /* else another CPU gave it a message, and its request to wake it is on its way */
-  }
+  sched_wake_due(rq);
 }
 
 /* Kernel code may hold any spinlock, so an interrupt that arrives in it must neither
@@ -615,7 +636,7 @@ static void sched_idle_irq_end(sched_rq_t *rq, bool idle) {
     return;
   }
   hal_irq_state_t irq_state = hal_irq_save_disable();
-  while (rq->idle_irq_pending || rq->deferred_ticks != 0U || sched_timer_event_waits(rq)) {
+  while (rq->idle_irq_pending || rq->deferred_ticks != 0U || rq->timer_event) {
     rq->idle_irq_pending = false;
     sched_reschedule();
   }
@@ -657,7 +678,7 @@ void sched_on_timer_tick(void) {
   /* Replayed at the next reschedule */
   if (sched_interrupted_kernel(rq)) {
     rq->deferred_ticks++;
-    sched_budget_set_timer(rq); /* the next tick took its place */
+    sched_set_timer(rq); /* the next tick took its place */
     return;
   }
   bool idle = sched_idle_irq_begin(rq);
@@ -665,7 +686,6 @@ void sched_on_timer_tick(void) {
   sched_idle_irq_end(rq, idle);
 }
 
-#if SCHED_HAS_BUDGETS
 void sched_on_timer_event(void) {
   sched_rq_t *rq = sched_local_rq();
   rq->timer_event = true;
@@ -673,10 +693,9 @@ void sched_on_timer_event(void) {
     return; /* served when the thread leaves the kernel, or gives up the CPU */
   }
   bool idle = sched_idle_irq_begin(rq);
-  sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
+  sched_serve_event_and_choose(rq);
   sched_idle_irq_end(rq, idle);
 }
-#endif
 
 static void sched_serve_tick(void) {
   uint32_t core = sched_current_core_or_panic();
@@ -727,7 +746,7 @@ static void sched_serve_tick(void) {
   }
   sched_budget_set_timer(rq);
   /* Somebody is to be told about a deadline, or an exception of the thread kept an event */
-  if (SCHED_HAS_BUDGETS && (rq->irq_work != NULL || sched_timer_event_waits(rq))) {
+  if ((SCHED_HAS_BUDGETS && rq->irq_work != NULL) || rq->timer_event) {
     sched_serve_and_choose(SCHED_TURN_INTERRUPTED);
     return;
   }
@@ -754,7 +773,8 @@ static void sched_serve_tick(void) {
           if (slot) {
               // Suspend the thread until the start of the next period
               current->state = THREAD_STATE_SLEEPING;
-              sched_deadline_begin(slot, current->absolute_deadline_ticks - current->rt_attr.deadline_ticks);
+              sched_deadline_begin(slot, sched_time_of_tick(rq, current->absolute_deadline_ticks -
+                                                                current->rt_attr.deadline_ticks));
           }
           sched_reschedule();
           return;

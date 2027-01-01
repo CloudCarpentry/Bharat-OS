@@ -50,6 +50,7 @@ void hal_send_ipi_payload(uint32_t cpu, uint64_t payload) { (void)payload; g_run
 int hal_timer_tick_start(uint32_t hz) { (void)hz; return 0; }
 uint64_t hal_timer_read_counter(void) { return g_now; }
 uint64_t hal_timer_read_freq(void) { return BH_KTIME_NS_PER_SEC; }
+bool hal_timer_ns_to_ticks_ceil(uint64_t ns, uint64_t hz, uint64_t *out) { (void)hz; *out = ns; return true; }
 static hal_timer_caps_t g_timer_caps = {.rate = HAL_TIMER_RATE_STATED};
 const hal_timer_caps_t *hal_timer_get_capabilities(void) { return &g_timer_caps; }
 void hal_cpu_wait_for_interrupt(void) { hal_cpu_halt(); }
@@ -65,7 +66,6 @@ void hal_timer_set_next_tick(uint64_t when) {
   g_tick_at[g_cpu] = when;
   g_timer_programmed++;
 }
-#if SCHED_HAS_BUDGETS
 static uint64_t g_event_at[MAX_CPUS]; /* before the next tick. 0: none */
 static uint32_t g_events;
 static uint64_t next_tick_of(uint32_t cpu) {
@@ -76,7 +76,7 @@ void hal_timer_set_event(uint64_t when) {
   if (when < next_tick_of(g_cpu)) g_event_at[g_cpu] = when != 0U ? when : 1U;
 }
 /* Lets the timer of this CPU interrupt whatever runs, also some thread in the kernel, until end */
-static void run_with_timer(uint64_t end, bool in_kernel) {
+static inline void run_with_timer(uint64_t end, bool in_kernel) {
   const sched_rq_t *rq = &g_cpu_locals[g_cpu].runqueue;
   for (;;) {
     const uint64_t due = next_tick_of(g_cpu), event = g_event_at[g_cpu];
@@ -98,7 +98,6 @@ static void run_with_timer(uint64_t end, bool in_kernel) {
   }
   g_now = end;
 }
-#endif
 void arch_cpu_relax(void) {}
 void kernel_panic(const char *msg) {
   fprintf(stderr, "panic: %s\n", msg);
