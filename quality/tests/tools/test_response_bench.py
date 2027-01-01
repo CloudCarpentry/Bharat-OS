@@ -57,7 +57,8 @@ class ResponseBenchTest(unittest.TestCase):
 
     def test_no_device_and_no_budgets_are_no_failure(self):
         none = guest(periods=False).replace("device 100 1 2 3 4000", "device 0 0 0 0 0").replace(
-            "over_budget 100 1 2 3 4000", "over_budget 0 0 0 0 0")
+            "over_budget 100 1 2 3 4000", "over_budget 0 0 0 0 0").replace(
+            "event 100 1 2 3 4000", "event 0 0 0 0 0")
         self.assertEqual(parse_response(none, periods=False)["holds"]["over_budget"]["samples"], 0)
 
     def test_keeps_the_longest_of_all_boots_and_where_it_was(self):

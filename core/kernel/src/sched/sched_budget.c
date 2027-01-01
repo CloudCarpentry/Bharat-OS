@@ -107,9 +107,16 @@ static const uint32_t g_system_us[] = {BHARAT_SCHED_SYSTEM_BUDGET_US};
 static const uint32_t g_lock_us[] = {BHARAT_SCHED_LOCK_BUDGET_US};
 #endif
 
+/*
+ * The timer of the CPU interrupts when the time of the running thread is used up and when a period
+ * starts, so budgets do not wait for a tick. There are so few of them that the first one is found by
+ * looking at all, and only when a period has started. If an interrupt is lost, the next tick does
+ * its work. One that comes too early changes nothing and sets the timer again.
+ */
 typedef struct {
     uint32_t over; /* set by any CPU: these budgets have no program any more */
     uint32_t used; /* how many programs have one */
+    uint64_t starts; /* the first period to start, or earlier */
     budget_t of[SLOTS];
     watcher_t watchers[SLOTS];
 #if SCHED_KEEPS_SYSTEM_TIME
@@ -395,6 +402,10 @@ void sched_budget_look(sched_rq_t *rq) {
     if (budget_of(rq->current_thread, hal_cpu_get_id()) != NONE || is_lent(rq->current_thread)) sched_charge_time(rq);
 }
 
+static void note_time(uint64_t *first, uint64_t time) {
+    if (time < *first) *first = time;
+}
+
 void sched_budget_tick(sched_rq_t *rq) {
     const uint32_t cpu = hal_cpu_get_id();
     cpu_budgets_t *budgets = &g_budgets[cpu];
@@ -409,13 +420,19 @@ void sched_budget_tick(sched_rq_t *rq) {
 #if SCHED_KEEPS_SYSTEM_TIME
     if (renew(&budgets->system, now)) rq->ready_added = true;
 #endif
+    budgets->starts = UINT64_MAX;
     for (uint32_t i = 1U; i < SLOTS; ++i) {
         budget_t *budget = &budgets->of[i];
-        if (!budget->used || now < budget->next) continue;
+        if (!budget->used) continue;
+        if (now < budget->next) {
+            note_time(&budgets->starts, budget->next);
+            continue;
+        }
         /* More than one only after a long sleep of the CPU, or of its clock */
         const uint64_t late = now - budget->next;
         const uint64_t periods = late < budget->period ? 1U : 1U + late / budget->period;
         budget->next += periods * budget->period;
+        note_time(&budgets->starts, budget->next);
         const uint32_t missed = budget->periodic ? (uint32_t)periods - (budget->done ? 1U : 0U) : 0U;
         if (missed != 0U) {
             budget->missed += missed;
@@ -509,24 +526,76 @@ static uint64_t ticks_until(const sched_rq_t *rq, uint64_t time) {
     return (time - last + rq->tick_length - 1U) / rq->tick_length;
 }
 
-uint64_t sched_budget_next_tick(const sched_rq_t *rq) {
-    const cpu_budgets_t *budgets = &g_budgets[hal_cpu_get_id()];
+/* When somebody may run again on an idle CPU, or misses a deadline. UINT64_MAX is never. */
+static uint64_t ends_idle(const cpu_budgets_t *budgets) {
     uint64_t next = UINT64_MAX;
     bool rests = false;
     for (uint32_t i = 1U; budgets->used != 0U && i < SLOTS; ++i) {
         const budget_t *budget = &budgets->of[i];
         const bool rest_ends = budget->resting && !list_empty(&budget->waiting);
         const bool has_deadline = budget->periodic && !budget->done;
-        if (budget->used && (rest_ends || has_deadline) && budget->next < next) next = budget->next;
+        if (budget->used && (rest_ends || has_deadline)) note_time(&next, budget->next);
         rests = rests || rest_ends;
     }
 #if SCHED_LIMITS_LENT
     /* One of those that rest may have a lock */
-    if (rests && budgets->lock.used_up && budgets->lock.next < next) next = budgets->lock.next;
+    if (rests && budgets->lock.used_up) note_time(&next, budgets->lock.next);
 #else
     (void)rests;
 #endif
+    return next;
+}
+
+uint64_t sched_budget_next_tick(const sched_rq_t *rq) {
+    const uint64_t next = ends_idle(&g_budgets[hal_cpu_get_id()]);
     return next == UINT64_MAX ? next : sched_tick_now(rq) + ticks_until(rq, next);
+}
+
+/* When the time that the running thread uses will be used up. It is charged from charged_until on. */
+static uint64_t runs_out(const sched_rq_t *rq, uint32_t cpu) {
+    const cpu_budgets_t *budgets = &g_budgets[cpu];
+    const bh_thread_t *current = rq->current_thread;
+    const uint32_t which = budget_of(current, cpu);
+#if SCHED_LIMITS_LENT
+    if (uses_lock_time(current, cpu)) return rq->charged_until + (uint64_t)budgets->lock.left;
+#endif
+    if (which != NONE) {
+        const budget_t *budget = &budgets->of[which];
+        return budget->resting ? UINT64_MAX : rq->charged_until + (uint64_t)budget->left;
+    }
+#if SCHED_KEEPS_SYSTEM_TIME
+    if (current && current != rq->idle_thread && budgets->system.full != 0 && !budgets->system.used_up &&
+        is_system_work(current, cpu)) return rq->charged_until + (uint64_t)budgets->system.left;
+#endif
+    return UINT64_MAX;
+}
+
+static __attribute__((noinline)) void set_timer(const sched_rq_t *rq, uint32_t cpu) {
+    const cpu_budgets_t *budgets = &g_budgets[cpu];
+    uint64_t next;
+    if (rq->tick_stopped) {
+        next = ends_idle(budgets);
+    } else {
+        next = runs_out(rq, cpu);
+        if (budgets->used != 0U) note_time(&next, budgets->starts);
+#if SCHED_KEEPS_SYSTEM_TIME
+        if (budgets->system.used_up) note_time(&next, budgets->system.next);
+#endif
+#if SCHED_LIMITS_LENT
+        if (budgets->lock.used_up) note_time(&next, budgets->lock.next);
+#endif
+    }
+    hal_timer_set_event(next);
+}
+
+void sched_budget_set_timer(sched_rq_t *rq) {
+    const uint32_t cpu = hal_cpu_get_id();
+#if SCHED_LIMITS_LENT
+    if (g_budgets[cpu].used == 0U && !g_budgets[cpu].lock.started) return;
+#else
+    if (g_budgets[cpu].used == 0U) return;
+#endif
+    if (rq->tick_running && !rq->timer_event) set_timer(rq, cpu);
 }
 
 static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint64_t program_id,
@@ -562,6 +631,8 @@ static kstatus_t reserve_here(cpu_budgets_t *budgets, uint32_t giver, uint64_t p
     give_share(from, budget, share);
     budget->left = budget->full;
     budget->next = hal_timer_read_counter() + budget->period;
+    if (budgets->used == 0U) budgets->starts = budget->next;
+    note_time(&budgets->starts, budget->next);
     budgets->used++;
     *out = (uint8_t)mine;
     return K_OK;
@@ -584,6 +655,7 @@ kstatus_t sched_budget_reserve(const bh_process_t *launcher, uint64_t program_id
         status = K_ERR_DENIED;
     } else {
         status = reserve_here(&g_budgets[cpu], giver, program_id, budget_us, period_us, out);
+        sched_budget_set_timer(sched_local_rq()); /* the giver has less now */
     }
     hal_irq_restore(irq_state);
     return status;

@@ -367,10 +367,30 @@ static void test_nested(void) {
   assert(g_urgent->wait_kind == THREAD_WAIT_NONE && g_urgent->wait_status == K_OK);
 }
 
+/* The timer ends this time too: no step more than 2 ms in every 10 ms */
+static void test_ends_between_ticks(void) {
+  set_up(1U, 4U, 0U, 7900U);
+  move_to(add_thread(7U), 1U); /* more important than the holder without the lock */
+  comes_to_wait(g_urgent, &g_locks[0]);
+  compute_for(20U);
+  g_cpu = 1U;
+  sched_reschedule();
+  run_with_timer(g_now + 30U * BH_KTIME_NS_PER_MS, false);
+  uint32_t holder = time_us(g_holder), rival = time_us(g_rival);
+  run_with_timer(g_now + 1000U * (uint64_t)BH_KTIME_NS_PER_MS, false);
+  sched_charge_time(rq_of(1U));
+  holder = time_us(g_holder) - holder;
+  rival = time_us(g_rival) - rival;
+  assert(holder == 200000U && rival == 790000U);
+  assert(g_events <= 103U * 5U);
+  g_cpu = 0U;
+}
+
 int main(void) {
   test_no_program_gets_it();
   test_holder_without_budget();
   test_same_cpu();
+  test_ends_between_ticks();
   test_cpu_without_lock_time();
   test_holder_that_rests();
   test_budget_with_a_long_period();

@@ -120,7 +120,11 @@ void sched_budget_look(sched_rq_t *rq);
 void sched_budget_tick(sched_rq_t *rq); /* starts new periods */
 /* The tick at which a resting thread may go on or a deadline ends, or UINT64_MAX */
 uint64_t sched_budget_next_tick(const sched_rq_t *rq);
-/* A program with a budget goes back to its own code: serves the ticks of its system call. */
+/* Lets the timer interrupt this CPU when the time of the running thread is used up or a period
+ * starts, if that is before the next tick. After each change of who runs, and after each tick. */
+void sched_budget_set_timer(sched_rq_t *rq);
+static inline bool sched_timer_event_waits(const sched_rq_t *rq) { return rq->timer_event; }
+/* A program goes back to its own code: serves what came during its system call for a budget. */
 void sched_budget_leave_kernel(const bh_thread_t *thread);
 /* Long work that pauses lets real-time programs with a budget run first, whatever its priority.
  * Their time is limited, so the work goes on. One without a budget could stop it forever, and with
@@ -153,6 +157,8 @@ static inline void sched_budget_charge(sched_rq_t *rq, uint64_t steps) { (void)r
 static inline void sched_budget_look(sched_rq_t *rq) { (void)rq; }
 static inline void sched_budget_tick(sched_rq_t *rq) { (void)rq; }
 static inline uint64_t sched_budget_next_tick(const sched_rq_t *rq) { (void)rq; return UINT64_MAX; }
+static inline void sched_budget_set_timer(sched_rq_t *rq) { (void)rq; }
+static inline bool sched_timer_event_waits(const sched_rq_t *rq) { (void)rq; return false; }
 static inline void sched_budget_leave_kernel(const bh_thread_t *thread) { (void)thread; }
 static inline void sched_budget_reset(void) {}
 #endif

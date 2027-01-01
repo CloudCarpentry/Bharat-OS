@@ -35,9 +35,10 @@ enum {
   /* What an interrupt takes from a program with a real-time priority, until the program goes on or
    * another thread does. It is charged to that program. */
   HOLD_TICK,
+  HOLD_EVENT,   /* the timer, for the end or the start of a time budget */
   HOLD_MESSAGE, /* of another CPU */
   HOLD_DEVICE,
-  HOLD_WINDOW, /* all three together in HOLD_WINDOW_NS, where anything was taken */
+  HOLD_WINDOW, /* all of these together in HOLD_WINDOW_NS, where anything was taken */
   HOLD_OVER,   /* how much longer than its budget a program ran in one period */
   HOLD_KINDS
 };
@@ -62,7 +63,7 @@ typedef struct {
   uint64_t in_kernel;      /* the same */
   uintptr_t reason;
   uint64_t taken_since; /* from a program with a real-time priority, or 0 */
-  uint32_t taken_by;    /* HOLD_TICK, HOLD_MESSAGE or HOLD_DEVICE */
+  uint32_t taken_by;    /* HOLD_TICK to HOLD_DEVICE */
   uint64_t window;      /* number of the current one */
   uint64_t taken_in_window;
   uint32_t locks;
@@ -255,6 +256,15 @@ void __wrap_sched_on_timer_tick(void) {
   __real_sched_on_timer_tick();
 }
 
+#if SCHED_HAS_BUDGETS
+void __real_sched_on_timer_event(void);
+void __wrap_sched_on_timer_event(void);
+void __wrap_sched_on_timer_event(void) {
+  interrupt_is(HOLD_EVENT);
+  __real_sched_on_timer_event();
+}
+#endif
+
 void __real_sched_handle_ipi(hal_ipi_reason_t reason);
 void __wrap_sched_handle_ipi(hal_ipi_reason_t reason);
 void __wrap_sched_handle_ipi(hal_ipi_reason_t reason) {
@@ -366,7 +376,7 @@ static size_t put_number(char *line, size_t n, uint64_t value, uint32_t base) {
 /* Name, samples, p50, p95, p99 and the longest in nanoseconds, and where in hexadecimal */
 static void report(uint32_t kind, uint32_t round) {
   static const char *const names[HOLD_KINDS] = {"interrupts_off", "lock_held", "in_kernel", "tick",
-                                                 "message", "device", "window", "over_budget"};
+                                                 "event", "message", "device", "window", "over_budget"};
   static const uint32_t percents[] = {50U, 95U, 99U};
   static uint64_t samples[HOLD_PLACES];
   uint64_t count = 0U, longest = 0U;

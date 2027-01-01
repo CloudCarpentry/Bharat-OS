@@ -229,6 +229,30 @@ static void test_a_flood_of_system_calls(void) {
   assert(time_us(program) >= 78000U && time_us(service) >= 20000U && a != s);
 }
 
+/* The time of the system ends, and begins again, also between two ticks */
+static void test_ends_between_ticks(void) {
+  begin();
+  bh_thread_t *s = add_thread(process_create("service"), 24U);
+  bh_process_t *program = process_create("program");
+  bh_thread_t *a = add_thread(program, 10U);
+  sched_reschedule();
+  run_with_timer(g_now + MS / 2U, false); /* so that no period starts at a tick */
+  const uint64_t start = g_now;
+  assert(give(&g_first, program, 8000U) == K_OK);
+  for (uint32_t i = 0; i < 20U; ++i) {
+    const uint64_t from = start + i * 10U * MS;
+    /* The first time it is charged from its last tick on */
+    run_with_timer(from + (i == 0U ? 3U * MS / 2U : 2U * MS) - 1U, false);
+    assert(sched_current_thread() == s);
+    run_with_timer(from + 2U * MS, false);
+    assert(sched_current_thread() == a);
+    run_with_timer(from + 10U * MS - 1U, false);
+    assert(i == 0U || sched_current_thread() == a);
+    run_with_timer(from + 10U * MS, false);
+    assert(sched_current_thread() == s);
+  }
+}
+
 int main(void) {
   test_no_program_gets_it();
   test_each_cpu_has_its_own();
@@ -238,5 +262,6 @@ int main(void) {
   test_only_budgets_come_before_the_system();
   test_a_cpu_that_keeps_nothing();
   test_a_flood_of_system_calls();
+  test_ends_between_ticks();
   return 0;
 }

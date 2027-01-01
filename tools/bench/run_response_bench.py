@@ -46,7 +46,8 @@ WAITS = {"wake": "Woken by another CPU",
 HOLDS = {"interrupts_off": "Interrupts off", "lock_held": "Spinlock held",
          "in_kernel": "In the kernel without a thread switch"}
 # What a program with a real-time priority pays for although it did not ask for it
-TAKEN = {"tick": "A tick", "message": "A message of another CPU", "device": "A device",
+TAKEN = {"tick": "A tick", "event": "The timer for a budget",
+         "message": "A message of another CPU", "device": "A device",
          "window": "All of these in 10 ms", "over_budget": "Ran on after its budget was used up"}
 HOLD = re.compile(r"RESPONSE_BENCH_HOLD: (\w+) (\d+) (\d+) (\d+) (\d+) (\d+) ([0-9a-f]+)\s*$")
 MISSED = re.compile(r"RESPONSE_BENCH_MISSED: (\w+) (\d+)\s*$")
@@ -77,7 +78,7 @@ def parse_response(output: str, periods: bool) -> dict:
         elif match := HOLD.search(line):
             samples, *times = (int(match.group(i)) for i in range(2, 7))
             # No device interrupts these CPUs today, and without budgets nobody uses one up
-            may_be_none = {"device"} if periods else {"device", "over_budget"}
+            may_be_none = {"device"} if periods else {"device", "event", "over_budget"}
             if (samples == 0 and match.group(1) not in may_be_none) or times != sorted(times):
                 raise ValueError(f"not possible: {line.strip()}")
             result["holds"][match.group(1)] = {

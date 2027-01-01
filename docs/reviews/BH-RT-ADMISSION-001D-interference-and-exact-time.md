@@ -8,6 +8,8 @@ All numbers are from QEMU. Nothing here is a proven longest time, a time of a re
 
 ## In short
 
+- **Since step 4a of the plan, budgets end when they are used up** and no longer at the next tick. [What changed](#after-step-4a)
+  is at the end of the measurements. The next four points are from before that step.
 - **Budgets hold on average, not in each period.** A program is stopped at a tick, so it runs up to one tick longer than it may.
   Counted without the noise of the emulator that is 0.49 ms in the median and 1.07 ms at most, with a tick of 1 ms.
 - **That lateness is the largest part of the model that better timers remove.** With it, not even the MIX conveyor of part C can be
@@ -29,8 +31,8 @@ All numbers are from QEMU. Nothing here is a proven longest time, a time of a re
 |---|---|---|---|
 | 1 | Its own work | Enforced | Its budget. Whether the budget is enough is for the product to measure |
 | 2 | More urgent programs with a budget on the same CPU | Enforced | Their budgets, on average over the periods |
-| 3 | The same, inside one period | Measured | Each can run over by up to a tick and the rest of its system call. The next period pays |
-| 4 | System programs, and threads of the kernel | Enforced, on average | `BHARAT_SCHED_SYSTEM_BUDGET_US`, only if the product sets it. The kernel notices the end at a tick |
+| 3 | The same, inside one period | Measured | Each can run over until the timer interrupts and its system call ends. Before step 4a it was up to a tick more. The next period pays |
+| 4 | System programs, and threads of the kernel | Enforced, on average | `BHARAT_SCHED_SYSTEM_BUDGET_US`, only if the product sets it. The timer interrupts at the end, and the kernel acts once it can |
 | 5 | A more urgent program without a budget | Enforced | `BHARAT_SCHED_BUDGET_REQUIRED` refuses the priority. Without the option: not limited |
 | 6 | Programs of lower priority, while the program wants to run | Enforced | They do not run, except for lines 9 to 11 |
 | 7 | The tick | Measured | It is charged to the program. Its rate is fixed, but before step 3 of the plan each one looked at every sleeping thread of the CPU |
@@ -115,9 +117,58 @@ machine use far less than their budgets, and the machine can miss several period
 in time, the 6 ms shrink to the late handling of an interrupt for each, and what decides is the longest work of the kernel in one
 piece. A product that needs proof has two ways today: give away less of the CPU, or use longer periods.
 
+### After step 4a
+
+The timer now interrupts when a budget is used up. The same test with counted instructions, one boot before and one after, in µs:
+
+| Profile | What | Kernel | p50 | p95 | p99 | Longest |
+|---|---|---|---:|---:|---:|---:|
+| Mixed | Ran on after its budget was used up | before | 24.6 | 1,010 | 1,010 | 1,010 |
+| Mixed | Ran on after its budget was used up | after | 16.4 | 164 | 168 | 168 |
+| Real time | Ran on after its budget was used up | before | 524 | 983 | 983 | 1,002 |
+| Real time | Ran on after its budget was used up | after | 45.1 | 117 | 117 | 117 |
+| Mixed | The timer for a budget | after | 65.5 | 213 | 246 | 340 |
+| Real time | The timer for a budget | after | 22.5 | 29.0 | 29.0 | 29.0 |
+
+**In emulated time** the gain is smaller, because the emulator makes each piece of kernel work many times longer. Three boots before and
+three after, on the same computer, in µs:
+
+| Profile | What | Kernel | p50 | p95 | p99 | Longest |
+|---|---|---|---:|---:|---:|---:|
+| Mixed | Ran on after its budget was used up | before | 655 | 1,704 | 2,097 | 5,627 |
+| Mixed | Ran on after its budget was used up | after | 393 | 1,311 | 1,704 | 2,372 |
+| Real time | Ran on after its budget was used up | before | 721 | 1,704 | 1,966 | 2,485 |
+| Real time | Ran on after its budget was used up | after | 492 | 1,311 | 1,835 | 2,741 |
+
+The median start of a period beside other programs was 0.8 to 2.8 ms late in these boots before the change, and 0.9 to 3.0 ms after it.
+In the real-time profile 4 of 1,500 periods were too late before and 2 after, in the mixed one none.
+
+- **What is left is the kernel itself**: the way from the interrupt to the switch, or the system call that the program was in.
+  Another boot of the same kernel had 216 µs as its longest time in the mixed profile, and 118 µs in the real-time one.
+- **The start of a period is as late as before.** A program that waits for it sleeps until a tick. Step 4b changes that. In this
+  benchmark the start depends on how the periods lie between the ticks, so the median of single boots differs a lot, before and after.
+- **The timer interrupts up to twice more in each period of a program**, for its end and its start, and not at all if that is at a
+  tick.
+
+**The calculation for the MIX conveyor again**, with 0.22 ms for each more urgent program that runs over, and a start that is a tick
+late:
+
+| Program | Left for the kernel | Late start and overruns before | now | with exact sleeps, step 4b |
+|---|---:|---:|---:|---:|
+| Supervisor | 8.7 ms | 1.0 ms | 1.0 ms | 0 ms |
+| Load | 5.7 ms | 2.0 ms | 1.2 ms | 0.2 ms |
+| Simulator | 4.2 ms | 3.0 ms | 1.4 ms | 0.4 ms |
+| Actuator manager | 3.2 ms | 4.0 ms | 1.7 ms | 0.7 ms |
+| Controller | 2.2 ms | 5.0 ms | 1.9 ms | 0.9 ms |
+| Sensor hub | 1.2 ms | 6.0 ms | 2.1 ms | 1.1 ms |
+
+**The calculation still refuses the set**, now because of the sensor hub alone if nothing else is added. The longest work of the
+kernel in one piece has to be added, and that was up to 1.4 ms here. Then the controller does not fit either, and step 4b
+alone will not change that for these two. So the next step for a product is that kernel work, or a little less of the CPU for its programs.
+
 ## The plan for ADR-060
 
-ADR-060 was **accepted** on 2026-12-31, with the answers below. Steps 1 to 3 are built. Each other step is a pull request of its own.
+ADR-060 was **accepted** on 2026-12-31, with the answers below. Steps 1 to 4a are built. Each other step is a pull request of its own.
 
 ### What the code did before step 1
 
@@ -145,7 +196,7 @@ each change.
 | **1. BH-KRN-007A**, units and the clock | Correct names. One conversion for each direction, that rounds up and cannot overflow. The clock says where its rate comes from: from the hardware, measured, or guessed. With a guessed rate, requests for budgets fail | Host tests of the conversions at 100, 250, 500 and 1,000 ticks and at the clock rates of all boards. A boot with a hidden rate refuses budgets and still runs other programs. Same number of instructions for the calls of the kernel |
 | **2. BH-KRN-007C**, one absolute time for each CPU | `hal_timer_set_deadline(steps)`: the comparator of ARM, `stimecmp` or the firmware on RISC-V, the TSC deadline on x86_64, and the countdown where there is nothing better. A time in the past interrupts at once | A test on each port sets times that are near, far, past and behind a wrap, and no interrupt is early. The tick runs on top of it, and all existing boots pass |
 | **3. BH-KRN-007B**, one queue for each CPU | The next thing that a CPU has to do at a time. The entry is in the thread or the budget, so there is no memory to run out of. An ordered list for small kernels, a heap for others. Only the CPU itself changes its queue, others send a message | Host tests with random orders against a simple model, moves between CPUs, a stopped CPU. No list is walked in a tick any more. Size on RISC-V 32 before and after |
-| **4a. BH-KRN-007F**, budgets | The end of a budget, of the time for the system and of the time for locks, and the start of a period use the queue | The overrun in the test above falls from a tick to the length of an interrupt. The MIX calculation is done again |
+| **4a. BH-KRN-007F**, budgets | The end of a budget, of the time for the system and of the time for locks, and the start of a period use the queue | The overrun in the test above falls from a tick to the length of an interrupt. The MIX calculation is done again. [Done](#after-step-4a). A CPU has at most 7 budgets, so it remembers their first time and needs no queue for them |
 | **4b. BH-KRN-007F**, sleeps and time limits | Sleeps, waits, messages, futexes and turns. The meaning of the interface stays | Nothing ends early, on all ports. Fewer interrupts on a CPU that computes alone |
 
 Why the clock comes before the queue: a queue of exact times on a clock with a guessed rate is exactly wrong. Why the comparator comes
@@ -195,7 +246,7 @@ On 2026-12-31: all as proposed.
 | Admitted budgets, affinity and isolation, and overload for RT, GP and MIX | Built and tested in QEMU. GP has no budgets by design |
 | The owner approves the policy | Done, on 2026-12-31 |
 | No interference from GP | Shown for CPU time. Not for lines 12, 13, 15 and 16 of the model |
-| No escape from a budget | Shown on average over the periods. Inside one period a tick is possible |
+| No escape from a budget | Shown on average over the periods. Inside one period only work of the kernel in one piece makes it longer, 0.22 ms at most in QEMU |
 | Semantics of priority inheritance, messages about missed deadlines | Done |
 | Four CPUs in QEMU, p95 and p99 | Done |
 | A proven longest time | Not claimed |
