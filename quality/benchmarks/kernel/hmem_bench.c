@@ -1,6 +1,8 @@
 #include "console/console_core.h"
+#include "hal/hal.h"
 #include "lib/base/string.h"
 #include "mm/hmem.h"
+#include "mm/mem_account.h"
 #include "slab.h"
 #include "time/ktime.h"
 
@@ -39,6 +41,64 @@ static void emit(const char *key, uint64_t value) {
   KPRINT("\n");
 }
 
+static bool run_hmem_quota_check(void) {
+  bharat_hmem_desc_v1_t desc = {
+      .version = BH_HMEM_DESC_VERSION_1,
+      .struct_size = sizeof(bharat_hmem_desc_v1_t),
+      .size = BENCH_SIZE,
+      .alignment = 64U,
+      .usage_flags = BH_HMEM_USAGE_CPU_READ | BH_HMEM_USAGE_CPU_WRITE,
+      .property_flags = BH_HMEM_PROP_CPU_COHERENT,
+      .preferred_domain = BH_HMEM_DOMAIN_SYSTEM,
+  };
+  const size_t metadata = sizeof(bh_hmem_t) + sizeof(vm_object_t);
+  const size_t charge = BENCH_SIZE + metadata;
+  mem_account_t *first_account = mem_account_create(charge);
+  mem_account_t *second_account = mem_account_create(charge);
+  bh_hmem_t *first = NULL;
+  bh_hmem_t *second = NULL;
+  bh_hmem_t *independent = NULL;
+  const uint64_t rights =
+      BH_HMEM_RIGHT_READ | BH_HMEM_RIGHT_WRITE | BH_HMEM_RIGHT_MAP_CPU;
+  bool passed = false;
+
+  if (first_account == NULL || second_account == NULL) goto cleanup;
+  emit("HMEM_METADATA_BYTES", metadata);
+  emit("QUOTA_LIMIT_BYTES", charge);
+  emit("QUOTA_BEFORE_BYTES", first_account->used);
+  if (bh_hmem_create_object(&desc, rights, hal_cpu_get_id(), first_account,
+                            &first) != K_OK) {
+    goto cleanup;
+  }
+  emit("QUOTA_AFTER_ALLOC_BYTES", first_account->used);
+  if (first_account->used != charge ||
+      bh_hmem_create_object(&desc, rights, hal_cpu_get_id(), first_account,
+                            &second) != K_ERR_QUOTA_EXCEEDED ||
+      bh_hmem_create_object(&desc, rights, hal_cpu_get_id(), second_account,
+                            &independent) != K_OK) {
+    goto cleanup;
+  }
+  emit("QUOTA_SECOND_ALLOC_REJECTED", second == NULL);
+  emit("QUOTA_INDEPENDENT_ACCOUNT", second_account->used == charge);
+  if (bh_hmem_destroy_object(first) != K_OK) goto cleanup;
+  first = NULL;
+  if (bh_hmem_destroy_object(independent) != K_OK) goto cleanup;
+  independent = NULL;
+  emit("QUOTA_AFTER_RELEASE_BYTES", first_account->used);
+  emit("QUOTA_SECOND_ACCOUNT_AFTER_RELEASE_BYTES", second_account->used);
+  passed = first_account->used == 0U && second_account->used == 0U;
+
+cleanup:
+  if (first != NULL) (void)bh_hmem_destroy_object(first);
+  if (second != NULL) (void)bh_hmem_destroy_object(second);
+  if (independent != NULL) (void)bh_hmem_destroy_object(independent);
+  mem_account_put(first_account);
+  mem_account_put(second_account);
+  KPRINT(passed ? "BH_BENCH:HMEM_QUOTA=PASS\n"
+                : "BH_BENCH:HMEM_QUOTA=FAIL\n");
+  return passed;
+}
+
 /* Counters are local and deterministic; production HMEM hot paths remain
  * uninstrumented. The benchmark executes on the boot core with no sharing. */
 void bh_hmem_benchmark_run(void) {
@@ -61,6 +121,7 @@ void bh_hmem_benchmark_run(void) {
 
   KPRINT("BH_BENCH:START\nBH_BENCH:TEST=PIPELINE_64K\n");
   emit("ITERATIONS", BENCH_ITERATIONS);
+  if (!run_hmem_quota_check()) goto failed;
   for (uint32_t b = 0U; b <= BENCH_HANDOFFS; ++b) {
     buffers[b] = kmem_aligned_alloc(64U, BENCH_SIZE);
     if (buffers[b] == NULL)
