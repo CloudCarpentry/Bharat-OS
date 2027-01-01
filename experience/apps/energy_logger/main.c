@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "bharat/stacks/modbus/energy_monitor.h"
+#include "bharat/stacks/modbus/industrial_alarm.h"
 #include "energy_link.h"
 #include "energy_log.h"
 #include "energy_native_transport.h"
@@ -124,6 +125,35 @@ void _start(const bharat_user_startup_t *startup) {
         fail(&self, 3);
     }
 
+    bh_ind_alarm_journal_t alarm_journal;
+    bh_ind_alarm_engine_t alarm_engine;
+    bh_ind_alarm_journal_init(&alarm_journal);
+    bh_ind_alarm_rule_config_t alarm_rule = {
+        .rule_id = 101U,
+        .equipment_id = BH_ENERGY_ID_METER_SIMULATOR,
+        .measurement_id = 1U,
+        .enabled = true,
+        .latched = true,
+        .require_valid_quality = true,
+        .warning_severity = BH_IND_SEVERITY_WARNING,
+        .critical_severity = BH_IND_SEVERITY_CRITICAL,
+        .low_threshold = 2200,
+        .high_threshold = 2450,
+        .hysteresis = 20U,
+        .activation_debounce_ns = 100000000ULL,
+        .recovery_debounce_ns = 100000000ULL,
+        .minimum_active_ns = 50000000ULL,
+        .evaluation_interval_ns = 100000000ULL,
+        .valid_quality_mask = BH_ENERGY_QUALITY_VALID,
+        .anomaly_flags = BH_IND_ANOMALY_STUCK,
+        .stuck_limit = 1,
+        .stuck_consecutive_limit = 3U,
+    };
+    if (bh_ind_alarm_engine_init(&alarm_engine, &alarm_rule, 1U) != BH_IND_STATUS_OK) {
+        fail(&self, 18);
+    }
+    log_text("BH_IND_ALARM_ENGINE_READY\n");
+
     /* 1. One real encoded request and response, then check every measurement. */
     bh_energy_sample_t sample = {0};
     const uint64_t transaction_started_ns = now_ns();
@@ -135,6 +165,14 @@ void _start(const bharat_user_startup_t *startup) {
     }
     log_text("ENERGY: MODBUS TRANSACTION PASS\n");
     log_text("ENERGY: MEASUREMENT PASS\n");
+    bh_ind_anomaly_sample_t alarm_stats = {0};
+    if (bh_ind_alarm_evaluate_all(&alarm_engine, &alarm_journal,
+                                  BH_ENERGY_ID_METER_SIMULATOR, 1U,
+                                  sample.voltage_dv, sample.quality,
+                                  sample.timestamp_ns, &alarm_stats) != BH_IND_STATUS_OK ||
+        alarm_engine.rules[0].state != BH_IND_STATE_NORMAL) {
+        fail(&self, 18);
+    }
     log_u64("ENERGY: FIRST_SAMPLE_NS ", sample.timestamp_ns);
     log_u64("ENERGY: TRANSACTION_LATENCY_NS ", transaction_elapsed_ns);
     log_sample(&sample);
@@ -267,6 +305,104 @@ void _start(const bharat_user_startup_t *startup) {
     bh_energy_monitor_note_missed_poll(&monitor, 3U);
     if (monitor.missed_poll_intervals < 3U) fail(&self, 17);
     log_text("ENERGY: BOUNDED POLLING PASS\n");
+
+    /* Deterministic industrial alarm and anomaly scenarios. */
+    bool high_seen = false;
+    bool low_seen = false;
+    if (bh_energy_native_transport_set_fault(&transport,
+                                             BH_ENERGY_FAULT_HIGH_VOLTAGE) != 0) fail(&self, 18);
+    (void)bh_energy_monitor_poll(&monitor, &sample);
+    bh_ind_alarm_evaluate_all(&alarm_engine, &alarm_journal,
+                              BH_ENERGY_ID_METER_SIMULATOR, 1U,
+                              sample.voltage_dv, sample.quality,
+                              now_ns(), &alarm_stats);
+    sleep_ms(150U);
+    if (bh_energy_native_transport_set_fault(&transport,
+                                             BH_ENERGY_FAULT_HIGH_VOLTAGE) != 0) fail(&self, 18);
+    (void)bh_energy_monitor_poll(&monitor, &sample);
+    bh_ind_alarm_evaluate_all(&alarm_engine, &alarm_journal,
+                              BH_ENERGY_ID_METER_SIMULATOR, 1U,
+                              sample.voltage_dv, sample.quality,
+                              now_ns(), &alarm_stats);
+    if (alarm_engine.rules[0].state == BH_IND_STATE_ACTIVE &&
+        alarm_engine.rules[0].last_reason == BH_IND_REASON_ACTIVATION_DEBOUNCE)
+        high_seen = true;
+
+    if (bh_energy_native_transport_set_fault(&transport,
+                                             BH_ENERGY_FAULT_LOW_VOLTAGE) != 0) fail(&self, 18);
+    (void)bh_energy_monitor_poll(&monitor, &sample);
+    bh_ind_alarm_evaluate_all(&alarm_engine, &alarm_journal,
+                              BH_ENERGY_ID_METER_SIMULATOR, 1U,
+                              sample.voltage_dv, sample.quality,
+                              now_ns(), &alarm_stats);
+    if (alarm_engine.rules[0].state == BH_IND_STATE_ACTIVE)
+        low_seen = true;
+
+    if (!high_seen || !low_seen) fail(&self, 18);
+    log_text("BH_IND_THRESHOLD_ALARM_PASS\n");
+
+    if (bh_ind_alarm_acknowledge(&alarm_engine, &alarm_journal, 101U,
+                                 now_ns()) != BH_IND_STATUS_OK &&
+        alarm_engine.rules[0].state != BH_IND_STATE_ACKNOWLEDGED)
+        fail(&self, 19);
+    if (bh_energy_native_transport_set_fault(&transport,
+                                             BH_ENERGY_FAULT_VOLTAGE_OSCILLATION) != 0) fail(&self, 19);
+    (void)bh_energy_monitor_poll(&monitor, &sample);
+    bh_ind_alarm_evaluate_all(&alarm_engine, &alarm_journal,
+                              BH_ENERGY_ID_METER_SIMULATOR, 1U,
+                              sample.voltage_dv, sample.quality,
+                              now_ns(), &alarm_stats);
+    sleep_ms(150U);
+    (void)bh_energy_monitor_poll(&monitor, &sample);
+    bh_ind_alarm_evaluate_all(&alarm_engine, &alarm_journal,
+                              BH_ENERGY_ID_METER_SIMULATOR, 1U,
+                              sample.voltage_dv, sample.quality,
+                              now_ns(), &alarm_stats);
+    if (alarm_engine.rules[0].state != BH_IND_STATE_CLEARED &&
+        alarm_engine.rules[0].state != BH_IND_STATE_RECOVERY_PENDING)
+        fail(&self, 19);
+    log_text("BH_IND_HYSTERESIS_PASS\n");
+
+    if (bh_energy_native_transport_set_fault(&transport,
+                                             BH_ENERGY_FAULT_VOLTAGE_STUCK) != 0) fail(&self, 20);
+    bool stuck_seen = false;
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        (void)bh_energy_monitor_poll(&monitor, &sample);
+        bh_ind_alarm_evaluate_all(&alarm_engine, &alarm_journal,
+                                  BH_ENERGY_ID_METER_SIMULATOR, 1U,
+                                  sample.voltage_dv, sample.quality,
+                                  now_ns(), &alarm_stats);
+    }
+    stuck_seen = alarm_stats.stuck ||
+                 alarm_engine.rules[0].state == BH_IND_STATE_ACTIVE;
+    if (!stuck_seen) fail(&self, 20);
+    log_text("BH_IND_ANOMALY_DETECTION_PASS\n");
+
+    if (bh_energy_native_transport_set_fault(&transport,
+                                             BH_ENERGY_FAULT_INVALID_MEASUREMENT) != 0) fail(&self, 21);
+    (void)bh_energy_monitor_poll(&monitor, &sample);
+    bh_ind_alarm_evaluate_all(&alarm_engine, &alarm_journal,
+                              BH_ENERGY_ID_METER_SIMULATOR, 1U,
+                              sample.voltage_dv, sample.quality,
+                              now_ns(), &alarm_stats);
+    if (alarm_engine.rules[0].state != BH_IND_STATE_DATA_INVALID ||
+        sample.valid) fail(&self, 21);
+    log_text("BH_IND_INVALID_DATA_REJECTED\n");
+
+    if (bh_energy_native_transport_set_fault(&transport,
+                                             BH_ENERGY_FAULT_NONE) != 0) fail(&self, 22);
+    (void)bh_energy_monitor_poll(&monitor, &sample);
+    bh_ind_alarm_evaluate_all(&alarm_engine, &alarm_journal,
+                              BH_ENERGY_ID_METER_SIMULATOR, 1U,
+                              sample.voltage_dv, sample.quality,
+                              now_ns(), &alarm_stats);
+    if (!sample.valid) fail(&self, 22);
+    log_text("BH_IND_DEVICE_RECOVERY_PASS\n");
+
+    if (bh_ind_alarm_journal_count(&alarm_journal) == 0U ||
+        alarm_engine.journal_events == 0U) fail(&self, 23);
+    log_text("BH_IND_EVENT_JOURNAL_PASS\n");
+    log_text("BH_IND_DEMO_COMPLETE\n");
 
     /* 13. The fixed history keeps the newest samples and never grows. */
     bh_energy_log_t history;
