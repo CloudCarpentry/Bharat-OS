@@ -1,7 +1,6 @@
-# A native RV32 RTOS energy-monitor product using the simulated meter and logger.
+# A native RV32 RTOS energy-monitor product with industrial alarm qualification.
 name: riscv32_energy_monitor_headless
 kind: qemu_target
-
 arch: riscv32
 board: virt
 device_profile: rtos

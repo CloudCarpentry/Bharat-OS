@@ -22,6 +22,25 @@ target_include_directories(energy_logger PRIVATE
 )
 bharat_configure_userspace_binary(energy_logger NO_CRT0)
 target_link_options(energy_logger PRIVATE -static)
+if(ARCH STREQUAL "riscv32")
+    find_program(BHARAT_RISCV32_GCC riscv64-unknown-elf-gcc)
+    if(BHARAT_RISCV32_GCC)
+        execute_process(COMMAND ${BHARAT_RISCV32_GCC} -march=rv32imafdc -mabi=ilp32d -print-libgcc-file-name
+                        OUTPUT_VARIABLE BHARAT_RISCV32_LIBGCC OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(BHARAT_RISCV32_LIBGCC)
+            target_link_libraries(energy_logger PRIVATE ${BHARAT_RISCV32_LIBGCC})
+        endif()
+    endif()
+elseif(ARCH STREQUAL "arm32")
+    find_program(BHARAT_ARM32_GCC arm-none-eabi-gcc)
+    if(BHARAT_ARM32_GCC)
+        execute_process(COMMAND ${BHARAT_ARM32_GCC} -print-libgcc-file-name
+                        OUTPUT_VARIABLE BHARAT_ARM32_LIBGCC OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(BHARAT_ARM32_LIBGCC)
+            target_link_libraries(energy_logger PRIVATE ${BHARAT_ARM32_LIBGCC})
+        endif()
+    endif()
+endif()
 target_compile_definitions(energy_logger PRIVATE
     BH_ENERGY_LOG_POLL_INTERVAL_NS=100000000ULL
     BH_ENERGY_LOG_RECOVERY_INTERVAL_NS=100000000ULL

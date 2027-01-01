@@ -3319,6 +3319,26 @@ target_compile_options(test_modbus PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_modbus COMMAND test_modbus)
 set_tests_properties(host_test_modbus PROPERTIES LABELS "protocol;modbus;industrial")
 
+add_executable(test_industrial_alarm
+    test_industrial_alarm.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/industrial_alarm.c
+)
+target_include_directories(test_industrial_alarm PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(test_industrial_alarm PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME host_test_industrial_alarm COMMAND test_industrial_alarm)
+set_tests_properties(host_test_industrial_alarm PROPERTIES LABELS "alarm;industrial;anomaly")
+
+add_executable(bench_industrial_alarm
+    bench_industrial_alarm.c
+    ${CMAKE_SOURCE_DIR}/core/stacks/modbus/industrial_alarm.c
+)
+target_include_directories(bench_industrial_alarm PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/stacks/include
+)
+target_compile_options(bench_industrial_alarm PRIVATE -UNDEBUG -Wall -Wextra)
+
 add_executable(test_energy_monitor
     protocols/modbus/test_energy_monitor.c
     ${CMAKE_SOURCE_DIR}/core/stacks/modbus/modbus_crc.c

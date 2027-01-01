@@ -501,6 +501,14 @@ targets:
       - "ENERGY: RECOVERY PASS"
       - "ENERGY: BOUNDED LOG PASS"
       - "ENERGY: IDLE SLEEP PASS"
+      - "BH_IND_ALARM_ENGINE_READY"
+      - "BH_IND_THRESHOLD_ALARM_PASS"
+      - "BH_IND_HYSTERESIS_PASS"
+      - "BH_IND_ANOMALY_DETECTION_PASS"
+      - "BH_IND_INVALID_DATA_REJECTED"
+      - "BH_IND_DEVICE_RECOVERY_PASS"
+      - "BH_IND_EVENT_JOURNAL_PASS"
+      - "BH_IND_DEMO_COMPLETE"
       - "ENERGY: CONTINUOUS NORMAL PASS"
       - "ENERGY: CONTINUOUS CRC OFFLINE PASS"
       - "ENERGY: LAST GOOD STALE age_ns="
@@ -509,6 +517,14 @@ targets:
       - "ENERGY: CONTINUOUS HEALTHY AGAIN PASS"
       - "ENERGY: CONTINUOUS CATCHUP PREVENTED PASS"
       - "ENERGY: CONTINUOUS QUALIFICATION PASS"
+      - "BH_IND_ALARM_ENGINE_READY"
+      - "BH_IND_THRESHOLD_ALARM_PASS"
+      - "BH_IND_HYSTERESIS_PASS"
+      - "BH_IND_ANOMALY_DETECTION_PASS"
+      - "BH_IND_INVALID_DATA_REJECTED"
+      - "BH_IND_DEVICE_RECOVERY_PASS"
+      - "BH_IND_EVENT_JOURNAL_PASS"
+      - "BH_IND_DEMO_COMPLETE"
       - "RT_RUNTIME: STABLE"
     forbidden:
       - "PANIC"
@@ -849,6 +865,20 @@ targets:
       - "RT_RUNTIME: STABLE"
     forbidden: *common_forbidden
     timeout_seconds: 45
+
+  arm32_energy_monitor_headless:
+    description: "ARM32 MPU: native meter simulator and alarm-equipped logger"
+    alias_of: arm32_rtos_mpu_headless
+    also_required:
+      - "BH_IND_ALARM_ENGINE_READY"
+      - "BH_IND_THRESHOLD_ALARM_PASS"
+      - "BH_IND_HYSTERESIS_PASS"
+      - "BH_IND_ANOMALY_DETECTION_PASS"
+      - "BH_IND_INVALID_DATA_REJECTED"
+      - "BH_IND_DEVICE_RECOVERY_PASS"
+      - "BH_IND_EVENT_JOURNAL_PASS"
+      - "BH_IND_DEMO_COMPLETE"
+    timeout_seconds: 90
 
   riscv32_mmu_lite_headless:
     description: "RISC-V 32 MMU-Lite headless boot"

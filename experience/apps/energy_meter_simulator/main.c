@@ -15,6 +15,7 @@ static bh_modbus_meter_sim_t g_meter;
 static uint8_t g_fault;
 static uint32_t g_send_cap;
 static uint64_t g_peer;
+static uint32_t g_scenario_step;
 
 static void send_reply(const uint8_t *adu, size_t len) {
     if (g_send_cap == 0U || len == 0U || len > BH_ENERGY_IPC_DATA_MAX) return;
@@ -28,6 +29,25 @@ static void answer_request(const uint8_t *request, size_t len) {
     bh_modbus_pdu_t req = {0};
     bh_modbus_pdu_t resp = {0};
     if (bh_modbus_rtu_decode(request, len, &unit_id, &req) != BH_MODBUS_OK) return;
+    uint16_t scenario_voltage = g_meter.input_regs[BH_MODBUS_METER_REG_VOLTAGE_DV];
+    if (g_fault == BH_ENERGY_FAULT_NONE) {
+        scenario_voltage = 2310U;
+    } else if (g_fault == BH_ENERGY_FAULT_HIGH_VOLTAGE) {
+        scenario_voltage = 2600U;
+    } else if (g_fault == BH_ENERGY_FAULT_LOW_VOLTAGE) {
+        scenario_voltage = 2100U;
+    } else if (g_fault == BH_ENERGY_FAULT_VOLTAGE_DRIFT) {
+        scenario_voltage = scenario_voltage + 5U;
+        if (scenario_voltage > 2500U) scenario_voltage = 2500U;
+    } else if (g_fault == BH_ENERGY_FAULT_SUDDEN_CHANGE) {
+        scenario_voltage = 2700U;
+    } else if (g_fault == BH_ENERGY_FAULT_VOLTAGE_OSCILLATION) {
+        scenario_voltage = (g_scenario_step & 1U) != 0U ? 2410U : 2390U;
+    } else if (g_fault == BH_ENERGY_FAULT_VOLTAGE_STUCK) {
+        scenario_voltage = 2305U;
+    }
+    g_scenario_step++;
+    g_meter.input_regs[BH_MODBUS_METER_REG_VOLTAGE_DV] = scenario_voltage;
     (void)bh_modbus_server_handle_pdu(&g_meter.map, &req, &resp);
 
     uint8_t reply[BH_MODBUS_RTU_MAX_ADU];
