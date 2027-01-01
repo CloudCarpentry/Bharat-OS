@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <service_supervision.h>
 
 /* Handed out in this order */
@@ -10,6 +11,7 @@ static uint64_t add(uint64_t a, uint64_t b) { return a > UINT64_MAX - b ? UINT64
 
 bool bh_supervision_init(bh_supervised_service_t *service, uint32_t id,
                          const bh_service_policy_t *policy) {
+    if (service == NULL || policy == NULL) return false;
     const bool critical = policy->service_class == BH_SERVICE_CRITICAL;
     if (policy->service_class != BH_SERVICE_CRITICAL &&
         policy->service_class != BH_SERVICE_NON_CRITICAL) return false;
@@ -58,6 +60,7 @@ static void fail(bh_supervised_service_t *service, bh_service_failure_t failure,
 }
 
 void bh_supervision_started(bh_supervised_service_t *service, bool started, uint64_t now_ns) {
+    if (service == NULL) return;
     if (service->state != BH_SERVICE_WAITING) return;
     if (!started) {
         fail(service, BH_SERVICE_FAILURE_NOT_READY, now_ns);
@@ -68,6 +71,7 @@ void bh_supervision_started(bh_supervised_service_t *service, bool started, uint
 }
 
 void bh_supervision_heartbeat(bh_supervised_service_t *service, uint64_t now_ns) {
+    if (service == NULL) return;
     if (service->state == BH_SERVICE_STARTING) {
         bh_heartbeat_start(&service->beat, service->beat.task_id, service->policy.heartbeat_ns, now_ns);
         service->state = BH_SERVICE_RUNNING;
@@ -78,6 +82,7 @@ void bh_supervision_heartbeat(bh_supervised_service_t *service, uint64_t now_ns)
 }
 
 void bh_supervision_ended(bh_supervised_service_t *service, uint64_t now_ns) {
+    if (service == NULL) return;
     if (service->state == BH_SERVICE_STARTING || service->state == BH_SERVICE_RUNNING)
         fail(service, BH_SERVICE_FAILURE_ENDED, now_ns);
 }
@@ -95,6 +100,7 @@ static void notice_silence(bh_supervised_service_t *service, uint64_t now_ns) {
 }
 
 bh_supervision_action_t bh_supervision_next(bh_supervised_service_t *service, uint64_t now_ns) {
+    if (service == NULL) return BH_SUPERVISE_NOTHING;
     static const bh_supervision_action_t actions[] = {
         BH_SUPERVISE_SAFE_STATE, BH_SUPERVISE_END, BH_SUPERVISE_GIVE_UP, BH_SUPERVISE_RESTART_MACHINE};
     notice_silence(service, now_ns);
