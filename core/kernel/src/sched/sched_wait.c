@@ -55,9 +55,7 @@ bh_thread_t* sched_wait_queue_dequeue(wait_queue_t* queue) {
 }
 
 void sched_block(void) {
-  uint32_t core = sched_current_core_or_panic();
-  sched_rq_t *rq = sched_local_rq();
-  bh_thread_t *current = rq->current_thread;
+  bh_thread_t *current = sched_local_rq()->current_thread;
   if (current) {
     current->state = THREAD_STATE_BLOCKED;
     if (current->sched_ctx && current->sched_ctx->deg) {
@@ -65,10 +63,8 @@ void sched_block(void) {
     }
 
     if (current->ipc_deadline_ticks > 0) {
-      thread_slot_t *slot = sched_find_thread_slot_by_tid(current->thread_id);
-      if (slot) {
-        sched_block_enqueue(slot, core);
-      }
+      sched_deadline_begin(sched_find_thread_slot_by_tid(current->thread_id),
+                           current->ipc_deadline_ticks);
     }
 
     /* Preserve the outgoing context until sched_switch_to saves it. Returning
@@ -79,7 +75,6 @@ void sched_block(void) {
 }
 
 void sched_sleep(uint64_t ticks) {
-  uint32_t core = sched_current_core_or_panic();
   sched_rq_t *rq = sched_local_rq();
   bh_thread_t *current = rq->current_thread;
   if (!current || current == rq->idle_thread) {
@@ -92,9 +87,9 @@ void sched_sleep(uint64_t ticks) {
     return;
   }
 
-  current->wake_deadline_ticks = sched_tick_now(rq) + ticks;
+  const uint64_t now = sched_tick_now(rq);
   current->state = THREAD_STATE_SLEEPING;
-  sched_sleep_enqueue(slot, core);
+  sched_deadline_begin(slot, ticks < UINT64_MAX - now ? now + ticks : UINT64_MAX);
   /* As in sched_block(): stay current until sched_switch_to() saves the context,
    * or the thread wakes with stale registers. */
   sched_reschedule();
@@ -148,13 +143,7 @@ int sched_wake_tid_with_priority(uint64_t tid, uint32_t priority) {
 
   if (thread->state == THREAD_STATE_SLEEPING || thread->state == THREAD_STATE_BLOCKED) {
     thread->state = THREAD_STATE_READY;
-    thread->wake_deadline_ticks = 0U;
-    if (slot->is_sleeping != 0U) {
-      sched_sleep_dequeue(slot);
-    }
-    if (slot->is_blocked != 0U) {
-      sched_block_dequeue(slot);
-    }
+    sched_deadline_end(slot);
     (void)sched_enqueue(thread, thread->bound_core_id);
   }
   return 0;

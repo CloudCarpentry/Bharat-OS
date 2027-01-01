@@ -21,7 +21,7 @@ This has run in QEMU only. How much battery it saves on a device has not been me
 
 1. The CPU stays idle for one whole tick. A CPU that only waits a moment for a message keeps its tick, because programming the timer twice would cost more than it saves.
 2. `sched_tick_prepare_idle()` looks for work that only a tick would find. If there is some, the tick goes on.
-3. Otherwise the timer is set to the first deadline of a thread that sleeps or waits on this CPU. CPU 0 also looks at the deadlines of asynchronous requests, which it serves for all CPUs. The longest sleep is one second.
+3. Otherwise the timer is set to the first deadline of a thread that sleeps or waits on this CPU, which is the [first entry of its queue](../hardware-adaptive/KTIMER-001-deadline-engine.md#how-a-cpu-keeps-its-deadlines). CPU 0 also looks at the deadlines of asynchronous requests, which it serves for all CPUs. The longest sleep is one second.
 4. The CPU halts until the timer, a device or another CPU interrupts it. An interrupt that arrives between the check and the halt ends the halt as well (`hal_cpu_wait_for_interrupt()`).
 5. When a thread runs, `sched_switch_to()` starts the tick again.
 

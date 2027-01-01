@@ -44,12 +44,14 @@ typedef struct thread_slot {
   cpu_context_t context;
   ai_sched_context_t ai_ctx;
   list_head_t run_node;
-  list_head_t wait_node; // Used for both sleeping_list and blocked_list
+  union {
+    sched_deadline_t deadline; /* in ticks of the CPU that has the thread, while is_timed */
+    list_head_t retired_node;
+  };
   uint32_t reap_next;
   uint8_t reap_pending;
   uint8_t is_on_runqueue; /* 0, or one of the next two */
-  uint8_t is_sleeping;
-  uint8_t is_blocked;
+  bool is_timed;
   uint32_t creation_core_id;
 } thread_slot_t;
 #define SCHED_ON_READY_QUEUE 1U
@@ -193,10 +195,10 @@ void sched_flush_retired_threads(void);
 void sched_rq_remove(bh_thread_t *thread);
 void sched_reap_terminated_threads(void);
 void sched_process_pending_ai_suggestions(void);
-void sched_sleep_enqueue(thread_slot_t *slot, uint32_t core_id);
-void sched_sleep_dequeue(thread_slot_t *slot);
-void sched_block_enqueue(thread_slot_t *slot, uint32_t core_id);
-void sched_block_dequeue(thread_slot_t *slot);
+/* Wakes the thread at that tick of this CPU, which has it. If the thread waits for a message, the
+ * wait ends without one. */
+void sched_deadline_begin(thread_slot_t *slot, uint64_t tick);
+void sched_deadline_end(thread_slot_t *slot);
 void sched_ready_bitmap_set(sched_rq_t *rq, uint32_t prio);
 void sched_ready_bitmap_clear_if_empty(sched_rq_t *rq, uint32_t prio);
 int sched_pick_priority_from_bitmap(const sched_rq_t *rq, int highest);

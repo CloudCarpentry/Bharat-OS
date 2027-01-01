@@ -9,6 +9,7 @@
 #include "sched/ai_sched.h"
 #include "list.h"
 #include <lib/rbtree/rbtree.h>
+#include "sched/sched_deadline.h"
 #include "kernel_safety.h"
 #include "kernel/status.h"
 #include "spinlock.h"
@@ -464,8 +465,7 @@ typedef struct sched_rq {
     uint64_t remote_preemptions;
 
     uint32_t runnable_count;
-    list_head_t sleeping_list;
-    list_head_t blocked_list;
+    sched_deadline_queue_t deadlines; /* of threads that sleep or wait for a limited time */
     list_head_t retired_list; /* terminated threads this CPU has not handed back yet */
     uint64_t total_ticks;
     struct sched_irq_work *irq_work; /* what handlers of interrupts left to do on this CPU */
@@ -609,7 +609,6 @@ struct bh_thread {
     ai_sched_context_t* ai_sched_ctx;
     uint64_t context_switch_count;
     bh_thread_attr_t rt_attr;
-    uint64_t wake_deadline_ticks;
     uint32_t bound_core_id;
     uint32_t affinity_mask;
 

@@ -20,6 +20,7 @@ typedef struct {
     bh_thread_t thread;
     cpu_context_t context;
     ai_sched_context_t ai_ctx;
+    uint64_t wake_tick;
 } thread_slot_t;
 
 typedef struct {
@@ -400,7 +401,7 @@ void sched_sleep(uint64_t ticks) {
         return;
     }
 
-    g_current->wake_deadline_ticks = g_sched_ticks + ticks;
+    list_entry(g_current, thread_slot_t, thread)->wake_tick = g_sched_ticks + ticks;
     g_current->state = THREAD_STATE_SLEEPING;
     bh_thread_yield();
 }
@@ -412,7 +413,6 @@ void sched_wakeup(bh_thread_t* thread) {
 
     if (thread->state == THREAD_STATE_SLEEPING || thread->state == THREAD_STATE_BLOCKED) {
         thread->state = THREAD_STATE_READY;
-        thread->wake_deadline_ticks = 0U;
     }
 }
 
@@ -423,7 +423,7 @@ void sched_on_timer_tick(void) {
 
     for (size_t i = 0; i < SCHED_MAX_THREADS; ++i) {
         if (((thread_slot_t*)g_cores[0].threads)[i].in_use != 0U && ((thread_slot_t*)g_cores[0].threads)[i].thread.state == THREAD_STATE_SLEEPING &&
-            ((thread_slot_t*)g_cores[0].threads)[i].thread.wake_deadline_ticks <= g_sched_ticks) {
+            ((thread_slot_t*)g_cores[0].threads)[i].wake_tick <= g_sched_ticks) {
             sched_wakeup(&((thread_slot_t*)g_cores[0].threads)[i].thread);
         }
     }

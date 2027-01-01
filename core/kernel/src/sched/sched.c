@@ -243,8 +243,7 @@ void sched_reset_core_runqueues(void) {
     rq->inbox_drains = 0U;
     rq->remote_preemptions = 0U;
     spin_lock_init(&rq->lock);
-    list_init(&rq->sleeping_list);
-    list_init(&rq->blocked_list);
+    sched_deadline_queue_init(&rq->deadlines);
     list_init(&rq->retired_list);
 
     if (SCHED_HAS_OTHER_CPUS) {
@@ -377,7 +376,6 @@ static bh_thread_t *sched_create_bootstrap_thread(bh_process_t *parent,
   slot->ai_ctx.thread_id = (uint32_t)slot->thread.thread_id;
   slot->thread.ai_sched_ctx = &slot->ai_ctx;
   list_init(&slot->run_node);
-  list_init(&slot->wait_node);
 
   if (kind == SCHED_BOOTSTRAP_IDLE) {
     slot->thread.flags |= BH_THREAD_FLAG_IDLE;
@@ -680,7 +678,6 @@ static bh_thread_t *create_thread(bh_process_t *parent, void (*entry_point)(void
   slot->thread.rt_attr.period_ticks = 0;
   slot->thread.rt_attr.deadline_ticks = 0;
 
-  slot->thread.wake_deadline_ticks = 0U;
   slot->thread.context_switch_count = 0U;
   slot->creation_core_id = current_core;
 
@@ -723,7 +720,6 @@ static bh_thread_t *create_thread(bh_process_t *parent, void (*entry_point)(void
   slot->thread.ai_sched_ctx = &slot->ai_ctx;
 
   list_init(&slot->run_node);
-  list_init(&slot->wait_node);
 
   if (parent) {
     ++parent->threads;

@@ -33,7 +33,7 @@ Subdivide existing BH-KRN-007 (P0) rather than introduce a second timer subsyste
 
 | ID | Priority | Depends on | Scope / acceptance |
 |---|---|---|---|
-| BH-KRN-007B | P0 | 007A/D | Bounded per-core queue: insert/cancel/rearm/expiry/migration, overflow and capacity; qualified tick fallback, earliest deadline while idle/active |
+| BH-KRN-007B | P0 | 007A/D | Bounded per-core queue: insert/cancel/rearm/expiry/migration, overflow and capacity; qualified tick fallback, earliest deadline while idle/active. Built for sleeps and limited waits, in ticks, QEMU only |
 | BH-KRN-007C (built, QEMU only, without TSC-deadline) | P0 | 007A and agreed HAL semantics | Actual absolute comparator where supported: x86 feature detection, ARM absolute compare, RISC-V Sstc/SBI/local; mask, wake, failure and long-arm tests |
 | BH-KRN-007F | P0 | 007B/C | Sleep, wait-set, IPC, futex timer, time-slice and budget release/exhaustion; same semantics across CPU migration, no early wake, deadline miss evidence |
 | BH-KRN-007G | P1 | 007F | Strict RT admission including IRQ and nonpreemptible cost; MIX isolation, priority inversion and contention, physical latency qualification |

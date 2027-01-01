@@ -118,19 +118,9 @@ static uint64_t sched_idle_until(sched_rq_t *rq) {
   }
 
   uint64_t next = rq->total_ticks + (uint64_t)SCHED_IDLE_MAX_SECONDS * rq->tick_hz;
-  for (list_head_t *node = rq->sleeping_list.next; node != &rq->sleeping_list;
-       node = node->next) {
-    const thread_slot_t *slot =
-        (thread_slot_t *)(void *)((char *)node - offsetof(thread_slot_t, wait_node));
-    sched_note_deadline(&next, slot->thread.wake_deadline_ticks);
-  }
-  for (list_head_t *node = rq->blocked_list.next; node != &rq->blocked_list;
-       node = node->next) {
-    const thread_slot_t *slot =
-        (thread_slot_t *)(void *)((char *)node - offsetof(thread_slot_t, wait_node));
-    if (slot->thread.ipc_deadline_ticks != 0U) {
-      sched_note_deadline(&next, slot->thread.ipc_deadline_ticks);
-    }
+  const sched_deadline_t *first = sched_deadline_first(&rq->deadlines);
+  if (first) {
+    sched_note_deadline(&next, first->when);
   }
   sched_note_deadline(&next, sched_budget_next_tick(rq));
 #if defined(BHARAT_ENABLE_SW_WATCHDOG)

@@ -73,46 +73,28 @@ process_slot_t *sched_find_free_process_slot(void) {
   return &slots[idx];
 }
 
-void sched_sleep_enqueue(thread_slot_t *slot, uint32_t core_id) {
-  if (!slot || !sched_core_id_valid(core_id) || slot->is_sleeping != 0U || slot->is_blocked != 0U) {
+void sched_deadline_begin(thread_slot_t *slot, uint64_t tick) {
+  if (!slot || slot->is_timed) {
     return;
   }
-  uint32_t current_core = sched_current_core_or_panic();
-  if (core_id != current_core || slot->thread.owner_cpu != current_core) {
-    kernel_panic("sched_sleep_enqueue: core ownership violation");
+  if (slot->thread.owner_cpu != sched_current_core_or_panic()) {
+    kernel_panic("sched_deadline_begin: core ownership violation");
   }
-  list_add(&slot->wait_node, &g_cpu_locals[core_id].runqueue.sleeping_list);
-  slot->is_sleeping = 1U;
+  slot->deadline.when = tick;
+  sched_deadline_add(&sched_local_rq()->deadlines, &slot->deadline);
+  slot->is_timed = true;
 }
 
-void sched_sleep_dequeue(thread_slot_t *slot) {
-  if (!slot || slot->is_sleeping == 0U) {
+void sched_deadline_end(thread_slot_t *slot) {
+  if (!slot->is_timed) {
     return;
   }
-  list_del(&slot->wait_node);
-  list_init(&slot->wait_node);
-  slot->is_sleeping = 0U;
-}
-
-void sched_block_enqueue(thread_slot_t *slot, uint32_t core_id) {
-  if (!slot || !sched_core_id_valid(core_id) || slot->is_sleeping != 0U || slot->is_blocked != 0U) {
-    return;
+  /* A thread cannot move while it waits, so it is in the queue of its owner */
+  if (slot->thread.owner_cpu != sched_current_core_or_panic()) {
+    kernel_panic("sched_deadline_end: core ownership violation");
   }
-  uint32_t current_core = sched_current_core_or_panic();
-  if (core_id != current_core || slot->thread.owner_cpu != current_core) {
-    kernel_panic("sched_block_enqueue: core ownership violation");
-  }
-  list_add(&slot->wait_node, &g_cpu_locals[core_id].runqueue.blocked_list);
-  slot->is_blocked = 1U;
-}
-
-void sched_block_dequeue(thread_slot_t *slot) {
-  if (!slot || slot->is_blocked == 0U) {
-    return;
-  }
-  list_del(&slot->wait_node);
-  list_init(&slot->wait_node);
-  slot->is_blocked = 0U;
+  sched_deadline_remove(&sched_local_rq()->deadlines, &slot->deadline);
+  slot->is_timed = false;
 }
 
 void sched_detach_thread_from_queues(thread_slot_t *slot) {
@@ -135,12 +117,7 @@ void sched_detach_thread_from_queues(thread_slot_t *slot) {
 
   sched_rq_remove(thread);
   sched_validate_rq(rq);
-  if (slot->is_sleeping != 0U) {
-    sched_sleep_dequeue(slot);
-  }
-  if (slot->is_blocked != 0U) {
-    sched_block_dequeue(slot);
-  }
+  sched_deadline_end(slot);
 
   hal_irq_restore(irq_state);
 }
@@ -226,7 +203,7 @@ static bool sched_return_to_home(thread_slot_t *slot) {
 }
 
 void sched_retire_thread(thread_slot_t *slot) {
-  list_add(&slot->wait_node, &sched_local_rq()->retired_list);
+  list_add(&slot->retired_node, &sched_local_rq()->retired_list);
 }
 
 /* Runs on a later pass through the scheduler, when this CPU has left the stacks of
@@ -235,9 +212,8 @@ void sched_flush_retired_threads(void) {
   list_head_t *head = &sched_local_rq()->retired_list;
   while (!list_empty(head)) {
     thread_slot_t *slot =
-        (thread_slot_t *)(void *)((char *)head->prev - offsetof(thread_slot_t, wait_node));
-    list_del(&slot->wait_node);
-    list_init(&slot->wait_node);
+        (thread_slot_t *)(void *)((char *)head->prev - offsetof(thread_slot_t, retired_node));
+    list_del(&slot->retired_node);
     if (!sched_return_to_home(slot)) {
       sched_retire_thread(slot);
       return;
