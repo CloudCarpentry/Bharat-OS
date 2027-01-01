@@ -17,6 +17,7 @@ build:
     # No program gets a real-time priority without a time budget, see ADR-057
     BHARAT_SCHED_BUDGET_REQUIRED: ON
     BHARAT_IPC_URGENT_REQUESTS: ON
+    BHARAT_IPC_CALLER_PAYS: ON
     # 1 ms in every 10 is for threads that others wait for, but not on CPU 0, which runs no programs
     BHARAT_SCHED_LOCK_BUDGET_US: "0;1000"
     BHARAT_ARCH_FAMILY: ARM64

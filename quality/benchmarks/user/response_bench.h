@@ -225,11 +225,15 @@ static inline bool response_place(const bh_share_parent_t *p, uint32_t priority)
                             (void *)(uintptr_t)priority) == 0;
 }
 
-static inline long response_give_budget(const bh_share_parent_t *p, uint32_t budget_us) {
+static inline long response_give_budget_on(const bh_share_parent_t *p, uint32_t cpu, uint32_t budget_us) {
     const bh_process_budget_t budget = {.version = BH_PROCESS_BUDGET_ABI_VERSION,
-        .struct_size = sizeof(budget), .cpu = p->child_home, .budget_us = budget_us,
+        .struct_size = sizeof(budget), .cpu = cpu, .budget_us = budget_us,
         .period_us = RESPONSE_PERIOD_US};
     return bh_shared_invoke(p->process_cap, BH_PROCESS_OP_SET_BUDGET, &budget, 0);
+}
+
+static inline long response_give_budget(const bh_share_parent_t *p, uint32_t budget_us) {
+    return response_give_budget_on(p, p->child_home, budget_us);
 }
 
 /* A program with a real-time priority. It gets that before anything else, because one that computes

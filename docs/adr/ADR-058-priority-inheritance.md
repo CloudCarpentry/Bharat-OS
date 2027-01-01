@@ -34,7 +34,8 @@ A new kind of lock says who has it, and the holder runs with at least the priori
 - **It follows chains.** If the holder waits for another such lock, the holder of that one is raised too. A thread that
   would wait for itself in this way gets an error at once.
 - **Only within one program.** A program cannot raise another one, and no thread gets more than the highest priority that
-  its program has.
+  its program has. [ADR-062](ADR-062-requests-with-the-callers-time.md) made one exception, for products that turn it on: a service, while
+  a caller with a budget waits for it.
 - **Each CPU changes only its own threads.** If the holder is on another CPU, that CPU gets a message, without a value.
   It looks at what counts when it reads the message, so the order of messages does not matter.
 - **A holder that ends** without freeing the lock leaves an error to those who wait, because what the lock protects may be

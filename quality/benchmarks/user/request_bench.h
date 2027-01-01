@@ -126,6 +126,9 @@ static inline int32_t request_measure(const response_parent_t *parent, uint32_t 
     if (!request_tell(&service, RESPONSE_MSG_SERVICE, which, receive_cap,
                       BH_CAP_RIGHT_ENDPOINT_RECEIVE)) return 3;
     if (!request_start(parent, RESPONSE_CPU, RESPONSE_PRIORITY, REQUEST_CALLER_US, &caller)) return 4;
+    /* So much it can lend the service there, if the system has that */
+    const long given = cpu == RESPONSE_CPU ? 0 : response_give_budget_on(&caller, cpu, REQUEST_CALLER_US);
+    if (given != 0 && given != BH_ERR_NOT_SUPPORTED) return 15;
     if (kind == REQUEST_MIDDLE) {
         if (!request_start(parent, cpu, REQUEST_MIDDLE_PRIORITY, REQUEST_MIDDLE_US, &others[count])) return 5;
         if (!request_tell(&others[count++], RESPONSE_MSG_MIDDLE, which, 0U, 0U)) return 6;

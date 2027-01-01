@@ -326,6 +326,9 @@ kstatus_t thread_destroy(bh_thread_t *thread) {
 #if defined(BHARAT_IPC_URGENT_REQUESTS)
   ipc_endpoint_give_place_on(thread);
 #endif
+#if SCHED_HAS_LOANS
+  ipc_endpoint_call_end(thread);
+#endif
 
   // Clean up architecture extended state
   arch_ext_state_thread_destroy(thread);

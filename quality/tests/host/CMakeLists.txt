@@ -705,6 +705,16 @@ target_sources(host_test_sched_lock_time PRIVATE
     ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
 target_compile_definitions(host_test_sched_lock_time PRIVATE
     BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_SCHED_BUDGET_REQUIRED=1 "TEST_LOCK_BUDGET_US=1000U,2000U,0U")
+# A service works on the budget of who asks it, where programs need one and where they do not
+foreach(loan_test host_test_sched_loan host_test_sched_loan_budget_required)
+    add_sched_test(${loan_test} sched/test_sched_loan.c 4 MMU_LITE)
+    target_sources(${loan_test} PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
+        ${CMAKE_SOURCE_DIR}/core/kernel/src/trap/syscall_status.c)
+    target_compile_definitions(${loan_test} PRIVATE BHARAT_SCHED_BUDGETS_TEST=1 BHARAT_IPC_URGENT_REQUESTS=1
+        BHARAT_IPC_CALLER_PAYS=1 "TEST_SYSTEM_BUDGET_US=1000U" "TEST_LOCK_BUDGET_US=1000U")
+endforeach()
+target_compile_definitions(host_test_sched_loan_budget_required PRIVATE BHARAT_SCHED_BUDGET_REQUIRED=1)
 add_sched_test(host_test_sched_budget_required sched/test_sched_budget_required.c)
 target_sources(host_test_sched_budget_required PRIVATE
     ${CMAKE_SOURCE_DIR}/core/kernel/src/process/user_thread.c
@@ -3333,6 +3343,15 @@ target_compile_definitions(host_test_ipc_urgent_requests PRIVATE BHARAT_HOST_TES
 target_compile_options(host_test_ipc_urgent_requests PRIVATE -UNDEBUG)
 add_test(NAME host_test_ipc_urgent_requests COMMAND host_test_ipc_urgent_requests)
 set_tests_properties(host_test_ipc_urgent_requests PROPERTIES LABELS "ipc")
+
+add_executable(host_test_ipc_loans ipc/test_ipc_loans.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/endpoint_ipc.c)
+target_include_directories(host_test_ipc_loans PRIVATE ${TLB_HOST_INCLUDES})
+target_compile_definitions(host_test_ipc_loans PRIVATE BHARAT_HOST_TEST=1 BHARAT_SCHED_BUDGETS_TEST=1
+    BHARAT_IPC_URGENT_REQUESTS=1 BHARAT_IPC_CALLER_PAYS=1)
+target_compile_options(host_test_ipc_loans PRIVATE -UNDEBUG)
+add_test(NAME host_test_ipc_loans COMMAND host_test_ipc_loans)
+set_tests_properties(host_test_ipc_loans PROPERTIES LABELS "ipc")
 
 # Pending endpoint transfers exercise the actual CSpace/revocation boundary.
 add_executable(test_ipc_transfer_lifetime
