@@ -38,6 +38,20 @@ extern "C" {
 #define BH_STORAGE_ENABLE_FAT32 1
 #endif
 
+/* Build-time write support (default: disabled). Read-only behavior is preserved
+ * when this is 0. */
+#ifndef BH_STORAGE_ENABLE_FAT32_WRITE
+#define BH_STORAGE_ENABLE_FAT32_WRITE 0
+#endif
+#ifndef BH_FAT32_ENABLE_WRITE
+#define BH_FAT32_ENABLE_WRITE 0
+#endif
+#if BH_STORAGE_ENABLE_FAT32_WRITE || BH_FAT32_ENABLE_WRITE
+#define BH_FAT32_WRITE_ENABLED 1
+#else
+#define BH_FAT32_WRITE_ENABLED 0
+#endif
+
 /* Configurable resource limits. */
 #ifndef BH_FAT32_MAX_OPEN_FILES
 #define BH_FAT32_MAX_OPEN_FILES 8U
@@ -79,7 +93,10 @@ typedef enum {
     BH_FAT32_ERR_BAD_CHAIN = -15,
     BH_FAT32_ERR_BAD_CLUSTER = -16,
     BH_FAT32_ERR_CYCLE = -17,
-    BH_FAT32_ERR_DISABLED = -18
+    BH_FAT32_ERR_DISABLED = -18,
+    BH_FAT32_ERR_NO_SPACE = -19,
+    BH_FAT32_ERR_EXISTS = -20,
+    BH_FAT32_ERR_DEGRADED = -21
 } bh_fat32_status_t;
 
 typedef struct {
@@ -126,6 +143,11 @@ typedef struct {
     uint64_t position;
     uint32_t cached_cluster;
     uint64_t cached_cluster_index;
+    bool dirty;
+    bool has_entry_loc;
+    uint32_t entry_cluster;
+    uint32_t entry_sector;
+    uint32_t entry_offset;
 } bh_fat32_file_t;
 
 /* Maximum LFN sequence size: 20 entries * 13 UTF-16 units = 260 units. */
@@ -144,6 +166,9 @@ typedef struct {
     uint64_t cluster_index;
     uint32_t sector_in_cluster;
     uint32_t entry_in_sector;
+    uint32_t last_sector_in_cluster;
+    uint32_t last_entry_in_sector;
+    uint32_t last_cluster;
     /* Bounded cycle detection (Brent) for the directory cluster chain. */
     uint32_t cycle_tortoise;
     uint64_t cycle_power;
@@ -184,6 +209,7 @@ typedef struct {
     bh_fat32_dir_t dirs[BH_FAT32_MAX_OPEN_DIRS];
     /* Internal scratch directory used only during synchronous path lookup. */
     bh_fat32_dir_t scan_tmp;
+    bool degraded;
 } bh_fat32_t;
 
 /* Mount/validate a FAT32 volume over a bounded block volume. The caller owns
@@ -247,6 +273,30 @@ bh_fat32_status_t bh_fat32_readdir(bh_fat32_t *fs,
                                    bh_fat32_entry_t *out_entry);
 
 bh_fat32_status_t bh_fat32_closedir(bh_fat32_t *fs, bh_fat32_dir_t *dir);
+
+/* Write support (available only when BH_FAT32_WRITE_ENABLED is 1). */
+bh_fat32_status_t bh_fat32_create(bh_fat32_t *fs,
+                                  const char *path,
+                                  bh_fat32_file_t **out_file);
+bh_fat32_status_t bh_fat32_create_file(bh_fat32_t *fs,
+                                       const char *path,
+                                       bh_fat32_file_t **out_file);
+bh_fat32_status_t bh_fat32_write(bh_fat32_t *fs,
+                                 bh_fat32_file_t *file,
+                                 const void *buf,
+                                 size_t len,
+                                 size_t *out_written);
+bh_fat32_status_t bh_fat32_write_at(bh_fat32_t *fs,
+                                    bh_fat32_file_t *file,
+                                    uint64_t offset,
+                                    const void *buf,
+                                    size_t len,
+                                    size_t *out_written);
+bh_fat32_status_t bh_fat32_sync(bh_fat32_t *fs, bh_fat32_file_t *file);
+bh_fat32_status_t bh_fat32_flush(bh_fat32_t *fs, bh_fat32_file_t *file);
+bh_fat32_status_t bh_fat32_fsync(bh_fat32_t *fs, bh_fat32_file_t *file);
+bh_fat32_status_t bh_fat32_flush_volume(bh_fat32_t *fs);
+bool bh_fat32_is_degraded(const bh_fat32_t *fs);
 
 #ifdef __cplusplus
 }
