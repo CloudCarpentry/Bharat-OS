@@ -1433,6 +1433,20 @@ target_compile_options(test_vehicle_sensor_time PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME host_test_vehicle_sensor_time COMMAND test_vehicle_sensor_time)
 set_tests_properties(host_test_vehicle_sensor_time PROPERTIES LABELS "can;sensor;time;vehicle")
 
+add_executable(test_ntp_client
+    services/test_ntp_client.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ntp_packet.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ntp_timestamp.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ntp_client.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ntp_sim.c
+)
+target_include_directories(test_ntp_client PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/include
+)
+target_compile_options(test_ntp_client PRIVATE -UNDEBUG -Wall -Wextra -Werror -pedantic)
+add_test(NAME host_test_ntp_client COMMAND test_ntp_client)
+set_tests_properties(host_test_ntp_client PROPERTIES LABELS "time;ntp;service")
+
 add_executable(test_vehicle_signals
     stacks/can/test_vehicle_signals.c
     ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/signals/bh_vehicle_signals.c

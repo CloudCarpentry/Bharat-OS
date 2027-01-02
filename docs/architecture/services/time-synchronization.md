@@ -2,7 +2,7 @@
 title: Clock synchronization and time service
 status: Proposed
 owner: Services Working Group
-last_updated: 2026-12-31
+last_updated: 2027-01-02
 tags:
   - architecture
   - services
@@ -16,6 +16,8 @@ see_also:
 # Clock synchronization and time service
 
 **Proposed.** Local monotonic time is the scheduling mechanism; civil/network time is a separate service policy. Never adjust outstanding monotonic timeouts because a wall clock is corrected. Today [drift estimation](../../../core/services/time_sync/drift.c) and [quality evaluation](../../../core/services/time_sync/quality.c) are foundations, while the [time service entry](../../../core/services/time_sync/main.c) prints and exits and the [PTP driver](../../../core/drivers/devices/ptp_clock/ptp_clock.c) returns a mock zero timestamp. These are not live synchronization or hardware timestamp evidence.
+
+**BH-TIME-002A host-verified NTP foundation.** Isolated RFC 5905 client protocol and estimation modules now exist: [packet codec](../../../core/services/time_sync/ntp_packet.c), [timestamp arithmetic](../../../core/services/time_sync/ntp_timestamp.c), [bounded client engine](../../../core/services/time_sync/ntp_client.c) and a [deterministic virtual server/network](../../../core/services/time_sync/ntp_sim.c) for host tests. The supported client subset is a 48-byte NTPv4 client request/response path with explicit rejection of unsupported extension/authentication formats, `RATE`/`DENY`/`RSTR` Kiss-o'-Death handling, checked 64-bit offset/delay arithmetic, era resolution only from an explicitly supplied reference, bounded multi-source filtering with outlier and disagreement reporting, and bounded holdover quality states. Packets are marked unauthenticated. The client only outputs candidate correlation samples and reports; it has no clock-control authority and does not change monotonic time or deadlines. Host simulation evidence and direct GCC commands are in [BH-TIME-002A evidence](../../reviews/BH-TIME-002A-ntp-client-evidence.md). This is not real-network or production synchronized clock evidence, and NTS/TLS, native transport integration, hardware timestamps and kernel clock publication remain separate tasks.
 
 ![Clock synchronization paths](../../assets/architecture/timing/time-synchronization-plane.svg)
 
