@@ -169,12 +169,27 @@ static bool measure(const char *name, uint32_t home, bench_step_t step, uint32_t
     return batch == 1U || measure_singles(name, home, step);
 }
 
+/* What a service asks about a capability that a client gave it */
+static uint32_t g_held_cap;
+
+static long compare(uint64_t right) {
+    const bh_cap_same_object_t request = {.version = BH_CAP_SAME_OBJECT_VERSION,
+        .struct_size = sizeof(request), .presented_cap = g_copied_cap, .required_rights = right};
+    const bharat_sys_cap_invoke_args_t args = {.cap_id = g_held_cap,
+        .opcode = BH_CAP_OP_SAME_OBJECT, .arg0 = (uintptr_t)&request};
+    return bharat_syscall(BH_SYS_CAPABILITY_INVOKE, (uintptr_t)&args, 0, 0, 0, 0, 0);
+}
+
+static bool compare_yes(void) { return compare(BH_CAP_RIGHT_ENDPOINT_SEND) == 0; }
+static bool compare_no(void) { return compare(BH_CAP_RIGHT_ENDPOINT_RECEIVE) == BH_ERR_ACCESS_DENIED; }
+
 /* The search for the only free slot goes through the whole table. The program ends with it full. */
 static bool measure_capability_copies(uint32_t home) {
-    uint32_t receive_cap = 0U;
     uint32_t copy = 0U;
     uint32_t middle = 0U;
-    if (ipc_endpoint_create(&g_copied_cap, &receive_cap) != 0 ||
+    if (ipc_endpoint_create(&g_copied_cap, &g_held_cap) != 0 ||
+        !measure("capability_compare.yes", home, compare_yes, 200U) ||
+        !measure("capability_compare.no", home, compare_no, 200U) ||
         !measure("capability_copy.at_home", home, copy_capability, 100U)) return false;
     for (uint32_t held = 1U; take_slot(&copy); ++held)
         if (held == FULL_TABLE_MIDDLE) middle = copy;

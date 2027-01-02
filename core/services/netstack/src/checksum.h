@@ -32,6 +32,23 @@ uint16_t net_csum_udp_ipv4(const void *udp_hdr_and_payload,
                            uint32_t src_ip_be,
                            uint32_t dst_ip_be);
 
+/* IPv6 pseudo header accumulation (partial). */
+uint32_t net_csum_ipv6_pseudo_partial(const void *src_addr16,
+                                     const void *dst_addr16,
+                                     uint8_t next_header,
+                                     uint32_t l4_len,
+                                     uint32_t sum);
+
+uint16_t net_csum_udp_ipv6(const void *udp_hdr_and_payload,
+                           size_t udp_len,
+                           const void *src_addr16,
+                           const void *dst_addr16);
+
+uint16_t net_csum_tcp_ipv6(const void *tcp_hdr_and_payload,
+                           size_t tcp_len,
+                           const void *src_addr16,
+                           const void *dst_addr16);
+
 uint16_t net_csum_tcp_ipv4(const void *tcp_hdr_and_payload,
                            size_t tcp_len,
                            uint32_t src_ip_be,

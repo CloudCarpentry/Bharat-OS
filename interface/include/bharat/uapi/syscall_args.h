@@ -2,6 +2,7 @@
 #define BHARAT_UAPI_SYSCALL_ARGS_H
 
 #include <bharat/uapi/abi_types.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /*
@@ -63,6 +64,26 @@ typedef struct bharat_sys_endpoint_send_args {
  * all that was derived from it. After BH_ERR_TIMEOUT a CPU has not confirmed this: the
  * capability cannot be used any more, but still takes its slot. Close it again. */
 #define BH_CAP_OP_CLOSE BH_ENDPOINT_OP_CLOSE
+/* Whether a capability that the caller was given names the same live object as one that it
+ * holds: an endpoint or a process. cap_id is the one that it holds, arg0 points to a
+ * bh_cap_same_object_t and arg1 is 0. BH_OK is yes. BH_ERR_ACCESS_DENIED is no, and does not
+ * say why. Other errors are about the request or the caller's own capability and are never a
+ * yes. The answer is for this moment only: who keeps a record keeps the capability and asks
+ * again. */
+#define BH_CAP_OP_SAME_OBJECT 58U
+#define BH_CAP_SAME_OBJECT_VERSION 1U
+
+typedef struct bh_cap_same_object {
+  uint32_t version;
+  uint32_t struct_size;
+  uint32_t presented_cap;
+  uint32_t flags;           /* 0 */
+  uint64_t required_rights; /* of the presented one. Not 0, and only rights of the object type */
+} bh_cap_same_object_t;
+
+_Static_assert(sizeof(bh_cap_same_object_t) == 24U, "same-object request size");
+_Static_assert(offsetof(bh_cap_same_object_t, presented_cap) == 8U, "presented capability");
+_Static_assert(offsetof(bh_cap_same_object_t, required_rights) == 16U, "required rights");
 
 #define BH_IPC_RECEIVE_SELECTOR_LEGACY 0U
 #define BH_IPC_RECEIVE_SELECTOR_V1 1U

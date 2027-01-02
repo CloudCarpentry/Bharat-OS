@@ -1472,6 +1472,22 @@ target_compile_options(test_ntp_client PRIVATE -UNDEBUG -Wall -Wextra -Werror -p
 add_test(NAME host_test_ntp_client COMMAND test_ntp_client)
 set_tests_properties(host_test_ntp_client PROPERTIES LABELS "time;ntp;service")
 
+add_executable(test_ptp_003a
+    services/test_ptp_003a.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ptp_packet.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ptp_timestamp.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ptp_engine.c
+    ${CMAKE_SOURCE_DIR}/core/services/time_sync/ptp_sim.c
+    ${CMAKE_SOURCE_DIR}/core/drivers/devices/ptp_clock/ptp_clock.c
+)
+target_include_directories(test_ptp_003a PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/include
+    ${CMAKE_SOURCE_DIR}/core/drivers/include
+)
+target_compile_options(test_ptp_003a PRIVATE -UNDEBUG -Wall -Wextra -Werror -pedantic)
+add_test(NAME host_test_ptp_003a COMMAND test_ptp_003a)
+set_tests_properties(host_test_ptp_003a PROPERTIES LABELS "time;ptp;service;host")
+
 add_executable(test_vehicle_signals
     stacks/can/test_vehicle_signals.c
     ${CMAKE_SOURCE_DIR}/core/stacks/vehicle/signals/bh_vehicle_signals.c
@@ -2143,9 +2159,35 @@ if(BHARAT_BUILD_HOST_TESTS)
     add_test(NAME host_test_drm_mode_validation COMMAND test_drm_mode_validation)
 
     # NVMe Core Host Tests
-    add_executable(test_nvme_init_mock drivers/test_nvme_init_mock.c ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_core.c ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_admin.c ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_queue.c)
+    add_executable(test_nvme_init_mock drivers/test_nvme_init_mock.c ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_core.c ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_admin.c)
     target_include_directories(test_nvme_init_mock PRIVATE ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme)
     add_test(NAME host_test_nvme_init_mock COMMAND test_nvme_init_mock)
+
+    # BH-STORAGE-P0-006A portable NVMe codec/queue/namespace/block engine tests
+    set(BHARAT_NVME_ENGINE_SOURCES
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_protocol.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_namespace.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_queue.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_block.c
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme/nvme_sim.c)
+    set(BHARAT_NVME_STRICT_FLAGS
+        -Wall -Wextra -Werror -Wpedantic -Wconversion -Wshadow
+        -Wstrict-prototypes -Wmissing-prototypes -Wpointer-arith
+        -Wcast-align -Wwrite-strings)
+    foreach(nvme_test test_nvme_protocol test_nvme_queue test_nvme_stress)
+        add_executable(host_${nvme_test} drivers/${nvme_test}.c ${BHARAT_NVME_ENGINE_SOURCES})
+        target_include_directories(host_${nvme_test} PRIVATE
+            ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme
+            ${CMAKE_SOURCE_DIR}/interface/include)
+        target_compile_options(host_${nvme_test} PRIVATE ${BHARAT_NVME_STRICT_FLAGS})
+        add_test(NAME host_${nvme_test} COMMAND host_${nvme_test})
+        set_tests_properties(host_${nvme_test} PROPERTIES LABELS "storage;nvme")
+    endforeach()
+    add_executable(bench_nvme_engine drivers/bench_nvme_engine.c ${BHARAT_NVME_ENGINE_SOURCES})
+    target_include_directories(bench_nvme_engine PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/drivers/storage/nvme
+        ${CMAKE_SOURCE_DIR}/interface/include)
+    target_compile_options(bench_nvme_engine PRIVATE ${BHARAT_NVME_STRICT_FLAGS})
 
     # I2C HID Host Tests
     add_executable(test_i2c_hid_probe drivers/test_i2c_hid_probe.c ${CMAKE_SOURCE_DIR}/core/drivers/input/i2c_hid/i2c_hid.c ${CMAKE_SOURCE_DIR}/core/drivers/bus/i2c/i2c_core.c ${CMAKE_SOURCE_DIR}/core/drivers/bus/i2c/i2c_registry.c)
@@ -2693,8 +2735,11 @@ add_executable(test_netstack_phase2
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ethernet.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmpv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ndp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
@@ -2711,6 +2756,35 @@ target_include_directories(test_netstack_phase2 PRIVATE
 target_compile_definitions(test_netstack_phase2 PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_netstack_phase2 COMMAND test_netstack_phase2)
 
+add_executable(test_ipv6_foundation
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_ipv6_foundation.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/arp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ethernet.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmpv6.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ndp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_ipv6_foundation PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+)
+target_compile_definitions(test_ipv6_foundation PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_ipv6_foundation COMMAND test_ipv6_foundation)
+set_tests_properties(host_test_ipv6_foundation PROPERTIES LABELS "netstack;network;ipv6")
+
 # BH-NET-RUNTIME-001C1: VirtIO-Net driver hardening and explicit netstack backend
 add_executable(test_virtio_net
     drivers/test_virtio_net.c
@@ -2723,8 +2797,11 @@ add_executable(test_virtio_net
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ethernet.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmpv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ndp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
@@ -3557,6 +3634,7 @@ set_tests_properties(host_test_ipc_loans PROPERTIES LABELS "ipc")
 # Pending endpoint transfers exercise the actual CSpace/revocation boundary.
 add_executable(test_ipc_transfer_lifetime
     test_ipc_transfer_lifetime.c
+    ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_same_object.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/ipc/endpoint_ipc.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_cspace.c
     ${CMAKE_SOURCE_DIR}/core/kernel/src/cap/cap_dispatch.c

@@ -23,6 +23,7 @@ This directory is the **canonical home** for Bharat-OS storage and filesystem ar
 - [`partition-and-volume.md`](partition-and-volume.md): MBR/GPT discovery and bounded block volumes (implemented, host-verified).
 - [`fat32-read-only-engine.md`](fat32-read-only-engine.md): read-only FAT32 engine, verification evidence, memory and performance report.
 - [`sd-card-protocol.md`](sd-card-protocol.md): portable SD card protocol, initialization, metadata, read-only block adapter and virtual card.
+- [`nvme-command-queue-engine.md`](nvme-command-queue-engine.md): portable NVMe command/queue/namespace engine, host simulator, verification and performance evidence (native binding still pending).
 
 ## Reading order
 

@@ -477,6 +477,30 @@ kstatus_t cap_validate_and_pin(capability_table_t *table,
                                capability_entry_t *out_entry,
                                uint32_t *out_pinned_slot);
 
+typedef struct cap_same_object_request {
+    uint32_t own_cap;       /* what the caller holds: an endpoint or a process */
+    uint32_t presented_cap; /* what it was given */
+    cap_rights_mask_t required_rights; /* of the presented one */
+    uint64_t requester_pid;
+} cap_same_object_request_t;
+
+/**
+ * @brief Whether two capabilities in one table name the same object (ADR-056).
+ *
+ * Looks at both in one step, so a revoke comes either before both or after both.
+ *
+ * @param out_type, out_object What they name. Set only with K_OK.
+ * @return K_OK for yes and K_ERR_DENIED for no, whatever the reason is. K_ERR_CAP_INVALID if
+ *         the own capability is not valid, K_ERR_UNSUPPORTED if it names another kind of
+ *         object, K_ERR_INVALID_ARG if the object type does not have such rights.
+ */
+kstatus_t cap_same_object(capability_table_t *table, const cap_same_object_request_t *req,
+                          cap_type_t *out_type, uint64_t *out_object);
+
+/** @brief BH_CAP_OP_SAME_OBJECT. Call on the home CPU of the table. */
+kstatus_t cap_same_object_invoke(capability_table_t *table, uint64_t requester_pid,
+                                 uint32_t own_cap, uintptr_t request, uintptr_t reserved);
+
 /**
  * @brief Decrements active_pins for a previously pinned capability slot.
  */

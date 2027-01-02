@@ -4,9 +4,17 @@
 #include <stdint.h>
 #include <stddef.h>
 
+/*
+ * Legacy controller scaffolding. New code should use the portable protocol,
+ * queue, namespace and block modules (nvme_protocol.h, nvme_queue.h,
+ * nvme_namespace.h, nvme_block.h). Native PCI/MMIO/DMA binding belongs to a
+ * later integration task; the functions here fail closed rather than pretend
+ * to complete hardware commands.
+ */
+
 struct nvme_controller;
 
-typedef struct nvme_queue {
+typedef struct nvme_scaffold_queue {
     uint32_t id;
     uint32_t size;
     void *sq_vaddr;
@@ -16,12 +24,12 @@ typedef struct nvme_queue {
     uint32_t sq_tail;
     uint32_t cq_head;
     uint16_t phase;
-} nvme_queue_t;
+} nvme_scaffold_queue_t;
 
 typedef struct nvme_controller {
     int id;
     volatile uint8_t *mmio_base;
-    nvme_queue_t admin_queue;
+    nvme_scaffold_queue_t admin_queue;
     char name[32];
     int state;
 } nvme_controller_t;

@@ -107,6 +107,10 @@ STATIC_ASSERT(BH_PROCESS_OP_RESERVE_OBJECTS == 53U, "reserve operation drift");
 STATIC_ASSERT(BH_PROCESS_OP_SET_BUDGET == 54U, "budget operation drift");
 STATIC_ASSERT(BH_PROCESS_OP_END_PERIOD == 55U, "end of period operation drift");
 STATIC_ASSERT(BH_PROCESS_OP_LOCK_WORD == 56U && BH_PROCESS_OP_UNLOCK_WORD == 57U, "lock operation drift");
+STATIC_ASSERT(BH_CAP_OP_SAME_OBJECT == 58U && BH_CAP_SAME_OBJECT_VERSION == 1U, "same-object operation drift");
+STATIC_ASSERT(sizeof(bh_cap_same_object_t) == 24U && offsetof(bh_cap_same_object_t, struct_size) == 4U &&
+              offsetof(bh_cap_same_object_t, presented_cap) == 8U && offsetof(bh_cap_same_object_t, flags) == 12U &&
+              offsetof(bh_cap_same_object_t, required_rights) == 16U, "same-object request drift");
 STATIC_ASSERT(BH_LOCK_WAITERS == 0x80000000U && BH_LOCK_HOLDER == 0x3FFFFFFFU, "lock word drift");
 STATIC_ASSERT(BH_COPY_AUTOMATIC == 0U && BH_COPY_SHARED == 1U && BH_COPY_AT_ONCE == 2U, "copy strategy drift");
 STATIC_ASSERT(BH_COPY_MAY(BH_COPY_AT_ONCE) == 4U, "copy choice drift");

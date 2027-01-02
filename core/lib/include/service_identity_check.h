@@ -8,7 +8,8 @@
  * Who a program is, as the kernel tells the ones that it writes to (ADR-056). Programs are
  * started two at a time on all CPUs, ended and started again. Each must be told apart from every
  * other one and from the one that it replaces, whatever it says about itself. Both sides are
- * here, because init and rt-supervisor each start another program for this.
+ * here, because init and rt-supervisor each start another program for this. The programs also ask
+ * the kernel whether a capability that they get names an object that they hold.
  */
 
 #define BH_IDENTITY_MSG_GO 51U
@@ -16,6 +17,13 @@
 
 static BH_SHARE_CALL int bh_identity_invoke(uint32_t cap, uint32_t op, const void *in, void *out) {
     return bh_shared_invoke(cap, op, in, out);
+}
+
+/* Whether the presented capability names the object of the other one and has this right */
+static BH_SHARE_CALL int bh_identity_same(uint32_t own, uint32_t presented, uint64_t right) {
+    const bh_cap_same_object_t request = {.version = BH_CAP_SAME_OBJECT_VERSION,
+        .struct_size = sizeof(request), .presented_cap = presented, .required_rights = right};
+    return bh_identity_invoke(own, BH_CAP_OP_SAME_OBJECT, &request, 0);
 }
 
 static BH_SHARE_CALL bool bh_identity_send(uint32_t send_cap, uint32_t ticks, uint32_t cap, uint32_t rights) {
@@ -55,7 +63,15 @@ static inline int32_t bh_identity_ask_kernel(const bh_share_child_t *self, uint6
     if (!bh_identity_send(send, 0, receive, BH_CAP_RIGHT_ENDPOINT_RECEIVE) ||
         !bh_identity_receive(receive, &word, sizeof(word), &envelope)) return 114;
     const uint32_t passed_on = envelope.authority_cap != 0U ? envelope.authority_cap : envelope.reply_send_cap;
+    /* It arrived under another name, from a program that could have sent any capability */
+    if (bh_identity_same(send, passed_on, BH_CAP_RIGHT_ENDPOINT_RECEIVE) != 0 ||
+        bh_identity_same(receive, passed_on, BH_CAP_RIGHT_ENDPOINT_SEND) != BH_ERR_ACCESS_DENIED ||
+        bh_identity_same(self->receive_cap, passed_on, BH_CAP_RIGHT_ENDPOINT_RECEIVE) !=
+            BH_ERR_ACCESS_DENIED) return 117;
     if (passed_on == 0U || ipc_endpoint_close(passed_on) != 0) return 115;
+    if (bh_identity_same(send, passed_on, BH_CAP_RIGHT_ENDPOINT_RECEIVE) != BH_ERR_ACCESS_DENIED ||
+        bh_identity_same(passed_on, receive, BH_CAP_RIGHT_ENDPOINT_RECEIVE) != BH_ERR_BAD_CAPABILITY ||
+        bh_identity_invoke(send, BH_CAP_OP_SAME_OBJECT, 0, 0) != BH_ERR_FAULT) return 118;
     if (ipc_endpoint_close(send) != 0 || ipc_endpoint_close(receive) != 0) return 116;
     return 0;
 }
@@ -158,6 +174,11 @@ static inline int32_t bh_identity_check(const bh_identity_parent_t *p) {
                 bh_identity_invoke(programs[i].process_cap, BH_PROCESS_OP_START, 0, (void *)1) !=
                     BH_ERR_INVALID_ARGUMENT) return 135;
         }
+        /* Two programs of one module are two objects */
+        if (bh_identity_same(programs[0].process_cap, programs[0].process_cap,
+                             BH_CAP_RIGHT_PROCESS_MANAGE) != 0 ||
+            bh_identity_same(programs[0].process_cap, programs[1].process_cap,
+                             BH_CAP_RIGHT_PROCESS_MANAGE) != BH_ERR_ACCESS_DENIED) return 140;
         for (uint32_t i = 0; i < 2U; ++i) {
             if (!bh_identity_reports(p, &programs[i], 0)) return 136;
             if (!bh_identity_send(programs[i].service_send_cap, BH_SHARE_TICKS, 0, 0)) return 137;
