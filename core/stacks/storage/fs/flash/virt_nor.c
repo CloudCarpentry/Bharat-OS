@@ -1,6 +1,7 @@
 #include "bharat/stacks/storage/fs/virt_nor.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 /* ---- Internal helpers ---- */
 
