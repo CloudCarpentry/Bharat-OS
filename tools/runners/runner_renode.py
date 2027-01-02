@@ -251,7 +251,7 @@ def build_resc_script(
         ":name: Bharat-OS Renode Automated Run",
         "using sysbus",
         "mach create",
-        f"machine LoadPlatformDescription {platform_desc}",
+        f"machine LoadPlatformDescription @{platform_desc}",
     ]
 
     is_mcu = ("stm32" in machine) or ("aries_v3" in machine) or ("thejas32" in machine)

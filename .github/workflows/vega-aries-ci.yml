@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
 
       - name: Install host test dependencies
-        run: tools/environment/setup.sh --profile lint --profile test
+        run: tools/environment/setup.sh --profile build --profile lint --profile test
 
       - name: Gate 1 - Validate ARIES v3.0 board manifest and target YAMLs
         run: |
