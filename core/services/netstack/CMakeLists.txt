@@ -7,7 +7,10 @@ set(NETSTACK_SRC
     src/driver_virtio_adapter.c
     src/ethernet.c
     src/icmp.c
+    src/icmpv6.c
     src/ipv4.c
+    src/ipv6.c
+    src/ndp.c
     src/loopback.c
     src/main.c
     src/netbuf.c

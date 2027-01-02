@@ -2710,8 +2710,11 @@ add_executable(test_netstack_phase2
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ethernet.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmpv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ndp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
@@ -2728,6 +2731,35 @@ target_include_directories(test_netstack_phase2 PRIVATE
 target_compile_definitions(test_netstack_phase2 PRIVATE BHARAT_HOST_TEST=1)
 add_test(NAME host_test_netstack_phase2 COMMAND test_netstack_phase2)
 
+add_executable(test_ipv6_foundation
+    ${CMAKE_SOURCE_DIR}/quality/tests/test_ipv6_foundation.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/arp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/checksum.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ethernet.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmpv6.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ndp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/udp.c
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/src/packet.c
+)
+target_include_directories(test_ipv6_foundation PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src
+    ${CMAKE_SOURCE_DIR}/core/lib/runtime/include
+    ${CMAKE_SOURCE_DIR}/interface/include
+    ${CMAKE_SOURCE_DIR}/interface/uapi
+    ${CMAKE_SOURCE_DIR}/core/lib/packet/include
+)
+target_compile_definitions(test_ipv6_foundation PRIVATE BHARAT_HOST_TEST=1)
+add_test(NAME host_test_ipv6_foundation COMMAND test_ipv6_foundation)
+set_tests_properties(host_test_ipv6_foundation PROPERTIES LABELS "netstack;network;ipv6")
+
 # BH-NET-RUNTIME-001C1: VirtIO-Net driver hardening and explicit netstack backend
 add_executable(test_virtio_net
     drivers/test_virtio_net.c
@@ -2740,8 +2772,11 @@ add_executable(test_virtio_net
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/driver_virtio_adapter.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ethernet.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmp.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/icmpv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv4.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ipv6.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/loopback.c
+    ${CMAKE_SOURCE_DIR}/core/services/netstack/src/ndp.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/netbuf.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/socket_table.c
     ${CMAKE_SOURCE_DIR}/core/services/netstack/src/tcp.c
