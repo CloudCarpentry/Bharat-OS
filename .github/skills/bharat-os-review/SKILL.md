@@ -45,6 +45,17 @@ Provide a rigorous, automated-first architectural and security review before any
 - [ ] Are third-party directories (`ext/`, `external/`) untouched unless explicitly requested?
 - [ ] Are all TODOs assigned a concrete issue or ticket rather than vague "fix later"?
 
+### 7. Freestanding C, String/Memory & Dependency Safety
+- [ ] Does every new `#include` resolve to the intended header and layer? Any host libc `<string.h>` in freestanding production code? (Reject if yes!)
+- [ ] Do string and memory calls resolve to the authoritative Bharat-OS implementation for that layer and target library?
+- [ ] Is the kernel-private `lib/base/string.h` API kept out of portable libraries, SDKs, and user-space applications?
+- [ ] Any duplicate `string.c`/`string.h`, manual `extern` declarations, weak fallbacks, copied kernel memory routines, or duplicate global symbols? (Reject if yes!)
+- [ ] Are public and private CMake include directories separated, with no header shadowing or broad include-path workarounds?
+- [ ] Was a freestanding compile and independent freestanding link performed, with undefined/duplicate symbol audit using `nm` or linker maps?
+- [ ] Were compiler-generated memory calls and 32-bit runtime helpers (for example 64-bit division) checked?
+- [ ] Are host-test results clearly separated from cross-architecture build results? Is any blocked check reported as `BLOCKED`/`NOT_RUN`?
+- [ ] Does the PR contain the mandatory **Freestanding and Dependency Safety** evidence section?
+
 ### 6. Executable Verification Evidence
 - [ ] Were focused tests executed and their command outputs verified?
 - [ ] Was the full 5-target matrix executed via `python3 tools/run_qemu_matrix.py --headless --smoke --all-arch`?

@@ -43,4 +43,5 @@ python3 tools/agents/context_pack.py --area <area-name> --format compact
 4. **Never bypass capabilities**: Deny by default, fail closed.
 5. **Never dereference user pointers directly**: Copy via fault-safe usercopy before inspecting fields or capability handles.
 6. **Never commit generated files**: `bharat_config.h` and generated syscall headers stay in `build/`.
-7. **Empirical evidence only**: Verify via `python3 tools/agents/verify.py` and `python3 tools/run_qemu_matrix.py --headless --smoke --all-arch`. Never report unexecuted checks as PASS.
+7. **Freestanding C and String/Memory Safety**: Follow section 5 of `AGENTS.md`. Do not introduce host libc `<string.h>` or memory dependencies in freestanding production code. Use Bharat-OS authoritative implementations in authorized layers only. Do not duplicate string code, shadow headers, or leak kernel-private includes. Run freestanding compile and link checks with symbol audits, and include **Freestanding and Dependency Safety** evidence. A host-test PASS is not cross-architecture build PASS.
+8. **Empirical evidence only**: Verify via `python3 tools/agents/verify.py` and `python3 tools/run_qemu_matrix.py --headless --smoke --all-arch`. Never report unexecuted checks as PASS.

@@ -42,3 +42,10 @@ This document tracks build hygiene issues discovered while implementing the auto
 **Affected Components**: `core/kernel/src/main.c`, `core/kernel/src/kernel_boot.c`.
 **Minimal Fix**: Added explicit `boot_mode_resolve` call in `kernel_main_common` and set `selected_mode` in `boot_info_t`.
 **Cleanup Needed**: Unified boot mode resolution should be handled strictly by the bootloader adapters or a single early-init function.
+
+## 6. Freestanding Dependency and Native Linkage Regression Gate (`BH-BUILD-P0-009`)
+
+**Issue**: Host GCC tests can pass while freestanding ARM32, ARM64, RISC-V, or MPU builds fail on missing headers, duplicate memory symbols, or missing runtime helpers. See also the repeated regressions from PRs #404, #604, #652, #829, #872, and #1470.
+**Rule**: Section 5 of `AGENTS.md` now makes freestanding C, string/memory library, and cross-architecture build safety mandatory for every coding agent. Canonical skills carry the detailed procedure.
+**Proposed Gate (`BH-BUILD-P0-009`)**: Add an automated CI gate that detects unauthorized hosted libc headers, kernel-private header leakage, duplicate `memcpy`/`memset` and other runtime symbols, header shadowing, missing freestanding runtime dependencies, incorrect CMake linkage, host-only tests masking native failures, and missing compiler runtime helpers on 32-bit architectures.
+**Status**: Proposed. The agent rules and skills are in place; the automated gate is not yet implemented.

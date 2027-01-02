@@ -60,3 +60,4 @@ python3 tools/run_qemu_matrix.py --headless --smoke --all-arch
 4. **No raw pointers crossing wire boundaries.** Wire structs must be fixed-width with compile-time assertions.
 5. **No spin-count waits.** Monotonic HAL time (`bh_ktime_now()`) is required for deadlines.
 6. **No committing generated files.** `bharat_config.h` and generated syscall tables stay in `build/`.
+7. **No accidental host libc in freestanding code.** Follow section 5 of `AGENTS.md` for string/memory headers, authoritative library targets, include boundaries, freestanding compile/link checks, cross-architecture portability, and the **Freestanding and Dependency Safety** PR evidence section. A host-test PASS is not a cross-architecture build PASS.

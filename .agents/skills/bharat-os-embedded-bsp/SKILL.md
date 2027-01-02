@@ -89,3 +89,5 @@ Before completing any board or linker task:
 - [ ] No MMIO overlap exists between executable/writable memory and hardware peripherals.
 - [ ] Link-time stack assertion is present in generated script.
 - [ ] `quality/tests/board/` passes cleanly.
+- [ ] Freestanding compile and link checks pass for the board target, including compiler-generated memory calls and 32-bit runtime helpers such as 64-bit division.
+- [ ] No host libc `<string.h>` or memory primitive dependency remains in the board's freestanding production code.

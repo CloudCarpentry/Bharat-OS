@@ -19,6 +19,7 @@ python3 tools/agents/context_pack.py --area <area-name> --format compact
 - **Bounded Timing**: Monotonic deadlines via `bh_ktime_now()`. No spin-counter loops.
 - **Memory**: Support MMU_FULL, MMU_LITE, and MPU/PMP. Fail closed (`BH_STATUS_ERR_UNSUPPORTED`) on unsupported backends.
 - **Usercopy**: Never dereference user pointers directly. Use fault-safe usercopy before inspecting fields or capability handles.
+- **Freestanding C and String/Memory Safety**: Follow section 5 of `AGENTS.md`. Do not add host libc `<string.h>` or memory dependencies to freestanding code. Reuse Bharat-OS authoritative implementations only in authorized layers. Do not duplicate string code, shadow headers, or leak kernel-private include paths. Verify freestanding compile and link and report **Freestanding and Dependency Safety** evidence.
 
 ## Build & Validation
 - Template source for kernel config is `core/kernel/include/bharat_config.h.in`. Never commit generated `bharat_config.h`.
