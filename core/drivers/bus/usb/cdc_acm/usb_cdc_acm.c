@@ -3,8 +3,6 @@
 #include "usb_descriptor_iterator.h"
 #include "usb_transport.h"
 
-#include <string.h>
-
 const char *bh_usb_cdc_acm_status_string(bh_usb_cdc_acm_status_t status)
 {
     switch (status) {

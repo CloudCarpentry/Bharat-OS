@@ -53,3 +53,15 @@ This document defines the phased implementation plan for USB support in Bharat-O
   parent-child links, address ownership and duplicate prevention.
 - Deterministic hotplug lifecycle with debounce, reset, activation, removal,
   overcurrent and retry handling. Host-tested only; no hardware qualification.
+
+### Phase U8: Integrated USB Enumeration, Composite Devices and Multi-Interface Driver Binding (BH-USB-P1-007B)
+- Unified device lifecycle integrated with enumeration, topology and hotplug.
+- Authoritative per-bus address allocation with retiring protection and reuse.
+- Hardened asynchronous completion: transaction ID, device-generation and
+  ownership validation; duplicate/stale rejection; delayed cancellation.
+- Composite-device interface management engine (IAD, alternate settings,
+  endpoint ownership, deterministic binding).
+- Reusable class-driver registration and matching for HID, CDC-ACM, mass
+  storage and hubs.
+- Host-only virtual demonstration and stress validation; real hardware routing
+  (USB 3.x, TT, split transactions) remains explicitly unsupported.

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 #include "usb_topology.h"
-#include <string.h>
 
 static void zero_bytes(void *p, size_t n)
 {
@@ -75,6 +74,26 @@ bh_usb_status_t bh_usb_topology_init(bh_usb_topology_t *topo,
     return BH_USB_OK;
 }
 
+bh_usb_address_pool_t *bh_usb_topology_get_address_pool(bh_usb_topology_t *topo)
+{
+    if (!topo) return NULL;
+    if (topo->shared_addr_pool) return topo->shared_addr_pool;
+    return &topo->addr_pool;
+}
+
+bh_usb_status_t bh_usb_topology_bind_address_pool(bh_usb_topology_t *topo,
+                                                 bh_usb_address_pool_t *pool)
+{
+    if (!topo) return BH_USB_ERR_INVALID_ARG;
+    topo->shared_addr_pool = pool;
+    if (pool == NULL) {
+        /* reinit local pool with current config */
+        (void)bh_usb_address_pool_init(&topo->addr_pool,
+            (uint8_t)(topo->config.max_devices > 127u ? 127u : topo->config.max_devices));
+    }
+    return BH_USB_OK;
+}
+
 static bool path_occupied(const bh_usb_topology_t *topo, uint32_t parent_id, uint8_t port)
 {
     for (uint32_t i = 0u; i < BH_USB_TOPO_MAX_NODES; i++) {
@@ -115,6 +134,8 @@ bh_usb_status_t bh_usb_topology_add_root_hub(bh_usb_topology_t *topo,
     slot->connected = true;
     slot->address = 0u;
     slot->address_owned = false;
+    topo->next_generation++;
+    slot->generation = topo->next_generation;
 
     topo->root_id = slot->id;
     topo->hub_count++;
@@ -175,6 +196,8 @@ bh_usb_status_t bh_usb_topology_add_hub(bh_usb_topology_t *topo,
     slot->connected = true;
     slot->address = 0u;
     slot->address_owned = false;
+    topo->next_generation++;
+    slot->generation = topo->next_generation;
 
     /* register child */
     if (parent->child_count < BH_USB_TOPO_MAX_PORTS) {
@@ -214,7 +237,7 @@ bh_usb_status_t bh_usb_topology_register_device(bh_usb_topology_t *topo,
     uint8_t addr = address;
     bool allocated_here = false;
     if (addr == 0u) {
-        bh_usb_status_t st = bh_usb_address_pool_alloc(&topo->addr_pool, &addr);
+        bh_usb_status_t st = bh_usb_address_pool_alloc(bh_usb_topology_get_address_pool(topo), &addr);
         if (st != BH_USB_OK) return st;
         allocated_here = true;
     } else {
@@ -232,15 +255,15 @@ bh_usb_status_t bh_usb_topology_register_device(bh_usb_topology_t *topo,
     /* If address provided externally, ensure not duplicate in pool too. */
     if (!allocated_here) {
         /* best effort: if pool says allocated, duplicate */
-        if (bh_usb_address_pool_is_allocated(&topo->addr_pool, addr) ||
-            bh_usb_address_pool_is_retiring(&topo->addr_pool, addr)) {
+        if (bh_usb_address_pool_is_allocated(bh_usb_topology_get_address_pool(topo), addr) ||
+            bh_usb_address_pool_is_retiring(bh_usb_topology_get_address_pool(topo), addr)) {
             return BH_USB_ERR_BAD_STATE;
         }
     }
 
     bh_usb_topo_node_t *slot = find_slot(topo);
     if (!slot) {
-        if (allocated_here) bh_usb_address_pool_release(&topo->addr_pool, addr);
+        if (allocated_here) bh_usb_address_pool_release(bh_usb_topology_get_address_pool(topo), addr);
         return BH_USB_ERR_NO_SPACE;
     }
 
@@ -253,7 +276,7 @@ bh_usb_status_t bh_usb_topology_register_device(bh_usb_topology_t *topo,
         slot->path.ports[slot->path.length++] = port_on_parent;
     } else {
         slot->in_use = false;
-        if (allocated_here) bh_usb_address_pool_release(&topo->addr_pool, addr);
+        if (allocated_here) bh_usb_address_pool_release(bh_usb_topology_get_address_pool(topo), addr);
         return BH_USB_ERR_LIMIT;
     }
     slot->parent_id = parent_id;
@@ -263,6 +286,8 @@ bh_usb_status_t bh_usb_topology_register_device(bh_usb_topology_t *topo,
     slot->connected = true;
     slot->address = addr;
     slot->address_owned = true;
+    topo->next_generation++;
+    slot->generation = topo->next_generation;
 
     if (parent->child_count < BH_USB_TOPO_MAX_PORTS) {
         parent->children[parent->child_count++] = slot->id;
@@ -293,7 +318,7 @@ static void remove_subtree(bh_usb_topology_t *topo, uint32_t node_id)
 
     /* release address */
     if (node->type == BH_USB_TOPO_NODE_DEVICE && node->address_owned && node->address != 0u) {
-        (void)bh_usb_address_pool_release(&topo->addr_pool, node->address);
+        (void)bh_usb_address_pool_release(bh_usb_topology_get_address_pool(topo), node->address);
     }
 
     /* unlink from parent */
@@ -388,7 +413,7 @@ bh_usb_status_t bh_usb_topology_release_address(bh_usb_topology_t *topo,
                                                uint8_t address)
 {
     if (!topo || address == 0u) return BH_USB_ERR_INVALID_ARG;
-    return bh_usb_address_pool_release(&topo->addr_pool, address);
+    return bh_usb_address_pool_release(bh_usb_topology_get_address_pool(topo), address);
 }
 
 bool bh_usb_topology_path_equal(const bh_usb_topo_path_t *a,

@@ -13,6 +13,7 @@
 #include "usb_classify.h"
 #include "usb_descriptor.h"
 #include "usb_transport.h"
+#include "usb_interface.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,6 +77,8 @@ typedef struct {
 
     bh_usb_enum_interface_t interfaces[BH_USB_ENUM_MAX_INTERFACES];
     uint8_t interface_count;
+
+    bh_usb_interface_manager_t iface_mgr;
 
     uint8_t selected_config_value;
     uint8_t config_index_next;

@@ -1,7 +1,5 @@
 #include "usb_cdc_acm_virtual.h"
 
-#include <string.h>
-
 static void zero_bytes(void *p, size_t n)
 {
     uint8_t *b = (uint8_t *)p;

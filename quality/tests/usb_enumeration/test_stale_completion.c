@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 #include "usb_test_fixtures.h"
 #include "usb_virtual_hcd.h"
 
@@ -25,6 +26,7 @@ int main(void)
 
     /* Explicit bogus transaction_id completion is rejected as BH_USB_ERR_STALE */
     bh_usb_completion_t stale;
+    memset(&stale, 0, sizeof(stale));
     stale.transaction_id = 0xDEADBEEFULL;
     stale.port = 0u;
     stale.device_address = dev->address;

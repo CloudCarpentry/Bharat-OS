@@ -47,6 +47,7 @@ typedef struct {
     bool connected;
     bool overcurrent;
     bool address_owned;
+    uint64_t generation;
 } bh_usb_topo_node_t;
 
 typedef struct {
@@ -59,9 +60,12 @@ typedef struct {
 typedef struct {
     bh_usb_topology_config_t config;
     bh_usb_address_pool_t addr_pool;
+    /* Optional externally-owned authoritative address pool (overrides addr_pool). */
+    bh_usb_address_pool_t *shared_addr_pool;
     bh_usb_topo_node_t nodes[BH_USB_TOPO_MAX_NODES];
     uint32_t node_count;
     uint32_t next_node_id;
+    uint64_t next_generation;
     uint32_t root_id;
     uint32_t device_count;
     uint32_t hub_count;
@@ -71,6 +75,16 @@ bh_usb_topology_config_t bh_usb_topology_default_config(void);
 
 bh_usb_status_t bh_usb_topology_init(bh_usb_topology_t *topo,
                                      const bh_usb_topology_config_t *config);
+
+/*
+ * Attach an externally-owned authoritative address pool (one per USB bus).
+ * All address allocation and duplicate checks then go through this pool.
+ * Pass NULL to return to the topology-local pool.
+ */
+bh_usb_status_t bh_usb_topology_bind_address_pool(bh_usb_topology_t *topo,
+                                                 bh_usb_address_pool_t *pool);
+
+bh_usb_address_pool_t *bh_usb_topology_get_address_pool(bh_usb_topology_t *topo);
 
 bh_usb_status_t bh_usb_topology_add_root_hub(bh_usb_topology_t *topo,
                                             uint8_t port_count,
