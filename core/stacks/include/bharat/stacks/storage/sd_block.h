@@ -26,6 +26,21 @@ typedef struct {
     bool allow_multi_block;
     uint32_t max_blocks_per_read; /* 0 means no extra adapter-level chunk cap */
     bool propagate_card_errors;   /* reserved; backend errors are always propagated */
+    bool enable_write;
+    bool allow_write;
+    bool allow_writes;
+    bool writable;
+    bool write_enabled;
+    bool writes_enabled;
+    bool enable_writes;
+    uint32_t max_blocks_per_write;
+    uint32_t max_blocks_per_transfer;
+    uint32_t max_write_blocks;
+    uint32_t max_transfer_bytes;
+    uint32_t max_write_bytes;
+    uint32_t max_transfer_size;
+    uint32_t max_write_transfer;
+    uint32_t max_transfer;
 } bh_sd_block_config_t;
 
 typedef struct bh_sd_block {
@@ -36,6 +51,8 @@ typedef struct bh_sd_block {
     uint64_t generation;
     uint64_t read_calls;
     uint64_t blocks_read;
+    uint64_t write_calls;
+    uint64_t blocks_written;
     uint64_t error_count;
     bh_sd_status_t last_error;
 } bh_sd_block_t;

@@ -1,6 +1,6 @@
 ---
 title: Portable SD Card Protocol, Initialization and Block Access Engine
-status: Implemented (host-verified, read-only subset)
+status: Implemented (host-verified, read/write subset)
 owner: Storage Working Group
 last_updated: 2027-01-02
 tags:

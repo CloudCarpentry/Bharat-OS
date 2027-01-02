@@ -408,6 +408,7 @@ void bh_sd_config_default(bh_sd_config_t *cfg) {
     cfg->io_timeout_ns = BH_SD_DEFAULT_TIMEOUT_NS;
     cfg->verify_crc = true;
     cfg->enable_cmd18 = true;
+    cfg->enable_cmd25 = true;
 }
 
 static uint64_t sat_add_u64(uint64_t a, uint64_t b) {
@@ -788,6 +789,9 @@ bh_sd_status_t bh_sd_init_step(bh_sd_card_t *card) {
         }
         card->capacity_bytes = card->csd.capacity_bytes;
         card->capacity_blocks = card->csd.capacity_blocks;
+        card->write_protected = card->csd.permanent_write_protect ||
+                               card->csd.temporary_write_protect;
+        card->temporary_write_protect = card->csd.temporary_write_protect;
         card->is_sdxc = card->block_addressed &&
                         (card->csd.structure == 2U ||
                          card->capacity_bytes > BH_SD_SDHC_MAX_BYTES);
@@ -1109,6 +1113,153 @@ bh_sd_status_t bh_sd_card_read_scr(bh_sd_card_t *card, bh_sd_scr_t *out_scr) {
     return bh_sd_parse_scr(raw, out_scr);
 }
 
+/* ------------------------------------------------------------------ */
+/* Block write path                                                    */
+/* ------------------------------------------------------------------ */
+
+static bh_sd_status_t write_data_checked(bh_sd_card_t *card,
+                                         const uint8_t *buf,
+                                         uint32_t block_size,
+                                         uint8_t *response_token) {
+    if (!card->transport.write_data) return BH_SD_ERR_UNSUPPORTED;
+    if (card->transport.card_present &&
+        !card->transport.card_present(card->transport.ctx)) {
+        mark_detached(card);
+        return BH_SD_ERR_DETACHED;
+    }
+    uint16_t crc = bh_sd_crc16(buf, block_size);
+    uint8_t token = 0U;
+    bh_sd_status_t st = card->transport.write_data(card->transport.ctx,
+                                                   buf,
+                                                   block_size,
+                                                   crc,
+                                                   &token);
+    if (st == BH_SD_ERR_DETACHED) {
+        mark_detached(card);
+        return st;
+    }
+    if (st != BH_SD_OK) return st;
+    if (response_token) *response_token = token;
+    /* Data response token: accepted if (token & 0x1F) == 0x05. */
+    if ((token & 0x1FU) != 0x05U) {
+        if ((token & 0x1FU) == 0x0DU) return BH_SD_ERR_CRC; /* CRC error */
+        if ((token & 0x1FU) == 0x0EU) return BH_SD_ERR_IO;  /* write error */
+        return BH_SD_ERR_UNEXPECTED_RESPONSE;
+    }
+    return BH_SD_OK;
+}
+
+bh_sd_status_t bh_sd_write_blocks(bh_sd_card_t *card,
+                                 uint64_t lba,
+                                 uint32_t count,
+                                 const void *buf) {
+    if (!card || (!buf && count > 0U)) return BH_SD_ERR_INVALID_ARGUMENT;
+    if (count == 0U) return BH_SD_ERR_INVALID_ARGUMENT;
+    if (card->detached) return BH_SD_ERR_DETACHED;
+    if (card->transport.card_present &&
+        !card->transport.card_present(card->transport.ctx)) {
+        mark_detached(card);
+        return BH_SD_ERR_DETACHED;
+    }
+    if (!bh_sd_card_is_ready(card)) return BH_SD_ERR_NOT_INITIALIZED;
+    if (card->write_protected) return BH_SD_ERR_READ_ONLY;
+    if (card->capacity_blocks == 0U || lba >= card->capacity_blocks ||
+        (uint64_t)count > card->capacity_blocks - lba) {
+        return BH_SD_ERR_OUT_OF_RANGE;
+    }
+    if (card->block_size != BH_SD_BLOCK_SIZE) return BH_SD_ERR_UNSUPPORTED;
+
+    uint64_t deadline = card->clock.now_ns ?
+        sat_add_u64(card_now(card), card->config.io_timeout_ns) : 0U;
+    const uint8_t *in = (const uint8_t *)buf;
+
+    /* Single block or CMD25 disabled/unsupported: use CMD24 per block. */
+    bool use_multi = (count > 1U) && card->config.enable_cmd25;
+
+    if (!use_multi) {
+        for (uint32_t i = 0U; i < count; ++i) {
+            uint64_t cur_lba = lba + i;
+            uint32_t arg = 0U;
+            bh_sd_status_t st = bh_sd_translate_block_address(card, cur_lba, &arg);
+            if (st != BH_SD_OK) return st;
+
+            bh_sd_response_t resp;
+            memset(&resp, 0, sizeof(resp));
+            st = exec_command(card, (uint8_t)BH_SD_CMD_WRITE_SINGLE_BLOCK, arg,
+                              BH_SD_RTYPE_R1, deadline, &resp, false);
+            if (st == BH_SD_ERR_DETACHED) return st;
+            if (st != BH_SD_OK) return st;
+            if (resp.r1.illegal_command) return BH_SD_ERR_ILLEGAL_COMMAND;
+            st = r1_to_status(&resp.r1);
+            if (st != BH_SD_OK) return st;
+            if (resp.r1.write_protect) return BH_SD_ERR_READ_ONLY;
+
+            uint8_t token = 0U;
+            st = write_data_checked(card,
+                                    in + (size_t)i * card->block_size,
+                                    card->block_size, &token);
+            if (st == BH_SD_ERR_DETACHED) return st;
+            if (st != BH_SD_OK) {
+                /* Do not retry after data was accepted (ambiguous). */
+                return st;
+            }
+            /* Busy handling is performed by the transport write_data path. */
+        }
+        return BH_SD_OK;
+    }
+
+    /* Multi-block write via CMD25. */
+    uint32_t arg = 0U;
+    bh_sd_status_t st = bh_sd_translate_block_address(card, lba, &arg);
+    if (st != BH_SD_OK) return st;
+
+    bh_sd_response_t resp;
+    memset(&resp, 0, sizeof(resp));
+    st = exec_command(card, (uint8_t)BH_SD_CMD_WRITE_MULTIPLE_BLOCK, arg,
+                      BH_SD_RTYPE_R1, deadline, &resp, false);
+    if (st == BH_SD_ERR_DETACHED) return st;
+    if (st != BH_SD_OK) return st;
+    if (resp.r1.illegal_command) {
+        /* Fall back to single-block writes. */
+        card->config.enable_cmd25 = false;
+        bh_sd_status_t fb = bh_sd_write_blocks(card, lba, count, buf);
+        card->config.enable_cmd25 = true;
+        return fb;
+    }
+    st = r1_to_status(&resp.r1);
+    if (st != BH_SD_OK) return st;
+    if (resp.r1.write_protect) return BH_SD_ERR_READ_ONLY;
+
+    for (uint32_t i = 0U; i < count; ++i) {
+        uint8_t token = 0U;
+        st = write_data_checked(card,
+                                in + (size_t)i * card->block_size,
+                                card->block_size, &token);
+        if (st == BH_SD_ERR_DETACHED) {
+            return st;
+        }
+        if (st != BH_SD_OK) {
+            /* Stop the transfer. */
+            (void)stop_transmission(card, deadline);
+            return st;
+        }
+    }
+
+    /* Send stop token via write_data with empty data. */
+    if (card->transport.write_data) {
+        uint8_t stop_token = 0U;
+        (void)card->transport.write_data(card->transport.ctx, NULL, 0U, 0U,
+                                         &stop_token);
+    }
+
+    /* Busy handling is performed by the transport write_data path. */
+    return BH_SD_OK;
+}
+
+bh_sd_status_t bh_sd_write_block(bh_sd_card_t *card, uint64_t lba, const void *buf) {
+    return bh_sd_write_blocks(card, lba, 1U, buf);
+}
+
 #else /* !BH_STORAGE_ENABLE_SD */
 
 void bh_sd_config_default(bh_sd_config_t *cfg) {
@@ -1186,6 +1337,13 @@ bh_sd_status_t bh_sd_read_blocks(bh_sd_card_t *card, uint64_t lba,
     (void)card; (void)lba; (void)count; (void)buf; return BH_SD_ERR_DISABLED;
 }
 bh_sd_status_t bh_sd_read_block(bh_sd_card_t *card, uint64_t lba, void *buf) {
+    (void)card; (void)lba; (void)buf; return BH_SD_ERR_DISABLED;
+}
+bh_sd_status_t bh_sd_write_blocks(bh_sd_card_t *card, uint64_t lba,
+                                 uint32_t count, const void *buf) {
+    (void)card; (void)lba; (void)count; (void)buf; return BH_SD_ERR_DISABLED;
+}
+bh_sd_status_t bh_sd_write_block(bh_sd_card_t *card, uint64_t lba, const void *buf) {
     (void)card; (void)lba; (void)buf; return BH_SD_ERR_DISABLED;
 }
 bh_sd_status_t bh_sd_translate_block_address(const bh_sd_card_t *card,

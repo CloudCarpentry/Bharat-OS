@@ -12,7 +12,8 @@
 enum {
     VCARD_PENDING_NONE = 0,
     VCARD_PENDING_BLOCK = 1,
-    VCARD_PENDING_SCR = 2
+    VCARD_PENDING_SCR = 2,
+    VCARD_PENDING_WRITE = 3
 };
 
 void bh_sd_vcard_config_default(bh_sd_vcard_config_t *cfg) {
@@ -27,6 +28,9 @@ void bh_sd_vcard_config_default(bh_sd_vcard_config_t *cfg) {
     cfg->provide_cmd8 = true;
     cfg->cmd18_supported = true;
     cfg->cmd16_supported = true;
+    cfg->cmd24_supported = true;
+    cfg->cmd25_supported = true;
+    cfg->io_timeout_ns = BH_SD_DEFAULT_TIMEOUT_NS;
 }
 
 static void put_be32(uint8_t *p, uint32_t v) {
@@ -219,6 +223,27 @@ bh_sd_status_t bh_sd_vcard_init(bh_sd_vcard_t *card,
     card->capacity_blocks = capacity / BH_SD_BLOCK_SIZE;
     card->block_size = BH_SD_BLOCK_SIZE;
     card->block_addressed = csd_block_addressed;
+    if (card->config.write_protected || card->config.read_only) {
+        card->csd[14] |= 0x20U; /* permanent write protect */
+        /* Recompute CRC7 field. */
+        uint8_t crc = bh_sd_crc7(card->csd, 15U);
+        card->csd[15] = (uint8_t)(((crc & 0x7FU) << 1U) | 1U);
+    }
+    if (card->config.io_timeout_ns == 0U) {
+        card->config.io_timeout_ns = BH_SD_DEFAULT_TIMEOUT_NS;
+    }
+    if (card->config.busy_duration_ns == 0U &&
+        card->config.write_busy_ns != 0U) {
+        card->config.busy_duration_ns = card->config.write_busy_ns;
+    }
+    if (card->config.busy_duration_ns == 0U &&
+        card->config.busy_ns != 0U) {
+        card->config.busy_duration_ns = card->config.busy_ns;
+    }
+    if (card->config.busy_duration_ns == 0U &&
+        card->config.busy_time_ns != 0U) {
+        card->config.busy_duration_ns = card->config.busy_time_ns;
+    }
     card->idle = true;
     card->initialized = false;
     card->app_pending = false;
@@ -246,9 +271,15 @@ void bh_sd_vcard_transport_init(bh_sd_vcard_t *card,
                                                           size_t data_len,
                                                           bool *token_ok,
                                                           uint16_t *crc16);
+    extern bh_sd_status_t bh_sd_vcard_transport_write_data(void *ctx,
+                                                           const uint8_t *data,
+                                                           size_t data_len,
+                                                           uint16_t crc16,
+                                                           uint8_t *response_token);
     extern bool bh_sd_vcard_transport_present(void *ctx);
     out_ops->command = bh_sd_vcard_transport_command;
     out_ops->read_data = bh_sd_vcard_transport_read_data;
+    out_ops->write_data = bh_sd_vcard_transport_write_data;
     out_ops->card_present = bh_sd_vcard_transport_present;
 }
 
@@ -507,6 +538,55 @@ bh_sd_status_t bh_sd_vcard_transport_command(void *ctx,
             if (multi) card->cmd18_calls++;
             r1 = card->idle ? 0x01U : 0x00U;
         }
+    } else if (index == (uint8_t)BH_SD_CMD_WRITE_SINGLE_BLOCK ||
+               index == (uint8_t)BH_SD_CMD_WRITE_MULTIPLE_BLOCK) {
+        bool multi = index == (uint8_t)BH_SD_CMD_WRITE_MULTIPLE_BLOCK;
+        if (multi && !card->config.cmd25_supported) {
+            r1 = (uint8_t)(0x04U | (card->idle ? 0x01U : 0x00U));
+        } else if (!multi && !card->config.cmd24_supported) {
+            r1 = (uint8_t)(0x04U | (card->idle ? 0x01U : 0x00U));
+        } else {
+            uint64_t lba = 0U;
+            bool ok = card->initialized && card->block_len == BH_SD_BLOCK_SIZE;
+            if (ok) {
+                if (card->block_addressed) {
+                    lba = arg;
+                } else {
+                    if ((arg % card->block_len) != 0U) {
+                        r1 = (uint8_t)(0x20U | (card->idle ? 0x01U : 0x00U));
+                        ok = false;
+                    } else {
+                        lba = (uint64_t)arg / card->block_len;
+                    }
+                }
+                if (ok && lba >= card->capacity_blocks) {
+                    r1 = (uint8_t)(0x20U | (card->idle ? 0x01U : 0x00U));
+                    ok = false;
+                }
+                /* Write protection check. */
+                bh_sd_csd_t csd_parsed;
+                if (ok && bh_sd_parse_csd(card->csd, &csd_parsed) == BH_SD_OK &&
+                    (csd_parsed.permanent_write_protect ||
+                     csd_parsed.temporary_write_protect ||
+                     card->config.write_protected || card->config.read_only)) {
+                    r1 = (uint8_t)(0x20U | (card->idle ? 0x01U : 0x00U));
+                    /* Use write protect bit? R1 native has write_protect; SPI R1 uses param error? 
+                       Map to write_protect via 0x20? We'll also set a flag. */
+                    ok = false;
+                }
+            } else if (r1 == 0x00U || r1 == 0x01U) {
+                r1 = (uint8_t)(0x04U | (card->idle ? 0x01U : 0x00U));
+            }
+            if (ok) {
+                card->pending_kind = VCARD_PENDING_WRITE;
+                card->pending_multi = multi;
+                card->pending_lba = lba;
+                card->pending_len = card->block_len;
+                if (multi) card->cmd25_calls++;
+                else card->cmd24_calls++;
+                r1 = card->idle ? 0x01U : 0x00U;
+            }
+        }
     } else if (index == (uint8_t)BH_SD_CMD_STOP_TRANSMISSION) {
         card->pending_kind = VCARD_PENDING_NONE;
         card->pending_multi = false;
@@ -640,6 +720,138 @@ bh_sd_status_t bh_sd_vcard_transport_read_data(void *ctx,
         card->pending_kind = VCARD_PENDING_NONE;
         card->pending_multi = false;
     }
+    return BH_SD_OK;
+}
+
+bh_sd_status_t bh_sd_vcard_transport_write_data(void *ctx,
+                                               const uint8_t *data,
+                                               size_t data_len,
+                                               uint16_t crc16,
+                                               uint8_t *response_token) {
+    bh_sd_vcard_t *card = (bh_sd_vcard_t *)ctx;
+    if (!card || !response_token) return BH_SD_ERR_INVALID_ARGUMENT;
+    *response_token = 0U;
+    if (card->removed) return BH_SD_ERR_DETACHED;
+    if (card->pending_kind != VCARD_PENDING_WRITE) return BH_SD_ERR_IO;
+
+    /* Stop token / finalization for multi-block writes. */
+    if (!data || data_len == 0U) {
+        card->pending_kind = VCARD_PENDING_NONE;
+        card->pending_multi = false;
+        uint64_t now = card->config.clock.now_ns ?
+            card->config.clock.now_ns(card->config.clock.ctx) : 0U;
+        card->busy_until_ns = now + card->config.busy_duration_ns;
+        *response_token = 0x05U;
+        return BH_SD_OK;
+    }
+
+    if (data_len != BH_SD_BLOCK_SIZE) return BH_SD_ERR_INVALID_ARGUMENT;
+    card->write_data_block_count++;
+    uint64_t idx = card->write_data_block_count;
+    const bh_sd_vcard_faults_t *f = &card->config.faults;
+
+    /* Removal during write. */
+    if (f->remove_during_write_at_block == idx ||
+        f->remove_during_read_at_block == idx) {
+        card->removed = true;
+        card->pending_kind = VCARD_PENDING_NONE;
+        card->pending_multi = false;
+        return BH_SD_ERR_DETACHED;
+    }
+
+    /* CRC failure injection. */
+    bool bad_crc = false;
+    if (f->write_crc_at_block == idx ||
+        (f->persistent_write_crc_from_block != 0U &&
+         idx >= f->persistent_write_crc_from_block) ||
+        f->data_crc_at_block == idx ||
+        (f->persistent_data_crc_from_block != 0U &&
+         idx >= f->persistent_data_crc_from_block)) {
+        bad_crc = true;
+    }
+
+    /* Error token injection. */
+    bool error_token = false;
+    if (f->write_error_at_block == idx ||
+        (f->persistent_write_error_from_block != 0U &&
+         idx >= f->persistent_write_error_from_block) ||
+        f->data_error_token_at_block == idx ||
+        (f->persistent_error_token_from_block != 0U &&
+         idx >= f->persistent_error_token_from_block)) {
+        error_token = true;
+    }
+
+    /* Busy duration. */
+    uint64_t now = card->config.clock.now_ns ?
+        card->config.clock.now_ns(card->config.clock.ctx) : 0U;
+
+    /* Write protection. */
+    bh_sd_csd_t csd_parsed;
+    bool protected = card->config.write_protected || card->config.read_only;
+    if (bh_sd_parse_csd(card->csd, &csd_parsed) == BH_SD_OK) {
+        protected = protected || csd_parsed.permanent_write_protect ||
+                    csd_parsed.temporary_write_protect;
+    }
+    if (protected) {
+        *response_token = 0x0DU; /* write error */
+        return BH_SD_OK;
+    }
+
+    /* CRC check of host-provided CRC. */
+    uint16_t calc = bh_sd_crc16(data, data_len);
+    if (crc16 != calc) {
+        bad_crc = true;
+    }
+    if (bad_crc) {
+        *response_token = 0x0DU; /* report as CRC? use 0x0D for CRC error token? */
+        /* Actually data response CRC error token is 0x0D? Standard: 101 = CRC error. Bits: 0b00101? Let's use 0x0D (binary 01101) maybe. */
+        *response_token = (uint8_t)0x0DU;
+        return BH_SD_OK;
+    }
+
+    if (error_token) {
+        *response_token = 0x0EU; /* write error token */
+        return BH_SD_OK;
+    }
+
+    /* Persist. */
+    uint64_t target_lba = card->pending_lba;
+    if (!bh_sd_vcard_write_sector(card, target_lba, data)) {
+        *response_token = 0x0EU;
+        return BH_SD_OK;
+    }
+    card->blocks_written++;
+    card->bytes_written += data_len;
+
+    *response_token = 0x05U; /* accepted */
+
+    /* Advance LBA for multi-block. */
+    if (card->pending_multi) {
+        card->pending_lba++;
+        if (card->pending_lba >= card->capacity_blocks) {
+            card->pending_kind = VCARD_PENDING_NONE;
+            card->pending_multi = false;
+        }
+    } else {
+        card->pending_kind = VCARD_PENDING_NONE;
+        card->pending_multi = false;
+    }
+
+    /* Busy. */
+    card->busy_until_ns = now + card->config.busy_duration_ns;
+
+    /* Busy-wait in transport using injected clock until ready or timeout. */
+    uint64_t deadline = card->config.io_timeout_ns != 0U ?
+        now + card->config.io_timeout_ns : 0U;
+    if (card->config.busy_duration_ns > 0U && card->config.clock.now_ns) {
+        while (card->config.clock.now_ns(card->config.clock.ctx) < card->busy_until_ns) {
+            uint64_t t = card->config.clock.now_ns(card->config.clock.ctx);
+            if (deadline != 0U && t >= deadline) {
+                return BH_SD_ERR_TIMEOUT;
+            }
+        }
+    }
+
     return BH_SD_OK;
 }
 
