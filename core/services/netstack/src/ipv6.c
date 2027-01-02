@@ -1,4 +1,5 @@
 #include "ipv6.h"
+#include "ipv6_udp.h"
 #include "icmpv6.h"
 #include "ndp.h"
 #include "ethernet.h"
@@ -154,23 +155,7 @@ static ipv6_addr_t ipv6_select_source(const ipv6_addr_t *dst) {
 
 uint32_t ipv6_pseudo_csum_partial(const ipv6_addr_t *src, const ipv6_addr_t *dst,
                                   uint8_t next_header, uint32_t l4_len, uint32_t sum) {
-    if (src) {
-        for (int i = 0; i < 16; i += 2) {
-            sum += ((uint32_t)src->bytes[i] << 8) | src->bytes[i+1];
-        }
-    }
-    if (dst) {
-        for (int i = 0; i < 16; i += 2) {
-            sum += ((uint32_t)dst->bytes[i] << 8) | dst->bytes[i+1];
-        }
-    }
-    sum += (l4_len >> 16) & 0xFFFF;
-    sum += l4_len & 0xFFFF;
-    sum += next_header;
-    while (sum >> 16) {
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    }
-    return sum;
+    return net_csum_ipv6_pseudo_partial(src, dst, next_header, l4_len, sum);
 }
 
 int ipv6_skip_ext_headers(const uint8_t *buf, size_t len, size_t *offset_out,
@@ -296,8 +281,7 @@ int ipv6_rx(netbuf_t *nb) {
         case IPV6_NH_ICMPV6:
             return icmpv6_rx(nb, &src, &dst);
         case IPV6_NH_UDP:
-            /* isolated UDP checksum verification if possible */
-            return 0; /* transport not fully implemented */
+            return ipv6_udp_rx(nb, &src, &dst);
         case IPV6_NH_TCP:
             return 0;
         case IPV6_NH_NONE:

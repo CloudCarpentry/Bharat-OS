@@ -48,6 +48,13 @@ int ndp_neighbor_count(void);
 void ndp_cache_flush(void);
 void ndp_cache_age(uint32_t now_ms);
 
+/* Bounded message validation and extraction helpers shared by the
+ * integrated path and the simulated network. */
+int ndp_validate_message(const uint8_t *data, size_t len);
+int ndp_message_target(const uint8_t *data, size_t len, ipv6_addr_t *target_out);
+int ndp_message_option_mac(const uint8_t *data, size_t len, uint8_t opt_type,
+                           uint8_t mac_out[6]);
+
 /* Message processing */
 int ndp_process_ns(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_addr_t *dst);
 int ndp_process_na(netbuf_t *nb, const ipv6_addr_t *src, const ipv6_addr_t *dst);

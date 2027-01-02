@@ -22,6 +22,8 @@ netmgr_status_t netmgr_addr_add(net_if_id_t if_id, net_af_t af, const uint8_t *a
 
 netmgr_status_t netmgr_addr_remove(net_if_id_t if_id, net_af_t af, const uint8_t *addr, uint8_t prefix_len);
 
+netmgr_status_t netmgr_addr_flush_iface(net_if_id_t if_id);
+
 netmgr_addr_t* netmgr_addr_get(net_if_id_t if_id, net_af_t af, const uint8_t *addr, uint8_t prefix_len);
 
 #endif // NETMGR_ADDRESS_TABLE_H
